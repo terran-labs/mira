@@ -176,13 +176,14 @@ export function cloudVolume(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
-  options: { scale?: number; steps?: number; look?: number; lightTaps?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean } = {},
+  options: { scale?: number; steps?: number; look?: number; lightTaps?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean } = {},
+  surfaceView?: N,
 ): N {
   const marchSteps = Math.max(8, Math.min(32, Math.round(options.steps ?? CLOUD_STEPS)))
   const resScale = Math.max(0.25, Math.min(0.5, options.scale ?? 0.5))
   // The strata preview (post.cloudLook, issue 327) is its own graph; below is the layer as shipped.
   // Look 2 (issue 384) is the same graph with its low deck from baked noise and the weather map.
-  if (options.look) return cloudVolumeStrata(depth, camera, source, { ...options, scale: resScale, steps: marchSteps, lightTaps: options.lightTaps ?? 3 })
+  if (options.look) return cloudVolumeStrata(depth, camera, source, { ...options, scale: resScale, steps: marchSteps, lightTaps: options.lightTaps ?? 3 }, undefined, undefined, surfaceView)
   const marchStepsU = uniform(marchSteps, 'int').setGroup(renderGroup)
   const invMarchStepsU = uniform(1 / marchSteps).setGroup(renderGroup)
   // Fit whole lattice cells to the wrapping tile. At scale .0002 a cell is about 120 m;
@@ -369,7 +370,7 @@ export function cloudVolume(
     const out = vec4(0, 0, 0, 0).toVar()
     If(cover.greaterThan(0.001).and(density.greaterThan(0.001)), () => {
       const p = uv()
-      const view = getViewPosition(p, depth.sample(p).level(float(0)).r, camera.projInv).toVar()
+      const view = surfaceView ?? getViewPosition(p, depth.sample(p).level(float(0)).r, camera.projInv).toVar()
       const viewLenSq = dot(view, view).max(1e-10).toVar()
       const invViewLen = inverseSqrt(viewLenSq).toVar()
       const viewLen = viewLenSq.mul(invViewLen)
@@ -502,19 +503,23 @@ export function cloudVolume(
     })
     return out
   })
+  if (surfaceView) return volume()
   const target = rtt(volume(), null, null, { depthBuffer: false }).setResolutionScale(resScale)
   target.renderTarget!.texture.name = 'Cloud radiance and opacity'
   return target
 }
 
-/** Compile only the thin-shell portion of the strata shader into the full-resolution pass.
- * Insert the reconstructed deck at its original position in the shell integration. */
+/**
+ * Pass through the reconstructed 3D volumetric cloud deck directly (#800).
+ * Zero-thickness 2D mid/cirrus spherical shells are retired in the volumetric path so clouds
+ * remain true 3D raymarched volumes at every altitude without extra full-res shell shaders.
+ */
 export function compositeHighLayers(
   deck: N,
-  depth: N,
-  camera: { projInv: N; camWorld: N; camPos: N },
-  source: SunSource & { clouds: CloudInputs },
-  sharedView?: CloudSharedView,
+  _depth: N,
+  _camera: { projInv: N; camWorld: N; camPos: N },
+  _source: SunSource & { clouds: CloudInputs },
+  _sharedView?: CloudSharedView,
 ): N {
-  return cloudVolumeStrata(depth, camera, source, { steps: 0, lightTaps: 0, scale: 1 }, deck, sharedView)
+  return deck
 }

@@ -4,7 +4,8 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
-import { skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsDustWarmth, skyMarsGlowClear, skyMarsRealism, skyMarsSunsetDepth } from '../../shared/previewParams'
+import { skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsCirrus, skyMarsDustSpread, skyMarsDustWarmth, skyMarsGlowClear, skyMarsRealism, skyMarsSunsetDepth } from '../../shared/previewParams'
+import { BIOME_LOOKS, blueHaloPreserveStrength, gradeFor, preserveBlueHaloCpu } from '../../src/fx/post/looks'
 import { presetFor } from '../../src/core/quality'
 import { curveRadius } from '../../src/world/curve'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
@@ -255,7 +256,8 @@ describe('issue 493: the wisps, measured on their CPU mirror', () => {
   }
   it('at the default amount they are sparse, faint, small and well away from the sun', () => {
     // The bugs: bright scratches across the sky, a band across the sun, or nothing to find at all.
-    const amount = Number(params.get('sky.marsCirrus')?.def.default ?? 0.5) || 0.5
+    const amount = skyMarsCirrus.def.default
+    expect(amount).toBeGreaterThan(0)
     for (const sunEl of [60, 20, 8]) for (const drift of [0, 13.7]) {
       const m = wispMetrics(sunEl, amount, drift)
       expect(m.coverage).toBeGreaterThan(0.005)
@@ -301,5 +303,78 @@ describe('issue 493: the halo and the day stars', () => {
     expect(marsDayStars(true, -0.2)).toBe(1)
     let last = marsDayStars(true, 1)
     for (let y = 1; y > -0.3; y -= 0.005) { const v = marsDayStars(true, y); expect(v).toBeGreaterThanOrEqual(last); expect(v - last).toBeLessThan(0.08); last = v }
+  })
+})
+
+describe('issue 493: blue low-sun halo survives ACES tone mapping and Mars display grade', () => {
+  const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x)
+  /** Exact Three.js ACESFilmicToneMapping + sRGB OETF (matching acesToSrgbF16 in shaderF16.ts). */
+  function acesToSrgb(raw: RGB, exposure: number): RGB {
+    const c = raw.map(v => Math.max(0, Math.min(200, v * exposure / 0.6)))
+    const m = [
+      0.59719 * c[0] + 0.35458 * c[1] + 0.04823 * c[2],
+      0.07600 * c[0] + 0.90834 * c[1] + 0.01566 * c[2],
+      0.02840 * c[0] + 0.13383 * c[1] + 0.83777 * c[2],
+    ]
+    const r = m.map(x => (x * (x + 0.0245786) - 0.000090537) / (x * (0.983729 * x + 0.4329510) + 0.238081))
+    const lin = [
+      1.60475 * r[0] - 0.53108 * r[1] - 0.07367 * r[2],
+      -0.10208 * r[0] + 1.10813 * r[1] - 0.00605 * r[2],
+      -0.00327 * r[0] - 0.07276 * r[1] + 1.07602 * r[2],
+    ].map(clamp01)
+    return lin.map(v => (v <= 0.0031308 ? v * 12.92 : Math.pow(v, 1 / 2.4) * 1.055 - 0.055)) as RGB
+  }
+  function gradeDisplay(col: RGB, look: typeof BIOME_LOOKS.ares): RGB {
+    const g = gradeFor(look, 1, { contrast: 0, saturation: 1, warmth: 0 })
+    const c0 = col.map((v, i) => clamp01(v) * g.gain[i])
+    const c1 = c0.map((v, i) => v + g.lift[i] * (1 - v) * (1 - v))
+    const c2 = c1.map(v => v + (v * v * (3 - 2 * v) - v) * g.contrast)
+    const l = 0.2126 * c2[0] + 0.7152 * c2[1] + 0.0722 * c2[2]
+    return c2.map(v => clamp01(l + (v - l) * g.saturation)) as RGB
+  }
+
+  it('keeps B/R > 1 near a low Martian sun through ACES + Mars grade across exposures while outer sky stays warm', () => {
+    applyPlanet('ares', 4)
+    params.set('sky.marsRealism', 1)
+    for (const el of [8, 3]) {
+      const s = skyFor(el)
+      const strength = blueHaloPreserveStrength(terrainLook.value, skyMarsRealism.value, s.sun[1])
+      expect(strength).toBeGreaterThan(0.5)
+      const ringHdr = s.at(dir(el + 4, 3))
+      const outerHdr = s.at(dir(5, 90))
+      for (const exp of [1, 2, 3.5]) {
+        const ringAces = acesToSrgb(ringHdr, exp)
+        const ringShown = gradeDisplay(preserveBlueHaloCpu(ringAces, ringHdr, strength), BIOME_LOOKS.ares)
+        expect(ringShown[2] / ringShown[0], `el=${el} exp=${exp} ring B/R`).toBeGreaterThan(1.08)
+        expect(ringShown[2] / ringShown[0], `el=${el} exp=${exp} preserves chroma over raw ACES`).toBeGreaterThan(ringAces[2] / ringAces[0])
+        const outerShown = gradeDisplay(preserveBlueHaloCpu(acesToSrgb(outerHdr, exp), outerHdr, strength), BIOME_LOOKS.ares)
+        expect(outerShown[0], `el=${el} exp=${exp} outer sky warm`).toBeGreaterThan(outerShown[2])
+      }
+    }
+    // Pure white solar disc stays neutral white, negative HDR overshoot stays finite, midday Mars stays neutral.
+    const discAces = acesToSrgb([50, 50, 50], 2)
+    expect(preserveBlueHaloCpu(discAces, [50, 50, 50], 1)).toEqual(discAces)
+    for (const c of preserveBlueHaloCpu([0.6, 0.65, 0.7], [-0.1, -0.05, 0.5], 1)) {
+      expect(Number.isFinite(c)).toBe(true)
+    }
+    expect(blueHaloPreserveStrength(9, 1, Math.sin(60 * D))).toBe(0)
+  })
+
+  it('never alters non-Mars sunsets (Alpine, Desert, Tropic, Fire, Mire) or Mars with marsRealism off', () => {
+    const warmSunsets = new Set(['alpine', 'desert', 'archipelago', 'volcanic', 'swamp'])
+    for (const id of ['alpine', 'desert', 'archipelago', 'volcanic', 'swamp', 'ice', 'moon'] as const) {
+      applyPlanet(id, 4)
+      params.set('sky.marsRealism', 1)
+      const s = skyFor(4)
+      expect(blueHaloPreserveStrength(terrainLook.value, skyMarsRealism.value, s.sun[1]), id).toBe(0)
+      const near = s.at(dir(8, 3))
+      const ac = acesToSrgb(near, 0.5)
+      expect(preserveBlueHaloCpu(ac, near, 0)).toEqual(ac)
+      if (warmSunsets.has(id)) {
+        const glow = glowTint(s.sky)
+        expect(glow[0], `${id} warm sunset glow`).toBeGreaterThan(glow[2])
+      }
+    }
+    expect(blueHaloPreserveStrength(9, 0, Math.sin(8 * D))).toBe(0)
   })
 })

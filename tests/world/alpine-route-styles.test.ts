@@ -140,3 +140,28 @@ it('trims Alpine terrain WGSL and SSS on mobile Minimal..High while preserving d
     params.set(alpineRoadLook.def.id, prevRoadLook)
   }
 })
+
+// The ordinary Alpine recipe omits the extra rock and snow nodes used by the two Lab entries.
+it('builds the sculpted Alpine landscape shaders for mobile and desktop on WebGPU and WebGL', () => {
+  const profile = qualityProfile.value, level = qualityLevel.value
+  const geo = new THREE.PlaneGeometry(4, 4)
+  const count = geo.attributes.position.count
+  for (const name of ['volcanic', 'road', 'cavity']) {
+    geo.setAttribute(name, new THREE.BufferAttribute(new Float32Array(count).fill(name === 'road' ? 64 : 0), 1))
+  }
+  try {
+    for (const [device, quality, surveyed] of [[1, 1, false], [2, 4, true]] as const) {
+      params.set(qualityProfile.def.id, device)
+      params.set(qualityLevel.def.id, quality)
+      const look = createTerrainMaterial()
+      try {
+        look.setLook(alpine.look, false, false, 120, surveyed, true)
+        expect(validateShaderMesh(new THREE.Mesh(geo, look.material))).toEqual([])
+      } finally { look.dispose() }
+    }
+  } finally {
+    geo.dispose()
+    params.set(qualityProfile.def.id, profile)
+    params.set(qualityLevel.def.id, level)
+  }
+})

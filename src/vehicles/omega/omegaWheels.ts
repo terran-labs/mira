@@ -20,6 +20,7 @@
  */
 import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { retire } from '../../core/retire'
 import { retainVehicleGeometry, releaseVehicleGeometry } from '../skins/geometryLifetime'
 import { DynamicMeshBatch } from '../skins/dynamicBatch'
 import { mergedMaterial, mergedSurfaces } from '../skins/mergeStatic'
@@ -28,6 +29,7 @@ import { Batch, craftMaterial, disposeCraft } from './craftKit'
 import { OMEGA, OMEGA_COLOURS } from './omegaBody'
 import type { OmegaRunningGear } from './omegaChassis'
 import { bakeGlbNode, outerRadius } from './omegaGlb'
+import { OmegaTrackBatches } from './omegaTrackBatches'
 import {
   TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
   mountTrackPodCorner, updateTrackPodAnim, type TrackPodHandle,
@@ -156,7 +158,8 @@ export interface BeltPlace { y: number; z: number; turn: number }
  */
 export function beltAt(s: number, out: BeltPlace): BeltPlace {
   const { points, at, length } = BELT, n = points.length
-  const d = ((s % length) + length) % length
+  const safeS = Number.isFinite(s) ? s : 0
+  const d = ((safeS % length) + length) % length
   let i = 0
   while (i < n - 1 && at[i + 1] <= d) i++
   const a = points[i], b = points[(i + 1) % n], span = at[i + 1] - at[i], t = span > 0 ? (d - at[i]) / span : 0
@@ -185,6 +188,7 @@ export class OmegaWheels {
   /** Shared track pod handles when mounted in place of the headless fallback links. */
   private readonly glbPods: TrackPodHandle[] = []
   private readonly ownedPodGeos: T.BufferGeometry[] = []
+  private trackBatches: OmegaTrackBatches | null = null
   private static readonly X = new T.Vector3(1, 0, 0)
   private static readonly ONE = new T.Vector3(1, 1, 1)
 
@@ -228,13 +232,16 @@ export class OmegaWheels {
     }
     if (this.gear === 'tracks') {
       const belt = this.meshes[0]
-      if (!belt) return null
-      this.euler.set(spin, steer, 0)
+      if (!belt || !Number.isFinite(size) || !(size > 1e-6) || !Number.isFinite(width) || !(width > 1e-6)) return null
+      const safeSteer = Number.isFinite(steer) ? steer : 0
+      const safeSpin = Number.isFinite(spin) ? spin : 0
+      const safeRun = Number.isFinite(run) ? run : 0
+      this.euler.set(safeSpin, safeSteer, 0)
       this.matrix.compose(this.place.set(0, 0, 0), this.turn.setFromEuler(this.euler), this.size.set(width, size, size))
       const points = treadPoints(belt.geometry)
       let reach = -Infinity
       for (let k = 0; k < BELT_LINKS; k++) {
-        const at = beltAt(k * LINK - run / size, this.beltPlace)
+        const at = beltAt(k * LINK - safeRun / size, this.beltPlace)
         this.link.compose(this.place.set(0, at.y, at.z), this.linkTurn.setFromAxisAngle(OmegaWheels.X, at.turn), OmegaWheels.ONE).premultiply(this.matrix)
         reach = Math.max(reach, treadReach(points, normal, this.link))
       }
@@ -334,13 +341,19 @@ export class OmegaWheels {
    * the standard, and for a pod how far it has travelled, metres, which runs its belt.
    */
   set(i: number, x: number, y: number, z: number, steer: number, spin: number, size: number, width: number, run = 0): void {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)
+      || !Number.isFinite(steer) || !Number.isFinite(spin)
+      || !Number.isFinite(size) || !(size > 1e-6)
+      || !Number.isFinite(width) || !(width > 1e-6)) return
+    const safeRun = Number.isFinite(run) ? run : 0
     if (this.glbPods.length > 0) {
       const pod = this.glbPods[i]
       if (!pod) return
       pod.root.position.set(x, y, z)
       pod.root.rotation.y = steer
       pod.scaleNode.scale.set(pod.baseWidthScale * width, pod.baseRadiusScale * size, pod.baseRadiusScale * size)
-      updateTrackPodAnim(pod, spin, run, POD_RADIUS)
+      updateTrackPodAnim(pod, spin, safeRun, POD_RADIUS)
+      this.trackBatches?.set(i, pod)
       return
     }
     // Turned half round about +Y, the same roll needs the opposite turn about the wheel's own axle.
@@ -358,7 +371,7 @@ export class OmegaWheels {
     if (frame instanceof DynamicMeshBatch) frame.setMatrixAt(i, this.matrix, false)
     else frame.setMatrixAt(i, this.matrix)
     for (let k = 0; k < BELT_LINKS; k++) {
-      const at = beltAt(k * LINK - run / size, this.beltPlace)
+      const at = beltAt(k * LINK - safeRun / size, this.beltPlace)
       this.link.compose(this.place.set(0, at.y, at.z), this.linkTurn.setFromAxisAngle(OmegaWheels.X, at.turn), OmegaWheels.ONE).premultiply(this.matrix)
       belt.setMatrixAt(i * BELT_LINKS + k, this.link)
     }
@@ -376,13 +389,15 @@ export class OmegaWheels {
     isBeltMaterial?: (mat: T.Material, meshName: string) => boolean,
   ): void {
     if (this.gear !== 'tracks' || this.glbPods.length > 0) return
-    for (const mesh of this.meshes) {
+    const removed = this.meshes.slice()
+    for (const mesh of removed) {
       mesh.removeFromParent()
       releaseVehicleGeometry(mesh.geometry)
       for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose()
       if (mesh instanceof T.InstancedMesh) mesh.dispose()
     }
     this.meshes.length = 0
+    if (removed.length) retire(...removed)
     for (let i = 0; i < this.count; i++) {
       const side = sides?.[i] ?? (i % 2 === 0 ? -1 : 1)
       const pod = mountTrackPodCorner({
@@ -397,10 +412,17 @@ export class OmegaWheels {
         owned: this.ownedPodGeos,
       })
       this.glbPods.push(pod)
-      this.object.add(pod.root)
+    }
+    const template = this.glbPods[0]
+    if (podScene.userData.compactTrackHardware === true && template?.belts.length === 1 && template.sprocket?.children.length) {
+      this.trackBatches = new OmegaTrackBatches(template, this.count)
+      this.object.add(...this.trackBatches.meshes)
+    } else {
+      for (const pod of this.glbPods) this.object.add(pod.root)
     }
     for (const pod of this.glbPods) for (const belt of pod.belts) treadPoints(belt.geometry)
     for (let i = 0; i < this.count; i++) this.set(i, 0, 0, 0, 0, 0, 1, 1, 0)
+    this.commit()
   }
 
   /**
@@ -414,7 +436,8 @@ export class OmegaWheels {
     if (this.gear === 'tracks' || (this.mirrored && !replace)) return
     const surfaces = wheelSurfaces(node, width, replace)
     const keepSharedMaterials = this.mirrored
-    for (const mesh of this.meshes) {
+    const removed = this.meshes.slice()
+    for (const mesh of removed) {
       mesh.removeFromParent()
       releaseVehicleGeometry(mesh.geometry)
       for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
@@ -423,6 +446,7 @@ export class OmegaWheels {
       if (mesh instanceof T.InstancedMesh) mesh.dispose()
     }
     this.meshes.length = 0
+    if (removed.length) retire(...removed)
     for (const { geometry, roles } of surfaces) {
       let material: T.Material
       if (roles.length > 1) {
@@ -448,6 +472,7 @@ export class OmegaWheels {
 
   /** Send this frame's placements to the renderer. */
   commit(): void {
+    this.trackBatches?.commit()
     for (const mesh of this.meshes) {
       if (mesh instanceof DynamicMeshBatch) mesh.commit()
       else mesh.instanceMatrix.needsUpdate = true
@@ -461,6 +486,12 @@ export class OmegaWheels {
       const mult = mesh instanceof T.InstancedMesh ? mesh.count : 1
       n += (mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count) / 3 * mult
     }
+    if (this.trackBatches) {
+      for (const mesh of this.trackBatches.meshes) {
+        n += (mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count) / 3 * mesh.count
+      }
+      return n
+    }
     for (const pod of this.glbPods) {
       pod.root.traverse(o => {
         if (o instanceof T.Mesh) n += (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3
@@ -471,8 +502,12 @@ export class OmegaWheels {
 
   dispose(): { geometries: number; materials: number } {
     for (const mesh of this.meshes) if (mesh instanceof T.InstancedMesh) mesh.dispose()
+    this.trackBatches?.dispose()
+    this.trackBatches = null
     // Body materials belong to OmegaBody. Each pod corner retained its own geometry reference.
-    for (const pod of this.glbPods) pod.root.removeFromParent()
+    const podRoots = this.glbPods.map(pod => pod.root)
+    for (const root of podRoots) root.removeFromParent()
+    if (podRoots.length) retire(...podRoots)
     for (const geo of this.ownedPodGeos) releaseVehicleGeometry(geo)
     this.ownedPodGeos.length = 0
     this.glbPods.length = 0

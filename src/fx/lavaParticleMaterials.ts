@@ -301,7 +301,6 @@ function buildFlameMaterial(): T.MeshBasicNodeMaterial {
 
   const material = new T.MeshBasicNodeMaterial({ name: 'lava-flame', side: T.DoubleSide, forceSinglePass: true })
   applyFireBlend(material)
-  material.fog = false
   material.positionNode = vert.xyz
   const vFlame = varying(flameData, 'vLavaFlame')
   const vFlameMeta = varying(flameMeta, 'vLavaFlameMeta')
@@ -476,7 +475,6 @@ function buildEmbersMaterial(): T.SpriteNodeMaterial {
   })()
 
   const sprite = new T.SpriteNodeMaterial({ name: 'lava-embers', transparent: true, depthWrite: false, blending: T.AdditiveBlending })
-  sprite.fog = false
   sprite.positionNode = vertexStageOnly(emberVert.xyz, vec3(0))
   sprite.scaleNode = vertexStageOnly(vec2(emberSize, emberSize), vec2(0))
   const vEmber = varying(emberShadeVert, 'vLavaEmber')

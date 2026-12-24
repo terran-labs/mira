@@ -192,8 +192,8 @@ export class BotRenderWarm {
     const current = () => !this.disposed && generation === this.generation
     try {
       for (const { kind, poses } of fleet) {
-        // Warm only kinds selectable in this session so non-admin cold entry skips dead admin-only
-        // Cyber and Rey bot poses while authenticated creators still warm them (#151).
+        // Warm only kinds selectable in this session: Cyber and Omega for every player while the
+        // truck setting is enabled (#450); admin-only Rey only for authenticated creators (#151).
         if (!isVehicleSelectable(kind)) continue
         const key = (look: Look) => `bot:${kind}:${look.name}`
         if (this.reserve.has(kind) && poses.every(look => warm.prepared?.(key(look)))) continue
@@ -303,14 +303,14 @@ export class BotRenderWarm {
       if (look.distance === near.distance) {
         const record = () => drawCoveredShowroom(vehicle.object, this.game.scene, camera, draw)
         if (vehicle instanceof Hovercraft) vehicle.drawCoveredSub(record)
-        else if (vehicle instanceof Omega) vehicle.drawCoveredGear(record)
+        else if (vehicle instanceof Omega) vehicle.drawCoveredRunningGear(record)
         else drawCoveredShowroom(vehicle.object, this.game.scene, camera, () => {
           if (look === near && vehicle instanceof MiraBuggy) vehicle.drawCoveredStandIn(() => vehicle.drawCoveredMotorSparks(draw))
           else if (look === near && vehicle instanceof Cyber) vehicle.drawCoveredParts(draw)
           else draw()
         })
       } else if (vehicle instanceof Hovercraft) vehicle.drawCoveredSub(draw)
-      else if (vehicle instanceof Omega) vehicle.drawCoveredGear(draw)
+      else if (vehicle instanceof Omega) vehicle.drawCoveredRunningGear(draw)
       else draw()
     } finally {
       for (const mesh of hiddenWings) mesh.visible = false

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { Mesh, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
+import { Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
+import { coverPose } from '../../src/core/coveredFleet'
 import { guardDevice } from '../../src/core/deviceLoss'
 import { params } from '../../shared/params'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
@@ -15,7 +16,8 @@ import { Galaxy } from '../../src/ui/galaxy/Galaxy'
 
 function loadingAudio() {
   const release = vi.fn()
-  return { release, holdLoadingAudio: vi.fn((_options?: { descentSeconds?: number }) => release), cutLoadingFade: vi.fn() }
+  return { release, holdLoadingAudio: vi.fn((_options?: { descentSeconds?: number }) => release), cutLoadingFade: vi.fn(),
+    roomArrival: vi.fn((reveal: () => void) => reveal()) }
 }
 
 function entry(systems: System[], gpuDone: () => Promise<void>) {
@@ -58,6 +60,42 @@ function flight() {
   })
   return { shell, galaxy, page, input }
 }
+
+it('gives a deferred cinematic flight the first loading hold for its warp', async () => {
+  const { shell, galaxy } = flight()
+  const descend = vi.spyOn(galaxy, 'descend').mockResolvedValue(true)
+  const releasePending = vi.fn()
+  const releaseFlight = vi.fn()
+  let flightReleased = false
+  shell.audio.holdLoadingAudio.mockImplementation((options?: { descentSeconds?: number }) => {
+    expect(releasePending).toHaveBeenCalledOnce()
+    expect(options?.descentSeconds).toBeGreaterThan(0)
+    return () => {
+      if (flightReleased) return
+      flightReleased = true
+      releaseFlight()
+    }
+  })
+  shell.onWorldArrival = vi.fn()
+  let arriving!: Promise<void>
+  shell.resumeDeferredEntry(() => { arriving = shell.descent('desert', () => { shell.started = true }) }, releasePending)
+  await vi.runAllTimersAsync()
+  await arriving
+  expect(releasePending).toHaveBeenCalledOnce()
+  expect(shell.audio.holdLoadingAudio).toHaveBeenCalledOnce()
+  expect(descend).toHaveBeenCalledOnce()
+  expect(releaseFlight).toHaveBeenCalledOnce()
+  expect(shell.onWorldArrival).toHaveBeenCalledOnce()
+})
+
+it('releases the pending physics hold when the deferred callback throws before entry', () => {
+  const { shell } = flight()
+  const releasePending = vi.fn()
+  const fail = () => { throw new Error('Entry failed') }
+  expect(() => shell.resumeDeferredEntry(fail, releasePending)).toThrow('Entry failed')
+  expect(releasePending).toHaveBeenCalledOnce()
+  expect(shell.audio.holdLoadingAudio).not.toHaveBeenCalled()
+})
 
 it('keeps the galaxy pan free of world building and holds the cloud through the last warm draw, even on skip', async () => {
   const { shell, galaxy, input, page } = flight()
@@ -102,6 +140,7 @@ it('keeps the galaxy pan free of world building and holds the cloud through the 
   expect(shell.closeMenu).toHaveBeenCalledOnce()
   expect(shell.onPrepareWorldArrival).toHaveBeenCalledOnce()
   expect(shell.onWorldArrival).toHaveBeenCalledOnce()
+  expect(shell.audio.roomArrival).not.toHaveBeenCalled()
 })
 
 it('returns a cancelled world switch to a usable lobby without preparing or revealing the destination', async () => {
@@ -199,24 +238,46 @@ it('keeps the default Alpine row title after entering a generated room', () => {
   expect(name({ ...anchor, room: 'public-alpine#2', slot: 2 })).toBe(publicPlanetIdentity('alpine', 2)!.name)
 })
 
-it('holds audio across a direct join without changing when terrain preparation begins', async () => {
+it.each([false, true])('keeps deferred direct entry muted and only cues a manual join (automatic: %s)', async automatic => {
   const { shell } = flight()
   let holds = 0
   shell.audio.holdLoadingAudio = () => { holds++; return () => { holds-- } }
+  shell.audio.roomArrival.mockImplementation((reveal: () => void) => { expect(holds).toBe(0); reveal() })
+  const sessionNet = vi.fn(() => ({ connected: true, arrivalPlacementPending: false, joinStatus: '' }))
   Object.assign(shell, {
-    stopAttract: vi.fn(), unlockAudio: vi.fn(), begin: () => { shell.started = true },
+    menuVisible: true, closeMenu: () => { shell.menuVisible = false },
+    stopAttract: vi.fn(), unlockAudio: vi.fn(), requestEntryCursor: vi.fn(), lobbySolarHour: () => 13,
+    begin: () => { shell.started = true }, sessionNet,
     onPlay: () => {
-      expect(holds).toBe(1)
+      expect(holds).toBe(2)
       expect(shell.game.holdDraws || shell.ground.staged).toBe(false)
     },
     onPrepareWorldArrival: vi.fn(() => expect(holds).toBe(1)),
     onWorldArrival: vi.fn(() => expect(holds).toBe(0)),
   })
-  shell.play(false, true, undefined, 'desert')
+  const releasePending = shell.audio.holdLoadingAudio()
+  shell.resumeDeferredEntry(() => shell.play(false, automatic, undefined, 'desert'), releasePending)
+  expect(holds).toBe(1)
   expect(shell.game.holdDraws).toBe(true)
   await vi.runAllTimersAsync()
   expect(shell.onPrepareWorldArrival).toHaveBeenCalledOnce()
   expect(shell.onWorldArrival).toHaveBeenCalledOnce()
+  if (automatic) {
+    expect(sessionNet).not.toHaveBeenCalled()
+    expect(shell.audio.roomArrival).not.toHaveBeenCalled()
+  } else expect(shell.audio.roomArrival).toHaveBeenCalledOnce()
+})
+
+it('reveals the fallback without a room arrival cue when a network join times out without a refusal', async () => {
+  const { shell } = flight()
+  Object.assign(shell, {
+    started: true, menuVisible: true, closeMenu: () => { shell.menuVisible = false },
+    sessionNet: () => ({ connected: false, arrivalPlacementPending: false, joinStatus: '' }),
+    onWorldArrival: vi.fn(),
+  })
+  await shell.enterWithoutFlight()
+  expect(shell.onWorldArrival).toHaveBeenCalledOnce()
+  expect(shell.audio.roomArrival).not.toHaveBeenCalled()
 })
 
 it('holds input and stages a changed world until its destination draws are ready', async () => {
@@ -448,6 +509,63 @@ it('ends covered entry and reports one loss when its pending pipelines reject', 
   expect(shell.closeMenu).toHaveBeenCalledOnce()
   expect(errors).not.toHaveBeenCalled()
   expect(warnings.mock.calls.filter(([line]) => String(line).includes('outstanding render pipelines'))).toHaveLength(1)
+})
+
+it.each(['complete', 'missing', 'throw', 'preset'])('covers both Jet gear states and the other bot before reveal (%s)', async outcome => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  if (outcome === 'throw') vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const scene = new Scene(), jet = new Mesh(), buggy = new Mesh(), gear = new MeshBasicMaterial()
+  const original = jet.material
+  const poses = [['up', jet, original], ['down', jet, gear], ['buggy', buggy, buggy.material]] as const
+  const confirmed = new Set<string>(), individual = new Set<string>()
+  let grouped = false, leaked = false
+  const bots: System = {
+    drawReliefFleet() {},
+    async warmClimbLooks(warm) {
+      leaked ||= scene.children.length !== 0 || jet.material !== original
+      for (const [key, actor, material] of poses) {
+        coverPose(warm, key, actor, draw => {
+          const saved = actor.material
+          actor.material = material
+          scene.add(actor)
+          try { draw(undefined, actor, key) }
+          finally { actor.removeFromParent(); actor.material = saved }
+        })
+      }
+    },
+  }
+  const stats = { render: { drawCalls: 0 } }
+  const backend = { parallel: true, createRenderPipeline() {}, draw(row: { key: string }, info: typeof stats) {
+    if (outcome === 'missing' && row.key === 'buggy') return
+    confirmed.add(row.key)
+    info.render.drawCalls++
+  } }
+  const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } }, render() {
+    if (scene.children.length > 1) {
+      grouped = true
+      if (outcome === 'throw') throw new Error('interrupted bot draw')
+    }
+    for (const [key, object, material] of poses) {
+      if (object.parent !== scene || object.material !== material) continue
+      if (scene.children.length === 1) individual.add(key)
+      const row = { key, scene, object, material, geometry: object.geometry, pipeline: {} }
+      backend.draw(row, stats)
+    }
+  } }
+  const game = Object.assign(Object.create(Game.prototype), {
+    scene, renderer, systems: [bots],
+    quality: { governor: { level: 2 }, settleCoveredPostBudget() {}, takePixelRatio() {} },
+  })
+  const shading = outcome !== 'preset'
+  const change = game.prepareManualQuality(() => {}, new AbortController().signal, undefined, false, shading ? vi.fn() : undefined)
+  await vi.advanceTimersByTimeAsync(30)
+  await change
+  expect(grouped).toBe(shading)
+  expect(outcome === 'complete' ? confirmed : individual).toEqual(new Set(poses.map(([key]) => key)))
+  expect(leaked).toBe(false)
+  expect(scene.children).toEqual([])
+  expect(jet.material).toBe(original)
 })
 
 it.each(['dispose', 'deadline'])('releases a cold manual change on %s and prevents a late draw', async reason => {

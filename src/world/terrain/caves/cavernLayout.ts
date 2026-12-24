@@ -18,16 +18,16 @@
  */
 import { type TerrainData, type TerrainPass, rimRadius } from '../generate'
 import { smoothstep, subSeed } from '../noise'
-import { distanceToPolyline } from '../raster'
+import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
   CAVERN_REACH, FLOOR_MARGIN, PIT_EDGE, type CavernArchetype, type CavernPlacement,
-  centreline, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, magmaBasinDrop, planDistance, toLocal, toWorld,
+  centreline, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, magmaBasinDrop, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
 } from './cavernShape'
 import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
-import { attachCavernBranches, findHillsideBurrows } from './hillsideBurrows'
+import { attachCavernBranches, attachCavernNetworkEnhancements, extendCavernDescent, findHillsideBurrows, isPreSierraSavedAlpine } from './hillsideBurrows'
 
 /**
  * Biomes that get carved hillside caverns and valley-to-valley through-mountain crystal tunnels
@@ -64,18 +64,22 @@ const nearCavernLocal = { s: 0, t: 0 }
 export function nearCavern(data: TerrainData, x: number, z: number, margin: number, belowRoofAt?: number): boolean {
   const caverns = data.caverns
   if (!caverns || caverns.length === 0) return false
-  for (const c of caverns) {
-    const dx = wrapDelta(x, c.centreX, data.size), dz = wrapDelta(z, c.centreZ, data.size)
-    if (dx * dx + dz * dz > (c.clearRadius + margin) * (c.clearRadius + margin)) continue
-    const cx = c.centreX - dx, cz = c.centreZ - dz
-    toLocal(c, cx, cz, nearCavernLocal)
-    if (planDistance(c, nearCavernLocal.s, nearCavernLocal.t) >= margin) continue
-    // From the entry portal to the exit portal (or chamber back), the hillside roofs the tunnel.
-    // A vehicle on top of the mountain is in daylight.
-    const insideSpan = nearCavernLocal.s >= c.portal && (c.exitPortal === undefined || nearCavernLocal.s <= c.exitPortal)
-    if (belowRoofAt === undefined || (insideSpan && belowRoofAt < groundBefore(c, data.cell, data.size / 2, cx, cz))) return true
-  }
+  for (const c of caverns) if (nearOneCavern(data, c, x, z, margin, belowRoofAt)) return true
   return false
+}
+
+/** nearCavern for one placement; the cavern family's plan test in the terrain inset registry (#762). */
+export function nearOneCavern(data: TerrainData, c: CavernPlacement, x: number, z: number, margin: number, belowRoofAt?: number): boolean {
+  if (!Number.isFinite(x + z + margin) || (belowRoofAt !== undefined && !Number.isFinite(belowRoofAt))) return false
+  const dx = wrapDelta(x, c.centreX, data.size), dz = wrapDelta(z, c.centreZ, data.size)
+  if (dx * dx + dz * dz > (c.clearRadius + margin) * (c.clearRadius + margin)) return false
+  const cx = c.centreX - dx, cz = c.centreZ - dz
+  toLocal(c, cx, cz, nearCavernLocal)
+  if (planDistance(c, nearCavernLocal.s, nearCavernLocal.t) >= margin) return false
+  // From the entry portal to the exit portal (or chamber back), the hillside roofs the tunnel.
+  // A vehicle on top of the mountain is in daylight.
+  const insideSpan = nearCavernLocal.s >= c.portal && (c.exitPortal === undefined || nearCavernLocal.s <= c.exitPortal)
+  return belowRoofAt === undefined || (insideSpan && belowRoofAt < groundBefore(c, data.cell, data.size / 2, cx, cz))
 }
 
 /**
@@ -84,6 +88,7 @@ export function nearCavern(data: TerrainData, x: number, z: number, margin: numb
  * the ground the join was built on, so the terrain mesh keeps its plain cells (cliffSubdivision.ts).
  */
 export function nearWeldedRock(data: TerrainData, x: number, z: number): boolean {
+  if (!Number.isFinite(x + z)) return false
   // Bare terrain data (a tool or a test with heights alone) has no settings, and no caves.
   if (!data.settings?.caves) return false
   if (nearCavern(data, x, z, CAVERN_REACH + data.cell)) return true
@@ -124,7 +129,7 @@ function clearOfEverything(data: TerrainData, x: number, z: number): boolean {
     const b = r.bounds
     if (x >= b.minX - pad && x <= b.maxX + pad && z >= b.minZ - pad && z <= b.maxZ + pad) {
       const minR = r.cascade ? r.width * 0.5 + 48 : r.width * 0.5 + 34
-      if (distanceToPolyline(r.points, false, x, z) < minR) return false
+      if (distanceToPolylineCapped(r.points, false, x, z, minR) < minR) return false
     }
     if (r.source && !far(r.source.x, r.source.z, r.source.radius + 36)) return false
     if (r.pool && !far(r.pool.x, r.pool.z, r.pool.radius + 36)) return false
@@ -133,7 +138,7 @@ function clearOfEverything(data: TerrainData, x: number, z: number): boolean {
   if (data.monument && !far(data.monument.x, data.monument.z, data.monument.radius + 60)) return false
   for (const a of data.architectures ?? []) if (!far(a.x, a.z, a.radius * a.scale + 60)) return false
   for (const a of data.arches ?? []) if (!far(a.x, a.z, a.halfSpan + 60)) return false
-  for (const sb of data.spaceBases ?? []) if (!far(sb.x, sb.z, sb.footprintRadius + 50)) return false
+  for (const sb of data.spaceBases ?? []) if (!far(sb.x, sb.z, Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 50)) return false
   for (const cave of data.caves ?? []) if (!far(cave.x, cave.z, cave.clearRadius + 50)) return false
   return true
 }
@@ -163,8 +168,17 @@ export function findCavernSite(data: TerrainData, existing: readonly CavernPlace
     ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
   }
 
+  const n = data.resolution, invCell = 1 / data.cell
+  const roadDist = data.roadDist
   for (let z = -half + edge; z <= half - edge; z += STEP) {
+    const iz = Math.min(n - 1, Math.max(0, Math.round((z + half) * invCell)))
+    const rdRow = iz * n
     for (let x = -half + edge; x <= half - edge; x += STEP) {
+      // O(1) road-corridor pre-check: clearOfEverything checks roadDist < 34 at ls = ±6, li = 0
+      // (within 6 m of mouth); by the parallelogram law min(d(-6), d(+6)) <= sqrt(d^2 + 36), so
+      // roadDist < 31 (allowing half-cell grid rounding) guarantees clearOfEverything rejects.
+      const ix = Math.min(n - 1, Math.max(0, Math.round((x + half) * invCell)))
+      if (roadDist[rdRow + ix] < 31) continue
       const g = s.heightAt(x, z)
       if (g < 12 || g > maxG) continue
       const gx = (s.heightAt(x + 6, z) - s.heightAt(x - 6, z)) / 12
@@ -267,6 +281,22 @@ interface TunnelArchetypeSpec {
   bendMag: number
   minOverburden: number
   maxGrade: number
+}
+
+const GRAND_CATHEDRAL_EPIC_SPEC: TunnelArchetypeSpec = {
+  archetype: 'grand-cathedral',
+  seedSalt: 6621,
+  minLen: 155,
+  maxLen: 255,
+  tunnelHalf: 6.2,
+  tunnelHeight: 12.2,
+  chamberLong: 26,
+  chamberWide: 22,
+  chamberHeight: 21.5,
+  apron: 12,
+  bendMag: 14,
+  minOverburden: 8.5,
+  maxGrade: 0.11,
 }
 
 const GRAND_CATHEDRAL_SPEC: TunnelArchetypeSpec = {
@@ -406,7 +436,14 @@ function findThroughTunnel(
     ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
   }
 
+  const n = data.resolution, invCell = 1 / data.cell
+  const roadDist = data.roadDist
   for (const [x, z] of searchPoints(half, edge, STEP, around)) {
+    // O(1) road-corridor pre-check: clearOfEverything checks roadDist < 34 at ls = -6 and +8, li = 0;
+    // roadDist < 26 at the entry mouth guarantees clearOfEverything will reject.
+    const ix = Math.min(n - 1, Math.max(0, Math.round((x + half) * invCell)))
+    const iz = Math.min(n - 1, Math.max(0, Math.round((z + half) * invCell)))
+    if (roadDist[iz * n + ix] < 26) continue
     const gA = s.heightAt(x, z)
     if (gA < 6 || gA > maxG) continue
     const gx = (s.heightAt(x + 8, z) - s.heightAt(x - 8, z)) / 16
@@ -588,11 +625,20 @@ export function findMountainTunnels(data: TerrainData, existing: readonly Cavern
     for (const step of steps.slice(1)) for (const t of tries) { const r = t(step, around); if (r) return r }
     return null
   }
-  const grand = first([24, 12, 8], [
-    (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar),
-    (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar),
-    (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar),
-  ])
+  const preSierra = isPreSierraSavedAlpine(data.settings)
+  const grandSpecs: ((step: number, around?: readonly [number, number][]) => CavernPlacement | null)[] = preSierra
+    ? [
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar),
+    ]
+    : [
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_EPIC_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar),
+    ]
+  const grand = first([24, 12, 8], grandSpecs)
   if (grand) {
     placed.push(grand)
     all.push(grand)
@@ -632,11 +678,15 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
   const isOutlet = isSpringOutlet(c)
   const floorMargin = isOutlet ? 1 : FLOOR_MARGIN
   const pitEdge = isOutlet ? 6 : PIT_EDGE
-  for (let iz = iz0; iz <= iz1; iz++) {
+  // Nearly every cell of this square is far from the cavity; the boxes answer those (#840).
+  const near = planReachBoxes(c, CAVERN_REACH)
+  const [jx0, jz0, jx1, jz1] = planReachWindow(c, near, cell, half, ix0, iz0, ix1, iz1)
+  for (let iz = jz0; iz <= jz1; iz++) {
     const wz = -half + iz * cell
-    for (let ix = ix0; ix <= ix1; ix++) {
+    for (let ix = jx0; ix <= jx1; ix++) {
       const wx = -half + ix * cell
       toLocal(c, wx, wz, local)
+      if (outsidePlanReach(near, local.s, local.t)) continue
       const d = planDistance(c, local.s, local.t)
       if (d >= CAVERN_REACH) continue
       const i = iz * n + ix
@@ -674,17 +724,22 @@ export const cavernPass: TerrainPass = {
       const site = findCavernSite(data, placed)
       if (site) {
         attachCavernBranches(data, sampler, site, placed)
-        carveCavern(data, site)
-        placed.push(site)
+        const cavern = extendCavernDescent(data, sampler, site, placed)
+        attachCavernNetworkEnhancements(data, sampler, cavern, placed)
+        carveCavern(data, cavern)
+        placed.push(cavern)
       }
       const tunnels = findMountainTunnels(data, placed)
       for (const t of tunnels) {
+        attachCavernBranches(data, sampler, t, placed)
+        attachCavernNetworkEnhancements(data, sampler, t, placed)
         carveCavern(data, t)
         placed.push(t)
       }
       const volcanoChambers = findVolcanoChambers(data, placed)
       for (const vc of volcanoChambers) {
         attachCavernBranches(data, sampler, vc, placed)
+        attachCavernNetworkEnhancements(data, sampler, vc, placed)
         carveCavern(data, vc)
         placed.push(vc)
       }

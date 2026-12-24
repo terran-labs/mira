@@ -4,6 +4,7 @@ import { mergedSurfaces } from '../skins/mergeStatic'
 import { defineParam, params } from '../../../shared/params'
 import { retire } from '../../core/retire'
 import { applyCurve } from '../../world/curve'
+import { inheritWaterHalf } from '../../world/water/sideOfSurface'
 import { isMovingBatchHandle } from '../jetgen/MovingBatch'
 import { arrivalSilhouette, rideAuthoredMaterials } from './arrivalLook'
 import { pickEnergyTint } from './energyTint'
@@ -200,6 +201,41 @@ export function applyInlineRideFade<M extends T.NodeMaterial>(material: M, blend
  *   plumes, Zorbs) fading smoothly inline inside `scenePass`.
  * - At 0%: hides all vehicle parts cleanly and turns off the isolated hull overlay pass.
  */
+// Three r187 NodeMaterial.prototype.copy walks prototype accessors and hits the deprecated
+// iridescenceThicknessRange getter/setter on MeshPhysicalMaterial. Clone physical node materials
+// with the same property transfer while skipping that deprecated accessor (#408).
+function cloneMaterialSafe(original: T.Material): T.Material {
+  if (!(original instanceof T.MeshPhysicalNodeMaterial)) return original.clone()
+  const Ctor = original.constructor as new () => T.MeshPhysicalNodeMaterial
+  const copy = new Ctor()
+  const target = copy as unknown as Record<string, unknown>
+  const source = original as unknown as Record<string, unknown>
+  for (let proto = Object.getPrototypeOf(copy); proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) {
+    const descriptors = Object.getOwnPropertyDescriptors(proto)
+    for (const property in descriptors) {
+      if (property === 'iridescenceThicknessRange') continue
+      if (descriptors[property].set !== undefined && source[property] !== undefined) {
+        const value = source[property]
+        const current = target[property] as { copy?: (v: unknown) => void } | undefined
+        if (current && typeof current.copy === 'function') current.copy(value)
+        else target[property] = value
+      }
+    }
+  }
+  for (const property in copy) {
+    if (/^(?:is[A-Z]|_)|^(?:id|uuid|version|type|userData|clippingPlanes)$/.test(property)) continue
+    if (target[property] !== undefined && source[property] !== undefined) {
+      const value = source[property]
+      const current = target[property] as { copy?: (v: unknown) => void } | undefined
+      if (current && typeof current.copy === 'function') current.copy(value)
+      else target[property] = value
+    }
+  }
+  copy.clippingPlanes = original.clippingPlanes ? original.clippingPlanes.map(plane => plane.clone()) : null
+  copy.userData = JSON.parse(JSON.stringify(original.userData))
+  return copy
+}
+
 export class RideVehicleLook {
   private readonly alpha = uniform(1)
   private readonly centreClear = uniform(0)
@@ -248,7 +284,8 @@ export class RideVehicleLook {
     if (original.userData.rideFadeInline === true) return original
     let fade = this.fades.get(original)
     if (fade) return fade
-    fade = original.clone()
+    fade = cloneMaterialSafe(original)
+    inheritWaterHalf(original, fade)
     fade.transparent = true
     fade.depthWrite = false
     fade.forceSinglePass = true

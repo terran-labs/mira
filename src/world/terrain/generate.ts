@@ -25,6 +25,9 @@
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestPass } from './forest'
+import { sierraBasinPass } from './glacialBasin'
+import { usesGlacialBasinPasses } from './worldTraits'
+import { cliffShelterPass } from './caves/cliffShelter'
 import { type MonumentPlacement, monumentPass } from './monumentLayout'
 import { type ArchPlacement, archPass } from './archLayout'
 import { type ArchitecturePlacement, architecturePass } from './architectureLayout'
@@ -32,13 +35,19 @@ import { type SpaceBasePlacement, spaceBasesPass } from '../architecture/spaceBa
 import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import { archipelagoCascadesPass } from './archipelagoCascades'
 import type { CavernPlacement } from './caves/cavernShape'
+import type { WaterBody } from '../water/waterBody'
+import { type InlandLake, inlandLakesPass } from './inlandLakes'
 import { cavernPass } from './caves/cavernLayout'
 import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
+import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
+import { alpineLandformPass } from './alpineLandform'
+import { alpineGeomorphPass } from './alpineGeo/pass'
 import { type Road, roadsPass } from './roads'
-import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, hasMarsOceans, massifArchetype, type TerrainSettings } from './settings'
+import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
+import type { FireHistory } from './fireHistory'
 import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianGeology, obsidianCleavageProfile, type BadlandsProvinces, type KalraithObsidianGeology } from './regionalGeology'
 import { tileSize } from '../../../shared/protocol'
 import { type Isle, type Peak, isleMask, peaksHeight, peaksVolcanic, placeIsles, placePeaks, wrapDelta } from './landforms'
@@ -323,20 +332,37 @@ export interface TerrainData {
   lava: LavaFeatures
   /** Fire, ember and smoke emitter positions, filled by the vents pass. See lava.ts. */
   vents: Vent[]
-  /** Trees, four numbers each: x, y, z, scale. Filled by the forest pass. See forest.ts. */
+  /** Trees, five numbers each: x, y, z, scale, species. Filled by the forest pass. */
   trees: Float32Array
+  /** Each retained tree's accepted slot before grove compaction. Absent when slots are unchanged. */
+  treeOriginalSlots?: Uint16Array<ArrayBuffer>
   /** One seed-driven landmark placement for this world, if placed. See monument.ts. */
   monument?: MonumentPlacement | null
   /** Seed-driven mountain spring caves placed at non-overflow river sources. See springCaves.ts. */
   caves?: SpringCavePlacement[]
   /** The prototype cavern cut into a hillside, with the ground it replaced. See caves/cavernLayout.ts. */
   caverns?: CavernPlacement[]
+  /**
+   * The world's bodies of water, listed outright by a pass that makes them (the inland lakes).
+   * Absent on worlds whose bodies are derived from their sea, lake and pools (water/waterBody.ts).
+   */
+  waterBodies?: WaterBody[]
+  /** A landlocked world's lakes and tarns (inlandLakes.ts), also among its pools. */
+  inlandLakes?: InlandLake[]
   /** Seed-driven natural stone and ice arches placed across terrain and roads. See archLayout.ts. */
   arches?: ArchPlacement[]
   /** Seed-driven secondary monolith architecture and angular ramps. See architectureLayout.ts. */
   architectures?: ArchitecturePlacement[]
   /** Seed-driven procedural sci-fi space bases & biosphere domes (#542). See architecture/spaceBaseLayout.ts. */
   spaceBases?: SpaceBasePlacement[]
+  /** Surveyed #762 driving corridor and physical approach lake on the opt-in Alpine seed. */
+  alpineAscent?: AlpineAscentRegion
+  /**
+   * Fire's eruption history (#685): old ash, folded glass at selected vents and young downhill
+   * basalt, read off the finished ground and lava. Built on demand (buildFireHistory) only while its
+   * trial layer is turned up; undefined until then, null on every other world. See fireHistory.ts.
+   */
+  fireHistory?: FireHistory | null
   /** Milliseconds spent in each pass, for profiling. */
   timings: Record<string, number>
 }
@@ -351,6 +377,8 @@ export interface GenerateOptions {
   resolution?: number
   /** Replace the pass list (tests, future features). Defaults to defaultPasses(). */
   passes?: TerrainPass[]
+  /** Called as each pass finishes, with its name: the terrain worker reports it is still at work (#840). */
+  onPass?: (name: string) => void
 }
 
 // ---------------------------------------------------------------------------------------
@@ -465,8 +493,15 @@ function islandMask(L: TerrainLayout, s: TerrainSettings, x: number, z: number, 
   const cont = 1 - (field(F.continent) + 0.12 * wobble - L.continentLevel) * 4
   // Continents keep clear of the volcano and its ring road.
   const strait = cont + smoothstep(L.islandRadius * 0.75, L.islandRadius * 0.45, r) * 2
-  return strait < rr ? strait : rr
+  const mask = strait < rr ? strait : rr
+  return isLandlocked(s) && mask > LANDLOCKED_MASK ? LANDLOCKED_MASK : mask
 }
+
+/**
+ * The island mask a landlocked world holds at, at most: inland (whole land below 0.7), with the
+ * relief bands that ring a coast (massifs, spires) standing all the way round.
+ */
+const LANDLOCKED_MASK = 0.7
 
 /**
  * How high the continent noise must reach to be land, chosen so the asked share of this
@@ -816,10 +851,14 @@ function craterFieldWithTable(x: number, z: number, cell: number, tbl: CraterTab
       if (d2 >= 2.56) continue
       const metres = radiusArr[o] * cell
       if (d2 < 1) {
-        sum += metres * (-0.2 * (1 - d2) + 0.055 * d2 * d2)
+        // Dust-filled flatter inner floor rising into steeper terraced rim walls and a crisp crest.
+        const bowl = Math.max(0, (d2 - 0.18) / 0.82)
+        const floorDip = -0.21 * (1 - bowl * bowl)
+        const rimLift = 0.072 * d2 * d2 * d2
+        sum += metres * (floorDip + rimLift)
       } else {
         const out = smoothstep(1.6, 1.0, Math.sqrt(d2))
-        sum += metres * 0.055 * out * out
+        sum += metres * 0.072 * out * out
       }
     }
   }
@@ -1152,6 +1191,8 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
   } else {
     rr = islandMask(L, s, x, z, r)
   }
+  // A landlocked world is land all the way round (settings.ts terrainLandlocked).
+  if (isLandlocked(s) && rr > LANDLOCKED_MASK) rr = LANDLOCKED_MASK
   const land = smoothstep(1.0, 0.7, rr)
   let h = -SEA_DEPTH * smoothstep(1.0, 1.4, rr) + SPAWN_LEVEL * land
   if (rr > 1.16) {
@@ -1233,7 +1274,7 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
           if (clear <= 0) break
         }
       }
-      const dx = x - p.x
+      const dx = wrapDelta(x, p.x, worldSize)
       const dz = ctx ? ctx.spawnDz[i] : wrapDelta(z, p.z, worldSize)
       const d2 = dx * dx + dz * dz
       if (d2 < 150 * 150) {
@@ -1370,7 +1411,7 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
   if (offRing < SPAWN_BLEND_RADIUS && offRing > -SPAWN_BLEND_RADIUS) {
     for (let i = 0; i < L.spawns.length; i++) {
       const p = L.spawns[i]
-      const dx = x - p.x
+      const dx = wrapDelta(x, p.x, worldSize)
       const dz = ctx ? ctx.spawnDz[i] : wrapDelta(z, p.z, worldSize)
       const d2 = dx * dx + dz * dz
       if (d2 < SPAWN_BLEND_RADIUS * SPAWN_BLEND_RADIUS) {
@@ -1483,7 +1524,20 @@ export const shapePass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, roadsPass, lavaPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, forestPass]
+  return [shapePass, alpineGeomorphPass, roadsPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass]
+}
+
+/**
+ * Resolve the terrain generation pass pipeline for a world's landform traits.
+ * Enclosed glacial basins use the basin + cliff-shelter + forest pipeline so craters,
+ * spillways and radial island roads do not cut through the lakebed; all other worlds
+ * run `defaultPasses()`.
+ */
+export function passesForWorld(data: Pick<TerrainData, 'settings'>): TerrainPass[] {
+  // Revisions 0 and 1 of the glacial basin keep their own pipeline, so their saves keep their ground.
+  // From revision 2 an Alpine world runs the core planetary generator (#762, the owner).
+  if (usesGlacialBasinPasses(data)) return [sierraBasinPass, cliffShelterPass, forestPass]
+  return defaultPasses()
 }
 
 /** Only for profiling: never feeds into heights. */
@@ -1515,10 +1569,13 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     spaceBases: [],
     layout, timings,
   }
-  for (const pass of options.passes ?? defaultPasses()) {
+  // Composed through `passesForWorld(data)` from core world traits (rev 0 & rev 1 identical).
+  const passes = options.passes ?? passesForWorld(data)
+  for (const pass of passes) {
     t = now()
     pass.run(data)
     timings[pass.name] = now() - t
+    options.onPass?.(pass.name)
   }
   // The sea renderer, maps and vehicle effects use the world's actual dry setting.
   data.settings.dry = settings.dry

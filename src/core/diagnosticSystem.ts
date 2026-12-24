@@ -1,8 +1,9 @@
 import type { PerformanceSnapshot } from './performance'
-import { LEVELS, frameCapHz, type GovernorReason } from './quality'
+import { LEVELS, effectiveFrameCapHz, type GovernorReason } from './quality'
 import { channel } from './channel'
 import { thermalText } from './thermal'
 import { params } from '../../shared/params'
+import { keepVelocityMissing } from '../fx/post/keepVelocity'
 
 declare const __MIRA_BUILD__: string | undefined
 declare const __MIRA_FREEZE_ID__: string | null | undefined
@@ -187,6 +188,7 @@ export function systemReportLines(snapshot: PerformanceSnapshot | null, renderSi
   const previews = betaPreviewSummary()
   if (previews !== undefined) lines.push(`In preview on beta: ${previews}`)
   if (environment?.deviceLost) lines.push('Graphics device or context loss recorded')
+  if (keepVelocityMissing()) lines.push('Plasma light: antialiasing hook missing, lit ground may look jagged')
   if (snapshot) {
     const quality = snapshot.quality
     const level = LEVELS[quality.level]?.name ?? unavailable
@@ -194,7 +196,8 @@ export function systemReportLines(snapshot: PerformanceSnapshot | null, renderSi
     const reason = mapped(qualityReasons, snapshot.qualityReason) ?? unavailable
     lines.push(`Graphics quality: ${level} (level ${quality.level}); auto ${quality.auto ? 'on' : 'off'}; level ${snapshot.levelPinned ? 'pinned' : 'unpinned'}`)
     lines.push(`Quality easing: ${easing}; rung ${quality.rung + 1} of ${quality.rungs}; target ${quality.targetFps} FPS`)
-    lines.push(`Display refresh: ${snapshot.displayHz ? `${snapshot.displayHz} Hz` : 'Measuring'}; frame rate cap ${frameCapHz() > 0 ? `${frameCapHz()} FPS` : 'none'}`)
+    const cap = effectiveFrameCapHz()
+    lines.push(`Display refresh: ${snapshot.displayHz ? `${snapshot.displayHz} Hz` : 'Measuring'}; frame rate cap ${cap > 0 ? `${cap} FPS` : 'none'}`)
     lines.push(`Thermal (host): ${thermalText()}`)
     lines.push(`Quality reason: ${reason}; automatic changes ${amount(snapshot.qualityChanges, 0, Number.MAX_SAFE_INTEGER)}; level changes ${amount(snapshot.qualityLevelChanges, 0, Number.MAX_SAFE_INTEGER)}`)
   } else {

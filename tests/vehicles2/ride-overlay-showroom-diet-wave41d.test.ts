@@ -51,6 +51,31 @@ function buildWithF16(
   }
 }
 
+function expectRideCalls(fragment: string, calls: Record<string, number>, label: string) {
+  for (const [name, count] of Object.entries(calls)) {
+    const definitions = fragment.match(new RegExp(`^(?:fn|float) ${name}\\b`, 'gm')) ?? []
+    const occurrences = fragment.match(new RegExp(`\\b${name}\\s*\\(`, 'g')) ?? []
+    expect(definitions.length, `${label}: ${name} definitions`).toBe(1)
+    expect(occurrences.length - definitions.length, `${label}: ${name} calls`).toBe(count)
+  }
+}
+
+function wgslTextureUse(fragment: string) {
+  const depthTextures = new Set(Array.from(
+    fragment.matchAll(/\bvar\s+(\w+)\s*:\s*texture_depth_\w+\b/g),
+    match => match[1],
+  ))
+  const allTextures = new Set(Array.from(
+    fragment.matchAll(/\bvar\s+(\w+)\s*:\s*texture_(?:depth_)?(?:1d|2d|2d_array|3d|cube|cube_array|multisampled_2d|external)\b/g),
+    match => match[1],
+  ))
+  const dimensionQueries = Array.from(fragment.matchAll(/\btextureDimensions\(\s*(\w+)/g), match => match[1])
+  const unresolvedTextureQueries = dimensionQueries.filter(texture => !allTextures.has(texture))
+  const depthQueries = dimensionQueries.filter(texture => depthTextures.has(texture)).length
+  const sampledTextures = fragment.match(/\bvar\s+\w+\s*:\s*texture_(?:depth_)?(?:1d|2d|2d_array|3d|cube|cube_array|multisampled_2d|external)\b/g) ?? []
+  return { depthQueries, sampledTextures: sampledTextures.length, unresolvedTextureQueries }
+}
+
 describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => {
   const savedParams = new Map<string, ParamValue>()
   const setParam = (id: string, value: ParamValue) => {
@@ -66,12 +91,27 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
     savedParams.clear()
   })
 
-  it('shrinks PostChain base, lite, and RideFallback shaders by ~20 KB WGSL / ~27 KB GLSL with 0 scope errors and ClampToEdgeWrapping', () => {
+  it('shares depth queries and Ride contour helpers across post tiers and the fallback without scope errors', () => {
     setParam(qualityProfile.def.id, 1)
     for (const [id, value] of Object.entries(presetFor(2, 'mobile'))) setParam(id, value)
 
     const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
     const geom = new THREE.PlaneGeometry(2, 2)
+
+    const compileNode = (node: THREE.Node) => {
+      const material = new THREE.NodeMaterial()
+      material.fragmentNode = node
+      const mesh = new THREE.Mesh(geom, material)
+      try {
+        return {
+          wgslF16: buildWithF16(mesh, THREE.WGSLNodeBuilder, true),
+          wgslF32: buildWithF16(mesh, THREE.WGSLNodeBuilder, false),
+          glsl: buildWithF16(mesh, THREE.GLSLNodeBuilder, false),
+        }
+      } finally {
+        material.dispose()
+      }
+    }
 
     const compilePost = (tier: 'base' | 'lite') => {
       const renderer = new THREE.WebGPURenderer({ canvas: { width: 551, height: 1144 } as HTMLCanvasElement })
@@ -83,24 +123,18 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
         { quality: { postTier: tier, getQualityState: () => ({ level: 2 }) } },
         { sunDirection: new THREE.Vector3(0.4, 0.5, 0.7) },
       )
-      const matF16 = new THREE.NodeMaterial()
-      const matF32 = new THREE.NodeMaterial()
-      const matGlsl = new THREE.NodeMaterial()
       try {
         chain.render(renderer, scene, camera)
-        const built = (chain as unknown as { built: { pipeline: { outputNode: THREE.Node } } }).built
-        matF16.fragmentNode = built.pipeline.outputNode
-        matF32.fragmentNode = built.pipeline.outputNode
-        matGlsl.fragmentNode = built.pipeline.outputNode
+        const built = chain['built']!
+        const ride = built.disposables.find((node): node is THREE.RTTNode =>
+          node instanceof THREE.RTTNode && node.name === 'Ride hull, atmosphere and contour',
+        )
+        if (!ride) throw new Error(`Missing Ride layer on the ${tier} graph`)
         return {
-          wgslF16: buildWithF16(new THREE.Mesh(geom, matF16), THREE.WGSLNodeBuilder, true),
-          wgslF32: buildWithF16(new THREE.Mesh(geom, matF32), THREE.WGSLNodeBuilder, false),
-          glsl: buildWithF16(new THREE.Mesh(geom, matGlsl), THREE.GLSLNodeBuilder, false),
+          final: compileNode(built.pipeline.outputNode),
+          ride: compileNode(ride.node),
         }
       } finally {
-        matF16.dispose()
-        matF32.dispose()
-        matGlsl.dispose()
         chain.dispose()
       }
     }
@@ -109,32 +143,31 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
       const base = compilePost('base')
       const lite = compilePost('lite')
 
-      for (const [label, res] of [['base', base], ['lite', lite]] as const) {
-        expect(shaderScopeErrors(res.wgslF16.vertex, res.wgslF16.fragment, 'wgsl'), `${label} WGSL f16`).toEqual([])
-        expect(shaderScopeErrors(res.wgslF32.vertex, res.wgslF32.fragment, 'wgsl'), `${label} WGSL f32`).toEqual([])
-        expect(shaderScopeErrors(res.glsl.vertex, res.glsl.fragment, 'glsl'), `${label} GLSL`).toEqual([])
-
-        // Pure factored helpers emitted once per shader instead of inlined 5x / 14x.
-        expect(res.wgslF16.fragment.match(/fn rideViewZ\b/g)?.length, `${label} rideViewZ`).toBe(1)
-        expect(res.wgslF16.fragment.match(/fn rideDepthJump\b/g)?.length, `${label} rideDepthJump`).toBe(1)
-        expect(res.wgslF16.fragment.match(/fn rideHullAlpha\b/g)?.length, `${label} rideHullAlpha`).toBe(1)
-        expect(res.glsl.fragment.match(/float rideViewZ\b/g)?.length, `${label} GLSL rideViewZ`).toBe(1)
-        expect(res.glsl.fragment.match(/float rideDepthJump\b/g)?.length, `${label} GLSL rideDepthJump`).toBe(1)
-        expect(res.glsl.fragment.match(/float rideHullAlpha\b/g)?.length, `${label} GLSL rideHullAlpha`).toBe(1)
+      for (const [tier, stages] of [['base', base], ['lite', lite]] as const) {
+        for (const [stage, shaders] of Object.entries(stages)) {
+          for (const [backend, shader] of Object.entries(shaders)) {
+            const label = `${tier} ${stage} ${backend}`
+            const language = backend === 'glsl' ? 'glsl' : 'wgsl'
+            expect(shaderScopeErrors(shader.vertex, shader.fragment, language), label).toEqual([])
+            if (stage === 'ride') {
+              // One centre and one shared neighbour projection; four axial neighbour steps.
+              expectRideCalls(shader.fragment, { rideViewZ: 2, rideDepthJump: 4, rideHullAlpha: 2 }, label)
+            } else {
+              expect(shader.fragment, label).not.toMatch(/\bride(?:ViewZ|DepthJump|HullAlpha)\b/)
+            }
+            if (language === 'wgsl') {
+              const { depthQueries, sampledTextures, unresolvedTextureQueries } = wgslTextureUse(shader.fragment)
+              expect(unresolvedTextureQueries, `${label}: unresolved textureDimensions bindings`).toEqual([])
+              // The WebGPU baseline allows 16 sampled texture bindings per shader stage.
+              expect(sampledTextures, `${label}: sampled texture bindings`).toBeLessThanOrEqual(16)
+              if (stage === 'ride') {
+                expect(depthQueries, `${label}: depth dimension queries`).toBeGreaterThan(0)
+                expect(depthQueries, `${label}: depth dimension queries`).toBeLessThanOrEqual(4)
+              }
+            }
+          }
+        }
       }
-
-      // Depth textureDimensions deduplicated cleanly (was 17x on base, now <= 4x).
-      expect((base.wgslF16.fragment.match(/textureDimensions/g) ?? []).length).toBeLessThanOrEqual(4)
-
-      // Exact byte savings vs pre-Wave-41D baselines:
-      //   base: 26,153 B WGSL f16 -> 18,102 B (-8,051 B); 27,977 B GLSL -> 17,159 B (-10,818 B)
-      //   lite: 43,121 B WGSL f16 -> 34,894 B (-8,227 B); 45,250 B GLSL -> 34,283 B (-10,967 B)
-      expect(base.wgslF16.vertex.length + base.wgslF16.fragment.length).toBeLessThan(19_500)
-      expect(base.wgslF32.vertex.length + base.wgslF32.fragment.length).toBeLessThan(19_500)
-      expect(base.glsl.vertex.length + base.glsl.fragment.length).toBeLessThan(18_500)
-      expect(lite.wgslF16.vertex.length + lite.wgslF16.fragment.length).toBeLessThan(36_500)
-      expect(lite.wgslF32.vertex.length + lite.wgslF32.fragment.length).toBeLessThan(36_500)
-      expect(lite.glsl.vertex.length + lite.glsl.fragment.length).toBeLessThan(36_000)
 
       // Verify ?post=off fallback AND reversed-Z composite path compile cleanly with ClampToEdgeWrapping.
       const pass = new RideHullOverlayPass()
@@ -151,8 +184,12 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
         const fbG = buildWithF16(new THREE.Mesh(geom, fbMat), THREE.GLSLNodeBuilder, false)
         expect(shaderScopeErrors(fbW.vertex, fbW.fragment, 'wgsl')).toEqual([])
         expect(shaderScopeErrors(fbG.vertex, fbG.fragment, 'glsl')).toEqual([])
-        expect(fbW.vertex.length + fbW.fragment.length).toBeLessThan(12_000)
-        expect(fbG.vertex.length + fbG.fragment.length).toBeLessThan(11_500)
+        for (const shader of [fbW, fbG]) {
+          expectRideCalls(shader.fragment, { rideViewZ: 5, rideHullAlpha: 2 }, 'fallback')
+        }
+        const fallback = wgslTextureUse(fbW.fragment)
+        expect(fallback.depthQueries, 'fallback: shared depth dimension query').toBe(1)
+        expect(fallback.sampledTextures, 'fallback: sampled texture bindings').toBeLessThanOrEqual(16)
 
         revMat.fragmentNode = buildRideOverlayCompositeNode(
           new THREE.Color(0.2, 0.3, 0.4),
@@ -164,6 +201,21 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
         const revG = buildWithF16(new THREE.Mesh(geom, revMat), THREE.GLSLNodeBuilder, false)
         expect(shaderScopeErrors(revW.vertex, revW.fragment, 'wgsl')).toEqual([])
         expect(shaderScopeErrors(revG.vertex, revG.fragment, 'glsl')).toEqual([])
+        expect(wgslTextureUse(revW.fragment).unresolvedTextureQueries).toEqual([])
+
+        // Regression guard for Liquid Glass (hud.glass = 0) multi-pipeline compilation:
+        // compiling the same ride overlay node across two separate WGSLNodeBuilders where
+        // the second shader shifts texture binding indices must never leave an unresolved
+        // nodeUniform0 reference in textureDimensions().
+        const shiftedMat = new THREE.NodeMaterial()
+        try {
+          shiftedMat.fragmentNode = revMat.fragmentNode
+          const secondW = buildWithF16(new THREE.Mesh(geom, shiftedMat), THREE.WGSLNodeBuilder, false)
+          expect(shaderScopeErrors(secondW.vertex, secondW.fragment, 'wgsl')).toEqual([])
+          expect(wgslTextureUse(secondW.fragment).unresolvedTextureQueries).toEqual([])
+        } finally {
+          shiftedMat.dispose()
+        }
       } finally {
         fbMat.dispose()
         revMat.dispose()

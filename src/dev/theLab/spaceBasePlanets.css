@@ -1,0 +1,24 @@
+.sb-bench .sb-planet-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
+.sb-bench #sb-studies-link {
+  grid-column: 1 / -1;
+  min-height: 0;
+  margin: 0;
+}
+
+.sb-bench #sb-featured:disabled {
+  background: none;
+  border-color: transparent;
+  color: #f1dfbd;
+  cursor: default;
+}
+
+.sb-bench #sb-world-note { line-height: 1.45 }
+
+@media (pointer: coarse) {
+  .sb-bench .sb-planet-row > *, .sb-bench #sb-featured, .sb-bench #sb-world { min-height: 44px }
+}

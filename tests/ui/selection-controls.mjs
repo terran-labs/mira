@@ -16,7 +16,8 @@ for(const device of ['iPhone 14','iPad Pro 11 landscape']) {
   page.on('pageerror',e=>errors.push(e.message))
   await page.goto(`${serverUrl('selection-controls')}?room=selection-controls-${Date.now()}`)
   await page.locator('.boot-veil').waitFor({state:'hidden',timeout:120000})
-  await page.waitForFunction(()=>window.mira?.game.tick>25)
+  // Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the galaxy's own renderer instead (#745).
+  await page.waitForFunction(()=>window.mira?.shell?.galaxy?.live,null,{timeout:120000})
   const selectField=async(locator,value)=>{
    await locator.tap();await page.keyboard.press('Meta+A');await page.keyboard.type(value)
    assert.equal(await locator.inputValue(),value)
@@ -40,9 +41,9 @@ for(const device of ['iPhone 14','iPad Pro 11 landscape']) {
   await page.touchscreen.tap(world.x,world.y)
   await page.locator('.planet-card.is-pinned.is-shown .pc-enter').tap()
   await page.waitForFunction(()=>mira.shell.playing&&!mira.shell.dropping,null,{timeout:120000})
-  if(await page.locator('.world-inspector').isHidden())await page.locator('.inspector-toggle').tap()
-  await page.locator('.world-inspector').waitFor({state:'visible'})
-  await selectField(page.locator('.wi-search'),'time of day')
+  if(await page.locator('aside.world-inspector').isHidden())await page.locator('.inspector-toggle').tap()
+  await page.locator('aside.world-inspector').waitFor({state:'visible'})
+  await selectField(page.locator('aside.world-inspector .wi-search'),'time of day')
   const row=page.locator('.wi-row[data-id="sun.timeOfDay"]')
   await row.locator('.wi-num').tap()
   await selectField(row.locator('.wi-num-edit'),'12')
@@ -51,10 +52,10 @@ for(const device of ['iPhone 14','iPad Pro 11 landscape']) {
   await row.locator('input[type=range]').tap()
   assert.ok(await page.evaluate(()=>(visualViewport?.scale??1)<=1.01))
   await page.screenshot({path:`tests/ui/artifacts/selection-controls/${device.replaceAll(' ','-')}-editing.png`})
-  await page.locator('.wi-search').fill('');await page.locator('.wi-search').blur()
+  await page.locator('aside.world-inspector .wi-search').fill('');await page.locator('aside.world-inspector .wi-search').blur()
   // Panels hides while they are open (v26.11.2117): close them with the control a player has.
-  await page.locator('.world-inspector .wi-card.is-open > .wi-card-close, .world-inspector .panels-close').filter({visible:true}).first().tap()
-  await page.locator('.world-inspector').waitFor({state:'hidden'})
+  await page.locator('aside.world-inspector .wi-card.is-open > .wi-card-close, aside.world-inspector .panels-close').filter({visible:true}).first().tap()
+  await page.locator('aside.world-inspector').waitFor({state:'hidden'})
   const gear=page.locator('.gear-selector button:visible').first()
   if(await gear.count())await gear.tap()
   const drag=await page.evaluate(()=>{

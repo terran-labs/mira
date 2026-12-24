@@ -59,6 +59,26 @@ describe('the startup set the build counts', () => {
       expect(() => startupFiles(output)).toThrow(/Sun must be opened/)
     },
   )
+  it('selects only index.html in a unified multi-page bundle and ignores Lab entries', () => {
+    const output = bundle()
+    Object.assign(output['assets/index-AAAA1111.js'], { facadeModuleId: '/checkout/index.html', name: 'index' })
+    output['assets/lab/lab-LLLL1111.js'] = chunk('assets/lab/lab-LLLL1111.js', 'lab'.repeat(200), ['assets/three-CCCC3333.js'], {
+      isEntry: true,
+      facadeModuleId: '/checkout/lab.html',
+      name: 'lab',
+      modules: { '/checkout/src/dev/theLab/mount.ts': {} },
+    })
+    output['assets/lab/vehicle-lab-VVVV2222.js'] = chunk('assets/lab/vehicle-lab-VVVV2222.js', 'vlab'.repeat(150), ['assets/three-CCCC3333.js'], {
+      isEntry: true,
+      facadeModuleId: '/checkout/vehicle-lab.html',
+      name: 'vehicle-lab',
+      modules: { '/checkout/src/dev/vehicleLab/lab.ts': {} },
+    })
+    const files = startupFiles(output)
+    expect(files.has('assets/index-AAAA1111.js')).toBe(true)
+    expect(files.has('assets/lab/lab-LLLL1111.js')).toBe(false)
+    expect(files.has('assets/lab/vehicle-lab-VVVV2222.js')).toBe(false)
+  })
   it('writes the total into a slot of fixed width, and the veil adds up the same number from the emitted files', () => {
     const files: Map<string, number> = startupFiles(bundle())
     const page = `<head><script>${bootSetScript(files)}</script></head><body>${'p'.repeat(700)}</body>`

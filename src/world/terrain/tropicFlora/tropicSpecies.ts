@@ -1,0 +1,264 @@
+import * as T from 'three/webgpu'
+function random(seed: number) {
+  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+}
+
+const { sin, cos, PI } = Math,
+  tau = 2 * PI
+const V = T.Vector3,
+  C = T.Color
+const radial = (a: number, r: number, h: number) => new V(cos(a) * r, h, sin(a) * r)
+
+type Point = (u: number, v: number) => [T.Vector3, T.Color, number?]
+type Path = (t: number) => T.Vector3
+
+// Indexed patches share one material, including stems, pollen and luminous margins.
+class Surface {
+  pos: number[] = []
+  rgb: number[] = []
+  uv: number[] = []
+  botanics: number[] = []
+  faces: number[] = []
+  patch(n: number, m: number, tile: number, point: Point) {
+    const start = this.pos.length / 3
+    for (let j = 0; j <= m; j++)
+      for (let i = 0; i <= n; i++) {
+        const u = i / n,
+          v = j / m
+        const [p, c, l = 0] = point(u, v)
+        this.pos.push(...p.toArray())
+        this.rgb.push(...c.toArray())
+        this.uv.push(((tile % 2) + 0.006 + 0.988 * u) / 2, ((tile >> 1) + 0.006 + 0.988 * v) / 2)
+        this.botanics.push(tile === 2 ? 0 : 1, l)
+        if (i < n && j < m) {
+          const a = start + j * (n + 1) + i,
+            b = a + n + 1
+          this.faces.push(a, b, a + 1, b, b + 1, a + 1)
+        }
+      }
+  }
+  tube(n: number, m: number, path: Path, radius: (t: number) => number, color: number, light = 0, tile = 2) {
+    let axis = new V(0.77, 0.2, 0.6).normalize()
+    this.patch(n, m, tile, (u, t) => {
+      const d = path(Math.min(1, t + 0.001))
+        .sub(path(Math.max(0, t - 0.001)))
+        .normalize()
+      axis.addScaledVector(d, -axis.dot(d)).normalize()
+      const p = path(t).addScaledVector(axis.clone().applyAxisAngle(d, u * tau), radius(t))
+      return [p, new C(color).multiplyScalar(0.55 + 0.45 * t), light]
+    })
+  }
+  geometry() {
+    const g = new T.BufferGeometry()
+    for (const [key, array, size] of [
+      ['position', this.pos, 3],
+      ['color', this.rgb, 3],
+      ['uv', this.uv, 2],
+      ['botanics', this.botanics, 2],
+    ] as const)
+      g.setAttribute(key, new T.Float32BufferAttribute(array, size))
+    g.setIndex(this.faces)
+    g.computeVertexNormals()
+    return g
+  }
+}
+
+export const species = ['Sunscroll Tree Fern', 'Cathedral Fig', 'Tidewheel Lily Pad', 'Moonfire Lotus'] as const
+export function grow(kind: number, lod: number, seed = 802 + kind) {
+  const s = new Surface(),
+    rng = random(seed)
+  const q = (hero: number, mid: number, far: number) => [hero, mid, far][lod]
+  function spray(
+    o: T.Vector3,
+    a: number,
+    len: number,
+    rise: number,
+    fall: number,
+    width: number,
+    color: number,
+    tile: number,
+  ) {
+    s.patch(q(6, 4, 2), tile ? q(4, 2, 1) : q(13, 7, 4), tile, (u, t) => {
+      const x = u * 2 - 1
+      const p = o
+        .clone()
+        .add(radial(a, t * len, t * rise - t * t * fall - width * x * x * (0.15 + 0.25 * t)))
+        .add(radial(a + PI / 2, x * width, 0.14 * x * sin(t * 5)))
+      return [p, new C(color).multiplyScalar(0.38 + t * 0.85)]
+    })
+  }
+  if (kind === 0) {
+    const stem = (t: number) => new V(1.8 * t * t, 10 * t - 0.3, sin(t * 4) * 0.56)
+    s.tube(q(16, 9, 5), q(24, 12, 5), stem, (t) => 0.33 + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9, 0xc58852)
+    if (lod < 2)
+      for (let j = 0; j < q(38, 14, 0); j++) {
+        const t = 0.05 + j * 0.024
+        s.tube(
+          q(9, 6, 0),
+          2,
+          (u) => stem(t + u * 0.008),
+          (u) => 0.35 + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9 + 0.05 * sin(u * PI),
+          0xa47549,
+        )
+      }
+    const head = stem(1)
+    for (let i = 0; i < q(24, 19, 12); i++) {
+      const t = i / q(24, 19, 12),
+        a = i * 2.4,
+        l = 5.4 + rng() * 1.5 - 3.4 * t ** 3
+      spray(
+        head,
+        a,
+        l,
+        2.2 + 8 * t,
+        5.2 + 1.8 * t,
+        1.02 - 0.36 * t,
+        [0x21855b, 0x41aa51, 0x8cce38, 0xc9df3a][Math.floor(4 * t)],
+        0,
+      )
+    }
+    // A young frond starts as a tightly wound crozier.
+    for (let j = 0; j < q(3, 3, 1); j++) {
+      const a = (j * tau) / 3
+      const path = (t: number) => {
+        const b = Math.max(0, t - 0.48) * tau * 3.2,
+          r = 0.76 * Math.exp(-b * 0.19)
+        return head
+          .clone()
+          .add(
+            radial(a, Math.min(t, 0.48) * 3 + 0.76 - r * cos(b), Math.min(t, 0.48) * (10 - j * 1.6) + r * sin(b)),
+          )
+      }
+      s.tube(q(8, 5, 3), q(46, 21, 11), path, (t) => 0.115 - 0.07 * t, 0xffb228, 0.22, 3)
+    }
+  }
+  if (kind === 1) {
+    const bark = 0xb58058
+    s.tube(
+      q(15, 8, 5),
+      q(12, 6, 3),
+      (t) => new V(0.5 * sin(4 * t), t * 7, 0),
+      (t) => 0.64 + 1.2 * (1 - t) ** 4,
+      bark,
+    )
+    for (let i = 0; i < q(10, 8, 5); i++) {
+      const a = i * 2.4,
+        r = 4 + rng() * 1.7,
+        h = 5.4 + rng() * 1.6
+      const branch = (t: number) => radial(a, t * r, 3.1 + (h - 3.1) * t + sin(t * PI) * 0.67)
+      s.tube(q(8, 5, 3), q(7, 4, 2), branch, (t) => 0.58 - 0.48 * t, bark)
+      for (let j = 0; j < q(3, 2, 1); j++) {
+        const o = branch(0.9 - 0.22 * j)
+        const lean = 0.35 + rng() * 1.8
+        s.tube(
+          q(6, 4, 3),
+          q(9, 5, 2),
+          (t) =>
+            o
+              .clone()
+              .multiplyScalar(1 - 0.56 * sin(t * PI))
+              // Bend inward only in plan so the root never resurfaces through the sand.
+              .setY(o.y)
+              .add(radial(a + 0.5 * sin(t * 6 + j), lean * t, -(o.y + 0.6) * t)),
+          (t) => 0.1 + 0.21 * t ** 6 + 0.19 * (1 - t) ** 7,
+          bark,
+        )
+      }
+      for (let k = 0; k < q(4, 2, 0); k++) {
+        const p = branch(0.66 + rng() * 0.32),
+          l = 1.3 + rng() * 3
+        s.tube(
+          3,
+          4,
+          (t) => p.clone().add(radial(a + 0.8, 0.26 * sin(5 * t), -l * t)),
+          (t) => 0.04 - 0.036 * t,
+          0x91804b,
+        )
+      }
+      for (let k = 0; k < q(16, 12, 7); k++) {
+        const p = branch(1),
+          t = k / q(16, 12, 7)
+        p.y += t * 1.6
+        spray(
+          p,
+          k * 2.4 + a,
+          2.6 + rng() * 1.55,
+          1 + t * 3,
+          2.6,
+          1.24,
+          [0x157554, 0x30954e, 0x6eb637, 0xaecb36][Math.floor(t * 4)],
+          1,
+        )
+      }
+    }
+  }
+  if (kind === 2) {
+    const disk = (u: number, t: number) => {
+      const a = u * (tau - 0.28),
+        r = t * (1.64 + 0.026 * sin(13 * a) + 0.02 * cos(23 * a))
+      return radial(a, r, 0.061 + 0.027 * t * sin(a * 3) + 0.024 * t * Math.cos(a * 20) + 0.21 * t ** 24)
+    }
+    s.patch(q(160, 80, 36), q(24, 13, 5), 3, (u, t) => {
+      const c = new C(0x075d58).lerp(new C(0x7cba36), t ** 2)
+      if (t > 0.95) c.lerp(new C(0xe84921), 0.83)
+      return [disk(u, t), c, t > 0.99 ? 0.23 : 0]
+    })
+    for (let i = 0; i < q(20, 16, 0); i++) {
+      const u = (i * tau) / 20 / (tau - 0.28)
+      s.tube(
+        q(5, 3, 0),
+        q(16, 8, 0),
+        (t) => disk(u, t),
+        (t) => 0.021 - 0.016 * t,
+        0xcdda55,
+        0.14,
+        3,
+      )
+    }
+    s.tube(
+      q(6, 4, 3),
+      q(160, 60, 24),
+      (u) => disk(u, 1),
+      () => 0.021,
+      0xff9c38,
+      0.36,
+      3,
+    )
+  }
+  if (kind === 3) {
+    for (let i = 0; i < q(34, 26, 16); i++) {
+      const t = i / q(34, 26, 16),
+        a = i * 2.4,
+        len = 1.22 - 0.79 * t + rng() * 0.12
+      const h = 0.43 + 0.87 * t + rng() * 0.17
+      const width = 0.36 - 0.17 * t
+      s.patch(q(10, 6, 3), q(13, 8, 5), 3, (u, v) => {
+        const x = u * 2 - 1,
+          b = Math.sin(v * PI) ** 0.74
+        const p = radial(a, 0.07 + len * (v + 0.16 * b), 0.026 + h * v ** 1.65 + 0.14 * x * x * b + 0.15 * t).add(
+          radial(a + PI / 2, x * width * b, 0),
+        )
+        const c = new C(0xff8920)
+          .lerp(new C(0xffc9ec), Math.min(1, v * 3))
+          .lerp(new C(0xac055b), Math.min(1, v ** 2 + 0.25 * x * x))
+        if (v > 0.91) c.lerp(new C(0xffeeae), 0.64)
+        return [p, c, (0.105 + 0.63 * (1 - v) ** 2 + 0.22 * t) * (1 - 0.6 * x * x)]
+      })
+    }
+    for (let i = 0; i < q(40, 22, 5); i++) {
+      const a = i * 2.4,
+        r = 0.065 + rng() * 0.32,
+        h = 1.13 + rng() * 0.32 - r * 0.75
+      s.tube(
+        q(5, 3, 3),
+        q(8, 5, 2),
+        (t) => radial(a, r * t, 0.2 + h * t),
+        (t) => (t > 0.99 ? 0.006 : t > 0.84 ? 0.037 : 0.012),
+        0xff941d,
+        0.62,
+        3,
+      )
+    }
+  }
+  return s.geometry()
+}

@@ -9,12 +9,12 @@
  *  - velocity-scaled Dune personal energy shield (invisible when slow, scales with closing speed,
  *    deflects speeding vehicles, incoming plasma/laser bolts, and cushions high-speed cliff walls);
  *  - precipice squirrel-suit gliding + automatic hoverboard maglev landing cushion from a 45 m drop;
- *  - WGSL + GLSL `shaderScopeErrors` compile verification and `registerAcrossWater` draw-order checks.
+ *  - WGSL and GLSL scope checks, water split order and hoverboard detail changes.
  */
 import { createHash } from 'node:crypto'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
 import { newTrucks } from '../../shared/previewParams'
 import { encodeState, decodeState, cleanKind } from '../../shared/protocol'
@@ -23,10 +23,12 @@ import { createVehicle, VEHICLE_KINDS } from '../../src/vehicles'
 import { isVehicleSelectable, resolveInitialVehicleKind, setCreatorSession } from '../../src/vehicles/available'
 import { PLAY_VEHICLES, playVehicles } from '../../src/ui/VehicleChoice'
 import { Rey } from '../../src/vehicles/rey/Rey'
-import { REY_DEFAULT_ENERGY, REY_REST_HEIGHT, pickReyEnergyHex } from '../../src/vehicles/rey/params'
+import { REY_DEFAULT_ENERGY, REY_REST_HEIGHT, pickReyEnergyHex, reyGlideSink, reyHoverHeight } from '../../src/vehicles/rey/params'
 import { evaluateShieldIntercept, shieldReachForSpeed } from '../../src/vehicles/rey/shield'
 import { computeMaglevLandingCushion, computePrecipiceGlide, sampleCraftWake } from '../../src/vehicles/rey/wakeboarding'
-import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
+import { waterSortOf } from '../../src/world/water/acrossSurface'
+import { isWaterHalfMaterial } from '../../src/world/water/sideOfSurface'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { harness } from './harness'
 
@@ -251,7 +253,7 @@ describe('Rey (#459) velocity-scaled Dune personal shield & precipice glide + ma
     }
   })
 
-  it('glides gently off a 45 m precipice and auto-deploys hoverboard maglev cushion for a silky landing', () => {
+  it('catches a 45 m glide with the maglev cushion and lands upright on foot', () => {
     const glide = computePrecipiceGlide(30, -14, 1, true, 9.81, 0.9, 4.2)
     expect(glide.gliding).toBe(true)
     expect(glide.liftAccel).toBeGreaterThan(8)
@@ -260,26 +262,89 @@ describe('Rey (#459) velocity-scaled Dune personal shield & precipice glide + ma
     expect(cushion.active).toBe(true)
     expect(cushion.upwardAccel).toBeGreaterThan(20)
 
-    // Full headless Rapier 45 m cliff drop starting on foot (input.special = false)
-    const { h, rey, done } = spawnRey(45)
+    const dropHeight = 45
+    const { h, rey, done } = spawnRey(dropHeight)
     try {
       rey.input.special = false
       rey.input.y = 1
+      const hull = rey.body.collider(0)
+      const rideHeight = reyHoverHeight.value
+      const gravity = -h.world.gravity.y
+      const restTolerance = 0.05
+      const settleTime = 0.12
+      const settleSteps = Math.ceil(settleTime / FIXED_DT)
+      const maxSettledSpeed = restTolerance / settleTime
+      // Allow for slower descent during the catch and for settling after foot contact.
+      const maxSteps = Math.ceil((2 * dropHeight / reyGlideSink.value + 3) / FIXED_DT)
+      // A hull strike at the speed of free fall through the hover gap is a failed catch.
+      const hardImpactSpeed = Math.sqrt(2 * gravity * rideHeight)
       let sawGlide = false
-      let sawAutoMaglev = false
-      let touchdownVy = 0
-      for (let i = 0; i < 420; i++) {
+      let hasDeployed = false
+      let caughtAfterGlide = false
+      let sawArrest = false
+      let sawRelease = false
+      let releasedBeforeFloor = false
+      let touchedFloor = false
+      let firstCatchDescent = 0
+      let peakFloorImpact = 0
+      let peakProjectedReleaseImpact = 0
+      let settledSteps = 0
+      for (let i = 0; i < maxSteps; i++) {
+        const boardWasActive = rey.isHoverboarding
+        const incomingVy = rey.body.linvel().y
+        const before = hull.translation()
+        const beforeRotation = hull.rotation()
         h.step(rey, 1)
-        if (rey.isGliding) sawGlide = true
-        if (rey.landingCushionFlare > 0.15 && rey.isHoverboarding) sawAutoMaglev = true
-        if (rey.landedThisStep) {
-          touchdownVy = rey.landingImpact
-          break
+        const boardActive = rey.isHoverboarding
+        const vy = rey.body.linvel().y
+
+        // The harness floor is the only other collider. Sample incoming speed before the solver cancels it.
+        let floorContact = false
+        h.world.contactPairsWith(hull, floor => h.world.contactPair(hull, floor, manifold => {
+          if (manifold.numSolverContacts() > 0) floorContact = true
+        }))
+        if (floorContact) peakFloorImpact = Math.max(peakFloorImpact, -incomingVy)
+
+        const aboveFloor = !touchedFloor && !floorContact
+        if (!hasDeployed && !boardActive && aboveFloor && rey.isGliding) sawGlide = true
+        if (!hasDeployed && boardActive) {
+          hasDeployed = true
+          caughtAfterGlide = sawGlide && aboveFloor && rey.landingCushionFlare > 0.15
+          firstCatchDescent = Math.max(0, -incomingVy)
         }
+        if (caughtAfterGlide && !sawRelease && boardActive && aboveFloor
+          && firstCatchDescent > 0 && Math.abs(vy) <= firstCatchDescent * 0.5) {
+          sawArrest = true
+        }
+        if (boardWasActive && !boardActive) {
+          // Retraction runs before the solver. Light contact later in this same step is allowed.
+          if (!sawRelease) releasedBeforeFloor = !touchedFloor
+          sawRelease = true
+          const hullUpY = 1 - 2 * (beforeRotation.x * beforeRotation.x + beforeRotation.z * beforeRotation.z)
+          const bottomY = before.y - hull.radius() - hull.halfHeight() * Math.abs(hullUpY)
+          const gap = Math.max(0, bottomY - h.terrain.heightAt(before.x, before.z))
+          // Convert the remaining height and vertical speed into an unassisted impact speed.
+          const projectedImpact = Math.sqrt(incomingVy * incomingVy + 2 * gravity * gap)
+          peakProjectedReleaseImpact = Math.max(peakProjectedReleaseImpact, projectedImpact)
+        }
+        touchedFloor ||= floorContact
+
+        const p = rey.body.translation()
+        const r = rey.body.rotation()
+        const upY = 1 - 2 * (r.x * r.x + r.z * r.z)
+        const bodyHeight = p.y - h.terrain.heightAt(p.x, p.z)
+        const settled = sawRelease && !boardActive && floorContact && rey.wheelsGrounded > 0
+          && upY > 0.9 && Math.abs(bodyHeight - REY_REST_HEIGHT) <= restTolerance && Math.abs(vy) <= maxSettledSpeed
+        settledSteps = settled ? settledSteps + 1 : 0
+        if (settledSteps === settleSteps) break
       }
-      expect(sawGlide).toBe(true)
-      expect(sawAutoMaglev).toBe(true)
-      expect(touchdownVy).toBeLessThan(5.5)
+      expect(sawGlide, 'Rey glides before the first deployment or floor contact').toBe(true)
+      expect(caughtAfterGlide, 'the first automatic catch occurs in the air after gliding').toBe(true)
+      expect(peakFloorImpact, 'the capsule never hits the floor hard').toBeLessThan(hardImpactSpeed)
+      expect(sawArrest, 'the first cushion cuts the descent speed in half before floor contact').toBe(true)
+      expect(releasedBeforeFloor, 'the first retraction precedes floor contact').toBe(true)
+      expect(peakProjectedReleaseImpact, 'the board retracts within a safe ballistic handoff').toBeLessThan(hardImpactSpeed)
+      expect(settledSteps, 'Rey stays upright with sustained floor contact on foot').toBe(settleSteps)
       const p = rey.body.translation()
       expect([p.x, p.y, p.z].every(Number.isFinite)).toBe(true)
     } finally {
@@ -289,27 +354,56 @@ describe('Rey (#459) velocity-scaled Dune personal shield & precipice glide + ma
 })
 
 describe('Rey (#459) TSL shaders & WATER_RENDER_ORDER compliance', () => {
-  it('compiles shield & hoverboard TSL materials cleanly on WGSL and GLSL and tracks across-water draw order', () => {
+  it('splits shield and hoverboard glow on both shader backends and follows board detail', () => {
     const { rey, done } = spawnRey(2)
+    const board = rey.hoverboard
+    const parts = [rey.shieldVisual.mesh, board.deckMesh, board.waveMesh]
+    const waterHalves = parts.map(mesh => mesh.children.find(child => child.userData.waterFarHalf) as THREE.Mesh)
     try {
-      const tracked = trackedAcrossWater()
       expect(rey.object.userData.ownLamps).toBe(true)
-      expect(tracked.has(rey.shieldVisual.mesh)).toBe(true)
-      expect(tracked.has(rey.hoverboard.deckMesh)).toBe(true)
-      expect(tracked.has(rey.hoverboard.waveMesh)).toBe(true)
 
-      for (const mesh of [rey.shieldVisual.mesh, rey.hoverboard.deckMesh, rey.hoverboard.waveMesh]) {
+      for (const [i, mesh] of parts.entries()) {
+        const far = waterHalves[i]
+        expect(waterSortOf(mesh)).toBe('split')
+        expect(isWaterHalfMaterial(mesh.material)).toBe(true)
+        expect(far.material).toBe(mesh.material)
+        expect(far.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
+        expect(mesh.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
         const wgsl = buildStages(mesh, THREE.WGSLNodeBuilder)
         expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), `${mesh.name} WGSL`).toEqual([])
         const glsl = buildStages(mesh, THREE.GLSLNodeBuilder)
         expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), `${mesh.name} GLSL`).toEqual([])
       }
+      // An additive rim disappears against bright reflections. Only the wave adds light.
+      expect(board.bundle.deckMaterial.blending).toBe(THREE.NormalBlending)
+      expect(board.bundle.waveMaterial.blending).toBe(THREE.AdditiveBlending)
+      for (const material of [board.bundle.deckMaterial, board.bundle.waveMaterial]) {
+        expect(material.userData.cloudedTransparency).toBe(true)
+        expect(material.transparent).toBe(true)
+        expect(material.depthWrite).toBe(false)
+      }
+
+      const [, farDeck, farWave] = waterHalves
+      const fullGeometry = board.deckMesh.geometry
+      board.setDetail(1)
+      expect(board.deckMesh.geometry).not.toBe(fullGeometry)
+      expect(farDeck.geometry).toBe(board.deckMesh.geometry)
+      expect(board.deckMesh.visible).toBe(true)
+      expect(board.waveMesh.visible).toBe(false)
+      board.setDetail(2)
+      expect(board.deckMesh.visible).toBe(false)
+      expect(board.waveMesh.visible).toBe(false)
+      board.setDetail(0)
+      expect(board.deckMesh.visible).toBe(true)
+      expect(board.waveMesh.visible).toBe(true)
+      expect(farDeck.geometry).toBe(fullGeometry)
+      expect(farWave.geometry).toBe(board.waveMesh.geometry)
     } finally {
       done()
     }
-    const trackedAfter = trackedAcrossWater()
-    expect(trackedAfter.has(rey.shieldVisual.mesh)).toBe(false)
-    expect(trackedAfter.has(rey.hoverboard.deckMesh)).toBe(false)
-    expect(trackedAfter.has(rey.hoverboard.waveMesh)).toBe(false)
+    for (const [i, mesh] of parts.entries()) {
+      expect(waterHalves[i].parent).toBeNull()
+      expect(mesh.userData.splitAcrossWater).toBeUndefined()
+    }
   })
 })

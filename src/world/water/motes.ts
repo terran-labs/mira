@@ -253,15 +253,16 @@ export class Motes {
    * at a liquid's surface, is its height there: motes then hang only below it.
    */
   update(kind: 'water' | 'lava' | null, amount: number, tint: T.Color, surface = Infinity): void {
+    const safeAmount = Number.isFinite(amount) ? Math.max(0, Math.min(1, amount)) : 0
     // The Mire's plankton veils are clusters with dark water between: three times the motes, within the batch.
     const veils = kind === 'water' && mireGlowUniforms.strength.value > 0 ? VEIL_MOTES : 1
-    const count = kind && amount > 0.01 ? Math.min(MOTE_CAPACITY, motesFor(qualityBudget().particles) * veils) : 0
+    const count = kind && safeAmount > 0.01 ? Math.min(MOTE_CAPACITY, motesFor(qualityBudget().particles) * veils) : 0
     if (count === 0 && this.warmed && !this.mesh.visible && this.amount.value === 0) return
     this.surface.value = Number.isFinite(surface) ? surface : 1e9
     this.mesh.geometry.instanceCount = count
     if (count > 0) this.mesh.visible = true
     else if (this.warmed) this.mesh.visible = false
-    this.amount.value = amount
+    this.amount.value = safeAmount
     this.lava.value = kind === 'lava' ? 1 : 0
     // Lift the water's colour toward white: silt catches the light.
     if (tint.r !== this.lastTintR || tint.g !== this.lastTintG || tint.b !== this.lastTintB) {
@@ -282,6 +283,15 @@ export class Motes {
   }
 
   get count(): number { return this.mesh.geometry.instanceCount }
+
+  clear(): void {
+    this.amount.value = 0
+    this.lava.value = 0
+    this.plankton.value = 0
+    this.parting.value = 0
+    this.mesh.geometry.instanceCount = 0
+    if (this.warmed) this.mesh.visible = false
+  }
 
   dispose(): void {
     unregisterAcrossWater(this.mesh)

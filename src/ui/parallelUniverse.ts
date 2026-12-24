@@ -110,7 +110,15 @@ export class ParallelUniverses {
     if (!storageWorks()) { this.d.notice("This world is full, so you're exploring on your own with bots.", []); return true }
     const next = onRefused(this.arrived, this.d.room())
     if (next.go === 'universe') this.go(this.roomURL(next.room), next.move)
-    else if (next.go === 'back') this.go(new URL(next.url), next.move)
+    else if (next.go === 'back') {
+      let safeBack: URL | null = null
+      try {
+        const parsed = new URL(next.url)
+        if (parsed.origin === this.d.entryURL().origin) safeBack = parsed
+      } catch { /* Corrupted storage URL falls back to a fresh parallel universe. */ }
+      if (safeBack) this.go(safeBack, next.move)
+      else this.go(this.roomURL(parallelRoomName()), { reason: 'full', asked: canonicalRoom(this.d.room()), hops: next.move.hops, at: next.move.at })
+    }
     else this.d.notice("Every room we tried was full, so you're exploring on your own with bots.", [])
     return true
   }

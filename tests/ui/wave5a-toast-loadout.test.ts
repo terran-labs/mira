@@ -96,19 +96,19 @@ describe('#540 unified floating toast stack', () => {
       expect(stack.count).toBe(2)
       expect(container.hidden).toBe(false)
       const camNode = container.children.find((c) => c.dataset.toastKey === 'camera')!
-      expect(camNode.textContent).toBe('Switched camera to Chase')
+      expect(camNode.textContent).toBe('Switched camera to Orbit')
 
       // Rapidly tapping C updates the existing camera toast DOM node in place.
       const camId2 = stack.show(cameraModeToastText(1), { key: 'camera', durationMs: 2600 })
-      const camId3 = stack.show(cameraModeToastText(2), { key: 'camera', durationMs: 2600 })
+      const camId3 = stack.show(cameraModeToastText(3), { key: 'camera', durationMs: 2600 })
       expect(camId2).toBe(camId1)
       expect(camId3).toBe(camId1)
       expect(stack.count).toBe(2)
       expect(container.children.filter((c) => c.dataset.toastKey === 'camera')).toHaveLength(1)
       expect(container.children.find((c) => c.dataset.toastKey === 'camera')).toBe(camNode)
-      expect(camNode.textContent).toBe('Switched camera to Orbit')
-      expect(stack.activeTexts()).toEqual(['Player joined', 'Switched camera to Orbit'])
-      expect(latest.at(-1)).toBe('Switched camera to Orbit')
+      expect(camNode.textContent).toBe('Switched camera to Stationary')
+      expect(stack.activeTexts()).toEqual(['Player joined', 'Switched camera to Stationary'])
+      expect(latest.at(-1)).toBe('Switched camera to Stationary')
 
       // Urgent toast tags container and item; auto-dismiss hides container once stack empties.
       stack.show('You tagged Nova!', { urgent: true, durationMs: 1000 })
@@ -125,7 +125,7 @@ describe('#540 unified floating toast stack', () => {
   })
 
   it('formats camera, headlights, and vehicle loadout toast labels cleanly', () => {
-    expect(cameraModeToastText(0)).toBe('Switched camera to Chase')
+    expect(cameraModeToastText(0)).toBe('Switched camera to Orbit')
     expect(cameraModeToastText(1)).toBe('Switched camera to Ride')
     expect(cameraModeToastText(2)).toBe('Switched camera to Orbit')
     expect(cameraModeToastText(3)).toBe('Switched camera to Stationary')

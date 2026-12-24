@@ -42,6 +42,28 @@ function whole(v, what) {
   assert.ok(v.shown > 0.99, `${what}: the name is lit ${tag}`)
   assert.ok(v.box && v.box.x >= 0 && v.box.y >= 0 && v.box.x + v.box.width <= v.w && v.box.y + v.box.height <= v.h, `${what}: the name is whole on screen ${tag}`)
 }
+async function centeredRows(page, selector, name) {
+  const rows = await page.locator(selector).evaluate(nav => {
+    const bounds = nav.getBoundingClientRect()
+    const center = (bounds.left + bounds.right) / 2
+    const rows = new Map()
+    for (const child of nav.children) {
+      const box = child.getBoundingClientRect()
+      const key = Math.round((box.top + box.bottom) / 2)
+      const row = rows.get(key)
+      rows.set(key, row ? [Math.min(row[0], box.left), Math.max(row[1], box.right)] : [box.left, box.right])
+    }
+    return [...rows.values()].map(([left, right]) => (left + right) / 2 - center)
+  })
+  assert.ok(rows.length && rows.every(offset => Math.abs(offset) < 2), `${name}: ${selector} rows are centered (${rows})`)
+}
+/** The lobby's player count: true shown, false hidden, null when this build shows none. */
+const footerShown = page => page.evaluate(() => {
+  const el = document.querySelector('.galaxy-ui > .galaxy-totals-footer')
+  if (!el || !el.getClientRects().length) return null
+  const cs = getComputedStyle(el)
+  return cs.visibility !== 'hidden' && Number(cs.opacity) > 0.99
+})
 const browsers = new Map()
 try {
   for (const [name, engine, options] of sizes) {
@@ -58,11 +80,20 @@ try {
       await page.mouse.move(c.x + c.width * 0.5, c.y + c.height * 0.95, { steps: 12 }); await page.mouse.up()
       await page.waitForTimeout(800)
       await page.evaluate(s => window.mira.shell.openLobbySheet(window.mira.shell[s]), sheet)
-      await page.waitForTimeout(1600)
+      await page.waitForFunction(() => {
+        const g = window.mira.shell.galaxy, want = g.freshPose()
+        return Math.abs(g.pitch - want.pitch) < 1e-3 && Math.abs(g.distance / want.distance - 1) < 1e-3 && g.markShown > 0.99
+      }, null, { timeout: 10000 })
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
       const open = await view(page)
       whole(open, `${name}, ${sheet} open`)
       assert.ok(open.box.y <= 32, `${name}, ${sheet} open: the name sits at the full top of the screen (${JSON.stringify(open.box)})`)
       assert.ok(open.panelTop !== null && open.box.y + open.box.height <= open.panelTop + 1, `${name}, ${sheet} open: the name stands above the sheet ${JSON.stringify(open)}`)
+      // The player count steps aside under a sheet, where it read over captions (#758).
+      assert.equal(await footerShown(page), false, `${name}, ${sheet} open: the player count is hidden`)
+      const close = await rect('dialog.lobby-sheet[open] .lobby-sheet-close')(page)
+      inside(close, open.w, open.h, `${name}, ${sheet}: close`)
+      assert.ok(close.width >= 44 && close.height >= 44, `${name}, ${sheet}: close is a full touch target`)
       if (sheet === 'updatesSheet') {
         await page.locator('dialog.lobby-sheet-updates[open] .updates-days').waitFor({ state: 'visible', timeout: 15000 })
         const logoBottom = open.box.y + open.box.height
@@ -102,11 +133,45 @@ try {
           const closeAfter = await rect('dialog.lobby-sheet-updates[open] .lobby-sheet-close')(page)
           assert.ok(Math.abs(titleAfter.top - titleBefore.top) < 1 && Math.abs(githubAfter.top - githubBox.top) < 1 && Math.abs(closeAfter.top - closeBox.top) < 1, `${name}: Updates header stays fixed while contents scroll`)
         }
+      } else {
+        const body = page.locator('dialog.lobby-sheet[open] .lobby-sheet-body')
+        const before = await body.boundingBox()
+        // The X may stand beside the name, above the scroll region (#758), but never on it.
+        const b = open.box
+        assert.ok(close.right <= b.x || close.left >= b.x + b.width || close.bottom <= b.y || close.top >= b.y + b.height, `${name}, ${sheet}: close clear of the wordmark ${JSON.stringify({ close, box: b })}`)
+        // The X stands immediately above the scroll region, the right end of its drawn stroke on the
+        // right edge of the content below (the body's content box), its whole button on screen (#758).
+        const column = await body.evaluate(el => { const r = el.getBoundingClientRect(), cs = getComputedStyle(el); return r.right - parseFloat(cs.paddingRight) })
+        const ink = await page.locator('dialog.lobby-sheet[open] .lobby-sheet-close svg').evaluate(svg => {
+          const r = svg.getBoundingClientRect(), path = svg.querySelector('path'), b = path.getBBox(), k = r.width / svg.viewBox.baseVal.width
+          return r.left + (b.x + b.width) * k + parseFloat(getComputedStyle(path).strokeWidth) * k / 2
+        })
+        assert.ok(close.bottom <= before.y + 1 && close.bottom >= before.y - 2 && Math.abs(ink - column) <= 1, `${name}, ${sheet}: close is immediately above the scroller, its stroke ending on the content's right edge (${ink.toFixed(1)} vs ${column})`)
+        assert.ok(close.right <= open.w && close.top >= 0, `${name}, ${sheet}: the whole close button is on screen`)
+        if (sheet === 'aboutSheet') {
+          // Each machine's name on one line: HOVERCRAFT broke as HOVERCRAF / T on a phone (#758).
+          const lines = await page.locator('dialog.lobby-sheet-about[open] .welcome-cards li > strong').evaluateAll(els => els.map(el => {
+            const range = document.createRange(); range.selectNodeContents(el)
+            return { text: el.textContent, lines: new Set([...range.getClientRects()].filter(r => r.width > 0).map(r => Math.round(r.top))).size }
+          }))
+          assert.ok(lines.length === 3 && lines.every(l => l.lines === 1), `${name}: machine names stay on one line ${JSON.stringify(lines)}`)
+        }
+        if (sheet === 'keepSheet') {
+          await centeredRows(page, '.keep-actions', name)
+          await centeredRows(page, '.keep-newsletter-card .policy-links', name)
+        }
+        const scroll = await body.evaluate(el => {
+          el.scrollTop = el.scrollHeight
+          return { position: el.scrollTop, max: el.scrollHeight - el.clientHeight }
+        })
+        assert.ok(scroll.max < 1 || scroll.position >= scroll.max - 1, `${name}, ${sheet}: bottom remains reachable`)
+        assert.deepEqual(await rect('dialog.lobby-sheet[open] .lobby-sheet-close')(page), close, `${name}, ${sheet}: close stays pinned when scrolling`)
       }
       await page.keyboard.press('Escape'); await page.waitForTimeout(250)
       // Closed: the view is already there; only the name's own settle from over the sheet remains.
       whole(await view(page), `${name}, ${sheet} just closed`)
       await page.waitForTimeout(900)
+      assert.notEqual(await footerShown(page), false, `${name}, ${sheet} closed: the player count is back`)
     }
     assert.deepEqual(errors, [], `${name}: no page errors`)
     console.log(`${name}: ok`)

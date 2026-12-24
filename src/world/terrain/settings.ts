@@ -4,7 +4,7 @@
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
-  alpineGranite, alpineIceLine, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
+  alpineAscent, alpineGeomorph, alpineGranite, alpineIceLine, alpineRelief, alpineRevisionParam, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
   riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
@@ -43,6 +43,14 @@ export const terrainSpireHeight = defineParam({
   ...P, id: 'terrain.spireHeight', label: 'Spire height (m)', default: 190, min: 0, max: 300, step: 5,
 })
 
+/**
+ * 1: the world is land all the way round, with no sea (#762, the owner: an Alpine world "probably
+ * doesn't even need an ocean... just lakes distributed throughout"). The island mask holds at land
+ * everywhere and the world's water is its inland lakes. 0 on every world made before it.
+ */
+export const terrainLandlocked = defineParam({
+  ...P, id: 'terrain.landlocked', label: 'Landlocked (no sea, inland lakes)', default: 0, min: 0, max: 1, step: 1,
+})
 export const terrainLandShare = defineParam({
   ...P, id: 'terrain.landShare', label: 'Land share (0 all sea, 1 all land)', default: 0.5, min: 0.3, max: 0.85, step: 0.01,
 })
@@ -189,6 +197,14 @@ export interface TerrainSettings {
   alpineGranite?: number
   /** 1: Treeless Alpine valley and raised bedrock lookout on seed 373048 (#572). */
   alpineValleyPilot?: number
+  /** Enable the landscape on Alpine worlds and the surveyed route on seed 373048. */
+  alpineAscent?: number
+  /** Fresh Ascent playtests can reshape the valley without changing older rooms. */
+  alpineRelief?: number
+  /** The Alpine world revision stamped at creation (#762): test it with alpineRevision(). */
+  alpineRevision?: number
+  /** 1: stream-power and glacial geomorphology over the Alpine mountains (#807, alpineGeomorph.ts). */
+  alpineGeomorph?: number
   macroShapes: number
   /** 1: rivers are seated in the ground and blended into still liquid (previewParams.ts riverSeating). */
   riverSeating: number
@@ -226,6 +242,8 @@ export interface TerrainSettings {
   craters: number
   /** 0..1 share of the tile that is land. */
   landShare: number
+  /** 1: land all the way round, no sea; its water is inland lakes (terrainLandlocked). */
+  landlocked?: number
   /** How many extra mountains stand on land (landforms.ts). */
   landforms: number
   /** How many extra islands stand in the sea (landforms.ts). */
@@ -238,7 +256,7 @@ export interface TerrainSettings {
   fords: number
   /** 0 off, 1 default, up to 2 denser scenic roads through hills and canyons. */
   hillRoads: number
-  /** 1: seed-driven procedural sci-fi space bases & biosphere domes (previewParams.ts worldSpaceBases). */
+  /** 1 places overlook stations. 2 fits the planet's featured district and arrival lane. */
   spaceBases?: number
   /** The connected complex at the primary arrival pad, independent of secondary bases. */
   arrivalCourt?: number
@@ -249,6 +267,10 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   massifStyle,
   alpineGranite,
   alpineValleyPilot,
+  alpineAscent,
+  alpineRelief,
+  alpineRevision: alpineRevisionParam,
+  alpineGeomorph,
   macroShapes,
   riverSeating,
   archipelagoCascades: terrainArchipelagoCascades,
@@ -273,6 +295,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   marsOceans: terrainMarsOceans,
   craters: terrainCraters,
   landShare: terrainLandShare,
+  landlocked: terrainLandlocked,
   landforms: terrainLandforms,
   isles: terrainIsles,
   planetSize: terrainPlanetSize,
@@ -299,12 +322,34 @@ export const TERRAIN_PARAM_IDS: ReadonlySet<string> = new Set<string>([
   ...Object.values(TERRAIN_PARAMS).map((p) => p.def.id),
 ])
 
+/**
+ * The Alpine world revision a world was made with (#762): 0 for every world made before it was stamped. Any
+ * collision-changing Alpine work gates on this one number, so a saved world keeps its ground and scenery.
+ */
+export function alpineRevision(settings: Pick<TerrainSettings, 'alpineRevision'>): number {
+  const r = Number(settings.alpineRevision ?? 0)
+  return Number.isFinite(r) ? Math.max(0, Math.round(r)) : 0
+}
+
+/**
+ * Whether a world is landlocked (#762): terrain.landlocked set, or an Alpine world of revision 2 or
+ * later, which is landlocked with lakes throughout by its revision alone (so `?alpineRevision=2` is
+ * the whole of it). No sea; its water is its inland lakes.
+ */
+export function isLandlocked(settings: Pick<TerrainSettings, 'landlocked' | 'kind' | 'alpineRevision'>): boolean {
+  return Number(settings.landlocked) > 0 || (settings.kind === KIND_ALPINE && alpineRevision(settings) >= 2)
+}
+
 export function defaultTerrainSettings(): TerrainSettings {
   return {
     planetRouteStyles: planetRouteStyles.def.default,
     massifStyle: massifStyle.def.default,
     alpineGranite: alpineGranite.def.default,
     alpineValleyPilot: alpineValleyPilot.def.default,
+    alpineAscent: alpineAscent.def.default,
+    alpineRelief: alpineRelief.def.default,
+    alpineRevision: alpineRevisionParam.def.default,
+    alpineGeomorph: alpineGeomorph.def.default,
     macroShapes: macroShapes.def.default,
     riverSeating: riverSeating.def.default,
     archipelagoCascades: terrainArchipelagoCascades.def.default,
@@ -329,6 +374,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     marsOceans: terrainMarsOceans.def.default,
     craters: terrainCraters.def.default,
     landShare: terrainLandShare.def.default,
+    landlocked: terrainLandlocked.def.default,
     landforms: terrainLandforms.def.default,
     isles: terrainIsles.def.default,
     planetSize: terrainPlanetSize.def.default,
@@ -346,6 +392,10 @@ export function currentTerrainSettings(): TerrainSettings {
     massifStyle: massifStyle.value,
     alpineGranite: alpineGranite.value,
     alpineValleyPilot: alpineValleyPilot.value,
+    alpineAscent: alpineAscent.value,
+    alpineRelief: alpineRelief.value,
+    alpineRevision: alpineRevisionParam.value,
+    alpineGeomorph: alpineGeomorph.value,
     macroShapes: macroShapes.value,
     riverSeating: riverSeating.value,
     archipelagoCascades: terrainArchipelagoCascades.value,
@@ -370,6 +420,7 @@ export function currentTerrainSettings(): TerrainSettings {
     marsOceans: terrainMarsOceans.value,
     craters: terrainCraters.value,
     landShare: terrainLandShare.value,
+    landlocked: terrainLandlocked.value,
     landforms: terrainLandforms.value,
     isles: terrainIsles.value,
     planetSize: terrainPlanetSize.value,

@@ -19,7 +19,13 @@ export function diagnosticReport(snapshot: PerformanceSnapshot, vehicle: Vehicle
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
   const fleet = [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([kind, n]) => kind + ' ' + n)
-  const local = (time: number) => new Date(time).toLocaleString('sv-SE', { timeZoneName: 'shortOffset' })
+  const local = (time: number) => {
+    if (!Number.isFinite(time)) return 'unavailable'
+    const date = new Date(time)
+    if (Number.isNaN(date.getTime())) return 'unavailable'
+    try { return date.toLocaleString('sv-SE', { timeZoneName: 'shortOffset' }) }
+    catch { return date.toISOString() }
+  }
   return [
     'Mira diagnostics v2',
     `Reported ${local(Date.now())}; session started ${local(performance.timeOrigin)}`,

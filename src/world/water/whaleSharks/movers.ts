@@ -2,12 +2,11 @@
  * Whale sharks as things the grapple may hold (issue #717), for Bungee's `movers` hook.
  *
  * Adults: the hook ties to the animal, which carries on with its own course; the cord pulls only
- * the player. Young: the hook passes through as if they were water, and nothing reacts. Bots do
- * not grapple sharks: their hook passes through every one (`botWhaleSharkMovers`), so a bot's
- * cord can never be left tied to a point where a shark used to be.
+ * the player. Young: the hook passes through as if they were water, and nothing reacts. Ordinary bot
+ * shots pass through all sharks. A creature encounter can aim for one adult's tail.
  */
-import type { BungeeMovers } from '../../../weapons/bungee/Bungee'
-import { grappleMayHook, isWhaleSharkCollider } from './bodies'
+import type { BungeeMovers } from '../../../gear/bungee/Bungee'
+import { grappleMayHook, isWhaleSharkCollider, whaleSharkOf } from './bodies'
 import { activeWhaleSharks as active } from './active'
 
 const playerMovers: BungeeMovers = {
@@ -22,9 +21,19 @@ export function whaleSharkMovers(): BungeeMovers {
   return playerMovers
 }
 
-/** For a bot's Bungee: every shark is passed through. */
-export const botWhaleSharkMovers: BungeeMovers = {
-  refuses: handle => isWhaleSharkCollider(handle),
-  catch: () => null,
-  anchor: () => false,
+/** Ordinary shots pass through sharks. An encounter shot can hold its chosen adult's tail. */
+export function botWhaleSharkMovers(required: () => number | undefined): BungeeMovers {
+  return {
+    ...playerMovers,
+    refuses: handle => {
+      if (!isWhaleSharkCollider(handle)) return false
+      const shark = whaleSharkOf(handle)
+      return !shark?.adult || shark.family * 64 + shark.member !== required()
+    },
+    catch: (handle, at) => {
+      const shark = whaleSharkOf(handle)
+      const hit = shark?.adult ? playerMovers.catch(handle, at) : null
+      return shark && hit && hit.key === required() && hit.local[0] <= -0.18 * shark.length ? hit : null
+    },
+  }
 }

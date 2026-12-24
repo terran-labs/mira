@@ -35,6 +35,8 @@ try {
       return el.getClientRects().length > 0 && s.visibility !== 'hidden' && Number(s.opacity) > 0.01
     }).map((el) => el.className), HUD)
     assert.deepEqual(await shown(), [], `${name}: no in-game control in the lobby at rest`)
+    const menu = page.locator('.lobby-gear-dock .lobby-menu-button')
+    if (await menu.isVisible()) { if (options.hasTouch) await menu.tap(); else await menu.click() }
     const gear = page.locator('.lobby-gear-dock .lobby-gear')
     if (options.hasTouch) await gear.tap(); else await gear.click()
     await page.locator('#lobby-settings').waitFor({ state: 'visible' })

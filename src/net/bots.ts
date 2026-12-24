@@ -5,6 +5,7 @@ import type { BotGearOption } from '../bots/gear'
  * body it saw last frame still exists.
  */
 import { BOT_ID_BASE, MAX_BOTS } from '../../shared/protocol'
+import { wrapDelta } from '../../shared/wrap'
 
 export interface BodyLookup {
   getRigidBody(handle: number): unknown
@@ -81,19 +82,20 @@ export type BotMatchInfo<V> =
 export function hillHold(
   zone: { x: number; z: number; inner: number; outer: number },
   near: { x: number; z: number },
+  worldSize = 0,
 ): { x: number; z: number; radius: number } {
   if (zone.inner <= 1) return { x: zone.x, z: zone.z, radius: zone.outer }
   const mid = (zone.inner + zone.outer) * 0.5
-  let dx = near.x - zone.x
-  let dz = near.z - zone.z
+  let dx = Number.isFinite(near.x) ? (worldSize > 0 ? wrapDelta(zone.x, near.x, worldSize) : near.x - zone.x) : 1
+  let dz = Number.isFinite(near.z) ? (worldSize > 0 ? wrapDelta(zone.z, near.z, worldSize) : near.z - zone.z) : 0
   const dSq = dx * dx + dz * dz
-  if (dSq < 1e-6) { dx = 1; dz = 0 } else { const invD = 1 / Math.sqrt(dSq); dx *= invD; dz *= invD }
+  if (!(dSq >= 1e-6)) { dx = 1; dz = 0 } else { const invD = 1 / Math.sqrt(dSq); dx *= invD; dz *= invD }
   return { x: zone.x + dx * mid, z: zone.z + dz * mid, radius: (zone.outer - zone.inner) * 0.5 }
 }
 
 /**
  * What a host's bot may use in each game (the owner, 18 November 2026), from the gear the room
- * allows (`allowed`, weapons/BotGear.ts botGearOptions):
+ * allows (`allowed`, gear/BotGear.ts botGearOptions):
  *   tag   Plasma Tag at `fireRate` a minute, and Plasma Thunder (its share is chosen when firing)
  *   hill  the Grapple only, at `grappleRate` a minute, kept on two seconds to drag the holder
  *         off. Never Yoink, which "would be too overpowered"; nor Thunder or Chaser.
@@ -105,9 +107,10 @@ export function botGameOptions(
   allowed: readonly BotGearOption[],
   s: { fireRate: number; grappleRate: number; thunderShare: number; lasers: boolean; jitter: number },
 ): BotGearOption[] {
+  const jitter = Number.isFinite(s.jitter) && s.jitter > 0 ? s.jitter : 1
   if (game === 'hill') {
-    if (!(s.grappleRate > 0)) return []
-    const cdMin = (60 / s.grappleRate) * s.jitter
+    if (!(s.grappleRate > 0 && Number.isFinite(s.grappleRate))) return []
+    const cdMin = (60 / s.grappleRate) * jitter
     const out: BotGearOption[] = []
     for (let i = 0; i < allowed.length; i++) {
       const o = allowed[i]
@@ -117,8 +120,8 @@ export function botGameOptions(
     return out
   }
   if (game === 'tag') {
-    if (!(s.fireRate > 0)) return []
-    const every = (60 / s.fireRate) * s.jitter
+    if (!(s.fireRate > 0 && Number.isFinite(s.fireRate))) return []
+    const every = (60 / s.fireRate) * jitter
     const out: BotGearOption[] = []
     if (s.lasers) out.push({ id: 'beam', range: 120, cooldown: every })
     if (s.thunderShare > 0) {

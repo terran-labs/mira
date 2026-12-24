@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { decodeState, encodeState, STATE_BYTES } from '../../shared/protocol'
 import { ServerClock } from '../../src/net/Clock'
 import { type Snapshot, SnapshotBuffer } from '../../src/net/SnapshotBuffer'
 import { emptyInputLike } from './helpers'
@@ -164,6 +165,43 @@ describe('SnapshotBuffer', () => {
     b.push({ ...snap(1, 0), q: [0, 0, 0, -1] }, 1)
     const s = b.sample(0.5, 1)
     expect(Math.abs(s.q[3])).toBeCloseTo(1)
+  })
+
+  it('never interpolates across a teleported discontinuity and advances epoch cleanly', () => {
+    const b = new SnapshotBuffer(8)
+    b.push(snap(1.0, 100, 10), 1.03)
+    b.push(snap(1.05, 100.5, 10), 1.08)
+    b.push({ ...snap(1.10, 220, 10), teleported: true }, 1.13)
+    b.push(snap(1.15, 220.5, 10), 1.18)
+
+    // Before the portal jump: smooth interpolation on epoch 0.
+    const pre = b.sample(1.025, 1)
+    expect(pre.p[0]).toBeCloseTo(100.25)
+    expect(pre.epoch).toBe(0)
+
+    // Mid-interval across the portal jump: holds pre-portal pose (zero midpoint smear).
+    const across = b.sample(1.075, 1)
+    expect(across.p[0]).toBeCloseTo(100.5)
+    expect(across.epoch).toBe(0)
+
+    // At and after the post-portal timestamp: snaps to post-portal epoch 1 and resumes smooth interpolation.
+    const landed = b.sample(1.10, 1)
+    expect(landed.p[0]).toBeCloseTo(220)
+    expect(landed.epoch).toBe(1)
+
+    const post = b.sample(1.125, 1)
+    expect(post.p[0]).toBeCloseTo(220.25)
+    expect(post.epoch).toBe(1)
+  })
+
+  it('round-trips the teleported flag in WireState without changing STATE_BYTES', () => {
+    const raw = encodeState({ id: 7, ...snap(2.5, 220, 10), teleported: true, hoverSub: true })
+    expect(raw.byteLength).toBe(STATE_BYTES)
+    const decoded = decodeState(raw)!
+    expect(decoded.teleported).toBe(true)
+    expect(decoded.hoverSub).toBe(true)
+    const plain = decodeState(encodeState({ id: 7, ...snap(2.5, 220, 10) }))!
+    expect(plain.teleported).toBeUndefined()
   })
 })
 

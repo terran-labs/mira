@@ -43,12 +43,22 @@ export class AccessoryControls {
   private tipTimer: ReturnType<typeof setTimeout> | undefined
   private tipRow: Row | null = null
   private tipShown = false
+  private readonly abort = new AbortController()
 
   constructor(parent: HTMLElement, private readonly input: Input, private readonly onToggle?: () => void, signal?: AbortSignal) {
     this.element.className = 'hud-accessories'
     this.element.setAttribute('role', 'group'); this.element.setAttribute('aria-label', 'Vehicle accessories')
-    this.element.addEventListener('pointerenter', () => { this.hovered = true; this.wake() }, { signal })
-    this.element.addEventListener('pointerleave', () => { this.hovered = false }, { signal })
+    const ownSignal = this.abort.signal
+    signal?.addEventListener('abort', () => this.abort.abort(), { once: true })
+    this.element.addEventListener('pointerenter', () => { this.hovered = true; this.wake() }, { signal: ownSignal })
+    this.element.addEventListener('pointerleave', () => { this.hovered = false }, { signal: ownSignal })
+    const clearHover = () => { this.hovered = false; this.hideTip() }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('blur', clearHover, { signal: ownSignal })
+    }
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => { if (document.hidden) clearHover() }, { signal: ownSignal })
+    }
     this.tip.className = 'wi-glass wi-tooltip hud-column-tip'; this.tip.setAttribute('role', 'tooltip'); this.tip.hidden = true
     this.tip.innerHTML = '<strong></strong><p></p>'
     parent.append(this.element, this.tip)
@@ -56,6 +66,7 @@ export class AccessoryControls {
 
   /** Rows for a vehicle kind. Allocates; runs only when the kind changes. */
   private build(kind: string): void {
+    this.hideTip()
     this.kind = kind
     this.element.replaceChildren()
     this.rows = accessoriesOf(kind).map((accessory) => {
@@ -78,13 +89,20 @@ export class AccessoryControls {
     this.count()
   }
 
-  /** The column above stacks on the number of rows showing (hud-column.css, --acc-rows). */
+  /** The column above stacks on the number of rows showing (hud-column.css, --acc-rows), and
+   *  locked-cursor contextual help clears any live-gauge rows that remain visible (--acc-focus-rows). */
   private count(): void {
-    let shown = 0
-    for (let i = 0; i < this.rows.length; i++) if (this.rows[i].visible) shown++
+    let shown = 0, gauges = 0
+    for (let i = 0; i < this.rows.length; i++) {
+      const row = this.rows[i]
+      if (!row.visible) continue
+      shown++
+      if (row.level >= 0) gauges++
+    }
     const text = String(shown)
     this.element.dataset.count = text
     this.element.parentElement?.style.setProperty('--acc-rows', text)
+    this.element.parentElement?.style.setProperty('--acc-focus-rows', String(gauges))
   }
 
   /** Show the column at full strength for a moment: after a change, or while pointed at. */
@@ -109,8 +127,12 @@ export class AccessoryControls {
       const level = s.level ?? -1
       if (level !== row.level) {
         // The gauge ring (hud-column.css .has-gauge): shown only for a row that reports a level.
-        if ((level >= 0) !== (row.level >= 0)) row.button.classList.toggle('has-gauge', level >= 0)
-        if (level >= 0) row.button.style.setProperty('--acc-level', String(level))
+        const hasGauge = level >= 0
+        if (hasGauge !== (row.level >= 0)) {
+          row.button.classList.toggle('has-gauge', hasGauge)
+          recount = true
+        }
+        if (hasGauge) row.button.style.setProperty('--acc-level', String(level))
         row.level = level
       }
       // Wings move for about a second: a coarse step keeps the writes to a few.
@@ -149,6 +171,7 @@ export class AccessoryControls {
   private showTip(row: Row, delay: number): void {
     clearTimeout(this.tipTimer)
     this.tipTimer = setTimeout(() => {
+      if (!row.button.isConnected || row.button.hidden) return
       this.tipRow = row; this.fillTip(row)
       const box = row.button.getBoundingClientRect()
       this.tip.style.left = `${Math.round(box.right + 12)}px`; this.tip.style.top = 'auto'
@@ -159,5 +182,5 @@ export class AccessoryControls {
   }
   private hideTip(): void { clearTimeout(this.tipTimer); this.tip.hidden = true; this.tipShown = false; this.tipRow = null }
 
-  dispose(): void { this.hideTip(); this.element.remove(); this.tip.remove() }
+  dispose(): void { this.hideTip(); this.abort.abort(); this.element.remove(); this.tip.remove() }
 }

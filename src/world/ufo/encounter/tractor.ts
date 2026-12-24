@@ -18,6 +18,8 @@
  *      and the controls do nothing for `seconds`; then it is released and falls. This takes
  *      the controls away: new ground under the principle, and the owner's decision.
  */
+import { wrapDelta } from '../../../../shared/wrap'
+
 export type BeamVariant = 'force' | 'hold'
 
 export interface Beam {
@@ -74,9 +76,13 @@ export function beamLevel(b: Beam, t: number): number {
 }
 
 /** 0..1 how far inside the beam a point is: 1 on the axis, 0 at the edge and beyond. */
-export function beamCover(b: Beam, x: number, z: number): number {
-  const r = Math.hypot(x - b.x, z - b.z) / Math.max(1e-6, b.radius)
-  if (r >= 1) return 0
+export function beamCover(b: Beam, x: number, z: number, wrapSize = 0): number {
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(b.x) || !Number.isFinite(b.z) || !Number.isFinite(b.radius)) return 0
+  const dx = wrapSize > 0 ? wrapDelta(b.x, x, wrapSize) : x - b.x
+  const dz = wrapSize > 0 ? wrapDelta(b.z, z, wrapSize) : z - b.z
+  const radius = Math.max(1e-6, b.radius)
+  const r = Math.hypot(dx, dz) / radius
+  if (!Number.isFinite(r) || r >= 1) return 0
   const k = 1 - r * r
   return k * k
 }
@@ -86,24 +92,24 @@ export function beamCover(b: Beam, x: number, z: number): number {
  * `ground(x, z)` is the ground height. Pure apart from mutating `body`. Never produces a
  * non-finite value from finite input.
  */
-export function stepBody(body: Body, beam: Beam | null, variant: BeamVariant, input: DriveInput, t: number, dt: number, ground: (x: number, z: number) => number = () => 0): Body {
+export function stepBody(body: Body, beam: Beam | null, variant: BeamVariant, input: DriveInput, t: number, dt: number, ground: (x: number, z: number) => number = () => 0, wrapSize = 0): Body {
   let left = Math.max(0, Math.min(0.5, Number.isFinite(dt) ? dt : 0))
   let now = t
   while (left > 1e-9) {
     const h = Math.min(SUBSTEP, left)
-    substep(body, beam, variant, input, now, h, ground)
+    substep(body, beam, variant, input, now, h, ground, wrapSize)
     left -= h
     now += h
   }
   return body
 }
 
-function substep(body: Body, beam: Beam | null, variant: BeamVariant, input: DriveInput, t: number, h: number, ground: (x: number, z: number) => number): void {
+function substep(body: Body, beam: Beam | null, variant: BeamVariant, input: DriveInput, t: number, h: number, ground: (x: number, z: number) => number, wrapSize = 0): void {
   const g = ground(body.x, body.z)
   const rest = g + body.ride
   const onGround = body.y <= rest + 0.02
   const level = beam ? beamLevel(beam, t) : 0
-  const cover = beam && level > 0 ? beamCover(beam, body.x, body.z) : 0
+  const cover = beam && level > 0 ? beamCover(beam, body.x, body.z, wrapSize) : 0
   const held = variant === 'hold' && beam !== null && level > 0 && cover > 0.02
   body.controlled = !held
   if (held) {
@@ -133,8 +139,10 @@ function substep(body: Body, beam: Beam | null, variant: BeamVariant, input: Dri
     const most = beam.strength * GRAVITY * cover * level
     ay += Math.max(0, Math.min(most, want))
     // A weak pull towards the axis: a body that does nothing drifts in; steering beats it.
-    ax += (beam.x - body.x) * 0.35 * cover * level
-    az += (beam.z - body.z) * 0.35 * cover * level
+    const pullX = wrapSize > 0 ? wrapDelta(body.x, beam.x, wrapSize) : beam.x - body.x
+    const pullZ = wrapSize > 0 ? wrapDelta(body.z, beam.z, wrapSize) : beam.z - body.z
+    ax += pullX * 0.35 * cover * level
+    az += pullZ * 0.35 * cover * level
     // The lift sets a slow gentle swing.
     body.roll += Math.sin(t * 1.3) * 0.02 * h * cover
     body.pitch += Math.cos(t * 1.1) * 0.015 * h * cover

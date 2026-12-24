@@ -9,10 +9,11 @@ import { applyPlanet } from '../../src/world/planets'
 import { alpineValleyActive } from '../../src/world/terrain/alpineValley'
 import { archPierPositions } from '../../src/world/terrain/archLayout'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
+import { bakeCanopyCover, packRoadCanopy } from '../../src/world/terrain/canopyCover'
 import { ClipmapField, SMOOTH_FLAG, packClipmap } from '../../src/world/terrain/clipmapField'
 import { MICRO_FLAG, reliefExclusions } from '../../src/world/terrain/clipmapMicro'
 import { COLLIDER_MARGIN, createTerrainCollider, heightfieldDesc } from '../../src/world/terrain/collider'
-import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, forestPass } from '../../src/world/terrain/forest'
+import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, desertCactusShare, forestPass } from '../../src/world/terrain/forest'
 import { SPAWN_BLEND_RADIUS, generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { fbm, hash2, smoothstep, subSeed } from '../../src/world/terrain/noise'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
@@ -81,6 +82,7 @@ function referencePackClipmapNoCavity(data: TerrainData): { rgba: Float32Array; 
   const rgba = new Float32Array(n * n * 4)
   const excluded = referenceReliefExclusions(data)
   const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
+  const canopy = bakeCanopyCover(data)
   const twoCell = 2 * data.cell, rangeM1 = 1023, halfOffset = 0.5 * rangeM1
   for (let z = 0; z < n; z++) {
     const zRow = z * row
@@ -91,7 +93,7 @@ function referencePackClipmapNoCavity(data: TerrainData): { rgba: Float32Array; 
       const i = zRow + x, k = 4 * (zN + x)
       rgba[k] = heights[i]
       rgba[k + 1] = volcanic[i]
-      rgba[k + 2] = roadDist[i]
+      rgba[k + 2] = packRoadCanopy(roadDist[i], canopy ? canopy[zN + x] : 0)
       const xm = x === 0 ? n - 1 : x - 1
       const xp = x === n - 1 ? 0 : x + 1
       const nx = heights[zRow + xm] - heights[zRow + xp]
@@ -245,7 +247,8 @@ function referenceForestPass(data: TerrainData): Float32Array {
         } else {
           if (y > treeLine) continue
           if (y < 22 && roll < desertPalmRoll && fbm(x * 0.012, z * 0.012, maskSeed, 2) > 0.05 && nearSea(s, x, z, 60)) species = SPECIES.palm
-          else if (pick < desertCactusPick) species = SPECIES.cactus
+          // #763: the plains keep the cactus chance by habitat (forest.ts desertCactusShare).
+          else if (pick < desertCactusPick && pick < desertCactusPick * desertCactusShare(data, x, z, half, invCell)) species = SPECIES.cactus
           else continue
         }
       } else {

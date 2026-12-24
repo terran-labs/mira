@@ -213,7 +213,7 @@ function pushWakeDrop(x: number, y: number, z: number, born: number, strength: n
  */
 export function stirBioWake(x: number, y: number, z: number, speed: number, worldSize: number, now = performance.now() / 1000): void {
   // A broken pose must not reach the shaders: one non-finite uniform blackens every glow that reads it.
-  if (!Number.isFinite(x + y + z + worldSize) || !(worldSize > 0)) return
+  if (!Number.isFinite(x + y + z + speed + worldSize + now) || !(worldSize > 0)) return
   const dt = Number.isFinite(wakeTime) ? Math.max(0, Math.min(0.25, now - wakeTime)) : 0
   wakeTime = now
   wakeWorld = worldSize
@@ -260,7 +260,7 @@ export function stirBioWake(x: number, y: number, z: number, speed: number, worl
  * the rest on the next frame.
  */
 export function exciteBioGlow(x: number, y: number, z: number, strength = 1, now = performance.now() / 1000): void {
-  if (!Number.isFinite(x + y + z + strength) || !(strength > 0.02)) return
+  if (!Number.isFinite(x + y + z + strength + now) || !(strength > 0.02)) return
   pushWakeDrop(x, y, z, now, Math.min(1.25, strength * Math.max(0, Math.min(2, waterBioWake.value))))
 }
 

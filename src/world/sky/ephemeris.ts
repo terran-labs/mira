@@ -13,8 +13,9 @@ export const celestialScale = defineParam({ id: 'sky.celestialScale', label: 'Ce
 const PARENT_MAGNIFICATION = 1.9
 /**
  * Orbital Sky Phase 2 (issue 387, sky.neighbourWorlds). A world also sees the planets on the
- * lanes next to its own, nearest lanes first, and a world with no moon in the lobby has one or
- * two small moons of its own. The lobby's orbits are a miniature, so a neighbour's true disc
+ * lanes next to its own, nearest lanes first. A world's sky holds only real bodies: the Sun, its
+ * own moon or parent, its neighbours, and the small moons its recipe declares (#284: no world
+ * gains a moon it does not have). The lobby's orbits are a miniature, so a neighbour's true disc
  * would be a point: it is enlarged, and held between a least and a most, so each reads as a
  * small lit disc with a phase and never rivals a moon.
  */
@@ -36,8 +37,12 @@ const hash01 = (text: string, salt: number) => {
 }
 /** A recipe's own count of small moons, where it states one (PlanetBody.moonlets). */
 const statedMoonlets = (id: string): number | undefined => PLANETS.find(p => p.id === id)?.body?.moonlets
-/** How many small moons a world has when it has no moon in the lobby: its recipe's count, or one or two by its name. */
-export const moonletCount = (id: string) => statedMoonlets(id) ?? 1 + Number(hash01(id, 7) > 0.55)
+/**
+ * How many small moons a world has: exactly the count its recipe declares, none otherwise. The
+ * owner, 16 December 2026 (#284): the only bodies in a sky are the other planets, moons and the
+ * Sun in their correct positions, so a world never gains a moon its recipe does not declare.
+ */
+export const moonletCount = (id: string) => Math.min(statedMoonlets(id) ?? 0, CAPTURED_MOONLETS.length)
 /**
  * Captured moonlets (a recipe that states its count, issue 449): close and quick. The inner one
  * circles in under a third of the world's day at 2.8 radii, so it crosses the sky more than once
@@ -150,19 +155,18 @@ function projectAt(
     const phase = (1 - (direction[0] * light[0] + direction[1] * light[1] + direction[2] * light[2])) * 0.5
     out.push({ id: `${model.bodies[index].id}:trojan${trojan.lead > 0 ? 'L4' : 'L5'}`, direction, radius, orbitalRadius: Math.asin(Math.min(1, trojan.radius / centerDistance)), parent: false, kind: 'trojan', light, phase, color: 0x9a938b, spin: (time * 0.015) % (Math.PI * 2) })
   }
-  // Small moons for a world with none in the lobby (and that is not a moon itself): they circle
-  // it in the lobby's own space, so their place and their phase follow the same sun as everything else.
+  // Declared small moons (a recipe's moonlets, Ares's two captured moons): they circle the world
+  // in the lobby's own space, so their place and phase follow the same sun as everything else.
   const id = model.bodies[index].id
   if (wide && id !== undefined && observer.parent === undefined && !model.paths.some(p => p.parent === index)) {
     const base = id.split('~')[0], day = planetDayLength(base)
     for (let k = 0, n = moonletCount(base); k < n && out.length < MAX_CELESTIAL_BODIES; k++) {
-      // A month of several days, each moon its own; far enough out to clear the world, tilted off its equator.
-      const captured = statedMoonlets(base) !== undefined ? CAPTURED_MOONLETS[k] : undefined
-      const month = captured ? day * captured.month : day * (5 + 6 * hash01(base, 11 + k) + 4 * k)
-      // Captured moonlets both run the way the world turns; the others alternate.
-      const turn = hash01(base, 23 + k) * Math.PI * 2 + (time % month) * 2 * Math.PI / month * (captured ? 1 : k % 2 ? -1 : 1)
+      // Close and quick, both running the way the world turns, tilted off its equator.
+      const captured = CAPTURED_MOONLETS[k]
+      const month = day * captured.month
+      const turn = hash01(base, 23 + k) * Math.PI * 2 + (time % month) * 2 * Math.PI / month
       const tilt = (0.12 + 0.3 * hash01(base, 31 + k)) * (hash01(base, 37 + k) > 0.5 ? 1 : -1)
-      const reach = observer.radius * (captured ? captured.reach : 5.5 + 3.5 * k)
+      const reach = observer.radius * captured.reach
       const at: [number, number, number] = [position[0] + Math.cos(turn) * reach, position[1] + Math.sin(turn) * Math.sin(tilt) * reach, position[2] + Math.sin(turn) * Math.cos(tilt) * reach]
       const ox = position[0] - at[0], oy = position[1] - at[1], oz = position[2] - at[2]
       _offset[0] = ox; _offset[1] = oy; _offset[2] = oz

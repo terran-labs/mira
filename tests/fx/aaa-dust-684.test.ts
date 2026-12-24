@@ -116,7 +116,7 @@ describe('AAA off-road dust overhaul (#684)', () => {
     expect(marsDust.size).toBeGreaterThan(DUSTS.dust.size)
     expect(marsDust.rise).toBeGreaterThan(DUSTS.dust.rise)
     expect(marsDust.amount).toBeGreaterThan(DUSTS.dust.amount)
-    expect(dustScale.def.default).toBe(1.35)
+    expect(dustScale.def.default).toBe(1)
     expect(flameSoftness.def.default).toBe(1.35)
   })
 

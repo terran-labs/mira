@@ -14,6 +14,7 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { Grottos } from '../../src/world/terrain/Grottos'
 import { LavaBankRocks } from '../../src/world/terrain/LavaBankRocks'
 import { RibbonBatch } from '../../src/vehicles/effects/RibbonBatch'
+import { tyreMarkAlpha } from '../../src/vehicles/effects/sprites'
 import { heightFog, weatherFog } from '../../src/world/weather/fog'
 import { createFogBanks } from '../../src/world/weather/fogBanks'
 import { Underwater } from '../../src/world/water/underwater'
@@ -81,7 +82,7 @@ function buildWithShadowFogEnv(
   }
 }
 
-describe('Grottos & LavaBankRocks mobile receiveShadow + RibbonBatch vehicle-trails fog:false (Wave 40C, #151 / #445)', () => {
+describe('Mobile cave and lava-bank shadows and vehicle trail fog', () => {
   const savedProfile = qualityProfile.value
   const savedLevel = qualityLevel.value
 
@@ -165,7 +166,7 @@ describe('Grottos & LavaBankRocks mobile receiveShadow + RibbonBatch vehicle-tra
     expect(bytes.mobile).toBeLessThan(bytes.desktop)
   })
 
-  it('sets fog=false on RibbonBatch vehicle-trails (additive and normal) with smaller, valid WGSL/GLSL', () => {
+  it('applies shared air to additive and normal vehicle trails with valid WGSL and GLSL (#743)', () => {
     params.set(qualityProfile.def.id, 1)
     for (const additive of [true, false]) {
       const batch = new RibbonBatch(32, undefined, additive, 1, { facing: true })
@@ -173,22 +174,35 @@ describe('Grottos & LavaBankRocks mobile receiveShadow + RibbonBatch vehicle-tra
         const matA = batch.mesh.material as THREE.MeshBasicNodeMaterial
         const matB = batch.beyond.material as THREE.MeshBasicNodeMaterial
         expect(matA.name).toBe('vehicle-trails')
-        expect(matA.fog).toBe(false)
-        expect(matB.fog).toBe(false)
+        expect(matA.fog).toBe(true)
+        expect(matB.fog).toBe(true)
 
         for (const [lang, f16] of [['wgsl', true], ['wgsl', false], ['glsl', false]] as const) {
-          const withoutFog = buildWithShadowFogEnv(batch.mesh, lang, f16)
-          expect(shaderScopeErrors(withoutFog.vertex, withoutFog.fragment, lang)).toEqual([])
-
-          // Compare directly against fog=true on the same material to confirm fog code is pruned.
-          matA.fog = true
           const withFog = buildWithShadowFogEnv(batch.mesh, lang, f16)
+          expect(shaderScopeErrors(withFog.vertex, withFog.fragment, lang)).toEqual([])
+
+          // Shared air must actually contribute shader code in both blend modes.
           matA.fog = false
+          const withoutFog = buildWithShadowFogEnv(batch.mesh, lang, f16)
+          matA.fog = true
           expect(withoutFog.fragment.length).toBeLessThan(withFog.fragment.length)
         }
       } finally {
         batch.dispose()
       }
+    }
+    // Tyre marks keep fog off: they multiply the ground beneath, which already carries the air (#743).
+    const marks = new RibbonBatch(32, tyreMarkAlpha, false, 1)
+    try {
+      const mat = marks.mesh.material as THREE.MeshBasicNodeMaterial
+      expect(mat.name).toBe('vehicle-skid-marks')
+      expect(mat.fog).toBe(false)
+      for (const [lang, f16] of [['wgsl', true], ['wgsl', false], ['glsl', false]] as const) {
+        const st = buildWithShadowFogEnv(marks.mesh, lang, f16)
+        expect(shaderScopeErrors(st.vertex, st.fragment, lang)).toEqual([])
+      }
+    } finally {
+      marks.dispose()
     }
   })
 })

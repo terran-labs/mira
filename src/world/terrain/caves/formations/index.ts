@@ -1,0 +1,141 @@
+import * as THREE from 'three/webgpu'
+import { defineParam } from '../../../../../shared/params'
+import { qualityLevel, resolvedQualityProfile } from '../../../../core/quality'
+import { freezeMatrix } from '../../../staticMatrix'
+import type { TerrainData } from '../../generate'
+import type { CavernPlacement } from '../cavernShape'
+import type { CavernVolume } from '../cavernVolume'
+import type { FindGeometryData } from '../caveFinds'
+import {
+  type BiomeWonderPalette,
+  WonderBuilder,
+  type WonderLod,
+  indexCavernRockSurface,
+  paletteForCavern,
+} from './types'
+import { type SpeleothemSite, buildSpeleothems, planSpeleothems } from './speleothems'
+
+export {
+  WONDER_MODE_STONE,
+  paletteForCavern,
+  verticesReachClearLane,
+  type BiomeWonderPalette,
+  type WonderLod,
+} from './types'
+
+/** Applied when a cavern's near mesh is built. Keep unfinished formations out of ordinary play. */
+export const caveDripstoneDensity = defineParam({
+  id: 'terrain.caveDripstoneDensity', label: 'Cave dripstone density', group: 'Terrain', scope: 'client',
+  default: 0, min: 0, max: 1, step: 0.05,
+})
+
+export interface CavernWondersCounts {
+  speleothems: number
+}
+
+export interface CavernWondersPlan {
+  placement: CavernPlacement
+  palette: BiomeWonderPalette
+  speleothems: SpeleothemSite[]
+}
+
+export interface BuiltCavernWondersGeometry extends FindGeometryData {
+  counts: CavernWondersCounts
+}
+
+/**
+ * Discrete detail tier selected from quality profile and level:
+ *  - LOD0: Desktop High / Cinematic / Ultra (`L3..L5`)
+ *  - LOD1: Desktop Medium (`L2`) and Mobile Medium..Ultra (`L2..L5`)
+ *  - LOD2: Minimal / Low (`L0..L1`) on any profile
+ */
+export function wonderLodForCurrentQuality(): WonderLod {
+  const q = Math.round(Number(qualityLevel.value))
+  if (q <= 1) return 2
+  if (resolvedQualityProfile() === 'mobile' || q <= 2) return 1
+  return 0
+}
+
+export function planCavernWonders(
+  data: TerrainData,
+  c: CavernPlacement,
+  volume: CavernVolume,
+): CavernWondersPlan {
+  const palette = paletteForCavern(data.settings.look, c)
+  // Calcite in the hot basalt passages reads as a luminous orange spike
+  // under lava bounce. Leave those vaults as exposed host rock.
+  const density = caveDripstoneDensity.value
+  if (density <= 0 || data.settings.look === 0) return { placement: c, palette, speleothems: [] }
+  const buckets = indexCavernRockSurface(c, volume)
+  const sites = planSpeleothems(c, buckets)
+  return { placement: c, palette, speleothems: sites.filter(site => site.seed / 0x100000000 < density) }
+}
+
+export function buildCavernWondersGeometry(
+  plan: CavernWondersPlan,
+  lod: WonderLod,
+): BuiltCavernWondersGeometry {
+  const bd = new WonderBuilder()
+  const c = plan.placement
+  const pal = plan.palette
+
+  const speleothems = buildSpeleothems(bd, c, plan.speleothems, pal, lod)
+  return { ...bd.data(), counts: { speleothems } }
+}
+
+function meshOf(g: FindGeometryData, material: THREE.Material, name: string): THREE.Mesh {
+  const geo = new THREE.BufferGeometry()
+  geo.name = name
+  geo.setAttribute('position', new THREE.BufferAttribute(g.positions, 3))
+  geo.setAttribute('normal', new THREE.BufferAttribute(g.normals, 3))
+  geo.setAttribute('color', new THREE.BufferAttribute(g.colors, 3))
+  geo.setAttribute('findAttr', new THREE.BufferAttribute(g.attrs, 4))
+  geo.setIndex(new THREE.BufferAttribute(g.indices, 1))
+  geo.computeBoundingSphere()
+  geo.computeBoundingBox()
+  const mesh = new THREE.Mesh(geo, material)
+  mesh.name = name
+  mesh.castShadow = false
+  mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
+  mesh.updateMatrix()
+  freezeMatrix(mesh)
+  return mesh
+}
+
+export class CavernWondersObject extends THREE.Group {
+  readonly levelMeshes: THREE.Mesh[] = []
+  readonly triangles: number
+  readonly drawCalls: number
+  readonly level: WonderLod
+  readonly counts: CavernWondersCounts
+
+  constructor(
+    plan: CavernWondersPlan,
+    material: THREE.Material,
+    wx: number,
+    wz: number,
+    visible: boolean,
+    lod: WonderLod = wonderLodForCurrentQuality(),
+  ) {
+    super()
+    this.name = 'cavern-wonders'
+    this.level = lod
+    const g = buildCavernWondersGeometry(plan, lod)
+    this.counts = g.counts
+    this.triangles = g.triangles
+    if (g.triangles > 0) {
+      const mesh = meshOf(g, material, `cavern-wonders-lod${lod}`)
+      this.add(mesh)
+      this.levelMeshes.push(mesh)
+    }
+    this.drawCalls = this.levelMeshes.length
+    this.visible = visible
+    this.position.set(wx, 0, wz)
+    this.updateMatrix()
+    this.updateMatrixWorld(true)
+  }
+
+  dispose(): void {
+    for (const m of this.levelMeshes) m.geometry.dispose()
+  }
+}

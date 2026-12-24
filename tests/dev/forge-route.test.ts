@@ -1,9 +1,19 @@
 import { expect, it } from 'vitest'
 import { forgeRoute } from '../../src/dev/theLab/forgeRoute'
 import { copyLabVisitSwitches } from '../../src/dev/theLab/visitURL'
-import { sections, sectionFromQuery } from '../../src/dev/theLab/routes'
+import { npcStudyFromQuery, sections, sectionFromQuery } from '../../src/dev/theLab/routes'
 
 const route = (query: string) => Object.fromEntries(forgeRoute(new URLSearchParams(query)))
+
+it('keeps the Omega pilot selection inside NPCs and falls back for unknown studies', () => {
+  const npc = { section: 'npcs', item: 'omega-pilot' }
+  expect(route('forge=npcs&item=omega-pilot')).toEqual(npc)
+  expect(route('forge=npcs&item=rey&vehicle=rey&lineup=1')).toEqual(npc)
+  expect(npcStudyFromQuery(new URLSearchParams('section=npcs&item=rey')).id).toBe(npc.item)
+  expect(route('forge=space-bases&mode=drive&vehicle=rey')).toEqual({
+    section: 'space bases', mode: 'drive', vehicle: 'rey',
+  })
+})
 
 it('opens each real section and defaults unknown routes to In This Build', () => {
   for (const section of sections) expect(sectionFromQuery(forgeRoute(new URLSearchParams({ forge: section })))).toBe(section)
@@ -46,18 +56,43 @@ it('opens the actual workbench exhibits with their valid options', () => {
   expect(route('forge=audio&world=invalid&variation=99&state=nope')).toEqual({ section: 'audio' })
   for (const alias of ['space-bases', 'spacebases']) expect(route('forge=' + alias)).toEqual({ section: 'space bases' })
   expect(route('forge=arrival-court')).toEqual({ section: 'space bases', archetype: 'arrival-court' })
-  expect(route('forge=space-bases&archetype=mire-spire-atrium&biome=mire&vehicle=omega&mode=drive&lod=1&lighting=dusk&seed=77')).toEqual({
+  expect(route('forge=space-bases&archetype=mire-spire-atrium&biome=mire&vehicle=omega&config=3&mode=drive&lod=1&lighting=dusk&seed=77')).toEqual({
     section: 'space bases',
     archetype: 'mire-spire-atrium',
     biome: 'swamp',
     vehicle: 'omega',
+    config: '3',
     mode: 'drive',
     lod: '1',
     lighting: 'dusk',
     seed: '77',
   })
+  expect(route('forge=space-bases&vehicle=buggy&config=3')).toEqual({ section: 'space bases', vehicle: 'buggy' })
   expect(route('forge=space-bases&archetype=nope&biome=invalid&vehicle=tank&mode=fly&lod=9&lighting=noon&seed=-5')).toEqual({
     section: 'space bases',
+  })
+})
+
+it('preserves the revised Buggy design and its paired view without overriding the housing', () => {
+  expect(route('forge=buggy-headlights&design=nacelle-2&view=pair&lights=0')).toEqual({
+    section: 'vehicles', vehicle: 'buggy-headlights', design: 'nacelle-2', view: 'pair', lights: '0',
+  })
+  expect(route('forge=buggy-headlights&variant=unknown&view=unknown')).toEqual({
+    section: 'vehicles', vehicle: 'buggy-headlights',
+  })
+})
+
+it('restores Venturi mechanisms and preserves the original Lantern links', () => {
+  expect(route('forge=hover-sub-morph')).toEqual({
+    section: 'vehicles', vehicle: 'hover-sub-morph', scheme: 'venturi-wrap',
+  })
+  for (const scheme of ['lantern', '3', 'lantern-shroud', 'lantern-venturi', 'lantern-keel', 'venturi-wrap', 'venturi-intake', 'venturi-trim']) {
+    expect(route(`forge=hover-sub-morph&scheme=${scheme}&morph=100&env=underwater`)).toEqual({
+      section: 'vehicles', vehicle: 'hover-sub-morph', scheme, morph: '100', env: 'underwater',
+    })
+  }
+  expect(route('forge=hover-sub-morph&scheme=lantern-unknown')).toEqual({
+    section: 'vehicles', vehicle: 'hover-sub-morph', scheme: 'mantle',
   })
 })
 
@@ -65,4 +100,12 @@ it('drops foreign and malformed options and leaves the playtest free of entry ro
   const entry = new URL('https://beta.mira.cc/v/26.12.7/?forge=planets&room=secret&creator=secret&planet=constructor&volcano=invalid&hour=NaN&seed=999999&webgl=1&gfx=4')
   expect(Object.fromEntries(forgeRoute(entry.searchParams))).toEqual({ section: 'planets', planet: 'volcanic', volcano: 'breached-caldera' })
   expect(Object.fromEntries(copyLabVisitSwitches(entry, new URL('/', entry)).searchParams)).toEqual({ v: '26.12.7', webgl: '1', gfx: '4' })
+})
+
+it('forwards the UFO studies\' own selectors and nothing else', () => {
+  expect(route('forge=ufo+studies&u.class=pyramid&u.style=opal-facets&u.craft=boomerang&u.mist=triangle&x=1&u.bad=%3Cscript%3E&u.unknown=1')).toEqual({
+    section: 'ufo studies', 'u.class': 'pyramid', 'u.style': 'opal-facets', 'u.craft': 'boomerang', 'u.mist': 'triangle',
+  })
+  expect(route('forge=ufo+studies')).toEqual({ section: 'ufo studies' })
+  expect(route('forge=ufo+studies&u.at=12.5&u.scale=1.235e%2B4')).toEqual({ section: 'ufo studies', 'u.at': '12.5', 'u.scale': '1.235e+4' })
 })

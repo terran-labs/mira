@@ -71,8 +71,12 @@ export function colliderReach(c: Collider): number {
       let far = vertexReach.get(shape)
       if (far === undefined) {
         const v = shape.vertices ?? c.vertices()
-        far = 0
-        for (let i = 0; i + 2 < v.length; i += 3) far = Math.max(far, Math.sqrt(v[i] * v[i] + v[i + 1] * v[i + 1] + v[i + 2] * v[i + 2]))
+        if (!v) {
+          far = Infinity
+        } else {
+          far = 0
+          for (let i = 0; i + 2 < v.length; i += 3) far = Math.max(far, Math.sqrt(v[i] * v[i] + v[i + 1] * v[i + 1] + v[i + 2] * v[i + 2]))
+        }
         vertexReach.set(shape, far)
       }
       r = shape.type === ROUND_CONVEX ? far + c.roundRadius() : far
@@ -137,7 +141,7 @@ export class RamContacts<V extends { body: Body }> {
         if (r > far) far = r
       }
       const o = s * 5
-      at[o] = m.x; at[o + 1] = m.y; at[o + 2] = m.z; at[o + 3] = m.speed; at[o + 4] = far
+      at[o] = m.x; at[o + 1] = m.y; at[o + 2] = m.z; at[o + 3] = m.speed < 0 ? 0 : m.speed; at[o + 4] = far
     }
     start[vehicles.length] = nc
     // Drop what a larger step left past the ends, so no removed vehicle or collider is held.

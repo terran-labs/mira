@@ -1,4 +1,5 @@
 import { holdGain } from './holdGain'
+import { clampAudioHz } from './nyquist'
 import { impactBrightness, impactVolume, scrapeVolume } from './params'
 
 /**
@@ -163,8 +164,8 @@ export function synthImpact(context: BaseAudioContext, output: AudioNode, impact
   /** A sine (or other wave) that starts at `hz`, optionally glides to `to`, and dies away over `decay` seconds. */
   const tone = (hz: number, peak: number, decay: number, o: { to?: number; delay?: number; type?: OscillatorType } = EMPTY_TONE_OPTS) => {
     const at = now + (o.delay ?? 0), osc = context.createOscillator(), gain = context.createGain()
-    osc.type = o.type ?? 'sine'; osc.frequency.setValueAtTime(hz, at)
-    if (o.to) osc.frequency.exponentialRampToValueAtTime(o.to, at + decay)
+    osc.type = o.type ?? 'sine'; osc.frequency.setValueAtTime(clampAudioHz(context, hz, 1), at)
+    if (o.to) osc.frequency.exponentialRampToValueAtTime(clampAudioHz(context, o.to, 1), at + decay)
     gain.gain.setValueAtTime(0, at); gain.gain.linearRampToValueAtTime(Math.max(1e-4, peak), at + 0.002); gain.gain.exponentialRampToValueAtTime(0.0001, at + decay)
     osc.connect(gain).connect(bus); osc.start(at); osc.stop(at + decay + 0.02)
     nodes.push(osc, gain); sources.push(osc); until(at + decay + 0.02, osc)
@@ -173,8 +174,8 @@ export function synthImpact(context: BaseAudioContext, output: AudioNode, impact
   const burst = (type: BiquadFilterType, hz: number, q: number, peak: number, attack: number, decay: number, o: { delay?: number; sweep?: number } = EMPTY_BURST_OPTS) => {
     const at = now + (o.delay ?? 0), source = context.createBufferSource(), filter = context.createBiquadFilter(), gain = context.createGain()
     source.buffer = noiseBuf; source.loop = true
-    filter.type = type; filter.Q.value = q; filter.frequency.setValueAtTime(hz, at)
-    if (o.sweep) filter.frequency.exponentialRampToValueAtTime(o.sweep, at + attack + decay)
+    filter.type = type; filter.Q.value = q; filter.frequency.setValueAtTime(clampAudioHz(context, hz, 1), at)
+    if (o.sweep) filter.frequency.exponentialRampToValueAtTime(clampAudioHz(context, o.sweep, 1), at + attack + decay)
     gain.gain.setValueAtTime(0, at); gain.gain.linearRampToValueAtTime(Math.max(1e-4, peak), at + attack); gain.gain.exponentialRampToValueAtTime(0.0001, at + attack + decay)
     source.connect(filter).connect(gain).connect(bus); source.start(at, random()); source.stop(at + attack + decay + 0.02)
     nodes.push(source, filter, gain); sources.push(source); until(at + attack + decay + 0.02, source)
@@ -188,7 +189,7 @@ export function synthImpact(context: BaseAudioContext, output: AudioNode, impact
       master.gain.value = contactLevel(s) * impactVolume.value * unit(impact.gain ?? 1)
       const shade = context.createBiquadFilter(); nodes.push(shade)
       shade.type = 'lowpass'; shade.Q.value = 0.5
-      shade.frequency.value = Math.min(18000, (2000 + 12000 * s ** 1.3) * impactBrightness.value)
+      shade.frequency.value = clampAudioHz(context, Math.min(18000, (2000 + 12000 * s ** 1.3) * impactBrightness.value), 1)
       shade.connect(master); bus = shade
       if (!options?.sharedCeiling) {
         // Standalone callers without a shared bus get a local soft ceiling.
@@ -356,7 +357,7 @@ export class ScrapeVoice {
     const keep = <T extends AudioNode>(node: T): T => { this.nodes.push(node); return node }
     const noiseBuf = whiteNoise(context)
     const noise = (offset: number) => { const n = keep(context.createBufferSource()); n.buffer = noiseBuf; n.loop = true; n.start(context.currentTime, offset); this.sources.push(n); return n }
-    const filter = (type: BiquadFilterType, hz: number, q: number) => { const f = keep(context.createBiquadFilter()); f.type = type; f.frequency.value = hz; f.Q.value = q; return f }
+    const filter = (type: BiquadFilterType, hz: number, q: number) => { const f = keep(context.createBiquadFilter()); f.type = type; f.frequency.value = clampAudioHz(context, hz, 1); f.Q.value = q; return f }
     const gain = (value: number) => { const g = keep(context.createGain()); g.gain.value = value; return g }
     const h = hullOf(hull), r = ((seed * 2654435761) >>> 0) / 4294967296
     this.out = gain(0); this.out.connect(output)
@@ -375,8 +376,8 @@ export class ScrapeVoice {
     if (this.released) return
     const t = this.context.currentTime, v = Number.isFinite(slide) ? Math.max(0, slide) : 0
     const level = unit((v - 0.4) / 9) ** 0.7 * 0.3 * (0.55 + 0.45 * unit(press)) * scrapeVolume.value
-    const bandFreq = Math.min(3500, 420 + 140 * v) * impactBrightness.value
-    const gritFreq = Math.min(6000, 1400 + 200 * v)
+    const bandFreq = clampAudioHz(this.context, Math.min(3500, 420 + 140 * v) * impactBrightness.value, 1)
+    const gritFreq = clampAudioHz(this.context, Math.min(6000, 1400 + 200 * v), 1)
     if (level !== this.lastLevel) { this.lastLevel = level; this.out.gain.setTargetAtTime(level, t, 0.03) }
     if (bandFreq !== this.lastBand) { this.lastBand = bandFreq; this.band.frequency.setTargetAtTime(bandFreq, t, 0.05) }
     if (gritFreq !== this.lastGrit) { this.lastGrit = gritFreq; this.grit.frequency.setTargetAtTime(gritFreq, t, 0.05) }

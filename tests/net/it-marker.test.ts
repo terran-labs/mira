@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { buildItMarkerGeometry, PART_BEAM, PART_GEM, PART_HALO } from '../../src/net/ItMarker'
+import { ItMarker, buildItMarkerGeometry, PART_BEAM, PART_GEM, PART_HALO } from '../../src/net/ItMarker'
+import type { Game } from '../../src/core/Game'
 import {
   itMarkerTarget, itMarkerVisible, localMarkerLift,
   LOCAL_LIFT_MAX, LOCAL_LIFT_MIN, LOCAL_MIN_CAMERA_DISTANCE, LOCAL_SCREEN_FRACTION,
@@ -87,5 +88,16 @@ describe('it marker geometry', () => {
     let lo = Infinity, hi = -Infinity
     for (let i = 0; i < part.count; i++) if (part.getX(i) === PART_BEAM) { lo = Math.min(lo, mark.getY(i)); hi = Math.max(hi, mark.getY(i)) }
     expect([lo, hi]).toEqual([0, 1])
+  })
+})
+
+describe('it marker precompile contract (#408)', () => {
+  it('exposes its hidden mesh for startup and quality precompilation', () => {
+    const scene = new THREE.Scene()
+    const marker = new ItMarker({ scene } as unknown as Game)
+    expect(marker.mesh.visible).toBe(false)
+    expect([...marker.precompileMeshes()]).toEqual([marker.mesh])
+    expect([...marker.precompileQualityMeshes()]).toEqual([marker.mesh])
+    marker.dispose()
   })
 })

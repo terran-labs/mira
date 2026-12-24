@@ -14,7 +14,8 @@ binding = "ASSETS"
 # because their names are not content hashed and a frozen page must get its own copies.
 # /webgpu-present-test.html: the default html_handling would answer it with a 307 to the
 # extensionless address; the Worker serves the file itself, at its own address (server/worker.ts).
-run_worker_first = ["/ws", "/status", "/presence", "/public-rooms", "/public-worlds", "/", "/index.html", "/build.json", "/models/*", "/fonts/*", "/brand/mira3-apple-touch-icon.png", "/brand/mira3-icon-192.png", "/brand/mira3-icon-512.png", "/brand/mira3-icon-maskable-512.png", "/welcome/lagoon-splash-1280.webp", "/v/*", "/webgpu-present-test.html", "/assets/creation-*", "/e", "/overflow"]
+# Forge serves the standalone page and resolves explicitly requested frozen builds in the Worker.
+run_worker_first = ["/ws", "/status", "/presence", "/public-rooms", "/public-worlds", "/", "/index.html", "/forge", "/forge/", "/forge.html", "/build.json", "/models/*", "/fonts/*", "/brand/mira3-apple-touch-icon.png", "/brand/mira3-icon-192.png", "/brand/mira3-icon-512.png", "/brand/mira3-icon-maskable-512.png", "/welcome/lagoon-splash-1280.webp", "/v/*", "/webgpu-present-test.html", "/assets/creation-*", "/e", "/overflow"]
 
 # Launch analytics (server/analytics.ts): rows written by the room objects, the registry and
 # POST /e into Workers Analytics Engine. The dataset is created on the first write. Query it
@@ -34,10 +35,21 @@ bucket_name = "syn3h-versions"
 name = "ROOMS"
 class_name = "RoomDO"
 
+# The shared Players today counter (#759, server/playersToday.ts): digests and expiries only, with
+# no public route. Release N binds it here for mira.cc alone. The beta Worker counts its own host
+# until a later release binds this class from wrangler.staging.toml with script_name = "syn3h".
+[[durable_objects.bindings]]
+name = "PLAYERS_TODAY"
+class_name = "PlayersTodayDO"
+
 # SQLite backed Durable Objects are available on the Workers free plan.
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RoomDO"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["PlayersTodayDO"]
 
 # Workers Logs: only the room server's own JSON lines (server/log.ts) are kept. Invocation
 # logs are off: every Durable Object WebSocket message is an invocation, about 65,000 a

@@ -1,5 +1,5 @@
 import type { RaceState, RaceUpdate } from '../../shared/protocol'
-import { nearestImage, wrapCoord } from '../../shared/wrap'
+import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
 import type { Terrain } from '../world/Terrain'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { Navigator } from './pilot/types'
@@ -33,7 +33,7 @@ export class BotRaces {
   private endsAt = 0
   private nextAt = 0
   private serial = 0
-  private readonly previous = new Map<number, { x: number; y: number; z: number }>()
+  private readonly previous = new Map<number, { x: number; y: number; z: number; teleportSeq: number }>()
   private readonly candidateById = new Map<number, BotRaceCandidate>()
   constructor(private readonly terrain: Terrain, private readonly navigator: Navigator, private readonly places: () => readonly PointOfInterest[]) {}
   setHooks(hooks: BotRaceHooks | null) {
@@ -50,10 +50,12 @@ export class BotRaces {
     }
     // A host must not adopt another host's simulation after transfer.
     if (!this.state || state.id !== this.state.id || (this.acknowledged && state.revision < this.state.revision)) return
-    this.state = { ...state, destination: { ...state.destination }, participants: state.participants.map(p => ({ ...p })) }
-    this.endsAt = state.updatedAt + state.remainingMs / 1000
+    const updatedAt = Number.isFinite(state.updatedAt) ? state.updatedAt : this.hooks.now()
+    const remainingMs = Number.isFinite(state.remainingMs) ? Math.max(0, state.remainingMs) : 0
+    this.state = { ...state, remainingMs, destination: { ...state.destination }, participants: state.participants.map(p => ({ ...p })) }
+    this.endsAt = updatedAt + remainingMs / 1000
     this.acknowledged = true
-    if (state.phase === 'finished' || state.phase === 'cancelled') this.nextAt = Math.max(this.nextAt, state.updatedAt + COOLDOWN)
+    if (state.phase === 'finished' || state.phase === 'cancelled') this.nextAt = Math.max(this.nextAt, updatedAt + COOLDOWN)
   }
   cancel(reason = 'world-changed') {
     if (this.state && this.state.phase !== 'finished' && this.state.phase !== 'cancelled') this.transition('cancelled', RESULT, null, reason)
@@ -145,12 +147,16 @@ export class BotRaces {
       const p = participants[i]
       if (p.status !== 'racing') continue
       const c = byId.get(p.id)!, raw = c.vehicle.body.translation()
+      if (!Number.isFinite(raw.x + raw.y + raw.z)) continue
       const hx = w ? nearestImage(raw.x, goal.x, w) : raw.x, hy = raw.y, hz = w ? nearestImage(raw.z, goal.z, w) : raw.z
+      const seq = c.vehicle.teleportSeq ?? 0
       const prev = this.previous.get(p.id)
       const ox0 = prev ? prev.x : hx, oy0 = prev ? prev.y : hy, oz0 = prev ? prev.z : hz
-      if (prev) { prev.x = hx; prev.y = hy; prev.z = hz }
-      else this.previous.set(p.id, { x: hx, y: hy, z: hz })
-      // A recovery teleport cannot win. The next ordinary step may cross the finish.
+      const teleported = prev !== undefined && prev.teleportSeq !== seq
+      if (prev) { prev.x = hx; prev.y = hy; prev.z = hz; prev.teleportSeq = seq }
+      else this.previous.set(p.id, { x: hx, y: hy, z: hz, teleportSeq: seq })
+      // A recovery or portal teleport cannot win. The next ordinary step may cross the finish.
+      if (teleported) continue
       const dx = hx - ox0, dy = hy - oy0, dz = hz - oz0
       if (dx * dx + dy * dy + dz * dz > 225) continue
       const length2 = dx * dx + dz * dz
@@ -206,10 +212,12 @@ export class BotRaces {
       const dz = (w ? nearestImage(p.z, fromZ, w) : p.z) - fromZ
       return Math.sqrt(dx * dx + dz * dz)
     }
-    // Avoid shorelines and hazards. A finish needs space around it, not just a dry centre.
+    // Avoid shorelines, hazards and underground caverns. A finish needs open dry ground around it;
+    // cavern POIs sit below the exterior heightfield, where heightAt reads the mountain roof.
     const candidatesPlaces: { place: PointOfInterest; distance: number; score: number }[] = []
     for (const p of this.places()) {
-      if (p.kind === 'shore' || p.kind === 'vent') continue
+      if (p.kind === 'shore' || p.kind === 'vent' || p.kind === 'cavern') continue
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.z)) continue
       const distance = distanceTo(p)
       candidatesPlaces.push({ place: p, distance, score: Math.abs(distance - 150) })
     }
@@ -218,33 +226,41 @@ export class BotRaces {
     for (let pi = 0; pi < limit; pi++) {
       const { place, distance } = candidatesPlaces[pi]
       if (distance < 80 || distance > 250) continue
+      const cx = w ? wrapCoord(place.x, w) : place.x
+      const cz = w ? wrapCoord(place.z, w) : place.z
+      const destY = this.terrain.heightAt(cx, cz)
+      if (!Number.isFinite(destY) || destY < (this.terrain.liquidHeightAt?.(cx, cz) ?? -Infinity) + 0.5) continue
       let safe = true
       for (let i = 0; i < 8; i++) {
-        const x = place.x + FINISH_RING_X[i], z = place.z + FINISH_RING_Z[i]
+        const rx = place.x + FINISH_RING_X[i], rz = place.z + FINISH_RING_Z[i]
+        const x = w ? wrapCoord(rx, w) : rx, z = w ? wrapCoord(rz, w) : rz
         if (!this.navigator.passable(x, z, GROUND_PROFILE) || this.terrain.heightAt(x, z) < (this.terrain.liquidHeightAt?.(x, z) ?? -Infinity) + 0.5) { safe = false; break }
       }
-      if (!safe || !this.navigator.passable(place.x, place.z, GROUND_PROFILE)) continue
+      if (!safe || !this.navigator.passable(cx, cz, GROUND_PROFILE)) continue
       const eligible: BotRaceCandidate[] = []
+      const dest = { x: cx, z: cz }
       for (let ci = 0; ci < nearby.length; ci++) {
         const c = nearby[ci]
         const p = c.vehicle.body.translation()
         const start = { x: w ? wrapCoord(p.x, w) : p.x, z: w ? wrapCoord(p.z, w) : p.z }
-        const route = this.navigator.route(start, place, GROUND_PROFILE)
+        const route = this.navigator.route(start, dest, GROUND_PROFILE)
         if (!route?.reached || !route.points.length) continue
         const pts = route.points
         let length = 0
         for (let k = 1; k < pts.length; k++) {
-          const rdx = pts[k].x - pts[k - 1].x, rdz = pts[k].z - pts[k - 1].z
+          const rdx = w ? wrapDelta(pts[k - 1].x, pts[k].x, w) : pts[k].x - pts[k - 1].x
+          const rdz = w ? wrapDelta(pts[k - 1].z, pts[k].z, w) : pts[k].z - pts[k - 1].z
           length += Math.sqrt(rdx * rdx + rdz * rdz)
         }
         // The grid may route the long way round a seam. Do not announce a two-minute race
         // that requires circumnavigating the planet; use only routes the planner can deliver.
         const last = pts[pts.length - 1]
-        const ex = last.x - place.x, ez = last.z - place.z
+        const ex = w ? wrapDelta(cx, last.x, w) : last.x - cx
+        const ez = w ? wrapDelta(cz, last.z, w) : last.z - cz
         if (length <= 500 && ex * ex + ez * ez < 144) eligible.push(c)
       }
       if (!eligible.includes(human) || eligible.length < 2) continue
-      this.state = { id: `race-${human.id}-${Math.floor(now * 1000)}-${++this.serial}`, revision: 0, phase: 'countdown', remainingMs: COUNTDOWN * 1000, destination: { label: place.name ?? 'Landmark', x: place.x, y: this.terrain.heightAt(place.x, place.z), z: place.z, radius: 10 }, participants: eligible.map(c => ({ id: c.id, name: c.vehicle.name, status: 'racing' })), winnerId: null }
+      this.state = { id: `race-${human.id}-${Math.floor(now * 1000)}-${++this.serial}`, revision: 0, phase: 'countdown', remainingMs: COUNTDOWN * 1000, destination: { label: place.name ?? 'Landmark', x: cx, y: destY, z: cz, radius: 10 }, participants: eligible.map(c => ({ id: c.id, name: c.vehicle.name, status: 'racing' })), winnerId: null }
       this.endsAt = now + COUNTDOWN
       this.publish()
       return

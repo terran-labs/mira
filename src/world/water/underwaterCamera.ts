@@ -69,7 +69,8 @@ export function resetLens(state: LensState, desired: number, surface: number, o:
  * lens then returns to the chase camera immediately and the state resets to above.
  */
 export function stepLens(state: LensState, desired: number, surface: number, dt: number, o: LensOptions = lensDefaults): number {
-  dt = dt < 0 ? 0 : dt > .25 ? .25 : dt
+  dt = Number.isFinite(dt) ? (dt < 0 ? 0 : dt > .25 ? .25 : dt) : 0
+  if (!Number.isFinite(desired)) return Number.isFinite(state.y) ? state.y : 0
   if (!Number.isFinite(surface)) { state.side = 1; state.t = -1; state.offset = 0; state.y = state.desired = desired; state.envelope = NaN; state.moved = 0; return desired }
   if (!Number.isFinite(state.y) || !Number.isFinite(state.envelope) || Math.abs(desired - state.desired) > o.teleport) return resetLens(state, desired, surface, o)
   const movedNow = desired - state.desired, movedBefore = state.moved

@@ -81,8 +81,8 @@ export const PLANETS: readonly PlanetRecipe[] = [
     },
   },
   {
-    id: 'alpine', label: BIOME_NAMES[2], centre: 'A snow peak with a tarn at its summit',
-    blurb: 'Pine forest and granite ranges under a snow peak, in a cold blue sea.',
+    id: 'alpine', label: BIOME_NAMES[2], centre: 'A glacial lake below granite cliffs',
+    blurb: 'Fir groves line the lake. Above the meadows, snow holds in the cracks of the granite walls.',
     swatch: [0x5f8a3a, 0x1c5f9a], body: { size: 1.0, heat: 0.4, density: 2.8 },
     values: {
       ...planetWeather('alpine'),
@@ -113,8 +113,8 @@ export const PLANETS: readonly PlanetRecipe[] = [
   },
   {
     id: 'ice', label: BIOME_NAMES[4], centre: 'A frozen horn with a tarn at its summit',
-    blurb: 'White ice plains and pale cliffs round a frozen sea you can drive on, under a low hazy winter sun.',
-    swatch: [0xd6e8f4, 0x1f5f8a], body: { size: 0.5, heat: 0.05, density: 1.2 },
+    blurb: 'Opaline glaciers flow between gray, cratered highlands. Below the frozen summit, a hard sea of ice stretches beneath a low winter sun.',
+    swatch: [0xb8d3d7, 0x6a6a6e], body: { size: 0.5, heat: 0.05, density: 1.2 },
     values: {
       ...planetWeather('ice'),
       ...SKY_PRESETS['Glacial haze'], 'sky.aurora': 1.45, 'sky.meteors': 1.1, 'weather.cloudCoverage': 0.2, 'sun.timeOfDay': 16.0,
@@ -174,7 +174,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
       ...planetWeather('moon'),
       'sky.rayleighR': 5.8, 'sky.rayleighG': 13.5, 'sky.rayleighB': 30, 'sky.rayleigh': 0,
       'sky.turbidity': 0, 'sky.mieCoefficient': 0, 'sky.mieDirectionalG': 0.8,
-      'sky.nightBrightness': 3, 'sky.aurora': 0, 'sky.meteors': 1.7, 'weather.cloudCoverage': 0, 'weather.fogDensity': 0,
+      'sky.nightBrightness': 3, 'sky.aurora': 0, 'sky.meteors': 0, 'weather.cloudCoverage': 0, 'weather.fogDensity': 0,
       'sun.timeOfDay': 15.2,
       // No sky to meter from: a black sky would push the auto exposure until the dust burns white.
       'sky.autoExposure': 0, 'sky.exposure': 0.28,
@@ -251,9 +251,10 @@ export function planetById(id: string | null | undefined): PlanetRecipe | undefi
 
 /**
  * Retired lobby destinations. Their recipes still resolve for saves, links and rooms.
- * Karaith (`obsidian`) merged into Kalraith (#690), and Badlands into Mars (#746).
+ * Karaith merged into Kalraith (#690), and Badlands into Mars (#746). The private
+ * playtest omits Mars from selection while the Desert prototype is in progress.
  */
-export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set(['obsidian', 'badlands'])
+export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set(['obsidian', 'badlands', 'ares'])
 
 /** The destinations offered in the lobby galaxy and flat selector. */
 export function lobbyOrbitPlanets(): readonly PlanetRecipe[] {

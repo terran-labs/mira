@@ -53,7 +53,7 @@ export function arrivalPath(input: ArrivalInput): ArrivalPath {
   return {
     top, end,
     pose(t, position, look) {
-      const u = t <= 0 ? 0 : t >= 1 ? 1 : t
+      const u = !Number.isFinite(t) || t <= 0 ? 0 : t >= 1 ? 1 : t
       // It falls fast at first, carrying on the dive's speed, and slows into place; the view
       // turns from straight down to level along the vehicle's heading late in the fall.
       const fall = 1 - (1 - u) ** 2.4, turnTo = u * u * u * (u * (u * 6 - 15) + 10)

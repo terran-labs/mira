@@ -10,6 +10,8 @@
  * The server consumes the recipe data separately from client slider registration.
  */
 import { recipeIdForLook } from '../../shared/recipes'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
+import { LINK_VERSION_KEY, currentLinkVersion, linkRowsFor, linkVersionValues, matchingLinkVersion, parseLinkVersion } from '../../shared/worldLinkVersion'
 import { params, type ParamSource, type ParamValue, worldNameSeed, worldSeed } from '../../shared/params'
 import { randomNameSeed, seedName, worldName } from './worldName'
 import { wrapHour } from './sky/skyMath'
@@ -17,7 +19,8 @@ import { ISLAND_SIZES, PLANETS, planetById, recipeKeys, type IslandSize, type Pl
 export * from './planetRecipes'
 // Imported for their side effect: they register the sliders the recipes set.
 import './sky/skyParams'
-import './terrain/settings'
+import './curve'
+import { KIND_ALPINE } from './terrain/settings'
 import './weather/fog'
 import './weather/fogMap'
 import './weather/params'
@@ -27,6 +30,29 @@ import '../fx/params'
 
 const WORLD_LINK_RE = /^([a-z]+)\.(\d+)(?:~(.*))?$/
 const RECIPE_KEYS: readonly string[] = [...recipeKeys]
+const ALPINE_SIERRA_REVISION = ALPINE_SIERRA_SETTINGS['terrain.alpineRevision']
+/** Use the previous biome when selecting a recipe, including after relief slider edits. */
+export function hasAlpineWorldSettings(): boolean {
+  return params.get('terrain.kind')?.value === KIND_ALPINE
+    && (currentPlanet().id === 'alpine' || params.get('terrain.alpineAscent')?.value === 1)
+}
+
+/** Use only when an entry creates a world, before it becomes an ordinary versioned link. */
+/**
+ * Mark a world code written now with the current link version (#827), when a versioned setting can
+ * apply to its biome, so it keeps opening this version's ground. Codes that already carry one are kept.
+ */
+export function stampLinkVersion(code: string): string {
+  const recipe = /^([a-z0-9]+)\./.exec(code)?.[1]
+  if (!recipe || !linkRowsFor(recipe, true).length || new RegExp(`(?:~|,)${LINK_VERSION_KEY}=`).test(code)) return code
+  return `${code}${code.includes('~') ? ',' : '~'}${LINK_VERSION_KEY}=${currentLinkVersion()}`
+}
+
+export function freshAlpineWorldCode(code: string): string {
+  if (!code.startsWith('alpine.')) return code
+  if (/(?:~|,)terrain\.alpineRevision=/.test(code)) return code
+  return `${code}${code.includes('~') ? ',' : '~'}terrain.alpineRevision=${ALPINE_SIERRA_REVISION}`
+}
 
 /** A fresh seed for a newly picked planet. Not used for generation itself, so Math.random is fine. */
 export function randomSeed(): number {
@@ -38,23 +64,44 @@ export function randomSeed(): number {
  * registry, so sliders, the terrain and the network all see it. Returns the seed used.
  */
 export function applyPlanet(
-  id: string, seed?: number, options: { size?: IslandSize; source?: ParamSource; nameSeed?: number; timeOfDay?: number } = {},
+  id: string, seed?: number, options: { size?: IslandSize; source?: ParamSource; nameSeed?: number; timeOfDay?: number; fresh?: boolean; resetWorld?: boolean } = {},
 ): number {
   // A newly rolled world gets a name of its own. A given seed (a link, a saved session)
   // keeps the name that seed has always given, unless the caller names it.
   const nameSeed = options.nameSeed ?? (seed === undefined ? randomNameSeed() : 0)
-  seed ??= randomSeed()
+  const resolvedSeed = seed !== undefined && Number.isFinite(seed) ? Math.min(999999, Math.max(1, Math.round(seed))) : randomSeed()
+  seed = resolvedSeed
   const recipe = planetById(id) ?? PLANETS[0]
   const source = options.source ?? 'local'
-  // One snapshot: defaults for everything a recipe could have moved, then this recipe.
+  // One snapshot: defaults for everything the target world should reset, then this recipe.
   const values: Record<string, ParamValue> = {}
-  for (let i = 0; i < RECIPE_KEYS.length; i++) {
-    const k = RECIPE_KEYS[i]
-    const def = params.get(k)?.def
-    if (def) values[k] = def.default as ParamValue
+  if (options.resetWorld) {
+    // Switching to another world clears every shared world setting back to its registry default
+    // before applying the destination recipe, while leaving all client preferences untouched.
+    for (const { def, value } of params.all()) {
+      if (def.scope !== 'world' || def.id === worldSeed.def.id || def.id === worldNameSeed.def.id || def.id === 'sun.dayEpoch') continue
+      if (value !== def.default) values[def.id] = def.default
+    }
+  } else {
+    for (let i = 0; i < RECIPE_KEYS.length; i++) {
+      const k = RECIPE_KEYS[i]
+      const def = params.get(k)?.def
+      if (def) values[k] = def.default as ParamValue
+    }
+    // A selection from Alpine resets its world options alongside the normal recipe keys.
+    // Keep the old recipe as the baseline for sparse links and old worlds.
+    if (hasAlpineWorldSettings()) {
+      for (const k of [...Object.keys(ALPINE_SIERRA_SETTINGS), 'sun.dayLength']) {
+        const def = params.get(k)?.def
+        if (def?.scope === 'world') values[k] = def.default as ParamValue
+      }
+    }
   }
   Object.assign(values, recipe.values)
-  if (options.timeOfDay !== undefined && Number.isFinite(options.timeOfDay)) {
+  const sierra = options.fresh && recipe.id === 'alpine'
+  if (sierra) Object.assign(values, freshAlpineSettings())
+  if ((!sierra || ALPINE_SIERRA_SETTINGS['sun.timeOfDay'] === undefined)
+      && options.timeOfDay !== undefined && Number.isFinite(options.timeOfDay)) {
     values['sun.timeOfDay'] = wrapHour(options.timeOfDay)
   }
   params.applySnapshot(values, source)
@@ -62,6 +109,11 @@ export function applyPlanet(
   params.set(worldSeed.def.id, seed, source)
   params.set(worldNameSeed.def.id, nameSeed, source)
   return seed
+}
+
+/** A new ordinary world runs its orbital day, including when entered from a frozen study. */
+export function freshAlpineSettings(): Record<string, ParamValue> {
+  return { ...ALPINE_SIERRA_SETTINGS, 'sun.dayLength': params.get('sun.dayLength')!.def.default }
 }
 
 let cachedPlanetLook: unknown = Symbol('uninit')
@@ -117,38 +169,97 @@ export function biomeLine(recipe: PlanetRecipe): string {
 export function encodeWorld(): string {
   const recipe = currentPlanet()
   const world = params.snapshot('world')
+  // Sierra Alpine (rev 1+) diffs against ALPINE_SIERRA_SETTINGS and emits terrain.alpineRevision=N
+  // as the compact preset marker, keeping Alpine invite URLs inside QR v10 capacity (#793, #762).
+  const rev = world['terrain.alpineRevision']
+  const alpineSierra = recipe.id === 'alpine' && typeof rev === 'number' && rev >= 1 && rev <= ALPINE_SIERRA_REVISION
   const changed: string[] = []
+  // Versioned settings (#827): name the newest link version whose values this world has, so an older
+  // world shared now keeps a short marker (or none, at version 0) instead of naming each setting. When
+  // no version matches, the link names the current version and the settings that differ from it.
+  const version = matchingLinkVersion(recipe.id, alpineSierra, id => world[id]) ?? currentLinkVersion()
+  const versioned = new Map(Object.entries(linkVersionValues(recipe.id, alpineSierra, version)))
   for (const id of Object.keys(world).sort()) {
     // The seed is a field of its own; the day clock's anchor is a moment, not part of the world.
     if (id === worldSeed.def.id || id === 'sun.dayEpoch') continue
+    if (alpineSierra && id === 'terrain.alpineRevision') {
+      changed.push(`${id}=${world[id]}`)
+      continue
+    }
     const def = params.get(id)!.def
-    const recipeValue = recipe.values[id]
-    if (world[id] !== (recipeValue ?? def.default)) changed.push(`${id}=${world[id]}`)
+    const baseline = versioned.has(id) ? versioned.get(id)
+      : alpineSierra && Object.hasOwn(ALPINE_SIERRA_SETTINGS, id)
+        ? ALPINE_SIERRA_SETTINGS[id]
+        : (recipe.values[id] ?? def.default)
+    if (world[id] !== baseline) changed.push(`${id}=${world[id]}`)
   }
+  if (version > 0) changed.push(`${LINK_VERSION_KEY}=${version}`)
   const base = `${recipe.id}.${worldSeed.value}`
   return changed.length ? `${base}~${changed.join(',')}` : base
 }
 
-/** Apply a world link and return its explicit world values for use after session restore. */
+/** Apply a world link and return the world values it set (its own, the Sierra preset and its versioned settings) for use after session restore. */
 export function applyWorldLink(text: string, source: ParamSource = 'preset'): Record<string, ParamValue> | null {
   const m = WORLD_LINK_RE.exec(text.trim())
   if (!m) return null
   const recipe = planetById(m[1])
   if (!recipe) return null
   applyPlanet(recipe.id, Number(m[2]), { source })
-  const linkedValues: Record<string, ParamValue> = {}
+  const pairs: [string, ParamValue][] = []
+  let alpineSierra = false
+  // A link with no version marker is version 0: the ground it opened on v26.12.2307 (#827).
+  let linkVersion = 0
   if (m[3]) {
     for (const pair of m[3].split(',')) {
       const i = pair.indexOf('=')
       if (i <= 0) continue
       const id = pair.slice(0, i)
       const raw = pair.slice(i + 1)
+      if (id === LINK_VERSION_KEY) { linkVersion = parseLinkVersion(raw); continue }
       // Only shared world sliders may come from a link.
       const param = params.get(id)
       if (param?.def.scope !== 'world') continue
-      params.set(id, raw === 'true' ? true : raw === 'false' ? false : Number(raw), source)
+      let value: ParamValue
+      if (typeof param.def.default === 'boolean') {
+        const s = raw.trim().toLowerCase()
+        if (s === 'true' || s === '1') value = true
+        else if (s === 'false' || s === '0') value = false
+        else continue
+      } else {
+        const trimmed = raw.trim()
+        if (!trimmed) continue
+        const n = Number(trimmed)
+        if (!Number.isFinite(n)) continue
+        value = n
+      }
+      pairs.push([id, value])
+      if (recipe.id === 'alpine' && id === 'terrain.alpineRevision') {
+        alpineSierra = typeof value === 'number' && value >= 1 && value <= ALPINE_SIERRA_REVISION
+      }
+    }
+  }
+  const linkedValues: Record<string, ParamValue> = {}
+  if (alpineSierra) {
+    // Expand the canonical Sierra preset first so compact links (rev 1 & rev 2) and legacy verbose
+    // links both restore every Sierra setting, with explicit URL overrides (and exact revision) winning below (#793).
+    for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) {
+      const param = params.get(id)
+      if (param?.def.scope !== 'world') continue
+      params.set(id, value, source)
       linkedValues[id] = param.value
     }
+  }
+  // Versioned settings at the values this link's version had; settings it names outright win below.
+  for (const [id, value] of Object.entries(linkVersionValues(recipe.id, alpineSierra, linkVersion))) {
+    const param = params.get(id)
+    if (param?.def.scope !== 'world') continue
+    params.set(id, value, source)
+    linkedValues[id] = param.value
+  }
+  for (const [id, value] of pairs) {
+    const param = params.get(id)!
+    params.set(id, value, source)
+    linkedValues[id] = param.value
   }
   // Ordinary planet selection preserves unrelated manual settings. A world link opens
   // its own settings, so omitted world values start from the destination defaults.

@@ -1,4 +1,4 @@
-import { defineParam, type Param } from '../../shared/params'
+import { defineParam, params, type Param } from '../../shared/params'
 import type { LandmarkKind } from '../../shared/mapParams'
 import type { NetClient } from '../net'
 import type { TerrainLandmark } from '../world/Terrain'
@@ -30,6 +30,7 @@ export const mapHill = layer(vehicles, 'Hill', 'King of the Hill zone')
 export const mapFlares = layer(vehicles, 'Flares', 'Plasma Thunder flares')
 
 export const mapWhaleSharks = layer(places, 'WhaleSharks', 'Whale sharks')
+export const mapWildlife = layer(places, 'Wildlife', 'Wildlife')
 export const mapSurfBreaks = layer(places, 'SurfBreaks', 'Surf breaks', false)
 
 /** Only the current room's own roster can grant access. A local key or saved switch cannot. */
@@ -95,3 +96,71 @@ export function surfaceSelection(): MapSurface | undefined {
   for (const k of surfaceKeys) selection[k] = mapSurface[k].value
   return selection
 }
+
+/** Local storage key for personal minimap visibility toggles (#729). */
+export const MINIMAP_LAYERS_STORAGE_KEY = 'mira.minimap.layers'
+
+type LayerStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+
+// Exclude admin-only hud.mapSanctums so a saved local switch can never carry creator access.
+const PERSISTED_MAP_LAYERS: readonly Param<boolean>[] = [
+  mapVisible, mapNorthUp, mapRing, mapNorth, mapPole, mapRim,
+  mapSelf, mapPlayers, mapBots, mapZorb, mapTag, mapHill, mapFlares,
+  mapWhaleSharks, mapWildlife, mapSurfBreaks,
+  mapCutaway, mapUnderground,
+  ...Object.values(mapLandmarks),
+  ...Object.values(mapSurface),
+]
+const PERSISTED_MAP_LAYER_IDS = new Set(PERSISTED_MAP_LAYERS.map(p => p.def.id))
+
+function defaultStorage(): LayerStorage | null {
+  try { return typeof localStorage !== 'undefined' ? localStorage : null } catch { return null }
+}
+
+let restoring = false
+
+/** Restore saved personal minimap layer overrides from local storage. */
+export function loadMinimapLayerPrefs(storage: LayerStorage | null = defaultStorage()): void {
+  if (!storage) return
+  restoring = true
+  try {
+    const raw = storage.getItem(MINIMAP_LAYERS_STORAGE_KEY)
+    if (!raw) return
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+    const record = parsed as Record<string, unknown>
+    for (const p of PERSISTED_MAP_LAYERS) {
+      const saved = record[p.def.id]
+      if (typeof saved === 'boolean') params.set(p.def.id, saved)
+    }
+  } catch { /* Storage is optional; broken data falls back to defaults. */ } finally {
+    restoring = false
+  }
+}
+
+/** Save only non-default personal minimap layer overrides so resets stay clean. */
+export function saveMinimapLayerPrefs(storage: LayerStorage | null = defaultStorage()): void {
+  if (!storage) return
+  try {
+    const overrides: Record<string, boolean> = {}
+    let count = 0
+    for (const p of PERSISTED_MAP_LAYERS) {
+      if (p.value !== p.def.default) {
+        overrides[p.def.id] = p.value
+        count++
+      }
+    }
+    if (count === 0) storage.removeItem(MINIMAP_LAYERS_STORAGE_KEY)
+    else storage.setItem(MINIMAP_LAYERS_STORAGE_KEY, JSON.stringify(overrides))
+  } catch { /* Storage is optional. */ }
+}
+
+/** Restore saved minimap visibility toggles and persist future local changes. */
+export function persistMinimapLayers(storage?: LayerStorage | null): () => void {
+  loadMinimapLayerPrefs(storage)
+  return params.onChange((id, _value, source) => {
+    if (!restoring && source === 'local' && PERSISTED_MAP_LAYER_IDS.has(id)) saveMinimapLayerPrefs(storage)
+  })
+}
+
+persistMinimapLayers()

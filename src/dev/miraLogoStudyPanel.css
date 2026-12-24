@@ -1,0 +1,159 @@
+.mira-logo-study-area {
+  position: fixed;
+  z-index: 31; /* Above the sibling lobby overlay, below modal and opening layers. */
+  inset: max(78px, calc(env(safe-area-inset-top) + 56px)) max(12px, env(safe-area-inset-right))
+    max(100px, calc(env(safe-area-inset-bottom) + 88px)) max(12px, env(safe-area-inset-left));
+  container-type: size;
+  pointer-events: none;
+}
+
+.mira-shell:is(:not(.galaxy-open), .is-playing, .is-descending) > .mira-logo-study-area,
+.mira-shell:has(> .shell-overlay[inert]) > .mira-logo-study-area,
+.mira-shell:has(.lobby-gear-dock.is-open, .planet-card.is-pinned.is-shown:not(.biome-pane), .lobby-menu-panel:not([hidden]), dialog[open],
+  .exit-confirm:not([hidden])) > .mira-logo-study-area {
+  display: none;
+}
+
+/* A world's card open (#747): the studies stay reachable for tuning the framing with the world
+   selected, kept clear of the card: above it on a portrait screen, beside its rail on short landscape. */
+.mira-shell.biome-banner-open > .mira-logo-study-area { bottom: max(100px, 52dvh); }
+@media (orientation: landscape) and (max-height: 500px) {
+  .mira-shell.biome-banner-open > .mira-logo-study-area { bottom: max(12px, env(safe-area-inset-bottom)); right: 52%; }
+}
+
+.mira-logo-study {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: 100%;
+  max-height: 100%;
+  pointer-events: auto;
+  color: var(--s3-ink, #fff);
+  font: 13px/1.4 system-ui, sans-serif;
+}
+
+.mira-logo-study :is(button, input, select) { font: inherit; }
+.mira-logo-study :is(button:not(.card-close), input, select):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.mira-logo-study button.card-close:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
+.mira-logo-study [hidden] { display: none !important; }
+.mira-logo-study .liquid-glass { min-height: 44px; padding-inline: 12px; }
+.mira-logo-study :is(.mira-logo-study-launch, .mira-logo-study-move) { cursor: grab; }
+.mira-shell .mira-logo-study :is(.mira-logo-study-launch, .mira-logo-study-move) { touch-action: none; }
+.mira-logo-study :is(.mira-logo-study-launch, .mira-logo-study-move):active { cursor: grabbing; }
+
+.mira-logo-study-panel {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(292px, 100cqw);
+  max-height: 100cqh;
+}
+
+.mira-logo-study-panel > header.mira-study-header {
+  display: grid;
+  gap: 4px;
+  padding: 6px 12px 8px;
+}
+.mira-study-heading { display: flex; align-items: center; gap: 4px; }
+.mira-logo-study-panel .mira-study-heading h2 {
+  margin: 0 auto 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.mira-study-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 12px 12px;
+}
+
+.mira-study-controls { display: grid; gap: 8px; }
+:is(.mira-logo-study-presets, .mira-study-segments, .mira-motion-resets) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.mira-shell .mira-logo-study-panel button.liquid-glass:is([aria-pressed="true"], [aria-selected="true"]) {
+  background: #ead8b5;
+  color: #211b14;
+  text-shadow: none;
+}
+
+.mira-shell .mira-logo-study-panel :is(.mira-logo-study-depth, .mira-logo-study-option) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  margin: 0;
+  font-size: 15px;
+}
+
+.mira-shell .mira-logo-study-panel .mira-logo-study-depth input {
+  grid-column: 1 / -1;
+  min-height: 44px;
+  margin: 0;
+}
+.mira-logo-study-depth output { font-variant-numeric: tabular-nums; }
+.mira-logo-study-option { min-height: 44px; cursor: pointer; }
+.mira-shell .mira-logo-study-panel .mira-motion-body-label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+}
+.mira-motion-body-label select {
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 10px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  color: var(--s3-ink, #fff);
+  background: var(--floating-panel-fill, #211d27);
+  color-scheme: dark;
+}
+.mira-motion-axis {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.mira-motion-axis legend { padding: 0 0 4px; font-weight: 600; }
+.mira-logo-study-panel .mira-motion-note { margin: 0; font-size: 12px; }
+.mira-motion-rate:has(input:disabled) { opacity: .65; }
+.mira-shell .mira-logo-study-panel input:focus-visible {
+  outline: 2px solid var(--theme-focus-ring);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .mira-shell .mira-logo-study-panel button.liquid-glass:is([aria-pressed="true"], [aria-selected="true"]) {
+    text-decoration: underline;
+  }
+}
+
+@media (max-width: 600px) {
+  /* Phones (#747): the launcher is a compact two-line button in the upper left corner. Lower down
+     it lay over the name in the 320 px overview and over the planet labels with a world selected;
+     at this width it ends left of the name, which a selected world raises to the top edge. A drag
+     still moves it anywhere in the area. While the install prompt shows, the area starts below it
+     (about 58 px tall below its 12 px top) so the launcher never covers the prompt's text or buttons. */
+  .mira-logo-study-area { inset-block-start: max(8px, env(safe-area-inset-top)); }
+  .mira-shell:has(.keep-mobile-nudge.is-visible:not([hidden])) > .mira-logo-study-area {
+    inset-block-start: calc(max(12px, env(safe-area-inset-top)) + 70px);
+  }
+  .mira-shell .mira-logo-study button.mira-logo-study-launch {
+    inline-size: min-content;
+    padding: 6px 12px;
+    font-size: 14px;
+    line-height: 1.15;
+    text-align: start;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 480px) {
+  .mira-logo-study-area {
+    inset-block: max(8px, env(safe-area-inset-top)) max(62px, env(safe-area-inset-bottom));
+  }
+}

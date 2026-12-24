@@ -67,6 +67,15 @@ export interface PilotPose {
   rot: { x: number; y: number; z: number; w: number }
 }
 
+/** A live animal and its horizontal clearance from the craft's centre. Coordinates use the goal's wrapped image. */
+export interface SwimTarget {
+  animalX: number
+  animalZ: number
+  clearance: number
+  /** A live tow owns motion while the craft is tethered to the animal. */
+  tethered?: boolean
+}
+
 /** What the mind asks of the pilot each physics step. */
 export interface DriveGoal {
   /** The point to head for now (already a look-ahead point on the route, not the far goal). */
@@ -83,12 +92,26 @@ export interface DriveGoal {
    * would reverse out of trouble must find another way: the mind can see behind, it cannot.
    */
   noReverse?: boolean
+  /**
+   * Ask a ground pilot to back away immediately (for example, nosed against a tree trunk or
+   * boxed in ahead) instead of waiting for the 1.5 s progress check. Ignored when `noReverse` is set.
+   */
+  reverse?: boolean
   /** Ask for the vehicle's special mode (buggy wings, jet forward flight) where the pilot supports it. */
   special?: boolean
   /** Aircraft only: hold winged forward flight through turns and passes (requires stopWithin undefined). */
   keepWings?: boolean
   /** Aircraft only: target world Y altitude for formation or flight matching (clamped above terrain floor). */
   targetAltitudeY?: number
+  /**
+   * Aircraft only, and only from a filmed timeline (bots/choreo.ts `clearance`, `floor`,
+   * `fixedAltitude`, issue 535): how high to fly in place of the pilot's own terrain margin.
+   * `ahead`: the pilot's scan of the ground ahead and to each side, `clearance` metres over it
+   * instead of its usual 14 m or more. `below`: `clearance` metres over the ground or water
+   * directly beneath only, with no scan ahead, no climb over a crest and no turn round a ridge.
+   * Never set for a bot in play; a goal without it flies exactly as before.
+   */
+  heightRule?: { floor: 'ahead' | 'below'; clearance: number }
   /** Aircraft only: target horizontal airspeed in winged flight, m/s. */
   matchSpeed?: number
   /**
@@ -106,6 +129,8 @@ export interface DriveGoal {
   subMode?: 'dive' | 'breach'
   /** Hovercraft only: metres under the surface to cruise at with `subMode`, never nearer the bed than the pilot's clearance. */
   subDepth?: number
+  /** Hovercraft only: track a moving animal using x/z as its offset, speed as a cap and subDepth as trim. */
+  swim?: SwimTarget
   /** Optional rigid-body pose snapshot from Mind to skip redundant WASM FFI reads inside the pilot. */
   pose?: PilotPose
 }

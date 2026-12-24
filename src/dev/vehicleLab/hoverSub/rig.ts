@@ -32,11 +32,13 @@ import * as THREE from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { HoverBody } from '../../../vehicles/hover/HoverBody'
 import { hoverHull } from '../../../vehicles/hover/kit'
-import { LOWWING, LOWWING_EYE, LOWWING_SPEC } from '../../../vehicles/hover/lowwing'
+import { LOWWING, LOWWING_EYE } from '../../../vehicles/hover/lowwing'
 import { hoverSubEffects, type HoverSubEffects } from './effects'
 import { Hull } from './hull'
 import { hoverSubMaterials, type GlowHandle, type HoverSubMaterials } from './materials'
 import { clamp01, duct, foil, lerp, pod, rotor, Sheet, stage, sweep } from './parts'
+import { LANTERN_HOVER_SPEC, LanternWings, type LanternStern } from './stern'
+import { VenturiDress, venturiNacelleZ, type VenturiMechanics } from './venturi'
 
 const DEG = Math.PI / 180
 const V = THREE.Vector3
@@ -76,19 +78,36 @@ export interface SubScheme {
   fins: FinSpec[]
   /** Light on the hull: a lateral line, ribs branching from it, a brow round the canopy's foot. */
   lines: { lateral: boolean; ribs: boolean; brow: boolean }
-  /** The tail: the game's two-stage fin, a tall sail on a permanent root, or a canted pair on permanent roots. */
-  tail: 'torpedo' | 'sail' | 'vee'
+  /** The tail: the game's two-stage fin, a tall sail, a canted pair, or the hinged Venturi assembly. */
+  tail: 'torpedo' | 'sail' | 'vee' | 'venturi'
   /** The drive: the game's twin ring ducts, or one propulsor on a boom out of the stern duct. */
   drive: 'rings' | 'propulsor'
   /** The game's bow planes. */
   bowplanes: boolean
   /** Degrees the rear wing sweeps past the game's own 26. */
   sweep: number
+  lantern?: LanternStern
+  venturi?: VenturiMechanics
 }
 
 const mantle = (z0: number, z1: number, width: number, o: Partial<FinSpec> = {}): FinSpec => ({ kind: 'mantle', z0, z1, width, round: .55, rake: 0, wave: 1, phase: 0, from: .25, ...o })
 
-export const SUB_SCHEMES: SubScheme[] = [
+const lantern: SubScheme = {
+  id: 'lantern', short: '4 Lantern', name: 'Spirula Lantern', tagline: 'Broad pectoral fins, trailing tail streamers, a canted pair of fins, and a brow of light round the canopy.',
+  caption: 'A broad pectoral fin opens under each shoulder, and a long lit streamer trails from each rear quarter. A brow of light draws itself round the canopy’s foot and a lateral line runs back from it. Above water it wears two low canted fin roots beside the cowl. A second stage rises out of each. The propulsor is drawn out of the stern duct.',
+  physics: 'The agile one: it pitches and rolls on its pectorals, the canted fins give it bite in a bank, and the streamers damp the tail.',
+  paint: LOWWING.paint, accent: LOWWING.accent, glow: [GOLD, ROSE],
+  fins: [mantle(-1.5, -.1, .82, { round: .9, rake: .5, phase: 0, from: .2 }),
+    { kind: 'streamer', z0: 1.5, z1: 2.85, width: .16, round: 1, rake: 0, wave: 1, phase: 1.3, from: .45 }],
+  lines: { lateral: true, ribs: false, brow: true }, tail: 'vee', drive: 'propulsor', bowplanes: false, sweep: 6,
+}
+
+function lanternVariant(identity: Pick<SubScheme, 'id' | 'short' | 'name' | 'tagline' | 'caption' | 'physics'>,
+  stern: LanternStern, forefin: FinSpec): SubScheme {
+  return { ...lantern, ...identity, lantern: stern, fins: [forefin, lantern.fins[1]] }
+}
+
+const classicSchemes: SubScheme[] = [
   {
     id: 'mantle', short: '1 Mantle', name: 'Spirula Mantle', tagline: 'One long rippling fin down each flank, the game’s dorsal fin, and a single propulsor drawn out of the stern duct.',
     caption: 'The hovercraft as it is. As it dives, one long lit membrane slides out from under each chine and starts to ripple aft, a lateral line with short ribs of light draws itself along the flank, the rear wing sweeps back, the game’s two-stage dorsal fin rises through the cowl, and a propulsor on a boom is drawn out of the stern duct. Nothing is added above water.',
@@ -113,14 +132,80 @@ export const SUB_SCHEMES: SubScheme[] = [
     fins: [mantle(-1.58, -.42, .5, { round: .7, phase: 0, from: .18 }), mantle(-.72, .5, .58, { round: .7, phase: 2.1, from: .28 }), mantle(.22, 1.46, .52, { round: .7, phase: 4.2, from: .38 })],
     lines: { lateral: false, ribs: true, brow: false }, tail: 'sail', drive: 'rings', bowplanes: false, sweep: 12,
   },
-  {
-    id: 'lantern', short: '4 Lantern', name: 'Spirula Lantern', tagline: 'Broad pectoral fins, trailing tail streamers, a canted pair of fins, and a brow of light round the canopy.',
-    caption: 'A broad pectoral fin opens under each shoulder, and a long lit streamer trails from each rear quarter. A brow of light draws itself round the canopy’s foot and a lateral line runs back from it. Above water it wears two low canted fin roots beside the cowl (the one change to the hovercraft); a second stage rises out of each. The propulsor is drawn out of the stern duct.',
-    physics: 'The agile one: it pitches and rolls on its pectorals, the canted fins give it bite in a bank, and the streamers damp the tail. Quickest to turn.',
-    paint: LOWWING.paint, accent: LOWWING.accent, glow: [GOLD, ROSE],
-    fins: [mantle(-1.5, -.1, .82, { round: .9, rake: .5, phase: 0, from: .2 }), { kind: 'streamer', z0: 1.5, z1: 2.85, width: .16, round: 1, rake: 0, wave: 1, phase: 1.3, from: .45 }],
-    lines: { lateral: true, ribs: false, brow: true }, tail: 'vee', drive: 'propulsor', bowplanes: false, sweep: 6,
-  },
+  lantern,
+  lanternVariant({
+    id: 'lantern-shroud', short: '5 Shroud', name: 'Lantern Shroud',
+    tagline: 'A short round shroud and a broad pair of swept stern planes.',
+    caption: 'Smaller shoulder fins unfold first. A round propeller guard extends behind the stern, while broad swept planes and canted fins open behind the cabin.',
+    physics: 'The circular guard leaves an even gap around the propeller. Broad stern planes give the design authority at low speed.',
+  }, {
+    drive: { width: .239, height: .239, length: .29, wall: .035, section: 2, exit: .98, rotorRadius: .177, travel: 1.37, shaft: 1.10, supports: 3 },
+    plane: { extend: .23, sweep: .44, curve: 1.3, tip: .09, taper: .10 },
+    fins: { height: .60, rake: .66, cant: 27 },
+  }, mantle(-1.44, -.17, .66, { round: .95, rake: .40, wave: .9, from: .2 })),
+  lanternVariant({
+    id: 'lantern-venturi', short: '6 Venturi', name: 'Lantern Venturi',
+    tagline: 'A long oval nozzle and narrow, deeply swept stern planes.',
+    caption: 'Slender swept shoulder fins open under the chine. One propeller runs ahead of the tapered outlet, while the paired planes extend farther aft and turn down gently at their ends.',
+    physics: 'The taper guides the wake aft. Narrow outer tips and the longer tail give the design less area side-on to the flow.',
+  }, {
+    drive: { width: .278, height: .211, length: .52, wall: .029, section: 2, exit: .88, rotorRadius: .153, travel: 1.41, shaft: 1.18, supports: 3 },
+    plane: { extend: .41, sweep: .70, curve: 1.65, tip: -.005, taper: .22 },
+    fins: { height: .68, rake: .82, cant: 20 },
+  }, mantle(-1.42, -.23, .59, { round: 1.15, rake: .43, wave: .78, from: .2 })),
+  lanternVariant({
+    id: 'lantern-keel', short: '7 Keel', name: 'Lantern Keel',
+    tagline: 'A rounded rectangular slot and extended tails with downturned tips.',
+    caption: 'Compact rounded shoulder fins open beneath the canopy. A ribbed collar guides the single propeller out of the stern slot. The paired tail tips track outward and aft as they turn down.',
+    physics: 'The wider slot supports a low-profile installation. The deeper outer tips add lateral area for a steadier heading.',
+  }, {
+    drive: { width: .305, height: .222, length: .40, wall: .034, section: 3.6, exit: .93, rotorRadius: .159, travel: 1.45, shaft: 1.22, supports: 4 },
+    plane: { extend: .32, sweep: .54, curve: 1.18, tip: -.14, taper: .14 },
+    fins: { height: .54, rake: .72, cant: 35 },
+  }, mantle(-1.40, -.19, .63, { round: .82, rake: .33, wave: .82, from: .2 })),
+]
+
+const venturiReference = classicSchemes.find(scheme => scheme.id === 'lantern-venturi')!
+
+function venturiVariant(
+  identity: Pick<SubScheme, 'id' | 'short' | 'name' | 'tagline' | 'caption' | 'physics'>,
+  mechanics: VenturiMechanics,
+): SubScheme {
+  return {
+    ...venturiReference, ...identity, venturi: mechanics, lantern: undefined,
+    fins: [venturiReference.fins[0]], lines: { lateral: false, ribs: false, brow: false },
+    tail: 'venturi', drive: 'rings', sweep: 0,
+  }
+}
+
+export const SUB_SCHEMES = [...classicSchemes,
+  venturiVariant({
+    id: 'venturi-wrap', short: 'Wrap', name: 'Venturi Wrap',
+    tagline: 'Swept rear fenders with one illuminated edge.',
+    caption: 'The Venturi 6 shoulder fins stay. Broad rear fenders wrap forward, then a thinner foil slides out between their shells. The original twin nacelles extend farther. Both stern planes pivot away from the fixed striped center.',
+    physics: 'Broad front shoulders carry the sweep into the stern. The raised stabilizer extends from its visible root in the water.',
+  }, {
+    lighting: 'ribbon', fenderFlare: .075, slide: .28, nacelleTravel: .30, shroudTravel: 0, hingeRadius: .107,
+    sweep: 16, tip: 13, tipTrim: 0, stabilizerTravel: .38, stabilizerChord: .88,
+  }),
+  venturiVariant({
+    id: 'venturi-intake', short: 'Intake', name: 'Venturi Intake',
+    tagline: 'Segmented fender lighting and longer intake travel.',
+    caption: 'The twin intake bodies extend farther from the hull, with the existing shrouds sliding a little farther aft than the rotor carriage near the end of the stroke. Segmented inlays trace the outer fender edges, and rounded bearings carry the stern planes.',
+    physics: 'The small final intake stroke exposes more of the original inlet. The same two main nacelles supply propulsion.',
+  }, {
+    lighting: 'segments', fenderFlare: .035, slide: .32, nacelleTravel: .35, shroudTravel: .020, hingeRadius: .139,
+    sweep: 20, tip: 17, tipTrim: 0, stabilizerTravel: .42, stabilizerChord: .93,
+  }),
+  venturiVariant({
+    id: 'venturi-trim', short: 'Trim', name: 'Venturi Trim',
+    tagline: 'Twin fender inlays and downturned tips on separate hinges.',
+    caption: 'A second fine inlay follows each broad fender. The fixed center houses the stern-plane pivots, the taller stabilizer slides up, and the downturned tips adjust on their hinge pins with steering in the water.',
+    physics: 'The tips keep a downturned neutral angle and adjust on each side with the helm.',
+  }, {
+    lighting: 'twin', fenderFlare: .055, slide: .36, nacelleTravel: .28, shroudTravel: 0, hingeRadius: .123,
+    sweep: 22, tip: 22, tipTrim: 7, stabilizerTravel: .46, stabilizerChord: 1.03,
+  }),
 ]
 
 type Meshes = [THREE.BufferGeometry, THREE.Material][]
@@ -151,16 +236,18 @@ class Dress {
   private readonly fins: { spec: FinSpec; sheets: Sheet[]; groups: THREE.Group[] }[] = []
   private readonly skin: ReturnType<HoverSubMaterials['membrane']>
   private readonly lines: { light: GlowHandle; groups: THREE.Group[] }[] = []
+  private readonly lanternFins: THREE.Group[] = []
   private readonly stages: { group: THREE.Group; home: THREE.Vector3; travel: THREE.Vector3 }[] = []
   private readonly edge?: GlowHandle
   private readonly propulsor?: THREE.Group
+  private readonly venturi?: VenturiDress
   private readonly driveLight: GlowHandle
   private readonly jets: THREE.Group[] = []
   private readonly columns: { mesh: THREE.Mesh; y: number }[] = []
   private readonly cushion: THREE.Mesh
   private readonly dust: THREE.Mesh
 
-  constructor(readonly spec: SubScheme, private readonly m: HoverSubMaterials, fx: HoverSubEffects, ports: readonly [number, number, number][], index: number) {
+  constructor(readonly spec: SubScheme, private readonly m: HoverSubMaterials, fx: HoverSubEffects, ports: readonly [number, number, number][], index: number, body: THREE.Object3D) {
     this.root.name = spec.name
     this.mirror.scale.x = -1
     this.root.add(this.mirror)
@@ -205,10 +292,13 @@ class Dress {
     }
 
     // The tail. A sail or a canted pair stands on a permanent root: the one change above water.
-    if (spec.tail !== 'torpedo') {
+    if (spec.venturi) {
+      const rig = this.venturi = new VenturiDress(this.root, body, HULL, m, spec.venturi, index)
+      this.surfaceParts.push(...rig.surface)
+    } else if (spec.tail !== 'torpedo') {
       this.edge = this.glow(spec.glow[1], { strength: 1.7, seed: index + 2 })
       const vee = spec.tail === 'vee'
-      const t = vee ? { rake: .6, chord: .62, taper: .52, h1: .2, h2: .56, thick: .075 } : { rake: .62, chord: .82, taper: .58, h1: .22, h2: .86, thick: .08 }
+      const t = vee ? { rake: spec.lantern?.fins.rake ?? .6, chord: .62, taper: .52, h1: .2, h2: spec.lantern?.fins.height ?? .56, thick: .075 } : { rake: .62, chord: .82, taper: .58, h1: .22, h2: .86, thick: .08 }
       const chord = (y: number) => t.chord - t.taper * y, margin = .03, show = .028
       const root = foil([[0, 0, 0, chord(0), t.thick], [0, t.h1 / 2, t.rake * t.h1 / 2, chord(t.h1 / 2), t.thick], [0, t.h1, t.rake * t.h1, chord(t.h1), t.thick]], 14, 22)
       const row = (y: number, thick: number, grow = 0) => [0, y, t.rake * y + margin - grow, chord(y) - 2 * margin + 2 * grow, thick]
@@ -228,18 +318,39 @@ class Dress {
         const base = this.part('tail-fin-root', [[root, m.paint]], frame)
         const stageGroup = this.part('tail-fin-stage', upper, frame)
         // (The second stage's lit tip caps the root while it is down.)
-        this.surfaceParts.push(base, stageGroup)
+        if (spec.lantern) this.lanternFins.push(frame)
+        else this.surfaceParts.push(base, stageGroup)
         this.stages.push({ group: stageGroup, home: stageGroup.position.clone(), travel })
       }
       // Seated two centimetres into the deck, so the root grows out of it.
       const y = FIN_SEAT.y - .02
-      if (vee) for (const parent of [this.root, this.mirror]) stand(parent, [.34, y, FIN_SEAT.z + .25], 26 * DEG)
+      if (vee) for (const parent of [this.root, this.mirror]) stand(parent, [.34, y, FIN_SEAT.z + .25], (spec.lantern?.fins.cant ?? 26) * DEG)
       else stand(this.root, [0, y, FIN_SEAT.z], 0)
     }
 
     // The drive.
     this.driveLight = this.glow(spec.glow[0], { strength: 1.8, seed: index + 6, pulse: 2 })
-    if (spec.drive === 'propulsor') {
+    if (spec.lantern) {
+      const k = spec.lantern.drive
+      const throat = -k.length * .51
+      const spider = [0, 1, 2, 3].slice(0, k.supports).map(i => {
+        const a = (i + .35) * Math.PI * 2 / k.supports
+        const reach = 1 / Math.hypot(Math.sin(a) / k.width, Math.cos(a) / k.height) - k.wall * .55
+        return foil([[0, .039, throat + .026, .095, .20], [0, reach, throat + .064, .075, .18]], 5, 12).rotateZ(a)
+      })
+      const supports = mergeGeometries(spider)
+      for (const g of spider) g.dispose()
+      this.propulsor = this.part('tail-propulsor', [
+        [pod([[-k.shaft, .013, .013, .013, 0, 2], [-k.shaft * .72, .052, .047, .047, 0, 2],
+          [throat + .015, .058, .058, .058, 0, 2], [throat + .14, .014, .014, .014, 0, 2]], 7, 18), m.titanium],
+        [duct(k.width, k.height, k.length, k.wall, k.section, 36, k.exit).translate(0, 0, -k.length * .65), m.paint],
+        [duct(k.width - k.wall * .45, k.height - k.wall * .45, .034, .009, k.section, 36, k.exit)
+          .translate(0, 0, k.length * .27), this.driveLight.material],
+        [supports, m.titanium],
+      ])
+      this.spinner(this.propulsor, rotor(k.rotorRadius, .045, k.supports === 4 ? 6 : 5, .54), 3.2, [0, 0, throat])
+      this.addPropulsorWash(fx, index, k.rotorRadius, k.length * .36)
+    } else if (spec.drive === 'propulsor') {
       // One ring duct on a boom, drawn aft out of the stern duct. It turns with the helm.
       const r = .2
       this.propulsor = this.part('tail-propulsor', [
@@ -250,10 +361,7 @@ class Dress {
       ])
       this.spinner(this.propulsor, rotor(r - .04, .06, 5, .62), 3.2, [0, 0, -.1])
       this.spinner(this.propulsor, rotor(r - .04, .06, 5, -.62), -3.2, [0, 0, .08])
-      const jet = fx.jet(r - .03, index * 4)
-      jet.position.set(0, 0, .2)
-      jet.userData.effect = true
-      this.propulsor.add(jet); this.jets.push(jet)
+      this.addPropulsorWash(fx, index, r - .03, .2)
     } else {
       // The game's ring ducts carry no wash of their own in the lab: give each one.
       for (const parent of [this.root, this.mirror]) {
@@ -277,6 +385,14 @@ class Dress {
       this.root.add(column)
       this.columns.push({ mesh: column, y: y - .01 })
     }
+  }
+
+  private addPropulsorWash(fx: HoverSubEffects, index: number, radius: number, exit: number): void {
+    const jet = fx.jet(radius, index * 4)
+    jet.position.set(0, 0, exit)
+    jet.userData.effect = true
+    this.propulsor!.add(jet)
+    this.jets.push(jet)
   }
 
   private part(name: string, meshes: Meshes, parent: THREE.Object3D = this.root, at?: Triple): THREE.Group {
@@ -305,6 +421,7 @@ class Dress {
 
   private spinner(parent: THREE.Object3D, geometry: THREE.BufferGeometry, rate: number, at: Triple): void {
     const mesh = new THREE.Mesh(geometry, this.m.chrome)
+    mesh.name = 'propulsor-rotor'
     mesh.position.set(...at); mesh.castShadow = true
     parent.add(mesh)
     this.spinners.push({ object: mesh, rate })
@@ -356,17 +473,28 @@ class Dress {
     // The tail's second stage rises out of its root along the fin's own rake.
     const rise = stage(f, .32, .74)
     for (const st of this.stages) st.group.position.copy(st.home).addScaledVector(st.travel, 1 - rise)
+    const emerge = stage(f, .13, .50)
+    for (const fin of this.lanternFins) {
+      fin.visible = emerge > 0
+      fin.position.y = FIN_SEAT.y - .02 - .30 * (1 - emerge)
+    }
     if (this.edge) this.edge.level.value = .3 + .7 * swim
+    this.venturi?.pose(f, helm)
 
     // The propulsor is drawn out of the stern duct and turns with the helm once it is working.
     const drawn = stage(f, .38, .82)
     if (this.propulsor) {
       this.propulsor.visible = drawn > 0
-      this.propulsor.position.set(0, .4, lerp(1.5, 2.66, drawn))
+      const drive = s.lantern?.drive
+      this.propulsor.position.set(0, drive ? HULL.at(1.5)[3] + .1 : .4,
+        1.5 + drawn * (drive?.travel ?? 1.16))
       this.propulsor.rotation.y = -helm * 18 * DEG * wet
     }
     this.driveLight.level.value = wet * .9 + .1
-    for (const jet of this.jets) jet.visible = wet > .01
+    for (const jet of this.jets) {
+      jet.visible = wet > .01
+      if (s.venturi) jet.position.z = venturiNacelleZ(f, s.venturi) + .20
+    }
 
     // The hover drive's light on the floor.
     this.cushion.position.y = -height + .012
@@ -381,7 +509,7 @@ class Dress {
 export class HoverSubRig {
   readonly object = new THREE.Group()
   /** The live hovercraft: the game's own body at full detail, with the fittings it carries for hover.subMode. */
-  readonly body = new HoverBody(LOWWING_SPEC, 0, false, true)
+  readonly body = new HoverBody(LANTERN_HOVER_SPEC, 0, false, true)
   readonly materials: HoverSubMaterials
   readonly effects: HoverSubEffects
   /** The two dive lamps, right and left. Their intensity goes to zero, never their presence: a light added or removed recompiles every lit material. */
@@ -390,7 +518,9 @@ export class HoverSubRig {
   readonly eye = new V(...LOWWING_EYE)
   private readonly dresses: (Dress | undefined)[] = SUB_SCHEMES.map(() => undefined)
   private readonly wings: THREE.Object3D[] = []
+  private readonly lanternWings = new LanternWings(this.body.object)
   private readonly torpedo: { fins: THREE.Object3D[]; rings: THREE.Object3D[]; planes: THREE.Object3D[] } = { fins: [], rings: [], planes: [] }
+  private readonly rotors: { object: THREE.Object3D; z: number }[] = []
   private current = -1
   private air = 1
   private wet = 0
@@ -408,7 +538,12 @@ export class HoverSubRig {
     this.body.object.traverse(o => {
       if (o.name === 'wing-R' || o.name === 'wing-L') this.wings.push(o)
       else if (o.name.startsWith('torpedo-fin')) this.torpedo.fins.push(o)
-      else if (o.name === 'torpedo-thruster') this.torpedo.rings.push(o)
+      else if (o.name === 'torpedo-thruster') {
+        this.torpedo.rings.push(o)
+        for (const rotor of o.children) {
+          if (rotor.userData.torpedoRotor) this.rotors.push({ object: rotor, z: rotor.position.z })
+        }
+      }
       else if (o.name === 'torpedo-bowplane') this.torpedo.planes.push(o)
     })
     for (let i = 0; i < 2; i++) {
@@ -425,7 +560,7 @@ export class HoverSubRig {
   /** The variation on show, built the first time it is asked for. */
   private dress(scheme: number): Dress {
     const index = Math.min(SUB_SCHEMES.length - 1, Math.max(0, Math.round(scheme) || 0))
-    const d = this.dresses[index] ??= new Dress(SUB_SCHEMES[index], this.materials, this.effects, this.body.ports, index)
+    const d = this.dresses[index] ??= new Dress(SUB_SCHEMES[index], this.materials, this.effects, this.body.ports, index, this.body.object)
     if (this.current !== index) {
       for (const other of this.dresses) if (other) other.root.removeFromParent()
       this.object.add(d.root)
@@ -477,7 +612,21 @@ export class HoverSubRig {
       if (!s.bowplanes) for (const o of this.torpedo.planes) o.visible = false
       // The rear wing may sweep further than the game's own angle.
       const sweepBack = stage(f, .3, .75) * (GAME_SWEEP + s.sweep) * DEG
-      for (const wing of this.wings) wing.rotation.y = wing.name === 'wing-R' ? -sweepBack : sweepBack
+      for (const wing of this.wings) {
+        wing.visible = !s.venturi
+        wing.rotation.y = s.lantern ? 0 : wing.name === 'wing-R' ? -sweepBack : sweepBack
+      }
+      if (s.venturi) for (const ring of this.torpedo.rings) ring.position.z = venturiNacelleZ(f, s.venturi)
+      // The inlet option carries its own duct aft by a few centimetres. Leave the
+      // rotors on the main assembly travel, within the existing annular passage.
+      const intake = stage(f, .57, .96) * (s.venturi?.shroudTravel ?? 0)
+      for (const rotor of this.rotors) rotor.object.position.z = rotor.z - intake
+      this.lanternWings.pose(s.lantern?.plane, f)
+      if (this.body.fan) {
+        const airFan = s.lantern ? 1 - stage(f, .10, .42) : 1
+        this.body.fan.object.visible = airFan > 0
+        this.body.fan.object.scale.setScalar(airFan)
+      }
       this.body.setLights(this.headlights, this.braking)
     }
     const { air, wet } = d.pose(f, time, this.height, this.helm)

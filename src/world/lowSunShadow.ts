@@ -16,15 +16,19 @@ let cachedEndDeg = NaN
 let cachedSinEnd = 0
 
 export function casterHeight(height: number, horizontal: number, floor: number) {
-  if (floor !== cachedFloorDeg) {
-    cachedFloorDeg = floor
-    cachedTanFloor = Math.tan(MathUtils.degToRad(floor))
+  const safeFloor = Number.isFinite(floor) ? MathUtils.clamp(floor, 0, 89) : 10
+  if (safeFloor !== cachedFloorDeg) {
+    cachedFloorDeg = safeFloor
+    cachedTanFloor = Math.tan(MathUtils.degToRad(safeFloor))
   }
-  const minHeight = horizontal * cachedTanFloor
+  const safeHoriz = Number.isFinite(horizontal) && horizontal > 0 ? horizontal : 0
+  const minHeight = safeHoriz * cachedTanFloor
+  if (!Number.isFinite(height)) return minHeight
   return height > minHeight ? height : minHeight
 }
 
 export function sunShadowFade(sunY: number) {
+  if (!Number.isFinite(sunY)) return 0
   const sDeg = fadeStart.value
   if (sDeg !== cachedStartDeg) {
     cachedStartDeg = sDeg
@@ -35,15 +39,22 @@ export function sunShadowFade(sunY: number) {
     cachedEndDeg = eDeg
     cachedSinEnd = Math.sin(MathUtils.degToRad(eDeg))
   }
+  if (cachedSinEnd <= cachedSinStart) return sunY >= cachedSinEnd ? 1 : 0
   return MathUtils.smoothstep(sunY, cachedSinStart, cachedSinEnd)
 }
 
 // CSM places the near side of the view frustum one lightMargin ahead of the
 // camera. The cascade's width bounds the frustum diameter in every direction.
 export function cascadeFar(far: number, width: number, margin: number, grazing: number) {
-  return MathUtils.lerp(far, Math.min(far, width + margin + 1), grazing)
+  const safeFar = Number.isFinite(far) && far > 0 ? far : 0
+  const safeWidth = Number.isFinite(width) && width > 0 ? width : 0
+  const safeMargin = Number.isFinite(margin) && margin > 0 ? margin : 0
+  const g = Number.isFinite(grazing) ? MathUtils.clamp(grazing, 0, 1) : 0
+  return MathUtils.lerp(safeFar, Math.min(safeFar, safeWidth + safeMargin + 1), g)
 }
 
 export function cascadeNormalBias(texel: number, grazing: number) {
-  return Math.max(0.02, texel * 1.5) * (1 + grazing * grazingBias.value)
+  const g = Number.isFinite(grazing) ? MathUtils.clamp(grazing, 0, 1) : 0
+  const t = Number.isFinite(texel) && texel > 0 ? texel : 0
+  return Math.max(0.02, t * 1.5) * (1 + g * grazingBias.value)
 }

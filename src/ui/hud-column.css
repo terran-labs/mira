@@ -257,14 +257,19 @@
 :root .mira-shell.exploration-ui:not(.has-touch) .gear-selector .gs-index { transition: opacity .18s cubic-bezier(.16,1,.3,1); }
 :root .mira-shell.exploration-ui:not(.has-touch) .gear-selector[data-mode=locked] .gs-index { display: inline-block; position: absolute; left: 0; opacity: 0; transition-duration: .1s; }
 /* Cursor captured (the owner, 25 November 2026: "Hide all of this text when the cursor is
-   locked. Continue showing the weapon switcher."): the column keeps only the drum. The rows
-   below it (Wings, Zorb, Chat: names, keys, count, nodes and line) and the detail beside the
-   selected gear (what it does, what to press) fade out, and back in when the cursor is free.
-   They keep their layout while faded, so nothing moves. A sunk buggy's way out is then the Zorb
-   prompt in the contextual help under the drum (ContextHelp.ts). Touch never captures. */
-:root .mira-shell.exploration-ui:not(.has-touch) :is(.hud-accessories, .hud-chat, .gear-selector .gs-detail > :not(.gs-held)) { transition: opacity .2s ease, visibility 0s; }
-:root .mira-shell.exploration-ui.is-focus:not(.has-touch) :is(.hud-accessories, .hud-chat, .gear-selector .gs-detail > :not(.gs-held)) {
-  opacity: 0; visibility: hidden; transition: opacity .2s ease, visibility 0s .2s;
+   locked. Continue showing the weapon switcher."; updated 19 December 2026, #773: "Thruster
+   controls on the sidebar need to be visible whether or not cursor input is locked so players
+   can see their regen level."): the column keeps the drum and any live-gauge accessory row
+   (.has-gauge, e.g. Cyber's cold-gas THRUSTERS). Non-gauge accessory rows (Wings, Zorb, Crab,
+   Flip), the dangling spine hairline, Chat, and the detail beside the selected gear fade out,
+   and back in when the cursor is free. They keep their layout while faded, so nothing moves.
+   A sunk buggy's way out is then the Zorb prompt in the contextual help under the drum
+   (ContextHelp.ts). Touch never captures. */
+:root .mira-shell.exploration-ui:not(.has-touch) .hud-accessories::before,
+:root .mira-shell.exploration-ui:not(.has-touch) :is(.hud-accessories button.acc-row:not(.has-gauge), .hud-chat, .gear-selector .gs-detail > :not(.gs-held)) { transition: color .2s ease, opacity .2s ease, visibility 0s; }
+:root .mira-shell.exploration-ui.is-focus:not(.has-touch) .hud-accessories::before,
+:root .mira-shell.exploration-ui.is-focus:not(.has-touch) :is(.hud-accessories button.acc-row:not(.has-gauge), .hud-chat, .gear-selector .gs-detail > :not(.gs-held)) {
+  opacity: 0; visibility: hidden; transition: color .2s ease, opacity .2s ease, visibility 0s .2s;
 }
 /* The detail keeps its lines laid out under the fade (gear.css drops them while captured). */
 :root .mira-shell.exploration-ui:not(.has-touch) .gear-selector[data-mode=locked] :is(.gs-desc, .gs-keyhint) { display: block; }
@@ -327,7 +332,7 @@
 .hud-chat .chat-count[hidden] { display: none; }
 .hud-chat .chat-count.from-person { color: var(--s3-ink); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) {
-  :is(.hud-accessories, .hud-chat), :is(.hud-accessories, .hud-chat) .acc-pip, :root .mira-shell :is(.hud-accessories, .hud-chat) button.acc-row { transition: none; }
+  :is(.hud-accessories, .hud-chat), .hud-accessories::before, :is(.hud-accessories, .hud-chat) .acc-pip, :root .mira-shell :is(.hud-accessories, .hud-chat) button.acc-row { transition: none; }
   .hud-accessories .is-moving .acc-pip { animation: none; }
   .hud-accessories button.acc-row.is-cued .acc-pip { animation: none; border-color: var(--s3-accent-2); background: var(--s3-accent-2); box-shadow: var(--col-node-lit); }
   :root .mira-shell.exploration-ui:not(.has-touch) .hud-accessories button.acc-row.is-cued :is(.acc-name, kbd) { animation: none; color: var(--s3-ink); }
@@ -357,10 +362,10 @@
   text-shadow: var(--col-text-under);
   transition: opacity .16s ease;
 }
-/* No Chat row: the stack follows the last accessory. */
-.mira-shell > .hud-chat[hidden] ~ .hud-help { top: calc(var(--col-chat-top, 200px) + var(--col-gap, 8px)); }
-/* Cursor captured: the drum is all the column shows. */
-:root .mira-shell:not(.has-touch) .hud-help[data-anchor=drum] { top: var(--col-acc-top, 96px); }
+/* No Chat row (desktop): the stack follows the last accessory; touch uses --help-top below. */
+.mira-shell:not(.has-touch) > .hud-chat[hidden] ~ .hud-help { top: calc(var(--col-chat-top, 200px) + var(--col-gap, 8px)); }
+/* Cursor captured: follow the drum and any live-gauge accessory row that stays visible (#773). */
+:root .mira-shell:not(.has-touch) .hud-help[data-anchor=drum] { top: calc(var(--col-acc-top, 96px) + var(--acc-focus-rows, 0) * (var(--col-row, 24px) + var(--col-gap, 8px))); }
 .hud-help[hidden] { display: none; }
 .hud-help.is-moving { opacity: 0; }
 :root .mira-shell .hud-help .hh-row {
@@ -391,12 +396,42 @@
    rows, as the jet's first-use list is tapped away. Mirrored with the drum for left-handed play.
    Hidden while the panels are open, which cover or share the drum's corner. */
 .mira-shell.has-touch .hud-help { top: var(--help-top, calc(var(--gear-bottom, 84px) + 10px)); grid-auto-rows: 24px; min-width: 0; }
-/* An upright phone in a match: the match HUD takes the band under the drum, so the stack waits,
-   as the control tips do (Shell.updateTips); FLIP and the pulsing ZORB still show in the grid. */
-@media (orientation: portrait) { .mira-shell.has-touch.has-match .hud-help { display: none; } }
+/* An upright phone in a match or with control tips open: those take the sky band under the drum,
+   so the stack waits (FLIP and pulsing ZORB still show in the thumb grid). */
+@media (orientation: portrait) {
+  .mira-shell.has-touch.has-match .hud-help,
+  .mira-shell.has-touch:has(> .spawn-help.is-tips:not([hidden])) .hud-help { display: none; }
+}
 html[data-touch-hand="left"] .mira-shell.has-touch .hud-help { left: auto; right: calc(var(--edge-right, 16px) - var(--col-spine, 4px)); padding: 0 var(--col-inset, 24px) 0 0; }
 html[data-touch-hand="left"] .mira-shell.has-touch .hud-help .hh-pip { left: auto; right: calc(var(--col-spine, 4px) - 3px - var(--col-inset, 24px)); }
 .mira-shell.has-touch.is-panels .hud-help { display: none; }
+/* Landscape phones (#714): constrain contextual help to stay strictly clear of the speed and
+   altitude readouts (.fh-left / .fh-right, inspector/focus-readouts.css) in both handedness modes. */
+@media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  .mira-shell.has-touch .hud-help {
+    --col-inset: 14px;
+    --col-key-gap: 6px;
+    --fh-u: max(100vw / 1600, 100vh / 900);
+    --fh-lane: calc(50vw - max(182 * var(--fh-u) + 12px, 100vw / 6));
+    max-width: max(120px, calc(var(--fh-lane) - var(--col-left, 12px) - 96px));
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-auto-rows: auto;
+    row-gap: 4px;
+    font-size: 9.5px;
+    letter-spacing: .07em;
+  }
+  html[data-touch-hand="left"] .mira-shell.has-touch .hud-help {
+    max-width: max(120px, calc(var(--fh-lane) - var(--edge-right, 16px) - 104px));
+  }
+  :root .mira-shell.has-touch .hud-help .hh-row {
+    white-space: normal;
+    line-height: 1.25;
+  }
+  .mira-shell.has-touch .hud-help kbd {
+    font-size: 9px;
+    padding: 1px 4px;
+  }
+}
 
 /* ---------- Minimap: the foot of the column ---------- */
 /* Its ring defines the column's one stroke (--col-stroke): a 1 px line with a tight halo over a
@@ -449,7 +484,8 @@ html[data-touch-hand="left"] .mira-shell.has-touch .hud-help .hh-pip { left: aut
 .mira-shell.exploration-ui.is-daydream .focus-hud [data-style="0"],
 html:root .mira-shell.exploration-ui.is-daydream .gear-selector,
 html:root .mira-shell.exploration-ui.is-daydream .gear-selector[data-mode=locked],
-html:root .mira-shell.exploration-ui.is-daydream .gear-selector[data-touch] {
+html:root .mira-shell.exploration-ui.is-daydream .gear-selector[data-touch],
+html:root .mira-shell.exploration-ui.is-daydream .hud-accessories {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -463,7 +499,8 @@ html:root .mira-shell.exploration-ui.is-daydream .gear-selector :is(.gs-drum, bu
   .mira-shell.exploration-ui.is-daydream .focus-hud [data-style="0"],
   html:root .mira-shell.exploration-ui.is-daydream .gear-selector,
   html:root .mira-shell.exploration-ui.is-daydream .gear-selector[data-mode=locked],
-  html:root .mira-shell.exploration-ui.is-daydream .gear-selector[data-touch] {
+  html:root .mira-shell.exploration-ui.is-daydream .gear-selector[data-touch],
+  html:root .mira-shell.exploration-ui.is-daydream .hud-accessories {
     transition: none;
   }
 }

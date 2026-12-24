@@ -29,7 +29,8 @@ export function daylightToHeadlights(
   exposure: number,
   twilightReadability = 0,
 ): number {
-  const t = twilightReadability > 0 ? (twilightReadability < 1 ? twilightReadability : 1) : 0
+  if (!Number.isFinite(sunY) || !Number.isFinite(exposure)) return 0
+  const t = Number.isFinite(twilightReadability) && twilightReadability > 0 ? (twilightReadability < 1 ? twilightReadability : 1) : 0
   const sunFull = BASE_SUN_FULL + (TWILIGHT_SUN_FULL - BASE_SUN_FULL) * t
   const sunStart = BASE_SUN_START + (TWILIGHT_SUN_START - BASE_SUN_START) * t
   const groundFull = BASE_GROUND_FULL + (TWILIGHT_GROUND_FULL - BASE_GROUND_FULL) * t
@@ -37,6 +38,7 @@ export function daylightToHeadlights(
   if (sunY <= sunFull) return 1
   const sunTerm = (sunY - sunFull) / (sunStart - sunFull)
   const ground = (luminance(direct) * sunY + luminance(ambient)) * exposure
+  if (!Number.isFinite(ground)) return 0
   const groundTerm = (ground - groundFull) / (groundStart - groundFull)
   if (groundTerm <= 0) return 1
   const minTerm = groundTerm < sunTerm ? groundTerm : sunTerm
@@ -52,6 +54,7 @@ export function daylightToHeadlights(
 export const CAVE_LAMPS_START = 0.7
 export const CAVE_LAMPS_FULL = 0.35
 export function caveToHeadlights(access: number): number {
+  if (!Number.isFinite(access)) return 0
   const t = Math.min(1, Math.max(0, (CAVE_LAMPS_START - access) / (CAVE_LAMPS_START - CAVE_LAMPS_FULL)))
   return t * t * (3 - 2 * t)
 }

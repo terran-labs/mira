@@ -21,16 +21,20 @@ import { wrapDelta } from '../../../../shared/wrap'
 import { SEA_LEVEL, type TerrainData, type TerrainPass, rimRadius } from '../generate'
 import { lavaSurfaceAt } from '../lava'
 import { subSeed } from '../noise'
-import { distanceToPolyline } from '../raster'
+import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
-import { KIND_VOLCANIC, worldSeaCaves } from '../settings'
+import { KIND_VOLCANIC, isLandlocked, worldSeaCaves } from '../settings'
+import { isFreshwaterWorld } from '../worldTraits'
+import { findMultiLakeCliffShelter } from './cliffShelter'
+import { findUnderwaterLakeCaves, type LakeCaveBasin } from './lakeCaves'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
 import { springCavePoolSurfaceAt } from '../springCaveLayout'
 import { carveCavern } from './cavernLayout'
 import {
-  CAVERN_REACH, type CavernPlacement,
-  centreline, floorAt, hasChamber, toWorld,
+  CAVERN_REACH, type CavernBranch, type CavernLoop, type CavernPlacement,
+  branchPlanDistance, centreline, chamberPillarLocal, floorAt, hasChamber, toWorld,
 } from './cavernShape'
+import { isPreSierraSavedAlpine, recomputeCavernBounds } from './hillsideBurrows'
 
 export { worldSeaCaves }
 
@@ -190,7 +194,7 @@ function clearOfWorldFeatures(data: TerrainData, x: number, z: number, sea: numb
     const b = r.bounds
     if (x >= b.minX - pad && x <= b.maxX + pad && z >= b.minZ - pad && z <= b.maxZ + pad) {
       const minR = r.cascade ? r.width * 0.5 + 50 : r.width * 0.5 + 38
-      if (distanceToPolyline(r.points, false, x, z) < minR) return false
+      if (distanceToPolylineCapped(r.points, false, x, z, minR) < minR) return false
     }
     if (r.source && !far(r.source.x, r.source.z, r.source.radius + 40)) return false
     if (r.pool && !far(r.pool.x, r.pool.z, r.pool.radius + 40)) return false
@@ -199,7 +203,7 @@ function clearOfWorldFeatures(data: TerrainData, x: number, z: number, sea: numb
   if (data.monument && !far(data.monument.x, data.monument.z, data.monument.radius + 60)) return false
   for (const a of data.architectures ?? []) if (!far(a.x, a.z, a.radius * a.scale + 60)) return false
   for (const a of data.arches ?? []) if (!far(a.x, a.z, a.halfSpan + 60)) return false
-  for (const sb of data.spaceBases ?? []) if (!far(sb.x, sb.z, sb.footprintRadius + 50)) return false
+  for (const sb of data.spaceBases ?? []) if (!far(sb.x, sb.z, Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 50)) return false
   for (const cave of data.caves ?? []) if (!far(cave.x, cave.z, cave.clearRadius + 50)) return false
   return true
 }
@@ -209,6 +213,7 @@ export function worldHasOceanSeaCaves(data: TerrainData): boolean {
   if (!data.settings.caves) return false
   if ((data.settings.seaCaves ?? 1) <= 0) return false
   if (data.settings.dry > 0) return false
+  if (isLandlocked(data.settings)) return false
   if (data.settings.kind === KIND_VOLCANIC) return false
   return true
 }
@@ -652,7 +657,7 @@ function findSubmarineChamber(
     const slopeSq = gx * gx + gz * gz
     if (slopeSq < minSlopeSq || slopeSq > maxSlopeSq) continue
     const slope = Math.sqrt(slopeSq)
-    const floor = reachableMouthFloor(s, x, z, gx / slope, gz / slope, g - 0.35)
+    const floor = reachableMouthFloor(s, x, z, gx / slope, gz / slope, g - 0.35, true)
     if (floor === null) { approachRefusedAt.push([x, z]); continue }
     cand.x = x; cand.z = z; cand.y = floor; cand.dirX = gx / slope; cand.dirZ = gz / slope
 
@@ -859,8 +864,9 @@ function findCoastalGrottoWithSpec(
       const slopeSq = gx * gx + gz * gz
       if (slopeSq < minSlopeSq || slopeSq > maxSlopeSq) continue
       const slope = Math.sqrt(slopeSq)
-      // A grotto's floor is held at the waterline: refuse the site rather than lower it (#720).
-      if (reachableMouthFloor(s, x, z, gx / slope, gz / slope, floorY) !== floorY) continue
+      // A grotto's floor is held at the waterline with an open-water ocean approach: refuse steep
+      // inshore ramps rather than lower it, and skip the dry-land 36 m cliff-wall scan (#720).
+      if (reachableMouthFloor(s, x, z, gx / slope, gz / slope, floorY, true) !== floorY) continue
       cand.x = x; cand.z = z; cand.y = floorY; cand.dirX = gx / slope; cand.dirZ = gz / slope
 
       // Open ocean approach directly in front of the coastal cliff mouth.
@@ -964,16 +970,198 @@ export function findCoastalGrotto(
 }
 
 /**
+ * Attach 1 to 2 wide submarine side branches (and an optional connecting submarine loop) to a
+ * qualifying submerged sea cave where deep seamount overburden and ocean headroom hold (#805).
+ */
+function attachSubmarineBranches(
+  data: TerrainData,
+  s: HeightSampler,
+  c: SeaCavernPlacement,
+  existing: readonly CavernPlacement[],
+  sea: number,
+): void {
+  if (!c.submerged || c.through) return
+  const half = data.size / 2
+  const maxRoofY = sea - SEA_CAVE_SUBMERGED_HEADROOM
+  const minStartS = Math.max(c.portal + 15, 22)
+  const maxStartS = Math.max(minStartS, c.length * 0.88)
+  const pillarSide = -Math.sign(c.bend || 1)
+  const stations = [
+    { startS: minStartS + (maxStartS - minStartS) * 0.25, side: pillarSide, dirS: 0.42 },
+    { startS: minStartS + (maxStartS - minStartS) * 0.72, side: -pillarSide, dirS: 0.36 },
+  ]
+  const w = { x: 0, z: 0 }
+  const accepted: CavernBranch[] = []
+  const pillar = chamberPillarLocal(c)
+
+  for (const st of stations) {
+    const startT = centreline(c, Math.min(c.length, st.startS))
+    const dirT = st.side * Math.sqrt(1 - st.dirS * st.dirS)
+    for (const len of [36, 26, 18]) {
+      const br: CavernBranch = {
+        startS: st.startS,
+        startT,
+        dirS: st.dirS,
+        dirT,
+        length: len,
+        halfWidth: 6.4,
+        height: 7.4,
+        pocketRadius: 13.5,
+        pocketHeight: 11.4,
+      }
+      const bEndS = br.startS + br.dirS * br.length
+      const bEndT = br.startT + br.dirT * br.length
+      let ok = true
+      if (pillar) {
+        for (let u = 0; u <= br.length && ok; u += 3) {
+          if (Math.hypot(br.startS + u * br.dirS - pillar.s, br.startT + u * br.dirT - pillar.t) < br.halfWidth + 5.5) ok = false
+        }
+        if (Math.hypot(bEndS - pillar.s, bEndT - pillar.t) < br.pocketRadius + 5.5) ok = false
+      }
+      for (const prev of accepted) {
+        if (branchPlanDistance(prev, bEndS, bEndT) < br.pocketRadius + 6) { ok = false; break }
+      }
+      for (let u = 4; u <= br.length && ok; u += 5) {
+        for (const off of [-(br.halfWidth + 2.5), 0, br.halfWidth + 2.5]) {
+          const ls = br.startS + u * br.dirS - off * br.dirT
+          const lt = br.startT + u * br.dirT + off * br.dirS
+          const cov = coverAt(s, c, ls, lt, w)
+          const gy = s.heightAt(w.x, w.z)
+          if (cov < br.height + 3.6 || gy >= maxRoofY || Math.abs(w.x) > half - 36 || Math.abs(w.z) > half - 36
+            || !clearOfWorldFeatures(data, w.x, w.z, sea)) { ok = false; break }
+        }
+      }
+      for (let k = 0; k < 9 && ok; k++) {
+        const ls = bEndS + CHAMBER_RING_COS[k] * (br.pocketRadius + 3)
+        const lt = bEndT + CHAMBER_RING_SIN[k] * (br.pocketRadius + 3)
+        const cov = coverAt(s, c, ls, lt, w)
+        const gy = s.heightAt(w.x, w.z)
+        if (cov < br.pocketHeight + 3.8 || gy >= maxRoofY || Math.abs(w.x) > half - 36 || Math.abs(w.z) > half - 36
+          || !clearOfWorldFeatures(data, w.x, w.z, sea)) { ok = false; break }
+      }
+      if (!ok) continue
+      const prevB = c.branches
+      const prevCX = c.centreX, prevCZ = c.centreZ, prevR = c.clearRadius
+      c.branches = [...accepted, br]
+      const bnd = recomputeCavernBounds(c)
+      c.centreX = bnd.centreX; c.centreZ = bnd.centreZ; c.clearRadius = bnd.clearRadius
+      if (c.clearRadius <= 112 && clearOfExistingCaverns(existing, c.centreX, c.centreZ, c.clearRadius, data.size, 52)) {
+        accepted.push(br)
+        break
+      }
+      c.branches = prevB; c.centreX = prevCX; c.centreZ = prevCZ; c.clearRadius = prevR
+    }
+  }
+  if (accepted.length === 0) return
+  c.branches = accepted
+
+  // Optional submarine loop linking the first side chamber back into the main underwater vault.
+  const first = accepted[0]
+  const fEndS = first.startS + first.dirS * first.length
+  const fEndT = first.startT + first.dirT * first.length
+  const side = Math.sign(first.dirT || 1)
+  const targetS = c.length
+  const targetT = c.bend
+  if (Math.hypot(targetS - fEndS, targetT - fEndT) >= 18) {
+    const pts = [
+      { s: fEndS, t: fEndT },
+      { s: (fEndS + targetS) * 0.5 + 5, t: (fEndT + targetT) * 0.5 + side * 7 },
+      { s: targetS, t: targetT },
+    ]
+    let ok = true
+    for (let i = 0; i + 1 < pts.length && ok; i++) {
+      const a = pts[i], b = pts[i + 1]
+      const seg = Math.hypot(b.s - a.s, b.t - a.t)
+      const steps = Math.max(2, Math.ceil(seg / 5))
+      const ps = -(b.t - a.t) / seg, pt = (b.s - a.s) / seg
+      for (let st = 0; st <= steps && ok; st++) {
+        const ls = a.s + (b.s - a.s) * (st / steps)
+        const lt = a.t + (b.t - a.t) * (st / steps)
+        if (pillar && Math.hypot(ls - pillar.s, lt - pillar.t) < 11.5) { ok = false; break }
+        for (const off of [-8.5, 0, 8.5]) {
+          const cov = coverAt(s, c, ls + ps * off, lt + pt * off, w)
+          const gy = s.heightAt(w.x, w.z)
+          if (cov < 10.8 || gy >= maxRoofY || Math.abs(w.x) > half - 36 || Math.abs(w.z) > half - 36
+            || !clearOfWorldFeatures(data, w.x, w.z, sea)) { ok = false; break }
+        }
+      }
+    }
+    if (ok) {
+      const prevL = c.loops
+      const prevCX = c.centreX, prevCZ = c.centreZ, prevR = c.clearRadius
+      const lp: CavernLoop = { points: pts, halfWidth: 6.0, height: 7.2 }
+      c.loops = [lp]
+      const bnd = recomputeCavernBounds(c)
+      c.centreX = bnd.centreX; c.centreZ = bnd.centreZ; c.clearRadius = bnd.clearRadius
+      if (c.clearRadius > 115 || !clearOfExistingCaverns(existing, c.centreX, c.centreZ, c.clearRadius, data.size, 52)) {
+        c.loops = prevL; c.centreX = prevCX; c.centreZ = prevCZ; c.clearRadius = prevR
+      }
+    }
+  }
+}
+
+/**
  * Place and carve all excavated underwater sea caves and any qualifying coastal tide-grotto into
- * `data.heights` and append them to `data.caverns`.
+ * `data.heights` and append them to `data.caverns`. On landlocked freshwater multi-lake worlds
+ * (Alpine rev >= 2), carves 1 above-water lakeside cliff shelter and 1 to 2 secret submerged
+ * granite lake caves across the elevated `data.inlandLakes` basins instead of `y = 0` ocean caves.
  */
 export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVEL): SeaCavernPlacement[] {
+  if (
+    isLandlocked(data.settings)
+    && isFreshwaterWorld(data)
+    && data.settings.caves
+    && data.settings.dry <= 0
+    && (data.inlandLakes?.length ?? 0) > 0
+  ) {
+    const placed: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
+    const added: SeaCavernPlacement[] = []
+    const lakes = data.inlandLakes!
+
+    // 1. Above-water lakeside granite cliff shelter overlooking a rev-2 lake.
+    const shelter = findMultiLakeCliffShelter(data, lakes, placed)
+    if (shelter) {
+      carveCavern(data, shelter)
+      placed.push(shelter)
+    }
+
+    // 2. 1 to 2 secret submerged granite lake caves across the deepest elevated lakes.
+    const pad = data.layout.spawns[0]
+    const padKeepOut = pad ? { x: pad.x, z: pad.z, radius: 75 } : undefined
+    const byDepth = [...lakes].sort((a, b) => (b.depth - a.depth) || (b.radius - a.radius))
+    const TARGET_LAKE_CAVES = 2
+    for (let i = 0; i < byDepth.length && added.length < TARGET_LAKE_CAVES; i++) {
+      const lk = byDepth[i]
+      // At most 1 cave per lake first so discoveries spread across distinct lakes, allowing 2 if only 1 deep lake qualifies.
+      const remaining = TARGET_LAKE_CAVES - added.length
+      const perLakeMax = byDepth.length > 1 && i < byDepth.length - 1 ? 1 : remaining
+      const basin: LakeCaveBasin = {
+        centre: { x: lk.x, z: lk.z },
+        radius: lk.radius,
+        waterY: lk.surface,
+        padKeepOut,
+      }
+      const found = findUnderwaterLakeCaves(data, basin, placed, perLakeMax)
+      for (const lc of found) {
+        carveCavern(data, lc)
+        placed.push(lc)
+        added.push(lc)
+      }
+    }
+
+    if (placed.length > (data.caverns?.length ?? 0)) data.caverns = placed
+    return added
+  }
+
   if (!worldHasOceanSeaCaves(data)) return []
   const placed: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
   const added: SeaCavernPlacement[] = []
 
   const seaCaves = findSeaCaves(data, placed, sea)
+  const sOcean = new HeightSampler(data)
+  const preSierra = isPreSierraSavedAlpine(data.settings)
   for (const sc of seaCaves) {
+    if (!preSierra) attachSubmarineBranches(data, sOcean, sc, placed, sea)
     carveCavern(data, sc)
     placed.push(sc)
     added.push(sc)

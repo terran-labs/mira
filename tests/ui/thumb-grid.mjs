@@ -31,8 +31,8 @@ async function open(context, vehicle, orient) {
   await page.goto(`${base}?autoplay=1&vehicle=${vehicle}&room=thumb-${label}-${orient}-${vehicle}-${Date.now()}`)
   await page.waitForFunction(() => window.mira?.game.tick > 30 && window.miraNet?.gear, null, { timeout: 120000 })
   await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
-  if (await page.locator('.world-inspector').isVisible()) await page.locator('.panels-close').tap()
-  await page.locator('.world-inspector').waitFor({ state: 'hidden' })
+  if (await page.locator('aside.world-inspector').isVisible()) await page.locator('.panels-close').tap()
+  await page.locator('aside.world-inspector').waitFor({ state: 'hidden' })
   await page.locator('.touch-controls').waitFor({ state: 'visible' })
   // Toasts and the first-run cards fade; give them time so the captures show the controls alone.
   await page.waitForTimeout(2500)

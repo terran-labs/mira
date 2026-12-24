@@ -5,11 +5,13 @@ import { smoothBuggyWheel, distantBuggyBody, distantBuggyArm } from './buggyGeom
 import { markRideInterior } from '../effects/rideVisibility'
 import { BUGGY_TYRE_SEGMENTS, buggyTreadExtent } from './buggyTread'
 import {hotExposureNode} from './hotExposure'
+import { fastFractal3 } from '../effects/fastFractal'
 
 import {addStatorGlow,applyShowroom,markReducedShowroomDetail,setRole} from './showroom'
 import { DynamicMeshBatch } from './dynamicBatch'
 import { createForceFieldState, forceField, hitForceFieldState, type ForceFieldState } from './forceField'
 import { graphicsLevel, levelNumber, resolvedQualityProfile } from '../../core/quality'
+import { retire } from '../../core/retire'
 import * as THREE from 'three/webgpu'
 import { buggyBody } from '../buggygen/body'
 import { buggyHeadlights, headlightScale, headlightsEnabled, headlightBrightness, headlightDrl } from '../effects/headlights'
@@ -436,6 +438,8 @@ function getSharedWingMaterial(
   }
   const field = forceField({ cell: WING_CELL, contact, perObject: true })
   const vWingFlowPhase = p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3)).toVarying('vWingFlowPhase')
+  // Long along the flow, fine across it, and carried aft at the old band's pace (#825).
+  const vWingThread = vec3(p.x.mul(2.4), p.y.mul(.32).add(time.mul(.6)), time.mul(.16)).toVarying('vWingThread')
   // Single-pass wing evaluation: evaluates outlineRim, fresnel, flow, scanOpen, and waterHalfWeight
   // once, returning (eg, hotOut, energyA, tintA) for unified premultiplied-alpha compositing (#151, #445).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -449,10 +453,13 @@ function getSharedWingMaterial(
       const fresnel = fg.mul(fg).mul(fg.sqrt())
       const fb = sin(vWingFlowPhase).mul(.5).add(.5).toVar()
       const fb2 = fb.mul(fb).toVar()
-      const flow = fb2.mul(fb2).mul(fb2).toVar()
+      const thread = float(1).sub(fastFractal3(vWingThread, 2, 2.3, .5).abs().mul(2.6)).clamp(0, 1).toVar()
+      const strand = thread.mul(thread).toVar()
+      // The old band still passes; what it lights now is the threads, and a little of the sheet.
+      const flow = fb2.mul(fb2).mul(fb2).mul(strand.mul(1.1).add(.3)).add(strand.mul(.2)).toVar()
       const absb = field.absorb.toVar()
       const lattice = lat.mul(flow.mul(.55).add(absb.mul(2.5)).add(.12))
-      const glow = edge.mul(1.2).add(rim.mul(2.2)).add(flow.mul(.3)).add(fresnel.mul(.9)).add(lattice).add(ct.mul(2.6)).add(absb.mul(1.6)).add(.02)
+      const glow = edge.mul(strand.mul(.6).add(.75)).add(rim.mul(strand.mul(1.1).add(1.4))).add(flow.mul(.3)).add(fresnel.mul(.9)).add(lattice).add(ct.mul(2.6)).add(absb.mul(1.6)).add(.02)
       const ta = clamp(edge.mul(.45).add(rim.mul(.35)).add(flow.mul(.08)).add(fresnel.mul(.3)).add(ct.mul(.35)).add(absb.mul(.25)).add(.05), 0, .8)
       const cover = float(1).toVar()
       const hotOut = float(0).toVar()
@@ -514,6 +521,7 @@ function getSharedWingMaterial(
   const res = wingEval(waterHalfWeight(positionWorld, 'auto'), field.lattice, field.contact).toVar()
   wing.colorNode = wingTintCol.mul(res.w).add(wingEnergyCol.mul(res.x).add(wingExp.mul(res.y)).mul(res.z))
   wing.opacityNode = res.w
+  wing.userData.cloudedTransparency = true
   fadeGlowWithWater(wing, 'premultiplied')
   applyInlineRideFade(wing, 'premultiplied')
   wing.userData.sharedWingMaterial = true
@@ -1266,6 +1274,8 @@ export class MiraBuggySkin implements BuggySkin {
     this.disposed = true
     this.unlistenLamps()
     this.detachDetail()
+    const dropped: THREE.Object3D[] = []
+    this.object.traverse(o => { if (o instanceof THREE.Mesh) dropped.push(o) })
     this.sparks?.dispose()
     for (const stator of this.stators) stator.dispose()
     this.detachShowroom()
@@ -1274,5 +1284,6 @@ export class MiraBuggySkin implements BuggySkin {
     for (const detach of this.detachWaterHalves) detach()
     this.detachWaterHalves.length = 0
     this.object.clear()
+    retire(this.object, ...dropped, ...this.coveredWingMeshes)
   }
 }

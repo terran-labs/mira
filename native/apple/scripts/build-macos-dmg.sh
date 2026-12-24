@@ -1,7 +1,23 @@
 #!/bin/bash
 set -euo pipefail
 scheme=${1:-Mira}
-case "$scheme" in Mira|"Mira Beta") ;; *) echo "Expected Mira or Mira Beta" >&2; exit 2 ;; esac
+case "$scheme" in
+  Mira) slug="mira" ;;
+  "Mira Beta") slug="mira-beta" ;;
+  *) echo "Expected Mira or Mira Beta" >&2; exit 2 ;;
+esac
+raw_version=${2:-${MIRA_VERSION:-}}
+version=${raw_version#v}
+version_args=()
+dmg="$scheme.dmg"
+if [[ -n "$version" ]]; then
+  if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+    echo "Expected vMAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH, got: $raw_version" >&2
+    exit 2
+  fi
+  version_args+=(MARKETING_VERSION="$version")
+  dmg="$slug-$version-macos-universal.dmg"
+fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=${APPLE_OUTPUT_DIR:-"$root/build"}
 mkdir -p "$out"
@@ -15,12 +31,11 @@ fi
 xcodebuild -project "$root/Mira.xcodeproj" -scheme "$scheme" -configuration Release \
   -destination 'generic/platform=macOS' -derivedDataPath "$work/derived" \
   ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$identity" \
-  ENABLE_HARDENED_RUNTIME=YES build
+  ENABLE_HARDENED_RUNTIME=YES "${version_args[@]}" build
 app="$work/derived/Build/Products/Release/$scheme.app"
 codesign --verify --strict "$app"
 ditto "$app" "$work/image/$scheme.app"
 ln -s /Applications "$work/image/Applications"
-dmg="$scheme.dmg"
 hdiutil create -fs HFS+ -format UDZO -volname "$scheme" -srcfolder "$work/image" "$work/$dmg"
 if [[ "$identity" != "-" ]]; then
   codesign --sign "$identity" --timestamp "$work/$dmg"

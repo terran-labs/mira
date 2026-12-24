@@ -1,0 +1,24 @@
+{
+  "template": "japanese-lofi.v1",
+  "lane": "japanese-lofi",
+  "label": "Ethereal Japanese-style lo-fi",
+  "tempo": 84,
+  "key": "D major",
+  "traits": ["ethereal lo-fi hip hop", "Japanese pentatonic melodies", "soft swung drums", "warm tape saturation and gentle vinyl texture", "dreamy reverb", "unhurried and spacious"],
+  "instruments": ["koto", "shakuhachi-style flute", "electric piano", "soft sub bass", "brushed lo-fi drums", "wind chimes"],
+  "mood": ["calm", "wistful", "luminous", "exploratory"],
+  "avoid": ["vocals", "singing", "spoken word", "lyrics", "harsh distortion"],
+  "structure": [
+    { "name": "intro", "bars": 4, "styles": ["koto alone", "tape hiss"] },
+    { "name": "build", "bars": 8, "styles": ["drums enter softly", "electric piano chords"] },
+    { "name": "drop", "bars": 16, "styles": ["full groove", "flute melody"] },
+    { "name": "breakdown", "bars": 8, "styles": ["drums out", "chimes and pads"] },
+    { "name": "drop", "bars": 8, "styles": ["groove returns", "koto and flute together"] },
+    { "name": "outro", "bars": 4, "styles": ["fade to koto", "ends on a held chord"] }
+  ],
+  "model": "music_v2_5",
+  "mode": "plan",
+  "outputFormat": "mp3_48000_192",
+  "stems": false,
+  "seed": null
+}

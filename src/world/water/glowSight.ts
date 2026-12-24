@@ -21,16 +21,18 @@
  *   of what is behind it, which is the water the body is dissolving into;
  * - alpha (SrcAlpha, OneMinusSrcAlpha): alpha only, so it thins into what is behind it.
  *
- * With the camera above the water the share is exactly 1: nothing changes in air, and a glow
- * under the surface seen from above is left to the drawn sea over it as before.
+ * Each side of the lens transition uses its own medium. The output wrapper blends from the
+ * result in shared air to the result in liquid, as the opaque scene fog does.
  *
  * One shader term, driven by the uniforms `Underwater.update` writes once a frame (sight.ts),
  * and guarded by a uniform so a dry pixel spends one compare. Nothing is built at a crossing.
  */
 import type * as T from 'three/webgpu'
-import { Fn, If, cameraPosition, cameraWorldMatrix, exp, float, inverseSqrt, max, mix, output, positionView, vec4 } from 'three/tsl'
+import { Fn, If, cameraPosition, cameraWorldMatrix, exp, float, inverseSqrt, max, mix, output, positionView, vec3, vec4 } from 'three/tsl'
 import { lensBlend, mediumHere } from './drawnSurface'
 import { sightNumbers as o, waterSightNodes } from './sight'
+import { airFogOf } from './underwater'
+import { fogLayersOf, fogSource, materialAir, scaleSourceFog } from '../weather/fog'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -46,34 +48,28 @@ export function lightSeenThroughWater(under: number, waterPath: number, extincti
   return o.mix(1, o.mul(kept, o.smoothstep(0, 0.1, kept)), under)
 }
 
-/** `lightSeenThroughWater` for the fragment being shaded, along the scene fog's own sight line. */
-export function lightSeenThroughWaterNode(): N {
+/** Liquid transmission to the fragment, called only for the submerged part of the lens. */
+function liquidGlowTransmission(): N {
   const [extinction, level, , lava] = waterSightNodes
-  return Fn(([ext, lvl, isLava, under]: [N, N, N, N]) => {
-    const out = float(1).toVar()
-    // Above water (nearly every frame) the whole term is this compare.
-    If(under.greaterThan(0.001), () => {
-      // positionView, as the fog node measures it: right for sprites and instances too.
-      const distSq = max(positionView.dot(positionView), 1e-10).toVar()
-      const invDist = inverseSqrt(distSq).toVar()
-      const distance = distSq.mul(invDist).toVar()
-      const viewY = cameraWorldMatrix.mul(vec4(positionView, 0)).y.mul(invDist).toVar()
-      const path = distance.toVar()
-      // A sight line that rises leaves the water at the surface (not out of lava).
-      If(viewY.greaterThan(0).and(isLava.lessThan(0.5)), () => {
-        path.assign(distance.min(lvl.sub(cameraPosition.y).max(0).div(viewY.max(1e-5))))
-      })
-      const kept = exp(path.mul(ext).negate()).toVar()
-      const within = kept.toVar()
-      // The fog node's soft last tenth.
-      If(kept.lessThan(0.1), () => {
-        const k = kept.mul(10).toVar()
-        within.assign(kept.mul(k.mul(k).mul(float(3).sub(k.mul(2)))))
-      })
-      out.assign(mix(float(1), within, under))
+  return Fn(([ext, lvl, isLava]: [N, N, N]) => {
+    const distSq = max(positionView.dot(positionView), 1e-10).toVar()
+    const invDist = inverseSqrt(distSq).toVar()
+    const distance = distSq.mul(invDist).toVar()
+    const viewY = cameraWorldMatrix.mul(vec4(positionView, 0)).y.mul(invDist).toVar()
+    const path = distance.toVar()
+    // The rising sight line can exit water at the surface. Lava fills the full path.
+    If(viewY.greaterThan(0).and(isLava.lessThan(0.5)), () => {
+      path.assign(distance.min(lvl.sub(cameraPosition.y).max(0).div(viewY.max(1e-5))))
     })
-    return out
-  })(extinction, level, lava, mediumHere(lensBlend))
+    const kept = exp(path.mul(ext).negate()).toVar()
+    const within = kept.toVar()
+    // The fog node's soft last tenth.
+    If(kept.lessThan(0.1), () => {
+      const k = kept.mul(10).toVar()
+      within.assign(kept.mul(k.mul(k).mul(float(3).sub(k.mul(2)))))
+    })
+    return within
+  })(extinction, level, lava)
 }
 
 /** How a material's output combines with what is behind it. */
@@ -91,20 +87,38 @@ export const glowsFadedWithWater = new WeakMap<T.Material, GlowBlend>()
 const defaultFadedOutputs: Partial<Record<GlowBlend, N>> = {}
 
 function buildFadedOutput(base: N, blend: GlowBlend): N {
-  const seen = lightSeenThroughWaterNode()
-  return Fn(() => {
+  return Fn(([], builder: N) => {
     const colour = vec4(base).toVar()
-    const share = float(seen).toVar()
-    if (blend === 'additive') return vec4(colour.rgb.mul(share), colour.a)
-    if (blend === 'premultiplied') return colour.mul(share)
-    return vec4(colour.rgb, colour.a.mul(share))
+    const wet = float(mediumHere(lensBlend)).toVar()
+    const result = vec4(colour).toVar()
+    const layers = fogLayersOf(airFogOf(builder.fogNode))
+    if (layers?.airAt) If(wet.lessThan(1), () => {
+      result.assign(scaleSourceFog(colour, builder.material, () =>
+        fogSource(colour, materialAir(layers, builder.material), builder.material)))
+    })
+    If(wet.greaterThan(0), () => {
+      const share = liquidGlowTransmission().toVar()
+      if (blend === 'alpha') {
+        const wetAlpha = colour.a.mul(float(share)).toVar()
+        const alpha = mix(float(result.a), float(wetAlpha), wet).toVar()
+        // Blend the two results by their actual coverage, then return to straight alpha.
+        const rgb = vec3(mix(result.rgb.mul(result.a), colour.rgb.mul(wetAlpha), wet))
+        const straight = rgb.div(vec3(max(alpha, 1e-8)))
+        result.assign(vec4(straight.x, straight.y, straight.z, alpha))
+      } else {
+        const liquid = blend === 'additive' ? vec4(colour.rgb.mul(share), colour.a) : colour.mul(share)
+        result.assign(mix(result, liquid, wet))
+      }
+    })
+    return result
   })()
 }
 
 export function fadeGlowWithWater<M extends T.Material>(material: M, blend: GlowBlend): M {
-  const m = material as unknown as { isNodeMaterial?: boolean; outputNode: N | null }
+  const m = material as unknown as { isNodeMaterial?: boolean; fog: boolean; outputNode: N | null }
   if (!m.isNodeMaterial) throw new Error(`fadeGlowWithWater needs a node material: ${material.name || material.type}`)
   if (glowsFadedWithWater.has(material)) return material
+  m.fog = false // The final output wrapper owns air and liquid for these materials.
   if (!m.outputNode) {
     m.outputNode = defaultFadedOutputs[blend] ??= buildFadedOutput(output, blend)
   } else {

@@ -26,14 +26,14 @@ id, 120)
 
 // Sample a target the player can hit. Freeze orbital motion once it is found so
 // the sampled point and the physical input refer to the same world.
-async function reachableWorld(page, kind, preferred) {
-  const target = await page.waitForFunction(({ kind, preferred }) => {
+async function reachableWorld(page, kind, preferred, excluded) {
+  const target = await page.waitForFunction(({ kind, preferred, excluded }) => {
     const { shell, planets } = window.mira
     const galaxy = shell.galaxy, canvas = document.querySelector('.galaxy-canvas')
     if (!canvas || galaxy.opening) return
     if (kind === 'disc' && (!galaxy.controllable || galaxy.returningHome || galaxy.framingName || galaxy.worldsShown !== 1)) return
     const host = canvas.getBoundingClientRect()
-    const worlds = galaxy.screen.filter(place => place.visible && place.id !== planets.currentPlanet().id)
+    const worlds = galaxy.screen.filter(place => place.visible && place.id !== planets.currentPlanet().id && place.id !== excluded)
     worlds.sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred) || b.radius - a.radius)
     for (const place of worlds) {
       if (kind === 'disc') {
@@ -62,7 +62,7 @@ async function reachableWorld(page, kind, preferred) {
       galaxy.clockHold = true
       return { id: place.id, x, y }
     }
-  }, { kind, preferred }, { timeout: 30000 })
+  }, { kind, preferred, excluded }, { timeout: 30000 })
   return target.jsonValue()
 }
 
@@ -262,6 +262,42 @@ async function verifyPublicBiomeEntry() {
         rows: query.get('recipe') === 'alpine' ? rows : [], next: null, nextCursor: null,
       } })
     })
+    const biome = page.locator('.biome-banner')
+    const lower = '.lobby-gear-dock, .lobby-version-dock, .galaxy-links, .galaxy-totals-footer'
+    const activate = point => page.mouse.click(point.x, point.y)
+    await page.goto(base)
+    await ready(page)
+    await holdGalaxyAt(page)
+    await tabThroughWorlds(page, ['alpine'], async () => { await page.keyboard.press('Enter') })
+    await biome.waitFor({ state: 'visible' })
+    assert.ok(await page.locator(lower).evaluateAll(controls => controls.every(control => control.inert)))
+    const distinct = await reachableWorld(page, 'disc', 'volcanic', 'alpine')
+    await activate(distinct)
+    assert.equal(await page.evaluate(() => window.mira.shell.selectedBiome?.recipe), distinct.id,
+      'one real outside tap selects another world while the details stay open')
+    const emptySky = () => page.evaluate(() => {
+      const { galaxy } = window.mira.shell
+      const canvas = galaxy.canvas
+      for (let y = 30; y < innerHeight - 30; y += 35) for (let x = 30; x < innerWidth - 30; x += 35) {
+        const pointer = { clientX: x, clientY: y, pointerType: 'mouse', pointerId: -1 }
+        if (document.elementFromPoint(x, y) === canvas && !galaxy.pointerTarget(pointer, 22) && !galaxy.twinTarget(pointer, 22))
+          return { x, y }
+      }
+      return null
+    })
+    const sky = await emptySky()
+    assert.ok(sky, 'real empty sky remains reachable')
+    await page.mouse.move(sky.x, sky.y)
+    await page.mouse.down()
+    await page.mouse.move(sky.x + 14, sky.y + 8, { steps: 5 })
+    await page.mouse.up()
+    assert.equal(await biome.isVisible(), true, 'a swipe outside the card leaves the card open')
+    const afterSwipe = await emptySky()
+    assert.ok(afterSwipe, 'empty sky remains reachable after the swipe')
+    await activate(afterSwipe)
+    await biome.waitFor({ state: 'hidden' })
+    assert.ok(await page.locator(lower).evaluateAll(controls => controls.every(control => !control.inert)))
+
     for (const target of rows.slice(0, 2)) {
       await page.goto(base)
       await ready(page)
@@ -311,6 +347,54 @@ async function verifyPublicBiomeEntry() {
       assert.deepEqual(await page.evaluate(() => window.biomeEntry.entered), [`public-alpine#${target.slot}`])
     }
   } finally { await context.close() }
+}
+
+async function verifyCreatedWorldFlightRouting() {
+  for (const reducedMotion of ['no-preference', 'reduce']) {
+    const context = await browser.newContext({ ...views[0], reducedMotion })
+    try {
+      const page = await context.newPage()
+      await page.goto(base)
+      await ready(page)
+      await holdGalaxyAt(page)
+      await page.waitForFunction(() => !window.mira.shell.deferEntry)
+      await page.evaluate(() => {
+        const { shell, params } = window.mira
+        const result = window.createdFlight = { claims: 0 }
+        const room = 'public-alpine#1025~d3a7594c-474f-42ef-a68a-136e4c73317d'
+        shell.onNewWorldForMe = async (recipe, proposal, stillSelected, enter) => {
+          result.claims++
+          assertSelected(recipe, stillSelected)
+          result.proposal = { seed: proposal.seed, nameSeed: proposal.nameSeed }
+          return enter({ room, ...result.proposal })
+        }
+        function assertSelected(recipe, stillSelected) {
+          if (recipe !== 'alpine' || !stillSelected()) throw new Error('Expected the current Alpine proposal')
+        }
+        // Sample Shell's real dispatch and exact room/seed publication while leaving motion
+        // and network admission to the real browser playtest.
+        shell.descent = async (id, join, seed) => { result.flight = { id, seed }; join() }
+        shell.enterWithoutFlight = async join => { result.covered = true; join() }
+        shell.onPlay = () => {
+          result.room = shell.room
+          result.seeds = { seed: params.get('world.seed').value, nameSeed: params.get('world.nameSeed').value }
+        }
+      })
+      await tabThroughWorlds(page, ['alpine'], async () => { await page.keyboard.press('Enter') })
+      await page.getByRole('button', { name: /New World for Me/i }).click()
+      const state = await page.evaluate(() => window.createdFlight)
+      assert.equal(state.claims, 1)
+      assert.match(state.room, /^public-alpine#1025~/)
+      assert.deepEqual(state.seeds, state.proposal)
+      if (reducedMotion === 'reduce') {
+        assert.equal(state.covered, true)
+        assert.equal(state.flight, undefined)
+      } else {
+        assert.deepEqual(state.flight, { id: 'alpine', seed: state.seeds.seed })
+        assert.equal(state.covered, undefined)
+      }
+    } finally { await context.close() }
+  }
 }
 
 async function verifyLandscapeBiomeRail() {
@@ -377,7 +461,13 @@ async function verifyLandscapeBiomeRail() {
         await page.emulateMedia({ reducedMotion: 'reduce' })
       }
       await notice.waitFor({ state: 'visible' })
-      await totals.waitFor({ state: 'visible' })
+      // The open world card owns the foreground in both orientations: once the turn settles the
+      // totals stay hidden and inert under it, with their counts kept current. (They are never
+      // interactive: pointer-events none in shell.css.)
+      assert.equal(await page.evaluate(() => window.mira.shell.biomeBanner.open), true, 'the world card stays open across the turn')
+      await totals.waitFor({ state: 'hidden' })
+      assert.deepEqual(await totals.evaluate(el => ({ visibility: getComputedStyle(el).visibility, inert: el.inert })),
+        { visibility: 'hidden', inert: true }, 'the totals are hidden and inert under the open card after the turn')
       assert.match(await totals.textContent(), /3 players online/)
       assert.match(await totals.textContent(), /4 players today/)
       if (viewport.width === 625) {
@@ -408,6 +498,40 @@ async function verifyLandscapeBiomeRail() {
         await page.touchscreen.tap(closed.target.x, closed.target.y)
         await panel.waitFor({ state: 'visible' })
         assert.equal(await page.evaluate(() => window.mira.shell.selectedBiome?.recipe), closed.target.id)
+
+        // Check before the next rAF, so a deferred banner measurement cannot hide a stale draw.
+        const commits = await page.evaluate(async () => {
+          const { shell } = window.mira
+          const { galaxy, biomeBanner } = shell
+          const labels = document.querySelector('.galaxy-labels')
+          biomeBanner.close(false)
+          const states = []
+          for (const recipe of ['volcanic', 'alpine']) {
+            const before = galaxy.frames
+            const previousTop = galaxy.options.bannerTop()
+            galaxy.activate(recipe)
+            await Promise.resolve()
+            const top = biomeBanner.element.getBoundingClientRect().top - labels.getBoundingClientRect().top
+            const canvas = galaxy.canvas
+            const bounds = canvas.getBoundingClientRect()
+            const pickable = galaxy.screen.some(place => {
+              const x = bounds.left + place.x, y = bounds.top + place.y
+              return place.visible && document.elementFromPoint(x, y) === canvas &&
+                galaxy.pointerTarget({ clientX: x, clientY: y, pointerId: -1 }, 16) === place.id
+            })
+            states.push({ recipe, selected: shell.selectedBiome?.recipe, top, previousTop,
+              measuredTop: galaxy.options.bannerTop(), drew: galaxy.frames > before,
+              sunBottom: galaxy.sunScreen.y + galaxy.sunScreen.radius, pickable })
+          }
+          return states
+        })
+        for (const state of commits) {
+          assert.equal(state.selected, state.recipe)
+          assert.equal(state.measuredTop, state.top, 'the visible card is measured before the next frame')
+          if (state.top !== state.previousTop) assert.ok(state.drew, 'a changed banner top publishes a new draw before paint')
+          assert.ok(state.sunBottom < state.top, 'the committed Sun fits above the visible card')
+          assert.ok(state.pickable, 'the committed draw has a reachable globe at its projected centre')
+        }
       }
       await page.setViewportSize(viewport)
       await notice.waitFor({ state: 'hidden' })
@@ -415,11 +539,159 @@ async function verifyLandscapeBiomeRail() {
       await panel.waitFor({ state: 'hidden' })
       await notice.waitFor({ state: 'visible' })
       await dock.waitFor({ state: 'visible' })
+      // Closed in the ordinary lobby, the totals show again with the fixture's counts.
+      await totals.waitFor({ state: 'visible' })
+      assert.match(await totals.textContent(), /3 players online/)
+      assert.match(await totals.textContent(), /4 players today/)
+      // A Welcome sheet hides them as well, and they come back when it closes.
+      await page.evaluate(() => window.mira.shell.showLobbyAbout())
+      await totals.waitFor({ state: 'hidden' })
+      await page.keyboard.press('Escape')
       await totals.waitFor({ state: 'visible' })
     } finally {
       await context.close()
     }
   }
+}
+
+async function verifyLobbySpotlight(view) {
+  const context = await browser.newContext({ ...view, reducedMotion: 'reduce' })
+  try {
+    const page = await context.newPage()
+    const bookmark = {
+      id: '8c378f18-14eb-4567-997d-35f1590884c4', savedAt: 1, recipeId: 'alpine', seed: 42,
+      world: { mira: 'world', version: 1, values: { 'world.seed': 42, 'world.nameSeed': 77, 'terrain.look': 2 } },
+    }
+    await page.addInitScript(entry => localStorage.setItem('mira.savedWorlds.v1', JSON.stringify({ version: 1, entries: [entry] })), bookmark)
+    let rechecks = 0
+    const requestBodies = []
+    await page.route('**/public-rooms', route => {
+      if (route.request().method() !== 'POST') return route.continue()
+      const body = route.request().postDataJSON()
+      requestBodies.push(body)
+      const { query } = body
+      if (query === 'frame rate cap') return route.fulfill({ status: 503 })
+      const room = { room: 'public-alpine#2', recipeId: 'alpine', slot: 2, joinable: true }
+      const hits = query === 'north' ? [
+        { kind: 'world', label: 'North Table', world: 'North Table', room },
+        { kind: 'player', label: 'Northstar', world: 'North Table', room },
+      ] : []
+      if (query === 'northstar') {
+        // The first recheck finds the same name elsewhere. Only the second confirms this room.
+        const destination = ++rechecks === 1 ? { ...room, room: 'public-alpine#3', slot: 3 } : room
+        hits.push({ kind: 'player', label: 'Northstar', world: 'North Table', room: destination })
+      }
+      return route.fulfill({ json: { hits } })
+    })
+    await page.goto(base)
+    await ready(page)
+    const trigger = page.getByRole('button', { name: 'Search Mira', exact: true })
+    const dialog = page.getByRole('dialog', { name: 'Search Mira', exact: true })
+    const input = dialog.getByRole('combobox', { name: 'Search Mira', exact: true })
+    const open = () => view.hasTouch ? trigger.tap() : trigger.click()
+    await open()
+    await input.evaluate(el => { if (document.activeElement !== el) throw new Error('Search did not receive focus') })
+    assert.equal(await input.getAttribute('maxlength'), '64')
+    const settings = dialog.getByRole('rowgroup', { name: 'Settings', exact: true })
+    const cap = settings.getByRole('combobox', { name: 'Frame rate cap', exact: true })
+    await cap.waitFor()
+    const quickRows = await settings.locator('.wi-row').evaluateAll(rows => {
+      // Measure actual layout even for rows below the dialog's scrollport.
+      const originalVisibility = rows.map(row => row.style.contentVisibility)
+      for (const row of rows) row.style.contentVisibility = 'visible'
+      try {
+        return rows.map(row => {
+          const centerY = selector => {
+            const rect = row.querySelector(selector)?.getBoundingClientRect()
+            return rect?.height ? rect.top + rect.height / 2 : null
+          }
+          return { id: row.dataset.id, height: row.getBoundingClientRect().height,
+            slider: centerY('input[type=range]'), readout: centerY('.wi-num') }
+        })
+      } finally {
+        rows.forEach((row, index) => { row.style.contentVisibility = originalVisibility[index] })
+      }
+    })
+    const heights = quickRows.map(row => row.height)
+    const roundingTolerance = 1 // CSS pixel
+    assert.ok(Math.min(...heights) > 0 && Math.max(...heights) - Math.min(...heights) <= roundingTolerance,
+      `Quick settings row heights agree: ${heights.join(', ')}`)
+    for (const id of ['audio.master', 'audio.music']) {
+      const row = quickRows.find(row => row.id === id)
+      assert.ok(row && row.slider !== null && row.readout !== null && Math.abs(row.slider - row.readout) <= roundingTolerance,
+        `${id} readout shares a line with its slider`)
+    }
+    await input.fill('frame rate cap')
+    await dialog.getByRole('status').filter({ hasText: 'Public search is unavailable.' }).waitFor()
+    await cap.waitFor()
+    assert.equal(await page.locator('#lobby-settings').count(), 0, 'typing leaves Settings closed')
+    await input.press('Enter')
+    assert.equal(await cap.evaluate(el => document.activeElement === el), true, 'Enter focuses the inline editor')
+    const initialCap = await cap.inputValue()
+    const newCap = initialCap === '30' ? '60' : '30'
+    await cap.selectOption(newCap)
+    await input.fill('master')
+    const volume = dialog.locator('[data-id="audio.master"] input[type=range]')
+    await volume.waitFor()
+    const initialVolume = await volume.inputValue()
+    await volume.press(initialVolume === '0' ? 'ArrowRight' : 'ArrowLeft')
+    assert.notEqual(await volume.inputValue(), initialVolume)
+    // Switching away from Quick settings must not discard the row's reset binding.
+    const resetVolume = dialog.locator('[data-id="audio.master"] .wi-reset-row.is-live')
+    if (view.hasTouch) await resetVolume.tap()
+    else await resetVolume.click()
+    assert.equal(await volume.inputValue(), initialVolume, 'Reset restores the fresh profile default')
+    await dialog.getByRole('button', { name: 'Clear search' }).click()
+    assert.equal(await input.inputValue(), '')
+    assert.equal(await cap.inputValue(), newCap)
+    assert.equal(await page.locator('#lobby-settings').count(), 0, 'editing leaves Settings closed')
+    await page.keyboard.press('Escape')
+    await trigger.waitFor({ state: 'visible' })
+    await open()
+    await input.fill('north')
+    await dialog.getByRole('rowgroup', { name: 'Worlds' }).getByRole('button', { name: /North Table/ }).waitFor()
+    const player = dialog.getByRole('rowgroup', { name: 'Players' }).getByRole('button', { name: /Northstar/ })
+    await player.waitFor()
+    const before = await page.evaluate(() => {
+      const { shell } = window.mira
+      return { started: shell.started, room: shell.roomInput.value, selected: shell.selectedBiome?.recipe }
+    })
+    assert.deepEqual(before, { started: false, room: '', selected: undefined }, 'typing does not select or join a destination')
+    const inspectPlayer = async () => {
+      if (view.hasTouch) await player.tap()
+      else { await input.press('ArrowDown'); await input.press('Enter') }
+    }
+    await inspectPlayer()
+    const refresh = dialog.getByRole('button', { name: 'Refresh results' })
+    await refresh.waitFor({ state: 'visible' })
+    assert.equal(rechecks, 1, 'selecting a player checks the exact room once')
+    assert.equal(await page.locator('.planet-card.is-pinned.is-shown').count(), 0, 'the same player name in another room opens no card')
+    await refresh.click()
+    await player.waitFor()
+    await inspectPlayer()
+    await page.locator('.planet-card.is-pinned.is-shown').waitFor()
+    const inspected = await page.evaluate(() => {
+      const { shell } = window.mira
+      return { id: shell.planetCardEntry?.id, started: shell.started, room: shell.roomInput.value }
+    })
+    assert.deepEqual(inspected, { id: 'public-alpine#2', started: false, room: '' }, 'a result inspects the exact public room and leaves entry explicit')
+    assert.equal(rechecks, 2, 'refresh and selection perform one additional player recheck')
+    await page.keyboard.press('Escape')
+    await open()
+    const title = await page.locator(`.saved-world-moon[data-saved-world="${bookmark.id}"]`).getAttribute('title')
+    await input.fill(title.split(' · ')[0])
+    await dialog.getByRole('rowgroup', { name: 'Saved worlds' }).getByRole('button').click()
+    assert.deepEqual(await page.evaluate(() => {
+      const { shell } = window.mira
+      return { id: shell.planetCardEntry?.id, started: shell.started }
+    }), { id: `saved:${bookmark.id}`, started: false }, 'a local result opens the existing saved world details')
+    assert.ok(requestBodies.every(body => Object.keys(body).length === 1 && !body.query.includes(bookmark.id)),
+      'public lookup receives only the typed query, without bookmark metadata')
+    await page.keyboard.press('Escape')
+    await open()
+    await input.press('Escape')
+    assert.equal(await trigger.evaluate(el => document.activeElement === el), true, 'Escape returns focus to Search')
+  } finally { await context.close() }
 }
 
 try {
@@ -480,20 +752,33 @@ try {
           offsets.some(([dx, dy]) => document.elementFromPoint(x + dx * place.radius, y + dy * place.radius) === canvas)
       }).map(place => ({ id: place.id, x: host.left + place.x, y: host.top + place.y, radius: place.radius }))
       const seats = discs.map(place => ({ id: place.id, x: host.left + place.x, y: host.top + place.y, radius: place.radius }))
-      return { open: document.querySelector('.mira-shell').classList.contains('galaxy-open'), live: galaxy.live, view, labels, suppressed, required, seats, ids: chips.map(chip => chip.dataset.world) }
+      // Whether the view has settled, read from the page: where the globes stand (to half a pixel),
+      // and how many names are still being placed or faded (a finite caption transition or
+      // animation running, or a placement class still on).
+      const geometry = discs.map(place => `${place.id}:${Math.round(place.x * 2)},${Math.round(place.y * 2)},${Math.round(place.radius * 2)}`).join(' ')
+      const moving = chips.filter(chip => /\bis-(reflowing|reanchoring|caption-arriving)\b/.test(chip.className) ||
+        chip.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity)).map(chip => chip.dataset.world)
+      // For a failure message: the heading, the clock, the frame, and every name's state.
+      const detail = { yaw: galaxy.swingYaw.view, pitch: galaxy.swingPitch.view, clock: galaxy.clock, clockHold: galaxy.clockHold, frames: galaxy.frames,
+        captions: chips.map(chip => ({ id: chip.dataset.world, class: chip.className, opacity: getComputedStyle(chip).opacity, visibility: getComputedStyle(chip).visibility })) }
+      return { open: document.querySelector('.mira-shell').classList.contains('galaxy-open'), live: galaxy.live, view, labels, suppressed, required, seats, ids: chips.map(chip => chip.dataset.world), geometry, moving, detail }
     })
-    let first
-    const settleDeadline = Date.now() + 30000
-    for (let settledAt = 0; ; ) {
+    let first, previous, settledAt = 0
+    const started = Date.now(), settleDeadline = started + 30000
+    for (;;) {
       first = await state()
       const opened = await page.evaluate(() => !window.mira.shell.galaxy.opening && !document.documentElement.dataset.opening)
-      if (opened && first.labels.length > 0) {
-        settledAt ||= Date.now()
-        // Wait past Shell's CAPTION_SHOW_HOLD_MS reveal hold for captions unblocked when opening skips.
+      // The view has settled once the opening is over, names are up, the globes stand where they
+      // stood one sample before (after the clock jump and the first frame), and no name is still
+      // being placed or faded. Whether every name is present does not decide it.
+      if (!settledAt && opened && first.labels.length > 0 && previous?.geometry === first.geometry && first.moving.length === 0) settledAt = Date.now()
+      previous = first
+      if (settledAt) {
+        // Then wait past Shell's CAPTION_SHOW_HOLD_MS reveal hold for captions unblocked when opening skips.
         const missingNow = first.required.filter(place => !first.labels.some(label => label.id === place.id && label.name))
         if (first.required.length > 0 && (missingNow.length === 0 || Date.now() - settledAt >= 1000)) break
       }
-      assert.ok(Date.now() < settleDeadline, `${view.name}: gave up after 30 s waiting for captions after opening`)
+      assert.ok(Date.now() < settleDeadline, `${view.name}: gave up after 30 s waiting for a settled view with captions after opening: ${JSON.stringify({ moving: first.moving, ...first.detail })}`)
       await page.waitForTimeout(50)
     }
     assert.equal(first.open, true); assert.equal(first.live, true)
@@ -501,7 +786,7 @@ try {
     assert.deepEqual(planets.filter(id => !first.ids.includes(id)), [], `${view.name}: a caption for each recipe`)
     assert.ok(first.required.length, `${view.name}: the default arrival has reachable, unoccluded discs`)
     const missing = first.required.filter(place => !first.labels.some(label => label.id === place.id && label.name))
-    assert.deepEqual(missing, [], `${view.name}: every reachable, unoccluded planet disc has a visible name (unless discs overlap)`)
+    assert.deepEqual(missing, [], `${view.name}: every reachable, unoccluded planet disc has a visible name (unless discs overlap): ${JSON.stringify({ settledAfterMs: settledAt - started, ...first.detail })}`)
     for (const { id, rows } of first.labels) {
       assert.ok(rows.length > 0 && rows.every(row => row.width > 0 && row.height > 0 &&
         row.left >= first.view.left && row.right <= first.view.right && row.top >= first.view.top && row.bottom <= first.view.bottom),
@@ -636,6 +921,40 @@ try {
     await page.mouse.move(195, 140); await page.mouse.down(); await page.mouse.move(330, 170, { steps: 8 }); await page.mouse.up()
     await page.waitForFunction(frames => window.mira.shell.galaxy.frames > frames, idleWindow.frames)
     await page.screenshot({ path: `${out}/still-swung.png` })
+    // A name is chosen only in the settled view: the drag's coast and the names' moves are over,
+    // Minimal idles again (no frame for 1.5 s, longer than any caption fade), and every reachable,
+    // unoccluded globe has its name. Not a name still fading from the frame after the release.
+    const settled = await page.evaluate(() => new Promise(resolve => {
+      const { galaxy } = window.mira.shell
+      let frames = galaxy.frames, idle = galaxy.idle, since = performance.now()
+      const deadline = since + 30_000
+      const report = settledView => {
+        const canvas = document.querySelector('.galaxy-canvas'), host = canvas.getBoundingClientRect()
+        const moons = new Set(window.mira.planets.PLANETS.filter(p => p.body?.parent).map(p => p.id))
+        const discs = galaxy.screen.filter(place => place.visible && place.radius > 0)
+        const chip = id => document.querySelector(`.galaxy-label[data-world="${id}"]`)
+        const named = id => {
+          const c = chip(id), style = c && getComputedStyle(c)
+          return !!c && !c.hidden && !c.classList.contains('is-suppressed') && style.visibility === 'visible' && Number(style.opacity) > 0
+        }
+        const required = discs.filter(place => !moons.has(place.id) &&
+          ![...discs, galaxy.sunScreen].some(other => other !== place && other.radius > 0 && Math.hypot(place.x - other.x, place.y - other.y) < place.radius + other.radius) &&
+          [[0, 0], ...Array.from({ length: 8 }, (_, i) => [0.8 * Math.cos(i * Math.PI / 4), 0.8 * Math.sin(i * Math.PI / 4)])]
+            .some(([dx, dy]) => document.elementFromPoint(host.left + place.x + dx * place.radius, host.top + place.y + dy * place.radius) === canvas))
+        return { settled: settledView, frames: galaxy.frames, yaw: galaxy.swingYaw.view, pitch: galaxy.swingPitch.view,
+          missing: required.filter(place => !named(place.id)).map(place => place.id),
+          captions: discs.map(place => ({ id: place.id, x: Math.round(host.left + place.x), y: Math.round(host.top + place.y), class: chip(place.id)?.className ?? null })) }
+      }
+      const sample = now => {
+        if (galaxy.frames !== frames) { frames = galaxy.frames; idle = galaxy.idle; since = now }
+        if (galaxy.live && galaxy.idle - idle >= 5 && now - since >= 1500) resolve(report(true))
+        else if (now >= deadline) resolve(report(false))
+        else requestAnimationFrame(sample)
+      }
+      requestAnimationFrame(sample)
+    }))
+    assert.ok(settled.settled, `the live Minimal lobby idles again after a drag: ${JSON.stringify(settled)}`)
+    assert.deepEqual(settled.missing, [], `still: every reachable, unoccluded globe is named in the settled view: ${JSON.stringify(settled)}`)
     // Minimal keeps the world card and the explicit drop control.
     const target = await reachableWorld(page, 'caption', 'desert')
     await page.locator(`.galaxy-label[data-world="${target.id}"] strong`).tap()
@@ -684,7 +1003,9 @@ try {
     await page.close()
   }
   await verifyPublicBiomeEntry()
+  await verifyCreatedWorldFlightRouting()
   await verifyLandscapeBiomeRail()
+  for (const view of views) await verifyLobbySpotlight(view)
   // There is no other lobby. Where the galaxy's shader will not start, its world names stay
   // as a row of buttons and still opens the planet card.
   const flat = await browser.newPage({ viewport: { width: 390, height: 844 } })

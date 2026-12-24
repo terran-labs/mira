@@ -265,6 +265,48 @@ describe('Room host handover while the host is away', () => {
     expect(b.peer.hosts()).toEqual([])
     expect(hostNow()).toBe(a.id)
   })
+
+  it('on host leave, passes host and lock to an active player over a held, paused, or lobby guest', () => {
+    const a = join('A', { 'game.rejoin': true })
+    const held = join('Held', {}, { resume: 'h'.repeat(32) })
+    const lobby = join('Lobby', {}, { play: false })
+    const paused = join('Paused')
+    const active = join('Active')
+    send(a.peer, { type: 'lock', locked: true })
+    run(1000, [[a, 'play'], [held, 'play'], [paused, 'userpark'], [active, 'play']])
+    room.disconnect(held.peer)
+    expect(room.heldCount).toBe(1)
+
+    // Host A leaves deliberately: Active (joined last) must inherit host and lock immediately,
+    // bypassing the held disconnected seat, the lobby spectator, and the paused guest.
+    send(a.peer, { type: 'leave' })
+    const handed = active.peer.all('game').find((m) => m.event === 'host')!
+    expect(handed.game).toMatchObject({ host: active.id, locked: true })
+    expect(hostNow()).toBe(active.id)
+
+    // The active new host can unlock and mutate sliders right away; the paused guest cannot.
+    send(paused.peer, { type: 'param', id: 'world.gravity', value: 2 })
+    expect(paused.peer.last('param')).toEqual({ type: 'param', id: 'world.gravity', value: 9.81, from: 0 })
+    send(active.peer, { type: 'lock', locked: false })
+    expect(paused.peer.last('game')).toMatchObject({ event: 'lock', game: { locked: false } })
+    send(active.peer, { type: 'param', id: 'world.gravity', value: 4.5 })
+    expect(paused.peer.last('param')).toEqual({ type: 'param', id: 'world.gravity', value: 4.5, from: active.id })
+  })
+
+  it('resets the away-pause clock on host leave so a paused successor gets its full grace', () => {
+    const a = join('A', { 'game.rejoin': false })
+    const b = join('B')
+    const c = join('C')
+    run(1000, [[a, 'play'], [b, 'play'], [c, 'play']])
+    // A user-pauses for 19s (just under HOST_USER_PAUSE_MS), while B and C are also user-paused.
+    run(19_000, [[a, 'userpark'], [b, 'userpark'], [c, 'userpark']])
+    send(a.peer, { type: 'leave' })
+    expect(b.peer.hosts()).toEqual([b.id])
+    // C resumes playing, B stays user-paused: B must get a fresh 20s grace, not inherit A's 19s.
+    run(5000, [[b, 'userpark'], [c, 'play']])
+    expect(c.peer.hosts()).toEqual([b.id])
+    expect(hostNow()).toBe(b.id)
+  })
 })
 
 describe('the paused heartbeat says which pause it is', () => {

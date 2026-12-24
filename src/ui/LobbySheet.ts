@@ -6,7 +6,7 @@
  * and grows smaller (Galaxy.worlds, backdrop, markLift, set by Shell), and the contents appear
  * under the name on the darkened sky, their scroll edges fading out rather than ending at an edge.
  * Switching between the three swaps the contents in place (open with `morph`, after the open
- * sheet's handOff); the buttons stay beside it. Escape, a tap outside and the one X close it;
+ * sheet's handOff). While one is open the lobby's buttons hide (lobby-sheet.css). Escape, a tap outside and the one X close it;
  * focus stays inside while it is open and returns to whatever opened it.
  */
 import { cycleFocus } from './LobbySettings'
@@ -39,6 +39,12 @@ export interface LobbySheetOptions {
   /** The reading column's widest, in CSS px, on a computer or a tablet (680 unless set). */
   width?: number
   /**
+   * Welcome and Keep Mira (#758): the space under the wordmark's ink matches the space above it,
+   * so the name stands evenly between the screen's top and the scroll region, whose top fade it
+   * meets, and the X stands just above that region's upper right. Updates keeps its own header.
+   */
+  balance?: boolean
+  /**
    * The body reaches out sideways past the column to both screen edges, so a row may draw there
    * (Welcome's carousel puts its side pictures there). The column itself, the panel, its shade
    * and its X stay where they are; a tap out there still closes. How far, in px past the
@@ -62,7 +68,7 @@ export class LobbySheet {
   private lastLeft = NaN
   private lastTop = NaN
   private lastWidth = NaN
-  private lastHeight = NaN
+  private lastBottom = NaN
   private cachedMatchMedia: typeof matchMedia | null = null
   private reducedMotionQuery: MediaQueryList | null = null
 
@@ -78,13 +84,13 @@ export class LobbySheet {
   constructor(parent: HTMLElement, private readonly options: LobbySheetOptions) {
     const signal = this.abort.signal, id = `lobby-sheet-${++sheets}`
     this.element.className = `lobby-sheet lobby-sheet-${options.name}`
+    this.element.tabIndex = -1
+    this.element.autofocus = true
     this.element.setAttribute('aria-labelledby', `${id}-title`)
     this.panel.className = 'lobby-sheet-panel'
     const title = document.createElement('h2'); title.id = `${id}-title`; title.className = 'lobby-sheet-title'; title.textContent = options.title
-    // showModal() focuses the dialog's first control and scrolls it into view: in Welcome that
-    // was the carousel's arrow below the screen's edge, which scrolled the whole dialog up 21 px
-    // and lifted the panel into the name (lobby-sheet-name.mjs). The X takes that focus instead.
-    this.close_.autofocus = true
+    // showModal() focuses the dialog itself (tabIndex=-1, autofocus=true) instead of scrolling a
+    // descendant control into view or landing focus on the X close button (#803).
     this.close_.type = 'button'; this.close_.className = 'lobby-sheet-close lobby-close card-close'; this.close_.setAttribute('aria-label', 'Close'); this.close_.dataset.tip = 'Close'
     // The lobby's one close control, the same in Welcome, Updates and Settings (lobby-sheet.css).
     this.close_.innerHTML = CARD_CLOSE
@@ -125,57 +131,45 @@ export class LobbySheet {
   get isOpen(): boolean { return this.shown }
 
   private focusable(): HTMLElement[] {
-    // The panel, and the lobby's three buttons when they stand beside it (they switch sheets).
     return [...this.element.querySelectorAll<HTMLElement>('a[href], button, input, select, summary, [tabindex]:not([tabindex="-1"])')]
       .filter(el => !(el as HTMLButtonElement).disabled && !el.closest('[hidden], [inert]') && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden')
   }
 
   /** Where the contents go: most of the screen, under the wordmark where there is room. */
   private frame(): Box {
-    const w = innerWidth, h = innerHeight, phone = w < 600 || h < 500
+    const w = innerWidth, h = innerHeight, phone = w <= 600 || h <= 500
     // One reading column, centred: the contents stand where the panel's body stood.
-    const width = phone ? w - 16 : Math.min(this.options.width ?? 680, w - 48)
-    // Under the name, which rises to stand over the panel (Galaxy.markLift), so the two read as
-    // one object; on a phone as well, while that leaves the panel at least half the screen.
+    const width = Math.max(0, phone ? w - 16 : Math.min(this.options.width ?? 680, w - 48))
+    // Leave room between the live wordmark and the scroll fade, even in short landscape.
     const edges = this.options.edges?.()
-    let under = 0
+    let logoBottom = -Infinity, logoTop = Infinity
     if (edges && edges.bottom.length) {
-      let maxY = -Infinity
-      for (let i = 0; i < edges.bottom.length; i++) {
-        const y = edges.bottom[i][1]
-        if (y > maxY) maxY = y
-      }
-      under = maxY + (phone ? 4 : 8)
+      for (const [, y] of edges.bottom) if (Number.isFinite(y)) logoBottom = Math.max(logoBottom, y)
     }
+    if (edges && edges.top.length) {
+      for (const [, y] of edges.top) if (Number.isFinite(y)) logoTop = Math.min(logoTop, y)
+    }
+    let gap = phone ? 10 : Math.min(28, Math.max(16, h * 0.025))
+    // Balanced (#758): the gap under the ink is the margin above it, kept between 8 px and 48 px.
+    if (this.options.balance && Number.isFinite(logoTop) && logoTop >= 0) gap = Math.min(48, Math.max(8, logoTop))
     const bottom = h - (phone ? 4 : 12), fallback = phone ? (h < 500 ? 8 : Math.round(h * 0.14)) : Math.round(h * 0.1)
-    const top = under > 0 && bottom - under >= h * (phone ? 0.5 : 0.6) ? under : fallback
-    const frame = { left: (w - width) / 2, top, width, height: bottom - top }
-    // The lobby's buttons stand beside an open sheet (Shell moves them into it): keep clear of
-    // them, above a row of them on a phone held upright, left of their column otherwise.
-    const dockEl = this.element.querySelector<HTMLElement>('.lobby-gear-dock'), dock = dockEl?.getBoundingClientRect()
-    if (dockEl && dock && dock.width && dock.left < frame.left + frame.width && dock.top < frame.top + frame.height) {
-      const dockStyle = getComputedStyle(dockEl)
-      if (dockStyle.visibility !== 'hidden') {
-        // A row (an upright phone lays the buttons side by side) by its layout, not its shape: two
-        // stacked buttons are wider than they are tall.
-        if (dockStyle.gridAutoFlow.startsWith('column')) frame.height = Math.max(120, dock.top - 8 - frame.top)
-        // A column of them at the right (a phone on its side): narrower from both sides, so the sheet
-        // stays centred under the name, which is centred on the screen.
-        else {
-          const right = dock.left - 12, half = Math.max(120, right - w / 2)
-          frame.left = Math.max(phone ? 8 : 24, w / 2 - half); frame.width = Math.max(240, right - frame.left)
-        }
-      }
-    }
-    return frame
+    let top = Math.min(Math.max(0, bottom - 120), logoBottom >= 0 ? logoBottom + gap : fallback)
+    // The balanced sheets' X stands above the region (lobby-sheet.css): keep it on the screen.
+    if (this.options.balance) top = Math.max(top, Math.min(Math.max(0, bottom - 120), 48))
+    // The lobby's buttons hide while a sheet is open (lobby-sheet.css), so the column has the width.
+    return { left: (w - width) / 2, top, width, height: bottom - top }
   }
 
   private layout(): void {
     const frame = this.frame()
-    if (frame.left === this.lastLeft && frame.top === this.lastTop && frame.width === this.lastWidth && frame.height === this.lastHeight) return
-    this.lastLeft = frame.left; this.lastTop = frame.top; this.lastWidth = frame.width; this.lastHeight = frame.height
+    const bottom = innerHeight - frame.top - frame.height
+    if (frame.left === this.lastLeft && frame.top === this.lastTop && frame.width === this.lastWidth && bottom === this.lastBottom) return
+    this.lastLeft = frame.left; this.lastTop = frame.top; this.lastWidth = frame.width; this.lastBottom = bottom
     const ps = this.panel.style
-    ps.left = `${frame.left}px`; ps.top = `${frame.top}px`; ps.width = `${frame.width}px`; ps.height = `${frame.height}px`
+    ps.left = `${frame.left}px`
+    ps.width = `${frame.width}px`
+    ps.top = `max(${frame.top}px, env(safe-area-inset-top))`
+    ps.bottom = `max(${bottom}px, env(safe-area-inset-bottom))`
     if (this.options.bleed) this.reach(frame)
   }
 
@@ -208,18 +202,18 @@ export class LobbySheet {
     if (!this.filled) { this.filled = true; this.options.fill(this.body, this.panel) }
     this.options.opened?.(this.body)
     if (!morph) this.options.cue?.()
-    // Shown first, so the buttons beside it have a place to keep clear of.
     if (!this.element.open) this.element.showModal()
     this.lastLeft = NaN
     this.layout()
+    this.element.scrollTop = 0
     this.body.scrollTop = 0
     // The contents arrive just after the sky starts to darken and the worlds to fade (150 ms),
-    // rising a few pixels into place. Reduced motion: a short crossfade, nothing moves.
-    const still = this.isReducedMotion()
-    if (still) this.panel.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'linear' })
-    else if (morph) this.body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' })
-    else this.panel.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: 150, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' })
-    this.close_.focus({ preventScroll: true })
+    // rising a few pixels into place. Reduced motion: appear at once with no animation wait.
+    if (!this.isReducedMotion()) {
+      if (morph) this.body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' })
+      else this.panel.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: 150, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' })
+    }
+    this.element.focus?.({ preventScroll: true })
     // Follow the name while it rises to stand over the panel, so the two stay joined.
     cancelAnimationFrame(this.followRaf)
     const follow = () => {
@@ -255,14 +249,20 @@ export class LobbySheet {
       opener?.focus({ preventScroll: true })
       if (document.activeElement !== opener) this.options.home?.()?.focus({ preventScroll: true })
     }
-    // Taken over (the settings card opening): gone at once, so the dialog's own return of focus
-    // happens now, before the card takes focus, and not at the end of a fade.
-    if (!returnFocus) { done(); return }
+    // Taken over (the settings card opening) or reduced motion: close synchronously without
+    // deferring dialog.close() and focus restoration to a WAAPI animation callback.
+    if (!returnFocus || this.isReducedMotion()) { done(); return }
     // The contents go first; then (closed, in Shell) the worlds come back and the name settles.
-    const still = this.isReducedMotion()
-    this.fading = this.panel.animate([{ opacity: 1 }, { opacity: 0 }], { duration: still ? 120 : 150, easing: 'ease-in' })
+    this.fading = this.panel.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: 'ease-in' })
     this.fading.onfinish = done
   }
 
-  dispose(): void { cancelAnimationFrame(this.followRaf); this.followRaf = 0; this.abort.abort(); this.element.remove() }
+  dispose(): void {
+    this.shown = false
+    this.fading?.cancel(); this.fading = undefined
+    cancelAnimationFrame(this.followRaf); this.followRaf = 0
+    this.abort.abort()
+    if (this.element.open) this.element.close()
+    this.element.remove()
+  }
 }

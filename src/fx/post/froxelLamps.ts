@@ -19,7 +19,9 @@ let count = 0, generation = 0, eyeX = 0, eyeY = 0, eyeZ = 0
 /** Start a frame's list, for a camera at (x, y, z). */
 export function beginFroxelLamps(x: number, y: number, z: number): void {
   count = 0; generation++
-  eyeX = x; eyeY = y; eyeZ = z
+  eyeX = Number.isFinite(x) ? x : 0
+  eyeY = Number.isFinite(y) ? y : 0
+  eyeZ = Number.isFinite(z) ? z : 0
 }
 
 /** Add a lamp at (x, y, z) pointing along the unit vector (dx, dy, dz). A dark or broken one is left out. */

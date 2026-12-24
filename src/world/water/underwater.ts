@@ -39,16 +39,19 @@ import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { paletteFor } from '../terrain/palettes'
 import { cameraInLava, cameraInWater, cameraInWaterNode, liquidDaylight } from './daylight'
-import { LENS_BAND, drawnSeaNearNow, lensBlend, lensCoverNow, lensNearSeaNow, mediumHere, setLensCamera, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
+import { LENS_BAND, drawnSeaNearNow, lensBlend, lensCoverNow, lensNearSeaNow, mediumHere, resetDrawnSea, setLensCamera, setLensCockpitDry, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
+import { activeCockpitTopY, isInsideActiveCockpit, outsideCockpit, syncCutout } from './vehicleCutout'
 import { callLavaMedium } from './lavaMedium'
 import { underwaterShafts } from './shafts'
 import { waterSceneCopy } from './refraction'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
-import { fogLayersOf, leanAirKeepFn, type FogLayerValues, type FxFogUniforms } from '../weather/fog'
-import { horizonTerrainUniform, veilGrazingNode } from '../weather/horizonBlend'
+import { fogLayersOf, fogSource, materialAir, scaleSourceFog, type FogLayerValues } from '../weather/fog'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
+import { waterField } from '../weather/waterLevelMap'
 import { resetWaterSight, waterSight } from './sight'
 import { CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
+import { type WaterBody, primaryWaterBody, waterBodyAt } from './waterBody'
+import type { TerrainData } from '../terrain/generate'
 
 type N = any // TSL node
 
@@ -543,85 +546,39 @@ export class Underwater {
     this.installFogNode = (includeWater: boolean, includeLava: boolean, includeMire: boolean) => {
       const node = Fn((builder) => {
       const mat = builder.material as T.Material & { isSpriteNodeMaterial?: boolean; isMeshBasicNodeMaterial?: boolean; isMeshBasicMaterial?: boolean; isPointsNodeMaterial?: boolean }
-      const leanFog = (mat?.userData as { leanFog?: 'fx' | 'underwater' | 'vehicle' } | undefined)?.leanFog
-      const evalLeanAirKeep = (fx: FxFogUniforms, dist: N): N =>
-        leanAirKeepFn(dist, positionWorld.y, cameraPosition.y, fx.sea, fx.density, fx.invHeight, fx.uniformDensity, fx.planetary, fx.ah, fx.camU, horizonTerrainUniform.w)
-      // Lightweight height-aware haze + underwater extinction for unlit sprites, beams, glows,
-      // motes, spray, foam, bubbles, and opt-in leanFog='fx' lit accents: avoids compiling
-      // 30-50 KB of seabed caustics, Mire vents, fog banks, orbital terminator, and planetary
-      // aerial scattering into shaders that do not span the horizon (#151, #681).
-      if (mat && (leanFog === 'fx' || mat.isSpriteNodeMaterial || mat.isMeshBasicNodeMaterial || mat.isMeshBasicMaterial || mat.isPointsNodeMaterial)) {
-        const distSq = positionView.dot(positionView).toVar()
-        const invDist = inverseSqrt(max(distSq, 1e-10)).toVar()
-        const dist = distSq.mul(invDist).toVar()
-        const fx = fogLayersOf(this.savedFog)?.fxFog
-        // Keep full height-aware leanAirKeepFn on explicit leanFog='fx' props (trees, flora, rocks,
-        // waterfalls, vehicle/biosphere glass) and water/lava surfaces; use CPU-hoisted camera-altitude
-        // camFog for short-range unlit sprites, beams, particles, sparks, spray, and bubbles (~1.8 KB smaller).
-        const useFullLeanAir = leanFog === 'fx' || waterSurfaceMaterials.has(mat) || lavaSurfaceMaterials.has(mat)
-        const airKeep = fx
-          ? (useFullLeanAir
-            ? evalLeanAirKeep(fx, dist).toVar()
-            : (() => {
-              const u = dist.mul(fx.camFog.y)
-              const tau = dist.mul(fx.camFog.x).add(u.mul(u))
-              return float(1).sub(float(1).sub(exp(min(tau, float(14)).negate())).mul(fx.camFog.z)).toVar()
-            })())
-          : float(1)
-        const uwKeep = exp(dist.mul(extinction).negate()).toVar()
-        if (waterSurfaceMaterials.has(mat)) {
-          // Mobile water:sea tier: lean height-aware haze + grazing horizon melt above water,
-          // and Beer-Lambert underwater extinction from below, skipping caustics/shafts/Mire/lava (#445, #681).
-          const drop = max(cameraPosition.y.sub(positionWorld.y), float(0))
-          const horizonShare = veilGrazingNode(drop, dist)
-          const dEff = max(dist.sub(horizonTerrainUniform.x), float(0))
-          const veil = min(float(1).sub(exp(dEff.mul(horizonTerrainUniform.y).negate())), horizonTerrainUniform.z).mul(horizonShare)
-          const seaAirKeep = airKeep.mul(float(1).sub(veil))
-          const keep = select(faceDirection.greaterThan(0), mix(seaAirKeep, uwKeep, blend), uwKeep) as N
-          const fogCol = (fx ? select(faceDirection.greaterThan(0), mix(fx.tintedColor, tint.rgb, blend), tint.rgb) : tint.rgb) as N
-          return vec4(mix(fogCol, output.rgb, keep), output.a)
-        }
-        if (includeLava && lavaSurfaceMaterials.has(mat)) {
-          // Lava surface underside converges to the exact same molten furnace far colour as
-          // submerged terrain and sky (#655), while above-lava views stay on the lightweight FX path.
-          const here = mediumHere(blend, undefined, includeWater || includeLava).toVar()
-          const airCol = fx ? mix(fx.tintedColor, output.rgb, airKeep) : output.rgb
-          const finalCol = vec3(airCol).toVar()
-          If(here.greaterThan(0.001), () => {
-            const mediumCol = vec3(mix(tint.rgb, output.rgb, uwKeep)).toVar()
-            If(lava.greaterThan(0.001), () => {
-              const view = cameraWorldMatrix.mul(vec4(positionView, 0)).xyz.mul(invDist)
-              const molten = callLavaMedium(cameraPosition, view, tint, output.rgb, uwKeep, time).toVar()
-              mediumCol.assign(lava.greaterThanEqual(0.999).select(molten, mix(mediumCol, molten, lava)))
-            })
-            finalCol.assign(here.greaterThanEqual(0.999).select(mediumCol, mix(airCol, mediumCol, here)))
+      // Air is shared even when a material uses the simpler liquid model.
+      const leanLiquid = mat.userData.leanFog === 'fx' || mat.isSpriteNodeMaterial
+        || mat.isMeshBasicNodeMaterial || mat.isMeshBasicMaterial || mat.isPointsNodeMaterial
+      if (!includeWater && !includeLava) return air
+      if (leanLiquid) {
+        const source = vec4(output).toVar()
+        const weather = fogLayersOf(this.savedFog)
+        return scaleSourceFog(source, mat, () => {
+          const wet = waterSurfaceMaterials.has(mat)
+            ? select(faceDirection.greaterThan(0), blend, float(1))
+            : mediumHere(blend).toVar()
+          const result = vec4(source).toVar()
+          If(wet.lessThan(1), () => {
+            result.assign(weather?.airAt
+              ? fogSource(source, materialAir(weather, mat, !waterSurfaceMaterials.has(mat) && !lavaSurfaceMaterials.has(mat)), mat)
+              : air)
           })
-          return vec4(finalCol, output.a)
-        }
-        const fogScale = (mat.userData as { fogScaleNode?: N } | undefined)?.fogScaleNode
-        const rawKeep = mix(airKeep, uwKeep, blend)
-        const keep = (fogScale ? mix(float(1), rawKeep, fogScale) : rawKeep).toVar()
-        if (mat.blending === T.AdditiveBlending) {
-          return vec4(output.rgb.mul(keep), output.a)
-        }
-        const fogCol = fx ? mix(fx.tintedColor, tint.rgb, blend) : tint.rgb
-        return vec4(mix(fogCol, output.rgb, keep), output.a)
-      }
-      // Opt-in lean air haze for submerged seabed reefs/fauna ('underwater') and vehicles ('vehicle'):
-      // keeps full underwater caustics, Beer-Lambert extinction, column absorption, shafts, Mire,
-      // and lava medium, while replacing the ~24-30 KB horizon weatherFog/fogBanks/aerialScattering
-      // graph with height-aware lean air haze (#151, #681).
-      const isLeanAir = leanFog === 'underwater' || leanFog === 'vehicle'
-      const buildLeanAir = (srcRgb: N, distSqNode: N): N => {
-        const fx = fogLayersOf(this.savedFog)?.fxFog
-        if (!fx) return vec4(srcRgb, output.a)
-        const dSq = max(distSqNode, 1e-10)
-        const d = dSq.mul(inverseSqrt(dSq)).toVar()
-        const keepAir = evalLeanAirKeep(fx, d)
-        return vec4(vec3(mix(fx.tintedColor, srcRgb, keepAir)), output.a)
-      }
-      if (!includeWater && !includeLava) {
-        return isLeanAir ? buildLeanAir(output.rgb, positionView.dot(positionView).toVar()) : air
+          If(wet.greaterThan(0), () => {
+            const distance = max(positionView.dot(positionView), 1e-10).sqrt().toVar()
+            const keep = exp(distance.mul(extinction).negate()).toVar()
+            const scatter = tint.rgb.mul(float(1).sub(keep))
+            const medium = fogSource(source, { transmit: keep, inscatter: scatter }, mat).rgb.toVar()
+            if (includeLava && lavaSurfaceMaterials.has(mat)) {
+              If(lava.greaterThan(0.001), () => {
+                const view = cameraWorldMatrix.mul(vec4(positionView, 0)).xyz.div(distance)
+                const molten = callLavaMedium(cameraPosition, view, tint, source.rgb, keep, time).toVar()
+                medium.assign(mix(medium, molten, lava))
+              })
+            }
+            result.rgb.assign(mix(result.rgb, medium, wet))
+          })
+          return result
+        })
       }
       const p = positionWorld
       // The medium this pixel is seen from: the lens-wide blend, or per pixel at the near plane
@@ -642,9 +599,9 @@ export class Underwater {
           // Keep derivatives in uniform control flow so shaders compile cleanly on WebGPU and WebGL 2.
           const dpx = p.dFdx()
           const dpy = p.dFdy()
-          // Skip sqrt, cross, normalize, and exp on every dry-land pixel above sea level and past 160 m.
+          // Skip sqrt, cross, normalize, and exp on every dry-land pixel above sea level, inside a dry cockpit (#424), and past 160 m.
           // Below CAUSTIC_FADE_TO there is no caustic light at all: deep floors skip the pattern.
-          If(below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)), () => {
+          If(below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)).and(outsideCockpit(p, float(0)).greaterThan(0.5)), () => {
             if (useShaderF16(builder)) {
               enableF16(builder)
               lit.mulAssign(applyCausticF16({
@@ -715,13 +672,13 @@ export class Underwater {
       // Guard column absorption so dry-land pixels above sea level skip inverseSqrt() and vec3 exp().
       // Reuse positionView distSq (identical to world-space camera-to-pixel distance squared).
       const seen = vec3(lit).toVar()
-      if (includeWater) If(waterSceneCopy.lessThan(0.5).and(below.greaterThan(0.001)).and(here.lessThan(0.999)), () => {
+      if (includeWater) If(waterSceneCopy.lessThan(0.5).and(below.greaterThan(0.001)).and(here.lessThan(0.999)).and(outsideCockpit(p, float(0)).greaterThan(0.5)), () => {
         const absSightY = p.y.sub(cameraPosition.y).abs().mul(inverseSqrt(max(distSq, 1e-10)))
         const column = below.mul(float(1.9).sub(absSightY.mul(0.6)))
         const absorb = exp(column.mul(columnAbsorbRate))
         seen.assign(mix(lit.mul(absorb), lit, here))
       })
-      if (!isLeanAir) output.assign(vec4(seen, output.a))
+      output.assign(vec4(seen, output.a))
       const view = vec3(0, 1, 0).toVar()
       const waterDist = float(0).toVar()
       const emergesFlag = float(0).toVar()
@@ -753,7 +710,7 @@ export class Underwater {
       })
       const airRes = vec4(seen, output.a).toVar()
       If(needAir, () => {
-        airRes.assign(isLeanAir ? buildLeanAir(seen, distSq) : air)
+        airRes.assign(air)
       })
       const finalRes = vec4(airRes).toVar()
       If(here.greaterThan(0.001), () => {
@@ -1000,20 +957,42 @@ export class Underwater {
   private lastCamRef: T.Camera | null = null
   private lastCamMedium: CameraMedium | null = null
 
-  /** The planet's water colours, read from the terrain look when it changes. */
+  /**
+   * The water's colours: the body the camera is in, or the world's main one (waterBody.ts, #762),
+   * read when either it or the terrain look changes. A sea keeps the planet palette's colours; a
+   * freshwater body (salinity under a half) brings its own cold colours and scatter.
+   */
   private planetColours() {
     if (!this.terrainLookParam) this.terrainLookParam = params.get('terrain.look')
     const look = Number(this.terrainLookParam?.value ?? 0)
-    if (look === this.look) return
+    const body = this.waterBodyHere()
+    const fresh = body !== null && body.kind !== 'lava' && body.salinity < 0.5
+    if (look === this.look && fresh === this.fresh && body === this.body) return
     this.look = look
+    this.fresh = fresh
+    this.body = body
     const dry = Number(this.terrainDryParam?.value ?? params.get('terrain.dry')?.value ?? 0) > 0
     const seaKind = Number(this.seaKindParam?.value ?? params.get('world.seaKind')?.value ?? 1)
     const seaIsWater = !dry && seaKind === 1 && (this.seaFrozenParam?.value ?? params.get('world.seaFrozen')?.value) !== true
     const kindIsVolcanic = Number(params.get('terrain.kind')?.value ?? 1) === 0
     this.ensureMediaInGraph(seaIsWater, !dry && (seaKind === 0 || kindIsVolcanic), !dry && look === MIRE_LOOK && waterMireNightGlow.value > 0)
     const palette = paletteFor(look)
-    this.settings.shallow = srgbToLinear(palette.seaShallow)
-    this.settings.deep = srgbToLinear(palette.seaDeep)
+    this.settings.shallow = fresh && body ? [...body.shallowColor] : srgbToLinear(palette.seaShallow)
+    this.settings.deep = fresh && body ? [...body.deepColor] : srgbToLinear(palette.seaDeep)
+    this.settings.scatter = fresh && body ? body.underwaterScatter : undefined
+  }
+  private fresh = false
+  private body: WaterBody | null = null
+
+  /** The water body around the camera, else the world's main one; null on a dry world or without terrain data. */
+  private waterBodyHere(): WaterBody | null {
+    const data = (this.terrain as unknown as { data?: TerrainData }).data
+    if (!data?.settings) return null
+    const sea = seaLevel()
+    const seaKind = Number(this.seaKindParam?.value ?? params.get('world.seaKind')?.value ?? 1)
+    const cam = this.game.camera.position
+    const ground = this.terrain.heightAt(cam.x, cam.z)
+    return waterBodyAt(data, cam.x, cam.z, ground, sea, seaKind) ?? primaryWaterBody(data, sea, seaKind)
   }
 
   private seaKindParam = params.get('world.seaKind')
@@ -1026,6 +1005,10 @@ export class Underwater {
   private lastShallowG = NaN
   private lastShallowB = NaN
   private lastClarity = NaN
+  private hasLastCam = false
+  private lastCamX = 0
+  private lastCamY = 0
+  private lastCamZ = 0
   /**
    * `wash` (0..1) is the lens rule's waterline moment. It only readies the water's colours for
    * the pixels below the line while the lens centre is still above it. It no longer thickens
@@ -1037,17 +1020,48 @@ export class Underwater {
   update(dt = 1 / 60, wash = 0, knownKind?: 'water' | 'lava' | null, knownSurface?: number) {
     this.restore()
     const p = this.game.camera.position
+    const wrap = (this.terrain as { wrapSize?: number }).wrapSize ?? 0
+    let jumped = false
+    if (this.hasLastCam) {
+      let dx = p.x - this.lastCamX
+      const dy = p.y - this.lastCamY
+      let dz = p.z - this.lastCamZ
+      if (wrap > 0) {
+        const half = wrap * 0.5
+        if (dx > half || dx < -half) dx -= Math.round(dx / wrap) * wrap
+        if (dz > half || dz < -half) dz -= Math.round(dz / wrap) * wrap
+      }
+      // Discontinuous camera jump (> 8 m in one frame, wrap-safe) clears underwater/under-lava
+      // state immediately on the first dry frame instead of carrying stale tint/blur for ~15 frames.
+      jumped = dx * dx + dy * dy + dz * dz > 64
+    }
+    this.hasLastCam = true
+    this.lastCamX = p.x
+    this.lastCamY = p.y
+    this.lastCamZ = p.z
+    syncCutout()
+    const inCockpit = isInsideActiveCockpit(p.x, p.y, p.z)
+    setLensCockpitDry(inCockpit)
     const kind = knownKind !== undefined ? knownKind : (this.terrain.liquidKindAt?.(p.x, p.z) ?? null)
     const surface = knownSurface !== undefined ? (waterUnderwater.value && kind ? knownSurface : -Infinity) : (waterUnderwater.value && kind ? this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity : -Infinity)
-    const depth = surface - p.y
+    // Inside a dry cockpit cutout (#424), suppress premature underwater lens tint while the roof
+    // still breaks the surface; once the roof submerges, ramp smoothly from the roof depth.
+    const depth = inCockpit ? surface - activeCockpitTopY() : surface - p.y
     const wet = Number.isFinite(depth) && depth > 0
-    const split = this.lensPlane(kind, surface)
+    const split = inCockpit ? (setLensPlane(false), false) : this.lensPlane(kind, surface)
+    const nearSea = lensNearSeaNow()
+    const effectiveWash = inCockpit ? 0 : wash
     // The look deepens over the first 0.45 m below the lens, eased, and follows at a bounded
     // rate, so it arrives with the camera during the one-second crossing. Only the lens's depth
     // drives it: no murk is added for the crossing itself (issue 501).
     const target = wet ? underwaterRamp(depth) : 0
-    const step = Math.max(0, Math.min(0.25, dt)) * 4
-    this.blend.value += Math.max(-step, Math.min(step, target - this.blend.value))
+    if (jumped && !wet && !split && (kind === null || !nearSea)) {
+      this.blend.value = 0
+    } else {
+      const safeDt = Number.isFinite(dt) ? dt : 0
+      const step = Math.max(0, Math.min(0.25, safeDt)) * 4
+      this.blend.value += Math.max(-step, Math.min(step, target - this.blend.value))
+    }
     cameraAmounts.set(this.game.camera, this.blend.value)
     lensBlend.value = this.blend.value
     const mKind = wet ? kind : null, mDepth = wet ? depth : 0
@@ -1058,7 +1072,6 @@ export class Underwater {
     if (!camMedium) { camMedium = { kind: null, depth: 0, amount: 0 }; cameraMedia.set(this.game.camera, camMedium) }
     this.lastCamRef = this.game.camera; this.lastCamMedium = camMedium
     camMedium.kind = mKind; camMedium.depth = mDepth; camMedium.amount = this.blend.value
-    const nearSea = lensNearSeaNow()
     const inSurfaceBand = split || nearSea
     const cover = inSurfaceBand ? lensCoverNow(this.game.camera) : null
     const lavaCross = cover === 'split' || cover === 'under'
@@ -1082,7 +1095,7 @@ export class Underwater {
     this.settings.daylight = lighting.ambient
     liquidDaylight.value = this.settings.daylight
     const lavaActive = kind === 'lava' && (wet || inSurfaceBand)
-    const needsWaterLook = !lavaActive && (wet || wash > 0 || nearSea || this.blend.value > 0)
+    const needsWaterLook = !lavaActive && (wet || effectiveWash > 0 || nearSea || this.blend.value > 0)
     const look = needsWaterLook ? underwaterLook(mDepth, this.settings, this.lookOut, waterDepthZones.value) : this.lookOut
     // At a lava surface the pixels below the line see lava even while the lens centre is above it.
     if (lavaActive) {
@@ -1090,13 +1103,15 @@ export class Underwater {
       this.tint.value.setRGB(LAVA_GLOW.x, LAVA_GLOW.y, LAVA_GLOW.z)
       this.syncTintHue()
       this.extinction.value = 2.3 / LAVA_VISIBILITY
-    } else if (wet || wash > 0 || nearSea) {
+    } else if (wet || effectiveWash > 0 || nearSea) {
       // At the sea's surface the look is decided per pixel: the water's colours must be ready
       // for the pixels below the line even while the lens centre is above it.
       this.lava.value = 0
       this.tint.value.setRGB(look.red, look.green, look.blue)
       this.syncTintHue()
       this.extinction.value = look.extinction
+    } else if (this.blend.value === 0) {
+      this.lava.value = 0
     }
     // The Mire's night glow: out only in the Mire's water after dark (mireGlow.ts).
     if (!this.seaKindParam) this.seaKindParam = params.get('world.seaKind')
@@ -1119,7 +1134,10 @@ export class Underwater {
     // At a lake's surface its own level: the fog node measures the water a sight line crosses from it.
     const sl = seaLevel()
     this.causticLevel.value = (wet || split) && kind === 'water' ? surface : seaIsWater ? sl : -1e9
-    if (wet && kind === 'water') {
+    if (waterField.live) {
+      // The shared sea waves keep moving when the camera enters an inland lake.
+      setWaterSplitSurface(true, seaIsWater ? sl : waterField.maxLevel, seaIsWater)
+    } else if (wet && kind === 'water') {
       const inland = (this.terrain.liquidLevelAt?.(p.x, p.z) ?? sl) > sl + 0.05
       setWaterSplitSurface(true, inland ? surface : sl, !inland && seaIsWater)
     } else if (seaIsWater) {
@@ -1245,17 +1263,36 @@ export class Underwater {
     return lensNearSeaNow()
   }
 
-  dispose() {
+  /** Clear per-world liquid state on terrain regeneration while keeping the fog graph and lens camera bound. */
+  reset() {
+    setLensCockpitDry(false)
     setLensPlane(false)
-    resetWaterSplitSurface()
+    resetDrawnSea()
     resetWaterSight()
+    mireGlowUniforms.strength.value = 0
     this.restore()
     cameraInWater.value = 0
     cameraInLava.value = 0
+    this.blend.value = 0
+    this.lava.value = 0
+    this.hasLastCam = false
+    this.look = -1
+    this.fresh = false
+    this.body = null
+    cameraAmounts.set(this.game.camera, 0)
+    const camMedium = cameraMedia.get(this.game.camera)
+    if (camMedium) { camMedium.kind = null; camMedium.depth = 0; camMedium.amount = 0 }
+    medium.kind = null; medium.depth = 0; medium.amount = 0
+    if (this.sky) this.sky.underwaterAmount = 0
+  }
+
+  dispose() {
+    this.reset()
+    setLensCamera(null)
+    resetWaterSplitSurface()
     cameraAmounts.delete(this.game.camera)
     cameraMedia.delete(this.game.camera)
-    medium.kind = null; medium.depth = 0; medium.amount = 0
-    if (this.sky) { this.sky.underwaterAmount = 0; this.sky.underwaterCamera = null }
+    if (this.sky) this.sky.underwaterCamera = null
     if (this.game.scene.fogNode === this.fogNode) this.game.scene.fogNode = this.savedFog
   }
 }

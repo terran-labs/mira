@@ -32,7 +32,7 @@ export const caveFillFollowsAccess = defineParam({
 /**
  * The least a cave's rock ever shows on screen (#715). The owner, 15 December 2026: "you also need to
  * ensure that the walls never go 100% black under any circumstances." The value is what reaches the
- * screen for cave rock seen edge-on (0 to 1 of the display's range: 0.015 is about 4 of 255), after the
+ * screen for cave rock seen edge-on (0 to 1 of the display's range: 0.020 is about 5 of 255), after the
  * tone map and the world's own colour grade, at any hour, night level, depth or exposure, and whatever
  * the rock's own colour, so black obsidian and basalt keep it too. Rock facing the eye shows more, so
  * the passage keeps its shape rather than a flat glow. A faint cool light, never warm like a lamp.
@@ -40,12 +40,9 @@ export const caveFillFollowsAccess = defineParam({
  */
 export const caveMinimum = defineParam({
   id: 'light.caveMinimum', label: 'Cave walls never go black: least brightness on screen', group: 'Light', scope: 'client',
-  // 0.015 (15 December 2026, #715, the coordinator's call on the measured trade-off): every wall block stays
-  // visibly above black on every world (about 7 of 255 at the darkest), and a deep cave reads darker than
-  // the open night outside wherever that night is visible at all. On Obsidian and Volcanic the open night
-  // at the shipped night level is itself near black (median 4 to 5), so no visible floor can sit under it;
-  // at 0.03 a deep cave read clearly brighter than the night outside on three worlds.
-  default: 0.015, min: 0, max: 0.2, step: 0.005,
+  // #748 raises #715's 0.015 floor slightly to 0.020 so deep turns and forks read cleanly while
+  // staying strictly below openGroundTarget (0.030 = 1.5 * 0.020).
+  default: 0.020, min: 0, max: 0.2, step: 0.005,
 })
 /**
  * The least open ground ever shows on screen at night (#715). The owner, 15 December 2026, on the
@@ -62,7 +59,9 @@ export const nightGroundMinimum = defineParam({
 export const OPEN_OVER_CAVE = 1.5
 /** The open ground's on-screen minimum for given settings: never under OPEN_OVER_CAVE times the cave's. */
 export function openGroundTarget(open: number, cave: number): number {
-  return Math.max(Math.max(0, open), OPEN_OVER_CAVE * Math.max(0, cave))
+  const o = Number.isFinite(open) && open > 0 ? open : 0
+  const c = Number.isFinite(cave) && cave > 0 ? cave : 0
+  return Math.max(o, OPEN_OVER_CAVE * c)
 }
 
 /** Cool tint of the minimum (about unit luminance): moonlit rather than warm, so it never reads as a lamp. */
@@ -79,7 +78,8 @@ export const liveGrade = { gain: 1, lift: 0, contrast: 0 }
 
 /** ACES filmic (three's fit, as PostChain and shaderF16 apply it) then the sRGB curve, for a grey radiance already times the exposure. */
 export function acesDisplay(exposed: number): number {
-  const m = Math.min(200, Math.max(0, exposed / 0.6))
+  if (!Number.isFinite(exposed) || exposed <= 0) return 0
+  const m = Math.min(200, exposed / 0.6)
   const r = (m * (m + 0.0245786) - 0.000090537) / (m * (0.983729 * m + 0.432951) + 0.238081)
   const lin = Math.min(1, Math.max(0, r))
   return lin <= 0.0031308 ? lin * 12.92 : 1.055 * Math.pow(lin, 1 / 2.4) - 0.055
@@ -87,7 +87,8 @@ export function acesDisplay(exposed: number): number {
 
 /** The post chain's display grade for a grey value (gain, shadow lift, S curve), as its shader does it. */
 export function gradeDisplay(v: number, g: { gain: number; lift: number; contrast: number }): number {
-  const c0 = Math.min(1, Math.max(0, v)) * g.gain
+  const safeV = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0
+  const c0 = safeV * g.gain
   const inv = 1 - c0
   const c1 = c0 + g.lift * inv * inv
   const sCurve = c1 * c1 * (3 - 2 * c1)
@@ -121,10 +122,21 @@ export function caveMinimumShown(minimum: number, g: { gain: number; lift: numbe
 
 /** Sky access at passage distance `d`: exactly 1 at or outside an opening, never rising with `d`. */
 export function skyAccess(d: number, falloff: number, floor: number): number {
-  const f = floor < 0 ? 0 : floor > 1 ? 1 : floor
+  const f = !Number.isFinite(floor) || floor < 0 ? 0 : floor > 1 ? 1 : floor
   if (!(d > 0)) return 1
-  const L = falloff > 1e-3 ? falloff : 1e-3
+  const L = Number.isFinite(falloff) && falloff > 1e-3 ? falloff : 1e-3
   return f + (1 - f) * Math.exp(-d / L)
+}
+
+/**
+ * Smooth subterranean depth-cue factor [0..1] derived from sky access: 0 in open air or directly
+ * beneath a skylight shaft, rising smoothly toward 1 in deep side branches and rear chambers (#805).
+ */
+export function cavernDepthCue(access: number): number {
+  if (!Number.isFinite(access)) return 0
+  const a = access < 0 ? 0 : access > 1 ? 1 : access
+  const t = 1 - a
+  return t * t * (3 - 2 * t)
 }
 
 /** Grid cell size in metres. Sky access changes over metres, and the texture is filtered. */
@@ -168,6 +180,7 @@ export interface AccessGrid {
 
 /** Bilinear read of a grid layer at fractional cell (fi, fj), clamped to the grid. */
 export function sampleGrid(g: AccessGrid, layer: ArrayLike<number>, fi: number, fj: number): number {
+  if (!Number.isFinite(fi + fj) || g.ns <= 0 || g.nt <= 0) return 0
   fi = fi < 0 ? 0 : fi > g.ns - 1 ? g.ns - 1 : fi
   fj = fj < 0 ? 0 : fj > g.nt - 1 ? g.nt - 1 : fj
   const i0 = Math.min(Math.floor(fi), g.ns - 2 < 0 ? 0 : g.ns - 2), j0 = Math.min(Math.floor(fj), g.nt - 2 < 0 ? 0 : g.nt - 2)
@@ -184,6 +197,7 @@ const _l = { s: 0, t: 0 }
  * Callers handle world wrap before this.
  */
 export function gridDistanceAt(g: AccessGrid, x: number, y: number, z: number, nativeTerrainY?: number): number {
+  if (!Number.isFinite(x + y + z) || (nativeTerrainY !== undefined && !Number.isFinite(nativeTerrainY))) return 0
   const dx = x - g.x, dz = z - g.z
   _l.s = dx * g.dirX + dz * g.dirZ
   _l.t = -dx * g.dirZ + dz * g.dirX

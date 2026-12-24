@@ -11,6 +11,7 @@
 import * as THREE from 'three/webgpu'
 import { color, float, mix, positionLocal, pow, smoothstep, vec3 } from 'three/tsl'
 import { freeRetired, type RetireRenderer } from '../../core/retire'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { LEVIATHAN_ENVELOPE } from '../../world/architecture/grammar'
 
 export interface View {
@@ -47,10 +48,12 @@ const COMPILE_WAIT_MS = 20000
 export class UfoViews {
   readonly renderer: THREE.WebGPURenderer
   private readonly views = new Set<View>()
+  private readonly opaqueDepth = new Map<View, THREE.RenderTarget>()
   private readonly observer: IntersectionObserver
   private turn = 0
   private disposed = false
   private envTarget?: THREE.RenderTarget
+  private groundMat?: THREE.MeshStandardNodeMaterial
   readonly ready: Promise<void>
   readonly sky = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), skyMaterial())
   /** Draws per frame shared by views that are not live. */
@@ -104,14 +107,15 @@ export class UfoViews {
     scene.add(new THREE.HemisphereLight(0xb9c6d8, 0x3a3530, 1.1))
     const key = new THREE.DirectionalLight(0xffd6a8, 2.2)
     scene.add(key, key.target)
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(1, 64).rotateX(-Math.PI / 2), groundMaterial())
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(1, 64).rotateX(-Math.PI / 2), this.groundMaterial())
     scene.add(ground)
     scene.fog = new THREE.FogExp2(new THREE.Color(SKY_HORIZON).multiplyScalar(0.85), 0.001)
     const fit = (size: number) => {
-      sky.scale.setScalar(size * 400)
-      ground.scale.setScalar(size * 120)
-      key.position.set(-size * 3, size * 2.2, size * 1.4)
-      ;(scene.fog as THREE.FogExp2).density = 0.045 / size
+      const safe = Number.isFinite(size) && size > 0 ? size : 10
+      sky.scale.setScalar(safe * 400)
+      ground.scale.setScalar(safe * 120)
+      key.position.set(-safe * 3, safe * 2.2, safe * 1.4)
+      ;(scene.fog as THREE.FogExp2).density = 0.045 / safe
     }
     fit(10)
     return { scene, ground, key, fit }
@@ -127,6 +131,38 @@ export class UfoViews {
   remove(view: View) {
     this.views.delete(view)
     this.observer.unobserve(view.canvas)
+    // Defer destroying the depth RenderTarget across two frames while the shared renderer is live.
+    deferTextureDispose(this.opaqueDepth.get(view))
+    this.opaqueDepth.delete(view)
+  }
+
+  /** Opt this view into a current-frame opaque depth texture for its transparent materials. */
+  enableOpaqueDepth(view: View): THREE.DepthTexture {
+    const existing = this.opaqueDepth.get(view)?.depthTexture
+    if (existing) return existing
+    const depth = new THREE.DepthTexture(1, 1)
+    // A separate single-sample pass avoids copying the shared MSAA depth attachment.
+    this.opaqueDepth.set(view, new THREE.RenderTarget(1, 1, { count: 0, samples: 0, depthTexture: depth }))
+    return depth
+  }
+
+  private drawOpaqueDepth(v: View, target: THREE.RenderTarget, w: number, h: number): void {
+    const depth = target.depthTexture!
+    // With no color attachment Three sizes the framebuffer from the depth image.
+    depth.image.width = w
+    depth.image.height = h
+    target.setSize(w, h)
+    const renderer = this.renderer
+    const previousTarget = renderer.getRenderTarget()
+    const transparent = renderer.transparent
+    renderer.setRenderTarget(target)
+    renderer.transparent = false
+    try {
+      renderer.render(v.scene, v.camera)
+    } finally {
+      renderer.transparent = transparent
+      renderer.setRenderTarget(previousTarget)
+    }
   }
 
   /** Build every pipeline an object needs, against the scene it will join, before it shows. */
@@ -182,8 +218,11 @@ export class UfoViews {
       if (v.canvas.width !== w || v.canvas.height !== h) { v.canvas.width = w; v.canvas.height = h }
       v.camera.aspect = w / h
       v.camera.updateProjectionMatrix()
-      v.update?.(v.last ? Math.min(0.25, (now - v.last) / 1000) : 0)
+      const rawDt = v.last ? (now - v.last) / 1000 : 0
+      v.update?.(Number.isFinite(rawDt) ? Math.max(0, Math.min(0.25, rawDt)) : 0)
       v.last = now
+      const depth = this.opaqueDepth.get(v)
+      if (depth) this.drawOpaqueDepth(v, depth, w, h)
       this.renderer.setViewport(0, 0, w, h)
       this.renderer.render(v.scene, v.camera)
       v.surface.drawImage(backing, 0, 0, w, h, 0, 0, w, h)
@@ -194,24 +233,28 @@ export class UfoViews {
     this.frameMs = performance.now() - t0
   }
 
+  private groundMaterial(): THREE.MeshStandardNodeMaterial {
+    if (!this.groundMat) {
+      this.groundMat = new THREE.MeshStandardNodeMaterial({ color: 0x3e3b37, roughness: 0.96, metalness: 0 })
+    }
+    return this.groundMat
+  }
+
   dispose(): Promise<void> | undefined {
     if (this.disposed) return
     this.disposed = true
+    void this.renderer.setAnimationLoop(null)
     this.observer.disconnect()
     this.views.clear()
+    for (const target of this.opaqueDepth.values()) target.dispose()
+    this.opaqueDepth.clear()
     this.envTarget?.dispose()
+    this.groundMat?.dispose()
+    this.groundMat = undefined
     this.sky.geometry.dispose()
     ;(this.sky.material as THREE.Material).dispose()
-    void this.renderer.setAnimationLoop(null)
     return this.renderer.dispose()
   }
-}
-
-let ground: THREE.MeshStandardNodeMaterial | undefined
-function groundMaterial(): THREE.MeshStandardNodeMaterial {
-  if (ground) return ground
-  ground = new THREE.MeshStandardNodeMaterial({ color: 0x3e3b37, roughness: 0.96, metalness: 0 })
-  return ground
 }
 
 /**
@@ -244,6 +287,7 @@ export function leviathanSilhouette(): THREE.Group {
 export function heightBar(height: number): THREE.Group {
   const g = new THREE.Group()
   g.name = 'scale-bar'
+  if (!Number.isFinite(height) || height <= 0) return g
   const mat = new THREE.MeshBasicNodeMaterial({ color: 0xf3e6c9 })
   mat.colorNode = vec3(0.95, 0.9, 0.79)
   const w = height * 0.004
@@ -251,7 +295,8 @@ export function heightBar(height: number): THREE.Group {
   pole.position.y = height / 2
   g.add(pole)
   const step = 10 ** Math.floor(Math.log10(height))
-  for (let y = step; y <= height + 1e-6; y += step) {
+  if (!Number.isFinite(step) || step <= 0) return g
+  for (let y = step; y <= height * (1 + 1e-6); y += step) {
     const tick = new THREE.Mesh(new THREE.BoxGeometry(w * 6, w, w), mat)
     tick.position.y = y
     g.add(tick)

@@ -88,7 +88,7 @@ export interface QualityState {
 }
 
 export function createQualityState(start: number): QualityState {
-  const clamped = Math.max(0, Math.min(TOP, Math.round(start)));
+  const clamped = Number.isFinite(start) ? Math.max(0, Math.min(TOP, Math.round(start))) : 0;
   return {
     choice: "auto",
     floor: 0,
@@ -116,6 +116,7 @@ export function levelOf(state: QualityState): number {
 
 /** Sets the minimum automatic ladder level (from graphics level or host thermal status). */
 export function applyQualityFloor(state: QualityState, floor: number): boolean {
+  if (!Number.isFinite(floor)) return false
   const next = Math.max(0, Math.min(TOP, Math.round(floor)));
   if (next === state.floor) return false;
   const raised = next > state.floor;
@@ -135,7 +136,7 @@ export function applyQualityFloor(state: QualityState, floor: number): boolean {
  * made-up frame times; the page uses `qualityFrame`.
  */
 export function countFrame(state: QualityState, now: number): boolean {
-  if (now === state.lastFrame) return false;
+  if (!Number.isFinite(now) || now === state.lastFrame) return false;
   const interval = state.lastFrame < 0 ? -1 : now - state.lastFrame;
   state.lastFrame = now;
   if (state.firstFrame < 0) state.firstFrame = now;
@@ -206,6 +207,7 @@ export function countFrame(state: QualityState, now: number): boolean {
 
 /** Moves the eased level towards the level in effect, by elapsed time. */
 export function easeTo(state: QualityState, now: number) {
+  if (!Number.isFinite(now)) return
   const target = levelOf(state);
   if (state.smoothAt < 0) {
     state.smooth = target;

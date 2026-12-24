@@ -1,0 +1,111 @@
+import { HemisphereLight, PerspectiveCamera, Scene } from 'three/webgpu'
+import { describe, expect, it, vi } from 'vitest'
+import { params } from '../../shared/params'
+import type { Game } from '../../src/core/Game'
+import { createEnvironment } from '../../src/world/Environment'
+import type { Terrain } from '../../src/world/Terrain'
+import { applyPlanet } from '../../src/world/planets'
+import { atmoShade, getAtmoShadeMaps } from '../../src/world/sky/atmoNodes'
+import { horizonSky } from '../../src/world/sky/horizonSky'
+import { sunOpticsLive } from '../../src/world/sky/sunOptics'
+import { airVolumeOf, airVolumeStats } from '../../src/world/weather/airVolume'
+import { cloudShade, cloudShadowUniforms, cloudShadowWeatherTexture } from '../../src/world/weather/cloudShadow'
+import { neutralWeatherTexture, WEATHER_MAP_CELLS, WEATHER_MAP_COARSE_CELLS } from '../../src/world/weather/weatherMap'
+
+describe('Environment disposal and live texture lifecycle', () => {
+  it('disposes AirVolume and HemisphereLight and clears shared shader textures and live state on dispose', () => {
+    const saved = params.snapshot('all')
+    cloudShade()
+    const game = {
+      scene: new Scene(),
+      camera: new PerspectiveCamera(),
+      renderer: { toneMappingExposure: 1 },
+      worldDrawDue: () => false,
+    }
+    const terrain = { size: 2048, heightAt: () => 0 } as unknown as Terrain
+    const env = createEnvironment(game as unknown as Game, terrain)
+    try {
+      applyPlanet('alpine', 4, { timeOfDay: 12 })
+      params.applySnapshot({
+        'sun.dayLength': 0,
+        'sun.spatialScale': 0,
+        'sky.lobbyCelestial': 0,
+        'sky.planetaryAtmo': 1,
+        'sky.limbShafts': 1,
+        'sky.sunLook': 4,
+        'post.clouds': 1,
+        'weather.cloudShadows': 1,
+        'weather.cloudCoverage': 0.5,
+      })
+      env.update!(1 / 60, 0)
+
+      // Activate the fogLayers air volume as any air-volume material does during shader build.
+      const volume = airVolumeOf(env.fogLayers)
+      expect(volume).not.toBeNull()
+      expect(airVolumeStats.volume).toBe(volume)
+      const targetDispose = vi.spyOn(volume!.target, 'dispose')
+
+      const hemi = game.scene.children.find((c): c is HemisphereLight => c instanceof HemisphereLight)!
+      expect(hemi).toBeDefined()
+      const hemiDispose = vi.spyOn(hemi, 'dispose')
+
+      const liveWeatherTex = env.clouds.weatherMap!.texture
+      expect(getAtmoShadeMaps().weather).toBe(liveWeatherTex)
+      expect(cloudShadowWeatherTexture()).toBe(liveWeatherTex)
+      expect(sunOpticsLive.on).toBe(1)
+      expect(horizonSky.valid).toBe(true)
+
+      env.dispose!()
+
+      expect(targetDispose).toHaveBeenCalledTimes(1)
+      expect(airVolumeStats.volume).toBeNull()
+      expect(hemiDispose).toHaveBeenCalledTimes(1)
+      expect(getAtmoShadeMaps().weather).not.toBe(liveWeatherTex)
+      expect(atmoShade.strength).toBe(0)
+      expect(atmoShade.crisp).toBe(0)
+      expect(cloudShadowWeatherTexture()).toBe(neutralWeatherTexture())
+      expect(cloudShadowUniforms.strength.value).toBe(0)
+      expect(sunOpticsLive.on).toBe(0)
+      expect(horizonSky.valid).toBe(false)
+    } finally {
+      env.dispose?.()
+      params.applySnapshot(saved)
+    }
+  })
+
+  it('rebinds cloudShadow immediately when weatherMap upgrades from 128 to 256 while shadows are off', () => {
+    const saved = params.snapshot('all')
+    cloudShade()
+    const game = {
+      scene: new Scene(),
+      camera: new PerspectiveCamera(),
+      renderer: { toneMappingExposure: 1 },
+      worldDrawDue: () => false,
+    }
+    const terrain = { size: 2048, heightAt: () => 0 } as unknown as Terrain
+    params.applySnapshot({
+      'post.clouds': 0,
+      'weather.cloudShadows': 0,
+      'sky.limbShafts': 0,
+    })
+    const env = createEnvironment(game as unknown as Game, terrain)
+    try {
+      expect(env.clouds.weatherMap!.map.cells).toBe(WEATHER_MAP_COARSE_CELLS)
+      const coarseTex = env.clouds.weatherMap!.texture
+      env.update!(1 / 60, 0)
+      expect(cloudShadowWeatherTexture()).toBe(coarseTex)
+
+      // Enabling volumetric clouds upgrades the weather map 128 -> 256 and defers disposal of coarseTex.
+      params.set('post.clouds', 1)
+      expect(env.clouds.weatherMap!.map.cells).toBe(WEATHER_MAP_CELLS)
+      const fineTex = env.clouds.weatherMap!.texture
+      expect(fineTex).not.toBe(coarseTex)
+      // Must rebind immediately (before the next update tick) so coarseTex is never submitted after disposal.
+      expect(cloudShadowWeatherTexture()).toBe(fineTex)
+      expect(getAtmoShadeMaps().weather).not.toBe(coarseTex)
+    } finally {
+      env.dispose?.()
+      params.applySnapshot(saved)
+    }
+  })
+})

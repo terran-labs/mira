@@ -34,10 +34,10 @@ const steady = (page, ready, what) => page.waitForFunction(([ready]) => {
 const overlaps = (a, b) => !!a && !!b && a.x < b.x + b.width - 1 && a.x + a.width > b.x + 1 && a.y < b.y + b.height - 1 && a.y + a.height > b.y + 1
 // On a phone an open panel's own X goes back to driving; with the list showing, Close panels does.
 async function closePanels(page) {
-  const x = page.locator('.world-inspector .wi-card.is-open > .wi-card-close')
+  const x = page.locator('aside.world-inspector .wi-card.is-open > .wi-card-close')
   if (await x.count() && await x.first().isVisible()) await x.first().tap()
   else await page.locator('.panels-close').tap()
-  await page.locator('.world-inspector').waitFor({ state: 'hidden' })
+  await page.locator('aside.world-inspector').waitFor({ state: 'hidden' })
 }
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
@@ -49,7 +49,7 @@ try {
   await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
   await page.waitForFunction(() => document.querySelector('.mira-shell')?.classList.contains('is-playing') && !document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 120000 })
   await page.waitForTimeout(800)
-  if (await page.locator('.world-inspector').isVisible()) await closePanels(page)
+  if (await page.locator('aside.world-inspector').isVisible()) await closePanels(page)
   const box = page.locator('.flash-counter')
   await box.waitFor({ state: 'visible' })
   const webgpu = await page.evaluate(() => window.mira.game.backend === 'webgpu')
@@ -59,7 +59,7 @@ try {
 
   // Open the panels: the box goes at once.
   await page.locator('.inspector-toggle').tap()
-  await page.locator('.world-inspector').waitFor({ state: 'visible' })
+  await page.locator('aside.world-inspector').waitFor({ state: 'visible' })
   assert.equal(await box.isVisible(), false, 'the box hides while the panels are open')
   const card = page.locator('.wi-card[data-section=performance]')
   await card.locator('.wi-head').tap()
@@ -88,7 +88,7 @@ try {
     await p.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 180000 })
     await p.waitForFunction(() => document.querySelector('.mira-shell')?.classList.contains('is-playing') && !document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 120000 })
     await p.waitForTimeout(800)
-    if (await p.locator('.world-inspector').isVisible()) await closePanels(p)
+    if (await p.locator('aside.world-inspector').isVisible()) await closePanels(p)
     await p.locator('.flash-counter').waitFor({ state: 'visible' })
     if (!await p.evaluate(() => !!(window.mira.game.frameProbe && window.mira.game.frameCanary))) { console.log(`${width}x${height}: skipped, WebGL 2`); await phone.close(); continue }
     await p.evaluate(() => {
@@ -102,6 +102,11 @@ try {
       Object.assign(recorder, { blank: 123, partly: 123, testsAsked: 123, testsSeen: 123 })
     })
     await p.waitForTimeout(600)
+    // Wait for any transient startup toast to hide and for flashCounter's 250 ms place() tick to
+    // settle the box at its resting top before measuring `fit` and `before`.
+    await p.waitForFunction(() => !document.querySelector('.shell-toast:not([hidden])'), null, { timeout: 15000 })
+    await p.waitForTimeout(350)
+    await steady(p, () => { const box = document.querySelector('.flash-counter'); return !document.querySelector('.shell-toast:not([hidden])') && !!box && !box.hidden }, `${width}x${height} before the offer`)
     const fit = await p.evaluate(() => {
       const box = document.querySelector('.flash-counter'), b = box.getBoundingClientRect()
       const over = [...box.querySelectorAll('*')].filter(e => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > b.right + 0.5 || e.getBoundingClientRect().left < b.left - 0.5)
@@ -162,7 +167,9 @@ try {
     if (width === 390) assert.ok(offered.shownBox && JSON.stringify(offered.box.concat(offered.tests)) === JSON.stringify(before), `${width}x${height}: the box is unchanged with the offer (${JSON.stringify([before, offered.box, offered.tests])})`)
     // Dismissed by a real tap on the offer's first button (Keep): the box comes back whole.
     await p.locator('.bottom-stack > .performance-recommendation button:not([hidden])').first().tap()
-    await steady(p, () => { const o = document.querySelector('.bottom-stack > .performance-recommendation'); const box = document.querySelector('.flash-counter'); return o.hidden && !box.hidden && getComputedStyle(box.lastElementChild).display !== 'none' }, `${width}x${height} after dismissal`)
+    await p.waitForFunction(() => !document.querySelector('.shell-toast:not([hidden])'), null, { timeout: 15000 })
+    await p.waitForTimeout(350)
+    await steady(p, () => { const o = document.querySelector('.bottom-stack > .performance-recommendation'); const box = document.querySelector('.flash-counter'); return !document.querySelector('.shell-toast:not([hidden])') && o.hidden && !box.hidden && getComputedStyle(box.lastElementChild).display !== 'none' }, `${width}x${height} after dismissal`)
     const back = await p.evaluate(() => { const box = document.querySelector('.flash-counter'), b = box.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round).concat(getComputedStyle(box.lastElementChild).display) })
     if (out) await p.screenshot({ path: `${out}/${width}x${height}-dismissed.png` })
     assert.deepEqual(back, before, `${width}x${height}: the box is back whole where it was`)

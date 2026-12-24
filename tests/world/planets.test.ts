@@ -140,6 +140,133 @@ describe('planet recipes', () => {
   })
 })
 
+describe('compact Sierra Alpine share links (#793, #762)', () => {
+  it('encodes default rev-2 Sierra Alpine compactly so public and private invites fit inside QR v10', async () => {
+    const { ALPINE_SIERRA_SETTINGS } = await import('../../shared/alpineSierra')
+    const { canonicalNameSeed, canonicalSeed } = await import('../../shared/publicWorldIdentity')
+    const { inviteAddress } = await import('../../src/ui/LobbyAddress')
+    const { encodeQr } = await import('../../src/ui/QrCode')
+    const { planetDayLength } = await import('../../src/world/sky/dayCycle')
+
+    const seed = canonicalSeed('alpine')
+    const nameSeed = canonicalNameSeed('alpine')
+    applyPlanet('alpine', seed, { fresh: true, nameSeed, source: 'preset' })
+    params.set('sun.dayLength', planetDayLength('alpine'), 'preset')
+    params.set('world.spaceBases', 2, 'preset')
+    const encoded = encodeWorld()
+    expect(encoded).toContain('terrain.alpineRevision=2')
+    expect(encoded).not.toContain('terrain.alpineRelief=')
+    expect(encoded).not.toContain('weather.alpineValleyMist=')
+
+    const publicInvite = inviteAddress(new URL('https://beta.mira.cc/'), 'public-alpine#1', encoded)
+    const privateInvite = inviteAddress(new URL('https://beta.mira.cc/'), 'party-1797808586863', encoded)
+    expect(new TextEncoder().encode(publicInvite).length).toBeLessThanOrEqual(216)
+    expect(new TextEncoder().encode(privateInvite).length).toBeLessThanOrEqual(216)
+    expect(() => encodeQr(publicInvite)).not.toThrow()
+    expect(() => encodeQr(privateInvite)).not.toThrow()
+
+    const before = params.snapshot('world')
+    applyPlanet('volcanic', 1, { source: 'preset' })
+    expect(decodeWorld(encoded)).toBe(true)
+    expect(currentPlanet().id).toBe('alpine')
+    expect(worldSeed.value).toBe(seed)
+    for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) {
+      expect(params.get(id)?.value, id).toBe(value)
+    }
+    expect(params.snapshot('world')).toEqual(before)
+  })
+
+  it('round-trips custom rev-1 Alpine overrides, including edits back to base Alpine defaults', async () => {
+    const { ALPINE_SIERRA_SETTINGS } = await import('../../shared/alpineSierra')
+    const alpine = PLANETS.find(p => p.id === 'alpine')!
+    applyPlanet('alpine', 373048, { fresh: true, nameSeed: 12345, source: 'preset' })
+    // Override Sierra settings back toward base Alpine defaults and custom values.
+    const baseSnowLine = alpine.values['terrain.snowLine'] as number
+    params.set('terrain.snowLine', baseSnowLine)
+    params.set('terrain.treeCover', 0)
+    params.set('terrain.alpineRelief', 3)
+    params.set('world.gravity', 4.2)
+
+    const encoded = encodeWorld()
+    expect(encoded).toContain('terrain.alpineRevision=2')
+    expect(encoded).toContain(`terrain.snowLine=${baseSnowLine}`)
+    expect(encoded).toContain('terrain.treeCover=0')
+    expect(encoded).toContain('terrain.alpineRelief=3')
+    expect(encoded).toContain('world.gravity=4.2')
+
+    const expected = params.snapshot('world')
+    applyPlanet('desert', 77, { source: 'preset' })
+    expect(decodeWorld(encoded)).toBe(true)
+    expect(params.snapshot('world')).toEqual(expected)
+    expect(params.get('terrain.snowLine')?.value).toBe(baseSnowLine)
+    expect(params.get('terrain.treeCover')?.value).toBe(0)
+    expect(params.get('terrain.alpineRelief')?.value).toBe(3)
+    expect(params.get('world.gravity')?.value).toBe(4.2)
+    // Unedited Sierra settings still restore cleanly from the rev-1 baseline.
+    expect(params.get('weather.alpineValleyMist')?.value).toBe(ALPINE_SIERRA_SETTINGS['weather.alpineValleyMist'])
+    expect(params.get('water.clarity')?.value).toBe(ALPINE_SIERRA_SETTINGS['water.clarity'])
+  })
+
+  it('keeps legacy verbose rev-1 Alpine links and rev-0 classic Alpine links bit-for-bit compatible', async () => {
+    const { ALPINE_SIERRA_SETTINGS } = await import('../../shared/alpineSierra')
+    const alpine = PLANETS.find(p => p.id === 'alpine')!
+
+    // An old link opens its old ground (#827). A compact rev-1 share link from v26.12.2011 carries no
+    // link version, so it opens the ground every unversioned link opened on v26.12.2307: these
+    // ground-shaping Sierra values, and every later-versioned setting at its legacy value. That
+    // ground has the eroded ranges (alpineGeomorph 1) even for links made before #807 shipped,
+    // which cannot be told apart: the owner, 23 December 2026, "Open the new eroded ranges".
+    const { LINK_VERSIONS } = await import('../../shared/worldLinkVersion')
+    const { TERRAIN_PARAM_IDS } = await import('../../src/world/terrain/settings')
+    const V0_SIERRA_GROUND: Record<string, number> = {
+      'terrain.alpineAscent': 1, 'terrain.alpineRelief': 4, 'terrain.alpineGeomorph': 1, 'terrain.treeCover': 0.7, 'terrain.snowLine': 0.64,
+    }
+    applyPlanet('volcanic', 1, { source: 'preset' })
+    expect(decodeWorld('alpine.373048~terrain.alpineRevision=1')).toBe(true)
+    expect(params.get('terrain.alpineRevision')?.value).toBe(1)
+    for (const [id, value] of Object.entries(V0_SIERRA_GROUND)) expect(params.get(id)?.value, id).toBe(value)
+    for (const row of LINK_VERSIONS) if (!row.recipes || row.recipes.includes('alpine')) expect(params.get(row.id)?.value, row.id).toBe(row.legacy)
+    // A ground-shaping key added to the Sierra stamp without a link version row would move every old link.
+    for (const id of Object.keys(ALPINE_SIERRA_SETTINGS)) {
+      if (!TERRAIN_PARAM_IDS.has(id) || id === 'terrain.alpineRevision') continue
+      expect(id in V0_SIERRA_GROUND || LINK_VERSIONS.some(row => row.id === id), `${id} needs a LINK_VERSIONS row`).toBe(true)
+    }
+    // Shared again, it opens the same world.
+    const reshared = encodeWorld(), opened = params.snapshot('world')
+    applyPlanet('volcanic', 1, { source: 'preset' })
+    expect(decodeWorld(reshared)).toBe(true)
+    expect(params.snapshot('world')).toEqual(opened)
+
+    // Legacy verbose rev-1 link spelling out all Sierra params plus a custom override.
+    const verbosePairs = Object.entries({ ...ALPINE_SIERRA_SETTINGS, 'terrain.alpineRevision': 1, 'water.clarity': 14 })
+      .map(([id, value]) => `${id}=${value}`)
+      .join(',')
+    const verboseLink = `alpine.373048~${verbosePairs}`
+    applyPlanet('volcanic', 1, { source: 'preset' })
+    expect(decodeWorld(verboseLink)).toBe(true)
+    for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) {
+      const expected = id === 'water.clarity' ? 14 : id === 'terrain.alpineRevision' ? 1 : value
+      expect(params.get(id)?.value, id).toBe(expected)
+    }
+
+    // Rev-0 classic Alpine (absent revision) must NOT inherit rev-1 Sierra overrides.
+    applyPlanet('alpine', 82341, { fresh: true, source: 'preset' })
+    expect(decodeWorld('alpine.82341')).toBe(true)
+    expect(params.get('terrain.alpineRevision')?.value).toBe(0)
+    expect(params.get('terrain.alpineRelief')?.value).toBe(0)
+    expect(params.get('terrain.treeCover')?.value).toBe(0)
+    expect(params.get('terrain.snowLine')?.value).toBe(alpine.values['terrain.snowLine'])
+    expect(encodeWorld()).toBe('alpine.82341')
+
+    // Explicit rev-0 Alpine link with partial Ascent relief stays rev-0.
+    expect(decodeWorld('alpine.82341~terrain.alpineAscent=1,terrain.alpineRelief=2,terrain.alpineRevision=0')).toBe(true)
+    expect(params.get('terrain.alpineRevision')?.value).toBe(0)
+    expect(params.get('terrain.alpineRelief')?.value).toBe(2)
+    expect(params.get('terrain.treeCover')?.value).toBe(0)
+    applyPlanet('volcanic', 1, { source: 'preset' })
+  })
+})
+
 describe('biome names', () => {
   it('are one vocabulary: every recipe is labelled by its look in BIOME_NAMES', async () => {
     const { BIOME_NAMES, recipeIdForLook } = await import('../../shared/recipes')
@@ -148,5 +275,84 @@ describe('biome names', () => {
       expect(recipe.label).toBe(BIOME_NAMES[look])
       expect(recipeIdForLook(look)).toBe(recipe.id)
     }
+  })
+})
+
+describe('world link versions (#827)', () => {
+  it('gives a link each versioned setting at the value its version had', async () => {
+    const { linkVersionValues, parseLinkVersion, currentLinkVersion } = await import('../../shared/worldLinkVersion')
+    const rows = [
+      { version: 1, id: 'terrain.alpineShelves', value: 1, legacy: 0, recipes: ['alpine'], sierra: true },
+      { version: 2, id: 'terrain.springRevision', value: 1, legacy: 0 },
+    ]
+    expect(currentLinkVersion(rows)).toBe(2)
+    expect(linkVersionValues('alpine', true, 0, rows)).toEqual({ 'terrain.alpineShelves': 0, 'terrain.springRevision': 0 })
+    expect(linkVersionValues('alpine', true, 1, rows)).toEqual({ 'terrain.alpineShelves': 1, 'terrain.springRevision': 0 })
+    expect(linkVersionValues('alpine', true, 2, rows)).toEqual({ 'terrain.alpineShelves': 1, 'terrain.springRevision': 1 })
+    // A row for the Sierra preset leaves classic Alpine and other biomes alone; an all-biome row reaches them.
+    expect(linkVersionValues('alpine', false, 2, rows)).toEqual({ 'terrain.springRevision': 1 })
+    expect(linkVersionValues('ice', true, 0, rows)).toEqual({ 'terrain.springRevision': 0 })
+    for (const raw of ['', 'x', '-1', '1.5', '1e9']) expect(parseLinkVersion(raw), raw).toBe(0)
+    // The version written: only versions where an applicable row changes. An old Ice world matches
+    // versions 0 and 1 alike (the Alpine row does not reach it) and writes no marker.
+    const { matchingLinkVersion } = await import('../../shared/worldLinkVersion')
+    const old = (id: string) => ({ 'terrain.alpineShelves': 0, 'terrain.springRevision': 0 } as Record<string, number>)[id]
+    const fresh = (id: string) => ({ 'terrain.alpineShelves': 1, 'terrain.springRevision': 1 } as Record<string, number>)[id]
+    expect(matchingLinkVersion('ice', false, old, rows)).toBe(0)
+    expect(matchingLinkVersion('ice', false, fresh, rows)).toBe(2)
+    expect(matchingLinkVersion('alpine', true, old, rows)).toBe(0)
+    expect(matchingLinkVersion('alpine', true, (id: string) => id === 'terrain.alpineShelves' ? 1 : 0, rows)).toBe(1)
+    expect(matchingLinkVersion('alpine', true, fresh, rows)).toBe(2)
+    // Shelves on by hand on an old world matches no version: the link names it outright.
+    expect(matchingLinkVersion('alpine', true, (id: string) => id === 'terrain.springRevision' ? 1 : 0, rows)).toBe(null)
+    expect(parseLinkVersion('3')).toBe(3)
+  })
+
+  it('writes the version a world matches, so an old world shared now keeps a short link', async () => {
+    const { LINK_VERSIONS } = await import('../../shared/worldLinkVersion')
+    const alpineRows = LINK_VERSIONS.filter(row => !row.recipes || row.recipes.includes('alpine'))
+    applyPlanet('alpine', 373048, { fresh: true, nameSeed: 0, source: 'preset' })
+    // Back to the values every row had before it: an old world. Its link carries no marker and names no row.
+    for (const row of alpineRows) params.set(row.id, row.legacy, 'preset')
+    const code = encodeWorld()
+    expect(code).not.toMatch(/(?:~|,)v=/)
+    for (const row of alpineRows) expect(code).not.toContain(`${row.id}=`)
+    const opened = params.snapshot('world')
+    applyPlanet('volcanic', 1, { source: 'preset' })
+    expect(decodeWorld(code)).toBe(true)
+    expect(params.snapshot('world')).toEqual(opened)
+    applyPlanet('volcanic', 1, { source: 'preset' })
+  })
+
+  it('reads a marker without treating it as a setting, and keeps an unknown version harmless', () => {
+    applyPlanet('volcanic', 1, { source: 'preset' })
+    expect(decodeWorld('desert.77~v=1')).toBe(true)
+    expect(currentPlanet().id).toBe('desert')
+    expect(decodeWorld('alpine.373048~terrain.alpineRevision=2,v=999')).toBe(true)
+    expect(params.get('terrain.alpineRevision')?.value).toBe(2)
+    applyPlanet('volcanic', 1, { source: 'preset' })
+  })
+
+  it('fits every biome\'s public and private invite, and a six-digit Alpine seed, in the QR code', async () => {
+    const { canonicalNameSeed, canonicalSeed } = await import('../../shared/publicWorldIdentity')
+    const { inviteAddress } = await import('../../src/ui/LobbyAddress')
+    const { encodeQr } = await import('../../src/ui/QrCode')
+    const { planetDayLength } = await import('../../src/world/sky/dayCycle')
+    const base = new URL('https://beta.mira.cc/')
+    const worlds: [string, number, number][] = PLANETS.map(p => [p.id, canonicalSeed(p.id), canonicalNameSeed(p.id)])
+    worlds.push(['alpine', 894493, 412345])
+    const faults: string[] = []
+    for (const [id, seed, nameSeed] of worlds) {
+      applyPlanet(id, seed, { fresh: true, nameSeed, source: 'preset' })
+      params.set('sun.dayLength', planetDayLength(id), 'preset')
+      params.set('world.spaceBases', 2, 'preset')
+      const code = encodeWorld()
+      for (const room of [`public-${id}#1`, 'party-1797808586863']) {
+        const url = inviteAddress(base, room, code)
+        try { encodeQr(url) } catch { faults.push(`${id} ${seed} in ${room}: ${new TextEncoder().encode(url).length} bytes`) }
+      }
+    }
+    applyPlanet('volcanic', 1, { source: 'preset' })
+    expect(faults, faults.join('\n')).toEqual([])
   })
 })

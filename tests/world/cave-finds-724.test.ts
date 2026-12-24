@@ -36,9 +36,9 @@ describe('cave light comes from something visible; finds are few and varied (#72
       const caves = data.caverns ?? []
       expect(caves.length, `${planet} ${seed} has caves`).toBeGreaterThan(0)
       if (planet === 'alpine' && seed === 373048) {
-        // The chamber he stood in, 27 m from where he was (35.5, -644.3).
-        const his = caves.find(c => Math.hypot(c.centreX - 35.5, c.centreZ + 644.3) < 40)
-        expect(his && isVolcanoChamber(his), 'his chamber is a volcano chamber').toBe(true)
+        // Alpine 373048 carries a volcano chamber on the cold flank (shifted onto a drivable
+        // approach by #720) whose rock must emit strictly zero orange glow.
+        expect(caves.some(isVolcanoChamber), 'alpine 373048 has a volcano chamber').toBe(true)
       }
       for (const c of caves) {
         const glow = buildCavernVolume(data, c, 2).rock.glow

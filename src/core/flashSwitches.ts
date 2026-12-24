@@ -41,8 +41,14 @@
  *   ?presentLate=1      the canvas texture taken at the end of the frame and filled with one copy
  *                       (core/presentLate.ts), not taken first and held across the frame
  *   ?frameCap=30        in play, draw at most every 30 ms: about 30 frames a second
+ *   ?textures=16        hold the graphics device to the 16 textures per shader every device allows
+ *                       (core/textureBudget.ts), so the ground's fallback shows: three sun cascades at Ultra
  *   ?shadowUpdate=once  sun shadow maps drawn once and then reused (and again on a level change)
  *   ?shadowUpdate=2     sun shadow maps drawn every second frame
+ *   ?pbrRocks=0         procedural terrain and boulder rock shaders instead of KTX2 PBR packs (#762)
+ *   ?capture=1          capture mode for filming (tools/cinema.mjs): nothing on the page but the
+ *                       canvas, no interface glass in the picture, and the game's frame clock
+ *                       driven from outside (Game.beginCapture, core/clock.ts)
  * The five shadow switches shape how shadows are drawn, not whether: with shadows off (Low, ?shadows=0,
  * or the device gate below) they change nothing. They are build choices of the shadow node, not
  * level-owned parameters, so they are read here and applied where the shadow is built
@@ -80,8 +86,15 @@ export interface FlashSwitches {
   shadowFade0: boolean
   presentLate: boolean
   frameCap30: boolean
+  textures16: boolean
   shadowOnce: boolean
   shadowEvery2: boolean
+  /** The small things' air read per pixel instead of from the air volume (#771). */
+  airVolume0: boolean
+  /** Procedural terrain and boulder rock shaders instead of KTX2 PBR packs (#762). */
+  pbrRocks0: boolean
+  /** ?capture=1: filming (tools/cinema.mjs). Hides every element but the canvas; read once at start. */
+  capture: boolean
   /** Not flash switches, but named in the same report line so every switch that is on is named. */
   gfx: number | undefined
   diag: boolean
@@ -133,8 +146,12 @@ export function readFlashSwitches(search: string): FlashSwitches {
     shadowFade0: on(q, 'shadowFade', '0'),
     presentLate: on(q, 'presentLate'),
     frameCap30: on(q, 'frameCap', '30'),
+    textures16: on(q, 'textures', '16'),
     shadowOnce: on(q, 'shadowUpdate', 'once'),
     shadowEvery2: on(q, 'shadowUpdate', '2'),
+    airVolume0: on(q, 'airVolume', '0'),
+    pbrRocks0: on(q, 'pbrRocks', '0'),
+    capture: on(q, 'capture'),
     gfx: graphicsOverride(search),
     diag: on(q, 'diag'),
     // Game.ts starts WebGL 2 on any ?webgl, whatever its value.
@@ -177,8 +194,12 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.shadowFade0) out.push('shadowFade=0')
   if (s.presentLate) out.push('presentLate=1')
   if (s.frameCap30) out.push('frameCap=30')
+  if (s.textures16) out.push('textures=16')
   if (s.shadowOnce) out.push('shadowUpdate=once')
   if (s.shadowEvery2) out.push('shadowUpdate=2')
+  if (s.airVolume0) out.push('airVolume=0')
+  if (s.pbrRocks0) out.push('pbrRocks=0')
+  if (s.capture) out.push('capture=1')
   if (s.gfx !== undefined) out.push('gfx=' + s.gfx)
   if (s.diag) out.push('diag=1')
   if (s.webgl) out.push('webgl=1')

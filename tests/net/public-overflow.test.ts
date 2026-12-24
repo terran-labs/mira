@@ -174,7 +174,7 @@ describe('public seat assignment', () => {
   it('an overflow room names itself when it refuses; every other refusal is unchanged on the wire', () => {
     const refusal = (name: string): string => {
       const room = new Room(name, { maxPlayers: 1 })
-      const hello = (n: string) => JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: n, params: {} })
+      const hello = (n: string) => JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, alpineRelief4: true, modes: 2, name: n, params: {} })
       const first = { send() {}, close() {} }
       room.connect(first); room.receive(first, hello('A'))
       const sent: string[] = []
@@ -261,7 +261,8 @@ function environment(master: string | undefined, registry: { fetch(req: Request)
   const env = {
     PUBLIC_OVERFLOW: master,
     OVERFLOW_TOKEN: TOKEN,
-    ASSETS: { fetch: async () => new Response('asset') },
+    // A deployment that knows its release (#836): without one a public address seats nobody.
+    ASSETS: { fetch: async (r: Request) => new URL(r.url).pathname === '/build.json' ? Response.json({ version: 'v26.12.2302' }) : new Response('asset') },
     ROOMS: {
       idFromName: (name: string) => ({ name }),
       get: ({ name }: { name: string }) => ({
@@ -276,7 +277,7 @@ function environment(master: string | undefined, registry: { fetch(req: Request)
   return { env, reached, calls: () => registryCalls }
 }
 const join = (query: string, headers: Record<string, string> = {}) =>
-  new Request(`https://mira.cc/ws?${query}`, { headers: { Upgrade: 'websocket', ...headers } })
+  new Request(`https://mira.cc/ws?${query}&rel=26.12.2302`, { headers: { Upgrade: 'websocket', ...headers } })
 const flip = (env: object, on: boolean, token = TOKEN) =>
   worker.fetch(new Request('https://mira.cc/overflow', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ on }) }), env as never)
 
@@ -451,7 +452,7 @@ describe('public overflow in the Worker', () => {
 
   it('refuses an exact overflow hello if the last player left in the meantime', () => {
     const room = new Room('public-alpine#834')
-    const hello = JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'Driver', params: {} })
+    const hello = JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, alpineRelief4: true, modes: 2, name: 'Driver', params: {} })
     const host = { send() {}, close() {} }
     let code = 0
     const invitee = { send() {}, close(closed: number) { code = closed } }

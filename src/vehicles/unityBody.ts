@@ -258,18 +258,24 @@ export class UnityBody {
    */
   flush(dt: number): void {
     const b = this.body
-    const kv = Math.max(0, 1 - this.drag * dt)
-    const kw = Math.max(0, 1 - this.angularDrag * dt)
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    const kv = Math.max(0, 1 - this.drag * safeDt)
+    const kw = Math.max(0, 1 - this.angularDrag * safeDt)
     const v = this.linvel
     const w = this.angvel
     const av = this.flushAv
     const cap = this.maxAngularVelocity
-    if (cap <= 0) {
+    if (cap <= 0 || !Number.isFinite(cap)) {
       av.x = 0; av.y = 0; av.z = 0
     } else {
       av.x = (w.x + this.accDWx) * kw
       av.y = (w.y + this.accDWy) * kw
       av.z = (w.z + this.accDWz) * kw
+      if (!Number.isFinite(av.x + av.y + av.z)) {
+        av.x = Number.isFinite(w.x) ? w.x : 0
+        av.y = Number.isFinite(w.y) ? w.y : 0
+        av.z = Number.isFinite(w.z) ? w.z : 0
+      }
       const wlSq = av.x * av.x + av.y * av.y + av.z * av.z
       if (wlSq > cap * cap) {
         const s = cap / Math.sqrt(wlSq)
@@ -280,6 +286,11 @@ export class UnityBody {
     lv.x = (v.x + this.accDVx) * kv
     lv.y = (v.y + this.accDVy) * kv
     lv.z = (v.z + this.accDVz) * kv
+    if (!Number.isFinite(lv.x + lv.y + lv.z)) {
+      lv.x = Number.isFinite(v.x) ? v.x : 0
+      lv.y = Number.isFinite(v.y) ? v.y : 0
+      lv.z = Number.isFinite(v.z) ? v.z : 0
+    }
     this.writer.setLinvel(lv)
     this.writer.setAngvel(av)
     v.x = lv.x; v.y = lv.y; v.z = lv.z
@@ -297,7 +308,7 @@ export class UnityBody {
     } else {
       f.x = this.accFx; f.y = this.accFy; f.z = this.accFz
     }
-    if (f.x !== 0 || f.y !== 0 || f.z !== 0) this.writer.addForce(f)
+    if ((f.x !== 0 || f.y !== 0 || f.z !== 0) && Number.isFinite(f.x + f.y + f.z)) this.writer.addForce(f)
     // A zero cap means no rotation at all this step (Mira parks with maxAngularVelocity 0).
     const tk = cap === 0 ? 0 : kw
     if (tk !== 0 && (this.accTx !== 0 || this.accTy !== 0 || this.accTz !== 0)) {
@@ -305,7 +316,7 @@ export class UnityBody {
       t.x = this.accTx * tk
       t.y = this.accTy * tk
       t.z = this.accTz * tk
-      this.writer.addTorque(t)
+      if (Number.isFinite(t.x + t.y + t.z)) this.writer.addTorque(t)
     }
     this.accFx = 0; this.accFy = 0; this.accFz = 0
     this.accTx = 0; this.accTy = 0; this.accTz = 0

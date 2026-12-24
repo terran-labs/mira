@@ -42,7 +42,8 @@ let cachedScale = 1
 
 /** How much the difficulty multiplies a skill: 0.5 at 0, 1 at 0.5, 2 at 1, smoothly (2 to the power 2d - 1). */
 export function difficultyScale(d = difficulty.value): number {
-  const clamped = d <= 0 ? 0 : d >= 1 ? 1 : d
+  const safeD = Number.isFinite(d) ? d : 0.5
+  const clamped = safeD <= 0 ? 0 : safeD >= 1 ? 1 : safeD
   if (clamped === cachedDifficulty) return cachedScale
   cachedDifficulty = clamped
   cachedScale = 2 ** (2 * clamped - 1)
@@ -51,10 +52,11 @@ export function difficultyScale(d = difficulty.value): number {
 
 /** A skill at the current difficulty. Rates and strengths grow with it; pass `error` for things that shrink. */
 export function skill(value: number, kind: 'more' | 'error' | 'unit' = 'more', d = difficulty.value): number {
+  const safeV = Number.isFinite(value) ? value : 0
   const s = difficultyScale(d)
-  if (kind === 'error') return value / s
-  if (kind === 'unit') return Math.max(0, Math.min(1, value * s))
-  return value * s
+  if (kind === 'error') return safeV / s
+  if (kind === 'unit') return Math.max(0, Math.min(1, safeV * s))
+  return safeV * s
 }
 
 /** Most bots on any one person at once, in every game and play (the Foreman's cap, 18 November 2026). */

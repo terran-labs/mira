@@ -190,8 +190,9 @@ const MOTION_LIMIT=250
  * liquid's surface when that is higher, except under water, where the bed is the floor, so a
  * vehicle switched on the sea bed arrives on the bed (issue 81). Lava still lifts it out on top.
  */
-export function seabedFloor(terrain:Pick<Terrain,'heightAt'|'liquidHeightAt'|'liquidKindAt'>,x:number,z:number,y:number):number {
-  const ground=terrain.heightAt(x,z),liquid=terrain.liquidHeightAt?.(x,z)??-Infinity
+export function seabedFloor(terrain:Pick<Terrain,'heightAt'|'liquidHeightAt'|'liquidKindAt'|'supportBelow'>,x:number,z:number,y:number):number {
+  const ground=terrain.supportBelow&&Number.isFinite(y)?terrain.supportBelow(x,y,z):terrain.heightAt(x,z)
+  const liquid=terrain.liquidHeightAt?.(x,z)??-Infinity
   if(Number.isFinite(y)&&y<liquid&&terrain.liquidKindAt?.(x,z)==='water')return ground
   return Math.max(ground,liquid)
 }
@@ -286,8 +287,11 @@ export class Materialize implements System {
     }else{
       this.lookMaterials=new ArrivalMaterials()
       this.looks=Array.from({length:LOOKS},()=>new ArrivalLook(level,this.terrain,this.lookMaterials))
-      // All pooled looks share one ArrivalMaterials set, so warming silhouettes on looks[0] warms all four.
+      // All pooled looks share one ArrivalMaterials set: looks[0] pins the full post-target
+      // pipelines while looks[LOOKS - 1] pins the shed/quality post-target pipelines so final
+      // full-target entry redraws never evict shed-target arrival-ghost shaders (#408).
       this.looks[0]?.prepareSilhouetteWarmup()
+      if(this.looks.length>1)this.looks[this.looks.length-1]?.prepareSilhouetteWarmup()
       for(const look of this.looks){
         registerAcrossWater(look.object,'auto')
         this.game.scene.add(look.object)
@@ -316,12 +320,20 @@ export class Materialize implements System {
           node.frustumCulled = false
         }
       }
+      for (const mesh of this.precompileQualityMeshes()) {
+        for (let node: T.Object3D | null = mesh; node && node !== this.game.scene; node = node.parent) {
+          if (!changed.has(node)) changed.set(node, [node.visible, node.frustumCulled])
+          node.frustumCulled = false
+        }
+      }
       // A shed post graph at the same quality still draws the actual live volumes.
       // Only a change of quality can select another shader, including the touch cap.
       const level = destination === undefined ? this.level : arrivalLevel(touchDevice, legacyTier(destination))
       if (level === this.level) return draw()
       const primary = this.looks[0]
-      if (primary) primary.drawCoveredVolume(level, draw)
+      const qualityLook = this.looks.length > 1 ? this.looks[this.looks.length - 1] : undefined
+      if (primary && qualityLook) primary.drawCoveredVolume(level, () => qualityLook.drawCoveredVolume(level, draw))
+      else if (primary) primary.drawCoveredVolume(level, draw)
       else draw()
     } finally {
       for (const [node, [visible, culled]] of changed) {
@@ -340,15 +352,26 @@ export class Materialize implements System {
     // The ghost keeps statorGlow in its geometry key even though its material does not read it.
     const geometry=this.buggyStatorGeometry=stators.geometry.clone()
     this.looks[0]?.addInstancedSilhouetteWarmup(geometry,stators)
+    if(this.looks.length>1)this.looks[this.looks.length-1]?.addInstancedSilhouetteWarmup(geometry,stators)
   }
 
-  // A bot can start arriving while the live scene uses the reduced post target.
+  // A bot or remote vehicle can arrive while the live scene uses the reduced (shed) post target.
+  // Yield primary.volume so live volume warmup contracts hold, plus the trailing look's full
+  // precompile set so shed-target arrival-ghost and volume pipelines stay pinned in Three's cache (#408).
   *precompileQualityMeshes(): Iterable<T.Mesh> {
     this.build()
     const primary = this.looks[0]
     if (primary) yield primary.volume
+    const qualityLook = this.looks.length > 1 ? this.looks[this.looks.length - 1] : undefined
+    if (qualityLook) {
+      for (const mesh of qualityLook.getPrecompileMeshes()) yield mesh
+    }
   }
-  precompileFirstMeshes(): Iterable<T.Mesh> { return this.precompileQualityMeshes() }
+  *precompileFirstMeshes(): Iterable<T.Mesh> {
+    this.build()
+    const primary = this.looks[0]
+    if (primary) yield primary.volume
+  }
 
   precompileVehicleMeshes(): Iterable<T.Mesh> { return this.precompileMeshes() }
 
@@ -377,7 +400,7 @@ export class Materialize implements System {
     finally{meshes.forEach((m,i)=>{m.visible=shown[i]});this.cloud.mesh.visible=this.clock<this.aliveUntil}
   }
 
-  /** True while `vehicle` is held by a materialization. Weapons and tagging should ignore it. */
+  /** True while `vehicle` is held by a materialization. Gear and tagging should ignore it. */
   isHeld(vehicle:Vehicle):boolean {return this.find(vehicle)?.holds??false}
   /** True while any part of `vehicle`'s materialization is running. */
   isMaterializing(vehicle:Vehicle):boolean {return this.find(vehicle)!==undefined}
@@ -599,8 +622,11 @@ export class Materialize implements System {
   /** Hold progress per look, written in update and read by updateLooks. */
   private readonly progress=new Map<ArrivalLook,number>()
 
-  private readonly surfaceAt=(x:number,z:number):number=>
-    Math.max(this.terrain.heightAt(x,z),this.terrain.liquidHeightAt?.(x,z)??-Infinity)
+  private readonly surfaceAt=(x:number,y:number,z:number):number=>{
+    const ground=this.terrain.supportBelow&&Number.isFinite(y)?this.terrain.supportBelow(x,y,z):this.terrain.heightAt(x,z)
+    const liquid=this.terrain.liquidHeightAt?.(x,z)??-Infinity
+    return Math.max(ground,liquid)
+  }
 
   /** Advance every arrival look, holding or releasing. */
   private updateLooks(dt:number):void {
@@ -608,9 +634,10 @@ export class Materialize implements System {
     for(const look of this.looks){
       if(!look.active)continue
       const c=look.centre
-      const surface=this.surfaceAt(c.x,c.z)
-      const distance=this.game.camera?this.game.camera.position.distanceTo(c):0
-      look.update(Math.max(0,dt),this.progress.get(look)??1,surface,size,intensity,distance)
+      const surface=this.surfaceAt(c.x,c.y,c.z)
+      const eye=this.game.camera?.position
+      const distance=eye?eye.distanceTo(c):0
+      look.update(Math.max(0,dt),this.progress.get(look)??1,surface,size,intensity,distance,eye)
     }
   }
 
@@ -626,6 +653,7 @@ export class Materialize implements System {
     this.cloud.dispose()
     for(const look of this.looks){unregisterAcrossWater(look.object);look.dispose()}
     this.looks=[]
+    this.progress.clear()
     this.lookMaterials?.dispose()
     this.lookMaterials=undefined
     this.buggyStatorGeometry?.dispose()

@@ -6,7 +6,7 @@ import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { ARCHIPELAGO_LOOK } from './archipelagoCascades'
-import { nearCavern } from './caves/cavernLayout'
+import { nearEnclosurePlan } from './caves/enclosurePlan'
 import { lavaSurfaceAt } from './lava'
 import { rng, subSeed } from './noise'
 import { distanceToPolyline } from './raster'
@@ -123,8 +123,8 @@ export function fernSites(ground: HeightSampler): FernSite[][] {
       if (y < Math.max(pool.surface + 0.22, water + 0.22) || y > pool.surface + 6.5) continue
       if (distanceToPolyline(river.points, false, x, z) < channelClear) continue
       if (sampleGrid(data, data.roadDist, x, z) < 18 || sites.some(q => Math.hypot(q.x - x, q.z - z) < 3.4)) continue
-      // Never in a cave's mouth or lane (#705).
-      if (nearCavern(data, x, z, 6)) continue
+      // Never in a cave's mouth or lane (#705), nor under a spring hood's vault (#724).
+      if (nearEnclosurePlan(data, x, z, 6, y)) continue
       sites.push({ x, y, z, scale, yaw: next() * Math.PI * 2 })
     }
     return sites
@@ -156,6 +156,11 @@ export class ArchipelagoFerns implements System {
   /** One physics step of the ferns' springs, for the player's body and every other vehicle. */
   stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]): void {
     this.springs?.step(body, dt, extraBodies)
+  }
+
+  /** The ferns' springs, for gear, blasts, gusts and the grapple. */
+  get floraSprings(): SpringFlora | undefined {
+    return this.springs
   }
 
   private clear(): void {

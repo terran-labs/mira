@@ -12,16 +12,66 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, cameraPosition, diffuseColor, float, Fn, If, max, mix, normalGeometry, normalView, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, cos, diffuseColor, float, Fn, fract, If, max, mix, normalGeometry, normalView, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { stoneLook } from '../BenthicReef'
+import { terrainLook } from '../settings'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
 import { CAVE_MIN_EDGE, caveFillFollowsAccess } from './skyAccessParams'
 import { caveInside, caveMinimumRadiance, caveSkyAccess } from './skyAccessNodes'
+
+/** Skin weight where the clipmap takes over the entire surface. */
+export const OUTER_ROCK_ISO = 0.14
+
+/** Procedural cave-rock biome profile (#805). */
+export interface CaveRockBiomeProfile {
+  /** Damp moss and lichen vein weight on Alpine, Tropic, and Mire cave ledges and walls [0..1]. */
+  moss: number
+  /** Crystalline frost dusting and facet sparkle on Glacial caves [0..1]. */
+  frost: number
+  /** Warm deep-basalt ember micro-fissure weight on Fire and Obsidian caves [0..1]. */
+  ember: number
+  /** Layered sedimentary canyon banding weight on Desert, Badlands, and Mars caves [0..1]. */
+  canyon: number
+  /** Wet-floor and mineral seepage specular sheen strength (roughness reduction) [0..1]. */
+  wetSheen: number
+  /** Linear RGB tint for biome-specific mineral, moss, frost, or ochre strata bands. */
+  mineralTint: readonly [number, number, number]
+}
+
+const CAVE_ROCK_PROFILES: readonly CaveRockBiomeProfile[] = [
+  // 0: Fire (Volcanic)
+  { moss: 0, frost: 0, ember: 1.0, canyon: 0.25, wetSheen: 0.50, mineralTint: [0.54, 0.32, 0.22] },
+  // 1: Desert
+  { moss: 0, frost: 0, ember: 0, canyon: 1.0, wetSheen: 0.24, mineralTint: [0.76, 0.46, 0.24] },
+  // 2: Alpine
+  { moss: 0.85, frost: 0, ember: 0, canyon: 0.22, wetSheen: 0.85, mineralTint: [0.22, 0.42, 0.19] },
+  // 3: Tropic (Archipelago)
+  { moss: 1.0, frost: 0, ember: 0, canyon: 0.22, wetSheen: 0.95, mineralTint: [0.16, 0.48, 0.26] },
+  // 4: Glacial (Ice)
+  { moss: 0, frost: 1.0, ember: 0, canyon: 0.18, wetSheen: 0.92, mineralTint: [0.58, 0.84, 1.0] },
+  // 5: Obsidian
+  { moss: 0, frost: 0, ember: 0.65, canyon: 0.25, wetSheen: 0.52, mineralTint: [0.44, 0.34, 0.48] },
+  // 6: Badlands
+  { moss: 0, frost: 0, ember: 0, canyon: 1.0, wetSheen: 0.24, mineralTint: [0.78, 0.38, 0.20] },
+  // 7: Moon
+  { moss: 0, frost: 0, ember: 0, canyon: 0.42, wetSheen: 0.18, mineralTint: [0.62, 0.66, 0.72] },
+  // 8: Mire (Swamp)
+  { moss: 1.0, frost: 0, ember: 0, canyon: 0.22, wetSheen: 0.95, mineralTint: [0.26, 0.40, 0.16] },
+  // 9: Mars (Ares)
+  { moss: 0, frost: 0, ember: 0, canyon: 0.85, wetSheen: 0.22, mineralTint: [0.68, 0.30, 0.18] },
+]
+
+/** Resolve the procedural cave-rock biome profile for a `terrain.look` index (finite, clamped). */
+export function caveRockBiomeProfile(look: number): CaveRockBiomeProfile {
+  if (!Number.isFinite(look)) return CAVE_ROCK_PROFILES[0]
+  const idx = Math.max(0, Math.min(CAVE_ROCK_PROFILES.length - 1, Math.round(look)))
+  return CAVE_ROCK_PROFILES[idx]
+}
 
 export interface CaveRock {
   material: THREE.MeshStandardNodeMaterial
@@ -81,10 +131,22 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // How much the light bounced in through the mouth fades with the cave's sky access (#715).
   const fillFollows = uniform(caveFillFollowsAccess.value).setGroup(renderGroup)
   fillFollows.onRenderUpdate(() => Math.min(1, Math.max(0, caveFillFollowsAccess.value)))
+  // Biome-reactive procedural rock profile packed into two shared renderGroup vec4s (#805, 0 extra textures).
+  const initProf = caveRockBiomeProfile(terrainLook.value)
+  const biomeAVec = new THREE.Vector4(initProf.moss, initProf.frost, initProf.ember, initProf.canyon)
+  const biomeBVec = new THREE.Vector4(initProf.mineralTint[0], initProf.mineralTint[1], initProf.mineralTint[2], initProf.wetSheen)
+  const biomeA = uniform(biomeAVec).setGroup(renderGroup).onRenderUpdate(() => {
+    const pr = caveRockBiomeProfile(terrainLook.value)
+    return biomeAVec.set(pr.moss, pr.frost, pr.ember, pr.canyon)
+  })
+  const biomeB = uniform(biomeBVec).setGroup(renderGroup).onRenderUpdate(() => {
+    const pr = caveRockBiomeProfile(terrainLook.value)
+    return biomeBVec.set(pr.mineralTint[0], pr.mineralTint[1], pr.mineralTint[2], pr.wetSheen)
+  })
   const stoneU = uniform(new THREE.Vector4(
     isArch ? 0.6 : 0.45,
-    isArch ? 1.3 : 1.25,
-    1,
+    isArch ? 1.3 : 1.15,
+    isArch ? 1 : 0.55,
     isArch ? 0.35 : 0.15,
   )).setGroup(renderGroup)
   const modeU = uniform(new THREE.Vector2(isArch ? 1 : 0, 0.85)).setGroup(renderGroup)
@@ -105,10 +167,14 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // Where the rock's sky light is the mouth's (#644); arches carry none.
   const mouthW = isArch ? float(0) : attribute('caveMouth', 'float')
   const stone = stoneLook(p, { scale: stoneU.x, relief: stoneU.y, bedding: stoneU.z, silt: stoneU.w })
-  const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(a0)).toVar()
+  // The split edge must reach full ground albedo, roughness and relief together.
+  const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0))).toVar()
+  const exteriorStoneFade = inside
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
+  // A cave's walls span the air they are seen through: they keep the per-pixel air (#771).
+  material.userData.airVolume = false
   useAdaptiveRoughEnvironment(material, 0.84)
   // Evaluate stone.gain at top level (stone.normal already requires stone's height unconditionally
   // for 2x2 quad derivatives) so Three.js r187 emits stoneLook strictly once across color,
@@ -137,32 +203,88 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       })
       outCol.mulAssign(light)
     }).Else(() => {
-      // On steep cliff faces of exterior cave ground patches (skin = 1, inside = 0), keep subtle
-      // rock strata relief so mobile cave-rock cliffs match surrounding cliff beds instead of
-      // reading as flat smooth patches; flat grass/snow roofs (ny > 0.84) stay untouched (#662).
-      const cliffW = float(1).sub(smoothstep(0.52, 0.84, ny)).mul(0.45)
+      // Fade exterior stone-grain relief smoothly to 0 at the split so outer cavern collar
+      // lips match surrounding stratified cliffs and grassy hillsides 1:1 (#662, #705).
+      const cliffW = float(1).sub(smoothstep(0.52, 0.84, ny)).mul(0.45).mul(exteriorStoneFade)
       const groundShaded = groundCol.mul(mix(vec3(1), stoneGain, cliffW))
-      const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside))
+      const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside)).toVar()
+      // Procedural rock stratification, canyon banding, damp moss, mineral veins, and glacial frost (#805).
+      If(inside.greaterThan(0.001), () => {
+        const strataCoord = p.y.mul(0.62)
+          .add(sin(p.x.mul(0.085).add(p.z.mul(0.07))).mul(1.15))
+          .add(sin(p.x.mul(0.23).sub(p.z.mul(0.19))).mul(0.35))
+        const bandBroad = sin(strataCoord.mul(1.8)).mul(0.5).add(0.5)
+        const bandFine = sin(strataCoord.mul(5.7).add(sin(p.z.mul(0.4)).mul(0.7))).mul(0.5).add(0.5)
+        const parting = smoothstep(0.09, 0.0, abs(fract(strataCoord.mul(0.55)).sub(0.5)))
+        // Universal subtle sedimentary bedding contrast + recessed parting lines.
+        const strataGain = float(0.90).add(bandBroad.mul(0.14)).add(bandFine.mul(0.06)).sub(parting.mul(0.16))
+        rockCol.mulAssign(mix(float(1), strataGain, inside))
+        // Layered sandstone and terracotta canyon bands on Desert, Badlands, and Mars.
+        const canyonW = biomeA.w.mul(inside).toVar()
+        If(canyonW.greaterThan(0.001), () => {
+          const canyonTone = mix(biomeB.xyz.mul(0.72), biomeB.xyz.mul(1.22), bandBroad.mul(0.65).add(bandFine.mul(0.35)))
+          const wallMask = float(1).sub(smoothstep(0.55, 0.92, ny)).mul(0.55).add(0.45)
+          rockCol.assign(mix(rockCol, rockCol.mul(0.55).add(canyonTone.mul(0.45)), canyonW.mul(wallMask).mul(0.42)))
+        })
+        // Damp moss and mineral streaks on Alpine, Tropic, and Mire cave ledges and walls.
+        const mossW = biomeA.x.mul(inside).toVar()
+        If(mossW.greaterThan(0.001), () => {
+          const ledge = smoothstep(-0.15, 0.72, ny)
+          const dampPatch = smoothstep(0.38, 0.88, sin(p.x.mul(0.41).add(sin(p.z.mul(0.29)).mul(1.8))).mul(cos(p.y.mul(0.53).sub(p.z.mul(0.37)))).mul(0.5).add(0.5))
+          const mossMask = ledge.mul(dampPatch).mul(light.clamp(0.35, 1)).mul(mossW).mul(0.52)
+          rockCol.assign(mix(rockCol, biomeB.xyz, mossMask))
+        })
+        // Delicate broken calcite and quartz mineral hairlines on steep walls catching headlights deep in passages.
+        const veinWall = float(1).sub(smoothstep(0.58, 0.88, abs(ny)))
+        const veinWarp = sin(p.x.mul(0.95).sub(p.z.mul(0.83))).mul(0.7).add(cos(p.y.mul(1.35).add(p.x.mul(0.47))).mul(0.45))
+        const veinPhase = abs(sin(p.x.mul(0.73).add(p.y.mul(1.45)).sub(p.z.mul(0.61)).add(veinWarp)))
+        const veinPatch = smoothstep(0.52, 0.90, sin(p.x.mul(0.29).add(p.z.mul(0.23))).mul(cos(p.y.mul(0.37).sub(p.x.mul(0.17)))).mul(0.5).add(0.5))
+        const calcite = smoothstep(0.976, 0.996, veinPhase).mul(veinPatch).mul(veinWall).mul(inside).mul(0.085)
+        rockCol.assign(mix(rockCol, vec3(0.80, 0.82, 0.85), calcite))
+        // Organic crystalline rime frost and blue-ice glazing on Glacial caves (lit only, never self-luminous).
+        const frostW = biomeA.y.mul(inside).toVar()
+        If(frostW.greaterThan(0.001), () => {
+          const rimeWarp = sin(p.x.mul(0.47).add(p.z.mul(0.39))).mul(1.9).add(cos(p.y.mul(0.61).sub(p.x.mul(0.29))).mul(1.3))
+          const rimePatch = smoothstep(0.28, 0.86, sin(p.z.mul(0.33).add(rimeWarp)).mul(cos(p.x.mul(0.29).sub(p.y.mul(0.41)).add(rimeWarp.mul(0.6)))).mul(0.5).add(0.5))
+          const iceVeins = smoothstep(0.72, 0.96, bandFine.mul(0.6).add(bandBroad.mul(0.4)))
+          const ledgeRime = smoothstep(-0.15, 0.82, ny).mul(0.32).add(rimePatch.mul(0.26)).add(iceVeins.mul(0.18))
+          const frostTone = mix(biomeB.xyz.mul(0.82), vec3(0.82, 0.92, 1.0), rimePatch)
+          rockCol.assign(mix(rockCol, frostTone, ledgeRime.clamp(0, 0.65).mul(frostW)))
+        })
+      })
       const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundShaded, mix(groundShaded, rockCol, inside)))
-      // On exterior hill skin (a0 = skin = 1), `light` carries pre-carve #428 baked cavity AO
+      // On exterior hill skin (inside = 0), `light` carries pre-carve #428 baked cavity AO
       // applied through `aoNode` below (matching clipmap material.aoNode) plus gentle crevice
-      // weathering matching clipmap `weathered`, while interior rock (a0 = 0) scales albedo by
-      // cave depth occlusion `light` as before (#662).
+      // weathering matching clipmap `weathered`, while interior rock (inside = 1) scales albedo by
+      // cave depth occlusion `light` as before (#662, #762).
       const exteriorWeathered = float(1).sub(float(1).sub(light).mul(0.24))
-      outCol.assign(blended.mul(mix(light, exteriorWeathered, a0)))
+      outCol.assign(blended.mul(mix(exteriorWeathered, light, inside)))
     })
     return outCol
   })(), vec3(0.5))
   material.colorNode = buildColorNode()
-  material.aoNode = skipInNormalsPrePass(select(archOn, float(1), mix(float(1), light, a0)), float(1))
+  material.aoNode = skipInNormalsPrePass(select(archOn, float(1), mix(light, float(1), inside)), float(1))
   material.customProgramCacheKey = () => `cave-rock${look.groundBiomeKey ?? (look.hasSnow ? '-snow' : '')}`
   const stopBiome = (look.onGroundBiomeChange ?? look.onSnowChange)?.(() => {
     material.colorNode = buildColorNode()
     material.needsUpdate = true
   })
   if (stopBiome) material.addEventListener('dispose', stopBiome)
-  material.roughnessNode = skipInNormalsPrePass(select(archOn, mix(float(0.42), stone.roughness, inside), mix(float(0.92), stone.roughness, inside)), float(1))
-  material.normalNode = stone.normal(select(archOn, inside, max(inside, float(1).sub(smoothstep(0.52, 0.84, normalGeometry.y)).mul(0.5))))
+  material.roughnessNode = skipInNormalsPrePass(Fn(() => {
+    const baseRough = select(archOn, mix(float(0.42), stone.roughness, inside), mix(float(0.92), stone.roughness, inside)).toVar()
+    // Wet-floor mineral sheen, damp seepage streaks, and glacial ice glints inside caves (#805):
+    // lowers roughness so headlights and crystals catch rich specular highlights without breaking #715 darkness.
+    If(archOn.not().and(inside.greaterThan(0.001)), () => {
+      const ny = normalGeometry.y
+      const dampFloor = smoothstep(0.28, 0.92, ny)
+      const seepage = smoothstep(0.45, 0.90, sin(p.x.mul(0.37).add(p.z.mul(0.31))).mul(cos(p.y.mul(0.65).sub(p.x.mul(0.19)))).mul(0.5).add(0.5))
+      const frostGlint = biomeA.y.mul(0.42)
+      const wetW = dampFloor.mul(0.55).add(seepage.mul(0.35)).add(waterBounce.mul(0.35)).add(frostGlint).clamp(0, 1).mul(biomeB.w).mul(inside)
+      baseRough.assign(mix(baseRough, float(0.34), wetW))
+    })
+    return baseRough
+  })(), float(1))
+  material.normalNode = stone.normal(select(archOn, inside, max(inside, float(1).sub(smoothstep(0.52, 0.84, normalGeometry.y)).mul(0.5).mul(exteriorStoneFade))))
   material.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
     const g = glow.mul(lavaGlow).toVar()
@@ -175,6 +297,26 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       If(distFade.greaterThan(0.001), () => {
         const pulse = sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
         out.assign(vec3(1.25, 0.28, 0.03).mul(g).mul(pulse).mul(distFade))
+      })
+    })
+    // Subtle glowing ember hairline fractures in localized deep volcanic basalt pockets (#805, distance-faded #615).
+    const emberW = biomeA.z
+    If(archOn.not().and(emberW.greaterThan(0.001)).and(inside.greaterThan(0.35)), () => {
+      const dCam = p.sub(cameraPosition)
+      const distFade = float(1).sub(smoothstep(90 * 90, 200 * 200, dCam.dot(dCam))).toVar()
+      const deepMask = smoothstep(0.84, 0.38, light)
+      If(distFade.greaterThan(0.001).and(deepMask.greaterThan(0.001)), () => {
+        const wallMask = float(1).sub(smoothstep(0.48, 0.86, abs(normalGeometry.y)))
+        const warpA = sin(p.z.mul(1.37).add(p.y.mul(0.91))).mul(0.85).add(cos(p.x.mul(2.15).sub(p.z.mul(1.73))).mul(0.35))
+        const warpB = cos(p.x.mul(1.29).sub(p.y.mul(1.13))).mul(0.85).add(sin(p.z.mul(2.31).add(p.y.mul(1.67))).mul(0.35))
+        const ridgeA = smoothstep(0.980, 0.998, abs(sin(p.x.mul(1.42).add(p.y.mul(1.85)).add(warpA))))
+        const ridgeB = smoothstep(0.980, 0.998, abs(sin(p.z.mul(1.53).sub(p.y.mul(1.61)).add(warpB))))
+        const crack = max(ridgeA, ridgeB.mul(0.85))
+        const pocketA = sin(p.x.mul(0.23).sub(p.z.mul(0.19))).mul(cos(p.y.mul(0.29).add(p.x.mul(0.14))))
+        const pocketB = sin(p.z.mul(0.41).add(p.y.mul(0.33)))
+        const pocket = smoothstep(0.58, 0.92, pocketA.mul(0.6).add(pocketB.mul(0.4)).mul(0.5).add(0.5))
+        const pulse = sin(clock.mul(1.3).add(p.x.mul(0.35)).add(p.z.mul(0.29))).mul(0.22).add(0.78)
+        out.addAssign(vec3(1.18, 0.24, 0.025).mul(crack.mul(pocket).mul(wallMask).mul(deepMask).mul(emberW).mul(pulse).mul(distFade).mul(0.42)))
       })
     })
     // Sunlight bounced in through a dry cavern's mouth (#602). The sunlit ground in front of the mouth
@@ -290,9 +432,9 @@ export function caveRockGeometry(name: string, a: {
   // Arches and hot lava spring caves pass no fill/mouth (zeros, so no daylight bounce there);
   // dry caverns (#602/#644) and cold water spring caves (#660) bake both strictly on interior rock.
   const caveFill = new Float32Array(count)
-  if (fill) for (let i = 0; i < count; i++) caveFill[i] = fill[i] < 0 ? 0 : fill[i] > 1 ? 1 : fill[i]
+  if (fill) for (let i = 0; i < count; i++) { const v = fill[i]; caveFill[i] = !Number.isFinite(v) || v < 0 ? 0 : v > 1 ? 1 : v }
   const caveMouth = new Float32Array(count)
-  if (mouth) for (let i = 0; i < count; i++) caveMouth[i] = mouth[i] < 0 ? 0 : mouth[i] > 1 ? 1 : mouth[i]
+  if (mouth) for (let i = 0; i < count; i++) { const v = mouth[i]; caveMouth[i] = !Number.isFinite(v) || v < 0 ? 0 : v > 1 ? 1 : v }
   g.setAttribute('position', new THREE.BufferAttribute(a.positions, 3))
   g.setAttribute('normal', new THREE.BufferAttribute(a.normals, 3))
   g.setAttribute('cavernData', new THREE.BufferAttribute(cavernData, 4))

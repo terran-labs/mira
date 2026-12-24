@@ -75,6 +75,9 @@ function buildChain(level: 2 | 3) {
         hasRaysFirst: Boolean(built.raysFirstTex),
         hasRays: Boolean(built.raysTex),
         disposables: built.disposables.length,
+        rideLayers: built.disposables.filter(node =>
+          (node as { name?: string }).name === 'Ride hull, atmosphere and contour',
+        ).length,
       },
       wgslF32,
       wgslF16,
@@ -117,7 +120,9 @@ describe('PostChain sunProbeOn vs shaftsOn split (Wave 39A, #151 / #445)', () =>
     expect(medium.built.hasMask).toBe(false)
     expect(medium.built.hasRaysFirst).toBe(false)
     expect(medium.built.hasRays).toBe(false)
-    expect(medium.built.disposables).toBe(3)
+    expect(medium.built.rideLayers).toBe(1)
+    // The probe carries the 2x1 copy of itself that the glare eases from (#823).
+    expect(medium.built.disposables - medium.built.rideLayers).toBe(4)
 
     expect(shaderScopeErrors(medium.wgslF32.vertex, medium.wgslF32.fragment, 'wgsl')).toEqual([])
     expect(shaderScopeErrors(medium.wgslF16.vertex, medium.wgslF16.fragment, 'wgsl')).toEqual([])

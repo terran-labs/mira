@@ -271,26 +271,31 @@ function applyArchitecturalSolidNodes(
   const vMonVert = Fn(() => {
     const vLen2 = positionView.dot(positionView).toVar()
     const fFade = float(0).toVar()
-    if (isSunkenOn) {
-      If(isSunkenOn, () => {
-        If(vLen2.lessThan(16900), () => {
-          If(vLen2.lessThanEqual(4225), () => { fFade.assign(1) })
-            .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 65, 1 / 65)) })
-        })
-        return vec3(fFade, wakeFlare(positionWorld, 16), modelPosition.x.mul(0.0131).add(modelPosition.z.mul(0.0173)).fract())
+    const evalMonument = () => {
+      If(vLen2.lessThan(19600), () => {
+        If(vLen2.lessThanEqual(4900), () => { fFade.assign(1) })
+          .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 70, 1 / 70)) })
       })
+      const gAO = float(1).toVar()
+      If(positionLocal.y.lessThan(3.2), () => {
+        If(positionLocal.y.lessThanEqual(-0.8), () => { gAO.assign(0.72) })
+          .Else(() => { gAO.assign(hermite(positionLocal.y, -0.8, 0.25).mul(0.28).add(0.72)) })
+      })
+      const archV = surf.z.lessThan(0).toFloat()
+      return vec3(fFade, gAO, mix(float(1 / 2.3), finish.y, archV))
     }
-    If(vLen2.lessThan(19600), () => {
-      If(vLen2.lessThanEqual(4900), () => { fFade.assign(1) })
-        .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 70, 1 / 70)) })
+    if (!isSunkenOn) return evalMonument()
+    const out = vec3(0, 0, 0).toVar()
+    If(isSunkenOn, () => {
+      If(vLen2.lessThan(16900), () => {
+        If(vLen2.lessThanEqual(4225), () => { fFade.assign(1) })
+          .Else(() => { fFade.assign(invHermite(vLen2.sqrt(), 65, 1 / 65)) })
+      })
+      out.assign(vec3(fFade, wakeFlare(positionWorld, 16), modelPosition.x.mul(0.0131).add(modelPosition.z.mul(0.0173)).fract()))
+    }).Else(() => {
+      out.assign(evalMonument())
     })
-    const gAO = float(1).toVar()
-    If(positionLocal.y.lessThan(3.2), () => {
-      If(positionLocal.y.lessThanEqual(-0.8), () => { gAO.assign(0.72) })
-        .Else(() => { gAO.assign(hermite(positionLocal.y, -0.8, 0.25).mul(0.28).add(0.72)) })
-    })
-    const archV = surf.z.lessThan(0).toFloat()
-    return vec3(fFade, gAO, mix(float(1 / 2.3), finish.y, archV))
+    return out
   })().toVarying('vMonVert')
   const fineFade = vMonVert.x, groundAO = vMonVert.y, invSpacing = vMonVert.z
 
@@ -646,6 +651,9 @@ export class Monument implements System {
   private warmSolidMesh: THREE.Mesh | null = null
   private warmPavingMesh: THREE.Mesh | null = null
   private warmFxMesh: THREE.Mesh | null = null
+  private warmArchMesh: THREE.Mesh | null = null
+  private readonly warmCamPos = new THREE.Vector3()
+  private readonly warmCamDir = new THREE.Vector3()
   private pendingMain = false
   private warmRevision = 0
   private disposed = false
@@ -970,6 +978,7 @@ export class Monument implements System {
     mesh.userData.archSolid = this.archSolidState
     mesh.castShadow = true
     mesh.receiveShadow = true
+    mesh.frustumCulled = false
     mesh.visible = false
     mesh.name = 'monument-structure-warm'
     freezeMatrix(mesh)
@@ -985,6 +994,7 @@ export class Monument implements System {
     mesh.userData.archSolid = this.archSolidState
     mesh.castShadow = false
     mesh.receiveShadow = true
+    mesh.frustumCulled = false
     mesh.visible = false
     mesh.name = 'monument-paving-warm'
     freezeMatrix(mesh)
@@ -992,6 +1002,37 @@ export class Monument implements System {
     markStaticCurveTree(mesh)
     this.warmPavingMesh = mesh
     return mesh
+  }
+
+  /**
+   * 1-triangle `architectural-solid` warm placeholder kept in `archGroup` with `frustumCulled = false`
+   * and positioned 4 m in front of the camera during covered precompilation (#408). Ensures every
+   * CSM shadow cascade compiles the shadow-casting `architectural-solid` variant at boot even on
+   * worlds like Moon where the central monument sits beyond shadow/horizon range from spawn.
+   */
+  private ensureWarmArchMesh(): THREE.Mesh {
+    if (!this.warmArchMesh) {
+      const mesh = new THREE.Mesh(this.buildWarmShapeGeometry(), this.solidMaterial)
+      mesh.userData.archSolid = this.archSolidState
+      mesh.userData.rigidCurveRoot = true
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      mesh.frustumCulled = false
+      mesh.visible = false
+      mesh.name = 'monument-architecture-warm'
+      freezeMatrix(mesh)
+      this.archGroup.add(mesh)
+      markStaticCurveTree(mesh)
+      this.warmArchMesh = mesh
+    }
+    if (this.camera) {
+      this.camera.getWorldDirection(this.warmCamDir)
+      this.warmCamPos.copy(this.camera.position).addScaledVector(this.warmCamDir, 4)
+      this.warmArchMesh.position.copy(this.warmCamPos)
+      this.warmArchMesh.updateMatrix()
+      this.warmArchMesh.updateMatrixWorld(true)
+    }
+    return this.warmArchMesh
   }
 
   private ensureWarmFxMesh(): THREE.Mesh {
@@ -1023,6 +1064,12 @@ export class Monument implements System {
     this.warmRevision++
     this.pendingMain = false
     this.clearWarmMeshes()
+    if (this.warmArchMesh) {
+      this.archGroup.remove(this.warmArchMesh)
+      this.warmArchMesh.geometry.dispose()
+      retire(this.warmArchMesh)
+      this.warmArchMesh = null
+    }
     if (this.solidMesh) {
       this.mainGroup.remove(this.solidMesh)
       this.solidMesh.geometry.dispose()
@@ -1507,6 +1554,7 @@ export class Monument implements System {
 
   /** Shift and stream Rapier colliders around the player and movers (`keepSeam()`). */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+    if (!Number.isFinite(px) || !Number.isFinite(pz)) return
     if (this.pendingMain) this.ensureMainBuilt(true)
     this.syncArchEnabled()
     this.hasSynced = true
@@ -1777,6 +1825,11 @@ export class Monument implements System {
       const built = this.archEntries.find(e => e.mesh !== null)?.mesh
       if (built) yield built
     }
+    // Always yield a camera-proximal shadow-casting `architectural-solid` warm mesh so CSM
+    // cascades compile it even when the monument/arches sit beyond shadow range from spawn (#408).
+    if (this.placement || this.archEntries.length > 0) {
+      yield this.ensureWarmArchMesh()
+    }
     // Same material on its own object: prepared with the stone, never first built in view.
     const paving = this.pavingMesh ?? this.archEntries.find(e => e.paving)?.paving
     if (paving) yield paving
@@ -1803,14 +1856,15 @@ export class Monument implements System {
     const inlay = structureInlay.value
     this.archTuning.value.set(structureDetail.value, structurePolish.value, inlay)
     this.archLampScaled.value.copy(this.archLamp.value).multiplyScalar(inlay)
-    this.clock.value += dt
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    this.clock.value += safeDt
     const eff = Math.max(0, Math.min(2, worldMonumentEffect.value))
     this.effect.value = eff
     const breath = Math.sin(this.clock.value * 0.7) * 0.1 + 0.9
     this.emissiveGain.value = breath * (Math.min(1, eff) * 0.4 + 0.6) * 2.1
     if (this.fxMesh) this.fxMesh.visible = eff > 0.01
     this.place()
-    this.answer(dt, eff)
+    this.answer(safeDt, eff)
   }
 
   /**

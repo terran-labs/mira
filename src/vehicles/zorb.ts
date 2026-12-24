@@ -58,6 +58,7 @@ import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } fro
 import { RayCaster } from './rayCast'
 import type { Game, System } from '../core/Game'
 import { coverPose } from '../core/coveredFleet'
+import { retire } from '../core/retire'
 import { type InputState, KEEP_SPECIAL_ON_EXIT, emptyInput } from '../core/Input'
 import type { Terrain } from '../world/Terrain'
 import { applyWaterForces, planingFactor, skipFactors, waterSinking } from './buoyancy'
@@ -66,7 +67,7 @@ import { type LiquidState, lavaCoolingTime, lavaViscosity, liquidKind } from './
 import { hotExposureNode } from './skins/hotExposure'
 import { luminousEnergyNode } from './effects/energyTint'
 import { hexCell } from './skins/showroom'
-import { attachWaterHalf, waterHalfWeight } from '../world/water/sideOfSurface'
+import { attachWaterHalf, holdWaterHalves, mayHaveWaterSplit, waterHalfWeight } from '../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../world/water/glowSight'
 // Half-precision simplex where the GPU has shader-f16, MaterialX noise elsewhere (core/shaderF16.ts).
 import { fastNoise3 } from '../core/shaderF16'
@@ -142,6 +143,8 @@ export const zorbMorphDetail = defineParam({ id: 'zorb.morphDetail', label: 'Mor
  */
 export const zorbLockFlash = defineParam({ id: 'zorb.lockFlash', label: 'Springy Zorb lock flash', group: 'Zorb', scope: 'client', default: 0.8, min: 0, max: 3, step: 0.05 })
 export const zorbMeltTime = defineParam({ id: 'zorb.meltTime', label: 'Springy Zorb glow fade (s)', group: 'Zorb', scope: 'client', default: 0.3, min: 0.05, max: 1.5, step: 0.01 })
+/** Brightness of a closing Zorb's lattice from the driver's seat, as a share of what everyone outside sees (#825). */
+export const zorbCloseRide = defineParam({ id: 'zorb.closeRide', label: 'Zorb closing light from the cockpit', group: 'Zorb', scope: 'client', default: 0.35, min: 0, max: 1, step: 0.05 })
 export const zorbLockWobble = defineParam({ id: 'zorb.lockWobble', label: 'Springy Zorb lock wobble', group: 'Zorb', scope: 'client', default: 0.035, min: 0, max: 0.12, step: 0.005 })
 export { zorbLively, zorbOpenEase, zorbDeployBounce, zorbWaterPop, zorbCollapseTime }
 
@@ -204,17 +207,26 @@ const PULSE_SWELL = 0.12
 /** Rate per second the swell eases back. */
 const PULSE_EASE = 7
 
-type PulseListener = (ball: ZorbBall, centre: THREE.Vector3) => void
+type PulseListener = (ball: ZorbBall | null, centre: THREE.Vector3) => void
 const pulseListeners = new Set<PulseListener>()
 const pulseCentreScratch = new THREE.Vector3()
 /**
  * Called on every hop's pulse, on every client that sees it (the owner, remote copies and
- * bots alike), with the ball and its world centre. For a future pulse sound; nothing listens
- * yet. Returns the unsubscribe function.
+ * bots alike), with the ball (or null for a standalone planetary wildlife shield) and its
+ * world centre. Returns the unsubscribe function.
  */
 export function onZorbPulse(listener: PulseListener): () => void {
   pulseListeners.add(listener)
   return () => pulseListeners.delete(listener)
+}
+
+/**
+ * Emit a standalone Zorb elastic pulse sound at `centre` (used by planetary wildlife shields
+ * so they share the exact same synthesized audio cue without owning a `ZorbBall`).
+ */
+export function emitZorbPulse(centre: THREE.Vector3): void {
+  pulseCentreScratch.copy(centre)
+  for (const listener of pulseListeners) listener(null, pulseCentreScratch)
 }
 
 /**
@@ -1137,6 +1149,18 @@ export class ZorbBall {
     return f.share
   }
 
+  /** Sync tracked velocity across a portal transit or teleport so rotated exit velocity never triggers a fake collision impact. */
+  syncVelocity(velocity: THREE.Vector3): void {
+    if (!this.collider) { this.hasVelocity = false; this.impact = 0; return }
+    if (Number.isFinite(velocity.x + velocity.y + velocity.z)) {
+      this.lastVelocity.copy(velocity)
+      this.hasVelocity = true
+    } else {
+      this.hasVelocity = false
+    }
+    this.impact = 0
+  }
+
   /**
    * After the physics step: measure impacts and ground contact for the shield. Works from the
    * body's motion, so remote copies (often kinematic, which Rapier gives no terrain contacts)
@@ -1145,6 +1169,7 @@ export class ZorbBall {
    */
   observe(velocity: THREE.Vector3, centre: THREE.Vector3, gravity: { x: number; y: number; z: number }, dt: number, terrain: ZorbTerrain): void {
     if (!this.collider) { this.hasVelocity = false; this.contact = 0; this.sail = 0; return }
+    if (!Number.isFinite(velocity.x + velocity.y + velocity.z + centre.x + centre.y + centre.z) || !Number.isFinite(dt) || !(dt > 0)) return
     // Closing: the shrinking ball lowering the car, and the car settling onto its wheels or a
     // slope, are not blows. Flaring for them lit the fading shield up again (the owner's
     // "flash where it turns green and gets larger and then smaller" when closing).
@@ -1164,8 +1189,23 @@ export class ZorbBall {
     this.hasVelocity = true
     const groundY = terrain.heightAt(centre.x, centre.z)
     const minRad = Math.max(MIN_RADIUS, this.radius)
-    // Skip 3-4 terrain normal height samples when the ball is well airborne (even above steep cliffs).
-    if (centre.y - groundY > (minRad + 0.6) * 3) {
+    if (centre.y < groundY - minRad - 1.5) {
+      // Beneath the exterior heightfield (inside a #705 cavern or under a stacked crossing):
+      // probe the real 3D Rapier floor below instead of pinning contact=1 to the mountain roof above.
+      const hit = this.carryRays.cast(
+        this.world, centre, this.carryRay.dir, minRad + 0.65, true,
+        RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, this.body,
+      )
+      if (hit) {
+        const up = Math.max(CARRY_MIN_UP, hit.normal.y)
+        const gap = hit.timeOfImpact * up - minRad
+        this.contact = THREE.MathUtils.clamp(1 - gap / 0.6, 0, 1)
+        tmpN.set(hit.normal.x, hit.normal.y, hit.normal.z)
+      } else {
+        this.contact = 0
+      }
+    } else if (centre.y - groundY > (minRad + 0.6) * 3) {
+      // Skip 3-4 terrain normal height samples when the ball is well airborne (even above steep cliffs).
       this.contact = 0
     } else {
       terrain.normalAt(centre.x, centre.z, tmpN)
@@ -1265,15 +1305,28 @@ const SCROLL_RATE = 0.1 * Math.PI
 /** Noise frequency on the unit direction, about the feature size of the 4x tiled Plasma.png. */
 const PATTERN_SCALE = 3.2
 
-interface ShieldData {
+export interface ShieldData {
   tint: THREE.Color; alpha: number; contact: number; contactDir: THREE.Vector3
   /** Active Energy Grapple outer-shell contact intensity and outward unit direction (#515). */
   tether?: number
   tetherDir?: THREE.Vector3
+  /**
+   * When 1, only the localized energy patch around `tetherDir` is visible and the rest of the
+   * shell is completely invisible (used by tight planetary wildlife shields). Default 0 (full Zorb).
+   */
+  impactOnly?: number
+  /** Cosine radius of the expanding impact shock ring when `impactOnly` is 1 (sweeps 0.98 -> 0.58). */
+  impactRing?: number
   /** The morph shell (`zorbMorph` mode of `shieldMaterial`): how much of the shell has unfolded, 0 to 1. */
   fold?: number
   /** Its brightness now: the morph's own envelope times `zorb.morphGlow`. */
   morphLight?: number
+  /** Closing now: from inside, its light is held to `zorb.closeRide`. */
+  closing?: boolean
+  /** Share of its light that has come up for the driver so far: a close rises more slowly from the seat. */
+  seatRise?: number
+  /** The vehicle it is round, to tell the driver's own eye from anyone else's. */
+  owner?: THREE.Object3D | null
   /** Its look, a `zorb.morph` value 1 to 3, and `zorb.morphDetail`. */
   morphStyle?: number
   morphDetail?: number
@@ -1316,6 +1369,8 @@ const MORPH_PETALS = 6
 const PETAL_LAG = 0.3
 /** Seconds the morph's light takes to fade to about a third once the shell is whole. */
 const MORPH_AFTERGLOW = 0.16
+/** Closing, the morph's light climbs at this rate from inside, per second; from outside at 40, as it opens. */
+const MORPH_CLOSE_RISE = 12
 /** The plasma shield stays dark until the morph has unfolded this much, then comes up at MORPH_SHIELD_RISE per second. */
 const MORPH_SHIELD_HOLD = 0.6
 const MORPH_SHIELD_RISE = 8
@@ -1330,6 +1385,25 @@ const WOBBLE_DAMPING = 0.3
 const WOBBLE_STEP = 1 / 120
 /** Share of `zorb.lockFlash` the plasma shield flares by at the lock. */
 const LOCK_SHIELD_FLARE = 0.5
+
+const _eye = new THREE.Vector3(), _centre = new THREE.Vector3()
+/**
+ * The unfolding shell sweeps past the driver's own eye as the ball opens and closes. Share of its
+ * light to draw, 0 to 1: none as it passes the camera, all of it from 1.6 m off. A closing shell
+ * lights every cell round the driver at once, so from inside it is held to `inside` of that (#825).
+ * A camera well outside the ball gets 1, or `outside` when it is the driver's own, passed by the shell.
+ */
+export function clearOfEye(object: THREE.Object3D | null | undefined, camera: THREE.Camera | null | undefined, inside = 1, outside = 1): number {
+  if (!object || !camera) return 1
+  const radius = Math.hypot(object.matrixWorld.elements[0], object.matrixWorld.elements[1], object.matrixWorld.elements[2])
+  const gap = _eye.setFromMatrixPosition(camera.matrixWorld).distanceTo(_centre.setFromMatrixPosition(object.matrixWorld)) - radius
+  return Number.isFinite(gap) ? THREE.MathUtils.smoothstep(Math.abs(gap), 0.1, 1.6) * (gap < 0 ? inside : outside) : 1
+}
+/** How much of the morph's light this camera is shown: all of it, but for the driver as the ball closes. */
+export function morphLightSeen(object: THREE.Object3D | null | undefined, camera: THREE.Camera | null | undefined): number {
+  const d = shieldData(object), rise = d?.seatRise ?? 1
+  return clearOfEye(object, camera, d?.closing ? zorbCloseRide.value * rise : 1, d?.owner && camera?.userData.seat === d.owner ? rise : 1)
+}
 
 /**
  * Unified Zorb force-field and morph-shell material (#151, #226, #445): one shared pipeline covers
@@ -1353,11 +1427,14 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
   const alpha = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.alpha ?? 0)
   const contact = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.contact ?? 0)
   const contactDir = uniform(new THREE.Vector3(0, -1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.contactDir)
-  const tether = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.tether ?? 0)
+  const tether = uniform(0).onObjectUpdate(({ object }) => {
+    const d = shieldData(object)
+    return d?.impactOnly ? -(d.impactRing ?? 0.95) : (d?.tether ?? 0)
+  })
   const tetherDir = uniform(new THREE.Vector3(0, 1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.tetherDir)
   const isCheap = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.cheap ?? 0)
   const fold = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.fold ?? 0)
-  const light = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.morphLight ?? 0)
+  const light = uniform(0).onObjectUpdate(({ object, camera }) => (shieldData(object)?.morphLight ?? 0) * morphLightSeen(object, camera))
   const style = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphStyle ?? 1)
   const detail = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphDetail ?? 1)
   // Shared per-vertex noise varying on the 64x32 unit sphere:
@@ -1523,7 +1600,9 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
           })
           out.assign(vec3(pat.x, strengthVal, wHalf))
         }).Else(() => {
+          const mask = float(1).toVar()
           const patch = float(0).toVar()
+          const tetherPatch = float(0).toVar()
           // Skip ground-contact dot/smoothstep on airborne/hopping zorbs and the 96.5% of the sphere away from contactDir.
           If(contact.greaterThan(0.001), () => {
             const cd = dot(dir, contactDir).toVar()
@@ -1531,9 +1610,15 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
               patch.assign(zorbHermite(cd, 0.93, 1 / 0.07).mul(contact))
             })
           })
-          // Glowing outer-shell energy contact field and soft ring where an Energy Grapple tether anchors (#515).
-          const tetherPatch = float(0).toVar()
-          If(tether.greaterThan(0.001), () => {
+          // Grapple tether anchor (tether > 0, #515) OR invisible planetary wildlife impact pulse
+          // (tether < 0, where -tether encodes the expanding shock-ring cosine from 0.98 down to 0.58).
+          If(tether.lessThan(-0.001), () => {
+            const td = dot(dir, tetherDir).toVar()
+            const m = clamp(td.sub(0.22).mul(1.5), 0, 1).toVar()
+            mask.assign(m.mul(m))
+            const rd = td.add(tether).mul(18).toVar()
+            tetherPatch.assign(m.mul(1.45).add(exp(rd.mul(rd).negate()).mul(2.3)))
+          }).ElseIf(tether.greaterThan(0.001), () => {
             const td = dot(dir, tetherDir).toVar()
             If(td.greaterThan(0.91), () => {
               const core = zorbHermite(td, 0.91, 1 / 0.09).toVar()
@@ -1549,7 +1634,7 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
           const rimGlow = ramp.mul(ramp).mul(0.28).mul(luminous)
           If(isCheap.greaterThan(0.5), () => {
             // Fresnel only: the ramp at the Plasma texture's mean grey, plus a plain contact glow.
-            out.assign(vec3(0, ramp.mul(0.45).add(rimGlow.mul(0.85)).add(patch.mul(0.35)).add(tetherPatch.mul(0.55)).mul(alpha), wHalf))
+            out.assign(vec3(tetherPatch.mul(0.35), ramp.mul(0.45).add(rimGlow.mul(0.85)).add(patch.mul(0.35)).add(tetherPatch.mul(0.75)).mul(mask).mul(alpha), wHalf))
           }).Else(() => {
             // Plasma.png: grey marble with thin bright ridges. A domain-warped noise field, banded by a
             // sine, gives the same ridged swirl. It scrolls downward at the original rate and the warp
@@ -1557,12 +1642,12 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
             const p = dir.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0)).toVar()
             const n = fastFractal3(p.add(vZorbAux.mul(1.3)), 3, 2, 0.5).toVar()
             const base = float(1).sub(abs(sin(n.mul(10)))).toVar()
-            const b2 = base.mul(base).toVar()
-            const ridge = b2.mul(b2).mul(base).toVar()
-            const marble = ridge.mul(0.85).add(n.mul(0.5).add(0.5).mul(0.3))
-            // Where the ball meets the ground or an Energy Grapple tether, the ridges brighten into an energy field.
-            const totalPatch = patch.mul(ridge.mul(1.3).add(0.1)).add(tetherPatch.mul(ridge.mul(0.9).add(0.55)))
-            out.assign(vec3(0, marble.mul(ramp).add(rimGlow).add(totalPatch).mul(alpha), wHalf))
+            const ridge = base.pow(5).toVar()
+            // Inside each ridge, a hair of hotter light (#825).
+            const marble = ridge.mul(0.62).add(ridge.pow(4).mul(0.7)).add(n.mul(0.13).add(0.14))
+            // Where the ball meets the ground, a grapple tether, or a wildlife shield impact, the ridges brighten into an energy field.
+            const totalPatch = patch.mul(ridge.mul(1.3).add(0.1)).add(tetherPatch.mul(ridge.mul(1.0).add(0.65)))
+            out.assign(vec3(tetherPatch.mul(0.35), marble.mul(ramp).add(rimGlow).add(totalPatch).mul(mask).mul(alpha), wHalf))
           })
         })
       })
@@ -1594,6 +1679,7 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
   // For the shield (hot = 0) this resolves to tint; for the morph front it runs toward white.
   material.colorNode = mix(tint, vec3(1), clamp(hot.mul(0.4), 0, 0.4)).mul(strength).mul(vZorbGain).mul(weight)
   material.opacityNode = clamp(strength.mul(SHIELD_COVER), 0, 0.7).mul(weight)
+  material.userData.cloudedTransparency = true
   material.name = 'zorb-shield' + (half === 'far' ? '-beyond-water' : '')
   // Unfogged (premultiplied): dims with the water as the ball inside does (issue 501).
   return fadeGlowWithWater(material, 'premultiplied')
@@ -1624,46 +1710,98 @@ function releaseShared(): void {
   shared = null
 }
 
+/** Shared warmed Zorb shield material and unit sphere geometry, for planetary wildlife shields. */
+export function acquireZorbShieldShared(): { shield: THREE.MeshBasicNodeMaterial; geometry: THREE.SphereGeometry } {
+  return acquireShared()
+}
+
+/** Release a lease obtained from `acquireZorbShieldShared`. */
+export function releaseZorbShieldShared(): void {
+  releaseShared()
+}
+
+const MAX_POOLED_SHIELDS = 2
+const pooledShields = new WeakMap<THREE.Object3D, ZorbShield[]>()
+
+/** Acquire a prewarmed ZorbShield for `scene` when available, avoiding live NodeBuilder builds (#408). */
+export function acquireZorbShield(scene: THREE.Object3D): ZorbShield {
+  const pool = pooledShields.get(scene)
+  while (pool && pool.length > 0) {
+    const shield = pool.pop()!
+    if (!shield.isDisposed) {
+      shield.activateFromPool(scene)
+      return shield
+    }
+  }
+  return new ZorbShield(scene)
+}
+
+/** Return a faded ZorbShield to its scene pool, or dispose it if no pool is active or full. */
+export function releaseZorbShield(shield: ZorbShield): void {
+  if (shield.isDisposed) return
+  const pool = pooledShields.get(shield.targetScene)
+  if (pool && pool.length < MAX_POOLED_SHIELDS) {
+    shield.resetForPool()
+    pool.push(shield)
+    return
+  }
+  shield.dispose()
+}
+
 /** Real shield layout for local and remote Zorbs (shield + morph unified in one pipeline). Keep one
  * material lease for the session so the last fading shield cannot evict the warm state. */
 export function warmZorbShields(game: Game): System {
   let materials: ReturnType<typeof acquireShared> | undefined = acquireShared()
-  const meshes: THREE.Mesh[] = []
-  let earlyDraw = true
+  const pool: ZorbShield[] = []
+  pooledShields.set(game.scene, pool)
+  const initialShield = new ZorbShield(game.scene)
+  initialShield.resetForPool()
+  pool.push(initialShield)
+  // Dedicated hidden warm anchors keep both the full and shed/quality post-target RenderObjects
+  // alive in Three's WebGPU nodeBuilderCache/Pipelines across target switches and final entry
+  // redraws so first local or remote Zorb activation never rebuilds on shed post targets (#408).
+  const fullAnchor = new ZorbShield(game.scene)
+  fullAnchor.mesh.name = 'zorb-shield-warm-full'
+  fullAnchor.resetForPool()
+  const qualityAnchor = new ZorbShield(game.scene)
+  qualityAnchor.mesh.name = 'zorb-shield-warm-quality'
+  qualityAnchor.resetForPool()
+  const fallbackMeshes: THREE.Mesh[] = []
+  const stageAnchor = (anchor: ZorbShield): THREE.Mesh[] => {
+    if (!materials || anchor.isDisposed) return []
+    const forward = game.camera.getWorldDirection(tmpV)
+    if (worldCurve.value > 0) applyCurve(materials.shield)
+    anchor.prepareForWarm(game.scene, game.camera, forward)
+    return [anchor.mesh]
+  }
   const prepare = (index?: number): THREE.Mesh[] => {
     if (!materials) return []
     const { geometry, shield } = materials
     // One unified pipeline covers shield (full/cheap), morph (all 3 styles), and both water halves.
-    const variants = [shield]
+    if (index !== undefined && index !== 0) return []
     const forward = game.camera.getWorldDirection(tmpV)
-    const selected = index === undefined ? variants : variants.slice(index, index + 1)
-    return selected.map((material, offset) => {
-      const i = (index ?? 0) + offset
-      // The first layouts are attached after the covered draw's scene curve sync.
-      if (worldCurve.value > 0) applyCurve(material)
-      const mesh = meshes[i] ??= new THREE.Mesh(geometry, material)
-      mesh.material = material
-      mesh.renderOrder = 2
-      mesh.frustumCulled = false
-      mesh.visible = false
-      mesh.userData.zorbShield ??= { tint: new THREE.Color(1, 1, 1), alpha: ZORB_REST_ALPHA, contact: 0, contactDir: new THREE.Vector3(0, -1, 0), tether: 0, tetherDir: new THREE.Vector3(0, 1, 0), fold: 0.5, morphLight: 1, morphStyle: 1, morphDetail: 1, cheap: 0 }
-      game.camera.getWorldPosition(mesh.position).addScaledVector(forward, 8 + i * 3)
-      if (!mesh.parent) game.scene.add(mesh)
-      return mesh
-    })
+    if (worldCurve.value > 0) applyCurve(shield)
+    const idle = pool.find(s => !s.isDisposed)
+    if (idle) {
+      idle.prepareForWarm(game.scene, game.camera, forward)
+      return [idle.mesh]
+    }
+    const mesh = fallbackMeshes[0] ??= new THREE.Mesh(geometry, shield)
+    mesh.material = shield
+    mesh.renderOrder = 2
+    mesh.frustumCulled = false
+    mesh.visible = false
+    mesh.userData.zorbShield ??= { tint: new THREE.Color(1, 1, 1), alpha: ZORB_REST_ALPHA, contact: 0, contactDir: new THREE.Vector3(0, -1, 0), tether: 0, tetherDir: new THREE.Vector3(0, 1, 0), fold: 0.5, morphLight: 1, morphStyle: 1, morphDetail: 1, cheap: 0 }
+    game.camera.getWorldPosition(mesh.position).addScaledVector(forward, 8)
+    if (!mesh.parent) game.scene.add(mesh)
+    return [mesh]
   }
   return {
     // The first Zorb can open on either the full or the reduced post target.
     warmInLobby: true,
-    precompileFirstMeshes: prepare,
-    precompileQualityMeshes: prepare,
-    precompileMeshes() {
-      // The first covered world draw can run even when entry runs out of time before
-      // the per-system warm pass. Game reveals these meshes only for that draw.
-      if (!earlyDraw) return []
-      earlyDraw = false
-      return prepare()
-    },
+    precompileFirstMeshes: () => stageAnchor(fullAnchor),
+    precompileQualityMeshes: () => stageAnchor(qualityAnchor),
+    precompileMeshes: prepare,
     async warmCovered(warm) {
       const variants = 1
       for (let i = 0; i < variants; i++) {
@@ -1673,16 +1811,28 @@ export function warmZorbShields(game: Game): System {
         coverPose(warm, key, key, draw => {
           const mesh = prepare(i)[0]
           if (!mesh) return
+          const pooled = mesh.userData.zorbShield instanceof ZorbShield ? mesh.userData.zorbShield : null
+          holdWaterHalves(true)
           try {
             mesh.visible = true
             draw(undefined, mesh, key)
-          } finally { mesh.visible = false; mesh.removeFromParent() }
+          } finally {
+            holdWaterHalves(false)
+            if (pooled) pooled.resetForPool()
+            else { mesh.visible = false; mesh.removeFromParent() }
+          }
         })
       }
     },
     dispose() {
-      for (const mesh of meshes) mesh.removeFromParent()
-      meshes.length = 0
+      if (pooledShields.get(game.scene) === pool) pooledShields.delete(game.scene)
+      for (const s of pool) s.dispose()
+      pool.length = 0
+      fullAnchor.dispose()
+      qualityAnchor.dispose()
+      for (const mesh of fallbackMeshes) mesh.removeFromParent()
+      if (fallbackMeshes.length) retire(...fallbackMeshes)
+      fallbackMeshes.length = 0
       if (materials) { releaseShared(); materials = undefined }
     },
   }
@@ -1706,6 +1856,11 @@ export class ZorbShield implements ShieldData {
   private light = 0
   /** The fast morph being drawn, its time fraction at this frame, and the fold it started from. */
   private morphDir: -1 | 0 | 1 = 0
+  get closing(): boolean { return this.morphDir < 0 }
+  /** The same envelope as the driver sees it: slower to come up on a close. */
+  private seatLight = 0
+  get seatRise(): number { return this.light > 1e-6 ? Math.min(1, this.seatLight / this.light) : 1 }
+  get owner(): THREE.Object3D | null { return this.lastCurveOwner }
   private morphStartRadius = 0
   private morphS = 0
   private foldFrom = 0
@@ -1764,6 +1919,7 @@ export class ZorbShield implements ShieldData {
    * with normal speed i > 3 sets it to rest + i * .1.
    */
   update(dt: number, ball: ZorbBall, vehicle: THREE.Object3D, accent: THREE.ColorRepresentation, cheap: boolean): boolean {
+    if (!Number.isFinite(dt) || dt < 0) dt = 0
     const on = ball.on
     // Read both either way, so nothing left over flares a later shield. Once switched off the
     // shield only fades and shrinks: no flare, no swell.
@@ -1803,6 +1959,8 @@ export class ZorbShield implements ShieldData {
       const flash = Math.max(0, zorbLockFlash.value)
       const target = this.springy && ball.morphDir > 0 ? LOCK_LIGHT_START + (1 - LOCK_LIGHT_START + flash) * s4 : 1
       this.light += (target - this.light) * Math.min(1, dt * 40)
+      // Closing starts from a dark lattice all round the driver, so from the seat it comes up over several frames, not in one (#825).
+      this.seatLight += (target - this.seatLight) * Math.min(1, dt * (ball.morphDir > 0 ? 40 : MORPH_CLOSE_RISE))
       radius = ball.morphRadius(this.morphS)
     } else {
       // The springy field locks: the shield flares and the shell springs a little past its size
@@ -1822,6 +1980,7 @@ export class ZorbShield implements ShieldData {
       } else {
         this.light = 0
       }
+      this.seatLight = this.light
     }
     // Opening fast, the plasma waits for the morph to cover most of the ball, then comes up
     // under its afterglow; closing fast, it clears in a fraction of the morph's time.
@@ -1891,12 +2050,88 @@ export class ZorbShield implements ShieldData {
     this.wobble = x; this.wobbleRate = v
   }
 
+  get targetScene(): THREE.Object3D { return this.scene }
+  get isDisposed(): boolean { return this.disposed }
+
+  /** Reset simulation state and park off-scene so pooled shields incur zero idle draws. */
+  resetForPool(): void {
+    this.fold = 0
+    this.morphLight = 0
+    this.morphStyle = 1
+    this.morphDetail = 1
+    this.light = 0
+    this.seatLight = 0
+    this.morphDir = 0
+    this.morphStartRadius = 0
+    this.morphS = 0
+    this.foldFrom = 0
+    this.lastAccent = null
+    this.alpha = 0
+    this.contact = 0
+    this.contactDir.set(0, -1, 0)
+    this.tether = 0
+    this.tetherDir.set(0, 1, 0)
+    this.cheap = 0
+    this.swell = 0
+    this.wobble = 0
+    this.wobbleRate = 0
+    this.springy = false
+    this.lastCurveOwner = null
+    this.mesh.visible = false
+    this.morph.visible = false
+    this.beyond.visible = false
+    this.morphBeyond.visible = false
+    this.mesh.frustumCulled = true
+    this.mesh.scale.setScalar(1)
+    this.mesh.position.set(0, 0, 0)
+    this.mesh.quaternion.set(0, 0, 0, 1)
+    this.mesh.removeFromParent()
+  }
+
+  /** Stage this pooled shield in front of the camera for covered precompile (main + morph + water halves). */
+  prepareForWarm(scene: THREE.Object3D, camera: THREE.Camera, forward: THREE.Vector3): void {
+    this.tint.setRGB(1, 1, 1)
+    this.lastAccent = null
+    this.alpha = ZORB_REST_ALPHA
+    this.contact = 0
+    this.contactDir.set(0, -1, 0)
+    this.tether = 0
+    this.tetherDir.set(0, 1, 0)
+    this.fold = 0.5
+    this.morphLight = 1
+    this.morphStyle = 1
+    this.morphDetail = 1
+    this.cheap = 0
+    const water = mayHaveWaterSplit()
+    this.mesh.frustumCulled = false
+    this.mesh.visible = false
+    this.beyond.visible = water
+    this.morph.visible = true
+    this.morphBeyond.visible = water
+    this.mesh.scale.setScalar(1)
+    this.mesh.quaternion.set(0, 0, 0, 1)
+    camera.getWorldPosition(this.mesh.position).addScaledVector(forward, 8)
+    if (this.mesh.parent !== scene) scene.add(this.mesh)
+  }
+
+  /** Re-attach a pooled shield to the live scene cleanly for vehicle Zorb activation. */
+  activateFromPool(scene: THREE.Object3D): void {
+    this.resetForPool()
+    this.mesh.visible = true
+    this.mesh.frustumCulled = true
+    this.beyond.visible = mayHaveWaterSplit()
+    this.morph.visible = false
+    this.morphBeyond.visible = false
+    if (this.mesh.parent !== scene) scene.add(this.mesh)
+  }
+
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
     this.detachHalf()
     this.detachMorphHalf()
     this.scene.remove(this.mesh)
+    retire(this.mesh, this.beyond, this.morph, this.morphBeyond)
     releaseShared()
   }
 }

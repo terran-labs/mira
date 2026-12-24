@@ -96,4 +96,47 @@ describe('refraction gate', () => {
     expect(d1.getTextureForReference(targetA)).not.toBe(d2.getTextureForReference(targetB))
     targetA.dispose(); targetB.dispose()
   })
+
+  it('disposes cached mid-pass colour and depth copy textures when their RenderTarget disposes', () => {
+    const target = new THREE.RenderTarget(64, 64)
+    const colorNode = new GatedViewportTexture()
+    const depthNode = new GatedViewportDepthTexture()
+    colorNode.gate = depthNode.gate = () => true
+
+    const colorTex = colorNode.getTextureForReference(target)
+    const depthTex = depthNode.getTextureForReference(target)
+    let colorDisposed = 0
+    let depthDisposed = 0
+    colorTex.addEventListener('dispose', () => { colorDisposed++ })
+    depthTex.addEventListener('dispose', () => { depthDisposed++ })
+
+    const renderer = {
+      getRenderTarget: () => target,
+      getCanvasTarget: () => null,
+      copyFramebufferToTexture: vi.fn(),
+    } as unknown as THREE.Renderer
+    colorNode.updateReference({ renderer } as THREE.NodeFrame)
+    depthNode.updateReference({ renderer } as THREE.NodeFrame)
+    expect(colorNode.value).toBe(colorTex)
+    expect(depthNode.value).toBe(depthTex)
+
+    // Disposing the render target must dispose both cached copy textures once and clear the cache.
+    target.dispose()
+    target.dispose()
+    expect(colorDisposed).toBe(1)
+    expect(depthDisposed).toBe(1)
+
+    // Cloning a node whose last value was the disposed copy must fall back to defaultFramebuffer.
+    const clonedColor = colorNode.clone()
+    const clonedDepth = depthNode.clone()
+    expect(clonedColor.value).not.toBe(colorTex)
+    expect(clonedDepth.value).not.toBe(depthTex)
+
+    // Re-requesting for a new target (or re-keyed target) allocates fresh textures cleanly.
+    const nextColorTex = colorNode.getTextureForReference(target)
+    const nextDepthTex = depthNode.getTextureForReference(target)
+    expect(nextColorTex).not.toBe(colorTex)
+    expect(nextDepthTex).not.toBe(depthTex)
+    target.dispose()
+  })
 })

@@ -8,6 +8,7 @@
  * rims, canyon/mesa talus aprons, and clustered rocky plains, leaving open aeolian megaripple
  * corridors and strictly clearing roads, pads, monuments, arches, caves, and caverns.
  */
+import { wrapCoord } from '../../../shared/wrap'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { LOOK_MARS } from './marsRegolith'
@@ -49,7 +50,7 @@ export const MARS_ROCK_PAD_CLEAR = PAD_SURFACE_RADIUS + 8
 /** Underside skirt reach of rock geometry in local -Y units (`MarsRocks.ts`). */
 export const MARS_ROCK_SKIRT_DEPTH = 0.55
 
-const GRID_STEP = 18
+const GRID_STEP = 15
 const MAX_SLOPE = 0.50
 const CAVERN_CLEAR = 18
 
@@ -59,8 +60,10 @@ function gridIndex(data: TerrainData, x: number, z: number): number {
   const half = data.size * 0.5
   const invCell = 1 / data.cell
   const n = data.resolution
-  let ix = Math.round((x + half) * invCell)
-  let iz = Math.round((z + half) * invCell)
+  const wx = x >= -half && x < half ? x : wrapCoord(x, data.size)
+  const wz = z >= -half && z < half ? z : wrapCoord(z, data.size)
+  let ix = Math.round((wx + half) * invCell)
+  let iz = Math.round((wz + half) * invCell)
   if (ix < 0) ix = 0; else if (ix >= n) ix = n - 1
   if (iz < 0) iz = 0; else if (iz >= n) iz = n - 1
   return iz * n + ix
@@ -213,30 +216,30 @@ export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsR
 
       if (isRockyZone) {
         // Crater ejecta rims & talus slopes: angular basalt boulders + fractured scree apron.
-        const chance = isRim ? 0.34 : isTalus ? 0.24 : 0.18
-        if (roll > chance + Math.max(0, patch) * 0.14) continue
+        const chance = isRim ? 0.44 : isTalus ? 0.34 : 0.24
+        if (roll > chance + Math.max(0, patch) * 0.16) continue
 
         const sizeU = unit(h2, 0)
-        const big = sizeU > 0.52
-        const base = big ? (0.95 + (sizeU - 0.52) * 2.6) : (0.38 + sizeU * 0.78)
-        const sx = base * (0.85 + 0.50 * unit(h2, 10))
-        const sy = base * (0.56 + 0.38 * unit(h2, 20))
-        const sz = base * (0.82 + 0.52 * unit(h, 5))
+        const big = sizeU > 0.46
+        const base = big ? (1.05 + (sizeU - 0.46) * 2.8) : (0.42 + sizeU * 0.85)
+        const sx = base * (0.85 + 0.52 * unit(h2, 10))
+        const sy = base * (0.58 + 0.40 * unit(h2, 20))
+        const sz = base * (0.82 + 0.54 * unit(h, 5))
         if (!tryPlace(x, z, sx, sy, sz, h2, true)) continue
 
         // Companion fractured float rocks & cobbles scattered loosely around the parent boulder.
-        const satellites = 1 + Math.floor(unit(h2, 14) * 2.6)
+        const satellites = 2 + Math.floor(unit(h2, 14) * 2.6)
         for (let k = 0; k < satellites && out.length < MARS_ROCK_MAX_COUNT; k++) {
           const hs = hash2(cx * 7 + k, cz * 7 - k, seed + 91)
           const ang = unit(hs, 0) * Math.PI * 2
-          const dist = sx + 1.8 + unit(hs, 10) * 6.5
+          const dist = sx + 1.5 + unit(hs, 10) * 6.0
           const rx = x + Math.cos(ang) * dist
           const rz = z + Math.sin(ang) * dist
-          const cBase = 0.22 + 0.52 * unit(hs, 20) * unit(hs, 6)
+          const cBase = 0.24 + 0.56 * unit(hs, 20) * unit(hs, 6)
           tryPlace(
             rx, rz,
             cBase * (0.85 + 0.45 * unit(hs, 12)),
-            cBase * (0.52 + 0.34 * unit(hs, 2)),
+            cBase * (0.52 + 0.36 * unit(hs, 2)),
             cBase * (0.85 + 0.48 * unit(hs, 16)),
             hs,
             false,
@@ -244,28 +247,28 @@ export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsR
         }
       } else {
         // Open regolith plains: clustered ventifact float rocks separated by clean megaripple basins.
-        if (patch < 0.04) continue
-        if (roll > 0.14 + (patch - 0.04) * 0.22) continue
+        if (patch < -0.06) continue
+        if (roll > 0.18 + (patch + 0.06) * 0.22) continue
 
         const sizeU = unit(h2, 0)
-        const erratic = sizeU > 0.80
-        const base = erratic ? (0.92 + (sizeU - 0.80) * 2.8) : (0.24 + sizeU * 0.62)
-        const sx = base * (0.85 + 0.45 * unit(h2, 10))
-        const sy = base * (0.48 + 0.36 * unit(h2, 20))
+        const erratic = sizeU > 0.76
+        const base = erratic ? (0.98 + (sizeU - 0.76) * 2.9) : (0.28 + sizeU * 0.68)
+        const sx = base * (0.85 + 0.46 * unit(h2, 10))
+        const sy = base * (0.50 + 0.36 * unit(h2, 20))
         const sz = base * (0.82 + 0.48 * unit(h, 7))
         if (!tryPlace(x, z, sx, sy, sz, h2, erratic)) continue
 
-        // Occasional companion cobble beside a plains float rock.
-        if (unit(h2, 16) > 0.42 && out.length < MARS_ROCK_MAX_COUNT) {
+        // Companion angular cobbles beside plains float rocks.
+        if (unit(h2, 16) > 0.34 && out.length < MARS_ROCK_MAX_COUNT) {
           const hs = hash2(cx * 5 + 3, cz * 5 + 9, seed + 131)
           const ang = unit(hs, 0) * Math.PI * 2
-          const dist = sx + 1.2 + unit(hs, 10) * 3.8
-          const cBase = 0.18 + 0.34 * unit(hs, 20)
+          const dist = sx + 1.1 + unit(hs, 10) * 3.8
+          const cBase = 0.20 + 0.38 * unit(hs, 20)
           tryPlace(
             x + Math.cos(ang) * dist,
             z + Math.sin(ang) * dist,
             cBase * (0.9 + 0.35 * unit(hs, 8)),
-            cBase * (0.50 + 0.30 * unit(hs, 14)),
+            cBase * (0.50 + 0.32 * unit(hs, 14)),
             cBase * (0.88 + 0.38 * unit(hs, 4)),
             hs,
             false,

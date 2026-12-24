@@ -17,11 +17,13 @@
  * in a few milliseconds. Nothing is shipped as an image.
  */
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { params } from '../../../shared/params'
 import { strataFor } from '../../fx/post/cloudLook'
 import type { Terrain } from '../Terrain'
 import { seaLevel } from '../seaLevel'
 import { weatherSynoptic } from '../../../shared/previewParams'
+import { weatherOrographic } from './params'
 import { placeSystems, sampleSystems } from './synoptic'
 
 /** Cells per side of the map. */
@@ -149,13 +151,15 @@ function blurWrap(v: Float32Array, n: number, r: number): void {
   }
 }
 
-/** Per-cell exponential decay of upwind barrier height along +x when tracing downwind rain shadows (#614). */
+/** Per-cell exponential decay of upwind barrier height along +x when tracing downwind rain shadows (#614, #438). */
 export const RAIN_SHADOW_DECAY = 0.92
 
 /**
- * Compute terrain-aware windward orographic lift and downwind rain-shadow drying on a periodic
- * `cells x cells` elevation grid (prevailing wind along +x, #614). Both outputs are 0..1 and
- * stay strictly 0 on flat worlds (`highest < WEATHER_MIN_RELIEF`).
+ * Coarse planet-scale 2D periodic moisture-advection and orographic condensation solver on a
+ * `cells x cells` elevation grid (prevailing wind along +x with lateral diffusion across z, #614, #438).
+ * Ocean/water cells (`h <= 0.5`) recharge column vapor; windward multi-scale slopes condense vapor
+ * into cloud build-up and deplete moisture; leeward basins experience combined adiabatic subsidence
+ * and moisture-depleted rain-shadow clearing. Strictly 0 on flat worlds (`highest < WEATHER_MIN_RELIEF`).
  */
 export function computeOrographicFields(
   heights: Float32Array,
@@ -168,22 +172,44 @@ export function computeOrographicFields(
   outShadow.fill(0)
   if (!(highest >= WEATHER_MIN_RELIEF) || cells < 2) return { windward: outWindward, shadow: outShadow }
   const invRelief = 1 / highest
-  for (let z = 0; z < cells; z++) {
-    const row = z * cells
-    let crest = 0
-    // Two periodic wraps along +x so mountains near the eastern seam cast seamless rain shadows across x=0.
-    for (let pass = 0; pass < 2; pass++) {
-      for (let x = 0; x < cells; x++) {
+  const vapor = new Float32Array(cells * cells).fill(0.85)
+  const crestRow = new Float32Array(cells)
+  // Two periodic wraps along +x so mountains near the eastern seam cast seamless rain shadows across x=0.
+  for (let pass = 0; pass < 2; pass++) {
+    for (let x = 0; x < cells; x++) {
+      const xm1 = (x - 1 + cells) % cells
+      const xm3 = (x - 3 + cells) % cells
+      for (let z = 0; z < cells; z++) {
+        const row = z * cells
         const idx = row + x
         const h = heights[idx]
-        crest = h > crest * RAIN_SHADOW_DECAY ? h : crest * RAIN_SHADOW_DECAY
+        const prevCrest = crestRow[z]
+        const crest = h > prevCrest * RAIN_SHADOW_DECAY ? h : prevCrest * RAIN_SHADOW_DECAY
+        crestRow[z] = crest
+
+        // Advect column moisture downwind with gentle cross-wind mixing across z-1, z, z+1.
+        const zm1 = ((z - 1 + cells) % cells) * cells
+        const zp1 = ((z + 1) % cells) * cells
+        let q = vapor[row + xm1] * 0.72 + vapor[zm1 + xm1] * 0.14 + vapor[zp1 + xm1] * 0.14
+        // Ocean/lake cells recharge column moisture briskly; low land recharges gently.
+        if (h <= 0.5) q = Math.min(1, q + 0.14 * (1 - q) + 0.04)
+        else if (h * invRelief < 0.25) q = Math.min(0.82, q + 0.03)
+
+        // Multi-scale upwind climb captures both steep crags (1 cell) and broad mountain flanks (3 cells).
+        const climb1 = Math.max(0, h - heights[row + xm1])
+        const climb3 = Math.max(0, h - heights[row + xm3]) * 0.5
+        const climb = Math.max(climb1, climb3) * invRelief
+        const condense = smooth(0.025, 0.20, climb) * smooth(0.10, 0.50, h * invRelief) * (0.45 + 0.55 * q)
+        // Windward precipitation rains out moisture, drying air crossing the ridge.
+        q = Math.max(0.12, q - condense * 0.45)
+        vapor[idx] = q
+
         if (pass === 1) {
+          outWindward[idx] = condense
           const drop = Math.max(0, crest - h) * invRelief
           const peakShare = smooth(0.35, 0.9, h * invRelief)
-          outShadow[idx] = smooth(0.14, 0.58, drop) * (1 - peakShare * 0.75)
-          const prevH = heights[row + ((x - 1 + cells) % cells)]
-          const climb = Math.max(0, h - prevH) * invRelief
-          outWindward[idx] = smooth(0.03, 0.22, climb) * smooth(0.15, 0.55, h * invRelief)
+          const dryness = smooth(0.10, 0.52, drop) * (0.65 + 0.35 * (1 - q))
+          outShadow[idx] = dryness * (1 - peakShare * 0.72)
         }
       }
     }
@@ -197,7 +223,7 @@ export function computeOrographicFields(
  * and storm cells draw the cloud in, highs clear it to nothing, and the old even scatter is what
  * stands between them, by the planet's own share. The four channels mean what they did.
  */
-export function buildWeatherMap(ground: WeatherGround, seed: number, look: number, sea = 0, cells = WEATHER_MAP_CELLS, out?: Uint8Array, synoptic = false): WeatherMapData {
+export function buildWeatherMap(ground: WeatherGround, seed: number, look: number, sea = 0, cells = WEATHER_MAP_CELLS, out?: Uint8Array, synoptic = false, orographicStrength = 1): WeatherMapData {
   const n = cells, size = ground.size
   const data = out && out.length === n * n * 4 ? out : new Uint8Array(n * n * 4)
   const strata = strataFor(look, 1)
@@ -221,7 +247,8 @@ export function buildWeatherMap(ground: WeatherGround, seed: number, look: numbe
   const systems = synoptic ? placeSystems(seed, look, highest > WEATHER_MIN_RELIEF ? { x: ((peakAt % gn) + 0.5) / gn, z: (Math.floor(peakAt / gn) + 0.5) / gn } : undefined) : null
   const weather = { cover: 0, clear: 0, tower: 0, background: 0 }
   const invRelief = 1 / Math.max(highest, WEATHER_MIN_RELIEF)
-  const orographic = synoptic ? computeOrographicFields(lift, gn, highest) : null
+  const oro = Number.isFinite(orographicStrength) ? Math.max(0, Math.min(1.5, orographicStrength)) : 1
+  const orographic = synoptic && oro > 0 ? computeOrographicFields(lift, gn, highest) : null
   for (let i = 0; i < lift.length; i++) lift[i] = smooth(0.35, 0.9, lift[i] * invRelief)
   blurWrap(lift, gn, 1)
 
@@ -235,6 +262,9 @@ export function buildWeatherMap(ground: WeatherGround, seed: number, look: numbe
   const kindArr = tileNoise(n, 3, 3, seed + 53, x0, x1, wx, new Float32Array(n * n), 0.7, false)
   tileNoise(n, 8, 8, seed + 71, x0, x1, wx, kindArr, 0.3, true)
   const moist = tileNoise(n, 4, 4, seed + 97, x0, x1, wx)
+  // Coarse regional altitude-regime wave (2x2 periodic) so synoptic worlds exhibit distinct low-stratus,
+  // mid-cumulus, and high-base regions instead of clustering cloud kind narrowly around one biome mean (#438).
+  const altRegime = synoptic ? tileNoise(n, 2, 2, seed + 131, x0, x1, wx) : null
 
   // The planet's usual kind: a sheet where it does not heap, towers where its tops spread.
   const usual = Math.min(1, Math.max(0, 0.1 + 0.42 * Math.min(1, strata.billow) + 0.4 * strata.anvil))
@@ -262,33 +292,40 @@ export function buildWeatherMap(ground: WeatherGround, seed: number, look: numbe
       const cover = ct * ct * (3 - 2 * ct)
       if (systems) {
         sampleSystems(systems, (x + 0.5) / n, (z + 0.5) / n, weather)
-        const wwGrid = orographic!.windward
-        const rsGrid = orographic!.shadow
-        const w0 = wwGrid[r0 + c0] + (wwGrid[r0 + c1] - wwGrid[r0 + c0]) * tx
-        const ww = w0 + (wwGrid[r1 + c0] + (wwGrid[r1 + c1] - wwGrid[r1 + c0]) * tx - w0) * tz
-        const s0 = rsGrid[r0 + c0] + (rsGrid[r0 + c1] - rsGrid[r0 + c0]) * tx
-        const rs = s0 + (rsGrid[r1 + c0] + (rsGrid[r1 + c1] - rsGrid[r1 + c0]) * tx - s0) * tz
+        let ww = 0
+        let rs = 0
+        if (orographic) {
+          const wwGrid = orographic.windward
+          const rsGrid = orographic.shadow
+          const w0 = wwGrid[r0 + c0] + (wwGrid[r0 + c1] - wwGrid[r0 + c0]) * tx
+          ww = Math.min(1, (w0 + (wwGrid[r1 + c0] + (wwGrid[r1 + c1] - wwGrid[r1 + c0]) * tx - w0) * tz) * oro)
+          const s0 = rsGrid[r0 + c0] + (rsGrid[r0 + c1] - rsGrid[r0 + c0]) * tx
+          rs = Math.min(1, (s0 + (rsGrid[r1 + c0] + (rsGrid[r1 + c1] - rsGrid[r1 + c0]) * tx - s0) * tz) * oro)
+        }
         // Between the systems, the old scatter by the planet's share; in them, their own cloud, broken a
         // little by the same scatter so an arm or a front is cloud and not a painted band.
         const inSystem = weather.cover * (0.7 + 0.3 * field * 2)
         const between = cover * weather.background
         const open = 1 - weather.clear
-        // Windward slopes force moist air up into richer cloud banks; leeward valleys dry out in a rain shadow (#614).
-        // Volcanic ash plumes keep their downwind banner even across leeward slopes.
+        // Windward slopes force moist air up into richer, lower-base cloud banks; leeward valleys dry out
+        // cleanly in a rain shadow (#614, #438). Volcanic ash plumes keep their downwind banner across leeward slopes.
         const plumeProtect = systems.plume ? Math.min(1, weather.cover * systems.plume.strength) : 0
-        const dryFactor = 1 - rs * 0.65 * (1 - plumeProtect * 0.7)
-        const liftOut = Math.min(1, up + ww * 0.45)
+        const dryFactor = Math.max(0.08, 1 - rs * 0.82 * (1 - plumeProtect * 0.75))
+        const liftOut = Math.min(1, up + ww * 0.55)
         // A cap on high ground survives a high, thinner: clear sunlit ridges with banners on the peaks.
         const laid = Math.min(
           1,
           (Math.max(inSystem, between) * dryFactor) * (1 - 0.35 * up)
             + up * 0.6 * (1 - 0.6 * weather.clear)
-            + ww * 0.42 * (1 - 0.5 * weather.clear),
+            + ww * 0.50 * (1 - 0.45 * weather.clear),
         )
         data[o] = Math.round(255 * Math.min(1, laid * (up > 0.02 ? Math.max(open, 0.4 * up) : open)))
-        const kindOut = Math.min(1, Math.max(kind * (1 - 0.5 * weather.cover), weather.tower * 0.95, kind * 0.5 + weather.tower * 0.5) + ww * 0.22)
+        // Spread regional cloud morphology across low sheets, elevated dry cumulus, and storm towers (#438).
+        const regimeShift = altRegime ? (altRegime[i] - 0.5) * 0.48 : 0
+        const regionalKind = Math.min(1, Math.max(0, kind + regimeShift - rs * 0.08))
+        const kindOut = Math.min(1, Math.max(regionalKind * (1 - 0.45 * weather.cover), weather.tower * 0.95, regionalKind * 0.5 + weather.tower * 0.5) + ww * 0.24)
         data[o + 1] = Math.round(255 * kindOut)
-        const moistOut = Math.min(1, Math.max(0, (moist[i] * 0.45 + weather.tower * 0.45 + up * 0.45 + ww * 0.35) * (1 - rs * 0.55)))
+        const moistOut = Math.min(1, Math.max(0, (moist[i] * 0.45 + weather.tower * 0.45 + up * 0.42 + ww * 0.40) * Math.max(0.12, 1 - rs * 0.72)))
         data[o + 2] = Math.round(255 * moistOut)
         data[o + 3] = Math.round(255 * liftOut)
         continue
@@ -306,6 +343,10 @@ export interface WeatherSample { coverage: number; kind: number; moisture: numbe
 
 /** The map at a world position, bilinear and wrapping, each channel 0..1. Pass `out` to reuse an object each frame. */
 export function sampleWeatherMap(map: WeatherMapData, x: number, z: number, out: WeatherSample = { coverage: 0, kind: 0, moisture: 0, lift: 0 }): WeatherSample {
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !(map.size > 0) || !(map.cells > 0)) {
+    out.coverage = 0; out.kind = 0; out.moisture = 0; out.lift = 0
+    return out
+  }
   const n = map.cells, fx = (x / map.size + 0.5) * n - 0.5, fz = (z / map.size + 0.5) * n - 0.5
   const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
   let x0: number, x1: number, z0: number, z1: number
@@ -338,8 +379,7 @@ function mapTexture(data: Uint8Array, cells: number, name: string): THREE.DataTe
   t.generateMipmaps = false
   t.colorSpace = THREE.NoColorSpace
   t.name = name
-  t.needsUpdate = true
-  return t
+  return stampSwappableTexture(t)
 }
 
 let neutral: THREE.DataTexture | null = null
@@ -364,27 +404,29 @@ export function createWeatherMap(
   let data = new Uint8Array(cells * cells * 4)
   let texture = mapTexture(data, cells, 'Weather map')
   let map: WeatherMapData = { data, cells, size: Math.max(1, terrain.size) }
-  let buildMs = 0, version = 0, revision = 0
+  let buildMs = 0, version = 0, revision = 0, disposed = false
   const build = (targetCells = resolveCells()) => {
-    if (!(terrain.size > 0)) return
+    if (disposed || !(terrain.size > 0)) return
     if (targetCells !== cells) {
-      // WebGPU DataTexture dimensions are immutable once uploaded: swap to a fresh DataTexture
-      // and dispose the previous one so promotion from 128 -> 256 never hits a writeTexture extent error.
+      // WebGPU DataTexture dimensions are immutable once uploaded: swap to a fresh uniquely-versioned
+      // DataTexture and defer disposal of the previous one so promotion from 128 -> 256 never submits
+      // a destroyed texture before consumers rebind.
       const prev = texture
       cells = targetCells
       data = new Uint8Array(cells * cells * 4)
       texture = mapTexture(data, cells, 'Weather map')
-      prev.dispose()
+      deferTextureDispose(prev)
     }
     version++; revision++
     const from = performance.now()
     const seed = Number(params.get('world.seed')?.value ?? 0), look = Math.round(Number(params.get('terrain.look')?.value ?? 2))
-    map = buildWeatherMap(terrain, seed, look, seaLevel(), cells, data, weatherSynoptic.value > 0)
+    map = buildWeatherMap(terrain, seed, look, seaLevel(), cells, data, weatherSynoptic.value > 0, weatherOrographic.value)
     texture.needsUpdate = true
     buildMs = performance.now() - from
     try { performance.measure('weather-map-build', { start: from, duration: buildMs }) } catch { /* an engine without User Timing */ }
   }
   const ensureResolution = (): boolean => {
+    if (disposed) return false
     const want = resolveCells()
     if (want <= cells) return false
     build(want)
@@ -392,8 +434,10 @@ export function createWeatherMap(
   }
   build(cells)
   const unsubscribeTerrain = terrain.onRegenerate?.(() => build()) ?? (() => {})
-  // The setting lays the same world's weather out again, in place.
-  const unsubscribeSetting = params.onChange(id => { if (id === weatherSynoptic.def.id) build() })
+  // The settings lay the same world's weather out again, in place.
+  const unsubscribeSetting = params.onChange(id => {
+    if (id === weatherSynoptic.def.id || id === weatherOrographic.def.id) build()
+  })
   const unsubscribe = () => { unsubscribeTerrain(); unsubscribeSetting() }
   return {
     get texture() { return texture },
@@ -403,8 +447,8 @@ export function createWeatherMap(
     get version() { return version },
     rebuild: () => build(),
     ensureResolution,
-    refresh() { revision++; texture.needsUpdate = true },
+    refresh() { if (disposed) return; revision++; texture.needsUpdate = true },
     get revision() { return revision },
-    dispose() { unsubscribe(); texture.dispose() },
+    dispose() { if (disposed) return; disposed = true; unsubscribe(); deferTextureDispose(texture) },
   }
 }

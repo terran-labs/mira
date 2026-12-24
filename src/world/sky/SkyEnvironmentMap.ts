@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, cubeTexture, float, max, mix, positionWorldDirection, smoothstep, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
 import { longFrames } from '../../core/longFrames'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import type { AlienSkyMesh } from './AlienSkyMesh'
 
 /** Lower-hemisphere terrain ground bounce gain folded into SkyEnvironmentMap IBL (#549 Option B, calibrated for #659). */
@@ -14,10 +15,13 @@ export function groundBounceRefreshDue(
   curR: number, curG: number, curB: number, curGain: number,
   capR: number, capG: number, capB: number, capGain: number,
   elapsed: number,
+  curReplace = 0,
+  capReplace = 0,
 ): boolean {
   const curOn = curGain > 0
   const capOn = capGain > 0
   if (curOn !== capOn) return true
+  if (Math.abs(curReplace - capReplace) > 0.12 && elapsed >= BOUNCE_REFRESH_MIN_ELAPSED) return true
   if (!curOn) return false
   if (elapsed < BOUNCE_REFRESH_MIN_ELAPSED) return false
   const dr = curR * curGain - capR * capGain
@@ -91,6 +95,7 @@ function skyFilter(
   invWeight: ReturnType<typeof uniform<'float'>>,
   groundBounce: ReturnType<typeof uniform<'vec3'>>,
   groundBounceGain: ReturnType<typeof uniform<'float'>>,
+  groundBounceReplace: ReturnType<typeof uniform<'float'>>,
 ) {
   const radiance = cubeTexture(source)
   const material = new THREE.NodeMaterial()
@@ -105,7 +110,12 @@ function skyFilter(
     const sampleEnv = (dir: any, lod: any) => {
       const skyCol = radiance.sample(dir).level(lod).rgb
       const groundMask = float(1).sub(smoothstep(float(-0.22), float(0.16), dir.y))
-      const bounced = max(skyCol, groundBounce.mul(groundBounceGain))
+      const groundCol = groundBounce.mul(groundBounceGain)
+      // At dusk/night `max` lifts dark shadow sides (#549); on sunlit Mars (`groundBounceReplace > 0`)
+      // the lower hemisphere blends directly toward warm sunlit rust terrain so stainless steel
+      // reflects a crisp rust ground vs dusty sky horizon line instead of pale below-horizon haze.
+      const nadirShade = float(0.72).add(dir.y.negate().clamp(0, 1).mul(0.38))
+      const bounced = mix(max(skyCol, groundCol), groundCol.mul(nadirShade), groundBounceReplace)
       return mix(skyCol, bounced, groundMask)
     }
     If(sharp.greaterThan(0), () => {
@@ -146,13 +156,15 @@ export class SkyEnvironmentMap {
   private readonly invWeight = uniform(this.kernelInvWeights[0])
   private readonly groundBounce = uniform(new THREE.Vector3())
   private readonly groundBounceGain = uniform(0)
+  private readonly groundBounceReplace = uniform(0)
   private readonly filter = new THREE.Mesh(
     new THREE.BoxGeometry(5, 5, 5),
-    skyFilter(this.source.texture, this.taps, this.sharp, this.invWeight, this.groundBounce, this.groundBounceGain),
+    skyFilter(this.source.texture, this.taps, this.sharp, this.invWeight, this.groundBounce, this.groundBounceGain, this.groundBounceReplace),
   )
   private readonly capturedSun = new THREE.Vector3()
   private readonly capturedBounce = new THREE.Vector3()
   private capturedBounceGain = 0
+  private capturedBounceReplace = 0
   private readonly previous: THREE.Texture | null
   private readonly previousIntensity: number
   private readonly previousStats: unknown
@@ -181,14 +193,21 @@ export class SkyEnvironmentMap {
   }
 
   invalidate() { this.dirty = true }
-  setGroundBounce(color: THREE.Color, gain = 0) {
-    const g = gain > 0 ? gain : 0
-    ;(this.groundBounce.value as THREE.Vector3).set(color.r, color.g, color.b)
+  setGroundBounce(color: THREE.Color, gain = 0, replace = 0) {
+    const r = Number.isFinite(color.r) ? Math.max(0, color.r) : 0
+    const cg = Number.isFinite(color.g) ? Math.max(0, color.g) : 0
+    const b = Number.isFinite(color.b) ? Math.max(0, color.b) : 0
+    const g = Number.isFinite(gain) && gain > 0 ? gain : 0
+    const rep = Number.isFinite(replace) ? Math.max(0, Math.min(1, replace)) : 0
+    ;(this.groundBounce.value as THREE.Vector3).set(r, cg, b)
     this.groundBounceGain.value = g
+    this.groundBounceReplace.value = rep
     if (this.ready && !this.dirty && this.nextLod < 0 && groundBounceRefreshDue(
-      color.r, color.g, color.b, g,
+      r, cg, b, g,
       this.capturedBounce.x, this.capturedBounce.y, this.capturedBounce.z, this.capturedBounceGain,
       this.elapsed,
+      rep,
+      this.capturedBounceReplace,
     )) {
       this.dirty = true
     }
@@ -253,8 +272,9 @@ export class SkyEnvironmentMap {
   update(dt: number, quality: number, immediate = false) {
     if (this.disposed) return
     if (immediate) this.dirty = true
-    this.elapsed += dt
-    if (this.ready && !this.dirty && dt <= 0) return // Another draw of the same simulation frame.
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    this.elapsed += safeDt
+    if (this.ready && !this.dirty && safeDt <= 0) return // Another draw of the same simulation frame.
     if (this.nextLod < 0 && this.ready && !this.dirty) {
       const sun = this.sky.sunDirection.value
       if (!skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality)) return
@@ -289,6 +309,7 @@ export class SkyEnvironmentMap {
         this.capturedSun.copy(this.sky.sunDirection.value)
         this.capturedBounce.copy(this.groundBounce.value as THREE.Vector3)
         this.capturedBounceGain = this.groundBounceGain.value as number
+        this.capturedBounceReplace = this.groundBounceReplace.value as number
         this.elapsed = 0
         this.dirty = false
         this.nextLod = 0
@@ -334,8 +355,8 @@ export class SkyEnvironmentMap {
     this.disposed = true
     if (this.scene.environment === this.target.texture) this.scene.environment = this.previous
     this.scene.environmentIntensity = this.previousIntensity
-    this.source.dispose()
-    this.target.dispose()
+    deferTextureDispose(this.source)
+    deferTextureDispose(this.target)
     this.filter.material.dispose()
     this.filter.geometry.dispose()
     this.capture.clear()

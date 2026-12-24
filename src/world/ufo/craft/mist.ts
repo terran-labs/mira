@@ -16,7 +16,11 @@
  * reseeds them and builds nothing.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, cameraPosition, clamp, color, dot, exp, float, mix, mx_fractal_noise_float, positionWorld, pow, time, uniform, uv, vec2, vec3 } from 'three/tsl'
+import {
+  Fn, If, attribute, cameraFar, cameraNear, cameraPosition, clamp, color, dot, exp, float, ivec2, mix,
+  modelScale, mx_fractal_noise_float, orthographicDepthToViewZ, perspectiveDepthToViewZ,
+  positionView, positionWorld, pow, smoothstep, textureLoad, time, uniform, uv, vec2, vec3, viewportCoordinate,
+} from 'three/tsl'
 import { archRng } from '../../architecture/grammar'
 import { ufoParams } from './params'
 import type { HullEnvelope } from './types'
@@ -35,8 +39,8 @@ interface Puff {
 }
 
 let material: THREE.SpriteNodeMaterial | undefined
-function mistMaterial(): THREE.SpriteNodeMaterial {
-  if (material) return material
+function mistMaterial(opaqueDepth?: THREE.DepthTexture): THREE.SpriteNodeMaterial {
+  if (!opaqueDepth && material) return material
   const m = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false })
   const a = attribute('aMist', 'vec4')
   const s = attribute('aMistLife', 'vec4')
@@ -57,9 +61,31 @@ function mistMaterial(): THREE.SpriteNodeMaterial {
   const shade = mix(color(0x9fa8b0), color(0xeef0f1), lit)
   const glow = color(0xfff0dc).mul(phase.mul(breath))
   m.colorNode = shade.add(glow)
-  m.opacityNode = clamp(body.mul(density).mul(density), 0, 1).mul(life).mul(ufoParams.mistOpacity.uniform).mul(mix(float(1), phase, breath))
+  const opacity = clamp(body.mul(density).mul(density), 0, 1).mul(life).mul(ufoParams.mistOpacity.uniform).mul(mix(float(1), phase, breath))
+  if (opaqueDepth) {
+    const sceneDepth = textureLoad(opaqueDepth, ivec2(viewportCoordinate))
+    // Match the sprite's world-space scale. A long curtain feathers by its narrow dimension.
+    const width = a.w.mul(modelScale.x.abs()).min(s.w.mul(modelScale.y.abs()))
+      .mul(0.5).max(1e-4).toVarying('vMistContactWidth')
+    m.opacityNode = Fn(({ camera, renderer }) => {
+      const alpha = opacity.toVar()
+      If(alpha.greaterThan(0), () => {
+        const depth = sceneDepth.r.toVar()
+        const hasSurface = renderer.reversedDepthBuffer ? depth.greaterThan(0) : depth.lessThan(1)
+        If(hasSurface, () => {
+          const sceneZ = camera instanceof THREE.OrthographicCamera
+            ? orthographicDepthToViewZ(depth, cameraNear, cameraFar)
+            : perspectiveDepthToViewZ(depth, cameraNear, cameraFar)
+          alpha.mulAssign(smoothstep(0, width, positionView.z.sub(sceneZ)))
+        })
+      })
+      return alpha
+    })()
+  } else {
+    m.opacityNode = opacity
+    material = m
+  }
   m.name = 'ufo-hull-mist'
-  material = m
   return m
 }
 
@@ -69,7 +95,7 @@ function sectionRadius(sec: { rx: number; rz: number }, ux: number, uz: number):
 }
 
 export class HullMist {
-  readonly mesh: THREE.Mesh
+  readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.SpriteNodeMaterial>
   private readonly puffs: Puff[] = []
   private readonly a: Float32Array
   private readonly s: Float32Array
@@ -80,7 +106,7 @@ export class HullMist {
   private look = 0
   private spawn = 0
 
-  constructor(private readonly env: HullEnvelope, seed = 1) {
+  constructor(private readonly env: HullEnvelope, seed = 1, private readonly opaqueDepth?: THREE.DepthTexture) {
     this.rng = archRng(seed ^ 0x3157)
     this.height = Math.max(1e-3, env.topY - env.bottomY)
     this.maxR = Math.max(...env.sections.map(s => Math.max(s.rx, s.rz)), this.height * 0.2)
@@ -93,7 +119,7 @@ export class HullMist {
     this.geometry.setAttribute('aMistLife', new THREE.InstancedBufferAttribute(this.s, 4).setUsage(THREE.StreamDrawUsage))
     this.geometry.instanceCount = 0
     for (let i = 0; i < POOL; i++) this.puffs.push({ x: 0, y: 0, z: 0, dx: 1, dz: 0, vy: 0, spin: 0, age: 0, life: 1, sx: 1, sy: 1, alpha: 1, alive: false, seed: this.rng() })
-    this.mesh = new THREE.Mesh(this.geometry, mistMaterial())
+    this.mesh = new THREE.Mesh(this.geometry, mistMaterial(opaqueDepth))
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 5
     this.mesh.name = 'ufo-hull-mist'
@@ -247,6 +273,7 @@ export class HullMist {
 
   dispose(): void {
     this.geometry.dispose()
+    if (this.opaqueDepth) this.mesh.material.dispose()
     this.mesh.removeFromParent()
   }
 }

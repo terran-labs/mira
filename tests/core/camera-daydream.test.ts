@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
-import { ChaseCamera, DAYDREAM_ORBIT_HOLD_SECONDS, camDistance, camMode } from '../../src/core/ChaseCamera'
+import { ChaseCamera, DAYDREAM_ORBIT_HOLD_SECONDS, camAutoFollow, camDistance, camMode } from '../../src/core/ChaseCamera'
 import type { Game } from '../../src/core/Game'
 import { emptyInput } from '../../src/core/Input'
 import { Shell } from '../../src/ui/Shell'
@@ -59,6 +59,7 @@ function makeRig() {
 
 afterEach(() => {
   params.set(camMode.def.id, 0)
+  params.set(camAutoFollow.def.id, camAutoFollow.def.default)
   params.set(camDistance.def.id, camDistance.def.default)
   vi.unstubAllGlobals()
 })
@@ -109,8 +110,7 @@ describe('Scenic Daydream camera handoff (#461)', () => {
   })
 
   it.each([
-    ['Cockpit', 1],
-    ['Orbit', 2],
+    ['Ride', 1],
     ['Stationary', 3],
     ['Roam', 4],
   ])('never overrides %s mode (camMode=%i) while Daydream drives', (_label, mode) => {
@@ -121,12 +121,32 @@ describe('Scenic Daydream camera handoff (#461)', () => {
     expect((chase as unknown as { directed: boolean }).directed).toBe(true)
 
     params.set(camMode.def.id, mode)
-    // Run 20 s of Daydream driving: director must never hijack non-chase modes.
+    // Run 20 s of Daydream driving: director must never hijack non-orbit modes.
     advance(20)
     expect((chase as unknown as { directed: boolean }).directed).toBe(false)
     if (mode === 1) expect(bodyMesh.visible).toBe(false)
     else expect(bodyMesh.visible).toBe(true)
     chase.dispose()
+  })
+
+  it('runs CameraDirector in unified Orbit mode (including legacy mode 2 and autoFollow off) while respecting manual-orbit hold (#777)', () => {
+    for (const autoFollow of [true, false]) {
+      params.set(camAutoFollow.def.id, autoFollow)
+      params.set(camMode.def.id, 2)
+      expect(camMode.value).toBe(0)
+      const { chase, advance } = makeRig()
+      advance(0.5)
+      chase.director.start()
+      advance(9.5)
+      expect((chase as unknown as { directed: boolean }).directed, `autoFollow=${autoFollow}`).toBe(true)
+      chase.look(6, 0)
+      expect((chase as unknown as { directed: boolean }).directed, `yields on look autoFollow=${autoFollow}`).toBe(false)
+      advance(DAYDREAM_ORBIT_HOLD_SECONDS - 2)
+      expect((chase as unknown as { directed: boolean }).directed, `holds manual angle autoFollow=${autoFollow}`).toBe(false)
+      advance(4)
+      expect((chase as unknown as { directed: boolean }).directed, `resumes director after hold autoFollow=${autoFollow}`).toBe(true)
+      chase.dispose()
+    }
   })
 })
 

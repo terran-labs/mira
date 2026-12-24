@@ -7,6 +7,7 @@
  * Drives through a pilot and fires through the rescue's TowGear, the same networked gear as a
  * person's. One `step` per physics step.
  */
+import { nearestImage } from '../../../shared/wrap'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { isSolarCapableCyber } from '../mind/Mind'
@@ -26,15 +27,36 @@ export class PlayTug {
   private time = 0
   private phaseTime = 0
   private readonly goal: DriveGoal = { x: 0, z: 0, speed: 0 }
+  private readonly botTeleportSeq: number
+  private readonly targetTeleportSeq: number
 
-  constructor(readonly bot: Vehicle, readonly target: Vehicle, private readonly gear: TowGear, private readonly pilot: Pilot, private readonly pull: { x: number; z: number }, private readonly hold: number) {}
+  constructor(
+    readonly bot: Vehicle,
+    readonly target: Vehicle,
+    private readonly gear: TowGear,
+    private readonly pilot: Pilot,
+    private readonly pull: { x: number; z: number },
+    private readonly hold: number,
+    private readonly wrapSize?: number,
+  ) {
+    this.botTeleportSeq = bot.teleportSeq ?? 0
+    this.targetTeleportSeq = target.teleportSeq ?? 0
+  }
 
   get finished(): boolean { return this.phase === 'done' }
 
   step(dt: number, input: InputState): void {
     if (this.finished) return
+    if (!Number.isFinite(dt) || dt < 0) dt = 0
     this.time += dt; this.phaseTime += dt
-    if (!this.target.body.isValid() || !this.bot.body.isValid()) { this.letGo(); return }
+    if (
+      !this.target.body.isValid() ||
+      !this.bot.body.isValid() ||
+      this.target.zorbed ||
+      this.bot.zorbed ||
+      (this.target.teleportSeq ?? 0) !== this.targetTeleportSeq ||
+      (this.bot.teleportSeq ?? 0) !== this.botTeleportSeq
+    ) { this.letGo(); return }
     if (this.phase === 'hook') {
       this.brake(input)
       if (this.gear.attachedTo(this.target)) this.set('reel')
@@ -43,14 +65,16 @@ export class PlayTug {
     }
     const b = this.bot.body.translation()
     if (this.phase === 'approach') {
-      const t = this.target.body.translation()
+      const rawT = this.target.body.translation()
+      const tx = this.wrapSize ? nearestImage(rawT.x, b.x, this.wrapSize) : rawT.x
+      const tz = this.wrapSize ? nearestImage(rawT.z, b.z, this.wrapSize) : rawT.z
       // Come in from the pull side, a little way off (wide enough to clear Cyber Leviathan's solar canopy, #695).
       const standOff = isSolarCapableCyber(this.target) ? 14.5 : 12
-      this.goal.x = t.x + this.pull.x * standOff; this.goal.z = t.z + this.pull.z * standOff
+      this.goal.x = tx + this.pull.x * standOff; this.goal.z = tz + this.pull.z * standOff
       const v = this.target.body.linvel()
       this.goal.speed = Math.max(6, Math.sqrt(v.x * v.x + v.z * v.z) + 4); this.goal.stopWithin = undefined
       this.pilot.drive(this.goal, input, dt)
-      const dx = t.x - b.x, dz = t.z - b.z
+      const dx = tx - b.x, dz = tz - b.z
       const distSq = dx * dx + dz * dz
       if (distSq < FIRE_WITHIN_SQ) {
         const d = Math.sqrt(distSq) || 1

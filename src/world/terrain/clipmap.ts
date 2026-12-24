@@ -3,7 +3,7 @@ import { adaptiveTerrainDetail, terrainLodRadius, terrainLodBias, terrainLodMaxS
 import { nearestImage } from '../../../shared/wrap'
 import { clipmapSpacing, microDisplacement, microDisplacementScale, terrainCavityAO, terrainLimbEase, terrainLimbEaseStart } from '../../../shared/previewParams'
 import { curveFactor, setLimbEase } from '../curve'
-import { limbEase, type LimbEase } from './limbEase'
+import { limbEase, localTerrainCeiling, updateGroundClearance, type GroundClearanceState, type LimbEase } from './limbEase'
 import { seaLevel } from '../seaLevel'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START } from './clipmapMicro'
 import { bicubicElevation } from './bicubic'
@@ -13,6 +13,7 @@ import { SMOOTH_FLAG, type ClipmapField } from './clipmapField'
 import type { TerrainData } from './generate'
 import type { TerrainMeshes } from './mesh'
 import { HeightSampler } from './sampler'
+import { rtinDrawn, rtinFinest, rtinOn } from './rtin/rtinParams'
 
 const CELL_OFFSETS = [0, -1, 1] as const
 
@@ -34,11 +35,16 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     field.update(data)
   }
   const lattice = createClipmapLattice()
+  // Inset meshes share this material and so this vertex layout (clipmapField.ts, insetFrame); rings carry zeros.
+  const insetFrameZero = new T.BufferAttribute(new Float32Array(lattice.grid.count * 4), 4)
   const rings: T.Mesh[] = []
   const cutover = new ClipmapCutover()
   let radius = RING_RADIUS, ringCount = 0, drawnCount = 0
   let apronStep = 0, apronX = 0, apronZ = 0
-  const spacingFor = (target: number) => data.cell / 2 ** Math.max(0, Math.round(Math.log2(data.cell / target)))
+  const spacingFor = (target: number) => {
+    const safeTarget = Number.isFinite(target) && target > 0 ? target : data.cell
+    return data.cell / 2 ** Math.max(0, Math.round(Math.log2(data.cell / safeTarget)))
+  }
   const reserveMeshes = () => {
     const smallest = spacingFor(0.5), half = data.size / 2
     const levels = 1 + Math.max(0, Math.ceil(Math.log2(half / ((RING_RADIUS - 2) * smallest))))
@@ -47,6 +53,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     while (rings.length < levels + 4 * tiles * tiles) {
       const geometry = new T.BufferGeometry()
       geometry.setAttribute('position', lattice.grid)
+      geometry.setAttribute('insetFrame', insetFrameZero)
       geometry.setIndex(lattice.index)
       // Covered preparation can warm every object's bindings with one parked triangle.
       geometry.setDrawRange(0, 3)
@@ -74,8 +81,11 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
   }
   let lastCell = -1, lastSpacing = -1, finest = data.cell
   const limb: LimbEase = { gain: 0, from: 0, to: 0 }
+  const groundClearance: GroundClearanceState = { initialized: false, groundY: 0, lastX: 0, lastZ: 0, lastMs: 0 }
+  const sampleHeight = (x: number, z: number) => sampler.heightAt(x, z)
   const updateLod = (camera: T.Vector3) => {
     const cx = camera.x, cz = camera.z
+    if (!Number.isFinite(cx) || !Number.isFinite(camera.y) || !Number.isFinite(cz)) return
     field.eye.value.set(cx, cz)
     const spacing = clipmapSpacing.value
     if (data.cell !== lastCell || spacing !== lastSpacing) {
@@ -92,15 +102,26 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     radius = cutover.radius
     field.morphBand.value.set(cutover.start, cutover.end)
     field.maxMorphStep.value = cap ? cap / 2 : 1e10
+    // Far terrain (#762, rtin/): the rings stop at the grid's own spacing, where they are exact; the
+    // last of them does not morph toward a coarser lattice that is no longer drawn, and there is no
+    // apron. Error-bounded chunks draw everything beyond.
+    // Only once the chunks are built (the terrain worker may still be on them): until then the
+    // rings reach the horizon as before.
+    const farMode = rtinOn.value > 0.5 && rtinDrawn.ready
+    if (farMode) field.maxMorphStep.value = data.cell / 2
     field.smooth.value = finest < data.cell ? 1 : 0
     field.finest.value = finest
     field.setMicroGain(finest <= 1 ? microDisplacement.value * microDisplacementScale.value : 0)
-    // The planet's outline from above (#607): 0 below the derived floor, so the ground is untouched.
-    // This is the flat world's triangle (ground effects and cords query it); the bend draws the ease.
+    // The planet's outline from above (#607, #762): 0 below the derived floor and while driving
+    // or skimming within LIMB_EASE_AGL_START m of local terrain, so mountain roads & elevated lakes
+    // never squash distant peaks. Broad footprint + exponential filter prevents cliff-edge snaps.
     const invR = curveFactor()
+    const rawGroundY = localTerrainCeiling(sampleHeight, cx, cz)
+    const groundHeight = updateGroundClearance(groundClearance, cx, cz, rawGroundY, clock())
     limbEase({
       radius: invR > 0 ? 1 / invR : Infinity, height: camera.y, halfTile: data.size * 0.5,
       relief: field.relief, strength: Number(terrainLimbEase.value), startDegrees: Number(terrainLimbEaseStart.value),
+      groundHeight,
     }, limb)
     // curve.ts draws everything standing on the land with it, and this clipmap's normals follow.
     setLimbEase(limb.gain, limb.from, limb.to)
@@ -112,10 +133,12 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     group.userData.morphStart = cutover.start
     const half = data.size / 2, ranges = lattice.rings.get(radius)!
     const previous = drawnCount
+    let nearReach = 0
+    let boxMinX = 0, boxMinZ = 0, boxMaxX = 0, boxMaxZ = 0
     drawnCount = ringCount = apronStep = 0
     for (let step = finest; ; step *= 2) {
       const covered = (radius - 2) * step >= half
-      if (!covered && step > field.maxMorphStep.value) {
+      if (!farMode && !covered && step > field.maxMorphStep.value) {
         // The terminal grid has no coarser parent. Align its hole to the child's
         // snapped edge, then extend at this exact spacing to both wrap boundaries.
         apronStep = step
@@ -136,9 +159,24 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
       }
       const trim = ringCount ? ringHole(cx, step) + 2 * ringHole(cz, step) : 4
       const range = ranges[trim]
-      place(step, snapRing(cx, step), snapRing(cz, step), range.start, range.count)
+      const ox = snapRing(cx, step), oz = snapRing(cz, step)
+      place(step, ox, oz, range.start, range.count)
       ringCount++
-      if (covered) break
+      if (covered || (farMode && step >= data.cell)) {
+        nearReach = (radius - 2) * step
+        const halfSpan = radius * step
+        boxMinX = ox - halfSpan; boxMinZ = oz - halfSpan
+        boxMaxX = ox + halfSpan; boxMaxZ = oz + halfSpan
+        break
+      }
+    }
+    field.farOn.value = farMode ? 1 : 0
+    field.farReach.value = farMode ? nearReach : 0
+    if (farMode) {
+      field.farBox.value.set(boxMinX, boxMinZ, boxMaxX, boxMaxZ)
+      field.farCollar.value = Math.max(0.6, Math.max(1, Number(rtinFinest.value) || 1) + 0.35)
+    } else {
+      field.farBox.value.set(0, 0, 0, 0)
     }
     for (let i = drawnCount; i < previous; i++) {
       rings[i].visible = false
@@ -222,6 +260,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     update(next) { for (const _ of updateSteps(next)) { /* synchronous rebuild */ } },
     setLodDistances() { /* spacing follows the graphics preset directly */ },
     heightAt(rawX, rawZ) {
+      if (!Number.isFinite(rawX) || !Number.isFinite(rawZ)) return 0
       const eyeX = field.eye.value.x, eyeZ = field.eye.value.y
       const size = data.size, half = size * 0.5
       const relX = rawX - eyeX, relZ = rawZ - eyeZ
@@ -265,6 +304,10 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
       for (let i = 0; i < drawnCount; i++) drawn += rings[i].geometry.drawRange.count / 3
       return { levels, drawn, full: 2 * (data.resolution - 1) ** 2 }
     },
-    dispose() { for (const ring of rings) ring.geometry.dispose(); field.dispose() },
+    dispose() {
+      setLimbEase(0, 0, 0)
+      for (const ring of rings) ring.geometry.dispose()
+      field.dispose()
+    },
   }
 }

@@ -10,6 +10,20 @@ describe('lobby totals footer', () => {
     expect(lobbyTotalsText(null, format)).toEqual({ online: '', today: 'Player totals unavailable' })
   })
 
+  it('shows the day alone while the live count recovers after a wake, through the real reader (#759)', () => {
+    const at = 100_000
+    const response = { version: 1, generatedAt: at, ttlMs: PRESENCE_TTL, byRecipe: [] }
+    const woken = lobbyPopulation(readPresence({ ...response, population: { today: 3 } }), at)
+    expect(woken).toEqual({ today: 3 })
+    expect(lobbyTotalsText(woken, format)).toEqual({ online: '', today: '3 players today' })
+    const recovered = lobbyPopulation(readPresence({ ...response, population: { online: 2, today: 3 } }), at)
+    expect(lobbyTotalsText(recovered, format)).toEqual({ online: '2 players online', today: '3 players today' })
+    // A malformed count is not shown as a number or a zero: the footer says the totals are unavailable.
+    const broken = lobbyPopulation(readPresence({ ...response, population: { online: 2, today: -3 } }), at)
+    expect(lobbyTotalsText(broken, format)).toEqual({ online: '', today: 'Player totals unavailable' })
+    expect(lobbyTotalsText(lobbyPopulation(readPresence({ ...response, population: {} }), at), format).today).toBe('Player totals unavailable')
+  })
+
   it('formats counts in the supplied locale and uses the singular for one player', () => {
     expect(lobbyTotalsText({ online: 1, today: 12345 }, format)).toEqual({
       online: '1 player online',

@@ -12,17 +12,30 @@
 
 /** A coordinate brought into [-size / 2, size / 2). */
 export function wrapCoord(v: number, size: number): number {
+  if (!Number.isFinite(v)) return 0
+  if (!(size > 0) || !Number.isFinite(size)) return v === 0 ? 0 : v
   const half = size * 0.5
-  if (v >= -half && v < half) return v
-  return v - size * Math.floor(v / size + 0.5)
+  if (v >= -half && v < half) return v === 0 ? 0 : v
+  let r = v - size * Math.floor(v / size + 0.5)
+  if (r >= half) r -= size
+  else if (r < -half) r += size
+  if (r >= half || r < -half) {
+    r = (((v + half) % size) + size) % size - half
+    if (r >= half || r < -half) r = 0
+  }
+  return r === 0 ? 0 : r
 }
 
 /** The image of coordinate `v` nearest to `ref`: within half a world of it. */
 export function nearestImage(v: number, ref: number, size: number): number {
+  if (!Number.isFinite(v)) return Number.isFinite(ref) ? (ref === 0 ? 0 : ref) : 0
+  if (!Number.isFinite(ref) || !(size > 0) || !Number.isFinite(size)) return v === 0 ? 0 : v
   const half = size * 0.5
   const d = v - ref
-  if (d >= -half && d < half) return v
-  return v - size * Math.floor(d / size + 0.5)
+  if (d >= -half && d < half) return v === 0 ? 0 : v
+  const shift = size * Math.floor(d / size + 0.5)
+  const r = Number.isFinite(shift) ? v - shift : ref + wrapCoord(d, size)
+  return r === 0 ? 0 : r
 }
 
 /** Shortest signed distance from `from` to `to` along one axis of the wrapping world. */
@@ -32,10 +45,11 @@ export function wrapDelta(from: number, to: number, size: number): number {
 
 /** Shortest distance between two points on the wrapping world. */
 export function wrapDistance(ax: number, az: number, bx: number, bz: number, size: number): number {
-  const half = size * 0.5
-  let dx = bx - ax
-  if (dx < -half || dx >= half) dx -= size * Math.floor(dx / size + 0.5)
-  let dz = bz - az
-  if (dz < -half || dz >= half) dz -= size * Math.floor(dz / size + 0.5)
-  return Math.sqrt(dx * dx + dz * dz)
+  const rx = bx - ax
+  const rz = bz - az
+  if (!Number.isFinite(rx) || !Number.isFinite(rz)) return Number.NaN
+  if (!(size > 0) || !Number.isFinite(size)) return Math.hypot(rx, rz)
+  const dx = wrapCoord(rx, size)
+  const dz = wrapCoord(rz, size)
+  return Math.hypot(dx, dz)
 }

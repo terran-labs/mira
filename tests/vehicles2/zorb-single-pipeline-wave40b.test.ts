@@ -147,8 +147,8 @@ describe('Wave 40B: unified single-pipeline zorb-shield (#151, #445)', () => {
       expect(pre).toHaveLength(1)
       expect(pre[0].material).toBe(zorb.mesh.material)
       expect((pre[0].material as THREE.Material).name).toBe('zorb-shield')
-      // Subsequent precompileMeshes() call is a no-op after the first covered draw.
-      expect([...warmSystem.precompileMeshes!()]).toEqual([])
+      // Subsequent precompileMeshes() call still yields the pooled shield for the live postChain draw (#408).
+      expect([...warmSystem.precompileMeshes!()]).toEqual(pre)
 
       const first = [...warmSystem.precompileFirstMeshes!()]
       const quality = [...warmSystem.precompileQualityMeshes!()]

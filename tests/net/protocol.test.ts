@@ -63,7 +63,7 @@ describe('protocol', () => {
 import { params } from '../../shared/params'
 import { applyRoomWorld, netSendRate } from '../../src/net/params'
 import { kothTargetScore, tagCooldown } from '../../src/modes/params'
-import { laserSpeed } from '../../src/weapons/params'
+import { laserSpeed } from '../../src/gear/params'
 
 describe('applyRoomWorld', () => {
   /** A room stored before `tag.cooldown` existed: it has every other world value. */

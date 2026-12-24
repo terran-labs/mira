@@ -5,6 +5,8 @@ import { params } from '../../shared/params'
 import { qualityProfile } from '../../src/core/quality'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
+import { SPECIES } from '../../src/world/terrain/forest'
+import { currentTerrainSettings, KIND_ALPINE } from '../../src/world/terrain/settings'
 import { apronGeometry } from '../../src/world/terrain/volcanics'
 import { buildBedTexture, createWaterSurface } from '../../src/world/water/surface'
 import { Underwater } from '../../src/world/water/underwater'
@@ -47,7 +49,7 @@ function buildWithFog(
 }
 
 describe('compile-time mobile water shader tier (#445, #151)', () => {
-  it('activates for sea, river, and still on mobile profile, unifies sea+river WGSL/GLSL into one native pipeline, and stays <= 48 KB', () => {
+  it('activates for sea, river, and still on mobile profile, unifies sea+river WGSL/GLSL into one native pipeline, and stays <= 50 KB', () => {
     const ground = { size: 200, heightAt: () => -20 }
     const geo = apronGeometry(ground, 100)
     const stillGeo = new THREE.PlaneGeometry(20, 20)
@@ -141,13 +143,14 @@ describe('compile-time mobile water shader tier (#445, #151)', () => {
       expect(mobileSeaGlsl.vertex).toBe(mobileRiverGlsl.vertex)
       expect(mobileSeaGlsl.fragment).toBe(mobileRiverGlsl.fragment)
 
-      // Mobile water FS WGSL with scene fog must stay compact (<= 48 KB and < 40% of desktop).
+      // Mobile water FS WGSL with scene fog must stay compact (<= 50 KB and < 40% of desktop). Raised from 48 KB for #785: the
+      // underside's Snell's window (ripples, Fresnel, dispersion) costs about 1.3 KB in f16; the base was 47.8 KB.
       console.log(
         `[mobile-water-tier] FS WGSL bytes (with Underwater+weatherFog): desktop-f16=${desktopF16.fragment.length} B, mobile-sea-f16=${mobileSeaF16.fragment.length} B, mobile-river-f16=${mobileRiverF16.fragment.length} B, mobile-still-f16=${mobileStillF16.fragment.length} B, mobile-sea-f32=${mobileSeaF32.fragment.length} B`,
       )
-      expect(mobileSeaF16.fragment.length).toBeLessThanOrEqual(48_000)
-      expect(mobileRiverF16.fragment.length).toBeLessThanOrEqual(48_000)
-      expect(mobileStillF16.fragment.length).toBeLessThanOrEqual(48_000)
+      expect(mobileSeaF16.fragment.length).toBeLessThanOrEqual(50_000)
+      expect(mobileRiverF16.fragment.length).toBeLessThanOrEqual(50_000)
+      expect(mobileStillF16.fragment.length).toBeLessThanOrEqual(50_000)
       expect(mobileSeaF16.fragment.length).toBeLessThan(desktopF16.fragment.length * 0.4)
     } finally {
       geo.dispose()
@@ -159,4 +162,78 @@ describe('compile-time mobile water shader tier (#445, #151)', () => {
       mobileStill.material.dispose()
     }
   }, 60_000)
+})
+
+it.each([['Mobile', 1], ['Desktop', 2]] as const)('builds %s Sierra water with a packed canopy and scene fog', (tier, profile) => {
+  params.set(qualityProfile.def.id, profile)
+  const lake = createWaterSurface('sea', true)
+  const size = 32, resolution = 9
+  const heightAt = (_x: number, z: number) => z / 4
+  const heights = Float32Array.from({ length: resolution ** 2 }, (_, i) => Math.floor(i / resolution) - 4)
+  const bed = buildBedTexture({ heights, resolution, size }, 0)
+  const geometry = apronGeometry({ size, heightAt }, 16)
+  try {
+    if (!lake.setCanopy) throw new Error('The lake water material did not expose its canopy binding')
+    lake.setBed(bed)
+    lake.setCanopy({
+      size,
+      settings: { ...currentTerrainSettings(), kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 4, treeCover: 1 },
+      trees: new Float32Array([
+        0, 2, 8, 1, SPECIES.alpineFir,
+        8, 1, 4, 1, SPECIES.bush,
+      ]),
+    })
+    const mesh = new THREE.Mesh(geometry, lake.material)
+    const encoder = new TextEncoder()
+    for (const [label, language, Builder, f16] of [
+      ['WGSL f16', 'wgsl', THREE.WGSLNodeBuilder, true],
+      ['WGSL f32', 'wgsl', THREE.WGSLNodeBuilder, false],
+      ['GLSL', 'glsl', THREE.GLSLNodeBuilder, false],
+    ] as const) {
+      const { vertex, fragment } = buildWithFog(mesh, Builder, f16)
+      console.log(`[sierra-water] ${tier} ${label}: vertex=${encoder.encode(vertex).byteLength} B, fragment=${encoder.encode(fragment).byteLength} B`)
+      expect(shaderScopeErrors(vertex, fragment, language), `${tier} Sierra ${label}`).toEqual([])
+    }
+  } finally {
+    geometry.dispose()
+    lake.material.dispose()
+    bed.texture.dispose()
+  }
+})
+
+it.each([['Mobile', 1], ['Desktop', 2]] as const)('builds %s calm inland lake water (river at its own height) with a packed canopy and scene fog (#762)', (tier, profile) => {
+  params.set(qualityProfile.def.id, profile)
+  const lake = createWaterSurface('river', true, true)
+  const size = 32, resolution = 9
+  const heightAt = (_x: number, z: number) => z / 4
+  const heights = Float32Array.from({ length: resolution ** 2 }, (_, i) => Math.floor(i / resolution) - 4)
+  const bed = buildBedTexture({ heights, resolution, size }, 0)
+  const geometry = apronGeometry({ size, heightAt }, 16)
+  try {
+    if (!lake.setCanopy) throw new Error('The lake water material did not expose its canopy binding')
+    lake.setBed(bed)
+    lake.setCanopy({
+      size,
+      settings: { ...currentTerrainSettings(), kind: KIND_ALPINE, alpineAscent: 1, alpineRelief: 4, treeCover: 1 },
+      trees: new Float32Array([
+        0, 2, 8, 1, SPECIES.alpineFir,
+        8, 1, 4, 1, SPECIES.bush,
+      ]),
+    })
+    const mesh = new THREE.Mesh(geometry, lake.material)
+    const encoder = new TextEncoder()
+    for (const [label, language, Builder, f16] of [
+      ['WGSL f16', 'wgsl', THREE.WGSLNodeBuilder, true],
+      ['WGSL f32', 'wgsl', THREE.WGSLNodeBuilder, false],
+      ['GLSL', 'glsl', THREE.GLSLNodeBuilder, false],
+    ] as const) {
+      const { vertex, fragment } = buildWithFog(mesh, Builder, f16)
+      console.log(`[calm-lake-water] ${tier} ${label}: vertex=${encoder.encode(vertex).byteLength} B, fragment=${encoder.encode(fragment).byteLength} B`)
+      expect(shaderScopeErrors(vertex, fragment, language), `${tier} calm lake ${label}`).toEqual([])
+    }
+  } finally {
+    geometry.dispose()
+    lake.material.dispose()
+    bed.texture.dispose()
+  }
 })

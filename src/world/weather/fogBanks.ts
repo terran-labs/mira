@@ -6,7 +6,10 @@
 import * as THREE from 'three/webgpu'
 import { renderGroup, texture, uniform } from 'three/tsl'
 import { params } from '../../../shared/params'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import type { Terrain } from '../Terrain'
+import type { TerrainData } from '../terrain/generate'
+import { ALPINE_VALLEY_START, alpineAscentActive } from '../terrain/alpineValley'
 import { seaLevel } from '../seaLevel'
 import type { FogBanksInput } from './fog'
 import { FOG_BANK_DENSITY, FOG_BANK_GLOW, FOG_MAP_CELLS, type FogMap, buildFogMap, createFogMapTexture, fogAllDay, fogBankDetail, fogBankHeight, fogBanks, fogCoast, fogHourWeights, fogValley, sampleFogMap, writeFogMap } from './fogMap'
@@ -96,6 +99,7 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
     lastCamX = NaN; lastCamZ = NaN; lastHadSample = false; lastHour = NaN
     const ground = {
       size: terrain.size,
+      freshwaterBasin: terrain.isFreshwaterSea?.() ?? false,
       heightAt: (x: number, z: number) => terrain.heightAt(x, z),
       liquidAt: (x: number, z: number) => terrain.liquidKindAt?.(x, z) ?? null,
     }
@@ -103,7 +107,14 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
     // The spawn pads: the first eight players each get their own (terrain/spawn.ts).
     const pads: { x: number; z: number }[] = []
     for (let i = 0; i < 8; i++) { const p = terrain.spawnPoint?.(i)?.position; if (p) pads.push({ x: p.x, z: p.z }) }
-    map = buildFogMap(ground, seaLevel(), Number(params.get('world.seed')?.value ?? 0), FOG_MAP_CELLS, pads)
+    // ProceduralTerrain exposes the generated route. Placeholder terrains have no plan.
+    const data = (terrain as Terrain & { data?: TerrainData }).data
+    const sea = seaLevel()
+    const lake = data && alpineAscentActive(data) ? data.alpineAscent?.lake : undefined
+    const mistLake = lake && lake.surface > sea + 0.02 ? lake : undefined
+    const arrival = mistLake ? terrain.materializationPoint?.().position ?? ALPINE_VALLEY_START : undefined
+    const ascent = mistLake && arrival ? { lake: mistLake, arrivals: [arrival, ALPINE_VALLEY_START] } : undefined
+    map = buildFogMap(ground, sea, Number(params.get('world.seed')?.value ?? 0), FOG_MAP_CELLS, pads, ascent)
     writeFogMap(tex, map)
     invSize.value = 1 / map.size
   }
@@ -117,7 +128,7 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
 
   const banks: FogBanks = {
     input: { map: mapNode, weights, invSize, height, invHeight, detail, atCamera, glow, bridge, invBridgeReach, bridgeAtCamera },
-    refreshMap() { if (map) { writeFogMap(tex, map); lastHadSample = false } },
+    refreshMap() { if (map && !disposed) { writeFogMap(tex, map); lastHadSample = false } },
     get map() { return map },
     get pending() { return pending },
     ensureBuilt,
@@ -129,19 +140,23 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
       build()
     },
     update(hour, camera, sunY = 1, cloudBase = 300) {
+      if (disposed) return
       if (pending) ensureBuilt()
+      const safeHour = Number.isFinite(hour) ? hour : 12
+      const safeSunY = Number.isFinite(sunY) ? sunY : 1
+      const safeCloudBase = Number.isFinite(cloudBase) ? cloudBase : 300
       const rawAir = atmosphereValue()
-      const air = rawAir < 0 ? 0 : rawAir > 2.5 ? 2.5 : rawAir
+      const air = Number.isFinite(rawAir) ? (rawAir < 0 ? 0 : rawAir > 2.5 ? 2.5 : rawAir) : 0
       const banksVal = fogBanks.value
       const allDayVal = fogAllDay.value
       const coastVal = fogCoast.value
       const valleyVal = fogValley.value
       const hVal = fogBankHeight.value
       const detailVal = map ? fogBankDetail.value : 0
-      if (sunY !== lastSunY) {
-        lastSunY = sunY
+      if (safeSunY !== lastSunY) {
+        lastSunY = safeSunY
         // Lit by day: brighter than the haze while the sun is up, as the haze itself at night.
-        const rawDay = (sunY + 0.05) * 5
+        const rawDay = (safeSunY + 0.05) * 5
         const day = rawDay < 0 ? 0 : rawDay > 1 ? 1 : rawDay
         glow.value = 1 + FOG_BANK_GLOW * day * day * (3 - 2 * day)
       }
@@ -155,16 +170,16 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
         detail.value = detailVal
       }
       if (
-        hour !== lastHour || air !== lastAir || banksVal !== lastBanks || postCloudFogBridge.value !== lastBridgeOn ||
+        safeHour !== lastHour || air !== lastAir || banksVal !== lastBanks || postCloudFogBridge.value !== lastBridgeOn ||
         allDayVal !== lastAllDay || coastVal !== lastCoast || valleyVal !== lastValley
       ) {
-        lastHour = hour; lastAir = air; lastBanks = banksVal
+        lastHour = safeHour; lastAir = air; lastBanks = banksVal
         lastAllDay = allDayVal; lastCoast = coastVal; lastValley = valleyVal
         const strength = banksVal * air * FOG_BANK_DENSITY
         let wCoast = 0
         let wValley = 0
         if (strength > 0) {
-          const w = fogHourWeights(hour, allDayVal, hourWeights)
+          const w = fogHourWeights(safeHour, allDayVal, hourWeights)
           wCoast = strength * coastVal * w.coast
           wValley = strength * valleyVal * w.valley
         }
@@ -179,9 +194,9 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
         }
         lastWeightSum = wCoast + wValley + wBridge
       }
-      const reach = bridgeReach(cloudBase, hVal)
+      const reach = bridgeReach(safeCloudBase, hVal)
       if (reach !== lastReach) { lastReach = reach; invBridgeReach.value = 1 / reach }
-      if (map && lastWeightSum > 0.0001) {
+      if (map && lastWeightSum > 0.0001 && Number.isFinite(camera.x) && Number.isFinite(camera.z)) {
         if (!lastHadSample || camera.x !== lastCamX || camera.z !== lastCamZ) {
           lastCamX = camera.x; lastCamZ = camera.z; lastHadSample = true
           sampleFogMap(map, camera.x, camera.z, sample)
@@ -195,7 +210,7 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
         bridgeAtCamera.value = 0
       }
     },
-    dispose() { disposed = true; pending = false; revision++; stopCoastChange(); unsubscribe(); tex.dispose(); if (active === banks) active = null },
+    dispose() { disposed = true; pending = false; revision++; stopCoastChange(); unsubscribe(); deferTextureDispose(tex); if (active === banks) active = null },
   }
   active = banks
   return banks

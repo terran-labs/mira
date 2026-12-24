@@ -7,15 +7,18 @@ import {
   inverseSqrt, max, min, mix, passTexture, screenCoordinate,
   select, smoothstep, texture, uniform, uv, vec2, vec4, wgslFn,
 } from 'three/tsl'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { curveFactor } from '../../world/curve'
 import type { CloudInputs } from '../../world/Environment'
 import { deckThickness, strataFor } from './cloudLook'
+import { rgbToYCoCg, yCoCgToRgb } from './temporalColor'
 import { cloudDeckRayLimit } from './cloudOrbit'
 import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postCloudFarSmooth, postCloudFreshSmooth, postCloudJitterTurn, postCloudSkyHistory, postCloudTemporalBlend } from './params'
 
 type N = any
 type CameraNodes = { projInv: N; prevClipFromView: N; camPos: N; camWorld: N }
+type HistoryOptions = { chromaClamp?: boolean }
 
 /** The march's sub-step phase for pixel (x, y) on frame 0: a 2x2 Bayer cell, {0, 0.25, 0.5, 0.75} (cloudMarchJitter's CPU twin). */
 export function cloudJitterPhase(x: number, y: number): number {
@@ -166,7 +169,14 @@ export class CloudTemporal extends Node {
   private read = 0
   private initialized = false
 
-  constructor(private readonly current: N, private readonly depth: N, private readonly camera: CameraNodes, private readonly scale: number, private readonly clouds: CloudInputs) {
+  constructor(
+    private readonly current: N,
+    private readonly depth: N,
+    private readonly camera: CameraNodes,
+    private readonly scale: number,
+    private readonly clouds: CloudInputs,
+    private readonly options: HistoryOptions = {},
+  ) {
     super('vec4')
     for (const rt of this.targets) {
       rt.texture.type = HalfFloatType
@@ -229,6 +239,14 @@ export class CloudTemporal extends Node {
       const dp = this.depthProj
       return clamp(dp.x.mul(cz).add(dp.z).negate().div(dp.y.mul(cz).add(dp.w)), 0, depthRange)
     }
+    const { chromaClamp } = this.options
+    // The transform is linear. Convert the sum once, but each tap before
+    // squaring. Alpha retains its own mean and variance in either space.
+    const channels = (c: N): N => chromaClamp ? vec4(rgbToYCoCg(c.rgb), c.a).toVar() : c
+    const squared = (c: N): N => {
+      const value = channels(c)
+      return value.mul(value)
+    }
     const sampleDepthFn = (at: N) => this.depth.sample(at).level(0).r
     // Keep depthNode and fragmentNode self-contained (never call .toVar() in outer Node.setup()):
     // outer .toVar() statements attach to the caller's RenderPipeline flow and leak dead full-res
@@ -261,7 +279,7 @@ export class CloudTemporal extends Node {
         // Separable [1,2,1]x[1,2,1] tent weights (centre 4, sides 2, corners 1): zero gain at the horizontal,
         // vertical and diagonal checkerboard frequencies the 2x2 jitter leaves, and sharper edges than a box
         // (#556). Taken every frame, history or not; near cloud uses it, far cloud keeps its own pixel (below).
-        const sum = now.mul(4).toVar(), squares = now.mul(now).mul(4).toVar(), count = float(4).toVar()
+        const sum = now.mul(4).toVar(), squares = squared(now).mul(4).toVar(), count = float(4).toVar()
         // Depth-gate the 3x3 neighborhood through one Loop body: strictly reject sky vs terrain across
         // silhouettes while permitting continuous slopes (#509).
         Loop(8, ({ i }) => {
@@ -281,7 +299,7 @@ export class CloudTemporal extends Node {
           If(accept, () => {
             const tap = this.current.sample(tapUv).level(0).toVar()
             sum.addAssign(tap.mul(w))
-            squares.addAssign(tap.mul(tap).mul(w))
+            squares.addAssign(squared(tap).mul(w))
             count.addAssign(w)
           })
         })
@@ -339,16 +357,22 @@ export class CloudTemporal extends Node {
             const keep = skyKept.and(sameSkyHistory(previous, farPlane))
               .or(skyKept.not().and(compatibleCloudDepth(previous, expected)))
             If(keep, () => {
-              const histSample = this.history.sample(prevUv).level(0)
+              const histSample = channels(this.history.sample(prevUv).level(0))
+              const source = channels(spatial)
+              let blended: N
               if (useF16) {
-                result.assign(cloudTemporalResolveF16({
-                  spatialIn: spatial, sumIn: sum, sqIn: squares, countIn: count,
+                blended = cloudTemporalResolveF16({
+                  spatialIn: source, sumIn: channels(sum), sqIn: squares, countIn: count,
                   histIn: histSample, nearIn: near, weightIn: this.weight, gammaIn: this.gamma,
-                }))
+                })
               } else {
-                const history = clipCloudHistory(histSample, mean, squares.mul(invCount), this.gamma)
-                result.assign(mix(spatial, history, this.weight.mul(float(1).sub(near.mul(1 - CLOUD_NEAR_KEEP)))))
+                const history = clipCloudHistory(histSample, channels(mean), squares.mul(invCount), this.gamma)
+                blended = mix(source, history, this.weight.mul(float(1).sub(near.mul(1 - CLOUD_NEAR_KEEP))))
               }
+              if (chromaClamp) {
+                const c = blended.toVar()
+                result.assign(vec4(yCoCgToRgb(c.rgb), c.a))
+              } else result.assign(blended)
             })
           })
           })
@@ -360,7 +384,11 @@ export class CloudTemporal extends Node {
   }
 
   dispose(): void {
-    for (const rt of this.targets) rt.dispose()
+    for (const rt of this.targets) {
+      deferTextureDispose(rt.depthTexture)
+      deferTextureDispose(rt)
+    }
+    this.quad.dispose()
     this.material.dispose()
     super.dispose()
   }

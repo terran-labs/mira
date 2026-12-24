@@ -6,7 +6,7 @@ import type { CoveredWarm, Game, System } from '../../src/core/Game'
 import { drawPlayerVehicleWarm } from '../../src/vehicles/PlayerVehicleWarm'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { warmZorbShields } from '../../src/vehicles/zorb'
-import { warmGear } from '../../src/weapons/warm'
+import { warmGear } from '../../src/gear/warm'
 
 it('submits independent actors, gear and shields together and retries only unconfirmed poses', async () => {
   const scene = new Scene(), camera = new PerspectiveCamera(), systems: System[] = []

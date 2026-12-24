@@ -1,0 +1,159 @@
+import { beforeAll, expect, it } from 'vitest'
+import { Box3, Ray, Scene, Triangle, Vector3 } from 'three/webgpu'
+import { initPhysics, RAPIER } from '../../src/core/physics'
+import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
+import { overlapsCylinder } from '../../src/world/architecture/supportClearance'
+import { PAD_DECK_RADIUS } from '../../src/world/terrain/roadConstants'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { featured } from '../../src/world/architecture/featuredBase'
+import { groundFeatures } from '../../src/world/architecture/siteGrading'
+import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
+import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { materializationPointOf } from '../../src/world/terrain/spawn'
+import { cleanRecipeId } from '../../shared/recipes'
+
+beforeAll(initPhysics)
+
+it('checks the pad edge only where a sloping face crosses vehicle height', () => {
+  const r = PAD_DECK_RADIUS
+  const blocked = (x: number) => overlapsCylinder(
+    [[x, 0, -2], [x, 0, 2], [x + 2, 2, 0]], 0, 0, r, 0.35, 2.5,
+  )
+  expect(blocked(r - 0.2)).toBe(false)
+  expect(blocked(r - 0.5)).toBe(true)
+})
+
+it.each(lobbyOrbitPlanets())('faces a reachable base ramp when dropping into $label', recipe => {
+  const biome = cleanRecipeId(recipe.id)!
+  const data = generateTerrain(canonicalSeed(biome), { ...settingsForRecipe(recipe), spaceBases: 2 })
+  const sampler = new HeightSampler(data)
+  const pad = materializationPointOf(sampler)
+  const floor = sampler.heightAt(pad.x, pad.z)
+  // The luminous rings are only a few centimetres above the ground.
+  let relief = 0
+  for (let r = PAD_DECK_RADIUS; r > 0; r -= 0.5) {
+    for (let i = 0; i < 48; i++) {
+      const a = i * Math.PI / 24
+      const h = sampler.heightAt(pad.x + r * Math.cos(a), pad.z + r * Math.sin(a))
+      relief = Math.max(relief, Math.abs(h - floor))
+    }
+  }
+  expect(relief, 'terrain crosses the flat arrival disc').toBeLessThan(0.02)
+  const site = data.spaceBases?.[0]
+  expect(site?.featured?.design).toBe(featured[biome])
+  if (!site?.plan) throw Error('Missing fitted district')
+  const { plan, detail, name } = gardenDesign(biome, site.plan)
+  expect(name).toBeTruthy()
+  const c = Math.cos(site.yaw), s = Math.sin(site.yaw)
+  const ground = (x: number, z: number) =>
+    sampler.heightAt(site.x + x * c + z * s, site.z - x * s + z * c) - site.y
+  const { collider } = buildSpaceBaseGeometry(plan, 1, true, ground, detail)
+  const { meshes } = buildSpaceBaseGeometry(plan, 0, false, ground, detail)
+  // On Moon the avenue was physically clear but rendered over the vehicle.
+  // Like the terrain, the road must take the curve at each vertex.
+  if (biome === 'moon') {
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    const bases = new SpaceBaseSystem(new Scene(), world, sampler)
+    try {
+      const [road] = bases.precompileMeshes()
+      expect(road).toBeDefined()
+      for (let o = road.parent; o; o = o.parent) expect(o.userData.rigidCurveRoot).not.toBe(true)
+    } finally {
+      bases.dispose()
+      world.free()
+    }
+  }
+  if (biome === 'swamp') {
+    for (const p of plan.primitives) {
+      if (p.kind !== 'spire' || p.y < 1.5) continue
+      const ring = plan.primitives.find(d => d.kind === 'deck' && d.innerRadius && d.y === p.y)
+      if (ring?.kind !== 'deck') continue
+      // A structural face bridges the space between the shaft and the upper deck.
+      const v = meshes.trim.positions
+      let joined = false
+      for (let i = 0; i < v.length && !joined; i += 9) {
+        let rim = false, shaft = false
+        for (let j = i; j < i + 9; j += 3) {
+          if (v[j + 1] < p.y - ring.thickness || v[j + 1] > p.y) continue
+          rim ||= Math.hypot(v[j] - ring.x, v[j + 2] - ring.z) < ring.radius
+          shaft ||= Math.hypot(v[j] - p.x, v[j + 2] - p.z) < p.baseRadius
+        }
+        joined = rim && shaft
+      }
+      expect(joined, 'beacon floats beyond the ring').toBe(true)
+    }
+  }
+  expect(collider.guards?.indices.length).toBeGreaterThan(0)
+
+  // Check the actual rotated ramp mouth, including which way the driver faces.
+  const dx = Math.sin(pad.heading), dz = Math.cos(pad.heading)
+  const entrances = groundFeatures(plan).ramps.map(({ toe: [u, v], dir, halfWidth }) => {
+    const x = pad.x - (site.x + u * c + v * s)
+    const z = pad.z - (site.z - u * s + v * c)
+    return { ahead: x * dx + z * dz, lateral: Math.abs(x * dz - z * dx), halfWidth,
+      aligned: (dir[0] * c + dir[1] * s) * dx + (dir[1] * c - dir[0] * s) * dz }
+  })
+  const mouth = entrances.find(p => p.ahead > 0 && p.lateral < p.halfWidth && p.aligned > 0.99)
+  if (!mouth) throw Error('Arrival does not face a ramp')
+  // A clear centreline alone misses a guard or support that clips one side.
+  const lane = new Box3(new Vector3(-1, 0.35, -2), new Vector3(1, 2.5, mouth.ahead))
+  const face = new Triangle()
+  const xyz = (v: Vector3): [number, number, number] => [v.x, v.y, v.z]
+  const approach = new Box3(new Vector3(-1, -1, -2), new Vector3(1, 1, mouth.ahead + 1))
+  const physical: Triangle[] = [], rendered: Triangle[] = []
+  const disc = new Box3(new Vector3(-PAD_DECK_RADIUS, 0.35, -PAD_DECK_RADIUS),
+    new Vector3(PAD_DECK_RADIUS, 2.5, PAD_DECK_RADIUS))
+  const visible = [meshes.deck, meshes.trim].map(m => ({ vertices: m.positions, indices: m.indices }))
+  for (const mesh of [collider, collider.guards!, ...visible]) {
+    const vertex = (v: Vector3, i: number) => {
+      v.fromArray(mesh.vertices, 3 * mesh.indices[i])
+      const x = site.x + v.x * c + v.z * s, z = site.z - v.x * s + v.z * c
+      v.set((x - pad.x) * dz - (z - pad.z) * dx, site.y + v.y - floor,
+        (pad.x - x) * dx + (pad.z - z) * dz)
+    }
+    for (let i = 0; i < mesh.indices.length; i += 3) {
+      vertex(face.a, i)
+      vertex(face.b, i + 1)
+      vertex(face.c, i + 2)
+      if (approach.intersectsTriangle(face)) {
+        if (mesh === collider) physical.push(face.clone())
+        else if (mesh !== collider.guards) rendered.push(face.clone())
+      }
+      if (lane.intersectsTriangle(face)) throw Error('Base crosses the arrival lane')
+      if (disc.intersectsTriangle(face) && overlapsCylinder(
+        [xyz(face.a), xyz(face.b), xyz(face.c)], 0, 0, PAD_DECK_RADIUS, disc.min.y, disc.max.y,
+      )) {
+        const layer = mesh === collider ? 'collider' : mesh === collider.guards ? 'guard' : 'road'
+        throw Error(`Arrival disc hits ${layer} face ${i / 3} at ${JSON.stringify(face)}`)
+      }
+    }
+  }
+  const ray = new Ray(new Vector3(), new Vector3(0, -1, 0))
+  const hit = new Vector3()
+  const surface = (faces: Triangle[], h: number) => {
+    for (const t of faces) {
+      if (ray.intersectTriangle(t.a, t.b, t.c, false, hit)) h = Math.max(h, hit.y)
+    }
+    return h
+  }
+  let separation = 0, step = 0
+  for (const side of [-1, 0, 1]) {
+    let previous = 0
+    for (let d = -2; d <= mouth.ahead + 1; d += 0.25) {
+      const height = sampler.heightAt(pad.x - d * dx + side * dz, pad.z - d * dz - side * dx)
+      if (height <= Number(recipe.values['world.lavaAltitude'] ?? 0)) throw Error('Wet arrival')
+      ray.origin.set(side, 1, d)
+      const contact = surface(physical, height - floor)
+      separation = Math.max(separation, Math.abs(surface(rendered, height - floor) - contact))
+      step = Math.max(step, Math.abs(contact - previous))
+      previous = contact
+    }
+  }
+  // Allow the thin asphalt decal, but no floating road or curb across the ramp mouth.
+  expect(separation).toBeLessThan(0.05)
+  expect(step).toBeLessThan(0.2)
+}, 15000)

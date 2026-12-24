@@ -66,7 +66,7 @@ describe('the Cyber truck is a preview', () => {
     expect(cleanKind('cyber')).toBe('cyber')
   })
 
-  it('is offered in the switcher only to authenticated admins while vehicles.newTrucks is on, with config 0 as default', () => {
+  it('is offered in the switcher to every player beside Omega while vehicles.newTrucks is on, with config 0 as default', () => {
     expect(params.get('vehicles.newTrucks')?.def.default).toBe(1)
     // Explicitly disabled: hidden remotely and in switcher.
     params.set('vehicles.newTrucks', 0)
@@ -75,15 +75,18 @@ describe('the Cyber truck is a preview', () => {
     expect(playVehicles().some(v => v.id === 'cyber')).toBe(false)
     expect(sanitizeVehicleChoice({ vehicleKind: 'cyber' }).vehicleKind).toBe('buggy-syn3h')
     expect(canonicalVehicleKind('cyber')).toBe('buggy')
-    // Default (on), regular player (not creator/admin): remote trucks render, but switcher hides them.
+    // Default (on), regular player (not creator/admin, #450): offered beside Omega with Standard (0) as default.
     params.set('vehicles.newTrucks', 1)
     setCreatorSession(false)
     expect(isVehicleAvailable('cyber')).toBe(true)
-    expect(isVehicleSelectable('cyber')).toBe(false)
-    expect(playVehicles().some(v => v.id === 'cyber')).toBe(false)
-    expect(sanitizeVehicleChoice({ vehicleKind: 'cyber' }).vehicleKind).toBe('buggy-syn3h')
+    expect(isVehicleSelectable('cyber')).toBe(true)
+    const ids = playVehicles().map(v => v.id)
+    expect(ids.indexOf('cyber')).toBe(ids.indexOf('omega') - 1)
+    const guestSaved = sanitizeVehicleChoice({ vehicleKind: 'cyber' })
+    expect(guestSaved.vehicleKind).toBe('cyber')
+    expect(vehicleConfigFor(guestSaved, 'cyber')).toBe(0)
     expect(canonicalVehicleKind('cyber')).toBe('cyber')
-    // Authenticated admin/creator: offered in switcher with Standard (0) as default.
+    // Authenticated admin/creator: offered the same way.
     setCreatorSession(true)
     expect(isVehicleSelectable('cyber')).toBe(true)
     expect(playVehicles().some(v => v.id === 'cyber')).toBe(true)
@@ -439,17 +442,24 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     expect(axes(nose({ x: -1 }).v).forward.x).toBeLessThan(-0.2)
   })
 
-  it('in the air Space lifts along the truck\'s own up, so a rolled truck is pushed sideways', () => {
+  it('in the air Space boosts along the nose and Shift lifts along belly +Y, so a rolled truck lifts sideways (#778)', () => {
+    const boosted = airborne()
+    const vz0 = boosted.v.body.linvel().z
+    boosted.input.state.special = true
+    boosted.h.step(boosted.v, 30)
+    expect(boosted.v.thrusterMode).toBe('boost')
+    expect(boosted.v.body.linvel().z).toBeLessThan(vz0 - 2)
+
     const level = airborne(), rolled = airborne()
     rolled.input.state.w = 1
     rolled.h.step(rolled.v, 25)
     rolled.input.state.w = 0
     const vy0 = level.v.body.linvel().y
-    level.input.state.special = true; rolled.input.state.special = true
+    level.input.state.brakes = true; rolled.input.state.brakes = true
     level.h.step(level.v, 30); rolled.h.step(rolled.v, 30)
     expect(level.v.thrusterMode).toBe('lift')
     expect(level.v.body.linvel().y).toBeGreaterThan(vy0 + 2)
-    // Rolled right, the lift's sideways share pushes toward +X.
+    // Rolled right, belly lift's sideways share pushes toward +X.
     expect(rolled.v.body.linvel().x).toBeGreaterThan(1)
   })
 

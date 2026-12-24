@@ -31,6 +31,7 @@ export function paintedInset(rect: DOMRect, clip: string, sx: number, sy: number
   const l = sides[3] ?? r
   const left = parseInsetLength(l, rect.width, sx), right = parseInsetLength(r, rect.width, sx)
   const top = parseInsetLength(t, rect.height, sy), bottom = parseInsetLength(b, rect.height, sy)
+  if (!Number.isFinite(left) || !Number.isFinite(right) || !Number.isFinite(top) || !Number.isFinite(bottom)) return rect
   return new DOMRect(rect.left + left, rect.top + top,
     Math.max(0, rect.width - left - right), Math.max(0, rect.height - top - bottom))
 }
@@ -60,12 +61,22 @@ export class GlassMotionClock {
   get active(): boolean { return this.running.size > 0 }
 
   advance(now: number): boolean {
-    if (this.running.size === 0) return false
+    if (this.running.size === 0 || !Number.isFinite(now)) return false
     for (const [animation, state] of this.running) {
       if (animation.playState === 'paused') {
+        const target = (animation.effect as KeyframeEffect | null)?.target
+        if (target && 'isConnected' in target && !target.isConnected) {
+          this.running.delete(animation)
+          continue
+        }
+        if (!(animation.playbackRate > 0) || !Number.isFinite(animation.playbackRate)) {
+          animation.play()
+          this.running.delete(animation)
+          continue
+        }
         const time = state.initial + (now - state.start) * animation.playbackRate
         if (time < state.end) { animation.currentTime = time; continue }
-        animation.finish()
+        try { animation.finish() } catch { animation.play() }
       }
       this.running.delete(animation)
     }

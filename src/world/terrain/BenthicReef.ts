@@ -33,7 +33,8 @@ import { registerPrePassSkip } from '../../core/prePassSkip'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { waterClarity } from '../water/params'
-import { CRYSTAL, crystalGlow, crystalOpacityNode, mineralGlow, polypGlow, wakeFlare } from './bioGlow'
+import { CRYSTAL, crystalGlow, crystalOpacityNode, exciteBioGlow, mineralGlow, polypGlow, wakeFlare } from './bioGlow'
+import { emitFaunaFlash } from '../water/AbyssalFauna'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { hasMarsOceans, worldSeaKind } from './settings'
@@ -830,6 +831,7 @@ export class BenthicReef implements System {
   private drawDistance = 260
   private requestedDrawDistance = 260
   private warmMeshes: THREE.InstancedMesh[] = []
+  private disposed = false
   count = 0
 
   constructor(
@@ -1090,7 +1092,7 @@ export class BenthicReef implements System {
    */
   private rebuilding = false
   rebuild(): void {
-    if (this.rebuilding) return
+    if (this.disposed || this.rebuilding) return
     this.rebuilding = true
     try { this.plant() } finally { this.rebuilding = false }
   }
@@ -1329,6 +1331,7 @@ export class BenthicReef implements System {
 
   /** Keep each collider on the tile image nearest the player (`keepSeam()`), streaming nearby specs when enabled. */
   syncColliders(px: number, pz: number): void {
+    if (this.disposed || !Number.isFinite(px + pz)) return
     if (!this.built) {
       this.lastSyncX = px
       this.lastSyncZ = pz
@@ -1430,6 +1433,8 @@ export class BenthicReef implements System {
     }
   }
 
+  private lastBumpGlow = -Infinity
+
   /**
    * A vehicle brushing through soft growth (antlers, fans, anemones) is held back a little: a
    * drag on its level velocity, firmer low on a form than at its tips, only where the growth is
@@ -1438,7 +1443,7 @@ export class BenthicReef implements System {
    * but physics moves a player). Stony corals are firm static colliders and need nothing here.
    */
   interact(body: RAPIER.RigidBody, dt: number): void {
-    if (!this.brushEnabled || this.softCount === 0 || !(dt > 0) || !body.isDynamic()) return
+    if (this.disposed || !this.brushEnabled || this.softCount === 0 || !(dt > 0 && Number.isFinite(dt)) || !body.isDynamic()) return
     const strength = waterPlantWake.value > 0 ? Math.max(0, Math.min(2, reefBrushDrag.value)) : 0
     if (!(strength > 0)) return
     const p = body.translation()
@@ -1449,6 +1454,7 @@ export class BenthicReef implements System {
     const ix0 = Math.floor((p.x - R + half) / cell), ix1 = Math.floor((p.x + R + half) / cell)
     const iz0 = Math.floor((p.z - R + half) / cell), iz1 = Math.floor((p.z + R + half) / cell)
     let share = 0
+    let bumpGlow = 0, bumpX = 0, bumpY = 0, bumpZ = 0
     const spring = Math.max(0, Math.min(2, reefSpring.value))
     const v0 = spring > 0 ? body.linvel() : null, mass = spring > 0 ? body.mass() : 0
     for (let iz = iz0; iz <= iz1; iz++) {
@@ -1472,6 +1478,7 @@ export class BenthicReef implements System {
           if (!(gap < f.reach)) continue
           const depth = Math.min(1, (f.reach - Math.max(0, gap)) / f.reach)
           const up = f.height > 0 ? (pr.y - f.y) / f.height : 0
+          if (depth > bumpGlow) { bumpGlow = depth; bumpX = pr.x; bumpY = pr.y; bumpZ = pr.z }
           if (v0) {
             // A spring out of the form at the height it is pressed, and a drag (issue 533).
             const force = shaftContact('softReef', up, f.reach - gap, f.reach, dx, dz, v0.x, v0.y, v0.z, dt, spring * strength * f.firm, this.springForce)
@@ -1484,6 +1491,15 @@ export class BenthicReef implements System {
           }
           share += depth * (1 - 0.6 * up) * f.firm
         }
+      }
+    }
+    if (bumpGlow > 0.15) {
+      const now = performance.now() / 1000
+      if (now - this.lastBumpGlow >= 0.25) {
+        this.lastBumpGlow = now
+        const glow = Math.min(1, 0.35 + bumpGlow * 0.65)
+        exciteBioGlow(bumpX, bumpY, bumpZ, glow, now)
+        emitFaunaFlash(bumpX, bumpY, bumpZ, glow * 0.85, 0.45)
       }
     }
     if (!(share > 0)) return
@@ -1501,10 +1517,11 @@ export class BenthicReef implements System {
    * vehicle in the water push the chained forms, as `Grottos.interact` does for mushrooms.
    */
   stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheelsOf?: FloraWheels): void {
+    if (this.disposed || !(dt > 0 && Number.isFinite(dt))) return
     this.springs?.step(body, dt, extraBodies, wheelsOf)
   }
 
-  /** The chained soft reef, for the weapon, grapple and blast hooks the land's springs answer. */
+  /** The chained soft reef, for the gear, grapple and blast hooks the land's springs answer. */
   get floraSprings(): SpringFlora | undefined { return this.springs }
 
   /**
@@ -1548,6 +1565,7 @@ export class BenthicReef implements System {
   }
 
   update(): void {
+    if (this.disposed) return
     const qLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const sea = seaLevel()
     const kind = worldSeaKind.value as number
@@ -1568,6 +1586,7 @@ export class BenthicReef implements System {
     if (qLevel !== this.activeQuality || isMobile !== this.activeMobile) this.applyQuality(qLevel)
     if (!this.group.visible || !this.camera) return
     const c = this.camera.position
+    if (!Number.isFinite(c.x + c.y + c.z)) return
     const q = this.camera.quaternion
     const size = this.sampler.data.size
     const halfSize = size * 0.5
@@ -1667,6 +1686,8 @@ export class BenthicReef implements System {
   }
 
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     this.clear()
     this.lastSyncX = NaN
     this.lastSyncZ = NaN

@@ -3,7 +3,7 @@ import type Node from 'three/src/nodes/core/Node.js'
 import { attribute, float, uniform, vec2, vec3 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Mat } from '../jetgen/shapes'
-import { mergeStatic, mergedSurfaces, standardEmission } from '../skins/mergeStatic'
+import { isSharedGeometry, mergeStatic, mergedSurfaces, standardEmission } from '../skins/mergeStatic'
 import { applyShowroom, markReducedShowroomDetail, setRole } from '../skins/showroom'
 import { headlightDrl } from '../effects/headlights'
 import { markRideInterior } from '../effects/rideVisibility'
@@ -394,7 +394,8 @@ export class HoverBody {
     const geometries = new Set<T.BufferGeometry>(), materials = new Set(this.sources)
     this.object.traverse(o => { if (o instanceof T.Mesh) { geometries.add(o.geometry); for (const m of Array.isArray(o.material) ? o.material : [o.material]) materials.add(m) } })
     // In game use the geometry belongs to the shared cache and outlives this craft.
-    if (!this.game) geometries.forEach(g => g.dispose())
+    // Even in non-game builds, module-cached Torpedo fittings are shared across craft and must stay intact.
+    if (!this.game) geometries.forEach(g => { if (!isSharedGeometry(g)) g.dispose() })
     materials.forEach(m => m.dispose())
   }
 }

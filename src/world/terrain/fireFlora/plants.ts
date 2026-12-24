@@ -1,0 +1,337 @@
+import { BufferGeometry, Float32BufferAttribute, Vector3 as V } from 'three/webgpu'
+import { random, tile } from './surface'
+
+export const species = ['araucaria', 'fern', 'cycad', 'rosette'] as const
+export type Species = (typeof species)[number]
+export type Level = 0 | 1 | 2
+type Path = (t: number) => V
+const { sin, cos, PI, pow } = Math,
+  turn = 2 * PI,
+  golden = 2.399963
+const up = new V(0, 1, 0),
+  east = new V(1, 0, 0)
+const radial = (a: number) => new V(cos(a), 0, sin(a))
+function offset(p: V, a: number, r: number, h: number) {
+  return p.clone().addScaledVector(radial(a), r).addScaledVector(up, h)
+}
+
+// Sweep any cross section along a centre line. Keeping the same attribute
+// layout lets the conifer baker sample the geometry without a material fork.
+class Plant {
+  pos: number[] = []
+  uv: number[] = []
+  color: number[] = []
+  leaf: number[] = []
+  warmth: number[] = []
+  indices: number[] = []
+  grid(
+    rows: number,
+    cols: number,
+    k: number,
+    point: (t: number, u: number) => V,
+    shade: (t: number, u: number) => number,
+    leaf = 0,
+    heat: (t: number, u: number) => number = () => 0,
+  ) {
+    const base = this.leaf.length
+    for (let i = 0; i <= rows; i++)
+      for (let j = 0; j <= cols; j++) {
+        const t = i / rows,
+          u = j / cols,
+          p = point(t, u),
+          c = shade(t, u)
+        this.pos.push(p.x, p.y, p.z)
+        this.color.push(c, c, c)
+        this.leaf.push(leaf)
+        this.warmth.push(heat(t, u))
+        this.uv.push(((k % 4) + 0.012 + 0.976 * u) / 4, (Math.floor(k / 4) + 0.012 + 0.976 * (1 - t)) / 2)
+        if (i && j) {
+          const d = base + i * (cols + 1) + j,
+            b = d - cols - 1
+          this.indices.push(b - 1, b, d, d, d - 1, b - 1)
+        }
+      }
+  }
+  stem(path: Path, r: (t: number) => number, n: number, m: number, k: number = tile.bark, heat = 0) {
+    // Parallel transport prevents the cross section flipping on tight curls.
+    let frame = east.clone()
+    this.grid(
+      n,
+      m,
+      k,
+      (t, u) => {
+        const axis = path(Math.min(1, t + 0.001))
+          .sub(path(Math.max(0, t - 0.001)))
+          .normalize()
+        if (u === 0) {
+          if (Math.abs(frame.dot(axis)) > 0.99) frame = up.clone()
+          frame.addScaledVector(axis, -frame.dot(axis)).normalize()
+        }
+        const radius = r(t) * (1 + 0.055 * sin(5 * u * turn + t * 3))
+        return path(t)
+          .addScaledVector(frame, radius * cos(u * turn))
+          .addScaledVector(axis.clone().cross(frame), radius * sin(u * turn))
+      },
+      (t) => 0.62 + 0.58 * t,
+      0,
+      () => heat,
+    )
+  }
+  feather(path: Path, side: V, width: number, fold: number, k: number, n: number, m: number, value: number) {
+    this.grid(
+      n,
+      m,
+      k,
+      (t, u) => {
+        const x = (u * 2 - 1) * width
+        return path(t)
+          .addScaledVector(side, x)
+          .addScaledVector(up, Math.abs(x) * fold * (1 - 0.5 * t))
+      },
+      (t, u) => value * (0.55 + 0.61 * t + 0.16 * Math.abs(2 * u - 1)),
+      1,
+    )
+  }
+  finish() {
+    const g = new BufferGeometry()
+    g.setIndex(this.indices)
+    for (const key of ['color', 'uv', 'leaf', 'warmth'] as const)
+      g.setAttribute(key, new Float32BufferAttribute(this[key], key === 'color' ? 3 : key === 'uv' ? 2 : 1))
+    g.setAttribute('position', new Float32BufferAttribute(this.pos, 3))
+    g.computeVertexNormals()
+    g.computeBoundingSphere()
+    return g
+  }
+}
+
+export function grow(kind: Species, lod: Level, seed: number) {
+  const p = new Plant(),
+    rand = random(seed),
+    hero = lod === 0,
+    far = lod === 2
+  const tier = (a: number, b: number, c: number) => [a, b, c][lod]
+  const pine = kind === 'araucaria',
+    fern = kind === 'fern'
+  if (pine || fern) {
+    const h = pine ? 11.6 : 5.3,
+      r = pine ? 0.39 : 0.34
+    const trunk = (t: number) => new V(0.26 * sin(4 * t) + 0.3 * t, t * h - 0.16, 0.17 * sin(t * 7))
+    p.stem(
+      trunk,
+      (t) => r * (1 - (pine ? 0.98 : 0.33) * t + 0.84 * pow(1 - t, 16)),
+      tier(23, 13, 6),
+      tier(12, 7, 4),
+    )
+    if (!far)
+      for (let i = 0; i < tier(9, 5, 0); i++) {
+        const a = i * golden
+        p.stem(
+          (t) => offset(trunk(0.12 * (1 - t)), a, r * 0.4 + 1.16 * t * t, 0.05),
+          (t) => 0.26 * (1 - 0.95 * t),
+          tier(6, 3, 0),
+          tier(5, 3, 0),
+        )
+      }
+    if (pine) {
+      // Open lower whorls sag below their attachment, then turn skyward.
+      for (let i = 0; i < 8; i++) {
+        const f = i / 7,
+          origin = trunk(0.32 + 0.65 * f),
+          arms = tier(7, 6, 4)
+        for (let j = 0; j < arms; j++) {
+          const a = (j * turn) / arms + i * golden + 0.24 * rand()
+          const span = (3.55 - 2.8 * pow(f, 1.72)) * (0.83 + 0.28 * rand())
+          const lift = 0.34 + rand() * 0.4
+          const limb = (t: number) =>
+            offset(origin, a + 0.14 * sin(4 * t), span * t, lift * t * t - (0.86 - 0.91 * f) * sin(t * PI) * 0.62)
+          if (!far) p.stem(limb, (t) => (0.085 - 0.045 * f) * (1 - 0.93 * t), tier(6, 4, 0), tier(4, 3, 0))
+          const count = tier(9, 5, 1)
+          for (let b = 0; b < count; b++) {
+            const q = b / (count - 1 || 1),
+              side = b % 2 ? 1 : -1
+            const start = limb(far ? 0 : 0.1 + 0.75 * q)
+            const angle = a + side * (1.21 - 0.83 * q)
+            const len = (0.56 + 0.19 * span) * (1 - 0.38 * q)
+            const twig = (t: number) =>
+              offset(start, angle, len * t, 0.08 * t + len * (0.28 + 0.44 * q * q) * t * t)
+            p.feather(
+              far ? limb : twig,
+              radial((far ? a : angle) + PI / 2),
+              far ? 0.86 : tier(0.35, 0.47, 0),
+              0.32,
+              tile.pine,
+              tier(4, 3, 2),
+              tier(2, 1, 1),
+              0.62 + 0.42 * f + 0.42 * rand(),
+            )
+          }
+        }
+      }
+    } else {
+      const count = tier(16, 15, 11)
+      for (let i = 0; i < count; i++) {
+        const a = i * golden,
+          f = i / count,
+          span = 4.35 - 2.6 * f * f
+        const origin = trunk(0.95 + 0.05 * f)
+        const frond = (t: number) =>
+          offset(origin, a + 0.13 * t, span * t, (1.21 + 0.56 * f) * sin(t * PI * 0.94) + (f * 4.6 - 2.4) * t)
+        if (hero) {
+          p.stem(frond, (t) => 0.064 * (1 - 0.97 * t), 12, 5, tile.silk)
+          for (let j = 0; j < 27; j++) {
+            const q = 0.07 + j * 0.034,
+              side = j % 2 ? 1 : -1
+            const base = frond(q)
+            const length = (0.16 + 0.91 * pow(sin(PI * q), 0.78)) * (1 - 0.24 * f)
+            const slope = frond(q + 0.03)
+              .sub(base)
+              .normalize()
+            const pinna = (t: number) =>
+              offset(
+                base,
+                a + side * (1.36 - 0.32 * q),
+                length * t,
+                length * (0.13 * sin(t * PI) - 0.34 * t * t),
+              ).addScaledVector(slope, length * t * (0.25 + 0.24 * q))
+            p.feather(pinna, slope, 0.225 * (1 - 0.5 * q), 0.24, tile.fern, 4, 2, 0.73 + 0.42 * rand() + 0.25 * f)
+          }
+        } else p.feather(frond, radial(a + PI / 2), 0.98, -0.36, tile.plume, tier(0, 11, 5), far ? 1 : 4, 1)
+      }
+      if (!far)
+        for (let j = 0; j < 3; j++) {
+          const a = j * golden,
+            base = trunk(1),
+            height = 2.06 + j * 0.57
+          const stalk = (t: number) => offset(base, a, 0.54 * t * t, height * t)
+          p.stem(stalk, (t) => 0.072 - 0.023 * t, 8, 5, tile.silk, 0.04)
+          const curl = (t: number) => {
+            const theta = t * turn * 1.52,
+              r = 0.32 * (1 - 0.91 * t)
+            return offset(stalk(1), a, 0.32 - r * cos(theta), r * sin(theta))
+          }
+          p.stem(curl, (t) => 0.054 - 0.027 * t, tier(36, 18, 0), tier(6, 4, 0), tile.silk, 0.18)
+        }
+    }
+  } else if (kind === 'cycad') {
+    const trunk = (t: number) => new V(0.08 * t, t * 1.39 - 0.09, 0)
+    p.stem(trunk, (t) => 0.28 + 0.11 * sin(t * PI), 8, tier(12, 7, 4))
+    // Overlapping leaf scars with a raised keel on each diamond.
+    if (!far)
+      for (let i = 0; i < tier(84, 40, 0); i++) {
+        const a = i * golden,
+          f = i / tier(84, 40, 0)
+        p.grid(
+          4,
+          2,
+          tile.bark,
+          (t, u) =>
+            offset(
+              trunk(f),
+              a,
+              0.275 + 0.106 * sin(PI * f) + 0.106 * sin(t * PI) * (1 - 0.56 * Math.abs(u * 2 - 1)),
+              (t - 0.5) * 0.45,
+            ).addScaledVector(radial(a + PI / 2), (u - 0.5) * tier(0.37, 0.55, 0) * sin(t * PI)),
+          (t) => 0.56 + 1.65 * t,
+        )
+      }
+    const count = tier(32, 26, 16)
+    for (let i = 0; i < count; i++) {
+      const a = i * golden,
+        f = i / count,
+        len = (1.94 - 0.75 * f) * (0.91 + 0.18 * rand())
+      const spine = (t: number) =>
+        offset(trunk(0.89 + 0.11 * f), a + 0.12 * t, 0.16 + len * t, 0.43 * sin(t * PI) + (-0.97 + 2.24 * f) * t)
+      if (hero) p.stem(spine, (t) => 0.032 * (1 - 0.95 * t), 9, 4, tile.silk)
+      p.feather(
+        spine,
+        radial(a + PI / 2),
+        0.28 + 0.075 * rand(),
+        0.59,
+        tile.cycad,
+        tier(14, 9, 5),
+        tier(4, 2, 1),
+        0.52 + 0.64 * f + 0.19 * rand(),
+      )
+    }
+    const cone = (t: number) => offset(trunk(1), 1.1, 0.14 * t, 1.07 * t)
+    const radius = (t: number) => 0.04 + 0.19 * pow(sin(PI * t), 0.58)
+    p.stem(cone, radius, 10, tier(12, 8, 5), tile.scale, 0.33)
+    if (!far)
+      for (let i = 0; i < tier(115, 51, 0); i++) {
+        const f = (i + 0.5) / tier(115, 51, 0),
+          a = i * golden
+        p.grid(
+          3,
+          3,
+          tile.scale,
+          (t, u) =>
+            offset(
+              cone(f),
+              a,
+              radius(f) - 0.023 + 0.097 * sin(PI * t) * sin(PI * u),
+              0.21 * (t - 0.5),
+            ).addScaledVector(radial(a + PI / 2), (u - 0.5) * tier(0.21, 0.31, 0) * sin(PI * t)),
+          (t) => 0.48 + t,
+          0,
+          (t, u) => 0.68 - 0.64 * sin(t * PI) * sin(u * PI),
+        )
+      }
+  } else {
+    // Closed fleshy blades. The margins roll inward, while the tip hooks
+    // back out. Inner leaves shorten and stand up around a hot throat.
+    const count = tier(31, 23, 14)
+    for (let i = 0; i < count; i++) {
+      const f = i / count,
+        a = i * golden,
+        span = (1.06 - 0.98 * f) * (0.91 + rand() * 0.2)
+      const height = 0.29 + 0.91 * sin(PI * f * 0.79),
+        width = 0.43 * (1 - 0.61 * f)
+      const rows = tier(10, 7, 4),
+        cols = tier(8, 4, 2)
+      for (const face of [1, -1]) {
+        p.grid(
+          rows,
+          cols,
+          tile.petal,
+          (t, u) => {
+            const x = 2 * u - 1,
+              w = width * pow(sin(PI * t), 0.67) * (1.19 - 0.39 * t)
+            const angle = a + 0.29 * t
+            const r = 0.035 + span * (1 - pow(1 - t, 1.43)) + 0.18 * t * t * t
+            const keel = w * (0.41 * x * x + face * 0.21 * (1 - x * x) + 0.1 * sin(PI * Math.abs(x)))
+            return offset(
+              new V(),
+              angle,
+              r - keel * f,
+              0.035 + height * pow(t, 1.44) + 0.12 * sin(PI * t * 2) + keel * (1 - 0.54 * f),
+            ).addScaledVector(radial(angle + PI / 2), x * w)
+          },
+          (t, u) => 0.34 + 0.72 * t + 0.18 * sin(u * PI),
+          0,
+          (t, u) =>
+            (0.12 + 1.78 * f * f) * pow(1 - t, 1.7) +
+            (0.035 + 0.72 * f * f) * pow(Math.abs(2 * u - 1), 8) * sin(t * PI),
+        )
+      }
+    }
+    if (!far)
+      for (let i = 0; i < tier(17, 9, 0); i++) {
+        const a = i * golden
+        p.stem(
+          (t) =>
+            offset(
+              new V(),
+              a + 0.3 * t,
+              (0.11 + (0.16 * i) / 17) * t * t,
+              0.58 + t * (0.93 - (0.25 * i) / 17 + 0.07 * sin(a)),
+            ),
+          (t) => 0.007 + 0.028 * Math.exp(-pow((t - 0.87) * 11, 2)),
+          8,
+          4,
+          tile.silk,
+          0.65,
+        )
+      }
+  }
+  return p.finish()
+}

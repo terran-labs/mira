@@ -372,6 +372,55 @@ describe('covered post graphs', () => {
     }
   })
 
+  // Three throws a lit shader away when its context changes on the same target, so a shed that swapped
+  // Ultra's indirect light for nothing rebuilt all the scenery in view, and again on the way back (#882).
+  it.each([0, 1])('keeps one lit shader context at Ultra while the effects are shed and restored, contact shadows %i (#882)', (contact) => {
+    const renderer = new THREE.WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, getContext: () => null })
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const sun = new THREE.DirectionalLight()
+    sun.castShadow = true
+    scene.add(sun)
+    let postBudget = 1
+    const chain = new LivePostChain({
+      quality: { postTier: 'full', get postBudget() { return postBudget }, getQualityState: () => ({ level: 5 as QualityLevel }) },
+    }, { sunDirection: sun.position })
+    const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const pairs: [Param<ParamValue>, ParamValue][] = [
+      [P.postOn, true], [P.postAO, 1], [P.postContact, contact], [P.postGI, 1],
+      [P.postTemporal, true], [P.postAAMode, 0], [P.postTaauPreset, false],
+    ]
+    const saved = pairs.map(([p]) => p.value)
+    const contextOf = () => (chain['built']!.scenePass as unknown as { _getContextNode(r: unknown): unknown })._getContextNode(renderer)
+    try {
+      pairs.forEach(([p, v]) => params.set(p.def.id, v))
+      chain.render(renderer, scene, camera)
+      const full = chain['built']!, lit = contextOf()
+      expect(full.giNode).toBeTruthy()
+      expect(lit).toBeTruthy()
+
+      postBudget = 0
+      chain.render(renderer, scene, camera)
+      const shed = chain['built']!
+      expect(shed).not.toBe(full)
+      // Shed means the passes are gone, not only hidden.
+      expect(shed.giNode).toBeNull()
+      expect(shed.aoNode).toBeNull()
+      expect(chain['u'].giActive.value).toBe(0)
+      expect(contextOf()).toBe(lit)
+
+      postBudget = 1
+      chain.render(renderer, scene, camera)
+      expect(chain['built']!.giNode).toBeTruthy()
+      expect(chain['u'].giActive.value).toBe(1)
+      expect(contextOf()).toBe(lit)
+    } finally {
+      chain.dispose()
+      pipeline.mockRestore()
+      pairs.forEach(([p], i) => params.set(p.def.id, saved[i]))
+    }
+  })
+
   it('sets WebGPU scenePass colorSpace to LinearSRGBColorSpace across full, lite, and base tiers (#408)', () => {
     const renderer = new THREE.WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
     Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, backend: { device: {} }, getContext: () => null })
@@ -522,7 +571,7 @@ describe('covered post graphs', () => {
     const light = new THREE.DirectionalLight()
     light.castShadow = true
     scene.add(light)
-    const clouds = { coverage: 0.45, density: 1, atmosphere: 1, scale: 1, elevation: 0.5, speed: 0, offset: { x: 0, y: 0 }, worldSize: 2048 }
+    const clouds = { coverage: 0.45, density: 1, atmosphere: 1, scale: 1, elevation: 0.5, speed: 0, offset: { x: 0, y: 0 }, worldSize: 2048, fairDomeShare: 0 }
     const chain = new LivePostChain({ quality: { postTier: 'full' } }, { sunDirection: light.position, clouds })
     const settings: [Param<ParamValue>, ParamValue][] = [
       [P.postOn, true], [P.postDebug, 0], [P.postAAMode, 0], [P.postTemporal, true], [P.postContact, 1],
@@ -587,6 +636,19 @@ describe('covered post graphs', () => {
         expect(graph.clouds).toBe(coverage > 0 && density > 0)
         expect(resetAA).toHaveBeenCalledOnce()
         if (resetCloud) expect(resetCloud).toHaveBeenCalledOnce()
+      }
+      // Leave the sunny valley with the same graph and a fresh volume history.
+      for (const [domeShare, historyReset] of [[0.5, false], [1, true], [0.5, true], [0, false]] as const) {
+        resetCloud?.mockClear()
+        clouds.fairDomeShare = domeShare
+        expect(chain.needsLiveBuild()).toBe(false)
+        draw()
+        expect(chain['built']).toBe(graph)
+        expect(chain['u'].cloudActive.value).toBe(1 - domeShare)
+        expect(graph.clouds).toBe(domeShare < 1)
+        for (const target of graph.cloudPasses) expect(target.autoUpdate).toBe(domeShare < 1)
+        if (graph.cloudHistory) expect(graph.cloudHistory.enabled).toBe(domeShare < 1)
+        if (resetCloud && historyReset) expect(resetCloud).toHaveBeenCalledOnce()
       }
       expect(chain.builds).toBe(1)
       expect(resizeAA).not.toHaveBeenCalled()

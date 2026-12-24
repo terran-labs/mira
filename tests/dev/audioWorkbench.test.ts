@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { auditionPresetGrowth, continuousDriveInput, CONTINUOUS_DRIVE_SECONDS, createAuditionMix } from '../../src/dev/theLab/audioWorkbench'
+import { masterVolume, musicMuted, musicVolume, muted } from '../../src/audio/params'
 import {
   AUDIO_VARIATION_STORAGE_KEY,
   GAMEPLAY_STATES,
@@ -26,6 +28,63 @@ function stubStorage() {
 describe('Solar Audio Lab state presets & variation persistence', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('gives a muted game profile audible Lab levels without changing its preferences', () => {
+    const saved = { muted: muted.value, musicMuted: musicMuted.value, master: masterVolume.value, music: musicVolume.value }
+    try {
+      muted.value = musicMuted.value = true
+      masterVolume.value = musicVolume.value = 0
+      const mix = createAuditionMix()
+      expect(mix.master).toBeGreaterThan(0)
+      expect(mix.music).toBeGreaterThan(0)
+      expect(mix.scoreSettings).toMatchObject({
+        [muted.def.id]: false,
+        [musicMuted.def.id]: false,
+        [masterVolume.def.id]: mix.master,
+        [musicVolume.def.id]: mix.music,
+      })
+      expect(muted.value).toBe(true)
+      expect(musicMuted.value).toBe(true)
+      expect(masterVolume.value).toBe(0)
+      expect(musicVolume.value).toBe(0)
+      masterVolume.value = 0.3
+      musicVolume.value = 0.4
+      expect(createAuditionMix()).toMatchObject({ master: 0.3, music: 0.4 })
+    } finally {
+      muted.value = saved.muted
+      musicMuted.value = saved.musicMuted
+      masterVolume.value = saved.master
+      musicVolume.value = saved.music
+    }
+  })
+
+  it('parks, accelerates, cruises, coasts and stops during Continuous Drive', () => {
+    const parked = continuousDriveInput(2)
+    const accelerating = continuousDriveInput(5)
+    const cruising = continuousDriveInput(7)
+    const coasting = continuousDriveInput(61)
+    const stopped = continuousDriveInput(62)
+    expect(parked).toEqual({ speed: 0, throttle: 0 })
+    expect(accelerating.speed).toBeGreaterThan(parked.speed)
+    expect(accelerating.throttle).toBeGreaterThan(parked.throttle)
+    expect(cruising.speed).toBeGreaterThan(accelerating.speed)
+    expect(continuousDriveInput(59)).toEqual(cruising)
+    expect(coasting.speed).toBeGreaterThan(stopped.speed)
+    expect(coasting.speed).toBeLessThan(cruising.speed)
+    expect(coasting.throttle).toBeLessThan(cruising.throttle)
+    expect(stopped).toEqual(parked)
+    expect(continuousDriveInput(CONTINUOUS_DRIVE_SECONDS)).toEqual(stopped)
+  })
+
+  it('opens Parked and Underway at the start of their score and keeps the other preset arcs', () => {
+    for (const preset of GAMEPLAY_STATES) {
+      if (preset.id === 'calm' || preset.id === 'cruise') {
+        expect(auditionPresetGrowth(preset)).toBe(0)
+      } else {
+        expect(auditionPresetGrowth(preset)).toBe(preset.growth)
+      }
+    }
   })
 
   it('covers all gameplay state radio presets with valid physical inputs and clean copy', () => {

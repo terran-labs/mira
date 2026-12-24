@@ -42,7 +42,13 @@ function init(): void {
 export function readGamepads(): readonly (Gamepad | null)[] {
   if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return EMPTY
   // Honour synthetic test stubs that replace navigator.getGamepads without firing events.
-  if (navigator.getGamepads !== NATIVE_GET) return navigator.getGamepads() ?? EMPTY
+  if (navigator.getGamepads !== NATIVE_GET) {
+    try {
+      return navigator.getGamepads() ?? EMPTY
+    } catch {
+      return EMPTY
+    }
+  }
   if (!initialized) init()
   if (connected) return probeNow()
   const now = typeof performance !== 'undefined' ? performance.now() : 0

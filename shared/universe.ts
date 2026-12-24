@@ -78,6 +78,7 @@ function validCount(value: number): boolean {
 
 /** Reduce a room observation into the snapshot. Replays leave the original object intact. */
 export function recordUniverseRoomReport(planet: UniversePlanet, report: UniverseRoomReport, now: number): UniversePlanet {
+  if (!Number.isFinite(now)) return planet
   const previous = planet.report
   if (report.generation !== planet.generation || !validCount(report.sequence)
     || (previous && (report.sequence <= previous.sequence || report.observedAt < previous.observedAt))
@@ -186,7 +187,8 @@ export function decideUniverseLifecycle(snapshot: UniverseSnapshot, now: number)
 
   for (let b = 0; b < RECIPE_IDS.length; b++) {
     const biome = RECIPE_IDS[b]
-    let latestCreation = snapshot.lastCreatedAt[biome] ?? -Infinity
+    const rawLast = snapshot.lastCreatedAt[biome]
+    let latestCreation = typeof rawLast === 'number' && Number.isFinite(rawLast) ? rawLast : -Infinity
     let count = 0
     let allOver = true
     for (let i = 0; i < planets.length; i++) {

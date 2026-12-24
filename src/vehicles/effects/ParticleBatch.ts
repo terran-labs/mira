@@ -196,13 +196,8 @@ function buildPooledParticleMaterial(
     return v
   })().toVar() : null
   const m = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: additive ? T.AdditiveBlending : T.NormalBlending })
-  // Non-fire batches always compile with scene fog enabled and gate haze per object via
-  // `userData.fogScaleNode` (read by Underwater's lightweight FX fogNode) so unfogged fireworks
-  // smoke/flash batches share the exact compiled pipeline with fogged dust/additive FX (#151).
-  m.fog = fire ? false : true
-  if (!fire) {
-    m.userData.fogScaleNode = uniform(1).onObjectUpdate(({ object }) => readBatchState(object).fogScale)
-  }
+  // Draws with an explicit fog override still share the particle material and program.
+  m.userData.fogScaleNode = uniform(1).onObjectUpdate(({ object }) => readBatchState(object).fogScale)
   // Vertex work only: see vertexStage.ts (the fragment stage builds a zero for the curve's unread copy).
   m.positionNode = vertexStageOnly(positionNode, vec3(0))
   // Evaluate waterHalfWeight only on live particle vertices (skipping 10 wave sines on dead
@@ -239,7 +234,7 @@ function buildPooledParticleMaterial(
           const h = s.mul(s).mul(float(3).sub(s.mul(2)))
           env.assign(h.mul(s.mul(0.38).add(0.62)))
         })
-        a = opacityNode.mul(env).mul(0.58).mul(halfWeight)
+        a = opacityNode.mul(env).mul(0.48).mul(halfWeight)
       } else {
         a = opacityNode.mul(unit.mul(Math.PI).sin().max(0).mul(.8)).mul(halfWeight)
       }
@@ -311,8 +306,8 @@ function buildPooledParticleMaterial(
         const fwd = dot(viewDir, sunView).max(0).toVar()
         const fwdScatter = fwd.mul(fwd).mul(fwd)
         const edgeRim = float(1.12).sub(zBulge.mul(0.52))
-        const hemiIrrad = mix(dustLight!.groundRad, dustLight!.skyRad, hemi).mul(1.15)
-        const directWeight = wrapDiff.mul(0.62).add(fwdScatter.mul(edgeRim).mul(0.46)).add(0.14)
+        const hemiIrrad = mix(dustLight!.groundRad, dustLight!.skyRad, hemi).mul(0.88)
+        const directWeight = wrapDiff.mul(0.58).add(fwdScatter.mul(edgeRim).mul(0.28)).add(0.08)
         const volLight = hemiIrrad.add(dustLight!.sunRad.mul(directWeight))
         out.assign(vec4(s.rgb.mul(volLight), s.alpha.mul(round).mul(vPart.w).mul(soft)))
       } else {
@@ -326,8 +321,6 @@ function buildPooledParticleMaterial(
     // Fire comes in fast and dies away slowly, and carries its own cover: the colour is added
     // whole and the alpha hides the background, so both take the same weight.
     applyFireBlend(m)
-    // Scene fog would be added across the whole quad, which this blend shows as a square of haze.
-    m.fog = false
     m.colorNode = vPart.xyz.mul(looked.xyz)
     m.opacityNode = looked.w
   } else {
@@ -384,10 +377,9 @@ export class ParticleBatch {
     const {lift=0,drag=0,wander=0,streak=0,aspect=1,fire=false,fog=true}=motion
     this.lift=lift;this.drag=drag
     const meta = (sprite as Sprite & { pooledSprite?: PooledSpriteMeta }).pooledSprite
-    const effectiveFog = fire ? false : fog
     this.batchState = {
       clock: this.clock, opacity: this.opacity, spriteParam: meta?.param ?? 0,
-      fogScale: effectiveFog ? 1 : 0,
+      fogScale: fog ? 1 : 0,
       motionA: new T.Vector4(lift, drag, drag > 0 ? 1 / drag : 0, wander),
       motionB: new T.Vector2(streak, aspect),
     }
@@ -489,6 +481,7 @@ export class ParticleBatch {
   }
   /** `delay`: born that many seconds from now (nothing drawn until then). */
   emit(position:T.Vector3,velocity:T.Vector3,life:number,size:number,grow:number,color:T.Color,delay=0){
+    if(!Number.isFinite(position.x+position.y+position.z+velocity.x+velocity.y+velocity.z+life+size+grow+color.r+color.g+color.b+delay)||!(life>0)||!(size>=0))return
     const cap=this.capacity
     const i=this.next;const next=i+1;this.next=next>=cap?0:next;this.emitted++
     const expiry = this.clock.value + delay + life
@@ -523,6 +516,7 @@ export class ParticleBatch {
    * later emit would have to subtract the running offset; a shift is a rare event.
    */
   shift(dx:number,dz:number){
+    if (!Number.isFinite(dx) || !Number.isFinite(dz) || (dx === 0 && dz === 0)) return
     if (this.emitted === 0 || this.clock.value > this.maxExpiry) return
     const { records } = this.buffers
     const a=records.array as Float32Array

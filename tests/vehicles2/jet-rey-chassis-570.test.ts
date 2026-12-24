@@ -23,6 +23,7 @@ import { REST_HEIGHT } from '../../src/vehicles/Vehicle'
 import { BodyWriter } from '../../src/vehicles/bodyWrite'
 import { Rey, REY_SPEEDER_MAGLEV } from '../../src/vehicles/rey/Rey'
 import { REY_REST_HEIGHT, reyHoverHeight, reyMaglevFeel } from '../../src/vehicles/rey/params'
+import { REY_SCULPT_SOLE_Y, REY_SCULPT_SOLE_Z } from '../../src/vehicles/rey/sculptForms'
 import { maglevPadBias, maglevRollTorque } from '../../src/vehicles/chassis/ChassisStability'
 import { harness } from './harness'
 
@@ -162,6 +163,24 @@ describe('#570 Stage 4: Jet on shared WheelContact, WheelSuspension & BrushDrive
   })
 })
 
+function raisedReyDeck(sensorHeightAboveDeck = 2.5) {
+  const h = harness(9.81, true)
+  const deckY = 6
+  h.world.createCollider(
+    RAPIER.ColliderDesc.cuboid(30, 0.5, 30)
+      .setTranslation(0, deckY - 0.5, 0)
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)),
+  )
+  h.world.createCollider(
+    RAPIER.ColliderDesc.cuboid(30, 0.25, 30)
+      .setTranslation(0, deckY + sensorHeightAboveDeck, 0)
+      .setSensor(true)
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)),
+  )
+  h.world.step()
+  return { h, deckY }
+}
+
 describe('#570 Stage 4: Rey on shared WheelContact & ChassisStability speeder maglev model', () => {
   it('reuses Stage 3 ChassisStability pure maglev primitives with REY_SPEEDER_MAGLEV tuning', () => {
     const bias = maglevPadBias({
@@ -178,30 +197,67 @@ describe('#570 Stage 4: Rey on shared WheelContact & ChassisStability speeder ma
   })
 
   it('rides elevated structure/ramp decks via WheelContact and excludes terrain sensors', () => {
-    const h = harness(9.81, true)
-    h.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(30, 0.5, 30)
-        .setTranslation(0, 5.5, 0)
-        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)),
-    )
-    h.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(30, 0.25, 30)
-        .setTranslation(0, 8.5, 0)
-        .setSensor(true)
-        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)),
-    )
-    h.world.step()
-
+    const { h, deckY } = raisedReyDeck()
     const rey = new Rey(h.game, h.terrain, new THREE.Vector3(0, 9.2, 0), 0)
     rey.isLocal = false
     rey.input.special = true
     try {
       h.step(rey, 180)
       const y = rey.body.translation().y
-      const targetY = 6 + REY_REST_HEIGHT + reyHoverHeight.value
+      const targetY = deckY + REY_REST_HEIGHT + reyHoverHeight.value
       expect(y).toBeGreaterThan(targetY - 0.35)
       expect(y).toBeLessThan(targetY + 0.35)
       expect(bodyUpY(rey)).toBeGreaterThan(0.95)
+    } finally {
+      rey.dispose()
+      h.world.free()
+    }
+  })
+
+  it.each([true, false])('plants and lifts both rendered boots when walking on a raised deck (local: %s)', isLocal => {
+    // Put the sensor between the on-foot ray origin and the deck.
+    const { h, deckY } = raisedReyDeck(0.28)
+    const rey = new Rey(h.game, h.terrain, new THREE.Vector3(0, deckY + REY_REST_HEIGHT, 0), 0)
+    rey.isLocal = isLocal
+    const ankles = [rey.rig.leftLeg.ankle, rey.rig.rightLeg.ankle]
+    const soles = () => ankles.map(ankle =>
+      ankle.localToWorld(new THREE.Vector3(0, REY_SCULPT_SOLE_Y, REY_SCULPT_SOLE_Z)))
+    const contactTolerance = 0.015
+    const onDeck = (foot: THREE.Vector3) => Math.abs(foot.y - deckY) < contactTolerance
+
+    try {
+      h.step(rey, 60)
+      rey.update(FIXED_DT, 1)
+      let previous = soles()
+      expect(previous.every(onDeck)).toBe(true)
+      const startZ = rey.object.position.z
+      let previousZ = startZ
+      const planted = [false, false]
+      const lifted = [false, false]
+
+      // Exercise the ordinary local input copy and the replica's input through the same deck.
+      if (isLocal) h.game.input.state.y = 0.4
+      else rey.input.y = 0.4
+      for (let frame = 0; frame < Math.ceil(2 / FIXED_DT); frame++) {
+        h.step(rey, 1)
+        rey.update(FIXED_DT, 1)
+        expect(rey.isHoverboarding).toBe(false)
+        expect(rey.rig.detail).toBe(0)
+        const advance = previousZ - rey.object.position.z
+        const feet = soles()
+        for (const [i, foot] of feet.entries()) {
+          expect(foot.y).toBeGreaterThan(deckY - contactTolerance)
+          if (advance > 0.005 && onDeck(previous[i]) && onDeck(foot)
+            && foot.distanceTo(previous[i]) < Math.min(advance / 2, 0.005)) planted[i] = true
+          if (foot.y > deckY + contactTolerance) lifted[i] = true
+        }
+        previous = feet
+        previousZ = rey.object.position.z
+        if (planted.every(Boolean) && lifted.every(Boolean)) break
+      }
+      expect(startZ - rey.object.position.z).toBeGreaterThan(contactTolerance)
+      expect(planted).toEqual([true, true])
+      expect(lifted).toEqual([true, true])
     } finally {
       rey.dispose()
       h.world.free()

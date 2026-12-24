@@ -47,6 +47,7 @@ import {
   vec4,
   wgslFn,
 } from 'three/tsl'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 
 // Multiply each tap by its small weight before summing so even 65000-nit HDR pixels never overflow f16.
@@ -137,7 +138,8 @@ fn bloomUpFinalF16(
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-const _quadMesh = new QuadMesh(new NodeMaterial())
+const _idleMaterial = new NodeMaterial()
+const _quadMesh = new QuadMesh(_idleMaterial)
 const _size = new Vector2()
 let _rendererState: unknown
 
@@ -395,14 +397,8 @@ export class FastBloomNode extends Node {
   }
 
   setSize(width: number, height: number): void {
-    if (width === this._lastW && height === this._lastH && this._resolutionScale === this._lastScale && this._maxBaseSize === this._lastMaxBase) return
-    this._lastW = width
-    this._lastH = height
-    this._lastScale = this._resolutionScale
-    this._lastMaxBase = this._maxBaseSize
     const safeSrcW = Math.max(1, width)
     const safeSrcH = Math.max(1, height)
-    this._srcInvSize.value.set(1 / safeSrcW, 1 / safeSrcH)
     let w = Math.max(1, Math.floor(width * this._resolutionScale))
     let h = Math.max(1, Math.floor(height * this._resolutionScale))
     if (this._maxBaseSize > 0) {
@@ -413,6 +409,19 @@ export class FastBloomNode extends Node {
         h = Math.max(1, Math.floor(h * k))
       }
     }
+    // A parked PostChain graph shrinks all bloom targets to 1x1; verify actual target dimensions
+    // so reactivating at the exact same viewport restores the full pyramid instead of staying 1x1.
+    if (
+      width === this._lastW && height === this._lastH
+      && this._resolutionScale === this._lastScale && this._maxBaseSize === this._lastMaxBase
+      && this._downTargets[0].width === w && this._downTargets[0].height === h
+      && this._upTargets[0].width === w && this._upTargets[0].height === h
+    ) return
+    this._lastW = width
+    this._lastH = height
+    this._lastScale = this._resolutionScale
+    this._lastMaxBase = this._maxBaseSize
+    this._srcInvSize.value.set(1 / safeSrcW, 1 / safeSrcH)
     const maxMips = this._maxMips
     // On mobile phones (0.25x scale -> base <= 440 px, e.g. 346x156) or maxMips === 3, keep a lean
     // 3-level Dual-Kawase pyramid (skipping tiny d3/d4/u2/u3 passes) while widening the top tent radius.
@@ -449,90 +458,92 @@ export class FastBloomNode extends Node {
     const active = str > 1e-4
     if (!active && !this._wasActive) return undefined
     _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
+    try {
+      const size = renderer.getDrawingBufferSize(_size)
+      this.setSize(size.width, size.height)
 
-    const size = renderer.getDrawingBufferSize(_size)
-    this.setSize(size.width, size.height)
+      if (!active) {
+        // Clear final bloom target once when transitioning off so downstream reads black, then skip all passes.
+        this._wasActive = false
+        renderer.setRenderTarget(this._upTargets[0])
+        renderer.clearColor()
+        renderer.setRenderTarget(null)
+        return undefined
+      }
+      this._wasActive = true
+      const rad = Number(this.radius?.value ?? 0.5)
+      const ana = Number(this.anamorphic?.value ?? 0)
+      if (rad !== this._lastRad || str !== this._lastStr || ana !== this._lastAna || this._activeMips !== this._lastActiveMips) {
+        this._lastRad = rad
+        this._lastStr = str
+        this._lastAna = ana
+        this._lastActiveMips = this._activeMips
+        // Energy-conserving pyramid blend weights across the Dual-Kawase tent upsample chain.
+        const w = Math.min(0.86, Math.max(0.35, rad * 0.45 + 0.48))
+        this._upWeights.value.set(1 - w, w * 0.25)
+        // In leanPrefilter mode Bloom.up0 reads baseTex with 1 bilinear tap instead of a 4-tap tent,
+        // preserving exact uniform energy: 1 * ((1 - w) * str) + 4 * (w * str * 0.25) === str.
+        const baseFinalWeight = this._leanPrefilter ? (1 - w) * str : (1 - w) * str * 0.25
+        this._finalWeights.value.set(baseFinalWeight, w * str * 0.25)
+        this._anamorphicGain.value = this._activeMips >= BLOOM_MIPS && !this._leanPrefilter && ana > 1e-4 ? ana * str * 0.42 : 0
+      }
+      const smooth = Math.max(1e-4, Number(this.smoothWidth.value ?? 0.01))
+      if (smooth !== this._lastSmooth) {
+        this._lastSmooth = smooth
+        this._inv4Knee.value = 1 / (4 * smooth)
+      }
 
-    if (!active) {
-      // Clear final bloom target once when transitioning off so downstream reads black, then skip all passes.
-      this._wasActive = false
-      renderer.setRenderTarget(this._upTargets[0])
-      renderer.clearColor()
+      // 1. Bright-pass extraction (Jimenez 13-tap or lean 5-tap Karis prefilter + chroma-aware soft knee).
+      renderer.setRenderTarget(this._downTargets[0])
+      _quadMesh.material = this._highPassFilterMaterial
+      _quadMesh.name = 'Bloom.bright'
+      _quadMesh.render(renderer)
+
+      // 2. Dual-Kawase downsamples. When a >3-mip pyramid drops to 3 active mips dynamically on a
+      // small viewport, write down2 directly into _upTargets[2] (same dimensions as _downTargets[2])
+      // so up1 reads it cleanly without running down3/4 or up3/2. When maxMips === 3, downCount is 2
+      // and up1 already reads _downTargets[2] directly.
+      const downCount = this._maxMips - 1
+      if (this._activeMips === 3 && this._maxMips > 3) {
+        renderer.setRenderTarget(this._downTargets[1])
+        _quadMesh.material = this._separableBlurMaterials[0]
+        _quadMesh.name = DOWN_NAMES[0]
+        _quadMesh.render(renderer)
+
+        renderer.setRenderTarget(this._upTargets[2])
+        _quadMesh.material = this._separableBlurMaterials[1]
+        _quadMesh.name = DOWN_NAMES[1]
+        _quadMesh.render(renderer)
+
+        // 3. 2x 4-tap Dual-Kawase tent upsamples (u2 -> u1 -> u0).
+        for (let i = 1; i >= 0; i--) {
+          renderer.setRenderTarget(this._upTargets[i])
+          _quadMesh.material = this._separableBlurMaterials[downCount + i]
+          _quadMesh.name = UP_NAMES[i]
+          _quadMesh.render(renderer)
+        }
+      } else {
+        for (let i = 0; i < downCount; i++) {
+          renderer.setRenderTarget(this._downTargets[i + 1])
+          _quadMesh.material = this._separableBlurMaterials[i]
+          _quadMesh.name = DOWN_NAMES[i]
+          _quadMesh.render(renderer)
+        }
+
+        // 3. Dual-Kawase tent upsamples (d_{M-1} -> u_{M-2} -> ... -> u0).
+        for (let i = downCount - 1; i >= 0; i--) {
+          renderer.setRenderTarget(this._upTargets[i])
+          _quadMesh.material = this._separableBlurMaterials[downCount + i]
+          _quadMesh.name = UP_NAMES[i]
+          _quadMesh.render(renderer)
+        }
+      }
+
       renderer.setRenderTarget(null)
+    } finally {
+      _quadMesh.material = _idleMaterial
       RendererUtils.restoreRendererState(renderer, _rendererState as never)
-      return undefined
     }
-    this._wasActive = true
-    const rad = Number(this.radius?.value ?? 0.5)
-    const ana = Number(this.anamorphic?.value ?? 0)
-    if (rad !== this._lastRad || str !== this._lastStr || ana !== this._lastAna || this._activeMips !== this._lastActiveMips) {
-      this._lastRad = rad
-      this._lastStr = str
-      this._lastAna = ana
-      this._lastActiveMips = this._activeMips
-      // Energy-conserving pyramid blend weights across the Dual-Kawase tent upsample chain.
-      const w = Math.min(0.86, Math.max(0.35, rad * 0.45 + 0.48))
-      this._upWeights.value.set(1 - w, w * 0.25)
-      // In leanPrefilter mode Bloom.up0 reads baseTex with 1 bilinear tap instead of a 4-tap tent,
-      // preserving exact uniform energy: 1 * ((1 - w) * str) + 4 * (w * str * 0.25) === str.
-      const baseFinalWeight = this._leanPrefilter ? (1 - w) * str : (1 - w) * str * 0.25
-      this._finalWeights.value.set(baseFinalWeight, w * str * 0.25)
-      this._anamorphicGain.value = this._activeMips >= BLOOM_MIPS && !this._leanPrefilter && ana > 1e-4 ? ana * str * 0.42 : 0
-    }
-    const smooth = Math.max(1e-4, Number(this.smoothWidth.value ?? 0.01))
-    if (smooth !== this._lastSmooth) {
-      this._lastSmooth = smooth
-      this._inv4Knee.value = 1 / (4 * smooth)
-    }
-
-    // 1. Bright-pass extraction (Jimenez 13-tap or lean 5-tap Karis prefilter + chroma-aware soft knee).
-    renderer.setRenderTarget(this._downTargets[0])
-    _quadMesh.material = this._highPassFilterMaterial
-    _quadMesh.name = 'Bloom.bright'
-    _quadMesh.render(renderer)
-
-    // 2. Dual-Kawase downsamples. When a >3-mip pyramid drops to 3 active mips dynamically on a
-    // small viewport, write down2 directly into _upTargets[2] (same dimensions as _downTargets[2])
-    // so up1 reads it cleanly without running down3/4 or up3/2. When maxMips === 3, downCount is 2
-    // and up1 already reads _downTargets[2] directly.
-    const downCount = this._maxMips - 1
-    if (this._activeMips === 3 && this._maxMips > 3) {
-      renderer.setRenderTarget(this._downTargets[1])
-      _quadMesh.material = this._separableBlurMaterials[0]
-      _quadMesh.name = DOWN_NAMES[0]
-      _quadMesh.render(renderer)
-
-      renderer.setRenderTarget(this._upTargets[2])
-      _quadMesh.material = this._separableBlurMaterials[1]
-      _quadMesh.name = DOWN_NAMES[1]
-      _quadMesh.render(renderer)
-
-      // 3. 2x 4-tap Dual-Kawase tent upsamples (u2 -> u1 -> u0).
-      for (let i = 1; i >= 0; i--) {
-        renderer.setRenderTarget(this._upTargets[i])
-        _quadMesh.material = this._separableBlurMaterials[downCount + i]
-        _quadMesh.name = UP_NAMES[i]
-        _quadMesh.render(renderer)
-      }
-    } else {
-      for (let i = 0; i < downCount; i++) {
-        renderer.setRenderTarget(this._downTargets[i + 1])
-        _quadMesh.material = this._separableBlurMaterials[i]
-        _quadMesh.name = DOWN_NAMES[i]
-        _quadMesh.render(renderer)
-      }
-
-      // 3. Dual-Kawase tent upsamples (d_{M-1} -> u_{M-2} -> ... -> u0).
-      for (let i = downCount - 1; i >= 0; i--) {
-        renderer.setRenderTarget(this._upTargets[i])
-        _quadMesh.material = this._separableBlurMaterials[downCount + i]
-        _quadMesh.name = UP_NAMES[i]
-        _quadMesh.render(renderer)
-      }
-    }
-
-    renderer.setRenderTarget(null)
-    RendererUtils.restoreRendererState(renderer, _rendererState as never)
   }
 
   setup(builder: N): N {
@@ -763,10 +774,11 @@ export class FastBloomNode extends Node {
   }
 
   dispose(): void {
-    for (const rt of this._downTargets) rt.dispose()
-    for (const rt of this._upTargets) rt.dispose()
+    for (const rt of this._downTargets) deferTextureDispose(rt)
+    for (const rt of this._upTargets) deferTextureDispose(rt)
     this._highPassFilterMaterial?.dispose()
     for (const m of this._separableBlurMaterials) m.dispose()
+    super.dispose()
   }
 }
 

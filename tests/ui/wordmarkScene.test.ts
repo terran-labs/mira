@@ -2,11 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import {
   MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_CLEAR, MARK_PLANE_DISSOLVE_TOP, MARK_PLANE_FEATHER,
-  logoDamping, logoLag, logoPlaneFade, logoSpring, placeWordmark, planeCutApplies, planeCutAtHeight,
+  followWordmarkAnchor, lobbyWordmarkWipe, logoDamping, logoLag, logoPlaneFade, logoPlaneFadeTop, logoSpring, placeWordmark, planeCutApplies, planeCutAtHeight,
   planeDissolveAtHeight, planeHeightAbove, planeWipeAtHeight, poseView, raisePlacement, surfacePoint,
-  wordmarkCurvature, wordmarkPlaneCrossingY, wordmarkRise, wordmarkVisibleAbovePlane, WordmarkRig,
+  wordmarkCurvature, wordmarkDissolveFront, wordmarkDrawnShare, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlaneCrossingY, wordmarkRise,
+  wordmarkRiseToViewY, wordmarkVisibleAbovePlane, WordmarkRig,
 } from '../../src/ui/brand/wordmarkScene'
+import { ORIGINAL_HOLOGRAM } from '../../src/ui/brand/hologramReveal'
 import { BYTE_RANGE, FIELD_BOUNDS, FIELD_PAD, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../../src/ui/brand/wordmarkField'
+import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
+import { selectPitch } from '../../src/ui/galaxy/cameraRest'
 
 describe('wordmark in space', () => {
   // Bugs caught: the name pinned at a hard edge and snapping across when a turn reverses (the
@@ -228,13 +232,141 @@ describe('wordmark in space', () => {
     expect(-0.5 - FIELD_BOUNDS[1]).toBeGreaterThanOrEqual(MARK_HALO_REACH + 0.05)
   })
 
+  it('dissolves the midpoint-aligned logo gradually between its registry bounds, and reverses at the same tilt', () => {
+    // Bug caught: the name popping out (a hard cutoff), fading in a flat framed view above the
+    // solid bound, or a dissolve that does not retrace on the way back up.
+    const tan = 0.62
+    const samples = new Float64Array(36)
+    const atPitch = (degrees: number) => {
+      const view = poseView({ yaw: 0.6, pitch: degrees * Math.PI / 180, reach: 22, target: [0, 0, 0] }, tan)
+      const mark = placeWordmark(7, view, { x: 0, y: 0.5, unit: 0.3 }, 10)
+      const aligned = raisePlacement(mark, wordmarkRiseToViewY(mark, view, tan / 2, ASPECT, samples))
+      return lobbyWordmarkWipe(aligned, view, 0)
+    }
+    const deg = (rad: number) => rad * 180 / Math.PI
+    const original = { top: logoPlaneFadeTop.value, fade: logoPlaneFade.value }
+    try {
+      const bounds = () => {
+        const top = logoPlaneFadeTop.value
+        const clear = -deg(Math.asin(logoPlaneFade.value))
+        return { top, clear }
+      }
+      const { top, clear } = bounds()
+      // Fully solid above the bound, including a flat framed view a little above it and the selected
+      // world's view (#747: the owner's flat framed Tropic view keeps the whole name).
+      for (const pitch of [top + 0.5, top + 3, 20, deg(selectPitch.value)]) expect(atPitch(pitch), `${pitch} degrees`).toBe(1)
+      // It dissolves through the plane, not above it (#747: slowly as the view approaches and crosses it).
+      expect(clear).toBeLessThan(0)
+      expect(atPitch(0)).toBeGreaterThan(0)
+      expect(atPitch(0)).toBeLessThan(1)
+      // Gradual between: strictly decreasing, never 0 or 1 inside the band.
+      const between = [0.8, 0.6, 0.4, 0.2].map(k => clear + (top - clear) * k)
+      const stages = between.map(atPitch)
+      for (const [i, w] of stages.entries()) {
+        expect(w, `${between[i]} degrees`).toBeGreaterThan(0)
+        expect(w, `${between[i]} degrees`).toBeLessThan(1)
+        if (i > 0) expect(w).toBeLessThan(stages[i - 1])
+      }
+      // Clear at and below the lower edge, and never back further down (no reappearance under the plane).
+      for (let pitch = clear; pitch >= -40; pitch -= 0.5) expect(atPitch(pitch), `${pitch} degrees`).toBe(0)
+      // Reversible: the same tilt gives the same dissolve going up as coming down.
+      const path = [top + 3, ...between, clear, clear - 3]
+      expect(path.slice().reverse().map(atPitch)).toEqual(path.map(atPitch).reverse())
+      // Finite, bounded and never increasing on the way down at the extremes of both controls.
+      for (const t of [logoPlaneFadeTop.def.min, logoPlaneFadeTop.def.max]) for (const f of [logoPlaneFade.def.min, logoPlaneFade.def.max]) {
+        params.set('lobby.logo.planeFadeTop', t); params.set('lobby.logo.planeFade', f)
+        const b = bounds()
+        expect(b.clear).toBeLessThan(b.top)
+        const descent = Array.from({ length: 25 }, (_, i) => b.top + 2 - (b.top - b.clear + 4) * i / 24).map(atPitch)
+        for (const [i, w] of descent.entries()) {
+          expect(Number.isFinite(w), `top ${t} fade ${f}`).toBe(true)
+          expect(w).toBeGreaterThanOrEqual(0); expect(w).toBeLessThanOrEqual(1)
+          if (i > 0) expect(w, `top ${t} fade ${f}`).toBeLessThanOrEqual(descent[i - 1] + 1e-12)
+        }
+        expect(descent[0]).toBe(1); expect(descent.at(-1)).toBe(0)
+      }
+    } finally {
+      params.set('lobby.logo.planeFadeTop', original.top); params.set('lobby.logo.planeFade', original.fade)
+    }
+  })
+
+  it('positions the overview mark halfway above the highest globe edge and holds it through a drag', () => {
+    const glacial = { x: 668, y: 309, radius: 24 }
+    const higherCenter = { x: 1100, y: 300, radius: 10 }
+    const start = wordmarkOverviewAnchor(0, 504, [glacial, higherCenter], 132)
+    expect(start).toBe(142.5)
+    const target = wordmarkOverviewAnchor(0, 504, [{ ...glacial, y: 220 }, higherCenter], 132)
+    expect(target).toBe(98)
+    expect(followWordmarkAnchor(start, target, 1 / 30, true, false)).toBe(start)
+    const released = followWordmarkAnchor(start, target, 1 / 30, false, false)
+    expect(released).toBeGreaterThan(target)
+    expect(released).toBeLessThan(start)
+    expect(followWordmarkAnchor(start, target, 1 / 30, false, true)).toBe(target)
+    expect(wordmarkOverviewAnchor(48, 190, [{ x: 40, y: 114, radius: 28 }], 64)).toBe(80)
+  })
+
+  it('starts the holographic sweep before a projected globe touches the mark and clears it at contact', () => {
+    const mark = { x: 640, y: 76.5, width: 420, height: 132 }
+    const wipe = (centre: number) => wordmarkGlobeWipe(mark, [{ x: 668, y: centre, radius: 24 }])
+    const descent = [309, 280, 250, 232.5]
+    const stages = descent.map(wipe)
+    expect(stages[0]).toBe(1)
+    expect(stages[1]).toBeLessThan(stages[0])
+    expect(stages[2]).toBeGreaterThan(0)
+    expect(stages[2]).toBeLessThan(stages[1])
+    expect(stages[3]).toBe(0)
+    expect(descent.slice().reverse().map(wipe)).toEqual(stages.slice().reverse())
+    expect(wordmarkGlobeWipe(mark, [{ x: 400, y: 150, radius: 24 }])).toBe(1)
+  })
+
+  // Bug caught (#747, frames in 7796153390): a planet under letters the plane had already dissolved
+  // took the rest of the name at once. Globes keep clear of what is still drawn, never less.
+  it('keeps globes clear of the letters still drawn, not of letters the plane has dissolved', () => {
+    const mark = { x: 640, y: 100, width: 300, height: 100 }
+    const under = (gap: number) => [{ x: 790, y: 200 + 30 - gap, radius: 30 }]   // overlaps the box bottom by `gap`
+    // Fully drawn: the original behaviour, a globe inside the box takes the name.
+    expect(wordmarkDrawnShare(1)).toBe(1)
+    expect(wordmarkGlobeWipe(mark, under(5), wordmarkDrawnShare(1))).toBe(0)
+    expect(wordmarkGlobeWipe(mark, under(5), 1)).toBe(wordmarkGlobeWipe(mark, under(5)))
+    // Part dissolved: the same globe sits under the dissolved part and leaves the rest.
+    const wipe = [1, 0.8, 0.6, 0.4, 0.2, 0].find(w => wordmarkDrawnShare(w) < 0.6)!
+    expect(wordmarkGlobeWipe(mark, under(5), wordmarkDrawnShare(wipe))).toBeGreaterThan(0)
+    // A globe touching the letters still drawn takes them, however little is left.
+    const drawnBottom = mark.y + mark.height * wordmarkDrawnShare(wipe)
+    expect(wordmarkGlobeWipe(mark, [{ x: 790, y: drawnBottom + 25, radius: 30 }], wordmarkDrawnShare(wipe))).toBe(0)
+    // The falloff is the whole name's: the same clearance gives the same value at any drawn share.
+    const at = (drawn: number, clearance: number) => wordmarkGlobeWipe(mark, [{ x: 790, y: mark.y + mark.height * drawn + 30 + clearance, radius: 30 }], drawn)
+    for (const c of [5, 20, 40]) expect(at(0.3, c)).toBeCloseTo(at(1, c), 12)
+    // Nothing drawn, nothing to keep clear.
+    expect(wordmarkGlobeWipe(mark, under(50), wordmarkDrawnShare(0))).toBe(1)
+    // The drawn share matches the mean-grain letterform cutoff of the wide uMarkWipe dissolve: any
+    // height the mean dissolve still covers is inside it, while dissolved lower letters clear globes (#747, #780).
+    for (let w = 0; w <= 1.0001; w += 0.05) {
+      const clamped = Math.min(1, w)
+      const lowestDrawn = 0.5 - wordmarkDrawnShare(clamped)
+      const wipeFront = ORIGINAL_HOLOGRAM.front.to + (ORIGINAL_HOLOGRAM.front.from - ORIGINAL_HOLOGRAM.front.to) * (1 - clamped)
+      for (let y = -0.5; y <= 0.5; y += 0.01) {
+        const wipeV = (y - FIELD_BOUNDS[1]) / FIELD_BOUNDS[3]
+        const wipeDist = wipeV - wipeFront
+        if (clamped > 0 && wipeDist > ORIGINAL_HOLOGRAM.floor) expect(y, `wipe ${clamped.toFixed(2)}`).toBeGreaterThanOrEqual(lowestDrawn - 1e-9)
+      }
+    }
+  })
+
+  it('sweeps the original plane dissolve through the underline, letters, star and outer field', () => {
+    const coverage = (y: number, wipe: number) => planeDissolveAtHeight(y - wordmarkDissolveFront(wipe))
+    const [bottom, height] = [FIELD_BOUNDS[1], FIELD_BOUNDS[3]]
+    expect(coverage(bottom, 1)).toBeCloseTo(1)
+    expect(coverage(-0.5, 0.5)).toBe(0)
+    expect(coverage(0.5, 0.5)).toBe(1)
+    expect(coverage(bottom + height, 0)).toBe(0)
+  })
+
   it('drives the holographic dissolve right as the letters cross the galactic plane', () => {
     const halfBand = logoPlaneFade.value
-    expect(logoPlaneFade.def.default).toBeLessThanOrEqual(0.03)
-    // Fully solid while above the galactic plane (including resting 20 deg, 10 deg, and low 3 deg views).
+    // Fully solid at and above +halfBand (including resting 20 deg and 10 deg views).
     expect(planeWipeAtHeight(Math.sin(20 * Math.PI / 180) * 16, 16, halfBand)).toBe(1)
     expect(planeWipeAtHeight(Math.sin(10 * Math.PI / 180) * 16, 16, halfBand)).toBe(1)
-    expect(planeWipeAtHeight(Math.sin(3 * Math.PI / 180) * 16, 16, halfBand)).toBe(1)
     expect(planeWipeAtHeight(halfBand * 16, 16, halfBand)).toBe(1)
     // Passes cleanly through 0.5 right as the letters cross y = 0, and reaches 0 below (-halfBand).
     expect(planeWipeAtHeight(0, 16, halfBand)).toBeCloseTo(0.5, 6)
@@ -282,5 +414,50 @@ describe('wordmark portrait illumination and raised placement', () => {
     const litNdl = Math.max(0, litDir[2])
     expect(litNdl).toBeGreaterThan(rawNdl + 0.15)
     expect(litNdl).toBeGreaterThan(0.9)
+  })
+
+  it('dissolves the vertical pitch drag in one unified holographic layer with zero secondary seam or flash (#780)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const { originalWipeSample } = await import('../../src/ui/brand/hologramBand')
+    const galaxySrc = readFileSync(resolve(process.cwd(), 'src/ui/galaxy/Galaxy.ts'), 'utf8')
+
+    // The fragment shader must drive the dissolve through uMarkWipe alone, with only a quiet
+    // physical galactic-plane floor guard (no second pMask/pSeam/pSparks layer keyed on abovePlane).
+    expect(galaxySrc).not.toMatch(/\bpSeam\b|\bpSparks\b|\bpMask\b|\blobbyMarkPlaneHeight\b/)
+    expect(galaxySrc).toContain('wipeMask *= planeFloor;')
+    expect(galaxySrc).toContain('wipeSeam *= planeFloor;')
+    expect(galaxySrc).toContain('holoSparks *= planeFloor;')
+
+    // Across a dense vertical downward and upward pitch drag (+20 deg -> -15 deg -> +20 deg),
+    // the unified dissolve mask is strictly monotonic at fixed grain and never re-ignites a
+    // bright seam/halo flash once the letters have dissolved.
+    const tan = 0.62
+    const samples = new Float64Array(36)
+    const restView = poseView({ yaw: 0.6, pitch: 20 * Math.PI / 180, reach: 16.3, target: [0, 0, 0] }, tan)
+    const base = placeWordmark(7, restView, { x: 0, y: 0.5, unit: 0.3 }, 10)
+    const placed = raisePlacement(base, wordmarkRiseToViewY(base, restView, 0.25, ASPECT, samples))
+
+    let prevWipe = 1
+    const vSamples = [0.25, 0.5, 0.75]
+    const prevMask = vSamples.map(() => 1)
+    for (let deg = 20; deg >= -15; deg -= 0.5) {
+      const view = poseView({ yaw: 0.6, pitch: deg * Math.PI / 180, reach: 16.3, target: [0, 0, 0] }, tan)
+      const wipe = lobbyWordmarkWipe(placed, view, 0)
+      expect(wipe, `pitch ${deg} deg monotonic wipe`).toBeLessThanOrEqual(prevWipe + 1e-12)
+      prevWipe = wipe
+      for (const [i, v] of vSamples.entries()) {
+        const { mask, light } = originalWipeSample(0.5, v, 0, wipe)
+        expect(mask, `pitch ${deg} deg v=${v} monotonic mask`).toBeLessThanOrEqual(prevMask[i] + 1e-12)
+        prevMask[i] = mask
+        // Once wipe drops near zero (e.g. -6.8 deg where the old Layer 2 flashed at 145%),
+        // both mask and holographic seam glow must be strictly near zero (zero flash).
+        if (wipe <= 0.08) {
+          expect(mask, `pitch ${deg} deg v=${v} cleared`).toBeLessThan(0.01)
+          expect(light[3], `pitch ${deg} deg v=${v} no residual flash`).toBeLessThan(0.02)
+        }
+      }
+    }
+    expect(prevWipe).toBe(0)
   })
 })

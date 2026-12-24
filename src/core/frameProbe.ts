@@ -87,6 +87,7 @@ export class FrameProbe {
   private nanRestore: (() => void) | null = null
   private lastTestFrame = -1
   private nanWrite = false
+  private disposed = false
 
   constructor(private readonly device: GPUDevice, private readonly context: GPUCanvasContext, private readonly host: ProbeHost) {
     for (let i = 0; i < SLOTS; i++) this.slots.push({ buffer: device.createBuffer({ label: `frame probe readback ${i}`, size: 2 * POINTS * ROW, usage: U.MAP_READ | U.COPY_DST }), busy: false })
@@ -101,7 +102,7 @@ export class FrameProbe {
 
   /** Just before a frame is drawn in play. */
   beforeDraw(): void {
-    if (!this.nan) return
+    if (this.disposed || !this.nan) return
     const sun = this.host.sun()
     if (!sun) return
     this.nan--
@@ -113,6 +114,10 @@ export class FrameProbe {
 
   /** Just after a frame is drawn in play: check its values, and copy its texels to be read. */
   afterDraw(): void {
+    if (this.disposed) {
+      this.nanRestore?.(); this.nanRestore = null
+      return
+    }
     const frame = this.host.frames()
     this.events.pixelRatio(this.host.pixelRatio())
     const test = this.nanRestore !== null || this.black > 0
@@ -125,13 +130,18 @@ export class FrameProbe {
     if (!slot) { this.skipped++; if (this.black) this.black--; return }
     let output: GPUTexture
     try { output = this.context.getCurrentTexture() } catch { return }
-    const scene = this.host.sceneTexture()
+    if (!(output.width > 0 && output.height > 0)) { if (this.black) this.black--; return }
+    const rawScene = this.host.sceneTexture()
+    const scene = rawScene && rawScene.width > 0 && rawScene.height > 0 ? rawScene : null
     const encoder = this.device.createCommandEncoder({ label: 'frame probe' })
-    if (test && this.nanWrite && scene) {
+    if (test && this.nanWrite && scene && scene.format === 'rgba16float' && (scene.usage & 0x02) !== 0) {
       this.nanWrite = false
       // Half float NaN (0x7e00) in every channel of the grid's first texel, queued before the copy.
-      const x = Math.floor(0.5 / GRID * scene.width), y = Math.floor(0.5 / GRID * scene.height)
+      const x = Math.min(scene.width - 1, Math.floor(0.5 / GRID * scene.width))
+      const y = Math.min(scene.height - 1, Math.floor(0.5 / GRID * scene.height))
       this.device.queue.writeTexture({ texture: scene, origin: { x, y } }, new Uint16Array([0x7e00, 0x7e00, 0x7e00, 0x7e00]), { bytesPerRow: 8 }, { width: 1, height: 1 })
+    } else if (test && this.nanWrite) {
+      this.nanWrite = false
     }
     if (this.black) {
       this.black--
@@ -153,10 +163,14 @@ export class FrameProbe {
   }
 
   private async read(slot: Slot, frame: number, outputFormat: GPUTextureFormat, sceneFormat: GPUTextureFormat | null, test: boolean): Promise<void> {
+    let mapped = false
     try {
       await slot.buffer.mapAsync(MAP_READ_MODE)
+      mapped = true
+      if (this.disposed) return
       const bytes = new Uint8Array(slot.buffer.getMappedRange().slice(0))
       slot.buffer.unmap()
+      mapped = false
       this.probed++
       const kinds: Kind[] = []
       const out = readTexels(bytes, 0, outputFormat)
@@ -171,7 +185,10 @@ export class FrameProbe {
         else if (scene.every(t => Math.max(t[0], t[1], t[2]) <= 0)) kinds.push('scene black')
       }
       if (kinds.length) this.record(frame, kinds.join(', '), test, kinds)
-    } catch { /* A lost device: the loss record says so. */ } finally { slot.busy = false }
+    } catch { /* A lost device: the loss record says so. */ } finally {
+      if (mapped) { try { slot.buffer.unmap() } catch { /* already unmapped or lost */ } }
+      slot.busy = false
+    }
   }
 
   private record(frame: number, what: string, test: boolean, kinds: Kind[] = []): void {
@@ -181,8 +198,19 @@ export class FrameProbe {
     if (test && frame !== this.lastTestFrame) { this.testBad++; this.lastTestFrame = frame }
     const t = now()
     this.badTimes.push(t)
+    while (this.badTimes.length && t - this.badTimes[0] > 60) this.badTimes.shift()
     this.lastBad.push({ frame, at: t, what: test ? `${what} (test)` : what, recent: this.events.within(RECENT_S, t) })
     if (this.lastBad.length > 5) this.lastBad.shift()
+  }
+
+  /** Restore any pending test override and destroy readback GPU buffers. */
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.nanRestore?.()
+    this.nanRestore = null
+    this.badTimes.length = 0
+    for (const slot of this.slots) slot.buffer.destroy()
   }
 
   /** Not-finite values the frame's lighting rests on, by where. Cheap: a few matrices. */

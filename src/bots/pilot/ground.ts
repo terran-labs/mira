@@ -3,6 +3,7 @@
  * the tank. It holds a speed, slows into corners, comes to rest when asked, and backs out
  * when it stops making progress. It never touches the rigid body; it only writes controls.
  */
+import { wrapDelta } from '../../../shared/wrap'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { Terrain } from '../../world/Terrain'
@@ -41,19 +42,27 @@ export function createGroundPilot(vehicle: Vehicle, terrain?: Terrain): Pilot {
     profile: GROUND_PROFILE,
     reset() { status.stuckFor = 0; checkTime = reverseTime = brakeTime = 0; lastX = lastZ = NaN; steer = throttle = 0; braking = false; air?.reset() },
     drive(goal: DriveGoal, input: InputState, dt: number): PilotStatus {
+      if (!Number.isFinite(dt) || dt < 0) dt = 0
       const pose = goal.pose
       const here = pose ? pose.pos : vehicle.body.translation()
       const r = pose ? pose.rot : vehicle.body.rotation()
       const qx = r.x, qy = r.y, qz = r.z, qw = r.w
+      input.x = input.y = input.z = input.w = 0
+      input.brakes = input.fire = false
+      input.special = Boolean(goal.special)
+      if (!Number.isFinite(here.x + here.y + here.z + qx + qy + qz + qw) || !Number.isFinite(goal.x + goal.z + goal.speed)) {
+        input.brakes = true
+        return status
+      }
       const upY = 1 - 2 * (qx * qx + qz * qz)
-      const dx = goal.x - here.x, dz = goal.z - here.z, distSq = dx * dx + dz * dz
+      const wrap = terrain?.wrapSize
+      const dx = wrap ? wrapDelta(here.x, goal.x, wrap) : goal.x - here.x
+      const dz = wrap ? wrapDelta(here.z, goal.z, wrap) : goal.z - here.z
+      const distSq = dx * dx + dz * dz
       const arrived = goal.stopWithin !== undefined && distSq <= goal.stopWithin * goal.stopWithin
       const fwdX = -2 * (qx * qz + qw * qy), fwdZ = -(1 - 2 * (qx * qx + qy * qy))
       status.flipped = upY < 0.2
       status.airborne = vehicle.wheelsGrounded === 0
-      input.x = input.y = input.z = input.w = 0
-      input.brakes = input.fire = false
-      input.special = Boolean(goal.special)
       if (Number.isNaN(lastX)) { lastX = here.x; lastZ = here.z }
 
       if (!status.airborne) {
@@ -96,19 +105,45 @@ export function createGroundPilot(vehicle: Vehicle, terrain?: Terrain): Pilot {
         } else if (reverseTime <= 0) status.stuckFor = 0
         checkTime = 0; lastX = here.x; lastZ = here.z
       }
-      // Told mid manoeuvre that there is nothing safe behind: stop backing up at once.
-      if (goal.noReverse) reverseTime = 0
+      // Told mid manoeuvre that there is nothing safe behind (or asked to yield/stop): stop backing up at once.
+      if (goal.noReverse || goal.speed <= 0.1) reverseTime = 0
+      else if (goal.reverse && reverseTime <= 0) {
+        // Immediate short reverse requested by Mind (e.g. nosed against a trunk or boxed in ahead),
+        // braking briefly first if still rolling forward.
+        const v0 = pose ? pose.linvel : vehicle.body.linvel()
+        const flat0 = Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) || 1
+        const fwdSpd0 = (v0.x * fwdX + v0.z * fwdZ) / flat0
+        reverseTime = 0.75
+        brakeTime = fwdSpd0 > 0.8 ? 0.16 : 0
+      }
       if (reverseTime > 0) {
         reverseTime -= dt
         steer = approach(steer, clamp(-error * INV_FULL_LOCK), 3 * dt); throttle = 0
-        input.y = -0.8; input.x = steer
-        if (brakeTime > 0) { brakeTime -= dt; input.brakes = true }
+        input.x = steer
+        if (brakeTime > 0) {
+          brakeTime -= dt
+          input.y = -0.8
+          input.brakes = true
+        } else {
+          const vr = pose ? pose.linvel : vehicle.body.linvel()
+          const flatR = Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) || 1
+          const revSpd = -(vr.x * fwdX + vr.z * fwdZ) / flatR
+          const revCap = goal.speed > 0 ? goal.speed : 4
+          if (revSpd > revCap + 0.25) {
+            input.y = 0
+            input.brakes = true
+          } else {
+            const revThrottle = revCap < 5 ? Math.min(0.8, Math.max(0.22, (revCap - revSpd) * 0.35)) : 0.8
+            input.y = revSpd >= revCap ? 0 : -revThrottle
+          }
+        }
         return status
       }
 
       if (status.airborne) { input.y = throttle = 0.3; input.x = steer = approach(steer, 0, 2 * dt); return status }
 
       const v = pose ? pose.linvel : vehicle.body.linvel()
+      if (!Number.isFinite(v.x + v.y + v.z)) { input.brakes = true; return status }
       const flatSq = fwdX * fwdX + fwdZ * fwdZ
       const flat = flatSq > 0 ? Math.sqrt(flatSq) : 1
       const invFlat = 1 / flat

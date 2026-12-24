@@ -51,4 +51,17 @@ describe('how the vehicle lab names and orders its exhibits', () => {
     present(all)
     expect(buggy.title).toBe('Buggy')
   })
+  it('gives distinct sidebar labels when a vehicle family has multiple study exhibits', () => {
+    const studies = present([
+      exhibit('buggy', 'Next Mira buggy', { section: 'Design studies' }),
+      exhibit('buggy-fit', 'Generated buggy fit', { section: 'Design studies' }),
+      exhibit('buggy-shape', 'Mira buggy shape editor', { section: 'Design studies' }),
+    ])
+    expect(studies.map(e => e.title)).toEqual([
+      'Future buggies',
+      'Future buggies: generated fit',
+      'Future buggies: shape editor',
+    ])
+    for (const e of studies) expect(e.title).not.toMatch(/mira|classic|mars explorer|next|line-up/i)
+  })
 })

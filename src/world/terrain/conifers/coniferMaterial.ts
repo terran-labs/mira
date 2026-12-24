@@ -1,0 +1,153 @@
+/**
+ * The conifer foliage and bark material (issue 762).
+ *
+ * One material draws a whole tree: the atlas carries spray colour and coverage and the
+ * bark, the vertex colour carries crown occlusion, and the `leaf` attribute says which
+ * vertices are foliage so light glows through backlit sprays and not through bark.
+ * Normals are the baked crown normals on both faces of a card: a spray seen from beneath
+ * must shade as the underside of the crown, not flip to face the camera.
+ */
+import * as THREE from 'three/webgpu'
+import { Fn, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
+import type { Node } from 'three/webgpu'
+import { batchCurvePivot } from '../../curve'
+import { LEAF_TINT, SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
+import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
+import { ditherThreshold } from './coniferImpostor'
+
+/** Bump strength for bark relief (three's bumpMap scale on the atlas's green channel). */
+export const BARK_RELIEF = 4
+
+/**
+ * Where conifer meshes hand over to impostors (coniferImpostor.ts dissolves in over the same
+ * band). One forest exists at a time; it sets these each frame. A huge `near` (no impostors
+ * baked) keeps every mesh solid. Hero trees stand well inside `near` (hero reach at most 40 m
+ * against a mesh reach of at least 60 m wherever heroes are drawn), so hero and mid share this
+ * one material and its one pipeline, its one shadow pipeline included.
+ */
+export const CONIFER_FADE = {
+  near: uniform(1e9), band: uniform(15), detailNear: uniform(0), detailBand: uniform(12),
+  /**
+   * The main camera's position and where mesh shadows end. In the shadow pass
+   * `cameraPosition` is the light's camera, so the shadow dissolve measures from this.
+   */
+  eye: uniform(new THREE.Vector3()), shadowFar: uniform(1e9), shadowBand: uniform(12),
+}
+/** 1 while drawing a forest's detail layer (per object, no pipeline of its own). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const detailLayer = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferDetail ? 1 : 0)) as Node<'float'>
+
+export interface ConiferMaterialOptions {
+  /** Bark bump strength; 0 leaves the bump out of the shader entirely (phones, shrubs). */
+  relief?: number
+  /** Dissolve into the impostors beyond CONIFER_FADE.near (the forest's mesh trees). */
+  fade?: boolean
+}
+
+export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOptions | number = {}): THREE.MeshStandardNodeMaterial {
+  const { relief = BARK_RELIEF, fade = false } = typeof options === 'number' ? { relief: options } : options
+  const material = new THREE.MeshStandardNodeMaterial({
+    vertexColors: true, roughness: 0.82, metalness: 0, side: THREE.DoubleSide,
+    map: atlas, alphaTest: CONIFER_ALPHA_CUTOFF,
+  })
+  material.name = 'Conifer sprays'
+  // Where the scene pass is multisampled (desktop), spray edges resolve to partial coverage
+  // instead of flickering on and off; three keeps it off on single-sample targets (phones).
+  material.alphaToCoverage = true
+  // Foliage keeps the baked crown normal. Bark takes relief from its own painted plates:
+  // dark fissures read as recessed, so a trunk catches light on its ridges up close.
+  if (relief > 0) {
+    const barkRelief = bumpMap(texture(atlas, uv()).g, float(relief), normalViewGeometry)
+    material.normalNode = attribute('leaf', 'float').greaterThan(0.5).select(normalViewGeometry, barkRelief)
+  } else {
+    material.normalNode = normalViewGeometry
+  }
+  const coverage = sprayOpacity(atlas)
+  if (fade) {
+    // Zero coverage where the dither hands the pixel to the impostor; the alpha test drops it.
+    // Use the same wrapped trunk origin as the CPU and billboard. Measuring
+    // individual fragments left the near branches opaque at mesh removal.
+    const root = Fn((_: unknown[], builder: { object: THREE.Object3D }) =>
+      builder.object instanceof THREE.InstancedMesh ? batchCurvePivot('instance') : modelPosition)()
+    const distance = length(root.sub(cameraPosition)).toVarying()
+    const toImpostor = distance.sub(CONIFER_FADE.near).div(CONIFER_FADE.band).clamp()
+    // The detail layer dissolves out from detailNear - detailBand to detailNear.
+    const detailOut = distance.sub(CONIFER_FADE.detailNear.sub(CONIFER_FADE.detailBand)).div(CONIFER_FADE.detailBand).clamp()
+    const out = toImpostor.max(detailOut.mul(detailLayer))
+    material.opacityNode = out.greaterThan(ditherThreshold()).select(float(0), coverage)
+    // Mesh shadows end where the forest stops choosing shadow casters, dissolved over a band
+    // in the shadow map so the ground's shadow thins out instead of switching off a tree.
+    const fromEye = length(positionWorld.sub(CONIFER_FADE.eye))
+    const shadowOut = fromEye.sub(CONIFER_FADE.shadowFar.sub(CONIFER_FADE.shadowBand)).div(CONIFER_FADE.shadowBand).clamp()
+    material.maskShadowNode = shadowOut.lessThanEqual(ditherThreshold())
+  } else {
+    material.opacityNode = coverage
+  }
+  useFoliageLighting(material, attribute('leaf', 'float'))
+  return material
+}
+
+/**
+ * Foliage light (issue 762, Track 1). On top of the shared subsurface glow:
+ *  - a lift of the sky's own light into the foliage, warm from below where the ground bounces it
+ *    back and cooler from above, so sunlit outer sprays read bright green against the inner crown
+ *    (whose vertex colour is already dark) instead of every crown flattening into one silhouette;
+ *  - a faint waxy sheen where a spray turns edge on to the eye on its sunlit side.
+ * Both follow the scene's own light (the sky's irradiance, the sun's colour), so dusk and night
+ * dim them with everything else. Bark is untouched. No texture reads, no new pipeline.
+ */
+export const FOLIAGE_LIGHT = { sky: uniform(0.16), bounce: uniform(0.3), sheen: uniform(0.05) }
+const BOUNCE_TINT = vec3(1.0, 0.84, 0.52)
+
+class FoliageLighting extends SubsurfaceLighting {
+  constructor(private readonly leafWeight: Node<'float'>) { super(leafWeight, LEAF_TINT, false) }
+
+  override direct(input: Parameters<SubsurfaceLighting['direct']>[0], builder: THREE.NodeBuilder): void {
+    super.direct(input, builder)
+    const { lightDirection, lightColor, reflectedLight } = input as unknown as { lightDirection: Node<'vec3'>; lightColor: Node<'vec3'>; reflectedLight: { directDiffuse: Node<'vec3'> } }
+    const leaf = this.leafWeight.clamp()
+    const nl = normalView.dot(lightDirection).clamp()
+    const rim = float(1).sub(normalView.dot(positionViewDirection).abs()).clamp()
+    const rim4 = rim.mul(rim).mul(rim).mul(rim)
+    ;(reflectedLight.directDiffuse as any).addAssign((lightColor as any).mul(leaf.mul(nl).mul(rim4).mul(FOLIAGE_LIGHT.sheen)))
+  }
+
+  override indirect(builder: THREE.NodeBuilder): void {
+    super.indirect(builder)
+    const { irradiance, reflectedLight } = (builder as unknown as { context: { irradiance: Node<'vec3'>; reflectedLight: { indirectDiffuse: Node<'vec3'> } } }).context
+    const leaf = this.leafWeight.clamp()
+    const down = float(0.5).sub(normalWorld.y.mul(0.5))
+    const lift = vec3(FOLIAGE_LIGHT.sky).add(BOUNCE_TINT.mul(down.mul(FOLIAGE_LIGHT.bounce)))
+    ;(reflectedLight.indirectDiffuse as any).addAssign((irradiance as any).mul(diffuseColor.rgb).mul(lift).mul(leaf))
+  }
+}
+
+function useFoliageLighting(material: THREE.MeshStandardNodeMaterial, leaf: Node<'float'>): void {
+  material.setupLightingModel = () => new FoliageLighting(leaf)
+  // The shared subsurface preview switch finds the material the same way as before.
+  ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: unknown } }).__miraSubsurface = { grazing: false, active: subsurfaceU }
+}
+
+/**
+ * Spray coverage, dissolved where a card turns edge on to the eye: a card seen along its
+ * plane is a straight line, which reads as a stick, not foliage. Bark keeps full coverage.
+ */
+export function sprayOpacity(atlas: THREE.Texture): Node<'float'> {
+  const face = normalize(cross(dFdx(positionView), dFdy(positionView)))
+  const facing = face.dot(normalize(positionView)).abs()
+  // One gentle curve at every distance: a spray seen along its plane is a line, which reads
+  // as a stick near and as a streak up the spire far, so only the most grazing cards go.
+  // A curve that changed with distance (stronger near) made a card change as the player
+  // drove towards it. The inner shell (foliage weight SHELL_LEAF) dissolves more strongly
+  // wherever it turns edge on, or its outline reads as dark streaks up the crown.
+  const leaf = attribute('leaf', 'float')
+  const shell = leaf.lessThan(0.985).select(float(1), float(0))
+  const edge = smoothstep(0.04, 0.2, facing).mul(mix(float(1), smoothstep(0.25, 0.55, facing), shell))
+  // Foliage right at the camera dissolves in the impostor hand-over's dither: gone inside
+  // 1 m, solid beyond 2.5 m, so a camera among the boughs sees past them, not a green wall.
+  const near = smoothstep(1, 2.5, positionView.length())
+  const keep = near.greaterThanEqual(ditherThreshold()).select(float(1), float(0))
+  // A slight mip bias on coverage: the mips keep their coverage, so this trades needle
+  // flicker at mid range for a steadier outline.
+  return texture(atlas, uv()).bias(float(0.6)).a.mul(mix(float(1), edge.mul(keep), attribute('leaf', 'float'))) as Node<'float'>
+}

@@ -4,7 +4,7 @@
  * a cloud as it sets. No renderer imports, so tests and tools can read it; the shader in
  * cloudStrata.ts builds the same formulas as nodes and takes the per-frame colours from here.
  */
-import { moonAmount, nightAmount, sunlightColor, type RGB, type SkyParams, type Vec3 } from '../../world/sky/skyMath'
+import { moonAmount, nightAmount, smoothstep, sunlightColor, type RGB, type SkyParams, type Vec3 } from '../../world/sky/skyMath'
 
 /** What one planet's sky carries. Every amount is 0 for none. */
 export interface CloudStrata {
@@ -52,6 +52,10 @@ export interface CloudSky {
    * Absent on production default (0) and at high sun, leaving cloud colours unchanged.
    */
   sunPathTint?: RGB
+  /** Daylight palette weight from the adopted Sierra V4 terrain and actual sun height. */
+  glacialDaylight?: number
+  /** Share of the fair Sierra sky carried by thin sheets instead of the low deck. */
+  glacialSheets?: number
 }
 
 /** Overhead light incident on a cloud top, including the diffuse auroral tint. */
@@ -85,12 +89,27 @@ export function nightAmbientShare(glow: number): number {
  */
 export const FLAT_CLOUD_MOON = 2, FLAT_CLOUD_FILL = 0.6
 
-/** Cool blue-silver tint of indirect starlight illuminating clouds on the dark side of a planet (#614). */
+/** Cool blue-silver tint of indirect starlight illuminating clouds on the dark side of a planet (#614, #438). */
 export const STARLIGHT_CLOUD_COLOR: readonly [number, number, number] = [0.66, 0.8, 1.0]
 /** Gentle indirect starlight radiance on night clouds at ground night exposure (camDayShare = 0). */
-export const STARLIGHT_GROUND_LEVEL = 0.016
-/** Calibrated indirect starlight radiance on dark-side clouds seen across the terminator from daylight/orbit (camDayShare = 1). */
-export const STARLIGHT_ORBIT_LEVEL = 0.078
+export const STARLIGHT_GROUND_LEVEL = 0.024
+/** Calibrated indirect starlight radiance on dark-side clouds seen from daylight terminator or high orbit (camDayShare = 1). */
+export const STARLIGHT_ORBIT_LEVEL = 0.145
+/** Camera altitudes (m) over which indirect starlight ramps from ground-night exposure to orbital dark-hemisphere visibility (#438). */
+export const STARLIGHT_ORBIT_START_M = 450
+export const STARLIGHT_ORBIT_FULL_M = 1400
+
+/**
+ * Effective starlight view share (0 at ground night, 1 when viewing the dark side from daylight
+ * across the terminator OR from high orbit directly over the night hemisphere, #438).
+ */
+export function cloudStarlightViewShare(camNight: number, camAltitude: number): number {
+  const n = Number.isFinite(camNight) ? Math.max(0, Math.min(1, camNight)) : 0
+  const alt = Number.isFinite(camAltitude) ? camAltitude : 0
+  const t = Math.max(0, Math.min(1, (alt - STARLIGHT_ORBIT_START_M) / (STARLIGHT_ORBIT_FULL_M - STARLIGHT_ORBIT_START_M)))
+  const orbitShare = t * t * (3 - 2 * t)
+  return Math.max(1 - n, orbitShare)
+}
 
 /**
  * Indirect starlight illumination on clouds on a planet's dark side (#614).
@@ -181,21 +200,73 @@ export function cloudPalette(
   strata: Readonly<CloudStrata>,
   night = 0,
   out: CloudPalette = { lit: [1, 1, 1], shade: [1, 1, 1], shadeRatio: [1, 1, 1] },
+  glacialDaylight = 0,
 ): CloudPalette {
   const n = Number.isFinite(night) ? Math.max(0, Math.min(1, night)) : 0
   const lift = 0.45 * n
   const lt = strata.tint
   const st = strata.shadowTint
+  const day = Math.max(0, Math.min(1, glacialDaylight)) * (1 - n)
   for (let i = 0; i < 3; i++) {
-    const l = Number.isFinite(lt[i]) ? Math.max(0, Math.min(1.5, lt[i])) : 1
+    let l = Number.isFinite(lt[i]) ? Math.max(0, Math.min(1.5, lt[i])) : 1
     const sRaw = Number.isFinite(st[i]) ? Math.max(0, Math.min(1.5, st[i])) : l
-    const s = sRaw + (l - sRaw) * lift
+    let s = sRaw + (l - sRaw) * lift
+    if (day > 0) {
+      l += (GLACIAL_CLOUD_LIT[i] - l) * day
+      s += (GLACIAL_CLOUD_SHADE[i] - s) * day
+    }
     out.lit[i] = l
     out.shade[i] = s
     const ratio = s / Math.max(l, 0.05)
     out.shadeRatio[i] = Math.max(0.15, Math.min(2.5, ratio))
   }
   return out
+}
+
+const GLACIAL_CLOUD_LIT = [0.98, 0.94, 0.88] as const
+const GLACIAL_CLOUD_SHADE = [0.48, 0.57, 0.68] as const
+
+/** Shared daylight fill for the dome and volume. Thin vapour takes the surrounding sky;
+ * a thicker body scatters a soft cream light while keeping its original direct highlights. */
+export const SIERRA_CLOUD_FILL = {
+  bodyFrom: 0.05,
+  bodyTo: 0.40,
+  cirrusBodyFrom: 0.012,
+  cirrusBodyTo: 0.20,
+  midBodyFrom: 0.12,
+  midBodyTo: 0.55,
+  edgeShare: 0.94,
+  bodyShare: 0.64,
+  cream: [1.18, 1.12, 1.04] as const,
+  sunlight: 0.10,
+  midLayerShare: 0.45,
+  sheetWhiteFrom: 0.015,
+  sheetWhiteTo: 0.25,
+  sheetWhiteScale: 1.32,
+  sheetWhiteShare: 0.85,
+}
+
+/** Fair Sierra vapour separates the slow density envelope from its wind-stretched strands. */
+export const SIERRA_FILAMENTS = {
+  envelopeFrom: 0.32,
+  envelopeTo: 0.78,
+  centre: 0.52,
+  fineBend: 0.19,
+  veilWidth: 0.29,
+  threadWidth: 0.085,
+  midDepth: 0.70,
+  cirrusDepth: 0.55,
+}
+
+/** Overcast or storm settings restore the normal deck. All consumers use the same fade. */
+export function sierraCloudSheets(daylight: number, coverage: number, density: number, storminess: number): number {
+  if (!(daylight > 0)) return 0
+  const storm = Math.max(
+    smoothstep(0.20, 0.48, coverage),
+    smoothstep(0.22, 0.48, density),
+    smoothstep(0.55, 0.84, storminess),
+  )
+  return daylight * (1 - storm)
 }
 
 /** A planet's strata. An airless world has none, whatever its look. */

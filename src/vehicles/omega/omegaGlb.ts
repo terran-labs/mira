@@ -14,7 +14,8 @@
  * (OmegaBody.glbMaterial), so nothing from the file but its shape is used.
  */
 import * as T from 'three/webgpu'
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
+import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
+import { loadMeshoptGlb } from '../skins/meshoptGlb'
 
 /** Rear hardware shift (+Z in game frame) applied to `omega-shared-rear` and `omega-drop-glass-back` on 6x6 Leviathan. */
 export const OMEGA_6X6_REAR_SHIFT_Z = 1.30
@@ -22,7 +23,7 @@ export const OMEGA_6X6_REAR_SHIFT_Z = 1.30
 /** Source material names mapped by OmegaBody. */
 export const OMEGA_GLB_MATERIALS = [
   'paint', 'accent', 'gloss', 'matte', 'silver', 'glass', 'head', 'amber', 'fog', 'tail', 'cabin', 'seat', 'tyre', 'wheel',
-  'trimlight', 'bronze', 'screen', 'mirror',
+  'trimlight', 'bronze', 'screen', 'mirror', 'ruby', 'tailguide',
 ] as const
 export type OmegaGlbMaterial = typeof OMEGA_GLB_MATERIALS[number]
 
@@ -30,17 +31,21 @@ export type OmegaGlbMaterial = typeof OMEGA_GLB_MATERIALS[number]
 export const STEERING_PIVOT: readonly [number, number, number] = [-0.45, 0.36, -0.16]
 export const STEERING_AXIS = new T.Vector3(0, Math.sin(0.42), Math.cos(0.42)).normalize()
 
-const glbCache = new Map<string, Promise<GLTF>>()
-let loader: GLTFLoader | null = null
-/** One fetch and parse per file, shared by every truck; a failed load is forgotten so a later truck retries. */
+/** One lazy fetch and meshopt decode per URL, shared by every truck; failures evict to allow retries. */
 export function loadOmegaGlb(url: string): Promise<GLTF> {
-  let pending = glbCache.get(url)
-  if (!pending) {
-    loader ??= new GLTFLoader()
-    pending = loader.loadAsync(url).catch(err => { glbCache.delete(url); throw err })
-    glbCache.set(url, pending)
-  }
-  return pending
+  return loadMeshoptGlb(url)
+}
+
+// Hybrid assets name their showroom material in the node, independently of glTF materials.
+const assetName = /^(body|rear|cabin|tub|dash|steering)__([a-z]+)__(?!_)[a-zA-Z0-9_]+$/
+const assetRoles = new Set<string>(OMEGA_GLB_MATERIALS)
+
+export function omegaAssetNode(name: string) {
+  const match = assetName.exec(name)
+  if (!match) return null
+  const [, group, role] = match
+  if (!assetRoles.has(role)) throw new Error(`Unknown Omega material ${role} on ${name}`)
+  return { group, role }
 }
 
 export interface OmegaGlbNodes {
@@ -51,6 +56,7 @@ export interface OmegaGlbNodes {
   dropGlassSide?: T.Object3D
   dropGlassBack?: T.Object3D
   roof: T.Object3D
+  frontRoofBar?: T.Object3D
   steering: T.Object3D
   wheel: T.Object3D
   pod?: T.Object3D
@@ -82,6 +88,7 @@ export function omegaGlbNodes(baseScene: T.Object3D, deltaScene?: T.Object3D | n
     dropGlassSide,
     dropGlassBack,
     roof: get(baseScene, 'omega-roof'),
+    frontRoofBar: baseScene.getObjectByName('omega-front-roof-bar'),
     steering: get(baseScene, 'omega-steering'),
     wheel: pick('omega-wheel'),
     pod: deltaScene?.getObjectByName('omega-pod') ?? baseScene.getObjectByName('omega-pod') ?? undefined,
@@ -126,7 +133,9 @@ export const ROOF_BAY_PITCH = 0.937
 /** The bow's middle: a roof triangle in front of it is a front panel's, behind it a rear one's. */
 export const ROOF_BOW_Z = 0.267
 /** How far each pair drops below the roof's skin to slide under it: the rears clear the shell, the fronts the rears. */
-export const ROOF_DROP_REAR = 0.035, ROOF_DROP_FRONT = 0.062
+export const ROOF_DROP_REAR = 0.052, ROOF_DROP_FRONT = 0.070
+const ROOF_SEAL_RELEASE = 0.035
+export const roofSealRetraction = (open: number): number => smooth(clamp01(open) / ROOF_SEAL_RELEASE)
 /** The roof's front edge, and its rear lip on the 4x4 and the 6x6, along the body (blender ROOF_Y0, Y_SPOIL). */
 const ROOF_FRONT_Z = -0.72, ROOF_LIP_Z = 2.15, ROOF_STRETCH = 1.3, ROOF_STOCK_SPAN = 2.87
 /** The roof's measured top line as a share of its length (blender CROWN). */
@@ -155,16 +164,18 @@ export interface RoofPanelPose {
  * Where Sky Panel `index` (0 front left, 1 front right, 2 rear left, 3 rear right) is for an opening
  * amount `open` (0 closed, 1 off). The front pair drops a little and slides back under the rear pair
  * over the first half; then the rear pair drops and slides back under the solid rear roof, carrying
- * the front pair stacked under it. The right panel of each pair follows its left a moment later.
+ * the front pair stacked under it. The front pair moves together with its I-bar.
  * Each panel follows the roof's curve as it goes, so it never shows through the skin above it.
  */
 export function omegaRoofPanelPose(index: number, open: number, is6x6 = false, out: RoofPanelPose = { dy: 0, dz: 0, tilt: 0 }): RoofPanelPose {
-  const t = clamp01(open), front = index < 2, lag = index % 2 === 1 ? 0.05 : 0
-  const a = clamp01((t - lag) / 0.45), b = clamp01((t - 0.5 - lag) / 0.45)
-  const slideA = ROOF_BAY_PITCH * smooth((a - 0.15) / 0.85), slideB = ROOF_BAY_PITCH * smooth((b - 0.15) / 0.85)
+  const t = clamp01((open - ROOF_SEAL_RELEASE) / (1 - ROOF_SEAL_RELEASE)), front = index < 2
+  const a = clamp01(t / 0.45), b = clamp01((t - 0.5) / 0.45)
+  // Drop clear of the fixed sockets before sliding into the next bay.
+  const slideA = ROOF_BAY_PITCH * smooth((a - 0.22) / 0.78), slideB = ROOF_BAY_PITCH * smooth((b - 0.22) / 0.78)
   const z0 = ROOF_BAY_Z[front ? 0 : 1]
   const dz = front ? slideA + slideB : slideB
-  const drop = front ? ROOF_DROP_FRONT * smooth(a / 0.2) : ROOF_DROP_REAR * smooth(b / 0.2)
+  const rearDrop = ROOF_DROP_REAR * smooth(b / 0.2)
+  const drop = front ? ROOF_DROP_FRONT * smooth(a / 0.2) + rearDrop : rearDrop
   out.dz = dz + 0
   out.dy = omegaRoofCrown(z0 + dz, is6x6) - omegaRoofCrown(z0, is6x6) - drop + 0
   out.tilt = Math.atan(crownSlope(z0, is6x6)) - Math.atan(crownSlope(z0 + dz, is6x6)) + 0
@@ -175,35 +186,34 @@ export function omegaRoofPanelPose(index: number, open: number, is6x6 = false, o
 // The side glass leans in toward the roof, and at the belt the door leaves it a slot between the
 // door card's sill and the skin. Dropped straight, its top passed through the door card. So each pane
 // first swings upright about its foot (over the first GLASS_SWING metres of its drop) and then goes
-// straight down: every part of it passes the belt in the slot. The tailgate's glass does the same,
-// swinging back to upright and stepping back off the tailgate's inner wall. Measured against the
-// meshes in Blender (9 December 2026): no door card or tailgate wall is crossed at any depth.
+// straight down. The rear pane slides along its original perimeter slope through a fixed wiper.
 /** How far the door and tailgate glass drops into the doors with the roof off, metres. */
 export const DROP_GLASS = 0.46
 /** The drop over which a pane swings upright. */
 export const GLASS_SWING = 0.08
-/** The side glass's lean (out per metre down) and the tailgate glass's (back per metre down). */
-export const SIDE_GLASS_LEAN = 0.244, BACK_GLASS_LEAN = 0.49
-/** How far the tailgate's glass steps back as it swings, metres. */
-export const BACK_GLASS_STEP = 0.05
+/** Rear pane perimeter datums in the unstretched body frame, metres. */
+export const REAR_GLASS_FOOT_Y = 0.525, REAR_GLASS_HEADER_Y = 0.840
+export const REAR_GLASS_FOOT_Z = 2.305, REAR_GLASS_HEADER_Z = 2.138
+export const REAR_GLASS_CROWN = 0.014
+export const REAR_GLASS_WIPER_Y = 0.525
+/** The side glass leans out, and the tailgate glass leans aft, per metre down. */
+export const SIDE_GLASS_LEAN = 0.244, BACK_GLASS_LEAN = 167 / 315
 
 export interface GlassPose {
   /** How far every pane has dropped, metres. */
   drop: number
-  /** The side panes' swing to upright and the tailgate pane's, radians (unsigned). */
+  /** The side panes' swing to upright, radians (unsigned). */
   side: number
-  back: number
-  /** The tailgate pane's step back, metres. */
-  step: number
+  /** The continuous aft component of the rear pane's translation, metres. */
+  rearDz: number
 }
 /** The drop glass for an opening amount (0 up, 1 down in the doors). */
-export function omegaGlassPose(open: number, out: GlassPose = { drop: 0, side: 0, back: 0, step: 0 }): GlassPose {
+export function omegaGlassPose(open: number, out: GlassPose = { drop: 0, side: 0, rearDz: 0 }): GlassPose {
   const drop = DROP_GLASS * smooth(clamp01(open))
   const s = smooth(drop / GLASS_SWING)
   out.drop = drop
   out.side = Math.atan(SIDE_GLASS_LEAN) * s
-  out.back = Math.atan(BACK_GLASS_LEAN) * s
-  out.step = BACK_GLASS_STEP * s
+  out.rearDz = BACK_GLASS_LEAN * drop
   return out
 }
 

@@ -15,9 +15,20 @@
  * shortens the air path, so the sea's result is #612's exactly.
  *
  * Built in the terrain's covered rebuild (never in view); 512 x 512 on any tile, 512 KB of half floats.
+ *
+ * The same pass builds the water field (#563): per cell, the level of the water that owns it and that
+ * water's depth there (level less ground), both 32-bit, so any consumer can ask where any water's
+ * surface is and whether a point is under it, wherever the camera is, at any altitude. Sea cells carry
+ * the sea's level (offset by FIELD_SEA_OFFSET to mark the sea, whose waves differ). A dry cell within
+ * FIELD_REACH cells of water carries the highest neighbouring level, so a level blends smoothly up to and
+ * past every shore and the shore itself falls where the blended depth crosses zero: a bank or a ridge
+ * whose ground stands above that level reads dry, however close the water. Farther dry cells are
+ * FIELD_DRY. 512 x 512 x 2 floats: 2 MB. Read with whole-texel loads only (water/localSurface.ts), so
+ * no float filtering is needed on any device.
  */
 import * as THREE from 'three/webgpu'
 import { If, atan, float, fract, length, max, renderGroup, select, sqrt, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { curveRadiusNode, curveStateNode } from '../curve'
 
 type N = any // TSL node
@@ -34,6 +45,22 @@ const dryTexel = new Uint16Array([THREE.DataUtils.toHalfFloat(WATER_LEVEL_DRY)])
 const placeholder = new THREE.DataTexture(dryTexel, 1, 1, THREE.RedFormat, THREE.HalfFloatType)
 placeholder.needsUpdate = true
 let current: THREE.DataTexture = placeholder
+let currentRes = 1
+
+/** Marks a sea cell's level in the water field: level + FIELD_SEA_OFFSET. */
+export const FIELD_SEA_OFFSET = 16384
+/** A water field cell with no water within FIELD_REACH cells. */
+export const FIELD_DRY = -16384
+/** Cells a level reaches past the water's edge, over the dry ground beside it. */
+export const FIELD_REACH = 2
+const fieldPlaceholder = new THREE.DataTexture(new Float32Array([FIELD_DRY, -1e4]), 1, 1, THREE.RGFormat, THREE.FloatType)
+fieldPlaceholder.needsUpdate = true
+let fieldCurrent: THREE.DataTexture = fieldPlaceholder
+let fieldCurrentRes = 1
+/** The water field's texture node (whole-texel loads only): its value is swapped when a world is built. */
+export const waterFieldTex: N = texture(fieldPlaceholder)
+/** The live water field: texture, tile size, cells per side, and the highest and lowest level in it. */
+export const waterField = { texture: fieldPlaceholder as THREE.DataTexture, size: 0, res: 1, live: false, maxLevel: -1e9, seaLevel: -Infinity }
 
 /** The map's texture node: its value is swapped when a world is built, so no shader is rebuilt for it. */
 const levelTex: N = texture(placeholder)
@@ -59,17 +86,22 @@ export const WATER_LEVEL_CHECK_CELLS = 64
 /**
  * Build the map for a tile `size` metres across from `levelAt` (the liquid surface at rest, -Infinity
  * under ice) and `groundAt`, yielding once about `sliceMs` of work has elapsed so the terrain's sliced
- * rebuild never carries it in one long frame. Only cells inside `bounds` ask `levelAt`; the rest are
- * the sea or dry from one ground sample. The map goes live when the last row is built. Returns the
- * total milliseconds of work, not counting the time between slices.
+ * rebuild never carries it in one long frame. Inside `bounds`, pass the exact ground sample to
+ * `levelAt` before yielding. Outside, the ground alone distinguishes sea from dry land.
+ * The map goes live when the last row is built. Returns the total milliseconds of work,
+ * excluding the time between slices.
  */
-export function* buildWaterLevelMapSteps(size: number, sea: number, levelAt: (x: number, z: number) => number,
+export function* buildWaterLevelMapSteps(size: number, sea: number, levelAt: (x: number, z: number, ground: number) => number,
   groundAt: (x: number, z: number) => number, bounds: InlandBounds | null = null, res = WATER_LEVEL_RES,
   stats?: { totalMs: number; longestSliceMs: number; slices: number }, isCurrent: () => boolean = () => true,
   sliceMs = WATER_LEVEL_SLICE_MS): Generator<void, number> {
   const data = new Uint16Array(res * res)
   const cell = size / res, half = size / 2
   const seaHalf = THREE.DataUtils.toHalfFloat(WATER_LEVEL_SEA), dryHalf = THREE.DataUtils.toHalfFloat(WATER_LEVEL_DRY)
+  // The water field: (level, depth) per cell, then levels carried FIELD_REACH cells over dry ground.
+  const field = new Float32Array(res * res * 2)
+  // Ground per cell, for the spread's depths. Freed with the build.
+  const grounds = new Float32Array(res * res)
   let wet = 0, work = 0, longest = 0, slices = 0
   let sliceStart = performance.now()
   let sinceCheck = 0
@@ -81,11 +113,13 @@ export function* buildWaterLevelMapSteps(size: number, sea: number, levelAt: (x:
       const x = -half + (i + 0.5) * cell
       const ground = groundAt(x, z)
       if (rowIn && (bounds === null || (x >= bounds.minX && x <= bounds.maxX))) {
-        const v = texelOf(levelAt(x, z), ground, sea)
+        const v = texelOf(levelAt(x, z, ground), ground, sea)
         if (v !== WATER_LEVEL_DRY && v !== WATER_LEVEL_SEA) wet++
         data[j * res + i] = THREE.DataUtils.toHalfFloat(v)
+        fillField(field, grounds, j * res + i, v, ground, sea)
       } else {
         data[j * res + i] = sea > ground ? seaHalf : dryHalf
+        fillField(field, grounds, j * res + i, sea > ground ? WATER_LEVEL_SEA : WATER_LEVEL_DRY, ground, sea)
       }
       // Yield on elapsed work, not on a row count: inland rows can cost ten times dry ones.
       if (++sinceCheck >= WATER_LEVEL_CHECK_CELLS) {
@@ -100,17 +134,52 @@ export function* buildWaterLevelMapSteps(size: number, sea: number, levelAt: (x:
     }
   }
   { const ms = performance.now() - sliceStart; work += ms; longest = Math.max(longest, ms); slices++ }
+  // Carry each level over the dry ground beside it, one ring of cells a pass, a row band a slice.
+  const reach = { max: -1e9, wetCells: 0 }
+  sliceStart = performance.now()
+  for (const _ of spreadFieldSteps(field, res, grounds, reach)) {
+    const ms = performance.now() - sliceStart
+    if (ms >= sliceMs) { work += ms; longest = Math.max(longest, ms); slices++; yield; sliceStart = performance.now() }
+  }
+  { const ms = performance.now() - sliceStart; work += ms; longest = Math.max(longest, ms); slices++ }
   // A newer world's build may have started meanwhile: a stale map never goes live.
   if (!isCurrent()) return work
-  const map = new THREE.DataTexture(data, res, res, THREE.RedFormat, THREE.HalfFloatType)
-  // Codes must never blend into heights: nearest cells only.
-  map.magFilter = map.minFilter = THREE.NearestFilter
-  map.wrapS = map.wrapT = THREE.RepeatWrapping
-  map.needsUpdate = true
-  if (current !== placeholder) current.dispose()
-  current = map
-  levelTex.value = map
+  // Reuse the backing GPU textures in place whenever resolution matches (always 512 in play) so
+  // world switches never destroy or rebind GPU textures across surviving render contexts.
+  if (current !== placeholder && currentRes === res) {
+    ;(current.image.data as Uint16Array).set(data)
+    current.needsUpdate = true
+  } else {
+    const map = new THREE.DataTexture(data, res, res, THREE.RedFormat, THREE.HalfFloatType)
+    // Codes must never blend into heights: nearest cells only.
+    map.magFilter = map.minFilter = THREE.NearestFilter
+    map.wrapS = map.wrapT = THREE.RepeatWrapping
+    map.name = 'Water level map'
+    stampSwappableTexture(map)
+    const old = current
+    current = map
+    currentRes = res
+    levelTex.value = map
+    if (old !== placeholder) deferTextureDispose(old)
+  }
   frameValue.invSize = 1 / size; frameValue.on = wet > 0 ? 1 : 0
+  if (fieldCurrent !== fieldPlaceholder && fieldCurrentRes === res) {
+    ;(fieldCurrent.image.data as Float32Array).set(field)
+    fieldCurrent.needsUpdate = true
+  } else {
+    const fieldMap = new THREE.DataTexture(field, res, res, THREE.RGFormat, THREE.FloatType)
+    fieldMap.magFilter = fieldMap.minFilter = THREE.NearestFilter
+    fieldMap.wrapS = fieldMap.wrapT = THREE.RepeatWrapping
+    fieldMap.generateMipmaps = false
+    fieldMap.name = 'Water field map'
+    stampSwappableTexture(fieldMap)
+    const oldField = fieldCurrent
+    fieldCurrent = fieldMap
+    fieldCurrentRes = res
+    waterFieldTex.value = fieldMap
+    if (oldField !== fieldPlaceholder) deferTextureDispose(oldField)
+  }
+  Object.assign(waterField, { texture: fieldCurrent, size, res, live: reach.wetCells > 0, maxLevel: reach.max, seaLevel: sea })
   if (stats) { stats.totalMs = work; stats.longestSliceMs = longest; stats.slices = slices }
   lastBuild.totalMs = work; lastBuild.longestSliceMs = longest; lastBuild.slices = slices
   try { performance.mark('mira:water-level-map', { detail: { ...lastBuild, res, wet } }) } catch { /* Older engines. */ }
@@ -130,12 +199,58 @@ export function buildWaterLevelMap(size: number, sea: number, levelAt: (x: numbe
   for (let r = steps.next(); ; r = steps.next()) if (r.done) return r.value
 }
 
-/** Forget the map (a world torn down). */
+/** Forget the map (a world torn down). Keep backing GPU textures alive to avoid WebGPU destroyed-texture submits. */
 export function clearWaterLevelMap(): void {
-  if (current !== placeholder) current.dispose()
-  current = placeholder
-  levelTex.value = placeholder
   frameValue.invSize = 0; frameValue.on = 0
+  Object.assign(waterField, { size: 0, res: fieldCurrentRes, live: false, maxLevel: -1e9, seaLevel: -Infinity })
+}
+
+/** One cell of the water field from its map code: the level (sea levels offset), and the depth there. */
+function fillField(field: Float32Array, grounds: Float32Array, cell: number, code: number, ground: number, sea: number): void {
+  const o = cell * 2
+  grounds[cell] = ground
+  if (code === WATER_LEVEL_DRY) { field[o] = FIELD_DRY; field[o + 1] = -1e4; return }
+  const level = code === WATER_LEVEL_SEA ? sea : code
+  field[o] = code === WATER_LEVEL_SEA ? level + FIELD_SEA_OFFSET : level
+  field[o + 1] = level - ground
+}
+
+/**
+ * Carry levels FIELD_REACH cells over dry ground, wrapping across the tile's edges. A dry cell takes the
+ * highest level among its eight neighbours that hold one, and its own depth under it (negative where
+ * the ground stands above that level). Yields between row bands. Fills `out` with the range of levels.
+ */
+function* spreadFieldSteps(field: Float32Array, res: number, grounds: Float32Array, out: { max: number; wetCells: number }): Generator<void> {
+  const level = (o: number) => { const v = field[o]; return v > FIELD_SEA_OFFSET / 2 ? v - FIELD_SEA_OFFSET : v }
+  for (let i = 0; i < res * res; i++) {
+    if (field[i * 2] <= FIELD_DRY / 2) continue
+    out.wetCells++
+    const l = level(i * 2)
+    if (l > out.max) out.max = l
+  }
+  for (let pass = 0; pass < FIELD_REACH; pass++) {
+    const prev = field.slice()
+    for (let j = 0; j < res; j++) {
+      for (let i = 0; i < res; i++) {
+        const o = (j * res + i) * 2
+        if (prev[o] > FIELD_DRY / 2) continue
+        let best = FIELD_DRY, bestRaw = FIELD_DRY
+        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+          if (!di && !dj) continue
+          const n = ((((j + dj) % res) + res) % res * res + ((((i + di) % res) + res) % res)) * 2
+          const raw = prev[n]
+          if (raw <= FIELD_DRY / 2) continue
+          const l = raw > FIELD_SEA_OFFSET / 2 ? raw - FIELD_SEA_OFFSET : raw
+          if (l > best) { best = l; bestRaw = raw }
+        }
+        if (bestRaw <= FIELD_DRY / 2) continue
+        field[o] = bestRaw
+        // An unrelated basin can sit above this dry cell's ground.
+        field[o + 1] = Math.min(-0.001, best - grounds[j * res + i])
+      }
+      if ((j & 31) === 31) yield
+    }
+  }
 }
 
 /**

@@ -763,6 +763,24 @@ describe('Room idle reset', () => {
   const parked = (p: Peer) => room.receive(p, state([0, 0, 0], [0, 0, 0], { paused: true }))
   const live = (p: Peer) => room.receive(p, state([0, 0, 0]))
 
+  it.each([false, true])('keeps the same ground for a parked player and a Sierra visitor (parked support %s)', supported => {
+    const a = join('Parked', {}, supported ? { alpineRelief4: true } : {})
+    for (let elapsed = 0; elapsed < IDLE_RESET_MS * 2 && !a.peer.last('reset'); elapsed += 1000) {
+      clock += 1000
+      parked(a.peer)
+    }
+    expect(a.peer.last('reset')?.reason).toBe('idle')
+    const before = room.snapshot().params['terrain.alpineRelief']
+    const b = join('Visitor', {
+      'terrain.kind': 2, 'terrain.alpineAscent': 1, 'terrain.alpineRelief': 4,
+    }, { alpineRelief4: true })
+    const expected = supported ? 4 : before
+    expect(a.peer.last('reset')?.reason).toBe(supported ? 'join' : 'idle')
+    expect(a.peer.last('reset')?.params['terrain.alpineRelief'] ?? 0).toBe(expected)
+    expect(knownParams(b.peer.json)['terrain.alpineRelief']).toBe(expected)
+    expect(room.snapshot().params['terrain.alpineRelief']).toBe(expected)
+  })
+
   it('keeps the world while someone plays, even past the idle limit', () => {
     const a = join('A')
     send(a.peer, { type: 'param', id: 'sun.timeOfDay', value: 23 })
@@ -1633,5 +1651,62 @@ describe('Room pending handshake timeout', () => {
     expect(late.closed).toBe(false)
     expect(late.last('welcome')?.id).toBeTypeOf('number')
     expect(room.playerCount).toBe(2)
+  })
+})
+
+describe('Tag and KotH away/leave reassignment edge cases', () => {
+  const here = () => state([0, 0, 0])
+  const parked = () => state([0, 0, 0], [0, 0, 0], { paused: true })
+
+  it('hands "it" to an active player when "it" leaves and an earlier joiner is paused or held', () => {
+    const a = join('PausedHost', { 'game.mode': 0 })
+    const b = join('LeavingIt')
+    const c = join('ActiveGuest')
+    // Move past cooldown and pass "it" to B via ram.
+    clock += 4000
+    room.receive(a.peer, state([0, 0, 0]))
+    room.receive(b.peer, state([2, 0, 0]))
+    room.receive(c.peer, state([20, 0, 0]))
+    send(a.peer, { type: 'ram', other: b.id })
+    expect(c.peer.last('game')?.game.it).toBe(b.id)
+
+    // A pauses; B leaves -> C (active) must become "it", not paused A.
+    clock += 1000
+    room.receive(a.peer, parked())
+    room.receive(c.peer, state([20, 0, 0]))
+    room.disconnect(b.peer)
+    expect(c.peer.last('game')).toMatchObject({ event: 'leave', game: { it: c.id } })
+  })
+
+  it('passes "it" on after 8 s even when the holder pauses or drops during join grace', () => {
+    const a = join('EarlyDrop', { 'game.mode': 0, 'game.rejoin': true }, { resume: 'secret-early-drop-0001' })
+    const b = join('ActiveSecond')
+    // Within 2 s of join (< JOIN_GRACE_MS), A sends a state then disconnects into a held place.
+    clock += 1000
+    room.receive(a.peer, here())
+    room.receive(b.peer, here())
+    room.disconnect(a.peer)
+    // After 9 s of active ticks from B, "it" must already have moved to B (not stalled behind 10 s join grace).
+    for (let s = 0; s < 9; s++) {
+      clock += 1000
+      room.receive(b.peer, here())
+    }
+    expect(b.peer.last('game')).toMatchObject({ event: 'leave', game: { it: b.id } })
+  })
+
+  it('excludes lobby spectators (play=false) from holding the KotH hill immediately', () => {
+    const a = join('LobbyHill', { 'game.mode': 1 })
+    send(a.peer, { type: 'zone', zone: { x: 0, z: 0, inner: 0, outer: 20, yMin: -10, yMax: 20 } })
+    clock += 1000
+    room.receive(a.peer, here())
+    clock += 1000
+    room.receive(a.peer, here())
+    expect(a.peer.last('game')?.game.koth.holder).toBe(a.id)
+
+    // Player switches to lobby (play=false): next tick must clear hill holder without waiting for state expiry.
+    send(a.peer, { type: 'profile', kind: 'buggy', colors: ['#ff0000', '#00ff00'], name: 'LobbyHill', play: false })
+    clock += 500
+    room.tick()
+    expect(a.peer.last('game')?.game.koth.holder).toBe(0)
   })
 })

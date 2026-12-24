@@ -93,13 +93,14 @@ export function thermalStatus(): number | null {
 export function thermalHeadroom(forecastSeconds = 10, now = Date.now()): number {
   const native = bridge()
   if (!native?.thermalHeadroom) return NaN
-  const key = Math.round(forecastSeconds)
+  const secs = Number.isFinite(forecastSeconds) && forecastSeconds > 0 ? forecastSeconds : 10
+  const key = Math.round(secs)
   const cached = headroomCache.get(key)
-  if (cached && cached.native === native && now - cached.at < THERMAL_HEADROOM_CACHE_MS) {
+  if (cached && cached.native === native && now >= cached.at && now - cached.at < THERMAL_HEADROOM_CACHE_MS) {
     return cached.value
   }
   try {
-    const value = Number(native.thermalHeadroom(forecastSeconds))
+    const value = Number(native.thermalHeadroom(secs))
     if (Number.isFinite(value)) {
       headroomCache.set(key, { value, at: now, native })
       return value

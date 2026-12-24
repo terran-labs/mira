@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { retire } from '../../core/retire'
 import { Builder, COLLAR, GROUND_Y, PETAL, type Leg, type Mat } from './shapes'
 import type { JetDesign } from './shipped'
 import { setRole } from '../skins/showroom'
@@ -11,13 +12,15 @@ import { isSharedGeometry, markSharedGeometry, mergeStatic, mergedMaterial, merg
 import { MovingBatch } from './MovingBatch'
 import { holdTail, TailFold, withoutTail } from './TailFold'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
+import { buildHeadlightBay, JET_RIBBON, type OpticalSurface } from './headlightBay'
 
-const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
-const clampRange = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+const clamp01 = (v: number) => Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0
+const clampRange = (v: number, lo: number, hi: number) => Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : 0
 const ease = (v: number) => { const t = clamp01(v); return t * t * (3 - 2 * t) }
 const INV_GEAR_OPEN = 1 / .3
 const INV_GEAR_SWING = 1 / .6
 const INV_GEAR_EXTEND = 1 / .4
+const RIBBON_GUIDE_LIGHT = new THREE.Color(0xf2f6ff)
 
 /** Build a thin closed FrontSide shell (outer + inset reversed inner) so open nozzle petals need no DoubleSide material (#151). */
 function twoSidedShell(outer: THREE.BufferGeometry, inset = 0.004): THREE.BufferGeometry {
@@ -42,13 +45,15 @@ function twoSidedShell(outer: THREE.BufferGeometry, inset = 0.004): THREE.Buffer
   return merged!
 }
 
+type JetMaterialKey = Mat | 'ribbonGuide'
+
 interface CachedOptimizedMesh {
   geometry: THREE.BufferGeometry
   name: string
   castShadow: boolean
   receiveShadow: boolean
-  surfaceMats?: Mat[]
-  mat?: Mat
+  surfaceMats?: JetMaterialKey[]
+  mat?: JetMaterialKey
 }
 
 interface CachedJetTemplate {
@@ -61,6 +66,7 @@ interface CachedJetTemplate {
   held?: ReturnType<typeof holdTail>
   staticMeshes: { mat: Mat; geometry: THREE.BufferGeometry }[]
   flaps: { geometry: THREE.BufferGeometry; a: [number, number, number]; b: [number, number, number]; mat: Mat }[]
+  ribbon?: { glass: THREE.BufferGeometry; lens: THREE.BufferGeometry }
   optimizedBody?: CachedOptimizedMesh[]
 }
 
@@ -81,10 +87,11 @@ function getJetTemplate(
   flaps: boolean,
   glow: boolean,
   tail: boolean,
+  ribbon: boolean,
 ): CachedJetTemplate {
   let byKey = jetTemplateCache.get(design)
   if (!byKey) { byKey = new Map(); jetTemplateCache.set(design, byKey) }
-  const key = `${detail}:${flaps ? 1 : 0}:${glow ? 1 : 0}:${tail ? 1 : 0}`
+  const key = `${detail}:${flaps ? 1 : 0}:${glow ? 1 : 0}:${tail ? 1 : 0}:${ribbon ? 1 : 0}`
   const existing = byKey.get(key)
   if (existing) return existing
 
@@ -100,6 +107,38 @@ function getJetTemplate(
     if (mat === 'glow' && !glow) { parts.forEach(g => g.dispose()); continue }
     staticMeshes.push({ mat, geometry: mergePieceGeometries(parts) })
   }
+  let headlightRibbon: CachedJetTemplate['ribbon']
+  if (ribbon) {
+    const panel = staticMeshes.find(entry => entry.mat === 'panel')!
+    const host = new THREE.Mesh(panel.geometry, [])
+    const parts: Record<OpticalSurface, THREE.BufferGeometry[]> = { chrome: [], dark: [], glass: [], lens: [] }
+    for (const side of [-1, 1]) {
+      buildHeadlightBay([host], JET_RIBBON, side, (geometry, surface) => {
+        // The Forge comparison uses two-sided shells. In the opaque body draw both
+        // recesses must face forward. The clipped glass already follows the wing winding.
+        if (surface !== 'glass' && side > 0) {
+          const index = geometry.index!
+          for (let i = 0; i < index.count; i += 3) {
+            const next = index.getX(i + 1)
+            index.setX(i + 1, index.getX(i + 2))
+            index.setX(i + 2, next)
+          }
+          geometry.computeVertexNormals()
+        }
+        if (surface === 'chrome' || surface === 'dark') {
+          geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count * 2), 2))
+        }
+        parts[surface].push(geometry)
+      }, { reveal: 12, reflector: 16, flutes: 4, lens: 12 })
+    }
+    if (host.geometry !== panel.geometry) panel.geometry.dispose()
+    panel.geometry = markSharedGeometry(host.geometry)
+    for (const mat of ['chrome', 'dark'] as const) {
+      const entry = staticMeshes.find(item => item.mat === mat)!
+      entry.geometry = mergePieceGeometries([entry.geometry, ...parts[mat]])
+    }
+    headlightRibbon = { glass: mergePieceGeometries(parts.glass), lens: mergePieceGeometries(parts.lens) }
+  }
   const cachedFlaps = b.flaps.map(f => {
     f.geometry.translate(-f.a[0], -f.a[1], -f.a[2])
     return { geometry: markSharedGeometry(f.geometry), a: f.a, b: f.b, mat: f.mat }
@@ -113,6 +152,7 @@ function getJetTemplate(
     legs: b.legs,
     held,
     staticMeshes,
+    ribbon: headlightRibbon,
     flaps: cachedFlaps,
   }
   byKey.set(key, template)
@@ -173,6 +213,7 @@ export class NextJet {
   private vectorSet = false
   private readonly podVector = new THREE.Vector2()
   private readonly template: CachedJetTemplate
+  private readonly ribbonGuide?: THREE.MeshStandardMaterial
 
   /**
    * @param detail 1 is full detail, lower values cut the triangle count (see Builder).
@@ -180,10 +221,11 @@ export class NextJet {
    * @param o.glow false leaves out the nozzles' and ports' own glow: the game jet's exhaust
    *   (JetPlume, the shared thruster shader) lights the throat with its white-hot root instead,
    *   so that material is never compiled. The labs keep it.
+   * @param o.ribbon fit the production headlights to the close airframe.
    * @param o.tail build the tail ring as parts that fold away (setTailFold), and the fins that
    *   carry it with clean roots. Without it the jet is built exactly as the design says.
    */
-  constructor(readonly design: JetDesign, readonly detail = 1, o: { flaps?: boolean; glow?: boolean; tail?: boolean } = {}) {
+  constructor(readonly design: JetDesign, readonly detail = 1, o: { flaps?: boolean; glow?: boolean; tail?: boolean; ribbon?: boolean } = {}) {
     // The vehicle pattern (src/vehicles/PATTERN.md): no look is authored here. Each surface is
     // tagged with a role and the shared showroom shading builds the scales, clear coat, flakes,
     // canopy, night fill and lava glow, the same as on every other vehicle. The plain numbers
@@ -210,7 +252,7 @@ export class NextJet {
       // 4 December 2026, #213), its own numbers as the trim role allows.
       trim: setRole(new THREE.MeshStandardMaterial({ color: 0x1b1e24, metalness: 0, roughness: 1 }), 'trim'),
     }
-    const template = this.template = getJetTemplate(design, detail, o.flaps ?? false, o.glow !== false, Boolean(o.tail))
+    const template = this.template = getJetTemplate(design, detail, o.flaps ?? false, o.glow !== false, Boolean(o.tail), Boolean(o.ribbon))
     this.nozzles = template.nozzles; this.hover = template.hover
     if (template.eye) { this.ridePosition = new THREE.Object3D(); this.ridePosition.position.set(...template.eye); this.object.add(this.ridePosition); this.clearance = template.clearance; this.cockpit = true }
     for (const entry of template.staticMeshes) {
@@ -218,6 +260,23 @@ export class NextJet {
       const mesh = new THREE.Mesh(entry.geometry, this.materials[mat]); mesh.name = `jet-${mat}`; mesh.castShadow = mat !== 'glow' && mat !== 'glass'; mesh.receiveShadow = mat !== 'glow' && mat !== 'glass'
       this.object.add(mesh)
       if (mat === 'glow') { this.glowMesh = mesh; mesh.userData.glow = .8 }
+    }
+    if (template.ribbon) {
+      const optics = new THREE.Group()
+      optics.name = 'Wing-root headlights'
+      const glass = new THREE.Mesh(template.ribbon.glass, new THREE.MeshPhysicalMaterial({
+        color: 0x98c9de, metalness: .1, roughness: .04, clearcoat: 1,
+        transparent: true, opacity: .115, depthWrite: false,
+      }))
+      glass.name = 'Jet ribbon windows'
+      optics.add(glass)
+      this.object.add(optics)
+
+      this.ribbonGuide = setRole(new THREE.MeshStandardMaterial({
+        color: 0x80aabb, emissive: 0x000000, metalness: .46, roughness: .15,
+      }), 'lamp')
+      // This direct opaque leaf is packed into the body as its own palette slot.
+      this.object.add(new THREE.Mesh(template.ribbon.lens, this.ribbonGuide))
     }
     if (template.gimbal) {
       // Thrust vectoring: the barrel is fixed. Four curved petals continue its lip and narrow
@@ -300,10 +359,11 @@ export class NextJet {
     for (const o of [...this.object.children]) if (o instanceof THREE.Mesh && !moving.has(o)) body.add(o)
     const gearParent = o.staticGear ? this.gear.parent : null
     if (!gearParent && this.template.optimizedBody) {
+      const materialFor = (key: JetMaterialKey) => key === 'ribbonGuide' ? this.ribbonGuide! : this.materials[key]
       for (const entry of this.template.optimizedBody) {
         const mat = entry.surfaceMats
-          ? mergedMaterial(entry.surfaceMats.map(k => this.materials[k] as THREE.MeshStandardMaterial))
-          : this.materials[entry.mat!]
+          ? mergedMaterial(entry.surfaceMats.map(k => materialFor(k) as THREE.MeshStandardMaterial))
+          : materialFor(entry.mat!)
         const mesh = new THREE.Mesh(entry.geometry, mat)
         mesh.name = entry.name
         mesh.castShadow = entry.castShadow
@@ -318,8 +378,9 @@ export class NextJet {
     mergeStatic(body, Boolean(gearParent))
     if (gearParent) gearParent.add(this.gear)
     if (!gearParent) {
-      const matToKey = new Map<THREE.Material, Mat>()
+      const matToKey = new Map<THREE.Material, JetMaterialKey>()
       for (const k of MAT_KEYS) if (!matToKey.has(this.materials[k])) matToKey.set(this.materials[k], k)
+      if (this.ribbonGuide) matToKey.set(this.ribbonGuide, 'ribbonGuide')
       const cached: CachedOptimizedMesh[] = []
       for (const o of body.children) {
         if (!(o instanceof THREE.Mesh)) continue
@@ -355,6 +416,13 @@ export class NextJet {
    */
   showroom(): void {
     this.detachShowroom ??= applySharedPlainShowroom(this.object)
+  }
+
+  setHeadlampLevel(level: number): void {
+    // The plain packed material keeps a live reference to the colour. Its intensity is
+    // captured at merge time, so change the colour to drive emission through every tier.
+    const safeLevel = Number.isFinite(level) ? Math.max(0, level) : 0
+    this.ribbonGuide?.emissive.copy(RIBBON_GUIDE_LIGHT).multiplyScalar(17 * safeLevel)
   }
 
   private buildLeg(spec: Leg): BuiltLeg {
@@ -440,10 +508,12 @@ export class NextJet {
    * turns the right one's exhaust up) and sideways with yaw.
    */
   setVector(pitch: number, yaw: number, roll = 0, limit = .35, pods = 1): void {
-    const x = clampRange(pitch, -limit, limit), y = clampRange(yaw, -limit, limit), r = clampRange(roll, -limit, limit)
-    if (x === this.vector.x && y === this.vector.y && r === this.podVector.x && pods === this.podVector.y && this.vectorSet) return
+    const safeLimit = Number.isFinite(limit) && limit >= 0 ? limit : .35
+    const safePods = Number.isFinite(pods) ? pods : 1
+    const x = clampRange(pitch, -safeLimit, safeLimit), y = clampRange(yaw, -safeLimit, safeLimit), r = clampRange(roll, -safeLimit, safeLimit)
+    if (x === this.vector.x && y === this.vector.y && r === this.podVector.x && safePods === this.podVector.y && this.vectorSet) return
     this.vectorSet = true
-    this.vector.set(x, y); this.podVector.set(r, pods)
+    this.vector.set(x, y); this.podVector.set(r, safePods)
     const vanes = this.vanes
     for (let i = 0; i < vanes.length; i++) {
       const v = vanes[i]
@@ -452,10 +522,10 @@ export class NextJet {
     }
     // `pods` scales the boom collars' swing: they vector less than the main petals (jet.nacelleVector).
     const podList = this.pods
-    const yPods = y * pods
+    const yPods = y * safePods
     for (let i = 0; i < podList.length; i++) {
       const p = podList[i]
-      p.group.rotation.set(-clampRange(x + r * p.side, -limit, limit) * pods, yPods, 0, 'YXZ')
+      p.group.rotation.set(-clampRange(x + r * p.side, -safeLimit, safeLimit) * safePods, yPods, 0, 'YXZ')
     }
     this.nozzleBatch?.update()
   }
@@ -469,9 +539,10 @@ export class NextJet {
    * radians (20 degrees by default).
    */
   setControls(pitch: number, roll: number, yaw: number, travel = .35): void {
+    const safeTravel = Number.isFinite(travel) ? travel : .35
     const p = clampRange(pitch, -1, 1), r = clampRange(roll, -1, 1), y = clampRange(yaw, -1, 1)
-    if (p === this.controls.x && r === this.controls.y && y === this.controls.z && travel === this.travel) return
-    this.controls.set(p, r, y); this.travel = travel
+    if (p === this.controls.x && r === this.controls.y && y === this.controls.z && safeTravel === this.travel) return
+    this.controls.set(p, r, y); this.travel = safeTravel
     this.turnFlaps(true)
   }
   private travel = .35
@@ -537,5 +608,8 @@ export class NextJet {
     this.object.traverse(o => { if (o instanceof THREE.Mesh) { if (!isSharedGeometry(o.geometry)) o.geometry.dispose(); for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose() } })
     this.geometries.forEach(g => { if (!isSharedGeometry(g)) g.dispose() })
     new Set(Object.values(this.materials)).forEach(m => m.dispose())
+    this.ribbonGuide?.dispose()
+    this.object.removeFromParent()
+    retire(this.object)
   }
 }

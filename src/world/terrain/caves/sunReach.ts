@@ -12,8 +12,10 @@
  * numbers, no renderer: Caverns.ts calls it when the sun has moved, not every frame.
  */
 import type { TerrainData } from '../generate'
+import { wrapDelta } from '../../../../shared/wrap'
 import { type CavernPlacement, type RockSample, centreline, floorAt, rockField, toLocal, toWorld } from './cavernShape'
 import { cavernRoofAt } from './cavernVolume'
+import { cavernSkylights, hasSkylightAt } from './skyAccess'
 
 /** Floor points sampled from just inside the portal to the chamber's centre. */
 const SAMPLES = 16
@@ -27,28 +29,93 @@ const _sample: RockSample = { value: 0, skin: 0 }
 const _w = { x: 0, z: 0 }
 const _l = { s: 0, t: 0 }
 
-/** Share of the floor's sample points with a clear line to the sun; 0 when the sun is down. */
+/**
+ * Projected skylight shaft pool strength [0..1] on the cavern floor at cavern-local `(s, t)` for a
+ * given sky light direction (sun by day/dusk, moon by night, #805). Returns 0 when the cavern has
+ * no overhead skylights or the light source is below the horizon.
+ */
+export function skylightShaftPool(
+  c: CavernPlacement,
+  s: number,
+  t: number,
+  lightDir: { x: number; y: number; z: number },
+  ceilingHeight = c.chamberHeight || c.tunnelHeight,
+): number {
+  const list = cavernSkylights(c)
+  if (list.length === 0 || !Number.isFinite(s + t)) return 0
+  const len = Math.hypot(lightDir.x, lightDir.y, lightDir.z)
+  if (!Number.isFinite(len) || !(len > 0) || !Number.isFinite(lightDir.y) || lightDir.y <= 0.04) return 0
+  const lx = lightDir.x / len, ly = lightDir.y / len, lz = lightDir.z / len
+  // Project the light beam slant into cavern-local (s, t) coordinates.
+  const ls = lx * c.dirX + lz * c.dirZ
+  const lt = -lx * c.dirZ + lz * c.dirX
+  const drop = Math.max(2, Number.isFinite(ceilingHeight) ? ceilingHeight : 8)
+  const shiftS = -(ls / Math.max(0.22, ly)) * drop
+  const shiftT = -(lt / Math.max(0.22, ly)) * drop
+  let best = 0
+  for (let i = 0; i < list.length; i++) {
+    const sk = list[i]
+    if (!Number.isFinite(sk.radius) || !(sk.radius > 0)) continue
+    let skS: number, skT: number
+    if (Number.isFinite(sk.s) && Number.isFinite(sk.t)) {
+      skS = sk.s!; skT = sk.t!
+    } else if (Number.isFinite(sk.x) && Number.isFinite(sk.z)) {
+      toLocal(c, sk.x!, sk.z!, _l)
+      skS = _l.s; skT = _l.t
+    } else continue
+    const ds = s - (skS + shiftS)
+    const dt = t - (skT + shiftT)
+    const softRadius = sk.radius * 1.45 + 1.5
+    const dist = Math.hypot(ds, dt)
+    if (dist >= softRadius) continue
+    const u = Math.max(0, Math.min(1, 1 - dist / softRadius))
+    const pool = u * u * (3 - 2 * u) * Math.min(1, ly * 2.2)
+    if (pool > best) best = pool
+  }
+  return best
+}
+
+/** Share of the floor's sample points with a clear line to the sun (mouths and overhead skylights); 0 when sun is down. */
 export function cavernSunShare(data: TerrainData, c: CavernPlacement, sun: { x: number; y: number; z: number }): number {
   const len = Math.hypot(sun.x, sun.y, sun.z)
-  if (!(len > 0) || sun.y <= 0) return 0
+  if (!Number.isFinite(len) || !(len > 0) || !Number.isFinite(sun.y) || sun.y <= 0) return 0
   const dx = sun.x / len, dy = sun.y / len, dz = sun.z / len
   let lit = 0
-  const sStart = c.portal + 2
-  const sEnd = c.through && c.exitPortal !== undefined ? Math.max(sStart + 2, c.exitPortal - 2) : c.length
-  for (let i = 0; i < SAMPLES; i++) {
-    const s = sStart + (sEnd - sStart) * (i / (SAMPLES - 1))
-    toWorld(c, s, centreline(c, s), _w)
+  let total = 0
+  const traceOpen = (s: number, t: number): boolean => {
+    toWorld(c, s, t, _w)
     const x0 = _w.x, z0 = _w.z, y0 = floorAt(c, s) + LIFT
-    let open = true
     for (let d = STEP; d <= REACH; d += STEP) {
       const x = x0 + dx * d, y = y0 + dy * d, z = z0 + dz * d
       const ground = cavernRoofAt(data, c, x, z)
       // Clear of the hill and its collar: nothing above can shade it.
-      if (y > ground + 6) break
+      if (y > ground + 6) return true
       toLocal(c, x, z, _l)
-      if (rockField(c, _l.s, _l.t, y, ground, _sample).value > 0) { open = false; break }
+      if (hasSkylightAt(c, _l.s, _l.t, x, z, data.size)) continue
+      if (rockField(c, _l.s, _l.t, y, ground, _sample).value > 0) return false
     }
-    if (open) lit++
+    return true
   }
-  return lit / SAMPLES
+  const sStart = c.portal + 2
+  const sEnd = c.through && c.exitPortal !== undefined ? Math.max(sStart + 2, c.exitPortal - 2) : c.length
+  for (let i = 0; i < SAMPLES; i++) {
+    const s = sStart + (sEnd - sStart) * (i / (SAMPLES - 1))
+    total++
+    if (traceOpen(s, centreline(c, s))) lit++
+  }
+  // Include overhead skylight floor pools so sunlit vaulted chambers accurately reduce redundant bounce fill (#805).
+  for (const sk of cavernSkylights(c)) {
+    if (!Number.isFinite(sk.radius) || !(sk.radius > 0)) continue
+    let skS: number, skT: number
+    if (Number.isFinite(sk.s) && Number.isFinite(sk.t)) { skS = sk.s!; skT = sk.t! }
+    else if (Number.isFinite(sk.x) && Number.isFinite(sk.z)) {
+      const sx = data.size > 0 ? c.x + wrapDelta(c.x, sk.x!, data.size) : sk.x!
+      const sz = data.size > 0 ? c.z + wrapDelta(c.z, sk.z!, data.size) : sk.z!
+      toLocal(c, sx, sz, _l); skS = _l.s; skT = _l.t
+    }
+    else continue
+    total++
+    if (traceOpen(skS, skT)) lit++
+  }
+  return total > 0 ? lit / total : 0
 }

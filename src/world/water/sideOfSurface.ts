@@ -12,9 +12,15 @@
  *
  * The surface is the sea's swell exactly as the physics floats on it (liquidWaves.ts, the same
  * ten sines at the same phases), in deep water: near a shore the drawn swell shoals away, and
- * there the split can sit up to the swell's height off the drawn surface. Inland water (lakes,
- * pools, rivers) is not covered: a beam under a lake stays as it was. The two halves' weights
+ * there the split can sit up to the swell's height off the drawn surface. The two halves' weights
  * add to one at every fragment, so drawing both is drawing the thing once.
+ *
+ * Every water, not only the sea (#563, the owner 17 December 2026: no special path for the sea as
+ * opposed to an alpine lake). Where the terrain's water field is live (water/localSurface.ts) a
+ * fragment is weighed against the water under it, wherever the camera is: a lake's level and chop or
+ * the sea's swell, by the share of each, shoaled by depth as the physics floats on them. A fragment
+ * over dry ground is in the air. Without a field (labs, a world before its field is built) the one
+ * plane set by setWaterSplitSurface is used, as before.
  */
 import * as THREE from 'three/webgpu'
 import { Fn, If, abs, float, floor, mix, output, positionWorld, renderGroup, select, sin, smoothstep, texture, uniform, vec2, vec4 } from 'three/tsl'
@@ -24,8 +30,10 @@ import { NO_BED, type WaterBed } from './bed'
 import { liquidWaves, type LiquidBody } from './liquidWaves'
 import { SEA_COMPONENTS, waterTime, waveScale } from './seaWaves'
 import { waterSeaFrozen } from './params'
-import { cameraInWaterNode } from './daylight'
+import { cameraInWater, cameraInWaterNode } from './daylight'
 import { BELOW_WATER_SHIFT, orderFor } from './acrossSurface'
+import { inlandChopNode, inlandShoal, localWaterNode, seaShoal, shoalNode, waterFieldParams } from './localSurface'
+import { waterField } from '../weather/waterLevelMap'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -83,7 +91,7 @@ function liveCullMargin(): number {
   return Math.max(SWELL_CULL_MARGIN, sum + 1)
 }
 /**
- * Set by the gear warm-up (weapons/warm.ts) while it is armed after a graphics change: every
+ * Set by the gear warm-up (gear/warm.ts) while it is armed after a graphics change: every
  * clone is drawn then, as in covered precompile, so a clone culled on land still has its
  * pipelines for the new targets before the camera first goes under or a cloud first dips in.
  */
@@ -148,12 +156,12 @@ export function resetWaterSplitSurface(): void {
 
 /** True when transparent effect batches should also draw their far-side water pass. */
 export function hasWaterSplit(): boolean {
-  return splitState.active > 0.5
+  return splitState.active > 0.5 || waterField.live
 }
 
 /** True unless the world's water manager has explicitly turned water splitting off (dry/lava/frozen worlds). */
 export function mayHaveWaterSplit(): boolean {
-  return splitState.managed < 0.5 || splitState.active > 0.5
+  return splitState.managed < 0.5 || splitState.active > 0.5 || waterField.live
 }
 
 const swellVecs = Array.from({ length: SEA_COMPONENTS }, () => new THREE.Vector4())
@@ -363,21 +371,55 @@ const waterSplitSwellMarginNode = uniform(SWELL_CULL_MARGIN).setGroup(renderGrou
   syncSwell(frame)
   return swellMarginVal
 })
+const seaLevelDelta = uniform(0).setGroup(renderGroup).onRenderUpdate(() =>
+  splitState.swell > 0.5 && Number.isFinite(waterField.seaLevel) ? splitState.level - waterField.seaLevel : 0,
+)
 
 /** Run `body` with the live surface height over `pos`, only where a water surface is live this frame. */
-function withLiveSurface(pos: N, level: N | undefined, body: (surface: N) => void): void {
+function withLiveSurface(pos: N, level: N | undefined, body: (surface: N, wet: N) => void): void {
   const managed = level !== undefined ? waterSplitParamsNode.w.greaterThan(0.5) : float(1).greaterThan(0.5)
   const active = level !== undefined ? select(managed, waterSplitParamsNode.x, float(1)) : waterSplitParamsNode.x
-  If(active.greaterThan(0.5), () => {
+  const fieldLive = waterFieldParams.x.greaterThan(0.5).and(level !== undefined ? managed : float(1).greaterThan(0.5)).toVar()
+  If(fieldLive.or(active.greaterThan(0.5)), () => {
+    // The water this fragment belongs to: with the terrain's water field, the water under it, wherever
+    // the camera is (#563); without one, the single plane set for the frame. Then that water's waves,
+    // emitted once: the inland chop by its share, the sea's swell and surf by its share, each shoaled
+    // by the depth there as the physics shoals them (deep water, or no field: whole).
     const baseLevel = (level !== undefined ? select(managed, waterSplitParamsNode.y, level) : waterSplitParamsNode.y).toVar()
-    const waveOffset = float(0).toVar()
-    const wantSwell = level !== undefined ? select(managed, waterSplitParamsNode.z, float(1)) : waterSplitParamsNode.z
-    // Skip the 10-sine swell evaluation when calm (sum <= 0.0001) or whenever pos.y is strictly outside
-    // max swell + soft band: both beyondSurfaceNode and surfaceOffsetNode saturate to 0 or 1 beyond this margin.
-    If(wantSwell.greaterThan(0.5).and(waterSplitSwellMarginNode.greaterThan(1.0001)).and(abs(pos.y.sub(baseLevel)).lessThan(waterSplitSwellMarginNode)), () => {
-      waveOffset.assign(swellHeightNode(vec2(pos.x, pos.z), baseLevel))
+    const wet = float(1).toVar(), depth = float(1e3).toVar(), seaShare = float(1).toVar()
+    const wantSwell = (level !== undefined ? select(managed, waterSplitParamsNode.z, float(1)) : waterSplitParamsNode.z).toVar()
+    If(fieldLive, () => {
+      // Above every water in the world the fragment is in the air: no loads.
+      wet.assign(0)
+      wantSwell.assign(1)
+      If(pos.y.lessThan(waterFieldParams.w.max(waterSplitParamsNode.y).add(waterSplitSwellMarginNode)), () => {
+        const water = localWaterNode(vec2(pos.x, pos.z)).toVar()
+        const rise = seaLevelDelta.mul(water.w)
+        baseLevel.assign(water.y.add(rise))
+        depth.assign(water.z.add(rise))
+        wet.assign(depth.greaterThan(0).toFloat())
+        seaShare.assign(water.w)
+      })
     })
-    body(baseLevel.add(waveOffset))
+    const surface = float(-1e6).toVar()
+    If(wet.greaterThan(0.5), () => {
+      const waveOffset = float(0).toVar()
+      // Skip the waves where the fragment is clear of the band they could reach either way.
+      If(abs(pos.y.sub(baseLevel)).lessThan(waterSplitSwellMarginNode), () => {
+        const xz = vec2(pos.x, pos.z)
+        const inland = float(0).toVar(), sea = float(0).toVar()
+        If(fieldLive.and(seaShare.lessThan(0.9999)), () => {
+          inland.assign(inlandChopNode(xz).mul(shoalNode(depth, inlandShoal)))
+        })
+        // Skip the 10-sine swell when calm (sum <= 0.0001) or with no sea share here.
+        If(wantSwell.greaterThan(0.5).and(waterSplitSwellMarginNode.greaterThan(1.0001)).and(seaShare.greaterThan(0.0001)), () => {
+          sea.assign(swellHeightNode(xz, baseLevel).mul(select(fieldLive, shoalNode(depth, seaShoal), float(1))))
+        })
+        waveOffset.assign(inland.add(sea.sub(inland).mul(seaShare)))
+      })
+      surface.assign(baseLevel.add(waveOffset))
+    })
+    body(surface, wet)
   })
 }
 
@@ -386,7 +428,9 @@ export const NO_SURFACE_OFFSET = 1e6
 
 const surfaceOffsetLiveFn = Fn(([pos]: [N]) => {
   const out = vec2(0, NO_SURFACE_OFFSET).toVar()
-  withLiveSurface(pos, undefined, (surf) => { out.assign(vec2(1, pos.y.sub(surf))) })
+  withLiveSurface(pos, undefined, (surf, wet) => {
+    If(wet.greaterThan(0.5), () => { out.assign(vec2(1, pos.y.sub(surf))) })
+  })
   return out
 })
 
@@ -401,7 +445,9 @@ export function surfaceOffsetNode(world: N, level?: N): N {
   if (level === undefined) return surfaceOffsetLiveFn(world)
   const compute = Fn(([pos]: [N]) => {
     const out = vec2(0, NO_SURFACE_OFFSET).toVar()
-    withLiveSurface(pos, level, (surf) => { out.assign(vec2(1, pos.y.sub(surf))) })
+    withLiveSurface(pos, level, (surf, wet) => {
+      If(wet.greaterThan(0.5), () => { out.assign(vec2(1, pos.y.sub(surf))) })
+    })
     return out
   })
   return compute(world)
@@ -467,11 +513,16 @@ export function syncWaterHalves(cameraY?: number): void {
   lastSplitActive = true
   halvesDirty = false
   const margin = liveCullMargin()
-  const hi = splitState.level + margin
+  // An effect whose centre is over dry ground can still extend into a raised lake.
+  // From air only cull effects above all water. From below, keep both halves:
+  // height alone cannot tell whether the whole effect stays under the water.
+  const field = waterField.live
+  const hi = (field ? Math.max(waterField.maxLevel, splitState.level) : splitState.level) + margin
   const lo = splitState.level - margin
-  const camAbove = cameraY > hi
-  const camBelow = cameraY < lo
-  liveSide.drawAll = false; liveSide.above = camAbove; liveSide.below = camBelow; liveSide.hi = hi; liveSide.lo = lo
+  const camAbove = field ? cameraInWater.value === 0 : cameraY > hi
+  const camBelow = !field && cameraY < lo
+  liveSide.drawAll = false; liveSide.above = camAbove; liveSide.below = camBelow
+  liveSide.hi = hi; liveSide.lo = lo
   for (let i = 0; i < count; i++) {
     const entry = trackedList[i]
     const parent = entry.parent
@@ -516,6 +567,11 @@ const weighedMaterials = new WeakSet<THREE.Material>()
 /** True when `material` was given the per-pixel half weight by `weighWaterHalf`. */
 export const isWaterHalfMaterial = (material: THREE.Material | THREE.Material[] | null | undefined): boolean =>
   !!material && !Array.isArray(material) && weighedMaterials.has(material)
+
+/** Keep the split registration when a clone retains its source's weighted output graph. */
+export function inheritWaterHalf(source: THREE.Material, clone: THREE.Material): void {
+  if (weighedMaterials.has(source)) weighedMaterials.add(clone)
+}
 
 type WaterHalfBlend = 'additive' | 'premultiplied' | 'alpha'
 /**

@@ -79,6 +79,7 @@ export function clearanceOverSightline(R: number, eye: number, distance: number,
 /** Bend a flat world point about the origin onto the drawn sphere (centre at (0, -R, 0)). */
 export function bendPoint(R: number, x: number, y: number, z: number, out: { x: number; y: number; z: number }) {
   const d = Math.hypot(x, z)
+  if (!Number.isFinite(d) || !Number.isFinite(y)) { out.x = 0; out.y = 0; out.z = 0; return out }
   if (!(R > 0) || !Number.isFinite(R) || d < 1e-9) { out.x = x; out.y = y; out.z = z; return out }
   const t = Math.min(Math.PI, d / R)
   const r = R + y
@@ -92,7 +93,7 @@ export function bendPoint(R: number, x: number, y: number, z: number, out: { x: 
 /** The tilt (radians) of the local up at a bent point and the horizontal axis it tilts about. */
 export function bendTilt(R: number, x: number, z: number): { angle: number; ax: number; az: number } {
   const d = Math.hypot(x, z)
-  if (!(R > 0) || d < 1e-9) return { angle: 0, ax: 1, az: 0 }
+  if (!(R > 0) || !Number.isFinite(R) || !Number.isFinite(d) || d < 1e-9) return { angle: 0, ax: 1, az: 0 }
   // The up vector turns away from the origin; the axis is up x outward direction.
   return { angle: Math.min(Math.PI, d / R), ax: z / d, az: -x / d }
 }

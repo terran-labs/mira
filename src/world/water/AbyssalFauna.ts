@@ -121,6 +121,7 @@ import { applyCurve } from '../curve'
 import { paletteFor } from '../terrain/palettes'
 import { hasMarsOceans, terrainMarsOceans } from '../terrain/settings'
 import { cameraInWaterNode, liquidDaylight } from './daylight'
+import { newWaterProperties } from './waterProperties'
 
 /** How many creatures live in the deep: 0 none, 1 the default, 2 every one the world holds. */
 export const waterAbyssalFauna = defineParam({
@@ -132,7 +133,7 @@ export const waterAbyssalGlow = defineParam({
 })
 
 /** The terrain questions the fauna asks. A stand-in may leave the optional ones out. */
-export type FaunaWater = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideCavernAt'>
+export type FaunaWater = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideCavernAt' | 'isFreshwaterSea' | 'waterPropertiesAt'>
 export type FaunaTerrain = FaunaWater & Partial<Pick<Terrain, 'size' | 'wrapSize' | 'lookIndex' | 'mapColourKey' | 'onRegenerate'>>
 
 /** A vehicle near the camera, in the camera's image of the world. `f` is its unit forward. */
@@ -197,8 +198,116 @@ const INV_PRESENCE_REACH = 1 / PRESENCE_REACH
 /** How brightly a hull resting at the edge of that reach wakes a creature; a brush against it is 1. */
 const PRESENCE_GLOW = 0.3
 /** Metres a flash carries. */
-const FLASH_REACH = 14
+export const FLASH_REACH = 14
 const INV_FLASH_REACH = 1 / FLASH_REACH
+/** Bounded zero-allocation pool of underwater flash stimuli (lasers, plasma, impacts, reef bumps, #188). */
+export const FAUNA_FLASH_SLOTS = 8
+/** Default duration (seconds) a discrete flash stimulus stays active before handing off to creature decay. */
+export const FAUNA_FLASH_TTL = 0.55
+const FLASH_COALESCE_SQ = 2.5 * 2.5
+const FLASH_COLLECT_REACH_SQ = 140 * 140
+
+interface FaunaFlashRecord {
+  x: number; y: number; z: number
+  strength: number; ttl: number; maxTtl: number
+}
+const faunaFlashes: FaunaFlashRecord[] = Array.from({ length: FAUNA_FLASH_SLOTS }, () => ({
+  x: 0, y: 0, z: 0, strength: 0, ttl: 0, maxTtl: FAUNA_FLASH_TTL,
+}))
+const faunaFlashStimuli: FaunaStimulus[] = Array.from({ length: FAUNA_FLASH_SLOTS }, () => ({
+  x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, fx: 0, fy: 0, fz: -1, beam: 0, radius: 0, presence: 0, flash: 0,
+}))
+
+/**
+ * Emit a localized underwater flash (laser/plasma entry or hit, blast, reef bump) that wakes
+ * deep-sea jellies and mantas within `FLASH_REACH` (#188). Zero allocations; coalesces nearby
+ * flashes within 2.5 m so gliding shots update in place without starving other slots.
+ */
+export function emitFaunaFlash(x: number, y: number, z: number, strength = 1, ttl = FAUNA_FLASH_TTL): void {
+  if (!Number.isFinite(x + y + z + strength + ttl) || !(strength > 0.02) || !(ttl > 0)) return
+  const clamped = Math.min(1, strength)
+  let pick = 0
+  let weakest = Infinity
+  for (let i = 0; i < FAUNA_FLASH_SLOTS; i++) {
+    const slot = faunaFlashes[i]
+    if (slot.ttl > 0) {
+      const dx = slot.x - x, dy = slot.y - y, dz = slot.z - z
+      if (dx * dx + dy * dy + dz * dz <= FLASH_COALESCE_SQ) {
+        slot.x = x; slot.y = y; slot.z = z
+        slot.strength = Math.max(slot.strength, clamped)
+        slot.ttl = Math.max(slot.ttl, ttl)
+        slot.maxTtl = Math.max(slot.maxTtl, slot.ttl)
+        return
+      }
+      const score = slot.strength * (slot.ttl / slot.maxTtl)
+      if (score < weakest) { weakest = score; pick = i }
+    } else {
+      pick = i
+      break
+    }
+  }
+  const dst = faunaFlashes[pick]
+  dst.x = x; dst.y = y; dst.z = z
+  dst.strength = clamped; dst.ttl = ttl; dst.maxTtl = ttl
+}
+
+/** Advance flash lifetimes by `dt` (freezes when `dt <= 0` to preserve #796 pause freeze). */
+export function decayFaunaFlashes(dt: number): void {
+  if (!(dt > 0)) return
+  const step = Math.min(0.25, dt)
+  for (let i = 0; i < FAUNA_FLASH_SLOTS; i++) {
+    const slot = faunaFlashes[i]
+    if (slot.ttl > 0) slot.ttl = Math.max(0, slot.ttl - step)
+  }
+}
+
+/**
+ * Decay active flashes (when `dt > 0`) and append those within range of the camera (wrapped into
+ * the camera's tile image) onto `out` as zero-allocation pure-light `FaunaStimulus` records.
+ */
+export function collectFaunaFlashes(
+  dt: number, camX: number, camY: number, camZ: number, worldSize: number, out: FaunaStimulus[],
+): number {
+  const step = dt > 0 ? Math.min(0.25, dt) : 0
+  const half = worldSize * 0.5
+  const invSize = worldSize > 0 ? 1 / worldSize : 0
+  let added = 0
+  for (let i = 0; i < FAUNA_FLASH_SLOTS; i++) {
+    const slot = faunaFlashes[i]
+    if (!(slot.ttl > 0)) continue
+    const intensity = slot.strength * (slot.ttl / slot.maxTtl)
+    if (step > 0) slot.ttl = Math.max(0, slot.ttl - step)
+    if (!(intensity > 0.01)) continue
+    const rawDx = slot.x - camX, rawDz = slot.z - camZ
+    const x = (rawDx <= half && rawDx >= -half) || !(invSize > 0) ? slot.x : slot.x - Math.round(rawDx * invSize) * worldSize
+    const z = (rawDz <= half && rawDz >= -half) || !(invSize > 0) ? slot.z : slot.z - Math.round(rawDz * invSize) * worldSize
+    const dx = x - camX, dy = slot.y - camY, dz = z - camZ
+    if (dx * dx + dy * dy + dz * dz > FLASH_COLLECT_REACH_SQ) continue
+    const stim = faunaFlashStimuli[i]
+    stim.x = x; stim.y = slot.y; stim.z = z
+    stim.flash = intensity
+    out.push(stim)
+    added++
+  }
+  return added
+}
+
+/** Clear all queued underwater flashes (on terrain regeneration or test cleanup). */
+export function clearFaunaFlashes(): void {
+  for (let i = 0; i < FAUNA_FLASH_SLOTS; i++) {
+    faunaFlashes[i].ttl = 0
+    faunaFlashes[i].strength = 0
+  }
+}
+
+/** Manta bioluminescence swell curve (calm 0.3 resting floor, staggered two-frequency peaks to 1.0, #188). */
+export const MANTA_REST_FLOOR = 0.3
+export function mantaSwellAt(t: number, own1: number, own2: number, phase: number, flare = 0): number {
+  const s1 = Math.sin(t * (own2 * 0.08 + 0.13) + phase * 19) * 0.5 + 0.5
+  const s2 = Math.sin(t * (own1 * 0.045 + 0.05) + phase * 31) * 0.5 + 0.5
+  const tide = s1 * 0.6 + s2 * 0.4
+  return Math.max(tide * tide, Math.max(0, Math.min(1, flare))) * (1 - MANTA_REST_FLOOR) + MANTA_REST_FLOOR
+}
 
 const FAUNA_QUALITY = [0, 0.5, 0.75, 1, 1, 1] as const
 const HUES: readonly (readonly [number, number, number])[] = [
@@ -244,12 +353,23 @@ const still = (water: FaunaWater, x: number, z: number) => water.liquidLevelAt?.
  * oases, rivers, perched pools, and spring cavern pools when the terrain distinguishes bodies.
  */
 export function isOceanWaterAt(water: FaunaWater, x: number, z: number): boolean {
+  if (water.isFreshwaterSea?.()) return false
+  let ocean: boolean
   if (water.liquidBodyAt) {
     const body = water.liquidBodyAt(x, z)
-    return Boolean(body && body.kind === 'sea' && body.liquid === 'water' && !body.frozen)
+    ocean = Boolean(body && body.kind === 'sea' && body.liquid === 'water' && !body.frozen)
+  } else {
+    ocean = water.liquidKindAt?.(x, z) === 'water'
   }
-  return water.liquidKindAt?.(x, z) === 'water'
+  // #563: where the water's properties are known and say it is not the sea (water/waterProperties.ts), no
+  // sea life. An added exclusion only; while the properties are pending the test above stands alone.
+  if (ocean && water.waterPropertiesAt) {
+    const props = water.waterPropertiesAt(x, z, FAUNA_WATER_PROPS)
+    if (props && props.class !== 'ocean') return false
+  }
+  return ocean
 }
+const FAUNA_WATER_PROPS = newWaterProperties()
 
 /** Metres of open-ocean water over the bed at (x, z); 0 on land, in inland lakes, over lava, and on frozen sea. */
 export function waterDepthAt(water: FaunaWater, x: number, z: number): number {
@@ -348,8 +468,8 @@ export function stimulusResponse(px: number, py: number, pz: number, radius: num
   // Fast squared-distance reject when outside every possible influence radius (beam, wake, presence, flash, avoid).
   const maxReach = Math.max(
     s.beam > 0 ? BEAM_REACH : 0,
-    speed > 0 ? WAKE_REACH + speed * WAKE_SECONDS : WAKE_REACH,
-    s.radius + radius + Math.max(PRESENCE_REACH, AVOID_MARGIN + speed * 0.35),
+    speed > 0 ? WAKE_REACH + speed * WAKE_SECONDS : 0,
+    s.radius > 0 ? s.radius + radius + Math.max((s.presence ?? 1) > 0 ? PRESENCE_REACH : 0, AVOID_MARGIN + speed * 0.35) : 0,
     s.flash ? FLASH_REACH : 0,
   )
   if (d2 >= maxReach * maxReach) {
@@ -372,20 +492,25 @@ export function stimulusResponse(px: number, py: number, pz: number, radius: num
     const cone = Math.max(0, Math.min(1, (c - BEAM_OUTER) / (BEAM_INNER - BEAM_OUTER)))
     beam = s.beam * cone * cone * (3 - 2 * cone) * (1 - d / BEAM_REACH)
   }
-  // The gap of open water between the hull and the creature: 0 is a brush.
-  const close = Math.max(0, Math.min(1, 1 - (d - s.radius - radius) / PRESENCE_REACH))
-  const touch = (s.presence ?? 1) * close * (PRESENCE_GLOW + (1 - PRESENCE_GLOW) * close * close)
+  // The gap of open water between the hull and the creature: 0 is a brush. Pure light flashes (radius <= 0) do not push hulls.
+  let touch = 0
+  if (s.radius > 0 && (s.presence ?? 1) > 0) {
+    const close = Math.max(0, Math.min(1, 1 - (d - s.radius - radius) / PRESENCE_REACH))
+    touch = (s.presence ?? 1) * close * (PRESENCE_GLOW + (1 - PRESENCE_GLOW) * close * close)
+  }
   const flash = s.flash ? s.flash * Math.max(0, 1 - d / FLASH_REACH) : 0
   out.flare = Math.min(1, Math.max(wake, beam, touch, flash))
   // Aside from where the hull will be in a moment, so a creature starts to move before it arrives.
-  const hx = px - (s.x + s.vx * 0.35), hy = py - (s.y + s.vy * 0.35), hz = pz - (s.z + s.vz * 0.35)
-  const keep = s.radius + radius + AVOID_MARGIN
-  const r2 = hx * hx + hy * hy + hz * hz
-  if (r2 < keep * keep) {
-    const r = Math.sqrt(r2)
-    const k = (keep - r) / Math.max(r, 1e-3)
-    // Dead ahead and dead centre there is no side to pick: sink.
-    if (r < 1e-3) { out.x = 0; out.y = -(keep - r); out.z = 0 } else { out.x = hx * k; out.y = hy * k; out.z = hz * k }
+  if (s.radius > 0) {
+    const hx = px - (s.x + s.vx * 0.35), hy = py - (s.y + s.vy * 0.35), hz = pz - (s.z + s.vz * 0.35)
+    const keep = s.radius + radius + AVOID_MARGIN
+    const r2 = hx * hx + hy * hy + hz * hz
+    if (r2 < keep * keep) {
+      const r = Math.sqrt(r2)
+      const k = (keep - r) / Math.max(r, 1e-3)
+      // Dead ahead and dead centre there is no side to pick: sink.
+      if (r < 1e-3) { out.x = 0; out.y = -(keep - r); out.z = 0 } else { out.x = hx * k; out.y = hy * k; out.z = hz * k }
+    } else { out.x = 0; out.y = 0; out.z = 0 }
   } else { out.x = 0; out.y = 0; out.z = 0 }
   return out
 }
@@ -453,7 +578,7 @@ export class AbyssalField {
 
   /** True when the 5x5 cell window round `eye` is already cached as completely empty. */
   isWindowKnownEmpty(eye: { x: number; z: number }, size = this.size): boolean {
-    if (size !== this.size || Number.isNaN(this.emptyI0)) return false
+    if (size !== this.size || Number.isNaN(this.emptyI0) || !Number.isFinite(eye.x + eye.z) || !Number.isFinite(size) || !(size > 0)) return false
     const half = size * 0.5, invCell = this.invCell
     const i0 = Math.floor((eye.x - FAUNA_REACH + half) * invCell)
     const i1 = Math.floor((eye.x + FAUNA_REACH + half) * invCell)
@@ -464,7 +589,7 @@ export class AbyssalField {
 
   /** Advance internal animation time on frames where the visible cell window is already known empty. */
   advanceEmpty(dt: number): void {
-    this.time += Math.max(0, Math.min(0.1, dt))
+    if (Number.isFinite(dt) && dt > 0) this.time += Math.min(0.1, dt)
   }
 
   private resize(size: number): void {
@@ -493,11 +618,12 @@ export class AbyssalField {
    * `share` (0..1) is how much of the population is shown; stimuli are in the eye's image.
    */
   step(dt: number, eye: { x: number; y: number; z: number }, stimuli: readonly FaunaStimulus[], share: number, size = this.size): void {
+    if (!Number.isFinite(size) || !(size > 0)) return
     if (size !== this.size) this.resize(size)
-    dt = Math.max(0, Math.min(0.1, dt))
+    dt = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0
     this.time += dt
     this.jellyCount = 0; this.mantaCount = 0
-    if (!(share > 0)) return
+    if (!Number.isFinite(share) || !(share > 0) || !Number.isFinite(eye.x + eye.y + eye.z)) return
     const { cell, perSide, time: t } = this, half = size / 2
     const nStim = stimuli.length
     const hasStim = nStim > 0
@@ -538,6 +664,13 @@ export class AbyssalField {
       }
       for (let k = 0; k < nStim; k++) {
         const s = stimuli[k]
+        if (!Number.isFinite(s.x + s.y + s.z + s.vx + s.vy + s.vz + s.radius + s.beam + s.fx + s.fy + s.fz)) {
+          this.stimBaseReach[k] = -1
+          this.stimSpeed[k] = 0
+          this.stimWakeGain[k] = 0
+          this.stimInvW2[k] = 0
+          continue
+        }
         const spSq = s.vx * s.vx + s.vy * s.vy + s.vz * s.vz
         const sp = spSq > 0 ? Math.sqrt(spSq) : 0
         this.stimSpeed[k] = sp
@@ -553,7 +686,7 @@ export class AbyssalField {
         const baseReach = Math.max(
           s.beam > 0 ? BEAM_REACH : 0,
           sp > 0 ? WAKE_REACH + sp * WAKE_SECONDS : 0,
-          s.radius + Math.max(hasPresence ? PRESENCE_REACH : 0, AVOID_MARGIN + sp * 0.35),
+          s.radius > 0 ? s.radius + Math.max(hasPresence ? PRESENCE_REACH : 0, AVOID_MARGIN + sp * 0.35) : 0,
           s.flash ? FLASH_REACH : 0,
         )
         this.stimBaseReach[k] = baseReach
@@ -697,11 +830,13 @@ export class AbyssalField {
       const sWx = this.stimWx, sWy = this.stimWy, sWz = this.stimWz, sInvW2 = this.stimInvW2, sWakeGain = this.stimWakeGain
       const sFx = this.stimFx, sFy = this.stimFy, sFz = this.stimFz
       for (let i = 0; i < stimuli.length; i++) {
+        const baseReach = sBase[i]
+        if (!(baseReach >= 0)) continue
         const s = stimuli[i]
         const dx = x - s.x, dy = cy - s.y, dz = z - s.z
         const d2 = dx * dx + dy * dy + dz * dz
-        const maxReach = sBase[i] + radius
-        if (d2 >= maxReach * maxReach) continue
+        const maxReach = baseReach + radius
+        if (!(d2 < maxReach * maxReach)) continue
         const d = Math.sqrt(d2)
         const speed = sSpeed[i]
         let wake = 0
@@ -719,18 +854,23 @@ export class AbyssalField {
           const cone = Math.max(0, Math.min(1, (c - BEAM_OUTER) * INV_BEAM_RANGE))
           beam = s.beam * cone * cone * (3 - 2 * cone) * (1 - d * INV_BEAM_REACH)
         }
-        const close = Math.max(0, Math.min(1, 1 - (d - s.radius - radius) * INV_PRESENCE_REACH))
-        const touch = (s.presence ?? 1) * close * (PRESENCE_GLOW + (1 - PRESENCE_GLOW) * close * close)
+        let touch = 0
+        if (s.radius > 0 && (s.presence ?? 1) > 0) {
+          const close = Math.max(0, Math.min(1, 1 - (d - s.radius - radius) * INV_PRESENCE_REACH))
+          touch = (s.presence ?? 1) * close * (PRESENCE_GLOW + (1 - PRESENCE_GLOW) * close * close)
+        }
         const flash = s.flash ? s.flash * Math.max(0, 1 - d * INV_FLASH_REACH) : 0
         const fVal = Math.min(1, Math.max(wake, beam, touch, flash))
         if (fVal > flare) flare = fVal
-        const hx = x - sFx[i], hy = cy - sFy[i], hz = z - sFz[i]
-        const keep = s.radius + radius + AVOID_MARGIN
-        const r2 = hx * hx + hy * hy + hz * hz
-        if (r2 < keep * keep) {
-          const r = Math.sqrt(r2)
-          const kPush = (keep - r) / Math.max(r, 1e-3)
-          if (r < 1e-3) { ty -= keep - r } else { tx += hx * kPush; ty += hy * kPush; tz += hz * kPush }
+        if (s.radius > 0) {
+          const hx = x - sFx[i], hy = cy - sFy[i], hz = z - sFz[i]
+          const keep = s.radius + radius + AVOID_MARGIN
+          const r2 = hx * hx + hy * hy + hz * hz
+          if (r2 < keep * keep) {
+            const r = Math.sqrt(r2)
+            const kPush = (keep - r) / Math.max(r, 1e-3)
+            if (r < 1e-3) { ty -= keep - r } else { tx += hx * kPush; ty += hy * kPush; tz += hz * kPush }
+          }
         }
       }
     }
@@ -752,6 +892,7 @@ export class AbyssalField {
       if (inStimBox || driftL1 >= 2.5) {
         for (let i = 0; i < stimuli.length; i++) {
           const s = stimuli[i]
+          if (!(s.radius > 0)) continue
           const dx = p.x - s.x, dy = p.y - s.y, dz = p.z - s.z, least = s.radius + radius * 0.6
           const d2 = dx * dx + dy * dy + dz * dz
           if (d2 >= least * least) continue
@@ -900,7 +1041,7 @@ export class AbyssalFauna {
     this.field = new AbyssalField(terrain, terrain.wrapSize ?? terrain.size ?? 2048, terrain.lookIndex?.() ?? 0)
     this.lastMapKey = terrain.mapColourKey?.() ?? ''
     this.lastLookIdx = terrain.lookIndex?.() ?? 0
-    this.unsubscribe = terrain.onRegenerate?.(() => this.field.clear(terrain.lookIndex?.() ?? 0))
+    this.unsubscribe = terrain.onRegenerate?.(() => { clearFaunaFlashes(); this.field.clear(terrain.lookIndex?.() ?? 0) })
 
     // Precompute frame-constant night smoothstep, base emission, -1/range, and daylight factor on CPU.
     const envVec = new T.Vector3(0.055, -1 / 14, 0.94)
@@ -1146,10 +1287,12 @@ export class AbyssalFauna {
         If(inside.lessThan(0.16), () => { e.assign(invHermite(inside, 0, 1 / 0.16).mul(float(1).sub(isTail.mul(0.65)))) })
         return e
       })()
-      // The pulses keep the manta's own tempo, and swell and sink on a slow period that is its
-      // own too (30 to 50 seconds): half strength between swells, full at the top of one or woken.
-      const tide = sin(time.mul(own2.mul(0.08).add(0.13)).add(pose.z.mul(19))).mul(0.5).add(0.5).toVar()
-      const swell = tide.mul(tide).max(flare).mul(0.55).add(0.45)
+      // The pulses keep the manta's own tempo, and swell on two staggered slow periods of its
+      // own (30 to 50 s and 65 to 125 s): calm 0.3 resting baseline between swells, full at peak or woken (#188).
+      const tide1 = sin(time.mul(own2.mul(0.08).add(0.13)).add(pose.z.mul(19))).mul(0.5).add(0.5)
+      const tide2 = sin(time.mul(own1.mul(0.045).add(0.05)).add(pose.z.mul(31))).mul(0.5).add(0.5)
+      const tide = tide1.mul(0.6).add(tide2.mul(0.4)).toVar()
+      const swell = tide.mul(tide).max(flare).mul(1 - MANTA_REST_FLOOR).add(MANTA_REST_FLOOR)
       const vMantaHueSeen = vec4(hue2, seen.mul(tint.w)).toVarying('vMantaHueSeen')
       const vMantaWave = vec3(
         emission,
@@ -1226,11 +1369,13 @@ export class AbyssalFauna {
   private jelliesWarmed = false
   private lastMapKey = ''
   private lastLookIdx = -1
+  private freshWater = false
 
   get meshes(): readonly Batch[] { return this.meshList }
 
   /** True when deep-sea fauna will actually run this frame and need vehicle stimuli. */
   needsStimuli(): boolean {
+    if (this.terrain.isFreshwaterSea?.()) return false
     if (!(this.sinceKey <= 0 && waterAbyssalFauna.value > 0 && FAUNA_QUALITY[levelNumber(qualityLevel.value)] > 0)) return false
     if (hasMarsOceans({ look: this.lastLookIdx, marsOceans: terrainMarsOceans.value })) return false
     return !this.field.isWindowKnownEmpty(this.camera.position, this.terrain.wrapSize ?? this.terrain.size ?? 2048)
@@ -1241,11 +1386,21 @@ export class AbyssalFauna {
     // A slider moving the sea changes the key every frame: lay out again once it has settled.
     const mapKey = this.terrain.mapColourKey?.() ?? ''
     const lookIdx = this.terrain.lookIndex?.() ?? 0
-    if (mapKey !== this.lastMapKey || lookIdx !== this.lastLookIdx) {
+    const freshWater = !!this.terrain.isFreshwaterSea?.()
+    if (mapKey !== this.lastMapKey || lookIdx !== this.lastLookIdx || freshWater !== this.freshWater) {
       this.lastMapKey = mapKey; this.lastLookIdx = lookIdx
       this.sinceKey = 0.4; this.field.clear(lookIdx)
+      this.freshWater = freshWater
     }
-    if (this.sinceKey > 0) this.sinceKey -= Math.max(0, dt)
+    if (freshWater) {
+      for (const mesh of this.meshList) {
+        mesh.geometry.instanceCount = 0
+        mesh.visible = false
+      }
+      return
+    }
+    if (!Number.isFinite(dt) || !(dt > 0)) return
+    if (this.sinceKey > 0) this.sinceKey -= dt
     // Minimal draws none; Low half. Above that the slider alone decides.
     const quality = FAUNA_QUALITY[levelNumber(qualityLevel.value)]
     const barrenSea = hasMarsOceans({ look: lookIdx, marsOceans: terrainMarsOceans.value })

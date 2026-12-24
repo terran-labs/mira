@@ -88,6 +88,8 @@ export interface FogMap {
 }
 
 export interface FogGround {
+  /** A glacial lake occupies the low-water plane. Its fog ends at the basin rim. */
+  freshwaterBasin?: boolean
   size: number
   heightAt(x: number, z: number): number
   /** 'water', 'lava' or null for dry ground. */
@@ -232,7 +234,14 @@ export const SPAWN_CLEAR = { from: 80, to: 220 }
  * Build a world's fog map from its ground and seed. `clearings` are the spawn pads: no bank
  * lies on one, so a player never arrives inside fog, whatever the hour.
  */
-export function buildFogMap(ground: FogGround, sea: number, seed: number, cells = FOG_MAP_CELLS, clearings: ReadonlyArray<{ x: number; z: number }> = []): FogMap {
+export function buildFogMap(
+  ground: FogGround, sea: number, seed: number, cells = FOG_MAP_CELLS,
+  clearings: ReadonlyArray<{ x: number; z: number }> = [],
+  alpineAscent?: {
+    lake: { x: number; z: number; radius: number; surface: number }
+    arrivals: ReadonlyArray<{ x: number; z: number }>
+  },
+): FogMap {
   const n = cells, size = ground.size, half = size * 0.5, cell = size / n
   const h = new Float32Array(n * n), water = new Uint8Array(n * n), land = new Uint8Array(n * n)
   const lavaCoast = fogLavaCoast.value
@@ -254,6 +263,9 @@ export function buildFogMap(ground: FogGround, sea: number, seed: number, cells 
   const clearFromSq = SPAWN_CLEAR.from * SPAWN_CLEAR.from, clearToSq = SPAWN_CLEAR.to * SPAWN_CLEAR.to
   const inv700 = -cell / 700, inv250 = -cell / 250
   const valleyRough2 = 2 * VALLEY_TOP_ROUGHNESS
+  const wrappedDistance = (dx: number, dz: number) =>
+    Math.hypot(dx - Math.round(dx / size) * size, dz - Math.round(dz / size) * size)
+  const arrivalClear = cell * 1.5 + 8
   for (let z = 0; z < n; z++) {
     const pz = -half + (z + 0.5) * cell, row = z * n
     for (let x = 0; x < n; x++) {
@@ -289,6 +301,38 @@ export function buildFogMap(ground: FogGround, sea: number, seed: number, cells 
       // blurred so neighbouring cells of one hollow share it.
       // The seeded fine noise breaks the top into an uneven, wispy surface.
       data[o + 2] = Math.max(0, h[i] + VALLEY_FILL * (diff > 0 ? diff : 0) + (pf - 0.5) * valleyRough2)
+      if (ground.freshwaterBasin) {
+        // A marine bank can drift hundreds of metres inland. Here the cold
+        // pool follows the lake and collects at the feet of the shore trees.
+        // The existing distance transforms include the islands and coves.
+        const inland = toWater[i] * cell
+        const shelter = (1 - smooth(5, 22, h[i])) * (1 - smooth(20, 85, inland))
+        const shore = water[i] ? 1 - smooth(8, 78, toLand[i] * cell) : 1
+        data[o] *= shelter
+        data[o + 1] = shelter * shore * Math.min(1, broken)
+        // Keep the mist top close to the water even where the adjacent
+        // cliffs would raise the ordinary valley average by hundreds of metres.
+        data[o + 2] = 6 + 7 * pf
+      } else if (alpineAscent) {
+        // Use the authored basin for the valley channel on this route. Terrain, water
+        // and open sky all see the same bank through the existing fog graph.
+        const px = -half + (x + 0.5) * cell
+        const { lake, arrivals } = alpineAscent
+        const distance = wrappedDistance(px - lake.x, pz - lake.z)
+        const waterLevel = lake.surface - sea
+        const spread = 1 - smooth(lake.radius, lake.radius + 115, distance)
+        const shelter = 1 - smooth(waterLevel + 14, waterLevel + 38, h[i])
+        // Cover the bilinear sample footprint and the chase camera near arrival.
+        // Feather locally so the lake keeps its mist even when close to the start.
+        let arrivalWeight = 1
+        for (const p of arrivals) {
+          const fromArrival = wrappedDistance(px - p.x, pz - p.z)
+          arrivalWeight = Math.min(arrivalWeight, smooth(arrivalClear, arrivalClear + cell, fromArrival))
+        }
+        data[o] *= arrivalWeight
+        data[o + 1] = spread * shelter * arrivalWeight * (0.55 + 0.3 * patch[i] + 0.15 * pf)
+        data[o + 2] = waterLevel + 8 + 6 * pf
+      }
     }
   }
   return { data, cells: n, size, sea }
@@ -316,17 +360,22 @@ export function writeFogMap(t: THREE.DataTexture, map: FogMap): void {
   const len = src.length < out.length ? src.length : out.length
   const toHalfFloat = THREE.DataUtils.toHalfFloat
   for (let i = 0; i < len; i += 4) {
-    const v0 = src[i], v1 = src[i + 1], v2 = src[i + 2]
+    const v0 = src[i], v1 = src[i + 1], v2 = src[i + 2], v3 = src[i + 3]
     out[i] = v0 === 0 ? 0 : (v0 === 1 ? 0x3c00 : toHalfFloat(v0))
     out[i + 1] = v1 === 0 ? 0 : (v1 === 1 ? 0x3c00 : toHalfFloat(v1))
     out[i + 2] = v2 === 0 ? 0 : toHalfFloat(v2)
-    out[i + 3] = 0
+    out[i + 3] = v3 === 0 ? 0 : (v3 === 1 ? 0x3c00 : toHalfFloat(v3))
   }
   t.needsUpdate = true
 }
 
 /** The map's value (coast, valley, floor) at world (x, z), bilinear and wrapping, for the CPU. */
 export function sampleFogMap(map: FogMap, x: number, z: number, out: { coast: number; valley: number; top: number; bridge?: number } = { coast: 0, valley: 0, top: 0 }) {
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !(map.size > 0) || !(map.cells > 0)) {
+    out.coast = 0; out.valley = 0; out.top = 0
+    if (out.bridge !== undefined) out.bridge = 0
+    return out
+  }
   const n = map.cells, fx = (x / map.size + 0.5) * n - 0.5, fz = (z / map.size + 0.5) * n - 0.5
   const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
   let x0: number, x1: number, z0: number, z1: number
@@ -364,12 +413,18 @@ let lastFogHour = NaN, lastFogAllDay = NaN, lastFogNightShare = NaN, lastFogCoas
  */
 export function fogHourWeights(hour: number, allDay = 0, out?: { coast: number; valley: number }): { coast: number; valley: number } {
   const res = out ?? { coast: 0, valley: 0 }
+  if (!Number.isFinite(hour)) {
+    res.coast = 0; res.valley = 0
+    return res
+  }
+  const safeAllDay = Number.isFinite(allDay) ? allDay : 0
   const nightShare = fogNightBankShare.value
-  if (hour === lastFogHour && allDay === lastFogAllDay && nightShare === lastFogNightShare) {
+  if (hour === lastFogHour && safeAllDay === lastFogAllDay && nightShare === lastFogNightShare) {
     res.coast = lastFogCoast
     res.valley = lastFogValley
     return res
   }
+  allDay = safeAllDay
   const h = ((hour % 24) + 24) % 24
   let dDawn = Math.abs(h - FOG_DAWN.peak)
   if (dDawn > 12) dDawn = 24 - dDawn

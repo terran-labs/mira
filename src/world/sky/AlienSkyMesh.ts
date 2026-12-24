@@ -32,15 +32,16 @@ import {
   modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, select, sin, smoothstep, sqrt, sub, time, uniform, uniformArray, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
-import { FLAT_CLOUD_MOON } from '../../fx/post/cloudLook'
-import { cloudSolarExcessTrans } from '../../fx/post/sunGlare'
+import { FLAT_CLOUD_MOON, SIERRA_CLOUD_FILL } from '../../fx/post/cloudLook'
+import { cloudSolarExcessTrans, sierraCloudEdgeRadiance } from '../../fx/post/sunGlare'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
 import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
-import { skyIonoLayers, skyUnderwaterSun, skyViewLut } from './skyParams'
+import { cloudSpeed, skyIonoLayers, skyUnderwaterSun, skyViewLut } from './skyParams'
 import { seaNoiseTime } from '../water/seaDetail'
 import { params } from '../../../shared/params'
 import { autoQuality, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
 import { AURORA_MIN_LEVEL, auroraLight, createAuroraUniforms, skyAuroraStyle } from './aurora'
 import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER, NIGHT_GLOW_SUN_SUPPRESS, atmoLive } from './planetaryAtmo'
@@ -374,6 +375,8 @@ const callCelestialBodyDisc = (
 /** The sky's cloud layer settings, as nodes. AlienSkyMesh passes its uniforms. */
 export interface SkyCloudInputs {
   coverage: N; density: N; scale: N; elevation: N; speed: N; offset: N
+  /** Fair Sierra daylight. The dome, reflection cube and solar masks read the same field. */
+  glacialSheets?: N
   /** Optional CPU-precomputed per-frame uniforms: 1 / (0.03 + 0.06 * elevation) and scale / (1 - 0.9 * elevation). */
   invFadeTop?: N; scaleOverElev?: N
 }
@@ -412,8 +415,19 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
       ? toward.xz.mul(c.scaleOverElev.div(max(toward.y, 1e-4)))
       : toward.xz.mul(float(1.0).div(max(toward.y, 1e-4).mul(mix(1.0, 0.1, c.elevation)))).mul(c.scale)
     ).add(c.offset).toVar() as N
+    const sheet = c.glacialSheets
+    if (sheet) {
+      If(sheet.greaterThan(0.001), () => {
+        cloudUV.mulAssign(mix(vec2(1), vec2(0.57, 1.27), sheet))
+      })
+    }
     const region = noise(cloudUV.mul(300.0)).mul(0.37).add(0.5)
     const cov = clamp(c.coverage.add(region.sub(0.5).mul(0.6)), 0.0, 1.0).toVar()
+    if (sheet) {
+      If(sheet.greaterThan(0.001), () => {
+        cov.assign(mix(cov, clamp(c.coverage.mul(1.5).add(region.mul(0.5)), 0, 1), sheet))
+      })
+    }
     If(cov.greaterThan(0.001), () => {
       const evolve = time.mul(c.speed).mul(300.0).toVar()
       const th = sub(1.0, cov).toVar() as N
@@ -421,6 +435,16 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
       const p1 = cloudUV.mul(1000.0).toVar()
       const p2 = p1.mul(2.0).add(evolve).toVar()
       const sum2 = noise(p1).add(noise(p2).mul(0.5)).toVar() as N
+      const setOpacity = (dn: N) => {
+        mask.assign(smoothstep(0.0, 0.3, dn).mul(fade))
+        opacity.assign(sub(1.0, exp(dn.mul(c.density).mul(-12.0))).mul(fade))
+        if (sheet) {
+          If(sheet.greaterThan(0.001), () => {
+            // Thin vapour has a broad shoulder instead of the dense deck's abrupt edge.
+            opacity.mulAssign(mix(float(1), smoothstep(0, 0.28, dn).mul(0.76), sheet))
+          })
+        }
+      }
       if (leanOctaves) {
         // 2-octave macro cloud shape (region + p1 + p2) for radial-blurred lite god-ray masks:
         // re-normalized by RMS ratio sqrt(1.328125 / 1.25) * 0.7 = 0.72154 so cloud density and
@@ -428,9 +452,7 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
         const n = sum2.mul(0.72154).add(0.5).clamp(0.0, 1.0).toVar() as N
         cloudNoise.assign(n)
         If(n.greaterThan(th), () => {
-          const dn = n.sub(th).toVar()
-          mask.assign(smoothstep(0.0, 0.3, dn).mul(fade))
-          opacity.assign(sub(1.0, exp(dn.mul(c.density).mul(-12.0))).mul(fade))
+          setOpacity(n.sub(th).toVar())
         })
       } else {
         // Progressive exact FBM bound: |noise(p)| <= 1.6, so |oct3 + oct4| <= 0.6 and |oct4| <= 0.2.
@@ -444,9 +466,7 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
             const n = sum3.add(noise(p4).mul(0.125)).mul(0.7).add(0.5).clamp(0.0, 1.0).toVar() as N
             cloudNoise.assign(n)
             If(n.greaterThan(th), () => {
-              const dn = n.sub(th).toVar()
-              mask.assign(smoothstep(0.0, 0.3, dn).mul(fade))
-              opacity.assign(sub(1.0, exp(dn.mul(c.density).mul(-12.0))).mul(fade))
+              setOpacity(n.sub(th).toVar())
             })
           })
         })
@@ -454,6 +474,13 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
     })
   })
   return { noise: cloudNoise, threshold, mask, fade, opacity }
+}
+
+/** The air stays in front of dome clouds. Celestial light already crossed that air, so
+ * its remaining share must be 1 - opacity in every channel, even in thick haze (#742). */
+export function domeCloudDelta(sky: N, cloud: N, throughAir: N, opacity: N, celestial: N | null): N {
+  const delta = cloud.sub(sky).mul(throughAir.mul(opacity))
+  return celestial === null ? delta : delta.sub(celestial.mul(throughAir.oneMinus()).mul(opacity))
 }
 
 /** The sky's scattering terms, as nodes. AlienSkyMesh passes its uniforms. */
@@ -991,6 +1018,8 @@ export class AlienSkyMesh extends Mesh {
   /** Biome-accented sunlit and shadowed flat-cloud palette tints (cloudLook.ts cloudPalette, #677). */
   readonly cloudLitTint = uniform(new Vector3(1, 1, 1))
   readonly cloudShadeTint = uniform(new Vector3(1, 1, 1))
+  readonly cloudGlacialDaylight = uniform(0)
+  readonly cloudGlacialSheets = uniform(0)
   /** Night sky radiance (already scaled by night amount). */
   readonly nightColor = uniform(new Vector3(0, 0, 0))
   /** Twilight glow colour (already scaled by twilight amount), see skyMath.twilightShape. */
@@ -1030,7 +1059,7 @@ export class AlienSkyMesh extends Mesh {
   /** Comet coma and ion-tail brightness (weather.cometStrength). */
   readonly cometStrength = uniform(cometStrength.value).setGroup(renderGroup).onRenderUpdate(() => cometStrength.value)
   readonly cloudScale = uniform(0.0002)
-  readonly cloudSpeed = uniform(0.00002)
+  readonly cloudSpeed = uniform(cloudSpeed.def.default)
   /** Cloud pattern offset, advanced each frame downwind by src/world/weather/clouds.ts. */
   readonly cloudOffset = uniform(new Vector2(0, 0))
   readonly cloudCoverage = uniform(0.4)
@@ -1041,7 +1070,9 @@ export class AlienSkyMesh extends Mesh {
   readonly cloudNightGlow = uniform(1)
   /** Camera fallback only. Reflection captures temporarily enable this layer. */
   cloudLayerVisible = true
-  private readonly cloudVisibility = uniform(1).setGroup(renderGroup).onRenderUpdate(() => this.cloudLayerVisible ? 1 : 0)
+  cloudDomeBlend = 0
+  // The reflection capture forces cloudLayerVisible and always sees the whole dome.
+  private readonly cloudVisibility = uniform(1).setGroup(renderGroup).onRenderUpdate(() => this.cloudLayerVisible ? 1 : this.cloudDomeBlend)
 
 
   /**
@@ -1096,7 +1127,9 @@ export class AlienSkyMesh extends Mesh {
   private mapKey?: string
 
   updateOrbitMap(terrain: Terrain, x: number, z: number): void {
-    this.orbitTile.value.set(x, z, 1 / Math.max(1, terrain.size))
+    const safeX = Number.isFinite(x) ? x : 0
+    const safeZ = Number.isFinite(z) ? z : 0
+    this.orbitTile.value.set(safeX, safeZ, 1 / Math.max(1, terrain.size))
     const key = terrain.mapColourKey?.()
     if (!terrain.mapColourAt || key === this.mapKey) return
     this.mapKey = key
@@ -1702,6 +1735,10 @@ export class AlienSkyMesh extends Mesh {
         })
       })
 
+      // Bracket just the stars, moons, planets and their aureoles. Keep the Sun's own
+      // extinction and the later aurora out of the correction. Every profile draws the dome
+      // when the volume is off (desktop Minimal to Medium, phone up to High), so all take it (#742).
+      const beforeBodies = vec3(texColor).toVar()
       // Stars: one candidate per cell of a 3D grid over the view direction. Sinless hash so
       // every GPU agrees; the cell jitter hides the grid. Extinction dims them at the horizon.
       const stars = this.starBrightness as N
@@ -1834,6 +1871,7 @@ export class AlienSkyMesh extends Mesh {
         })
       })
 
+      const celestial = texColor.sub(beforeBodies).toVar()
       // Collapse aurora, comet, meteors, clouds, and horizon haze behind one outer skyNeed guard
       // (none use implicit derivatives) so underwater pixels outside Snell's window skip all of them at once.
       If(skyNeed, () => {
@@ -1899,9 +1937,10 @@ export class AlienSkyMesh extends Mesh {
             const field = skyCloudField(direction, {
               coverage, density: this.cloudDensity, scale: this.cloudScale, elevation: elevationU,
               speed: this.cloudSpeed, offset: this.cloudOffset,
+              glacialSheets: this.cloudGlacialSheets,
               invFadeTop: this.cloudInvFadeTop, scaleOverElev: this.cloudScaleOverElev,
             }, shell)
-            const alpha = field.opacity
+            const alpha = field.opacity.mul(this.cloudVisibility).toVar()
             // Skip cloud lighting, Beer-Lambert exp, and silver-lining scatter on clear sky pixels.
             If(alpha.greaterThan(0.001), () => {
               const cloudNoise = field.noise, threshold = field.threshold, cloudMask = field.mask
@@ -1989,9 +2028,26 @@ export class AlienSkyMesh extends Mesh {
                 return cOut
               })() as N).toVar()
 
-              texColor.subAssign(Fex.mul(0.004).mul(alpha).add(sundiscColor.mul(float(1.0).sub(cloudSolarExcessTrans(alpha)))))
-              // Algebraically mix(texColor, mix(texColor, cloudColor, Fex), alpha) == texColor + (cloudColor - texColor) * Fex * alpha.
-              texColor.addAssign(cloudColor.sub(texColor).mul(Fex.mul(alpha)))
+              const cloudAirShade = float(1).toVar()
+              If(this.cloudGlacialDaylight.greaterThan(0.001), () => {
+                const daylight = (this.cloudGlacialDaylight as N).mul(dayFactor)
+                const body = smoothstep(SIERRA_CLOUD_FILL.bodyFrom, SIERRA_CLOUD_FILL.bodyTo, alpha).toVar()
+                const fill = daylight.mul(mix(SIERRA_CLOUD_FILL.edgeShare, SIERRA_CLOUD_FILL.bodyShare, body))
+                const skyLight = dot(skyAmbient, vec3(0.2126, 0.7152, 0.0722))
+                const cream = vec3(...SIERRA_CLOUD_FILL.cream).mul(skyLight).add(rawSun.mul(SIERRA_CLOUD_FILL.sunlight))
+                // Use the diffuse sky, excluding the solar disc and celestial bodies.
+                const scattered = mix(skyAmbient, cream, body)
+                cloudColor.assign(mix(cloudColor, max(cloudColor, scattered), fill))
+                cloudColor.assign(sierraCloudEdgeRadiance(cloudColor, skyAmbient, alpha, daylight))
+                const look = SIERRA_CLOUD_FILL
+                const white = vec3(...look.cream).mul(max(skyAmbient.r, max(skyAmbient.g, skyAmbient.b)).mul(look.sheetWhiteScale))
+                const whiteShare = (this.cloudGlacialSheets as N).mul(dayFactor)
+                  .mul(smoothstep(look.sheetWhiteFrom, look.sheetWhiteTo, alpha)).mul(look.sheetWhiteShare)
+                cloudColor.assign(mix(cloudColor, max(cloudColor, white), whiteShare))
+                cloudAirShade.subAssign(fill)
+              })
+              texColor.subAssign(Fex.mul(0.004).mul(alpha).mul(cloudAirShade).add(sundiscColor.mul(float(1.0).sub(cloudSolarExcessTrans(alpha)))))
+              texColor.addAssign(domeCloudDelta(texColor, cloudColor, Fex, alpha, celestial))
             })
           })
         })
@@ -2010,6 +2066,7 @@ export class AlienSkyMesh extends Mesh {
           const shell = cloudShellNode(direction)
           const toward = select(atmoOn, shell.dir, direction).toVar() as N
           const fade = select(atmoOn, shell.fade, smoothstep(0.0, 0.08, direction.y))
+            .mul(smoothstep(0.08, 0.24, direction.y))
             .mul(float(1.0).sub(smoothstep(MARS_WISP_SUN_OUTER, MARS_WISP_SUN_INNER, cosTheta))).toVar() as N
           If(fade.greaterThan(0.001), () => {
             const uv = toward.xz.div(max(toward.y, 0.04)).mul(cirrus.z).toVar() as N
@@ -2043,11 +2100,13 @@ export class AlienSkyMesh extends Mesh {
                 const fd = max(float(1.25).sub(cosTheta.mul(1.0)), 0.25)
                 const invF = inverseSqrt(fd).toVar() as N
                 const forward = invF.mul(invF).mul(invF).mul(0.25)
-                const behind = graded.add(night).toVar() as N
-                const wisp = behind.mul(0.6).add(sunColor.mul(this.cloudLitTint as N).mul(forward.add(0.3))).toVar() as N
-                // Never the brightest thing in the sky: at most a little brighter than the sky behind it.
-                const lumBehind = dot(texColor, vec3(0.2126, 0.7152, 0.0722)), lumWisp = dot(wisp, vec3(0.2126, 0.7152, 0.0722))
-                const capped = wisp.mul(min(1.0, lumBehind.mul(MARS_WISP_MAX_GAIN).add(1e-4).div(max(lumWisp, 1e-6))))
+                const wisp = texColor.mul(0.95).add(sunColor.mul(this.cloudLitTint as N).mul(forward.add(0.35))).toVar() as N
+                // High-altitude Martian ice wisps stay subtly luminous (never darkening a bright sunset horizon
+                // into a grey smudge, and never brighter than the sky behind them by more than MARS_WISP_MAX_GAIN).
+                const lumBehind = dot(texColor, vec3(0.2126, 0.7152, 0.0722)).toVar() as N
+                const lumWisp = dot(wisp, vec3(0.2126, 0.7152, 0.0722)).toVar() as N
+                const targetLum = clamp(lumWisp, lumBehind.mul(1.03), lumBehind.mul(MARS_WISP_MAX_GAIN))
+                const capped = wisp.mul(targetLum.add(1e-4).div(max(lumWisp, 1e-6)))
                 texColor.addAssign(capped.sub(texColor).mul(Fex.mul(alpha)))
               })
             })
@@ -2407,7 +2466,16 @@ export class AlienSkyMesh extends Mesh {
       ) syncSkyTier()
     })
     const origDispose = material.dispose.bind(material)
-    material.dispose = () => { unlistenTier(); this.disposeViewLut(); this.skyPlanetAtlas.dispose(); origDispose() }
+    let disposed = false
+    material.dispose = () => {
+      if (disposed) return
+      disposed = true
+      unlistenTier()
+      this.disposeViewLut()
+      this.skyPlanetAtlas.dispose()
+      deferTextureDispose(this.orbitMap)
+      origDispose()
+    }
 
     material.side = BackSide
     material.depthTest = true

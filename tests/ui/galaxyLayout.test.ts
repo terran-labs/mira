@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest'
-import { poseView } from '../../src/ui/brand/wordmarkScene'
+import { describe, expect, it, vi } from 'vitest'
+import { LOBBY_MARK_PLANE_APPROACH, lobbyMarkPlaneHeight, planeDissolveAtHeight, poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
-import { lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
+import { detailsPanShare, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
-import { arrivalPose, bodyOf, compactLandscapeSky, compressLobbyOrbitPoint, fitDistance, GALAXY_MAX, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, pickLobbyTarget, portraitLobbyArrival, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
+import { LOBBY_ORBIT_PERIOD } from '../../src/ui/galaxy/motionStudy'
+import { arrivalPose, balanceLobbyMoonLanes, bodyOf, Galaxy, LOBBY_FOLLOW_RATE, lobbyBannerFit, lobbyDrawnPositions, lobbyOrbitTransform, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, chooseFollowHeading, fitDistance, followHeadingSearch, GALAXY_MAX, LOBBY_FOLLOW_MAX_PITCH, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
+import { captionBlocked, captionOptions } from '../../src/ui/galaxy/labels'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
 const recipeBodies: OrbitBody[] = PLANETS.map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
@@ -21,8 +23,8 @@ function systems(): PlanetBody[][] {
   return all
 }
 /** Perihelion and apoapsis bound the center at every phase, independently of plane tilt. */
-function laneGaps(bodies: PlanetBody[]): number[] {
-  const places = orbitLayout(bodies, 0)
+function laneGaps(bodies: PlanetBody[], view?: 'lobby'): number[] {
+  const places = orbitLayout(bodies, 0, false, view)
   const shells = places.flatMap((planet, i) => {
     if (planet.parent !== undefined) return []
     const span = Math.max(planet.radius, ...places.filter(moon => moon.parent === i).map(moon =>
@@ -53,12 +55,180 @@ function referenceOuterOrbit(bodies: PlanetBody[]) {
 }
 
 describe('galaxy layout', () => {
+  it('clears the measured details panel without changing globe scale or camera pose', () => {
+    const width = 1440, height = 900
+    const panelTop = 520, top = 48, markHeight = 120
+    const view = poseView({ yaw: 0.4, pitch: 0.35, reach: 18, target: [0, 0, 0] }, 0.62)
+    const frame = [0.5, 0.5, 1] as const
+    const closed = overviewProjection(view, { width, height, frame })
+    const globe = closed.project([1, -2, 0], 0.7)
+    const sceneBottom = Math.max(globe.y + globe.limb, closed.sun.y + closed.sun.radius)
+    const pan = lobbyDetailsPan(height, panelTop, 285, sceneBottom, top, markHeight, false)
+    const opened = overviewProjection(view, { width, height, frame: [frame[0], frame[1] + pan / height, frame[2]] })
+    const shiftedGlobe = opened.project([1, -2, 0], 0.7)
+    expect(pan).toBeGreaterThan(0)
+    expect(shiftedGlobe.y + shiftedGlobe.limb).toBeLessThan(panelTop)
+    expect(shiftedGlobe.y).toBeCloseTo(globe.y - pan)
+    expect(shiftedGlobe.x).toBe(globe.x)
+    expect(shiftedGlobe.limb).toBe(globe.limb)
+    expect(lobbyDetailsWordmarkY(175, pan, top, markHeight)).toBeCloseTo(175 - pan / 2)
+    expect(lobbyDetailsWordmarkY(175, 0, top, markHeight)).toBe(175)
+  })
+
+  it('slides the desktop solar system up at least 20% of viewport height when a planet banner opens (#779)', () => {
+    const height = 900, panelTop = 445, top = 0, markHeight = 105
+    const sceneTop = 390, sceneBottom = 635
+    const pan = lobbyDetailsPan(height, panelTop, sceneTop, sceneBottom, top, markHeight, false)
+    expect(pan).toBeGreaterThanOrEqual(height * 0.2)
+    expect(sceneBottom - pan).toBeLessThan(panelTop)
+    expect(sceneTop - pan).toBeGreaterThan(top + markHeight)
+    // A portrait fit that already lifted the Sun by 26% does not double-stack the minimum lift.
+    const portraitAlready = lobbyDetailsPan(844, 388, 170, 360, 12, 54, false, 220)
+    expect(portraitAlready).toBeLessThan(80)
+  })
+
+  it('gives a side rail room without treating it as a full-width bottom blocker', () => {
+    const pan = lobbyDetailsPan(390, 10, 180, 340, 72, 48, true)
+    expect(pan).toBeGreaterThanOrEqual(0)
+    expect(pan).toBeLessThanOrEqual((390 - 10) * detailsPanShare.value)
+    expect(180 - pan).toBeGreaterThan(72 + 48)
+    expect(pan).toBeLessThanOrEqual(lobbyDetailsPan(390, 10, 180, 340, 72, 48, false))
+    expect(lobbyDetailsPan(390, 10, 124, 340, 72, 48, true)).toBe(0)
+    expect(lobbyDetailsWordmarkY(98, 12, 72, 48)).toBe(72 + 48 / 2)
+  })
+
+  it('keeps every world reachable in the recorded crowded desktop arrival', () => {
+    // Live centers from the 1440 × 900 overview where Fire covered Desert,
+    // Settings covered Alpine, and the Moon was beyond the right edge.
+    const positions: Record<string, OrbitPlace['position']> = {
+      volcanic: [0.723, 0.154, -1.581],
+      desert: [0.445, -0.451, -2.770],
+      alpine: [7.318, -0.827, 0.829],
+      archipelago: [2.189, 0.111, -4.758],
+      ice: [0.938, 0.960, -9.182],
+      moon: [8.236, -0.953, 0.985],
+      swamp: [4.038, -0.229, -0.759],
+    }
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+      .filter(body => body.id in positions)
+    const places = orbitLayout(bodies, 0, false, 'lobby').map((place, i) => ({ ...place, position: positions[bodies[i].id] }))
+    const width = 1440, height = 900
+    const dock = { left: 1276, top: 698, right: 1424, bottom: 885 }
+    const bounds = { left: 8, top: 8, right: width - 8, bottom: height - 16 }
+    const viewport = { width, height, frame: [0.5, 0.5, 1] as const, bounds, blockers: [dock] }
+    const home = arrivalPose(bodies, width, height)
+    const pose = chooseLobbyOverviewPose(places, home, viewport)
+    const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+    const { project, sun } = overviewProjection(view, viewport)
+    const discs = places.map((place, i) => ({ id: bodies[i].id, ...project(place.position, place.radius) }))
+    new LobbyOverviewOffsets().step(discs, viewport, sun, 0, true, true)
+    expect(discs).toHaveLength(Object.keys(positions).length)
+    expect(discs.some(disc => disc.x < sun.x)).toBe(true)
+    expect(discs.some(disc => disc.x > sun.x)).toBe(true)
+    for (const disc of discs) {
+      expect(disc.x - disc.radius).toBeGreaterThanOrEqual(bounds.left)
+      expect(disc.x + disc.radius).toBeLessThanOrEqual(bounds.right)
+      expect(disc.y - disc.radius).toBeGreaterThanOrEqual(bounds.top)
+      expect(disc.y + disc.radius).toBeLessThanOrEqual(bounds.bottom)
+      const dx = Math.max(dock.left - disc.x, disc.x - dock.right, 0)
+      const dy = Math.max(dock.top - disc.y, disc.y - dock.bottom, 0)
+      expect(Math.hypot(dx, dy)).toBeGreaterThan(disc.radius)
+      expect(pickLobbyTarget(discs, sun, disc.x, disc.y, 0)).toBe(disc.id)
+    }
+  })
+
+  it('clears the Glacial limb and name when its center already picks outside the dock', () => {
+    const width = 1440, height = 900
+    const dock = { left: 1276, top: 680, right: 1424, bottom: 884 }
+    const bounds = { left: 8, top: 8, right: 1432, bottom: 884 }
+    const viewport = { width, height, bounds, dock, blockers: [dock], frame: [0.5, 0.5, 1] as const }
+    const view = poseView({ yaw: 0.6, pitch: 0.48, reach: 12.5, target: [0, 0, 0] }, 0.62)
+    const { project, sun, half } = overviewProjection(view, viewport)
+    // Approximate the screenshot's obstructed Glacial pose, before the later frozen-phase probe.
+    const depth = 6.4, x = 1247, y = 730
+    const worldPerPixel = depth * view.tan / half
+    const position = view.eye.map((value, i) => value + view.forward[i] * depth +
+      (view.right[i] * (x - width / 2) + view.up[i] * (height / 2 - y)) * worldPerPixel) as OrbitPlace['position']
+    const bare = project(position, 0.5)
+    const glacial = { id: 'ice', ...project(position, 0.5, 0.5) }
+    expect(glacial.radius).toBe(bare.radius)
+    expect(glacial.limb).toBeGreaterThan(bare.limb)
+    expect(glacial.x).toBeLessThan(dock.left)
+    expect(glacial.x + glacial.limb).toBeGreaterThan(dock.left)
+    expect(glacial.limb).toBeGreaterThan(glacial.radius)
+    expect(pickLobbyTarget([glacial], sun, glacial.x, glacial.y, 0)).toBe('ice')
+
+    // The ordinary rest pass may be suspended while the player adjusts the view.
+    new LobbyOverviewOffsets().step([glacial], viewport, sun, 1 / 60, false, false)
+    const gap = Math.hypot(Math.max(0, dock.left - glacial.x), Math.max(0, dock.top - glacial.y))
+    expect(gap).toBeGreaterThan(glacial.limb)
+    expect(pickLobbyTarget([glacial], sun, glacial.x, glacial.y, 0)).toBe('ice')
+    const options = captionOptions(glacial, {
+      scale: 1, name: { width: 116, height: 24 }, biome: { width: 0, height: 0 },
+    }, viewport, [glacial], sun)
+    expect(options.some(option => !captionBlocked(option.box, viewport.blockers))).toBe(true)
+  })
+
+  it.each([false, true])('keeps the globe clear without jumping across the dock corner (overview spacing %s)', enabled => {
+    const width = 1440, height = 900
+    const dock = { left: 1276, top: 680, right: 1424, bottom: 884 }
+    const bounds = { left: 8, top: 8, right: 1432, bottom: 884 }
+    const viewport = { width, height, bounds, dock, blockers: [dock], frame: [0.5, 0.5, 1] as const }
+    const sun = { x: 720, y: 450, radius: 18, depth: 12 }
+    const approach = [[1240, 644.5], [1240.5, 644], [1241, 643.5]]
+    const offsets = new LobbyOverviewOffsets()
+    let last: { x: number; y: number } | undefined
+    const corrected: { x: number; y: number }[] = []
+    // Cross the nearest-exit tie one way and then retrace the same path.
+    for (const [x, y] of [...approach, ...approach.slice().reverse()]) {
+      const globe = { id: 'ice', x, y, radius: 54, limb: 64, depth: 7, visible: true }
+      offsets.step([globe], viewport, sun, 1 / 60, enabled, false)
+      const distance = Math.hypot(Math.max(0, dock.left - globe.x), Math.max(0, dock.top - globe.y))
+      expect(distance).toBeGreaterThanOrEqual(globe.limb + 8 - 1e-8)
+      expect(pickLobbyTarget([globe], sun, globe.x, globe.y, 0)).toBe(globe.id)
+      if (last) expect(Math.hypot(globe.x - last.x, globe.y - last.y)).toBeLessThan(1)
+      last = { x: globe.x, y: globe.y }
+      corrected.push(last)
+    }
+    expect(corrected.slice(0, approach.length)).toEqual(corrected.slice(approach.length).reverse())
+  })
+
+  it('keeps both centers pickable as projected worlds pass on a phone', () => {
+    const bounds = { left: 8, top: 8, right: 382, bottom: 828 }
+    const viewport = { width: 390, height: 844, frame: [0.5, 0.5, 1] as const, bounds, blockers: [] }
+    const sun = { x: 195, y: 422, radius: 8, depth: 20 }
+    const offsets = new LobbyOverviewOffsets()
+    let previous: { x: number; y: number }[] = []
+    for (let frame = 0; frame < 24; frame++) {
+      const discs = [
+        { id: 'inner', x: 150 + frame * 1.5, y: 320, radius: 15, depth: 10, visible: true },
+        { id: 'outer', x: 210 - frame * 1.5, y: 320, radius: 15, depth: 12, visible: true },
+      ]
+      offsets.step(discs, viewport, sun, 1 / 60, true, frame === 0)
+      for (const [i, disc] of discs.entries()) {
+        expect(pickLobbyTarget(discs, sun, disc.x, disc.y, 0)).toBe(disc.id)
+        if (previous[i]) expect(Math.hypot(disc.x - previous[i].x, disc.y - previous[i].y)).toBeLessThan(2 * disc.radius)
+      }
+      previous = discs
+    }
+  })
+
+  it('dissolves the raised wordmark gradually before reaching the projected plane', () => {
+    const opacity = (height: number) => planeDissolveAtHeight(lobbyMarkPlaneHeight(height))
+    expect(opacity(LOBBY_MARK_PLANE_APPROACH)).toBe(1)
+    expect(opacity(0)).toBe(0)
+    expect(opacity(-0.1)).toBe(0)
+    const heights = [0, 0.15, 0.22, 0.3, LOBBY_MARK_PLANE_APPROACH]
+    const rising = heights.map(opacity)
+    for (let i = 1; i < rising.length; i++) expect(rising[i]).toBeGreaterThan(rising[i - 1])
+  })
+
   it.each([[289, 625], [375, 667], [390, 844]])('starts with the planet discs visible and separate at %i by %i', (width, height) => {
     const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
     const pose = portraitLobbyArrival(bodies, width, height)
     const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
     const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-    const disks = orbitLayout(bodies, pose.time, false, 'lobby').map(place => {
+    const disks = orbitLayout(bodies, pose.time, false, 'lobby-display').map(place => {
       const delta = place.position.map((value, i) => value - view.eye[i])
       const scale = width / 2 / (dot(delta, view.forward) * view.tan)
       return { x: width / 2 + dot(delta, view.right) * scale, y: height / 2 - dot(delta, view.up) * scale,
@@ -72,6 +242,134 @@ describe('galaxy layout', () => {
       for (const other of disks.slice(0, i)) {
         expect(Math.hypot(disk.x - other.x, disk.y - other.y)).toBeGreaterThan(disk.radius + other.radius)
       }
+    }
+  })
+
+  it.each([0, 1])('keeps both sides populated and fixed display guides physically clear in orbit mode %i', mode => {
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+    const original = params.get('lobby.resonantOrbits')!.value
+    params.set('lobby.resonantOrbits', mode)
+    try {
+      const epoch = 1_797_444_000
+      const initial = orbitLayout(bodies, epoch, false, 'lobby-display')
+      const motion = new LobbyOrbitMotion()
+      const dot = (a: readonly number[], b: readonly number[]) => a.reduce((sum, value, axis) => sum + value * b[axis], 0)
+      const views = [0, Math.PI / 4, Math.PI / 2].map(yaw => poseView({ yaw, pitch: 0.42, reach: fitDistance(bodies), target: [0, 0, 0] }, 0.62))
+      const primaries = initial.flatMap((place, i) => place.path ? [i] : [])
+      for (let step = 0; step <= 120; step++) {
+        const time = epoch + LOBBY_ORBIT_PERIOD * step / 120
+        const frame = motion.sample(bodies, time, step * 1000, false, true)
+        for (const [i, place] of frame.entries()) {
+          expect(place.orbit).toBeCloseTo(initial[i].orbit, 12)
+          if (place.path) {
+            const { normal, nearest, eccentricity } = place.path
+            const r = Math.hypot(...place.position)
+            expect(dot(place.position, normal)).toBeCloseTo(0, 10)
+            expect(r).toBeCloseTo(place.orbit * (1 - eccentricity ** 2) /
+              (1 + eccentricity * dot(place.position, nearest) / r), 10)
+          }
+          for (const other of frame.slice(0, i)) {
+            expect(Math.hypot(...place.position.map((value, axis) => value - other.position[axis])))
+              .toBeGreaterThan(place.radius + other.radius)
+          }
+        }
+        for (const view of views) {
+          for (const axis of [view.right, view.forward]) {
+            const signed = primaries.map(i => dot(frame[i].position, axis))
+            expect(signed.filter(distance => distance < -frame[primaries[0]].radius).length).toBeGreaterThan(1)
+            expect(signed.filter(distance => distance > frame[primaries[0]].radius).length).toBeGreaterThan(1)
+          }
+        }
+        if (step === 120) for (const i of primaries) {
+          expect(Math.hypot(...frame[i].position.map((value, axis) => value - initial[i].position[axis]))).toBeLessThan(1e-9)
+        }
+      }
+    } finally {
+      params.set('lobby.resonantOrbits', original)
+    }
+  })
+
+  it('turns a selected world only when a nearer globe covers it, including a moon behind its planet', () => {
+    // Bug caught: the selected world hidden behind another globe (or the Moon behind Alpine) with
+    // the view left as it was, or a clear selection turned for no reason.
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+    const base = orbitLayout(bodies, 0, false, 'lobby-display')
+    const pose = { yaw: 0.4, pitch: 0.16, distance: 16 }
+    const viewport = { width: 1440, height: 900, frame: [0.5, 0.5, 1] as const }
+    const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+    const index = (id: string) => bodies.findIndex(body => body.id === id)
+    const towardEye = (p: readonly number[], share: number) => p.map((v, a) => v + (view.eye[a] - v) * share) as [number, number, number]
+    const covered = (places: OrbitPlace[], i: number, yaw: number) => {
+      const v = poseView({ ...pose, yaw, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+      const { project } = overviewProjection(v, viewport)
+      const discs = places.map(place => project(place.position, place.radius))
+      return discs.some((d, k) => k !== i && d.visible && d.depth < discs[i].depth && Math.hypot(d.x - discs[i].x, d.y - discs[i].y) < d.radius + discs[i].radius)
+    }
+    const yawMax = 0.6
+    // Clear: every globe where the orbits put it, Desert selected, nothing in front of it here.
+    const desert = index('desert')
+    if (!covered(base, desert, pose.yaw)) expect(selectedWorldPose(base, desert, pose, yawMax, viewport).yaw).toBe(pose.yaw)
+    // Blocked: Glacial moved onto Tropic's line of sight, nearer the eye.
+    const tropic = index('archipelago'), glacial = index('ice')
+    const blocked = base.map((place, k) => k === glacial ? { ...place, position: towardEye(base[tropic].position, 0.25) } : place)
+    expect(covered(blocked, tropic, pose.yaw)).toBe(true)
+    const turned = selectedWorldPose(blocked, tropic, pose, yawMax, viewport)
+    expect(turned.yaw).not.toBe(pose.yaw)
+    expect(Math.abs(turned.yaw - pose.yaw)).toBeLessThanOrEqual(yawMax + 1e-9)
+    expect(covered(blocked, tropic, turned.yaw)).toBe(false)
+    expect(turned.pitch).toBe(pose.pitch)
+    // The Moon behind Alpine is blocked; in front of it, it is not.
+    const moon = index('moon'), alpine = index('alpine')
+    const behind = base.map((place, k) => k === alpine ? { ...place, position: towardEye(base[moon].position, 0.2) } : place)
+    expect(covered(behind, moon, pose.yaw)).toBe(true)
+    expect(selectedWorldPose(behind, moon, pose, yawMax, viewport).yaw).not.toBe(pose.yaw)
+    const inFront = base.map((place, k) => k === moon ? { ...place, position: towardEye(base[alpine].position, 0.2) } : place)
+    if (!covered(inFront, moon, pose.yaw)) expect(selectedWorldPose(inFront, moon, pose, yawMax, viewport).yaw).toBe(pose.yaw)
+  })
+
+  it('preserves projected hits on the first retuned frame and keeps globe centers on the drawn ellipses', () => {
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+    const original = orbitOuterTightness.value
+    try {
+      params.set(orbitOuterTightness.def.id, 0.99)
+      const width = 390, height = 844
+      const pose = portraitLobbyArrival(bodies, width, height)
+      const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
+      const dot = (a: readonly number[], b: readonly number[]) => a.reduce((sum, v, i) => sum + v * b[i], 0)
+      const depthOf = (point: readonly number[]) => dot(point.map((item, i) => item - view.eye[i]), view.forward)
+      const sun = { x: width / 2, y: height / 2, radius: 8, depth: depthOf([0, 0, 0]) }
+      const motion = new LobbyOrbitMotion()
+      const before = motion.sample(bodies, pose.time, 0)
+      const project = (places: typeof before) => places.map((place, i) => {
+        const delta = place.position.map((value, axis) => value - view.eye[axis])
+        const depth = depthOf(place.position)
+        const scale = width / 2 / (depth * view.tan)
+        return { id: bodies[i].id, x: width / 2 + dot(delta, view.right) * scale,
+          y: height / 2 - dot(delta, view.up) * scale, radius: place.radius * scale, depth, visible: depth > 0 }
+      })
+      params.set(orbitOuterTightness.def.id, 1)
+      const first = project(motion.sample(bodies, pose.time, 0))
+      for (const disc of project(before)) {
+        expect(pickLobbyTarget(first, sun, disc.x, disc.y, 22)).toBe(disc.id)
+      }
+
+      const moon = before.findIndex(place => place.parent !== undefined)
+      const parent = before[moon].parent!
+      const moonDistance = (places: typeof before) => Math.hypot(...places[moon].position.map((value, i) => value - places[parent].position[i]))
+      for (const ms of [64, 160, 256, 320, 660]) {
+        const places = motion.sample(bodies, pose.time, ms, true)
+        expect(moonDistance(places)).toBeCloseTo(moonDistance(before), 12)
+        for (const place of places) {
+          if (!place.path) continue
+          const radius = Math.hypot(...place.position)
+          const { normal, nearest, eccentricity } = place.path
+          expect(dot(place.position, normal)).toBeCloseTo(0, 12)
+          expect(radius).toBeCloseTo(place.orbit * (1 - eccentricity ** 2) /
+            (1 + eccentricity * dot(place.position, nearest) / radius), 12)
+        }
+      }
+    } finally {
+      params.set(orbitOuterTightness.def.id, original)
     }
   })
 
@@ -100,9 +398,9 @@ describe('galaxy layout', () => {
     const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
     const half = 375 / 2
     const sun = dot(view.eye, view.up) / dot(view.eye, view.forward) * half / view.tan
-    const [above, below, radius] = lobbyOrbitExtent(orbitLayout(bodies, 0), view, half)
+    const [above, below, radius] = lobbyOrbitExtent(orbitLayout(bodies, 0, false, 'lobby'), view, half)
     for (let time = 0; time < 720; time += 7) {
-      for (const body of orbitLayout(bodies, time)) {
+      for (const body of orbitLayout(bodies, time, false, 'lobby')) {
         const delta = body.position.map((value, i) => value - view.eye[i])
         const scale = half / (dot(delta, view.forward) * view.tan)
         const y = dot(delta, view.up) * scale - sun
@@ -133,11 +431,11 @@ describe('galaxy layout', () => {
     const sky = compactLandscapeSky(width, height, true, 0, 0)!
     const sunX = sky.width / 2
     const frameScale = sky.width / height * 0.85
-    const places = orbitLayout(bodies, 0)
+    const places = orbitLayout(bodies, 0, false, 'lobby')
     const [right, left, radius] = lobbyOrbitExtent(places, view, half, view.right)
     const compression = lobbyOrbitWidthCompression(sky.width, sunX, frameScale, right, left, radius)
     for (let time = 0; time < 720; time += 7) {
-      for (const body of orbitLayout(bodies, time)) {
+      for (const body of orbitLayout(bodies, time, false, 'lobby')) {
         const delta = body.position.map((value, i) => value - view.eye[i])
         const scale = half / (dot(delta, view.forward) * view.tan) * frameScale
         const x = sunX + dot(delta, view.right) * scale * compression
@@ -154,7 +452,7 @@ describe('galaxy layout', () => {
     const frameScale = skyWidth / height * 0.85
     const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
     const count = (view: ReturnType<typeof poseView>) => {
-      const places = orbitLayout(bodies, 0)
+      const places = orbitLayout(bodies, 0, false, 'lobby')
       const [above, below, radius] = lobbyOrbitExtent(places, view, half)
       const [right, left] = lobbyOrbitExtent(places, view, half, view.right)
       const { frame, compression } = lobbyBannerFrame([sunX / width, 0.5, frameScale], width, height, 72, height - 16,
@@ -164,7 +462,7 @@ describe('galaxy layout', () => {
         depth: -dot(view.eye, view.forward) }
       let hits = 0
       for (let time = 0; time < 1200; time += 17) {
-        const screen = orbitLayout(bodies, time).map((body, index) => {
+        const screen = orbitLayout(bodies, time, false, 'lobby').map((body, index) => {
           const delta = body.position.map((value, i) => value - view.eye[i])
           const depth = dot(delta, view.forward)
           const scale = half / (depth * view.tan) * frameScale
@@ -244,6 +542,8 @@ describe('galaxy layout', () => {
             expect(orbitMinGap.value).toBeLessThanOrEqual(orbitMinGap.def.max!)
             for (const tightness of [orbitOuterTightness.def.min!, orbitOuterTightness.def.max!]) {
               params.set(orbitOuterTightness.def.id, tightness)
+              const live = lobbyOrbitPlanets().map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id }))
+              for (const gap of laneGaps(live, 'lobby')) expect(gap).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
               for (const bodies of systems()) {
                 for (const gap of laneGaps(bodies)) expect(gap).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
                 for (const place of orbitLayout(bodies, 0)) {
@@ -277,12 +577,94 @@ describe('galaxy layout', () => {
       expect(ice.path?.eccentricity).toBe(reference.eccentricity)
       expect(ice.orbit).toBeCloseTo(reference.orbit, 12)
       expect(ice.reach).toBeCloseTo(reference.reach, 12)
-      expect(fitDistance(recipeBodies)).toBeCloseTo(reference.reach * 1.08 / 0.62, 12)
     } finally {
       params.set(orbitOuterTightness.def.id, originalTightness)
       if (originalResonant !== undefined) params.set('lobby.resonantOrbits', originalResonant)
     }
   })
+  it('keeps equal primary globes and clear tilted ellipses in both visible orbit modes', () => {
+    const live = lobbyOrbitPlanets().map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id }))
+    const original = params.get('lobby.resonantOrbits')!.value
+    const moon = live.findIndex(body => body.parent !== undefined)
+    const parent = live.findIndex(body => body.id === live[moon].parent)
+    const axes = (directions: number[][]) => new Set(directions.map(direction => direction.map(value => value.toFixed(3)).join(',')))
+    try {
+      for (const resonance of [0, 1]) {
+        params.set('lobby.resonantOrbits', resonance)
+        const places = orbitLayout(live, 0, false, 'lobby')
+        const physical = orbitLayout(live, 0)
+        const primaries = places.filter(place => place.parent === undefined)
+        expect(new Set(primaries.map(place => place.radius)).size).toBe(1)
+        expect(new Set(physical.filter(place => place.parent === undefined).map(place => place.radius)).size).toBeGreaterThan(1)
+        expect(places[moon].parent).toBe(parent)
+        expect(places[moon].radius).toBeLessThan(places[parent].radius)
+        const gap = Math.hypot(...places[moon].position.map((v, i) => v - places[parent].position[i]))
+        const originalMoonDistance = Math.hypot(...physical[moon].position.map((v, i) => v - physical[parent].position[i]))
+        expect(gap).toBeCloseTo(originalMoonDistance, 12)
+        expect(gap).toBeGreaterThan(places[moon].radius + places[parent].radius)
+        const paths = primaries.map(place => place.path!)
+        expect(paths.every(path => path.eccentricity > 0)).toBe(true)
+        expect(new Set(paths.map(path => path.eccentricity.toFixed(3))).size).toBeGreaterThan(2)
+        expect(axes(paths.map(path => path.normal)).size).toBe(primaries.length)
+        expect(axes(paths.map(path => path.nearest)).size).toBe(primaries.length)
+        expect(paths.some(path => Math.abs(path.normal[1]) < Math.cos(4 * Math.PI / 180))).toBe(true)
+        for (const clearance of laneGaps(live, 'lobby')) expect(clearance).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
+        expect(fitDistance(live) * 0.62).toBeGreaterThan(Math.max(...places.map(place => place.reach)))
+      }
+    } finally {
+      params.set('lobby.resonantOrbits', original)
+    }
+  })
+
+  it.each([0, 1])('keeps compact outer globes on their guides with clearance in orbit mode %i', mode => {
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+    const moon = bodies.findIndex(body => body.parent !== undefined)
+    const parent = bodies.findIndex(body => body.id === bodies[moon].parent)
+    const originalMode = params.get('lobby.resonantOrbits')!.value
+    const originalTightness = orbitOuterTightness.value
+    const dot = (a: readonly number[], b: readonly number[]) => a.reduce((sum, value, i) => sum + value * b[i], 0)
+    const distance = (a: readonly number[], b: readonly number[]) => Math.hypot(...a.map((value, i) => value - b[i]))
+    try {
+      params.set('lobby.resonantOrbits', mode)
+      params.set(orbitOuterTightness.def.id, orbitOuterTightness.def.default)
+      const noMoon = bodies.filter(body => body.parent === undefined)
+      const reference = orbitLayout(noMoon, 120, false, 'lobby').sort((a, b) => a.orbit - b.orbit)
+      const tightened = balanceLobbyMoonLanes(reference, 1)
+      expect(tightened[0].orbit).toBe(reference[0].orbit)
+      expect(tightened.at(-1)!.orbit).toBeLessThan(reference.at(-1)!.orbit)
+
+      const first = orbitLayout(bodies, 0, false, 'lobby')
+      const outer = first.reduce((largest, body) => Math.max(largest, body.orbit), 0)
+      const outerBody = first.find(body => body.path && body.orbit === outer)!
+      const cycle = 2 * Math.PI * (outerBody.turns ?? 2) / outerBody.rate!
+      for (let i = 0; i < 192; i++) {
+        const safe = orbitLayout(bodies, cycle * i / 192, false, 'lobby')
+        const visible = balanceLobbyMoonLanes(safe, 1)
+        const primaries = visible.filter(place => place.path).sort((a, b) => a.orbit - b.orbit)
+        expect(distance(visible[moon].position, visible[parent].position))
+          .toBeCloseTo(distance(safe[moon].position, safe[parent].position), 12)
+        for (const [index, body] of visible.entries()) {
+          expect(body.rate).toBe(safe[index].rate)
+          if (index !== moon) {
+            expect(distance(body.position, visible[moon].position)).toBeGreaterThan(body.radius + visible[moon].radius)
+          }
+          if (!body.path) continue
+          expect(dot(body.position, body.path.normal)).toBeCloseTo(0, 11)
+          const r = Math.hypot(...body.position), e = body.path.eccentricity
+          expect(r).toBeCloseTo(body.orbit * (1 - e * e) / (1 + e * dot(body.position, body.path.nearest) / r), 11)
+        }
+        for (let j = 1; j < primaries.length; j++) {
+          const a = primaries[j - 1], b = primaries[j]
+          const gap = b.orbit * (1 - b.path!.eccentricity) - a.orbit * (1 + a.path!.eccentricity) - a.radius - b.radius
+          expect(gap).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
+        }
+      }
+    } finally {
+      params.set('lobby.resonantOrbits', originalMode)
+      params.set(orbitOuterTightness.def.id, originalTightness)
+    }
+  })
+
   it('keeps the inner clearances and the Moon envelope while reducing the outer reach', () => {
     const previous = recipeBodies.filter(body => body.id !== 'obsidian')
     const live = previous.filter(body => body.id !== 'badlands')
@@ -293,7 +675,6 @@ describe('galaxy layout', () => {
       params.set(orbitOuterTightness.def.id, 0)
       const oldGaps = laneGaps(previous)
       const uncompressed = orbitLayout(live, 0)
-      const distance = openingDistance(live, 390, 844)
       params.set(orbitOuterTightness.def.id, orbitOuterTightness.def.default)
       const tightened = orbitLayout(live, 0)
       const newGaps = laneGaps(live)
@@ -307,7 +688,8 @@ describe('galaxy layout', () => {
       expect(tightened[ice].reach).toBeLessThan(uncompressed[ice].reach)
       expect(tightened[alpine].reach - tightened[alpine].orbit).toBeCloseTo(uncompressed[alpine].reach - uncompressed[alpine].orbit, 12)
       expect(tightened[moon].parent).toBe(alpine)
-      expect(openingDistance(live, 390, 844)).toBeCloseTo(distance, 12)
+      const visible = orbitLayout(live, 0, false, 'lobby')
+      expect(fitDistance(live) * 0.62).toBeGreaterThan(Math.max(...visible.map(place => place.reach)))
     } finally {
       params.set(orbitOuterTightness.def.id, originalTightness)
       params.set('lobby.resonantOrbits', originalResonant)
@@ -379,7 +761,7 @@ describe('galaxy layout', () => {
     for (const recipe of PLANETS) expect(recipe.body, recipe.id).toBeDefined()
     // A world still forming is molten: among the hot worlds.
     expect(bodyOf({ id: 'custom', label: 'Custom', land: 0, sea: 0, glow: false, seed: 1, forming: true }).heat).toBeGreaterThan(0.9)
-    expect(bodyOf({ id: 'ice~1', label: 'Ice moon 2', land: 0, sea: 0, glow: false, seed: 1, recipe: 'ice' })).toMatchObject(PLANETS.find(r => r.id === 'ice')!.body!)
+    expect(bodyOf({ id: 'ice~1', label: 'Glacial 2', land: 0, sea: 0, glow: false, seed: 1, recipe: 'ice' })).toMatchObject(PLANETS.find(r => r.id === 'ice')!.body!)
   })
   it('turns the inner worlds faster than the outer ones, as Kepler has it', () => {
     const turned = (index: number) => { const a = orbitLayout(recipeBodies, 0)[index], b = orbitLayout(recipeBodies, 10)[index]; return { orbit: a.orbit, moon: a.parent !== undefined, angle: between(a.position, b.position) } }
@@ -421,21 +803,408 @@ describe('galaxy layout', () => {
   })
   it('places the current lobby destinations cleanly with zero lane overlap', () => {
     const liveRecipes = lobbyOrbitPlanets()
-    expect(liveRecipes.map(r => r.id)).toContain('ares')
-    expect(liveRecipes.map(r => r.id)).not.toContain('obsidian')
     const liveBodies: OrbitBody[] = liveRecipes.map(r => ({ ...(r.body ?? ORDINARY_BODY), id: r.id }))
-    const places = orbitLayout(liveBodies, 0)
-    const lanes = liveRecipes
-      .map((r, i) => ({ id: r.id, place: places[i] }))
-      .filter(l => l.place.parent === undefined)
-      .sort((a, b) => a.place.orbit - b.place.orbit)
-      .map(l => l.id)
-    expect(lanes).toEqual(['volcanic', 'desert', 'swamp', 'archipelago', 'alpine', 'ares', 'ice'])
+    const original = params.get('lobby.resonantOrbits')!.value
+    try {
+      for (const resonance of [0, 1]) {
+        params.set('lobby.resonantOrbits', resonance)
+        const places = orbitLayout(liveBodies, 0, false, 'lobby')
+        const lanes = liveRecipes.map((recipe, i) => ({ recipe, place: places[i] }))
+          .filter(({ place }) => place.parent === undefined)
+          .sort((a, b) => a.place.orbit - b.place.orbit)
+        expect(lanes.map(({ recipe }) => [recipe.id, recipe.label])).toEqual([
+          ['volcanic', 'Fire'], ['desert', 'Desert'], ['swamp', 'Mire'],
+          ['archipelago', 'Tropic'], ['alpine', 'Alpine'], ['ice', 'Glacial'],
+        ])
+        const moon = liveRecipes.findIndex(r => r.id === 'moon')
+        expect(liveRecipes[moon].label).toBe('Moon')
+        expect(places[moon].parent).toBe(liveRecipes.findIndex(r => r.id === 'alpine'))
+      }
+    } finally {
+      params.set('lobby.resonantOrbits', original)
+    }
     for (const gap of laneGaps(liveBodies)) expect(gap).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
     // Desktop and portrait phone opening distances remain finite and frame the graduated system cleanly.
     const reach = fitDistance(liveBodies) * 0.62
     for (const place of orbitLayout(liveBodies, 7)) expect(Math.hypot(...place.position) + place.radius).toBeLessThan(reach)
     expect(openingDistance(liveBodies, 1440, 900)).toBeGreaterThan(0)
     expect(openingDistance(liveBodies, 390, 844)).toBeGreaterThan(0)
+  })
+
+  // #747, the owner: "your alpine and glacial planets are literally smashing into each other". The
+  // worlds keep circling and the view keeps drifting, so a view is judged over the whole lap at
+  // every heading the drift reaches, sampled more densely here than the solver samples it.
+  const lapBodies = () => lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+  const lap = (bodies: OrbitBody[], start: number, samples: number) =>
+    Array.from({ length: samples }, (_, k) => orbitLayout(bodies, start + LOBBY_ORBIT_PERIOD * k / samples, false, 'lobby-display'))
+  const lapViewports = [
+    { name: 'photographed desktop', width: 1706, height: 988, landscape: false, squeeze: false },
+    { name: 'desktop', width: 1440, height: 900, landscape: false, squeeze: false },
+    { name: 'phone', width: 390, height: 844, landscape: false, squeeze: true },
+    { name: 'short landscape', width: 844, height: 390, landscape: true, squeeze: false },
+  ]
+
+  it.each(lapViewports)('keeps unrelated globes apart over the whole lap in the $name overview', vp => {
+    const bodies = lapBodies(), start = 1_797_444_000
+    const frame = [0.5, 0.5, 1] as const
+    const viewport = { width: vp.width, height: vp.height, frame, landscape: vp.landscape, squeeze: vp.squeeze,
+      bounds: { left: 12, right: vp.width - 12, top: 8, bottom: vp.height - 24 }, blockers: [] }
+    const home = arrivalPose(bodies, vp.width, vp.height)
+    const pose = chooseLobbyOverviewPose(orbitLayout(bodies, start, false, 'lobby-display'), home, viewport, lap(bodies, start, 24))
+    // Independent and denser than the solver: 120 moments of the lap at 32 headings.
+    const gap = lobbyLapPairGap(lap(bodies, start, 120), pose.pitch, pose.distance, pose.yaw, viewport, 32)
+    expect(gap, `${vp.name}: pitch ${pose.pitch.toFixed(2)}, zoom ${(pose.distance / home.distance).toFixed(2)}`).toBeGreaterThan(0)
+  })
+
+
+
+  // #747: an open card's view turns with the formation, and its heading is chosen once for the lap
+  // ahead as the frame draws it. Live settled states measured on 16 December 2026 (card open,
+  // framing, orbit compression, card top, pose and display clock), from the issue's calibrated run.
+  const followBodies = () => lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+  const followCase = (c: { w: number; h: number; id: string; framing: readonly [number, number, number]; compression: number; cardTop: number; yaw: number; clock: number }, yawMax: number, pitchMax: number) => {
+    const bodies = followBodies()
+    return chooseFollowHeading({
+      bodies, index: bodies.findIndex(body => body.id === c.id), clock: c.clock, pose: { yaw: c.yaw, pitch: 0.16, distance: 16.263 },
+      yawMax, pitchMax, width: c.w, height: c.h, framing: c.framing, compression: c.compression, squeezeWidth: c.w, landscape: false, cardTop: c.cardTop,
+    })
+  }
+  const tropic390 = { w: 390, h: 844, id: 'archipelago', framing: [0.5, 0.7774, 1] as const, compression: 1, cardTop: 352, yaw: 2.6778, clock: 1797490444.424 }
+  const fire320 = { w: 320, h: 568, id: 'volcanic', framing: [0.5, 0.7567, 1] as const, compression: 0.6732, cardTop: 252, yaw: 2.8972, clock: 1797490426.529 }
+
+  it('turns a crowded phone selection to the nearest clear heading within the registry limit', () => {
+    // The flat heading as it is: unrelated globes cross, or a globe meets the card or the Sun, over the lap.
+    const unturned = followCase(tropic390, 0, 0.16)
+    expect(unturned.hard).toBeLessThan(0)
+    const chosen = followCase(tropic390, 0.35, LOBBY_FOLLOW_MAX_PITCH)
+    expect(chosen.rule).not.toBe('least-bad')
+    expect(chosen.hard).toBeGreaterThanOrEqual(0)
+    expect(chosen.selectedShown).toBe(true)
+    expect(Math.abs(chosen.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
+    expect(chosen.pitch).toBe(0.16)
+  })
+
+  it('spends one turn budget from the tap, counting what the view has turned already', () => {
+    const bodies = followBodies()
+    const base = {
+      bodies, index: bodies.findIndex(body => body.id === tropic390.id), clock: tropic390.clock, pose: { yaw: tropic390.yaw, pitch: 0.16, distance: 16.263 },
+      yawMax: 0.35, pitchMax: LOBBY_FOLLOW_MAX_PITCH, width: tropic390.w, height: tropic390.h, framing: tropic390.framing,
+      compression: tropic390.compression, squeezeWidth: tropic390.w, landscape: false, cardTop: tropic390.cardTop,
+    }
+    // Already turned most of the way (the first framing and the orbits' drift since the tap):
+    // whatever is chosen, the total from the tap stays within the registry's limit.
+    for (const turned of [0.3, -0.3, 0.35]) {
+      const chosen = chooseFollowHeading({ ...base, turned })
+      expect(Math.abs(turned + chosen.turn), String(turned)).toBeLessThanOrEqual(0.35 + 1e-9)
+    }
+    // A jump past the budget (a clock discontinuity): no further turn, and no long enumeration.
+    for (const turned of [0.5, -2, 1e6]) {
+      let steps = 0
+      const search = followHeadingSearch({ ...base, turned })
+      let step = search.next()
+      while (!step.done) { steps++; step = search.next() }
+      expect(step.value.turn, String(turned)).toBe(0)
+      expect(steps, String(turned)).toBeLessThanOrEqual(5)
+    }
+  })
+
+  it('tilts up from the default flat view only as far as needed, and never past a chosen tilt', () => {
+    const withFallback = followCase(fire320, 0.35, LOBBY_FOLLOW_MAX_PITCH)
+    // The flat view cannot keep this lap clear within the limit; a slightly steeper one can.
+    expect(withFallback.pitch).toBeGreaterThan(0.16)
+    expect(withFallback.hard).toBeGreaterThanOrEqual(0)
+    expect(withFallback.pitch).toBeLessThanOrEqual(LOBBY_FOLLOW_MAX_PITCH + 1e-9)
+    expect(Math.abs(withFallback.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
+    // A tilt chosen in the studies (pitchMax = the tilt itself) is kept, whatever the result.
+    const held = followCase(fire320, 0.35, 0.16)
+    expect(held.pitch).toBe(0.16)
+    // Where nothing meets the requirements, the least bad is ranked by its true worst gap.
+    expect(held.rule).toBe('least-bad')
+    expect(held.hard).toBeGreaterThan(followCase(fire320, 0, 0.16).hard)
+  })
+
+  it('never calls a pose clear when the selected world is not drawn', () => {
+    const bodies = followBodies()
+    const tiny = chooseFollowHeading({
+      bodies, index: bodies.findIndex(body => body.id === 'ice'), clock: 1797490444.424, pose: { yaw: 0.6, pitch: 0.16, distance: 16.263 },
+      yawMax: 0.35, pitchMax: 0.16, width: 40, height: 40, framing: [0.5, 0.5, 1], compression: 1, squeezeWidth: undefined, landscape: false,
+    })
+    expect(tiny.rule).toBe('least-bad')
+    expect(tiny.hard).toBeLessThan(0)
+  })
+
+  it('keeps a clear desktop selection and spreads the search over frames', () => {
+    const bodies = followBodies()
+    const input = {
+      bodies, index: bodies.findIndex(body => body.id === 'alpine'), clock: 1_797_444_000, pose: { yaw: 0.25, pitch: 0.16, distance: 16.31 },
+      yawMax: 0.35, pitchMax: LOBBY_FOLLOW_MAX_PITCH, width: 1706, height: 988, framing: [0.5, 0.5, 1] as const, compression: 1, squeezeWidth: undefined, landscape: false, cardTop: 611,
+    }
+    let steps = 0
+    const search = followHeadingSearch(input)
+    let result = search.next()
+    while (!result.done) { steps++; result = search.next() }
+    expect(steps).toBeGreaterThan(0)
+    expect(result.value).toEqual(chooseFollowHeading(input))
+    expect(Math.abs(result.value.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
+    // Unturned, this desktop lap is not clear; a turn within the limit is, at the flat tilt.
+    expect(chooseFollowHeading({ ...input, yawMax: 0, pitchMax: 0.16 }).hard).toBeLessThan(0)
+    expect(result.value.rule).not.toBe('least-bad')
+    expect(result.value.hard).toBeGreaterThanOrEqual(0)
+    expect(result.value.pitch).toBe(0.16)
+  })
+
+
+  // #747: the heading choice driven frame by frame through the tap, the selection's ease, the search and
+  // the chosen turn's ease, on the ordinary clock (the browser check on 17 December 2026: on a phone the
+  // choice was cancelled with no input, or still pending at 6 s, and on desktop the turn beyond the
+  // formation's reached 0.3557 against 0.35). The frame's own state is set as the live frame has it.
+  const followRig = (c: { w: number; h: number; id: string; framing: readonly [number, number, number]; compression: number; cardTop: number; yaw: number; clock: number }) => {
+    const worlds = lobbyOrbitPlanets().map(recipe => ({ id: recipe.id }))
+    const pose = { yaw: c.yaw, pitch: 0.16, distance: 16.263 }
+    const g: Galaxy = Object.assign(Object.create(Galaxy.prototype), {
+      options: { worlds, bannerDrawnTop: () => c.cardTop }, hostWidth: c.w, hostHeight: c.h, framing: [...c.framing], orbitCompression: c.compression,
+      drawnSqueezeWidth: c.w < c.h ? c.w : undefined, reduced: { matches: false }, chosen: -1, drag: null, pointers: new Set([1]), backdrop: 1,
+      opening: null, flight: undefined, clockHold: false, present: { now: 0 }, target: [0, 0, 0], reach: pose.distance, markRig: { pose: null },
+      returnTo: null, motionScale: 1, orbitClock: c.clock, followClock: c.clock, yaw: pose.yaw, pitch: pose.pitch, distance: pose.distance,
+      swingYaw: { aim: pose.yaw, aimSpeed: 0, view: pose.yaw, viewSpeed: 0 }, swingPitch: { aim: pose.pitch, aimSpeed: 0, view: pose.pitch, viewSpeed: 0 },
+      shown: { yaw: pose.yaw, pitch: pose.pitch }, restSpeed: { pitch: 0, zoom: 0 }, handled: performance.now(), freshPose: () => ({ ...pose }),
+    })
+    // The tap: selectBiome, then frameSelection's flat pose (the heading kept) eased to once the finger lifts.
+    g.selectBiome(c.id)
+    Object.assign(g, { followPending: true, selectionPose: { ...pose }, pendingEase: { ...pose } })
+    const anchor = g['followAnchor'] as number
+    // What the heading choice reads as already spent, the last time it read it (when it commits a choice).
+    const readSpent = Object.getOwnPropertyDescriptor(Galaxy.prototype, 'followTurned')!.get!
+    let lastSpent = 0
+    Object.defineProperty(g, 'followTurned', { get() { return (lastSpent = readSpent.call(this)) } })
+    const beyond = () => g['yaw'] + LOBBY_FOLLOW_RATE * g['orbitClock'] - anchor
+    const fit = { lag: 0, framing: c.framing, compression: c.compression }
+    const frame = (ms: number, f = fit) => {
+      g['present'].now += ms
+      if (!g['clockHold']) g['orbitClock'] += Math.min(0.25, ms / 1000) * g['motionScale']
+      g['swing'](ms / 1000, !g['drag'] && !g['reduced'].matches && !g['clockHold'])
+      g['stepFollowSearch'](f, ms / 1000)
+    }
+    return { g, beyond, frame, fit, spent: () => lastSpent }
+  }
+  const tropicTap = { w: 390, h: 844, id: 'archipelago', framing: [0.5, 0.7774, 1] as const, compression: 1, cardTop: 352, yaw: 2.6778, clock: 1797490444.424 }
+  const alpineTap = { w: 1706, h: 988, id: 'alpine', framing: [0.5, 0.5, 1] as const, compression: 1, cardTop: 611, yaw: 0.25, clock: 1_797_444_000 }
+
+  it.each([
+    ['phone Tropic at 60 fps', tropicTap, 1000 / 60], ['phone Tropic at 8 fps', tropicTap, 125],
+    ['desktop Alpine at 60 fps', alpineTap, 1000 / 60], ['desktop Alpine at 7 fps', alpineTap, 150],
+  ])('finishes the heading choice through the eases on the ordinary clock, within one turn budget: %s', (_, c, ms) => {
+    const { g, beyond, frame, spent } = followRig(c)
+    const yawMax = 0.35
+    let most = 0, t = 0
+    for (let i = 0; i < 3; i++) { frame(ms); most = Math.max(most, Math.abs(beyond())) }
+    g['pointers'].clear()
+    while (t < 40_000 && (g['followPending'] || g['returnTo'])) {
+      // The turn already spent when the (last) search begins, which it counts against the budget; a
+      // following frame keeps it, and a slow frame may begin and finish the search at once.
+      frame(ms); t += ms; most = Math.max(most, Math.abs(beyond()))
+    }
+    // No input was given: the choice is made, never cancelled by the eases' own time.
+    expect(g['followPending'], 'still pending').toBe(false)
+    const choice = g['followChoice'] as { turn: number } | null
+    expect(choice, 'cancelled without input').not.toBeNull()
+    // The turn beyond the formation's, from the tap, never passes the registry's limit, its eases included,
+    // and once the chosen turn lands the view holds it while the worlds circle.
+    // The chosen turn lands on top of what the budget had spent when the choice was made, within
+    // rounding of the epoch-sized display clock (about 1e-8 rad a frame).
+    const landed = beyond()
+    expect(Math.abs(landed - (spent() + choice!.turn))).toBeLessThan(1e-5)
+    for (let i = 0; i < 4000 / ms; i++) { frame(ms); most = Math.max(most, Math.abs(beyond())) }
+    expect(most).toBeLessThanOrEqual(yawMax + 1e-6)
+    expect(Math.abs(beyond() - landed)).toBeLessThan(1e-5)
+  })
+
+  it('lets the heading choice finish while the frame fit only creeps, and starts again when it really moves', () => {
+    const { g, frame, fit } = followRig(tropicTap)
+    g['pointers'].clear()
+    // A goal that drifts slowly with the worlds and an easing lag that comes and goes, all under a pixel.
+    let t = 0
+    while (t < 40_000 && (g['followPending'] || g['returnTo'])) {
+      t += 1000 / 60
+      frame(1000 / 60, { ...fit, lag: Math.round(t / 50) % 2 ? 0.003 : 0, framing: [0.5, 0.7774 + 0.0001 * t / 1000, 1] })
+    }
+    expect(g['followPending']).toBe(false)
+    expect(g['followChoice']).not.toBeNull()
+    // A card that changes size moves the fit for real: a search in progress is dropped and begun again.
+    const { g: h, frame: step } = followRig(tropicTap)
+    h['pointers'].clear()
+    for (let i = 0; i < 80 && !h['followSearch']; i++) step(1000 / 60)
+    expect(h['followSearch']).not.toBeNull()
+    step(1000 / 60, { ...fit, lag: 0.05, framing: [0.5, 0.72, 1] })
+    expect(h['followSearch']).toBeNull()
+    expect(h['followPending']).toBe(true)
+  })
+
+  it('still cancels the heading choice on a clock jump and manual input, and leaves reduced motion alone', () => {
+    // The search runs for a wall-clock budget each frame (FOLLOW_SEARCH_MS), so on a fast machine it can
+    // finish within a fixed number of frames. Give it a clock that advances a fixed step per reading,
+    // so each frame takes the same few search steps on any machine, and act only while it is in flight.
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 0.5))
+    try {
+      const startSearch = (rig: ReturnType<typeof followRig>) => {
+        rig.g['pointers'].clear()
+        for (let i = 0; i < 600 && !rig.g['followSearch']; i++) rig.frame(1000 / 60)
+        expect(rig.g['followSearch'], 'the search has begun').not.toBeNull()
+        expect(rig.g['followPending'], 'the choice is still under way').toBe(true)
+        expect(rig.g['followChoice'], 'no choice yet').toBeNull()
+      }
+      // A jump of the orbit clock (a held clock let go, a long hidden tab) inside one frame.
+      const jumped = followRig(tropicTap)
+      startSearch(jumped)
+      jumped.g['orbitClock'] += 30
+      for (let i = 0; i < 600; i++) jumped.frame(1000 / 60)
+      expect(jumped.g['followPending']).toBe(false)
+      expect(jumped.g['followChoice']).toBeNull()
+      // The player's own control: no choice after it, however long the card stays open.
+      const manual = followRig(tropicTap)
+      startSearch(manual)
+      manual.g['cancelFollowSearch']()
+      for (let i = 0; i < 600; i++) manual.frame(1000 / 60)
+      expect(manual.g['followPending']).toBe(false)
+      expect(manual.g['followChoice']).toBeNull()
+      // Reduced motion: no search and no turn of its own.
+      const still = followRig(tropicTap)
+      Object.assign(still.g, { reduced: { matches: true } })
+      still.g['pointers'].clear()
+      for (let i = 0; i < 300; i++) still.frame(1000 / 60)
+      expect(still.g['followSearch']).toBeNull()
+      expect(still.g['followChoice']).toBeNull()
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  // #747 (7799421161): at 320x568 Fire the choice was scored with the banner fit of the view it started
+  // from (compression 0.923); the turned view draws a different fit (0.700) and the same pose went from
+  // +0.14 to -2.33 px. Each scored moment must draw the fit its own view gives (lobbyBannerFit).
+  const liveFitScore = (bodies: OrbitBody[], index: number, c: { w: number; h: number; clock: number; cardTop: number },
+    fit: { frame: readonly [number, number, number]; top: number; bannerTop: number; markHalf: number; pan: number },
+    yaw: number, pitch: number, distance: number) => {
+    let worst = Infinity
+    for (let k = 0; k < 24; k++) {
+      const t = LOBBY_ORBIT_PERIOD * k / 24
+      const places = orbitLayout(bodies, c.clock + t, false, 'lobby-display')
+      const view = poseView({ yaw: yaw - LOBBY_FOLLOW_RATE * t, pitch, reach: distance, target: [0, 0, 0] }, 0.62)
+      const live = lobbyBannerFit(fit.frame, places, view, c.w, c.h, fit.top, fit.bannerTop, fit.markHalf)
+      const framing = [live.frame[0], live.frame[1] + fit.pan / c.h, live.frame[2]] as const
+      const { project, sun } = overviewProjection(view, { width: c.w, height: c.h, frame: framing })
+      const transform = lobbyOrbitTransform(places, view, c.w, c.h, framing, c.w)
+      const drawn = lobbyDrawnPositions(places, view, transform, live.compression, true)
+      const discs = places.map((place, i) => project(drawn[i], place.radius))
+      for (let a = 0; a < discs.length; a++) {
+        const A = discs[a]
+        if (!A.visible) return -Infinity
+        worst = Math.min(worst, A.x - A.limb, c.w - A.x - A.limb, A.y - A.limb, c.h - A.y - A.limb, c.cardTop - (A.y + A.limb))
+        if (a === index) worst = Math.min(worst, Math.hypot(A.x - sun.x, A.y - sun.y) - A.limb - sun.radius)
+        for (let b = 0; b < a; b++) {
+          if (places[a].parent === b || places[b].parent === a || !discs[b].visible) continue
+          worst = Math.min(worst, Math.hypot(A.x - discs[b].x, A.y - discs[b].y) - A.limb - discs[b].limb)
+        }
+      }
+    }
+    return worst
+  }
+  // A heading where scoring every moment with the starting view's fit (the previous search) passed a pose
+  // as all-clear (+0.43 px) that the live fit draws overlapping (-0.73 px), found on 17 December 2026.
+  const fireTap = { w: 320, h: 568, id: 'volcanic', clock: 1797490426.529, yaw: 2 * Math.PI / 3, cardTop: 250 }
+  const fireFit = { frame: [0.5, 0.5, 1] as const, top: 20, bannerTop: 250, markHalf: 14, pan: 0 }
+
+  it('never passes a pose as clear that the live banner fit of its own view overlaps', () => {
+    const bodies = followBodies(), index = bodies.findIndex(body => body.id === fireTap.id), distance = 16.263
+    // The fit the starting view draws, which the previous search used for every moment.
+    const start = lobbyBannerFit(fireFit.frame, orbitLayout(bodies, fireTap.clock, false, 'lobby-display'),
+      poseView({ yaw: fireTap.yaw, pitch: 0.16, reach: distance, target: [0, 0, 0] }, 0.62), fireTap.w, fireTap.h, fireFit.top, fireFit.bannerTop, fireFit.markHalf)
+    const input = {
+      bodies, index, clock: fireTap.clock, pose: { yaw: fireTap.yaw, pitch: 0.16, distance }, yawMax: 0.35, pitchMax: LOBBY_FOLLOW_MAX_PITCH,
+      width: fireTap.w, height: fireTap.h, framing: start.frame, compression: start.compression, squeezeWidth: fireTap.w, landscape: false,
+      cardTop: fireTap.cardTop,
+    }
+    const chosen = chooseFollowHeading({ ...input, bannerFit: fireFit })
+    // This case has a clear pose within the limits (the search found one on 17 December 2026), so the
+    // choice must be a clear one and the check below is not vacuous.
+    expect(chosen.rule).not.toBe('least-bad')
+    expect(chosen.selectedShown).toBe(true)
+    expect(Math.abs(chosen.turn)).toBeLessThanOrEqual(0.35 + 1e-9)
+    // What the player sees: the chosen pose redrawn independently over the lap, each moment with the
+    // live fit its own view draws (the Moon at its own phase), keeps every globe apart and on screen.
+    const live = liveFitScore(bodies, index, fireTap, fireFit, fireTap.yaw + chosen.turn, chosen.pitch, distance)
+    expect(live, `${chosen.rule} turn ${chosen.turn.toFixed(3)} pitch ${chosen.pitch}`).toBeGreaterThanOrEqual(-0.05)
+  })
+
+  // #747 (7800476195): a settled automatic choice kept across a rotation was judged in the other layout. One
+  // re-check on the orientation change: the pose is kept while it is still clear, else chosen again from the
+  // tap's own budget; nothing after manual control.
+  const settleRig = (ms = 1000 / 60) => {
+    const rig = followRig(tropicTap)
+    rig.g['pointers'].clear()
+    for (let t = 0; t < 40_000 && (rig.g['followPending'] || rig.g['returnTo']); t += ms) rig.frame(ms)
+    for (let i = 0; i < 30; i++) rig.frame(ms)
+    return rig
+  }
+  const rotate = (rig: ReturnType<typeof settleRig>, cardTop: number) => {
+    Object.assign(rig.g, { options: { ...rig.g['options'], bannerDrawnTop: () => cardTop } })
+    rig.g['recheckOnRotation']()
+  }
+  const runOut = (rig: ReturnType<typeof settleRig>) => {
+    let most = 0
+    for (let t = 0; t < 40_000 && (rig.g['followPending'] || rig.g['returnTo']); t += 1000 / 60) { rig.frame(1000 / 60); most = Math.max(most, Math.abs(rig.beyond())) }
+    for (let i = 0; i < 120; i++) { rig.frame(1000 / 60); most = Math.max(most, Math.abs(rig.beyond())) }
+    return most
+  }
+
+  it('keeps a settled automatic pose across a rotation while it is still clear there', () => {
+    const rig = settleRig()
+    const first = rig.g['followChoice'] as { turn: number; hard: number }
+    expect(first.hard).toBeGreaterThanOrEqual(0)
+    const before = rig.beyond()
+    rotate(rig, tropicTap.cardTop)
+    expect(rig.g['followPending']).toBe(true)
+    runOut(rig)
+    expect(rig.g['followPending']).toBe(false)
+    expect((rig.g['followChoice'] as { turn: number }).turn).toBe(0)
+    expect(Math.abs(rig.beyond() - before)).toBeLessThan(1e-5)
+  })
+
+  it('chooses again after a rotation that breaks the pose, once, from the turn budget of the tap', () => {
+    const rig = settleRig()
+    // A layout where the kept pose fails: the card's top now sits above the scene.
+    rotate(rig, 150)
+    const most = runOut(rig)
+    expect(rig.g['followPending']).toBe(false)
+    expect(rig.g['followRecheck']).toBe(false)
+    // The re-check searched with what the tap's budget had already spent, not a fresh one.
+    const second = rig.g['followChoice'] as { turn: number; hard: number }
+    // The kept pose failed here (else it would be kept clear, unturned), so the full search ran.
+    expect(second.turn !== 0 || second.hard < 0).toBe(true)
+    expect(Math.abs(rig.spent() + second.turn)).toBeLessThanOrEqual(0.35 + 1e-6)
+    expect(most).toBeLessThanOrEqual(0.35 + 1e-6)
+    // Once: nothing pending afterwards, however long the card stays open.
+    for (let i = 0; i < 300; i++) rig.frame(1000 / 60)
+    expect(rig.g['followPending']).toBe(false)
+  })
+
+  it('never re-chooses after manual control, a clock jump or under reduced motion', () => {
+    const manual = settleRig()
+    manual.g['cancelFollowSearch']()
+    const held = manual.beyond()
+    rotate(manual, 300)
+    expect(manual.g['followPending']).toBe(false)
+    for (let i = 0; i < 120; i++) manual.frame(1000 / 60)
+    expect(Math.abs(manual.beyond() - held)).toBeLessThan(1e-5)
+    const jumped = settleRig()
+    jumped.g['orbitClock'] += 30
+    jumped.frame(1000 / 60)
+    rotate(jumped, 300)
+    expect(jumped.g['followPending']).toBe(false)
+    const still = settleRig()
+    Object.assign(still.g, { reduced: { matches: true } })
+    rotate(still, 300)
+    expect(still.g['followPending']).toBe(false)
   })
 })

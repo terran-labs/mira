@@ -321,10 +321,27 @@ export class FireflyScare {
   private frame = 0
   private anyActive = true
 
+  /** Carry active scare coordinates across a toroidal world-wrap seam so scatter rings do not reset. */
+  shiftTile(dx: number, dz: number): void {
+    if (!Number.isFinite(dx + dz)) return
+    for (let i = 0; i < this.nearest.length; i++) {
+      const o = this.nearest[i].o
+      if (!o) continue
+      const m = this.seen.get(o)
+      if (m) { m.x += dx; m.z += dz; m.gx += dx; m.gz += dz }
+    }
+    const scare = fireflies.scare
+    for (let i = 0; i < SCARERS; i++) {
+      const v = scare[i].value
+      if (v.w > 0) { v.x += dx; v.y += dz }
+    }
+  }
+
   /** `heightAt` is the ground under a point; vehicles more than 6 m up do not reach the flies. */
   update(dt: number, cam: THREE.Vector3, vehicles: Iterable<THREE.Object3D> | null, heightAt: (x: number, z: number) => number): void {
+    if (!Number.isFinite(dt) || dt < 0 || !Number.isFinite(cam.x + cam.z)) return
     const flee = fireflyFlee.value, scare = fireflies.scare
-    if (flee <= 0 || !vehicles) {
+    if (!Number.isFinite(flee) || flee <= 0 || !vehicles) {
       if (this.anyActive) {
         for (let i = 0; i < SCARERS; i++) scare[i].value.w = 0
         this.anyActive = false
@@ -335,11 +352,14 @@ export class FireflyScare {
     for (let i = 0; i < slots.length; i++) { slots[i].o = null; slots[i].d2 = Infinity }
     this.frame++
     for (const o of vehicles) {
-      const x = o.position.x, z = o.position.z
+      const x = o.position.x, y = o.position.y, z = o.position.z
+      if (!Number.isFinite(x + y + z)) continue
       const dx = x - cam.x, dz = z - cam.z
       const d2 = dx * dx + dz * dz
       if (d2 > 6400) continue
-      const clearance = Math.max(0, o.position.y - heightAt(x, z))
+      const h = heightAt(x, z)
+      if (!Number.isFinite(h)) continue
+      const clearance = Math.max(0, y - h)
       if (clearance > 6) continue
       let i = slots.length - 1
       if (d2 >= slots[i].d2) continue

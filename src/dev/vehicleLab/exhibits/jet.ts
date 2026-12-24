@@ -43,6 +43,7 @@ export const jet: LabExhibit = {
           gear += Math.sign(target - gear) * Math.min(Math.abs(target - gear), dt * .7)
           // Stick back is nose up: the exhausts turn up and the ring's surfaces rise (GameJet.articulate).
           controls.set(-state.pitch, state.steer, state.yaw)
+          jet.setHeadlampLevel(state.headlights ? 1 : 0)
           jet.update(gear, state.animate ? Math.max(0, state.throttle) : .4, controls, gear >= .5)
         },
         cockpit: { eye: jet.eye.clone() },

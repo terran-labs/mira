@@ -4,11 +4,13 @@ import type { Terrain, TerrainLandmark } from '../world/Terrain'
 import type { MapSurface } from '../world/terrain/mapColours'
 import { params } from '../../shared/params'
 import { activeWhaleSharks } from '../world/water/whaleSharks/active'
+import type { WildlifeMarkKind } from '../world/wildlifeMarks'
 import {
   mapBots, mapCutaway, mapFlares, mapHill, mapNorth, mapPlayers, mapPole, mapRim, mapRing, mapSelf, mapUnderground,
-  mapSurfBreaks, mapTag, mapWhaleSharks, mapZorb, showLandmark, surfaceIds, surfaceSelection,
+  mapSurfBreaks, mapTag, mapWhaleSharks, mapWildlife, mapZorb, showLandmark, surfaceIds, surfaceSelection,
 } from './minimapLayers'
 import { WhaleSharkMarks } from './whaleSharkMarks'
+import { WildlifeMarks } from './wildlifeMarks'
 import { MapCutaways } from './mapCutaways'
 
 export { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type LandmarkTier }
@@ -34,6 +36,8 @@ export interface MapEntity {
   /** Whoever is "it" in Tag. */
   it?: boolean
   zorbed?: boolean
+  /** The viewer hears this player speaking in room voice (#852): a ring in their colour. */
+  speaking?: boolean
   self?: boolean
 }
 /** Only filters the marker list the room already permits. */
@@ -370,7 +374,7 @@ export function markColor(hex: string | undefined): string {
 
 /** Pooled per-entity state; filled at the network rate, read at the draw rate. */
 interface Slot {
-  x: number; z: number; heading: number; kind: MapKind; it: boolean; self: boolean; zorbed: boolean
+  x: number; z: number; heading: number; kind: MapKind; it: boolean; self: boolean; zorbed: boolean; speaking: boolean
   feature?: TerrainLandmark['feature']
   landmark: LandmarkKind; tier: LandmarkTier
   color: string; shades: readonly string[]; accent: string
@@ -383,7 +387,7 @@ interface Slot {
   /** A flare's remaining life, 1 new to 0 gone. */
   life: number
 }
-const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false, self: false, zorbed: false, landmark: 'monument', tier: 2, color: '', shades: [], accent: '', rawColor: '', rawAccent: undefined, rawKind: undefined, rawLandmark: undefined, place: { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }, look: { radius: 0, alpha: 0 }, priority: 0, shown: false, fade: 1, crowd: false, life: 1 })
+const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false, self: false, zorbed: false, speaking: false, landmark: 'monument', tier: 2, color: '', shades: [], accent: '', rawColor: '', rawAccent: undefined, rawKind: undefined, rawLandmark: undefined, place: { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }, look: { radius: 0, alpha: 0 }, priority: 0, shown: false, fade: 1, crowd: false, life: 1 })
 
 const IT = '#9dff8a', HAIRLINE = 'rgba(4, 10, 18, .55)'
 /** The marks' tight shadow's opacity (Minimap.shadow), and the rim tick's dark edge's, of HAIRLINE. */
@@ -430,11 +434,25 @@ export const FORMS: Record<'dart' | 'kite' | 'bot', Form> = {
 
 export class Minimap {
   private readonly sharkMarks = new WhaleSharkMarks()
+  private readonly wildlifeMarks = new WildlifeMarks()
   private readonly cutaways = new MapCutaways()
   private readonly sharkPlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
-  // Build the side profile once with the map, before play.
+  private readonly wildlifePlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
+  // Build wildlife silhouettes once with the map, before play.
   private readonly shark = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-7 0 Q-6 -2 -2 -2 L0 -4.8 L1 -2 Q3 -1.6 4 -.6 L7 -4 L6 0 L7 3.5 L4 .7 Q2 1.8 0 2 L-1 4 L-3 2 Q-7 2 -7 0Z')
+  // Mule deer stag: sculpted head with flared ears plus crisp dichotomous Y-forked antlers.
+  private readonly deerHead = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -.5 Q1.4 -.5 2.2 -.1 Q4.6 -2.1 6.4 -1.6 Q5.0 .8 3.0 1.2 L2.3 3.2 Q1.7 6.0 .8 7.6 Q0 8.2 -.8 7.6 Q-1.7 6.0 -2.3 3.2 L-3.0 1.2 Q-5.0 .8 -6.4 -1.6 Q-4.6 -2.1 -2.2 -.1 Q-1.4 -.5 0 -.5Z')
+  private readonly deerAntlers = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M1.5 -.4 Q2.9 -2.8 4.8 -4.4 M4.8 -4.4 Q4.4 -6.8 2.9 -8.6 M4.8 -4.4 Q6.8 -5.6 8.0 -7.9 ' +
+    'M-1.5 -.4 Q-2.9 -2.8 -4.8 -4.4 M-4.8 -4.4 Q-4.4 -6.8 -2.9 -8.6 M-4.8 -4.4 Q-6.8 -5.6 -8.0 -7.9')
+  // Extensible silhouettes for future large biome fauna (elk, bear).
+  private readonly elkAntlers = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M1.6 -.5 Q3.8 -2.8 6.4 -4.8 Q8.2 -6.2 9.2 -8.4 M4.4 -3.2 L3.4 -6.8 M6.4 -4.8 L6.2 -8.8 ' +
+    'M-1.6 -.5 Q-3.8 -2.8 -6.4 -4.8 Q-8.2 -6.2 -9.2 -8.4 M-4.4 -3.2 L-3.4 -6.8 M-6.4 -4.8 L-6.2 -8.8')
+  private readonly bearHead = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-5.2 -3.6 A2.3 2.3 0 1 1 -1.8 -5.4 Q0 -6.0 1.8 -5.4 A2.3 2.3 0 1 1 5.2 -3.6 Q6.8 -.8 5.6 2.6 Q4.0 6.2 0 6.8 Q-4.0 6.2 -5.6 2.6 Q-6.8 -.8 -5.2 -3.6Z')
   /** Which form people and you are drawn in. 'dart' ships; 'kite' is the alternative shown to the owner. */
   static markStyle: 'dart' | 'kite' = 'dart'
   readonly element = document.createElement('aside')
@@ -511,7 +529,7 @@ export class Minimap {
     // moved to another monitor, or zoom), never per draw.
     const fit = (): void => {
       const box = this.element.getBoundingClientRect(), width = box.width
-      if (width <= 0) return
+      if (!(width > 0) || !Number.isFinite(width)) return
       this.markScale = Math.min(1.6, Math.max(1, 160 / width))
       // Draw at the device's own resolution so edges are crisp at 1x, 2x and 3x.
       const device = Math.max(64, Math.round(width * (window.devicePixelRatio || 1)))
@@ -596,7 +614,9 @@ export class Minimap {
       const existed = n < this.count
       const slot = this.slots[n] ?? (this.slots[n] = newSlot()); n++
       const zorbed = Boolean(entity.zorbed)
-      if (!existed || slot.zorbed !== zorbed) changed = true
+      const speaking = Boolean(entity.speaking)
+      if (!existed || slot.zorbed !== zorbed || slot.speaking !== speaking) changed = true
+      slot.speaking = speaking
       const kind = entity.kind ?? 'person'
       const landmark: LandmarkKind = entity.landmark ?? 'monument'
       slot.x = entity.x; slot.z = entity.z; slot.heading = entity.heading; slot.zorbed = zorbed
@@ -618,7 +638,8 @@ export class Minimap {
           : 5
         changed = true
       }
-      slot.life = Math.min(1, Math.max(0, entity.fade ?? 1))
+      const rawFade = entity.fade
+      slot.life = rawFade !== undefined && Number.isFinite(rawFade) ? Math.min(1, Math.max(0, rawFade)) : 1
     }
     if (n !== this.count) changed = true
     this.count = n
@@ -690,9 +711,11 @@ export class Minimap {
    * Vehicles past the rim become glyphs on it, on the bearing toward them.
    */
   private draw(now = performance.now()): void {
+    const size = this.terrain.size
+    if (!(size > 0) || !Number.isFinite(size)) return
     if (this.terrainDirty) this.bakeTerrain()
     this.drawnTurn = this.turn
-    const ctx = this.canvasCtx ?? (this.canvasCtx = this.canvas.getContext('2d')!), n = this.pixels, size = this.terrain.size
+    const ctx = this.canvasCtx ?? (this.canvasCtx = this.canvas.getContext('2d')!), n = this.pixels
     const me = this.self
     const cx = me && Number.isFinite(me.x) ? me.x : 0, cz = me && Number.isFinite(me.z) ? me.z : 0
     placePole(cx, cz, size, me && mapPole.value ? this.pole : null, this.polePlace)
@@ -835,6 +858,19 @@ export class Minimap {
       // Fade the shark silhouette as it leaves the map.
       const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.sharkPlace)
       if (at.distance <= rimDistance) this.drawShark(ctx, at, m)
+    }
+    // World-agnostic large wildlife marks (Alpine deer today; future bears, elk, etc.).
+    // Never emits rim edge arrows; fades out smoothly before the rim ring.
+    this.wildlifeMarks.update(size, mapWildlife.value)
+    const rimFadeBand = HANDOVER * (size * (1 / UNITS))
+    for (let i = 0; i < this.wildlifeMarks.count; i++) {
+      const p = this.wildlifeMarks.points[i]!
+      const dx = wrapDelta(cx, p.x, size), dz = wrapDelta(cz, p.z, size)
+      const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.wildlifePlace, false)
+      if (at.distance < rimDistance) {
+        const fade = Math.min(1, (rimDistance - at.distance) / rimFadeBand)
+        this.drawWildlife(ctx, p.kind, at, m, fade)
+      }
     }
     for (let a = order.length - 1; a >= 0; a--) { const s = this.slots[order[a]]; if (s.shown) this.drawMark(ctx, s, m, now) }
     const me = this.self
@@ -1259,6 +1295,51 @@ export class Minimap {
     ctx.restore()
   }
 
+  /**
+   * Upright large-wildlife icon inside the minimap (#799): dark contrast halo plus luminous warm
+   * fill so deer (and future bears/elk) read sharply against meadow, pine, granite, snow, and water.
+   */
+  private drawWildlife(ctx: CanvasRenderingContext2D, kind: WildlifeMarkKind, at: MarkPlace, m: number, fade: number): void {
+    if (fade <= .01) return
+    ctx.save()
+    ctx.translate(at.x, at.y)
+    ctx.globalAlpha = fade
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    if (kind === 'bear') {
+      if (this.bearHead) {
+        const scale = .95 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(24, 14, 7, .88)'
+        ctx.lineWidth = 2.4
+        ctx.stroke(this.bearHead)
+        ctx.fillStyle = '#e8b982'
+        ctx.fill(this.bearHead)
+      }
+      ctx.restore()
+      return
+    }
+    const antlers = kind === 'elk' ? this.elkAntlers : this.deerAntlers
+    if (this.deerHead && antlers) {
+      const scale = .9 * m
+      ctx.scale(scale, scale)
+      // Antlers first: wide dark contrast halo underneath, then crisp luminous ivory-gold tines.
+      ctx.strokeStyle = 'rgba(24, 14, 7, .88)'
+      ctx.lineWidth = 3.2
+      ctx.stroke(antlers)
+      ctx.strokeStyle = '#ffefd2'
+      ctx.lineWidth = 1.45
+      ctx.stroke(antlers)
+      // Sculpted head and flared mule-deer ears on top with matching dark outline and warm gold fill.
+      ctx.strokeStyle = 'rgba(24, 14, 7, .88)'
+      ctx.lineWidth = 2.1
+      ctx.stroke(this.deerHead)
+      ctx.fillStyle = '#ffd996'
+      ctx.fill(this.deerHead)
+    }
+    ctx.restore()
+  }
+
   /** Surf break curl mark rotated to swell heading inside the minimap. */
   private surfWaveMark(ctx: CanvasRenderingContext2D, x: number, y: number, heading: number, color: string, alpha: number, m: number): void {
     const k = this.marksK, c = UNITS * 0.5, rot = -(heading - this.turn)
@@ -1324,8 +1405,33 @@ export class Minimap {
         this.solid(ctx, person ? FORMS[Minimap.markStyle] : FORMS.bot, x, y, s.heading - this.turn, (person ? ARROW.person : ARROW.bot) * m, s.shades, s.accent, inside * (person ? 1 : .85), person ? 1 : .7)
         if (s.it && mapTag.value) this.itMark(ctx, x, y, (person ? ARROW.person + 5 : ARROW.bot + 5) * m, inside)
       }
+      if (s.speaking && person) {
+        // Speaking in room voice: one ring in the player's own colour, clear of the Tag mark.
+        // A dark ring under the coloured one, so it stays findable on bright terrain at the map's
+        // true size on a phone (the first version was a single thin stroke and got lost there).
+        const ring = ((zorbed ? ZORB_DOT.person : ARROW.person) + 3.5) * m
+        ctx.beginPath(); ctx.arc(x, y, ring, 0, Math.PI * 2)
+        ctx.globalAlpha = inside * .45; ctx.strokeStyle = '#000'; ctx.lineWidth = 3.6 * this.px; ctx.stroke()
+        ctx.globalAlpha = inside; ctx.strokeStyle = s.color; ctx.lineWidth = 2.2 * this.px; ctx.stroke()
+        ctx.globalAlpha = 1
+      }
     }
     if (outside > .01) this.rimGlyph(ctx, s, outside, m)
   }
-  dispose(): void { this.stopWatchingLayers(); this.unsubscribe?.(); this.resize?.disconnect(); this.unwatchRatio?.(); this.element.remove() }
+  dispose(): void {
+    this.stopWatchingLayers()
+    this.unsubscribe?.()
+    this.resize?.disconnect()
+    this.unwatchRatio?.()
+    for (const sprite of this.shadows.values()) sprite.width = sprite.height = 0
+    for (const sprite of this.glows.values()) sprite.width = sprite.height = 0
+    for (const sprite of this.auras.values()) sprite.width = sprite.height = 0
+    this.shadows.clear(); this.glows.clear(); this.auras.clear()
+    this.canvas.width = this.canvas.height = 0
+    this.marks.width = this.marks.height = 0
+    this.base.width = this.base.height = 0
+    this.canvasCtx = this.marksCtx = null
+    this.slots.length = 0; this.count = 0; this.self = undefined
+    this.element.remove()
+  }
 }

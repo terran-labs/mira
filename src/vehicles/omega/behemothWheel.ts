@@ -19,7 +19,7 @@ export function buildBehemothWheel() {
           'tyre',
           [0.036, pitch * 0.44, depth],
           [side * w * 0.995, -radial * Math.sin(angle), radial * Math.cos(angle)],
-          0.006,
+          0,
           [tilt.x, tilt.y, tilt.z],
           (0.6 * 180) / Math.PI,
         )

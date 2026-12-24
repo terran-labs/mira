@@ -24,7 +24,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, abs, attribute, cameraViewMatrix, cos, float, max, mix, normalize, renderGroup, sin, smoothstep,
+  Fn, abs, attribute, cameraViewMatrix, cos, dot, float, max, mix, normalize, renderGroup, sin, smoothstep,
   uniform, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
@@ -36,18 +36,20 @@ import { applyCurve } from '../curve'
 import { seaLevel } from '../seaLevel'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
+import { hasMarineEcosystem } from './worldTraits'
 import { lavaSurfaceAt } from './lava'
 import { hash2, subSeed } from './noise'
 import { DANCE_WINDOW_S, buildCrabRoute, danceAt, danceFloor, dancePose, walkPlan, type CrabPlanPoint, type CrabRoute } from './crabPlan'
 import { CRAB_FAR, CRAB_NEAR, crabShape, type CrabDetail } from './crabShape'
 import { nightVisNode } from './bioGlow'
-import { ScorchMarks } from '../../weapons/impact/ScorchMarks'
+import { ScorchMarks } from '../../gear/impact/ScorchMarks'
 import { HeightSampler } from './sampler'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { seaFrozen } from './seaIce'
 import { hasMarsOceans, worldSeaKind } from './settings'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
+import { registerWildlifeSource } from '../wildlifeRegistry'
 
 /** Unified toggle for procedural beach space crabs (#707). */
 export const worldSpaceCrabs = defineParam<number>({
@@ -245,6 +247,7 @@ export function buildSpaceCrabColonies(
 ): SpaceCrabColonies {
   const none: SpaceCrabColonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
   if (
+    !hasMarineEcosystem(data) ||
     data.settings.dry > 0 ||
     hasMarsOceans(data.settings) ||
     seaKind !== 1 ||
@@ -728,6 +731,13 @@ export const CRAB_MARK_SIZE = 3.4
 export const worldCrabGlow = defineParam<number>({
   id: 'world.crabGlow', label: 'Beach crabs: glow at night', group: 'World', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
 })
+/**
+ * A small bright catchlight in each eye, the highlight a wet eye throws back in a photograph, so a crab
+ * looks alive by day as well as at night. 0 leaves the eyes plain dark glass.
+ */
+export const worldCrabCatchlight = defineParam<number>({
+  id: 'world.crabCatchlight', label: 'Beach crabs: catchlight in the eyes', group: 'World', scope: 'client', default: 1, min: 0, max: 1.5, step: 0.05,
+})
 /** How dark a burrow mark is in the sand. */
 export const worldCrabBurrowMark = defineParam<number>({
   id: 'world.crabBurrowMark', label: 'Beach crabs: burrow mark darkness', group: 'World', scope: 'client', default: 0.9, min: 0, max: 1, step: 0.05,
@@ -766,6 +776,7 @@ export function createSpaceCrabMaterial(): {
   const palette = [new THREE.Vector3(1, 0.4, 0.3), new THREE.Vector3(0.2, 0.8, 0.75), new THREE.Vector3(1, 0.6, 0.25)]
   const pal = palette.map(v => uniform(v).setGroup(renderGroup))
   const glowScale = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(2, worldCrabGlow.value)))
+  const catchScale = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(1.5, worldCrabCatchlight.value)))
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.4, metalness: 0.04 })
   mat.name = 'space-crabs'
   if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'underwater'
@@ -857,7 +868,12 @@ export function createSpaceCrabMaterial(): {
     const night = nightVisNode
     // A glint of the light even by day in the eyes, so a crab looks back at you.
     const day = isBall.mul(orb).mul(0.03)
-    return light.mul(eyes.mul(0.42).add(seam.mul(float(1).sub(burrow)).mul(0.16)).mul(glow).mul(night).mul(glowScale).add(day))
+    // The catchlight: a small crisp highlight high on the eye, toward the camera and up, fixed in view space
+    // as a photographer's key light reflects. Strongest by day; at night it yields to the eye's own light.
+    const keyDir = vec3(-0.36, 0.48, 0.8).normalize()
+    const spot = smoothstep(0.962, 0.985, dot(viewNormal, keyDir)).mul(isBall).mul(float(1).sub(burrow).max(peek))
+    const catchlight = vec3(1, 0.97, 0.92).mul(spot).mul(catchScale).mul(float(1).sub(night.mul(0.7))).mul(2.2)
+    return light.mul(eyes.mul(0.42).add(seam.mul(float(1).sub(burrow)).mul(0.16)).mul(glow).mul(night).mul(glowScale).add(day)).add(catchlight)
   })(), vec3(0))
 
   applyCurve(mat)
@@ -907,6 +923,7 @@ export class SpaceCrabs implements System {
   private readonly unregisterPrepassSkip: (() => void)[] = []
   private readonly unsubscribeTerrain: (() => void) | undefined
   private readonly unsubscribeParam: () => void
+  private readonly unregisterWildlife: () => void
   private readonly dummyNormal = new THREE.Vector3()
   private readonly markAt = new THREE.Vector3()
   private readonly markNormal = new THREE.Vector3()
@@ -963,7 +980,9 @@ export class SpaceCrabs implements System {
     }
     this.near = batch(CRAB_NEAR, 'space-crabs')
     this.far = batch(CRAB_FAR, 'space-crabs-far')
-    game.scene.add(this.marks.mesh, this.marks.beyond)
+    // `ScorchMarks` already attaches `marks.beyond` as a child of `marks.mesh` via `attachWaterHalf`.
+    // Adding only `marks.mesh` keeps `marks.beyond` parented cleanly so hiding `marks.mesh` hides both.
+    game.scene.add(this.marks.mesh)
 
     this.groundQuery = {
       size: terrain.data?.size ?? terrain.size ?? 2048,
@@ -974,6 +993,24 @@ export class SpaceCrabs implements System {
     this.unsubscribeTerrain = terrain.onRegenerate?.(() => this.rebuild())
     this.unsubscribeParam = params.onChange((id) => {
       if (id === worldSpaceCrabs.def.id) this.rebuild()
+    })
+    this.unregisterWildlife = registerWildlifeSource((visit, refX, refZ, queryRadius, wrapSize) => {
+      if (!this.builtEnabled || this.agents.length === 0 || seaFrozen()) return
+      const bounded = refX != null && refZ != null && queryRadius != null
+      const wrap = wrapSize ?? this.groundQuery.size
+      const agents = this.agents
+      for (let i = 0; i < agents.length; i++) {
+        const a = agents[i]
+        const r = 0.45 * a.scale
+        if (bounded) {
+          const wx = wrap > 0 ? nearestImage(a.x, refX, wrap) : a.x
+          const wz = wrap > 0 ? nearestImage(a.z, refZ, wrap) : a.z
+          const maxR = queryRadius + 3.6
+          const dx = wx - refX, dz = wz - refZ
+          if (dx * dx + dz * dz > maxR * maxR) continue
+        }
+        visit(a.x, a.y, a.z, r, 3.6, `space-crab:${a.colony >= 0 ? a.colony : i}`, 'beach crabs', a.burrowProgress < 0.25)
+      }
     })
     this.rebuild()
   }
@@ -997,9 +1034,14 @@ export class SpaceCrabs implements System {
     this.builtEnabled = enabled
     this.near.geometry.instanceCount = 0
     this.far.geometry.instanceCount = 0
+    // Expire any previous world's burrow marks immediately so old beach dents never appear on a new planet.
+    this.ownTime += CRAB_MARK_LIFE_S + 1
+    this.marks.update(this.ownTime)
     if (!data || !enabled) {
       this.agents = []
       this.colonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
+      this.memberSeeds = []
+      this.floors = []
       this.near.visible = this.far.visible = false
       return
     }
@@ -1065,13 +1107,15 @@ export class SpaceCrabs implements System {
   }
 
   update(dt: number): void {
+    if (this.game.isPaused) return
     const seaKind = Math.round(worldSeaKind.value)
     const enabled = worldSpaceCrabs.value > 0.5 ? 1 : 0
     if (seaKind !== this.builtSeaKind || enabled !== this.builtEnabled) this.rebuild()
 
     const level = levelNumber(qualityLevel.value)
     const cap = QUALITY_CAPS[level] ?? 0
-    this.ownTime += Math.max(0, Math.min(0.25, dt))
+    const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(0.25, dt)) : 0
+    this.ownTime += safeDt
     this.marks.limit = MARK_CAPS[level] ?? 0
     this.marks.update(this.ownTime)
     if (!enabled || cap <= 0 || this.agents.length === 0 || seaFrozen()) {
@@ -1084,6 +1128,7 @@ export class SpaceCrabs implements System {
 
     const t = this.hooks.roomTime?.() ?? this.ownTime
     const cam = this.game.camera.position
+    if (!Number.isFinite(cam.x + cam.y + cam.z) || !Number.isFinite(t)) return
     const sea = seaLevel()
     const size = this.groundQuery.size
     const drawDistSq = CRAB_DRAW_DIST * CRAB_DRAW_DIST
@@ -1120,7 +1165,7 @@ export class SpaceCrabs implements System {
         a.y = this.groundQuery.heightAt(a.x, a.z)
       }
       a.live = true
-      stepSpaceCrabAgent(a, dt, sea, this.groundQuery, this.vehicleThreats, this.laserThreats, plan)
+      stepSpaceCrabAgent(a, safeDt, sea, this.groundQuery, this.vehicleThreats, this.laserThreats, plan)
 
       const drawX = size > 0 ? nearestImage(a.x, cam.x, size) : a.x
       const drawZ = size > 0 ? nearestImage(a.z, cam.z, size) : a.z
@@ -1159,14 +1204,23 @@ export class SpaceCrabs implements System {
   }
 
   dispose(): void {
+    this.unregisterWildlife()
     this.unsubscribeTerrain?.()
     this.unsubscribeParam()
     for (const u of this.unregisterPrepassSkip) u()
+    this.unregisterPrepassSkip.length = 0
     for (const mesh of [this.near, this.far]) {
       this.game.scene.remove(mesh)
       mesh.geometry.dispose()
     }
     this.marks.dispose()
     this.material.dispose()
+    this.agents = []
+    this.colonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
+    this.memberSeeds = []
+    this.floors = []
+    this.vehicleThreats.length = 0
+    this.laserThreats.length = 0
+    this.laserPool.length = 0
   }
 }

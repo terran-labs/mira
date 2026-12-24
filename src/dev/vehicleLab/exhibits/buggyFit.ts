@@ -25,6 +25,7 @@
  *                                       exhibit's share code; wheels, parts and swellings follow
  */
 import * as THREE from 'three/webgpu'
+import { retire } from '../../../core/retire'
 import { referenceParts, type Mesh, type PartName } from '../../../../tools/buggy-fit/glb'
 import { smoothBuggyWheel } from '../../../vehicles/skins/buggyGeometry'
 
@@ -181,6 +182,15 @@ export const buggyFit: LabExhibit = {
     let showWings = false
     // The shared shading, applied once every mesh is in place.
     const showroom = () => applyShowroom(object, vehicleDecoration)
+    const disposeFit = (extra?: THREE.Material) => {
+      const geometries = new Set<THREE.BufferGeometry>()
+      object.traverse(o => { if (o instanceof THREE.Mesh) geometries.add(o.geometry) })
+      object.removeFromParent()
+      for (const g of geometries) g.dispose()
+      for (const m of paints) m.dispose()
+      extra?.dispose()
+      retire(object)
+    }
     if (info.id === 'reference') {
       refWire.root.visible = false
       const detachShowroom = showroom()
@@ -189,7 +199,7 @@ export const buggyFit: LabExhibit = {
         controls: [{ kind: 'toggle', id: 'fit.wings', label: 'Wings (open)', value: false, onChange: on => { ref.wings.visible = on } }],
         setColors(body, accent) { for (const m of paints) m.color.set(m.userData.paintKind === 'paint' ? body : accent) },
         resetColors() { for (const m of paints) m.color.set(m.userData.paintKind === 'paint' ? PAINT : ACCENT) },
-        dispose() { detachShowroom() },
+        dispose() { detachShowroom(); disposeFit(wire) },
       }
     }
     ctx.status('Building the candidate')
@@ -220,7 +230,7 @@ export const buggyFit: LabExhibit = {
       ],
       setColors(body, accent) { for (const m of paints) m.color.set(m.userData.paintKind === 'paint' ? body : accent) },
       resetColors() { for (const m of paints) m.color.set(m.userData.paintKind === 'paint' ? PAINT : ACCENT) },
-      dispose() { detachShowroom(); wire.dispose() },
+      dispose() { detachShowroom(); disposeFit(wire) },
     }
   },
 }

@@ -26,6 +26,9 @@
  */
 import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
+import { packTrackFoot } from './swish'
+import { sierraCushion, sierraFern, sierraHeathMat, sierraLitter, sierraMeadowClump, sierraRush, sierraShrub, sierraSward } from './elevationUndergrowth'
+import { seaLevel } from '../seaLevel'
 
 // ---------------------------------------------------------------------------------------
 // The ground at a cell, and what grows there
@@ -99,6 +102,13 @@ export interface LayerSpec {
   grow(c: Ground, h: number, out: Plant): void
   /** This layer's plants darken the ground beneath them (see SHADE_N in groundcover.ts). */
   shade?: boolean
+  /** Alpine floor forms with their own placement under a canopy or along a bank. */
+  forestFloor?: 'low' | 'stone' | 'sprig' | 'under' | 'litter' | 'sward' | 'bankSward' | 'edge'
+  /**
+   * Undergrowth (ferns, low shrubs, forest litter): planted in proportion to the graphics
+   * level's `cover.undergrowth` row as well as its flowers row.
+   */
+  undergrowth?: boolean
   /**
    * Several kinds of plant on one grid: `grow` picks one per cell by setting `Plant.shape`.
    * One pass over the ground plants them all, where a layer each would walk it once per kind.
@@ -124,7 +134,7 @@ export interface LayerSpec {
 }
 
 export interface Flora {
-  layers(treeLine: number): LayerSpec[]
+  layers(treeLine: number, sierraShore?: boolean): LayerSpec[]
   /** The ground under dense growth is multiplied by this colour. */
   shade: number
 }
@@ -141,6 +151,9 @@ export class Builder {
   pos: number[] = []
   col: number[] = []
   shape: number[] = []
+  /** Per vertex, where its blade reads the wheel tracks (packTrackFoot): 0 is the plant's middle. */
+  private feet: number[] = []
+  private foot = 0
   private readonly invRoot: number
   /**
    * `root` is the height in metres over which a plant fades in from the ground's colour.
@@ -150,12 +163,20 @@ export class Builder {
   constructor(private readonly root = 0.18) {
     this.invRoot = 1 / root
   }
+  /**
+   * What follows is one blade or frond of a plant wider than a cell of the track map (swish.ts): it
+   * reads the map at (x, z), its root or a frond's middle, so the blades a wheel passes over lie down
+   * and their neighbours stand. Read only at the plant's middle, blades right under a tyre stayed up
+   * when their plant was centred outside its track (issue 822).
+   */
+  blade(x: number, z: number): void { this.foot = packTrackFoot(x, z) }
   v(x: number, y: number, z: number, c: THREE.Color, sway: number, tint = 0, glow = 0, earth = 0): void {
     this.pos.push(x, y, z)
     this.col.push(c.r, c.g, c.b)
     const tRaw = y * this.invRoot
     const t = tRaw <= 0 ? 0 : tRaw >= 1 ? 1 : tRaw
     this.shape.push(sway, tint, glow, t * t * (3 - 2 * t) * (1 - earth))
+    this.feet.push(this.foot)
   }
   /** One triangle. */
   tri(a: number[], b: number[], c: number[], col: THREE.Color[], sway: number[], tint = 0, glow: readonly number[] = ZERO_GLOW, earth = 0): void {
@@ -166,7 +187,11 @@ export class Builder {
   build(): THREE.BufferGeometry {
     const g = new THREE.InstancedBufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3))
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3))
+    // The reading place rides in the colour's fourth number, so it costs no vertex buffer.
+    const wide = this.feet.some((f) => f !== 0)
+    g.setAttribute('color', wide
+      ? new THREE.Float32BufferAttribute(this.feet.flatMap((f, i) => [this.col[i * 3], this.col[i * 3 + 1], this.col[i * 3 + 2], f]), 4)
+      : new THREE.Float32BufferAttribute(this.col, 3))
     // Packed into one vec4 (sway, tint, glow, own): WebGPU allows only eight vertex buffers
     // and the instances take four.
     g.setAttribute('aShape', new THREE.Float32BufferAttribute(this.shape, 4))
@@ -845,6 +870,46 @@ export function stone(): THREE.BufferGeometry {
   return b.build()
 }
 
+/** A weathered cobble and washed chips, drawn in the existing stone slot. */
+export function sierraShingle(far = false): THREE.BufferGeometry {
+  const b = new Builder(0.09)
+  const base = C(0x37382d), side = C(0x746d5c), top = C(0xb7af9b), chip = C(0xaebaad)
+  const still = [0, 0, 0]
+  const add = (n: number, ox: number, oz: number, rx: number, rz: number, height: number, phase: number, full: boolean) => {
+    const ring = (scale: number, y: number, shift: number) => Array.from({ length: n }, (_, i) => {
+      const a = i * Math.PI * 2 / n
+      const irregular = 1 + 0.12 * Math.cos(3 * a + phase) + 0.08 * Math.sin(2 * a - phase)
+      return [ox + rx * scale * irregular * Math.cos(a) + shift, y + shift * Math.sin(a + phase),
+        oz + rz * scale * irregular * Math.sin(a)]
+    })
+    const rings = [ring(1, -.16, 0), ring(.97, height * .28, 0)]
+    if (full) rings.push(ring(.65, height * .83, rx * .12))
+    const crownCol = full || height > 0.2 ? top : chip
+    const shades = [base, side, crownCol]
+    for (let i = 0; i < rings.length - 1; i++) {
+      for (let k = 0; k < n; k++) {
+        const j = (k + 1) % n
+        const [p, q, upper, next] = [rings[i][k], rings[i][j], rings[i + 1][k], rings[i + 1][j]]
+        b.tri(p, next, q, [shades[i], shades[i + 1], shades[i]], still, STONE_TINT)
+        b.tri(p, upper, next, [shades[i], shades[i + 1], shades[i + 1]], still, STONE_TINT)
+      }
+    }
+    const last = rings[rings.length - 1]
+    const crown = [ox + rx * .19, height, oz - rz * .13]
+    for (let k = 0; k < n; k++) {
+      const shoulder = full ? crownCol : side
+      b.tri(crown, last[(k + 1) % n], last[k], [crownCol, shoulder, shoulder], still, STONE_TINT)
+    }
+  }
+  add(far ? 8 : 7, -.08, .02, .29, .21, .26, .8, !far)
+  if (!far) {
+    add(4, .28, -.19, .137, .094, .125, 1.9, false)
+    add(4, .17, .28, .11, .081, .102, 3, false)
+    add(3, -.29, -.25, .098, .069, .079, 4.4, false)
+  }
+  return b.build()
+}
+
 /**
  * A desert succulent: a low rosette of thick pointed leaves in two rings, each leaf folded
  * along its keel so it has a lit face and a shaded face. Dusty sage, flushing toward the
@@ -1233,7 +1298,126 @@ const DESERT_BLOOMS = [0xff8a2a, 0xff5a4a, 0xffd04a, 0xf06a8a]
 const EMBERS = [0xf05a14, 0xc41c12, 0xb8185c, 0xe03a16, 0x9c1048]
 const CYAN = 0x26e8ff
 
-function alpineLayers(treeLine: number): LayerSpec[] {
+/** Uneven arching blades emerge from the same bunch, with older blades in the skirt. */
+export function sierraTurf(far = false): THREE.BufferGeometry {
+  const b = new Builder(0.065)
+  const root = C(0x344330), blade = C(0x637655), tipGreen = C(0x86946c), straw = C(0xa69a73)
+  // Two dominant arches, their shorter offsets, and a pair of spent blades.
+  const blades = [
+    [-0.042, 0.014, -1.18, 0.31, 0.30, 0.039], [0.071, -0.026, 0.89, 0.27, 0.27, 0.043],
+    [-0.027, -0.008, -0.39, 0.24, 0.29, 0.034], [0.047, -0.051, 1.84, 0.19, 0.24, 0.028],
+    [-0.051, -0.015, 2.67, 0.15, 0.27, 0.023], [0.019, 0.047, -2.02, 0.11, 0.31, 0.021],
+  ] as const
+  for (let i = 0; i < (far ? 2 : blades.length); i++) {
+    const [cx, cz, angle, height, reach, width] = blades[i]
+    const x = Math.cos(angle), z = Math.sin(angle)
+    const point = (d: number, y: number, side: number) => [cx + x * d - z * side, y, cz + z * d + x * side]
+    const l0 = point(0, -0.043, -width * 0.37), r0 = point(0, -0.043, width * 0.43)
+    const curl = i % 2 ? -0.029 : 0.038
+    const tip = point(reach, height * (i < 2 ? 0.71 : 0.61), curl)
+    const fresh = blade.clone().lerp(tipGreen, 0.43 + 0.42 * r01(i + 1, 37))
+    const top = fresh.lerp(straw, i >= 4 ? 0.84 : i === 1 ? 0.39 : 0.10)
+    if (far) {
+      const shoulder = point(reach * 0.49, height, width * 1.15 + curl * 0.4)
+      b.tri(l0, r0, shoulder, [root, root, blade], [0, 0, 0.58], 1)
+      b.tri(l0, shoulder, tip, [root, blade, top], [0, 0.58, 1], 1)
+    } else if (i >= 4) {
+      b.tri(l0, r0, tip, [root, root, top], [0, 0, 0.74], 1)
+    } else {
+      const left = point(reach * 0.29, height * 0.79, -width)
+      const right = point(reach * 0.35, height * 0.81, width * 0.87)
+      b.tri(l0, r0, right, [root, root, blade], [0, 0, 0.39], 1)
+      b.tri(l0, right, left, [root, blade, blade], [0, 0.39, 0.39], 1)
+      if (i < 2) {
+        const shoulderL = point(reach * 0.64, height, curl * 0.53 - width * 0.52)
+        const shoulderR = point(reach * 0.68, height * 0.94, curl * 0.62 + width * 0.40)
+        b.tri(left, right, shoulderR, [blade, blade, top], [0.39, 0.39, 0.76], 1)
+        b.tri(left, shoulderR, shoulderL, [blade, top, blade], [0.39, 0.76, 0.76], 1)
+        b.tri(shoulderL, shoulderR, tip, [blade, top, top], [0.76, 0.76, 1], 1)
+      } else b.tri(left, right, tip, [blade, blade, top], [0.39, 0.39, 1], 1)
+    }
+  }
+  return b.build()
+}
+
+/** Rounded lower leaves and smaller rising shoots share a dark, woody seat. */
+export function sierraBankScrub(far = false): THREE.BufferGeometry {
+  const b = new Builder(0.065)
+  const base = C(0x374733), leaf = C(0x63775a), sun = C(0x8e9b75)
+  const bark = C(0x605642), litter = C(0x827356)
+  for (let shoot = 0; shoot < 3; shoot++) {
+    const heading = [0.26, 1.84, 4.24][shoot]
+    const ox = Math.cos(heading), oz = Math.sin(heading)
+    const h = [0.37, 0.28, 0.32][shoot], spread = [0.16, 0.23, 0.20][shoot]
+    const onStem = (t: number) => [ox * (0.026 + spread * t), -0.052 + (h + 0.052) * t, oz * (0.026 + spread * t)]
+    const seat = onStem(0), crown = onStem(1)
+    if (far) {
+      b.tri([seat[0] - oz * 0.012, seat[1], seat[2] + ox * 0.012], [seat[0] + oz * 0.012, seat[1], seat[2] - ox * 0.012],
+        crown, [bark, bark, base], [0, 0, 0.34])
+    } else ribbon(b, seat, crown, 0.016, 0.004, bark, base, 0, 0.34)
+    for (let i = 0; i < 2; i++) {
+      const a = heading + (i === 0 ? -1.12 : 0.74) + (r01(shoot * 3 + i, 43) - 0.5) * 0.52
+      const x = Math.cos(a), z = Math.sin(a)
+      const from = onStem(i === 0 ? 0.45 + 0.07 * shoot : 0.80 - 0.04 * shoot)
+      const length = 0.23 + 0.10 * r01(shoot * 2 + i + 1, 31)
+      const span = (shoot === 0 ? 0.064 : 0.101) * (i === 0 ? 1 : 0.78)
+      const p = (d: number, up: number, side: number) => [from[0] + x * d - z * side, from[1] + up, from[2] + z * d + x * side]
+      const tip = p(length, i === 0 ? -0.038 : 0.051, 0.017 * (shoot - 1))
+      const left = p(length * 0.51, 0.026, -span), right = p(length * 0.67, 0.018, span * 0.90)
+      const tint = leaf.clone().lerp(sun, 0.16 + 0.25 * i + 0.31 * r01(shoot + 1, 39))
+      if (far) {
+        b.tri(from, i === 0 ? left : right, tip, [base, leaf, tint], [0.15, 0.26, 0.43], 1)
+      } else {
+        const fold = p(length * 0.30, 0.052, span * 0.59)
+        b.tri(from, left, fold, [base, leaf, tint], [0.15, 0.26, 0.22], 1)
+        b.tri(left, tip, fold, [leaf, tint, tint], [0.26, 0.43, 0.22], 1)
+        b.tri(fold, tip, right, [tint, tint, leaf], [0.22, 0.43, 0.33], 1)
+      }
+    }
+    for (let i = 0; i < (far ? 1 : 2); i++) {
+      const a = heading + (i ? 0.99 : -0.42), x = Math.cos(a), z = Math.sin(a)
+      const from = onStem(0.19 + 0.10 * i), d = 0.20 + 0.037 * shoot
+      b.tri(from, [from[0] + x * d * 0.61 - z * 0.043, from[1] + 0.013, from[2] + z * d * 0.61 + x * 0.043],
+        [from[0] + x * d, from[1] + 0.038, from[2] + z * d], [bark, litter, i ? leaf : litter], [0, 0.10, 0.14], 1)
+    }
+  }
+  return b.build()
+}
+
+/** Low sedge seed heads with staggered spikelets and a few broad basal leaves. */
+export function sierraBankSeedHeads(far = false): THREE.BufferGeometry {
+  const b = new Builder(0.065)
+  const root = C(0x444838), green = C(0x6f7c58), seed = C(0x9c875c), pale = C(0xb8ab7e)
+  for (let i = 0; i < 3; i++) {
+    const a = [0.41, 1.46, 4.15][i], x = Math.cos(a), z = Math.sin(a)
+    const h = [0.43, 0.31, 0.37][i]
+    const seat = [x * 0.021, -0.04, z * 0.021], head = [x * (0.091 + 0.018 * i), h, z * (0.091 + 0.018 * i)]
+    const end = [head[0] + x * 0.043, h + 0.095, head[2] + z * 0.043]
+    if (far) ribbon(b, seat, head, 0.013, 0.006, root, green, 0, 0.71)
+    else {
+      stem(b, [seat, head], 0.012, 0.004, root, green, { s1: 0.71 })
+      ribbon(b, head, end, 0.009, 0.003, seed, pale, 0.71, 1, { tint: 1 })
+      // Two thin basal blades in place of one broad leaf (#762: no large flat polygons up close).
+      for (const side of [-1, 1]) {
+        const bx = x * 0.16 - z * 0.05 * side, bz = z * 0.16 + x * 0.05 * side
+        b.tri([seat[0] - z * 0.006, seat[1], seat[2] + x * 0.006], [seat[0] + z * 0.006, seat[1], seat[2] - x * 0.006],
+          [bx, h * (0.42 + 0.06 * side), bz], [root, root, green], [0, 0, 0.3], 1)
+      }
+    }
+    const count = far ? 2 : 5
+    for (let j = 0; j < count; j++) {
+      const t = (j + 0.4) / count, side = j % 2 ? -1 : 1
+      const px = head[0] + (end[0] - head[0]) * t, pz = head[2] + (end[2] - head[2]) * t, y = h + 0.095 * t
+      const w = (far ? 0.036 : 0.021 + 0.009 * r01(i * 5 + j, 39)) * (1 - 0.43 * t)
+      b.tri([px, y - 0.017, pz], [px - z * w * side, y + w * 0.32, pz + x * w * side],
+        [px - z * w * side * 0.55 + x * 0.014, y + w * 1.45, pz + x * w * side * 0.55 + z * 0.014],
+        [seed, pale, pale], [0.71 + 0.26 * t, 0.80 + 0.18 * t, 0.87 + 0.13 * t], 1)
+    }
+  }
+  return b.build()
+}
+
+function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
   // The wildflower preview (issue 313): several kinds in pockets in place of the one daisy.
   const wild = wildflowers.value > 0
   const treeLine60 = treeLine * 0.6
@@ -1246,11 +1430,14 @@ function alpineLayers(treeLine: number): LayerSpec[] {
   const treeLine40 = treeLine * 0.4
   const treeLine130 = treeLine * 1.3
   const cushionMaxRoll = wild ? 0.68 : 0.38
+  const fern = shore ? { geometry: sierraFern(), far: sierraFern(true) } : null
   return [
     {
       // Meadow grass in clumps: tall and lush in some regions, short turf in others, with
       // sun-dried gold patches and bare earth showing between clumps.
-      n: 176, spacing: 0.8, shade: true, maxHeight: treeLine, ...grass(7, 0.42, 0x2a5418, 0xa6d060, { width: 0.03 }),
+      n: 176, spacing: 0.8, shade: true, maxHeight: treeLine,
+      ...(shore ? { geometry: sierraMeadowClump(), far: sierraMeadowClump(true), clumps: false, patch: false, region: false }
+        : grass(7, 0.42, 0x2a5418, 0xa6d060, { width: 0.03 })),
       grow(c, h, out) {
         if (c.y > treeLine) return
         const thin = c.y > treeLine60 ? 0.5 * smooth(treeLine60, treeLine, c.y) : 0
@@ -1269,7 +1456,11 @@ function alpineLayers(treeLine: number): LayerSpec[] {
     },
     {
       // Seed-head grasses standing above the turf where the grass is tall.
-      n: 80, spacing: 1.6, clumps: false, flow: false, maxRoll22: 0.55, maxHeight: treeLine85, ...seedGrasses(4, 0.62, 0x8a8a4a, 0xd8d0a0),
+      n: 80, spacing: 1.6, clumps: false, flow: false, maxRoll22: 0.55, maxHeight: treeLine85,
+      ...(shore ? {
+        geometry: sierraBankSeedHeads(), far: sierraBankSeedHeads(true), forestFloor: 'sprig' as const,
+        patch: false, region: false, maxRoll22: 0.30,
+      } : seedGrasses(4, 0.62, 0x8a8a4a, 0xd8d0a0)),
       grow(c, h, out) {
         if (c.y > treeLine85) return
         const roll = unit(h, 22)
@@ -1294,9 +1485,12 @@ function alpineLayers(treeLine: number): LayerSpec[] {
         setTint(out, ALPINE_DAISIES[pick], 0.08, h)
       },
     },
+    // The lake world's shrubs and cushions grow in its undergrowth layer instead (#762).
+    ...((shore ? [] : [
     {
       // Cushion flowers, low and tight, where the grass thins: up toward the tree line.
-      n: 56, spacing: 1.6, geometry: cushion(), pockets: wild, clumps: false, flow: false, maxRoll22: cushionMaxRoll, maxHeight: treeLine115,
+      n: 56, spacing: 1.6, forestFloor: 'low' as const, pockets: wild, clumps: false, flow: false, maxRoll22: cushionMaxRoll, maxHeight: treeLine115,
+      geometry: cushion(),
       grow(c, h, out) {
         if (c.y > treeLine115) return
         const roll = unit(h, 22)
@@ -1310,6 +1504,7 @@ function alpineLayers(treeLine: number): LayerSpec[] {
         setTint(out, ALPINE_CUSHIONS[Math.floor(c.region * 7 + unit(h, 6) * 1.5) % ALPINE_CUSHIONS.length], wild ? 0.2 : 0.1, h)
       },
     },
+    ]) as LayerSpec[]),
     {
       // Lupins: tall spikes in stands where the grass is tall, thickest by the water.
       n: 64, spacing: 3.2, geometry: lupin(), clumps: wild, maxRoll22: wild ? 0.95 : 0.8, maxHeight: treeLine80,
@@ -1340,9 +1535,50 @@ function alpineLayers(treeLine: number): LayerSpec[] {
         setTint(out, LUPINS[own], 0.2, h)
       },
     },
+    // The glacial lake's undergrowth (#762): ferns and low shrubs along grove edges and banks,
+    // litter under the firs. Placement is the glacial cover's own (groundcover.ts); `grow` here
+    // is never called for them.
+    ...(shore ? [{
+      geometry: fern!.geometry, far: fern!.far, forestFloor: 'under' as const, undergrowth: true,
+      // 96 x 1.6 m: out to about 77 m at full reach, so the banks seen across a cove carry their drifts.
+      // Shapes: fern, low shrub (also the dwarf willow, by tint and scale) and cushion. Rushes grow in
+      // the waterline layer. Every shape of a world counts against the merged draw (MAX_COVER_ROWS).
+      n: 96, spacing: 1.6, share: 0.6, shapes: [fern!, { geometry: sierraShrub(), far: sierraShrub(true) }, { geometry: sierraCushion(), far: sierraCushion(true) }],
+      clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.85,
+      grow() {},
+    }, {
+      // Short sward under and between the clumps, out through mid range (128 x 0.4 m: about 26 m at
+      // full reach, scaled by the level's cover.reach).
+      // Shapes: the meadow sward, and near the camera the subalpine heath and sedge turf.
+      n: 128, spacing: 0.4, geometry: sierraSward(), far: sierraSward(true), forestFloor: 'sward' as const, undergrowth: true,
+      shapes: [{ geometry: sierraSward(), far: sierraSward(true) }, { geometry: sierraHeathMat() }], share: 0.95,
+      clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.95,
+      grow() {},
+    }, {
+      // Waterline drifts: dense fern and sedge masses from the water's edge to about 4 m inland,
+      // on a 0.8 m grid that reaches about 45 m, so a bank seen across the water carries them.
+      // 150 x 0.6 m: about 45 m. Below High the drifts are thinned to the old 0.8 m density (groundcover.ts).
+      n: 150, spacing: 0.6, geometry: fern!.geometry, far: fern!.far, forestFloor: 'edge' as const, undergrowth: true,
+      shapes: [fern!, { geometry: sierraRush(), far: sierraRush(true) }], share: 0.7,
+      clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.95,
+      grow() {},
+    }, {
+      // Bank sward: the far sward mat on a coarser grid that reaches the banks seen across a cove
+      // (96 x 0.8 m: about 38 m at full reach). Banks only.
+      // Shapes: the bank sward mat, and the heath and sedge turf of the subalpine and tree-limit bands.
+      n: 96, spacing: 0.8, geometry: sierraSward(true), forestFloor: 'bankSward' as const, undergrowth: true,
+      shapes: [{ geometry: sierraSward(true) }, { geometry: sierraHeathMat() }], share: 0.8,
+      clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.8,
+      grow() {},
+    }, {
+      n: 64, spacing: 1.6, geometry: sierraLitter(), forestFloor: 'litter' as const, undergrowth: true,
+      clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.8,
+      grow() {},
+    }] : []),
     {
       // Stones, scattered and in small fields, more of them toward the heights.
-      n: 48, spacing: 3.2, geometry: stone(), clumps: false, region: false, flow: false, maxRoll22: 0.64,
+      n: 48, spacing: 3.2, geometry: shore ? sierraShingle() : stone(),
+      forestFloor: 'stone', clumps: false, region: false, flow: false, maxRoll22: 0.64,
       grow(c, h, out) {
         const roll = unit(h, 22)
         if (roll > 0.64) return
@@ -1359,7 +1595,12 @@ function alpineLayers(treeLine: number): LayerSpec[] {
   ]
 }
 
-function desertLayers(): LayerSpec[] {
+/**
+ * `sparseOpen`: Desert's own (#763, the owner 17 December 2026: "far too many succulents in the large
+ * open desert sections"): succulents keep to stony shelter and runoff, and the open sand between is
+ * left genuinely bare. Badlands shares these layers as they were.
+ */
+function desertLayers(sparseOpen = false): LayerSpec[] {
   return [
     {
       // Dry grass in clumps with bare sand between, greener by the water.
@@ -1386,7 +1627,26 @@ function desertLayers(): LayerSpec[] {
         setTint(out, unit(h, 4) < 0.6 ? 0xf8ecc8 : 0xe0b890, 0.15, h)
       },
     },
-    {
+    sparseOpen ? {
+      // Succulent rosettes where a succulent finds shelter: in little colonies on stony ground and along
+      // the runoff by water, and only a rare one out on the open sand (#763).
+      n: 80, spacing: 1.6, geometry: rosette(), clumps: false, flow: true,
+      grow(c, h, out) {
+        const roll = unit(h, 22)
+        // Shelter where stone meets sand: the rock mask's margin, not its uniform core, since on Desert
+        // the mask is the massif's whole influence and stays near 1 across its broad slopes.
+        const edge = smooth(0.15, 0.4, c.rock) * (1 - 0.75 * smooth(0.6, 0.9, c.rock))
+        // Runoff by rivers and pools only: near the sea, flow is the low coastal ground itself
+        // (groundcover.ts flowAt), which is open sand, not runoff.
+        const runoff = smooth(0.25, 0.8, c.flow) * smooth(15.8, 17, c.y - seaLevel())
+        const habitat = Math.max(edge, runoff)
+        const base = 0.003 + 0.12 * habitat
+        if (roll > base + 0.22 * habitat) return
+        if (roll > base && roll > base + 0.22 * habitat * smooth(0.3, 0.55, c.region) * smooth(0.45, 0.25, c.patch)) return
+        out.scale = 0.7 + 1.0 * unit(h, 2)
+        setTint(out, unit(h, 4) < 0.5 ? 0xd85a3a : 0xc8a050, 0.15, h)
+      },
+    } : {
       // Succulent rosettes, alone or in little colonies on firmer, rockier ground.
       n: 80, spacing: 1.6, geometry: rosette(), clumps: false, flow: false,
       grow(c, h, out) {
@@ -1584,8 +1844,8 @@ const BARE: Flora = { layers: () => [], shade: 0xffffff }
  */
 export const FLORA: Record<number, Flora> = {
   0: { layers: () => volcanicLayers(EMBERS), shade: 0x4a2a2a },
-  1: { layers: () => desertLayers(), shade: 0xa08a68 },
-  2: { layers: (treeLine) => alpineLayers(treeLine), shade: 0x7a9060 },
+  1: { layers: () => desertLayers(true), shade: 0xa08a68 },
+  2: { layers: alpineLayers, shade: 0x7a9060 },
   3: { layers: () => archipelagoLayers(), shade: 0x6a9058 },
   4: BARE,
   5: { layers: () => volcanicLayers(SEAMS), shade: 0x605a70 },

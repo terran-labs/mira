@@ -478,6 +478,8 @@ export class SpringCaves implements System {
       metalness: 0,
     })
     if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'underwater'
+    // Cave walls keep the per-pixel air (#771).
+    mat.userData.airVolume = false
     const ao = attribute<'float'>('caveAO', 'float')
     const volcanic = attribute<'float'>('volcanic', 'float')
     mat.colorNode = look
@@ -830,6 +832,7 @@ export class SpringCaves implements System {
 
   /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`), materializing deferred caves for approaching players or movers. */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+    if (!Number.isFinite(px) || !Number.isFinite(pz)) return
     this.syncEnabled()
     if (!this.entries.length) return
     if (this.pendingNearestIdx >= 0) this.flushPendingNearest(true)
@@ -1018,7 +1021,8 @@ export class SpringCaves implements System {
   update(dt: number): void {
     if (!this.entries.length) return
     if (this.pendingNearestIdx >= 0) this.flushPendingNearest(true)
-    this.clock.value += dt
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    this.clock.value += safeDt
     this.lavaGlow.value = Math.max(0, Math.min(2, worldSpringCaveGlow.value))
     if (this.caveRock) { this.caveRock.clock.value = this.clock.value; this.caveRock.lavaGlow.value = this.lavaGlow.value }
     this.syncEnabled()

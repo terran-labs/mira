@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu'
 import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN } from '../../core/physics'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import {
-  floraBend, floraLaunch, floraFlip, floraWakeStrength, floraWeaponForce,
+  floraBend, floraLaunch, floraFlip, floraWakeStrength, floraGearForce,
   mushroomSpringPop, mushroomSpringResistance, mushroomSpringUpgrade, mushroomWheelGive, sceneryStemStrength,
 } from '../../../shared/previewParams'
 import {
@@ -30,6 +30,8 @@ export interface FloraPlant {
   /** Pose the drawing: its tilt about the root, and the same as a lean (x, z radians) for a drawing that bends itself. */
   draw(tilt: THREE.Quaternion, lean?: Readonly<{ x: number; z: number }>): void
   visible(): boolean
+  /** Optional edge-triggered callback when a vehicle body first makes physical contact with this plant. */
+  onContact?: (body: RAPIER.RigidBody) => void
 }
 interface Active {
   plant: FloraPlant; hinge: RAPIER.RigidBody; colliders: RAPIER.Collider[]; lean: Lean
@@ -194,8 +196,8 @@ export class SpringFlora {
   impulseByBody(bodyHandle: number, ix: number, iy: number, iz: number, hitY?: number): boolean {
     const entry = this.byHandle.get(bodyHandle)
     if (!entry) return false
-    const weaponScale = floraWeaponForce.value
-    if (!(weaponScale > 0)) return true
+    const gearScale = floraGearForce.value
+    if (!(gearScale > 0)) return true
     const inertia = this.inertiaOf(entry)
     const height = this.heightOf(entry)
     const lever = hitY !== undefined
@@ -216,7 +218,7 @@ export class SpringFlora {
         hz = Math.sin(a) * Math.abs(iy) * 0.35
       }
     }
-    const scale = (weaponScale * lever) / inertia
+    const scale = (gearScale * lever) / inertia
     this.addLeanVel(entry.lean, hx * scale, hz * scale)
     return true
   }
@@ -270,8 +272,14 @@ export class SpringFlora {
   /** Radial blast pushing all active plants within `radius` metres outward from `at`. */
   blast(at: { x: number; y: number; z: number }, radius: number, strength: number): number {
     const list = this.activeList
-    const weaponScale = floraWeaponForce.value
-    if (list.length === 0 || !(radius > 0) || !(strength > 0) || !(weaponScale > 0)) return 0
+    const gearScale = floraGearForce.value
+    if (
+      list.length === 0
+      || !Number.isFinite(at.x + at.y + at.z)
+      || !Number.isFinite(radius) || !(radius > 0)
+      || !Number.isFinite(strength) || !(strength > 0)
+      || !(gearScale > 0)
+    ) return 0
     const rSq = radius * radius, invRSq = 1 / rSq
     const size = this.size, half = this.halfSize
     let count = 0
@@ -295,7 +303,7 @@ export class SpringFlora {
       } else {
         nx = Math.cos(entry.plant.yaw); nz = Math.sin(entry.plant.yaw)
       }
-      const mag = (strength * falloff * weaponScale * 0.85) / this.inertiaOf(entry)
+      const mag = (strength * falloff * gearScale * 0.85) / this.inertiaOf(entry)
       this.addLeanVel(entry.lean, nx * mag, nz * mag)
       count++
     }
@@ -308,8 +316,16 @@ export class SpringFlora {
     range: number, coneCos: number, strength: number,
   ): number {
     const list = this.activeList
-    const weaponScale = floraWeaponForce.value
-    if (list.length === 0 || !(range > 0) || !(strength > 0) || !(weaponScale > 0)) return 0
+    const gearScale = floraGearForce.value
+    if (
+      list.length === 0
+      || !Number.isFinite(origin.x + origin.y + origin.z)
+      || !Number.isFinite(dir.x + dir.y + dir.z)
+      || !Number.isFinite(range) || !(range > 0)
+      || !Number.isFinite(coneCos)
+      || !Number.isFinite(strength) || !(strength > 0)
+      || !(gearScale > 0)
+    ) return 0
     const rangeSq = range * range, invRange = 1 / range
     const size = this.size, half = this.halfSize
     let count = 0
@@ -335,7 +351,7 @@ export class SpringFlora {
       const pSq = px * px + pz * pz
       if (pSq > 1e-6) { const invP = 1 / Math.sqrt(pSq); px *= invP; pz *= invP }
       else { px = outX; pz = outZ }
-      const mag = (strength * falloff * weaponScale * 0.75) / this.inertiaOf(entry)
+      const mag = (strength * falloff * gearScale * 0.75) / this.inertiaOf(entry)
       this.addLeanVel(entry.lean, px * mag, pz * mag)
       count++
     }
@@ -348,7 +364,13 @@ export class SpringFlora {
     range: number, coneCos: number,
   ): (FloraPick & { score: number }) | null {
     const list = this.activeList
-    if (list.length === 0 || !(range > 0)) return null
+    if (
+      list.length === 0
+      || !Number.isFinite(origin.x + origin.y + origin.z)
+      || !Number.isFinite(dir.x + dir.y + dir.z)
+      || !Number.isFinite(range) || !(range > 0)
+      || !Number.isFinite(coneCos)
+    ) return null
     const rangeSq = range * range, invRange = 1 / range
     const size = this.size, half = this.halfSize
     let best: Active | null = null
@@ -474,9 +496,11 @@ export class SpringFlora {
   }
 
   step(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheelsOf?: FloraWheels) {
+    if (!Number.isFinite(dt) || dt < 0 || !body.isValid()) return
     if (!this.hasPlants && this.activeList.length === 0) return
     const p = body.translation(pos)
     const px = p.x, py = p.y, pz = p.z
+    if (!Number.isFinite(px + py + pz)) return
     const size = this.size, half = this.halfSize
     this.wakeNear(px, py, pz, true)
     // Bots and other players wake the plants they reach too (issue 710): a coral a bot meets far
@@ -628,6 +652,7 @@ export class SpringFlora {
           }
         }
         if (touching) {
+          if (!wasTouching) plant.onContact?.(b)
           if (speed < 0) speed = Math.sqrt(v.x * v.x + v.z * v.z)
           if (speed > 0.1) {
             if (bodyMass < 0) bodyMass = b.mass()
@@ -680,9 +705,9 @@ export class SpringFlora {
             // The rebound lift answers the chassis striking the plant; wheels already stand on it.
             // A chained plant gives no launch: its bands stand in the way and bend, as a real plant does.
             if (!chain && !wasTouching && chassisTouch && liftBudget > 0 && (!soft || (entry.popArmed && !smallPopUsed && approachPop > 1))) {
-              const desired = soft
+              const desired = (soft
                 ? Math.min(16, approachPop) * floraLaunch.value * mushroomSpringPop.value
-                : (impact * floraLaunch.value) / resistance
+                : (impact * floraLaunch.value) / resistance) * (mushroom?.pop ?? 1)
               const lift = Math.min(liftBudget, soft ? Math.max(0, desired - Math.max(0, v.y)) : desired)
               liftBudget -= lift
               point.copy(hit.point1).sub(bp).clampLength(0, soft ? 1.25 : 3).multiplyScalar(floraFlip.value).add(bp)
@@ -735,14 +760,29 @@ export class SpringFlora {
             }
             if (entry.yielding && od > 1e-3) { entry.holdX = ox / od * limit; entry.holdZ = oz / od * limit }
           }
-          // A soft chain (a fern stand, issue 710): the body pushes through, held back a little by
-          // the plant's size. Only ever slows, level, at most a twentieth a step.
+          // A soft chain (a fern stand or hydrothermal tube-worm cluster, issue 710): the body pushes
+          // through, held back a little by the plant's size. Only ever slows, level, at most a twentieth a step.
           if (chain && chain.soft) {
             const take = Math.min(0.05, 0.3 * plantChainSoftDrag.value * Math.sqrt(this.inertiaOf(entry)) * dt)
             if (take > 0) {
               if (bodyMass < 0) bodyMass = b.mass()
               impulse.set(-v.x * take * bodyMass, 0, -v.z * take * bodyMass)
               if (Number.isFinite(impulse.x + impulse.z)) b.applyImpulse(impulse, true)
+            }
+            // Keep a touched soft chain bent smoothly away from the hull even when the vehicle is slow
+            // or parked beside it, so stalks never spring straight back through bodywork.
+            const cx = hit.point1.x, cz = hit.point1.z
+            let ox = entry.x - cx, oz = entry.z - cz
+            if (size > 0 && (ox > half || ox < -half)) ox = wrapDelta(cx, entry.x, size)
+            if (size > 0 && (oz > half || oz < -half)) oz = wrapDelta(cz, entry.z, size)
+            let od = Math.hypot(ox, oz)
+            if (od < 0.05) { ox = entry.x - bpx; oz = entry.z - bpz; od = Math.hypot(ox, oz) }
+            if (od < 0.05) { ox = v.x; oz = v.z; od = Math.hypot(ox, oz) }
+            const limit = chain.bend * 0.92
+            if (od > 1e-3 && lean.x * ox + lean.z * oz < limit * od) {
+              const stiffness = (17 * sceneryStemStrength.value + 1) / Math.pow(Math.max(1, chain.height / 4), 0.75)
+              const press = 1.6 * stiffness * chain.bend * dt
+              this.addLeanVel(lean, (ox / od) * press, (oz / od) * press)
             }
           }
           entry.touchingBodies.add(handle)

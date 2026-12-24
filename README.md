@@ -120,10 +120,14 @@ effect at once or after a reload). This table is written from the switch list in
 | `?presentHold=1` | `1` | Draw no new frame while the GPU is still working on the previous one, so the browser never hands back a picture that is still on screen to draw into. Frames skipped this way are counted in the report. | at once |
 | `?presentLate=1` | `1` | Draw the frame into a texture of our own and take the canvas's texture only at the end, filling it with one copy in a submit of its own, instead of taking it first and holding it while the shadows and the scene are drawn. One extra full-screen copy per frame. Installed when the renderer is made; WebGPU only. | after a reload |
 | `?frameCap=30` | `30` | In play, draw at most one frame every 30 milliseconds, about 30 a second, so the browser has longer to finish showing each frame before the next. The governor targets the cap, so the slower frames are not read as a slow device; the Frame rate cap setting offers 30, 60, 90 and the display's maximum without a switch. | at once |
+| `?textures=16` | `16` | Ask the graphics device for no more than the 16 textures per shader every device allows, as a device that grants no more would, so the ground draws with its fallback: three sun shadow cascades at Ultra instead of four. The device is made with the renderer. | after a reload |
 | `?gpuTrace=1` | present, any value | Count live WebGPU texture and buffer bytes exactly, by wrapping every allocation, and add a "Live WebGPU memory (gpuTrace)" line to the report. The wrapping starts with the renderer. | after a reload |
 | `?freeze=1` | `1` | Freeze the quality governor: no level, rung or bot count changes, and the render scale stays fixed. | at once |
+| `?capture=1` | `1` | For filming (tools/cinema.mjs): nothing on the page but the game's picture, no interface glass drawn into it, and a frame clock a tool can step one frame at a time. Remove it from the address to get the interface back. | after a reload |
 | `?ui=flat` | `flat` | Flat interface glass for this visit. The saved choice is kept. | at once |
 | `?blank=1` | `1` | Turn the blank-frame recorder on, with its counter on screen in play and a Test flash button that shows whether the recorder can see frames in this browser. | at once |
+| `?airVolume=0` | `0` | Vehicles, smoke, sparks and small props work out the distance haze, aerial light and fog banks in their own shaders, as the land does, instead of reading them from the shared air volume. Slower to prepare and to draw; for finding a fault in the volume. | after a reload |
+| `?pbrRocks=0` | `0` | Use the procedural granite, talus, lakebed and boulder shaders instead of the lazy-loaded KTX2 PBR terrain packs. | at once |
 | `?frameCanary=1` | `1` | Count WebGPU command buffers the browser accepted but never ran, which shows on screen as a black frame and which Safari reports nowhere, in the same on-screen counter as ?blank=1 and in the report. It starts with the renderer. | after a reload |
 | `?hitchTrace=1` | `1` | Capture extra timing details for long frames. In Settings, open Diagnostics to copy the hitch log or download it as JSON. | after a reload |
 | `?frameProbe=1` | `1` | Read a grid of pixels back from the scene image and from the picture handed to the screen after every frame in play, and count frames where either is black, transparent or not a number, and frames where the sun shadow or exposure values are not finite, in the same on-screen counter as ?blank=1 and in the report. WebGPU only; it starts with the renderer. | after a reload |
@@ -135,7 +139,7 @@ Other switches for this visit:
 
 | Switch | Values | What it does |
 | --- | --- | --- |
-| `?forge=DESTINATION` | `1`, `showcase`, a section or a study listed below | Enter The Forge through the lobby Sun when its portal is enabled. |
+| `?forge=DESTINATION` | `1`, `showcase`, a section or a study listed below | Open SolarForge from an existing direct link. |
 | `?gpudeadline=MS` | milliseconds, `0` waits forever | How long WebGPU startup may take before the game starts WebGL 2 instead. The default is 8000. |
 | `?post=1`, `?post=0` | any other value | Turn the post effects setting on (`0`, `false` and `off` turn it off) for this visit. |
 | `?cinematic=1` | present | The cinematic comparison preset: post effects, ground bounce light, aerial perspective and the terrain material extras. |
@@ -181,7 +185,9 @@ device:
 | `?tune=1` | `1` | A panel of sliders for every "Lobby logo" setting (src/ui/brand/mira/logoTuner.ts, loaded only with this switch). |
 | `?mark=ID`, `?worlds=N` | a candidate mark; a count | Development builds only: a candidate wordmark, and a galaxy crowded with N repeats of each planet. |
 
-Forge links open directly from the main address. Use `?forge=1` or `?forge=showcase` for **In This Build**. An unknown destination also opens In This Build.
+Open SolarForge at `/forge`, or go straight to a section with `/forge?section=vehicles`. From the game, the Sun still opens SolarForge and brings you back to the Galaxy when you close it.
+
+Existing `/?forge=…` links still work. Use `?forge=1` or `?forge=showcase` for **In This Build**. An unknown destination also opens In This Build.
 
 | Destination | Opens |
 | --- | --- |

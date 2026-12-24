@@ -25,6 +25,11 @@ export const COMPARE_ALL = 'lineup'
 export const compareOnly: ReadonlySet<string> = new Set([COMPARE_ALL])
 
 const PLURAL: Record<string, string> = { buggy: 'buggies', hovercraft: 'hovercrafts', hover: 'hovercrafts', jet: 'jets', tank: 'tanks' }
+const STUDY_SUFFIX: Record<string, string> = {
+  archive: 'earlier rounds',
+  fit: 'generated fit',
+  shape: 'shape editor',
+}
 /** 'buggy' gives 'Future buggies'; an unknown family just gains an s. */
 export function futureTitle(family: string): string {
   const word = family.split('-')[0]
@@ -51,8 +56,10 @@ export function present(exhibits: LabExhibit[]): LabExhibit[] {
       const title = futureTitle(e.family ?? e.id)
       const seen = titles.get(title) ?? 0
       titles.set(title, seen + 1)
-      // A second exhibit for the same vehicle holds its older rounds.
-      e.title = seen ? `${title}: earlier rounds` : title
+      // Additional exhibits for the same vehicle keep distinct labels instead of duplicating "earlier rounds".
+      const slug = e.id.includes('-') ? e.id.slice(e.id.indexOf('-') + 1) : ''
+      const suffix = STUDY_SUFFIX[slug] ?? (seen === 1 ? 'earlier rounds' : slug.replace(/-/g, ' ') || `round ${seen + 1}`)
+      e.title = seen ? `${title}: ${suffix}` : title
       e.section = FUTURE
     }
   }

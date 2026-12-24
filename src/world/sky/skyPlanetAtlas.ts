@@ -9,7 +9,9 @@
  */
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../shared/params'
+import { canonicalSeed } from '../../../shared/publicWorldIdentity'
 import { qualityLevel } from '../../core/quality'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { paintPlanetMap } from '../planetMap'
 import { planetById } from '../planets'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
@@ -73,7 +75,9 @@ export function skyBodyStyleForId(id: string | undefined): SkyBodyStyle {
 export function buildSkyPlanetTile(baseId: string): Uint8Array | null {
   const recipe = planetById(baseId)
   if (!recipe) return null
-  const map = paintPlanetMap(recipe.id, seedForRecipe(recipe.id), SKY_TILE_W, SKY_TILE_H, {}, SKY_TILE_TERRAIN_RES)
+  // The visible Glacial is the canonical world, so show the same glacier fields as its lobby globe.
+  const seed = recipe.id === 'ice' ? canonicalSeed(recipe.id) : seedForRecipe(recipe.id)
+  const map = paintPlanetMap(recipe.id, seed, SKY_TILE_W, SKY_TILE_H, {}, SKY_TILE_TERRAIN_RES)
   const out = new Uint8Array(SKY_TILE_W * SKY_TILE_H * 4)
   const src = map.data
   const isLava = recipe.values['world.seaKind'] === 0
@@ -93,6 +97,7 @@ export function buildSkyPlanetTile(baseId: string): Uint8Array | null {
   return out
 }
 
+const MAX_SKY_TILE_CACHE = 32
 const tileCache = new Map<string, Uint8Array | null>()
 
 export class SkyPlanetAtlas {
@@ -128,6 +133,10 @@ export class SkyPlanetAtlas {
       if (budget.remaining <= 0) return -1
       budget.remaining--
       tile = buildSkyPlanetTile(base)
+      if (tileCache.size >= MAX_SKY_TILE_CACHE) {
+        const oldest = tileCache.keys().next().value
+        if (oldest !== undefined) tileCache.delete(oldest)
+      }
       tileCache.set(base, tile)
     }
     if (!tile) return -1
@@ -153,6 +162,6 @@ export class SkyPlanetAtlas {
   }
 
   dispose(): void {
-    this.texture.dispose()
+    deferTextureDispose(this.texture)
   }
 }

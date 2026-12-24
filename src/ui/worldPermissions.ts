@@ -1,5 +1,5 @@
 import { params } from '../../shared/params'
-export interface HostControls { readonly connected?: boolean; readonly isHost: boolean; readonly locked: boolean; readonly canEditWorld: boolean; setLocked(value: boolean): boolean | void; resetWorld?(): boolean }
+export interface HostControls { readonly connected?: boolean; readonly room?: string; readonly actualRoomName?: string | null; readonly isHost: boolean; readonly locked: boolean; readonly canEditWorld: boolean; setLocked(value: boolean): boolean | void; resetWorld?(): boolean }
 export function hostControls(): HostControls | undefined {
   return (window as unknown as { miraNet?: HostControls }).miraNet
 }

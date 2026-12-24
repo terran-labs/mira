@@ -33,6 +33,9 @@ const tapPlanet = async page => {
   })
   assert.ok(id, 'current planet control focused')
   await page.keyboard.press('Enter')
+  const enter = page.locator('.planet-card.is-pinned.is-shown .pc-enter')
+  await enter.waitFor({ state: 'visible', timeout: 5000 })
+  await enter.click()
 }
 const entered = (page, what) => waitForState(page, what, () => window.mira?.shell?.playing && !window.mira.shell.transitioning && window.mira.game.tick > 10, undefined, 180)
 const line = page => page.evaluate(() => { const l = document.querySelector('.entry-wait'); return l ? { text: l.querySelector('span').textContent, retry: !l.querySelector('button').hidden } : null })

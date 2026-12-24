@@ -132,6 +132,7 @@ export class PlayerPanel {
   private pinned = false
   private hoverTimer = 0
   private leaveTimer = 0
+  private readonly traitTouchTimers = new Map<HTMLElement, number>()
   /**
    * Hover opens only after the pointer has really moved since the panel last closed: closing
    * uncovers rows under a still cursor, and the browser's synthetic hover on them must not
@@ -144,6 +145,7 @@ export class PlayerPanel {
   private resets = new Map<BotTrait, ResetButton>()
   private resetAll: ResetAllButton | null = null
   private readonly hoverMedia = typeof matchMedia === 'function' ? matchMedia('(hover: hover)') : null
+  private readonly abort = new AbortController()
   private subEl: HTMLElement | null = null
   private closeBtnEl: HTMLButtonElement | null = null
   private factDeviceEl: HTMLElement | null = null
@@ -163,6 +165,7 @@ export class PlayerPanel {
     // The cards' CSS glass face (glass.css), for a surface the Liquid shader does not draw.
     el.dataset.glassSurface = 'scroll'
     el.hidden = true
+    el.tabIndex = -1
     el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'false')
     this.body.className = 'pp-body'
     this.arrow.className = 'pp-arrow'; this.arrow.setAttribute('aria-hidden', 'true')
@@ -175,15 +178,16 @@ export class PlayerPanel {
     el.addEventListener('focusin', () => { this.pinned = true })
     el.addEventListener('pointerup', () => { this.dragging = false })
     this.dialog = new EjectDialog(host, actions.ejectVisibilityChanged)
+    const signal = this.abort.signal
     document.addEventListener('pointerdown', event => {
       if (el.hidden || this.dialog.open) return
       const target = event.target as Element
       // The row's own click toggles (pick); anything else outside closes, returning focus.
       if (el.contains(target) || target.closest?.('.score-row.is-rich')) return
       this.close(false)
-    }, { capture: true })
-    window.addEventListener('resize', () => { if (!el.hidden) this.place() })
-    document.addEventListener('pointermove', event => { if (event.movementX || event.movementY) this.hoverArmed = true }, { passive: true })
+    }, { capture: true, signal })
+    window.addEventListener('resize', () => { if (!el.hidden) this.place() }, { signal })
+    document.addEventListener('pointermove', event => { if (event.movementX || event.movementY) this.hoverArmed = true }, { passive: true, signal })
   }
 
   get openId(): number | null { return this.id }
@@ -213,7 +217,7 @@ export class PlayerPanel {
       return
     }
     if (!this.show(id, anchor, true)) return
-    if (keyboard) this.closeBtnEl?.focus()
+    if (keyboard) this.element.focus?.({ preventScroll: true })
   }
 
   /** The mouse came onto a row (Scoreboard): open its tooltip after a rest, or at once when one is showing. */
@@ -251,8 +255,9 @@ export class PlayerPanel {
   }
 
   /** The roster changed: refresh what is shown, or close when that player has gone. */
-  update(players: readonly SessionPlayer[] | undefined, anchorFor: (id: number) => HTMLButtonElement | null): void {
+  update(players: readonly SessionPlayer[] | undefined, anchorFor: (id: number) => HTMLButtonElement | null, preserveOnDisconnect = false): void {
     if (this.id === null || this.element.hidden) return
+    if (players === undefined && preserveOnDisconnect) return
     const player = players?.find(p => p.id === this.id)
     if (!player) { this.close(false); return }
     this.player = player
@@ -609,8 +614,20 @@ export class PlayerPanel {
       row.append(label, out, reset.element, input, says)
       this.traitControls.set(trait.key, { input, out })
       // On touch, nothing hovers: the reset writes the default under its arrow while the row is touched.
-      row.addEventListener('pointerdown', event => { if (event.pointerType === 'touch') row.classList.add('is-selected') })
-      for (const type of ['pointerup', 'pointercancel'] as const) row.addEventListener(type, () => window.setTimeout(() => row.classList.remove('is-selected'), 1500))
+      row.addEventListener('pointerdown', event => {
+        if (event.pointerType !== 'touch') return
+        const prev = this.traitTouchTimers.get(row)
+        if (prev !== undefined) { clearTimeout(prev); this.traitTouchTimers.delete(row) }
+        row.classList.add('is-selected')
+      })
+      for (const type of ['pointerup', 'pointercancel'] as const) row.addEventListener(type, () => {
+        const prev = this.traitTouchTimers.get(row)
+        if (prev !== undefined) clearTimeout(prev)
+        this.traitTouchTimers.set(row, window.setTimeout(() => {
+          this.traitTouchTimers.delete(row)
+          row.classList.remove('is-selected')
+        }, 1500))
+      })
       section.append(row)
     }
     return section
@@ -668,5 +685,22 @@ export class PlayerPanel {
       this.resetAll.count(traits.overridden.length)
       if (!mod.ok) this.resetAll.element.disabled = true
     }
+  }
+
+  dispose(): void {
+    this.close(false)
+    clearTimeout(this.hoverTimer); clearTimeout(this.leaveTimer)
+    this.hoverTimer = 0; this.leaveTimer = 0
+    if (this.traitTouchTimers) {
+      for (const timer of this.traitTouchTimers.values()) clearTimeout(timer)
+      this.traitTouchTimers.clear()
+    }
+    this.abort.abort()
+    this.dialog.dispose()
+    this.resets.clear()
+    this.traitControls.clear()
+    this.muteBtns.length = 0
+    this.vehicleBtns.length = 0
+    this.element.remove()
   }
 }

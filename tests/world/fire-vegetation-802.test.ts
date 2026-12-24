@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest'
+import { Scene, Vector3, type WebGPURenderer } from 'three/webgpu'
+import { wrapDistance } from '../../shared/wrap'
+import { PLANETS } from '../../src/world/planets'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { materializationPointOf } from '../../src/world/terrain/spawn'
+import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
+import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
+import { bankAt, type BankSources } from '../../src/world/terrain/lavaBanks'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { fireSites } from '../../src/world/terrain/fireFlora/layout'
+import { createFireFlora } from '../../src/world/terrain/fireFlora/FireFlora'
+import { grow, species } from '../../src/world/terrain/fireFlora/plants'
+import { fireLevels } from '../../src/world/terrain/fireFlora/mips'
+
+describe('Fire vegetation (#802)', () => {
+  it('allocates no scene or atlas resources outside Fire', () => {
+    const sampler = { data: { settings: { look: 1 } } } as HeightSampler
+    const scene = new Scene()
+    // No DOM or GPU in this test. Painting or baking anything would fail.
+    expect(
+      createFireFlora(
+        scene,
+        {} as WebGPURenderer,
+        sampler,
+        () => 0,
+        { worldSize: 0, discs: [], strips: [] },
+        new Vector3(),
+      ),
+    ).toBeNull()
+    expect(scene.children).toHaveLength(0)
+  })
+  it('plants all four species on dry land clear of roads, lava, bases, pads and mouths', () => {
+    const settings = settingsForRecipe(PLANETS.find((p) => p.id === 'volcanic')!)
+    const data = generateTerrain(1, settings)
+    const sampler = new HeightSampler(data)
+    const { lava, size } = data
+    const banks: BankSources = {
+      worldSize: size,
+      strips: lava.rivers.map((r) => ({ points: r.points, half: r.width * 0.5 })),
+      discs: [...lava.pools, ...(lava.lake ? [lava.lake] : [])],
+    }
+    const liquid = (x: number, z: number) => lavaSurfaceAt(lava, x, z, 0)
+    const sites = fireSites(sampler, liquid, banks)
+    expect(new Set(sites.map((s) => s.kind))).toEqual(new Set(species))
+    expect(sites).toEqual(fireSites(sampler, liquid, banks))
+    const occupied = structuralOccupancy(data)
+    const pads = [...data.layout.spawns, materializationPointOf(sampler)]
+    const hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
+    const v = data.layout.volcano
+    expect(
+      sites.find(({ x, y, z }) => {
+        const distance = (p: { x: number; z: number }) => wrapDistance(x, z, p.x, p.z, size)
+        return (
+          !(y > liquid(x, z)) ||
+          occupied.overlaps(x, z, 2) ||
+          nearCavern(data, x, z, 5) ||
+          bankAt(banks, x, z, 4, hit) ||
+          pads.some((p) => distance(p) < 38) ||
+          distance(v) < v.calderaRadius ||
+          data.caves?.some((c) => distance(c) < c.clearRadius) ||
+          data.spaceBases?.some((b) => distance(b) < Math.max(b.footprintRadius, b.gradeRadius ?? 0))
+        )
+      }),
+    ).toBeUndefined()
+    expect(sites.some((p) => bankAt(banks, p.x, p.z, 35, hit))).toBe(true)
+  })
+  it('preserves sparse foliage at cutout distance without darkening exposed edges', () => {
+    const w = 32,
+      h = 16,
+      data = new Uint8Array(w * h * 4)
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x += 4) {
+        // One opaque sample in each 4 by 4 patch of foliage.
+        if (y % 4 === 0) data.set([255, 155, 55, 255], 4 * (y * w + x))
+      }
+    const mip = fireLevels(data, w, h)[1]
+    expect(mip.data[3]).toBeGreaterThanOrEqual(128)
+    expect(mip.data[0]).toBe(255)
+    expect(mip.data[7]).toBe(0)
+  })
+  it.each(species)('%s stays inside the mesh and vertex buffer limits', (kind) => {
+    for (const lod of [0, 1, 2] as const) {
+      const g = grow(kind, lod, 802)
+      expect(g.index!.count / 3).toBeLessThanOrEqual([12000, 3200, 450][lod])
+      expect(Object.keys(g.attributes).length + 1).toBeLessThanOrEqual(8)
+      expect(g.boundingSphere!.radius).toBeGreaterThan(0)
+      for (const a of Object.values(g.attributes)) expect(a.array.every(Number.isFinite)).toBe(true)
+      g.dispose()
+    }
+  })
+})

@@ -1,3 +1,4 @@
+// browser-checks: skip (standalone CLI tool requiring explicit <origin> and <output-dir> arguments)
 // Usage: node tests/ui/lobby-twin-routing.mjs <origin> <output-dir>
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -55,6 +56,35 @@ async function openLobby(page, url) {
     document.querySelector('.mira-shell.galaxy-open') && !window.mira.shell.galaxy?.opening &&
       document.querySelector('.galaxy-private-caption:not([hidden])')?.getClientRects().length > 0,
   undefined, 60)
+}
+
+async function orbitToPrivateCaption(page, recipe, onScreen = true) {
+  const isReady = () => page.evaluate(({ recipe, onScreen }) => {
+    const button = document.querySelector(`button.galaxy-private-caption[data-twin-for="${recipe}"]`)
+    if (!button || button.tabIndex < 0 || button.closest('[hidden], [inert], .is-suppressed') ||
+        getComputedStyle(button).visibility !== 'visible') return false
+    const box = button.getBoundingClientRect()
+    if (box.width <= 0 || box.height <= 0) return false
+    if (!onScreen) return true
+    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+    return box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
+      button.contains(hit)
+  }, { recipe, onScreen })
+  if (await isReady()) return
+  // Held-still 3D lobbies (reduced motion or Minimal gfx=0) stop orbiting once settled;
+  // if the target planet's private caption landed suppressed behind the star or another
+  // caption on reload, orbit (and if needed zoom) the view just as a player does until it clears.
+  for (let pass = 0; pass < 2; pass++) {
+    for (let turn = 0; turn < 28; turn++) {
+      for (let k = 0; k < 3; k++) await page.keyboard.press('ArrowRight')
+      await page.waitForTimeout(140)
+      if (await isReady()) return
+    }
+    await page.keyboard.press('+')
+    await page.keyboard.press('+')
+    await page.waitForTimeout(160)
+    if (await isReady()) return
+  }
 }
 
 async function controls(page, recipe, onScreen = true, actions = ['public', 'private']) {
@@ -254,9 +284,14 @@ try {
 
   step = 'desktop Public tap'
   await publicTarget.public.click()
-  await host.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
+  const publicEnter = host.locator('.biome-banner:not([hidden]) .biome-banner-new, .planet-card.is-pinned.is-shown .pc-enter').first()
+  await publicEnter.waitFor({ state: 'visible' })
+  const anchorRow = host.locator(`.biome-banner:not([hidden]) button[data-room="public-${publicTarget.recipe}"]`).first()
+  if (await anchorRow.isVisible()) await anchorRow.click()
+  else await publicEnter.click()
   const publicWelcome = await joined(host, hostWelcomes, 0, step)
-  assert.equal(publicWelcome.room, `public-${publicTarget.recipe}`, "Public tap welcomed into that planet's public room")
+  const expectedPublicRoom = new RegExp(`^public-${publicTarget.recipe}(?:#[1-9][0-9]{0,3}(?:~[0-9a-f-]{36})?)?$`)
+  assert.match(publicWelcome.room, expectedPublicRoom, "Public tap welcomed into that planet's public room")
   await capture(host, 'desktop-public')
 
   step = 'desktop first Private tap'
@@ -282,6 +317,7 @@ try {
     return `${recipe}.${preview.seed}${preview.nameSeed ? `~world.nameSeed=${preview.nameSeed}` : ''}`
   }, privateTarget.recipe)
   assert.notEqual(previewCode, world, 'the new lobby preview differs from the saved invite world')
+  await orbitToPrivateCaption(host, privateTarget.recipe, true)
   await (await controls(host, privateTarget.recipe, true, ['private'])).private.click()
   await host.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
   const reused = await joined(host, hostWelcomes, 2, step)
@@ -355,6 +391,7 @@ try {
   await capture(guest, 'phone-minimal-twins')
 
   step = 'phone deliberately makes its own private twin'
+  await orbitToPrivateCaption(guest, privateTarget.recipe, false)
   await (await controls(guest, privateTarget.recipe, false, ['private'])).private.tap()
   await guest.locator('.planet-card.is-pinned.is-shown .pc-enter').tap()
   const independent = await joined(guest, guestWelcomes, 1, step)

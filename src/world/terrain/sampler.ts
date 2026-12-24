@@ -47,6 +47,7 @@ export class HeightSampler {
   }
 
   heightAt(x: number, z: number): number {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return 0
     const data = this.data
     if (data !== this._data) this._sync(data)
     const half = this._half
@@ -55,12 +56,12 @@ export class HeightSampler {
     const wz = z >= -half && z < half ? z : wrapCoord(z, this._size)
     const gx = (wx + half) * invCell
     const gz = (wz + half) * invCell
-    // Rounding can land exactly on the far edge; the last cell covers it.
+    // Rounding can land just outside [0, maxIdx]; clamp both bounds so grid reads never underflow.
     const maxIdx = this._maxIdx
-    const ix = gx >= 0 ? (gx > maxIdx ? maxIdx : gx | 0) : Math.floor(gx)
-    const iz = gz >= 0 ? (gz > maxIdx ? maxIdx : gz | 0) : Math.floor(gz)
-    const fx = gx - ix
-    const fz = gz - iz
+    const ix = gx <= 0 ? 0 : gx > maxIdx ? maxIdx : gx | 0
+    const iz = gz <= 0 ? 0 : gz > maxIdx ? maxIdx : gz | 0
+    const fx = gx <= 0 ? 0 : gx > maxIdx + 1 ? 1 : gx - ix
+    const fz = gz <= 0 ? 0 : gz > maxIdx + 1 ? 1 : gz - iz
     const h = this._heights
     const n = this._n
     const i = iz * n + ix
@@ -76,6 +77,10 @@ export class HeightSampler {
 
   /** Face normal of the collider triangle under (x, z). */
   normalAt<T extends Vec3Like>(x: number, z: number, out: T): T {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) {
+      out.x = 0; out.y = 1; out.z = 0
+      return out
+    }
     const data = this.data
     if (data !== this._data) this._sync(data)
     const c = this._cell
@@ -86,10 +91,10 @@ export class HeightSampler {
     const gx = (wx + half) * invCell
     const gz = (wz + half) * invCell
     const maxIdx = this._maxIdx
-    const ix = gx >= 0 ? (gx > maxIdx ? maxIdx : gx | 0) : Math.floor(gx)
-    const iz = gz >= 0 ? (gz > maxIdx ? maxIdx : gz | 0) : Math.floor(gz)
-    const fx = gx - ix
-    const fz = gz - iz
+    const ix = gx <= 0 ? 0 : gx > maxIdx ? maxIdx : gx | 0
+    const iz = gz <= 0 ? 0 : gz > maxIdx ? maxIdx : gz | 0
+    const fx = gx <= 0 ? 0 : gx > maxIdx + 1 ? 1 : gx - ix
+    const fz = gz <= 0 ? 0 : gz > maxIdx + 1 ? 1 : gz - iz
     const h = this._heights
     const n = this._n
     const i = iz * n + ix
@@ -113,6 +118,10 @@ export class HeightSampler {
 
   /** Combined height and collider-triangle face normal in a single grid lookup (zero allocations). */
   heightAndNormalAt<T extends Vec3Like>(x: number, z: number, out: T): number {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) {
+      out.x = 0; out.y = 1; out.z = 0
+      return 0
+    }
     const data = this.data
     if (data !== this._data) this._sync(data)
     const c = this._cell
@@ -123,10 +132,10 @@ export class HeightSampler {
     const gx = (wx + half) * invCell
     const gz = (wz + half) * invCell
     const maxIdx = this._maxIdx
-    const ix = gx >= 0 ? (gx > maxIdx ? maxIdx : gx | 0) : Math.floor(gx)
-    const iz = gz >= 0 ? (gz > maxIdx ? maxIdx : gz | 0) : Math.floor(gz)
-    const fx = gx - ix
-    const fz = gz - iz
+    const ix = gx <= 0 ? 0 : gx > maxIdx ? maxIdx : gx | 0
+    const iz = gz <= 0 ? 0 : gz > maxIdx ? maxIdx : gz | 0
+    const fx = gx <= 0 ? 0 : gx > maxIdx + 1 ? 1 : gx - ix
+    const fz = gz <= 0 ? 0 : gz > maxIdx + 1 ? 1 : gz - iz
     const h = this._heights
     const n = this._n
     const i = iz * n + ix
@@ -158,9 +167,10 @@ export class HeightSampler {
     const data = this.data
     if (data !== this._data) this._sync(data)
     const n = this._n
-    ix = ix < 0 ? 0 : ix >= n ? n - 1 : ix
-    iz = iz < 0 ? 0 : iz >= n ? n - 1 : iz
-    return this._heights[iz * n + ix]
+    if (!(n > 0)) return 0
+    const cx = Number.isFinite(ix) ? (ix < 0 ? 0 : ix >= n ? n - 1 : ix | 0) : 0
+    const cz = Number.isFinite(iz) ? (iz < 0 ? 0 : iz >= n ? n - 1 : iz | 0) : 0
+    return this._heights[cz * n + cx]
   }
 }
 

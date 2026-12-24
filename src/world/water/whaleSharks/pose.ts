@@ -415,17 +415,21 @@ function ringSlots(fam: WhaleSharkFamily, leg: WhaleSharkLeg): Float64Array {
  * During a meeting, where the partner family's members are at this moment, before their own
  * separation: what this family keeps clear of. Null when not meeting.
  */
-function partnerAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: number): { at: Placed[]; index: number } | null {
+function partnerAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: number): { at: Placed[]; index: number; weight: number } | null {
   const k = legIndexAt(fam, tau), L = fam.legs.length
   let meeting: WhaleSharkLeg | null = null
+  let weight = 0
   for (const leg of [fam.legs[k], fam.legs[(k - 1 + L) % L], fam.legs[(k + 1) % L]]) {
-    if (leg.kind === 'linger' && leg.partner >= 0 && ringWindow(plan, leg, tau) > 0) { meeting = leg; break }
+    if (leg.kind === 'linger' && leg.partner >= 0) {
+      const w = ringWindow(plan, leg, tau)
+      if (w > weight) { meeting = leg; weight = w }
+    }
   }
-  if (!meeting) return null
+  if (!meeting || weight <= 0) return null
   const other = plan.families[meeting.partner]
   if (!other) return null
   const otau = cycleTime(plan, other, t)
-  return { at: other.members.map((_, mi) => { const p = newPlaced(); placeAt(plan, other, mi, otau, t, null, p); return p }), index: meeting.partner }
+  return { at: other.members.map((_, mi) => { const p = newPlaced(); placeAt(plan, other, mi, otau, t, null, p); return p }), index: meeting.partner, weight }
 }
 
 function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: number, interest: WhaleSharkInterest | null): Placed[] {
@@ -461,18 +465,24 @@ function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: n
         const need = 0.13 * (Li + Lj) + 1.5
         if (across >= need) continue
         const push = 0.5 * (need - across) * w
-        // Apart along their whole separation: it turns smoothly as a ring turns, where its
-        // sideways part alone would flip each time two members line up along the heading.
+        // Apart along their whole separation: blend in a deterministic vertical pass-over bias
+        // as dl -> 0 so two sharks crossing paths during a ring exit glide smoothly over/under
+        // each other instead of flipping dx/dl by 180 degrees in one frame (#717).
         const dl = Math.sqrt(dx * dx + dy * dy + dz * dz)
+        const passBias = (i < j ? 1 : -1) * smooth(need * 0.85, 0, dl) * (need * 0.5)
+        const dyEff = dy + passBias
+        const dlEff = Math.sqrt(dx * dx + dyEff * dyEff + dz * dz)
         let ux: number, uy: number, uz: number
-        if (dl > 1e-6) { ux = dx / dl; uy = dy / dl; uz = dz / dl } else { ux = 0; uy = 1; uz = 0 }
+        if (dlEff > 1e-6) { ux = dx / dlEff; uy = dyEff / dlEff; uz = dz / dlEff } else { ux = 0; uy = 1; uz = 0 }
         shift[i * 3] += ux * push; shift[i * 3 + 1] += uy * push; shift[i * 3 + 2] += uz * push
         shift[j * 3] -= ux * push; shift[j * 3 + 1] -= uy * push; shift[j * 3 + 2] -= uz * push
       }
     }
     // A meeting partner's members: this family moves its whole share clear of them (the
-    // partner does the same from its side, so the two make room together).
-    if (others) {
+    // partner does the same from its side, so the two make room together), scaled smoothly
+    // by `partner.weight` so separation never snaps off in one frame when `ringWindow` hits 0.
+    if (others && partner) {
+      const pw = partner.weight
       for (let i = 0; i < n; i++) {
         const me = all[i], Li = fam.members[i].length
         for (let j = 0; j < others.length; j++) {
@@ -481,7 +491,7 @@ function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: n
           const dl = Math.sqrt(dx * dx + dy * dy + dz * dz)
           const need = 0.5 * (Li + Lj) * 0.7 + 1.5
           if (dl >= need) continue
-          const push = 0.5 * (need - dl) * smooth(need, need * 0.5, dl) * 2
+          const push = 0.5 * (need - dl) * smooth(need, need * 0.5, dl) * 2 * pw
           if (dl > 1e-6) { shift[i * 3] += dx / dl * push * 0.5; shift[i * 3 + 1] += dy / dl * push * 0.5; shift[i * 3 + 2] += dz / dl * push * 0.5 }
         }
       }
@@ -607,6 +617,8 @@ export class WhaleSharkClock {
     const step = Math.min(0.25, Math.max(0, Number.isFinite(dt) ? dt : 0))
     if (!Number.isFinite(room)) return this.t
     if (!Number.isFinite(this.t)) { this.t = room; this.rate = 1; return this.t }
+    // Never snap to a live room clock on a zero-dt paused or capture frame (#796).
+    if (step <= 0) return this.t
     const gap = room - (this.t + step)
     if (!towed && Math.abs(gap) > WhaleSharkClock.SNAP_GAP) { this.t = room; this.rate = 1; return this.t }
     // Close the gap over about eight seconds, within the rate limits.

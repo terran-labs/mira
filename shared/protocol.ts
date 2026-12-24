@@ -14,10 +14,22 @@ import { MAX_WORLD_VEHICLES, params } from './params'
 import type { ReportReasonId, ReportStatus } from './report'
 import { MAX_VOICE_JSON_BYTES, VOICE_SDP_MESSAGES, type VoiceChannel, type VoiceEndReason, type VoiceIceServer } from './voice'
 import { wrapDistance } from './wrap'
+import type { CreatureEventWire } from './creatureEvents'
 
 export { MAX_WORLD_VEHICLES }
 
 export const PROTOCOL_VERSION = 2
+
+/**
+ * A Mira release as a client names it to the room server (/ws?rel=): the calendar version,
+ * with or without its leading v. Every release may change terrain or vehicle tuning, so two
+ * releases can disagree about where the same vehicle is. Players therefore share a room only
+ * with players on the same release (the owner, 10 December 2026, #836). Returns the bare
+ * version, or null for anything else (a development build has none).
+ */
+export function releaseOf(value: string | null | undefined): string | null {
+  return value ? (/^v?(\d{1,4}\.\d{1,4}\.\d{1,6})$/.exec(value.trim())?.[1] ?? null) : null
+}
 /** Close code: this player's place was taken over by a newer connection with its secret. */
 export const CLOSE_REPLACED = 4003
 /**
@@ -29,6 +41,12 @@ export const CLOSE_BUSY = 4005
 export const CLOSE_EJECTED = 4006
 /** An exact public destination emptied or its address could not be resolved. */
 export const CLOSE_ROOM_UNAVAILABLE = 4007
+/**
+ * The room turned this socket away over its release (#836): the Worker that routed it was a
+ * build behind or ahead of the room. No client handles it specially, old or new: the ordinary
+ * reconnect reaches a Worker that agrees with the room.
+ */
+export const CLOSE_RELEASE = 4008
 /** How long an eject keeps someone out of that one world (server/banish.ts). */
 export type BanishChoice = 'none' | '5m' | '30m' | '24h' | 'permanent'
 
@@ -118,6 +136,8 @@ export const FLAG_ZORB = 16
  */
 export const FLAG_USER_PAUSE = 32
 const FLAG_HOVER_SUB = 64
+/** The sender snapped across a discontinuity (Portal Gun transit or teleport): do not lerp from the previous state. */
+export const FLAG_TELEPORT = 128
 
 /**
  * Layout of a state record. The player id slot is written as 0 by the sender and
@@ -163,8 +183,14 @@ export interface WireState {
   userPaused?: boolean
   /** True for a bot state (kind BIN_BOT_STATE). */
   bot?: boolean
-  /** Actual hovercraft mode, independent of the special button's press latch. */
+  /**
+   * One bit the sender's vehicle kind gives its meaning. Hovercraft: its actual submarine mode,
+   * independent of the special button's press latch. Rey: waving (#889). Other kinds leave it
+   * clear, and a receiver that does not know a kind's meaning ignores it.
+   */
   hoverSub?: boolean
+  /** Discontinuous snap (Portal Gun transit or teleport): do not interpolate from the previous state. */
+  teleported?: boolean
 }
 
 const clampAxis = (n: number) => Math.max(-AXIS_SCALE, Math.min(AXIS_SCALE, Math.round((Number.isFinite(n) ? n : 0) * AXIS_SCALE)))
@@ -184,11 +210,16 @@ export function encodeState(s: WireState, out?: Uint8Array): Uint8Array {
   dv.setInt8(O_IN + 1, clampAxis(inp.y))
   dv.setInt8(O_IN + 2, clampAxis(inp.z))
   dv.setInt8(O_IN + 3, clampAxis(inp.w))
-  dv.setUint8(O_FLAGS, (inp.brakes ? FLAG_BRAKES : 0) | (inp.special ? FLAG_SPECIAL : 0) | (inp.fire ? FLAG_FIRE : 0) | (s.paused ? FLAG_PAUSED : 0) | (s.paused && s.userPaused ? FLAG_USER_PAUSE : 0) | (inp.zorb ? FLAG_ZORB : 0) | (s.hoverSub ? FLAG_HOVER_SUB : 0))
+  dv.setUint8(O_FLAGS, (inp.brakes ? FLAG_BRAKES : 0) | (inp.special ? FLAG_SPECIAL : 0) | (inp.fire ? FLAG_FIRE : 0) | (s.paused ? FLAG_PAUSED : 0) | (s.paused && s.userPaused ? FLAG_USER_PAUSE : 0) | (inp.zorb ? FLAG_ZORB : 0) | (s.hoverSub ? FLAG_HOVER_SUB : 0) | (s.teleported ? FLAG_TELEPORT : 0))
   return buf
 }
 
-/** Decode a state record. Returns null if it is malformed or holds non finite numbers. */
+const MAX_STATE_TIME = 1e12
+const MAX_STATE_POS = 1e5
+const MAX_STATE_VEL = 1e5
+const MAX_STATE_ANGVEL = 1e3
+
+/** Decode a state record. Returns null if it is malformed or holds non finite or out-of-range numbers. */
 export function decodeState(data: ArrayBuffer | Uint8Array): WireState | null {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
   if (bytes.byteLength !== STATE_BYTES) return null
@@ -197,16 +228,25 @@ export function decodeState(data: ArrayBuffer | Uint8Array): WireState | null {
   if (kind !== BIN_STATE && kind !== BIN_BOT_STATE) return null
   const t = dv.getFloat64(O_T, true)
   const px = dv.getFloat32(O_P, true), py = dv.getFloat32(O_P + 4, true), pz = dv.getFloat32(O_P + 8, true)
-  const qx = dv.getFloat32(O_Q, true), qy = dv.getFloat32(O_Q + 4, true), qz = dv.getFloat32(O_Q + 8, true), qw = dv.getFloat32(O_Q + 12, true)
+  let qx = dv.getFloat32(O_Q, true), qy = dv.getFloat32(O_Q + 4, true), qz = dv.getFloat32(O_Q + 8, true), qw = dv.getFloat32(O_Q + 12, true)
   const vx = dv.getFloat32(O_V, true), vy = dv.getFloat32(O_V + 4, true), vz = dv.getFloat32(O_V + 8, true)
   const wx = dv.getFloat32(O_W, true), wy = dv.getFloat32(O_W + 4, true), wz = dv.getFloat32(O_W + 8, true)
   if (
-    !Number.isFinite(t) ||
+    !Number.isFinite(t) || Math.abs(t) > MAX_STATE_TIME ||
     !Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz) ||
+    Math.abs(px) > MAX_STATE_POS || Math.abs(py) > MAX_STATE_POS || Math.abs(pz) > MAX_STATE_POS ||
     !Number.isFinite(qx) || !Number.isFinite(qy) || !Number.isFinite(qz) || !Number.isFinite(qw) ||
     !Number.isFinite(vx) || !Number.isFinite(vy) || !Number.isFinite(vz) ||
-    !Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz)
+    Math.abs(vx) > MAX_STATE_VEL || Math.abs(vy) > MAX_STATE_VEL || Math.abs(vz) > MAX_STATE_VEL ||
+    !Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz) ||
+    Math.abs(wx) > MAX_STATE_ANGVEL || Math.abs(wy) > MAX_STATE_ANGVEL || Math.abs(wz) > MAX_STATE_ANGVEL
   ) return null
+  const qLenSq = qx * qx + qy * qy + qz * qz + qw * qw
+  if (!Number.isFinite(qLenSq) || qLenSq < 0.25 || qLenSq > 4) return null
+  if (Math.abs(qLenSq - 1) > 1e-4) {
+    const invLen = 1 / Math.sqrt(qLenSq)
+    qx *= invLen; qy *= invLen; qz *= invLen; qw *= invLen
+  }
   const flags = dv.getUint8(O_FLAGS)
   const paused = (flags & FLAG_PAUSED) !== 0
   const state: WireState = {
@@ -217,10 +257,10 @@ export function decodeState(data: ArrayBuffer | Uint8Array): WireState | null {
     v: [vx, vy, vz],
     w: [wx, wy, wz],
     input: {
-      x: dv.getInt8(O_IN) / AXIS_SCALE,
-      y: dv.getInt8(O_IN + 1) / AXIS_SCALE,
-      z: dv.getInt8(O_IN + 2) / AXIS_SCALE,
-      w: dv.getInt8(O_IN + 3) / AXIS_SCALE,
+      x: Math.max(-1, dv.getInt8(O_IN) / AXIS_SCALE),
+      y: Math.max(-1, dv.getInt8(O_IN + 1) / AXIS_SCALE),
+      z: Math.max(-1, dv.getInt8(O_IN + 2) / AXIS_SCALE),
+      w: Math.max(-1, dv.getInt8(O_IN + 3) / AXIS_SCALE),
       brakes: (flags & FLAG_BRAKES) !== 0,
       special: (flags & FLAG_SPECIAL) !== 0,
       fire: (flags & FLAG_FIRE) !== 0,
@@ -231,6 +271,7 @@ export function decodeState(data: ArrayBuffer | Uint8Array): WireState | null {
   }
   if (paused && (flags & FLAG_USER_PAUSE) !== 0) state.userPaused = true
   if ((flags & FLAG_HOVER_SUB) !== 0) state.hoverSub = true
+  if ((flags & FLAG_TELEPORT) !== 0) state.teleported = true
   return state
 }
 
@@ -351,7 +392,11 @@ export const TILE_STEP = 256
  * The room server and the terrain generator both use it.
  */
 export function tileSize(stored: unknown): number {
-  const v = typeof stored === 'number' ? stored : Number(stored)
+  const v = typeof stored === 'number'
+    ? stored
+    : typeof stored === 'string' && stored.trim() !== ''
+      ? Number(stored)
+      : Number.NaN
   const exponent = Number.isFinite(v) ? Math.min(2, Math.max(0, v)) : 1
   return Math.min(TILE_MAX, Math.max(TILE_MIN, Math.round((TILE_MIN * 2 ** exponent) / TILE_STEP) * TILE_STEP))
 }
@@ -417,15 +462,15 @@ export interface ShotInfo {
   /** Server clock seconds at the moment of firing. */
   t: number
   /**
-   * Kind: absent for the tag beam, 'red' for Big Red (src/weapons/bigRedParams.ts), 'pester'
-   * for a Pester (src/weapons/pester), which chases vehicle `to`.
+   * Kind: absent for the tag beam, 'red' for Big Red (src/gear/bigRedParams.ts), 'pester'
+   * for a Pester (src/gear/pester), which chases vehicle `to`.
    */
   k?: 'red' | 'pester'
   to?: number
 }
 
 /**
- * A player's Bungee cord (src/weapons/bungee). Sent by its owner whenever it changes and
+ * A player's Bungee cord (src/gear/bungee). Sent by its owner whenever it changes and
  * every two seconds while attached; the room checks and relays it. Positions are canonical.
  * `hook`: launched from `o` with velocity `d` (m/s) at server time `t`. `on`: attached to
  * vehicle `to`, or to the ground at `at` with surface normal `n`, with `r` metres of cord out.
@@ -440,7 +485,7 @@ export type CordWire =
   | { s: 'off' }
 
 /**
- * Yoink (src/weapons/yoink): `grab` starts carrying vehicle `to` in front of the sender;
+ * Yoink (src/gear/yoink): `grab` starts carrying vehicle `to` in front of the sender;
  * `fling` gives `to` the velocity change `v` (m/s) and ends any carry, and is also a gust's
  * shove; `drop` ends a carry with no fling. The carried vehicle's own client does the pushing.
  */
@@ -448,6 +493,22 @@ export type YoinkWire =
   | { s: 'grab'; to: number }
   | { s: 'fling'; to: number; v: [number, number, number] }
   | { s: 'drop'; to: number }
+
+/**
+ * Shared-room Portal Gun placement or pair close (src/gear/portal, #37).
+ * Each connected player holds at most one active A/B pair (slot 0 = A amber, slot 1 = B cyan).
+ */
+export type PortalWire =
+  | { slot: 0 | 1; p: [number, number, number]; n: [number, number, number]; up: [number, number, number] }
+  | { slot: 'clear' }
+
+export interface PortalEntryWire {
+  from: number
+  slot: 0 | 1
+  p: [number, number, number]
+  n: [number, number, number]
+  up: [number, number, number]
+}
 
 export interface RaceParticipant {
   id: number
@@ -509,7 +570,9 @@ export type ClientMessage =
    * grant the creator role. Never relayed, stored or logged; a wrong one is treated as absent.
    * `claim`: the short-lived proof for the first join of a generated public world.
    */
-  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; name: string; params: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; resume?: string; claim?: string; page?: string; drop?: DropReport; play?: boolean
+  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; alpineRelief4?: true; terrainRevision?: number; name: string; params?: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; resume?: string; claim?: string; page?: string; drop?: DropReport; play?: boolean
+      /** A named Alpine world proposal. Only a room with no established world may adopt it. */
+      alpineCreation?: Record<string, ParamWireValue>
       /** Show my region and country to others (default true); my device (shared/device.ts), display only. */
       shareLocation?: boolean; deviceLabel?: string; deviceModel?: string
       aid?: string; build?: string; device?: string; backend?: string; quality?: number; ref?: string; creator?: string
@@ -552,7 +615,7 @@ export type ClientMessage =
    */
   | { type: 'hit'; shooter: number; shot: number; victim?: number }
   /**
-   * Plasma Thunder went off (src/weapons/thunderRules.ts). contact or fuse: sent by the client
+   * Plasma Thunder went off (src/gear/thunderRules.ts). contact or fuse: sent by the client
    * that judges `victim` (its own client; the host for a bot), like a hit. end: sent by the
    * shooter's client (the host for a bot's shot). The room takes the first for each shot.
    */
@@ -604,6 +667,8 @@ export type ClientMessage =
   | { type: 'cord'; cord: CordWire; bot?: number }
   /** I grabbed, flung or dropped a vehicle with Yoink. */
   | { type: 'yoink'; y: YoinkWire; bot?: number }
+  /** I opened or closed a Portal Gun doorway (#37). Sent only when welcome carries `portalSync`. */
+  | { type: 'portal'; portal: PortalWire }
   /**
    * My Plasma Thunder charge and where it is aimed (shared/chargeAim.ts): a packed aim while
    * charging, -1 when the charge ends. `bot`: the host speaks for a bot it simulates. Sent only
@@ -620,6 +685,12 @@ export type ClientMessage =
    * Optional for older peers: an older room ignores the type, an older client never sends it.
    */
   | { type: 'chat'; text: string; bot?: number }
+  /**
+   * An animal's trip off its round, proposed by the client of the person (or bot) it concerns
+   * (shared/creatureEvents.ts). Sent only to a room whose welcome carries `creatures`: an older
+   * room counts the type as malformed.
+   */
+  | { type: 'creature'; e: CreatureEventWire }
 
 export type TagEvent =
   | 'default' | 'ram' | 'laser' | 'score' | 'leave' | 'lock' | 'host' | 'mute' | 'eject'
@@ -645,6 +716,8 @@ export type ServerMessage =
       id: number
       slot: number
       room: string
+      /** This server does not clamp Alpine relief 4 to a different terrain. */
+      alpineRelief4?: true
       /** public, universe or private (shared/moderation.ts): who may moderate here. */
       roomKind?: 'public' | 'universe' | 'private'
       /** Bots' personality overrides set in this room, by bot id. */
@@ -664,6 +737,15 @@ export type ServerMessage =
       voice?: true
       /** Player reporting is available in this room (optional email binding configured on the server). */
       canReport?: true
+      /**
+       * Animal trips still playing (shared/creatureEvents.ts), so a newcomer sees what everyone
+       * else sees. Present, even empty, only from a room that accepts `creature` records.
+       */
+      creatures?: CreatureEventWire[]
+      /** This room relays shared Portal Gun pairs (`portal`, #37). Absent from older rooms. */
+      portalSync?: true
+      /** Active portals currently open in this room, replayed to late joiners (#37). */
+      portals?: PortalEntryWire[]
     }
   | { type: 'pong'; t: number; serverTime: number }
   | { type: 'join'; player: PlayerInfo }
@@ -683,6 +765,8 @@ export type ServerMessage =
   | { type: 'cord'; from: number; cord: CordWire; t: number }
   /** Player `from` used Yoink on vehicle `y.to`. */
   | { type: 'yoink'; from: number; y: YoinkWire }
+  /** Player `from` placed or closed a portal (#37). Older clients ignore it. */
+  | { type: 'portal'; from: number; portal: PortalWire }
   /** Player `from`'s Plasma Thunder charge and aim (shared/chargeAim.ts), relayed; -1 when it ends. Older clients ignore it. */
   | { type: 'charge'; from: number; c: number }
   | { type: 'race'; race: RaceState | null }
@@ -713,6 +797,12 @@ export type ServerMessage =
    * name it; absent everywhere else, so other refusals are unchanged on the wire. */
   | { type: 'error'; message: string; room?: string }
   /**
+   * This client runs another release than the one the room server serves, so it has been
+   * seated with players on its own release only (#836). `current` is the release everyone
+   * else is on. Sent once, straight after the socket opens, and only to such a client.
+   */
+  | { type: 'release'; current: string }
+  /**
    * A line of chat from player or bot `from`, cleaned and filtered by the room, at server
    * time `t`. Sent to everyone in the room, the speaker included. Older clients ignore it.
    */
@@ -721,6 +811,8 @@ export type ServerMessage =
   | { type: 'chat-refused'; reason: 'rate' | 'off' | 'muted'; wait?: number }
   /** Result of a player report (#249): sent only back to the reporter. */
   | { type: 'report-result'; id: number; ok: boolean; status: ReportStatus; wait?: number }
+  /** An animal's trip the room accepted, to everyone, its sender included. Older clients ignore it. */
+  | { type: 'creature'; e: CreatureEventWire }
 
 export const MAX_JSON_BYTES = 8192
 // The room retains its registered world settings and up to 256 additional ids. A 64-character id, finite number and JSON punctuation
@@ -736,6 +828,7 @@ export const RENAME_INTERVAL_MS = 2000
 
 /** Parse a control message without throwing. Returns null on anything malformed. */
 export function parseJson<T>(text: string, handshake?: 'hello' | 'welcome', onOversize?: (length: number) => void): T | null {
+  if (typeof text !== 'string') return null
   // Voice negotiation carries SDP and may use the larger voice budget (shared/voice.ts).
   const limit = Math.max(MAX_VOICE_JSON_BYTES, !handshake ? 0 : handshake === 'hello' ? maxHelloChars() : maxWelcomeChars())
   if (text.length > limit) {
@@ -744,11 +837,14 @@ export function parseJson<T>(text: string, handshake?: 'hello' | 'welcome', onOv
   }
   try {
     const v = JSON.parse(text)
-    if (text.length > MAX_JSON_BYTES && v?.type !== handshake && !(text.length <= MAX_VOICE_JSON_BYTES && VOICE_SDP_MESSAGES.has(v?.type))) {
+    if (!v || typeof v !== 'object' || Array.isArray(v) || !Object.prototype.hasOwnProperty.call(v, 'type') || typeof v.type !== 'string') {
+      return null
+    }
+    if (text.length > MAX_JSON_BYTES && v.type !== handshake && !(text.length <= MAX_VOICE_JSON_BYTES && VOICE_SDP_MESSAGES.has(v.type))) {
       onOversize?.(text.length)
       return null
     }
-    return v && typeof v === 'object' && typeof v.type === 'string' ? (v as T) : null
+    return v as T
   } catch {
     return null
   }
@@ -779,7 +875,7 @@ const DROP_REASONS = new Set(['silent', 'replaced', 'protocol', 'full', 'going a
 
 /** A DropReport from the wire, made safe to log: clamped numbers, known enums, a short word. */
 export function cleanDropReport(raw: unknown): DropReport | null {
-  if (!raw || typeof raw !== 'object') return null
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
   const ms = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? Math.max(-1, Math.min(1e8, Math.round(v))) : -1
   // Only the reasons the room and the browser are known to give; anything else, which could

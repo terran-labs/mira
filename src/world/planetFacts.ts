@@ -8,6 +8,7 @@
  * range and the kind of weather, chosen to suit the biome. No renderer imports.
  */
 import { worldGravity } from '../../shared/params'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { PLANETS, type PlanetRecipe } from './planetRecipes'
 import { effectiveDayLength, formatDayLength, rotationHours } from './sky/dayCycle'
 import { sunDayLength } from './sky/dayParams'
@@ -47,23 +48,23 @@ interface Lore {
 /** Written for each planet by recipe id. Every recipe must have one (tests/world/planet-facts.test.ts). */
 export const PLANET_LORE: Readonly<Record<string, Lore>> = {
   volcanic: {
-    history: 'Black obsidian glass fields collide with Martian rust soil where the crust never finished cooling. The volcano at its centre has erupted on schedule for longer than anyone has kept a schedule.',
+    history: 'Carve through rust plains and black obsidian spires toward a live volcano spilling straight into a molten sea. Skim the glowing surf on a hovercraft, or climb the caldera rim and unfold your wings over the heat.',
     temperature: [340, 680], weather: ['Ashfall', 'Grey, warm and constant'],
   },
   desert: {
-    history: 'There was an ocean here once, and the dunes are what it left behind when it walked out. One warm shallow sea stayed on, mostly out of stubbornness.',
+    history: 'Glittering sand sweeps past orange sandstone cliffs toward a single warm, turquoise remnant of an ancient ocean. Behind your tires, golden dust plumes hang in the dry air until the breeze carries them off.',
     temperature: [18, 54], weather: ['Bone dry', 'Rain is a rumour'],
   },
   alpine: {
-    history: 'Two continents collided here long ago and neither would give way, which is where the mountains came from. The snow moved in afterwards and has refused every offer to leave.',
+    history: 'Clear glacial water mirrors banded granite cliffs, sheltered fir stands, and bright drifts of alpine wildflowers. Stay past sunset, when cool mist gathers on the lake and auroras ribbon across the peaks.',
     temperature: [-22, 14], weather: ['Snowfall', 'Heavy above the tree line'],
   },
   archipelago: {
-    history: 'A drowned mountain range with only its summits showing. The islands were peaks once and seem perfectly happy with the demotion.',
+    history: 'Skip a hovercraft across luminous turquoise shallows, weave past giant ferns and shelf waterfalls, or dive straight into a living coral reef. Head offshore to spot a whale shark and catch a tow if you can keep up.',
     temperature: [21, 31], weather: ['Warm rain', 'Brief, most afternoons'],
   },
   ice: {
-    history: 'It wandered too far from the sun and its sea froze solid in one long winter. You can drive on that sea now, which whatever lives beneath it finds deeply unfair.',
+    history: 'Pale opaline glaciers wind between cratered highlands toward an endless sheet of cracked, glittering sea ice. Fine diamond dust drifts from a crisp winter sky before the brightest auroras in the system take over.',
     temperature: [-140, -45], weather: ['Diamond dust', 'Ice crystals from a clear sky'],
   },
   obsidian: {
@@ -75,11 +76,11 @@ export const PLANET_LORE: Readonly<Record<string, Lore>> = {
     temperature: [4, 41], weather: ['Dust storms', 'Ochre, by the hour'],
   },
   moon: {
-    history: 'Knocked loose from Alpine in an old collision, it has circled its parent ever since without once turning its face away. Nothing weathers here, so every crater is exactly as rude as the day it landed.',
+    history: 'Alpine knocked this moon loose ages ago, and it still refuses to offer wind, weather, or sensible gravity. Pick any crater rim, floor it, and see how much of the horizon you can clear before physics notices.',
     temperature: [-173, 127], weather: ['None', 'No air to carry any'],
   },
   swamp: {
-    history: 'A warm world that never drained, where the water and the land gave up arguing about the border. Everything here is growing, rotting or glowing, usually all three by nightfall.',
+    history: 'Thick green air softens the mesas and reed flats while murky shallows hold a quiet chorus of night light. Park near a mushroom grotto at dusk and watch the whole marsh come alive in slow colour.',
     temperature: [24, 38], weather: ['Spore mist', 'Green, low and all day'],
   },
   ares: {
@@ -126,6 +127,7 @@ function surfaceFact(recipe: PlanetRecipe): PlanetFact {
   if (recipe.id === 'ares' && num(recipe, 'terrain.marsOceans', 0) > 0) return { key: 'surface', label: 'Surface', value: 'Dust, craters and small seas', detail: recipe.centre }
   if (lava) return { key: 'surface', label: 'Surface', value: `${sea}% lava sea`, detail: 'Molten at the shore' }
   if (frozen) return { key: 'surface', label: 'Surface', value: `${sea}% frozen sea`, detail: 'Thick enough to drive on' }
+  if (recipe.id === 'alpine') return { key: 'surface', label: 'Surface', value: 'Glacial valley', detail: recipe.centre }
   return { key: 'surface', label: 'Surface', value: `${sea}% sea`, detail: recipe.centre }
 }
 
@@ -133,7 +135,10 @@ function surfaceFact(recipe: PlanetRecipe): PlanetFact {
 export function planetCard(recipe: PlanetRecipe | undefined): PlanetCard | undefined {
   const lore = recipe && PLANET_LORE[recipe.id]
   if (!recipe || !lore) return undefined
-  const seconds = planetDaySeconds(recipe), hours = rotationHours(recipe.id), cloud = Math.round(num(recipe, 'weather.cloudCoverage', 0) * 100)
+  const seconds = planetDaySeconds(recipe), hours = rotationHours(recipe.id)
+  // The lobby describes a new world. Old Alpine codes keep their original recipe.
+  const coverage = recipe.id === 'alpine' ? ALPINE_SIERRA_SETTINGS['weather.cloudCoverage'] : num(recipe, 'weather.cloudCoverage', 0)
+  const cloud = Math.round(coverage * 100)
   const facts: PlanetFact[] = [
     // Day and night share the turn: each lasts half of it in play.
     { key: 'day', label: 'Day / Night', value: seconds > 0 ? `${formatDayLength(seconds / 2)} each` : 'Sun stands still', detail: `${hours >= 100 ? Math.round(hours) : hours.toFixed(1)} h local day` },

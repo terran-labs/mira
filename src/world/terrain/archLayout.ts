@@ -77,7 +77,7 @@ function archSlipstreamSample(
   vz = 0,
   strength: number = worldArchDraft.value,
 ): number {
-  if (!worldArches.value || !(strength > 0) || !data.arches?.length) return 0
+  if (!worldArches.value || !Number.isFinite(x + y + z + strength) || !(strength > 0) || !data.arches?.length) return 0
   const sClamped = Math.min(2, strength)
   const arches = data.arches
   const size = data.size

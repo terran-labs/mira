@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 
 const SECTIONS = ['game', 'players', 'world', 'performance', 'chat']
 const openSections = page => page.evaluate(() => [...document.querySelectorAll('.world-inspector .wi-card.is-open')].map(c => c.dataset.section))
-const settled = page => page.waitForFunction(() => !document.querySelector('.world-inspector')?.getAnimations().some(a => a.playState === 'running'))
+const settled = page => page.waitForFunction(() => !document.querySelector('aside.world-inspector')?.getAnimations().some(a => a.playState === 'running'))
 
 const meets = (a, b) => a.right > b.left + 0.5 && a.left < b.right - 0.5 && a.bottom > b.top + 0.5 && a.top < b.bottom - 0.5
 
@@ -60,7 +60,7 @@ for (const mode of ['desktop', 'phone']) {
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
     await page.waitForFunction(() => document.querySelector('.mira-shell')?.classList.contains('is-playing') && !document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 120000 })
     await page.waitForTimeout(800)
-    const rail = page.locator('.world-inspector')
+    const rail = page.locator('aside.world-inspector')
     const press = locator => touch ? locator.tap() : locator.click()
     // Whatever close control the player can see: the open panel's own X (a phone with one panel
     // open, from v26.11.2202), else Close panels.
@@ -202,7 +202,7 @@ for (const [width, height] of [[1280, 800], [1440, 900], [1700, 1100]]) {
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
     await page.waitForFunction(() => document.querySelector('.mira-shell')?.classList.contains('is-playing') && !document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 120000 })
     if (await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
-    const rail = page.locator('.world-inspector'); await rail.waitFor({ state: 'visible' }); await settled(page)
+    const rail = page.locator('aside.world-inspector'); await rail.waitFor({ state: 'visible' }); await settled(page)
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('mira:new-build')))
     await page.evaluate(() => {
       const quality = window.mira.game.quality, history = quality.history, level = quality.governor.level
@@ -220,7 +220,7 @@ for (const [width, height] of [[1280, 800], [1440, 900], [1700, 1100]]) {
       // Painted, counting its ancestors: the instruments' readouts keep their own opacity while their display fades.
       const shown = el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
       const others = [...document.querySelectorAll('.bottom-stack > *, .focus-hud .fh-top, .focus-hud .fh-left, .focus-hud .fh-right, .gear-selector, .shell-minimap')].filter(shown).map(el => ({ name: el.id || el.className.split(' ').slice(0, 2).join('.'), ...box(el) }))
-      return { rail: box(document.querySelector('.world-inspector')), width: Math.round(document.querySelector('.world-inspector').getBoundingClientRect().width), others }
+      return { rail: box(document.querySelector('aside.world-inspector')), width: Math.round(document.querySelector('aside.world-inspector').getBoundingClientRect().width), others }
     })
 
     for (const other of found.others) assert.ok(!meets(found.rail, other), `${tag}: the sidebar at its widest (${found.width}px) covers ${other.name} ${JSON.stringify([found.rail, other])}`)

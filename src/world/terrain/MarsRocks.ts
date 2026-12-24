@@ -14,27 +14,45 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, cameraPosition, color, float, mix, normalView, normalWorld, positionView, positionWorld, smoothstep, vec2, vec3, wgslFn,
+  Fn, If, cameraPosition, color, float, mix, normalView, normalWorld, positionView, positionWorld, smoothstep as nodeSmoothstep, vec2, vec3, wgslFn,
 } from 'three/tsl'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { effectiveSubsystemCeiling } from '../../core/captureLimits'
 import type { System } from '../../core/Game'
-import { nearestImage } from '../../../shared/wrap'
+import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
+import { retire } from '../../core/retire'
 import { params } from '../../../shared/params'
 import { terrainMarsRealism } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import {
-  LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_DUST_ROUGHNESS, marsRealismActive,
+  MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_DUST_ROUGHNESS,
 } from './marsRegolith'
 import { MARS_ROCK_SKIRT_DEPTH, type MarsRock, plantMarsRocks } from './marsRockLayout'
 import type { HeightSampler } from './sampler'
 import type { TerrainStaticObstacle } from '../Terrain'
+import { nearCavern } from './caves/cavernLayout'
+import { forestOccupancy } from './forest'
+import type { TerrainData } from './generate'
+import { hash2, lerp, subSeed } from './noise'
+import { weatheredGranite } from './graniteBoulders/weathered'
+import { graniteMaterial } from './graniteBoulders/surface'
+import { graniteCollider, graniteSurface } from './graniteBoulders/collision'
+import { alpineRevision } from './settings'
+import { distanceToPolylineCapped } from './raster'
+import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
+import { SceneryOccupancy, structuralOccupancy } from './sceneryOccupancy'
+import { sierraBasinFrame } from './glacialBasinFrame'
+import { recordSierraErraticContacts } from './sceneryFootprints'
+import { sierraPad, sierraWorldPoint } from './forestLayout'
+import { ShoreBoulders } from './ShoreBoulders'
+import { arrivalLaneClears, plantShoreBoulders } from './shoreBoulderLayout'
+import { hasBasaltRegolith, hasGlacialBasin } from './worldTraits'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -52,14 +70,16 @@ const marsLinH = (hex: number): string => {
 }
 
 const marsRockSurfaceF16 = wgslFn(`
-fn marsRockSurfaceF16(broad : f32, micro : f32, ny : f32) -> vec4<f32> {
+fn marsRockSurfaceF16(broad : f32, micro : f32, ny : f32, strata : f32) -> vec4<f32> {
   let b = f16(broad);
   let m = f16(micro);
-  let darkBasalt = mix(${marsLinH(0x2e2523)}, ${marsLinH(0x57463e)}, b * 0.65h + m * 0.35h);
-  let dustMask = smoothstep(0.24h, 0.72h, f16(ny) + (b - 0.5h) * 0.30h + (m - 0.5h) * 0.16h);
-  let ochreDust = mix(${marsLinH(0x9a5430)}, ${marsLinH(MARS_COLORS.ochreCrest)}, b * 0.55h + 0.25h);
-  let col = mix(darkBasalt, ochreDust, dustMask * 0.84h);
-  let rough = clamp(mix(${MARS_BASALT_ROUGHNESS.toFixed(4)}h + (m - 0.5h) * 0.14h, ${MARS_DUST_ROUGHNESS.toFixed(4)}h, dustMask * 0.85h), 0.52h, 0.96h);
+  let st = f16(strata);
+  let darkBasalt = mix(${marsLinH(0x231c1b)}, ${marsLinH(0x4d3c34)}, b * 0.58h + m * 0.27h + st * 0.15h);
+  let ironBand = mix(darkBasalt, ${marsLinH(MARS_COLORS.hematiteBed)}, smoothstep(0.52h, 0.88h, st) * 0.34h);
+  let dustMask = smoothstep(0.28h, 0.76h, f16(ny) + (b - 0.5h) * 0.26h + (m - 0.5h) * 0.14h);
+  let ochreDust = mix(${marsLinH(0x9a522e)}, ${marsLinH(MARS_COLORS.ochreCrest)}, b * 0.55h + 0.28h);
+  let col = mix(ironBand, ochreDust, dustMask * 0.86h);
+  let rough = clamp(mix(${MARS_BASALT_ROUGHNESS.toFixed(4)}h - 0.04h + (m - 0.5h) * 0.14h, ${MARS_DUST_ROUGHNESS.toFixed(4)}h, dustMask * 0.88h), 0.50h, 0.96h);
   return vec4<f32>(vec3<f32>(col), f32(rough));
 }
 `)
@@ -84,25 +104,26 @@ function makePlanes(raw: readonly [number, number, number, number][]): FractureP
  *  - 1: wind-faceted ventifact ridge (sharp keel crest + bevelled wind-scoured facets)
  */
 const SLAB_PLANES = makePlanes([
-  [0.14, 0.96, -0.18, 0.78],
-  [-0.22, 0.85, 0.32, 0.82],
-  [0.88, 0.28, 0.26, 0.82],
-  [-0.84, 0.34, -0.30, 0.80],
-  [0.24, 0.30, 0.90, 0.78],
-  [-0.28, 0.25, -0.88, 0.82],
-  [0.62, 0.56, -0.52, 0.86],
-  [-0.58, 0.52, 0.56, 0.84],
+  [0.12, 0.97, -0.16, 0.74],
+  [-0.24, 0.82, 0.34, 0.79],
+  [0.90, 0.22, 0.24, 0.78],
+  [-0.86, 0.28, -0.28, 0.76],
+  [0.22, 0.24, 0.92, 0.75],
+  [-0.26, 0.20, -0.90, 0.79],
+  [0.64, 0.54, -0.54, 0.82],
+  [-0.60, 0.50, 0.58, 0.80],
+  [0.44, 0.68, 0.58, 0.84],
 ])
 
 const VENTIFACT_PLANES = makePlanes([
-  [0.48, 0.82, 0.12, 0.74],
-  [-0.52, 0.78, -0.18, 0.72],
-  [0.18, 0.72, 0.66, 0.78],
-  [-0.14, 0.68, -0.70, 0.76],
-  [0.92, 0.16, -0.28, 0.84],
-  [-0.90, 0.18, 0.32, 0.80],
-  [0.32, 0.22, 0.88, 0.82],
-  [-0.36, 0.24, -0.86, 0.80],
+  [0.54, 0.78, 0.12, 0.69],
+  [-0.56, 0.74, -0.16, 0.68],
+  [0.16, 0.68, 0.70, 0.74],
+  [-0.14, 0.66, -0.72, 0.73],
+  [0.94, 0.14, -0.26, 0.80],
+  [-0.92, 0.16, 0.30, 0.78],
+  [0.30, 0.18, 0.90, 0.79],
+  [-0.34, 0.20, -0.88, 0.77],
 ])
 
 /**
@@ -133,14 +154,14 @@ export function buildMarsRockGeometry(variant: 0 | 1, detail: 1 | 3): THREE.Buff
     y *= asym
     z *= asym
 
-    // Smooth-bevelled planar fracture half-space cuts: flat faces with crisp weathered edges.
+    // Tight smooth-bevelled planar fracture half-space cuts: crisp angular basalt cleavage faces
+    // with welded smooth vertex normals and zero flat-faceted polygon edges.
     for (let k = 0; k < planes.length; k++) {
       const pl = planes[k]
       const over = x * pl.nx + y * pl.ny + z * pl.nz - pl.d
-      if (over > -0.06) {
-        // Soft-plus bevel across [-0.06, +inf): smooth derivative across the edge, crisp planar face beyond.
-        const u = over + 0.06
-        const push = over > 0.06 ? over : (u * u) / 0.24
+      if (over > -0.036) {
+        const u = over + 0.036
+        const push = over > 0.036 ? over : (u * u) / 0.144
         x -= pl.nx * push
         y -= pl.ny * push
         z -= pl.nz * push
@@ -198,10 +219,267 @@ interface SolidRockSpec {
   qy: number
   qz: number
   qw: number
+  shape?: THREE.BufferGeometry
+  scale: MarsRock
   collider: RAPIER.Collider | null
   wx: number
   wz: number
 }
+
+export const GLACIAL_ERRATIC_CAP = 74
+export const GLACIAL_SOLID_ERRATIC_CAP = 32
+export const GLACIAL_ERRATIC_REACH = 1.07
+const ERRATIC_TAU = Math.PI * 2
+const ERRATIC_GOLDEN_ANGLE = 2.39996323
+const ERRATIC_D = Math.SQRT1_2
+const ERRATIC_COMPASS = [[1, 0], [ERRATIC_D, ERRATIC_D], [0, 1], [-ERRATIC_D, ERRATIC_D], [-1, 0], [-ERRATIC_D, -ERRATIC_D], [0, -1], [ERRATIC_D, -ERRATIC_D]] as const
+const erraticUnit = (hash: number, shift: number) => ((hash >>> shift) & 1023) / 1023
+const ERRATIC_INLET_SHELVES = [
+  { yaw: -0.94, fractureYaw: 0.72, lead: [[-22, -25], [-21, -29], [-22, -33], [-24, -36]],
+    front: [[-23, -13], [-25, -11], [-21, -15], [-27, -15], [-23, -17]], backup: [-22, -20, -30, -31] },
+  { yaw: 1.04, fractureYaw: -0.78, lead: [[20.5, -19], [21.5, -23], [22.5, -27], [24, -29]],
+    front: [[23, -10], [25, -11], [21, -11], [26, -14], [24, -7]], backup: [23, -18, 33, -30] },
+] as const
+const ERRATIC_INLET_STEPS = [[0, 0], ...ERRATIC_COMPASS] as const
+type ErraticInletSeat = { yaw: number; kind: 'wet-lead' | 'dry-face' }
+
+export const glacialErraticClearsArrival = arrivalLaneClears
+
+/** Deterministic glacial erratic boulder placement for glacial basins, after forest & structures. */
+export function plantGlacialErratics(data: TerrainData, sampler: HeightSampler): MarsRock[] {
+  if (!hasGlacialBasin(data)) return []
+  const seed = subSeed(data.seed, 762), out: MarsRock[] = []
+  const size = data.size, half = size / 2
+  const frame = sierraBasinFrame(data)
+  const at = (x: number, z: number) => sierraWorldPoint(x, z, frame)
+  const across = frame.dirToWorld({ x: 1, z: 0 })
+  const turn = Math.atan2(-across.z, across.x)
+  const PAD = sierraPad(frame)
+  const spawns = data.layout.spawns.filter(p => Math.hypot(p.x - PAD.x, p.z - PAD.z) > 1)
+  const structures = structuralOccupancy({ ...data, layout: { ...data.layout, spawns } })
+  const forest = forestOccupancy(data), occupied = new SceneryOccupancy(size)
+  const pools = data.lava.lake ? [data.lava.lake, ...data.lava.pools] : data.lava.pools
+  const normal = { x: 0, y: 1, z: 0 }
+  let solids = 0
+
+  function tryRock(x: number, z: number, sx: number, sy: number, sz: number, bits: number, shore: boolean, seat?: ErraticInletSeat): MarsRock | undefined {
+    if (out.length === GLACIAL_ERRATIC_CAP) return
+    const radius = GLACIAL_ERRATIC_REACH * Math.max(sx, sz)
+    if (Math.abs(x) + radius > half - data.cell || Math.abs(z) + radius > half - data.cell) return
+    if (!arrivalLaneClears(x, z, radius, frame) || forest.overlaps(x, z, radius, 1.55)
+      || occupied.overlaps(x, z, radius, 0.68) || structures.overlaps(x, z, radius, 2)) return
+    if (nearCavern(data, x, z, radius + 16)) return
+    for (const cave of data.caves ?? []) {
+      if (Math.hypot(wrapDelta(x, cave.x, size), wrapDelta(z, cave.z, size)) < cave.clearRadius + radius + 2) return
+    }
+    for (const base of data.spaceBases ?? []) {
+      if (Math.hypot(wrapDelta(x, base.x, size), wrapDelta(z, base.z, size)) < Math.max(base.footprintRadius, base.gradeRadius ?? 0) + radius + 5) return
+    }
+    for (const road of data.roads) {
+      const clear = Math.max(ROAD_SHOULDER, ROAD_FLAT_HALF, road.width * 0.5) + radius + 3.2
+      if (distanceToPolylineCapped(road.points, road.closed, x, z, clear) < clear) return
+    }
+    if (pools.some(p => Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) < p.radius + radius + 2)) return
+    for (const river of data.lava.rivers) {
+      const clear = river.width * 0.5 + radius + 2
+      if (distanceToPolylineCapped(river.points, false, x, z, clear) < clear) return
+    }
+
+    const ground = sampler.heightAndNormalAt(x, z, normal)
+    const dryFace = seat?.kind === 'dry-face'
+    if (!Number.isFinite(ground) || ground < (dryFace ? 0.46 : shore ? 0.18 : 1.2) || normal.y < (shore ? 0.76 : 0.72)) return
+    if (shore && ground > 4.7) return
+    const yaw = seat?.yaw ?? erraticUnit(bits, 0) * ERRATIC_TAU
+    const cosine = seat ? Math.cos(yaw) : 0
+    const sine = seat ? Math.sin(yaw) : 0
+    let footMinY = ground, footMaxY = ground, wetBank = false, wettedFootprint = false
+    for (const [dx, dz] of ERRATIC_COMPASS) {
+      const foot = sampler.heightAt(x + dx * radius * 0.68, z + dz * radius * 0.68)
+      const outer = sampler.heightAt(x + dx * (radius + 5), z + dz * (radius + 5))
+      if (!Number.isFinite(foot) || !Number.isFinite(outer)) return
+      footMinY = Math.min(footMinY, foot)
+      footMaxY = Math.max(footMaxY, foot)
+      if (outer < -0.16) wetBank = true
+      if (seat && (dryFace || !wettedFootprint)) {
+        const rim = dryFace ? GLACIAL_ERRATIC_REACH : 0.84
+        const localX = dx * sx * rim, localZ = dz * sz * rim
+        const bank = sampler.heightAt(x + localX * cosine + localZ * sine, z - localX * sine + localZ * cosine)
+        if (dryFace && !(bank >= 0.22)) return
+        if (dryFace) {
+          footMinY = Math.min(footMinY, bank)
+          footMaxY = Math.max(footMaxY, bank)
+        }
+        wettedFootprint = bank < -0.06
+      }
+    }
+    if ((shore && !wetBank) || (dryFace && footMinY < 0.22)) return
+    const y = Math.min(ground - sy * 0.15, footMinY + sy * 0.40 - 0.055)
+    if (seat?.kind === 'wet-lead' && (!wettedFootprint || y - sy * 0.55 >= 0)) return
+    const exposed = y + sy * 0.72 - footMaxY
+    if (exposed < sy * 0.24 || (!shore && footMinY < 0.30)) return
+    if (dryFace) {
+      const front = sz * GLACIAL_ERRATIC_REACH + 0.65
+      const end = sx * GLACIAL_ERRATIC_REACH + 0.65
+      const faceY = y + sy * 0.43 - 0.08
+      if (!(sampler.heightAt(x + sine * front, z + cosine * front) < faceY)) return
+      const endX = cosine * end, endZ = -sine * end
+      const lowerEnd = Math.min(sampler.heightAt(x + endX, z + endZ), sampler.heightAt(x - endX, z - endZ))
+      if (!(lowerEnd < faceY)) return
+    }
+    const needsContact = radius >= 1.55 && exposed > 0.40
+    if (needsContact && solids >= GLACIAL_SOLID_ERRATIC_CAP) return
+    const rock: MarsRock = { x, y, z, sx, sy, sz, yaw, pitch: 0, roll: 0,
+      radius, variant: (bits & 2) === 0 ? 0 : 1, solid: needsContact, footMinY }
+    occupied.register({ x, z, radius, clearance: 0, category: 'erratic' })
+    out.push(rock)
+    if (needsContact) solids++
+    return rock
+  }
+
+  function cluster(x: number, z: number, key: number, shore: boolean, inlet = false): boolean {
+    if (out.length >= GLACIAL_ERRATIC_CAP || solids >= GLACIAL_SOLID_ERRATIC_CAP) return false
+    const form = hash2(key, 61, seed)
+    const sx = inlet ? lerp(1.60, 2.50, erraticUnit(form, 4)) : lerp(2.70, 4.45, erraticUnit(form, 4))
+    const sy = inlet ? lerp(1.05, 1.75, erraticUnit(form, 14)) : lerp(1.72, 3.10, erraticUnit(form, 14))
+    const sz = sx * lerp(inlet ? 0.56 : 0.68, inlet ? 0.79 : 0.98, erraticUnit(form, 21))
+    const phase = ERRATIC_TAU * erraticUnit(form, 0)
+    let primary: MarsRock | undefined
+    for (let i = 0; i < 31 && !primary; i++) {
+      const distance = Math.sqrt(i) * (inlet ? 1.58 : shore ? 2.25 : 3.4), a = phase + i * ERRATIC_GOLDEN_ANGLE
+      primary = tryRock(x + Math.cos(a) * distance, z + Math.sin(a) * distance, sx, sy, sz, form, shore)
+    }
+    if (!primary) return false
+    const companions = shore && !inlet ? 2 : 3
+    let planted = 0
+    for (let i = 0; i < 16 && planted < companions; i++) {
+      const bits = hash2(key, i, seed + 42)
+      const sizeVal = lerp(inlet ? 0.86 : 0.68, inlet ? 1.46 : 1.68, erraticUnit(bits, 7))
+      const a = phase + ERRATIC_GOLDEN_ANGLE * i
+      const distance = primary.radius + sizeVal * GLACIAL_ERRATIC_REACH
+        + lerp(inlet ? 0.62 : 0.75, inlet ? 1.55 : 2.6, erraticUnit(bits, 16))
+      if (tryRock(primary.x + Math.cos(a) * distance, primary.z + Math.sin(a) * distance,
+        sizeVal, sizeVal * lerp(0.56, 0.76, erraticUnit(bits, 19)), sizeVal * 0.83, bits, shore)) planted++
+    }
+    return true
+  }
+
+  for (const [side, shelf] of ERRATIC_INLET_SHELVES.entries()) {
+    const inletStart = out.length
+    const bits = hash2(side, 61, seed)
+    const wetSeat: ErraticInletSeat = { yaw: shelf.yaw + turn + (erraticUnit(bits, 7) - 0.5) * 0.24, kind: 'wet-lead' }
+    const drySeat: ErraticInletSeat = { yaw: shelf.fractureYaw + turn + (erraticUnit(bits, 17) - 0.5) * 0.36, kind: 'dry-face' }
+    let lead: MarsRock | undefined
+    for (const [bx, bz] of shelf.lead) {
+      const { x, z } = at(bx, bz)
+      for (const [dx, dz] of ERRATIC_INLET_STEPS) {
+        lead = tryRock(x + dx, z + dz, 3.0, 2.55, 1.84, bits, true, wetSeat)
+          ?? tryRock(x + dx, z + dz, 2.58, 2.10, 1.66, bits, true, wetSeat)
+        if (lead) break
+      }
+      if (lead) break
+    }
+    if (lead) {
+      let companions = 0
+      for (let i = 0; i < ERRATIC_COMPASS.length && companions < 2; i++) {
+        const [dx, dz] = ERRATIC_COMPASS[(i + (side ? 2 : 6)) % ERRATIC_COMPASS.length]
+        const fragment = hash2(side, i, seed + 42)
+        const sx = lerp(1.10, 1.57, erraticUnit(fragment, 7))
+        const gap = lead.radius + sx * GLACIAL_ERRATIC_REACH + 0.70
+        if (tryRock(lead.x + dx * gap, lead.z + dz * gap, sx, sx * 0.68, sx * 0.79, fragment, true)) companions++
+      }
+    } else {
+      const [x, z, fallbackX, fallbackZ] = shelf.backup
+      const first = at(x, z), fallback = at(fallbackX, fallbackZ)
+      if (!cluster(first.x, first.z, side, true, true)) cluster(fallback.x, fallback.z, side + 3, true, true)
+    }
+    if (out.length - inletStart >= 4) continue
+    let face: MarsRock | undefined
+    for (const [sx, sy, sz] of [[3.25, 2.52, 1.52], [2.65, 2.10, 1.31]]) {
+      for (const [bx, bz] of shelf.front) {
+        const { x, z } = at(bx, bz)
+        for (const [dx, dz] of ERRATIC_INLET_STEPS) {
+          face = tryRock(x + dx, z + dz, sx, sy, sz, bits | 2, true, drySeat)
+          if (face) break
+        }
+        if (face) break
+      }
+      if (face) break
+    }
+  }
+  const isletSeat = at(-41, -293)
+  cluster(isletSeat.x, isletSeat.z, 2, true)
+  for (const side of [-1, 1]) {
+    for (const [i, station] of [-47, -94, -151, -218, -275, -326].entries()) {
+      const key = 10 + i * 2 + (side > 0 ? 1 : 0)
+      const z = station + lerp(-9, 9, erraticUnit(hash2(key, 7, seed), 5))
+      let searchedShelf = false
+      for (let x = 172; x > 20; x -= 3) {
+        const probe = at(side * x, z)
+        const y = sampler.heightAt(probe.x, probe.z)
+        if (y >= 0.38 || (searchedShelf && y >= 0)) continue
+        const seat = at(side * (x + 3.5), z)
+        if (cluster(seat.x, seat.z, key, true) || y < 0) break
+        searchedShelf = true
+      }
+    }
+  }
+  const moraine = [[-47, -18], [54, -28], [-64, 66], [62, 58], [-157, -112], [164, -103],
+    [-198, -265], [192, -250], [-78, -382], [84, -388], [-210, 88], [210, 104]] as const
+  for (const [i, [x, z]] of moraine.entries()) { const w = at(x, z); cluster(w.x, w.z, 50 + i, false) }
+  // The distributed-lake world has no single moraine. Look for isolated
+  // pasture seats beyond the arrival basin using the same exclusion tests.
+  if (alpineRevision(data.settings) >= 2) {
+    for (let i = 0; i < 128 && solids < GLACIAL_SOLID_ERRATIC_CAP; i++) {
+      const bits = hash2(i, 807, seed)
+      const x = size * (erraticUnit(bits, 0) - 0.5)
+      const z = size * (erraticUnit(bits, 11) - 0.5)
+      const y = sampler.heightAndNormalAt(x, z, normal)
+      if (normal.y < 0.94 || y < 6 || y > 95) continue
+      const sx = lerp(2.8, 4.7, erraticUnit(bits, 21))
+      tryRock(x, z, sx, sx * 0.79, sx * 0.71, bits | 2, false)
+    }
+  }
+  recordSierraErraticContacts(data, out)
+  return out
+}
+
+export function buildGlacialErraticGeometry(variant: 0 | 1, detail: 0 | 1 | 3): THREE.BufferGeometry {
+  return weatheredGranite(variant === 0 ? 4 : 5, detail)
+}
+
+export function createGlacialErraticMaterial(): THREE.MeshStandardNodeMaterial {
+  return graniteMaterial(false)
+}
+
+/** Biome recipe for scattered terrain rocks & erratics inside `MarsRocks`. */
+export interface TerrainRockRecipe {
+  readonly id: string
+  readonly groupName: string
+  readonly reactToMarsRealism: boolean
+  matches(data: Pick<TerrainData, 'settings'>): boolean
+  plant(data: TerrainData, sampler: HeightSampler): MarsRock[]
+}
+
+export const GLACIAL_ERRATIC_ROCK_RECIPE: TerrainRockRecipe = {
+  id: 'glacial-erratics',
+  groupName: 'glacial-erratics',
+  reactToMarsRealism: false,
+  matches: (data) => hasGlacialBasin(data),
+  plant: plantGlacialErratics,
+}
+
+export const MARS_BASALT_ROCK_RECIPE: TerrainRockRecipe = {
+  id: 'mars-basalt',
+  groupName: 'mars-basalt-rocks',
+  reactToMarsRealism: true,
+  matches: (data) => hasBasaltRegolith(data, terrainMarsRealism.value),
+  plant: plantMarsRocks,
+}
+
+export const DEFAULT_ROCK_RECIPES: readonly TerrainRockRecipe[] = [
+  GLACIAL_ERRATIC_ROCK_RECIPE,
+  MARS_BASALT_ROCK_RECIPE,
+]
 
 export class MarsRocks implements System {
   readonly group = new THREE.Group()
@@ -209,6 +487,8 @@ export class MarsRocks implements System {
   private readonly coarseGeos: [THREE.BufferGeometry, THREE.BufferGeometry]
   private readonly material: THREE.MeshStandardNodeMaterial
   private blocks: RockBlock[] = []
+  /** Wet-shoreline boulders & cobbles (driven by `DEFAULT_SHORE_BOULDER_RECIPES`, issue 762). */
+  shoreBoulders?: ShoreBoulders
   private colliders: PlacedRockCollider[] = []
   private solidSpecs: SolidRockSpec[] = []
   private solidObstaclesList: TerrainStaticObstacle[] = []
@@ -226,6 +506,7 @@ export class MarsRocks implements System {
   private readonly rotQuat = new THREE.Quaternion()
   private readonly unsubscribe: () => void
   private lastActive = false
+  private disposed = false
   /** Total Mars rocks planted for the current world (0 on non-Mars or when preview is off). */
   planted = 0
   /** Total solid physics boulders active for the current world. */
@@ -248,7 +529,7 @@ export class MarsRocks implements System {
 
     this.rebuild()
     this.unsubscribe = params.onChange((id) => {
-      if (id === terrainMarsRealism.def.id) this.rebuild()
+      if (id === terrainMarsRealism.def.id && !hasGlacialBasin(this.sampler.data)) this.rebuild()
     })
   }
 
@@ -267,44 +548,48 @@ export class MarsRocks implements System {
       const m = float(0.5).toVar()
       If(camDist.lessThan(75), () => {
         const raw = (fastNoise3(p.mul(5.2).add(7.3)) as N).mul(0.5).add(0.5)
-        const fade = float(1).sub(smoothstep(float(35), float(75), camDist))
+        const fade = float(1).sub(nodeSmoothstep(float(35), float(75), camDist))
         m.assign(mix(float(0.5), raw, fade))
       })
       return m
     })().toVar()
 
-    // Fractured dark charcoal-brown basalt on wind-scoured steep & lower facets (warm iron patina, never pure black).
-    // Iron-oxide ochre dust mantle accumulated on upward-facing facets (`normalWorld.y > 0.26`).
-    // Dust-mantled tops stay matte (~0.92); fractured wind-scoured basalt sides glint crisply (~0.58).
+    // Subtle sedimentary mineral lamination across dark basaltic boulders.
+    const strata = (fastNoise3(vec3(p.x.mul(0.55), p.y.mul(2.8), p.z.mul(0.55)).add(13.7)) as N).mul(0.5).add(0.5).toVar()
+
+    // Fractured dark charcoal-brown basalt on wind-scoured steep & lower facets (sun-polished sheen).
+    // Iron-oxide ochre dust mantle accumulated on upward-facing facets (`normalWorld.y > 0.28`).
+    // Dust-mantled tops stay chalky matte (~0.93); fractured basalt sides glint crisply (~0.52..0.58).
     const surf = Fn((_: unknown[], builder: N) => {
       if (useShaderF16(builder)) {
         enableF16(builder)
-        return marsRockSurfaceF16({ broad, micro, ny: nW.y })
+        return marsRockSurfaceF16({ broad, micro, ny: nW.y, strata })
       }
       const darkBasalt = mix(
-        color(0x2e2523),
-        color(0x57463e),
-        broad.mul(0.65).add(micro.mul(0.35)),
+        color(0x231c1b),
+        color(0x4d3c34),
+        broad.mul(0.58).add(micro.mul(0.27)).add(strata.mul(0.15)),
       )
-      const dustMask = smoothstep(float(0.24), float(0.72), nW.y.add(broad.sub(0.5).mul(0.30)).add(micro.sub(0.5).mul(0.16))).toVar()
-      const ochreDust = mix(color(0x9a5430), color(MARS_COLORS.ochreCrest), broad.mul(0.55).add(0.25))
-      const c = mix(darkBasalt, ochreDust, dustMask.mul(0.84))
+      const ironBand = mix(darkBasalt, color(MARS_COLORS.hematiteBed), nodeSmoothstep(float(0.52), float(0.88), strata).mul(0.34))
+      const dustMask = nodeSmoothstep(float(0.28), float(0.76), nW.y.add(broad.sub(0.5).mul(0.26)).add(micro.sub(0.5).mul(0.14))).toVar()
+      const ochreDust = mix(color(0x9a522e), color(MARS_COLORS.ochreCrest), broad.mul(0.55).add(0.28))
+      const c = mix(ironBand, ochreDust, dustMask.mul(0.86))
       const r = mix(
-        float(MARS_BASALT_ROUGHNESS).add(micro.sub(0.5).mul(0.14)),
+        float(MARS_BASALT_ROUGHNESS - 0.04).add(micro.sub(0.5).mul(0.14)),
         float(MARS_DUST_ROUGHNESS),
-        dustMask.mul(0.85),
-      ).clamp(0.52, 0.96)
+        dustMask.mul(0.88),
+      ).clamp(0.50, 0.96)
       return (c as N).xyz.toVec4(r)
     })().toVar()
     const col = surf.xyz
     const rough = surf.w
 
-    // Close-up basalt fracture & vesicular pitting bump normal (fades cleanly by 55 m).
+    // Close-up basalt fracture & vesicular pitting bump normal (fades cleanly by 60 m).
     const bumpH = Fn(() => {
       const h = float(0).toVar()
-      If(camDist.lessThan(55), () => {
-        const fade = float(1).sub(smoothstep(float(18), float(55), camDist))
-        h.assign(micro.sub(0.5).mul(0.065).add(broad.sub(0.5).mul(0.045)).mul(fade))
+      If(camDist.lessThan(60), () => {
+        const fade = float(1).sub(nodeSmoothstep(float(20), float(60), camDist))
+        h.assign(micro.sub(0.5).mul(0.08).add(strata.sub(0.5).mul(0.055)).add(broad.sub(0.5).mul(0.04)).mul(fade))
       })
       return h
     })().toVar()
@@ -331,12 +616,12 @@ export class MarsRocks implements System {
     return mat
   }
 
-  /** Large solid Martian boulders for bot navigation and obstacle avoidance. */
+  /** Large solid rocks for bot navigation and obstacle avoidance. */
   obstacles(): readonly TerrainStaticObstacle[] {
     return this.solidObstaclesList
   }
 
-  /** Whether Mars rock scatter was active at the last rebuild. */
+  /** Whether the current world uses the rock scatter. */
   get active(): boolean {
     return this.lastActive
   }
@@ -345,22 +630,48 @@ export class MarsRocks implements System {
     const far = Math.min(effectiveSubsystemCeiling(ROCK_FAR), Math.max(ROCK_NEAR + 20, distance))
     this.drawDistSq = far * far
     this.lastCamX = NaN
+    this.shoreBoulders?.setDrawDistance(far)
   }
 
   rebuild(): void {
+    if (this.disposed) return
     this.clear()
     const data = this.sampler.data
     this.size = data.size
     this.lastCamX = NaN
     this.lastCamZ = NaN
 
-    const active = marsRealismActive(data.settings.look, terrainMarsRealism.value)
-    this.lastActive = active
-    if (!active || Math.round(data.settings.look) !== LOOK_MARS) return
-
-    const rocks = plantMarsRocks(data, this.sampler)
+    const recipe = DEFAULT_ROCK_RECIPES.find((r) => r.matches(data))
+    const rocks = recipe ? recipe.plant(data, this.sampler) : []
     this.planted = rocks.length
-    if (!rocks.length) return
+    const stones = plantShoreBoulders(data, this.sampler, rocks)
+    this.lastActive = Boolean(recipe || stones.length)
+    this.group.name = recipe?.groupName ?? (stones.length ? 'shore-boulders' : 'mars-basalt-rocks')
+    const granite = recipe === GLACIAL_ERRATIC_ROCK_RECIPE
+    if (stones.length || (granite && rocks.length)) {
+      if (!this.shoreBoulders) {
+        this.shoreBoulders = new ShoreBoulders(this.group)
+        this.shoreBoulders.setDrawDistance(Math.sqrt(this.drawDistSq))
+      }
+      const erratics = granite ? rocks.map(r => ({
+        ...r, erratic: true, kind: 0 as const, form: r.variant === 0 ? 4 as const : 5 as const, rank: 0,
+      })) : []
+      this.shoreBoulders.rebuild([...stones, ...erratics], data.size, this.sampler)
+      for (const r of erratics) {
+        if (!r.solid) continue
+        this.addSolidCollider(r, this.shoreBoulders.colliderShape(r.form))
+        this.solidObstaclesList.push({ x: r.x, z: r.z, radius: r.radius + 0.45, topY: r.y + r.sy * 1.1 })
+        this.solidPlanted++
+      }
+      for (const stone of stones) {
+        if (!stone.solid) continue
+        this.addSolidCollider({ ...stone, variant: 0, footMinY: stone.y }, this.shoreBoulders.colliderShape(stone.form))
+        this.solidObstaclesList.push({ x: stone.x, z: stone.z, radius: stone.radius + 0.3, topY: stone.y + stone.sy * 0.9 })
+        this.solidPlanted++
+      }
+    }
+    if (!recipe || !rocks.length || granite) return
+    const { fineGeos, coarseGeos, material } = this
 
     const byBlock = new Map<number, { bx: number; bz: number; v0: MarsRock[]; v1: MarsRock[] }>()
     for (let i = 0; i < rocks.length; i++) {
@@ -397,7 +708,7 @@ export class MarsRocks implements System {
       const variants: readonly [0 | 1, MarsRock[]][] = [[0, v0], [1, v1]]
       for (const [vi, list] of variants) {
         if (!list.length) continue
-        const fine = new THREE.InstancedMesh(this.fineGeos[vi], this.material, list.length)
+        const fine = new THREE.InstancedMesh(fineGeos[vi], material, list.length)
         let low = Infinity
         let high = -Infinity
         for (let i = 0; i < list.length; i++) {
@@ -410,7 +721,7 @@ export class MarsRocks implements System {
           if (r.y + r.sy > high) high = r.y + r.sy
         }
         fine.instanceMatrix.needsUpdate = true
-        const coarse = new THREE.InstancedMesh(this.coarseGeos[vi], this.material, list.length)
+        const coarse = new THREE.InstancedMesh(coarseGeos[vi], material, list.length)
         coarse.instanceMatrix = fine.instanceMatrix
 
         const halfR = ROCK_BLOCK * 0.78
@@ -435,33 +746,28 @@ export class MarsRocks implements System {
     markStaticCurveTree(this.group)
   }
 
-  private addSolidCollider(r: MarsRock): void {
+  private addSolidCollider(r: MarsRock, shape?: THREE.BufferGeometry): void {
     const hx = Math.max(0.35, r.sx * 0.68)
     const hy = Math.max(0.32, r.sy * 0.62)
     const hz = Math.max(0.35, r.sz * 0.68)
-    const cy = r.y + hy * 0.72
+    const cy = shape ? r.y : r.y + hy * 0.72
     this.rotEuler.set(r.pitch, r.yaw, r.roll, 'YXZ')
     const q = this.rotQuat.setFromEuler(this.rotEuler)
+    const spec: SolidRockSpec = {
+      x: r.x, y: cy, z: r.z, hx, hy, hz,
+      qx: q.x, qy: q.y, qz: q.z, qw: q.w,
+      shape, scale: r, collider: null, wx: NaN, wz: NaN,
+    }
     if (this.streamColliders) {
-      this.solidSpecs.push({
-        x: r.x, y: cy, z: r.z,
-        hx, hy, hz,
-        qx: q.x, qy: q.y, qz: q.z, qw: q.w,
-        collider: null, wx: NaN, wz: NaN,
-      })
+      this.solidSpecs.push(spec)
       return
     }
-    const desc = RAPIER.ColliderDesc.cuboid(hx, hy, hz)
-      .setTranslation(r.x, cy, r.z)
-      .setFriction(0.85)
-      .setRestitution(0.15)
-      .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
-    const collider = this.world.createCollider(desc)
+    const collider = this.createSpecCollider(spec, r.x, r.z)
     this.colliders.push({ collider, x: r.x, y: cy, z: r.z, wx: r.x, wz: r.z })
   }
 
   private createSpecCollider(s: SolidRockSpec, wx: number, wz: number): RAPIER.Collider {
-    const desc = RAPIER.ColliderDesc.cuboid(s.hx, s.hy, s.hz)
+    const desc = (s.shape ? graniteCollider(graniteSurface(s.shape, s.scale)) : RAPIER.ColliderDesc.cuboid(s.hx, s.hy, s.hz))
       .setTranslation(wx, s.y, wz)
       .setFriction(0.85)
       .setRestitution(0.15)
@@ -471,6 +777,7 @@ export class MarsRocks implements System {
 
   /** Shift and stream solid boulder colliders around the player and movers (`keepSeam()`). */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+    if (this.disposed || !Number.isFinite(px + pz)) return
     if (!this.streamColliders) {
       if (!this.colliders.length || (Math.abs(px - this.syncX) < STREAM_STEP && Math.abs(pz - this.syncZ) < STREAM_STEP)) return
       this.syncX = px
@@ -625,6 +932,7 @@ export class MarsRocks implements System {
 
   /** One mesh of each archetype/detail for covered warmup so zero late GPU builds occur in play. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (this.shoreBoulders) yield* this.shoreBoulders.precompileMeshes()
     const first = this.blocks[0]
     if (!first) return
     for (const m of first.fine) yield m
@@ -636,9 +944,12 @@ export class MarsRocks implements System {
   }
 
   update(): void {
-    if (!this.blocks.length) return
+    if (this.disposed) return
     const camX = this.camera.position.x
     const camZ = this.camera.position.z
+    if (!Number.isFinite(camX + camZ)) return
+    this.shoreBoulders?.update(camX, camZ)
+    if (!this.blocks.length) return
     if (camX === this.lastCamX && camZ === this.lastCamZ) return
     this.lastCamX = camX
     this.lastCamZ = camZ
@@ -696,17 +1007,21 @@ export class MarsRocks implements System {
     for (let i = 0; i < this.blocks.length; i++) {
       const b = this.blocks[i]
       this.group.remove(b.group)
-      for (const m of b.fine) m.dispose()
-      for (const m of b.coarse) m.dispose()
+      for (const m of b.fine) { m.dispose(); retire(m) }
+      for (const m of b.coarse) { m.dispose(); retire(m) }
     }
     this.blocks = []
+    this.shoreBoulders?.clear()
     this.planted = 0
     this.solidPlanted = 0
   }
 
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     this.unsubscribe()
     this.clear()
+    this.shoreBoulders?.dispose()
     for (const g of this.fineGeos) g.dispose()
     for (const g of this.coarseGeos) g.dispose()
     this.material.dispose()

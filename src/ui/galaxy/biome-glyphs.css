@@ -1,0 +1,23 @@
+.biome-glyph {
+  display: block;
+  flex: none;
+  inline-size: 1em;
+  block-size: 1em;
+}
+
+.biome-pane .biome-banner-title {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  margin-block-end: 9px;
+}
+
+.biome-pane .biome-banner-title > .pc-name { margin: 0; }
+
+.biome-banner-title-glyph {
+  /* The world's atmosphere colour (BiomeBanner sets --pc-air), lifted a little for legibility;
+     an airless world's glyph stays a neutral light grey (#747). */
+  color: color-mix(in srgb, var(--pc-air, #d8d8d8) 82%, #fff);
+  font-size: 19px;
+}

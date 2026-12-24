@@ -395,7 +395,10 @@ export function monumentForceAt(
   strength: number = worldMonumentEffect.value,
 ): boolean {
   const m = data.monument
-  if (!m || !(strength > 0) || !Number.isFinite(clockSec)) return false
+  if (
+    !m || !Number.isFinite(strength) || !(strength > 0) || !Number.isFinite(clockSec)
+    || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)
+  ) return false
   if (y < m.y - 1.5 || y > m.y + 16 * m.scale) return false
   const size = data.size, half = size * 0.5
   const activeR = Math.max(4, m.radius * 0.65)

@@ -1,7 +1,12 @@
 // The unshipped-work report's state of a branch (AGENTS.md, "Nothing built is left unshipped in silence").
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { issueOf, stateOf } from './unshipped-report.mjs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { compareBetaVersion, isBetaLedgerRef, issueOf, parseLatestBetaRow, pickLatestLiveBeta, stateOf } from './unshipped-report.mjs'
 
 const open = (...labels) => ({ state: 'OPEN', labels })
 const closed = (...labels) => ({ state: 'CLOSED', labels })
@@ -39,4 +44,95 @@ test('single-digit leading issue numbers parse cleanly without false-matching tr
   assert.equal(issueOf('origin/fix/6-straight-line-bump'), 6)
   assert.equal(issueOf('origin/fix/foo-part-2'), null)
   assert.equal(issueOf('origin/fix/0-not-an-issue'), null)
+})
+
+// Bug: unshipped-report only read legacy `*-ledger` refs (stuck at beta-3463 / v26.12.1800) and
+// ignored newer `origin/release/beta-*` branches (v26.12.2000), dumping hundreds of shipped branches.
+test('live beta resolution picks the newest origin/release/beta-* ledger over stale trunk and legacy -ledger refs', () => {
+  assert.equal(isBetaLedgerRef('origin/release/beta-3471'), true)
+  assert.equal(isBetaLedgerRef('origin/release/beta-3463-ledger'), true)
+  assert.equal(isBetaLedgerRef('release/beta-3471'), true)
+  assert.equal(isBetaLedgerRef('origin/release/notes'), false)
+
+  assert.ok(compareBetaVersion('v26.12.2000', 'v26.12.1904') > 0)
+  assert.ok(compareBetaVersion('v26.12.1904', 'v26.12.1800') > 0)
+
+  const staleTrunk = [
+    'v26.12.1314\tm-beta-train-v26.12.1314\tcd8ba35dc\t2026-12-13 21:13 PST',
+    'v26.12.1315\tm-beta-train-v26.12.1315\t3e7069616\t2026-12-13 22:43 PST',
+  ].join('\n')
+  const legacyLedger = [
+    'v26.12.1601\tm-beta-train-v26.12.1601\tb9a08913a\t2026-12-16 03:53 PST',
+    'v26.12.1800\tm-beta-train-v26.12.1800-r2\t08827a5a0\t2026-12-18 08:09 PST',
+  ].join('\n')
+  const modernBeta = [
+    'v26.12.1904\tm-beta-train-v26.12.1904\t50a7fe5f7\t2026-12-19 23:24 PST',
+    'v26.12.2000\tm-beta-train-v26.12.2000\t439f3ffe5\t2026-12-20 03:14 PST',
+  ].join('\n')
+
+  assert.deepEqual(parseLatestBetaRow(modernBeta), {
+    version: 'v26.12.2000',
+    tag: 'm-beta-train-v26.12.2000',
+    commit: '439f3ffe5',
+    date: '2026-12-20 03:14 PST',
+  })
+
+  const picked = pickLatestLiveBeta([
+    { ref: 'origin/main', tsv: staleTrunk, committerDate: '2026-12-13T22:43:00Z' },
+    { ref: 'origin/release/beta-3463-ledger', tsv: legacyLedger, committerDate: '2026-12-18T16:10:00Z' },
+    { ref: 'release/beta-3471', tsv: modernBeta, committerDate: '2026-12-20T11:15:00Z' },
+    { ref: 'origin/release/beta-3471', tsv: modernBeta, committerDate: '2026-12-20T11:14:00Z' },
+  ])
+  assert.deepEqual(picked, {
+    version: 'v26.12.2000',
+    commit: '439f3ffe5',
+    ref: 'origin/release/beta-3471',
+    ledger: 'origin/release/beta-3471',
+  })
+})
+
+// Bug: a new release branch still carries the last beta's record, so work merged to it for the next
+// beta was reported as already live (release/beta-3527, #832).
+test('work merged for the next beta is accounted for but not called live', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mira-unshipped-'))
+  try {
+    const bin = join(dir, 'bin'), repo = join(dir, 'repo')
+    mkdirSync(bin); mkdirSync(join(repo, 'release-notes'), { recursive: true })
+    const issue = (number) => ({ number, state: 'OPEN', title: '', labels: [{ name: 'graphics' }] })
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${JSON.stringify([11, 12, 13, 14].map(issue))}'\n`, { mode: 0o755 })
+    const env = { ...process.env, PATH: bin + delimiter + process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' }
+    const git = (...args) => execFileSync('git', args, { cwd: repo, env, encoding: 'utf8' }).trim()
+    const commit = (file, text) => { writeFileSync(join(repo, file), text); git('add', '-A'); git('commit', '-qm', file); return git('rev-parse', 'HEAD') }
+    const remote = (branch, at) => git('update-ref', `refs/remotes/origin/${branch}`, at)
+    git('init', '-q')
+    remote('main', commit('game', 'base'))
+    const shipped = commit('live', 'in the beta'); remote('fix/11-live', shipped)
+    const recorded = commit('release-notes/betas.tsv', `v26.12.2308\ttag\t${shipped}\t2026-12-23 14:07 PST\n`)
+    remote('release/beta-3526', recorded); remote('feat/12-just-cut', recorded)
+    const next = commit('next', 'merged for the next beta'); remote('fix/13-next', next); remote('release/beta-3527', next)
+    remote('fix/14-unmerged', commit('later', 'on no release branch'))
+    const rows = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('./unshipped-report.mjs', import.meta.url)), '--all', '--json'], { cwd: repo, env, encoding: 'utf8' }))
+    const state = (branch) => { const { state, tracked } = rows.find((r) => r.branch === `origin/${branch}`); return { state, tracked } }
+    assert.deepEqual(state('fix/11-live'), { state: 'ON BETA v26.12.2308', tracked: true })
+    assert.deepEqual(state('feat/12-just-cut'), { state: 'ON BETA v26.12.2308', tracked: true })
+    assert.deepEqual(state('fix/13-next'), { state: 'ON release/beta-3527, NOT LIVE YET', tracked: true })
+    assert.deepEqual(state('fix/14-unmerged'), { state: 'OPEN, NO STATE LABEL', tracked: false })
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+// Bug (#832): a copy run from /tmp, a link on macOS, printed nothing and exited 0, which reads as a clean sweep.
+test('the report never ends in silence: by a linked path, outside the repository or with nothing fetched', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mira-unshipped-'))
+  try {
+    const real = join(dir, 'real'), link = join(dir, 'link'), repo = join(dir, 'repo')
+    mkdirSync(real); mkdirSync(repo); symlinkSync(real, link)
+    copyFileSync(new URL('./unshipped-report.mjs', import.meta.url), join(real, 'unshipped-report.mjs'))
+    execFileSync('git', ['init', '-q'], { cwd: repo })
+    for (const cwd of [dir, repo]) {
+      const { status, stdout, stderr } = spawnSync(process.execPath, [join(link, 'unshipped-report.mjs')], { cwd, encoding: 'utf8' })
+      assert.equal(status, 2, `${cwd}: ${stdout}${stderr}`)
+      assert.match(stderr, /FAILED, nothing was checked/)
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })

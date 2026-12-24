@@ -1,0 +1,366 @@
+/**
+ * Draws the far terrain as static, error-bounded RTIN chunks (#762; rtinMesh.ts says why).
+ *
+ * The clipmap keeps its exact near rings (the grid's own spacing and finer, clipmap.ts); these
+ * chunks draw the rest, through the clipmap's own material as far insets (clipmapField.ts), so there
+ * is no second terrain program to compile and the far ground is lit and coloured as the near is.
+ * Inside the near rings' reach a chunk's vertices sink out of sight under them.
+ *
+ * The world wraps. Each frame a chunk is drawn at every tile image that reaches into the square of
+ * half a tile round the camera, the square the clipmap's rings fill to the edge, so the far terrain
+ * covers all of it however the chunk grid falls and no chunk jumps from ahead to behind in view (up
+ * to four images, sharing the chunk's geometry). Each image shows the coarsest level whose bound
+ * stays within `terrain.rtinPixels` on screen at its distance. An image entirely inside the near
+ * rings or outside the view is not drawn. Levels are built under the entry
+ * cover, down to the quality level's `terrain.rtinFinest` only.
+ */
+import * as THREE from 'three/webgpu'
+import type { System } from '../../../core/Game'
+import { retire } from '../../../core/retire'
+import { horizonState, markStaticCurveTree, overHorizon } from '../../curve'
+import { snapRing } from '../clipmapGrid'
+import type { HeightSampler } from '../sampler'
+import { insetHoleCells } from '../terrainInsets'
+import type { TerrainWorkerLike } from '../terrainWorkerClient'
+import { CHUNK_CELLS, MAX_FINEST_CELLS, type RtinBuild, type RtinChunk, buildRtinChunks, levelsDownTo } from './rtinMesh'
+import { rtinDrawn, rtinFinest, rtinOn, rtinPixels } from './rtinParams'
+import { requestRtin } from './rtinWorkerClient'
+
+/** terrain.rtinFinest as a level bound. */
+const finestWanted = () => Math.max(1, Number(rtinFinest.value) || 1)
+
+/** How far a chunk's vertices sink under the near rings (clipmapField.ts farSink), metres. */
+const FAR_SINK = 500
+/** Hysteresis factor when coarsening an already-shown chunk level (1.39x distance deadband). */
+const COARSEN_HYSTERESIS = 0.72
+
+/**
+ * The tile images of a chunk spanning [x0, x0 + span) along one axis that reach into the camera's
+ * square [eye - size / 2, eye + size / 2]: images x0 + k * size for k from the first to the last
+ * returned (none when first > last). Every point of the square is in exactly one chunk's image, so
+ * the far terrain covers the square the clipmap's rings fill, whatever the chunk grid's phase.
+ */
+export function imageRange(x0: number, span: number, size: number, eye: number): [number, number] {
+  const half = size / 2
+  return [Math.ceil((eye - half - span - x0) / size + 1e-9), Math.floor((eye + half - x0) / size)]
+}
+
+export interface RtinStats {
+  chunks: number
+  drawn: number
+  triangles: number
+  /** Chunks drawn at each bound, metres. */
+  byBound: Record<string, number>
+  buildMs: number
+  /** Built in the terrain worker; how long the answer took; main-thread ms making the meshes. */
+  worker: boolean
+  waitMs?: number
+  adoptMs?: number
+  /** Vertex and index bytes held for every level of every chunk. */
+  bytes: number
+}
+
+/** One tile image of a chunk: a mesh per level (made when first needed), the level shown, where. */
+interface ChunkImage {
+  meshes: (THREE.Mesh | undefined)[]
+  shown: number
+  imgX: number
+  imgZ: number
+}
+
+interface ChunkEntry {
+  chunk: RtinChunk
+  geometries: THREE.BufferGeometry[]
+  /** At most four: a chunk can reach into the camera's square across both wraps. */
+  images: ChunkImage[]
+}
+
+export class RtinTerrain implements System {
+  private readonly group = new THREE.Group()
+  private entries: ChunkEntry[] = []
+  private built = false
+  private disposed = false
+  /** Bumped by every clear: a worker answer for an older generation is dropped. */
+  private generation = 0
+  /** The finest level asked for by the build held or in flight (0: none). */
+  private requested = 0
+  /** The finest bound the held meshes were built down to (terrain.rtinFinest at the build). */
+  private builtFinest = 0
+  /** Chunks the terrain worker built with the world's heights (ProceduralTerrain.prepare), for rebuild. */
+  private offered: { build: RtinBuild; finest: number; data: unknown } | null = null
+  private readonly frustum = new THREE.Frustum()
+  private readonly projScreen = new THREE.Matrix4()
+  private readonly box = new THREE.Box3()
+  stats: RtinStats = { chunks: 0, drawn: 0, triangles: 0, byBound: {}, buildMs: 0, bytes: 0, worker: false }
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly sampler: HeightSampler,
+    private readonly camera: THREE.PerspectiveCamera | undefined,
+    /** The clipmap's ground material (shared, not owned), or null without a clipmap. */
+    private readonly materialOf: () => THREE.Material | null,
+    /** The near rings' square reach round the eye (metres, clipmapField farReach). */
+    private readonly nearReachOf: () => number,
+    /** Drawing buffer height in pixels, for the screen error budget. */
+    private readonly viewHeightOf: () => number = () => 900,
+    /** The terrain worker, or null to build on the main thread (tests, no Worker, a broken one). */
+    private readonly workerOf: () => TerrainWorkerLike | null = () => null,
+  ) {
+    this.group.name = 'terrain-rtin'
+    this.group.matrixAutoUpdate = false
+    scene.add(this.group)
+  }
+
+  private clear(): void {
+    for (const e of this.entries) {
+      for (const img of e.images) for (const m of img.meshes) if (m) { this.group.remove(m); retire(m) }
+      for (const g of e.geometries) g.dispose()
+    }
+    this.entries = []
+    this.built = false
+    rtinDrawn.ready = false
+    // A build still in the worker is for the old terrain: its answer is dropped.
+    this.generation++
+    this.requested = 0
+    this.stats = { chunks: 0, drawn: 0, triangles: 0, byBound: {}, buildMs: 0, bytes: 0, worker: false }
+  }
+
+  /** Chunks built by the terrain worker together with `data`'s heights: the next rebuild takes them. */
+  offer(build: RtinBuild, finest: number, data: unknown): void {
+    this.offered = { build, finest, data }
+  }
+
+  /**
+   * Build the chunks for the current terrain: in the terrain worker when there is one (the build
+   * arrives a few hundred milliseconds later, while the near rings still draw to the horizon), else
+   * here. Runs under the entry cover, and on a quality change that moves the finest level.
+   */
+  rebuild(): void {
+    this.clear()
+    if (!this.materialOf() || rtinOn.value <= 0.5) return
+    // Only the levels the quality level can choose: a phone at Medium holds 8 m and 4 m.
+    const finest = finestWanted()
+    const levels = levelsDownTo(finest)
+    const data = this.sampler.data
+    // Built with these heights in the worker's terrain job: no second request, nothing to wait for.
+    const offered = this.offered
+    this.offered = null
+    if (offered && offered.data === data && offered.finest === finest) {
+      this.requested = finest
+      this.adopt(offered.build, finest, true)
+      return
+    }
+    // The cells caves and other insets draw themselves, left out of the chunks (as the clipmap sinks them).
+    const holes = insetHoleCells(data)
+    const generation = this.generation
+    this.requested = finest
+    const worker = this.workerOf()
+    if (!worker) { this.adopt(buildRtinChunks(data, levels, holes), finest, false); return }
+    const started = performance.now()
+    void requestRtin(worker, `rtin:${generation}`, data, levels, holes).then(build => {
+      if (generation !== this.generation || this.disposed) return
+      if (build) this.adopt(build, finest, true, performance.now() - started)
+      else this.adopt(buildRtinChunks(data, levels, holes), finest, false)
+    })
+  }
+
+  /** Make the meshes for a finished build. */
+  private adopt(build: RtinBuild, finest: number, worker: boolean, waitMs = 0): void {
+    const material = this.materialOf()
+    if (!material) { this.requested = 0; return }
+    const t0 = performance.now()
+    for (const chunk of build.chunks) {
+      const geometries = chunk.levels.map(level => {
+        const g = new THREE.BufferGeometry()
+        g.name = `terrain-rtin-${level.bound}m`
+        g.setAttribute('position', new THREE.BufferAttribute(level.positions, 3))
+        g.setAttribute('insetFrame', new THREE.BufferAttribute(level.frame, 4))
+        g.setIndex(new THREE.BufferAttribute(level.indices, 1))
+        g.computeBoundingBox()
+        g.computeBoundingSphere()
+        return g
+      })
+      const entry: ChunkEntry = { chunk, geometries, images: [] }
+      // The first image's meshes now, for the precompile walk; the rest when a wrap first needs them.
+      this.image(entry, 0, material)
+      for (let k = 0; k < geometries.length; k++) this.mesh(entry.images[0], geometries, k, material)
+      this.entries.push(entry)
+    }
+    this.stats.chunks = build.chunks.length
+    this.stats.buildMs = build.ms
+    this.stats.bytes = build.bytes
+    this.stats.worker = worker
+    this.stats.waitMs = waitMs
+    this.stats.adoptMs = performance.now() - t0
+    this.built = true
+    this.builtFinest = finest
+    // Set here as well as each frame, so the clipmap cuts its rings back on the frame the chunks show.
+    rtinDrawn.ready = rtinOn.value > 0.5
+    markStaticCurveTree(this.group)
+  }
+
+  private image(e: ChunkEntry, n: number, _material: THREE.Material): ChunkImage {
+    while (e.images.length <= n) e.images.push({ meshes: [], shown: -1, imgX: e.chunk.x0, imgZ: e.chunk.z0 })
+    return e.images[n]
+  }
+
+  /** The image's mesh for level k, made on first use (shares the chunk's geometry). */
+  private mesh(img: ChunkImage, geometries: THREE.BufferGeometry[], k: number, material: THREE.Material): THREE.Mesh {
+    let mesh = img.meshes[k]
+    if (mesh) return mesh
+    mesh = new THREE.Mesh(geometries[k], material)
+    mesh.name = geometries[k].name
+    mesh.userData.clipmapInset = 2
+    // Like the clipmap's rings: the land's own shadow is the heightfield's (weather/terrainShade.ts
+    // landSunlight), not the shadow map's, so the ground receives the cascades and casts none.
+    mesh.castShadow = false
+    mesh.receiveShadow = true
+    mesh.matrixAutoUpdate = false
+    mesh.visible = false
+    mesh.position.set(img.imgX, 0, img.imgZ)
+    mesh.updateMatrix()
+    mesh.updateMatrixWorld(true)
+    img.meshes[k] = mesh
+    this.group.add(mesh)
+    // The curve walk skips a static tree it has synced: a new child needs it walked again.
+    markStaticCurveTree(this.group)
+    return mesh
+  }
+
+  /** The terrain made its materials anew (a clipmap rebuild): wear the new one. */
+  refreshMaterial(): void {
+    const material = this.materialOf()
+    if (!material) return
+    for (const e of this.entries) for (const img of e.images) for (const m of img.meshes) if (m) m.material = material
+  }
+
+  update(): void {
+    const on = rtinOn.value > 0.5
+    // A quality change that moves the finest level rebuilds (behind the settings veil).
+    if (on && this.requested !== finestWanted()) this.rebuild()
+    this.group.visible = on && this.built
+    rtinDrawn.ready = this.group.visible
+    if (!this.group.visible || !this.camera) {
+      this.stats.drawn = 0; this.stats.triangles = 0; this.stats.byBound = {}
+      return
+    }
+    const cam = this.camera.position
+    if (!Number.isFinite(cam.x + cam.y + cam.z)) return
+    const size = this.sampler.data.size
+    const cell = this.sampler.data.cell
+    const chunkSpan = size / Math.max(1, Math.round((this.sampler.data.resolution - 1) / CHUNK_CELLS))
+    const halfChunk = chunkSpan * 0.5
+    const chunkRadius = chunkSpan * Math.SQRT1_2
+    const collarMargin = MAX_FINEST_CELLS * cell
+    const reach = this.nearReachOf()
+    // Reconstruct the exact snapped outer rectangle of the clipmap's terminal ring (clipmap.ts)
+    // so inside-culling and boundary finest-level forcing match clipmapField.ts farBox exactly.
+    const ringHalfSpan = reach > 0 ? reach + 2 * cell : 0
+    const clipOx = snapRing(cam.x, cell), clipOz = snapRing(cam.z, cell)
+    const clipMinX = clipOx - ringHalfSpan, clipMaxX = clipOx + ringHalfSpan
+    const clipMinZ = clipOz - ringHalfSpan, clipMaxZ = clipOz + ringHalfSpan
+    // Metres of error per metre of distance that make one pixel.
+    const perPixel = 2 * Math.tan((this.camera.fov * Math.PI) / 360) / Math.max(1, this.viewHeightOf())
+    const budget = rtinPixels.value * perPixel
+    // The renderer cannot cull these: on a round world the curve walk turns frustum culling off
+    // (curve.ts walkCurve), as the limb drop moves vertices off their flat bounds. So cull here, as
+    // trees.ts does: first reject chunks completely over the curved planet's horizon, then test each
+    // chunk's box padded down by the curve drop at its farthest corner from the bend anchor and by
+    // the sink under the near rings, and by a margin for a frame of camera motion.
+    this.projScreen.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+    this.frustum.setFromProjectionMatrix(this.projScreen)
+    const hs = horizonState()
+    const inv2R = hs.invR > 0 ? 0.5 / hs.R : 0
+    let drawn = 0, triangles = 0
+    const byBound: Record<string, number> = {}
+    const material = this.materialOf()
+    for (const e of this.entries) {
+      const c = e.chunk
+      // Every tile image of the chunk that reaches into the camera's square of half a tile.
+      const [kx0, kx1] = imageRange(c.x0, chunkSpan, size, cam.x)
+      const [kz0, kz1] = imageRange(c.z0, chunkSpan, size, cam.z)
+      let n = 0
+      for (let kz = kz0; kz <= kz1; kz++) for (let kx = kx0; kx <= kx1; kx++) {
+        const ix = c.x0 + kx * size, iz = c.z0 + kz * size
+        const img = this.image(e, n++, material!)
+        // An image entirely inside the near rings' exact snapped square is theirs.
+        const inside = ringHalfSpan > 0 && ix >= clipMinX && ix + chunkSpan <= clipMaxX && iz >= clipMinZ && iz + chunkSpan <= clipMaxZ
+        let pick = -1
+        let seen = !inside
+        if (seen && hs.invR > 0 && overHorizon(ix + halfChunk, iz + halfChunk, chunkRadius, c.yMax)) {
+          seen = false
+        }
+        if (seen) {
+          const fx = Math.max(Math.abs(ix - hs.x), Math.abs(ix + chunkSpan - hs.x))
+          const fz = Math.max(Math.abs(iz - hs.z), Math.abs(iz + chunkSpan - hs.z))
+          const drop = inv2R > 0 ? Math.min(hs.R, (fx * fx + fz * fz) * inv2R) : 0
+          const pad = 12
+          this.box.min.set(ix - pad, c.yMin - FAR_SINK - drop - pad, iz - pad)
+          this.box.max.set(ix + chunkSpan + pad, c.yMax + pad, iz + chunkSpan + pad)
+          seen = this.frustum.intersectsBox(this.box)
+        }
+        if (seen) {
+          // Any chunk overlapping the clipmap's outer border + 16 m collar MUST draw its finest
+          // level (MAX_FINEST_CELLS = 4 -> <= 16 m triangles) so clipmapField.ts's deferred 60 m
+          // sink never pulls an exterior straddling triangle.
+          const touchesClip = ringHalfSpan > 0 &&
+            ix < clipMaxX + collarMargin && ix + chunkSpan > clipMinX - collarMargin &&
+            iz < clipMaxZ + collarMargin && iz + chunkSpan > clipMinZ - collarMargin
+          if (touchesClip) {
+            pick = c.levels.length - 1
+          } else {
+            const dx = Math.max(ix - cam.x, 0, cam.x - ix - chunkSpan)
+            const dz = Math.max(iz - cam.z, 0, cam.z - iz - chunkSpan)
+            const dy = Math.max(c.yMin - cam.y, 0, cam.y - c.yMax)
+            const allowed = budget * Math.hypot(dx, dy, dz)
+            // The coarsest level within the budget, else the finest held.
+            pick = c.levels.length - 1
+            for (let k = 0; k < c.levels.length; k++) if (c.levels[k].bound <= allowed) { pick = k; break }
+            // Hysteresis deadband when coarsening an already-shown image at the same tile copy so
+            // chunks never flicker across LOD thresholds as the camera bobs or turns.
+            const prev = (ix === img.imgX && iz === img.imgZ) ? img.shown : -1
+            if (prev >= 0 && prev < c.levels.length && pick < prev) {
+              const coarsenAllowed = allowed * COARSEN_HYSTERESIS
+              let kept = prev
+              for (let k = 0; k < prev; k++) if (c.levels[k].bound <= coarsenAllowed) { kept = k; break }
+              pick = kept
+            }
+          }
+        }
+        if (ix !== img.imgX || iz !== img.imgZ) {
+          img.imgX = ix; img.imgZ = iz
+          for (const m of img.meshes) if (m) { m.position.set(ix, 0, iz); m.updateMatrix(); m.updateMatrixWorld(true) }
+        }
+        if (pick !== img.shown) {
+          if (img.shown >= 0) img.meshes[img.shown]!.visible = false
+          if (pick >= 0 && material) this.mesh(img, e.geometries, pick, material).visible = true
+          img.shown = material ? pick : -1
+        }
+        if (img.shown >= 0) {
+          drawn++
+          triangles += c.levels[pick].triangles
+          const key = `${c.levels[pick].bound}`
+          byBound[key] = (byBound[key] ?? 0) + 1
+        }
+      }
+      // Images this frame does not need.
+      for (let k = n; k < e.images.length; k++) {
+        const img = e.images[k]
+        if (img.shown >= 0) { img.meshes[img.shown]!.visible = false; img.shown = -1 }
+      }
+    }
+    this.stats.drawn = drawn
+    this.stats.triangles = triangles
+    this.stats.byBound = byBound
+  }
+
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    for (const e of this.entries) { const m = e.images[0]?.meshes[0]; if (m) yield m }
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.clear()
+    this.scene.remove(this.group)
+  }
+}

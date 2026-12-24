@@ -5,7 +5,9 @@ import { onRescue } from "../core/rescueLog"
 import { composeBugshot, bugshotSections } from "./bugshot"
 import { formatInt } from './formatNumber'
 import { readGamepads } from '../../shared/gamepad'
+import { recordInvitedPlay, reportInvite } from '../net/analytics'
 import { FpsMeter } from './FpsMeter'
+import { chatLink } from './chat/chatLink'
 import { setLiveText } from './liveText'
 import { clipSearchResults } from './panelGlass'
 import { liquidSelected } from './glassMaterial'
@@ -14,14 +16,14 @@ import { VEHICLE_ACCESS_EVENT } from '../vehicles/available'
 import { PORTAL_OPENED } from './creatorKeyRow'
 import { bindPortalHeading, openPortal } from './creatorReveal'
 import { longFrames } from '../core/longFrames'
-import { cancelStartupPlayRequest, recordStartupPlayRequest, recordStartupReveal } from '../core/diagnostics'
-import { markShaderReveal } from '../core/diagnosticShaders'
+import { cancelStartupPlayRequest, recordEntryStep, recordStartupPlayRequest, recordStartupReveal } from '../core/diagnostics'
+import { clearShaderCoveredPredicate, markShaderReveal, setShaderCoveredPredicate } from '../core/diagnosticShaders'
 import { frozenResourceURL } from '../core/frozenResources'
 import { LobbyAddress } from './LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../core/roomAddress'
-import { canonicalNameSeed, canonicalSeed, publicRoomFor } from '../core/publicWorlds'
+import { canonicalNameSeed, canonicalSeed, isNamedWorldRoom, publicRoomFor } from '../core/publicWorlds'
 import { modeChoices, modeName } from './modeAvailability'
-import { GEAR_LABELS, type GearRack, type GearId } from '../weapons/Gear'
+import { GEAR_LABELS, type GearRack, type GearId } from '../gear/Gear'
 import { GearSelector, type GearSource } from './gear/GearSelector'
 import { tagModeFor } from './tagStick'
 import { postTier } from '../fx/post/gate'
@@ -56,7 +58,7 @@ import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
 import { createdPublicRoom, exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
-import { proposeNewWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
+import { proposeNewWorld, type ClaimedPublicWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
 import { lobbyTwinsEnabled } from '../core/twinPreview'
@@ -65,18 +67,22 @@ import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, utcSolarHour,
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
-import { CAPTION_INSET, captionBlocked, captionNeedsSnap, captionClearance, captionKey, captionLayout, captionMove, captionOptions, compactCaptionReturn, discClearance, preferPrevious, type CaptionCandidate, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
+import { CAPTION_INSET, captionBlocked, captionNeedsSnap, captionKey, captionLayout, captionMove, captionOptions, compactCaptionReturn, dockButtonBounds, preferPrevious, type CaptionCandidate, type CaptionOption, type CaptionSize, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
 import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
 import { lobbyLook } from '../world/lobbyLook'
 import { LobbySettings } from './LobbySettings'
+import { LobbySpotlight } from './galaxy/LobbySpotlight'
+import { SEARCH_TOOLS, bindSearchClear } from './searchField'
+import { inEditable, isSearchShortcut } from './searchShortcut'
+import type { PublicSearchResult } from './galaxy/publicSearch'
 import { CARD_CLOSE, trackFocusModality } from './cardClose'
 import { ColorPaletteModal } from './ColorPaletteModal'
 import { PauseGestureTracker, attachPauseGestures } from './pauseGesture'
 import { PauseOrbitController, attachPauseOrbit } from './pauseOrbit'
 import { installTooltips } from './tooltip'
 import { Inspector } from './inspector/Inspector'
-import { buggyForwardHeld, FocusHud } from './inspector/FocusHud'
+import { buggyForwardHeld, FocusHud, omegaRideDriveTelemetry } from './inspector/FocusHud'
 import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
 import { DEFAULT_TRIM, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
@@ -88,13 +94,17 @@ import { resetButton } from './resetControl'
 import { InterfaceVeil, INTERFACE_KEY, nextInterfaceMode, setInterfaceMode } from './interfaceMode'
 import { RESUME_KEY } from '../core/resume'
 import { qualityLevel } from './quality/ladder'
+import { glassBlur, uiFrostState } from './hudFrost'
 import { Vector3 } from 'three/webgpu'
 import { LOBBY_ORBIT_HIDDEN, lobbyOrbitPlanets } from '../world/planets'
 import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam, thermalGuard, LEVELS, type QualityLevel } from '../core/quality'
 import { CockpitZoomHud } from './CockpitZoomHud'
-import { cockpitZoomDial, camMode, camDistance, camFov, camHeight, camOffset } from '../core/ChaseCamera'
+import { cockpitZoomDial, camMode, camDistance, camFov, camHeight, camOffset, cameraModeName, normalizeCameraMode } from '../core/ChaseCamera'
+import { CAMERA_MODE } from '../core/cameraModes'
+import { rideVehicleVisibility, rideVisibilityMix } from '../vehicles/effects/rideVisibility'
 import { arrivalPath } from '../core/arrival'
-import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, planetById, randomSeed } from '../world/planets'
+import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, freshAlpineSettings, freshAlpineWorldCode, hasAlpineWorldSettings, planetById, randomSeed } from '../world/planets'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { TERRAIN_PARAMS, currentTerrainSettings, type TerrainSettings } from '../world/terrain/settings'
 import { nameSeedKeptAcross, randomNameSeed, worldName } from '../world/worldName'
 import { currentHour, dayNow, formatDayLength, planetDayLength } from '../world/sky/dayCycle'
@@ -111,9 +121,10 @@ import { mountMobileNudge, type MobileNudgeView } from './keep/mobileNudge'
 import { isMobilePwaPlatform, pwaInstall } from './pwa/install'
 import { LobbySheet } from './LobbySheet'
 import { UpdateNotice } from './updates/UpdateNotice'
+import { hasPendingUpdateReload, rememberLocalReloadView, type LocalReloadView } from './updates/updateReload'
 import { rollPlayerName } from './data/names'
 import { cleanPlayerName, loadPlayerName, savePlayerName, type NameSource } from './playerName'
-import { TintTransition, randomTintPair } from '../vehicles/tints'
+import { TintTransition, randomTintPair, type TintPair } from '../vehicles/tints'
 import { Minimap, cameraHeading, type MapEntity } from './Minimap'
 import { AccessoryControls } from './AccessoryControls'
 import { ContextHelp, FirstUse, helpEntries, type HelpAction } from './ContextHelp'
@@ -133,6 +144,7 @@ import { nameplateMode } from './nameplates/preferences'
 import { hoverStrafeThrust, lobbyPlanetCards, skyPlanetTooltips } from '../../shared/previewParams'
 import { isVehicleAvailable } from '../vehicles/available'
 import { zorbSpeed } from '../vehicles/zorb'
+import { clearMushroomTrips } from '../world/terrain/sanctuaryVisit'
 import { arrivalLeadDue, materializeArrivalLead } from '../vehicles/effects/materializeParams'
 import { headlightsEnabled } from '../vehicles/effects/headlights'
 import { carryOverVehicleConfig } from './vehicleLoadoutCarryover'
@@ -146,7 +158,9 @@ import './glass.css'
 import './phone-panels.css'
 import './pause-screen.css'
 import './card-chrome.css'
+import './biome-modals.css'
 import './bottom-stack.css'
+import { applyWorldBiomePalette } from './biomePalette'
 import { watchBottomNotice, syncExitAsking } from './noticeFlags'
 import './room-notice.css'
 import { PlayerPanel, type PlayerPanelActions } from './players/PlayerPanel'
@@ -154,6 +168,8 @@ import { BanishedList, type Banish } from './players/BanishedList'
 import './players/shareLocation'
 import { shareLocation } from './players/shareLocation'
 import { DRIVE_KEYS, deliverShotFromGesture, encodeShot, pausedKeyAction, shareShot, shotDeliveryMessage, shotFileName, shouldTriggerBugshotKey, shouldTriggerPauseKey } from './screenshot'
+import { LivePhotoInputController, attachLivePhotoInput } from './livePhoto'
+import type { LivePhotoAxes } from '../core/livePhotoCamera'
 import { drawShotWatermark } from './shotWatermark'
 import { ReportSheet, chatOnPage } from './report/ReportSheet'
 import { REPORT_ICON } from './report/sheetHtml'
@@ -176,20 +192,64 @@ function assign<T extends object, K extends keyof T>(target: T, key: K, value: T
 const OFFER_CUSTOM_PLANET: boolean = false
 /** A hidden planet name returns only after its place has stayed free this long, ms. */
 const CAPTION_SHOW_HOLD_MS = 450
-/** A name's fade is .35 s (shell.css); reduced motion moves a name only once it has faded, with a frame to spare. */
+/** Allow the .35 s fade in shell.css to finish before relocating the button. */
 const CAPTION_FADE_MS = 400
-/** Time constant of a name's glide to a new place, s: about 95 percent there in .35 s. */
-const CAPTION_GLIDE_SECONDS = 0.117
-/** The fastest a gliding name moves, px/s: about 4 px a frame at 60 fps, so a long move never leaps. */
-export const CAPTION_GLIDE_SPEED = 240
 /** A planet that moves further than this in one layout has leapt, px: orbits move a few px a frame. */
 const CAPTION_TELEPORT_PX = 40
+/** A clamped or fallback anchor can jump even when its globe barely moves. */
+const CAPTION_LOCAL_STEP = 8
 const clampTo = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), Math.max(lo, hi))
 /** How bright the galaxy stays behind a lobby sheet: faintly there, and held still. */
 const SHEET_BACKDROP = 0.7
+const BIOME_LOWER_CONTROLS = '.lobby-gear-dock, .lobby-version-dock, .galaxy-links, .galaxy-totals-footer, .lobby-footer'
 /** Point the licence disclosures in `root` at the captured entry version's copies. Only those links, never invite or networking links. */
 function pinLicenses(root: ParentNode): void {
   for (const anchor of root.querySelectorAll<HTMLAnchorElement>('a[href^="/brand/licenses/"]')) anchor.setAttribute('href', frozenResourceURL(anchor.getAttribute('href')!))
+}
+
+/** The space in a name that splits it most evenly in two, or -1 for a name of one word. */
+function evenWordBreak(text: string): number {
+  let best = -1, longest = Infinity
+  for (let i = text.indexOf(' '); i >= 0; i = text.indexOf(' ', i + 1)) {
+    const line = Math.max(i, text.length - i - 1)
+    if (line < longest) { longest = line; best = i }
+  }
+  return best
+}
+
+/**
+ * A planet's name in its caption (#747). Its most even word break is a space marked
+ * .galaxy-name-break: one line as ever, and a line break only on a chip marked is-name-wrapped,
+ * the last resort when no single line has room (labels.ts CaptionOption.wrap). A hidden twin
+ * caption after it holds the name in one line and in its two, and every rule that sets the name's
+ * type sets theirs (shell.css): all three are measured whatever the drawn name does, so a wrap,
+ * a rotation or a new name while wrapped can never leave a stale size or feed back into the layout.
+ */
+function writeCaptionName(chip: HTMLElement, text: string): void {
+  const name = chip.querySelector<HTMLElement>('.galaxy-caption-text:not(.galaxy-name-lines) > strong')
+  if (!name) return
+  let twin = chip.querySelector<HTMLElement>(':scope > .galaxy-name-lines')
+  if (!twin) {
+    twin = document.createElement('span')
+    twin.className = 'galaxy-caption-text galaxy-name-lines'
+    twin.setAttribute('aria-hidden', 'true')
+    for (let i = 0; i < 3; i++) twin.append(Object.assign(document.createElement('span'), { className: 'galaxy-name-line' }))
+    chip.append(twin)
+  }
+  const at = evenWordBreak(text)
+  const [whole, first, second] = twin.children
+  whole.textContent = text
+  if (at < 0) {
+    name.textContent = text
+    first.textContent = second.textContent = ''
+    return
+  }
+  const gap = document.createElement('span')
+  gap.className = 'galaxy-name-break'
+  gap.textContent = ' '
+  name.replaceChildren(text.slice(0, at), gap, text.slice(at + 1))
+  first.textContent = text.slice(0, at)
+  second.textContent = text.slice(at + 1)
 }
 /** Keys that mean "I want to drive": they resume a pause and capture the cursor. */
 /**
@@ -265,10 +325,6 @@ export const PLAY_ICON = 'M9 6.4v11.2l8.6-5.6Z'
  * cubic whose handles lie on the launch and release lines, so it never kinks or hooks.
  */
 export const LEAVE_WORLD_ICON = 'M9.52 16.57a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M9.53 16.31C7.46 13.84 9.56 10.28 16.54 4.43M12.54 4.43L16.54 4.43L15.84 8.37'
-/** The search field's magnifier, drawn at the start of the field. */
-const SEARCH_ICON = 'M10.5 16.5a6 6 0 1 0 0-12 6 6 0 0 0 0 12ZM15 15l4.8 4.8'
-/** The search field's clear cross: the magnifier's size and stroke, mirrored at the field's end. */
-const CLEAR_ICON = 'M7 7l10 10M17 7 7 17'
 /** How long PAUSED and its resume line stay before fading, with nothing moving (ms). */
 const PAUSE_WHISPER_MS = 2500
 /** Pause actions use the same line icons as the rail. */
@@ -278,6 +334,9 @@ type ShotKind = "shot" | "ultrashot" | "bugshot"
 const BUGSHOT_ICON = "M3 8h4l2-3h6l2 3h4v12H3ZM9 12a3 3 0 0 1 6 0v2a3 3 0 0 1-6 0ZM7 12h2m6 0h2m-10 3h2m6 0h2"
 const ULTRASHOT_ICON = 'M12 3a9 9 0 1 0 9 9M7 5l6 10m-8-4h12m-9 8 6-10m4-8 1.1 3.9L23 6l-3.9 1.1L18 11l-1.1-3.9L13 6l3.9-1.1Z'
 const SHOT_ICON = 'M4.5 8.6A1.6 1.6 0 0 1 6.1 7h2.1l1.4-2h4.8l1.4 2h2.1a1.6 1.6 0 0 1 1.6 1.6v8.8a1.6 1.6 0 0 1-1.6 1.6H6.1a1.6 1.6 0 0 1-1.6-1.6ZM12 16.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z'
+const PHOTO_CAM_ICON = 'M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M12 15a3 3 0 1 0 0-6a3 3 0 0 0 0 6Z'
+const HIDE_HUD_ICON = 'M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6ZM12 14.5a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5Z'
+const EXIT_PHOTO_ICON = 'M6 6l12 12M18 6 6 18'
 const SAVED_ICON = 'M6 12.5l4 4 8-9'
 /**
  * Seconds the music takes to slow and fade as a dive begins (issue 453): a first dive
@@ -297,16 +356,26 @@ const presentationHtml = switchHtml('presentation-toggle', 'Presentation mode ·
 const hostHtml = `<fieldset class="host-controls"><legend>Host</legend>${switchHtml('host-lock', 'Lock shared sliders', ' id="host-lock"')}<p class="host-note"></p><button class="world-reset" type="button">Reset world to defaults</button></fieldset>`
 const heading = (text: string) => `<h2 tabindex="-1">${text}</h2>`
 
-/** A camera that can be posed from outside, used by the descent from the galaxy and paused photo framing (#487). */
+/** A camera that can be posed from outside, used by the descent from the galaxy, paused photo framing (#487), and live photo camera (#597). */
 export interface CinematicCamera {
   setCinematicPose(position: Vector3, target: Vector3): void
   clearCinematicPose(): void
   orbitWhilePaused?(dx: number, dy: number): boolean
   zoomWhilePaused?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
+  readonly livePhotoActive?: boolean
+  enterLivePhoto?(): boolean
+  exitLivePhoto?(blendSeconds?: number): boolean
+  setLivePhotoAxes?(axes: LivePhotoAxes): void
+  livePhotoLook?(dx: number, dy: number): boolean
+  livePhotoPan?(dx: number, dy: number): boolean
+  livePhotoDolly?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
 }
 export class Shell implements System {
   readonly element = document.createElement('div')
   onPlay?: (entry?: { timeOfDay?: number; automatic?: boolean }) => void
+  hasWorldToResume = false
+  selectedFreshAlpine = false
+  private alpineSwitchRoom?: string
   onPreconnect?: (galaxyId: string) => void
   onCancelPreconnect?: () => void
   onLeaveWorld?: () => void
@@ -320,6 +389,7 @@ export class Shell implements System {
   private flatTwinPresence?: PresenceFeed
   private readonly abort = new AbortController()
   private creationOpen = false
+  onForgeCover: ((covered: boolean) => void) | undefined
   private readonly nameInput: HTMLInputElement
   private readonly roomInput: HTMLInputElement
   private readonly overlay: HTMLElement
@@ -397,11 +467,15 @@ export class Shell implements System {
   private activeVehicleConfig = vehicleConfigFor(this.choice, this.choice.vehicleKind)
   private readonly toastStack: ToastStack
   private toastParamUnsub?: () => void
-  private lastCamModeToast = Math.round(camMode.value)
+  private lastCamModeToast = normalizeCameraMode(camMode.value)
   private lastHeadlightsToast = Boolean(headlightsEnabled.value)
   private readonly vehicleToastState = { vehicle: null as Vehicle | null, wings: false, zorbed: false, hover: false, roofOpen: false }
   readonly touch: TouchControls
   private readonly lobbySettings: LobbySettings
+  private readonly lobbySpotlight: LobbySpotlight
+  /** Search is open over a world: driving is held until it closes (openSearch). */
+  private searchInPlay = false
+  private logoStudyEscape?: (event: KeyboardEvent) => boolean
   /** The presentation-mode switch field; its input is the switch. */
   private readonly presentationToggle: HTMLLabelElement
   private readonly switches = new Map<string, (on: boolean) => void>()
@@ -412,6 +486,14 @@ export class Shell implements System {
   private planetCards?: PlanetTooltip
   private readonly lobbyTotals: ReturnType<typeof mountLobbyTotals>
   private planetCardEntry?: { id: string; recipe: string; name: string; enter: () => void; opener?: HTMLElement }
+  private lastWorldBiome = ''
+
+  /** Keep the shell's biome palette tokens in sync with the active world for in-world modals (#774). */
+  private syncWorldBiome(recipe = currentPlanet().id): void {
+    if (recipe === this.lastWorldBiome) return
+    this.lastWorldBiome = recipe
+    applyWorldBiomePalette(this.element, recipe)
+  }
   onNewWorldForMe?: ReturnType<typeof createNewWorldForMe>
 
   private showPlanetDetails(entry: NonNullable<Shell['planetCardEntry']>): void {
@@ -475,13 +557,21 @@ export class Shell implements System {
   private lastWorldTitle = ''
   private readonly focusHudState: {
     speed: number; speedScale: number; heightScale: number; altitude: number
-    thrust?: number; thrustHeld?: boolean; heading: number; world: string; hour: number
+    thrust?: number; thrustHeld?: boolean; drive?: number; driveOpacity?: number
+    heading: number; world: string; hour: number
   } = {
-    speed: 0, speedScale: 1, heightScale: 1, altitude: 0, thrust: undefined, thrustHeld: undefined, heading: 0, world: '', hour: 0,
+    speed: 0, speedScale: 1, heightScale: 1, altitude: 0, thrust: undefined, thrustHeld: undefined, drive: undefined, driveOpacity: undefined, heading: 0, world: '', hour: 0,
   }
 
+  private readonly shaderCovered: () => boolean
+
+  private readonly coveredClimb: NonNullable<Game['onCoveredClimb']> = (level, job) => this.showCoveredClimb(level, job)
+
   constructor(private readonly game: Game, readonly audio: GameAudio, entryName?: string | null) {
-    game.onCoveredClimb = (level, job) => this.showCoveredClimb(level, job)
+    // Match tools/gl-error-probe.mjs: covered only while quality work runs behind a mounted veil (#719).
+    this.shaderCovered = () => this.game.isApplyingQuality && Boolean(this.qualityVeil?.isConnected && this.qualityVeil.matches('.quality-change-veil'))
+    setShaderCoveredPredicate(this.shaderCovered)
+    game.onCoveredClimb = this.coveredClimb
     this.previousSuspended = game.input.suspended; game.input.suspended = true
     this.element.className = 'mira-shell exploration-ui'
     this.element.innerHTML = `<section class="shell-overlay" role="dialog" aria-modal="true" aria-label="Mira lobby">
@@ -506,7 +596,7 @@ export class Shell implements System {
       </div>
       <div class="galaxy-ui" hidden><div class="galaxy-labels" role="group" aria-label="Worlds. Drag to look around; choose a world to go there."></div><nav class="lobby-links galaxy-links" aria-label="Lobby"${LOBBY_LINKS ? '' : ' hidden'}>${LOBBY_LINKS}</nav></div>
     </section>
-    <dialog class="in-play-about" aria-label="Welcome to Mira"><header><button type="button" class="about-back card-close" aria-label="Close" data-tip="Close">${CARD_CLOSE}</button></header><div class="in-play-about-body">${aboutHtml()}</div></dialog>
+    <dialog class="in-play-about" tabindex="-1" aria-label="Welcome to Mira"><header><button type="button" class="about-back card-close" aria-label="Close" data-tip="Close">${CARD_CLOSE}</button></header><div class="in-play-about-body">${aboutHtml()}</div></dialog>
     <aside class="shell-hud" hidden><div class="shell-speed"><strong>0</strong><span>MPH</span></div><div class="hud-scoreboard"></div></aside>
     <small class="buggy-forward-hold" role="status" hidden>Forward throttle held</small>
     <nav class="hud-navigation" aria-label="Game menu" hidden><button class="shell-menu-button inspector-toggle" type="button" aria-label="Open the controls" aria-pressed="false"><span class="nav-glyph" aria-hidden="true">≡</span>${PANELS_CHEVRONS_UP}<span class="nav-label"> Controls</span></button></nav>
@@ -528,6 +618,22 @@ export class Shell implements System {
         <button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-long">Report a bug</span></button>
         <button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-long">Daydream</span></button>
       </div>
+      <div class="pause-photo-row">
+        <button type="button" class="pause-photo liquid-glass" aria-label="Open Live Photo Camera" data-tip="Compose freely while the world keeps moving (Shift+P)">${pauseIcon(PHOTO_CAM_ICON)}<span>Photo camera</span></button>
+      </div>
+    </div>
+    <div class="live-photo-bar" role="group" aria-label="Live Photo Camera" hidden>
+      <span class="live-photo-status" role="status" aria-live="polite"></span>
+      <div class="live-photo-controls">
+        <button type="button" class="live-photo-shot liquid-glass" aria-label="Take a live screenshot">${pauseIcon(SHOT_ICON)}<span>Capture <kbd class="keycap">C</kbd></span></button>
+        <button type="button" class="live-photo-ultra liquid-glass" aria-label="Take an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span>Ultrashot <kbd class="keycap">U</kbd></span></button>
+        <button type="button" class="live-photo-hide liquid-glass" aria-label="Hide photo interface">${pauseIcon(HIDE_HUD_ICON)}<span>Hide UI <kbd class="keycap">H</kbd></span></button>
+        <button type="button" class="live-photo-exit liquid-glass" aria-label="Exit Live Photo Camera">${pauseIcon(EXIT_PHOTO_ICON)}<span>Done <kbd class="keycap">Esc</kbd></span></button>
+      </div>
+    </div>
+    <div class="live-photo-restore" hidden>
+      <button type="button" class="live-photo-restore-shot liquid-glass" aria-label="Take a live screenshot">${pauseIcon(SHOT_ICON)}<span>Capture</span></button>
+      <button type="button" class="live-photo-restore-ui liquid-glass" aria-label="Show photo interface">${pauseIcon(HIDE_HUD_ICON)}<span>Show UI</span></button>
     </div>
     <button type="button" class="pause-veil" hidden><strong>Paused</strong><span class="pause-hints"><span class="pause-how">Click to resume</span><span class="pause-how pause-drag-hint">Repositioning camera for screenshot</span></span><small hidden>The world carries on without you.</small></button>
     <div class="resume-status" role="status"></div>
@@ -535,6 +641,7 @@ export class Shell implements System {
     <div class="shell-toast" role="status" aria-live="polite" hidden></div>`
     // Rewrite only the two guide disclosures, never invite or networking links.
     pinLicenses(this.element.querySelector('.in-play-about')!)
+    this.syncWorldBiome()
     document.body.append(this.element); document.body.classList.add('has-game-shell')
     this.fpsMeter = new FpsMeter(this.element, game.performance, game.profiler)
     this.invite = new InviteView(this.element, () => this.closeJoin(), () => { void this.copyInvite() })
@@ -560,7 +667,7 @@ export class Shell implements System {
     this.toastParamUnsub = params.onChange((id, _value, source) => {
       if (!this.started || this.transitioning || source === 'preset') return
       if (id === camMode.def.id) {
-        const mode = Math.round(camMode.value)
+        const mode = normalizeCameraMode(camMode.value)
         if (mode !== this.lastCamModeToast) {
           this.lastCamModeToast = mode
           this.toast(cameraModeToastText(mode), { key: 'camera', durationMs: 2600 })
@@ -764,7 +871,7 @@ export class Shell implements System {
       game.quality.manualChange = (level, apply) => {
         // First entry prepares the chosen preset during descent. An existing session
         // can resume directly from Settings, so prepare a cold preset under its veil.
-        if (!this.started || this.transitioning) { apply(); return }
+        if (!this.started || this.transitioning || game.quality.isUltraCapturing) { apply(); return }
         if (!this.qualityVeil && game.manualQualityReady(level)) { apply(); return }
         this.queuedQuality = { level, apply }
         if (!this.qualityVeil) void this.applyQualityBehindVeil()
@@ -784,9 +891,11 @@ export class Shell implements System {
     watchBottomNotice(this.element, noticeStack, this.abort.signal)
     noticeStack.append(this.element.querySelector('.pause-actions')!)
     // tools/manual-reload.mjs appends its button to <body> on mira:new-build: adopt it here.
-    const adoptBuildNotice = () => { const notice = document.getElementById('mira-build-notice'); if (notice && notice.parentElement !== noticeStack) noticeStack.prepend(notice) }
+    const adoptBuildNotice = () => { if (signal.aborted) return; const notice = document.getElementById('mira-build-notice'); if (notice && notice.parentElement !== noticeStack) noticeStack.prepend(notice) }
     adoptBuildNotice()
-    window.addEventListener('mira:new-build', () => setTimeout(adoptBuildNotice), { signal })
+    let buildNoticeTimer: ReturnType<typeof setTimeout> | undefined
+    window.addEventListener('mira:new-build', () => { clearTimeout(buildNoticeTimer); buildNoticeTimer = setTimeout(adoptBuildNotice) }, { signal })
+    signal.addEventListener('abort', () => clearTimeout(buildNoticeTimer), { once: true })
     this.performancePanel = new PerformancePanel(this.element, () => this.showPanels(), this.game.quality, this.inspector, noticeStack, this.game.profiler)
     // The lobby's settings: Settings above Welcome and Updates in the lower right of the galaxy,
     // the running version in the lower left, and a right-hand card of what acts in the lobby
@@ -807,6 +916,60 @@ export class Shell implements System {
       hostSummary: () => this.hostControls.querySelector('.host-note')!.textContent ?? '', inRoom: () => { const net = hostControls(); return net?.connected === true && (net.isHost || canEditWorld()) }, cue: () => this.audio.cue('click'),
     })
     this.element.querySelector('.galaxy-ui')!.append(this.lobbySettings.dock, this.lobbySettings.versionDock)
+    this.lobbySpotlight = new LobbySpotlight(this.element, signal, {
+      closed: () => {
+        if (this.galaxy?.backdrop === SHEET_BACKDROP) this.galaxy.backdrop = 1
+        if (this.searchInPlay) {
+          // Back to the world as after the guide: driving resumes on the next press, nothing held over.
+          this.searchInPlay = false
+          this.game.input.suspended = this.userPaused || this.menuVisible || this.inviteOpen || this.exitAsking || this._livePhotoOpen
+          this.touch.enabled = !this.game.input.suspended
+          this.syncPanels()
+        }
+      },
+      settings: () => this.lobbySettings.spotlightSettings(),
+      placeholder: () => this.playing ? 'Settings' : 'Settings, worlds, players',
+      controlsMounted: () => this.lobbySettings.syncSearchControls(),
+      savedWorlds: () => {
+        // In a world, Search finds settings only: a saved or public world is the lobby's to open.
+        if (this.playing) return []
+        try {
+          return this.savedWorlds.read().entries.map(entry => ({
+            kind: 'saved', id: entry.id, label: savedName(entry),
+            detail: planetById(entry.recipeId)?.label ?? entry.recipeId,
+            activate: () => this.showSavedPlanetDetails(entry, this.lobbySettings.search),
+          }))
+        } catch {
+          return []
+        }
+      },
+      publicResults: async (query, request) => {
+        if (this.playing) return []
+        if (!this.galaxy || !this.publicDirectoryVisible()) throw new Error('Public search is unavailable')
+        const { searchPublicRooms } = await import('./galaxy/publicSearch')
+        request.throwIfAborted()
+        const results = await searchPublicRooms(query, request)
+        if (!this.publicDirectoryVisible()) throw new Error('Public search is unavailable')
+        return results.flatMap(result => {
+          const address = publicRoomAddress(result.room.room)
+          const world = this.galaxyWorlds.find(world => world.id === result.room.recipeId)
+          if (!address || !world) return []
+          return [{
+            ...result,
+            activate: () => this.inspectSpotlightRoom(result, world, address),
+            confirm: result.kind === 'player' ? async (signal: AbortSignal) => {
+              if (!this.publicDirectoryVisible()) throw new Error('Public search is unavailable')
+              const fresh = await searchPublicRooms(result.label, signal)
+              if (!this.publicDirectoryVisible()) throw new Error('Public search is unavailable')
+              const match = fresh.find(hit => hit.kind === 'player' &&
+                hit.label === result.label && publicRoomAddress(hit.room.room) === address)
+              return match ? () => this.inspectSpotlightRoom(match, world, address) : undefined
+            } : undefined,
+          }]
+        })
+      },
+    })
+    this.lobbySettings.search.addEventListener('click', () => { if (this.menuVisible) this.openSearch(this.lobbySettings.search) }, { signal })
     window.addEventListener(PORTAL_OPENED, () => this.setPlayerName('Aubrey'), { signal })
     // The version beside the lobby's settings gear opens What's new.
     this.lobbySettings.version.addEventListener('click', () => { this.audio.cue('click'); this.showUpdates() }, { signal })
@@ -817,9 +980,6 @@ export class Shell implements System {
     // ...and the name moves back down from over it (Galaxy.markLift).
     const closed = () => {
       if (this.lobbySheets.some(s => s.isOpen)) return
-      // The buttons go back to their corner of the lobby.
-      const dock = this.lobbySettings.dock
-      this.element.querySelector('.galaxy-ui')!.append(dock); dock.classList.remove('is-beside-sheet')
       this.lobbySettings.about.classList.remove('is-current'); this.lobbySettings.about.removeAttribute('aria-current')
       this.lobbySettings.keep.classList.remove('is-current'); this.lobbySettings.keep.removeAttribute('aria-current')
       if (this.galaxy) { this.galaxy.markLift = 0; this.galaxy.worlds = 1 }
@@ -831,7 +991,7 @@ export class Shell implements System {
     // it will land, so the sheet holds still.)
     const following = () => !!this.galaxy && this.galaxy.liftShown !== (this.galaxy.markLift > 0 ? 1 : 0)
     // The Welcome guide's content (src/ui/welcome): mounted on first open, its images loading on each.
-    this.aboutSheet = new LobbySheet(this.element, { name: 'about', title: 'Welcome to Mira', width: WELCOME_WIDTH, bleed: true, edges, following, home: () => this.lobbySettings.about, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyWelcome = mountWelcome(body, { where: 'lobby' }) }, opened: () => this.lobbyWelcome?.opened() })
+    this.aboutSheet = new LobbySheet(this.element, { name: 'about', title: 'Welcome to Mira', width: WELCOME_WIDTH, bleed: true, balance: true, edges, following, home: () => this.lobbySettings.about, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyWelcome = mountWelcome(body, { where: 'lobby', signal }) }, opened: () => this.lobbyWelcome?.opened() })
     const aboutHeading = this.aboutSheet.element.querySelector('h2')!
     bindPortalHeading(aboutHeading, signal, () => {
       openPortal(aboutHeading, signal, {
@@ -839,7 +999,7 @@ export class Shell implements System {
         onClose: () => this.mobileNudge?.sync(),
       })
     })
-    this.keepSheet = new LobbySheet(this.element, { name: 'keep', title: 'Keep Mira', width: KEEP_WIDTH, edges, following, home: () => this.lobbySettings.keep, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyKeep = mountKeep(body) }, opened: () => this.lobbyKeep?.refresh() })
+    this.keepSheet = new LobbySheet(this.element, { name: 'keep', title: 'Keep Mira', width: KEEP_WIDTH, balance: true, edges, following, home: () => this.lobbySettings.keep, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyKeep = mountKeep(body) }, opened: () => this.lobbyKeep?.refresh() })
     this.updatesSheet = new LobbySheet(this.element, {
       name: 'updates', title: 'Updates', edges, following, home: () => this.lobbySettings.version, closed, cue: () => this.audio.cue('click'),
       fill: (body, panel) => {
@@ -861,17 +1021,8 @@ export class Shell implements System {
     const command = document.createElement('div'); command.className = 'rail-command'
     command.innerHTML = `<button type="button" class="rail-pause wi-glass" aria-label="Pause" data-tip="Pause">${railIcon(PAUSE_ICON)}</button><button type="button" class="exit-world wi-glass" aria-label="Leave world" data-tip="Leave world">${railIcon(LEAVE_WORLD_ICON)}</button>`
     const search = railTop.querySelector<HTMLInputElement>('.wi-search')!; search.classList.add('wi-glass'); command.prepend(search)
-    // The magnifier stands over the start of the field; the text starts after it (card-chrome.css).
-    search.insertAdjacentHTML('afterend', `<svg class="rail-search-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${SEARCH_ICON}"/></svg>`)
-    // Our own clear button replaces the browser's (a blue cross in the system accent, different in
-    // every engine; card-chrome.css hides it). It shows only while the field has text (CSS reads
-    // :placeholder-shown, so a clear from code or Escape hides it too). The wrapper keeps the
-    // button out of the rail's `.rail-command > button` styles and glass. A click clears, tells
-    // the inspector (an input event, as typing does) and leaves focus in the field.
-    search.nextElementSibling!.insertAdjacentHTML('afterend', `<span class="rail-search-end"><button type="button" class="rail-search-clear" aria-label="Clear search"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${CLEAR_ICON}"/></svg></button></span>`)
-    const clear = command.querySelector<HTMLButtonElement>('.rail-search-clear')!
-    clear.addEventListener('pointerdown', event => event.preventDefault(), { signal })
-    clear.addEventListener('click', () => { search.value = ''; search.dispatchEvent(new Event('input', { bubbles: true })); search.focus() }, { signal })
+    search.insertAdjacentHTML('afterend', SEARCH_TOOLS)
+    bindSearchClear(command, search, signal)
     // Under the stack, only what docks there now and then: the update chip and a slow-frames
     // recommendation (PerformancePanel). Empty, it takes no space.
     const foot = document.createElement('div'); foot.className = 'rail-foot'
@@ -945,9 +1096,21 @@ export class Shell implements System {
     // About and Updates as two tabs in the in-play guide; the lobby gives each its own sheet.
     // The Welcome guide fills the About pane now; its pictures wait until the player shows it.
     const aboutPane = this.element.querySelector<HTMLElement>('.in-play-about [data-about-pane="about"]')!
-    this.playWelcome = mountWelcome(aboutPane, { where: 'play' })
+    this.playWelcome = mountWelcome(aboutPane, { where: 'play', signal })
     // A newer live version gets a lobby banner, a sidebar chip in play and a mark by Updates.
     this.updateNotice = new UpdateNotice(signal, () => { this.updateBand(); this.lobbySettings.markUpdate(this.updateNotice.version); this.mobileNudge?.sync() })
+    if (import.meta.env.DEV) {
+      let hiddenView: { href: string; view: LocalReloadView | undefined } | undefined
+      // Capture before the lobby closes its biome card when the document becomes hidden.
+      document.addEventListener('visibilitychange', () => {
+        hiddenView = document.hidden ? { href: location.href, view: this.localReloadView() } : undefined
+      }, { capture: true, signal })
+      window.addEventListener('pagehide', event => {
+        if (event.persisted || hasPendingUpdateReload()) return
+        const snapshot = hiddenView ?? { href: location.href, view: this.localReloadView() }
+        rememberLocalReloadView(snapshot.href, snapshot.view)
+      }, { signal })
+    }
     // With the galaxy, so it goes when a panel opens, play starts or the descent begins. It
     // sits just under the wordmark, and the galaxy leaves it that band (updateBand).
     this.element.querySelector('.galaxy-ui')!.prepend(this.updateNotice.banner)
@@ -961,6 +1124,19 @@ export class Shell implements System {
     this.element.querySelector(".pause-bugshot")!.addEventListener("click", () => { void this.takeShot("bugshot") }, { signal })
     this.element.querySelector('.pause-ultrashot')!.addEventListener('click', () => { void this.takeShot("ultrashot") }, { signal })
     this.element.querySelector('.pause-shot')!.addEventListener('click', () => { void this.takeShot() }, { signal })
+    this.element.querySelector('.pause-photo')!.addEventListener('click', () => { this.enterLivePhoto() }, { signal })
+    this.element.querySelector('.live-photo-shot')!.addEventListener('click', () => { void this.takeLivePhotoShot(false) }, { signal })
+    this.element.querySelector('.live-photo-ultra')!.addEventListener('click', () => { void this.takeLivePhotoShot(true) }, { signal })
+    this.element.querySelector('.live-photo-hide')!.addEventListener('click', () => { this.setLivePhotoHudHidden(true) }, { signal })
+    this.element.querySelector('.live-photo-exit')!.addEventListener('click', () => { this.exitLivePhoto() }, { signal })
+    this.element.querySelector('.live-photo-restore-shot')!.addEventListener('click', () => { void this.takeLivePhotoShot(false) }, { signal })
+    this.element.querySelector('.live-photo-restore-ui')!.addEventListener('click', () => { this.setLivePhotoHudHidden(false) }, { signal })
+    this.livePhotoInput = new LivePhotoInputController({
+      onAxes: axes => { this.cinematic?.setLivePhotoAxes?.(axes) },
+      onLook: (dx, dy) => { this.cinematic?.livePhotoLook?.(dx, dy) },
+      onPan: (dx, dy) => { this.cinematic?.livePhotoPan?.(dx, dy) },
+      onDolly: (deltaY, deltaMode, source) => { this.cinematic?.livePhotoDolly?.(deltaY, deltaMode, source) },
+    })
     // Report a bug (src/ui/report): the same picture and diagnostics, ready to post. Diagnostics' own button pauses first.
     this.reportSheet = new ReportSheet(this.element, { capture: () => this.captureShot(), report: () => this.performanceSource?.diagnosticReport?.(), secrets: () => { const chat = chatOnPage(this.element); return { room: this.room, chat: chat.chat, names: [this.nameInput.value, ...(chat.names ?? [])] } }, fileName: () => shotFileName(currentWorldName(), currentPlanet().label, new Date()), touch: () => this.touch.available, closed: () => {} }, signal)
     this.element.querySelector('.pause-report')!.addEventListener('click', () => { void this.reportSheet.open() }, { signal })
@@ -1052,6 +1228,10 @@ export class Shell implements System {
         || this.lobbySheets.some(s => s.isOpen)
         || Boolean(this.element.querySelector('dialog.creator-portal[open]'))
         || !this.updateNotice.banner.hidden
+        // A world's card open (#747): the selected view raises the wordmark to the top edge,
+        // under the prompt's glass, and holds its height there. The prompt waits and returns on
+        // close while still due.
+        || !!this.biomeBanner?.open
         || document.documentElement.dataset.opening === 'playing',
     })
     if (isMobilePwaPlatform(pwaInstall.snapshot().platform)) {
@@ -1082,6 +1262,11 @@ export class Shell implements System {
       nearInput: this.element.querySelector<HTMLInputElement>('#bots-near')!,
     }
     this.startGalaxy()
+    if (import.meta.env.DEV) {
+      void import('../dev/miraLogoStudyPanel').then(({ mountMiraLogoStudyPanel }) => {
+        this.logoStudyEscape = mountMiraLogoStudyPanel(this.element, signal)
+      })
+    }
     this.mountSavedWorlds()
     window.addEventListener('storage', event => { if (event.key === SAVED_WORLDS_KEY || event.key === null) this.refreshSavedWorlds() }, { signal })
     const unsubscribeWorld = params.onChange(id => { if (params.get(id)?.def.scope === 'world') { this.worldDirty = true; this.refreshCustomPlanet() } })
@@ -1130,7 +1315,7 @@ export class Shell implements System {
         reset.textContent = hostControls() ? 'Press again to reset for everyone' : 'Press again to reset this world'
         reset.classList.add('is-confirming'); resetArmed = setTimeout(disarm, 4000); return
       }
-      disarm(); this.toast(resetWorld() ? 'World reset to defaults.' : 'Sliders locked by host.')
+      disarm(); this.toast(resetWorld() ? 'World reset to defaults.' : 'Sliders locked by host.', { key: 'world-reset' })
     }, { signal })
     signal.addEventListener('abort', () => clearTimeout(resetArmed))
     this.switches.set('host-lock', this.bindField(this.hostControls.querySelector('.host-lock')!, signal))
@@ -1166,7 +1351,7 @@ export class Shell implements System {
     const signal = AbortSignal.any ? AbortSignal.any([this.abort.signal, canvasAbort.signal]) : canvasAbort.signal
     if (!AbortSignal.any) this.abort.signal.addEventListener('abort', () => canvasAbort.abort(), { once: true })
     canvas.addEventListener('pointerdown', event => {
-      if (!this.started || this.menuVisible || this.game.input.suspended || event.pointerType === 'touch' || event.button !== 0) return
+      if (!this.started || this.menuVisible || this.game.input.suspended || this.game.input.typing || event.pointerType === 'touch' || event.button !== 0) return
       // The first click in play captures the cursor: from then on moving the mouse swings the
       // camera round the vehicle (ChaseCamera reads the locked pointer), and Escape lets the
       // cursor go again, which the browser does itself. That first click only captures.
@@ -1201,6 +1386,8 @@ export class Shell implements System {
     if (this.inviteFromGame) { this.releaseCursor(); this.game.input.suspended = true; this.game.input.mouseFire = false; this.touch.enabled = false }
     this.skyTooltip?.hide()
     this.inviteOpen = true; this.overlay.inert = true; this.invite.show(); this.updateInvite()
+    reportInvite('shown')
+    if (this.invite.element.querySelector('.invite-qr svg')) reportInvite('qr')
     this.mobileNudge.sync()
   }
   private aboutOpen = false
@@ -1215,6 +1402,33 @@ export class Shell implements System {
    * held keys, so a key still down when the guide closes does nothing until pressed again.
    */
   readonly updateNotice: UpdateNotice
+  private localReloadView(): LocalReloadView | undefined {
+    if (!this.menuVisible || this.transitioning || this.creationOpen) return
+    const pose = this.galaxy?.captureOverviewPose()
+    if (this.lobbySettings.isOpen) return { pose, panel: 'settings' }
+    if (this.aboutSheet.isOpen) return { pose, panel: 'welcome' }
+    if (this.keepSheet.isOpen) return { pose, panel: 'keep' }
+    const active = this.panels.active
+    if (active === 'explore' || active === 'worlds' || active === 'advanced') return { pose, panel: active }
+    return { pose, destination: this.selectedBiome?.recipe ?? this.planetCardEntry?.id }
+  }
+  /** Reopen the current lobby surface through its normal entry point after a dev reload. */
+  restoreLocalReloadView({ pose, panel, destination }: LocalReloadView): void {
+    if (!this.menuVisible || this.transitioning || this.creationOpen) return
+    if (panel === 'settings') this.lobbySettings.open()
+    else if (panel === 'welcome') this.showLobbyAbout()
+    else if (panel === 'keep') this.showLobbyKeep()
+    else if (panel) this.showPanel(panel)
+    else if (destination) {
+      const world = this.galaxyWorlds.find(world => world.id === destination)
+      const saved = destination.startsWith('saved:')
+        ? this.savedWorlds.read().entries.find(world => `saved:${world.id}` === destination)
+        : undefined
+      if (world) this.activateGalaxyWorld(world)
+      else if (saved) this.showSavedPlanetDetails(saved)
+    }
+    if (pose) this.galaxy?.restoreOverviewPose(pose)
+  }
   private bandTop = ''
   /**
    * Place the update banner at the top centre of the screen and return the height the galaxy
@@ -1291,10 +1505,8 @@ export class Shell implements System {
     // Wherever the player had swiped, the view eases to where the name reads well, so it stands
     // over the sheet and is already in place when the sheet closes (Galaxy.frameName).
     if (this.galaxy) { this.galaxy.backdrop = SHEET_BACKDROP; this.galaxy.markLift = 1; this.galaxy.worlds = 0; this.galaxy.frameName() }
-    // The right-hand buttons stay beside the open sheet, above its backdrop, to switch between them;
-    // the open one is marked.
-    const dock = this.lobbySettings.dock
-    sheet.element.append(dock); dock.classList.add('is-beside-sheet')
+    // The lobby's buttons stay in their corner, hidden and behind the modal sheet until it closes
+    // (the owner, 17 December 2026, #758; lobby-sheet.css). The open one is still marked for when they return.
     const about = this.lobbySettings.about, isAbout = sheet === this.aboutSheet
     about.classList.toggle('is-current', isAbout); if (isAbout) about.setAttribute('aria-current', 'true'); else about.removeAttribute('aria-current')
     const keep = this.lobbySettings.keep, isKeep = sheet === this.keepSheet
@@ -1323,7 +1535,7 @@ export class Shell implements System {
     if (view === 'about') this.playWelcome.opened()
     guide.showModal()
     guide.scrollTop = 0
-    guide.querySelector<HTMLElement>('.about-back')!.focus({ preventScroll: true })
+    guide.focus?.({ preventScroll: true })
     this.syncPanels()
   }
   closeAbout(): void {
@@ -1359,10 +1571,20 @@ export class Shell implements System {
     this.mobileNudge.sync()
   }
   get vehicleKind(): VehicleChoice['vehicleKind'] { return this.choice.vehicleKind }
-  get bodyColor(): string { return tintFor(this.choice).body }
-  get accentColor(): string { return tintFor(this.choice).accent }
+  private resumedTint: Required<TintPair> | null = null
+  private get tintKind(): VehicleKind { return this.started ? this.activeVehicleKind : this.choice.vehicleKind }
+  private get chosenTint(): Required<TintPair> { return this.resumedTint ?? tintFor(this.choice, this.tintKind) }
+  get bodyColor(): string { return this.chosenTint.body }
+  get accentColor(): string { return this.chosenTint.accent }
   /** The trim colour (issue 529): gloss black until chosen. */
-  get trimColor(): string { return tintFor(this.choice).trim }
+  get trimColor(): string { return this.chosenTint.trim }
+  /** Set the entry swatches for the vehicle that actually spawned without changing preferences. */
+  entryTint(resume?: TintPair): Required<TintPair> {
+    this.resumedTint = resume ? { ...resume, trim: resume.trim ?? DEFAULT_TRIM } : null
+    const tint = this.resumedTint ?? tintFor(this.choice, this.activeVehicleKind)
+    this.tintTransition.jump({ body: tint.body, accent: tint.accent })
+    return tint
+  }
   /** The colours showing now: body and accent as they ease (tintTransition), and the trim, which changes at once. */
   private readonly shownColors = { body: '', accent: '', trim: DEFAULT_TRIM }
   private currentColors(): { body: string; accent: string; trim: string } {
@@ -1550,15 +1772,17 @@ export class Shell implements System {
     saveVehicleChoice({ ...this.choice, vehicleKind: kind, ...(savedConfigs ? { vehicleConfigs: savedConfigs } : { vehicleConfigs: undefined }) })
     if (this.vehicleSwap) {
       try {
+        const worn = this.chosenTint
         const next = config ? this.vehicleSwap(kind, config) : this.vehicleSwap(kind)
         if (next && family(next.kind) === canonical) {
-          const worn = tintFor(this.choice)
           this.choice.vehicleKind = kind
           this.choice.vehicleConfigs = savedConfigs
           this.activeVehicleConfig = next.config ?? config
+          if (!sameKind) this.resumedTint = null
           // Paint the vehicle in its own resolved colours when switching into or out of a signature vehicle.
-          const own = tintFor(this.choice)
-          if (own.body !== worn.body || own.accent !== worn.accent || own.trim !== worn.trim) {
+          const own = this.resumedTint ?? tintFor(this.choice, kind)
+          const nextTrim = next.colors?.trim ?? own.trim
+          if (own.body !== worn.body || own.accent !== worn.accent || own.trim !== worn.trim || nextTrim !== own.trim) {
             clearTimeout(this.tintTimer)
             this.tintTransition.jump({ body: own.body, accent: own.accent })
             this.onTint?.(own.body, own.accent, false, own.trim)
@@ -1579,8 +1803,8 @@ export class Shell implements System {
     }
     try { sessionStorage.removeItem(RESUME_KEY) } catch { /* Storage is optional. */ }
     const forget = () => { try { sessionStorage.removeItem(RESUME_KEY) } catch { /* Storage is optional. */ } }
-    if (typeof window !== 'undefined') window.addEventListener('pagehide', forget)
-    document.addEventListener('visibilitychange', forget)
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', forget, { signal: this.abort.signal })
+    document.addEventListener('visibilitychange', forget, { signal: this.abort.signal })
     const room = this.sessionNet()?.room ?? this.room
     const address = this.lobbyAddress ?? new LobbyAddress(location, history)
     const url = address.vehicleReloadURL(room, currentPlanet().id)
@@ -1636,6 +1860,18 @@ export class Shell implements System {
    * and made again once it can be; returns true when it took the entry.
    */
   deferEntry?: (enter: () => void) => boolean
+  private releaseDeferredEntryAudio?: () => void
+
+  resumeDeferredEntry(enter: () => void, releaseAudio?: () => void): void {
+    this.releaseDeferredEntryAudio = releaseAudio
+    try { enter() } finally { this.releaseDeferredEntryHold() }
+  }
+
+  private releaseDeferredEntryHold(): void {
+    const release = this.releaseDeferredEntryAudio
+    this.releaseDeferredEntryAudio = undefined
+    release?.()
+  }
 
   play(descend = false, automatic = false, capturedTime?: number, galaxyId = currentPlanet().id): void {
     if (this.dropping) return
@@ -1649,6 +1885,7 @@ export class Shell implements System {
     if (this.deferEntry?.(() => this.play(descend, automatic, capturedTime, galaxyId))) return
     recordStartupPlayRequest()
     if (!automatic) this.requestEntryCursor()
+    this.syncWorldBiome(galaxyId.split('~')[0])
     const timeOfDay = automatic || this.invited ? undefined : (capturedTime ?? this.lobbySolarHour(currentPlanet().id))
     this.unlockAudio()
     const join = () => { this.begin(); this.onPlay?.({ timeOfDay, automatic }) }
@@ -1657,7 +1894,7 @@ export class Shell implements System {
     try {
       this.galaxy?.setSurfaceWorld(galaxyId)
       // A direct join publishes its world before covered preparation stages any terrain.
-      join(); void this.enterWithoutFlight()
+      join(); void this.enterWithoutFlight(undefined, false, { arrivalCue: !automatic })
     } finally { releaseAudio() }
   }
   /** Audio may only start inside a tap or a key press: call this from one. */
@@ -1707,7 +1944,11 @@ export class Shell implements System {
     void this.descent(galaxyId, () => {
       // Under the light, where a hitch cannot be seen: the world is built and the room joined.
       if (this.canSwitchPublicPlanet(id) && this.onSwitchPublicWorld?.(id, timeOfDay)) return
-      if (id !== currentPlanet().id) this.applyGalaxyWorld(galaxyId, timeOfDay)
+      // A same-world return is never a request to change a peer's intervening edit.
+      if (this.started && id === 'alpine' && id === current) return
+      if (id !== currentPlanet().id || this.isFreshAlpineSelection(galaxyId)) {
+        if (!this.applyGalaxyWorld(galaxyId, timeOfDay)) return false
+      }
       if (!this.started) { this.begin(); this.onPlay?.({ timeOfDay }) }
     })
     return true
@@ -1715,11 +1956,14 @@ export class Shell implements System {
   private enterGalaxyWithoutFlight(galaxyId: string, capturedTimeOfDay?: number): void {
     if (this.dropping) return
     const id = galaxyId.split('~')[0]
-    const changed = id !== currentPlanet().id
+    const changed = id !== currentPlanet().id || this.isFreshAlpineSelection(galaxyId)
     const timeOfDay = capturedTimeOfDay ?? (this.invited && !this.started ? undefined : this.lobbySolarHour(galaxyId))
     if (this.started) {
       this.galaxy?.setSurfaceWorld(galaxyId)
-      if (changed || this.canSwitchPublicPlanet(id)) void this.enterWithoutFlight(() => { if (!this.onSwitchPublicWorld?.(id, timeOfDay)) this.applyGalaxyWorld(galaxyId, timeOfDay) })
+      if (changed || this.canSwitchPublicPlanet(id)) void this.enterWithoutFlight(() => {
+        if (this.onSwitchPublicWorld?.(id, timeOfDay)) return
+        return this.applyGalaxyWorld(galaxyId, timeOfDay)
+      })
       else this.closeMenu()
     } else {
       const releaseAudio = this.audio.holdLoadingAudio()
@@ -1739,6 +1983,7 @@ export class Shell implements System {
   get enteringSavedWorld(): boolean { return this.savedEntering }
   openMenu(panel = 'index'): void {
     if (!this.started) return
+    if (this._livePhotoOpen) this.exitLivePhoto(false)
     const fromPlay = !this.menuVisible
     this.closeAbout()
     this.lobbyAddress?.showLobby()
@@ -1749,7 +1994,10 @@ export class Shell implements System {
     this.game.input.suspended = true; this.game.input.mouseFire = false; this.game.input.poll(); this.touch.enabled = false
     this.audio.enabled = false; this.audio.setLobbyVisible(true); this.element.classList.remove('is-playing', 'is-daydream'); this.showPanel(panel)
     this.hidePlayControls()
-    if (fromPlay) this.mobileNudge.notifyWorldReturn()
+    if (fromPlay) {
+      clearMushroomTrips()
+      this.mobileNudge.notifyWorldReturn()
+    }
     else this.mobileNudge.sync()
   }
   /**
@@ -1760,10 +2008,23 @@ export class Shell implements System {
    */
   private hidePlayControls(): void {
     this.skyTooltip?.hide()
+    this.playerPanel?.close(false)
     for (const selector of ['.shell-hud', '.hud-navigation']) this.element.querySelector<HTMLElement>(selector)!.hidden = true
+    // Clear shader-drawn glass stamps synchronously across both shell and body-mounted touch
+    // controls so leaving from pause (while GlassButton was suspended) never exposes a 1-frame
+    // stale glass surface during ascent.
+    for (const root of [this.element, this.touch?.element]) {
+      if (!root) continue
+      for (const el of root.querySelectorAll<HTMLElement>(
+        '.hud-navigation[data-glass-surface="shader"], .hud-navigation [data-glass-surface="shader"], .shell-hud [data-glass-surface="shader"], .touch-actions [data-glass-surface="shader"], .gear-actions [data-glass-surface="shader"], .daydream-pill[data-glass-surface="shader"]',
+      )) {
+        delete el.dataset.glassSurface
+      }
+    }
   }
   /** A room welcome may replace the selected planet. Compile against the settled world. */
   private async waitForEntryWorld(rejoined = false) {
+    recordEntryStep('before world wait')
     // Kick off non-GPU entry fleet fetches (Cyber/Omega GLBs + tread modules) as soon as Play is
     // clicked so downloads overlap with room join and terrain readiness. Never runs in the lobby.
     this.game.prefetchEntryFleet?.()
@@ -1772,8 +2033,12 @@ export class Shell implements System {
     const net = this.sessionNet()
     if (this.leftWorld && !rejoined) net?.returnToWorld(true)
     while (net && (!net.connected || net.arrivalPlacementPending) && !net.joinStatus && performance.now() < joinBy) await frame()
+    // Match the loop's exit order even if the last frame crossed the deadline.
+    recordEntryStep(!net ? 'join skipped' : (net.connected && !net.arrivalPlacementPending) ? 'join connected' : net.joinStatus ? 'join failed' : 'join timed out')
     await frame()
+    recordEntryStep('required frame')
     while (this.ground?.ready === false) await this.ground.whenReady?.()
+    recordEntryStep('ground wait')
   }
 
   private async warmEntryGraphics() {
@@ -1792,7 +2057,7 @@ export class Shell implements System {
   }
 
   /** Reduced motion, direct play and autoplay use the same covered production draws. */
-  private async enterWithoutFlight(changeWorld?: () => void | boolean) {
+  private async enterWithoutFlight(changeWorld?: () => void | boolean, switchingRoom = false, { arrivalCue = true } = {}) {
     if (this.dropping) return
     const releaseAudio = this.audio.holdLoadingAudio()
     setNativeGameState(true, 'content')
@@ -1803,12 +2068,14 @@ export class Shell implements System {
     const ground = changeWorld ? this.ground : undefined
     const staged = ground?.staged
     let entering = true
+    let prepared = false
     try {
       if (ground) ground.staged = true
       entering = changeWorld?.() !== false
       if (!entering) return
-      await this.waitForEntryWorld()
+      await this.waitForEntryWorld(switchingRoom)
       await this.warmEntryGraphics()
+      prepared = true
     } catch (error) {
       console.warn('World preparation failed; entering anyway.', error)
     } finally {
@@ -1828,7 +2095,15 @@ export class Shell implements System {
           if (!this.playing) setNativeGameState(false, 'none')
           releaseAudio()
         }
-        this.onWorldArrival?.()
+        let playArrival = false
+        if (arrivalCue && prepared && this.playing && !this.abort.signal.aborted) {
+          const room = this.sessionNet()
+          // The existing wait can time out into solo fallback. A network arrival needs a welcome
+          // and completed placement, which onPrepareWorldArrival finishes before the reveal.
+          playArrival = !room || (room.connected && !room.arrivalPlacementPending && !room.joinStatus)
+        }
+        if (playArrival) this.audio.roomArrival(() => this.onWorldArrival?.())
+        else this.onWorldArrival?.()
         this.showHelp(false)
       }
     }
@@ -1843,12 +2118,15 @@ export class Shell implements System {
    * into the follow camera's own place behind the vehicle, which takes over from there. A
    * player who has seen it before gets a quicker drop; a tap, click or key lands at once.
    */
-  private async descent(galaxyId: string, underLight?: () => void): Promise<void> {
+  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId)): Promise<void> {
     if (this.dropping) return
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const game = document.getElementById('game'), root = this.element, camera = this.cinematic, galaxy = this.galaxy!
     let seen = 0
     try { seen = Number(localStorage.getItem('mira.descents')) || 0; localStorage.setItem('mira.descents', String(seen + 1)) } catch { /* Storage is optional. */ }
+    // The flight needs the first hold to schedule its warp. Direct entry still overlaps
+    // the pending hold with its own silent loading hold.
+    this.releaseDeferredEntryHold()
     // The music slows and fades over the dive (issue 453), ending before the cloud covers the view.
     const releaseAudio = this.audio.holdLoadingAudio({ descentSeconds: seen > 0 ? DESCENT_AUDIO_QUICK : DESCENT_AUDIO_FIRST })
     this.game.holdDraws = true
@@ -1858,18 +2136,18 @@ export class Shell implements System {
     // terrain worker preparation (when switching planets/seeds) with the galaxy dive.
     // Runs strictly after Play / planet tap, never in the idle lobby (#151).
     this.game.prefetchEntryFleet?.()
-    this.prepareDescentTerrain(galaxyId)
+    this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
     const skipping = new AbortController()
-    let covered = false, landed = false, revealed = false
+    let covered = false, entering = false, landed = false, revealed = false
     let stopFollowingWorld: (() => void) | undefined
     // Overlap non-visual room WebSocket handshake (first Play) or rejoin (revisit) with the galaxy
     // dive so roomWaitMs finishes while flying down; strictly after Play click, zero lobby traffic (#151).
     let preconnected = false, rejoined = false
     const targetPlanet = galaxyId.split('~')[0]
-    if (!this.started) {
+    if (exactSeed === undefined && !this.started) {
       this.onPreconnect?.(galaxyId)
       preconnected = true
-    } else if (this.leftWorld && targetPlanet === currentPlanet().id && !this.canSwitchPublicPlanet(targetPlanet)) {
+    } else if (exactSeed === undefined && this.leftWorld && targetPlanet === currentPlanet().id && !this.canSwitchPublicPlanet(targetPlanet)) {
       this.sessionNet?.()?.returnToWorld(true)
       rejoined = true
     }
@@ -1891,10 +2169,12 @@ export class Shell implements System {
       stopFollowingWorld = this.ground?.onRegenerate?.(lift)
       const ground = this.ground
       if (ground) ground.staged = true
-      underLight?.(); lift()
+      entering = underLight?.() !== false
+      if (!entering) return
+      lift()
       preconnected = false
       const prepareStart = performance.now()
-      await this.waitForEntryWorld(rejoined)
+      await this.waitForEntryWorld(rejoined || exactSeed !== undefined)
       await this.warmEntryGraphics()
       try { performance.measure('mira:descent preparation', { start: prepareStart, end: performance.now() }) } catch { /* Older engines. */ }
       this.onPrepareWorldArrival?.()
@@ -1912,7 +2192,30 @@ export class Shell implements System {
       if (game && !skip) { game.style.transition = `filter ${(length * 0.7 / 1000).toFixed(2)}s cubic-bezier(.1,.6,.3,1)`; game.style.filter = 'none' }
       const started = performance.now()
       // The vehicle starts to materialize while the camera is still on its way in (materialize.arrivalLead, issue 423).
-      await new Promise<void>((resolve, reject) => { const step = () => { try { const t = skip || length === 0 ? 1 : Math.min(1, (performance.now() - started) / length); (pose = this.descentPose())(t); if (!revealed && t < 1) { const lead = arrivalLeadDue(t, length, materializeArrivalLead.value); if (lead >= 0) { revealed = true; releaseAudio(); this.onWorldArrival?.(lead) } } if (t < 1) requestAnimationFrame(step); else resolve() } catch (error) { reject(error) } }; step() })
+      await new Promise<void>((resolve, reject) => {
+        let rafId = 0
+        const onAbort = () => { cancelAnimationFrame(rafId); resolve() }
+        if (this.abort.signal.aborted) { resolve(); return }
+        this.abort.signal.addEventListener('abort', onAbort, { once: true })
+        const finish = (err?: unknown) => {
+          this.abort.signal.removeEventListener('abort', onAbort)
+          if (err !== undefined) reject(err); else resolve()
+        }
+        const step = () => {
+          if (this.abort.signal.aborted) { finish(); return }
+          try {
+            const t = skip || length === 0 ? 1 : Math.min(1, (performance.now() - started) / length)
+            ;(pose = this.descentPose())(t)
+            if (!revealed && t < 1) {
+              const lead = arrivalLeadDue(t, length, materializeArrivalLead.value)
+              if (lead >= 0) { revealed = true; releaseAudio(); this.onWorldArrival?.(lead) }
+            }
+            if (t < 1) rafId = requestAnimationFrame(step); else finish()
+          } catch (error) { finish(error) }
+        }
+        step()
+      })
+      if (this.abort.signal.aborted) return
       // Hand over smoothly to the follow camera as soon as the aerial dive finishes (#151).
       if (camera) (camera.clearCinematicPose as (blendSeconds?: number) => void).call(camera, skip ? 0 : 0.9)
       landed = true
@@ -1932,7 +2235,7 @@ export class Shell implements System {
       if (game) { game.style.removeProperty('transition'); game.style.removeProperty('filter'); game.style.removeProperty('visibility') }
       this.dropping = false; this.enteringByGesture = false
       try {
-        if (this.started && covered) {
+        if (this.started && covered && entering) {
           this.leftWorld = false
           this.closeMenu(); startHudReveal(this.element); this.showHelp(false)
         }
@@ -1994,17 +2297,27 @@ export class Shell implements System {
       let faded = false
       const started = performance.now()
       await new Promise<void>((resolve, reject) => {
+        let rafId = 0
+        const onAbort = () => { cancelAnimationFrame(rafId); resolve() }
+        if (this.abort.signal.aborted) { resolve(); return }
+        this.abort.signal.addEventListener('abort', onAbort, { once: true })
+        const finish = (err?: unknown) => {
+          this.abort.signal.removeEventListener('abort', onAbort)
+          if (err !== undefined) reject(err); else resolve()
+        }
         const step = () => {
+          if (this.abort.signal.aborted) { finish(); return }
           try {
             const raw = Math.min(1, (performance.now() - started) / length)
             path(1 - raw)
             // The galaxy comes in over the last stretch of the climb, as the lobby left on the way down.
             if (!faded && raw >= 1 - 600 / length) { wake(); faded = true; this.overlay.style.transition = 'opacity .6s ease-in'; this.overlay.style.opacity = '1' }
-            if (raw < 1) requestAnimationFrame(step); else resolve()
-          } catch (error) { reject(error) }
+            if (raw < 1) rafId = requestAnimationFrame(step); else finish()
+          } catch (error) { finish(error) }
         }
         step()
       })
+      if (this.abort.signal.aborted) return
       wake()
       // Covered now: the game goes back to its few frames a second behind the galaxy.
       await frame()
@@ -2077,8 +2390,19 @@ export class Shell implements System {
     // flipped to playing just before the ascent hid the game and reopened the lobby. Each
     // transition ends by putting the menu where it belongs.
     if (!this.started || this.dropping) return
-    if (this.leftWorld) { void this.enterWithoutFlight(); return }
-    this.lobbyAddress?.showPlay(this.sessionNet()?.room ?? this.room)
+    this.lobbySpotlight?.close(false)
+    if (this.leftWorld) { void this.enterWithoutFlight(undefined, false, { arrivalCue: false }); return }
+    recordInvitedPlay()
+    // A welcome may have replaced the proposed recipe. Only replace the previous
+    // vehicle reload intent once we actually enter the new private Alpine world.
+    if (this.lobbyAddress) {
+      const room = this.sessionNet()?.room ?? this.room
+      const switched = this.alpineSwitchRoom === room && currentPlanet().id === 'alpine'
+        && params.get('terrain.alpineAscent')?.value === 1
+        && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
+      this.lobbyAddress.showPlay(room, switched ? encodeWorld() : undefined)
+    }
+    this.alpineSwitchRoom = undefined
     this.sessionNet()?.returnToWorld()
     this.biomeBanner?.close(false)
     this.closePlanetDetails()
@@ -2100,6 +2424,7 @@ export class Shell implements System {
 
   private queuedGlass?: () => Promise<void>
   applyGlassMaterial(load: () => Promise<void>) {
+    if (this.game.quality?.isUltraCapturing) return
     this.queuedGlass = load
     if (!this.qualityVeil) void this.applyQualityBehindVeil()
   }
@@ -2111,12 +2436,12 @@ export class Shell implements System {
 
   private syncThrottleBlock(): void {
     if (this.qualityVeil || this.vehicleSwitcher?.open || this.colorPalette?.isOpen || this.playerPanel?.dialog.open) this.skyTooltip?.hide()
-    this.game.input.throttleBlocked = !!this.qualityVeil || !!this.vehicleSwitcher?.open || !!this.colorPalette?.isOpen || !!this.playerPanel?.dialog.open
+    if (this.game?.input) this.game.input.throttleBlocked = !!this.qualityVeil || !!this.vehicleSwitcher?.open || !!this.colorPalette?.isOpen || !!this.playerPanel?.dialog.open
   }
   private queuedQuality?: { level: QualityLevel; apply: () => void }
   private queuedPost?: { label: string; apply: () => void; onShadingTimeout?: () => void }
   private queuePostChange(label: string, apply: () => void, rollbackShading?: () => void): void {
-    if (!this.started || this.transitioning) { apply(); return }
+    if (!this.started || this.transitioning || this.game.quality?.isUltraCapturing) { apply(); return }
     const prev = this.queuedPost?.apply
     // Mixed batches keep the normal level fallback. For successive shading edits
     // only the first snapshot could be warm. Its revision guard protects newer intent.
@@ -2284,6 +2609,7 @@ export class Shell implements System {
   private setExitAsking(asking: boolean): void {
     if (asking) this.skyTooltip?.hide()
     this.exitAsking = asking
+    if (asking) this.syncWorldBiome()
     this.element.querySelector<HTMLElement>('.exit-confirm')!.hidden = !asking
     syncExitAsking(this.element)
   }
@@ -2305,6 +2631,7 @@ export class Shell implements System {
     if (leave && this.userPaused) { if (this.pauseControl) this.pauseControl.resume('user'); else this.applyPause(false, null) }
     if (leave) {
       this.leftWorld = true
+      clearMushroomTrips()
       this.onLeaveWorld?.()
       this.sessionNet()?.leaveWorld()
       void this.ascent()
@@ -2324,9 +2651,11 @@ export class Shell implements System {
   private vehicleSwitcherTintSync: (() => void) | null = null
   private setTint(key: TintKey, value: string): void {
     if (!/^#[0-9a-f]{6}$/i.test(value)) return
-    setTintFor(this.choice, { ...tintFor(this.choice), [key]: value.toLowerCase() })
+    const next = { ...this.chosenTint, [key]: value.toLowerCase() }
+    this.resumedTint = null
+    setTintFor(this.choice, next, this.tintKind)
     // A dragged picker paints at once; only Randomize eases. The easing carries body and accent only.
-    const now = tintFor(this.choice)
+    const now = this.chosenTint
     this.tintTransition.jump({ body: now.body, accent: now.accent })
     this.onTint?.(this.bodyColor, this.accentColor, false, this.trimColor)
     this.vehicleSwitcherTintSync?.()
@@ -2341,7 +2670,9 @@ export class Shell implements System {
   private randomizeTint(): void {
     const pair = randomTintPair(crypto.getRandomValues(new Uint32Array(1))[0])
     // Randomize picks a pair; the trim the player chose stays.
-    setTintFor(this.choice, { body: pair.body, accent: pair.accent, trim: this.trimColor })
+    const trim = this.trimColor
+    this.resumedTint = null
+    setTintFor(this.choice, { body: pair.body, accent: pair.accent, trim }, this.tintKind)
     this.tintTransition.set({ body: pair.body, accent: pair.accent })
     this.vehicleSwitcherTintSync?.()
     clearTimeout(this.tintTimer)
@@ -2356,9 +2687,11 @@ export class Shell implements System {
   private applyTintPair(body: string, accent: string, signatureKind?: string, trim?: string): void {
     if (!/^#[0-9a-f]{6}$/i.test(body) || !/^#[0-9a-f]{6}$/i.test(accent)) return
     const t = trim && /^#[0-9a-f]{6}$/i.test(trim) ? trim.toLowerCase() : DEFAULT_TRIM
-    const next = signatureKind && signatureKind === this.choice.vehicleKind
-      ? resetTintFor(this.choice)
-      : (() => { const pair = { body: body.toLowerCase(), accent: accent.toLowerCase(), trim: t }; setTintFor(this.choice, pair); return pair })()
+    this.resumedTint = null
+    const next = signatureKind && signatureKind === this.tintKind
+      ? resetTintFor(this.choice, this.tintKind)
+      : { body: body.toLowerCase(), accent: accent.toLowerCase(), trim: t }
+    if (signatureKind !== this.tintKind) setTintFor(this.choice, next, this.tintKind)
     this.tintTransition.jump({ body: next.body, accent: next.accent })
     clearTimeout(this.tintTimer)
     saveVehicleChoice(this.choice)
@@ -2408,7 +2741,7 @@ export class Shell implements System {
   private readonly interfaceVeil = new InterfaceVeil()
   /** Panels are wanted exactly when not in the driving view (or, on touch, when the menu state is on). */
   private get panelsWanted(): boolean {
-    if (!this.started || this.menuVisible) return false
+    if (!this.started || this.menuVisible || this._livePhotoOpen) return false
     return this.capturesCursor ? !this.drivingView : this.touchPanels
   }
   private lastFocusLocked = false
@@ -2420,6 +2753,14 @@ export class Shell implements System {
       // Phones fade Show panels out as the panels grow from it (phone-panels.css).
       this.element.classList.toggle('is-panels', wanted)
       this.element.querySelector('.inspector-toggle')!.setAttribute('aria-pressed', String(wanted))
+    }
+    // Keep hidden in-play inspector and HUD controls synchronously inert while paused so Tab from
+    // .pause-veil lands directly on .pause-actions instead of invisible fading controls.
+    this.inspector.element.inert = this.userPaused || !this.inspector.open
+    this.gearSelector.element.inert = this.userPaused
+    for (const sel of ['.hud-navigation', '.hud-accessories', '.hud-chat'] as const) {
+      const el = this.element.querySelector<HTMLElement>(sel)
+      if (el) el.inert = this.userPaused
     }
     const locked = this.started && !this.menuVisible && !this.game.input.suspended && this.drivingView
     this.interfaceVeil.update(this.started && !this.menuVisible && !this.game.input.suspended)
@@ -2488,6 +2829,7 @@ export class Shell implements System {
     return this.started
       && !this.menuVisible
       && !this.userPaused
+      && !this.game?.input?.typing
       && !this.transitioning
       && !this.dropping
       && !this.inviteOpen
@@ -2527,7 +2869,8 @@ export class Shell implements System {
     this.syncPanels()
   }
   private applyPause(paused: boolean, reason: 'user' | 'hidden' | null): void {
-    if (paused) this.skyTooltip?.hide()
+    if (paused && reason === 'user' && this._livePhotoOpen) this.exitLivePhoto(false)
+    if (paused) { this.skyTooltip?.hide(); this.touch?.cancelActive?.() }
     if (paused) this.audio.pause(0.5); else this.audio.resume(0.3)
     const user = paused && reason === 'user'
     const changed = user !== this.userPaused
@@ -2552,13 +2895,16 @@ export class Shell implements System {
     }
     this.element.classList.toggle('is-paused', user)
     if (user) this.element.classList.remove('is-daydream')
+    // Release Daydream synchronously before the paused loop halts Daydream.update(),
+    // so Resume never returns to half-Daydream with HUD overlapping the Daydream pill.
+    if (user && typeof window !== 'undefined') window.dispatchEvent(new Event('mira:driveActivity'))
     // The sidebar's Pause shows play while paused, and resumes.
     const pause = this.element.querySelector<HTMLButtonElement>('.rail-pause')
     if (pause) { const word = user ? 'Resume' : 'Pause'; pause.setAttribute('aria-label', word); pause.dataset.tip = word; pause.querySelector('path')!.setAttribute('d', user ? PLAY_ICON : PAUSE_ICON) }
     this.element.querySelector<HTMLElement>('.pause-actions')!.hidden = !user
     if (!user) { this.pauseOrbit.reset(); this.reportSheet?.close(); this.shotReady = null; const hint = this.element.querySelector<HTMLElement>('.pause-shot-hint'); if (hint) hint.hidden = true }
     this.whisper(user)
-    this.game.input.suspended = user || this.menuVisible || this.inviteOpen || this.exitAsking || this.aboutOpen
+    this.game.input.suspended = user || this.menuVisible || this.inviteOpen || this.exitAsking || this.aboutOpen || this._livePhotoOpen
     if (user) {
       this.game.input.mouseFire = false
       veil.querySelector('.pause-how')!.textContent = this.touch.available ? 'Tap to resume' : 'Click to resume'
@@ -2585,6 +2931,143 @@ export class Shell implements System {
     for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel'] as const) window.addEventListener(type, wake, { signal: watch.signal, passive: true, capture: true })
     wake()
   }
+  private _livePhotoOpen = false
+  private livePhotoInput!: LivePhotoInputController
+  private livePhotoSession?: AbortController
+  private livePhotoStatusTimer?: ReturnType<typeof setTimeout>
+  /** True while the optional Live Photo Camera mode (#597) is active. */
+  get livePhotoOpen(): boolean { return this._livePhotoOpen }
+
+  private livePhotoDefaultHint(): string {
+    return this.touch.available
+      ? 'Drag to look · Pinch to zoom · Two-finger drag to pan'
+      : 'Drag to look · WASD / Arrows move · E / Q up & down · Scroll zoom · H hide UI · C capture · Esc exit'
+  }
+
+  private setLivePhotoStatus(text: string, temporary = false): void {
+    const el = this.element.querySelector<HTMLElement>('.live-photo-status')
+    if (!el) return
+    clearTimeout(this.livePhotoStatusTimer)
+    el.textContent = text
+    if (temporary) {
+      this.livePhotoStatusTimer = setTimeout(() => {
+        if (this._livePhotoOpen) el.textContent = this.livePhotoDefaultHint()
+      }, 2200)
+    }
+  }
+
+  /**
+   * Enter opt-in Live Photo Camera (#597): detaches camera from vehicle orbit center while
+   * the world keeps moving, suspends driving input without moving the vehicle, and binds
+   * per-session mouse/touch/keyboard photo controls.
+   */
+  enterLivePhoto(): boolean {
+    if (this._livePhotoOpen || !this.started || this.menuVisible || this.transitioning || this.aboutOpen || this.inviteOpen || this.exitAsking || this.reportSheet?.isOpen) return false
+    if (!this.cinematic?.enterLivePhoto?.()) return false
+    this._livePhotoOpen = true
+    if (this.userPaused) {
+      if (this.pauseControl) this.pauseControl.resume('user')
+      else this.applyPause(false, null)
+    }
+    this.releaseCursor()
+    this.game.input.releaseHeld()
+    this.game.input.suspended = true
+    this.game.input.mouseFire = false
+    this.game.input.poll()
+    this.touch.cancelActive()
+    this.touch.enabled = false
+    this.livePhotoInput.reset()
+    this.livePhotoSession?.abort()
+    const session = this.livePhotoSession = new AbortController()
+    attachLivePhotoInput(this.game.canvas, this.livePhotoInput, session.signal)
+    window.addEventListener('keyup', (event: KeyboardEvent) => {
+      if (this._livePhotoOpen) this.livePhotoInput.onKeyUp(event.code)
+    }, { capture: true, signal: session.signal })
+    this.element.classList.add('is-live-photo')
+    this.element.classList.remove('is-photo-hud-hidden', 'is-daydream')
+    this.element.querySelector<HTMLElement>('.live-photo-bar')!.hidden = false
+    this.element.querySelector<HTMLElement>('.live-photo-restore')!.hidden = true
+    this.setLivePhotoStatus(this.livePhotoDefaultHint())
+    if (typeof HTMLElement !== 'undefined' && document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    this.syncPanels()
+    return true
+  }
+
+  /** Hide or show the Live Photo Camera dock so the player can compose an uncluttered frame (#597). */
+  setLivePhotoHudHidden(hidden: boolean): void {
+    if (!this._livePhotoOpen) return
+    this.livePhotoInput.setHudHidden(hidden)
+    this.element.classList.toggle('is-photo-hud-hidden', hidden)
+    this.element.querySelector<HTMLElement>('.live-photo-restore')!.hidden = !hidden
+  }
+
+  /** Exit Live Photo Camera cleanly, restoring prior camera mode and vehicle controls without moving the vehicle (#597). */
+  exitLivePhoto(restoreControls = true): void {
+    if (!this._livePhotoOpen) return
+    this._livePhotoOpen = false
+    this.livePhotoShotReady = null
+    clearTimeout(this.livePhotoStatusTimer)
+    this.livePhotoSession?.abort()
+    this.livePhotoSession = undefined
+    this.livePhotoInput.reset()
+    this.cinematic?.exitLivePhoto?.(0.35)
+    this.element.classList.remove('is-live-photo', 'is-photo-hud-hidden')
+    this.element.querySelector<HTMLElement>('.live-photo-bar')!.hidden = true
+    this.element.querySelector<HTMLElement>('.live-photo-restore')!.hidden = true
+    if (restoreControls && this.started && !this.menuVisible && !this.userPaused && !this.inviteOpen && !this.exitAsking && !this.aboutOpen) {
+      this.game.input.suspended = false
+      this.touch.enabled = true
+      this.syncPanels()
+    }
+  }
+
+  private livePhotoShotReadyKind: ShotKind = 'shot'
+  private livePhotoShotReady: { file: File; copied: boolean } | null = null
+
+  /** Capture a live still or paused-accumulation Ultrashot through Mira's existing screenshot pipeline (#597, #560, #796). */
+  private async takeLivePhotoShot(ultra = false): Promise<void> {
+    if (!this._livePhotoOpen || this.shooting) return
+    this.shooting = true
+    const kind: ShotKind = ultra ? 'ultrashot' : 'shot'
+    const controls = this.element.querySelectorAll<HTMLButtonElement>('.live-photo-bar button, .live-photo-restore button')
+    for (const c of controls) c.disabled = true
+    let pausedForUltra = false
+    try {
+      // A picture already made, waiting for the fresh tap Safari asked for: share it now inside this gesture.
+      const ready = this.livePhotoShotReadyKind === kind ? this.livePhotoShotReady : null
+      this.livePhotoShotReady = null
+      // Start clipboard delivery synchronously inside the user gesture before yielding for Ultrashot preparation.
+      const result = ready
+        ? { outcome: await shareShot(ready.file), file: ready.file, copied: ready.copied }
+        : await deliverShotFromGesture((async () => {
+            if (ultra) {
+              this.setLivePhotoStatus('Preparing Ultrashot…')
+              await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+              if (!this._livePhotoOpen) return null
+              if (!this.game.isPaused) { this.game.pause(); pausedForUltra = true }
+            }
+            return this.captureShot(ultra)
+          })(), shotFileName(currentWorldName(), currentPlanet().label, new Date()), this.touch.available)
+      if (!this._livePhotoOpen) return
+      if (!result) {
+        this.setLivePhotoStatus('The view could not be captured', true)
+        return
+      }
+      const waiting = result.outcome === 'blocked' && Boolean(result.file)
+      if (waiting && result.file) {
+        this.livePhotoShotReadyKind = kind
+        this.livePhotoShotReady = { file: result.file, copied: result.copied }
+      }
+      this.setLivePhotoStatus(shotDeliveryMessage(result.outcome, result.copied), !waiting)
+    } catch {
+      if (this._livePhotoOpen) this.setLivePhotoStatus('The view could not be captured', true)
+    } finally {
+      if (pausedForUltra && this.game.isPaused && !this.userPaused && !document.hidden) this.game.resume(true)
+      for (const c of controls) c.disabled = false
+      this.shooting = false
+    }
+  }
+
   private whisperWatch?: AbortController
   private whisperTimer?: ReturnType<typeof setTimeout>
   private shooting = false
@@ -2695,8 +3178,8 @@ export class Shell implements System {
       currentWorldName() + " · " + currentPlanet().label,
       "Seed " + worldSeed.value + " · local solar hour " + (environment?.hour.toFixed(2) ?? "unavailable") +
         " · room hour " + currentHour().toFixed(2) + " · sunY " + (environment?.sunDirection.y.toFixed(3) ?? "unavailable"),
-      "Camera " + (["chase", "ride", "orbit", "stationary", "roam"][Math.round(camMode.value)] ?? "unknown") + " · XYZ " + camera.toArray().map(n => n.toFixed(1)).join(", "),
-      "Vehicle " + this.activeVehicleKind + (vehicle?.zorbed ? " · Zorb" : "") + (vehicle?.wingsOpen ? " · wings" : ""),
+      "Camera " + cameraModeName(camMode.value).toLowerCase() + " · XYZ " + camera.toArray().map(n => n.toFixed(1)).join(", "),
+      "Vehicle " + this.activeVehicleKind + (vehicle?.zorbed ? " · Zorb" : "") + (vehicle?.wingsOpen ? (this.activeVehicleKind === 'hovercraft' ? " · sub" : this.activeVehicleKind === 'rey' ? " · hoverboard" : " · wings") : ""),
       "Yaw / pitch (rad): " + this.game.camera.rotation.y.toFixed(2) + " / " + this.game.camera.rotation.x.toFixed(2),
       "Camera medium: " + (lens ? lens.kind ?? "air" : "unavailable") + (lens?.kind ? " · depth " + lens.depth.toFixed(1) : ""),
       "Ground contacts: " + (vehicle?.wheelsGrounded ?? "unavailable") + " · rescues: " + this.rescueCount,
@@ -2718,11 +3201,49 @@ export class Shell implements System {
   private shotReadyKind: ShotKind = "shot"
   private shotReady: { file: File; copied: boolean } | null = null
   private shotTimer?: ReturnType<typeof setTimeout>
+  /**
+   * Open Search (#747): in the lobby from its button or the shortcut, in a world from the shortcut.
+   * Not over another dialog, a transition or a card being entered. In a world it holds driving as
+   * the guide does: every held key and the throttle are let go first (Input.releaseHeld), the cursor
+   * is freed and touch controls rest; closing gives them back (the spotlight's closed()).
+   */
+  private openSearch(opener: HTMLElement): boolean {
+    if (this.lobbySpotlight.open || this.transitioning || this.creationOpen || this.element.querySelector('dialog[open]')) return false
+    if (this.menuVisible) {
+      // The lobby's own overlay is inert under the invite or a descent; in a world it always is.
+      if (this.overlay.inert || this.biomeBanner?.open || this.planetCardEntry || this.lobbySettings.isOpen) return false
+      this.lobbySettings.closeMenu()
+      this.audio.cue('click')
+      this.lobbySpotlight.show(opener)
+      if (this.galaxy) this.galaxy.backdrop = SHEET_BACKDROP
+      return true
+    }
+    if (!this.playing || this.dropping || this.aboutOpen || this.inviteOpen || this.exitAsking || this.qualityVeil || this._livePhotoOpen || this.reportSheet?.isOpen || this.colorPalette?.isOpen || this.vehicleSwitcher?.open || this.playerPanel?.dialog.open) return false
+    this.searchInPlay = true
+    this.cancelActions?.()
+    this.skyTooltip?.hide()
+    this.releaseCursor()
+    this.game.input.releaseHeld()
+    this.game.input.suspended = true
+    this.game.input.poll()
+    this.touch.enabled = false
+    this.audio.cue('click')
+    this.lobbySpotlight.show(opener)
+    return true
+  }
   private keydown(event: KeyboardEvent): void {
+    if (this.lobbySpotlight?.open) return
     if (this.creationOpen) return
     if (event.target instanceof Element && event.target.closest('.creator-portal')) return
     // Waiting for the tap that begins (TapToBegin.ts): that press only begins.
     if (document.documentElement.dataset.boot === 'ready') return
+    // Search's shortcut (searchShortcut.ts), in the lobby and in a world; never from a text field,
+    // where Ctrl or Command K keeps its own meaning, and never over another dialog (openSearch).
+    if (isSearchShortcut(event) && !this.game?.input?.typing && !inEditable(event.target) && !this.lobbySheets.some(sheet => sheet?.isOpen)) {
+      const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : this.lobbySettings.search
+      if (this.openSearch(opener)) { event.preventDefault(); event.stopImmediatePropagation() }
+      return
+    }
     if (this.biomeBanner?.open && event.key === 'Escape') {
       event.preventDefault(); event.stopImmediatePropagation(); this.biomeBanner.close(); return
     }
@@ -2747,10 +3268,18 @@ export class Shell implements System {
     if (event.key === 'Escape' && this.galaxy?.pinnedWorld !== undefined) {
       event.preventDefault(); event.stopImmediatePropagation(); this.closePlanetDetails(true); return
     }
-    // Report a bug owns the keyboard as the guide does; the dialog's own Escape closes it.
-    if (this.reportSheet?.isOpen) { event.stopImmediatePropagation(); return }
+    // Report a bug owns the keyboard as the guide does; Escape closes it directly.
+    if (this.reportSheet?.isOpen) {
+      if (event.code === 'Escape' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); this.reportSheet.close() }
+      event.stopImmediatePropagation()
+      return
+    }
     // Color Palette modal owns the keyboard while open; Escape closes it directly.
-    if (this.colorPalette?.isOpen) { event.stopImmediatePropagation(); return }
+    if (this.colorPalette?.isOpen) {
+      if (event.code === 'Escape' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); this.colorPalette.close() }
+      event.stopImmediatePropagation()
+      return
+    }
     if (this.aboutOpen) {
       // The guide owns the keyboard: Tab, links and disclosures work natively inside it, and
       // no shortcut or driving key reaches the game. Escape closes it and does nothing else.
@@ -2758,14 +3287,16 @@ export class Shell implements System {
       if (event.code === 'Escape') { event.preventDefault(); this.closeAbout() }
       return
     }
-    const editing = event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY)$/.test(event.target.tagName))
-    const inField = event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))
+    const chatTyping = Boolean(this.game?.input?.typing)
+    const editing = chatTyping || (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY)$/.test(event.target.tagName)))
+    const inField = chatTyping || (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)))
     const switchKey = event.code === 'KeyV' && !event.repeat && !inField && !event.ctrlKey && !event.metaKey && !event.altKey
     const helpDialog = this.element.querySelector<HTMLDialogElement>('.play-help-dialog[open]')
     if (helpDialog) {
-      if (switchKey && helpDialog.getAttribute('aria-labelledby') === 'vehicle-switcher-title') {
+      if ((event.code === 'Escape' && !event.isComposing && event.keyCode !== 229) || (switchKey && helpDialog.getAttribute('aria-labelledby') === 'vehicle-switcher-title')) {
         event.preventDefault()
         helpDialog.close()
+        this.syncThrottleBlock()
       }
       event.stopImmediatePropagation()
       return
@@ -2779,12 +3310,52 @@ export class Shell implements System {
       this.openVehicleSwitcher()
       return
     }
-    if (!editing && !event.repeat && event.code === 'KeyP') { event.preventDefault(); event.stopImmediatePropagation(); this.setPresentation(!this.presentation); return }
+    // Live Photo Camera (#597): owns movement, capture, HUD toggle, and Escape while active.
+    if (this._livePhotoOpen) {
+      if (inField) return
+      if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (event.code === 'Escape' || (event.shiftKey && event.code === 'KeyP' && !event.repeat)) {
+          event.preventDefault(); event.stopImmediatePropagation()
+          this.exitLivePhoto()
+          return
+        }
+        if (event.code === 'KeyH' && !event.repeat && !event.shiftKey) {
+          event.preventDefault(); event.stopImmediatePropagation()
+          this.setLivePhotoHudHidden(!this.livePhotoInput.hudHidden)
+          return
+        }
+        if (this.livePhotoInput.onKeyDown(event.code)) {
+          event.preventDefault(); event.stopImmediatePropagation()
+          return
+        }
+        if ((event.code === 'KeyC' || event.code === 'Enter') && !event.repeat && !event.shiftKey) {
+          event.preventDefault(); event.stopImmediatePropagation()
+          void this.takeLivePhotoShot(false)
+          return
+        }
+        if (event.code === 'KeyU' && !event.repeat && !event.shiftKey) {
+          event.preventDefault(); event.stopImmediatePropagation()
+          void this.takeLivePhotoShot(true)
+          return
+        }
+      }
+      return
+    }
+    // Shift+P enters Live Photo Camera from play or pause when not typing in a field (#597).
+    if (!inField && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat && event.code === 'KeyP'
+        && this.started && !this.menuVisible && !this.inviteOpen && !this.exitAsking && !this.aboutOpen
+        && !document.querySelector('dialog[open], .exit-confirm:not([hidden])')) {
+      if (this.enterLivePhoto()) { event.preventDefault(); event.stopImmediatePropagation() }
+      return
+    }
+    // Ctrl or Command with a letter is a shortcut (the browser's, or Search's), never one of these (#747).
+    const plainKey = !event.ctrlKey && !event.metaKey
+    if (!editing && plainKey && !event.shiftKey && !event.repeat && event.code === 'KeyP') { event.preventDefault(); event.stopImmediatePropagation(); this.setPresentation(!this.presentation); return }
     // The invite view holds only buttons, and its Back says "J": J closes it from any of them
     // (Copy keeps focus after a click). Space and Enter still press the focused button, and J
     // typed into a text field elsewhere is never taken.
     if (this.inviteOpen && !inField && !event.repeat && event.code === 'KeyJ' && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); event.stopImmediatePropagation(); this.closeJoin(); return }
-    if (!editing && !event.repeat && event.code === 'KeyJ') { event.preventDefault(); event.stopImmediatePropagation(); this.inviteOpen ? this.closeJoin() : this.openJoin(); return }
+    if (!editing && plainKey && !event.repeat && event.code === 'KeyJ') { event.preventDefault(); event.stopImmediatePropagation(); this.inviteOpen ? this.closeJoin() : this.openJoin(); return }
     if (this.exitAsking) {
       // The question owns the keyboard: Escape means stay, Tab moves between its two buttons,
       // Enter or Space presses the focused one, and nothing reaches driving, pause or shortcuts.
@@ -2793,10 +3364,13 @@ export class Shell implements System {
       return
     }
     if (this.inviteOpen) {
+      event.stopImmediatePropagation()
       if (event.code === 'Escape') { event.preventDefault(); this.closeJoin() }
-      if (event.key === 'Tab') { event.preventDefault(); const buttons = [...this.invite.element.querySelectorAll<HTMLButtonElement>('button')]; buttons[document.activeElement === buttons[0] ? 1 : 0].focus() }
+      else if (event.key === 'Tab') { event.preventDefault(); const buttons = [...this.invite.element.querySelectorAll<HTMLButtonElement>('button')]; buttons[document.activeElement === buttons[0] ? 1 : 0].focus() }
       return
     }
+    if (this.logoStudyEscape && event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229
+        && !document.querySelector('dialog[open]') && this.logoStudyEscape(event)) return
     if (shouldTriggerBugshotKey({
       code: event.code,
       repeat: event.repeat,
@@ -2837,8 +3411,8 @@ export class Shell implements System {
       this.inspector.element.querySelector<HTMLInputElement>('.wi-search')!.focus()
       return
     }
-    if (!editing && this.started && !this.menuVisible && !event.repeat && (event.code === 'KeyH' || event.key === '?')) { event.preventDefault(); this.toggleHelp(); return }
-    if (!editing && this.started && !this.menuVisible && !this.userPaused && !event.repeat && event.code === INTERFACE_KEY && this.capturesCursor) { event.preventDefault(); setInterfaceMode(nextInterfaceMode(interfaceMode.value)); return }
+    if (!editing && plainKey && this.started && !this.menuVisible && !event.repeat && (event.code === 'KeyH' || event.key === '?')) { event.preventDefault(); this.toggleHelp(); return }
+    if (!editing && plainKey && this.started && !this.menuVisible && !this.userPaused && !event.repeat && event.code === INTERFACE_KEY && this.capturesCursor) { event.preventDefault(); setInterfaceMode(nextInterfaceMode(interfaceMode.value)); return }
     // A drive key outside any field means the player wants to drive: resume if paused, and
     // capture the cursor (a key press is a gesture). This is also the keyboard-only way back.
     // While paused, focus rests on the pause message, which is a button, so a drive key
@@ -2846,7 +3420,7 @@ export class Shell implements System {
     // S is the one exception: on the pause screen it saves a screenshot (the Screenshot button's
     // hint says so). pausedKeyAction is null whenever the player's own pause does not hold, so
     // S never does this in play, where it reverses and brakes as always.
-    const typingHere = event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName))
+    const typingHere = chatTyping || (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)))
     const paused = pausedKeyAction(event.code, { paused: this.userPaused, repeat: event.repeat, typing: typingHere })
     if (paused === 'shot') { event.preventDefault(); void this.takeShot(); return }
     if (paused === 'resume') { event.preventDefault(); this.requestResume(); return }
@@ -2856,16 +3430,20 @@ export class Shell implements System {
     // Space and Enter, and focus rests on one after any click on the panels.
     const field = (element: unknown) => element instanceof HTMLElement && (element.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName) || element.closest('[role=listbox]') !== null)
     // The vehicle picker owns the arrow keys while it has focus (a radiogroup), as a list does.
-    const typing = field(event.target) || field(document.activeElement) || (event.target instanceof Element && event.target.closest('[role=radiogroup], [role=slider]') !== null)
+    const typing = chatTyping || field(event.target) || field(document.activeElement) || (event.target instanceof Element && event.target.closest('[role=radiogroup], [role=slider]') !== null)
     if (!typing && !event.repeat && this.started && !this.menuVisible && DRIVE_KEYS.has(event.code) && this.capturesCursor && document.pointerLockElement !== this.game.canvas) void this.captureCursor()
     if (event.code === 'Escape') {
       if (event.target instanceof HTMLSelectElement) return
-      // The eject dialog, then the player panel, close before Escape frees the cursor or pauses.
-      if (this.playerPanel?.escape()) { event.preventDefault(); event.stopImmediatePropagation(); return }
+      // The eject dialog, player panel, and chat mute menu close before Escape frees the cursor or pauses.
+      if (this.playerPanel?.escape() || chatLink.escape()) { event.preventDefault(); event.stopImmediatePropagation(); return }
       // Escape in a text field only leaves the field (chat closes itself): it takes another to
-      // pause, and the interface mode stays as it was.
+      // pause or resume, and IME composition keeps its own Escape first.
       const target = event.target
-      if (this.started && !this.menuVisible && !this.userPaused && target instanceof HTMLElement && (target.isContentEditable || target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && !/^(range|checkbox|radio|button|color)$/.test(target.type)))) { target.blur(); return }
+      if (this.started && !this.menuVisible && target instanceof HTMLElement && (target.isContentEditable || target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && !/^(range|checkbox|radio|button|color)$/.test(target.type)))) {
+        if (event.isComposing || event.keyCode === 229) return
+        target.blur()
+        return
+      }
       setInterfaceMode(0)
       event.preventDefault(); event.stopImmediatePropagation()
       // Escape with the cursor captured frees it, which shows the panels. Escape again pauses.
@@ -2892,7 +3470,7 @@ export class Shell implements System {
   private async copyInvite(): Promise<void> {
     const room = this.inviteRoom(), world = encodeWorld()
     const url = new URL(this.lobbyAddress?.inviteURL(room, world) ?? inviteUrl(location.origin, room, world))
-    try { await navigator.clipboard.writeText(url.href); this.toast('Invite link copied.'); this.invite.element.querySelector('.join-copy')!.textContent = 'Copied' }
+    try { await navigator.clipboard.writeText(url.href); reportInvite('copied'); this.toast('Invite link copied.'); this.invite.element.querySelector('.join-copy')!.textContent = 'Copied' }
     catch { this.element.querySelector('.shell-message')!.textContent = `Invite link: ${url.href}` }
   }
   /**
@@ -2909,9 +3487,11 @@ export class Shell implements System {
       if (frame) return
       frame = requestAnimationFrame(() => {
         frame = 0
+        if (signal.aborted) return
         stage.style.setProperty('--tilt-y', `${(x * 1.6).toFixed(2)}deg`); stage.style.setProperty('--tilt-x', `${(-y * 1.2).toFixed(2)}deg`)
       })
     }, { signal, passive: true })
+    signal.addEventListener('abort', () => { cancelAnimationFrame(frame); frame = 0 }, { once: true })
   }
   /**
    * Choosing a planet. A different kind becomes the world for everyone in the room, with a
@@ -3076,6 +3656,7 @@ export class Shell implements System {
 
   private biomeBanner?: BiomeBanner
   private selectedBiome?: { recipe: RecipeId; proposal: NewWorldProposal }
+  private readonly inertForBiome = new Set<HTMLElement>()
 
   private get isPublicSession(): boolean {
     const room = this.sessionNet()?.room ?? this.room
@@ -3094,7 +3675,21 @@ export class Shell implements System {
       !this.lobbySettings.isOpen && !this.lobbySheets.some(sheet => sheet.isOpen)
   }
 
-  private async enterPublicInstance(row: PublicRoomRow): Promise<boolean> {
+  private inspectSpotlightRoom(result: PublicSearchResult, world: GalaxyWorld, address: string): void {
+    if (!this.publicDirectoryVisible()) return
+    const { room } = result
+    this.showPlanetDetails({
+      id: address, recipe: room.recipeId,
+      name: result.kind === 'world' ? result.label : result.detail,
+      opener: this.lobbySettings.search,
+      enter: () => {
+        this.activateGalaxyWorld(world, this.lobbySettings.search)
+        void this.enterPublicInstance(room)
+      },
+    })
+  }
+
+  private async enterPublicInstance(row: Pick<PublicRoomRow, 'room' | 'recipeId' | 'slot' | 'joinable'>): Promise<boolean> {
     const selected = this.selectedBiome
     if (selected?.recipe !== row.recipeId || !this.biomeBanner?.open || !this.publicDirectoryVisible() || this.biomeEntryPending) return false
     const address = publicRoomAddress(row.room)
@@ -3147,20 +3742,62 @@ export class Shell implements System {
     return true
   }
 
+  private async enterClaimedPublicWorld(recipe: RecipeId, world: ClaimedPublicWorld): Promise<boolean> {
+    const address = publicRoomAddress(world.room)
+    if (!address || createdPublicRoom(address)?.recipeId !== recipe || this.dropping || this.savedEntering) return false
+    const timeOfDay = this.lobbySolarHour(recipe)
+    const flight = !!this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!this.started) {
+      recordStartupPlayRequest()
+      this.requestEntryCursor()
+    }
+    this.stopAttract()
+    this.biomeBanner?.close(false)
+    let entered = false
+    const join = () => {
+      if (this.started) {
+        entered = this.onSwitchPublicWorld?.(recipe, timeOfDay, address, world) === true
+        if (!entered) this.say('This session cannot switch public planets.')
+        return entered
+      }
+      this.roomInput.value = address
+      applyPlanet(recipe, world.seed, { nameSeed: world.nameSeed, timeOfDay, source: 'preset', fresh: true })
+      this.begin()
+      this.onPlay?.({ timeOfDay })
+      entered = true
+      return true
+    }
+    if (flight) {
+      // The claim is a known new target. Borrow the globe for the flight, then restore its public map.
+      const release = recipe === 'alpine' ? this.galaxy?.savedWorldTarget(recipe, world.seed, freshAlpineSettings(), address) : undefined
+      try { await this.descent(recipe, join, world.seed, recipe === 'alpine') } finally { release?.() }
+    } else {
+      this.galaxy?.setSurfaceWorld(recipe)
+      await this.enterWithoutFlight(join, true)
+    }
+    return entered
+  }
+
   private biomeEntryPending?: AbortController
   private openingPublicWorld = false
+  private refreshOpenBiomeBanner?: () => void
 
-  private activateGalaxyWorld(world: GalaxyWorld, opener?: HTMLElement): void {
+  /** `tapped`: a pointer tap on the globe itself, whose first card reveal may wait for the globe to clear the card (#747). */
+  private activateGalaxyWorld(world: GalaxyWorld, opener?: HTMLElement, tapped = false): void {
     const recipe = cleanRecipeId(world.recipe)
     if (recipe && world.id === recipe && this.biomeBanner && this.publicDirectoryVisible()) {
       this.closePlanetDetails()
       if (this.selectedBiome?.recipe !== recipe) {
-        this.biomeBanner.close(false)
+        this.biomeEntryPending?.abort()
+        this.biomeEntryPending = undefined
         this.selectedBiome = { recipe, proposal: proposeNewWorld(world) }
       }
       this.galaxy?.selectBiome(recipe)
       this.trackBiomeSelection()
-      this.biomeBanner.show(recipe, opener, this.selectedBiome.proposal.name)
+      const galaxy = this.galaxy
+      this.biomeBanner.show(recipe, opener, this.selectedBiome.proposal.name,
+        tapped && galaxy ? release => galaxy.holdFirstReveal(release) : undefined)
+      this.refreshOpenBiomeBanner?.()
       return
     }
     this.showPlanetDetails({
@@ -3172,6 +3809,16 @@ export class Shell implements System {
   private trackBiomeSelection(): void {
     const selected = this.selectedBiome?.recipe
     this.element.classList.toggle('biome-banner-open', selected !== undefined)
+    if (selected) {
+      for (const control of this.overlay.querySelectorAll<HTMLElement>(BIOME_LOWER_CONTROLS)) {
+        if (control.inert) continue
+        control.inert = true
+        this.inertForBiome.add(control)
+      }
+    } else {
+      for (const control of this.inertForBiome) control.inert = false
+      this.inertForBiome.clear()
+    }
     for (const controls of [this.galaxyChips, this.galaxyWorldKeys]) {
       for (const [id, control] of controls) {
         if (!cleanRecipeId(id)) continue
@@ -3276,7 +3923,7 @@ export class Shell implements System {
         ? this.galaxyWorldKeys.get(privateId) : this.galaxyChips.get(privateId)
       this.showPlanetDetails({
         id: privateId, recipe, name: `Your ${planetLabelText(world).name}`, opener,
-        enter: () => this.onPrivateTwin?.(recipe, twinWorldCode(recipe, world.seed, world.nameSeed)),
+        enter: () => this.onPrivateTwin?.(recipe, freshAlpineWorldCode(twinWorldCode(recipe, world.seed, world.nameSeed))),
       })
     }
   }
@@ -3388,7 +4035,7 @@ export class Shell implements System {
     sunKey.type = 'button'
     sunKey.className = 'galaxy-world-key'
     sunKey.setAttribute('aria-haspopup', 'dialog')
-    sunKey.textContent = 'Enter The Forge'
+    sunKey.textContent = 'Enter SolarForge'
     sunKey.disabled = !sunPortal.value
     sunKey.addEventListener('click', () => this.galaxy?.activate('sun'))
     sunKey.addEventListener('focus', () => { focusedKey = sunKey; updateRing() })
@@ -3423,7 +4070,7 @@ export class Shell implements System {
       const canvas = this.galaxy?.canvas
       const active = pointingSun && !sunKey.disabled
       if (canvas) {
-        if (active) canvas.title = 'The Forge'
+        if (active) canvas.title = 'SolarForge'
         else canvas.removeAttribute('title')
       }
       this.overlay.classList.toggle('pointing-sun', active)
@@ -3435,7 +4082,8 @@ export class Shell implements System {
       syncSunHover()
     })
     this.abort.signal.addEventListener('abort', stopFlag, { once: true })
-    const rows = new Map<string, { name: HTMLElement; biome: HTMLElement; count: HTMLElement | null; moon: boolean }>()
+    // `line` and `lines` are the name's hidden twin (writeCaptionName): in one line, and in two.
+    const rows = new Map<string, { name: HTMLElement; biome: HTMLElement; count: HTMLElement | null; moon: boolean; line?: HTMLElement; lines?: readonly [HTMLElement, HTMLElement] }>()
     this.galaxyWorlds = worlds
     if (this.twins) {
       this.element.classList.add('lobby-twins')
@@ -3451,6 +4099,9 @@ export class Shell implements System {
       // picture): the world's name, its biome in small lower case under it, then how many are
       // online. The caption and the planet both lead to the same world.
       const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'galaxy-label'; chip.dataset.world = world.id
+      chip.addEventListener('transitionend', event => {
+        if (event.target === chip && event.propertyName === 'opacity') chip.classList.remove('is-caption-arriving')
+      })
       // A live caption becomes interactive once its first placement succeeds.
       chip.disabled = true
       this.chipSizes.observe(chip)
@@ -3458,7 +4109,7 @@ export class Shell implements System {
       const caption = chip.firstElementChild!
       this.chipSizes.observe(caption)
       const text = this.galaxyCaptionText(world), name = chip.querySelector('strong')!, biome = chip.querySelector('small')!
-      name.textContent = text.name; biome.textContent = text.biome
+      writeCaptionName(chip, text.name); biome.textContent = text.biome
       let count: HTMLElement | null = null
       // A whisper of the planet's own colour in the near-white type.
       if (!world.forming) chip.style.setProperty('--caption-tint', plateTint(world.recipe ?? world.id.split('~')[0]))
@@ -3496,8 +4147,10 @@ export class Shell implements System {
       keys.set(world.id, key)
       this.labelCaption(chip, text)
       const moon = planetById(world.recipe ?? world.id)?.body?.parent
-      rows.set(world.id, { name, biome, count, moon: !!moon })
+      const [line, ...lines] = chip.querySelectorAll<HTMLElement>(':scope > .galaxy-name-lines > .galaxy-name-line')
+      rows.set(world.id, { name, biome, count, moon: !!moon, line, lines: lines as [HTMLElement, HTMLElement] })
       for (const row of caption.children) this.chipSizes.observe(row)
+      for (const twin of [line, ...lines]) this.chipSizes.observe(twin)
       chip.addEventListener('click', event => {
         // Galaxy handles pointer gestures, including drags that begin on a caption.
         if (event.detail === 0 || !this.galaxy?.live) {
@@ -3548,6 +4201,8 @@ export class Shell implements System {
     }
     let redrawClosedBanner: (() => void) | undefined
     const banner = this.biomeBanner = new BiomeBanner(this.overlay, this.abort.signal, {
+      // The drawn logo's height, from the box its last frame projected (Distance included); none while hidden.
+      markHeight: () => this.galaxy?.markShown ? this.galaxy.wordmarkScreenBox()?.height : undefined,
       name: row => this.publicPlanetName(row),
       enter: row => { if (!this.openingPublicWorld) void this.enterPublicInstance(row) },
       newWorld: recipe => {
@@ -3555,24 +4210,29 @@ export class Shell implements System {
         if (selected?.recipe !== recipe || !banner.open || !this.publicDirectoryVisible() ||
           !this.onNewWorldForMe || this.openingPublicWorld || this.biomeEntryPending) return
         const stillSelected = () => this.selectedBiome === selected && banner.open && this.publicDirectoryVisible()
-        this.openingPublicWorld = true
-        void this.onNewWorldForMe(recipe, selected.proposal, stillSelected).then(opened => {
-          if (opened) banner.close(false)
-        }).catch(error => {
-          if (!stillSelected()) return
-          if (error instanceof PublicWorldError && (error.code === 'proposal-conflict' || error.code === 'attempt-mismatch')) {
-            const preview = worlds.find(world => world.id === recipe)
-            if (preview) {
-              selected.proposal = proposeNewWorld(preview, undefined, undefined, selected.proposal)
-              banner.show(recipe, undefined, selected.proposal.name)
-              this.say('That suggestion is already in use. A new one is ready.')
-              return
+        this.unlockAudio()
+        const open = () => {
+          if (!stillSelected() || !this.onNewWorldForMe || this.openingPublicWorld) return
+          this.openingPublicWorld = true
+          void this.onNewWorldForMe(recipe, selected.proposal, stillSelected,
+            world => this.enterClaimedPublicWorld(recipe, world)).catch(error => {
+            if (!stillSelected()) return
+            if (error instanceof PublicWorldError && (error.code === 'proposal-conflict' || error.code === 'attempt-mismatch')) {
+              const preview = worlds.find(world => world.id === recipe)
+              if (preview) {
+                selected.proposal = proposeNewWorld(preview, undefined, undefined, selected.proposal)
+                banner.show(recipe, undefined, selected.proposal.name)
+                this.refreshOpenBiomeBanner?.()
+                this.say('That suggestion is already in use. A new one is ready.')
+                return
+              }
             }
-          }
-          this.say(error instanceof PublicWorldError && error.code === 'capacity'
-            ? 'This biome has no room for a new public world right now.'
-            : 'The new public world could not open. Try again.')
-        }).finally(() => { this.openingPublicWorld = false })
+            this.say(error instanceof PublicWorldError && error.code === 'capacity'
+              ? 'This biome has no room for a new public world right now.'
+              : 'The new public world could not open. Try again.')
+          }).finally(() => { this.openingPublicWorld = false })
+        }
+        if (!this.deferEntry?.(open)) open()
       },
       close: () => {
         this.biomeEntryPending?.abort()
@@ -3620,18 +4280,54 @@ export class Shell implements System {
       nav.hidden = false
     }
     const coarsePointer = this.mqCoarse
-    const controls = [this.lobbySettings.dock, this.lobbySettings.menuPanel, this.lobbySettings.versionDock, this.updateNotice.banner, this.mobileNudge.element, nav, banner.element, this.element.querySelector<HTMLElement>('.galaxy-totals-footer')!]
+    const dock = this.lobbySettings.dock
+    const dockUI = labels.parentElement
+    const controls = [this.lobbySettings.menuPanel, this.lobbySettings.versionDock, this.updateNotice.banner, this.mobileNudge.element, nav, banner.element, this.element.querySelector<HTMLElement>('.galaxy-totals-footer')!]
     let settings: HTMLElement | null = null, measureFrame = 0
-    let space: CaptionSpace | undefined
+    let space: CaptionSpace | undefined, overviewDock: ScreenBox | undefined
     let bannerTop: number | undefined
     let landscapeSky: ReturnType<typeof compactLandscapeSky>
     let wordmarkAnchor: number | undefined
+    // The open card sits centred in the free band below the scene (#747). The lift is held while
+    // the card stays open: it is set when the lobby reports where its scene ends, never from the
+    // card's own size changing, so new rows grow the card in place instead of moving it.
+    let sceneBottom: number | undefined, cardLift = 0, cardFrame = 0, cardShrinkOnly = false
+    const setCardLift = (lift: number) => {
+      if (Math.abs(lift - cardLift) < 2 && !(lift === 0 && cardLift !== 0)) return
+      cardLift = lift
+      if (lift) banner.element.style.setProperty('--planet-card-lift', `${lift}px`)
+      else banner.element.style.removeProperty('--planet-card-lift')
+    }
+    const centreCard = () => {
+      cardFrame = 0
+      const shrinkOnly = cardShrinkOnly
+      cardShrinkOnly = false
+      if (!banner.open || landscapeSky || sceneBottom === undefined) { setCardLift(0); return }
+      const layer = labels.getBoundingClientRect(), rect = banner.element.getBoundingClientRect()
+      if (!layer.height || !rect.height) return
+      // Measured without the current lift: the card's resting bottom edge, as the scene fit sees it.
+      const restingBottom = rect.bottom - layer.top + cardLift
+      const lift = Math.max(0, Math.floor((restingBottom - (sceneBottom + 12) - rect.height) / 2))
+      // The card's own growth (new rows) may only lower the lift, so it never rises into the scene.
+      setCardLift(shrinkOnly ? Math.min(lift, cardLift) : lift)
+    }
+    const queueCentreCard = (shrinkOnly: boolean) => {
+      cardShrinkOnly = cardFrame ? cardShrinkOnly && shrinkOnly : shrinkOnly
+      if (!cardFrame) cardFrame = requestAnimationFrame(centreCard)
+    }
+    // The card's size changing, and the screen's (a turn to landscape onto the side rail).
+    const cardResize = new ResizeObserver(entries => {
+      if (!banner.open || sceneBottom === undefined) return
+      queueCentreCard(entries.every(entry => entry.target === banner.element))
+    })
+    cardResize.observe(banner.element); cardResize.observe(labels)
+    this.abort.signal.addEventListener('abort', () => { cancelAnimationFrame(cardFrame); cardFrame = 0; cardResize.disconnect() }, { once: true })
     const measure = (immediate = false) => {
       if (measureFrame && !immediate) return
       const read = () => {
         measureFrame = 0
         const layer = labels.getBoundingClientRect()
-        if (!layer.width || !layer.height) { space = undefined; return }
+        if (!layer.width || !layer.height) { space = overviewDock = undefined; bannerTop = undefined; return }
         const edges = safeArea()
         landscapeSky = compactLandscapeSky(layer.width, layer.height, coarsePointer.matches, edges.top, edges.right)
         if (landscapeSky) {
@@ -3639,12 +4335,27 @@ export class Shell implements System {
           this.element.style.setProperty('--lobby-compact-clear-top', `${clearTop}px`)
         } else this.element.style.removeProperty('--lobby-compact-clear-top')
         const blockers: ScreenBox[] = []
+        // Both the caption planner and GPU avoidance use the same occupied dock.
+        // Measure the actual controls, including the quick controls above the stack.
+        const dockButtons = banner.open || dock.parentElement !== dockUI
+          ? [] : Array.from(dock.querySelectorAll('button')).filter(button =>
+            !button.closest('.lobby-menu-panel') && getComputedStyle(button).visibility === 'visible')
+        const occupied = dockButtonBounds(dockButtons.map(button => button.getBoundingClientRect()))
+        overviewDock = occupied && {
+          left: occupied.left - layer.left, top: occupied.top - layer.top,
+          right: occupied.right - layer.left, bottom: occupied.bottom - layer.top,
+        }
+        if (overviewDock) blockers.push(overviewDock)
         bannerTop = undefined
         for (const control of settings ? [...controls, settings] : controls) {
+          if (banner.open && control.closest(BIOME_LOWER_CONTROLS)) continue
+          const style = getComputedStyle(control)
+          if (style.visibility === 'hidden' || style.display === 'none') continue
           const rect = control.getBoundingClientRect()
           if (!rect.width || !rect.height) continue
           let { left, top, width, height } = rect
-          if (control === banner.element) bannerTop = top - layer.top
+          // The fit reads the card's resting edge, not its lifted one, so the two never chase.
+          if (control === banner.element && banner.open) bannerTop = top - layer.top + cardLift
           if (control === settings) {
             // The settings card scales down around its foot while entering or leaving.
             // Reserve its open bounds through the entire animation.
@@ -3655,7 +4366,8 @@ export class Shell implements System {
               top -= (1 - rect.height / height) * y
             }
           }
-          blockers.push({ left: left - layer.left, top: top - layer.top, right: left + width - layer.left, bottom: top + height - layer.top })
+          const box = { left: left - layer.left, top: top - layer.top, right: left + width - layer.left, bottom: top + height - layer.top }
+          blockers.push(box)
         }
         space = { width: layer.width, height: layer.height, blockers }
         this.brandBottom = brand.getBoundingClientRect().bottom
@@ -3688,11 +4400,28 @@ export class Shell implements System {
         read()
       } else measureFrame = requestAnimationFrame(read)
     }
+    const reducedBannerGalaxy = () => {
+      if (!this.mqReduced.matches || !this.galaxy?.live || document.hidden || this.overlay.inert || this.dropping) return
+      return this.galaxy
+    }
     redrawClosedBanner = () => {
-      if (!this.mqReduced.matches || innerWidth > 650 || innerWidth >= innerHeight ||
-          !this.galaxy?.live || document.hidden || this.overlay.inert || this.dropping) return
+      const galaxy = reducedBannerGalaxy()
+      if (!galaxy) { measure(); return }
       measure(true)
-      this.galaxy.redrawNow()
+      galaxy.redrawNow()
+    }
+    this.refreshOpenBiomeBanner = () => {
+      const galaxy = reducedBannerGalaxy()
+      if (!galaxy) { measure(); return }
+      const previousTop = bannerTop
+      measure(true)
+      if (bannerTop === previousTop) return
+      const frames = galaxy.frames
+      // If the controller opened the card inside a draw, that draw already sees the new
+      // banner top. Otherwise publish the fitted sky and its hit targets before paint.
+      queueMicrotask(() => {
+        if (banner.open && galaxy === reducedBannerGalaxy() && galaxy.frames === frames) galaxy.redrawNow()
+      })
     }
     const logoMark = this.element.querySelector<SVGElement>('.shell-logo')!
     let cachedLogoBox: { x: number; y: number; width: number; height: number } | null = null
@@ -3704,8 +4433,11 @@ export class Shell implements System {
       }
       return cachedLogoBox
     }
-    const captionSpace = new ResizeObserver(() => measure())
-    for (const element of [labels, brand, logoMark, this.overlay, ...controls]) captionSpace.observe(element)
+    const captionSpace = new ResizeObserver(entries => {
+      if (banner.open && entries.some(entry => entry.target === banner.element)) this.refreshOpenBiomeBanner?.()
+      else measure()
+    })
+    for (const element of [labels, brand, logoMark, this.overlay, dock, ...controls]) captionSpace.observe(element)
     const captionControls = new MutationObserver(() => {
       const next = this.element.querySelector<HTMLElement>('#lobby-settings')
       if (settings !== next) {
@@ -3716,10 +4448,22 @@ export class Shell implements System {
       measure()
     })
     captionControls.observe(this.element, { childList: true })
+    // Visibility and reparenting can change occupied bounds without resizing the dock.
+    const dockVisibilityClasses = ['galaxy-open', 'biome-banner-open', 'card-over-dock']
+    const dockVisibility = new MutationObserver(records => {
+      if (records.some(record => record.target !== this.element || dockVisibilityClasses.some(name =>
+        this.element.classList.contains(name) !== (record.oldValue ?? '').split(/\s+/).includes(name)))) measure()
+    })
+    dockVisibility.observe(this.element, { attributes: true, attributeFilter: ['class'], attributeOldValue: true })
+    dockVisibility.observe(dock, { attributes: true, attributeFilter: ['class', 'hidden'], childList: true })
+    if (dockUI) dockVisibility.observe(dockUI, { attributes: true, attributeFilter: ['hidden', 'inert'], childList: true })
+    // The lobby opening hides and reveals the dock without changing its size.
+    dockVisibility.observe(document.documentElement, { attributes: true, attributeFilter: ['data-opening'] })
+    dock.addEventListener('transitionend', event => { if (event.propertyName === 'visibility') measure() }, { signal: this.abort.signal })
     addEventListener('resize', () => measure(), { signal: this.abort.signal })
     coarsePointer.addEventListener('change', () => measure(), { signal: this.abort.signal })
     this.abort.signal.addEventListener('abort', () => {
-      cancelAnimationFrame(measureFrame); captionSpace.disconnect(); captionControls.disconnect()
+      cancelAnimationFrame(measureFrame); captionSpace.disconnect(); captionControls.disconnect(); dockVisibility.disconnect()
     }, { once: true })
     measure()
     type WorldPlaces = Parameters<NonNullable<GalaxyOptions['onLayout']>>[0]
@@ -3776,9 +4520,9 @@ export class Shell implements System {
         if (last) {
           const pdx = place.x - last.x, pdy = place.y - last.y
           if (pdx * pdx + pdy * pdy > leapSq) leapt.add(place.id)
-          last.x = place.x; last.y = place.y
+          last.x = place.x; last.y = place.y; last.dx = pdx; last.dy = pdy
         } else {
-          this.planetDrawn.set(place.id, { x: place.x, y: place.y })
+          this.planetDrawn.set(place.id, { x: place.x, y: place.y, dx: 0, dy: 0 })
         }
       }
       const candidateFor = (place: WorldPlaces[number], obstacles: WorldPlaces): CaptionCandidate | undefined => {
@@ -3792,31 +4536,56 @@ export class Shell implements System {
         if (chipStrength.get(chip) !== strength) { chipStrength.set(chip, strength); chip.style.setProperty('--caption-strength', strength) }
         const cssScale = captionScale(place.radius, short).toFixed(2)
         const scale = Number(cssScale)
-        if (chipScale.get(chip) !== cssScale) { chipScale.set(chip, cssScale); chip.style.setProperty('--caption-scale', cssScale) }
         const row = rows.get(place.id)!
-        const name = this.chipSize.get(row.name)
+        // Measured on the hidden twin in one line, never on the drawn name, which may be wrapped.
+        const name = this.chipSize.get(row.line ?? row.name)
         const biome = row.biome.textContent ? this.chipSize.get(row.biome) : { width: 0, height: 0 }
         if (!name?.width || !name.height || !biome || (row.biome.textContent && (!biome.width || !biome.height))) return
         const count = row.count?.textContent ? this.chipSize.get(row.count) : undefined
         const baseId = this.twins && place.id.endsWith(':private') ? place.id.slice(0, -8) : undefined
         const twinOf = baseId ? byId.get(baseId) : undefined
-        const options = captionOptions(place, { scale, name, biome, count, moon: row.moon, twinOf }, activeSpace, obstacles, sun)
+        // The name's two lines (writeCaptionName): both measured, so it has a word break to wrap at.
+        const lineSizes = row.lines?.map(line => this.chipSize.get(line))
+        const wrap = lineSizes?.every(size => size?.width && size.height) ? lineSizes as [CaptionSize, CaptionSize] : undefined
+        const options = captionOptions(place, { scale, name, biome, count, moon: row.moon, twinOf, wrap }, activeSpace, obstacles, sun)
         if (!options.length) return
         const priority = place.id === chosen ? 4 : chip.classList.contains('is-pointed') ? 3 : chip.contains(document.activeElement) ? 2 : place.id === current || baseId === current ? 1 : 0
         return { id: place.id, options, priority, moon: row.moon }
       }
       const candidates = places.flatMap(place => candidateFor(place, places) ?? [])
-      const layout = captionLayout(preferPrevious(candidates, this.captionKeys), reserved)
-      const captionObstacles = places
-      const dt = Math.min(0.1, Math.max(0, (now - this.captionClock) / 1000)); this.captionClock = now
-      const canChoose = !chosen && !this.dropping && !this.overlay.inert && this.element.classList.contains('galaxy-open')
-      const placedChips: { chip: HTMLButtonElement; placement: CaptionOption; glide: { x: number; y: number }; x: number; y: number; box: ScreenBox }[] = []
-      const computeAt = (placement: CaptionOption, gx: number, gy: number) => {
-        const halfWidth = (placement.box.right - placement.box.left) / 2, boxHeight = placement.box.bottom - placement.box.top
-        const x = clampTo((placement.box.left + placement.box.right) / 2 + gx, CAPTION_INSET + halfWidth, viewW - CAPTION_INSET - halfWidth)
-        const y = clampTo(placement.box.top + gy, CAPTION_INSET, viewH - CAPTION_INSET - boxHeight)
-        return { x, y, box: { left: x - halfWidth, right: x + halfWidth, top: y, bottom: y + boxHeight } }
+      // A caption fading out in place must stay clear of lobby controls and screen edges (and
+      // other shown captions via captionOccupied), but crossing the 8 px approach cushion, a
+      // passing planet disc, or placeChip's 0.5 px deadband must not cut the 350 ms fade short
+      // with an instant snap (lobby-label-motion).
+      const oldSafe = (box: ScreenBox) => !captionBlocked(box, activeSpace.blockers, 0) &&
+        box.left >= CAPTION_INSET - 0.5 && box.top >= CAPTION_INSET - 0.5 &&
+        box.right <= viewW - CAPTION_INSET + 0.5 && box.bottom <= viewH - CAPTION_INSET + 0.5
+      const ordered = preferPrevious(candidates, this.captionKeys)
+      let layout = captionLayout(ordered, reserved)
+      // Any currently-visible caption about to leave or switch anchors keeps its old drawn box
+      // reserved while it fades out, so no neighbour claims that spot on the same frame and forces
+      // an instant opacity-0 snap.
+      for (let pass = 0; pass < 2; pass++) {
+        let added = false
+        for (const [id, chip] of chips) {
+          if (reserved.has(id) || chip.hidden || chip.classList.contains('is-suppressed') || chip.classList.contains('is-reflowing')) continue
+          const next = layout.get(id)
+          let leaving = !next
+          if (!leaving && next) {
+            const at = this.chipDrawn.get(chip), step = this.planetDrawn.get(id)
+            const anchor = { x: (next.box.left + next.box.right) / 2, y: next.box.top }
+            const shifted = !!(at && step && Math.hypot(anchor.x - at.x - step.dx, anchor.y - at.y - step.dy) > CAPTION_LOCAL_STEP)
+            leaving = leapt.has(id) || shifted || captionNeedsSnap(false, at, anchor, short) || this.captionKeys.get(id) !== captionKey(next)
+          }
+          if (!leaving) continue
+          const box = this.drawnBox(id, chip)
+          if (box && oldSafe(box)) { reserved.set(id, box); added = true }
+        }
+        if (!added) break
+        layout = captionLayout(ordered, reserved)
       }
+      const canChoose = !chosen && !this.dropping && !this.overlay.inert && this.element.classList.contains('galaxy-open')
+      const placedChips: { box: ScreenBox }[] = []
       for (const [id, chip] of chips) {
         let placement = layout.get(id)
         const unlabelled = byId.get(id)?.labelled === false
@@ -3829,19 +4598,29 @@ export class Shell implements System {
           if (now - since < CAPTION_SHOW_HOLD_MS && !leapt.has(id) && !fromOpening && !still) {
             const candidate = candidates.find(candidate => candidate.id === id)
             placement = canChoose && candidate && !candidate.moon
-              ? compactCaptionReturn(id, candidate.options, layout, box => this.pathCrosses(id, box, box))
+              ? compactCaptionReturn(id, candidate.options, layout, box => this.captionOccupied(id, box, undefined, 0))
               : undefined
             if (placement) layout.set(id, placement)
-          } else if (this.pathCrosses(id, placement.box, placement.box, layout)) {
-            // A neighbour may still be gliding through the planned slot.
+          } else if (this.captionOccupied(id, placement.box, layout)) {
+            // A neighbour may still be fading at its old anchor.
             placement = undefined
           }
         } else if (!placement) this.captionFree.delete(id)
         const suppressed = !placement
+        const own = byId.get(id)
         // Leaving: its drawn box stays reserved while it fades, so nothing lands on it.
         if (suppressed && !chip.classList.contains('is-suppressed') && !chip.hidden) {
           const box = this.drawnBox(id, chip)
-          if (box) this.captionReserve.set(id, { box, until: now + CAPTION_FADE_MS })
+          if (box && oldSafe(box) && !this.captionOccupied(id, box, layout, 0, false, short)) {
+            this.captionReserve.set(id, { box, until: this.captionReserve.get(id)?.until ?? now + CAPTION_FADE_MS })
+          } else if (box) chip.classList.add('is-reanchoring')
+          chip.classList.remove('is-reflowing')
+          chip.classList.remove('is-caption-arriving')
+        }
+        const reservedBox = suppressed ? this.captionReserve.get(id)?.box : undefined
+        if (reservedBox && !oldSafe(reservedBox)) {
+          chip.classList.add('is-reanchoring')
+          this.captionReserve.delete(id)
         }
         const key = keys.get(id)!
         // Move focus before hiding its current button. If the caption returns while the
@@ -3862,45 +4641,34 @@ export class Shell implements System {
         const tabIndex = suppressed || useKey ? -1 : 0
         if (chip.tabIndex !== tabIndex) chip.tabIndex = tabIndex
         if (!placement) continue
-        // A held or gliding name goes straight to its new place if the path hits a globe or control.
-        const own = byId.get(id)
-        const clear = (box: ScreenBox) => !captionBlocked(box, activeSpace.blockers) &&
-          (!own || (discClearance(box, own) >= 0 && captionClearance(box, own, captionObstacles, sun) >= 0))
-        const anchor = computeAt(placement, 0, 0)
-        const snap = captionNeedsSnap(returning, this.chipDrawn.get(chip), anchor, short)
-        placement = this.captionMotion(id, chip, placement, now, dt, still, snap || leapt.has(id) || fromOpening, clear, layout)
+        const { box } = placement
+        const anchor = { x: (box.left + box.right) / 2, y: box.top }
+        const drawn = this.chipDrawn.get(chip), step = this.planetDrawn.get(id)
+        const shifted = drawn && step && Math.hypot(anchor.x - drawn.x - step.dx, anchor.y - drawn.y - step.dy) > CAPTION_LOCAL_STEP
+        const jumped = leapt.has(id) || !!shifted || captionNeedsSnap(false, drawn, anchor, short)
+        if (this.holdCaption(id, chip, placement, now, returning || fromOpening, jumped, oldSafe, layout, short)) {
+          const held = this.captionReserve.get(id)
+          if (held) placedChips.push(held)
+          scene?.refreshCaptions()
+          continue
+        }
+        const cssScale = captionScale(own!.radius, short).toFixed(2)
+        if (chipScale.get(chip) !== cssScale) { chipScale.set(chip, cssScale); chip.style.setProperty('--caption-scale', cssScale) }
         if (chip.dataset.captionContent !== placement.content) chip.dataset.captionContent = placement.content
         const inline = placement.inline ?? 'center'
         if (chip.dataset.captionInline !== inline) chip.dataset.captionInline = inline
         chip.classList.toggle('is-caption-bottom-aligned', placement.blockEnd === true)
-        const glide = this.captionGlide.get(id)!
-        // Drawn at its place plus whatever is left of a glide from its last one, never past the edge inset.
-        const { x, y, box } = computeAt(placement, glide.x, glide.y)
-        placedChips.push({ chip, placement, glide, x, y, box })
-      }
-      // Prevent active glides from colliding with any other shown caption's current box this frame.
-      for (let pass = 0; pass < 3; pass++) {
-        let cleared = false
-        for (let i = 0; i < placedChips.length; i++) {
-          for (let j = i + 1; j < placedChips.length; j++) {
-            const a = placedChips[i], b = placedChips[j]
-            if (a.box.left < b.box.right && a.box.right > b.box.left && a.box.top < b.box.bottom && a.box.bottom > b.box.top) {
-              if (a.glide.x || a.glide.y) {
-                a.glide.x = a.glide.y = 0
-                Object.assign(a, computeAt(a.placement, 0, 0))
-                cleared = true
-              }
-              if (b.glide.x || b.glide.y) {
-                b.glide.x = b.glide.y = 0
-                Object.assign(b, computeAt(b.placement, 0, 0))
-                cleared = true
-              }
-            }
-          }
+        chip.classList.toggle('is-name-wrapped', placement.wrap === true)
+        this.placeChip(chip, anchor.x, anchor.y)
+        if (chip.classList.contains('is-reanchoring')) {
+          // Apply the destination while invisible before starting the fade there.
+          chip.classList.remove('is-caption-arriving')
+          void getComputedStyle(chip).opacity
+          chip.classList.remove('is-reanchoring')
+          chip.classList.add('is-caption-arriving')
         }
-        if (!cleared) break
+        placedChips.push({ box })
       }
-      for (const item of placedChips) this.placeChip(item.chip, item.x, item.y)
       this.savedMoons?.layout(places, { width: viewW, top: this.brandBottom ?? 220, bottom: this.linksTop ?? viewH - 128 },
         !!chosen || this.dropping || this.panels.active !== 'index', activeSpace.blockers, placedChips, sun)
       if (focusedKey || pointingSun) updateRing()
@@ -3971,13 +4739,21 @@ export class Shell implements System {
       // safe area) on every viewport so the sheet contents scroll freely below it.
       safeTop,
       bannerTop: () => bannerTop,
-      measureOpenBannerOnRotation: () => {
+      bannerDrawnTop: () => bannerTop === undefined ? undefined : bannerTop - cardLift,
+      measureOpenBannerOnResize: () => {
         if (!banner.open) return false
         safeEdges = undefined
         measure(true)
         return true
       },
       landscapeSky: () => landscapeSky,
+      overviewBlockers: () => space?.blockers,
+      overviewDock: () => overviewDock,
+      onSceneBottom: y => {
+        sceneBottom = y
+        if (y === undefined) { setCardLift(0); return }
+        queueCentreCard(false)
+      },
       onWordmarkAnchor: y => {
         const next = Math.round(y * 4) / 4
         if (next === wordmarkAnchor) return
@@ -3990,7 +4766,8 @@ export class Shell implements System {
       onLogo: drawn => this.element.classList.toggle('has-animated-logo', drawn),
       topInset: () => this.updateBand(),
       still: () => levelNumber(graphicsLevel.value) === 0,
-      onTap: chosen => {
+      onEmptyTap: () => { if (banner.open) banner.close() },
+      onTap: (chosen, pointer = false) => {
         if (this.creationOpen) return true
         if (chosen === 'sun') { this.biomeBanner?.close(false); this.closePlanetDetails(); void this.enterSun(sunKey); return true }
         const world = worlds.find(w => w.id === chosen)
@@ -3998,7 +4775,9 @@ export class Shell implements System {
         if (world.forming) { this.biomeBanner?.close(false); this.closePlanetDetails(); return false }
         const key = keys.get(chosen)
         const opener = document.activeElement === key ? key : chips.get(chosen)
-        this.activateGalaxyWorld(world, opener)
+        // Only the galaxy's confirmed pointer pick may hold the first card reveal (#747); every other
+        // activation (keys, a caption's keyboard click, the gamepad, programmatic) reveals at once.
+        this.activateGalaxyWorld(world, opener, pointer)
         return true
       },
       onFocus: id => {
@@ -4094,67 +4873,40 @@ export class Shell implements System {
   private readonly captionFree = new Map<string, number>()
   /** Captions suppressed while their globe waited for the opening reveal. */
   private readonly captionUnlabelled = new Set<string>()
-  /** What is left of a name's glide from its last place to its new one, px, and the box it was drawn at. */
-  private readonly captionGlide = new Map<string, { x: number; y: number; key: string; left: number; top: number; until: number; held?: CaptionOption }>()
-  private captionClock = performance.now()
-  /**
-   * A name that changes side or lines glides there: its offset from the new place starts at the
-   * old one and eases away (about 95 percent in .35 s), so the text never jumps. With reduced
-   * motion it does not move: it fades out where it was, takes its new place, and fades back in.
-   */
-  private captionMotion(id: string, chip: HTMLButtonElement, placement: CaptionOption, now: number, dt: number, still: boolean, leapt = false, clear: (box: ScreenBox) => boolean = () => true, layout?: ReadonlyMap<string, CaptionOption>): CaptionOption {
+  /** Keep the old button in place until invisible, unless it already obstructs the scene. */
+  private holdCaption(id: string, chip: HTMLButtonElement, placement: CaptionOption, now: number, returning: boolean,
+    jumped: boolean, oldSafe: (box: ScreenBox) => boolean, layout: ReadonlyMap<string, CaptionOption>, short = 0): boolean {
     const key = captionKey(placement)
-    let glide = this.captionGlide.get(id)
-    if (!glide) { glide = { x: 0, y: 0, key, left: placement.box.left, top: placement.box.top, until: 0 }; this.captionGlide.set(id, glide) }
-    if (leapt) {
-      // Commit zero opacity before moving. Removing this class restores the normal fade.
-      chip.classList.add('is-reanchoring')
-      void getComputedStyle(chip).opacity
-      chip.classList.remove('is-reanchoring')
-      glide.x = glide.y = 0; glide.key = key; glide.held = undefined; chip.classList.remove('is-reflowing'); this.captionReserve.delete(id)
-      this.captionKeys.set(id, key); this.lastPlacement.set(id, placement)
-      return placement
-    }
-    if (glide.key !== key || glide.held) {
-      // Glide only along a clear path, clear of every name still on screen (shown, gliding, or
-      // fading out): otherwise it fades out where it was, moves unseen, and fades in.
-      const from = this.drawnBox(id, chip)
-      const crossing = glide.key !== key && !still && !!from &&
-        (this.pathCrosses(id, from, placement.box, layout) || !this.pathClear(from, placement.box, clear))
-      const move = captionMove(still, crossing, !!glide.held)
-      if (move === 'fade') {
-        // Fade out in place first; the change is applied once the name is gone.
-        if (!glide.held) {
-          glide.held = this.lastPlacement.get(id) ?? placement; glide.until = now + CAPTION_FADE_MS; chip.classList.add('is-reflowing')
-          if (from) this.captionReserve.set(id, { box: from, until: glide.until })
+    const fading = chip.classList.contains('is-reflowing')
+    if (returning || jumped || fading || this.captionKeys.get(id) !== key) {
+      const from = returning ? undefined : this.drawnBox(id, chip)
+      // Hidden captions already wait for the old name to vacate their target; only physical overlap
+      // with another shown caption cuts the 350 ms fade short.
+      const safe = !!from && oldSafe(from) && !this.captionOccupied(id, from, layout, 0, false, short)
+      const until = this.captionReserve.get(id)?.until
+      const move = captionMove(!!from, safe, fading ? (until ?? now) - now : undefined)
+      if (move === 'fade' && from) {
+        if (!fading) {
+          this.captionReserve.set(id, { box: from, until: now + CAPTION_FADE_MS })
+          chip.classList.remove('is-caption-arriving')
+          chip.classList.add('is-reflowing')
         }
-        if (now < glide.until && glide.held && clear(glide.held.box)) return glide.held
+        return true
       }
-      if (move !== 'glide') {
-        glide.held = undefined; chip.classList.remove('is-reflowing'); glide.x = glide.y = 0
-        this.captionReserve.delete(id)
-      } else {
-        const lastDrawn = this.chipDrawn.get(chip)
-        if (lastDrawn && Number.isFinite(lastDrawn.x)) { glide.x = lastDrawn.x - (placement.box.left + placement.box.right) / 2; glide.y = lastDrawn.y - placement.box.top }
+      if (fading && (until ?? now) <= now && this.captionOccupied(id, placement.box, undefined, 2, false)) {
+        // Hold invisible at opacity 0 while a neighbour is still visibly vacating the destination.
+        return true
       }
-      glide.key = key
-    }
-    // A glide that would carry it over a nearer globe ends at once.
-    if ((glide.x || glide.y) && !clear({ left: placement.box.left + glide.x, right: placement.box.right + glide.x, top: placement.box.top + glide.y, bottom: placement.box.bottom + glide.y })) glide.x = glide.y = 0
-    // Ease the offset away: exponentially when it is small, at the glide speed when it is large.
-    const left = Math.sqrt(glide.x * glide.x + glide.y * glide.y)
-    if (left > 0) {
-      const step = Math.min(left, left * (1 - Math.exp(-dt / CAPTION_GLIDE_SECONDS)), CAPTION_GLIDE_SPEED * dt)
-      const keep = (left - step) / left
-      glide.x *= keep; glide.y *= keep
-      if (left - step < .25) glide.x = glide.y = 0
+      if (move === 'reanchor' || returning) chip.classList.add('is-reanchoring')
+      this.captionReserve.delete(id)
+      chip.classList.remove('is-reflowing')
     }
     this.captionKeys.set(id, key); this.lastPlacement.set(id, placement)
-    return placement
+    return false
   }
   private readonly lastPlacement = new Map<string, CaptionOption>()
   /** Each planet's screen position on the last layout, to tell an orbit from a leap. */
-  private readonly planetDrawn = new Map<string, { x: number; y: number }>()
+  private readonly planetDrawn = new Map<string, { x: number; y: number; dx: number; dy: number }>()
   /** Drawn boxes held for names that are fading out or waiting to move, until a time. */
   private readonly captionReserve = new Map<string, { box: ScreenBox; until: number }>()
   /** A name's box where it is drawn now: its last placement's size at its drawn position. */
@@ -4164,49 +4916,42 @@ export class Shell implements System {
     const half = (placement.box.right - placement.box.left) / 2
     return { left: at.x - half, right: at.x + half, top: at.y, bottom: at.y + placement.box.bottom - placement.box.top }
   }
-  /** Boxes no other name may take now: reservations still running, and every gliding name's drawn box. */
+  /** Boxes no other name may take while a caption is fading out. */
   private drawnReservations(now: number): Map<string, ScreenBox> {
     const out = new Map<string, ScreenBox>()
     for (const [id, held] of this.captionReserve) { if (held.until > now) out.set(id, held.box); else this.captionReserve.delete(id) }
-    for (const [id, glide] of this.captionGlide) {
-      const chip = this.galaxyChips.get(id)
-      if (!chip || chip.hidden || chip.classList.contains('is-suppressed')) {
-        // The explicit fade reservation already owns the last drawn box.
-        if (!out.has(id)) this.captionGlide.delete(id)
-        continue
-      }
-      if (!glide.x && !glide.y) continue
-      const box = this.drawnBox(id, chip)
-      if (box) out.set(id, box)
-    }
     return out
   }
-  /** Whether every step of a straight glide between two boxes clears the scene. */
-  private pathClear(from: ScreenBox, to: ScreenBox, clear: (box: ScreenBox) => boolean): boolean {
-    for (let i = 1; i <= 8; i++) {
-      const t = i / 8, dx = (to.left - from.left) * t, dy = (to.top - from.top) * t
-      if (!clear({ left: from.left + dx, right: from.right + dx, top: from.top + dy, bottom: from.bottom + dy })) return false
-    }
-    return true
-  }
-  /** Whether a straight glide from one box to another would pass over another shown or placed name. */
-  private pathCrosses(id: string, from: ScreenBox, to: ScreenBox, layout?: ReadonlyMap<string, CaptionOption>): boolean {
+  /** The fade must leave room for both drawn and planned captions. */
+  private captionOccupied(id: string, box: ScreenBox, layout?: ReadonlyMap<string, CaptionOption>, margin = 2, hiddenTargets = true, short = 0): boolean {
     const chips = this.galaxyChips
     if (!chips) return false
-    const others: ScreenBox[] = []
-    for (const [other, chip] of chips) {
-      if (other === id || chip.hidden || chip.classList.contains('is-suppressed')) continue
-      const box = this.drawnBox(other, chip); if (box) others.push(box)
-      const target = layout?.get(other)?.box; if (target) others.push(target)
-    }
-    // A name fading out still shows until it has gone.
     const now = performance.now()
-    for (const [other, held] of this.captionReserve) if (other !== id && held.until > now) others.push(held.box)
-    for (let i = 0; i <= 8; i++) {
-      const t = i / 8, dx = (to.left - from.left) * t, dy = (to.top - from.top) * t
-      const box = { left: from.left + dx, right: from.right + dx, top: from.top + dy, bottom: from.bottom + dy }
-      if (others.some(o => box.left < o.right && box.right > o.left && box.top < o.bottom && box.bottom > o.top)) return true
+    for (const [other, chip] of chips) {
+      if (other === id) continue
+      const shown = !chip.hidden && !chip.classList.contains('is-suppressed')
+      const reflowing = chip.classList.contains('is-reflowing')
+      const reflowDone = reflowing && (this.captionReserve.get(other)?.until ?? 0) <= now
+      const drawn = shown && !reflowDone ? this.drawnBox(other, chip) : undefined
+      const planned = shown || hiddenTargets ? layout?.get(other) : undefined
+      // A neighbour changing anchor, shifting past the local step, or mid-fade stays at its old
+      // box to fade out first rather than jumping to `planned.box` this frame, so ignoring its
+      // future target lets both fade smoothly.
+      let otherShifted = false
+      if (shown && planned && !hiddenTargets && !reflowing) {
+        const at = this.chipDrawn.get(chip), step = this.planetDrawn.get(other)
+        const anchor = { x: (planned.box.left + planned.box.right) / 2, y: planned.box.top }
+        otherShifted = !!(at && step && Math.hypot(anchor.x - at.x - step.dx, anchor.y - at.y - step.dy) > CAPTION_LOCAL_STEP) ||
+          (short > 0 && captionNeedsSnap(false, at, anchor, short))
+      }
+      const moving = shown && !!planned && !hiddenTargets && (
+        reflowing ? !reflowDone
+          : otherShifted || (this.captionKeys.get(other) !== undefined && this.captionKeys.get(other) !== captionKey(planned))
+      )
+      const target = moving ? undefined : planned?.box
+      if ((drawn && captionBlocked(box, [drawn], margin)) || (target && captionBlocked(box, [target], margin))) return true
     }
+    for (const [other, held] of this.captionReserve) if (other !== id && held.until > now && captionBlocked(box, [held.box], margin)) return true
     return false
   }
   /** The galaxy's world captions, by world id. */
@@ -4219,38 +4964,63 @@ export class Shell implements System {
   private linksTop = 0
   /** The worlds the galaxy shows, each with the seed and name picking it leads to. */
   private galaxyWorlds: GalaxyWorld[] = []
-  private prepareDescentTerrain(galaxyId: string): void {
+  private prepareDescentTerrain(galaxyId: string, exactSeed: number | undefined, sierra: boolean): void {
     const prepare = (this.ground as { prepare?(seed: number, settings?: TerrainSettings): Promise<void> } | undefined)?.prepare
     if (typeof prepare !== 'function') return
     const world = this.galaxyWorlds?.find(w => w.id === galaxyId)
     if (!world || world.forming) return
-    const targetSeed = world.seed
+    const targetSeed = exactSeed ?? world.seed
     if (typeof targetSeed !== 'number' || !Number.isFinite(targetSeed)) return
     const targetId = galaxyId.split('~')[0]
-    if (targetId === currentPlanet().id && targetSeed === worldSeed.value) return
+    if (targetId === currentPlanet().id && targetSeed === worldSeed.value && !sierra) return
     const recipe = planetById(targetId)
     if (!recipe) return
+    const leavingAlpine = hasAlpineWorldSettings()
     const target = { ...currentTerrainSettings() } as Record<keyof TerrainSettings, number>
     for (const [field, param] of Object.entries(TERRAIN_PARAMS) as [keyof TerrainSettings, Param<number>][]) {
       const id = param.def.id
-      if (recipeKeys.has(id)) {
-        const value = recipe.values[id]
+      if (recipeKeys.has(id) || ((sierra || leavingAlpine) && Object.hasOwn(ALPINE_SIERRA_SETTINGS, id))) {
+        const value = (sierra ? ALPINE_SIERRA_SETTINGS[id] : undefined) ?? recipe.values[id]
         target[field] = typeof value === 'number' ? value : param.def.default
       }
     }
     void prepare.call(this.ground, targetSeed, target as TerrainSettings)
   }
 
+  private isFreshAlpineSelection(galaxyId: string): boolean {
+    if (galaxyId.split('~')[0] !== 'alpine' || this.savedEntering) return false
+    if (this.started) {
+      // A private room keeps its identity across planet changes. During a lobby
+      // departure canEditWorld permits offline edits, but the last lock still matters.
+      const net = this.sessionNet()
+      return !this.isPublicSession && currentPlanet().id !== 'alpine' && canEditWorld()
+        && !(net?.locked && !net.connected && !net.lastKnownHost)
+    }
+    return !this.invited
+      && !this.hasWorldToResume && (isDefaultRoom(this.room) || isNamedWorldRoom(this.room))
+  }
+
   /**
    * Make a galaxy world the world: its recipe, and the seed and name its sphere and label
    * showed, so what the player saw is where they land.
    */
-  private applyGalaxyWorld(galaxyId: string, timeOfDay?: number): void {
+  private applyGalaxyWorld(galaxyId: string, timeOfDay?: number): boolean {
     const world = this.galaxyWorlds.find(w => w.id === galaxyId)
-    applyPlanet(galaxyId.split('~')[0], world?.seed, {
+    const id = galaxyId.split('~')[0]
+    const fresh = this.isFreshAlpineSelection(galaxyId)
+    if (this.started && id === 'alpine') {
+      // Recheck after the flight. A peer may have changed or locked the world.
+      if (currentPlanet().id === id) return true
+      if (!fresh) { this.say('This room controls its world settings.'); return false }
+    }
+    this.selectedFreshAlpine = fresh
+    applyPlanet(id, world?.seed, {
+      fresh,
       ...(world?.nameSeed !== undefined ? { nameSeed: world.nameSeed } : {}),
       ...(timeOfDay !== undefined ? { timeOfDay } : {}),
     })
+    if (this.started && fresh) this.alpineSwitchRoom = this.sessionNet()?.room ?? this.room
+    return true
   }
   private applyGalaxyTime(timeOfDay: number): void {
     if (Number.isFinite(timeOfDay)) params.set('sun.timeOfDay', timeOfDay, 'preset')
@@ -4300,7 +5070,7 @@ export class Shell implements System {
       }
       const name = chip.querySelector('strong')!, text = world && this.galaxyCaptionText(world)
       if (text && name.textContent !== text.name) {
-        name.textContent = text.name
+        writeCaptionName(chip, text.name)
         if (!this.twins) chip.querySelector<HTMLElement>('.galaxy-biome')!.textContent = text.biome
         this.labelCaption(chip, text)
         const privateId = `${id}:private`
@@ -4335,6 +5105,7 @@ export class Shell implements System {
     this.overlay.inert = true
     const signal = this.abort.signal
     const output = entry ? Promise.resolve(undefined) : this.audio.unlock().then(() => this.audio.cueOutput).catch(() => undefined)
+    let covered = false
     try {
       const { visitCreationVoid } = await import('./galaxy/creationPortal')
       if (signal.aborted) return
@@ -4342,18 +5113,24 @@ export class Shell implements System {
       if (!entry) origin.searchParams.delete('forge')
       const sun = galaxy?.sunScreen
       const disc = sun && sun.radius > 0 ? sun : { x: innerWidth / 2, y: innerHeight / 2, radius: 8 }
-      const url = await visitCreationVoid(disc, output, origin, signal, () => { if (galaxy) galaxy.enabled = false }, active => this.audio.setLabAudioDuck(active))
+      this.audio.setLabAudioDuck(true)
+      const url = await visitCreationVoid(disc, output, origin, signal, () => {
+        covered = true
+        if (galaxy) galaxy.enabled = false
+        this.onForgeCover?.(true)
+      })
       if (url && !signal.aborted) location.assign(url.href)
     } catch {
-      if (!signal.aborted) this.say('The Forge could not open. Try the Sun again.')
+      if (!signal.aborted) this.say('SolarForge could not open. Try the Sun again.')
     } finally {
       this.audio.setLabAudioDuck(false)
       this.creationOpen = false
       if (!signal.aborted && this.menuVisible) {
         this.overlay.inert = false
-        if (galaxy) galaxy.enabled = true
+        if (covered && galaxy) galaxy.enabled = true
         if (restoreKey) opener?.focus({ preventScroll: true })
       }
+      if (covered && !signal.aborted) this.onForgeCover?.(false)
     }
   }
 
@@ -4535,7 +5312,8 @@ export class Shell implements System {
     }
     if (wings !== st.wings) {
       st.wings = wings
-      this.toast(wings ? 'Wings deployed' : 'Wings folded', { key: 'wings', durationMs: 2200 })
+      const modeToast = vehicleModeToast(v.kind, wings)
+      if (modeToast) this.toast(modeToast.message, { key: modeToast.key, durationMs: 2200 })
     }
     if (zorbed !== st.zorbed) {
       st.zorbed = zorbed
@@ -4576,6 +5354,7 @@ export class Shell implements System {
     this.updateGear()
     if (!this.hoverSubModeParam) this.hoverSubModeParam = params.get('hover.subMode')
     renderHelp(hint.querySelector('div')!, this.activeVehicleKind, touch, !full, this.hasSeveralGear, Boolean(this.hoverSubModeParam?.value))
+    hint.classList.remove('is-tips', 'is-fading'); this.tipsShown = ''
     hint.classList.toggle('is-full', full); this.touch.highlight(null)
     fillHelpLine(hint.querySelector('small')!, touch ? '' : full ? 'H or ?: hide' : 'H: all controls')
     hint.hidden = false; clearTimeout(this.helpTimer); this.helpInput?.abort(); this.helpInput = undefined
@@ -4754,11 +5533,11 @@ export class Shell implements System {
    */
   private readonly helpStateCache: {
     init: boolean; kind: string | null; touch: boolean; locked: boolean; zorbed: boolean; flight: boolean;
-    nearPad: boolean; tipsDisabled: boolean; canFlip: boolean; sunk: 'zorb' | 'wings' | null; liftOff: boolean; toFly: boolean; jetIntro: boolean
+    nearPad: boolean; grappleAttached: boolean; tipsDisabled: boolean; canFlip: boolean; sunk: 'zorb' | 'wings' | null; liftOff: boolean; toFly: boolean; jetIntro: boolean
     subMode: 'dive' | 'sub' | null
   } = {
     init: false, kind: null, touch: false, locked: false, zorbed: false, flight: false,
-    nearPad: false, tipsDisabled: false, canFlip: false, sunk: null, liftOff: false, toFly: false, jetIntro: false,
+    nearPad: false, grappleAttached: false, tipsDisabled: false, canFlip: false, sunk: null, liftOff: false, toFly: false, jetIntro: false,
     subMode: null,
   }
   private learnedCount = 0
@@ -4778,6 +5557,8 @@ export class Shell implements System {
     const zorbed = Boolean(vehicle?.zorbed)
     const flight = this.game.input.state.special
     const nearPad = on && !this.menuVisible && this.nearVehiclePad()
+    const net = this.sessionNet()
+    const grappleAttached = Boolean(net?.gear.current === 'bungee' && net.bungee.attached)
     const tipsDisabled = disableContextTips.value
     const canFlip = Boolean(vehicle?.canFlip)
     const subMode = this.hoverSubMode
@@ -4796,11 +5577,11 @@ export class Shell implements System {
     const c = this.helpStateCache
     if (
       !c.init || this.learnedCount !== performed.size || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
-      c.flight !== flight || c.nearPad !== nearPad || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip ||
+      c.flight !== flight || c.nearPad !== nearPad || c.grappleAttached !== grappleAttached || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip ||
       c.sunk !== sunk || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode
     ) {
       c.init = true; c.kind = kind; c.touch = touch; c.locked = locked; c.zorbed = zorbed
-      c.flight = flight; c.nearPad = nearPad; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip
+      c.flight = flight; c.nearPad = nearPad; c.grappleAttached = grappleAttached; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip
       c.sunk = sunk; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
       c.subMode = subMode
       this.learnedCount = performed.size
@@ -4826,9 +5607,11 @@ export class Shell implements System {
   private openVehicleSwitcher(): void {
     if (this.element.querySelector('.play-help-dialog')) return
     const wasLocked = document.pointerLockElement === this.game.canvas
+    const opener = typeof HTMLElement !== 'undefined' && document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined
     this.releaseCursor()
     const dialog = document.createElement('dialog')
     dialog.className = 'play-help-dialog modal-card wi-glass'
+    dialog.tabIndex = -1
     dialog.setAttribute('closedby', 'any')
     dialog.setAttribute('aria-labelledby', 'vehicle-switcher-title')
     dialog.innerHTML = `<header data-scroll-header-rule><h2 id="vehicle-switcher-title">Vehicle Switcher</h2><button type="button" class="card-close" aria-label="Close">${CARD_CLOSE}</button></header>
@@ -4857,7 +5640,7 @@ export class Shell implements System {
       section?.append(cfgPicker)
     }
     const tintControls = createTintControls({
-      initial: this.tintTransition?.current ?? tintFor(this.choice),
+      initial: this.tintTransition ? this.currentColors() : tintFor(this.choice),
       onColor: (key, value) => this.setTint(key, value),
       onRandomize: () => this.randomizeTint(),
       onOpenPalette: () => this.openColorPalette(),
@@ -4870,9 +5653,11 @@ export class Shell implements System {
       this.syncThrottleBlock()
       dialog.remove()
       if (wasLocked && this.playing && !this.menuVisible && !this.userPaused) void this.captureCursor()
+      else if (opener?.isConnected && !opener.closest('[hidden], [inert]')) opener.focus({ preventScroll: true })
     }
     this.element.append(dialog)
     dialog.showModal()
+    dialog.focus?.({ preventScroll: true })
     this.vehicleSwitcher = dialog
     this.syncThrottleBlock()
   }
@@ -4939,6 +5724,7 @@ export class Shell implements System {
     this.showRoomNotice(`You were ejected from this world by ${by}. ${when}`, [])
     if (this.started) {
       this.leftWorld = true
+      clearMushroomTrips()
       this.onLeaveWorld?.()
       void this.ascent()
     }
@@ -5051,7 +5837,8 @@ export class Shell implements System {
         (net.players.get(a.id)?.slot ?? 0) - (net.players.get(b.id)?.slot ?? 0) || a.id - b.id)
     }
     this.sessionPlayers = players
-    this.playerPanel?.update(players, id => this.hudBoard.nameButton(id))
+    const reconnecting = Boolean(net && !net.connected && this.started && !this.menuVisible)
+    this.playerPanel?.update(players, id => this.hudBoard.nameButton(id), reconnecting)
     this.sessionBotCount = players ? players.filter(player => player.bot).length : (this.localBotStatus?.count() ?? 0)
     const people = players ? players.length - this.sessionBotCount : this.sessionLines.filter(line => parseScoreRow(line)).length
     if (people !== this.playerCount) { this.playerCount = people; this.updateInvite() }
@@ -5091,6 +5878,9 @@ export class Shell implements System {
   private lastDocGfxNum = -1
   private lastQualityLevel = -1
   private lastGfxLevelVal: unknown = null
+  private lastFrostLevel = -1
+  private lastGlassBlur: boolean | null = null
+  private lastFrostPlaying = false
   private bootSettled = false
   private lastLobbySeed: number | null = null
   private lastLobbyTime = NaN
@@ -5122,8 +5912,9 @@ export class Shell implements System {
     this.game.input.hoverSubTrim = subActive
     this.game.input.hoverStrafeEnabled = this.activeVehicleKind === 'hovercraft' && hoverStrafeThrust.value > 0
     this.touch.setHoverSub(subEnabled, subActive, canDive)
+    this.touch.setJetThrottleLatch(hover?.kind === 'jet' && !hover.zorbed ? hover.throttleLatchState : null)
     this.touch.update()
-    this.cockpitZoom.update(cockpitZoomDial.value && this.vehicleLabelsVisible && !this.aboutOpen && !this.transitioning && !this.qualityVeil && !this.game.input.suspended, Math.round(camMode.value), this.game.camera.fov)
+    this.cockpitZoom.update(cockpitZoomDial.value && this.vehicleLabelsVisible && !this.aboutOpen && !this.transitioning && !this.qualityVeil && !this.game.input.suspended, normalizeCameraMode(camMode.value), this.game.camera.fov)
     const now = performance.now()
     this.updateSkyTooltip(now)
     const mapAdmin = confirmedMapAdmin()
@@ -5160,6 +5951,10 @@ export class Shell implements System {
     this.accessories.update(this.drivenVehicle, now)
     this.updateContextHelp(dt, now)
     this.touch.setFlipReady(Boolean(this.drivenVehicle?.canFlip))
+    const airLift = this.drivenVehicle?.kind === 'cyber'
+      && 'thrusterAirborne' in this.drivenVehicle
+      && Boolean((this.drivenVehicle as { thrusterAirborne?: boolean }).thrusterAirborne)
+    this.touch.setAirLiftReady(airLift)
     if (this.inspector.open) this.updateGI()
     if (this.started && !this.menuVisible) {
       if (!focus && this.inspector.open) this.inspector.update()
@@ -5174,6 +5969,13 @@ export class Shell implements System {
       st.altitude = this.telemetry.seaAltitude
       st.thrust = this.telemetry.thrust
       st.thrustHeld = this.telemetry.thrustHeld
+      const rideDrive = omegaRideDriveTelemetry(
+        this.drivenVehicle as { kind?: string; zorbed?: boolean; driveReadout?: number; object?: { userData?: { materializing?: boolean } } } | null,
+        normalizeCameraMode(camMode.value) === CAMERA_MODE.ride,
+        rideVisibilityMix(rideVehicleVisibility.value).solid,
+      )
+      st.drive = rideDrive?.drive
+      st.driveOpacity = rideDrive?.opacity
       st.world = this.lastWorldTitle
       this.focusHud.update(true, st)
       if (!this.glassMarked) { this.glassMarked = true; if (this.element.dataset.glass !== '1') this.element.dataset.glass = '1' }
@@ -5192,11 +5994,16 @@ export class Shell implements System {
     }
     const qLevel = qualityLevel()
     const gfxVal = graphicsLevel.value
-    if (qLevel !== this.lastQualityLevel || gfxVal !== this.lastGfxLevelVal) {
+    const liveLevel = levelNumber(qualityParam.value)
+    if (qLevel !== this.lastQualityLevel || gfxVal !== this.lastGfxLevelVal || liveLevel !== this.lastFrostLevel || glassBlur.value !== this.lastGlassBlur || this.playing !== this.lastFrostPlaying) {
       this.lastQualityLevel = qLevel
       this.lastGfxLevelVal = gfxVal
+      this.lastFrostLevel = liveLevel
+      this.lastGlassBlur = glassBlur.value
+      this.lastFrostPlaying = this.playing
       const gfxNum = qLevel >= 2 ? 0 : levelNumber(gfxVal)
-      const frost = qualityBudget().uiFrost && qLevel < 2 ? 'on' : 'off'
+      // In play below High the glass drops its blur (#810, hudFrost.ts). GlassPost reads the same setting.
+      const frost = uiFrostState({ budgetFrost: qualityBudget().uiFrost, ladderStep: qLevel, blurInPlay: glassBlur.value, playing: this.playing })
       if (this.lastUiFrost !== frost) { this.lastUiFrost = frost; this.element.dataset.uiFrost = frost }
       if (this.lastDocGfxNum !== gfxNum) { this.lastDocGfxNum = gfxNum; document.documentElement.dataset.gfx = String(gfxNum) }
     }
@@ -5233,6 +6040,7 @@ export class Shell implements System {
     const editable = canEditWorld(), connection = hostControls()
     const net = connection?.connected ? connection : undefined
     const planet = currentPlanet()
+    this.syncWorldBiome(planet.id)
     // A guest who came by an invite link is shown that world and no other until they are in
     // the room, where the host's lock decides.
     const invitedOnly = this.invited && !this.started
@@ -5264,14 +6072,23 @@ export class Shell implements System {
     if (near && dom.nearInput.checked !== (near.value === true)) dom.nearInput.checked = near.value === true
   }
   dispose(): void {
+    clearShaderCoveredPredicate(this.shaderCovered)
+    if (this.game.onCoveredClimb === this.coveredClimb) this.game.onCoveredClimb = undefined
     this.padUnsub?.(); this.padUnsub = undefined
-    this.sessionChatUnsubscribe?.()
+    this.sessionChatUnsubscribe?.(); this.sessionChatUnsubscribe = undefined
     this.pauseFade?.cancel()
+    this.whisper(false)
+    this.biomeEntryPending?.abort(); this.biomeEntryPending = undefined
+    clearTimeout(this.roomNoticeTimer); clearTimeout(this.shotTimer); clearTimeout(this.tipsFade); clearTimeout(this.livePhotoStatusTimer)
+    this.livePhotoSession?.abort(); this.livePhotoSession = undefined
+    if (this.twinChooser?.open) this.closeTwinChooser(false)
+    if (this.vehicleSwitcher?.open) this.vehicleSwitcher.close()
+    this.qualityVeil?.remove(); this.qualityVeil = null
     this.skyTooltip?.dispose()
     this.colorPalette?.dispose(); this.colorPalette = null
     this.toastParamUnsub?.(); this.toastParamUnsub = undefined
     this.toastStack.dispose()
-    this.flatTwinPresence?.dispose(); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
+    this.flatTwinPresence?.dispose(); this.exitLivePhoto(false); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); this.pauseUnsubscribe = undefined; clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); this.accessories?.dispose(); this.cockpitZoom?.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); (this.playerPanel as { dispose?(): void } | undefined)?.dispose?.(); (this.banished as { dispose?(): void } | undefined)?.dispose?.(); (this.board as { dispose?(): void } | undefined)?.dispose?.(); (this.hudBoard as { dispose?(): void } | undefined)?.dispose?.(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     this.game.input.throttleBlocked = false
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
   }
@@ -5394,8 +6211,9 @@ export function createLobby(game: Game, gate: EngineGate, entryName?: string | n
     ready() {
       stopPreLoop(); stopGate(); events.abort(); shell.deferEntry = undefined
       const enter = pending
-      pending = undefined; show()
-      try { enter?.() } finally { releasePendingAudio?.(); releasePendingAudio = undefined }
+      const releaseAudio = releasePendingAudio
+      pending = undefined; releasePendingAudio = undefined
+      shell.resumeDeferredEntry(() => { show(); enter?.() }, releaseAudio)
     },
     dispose() {
       stopPreLoop(); stopGate(); events.abort(); clearInterval(countdown); line.remove(); resetStackLayout()
@@ -5477,6 +6295,15 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
   } }, 'Telemetry and hints')
   game.add(audio, 'Game audio')
   return { shell, audio, setPlayer(next) { activePlayer = next; height = new HeightAboveGround(); hints.reset(); audio.setPlayer(next,terrain); shell.setVehicleKind(next.kind, next.config) }, dispose() { game.remove(bridge); game.remove(shell); game.remove(audio) } }
+}
+
+/** Mode toggle toast copy for vehicles that expose their secondary mode through `wingsOpen` (#716). */
+export function vehicleModeToast(kind: string, wingsOpen: boolean): { message: string; key: string } | null {
+  if (kind === 'hovercraft') return { message: wingsOpen ? 'Sub mode' : 'Hover mode', key: 'sub-mode' }
+  if (kind === 'rey') return { message: wingsOpen ? 'Hoverboard' : 'On foot', key: 'hoverboard' }
+  // Jet announces mode switches directly via its dedicated Hover mode / Flight mode toast.
+  if (kind === 'jet') return null
+  return { message: wingsOpen ? 'Wings deployed' : 'Wings folded', key: 'wings' }
 }
 
 /** Call after creating the player, before constructing ParamPanel. */

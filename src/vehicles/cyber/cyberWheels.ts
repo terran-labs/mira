@@ -410,7 +410,10 @@ export function sampleTrackLoop(
   perimeter: number,
   dist: number,
 ): { y: number; z: number; angle: number } {
-  let d = ((dist % perimeter) + perimeter) % perimeter
+  if (path.length === 0) return { y: 0, z: 0, angle: 0 }
+  if (!Number.isFinite(perimeter) || !(perimeter > 1e-6)) return { y: path[0][0], z: path[0][1], angle: 0 }
+  const safeDist = Number.isFinite(dist) ? dist : 0
+  let d = ((safeDist % perimeter) + perimeter) % perimeter
   for (let i = 0; i < path.length; i++) {
     const len = segLengths[i]
     if (d <= len || i === path.length - 1) {

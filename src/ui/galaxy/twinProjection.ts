@@ -11,10 +11,12 @@ export function projectTwins(
   places: readonly LabelPlace[], sun: ScreenDisc, width: number, height: number,
   eligible: (id: string) => boolean,
 ): TwinPlace[] {
+  if (!(width > 0) || !(height > 0) || !Number.isFinite(width + height)) return []
   const out: TwinPlace[] = []
   for (let i = 0; i < places.length; i++) {
     const place = places[i]
     if (!cleanRecipeId(place.id) || !eligible(place.id)) continue
+    if (!Number.isFinite(place.x + place.y + place.radius)) continue
     const radius = Math.max(5, place.radius * 0.64)
     const offset = place.radius + 6 + radius
     const side = place.x + offset + radius <= width || place.x - offset - radius < 0 ? 1 : -1
@@ -31,6 +33,7 @@ export function pickTwin(
   places: readonly LabelPlace[], twins: readonly TwinPlace[], sun: ScreenDisc,
   x: number, y: number, margin: number, touch: boolean,
 ): { id: string; action: TwinAction } | undefined {
+  if (!Number.isFinite(x + y + margin)) return undefined
   const cutoff = insideDisc(sun, x, y) ? sun.depth ?? Infinity : Infinity
   let directId = '', directAction: 'public' | 'private' = 'public', directDepth = Infinity
   let paddedId = '', paddedAction: 'public' | 'private' = 'public', paddedEdge = Infinity

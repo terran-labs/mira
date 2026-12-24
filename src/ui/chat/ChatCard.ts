@@ -135,10 +135,12 @@ export class ChatCard {
   /** The log was scrolled to its newest line when last looked at. */
   private pinned = true
   private unreadPerson: ChatLine | null = null
+  private menuAnchor: HTMLElement | null = null
   private readonly unsubscribe: (() => void)[] = []
   private readonly abort = new AbortController()
   private readonly stripTimer: ReturnType<typeof setInterval>
   private readonly speaking = new Map<number, ReturnType<typeof setTimeout>>()
+  private focusScrollTimer: ReturnType<typeof setTimeout> | undefined
   private keyboardOff?: () => void
 
   constructor(private readonly host: ChatHost, private readonly options: ChatCardOptions) {
@@ -247,12 +249,14 @@ export class ChatCard {
       e.preventDefault()
       this.form.requestSubmit()
     }, { signal })
-    const composerWatch = new ResizeObserver(() => this.resizeComposer())
-    composerWatch.observe(this.form)
-    const stack = this.card.closest('.wi-cards')
-    if (stack) composerWatch.observe(stack)
-    signal.addEventListener('abort', () => composerWatch.disconnect())
-    void document.fonts.ready.then(() => { if (!signal.aborted) this.resizeComposer() })
+    if (typeof ResizeObserver !== 'undefined') {
+      const composerWatch = new ResizeObserver(() => this.resizeComposer())
+      composerWatch.observe(this.form)
+      const stack = this.card.closest('.wi-cards')
+      if (stack) composerWatch.observe(stack)
+      signal.addEventListener('abort', () => composerWatch.disconnect())
+    }
+    void document.fonts?.ready?.then(() => { if (!signal.aborted) this.resizeComposer() })
 
     // Pinned to the newest line until the player scrolls away from it themselves: a scroll the
     // card's own resizing causes (the stack easing its height) must not unpin it.
@@ -273,12 +277,18 @@ export class ChatCard {
     window.addEventListener('keydown', (e) => this.onKey(e), { signal, capture: true })
     // The speaker's vehicle label (src/ui/nameplates) lights up for a moment with a speech mark.
     window.addEventListener(CHAT_SPEAK_EVENT, (e) => this.markSpeaker((e as CustomEvent<{ id: number }>).detail.id), { signal })
-    window.addEventListener('pointerdown', (e) => { if (!this.menu.hidden && !this.menu.contains(e.target as Node)) this.menu.hidden = true }, { signal })
+    window.addEventListener('pointerdown', (e) => {
+      if (!this.menu.hidden && !this.menu.contains(e.target as Node)) {
+        this.menu.hidden = true
+        this.menuAnchor = null
+      }
+    }, { signal })
     // The card opening, closing or coming into view: draw the log, and the lines count as read.
     const watch = new MutationObserver(() => this.onShown())
     watch.observe(this.card, { attributes: true, attributeFilter: ['class'] })
+    watch.observe(this.body, { attributes: true, attributeFilter: ['hidden', 'inert'] })
     const panel = this.card.closest('.world-inspector')
-    if (panel) watch.observe(panel, { attributes: true, attributeFilter: ['hidden'] })
+    if (panel) watch.observe(panel, { attributes: true, attributeFilter: ['hidden', 'inert'] })
     signal.addEventListener('abort', () => watch.disconnect())
 
     const { channel } = options
@@ -295,6 +305,7 @@ export class ChatCard {
     // The left column's Chat row, and anything else, opens chat through the link.
     chatLink.setOpener(() => this.openAndFocus())
     chatLink.setPersonMenu((id, anchor, name) => this.showMenu(id, anchor, name))
+    chatLink.setEscape(() => this.escape())
     this.stripTimer = setInterval(() => this.fadeStrip(), 1000)
     this.syncHand()
     this.syncTabs()
@@ -304,7 +315,7 @@ export class ChatCard {
   }
 
   /** The card is open and the panels are showing: the log is in front of the player. */
-  get isOpen(): boolean { return this.card.classList.contains('is-open') && this.host.panelsOpen() }
+  get isOpen(): boolean { return this.card.classList.contains('is-open') && !this.body.hidden && !this.body.inert && this.host.panelsOpen() }
   get isMessagesVisible(): boolean { return this.isOpen && this.activeTab === 'messages' }
   get currentTab(): ChatTab { return this.activeTab }
   get unreadCount(): number { return this.unread }
@@ -313,6 +324,10 @@ export class ChatCard {
   setTab(tab: ChatTab): void {
     if (tab === 'voice' && !this.hasVoice) tab = 'messages'
     if (this.activeTab === tab) return
+    if (tab !== 'messages') {
+      this.endTyping()
+      this.closeMenu(false)
+    }
     this.activeTab = tab
     this.syncTabs()
     if (tab === 'messages' && this.isOpen) {
@@ -365,23 +380,56 @@ export class ChatCard {
     if (!chatShow.value) return
     this.setTab('messages')
     this.host.showCard(CHAT_CARD)
+    // Refresh disabled state synchronously before focusing so the very first Y press or tap
+    // after connecting focuses the composer inside the user gesture (required for mobile keyboards).
+    this.syncStatus()
     // Focus now, inside the key press or tap, or a phone will not raise its keyboard. The card
     // eases open; bring the field into view once it has.
     this.field.focus({ preventScroll: true })
-    setTimeout(() => { if (document.activeElement === this.field) this.field.scrollIntoView({ block: 'nearest' }) }, 320)
+    clearTimeout(this.focusScrollTimer)
+    this.focusScrollTimer = setTimeout(() => {
+      this.focusScrollTimer = undefined
+      if (!this.abort.signal.aborted && document.activeElement === this.field) this.field.scrollIntoView({ block: 'nearest' })
+    }, 320)
+  }
+
+  /** Release composer focus and typing lock whenever the field is hidden or left. */
+  private endTyping(): void {
+    if (document.activeElement === this.field) this.field.blur()
+    this.options.input.typing = false
+    this.shiftReturn = false
+    this.followKeyboard(false)
   }
 
   /** Leave the field and go back to driving. */
   private leave(): void {
-    this.field.blur()
-    this.options.input.typing = false
+    this.endTyping()
     this.host.drive()
+  }
+
+  private closeMenu(restoreFocus: boolean): void {
+    if (this.menu.hidden) return
+    this.menu.hidden = true
+    const anchor = this.menuAnchor
+    this.menuAnchor = null
+    if (restoreFocus && anchor?.isConnected) anchor.focus()
+  }
+
+  /** Dismiss the per-player mute menu on Escape and restore focus; true when consumed. */
+  escape(): boolean {
+    if (this.menu.hidden) return false
+    this.closeMenu(true)
+    return true
   }
 
   dispose(): void {
     chatLink.setOpener(null)
     chatLink.setPersonMenu(null)
+    chatLink.setEscape(null)
     for (const t of this.speaking.values()) clearTimeout(t)
+    this.speaking.clear()
+    clearTimeout(this.focusScrollTimer)
+    this.focusScrollTimer = undefined
     this.keyboardOff?.()
     this.abort.abort()
     for (const u of this.unsubscribe) u()
@@ -442,6 +490,10 @@ export class ChatCard {
     this.syncTabs()
     // Only a change between closed and open matters; the stack toggles other classes as it eases.
     const open = this.isOpen
+    if (!open) {
+      this.endTyping()
+      this.closeMenu(false)
+    }
     if (open === this.wasOpen) return
     this.wasOpen = open
     this.renderStrip()
@@ -459,15 +511,18 @@ export class ChatCard {
     if (!this.form.clientWidth) return
     const field = this.field, form = this.form
     const fieldStyle = getComputedStyle(field)
-    const lineHeight = parseFloat(fieldStyle.lineHeight)
+    const rawLineHeight = parseFloat(fieldStyle.lineHeight)
+    const lineHeight = Number.isFinite(rawLineHeight) && rawLineHeight > 0
+      ? rawLineHeight
+      : (parseFloat(fieldStyle.fontSize) || 14) * 1.4
     const formWidth = form.clientWidth
-    const gap = parseFloat(getComputedStyle(form).columnGap)
+    const gap = parseFloat(getComputedStyle(form).columnGap) || 0
     const sendStyle = getComputedStyle(this.send)
     const label = document.createRange()
     label.selectNodeContents(this.send)
-    const sendWidth = Math.ceil(label.getBoundingClientRect().width
-      + parseFloat(sendStyle.paddingLeft) + parseFloat(sendStyle.paddingRight)
-      + parseFloat(sendStyle.borderLeftWidth) + parseFloat(sendStyle.borderRightWidth))
+    const sendWidth = Math.ceil((label.getBoundingClientRect().width || 0)
+      + (parseFloat(sendStyle.paddingLeft) || 0) + (parseFloat(sendStyle.paddingRight) || 0)
+      + (parseFloat(sendStyle.borderLeftWidth) || 0) + (parseFloat(sendStyle.borderRightWidth) || 0))
 
     // Always classify the draft at the width beside Send. Once expanded, require a little
     // clearance before returning to one row so rounding and tiny resizes cannot flip it.
@@ -490,7 +545,7 @@ export class ChatCard {
     const stack = this.card.closest('.wi-cards')?.getBoundingClientRect()
     const bottom = Math.min(visibleBottom, stack?.bottom ?? visibleBottom)
     const top = Math.max(visibleTop, this.body.getBoundingClientRect().top)
-    const padding = parseFloat(fieldStyle.paddingTop) + parseFloat(fieldStyle.paddingBottom)
+    const padding = (parseFloat(fieldStyle.paddingTop) || 0) + (parseFloat(fieldStyle.paddingBottom) || 0)
     // Keep room for Send, the divider and some history before giving more lines to the draft.
     const historyFloor = 72 // The inspector uses the same minimum for a growing log.
     const room = bottom - top - this.send.offsetHeight - 2 * gap - historyFloor - padding
@@ -510,7 +565,7 @@ export class ChatCard {
   private followKeyboard(on: boolean): void {
     this.keyboardOff?.(); this.keyboardOff = undefined
     const panel = this.card.closest<HTMLElement>('.world-inspector')
-    panel?.style.removeProperty('max-height')
+    panel?.style.removeProperty?.('max-height')
     const vv = window.visualViewport
     if (!on || !vv || !panel) { this.resizeComposer(); return }
     const sync = () => {
@@ -536,6 +591,11 @@ export class ChatCard {
   }
 
   private onKey(e: KeyboardEvent): void {
+    if (!this.menu.hidden && e.key === 'Escape') {
+      e.preventDefault(); e.stopImmediatePropagation()
+      this.closeMenu(true)
+      return
+    }
     if (e.code !== CHAT_KEY || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
     const t = e.target
     if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return
@@ -607,7 +667,10 @@ export class ChatCard {
   private redraw(): void {
     // "Show chat" off: the card and the strip go, and the field cannot be reached.
     this.card.classList.toggle('is-off', !chatShow.value)
-    if (!chatShow.value && document.activeElement === this.field) this.field.blur()
+    if (!chatShow.value) {
+      this.endTyping()
+      this.closeMenu(false)
+    }
     // Lines now hidden (a mute, bots hidden) stop counting as unread.
     const visible = this.options.channel.visible()
     const shown = new Set(visible.map((l) => l.seq))
@@ -696,8 +759,12 @@ export class ChatCard {
     name.append(...markedName({ name: line.name, bot: line.bot, color: line.color, role: line.role }, line.mine ? 'You' : line.name))
     content.append(name)
     const text = document.createElement('span'); text.className = 'chat-text'; text.textContent = line.text
-    const formattedTime = timeOf(line.wall)
-    const time = document.createElement('time'); time.className = 'chat-time'; time.dateTime = new Date(line.wall).toISOString(); time.textContent = formattedTime
+    const safeDate = Number.isFinite(line.wall) ? new Date(line.wall) : new Date(0)
+    const validWall = !Number.isNaN(safeDate.getTime())
+    const formattedTime = validWall ? timeOf(safeDate.getTime()) : ''
+    const time = document.createElement('time'); time.className = 'chat-time'
+    if (validWall) time.dateTime = safeDate.toISOString()
+    time.textContent = formattedTime
     content.append(text, time)
     row.title = formattedTime
     return row
@@ -716,12 +783,24 @@ export class ChatCard {
     const muted = this.options.channel.muted.has(id)
     const item = document.createElement('button'); item.type = 'button'; item.setAttribute('role', 'menuitem')
     item.textContent = muted ? `Unmute ${label}` : `Mute ${label}`
-    item.addEventListener('click', () => { this.options.channel.mute(id, !muted); this.menu.hidden = true })
+    item.addEventListener('click', () => { this.options.channel.mute(id, !muted); this.closeMenu(true) })
     this.menu.replaceChildren(item)
+    this.menuAnchor = anchor
     const box = anchor.getBoundingClientRect()
-    this.menu.style.left = `${Math.max(4, Math.min(innerWidth - 180, box.left))}px`
-    this.menu.style.top = `${box.bottom + 4}px`
     this.menu.hidden = false
+    const menuBox = this.menu.getBoundingClientRect()
+    const pad = 8
+    const vw = typeof innerWidth === 'number' && innerWidth > 0 ? innerWidth : 1024
+    const vh = typeof innerHeight === 'number' && innerHeight > 0 ? innerHeight : 768
+    const menuW = menuBox.width > 0 ? menuBox.width : 180
+    const menuH = menuBox.height > 0 ? menuBox.height : 40
+    const left = Math.max(pad, Math.min(vw - menuW - pad, box.left))
+    const below = box.bottom + 4
+    const top = below + menuH <= vh - pad
+      ? Math.max(pad, below)
+      : Math.max(pad, Math.min(vh - menuH - pad, box.top - menuH - 4))
+    this.menu.style.left = `${Math.round(left)}px`
+    this.menu.style.top = `${Math.round(top)}px`
     item.focus()
   }
 

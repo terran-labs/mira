@@ -35,7 +35,7 @@ import type { ParamValue } from '../../shared/params'
 
 export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag'
   | 'hitchTrace' | 'frameCanary' | 'frameProbe' | 'canvasOpaque' | 'presentHold' | 'canvasBackdrop' | 'shadowCascades' | 'shadowMap512' | 'shadowMap1024' | 'shadowMap2048' | 'shadowColor0' | 'shadowHard' | 'shadowFade0'
-  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2'
+  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'capture'
 
 /** How the rows group the switches; a group is a sub-heading. */
 export type SwitchGroup = 'Graphics' | 'Sun shadows' | 'Renderer' | 'Interface' | 'Governor' | 'Recorder'
@@ -93,10 +93,16 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'presentHold', name: 'presentHold', value: '1', values: '`1`', label: 'One frame in flight', note: 'Draw no new frame while the GPU is still working on the previous one, so the browser never hands back a picture that is still on screen to draw into. Frames skipped this way are counted in the report.', live: true, group: 'Renderer', row: true },
   { key: 'presentLate', name: 'presentLate', value: '1', values: '`1`', label: 'Canvas taken at the end of the frame', note: 'Draw the frame into a texture of our own and take the canvas\'s texture only at the end, filling it with one copy in a submit of its own, instead of taking it first and holding it while the shadows and the scene are drawn. One extra full-screen copy per frame. Installed when the renderer is made; WebGPU only.', live: false, group: 'Renderer', row: true },
   { key: 'frameCap30', name: 'frameCap', value: '30', values: '`30`', label: 'At most 30 frames a second', note: 'In play, draw at most one frame every 30 milliseconds, about 30 a second, so the browser has longer to finish showing each frame before the next. The governor targets the cap, so the slower frames are not read as a slow device; the Frame rate cap setting offers 30, 60, 90 and the display\'s maximum without a switch.', live: true, group: 'Renderer', row: true },
+  { key: 'textures16', name: 'textures', value: '16', values: '`16`', label: 'Device held to 16 textures', note: 'Ask the graphics device for no more than the 16 textures per shader every device allows, as a device that grants no more would, so the ground draws with its fallback: three sun shadow cascades at Ultra instead of four. The device is made with the renderer.', live: false, group: 'Renderer', row: true },
   { key: 'gpuTrace', name: 'gpuTrace', value: '1', values: 'present, any value', label: 'Count live GPU memory exactly', note: 'Count live WebGPU texture and buffer bytes exactly, by wrapping every allocation, and add a "Live WebGPU memory (gpuTrace)" line to the report. The wrapping starts with the renderer.', live: false, group: 'Renderer', row: true },
   { key: 'freeze', name: 'freeze', value: '1', values: '`1`', label: 'Quality governor frozen', note: 'Freeze the quality governor: no level, rung or bot count changes, and the render scale stays fixed.', live: true, group: 'Governor', row: true },
+  // Not a row: it hides the whole interface, this card included, so a box would strand the player.
+  // Only a link turns it on, and taking it out of the address brings everything back.
+  { key: 'capture', name: 'capture', value: '1', values: '`1`', label: 'Capture mode', note: 'For filming (tools/cinema.mjs): nothing on the page but the game\'s picture, no interface glass drawn into it, and a frame clock a tool can step one frame at a time. Remove it from the address to get the interface back.', live: false, group: 'Interface', row: false },
   { key: 'uiFlat', name: 'ui', value: 'flat', values: '`flat`', label: 'Flat interface glass', note: 'Flat interface glass for this visit. The saved choice is kept.', live: true, group: 'Interface', row: true },
   { key: 'blank', name: 'blank', value: '1', values: '`1`', label: 'Blank frame counter on screen', note: 'Turn the blank-frame recorder on, with its counter on screen in play and a Test flash button that shows whether the recorder can see frames in this browser.', live: true, group: 'Recorder', row: true },
+  { key: 'airVolume0', name: 'airVolume', value: '0', values: '`0`', label: 'Per-pixel air on small things', note: 'Vehicles, smoke, sparks and small props work out the distance haze, aerial light and fog banks in their own shaders, as the land does, instead of reading them from the shared air volume. Slower to prepare and to draw; for finding a fault in the volume.', live: false, group: 'Graphics', row: true },
+  { key: 'pbrRocks0', name: 'pbrRocks', value: '0', values: '`0`', label: 'Procedural rock shaders (KTX2 PBR off)', note: 'Use the procedural granite, talus, lakebed and boulder shaders instead of the lazy-loaded KTX2 PBR terrain packs.', live: true, group: 'Graphics', row: true },
   { key: 'frameCanary', name: 'frameCanary', value: '1', values: '`1`', label: 'Dropped frame counter on screen', note: 'Count WebGPU command buffers the browser accepted but never ran, which shows on screen as a black frame and which Safari reports nowhere, in the same on-screen counter as ?blank=1 and in the report. It starts with the renderer.', live: false, group: 'Recorder', row: true },
   { key: 'hitchTrace', name: 'hitchTrace', value: '1', values: '`1`', label: 'Detailed hitch tracing', note: 'Capture extra timing details for long frames. In Settings, open Diagnostics to copy the hitch log or download it as JSON.', live: false, group: 'Recorder', row: true },
   { key: 'frameProbe', name: 'frameProbe', value: '1', values: '`1`', label: 'Black frame probe on screen', note: 'Read a grid of pixels back from the scene image and from the picture handed to the screen after every frame in play, and count frames where either is black, transparent or not a number, and frames where the sun shadow or exposure values are not finite, in the same on-screen counter as ?blank=1 and in the report. WebGPU only; it starts with the renderer.', live: false, group: 'Recorder', row: true },
@@ -173,7 +179,15 @@ export function setFieldSwitch(key: SwitchKey, on: boolean): void {
   const before = heldValues()
   const s = flashSwitches
   switch (key) {
-    case 'postBase': s.post = on ? 'base' : s.post === 'base' ? null : s.post; break
+    case 'postBase': {
+      const wasOff = s.post === 'off'
+      s.post = on ? 'base' : s.post === 'base' ? null : s.post
+      if (on && wasOff) {
+        hooks.setPost?.(true)
+        if (flatForPostOff) { s.uiFlat = false; flatForPostOff = false; hooks.setFlatGlass?.(false) }
+      }
+      break
+    }
     case 'postOff': {
       s.post = on ? 'off' : s.post === 'off' ? null : s.post
       hooks.setPost?.(!on)
@@ -189,6 +203,9 @@ export function setFieldSwitch(key: SwitchKey, on: boolean): void {
     // ?samples=1 and ?samples=4 are one name: turning one on turns the other off.
     case 'samples1': s.samples1 = on; if (on) s.samples4 = false; break
     case 'samples4': s.samples4 = on; if (on) s.samples1 = false; break
+    // ?shadowUpdate=once and ?shadowUpdate=2 are one choice group: turning one on turns the other off.
+    case 'shadowOnce': s.shadowOnce = on; if (on) s.shadowEvery2 = false; break
+    case 'shadowEvery2': s.shadowEvery2 = on; if (on) s.shadowOnce = false; break
     case 'gpuTrace': gpuTrace = on; break
     case 'shadowCascades': s.shadowCascades = on ? 1 : null; break
     case 'shadowMap512': case 'shadowMap1024': case 'shadowMap2048': {

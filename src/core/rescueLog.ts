@@ -12,7 +12,9 @@ const listeners = new Set<(cause: RescueCause) => void>()
 /** A net just moved the local player's vehicle. */
 export function reportRescue(cause: RescueCause): void {
   console.error('[mira] bug: a safety net moved the vehicle:', cause)
-  for (const listener of listeners) listener(cause)
+  for (const listener of [...listeners]) {
+    try { listener(cause) } catch (err) { console.error('[mira] rescue listener failed:', err) }
+  }
 }
 
 /** Hear every rescue; returns the unsubscribe. */

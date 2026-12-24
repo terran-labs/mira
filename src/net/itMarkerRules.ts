@@ -153,7 +153,7 @@ export function stepOwnMarker(last: OwnMarker | null, base: number, radius: numb
   const clear = clearOfCentre(base, radius, screenOf)
   const target = clear.lift
   if (!last) return { lift: target, fade: 1, opacity: clear.opacity, beam: beamShows(target, radius, screenOf) }
-  const step = Math.max(0, dt) / JUMP_FADE
+  const step = Number.isFinite(dt) && dt > 0 ? dt / JUMP_FADE : 0
   let jump = false
   if (radius > 0 && target !== last.lift) {
     const a = screenOf(last.lift), b = screenOf(target)

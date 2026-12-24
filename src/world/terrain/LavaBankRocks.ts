@@ -22,6 +22,7 @@ import { Fn, If, attribute, cameraPosition, clamp, float, mix, normalWorld, posi
 import { fastNoise3 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
+import { retire } from '../../core/retire'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { lavaBankRocks } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
@@ -167,7 +168,7 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
 }
 
 /** A smooth welded blob: an icosphere pushed about by a few broad lumps, flat underneath. */
-function stoneGeometry(detail: number): THREE.BufferGeometry {
+export function bankStoneGeometry(detail: number): THREE.BufferGeometry {
   const raw = new THREE.IcosahedronGeometry(1, detail)
   raw.deleteAttribute('uv')
   const g = mergeVertices(raw, 1e-4)
@@ -199,8 +200,8 @@ interface Block { group: THREE.Group; fine: THREE.InstancedMesh; coarse: THREE.I
 
 export class LavaBankRocks {
   readonly group = new THREE.Group()
-  private readonly fineGeometry = stoneGeometry(3)
-  private readonly coarseGeometry = stoneGeometry(1)
+  private readonly fineGeometry = bankStoneGeometry(3)
+  private readonly coarseGeometry = bankStoneGeometry(1)
   private readonly material: THREE.MeshStandardNodeMaterial
   private blocks: Block[] = []
   private size = 0
@@ -335,6 +336,7 @@ export class LavaBankRocks {
 
   /** Choose each block's level of detail for the camera. Returns the blocks drawn. */
   update(cameraX: number, cameraZ: number): number {
+    if (!Number.isFinite(cameraX) || !Number.isFinite(cameraZ)) return this.lastDrawn
     const on = rockShareNow() > 0
     if (!on) {
       if (!this.anyVisible) return 0
@@ -388,6 +390,7 @@ export class LavaBankRocks {
       this.group.remove(b.group)
       b.fine.geometry.dispose(); b.coarse.geometry.dispose()
       b.fine.dispose(); b.coarse.dispose()
+      retire(b.fine); retire(b.coarse)
     }
     this.blocks = []
     this.anyVisible = false

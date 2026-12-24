@@ -744,7 +744,7 @@ function shownWhen(mesh: T.Mesh<T.InstancedBufferGeometry>, want: boolean, packe
     if (!mesh.visible) mesh.visible = true
     return
   }
-  // An empty batch drawing one instance is a warm-up's exposure (weapons/warm.ts exposeBatch): leave it.
+  // An empty batch drawing one instance is a warm-up's exposure (gear/warm.ts exposeBatch): leave it.
   if (geometry.instanceCount !== packed) return
   if (mesh.visible) mesh.visible = false
 }
@@ -858,7 +858,7 @@ export class Spray {
    * pack wrote instances, and hidden otherwise, so an idle batch no longer costs a draw call every
    * pass of every frame. Its pipelines are still built before play: it is drawn on the frame it is
    * allocated, by the gear warm-up whenever graphics change (registered by WaterEffects,
-   * weapons/warm.ts), and by covered entry (WaterEffects.precompileMeshes). A batch the warm-up
+   * gear/warm.ts), and by covered entry (WaterEffects.precompileMeshes). A batch the warm-up
    * has exposed (one instance in an empty batch) is left as it is.
    */
   settleDrawn(): void {
@@ -961,6 +961,16 @@ export class Spray {
   }
   /** The world moved by a whole tile under the player: move what spray has left behind with it. */
   shift(dx: number, dz: number) { this.sim?.shift(dx, dz) }
+  /** Clear live droplets, foam rings, ripplets and wakes on world switch without discarding compiled batches. */
+  clear() {
+    if (!this.sim) return
+    this.sim.clear()
+    this.packed = this.sim.version
+    this.drawnDrops = 0
+    this.drawnFoam = 0
+    if (this.drops) { this.drops.mesh.geometry.instanceCount = 0; this.drops.mesh.visible = false }
+    if (this.foam) { this.foam.mesh.geometry.instanceCount = 0; this.foam.mesh.visible = false }
+  }
   private release() {
     for (const mesh of [this.drops?.mesh, this.foam?.mesh]) if (mesh) {
       unregisterAcrossWater(mesh)

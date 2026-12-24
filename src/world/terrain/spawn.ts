@@ -1,6 +1,9 @@
 /** Vehicle arrival and safe placement around the materialization pad. */
-import { wrapDistance } from '../../../shared/wrap'
+import { wrapDelta, wrapDistance } from '../../../shared/wrap'
+import { alpineAscentActive, sampleAlpineAscentRoute } from './alpineValley'
 import { SPAWN_FLAT_RADIUS } from './generate'
+import { seededBasin, sierraBasinFrame } from './glacialBasinFrame'
+import { hasGlacialLandform, usesGlacialBasinPasses } from './worldTraits'
 import type { HeightSampler } from './sampler'
 
 const SPACING = 7
@@ -272,26 +275,62 @@ export function resolveMaterializationSpot(options: MaterializationSpotOptions):
 }
 
 /**
- * The planet's single designated materialization point at the primary landing pad (Pad 0,
- * at the foot of the volcano road). New players and default-spawning bots enter here.
+ * The Sierra entry heading for an arrival at (x, z): facing the lake centre where the basin
+ * stands in its seeded frame (#762, the frame the basin pass used), else 0 (facing -Z), which
+ * at revision 0 is exactly the old heading. Heading h faces (-sin h, -cos h).
  */
+export function sierraEntryHeading(data: HeightSampler['data'], x: number, z: number): number {
+  if (!hasGlacialLandform(data) || !seededBasin(data)) return 0
+  const { centre } = sierraBasinFrame(data).lake
+  const dx = wrapDelta(x, centre.x, data.size), dz = wrapDelta(z, centre.z, data.size)
+  return Math.atan2(-dx, -dz)
+}
+
+/** The arrival pad and the arriving vehicle must agree on both centre and orientation. */
 export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
+  if (sampler.data.alpineAscent && alpineAscentActive(sampler.data)) {
+    const start = sampleAlpineAscentRoute(sampler.data, 0)
+    if (start) {
+      const { x, z, heading } = start
+      return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
+    }
+  }
+  const approach = sampler.data.spaceBases?.[0]?.featured
+  if (approach) {
+    const { x, z, heading } = approach
+    return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
+  }
   const L = sampler.data.layout
   const pad = L.spawns[0]
   const v = L.volcano
-  const heading = Math.atan2(-(v.x - pad.x), -(v.z - pad.z))
+  const size = sampler.data.size
+  const heading = usesGlacialBasinPasses(sampler.data) ? sierraEntryHeading(sampler.data, pad.x, pad.z)
+    : primaryLakeHeading(sampler.data, pad.x, pad.z) ?? Math.atan2(-wrapDelta(pad.x, v.x, size), -wrapDelta(pad.z, v.z, size))
   return { x: pad.x, y: sampler.heightAt(pad.x, pad.z) + SPAWN_CLEARANCE, z: pad.z, heading }
 }
 
+/**
+ * The heading from (x, z) that faces the world's primary inland lake (#762: a landlocked world
+ * arrives looking at its lake), or null when it has none. Heading 0 faces -Z.
+ */
+function primaryLakeHeading(data: HeightSampler['data'], x: number, z: number): number | null {
+  const lake = data.inlandLakes?.find(l => l.primary)
+  if (!lake) return null
+  const size = data.size
+  return Math.atan2(-wrapDelta(x, lake.x, size), -wrapDelta(z, lake.z, size))
+}
+
 export function spawnPointAt(sampler: HeightSampler, index: number): SpawnSpot {
-  const i = Math.max(0, Math.floor(index))
+  const i = Number.isFinite(index) ? Math.max(0, Math.floor(index)) : 0
   const L = sampler.data.layout
   const pad = L.spawns[0]
   const slot = arrivalSlots[i % arrivalSlots.length]
   const x = pad.x + slot.x
   const z = pad.z + slot.z
   const v = L.volcano
+  const size = sampler.data.size
   // Heading 0 faces -Z; rotating by h about +Y faces (-sin h, -cos h).
-  const heading = Math.atan2(-(v.x - x), -(v.z - z))
+  const heading = usesGlacialBasinPasses(sampler.data) ? sierraEntryHeading(sampler.data, x, z)
+    : primaryLakeHeading(sampler.data, x, z) ?? Math.atan2(-wrapDelta(x, v.x, size), -wrapDelta(z, v.z, size))
   return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
 }

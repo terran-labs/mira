@@ -27,4 +27,19 @@ describe('stepPhysicsWorld', () => {
     expect(fast.y).toBeGreaterThan(0.9)
     expect(fast.y).toBeLessThan(1.1)
   })
+
+  it('guards non-finite gravity in createWorld so rigid bodies never turn NaN', async () => {
+    await initPhysics()
+    for (const badGravity of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const world = createWorld(badGravity)
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 5, 0))
+      world.createCollider(RAPIER.ColliderDesc.ball(0.5), body)
+      world.step()
+      const p = body.translation()
+      const v = body.linvel()
+      world.free()
+      expect(Number.isFinite(p.y) && Number.isFinite(v.y)).toBe(true)
+      expect(v.y).toBeLessThan(0)
+    }
+  })
 })

@@ -158,6 +158,10 @@ html .mira-shell.exploration-ui.has-touch .world-inspector:not(.is-single) .wi-c
      row can always be scrolled fully into view above the indicator. --safe-bottom lets a check
      simulate the inset. */
   html .mira-shell.exploration-ui.has-touch .world-inspector { bottom: 0; height: calc(100dvh - var(--edge-top)); padding-bottom: 0; }
+  /* Landscape phones are <= 500 px tall, so glass.css's portrait --notice-bottom max-height clamp
+     would collapse the drawer to 0 px whenever a bottom notice shows; keep full height while
+     .bottom-stack stays cleanly above it (z-index 22). */
+  :root .mira-shell.exploration-ui.has-touch.has-bottom-notice > .world-inspector { max-height: calc(100dvh - var(--edge-top)); }
   html .mira-shell.exploration-ui.has-touch .world-inspector:not(.is-single) .wi-cards { padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom, 0px)); scroll-padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom, 0px)); }
   html .mira-shell.exploration-ui.has-touch .world-inspector:not(.is-single) .wi-cards { flex: 1 1 auto; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 }

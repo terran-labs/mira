@@ -28,6 +28,7 @@ export class BodyWriter {
   applyImpulse(v: V3, wake = true): void { this.write(4, v, wake); this.state?.invalidate() }
 
   private write(kind: 0 | 1 | 2 | 3 | 4, v: V3, wake: boolean): void {
+    if (!Number.isFinite(v.x + v.y + v.z)) return
     const set = (this.world as Partial<RAPIER.World>).bodies?.raw
     const b = this.body
     if (!set) {

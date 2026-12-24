@@ -164,7 +164,8 @@ export class Lessons {
     this.special = s.special
     if (context !== this.context) { this.context = context; this.shownFor = 0; this.holding.clear(); this.leaving.clear() }
     if (!context) return []
-    this.shownFor += dt
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    this.shownFor += safeDt
     if (this.shownFor > CAP_SECONDS) return []
     const compiled = COMPILED_LESSONS[context]
     if (!compiled) return []
@@ -179,7 +180,7 @@ export class Lessons {
       let learned = this.learned.has(id)
       if (!learned && spec.used !== toggled) {
         if (spec.used(s)) {
-          const held = (this.holding.get(id) ?? 0) + dt
+          const held = (this.holding.get(id) ?? 0) + safeDt
           this.holding.set(id, held)
           if (held >= (spec.hold ?? 0)) {
             this.learnKey(id)
@@ -193,7 +194,7 @@ export class Lessons {
         // Learned before this showing: never shown. Learned now: shown dimmed, then gone.
         const remaining = this.leaving.get(id)
         if (remaining === undefined) continue
-        const left = remaining - dt
+        const left = remaining - safeDt
         this.leaving.set(id, left)
         if (left <= 0) continue
       }

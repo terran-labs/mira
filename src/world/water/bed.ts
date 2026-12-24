@@ -3,6 +3,7 @@
  * lava shaders know the depth under any pixel without a depth pass.
  */
 import * as THREE from 'three/webgpu'
+import { stampSwappableTexture } from '../../core/textureLifecycle'
 
 /** The terrain's height field as a texture, for depth under any pixel of any water surface. */
 export interface WaterBed { texture: THREE.DataTexture; size: number; reference: number }
@@ -29,16 +30,23 @@ export function buildBedTexture(data: { heights: Float32Array; resolution: numbe
     }
   }
   const map = new THREE.DataTexture(out, n, n, THREE.RedFormat, THREE.HalfFloatType)
+  map.name = 'Water bed'
   map.wrapS = map.wrapT = THREE.RepeatWrapping
   map.magFilter = map.minFilter = THREE.LinearFilter
   map.generateMipmaps = false
-  map.needsUpdate = true
+  stampSwappableTexture(map)
   return { texture: map, size: data.size, reference }
 }
 
 /** Until a world is built: one texel far below any surface, so everything reads as deep. */
 export const NO_BED = (() => {
   const map = new THREE.DataTexture(new Uint16Array([THREE.DataUtils.toHalfFloat(-1000)]), 1, 1, THREE.RedFormat, THREE.HalfFloatType)
+  map.name = 'Water bed stand-in'
+  // Match buildBedTexture's filtering and wrapping so Three.js WebGPU compiles
+  // textureSampleLevel() rather than unfiltered integer textureLoad() before setBed() runs (#828).
+  map.wrapS = map.wrapT = THREE.RepeatWrapping
+  map.magFilter = map.minFilter = THREE.LinearFilter
+  map.generateMipmaps = false
   map.needsUpdate = true
   return map
 })()

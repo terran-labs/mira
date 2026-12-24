@@ -1,13 +1,19 @@
 #!/usr/bin/env node
 /**
- * Hard blocking build-size & zero-video release gate (#476).
+ * Hard blocking build-size & zero-video release gate (#476, Option C #783, Terrain PBR #762).
  *
  * Inspects a built `dist/` folder (excluding source maps `.map`, `.assetsignore`, and frozen
  * `v/` archive metadata), prints a concise category breakdown table, and exits 1 if:
  *   1. Any video/animated-gif binary (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) ships in `dist/`.
  *   2. Total deployed size exceeds MAX_TOTAL_RAW_BYTES or MAX_TOTAL_GZIP_BYTES.
- *   3. Any GLB ships, any share card exceeds MAX_SHARE_CARD_BYTES,
- *      or any other image exceeds MAX_IMAGE_BYTES.
+ *   3. Any stray, uncompressed, Draco, or textured GLB ships, any compressed vehicle GLB
+ *      under `assets/vehicles/` exceeds `maxVehicleGlbBytes` (250 KiB), or all vehicle GLBs
+ *      together exceed `maxTotalVehicleGlbBytes` (1.2 MiB).
+ *   4. Any stray, unhashed, or malformed `.ktx2` ships, any mobile (<= 512 px) terrain KTX2
+ *      pack exceeds `maxTerrainKtx2MobileBytes` (600 KiB), any desktop (<= 1024 px) terrain
+ *      KTX2 pack exceeds `maxTerrainKtx2DesktopBytes` (1.5 MiB), or all terrain KTX2 packs
+ *      together exceed `maxTotalTerrainKtx2Bytes` (2.5 MiB).
+ *   5. Any share card exceeds MAX_SHARE_CARD_BYTES or any other image exceeds MAX_IMAGE_BYTES.
  *
  * Usage:
  *   node tools/build-size-check.mjs [distDir]
@@ -16,20 +22,33 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
-import { GLB } from './check-shipped-assets.mjs'
+import {
+  GLB, TERRAIN_BASIS, TERRAIN_CLIFF_GLB, TERRAIN_CLIFF_KTX2, TERRAIN_KTX2, VEHICLE_GLB,
+  inspectTerrainCliffKtx2, inspectTerrainKtx2, inspectVehicleGlb,
+} from './check-shipped-assets.mjs'
 
 const KiB = 1024
 const MiB = 1024 * 1024
 
 export const VIDEO_RE = /\.(mp4|mov|webm|avi|gif)$/i
 export const IMAGE_RE = /\.(png|jpe?g|webp|avif|bmp|ico)$/i
+export const KTX2_RE = /\.ktx2$/i
 export const SHARE_CARD_RE = /^brand\/share-[0-9a-f]{8}\.png$/
 
 export const LIMITS = {
-  maxTotalRawBytes: Math.round(21.0 * MiB),
-  maxTotalGzipBytes: Math.round(8.2 * MiB),
+  // Base 21.0 MiB raw / 8.2 MiB gzip (#476) + 2.5 MiB raw / 2.3 MiB gzip terrain KTX2 & Basis transcoder headroom (#762).
+  maxTotalRawBytes: Math.round(23.5 * MiB),
+  maxTotalGzipBytes: Math.round(10.5 * MiB),
   maxShareCardBytes: 320 * KiB,
   maxImageBytes: 250 * KiB,
+  maxVehicleGlbBytes: 250 * KiB,
+  maxTotalVehicleGlbBytes: Math.round(1.2 * MiB),
+  maxTerrainKtx2MobileBytes: 600 * KiB,
+  maxTerrainKtx2DesktopBytes: Math.round(1.5 * MiB),
+  maxTotalTerrainKtx2Bytes: Math.round(2.5 * MiB),
+  maxTerrainCliffGlbBytes: 100 * KiB,
+  maxTerrainCliffKtx2Bytes: 600 * KiB,
+  maxTotalTerrainCliffKitBytes: 750 * KiB,
 }
 
 function walk(dir, out = []) {
@@ -43,6 +62,7 @@ function walk(dir, out = []) {
 
 function categoryOf(rel) {
   if (VIDEO_RE.test(rel)) return 'video'
+  if (KTX2_RE.test(rel) || TERRAIN_BASIS.test(rel) || TERRAIN_CLIFF_GLB.test(rel)) return 'terrain'
   if (rel.endsWith('.wasm')) return 'wasm'
   if (GLB.test(rel)) return 'glb'
   if (rel.startsWith('assets/lab/') || rel.startsWith('lab/')) return 'lab'
@@ -80,6 +100,9 @@ export function checkBuildSize(distDir, limits = LIMITS) {
   let files = 0
   let totalRaw = 0
   let totalGzip = 0
+  let totalVehicleGlbRaw = 0
+  let totalTerrainKtx2Raw = 0
+  let totalTerrainCliffKitRaw = 0
 
   for (const full of walk(distDir)) {
     const rel = relative(distDir, full).split(sep).join('/')
@@ -99,8 +122,52 @@ export function checkBuildSize(distDir, limits = LIMITS) {
 
     if (VIDEO_RE.test(rel)) {
       violations.push(`forbidden video/animation binary in dist/: ${rel} (${fmtBytes(raw)})`)
-    } else if (cat === 'glb') {
-      violations.push(`forbidden GLB in dist/: ${rel} (${fmtBytes(raw)})`)
+    } else if (GLB.test(rel)) {
+      if (TERRAIN_CLIFF_GLB.test(rel)) {
+        totalTerrainCliffKitRaw += raw
+        for (const problem of inspectVehicleGlb(buf)) {
+          violations.push(`invalid terrain cliff GLB in dist/: ${rel} (${problem})`)
+        }
+        if (raw > limits.maxTerrainCliffGlbBytes) {
+          violations.push(`terrain cliff GLB exceeds ${fmtBytes(limits.maxTerrainCliffGlbBytes)} ceiling: ${rel} (${fmtBytes(raw)})`)
+        }
+      } else if (!VEHICLE_GLB.test(rel)) {
+        violations.push(`forbidden GLB in dist/: ${rel} (${fmtBytes(raw)})`)
+      } else {
+        totalVehicleGlbRaw += raw
+        for (const problem of inspectVehicleGlb(buf)) {
+          violations.push(`invalid vehicle GLB in dist/: ${rel} (${problem})`)
+        }
+        if (raw > limits.maxVehicleGlbBytes) {
+          violations.push(`vehicle GLB exceeds ${fmtBytes(limits.maxVehicleGlbBytes)} ceiling: ${rel} (${fmtBytes(raw)})`)
+        }
+      }
+    } else if (KTX2_RE.test(rel)) {
+      if (TERRAIN_CLIFF_KTX2.test(rel)) {
+        totalTerrainCliffKitRaw += raw
+        for (const problem of inspectTerrainCliffKtx2(buf)) {
+          violations.push(`invalid terrain cliff KTX2 in dist/: ${rel} (${problem})`)
+        }
+        if (raw > limits.maxTerrainCliffKtx2Bytes) {
+          violations.push(`terrain cliff KTX2 exceeds ${fmtBytes(limits.maxTerrainCliffKtx2Bytes)} ceiling: ${rel} (${fmtBytes(raw)})`)
+        }
+      } else if (!TERRAIN_KTX2.test(rel)) {
+        violations.push(`forbidden KTX2 in dist/: ${rel} (${fmtBytes(raw)})`)
+      } else {
+        totalTerrainKtx2Raw += raw
+        const problems = inspectTerrainKtx2(buf)
+        for (const problem of problems) {
+          violations.push(`invalid terrain KTX2 in dist/: ${rel} (${problem})`)
+        }
+        if (problems.length === 0) {
+          const maxDim = Math.max(buf.readUInt32LE(20), buf.readUInt32LE(24))
+          const tierLimit = maxDim <= 512 ? limits.maxTerrainKtx2MobileBytes : limits.maxTerrainKtx2DesktopBytes
+          const tierLabel = maxDim <= 512 ? 'mobile' : 'desktop'
+          if (raw > tierLimit) {
+            violations.push(`terrain ${tierLabel} KTX2 exceeds ${fmtBytes(tierLimit)} ceiling: ${rel} (${fmtBytes(raw)})`)
+          }
+        }
+      }
     } else if (SHARE_CARD_RE.test(rel) && raw > limits.maxShareCardBytes) {
       violations.push(`share card exceeds ${fmtBytes(limits.maxShareCardBytes)} ceiling: ${rel} (${fmtBytes(raw)})`)
     } else if (IMAGE_RE.test(rel) && !SHARE_CARD_RE.test(rel) && raw > limits.maxImageBytes) {
@@ -108,6 +175,15 @@ export function checkBuildSize(distDir, limits = LIMITS) {
     }
   }
 
+  if (totalVehicleGlbRaw > limits.maxTotalVehicleGlbBytes) {
+    violations.push(`total vehicle GLBs ${fmtBytes(totalVehicleGlbRaw)} exceeds ceiling ${fmtBytes(limits.maxTotalVehicleGlbBytes)}`)
+  }
+  if (totalTerrainKtx2Raw > limits.maxTotalTerrainKtx2Bytes) {
+    violations.push(`total terrain KTX2 packs ${fmtBytes(totalTerrainKtx2Raw)} exceeds ceiling ${fmtBytes(limits.maxTotalTerrainKtx2Bytes)}`)
+  }
+  if (totalTerrainCliffKitRaw > limits.maxTotalTerrainCliffKitBytes) {
+    violations.push(`total terrain cliff kit assets ${fmtBytes(totalTerrainCliffKitRaw)} exceeds ceiling ${fmtBytes(limits.maxTotalTerrainCliffKitBytes)}`)
+  }
   if (totalRaw > limits.maxTotalRawBytes) {
     violations.push(`total deployed raw size ${fmtBytes(totalRaw)} exceeds ceiling ${fmtBytes(limits.maxTotalRawBytes)}`)
   }

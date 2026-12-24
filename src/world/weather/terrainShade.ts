@@ -46,6 +46,7 @@
  */
 import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { Fn, If, clamp, float, mix, positionWorld, renderGroup, texture, uniform, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam } from '../../../shared/params'
@@ -135,10 +136,20 @@ export function landSunlightAt(edge: number, clearance: number, ground: number, 
 // sea, the sun's shadow node and anything else can ask without being handed an Environment.
 const blank = new THREE.DataTexture(new Uint16Array(4), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType)
 blank.name = 'Terrain shade stand-in'
+// Match the real terrainShade map's filtering and wrapping so Three.js WebGPU compiles
+// textureSampleLevel() rather than unfiltered integer textureLoad() before publish() runs (#809).
+blank.wrapS = blank.wrapT = THREE.RepeatWrapping
+blank.magFilter = blank.minFilter = THREE.LinearFilter
+blank.generateMipmaps = false
 blank.needsUpdate = true
 const published = { amount: 0, sky: 0, soft: 4, span: 1, invSize: 1 / 2048, blend: 1 }
 let activeUpload: ((renderer: unknown) => boolean) | null = null
 const landMap = texture(blank) as N
+
+/** Current published terrain shade texture (or its 1x1 stand-in before the first world publishes). */
+export function getLandShadowMap(): THREE.Texture {
+  return landMap.value as THREE.Texture
+}
 const landAmount = uniform(0).setGroup(renderGroup).onRenderUpdate(() => published.amount) as N
 const landSky = uniform(0).setGroup(renderGroup).onRenderUpdate(() => published.sky) as N
 const landSoft = uniform(4).setGroup(renderGroup).onRenderUpdate(() => published.soft) as N
@@ -518,6 +529,8 @@ export interface TerrainShade {
    * keep the shade current while it does. With the switch off nothing is swept.
    */
   cast(light: THREE.Vector3Like, handover?: number, immediate?: boolean): void
+  /** The land's heights at cell centres (sampleShadeGround), `cells` across, sampled again when the land changes: `version` counts that. For the sky's own shade (skyShade.ts). */
+  heights(): { readonly data: Float32Array; readonly cells: number; readonly version: number }
   /** Sweeps so far, for checks. */
   readonly sweeps: number
   /** For checks: the texture's half floats (top and edge field of the sweep before, then of the latest) and where between them the shadow is, 0 to 1. */
@@ -558,7 +571,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping
   tex.magFilter = tex.minFilter = THREE.LinearFilter
   tex.generateMipmaps = false
-  tex.needsUpdate = true
+  stampSwappableTexture(tex)
   const invSize = uniform(1 / 2048) as N
   const ground = new Float32Array(count), shade = new Float32Array(count), travel = new Float32Array(count)
   const clear = new Float32Array(count), edge = new Float32Array(count), signed = new Float32Array(count), scratch = new Float32Array(count)
@@ -580,7 +593,8 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   const writeSize = { width: 0, height: SHADE_TILE }
   const swept = new THREE.Vector3(), sweeping = new THREE.Vector3(), dir = new THREE.Vector3()
   let sweptCurve = -1, sweepingCurve = 0
-  let groundStale = true, sweeps = 0
+  let groundStale = true, sweptVersion = -1, sweeps = 0
+  const heights = { data: ground, cells, version: 0 }
   let stagedMax = 260, liveMax = 260
   const maxCeilingU = uniform(260) as N
   // stage 0: no sweep under way. 1 to STAGES: the stage to do next. STAGES + 1: staged, waiting for the blend to finish.
@@ -588,6 +602,10 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   const spent: ShadeWork = { ms: 0, frames: 0, most: 0 }
   const tally = (from: number) => { const ms = performance.now() - from; spent.ms += ms; spent.frames++; if (ms > spent.most) spent.most = ms }
   const unsubscribe = terrain.onRegenerate?.(() => { groundStale = true }) ?? (() => {})
+  const sampled = () => {
+    if (groundStale && terrain.size > 0) { sampleShadeGround(terrain, cells, ground); invSize.value = 1 / terrain.size; groundStale = false; heights.version++ }
+    return heights
+  }
   const map = texture(tex) as N
   landMap.value = tex
 
@@ -765,6 +783,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
     ceiling(world: N): N {
       return terrainShadeCeiling(map, world.xz.mul(invSize).add(0.5))
     },
+    heights: sampled,
     get sweeps() { return sweeps },
     get state() { return { data, blend, sweeping: stage > 0, work: spent } },
     refresh(light, immediate = false) {
@@ -775,8 +794,9 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       const now = performance.now()
       const curve = curveFactor()
       // A new world or a changed planet is swept whole and shown at once: there is nothing to glide from.
-      if (immediate || groundStale || curve !== (stage > 0 ? sweepingCurve : sweptCurve)) {
-        if (groundStale) { sampleShadeGround(terrain, cells, ground); invSize.value = 1 / terrain.size; groundStale = false }
+      const land = sampled()
+      if (immediate || land.version !== sweptVersion || curve !== (stage > 0 ? sweepingCurve : sweptCurve)) {
+        sweptVersion = land.version
         sweeping.copy(dir); sweepingCurve = curve
         for (stage = 1; stage <= STAGES;) work()
         show(now, true)
@@ -819,7 +839,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       unsubscribe()
       if (activeUpload === upload) activeUpload = null
       if (landMap.value === tex) { landMap.value = blank; published.amount = 0; published.sky = 0; published.blend = 1 }
-      tex.dispose()
+      deferTextureDispose(tex)
     },
   }
 }

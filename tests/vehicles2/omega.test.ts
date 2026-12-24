@@ -155,10 +155,29 @@ describe('the Omega\'s builds', () => {
 
   it.each(BUILDS)('%s is drawn in few draws, within the triangle budget, wheels and all', (_name, config) => {
     const { v } = truck(config)
-    // The body's twelve (omega-craft.test.ts), two for every wheel together (the rubber and the metal), and two
-    // for every wheel's linkages together (omegaLinkage.ts: the steel, the coilovers); tracks draw no linkages.
+    // The body, two wheel draws (rubber and metal), and one linkage draw on wheeled builds.
     expect(shownDraws(v.object)).toBeLessThanOrEqual(16)
-    if (v.linkage) expect(v.linkage.object.children).toHaveLength(2)
+    if (v.gear.gear === 'tracks') {
+      expect(v.linkage).toBeNull()
+    } else {
+      expect(v.linkage).not.toBeNull()
+      const { object, mesh } = v.linkage!
+      expect(shownDraws(object)).toBe(1)
+      let packedDrawVisible = false
+      v.object.traverseVisible(part => { if (part === mesh) packedDrawVisible = true })
+      expect(packedDrawVisible).toBe(true)
+
+      const slots = mergedSurfaces.get(mesh.material)
+      const { index, drawRange } = mesh.geometry
+      const surfaceId = mesh.geometry.getAttribute('surfaceId')
+      if (!index || !slots || !surfaceId) throw new Error('Expected indexed linkage with packed surface materials')
+      const surfacesDrawn = new Set<string>()
+      const end = Math.min(index.count, drawRange.start + drawRange.count)
+      for (let i = drawRange.start; i < end; i++) {
+        surfacesDrawn.add(slots[surfaceId.getX(index.getX(i))].name)
+      }
+      expect(surfacesDrawn).toEqual(new Set(['linkage-steel', 'linkage-coil']))
+    }
     expect(v.gear.meshes).toHaveLength(2)
     expect(v.craft.triangles + v.gear.triangles).toBeLessThanOrEqual(12000)
     for (const mesh of v.gear.meshes) {
@@ -230,7 +249,7 @@ describe('the Omega\'s sky roof', () => {
     h.step(v, 150)
     v.update(0.02, 1)
     let seen = 0
-    v.drawCoveredGear(() => { seen = v.craft.roof.panels.filter(panel => panel.visible).length })
+    v.drawCoveredRunningGear(() => { seen = v.craft.roof.panels.filter(panel => panel.visible).length })
     expect(seen).toBe(4)
     expect(v.craft.roof.panels.every(panel => !panel.visible)).toBe(true)
   })
@@ -426,7 +445,7 @@ describe('the Omega\'s looks', () => {
     const gears = () => { const out = new Set<string>(); v.object.traverse(o => { if (o.name.startsWith('omega-') && ['omega-road', 'omega-offroad', 'omega-tracks'].includes(o.name) && o.visible) out.add(o.name) }); return [...out].sort() }
     expect(gears()).toEqual([`omega-${v.build.gear}`])
     let during: string[] = []
-    v.drawCoveredGear(() => { during = gears() })
+    v.drawCoveredRunningGear(() => { during = gears() })
     // Every build a player can pick; the lab-only Tracks (#482) only where it is the build.
     expect(during).toEqual(v.build.labOnly ? ['omega-offroad', 'omega-road', 'omega-tracks'] : ['omega-offroad', 'omega-road'])
     expect(gears()).toEqual([`omega-${v.build.gear}`])
@@ -438,7 +457,7 @@ describe('the Omega\'s looks', () => {
     try {
       const { v } = truck(0)
       let during: string[] = []
-      v.drawCoveredGear(() => { const out = new Set<string>(); v.object.traverse(o => { if (['omega-road', 'omega-offroad', 'omega-tracks'].includes(o.name) && o.visible) out.add(o.name) }); during = [...out].sort() })
+      v.drawCoveredRunningGear(() => { const out = new Set<string>(); v.object.traverse(o => { if (['omega-road', 'omega-offroad', 'omega-tracks'].includes(o.name) && o.visible) out.add(o.name) }); during = [...out].sort() })
       expect(during).toEqual(['omega-offroad', 'omega-road', 'omega-tracks'])
     } finally {
       if (had) Object.defineProperty(globalThis, 'location', had)
@@ -544,5 +563,34 @@ describe('the Omega from its driver\'s seat', () => {
     expect(cockpitDistance(x, y - 0.5, z, volume)).toBeLessThan(0)
     expect(cockpitDistance(0.45, 0.2, 1.2, volume)).toBeLessThan(0)
     for (const [px, py, pz] of [[0, 0.3, -1.6], [0, 0.3, 2.3], [1.3, 0.3, 0.5], [-1.3, 0.3, 0.5], [0, 1.2, 0.5], [0, -0.7, 0.5]]) expect(cockpitDistance(px, py, pz, volume), `${px}, ${py}, ${pz}`).toBeGreaterThan(0)
+  })
+
+  it('clears underwaterSeal, wheel load/effects, and roofOpen cleanly across teleport, park, and world reset', () => {
+    const { h, v, input } = truck(0)
+    h.terrain.liquidKindAt = () => 'water'
+    h.terrain.liquidHeightAt = () => 6
+    h.step(v, 90)
+    expect(v.underwaterSeal).toBe(true)
+    expect(Math.max(...v.load)).toBeGreaterThan(0)
+    expect(v.getWheelEffects().some(e => e.grounded)).toBe(true)
+
+    v.teleport(new THREE.Vector3(0, 10, 0), 0)
+    expect(v.underwaterSeal).toBe(false)
+    expect(Math.max(...v.load)).toBe(0)
+    expect(v.wheelsGrounded).toBe(0)
+    expect(v.getWheelEffects().every(e => !e.grounded && e.slip === 0)).toBe(true)
+
+    h.terrain.liquidKindAt = () => null
+    Object.assign(input.state, { special: true })
+    h.step(v, 40)
+    expect(v.roofOpen).toBeGreaterThan(0.2)
+
+    v.setParked(true)
+    expect(Math.max(...v.load)).toBe(0)
+    v.setParked(false)
+
+    v.resetForWorld()
+    expect(v.roofOpen).toBe(0)
+    expect(v.underwaterSeal).toBe(false)
   })
 })

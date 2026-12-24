@@ -26,6 +26,7 @@ export class InviteView {
     this.roomEl=this.element.querySelector('.join-room')!
     this.qrHost=this.element.querySelector('.invite-qr')!
     this.linkEl=this.element.querySelector('.invite-link')!
+    this.linkEl.style.flexShrink='0';this.linkEl.style.maxHeight='min(22vh,8.5em)';this.linkEl.style.overflowY='auto'
     this.countEl=this.element.querySelector('.join-count')!
     this.closeBtn=this.element.querySelector<HTMLButtonElement>('.join-close')!
     this.closeBtn.addEventListener('click',close);this.element.querySelector('.join-copy')!.addEventListener('click',copy);parent.append(this.element)
@@ -50,10 +51,20 @@ export class InviteView {
       this.generatedTitle = generatedTitle
       this.roomEl.textContent = generatedTitle || 'Public room'
     }
-    if(count!==this.count){this.count=count;this.countEl.textContent=`${count} ${count===1?'player':'players'} ${this.roomIsDefault?'here':'in this room'}`}
+    const safeCount = Number.isFinite(count) && count >= 0 ? Math.floor(count) : 0
+    if(safeCount!==this.count){this.count=safeCount;this.countEl.textContent=`${safeCount} ${safeCount===1?'player':'players'} ${this.roomIsDefault?'here':'in this room'}`}
   }
   show():void {this.element.hidden=false;this.closeBtn.focus()}
   hide():void {this.element.hidden=true}
   dispose():void {this.element.remove()}
 }
-export function renderQr(host:Element,url:string):void {try{host.replaceChildren(qrSvg(url))}catch(error){host.textContent=error instanceof Error?error.message:'Copy the invite link to join.'}}
+export function renderQr(host:Element,url:string):void {
+  const style=(host as Partial<HTMLElement>).style
+  try{
+    host.replaceChildren(qrSvg(url))
+    if(style){style.aspectRatio='';style.minHeight=''}
+  }catch(error){
+    host.textContent=error instanceof Error?error.message:'Copy the invite link to join.'
+    if(style){style.aspectRatio='auto';style.minHeight='0'}
+  }
+}

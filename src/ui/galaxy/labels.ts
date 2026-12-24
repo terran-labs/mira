@@ -10,19 +10,22 @@ export function insideDisc(disc: ScreenDisc, x: number, y: number): boolean {
 /** How much of disc a is covered by disc b, 0 to 1. */
 export function covered(a: { x: number; y: number; radius: number }, b: { x: number; y: number; radius: number }): number {
   const r = a.radius, s = b.radius
-  if (r <= 0) return 0
+  if (!(r > 0) || !(s > 0) || !Number.isFinite(r + s)) return 0
   const dx = a.x - b.x, dy = a.y - b.y
   const d2 = dx * dx + dy * dy
+  if (!Number.isFinite(d2)) return 0
   const sum = r + s
   if (d2 >= sum * sum) return 0
   const diff = Math.abs(s - r)
   if (d2 <= diff * diff) return s >= r ? 1 : (s * s) / (r * r)
   const r2 = r * r, s2 = s * s
   const d = Math.sqrt(d2)
+  const c1 = Math.max(-1, Math.min(1, (d2 + r2 - s2) / (2 * d * r)))
+  const c2 = Math.max(-1, Math.min(1, (d2 + s2 - r2) / (2 * d * s)))
+  const radical = Math.max(0, (-d + r + s) * (d + r - s) * (d - r + s) * (d + r + s))
   // The lens where two circles cross, as a share of the first circle's area.
-  const lens = r2 * Math.acos((d2 + r2 - s2) / (2 * d * r)) + s2 * Math.acos((d2 + s2 - r2) / (2 * d * s))
-    - 0.5 * Math.sqrt((-d + r + s) * (d + r - s) * (d - r + s) * (d + r + s))
-  return lens / (Math.PI * r2)
+  const lens = r2 * Math.acos(c1) + s2 * Math.acos(c2) - 0.5 * Math.sqrt(radical)
+  return Math.max(0, Math.min(1, lens / (Math.PI * r2)))
 }
 
 /**
@@ -54,22 +57,23 @@ const INV_APPROACH_SPAN = 1 / (CONTROL_MARGIN * 3)
 /** The least gap between a caption and the screen's edge, px. */
 export const CAPTION_INSET = 6
 
-/** Only local placement adjustments can travel visibly beside a globe. */
+/** Only local projection changes can travel visibly with the globe. */
 export function captionNeedsSnap(returning: boolean, drawn: { x: number; y: number } | undefined, anchor: { x: number; y: number }, shortSide: number): boolean {
   if (returning || !drawn) return true
   const dx = drawn.x - anchor.x, dy = drawn.y - anchor.y
   const lim = Math.min(96, shortSide * .12)
   return dx * dx + dy * dy > lim * lim
 }
-/** Once a fade has begun, a newly clear path can place the caption directly. */
-export function captionMove(still: boolean, crossing: boolean, fading: boolean): 'snap' | 'fade' | 'glide' {
-  if (still) return 'snap'
-  if (crossing) return 'fade'
-  return fading ? 'snap' : 'glide'
+/** Finish an in-place fade before showing the latest anchor, even if it changed mid-fade. */
+export function captionMove(changed: boolean, oldSafe: boolean, fadeRemaining?: number): 'follow' | 'fade' | 'reanchor' {
+  if (fadeRemaining === undefined && !changed) return 'follow'
+  return oldSafe && (fadeRemaining ?? Infinity) > 0 ? 'fade' : 'reanchor'
 }
 
 const CAPTION_SEPARATION = 2
 const MOON_CLEARANCE = 5
+// Match the widest canvas pick margin so a compact caption does not steal a neighbour's tap.
+const FALLBACK_PICK_CLEARANCE = 16
 // The bright bloom extends beyond the physical solar core, even on the near side of its depth.
 const SOLAR_GLARE_SCALE = 6
 // The renderer's horizontal lens streak reaches well past the circular bloom. Its
@@ -86,6 +90,22 @@ const SOLAR_STREAK_HEIGHT = 1.25
 export function captionBlocked(box: ScreenBox, blockers: readonly ScreenBox[], margin = CONTROL_MARGIN): boolean {
   for (let i = 0; i < blockers.length; i++) if (boxesOverlap(box, blockers[i], margin)) return true
   return false
+}
+
+/** Take the occupied bounds of the rendered controls, even when the dock wrapper has no box. */
+export function dockButtonBounds(buttons: readonly ScreenBox[]): ScreenBox | undefined {
+  let bounds: ScreenBox | undefined
+  for (const button of buttons) {
+    const { left, top, right, bottom } = button
+    if (![left, top, right, bottom].every(Number.isFinite) || right <= left || bottom <= top) continue
+    // DOMRect edges are inherited accessors. A spread loses them and poisons projection.
+    if (!bounds) { bounds = { left, top, right, bottom }; continue }
+    bounds.left = Math.min(bounds.left, left)
+    bounds.top = Math.min(bounds.top, top)
+    bounds.right = Math.max(bounds.right, right)
+    bounds.bottom = Math.max(bounds.bottom, bottom)
+  }
+  return bounds
 }
 
 function boxesOverlap(a: ScreenBox, b: ScreenBox, margin: number): boolean {
@@ -197,6 +217,9 @@ export interface CaptionOption {
   inGlare?: true
   inline?: 'start' | 'end'
   blockEnd?: true
+  fallback?: true
+  /** The name in two lines at a word break, at the same size: the last resort (CaptionMetrics.wrap). */
+  wrap?: true
 }
 
 interface CaptionMetrics {
@@ -207,6 +230,13 @@ interface CaptionMetrics {
   moon?: boolean
   /** Paired public globe for a private twin companion, used to try parent-clearing outward anchors. */
   twinOf?: ScreenDisc
+  /**
+   * The name's two lines at its most even word break, each measured as drawn, before the scale.
+   * Given, a name that has no single-line place may wrap there as a last resort (#747: a planet
+   * beside its moon, a neighbour's name below and another globe above can leave no line long
+   * enough). Absent for a name of one word.
+   */
+  wrap?: readonly [CaptionSize, CaptionSize]
 }
 
 export interface CaptionSpace extends CaptionSize {
@@ -217,6 +247,43 @@ export interface CaptionSpace extends CaptionSize {
 const MIN_CAPTION_WIDTH = 44
 const MIN_CAPTION_HEIGHT = 32
 const MIN_COMPACT_HEIGHT = 24
+
+/** Ends of the nearest free span on either side of the globe at one vertical anchor. */
+function fallbackCenters(x: number, top: number, size: CaptionSize, space: CaptionSpace,
+  bodies: readonly ScreenDisc[], glare?: ScreenDisc, streak?: ScreenBox): (number | undefined)[] {
+  const bottom = top + size.height, half = size.width / 2
+  const left = Math.max(CAPTION_INSET + half, x - half), right = Math.min(space.width - CAPTION_INSET - half, x + half)
+  if (top < CAPTION_INSET || bottom > space.height - CAPTION_INSET || left > right) return []
+
+  // At this height each obstacle excludes one interval of caption centres.
+  const limit: [number, number][] = []
+  const exclude = (min: number, max: number) => { limit.push([min - half, max + half]) }
+  const excludeDisc = (disc: ScreenDisc, margin: number) => {
+    const dy = Math.max(top - disc.y, disc.y - bottom, 0), r = disc.radius + margin + 0.25
+    if (dy >= r) return
+    const dx = Math.sqrt(r * r - dy * dy)
+    exclude(disc.x - dx, disc.x + dx)
+  }
+  for (const body of bodies) excludeDisc(body, FALLBACK_PICK_CLEARANCE)
+  if (glare) excludeDisc(glare, 0)
+  for (const box of space.blockers) {
+    if (top < box.bottom + CONTROL_MARGIN && bottom > box.top - CONTROL_MARGIN) exclude(box.left - CONTROL_MARGIN, box.right + CONTROL_MARGIN)
+  }
+  if (streak && top <= streak.bottom && bottom >= streak.top) exclude(streak.left - 0.25, streak.right + 0.25)
+  limit.sort((a, b) => a[0] - b[0])
+
+  let before: number | undefined, after: number | undefined, leftEnd: number | undefined, rightEnd: number | undefined
+  let start = left
+  for (let i = 0; i <= limit.length && start <= right; i++) {
+    const end = Math.min(right, limit[i]?.[0] ?? right)
+    if (start <= end) {
+      if (start <= x) { before = Math.min(x, end); leftEnd = start }
+      if (end >= x) { after = Math.max(x, start); rightEnd = end; break }
+    }
+    if (i < limit.length) start = Math.max(start, limit[i][1])
+  }
+  return [before, after, leftEnd, rightEnd]
+}
 
 /** Printed row bounds within the hit target. Row sizes are in projected pixels. */
 export function captionRows(box: ScreenBox, rows: readonly CaptionSize[], inline?: CaptionOption['inline'], blockEnd?: true): ScreenBox[] {
@@ -241,7 +308,7 @@ export function captionRows(box: ScreenBox, rows: readonly CaptionSize[], inline
 /** Candidate hit boxes. Keep the richer text if it fits near the disc. */
 export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space: CaptionSpace, places: readonly LabelPlace[], sun?: ScreenDisc): CaptionOption[] {
   const { width, height, blockers } = space
-  const { scale, name, biome, count, moon, twinOf } = metrics
+  const { scale, name, biome, count, moon, twinOf, wrap } = metrics
   if (screenDiscClearance(width, height, place) >= 0) return []
   const otherBodies: LabelPlace[] = []
   for (let i = 0; i < places.length; i++) {
@@ -265,13 +332,17 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
     return Math.min(discClearance(box, glare), boxClearance(ink, streak))
   }
   const clear: CaptionOption[] = [], bright: CaptionOption[] = []
+  const fallback: CaptionOption[] = []
   const bodyGap = moon ? MOON_CLEARANCE : 1
-  const alternatives: { content: CaptionContent; rows: CaptionSize[] }[] = [
+  const wrapped: CaptionOption[] = []
+  const alternatives: { content: CaptionContent; rows: readonly CaptionSize[]; wraps?: true }[] = [
     { content: 'full', rows: count ? [name, biome, count] : [name, biome] },
     ...(count ? [{ content: 'with-count' as const, rows: [name, count] }] : []),
     { content: 'name', rows: [name] },
+    // Last: the name alone in two lines, offered only behind every single-line place.
+    ...(wrap && !moon && !twinOf ? [{ content: 'name' as const, rows: wrap, wraps: true as const }] : []),
   ]
-  for (const { content, rows } of alternatives) {
+  for (const { content, rows, wraps } of alternatives) {
     const inkSizes = new Array<CaptionSize>(rows.length)
     let maxRowWidth = MIN_CAPTION_WIDTH * scale
     let totalRowHeight = 0
@@ -350,7 +421,9 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
           }
           if (!closeEnough) continue
           const solarGap = solarClearance(box, ink[0])
-          const option: Scored = { box, content, anchor, solarGap, ...alignment }
+          const centered = Math.abs((box.left + box.right) / 2 - place.x) <= 1
+          const side = !centered && (anchor === 'above' || anchor === 'below') ? `${anchor}-shifted` : anchor
+          const option: Scored = { box, content, anchor: side, solarGap, ...alignment }
           if (solarGap > 0) { out.push(option); pickedClear = true; break }
           brightOption ??= option
         }
@@ -398,6 +471,31 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
         [place.x + side, middleY + slide, 'right-shift-down'],
       ]))
     }
+    if (wraps) {
+      // Lowered and raised by a third and two thirds of a line, within the rule that keeps the
+      // name by its disc: a wrap beside a neighbour's name can then start off that name's row, so
+      // the two do not read as one (captionLayout prefers a staggered wrap where one is free).
+      const step = nameHeight / 3, corner = (place.radius + gap) / Math.SQRT2, slide = nameHeight, aboveY = anchors[1][1]
+      const lowY = place.y + corner, highY = place.y - corner - size.height
+      const left = place.x - corner - size.width / 2, right = place.x + corner + size.width / 2
+      for (const k of [1, 2]) {
+        const d = k * step
+        choices.push(...build([
+          [place.x, belowY + d, `below-drop${k}`], [left, lowY + d, `lower-left-drop${k}`], [right, lowY + d, `lower-right-drop${k}`],
+          [place.x - slide, belowY + d, `below-shift-left-drop${k}`], [place.x + slide, belowY + d, `below-shift-right-drop${k}`],
+          [place.x, aboveY - d, `above-rise${k}`], [left, highY - d, `upper-left-rise${k}`], [right, highY - d, `upper-right-rise${k}`],
+        ]))
+      }
+      // A wrapped name is a fallback, clear of the glare: captionLayout takes it only for a name
+      // that has no other place, so every ordinary placement is kept and returns once it is free.
+      for (const { solarGap, ...choice } of choices) {
+        const { box } = choice
+        if (solarGap <= 0 || wrapped.some(option => option.box.left === box.left && option.box.top === box.top &&
+          option.box.right === box.right && option.box.bottom === box.bottom)) continue
+        wrapped.push({ ...choice, anchor: `wrap-${choice.anchor}`, fallback: true, wrap: true })
+      }
+      continue
+    }
     for (const { solarGap, ...choice } of choices) {
       const { box } = choice
       if (moon && solarGap <= 0) continue
@@ -407,8 +505,59 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
         options.push(solarGap > 0 ? choice : { ...choice, inGlare: true })
       }
     }
+    if (content === 'name' && !clear.length && !moon && !twinOf) {
+      // Try compact, local rows below and above the limb. The whole name stays
+      // within one line of the globe, even at the furthest of the three offsets.
+      const furthest = nameHeight - 1.25
+      if (furthest > gap) {
+        const offsets = [gap, (gap + furthest) * 0.5, furthest]
+        for (const side of ['below', 'above'] as const) {
+          for (const [step, offset] of offsets.entries()) {
+            const top = side === 'below' ? place.y + place.radius + offset : place.y - place.radius - offset - size.height
+            const centers = fallbackCenters(place.x, top, size, space, otherBodies, glare, streak)
+            for (const [anchor, x] of centers.entries()) {
+              if (x === undefined || centers.indexOf(x) !== anchor) continue
+              const box = { left: x - size.width / 2, right: x + size.width / 2, top, bottom: top + size.height }
+              const blockEnd = side === 'above' ? true : undefined
+              const [ink] = captionRows(box, inkSizes, undefined, blockEnd)
+              if (discClearance(ink, place) <= nameHeight - 1) {
+                fallback.push({ box, content, anchor: `fallback-${side}-${step}-${anchor}`, fallback: true, blockEnd })
+              }
+            }
+          }
+        }
+      }
+    }
   }
-  return [...clear, ...bright]
+  // Keep glare avoidance and collision rules. Prefer a centered vertical relationship even
+  // when it needs a shorter caption, with off-axis placements still available in tight scenes.
+  if (!moon && !twinOf) {
+    clear.sort((a, b) => captionAnchorRank(a) - captionAnchorRank(b))
+    bright.sort((a, b) => captionAnchorRank(a) - captionAnchorRank(b))
+  }
+  return [...clear, ...bright, ...fallback, ...wrapped]
+}
+
+function captionAnchorRank(option: CaptionOption): number {
+  return option.anchor === 'below' ? 0 : option.anchor === 'above' ? 1
+    : /^(above|below)-shift/.test(option.anchor ?? '') ? 2 : 3
+}
+
+/**
+ * Whether a wrapped name's lines start off the row of every name close beside it (#747: CORECYNE
+ * level with MORIRION PRIME, a word space apart, read as one name). Close is within two of its
+ * lines across; off the row is half a line or more, by the tops of top-aligned names and the
+ * bottoms of names set to the foot of their box.
+ */
+function offTheirRows(option: CaptionOption, placed: Iterable<CaptionOption>): boolean {
+  const { box } = option, line = (box.bottom - box.top) / 2
+  for (const other of placed) {
+    const o = other.box
+    if (o.bottom < box.top || o.top > box.bottom || Math.max(o.left - box.right, box.left - o.right) > 2 * line) continue
+    const offset = option.blockEnd && other.blockEnd ? Math.abs(o.bottom - box.bottom) : Math.abs(o.top - box.top)
+    if (offset < line / 2) return false
+  }
+  return true
 }
 
 export interface CaptionCandidate {
@@ -424,8 +573,8 @@ const overlaps = (a: CaptionOption, b: CaptionOption): boolean => boxesOverlap(a
 export const captionKey = (option: CaptionOption): string => `${option.content}|${option.anchor ?? ''}|${option.inline ?? ''}|${option.blockEnd ? 1 : 0}`
 
 /**
- * Put each caption's previous decision first among its options, so a name keeps its side and
- * lines for as long as they remain valid (the owner, 26 November 2026: "graceful motion only").
+ * Keep a caption's previous decision first within its anchor preference, so a name keeps its side
+ * and lines while they remain valid (the owner, 26 November 2026: "graceful motion only").
  * Without this the first free option in a fixed order wins every frame, and a name at the edge
  * of a rule flips between sides as the planets orbit. An option it left becomes its first
  * choice again only once the one it holds stops working: that is the hysteresis.
@@ -436,7 +585,17 @@ export function preferPrevious(captions: readonly CaptionCandidate[], previous: 
     const index = key === undefined ? -1 : caption.options.findIndex(option => captionKey(option) === key)
     if (index <= 0) return caption
     const options = [...caption.options]; const [kept] = options.splice(index, 1)
-    return { ...caption, options: [kept, ...options] }
+    if (kept.fallback) {
+      const first = options.findIndex(option => option.fallback)
+      options.splice(first < 0 ? options.length : first, 0, kept)
+      return { ...caption, options }
+    }
+    if (caption.moon || caption.id.endsWith(':private')) return { ...caption, options: [kept, ...options] }
+    // Keep the current side within its rank. A safe centered position below the globe comes first.
+    const rank = captionAnchorRank(kept)
+    const insertion = options.findIndex(option => option.fallback || (!!option.inGlare === !!kept.inGlare && captionAnchorRank(option) >= rank))
+    options.splice(insertion < 0 ? options.length : insertion, 0, kept)
+    return { ...caption, options }
   })
 }
 
@@ -462,9 +621,9 @@ export function compactCaptionReturn(
  * other names. Every successful branch keeps all the earlier names, even if one loses a line.
  */
 export function captionLayout(captions: readonly CaptionCandidate[], reserved?: ReadonlyMap<string, ScreenBox>): Map<string, CaptionOption> {
-  const hitsReserved = (id: string, box: ScreenBox, sep: number): boolean => {
+  const hitsReserved = (id: string, box: ScreenBox, sep: number, moving?: string): boolean => {
     if (!reserved) return false
-    for (const [otherId, rbox] of reserved) if (otherId !== id && boxesOverlap(box, rbox, sep)) return true
+    for (const [otherId, rbox] of reserved) if (otherId !== id && otherId !== moving && boxesOverlap(box, rbox, sep)) return true
     return false
   }
   let placed = new Map<CaptionCandidate, CaptionOption>()
@@ -476,7 +635,7 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
     const free = (options: readonly CaptionOption[], clearOnly: boolean): CaptionOption | undefined => {
       for (let i = 0; i < options.length; i++) {
         const option = options[i]
-        if (clearOnly && option.inGlare) continue
+        if (option.fallback || (clearOnly && option.inGlare)) continue
         if (hitsReserved(caption.id, option.box, separation)) continue
         let overlap = false
         for (let j = 0; j < occupied.length; j++) {
@@ -493,6 +652,7 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
     let hasClear = false
     let hasGlare = false
     for (let i = 0; i < caption.options.length; i++) {
+      if (caption.options[i].fallback) continue
       if (caption.options[i].inGlare) hasGlare = true
       else hasClear = true
     }
@@ -505,6 +665,7 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
       const [next, ...rest] = pending
       if (!next) return current
       for (const option of next.options) {
+        if (option.fallback) continue
         if (clearOnly && option.inGlare && (next === caption || !placed.get(next)?.inGlare)) continue
         if (budget-- <= 0) return
         if (hitsReserved(next.id, option.box, CAPTION_SEPARATION)) continue
@@ -542,5 +703,32 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
   }
   const out = new Map<string, CaptionOption>()
   for (const [caption, option] of placed) out.set(caption.id, option)
+  // Fill a local gap. Rehome at most one neighbour if it can keep the same content
+  // and glare class. A reservation can remain until that neighbour's old name fades.
+  for (const caption of sorted) {
+    if (out.has(caption.id)) continue
+    const options = caption.options.filter(option => option.fallback)
+    if (!options.length) continue
+    const frees = options.filter(option => !hitsReserved(caption.id, option.box, CAPTION_SEPARATION)
+      && ![...out.values()].some(other => overlaps(option, other)))
+    // A wrapped name off its neighbours' rows where one is free; otherwise the first free place.
+    const free = frees.find(option => !option.wrap || offTheirRows(option, out.values())) ?? frees[0]
+    if (free) { out.set(caption.id, free); continue }
+    for (const option of options) {
+      const conflicts = [...out].filter(([, other]) => overlaps(option, other))
+      if (conflicts.length !== 1) continue
+      const [[neighborId, current]] = conflicts
+      const neighbor = sorted.find(other => other.id === neighborId)
+      if (!neighbor || neighbor.moon || current.fallback || hitsReserved(caption.id, option.box, CAPTION_SEPARATION, neighborId)) continue
+      const alternate = neighbor.options.find(alt => !alt.fallback && alt.content === current.content
+        && (!alt.inGlare || !!current.inGlare) && !overlaps(alt, option)
+        && !hitsReserved(neighborId, alt.box, CAPTION_SEPARATION)
+        && ![...out].some(([id, other]) => id !== neighborId && overlaps(alt, other)))
+      if (!alternate) continue
+      out.set(neighborId, alternate)
+      out.set(caption.id, option)
+      break
+    }
+  }
   return out
 }

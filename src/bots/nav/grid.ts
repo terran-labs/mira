@@ -147,6 +147,98 @@ const INV_TWO_FINE = 1 / (2 * FINE)
 const DX = [1, -1, 0, 0, 1, 1, -1, -1]
 const DZ = [0, 0, 1, -1, 1, -1, 1, -1]
 
+const OBS_TARGET_CELL = 32
+const OBS_MAX_GRID = 64
+const OBS_CELL_PAD = 1e-4
+
+interface ObstacleSpatialHash {
+  readonly gridN: number
+  readonly invCell: number
+  readonly starts: Int32Array
+  readonly items: Int32Array
+}
+
+function buildSpatialHash(
+  obs: readonly { x: number; z: number; r: number }[],
+  size: number,
+  halfSize: number,
+): ObstacleSpatialHash | null {
+  const len = obs.length
+  if (len === 0 || !(size > 0)) return null
+  const gridN = Math.max(1, Math.min(OBS_MAX_GRID, Math.ceil(size / OBS_TARGET_CELL)))
+  const invCell = gridN / size
+  const totalCells = gridN * gridN
+  const counts = new Int32Array(totalCells)
+
+  for (let i = 0; i < len; i++) {
+    const o = obs[i]
+    if (!(o.r > 0)) continue
+    const padR = o.r + OBS_CELL_PAD
+    if (padR * 2 >= size) {
+      for (let c = 0; c < totalCells; c++) counts[c]++
+      continue
+    }
+    const ox = o.x - Math.round(o.x / size) * size
+    const oz = o.z - Math.round(o.z / size) * size
+    const x0 = Math.floor((ox - padR + halfSize) * invCell)
+    const x1 = Math.floor((ox + padR + halfSize) * invCell)
+    const z0 = Math.floor((oz - padR + halfSize) * invCell)
+    const z1 = Math.floor((oz + padR + halfSize) * invCell)
+    const spanX = Math.min(gridN, x1 - x0 + 1)
+    const spanZ = Math.min(gridN, z1 - z0 + 1)
+    for (let dz = 0; dz < spanZ; dz++) {
+      let cz = (z0 + dz) % gridN
+      if (cz < 0) cz += gridN
+      const row = cz * gridN
+      for (let dx = 0; dx < spanX; dx++) {
+        let cx = (x0 + dx) % gridN
+        if (cx < 0) cx += gridN
+        counts[row + cx]++
+      }
+    }
+  }
+
+  const starts = new Int32Array(totalCells + 1)
+  let total = 0
+  for (let c = 0; c < totalCells; c++) {
+    starts[c] = total
+    total += counts[c]
+  }
+  starts[totalCells] = total
+  const items = new Int32Array(total)
+  const cursor = starts.subarray(0, totalCells).slice()
+
+  for (let i = 0; i < len; i++) {
+    const o = obs[i]
+    if (!(o.r > 0)) continue
+    const padR = o.r + OBS_CELL_PAD
+    if (padR * 2 >= size) {
+      for (let c = 0; c < totalCells; c++) items[cursor[c]++] = i
+      continue
+    }
+    const ox = o.x - Math.round(o.x / size) * size
+    const oz = o.z - Math.round(o.z / size) * size
+    const x0 = Math.floor((ox - padR + halfSize) * invCell)
+    const x1 = Math.floor((ox + padR + halfSize) * invCell)
+    const z0 = Math.floor((oz - padR + halfSize) * invCell)
+    const z1 = Math.floor((oz + padR + halfSize) * invCell)
+    const spanX = Math.min(gridN, x1 - x0 + 1)
+    const spanZ = Math.min(gridN, z1 - z0 + 1)
+    for (let dz = 0; dz < spanZ; dz++) {
+      let cz = (z0 + dz) % gridN
+      if (cz < 0) cz += gridN
+      const row = cz * gridN
+      for (let dx = 0; dx < spanX; dx++) {
+        let cx = (x0 + dx) % gridN
+        if (cx < 0) cx += gridN
+        items[cursor[row + cx]++] = i
+      }
+    }
+  }
+
+  return { gridN, invCell, starts, items }
+}
+
 export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}): GridNavigator {
   const maxExpansions = options.maxExpansions ?? MAX_EXPANSIONS
   let half = terrain.size / 2
@@ -154,6 +246,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   let nc = Math.floor((nf - 1) / 2)
   let ground = new Float32Array(nf * nf)
   let liquid = new Float32Array(nf * nf)
+  let obsBlocked = new Uint8Array(nf * nf)
   let road = new Uint8Array(nc * nc)
   let roadsReady = false
   /** Cells marked as road. With none, the heuristic needs no road discount. */
@@ -167,6 +260,8 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   let edgeCaches: { key: string; cost: Float32Array }[] = []
   let groundObs: { x: number; z: number; r: number; r2: number }[] | null = null
   let flyObs: { x: number; z: number; r: number; r2: number; topY: number }[] | null = null
+  let groundHash: ObstacleSpatialHash | null = null
+  let flyHash: ObstacleSpatialHash | null = null
   const heap = new NodeHeap()
   const lastQuery = { expansions: 0, capped: false }
 
@@ -177,6 +272,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     if (ground.length !== nf * nf) {
       ground = new Float32Array(nf * nf)
       liquid = new Float32Array(nf * nf)
+      obsBlocked = new Uint8Array(nf * nf)
     }
     if (road.length !== nc * nc) {
       road = new Uint8Array(nc * nc)
@@ -186,9 +282,12 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
       closed = new Uint32Array(nc * nc)
     }
     ground.fill(NaN)
+    obsBlocked.fill(0)
     edgeCaches = []
     groundObs = null
     flyObs = null
+    groundHash = null
+    flyHash = null
     road.fill(0)
     seen.fill(0)
     closed.fill(0)
@@ -246,16 +345,73 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     }
     groundObs = gOut
     flyObs = fOut
+    const size = terrain.size, halfSize = half
+    groundHash = buildSpatialHash(gOut, size, halfSize)
+    flyHash = buildSpatialHash(fOut, size, halfSize)
+    obsBlocked.fill(0)
+    if (gOut.length === 0 || !(size > 0)) return
+    // Pre-rasterize ground obstacles onto the fine lattice with exact toroidal wrap semantics
+    // so stand(fx, fz) runs in O(1) instead of scanning every static obstacle on each A* step.
+    for (let i = 0; i < gOut.length; i++) {
+      const o = gOut[i]
+      if (!(o.r > 0)) continue
+      if (o.r >= halfSize) {
+        for (let fz = 0; fz < nf; fz++) {
+          const z = -halfSize + fz * FINE
+          const dz = wrapDelta(z, o.z, size)
+          if (dz >= o.r || dz <= -o.r) continue
+          const dz2 = dz * dz
+          const row = fz * nf
+          for (let fx = 0; fx < nf; fx++) {
+            const x = -halfSize + fx * FINE
+            const dx = wrapDelta(x, o.x, size)
+            if (dx * dx + dz2 < o.r2) obsBlocked[row + fx] = 1
+          }
+        }
+        continue
+      }
+      const ox = o.x - Math.round(o.x / size) * size
+      const oz = o.z - Math.round(o.z / size) * size
+      for (let sz = -1; sz <= 1; sz++) {
+        const cz = oz + sz * size
+        if (cz + o.r < -halfSize || cz - o.r > halfSize) continue
+        const fz0 = Math.max(0, Math.floor((cz - o.r + halfSize) * INV_FINE))
+        const fz1 = Math.min(nf - 1, Math.ceil((cz + o.r + halfSize) * INV_FINE))
+        for (let sx = -1; sx <= 1; sx++) {
+          const cx = ox + sx * size
+          if (cx + o.r < -halfSize || cx - o.r > halfSize) continue
+          const fx0 = Math.max(0, Math.floor((cx - o.r + halfSize) * INV_FINE))
+          const fx1 = Math.min(nf - 1, Math.ceil((cx + o.r + halfSize) * INV_FINE))
+          for (let fz = fz0; fz <= fz1; fz++) {
+            const dz = cz - (-halfSize + fz * FINE)
+            if (dz >= o.r || dz <= -o.r) continue
+            const remSq = o.r2 - dz * dz
+            const row = fz * nf
+            for (let fx = fx0; fx <= fx1; fx++) {
+              const dx = cx - (-halfSize + fx * FINE)
+              if (dx * dx < remSq) obsBlocked[row + fx] = 1
+            }
+          }
+        }
+      }
+    }
   }
 
   function blockedByObstacle(x: number, z: number): boolean {
     if (groundObs === null) ensureObstacles()
+    const hash = groundHash
+    if (hash === null) return false
     const obs = groundObs!
-    const len = obs.length
-    if (len === 0) return false
     const size = terrain.size, halfSize = half
-    for (let i = 0; i < len; i++) {
-      const o = obs[i]
+    let cx = Math.floor((x + halfSize) * hash.invCell) % hash.gridN
+    if (cx < 0) cx += hash.gridN
+    let cz = Math.floor((z + halfSize) * hash.invCell) % hash.gridN
+    if (cz < 0) cz += hash.gridN
+    const cell = cz * hash.gridN + cx
+    const end = hash.starts[cell + 1]
+    const items = hash.items
+    for (let p = hash.starts[cell]; p < end; p++) {
+      const o = obs[items[p]]
       let dx = o.x - x
       if (dx > halfSize) { dx -= size; if (dx > halfSize) dx = wrapDelta(x, o.x, size) }
       else if (dx < -halfSize) { dx += size; if (dx < -halfSize) dx = wrapDelta(x, o.x, size) }
@@ -274,8 +430,8 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     const x = -half + fx * FINE
     const z = -half + fz * FINE
     if (!inside(x, z)) return false
-    if (L.mode !== LIQUID_IGNORED && blockedByObstacle(x, z)) return false
     const k = fz * nf + fx
+    if (L.mode !== LIQUID_IGNORED && obsBlocked[k] !== 0) return false
     if (ground[k] !== ground[k]) {
       ground[k] = terrain.heightAt(x, z)
       liquid[k] = liquidAt(x, z)
@@ -618,7 +774,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     const tops = new Float64Array(samples + 1)
     if (flyObs === null) ensureObstacles()
     const obs = flyObs!
-    const obsLen = obs.length
+    const fHash = flyHash
     const size = terrain.size, halfSize = half
     let lastFx = -1, lastFz = -1, lastSurfTop = -Infinity
     for (let s = 0; s <= samples; s++) {
@@ -640,18 +796,27 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
         lastSurfTop = surfTop
       }
       let top = lastSurfTop
-      for (let oi = 0; oi < obsLen; oi++) {
-        const o = obs[oi]
-        if (o.topY <= top) continue
-        let dx = o.x - sx
-        if (dx > halfSize) { dx -= size; if (dx > halfSize) dx = wrapDelta(sx, o.x, size) }
-        else if (dx < -halfSize) { dx += size; if (dx < -halfSize) dx = wrapDelta(sx, o.x, size) }
-        if (dx > o.r || dx < -o.r) continue
-        let dz = o.z - sz
-        if (dz > halfSize) { dz -= size; if (dz > halfSize) dz = wrapDelta(sz, o.z, size) }
-        else if (dz < -halfSize) { dz += size; if (dz < -halfSize) dz = wrapDelta(sz, o.z, size) }
-        if (dz > o.r || dz < -o.r) continue
-        if (dx * dx + dz * dz <= o.r2) top = o.topY
+      if (fHash !== null) {
+        let cx = Math.floor((sx + halfSize) * fHash.invCell) % fHash.gridN
+        if (cx < 0) cx += fHash.gridN
+        let cz = Math.floor((sz + halfSize) * fHash.invCell) % fHash.gridN
+        if (cz < 0) cz += fHash.gridN
+        const cell = cz * fHash.gridN + cx
+        const end = fHash.starts[cell + 1]
+        const items = fHash.items
+        for (let p = fHash.starts[cell]; p < end; p++) {
+          const o = obs[items[p]]
+          if (o.topY <= top) continue
+          let dx = o.x - sx
+          if (dx > halfSize) { dx -= size; if (dx > halfSize) dx = wrapDelta(sx, o.x, size) }
+          else if (dx < -halfSize) { dx += size; if (dx < -halfSize) dx = wrapDelta(sx, o.x, size) }
+          if (dx > o.r || dx < -o.r) continue
+          let dz = o.z - sz
+          if (dz > halfSize) { dz -= size; if (dz > halfSize) dz = wrapDelta(sz, o.z, size) }
+          else if (dz < -halfSize) { dz += size; if (dz < -halfSize) dz = wrapDelta(sz, o.z, size) }
+          if (dz > o.r || dz < -o.r) continue
+          if (dx * dx + dz * dz <= o.r2) top = o.topY
+        }
       }
       tops[s] = top
     }
@@ -675,8 +840,10 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   // ---- public -----------------------------------------------------------------------------
 
   function route(from: NavPoint, to: NavPoint, profile: NavProfile): Route | null {
+    if (!Number.isFinite(from.x) || !Number.isFinite(from.z) || !Number.isFinite(to.x) || !Number.isFinite(to.z)) return null
     if (profile.flies) return flyRoute(from, to, profile)
     if (!roadsReady) buildRoads()
+    if (groundObs === null) ensureObstacles()
     const L = limitsFor(profile)
     const start = snap(from.x, from.z, L)
     if (start < 0) return null
@@ -733,7 +900,10 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     dispose() { unsubscribe?.(); unsubscribeSea() },
     lastQuery,
     get memoryBytes() {
-      return edgeCaches.reduce((a, e) => a + e.cost.byteLength, 0) + ground.byteLength + liquid.byteLength + road.byteLength + g.byteLength + parent.byteLength + seen.byteLength + closed.byteLength
+      const hashBytes =
+        (groundHash ? groundHash.starts.byteLength + groundHash.items.byteLength : 0) +
+        (flyHash ? flyHash.starts.byteLength + flyHash.items.byteLength : 0)
+      return edgeCaches.reduce((a, e) => a + e.cost.byteLength, 0) + ground.byteLength + liquid.byteLength + obsBlocked.byteLength + hashBytes + road.byteLength + g.byteLength + parent.byteLength + seen.byteLength + closed.byteLength
     },
   }
 }

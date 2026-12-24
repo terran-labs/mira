@@ -11,10 +11,12 @@ import type { Channel } from '../shared/channel'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { CLOCK_MS, type Peer, Room } from './room'
-import { roomName } from './util'
+import { parseRequestUrl, roomName } from './util'
 import { logError, logEvent } from './log'
 import { CloudflareRealtime, voiceConfig } from './voiceProvider'
 import { isPublicBase, PRESENCE_TTL_MS, RoomRegistry } from './registry'
+import { PUBLIC_SEARCH_BODY_MAX } from '../shared/publicSearch'
+import { allowPublicSearch, publicSearchResponse, readSearchQuery } from './publicSearch'
 import { PresenceReporter } from './presenceReporter'
 import { LobbyPopulation } from './lobbyPopulation'
 import { cleanPublicWorldProposal, PublicWorldClaims, publicWorldReservation } from './publicWorldCreation'
@@ -38,6 +40,7 @@ function report(room: Room): void {
       const created = createdPublicRoom(r.room)
       if (created && !publicWorlds.canReport(r.room, r.players, r.held ?? 0, now)) return
       registry.report(r.room, r.players, now, r.recipeId, r.active, r.held, r.seed, r.nameSeed)
+      registry.reportPublicSearch(r.room, r.searchPrefixes, now, MAX_ROOM_PLAYERS)
       if (created && !registry.entry(r.room)) await publicWorlds.retire(r.room)
       population.report(r.room, r.populationKeys ?? [], now)
     })
@@ -83,11 +86,16 @@ const http = createServer((req, res) => {
     void publicWorldsRequest(req, res).catch(() => { if (!res.headersSent) res.writeHead(503); res.end() })
     return
   }
+  if (path === '/public-rooms' && req.method === 'POST') {
+    void publicSearchRequest(req, res).catch(() => { if (!res.headersSent) res.writeHead(503); res.end() })
+    return
+  }
   if (path === '/presence' || path === '/status' || path === '/public-rooms') {
     if (req.method !== 'GET') { res.writeHead(405, { allow: 'GET' }); res.end('GET only'); return }
   }
   if (path === '/public-rooms') {
-    const directory = registry.publicDirectory(new URL(req.url ?? '/', 'http://localhost').searchParams, Date.now(), MAX_ROOM_PLAYERS)
+    const url = parseRequestUrl(req.url)
+    const directory = url ? registry.publicDirectory(url.searchParams, Date.now(), MAX_ROOM_PLAYERS) : null
     if (directory === 'expired') { res.writeHead(409, { 'cache-control': 'no-store' }); res.end('public room ranking expired'); return }
     if (!directory) { res.writeHead(400); res.end('invalid public room query'); return }
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
@@ -100,9 +108,20 @@ const http = createServer((req, res) => {
     res.end(JSON.stringify({ ...registry.presence(now), population: population.snapshot(now) }))
     return
   }
+  if (path === '/ws') {
+    if (!allowedDevOrigin(req.headers.origin)) { req.resume(); res.writeHead(403); res.end('forbidden origin'); return }
+    req.resume()
+    res.writeHead(426, { 'content-type': 'text/plain' })
+    res.end('expected a websocket')
+    return
+  }
   // The Worker's analytics reports (/e). A dev server records none: take them and say nothing,
   // so a page's report on leaving is not a 404 in the browser's console.
-  if (path === '/e') { req.resume(); res.writeHead(204); res.end(); return }
+  if (path === '/e') {
+    req.resume()
+    if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }); res.end('POST only'); return }
+    res.writeHead(204); res.end(); return
+  }
   // The same answer the Worker gives at /status: counts only (held places are not connected).
   if ((req.url ?? '').split('?')[0] === '/status') {
     const live = [...rooms.values()].map((r) => r.playerCount - r.heldCount).filter((n) => n > 0)
@@ -128,25 +147,49 @@ function allowedDevOrigin(origin: string | undefined): boolean {
   }
 }
 
+async function publicSearchRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!allowedDevOrigin(req.headers.origin)) { req.resume(); res.writeHead(403); res.end(); return }
+  if (!allowPublicSearch(req.headers['x-mira-search-key'])) { req.resume(); res.writeHead(429); res.end(); return }
+  if (Number(req.headers['content-length'] ?? 0) > PUBLIC_SEARCH_BODY_MAX) { req.resume(); res.writeHead(400, { connection: 'close' }); res.end(); return }
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const data of req) {
+    const chunk = Buffer.isBuffer(data) ? data : Buffer.from(data)
+    size += chunk.byteLength
+    if (size > PUBLIC_SEARCH_BODY_MAX) { req.resume(); res.writeHead(400, { connection: 'close' }); res.end(); return }
+    chunks.push(chunk)
+  }
+  const query = readSearchQuery(Buffer.concat(chunks).toString('utf8'))
+  if (query === null) { res.writeHead(400); res.end(); return }
+  if (res.destroyed) return
+  const now = Date.now()
+  const players = registry.publicPlayerCandidates(query, now, MAX_ROOM_PLAYERS).flatMap(room =>
+    registry.publicPlayerHits(room, query, rooms.get(room)?.matchPublicSearch(query), now, MAX_ROOM_PLAYERS))
+  const result = publicSearchResponse(registry.searchPublicWorlds(query, now, MAX_ROOM_PLAYERS), players)
+  res.writeHead(result.status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+  res.end(await result.text())
+}
+
 async function publicWorldsRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const send = (status: number, body: unknown) => {
     res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
     res.end(JSON.stringify(body))
   }
   if (req.method === 'GET') {
-    const room = new URL(req.url ?? '/', 'http://localhost').searchParams.get('room') ?? ''
+    const room = parseRequestUrl(req.url)?.searchParams.get('room') ?? ''
     const world = publicWorlds.forGuest(room, Date.now())
     send(world ? 200 : 404, world)
     return
   }
-  if (req.method !== 'POST') { res.writeHead(405, { allow: 'GET, POST' }); res.end(); return }
-  if (!allowedDevOrigin(req.headers.origin)) { res.writeHead(403); res.end(); return }
+  if (req.method !== 'POST') { req.resume(); res.writeHead(405, { allow: 'GET, POST' }); res.end(); return }
+  if (!allowedDevOrigin(req.headers.origin)) { req.resume(); res.writeHead(403); res.end(); return }
+  if (Number(req.headers['content-length'] ?? 0) > 512) { req.resume(); res.writeHead(400, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }); res.end(JSON.stringify({ code: 'invalid-proposal' })); return }
   const chunks: Buffer[] = []
   let size = 0
   for await (const data of req) {
     const chunk = Buffer.isBuffer(data) ? data : Buffer.from(data)
     size += chunk.byteLength
-    if (size > 512) { send(400, { code: 'invalid-proposal' }); return }
+    if (size > 512) { req.resume(); res.writeHead(400, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }); res.end(JSON.stringify({ code: 'invalid-proposal' })); return }
     chunks.push(chunk)
   }
   let body: unknown
@@ -158,8 +201,8 @@ async function publicWorldsRequest(req: IncomingMessage, res: ServerResponse): P
 }
 
 http.on('upgrade', (req, socket, head) => {
-  const url = new URL(req.url ?? '/', 'http://localhost')
-  if (url.pathname !== '/ws' || !allowedDevOrigin(req.headers.origin)) {
+  const url = parseRequestUrl(req.url)
+  if (!url || url.pathname !== '/ws' || !allowedDevOrigin(req.headers.origin)) {
     socket.destroy()
     return
   }
@@ -221,8 +264,12 @@ function attach(ws: WebSocket, name: string, requireOccupied = false, created?: 
         const hello = isBinary ? null : parseJson<{ type?: unknown; v?: unknown; claim?: unknown }>(data.toString(), 'hello')
         if (hello?.type !== 'hello' || hello.v !== PROTOCOL_VERSION) { ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable'); return }
         openingWorld = true
-        const allowed = await publicWorlds.consume(name, hello.claim, Date.now())
-        openingWorld = false
+        let allowed = false
+        try {
+          allowed = await publicWorlds.consume(name, hello.claim, Date.now())
+        } finally {
+          openingWorld = false
+        }
         if (ws.readyState !== ws.OPEN) return
         if (!allowed || !created || Date.now() >= created.world.expiresAt) { ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable'); return }
         pendingWorld = false
@@ -241,7 +288,7 @@ function attach(ws: WebSocket, name: string, requireOccupied = false, created?: 
       keepClock(r)
     } catch (error) {
       logError('error', error, { where: 'message', room: r.tag })
-      throw error
+      if (ws.readyState === ws.OPEN) ws.close(1011, 'server error')
     }
   })
   ws.on('close', (code) => {
@@ -251,7 +298,9 @@ function attach(ws: WebSocket, name: string, requireOccupied = false, created?: 
     report(r)
     if (r.connectionCount === 0 && rooms.get(name) === r) {
       rooms.delete(name)
-      if (created) reporters.delete(name)
+      reporters.delete(name)
+      clearTimeout(holds.get(r))
+      holds.delete(r)
       stopClock(r, 'empty')
       logEvent('room_cleanup', { room: r.tag, reason: 'empty' })
     } else if (r.heldCount === r.connectionCount) {

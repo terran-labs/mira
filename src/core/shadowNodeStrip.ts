@@ -17,6 +17,7 @@ import type * as THREE from 'three/webgpu'
 
 interface ShadowMaterialLike {
   transparent?: boolean
+  alphaHash?: boolean
   alphaTest?: number
   alphaMap?: unknown
   alphaTestNode?: { isNode?: boolean } | null
@@ -44,11 +45,12 @@ const installedRenderers = new WeakSet<object>()
 
 /**
  * True when a material's fragment shader cannot affect depth-only shadow rasterization
- * (no transparency, alpha test, discard mask, opacity node, transmission, or custom shadow color).
+ * (no transparency, alpha hash, alpha test, discard mask, opacity node, transmission, or custom shadow color).
  */
 export function isStrictlyOpaqueShadowCaster(material: ShadowMaterialLike | null | undefined): boolean {
   if (!material) return false
   if (material.transparent) return false
+  if (material.alphaHash) return false
   if ((material.alphaTest ?? 0) > 0) return false
   if (material.alphaMap) return false
   if (material.alphaTestNode?.isNode) return false
@@ -65,11 +67,28 @@ export function installOpaqueShadowStrip(renderer: THREE.WebGPURenderer): void {
   if (installedRenderers.has(host)) return
   installedRenderers.add(host)
 
+  // Keep a stripped shadow view per Three.js cache entry instead of mutating entry.colorNode in place.
+  // Toggling transparent or alphaTest without incrementing material.version still sees Three's original colorNode.
+  const strippedEntries = new WeakMap<ShadowNodesCacheEntry, ShadowNodesCacheEntry>()
   const origGetShadowNodes = host._getShadowNodes
   host._getShadowNodes = function strippedGetShadowNodes(this: ShadowNodeRendererLike, material: ShadowMaterialLike): ShadowNodesCacheEntry {
     const entry = origGetShadowNodes.call(this, material)
     if (entry && entry.colorNode !== null && isStrictlyOpaqueShadowCaster(material)) {
-      entry.colorNode = null
+      let stripped = strippedEntries.get(entry)
+      if (!stripped) {
+        stripped = {
+          version: entry.version,
+          colorNode: null,
+          depthNode: entry.depthNode,
+          positionNode: entry.positionNode,
+        }
+        strippedEntries.set(entry, stripped)
+      } else {
+        stripped.version = entry.version
+        stripped.depthNode = entry.depthNode
+        stripped.positionNode = entry.positionNode
+      }
+      return stripped
     }
     return entry
   }

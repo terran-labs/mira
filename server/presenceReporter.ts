@@ -10,6 +10,7 @@ export interface RoomPresenceReport {
   recipeId: RecipeId | null
   channel?: string
   populationKeys?: readonly string[]
+  searchPrefixes?: readonly string[]
   seed?: number | boolean | null
   nameSeed?: number | boolean
 }
@@ -46,7 +47,7 @@ export class PresenceReporter {
   report(report: RoomPresenceReport, seed: unknown): Promise<void> {
     // The room sorts its keys, so swaps at unchanged headcount trigger a report.
     const core = JSON.stringify([report.players, report.held ?? 0, report.recipeId, seed])
-    this.latest = { report: { ...report }, core, active: JSON.stringify([report.active, report.populationKeys]) }
+    this.latest = { report: { ...report }, core, active: JSON.stringify([report.active, report.populationKeys, report.searchPrefixes]) }
     if (this.running) return this.running
     if (this.now() < this.retryAt || !this.due(this.latest)) return Promise.resolve()
     this.running = this.flush().finally(() => { this.running = null })

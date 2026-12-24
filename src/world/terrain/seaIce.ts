@@ -9,7 +9,7 @@
  * Inland Alpine ice uses the same material and friction with its own clipped surfaces.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, cameraPosition, color, dot, float, mix, positionLocal, positionWorld, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, abs, attribute, cameraPosition, color, dot, float, mix, positionLocal, positionWorld, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { params } from '../../../shared/params'
 import { longFrames } from '../../core/longFrames'
@@ -19,6 +19,10 @@ import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
 import { clipmapNodes } from '../water/clipmap'
 import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from './surfaceLook'
+import { SHORE_REACH, SHORE_ROUGHNESS, SHORE_SNOW } from './iceShore'
+import { ZONE_WIND } from './elevationZones'
+import { resolvedQualityProfile } from '../../core/quality'
+import { shadeAt } from './seamShift'
 
 /** Grip of a tyre or a body on the ice sheet: the heightfield's is 1. */
 export const SEA_ICE_FRICTION = 0.06
@@ -42,10 +46,13 @@ export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, cen
   const spanStart = longFrames.start()
   try {
     longFrames.event('terrain.collider.ice')
+    const cx = Number.isFinite(centreX) ? centreX : 0
+    const cz = Number.isFinite(centreZ) ? centreZ : 0
+    const y = Number.isFinite(level) ? level : 0
     const extent = (data.resolution - 1 + 2 * COLLIDER_MARGIN) * data.cell
     return world.createCollider(
       RAPIER.ColliderDesc.cuboid(extent / 2, SLAB, extent / 2)
-        .setTranslation(centreX, level - SLAB, centreZ)
+        .setTranslation(cx, y - SLAB, cz)
         .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
         .setFriction(SEA_ICE_FRICTION),
     )
@@ -193,8 +200,46 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
     })
     return vec2(c, g)
   })().toVar()
-  const cracks = cracksAndGrain.x
   const grain = cracksAndGrain.y
+  const shore = attribute('iceShore', 'vec2')
+  // The last participating sea ring fades out as it collapses onto the
+  // offshore grid. Inland shores stay visible in the high orbit camera.
+  const strength = select(isClipmap.greaterThan(0.5),
+    float(1).sub(smoothstep(4, 8, grid.fadeCell)), float(1)).toVarying('vIceShoreFade')
+  const mobile = resolvedQualityProfile() === 'mobile'
+  const margin = Fn(() => {
+    const out = vec3(0).toVar()
+    const d = shore.x.mul(SHORE_REACH).max(0).toVar()
+    If(d.lessThan(6).and(strength.greaterThan(0)), () => {
+      const q = shadeAt(positionWorld).xz
+      const u = dot(q, vec2(...ZONE_WIND)), v = dot(q, vec2(-ZONE_WIND[1], ZONE_WIND[0]))
+      const gust = fastNoise3(vec3(u.mul(0.125), v.mul(0.36), 14.5)).toVar()
+      // The existing grain already fades with distance. Avoid a second
+      // close noise octave on phones and beyond the near detail range.
+      const fleck = grain.mul(13).toVar()
+      if (!mobile) If(near.greaterThan(0), () => {
+        fleck.addAssign(fastNoise3(vec3(q.mul(5.3), 31.7)).mul(near).mul(0.38))
+      })
+      // Long wind streaks survive the loss of near grain in the orbit view.
+      // Break the edge over tens of metres, independently of the bank slope.
+      const tongue = float(0).toVar()
+      If(isClipmap.lessThan(0.5), () => {
+        const drift = fastNoise3(vec3(u.mul(0.043), v.mul(0.118), 68.7))
+        tongue.assign(smoothstep(-0.32, 0.38, drift.add(shore.y.mul(0.26))))
+      })
+      const width = shore.y.mul(3.3).add(gust.mul(5.2)).add(fleck.mul(1.7)).add(1.3)
+        .add(tongue.mul(3)).clamp(0.25, 5.8).toVar()
+      const cover = shore.y.mul(0.7).add(0.3).max(tongue)
+      const powder = float(1).sub(smoothstep(width.mul(0.23), width, d)).mul(cover)
+      const frostWidth = gust.mul(2.3).add(fleck).add(1.45).add(tongue.mul(2.3)).clamp(0.32, 4.9)
+      const frost = float(1).sub(smoothstep(0.08, frostWidth, d))
+      const contact = float(1).sub(smoothstep(0.06, 0.62, d))
+      out.assign(vec3(frost, powder.max(contact), fleck.mul(float(1).sub(contact))).mul(strength))
+    })
+    return out
+  })().toVar()
+  const burial = margin.x.max(margin.y).toVar()
+  const cracks = cracksAndGrain.x.mul(float(1).sub(burial).pow2())
   const iceSurface = (Fn((_: unknown[], builder: THREE.NodeBuilder) => {
     if (useShaderF16(builder)) {
       enableF16(builder)
@@ -209,9 +254,11 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
     const rough = mix(float(0.42), float(0.12), scour).add(ridge.mul(0.35)).add(cracks.mul(0.3))
     return vec4(col, rough)
   })() as THREE.Node<'vec4'>).toVar()
-  material.colorNode = iceSurface.xyz
+  const cloudy = vec3(0.58, 0.72, 0.83).add(margin.z.mul(0.17))
+  const packed = vec3(...SHORE_SNOW).add(margin.z.mul(0.105))
+  material.colorNode = mix(mix(iceSurface.xyz, cloudy, margin.x), packed, margin.y)
   // Polished blue ice is smooth and catches the sun; ridges and cracks are rough.
-  material.roughnessNode = iceSurface.w
+  material.roughnessNode = mix(iceSurface.w, mix(0.43, SHORE_ROUGHNESS, margin.y), burial)
   // Sea ice glows pale where the sun skims it (issue 430). Nothing with terrain.subsurfaceLook off.
   useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true)
   return material

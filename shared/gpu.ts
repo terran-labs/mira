@@ -60,7 +60,8 @@ const RE_MULTI_WS = /\s+/g
  * characters of [A-Za-z0-9 +-]; '' when nothing usable is left.
  */
 export function gpuFamily(raw: string | null | undefined): string {
-  let s = (raw ?? '').trim()
+  const text = typeof raw === 'string' ? (raw.length > 512 ? raw.slice(0, 512) : raw) : ''
+  let s = text.trim()
   const angle = RE_ANGLE.exec(s)
   if (angle) s = angle[2]
   s = s
@@ -95,8 +96,9 @@ export function featureCodes(features: Iterable<string> | null | undefined): str
   if (!features) return ''
   const out = new Set<string>()
   for (const f of features) {
-    const code = GPU_FEATURES[f]
-    if (code) out.add(code)
+    if (typeof f === 'string' && Object.prototype.hasOwnProperty.call(GPU_FEATURES, f)) {
+      out.add(GPU_FEATURES[f])
+    }
   }
   return out.size ? [...out].sort().join(',') : ''
 }

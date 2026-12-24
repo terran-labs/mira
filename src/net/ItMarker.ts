@@ -15,6 +15,7 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, float, min, mix, normalView, positionViewDirection, uniform, vec3, vec4 } from 'three/tsl'
 import type { Game, System } from '../core/Game'
+import { retire } from '../core/retire'
 import type { Vehicle } from '../vehicles/Vehicle'
 import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
 import { hotExposureDim } from '../vehicles/skins/hotExposure'
@@ -204,10 +205,13 @@ export class ItMarker implements System {
     this.mesh.visible = false
     registerAcrossWater(this.mesh, 'origin')
     game.scene.add(this.mesh)
+    // Left out of filmed shots (Game.hideInCapture, issue 535).
+    if (typeof game.hideInCapture === 'function') this.unhide.push(game.hideInCapture(this.mesh))
   }
 
   update(dt: number): void {
-    this.t += dt
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    this.t += safeDt
     const v = this.target
     if (!v) {
       if (this.mesh.visible) this.mesh.visible = false
@@ -234,7 +238,7 @@ export class ItMarker implements System {
       const h = Math.max(1, el.height || el.clientHeight), w = Math.max(1, el.width || el.clientWidth)
       this.probePosX = p.x; this.probePosY = p.y; this.probePosZ = p.z
       this.probeAspectHalf = w / (2 * h)
-      const clear = this.own = stepOwnMarker(this.own, localMarkerLift(horizontal, rise, camera.fov) + bob, ownMarkerClear.value, this.ownProbe, dt)
+      const clear = this.own = stepOwnMarker(this.own, localMarkerLift(horizontal, rise, camera.fov) + bob, ownMarkerClear.value, this.ownProbe, safeDt)
       lift = clear.lift; opacity = clear.opacity; beam = clear.beam
     } else this.own = null
     this.fade.value = opacity; this.beam.value = beam
@@ -246,9 +250,22 @@ export class ItMarker implements System {
     this.dim.value = hotExposureDim(this.game.renderer.toneMappingExposure)
   }
 
+  /** Expose the hidden marker mesh to startup and quality precompilation so Explore -> Tag builds zero late shaders (#408). */
+  precompileMeshes(): Iterable<THREE.Mesh> {
+    return [this.mesh]
+  }
+
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return [this.mesh]
+  }
+
+  /** Unregisters from Game.hideInCapture, called in dispose. */
+  private readonly unhide: (() => void)[] = []
   dispose(): void {
+    for (const off of this.unhide.splice(0)) off()
     unregisterAcrossWater(this.mesh)
     this.game.scene.remove(this.mesh)
+    retire(this.mesh)
     this.mesh.geometry.dispose()
     ;(this.mesh.material as THREE.Material).dispose()
   }

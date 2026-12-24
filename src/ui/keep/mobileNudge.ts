@@ -158,14 +158,15 @@ export function mountMobileNudge(parent: HTMLElement, opts: MobileNudgeOptions):
     prompting = true
     lastModeMask = -1
     sync()
-    const outcome = await controller.prompt()
-    prompting = false
-    lastModeMask = -1
-    if (outcome === 'accepted') {
-      sync()
-      return
+    try {
+      await controller.prompt()
+    } catch {
+      // Prompt failure still restores the button cleanly.
+    } finally {
+      prompting = false
+      lastModeMask = -1
+      if (!disposed) sync()
     }
-    sync()
   }, { signal: abort.signal })
 
   dismissBtn.addEventListener('click', () => {

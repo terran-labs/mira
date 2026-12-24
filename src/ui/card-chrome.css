@@ -22,50 +22,87 @@
   --rule-line: rgb(232 232 232 / .22);
   --rule: linear-gradient(90deg, transparent, var(--rule-line) 20%, var(--rule-line) 80%, transparent);
   --control-hover-outline: 1px solid rgb(255 255 255 / .68);
+  --card-close-size: 48px;
 }
 
 /* ---- Close: a bare, larger X (.card-close; markup CARD_CLOSE in cardClose.ts) ----
-   White, no fill and no edge at rest, a 44 px target and the shared keyboard ring. Under the
+   White, no fill and no edge at rest, a 48 px target and the shared keyboard ring. Under the
    pointer and when pressed the X itself grows bolder and brighter (the owner, 23 November 2026:
    "a bolder or generally more prominent X on hover rather than actually circling the full
    button"): a heavier stroke, full white, a touch larger, eased over 120 ms. The button's box never
    changes, so nothing moves. A soft shadow under the strokes keeps it legible over a bright sky. */
 html .mira-shell.exploration-ui button.card-close {
   display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box;
-  width: 44px; height: 44px; min-width: 44px; min-height: 44px; margin: 0; padding: 0;
+  width: var(--card-close-size); height: var(--card-close-size);
+  min-width: var(--card-close-size); min-height: var(--card-close-size); margin: 0; padding: 0;
   border: 0; border-radius: var(--glass-control-radius, 24px); background: transparent; box-shadow: none;
   -webkit-backdrop-filter: none; backdrop-filter: none; text-shadow: none;
-  color: #fff; cursor: pointer; outline: 1px solid transparent; outline-offset: -1px;
-  transition: outline-color .12s ease;
+  color: #fff; cursor: pointer; outline: none; outline-width: 0;
 }
 html .mira-shell.exploration-ui button.card-close::before, html .mira-shell.exploration-ui button.card-close::after { content: none; }
-html .mira-shell.exploration-ui button.card-close svg { width: 22px; height: 22px; flex: none; overflow: visible; color: rgb(255 255 255 / .86); filter: drop-shadow(0 0 3px rgb(0 0 0 / .45)); transition: color .12s ease, scale .12s ease; }
-html .mira-shell.exploration-ui button.card-close path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; transition: stroke-width .12s ease; }
-html .mira-shell.exploration-ui button.card-close:is(:hover, :active) { outline-color: transparent; background: transparent; box-shadow: none; border-color: transparent; }
+/* A card's X is drawn at the size it had before 16 December (#747): a 22 px icon whose X spanned 12
+   of its 24 units (28 px on touch screens), stroke 2 units. The shared path now spans 14 units
+   (cardClose.ts, for the lobby sheets' larger X), so the icon is 12/14 of that size and its stroke
+   7/6 as many units, which draws the same X at the same weight. The 48 px target stays. The lobby
+   sheets (Welcome, Keep Mira, Updates) keep their larger X (lobby-sheet.css). */
+html .mira-shell.exploration-ui button.card-close svg { width: calc(22px * 12 / 14); height: calc(22px * 12 / 14); flex: none; overflow: visible; color: rgb(255 255 255 / .86); filter: drop-shadow(0 0 3px rgb(0 0 0 / .45)); transition: color .12s ease, scale .12s ease; }
+html .mira-shell.exploration-ui button.card-close path { fill: none; stroke: currentColor; stroke-width: 2.333; stroke-linecap: round; transition: stroke-width .12s ease; }
+html .mira-shell.exploration-ui.has-touch button.card-close svg { width: calc(28px * 12 / 14); height: calc(28px * 12 / 14); }
+@media (pointer: coarse) { html .mira-shell.exploration-ui button.card-close svg { width: calc(28px * 12 / 14); height: calc(28px * 12 / 14); } }
+html .mira-shell.exploration-ui button.card-close:is(:hover, :active) { background: transparent; box-shadow: none; border-color: transparent; }
 html .mira-shell.exploration-ui button.card-close:is(:hover, :active) svg { color: #fff; scale: 1.08; }
-html .mira-shell.exploration-ui button.card-close:is(:hover, :active) path { stroke-width: 2.9; }
+html .mira-shell.exploration-ui button.card-close:is(:hover, :active) path { stroke-width: 3.383; }
 @media (prefers-reduced-motion: reduce) {
   html .mira-shell.exploration-ui button.card-close :is(svg, path) { transition: none; }
 }
-html .mira-shell.exploration-ui button.card-close:focus-visible { outline: 2px solid white; outline-offset: 1px; }
-/* Focus moved to the X by a sheet opening is keyboard focus only when the last input was a key
-   (cardClose.ts trackFocusModality): after a click or tap, or before any input at all, no ring.
-   Opened from the keyboard, or after any key, the ring shows. */
-html:not([data-focus-by="keyboard"]) .mira-shell.exploration-ui button.card-close:focus-visible { outline-color: transparent; }
+/* Modal X close buttons and icon-only dismiss/quick controls never display a focus ring (#803). */
+html button.card-close:is(:focus, :focus-visible),
+html .mira-shell :is(
+  button.card-close,
+  button.lobby-close,
+  button.report-close,
+  button.pp-close,
+  button.wi-card-close,
+  button.panels-close,
+  button.about-back,
+  button.update-dismiss,
+  button.keep-nudge-dismiss,
+  button.rail-search-clear,
+  .lobby-quick-controls > button
+):is(:focus, :focus-visible),
+html[data-focus-by="keyboard"] .mira-shell :is(
+  button.card-close,
+  button.lobby-close,
+  button.report-close,
+  button.pp-close,
+  button.wi-card-close,
+  button.panels-close,
+  button.about-back,
+  button.update-dismiss,
+  button.keep-nudge-dismiss,
+  button.rail-search-clear,
+  .lobby-quick-controls > button
+):is(:focus, :focus-visible) {
+  outline: none !important;
+  outline-width: 0 !important;
+  box-shadow: none !important;
+}
+html .mira-shell :is(dialog, [role="dialog"]):is(:focus, :focus-visible) {
+  outline: none !important;
+  outline-width: 0 !important;
+}
 /* The in-play guide's header: the X at the right of the title row. */
 html .mira-shell.exploration-ui .in-play-about > header .card-close { margin: -4px -12px -4px 0; }
+@media (max-width: 600px), (max-height: 550px) {
+  html .mira-shell.exploration-ui .in-play-about > header .card-close { margin-right: 0; }
+}
+/* Modal dialogs (Vehicle Switcher, Color Palette, Creator Portal): align the X glyph with the content right edge (#758). */
+html .mira-shell.exploration-ui dialog.modal-card > header .card-close { margin: -10px -12px -10px 0; }
 /* The lobby Settings card: the X sits in the header's right corner, level with the title. */
 html .mira-shell.exploration-ui .lobby-settings .lobby-settings-head .card-close { margin: -4px -2px -4px 0; }
 
 /* A panel's own X shows only on a phone with that panel alone on screen (phone-panels.css). */
 html .mira-shell.exploration-ui .world-inspector .wi-card > button.wi-card-close { display: none; }
-/* Touch screens: a bigger X and a 48 px target (the owner, 22 November 2026). */
-html .mira-shell.exploration-ui.has-touch button.card-close { width: 48px; height: 48px; min-width: 48px; min-height: 48px; }
-html .mira-shell.exploration-ui.has-touch button.card-close svg { width: 28px; height: 28px; }
-@media (pointer: coarse) {
-  html .mira-shell.exploration-ui button.card-close { width: 48px; height: 48px; min-width: 48px; min-height: 48px; }
-  html .mira-shell.exploration-ui button.card-close svg { width: 28px; height: 28px; }
-}
 
 /* ---- The Glass section: Style and Tint, each label at the left and its control beside it ---- */
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.glass-style-row, html .mira-shell .world-inspector .wi-row.glass-style-row {
@@ -88,6 +125,9 @@ html .mira-shell.exploration-ui .world-inspector :is(.wi-seg, .wi-vehicle-picker
 }
 html .mira-shell.exploration-ui .world-inspector .wi-vehicle-picker { justify-content: flex-start; }
 html .mira-shell.exploration-ui .world-inspector :is(.wi-seg, .glass-stops) { justify-content: flex-end; }
+/* Preserve 12 px vertical row-gap between wrapped segmented rows (outranking theme-halo.css's
+   gap: 2px 4px) so adjacent 32 px pills + 6 px ::after overhangs keep full 44 px touch targets. */
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-seg { row-gap: 12px; }
 html .mira-shell.exploration-ui .world-inspector .wi-cards :is(.wi-seg > button, .wi-vehicle-option, .glass-stops > button) {
   position: relative; flex: 0 0 auto; box-sizing: border-box; min-width: 0; width: auto; height: 32px; min-height: 32px; margin: 0; padding: 0 12px;
   font: 400 13px/1 system-ui, sans-serif; letter-spacing: .02em; color: var(--s3-ink); text-decoration: none; white-space: nowrap;
@@ -108,6 +148,9 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards :is(.wi-seg > button,
    first). */
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-choice {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px;
+  /* Preserve the 6 px top/bottom touch-target overhang of .wi-seg > button::after (32 + 12 = 44 px)
+     inside the row's content-visibility paint boundary when wrapped below the label. */
+  padding-block: 6px;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-choice > .wi-label { flex: 1 1 7em; min-width: 0; }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-choice > .wi-seg { flex: 0 1 auto; margin-left: auto; }
@@ -150,7 +193,7 @@ html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialo
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button)::after {
   inset: 0;
 }
-html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button):hover:not(.is-on, [aria-checked="true"], [aria-pressed="true"], :disabled, [aria-disabled="true"]) {
+html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button):hover:not(.is-on, [aria-checked="true"], [aria-pressed="true"], :disabled, [aria-disabled="true"], :focus-visible) {
   background: rgb(255 255 255 / .08); border-color: rgb(255 255 255 / .52); outline-color: transparent;
 }
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button):is(.is-on, [aria-checked="true"], [aria-pressed="true"]) {
@@ -169,12 +212,16 @@ html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialo
   outline: 1px solid transparent; outline-offset: -1px; color: var(--s3-ink);
   text-shadow: none; filter: none;
 }
-html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) .wi-config-picker > .wi-config-option:hover:not([aria-checked="true"]) {
+html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) .wi-config-picker > .wi-config-option:hover:not([aria-checked="true"], :focus-visible) {
   background: rgb(255 255 255 / .08); border-color: rgb(255 255 255 / .52); outline-color: transparent;
 }
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) .wi-config-picker > .wi-config-option[aria-checked="true"] {
   background: rgb(255 255 255 / .22); border-color: rgb(255 255 255 / .88);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22); color: white; font-weight: 500; outline-color: transparent;
+}
+/* Keep crisp 2px keyboard focus outlines across vehicle, config, and Game mode pills in both the Game card and Vehicle Switcher (#760). */
+html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button, .wi-config-picker > .wi-config-option):focus-visible {
+  outline: 2px solid white; outline-offset: 2px;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-seg > button svg {
   flex: 0 0 auto; width: 16px; height: 16px; fill: currentColor; opacity: .9;
@@ -240,7 +287,7 @@ html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialo
 .mira-shell.exploration-ui .world-inspector .rail-search-clear > svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 /* Only while the field has text: the placeholder showing means it is empty, however it got so. */
 .mira-shell.exploration-ui .world-inspector .rail-command > input.wi-search:placeholder-shown ~ .rail-search-end > .rail-search-clear { display: none; }
-.mira-shell.exploration-ui .world-inspector .rail-search-clear:focus-visible { outline: 1px solid var(--s3-accent-2); outline-offset: -4px; }
+.mira-shell.exploration-ui .world-inspector .rail-search-clear:is(:focus, :focus-visible) { outline: none; box-shadow: none; color: #fff; }
 
 /* ---- The shared tooltip: moved to src/ui/tooltip.css (cards-round-3), which tooltip.ts loads. ---- */
 
@@ -250,6 +297,22 @@ html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialo
    wraps centred when it does not fit (the owner: "those should be centered rather than
    left-aligned"). Label-and-control rows and the full-width vehicle picker are not action rows. */
 html .mira-shell .world-inspector .card-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
+html .mira-shell.exploration-ui.has-touch .world-inspector .card-actions > button.panel-action:not([hidden]) {
+  height: auto; min-height: var(--wi-hit, 44px); min-width: var(--wi-hit, 44px);
+  padding: 8px 14px; border-radius: var(--glass-control-radius, 24px);
+}
+html .mira-shell.exploration-ui.has-touch .world-inspector .card-actions > button.panel-action:not([hidden])::after {
+  content: none;
+}
+@media (pointer: coarse) {
+  html .mira-shell.exploration-ui .world-inspector .card-actions > button.panel-action:not([hidden]) {
+    height: auto; min-height: var(--wi-hit, 44px); min-width: var(--wi-hit, 44px);
+    padding: 8px 14px; border-radius: var(--glass-control-radius, 24px);
+  }
+  html .mira-shell.exploration-ui .world-inspector .card-actions > button.panel-action:not([hidden])::after {
+    content: none;
+  }
+}
 
 /* ---- The accordion arrow (accordionArrow.ts): one chevron that turns as its section opens ----
    Right when closed, down when open, turned about its own centre so nothing slides sideways. */

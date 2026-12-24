@@ -139,7 +139,12 @@ describe('one lamp pose for every view of a headlight', () => {
     const rig = new ReyRig()
     try {
       rig.object.updateMatrixWorld(true)
-      const box = new T.Box3().setFromObject(rig.object)
+      // Inactive detail levels include the folded-away deck. Only the visible
+      // rider should determine how far the lamp sits from the front of the suit.
+      const box = new T.Box3()
+      rig.object.traverseVisible(part => {
+        if (part instanceof T.Mesh) box.expandByObject(part, true)
+      })
       // Within Rey's torso/shoulder width, vertical body span, and flush with Rey's front face (not Buggy z = -1.74).
       expect(rey.x).toBeGreaterThan(0)
       expect(rey.x).toBeLessThan(0.315)

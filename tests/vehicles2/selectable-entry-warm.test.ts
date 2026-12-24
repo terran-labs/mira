@@ -75,13 +75,13 @@ describe('selectable cold-entry warming (#151)', () => {
     params.set(newTrucks.def.id, initialTrucks)
   })
 
-  it('skips Cyber and Rey during non-admin entry warm while keeping Omega, track pods, and on-demand remote creation', async () => {
+  it('warms Cyber beside Omega and skips Rey during non-admin entry warm, keeping track pods and on-demand remote creation', async () => {
     params.set(newTrucks.def.id, 1)
     setCreatorSession(false)
     expect(isVehicleAvailable('cyber')).toBe(true)
     expect(isVehicleAvailable('rey')).toBe(true)
     expect(isVehicleSelectable('omega')).toBe(true)
-    expect(isVehicleSelectable('cyber')).toBe(false)
+    expect(isVehicleSelectable('cyber')).toBe(true)
     expect(isVehicleSelectable('rey')).toBe(false)
 
     const factory = stubBrowserSkins()
@@ -95,7 +95,7 @@ describe('selectable cold-entry warming (#151)', () => {
     try {
       cacheSystem.prefetchEntryFleet?.()
       expect(swapper.cached('omega', 0)).toBeDefined()
-      expect(swapper.cached('cyber', 0)).toBeUndefined()
+      expect(swapper.cached('cyber', 0)).toBeDefined()
 
       const playerKeys: string[] = []
       await cacheSystem.warmEntryFleet!({
@@ -106,14 +106,13 @@ describe('selectable cold-entry warming (#151)', () => {
       expect(playerKeys).toContain('player:buggy')
       expect(playerKeys).toContain('player:jet')
       expect(playerKeys).toContain('player:hovercraft')
-      expect(playerKeys).not.toContain('player:cyber')
+      expect(playerKeys).toContain('player:cyber')
       expect(playerKeys).not.toContain('player:rey')
-      expect(swapper.cached('cyber', 0)).toBeUndefined()
       expect(swapper.cached('rey', 0)).toBeUndefined()
 
       const cpuLabels: string[] = []
       await cacheSystem.warmCpuDuringBatch!(async label => { if (label) cpuLabels.push(label) })
-      expect(cpuLabels).not.toContain('Warming Cyber tyres')
+      expect(cpuLabels).toContain('Warming Cyber tyres')
       expect(cpuLabels).toContain('Warming Omega tyres')
       expect(cpuLabels).toContain('Warming track pods')
 
@@ -123,10 +122,10 @@ describe('selectable cold-entry warming (#151)', () => {
         draw: (_kind, _root, key) => { if (key) botKeys.push(key) },
       })
       expect(botKeys).toContain('bot:omega:near')
-      expect(botKeys).not.toContain('bot:cyber:near')
+      expect(botKeys).toContain('bot:cyber:near')
       expect(botKeys).not.toContain('bot:rey:near')
 
-      // Remote admin craft still build cleanly on demand via isVehicleAvailable.
+      // Remote craft still build cleanly on demand via isVehicleAvailable (admin-only Rey included).
       const remoteCyber = vehicles.createVehicle(w.game, w.terrain, 'cyber', new T.Vector3(10, 2, 0), 0)
       const remoteRey = vehicles.createVehicle(w.game, w.terrain, 'rey', new T.Vector3(20, 2, 0), 0)
       try {
@@ -145,7 +144,7 @@ describe('selectable cold-entry warming (#151)', () => {
     }
   })
 
-  it('still warms Cyber and Rey across swapper, treadWarm, and BotRenderWarm for authenticated creator sessions', async () => {
+  it('warms Cyber and admin-only Rey across swapper, treadWarm, and BotRenderWarm for authenticated creator sessions', async () => {
     params.set(newTrucks.def.id, 1)
     setCreatorSession(true)
     expect(isVehicleSelectable('cyber')).toBe(true)

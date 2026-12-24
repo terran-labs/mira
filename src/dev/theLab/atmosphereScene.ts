@@ -8,6 +8,7 @@
 import * as T from 'three/webgpu'
 import { attribute, uniform } from 'three/tsl'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { params } from '../../../shared/params'
 import {
   aerialMie,
@@ -537,14 +538,17 @@ export async function createAtmosphereScene(
     wetGeom.setIndex(wet)
     wetGeom.computeVertexNormals()
 
-    terrain.geometry.dispose()
+    const previousTerrain = terrain.geometry
     terrain.geometry = geom
-    flow.geometry.dispose()
+    deferTextureDispose(previousTerrain)
+    const previousFlow = flow.geometry
     flow.geometry = wetGeom
+    deferTextureDispose(previousFlow)
 
     const nextOcean = new T.PlaneGeometry(size, size, 72, 72).rotateX(-Math.PI / 2)
-    ocean.geometry.dispose()
+    const previousOcean = ocean.geometry
     ocean.geometry = nextOcean
+    deferTextureDispose(previousOcean)
 
     sampler = new HeightSampler(data)
     const isLava = planet.values['world.seaKind'] === 0
@@ -595,12 +599,13 @@ export async function createAtmosphereScene(
   )
 
   await renderer.setAnimationLoop(() => {
-    if (!sampler || !canvas.clientWidth) return
+    if (!sampler || !(canvas.clientWidth > 0 && canvas.clientHeight > 0)) return
     const now = performance.now()
-    const dt = Math.min(0.1, (now - prior) / 1000)
+    const rawDt = (now - prior) / 1000
+    const dt = Number.isFinite(rawDt) ? Math.max(0, Math.min(0.1, rawDt)) : 0
     prior = now
-    const w = canvas.clientWidth
-    const h = canvas.clientHeight
+    const w = Math.max(1, Math.round(canvas.clientWidth))
+    const h = Math.max(1, Math.round(canvas.clientHeight))
     if (
       Math.abs(canvas.width - w * renderer.getPixelRatio()) >= 1 ||
       Math.abs(canvas.height - h * renderer.getPixelRatio()) >= 1
@@ -644,6 +649,7 @@ export async function createAtmosphereScene(
     display,
     view,
     setHour(nextHour: number) {
+      if (!Number.isFinite(nextHour)) return
       hour = nextHour
       syncAtmosphereAndLight(performance.now() * 0.001)
     },

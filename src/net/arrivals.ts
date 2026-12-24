@@ -55,6 +55,7 @@ export class RemoteArrivals {
 
   /** A new remote: park its vehicle; it is shown by `update` when its turn comes. */
   admit(id: number, vehicle: ParkableVehicle, person: boolean): void {
+    this.drop(id)
     let ahead: Promise<void> | null = null
     try { ahead = this.compile(vehicle, person) } catch { ahead = null }
     // A person, or no running game: show it at once.
@@ -101,8 +102,10 @@ export class RemoteArrivals {
     }
     if (list.length === 0) return
     const t = now ?? performance.now()
+    if (!Number.isFinite(t)) return
     const waitMs = this.interval()
-    if (t - this.last < (waitMs > 0 ? waitMs : 0) * 1000) return
+    const gapMs = Number.isFinite(waitMs) && waitMs > 0 ? waitMs * 1000 : 0
+    if (t - this.last < gapMs) return
     for (let i = 0; i < list.length; i++) {
       const bot = list[i]
       if (!bot.ready) continue

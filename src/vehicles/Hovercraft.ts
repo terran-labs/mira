@@ -3,6 +3,7 @@ import { sampleBodyHeadlight } from './effects/headlights'
 import { headlightLevel } from '../world/headlightDaylight'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
+import { retire } from '../core/retire'
 import type { Terrain } from '../world/Terrain'
 import { RAPIER } from '../core/physics'
 import { hoverJumpFeedback, hoverStunts, hoverSubMode, hoverSubMorphTime, hoverBrakeTurnBank, hoverTurnBank, hoverStrafeThrust } from '../../shared/previewParams'
@@ -28,6 +29,7 @@ import {
   type MaglevPadBiasInput, type MaglevPadBiasOut, type MaglevRollTorqueInput,
 } from './chassis/ChassisStability'
 import { castWheelGround } from './chassis/WheelContact'
+import { atmosphereValue, MAX_ATMOSPHERE } from '../world/weather/params'
 
 /**
  * The hovercraft rides on four magnetic repulsor pads (the owner on v26.11.3007, issue 98: "It
@@ -228,6 +230,34 @@ export function hoverDriveScale(scale: number, keep = hoverLowGravityDrive.value
 /** Air drag coefficient, newtons per (m/s)^2: full thrust balances it at the top speed. */
 export function hoverDragCoefficient(): number {
   return hoverThrust.value / Math.max(1, hoverTopSpeedParam.value) ** 2
+}
+
+/** Dense-atmosphere aero slope above Earthlike air (`world.atmosphere > 1`), matching Jet and Winged Buggy (#37). */
+const HOVER_DENSE_AIR_SLOPE = 0.45
+/** Residual airborne drag share in vacuum (`world.atmosphere = 0`), keeping grounded Moon top speed intact while letting jumps glide freely. */
+const HOVER_VACUUM_AIR_DRAG_FLOOR = 0.15
+
+/**
+ * Aerodynamic scaling for the tail-fin weathervane torque (`hover.finArm`, #37):
+ * 0 in vacuum (Moon), linear to 1 on Earthlike worlds, and gently damped up to `MAX_ATMOSPHERE` (3.0).
+ */
+export function hoverFinTorqueScale(air: number): number {
+  const a = Number.isFinite(air) ? THREE.MathUtils.clamp(air, 0, MAX_ATMOSPHERE) : 1
+  return a <= 1 ? a : 1 + (a - 1) * HOVER_DENSE_AIR_SLOPE
+}
+
+/**
+ * Effective quadratic drag scale blending grounded maglev/eddy drag (`1.0` at `airBlend = 0`)
+ * into airborne aerodynamic drag (`HOVER_VACUUM_AIR_DRAG_FLOOR..1` in thin air,
+ * `1 + (air - 1) * HOVER_DENSE_AIR_SLOPE` in dense air up to `MAX_ATMOSPHERE`).
+ */
+export function hoverAirDragScale(air: number, airBlend: number): number {
+  const a = Number.isFinite(air) ? THREE.MathUtils.clamp(air, 0, MAX_ATMOSPHERE) : 1
+  const blend = Number.isFinite(airBlend) ? THREE.MathUtils.clamp(airBlend, 0, 1) : 0
+  const aero = a <= 1
+    ? HOVER_VACUUM_AIR_DRAG_FLOOR + (1 - HOVER_VACUUM_AIR_DRAG_FLOOR) * a
+    : 1 + (a - 1) * HOVER_DENSE_AIR_SLOPE
+  return 1 + (aero - 1) * blend
 }
 
 /** Smooth off-throttle deceleration (m/s^2) before `(1 - throttle)`: linear at low speed, capped at `hover.coastDrag * g`. */
@@ -996,16 +1026,24 @@ export class Hovercraft extends Vehicle {
     // Air drag, quadratic, at the centre of pressure: on the hull's axis through the centre of
     // mass and behind it by the fin arm, so it turns the nose into the airflow like a dart's fins
     // (higher, it trims the nose well above its path and flips it backward off a cliff).
-    // Full thrust balances it at the top speed.
+    // Grounded cushion drive stays at 1.0 (preserving Moon top speed); airborne aerodynamic drag
+    // and tail-fin weathervane torque scale smoothly with world.atmosphere (#37).
     const finArm = hoverFinArm.value * env.finArmScale
     if(speed>0){
-      const dk=-hoverDragCoefficient()*scale*speed
+      const air=atmosphereValue()
+      const dkBase=-hoverDragCoefficient()*scale*speed
+      const dk=dkBase*hoverAirDragScale(air,this.airBlend)
       const dfx=v.x*dk,dfy=v.y*dk,dfz=v.z*dk
-      const ch=hoverComHeight.value
-      const dpx=pos.x+up.x*ch-forward.x*finArm,dpy=pos.y+up.y*ch-forward.y*finArm,dpz=pos.z+up.z*ch-forward.z*finArm
-      const drx=dpx-com.x,dry=dpy-com.y,drz=dpz-com.z
       sumFx+=dfx;sumFy+=dfy;sumFz+=dfz
-      sumTx+=dry*dfz-drz*dfy;sumTy+=drz*dfx-drx*dfz;sumTz+=drx*dfy-dry*dfx
+      const finScale=hoverFinTorqueScale(air)
+      if(finScale>0){
+        const dkFin=dkBase*finScale
+        const ffx=v.x*dkFin,ffy=v.y*dkFin,ffz=v.z*dkFin
+        const ch=hoverComHeight.value
+        const dpx=pos.x+up.x*ch-forward.x*finArm,dpy=pos.y+up.y*ch-forward.y*finArm,dpz=pos.z+up.z*ch-forward.z*finArm
+        const drx=dpx-com.x,dry=dpy-com.y,drz=dpz-com.z
+        sumTx+=dry*ffz-drz*ffy;sumTy+=drz*ffx-drx*ffz;sumTz+=drx*ffy-dry*ffx
+      }
       // The light world's extra drag (matching its extra thrust, so the top speed holds) at the centre of mass.
       if(driveExtra>0){sumFx+=dfx*driveExtra;sumFy+=dfy*driveExtra;sumFz+=dfz*driveExtra}
     }
@@ -1366,6 +1404,17 @@ export class Hovercraft extends Vehicle {
     return this.planeViewDeflection
   }
 
+  protected override onShiftBy(dx: number, dz: number): void {
+    if (this.planeViewSet) {
+      this.planeViewAt.x += dx
+      this.planeViewAt.z += dz
+    }
+  }
+
+  protected override onTeleportPose(_linvel: THREE.Vector3): void {
+    this.planeViewSet = false
+  }
+
   private clearSubDiveTransition(): void {
     this.subDiveElapsed = -1
     this.subDiveDuration = 0
@@ -1478,10 +1527,8 @@ export class Hovercraft extends Vehicle {
   override setParked(parked: boolean): void {
     super.setParked(parked)
     if (parked) {
-      this.clearSubDiveTransition()
-      this.object.userData.hoverJumpWash = 0
-      this.remoteSpecialSynced = false
-      this.remoteJumpWait = 0
+      this.padForces.fill(0)
+      this.resetTransientState()
     }
   }
 
@@ -1523,6 +1570,7 @@ export class Hovercraft extends Vehicle {
   }
   override dispose(): void {
     this.study.dispose()
+    retire(this.study.object)
     super.dispose()
   }
 }

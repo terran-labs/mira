@@ -46,15 +46,23 @@ export function delayedSender<T extends unknown[]>(send: (...args: T) => void, o
     timer = setTimeout(flush, Math.max(0, queue[0].due - now()))
   }
 
+  const rtt = Number.isFinite(opts.rtt) && opts.rtt > 0 ? opts.rtt : 0
+  const jitter = Number.isFinite(opts.jitter) && opts.jitter > 0 ? opts.jitter : 0
+  const loss = typeof opts.loss === 'number' && Number.isFinite(opts.loss) ? Math.max(0, Math.min(1, opts.loss)) : 0
+  const rto = typeof opts.rto === 'number' && Number.isFinite(opts.rto) && opts.rto > 0 ? opts.rto : 200
+
   return (...args: T) => {
     let hold = 0
-    const loss = opts.loss ?? 0
     if (loss > 0 && random() < loss) {
-      hold = opts.rto ?? 200
+      hold = rto
       for (let n = 0; n < 3 && random() < loss; n++) hold *= 2
     }
-    // `last` keeps a held message's followers behind it (head of line blocking).
-    const due = (opts.afterStall ?? ((t) => t))(Math.max(last, now() + opts.rtt / 2 + random() * opts.jitter + hold))
+    const baseNow = now()
+    const rawRand = random()
+    const unitRand = Number.isFinite(rawRand) ? Math.max(0, Math.min(1, rawRand)) : 0
+    const candidate = Math.max(last, baseNow + rtt / 2 + unitRand * jitter + hold)
+    const shifted = (opts.afterStall ?? ((t) => t))(candidate)
+    const due = Number.isFinite(shifted) ? shifted : Math.max(last, Number.isFinite(baseNow) ? baseNow : 0)
     last = due
     queue.push({ due, args })
     arm()

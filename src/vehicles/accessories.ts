@@ -32,6 +32,8 @@ export interface AccessoryVehicle {
   readonly crabLevel?: number
   /** Cyber Tracks crab walk (Q or E held on the ground): capability and active state. */
   readonly hasCrabToggle?: boolean
+  /** True while a rider is waving (Vehicle.waving). */
+  readonly waving?: boolean
   readonly crabWalk?: boolean
 }
 
@@ -136,10 +138,11 @@ export const FLIP: Accessory = {
  */
 export const COLD_GAS: Accessory = {
   id: 'thrusters', name: 'Thrusters', cap: 'Space', code: 'Space',
-  title: 'Cold-gas thrusters: hold Space to pop up, W + Space to boost. In the air Space lifts, W / S pitch, Q / E roll, A / D yaw. The ring is the tank, refilling when nothing fires.',
+  title: 'Cold-gas thrusters: hold Space to pop up, W + Space to boost. In the air: Space nose boost, Shift belly lift, W / S pitch, A / D yaw, Q / E roll. The ring is the tank, refilling when nothing fires.',
   read(vehicle, input, out) {
     const active = (vehicle.thrusterActive ?? 0) > 0 && !input.zorb
-    const tank = Math.max(0, Math.min(1, vehicle.thrusterFuel ?? 1))
+    const rawFuel = vehicle.thrusterFuel
+    const tank = typeof rawFuel === 'number' && Number.isFinite(rawFuel) ? Math.max(0, Math.min(1, rawFuel)) : 1
     const fuel = Math.round(tank * 100)
     out.on = active
     out.value = active ? 'Firing' : fuel >= 100 ? 'Ready' : `${fuel}%`
@@ -217,11 +220,30 @@ const REY_BOARD: Accessory = {
   toggle: flipSpecial,
 }
 
+/**
+ * Rey's wave (N): an action, not a switch. It raises a hand for a moment and every player in
+ * the room sees it (#889). It is only a pose: it never moves or slows the rider.
+ */
+const REY_WAVE: Accessory = {
+  id: 'wave', name: 'Wave', cap: 'N', code: 'KeyN',
+  title: 'Wave: raise a hand to say hello. Everyone nearby sees it. N waves.',
+  reasons: { 'In Zorb': 'There is no room to wave inside the Zorb.' },
+  read(vehicle, input, out) {
+    out.on = Boolean(vehicle.waving)
+    out.value = out.on ? 'Waving' : 'Ready'
+    out.level = -1
+    out.moving = -1
+    out.unavailable = input.zorb ? 'In Zorb' : ''
+    return out
+  },
+  toggle(input) { input.requestWave() },
+}
+
 const DEFAULT_ACCESSORIES: readonly Accessory[] = [ZORB, FLIP]
 const BUGGY_ACCESSORIES: readonly Accessory[] = [WINGS, ZORB, FLIP]
 const CYBER_ACCESSORIES: readonly Accessory[] = [COLD_GAS, CYBER_CRAB, ZORB, FLIP]
 const OMEGA_ACCESSORIES: readonly Accessory[] = [OMEGA_ROOF, OMEGA_CRAB, ZORB, FLIP]
-const REY_ACCESSORIES: readonly Accessory[] = [REY_BOARD, ZORB, FLIP]
+const REY_ACCESSORIES: readonly Accessory[] = [REY_BOARD, REY_WAVE, ZORB, FLIP]
 
 /**
  * The registry: each vehicle kind's accessories, in the order the HUD lists them. Kinds not

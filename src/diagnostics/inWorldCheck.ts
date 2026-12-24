@@ -15,7 +15,7 @@ import type { Materialize } from '../vehicles/effects/Materialize'
 import { attachVehicleEffects } from '../vehicles/effects'
 import type { VehicleKind } from '../vehicles'
 import type { NetClient } from '../net'
-import { Bungee } from '../weapons/bungee/Bungee'
+import { Bungee } from '../gear/bungee/Bungee'
 
 interface Context {
   game: Game; terrain: Terrain; shell: Shell; bots: BotManager; camera: ChaseCamera
@@ -101,7 +101,7 @@ export async function runInWorldCheck(ctx: Context, panel: AbortSignal): Promise
     const worst = batch.frames.reduce<(typeof batch.frames)[number] | undefined>((max, frame) =>
       !max || frame.intervalMs > max.intervalMs ? frame : max, undefined)
     if (!worst) return '·'
-    const spans = worst.spans.sort((a, b) => b.ms - a.ms).slice(0, 2)
+    const spans = [...worst.spans].sort((a, b) => b.ms - a.ms).slice(0, 2)
     const work = spans.map(span => span.name + ' ' + Math.round(span.ms)).join(', ')
     return '#' + worst.frame + ' ' + Math.round(worst.intervalMs) + ' ' +
       (work || 'no spans') + ', gap ' + Math.round(worst.unaccountedMs) + (batch.lost ? ' (partial)' : '')
@@ -183,7 +183,7 @@ export async function runInWorldCheck(ctx: Context, panel: AbortSignal): Promise
     }, 2500)
     await step('Laser hits', async () => {
       // A Tag and a Thunder hit on the ground, then on a vehicle (the player's own): every part of
-      // a hit's look (src/weapons/impact), which must build nothing in play.
+      // a hit's look (src/gear/impact), which must build nothing in play.
       const up = new Vector3(0, 1, 0)
       for (const red of [false, true]) {
         const at = place(red ? 1 : 0); at.y -= 2
@@ -254,7 +254,11 @@ export async function runInWorldCheck(ctx: Context, panel: AbortSignal): Promise
   } finally {
     stop.abort(); cancelAnimationFrame(raf); clearTimeout(limit); draws.dispose()
     panel.removeEventListener('abort', cancel)
-    try { for (const release of [...cleanups].reverse()) release() }
+    try {
+      for (const release of [...cleanups].reverse()) {
+        try { release() } catch { /* continue cleaning remaining diagnostic actors */ }
+      }
+    }
     finally {
       try { sweep.restore() }
       finally {

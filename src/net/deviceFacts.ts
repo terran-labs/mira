@@ -65,13 +65,13 @@ export function deviceFacts(game: Game): DeviceFacts {
     hdr: media('(dynamic-range: high)') ? 'high' : 'standard',
     pointer: media('(pointer: coarse)') ? 'coarse' : media('(pointer: fine)') ? 'fine' : 'none',
     motion: media('(prefers-reduced-motion: reduce)') ? 'reduce' : 'no-preference',
-    mem: typeof nav.deviceMemory === 'number' ? nav.deviceMemory : 0,
-    cores: Math.min(256, Math.max(0, Math.round(nav.hardwareConcurrency ?? 0))),
+    mem: typeof nav.deviceMemory === 'number' && Number.isFinite(nav.deviceMemory) ? nav.deviceMemory : 0,
+    cores: Number.isFinite(nav.hardwareConcurrency) ? Math.min(256, Math.max(0, Math.round(nav.hardwareConcurrency))) : 0,
     start: levelNumber(qualityLevel.value),
     maxTex: POW2.includes(gpu.maxTex) ? gpu.maxTex : 0,
-    w: typeof innerWidth === 'number' ? Math.min(100, Math.max(1, Math.round(innerWidth / 100))) : 0,
-    h: typeof innerHeight === 'number' ? Math.min(100, Math.max(1, Math.round(innerHeight / 100))) : 0,
-    dpr: dpr > 0 ? Math.min(6, Math.max(0.25, Math.round(dpr * 4) / 4)) : 0,
+    w: typeof innerWidth === 'number' && Number.isFinite(innerWidth) ? Math.min(100, Math.max(1, Math.round(innerWidth / 100))) : 0,
+    h: typeof innerHeight === 'number' && Number.isFinite(innerHeight) ? Math.min(100, Math.max(1, Math.round(innerHeight / 100))) : 0,
+    dpr: Number.isFinite(dpr) && dpr > 0 ? Math.min(6, Math.max(0.25, Math.round(dpr * 4) / 4)) : 0,
   }
   cached = facts
   return facts
@@ -118,11 +118,11 @@ export function perfFacts(game: Game, startLevel: number, seconds: number): Perf
     const gpu = gpuOf(game)
     const shadow = Number(pinnedValue('gfx.shadowQuality') ?? params.get('gfx.shadowQuality')?.value ?? 0)
     return {
-      vendor: gpu.vendor, model: gpu.model, start: startLevel, settled: level, auto: snap.quality.auto ? 1 : 0,
+      vendor: gpu.vendor, model: gpu.model, start: Number.isFinite(startLevel) ? startLevel : 0, settled: level, auto: snap.quality.auto ? 1 : 0,
       medianMs: frames.medianMs, p95Ms: frames.p95Ms, windows: frames.windows,
       shadow: Number.isInteger(shadow) ? Math.min(5, Math.max(0, shadow)) : 0,
       glass: liquidSelected() ? 1 : 0, post: Math.max(0, POST_TIERS.indexOf(LEVELS[level].postTier)),
-      longFrames: snap.longFrames?.over50 ?? 0, fps: frames.fps, seconds: Math.min(86_400, Math.max(0, Math.round(seconds))),
+      longFrames: snap.longFrames?.over50 ?? 0, fps: frames.fps, seconds: Number.isFinite(seconds) ? Math.min(86_400, Math.max(0, Math.round(seconds))) : 0,
     }
   } catch { return null }
 }

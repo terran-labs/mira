@@ -1,7 +1,8 @@
+import { clampAudioHz } from './nyquist'
 import { splashVolume } from './params'
 export type GearCue = 'yoinkGrab' | 'yoinkFling' | 'yoinkGust' | 'bigRedCharge' | 'bigRedReady' | 'bigRedFizzle' | 'pesterLaunch' | 'pesterCatch' | 'thunderFire' | 'thunderBurst' | 'thunderCrackle'
-export type Cue = 'capture'|'contested'|'lost'|'win'|'tick'|'tag'|'join'|'leave'|'click'|'deploy'|'retract'|'lava'|'splash'|'emerge'|'bungeeLaunch'|'bungeeAttach'|'bungeeRelease'|'beam'|'tagged'|'materialize'|GearCue
-const notes:Record<Exclude<Cue,'beam'|'tagged'|'materialize'|'emerge'|'splash'|GearCue>,readonly number[]>={capture:[330,440,660],contested:[220,233,220],lost:[330,220],win:[262,330,392,523],tick:[660],tag:[520,260,780],join:[392,523],leave:[392,294],click:[880],deploy:[110,440],retract:[440,110],lava:[150,64,58,205],bungeeLaunch:[196,392,587],bungeeAttach:[147,98,196],bungeeRelease:[392,294,147]}
+export type Cue = 'capture'|'contested'|'lost'|'win'|'tick'|'tag'|'join'|'leave'|'click'|'deploy'|'retract'|'lava'|'splash'|'emerge'|'bungeeLaunch'|'bungeeAttach'|'bungeeRelease'|'portalPlace'|'portalTransit'|'beam'|'tagged'|'materialize'|GearCue
+const notes:Record<Exclude<Cue,'beam'|'tagged'|'materialize'|'emerge'|'splash'|GearCue>,readonly number[]>={capture:[330,440,660],contested:[220,233,220],lost:[330,220],win:[262,330,392,523],tick:[660],tag:[520,260,780],join:[392,523],leave:[392,294],click:[880],deploy:[110,440],retract:[440,110],lava:[150,64,58,205],bungeeLaunch:[196,392,587],bungeeAttach:[147,98,196],bungeeRelease:[392,294,147],portalPlace:[294,440,659],portalTransit:[220,587,880,440]}
 const TAGGED_FREQS = [587, 880, 1175] as const
 const HUM_DETUNES = [-9, 9] as const
 const CHIME_NOTES: readonly (readonly [number, number])[] = [[784, .09], [1176, .05]]
@@ -16,6 +17,8 @@ function disconnectNodes(nodes: readonly AudioNode[]): void {
   for (let i = 0; i < nodes.length; i++) nodes[i].disconnect()
 }
 export const MATERIALIZE_SECONDS = 1.4
+const safeLevel = (v?: number) => (Number.isFinite(v) ? Math.max(0, Math.min(2, v!)) : 1)
+const safeBuild = (v?: number) => (Number.isFinite(v) ? Math.min(8, Math.max(.4, v!)) : MATERIALIZE_SECONDS)
 export interface CueOptions {
   /** Loudness relative to the cue's own, default 1: a skip's splash scales with how hard it hit. */
   level?: number
@@ -36,7 +39,7 @@ export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise
   const gain=context.createGain();gain.gain.value=0;gain.connect(output);nodes.push(gain)
   // Lava is thick and sticky: a low gulp that ends in one rising bubble, not a sizzle.
   const duration=cue==='lava'?.75:sequence.length*step+.15
-  const level=Math.max(0,Math.min(2,options.level??1))
+  const level=safeLevel(options.level)
   gain.gain.setValueAtTime(0,now);gain.gain.linearRampToValueAtTime((cue==='click'?.025:cue==='lava'?.34:.12)*level+1e-4,now+.008);gain.gain.exponentialRampToValueAtTime(.0001,now+duration)
   const o=context.createOscillator();o.type='sine';o.frequency.value=sequence[0];o.frequency.setValueAtTime(sequence[0],now)
   for(let i=0;i<sequence.length;i++)o.frequency.exponentialRampToValueAtTime(sequence[i],now+.008+i*step)
@@ -61,16 +64,16 @@ function voiced(context:BaseAudioContext,output:AudioNode,cue:'beam'|'tagged'|'m
   // The shared noise buffer loops, and each use starts somewhere else in it.
   const hiss=(to:AudioNode,stop:number)=>{const n=keep(context.createBufferSource());n.buffer=noise;n.loop=true;n.connect(to);n.start(now,Math.random()*Math.max(0,noise.duration-.1));n.stop(stop);sources.push(n);return n}
   const env=(to:AudioNode)=>{const g=keep(context.createGain());g.gain.value=0;g.connect(to);return g}
-  const filter=(type:BiquadFilterType,frequency:number,q:number,to:AudioNode)=>{const f=keep(context.createBiquadFilter());f.type=type;f.frequency.value=frequency;f.Q.value=q;f.connect(to);return f}
+  const filter=(type:BiquadFilterType,frequency:number,q:number,to:AudioNode)=>{const f=keep(context.createBiquadFilter());f.type=type;f.frequency.value=clampAudioHz(context,frequency,1);f.Q.value=q;f.connect(to);return f}
   let end:number
   if(cue==='beam') {
     // A bright falling chirp: a filtered saw with a sine an octave above it.
     end=now+.26
     const g=env(out);g.gain.setValueAtTime(0,now);g.gain.linearRampToValueAtTime(.42,now+.004);g.gain.exponentialRampToValueAtTime(.0001,now+.24)
-    const band=filter('bandpass',1400,1.6,g);band.frequency.setValueAtTime(2400,now);band.frequency.exponentialRampToValueAtTime(500,now+.2)
-    const saw=tone('sawtooth',band,end);saw.frequency.setValueAtTime(1700,now);saw.frequency.exponentialRampToValueAtTime(260,now+.2)
+    const band=filter('bandpass',1400,1.6,g);band.frequency.setValueAtTime(clampAudioHz(context,2400,1),now);band.frequency.exponentialRampToValueAtTime(clampAudioHz(context,500,1),now+.2)
+    const saw=tone('sawtooth',band,end);saw.frequency.setValueAtTime(clampAudioHz(context,1700,1),now);saw.frequency.exponentialRampToValueAtTime(clampAudioHz(context,260,1),now+.2)
     const top=env(g);top.gain.setValueAtTime(.5,now)
-    const sine=tone('sine',top,end);sine.frequency.setValueAtTime(3400,now);sine.frequency.exponentialRampToValueAtTime(520,now+.16)
+    const sine=tone('sine',top,end);sine.frequency.setValueAtTime(clampAudioHz(context,3400,1),now);sine.frequency.exponentialRampToValueAtTime(clampAudioHz(context,520,1),now+.16)
   } else if(cue==='tagged') {
     // A confirmation: a short spark, then three rising bell tones that ring out.
     end=now+.6
@@ -78,15 +81,15 @@ function voiced(context:BaseAudioContext,output:AudioNode,cue:'beam'|'tagged'|'m
     hiss(filter('bandpass',2800,.8,spark),now+.08)
     for(let i=0;i<TAGGED_FREQS.length;i++){
       const frequency=TAGGED_FREQS[i],at=now+i*.065,g=env(out);g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(.13,at+.006);g.gain.exponentialRampToValueAtTime(.0001,at+.4)
-      const o=tone('sine',g,end);o.frequency.value=frequency
-      const partial=env(g);partial.gain.setValueAtTime(.25,now);tone('sine',partial,end).frequency.value=frequency*2.76
+      const o=tone('sine',g,end);o.frequency.value=clampAudioHz(context,frequency,1)
+      const partial=env(g);partial.gain.setValueAtTime(.25,now);tone('sine',partial,end).frequency.value=clampAudioHz(context,frequency*2.76,1)
     }
   } else {
     // A vehicle arriving. Air rushes in and rises in pitch, sparks crackle faster as it
     // builds, and it lands with a soft low thump and a chime. `seconds` stretches the build.
-    const build=Math.min(8,Math.max(.4,options.seconds??MATERIALIZE_SECONDS)),land=now+build;end=land+.7
+    const build=safeBuild(options.seconds),land=now+build;end=land+.7
     const swoosh=env(out);swoosh.gain.setValueAtTime(.0001,now);swoosh.gain.exponentialRampToValueAtTime(.26,land-.03);swoosh.gain.exponentialRampToValueAtTime(.0001,land+.28)
-    const sweep=filter('bandpass',300,1.1,swoosh);sweep.frequency.setValueAtTime(260,now);sweep.frequency.exponentialRampToValueAtTime(3600,land);sweep.frequency.exponentialRampToValueAtTime(500,land+.25)
+    const sweep=filter('bandpass',300,1.1,swoosh);sweep.frequency.setValueAtTime(clampAudioHz(context,260,1),now);sweep.frequency.exponentialRampToValueAtTime(clampAudioHz(context,3600,1),land);sweep.frequency.exponentialRampToValueAtTime(clampAudioHz(context,500,1),land+.25)
     hiss(sweep,end)
     const hum=env(out);hum.gain.setValueAtTime(.0001,now);hum.gain.exponentialRampToValueAtTime(.07,land-.03);hum.gain.exponentialRampToValueAtTime(.0001,land+.12)
     for(let i=0;i<HUM_DETUNES.length;i++){const o=tone('triangle',hum,land+.2);o.detune.value=HUM_DETUNES[i];o.frequency.setValueAtTime(98,now);o.frequency.exponentialRampToValueAtTime(392,land)}
@@ -141,22 +144,22 @@ function synthGearCue(context: BaseAudioContext, output: AudioNode, cue: GearCue
   const body = envelope(voice.gain)
   const fundamental = keep(context.createOscillator())
   fundamental.type = voice.tone
-  fundamental.frequency.setValueAtTime(voice.from, now)
-  fundamental.frequency.exponentialRampToValueAtTime(voice.to, end - .02)
+  fundamental.frequency.setValueAtTime(clampAudioHz(context, voice.from, 1), now)
+  fundamental.frequency.exponentialRampToValueAtTime(clampAudioHz(context, voice.to, 1), end - .02)
   fundamental.connect(body)
   const harmonicGain = keep(context.createGain())
   harmonicGain.gain.value = .22
   harmonicGain.connect(body)
   const harmonic = keep(context.createOscillator())
   harmonic.type = 'sine'
-  harmonic.frequency.setValueAtTime(voice.from * 2.01, now)
-  harmonic.frequency.exponentialRampToValueAtTime(voice.to * 2, end - .02)
+  harmonic.frequency.setValueAtTime(clampAudioHz(context, voice.from * 2.01, 1), now)
+  harmonic.frequency.exponentialRampToValueAtTime(clampAudioHz(context, voice.to * 2, 1), end - .02)
   harmonic.connect(harmonicGain)
   const air = envelope(voice.air), filter = keep(context.createBiquadFilter())
   filter.type = cue === 'thunderFire' || cue === 'thunderBurst' ? 'lowpass' : 'bandpass'
   filter.Q.value = .7
-  filter.frequency.setValueAtTime(cue === 'thunderFire' || cue === 'thunderBurst' ? 650 : voice.from * 3, now)
-  filter.frequency.exponentialRampToValueAtTime(cue === 'thunderFire' || cue === 'thunderBurst' ? 110 : Math.max(100, voice.to * 2), end)
+  filter.frequency.setValueAtTime(clampAudioHz(context, cue === 'thunderFire' || cue === 'thunderBurst' ? 650 : voice.from * 3, 1), now)
+  filter.frequency.exponentialRampToValueAtTime(clampAudioHz(context, cue === 'thunderFire' || cue === 'thunderBurst' ? 110 : Math.max(100, voice.to * 2), 1), end)
   filter.connect(air)
   const hiss = keep(context.createBufferSource())
   hiss.buffer = noise
@@ -176,11 +179,11 @@ function synthGearCue(context: BaseAudioContext, output: AudioNode, cue: GearCue
  * under it; quieter than the entry splash and twice as long.
  */
 function emerge(context:BaseAudioContext,output:AudioNode,noise:AudioBuffer,onEnd:()=>void,options:CueOptions):()=>void {
-  const now=context.currentTime,duration=.85,level=Math.max(0,Math.min(2,options.level??1))
+  const now=context.currentTime,duration=.85,level=safeLevel(options.level)
   const gain=context.createGain();gain.gain.setValueAtTime(0,now)
   gain.gain.linearRampToValueAtTime(.11*level+1e-4,now+.06);gain.gain.exponentialRampToValueAtTime(.0001,now+duration);gain.connect(output)
   const n=context.createBufferSource(),band=context.createBiquadFilter();n.buffer=noise;n.loop=true
-  band.type='bandpass';band.Q.value=.9;band.frequency.setValueAtTime(500,now);band.frequency.exponentialRampToValueAtTime(2400,now+.18);band.frequency.exponentialRampToValueAtTime(900,now+duration)
+  band.type='bandpass';band.Q.value=.9;band.frequency.setValueAtTime(clampAudioHz(context,500,1),now);band.frequency.exponentialRampToValueAtTime(clampAudioHz(context,2400,1),now+.18);band.frequency.exponentialRampToValueAtTime(clampAudioHz(context,900,1),now+duration)
   const low=context.createOscillator(),lowGain=context.createGain();low.type='sine';low.frequency.setValueAtTime(140,now);low.frequency.exponentialRampToValueAtTime(70,now+duration);lowGain.gain.value=.35
   n.connect(band).connect(gain);low.connect(lowGain).connect(gain)
   n.start(now);low.start(now);n.stop(now+duration+.02);low.stop(now+duration+.02)
@@ -203,19 +206,19 @@ function emerge(context:BaseAudioContext,output:AudioNode,noise:AudioBuffer,onEn
  * loudness against the other cues.
  */
 function splash(context:BaseAudioContext,output:AudioNode,noise:AudioBuffer,onEnd:()=>void,options:CueOptions):()=>void {
-  const now=context.currentTime,level=Math.max(0,Math.min(2,options.level??1)),size=Math.min(1.4,.6+.4*level)
+  const now=context.currentTime,level=safeLevel(options.level),size=Math.min(1.4,.6+.4*level)
   const duration=.55+.25*size
   const nodes:AudioNode[]=[],sources:AudioScheduledSourceNode[]=[]
   const keep=<T extends AudioNode>(node:T):T=>{nodes.push(node);return node}
   const out=keep(context.createGain());out.gain.value=.6*level*splashVolume.value;out.connect(output)
   const env=(peak:number,attack:number,end:number,at=now)=>{const g=keep(context.createGain());g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(peak,at+attack);g.gain.exponentialRampToValueAtTime(.0001,at+end);g.connect(out);return g}
   const hiss=(to:AudioNode,stop:number)=>{const n=keep(context.createBufferSource());n.buffer=noise;n.loop=true;n.connect(to);n.start(now,Math.random()*Math.max(0,noise.duration-1));n.stop(stop);sources.push(n);return n}
-  const filter=(type:BiquadFilterType,frequency:number,q:number,to:AudioNode)=>{const f=keep(context.createBiquadFilter());f.type=type;f.frequency.value=frequency;f.Q.value=q;f.connect(to);return f}
+  const filter=(type:BiquadFilterType,frequency:number,q:number,to:AudioNode)=>{const f=keep(context.createBiquadFilter());f.type=type;f.frequency.value=clampAudioHz(context,frequency,1);f.Q.value=q;f.connect(to);return f}
   // The slap: bright and over in a few tens of milliseconds.
   hiss(filter('highpass',700,.5,env(.9,.002,.07)),now+.09)
   // The spray: a band that flares up as the sheet is thrown and falls back as it rains down.
   const sprayBand=filter('bandpass',900,.6,env(.55,.03,duration))
-  sprayBand.frequency.setValueAtTime(900,now);sprayBand.frequency.exponentialRampToValueAtTime(3200,now+.06);sprayBand.frequency.exponentialRampToValueAtTime(1300,now+duration)
+  sprayBand.frequency.setValueAtTime(clampAudioHz(context,900,1),now);sprayBand.frequency.exponentialRampToValueAtTime(clampAudioHz(context,3200,1),now+.06);sprayBand.frequency.exponentialRampToValueAtTime(clampAudioHz(context,1300,1),now+duration)
   const spray=hiss(sprayBand,now+duration+.02)
   // The thump of the cavity closing, deeper for a bigger body.
   const thump=keep(context.createOscillator());thump.type='sine'

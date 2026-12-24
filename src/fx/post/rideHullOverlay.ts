@@ -13,11 +13,13 @@
  *   for major hood/fender breaks, framed by a subtle ~2.2 CSS px dark contrast halo.
  */
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import {
   Fn, If, abs, clamp, float, getViewPosition, length, max, min, mix, renderOutput,
   smoothstep, step, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { RIDE_HULL_LAYER, rideOverlayState } from '../../vehicles/effects/rideOverlayState'
+import { registerCoveredPassNode } from '../../core/coveredPipelines'
 
 type N = any // TSL node
 
@@ -32,11 +34,25 @@ function makeDummyColor(): THREE.DataTexture {
   return tex
 }
 
-function makeDummyDepth(): THREE.DepthTexture {
-  const tex = new THREE.DepthTexture(1, 1)
-  tex.wrapS = THREE.ClampToEdgeWrapping
-  tex.wrapT = THREE.ClampToEdgeWrapping
-  return tex
+function makeDummyDepthTarget(): { target: THREE.RenderTarget; depth: THREE.DepthTexture } {
+  const depth = new THREE.DepthTexture(1, 1)
+  depth.name = 'ride-hull-dummy-depth'
+  depth.isRenderTargetTexture = true
+  depth.wrapS = THREE.ClampToEdgeWrapping
+  depth.wrapT = THREE.ClampToEdgeWrapping
+  // Attach to a 1x1 single-sample RenderTarget (samples: 0) so WebGPU never infers
+  // `renderer.currentSamples` (MSAA 4x) when warming directly on an MSAA canvas (#749).
+  const target = new THREE.RenderTarget(1, 1, {
+    depthBuffer: true,
+    samples: 0,
+    generateMipmaps: false,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    wrapS: THREE.ClampToEdgeWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+  })
+  target.depthTexture = depth
+  return { target, depth }
 }
 
 /**
@@ -117,6 +133,10 @@ export interface RideCompositeOptions {
   projInv?: N
   /** Inverse display exposure node so the luminous contour reads steadily across day and night. */
   invExposure?: N
+  /** Cloud scatter and opacity from the eye to the hull at this pixel. */
+  cloudAtHull?: (at: N, view: N) => N
+  /** Coverage of the camera-side half. The overlay is drawn after the water surface. */
+  waterAtHull?: (view: N) => N
   /** True when the active renderer uses a reversed-Z depth buffer (far = 0, near = 1). */
   reversedDepth: boolean
 }
@@ -131,24 +151,55 @@ export function buildRideOverlayCompositeNode(
   u: RideOverlayUniforms,
   opts: RideCompositeOptions,
 ): N {
+  return Fn(() => {
+    const layer = buildRideOverlayLayerNode(p, u, opts).toVar()
+    return compositeRideOverlayLayer(inHdr, layer)
+  })()
+}
+
+export function compositeRideOverlayLayer(background: N, layer: N): N {
+  return vec3(background).mul(float(layer.a).oneMinus()).add(layer.rgb)
+}
+
+/** Premultiplied hull and contour RGB with the fraction of background they replace. */
+export function buildRideOverlayLayerNode(
+  p: N,
+  u: RideOverlayUniforms,
+  opts: RideCompositeOptions,
+): N {
   const projInv = opts.projInv ?? u.projInv
-  const invExposure = opts.invExposure ?? float(1)
+  const invExposure = float(opts.invExposure ?? 1)
   // Both ride-hull-color and ride-hull-depth use ClampToEdgeWrapping (and WebGPU depth textureLoad
   // already clamps via tsl_coord_clampS_clampT_2d), so explicit clamp(at, 0, 1) is redundant (#151).
-  // Typed Fn wrappers keep textureLoad + textureDimensions emitted once instead of 14x inline.
   const sampleCol = (at: N): N => (u.colorTex as N).sample(at).level(float(0))
-  const sampleColA = Fn(([at]: [N]) => (u.colorTex as N).sample(at).level(float(0)).a, { at: 'vec2', return: 'float' })
-  const sampleDep = Fn(([at]: [N]) => (u.depthTex as N).sample(at).level(float(0)).r, { at: 'vec2', return: 'float' })
+  const atHull = (depth: N) => {
+    if (!opts.cloudAtHull && !opts.waterAtHull) return { cloud: vec4(0), water: float(1) }
+    const view = getViewPosition(p, depth, u.projInv).toVar()
+    const water = (opts.waterAtHull?.(view) ?? float(1)).toVar()
+    const cloud = vec4(0).toVar()
+    if (opts.cloudAtHull) If(water.greaterThan(0.001), () => {
+      cloud.assign(opts.cloudAtHull!(p, view))
+    })
+    return { cloud, water }
+  }
   const farDepth = float(opts.reversedDepth ? 0 : 1)
   const closerDepth = (a: N, b: N) => (opts.reversedDepth ? max(a, b) : min(a, b))
-  const foldDepthIfHit = Fn(([curD, aNbr, pNbr]: [N, N, N]) => {
-    const out = float(curD).toVar()
-    If(aNbr.greaterThan(0.5), () => { out.assign(closerDepth(out, sampleDep(pNbr))) })
-    return out
-  }, { curD: 'float', aNbr: 'float', pNbr: 'vec2', return: 'float' })
 
   return Fn(() => {
-    const out = vec3(inHdr).toVar()
+    // Build typed Fn wrappers per shader build inside this outer Fn so compiling the same post
+    // graph across multiple RenderPipelines (for example Liquid Glass main + restore passes)
+    // never reuses a stale WGSL nodeUniform binding for u.depthTex or u.colorTex while still
+    // emitting textureLoad + textureDimensions once per pipeline instead of 14x inline.
+    const sampleColA = Fn(([at]: [N]) => (u.colorTex as N).sample(at).level(float(0)).a, { at: 'vec2', return: 'float' })
+    const sampleDep = Fn(([at]: [N]) => (u.depthTex as N).sample(at).level(float(0)).r, { at: 'vec2', return: 'float' })
+    const foldDepthIfHit = Fn(([curD, aNbr, pNbr]: [N, N, N]) => {
+      const out = float(curD).toVar()
+      If(aNbr.greaterThan(0.5), () => { out.assign(closerDepth(out, sampleDep(pNbr))) })
+      return out
+    }, { curD: 'float', aNbr: 'float', pNbr: 'vec2', return: 'float' })
+
+    const out = vec3(0).toVar()
+    const coverage = float(0).toVar()
     If(u.active.greaterThan(0.5), () => {
       const rideC = sampleCol(p).toVar()
 
@@ -158,9 +209,9 @@ export function buildRideOverlayCompositeNode(
       If(u.contour.lessThanEqual(0.001), () => {
         If(rideC.a.greaterThan(0.001), () => {
           const unoccluded = float(1).toVar()
+          const rideD = sampleDep(p).toVar()
           if (opts.sampleSceneDepth) {
             const sceneD = opts.sampleSceneDepth(p).toVar()
-            const rideD = sampleDep(p)
             if (opts.reversedDepth) {
               unoccluded.assign(step(sceneD.sub(1e-4), rideD))
             } else {
@@ -168,7 +219,11 @@ export function buildRideOverlayCompositeNode(
             }
           }
           const hullAlpha = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear).mul(unoccluded)
-          out.assign(mix(out, rideC.rgb, hullAlpha))
+          If(hullAlpha.greaterThan(0.001), () => {
+            const { cloud, water } = atHull(rideD)
+            coverage.assign(hullAlpha.mul(float(water)))
+            out.assign(rideC.rgb.mul(float(cloud.a).oneMinus()).add(cloud.rgb).mul(coverage))
+          })
         })
       }).Else(() => {
         const stepPx = max(float(1), u.dpr.mul(1.25))
@@ -254,9 +309,8 @@ export function buildRideOverlayCompositeNode(
           // only fold neighbor/diagonal/halo depths outside the solid hull so background terrain
           // never clips diagonal contour corners or the 2.2 px outer dark contrast halo (#445).
           const unoccluded = float(1).toVar()
-          if (opts.sampleSceneDepth) {
-            const sceneD = opts.sampleSceneDepth(p).toVar()
-            const hullD = rideD.toVar()
+          const hullD = float(rideD).toVar()
+          if (opts.sampleSceneDepth || opts.cloudAtHull || opts.waterAtHull) {
             If(rideC.a.lessThan(0.99), () => {
               let hd: N = closerDepth(closerDepth(hullD, dN), closerDepth(dS, closerDepth(dE, dW)))
               hd = foldDepthIfHit(hd, aNE, pNE)
@@ -269,6 +323,9 @@ export function buildRideOverlayCompositeNode(
               hd = foldDepthIfHit(hd, aHW, pHW)
               hullD.assign(hd)
             })
+          }
+          if (opts.sampleSceneDepth) {
+            const sceneD = opts.sampleSceneDepth(p).toVar()
             if (opts.reversedDepth) {
               unoccluded.assign(step(sceneD.sub(1e-4), hullD))
             } else {
@@ -279,17 +336,25 @@ export function buildRideOverlayCompositeNode(
           // Radial screen-space vignette clear (centreClear -> edgeClear).
           const hullAlpha = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear).mul(unoccluded)
 
-          out.assign(mix(out, rideC.rgb, hullAlpha))
+          If(unoccluded.greaterThan(0.001), () => {
+            const { cloud, water } = atHull(hullD)
+            const air = float(cloud.a).oneMinus().toVar()
+            coverage.assign(hullAlpha.mul(float(water)))
+            out.assign(rideC.rgb.mul(air).add(cloud.rgb).mul(coverage))
 
-          const haloAmt = haloMask.mul(u.contour).mul(0.52).mul(unoccluded)
-          out.assign(mix(out, out.mul(0.18), haloAmt))
+            const outlineVisibility = unoccluded.mul(float(water)).mul(air)
+            const haloAmt = haloMask.mul(u.contour).mul(0.52).mul(outlineVisibility)
+            const haloKeep = float(1).sub(haloAmt.mul(0.82)).toVar()
+            out.mulAssign(haloKeep)
+            coverage.assign(float(1).sub(coverage.oneMinus().mul(haloKeep)))
 
-          const contourVis = contourMask.mul(u.contour).mul(unoccluded)
-          out.addAssign(u.contourColor.mul(contourVis).mul(invExposure))
+            const contourVis = contourMask.mul(u.contour).mul(outlineVisibility)
+            out.addAssign(u.contourColor.mul(contourVis).mul(invExposure))
+          })
         })
       })
     })
-    return out
+    return vec4(out, coverage)
   })()
 }
 
@@ -303,9 +368,9 @@ export function buildRideFallbackFragmentNode(
   colorSpace: THREE.ColorSpace,
 ): N {
   const sampleCol = (at: N): N => (u.colorTex as N).sample(at).level(float(0))
-  const sampleColA = Fn(([at]: [N]) => (u.colorTex as N).sample(at).level(float(0)).a, { at: 'vec2', return: 'float' })
-  const sampleDep = Fn(([at]: [N]) => (u.depthTex as N).sample(at).level(float(0)).r, { at: 'vec2', return: 'float' })
   return Fn(() => {
+    const sampleColA = Fn(([at]: [N]) => (u.colorTex as N).sample(at).level(float(0)).a, { at: 'vec2', return: 'float' })
+    const sampleDep = Fn(([at]: [N]) => (u.depthTex as N).sample(at).level(float(0)).r, { at: 'vec2', return: 'float' })
     const res = vec4(0, 0, 0, 0).toVar()
     const p = uv().toVar()
     const rideC = sampleCol(p).toVar()
@@ -389,16 +454,28 @@ export function buildRideFallbackFragmentNode(
   })()
 }
 
+/** Minimal subset of Three's PassNode needed to share scenePass's exact compiled WebGPU pipelines (#782). */
+export interface RideHullMatchPass {
+  readonly renderTarget: THREE.RenderTarget
+  getMRT(): THREE.MRTNode | null
+  readonly contextNode: THREE.ContextNode<unknown> | null
+  _getContextNode?(renderer: THREE.WebGPURenderer): THREE.ContextNode<unknown>
+}
+
 /**
  * Owns the lazily allocated isolated `rideTarget`, shared TSL uniforms, and the `?post=off`
  * direct-canvas fallback quad so PostChain and Game share one zero-idle-cost overlay path.
  */
 export class RideHullOverlayPass {
   private readonly dummyColor = makeDummyColor()
-  private readonly dummyDepth = makeDummyDepth()
+  private readonly dummyDepthHolder = makeDummyDepthTarget()
+  private readonly dummyDepth = this.dummyDepthHolder.depth
+  private readonly dummyDepthTarget = this.dummyDepthHolder.target
   private target: THREE.RenderTarget | null = null
+  private targetLayoutKey = ''
   private readonly drawSize = new THREE.Vector2()
   private readonly savedClearColor = new THREE.Color()
+  private readonly savedViewport = new THREE.Vector4()
 
   // Lazily built ?post=off fallback fullscreen QuadMesh (matches PostChain UV orientation on WebGPU & WebGL 2).
   private fallbackQuad: THREE.QuadMesh | null = null
@@ -408,14 +485,48 @@ export class RideHullOverlayPass {
 
   readonly uniforms: RideOverlayUniforms = createRideOverlayUniforms(this.dummyColor, this.dummyDepth)
 
-  private ensureTarget(renderer: THREE.WebGPURenderer): THREE.RenderTarget {
+  /** Keep dummy depth texture type aligned with the renderer's depth convention before covered warm-up. */
+  syncDummy(renderer: THREE.WebGPURenderer): void {
+    const wantDepthType = (renderer as unknown as { reversedDepthBuffer?: boolean }).reversedDepthBuffer
+      ? THREE.FloatType
+      : THREE.UnsignedIntType
+    if (this.dummyDepth.type !== wantDepthType) {
+      this.dummyDepth.type = wantDepthType
+      this.dummyDepth.needsUpdate = true
+    }
+  }
+
+  private ensureTarget(renderer: THREE.WebGPURenderer, matchPass?: RideHullMatchPass): THREE.RenderTarget {
     renderer.getDrawingBufferSize(this.drawSize)
     const w = Math.max(1, Math.round(this.drawSize.x))
     const h = Math.max(1, Math.round(this.drawSize.y))
+    const matchRt = matchPass?.renderTarget
+    const matchMrt = matchPass?.getMRT() ?? null
+    const matchUsable = Boolean(matchPass && matchRt && matchRt.samples === 0)
+    const count = matchUsable && matchMrt ? Math.max(1, matchRt!.textures.length) : 1
+    const textureType = matchUsable ? matchRt!.texture.type : THREE.HalfFloatType
+    const textureFormat: THREE.PixelFormat = matchUsable
+      ? (matchRt!.texture.format as THREE.PixelFormat)
+      : THREE.RGBAFormat
+    const colorSpace = matchUsable ? matchRt!.texture.colorSpace : THREE.NoColorSpace
+    const reversedDepth = Boolean((renderer as unknown as { reversedDepthBuffer?: boolean }).reversedDepthBuffer)
+    const depthType = matchUsable && matchRt!.depthTexture
+      ? matchRt!.depthTexture.type
+      : (reversedDepth ? THREE.FloatType : THREE.UnsignedIntType)
+    const layoutKey = `${count}|${textureFormat}|${textureType}|${colorSpace}|${depthType}`
+
+    if (this.target && this.targetLayoutKey !== layoutKey) {
+      const oldTarget = this.target
+      this.uniforms.colorTex.value = this.dummyColor
+      this.uniforms.depthTex.value = this.dummyDepth
+      deferTextureDispose(oldTarget.depthTexture)
+      deferTextureDispose(oldTarget)
+      this.target = null
+    }
     if (!this.target) {
       const rt = new THREE.RenderTarget(w, h, {
-        type: THREE.HalfFloatType,
-        format: THREE.RGBAFormat,
+        type: textureType,
+        format: textureFormat,
         generateMipmaps: false,
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
@@ -423,14 +534,27 @@ export class RideHullOverlayPass {
         wrapT: THREE.ClampToEdgeWrapping,
         depthBuffer: true,
         samples: 0,
+        count,
       })
-      rt.texture.name = 'ride-hull-color'
+      for (let i = 0; i < rt.textures.length; i++) {
+        const dst = rt.textures[i]
+        const src = matchUsable ? matchRt!.textures[i] : undefined
+        dst.name = src?.name || (i === 0 ? 'ride-hull-color' : `ride-hull-${i}`)
+        dst.colorSpace = src ? src.colorSpace : colorSpace
+        dst.type = src ? src.type : textureType
+        dst.format = src ? src.format : textureFormat
+      }
       const depthTex = new THREE.DepthTexture(w, h)
       depthTex.name = 'ride-hull-depth'
+      depthTex.type = depthType
+      depthTex.isRenderTargetTexture = true
       depthTex.wrapS = THREE.ClampToEdgeWrapping
       depthTex.wrapT = THREE.ClampToEdgeWrapping
+      stampSwappableTexture(rt.texture, false)
+      stampSwappableTexture(depthTex, false)
       rt.depthTexture = depthTex
       this.target = rt
+      this.targetLayoutKey = layoutKey
     } else if (this.target.width !== w || this.target.height !== h) {
       this.target.setSize(w, h)
     }
@@ -440,15 +564,24 @@ export class RideHullOverlayPass {
 
   /**
    * Render RIDE_HULL_LAYER opaque into `rideTarget` and synchronize overlay uniforms.
+   * When `matchPass` (`scenePass`) is provided on a single-sample tier, mirrors its MRT,
+   * RenderTarget attachment layout, colorSpace, depthTexture type, and contextNode so every
+   * opaque hull mesh hits scenePass's exact compiled WebGPU RenderObject and GPURenderPipeline (#782).
    * No-op (zero allocation, zero draw) whenever rideOverlayState.active is false.
    */
-  renderHull(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera): boolean {
+  renderHull(
+    renderer: THREE.WebGPURenderer,
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+    matchPass?: RideHullMatchPass,
+  ): boolean {
     const u = this.uniforms
     if (!rideOverlayState.active) {
       u.active.value = 0
       return false
     }
-    const target = this.ensureTarget(renderer)
+    this.syncDummy(renderer)
+    const target = this.ensureTarget(renderer, matchPass)
     u.colorTex.value = target.texture
     u.depthTex.value = target.depthTexture!
     u.active.value = 1
@@ -460,7 +593,11 @@ export class RideHullOverlayPass {
     u.dpr.value = renderer.getPixelRatio()
     u.projInv.value.copy(camera.projectionMatrixInverse)
 
+    const matchUsable = Boolean(matchPass && matchPass.renderTarget.samples === 0)
     const prevTarget = renderer.getRenderTarget()
+    const hasMrtApi = typeof renderer.getMRT === 'function' && typeof renderer.setMRT === 'function'
+    const prevMRT = hasMrtApi ? renderer.getMRT() : null
+    const prevContextNode = renderer.contextNode
     const prevAutoClear = renderer.autoClear
     const prevAutoClearColor = renderer.autoClearColor
     const prevAutoClearDepth = renderer.autoClearDepth
@@ -492,9 +629,17 @@ export class RideHullOverlayPass {
 
     try {
       scene.background = null
-      scene.fog = null
+      if (!matchUsable) scene.fog = null
       camera.layers.set(RIDE_HULL_LAYER)
       renderer.setRenderTarget(target)
+      if (matchUsable) {
+        if (hasMrtApi) renderer.setMRT(matchPass!.getMRT())
+        if (matchPass!.contextNode !== null) {
+          renderer.contextNode = matchPass!._getContextNode
+            ? matchPass!._getContextNode(renderer)
+            : matchPass!.contextNode
+        }
+      }
       renderer.setClearColor(0x000000, 0)
       renderer.autoClear = true
       renderer.autoClearColor = true
@@ -505,6 +650,8 @@ export class RideHullOverlayPass {
       for (let i = 0; i < extraLights.length; i++) extraLights[i][0].layers.mask = extraLights[i][1]
       for (let i = 0; i < pausedShadows.length; i++) pausedShadows[i][0].autoUpdate = pausedShadows[i][1]
       renderer.setRenderTarget(prevTarget)
+      if (hasMrtApi) renderer.setMRT(prevMRT)
+      renderer.contextNode = prevContextNode
       renderer.setClearColor(this.savedClearColor, prevClearAlpha)
       renderer.autoClear = prevAutoClear
       renderer.autoClearColor = prevAutoClearColor
@@ -515,12 +662,7 @@ export class RideHullOverlayPass {
     }
   }
 
-  /**
-   * Direct-canvas fallback composite when PostChain is off (?post=off, Minimal, or postChain === null).
-   * Renders the isolated hull buffer, then blends a single fullscreen quad onto the canvas.
-   */
-  renderFallback(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera): void {
-    if (!this.renderHull(renderer, scene, camera)) return
+  private ensureFallbackQuad(renderer: THREE.WebGPURenderer): THREE.QuadMesh {
     const toneMap = renderer.toneMapping
     const colorSpace = renderer.outputColorSpace
     if (!this.fallbackMaterial || this.fallbackToneMap !== toneMap || this.fallbackColorSpace !== colorSpace) {
@@ -544,12 +686,56 @@ export class RideHullOverlayPass {
       } else {
         this.fallbackQuad.material = mat
       }
+      registerCoveredPassNode({ _quadMesh: this.fallbackQuad, material: mat })
     }
+    return this.fallbackQuad!
+  }
+
+  /**
+   * Warm the `?post=off` / Minimal direct-canvas fallback quad asynchronously behind cover at
+   * 1x1 viewport with dummy transparent textures (zero visible output, zero hull target allocation, #782).
+   */
+  warmFallback(renderer: THREE.WebGPURenderer): void {
+    this.syncDummy(renderer)
+    const u = this.uniforms
+    const prevActive = u.active.value
+    const prevContour = u.contour.value
+    const prevColor = u.colorTex.value
+    const prevDepth = u.depthTex.value
+    const quad = this.ensureFallbackQuad(renderer)
+    const prevAutoClear = renderer.autoClear
+    const hasViewport = typeof renderer.getViewport === 'function' && typeof renderer.setViewport === 'function'
+    if (hasViewport) renderer.getViewport(this.savedViewport)
+    try {
+      u.active.value = 0
+      u.contour.value = 0
+      u.colorTex.value = this.dummyColor
+      u.depthTex.value = this.dummyDepth
+      renderer.autoClear = false
+      if (hasViewport) renderer.setViewport(0, 0, 1, 1)
+      quad.render(renderer)
+    } finally {
+      if (hasViewport) renderer.setViewport(this.savedViewport)
+      renderer.autoClear = prevAutoClear
+      u.active.value = prevActive
+      u.contour.value = prevContour
+      u.colorTex.value = prevColor
+      u.depthTex.value = prevDepth
+    }
+  }
+
+  /**
+   * Direct-canvas fallback composite when PostChain is off (?post=off, Minimal, or postChain === null).
+   * Renders the isolated hull buffer, then blends a single fullscreen quad onto the canvas.
+   */
+  renderFallback(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera): void {
+    if (!this.renderHull(renderer, scene, camera)) return
+    const quad = this.ensureFallbackQuad(renderer)
 
     const prevAutoClear = renderer.autoClear
     try {
       renderer.autoClear = false
-      this.fallbackQuad!.render(renderer)
+      quad.render(renderer)
     } finally {
       renderer.autoClear = prevAutoClear
     }
@@ -560,9 +746,13 @@ export class RideHullOverlayPass {
     this.uniforms.active.value = 0
     this.uniforms.colorTex.value = this.dummyColor
     this.uniforms.depthTex.value = this.dummyDepth
-    this.target?.depthTexture?.dispose()
-    this.target?.dispose()
+    const target = this.target
+    if (target) {
+      deferTextureDispose(target.depthTexture)
+      deferTextureDispose(target)
+    }
     this.target = null
+    this.targetLayoutKey = ''
     this.fallbackQuad?.dispose()
     this.fallbackMaterial?.dispose()
     this.fallbackQuad = null
@@ -573,13 +763,19 @@ export class RideHullOverlayPass {
 
   dispose(): void {
     this.releaseTarget()
-    this.dummyColor.dispose()
-    this.dummyDepth.dispose()
+    deferTextureDispose(this.dummyColor)
+    deferTextureDispose(this.dummyDepth)
+    deferTextureDispose(this.dummyDepthTarget)
   }
 }
 
 /** Shared singleton for direct-canvas fallback when PostChain is null (?post=off without chain). */
 let sharedFallbackOverlay: RideHullOverlayPass | null = null
+/** Warm the `?post=off` direct-canvas Ride fallback quad behind cover at 1x1 (#749, #782). */
+export function warmRideHullDirectFallback(renderer: THREE.WebGPURenderer): void {
+  sharedFallbackOverlay ??= new RideHullOverlayPass()
+  sharedFallbackOverlay.warmFallback(renderer)
+}
 export function renderRideHullDirectFallback(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera): void {
   if (!rideOverlayState.active) return
   sharedFallbackOverlay ??= new RideHullOverlayPass()

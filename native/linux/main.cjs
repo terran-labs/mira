@@ -13,10 +13,20 @@ const offline = 'data:text/html;charset=utf-8,' + encodeURIComponent(
   '</h1><p>Unable to connect.</p><a style="color:lightblue" href="' + url + '">Retry</a></body>'
 );
 
+function allowsInApp(dest) {
+  if (dest.origin === origin) return true;
+  if (dest.protocol !== 'https:' || dest.username || dest.password) return false;
+  if (dest.port && dest.port !== '443') return false;
+  const host = dest.hostname.toLowerCase();
+  return host === 'challenges.cloudflare.com'
+    || host === 'static.cloudflareinsights.com'
+    || (host.length > '.cloudflareaccess.com'.length && host.endsWith('.cloudflareaccess.com'));
+}
+
 function navigate(target) {
   let dest;
   try { dest = new URL(target); } catch { return false; }
-  if (dest.origin === origin) return true;
+  if (allowsInApp(dest)) return true;
   if (['http:', 'https:'].includes(dest.protocol)) shell.openExternal(dest.href).catch(console.error);
   return false;
 }

@@ -53,7 +53,7 @@ try{
      const col={r:.055,g:.035,b:.022},side=new V()
      for(let k=0;k<4;k++)for(let i=0;i<24;i++){const a=at(2+i*.5,-2.4+k*1.1+Math.sin(i*.35)*.8,.05),b=at(2.5+i*.5,-2.4+k*1.1+Math.sin((i+1)*.35)*.8,.05);side.subVectors(b,a).cross(new V(0,1,0)).normalize();w.marks.add(a,b,side,.3+k*.1,60,.5,col)}
      window.__lab={at,w,fw}})
-    await page.evaluate(async()=>{const {createWeaponEffects}=await import('/src/vehicles/effects/index.ts'),fx=createWeaponEffects(window.mira.game),{at,w,fw}=window.__lab,V=fw.constructor
+    await page.evaluate(async()=>{const {createGearEffects}=await import('/src/vehicles/effects/index.ts'),fx=createGearEffects(window.mira.game),{at,w,fw}=window.__lab,V=fw.constructor
      for(let i=0;i<6;i++){
       w.puff(at(5,-3,.2),1.2)
       fx.impact(at(5,2.2,1.4),new V(0,1,0),false);fx.impact(at(5,3.6,1.4),new V(0,1,0),true)

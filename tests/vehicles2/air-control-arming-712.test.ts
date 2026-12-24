@@ -1,13 +1,14 @@
 /**
  * Air attitude arming (#712), for every registered vehicle whose wheels turn it in the air.
  *
- * The owner's rule: throttle, reverse or brake already held when the wheels leave the ground
- * gives no gyroscopic pitch; the driver arms it only by releasing the input in the air and
- * pressing it again; landing disarms it; a bump hop with held throttle never pitches the car.
+ * The owner's rule (17 December 2026): throttle, reverse or brake held unchanged since the wheels
+ * left the ground gives no gyroscopic pitch; a change while they are off the ground (press,
+ * release, reversal, a deliberate analog move) is detected and the gyro acts on that step, with no
+ * wait; landing disarms it; a bump hop with held throttle never pitches the car.
  *
  * Bugs these catch: a car that goes over backwards off a ramp with the throttle held, a buggy
- * that wheelies across small bumps, a flight that starts already armed from the last one, and a
- * release and retap that no longer flips the car at all.
+ * that wheelies across small bumps, a flight that starts already armed from the last one, a press
+ * in the air that waits before it turns the car, and a release and retap that no longer flips it.
  *
  * Subjects come from the registry (VEHICLE_KINDS and every configuration), chosen by whether the
  * vehicle exposes the shared wheel gyro (`Vehicle.airAttitude`), never by name. Numbers here are
@@ -15,7 +16,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { params, vehicleAirArmFlight, vehicleAirArmLanding } from '../../shared/params'
+import { params, vehicleAirArmChange, vehicleAirArmLanding } from '../../shared/params'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
 import { vehicleConfigs } from '../../src/vehicles/configs'
@@ -74,26 +75,49 @@ describe('air attitude arming (#712)', () => {
     }
   })
 
-  it.each(SUBJECTS)('$name: release then press again in the air pitches it', ({ kind, config }) => {
+  it.each(SUBJECTS)('$name: a press, a reversal or a release and retap in the air pitches it on that step', ({ kind, config }) => {
+    // Each case: the pedal held from the first step, then the change. The gyro acts on the
+    // change's own step, the first physics step it can, with no confirm wait (#712).
+    for (const [from, to] of [[0, 1], [0, -1], [1, -1], [-1, 1]] as const) {
+      const { h, v, dispose } = build(kind, config, 60)
+      try {
+        run(h, v, FIXED_DT, from)
+        // A build whose air attitude belongs to another system (a thruster pack with fuel) keeps
+        // the wheel gyro shut in flight; there is nothing to arm, and it must stay silent.
+        const gyroFlies = v.airAttitude!.airTime > 0
+        v.input.y = to
+        v.input.brakes = false
+        h.step(v)
+        const pitch = v.airAttitude!.pitch
+        if (gyroFlies) expect(Math.sign(pitch), `${from} -> ${to}`).toBe(Math.sign(to))
+        else expect(pitch).toBe(0)
+      } finally { dispose() }
+    }
+    // Release and retap: the release is a change, so the retap acts at once too.
     const { h, v, dispose } = build(kind, config, 60)
     try {
-      run(h, v, vehicleAirArmFlight.value + 0.1, 1)
-      // A build whose air attitude belongs to another system (a thruster pack with fuel) keeps
-      // the wheel gyro shut in flight; there is nothing to arm, and it must stay silent.
+      run(h, v, 0.1, 1)
       const gyroFlies = v.airAttitude!.airTime > 0
-      run(h, v, 0.1, 0)
-      const most = run(h, v, 0.8, 1)
-      if (gyroFlies) expect(most).toBeGreaterThan(0)
-      else expect(most).toBe(0)
+      run(h, v, FIXED_DT, 0)
+      v.input.y = 1
+      h.step(v)
+      if (gyroFlies) expect(v.airAttitude!.pitch).toBeGreaterThan(0)
+      else expect(v.airAttitude!.pitch).toBe(0)
     } finally { dispose() }
   })
 
   it.each(SUBJECTS)('$name: landing disarms, so the next flight with held throttle does not pitch', ({ kind, config }) => {
     const { h, v, dispose } = build(kind, config, 12)
     try {
-      // Coast through a fall, which arms forward, and land.
-      run(h, v, 0.6, 0)
+      // Press in the fall, which arms, let go, and land. The press's turn is taken back so the
+      // landing is on the wheels; this case is about disarming, not attitude.
+      run(h, v, 0.1, 0)
+      run(h, v, 0.1, 1)
       expect(v.airAttitude!.forwardArmed).toBe(v.airAttitude!.airTime > 0)
+      v.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+      const q = v.body.rotation()
+      const yaw = Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x))
+      v.body.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true)
       run(h, v, 2.5 + vehicleAirArmLanding.value, 0)
       expect(v.wheelsGrounded).toBeGreaterThan(0)
       expect(v.airAttitude!.forwardArmed).toBe(false)
@@ -119,16 +143,37 @@ describe('air attitude arming (#712)', () => {
     } finally { dispose() }
   })
 
-  it('a release and press inside a hop shorter than the flight confirm never arms', () => {
-    const s = createAirGyroState()
+  it('arms on the first airborne step a pedal changes, ignores analog drift, and keeps arming through a scrape', () => {
     const dt = FIXED_DT
-    const hop = vehicleAirArmFlight.value * 0.9
-    for (let t = 0; t < hop; t += dt) stepAirArming(s, true, dt, { throttle: t < hop / 2 ? 0 : 1, brakes: false })
-    expect(armedAirInput(s, { throttle: 1, brakes: false }, { throttle: 0, brakes: false }).throttle).toBe(0)
-    // A wheel scrape shorter than the landing hold does not end a confirmed flight.
-    for (let t = 0; t < vehicleAirArmFlight.value; t += dt) stepAirArming(s, true, dt, { throttle: 0, brakes: false })
-    expect(s.forwardArmed).toBe(true)
-    stepAirArming(s, false, Math.min(dt, vehicleAirArmLanding.value / 2), { throttle: 0, brakes: false })
+    const change = vehicleAirArmChange.value
+    const off = { throttle: 0, brakes: false }
+    // On the ground the latch follows the pedal; the takeoff value is what was held last.
+    const s = createAirGyroState()
+    stepAirArming(s, false, dt, { throttle: 0, brakes: false })
+    stepAirArming(s, false, dt, { throttle: 0.9, brakes: false })
+    // A held analog stick wanders under the change threshold: still quiet.
+    for (let i = 0; i < 30; i++) stepAirArming(s, true, dt, { throttle: 0.9 + (i % 2 ? 0.5 : -0.5) * change * 0.9, brakes: false })
+    expect(armedAirInput(s, { throttle: 0.9, brakes: false }, off).throttle).toBe(0)
+    // A deliberate move past it arms on that very step.
+    stepAirArming(s, true, dt, { throttle: 0.9 - change * 1.5, brakes: false })
+    expect(armedAirInput(s, { throttle: 0.9 - change * 1.5, brakes: false }, off).throttle).toBeCloseTo(0.9 - change * 1.5)
+    // The brake held from takeoff is not armed by a throttle change; pressing it arms it.
+    const b = createAirGyroState()
+    stepAirArming(b, false, dt, { throttle: 0, brakes: true })
+    stepAirArming(b, true, dt, { throttle: 1, brakes: true })
+    expect(armedAirInput(b, { throttle: 1, brakes: true }, off)).toEqual({ throttle: 1, brakes: false })
+    const c = createAirGyroState()
+    stepAirArming(c, false, dt, off)
+    stepAirArming(c, true, dt, { throttle: 0, brakes: true })
+    expect(armedAirInput(c, { throttle: 0, brakes: true }, off).brakes).toBe(true)
+    // At the threshold's largest, a press from neutral to full still arms on its step.
+    const big = createAirGyroState()
+    stepAirArming(big, false, dt, off, vehicleAirArmChange.def.max)
+    stepAirArming(big, true, dt, { throttle: 1, brakes: false }, vehicleAirArmChange.def.max)
+    expect(armedAirInput(big, { throttle: 1, brakes: false }, off).throttle).toBe(1)
+    // A wheel scrape shorter than the landing hold does not end the flight or move the takeoff value.
+    stepAirArming(s, false, Math.min(dt, vehicleAirArmLanding.value / 2), off)
     expect(s.forwardArmed).toBe(vehicleAirArmLanding.value > 0)
+    if (vehicleAirArmLanding.value > 0) expect(s.heldThrottle).toBe(0.9)
   })
 })

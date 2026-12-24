@@ -4,15 +4,19 @@
 // (AGENTS.md, "Nothing built is left unshipped in silence"). Read-only: it fetches nothing,
 // changes nothing and posts nothing. Run `git fetch origin --prune` first for a current answer.
 //
-//   node tools/unshipped-report.mjs            every unmerged work branch
-//   node tools/unshipped-report.mjs --untracked only the ones no label accounts for
+//   node tools/unshipped-report.mjs            work branches ahead of the live beta (plus stale built-unshipped flags)
+//   node tools/unshipped-report.mjs --untracked only branches not accounted for by beta or an open-issue state label
+//   node tools/unshipped-report.mjs --all      include branches already cleanly in the live beta and non-main lanes
 //   node tools/unshipped-report.mjs --json     machine-readable
 //
 // A branch is accounted for when its issue is open and carries one of TRACKED_LABELS, or when it is
 // already in the live beta: since v26.12.1200 every beta ships from a release branch and main moves
 // only at a production promote, so "in the beta, not on main" is a real state (shown ON BETA vX).
+// Work merged to a release branch whose beta has not shipped is accounted for too, but shown as
+// ON release/beta-N, NOT LIVE YET: that branch carries the previous beta's record until it ships.
 // Branches whose issue is closed, missing, or unlabelled are the ones a coordinator must resolve.
 import { execFileSync } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
 const TRACKED_LABELS = ['ready-to-merge', 'built-unshipped', 'needs-owner', 'later']
@@ -21,6 +25,128 @@ const TRACKED_LABELS = ['ready-to-merge', 'built-unshipped', 'needs-owner', 'lat
 // issue-media holds images that closed issues embed by raw URL: it never merges and must not be
 // deleted.
 const NOT_FOR_MAIN = /^origin\/(?:(?:cinema|film|release|study|exp|probe)\/|issue-media$)/
+const BETA_LEDGER_REF = /^(?:origin\/)?release\/beta-(\d+)(?:-ledger)?$/
+const BETA_VERSION_RE = /^v(\d+)\.(\d+)\.(\d+)$/
+
+/** Compare Mira calendar beta versions (`v26.12.2000` > `v26.12.1800`). */
+export function compareBetaVersion(a, b) {
+  const ma = BETA_VERSION_RE.exec(a ?? '')
+  const mb = BETA_VERSION_RE.exec(b ?? '')
+  if (ma && mb) {
+    for (let i = 1; i <= 3; i++) {
+      const diff = Number(ma[i]) - Number(mb[i])
+      if (diff !== 0) return diff
+    }
+    return 0
+  }
+  return String(a ?? '').localeCompare(String(b ?? ''))
+}
+
+/** Parse the highest-version row of a `release-notes/betas.tsv` ledger. */
+export function parseLatestBetaRow(tsv) {
+  let best = null
+  for (const raw of String(tsv ?? '').split('\n')) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#')) continue
+    const cols = line.split('\t')
+    const version = cols[0]?.trim()
+    const commit = cols[2]?.trim()
+    if (!BETA_VERSION_RE.test(version ?? '') || !commit) continue
+    if (!best || compareBetaVersion(version, best.version) > 0) {
+      best = { version, tag: cols[1]?.trim() ?? '', commit, date: cols[3]?.trim() ?? '' }
+    }
+  }
+  return best
+}
+
+/** True for remote or local beta release branches and legacy `-ledger` refs. */
+export function isBetaLedgerRef(ref) {
+  return BETA_LEDGER_REF.test(ref ?? '')
+}
+
+function refRank(ref) {
+  const m = BETA_LEDGER_REF.exec(ref ?? '')
+  if (!m) return { isRemoteBeta: 0, isBranch: 0, train: -1 }
+  return {
+    isRemoteBeta: ref.startsWith('origin/release/beta-') ? 1 : 0,
+    isBranch: ref.endsWith('-ledger') ? 0 : 1,
+    train: Number(m[1]),
+  }
+}
+
+/**
+ * Pick the highest accepted live beta across candidate refs (`{ ref, tsv, committerDate? }`).
+ * Pure so unit tests can verify stale trunk vs newer `origin/release/beta-*` resolution directly.
+ */
+export function pickLatestLiveBeta(candidates) {
+  let best = null
+  for (const c of candidates) {
+    const row = parseLatestBetaRow(c.tsv)
+    if (!row) continue
+    const rank = refRank(c.ref)
+    const entry = {
+      version: row.version,
+      commit: row.commit,
+      ref: c.ref,
+      ledger: c.ref,
+      committerDate: c.committerDate ?? '',
+      rank,
+    }
+    if (!best) { best = entry; continue }
+    const cmp = compareBetaVersion(entry.version, best.version)
+    if (cmp > 0) { best = entry; continue }
+    if (cmp < 0) continue
+    if (entry.rank.isRemoteBeta !== best.rank.isRemoteBeta) {
+      if (entry.rank.isRemoteBeta > best.rank.isRemoteBeta) best = entry
+      continue
+    }
+    if (entry.rank.isBranch !== best.rank.isBranch) {
+      if (entry.rank.isBranch > best.rank.isBranch) best = entry
+      continue
+    }
+    if (entry.rank.train !== best.rank.train) {
+      if (entry.rank.train > best.rank.train) best = entry
+      continue
+    }
+    if (entry.committerDate > best.committerDate) best = entry
+  }
+  return best ? { version: best.version, commit: best.commit, ref: best.ref, ledger: best.ledger } : null
+}
+
+/**
+ * Resolve the true latest live beta across `origin/release/beta-*` (both modern release branches
+ * and legacy `-ledger` refs), local `release/beta-*`, and `origin/main` / `HEAD` fallbacks.
+ */
+export function resolveLiveBeta(run) {
+  const byRef = new Map()
+  for (const pattern of ['refs/remotes/origin/release', 'refs/heads/release']) {
+    let lines = []
+    try {
+      lines = run('git', [
+        'for-each-ref', '--sort=-committerdate', '--format=%(refname:short)\t%(committerdate:iso-strict)', pattern,
+      ]).trim().split('\n').filter(Boolean)
+    } catch { continue }
+    const parsed = lines.map((line) => {
+      const [ref, committerDate] = line.split('\t')
+      return { ref, committerDate: committerDate ?? '' }
+    }).filter((r) => isBetaLedgerRef(r.ref))
+    const byTrain = [...parsed].sort((a, b) => refRank(b.ref).train - refRank(a.ref).train)
+    for (const item of [...parsed.slice(0, 12), ...byTrain.slice(0, 12)]) {
+      if (!byRef.has(item.ref)) byRef.set(item.ref, item)
+    }
+  }
+  for (const fallback of ['origin/main', 'HEAD']) {
+    if (!byRef.has(fallback)) byRef.set(fallback, { ref: fallback, committerDate: '' })
+  }
+  const candidates = []
+  for (const { ref, committerDate } of byRef.values()) {
+    try {
+      const tsv = run('git', ['show', `${ref}:release-notes/betas.tsv`])
+      candidates.push({ ref, tsv, committerDate })
+    } catch { /* ref missing or has no betas.tsv */ }
+  }
+  return pickLatestLiveBeta(candidates)
+}
 
 /**
  * Branches named without an issue number, mapped to their issue by hand (issue 635), and one that
@@ -39,9 +165,10 @@ export const NAME_ISSUES = {
 
 /**
  * A branch's state from its issue and whether it is in the live beta. Pure, for the test.
- * `issue` is { state, labels: [name] } or null; `beta` is the live beta's version or null.
+ * `issue` is { state, labels: [name] } or null; `beta` is the live beta's version or null; `next`
+ * is the release branch that holds it for a beta not yet shipped, or null.
  */
-export function stateOf(number, issue, beta, issuesKnown = true) {
+export function stateOf(number, issue, beta, issuesKnown = true, next = null) {
   const labels = issue ? issue.labels : []
   const tracked = issue && issue.state === 'OPEN' ? labels.filter((l) => TRACKED_LABELS.includes(l)) : []
   if (beta) {
@@ -49,6 +176,7 @@ export function stateOf(number, issue, beta, issuesKnown = true) {
     const stale = tracked.length > 0 && !tracked.includes('ready-to-merge') && !tracked.includes('needs-owner')
     return { state: `ON BETA ${beta}${stale ? ', ISSUE SAYS BUILT-UNSHIPPED' : ''}`, tracked: true }
   }
+  if (next) return { state: `ON ${next}, NOT LIVE YET`, tracked: true }
   if (number === null) return { state: 'NO ISSUE IN NAME', tracked: false }
   if (!issue) return { state: issuesKnown ? 'ISSUE NOT FOUND' : 'unknown', tracked: false }
   // A closed issue never accounts for a branch, whatever labels it kept.
@@ -73,11 +201,20 @@ export function issueOf(branch) {
   return match ? Number(match[1]) : null
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main()
+// By real path: a copy run from /tmp, a link on macOS, once printed nothing and exited 0, a clean sweep (#832).
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) main()
 
 function main() {
 const args = new Set(process.argv.slice(2))
 const run = (cmd, argv) => execFileSync(cmd, argv, { encoding: 'utf8', maxBuffer: 64 << 20 })
+
+// Nothing to compare is a failure, never an empty list: that reads as nothing unshipped.
+try {
+  execFileSync('git', ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main'], { stdio: 'ignore' })
+} catch {
+  console.error(`unshipped-report: FAILED, nothing was checked. ${process.cwd()} is not a Mira checkout with an origin/main; run it from the repository, after git fetch origin --prune.`)
+  process.exit(2)
+}
 
 const refs = run('git', [
   'for-each-ref', '--no-merged=origin/main',
@@ -99,33 +236,58 @@ try {
   console.error(`unshipped-report: could not read issues with gh (${error.message.split('\n')[0]}); branch states will show as unknown`)
 }
 
-// The live beta: the newest row of release-notes/betas.tsv on the newest release ledger branch.
-let liveBeta = null
-try {
-  const ledgers = run('git', ['for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', 'refs/remotes/origin/release']).trim().split('\n').filter((b) => b.endsWith('-ledger'))
-  if (ledgers.length) {
-    const last = run('git', ['show', `${ledgers[0]}:release-notes/betas.tsv`]).trim().split('\n').pop().split('\t')
-    liveBeta = { version: last[0], commit: last[2], ledger: ledgers[0] }
-  }
-} catch { liveBeta = null }
-/** In the live beta: its tip is an ancestor of the beta's commit, or every commit is there by patch. */
-function inBeta(tip) {
-  if (!liveBeta) return false
-  try { run('git', ['merge-base', '--is-ancestor', tip, liveBeta.commit]); return true } catch {}
-  try { return !run('git', ['cherry', liveBeta.commit, tip]).split('\n').some((l) => l.startsWith('+')) } catch { return false }
+// The live beta: highest accepted beta version across origin/release/beta-* (modern release
+// branches and legacy -ledger refs), local release/beta-*, and origin/main / HEAD fallbacks.
+const liveBeta = resolveLiveBeta(run)
+// The newest release branch, when it descends from the live beta (a legacy ledger ref does not).
+let releaseRef = null
+// What is live: the beta's commit, or the commit that recorded it when that is its direct child, so
+// a branch cut from a shipped release branch with nothing added yet counts as live.
+let liveTarget = liveBeta?.commit ?? null
+if (liveBeta && isBetaLedgerRef(liveBeta.ref)) {
+  try {
+    run('git', ['merge-base', '--is-ancestor', liveBeta.commit, liveBeta.ref])
+    releaseRef = liveBeta.ref
+    const record = run('git', ['log', '-1', '--format=%H', `-S${liveBeta.version}\t`, releaseRef, '--', 'release-notes/betas.tsv']).trim()
+    if (record && run('git', ['rev-list', '--count', `${liveBeta.commit}..${record}`]).trim() === '1') liveTarget = record
+  } catch { /* keep the beta's own commit as the only target */ }
 }
+const baseRef = releaseRef ?? liveTarget ?? 'origin/main'
+
+/** A test for "target already has this branch": its tip is an ancestor, or every commit is there by patch. */
+function holds(target) {
+  if (!target) return () => false
+  const merged = new Set()
+  try {
+    for (const ref of run('git', ['for-each-ref', '--merged', target, '--format=%(refname:short)', 'refs/remotes/origin']).trim().split('\n')) merged.add(ref)
+  } catch { /* fall through to the patch check */ }
+  return ({ branch, tip }) => {
+    if (merged.has(branch)) return true
+    try { return !run('git', ['cherry', target, tip]).split('\n').some((l) => l.startsWith('+')) } catch { return false }
+  }
+}
+const isLive = holds(liveTarget)
+const isOnRelease = holds(releaseRef)
 
 const rows = refs.map((r) => {
   const number = issueOf(r.branch)
   const issue = number === null ? null : issues.get(number) ?? null
-  const ahead = Number(run('git', ['rev-list', '--count', `origin/main..${r.branch}`]).trim())
   const labels = issue ? issue.labels.map((l) => l.name) : []
-  const beta = inBeta(r.tip) ? liveBeta.version : null
-  const { state, tracked } = stateOf(number, issue ? { state: issue.state, labels } : null, beta, issues.size > 0)
-  return { ...r, ahead, issue: number, title: issue?.title ?? '', labels, beta, state, tracked }
+  const beta = isLive(r) ? liveBeta.version : null
+  const next = !beta && isOnRelease(r) ? releaseRef.replace(/^origin\//, '') : null
+  const ahead = beta || next ? 0 : Number(run('git', ['rev-list', '--count', `${baseRef}..${r.branch}`]).trim())
+  const { state, tracked } = stateOf(number, issue ? { state: issue.state, labels } : null, beta, issues.size > 0, next)
+  return { ...r, ahead, issue: number, title: issue?.title ?? '', labels, beta, next, state, tracked }
 }).sort((a, b) => Number(a.tracked) - Number(b.tracked) || b.date.localeCompare(a.date))
 
-const shown = args.has('--untracked') ? rows.filter((r) => !r.tracked) : rows
+// Default view omits branches already cleanly in the live beta (still surfacing stale
+// `ISSUE SAYS BUILT-UNSHIPPED` flags) so genuinely unshipped work is immediately visible.
+const isCleanOnBeta = (r) => Boolean(r.beta) && r.state === `ON BETA ${r.beta}`
+const shown = args.has('--untracked')
+  ? rows.filter((r) => !r.tracked)
+  : args.has('--all')
+    ? rows
+    : rows.filter((r) => !isCleanOnBeta(r))
 if (args.has('--json')) {
   console.log(JSON.stringify(shown, null, 2))
 } else {
@@ -135,6 +297,9 @@ if (args.has('--json')) {
   }
   const untracked = rows.filter((r) => !r.tracked).length
   const onBeta = rows.filter((r) => r.beta).length
-  console.log(`\n${rows.length} unmerged work branches; ${onBeta} in the live beta ${liveBeta ? `${liveBeta.version} (${liveBeta.ledger.replace(/^origin\//, '')})` : '(none found)'}; ${untracked} not accounted for by the beta or a state label (${TRACKED_LABELS.join(', ')}) on an open issue.`)
+  const onNext = rows.filter((r) => r.next).length
+  const aheadOfBeta = rows.length - onBeta - onNext
+  const hiddenBeta = !args.has('--all') && !args.has('--untracked') ? rows.filter(isCleanOnBeta).length : 0
+  console.log(`\n${rows.length} unmerged from origin/main; ${onBeta} in the live beta ${liveBeta ? `${liveBeta.version} (${liveBeta.ref.replace(/^origin\//, '')})` : '(none found)'}${hiddenBeta ? ` (${hiddenBeta} cleanly on beta hidden; pass --all to list)` : ''};${onNext ? ` ${onNext} merged to ${releaseRef.replace(/^origin\//, '')}, not live yet;` : ''} ${aheadOfBeta} on neither; ${untracked} not accounted for by the beta or a state label (${TRACKED_LABELS.join(', ')}) on an open issue.`)
 }
 }

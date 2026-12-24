@@ -54,6 +54,20 @@ const DEPART_RELEASE = .3
 const CANCEL_SECONDS = .25
 /** Beyond about 1 / FAR_SCALE metres (at size 1) the cloud and beam grow with distance. */
 const FAR_SCALE = 1 / 25
+/**
+ * Metres outside the column's wall over which it clears for a lens coming close (#831). The column
+ * stands on the vehicle's own axis, and a driver's eye can be inside it: the Buggy's is on the axis
+ * and Rey's 14 cm from it. Seen from inside, its two-sided wall is an opaque sheet of light on
+ * every side: the world washed out in Ride view through the hold and vanished at the release.
+ */
+const COLUMN_LENS_GAP = .15, COLUMN_LENS_CLEAR = .85
+/**
+ * How much of the light column a lens `d` metres from its axis sees: none within its wall and just
+ * outside it, all of it from COLUMN_LENS_CLEAR metres beyond the wall.
+ */
+export function columnShare(d: number, radius: number): number {
+  return Number.isFinite(d) ? ease((d - radius - COLUMN_LENS_GAP) / (COLUMN_LENS_CLEAR - COLUMN_LENS_GAP)) : 1
+}
 /** At most this many of the vehicle's meshes are drawn again as the silhouette. */
 const MAX_GHOSTS = 32
 const FLASH_SEGMENTS = 12
@@ -102,6 +116,8 @@ interface Uniforms {
   xrayFront: N
   /** 0 close up to 1 from about 60 m: how much the beam uses its long-range daytime look. */
   far: N
+  /** 1, easing to 0 as the camera enters the light column (columnShare). */
+  column: N
   flashStrength: N
   /** 1 octave on Medium/Mobile/Low/Minimal, 2 octaves + churn layer on Desktop High+. */
   octaves: N
@@ -115,6 +131,7 @@ export interface ArrivalState {
   front: number
   xrayFront: T.Vector2
   far: number
+  column: number
   flashStrength: number
   octaves: number
   accent: T.Color
@@ -155,6 +172,7 @@ export class ArrivalMaterials {
   readonly flash: T.MeshBasicNodeMaterial
   readonly beam: T.MeshBasicNodeMaterial
   readonly ghost: T.MeshBasicNodeMaterial
+  private readonly releaseGhost: () => void
   constructor() {
     const read = (object: T.Object3D | null | undefined) => object?.userData?.arrival as ArrivalState | undefined
     this.u = {
@@ -165,6 +183,7 @@ export class ArrivalMaterials {
       front: uniform(0).onObjectUpdate(({ object }) => read(object)?.front ?? 0),
       xrayFront: uniform(DEFAULT_XRAY_FRONT).onObjectUpdate(({ object }) => read(object)?.xrayFront ?? DEFAULT_XRAY_FRONT),
       far: uniform(0).onObjectUpdate(({ object }) => read(object)?.far ?? 0),
+      column: uniform(1).onObjectUpdate(({ object }) => read(object)?.column ?? 1),
       flashStrength: uniform(0).onObjectUpdate(({ object }) => read(object)?.flashStrength ?? 0),
       octaves: uniform(1).onObjectUpdate(({ object }) => read(object)?.octaves ?? 1),
       accent: uniform(DEFAULT_ACCENT).onObjectUpdate(({ object }) => read(object)?.accent ?? DEFAULT_ACCENT),
@@ -175,6 +194,12 @@ export class ArrivalMaterials {
     this.flash = flashMaterial(this.u)
     this.beam = beamMaterial(this.u)
     this.ghost = ghostMaterial(this.u)
+    // Ghosts mount as children of arriving vehicles. If a vehicle disposes mid-arrival
+    // (such as a rapid remote switch), external material.dispose() walks must not evict
+    // the shared arrival-ghost pipelines from Three's renderer cache (#408).
+    this.ghost.userData.sharedArrivalMaterial = true
+    this.releaseGhost = this.ghost.dispose.bind(this.ghost)
+    this.ghost.dispose = () => {}
   }
   volumeFor(_octaves: number): T.MeshBasicNodeMaterial {
     return this.volume
@@ -184,7 +209,7 @@ export class ArrivalMaterials {
     this.ground.dispose()
     this.flash.dispose()
     this.beam.dispose()
-    this.ghost.dispose()
+    this.releaseGhost()
   }
 }
 
@@ -193,6 +218,8 @@ export function arrivalSilhouette(mesh: T.Mesh, material: T.Material): T.Mesh {
   if (mesh instanceof T.InstancedMesh) {
     const copy = new T.InstancedMesh(mesh.geometry, material, mesh.count)
     copy.instanceMatrix = mesh.instanceMatrix
+    // instanceMatrix belongs to the live vehicle mesh; only fire Object3D#dispose on the ghost.
+    copy.dispose = T.Object3D.prototype.dispose
     return copy
   }
   return new T.Mesh(mesh.geometry, material)
@@ -338,7 +365,7 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const flash = u.release.greaterThan(0).select(liveRel.mul(liveRel).mul(1.6), 0)
   // Hoist uniform-per-draw level, day factor, and exposure gain to vertex varying.
   const vBeam: N = vec4(
-    u.progress.mul(.6).add(.15).add(flash),
+    u.progress.mul(.6).add(.15).add(flash).mul(u.column),
     daylight().mul(u.far),
     u.strength.mul(hotExposureNode()).mul(float(1).add(luminousEnergyNode().mul(0.25))),
     clamp(u.strength, 0, 1),
@@ -495,9 +522,7 @@ export class ArrivalLook {
   private readonly state: ArrivalState
   private readonly ghostMat: T.MeshBasicNodeMaterial
   private readonly silhouetteWarmMeshes: T.Mesh[] = []
-  private farWarmGeometry?: T.BufferGeometry
-  private plainWarmGeometry?: T.BufferGeometry
-  private mergedWarmGeometry?: T.BufferGeometry
+  private readonly silhouetteWarmGeometries: T.BufferGeometry[] = []
   private readonly ghosts: T.Mesh[] = []
   private gatheringBeforeScan = false
   /** Where the cloud is (the hold point, or a moving remote copy's position). */
@@ -525,7 +550,7 @@ export class ArrivalLook {
     this.ownsMaterials = !shared
     const octaves = level < 2 ? 1 : 2
     this.state = {
-      progress: 0, release: 0, strength: 1, motion: 1, front: 0, xrayFront: new T.Vector2(0, 0), far: 0, flashStrength: 0, octaves,
+      progress: 0, release: 0, strength: 1, motion: 1, front: 0, xrayFront: new T.Vector2(0, 0), far: 0, column: 1, flashStrength: 0, octaves,
       accent: new T.Color(.5, .85, 1), body: new T.Color(.2, .4, .8),
     }
     this.volume = new T.Mesh(new T.IcosahedronGeometry(1, level === 0 ? 2 : 4), this.materials.volumeFor(octaves))
@@ -569,25 +594,38 @@ export class ArrivalLook {
     this.sampledReach = 0
   }
 
-  /** The first look warms the two body layouts and their instanced wheel or fan variants.
+  /** Warm all vehicle opaque geometry layouts and their instanced wheel, fan, and track variants.
    * Keep these hidden meshes in the scene so the world applies the same planet curve to
    * their material before the covered draw as it does to a live vehicle silhouette. */
   prepareSilhouetteWarmup(): void {
     if (this.silhouetteWarmMeshes.length) return
     const withUv = this.ground.geometry
-    const plain = this.plainWarmGeometry = withUv.clone()
+    const own = (geometry: T.BufferGeometry): T.BufferGeometry => {
+      this.silhouetteWarmGeometries.push(geometry)
+      return geometry
+    }
+    const plain = own(withUv.clone())
     plain.deleteAttribute('uv')
-    const merged = plain.clone()
+    const merged = own(plain.clone())
     merged.setAttribute('surfaceId', new T.Float32BufferAttribute(new Float32Array(plain.attributes.position.count), 1))
+    // Merged static bodies, sculpted Omega wheels, and track hardware carry both uv and surfaceId.
+    const mergedWithUv = own(withUv.clone())
+    mergedWithUv.setAttribute('surfaceId', new T.Float32BufferAttribute(new Float32Array(withUv.attributes.position.count), 1))
+    // Omega track belts and tank track pods carry an instanced trackScroll attribute (with or without surfaceId).
+    const trackScrollUv = own(withUv.clone())
+    trackScrollUv.setAttribute('trackScroll', new T.InstancedBufferAttribute(new Float32Array(1), 1))
+    const mergedTrackScrollUv = own(mergedWithUv.clone())
+    mergedTrackScrollUv.setAttribute('trackScroll', new T.InstancedBufferAttribute(new Float32Array(1), 1))
     // The distant hovercraft hull has positions and normals, with no UVs or index.
     // Its arrival ghost uses that vertex layout on the first frame beyond 120 metres.
-    const far = this.farWarmGeometry = plain.toNonIndexed()
+    const far = own(plain.toNonIndexed())
     this.addSilhouetteWarmMesh(new T.Mesh(far, this.ghostMat))
-    // Keep one UV-bearing plain layout warmed for any non-showroom or textured vehicle parts.
-    this.addSilhouetteWarmMesh(new T.Mesh(withUv, this.ghostMat))
-    this.mergedWarmGeometry = merged
-    for (const geometry of [plain, merged]) {
+    // Keep UV-bearing plain and merged layouts warmed for every vehicle body, wheel, and pod.
+    for (const geometry of [withUv, plain, merged, mergedWithUv]) {
       this.addSilhouetteWarmMesh(new T.Mesh(geometry, this.ghostMat))
+      this.addSilhouetteWarmMesh(new T.InstancedMesh(geometry, this.ghostMat, 1))
+    }
+    for (const geometry of [trackScrollUv, mergedTrackScrollUv]) {
       this.addSilhouetteWarmMesh(new T.InstancedMesh(geometry, this.ghostMat, 1))
     }
   }
@@ -601,6 +639,7 @@ export class ArrivalLook {
 
   private addSilhouetteWarmMesh(mesh: T.Mesh): void {
     mesh.visible = false
+    mesh.frustumCulled = false
     mesh.userData.arrivalGhost = true
     mesh.userData.arrival = this.state
     this.silhouetteWarmMeshes.push(mesh)
@@ -635,8 +674,8 @@ export class ArrivalLook {
     this.attachGhosts(vehicle.object, concealed)
   }
 
-  /** Per frame while active. `progress` is the hold's share elapsed; `surface` the ground or liquid height under the centre. */
-  update(dt: number, progress: number, surface: number, size: number, intensity: number, distance = 0): void {
+  /** Per frame while active. `progress` is the hold's share elapsed; `surface` the ground or liquid height under the centre; `eye` the camera, which the light column clears for. */
+  update(dt: number, progress: number, surface: number, size: number, intensity: number, distance = 0, eye?: T.Vector3): void {
     if (!this.active) return
     let strength = intensity
     if (this.cancelAge >= 0) {
@@ -682,6 +721,7 @@ export class ArrivalLook {
     this.beam.position.set(this.centre.x, surface, this.centre.z)
     const distant = this.state.far
     const beamW = (.45 + .15 * distant) * size * far
+    this.state.column = eye ? columnShare(Math.hypot(eye.x - this.centre.x, eye.z - this.centre.z), beamW) : 1
     this.beam.scale.set(beamW, (40 + 20 * distant) * size * sqrtFar, beamW)
     // Pass 1 (0..scanInShare): vertical X-ray beam-down scan-in; Beat: complete X-ray suspended;
     // Pass 2 (solidStart..1): hotter bottom-to-top solidification scan revealing the solid vehicle (#538).
@@ -732,6 +772,10 @@ export class ArrivalLook {
     const renderHeightAt = terrain.renderHeightAt
     const liquidHeightAt = terrain.liquidHeightAt
     const surfaceAt = terrain.surfaceAt
+    const centerGround = renderHeightAt ? renderHeightAt.call(terrain, x, z) : terrain.heightAt(x, z)
+    // When arriving beneath a #705 cavern roof or stacked crossing, keep the ground flash ring
+    // on the cavern floor (`surface`) instead of warping it up onto the mountain peak overhead.
+    const underRoof = Number.isFinite(centerGround) && surface < centerGround - 2
     let pOff = 0, uOff = 0
     for (let row = 0; row <= FLASH_SEGMENTS; row++) {
       const wz = back + row * pitch
@@ -740,10 +784,13 @@ export class ArrivalLook {
       for (let col = 0; col <= FLASH_SEGMENTS; col++) {
         const wx = left + col * pitch
         const dx = wx - x
-        const ground = renderHeightAt ? renderHeightAt.call(terrain, wx, wz) : terrain.heightAt(wx, wz)
-        const liquid = liquidHeightAt ? liquidHeightAt.call(terrain, wx, wz) : -Infinity
-        const ice = liquid === -Infinity && surfaceAt?.call(terrain, wx, wz) === 'ice' ? terrain.heightAt(wx, wz) : -Infinity
-        const height = Math.max(ground, ice, liquid)
+        let height = surface
+        if (!underRoof) {
+          const ground = renderHeightAt ? renderHeightAt.call(terrain, wx, wz) : terrain.heightAt(wx, wz)
+          const liquid = liquidHeightAt ? liquidHeightAt.call(terrain, wx, wz) : -Infinity
+          const ice = liquid === -Infinity && surfaceAt?.call(terrain, wx, wz) === 'ice' ? terrain.heightAt(wx, wz) : -Infinity
+          height = Math.max(ground, ice, liquid)
+        }
         posArr[pOff++] = dx; posArr[pOff++] = height - surface + .12; posArr[pOff++] = dz
         uvArr[uOff++] = .5 + dx * inv2Reach; uvArr[uOff++] = vCoord
       }
@@ -784,6 +831,23 @@ export class ArrivalLook {
       if (!material || material.transparent) return
       const instanced = mesh as T.InstancedMesh
       const ghost = arrivalSilhouette(mesh, this.ghostMat)
+      // The scan uses the ordinary, prewarmed mesh layout. Freeze articulated
+      // vertices at the same instant as the head and the cloth instead of
+      // showing the skeleton's bind pose under a posed head.
+      if (mesh instanceof T.SkinnedMesh) {
+        // Refresh the attached bind inverse after the arrival hold moved the root.
+        mesh.updateMatrixWorld(true)
+        const snapshot = mesh.geometry.clone()
+        const position = snapshot.getAttribute('position')
+        const point = new T.Vector3()
+        for (let i = 0; i < position.count; i++) {
+          mesh.getVertexPosition(i, point)
+          position.setXYZ(i, point.x, point.y, point.z)
+        }
+        snapshot.computeBoundingBox()
+        ghost.geometry = snapshot
+        ghost.userData.ownsArrivalGeometry = true
+      }
       ghost.userData.arrivalGhost = true
       ghost.userData.arrival = this.state
       ghost.renderOrder = 6
@@ -798,8 +862,8 @@ export class ArrivalLook {
         this.object.add(ghost)
       } else mesh.add(ghost)
       this.ghosts.push(ghost)
-      if (!instanced.isInstancedMesh && mesh.geometry.boundingBox === null) mesh.geometry.computeBoundingBox()
-      if (!instanced.isInstancedMesh && mesh.geometry.boundingBox) ghostBox.union(ghostPartBox.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld))
+      if (!instanced.isInstancedMesh && ghost.geometry.boundingBox === null) ghost.geometry.computeBoundingBox()
+      if (!instanced.isInstancedMesh && ghost.geometry.boundingBox) ghostBox.union(ghostPartBox.copy(ghost.geometry.boundingBox).applyMatrix4(mesh.matrixWorld))
     })
     const origin = root.getWorldPosition(ghostOrigin).y
     this.low = ghostBox.isEmpty() ? -1 : Math.max(-4, ghostBox.min.y - origin)
@@ -809,7 +873,12 @@ export class ArrivalLook {
   private detachGhosts(): void {
     // Each arrival makes new ghosts: free the old ones in the renderer once they are gone. The hidden
     // warm-up meshes keep the ghost material's pipelines (addSilhouetteWarmMesh).
-    for (const ghost of this.ghosts) { unregisterAcrossWater(ghost); ghost.removeFromParent(); retire(ghost) }
+    for (const ghost of this.ghosts) {
+      unregisterAcrossWater(ghost)
+      ghost.removeFromParent()
+      if (ghost.userData.ownsArrivalGeometry) ghost.geometry.dispose()
+      retire(ghost)
+    }
     this.ghosts.length = 0
   }
 
@@ -821,9 +890,10 @@ export class ArrivalLook {
     for (const mesh of this.silhouetteWarmMeshes) {
       if (mesh instanceof T.InstancedMesh) mesh.dispose()
     }
-    this.farWarmGeometry?.dispose()
-    this.plainWarmGeometry?.dispose()
-    this.mergedWarmGeometry?.dispose()
+    retire(this.object)
+    this.silhouetteWarmMeshes.length = 0
+    for (const geometry of this.silhouetteWarmGeometries) geometry.dispose()
+    this.silhouetteWarmGeometries.length = 0
     if (this.ownsMaterials) this.materials.dispose()
   }
 }

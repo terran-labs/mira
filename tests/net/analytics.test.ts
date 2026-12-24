@@ -307,8 +307,8 @@ describe('client posts and the Worker', () => {
   // Bug: a forged geography header from a caller, or the header not reaching the room.
   it('the Worker sets the room\'s geography from request.cf and replaces any forged header', async () => {
     const reached: Request[] = []
-    const env = { ROOMS: { idFromName: () => ({}), get: () => ({ fetch: async (r: Request) => { reached.push(r); return new Response('room') } }) } }
-    const req = new Request('https://beta.mira.cc/ws?room=lobby', { headers: { Upgrade: 'websocket', [GEO_HEADER]: 'US,NA,production' } })
+    const env = { ASSETS: { fetch: async (r: Request) => new URL(r.url).pathname === '/build.json' ? Response.json({ version: 'v26.12.2302' }) : new Response('') }, ROOMS: { idFromName: () => ({}), get: () => ({ fetch: async (r: Request) => { reached.push(r); return new Response('room') } }) } }
+    const req = new Request('https://beta.mira.cc/ws?room=lobby&rel=26.12.2302', { headers: { Upgrade: 'websocket', [GEO_HEADER]: 'US,NA,production' } })
     Object.defineProperty(req, 'cf', { value: { country: 'NZ', continent: 'OC' } })
     await worker.fetch(req, env as never)
     expect(reached[0].headers.get(GEO_HEADER)).toBe('NZ,OC,beta,,')
@@ -509,5 +509,34 @@ describe('the review\'s other findings', () => {
     expect(end.doubles[0]).toBe(130) // connected: to the second drop
     expect(end.doubles[1]).toBe(120) // active: both minutes of driving, not the 10 s away
     expect(sessionPaused).toBeTypeOf('function')
+  })
+
+  // Bug (#252): invite events dropped on /e, leaking player/room/geo identifiers, or accepting arbitrary kinds.
+  it('accepts all five invite events on POST /e, strips every identifier, and rejects unknown kinds (#252)', async () => {
+    const { rows, sink } = recorder()
+    const key = 'fedcba9876543210'
+    for (const kind of ['shown', 'copied', 'qr', 'arrival', 'play', 'bogus']) {
+      const req = new Request(`https://beta.mira.cc/e?k=${key}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://beta.mira.cc' },
+        body: JSON.stringify({ type: 'invite', kind, aid: AID, room: 'secret-room', name: 'Pilot', ref: 'yt' }),
+      })
+      ;(req as unknown as { cf?: unknown }).cf = { country: 'US', continent: 'NA' }
+      const res = await worker.fetch(req, { ANALYTICS: sink } as never)
+      expect(res.status).toBe(204)
+    }
+    const invites = by(rows, 'invite')
+    expect(invites.map(r => r.blobs.filter(Boolean))).toEqual([
+      ['invite', 'beta', 'shown'],
+      ['invite', 'beta', 'copied'],
+      ['invite', 'beta', 'qr'],
+      ['invite', 'beta', 'arrival'],
+      ['invite', 'beta', 'play'],
+    ])
+    for (const row of invites) {
+      expect(row.blobs.join('|')).not.toContain(AID)
+      expect(row.blobs.join('|')).not.toContain('secret-room')
+      expect(row.blobs.join('|')).not.toContain('US')
+    }
   })
 })

@@ -350,6 +350,19 @@ export class Tank extends Vehicle {
     }
     if(podsDirty)tank.pose()
   }
-  override teleport(position:THREE.Vector3,heading=0){super.teleport(position,heading);this.motors.forEach(m=>{m.speed=m.velocity=0});this.bellyUp=false}
+  private resetTransientState(): void {
+    this.motors.forEach(m=>{m.speed=m.velocity=0})
+    this.bellyUp=false
+    this.groundedTracks=0
+    this.wheelsGrounded=0
+    this.podBelt.fill(0)
+    this.podLift.fill(0)
+    this.lastLift.fill(0)
+    this.podRock.fill(0)
+    this.lastRock.fill(0)
+  }
+  override setParked(parked:boolean){super.setParked(parked);if(parked)this.resetTransientState()}
+  override resetForWorld(){super.resetForWorld();this.resetTransientState()}
+  override teleport(position:THREE.Vector3,heading=0){super.teleport(position,heading);this.resetTransientState()}
   override dispose(){wearers.delete(this.wear);this.detachDetail();this.generated?.dispose();super.dispose()}
 }

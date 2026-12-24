@@ -20,6 +20,8 @@ export interface Snapshot {
   /** Heartbeat from a hidden tab: the vehicle is parked, not lost. */
   paused?: boolean
   hoverSub?: boolean
+  /** Discontinuous snap (Portal Gun transit or teleport): never interpolate from the prior state. */
+  teleported?: boolean
 }
 
 /** The least automatic interpolation delay, seconds (VehicleNet.js 79). */
@@ -48,19 +50,24 @@ export interface Sample {
   /** The newest state says the player's tab is hidden. */
   paused: boolean
   hoverSub: boolean
+  /** Monotonic teleport epoch of the sampled pose; changes whenever playback crosses a teleported state. */
+  epoch: number
 }
 
 export function emptySample(): Sample {
   return {
     p: [0, 0, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0],
     input: { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false },
-    mode: 'empty', overrun: 0, paused: false, hoverSub: false,
+    mode: 'empty', overrun: 0, paused: false, hoverSub: false, epoch: 0,
   }
 }
 
 export class SnapshotBuffer {
   /** Newest first. */
   readonly states: Snapshot[] = []
+  /** Teleport epoch parallel to `states` (newest first); increments on each `teleported` snapshot. */
+  private readonly epochs: number[] = []
+  private nextEpoch = 0
   /** Smoothed age of states on arrival (sender to us), seconds. */
   ping = 0
   /** Smoothed variation of that age, seconds. */
@@ -94,23 +101,35 @@ export class SnapshotBuffer {
    * the ping from it showed a 1 s delay for a player whose states arrived 30 ms old.
    */
   push(s: Snapshot, now: number, sendRate = 20, measure = true): boolean {
+    if (
+      !Number.isFinite(s.t) || !Number.isFinite(now) ||
+      !finite3(s.p) || !finite4(s.q) || !finite3(s.v) || !finite3(s.w)
+    ) return false
+    const qLenSq = s.q[0] * s.q[0] + s.q[1] * s.q[1] + s.q[2] * s.q[2] + s.q[3] * s.q[3]
+    if (!(qLenSq >= 1e-8)) return false
     const head = this.states[0]
     if (head && s.t <= head.t) return false
+    const rate = Number.isFinite(sendRate) && sendRate > 0 ? sendRate : 20
     const age = now - s.t
     if (head && measure) {
       if (this.measured === 0) {
         this.ping = age
         this.jitter = 0
       } else {
-        const k = Math.min(1, Math.max(1 / sendRate, s.t - head.t))
+        const k = Math.min(1, Math.max(1 / rate, s.t - head.t))
         const dev = Math.min(JITTER_SAMPLE_CAP, Math.abs(this.ping - age))
         this.jitter += (dev - this.jitter) * k
         this.ping += (Math.min(age, this.ping + JITTER_SAMPLE_CAP) - this.ping) * k
       }
       this.measured++
     }
+    if (s.teleported && head) this.nextEpoch++
     this.states.unshift(s)
-    if (this.states.length > this.capacity) this.states.pop()
+    this.epochs.unshift(this.nextEpoch)
+    if (this.states.length > this.capacity) {
+      this.states.pop()
+      this.epochs.pop()
+    }
     return true
   }
 
@@ -121,6 +140,14 @@ export class SnapshotBuffer {
     this.ping = 0
     this.jitter = 0
     this.autoDelay = DELAY_FLOOR
+  }
+
+  /** Copy converged latency and delay estimates when rebuilding a remote vehicle in place. */
+  copyTimingFrom(other: SnapshotBuffer | Partial<Pick<SnapshotBuffer, 'ping' | 'jitter' | 'autoDelay'>>): void {
+    if (typeof other.ping === 'number' && Number.isFinite(other.ping)) this.ping = other.ping
+    if (typeof other.jitter === 'number' && Number.isFinite(other.jitter)) this.jitter = other.jitter
+    if (typeof other.autoDelay === 'number' && Number.isFinite(other.autoDelay) && other.autoDelay >= DELAY_FLOOR) this.autoDelay = other.autoDelay
+    if (other instanceof SnapshotBuffer && Number.isFinite(other.measured) && other.measured >= 0) this.measured = other.measured
   }
 
   /**
@@ -137,11 +164,13 @@ export class SnapshotBuffer {
    * behind. The floor still wins over a cap set below it.
    */
   delay(dt: number, override = 0, cap = Infinity): number {
-    if (override > 0) return override
+    if (Number.isFinite(override) && override > 0) return override
     if (this.measured < 2) return this.autoDelay
-    const target = Math.max(DELAY_FLOOR, Math.min(cap, this.ping * 1.5 + this.jitter * 8))
+    const step = Number.isFinite(dt) && dt > 0 ? dt : 0
+    const ceiling = Number.isFinite(cap) ? cap : Infinity
+    const target = Math.max(DELAY_FLOOR, Math.min(ceiling, this.ping * 1.5 + this.jitter * 8))
     const rate = target < this.autoDelay ? 0.5 : 0.15
-    this.autoDelay = Math.max(DELAY_FLOOR, this.autoDelay + (target - this.autoDelay) * Math.min(1, dt * rate))
+    this.autoDelay = Math.max(DELAY_FLOOR, this.autoDelay + (target - this.autoDelay) * Math.min(1, step * rate))
     return this.autoDelay
   }
 
@@ -153,33 +182,47 @@ export class SnapshotBuffer {
       return out
     }
     const head = s[0]
+    const at = Number.isFinite(t) ? t : head.t
+    const maxEx = Number.isFinite(maxExtrapolate) && maxExtrapolate > 0 ? maxExtrapolate : 0
     out.paused = Boolean(head.paused)
-    if (t <= head.t) {
-      // Find the newest state at or before t. Older than everything: hold the oldest.
+    if (at <= head.t) {
+      // Find the newest state at or before at. Older than everything: hold the oldest.
       let i = 1
-      while (i < s.length && s[i].t > t) i++
+      while (i < s.length && s[i].t > at) i++
       if (i >= s.length) {
         copy(out, s[s.length - 1])
+        out.epoch = this.epochs[s.length - 1]
       } else {
         const lhs = s[i]
         const rhs = s[i - 1]
-        const span = rhs.t - lhs.t
-        const a = span > 1e-4 ? (t - lhs.t) / span : 0
-        lerp3(out.p, lhs.p, rhs.p, a)
-        lerp3(out.v, lhs.v, rhs.v, a)
-        lerp3(out.w, lhs.w, rhs.w, a)
-        slerp(out.q, lhs.q, rhs.q, a)
-        const controls = t >= rhs.t ? rhs : lhs
-        copyWireInput(out.input, controls.input)
-        out.hoverSub = Boolean(controls.hoverSub)
+        const lhsEpoch = this.epochs[i]
+        const rhsEpoch = this.epochs[i - 1]
+        if (lhsEpoch !== rhsEpoch) {
+          // Never interpolate across a Portal Gun transit or teleport discontinuity.
+          const pick = at >= rhs.t ? rhs : lhs
+          copy(out, pick)
+          out.epoch = pick === rhs ? rhsEpoch : lhsEpoch
+        } else {
+          const span = rhs.t - lhs.t
+          const a = span > 1e-4 ? (at - lhs.t) / span : 0
+          lerp3(out.p, lhs.p, rhs.p, a)
+          lerp3(out.v, lhs.v, rhs.v, a)
+          lerp3(out.w, lhs.w, rhs.w, a)
+          slerp(out.q, lhs.q, rhs.q, a)
+          const controls = at >= rhs.t ? rhs : lhs
+          copyWireInput(out.input, controls.input)
+          out.hoverSub = Boolean(controls.hoverSub)
+          out.epoch = lhsEpoch
+        }
       }
       out.mode = 'interpolate'
       out.overrun = 0
       return out
     }
     // Past the newest state: carry on along its velocity, which we have from the sender.
-    const over = t - head.t
+    const over = at - head.t
     out.overrun = over
+    out.epoch = this.epochs[0]
     out.q[0] = head.q[0]; out.q[1] = head.q[1]; out.q[2] = head.q[2]; out.q[3] = head.q[3]
     copyWireInput(out.input, head.input)
     out.hoverSub = Boolean(head.hoverSub)
@@ -191,19 +234,28 @@ export class SnapshotBuffer {
       out.mode = over <= PAUSE_TOLERANCE ? 'extrapolate' : 'stale'
       return out
     }
-    const dt = Math.min(over, maxExtrapolate)
+    const dt = Math.min(over, maxEx)
     out.p[0] = head.p[0] + head.v[0] * dt
     out.p[1] = head.p[1] + head.v[1] * dt
     out.p[2] = head.p[2] + head.v[2] * dt
     out.v[0] = head.v[0]; out.v[1] = head.v[1]; out.v[2] = head.v[2]
     out.w[0] = head.w[0]; out.w[1] = head.w[1]; out.w[2] = head.w[2]
-    out.mode = over <= maxExtrapolate ? 'extrapolate' : 'stale'
+    out.mode = over <= maxEx ? 'extrapolate' : 'stale'
     return out
   }
 
   clear(): void {
     this.states.length = 0
+    this.epochs.length = 0
   }
+}
+
+function finite3(v: readonly number[]): boolean {
+  return Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2])
+}
+
+function finite4(q: readonly number[]): boolean {
+  return Number.isFinite(q[0]) && Number.isFinite(q[1]) && Number.isFinite(q[2]) && Number.isFinite(q[3])
 }
 
 function copyWireInput(dst: WireInput, src: WireInput): void {
@@ -258,7 +310,11 @@ export function slerp(out: number[], a: readonly number[], b: readonly number[],
     out[0] = ox; out[1] = oy; out[2] = oz; out[3] = ow
     return
   }
-  const invLen = lenSq > 0 ? 1 / Math.sqrt(lenSq) : 1
+  if (!(lenSq > 1e-12)) {
+    out[0] = 0; out[1] = 0; out[2] = 0; out[3] = 1
+    return
+  }
+  const invLen = 1 / Math.sqrt(lenSq)
   out[0] = ox * invLen
   out[1] = oy * invLen
   out[2] = oz * invLen

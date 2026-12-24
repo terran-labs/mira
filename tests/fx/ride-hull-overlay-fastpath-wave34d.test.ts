@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { float, texture, uv, vec3, vec4 } from 'three/tsl'
+import { float, rtt, texture, uv, vec3, vec4 } from 'three/tsl'
 import { buildStages, validateShaderMesh } from '../lib/shaderScope'
 import {
   RideHullOverlayPass,
   buildRideFallbackFragmentNode,
   buildRideOverlayCompositeNode,
+  buildRideOverlayLayerNode,
+  compositeRideOverlayLayer,
 } from '../../src/fx/post/rideHullOverlay'
 import { rideVisibilityMix } from '../../src/vehicles/effects/rideVisibility'
 
@@ -74,6 +76,33 @@ describe('rideHullOverlay interior & contour-off fast path (Wave 34D, #445)', ()
       expect(wgsl.fragment).toMatch(/<\s*0\.99/)
     } finally {
       mat.dispose()
+      geom.dispose()
+      pass.dispose()
+    }
+  })
+
+  it('keeps the Ride depth and atmosphere bindings out of the final HDR shader', () => {
+    const pass = new RideHullOverlayPass()
+    const geom = new THREE.PlaneGeometry(2, 2)
+    const fog = new THREE.Texture()
+    const sceneDepth = new THREE.DepthTexture(1, 1)
+    const layer = rtt(buildRideOverlayLayerNode(uv(), pass.uniforms, {
+      sampleSceneDepth: at => texture(sceneDepth).sample(at).level(float(0)).r,
+      cloudAtHull: at => texture(fog).sample(at).level(float(0)),
+      reversedDepth: false,
+    }), null, null, { depthBuffer: false })
+    const final = new THREE.NodeMaterial()
+    final.fragmentNode = vec4(compositeRideOverlayLayer(
+      vec3(0.2, 0.4, 0.6), layer.sample(uv()).level(float(0)),
+    ), 1)
+    try {
+      const wgsl = buildStages(new THREE.Mesh(geom, final), THREE.WGSLNodeBuilder)
+      expect(wgsl.fragment.match(/\bvar\s+\w+\s*:\s*texture_\w+/g)).toHaveLength(1)
+    } finally {
+      final.dispose()
+      layer.dispose()
+      sceneDepth.dispose()
+      fog.dispose()
       geom.dispose()
       pass.dispose()
     }

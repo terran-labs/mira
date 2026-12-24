@@ -38,7 +38,8 @@ never change).
    Worker, checks it there (settle, frozen versions, full two-player smoke) and at
    https://beta.mira.cc/ (certificate, socket, short public check), and records it in
    `release-notes/betas.tsv` (version, milestone, commit, time, frozen id; commit it with the
-   beta's record). Production is
+   beta's record). Last, it checks room voice between two players on the live beta. A failure
+   there prints `VOICE CHECK FAILED` and leaves the beta up: pass it on with the version. Production is
    not touched and no production tag is made. The Orchestrator tells the Foreman the version and
    the frozen id; the Foreman tells the owner.
 2. **Promote.** Before asking for the owner's words, the coordinator runs
@@ -66,10 +67,17 @@ No rebuild between beta and production: the bytes the owner approved are the byt
   share card on beta.mira.cc, an Updates notice that never sends testers to production). Nothing
   in the frozen copy is edited for beta. `--staging` (a check-only deploy) still marks its copy
   "[staging]" with a robots file; a beta never does.
-- **The owner plays on beta.mira.cc.** Every beta deploy resets occupied beta rooms: tell the
-  Foreman before one goes out, so the owner is not dropped mid-test. Automated checks use their
-  own room names; a check that fills the public room (the full-room look) runs on a local Worker
-  only, never on beta.mira.cc.
+- **Never hold back a beta deploy for active players.** Owner standing order (20 December 2026):
+  never hold back a public beta deploy to `beta.mira.cc` because a player is in it. Keep
+  active-player caution for production (`mira.cc`) deploys only. Automated checks still use
+  private room names; a check that fills the public room (the full-room look) runs on a local
+  Worker only, never on `beta.mira.cc`.
+- **Close fully implemented issues on beta.** Owner standing direction (22 December 2026): once a
+  GitHub issue is fully implemented and verified live on public beta (`https://beta.mira.cc/`),
+  close it on GitHub immediately with a concise `(AI Generated)` closing comment naming the live
+  beta version and commit, and strip stale workflow labels (`ready-to-merge`, `built-unshipped`,
+  `factory:ready`, `factory:running`). Do not close issues that are only partially implemented,
+  waiting on owner input (`needs-owner`), or parked on unshipped branches (`built-unshipped`).
 - **The fingerprint.** A beta records a sha256 over everything its frozen copy would deploy: each
   file under dist/, both wrangler configs, and the Worker script wrangler bundles from the copy's
   own server code (which takes in the dependencies and bundler too, since a frozen copy links the

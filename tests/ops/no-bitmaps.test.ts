@@ -48,6 +48,14 @@ const aboutPicture = (f: string) =>
   ABOUT_STILLS.some((id) => f === `art/welcome/${id}.jpg`) ||
   ACTIVE_WELCOME_WEBP.some((id) => f === `public/welcome/${id}-1280.webp`)
 
+/**
+ * Biome KTX2 PBR terrain packs & Hero Cliff Kit normal/AO arrays (#762, ops/DECISIONS.md):
+ * compiled compressed texture arrays imported via Vite ?url from src/assets/terrain/ and
+ * src/assets/terrain/cliffs/, lazy-loaded only when entering a biome that declares them.
+ * Validated by tools/check-shipped-assets.mjs and tools/build-size-check.mjs.
+ */
+const terrainPbrPack = (f: string) => /^src\/assets\/terrain\/(?:cliffs\/)?[a-z0-9-]+\.ktx2$/.test(f)
+
 const tracked = (): string[] =>
   execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter((f) => IMAGE.test(f))
 
@@ -55,7 +63,7 @@ const trackedAll = (): string[] =>
   execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean)
 
 it('no tracked image file exists outside the shrinking allow list', () => {
-  const extra = tracked().filter((f) => !ALLOWED.has(f) && !aboutPicture(f))
+  const extra = tracked().filter((f) => !ALLOWED.has(f) && !aboutPicture(f) && !terrainPbrPack(f))
   expect(extra, `New image files are not allowed. Generate them (shader, vector path, seeded generator or build step) instead:\n${extra.join('\n')}`).toEqual([])
 })
 

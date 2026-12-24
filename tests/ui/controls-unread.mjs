@@ -28,7 +28,7 @@ for (const mode of ['desktop', 'phone']) {
     })
 
     const controls = page.locator('.inspector-toggle')
-    const panels = page.locator('.world-inspector')
+    const panels = page.locator('aside.world-inspector')
     const chat = panels.locator('.wi-card[data-section="chat"]')
     const close = panels.locator('.panels-close')
     const press = locator => phone ? locator.tap() : locator.click()

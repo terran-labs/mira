@@ -22,6 +22,7 @@ export class HitchEvidence {
   private browserCount = 0
   private nextProbe = 0
   private pending = false
+  private disposed = false
   private frame = 0
   readonly observedTypes: string[] = []
 
@@ -82,7 +83,7 @@ export class HitchEvidence {
   }
 
   probe(queue: Pick<GPUQueue, 'onSubmittedWorkDone'> | undefined, frame: number, startMs: number): QueueProbe | null {
-    if (!this.enabled || !queue || this.pending || startMs < this.nextProbe) return null
+    if (this.disposed || !this.enabled || !queue || this.pending || startMs < this.nextProbe) return null
     this.nextProbe = startMs + 250
     this.pending = true
     const sent = performance.now()
@@ -90,14 +91,26 @@ export class HitchEvidence {
     const probe: QueueProbe = { frame, latencyMs: null }
     try {
       void queue.onSubmittedWorkDone().then(() => {
+        if (this.disposed) return
         this.pending = false
         probe.latencyMs = performance.now() - sent
-      }, () => { this.pending = false })
+      }, () => { if (!this.disposed) this.pending = false })
     } catch { this.pending = false }
     return probe
   }
 
   coverage() {
     return { enabled: this.enabled, observedTypes: [...this.observedTypes], browserEntriesEvicted: Math.max(0, this.browserCount - this.browser.length) }
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.pending = false
+    this.nextProbe = 0
+    for (let i = 0; i < this.observers.length; i++) this.observers[i].disconnect()
+    this.observers.length = 0
+    this.observedTypes.length = 0
+    this.browser.fill(undefined)
+    this.browserCount = 0
   }
 }

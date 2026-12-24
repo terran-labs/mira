@@ -31,6 +31,10 @@ export interface Telemetry {
   thrust?: number
   /** True while Jet flight throttle is latched (double-tap E/Q). */
   thrustHeld?: boolean
+  /** Normalized Omega propulsion output (0 to 1) while in Ride view; absent otherwise (#788). */
+  drive?: number
+  /** Cabin dashboard opacity (0 to 1) from Ride fade for the passive portrait drive meter (#788). */
+  driveOpacity?: number
   /** Metres above sea level, from the vehicle's lowest contact surface; negative below it. */
   altitude: number
   /** Radians; 0 faces -Z (north on the minimap). */
@@ -45,10 +49,27 @@ export const thrustPercent = (value: number) => `${formatInt(Math.round(Math.max
 export function buggyForwardHeld(vehicle: Pick<Vehicle, 'kind' | 'zorbed' | 'throttleLatchState'> | null): boolean {
   return vehicle?.throttleLatchState === 1 && !vehicle.zorbed && cleanBotKind(vehicle.kind) === 'buggy'
 }
+/**
+ * Live propulsion readout and cabin fade opacity for Omega's passive portrait Ride drive meter (#788).
+ * Returns null for non-Omega vehicles, outside Ride camera, inside a Zorb, during materialization,
+ * or once the Ride dashboard fade has cleared the solid cabin fascia completely.
+ */
+export function omegaRideDriveTelemetry(
+  vehicle: { kind?: string; zorbed?: boolean; driveReadout?: number; object?: { userData?: { materializing?: boolean } } } | null | undefined,
+  inRideCamera: boolean,
+  dashboardSolid: number,
+): { drive: number; opacity: number } | null {
+  if (!inRideCamera || !vehicle || vehicle.kind !== 'omega' || vehicle.zorbed || vehicle.object?.userData?.materializing) return null
+  const opacity = Number.isFinite(dashboardSolid) ? Math.max(0, Math.min(1, dashboardSolid)) : 0
+  if (opacity <= 0.005) return null
+  const raw = vehicle.driveReadout
+  const drive = typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0
+  return { drive, opacity }
+}
 const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
 /** Compass bearing in degrees, 0 north, clockwise, from the game's heading. */
-export const bearing = (heading: number) => ((-(heading * 180) / Math.PI) % 360 + 360) % 360
-export const compassPoint = (degrees: number) => POINTS[Math.round(degrees / 45) % 8]
+export const bearing = (heading: number) => Number.isFinite(heading) ? ((-(heading * 180) / Math.PI) % 360 + 360) % 360 : 0
+export const compassPoint = (degrees: number) => Number.isFinite(degrees) ? POINTS[Math.round((((degrees % 360) + 360) % 360) / 45) % 8] : 'N'
 // An arc of radius 210 from 150 to 210 degrees (left) or -30 to 30 (right), as an SVG path.
 const DEG_TO_RAD = Math.PI / 180
 const arc = (from: number, to: number) => { const p = (a: number) => `${(Math.cos(a * DEG_TO_RAD) * 210).toFixed(1)} ${(Math.sin(a * DEG_TO_RAD) * 210).toFixed(1)}`; return `M${p(from)}A210 210 0 0 ${to > from ? 1 : 0} ${p(to)}` }
@@ -93,6 +114,8 @@ export class FocusHud {
   private readonly heightUnitEl: HTMLElement | null
   private readonly worldEl: HTMLElement | null
   private readonly thrustEl: HTMLElement | null
+  private readonly driveEl: HTMLElement | null
+  private readonly driveFillEl: HTMLElement | null
   /** The THRUST lines, cached so the per-frame update neither queries nor allocates. */
   private thrustRows: HTMLElement[] = []
   private thrustHoldEl: HTMLElement | null = null
@@ -103,6 +126,7 @@ export class FocusHud {
   private altitudeFill = -1
   private thrustShown = false
   private thrustHeldShown = false
+  private driveShown = false
   private lastStyle = -1
   private lastReticle = -1
   private lastUnits = -1
@@ -110,6 +134,8 @@ export class FocusHud {
   private lastSpeedInt = NaN
   private lastAltInt = NaN
   private lastThrustInt = NaN
+  private lastDriveStep = -1
+  private lastDriveFadeStep = -1
   private lastDrawAt = -Infinity
   constructor(parent: HTMLElement) {
     this.element.className = 'focus-hud'; this.element.setAttribute('aria-hidden', 'true')
@@ -118,7 +144,7 @@ export class FocusHud {
       <g data-reticle="1"><circle class="fh-line" r="13"/></g>
       <g data-style="0"><path class="fh-faint" d="${arc(150, 210)}"/><path class="fh-faint" d="${arc(30, -30)}"/><path class="fh-accent" data-arc="speed" d=""/><path class="fh-accent" data-arc="altitude" d=""/></g>
     </svg>
-    <div class="fh-read fh-left" data-style="0"><b><span data-t="speed"></span><span class="fh-caption"><i data-t="speedUnit"></i><small>SPEED</small></span></b></div>
+    <div class="fh-read fh-left" data-style="0"><b><span data-t="speed"></span><span class="fh-caption"><i data-t="speedUnit"></i><small>SPEED</small></span></b><div class="fh-drive" data-drive hidden><span class="fh-drive-label">DRIVE</span><span class="fh-drive-track"><span class="fh-drive-fill" data-drive-fill></span></span></div></div>
     <div class="fh-read fh-right" data-style="0"><b><span data-t="altitude"></span><span class="fh-caption"><i data-t="heightUnit"></i><small title="Altitude above sea level">ALT</small></span></b><small data-thrust hidden>THRUST <span data-t="thrust"></span><span data-thrust-hold hidden> · HOLD</span></small></div>
     <div class="fh-read fh-top" data-style="0"><small data-t="world"></small></div>`
     this.speedEl = this.element.querySelector<HTMLElement>('[data-t="speed"]')
@@ -127,6 +153,8 @@ export class FocusHud {
     this.heightUnitEl = this.element.querySelector<HTMLElement>('[data-t="heightUnit"]')
     this.worldEl = this.element.querySelector<HTMLElement>('[data-t="world"]')
     this.thrustEl = this.element.querySelector<HTMLElement>('[data-t="thrust"]')
+    this.driveEl = this.element.querySelector<HTMLElement>('[data-drive]')
+    this.driveFillEl = this.element.querySelector<HTMLElement>('[data-drive-fill]')
     this.thrustRows = [...this.element.querySelectorAll<HTMLElement>('[data-thrust]')]
     this.thrustHoldEl = this.element.querySelector<HTMLElement>('[data-thrust-hold]')
     // Drawn every frame: held once, as the markup above is built once.
@@ -154,6 +182,27 @@ export class FocusHud {
     } else if (this.thrustHeldShown) {
       this.thrustHeldShown = false
       if (this.thrustHoldEl) this.thrustHoldEl.hidden = true
+    }
+    // Passive portrait Ride drive meter for Omega (#788): CSS keeps it hidden outside portrait touch.
+    const driveFade = t.driveOpacity === undefined ? 1 : Math.max(0, Math.min(1, Number.isFinite(t.driveOpacity) ? t.driveOpacity : 0))
+    const driveActive = t.drive !== undefined && driveFade > 0.005
+    let driveForce = false
+    if (driveActive !== this.driveShown) {
+      this.driveShown = driveActive
+      if (this.driveEl) this.driveEl.hidden = !driveActive
+      if (driveActive) driveForce = true
+    }
+    if (driveActive) {
+      const fadeStep = Math.round(driveFade * 100)
+      if (fadeStep !== this.lastDriveFadeStep) {
+        this.lastDriveFadeStep = fadeStep
+        this.driveEl?.style.setProperty('--fh-drive-fade', (fadeStep / 100).toFixed(2))
+      }
+      const driveStep = Math.round(Math.max(0, Math.min(1, Number.isFinite(t.drive!) ? t.drive! : 0)) * 100)
+      if (driveForce || driveStep !== this.lastDriveStep) {
+        this.lastDriveStep = driveStep
+        this.driveFillEl?.style.setProperty('--fh-drive-level', (driveStep / 100).toFixed(2))
+      }
     }
     const units = displayUnits.value
     let forceDraw = false

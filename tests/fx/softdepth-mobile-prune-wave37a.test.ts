@@ -13,7 +13,7 @@ import { GeyserPlume } from '../../src/world/terrain/volcanics'
 import { WaterfallMist } from '../../src/world/water/mist'
 import { Spray } from '../../src/world/water/spray'
 import type { Ripples } from '../../src/world/water/ripples'
-import { PesterCloud } from '../../src/weapons/pester/cloud'
+import { PesterCloud } from '../../src/gear/pester/cloud'
 import { validateShaderMesh } from '../lib/shaderScope'
 
 function buildWgslF16(mesh: T.Mesh): { vertex: string; fragment: string } {

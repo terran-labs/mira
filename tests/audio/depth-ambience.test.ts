@@ -29,6 +29,31 @@ describe('underwater depth', () => {
     for (const n of nodes) expect(n.disconnect).toHaveBeenCalledOnce()
   })
 
+  it('tears down looping vent and sea-cave beds after surfacing and makes double dispose idempotent', () => {
+    const param = () => ({ value: 0, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), setTargetAtTime: vi.fn() })
+    const node = () => ({ connect: vi.fn(n => n), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn(), gain: param(), frequency: param(), Q: param(), delayTime: param() })
+    const sources: ReturnType<typeof node>[] = []
+    const ctx = {
+      currentTime: 0,
+      createOscillator: () => node(),
+      createBufferSource: () => { const s = node(); sources.push(s); return s },
+      createGain: () => node(),
+      createBiquadFilter: () => node(),
+      createDelay: () => node(),
+    }
+    const voice = new UnderwaterAmbience(ctx as unknown as AudioContext, node() as unknown as AudioNode, {} as AudioBuffer, 7)
+    voice.update(20, 4, 1, { ventProximity: 0.9, seaCaveEnclosure: 0.8, marine: true })
+    expect(sources.length).toBeGreaterThanOrEqual(2)
+    // Surface above water and advance past the 1.2 s settle window.
+    ctx.currentTime = 1
+    voice.update(0, 20, 1, { ventProximity: 0, seaCaveEnclosure: 0, marine: false })
+    ctx.currentTime = 2.5
+    voice.update(0, 20, 1, { ventProximity: 0, seaCaveEnclosure: 0, marine: false })
+    expect(sources[0].stop).toHaveBeenCalledOnce()
+    expect(sources[1].stop).toHaveBeenCalledOnce()
+    expect(() => { voice.dispose(); voice.dispose() }).not.toThrow()
+  })
+
   it('blends continuously and retains the shipped look with the preview off', () => {
     for (const [start, end] of [[5, 17], [18, 32]]) {
       let previous = 0

@@ -8,6 +8,9 @@
  * second the director thinks. Nothing here runs per physics step.
  */
 import { StructurePlay } from '../play/StructurePlay'
+import type { CreatureEncounterEvent, CreatureEncounterSpeaker } from '../play/CreatureEncounter'
+import { CreatureLines, creatureLocation } from './creatureLines'
+import { chatOn } from '../../../shared/chat'
 import type { Game, System } from '../../core/Game'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { BOT_ID_BASE, MODE_EXPLORE, MODE_TAG } from '../../../shared/protocol'
@@ -16,6 +19,7 @@ import { GrappleRideDirector } from '../play/GrappleRide'
 import { SkyTowDirector } from '../play/SkyTow'
 import { SolarCampfireDirector, type SolarCampfireHost } from '../play/SolarCampfire'
 import { HoverPodBreach } from '../play/HoverPodBreach'
+import { WildlifeWatchDirector, type WildlifeWatchSighting } from '../play/WildlifeWatch'
 import { createHovercraftPilot } from '../pilot/hovercraft'
 import { botsPodBreach } from '../params'
 import { hoverSubMode } from '../../../shared/previewParams'
@@ -62,6 +66,7 @@ export interface BanterBots {
   readonly vehicles: readonly Vehicle[]
   readonly brainList: readonly BotBrain[]
   readonly navigator?: Navigator
+  setCreatureEncounterSpeaker(speaker: CreatureEncounterSpeaker | null): void
 }
 
 const LOOKS = ['volcanic', 'desert', 'alpine', 'island', 'icy', 'obsidian', 'badlands', 'lunar', 'swampy', 'rust-red']
@@ -126,16 +131,20 @@ export class HostBanter implements System {
   solarCampfire: SolarCampfireDirector | null = null
   /** Hovercraft bots breaching together (play/HoverPodBreach.ts, issue 455). */
   podBreach: HoverPodBreach | null = null
+  /** Bots peacefully pausing at a respectful distance to watch native wildlife (#795). */
+  wildlifeWatch: WildlifeWatchDirector | null = null
   readonly structures = new StructurePlay()
   /** Periodic cavern hangout director owned by StructurePlay (#516). */
   get cavernHangout() { return this.structures.cavernHangout }
   private sampleTime = 0
   private thinkTime = 0
+  private readonly creatureLines = new CreatureLines()
   private readonly tracks = new Map<number, Track>()
   private botViews: BanterBot[] = []
   private playerViews: BanterPlayer[] = []
   private readonly humanVehicles: Vehicle[] = []
   private pois: PointOfInterest[] | null = null
+  private readonly offWorld?: () => void
   private readonly unsubscribe: () => void
   private hour = 12
   /** Time spent in update, ms, for the cost report. */
@@ -149,7 +158,20 @@ export class HostBanter implements System {
     private readonly environment?: { readonly hour: number },
     private readonly onLine?: (bot: number, name: string, text: string) => void,
   ) {
-    terrain.onRegenerate?.(() => { this.pois = null; this.structures.clear() })
+    this.offWorld = terrain.onRegenerate?.(() => {
+      this.pois = null
+      this.structures.clear()
+      this.creatureLines.clear()
+      this.wildlifeWatch?.clear()
+      this.solarCampfire?.dispose(); this.solarCampfire = null
+      this.skyTow?.dispose(); this.skyTow = null
+      this.podBreach?.dispose(); this.podBreach = null
+      this.grappleRide?.dispose(); this.grappleRide = null
+      this.play?.dispose(); this.play = null
+      this.rescue?.dispose(); this.rescue = null
+      this.tracks.clear()
+      this.grappleTargets.clear()
+    })
     // People's lines reach the director; it decides whether the bots answer or act.
     this.unsubscribe = net.chat.onHear((line) => {
       if (line.bot || line.system || !this.syncHost()) return
@@ -162,8 +184,11 @@ export class HostBanter implements System {
   }
 
   private clearHost(): void {
+    this.bots.setCreatureEncounterSpeaker(null)
+    this.creatureLines.clear()
     this.structures.clear()
     this.solarCampfire?.dispose(); this.solarCampfire = null
+    this.wildlifeWatch?.dispose(); this.wildlifeWatch = null
     this.skyTow?.dispose(); this.skyTow = null
     this.podBreach?.dispose(); this.podBreach = null
     this.grappleRide?.dispose(); this.grappleRide = null
@@ -196,6 +221,7 @@ export class HostBanter implements System {
   }
 
   update(dt: number): void {
+    if (!Number.isFinite(dt) || dt < 0) return
     const host = this.syncHost()
     this.sampleTime += dt; this.thinkTime += dt
     if (this.sampleTime < SAMPLE) {
@@ -217,7 +243,10 @@ export class HostBanter implements System {
     this.sampleTime = 0
     const net = this.net
     if (!host) return
-    if (this.Director) this.director ??= new this.Director(this.world(), this.hooks(), { seed: `${this.net.id}:${Date.now()}`, onLine: this.onLine })
+    if (this.Director && !this.director) {
+      this.director = new this.Director(this.world(), this.hooks(), { seed: `${this.net.id}:${Date.now()}`, onLine: this.onLine })
+      this.bots.setCreatureEncounterSpeaker((vehicle, event) => this.speakCreatureEncounter(vehicle, event))
+    }
     this.rescue ??= new HostRescue(this.terrain, {
       get isHost() { return net.isHost }, get connected() { return net.connected }, get mode() { return net.mode },
       vehicleOf: (id) => net.vehicleOf(id), get botGearHooks() { return net.botGearHooks }, botCord: (id) => net.botCord(id),
@@ -227,7 +256,7 @@ export class HostBanter implements System {
         return ids
       },
       playerCord: (id) => net.bungee?.cordOf(id) ?? null,
-    }, this.bots, this.bots.navigator ?? null, (e) => this.director?.rescue(e), (bot) => this.withPlayer(bot), (bot) => this.director?.playerOf(bot) ?? null, (bot) => (this.skyTow?.isTarget(bot) ?? false) || (this.solarCampfire?.hasBot(bot) ?? false))
+    }, this.bots, this.bots.navigator ?? null, (e) => this.director?.rescue(e), (bot) => this.withPlayer(bot), (bot) => this.director?.playerOf(bot) ?? null, (bot) => (this.skyTow?.isTarget(bot) ?? false) || (this.solarCampfire?.hasBot(bot) ?? false) || (this.wildlifeWatch?.hasBot(bot) ?? false))
     this.rescue.update(elapsed)
     this.sample(elapsed)
     if (!this.play) {
@@ -327,6 +356,15 @@ export class HostBanter implements System {
       sayTemplate: (botId, template, ctx, exempt) => this.director?.sayTemplate(botId, template, ctx, exempt) ?? false,
     }, { seed: `${this.net.id}:${Date.now()}` })
     this.solarCampfire.update()
+    this.wildlifeWatch ??= new WildlifeWatchDirector({
+      now: () => this.game.time,
+      explore: () => net.mode === MODE_EXPLORE && !this.bots.brainList.some((b) => b.raceGoal),
+      bots: () => this.bots.brainList.map((b, i) => ({ id: BOT_ID_BASE + i, brain: b, vehicle: b.vehicle })),
+      terrain: this.terrain,
+      rescuing: (botId) => this.rescue?.active().some((r) => r.stuck === botId || r.rescuers.includes(botId)) ?? false,
+      say: (sighting) => this.speakWildlifeWatch(sighting),
+    }, `${this.net.id}:${Date.now()}`)
+    this.wildlifeWatch.update()
     if (this.director && this.waiting) {
       if (this.botViews.length) {
         for (const line of net.chat.lines) {
@@ -339,7 +377,33 @@ export class HostBanter implements System {
     this.cost.calls++; this.cost.ms += performance.now() - t0
   }
 
-  dispose(): void { this.unsubscribe(); this.clearHost() }
+  private speakCreatureEncounter(vehicle: Vehicle, event: CreatureEncounterEvent): boolean {
+    const director = this.director
+    if (!director || !this.net.connected || !this.net.isHost || this.net.hostTerm !== this.term
+      || this.net.mode !== MODE_EXPLORE || !chatOn.value || !director.chatterOn || !vehicle.body.isValid()) return false
+    const index = this.bots.vehicles.indexOf(vehicle)
+    if (index < 0) return false
+    const location = creatureLocation(event.position, this.terrain.spawnPoint(0).position, this.terrain.wrapSize)
+    if (!location || !Number.isFinite(event.position.y)) return false
+    if (event.kind === 'sighting' && !terrainSightline(this.terrain, vehicle.body.translation(), event.position)) return false
+    return this.creatureLines.announce(this.game.time, event, location,
+      (key, context) => director.sayEvent(BOT_ID_BASE + index, key, context))
+  }
+
+  private speakWildlifeWatch(sighting: WildlifeWatchSighting): boolean {
+    const director = this.director
+    if (!director || !this.net.connected || !this.net.isHost || this.net.hostTerm !== this.term
+      || this.net.mode !== MODE_EXPLORE || !chatOn.value || !director.chatterOn) return false
+    const vehicle = this.bots.brainList[sighting.botId - BOT_ID_BASE]?.vehicle
+    if (!vehicle || !vehicle.body.isValid()) return false
+    const location = creatureLocation(sighting.position, this.terrain.spawnPoint(0).position, this.terrain.wrapSize)
+    if (!location || !Number.isFinite(sighting.position.y)) return false
+    if (!terrainSightline(this.terrain, vehicle.body.translation(), sighting.position)) return false
+    return this.creatureLines.announceWildlife(this.game.time, sighting.creatureId, sighting.label, location,
+      (key, context) => director.sayEvent(sighting.botId, key, context))
+  }
+
+  dispose(): void { this.offWorld?.(); this.unsubscribe(); this.clearHost() }
 
   /**
    * The people the bots may play with, and whether each is busy or struggling right now: fast,
@@ -370,9 +434,11 @@ export class HostBanter implements System {
     if (asked !== null) return asked
     const brain = this.bots.brainList[bot - BOT_ID_BASE]
     const host = this.net.vehicleOf(this.net.id)
-    if (!brain || !host || brain.mood !== 'chase') return null
+    if (!brain || !host || brain.mood !== 'chase' || !brain.vehicle.body.isValid() || !host.body.isValid()) return null
     const a = brain.vehicle.body.translation(), b = host.body.translation()
-    const dx = a.x - b.x, dz = a.z - b.z
+    const w = this.terrain.wrapSize
+    const dx = w ? wrapDelta(b.x, a.x, w) : a.x - b.x
+    const dz = w ? wrapDelta(b.z, a.z, w) : a.z - b.z
     return dx * dx + dz * dz < 2500 ? this.net.id : null
   }
 
@@ -397,7 +463,9 @@ export class HostBanter implements System {
       const trouble = brain.trouble
       const sight = brain.mind?.sightKind ?? null
       const dest = brain.mind?.activity.destination
-      const sdx = dest ? dest.x - p.x : 0, sdz = dest ? dest.z - p.z : 0
+      const w = this.terrain.wrapSize
+      const sdx = dest ? (w ? wrapDelta(p.x, dest.x, w) : dest.x - p.x) : 0
+      const sdz = dest ? (w ? wrapDelta(p.z, dest.z, w) : dest.z - p.z) : 0
       views.push({
         id, name: this.net.displayName(id), role: this.net.botRole?.(id), x: p.x, y: p.y, z: p.z, speed: Math.sqrt(vel.x * vel.x + vel.z * vel.z),
         activity: brain.mind?.activity.kind ?? brain.mood, caption: brain.mind?.caption ?? 'driving about',
@@ -420,9 +488,11 @@ export class HostBanter implements System {
     for (const b of views) {
       const brain = brains[b.id - BOT_ID_BASE]
       const d = brain?.directive
-      if (d?.kind !== 'chase') continue
+      if (d?.kind !== 'chase' || !d.leader.body.isValid()) continue
       const q = d.leader.body.translation()
-      const cdx = q.x - b.x, cdz = q.z - b.z
+      const w = this.terrain.wrapSize
+      const cdx = w ? wrapDelta(b.x, q.x, w) : q.x - b.x
+      const cdz = w ? wrapDelta(b.z, q.z, w) : q.z - b.z
       if (cdx * cdx + cdz * cdz < 36) this.director?.caught(b.id)
     }
   }
@@ -445,6 +515,7 @@ export class HostBanter implements System {
   private world() {
     const self = this
     return {
+      get wrapSize() { return self.terrain.wrapSize },
       now: () => this.game.time,
       bots: () => self.botViews,
       players: () => self.playerViews,
@@ -457,9 +528,11 @@ export class HostBanter implements System {
         self.pois ??= pointsOfInterest(self.terrain)
         const water = self.seaKindValue() === 1
         let best: PointOfInterest | null = null, bestD2 = 45 * 45
+        const w = self.terrain.wrapSize
         for (const poi of self.pois) {
           if (poi.kind === 'road-mid') continue
-          const dx = poi.x - x, dz = poi.z - z
+          const dx = w ? wrapDelta(x, poi.x, w) : poi.x - x
+          const dz = w ? wrapDelta(z, poi.z, w) : poi.z - z
           const d2 = dx * dx + dz * dz
           if (d2 < bestD2) { bestD2 = d2; best = poi }
         }

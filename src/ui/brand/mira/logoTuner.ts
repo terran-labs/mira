@@ -29,7 +29,7 @@ export function showLogoTuner(): void {
     const action = (event.target as HTMLElement).dataset?.a
     if (!action) return
     if (action === 'fold') { const hidden = rows.style.display === 'none'; rows.style.display = hidden ? '' : 'none'; out.style.display = hidden ? '' : 'none'; (event.target as HTMLElement).textContent = hidden ? 'Hide' : 'Show'; return }
-    if (action === 'copy') { void navigator.clipboard?.writeText(readout()); return }
+    if (action === 'copy') { void navigator.clipboard?.writeText(readout())?.catch(() => {}); return }
     if (action === 'reset') for (const p of mine) params.set(p.def.id, p.def.default, 'preset')
     if (action === 'gold') params.set('lobby.logo.white', 0, 'preset')
     if (action === 'white') { params.set('lobby.logo.white', 1, 'preset'); params.set('lobby.logo.colour', 0.6, 'preset') }

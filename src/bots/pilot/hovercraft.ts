@@ -17,12 +17,15 @@
  * stuckFor so the mind can choose another route.
  */
 import * as THREE from 'three/webgpu'
+import { wrapDelta } from '../../../shared/wrap'
 import { hoverSubMode } from '../../../shared/previewParams'
 import type { InputState } from '../../core/Input'
+import type { RAPIER } from '../../core/physics'
 import { gravityScale, hoverBrakeForce, hoverCoastDecel, hoverDragCoefficient, hoverThrust, hoverTurnRate } from '../../vehicles/Hovercraft'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { Terrain } from '../../world/Terrain'
 import type { DriveGoal, NavProfile, Pilot, PilotStatus } from './types'
+import { createSharkSwimPilot } from './sharkSwim'
 
 /** Tuning, shared by every hovercraft pilot. Values a lead might put on sliders. */
 export const hovercraftPilotTuning = {
@@ -73,13 +76,14 @@ const HALF_PI = Math.PI * 0.5
 /** Positive means turn right. Forward is -Z; positive rotation about +Y turns left. */
 const headingError = (fx: number, fz: number, dx: number, dz: number) => Math.atan2(fx * dz - fz * dx, fx * dx + fz * dz)
 
-export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
+export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain, world?: RAPIER.World): Pilot {
   const profile: NavProfile = { maxGrade: .38, liquid: 'surface', flies: false, roadCost: .6, cruiseAltitude: 0 }
   const status: PilotStatus = { stuckFor: 0, airborne: false, flipped: false }
   const normal = new THREE.Vector3()
   let best = Infinity, goalX = NaN, goalZ = NaN
   let holding = false
   let wasSub = vehicle.wingsOpen, subCooldown = 0
+  const swim = createSharkSwimPilot(vehicle, terrain, world)
   // Back off state. `tryBest` and `tryTime` measure the current attempt only, so a retry that
   // starts further away than the best ever distance still gets a fair try.
   let backOff = 0, backOffX = 0, backOffZ = 0, tryBest = Infinity, tryTime = 0
@@ -95,6 +99,7 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
   }
 
   function drive(goal: DriveGoal, input: InputState, dt: number): PilotStatus {
+    if (!Number.isFinite(dt) || dt < 0) dt = 0
     const tune = hovercraftPilotTuning
     const body = vehicle.body
     const pose = goal.pose
@@ -102,6 +107,16 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     const v = pose ? pose.linvel : body.linvel()
     const r = pose ? pose.rot : body.rotation()
     const qx = r.x, qy = r.y, qz = r.z, qw = r.w
+    let subLatch = vehicle.input.special
+    input.special = false; input.fire = false; input.z = 0; input.w = 0
+    input.x = 0; input.y = 0; input.brakes = false
+    if (
+      !Number.isFinite(p.x + p.y + p.z + v.x + v.y + v.z + qx + qy + qz + qw) ||
+      !Number.isFinite(goal.x + goal.z + goal.speed)
+    ) {
+      input.brakes = true
+      return status
+    }
     const fwdX = -2 * (qx * qz + qw * qy), fwdZ = -(1 - 2 * (qx * qx + qy * qy))
     const upY = 1 - 2 * (qx * qx + qz * qz)
     const fLen = Math.sqrt(fwdX * fwdX + fwdZ * fwdZ) || 1
@@ -110,21 +125,27 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
     const vx = v.x, vz = v.z
     const speedSq = vx * vx + vz * vz
     const speedNow = speedSq > 0 ? Math.sqrt(speedSq) : 0
-    let subLatch = vehicle.input.special
-    input.special = false; input.fire = false; input.z = 0; input.w = 0
-    input.x = 0; input.y = 0; input.brakes = false
 
     status.flipped = upY < .3
     status.airborne = vehicle.wheelsGrounded === 0
 
-    const dx = goal.x - p.x, dz = goal.z - p.z
+    if (swim.drive(goal, input, subLatch, p, v, fx, fz, status, dt)) {
+      wasSub = vehicle.wingsOpen
+      subCooldown = tune.subCooldown
+      return status
+    }
+
+    const wrap = terrain.wrapSize
+    const dx = wrap ? wrapDelta(p.x, goal.x, wrap) : goal.x - p.x
+    const dz = wrap ? wrapDelta(p.z, goal.z, wrap) : goal.z - p.z
     const distSq = dx * dx + dz * dz
     const dist = distSq > 0 ? Math.sqrt(distSq) : 0
     const invDist = dist > 1e-3 ? 1 / dist : 0
     const ux = invDist > 0 ? dx * invDist : fx, uz = invDist > 0 ? dz * invDist : fz
 
     // Progress bookkeeping first: the back off below depends on it.
-    const gdx = goal.x - goalX, gdz = goal.z - goalZ
+    const gdx = wrap && Number.isFinite(goalX) ? wrapDelta(goalX, goal.x, wrap) : goal.x - goalX
+    const gdz = wrap && Number.isFinite(goalZ) ? wrapDelta(goalZ, goal.z, wrap) : goal.z - goalZ
     if (!(gdx * gdx + gdz * gdz <= 25)) { goalX = goal.x; goalZ = goal.z; best = dist; status.stuckFor = 0; holding = false; tryBest = dist; tryTime = 0; backOff = 0 }
     const stop = goal.stopWithin
     if (stop !== undefined) {
@@ -263,6 +284,7 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain): Pilot
   }
 
   function reset(): void {
+    swim.reset()
     best = Infinity; goalX = NaN; goalZ = NaN; holding = false; backOff = 0; tryBest = Infinity; tryTime = 0
     status.stuckFor = 0; status.airborne = false; status.flipped = false
   }

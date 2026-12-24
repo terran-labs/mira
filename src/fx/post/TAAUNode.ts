@@ -53,11 +53,15 @@ import {
   wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { deferTextureDispose } from '../../core/textureLifecycle'
+import type { CloudBackdrop } from './CloudBackdrop'
+import { rgbToYCoCg, yCoCgToRgb } from './temporalColor'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-const _quadMesh = new QuadMesh(new NodeMaterial())
+const _idleMaterial = new NodeMaterial()
+const _quadMesh = new QuadMesh(_idleMaterial)
 const _size = new Vector2()
 
 function halton(index: number, base: number): number {
@@ -67,22 +71,6 @@ function halton(index: number, base: number): number {
 }
 const _haltonOffsets: [number, number][] = Array.from({ length: 16 }, (_, i) => [halton(i + 1, 2), halton(i + 1, 3)])
 let _rendererState: unknown
-
-const rgbToYCoCg = Fn(([c]: [N]) => {
-  const co = c.r.sub(c.b).toVar()
-  const t = c.b.add(co.mul(0.5)).toVar()
-  const cg = c.g.sub(t).toVar()
-  const y = t.add(cg.mul(0.5))
-  return vec3(y, co, cg)
-})
-
-const yCoCgToRgb = Fn(([ycc]: [N]) => {
-  const t = ycc.x.sub(ycc.z.mul(0.5)).toVar()
-  const g = ycc.z.add(t)
-  const b = t.sub(ycc.y.mul(0.5)).toVar()
-  const r = b.add(ycc.y)
-  return max(vec3(r, g, b), vec3(0))
-})
 
 // Fast f16 RGB range check for TAAU Catmull-Rom gating: flat sky/road/cloud neighborhoods
 // (L1 RGB span <= 0.006) skip 4 extra history taps without computing YCoCg or variance sqrt first.
@@ -190,6 +178,7 @@ export class TAAUNode extends Node {
   static get type(): string { return 'TAAUNode' }
 
   readonly isTAAUNode = true
+  cloudBackdrop?: CloudBackdrop
   readonly updateBeforeType = NodeUpdateType.FRAME
 
   private readonly beautyNode: N
@@ -400,40 +389,44 @@ export class TAAUNode extends Node {
     const out = renderer.getDrawingBufferSize(_size)
     const outW = Math.max(1, out.width), outH = Math.max(1, out.height)
 
-    _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
-
     if (this._targets[0].width !== outW || this._targets[0].height !== outH) {
       this.setSize(outW, outH)
     }
 
     const readTarget = this._targets[this._readIndex]
     const writeTarget = this._targets[1 - this._readIndex]
-    // Mirror mipmap settings if a downstream consumer (such as GlassPost) enabled them on the initial output texture.
-    if (this._targets[1].texture.generateMipmaps && !this._targets[0].texture.generateMipmaps) {
-      this._targets[0].texture.generateMipmaps = true
-      this._targets[0].texture.minFilter = this._targets[1].texture.minFilter
+    this.cloudBackdrop?.draw(frame, writeTarget)
+    _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
+    try {
+      // Mirror mipmap settings if a downstream consumer (such as GlassPost) enabled them on the initial output texture.
+      if (this._targets[1].texture.generateMipmaps && !this._targets[0].texture.generateMipmaps) {
+        this._targets[0].texture.generateMipmaps = true
+        this._targets[0].texture.minFilter = this._targets[1].texture.minFilter
+      }
+      this._historyTexNode.value = readTarget.texture
+      this._hasHistory.value = this._validHistory ? 1 : 0
+
+      renderer.setRenderTarget(writeTarget)
+      _quadMesh.material = this._resolveMaterial
+      _quadMesh.name = 'TAAU'
+      _quadMesh.render(renderer)
+      renderer.setRenderTarget(null)
+
+      // Point downstream passes at the freshly written ping-pong buffer (zero texture copy).
+      this._textureNode.value = writeTarget.texture as Texture
+      this._readIndex = 1 - this._readIndex
+      this._validHistory = true
+    } finally {
+      _quadMesh.material = _idleMaterial
+      RendererUtils.restoreRendererState(renderer, _rendererState as never)
     }
-    this._historyTexNode.value = readTarget.texture
-    this._hasHistory.value = this._validHistory ? 1 : 0
-
-    renderer.setRenderTarget(writeTarget)
-    _quadMesh.material = this._resolveMaterial
-    _quadMesh.name = 'TAAU'
-    _quadMesh.render(renderer)
-    renderer.setRenderTarget(null)
-
-    // Point downstream passes at the freshly written ping-pong buffer (zero texture copy).
-    this._textureNode.value = writeTarget.texture as Texture
-    this._readIndex = 1 - this._readIndex
-    this._validHistory = true
-
-    RendererUtils.restoreRendererState(renderer, _rendererState as never)
   }
 
   setup(builder: N): N {
     this.depthNode.build(builder)
     if (this.velocityNode) this.velocityNode.build(builder)
     this.beautyNode.build(builder)
+    this.cloudBackdrop?.setup(builder)
 
     if (builder.renderPipeline && !builder.context.renderPipelineState.viewOffsetOwner) {
       builder.context.renderPipelineState.viewOffsetOwner = this
@@ -662,9 +655,11 @@ export class TAAUNode extends Node {
   }
 
   dispose(): void {
-    this._targets[0].dispose()
-    this._targets[1].dispose()
+    this.cloudBackdrop?.dispose()
+    deferTextureDispose(this._targets[0])
+    deferTextureDispose(this._targets[1])
     this._resolveMaterial.dispose()
+    super.dispose()
   }
 }
 

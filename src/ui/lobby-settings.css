@@ -35,7 +35,8 @@ html[data-gfx="0"] .lobby-gear .lobby-control-icon,
    idle status line is. It opens Updates (the owner, 21 November 2026: no Updates button besides),
    so it reads as a link: a fine underline, a small arrow after it, brighter under the pointer, and
    a 44 px target round the small type. A hook for the Updates view (data-lobby-version). */
-.lobby-version-dock { position: fixed; display: grid; justify-items: start; z-index: 30; left: max(6px, calc(env(safe-area-inset-left) - 8px)); bottom: max(2px, calc(env(safe-area-inset-bottom) - 10px)); pointer-events: none; }
+.mira-shell { --lobby-version-dock-bottom: max(2px, calc(env(safe-area-inset-bottom) - 10px)); }
+.lobby-version-dock { position: fixed; display: grid; justify-items: start; z-index: 30; left: max(6px, calc(env(safe-area-inset-left) - 8px)); bottom: var(--lobby-version-dock-bottom); pointer-events: none; }
 .mira-shell.exploration-ui:has(.lobby-settings-host) .lobby-version-dock { visibility: hidden; }
 .lobby-version-dock :is(button, a) { pointer-events: auto; }
 .lobby-version-dock .lobby-community {
@@ -137,7 +138,27 @@ html .mira-shell.exploration-ui:not(.is-playing) .world-inspector.lobby-settings
 }
 /* The world's own graphics detail (grass, plants, fog, shadows) acts only in a world: not here. */
 .mira-shell.exploration-ui .world-inspector.lobby-settings .lobby-graphics .wi-fine { display: none; }
-html .mira-shell.exploration-ui:is([data-glass], *) .world-inspector.lobby-settings .wi-card + .wi-card:not([hidden]) { border-top: 1px solid transparent; border-image: var(--rule) 1; }
+/* No rule between the sections: each heading row is its own divider, the same space apart (the
+   owner, 17 December 2026, #747). */
+html .mira-shell.exploration-ui:is([data-glass], *) .world-inspector.lobby-settings .wi-card + .wi-card:not([hidden]) { border-top: 0; border-image: none; }
+/* Player Name is a row like the section headings under it: the same type, height and inset as
+   GRAPHICS or SOUND, the name itself at the right where their summaries stand (#747). */
+html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name {
+  display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; flex: 0 0 auto; box-sizing: border-box;
+  min-height: var(--wi-head, 44px); margin: 0; padding: 0 11px;
+  font: 500 11.5px/1 system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase;
+  /* The heading keeps one line; the field takes the rest, and drops below it only where even its
+     narrowest no longer fits beside it (a very narrow screen or a large text zoom). */
+  white-space: nowrap;
+  color: var(--s3-ink); text-shadow: var(--halo-under); border: 0;
+}
+html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name > input {
+  flex: 1 1 7em; min-width: 7em; max-width: 100%; height: auto; min-height: 44px; margin: 0; padding: 0 2px;
+  font: 400 15px/1.2 system-ui, sans-serif; letter-spacing: normal; text-transform: none; text-align: right;
+  color: var(--s3-ink); background: none; border: 0; border-bottom: 1px solid transparent; border-radius: 0; box-shadow: none;
+}
+html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name > input:is(:hover, :focus) { border-bottom-color: var(--s3-line); outline: none; }
+html[data-focus-by="keyboard"] .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name > input:focus { outline: 2px solid var(--theme-focus-ring, white); outline-offset: 2px; }
 /* The stack scrolls under the fixed header, whose scroll-revealed rule stays hidden at top
    and fades in once scrolled (card-chrome.css); a card's body does not scroll under its own
    heading here, so it has none (the owner, 22 November 2026: no rule under the Glass heading). */
@@ -171,6 +192,37 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
 .world-inspector.lobby-settings > .lobby-settings-foot .lobby-control-icon path { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .lobby-gear-dock .lobby-gear.is-under-card { visibility: hidden; }
 
+.lobby-gear-dock > .lobby-quick-controls {
+  display: flex;
+  justify-self: center;
+  margin-bottom: -5px;
+  pointer-events: none;
+}
+.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  box-shadow: none;
+  color: var(--s3-ink);
+  opacity: .78;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:is(:hover, :focus-visible) { opacity: 1; }
+.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
+.lobby-mute-icon { width: 20px; height: 20px; overflow: visible; }
+.lobby-mute-icon path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.lobby-gear-dock.is-open .lobby-quick-controls,
+.mira-shell.biome-banner-open .lobby-gear-dock .lobby-quick-controls,
+.mira-shell:has(.planet-card.is-pinned.is-shown) .lobby-gear-dock .lobby-quick-controls { visibility: hidden; }
+
 /* Phones: one full-width card with its own close control, as the in-game panels are; the buttons
    step aside while it is open. It takes the height its rows need, up to the whole screen, and
    grows up out of Settings as on a desktop. */
@@ -179,7 +231,7 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
     left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); width: auto;
     top: auto; bottom: var(--card-foot); height: auto; max-height: calc(100dvh - max(10px, env(safe-area-inset-top)) - var(--card-foot));
   }
-  .lobby-gear-dock.is-open:not(.is-beside-sheet) { visibility: hidden; }
+  .lobby-gear-dock.is-open { visibility: hidden; }
   /* The panel covers the lobby here, so the lobby behind it dims: a full-screen backdrop with
      no edge, not a sheet round the cards. Taps pass through it to the close-on-outside rule. */
   .mira-shell.exploration-ui:not(.is-playing) .lobby-settings-host::before { content: ''; position: fixed; inset: 0; z-index: 59; background: rgb(2 8 14 / .78); pointer-events: none; }
@@ -202,21 +254,25 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
 
 @media (max-width: 640px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px),
   (orientation: landscape) and (max-height: 480px) and (max-width: 1024px) and (pointer: coarse) {
-  .lobby-gear-dock:not(.is-beside-sheet) {
+  .lobby-gear-dock {
     right: max(10px, env(safe-area-inset-right));
     bottom: var(--lobby-phone-footer-bottom);
     width: var(--lobby-phone-menu-width);
+    grid-template-columns: minmax(0, 1fr);
   }
-  .mira-shell.exploration-ui .lobby-gear-dock:not(.is-beside-sheet) .lobby-menu-button {
+  /* On phones the two touch targets together are wider than Menu. */
+  .lobby-gear-dock > .lobby-quick-controls { width: max-content; justify-self: end; }
+  .mira-shell.exploration-ui .lobby-gear-dock .lobby-menu-button {
     display: flex;
     justify-content: center;
     padding: 0;
     letter-spacing: .08em;
   }
+  .lobby-gear-dock:has(.lobby-menu-panel:not([hidden])) .lobby-quick-controls { visibility: hidden; }
   .mira-shell.exploration-ui .lobby-menu-panel:not([hidden]) {
     position: absolute;
     right: 0;
-    bottom: calc(100% + 8px);
+    bottom: calc(44px + 8px);
     display: grid;
     gap: 4px;
     box-sizing: border-box;
@@ -245,7 +301,8 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
     padding: 0 4px;
     letter-spacing: normal;
   }
-  .mira-shell.exploration-ui .lobby-menu-links .lobby-version {
+  .mira-shell.exploration-ui .lobby-menu-links .lobby-community > .lobby-version {
+    padding-inline-start: 2px;
     white-space: normal;
     text-align: left;
     line-height: 1.2;
@@ -257,28 +314,16 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
     letter-spacing: .04em;
   }
   .world-inspector.lobby-settings > .lobby-settings-foot .lobby-control-icon { display: none; }
-  dialog.lobby-sheet .lobby-gear-dock.is-beside-sheet .lobby-menu-button { display: none; }
 }
 /* Back from an open sheet, the stack fades in where it stands; it never slides there. */
-.lobby-gear-dock:not(.is-beside-sheet) { animation: lobby-dock-in .25s ease-out both; }
-@keyframes lobby-dock-in { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .lobby-gear-dock:not(.is-beside-sheet) { animation: none; } }
-
-/* Beside an open sheet (Shell moves the dock into the sheet's dialog): the open one shows as
-   pressed (.is-current, glass.css), the others switch to theirs. A phone held upright has no room
-   beside it: a row of three under it. */
-dialog.lobby-sheet .lobby-gear-dock { z-index: 2; }
-/* Welcome, Updates and Keep Mira on a small screen (the sheets' own phone layout): the buttons step
-   out and the X is the way back (the owner, 26 and 28 November 2026). Hidden, they take no tap and no
-   focus, and the sheet takes their room (LobbySheet.frame). */
-@media (max-width: 640px), (max-height: 500px) {
-  dialog:is(.lobby-sheet-about, .lobby-sheet-updates, .lobby-sheet-keep) .lobby-gear-dock.is-beside-sheet { visibility: hidden; opacity: 0; pointer-events: none; }
+.lobby-gear-dock { animation: lobby-dock-in .25s ease-out both; }
+.mira-shell.galaxy-open .galaxy-ui > :is(.lobby-gear-dock, .lobby-version-dock, .galaxy-totals-footer) {
+  animation: lobby-dock-in .25s ease-out backwards;
 }
-@media (max-width: 600px) and (orientation: portrait) {
-  /* Centred under the sheet, each as wide as a third of the row would be (the owner, 25 November
-     2026: "centered rather than biased to the left"; there were three, Updates has since gone). */
-  dialog.lobby-sheet .lobby-gear-dock.is-beside-sheet { left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); width: auto; grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: calc((100% - 12px) / 3); justify-content: center; gap: 6px; }
-  .mira-shell.exploration-ui dialog.lobby-sheet .lobby-gear-dock.is-beside-sheet .lobby-control { justify-content: center; gap: 6px; padding: 0 8px; letter-spacing: .12em; font-size: 10.5px; }
+@keyframes lobby-dock-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .lobby-gear-dock,
+  .mira-shell.galaxy-open .galaxy-ui > :is(.lobby-gear-dock, .lobby-version-dock, .galaxy-totals-footer) { animation: none; }
 }
 
 /* The Liquid style's tuning in the Glass card: one fold under Style and Tint, closed at first, there

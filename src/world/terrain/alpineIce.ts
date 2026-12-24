@@ -137,8 +137,10 @@ export class AlpineIceGround {
       const bx = p.getX(b), bz = p.getZ(b), cx = p.getX(c), cz = p.getZ(c)
       const ux = bx - ax, uz = bz - az, vx = cx - ax, vz = cz - az
       const area = ux * vz - uz * vx
-      if (Math.abs(area) < 1e-5) continue
-      const tri = { ax, ay, az, ux, uy: p.getY(b) - ay, uz, vx, vy: p.getY(c) - ay, vz, invArea: 1 / area }
+      if (!(Math.abs(area) >= 1e-5)) continue
+      const by = p.getY(b), cy = p.getY(c)
+      if (!Number.isFinite(ay) || !Number.isFinite(by) || !Number.isFinite(cy)) continue
+      const tri = { ax, ay, az, ux, uy: by - ay, uz, vx, vy: cy - ay, vz, invArea: 1 / area }
       for (let z = Math.floor(Math.min(az, bz, cz) / CELL); z <= Math.floor(Math.max(az, bz, cz) / CELL); z++) {
         for (let x = Math.floor(Math.min(ax, bx, cx) / CELL); x <= Math.floor(Math.max(ax, bx, cx) / CELL); x++) {
           const key = z * GRID_STRIDE + x
@@ -173,4 +175,42 @@ export class AlpineIceGround {
     }
     return top
   }
+}
+
+/** Metres a stream's ice passes below a frozen lake's, so the two never share a depth. */
+export const STREAM_TUCK = 0.05
+
+/**
+ * End a frozen stream at the lakes it runs out of and into (#829). Its ribbon is carried on over
+ * their still water, often at exactly their level. Flowing water thins away there (`confluence`),
+ * but ice is solid: drawn on the lake's ice it flickers through as bare blue strips in the snow.
+ * Triangles wholly on a lake go. A row that crosses the lake's edge passes just under its ice.
+ * `within` is how far above a lake a stream still counts as lying in it. A lake's disc runs on under
+ * its banks, so only where it covers the ground does it take the stream's place: the stream keeps
+ * its ice down to the real shore.
+ * Returns false when nothing of the stream is left.
+ */
+export function tuckStreamIce(
+  stream: BufferGeometry, lakes: AlpineIceGround, ground: { heightAt(x: number, z: number): number }, within: number,
+): boolean {
+  if (lakes.empty) return true
+  const p = stream.getAttribute('position')
+  const covered = new Uint8Array(p.count)
+  let any = false
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i), top = lakes.heightAt(x, z)
+    if (p.getY(i) > top + within || ground.heightAt(x, z) > top) continue
+    covered[i] = 1
+    any = true
+    p.setY(i, Math.min(p.getY(i), top - STREAM_TUCK))
+  }
+  if (!any) return true
+  const index = stream.getIndex()
+  const kept: number[] = []
+  for (let i = 0; i < (index?.count ?? p.count); i += 3) {
+    const a = index?.getX(i) ?? i, b = index?.getX(i + 1) ?? i + 1, c = index?.getX(i + 2) ?? i + 2
+    if (!(covered[a] && covered[b] && covered[c])) kept.push(a, b, c)
+  }
+  stream.setIndex(kept)
+  return kept.length > 0
 }

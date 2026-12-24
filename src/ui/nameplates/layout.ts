@@ -60,8 +60,8 @@ const EASE_RATE = -3000 / FADE_MS
 /** The name's ideal size in CSS pixels at `distance` (not yet snapped). */
 export function namePx(distance: number, bot: boolean): number {
   const d = bot ? DISTANCE.bot : DISTANCE.person
+  if (!Number.isFinite(distance) || distance >= d.smallAt) return MIN_TEXT_PX
   if (distance <= d.largeAt) return d.namePx
-  if (distance >= d.smallAt) return MIN_TEXT_PX
   const invSpan = bot ? INV_LOG_SPAN_BOT : INV_LOG_SPAN_PERSON
   const invLarge = bot ? INV_LARGE_BOT : INV_LARGE_PERSON
   const t = Math.log(distance * invLarge) * invSpan
@@ -72,6 +72,7 @@ export function namePx(distance: number, bot: boolean): number {
  * more than 0.65 px away (a distance hovering on a boundary must not toggle the size).
  */
 export function snapPx(ideal: number, current: number): number {
+  if (!Number.isFinite(ideal)) return Number.isFinite(current) ? current : MIN_TEXT_PX
   if (Number.isFinite(current) && Math.abs(ideal - current) < .65) return current
   return Math.max(MIN_TEXT_PX, Math.round(ideal))
 }
@@ -105,6 +106,9 @@ export function hold(state: Hold, want: boolean, now: number, ms = HOLD_MS): boo
  */
 export interface Spring { x: number; v: number }
 export function spring(s: Spring, target: number, dt: number, omega = 22): number {
+  if (!Number.isFinite(target)) return Number.isFinite(s.x) ? s.x : 0
+  if (!Number.isFinite(s.x + s.v)) { s.x = target; s.v = 0; return target }
+  if (!Number.isFinite(dt) || dt <= 0 || !Number.isFinite(omega) || omega <= 0) return s.x
   if (s.x === target && s.v === 0) return target
   const x = s.x - target, e = Math.exp(-omega * dt), t = (s.v + omega * x) * dt
   s.x = target + (x + t) * e
@@ -119,7 +123,9 @@ export function spring(s: Spring, target: number, dt: number, omega = 22): numbe
  * one value per label, two causes (fading in while dimming) cannot fight or add up.
  */
 export function easeOpacity(alpha: number, target: number, dt: number, instant = false): number {
+  if (!Number.isFinite(target)) return Number.isFinite(alpha) ? alpha : 0
   if (alpha === target || instant || !Number.isFinite(alpha)) return target
+  if (!Number.isFinite(dt) || dt <= 0) return alpha
   const next = target + (alpha - target) * Math.exp(dt * EASE_RATE)
   return Math.abs(next - target) < .004 ? target : next
 }

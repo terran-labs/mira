@@ -32,23 +32,17 @@ try {
   await waitForState(page, 'the worlds faded out', () => window.mira.shell.galaxy.worldsShown === 0, undefined, 30)
   assert.match((await active()).dialog ?? '', /lobby-sheet-about/, 'focus inside the Welcome sheet')
   const reach = async (word) => { for (let i = 0; i < 80; i++) { await page.keyboard.press('Tab'); if ((await active()).button === word) return true } return false }
-  // Settings from beside the sheet: the sheet goes and the right-hand card takes over, with focus.
-  // On a small screen the buttons step out while Welcome is open (the owner, 26 November 2026):
-  // Tab never reaches them there, and the way on is the X (Escape), then Settings from its corner.
-  if (width <= 640 || height <= 500) {
-    assert.equal(await reach('Settings'), false, 'on a small screen Tab never reaches the hidden buttons beside Welcome')
-    await page.keyboard.press('Escape')
-    await waitForState(page, 'Welcome closed', () => !document.querySelector('dialog.lobby-sheet[open]'), undefined, 30)
-    await openMenu()
-    await page.locator('.lobby-gear-dock .lobby-gear').focus()
-  } else {
-    assert.ok(await reach('Keep Mira'), 'Tab reaches the Keep Mira button beside the sheet')
-    await page.keyboard.press('Enter')
-    await waitForState(page, 'Keep Mira morphed in place of Welcome', () => !!document.querySelector('dialog.lobby-sheet-keep[open]') && !document.querySelector('dialog.lobby-sheet-about[open]') && window.mira.shell.galaxy.liftShown === 1, undefined, 30)
-    assert.ok(await reach('Settings'), 'Tab reaches the Settings button beside Keep Mira')
-  }
+  // While a sheet is open the lobby's buttons hide at every size (#758): Tab never reaches them,
+  // the way on is the X (Escape), and Settings opens from its corner, with focus back there.
+  assert.equal(await reach('Settings'), false, 'Tab never reaches the hidden buttons while Welcome is open')
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.lobby-gear-dock')).visibility), 'hidden', 'the buttons are hidden while Welcome is open')
+  await page.keyboard.press('Escape')
+  await waitForState(page, 'Welcome closed', () => !document.querySelector('dialog.lobby-sheet[open]'), undefined, 30)
+  assert.equal((await active()).button, width <= 640 ? 'Menu' : 'Welcome', 'focus back on the Welcome entry point')
+  await openMenu()
+  await page.locator('.lobby-gear-dock .lobby-gear').focus()
   await page.keyboard.press('Enter')
-  await waitForState(page, 'the settings card in place of Welcome, the name back down', () => !!document.querySelector('#lobby-settings') && !document.querySelector('dialog.lobby-sheet[open]') && window.mira.shell.galaxy.liftShown === 0, undefined, 30)
+  await waitForState(page, 'the settings card open, the name back down', () => !!document.querySelector('#lobby-settings') && !document.querySelector('dialog.lobby-sheet[open]') && window.mira.shell.galaxy.liftShown === 0, undefined, 30)
   assert.ok(await page.evaluate(() => document.activeElement?.closest('#lobby-settings') !== null), 'focus inside the settings card')
   // A key reaches a control inside the card: Enter toggles mute.
   const sound = page.locator('#lobby-settings .wi-card[data-section=sound]')
@@ -70,11 +64,9 @@ try {
   console.log(`${width}x${height}: ok`)
   await page.close()
  }
- // The ring on the X. Bug caught (the owner, 23 November 2026: "not have the X circled by default
-// ... it looks like it's receiving focus"): a sheet opened by a click or a tap moves focus to its X,
-// and WebKit (and Chromium with nothing focused before) drew the keyboard ring on it. Opened by
-// pointer, no ring; opened by keyboard, the ring; before any input at all, none. Chrome by mouse,
-// WebKit by touch; Welcome, Updates and the Settings card.
+// Close buttons never wear a visible focus ring (#803): whether opened before any input,
+// by pointer, or by keyboard, focus lands on the sheet/dialog container rather than the X,
+// and even explicitly focusing the X under keyboard modality never draws an outline.
 for (const [engine, touch] of [[chromium, false], [webkit, true]]) {
   const b = engine === chromium ? browser : await webkit.launch()
   try {
@@ -82,42 +74,45 @@ for (const [engine, touch] of [[chromium, false], [webkit, true]]) {
     await page.goto(`${process.env.MIRA_URL ?? 'http://127.0.0.1:5187/'}?room=lobby-sheets-ring-${Date.now()}`)
     await waitForState(page, 'the settled lobby', () => document.documentElement.dataset.boot === 'done' && !window.mira?.shell?.galaxy?.opening && !document.documentElement.dataset.opening, undefined, 120)
     const sheets = [
-      ['Welcome', '.lobby-gear-dock .lobby-about', 'dialog.lobby-sheet-about .lobby-sheet-close'],
-      ['Keep Mira', '.lobby-gear-dock .lobby-keep', 'dialog.lobby-sheet-keep .lobby-sheet-close'],
-      ['Updates', '.lobby-version', 'dialog.lobby-sheet-updates .lobby-sheet-close'],
-      ['Settings', '.lobby-gear', '.lobby-settings-close'],
+      ['Welcome', '.lobby-gear-dock .lobby-about', 'dialog.lobby-sheet-about .lobby-sheet-close', 'dialog.lobby-sheet-about'],
+      ['Keep Mira', '.lobby-gear-dock .lobby-keep', 'dialog.lobby-sheet-keep .lobby-sheet-close', 'dialog.lobby-sheet-keep'],
+      ['Updates', '.lobby-version', 'dialog.lobby-sheet-updates .lobby-sheet-close', 'dialog.lobby-sheet-updates'],
+      ['Settings', '.lobby-gear', '.lobby-settings-close', '#lobby-settings'],
     ]
-    const ringed = close => page.evaluate(sel => { const x = document.querySelector(sel), s = x && getComputedStyle(x); return { focused: document.activeElement === x, ring: !!x && x.matches(':focus-visible') && s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 && s.outlineColor !== 'rgba(0, 0, 0, 0)' } }, close)
+    const closeState = (close, container) => page.evaluate(([sel, cont]) => {
+      const x = document.querySelector(sel), s = x && getComputedStyle(x)
+      const active = document.activeElement
+      const hasRing = !!x && s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 && s.outlineColor !== 'rgba(0, 0, 0, 0)'
+      return { inside: !!active?.closest(cont), onClose: active === x, ring: hasRing }
+    }, [close, container])
     const closed = () => waitForState(page, 'nothing open', () => !document.querySelector('dialog.lobby-sheet[open]') && !document.querySelector('#lobby-settings:not([hidden])'), undefined, 10)
     const tag = engine === chromium ? 'chrome, mouse' : 'webkit, touch'
-    // Before any input: opened by the game itself, no ring.
-    await page.evaluate(() => window.mira.shell.showLobbyAbout()); await page.waitForTimeout(600)
-    assert.deepEqual(await ringed(sheets[0][2]), { focused: true, ring: false }, `${tag}: opened before any input, Welcome's X has no ring`)
+    // Before any input: opened by the game itself, focus inside container, not on X, no ring.
+    await page.evaluate(() => window.mira.shell.showLobbyAbout()); await page.waitForTimeout(400)
+    assert.deepEqual(await closeState(sheets[0][2], sheets[0][3]), { inside: true, onClose: false, ring: false }, `${tag}: opened before any input, Welcome's X has no ring`)
     await page.evaluate(() => window.mira.shell['aboutSheet'].close()); await closed()
-    // Opened: wait for the X to hold focus with the expected ring (up to 2 s), then hold it a
-    // moment longer, instead of a fixed delay: an opener that takes longer passes, and the ring
-    // is read once it has settled (the X may take focus first and its ring a frame later).
-    const settled = async (close, ring) => {
-      await page.waitForFunction(([sel, ring]) => {
-        const x = document.querySelector(sel), s = x && getComputedStyle(x)
-        const shown = !!x && x.matches(':focus-visible') && s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 && s.outlineColor !== 'rgba(0, 0, 0, 0)'
-        return document.activeElement === x && shown === ring
-      }, [close, ring], { timeout: 2000 }).catch(() => {})
-      await page.waitForTimeout(250)
-    }
-    for (const [name, opener, close] of sheets) {
+    for (const [name, opener, close, container] of sheets) {
       const button = page.locator(opener).first()
       const menu = page.locator('.lobby-menu-button')
       if (touch) await menu.tap()
-      await (touch ? button.tap() : button.click()); await settled(close, false)
-      assert.deepEqual(await ringed(close), { focused: true, ring: false }, `${tag}: ${name} opened by pointer, its X has no ring`)
+      await (touch ? button.tap() : button.click()); await page.locator(close).waitFor({ state: 'visible', timeout: 5000 }); await page.waitForTimeout(200)
+      assert.deepEqual(await closeState(close, container), { inside: true, onClose: false, ring: false }, `${tag}: ${name} opened by pointer, X is unfocused and unringed`)
       await page.keyboard.press('Escape'); await closed()
       if (touch) { await menu.focus(); await page.keyboard.press('Enter') }
-      await button.evaluate(el => el.focus()); await page.keyboard.press('Enter'); await settled(close, true)
-      assert.deepEqual(await ringed(close), { focused: true, ring: true }, `${tag}: ${name} opened by keyboard, its X has the ring`)
+      await button.evaluate(el => el.focus()); await page.keyboard.press('Enter'); await page.locator(close).waitFor({ state: 'visible', timeout: 5000 }); await page.waitForTimeout(200)
+      assert.deepEqual(await closeState(close, container), { inside: true, onClose: false, ring: false }, `${tag}: ${name} opened by keyboard, X is unfocused and unringed`)
+      // Even if explicitly focused under keyboard modality, the X still shows no ring.
+      const focusedRing = await page.evaluate(sel => {
+        document.documentElement.dataset.focusBy = 'keyboard'
+        const x = document.querySelector(sel)
+        x.focus()
+        const s = getComputedStyle(x)
+        return s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 && s.outlineColor !== 'rgba(0, 0, 0, 0)'
+      }, close)
+      assert.equal(focusedRing, false, `${tag}: ${name} explicitly focused X still has no ring`)
       await page.keyboard.press('Escape'); await closed()
     }
-    console.log(`${tag}: the X's ring follows the input`)
+    console.log(`${tag}: modal X close buttons never show a focus ring`)
   } finally { if (b !== browser) await b.close() }
 }
 console.log('LOBBY SHEETS OK')

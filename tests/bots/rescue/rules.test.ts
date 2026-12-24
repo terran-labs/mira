@@ -6,10 +6,13 @@
 import { describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
 import { MAX_RESCUERS, MishapSchedule, STUCK_AFTER, chooseRescuers, stuckKind, type Candidate } from '../../../src/bots/rescue/rules'
+import { HostRescue } from '../../../src/bots/rescue/HostRescue'
 import { TowRescue, type TowGear } from '../../../src/bots/rescue/TowRescue'
 import { emptyInput } from '../../../src/core/Input'
+import { params } from '../../../shared/params'
+import { bungeeAllowed } from '../../../src/gear/bungee/params'
 import type { Vehicle } from '../../../src/vehicles/Vehicle'
-import type { BotTerrain } from '../../../src/bots/BotBrain'
+import type { BotBrain, BotTerrain } from '../../../src/bots/BotBrain'
 import type { Pilot } from '../../../src/bots/pilot/types'
 
 const crowd = (n: number, over: Partial<Candidate> = {}): Candidate[] =>
@@ -100,5 +103,116 @@ describe('rescue rules', () => {
     while (!schedule.due(u)) u += 0.5
     expect(u - t).toBeGreaterThanOrEqual(240)
     expect(u - t).toBeLessThan(240 + 60 * 8)
+  })
+})
+
+describe('HostRescue.helpPlayer', () => {
+  it('classifies a capsized dry player as flipped so TowRescue applies righting torque, and stands down if they self-right', () => {
+    const savedBungee = bungeeAllowed.value
+    params.set(bungeeAllowed.def.id, true)
+    try {
+      const torques: { x: number; y: number; z: number }[] = []
+      const playerPos = { x: 0, y: 1, z: 0 }
+      let playerRot = { x: 0, y: 0, z: 1, w: 0 } // upside down (upY = -1)
+      let playerValid = true
+      const playerVehicle = {
+        kind: 'buggy',
+        body: {
+          isValid: () => playerValid,
+          translation: () => playerPos,
+          rotation: () => playerRot,
+          linvel: () => ({ x: 0, y: 0, z: 0 }),
+          mass: () => 30,
+          applyTorqueImpulse: (imp: { x: number; y: number; z: number }) => { torques.push({ ...imp }) },
+        },
+        input: emptyInput(),
+      } as unknown as Vehicle
+      // Flipped pull on flat ground pulls sideways across heading (-z -> +x), anchor at (16, 0).
+      const botPos = { x: 16, y: 1, z: 0 }
+      const botVehicle = {
+        kind: 'buggy',
+        body: {
+          isValid: () => true,
+          translation: () => botPos,
+          rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }),
+          linvel: () => ({ x: 0, y: 0, z: 0 }),
+          mass: () => 30,
+        },
+        input: emptyInput(),
+      } as unknown as Vehicle
+      const brain = {
+        trouble: { stuck: 0, flipped: 0, bog: 0 },
+        holdRecovery: false,
+        directive: null as null | { kind: 'control'; step(dt: number, input: ReturnType<typeof emptyInput>): boolean },
+        mind: { reset() {} },
+        raceGoal: null,
+        rescues: 0,
+        clearTrouble() {},
+        recover() {},
+      }
+      let attached = false
+      const terrain = {
+        heightAt: () => 0,
+        normalAt: (_x: number, _z: number, out: Vector3) => out.set(0, 1, 0),
+        liquidHeightAt: () => -Infinity,
+        size: 400,
+      } as unknown as BotTerrain
+      const rescue = new HostRescue(terrain, {
+        isHost: true,
+        connected: true,
+        mode: 2,
+        vehicleOf: (id) => (id === 1 ? playerVehicle : id === 0xff00 ? botVehicle : undefined),
+        botGearHooks: {
+          available: () => [],
+          threats: () => [],
+          act: (_v, req) => {
+            if (req.phase === 'press') attached = true
+            else if (req.phase === 'release') attached = false
+          },
+        },
+        botCord: () => (attached ? { flying: false, to: 1 } : null),
+        displayName: () => 'Temolin',
+        people: () => [1],
+      }, { vehicles: [botVehicle], brainList: [brain as unknown as BotBrain] }, null, () => {}, () => null)
+
+      // 1. Invalid body returns false cleanly without throwing.
+      playerValid = false
+      expect(rescue.helpPlayer(1)).toBe(false)
+      playerValid = true
+
+      // 2. Capsized dry player dispatches a rescuer that applies rightingTorque once hooked.
+      expect(rescue.helpPlayer(1)).toBe(true)
+      expect(brain.directive?.kind).toBe('control')
+      // Step bot from approach -> brace -> fire -> tow (bot is already at 16 m anchor).
+      const input = emptyInput()
+      for (let i = 0; i < 60; i++) brain.directive?.step(0.05, input)
+      expect(attached).toBe(true)
+      expect(torques.length).toBeGreaterThan(0)
+      // Rescuer at +X pulls the top (+Y world) toward +X -> negative Z torque (with ground friction).
+      expect(torques.some((t) => t.z < -0.1)).toBe(true)
+
+      // 3. Player rolls upright: rightingTorque stops immediately and TowRescue finishes cleanly.
+      const torqueCountBeforeUpright = torques.length
+      playerRot = { x: 0, y: 0, z: 0, w: 1 }
+      for (let i = 0; i < 40; i++) brain.directive?.step(0.05, input)
+      expect(torques.length).toBe(torqueCountBeforeUpright)
+      rescue.update(0.6)
+      expect(attached).toBe(false)
+      expect(rescue.active()).toEqual([])
+
+      // 4. Player capsizes, calls help, then self-rights before the bot ever hooks them:
+      // HostRescue stands down on its own instead of chasing an upright player.
+      playerRot = { x: 0, y: 0, z: 1, w: 0 }
+      botPos.x = 60
+      expect(rescue.helpPlayer(1)).toBe(true)
+      expect(rescue.active().length).toBe(1)
+      playerRot = { x: 0, y: 0, z: 0, w: 1 }
+      rescue.update(0.6)
+      rescue.update(0.6)
+      expect(rescue.active()).toEqual([])
+      expect(brain.directive).toBeNull()
+    } finally {
+      params.set(bungeeAllowed.def.id, savedBungee)
+    }
   })
 })

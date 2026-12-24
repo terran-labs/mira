@@ -249,6 +249,7 @@ export async function mountAtmosphere(panel: HTMLElement, q: URLSearchParams, si
       label.append(document.createTextNode(spec.label), output, input)
       input.oninput = () => {
         const val = input.valueAsNumber
+        if (!Number.isFinite(val)) return
         params.set(spec.id, val, 'local')
         output.value = spec.format ? spec.format(val) : String(val)
         onChange()
@@ -341,6 +342,7 @@ export async function mountAtmosphere(panel: HTMLElement, q: URLSearchParams, si
   }
 
   function updateHour(nextHour: number, persist = true) {
+    if (!Number.isFinite(nextHour)) return
     const clamped = Math.max(0, Math.min(23.75, nextHour))
     hourInput.value = String(clamped)
     hourOut.value = formatHourLabel(clamped)
@@ -373,8 +375,13 @@ export async function mountAtmosphere(panel: HTMLElement, q: URLSearchParams, si
     find('atmo-style-note').textContent = activeStyle.rationale
   }
 
+  const readSeed = () => {
+    const n = seedInput.valueAsNumber
+    return Number.isFinite(n) && n >= 1 ? Math.max(1, Math.min(999998, Math.round(n))) : defaultSeed
+  }
+
   function applyStyleSelection(styleId: string, useSuggestedHour: boolean) {
-    const style = applyAtmospherePreset(activePlanet, styleId, seedInput.valueAsNumber)
+    const style = applyAtmospherePreset(activePlanet, styleId, readSeed())
     activeStyle = style
     activeCloudTint = { lit: [...style.cloudTint.lit], shade: [...style.cloudTint.shade] }
     scene.setCloudTint(activeCloudTint)
@@ -436,7 +443,8 @@ export async function mountAtmosphere(panel: HTMLElement, q: URLSearchParams, si
     for (const b of planetPicker.querySelectorAll('button')) {
       b.setAttribute('aria-pressed', String(b.value === recipe.id))
     }
-    activeStyle = applyAtmospherePreset(activePlanet, activeStyle.id, seedInput.valueAsNumber)
+    const currentSeed = readSeed()
+    activeStyle = applyAtmospherePreset(activePlanet, activeStyle.id, currentSeed)
     activeCloudTint = { lit: [...activeStyle.cloudTint.lit], shade: [...activeStyle.cloudTint.shade] }
     scene.setCloudTint(activeCloudTint)
     syncSlidersFromParams()
@@ -446,7 +454,7 @@ export async function mountAtmosphere(panel: HTMLElement, q: URLSearchParams, si
     worker.postMessage({
       ...sculptDefaults,
       kind: 'stock',
-      seed: seedInput.valueAsNumber,
+      seed: currentSeed,
       roads: true,
       settings: currentTerrainSettings(),
     } satisfies Study)
@@ -511,6 +519,7 @@ export async function mountAtmosphere(panel: HTMLElement, q: URLSearchParams, si
   resetBtn.onclick = () => applyStyleSelection('baseline', false)
 
   let statusTimer = 0
+  signal.addEventListener('abort', () => clearTimeout(statusTimer), { once: true })
   copyBtn.onclick = async () => {
     const recipe = PLANETS.find((p) => p.id === activePlanet) ?? PLANETS[0]
     const text = formatAtmospherePresetCopy({
@@ -518,8 +527,8 @@ export async function mountAtmosphere(panel: HTMLElement, q: URLSearchParams, si
       planetLabel: atmospherePlanetLabels(recipe).option,
       styleName: activeStyle.name,
       camera: activeCamera,
-      hour: hourInput.valueAsNumber,
-      seed: seedInput.valueAsNumber,
+      hour: Number.isFinite(hourInput.valueAsNumber) ? hourInput.valueAsNumber : activeStyle.suggestedHour,
+      seed: readSeed(),
       cloudTint: activeCloudTint,
     })
     const ok = await copyText(text)

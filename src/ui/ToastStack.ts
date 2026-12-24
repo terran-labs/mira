@@ -5,6 +5,8 @@
  * and full desktop/phone safe-area compatibility.
  */
 
+import { cameraModeName } from '../core/cameraModes'
+
 export interface ToastOptions {
   /** Stable replacement key (e.g. 'camera', 'headlights', 'vehicle'); updates existing item in place. */
   key?: string
@@ -33,13 +35,9 @@ const KEYED_DEFAULT_DURATION_MS = 2800
 const LEAVE_FADE_MS = 320
 const MAX_VISIBLE_TOASTS = 3
 
-const CAMERA_MODE_LABELS: readonly string[] = ['Chase', 'Ride', 'Orbit', 'Stationary', 'Roam']
-
 /** Human-readable toast text for a camera mode switch (`C` key or settings). */
 export function cameraModeToastText(mode: number): string {
-  const index = Math.round(mode)
-  const label = CAMERA_MODE_LABELS[index] ?? 'Chase'
-  return `Switched camera to ${label}`
+  return `Switched camera to ${cameraModeName(mode)}`
 }
 
 /** Human-readable toast text for a headlights toggle. */
@@ -99,20 +97,20 @@ export class ToastStack {
 
     const key = options.key ?? null
     const urgent = Boolean(options.urgent)
-    const durationMs = Math.max(
-      400,
-      options.durationMs ?? (key ? KEYED_DEFAULT_DURATION_MS : DEFAULT_DURATION_MS),
-    )
+    const rawDuration = options.durationMs
+    const durationMs = typeof rawDuration === 'number' && Number.isFinite(rawDuration)
+      ? Math.min(60_000, Math.max(400, rawDuration))
+      : (key ? KEYED_DEFAULT_DURATION_MS : DEFAULT_DURATION_MS)
 
-    if (key !== null) {
-      const existing = this.entries.find((e) => e.key === key && !e.leaving)
-      if (existing) {
-        this.applyContent(existing, clean, options.nodes, urgent)
-        this.armDismiss(existing, durationMs)
-        this.syncContainer()
-        this.onLatestText?.(clean)
-        return existing.id
-      }
+    const existing = key !== null
+      ? this.entries.find((e) => e.key === key && !e.leaving)
+      : this.entries.find((e) => e.key === null && !e.leaving && e.text === clean)
+    if (existing) {
+      this.applyContent(existing, clean, options.nodes, urgent)
+      this.armDismiss(existing, durationMs)
+      this.syncContainer()
+      this.onLatestText?.(clean)
+      return existing.id
     }
 
     const item = document.createElement('div')

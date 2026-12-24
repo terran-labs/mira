@@ -4,7 +4,7 @@ import { Phase, phases, type FrameProfiler } from '../core/frameProfiler'
 import { longFrames } from '../core/longFrames'
 import { adaptiveTerrainDetail, autoTerrainDetail, params, terrainLodRadius } from '../../shared/params'
 import { clipmapSpacing, terrainClipmap } from '../../shared/previewParams'
-import { FRAME_CAP_CHOICES, frameCap, frameCapHz, presetFor, QUALITY, renderResolution, RENDER_RESOLUTION, topRatio, type QualitySource, type QualityState } from '../core/quality'
+import { effectiveFrameCapHz, FRAME_CAP_CHOICES, frameCap, frameCapHz, presetFor, QUALITY, renderResolution, RENDER_RESOLUTION, topRatio, type QualitySource, type QualityState } from '../core/quality'
 import type { PerformanceSnapshot, PerformanceSource } from '../core/performance'
 import type { Inspector } from './inspector/Inspector'
 import { SETTINGS_TITLE, type PropertyDef } from './inspector/model'
@@ -33,6 +33,7 @@ const SWITCH_GLYPH = qualityGlyph('M8 3.5v9m-4-4 4 4 4-4')
 
 /** The drawing buffer for a window of CSS size width by height at a pixel ratio, as the renderer sizes it. */
 export function renderSize(width: number, height: number, pixelRatio: number): [number, number] {
+  if (!Number.isFinite(width + height + pixelRatio) || width <= 0 || height <= 0 || pixelRatio <= 0) return [0, 0]
   return [Math.floor(width * pixelRatio), Math.floor(height * pixelRatio)]
 }
 
@@ -43,10 +44,10 @@ export function renderSize(width: number, height: number, pixelRatio: number): [
  */
 export function statusLines(s: { name: string; auto?: boolean; pinned?: boolean; easing?: string | null; pixelRatio?: number; post?: number; targetFps?: number }): [string, string] {
   const easing = s.easing === 'post' ? 'Post effects reduced automatically' : s.easing === 'resolution' ? 'Resolution reduced automatically' : s.easing === 'terrain' ? 'Terrain detail distance reduced automatically' : ''
-  const main = [s.name, s.auto === undefined ? '' : `Auto quality ${s.auto ? 'on' : 'off'}`, s.targetFps ? `aiming for ${formatInt(s.targetFps)} fps` : '', easing].filter(Boolean).join(' · ')
+  const main = [s.name, s.auto === undefined ? '' : `Auto quality ${s.auto ? 'on' : 'off'}`, s.targetFps && Number.isFinite(s.targetFps) && s.targetFps > 0 ? `aiming for ${formatInt(s.targetFps)} fps` : '', easing].filter(Boolean).join(' · ')
   const detail = [
     s.pixelRatio !== undefined ? `Pixel ratio ${number(s.pixelRatio, 2)}` : '',
-    s.post !== undefined ? `Post budget ${number(s.post * 100, 0)}%` : '',
+    s.post !== undefined ? (Number.isFinite(s.post) ? `Post budget ${number(s.post * 100, 0)}%` : 'Post budget Unavailable') : '',
     s.pinned === undefined ? '' : s.pinned ? 'Level pinned: Auto keeps it' : 'Level not pinned',
     s.easing ? '' : 'Full resolution and post budget',
   ].filter(Boolean).join(' · ')
@@ -129,6 +130,7 @@ export class PerformancePanel {
   }
   private panelObserver?: IntersectionObserver
   private panelInView = false
+  private syncingHiddenDiagnostics = false
   private blankCount: HTMLElement | null = null
 
   constructor(parent: HTMLElement, private readonly openRail: () => void, quality?: QualitySource, private readonly inspector?: Inspector, noticeStack?: HTMLElement, private readonly profiler?: FrameProfiler) {
@@ -181,11 +183,9 @@ export class PerformancePanel {
     this.reloadBtn = this.element.querySelector<HTMLButtonElement>('[data-performance=reload]')!
     this.copyStatusEl = this.element.querySelector<HTMLElement>('[data-performance=copy-status]')!
     this.copyTextEl = this.element.querySelector<HTMLTextAreaElement>('[data-performance=copy-text]')!
-    if (profiler && typeof IntersectionObserver !== 'undefined') {
+    if (typeof IntersectionObserver !== 'undefined') {
       this.panelObserver = new IntersectionObserver(([entry]) => {
-        this.panelInView = entry.isIntersecting
-        profiler.panel = this.panelInView && this.diagnostics.open
-        if (this.panelInView) this.flushPending()
+        this.setPanelInView(entry.isIntersecting)
       })
       this.panelObserver.observe(this.element)
     }
@@ -334,7 +334,35 @@ export class PerformancePanel {
   private qualityDirty = false
   private snapshotDirty = false
   private get cardVisible(): boolean {
+    // Search Mira can temporarily host these controls while Settings is detached.
+    if (!this.element.isConnected && (this.select.isConnected || this.capSelect.isConnected || this.resRow.isConnected)) return true
     return this.inspector ? this.inspector.open && !this.element.hidden && this.element.isConnected : !this.element.hidden
+  }
+
+  /** Sync profiler and diagnostics visibility when the Settings card enters or leaves view. */
+  private setPanelInView(inView: boolean): void {
+    const wasInView = this.panelInView
+    this.panelInView = inView
+    if (this.profiler) this.profiler.panel = inView && this.diagnostics.open
+    if (inView) {
+      this.flushPending()
+      if (this.diagnostics.open && !(this.snapshot?.visible ?? false)) {
+        this.syncingHiddenDiagnostics = true
+        try { this.source?.setDiagnosticsVisible(true) }
+        finally { this.syncingHiddenDiagnostics = false }
+      }
+      return
+    }
+    if (wasInView && (this.diagnostics.open || this.snapshot?.visible)) {
+      // Closing or collapsing Settings while Diagnostics is open stops background sampling
+      // (quality diagnostics + GlassTiming GPU timestamp readbacks) and keeps F3 in sync.
+      this.syncingHiddenDiagnostics = true
+      try {
+        if (this.snapshot?.visible ?? true) this.source?.setDiagnosticsVisible(false)
+      } finally {
+        this.syncingHiddenDiagnostics = false
+      }
+    }
   }
 
   /** Flush any deferred quality/snapshot DOM updates once the panel becomes visible. */
@@ -485,12 +513,13 @@ export class PerformancePanel {
   private renderResolution(preview?: number): void {
     const state = this.state
     if (!state || state.devicePixelRatio === undefined) return
-    const dpr = state.devicePixelRatio || 1
+    const dpr = Number.isFinite(state.devicePixelRatio) && state.devicePixelRatio > 0 ? state.devicePixelRatio : 1
     const range = this.resolutionRange
     if (preview === undefined && range.matches(':active')) return
     if (preview !== undefined) preview = renderResolution(preview) ?? RENDER_RESOLUTION.min
     const chosen = preview ?? state.resolution
-    const ratio = preview !== undefined ? Math.round(dpr * preview * 100) / 100 : state.pixelRatio
+    const rawRatio = preview !== undefined ? Math.round(dpr * preview * 100) / 100 : state.pixelRatio
+    const ratio = Number.isFinite(rawRatio) && rawRatio > 0 ? rawRatio : dpr
     const percent = Math.round((preview ?? ratio / dpr) * 100)
     // Auto can land below the manual minimum or between selectable steps. A native
     // range would otherwise clamp its thumb even while its output showed the live value.
@@ -646,7 +675,10 @@ export class PerformancePanel {
         catch { field.value = link; field.hidden = false; field.select(); status.textContent = 'Select and copy the link below.' }
       }, { signal })
     }
-    signal.addEventListener('abort', onFieldSwitches(() => syncAll()), { once: true })
+    signal.addEventListener('abort', onFieldSwitches(() => {
+      syncAll()
+      if (this.snapshot && this.cardVisible) this.renderSnapshotDom(this.snapshot)
+    }), { once: true })
     if (fold.open) buildRows()
     else fold.addEventListener('toggle', () => { if (fold.open) buildRows() }, { signal })
   }
@@ -666,9 +698,9 @@ export class PerformancePanel {
     // that merely repeats it must not undo the player: a fold opened by a click fires its toggle
     // event a task later, and a snapshot published in between still says "not visible", which
     // shut the fold under the player's pointer (blank-frames.mjs, under load, 23 November 2026).
-    if (snapshot.visible !== this.wasVisible && this.diagnostics.open !== snapshot.visible) this.diagnostics.open = snapshot.visible
+    if (!this.syncingHiddenDiagnostics && snapshot.visible !== this.wasVisible && this.diagnostics.open !== snapshot.visible) this.diagnostics.open = snapshot.visible
     // Diagnostics asked for from elsewhere (F3): bring the rail and this card up to show them.
-    if (snapshot.visible && !this.wasVisible) { this.openRail(); this.inspector?.revealCard(PerformancePanel.CARD) }
+    if (!this.syncingHiddenDiagnostics && snapshot.visible && !this.wasVisible) { this.openRail(); this.inspector?.revealCard(PerformancePanel.CARD) }
     this.wasVisible = snapshot.visible
     this.showRecommendation()
     const offer = snapshot.recommendation
@@ -714,8 +746,10 @@ export class PerformancePanel {
     for (let i = 0; i < histLen; i++) {
       const point = allHistory[histStart + i]
       const x = i * xScale
-      const fy = 63 - Math.min(1, Math.max(0, point.frameMs * invCeiling)) * 61
-      points = i === 0 ? `${x},${fy}` : `${points} ${x},${fy}`
+      if (Number.isFinite(point.frameMs)) {
+        const fy = 63 - Math.min(1, Math.max(0, point.frameMs * invCeiling)) * 61
+        points = points.length === 0 ? `${x},${fy}` : `${points} ${x},${fy}`
+      }
       const val = typeof point.thermalHeadroom === 'number' && Number.isFinite(point.thermalHeadroom)
         ? point.thermalHeadroom / 1.2
         : typeof point.thermal === 'number' && Number.isFinite(point.thermal) ? point.thermal * 0.25 : -1
@@ -729,9 +763,10 @@ export class PerformancePanel {
     const hasThermal = thermalPts.length > 0
     this.chartEl.setAttribute('aria-label', `Frame time${hasThermal ? ' and thermal' : ''} history, ${formatInt(histLen)} eligible play samples, scale 0 to ${formatInt(Math.ceil(ceiling))} milliseconds`)
     this.historyEl.textContent = histLen ? `${formatInt(histLen)}/120 eligible play samples · 0 to ${formatInt(Math.ceil(ceiling))} ms${hasThermal ? ' · amber: thermal' : ''}` : 'Waiting for eligible play samples'
+    const cap = effectiveFrameCapHz()
     const rows: [string, string][] = [
       ['FPS / median frame', latest && latest.frameMs > 0 ? `${number(1000 / latest.frameMs, 0)} / ${number(latest.p50Ms)} ms` : 'Unavailable'],
-      ['Display refresh', snapshot.displayHz ? `${formatInt(snapshot.displayHz)} Hz${frameCapHz() > 0 ? ` (${formatInt(frameCapHz())} FPS cap)` : ''}` : 'Measuring'],
+      ['Display refresh', snapshot.displayHz ? `${formatInt(snapshot.displayHz)} Hz${cap > 0 ? ` (${formatInt(cap)} FPS cap)` : ''}` : 'Measuring'],
       // The host's thermal status (core/thermal.ts): the Android shell reports it, a browser cannot. Headroom 1.0 is where throttling starts.
       ['Thermal (host)', thermalText()],
       ['Frame / p90 / p95', latest ? `${number(latest.frameMs)} / ${number(latest.p90Ms)} / ${number(latest.p95Ms)} ms` : 'Unavailable'],
@@ -793,6 +828,7 @@ export class PerformancePanel {
   dispose(): void {
     this.panelObserver?.disconnect()
     if (this.profiler) this.profiler.panel = false
+    if (this.snapshot?.visible) this.source?.setDiagnosticsVisible(false)
     this.unsubscribe?.(); this.unsubscribe = undefined; this.source = undefined
     this.qualityUnsubscribe?.(); this.qualityUnsubscribe = undefined; this.quality = undefined
     this.recommendationSize?.disconnect(); this.abort.abort(); this.inspector?.removeCard(PerformancePanel.CARD); this.element.remove(); this.recommendation.remove()

@@ -30,6 +30,7 @@ import {
 import { defineParam, worldSeed } from '../../../shared/params'
 import { weatherDustDevils } from '../../../shared/previewParams'
 import type { Game, System } from '../../core/Game'
+import { retire } from '../../core/retire'
 import { fastNoise3 } from '../../core/shaderF16'
 import { applyCurve } from '../curve'
 import { seaLevel } from '../seaLevel'
@@ -265,6 +266,7 @@ export class DustDevils implements System {
   private readonly wind: WindFrame = {} as WindFrame
   private readonly heading = (t: number) => windHeading(this.wind, t)
   private held: number | null = null
+  private disposed = false
 
   constructor(
     private readonly game: Pick<Game, 'scene' | 'camera'>,
@@ -425,11 +427,16 @@ export class DustDevils implements System {
   }
 
   update(): void {
+    if (this.disposed) return
     if (!this.active()) {
       if (this.mesh.visible || this.mesh.count) { this.mesh.visible = false; this.mesh.count = 0 }
       return
     }
     const cam = this.game.camera.position
+    if (!Number.isFinite(cam.x) || !Number.isFinite(cam.z)) {
+      if (this.mesh.visible || this.mesh.count) { this.mesh.visible = false; this.mesh.count = 0 }
+      return
+    }
     currentWindFrame(this.terrain as never, this.wind)
     const me = this.player()
     const n = devilsNear(this.terrain, {
@@ -500,10 +507,13 @@ export class DustDevils implements System {
   }
 
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     unregisterAcrossWater(this.mesh)
     this.mesh.removeFromParent()
     this.mesh.dispose()
     this.mesh.geometry.dispose()
     this.material.dispose()
+    retire(this.mesh)
   }
 }

@@ -21,6 +21,7 @@ import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
 import { ContactNormalSmoother, DEFAULT_GROUND_MIN, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
 import { gripAt } from '../surfaceGrip'
+import { DriftTrialState, driftForceProbe, type DriftBuild } from '../chassis/DriftTrial'
 import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 import { Vehicle, createWaterWheels, createWheelEffects, type WaterWheel, type WheelEffect } from '../Vehicle'
 import type { ChassisSpec, SkinFactory, WheelSpec } from '../MiraBuggy'
@@ -62,8 +63,8 @@ function cyberAxlePair(axle: number, front: boolean, steerShare = 1): [WheelSpec
  * Sealed cabin water cutout volumes (issue 424), keeping water out of the stainless cockpit and
  * enclosed vault in Boat Mode while leaving the exterior body and fenders meeting the waterline.
  */
-export const CYBER_COCKPIT: CockpitVolume = { centre: [0, 0.34, 0.05], half: [0.80, 0.44, 1.15], radius: 0.28 }
-export const LEVIATHAN_COCKPIT: CockpitVolume = { centre: [0, 0.40, 0.45], half: [0.94, 0.52, 1.75], radius: 0.32 }
+export const CYBER_COCKPIT: CockpitVolume = { centre: [0, 0.40, -0.10], half: [0.75, 0.50, 1.18], radius: 0.28 }
+export const LEVIATHAN_COCKPIT: CockpitVolume = { centre: [0, 0.44, 0.35], half: [0.88, 0.54, 1.55], radius: 0.32 }
 
 /** 4x4 layout matching cyber-standard.glb arches: front z = -1.924, rear z = +1.776. */
 export const CYBER_WHEELS: readonly WheelSpec[] = [...cyberAxlePair(1.04, true), ...cyberAxlePair(-0.96, false)]
@@ -283,8 +284,8 @@ export function cyberBuildFor(rawConfig: number): CyberConfigBuild {
   }
 }
 
-/** What the cold-gas thrusters are doing: rear boost, belly lift, attitude puffs only, or nothing. */
-export type CyberThrusterMode = 'off' | 'boost' | 'lift' | 'attitude'
+/** What the cold-gas thrusters are doing: rear boost, belly lift, both, attitude puffs only, or nothing. */
+export type CyberThrusterMode = 'off' | 'boost' | 'lift' | 'both' | 'attitude'
 
 const clamp = THREE.MathUtils.clamp
 const moveToward = (v: number, to: number, step: number): number => v < to ? Math.min(to, v + step) : Math.max(to, v - step)
@@ -300,6 +301,10 @@ const HANDBRAKE_STOP = 5.0
 const HANDBRAKE_GRIP = 0.36
 const HANDBRAKE_EASE = 0.45
 const HANDBRAKE_RECOVERY_ANGLE = 35 * Math.PI / 180
+/** Each configuration's own drift trial tune (#550); Tracks (lab only) stays stock. */
+const CYBER_DRIFT_BUILD: Partial<Record<CyberConfigId, DriftBuild>> = {
+  [CYBER_CONFIG.standard]: 'cyber.standard', [CYBER_CONFIG.knobby]: 'cyber.behemoth', [CYBER_CONFIG.leviathan]: 'cyber.leviathan',
+}
 /** Specific electric motor power (W/kg = m^2/s^3 at cyber.power = 1; ~1,200 hp / 3,100 kg Cyberbeast). */
 const BASE_SPECIFIC_POWER = 290
 const REVERSE_BRAKE_G = 2.4
@@ -321,12 +326,14 @@ const SHOULDER_SAMPLES = 12
 const SHOULDER_INSET = 0.35
 const ROLL_ASSIST_STRENGTH = 18
 const ROLL_ASSIST_CHARGE = 1.2
-/** Attitude-thruster base angular accelerations and rate damping. */
+/** Attitude-thruster base angular accelerations, RCS fuel cost, and rate damping (#778). */
 const THRUST_PITCH_ACCEL = 7.0
 const THRUST_YAW_ACCEL = 6.2
 const THRUST_ROLL_ACCEL = 9.5
-const THRUST_YAW_ROLL = 0.25
+const THRUST_YAW_ROLL = 0
+const THRUST_ATTITUDE_COST = 0.15
 const THRUST_RATE_DAMP = 2.2
+const THRUST_SAS_DAMP = 2.0
 
 const RAY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
 const CLIMB_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN | GROUP_VEHICLE)
@@ -360,7 +367,7 @@ const GYRO_IN: AirGyroInput = { throttle: 0, brakes: false, steerRate: 0, wheelS
 const GYRO_OUT: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }
 const ARM_IN: AirArmInput = { throttle: 0, brakes: false }
 const ARM_OUT: AirArmInput = { throttle: 0, brakes: false }
-const THRUST_IN: ThrusterInput = { x: 0, y: 0, w: 0, space: false }
+const THRUST_IN: ThrusterInput = { x: 0, y: 0, w: 0, space: false, lift: false }
 const SHOULDER_IN: ShoulderContact = { depth: 0, vN: 0, throttle: 0, share: 0, g: G0, grip: 1.6 }
 const SHOULDER_OUT: ShoulderOut = { normal: 0, drive: 0 }
 const ROLL_IN: RollAssistInput = { biting: false, engaged: false, into: 0, throttle: 0, upY: 1, rate: 0 }
@@ -414,6 +421,8 @@ export class Cyber extends Vehicle {
   thrusterMode: CyberThrusterMode = 'off'
   private readonly thrusterTune: ThrusterTune = { ...DEFAULT_THRUSTERS }
   private readonly thrusters: ThrusterPack
+  /** Dedicated air-arming latch for cold-gas thrusters (#712, #778), kept separate from wheel-gyro airAttitude. */
+  private readonly thrusterArming = createAirGyroState()
 
   /** Live tyre scale multiplier (eased toward build.tyreMul * cyber.tireScale). */
   tyre: number
@@ -422,6 +431,8 @@ export class Cyber extends Vehicle {
   /** High-speed Shift + throttle rear handbrake drift (issue 463). */
   handbrake = false
   get handbraking(): boolean { return this.handbrake }
+  /** The powered drift trial's per-pull state (#550; stock unless vehicle.ebrakeDriftTrial is on). */
+  private readonly driftTrial = new DriftTrialState()
   /** Slow-speed Shift + throttle precision creep (issue 463). */
   creep = false
   get creeping(): boolean { return this.creep }
@@ -432,6 +443,7 @@ export class Cyber extends Vehicle {
   /** Shared ECU contact gate and drivetrain spin-up envelope for airborne gyro (#570). */
   private readonly airGyro = createAirGyroState()
   override get airAttitude(): AirGyroState { return this.airGyro }
+  override get unloadedWheelSpeed(): number { return this.wheelsGrounded > 0 ? 0 : this.motorSpeed }
 
   /** Seconds since a wheel last touched or left near-ground band (0 while grounded/near). */
   private airTime = 0
@@ -502,6 +514,10 @@ export class Cyber extends Vehicle {
   }
   /** Space is the thruster trigger on every Cyber that has them. */
   get thrustersOnSpace(): boolean { return this.hasThrusters }
+  /** True while Cyber Standard is past the near-ground window so airborne Shift/LIFT and multi-axis thrusters apply. */
+  get thrusterAirborne(): boolean { return this.hasThrusters && !this.zorbed && this.airTime >= NEAR_GROUND_S }
+  /** True while a standing ground Space pop has latched belly lift into the air until Space is released. */
+  get thrusterPopLatched(): boolean { return this.thrusters.isPopLatched }
 
   /** Live tyre radius (m), scaling cleanly with `cyber.tireScale`. */
   get wheelRadius(): number { return this.build.shape.wheelRadius * this.tyre }
@@ -775,6 +791,7 @@ export class Cyber extends Vehicle {
       this.airReach = 0
       this.contactNormals.resetAll()
       resetAirGyroState(this.airGyro)
+      resetAirGyroState(this.thrusterArming)
       this.setThrust('off', 0)
       for (let i = 0; i < n; i++) {
         this.steer[i] = smoothWheelSteer(this.steer[i], 0, dt)
@@ -818,6 +835,9 @@ export class Cyber extends Vehicle {
     this.handbrake = brakes && human && Math.abs(rawThrottle) > DEADZONE && horizSpeedSq > handbrakeGate * handbrakeGate
     this.creep = brakes && !this.handbrake && human && Math.abs(rawThrottle) > DEADZONE
     const handbrakeEase = this.handbrake ? 1 - HANDBRAKE_EASE : 1
+    this.driftTrial.step(CYBER_DRIFT_BUILD[build.config] ?? null, this.handbrake, brakes && !this.handbrake && !this.creep, dt)
+    const driftLock = this.driftTrial.lock()
+    const driftFront = this.driftTrial.frontSteer()
 
     const grip = build.grip
     const crabbing = this.crabWalkActive
@@ -848,7 +868,7 @@ export class Cyber extends Vehicle {
       const rig = steerRig(this.steerInput, crabCmd, horizSpeed, wheelbase, Math.max(1, gravity), STEER_LIMITS, STEER_OUT)
       for (let i = 0; i < n; i++) {
         const wheel = this.wheels[i]
-        const targetYaw = clamp(wheelYaw(wheel.front, wheel.steerShare, rig), -trackMaxYaw, trackMaxYaw)
+        const targetYaw = clamp(wheelYaw(wheel.front, wheel.steerShare, rig), -trackMaxYaw, trackMaxYaw) * (wheel.front ? driftFront : 1)
         this.steer[i] = smoothWheelSteer(this.steer[i], targetYaw, dt)
       }
     }
@@ -998,6 +1018,7 @@ export class Cyber extends Vehicle {
       let recovery = 0
       if (rearLoose) {
         const slipAngle = Math.atan2(Math.abs(vS), Math.abs(vF))
+        this.driftTrial.noteRearSlip(slipAngle)
         const u = clamp(slipAngle / HANDBRAKE_RECOVERY_ANGLE, 0, 1)
         recovery = u * u * (3 - 2 * u)
       }
@@ -1011,7 +1032,7 @@ export class Cyber extends Vehicle {
           : 1
         along = brushForce(this.windF, i, vF - creepBaseTarget * diffScale, dt, share, BRUSH)
       } else if (hold) {
-        along = brushForce(this.windF, i, rearLoose ? vF * (1 - recovery) : vF, dt, share, BRUSH)
+        along = brushForce(this.windF, i, rearLoose ? vF * (1 - recovery) * driftLock : vF, dt, share, BRUSH)
       } else if (freeRoll && throttle === 0) {
         this.windF[i] = 0
         along = 0
@@ -1028,8 +1049,9 @@ export class Cyber extends Vehicle {
       const hbBase = n > 4
         ? HANDBRAKE_GRIP + (1 - HANDBRAKE_GRIP) * (wheel.steerShare < 1 ? 0.5 : 0.35)
         : HANDBRAKE_GRIP
-      const wheelGrip = rearLoose ? grip * (hbBase + (1 - hbBase) * recovery) : grip
-      const cap = wheelGrip * gripAt(this.terrain, POINT.x, POINT.z) * support
+      const hbFloor = rearLoose ? this.driftTrial.rearGrip(hbBase) : hbBase
+      const wheelGrip = rearLoose ? grip * (hbFloor + (1 - hbFloor) * recovery) : wheel.front ? grip : grip * this.driftTrial.releaseGrip(hbBase)
+      const cap = wheelGrip * gripAt(this.terrain, POINT.x, POINT.z, POINT.y) * support
       if (serviceBrake) {
         const brakeShare = wheel.front ? cyberFrontBrakeBias.value : 1
         const sideCap = wheel.front ? 0.72 : 0.58
@@ -1054,11 +1076,13 @@ export class Cyber extends Vehicle {
       const gx = wfx * along + wsx * side
       const gy = wfy * along + wsy * side
       const gz = wfz * along + wsz * side
+      if (driftForceProbe) driftForceProbe(wheel.front, gx, gz, wfx * along, wfz * along)
       fx += gx; fy += gy; fz += gz
       tx += arm.y * gz - arm.z * gy; ty += arm.z * gx - arm.x * gz; tz += arm.x * gy - arm.y * gx
     }
 
     this.wheelsGrounded = grounded
+    if (grounded === 0) this.creep = false
     this.landedThisStep = wasAirborne && grounded > 0
     if (this.landedThisStep) this.landingImpact = Math.max(0, -vy)
 
@@ -1098,7 +1122,7 @@ export class Cyber extends Vehicle {
     this.airTime = grounded > 0 || this.nearSurface(p.x, p.y, p.z) ? 0 : this.airTime + dt
 
     if (!driven) {
-      this.stepThrusters(dt, true, r00, r10, r20, r01, r11, r21, r02, r12, r22, avx, avy, avz)
+      this.stepThrusters(dt, true, r00, r10, r20, r01, r11, r21, r02, r12, r22, avx, avy, avz, rawThrottle, brakes)
       return
     }
 
@@ -1177,7 +1201,7 @@ export class Cyber extends Vehicle {
         SHOULDER_IN.throttle = rawThrottle
         SHOULDER_IN.share = share
         SHOULDER_IN.g = Math.max(1, gravity)
-        SHOULDER_IN.grip = grip * gripAt(this.terrain, px, pz)
+        SHOULDER_IN.grip = grip * gripAt(this.terrain, px, pz, py)
         const sc = shoulderCatch(SHOULDER_IN, DEFAULT_SHOULDER, MOTOR, SHOULDER_OUT)
         const sfx = hit.normal.x * sc.normal * this.shoulderEase
         const sfy = hit.normal.y * sc.normal * this.shoulderEase
@@ -1227,15 +1251,6 @@ export class Cyber extends Vehicle {
       tx += r01 * fin.yawTorque; ty += r11 * fin.yawTorque; tz += r21 * fin.yawTorque
     }
 
-    // Cold-gas thrusters via shared chassis ThrusterPack (Standard config 0 only).
-    const thr = this.stepThrusters(dt, false, r00, r10, r20, r01, r11, r21, r02, r12, r22, avx, avy, avz)
-    fx += thr.fx; fy += thr.fy; fz += thr.fz
-    tx += thr.tx; ty += thr.ty; tz += thr.tz
-
-    // Shared ECU contact gate + progressive drivetrain spin-up airborneGyro (#570) on non-thruster configs
-    // (or once a thruster tank runs dry) so Standard Cyber never pitches nose-up at 0.18..0.30 s before
-    // ThrusterPack pitches nose-down under +W at 0.30 s.
-    const thrusterControlled = this.hasThrusters && this.thrusterFuel > 0
     let roofGrounded = false
     if (grounded === 0 && r11 < 0.25) {
       if (p.y - this.terrain.heightAt(p.x, p.z) <= 1.6) {
@@ -1246,24 +1261,40 @@ export class Cyber extends Vehicle {
         roofGrounded = this.rays.cast(this.game.world, ORIGIN, FWD, 1.6, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, b, CLIMB_SLOT) !== null
       }
     }
-    const gyroAirborne = grounded === 0 && !this.creep && !this.inLiquid && !roofGrounded && !thrusterControlled && this.shoulderEase === 0 && this.rollState.charge === 0
-    // Arming (#712): input held from takeoff reads as coasting; only a release and press again in
-    // this flight reaches the gyro.
+    // Dedicated air-arming latch (#712, #778) for cold-gas thrusters so throttle or brakes held
+    // unchanged across a jump lip (including from ground creep) never trigger unwanted nose-dive or
+    // belly lift, while allowing deliberate mid-air Shift lift + W/S pitch at any horizontal speed.
+    const airArmable = grounded === 0 && !this.inLiquid && !roofGrounded && this.shoulderEase === 0 && this.rollState.charge === 0
     const heldThrottle = rawThrottle !== 0 ? rawThrottle : throttle
-    // The pedal itself decides held or released; the smoothed throttle lingers after a release.
     ARM_IN.throttle = rawThrottle
     ARM_IN.brakes = brakes
+    stepAirArming(this.thrusterArming, airArmable, dt, ARM_IN)
+    const thrArmed = armedAirInput(this.thrusterArming, ARM_IN, ARM_OUT)
+    const armedThrThrottle = thrArmed.throttle !== 0 ? heldThrottle : 0
+
+    // Cold-gas thrusters via shared chassis ThrusterPack (Standard config 0 only).
+    const thr = this.stepThrusters(dt, false, r00, r10, r20, r01, r11, r21, r02, r12, r22, avx, avy, avz, armedThrThrottle, thrArmed.brakes)
+    fx += thr.fx; fy += thr.fy; fz += thr.fz
+    tx += thr.tx; ty += thr.ty; tz += thr.tz
+
+    // Shared ECU contact gate + progressive drivetrain spin-up airborneGyro (#570) on non-thruster configs
+    // (or once a thruster tank runs dry) so Standard Cyber never pitches nose-up at 0.18..0.30 s before
+    // ThrusterPack pitches nose-down under +W at 0.30 s.
+    const thrusterControlled = this.hasThrusters && this.thrusterFuel > 0
+    const gyroAirborne = airArmable && !thrusterControlled
     stepAirArming(this.airGyro, gyroAirborne, dt, ARM_IN)
     const armed = armedAirInput(this.airGyro, ARM_IN, ARM_OUT)
     const armedThrottle = armed.throttle !== 0 ? heldThrottle : 0
     const gyroCommand = armed.brakes || Math.abs(armedThrottle) > DEADZONE
     stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
-    if (gyroAirborne && this.airGyro.airTime > AIR_GYRO_GRACE) {
+    // An armed command acts inside the airtime grace too (#712); the grace still keeps coasting roll quiet.
+    if (gyroAirborne && (this.airGyro.airTime > AIR_GYRO_GRACE || gyroCommand)) {
       GYRO_IN.throttle = armedThrottle
       GYRO_IN.brakes = armed.brakes
       GYRO_IN.steerRate = (this.steer[0] - this.lastSteer[0]) / dt
       GYRO_IN.wheelSpin = build.isTracks ? 0 : this.motorSpeed / Math.max(0.25, radius)
       GYRO_IN.airTime = this.airGyro.airTime
+      GYRO_IN.armed = gyroCommand
       GYRO_IN.spool = this.airGyro.spool
       GYRO_IN.steer = this.steerInput
       GYRO_IN.rightY = r10
@@ -1312,6 +1343,8 @@ export class Cyber extends Vehicle {
     r01: number, r11: number, r21: number,
     r02: number, r12: number, r22: number,
     avx: number, avy: number, avz: number,
+    armedAirY: number,
+    armedAirLift: boolean,
   ): { fx: number; fy: number; fz: number; tx: number; ty: number; tz: number } {
     const out = this.thrusterStepOut
     out.fx = out.fy = out.fz = out.tx = out.ty = out.tz = 0
@@ -1323,12 +1356,16 @@ export class Cyber extends Vehicle {
     const near = this.airTime < NEAR_GROUND_S
     const steerX = clamp(this.input.x, -1, 1)
     const steerY = clamp(this.input.y, -1, 1)
+    const airY = clamp(armedAirY, -1, 1)
     const roll = clamp(this.input.w, -1, 1)
     const forward = steerY > 0.15
-    const attitude = !near && (Math.abs(steerX) > 0.1 || Math.abs(steerY) > 0.1 || Math.abs(roll) > 0.1)
-    const mode: CyberThrusterMode = space ? (near && forward ? 'boost' : 'lift') : attitude ? 'attitude' : 'off'
+    const airLift = !near && armedAirLift
 
     if (kinematic) {
+      const attitude = !near && (Math.abs(steerX) > 0.1 || Math.abs(steerY) > 0.1 || Math.abs(roll) > 0.1)
+      const mode: CyberThrusterMode = near
+        ? (space ? (forward ? 'boost' : 'lift') : 'off')
+        : (space && airLift ? 'both' : airLift ? 'lift' : space ? 'boost' : attitude ? 'attitude' : 'off')
       this.setThrust(mode, mode === 'off' ? 0 : mode === 'attitude' ? 0.35 : 1)
       return out
     }
@@ -1351,38 +1388,49 @@ export class Cyber extends Vehicle {
     this.thrusterTune.yaw = THRUST_YAW_ACCEL * auth
     this.thrusterTune.roll = THRUST_ROLL_ACCEL * auth
     this.thrusterTune.yawRoll = THRUST_YAW_ROLL
+    this.thrusterTune.attitudeCost = THRUST_ATTITUDE_COST
 
     THRUST_IN.space = space
-    THRUST_IN.y = near ? (forward ? steerY : 0) : (Math.abs(steerY) > 0.1 ? steerY : 0)
+    THRUST_IN.lift = airLift
+    THRUST_IN.y = near ? (forward ? steerY : 0) : (Math.abs(airY) > 0.1 ? airY : 0)
     THRUST_IN.x = !near && Math.abs(steerX) > 0.1 ? steerX : 0
     THRUST_IN.w = !near && Math.abs(roll) > 0.1 ? roll : 0
 
     const tOut = this.thrusters.step(THRUST_IN, near, dt, this.massUnits, this.inertia)
     this.thrusterFuel = this.thrusters.level
-    if (tOut.firing <= 0) {
-      this.setThrust('off', 0)
-      return out
-    }
-
-    // Transform ThrusterPack body-frame forces & torques into world space.
-    out.fx = r00 * tOut.fx + r01 * tOut.fy + r02 * tOut.fz
-    out.fy = r10 * tOut.fx + r11 * tOut.fy + r12 * tOut.fz
-    out.fz = r20 * tOut.fx + r21 * tOut.fy + r22 * tOut.fz
 
     let ltx = tOut.tx, lty = tOut.ty, ltz = tOut.tz
-    if (!near && (attitude || mode === 'lift')) {
-      // Gentle angular rate damping in body frame so attitude puffs hold orientation smoothly.
+    if (!near && this.thrusterFuel > 0) {
+      // Continuous body-frame SAS angular rate damping while airborne with tank pressure (#778):
+      // settles cleanly when rotation keys are released without draining fuel.
       const wx = avx * r00 + avy * r10 + avz * r20
       const wy = avx * r01 + avy * r11 + avz * r21
       const wz = avx * r02 + avy * r12 + avz * r22
-      ltx -= wx * THRUST_RATE_DAMP * this.inertia.x
-      lty -= wy * THRUST_RATE_DAMP * this.inertia.y
-      ltz -= wz * THRUST_RATE_DAMP * this.inertia.z
+      const dampX = THRUST_IN.y !== 0 ? THRUST_RATE_DAMP : THRUST_SAS_DAMP
+      const dampY = THRUST_IN.x !== 0 ? THRUST_RATE_DAMP : THRUST_SAS_DAMP
+      const dampZ = THRUST_IN.w !== 0 ? THRUST_RATE_DAMP : THRUST_SAS_DAMP
+      ltx -= wx * dampX * this.inertia.x
+      lty -= wy * dampY * this.inertia.y
+      ltz -= wz * dampZ * this.inertia.z
     }
     out.tx = r00 * ltx + r01 * lty + r02 * ltz
     out.ty = r10 * ltx + r11 * lty + r12 * ltz
     out.tz = r20 * ltx + r21 * lty + r22 * ltz
 
+    if (tOut.firing <= 0) {
+      this.setThrust('off', 0)
+      return out
+    }
+
+    // Transform ThrusterPack body-frame linear forces into world space.
+    out.fx = r00 * tOut.fx + r01 * tOut.fy + r02 * tOut.fz
+    out.fy = r10 * tOut.fx + r11 * tOut.fy + r12 * tOut.fz
+    out.fz = r20 * tOut.fx + r21 * tOut.fy + r22 * tOut.fz
+
+    const mode: CyberThrusterMode = tOut.fz < 0 && tOut.fy > 0 ? 'both'
+      : tOut.fz < 0 ? 'boost'
+      : tOut.fy > 0 ? 'lift'
+      : 'attitude'
     const level = Math.min(1, mode === 'attitude' ? 0.35 * Math.min(1, tOut.firing) : Math.min(1, tOut.firing))
     this.setThrust(mode, level)
     return out
@@ -1412,7 +1460,7 @@ export class Cyber extends Vehicle {
     }
     this.sinceImpact += dt
     if (this.sinceImpact > LANDING_WINDOW) { this.impactSpeed = 0; return 0 }
-    if (this.thrusterMode === 'lift' || (this.input.special && this.hasThrusters)) return 0
+    if (this.thrusterMode === 'lift' || this.thrusterMode === 'both' || (this.input.special && this.hasThrusters)) return 0
     const cap = Math.max(MIN_REBOUND, this.impactSpeed * Math.max(0, cyberLandingRebound.value))
     if (vy > cap && dt > 0) return -mass * (vy - cap) / dt
     return 0
@@ -1503,23 +1551,24 @@ export class Cyber extends Vehicle {
     }
   }
 
-  override teleport(position: THREE.Vector3, heading = 0): void {
-    this.tyre = this.build.tyreMul * cyberTireScale.value
-    this.lift = cyberSuspensionLift.value
-    const extra = this.wheelRadius - this.build.baseRadius
-    const floor = extra === 0 && this.lift === 0 ? -Infinity : this.terrain.heightAt(position.x, position.z) + this.restHeight()
-    super.teleport(new THREE.Vector3(position.x, Math.max(position.y, floor), position.z), heading)
+  private resetTransientState(): void {
     this.contactNormals.resetAll()
     this.thrusters.refill()
     this.thrusterFuel = 1
     this.handbrake = false
+    this.driftTrial.reset()
     this.creep = false
     this.airReach = 0
     this.airTime = 0
     this.impactSpeed = 0
     this.sinceImpact = Infinity
+    this.spaceWasHeld = false
+    this.inLiquid = false
     this.parkedTime = 0
     this.solarDeploying = false
+    this.sideCheckIn = 0
+    this.sidesClear = false
+    this.lastPos.set(NaN, 0, 0)
     this.motorSpeed = 0
     this.forwardSpeed = 0
     this.steerInput = this.crabInput = this.throttle = 0
@@ -1531,8 +1580,38 @@ export class Cyber extends Vehicle {
     this.podRock.fill(0); this.lastPodRock.fill(0)
     this.load.fill(0)
     this.wheelsGrounded = 0
+    for (let i = 0; i < this.wheelEffects.length; i++) {
+      this.wheelEffects[i].grounded = false
+      this.wheelEffects[i].slip = 0
+    }
     resetAirGyroState(this.airGyro)
+    resetAirGyroState(this.thrusterArming)
     this.setThrust('off', 0)
+    this.skin?.setThrusters(0, 'off', 0, 0, 0, this.terrain)
+  }
+
+  override setParked(parked: boolean): void {
+    super.setParked(parked)
+    if (parked) this.resetTransientState()
+  }
+
+  override resetForWorld(): void {
+    super.resetForWorld()
+    this.tyre = this.build.tyreMul * cyberTireScale.value
+    this.lift = cyberSuspensionLift.value
+    this.resetTransientState()
+    if (this.skinReady && this.skin) {
+      this.skin.setTyreScale(this.tyre, 1 + (this.tyre / this.build.tyreMul - 1) * 0.5)
+    }
+  }
+
+  override teleport(position: THREE.Vector3, heading = 0): void {
+    this.tyre = this.build.tyreMul * cyberTireScale.value
+    this.lift = cyberSuspensionLift.value
+    const extra = this.wheelRadius - this.build.baseRadius
+    const floor = extra === 0 && this.lift === 0 ? -Infinity : this.terrain.heightAt(position.x, position.z) + this.restHeight()
+    super.teleport(new THREE.Vector3(position.x, Math.max(position.y, floor), position.z), heading)
+    this.resetTransientState()
     if (this.skinReady && this.skin) {
       this.skin.setTyreScale(this.tyre, 1 + (this.tyre / this.build.tyreMul - 1) * 0.5)
     }
@@ -1566,6 +1645,25 @@ export class Cyber extends Vehicle {
   }
 
   private readonly lastPos = new THREE.Vector3(NaN, 0, 0)
+
+  protected override onShiftBy(dx: number, dz: number): void {
+    for (let i = 0; i < this.wheelEffects.length; i++) {
+      this.wheelEffects[i].point.x += dx
+      this.wheelEffects[i].point.z += dz
+    }
+    if (Number.isFinite(this.lastPos.x)) {
+      this.lastPos.x += dx
+      this.lastPos.z += dz
+    }
+  }
+
+  protected override onTeleportPose(_linvel: THREE.Vector3): void {
+    for (let i = 0; i < this.wheelEffects.length; i++) {
+      this.wheelEffects[i].grounded = false
+      this.wheelEffects[i].slip = 0
+    }
+    this.lastPos.set(NaN, 0, 0)
+  }
   private sideCheckIn = 0
   private sidesClear = false
   private readonly sideRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 })

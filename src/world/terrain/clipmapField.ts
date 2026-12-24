@@ -1,49 +1,155 @@
 import * as T from 'three/webgpu'
-import { Fn, If, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { deferTextureDispose } from '../../core/textureLifecycle'
+import { Fn, If, attribute, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, select, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
 import { curveInverseRadius, limbEaseUniform } from '../curve'
-import { AO_LEAST, CAVITY_UNPACK, bakeCavity, packCavity } from './cavity'
+import { AO_LEAST, CAVITY_UNPACK, cachedCavity, packCavity } from './cavity'
+import { CANOPY_SCALE, ROAD_STEPS, bakeCanopyCover, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
+import { insetSinkLevels } from './terrainInsets'
+import { ROAD_DIST_CAP } from './generate'
 
 // Two 10-bit octahedral normal coordinates and one smoothing flag fit exactly in a float.
 const NORMAL_RANGE = 1024
 export const SMOOTH_FLAG = NORMAL_RANGE * NORMAL_RANGE
-function packClipmapWithRelief(data: TerrainData, cavity = false): { rgba: Float32Array; relief: number } {
+/**
+ * Terrain insets (#762): the top two bits of the alpha channel (2^22 and 2^23, above MICRO_FLAG) carry
+ * a lattice point's sink level, 0 to 3 (terrainInsets.ts insetSinkLevels): how many cells round the
+ * point an inset draws itself. The whole word stays below 2^24, exact in a float.
+ */
+export const HOLE_FLAG = 2 ** 22
+/**
+ * How far a hidden vertex is sunk (m). Its cells are drawn by the inset over it, and the rim cells
+ * keep their outer corners, so this only has to put the hidden grid below anything seen through the
+ * inset's own surface: under the pit's floor and the rock's lowest wall.
+ */
+export const HOLE_SINK = 40
+function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false): { rgba: Float32Array; relief: number } {
   const row = data.resolution
   const n = row - 1
   const isPow2 = (n & (n - 1)) === 0, mask = n - 1
   const rgba = new Float32Array(n * n * 4)
   const excluded = reliefExclusions(data)
+  // Sierra forest canopy, 0..1 per cell, carried in the road channel's fraction (null elsewhere: 0).
+  const canopy = bakeCanopyCover(data)
   const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
   const cell = data.cell, twoCell = 2 * cell, halfSize = data.size * 0.5
   const rangeM1 = NORMAL_RANGE - 1, halfOffset = 0.5 * rangeM1
-  // Pre-mark only grid cells inside each cavern/cave bounding circle instead of calling nearWeldedRock 262k times.
+  // Pre-mark only grid cells inside each cavern/cave bounding circle and under Space Base avenues/plinths
+  // so bicubic smoothing (+10 mm) and micro-displacement (+45 mm) never poke through paved surfaces (#542).
   let weldedMask: Uint8Array | null = null
-  if (data.settings?.caves && ((data.caverns && data.caverns.length > 0) || (data.caves && data.caves.length > 0))) {
+  const invCell = 1 / cell
+  const hasCaves = Boolean(data.settings?.caves && ((data.caverns && data.caverns.length > 0) || (data.caves && data.caves.length > 0)))
+  const hasBases = Boolean(data.spaceBases && data.spaceBases.length > 0)
+  if (hasCaves || hasBases) {
     weldedMask = new Uint8Array(n * n)
-    const invCell = 1 / cell
-    const stampBox = (cx: number, cz: number, reach: number) => {
-      const ix0 = Math.floor((cx - reach + halfSize) * invCell)
-      const ix1 = Math.ceil((cx + reach + halfSize) * invCell)
-      const iz0 = Math.floor((cz - reach + halfSize) * invCell)
-      const iz1 = Math.ceil((cz + reach + halfSize) * invCell)
+    const stampWeldedDisk = (wx: number, wz: number, radius: number) => {
+      const cx = (wx + halfSize) * invCell, cz = (wz + halfSize) * invCell
+      const r = radius * invCell, r2 = r * r
+      const iz0 = Math.floor(cz - r), iz1 = Math.ceil(cz + r)
+      const ix0 = Math.floor(cx - r), ix1 = Math.ceil(cx + r)
       for (let iz = iz0; iz <= iz1; iz++) {
+        const dz = iz - cz, dz2 = dz * dz
+        if (dz2 > r2) continue
         const z = isPow2 ? (iz & mask) : (((iz % n) + n) % n)
-        const wz = z * cell - halfSize
         const zRow = z * n
         for (let ix = ix0; ix <= ix1; ix++) {
-          const x = isPow2 ? (ix & mask) : (((ix % n) + n) % n)
-          const idx = zRow + x
-          if (!weldedMask![idx] && nearWeldedRock(data, x * cell - halfSize, wz)) weldedMask![idx] = 1
+          const dx = ix - cx
+          if (dx * dx + dz2 <= r2) {
+            const x = isPow2 ? (ix & mask) : (((ix % n) + n) % n)
+            weldedMask![zRow + x] = 1
+          }
         }
       }
     }
-    for (const c of data.caverns ?? []) stampBox(c.centreX, c.centreZ, c.clearRadius + CAVERN_REACH + cell)
-    for (const c of data.caves ?? []) stampBox(c.x, c.z, c.clearRadius + 10)
+    const stampWeldedSegment = (ax: number, az: number, bx: number, bz: number, radius: number) => {
+      const gax = (ax + halfSize) * invCell, gaz = (az + halfSize) * invCell
+      const gbx = (bx + halfSize) * invCell, gbz = (bz + halfSize) * invCell
+      const r = radius * invCell, r2 = r * r
+      const dx = gbx - gax, dz = gbz - gaz
+      const len2 = dx * dx + dz * dz
+      const invLen2 = len2 > 1e-9 ? 1 / len2 : 0
+      const iz0 = Math.floor(Math.min(gaz, gbz) - r), iz1 = Math.ceil(Math.max(gaz, gbz) + r)
+      const ix0 = Math.floor(Math.min(gax, gbx) - r), ix1 = Math.ceil(Math.max(gax, gbx) + r)
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const z = isPow2 ? (iz & mask) : (((iz % n) + n) % n)
+        const zRow = z * n
+        const pz = iz - gaz
+        for (let ix = ix0; ix <= ix1; ix++) {
+          const x = isPow2 ? (ix & mask) : (((ix % n) + n) % n)
+          const idx = zRow + x
+          if (weldedMask![idx]) continue
+          const px = ix - gax
+          let t = invLen2 > 0 ? (px * dx + pz * dz) * invLen2 : 0
+          if (t < 0) t = 0
+          else if (t > 1) t = 1
+          const qx = px - dx * t, qz = pz - dz * t
+          if (qx * qx + qz * qz <= r2) weldedMask![idx] = 1
+        }
+      }
+    }
+    if (hasCaves) {
+      const stampBox = (cx: number, cz: number, reach: number) => {
+        const ix0 = Math.floor((cx - reach + halfSize) * invCell)
+        const ix1 = Math.ceil((cx + reach + halfSize) * invCell)
+        const iz0 = Math.floor((cz - reach + halfSize) * invCell)
+        const iz1 = Math.ceil((cz + reach + halfSize) * invCell)
+        for (let iz = iz0; iz <= iz1; iz++) {
+          const z = isPow2 ? (iz & mask) : (((iz % n) + n) % n)
+          const wz = z * cell - halfSize
+          const zRow = z * n
+          for (let ix = ix0; ix <= ix1; ix++) {
+            const x = isPow2 ? (ix & mask) : (((ix % n) + n) % n)
+            const idx = zRow + x
+            if (!weldedMask![idx] && nearWeldedRock(data, x * cell - halfSize, wz)) weldedMask![idx] = 1
+          }
+        }
+      }
+      for (const c of data.caverns ?? []) stampBox(c.centreX, c.centreZ, c.clearRadius + CAVERN_REACH + cell)
+      for (const c of data.caves ?? []) stampBox(c.x, c.z, c.clearRadius + 10)
+    }
+    if (hasBases) {
+      const margin = cell * 1.5
+      for (const sb of data.spaceBases ?? []) {
+        const cos = Math.cos(sb.yaw), sin = Math.sin(sb.yaw)
+        if (sb.plinthRadius > 0) stampWeldedDisk(sb.x, sb.z, sb.plinthRadius + margin)
+        const disc = sb.plan?.arrivalDisc
+        if (disc) {
+          stampWeldedDisk(sb.x + disc.x * cos + disc.z * sin, sb.z - disc.x * sin + disc.z * cos, disc.radius + margin)
+        }
+        for (const prim of sb.plan?.primitives ?? []) {
+          if (prim.kind === 'avenue') {
+            const pts = prim.points
+            const reach = prim.halfWidth + margin
+            for (let i = 1; i < pts.length; i++) {
+              const a = pts[i - 1], b = pts[i]
+              stampWeldedSegment(
+                sb.x + a[0] * cos + a[2] * sin, sb.z - a[0] * sin + a[2] * cos,
+                sb.x + b[0] * cos + b[2] * sin, sb.z - b[0] * sin + b[2] * cos,
+                reach,
+              )
+            }
+          } else if (prim.kind === 'ramp' && (prim.groundEntry || prim.terrainSeated)) {
+            const pts = prim.points
+            const reach = prim.halfWidth + margin
+            for (let i = 1; i < pts.length; i++) {
+              const a = pts[i - 1], b = pts[i]
+              if (Math.min(a[1], b[1]) <= 2.5) {
+                stampWeldedSegment(
+                  sb.x + a[0] * cos + a[2] * sin, sb.z - a[0] * sin + a[2] * cos,
+                  sb.x + b[0] * cos + b[2] * sin, sb.z - b[0] * sin + b[2] * cos,
+                  reach,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
   }
   let top = 0
   const nM1 = n - 1
@@ -65,7 +171,7 @@ function packClipmapWithRelief(data: TerrainData, cavity = false): { rgba: Float
       rgba[k] = h
       rgba[k + 1] = volcanic[i]
       const rd = roadDist[i]
-      rgba[k + 2] = rd
+      rgba[k + 2] = packRoadCanopy(rd, canopy ? canopy[zN] : 0)
       const nx = heights[zRow + xm] - heights[zRow + xp]
       const nz = heights[zmRow] - heights[zpRow]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
@@ -85,7 +191,7 @@ function packClipmapWithRelief(data: TerrainData, cavity = false): { rgba: Float
       rgba[k] = h
       rgba[k + 1] = volcanic[i]
       const rd = roadDist[i]
-      rgba[k + 2] = rd
+      rgba[k + 2] = packRoadCanopy(rd, canopy ? canopy[cellIdx] : 0)
       const nx = heights[i - 1] - heights[i + 1]
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
@@ -108,7 +214,7 @@ function packClipmapWithRelief(data: TerrainData, cavity = false): { rgba: Float
       rgba[k] = h
       rgba[k + 1] = volcanic[i]
       const rd = roadDist[i]
-      rgba[k + 2] = rd
+      rgba[k + 2] = packRoadCanopy(rd, canopy ? canopy[cellIdx] : 0)
       const nx = heights[i - 1] - heights[zRow]
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
@@ -130,21 +236,31 @@ function packClipmapWithRelief(data: TerrainData, cavity = false): { rgba: Float
     if (heights[i] > top) top = heights[i]
   }
   for (let i = 0, k = 3, len = excluded.length; i < len; i++, k += 4) if (!excluded[i]) rgba[k] += MICRO_FLAG
+  const sink = holes ? insetSinkLevels(data) : null
+  if (sink) for (let i = 0, k = 3, len = sink.length; i < len; i++, k += 4) if (sink[i]) rgba[k] += sink[i] * HOLE_FLAG
   if (cavity) {
-    const baked = bakeCavity(data)
+    const baked = cachedCavity(data)
     for (let i = 0; i < baked.ao.length; i++) rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
   }
   return { rgba, relief: top }
 }
 
 /**
- * The terrain atlas: (height, volcanic mask, road distance, normal and flags) per cell. With
- * `cavity` the second channel also carries the baked occlusion and cavity in its whole-number
- * part (cavity.ts); the shader is told by ClipmapField.cavity. The other channels are the same
- * either way.
+ * The terrain atlas, one RGBA32F texel per cell. This table is the one place the layout is written
+ * down (owner: the terrain architect); change it with the packing and the shader's decode.
+ *
+ * | Ch | Whole-number part                                   | Fraction                          |
+ * |----|-----------------------------------------------------|-----------------------------------|
+ * | R  | height (metres, a plain float)                      |                                   |
+ * | G  | cavity code (cavity.ts; 0 with `cavity` off)        | volcanic rock mask × 0.5          |
+ * | B  | road distance × 16 (1/16 m steps, capped at 64 m)   | forest canopy × 0.999 (canopyCover.ts; 0 on treeless worlds) |
+ * | A  | octahedral normal nx + 1024·nz (below 2^20), smooth 2^20, micro 2^21, hole level 2^22 and 2^23 (0 to 3); no spare bit | none |
+ *
+ * Every packed channel is decoded per triangle corner before interpolation. With `cavity` the
+ * second channel carries the baked occlusion and cavity; the shader is told by ClipmapField.cavity.
  */
-export function packClipmap(data: TerrainData, cavity = false): Float32Array {
-  return packClipmapWithRelief(data, cavity).rgba
+export function packClipmap(data: TerrainData, cavity = false, holes = false): Float32Array {
+  return packClipmapWithRelief(data, cavity, holes).rgba
 }
 
 export interface ClipmapUpdateOptions {
@@ -168,11 +284,29 @@ export class ClipmapField {
   readonly morphBand = uniform(new T.Vector2(MORPH_START, MORPH_END))
   private readonly invMorphSpan = uniform(1 / (MORPH_END - MORPH_START)).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(1e-4, this.morphBand.value.y - this.morphBand.value.x))
   readonly maxMorphStep = uniform(1e10)
+  /**
+   * Far terrain (#762, rtin/): the square half-width round the eye the clipmap's exact near rings
+   * cover, metres, and 1 while far RTIN chunks draw beyond it. A far chunk's vertices sink deep below
+   * the near rings inside this reach and sit just below them across the handoff, so the two never
+   * fight for the same pixels.
+   */
+  readonly farReach = uniform(0).setGroup(renderGroup)
+  readonly farOn = uniform(0).setGroup(renderGroup)
+  /** Exact world-space outer rectangle (minX, minZ, maxX, maxZ) covered by the terminal clipmap ring. */
+  readonly farBox = uniform(new T.Vector4()).setGroup(renderGroup)
+  /** Gentle sink (m) across the 16 m overlap collar inside farBox (finest RTIN bound + 0.35 m). */
+  readonly farCollar = uniform(1.35).setGroup(renderGroup)
   readonly sea = uniform(0)
   readonly profile = uniform(new T.Vector4())
   readonly harmonics = uniform(new T.Vector2())
   /** The world's highest relief over the sphere, metres, from the last update: the ease's floor needs it. */
   relief = 0
+  /**
+   * 1 while the atlas carries inset sink levels (#762): set by whoever also draws the insets' own
+   * surfaces (ProceduralTerrain, with the Caverns system), through setInsetHoles. A field with no
+   * cavern meshes over it never sinks anything.
+   */
+  readonly holes = uniform(0)
   /** 1 while the atlas carries the baked cavity light (terrain.cavityAO): set only through setCavity, with the atlas. */
   readonly cavity = uniform(0)
   /** One-way compile-time latch: stays false on Minimal..High (microGain === 0) to omit vertex micro-relief WGSL. */
@@ -202,7 +336,7 @@ export class ClipmapField {
     const wantCavity = deferCavity ? false : (this.cavity.value > 0.5 || this._cavityPending)
     this._cavityPending = deferCavity
     this.cavity.value = wantCavity ? 1 : 0
-    const packed = packClipmapWithRelief(data, wantCavity)
+    const packed = packClipmapWithRelief(data, wantCavity, this.holes.value > 0.5)
     this.atlas.image = { data: packed.rgba, width: n, height: n }
     this.atlas.needsUpdate = true
     this.period.value = n
@@ -220,7 +354,7 @@ export class ClipmapField {
     const data = this.data
     const rgba = this.atlas.image.data as Float32Array | null | undefined
     if (this.disposed || !data || !rgba || this.cavity.value > 0.5) return
-    const baked = bakeCavity(data)
+    const baked = cachedCavity(data)
     for (let i = 0; i < baked.ao.length; i++) {
       rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
     }
@@ -275,12 +409,23 @@ export class ClipmapField {
     this.revision++
   }
 
+  /**
+   * Sink the grid under cells the terrain's insets draw themselves (#762). Call before update(),
+   * or the atlas is packed again now. Only for a field whose insets are drawn (the Caverns system).
+   */
+  setInsetHoles(on: boolean): void {
+    if (this.disposed || (this.holes.value > 0.5) === on) return
+    this.holes.value = on ? 1 : 0
+    if (this.data) this.update(this.data)
+  }
+
   dispose(): void {
     this.disposed = true
     this._cavityPending = false
     this.revision++
     this.data = null
-    this.atlas.dispose()
+    this.microListeners.clear()
+    deferTextureDispose(this.atlas)
   }
 
   /** Whether vertex micro-displacement is latched into the compiled clipmap vertex graph. */
@@ -299,8 +444,9 @@ export class ClipmapField {
    * micro-relief into the vertex graph and notifies attached terrain materials to rebuild once.
    */
   setMicroGain(gain: number): void {
-    this.microGain.value = gain
-    if (gain > 0 && !this.microInGraph) {
+    const safeGain = Number.isFinite(gain) && gain > 0 ? gain : 0
+    this.microGain.value = safeGain
+    if (safeGain > 0 && !this.microInGraph) {
       this.microInGraph = true
       for (const fn of this.microListeners) fn()
     }
@@ -325,9 +471,20 @@ export class ClipmapField {
     }
     // Both rows removed by a two-cell snap have already collapsed to the parent lattice.
     // Skip morph Hermite, odd-parity floor, and collapse projection inside the non-morphing interior (~70%+ of vertices).
+    // Inset meshes (a cave's hill surface and outer rock, #762) wear this same material, so they
+    // are the slope's own ground with no second terrain program to compile. They are marked by
+    // `userData.clipmapInset` and carry `insetFrame`: their geometric normal (xyz) and, in w, how
+    // much of the atlas's volcanic, cavity and road to take there (0 over a carved pit, whose atlas
+    // values describe the pit, not the hill drawn over it) plus their own occlusion for that case. The rings carry a zero frame, so both
+    // have one vertex layout and one pipeline. An inset vertex keeps its own position: no morph,
+    // no clamp, no atlas height. Its world x and z read the atlas exactly as a ring vertex's do.
+    // 1: a cave inset; 2: a far RTIN chunk (rtin/), which also sinks under the near rings.
+    const inset = uniform(0).onObjectUpdate(({ object }) => Number(object?.userData.clipmapInset ?? 0))
+    const insetFrame = attribute('insetFrame', 'vec4')
+    const isInset = inset.greaterThan(0.5)
     const world: GroundNode = Fn(() => {
       const w = initial.toVar()
-      If(step.lessThanEqual(this.maxMorphStep).and(deltaMax.greaterThan(this.morphBand.x)), () => {
+      If(step.lessThanEqual(this.maxMorphStep).and(deltaMax.greaterThan(this.morphBand.x)).and(isInset.not()), () => {
         const morph = float(1).toVar()
         If(deltaMax.lessThan(this.morphBand.y), () => {
           morph.assign(hermite(deltaMax, this.morphBand.x, this.invMorphSpan))
@@ -362,7 +519,11 @@ export class ClipmapField {
     const sample = interpolateTri(corner, b, c).toVar()
     // Unpack flags lazily inside their active LOD branches so outer clipmap rings skip smooth/micro
     // unpacking completely, and normal decoding only strips flags on the 3 active triangle corners.
-    const unpackMicro = (p: GroundNode) => p.w.mul(1 / MICRO_FLAG).floor()
+    const unpackMicro = (p: GroundNode) => {
+      const m = p.w.mul(1 / MICRO_FLAG).floor()
+      return m.sub(m.mul(0.5).floor().mul(2))
+    }
+    const unpackSink = (p: GroundNode) => p.w.mul(1 / HOLE_FLAG).floor()
     const unpackSmooth = (p: GroundNode) => {
       const m = p.w.mul(1 / MICRO_FLAG).floor()
       return p.w.sub(m.mul(MICRO_FLAG)).mul(1 / SMOOTH_FLAG).floor()
@@ -373,6 +534,18 @@ export class ClipmapField {
       return cb.add(t.mul(0.5).mul(cc.sub(ca).add(t.mul(ca.mul(2).sub(cb.mul(5)).add(cc.mul(4)).sub(cd)
         .add(t.mul(cb.sub(cc).mul(3).add(cd).sub(ca)))))))
     }
+    const holeHidden = Fn(() => {
+      const out = float(0).toVar()
+      If(this.holes.greaterThan(0.5).and(isInset.not()), () => {
+        // Non-morphing terminal rings (step > maxMorphStep, e.g. 4 m ring in farMode before RTIN)
+        // stay on their own spacing without morphing to 2*step, so their triangle reach is step.
+        const span = select(step.lessThanEqual(this.maxMorphStep), step.mul(2), step)
+        const reach = span.mul(this.invCell).sub(1e-3).ceil().max(1).toVar()
+        out.assign(interpolateTri(unpackSink(corner).greaterThanEqual(reach).toFloat(),
+          unpackSink(b).greaterThanEqual(reach).toFloat(), unpackSink(c).greaterThanEqual(reach).toFloat()))
+      })
+      return out
+    })().toVar()
     const elevation = Fn(() => {
       const y = sample.x.toVar()
       If(this.smooth.greaterThan(0).and(step.lessThan(this.cell)), () => {
@@ -392,6 +565,10 @@ export class ClipmapField {
           y.addAssign(clamp(surface.sub(sample.x), -0.01, 0.01))
         })
       })
+      // Terrain insets (#762): a vertex under cells an inset draws itself is sunk out of the way, so
+      // the hidden grid neither doubles the inset's surface nor casts its shadow. Level-0 corners
+      // never move, so the rim cells keep their outer edges and no sunk triangle crosses visible ground.
+      y.subAssign(holeHidden.mul(HOLE_SINK))
       return y
     })().toVar()
     const unpackNormal = (bits: GroundNode) => {
@@ -464,7 +641,8 @@ export class ClipmapField {
     })().toVar()
     const normal = Fn(() => {
       const n = shaded.toVar()
-      If(limbEaseUniform.x.greaterThan(0).and(raw.greaterThan(0)), () => {
+      If(isInset, () => { n.assign(insetFrame.xyz.normalize()) })
+      If(limbEaseUniform.x.greaterThan(0).and(raw.greaterThan(0)).and(isInset.not()), () => {
         const t = clampedWorld.sub(this.eye).length().mul(curveInverseRadius)
         const w = smoothstep(limbEaseUniform.y, limbEaseUniform.z, t).mul(limbEaseUniform.x)
         const k = float(1).sub(w.mul(smoothstep(0, 2, raw))).toVar()
@@ -482,28 +660,74 @@ export class ClipmapField {
     }
     // Pack (volcanic, ao, cavity, road) into one vec4 varying so Three.js builds ONE VaryingNode
     // stack instead of four separate stacks that each re-emit the triangle fetches.
+    // B carries road distance in whole 1/16 m steps and the forest canopy as its fraction: take each
+    // corner apart before interpolating, as with the cavity code (a mix of packed values means nothing).
+    const unpackRoad = (p: GroundNode) => p.z.floor().mul(1 / ROAD_STEPS)
+    const unpackCanopy = (p: GroundNode) => p.z.sub(p.z.floor()).mul(1 / CANOPY_SCALE)
     const clipAttrs = Fn(() => {
-      const out = vec4(sample.y, 1, 0, sample.z).toVar()
+      const out = vec4(sample.y, 1, 0, interpolateTri(unpackRoad(corner), unpackRoad(b), unpackRoad(c))).toVar()
       If(this.cavity.greaterThan(0.5), () => {
         const cav = interpolateTri(unpackCavity(corner), unpackCavity(b), unpackCavity(c))
         out.xyz.assign(cav)
+      })
+      // insetFrame.w = share + 2 * round(ao * 255): where the inset stands over a carved pit its own
+      // pre-carve occlusion stands in for the atlas's, which describes the pit.
+      If(isInset, () => {
+        const code = insetFrame.w.mul(0.5).floor()
+        const share = insetFrame.w.sub(code.mul(2)).clamp(0, 1)
+        out.assign(mix(vec4(0, code.mul(1 / 255), 0, ROAD_DIST_CAP), out, share))
       })
       return out
     })().toVarying('vClipAttrs')
     // Anchor the 3 shared triangle fetches at top-level of positionNode so elevation, micro,
     // vClipNormal, and vClipAttrs all reuse one evaluation instead of re-fetching the atlas.
     const fetchAnchor = corner.x.add(b.x).add(c.x).add(sample.x).mul(0)
+    // A far RTIN chunk's vertex sinks below the near rings using the clipmap's exact snapped outer
+    // box (farBox). Because finest-level RTIN triangles are capped at 16 m span (MAX_FINEST_CELLS),
+    // no triangle with a vertex >= 16 m inside farBox can reach outside farBox, so the deep 500 m
+    // hide sink applies strictly past 16 m inside and NEVER pulls uncovered exterior cliff faces.
+    // Across the 0..16 m overlap collar inside farBox, a gentle ramp keeps RTIN below the near
+    // rings without Z-fighting while limiting any boundary-straddling drop to sub-pixel height.
+    const farSink = Fn(() => {
+      const out = float(0).toVar()
+      If(inset.greaterThan(1.5).and(this.farOn.greaterThan(0.5)), () => {
+        const insideX = initial.x.sub(this.farBox.x).min(this.farBox.z.sub(initial.x))
+        const insideZ = initial.y.sub(this.farBox.y).min(this.farBox.w.sub(initial.y))
+        const inside = insideX.min(insideZ).toVar()
+        const collar = float(16)
+        If(inside.greaterThan(collar), () => {
+          out.assign(mix(this.farCollar, float(500), smoothstep(collar, collar.add(8), inside)))
+        }).ElseIf(inside.greaterThan(0), () => {
+          out.assign(mix(float(0.12), this.farCollar, smoothstep(float(0), float(12), inside)))
+        }).Else(() => {
+          out.assign(float(0.12).mul(float(1).sub(smoothstep(float(0), float(8), inside.negate()))))
+        })
+      })
+      return out
+    })()
     return {
-      position: vec3(local.x, fetchAnchor.add(raw), local.y),
+      position: select(isInset, positionGeometry.sub(vec3(0, farSink, 0)), vec3(local.x, fetchAnchor.add(raw), local.y)),
       volcanic: clipAttrs.x,
       /** Baked occlusion, AO_LEAST to 1; 1 with terrain.cavityAO off. */
       ao: clipAttrs.y,
       /** Baked signed cavity, -1 a crest to 1 a crevice; 0 with terrain.cavityAO off. */
       cavity: clipAttrs.z,
       road: clipAttrs.w,
+      /**
+       * Forest canopy over the ground, 0..1 on any forested world (0 when treeless). Its own
+       * varying, emitted only by a material that reads it, so treeless shaders keep lean slots.
+       */
+      canopy: Fn(() => interpolateTri(unpackCanopy(corner), unpackCanopy(b), unpackCanopy(c)))().toVarying('vClipCanopy'),
       normal,
       // normal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
       viewNormal: cameraViewMatrix.mul(vec4(normal, 0)).xyz,
+      /**
+       * Real-hole trial fragment mask (#705): true on unowned ground and all insets (HoleSkin,
+       * RTIN), false on clipmap ring triangles spanning sunk hole cells so vertical curtain
+       * transitions never render inside open cave mouths or stacked tunnels. Attached to
+       * `material.maskNode` only when `realHoleState(data)` is active (zero cost on normal worlds).
+       */
+      holeMask: holeHidden.toVarying('vClipHole').lessThanEqual(0.001),
       // Sample the native heightfield at the fragment, without the ring's vertex spacing or morph.
       // The atlas stores the carved terrain, so this still reads the floor in a real excavation.
       nativeHeight: (xz: GroundNode): GroundNode => {

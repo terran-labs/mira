@@ -1,8 +1,13 @@
-import { cleanRecipeId, type RecipeId } from '../shared/recipes'
+import { BIOME_NAMES, RECIPE_IDS, cleanRecipeId, type RecipeId } from '../shared/recipes'
 import { publicPlanetIdentity } from '../shared/publicPlanetNames'
 import { canonicalNameSeed, canonicalSeed } from '../shared/publicWorldIdentity'
 import { worldName } from '../src/world/worldName'
+import { MAX_NAME_LENGTH } from '../shared/protocol'
 import type { PresenceSnapshot } from '../shared/presence'
+import {
+  foldPublicSearch, PUBLIC_SEARCH_LIMIT, publicPlayerQuery, publicSearchPrefix, type PublicSearchHit,
+} from '../shared/publicSearch'
+import { cleanSearchPrefixes, PublicPrefixIndex, searchPlayerHint } from './publicSearch'
 import { REJOIN_GRACE } from '../src/modes/params'
 import {
   createdPublicRoom, MAX_PUBLIC_DIRECTORY_SLOT, MAX_PUBLIC_ROOMS, PUBLIC_ROOM_PAGE_SIZE, PUBLIC_ROOM_TTL_MS,
@@ -81,14 +86,41 @@ export interface Totals {
   players: number
 }
 
+const SEARCH_BUCKET_SCAN = 64
+const SEARCH_LIVE_ROOMS = 4
+
+function publicWorldAliases(recipe: RecipeId, slot: number, entry?: RegistryEntry): string[] {
+  const identity = publicPlanetIdentity(recipe, slot)
+  if (slot === 1) return [worldName(canonicalNameSeed(recipe), canonicalSeed(recipe)), BIOME_NAMES[RECIPE_IDS.indexOf(recipe)]]
+  if (slot > MAX_PUBLIC_ROOMS) {
+    if (entry?.seed === undefined || entry.nameSeed === undefined) return []
+    const name = worldName(entry.nameSeed, entry.seed)
+    return identity ? [name, identity.code] : [name]
+  }
+  return identity ? [identity.name, identity.code] : []
+}
+
+function worldSearchKeys(aliases: readonly string[]): string[] {
+  return aliases.flatMap(alias => {
+    const folded = foldPublicSearch(alias)
+    return [`=${folded}`, publicSearchPrefix(folded)]
+  })
+}
+
 export class RoomRegistry {
   /** Room name to its last reported count and when (ms). */
   private readonly entries = new Map<string, RegistryEntry>()
   private readonly publicEntries = new Map<RecipeId, Map<number, { room: string; entry: RegistryEntry }>>()
   private directory: PublicRoomSummary | null = null
+  private directoryCapacity = -1
   private readonly rankings = new Map<RecipeId, RankedSnapshot[]>()
+  private readonly worldSearch = new PublicPrefixIndex()
+  private readonly playerSearch = new PublicPrefixIndex()
 
   constructor(saved?: Record<string, RegistryEntry>) {
+    for (const recipe of RECIPE_IDS) {
+      this.worldSearch.replace(`public-${recipe}`, worldSearchKeys(publicWorldAliases(recipe, 1)))
+    }
     for (const [room, e] of Object.entries(saved ?? {})) {
       if (e && Number.isInteger(e.players) && e.players >= 0 && Number.isFinite(e.at) && e.players + cleanHeld(e.held) > 0) {
         this.setEntry(room, {
@@ -119,7 +151,87 @@ export class RoomRegistry {
       const previous = rooms.get(slot)
       if (previous && previous.room !== room && previous.entry.at > entry.at) return
       rooms.set(slot, { room, entry })
+      if (previous && previous.room !== room) {
+        this.worldSearch.replace(previous.room, [])
+        this.playerSearch.replace(previous.room, [])
+      }
     } else if (rooms?.get(slot)?.room === room) rooms.delete(slot)
+    const aliases = entry?.players || slot === 1 ? publicWorldAliases(recipe, slot, entry ?? undefined) : []
+    this.worldSearch.replace(room, worldSearchKeys(aliases))
+    if (!entry?.players) this.playerSearch.replace(room, [])
+  }
+
+  reportPublicSearch(room: string, prefixes: unknown, now: number, playerCap: number): void {
+    this.playerSearch.replace(room, this.searchDestination(room, now, playerCap, true)
+      ? cleanSearchPrefixes(prefixes, playerCap) : [])
+  }
+
+  private searchDestination(room: string, now: number, capacity: number, occupied: boolean) {
+    const created = createdPublicRoom(room)
+    const [base, suffix] = room.split('#', 2)
+    const recipeId = base.startsWith('public-') ? cleanRecipeId(base.slice(7)) : null
+    const slot = created?.slot ?? (suffix === undefined ? 1 : publicSlot(suffix))
+    if (!recipeId || base !== `public-${recipeId}` || !slot || (!created && publicRoomId(base, slot) !== room)) return null
+    const entry = this.freshPublicEntry(recipeId, slot, now)
+    if (entry?.room !== room && (occupied || slot !== 1)) return null
+    const row = this.publicRow(recipeId, slot, now, capacity)
+    if (occupied && !row?.active) return null
+    const aliases = publicWorldAliases(recipeId, slot, entry?.entry)
+    if (!aliases.length) return null
+    return { aliases, room: { room, recipeId, slot, joinable: row?.joinable ?? slot === 1 } }
+  }
+
+  searchPublicWorlds(query: string, now: number, capacity: number): PublicSearchHit[] {
+    const hits: PublicSearchHit[] = []
+    const seen = new Set<string>()
+    const keys = publicPlayerQuery(query) ? [`=${query}`, publicSearchPrefix(query)] : [`=${query}`]
+    // An exact name or code still works when a broad prefix bucket is crowded.
+    let examined = 0
+    for (const key of keys) for (const room of this.worldSearch.matching(key)) {
+      if (seen.has(room)) continue
+      if (++examined > SEARCH_BUCKET_SCAN || hits.length >= PUBLIC_SEARCH_LIMIT) return hits
+      seen.add(room)
+      const destination = this.searchDestination(room, now, capacity, false)
+      if (!destination) {
+        this.worldSearch.replace(room, [])
+        continue
+      }
+      const matches = destination.aliases.map(foldPublicSearch)
+      if (!matches.includes(query) && (!publicPlayerQuery(query) || !matches.some(alias => alias.startsWith(query)))) continue
+      hits.push({ kind: 'world', label: destination.aliases[0], world: destination.aliases[0], room: destination.room })
+    }
+    return hits
+  }
+
+  publicPlayerCandidates(query: string, now: number, capacity: number): string[] {
+    if (!publicPlayerQuery(query)) return []
+    const rooms: string[] = []
+    const seen = new Set<string>()
+    let examined = 0
+    const keys = [searchPlayerHint('exact', query), searchPlayerHint('prefix', query)]
+    for (const key of keys) for (const room of this.playerSearch.matching(key)) {
+      if (seen.has(room)) continue
+      if (++examined > SEARCH_BUCKET_SCAN || rooms.length >= SEARCH_LIVE_ROOMS) return rooms
+      seen.add(room)
+      if (this.searchDestination(room, now, capacity, true)) rooms.push(room)
+      else this.playerSearch.replace(room, [])
+    }
+    return rooms
+  }
+
+  publicPlayerHits(room: string, query: string, names: unknown, now: number, capacity: number): PublicSearchHit[] {
+    const destination = this.searchDestination(room, now, capacity, true)
+    if (!destination || !publicPlayerQuery(query) || !Array.isArray(names) || names.length > PUBLIC_SEARCH_LIMIT) return []
+    const exact: PublicSearchHit[] = [], partial: PublicSearchHit[] = []
+    for (const name of new Set(names)) {
+      if (typeof name !== 'string' || name.length > MAX_NAME_LENGTH) continue
+      const folded = foldPublicSearch(name)
+      if (/^player \d+(?: \d+)?$/u.test(folded) || !folded.startsWith(query)) continue
+      const hit: PublicSearchHit = { kind: 'player', label: name, world: destination.aliases[0], room: destination.room }
+      const group = folded === query ? exact : partial
+      group.push(hit)
+    }
+    return [...exact, ...partial]
   }
 
   /**
@@ -130,7 +242,7 @@ export class RoomRegistry {
    * and presence.
    */
   report(room: string, players: number, now: number, recipeId?: unknown, active?: unknown, held?: unknown, seed?: unknown, nameSeed?: unknown): Durability {
-    if (typeof room !== 'string' || !room || room.length > 128) return 'none'
+    if (typeof room !== 'string' || !room || room.length > 128 || !Number.isFinite(now)) return 'none'
     const h = cleanHeld(held)
     if (!Number.isInteger(players) || players < 0 || players + h <= 0) {
       const deleted = this.entries.has(room)
@@ -182,10 +294,11 @@ export class RoomRegistry {
   }
 
   totals(now: number): Totals {
+    if (!Number.isFinite(now)) return { rooms: 0, players: 0 }
     let rooms = 0
     let players = 0
     for (const [room, e] of this.entries) {
-      if (now - e.at > STALE_MS) {
+      if (!Number.isFinite(e.at) || now - e.at > STALE_MS) {
         this.setEntry(room, null)
         continue
       }
@@ -200,8 +313,11 @@ export class RoomRegistry {
   presence(now: number): PresenceSnapshot {
     this.totals(now) // Prune only after the longer status TTL.
     const groups = new Map<RecipeId | null, PresenceSnapshot['byRecipe'][number]>()
-    for (const e of this.entries.values()) {
+    for (const [room, e] of this.entries) {
       if (now - e.at >= PRESENCE_TTL_MS || e.at > now || e.players <= 0) continue
+      // The lobby shows who can be joined. A room of another release cannot be, from the release
+      // this deployment serves (#893). totals() still counts it: a deploy disconnects those players.
+      if (isReleaseRoom(room)) continue
       const id = cleanRecipeId(e.recipeId)
       const g = groups.get(id) ?? { recipeId: id, rooms: 0, players: 0, active: 0, oldestReportAt: e.at }
       g.rooms++; g.players += e.players; g.active = (g.active ?? 0) + (e.active ?? e.players); g.oldestReportAt = Math.min(g.oldestReportAt, e.at)
@@ -256,6 +372,7 @@ export class RoomRegistry {
       }
       snapshot = { id: crypto.randomUUID(), at: now, rooms: rooms.sort(compareRankedRooms).map(({ slot, room }) => ({ slot, room })) }
       snapshots.push(snapshot)
+      if (snapshots.length > 16) snapshots.splice(0, snapshots.length - 16)
     }
 
     // Pin order for this traversal. Refresh availability and omit retired slots when serving a page.
@@ -280,7 +397,10 @@ export class RoomRegistry {
   }
 
   publicSummary(now: number, capacity: number): PublicRoomSummary {
-    if (this.directory && now - this.directory.generatedAt < DIRECTORY_CACHE_MS) return this.directory
+    if (
+      this.directory && this.directoryCapacity === capacity
+      && now >= this.directory.generatedAt && now - this.directory.generatedAt < DIRECTORY_CACHE_MS
+    ) return this.directory
     const byRecipe: PublicRoomSummary['byRecipe'] = []
     for (const [recipeId, rooms] of this.publicEntries) {
       let total = 0
@@ -299,6 +419,7 @@ export class RoomRegistry {
       }
       if (total) byRecipe.push({ recipeId, total, sample })
     }
+    this.directoryCapacity = capacity
     return this.directory = { version: 1, generatedAt: now, ttlMs: PUBLIC_ROOM_TTL_MS, byRecipe }
   }
 
@@ -411,6 +532,28 @@ function worldSeeds(seed: unknown, nameSeed: unknown): { seed?: number; nameSeed
 export const PUBLIC_BASE = 'lobby'
 /** The request header in which the Worker names an assigned overflow room to its object. */
 export const PUBLIC_ROOM_HEADER = 'x-mira-public-room'
+/**
+ * Same release, same room (#836). The room server runs one release (server/worker.ts, ownVersion). A client that
+ * names another one in /ws?rel= (a tab left open across a release, a pinned ?v= page, a store
+ * app that carries an older build) is routed to a room object of its own, keyed by the room's
+ * name and that release, so it meets players on its release and nobody else. "@" and "." cannot
+ * occur in a room name (server/util.ts, roomName), so these never collide with a player's room or the registry.
+ *
+ * Clients on the current release keep the plain name: the room's stored world follows the
+ * current release across deployments. A build from before this rule sends no release; it is on
+ * some older release, so it is seated under UNNAMED_RELEASE with the others like it, never with
+ * the current release. An off-release room starts empty and seeds its world from its first arrival, as any new room.
+ * Public overflow is not offered there; the release's base room is its only public room.
+ *
+ * The Worker tells the room object in RELEASE_HEADER ("<theirs> <current>"), which it strips
+ * from every incoming request, and the object tells the client the current release.
+ */
+export const RELEASE_HEADER = 'x-mira-release'
+/** The release a client is taken to be on when it names none. No real release has this number. */
+export const UNNAMED_RELEASE = '0.0.0'
+export function releaseRoomId(name: string, release: string): string { return `${name}@${release}` }
+/** True for a key made by releaseRoomId. A room name never holds an @ (roomName, server/util.ts). */
+export function isReleaseRoom(room: string): boolean { return room.includes('@') }
 /** A seat handed out is held for its arrival this long, ms. */
 export const RESERVE_MS = 10_000
 /** Counts older than this are not trusted for seating, ms (rooms with traffic refresh every 30 s). */
@@ -522,6 +665,7 @@ class PublicSeats {
   assign(request: AssignRequest, now: number, entry: (room: string) => RegistryEntry | null): string | null {
     const base = request.base ?? PUBLIC_BASE
     const cap = request.cap
+    if (!isPublicBase(base) || !Number.isFinite(cap) || cap <= 0 || !Number.isFinite(now)) return null
     const reported = (room: string): number => {
       const e = entry(room)
       return e ? e.players + (now - e.at < HELD_TTL_MS ? e.held ?? 0 : 0) : 0

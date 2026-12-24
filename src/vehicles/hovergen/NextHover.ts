@@ -1,9 +1,10 @@
 import * as THREE from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { retire } from '../../core/retire'
 import { Builder } from '../jetgen/shapes'
 import type { HoverDesign } from './designs'
 
-const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
+const clamp01 = (v: number) => Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0
 
 /** Lamp emissive strengths, matching the vehicle lab's (and the buggy skin's) under ACES. */
 const LAMP = { headOn: 3, headOff: 0, tailOn: 6.0, brake: 14.5, tailOff: .2 }
@@ -110,9 +111,10 @@ export class NextHover {
 
   /** Steer the thrust, in radians: positive turns the exhaust to the right, seen from behind. */
   setVector(yaw: number): void {
-    if (yaw === this.lastYaw) return
-    this.lastYaw = yaw
-    this.thruster.rotation.y = -yaw
+    const safeYaw = Number.isFinite(yaw) ? yaw : 0
+    if (safeYaw === this.lastYaw) return
+    this.lastYaw = safeYaw
+    this.thruster.rotation.y = -safeYaw
   }
 
   /** Glow strength for the thruster and lift ports, 0..1. */
@@ -158,6 +160,8 @@ export class NextHover {
   dispose(): void {
     this.geometries.forEach(g => g.dispose())
     Object.values(this.materials).forEach(m => m.dispose()); this.head.dispose(); this.tail.dispose()
+    this.object.removeFromParent()
+    retire(this.object)
   }
 }
 

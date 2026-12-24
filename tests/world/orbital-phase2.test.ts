@@ -7,17 +7,17 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { applyChannelDefaults, params } from '../../shared/params'
-import { skyLimbShafts, skyNeighbourWorlds, skySpaceSun } from '../../shared/previewParams'
+import { skyLimbShafts, skyNeighbourWorlds, skyShaftSkyFloor, skyShaftSkyFloorLow, skySpaceSun } from '../../shared/previewParams'
 import { LEVELS, presetFor, type QualityLevel } from '../../src/core/quality'
 import { orbitalPaths } from '../../src/ui/galaxy/Galaxy'
 import { ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 import {
-  SHAFT_CLOUD_MOST, SHAFT_SKY_FLOOR, SHAFT_SOFT, atmoShade, setAtmoShadeMaps, shaftCloud, shaftLand, shaftSun, shaftTile, spaceSunCrisp,
+  SHAFT_CLOUD_MOST, SHAFT_DAY_SUN, SHAFT_LOW_SUN, SHAFT_SKY_FLOOR, SHAFT_SOFT, atmoShade, setAtmoShadeMaps, shaftCloud, shaftLand, shaftSkyFloorAt, shaftSun, shaftTile, spaceSunCrisp,
 } from '../../src/world/sky/atmoNodes'
 import { dayFloor } from '../../src/world/sky/dayParams'
-import { effectiveDayLength, planetDayLength } from '../../src/world/sky/dayCycle'
+import { effectiveDayLength, planetDayLength, seasonOrbitTime, sunPath } from '../../src/world/sky/dayCycle'
 import {
-  MAX_CELESTIAL_BODIES, MOONLET_RADIUS, NEIGHBOUR_RADIUS, NEIGHBOUR_WORLDS_MOST, celestialScale, celestialSystem, moonletCount, projectCelestials, surfaceSky,
+  CAPTURED_MOONLETS, MAX_CELESTIAL_BODIES, MOONLET_RADIUS, NEIGHBOUR_RADIUS, NEIGHBOUR_WORLDS_MOST, celestialScale, celestialSystem, moonletCount, projectCelestials, surfaceSky,
 } from '../../src/world/sky/ephemeris'
 
 const bodies = PLANETS.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color: p.swatch[0] }))
@@ -54,7 +54,7 @@ describe('moons and neighbour planets', () => {
     }
   })
 
-  it('gives all nine worlds neighbours and a moon, each a different body, never the world itself', () => {
+  it('gives every world its real neighbours and only the moons it has, each a different body, never the world itself', () => {
     wide(true)
     for (const id of ids) {
       const seen = projectCelestials(system, id, 40, 3, 10, 0)
@@ -64,16 +64,19 @@ describe('moons and neighbour planets', () => {
       // Zero self-occlusion: a world is never in its own sky.
       expect(seen.some(b => b.id === id), id).toBe(false)
       const kinds = seen.map(b => b.kind)
-      // Something circles it or it circles something: its own moon, its planet, or a small moon.
-      expect(kinds.some(k => k === 'moon' || k === 'parent' || k === 'moonlet'), id).toBe(true)
+      // A moon of another world never stands in for one of its own (#284: the Moon in Glacial's sky).
+      const lobbyMoon = id === 'alpine' || id === 'moon'
+      expect(kinds.some(k => k === 'moon' || k === 'parent'), id).toBe(lobbyMoon)
       const neighbours = seen.filter(b => b.kind === 'neighbour')
       expect(neighbours.length, id).toBeGreaterThanOrEqual(2)
       expect(neighbours.length, id).toBeLessThanOrEqual(NEIGHBOUR_WORLDS_MOST)
       // A neighbour is a planet, never another world's moon.
       for (const n of neighbours) expect(PLANETS.find(p => p.id === n.id)?.body?.parent, `${id} sees ${n.id}`).toBeUndefined()
-      // A world with a moon in the lobby keeps it and gains no small moon; a world without gains one or two.
-      const lobbyMoon = id === 'alpine' || id === 'moon'
-      expect(seen.filter(b => b.kind === 'moonlet').length, id).toBe(lobbyMoon ? 0 : moonletCount(id))
+      // Small moons are exactly the ones its recipe declares (Ares's two captured moons), never invented.
+      const declared = PLANETS.find(p => p.id === id)?.body?.moonlets ?? 0
+      expect(moonletCount(id), id).toBe(declared)
+      expect(seen.filter(b => b.kind === 'moonlet').map(b => b.id), id).toEqual(
+        Array.from({ length: lobbyMoon ? 0 : declared }, (_, k) => `${id}:moonlet${k + 1}`))
     }
     // Alpine and its Moon keep each other, first in the list as before.
     expect(projectCelestials(system, 'alpine', 40, 3, 10, 0)[0].id).toBe('moon')
@@ -104,8 +107,8 @@ describe('moons and neighbour planets', () => {
         }
       }
     }
-    // Distinct sizes: the small moons and the neighbours of a world are not all one size.
-    for (const id of ['volcanic', 'desert', 'archipelago', 'ice']) {
+    // Distinct sizes: a world's neighbours and small moons are not all one size.
+    for (const id of ['ares']) {
       const radii = projectCelestials(system, id, 40, 3, 10, 0).map(b => +b.radius.toFixed(5))
       expect(new Set(radii).size, id).toBeGreaterThanOrEqual(2)
     }
@@ -114,18 +117,41 @@ describe('moons and neighbour planets', () => {
     expect(NEIGHBOUR_RADIUS[1] * scale).toBeLessThan(moon.radius)
   })
 
-  it('moves a small moon round its world and through its phases', () => {
+  it('stands every real body where the orbits put it, seen from the surface (#284)', () => {
+    // The angle between a body and the Sun in a world's sky is the angle the lobby's orbits
+    // give, up to the parallax of standing on the surface rather than at the centre.
     wide(true)
-    const day = planetDayLength('desert')
-    const track = Array.from({ length: 60 }, (_, i) => projectCelestials(system, 'desert', i * day * 0.4, 12, 10, 0).find(b => b.kind === 'moonlet')!)
+    const paths = system.paths
+    for (const id of ids) for (const time of [40, 5000, 123456]) {
+      const index = bodies.findIndex(b => b.id === id), observer = paths[index]
+      const orbitTime = seasonOrbitTime(time, sunPath(paths, observer), id)
+      const here = observer.positionAt(time, orbitTime)
+      const sun: [number, number, number] = [0, 0, 0]
+      for (const body of surfaceSky(id, time, 12, 10, 0, sun)) {
+        if (body.kind === 'moonlet' || body.kind === 'trojan') continue
+        const at = paths[bodies.findIndex(b => b.id === body.id)].positionAt(time, orbitTime)
+        const toBody = at.map((v, axis) => v - here[axis]), toSun = here.map(v => -v)
+        const distance = Math.hypot(...toBody)
+        const orbital = Math.acos(dot(toBody, toSun) / distance / Math.hypot(...toSun))
+        const seen = Math.acos(Math.max(-1, Math.min(1, dot(body.direction, sun))))
+        expect(Math.abs(seen - orbital), `${id} sees ${body.id} at ${time}`).toBeLessThan(Math.asin(Math.min(1, observer.radius / distance)) + 0.07)
+      }
+    }
+  })
+
+  it('moves a declared small moon round its world and through its phases', () => {
+    wide(true)
+    const day = planetDayLength('ares')
+    const track = Array.from({ length: 60 }, (_, i) => projectCelestials(system, 'ares', i * day * 0.4, 12, 10, 0).find(b => b.kind === 'moonlet')!)
     const phases = track.map(b => b.phase)
     // New to full within a few months of watching: it is not parked.
     expect(Math.max(...phases) - Math.min(...phases)).toBeGreaterThan(0.6)
-    // And smoothly on the surface: a tenth of a planetary day never swings the moonlet far across the sky.
+    // And smoothly on the surface: a twentieth of its quick inner month never swings it far across the sky.
+    const step = day * CAPTURED_MOONLETS[0].month * 0.05
     const sunA: [number, number, number] = [0, 0, 0]
     const sunB: [number, number, number] = [0, 0, 0]
-    const a = surfaceSky('desert', 1000, 12, 10, 0, sunA).find(b => b.kind === 'moonlet')!
-    const b = surfaceSky('desert', 1000 + day * 0.1, 12, 10, 0, sunB).find(b => b.kind === 'moonlet')!
+    const a = surfaceSky('ares', 1000, 12, 10, 0, sunA).find(b => b.kind === 'moonlet')!
+    const b = surfaceSky('ares', 1000 + step, 12, 10, 0, sunB).find(b => b.kind === 'moonlet')!
     expect(Math.acos(Math.min(1, dot(a.direction, b.direction)))).toBeLessThan(0.5)
   })
 })
@@ -187,6 +213,16 @@ describe('shafts in the planet\'s air', () => {
     // more than once is left (SHAFT_SKY_FLOOR, #556), so the day's sky behind cloud is never crushed to black.
     expect(shaftSun(1, 1, 1, 1)).toBe(1)
     expect(shaftSun(1, 0, 1, 1)).toBeCloseTo(SHAFT_SKY_FLOOR, 12)
+  })
+
+  it('lights the dusk sky inside a mountain\'s shadow without taking contrast from the day\'s shafts (#823)', () => {
+    const day = skyShaftSkyFloor.value, low = skyShaftSkyFloorLow.value
+    const at = (degrees: number) => shaftSkyFloorAt(Math.sin(degrees * Math.PI / 180), day, low)
+    for (const degrees of [SHAFT_DAY_SUN, 30, 60, 90]) expect(at(degrees), `${degrees} degrees`).toBeCloseTo(day, 9)
+    for (const degrees of [-5, 0, SHAFT_LOW_SUN]) expect(at(degrees), `${degrees} degrees`).toBeCloseTo(low, 9)
+    // The sky never steps as the sun climbs through the hand over.
+    for (let d = 0; d < 30; d += 0.1) expect(Math.abs(at(d + 0.1) - at(d))).toBeLessThan(0.02)
+    expect(shaftSkyFloorAt(NaN, day, low)).toBeCloseTo(day, 9)
   })
 
   it('shades a step under the land\'s shadow and clears one above it, softly', () => {

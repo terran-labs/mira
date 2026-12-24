@@ -31,11 +31,24 @@ try {
     const r = window.mira.game.renderer
     let warm = 0
     for (const ro of r._objects._renderObjects) { let o = ro.object; while (o && o.name !== 'Showroom warm') o = o.parent; if (o) warm++ }
-    return { renderObjects: r._objects._renderObjects.size, outsideWarmUp: r._objects._renderObjects.size - warm, uniformBuffers: r.info.memory.uniformBuffers }
+    return {
+      renderObjects: r._objects._renderObjects.size,
+      outsideWarmUp: r._objects._renderObjects.size - warm,
+      uniformBuffers: r.info.memory.uniformBuffers,
+      textures: r.info.memory.textures,
+    }
   })
+  // Visit High (q=3) before Minimal (q=0) so one-way session latches (headlights) settle in
+  // Cycle 1, and wait for each covered quality veil to finish rather than sleeping a fixed delay.
   const cycle = async () => {
-    for (const q of [1, 0, 1, 2, 3, 2]) { await page.evaluate(q => window.mira.params.set('gfx.quality', q), q); await page.waitForTimeout(1500) }
-    await page.waitForTimeout(1000)
+    for (const q of [3, 2, 1, 0, 1, 2]) {
+      await page.evaluate(q => window.mira.params.set('gfx.quality', q), q)
+      await page.waitForTimeout(150)
+      await waitForState(page, `quality ${q} settled`, q =>
+        window.mira.game.quality.governor.level === q && !window.mira.game.isApplyingQuality && !document.querySelector('.quality-change-veil'), q, 60)
+      await page.waitForTimeout(300)
+    }
+    await page.waitForTimeout(500)
   }
   const bots = async n => {
     await page.evaluate(n => { const p = window.mira.params; if (p.get('bots.keepCount')) p.set('bots.keepCount', true); p.set('bots.count', n) }, n)
@@ -43,6 +56,7 @@ try {
     await page.waitForTimeout(3000)
   }
   // Quality cycles, no bots: every level built once, then more cycles.
+  await bots(0)
   await cycle()
   const first = await counts()
   for (let i = 0; i < CYCLES; i++) await cycle()
@@ -50,6 +64,7 @@ try {
   console.log(`after the first cycle: ${JSON.stringify(first)}; after ${CYCLES} more: ${JSON.stringify(cycled)}`)
   assert.ok(cycled.renderObjects <= first.renderObjects + SLACK, `render objects grew from ${first.renderObjects} to ${cycled.renderObjects}`)
   assert.ok(cycled.uniformBuffers <= first.uniformBuffers + SLACK, `uniform buffers grew from ${first.uniformBuffers} to ${cycled.uniformBuffers}`)
+  assert.ok(cycled.textures <= first.textures + SLACK, `textures grew from ${first.textures} to ${cycled.textures}`)
   // Bots arriving and leaving: one round to build them, then more.
   await bots(2); await bots(0)
   const arrived = await counts()
@@ -57,6 +72,7 @@ try {
   const last = await counts()
   console.log(`after one arrival round: ${JSON.stringify(arrived)}; after ${ARRIVALS} more: ${JSON.stringify(last)}`)
   assert.ok(last.outsideWarmUp <= arrived.outsideWarmUp + SLACK, `render objects outside the showroom warm-up grew from ${arrived.outsideWarmUp} to ${last.outsideWarmUp}`)
+  assert.ok(last.textures <= arrived.textures + SLACK, `textures grew across bot arrivals from ${arrived.textures} to ${last.textures}`)
   assert.deepEqual(errors, [])
   console.log('ok')
 } finally { await browser.close() }

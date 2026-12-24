@@ -6,6 +6,7 @@
  * Host only, ticked from HostBanter alongside PlayDirector and GrappleRideDirector.
  */
 import { isBotId } from '../../../shared/protocol'
+import { nearestImage, wrapDistance } from '../../../shared/wrap'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { BotBrain, BotTerrain } from '../BotBrain'
@@ -26,6 +27,8 @@ export const SKY_TOW_HOOK_WAIT_S = 2.5
 export const SKY_TOW_COOLDOWN_S = 45
 /** Max distance between hoister jet and candidate target bot, metres. */
 export const SKY_TOW_RANGE = 95
+/** Horizontal clearance from the materialization pad within which bots are never hoisted/dropped. */
+export const SKY_TOW_PAD_CLEAR = 28
 
 const CHECK_INTERVAL_S = 3
 const LINES = [
@@ -63,6 +66,8 @@ interface ActiveSkyTow {
   readonly hoisterId: number
   readonly targetId: number
   readonly target: Vehicle
+  readonly hoisterTeleportSeq: number
+  readonly targetTeleportSeq: number
   readonly gear: TowGear
   readonly pilot: Pilot
   readonly holdS: number
@@ -103,6 +108,7 @@ export class SkyTowDirector {
   /** Ticked every host sample (~0.5 s). */
   update(): void {
     const now = this.hooks.now()
+    if (!Number.isFinite(now)) return
     if (!botsSkyTow.value || !this.hooks.explore()) {
       this.endActive(now)
       return
@@ -146,6 +152,8 @@ export class SkyTowDirector {
     let best1: SkyTowBot | null = null, best1Dist = Infinity
     let best2: SkyTowBot | null = null, best2Dist = Infinity
     let targetCount = 0
+    const padPos = this.hooks.terrain.materializationPoint?.()?.position
+    const wrap = this.hooks.terrain.wrapSize ?? 0
     for (let i = 0; i < roster.length; i++) {
       const b = roster[i]
       if (
@@ -153,9 +161,17 @@ export class SkyTowDirector {
         !isBotId(b.id) ||
         !b.vehicle.body.isValid() ||
         b.vehicle.zorbed ||
+        b.vehicle.object?.userData?.materializing ||
         b.brain.raceGoal ||
         this.hooks.rescuing(b.id)
       ) continue
+      if (padPos) {
+        const bp = b.vehicle.body.translation()
+        const padDist = wrap > 0
+          ? wrapDistance(bp.x, bp.z, padPos.x, padPos.z, wrap)
+          : Math.hypot(bp.x - padPos.x, bp.z - padPos.z)
+        if (padDist < SKY_TOW_PAD_CLEAR) continue
+      }
       const d = this.hooks.distance(hoister.vehicle, b.vehicle)
       if (d > SKY_TOW_RANGE) continue
       targetCount++
@@ -178,6 +194,8 @@ export class SkyTowDirector {
       hoisterId: hoister.id,
       targetId: target.id,
       target: target.vehicle,
+      hoisterTeleportSeq: hoister.vehicle.teleportSeq ?? 0,
+      targetTeleportSeq: target.vehicle.teleportSeq ?? 0,
       gear,
       pilot,
       holdS,
@@ -214,7 +232,10 @@ export class SkyTowDirector {
     const invalid =
       !hoister.vehicle.body.isValid() ||
       !target.vehicle.body.isValid() ||
+      hoister.vehicle.zorbed ||
       target.vehicle.zorbed ||
+      (hoister.vehicle.teleportSeq ?? 0) !== tow.hoisterTeleportSeq ||
+      (target.vehicle.teleportSeq ?? 0) !== tow.targetTeleportSeq ||
       hoister.brain.directive !== tow.directive ||
       this.hooks.rescuing(tow.hoisterId) ||
       this.hooks.rescuing(tow.targetId)
@@ -254,14 +275,26 @@ export class SkyTowDirector {
   }
 
   private stepTow(tow: ActiveSkyTow, hoister: Vehicle, dt: number, input: InputState): boolean {
-    if (this.activeTow !== tow || !botsSkyTow.value || !this.hooks.explore() || !hoister.body.isValid() || !tow.target.body.isValid()) {
+    if (
+      this.activeTow !== tow ||
+      !botsSkyTow.value ||
+      !this.hooks.explore() ||
+      !hoister.body.isValid() ||
+      !tow.target.body.isValid() ||
+      hoister.zorbed ||
+      tow.target.zorbed ||
+      (hoister.teleportSeq ?? 0) !== tow.hoisterTeleportSeq ||
+      (tow.target.teleportSeq ?? 0) !== tow.targetTeleportSeq
+    ) {
       tow.gear.release(tow.target)
       tow.phase = 'done'
       return false
     }
-    tow.elapsed += dt
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    tow.elapsed += safeDt
     const hp = hoister.body.translation()
     const tp = tow.target.body.translation()
+    const wrap = this.hooks.terrain.wrapSize
     const goal = this.goal
     goal.stopWithin = undefined
     goal.noReverse = false
@@ -271,8 +304,8 @@ export class SkyTowDirector {
     goal.tow = tow.phase === 'hoist'
 
     if (tow.phase === 'approach' || tow.phase === 'hook') {
-      goal.x = tp.x
-      goal.z = tp.z
+      goal.x = wrap ? nearestImage(tp.x, hp.x, wrap) : tp.x
+      goal.z = wrap ? nearestImage(tp.z, hp.z, wrap) : tp.z
       goal.speed = tow.phase === 'hook' ? 8 : 24
       goal.altitude = 16
     } else if (tow.phase === 'hoist') {
@@ -284,7 +317,7 @@ export class SkyTowDirector {
       goal.speed = 18
       goal.altitude = 45
     }
-    tow.pilot.drive(goal, input, dt)
+    tow.pilot.drive(goal, input, safeDt)
     return true
   }
 
@@ -292,7 +325,7 @@ export class SkyTowDirector {
     const tow = this.activeTow
     if (!tow) return
     this.activeTow = null
-    this.cooldownUntil = now + this.cooldownS
+    if (Number.isFinite(now)) this.cooldownUntil = now + this.cooldownS
     tow.phase = 'done'
     tow.gear.release(tow.target)
     const bots = this.hooks.bots()

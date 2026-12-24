@@ -13,16 +13,18 @@ function warmTyres(root: Object3D, isTyre: (mesh: Mesh) => boolean): void {
   root.traverse(o => { const mesh = o as Mesh; if (mesh.isMesh && isTyre(mesh)) treadPoints(mesh.geometry) })
 }
 
+const ignorePrefetchError = () => {}
+
 /** Pre-fetch dynamic wheel/track module chunks (pure JS fetch, zero GPU work) ahead of CPU tread hull warming. */
 export function prefetchAlternateTreadModules(kinds: readonly string[]): void {
-  if (kinds.includes('cyber')) void import('./cyber/behemothWheel')
+  if (kinds.includes('cyber')) void import('./cyber/behemothWheel').catch(ignorePrefetchError)
   if (kinds.includes('omega')) {
-    void import('./omega/omegaChassis')
-    void import('./omega/stockBase')
-    void import('./omega/behemothWheel')
-    void import('./omega/omegaWheels')
+    void import('./omega/omegaChassis').catch(ignorePrefetchError)
+    void import('./omega/stockBase').catch(ignorePrefetchError)
+    void import('./omega/behemothWheel').catch(ignorePrefetchError)
+    void import('./omega/omegaWheels').catch(ignorePrefetchError)
   }
-  if (kinds.includes('cyber') || kinds.includes('omega')) void import('./tracks/stockTrackPod')
+  if (kinds.includes('cyber') || kinds.includes('omega')) void import('./tracks/stockTrackPod').catch(ignorePrefetchError)
 }
 
 export async function warmAlternateTreads(kinds: readonly string[], yieldFrame: (label: string) => Promise<void>): Promise<void> {

@@ -17,9 +17,11 @@ import * as THREE from 'three/webgpu'
 import { Engine, type MotionAudio } from '../../audio/Engine'
 import { SURFACES, synthImpact, type ImpactKind } from '../../audio/Impacts'
 import { classifyDevice, SHADING_CAP, vehicleShading } from '../../core/quality'
+import { clearRetired, freeRetired, retire, type RetireRenderer } from '../../core/retire'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { params as gameParams, type ParamDef } from '../../../shared/params'
-import { countStats, FLOOR_NAMES, motorKind, parseLabParams, pickAutoLod, resolveLod, RollingAverage, STRESS_COUNTS, stressGrid, VIEW_NAMES, visibleBounds, type FloorName, type ViewName } from './logic'
+import { cloneStressCopy, countStats, FLOOR_NAMES, motorKind, parseLabParams, pickAutoLod, resolveLod, RollingAverage, STRESS_COUNTS, stressGrid, VIEW_NAMES, visibleBounds, type FloorName, type ViewName } from './logic'
 import { exhibits, failures } from './registry'
 import { Studio } from './studio'
 import { buildTree, resolveSelection, selectionFromSearch, selectionToSearch, vehicleParams, type ListedExhibit, type Selection, type TreeSection, type Wanted } from './tree'
@@ -128,9 +130,14 @@ async function main(): Promise<void> {
   document.body.classList.toggle('still', params.still)
 
   // ?webgl=1 forces three's WebGL 2 backend, as the game does (src/core/Game.ts).
+  const viewSize = () => [
+    Math.max(1, Math.round(Number.isFinite(innerWidth) ? innerWidth : 1)),
+    Math.max(1, Math.round(Number.isFinite(innerHeight) ? innerHeight : 1)),
+  ] as const
+  const [initW, initH] = viewSize()
   const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: params.webgl })
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
-  renderer.setSize(innerWidth, innerHeight)
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2))
+  renderer.setSize(initW, initH)
   renderer.shadowMap.enabled = true
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.05
@@ -153,7 +160,7 @@ async function main(): Promise<void> {
   const scene = new THREE.Scene()
   // Stills get a full resolution mirror; interactive use keeps it at half for speed.
   const studio = new Studio(scene, renderer, { reflectionScale: params.still ? 1 : .5, luminous: creation })
-  const camera = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, .1, 300)
+  const camera = new THREE.PerspectiveCamera(34, initW / initH, .1, 300)
   const controls = new OrbitControls(camera, renderer.domElement)
   releaseStudio = () => { studio.dispose(); controls.dispose() }
   controls.enableDamping = true
@@ -216,7 +223,7 @@ async function main(): Promise<void> {
       out.gain.value = 2.5; out.connect(context.destination)
       sound = { context, out }
     }
-    void sound.context.resume()
+    void sound.context.resume().catch(() => {})
     return sound
   }
   /** The game vehicle whose voice and hull the exhibit on show uses. */
@@ -255,10 +262,25 @@ async function main(): Promise<void> {
   }
   let opticalBloom: ReturnType<typeof lampBloom> | undefined
 
+  const disposeDetached = (roots: THREE.Object3D[], ownsInstanced: boolean): void => {
+    for (const root of roots) {
+      root.traverse(o => {
+        if (ownsInstanced && o instanceof THREE.InstancedMesh) o.dispose()
+        else THREE.Object3D.prototype.dispose.call(o)
+      })
+    }
+  }
+
   const ensure = (s: Session, e: Entry): Promise<LabModel> => {
     e.building ??= s.exhibit.build(e.info, ctx).then(model => {
       // Built after the vehicle was switched away: nobody wants it.
-      if (s.dead) { model.dispose?.(); return model }
+      if (s.dead) {
+        const dropped: THREE.Object3D[] = []
+        model.object.traverse(o => { dropped.push(o) })
+        model.dispose?.()
+        retire(...dropped)
+        return model
+      }
       e.model = model
       e.root.add(model.object)
       // Lift the vehicle so its ground contact sits on the floor (y = 0).
@@ -274,19 +296,43 @@ async function main(): Promise<void> {
     return e.building
   }
 
-  function teardown() {
-    if (!session) return
+  function clearCopies(immediate = false) {
+    if (!copies.children.length) return
+    const dropped = copies.children.slice()
+    copies.clear()
+    if (immediate) disposeDetached(dropped, true)
+    else retire(...dropped)
+  }
+
+  function teardown(immediate = false) {
+    if (!session) {
+      if (immediate) clearRetired()
+      return
+    }
     session.dead = true
-    opticalBloom?.dispose(); opticalBloom = undefined
+    if (opticalBloom) {
+      if (immediate) opticalBloom.dispose()
+      else deferTextureDispose(opticalBloom)
+      opticalBloom = undefined
+    }
     paired = false
     // An exhibit may have put the studio under water (LabContext.setUnderwater); the next one starts dry.
     studio.setWater(false)
-    copies.clear()
+    clearCopies(immediate)
+    const dropped: THREE.Object3D[] = []
     for (const e of session.entries) {
       e.root.removeFromParent()
-      e.model?.object.removeFromParent()
-      e.model?.dispose?.()
+      if (e.model) {
+        e.model.object.traverse(o => { dropped.push(o) })
+        e.model.object.removeFromParent()
+        e.model.dispose?.()
+      }
     }
+    if (dropped.length) {
+      if (immediate) disposeDetached(dropped, false)
+      else retire(...dropped)
+    }
+    if (immediate) clearRetired()
     session = null
     entries = []
   }
@@ -668,14 +714,15 @@ async function main(): Promise<void> {
   let coverLeft = 0, coverTop = 0, coverBottom = 0
   function viewport() {
     const previousTop = coverTop
+    const [vw, vh] = viewSize()
     const r = sidebar.getBoundingClientRect()
-    coverLeft = params.still || SHEET.matches ? 0 : Math.min(r.right, innerWidth * .5)
-    coverBottom = params.still || !SHEET.matches ? 0 : Math.min(Math.max(0, innerHeight - r.top), innerHeight * .6)
+    coverLeft = params.still || SHEET.matches ? 0 : Math.min(Math.max(0, r.right), vw * .5)
+    coverBottom = params.still || !SHEET.matches ? 0 : Math.min(Math.max(0, vh - r.top), vh * .6)
     coverTop = creation && hud.childElementCount && !params.still
-      ? Math.min(hud.getBoundingClientRect().bottom, innerHeight - coverBottom) : 0
-    const fullW = innerWidth + coverLeft, fullH = innerHeight + coverBottom + coverTop
+      ? Math.min(Math.max(0, hud.getBoundingClientRect().bottom), Math.max(0, vh - coverBottom)) : 0
+    const fullW = Math.max(1, vw + coverLeft), fullH = Math.max(1, vh + coverBottom + coverTop)
     camera.aspect = fullW / fullH
-    if (coverLeft || coverBottom || coverTop) camera.setViewOffset(fullW, fullH, 0, coverBottom, innerWidth, innerHeight)
+    if (coverLeft || coverBottom || coverTop) camera.setViewOffset(fullW, fullH, 0, coverBottom, vw, vh)
     else camera.clearViewOffset()
     camera.updateProjectionMatrix()
     return coverTop !== previousTop
@@ -695,8 +742,9 @@ async function main(): Promise<void> {
   const scratch = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), dir: new THREE.Vector3(), q: new THREE.Quaternion(), box: new THREE.Box3() }
   /** Distance at which a sphere of this radius fills the narrower side of the free area. */
   const fitDistance = (radius: number) => {
-    const perPixel = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / (innerHeight + coverBottom + coverTop)
-    const half = Math.max(1, Math.min(innerHeight - coverBottom - coverTop, innerWidth - coverLeft)) / 2 * perPixel
+    const [vw, vh] = viewSize()
+    const perPixel = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.max(1, vh + coverBottom + coverTop)
+    const half = Math.max(1, Math.min(vh - coverBottom - coverTop, vw - coverLeft)) / 2 * perPixel
     return radius / Math.sin(Math.atan(half)) * .95
   }
   /** Centre and radius of what is on stage, in world space. */
@@ -832,7 +880,7 @@ async function main(): Promise<void> {
   // ---------------------------------------------------------------------------------------
 
   function layout() {
-    copies.clear()
+    clearCopies()
     const e = entries[current]
     if (!e) return
     const spacing = Math.max(...visible().map(x => x.size.x)) + 1.4
@@ -846,12 +894,10 @@ async function main(): Promise<void> {
       const slots = stressGrid(stress, e.size.x + 1.2, e.size.z + 1.2)
       e.root.position.set(slots[0][0], 0, slots[0][1])
       for (let i = 1; i < slots.length; i++) {
-        const copy = e.root.clone(true)
-        // Copies share geometry and materials with the original but carry no lights: forty
-        // pairs of beams would measure the light count, not the vehicle.
-        const lights: THREE.Object3D[] = []
-        copy.traverse(o => { if ((o as THREE.Light).isLight) lights.push(o) })
-        for (const l of lights) l.removeFromParent()
+        // Copies share geometry and materials with the original, skip custom Mesh subclass
+        // constructors (such as DynamicMeshBatch), and carry no lights.
+        const copy = cloneStressCopy(e.root)
+        if (!copy) continue
         copy.position.set(slots[i][0], 0, slots[i][1])
         copies.add(copy)
       }
@@ -896,8 +942,14 @@ async function main(): Promise<void> {
     sideBySide: setSide,
     view(name: ViewName) { if (cockpit.on) void setCockpit(false); currentView = name; frame(VIEWS[name]); refresh() },
     /** Camera by azimuth and elevation (degrees) and distance (metres, default fits the stage). */
-    orbit(az: number, el: number, dist?: number) { frame(direction(az, el), dist); refresh() },
-    look(position: number[], target: number[]) { camera.position.fromArray(position); controls.target.fromArray(target); controls.update() },
+    orbit(az: number, el: number, dist?: number) {
+      if (!Number.isFinite(az) || !Number.isFinite(el) || (dist !== undefined && !(Number.isFinite(dist) && dist > 0))) return
+      frame(direction(az, el), dist); refresh()
+    },
+    look(position: number[], target: number[]) {
+      if (position.length < 3 || target.length < 3 || !position.slice(0, 3).every(Number.isFinite) || !target.slice(0, 3).every(Number.isFinite)) return
+      camera.position.fromArray(position); controls.target.fromArray(target); controls.update()
+    },
     setNight(on: boolean) {
       studio.setNight(on); state.night = on
       if (lampStudy()) { saveLampOption('night', on ? '1' : '0'); renderOptions() }
@@ -912,19 +964,19 @@ async function main(): Promise<void> {
     setBraking(on: boolean) { state.braking = on; refresh() },
     setMotion(on: boolean) { motionOn = on; refresh() },
     /** Seconds without input before the lab runs by itself; 0 turns that off. */
-    setIdle(seconds: number) { idleAfter = seconds; lastInput = performance.now() },
+    setIdle(seconds: number) { if (!Number.isFinite(seconds)) return; idleAfter = Math.max(0, seconds); lastInput = performance.now() },
     /** What the idle show is doing, for scripted checks. */
     idle() { return { running: idleAmount > 0, amount: idleAmount, after: idleAfter } },
     /** Plays or stops the game's engine voice for the vehicle on show. Needs a click or key press first, as all browser audio does. */
     setMotor(on: boolean) { setMotor(on); refresh() },
     /** Engine revs for Motor sound: 0 idle to 1 flat out. Ignored while Motion is on. */
-    setRevs(value: number) { revs = Math.min(1, Math.max(0, value)); refresh() },
+    setRevs(value: number) { if (!Number.isFinite(value)) return; revs = Math.min(1, Math.max(0, value)); refresh() },
     /** For checks: whether the motor is sounding, as what kind, and at what revs. */
     get motor() { return motor && sound ? { state: sound.context.state, kind: hullKind(), revs: motorMotion.throttle } : null },
     /** Plays a bump sound: 'vehicle' or a surface from src/audio/Impacts.ts. */
     bump(kind: ImpactKind) { bump(kind) },
     /** Force of the bump sounds: 0 a touch to 1 a wreck. */
-    setForce(value: number) { force = Math.min(1, Math.max(0, value)); refresh() },
+    setForce(value: number) { if (!Number.isFinite(value)) return; force = Math.min(1, Math.max(0, value)); refresh() },
     /** For checks: bump sounds played so far. */
     get bumps() { return bumps },
     setFloor(name: FloorName) { studio.setFloor(name); refresh() },
@@ -977,9 +1029,15 @@ async function main(): Promise<void> {
   releaseSession = () => {
     void renderer.setAnimationLoop(null)
     setMotor(false)
-    if (sound) { sound.out.disconnect(); void sound.context.close() }
+    if (sound) {
+      sound.out.disconnect()
+      void sound.context.close().catch(() => {})
+      sound = null
+    }
+    while (waiters.length) waiters.pop()!.resolve()
     unsubscribe()
-    teardown()
+    teardown(true)
+    delete (window as { vehicleLab?: unknown }).vehicleLab
   }
   await select(selectionFromSearch(location.search))
   if (signal.aborted) return
@@ -1034,9 +1092,12 @@ async function main(): Promise<void> {
   let last = performance.now(), statFrame = 0
   renderer.setAnimationLoop(() => {
     const now = performance.now()
-    frameTime.push(now - last); last = now
+    const elapsed = now - last
+    if (Number.isFinite(elapsed) && elapsed >= 0) frameTime.push(elapsed)
+    last = now
     timer.update()
-    const dt = Math.min(timer.getDelta(), .05)
+    const rawDt = timer.getDelta()
+    const dt = Number.isFinite(rawDt) ? Math.max(0, Math.min(rawDt, .05)) : 0
     // Controls: a person's keys or gamepad first, then the gentle cycle, then rest.
     readInput()
     const idleNow = !lampStudy() && idleAfter > 0 && now - lastInput > idleAfter * 1000
@@ -1089,6 +1150,7 @@ async function main(): Promise<void> {
       opticalBloom ??= lampBloom()
       opticalBloom.pipeline.render()
     } else renderer.render(scene, camera)
+    freeRetired(renderer as unknown as RetireRenderer)
     cpuTime.push(performance.now() - t0)
     frames++
     if (frames > 3 && session && entries[current]?.model) {
@@ -1097,7 +1159,7 @@ async function main(): Promise<void> {
     }
     for (let i = waiters.length - 1; i >= 0; i--) if (frames >= waiters[i].frame) { waiters[i].resolve(); waiters.splice(i, 1) }
   })
-  addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); viewport(); refit() }, { signal })
+  addEventListener('resize', () => { const [w, h] = viewSize(); renderer.setSize(w, h); viewport(); refit() }, { signal })
 }
 
 main().catch(error => { $('status').textContent = String(error); console.error(error) })

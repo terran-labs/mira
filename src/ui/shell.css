@@ -55,7 +55,21 @@
 .mira-shell button.link-button::before, .mira-shell .lobby-links button::before { content: '› '; color: var(--s3-accent); }
 .mira-shell button.panel-back::before { content: '‹ '; }
 .mira-shell :focus-visible { outline: 2px solid var(--theme-focus-ring); outline-offset: 3px; }
-.mira-shell h1:focus, .mira-shell h2:focus { outline: none; }
+/* Programmatic focus can inherit :focus-visible after a pointer opens or dismisses a panel.
+   Keep focus and text-entry feedback, and suppress only the action control's focus outline.
+   The override also applies to controls with more specific component focus styles. */
+html[data-focus-by="pointer"] .mira-shell
+:is(button, a[href], summary, [role="button"], [role="tab"], input:is([type="button"], [type="checkbox"], [type="color"], [type="radio"], [type="range"], [type="reset"], [type="submit"])):focus-visible {
+  outline: none !important;
+}
+/* Flat Glass has a separate inset ring for an active dock button. Its selected fill still shows. */
+html[data-focus-by="pointer"] .mira-shell .lobby-gear-dock {
+  --button-on-ring: inset 0 0 0 1px rgb(255 255 255 / .24);
+}
+@media (forced-colors: active) {
+  .mira-shell :focus-visible:not(dialog, [role="dialog"], .card-close, .lobby-close, .report-close, .pp-close, .wi-card-close, .panels-close, .about-back, .update-dismiss, .keep-nudge-dismiss, .rail-search-clear) { outline-color: Highlight !important; }
+}
+.mira-shell h1:focus, .mira-shell h2:focus, .mira-shell dialog:is(:focus, :focus-visible), .mira-shell [role="dialog"]:is(:focus, :focus-visible) { outline: none; }
 .mira-shell .panel-back { display: block; margin: 26px auto 0; }
 .lobby-footer { position: relative; display: flex; flex-direction: column; justify-content: center; align-items: center; width: min(1000px,100%); flex: 0 0 38px; font-size: 12px; color: var(--s3-soft); }
 .shell-message { overflow-wrap: anywhere; font-size: 13px; }
@@ -473,9 +487,18 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
 .mira-shell:not(.galaxy-flat) button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption).is-caption-bottom-aligned { align-content: end; }
 .mira-shell:not(.galaxy-flat) :is(.galaxy-label, .galaxy-private-caption)[data-caption-inline="start"] .galaxy-caption-text { justify-self: stretch; justify-items: start; }
 .mira-shell:not(.galaxy-flat) :is(.galaxy-label, .galaxy-private-caption)[data-caption-inline="end"] .galaxy-caption-text { justify-self: stretch; justify-items: end; }
-.mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > strong { font: 500 10.5em/1.3333 system-ui, sans-serif; letter-spacing: .24em; text-transform: uppercase; }
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > strong,
+.mira-shell button.galaxy-label > .galaxy-name-lines > .galaxy-name-line { font: 500 10.5em/1.3333 system-ui, sans-serif; letter-spacing: .24em; text-transform: uppercase; }
 .mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { font: 400 9.5em/1.2632 system-ui, sans-serif; letter-spacing: .08em; text-transform: none; opacity: calc(.72 + .13 * var(--caption-pulse, 0)); transition: opacity .35s ease-out, visibility 0s linear 0s; }
 .mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small:empty { display: none; }
+/* A crowded name may wrap at its most even word break, at its own size (#747): the last resort,
+   chosen by labels.ts (CaptionOption.wrap) when no single line has room. */
+.mira-shell:not(.galaxy-flat) button.galaxy-label.is-name-wrapped .galaxy-caption-text > strong > .galaxy-name-break { display: block; height: 0; overflow: hidden; }
+.mira-shell:not(.galaxy-flat) button.galaxy-label.is-name-wrapped[data-caption-inline="start"] .galaxy-caption-text > strong { text-align: start; }
+.mira-shell:not(.galaxy-flat) button.galaxy-label.is-name-wrapped[data-caption-inline="end"] .galaxy-caption-text > strong { text-align: end; }
+/* Its two lines, measured on their own: a hidden twin caption whose lines take every rule that sets the name's type (Shell.writeCaptionName). */
+.mira-shell button.galaxy-label > .galaxy-name-lines { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none; }
+.mira-shell button.galaxy-label > .galaxy-name-lines > .galaxy-name-line:empty { display: none; }
 /* Compact captions keep the same measurable row sizes. Only the shown rows take up space. */
 .mira-shell:not(.galaxy-flat) button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is([data-caption-content="with-count"], [data-caption-content="name"]) {
   min-height: 24px;
@@ -523,12 +546,19 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
   .mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { transition: none; }
 }
 .galaxy-open button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):not(.is-suppressed) { pointer-events: auto; cursor: pointer; }
-/* Reduced motion: a name changing side fades out where it was before it moves (Shell captionMotion). */
-.mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption).is-reflowing { opacity: 0; transition: opacity .35s ease-out; }
-.mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption).is-reanchoring { opacity: 0; transition: none; }
+/* The idle pulse normally bypasses opacity transitions. A reanchor still fades in via a real
+   opacity transition (not @keyframes) so interrupting an arrival with is-reflowing or
+   is-suppressed reverses continuously from the live opacity instead of snapping to 0. */
+.mira-shell button.galaxy-label:not(#galaxy-caption).is-caption-arriving:not(.is-card-open):not(.is-reanchoring):not(.is-reflowing):not(.is-suppressed) {
+  transition: opacity .35s ease-in-out, color .35s ease-out, visibility 0s linear 0s;
+}
+/* A caption fades in place before changing sides. Its old button stops taking pointer input. */
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption).is-reflowing { opacity: 0; pointer-events: none; transition: opacity .35s ease-in-out; }
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption).is-reanchoring { opacity: 0; pointer-events: none; transition: none; }
 /* A name that loses its place fades out, then leaves the tab order and hit testing once it is
    gone; one that gets its place back fades in. Never a cut. */
 .mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption).is-suppressed { visibility: hidden; opacity: 0; transition: opacity .35s ease-out, color .35s ease-out, visibility 0s linear .35s; }
+.mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption).is-suppressed.is-reanchoring { transition: none; }
 
 .mira-shell button.galaxy-private-caption:not(#galaxy-caption) {
   --caption-tint: #deefff;
@@ -676,7 +706,7 @@ body:has(.mira-shell:not(.has-touch) .shell-toast:not([hidden])) .daydream-pill 
   }
   .mira-shell.exploration-ui.galaxy-open .galaxy-links button { min-height: 44px; padding: 0 14px; font-size: 12px; }
   /* Smaller captions on a short phone. Keep private twin tracking compact and wrappable. */
-  .mira-shell button.galaxy-label .galaxy-caption-text > strong { font-size: 9em; line-height: 1.3333; letter-spacing: .2em; }
+  .mira-shell button.galaxy-label .galaxy-caption-text > strong, .mira-shell button.galaxy-label > .galaxy-name-lines > .galaxy-name-line { font-size: 9em; line-height: 1.3333; letter-spacing: .2em; }
   .mira-shell button.galaxy-private-caption:not(#galaxy-caption) .galaxy-caption-text > strong { font-size: 8.5em; line-height: 1.25; letter-spacing: .04em; }
   .mira-shell:not(.galaxy-flat) button.galaxy-private-caption:not(#galaxy-caption) .galaxy-caption-text > strong { white-space: normal; max-width: 116px; }
   .mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { font-size: 8.5em; line-height: 1.1765; }
@@ -689,8 +719,27 @@ body:has(.mira-shell:not(.has-touch) .shell-toast:not([hidden])) .daydream-pill 
     translate: calc(var(--lobby-landscape-sky-x, 50vw) - 50vw - 50%) -50%;
   }
   /* The underlying controls keep their current state while the world card owns the rail. */
-  .mira-shell.galaxy-open.biome-banner-open .galaxy-ui > :is(.galaxy-totals-footer, .lobby-gear-dock, .update-banner) {
+  .mira-shell.galaxy-open.biome-banner-open .galaxy-ui > .update-banner {
     display: none;
+  }
+}
+
+/* Leave the sky interactive while the biome card owns the foreground. */
+.mira-shell.galaxy-open .galaxy-ui > :is(.galaxy-totals-footer, .lobby-gear-dock, .lobby-version-dock, .galaxy-links) {
+  transition: opacity .18s ease, visibility 0s;
+}
+.mira-shell.galaxy-open.biome-banner-open .galaxy-ui > :is(.galaxy-totals-footer, .lobby-gear-dock, .lobby-version-dock, .galaxy-links) {
+  opacity: 0;
+  visibility: hidden;
+  transition-delay: 0s, .18s;
+}
+.mira-shell.galaxy-open.biome-banner-open .galaxy-ui > :is(.lobby-gear-dock, .lobby-version-dock, .galaxy-links),
+.mira-shell.galaxy-open.biome-banner-open .galaxy-ui > :is(.lobby-gear-dock, .lobby-version-dock, .galaxy-links) * {
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mira-shell.galaxy-open .galaxy-ui > :is(.galaxy-totals-footer, .lobby-gear-dock, .lobby-version-dock, .galaxy-links) {
+    transition: none;
   }
 }
 
@@ -714,7 +763,7 @@ body:has(.mira-shell:not(.has-touch) .shell-toast:not([hidden])) .daydream-pill 
 
 /* Narrow phones in portrait: the same smaller captions. */
 @media (orientation: portrait) and (max-width: 480px) {
-  .mira-shell button.galaxy-label .galaxy-caption-text > strong { font-size: 9em; line-height: 1.3333; letter-spacing: .2em; }
+  .mira-shell button.galaxy-label .galaxy-caption-text > strong, .mira-shell button.galaxy-label > .galaxy-name-lines > .galaxy-name-line { font-size: 9em; line-height: 1.3333; letter-spacing: .2em; }
   .mira-shell button.galaxy-private-caption:not(#galaxy-caption) .galaxy-caption-text > strong { font-size: 8.5em; line-height: 1.25; letter-spacing: .04em; }
   .mira-shell:not(.galaxy-flat) button.galaxy-private-caption:not(#galaxy-caption) .galaxy-caption-text > strong { white-space: normal; max-width: 116px; }
   .mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { font-size: 8.5em; line-height: 1.1765; }

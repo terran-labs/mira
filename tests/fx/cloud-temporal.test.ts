@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { float } from 'three/tsl'
 import { CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT, clipCloudHistory, cloudReprojectDistanceCpu, compatibleCloudDepth, sameSkyHistory } from '../../src/fx/post/cloudTemporal'
+import { cloudMarchFraction, cloudMarchStride } from '../../src/fx/post/cloudStrata'
 import { visitHighLayers } from '../../src/fx/post/cloudHighLayers'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from '../../src/fx/post/cloudOrbit'
 
@@ -17,6 +18,7 @@ function scalar(n: any): number {
     case '+': return a + b
     case '-': return a - b
     case '*': return a * b
+    case '/': return a / b
     case '<': return Number(a < b)
     case '>': return Number(a > b)
     case 'max': return Math.max(a, b)
@@ -149,4 +151,27 @@ it('holds the surface deck and softens the orbital overhang around the planet li
   expect(visibility(altitude, 1.04)).toBeGreaterThan(0)
   expect(visibility(top + radius / 2, 1.15)).toBeGreaterThan(0)
   expect(visibility(top + radius / 2, 1.15)).toBeLessThan(1)
+})
+
+it('adapts cloud march stride to clipped rays and gathers samples strictly inside [0, 1] (#709)', () => {
+  const stride = (len: number, thick: number, budget: number) => scalar(cloudMarchStride(float(len), float(thick), float(1 / budget)))
+  const frac = (u: number, gather: number) => scalar(cloudMarchFraction(float(u), float(gather)))
+  // Long rays use the exact preset budget stride (1 / budget).
+  expect(stride(1200, 200, 24)).toBeCloseTo(1 / 24, 6)
+  expect(stride(200, 200, 24)).toBeCloseTo(1 / 24, 6)
+  // Clipped short rays increase stride proportionally so fewer iterations cover the visible stretch.
+  expect(stride(50, 200, 24)).toBeCloseTo(4 / 24, 6)
+  expect(stride(1, 200, 24)).toBe(1)
+  // Gathering compresses early intervals toward entry and covers [0, 1] monotonically.
+  for (const gather of [0, 0.25, 0.55]) {
+    expect(frac(0, gather)).toBeCloseTo(0, 6)
+    expect(frac(1, gather)).toBeCloseTo(1, 6)
+    let prev = 0
+    for (let i = 1; i <= 12; i++) {
+      const next = frac(i / 12, gather)
+      expect(next).toBeGreaterThan(prev)
+      prev = next
+    }
+    if (gather > 0) expect(frac(0.5, gather)).toBeLessThan(0.5)
+  }
 })

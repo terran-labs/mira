@@ -65,6 +65,12 @@ body:has(.mira-shell.is-playing .spawn-help:not([hidden])) .touch-controls .touc
 @media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
   .touch-controls .touch-stick-hint { left: var(--edge-left); }
   .touch-controls .touch-stick-ghost { width: 72px; height: 72px; }
+  /* Landscape phones (#714): when contextual piloting hints (such as Jet's flight rows) occupy
+     the narrow band between the gear list and the minimap, step the first-run stick ghost aside
+     so the two never stack on top of each other. */
+  body:has(.mira-shell.is-playing.has-touch .hud-help:not([hidden]) .hh-row:not([data-id="vehicles"], .is-learned, .is-leaving)) .touch-controls .touch-stick-hint {
+    opacity: 0; visibility: hidden; transition: opacity .3s ease-out, visibility 0s linear .3s;
+  }
 }
 @media (prefers-reduced-motion: reduce) { .touch-controls .touch-stick-ghost > span { animation: none; transform: translate(10px, -12px); } }
 
@@ -165,27 +171,56 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
   --thumb-top: calc(var(--thumb-base) + 2 * var(--thumb-size) + var(--thumb-gap));
   --thumb-pair-width: calc(2 * var(--thumb-size) + var(--thumb-gap));
 }
-@media (max-width: 350px) { :root { --thumb-size: 56px; --thumb-gap: 8px; --thumb-margin: 12px; } }
+@media (max-width: 370px) { :root { --thumb-size: 56px; --thumb-gap: 8px; --thumb-margin: 12px; } }
 @media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) { :root { --thumb-size: 56px; --thumb-gap: 8px; } }
 
 .touch-controls .touch-actions { grid-template-rows: repeat(2, var(--thumb-size)); grid-template-areas: "fire special" "zorb brakes"; }
 .touch-controls[data-trim] .touch-actions { grid-template-areas: "throttleUp fire special" "throttleDown zorb brakes"; }
-/* Keep the gear verb on one line in both the plain disc and the shader's scaled label. */
+/* Keep single-word gear verbs on one line; let two-word labels (PORTAL A / PORTAL B) wrap cleanly onto two centred lines. */
 .touch-controls .touch-actions .liquid-glass.glass-round.touch-fire {
   grid-area: fire; font-size: 11px; letter-spacing: .06em; white-space: nowrap; overflow-wrap: normal;
+}
+.touch-controls .touch-actions .liquid-glass.glass-round.touch-fire.is-two-line {
+  white-space: normal; line-height: 1.1; text-align: center; padding: 0 6px;
 }
 .touch-controls .touch-actions .liquid-glass.glass-round.touch-fire > .glass-press-label {
   white-space: inherit; overflow-wrap: inherit;
 }
 .touch-controls .touch-actions [data-action="special"] { grid-area: special; }
+/* Keep 6-letter THRUST on one crisp line inside the 62 px / 56 px glass circle (#778). */
+.touch-controls[data-vehicle="cyber"] .touch-actions button[data-action="special"] {
+  font-size: 11px; letter-spacing: .04em; white-space: nowrap; overflow-wrap: normal;
+}
+.touch-controls[data-vehicle="cyber"] .touch-actions button[data-action="special"] > .glass-press-label {
+  white-space: inherit; overflow-wrap: inherit;
+}
 .touch-controls .touch-actions [data-action="zorb"] { grid-area: zorb; }
 .touch-controls .touch-actions [data-action="brakes"] { grid-area: brakes; }
 /* Flip upright stands in BRAKE's slot while it can act (TouchControls.setFlipReady). */
 .touch-controls .touch-actions [data-action="flip"] { grid-area: brakes; }
 .touch-controls .touch-actions [data-action="throttleUp"] { grid-area: throttleUp; }
 .touch-controls .touch-actions [data-action="throttleDown"] { grid-area: throttleDown; }
-/* Labels stay in one type style and wrap inside the circle rather than resize it. */
-.touch-controls .touch-actions button { min-height: 0; padding: 0 4px; line-height: 1.1; white-space: normal; overflow-wrap: anywhere; }
+/* The held setting stays visible on the native button over either glass surface. */
+:root .touch-controls[data-vehicle="jet"] .touch-actions button[data-action^="throttle"][aria-pressed="true"] {
+  outline: 2px solid #fff; outline-offset: -2px;
+}
+:root .touch-controls[data-vehicle="jet"] .touch-actions button[data-action^="throttle"][aria-pressed="true"]:focus-visible {
+  outline-offset: 3px;
+}
+:root .touch-controls[data-vehicle="jet"] .touch-actions button[data-action^="throttle"][aria-pressed="true"]::after {
+  --throttle-lock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 11'%3E%3Cpath d='M2 5V3.5a2.5 2.5 0 0 1 5 0V5h1v6H1V5zm1 0h3V3.5a1.5 1.5 0 0 0-3 0z'/%3E%3C/svg%3E");
+  content: ""; position: absolute; inset: 7px auto auto calc(50% - 4.5px); width: 9px; height: 11px;
+  background: #fff; opacity: 1; pointer-events: none;
+  -webkit-mask: var(--throttle-lock) center / contain no-repeat;
+  mask: var(--throttle-lock) center / contain no-repeat;
+}
+/* Keep single-word action labels intact instead of breaking mid-word (e.g. WING/S); two-word
+   labels like PORTAL A or LET OUT still wrap cleanly at spaces. Compact 56 px landscape/narrow
+   buttons tighten type slightly so WINGS, BRAKE, THRUST, and CRAB L/R stay on one crisp line (#714). */
+.touch-controls .touch-actions button { min-height: 0; padding: 0 4px; line-height: 1.1; white-space: normal; overflow-wrap: normal; word-break: normal; }
+@media (max-width: 370px), (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  .touch-controls .touch-actions button:not(.is-sub-arrow) { font-size: 10px; letter-spacing: .04em; padding: 0 3px; }
+}
 /* Submerged hovercraft surface/dive arrow buttons (#676): crisp, immediately legible directional glyphs. */
 .touch-controls .touch-actions button.is-sub-arrow { font-size: 18px; font-weight: 700; }
 
@@ -257,7 +292,7 @@ html .mira-shell.exploration-ui.has-touch .hud-navigation .inspector-toggle {
 /* The grid's small sizes (56 px buttons, a 120 px pill): tighter type, so the word with a chat
    count ("Controls · 99+") stays inside the pill. Measured in Chrome at 844 x 390, 8 December 2026:
    at 12 px and .14em it ran 6.5 px past each edge. */
-@media (max-width: 350px) { html .mira-shell.exploration-ui.has-touch .hud-navigation .inspector-toggle { gap: 6px; font-size: 11px; letter-spacing: .08em; } }
+@media (max-width: 370px) { html .mira-shell.exploration-ui.has-touch .hud-navigation .inspector-toggle { gap: 6px; font-size: 11px; letter-spacing: .08em; } }
 @media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) { html .mira-shell.exploration-ui.has-touch .hud-navigation .inspector-toggle { gap: 6px; font-size: 11px; letter-spacing: .08em; } }
 /* The pill is as tall as a thumb button (the owner, 8 December 2026, issue 454), so the drawn
    pill is the whole of the finger's target and nothing reaches into the gap to TAG and WINGS. */

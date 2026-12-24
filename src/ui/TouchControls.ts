@@ -1,7 +1,8 @@
 import type { VehicleKind } from '../vehicles'
 import type { Input } from '../core/Input'
-import type { GearControls, GearRack } from '../weapons/Gear'
+import type { GearControls, GearRack } from '../gear/Gear'
 import { params } from '../../shared/params'
+import { CAMERA_MODE, normalizeCameraMode } from '../core/cameraModes'
 import './touch-stick.css'
 import { persistHandedness, touchCameraGestures, touchAimCurve, touchAimRadius, touchAimSpeed, touchLeftHanded, touchPinchSpeed, touchRole } from './TouchPreferences'
 import { CameraGestures } from './cameraGestures'
@@ -27,13 +28,13 @@ export { STICK_REGION } from './TouchPreferences'
 /** One press per physical button, even when two fingers overlap on it. */
 export function bindThrottleButton(
   button: HTMLButtonElement, input: Input, direction: 1 | -1, enabled: () => boolean,
-  held: (down: boolean) => void, signal: AbortSignal,
+  held: (down: boolean) => void, signal: AbortSignal, jetTapTiming?: () => boolean,
 ): () => void {
   const pointers = new Set<number>()
   button.addEventListener('pointerdown', event => {
-    if (!enabled() || input.suspended || input.throttleBlocked) return
+    if (!enabled() || input.suspended || input.typing || input.throttleBlocked) return
     event.preventDefault()
-    button.setPointerCapture(event.pointerId)
+    try { button.setPointerCapture(event.pointerId) } catch {}
     if (!pointers.size) {
       input.pressThrottle(direction, event.timeStamp)
       held(true)
@@ -45,13 +46,16 @@ export function bindThrottleButton(
       if (!pointers.delete(event.pointerId)) return
       if (name !== 'pointerup') input.cancelThrottle()
       if (!pointers.size) {
-        input.releaseThrottle(direction)
+        input.releaseThrottle(direction, name === 'pointerup' && jetTapTiming?.() ? event.timeStamp : undefined)
         held(false)
       }
     }, { signal })
   }
   return () => {
     if (!pointers.size) return
+    for (const id of pointers) {
+      if (button.hasPointerCapture?.(id)) try { button.releasePointerCapture(id) } catch {}
+    }
     pointers.clear()
     input.releaseThrottle(direction)
     input.cancelThrottle()
@@ -125,12 +129,18 @@ const gearButtonLabels: Partial<Record<string, GearButtonLabel>> = {
   'bungee:reelIn': { text: 'REEL', name: 'Reel in Grapple' },
   'yoink:grab': { text: 'GRAB', name: 'Grab with Yoink' },
   'yoink:fling': { text: 'FLING', name: 'Fling with Yoink on release' },
+  'portal:placeA': { text: 'PORTAL A', name: 'Place amber Portal A' },
+  'portal:placeB': { text: 'PORTAL B', name: 'Place cyan Portal B' },
+  'portal:placeNext': { text: 'PORTAL', name: 'Place portal A or B' },
 }
 
 /** How long the reticle and the camera aim outlast the lift, ms: a release shot still goes where it pointed. */
 export const TAG_FADE_MS = 150
-/** Pinch adjusts chase and orbit distance or cockpit magnification. */
-const zoomableCamera = (): boolean => { const mode = Math.round(Number(params.get('camera.mode')?.value ?? 0)); return mode === 0 || mode === 1 || mode === 2 }
+/** Pinch adjusts orbit distance or cockpit magnification. */
+const zoomableCamera = (): boolean => {
+  const mode = normalizeCameraMode(Number(params.get('camera.mode')?.value ?? 0))
+  return mode === CAMERA_MODE.orbit || mode === CAMERA_MODE.ride
+}
 export class TouchControls {
   readonly element = document.createElement('div')
   private readonly abort = new AbortController()
@@ -168,6 +178,7 @@ export class TouchControls {
   private specialButton?: HTMLElement
   private flipButton?: HTMLElement
   private brakesButton?: HTMLElement
+  private readonly buttonReleasers = new Map<HTMLElement, () => void>()
   private actionsEl?: HTMLElement
   private stickLabel?: HTMLElement
   private hoverSubEnabled = false
@@ -210,6 +221,8 @@ export class TouchControls {
       if (id === touchLeftHanded.def.id) { this.reset(); this.syncHandedness() }
     })
     signal.addEventListener('abort', unwatch)
+    const unsubClear = input.onClear?.(() => this.reset())
+    if (unsubClear) signal.addEventListener('abort', unsubClear)
     this.syncHandedness()
     this.cameraGestures(signal)
     this.stick(signal)
@@ -223,20 +236,36 @@ export class TouchControls {
           else this.thrust.delete(action)
           this.syncThrust()
           button.classList.toggle('held', down)
-        }, signal)
+        }, signal, () => this.kind === 'jet')
         this.resetters.push(reset)
         this.trimResetters.push(reset)
         continue
       }
       const pointers = new Set<number>()
+      let held = false
       const release = () => {
+        const wasHeld = held
+        held = false
         // The Cyber's THRUST is held: letting go stops the thrusters (Space's own release does the same, Cyber.fixedUpdate).
-        if (action === 'special' && this.kind === 'cyber' && pointers.size) input.state.special = false
-        pointers.clear(); if (action === 'letOut') this.key('keyup'); else if (action !== 'special' && action !== 'zorb' && action !== 'letGo' && action !== 'flip') input.external[action] = false; button.classList.remove('held') }
+        if (action === 'special' && this.kind === 'cyber' && wasHeld) input.state.special = false
+        for (const id of pointers) {
+          if (button.hasPointerCapture?.(id)) try { button.releasePointerCapture(id) } catch {}
+        }
+        pointers.clear()
+        if (action === 'letOut') { if (wasHeld) this.key('keyup') }
+        else if (action !== 'special' && action !== 'zorb' && action !== 'letGo' && action !== 'flip') input.external[action] = false
+        button.classList.remove('held')
+      }
       this.resetters.push(release)
+      this.buttonReleasers.set(button, release)
       button.addEventListener('pointerdown', (event) => {
-        if (!this.active || input.suspended) return
-        event.preventDefault(); button.setPointerCapture(event.pointerId); pointers.add(event.pointerId)
+        if (!this.active || input.suspended || input.typing) return
+        event.preventDefault()
+        try { button.setPointerCapture(event.pointerId) } catch {}
+        const first = pointers.size === 0
+        pointers.add(event.pointerId)
+        if (!first) return
+        held = true
         if (action === 'special') input.pressSpecial()
         // Zorb mode, the Z key: ride inside a ball. A toggle, like the wings.
         else if (action === 'zorb') input.toggleZorb()
@@ -249,7 +278,10 @@ export class TouchControls {
         button.classList.add('held'); this.update()
       }, { signal })
       for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
-        button.addEventListener(name, (event) => { pointers.delete(event.pointerId); if (!pointers.size) release() }, { signal })
+        button.addEventListener(name, (event) => {
+          if (!pointers.delete(event.pointerId)) return
+          if (!pointers.size) release()
+        }, { signal })
       }
     }
     // Rotation invalidates the old viewport coordinates. Release all held controls;
@@ -330,7 +362,7 @@ export class TouchControls {
     }
     const candidate = (event: PointerEvent): boolean => this.role(event) === 'drive'
     addEventListener('pointerdown', (event) => {
-      if (!this.active || input.suspended || this.gestures.claimed(event.pointerId) || !candidate(event)) return
+      if (!this.active || input.suspended || input.typing || this.gestures.claimed(event.pointerId) || !candidate(event)) return
       if (pending !== null || pointer !== null) return
       pending = event.pointerId; down.x = event.clientX; down.y = event.clientY
     }, { capture: true, signal })
@@ -394,7 +426,7 @@ export class TouchControls {
     const gestures = this.gestures
     this.resetters.push(() => gestures.reset())
     addEventListener('pointerdown', event => {
-      if (!touchCameraGestures.value || !this.active || this.input.suspended || event.pointerType !== 'touch') return
+      if (!touchCameraGestures.value || !this.active || this.input.suspended || this.input.typing || event.pointerType !== 'touch') return
       const free = this.role(event, true) !== null
       if (gestures.down(event.pointerId, event.clientX, event.clientY, event.timeStamp, free)) {
         this.cancelDriveCandidate()
@@ -403,11 +435,11 @@ export class TouchControls {
       }
     }, { capture: true, signal, passive: false })
     addEventListener('pointermove', event => {
-      if (this.input.suspended) gestures.reset()
+      if (this.input.suspended || this.input.typing) gestures.reset()
       else gestures.move(event.pointerId, event.clientX, event.clientY)
     }, { capture: true, signal })
     for (const name of ['pointerup', 'pointercancel'] as const) addEventListener(name, event => {
-      if (this.input.suspended) gestures.reset()
+      if (this.input.suspended || this.input.typing) gestures.reset()
       else {
         if (name === 'pointerup') gestures.move(event.pointerId, event.clientX, event.clientY)
         gestures.up(event.pointerId, event.timeStamp, name === 'pointercancel')
@@ -417,20 +449,41 @@ export class TouchControls {
 
   private aim(signal: AbortSignal): void {
     const touches = new AimTouches({ look: (dx, dy) => this.onLook(dx, dy), zoom: (deltaY) => this.onZoom(deltaY) }, () => touchPinchSpeed.value)
-    this.cancelAim = () => touches.reset()
+    let capturedEl: Element | null = null
+    let capturedId: number | null = null
+    const releaseCapture = () => {
+      if (capturedEl && capturedId !== null && capturedEl.hasPointerCapture?.(capturedId)) {
+        try { capturedEl.releasePointerCapture(capturedId) } catch { /* Already released. */ }
+      }
+      capturedEl = null; capturedId = null
+    }
+    this.cancelAim = () => { releaseCapture(); touches.reset() }
     this.resetters.push(this.cancelAim)
     addEventListener('pointerdown', (event) => {
-      if (!this.active || this.input.suspended || this.gestures.claimed(event.pointerId) || this.role(event) !== 'aim') return
-      if (touches.down(event.pointerId, event.clientX, event.clientY, zoomableCamera()) === 'pinch') event.preventDefault()
+      if (!this.active || this.input.suspended || this.input.typing || this.gestures.claimed(event.pointerId) || this.role(event) !== 'aim') return
+      if (touches.down(event.pointerId, event.clientX, event.clientY, zoomableCamera()) === 'pinch') {
+        releaseCapture()
+        event.preventDefault()
+      }
     }, { capture: true, signal })
     addEventListener('pointermove', (event) => {
-      if (this.input.suspended) { touches.reset(); return }
+      if (this.input.suspended || this.input.typing) { this.cancelAim(); return }
       const wasLooking = touches.looking
       if (!touches.move(event.pointerId, event.clientX, event.clientY)) return
       event.preventDefault()
-      if (!wasLooking && touches.looking) try { (event.target as Element).setPointerCapture?.(event.pointerId) } catch { /* The window listeners still follow it. */ }
+      if (!wasLooking && touches.looking && event.target instanceof Element) {
+        try {
+          event.target.setPointerCapture?.(event.pointerId)
+          capturedEl = event.target
+          capturedId = event.pointerId
+        } catch { /* The window listeners still follow it. */ }
+      }
     }, { capture: true, signal })
-    for (const name of ['pointerup', 'pointercancel'] as const) addEventListener(name, (event) => touches.up(event.pointerId), { capture: true, signal })
+    const end = (event: PointerEvent) => {
+      if (event.pointerId === capturedId) releaseCapture()
+      touches.up(event.pointerId)
+    }
+    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) addEventListener(name, end, { capture: true, signal })
   }
 
   /**
@@ -455,9 +508,13 @@ export class TouchControls {
       document.documentElement.dataset.touchAim = 'out'
       this.fadeTimer = window.setTimeout(() => { if (!stick.held) { delete document.documentElement.dataset.touchAim; setTouchAiming(false) } }, TAG_FADE_MS)
     }
-    this.resetters.push(() => { if (stick.held) { stick.reset(); end() } })
+    this.resetters.push(() => {
+      const captured = stick.pointer
+      if (captured !== null && button.hasPointerCapture?.(captured)) try { button.releasePointerCapture(captured) } catch {}
+      if (stick.held) { stick.reset(); end() }
+    })
     button.addEventListener('pointerdown', (event) => {
-      if (!this.active || this.input.suspended || stick.held) return
+      if (!this.active || this.input.suspended || this.input.typing || stick.held) return
       event.preventDefault()
       if (typeof window !== 'undefined') window.dispatchEvent(new Event('mira:driveActivity'))
       try { button.setPointerCapture(event.pointerId) } catch { /* The button's listeners still see it while it is over the button. */ }
@@ -508,9 +565,22 @@ export class TouchControls {
   private syncHint(): void { if (this.hint) this.hint.hidden = this.driven || !this.active }
   private readonly thrust = new Set<string>()
   private readonly trimResetters: (() => void)[] = []
+  private jetThrottleLatch: 0 | 1 | null = null
+
+  setJetThrottleLatch(value: 0 | 1 | null): void {
+    const latch = this.kind === 'jet' && this.active ? value : null
+    if (latch === this.jetThrottleLatch) return
+    this.jetThrottleLatch = latch
+    for (const button of this.throttleButtons) {
+      pressed(button, latch === (button.dataset.action === 'throttleUp' ? 1 : 0))
+    }
+  }
+
+  private get isCyberThrusters(): boolean { return this.kind === 'cyber' && this.config === 0 }
+
   private syncThrust(): void {
     const val = Number(this.thrust.has('throttleUp')) - Number(this.thrust.has('throttleDown'))
-    if (this.kind === 'omega') {
+    if (this.kind === 'omega' || this.isCyberThrusters) {
       this.input.external.z = 0
       this.input.external.w = val
     } else {
@@ -519,9 +589,11 @@ export class TouchControls {
     }
   }
   private config = 0
+  private airLiftReady = false
   setVehicleKind(kind: VehicleKind, config = 0): void {
     this.reset(); this.kind = kind; this.config = config; this.syncHandedness()
     this.hoverSubEnabled = this.hoverSubActive = this.hoverCanDive = false
+    this.airLiftReady = false
     this.syncModeButtons()
   }
 
@@ -537,13 +609,14 @@ export class TouchControls {
   private syncModeButtons(): void {
     const kind = this.kind
     const isOmega = kind === 'omega'
-    const hasTrim = kind === 'jet' || isOmega || this.hoverSubEnabled
+    const isCyberRoll = this.isCyberThrusters
+    const hasTrim = kind === 'jet' || isOmega || isCyberRoll || this.hoverSubEnabled
     // The thumb grid's shape (touch-stick.css), and how many columns it has, so the gear's own
     // buttons (src/ui/gear/gear.css) line up as the next column out.
     this.element.dataset.vehicle = kind
     this.element.toggleAttribute('data-trim', hasTrim)
     document.documentElement.style.setProperty('--thumb-columns', hasTrim ? '3' : '2')
-    const hideThrottle = kind !== 'jet' && !isOmega && !this.hoverSubActive
+    const hideThrottle = kind !== 'jet' && !isOmega && !isCyberRoll && !this.hoverSubActive
     const isHoverSub = kind === 'hovercraft' && this.hoverSubActive
     for (let i = 0; i < this.throttleButtons.length; i++) {
       const btn = this.throttleButtons[i]
@@ -551,18 +624,34 @@ export class TouchControls {
       const up = btn.dataset.action === 'throttleUp'
       const label = btn.querySelector('.glass-press-label') ?? btn
       btn.classList.toggle('is-sub-arrow', isHoverSub)
+      if (kind === 'jet') pressed(btn, this.jetThrottleLatch === (up ? 1 : 0))
+      else btn.removeAttribute('aria-pressed')
       if (isHoverSub) {
         label.textContent = up ? '↑' : '↓'
         btn.setAttribute('aria-label', up ? 'Surface' : 'Dive')
       } else if (isOmega) {
         label.textContent = up ? 'CRAB R' : 'CRAB L'
         btn.setAttribute('aria-label', up ? 'Crab steer right' : 'Crab steer left')
+      } else if (isCyberRoll) {
+        label.textContent = up ? 'ROLL R' : 'ROLL L'
+        btn.setAttribute('aria-label', up ? 'Air barrel roll right' : 'Air barrel roll left')
       } else {
         label.textContent = up ? 'THR +' : 'THR −'
         btn.removeAttribute('aria-label')
       }
     }
     this.labelSpecial()
+    this.syncBrakesLabel()
+  }
+  /** Morph BRAKE to LIFT while Cyber Standard is airborne so touch matches Shift belly VTOL lift (#778). */
+  private syncBrakesLabel(): void {
+    const button = this.brakesButton
+    if (!button) return
+    const label = button.querySelector('.glass-press-label') ?? button
+    const airLift = this.isCyberThrusters && this.airLiftReady && !this.input.state.zorb
+    label.textContent = airLift ? 'LIFT' : 'BRAKE'
+    if (airLift) button.setAttribute('aria-label', 'Hold for belly VTOL lift')
+    else button.removeAttribute('aria-label')
   }
   /** The Space button's label: the vehicle's own mode, or HOP for every vehicle inside the Zorb (issue 527). */
   private labelSpecial(): void {
@@ -582,11 +671,13 @@ export class TouchControls {
       label.textContent = kind === 'jet' || subMode ? 'MODE' : kind === 'hovercraft' ? 'HOP' : isOmega ? 'ROOF' : kind === 'cyber' ? 'THRUST' : kind === 'rey' ? 'BOARD' : 'WINGS'
       if (subMode) special.setAttribute('aria-label', this.hoverSubActive ? 'Switch to hover' : 'Switch to sub')
       else if (isOmega) special.setAttribute('aria-label', 'Toggle 4-panel roof')
-      else if (kind === 'cyber') special.setAttribute('aria-label', 'Hold for cold-gas thrusters')
+      else if (kind === 'cyber') special.setAttribute('aria-label', 'Hold for cold-gas boost or vertical pop')
       else if (kind === 'rey') special.setAttribute('aria-label', 'Toggle energy hoverboard')
       else special.removeAttribute('aria-label')
       // Tank has nothing on Space; only Standard Cyber (config 0) carries cold-gas thrusters (#450).
-      special.hidden = kind === 'tank' || (kind === 'cyber' && this.config !== 0)
+      const hideSpecial = kind === 'tank' || (kind === 'cyber' && this.config !== 0)
+      special.hidden = hideSpecial
+      if (hideSpecial) this.buttonReleasers?.get(special)?.()
     }
   }
   set enabled(value: boolean) {
@@ -612,15 +703,20 @@ export class TouchControls {
     // The glass press wraps the text in a span that it scales while the thumb is down.
     const content = button.querySelector('.glass-press-label') ?? button
     content.textContent = label.text
+    button.classList.toggle('is-two-line', label.text.includes(' '))
     button.setAttribute('aria-label', label.name)
   }
 
   private lastCord: boolean | null = null
   private lastSpecialPressed: boolean | null = null
   private lastZorbPressed: boolean | null = null
+  private wasSuspended = false
 
   update(): void {
     if (!this.available) return
+    const suspended = this.input.suspended || this.input.typing
+    if (suspended && !this.wasSuspended) this.reset()
+    this.wasSuspended = suspended
     this.syncGearButton()
     if (this.tagStick.held) {
       const now = performance.now()
@@ -632,7 +728,11 @@ export class TouchControls {
     const cord = Boolean(this.gear?.attached())
     if (cord !== this.lastCord) {
       this.lastCord = cord
-      for (let i = 0; i < this.cordButtons.length; i++) this.cordButtons[i].hidden = !cord
+      for (let i = 0; i < this.cordButtons.length; i++) {
+        const btn = this.cordButtons[i]
+        btn.hidden = !cord
+        if (!cord) this.buttonReleasers?.get(btn)?.()
+      }
     }
     // Inside the Zorb the vehicle's Space mode is stowed, so the button shows it off; it is the ball's HOP (issue 527).
     const state = this.input.state
@@ -646,6 +746,7 @@ export class TouchControls {
       this.lastZorbPressed = zorbOn
       pressed(this.zorbButton, zorbOn)
       this.labelSpecial()
+      this.syncBrakesLabel()
     }
   }
   private flipReady = false
@@ -658,8 +759,20 @@ export class TouchControls {
   setFlipReady(ready: boolean): void {
     if (ready === this.flipReady || !this.available) return
     this.flipReady = ready
-    if (this.flipButton) this.flipButton.hidden = !ready
-    if (this.brakesButton) this.brakesButton.hidden = ready
+    if (this.flipButton) {
+      this.flipButton.hidden = !ready
+      if (!ready) this.buttonReleasers?.get(this.flipButton)?.()
+    }
+    if (this.brakesButton) {
+      this.brakesButton.hidden = ready
+      if (ready) this.buttonReleasers?.get(this.brakesButton)?.()
+    }
+  }
+  /** Morph BRAKE into LIFT while Cyber Standard is airborne past its near-ground window (#778). */
+  setAirLiftReady(ready: boolean): void {
+    if (ready === this.airLiftReady || !this.available) return
+    this.airLiftReady = ready
+    this.syncBrakesLabel()
   }
   /** Pulse one button, to go with a hint that names it. Null clears it. */
   highlight(action: string | null): void {
@@ -672,6 +785,17 @@ export class TouchControls {
   }
   /** Cancel any in-flight touch stick, aim drag, camera gesture, or held action button (e.g. on 4-finger pause). */
   cancelActive(): void { this.reset() }
-  private reset(): void { for (const reset of this.resetters) reset() }
-  dispose(): void { this.reset(); this.abort.abort(); this.element.remove() }
+  private reset(): void {
+    this.setJetThrottleLatch(null)
+    for (const reset of this.resetters) reset()
+  }
+  dispose(): void {
+    this.reset()
+    clearTimeout(this.fadeTimer)
+    this.fadeTimer = 0
+    delete document.documentElement.dataset.touchAim
+    setTouchAiming(false)
+    this.abort.abort()
+    this.element.remove()
+  }
 }

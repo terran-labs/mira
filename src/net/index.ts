@@ -16,6 +16,11 @@ import { ChatChannel } from './chat'
 import type { VoiceControl, VoiceSwitches } from '../voice/VoiceControl'
 import type { GameAudio } from '../audio'
 import { roomLabel, canonicalRoom, isDefaultRoom } from '../core/roomAddress'
+import { resumesLegacyAlpineHost } from '../core/startWorld'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
+import { alpineRevisionParam } from '../../shared/previewParams'
+/** The highest terrain generation revision this client builds for its world's biome (Alpine only so far, #762). */
+const TERRAIN_REVISION = alpineRevisionParam.def.max ?? 0
 import { createdPublicRoom, exactPublicBase, exactPublicRoom } from '../../shared/publicRooms'
 import { clearPublicWorldClaim, publicWorldClaim } from './publicWorlds'
 import { type ParamValue, params, worldSeed } from '../../shared/params'
@@ -54,23 +59,29 @@ import { createVehicle, type VehicleKind } from '../vehicles'
 import { VehicleHidden, type Vehicle, type VehicleObjectEvents } from '../vehicles/Vehicle'
 import { RoundCull } from '../vehicles/roundCull'
 import type { Terrain, TerrainLandmark } from '../world/Terrain'
+import { KIND_ALPINE } from '../world/terrain/settings'
 import type { BotGearHooks as BotDecisionHooks } from '../bots/gear'
-import { BotGear, botGearOptions } from '../weapons/BotGear'
-import { Lasers } from '../weapons/Lasers'
-import { Blast } from '../weapons/blast'
-import { beamAimDirection } from '../weapons/aim'
-import { laserInterval, lasersAllowed, laserSpeed } from '../weapons/params'
-import { GearRack } from '../weapons/Gear'
-import { Bungee } from '../weapons/bungee/Bungee'
-import { Yoink } from '../weapons/yoink/Yoink'
-import { BigRed } from '../weapons/BigRed'
-import { RemoteCharges } from '../weapons/remoteCharges'
+import { BotGear, botGearOptions } from '../gear/BotGear'
+import { Lasers } from '../gear/Lasers'
+import { noseWorld } from '../gear/nose'
+import { Blast } from '../gear/blast'
+import { beamAimDirection } from '../gear/aim'
+import { laserInterval, lasersAllowed, laserSpeed } from '../gear/params'
+import { GearRack } from '../gear/Gear'
+import { Bungee } from '../gear/bungee/Bungee'
+import type { CreatureTowHooks } from '../bots/play/CreatureEncounter'
+import { Yoink } from '../gear/yoink/Yoink'
+import { BigRed } from '../gear/BigRed'
+import { RemoteCharges } from '../gear/remoteCharges'
 import { ChargeAimReporter } from '../../shared/chargeAim'
-import { Pesters } from '../weapons/pester/Pesters'
-import { pesterAllowed, pesterBump, pesterCooldown, pesterMax } from '../weapons/pester/params'
-import { bigRedAllowed, bigRedPush, bigRedSpeed } from '../weapons/bigRedParams'
-import { waterSound } from '../weapons/waterShotLook'
-import { thunderMapPing } from '../weapons/thunderParams'
+import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { receiveCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
+import { Pesters } from '../gear/pester/Pesters'
+import { PortalGun } from '../gear/portal/PortalGun'
+import { pesterAllowed, pesterBump, pesterCooldown, pesterMax } from '../gear/pester/params'
+import { bigRedAllowed, bigRedPush, bigRedSpeed } from '../gear/bigRedParams'
+import { waterSound } from '../gear/waterShotLook'
+import { thunderMapPing } from '../gear/thunderParams'
 import { aimError as botAimError, fireRate as botFireRate, gameGear, grappleRate as botGrappleRate, skill as botSkill, thunderShare as botThunderShare } from '../bots/skills'
 import { aimDirection } from '../bots/tactics'
 import { botGameOptions } from './bots'
@@ -107,7 +118,7 @@ import { PausedHeartbeat } from './PausedHeartbeat'
 import { announcedKind, needsRebuild } from './kinds'
 import { type BotMatchInfo, bodyAlive, hillHold, liveBots, liveBotsInto } from './bots'
 import { ShoveQueue, cleanShove, shoveFor } from './shove'
-import { nearestImage, wrapCoord, wrapDistance } from '../../shared/wrap'
+import { nearestImage, wrapCoord, wrapDelta, wrapDistance } from '../../shared/wrap'
 import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, type MaterializationOccupant, type MaterializationSurface } from '../world/terrain/spawn'
 import { setWaterClock, waterTime } from '../world/water/seaWaves'
 import { RaceBridge, type RaceBots, type RacePresentation } from './races'
@@ -117,7 +128,7 @@ import { onRescue } from '../core/rescueLog'
 import { helloCreatorField } from '../core/creatorKey'
 import { hasCreatorAccess, setCreatorSession } from '../vehicles/available'
 import { effectiveMapLayers, LANDMARK_DEFAULT_COLORS, shouldShowLandmark, type LandmarkKind, type MapLayerVisibility } from '../../shared/mapParams'
-import { grappleGroundHeight } from '../weapons/bungee/drape'
+import { grappleGroundHeight } from '../gear/bungee/drape'
 
 /** The slice of GameAudio (src/audio) networking uses. */
 export interface NetAudio {
@@ -149,12 +160,15 @@ export interface NetAudio {
  */
 export interface NetBots extends RaceBots {
   readonly vehicles: readonly Vehicle[]
+  /** Target bot count after room and quality caps; used to avoid shedding bots mid-rebuild. */
+  readonly requested?: number
   remote?: boolean
   acquireBotVehicle?(kind: VehicleKind, position: THREE.Vector3, heading: number): Vehicle
   releaseBotVehicle?(vehicle: Vehicle): boolean
   /** Tell the bots what game is on (the host's manager acts on it). Null is free play. */
   setMatch?(match: BotMatchInfo<Vehicle> | null): void
   setGear?(hooks: BotDecisionHooks | null): void
+  setCreatureTow?(hooks: CreatureTowHooks | null): void
   /** The host's bots and whom each is after (for aiming a bot's laser). */
   readonly brainList?: readonly { readonly vehicle: Vehicle; readonly target: Vehicle | null }[]
   /** Total human players currently in the room (1 when offline/solo). */
@@ -196,6 +210,8 @@ export interface NetContext {
   name?: string
   /** Room name from the URL (?room=name). No parameter is the public room, internally 'lobby'. */
   room: string
+  /** Only the initial hello may propose Sierra for this named room. */
+  proposeAlpineCreation?: boolean
   /**
    * Room voice (src/voice): its field diagnostic switches, read once at start, and hooks to
    * mount it into the Chat card's Voice tab. Without mountVoice there is no voice control at all.
@@ -212,6 +228,8 @@ export interface NetContext {
   onWelcome?(): void
   /** Restore a valid in-play reload pose before publishing the first position. */
   restoreArrivalPose?(offline?: boolean): boolean
+  /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
+  onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
   onFreshArrival?(): void
   /** The host changed: the new host's id, the previous host's and why (newer rooms say). Once per change. */
@@ -279,6 +297,8 @@ export interface MapMarker {
   /** Landmark subtype for 3-tier vector iconography and layer filtering (#557). */
   landmark?: LandmarkKind
   feature?: TerrainLandmark['feature']
+  /** The viewer hears this player speaking in room voice (#852). */
+  speaking?: boolean
   /** A flare's remaining life, 1 new to 0 gone. */
   fade?: number
   zorbed?: boolean
@@ -346,11 +366,12 @@ export class NetClient implements System {
   private overflowRetries = 0
   private busyRetries = 0
   private helloSent = false
+  private offeredSierra = false
   private welcomedAt = -Infinity
   readonly lasers: Lasers
-  /** Impacts push nearby vehicles this client simulates (Weapons lane). */
+  /** Impacts push nearby vehicles this client simulates (Gear lane). */
   readonly blast: Blast
-  /** Gear in hand (Weapons lane, src/weapons). With only the tag beam allowed, nothing changes. */
+  /** Gear in hand (Gear lane, src/gear). With only the tag beam allowed, nothing changes. */
   private readonly botGear = new Map<number, BotGear>()
   readonly gear: GearRack
   readonly bungee: Bungee
@@ -363,11 +384,16 @@ export class NetClient implements System {
   private readonly botChargeAim = new Map<number, ChargeAimReporter>()
   /** The room relays charge aims (its welcome says so); an older room is told nothing. */
   private roomChargeAim = false
+  /** This room agrees animals' trips (welcome `creatures`, shared/creatureEvents.ts). */
+  private roomCreatures = false
+  /** This room relays shared Portal Gun pairs (`portal`, #37). */
+  private roomPortals = false
   /** The room accepts player reports (its welcome announced `canReport: true`). */
   private roomCanReport = false
   /** Pending report-result callbacks keyed by target player id. */
   private readonly pendingReports = new Map<number, { resolve: (result: ReportResult) => void; timer: ReturnType<typeof setTimeout> }[]>()
   readonly pesters: Pesters
+  readonly portals: PortalGun
   /** Which remote vehicles a round world lets this frame skip (roundCull.ts). */
   private readonly remoteCull = new RoundCull()
   /** Remote players and remote bots, by id. */
@@ -394,7 +420,7 @@ export class NetClient implements System {
   private readonly offHooks: (() => void)[] = []
 
   /** A welcome into a room that offers voice: the control exists from then on, voice still off. */
-  private async enterVoiceRoom(id: number) {
+  private async enterVoiceRoom(id: number, room: string) {
     const epoch = ++this.voiceRoom
     const audio = this.ctx.audio
     if (!this.ctx.mountVoice || !audio?.attachSpeech || !audio.unlock) return
@@ -420,10 +446,11 @@ export class NetClient implements System {
         unmountVoice: this.ctx.unmountVoice,
         overlay: this.ctx.voiceOverlay,
         panelsOpen: this.ctx.voicePanelsOpen,
+        isTyping: () => this.ctx.game.input.typing,
       })
     }
     this.voice.setSelf(id)
-    this.voice.attach()
+    this.voice.attach(room)
   }
 
   /** The socket dropped, or this room offers no voice: voice ends; the Voice tab stays. */
@@ -521,6 +548,8 @@ export class NetClient implements System {
   private uiDirty = true
   /** The name tags' list, reused between frames; its text is rebuilt with the status. */
   private readonly tagList: TagInfo[] = []
+  /** A name tag carried a speaking mark last frame, so one more pass clears it. */
+  private tagsSpoke = false
   private localZone: HillZone | null = null
   private localZoneKey = ''
 
@@ -531,6 +560,7 @@ export class NetClient implements System {
     const { game, player } = ctx
     this.kind = cleanKind(announcedKind(ctx.kind)) ?? cleanKind((player as VehicleExtras).kind) ?? 'buggy'
     this.vcfg = cleanVehicleConfig((player as VehicleExtras).config)
+    this.lastPlayerTeleportSeq = player.teleportSeq ?? 0
     this.colors = [cleanColor(ctx.colors?.body) ?? DEFAULT_COLORS[0], cleanColor(ctx.colors?.accent) ?? DEFAULT_COLORS[1]]
     this.trim = cleanColor(ctx.colors?.trim) ?? DEFAULT_TRIM
     this.bots = ctx.bots ?? null
@@ -578,10 +608,23 @@ export class NetClient implements System {
         v.drawnCockpit(alpha, out)
         return true
       },
+      poseOf: (id, alpha, at, turn) => {
+        const v = this.vehicleOf(id)
+        if (!v) return false
+        v.drawnCentre(alpha, at); v.drawnQuaternion(alpha, turn)
+        return true
+      },
+      seatedIn: (id) => { const seat = game.camera.userData.seat; return Boolean(seat) && seat === this.vehicleOf(id)?.object },
+      noseOf: (id, out) => {
+        const v = this.vehicleOf(id)
+        if (!v) return false
+        noseWorld(v, out)
+        return true
+      },
       judgedId: (h) => this.judgedId(h),
-      // Impacts look like what they struck: dust on sand, steam on water (weapons/impact).
+      // Impacts look like what they struck: dust on sand, steam on water (gear/impact).
       terrain: () => this.ctx.terrain,
-      // Plasma Thunder (weapons/thunderRules.ts): the vehicles this client judges for its fuse,
+      // Plasma Thunder (gear/thunderRules.ts): the vehicles this client judges for its fuse,
       // whose ends it reports, and where the room is told it went off.
       judged: () => this.judgedVehicles(),
       ownsShot: (shooter) => !this.connected || shooter === this.id || (isBotId(shooter) && this.isHost),
@@ -631,7 +674,7 @@ export class NetClient implements System {
       },
     })
     this.followSeam(this.ctx.player)
-    // Gear (Weapons lane). The Bungee pulls only vehicles this client simulates.
+    // Gear (Gear lane). The Bungee pulls only vehicles this client simulates.
     this.gear = new GearRack(game)
     this.bungee = new Bungee(game, {
       surface: this.grappleSurface,
@@ -717,18 +760,31 @@ export class NetClient implements System {
         this.send(victim === this.id ? { type: 'hit', shooter, shot } : { type: 'hit', shooter, shot, victim })
       },
     })
-    this.gear.bind({ bungee: this.bungee, yoink: this.yoink, bigRed: this.bigRed, pesters: this.pesters, nameOf: (id) => this.displayName(id) })
+    this.portals = new PortalGun(game, {
+      self: () => this.id,
+      localVehicle: () => this.ctx.player,
+      terrain: () => this.ctx.terrain,
+      wrapSize: () => this.wrapSize,
+      inHand: () => this.gear.current === 'portal',
+      cue: (name, at) => this.gearCue(name, at),
+      onTransit: (rot, pos) => {
+        this.ctx.onPortalTransit?.(rot, pos)
+        this.ctx.game.invalidatePostHistory?.()
+        if (this.connected && !this.heartbeat.paused && !document.hidden && !this.arrivalSpawnNeeded && !this.pendingPadStack) {
+          this.sendTimer = 0
+          this.sendState()
+        }
+      },
+      send: (portal) => {
+        if (!this.connected || !this.roomPortals) return
+        if (portal.slot === 'clear') this.send({ type: 'portal', portal })
+        else this.send({ type: 'portal', portal: { ...portal, p: this.canonical(portal.p) } })
+      },
+    })
+    this.gear.bind({ bungee: this.bungee, yoink: this.yoink, bigRed: this.bigRed, pesters: this.pesters, portals: this.portals, nameOf: (id) => this.displayName(id) })
     this.bots?.setGear?.(this.botDecisionHooks)
-    if (this.bots) this.bots.onBotBeforeSwap = (index, oldBot) => {
-      const botId = BOT_ID_BASE + index
-      const controller = this.botGear.get(botId)
-      if (controller && controller.vehicle === oldBot) {
-        if (this.isHost) controller.reset()
-        controller.dispose()
-        this.botGear.delete(botId)
-        this.pesters.forget(botId)
-      }
-    }
+    this.bots?.setCreatureTow?.(this.creatureTowHooks)
+    if (this.bots) this.bots.onBotBeforeSwap = this.handleBotBeforeSwap
     this.marker = new TagMarker(game)
     this.marker.local = player
     this.tags = new NameTags(() => game.camera, {
@@ -765,15 +821,22 @@ export class NetClient implements System {
       }
       // Only a new room consumes the hello's world. An existing room sends its own clock back.
       const world = params.snapshot('world', true)
+      const room = this.ctx.room
+      if (world['terrain.alpineRelief'] === undefined && resumesLegacyAlpineHost(room, worldSeed.value)) {
+        world['terrain.alpineRelief'] = 0
+      }
+      this.offeredSierra = world['terrain.kind'] === KIND_ALPINE && world['terrain.alpineAscent'] === 1
+        && world['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
       if (world['sun.dayLength'] === undefined) world['sun.dayLength'] = planetDayLength(currentPlanet().id)
+      // An older room may ignore a proposal. Sending it as regular params could replace its world.
+      const worldOffer = this.ctx.proposeAlpineCreation ? { alpineCreation: world } : { params: world }
       const dev = safe(() => deviceFacts(this.ctx.game), undefined)
       const deviceLabel = safe(() => deviceLabelSync(), undefined)
-      const room = this.ctx.room
       const generated = createdPublicRoom(room)
       const resumeRoom = generated ? room : exactPublicBase(room) ?? canonicalRoom(room)
       const claim = generated ? publicWorldClaim(room) : undefined
       this.send({
-        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, name: safe(() => playerName(), 'Explorer'), params: world,
+        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, alpineRelief4: true, terrainRevision: TERRAIN_REVISION, name: safe(() => playerName(), 'Explorer'), ...worldOffer,
         kind: this.kind, ...(this.vcfg ? { vcfg: this.vcfg } : {}), colors: this.colors, ...(this.trim !== DEFAULT_TRIM ? { trim: this.trim } : {}), resume: safe(() => rejoinSecret(resumeRoom), undefined), page: PAGE_LOAD,
         ...(claim ? { claim } : {}),
         // Launch analytics (src/net/analytics.ts): anonymous id, version, device, backend,
@@ -844,7 +907,7 @@ export class NetClient implements System {
 
     // The original fired with the mouse; nothing else uses a canvas click yet.
     const canvas = game.renderer.domElement
-    canvas.addEventListener('pointerdown', (e) => { if (pressHoldsFire(e)) game.input.mouseFire = true }, { signal })
+    canvas.addEventListener('pointerdown', (e) => { if (!game.input.suspended && !game.input.typing && pressHoldsFire(e)) game.input.mouseFire = true }, { signal })
     window.addEventListener('pointerup', () => { game.input.mouseFire = false }, { signal })
     window.addEventListener('blur', () => { game.input.mouseFire = false }, { signal })
   }
@@ -858,6 +921,7 @@ export class NetClient implements System {
     g.add(this.yoink, 'Vehicle gear')
     g.add(this.bigRed, 'Vehicle gear')
     g.add(this.pesters, 'Vehicle gear')
+    g.add(this.portals, 'Vehicle gear')
     g.add(this.marker)
     this.seat.start()
     g.add(this.hill)
@@ -890,10 +954,25 @@ export class NetClient implements System {
   }
 
   leaveWorld(): void {
-    this.exitWorld(true)
+    this.exitWorld(true, true)
   }
 
-  private exitWorld(deliberate: boolean): void {
+  /** Clear local match, hill beacon and (on explicit exit/switch) mode so Lobby and fresh rooms stay clean. */
+  private resetLocalMatchState(resetMode: boolean): void {
+    this.game = {
+      it: 0, scores: {}, host: 0, locked: false, mode: MODE_EXPLORE,
+      koth: { zone: null, holder: 0, contested: false, winner: 0, resetAt: 0, out: {} },
+    }
+    this.localZone = null
+    this.localZoneKey = ''
+    this.zoneTimer = 0
+    this.hill.setZone(null)
+    this.marker.target = null
+    if (resetMode && gameMode.value !== MODE_EXPLORE) params.set(gameMode.def.id, MODE_EXPLORE, 'remote')
+    this.pushMatch()
+  }
+
+  private exitWorld(deliberate: boolean, resetMode = false): void {
     if (this.outsideWorld || this.localAfterFull) return
     this.outsideWorld = true
     this.pendingPadStack = null
@@ -901,6 +980,7 @@ export class NetClient implements System {
     this.onDisconnect(false)
     this.players.clear()
     this.unsentWorld.clear()
+    this.resetLocalMatchState(resetMode)
   }
 
   returnToWorld(spawn = false): void {
@@ -943,6 +1023,8 @@ export class NetClient implements System {
    */
   switchRoom(nextRoom: string, beforeOpen?: () => void): void {
     this.closeRoom()
+    this.chat?.clearPendingEcho()
+    this.ctx.proposeAlpineCreation = false
     this.outsideWorld = false
     this.leaveVoiceRoom()
     this.resetGear()
@@ -955,8 +1037,13 @@ export class NetClient implements System {
     this.botKindOverrides.clear()
     this.botKinds.clear()
     this.unsentWorld.clear()
-    this.flares.length = 0
-    this.hitAt.clear()
+    if (this.flares) this.flares.length = 0
+    this.hitAt?.clear()
+    this.struck?.clear()
+    this.botShotAt?.clear()
+    this.shoves?.clear()
+    this.botRams?.reset()
+    this.remoteTints?.clear()
     this.welcomed = false
     this.everWelcomed = false
     this.arrivalSpawnNeeded = true
@@ -980,6 +1067,7 @@ export class NetClient implements System {
     this.ctx.room = nextRoom
     this.assignedRoom = this.loadAssignedSeat(nextRoom)
     this.uiDirty = true
+    this.resetLocalMatchState(true)
     beforeOpen?.()
     this.conn.open()
   }
@@ -1017,6 +1105,21 @@ export class NetClient implements System {
 
   get connected(): boolean {
     return this.conn.state === 'open' && this.welcomed
+  }
+
+  /** A room that accepts animals' trips is connected. */
+  get creaturesAgreed(): boolean {
+    return this.connected && this.roomCreatures
+  }
+
+  /** This client speaks for `id` to the room: it is ours, or a bot we drive as host. */
+  speaksFor(id: number): boolean {
+    return id === this.id || (isBotId(id) && this.isHost)
+  }
+
+  /** Propose an animal's trip; it plays here only once the room relays it back. */
+  sendCreature(e: CreatureEvent): void {
+    if (this.creaturesAgreed) this.send({ type: 'creature', e: encodeCreatureEvent(e) })
   }
 
   get isHost(): boolean {
@@ -1092,11 +1195,13 @@ export class NetClient implements System {
       return
     }
     this.lasers.reset()
+    this.clearThunderTimers()
     this.blast.reset()
     this.bungee.reset()
     this.yoink.reset()
     this.bigRed.reset()
     this.pesters.reset()
+    this.portals?.clearAll()
     for (const controller of this.botGear.values()) controller.reset()
     // Tell the room each charge just dropped has ended, then forget the others': a new world.
     this.reportCharges()
@@ -1159,12 +1264,14 @@ export class NetClient implements System {
       }
       this.followSeam(vehicle)
       this.ctx.player = vehicle
+      this.lastPlayerTeleportSeq = vehicle.teleportSeq ?? 0
       this.seat.swap(vehicle)
       this.marker.local = vehicle
       vehicle.isLocal = true
       this.velHistHead = 0
       this.velHistCount = 0
       this.preVel[0] = 0; this.preVel[1] = 0; this.preVel[2] = 0
+      this.shoves?.clear()
       for (const r of this.remotes.values()) {
         r.touching = false
         r.lastContactAt = -Infinity
@@ -1233,12 +1340,27 @@ export class NetClient implements System {
   leaveRace(): void { this.raceBridge.leave() }
   cancelRace(): void { this.raceBridge.cancel() }
 
+  private readonly handleBotBeforeSwap = (index: number, oldBot: Vehicle): void => {
+    const botId = BOT_ID_BASE + index
+    const controller = this.botGear.get(botId)
+    if (controller && controller.vehicle === oldBot) {
+      if (this.isHost) controller.reset()
+      controller.dispose()
+      this.botGear.delete(botId)
+      this.pesters.forget(botId)
+    }
+  }
+
   /** Attach the bot manager once it exists. */
   attachBots(bots: NetBots): void {
+    if (this.bots && this.bots.onBotBeforeSwap === this.handleBotBeforeSwap) this.bots.onBotBeforeSwap = undefined
+    this.bots?.setCreatureTow?.(null)
     this.bots?.setGear?.(null)
     this.bots?.setPlayerCount?.(1)
     this.bots = bots
+    bots.onBotBeforeSwap = this.handleBotBeforeSwap
     bots.setGear?.(this.botDecisionHooks)
+    bots.setCreatureTow?.(this.creatureTowHooks)
     bots.remote = !this.isHost
     this.syncBotPlayerCount()
     this.wasHost = !this.isHost // force the role switch to run on the next frame
@@ -1265,6 +1387,9 @@ export class NetClient implements System {
         if (!bodyAlive(this.ctx.game.world, r.vehicle)) {
           r.releasePose()
           this.remotes.delete(id)
+          this.struck?.delete(id)
+          this.hitAt?.delete(id)
+          this.botShotAt?.delete(id)
           this.uiDirty = true
           continue
         }
@@ -1300,7 +1425,7 @@ export class NetClient implements System {
    * muzzle toward the world point `target` (for aim assist and automated checks).
    */
   /**
-   * Launch a Pester from the local vehicle at vehicle `target` (Weapons lane). Rate and the
+   * Launch a Pester from the local vehicle at vehicle `target` (Gear lane). Rate and the
    * number out at once are the room's to enforce; this checks them too so the button does
    * nothing visible when the room would refuse.
    */
@@ -1339,11 +1464,21 @@ export class NetClient implements System {
     if (materializing(this.ctx.player) || (kind === 'red' && !bigRedAllowed.value)) return
     const shot = this.lasers.aim(this.ctx.player.body, this.clock.now())
     if (kind) shot.k = kind
-    if (target) direction = [target.x - shot.o[0], target.y - shot.o[1], target.z - shot.o[2]]
+    if (target && Number.isFinite(target.x) && Number.isFinite(target.y) && Number.isFinite(target.z)) {
+      const size = this.wrapSize
+      direction = [
+        size > 0 ? wrapDelta(shot.o[0], target.x, size) : target.x - shot.o[0],
+        target.y - shot.o[1],
+        size > 0 ? wrapDelta(shot.o[2], target.z, size) : target.z - shot.o[2],
+      ]
+    }
     if (direction) {
       const dx = direction[0], dy = direction[1], dz = direction[2]
-      const invLen = 1 / (Math.sqrt(dx * dx + dy * dy + dz * dz) || 1)
-      shot.d = [dx * invLen, dy * invLen, dz * invLen]
+      const lenSq = dx * dx + dy * dy + dz * dz
+      if (Number.isFinite(lenSq) && lenSq > 1e-12) {
+        const invLen = 1 / Math.sqrt(lenSq)
+        shot.d = [dx * invLen, dy * invLen, dz * invLen]
+      }
     }
     this.lasers.spawn(this.id, shot)
     this.shotSound(shot.o, kind === 'red')
@@ -1411,9 +1546,9 @@ export class NetClient implements System {
       this.send({ type: 'ping', t: performance.now() })
     }
     this.updateBotRole()
-    const koth = this.mode === MODE_KOTH
+    const koth = !this.outsideWorld && this.mode === MODE_KOTH
     this.updateHill(dt, koth)
-    const it = koth ? 0 : this.game.it
+    const it = !this.outsideWorld && this.mode === MODE_TAG ? this.game.it : 0
     this.marker.target = it ? (this.vehicleOf(it) ?? null) : null
     const stuck = koth && this.connected ? this.game.koth.out : EMPTY_STUCK
     const holder = koth ? this.game.koth.holder : 0
@@ -1441,6 +1576,16 @@ export class NetClient implements System {
       this.uiTimer = UI_INTERVAL
       this.uiDirty = false
       this.refreshTags(it, holder, stuck)
+    }
+    // Who is talking (#852): flagged every frame so the mark follows speech, not the slower word refresh.
+    if (this.voice?.anySpeaking || this.tagsSpoke) {
+      let any = false
+      for (const tag of this.tagList) {
+        const on = !tag.bot && this.voice?.isSpeaking(Number(tag.id)) === true
+        tag.speaking = on
+        any ||= on
+      }
+      this.tagsSpoke = any
     }
     // Tags still follow their vehicles every frame; only their words wait.
     this.tags.update(this.tagList)
@@ -1498,7 +1643,7 @@ export class NetClient implements System {
         // Heading from the forward (-Z) axis: atan2(-fx, -fz).
         const fx = -2 * (q.x * q.z + q.w * q.y)
         const fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
-        list.push({ x: p.x, z: p.z, heading: Math.atan2(-fx, -fz), color: vehicle.colors.body, accent: vehicle.colors.accent, kind: isBotId(id) ? 'bot' : 'person', zorbed: vehicle.zorbed, it: Boolean(it) && id === it })
+        list.push({ x: p.x, z: p.z, heading: Math.atan2(-fx, -fz), color: vehicle.colors.body, accent: vehicle.colors.accent, kind: isBotId(id) ? 'bot' : 'person', zorbed: vehicle.zorbed, it: Boolean(it) && id === it, speaking: this.voice?.isSpeaking(id) === true })
       }
       for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle)
       // The bots this client simulates (the host's, or everyone's offline) are not remotes.
@@ -1547,6 +1692,10 @@ export class NetClient implements System {
 
   /** Compute the zone from the terrain; the host tells the room; everyone draws it. */
   private updateHill(dt: number, koth: boolean): void {
+    if (this.outsideWorld) {
+      this.hill.setZone(null)
+      return
+    }
     this.zoneTimer -= dt
     if (koth && this.zoneTimer <= 0) {
       this.zoneTimer = 1
@@ -1580,13 +1729,23 @@ export class NetClient implements System {
     this.offRescue()
     this.resetGear()
     this.raceBridge.disconnect()
+    if (this.bots && this.bots.onBotBeforeSwap === this.handleBotBeforeSwap) this.bots.onBotBeforeSwap = undefined
+    this.bots?.setCreatureTow?.(null)
     this.bots?.setGear?.(null)
     this.bots?.setPlayerCount?.(1)
     for (const controller of this.botGear.values()) controller.dispose()
     this.botGear.clear()
     this.remoteCharges.dispose()
+    this.portals?.dispose()
     this.closeRoom()
     this.heartbeat.stop()
+    this.shoves?.clear()
+    this.botRams?.reset()
+    this.struck?.clear()
+    this.hitAt?.clear()
+    this.botShotAt?.clear()
+    this.remoteTints?.clear()
+    if (this.flares) this.flares.length = 0
     for (const id of [...this.remotes.keys()]) this.removeRemote(id)
     this.finishRemoteDepartures()
     this.tags.dispose()
@@ -1672,7 +1831,7 @@ export class NetClient implements System {
 
   /**
    * The sever rule (the owner's, 19 November 2026): hitting a player who is grappling you with
-   * another weapon severs their cord. The room drops the cord for everyone; here the grappler
+   * other gear severs their cord. The room drops the cord for everyone; here the grappler
    * (us, or a bot we run as host) lets go with the reason, and a bot's cord severed by a person
    * counts toward that person's "stop" in a play, as breaking free does.
    */
@@ -1720,11 +1879,37 @@ export class NetClient implements System {
     return c ? { flying: Boolean(c.hook), to: c.hook ? null : c.to } : null
   }
 
+  private readonly creatureTowHooks: CreatureTowHooks = {
+    tryTow: (vehicle, tail) => {
+      const local = !this.connected && this.localAfterFull && this.bots?.remote === false
+      if ((!this.isHost && !local) || this.mode !== MODE_EXPLORE || materializing(vehicle)) return null
+      const id = this.vehicleIdOfBody(vehicle.body.handle)
+      if (id === null || !isBotId(id) || this.creatureGearVehicle(id) !== vehicle) return null
+      let gear = this.botGear.get(id)
+      if (gear?.active || [...this.botGear.values()].filter(controller => controller.active).length >= 2) return null
+      if (!gear) {
+        if (this.isHost) this.sendBot(id, vehicle)
+        gear = this.makeBotGear(id, vehicle)
+        this.botGear.set(id, gear)
+      }
+      return gear.tryCreatureTow(tail)
+    },
+  }
+
+  private creatureGearVehicle(id: number): Vehicle | undefined {
+    if (this.isHost) return this.vehicleOf(id)
+    if (this.connected || !this.localAfterFull || this.bots?.remote !== false) return undefined
+    const bot = this.bots.vehicles[id - BOT_ID_BASE]
+    return bot && bodyAlive(this.ctx.game.world, bot) ? bot : undefined
+  }
+
   private makeBotGear(id: number, vehicle: Vehicle): BotGear {
     return new BotGear(this.ctx.game, id, vehicle, {
       surface: this.grappleSurface,
-      vehicleOf: id => this.vehicleOf(id), vehicleIds: () => this.vehicleIds(),
-      idOfBody: h => this.vehicleIdOfBody(h), owns: id => this.ownsVehicle(id),
+      vehicleOf: actor => actor === id ? this.creatureGearVehicle(actor) : this.vehicleOf(actor),
+      vehicleIds: () => this.vehicleIds(),
+      idOfBody: h => this.vehicleIdOfBody(h),
+      owns: actor => actor === id ? this.creatureGearVehicle(actor) === vehicle : this.ownsVehicle(actor),
       lagOf: id => this.remotes.get(id)?.delay ?? 0, wrapSize: () => this.wrapSize,
       now: () => this.clock.now(), responding: id => this.remotes.get(id)?.responding ?? true,
       heldElsewhere: target => this.yoink.holderOf(target) !== null || [...this.botGear].some(([actor, g]) => actor !== id && g.yoink.holderOf(target) !== null),
@@ -1783,7 +1968,7 @@ export class NetClient implements System {
 
   private syncBotGear(): void {
     for (const [id, controller] of this.botGear) {
-      if (this.isHost && this.vehicleOf(id) === controller.vehicle) continue
+      if (this.creatureGearVehicle(id) === controller.vehicle) continue
       if (this.isHost) controller.reset()
       controller.dispose()
       this.botGear.delete(id)
@@ -1839,7 +2024,10 @@ export class NetClient implements System {
    * fireworks move with it, so a flare stays where it went up. Follows the player's vehicle
    * through a swap.
    */
-  private readonly onTileShift = ({ dx, dz }: { dx: number; dz: number }) => this.lasers.shift(dx, dz)
+  private readonly onTileShift = ({ dx, dz }: { dx: number; dz: number }) => {
+    this.lasers.shift(dx, dz)
+    this.portals?.shift(dx, dz)
+  }
   private seamVehicle: Vehicle | null = null
   private followSeam(vehicle: Vehicle): void {
     type Seamed = THREE.Object3D<VehicleObjectEvents>
@@ -1859,19 +2047,43 @@ export class NetClient implements System {
   /** Flares on the map, newest last: where Plasma Thunder burst, in the shooter's colour, until `until` (game time). */
   private readonly flares: { x: number; z: number; color: string; from: number; until: number }[] = []
 
+  /** Pending Plasma Thunder burst and crackle audio timers, cancelled on room switch, disconnect, or dispose. */
+  private readonly thunderTimers = new Set<ReturnType<typeof setTimeout>>()
+
+  private clearThunderTimers(): void {
+    if (!this.thunderTimers) return
+    for (const timer of this.thunderTimers) clearTimeout(timer)
+    this.thunderTimers.clear()
+  }
+
   /**
    * A Plasma Thunder burst seen here: its sound (a whump, then a crackle), and a flare on the
    * map for thunder.mapPing seconds, so everyone can find where it went up.
    */
   private thunderBurst(shooter: number, at: THREE.Vector3, _cause: string, delay: number): void {
+    const safeDelay = Number.isFinite(delay) && delay > 0 ? delay : 0
     const now = this.ctx.game.time, ping = thunderMapPing.value
     const color = this.vehicleOf(shooter)?.colors.body ?? '#ff3a1a'
     if (ping > 0) {
-      this.flares.push({ x: at.x, z: at.z, color, from: now + delay, until: now + delay + ping })
+      this.flares.push({ x: at.x, z: at.z, color, from: now + safeDelay, until: now + safeDelay + ping })
       if (this.flares.length > 6) this.flares.shift()
     }
-    const play = () => { this.gearCue('thunderBurst', at); setTimeout(() => this.gearCue('thunderCrackle', at), 900) }
-    if (delay > 0) setTimeout(play, delay * 1000); else play()
+    const play = () => {
+      if (this.disposed) return
+      this.gearCue('thunderBurst', at)
+      const crackleTimer = setTimeout(() => {
+        this.thunderTimers.delete(crackleTimer)
+        if (!this.disposed) this.gearCue('thunderCrackle', at)
+      }, 900)
+      this.thunderTimers.add(crackleTimer)
+    }
+    if (safeDelay > 0) {
+      const burstTimer = setTimeout(() => {
+        this.thunderTimers.delete(burstTimer)
+        play()
+      }, safeDelay * 1000)
+      this.thunderTimers.add(burstTimer)
+    } else play()
   }
 
   private ownsVehicle(id: number): boolean {
@@ -1914,16 +2126,31 @@ export class NetClient implements System {
     if (host === this.wasHost) return
     this.wasHost = host
     if (!host) {
-      for (const controller of this.botGear.values()) controller.dispose()
-      this.botGear.clear()
+      if (this.botGear) {
+        for (const controller of this.botGear.values()) controller.dispose()
+        this.botGear.clear()
+      }
+      this.botRams?.reset()
+      if (this.bots) this.bots.remote = true
+      this.syncBotPlayerCount()
+      this.botKinds.clear()
+      return
     }
-    if (this.bots) this.bots.remote = !host
+    // Take over: drop our replicas (and any still-dissolving departures) of the old host's bots
+    // first so pooled bot vehicles return to BotManager before it starts simulating.
+    for (const [id] of [...this.remotes]) if (isBotId(id)) this.removeRemote(id)
+    if (this.departing) {
+      for (const [id, departure] of [...this.departing]) {
+        if (!isBotId(id)) continue
+        try { this.ctx.cancelRemoteDeparture?.(departure.vehicle) }
+        catch (error) { console.warn('Remote departure cancellation failed', error) }
+        finally { departure.finish() }
+      }
+    }
+    if (this.bots) this.bots.remote = false
     this.syncBotPlayerCount()
     // A new host, or a new connection, must announce its bots' kinds afresh.
     this.botKinds.clear()
-    if (!host) return
-    // Take over: drop our replicas of the old host's bots; our own manager simulates them now.
-    for (const [id] of [...this.remotes]) if (isBotId(id)) this.removeRemote(id)
     if (this.bots?.vehicles.length) this.event('You are host: simulating bots')
   }
 
@@ -1996,7 +2223,7 @@ export class NetClient implements System {
     this.botMatchKey = key
     this.botMatchIt = it
     if (!on) bots.setMatch(null)
-    else if (koth) bots.setMatch({ mode: 'hill', zone: zone ? hillHold(zone, this.ctx.player.body.translation()) : null, ring: zone, holder })
+    else if (koth) bots.setMatch({ mode: 'hill', zone: zone ? hillHold(zone, this.ctx.player.body.translation(), this.wrapSize) : null, ring: zone, holder })
     else bots.setMatch({ mode: 'tag', it })
   }
 
@@ -2029,24 +2256,39 @@ export class NetClient implements System {
 
   /** The vehicle kind last announced to the room for each of our bots, by bot id. */
   private readonly botKinds = new Map<number, string>()
+  private lastPlayerTeleportSeq = 0
+  private lastBotTeleportSeq?: WeakMap<Vehicle, number>
+  private forcedBotTeleport?: WeakSet<Vehicle>
 
   private vehicleState(vehicle: Vehicle) {
-    return { ...vehicle.getState(), hoverSub: vehicle.kind === 'hovercraft' && vehicle.wingsOpen && !vehicle.zorbed }
+    // One spare state bit, read by kind: the hovercraft's submarine mode, a rider's wave (#889).
+    const kindBit = vehicle.kind === 'hovercraft' ? vehicle.wingsOpen : vehicle.kind === 'rey' && vehicle.waving
+    return { ...vehicle.getState(), hoverSub: kindBit && !vehicle.zorbed }
   }
 
   private sendState(): void {
+    const seq = this.ctx.player.teleportSeq ?? 0
+    const teleported = seq !== (this.lastPlayerTeleportSeq ?? 0)
+    this.lastPlayerTeleportSeq = seq
     const s = this.vehicleState(this.ctx.player)
-    this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p) }) as Uint8Array<ArrayBuffer>)
+    this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), ...(teleported ? { teleported: true } : {}) }) as Uint8Array<ArrayBuffer>)
     this.stats.statesSent++
   }
 
+  /** Hold bot-leave briefly for requested slots during a same-world terrain rebuild (e.g. quality step). */
+  private botRefillUntil = 0
+
   private sendBots(): void {
     const live = liveBots(this.bots?.vehicles ?? [], this.ctx.game.world)
+    const refilling = this.botRefillUntil > 0 && performance.now() < this.botRefillUntil
+    const requested = refilling ? Math.max(0, this.bots?.requested ?? 0) : 0
+    if (refilling && live.length >= requested) this.botRefillUntil = 0
     // A bot announced before and not simulated now has gone: tell the room at once, after its
     // last state on the same ordered socket, so everyone drops it within a round trip rather
     // than when the room's 5 s expiry notices (an older room ignores this and still does that).
     for (const id of [...this.botKinds.keys()]) {
       if (live.some(([live]) => live === id)) continue
+      if (refilling && id - BOT_ID_BASE < requested) continue
       this.botKinds.delete(id)
       this.send({ type: 'bot-leave', bot: id })
     }
@@ -2060,14 +2302,22 @@ export class NetClient implements System {
     if (this.botKinds.get(id) !== bot.kind) {
       this.botKinds.set(id, bot.kind)
       // With its personality, so every screen can show it (only this host can know it: the seed is local).
-      const traits = this.ctx.bots?.traitsOf?.(id - BOT_ID_BASE)
+      const traits = this.bots?.traitsOf?.(id - BOT_ID_BASE)
       this.send({ type: 'bot', id, kind: bot.kind, ...(traits ? { traits } : {}) })
     }
-    if (bot.state) this.conn.send(encodeState(this.botWireOf(id, t, bot)) as Uint8Array<ArrayBuffer>)
-    else {
+    const seq = bot.teleportSeq ?? 0
+    const seqMap = this.lastBotTeleportSeq ??= new WeakMap()
+    const prevSeq = seqMap.get(bot)
+    const teleported = Boolean(this.forcedBotTeleport?.delete(bot)) || (prevSeq !== undefined && seq !== prevSeq)
+    seqMap.set(bot, seq)
+    if (bot.state) {
+      const m = this.botWireOf(id, t, bot)
+      m.teleported = teleported
+      this.conn.send(encodeState(m) as Uint8Array<ArrayBuffer>)
+    } else {
       // A stand-in with no body snapshot: the state as the vehicle reports it.
       const s = this.vehicleState(bot)
-      this.conn.send(encodeState({ id, t, ...s, p: this.canonical(s.p), bot: true }) as Uint8Array<ArrayBuffer>)
+      this.conn.send(encodeState({ id, t, ...s, p: this.canonical(s.p), bot: true, ...(teleported ? { teleported: true } : {}) }) as Uint8Array<ArrayBuffer>)
     }
     this.stats.botStatesSent++
   }
@@ -2110,6 +2360,7 @@ export class NetClient implements System {
         // The pads the bot manager itself uses (BotBrain): one past the bot's index.
         const s = this.ctx.terrain.spawnPoint(id - BOT_ID_BASE + 1)
         bot.teleport(s.position, s.heading)
+        ;(this.forcedBotTeleport ??= new WeakSet()).add(bot)
       }
     }
   }
@@ -2222,8 +2473,11 @@ export class NetClient implements System {
     origin: (): number => -this.ctx.terrain.size / 2,
   }
 
-  /** The terrain's height, as remote vehicles use it to stay out of the hills. */
-  private readonly groundAt = (x: number, z: number): number => this.ctx.terrain.heightAt(x, z)
+  /** The terrain's support height below a remote vehicle, honouring #705 real-cut cavern floors. */
+  private readonly groundAt = (x: number, z: number, y?: number): number => {
+    const t = this.ctx.terrain
+    return y !== undefined && t.supportBelow ? t.supportBelow(x, y, z) : t.heightAt(x, z)
+  }
 
   /** Side of the wrapping world in metres, or 0 when the world does not wrap. */
   private get wrapSize(): number {
@@ -2276,7 +2530,10 @@ export class NetClient implements System {
     // A player's copy also gets the push we would have given it, in case its own screen
     // never sees the contact. Bots are pushed where they are simulated.
     const o = other.body.translation()
-    const push = remote && !isBotId(id) ? shoveFor([p.x, p.y, p.z], [o.x, o.y, o.z], this.preVel, remote.sample.v as [number, number, number]) : null
+    const size = this.wrapSize
+    const ox = size > 0 ? nearestImage(o.x, p.x, size) : o.x
+    const oz = size > 0 ? nearestImage(o.z, p.z, size) : o.z
+    const push = remote && !isBotId(id) ? shoveFor([p.x, p.y, p.z], [ox, o.y, oz], this.preVel, remote.sample.v as [number, number, number]) : null
     if (push) this.send({ type: 'ram', other: id, push })
     else if (this.game.mode === MODE_KOTH || this.game.it === this.id || this.game.it === id) this.send({ type: 'ram', other: id })
   }
@@ -2293,14 +2550,18 @@ export class NetClient implements System {
       try { this.ctx.cancelRemoteDeparture?.(old.vehicle) } finally { old.finish() }
     }
     // Bot replicas follow the host's roster regardless of the local bot manager's quality cap.
-    const vehicle = this.makeReplica(info, new THREE.Vector3(...s.p))
+    const wrap = this.wrapSize
+    const local = wrap > 0 ? this.ctx.player?.body?.translation?.() : null
+    const sx = wrap > 0 && local ? nearestImage(s.p[0], local.x, wrap) : s.p[0]
+    const sz = wrap > 0 && local ? nearestImage(s.p[2], local.z, wrap) : s.p[2]
+    const vehicle = this.makeReplica(info, new THREE.Vector3(sx, s.p[1], sz))
     vehicle.isLocal = false
     vehicle.body.setRotation({ x: s.q[0], y: s.q[1], z: s.q[2], w: s.q[3] }, true)
     this.ctx.game.add(vehicle)
     const [body, accent] = isBotId(info.id) ? botColors(info.id - BOT_ID_BASE) : info.colors
     ;(vehicle as VehicleExtras).setColors?.(body, accent, info.trim ?? DEFAULT_TRIM)
     const r = new RemotePlayer(info, vehicle)
-    r.wrapSize = this.wrapSize
+    r.wrapSize = wrap
     r.groundAt = this.groundAt
     r.disposeEffects = this.attachEffects(vehicle)
     this.remotes.set(info.id, r)
@@ -2309,7 +2570,7 @@ export class NetClient implements System {
     // A paced arrival is heard when it is shown, with its cloud.
     if (!this.arrivals?.isWaiting(info.id)) {
       this.ctx.onRemoteArrival?.(vehicle)
-      this.ctx.audio?.play('materialize', { x: s.p[0], y: s.p[1], z: s.p[2] })
+      this.ctx.audio?.play('materialize', { x: sx, y: s.p[1], z: sz })
     }
     return r
   }
@@ -2319,6 +2580,11 @@ export class NetClient implements System {
     const r = this.remotes.get(id)
     if (!r) return
     this.remotes.delete(id)
+    this.struck?.delete(id)
+    this.hitAt?.delete(id)
+    this.botShotAt?.delete(id)
+    this.remoteTints?.delete(id)
+    this.shoves?.remove(id)
     r.releasePose()
     // A remote never shown (still compiling in RemoteArrivals) has nothing to depart from.
     if (this.arrivals?.isWaiting(id)) depart = false
@@ -2327,6 +2593,7 @@ export class NetClient implements System {
     this.bungee.forget(id)
     this.yoink.forget(id)
     this.pesters.forget(id)
+    this.portals?.forgetOwner(id)
     r.disposeEffects()
     if (!r.owned) return
     let leaving: Promise<void> | void = undefined
@@ -2393,6 +2660,7 @@ export class NetClient implements System {
     const r = this.remotes.get(info.id)
     if (!r) return
     r.info = info
+    r.vehicle.name = info.name
     const extras = r.vehicle as VehicleExtras
     if (r.owned && needsRebuild(extras.kind, info.kind, extras.config, info.vcfg)) {
       const t = r.vehicle.body.translation()
@@ -2408,9 +2676,17 @@ export class NetClient implements System {
       const next = new RemotePlayer(info, v)
       next.wrapSize = this.wrapSize
       next.groundAt = this.groundAt
-      next.clearance = r.clearance
+      if (extras.kind === info.kind) next.clearance = r.clearance
+      if (Number.isFinite(r.delay)) next.delay = r.delay
+      if (Number.isFinite(r.lastPushedAt)) next.lastPushedAt = r.lastPushedAt
+      if (Number.isFinite(r.lastContactAt)) next.lastContactAt = r.lastContactAt
+      if (Number.isFinite(r.lastRamSent)) next.lastRamSent = r.lastRamSent
+      if (typeof r.paused === 'boolean') next.paused = r.paused
+      if (typeof r.responding === 'boolean') next.responding = r.responding
       next.disposeEffects = this.attachEffects(v)
-      for (const s of [...r.buffer.states].reverse()) next.buffer.push(s, s.t, netSendRate.value)
+      for (const s of [...r.buffer.states].reverse()) next.buffer.push(s, s.t, netSendRate.value, false)
+      next.buffer.copyTimingFrom(r.buffer as never)
+      this.remoteTints?.delete(info.id)
       this.remotes.set(info.id, next)
       const [body, accent] = isBotId(info.id) ? botColors(info.id - BOT_ID_BASE) : info.colors
       ;(v as VehicleExtras).setColors?.(body, accent, info.trim ?? DEFAULT_TRIM)
@@ -2436,6 +2712,8 @@ export class NetClient implements System {
     // under the same gear systems: a cord anchored in the old ground would hang in the new
     // sky, and a carry or shot would continue in a world it never belonged to.
     this.pendingPadStack = null
+    this.shoves?.clear()
+    if (this.flares) this.flares.length = 0
     this.resetGear()
     // Re-seated on the new ground: a stuck state from before is void (noticed afresh if it
     // is still in the lava), so the room counts the player on the hill again meanwhile.
@@ -2445,6 +2723,9 @@ export class NetClient implements System {
     this.zoneTimer = 0
     this.localZoneKey = ''
     const entered = this.enteredWorld()
+    // Same-world rebuilds (such as graphics quality steps) temporarily respawn local bots onto the
+    // new ground; keep requested slots alive on the server so room trait/kind overrides survive.
+    this.botRefillUntil = entered ? 0 : performance.now() + 4500
     // A different world: our pad. The same world rebuilt: where we are (seatAfterRebuild).
     if (this.everWelcomed) seatAfterRebuild(this.ctx.player, this.ctx.terrain, entered, this.slot)
     const h = (x: number, z: number) => this.ctx.terrain.heightAt(x, z)
@@ -2487,6 +2768,8 @@ export class NetClient implements System {
       return
     }
     const s = this.vehicleState(this.ctx.player)
+    // A wave's timer runs in the physics step, which a pause stops: a paused rider is not waving (#889).
+    if (this.ctx.player.kind === 'rey') s.hoverSub = false
     this.conn.send(encodeState({ id: 0, t: this.clock.now(), ...s, p: this.canonical(s.p), v: [0, 0, 0], w: [0, 0, 0], paused: true, userPaused: this.pauseReason === 'user' }) as Uint8Array<ArrayBuffer>)
     this.stats.heartbeats++
   }
@@ -2644,6 +2927,13 @@ export class NetClient implements System {
         this.raceBridge.receive(msg.race)
         break
       case 'welcome': {
+        const sierraWelcome = msg.params['terrain.kind'] === KIND_ALPINE && msg.params['terrain.alpineAscent'] === 1
+          && msg.params['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
+        if (this.offeredSierra && msg.alpineRelief4 !== true && !sierraWelcome) {
+          this.stopExactJoin('This server needs an update to open this Alpine world.')
+          reloadForNewProtocol()
+          break
+        }
         const room = this.ctx.room
         if (createdPublicRoom(room)) {
           if (msg.room !== room) {
@@ -2658,6 +2948,8 @@ export class NetClient implements System {
         // Bot-on-bot rams are reported only to a room that says it understands them.
         this.botRams.enabled = msg.botRams === true
         this.roomChargeAim = msg.chargeAim === true
+        this.roomCreatures = Array.isArray(msg.creatures)
+        resetCreatureEvents((msg.creatures ?? []).flatMap(raw => decodeCreatureEvent(raw) ?? []))
         this.roomCanReport = msg.canReport === true
         this.uiDirty = true
         this.chargeAim.reset()
@@ -2694,16 +2986,26 @@ export class NetClient implements System {
         // spawns, and onTerrainRegenerated seats us on the new ground.
         // The room's world replaces ours entirely, gaps included; see applyRoomWorld.
         applyRoomWorld(msg.params)
+        this.roomPortals = msg.portalSync === true
+        this.portals?.clearAll()
+        if (Array.isArray(msg.portals)) {
+          for (const entry of msg.portals) {
+            this.portals?.applyRemote(entry.from, { slot: entry.slot, p: entry.p, n: entry.n, up: entry.up })
+          }
+        }
+        this.ctx.proposeAlpineCreation = false
         this.mapTimer = 0
         if (this.everWelcomed && !this.welcomed) this.sessionRejoins++
         try { this.ctx.onWelcome?.() } catch (error) { console.error('Mira: the welcome hook failed', error) }
         this.welcomed = true
         this.syncBotPlayerCount()
-        if (msg.voice) void this.enterVoiceRoom(msg.id)
+        if (msg.voice) void this.enterVoiceRoom(msg.id, msg.room)
         else this.leaveVoiceRoom()
         this.raceBridge.receive(msg.race ?? null)
         this.raceBridge.update()
         this.botKinds.clear()
+        this.updateBotRole()
+        this.applyHostBotOverrides()
         this.bounds.slot = msg.slot
         if (this.arrivalSpawnNeeded && this.ctx.terrain.ready !== false) this.placeArrivalAfterWelcome()
         this.everWelcomed = true
@@ -2751,6 +3053,10 @@ export class NetClient implements System {
         this.players.delete(msg.id)
         this.syncBotPlayerCount()
         this.removeRemote(msg.id, true)
+        if (this.pendingPadStack?.expected.delete(msg.id)) {
+          this.pendingPadStack.seen.delete(msg.id)
+          if (this.pendingPadStack.seen.size >= this.pendingPadStack.expected.size) this.finishPadStack()
+        }
         break
       case 'param':
         longFrames.event('network.param')
@@ -2760,14 +3066,20 @@ export class NetClient implements System {
         break
       case 'fire':
         if (this.players.has(msg.from)) {
-          if (msg.shot.k === 'pester') this.pesters.spawn(msg.from, this.nearShot(msg.shot), this.clock.now() - msg.shot.t)
-          else this.lasers.spawn(msg.from, this.nearShot(msg.shot), this.clock.now() - msg.shot.t)
-          if (msg.shot.k === 'pester') { const [x, y, z] = msg.shot.o; this.ctx.audio?.play('laserShot', { x, y, z }) }
-          else this.shotSound(msg.shot.o, false)
+          const near = this.nearShot(msg.shot)
+          if (msg.shot.k === 'pester') this.pesters.spawn(msg.from, near, this.clock.now() - msg.shot.t)
+          else this.lasers.spawn(msg.from, near, this.clock.now() - msg.shot.t)
+          if (msg.shot.k === 'pester') { const [x, y, z] = near.o; this.ctx.audio?.play('laserShot', { x, y, z }) }
+          else this.shotSound(near.o, false)
           // The bolt is away: its charge is over, whether or not its "ended" has arrived yet.
           if (msg.shot.k === 'red') this.remoteCharges.end(msg.from)
         }
         break
+      case 'creature': {
+        const e = decodeCreatureEvent(msg.e)
+        if (e) receiveCreatureEvent(e)
+        break
+      }
       case 'charge':
         // Our own bots' charges are drawn by their own gear here.
         if (msg.from !== this.id && this.players.has(msg.from) && !this.botGear.has(msg.from)) this.remoteCharges.apply(msg.from, msg.c)
@@ -2778,6 +3090,9 @@ export class NetClient implements System {
       case 'yoink':
         if (this.players.has(msg.from)) (this.botGear.get(msg.from)?.yoink ?? this.yoink).applyRemote(msg.from, msg.y)
         if (msg.y.s === 'grab' || msg.y.s === 'fling') this.onStruck(msg.y.to, msg.from)
+        break
+      case 'portal':
+        if (msg.from !== this.id && this.players.has(msg.from)) this.portals?.applyRemote(msg.from, msg.portal)
         break
       case 'unhook':
         // The player our cord (or our bot's) is tied to asked to be let go. The room checked it.
@@ -2804,8 +3119,9 @@ export class NetClient implements System {
         break
       }
       case 'detonated': {
-        const size = this.wrapSize, me = this.ctx.player.body.translation()
         const [x, y, z] = msg.at
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) break
+        const size = this.wrapSize, me = this.ctx.player.body.translation()
         const at = new THREE.Vector3(size > 0 ? nearestImage(x, me.x, size) : x, y, size > 0 ? nearestImage(z, me.z, size) : z)
         this.lasers.detonated(msg.shooter, msg.shot, at, msg.cause)
         break
@@ -2829,6 +3145,8 @@ export class NetClient implements System {
         longFrames.event('network.reset')
         // Defaults for whatever the server does not know, then the room's values.
         applyRoomWorld(msg.params)
+        // The room forgot the old world's animal trips with it.
+        resetCreatureEvents()
         this.zoneTimer = 0
         this.mapTimer = 0
         this.onGame({ type: 'game', game: msg.game })
@@ -2867,12 +3185,18 @@ export class NetClient implements System {
         }
         break
       }
+      case 'release':
+        // This build is not the release the server runs, so the room holds only players on this
+        // build (#836). The update notice says so and offers the reload (ui/updates/UpdateNotice.ts).
+        if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('mira:off-release', { detail: { current: msg.current } }))
+        break
       case 'error':
         if (msg.message === 'busy' || msg.message === 'room unavailable') break
         if (msg.message === 'room is full') {
           if (isDefaultRoom(this.ctx.room) && this.overflowRetries < 2) {
             const base = canonicalRoom(this.ctx.room)
-            this.refusedRoom = (msg as { room?: string }).room ?? this.assignedRoom ?? base
+            // Overflow rooms always include msg.room (server/room.ts); an omitted room means the base room refused.
+            this.refusedRoom = (msg as { room?: string }).room ?? base
             this.assignedRoom = null
             this.clearAssignedSeat(base)
             this.overflowRetries++
@@ -2949,8 +3273,8 @@ export class NetClient implements System {
     if (!this.moderation(bot).ok || !isBotId(bot)) return false
     const kind = cleanBotKind(rawKind)
     if (!kind) return false
-    const swapped = this.ctx.bots?.setBotKind?.(bot - BOT_ID_BASE, kind) ?? false
-    if (!swapped && this.ctx.bots?.setBotKind) return false
+    const swapped = this.bots?.setBotKind?.(bot - BOT_ID_BASE, kind) ?? false
+    if (!swapped && this.bots?.setBotKind) return false
     this.botKindOverrides.set(bot, kind)
     this.botKinds.set(bot, kind)
     const info = this.players.get(bot)
@@ -2970,7 +3294,12 @@ export class NetClient implements System {
   /** One bot's overrides: kept for display, and applied to its mind where this client simulates it. */
   private applyBotTraits(bot: number, traits: BotTraits): void {
     this.botTraits.set(bot, traits)
-    if (this.isHost) this.ctx.bots?.setBotTraits?.(bot - BOT_ID_BASE, traits)
+    const info = this.players.get(bot)
+    if (info && (info.nature || Object.keys(traits).length)) {
+      info.traits = { ...info.nature, ...traits }
+      this.uiDirty = true
+    }
+    if (this.isHost) this.bots?.setBotTraits?.(bot - BOT_ID_BASE, traits)
   }
   /** One bot's vehicle override: kept across hosts and applied immediately when simulating. */
   private applyBotKindOverride(bot: number, kind: BotVehicleKind): void {
@@ -2978,8 +3307,17 @@ export class NetClient implements System {
     const info = this.players.get(bot)
     if (info && info.kind !== kind) { info.kind = kind; this.uiDirty = true }
     if (this.isHost) {
-      this.ctx.bots?.applyBotKindOverride?.(bot - BOT_ID_BASE, kind)
+      this.bots?.applyBotKindOverride?.(bot - BOT_ID_BASE, kind)
       this.botKinds.set(bot, kind)
+    }
+  }
+  /** Apply the room's stored bot overrides once this client holds host authority. */
+  private applyHostBotOverrides(): void {
+    if (!this.isHost) return
+    for (const [id, traits] of this.botTraits) this.bots?.setBotTraits?.(id - BOT_ID_BASE, traits)
+    for (const [id, kind] of this.botKindOverrides) {
+      this.bots?.applyBotKindOverride?.(id - BOT_ID_BASE, kind)
+      this.botKinds.set(id, kind)
     }
   }
   /** Ejected, or turned away as banished: no reconnecting, and the UI takes it from here. */
@@ -2995,6 +3333,7 @@ export class NetClient implements System {
     if (msg.game.host !== before.host) this.hostTerm++
     this.game = normalizeGame(msg.game)
     msg.game = this.game
+    if (msg.game.host !== before.host) this.updateBotRole()
     for (const [id, score] of Object.entries(msg.game.scores)) {
       const p = this.players.get(Number(id))
       if (p) p.score = score
@@ -3019,17 +3358,14 @@ export class NetClient implements System {
         else if (!msg.reason) this.event('You are now the host of this world.')
         try { this.ctx.onHostChange?.(msg.actor ?? 0, msg.from, msg.reason) } catch (error) { console.error('Mira: the host change hook failed', error) }
         // The room's bot overrides outlast the host: the new host's bots take them on.
-        if (msg.actor === this.id) {
-          for (const [id, traits] of this.botTraits) this.ctx.bots?.setBotTraits?.(id - BOT_ID_BASE, traits)
-          for (const [id, kind] of this.botKindOverrides) this.ctx.bots?.applyBotKindOverride?.(id - BOT_ID_BASE, kind)
-        }
+        if (msg.actor === this.id) this.applyHostBotOverrides()
         break
       }
       case 'mute': this.event(msg.muted ? `${b} was muted for everyone` : `${b} can be heard again`); break
       case 'eject':
         this.event(`${b} was ejected from this world`)
         // The host's simulation drops that very bot (the room has already lowered the count).
-        if (msg.target !== undefined && isBotId(msg.target) && this.isHost) this.ctx.bots?.ejectBot?.(msg.target - BOT_ID_BASE)
+        if (msg.target !== undefined && isBotId(msg.target) && this.isHost) this.bots?.ejectBot?.(msg.target - BOT_ID_BASE)
         break
       case 'mode': this.event(msg.game.mode === MODE_KOTH ? 'King of the Hill: get to the rim and hold it' : msg.game.mode === MODE_TAG ? 'Tag: ram or beam whoever is it' : 'Explore: no game running'); break
       case 'capture': this.event(`${a} ${msg.actor === this.id ? 'hold' : 'holds'} the hill`); break
@@ -3112,11 +3448,18 @@ export class NetClient implements System {
 
   private onDisconnect(retrying = true): void {
     this.leaveVoiceRoom()
+    this.chat?.clearPendingEcho()
+    this.pendingPadStack = null
     if (this.welcomed && retrying) this.sessionDrops++
     this.hostThroughDrop = retrying && this.wasHost
     if (retrying) { try { this.noteDrop() } catch { /* diagnostics only */ } }
     // A reconnect is a new connection: our bots' kinds are announced to the room afresh.
     this.botKinds.clear()
+    this.shoves?.clear()
+    this.botRams?.reset()
+    this.struck?.clear()
+    this.botShotAt?.clear()
+    this.remoteTints?.clear()
     this.helloSent = false
     // The room drops our cord and carry when it loses us; drop everything here too, since a
     // reconnect may land in a world that has changed meanwhile. The connection's own state

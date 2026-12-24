@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { retire } from '../../core/retire'
 import { MK2_EYE, MK2_FITTINGS, SHIPPED_JET } from './shipped'
 import { JetPlume } from './JetPlume'
 import { NextJet } from './NextJet'
@@ -51,6 +52,7 @@ export class GameJet {
   private level: Level = 0
   private lastShownLevel = -1
   private lastShownPose = -1
+  private lampLevel = 0
   private gear = 0
   private throttle = 0
   /**
@@ -82,8 +84,9 @@ export class GameJet {
   /** Close model: full cockpit, animated gear and vectoring petals. Built on first use. */
   get near(): NextJet {
     if (!this.nearModel) {
-      const jet = this.nearModel = new NextJet(this.design, .6, { glow: false, tail: this.foldable })
+      const jet = this.nearModel = new NextJet(this.design, .6, { glow: false, tail: this.foldable, ribbon: true })
       jet.optimize()
+      jet.setHeadlampLevel(this.lampLevel)
       this.adopt(jet)
     }
     return this.nearModel
@@ -149,6 +152,12 @@ export class GameJet {
     this.detachDetail = registerVehicleDetail(this.object, (distance, remote) => this.setLevel(detailLevel(distance, remote, this.level)))
   }
 
+  setHeadlampLevel(level: number): void {
+    const safeLevel = Number.isFinite(level) ? Math.max(0, level) : 0
+    this.lampLevel = safeLevel
+    this.nearModel?.setHeadlampLevel(safeLevel)
+  }
+
   setLevel(level: Level): void {
     if (level === this.level && this.lastShownLevel === level) return
     this.level = level
@@ -166,7 +175,12 @@ export class GameJet {
    *   eases it). Only a foldable jet shows it.
    */
   update(gear: number, throttle: number, controls?: THREE.Vector3, hover = gear >= .5, dt?: number, grounded = false, wash?: { pitch: number; rollYaw: number; lift: number; submerged?: boolean }, repulsorLoad = 0, tailFold = 0): void {
-    this.gear = gear; this.throttle = throttle; this.fold = this.foldable ? tailFold : 0
+    const safeGear = Number.isFinite(gear) ? Math.max(0, Math.min(1, gear)) : 0
+    const safeThrottle = Number.isFinite(throttle) ? Math.max(0, Math.min(1, throttle)) : 0
+    const safeFold = Number.isFinite(tailFold) ? Math.max(0, Math.min(1, tailFold)) : 0
+    const safeDt = dt === undefined ? undefined : (Number.isFinite(dt) && dt > 0 ? Math.min(dt, .1) : 0)
+    const safeLoad = Number.isFinite(repulsorLoad) ? Math.max(0, repulsorLoad) : 0
+    this.gear = safeGear; this.throttle = safeThrottle; this.fold = this.foldable ? safeFold : 0
     this.stowFarRing = !!wash?.submerged && this.fold >= .5
     if (hover) {
       if (this.controls.x !== 0 || this.controls.y !== 0 || this.controls.z !== 0) this.controls.set(0, 0, 0)
@@ -176,45 +190,54 @@ export class GameJet {
       if (s2.x !== 0 || s2.v !== 0) { s2.x = 0; s2.v = 0 }
       if (this.steered.x !== 0 || this.steered.y !== 0 || this.steered.z !== 0) this.steered.set(0, 0, 0)
     } else {
-      if (controls) this.controls.copy(controls)
-      const time = dt === undefined ? 0 : jetVectorEase.value, step = Math.max(0, Math.min(dt ?? 0, .1))
+      if (controls) {
+        this.controls.set(
+          Number.isFinite(controls.x) ? Math.max(-1, Math.min(1, controls.x)) : 0,
+          Number.isFinite(controls.y) ? Math.max(-1, Math.min(1, controls.y)) : 0,
+          Number.isFinite(controls.z) ? Math.max(-1, Math.min(1, controls.z)) : 0,
+        )
+      }
+      const time = safeDt === undefined ? 0 : jetVectorEase.value, step = safeDt ?? 0
       this.steered.set(
         criticalEase(this.steering[0], this.controls.x, time, step),
         criticalEase(this.steering[1], this.controls.y, time, step),
         criticalEase(this.steering[2], this.controls.z, time, step))
     }
+    const washPitch = wash && Number.isFinite(wash.pitch) ? wash.pitch : 0
+    const washRollYaw = wash && Number.isFinite(wash.rollYaw) ? wash.rollYaw : 0
+    const washLift = wash && Number.isFinite(wash.lift) ? wash.lift : 0
     if (hover && wash?.submerged) {
-      const f0 = wash.lift - wash.pitch
+      const f0 = washLift - washPitch
       const front = f0 < 0 ? 0 : f0 > 1 ? 1 : f0
-      const rr0 = wash.lift + wash.pitch - wash.rollYaw
+      const rr0 = washLift + washPitch - washRollYaw
       const rearR = rr0 < 0 ? 0 : rr0 > 1 ? 1 : rr0
-      const rl0 = wash.lift + wash.pitch + wash.rollYaw
+      const rl0 = washLift + washPitch + washRollYaw
       const rearL = rl0 < 0 ? 0 : rl0 > 1 ? 1 : rl0
       const drive = Math.max(front, rearR, rearL)
-      this.plume.set(drive, true, dt, drive === 0, repulsorLoad)
+      this.plume.set(drive, true, safeDt, drive === 0, safeLoad)
       // Port push is relative to the common plume. A push of -1 extinguishes that pad.
       this.portPushZero = false
       this.plume.setPortPush(front - 1, rearR - 1, rearL - 1, 0, true)
     } else if (hover) {
-      const steer = wash ? Math.min(1, Math.abs(wash.pitch) * .65 + Math.abs(wash.rollYaw) * .55) : 0
-      const drive = grounded ? Math.max(throttle, steer) : Math.max(throttle, steer * .5)
-      this.plume.set(drive, true, dt, grounded, repulsorLoad)
+      const steer = wash ? Math.min(1, Math.abs(washPitch) * .65 + Math.abs(washRollYaw) * .55) : 0
+      const drive = grounded ? Math.max(safeThrottle, steer) : Math.max(safeThrottle, steer * .5)
+      this.plume.set(drive, true, safeDt, grounded, safeLoad)
       if ((grounded && drive <= .01) || !wash) {
         if (!this.portPushZero) { this.portPushZero = true; this.plume.setPortPush(0, 0, 0, 0) }
       } else {
-        const lb0 = (wash.lift - .5) * 1.1
+        const lb0 = (washLift - .5) * 1.1
         const liftBias = lb0 < -.55 ? -.55 : lb0 > .7 ? .7 : lb0
-        const f0 = liftBias - wash.pitch * .85
+        const f0 = liftBias - washPitch * .85
         const front = f0 < -.85 ? -.85 : f0 > 1.4 ? 1.4 : f0
-        const rr0 = liftBias + wash.pitch * .8 - wash.rollYaw * .65
+        const rr0 = liftBias + washPitch * .8 - washRollYaw * .65
         const rearR = rr0 < -.85 ? -.85 : rr0 > 1.4 ? 1.4 : rr0
-        const rl0 = liftBias + wash.pitch * .8 + wash.rollYaw * .65
+        const rl0 = liftBias + washPitch * .8 + washRollYaw * .65
         const rearL = rl0 < -.85 ? -.85 : rl0 > 1.4 ? 1.4 : rl0
         this.portPushZero = false
         this.plume.setPortPush(front, rearR, rearL, 0)
       }
     } else {
-      this.plume.set(throttle, false, dt, grounded)
+      this.plume.set(safeThrottle, false, safeDt, grounded)
       if (!this.portPushZero) { this.portPushZero = true; this.plume.setPortPush(0, 0, 0, 0) }
     }
     this.show()
@@ -223,6 +246,7 @@ export class GameJet {
   /** Reset the parked model before its next arrival, including an already built hidden close model. */
   resetPose(): void {
     this.gear = this.throttle = 0
+    this.setHeadlampLevel(0)
     this.stowFarRing = false
     // A jet arrives hovering, so with its tail stowed.
     this.fold = this.foldable && Number(jetTailFold.value) > 0 ? 1 : 0
@@ -300,5 +324,7 @@ export class GameJet {
     this.mediumModels[1]?.dispose()
     this.detachFar?.(); this.detachFar = undefined
     this.farPaint.dispose()
+    this.object.removeFromParent()
+    retire(this.object)
   }
 }

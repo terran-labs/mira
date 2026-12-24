@@ -302,6 +302,15 @@ export class WhaleSharks {
   mapPositions(fi: number) {
     return familyPositions(this.lastPlan, fi, this.clock.t, this.curiousAt.get(fi) ?? null)
   }
+  /** Live physics pose, including the room's curious visit target. */
+  encounterPose(fi: number, mi: number, out: WhaleSharkPose): WhaleSharkPose | null {
+    if (!this.lastPlan.families[fi]?.members[mi]) return null
+    return whaleSharkPose(this.lastPlan, fi, mi, this.physicsTime(), out, this.curiousAt.get(fi) ?? null)
+  }
+
+  /** One extra collider interest for the host's active creature encounter. */
+  encounterInterest: { key: number; position: { x: number; y: number; z: number } } | null = null
+
   /** A copy of member `mi` of family `fi`'s pose at room time `t`, for captures and checks. */
   poseAt(fi: number, mi: number, t: number): WhaleSharkPose {
     return { ...whaleSharkPose(this.lastPlan, fi, mi, t, newPose(), null) }
@@ -337,6 +346,7 @@ export class WhaleSharks {
 
   /** Each frame: clock, levels of detail, gaze, curious visits, bubbles, breach splashes. */
   update(dt: number): void {
+    if ((this.hooks.game as { isPaused?: boolean })?.isPaused) return
     const plan = this.hooks.plan()
     if (whaleSharkBuild.value !== this.build) this.rebuildShape(whaleSharkBuild.value)
     if (plan !== this.lastPlan) {
@@ -356,7 +366,7 @@ export class WhaleSharks {
     const families = Math.min(plan.families.length, Math.round(whaleSharkDrawn.value))
     for (const m of this.lods) m.geometry.instanceCount = 0
     this.bubbles.geometry.instanceCount = 0
-    if (!families || !Number.isFinite(t)) return
+    if (!families || !Number.isFinite(t) || !Number.isFinite(eye.x + eye.y + eye.z)) return
     const near = whaleSharkNear.value, mid = whaleSharkMid.value, far = whaleSharkFar.value
     // Nearest families first.
     const order = plan.families.map((fam, fi) => {
@@ -416,33 +426,42 @@ export class WhaleSharks {
    * coming step. Called before the world steps.
    */
   fixedUpdate(dt: number): void {
+    if ((this.hooks.game as { isPaused?: boolean })?.isPaused) return
     const bodies = this.bodies
     if (!bodies) return
     const plan = this.lastPlan
     bodies.begin()
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.25, dt) : 0
     // Advance physics time by the step at the draw clock's rate; resync if it has drifted.
     if (!Number.isFinite(this.bodyT) || Math.abs(this.bodyT - this.clock.t) > 0.5) this.bodyT = this.clock.t
-    else this.bodyT += dt * this.clock.rate
+    else this.bodyT += safeDt * this.clock.rate
     // Bodies go where the shark will be at the end of this step.
-    const t = this.bodyT + dt * this.clock.rate
+    const t = this.bodyT + safeDt * this.clock.rate
     if (plan.families.length && Number.isFinite(t)) {
       const eye = this.hooks.eye(this.eyeAt)
+      if (!Number.isFinite(eye.x + eye.y + eye.z)) { bodies.end(); return }
       this.drawn.length = 0
       for (let fi = 0; fi < plan.families.length; fi++) {
         const fam = plan.families[fi]
         for (let mi = 0; mi < fam.members.length; mi++) {
           const p = whaleSharkPose(plan, fi, mi, t, this.pose, this.curiousAt.get(fi) ?? null)
           const d = Math.hypot(wrapDelta(eye.x, p.x, plan.size), p.y - eye.y, wrapDelta(eye.z, p.z, plan.size))
-          if (d < BODY_REACH) this.drawn.push({ fi, mi, dist: d })
+          const interest = this.encounterInterest
+          const forBot = interest?.key === sharkKey(fi, mi) && Math.hypot(
+            wrapDelta(interest.position.x, p.x, plan.size), p.y - interest.position.y,
+            wrapDelta(interest.position.z, p.z, plan.size),
+          ) < 40
+          if (forBot || d < BODY_REACH) this.drawn.push({ fi, mi, dist: forBot ? -1 : d })
         }
       }
       this.drawn.sort((p, q) => p.dist - q.dist || p.fi - q.fi || p.mi - q.mi)
-      for (const { fi, mi } of this.drawn) {
+      for (const { fi, mi, dist } of this.drawn) {
         const m = plan.families[fi].members[mi]
         const p = whaleSharkPose(plan, fi, mi, t, this.pose, this.curiousAt.get(fi) ?? null)
         // Bodies live at the eye's image of the shark, as the drawing does.
-        const dx = wrapDelta(eye.x, p.x, plan.size), dz = wrapDelta(eye.z, p.z, plan.size)
-        p.x = eye.x + dx; p.z = eye.z + dz
+        const image = dist === -1 ? this.encounterInterest?.position ?? eye : eye
+        const dx = wrapDelta(image.x, p.x, plan.size), dz = wrapDelta(image.z, p.z, plan.size)
+        p.x = image.x + dx; p.z = image.z + dz
         if (!bodies.place({ family: fi, member: mi, adult: m.adult, length: m.length }, p)) break
       }
     }
@@ -472,7 +491,7 @@ export class WhaleSharks {
     if (!visit || !people.length) { this.curiousAt.delete(fi); return null }
     const id = curiousPick(plan, fi, t, people.map(p => p.id))
     const who = people.find(p => p.id === id)
-    if (!who) { this.curiousAt.delete(fi); return null }
+    if (!who || !Number.isFinite(who.x + who.y + who.z)) { this.curiousAt.delete(fi); return null }
     whaleSharkPose(plan, fi, visit.member, t, this.pose, null)
     const dx = wrapDelta(this.pose.x, who.x, plan.size), dz = wrapDelta(this.pose.z, who.z, plan.size)
     if (Math.hypot(dx, dz) > CURIOUS_SEEK || who.y > plan.sea + 2) { this.curiousAt.delete(fi); return null }
@@ -490,9 +509,10 @@ export class WhaleSharks {
       return Object.assign(this.interest, c)
     }
     // Follow at most 3 m/s.
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.25, dt) : 0
     const ex = wrapDelta(cur.x, tx, plan.size), ey = who.y - cur.y, ez = wrapDelta(cur.z, tz, plan.size)
     const e = Math.hypot(ex, ey, ez)
-    const stepLen = Math.min(e, 3 * Math.max(0, dt))
+    const stepLen = Math.min(e, 3 * safeDt)
     if (e > 1e-6) { cur.x += ex / e * stepLen; cur.y += ey / e * stepLen; cur.z += ez / e * stepLen }
     return Object.assign(this.interest, cur)
   }

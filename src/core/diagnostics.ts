@@ -19,10 +19,13 @@ export interface StartupTiming {
   firstRevealMs?: number
   firstPlayableFrameMs?: number
   entryPrecompileMs?: number
+  entrySteps?: StartupPhase[]
   /** Navigation milestones read from the browser, filled in when the overlay or automation asks. */
   navigation?: { responseEndMs: number; domContentLoadedMs: number; loadEventMs: number; scripts: number; scriptBytes: number; lastScriptEndMs: number }
   backend?: string
   fallbackReason?: string
+  /** Sampled textures per fragment shader the renderer was granted (core/textureBudget.ts, #772). */
+  sampledTextures?: number
   /** Why the lobby drew the flat wordmark instead of the name in the scene (src/ui/galaxy/Galaxy.ts), if it did. */
   wordmarkFallback?: string
   /** Set when the renderer's GPU device or WebGL context was lost. */
@@ -32,11 +35,18 @@ export interface StartupTiming {
 export const startupTiming: StartupTiming = { phases: [] }
 if (typeof window !== 'undefined') (window as unknown as { miraStartup: StartupTiming }).miraStartup = startupTiming
 
+const MAX_STARTUP_PHASES = 256
+const MAX_ENTRY_STEPS = 128
+
 /** Record a phase that ran from `startMs` until now. */
 export function recordStartupPhase(name: string, startMs: number, detail?: string, end?: number): number {
-  const endMs = end ?? (typeof performance !== 'undefined' ? performance.now() : startMs)
-  startupTiming.phases.push({ name, startMs, endMs, ms: endMs - startMs, detail })
-  try { performance.measure(`mira:${name}`, { start: startMs, end: endMs, detail }) } catch { /* Older engines lack measure options. */ }
+  const safeStart = Number.isFinite(startMs) ? startMs : 0
+  const rawEnd = end ?? (typeof performance !== 'undefined' ? performance.now() : safeStart)
+  const endMs = Number.isFinite(rawEnd) ? rawEnd : safeStart
+  if (startupTiming.phases.length < MAX_STARTUP_PHASES) {
+    startupTiming.phases.push({ name, startMs: safeStart, endMs, ms: Math.max(0, endMs - safeStart), detail })
+  }
+  try { performance.measure(`mira:${name}`, { start: safeStart, end: endMs, detail }) } catch { /* Older engines lack measure options. */ }
   return endMs
 }
 
@@ -48,6 +58,7 @@ export async function timeStartup<T>(name: string, step: () => Promise<T> | T): 
 
 /** First startup terrain generation, before any room or player world changes. */
 export function recordInitialTerrainGeneration(durationMs: number): void {
+  if (!Number.isFinite(durationMs) || durationMs < 0) return
   startupTiming.initialTerrainMs ??= durationMs
 }
 
@@ -63,25 +74,49 @@ export function cancelStartupPlayRequest(): void {
   if (startupTiming.firstRevealMs !== undefined) return
   startupTiming.playRequestMs = undefined
   startupTiming.entryPrecompileMs = undefined
+  startupTiming.entrySteps = undefined
   coveredVehicleDraws.clear()
+}
+
+export type EntryStep = 'before world wait' | 'join skipped' | 'join connected' | 'join failed' | 'join timed out'
+  | 'required frame' | 'ground wait' | 'before precompile' | 'precompile setup' | 'priority' | 'fleet prefetch'
+  | 'worldPrimaryDiscovery' | 'worldDiscovery' | 'nearStaging' | 'fleetNear' | 'fleetFar' | 'alternatesDiscovery' | 'alternate discovery' | 'pipeline wait'
+  | 'startup wait' | 'priority confirmation' | 'near confirmation' | 'far confirmation' | 'world confirmation'
+  | 'world' | 'alternates' | 'final' | 'queue drain' | 'precompile exit' | 'to reveal' | 'reveal to playable'
+
+/** Partition the first Play by elapsed wall time. Async compilation can overlap
+ * several steps. Only its remaining wait belongs to the pipeline wait step. */
+export function recordEntryStep(name: EntryStep, endMs = performance.now()): void {
+  const t = startupTiming
+  if (!Number.isFinite(endMs) || t.playRequestMs === undefined || t.firstPlayableFrameMs !== undefined) return
+  if (t.firstRevealMs !== undefined && name !== 'reveal to playable') return
+  const steps = t.entrySteps ??= []
+  if (steps.length >= MAX_ENTRY_STEPS) return
+  const startMs = steps.at(-1)?.endMs ?? t.playRequestMs
+  steps.push({ name, startMs, endMs, ms: Math.max(0, endMs - startMs) })
 }
 
 /** Returns true only at the first actual fade or immediate menu close into play. */
 export function recordStartupReveal(): boolean {
   if (startupTiming.firstRevealMs !== undefined) return false
-  startupTiming.firstRevealMs = performance.now()
+  const now = performance.now()
+  recordEntryStep('to reveal', now)
+  startupTiming.firstRevealMs = now
   return true
 }
 
 export function recordStartupGameDraw(playing: boolean): void {
   const now = performance.now()
   startupTiming.firstWorldFrameMs ??= now
-  if (playing && startupTiming.playRequestMs !== undefined && startupTiming.firstRevealMs !== undefined) {
-    startupTiming.firstPlayableFrameMs ??= now
+  if (playing && startupTiming.playRequestMs !== undefined && startupTiming.firstRevealMs !== undefined
+    && startupTiming.firstPlayableFrameMs === undefined) {
+    recordEntryStep('reveal to playable', now)
+    startupTiming.firstPlayableFrameMs = now
   }
 }
 
 export function recordStartupPrecompile(durationMs: number): void {
+  if (!Number.isFinite(durationMs) || durationMs < 0) return
   if (startupTiming.playRequestMs === undefined || startupTiming.firstRevealMs !== undefined) return
   startupTiming.entryPrecompileMs ??= durationMs
 }
@@ -94,7 +129,8 @@ export function recordEntryWarmIssue(reason: WarmIssue, system?: number): void {
   warmIssues.set(reason, { count: (warmIssues.get(reason)?.count ?? 0) + 1, lastSystem: system })
 }
 
-const coveredVehicleKinds = ['buggy', 'jet', 'hovercraft', 'tank'] as const
+// A staged batch can contain several kinds. Count its submission once, under fleet.
+const coveredVehicleKinds = ['buggy', 'jet', 'hovercraft', 'tank', 'fleet'] as const
 type CoveredVehicleKind = typeof coveredVehicleKinds[number]
 const coveredVehicleDraws = new Map<CoveredVehicleKind, { count: number; ms: number }>()
 
@@ -142,6 +178,10 @@ export function startupReportLines(): string[] {
     `Play to first reveal ${ms(since(t.firstRevealMs, t.playRequestMs))}`,
     `Play to first playable frame submitted ${ms(since(t.firstPlayableFrameMs, t.playRequestMs))}`,
   )
+  if (t.entrySteps?.length) {
+    lines.push('First Play steps in order (vehicle draws included)')
+    for (const step of t.entrySteps) lines.push(`${step.name} ${ms(step.ms)}`)
+  }
   const fixedPhases = new Map([
     ['fetch and run modules up to Game.ts', 'Load modules through Game'],
     ['run remaining modules to main()', 'Remaining modules'],
@@ -185,10 +225,11 @@ export function readNavigationTiming(): StartupTiming['navigation'] {
   if (typeof performance === 'undefined' || !performance.getEntriesByType) return undefined
   const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   const scripts = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter(r => r.initiatorType === 'script' || r.initiatorType === 'other' && /\.(m?js|ts)(\?|$)/.test(r.name))
+  const finite = (n: number | undefined) => typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0
   startupTiming.navigation = {
-    responseEndMs: nav?.responseEnd ?? 0, domContentLoadedMs: nav?.domContentLoadedEventEnd ?? 0, loadEventMs: nav?.loadEventEnd ?? 0,
-    scripts: scripts.length, scriptBytes: scripts.reduce((sum, r) => sum + (r.transferSize || r.encodedBodySize || 0), 0),
-    lastScriptEndMs: scripts.reduce((max, r) => Math.max(max, r.responseEnd), 0),
+    responseEndMs: finite(nav?.responseEnd), domContentLoadedMs: finite(nav?.domContentLoadedEventEnd), loadEventMs: finite(nav?.loadEventEnd),
+    scripts: scripts.length, scriptBytes: scripts.reduce((sum, r) => sum + (finite(r.transferSize) || finite(r.encodedBodySize)), 0),
+    lastScriptEndMs: scripts.reduce((max, r) => Math.max(max, finite(r.responseEnd)), 0),
   }
   return startupTiming.navigation
 }
@@ -196,34 +237,52 @@ export function readNavigationTiming(): StartupTiming['navigation'] {
 let lastStartupTimingRef: StartupTiming | null = null
 let lastStartupPhaseLen = -1
 let lastStartupNav: StartupTiming['navigation'] | undefined
-let lastStartupPipes: StartupTiming['pipelines'] | undefined
+let lastStartupPipeRender = -1
+let lastStartupPipeCompute = -1
+let lastStartupPipeVertex = -1
+let lastStartupPipeFragment = -1
 let lastStartupFallback: string | undefined
 let lastStartupLost: string | undefined
+let lastStartupSampledTextures: number | undefined
 let lastStartupFormatted = ''
 
 /** One line per phase for the overlay: start, duration and name. */
 export function formatStartup(timing: StartupTiming = startupTiming): string {
+  const pipeRender = timing.pipelines?.render ?? -1
+  const pipeCompute = timing.pipelines?.compute ?? -1
+  const pipeVertex = timing.pipelines?.vertexShaders ?? -1
+  const pipeFragment = timing.pipelines?.fragmentShaders ?? -1
   if (
     timing === lastStartupTimingRef
     && timing.phases.length === lastStartupPhaseLen
     && timing.navigation === lastStartupNav
-    && timing.pipelines === lastStartupPipes
+    && pipeRender === lastStartupPipeRender
+    && pipeCompute === lastStartupPipeCompute
+    && pipeVertex === lastStartupPipeVertex
+    && pipeFragment === lastStartupPipeFragment
     && timing.fallbackReason === lastStartupFallback
     && timing.deviceLost === lastStartupLost
+    && timing.sampledTextures === lastStartupSampledTextures
   ) return lastStartupFormatted
   const nav = timing.navigation
-  const lines = timing.phases.map(p => `${p.startMs.toFixed(0).padStart(6)} +${p.ms.toFixed(0).padStart(5)}  ${p.name}${p.detail ? ` (${p.detail})` : ''}`)
-  if (nav) lines.unshift(`html ${nav.responseEndMs.toFixed(0)}, ${nav.scripts} scripts ${(nav.scriptBytes / 1024).toFixed(0)} KB, last script ${nav.lastScriptEndMs.toFixed(0)}, DOMContentLoaded ${nav.domContentLoadedMs.toFixed(0)}`)
+  const fmt = (n: number) => Number.isFinite(n) ? n.toFixed(0) : '0'
+  const lines = timing.phases.map(p => `${fmt(p.startMs).padStart(6)} +${fmt(p.ms).padStart(5)}  ${p.name}${p.detail ? ` (${p.detail})` : ''}`)
+  if (nav) lines.unshift(`html ${fmt(nav.responseEndMs)}, ${nav.scripts} scripts ${fmt(nav.scriptBytes / 1024)} KB, last script ${fmt(nav.lastScriptEndMs)}, DOMContentLoaded ${fmt(nav.domContentLoadedMs)}`)
   if (timing.pipelines) lines.push(`pipelines ${timing.pipelines.render} render, ${timing.pipelines.compute} compute, shaders ${timing.pipelines.vertexShaders} vertex / ${timing.pipelines.fragmentShaders} fragment`)
+  if (timing.sampledTextures !== undefined) lines.push(`textures per shader: ${timing.sampledTextures}`)
   if (timing.fallbackReason) lines.push(`fallback: ${timing.fallbackReason}`)
   if (timing.deviceLost) lines.push(`lost: ${timing.deviceLost}`)
   const out = lines.join('\n')
   lastStartupTimingRef = timing
   lastStartupPhaseLen = timing.phases.length
   lastStartupNav = timing.navigation
-  lastStartupPipes = timing.pipelines
+  lastStartupPipeRender = pipeRender
+  lastStartupPipeCompute = pipeCompute
+  lastStartupPipeVertex = pipeVertex
+  lastStartupPipeFragment = pipeFragment
   lastStartupFallback = timing.fallbackReason
   lastStartupLost = timing.deviceLost
+  lastStartupSampledTextures = timing.sampledTextures
   lastStartupFormatted = out
   return out
 }
@@ -418,17 +477,19 @@ export function installRenderDiagnostics(game: Game): () => void {
   const read=(): PerformanceEnvironment=>{
     const environment=readPerformanceEnvironment(game),r=game.renderer
     // Bounded compatibility data for existing capture tools; no global hooks or timer.
-    ;(window as unknown as {miraDiagnostics:unknown}).miraDiagnostics={
-      ...environment,adapter:environment.adapter??'not exposed',maxTexture:environment.maxTextureSize,
-      canvas:`${game.canvas.width} x ${game.canvas.height}`,pixelRatio:r?.getPixelRatio(),
-      firstDrawSubmittedMs:game.performance.firstFrameMs,tick:game.tick,fps:game.fps,
-      draws:game.performance.drawCalls,errors:[...errors],startup:formatStartup(),
-      contextEvents:[],webglContexts:'not tracked',
+    if(typeof window!=='undefined'){
+      ;(window as unknown as {miraDiagnostics:unknown}).miraDiagnostics={
+        ...environment,adapter:environment.adapter??'not exposed',maxTexture:environment.maxTextureSize,
+        canvas:`${game.canvas.width} x ${game.canvas.height}`,pixelRatio:r?.getPixelRatio(),
+        firstDrawSubmittedMs:game.performance.firstFrameMs,tick:game.tick,fps:game.fps,
+        draws:game.performance.drawCalls,errors:[...errors],startup:formatStartup(),
+        contextEvents:[],webglContexts:'not tracked',
+      }
     }
     return environment
   }
   game.quality.setPerformanceEnvironment(read)
-  if(new URLSearchParams(location.search).get('diag')==='1')game.quality.setDiagnosticsVisible(true)
+  if(typeof location!=='undefined'&&new URLSearchParams(location.search).get('diag')==='1')game.quality.setDiagnosticsVisible(true)
   const observed=new WeakSet<object>()
   return () => {
     const renderer=game.renderer

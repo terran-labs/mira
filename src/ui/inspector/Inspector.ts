@@ -1,5 +1,6 @@
 import { DEFAULT_TRIM } from '../../../shared/protocol'
 import { formatInt } from '../formatNumber'
+import { bindMuteButton } from '../muteToggle'
 import { CREATOR_KEY_EVENT } from '../../core/creatorKey'
 import { VEHICLE_ACCESS_EVENT } from '../../vehicles/available'
 import { configOption, createTintControls, DICE_GLYPH, vehicleOption } from '../VehicleChoice'
@@ -7,6 +8,7 @@ import { glassStyleChoice, glassStyles, LIQUID_TUNING_GROUPS, liquidEligible, li
 import { CARD_CLOSE } from '../cardClose'
 import { setLiveText } from '../liveText'
 import { modeChoices } from '../modeAvailability'
+import { CAMERA_MODE_CHOICES, normalizeCameraMode } from '../../core/cameraModes'
 /**
  * The world inspector: every property of the world and of your own settings, in play, as a
  * stack of frosted glass cards down the right edge. One card per logical section; inside an
@@ -16,12 +18,12 @@ import { modeChoices } from '../modeAvailability'
  * It is built from the parameter registry and knows no particular property: define one
  * anywhere and it appears. The data side is model.ts, which has no DOM and is tested alone.
  */
-import { params, type ParamValue } from '../../../shared/params'
+import { params, worldGravity, type ParamValue } from '../../../shared/params'
 import { applyPreset, matchPreset, presetsFor } from '../../../shared/presets'
 import { canEditWorld, resetWorld } from '../worldPermissions'
 import { buildTree, migrateOpenCards, CARD_ORDER, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
 import './params'
-import { dayToPosition, fillDayLengthRow, showDay } from './dayLength'
+import { createDayPause, dayToPosition, fillDayLengthRow, showDay } from './dayLength'
 import { effectiveDayLength } from '../../world/sky/dayCycle'
 import { defaultOf, differs, NOT_RESET, type ResetTarget } from './defaults'
 import { resetAllButton, resetButton, type ResetAllButton, type ResetButton } from '../resetControl'
@@ -30,11 +32,15 @@ import { localHourOr } from '../../world/sky/localHour'
 import { currentHour } from '../../world/sky/dayCycle'
 import './inspector.css'
 import './motion.css'
-import { bindSwitch } from './switch'
+import { bindSwitch, createSwitch, type Switch } from './switch'
 import { bindStepRange } from './stepRange'
 import { cardsToClose, shareHeights, type FitCard } from './cardFit'
 import './me-card.css'
 import { restorePlayerName, savedPlayerName, savePlayerName } from '../playerName'
+import { gravityPresets } from './gravity'
+import { phoneHome } from '../../world/ufo/phoneHome'
+/** The master volume's parameter, whose row carries the mute button (#747). */
+const MASTER_VOLUME_ID = 'audio.master'
 
 function sameVehicleOptions(
   a: readonly { id: string; label: string; glyph?: string }[] | undefined,
@@ -91,6 +97,43 @@ const SETTINGS_ACTIONS = `<div class="wi-world-actions wi-settings-actions" role
   + `<button type="button" class="panel-action wi-json-btn" data-wi="copy-section" aria-label="Copy these settings as JSON" data-tip="Copy settings as JSON">${jsonGlyph(COPY_PATH)}</button>`
   + `<button type="button" class="panel-action wi-json-btn" data-wi="paste-section" aria-label="Paste settings from JSON" data-tip="Paste settings from JSON">${jsonGlyph(APPLY_PATH)}</button>`
   + `</div></div>`
+
+const PHONE_HOME_READY = 'Phone home'
+const PHONE_HOME_BUSY = 'Friends are on their way.'
+
+export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElement, signal: AbortSignal): void {
+  const sync = () => {
+    const { busy, available } = phoneHome
+    const hidden = !busy && !available, disabled = busy || !available
+    if (button.hidden !== hidden) button.hidden = hidden
+    if (button.disabled !== disabled) button.disabled = disabled
+    setLiveText(label, busy ? PHONE_HOME_BUSY : PHONE_HOME_READY)
+  }
+  signal.addEventListener('abort', phoneHome.subscribe(sync), { once: true })
+  button.addEventListener('click', () => {
+    if (button.disabled || !phoneHome.available || phoneHome.busy) return
+    phoneHome.call()
+    sync()
+  }, { signal })
+  button.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+  }, { signal })
+  sync()
+}
+
+function makePhoneHomeButton(signal: AbortSignal): HTMLButtonElement {
+  const button = document.createElement('button')
+  button.type = 'button'; button.className = 'panel-action wi-phone-home'
+  button.dataset.search = 'phone home summon ufo friends settings'
+  const icon = document.createElement('span')
+  icon.setAttribute('aria-hidden', 'true'); icon.textContent = '🚀'
+  const label = document.createElement('span'); label.className = 'wi-phone-home-label'
+  const size = document.createElement('span'); size.className = 'wi-phone-home-size'
+  size.setAttribute('aria-hidden', 'true'); size.textContent = PHONE_HOME_BUSY
+  button.append(icon, size, label)
+  bindPhoneHomeButton(button, label, signal)
+  return button
+}
 
 export interface InspectorOptions {
   /** One line for a closed card, for example "Alpine · Harimos". Empty hides it. */
@@ -184,8 +227,9 @@ interface RowChoices {
 }
 
 /** "Mode (0 tag, 1 hill)" or "Glass: 0 Clear, 1 Frosted" gives a name and named choices. */
-export function choicesOf(def: PropertyDef): { name: string; options: { value: number; label: string; glyph?: string }[] } | null {
+export function choicesOf(def: PropertyDef): RowChoices | null {
   if (def.id === 'game.mode') return { name: 'Mode', options: modeChoices }
+  if (def.id === 'camera.mode') return { name: 'Camera', options: CAMERA_MODE_CHOICES, selected: normalizeCameraMode }
   // The frame-rate cap: 30, 60, 90 or the display's maximum (0), as the owner asked on 4 December 2026.
   if (def.id === 'gfx.frameCap') return { name: 'Frame rate cap', options: [{ value: 30, label: '30' }, { value: 60, label: '60' }, { value: 90, label: '90' }, { value: 0, label: 'Max' }] }
   if (typeof def.default !== 'number' || def.min === undefined || def.max === undefined || def.step !== 1) return null
@@ -325,6 +369,8 @@ export class Inspector {
   /** Card height animations in flight. A new toggle starts from wherever these have got to. */
   private readonly moving = new Map<HTMLElement, Animation>()
   private readonly contentWatch = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => this.queueFit(null)) : null
+  private fitFrame = 0
+  private revealFrame = 0
   /** Refit when anything directly inside a card's body changes size. */
   private watchContent(card: HTMLElement): void {
     const body = card.querySelector(':scope > .wi-body')
@@ -379,11 +425,21 @@ export class Inspector {
       this.build()
     }
     this.unsubscribe = params.onChange((id, value) => {
+      if (id === sunDayLength.def.id || id === 'world.seed' || id === 'terrain.look') {
+        const paused = this.dayPause.sync()
+        this.pauseSwitch?.set(paused)
+      }
       if (this.dirty) return
       this.rows.get(id)?.sync(value)
-      if (id === 'gfx.quality') this.rows.get('hud.glass')?.sync(params.get('hud.glass')!.value)
-      // The orbit default is the planet's: a new planet changes what the day length shows.
-      if (id === 'terrain.look') this.rows.get(sunDayLength.def.id)?.sync(params.get(sunDayLength.def.id)!.value)
+      if (id === 'gfx.quality') {
+        const glass = params.get('hud.glass')
+        if (glass) this.rows.get('hud.glass')?.sync(glass.value)
+      }
+      // The planet's default day length follows the biome and day-pace controls.
+      if (id === 'terrain.look' || id === 'sun.dayFloor' || id === 'sun.dayCompression' || id === 'sun.spreadDays') {
+        const day = params.get(sunDayLength.def.id)
+        if (day) this.rows.get(sunDayLength.def.id)?.sync(day.value)
+      }
       for (const sync of this.presetSyncs) sync()
       this.queueResets()
     })
@@ -405,12 +461,27 @@ export class Inspector {
     // slow on an iPhone). The work is the browser laying out the rows a search shows and hides,
     // so keystrokes inside one frame share one pass.
     // The first key searches at once; keys that follow within the same frame share one pass.
-    this.element.querySelector<HTMLInputElement>('.wi-search')!.addEventListener('input', event => {
-      this.pendingQuery = (event.target as HTMLInputElement).value
+    const searchInput = this.element.querySelector<HTMLInputElement>('.wi-search')!
+    const syncSearch = () => {
+      this.pendingQuery = searchInput.value
       if (this.searchFrame) return
       this.search(this.pendingQuery)
       this.searchFrame = requestAnimationFrame(() => { this.searchFrame = 0; this.search(this.pendingQuery) })
-    })
+    }
+    searchInput.addEventListener('input', syncSearch, { signal })
+    // Native <input type="search"> Escape or built-in clear can empty the field without firing
+    // 'input' when the shell blurs the field on Escape; sync on 'search', capture-phase Escape,
+    // and blur so an empty search field never leaves .is-searching stuck over hidden cards.
+    searchInput.addEventListener('search', syncSearch, { signal })
+    searchInput.addEventListener('blur', () => {
+      if (searchInput.value !== this.pendingQuery) syncSearch()
+    }, { signal })
+    window.addEventListener('keydown', event => {
+      if (event.code === 'Escape' && event.target === searchInput && !event.isComposing && searchInput.value) {
+        searchInput.value = ''
+        syncSearch()
+      }
+    }, { capture: true, signal })
     // Typing here must not drive the vehicle.
     this.element.addEventListener('keydown', event => { if ((event.target as Element).matches('input[type=search], textarea, input[type=number], .wi-num-edit')) event.stopPropagation() })
     // Enter and Escape finish a number edit. This listens on the window in the capture phase,
@@ -516,6 +587,9 @@ export class Inspector {
   private readonly sectionFallbackSum = new Map<string, string>()
   private readonly cardRows: { id: string; extra: ExtraCard | undefined; sum: HTMLElement; fallback: string; lastText?: string }[] = []
   private clockRow: { sync(value: ParamValue): void } | undefined
+  private readonly dayPause = createDayPause()
+  private pauseSwitch: Switch | undefined
+  private phoneHomeButton?: HTMLButtonElement
 
   private ensureBuilt(): void {
     if (this.dirty || params.count !== this.known) {
@@ -529,7 +603,15 @@ export class Inspector {
     if ((!this.shown || !this.element.isConnected) && this.dirty) return
     this.ensureBuilt()
     const editable = canEditWorld()
-    if (editable !== this.editable) { this.editable = editable; for (const { row, def } of this.rows.values()) if (def.scope === 'world') for (const control of row.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) control.disabled = !editable; for (const select of this.element.querySelectorAll<HTMLSelectElement>('.wi-preset select')) select.disabled = !editable; this.markLocks(); this.element.classList.toggle('is-locked', !editable); this.refreshResets() }
+    if (editable !== this.editable) {
+      this.editable = editable
+      for (const { row, def } of this.rows.values()) if (def.scope === 'world') {
+        for (const control of row.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) control.disabled = !editable
+      }
+      for (const select of this.element.querySelectorAll<HTMLSelectElement>('.wi-preset select')) select.disabled = !editable
+      this.pauseSwitch?.lock(!editable)
+      this.markLocks(); this.element.classList.toggle('is-locked', !editable); this.refreshResets()
+    }
     // Cached flat array built in build(): zero live-HTMLCollection, dataset, or Map lookups per frame.
     const rows = this.cardRows
     for (let i = 0; i < rows.length; i++) {
@@ -588,7 +670,20 @@ export class Inspector {
       // A card built elsewhere with this id (Settings is PerformancePanel's) takes the
       // registry's sections into its .wi-registry slot instead of a card of their own.
       const extra = this.extras.get(section.id)
-      if (extra) { if (section.aliases) extra.card.dataset.aliases = section.aliases; const slot = extra.card.querySelector('.wi-registry') ?? extra.card.querySelector(':scope > .wi-body'); slot?.querySelector(':scope > .wi-parts')?.remove(); const parts = document.createElement('div'); parts.className = 'wi-parts'; this.fillParts(section, parts); if (section.id === 'performance') parts.querySelector(':scope > .wi-blurb')?.insertAdjacentHTML('afterend', SETTINGS_ACTIONS); slot?.append(parts); continue }
+      if (extra) {
+        if (section.aliases) extra.card.dataset.aliases = section.aliases
+        const body = extra.card.querySelector(':scope > .wi-body')
+        const slot = extra.card.querySelector('.wi-registry') ?? body
+        slot?.querySelector(':scope > .wi-parts')?.remove()
+        const parts = document.createElement('div')
+        parts.className = 'wi-parts'
+        this.fillParts(section, parts)
+        if (section.id === 'performance') {
+          parts.querySelector(':scope > .wi-blurb')?.insertAdjacentHTML('afterend', SETTINGS_ACTIONS)
+        }
+        slot?.append(parts)
+        continue
+      }
       const card = document.createElement('section'); card.className = 'wi-card wi-glass'; card.dataset.section = section.id
       if (section.aliases) card.dataset.aliases = section.aliases
       const head = document.createElement('button'); head.type = 'button'; head.className = 'wi-head'; head.dataset.wi = 'toggle'; head.setAttribute('aria-expanded', 'false')
@@ -626,7 +721,6 @@ export class Inspector {
     // Cards that did not come back are no longer open.
     const present = new Set([...this.element.querySelectorAll<HTMLElement>('.wi-card.is-open')].map(card => card.dataset.section!))
     for (let i = this.openOrder.length - 1; i >= 0; i--) if (!present.has(this.openOrder[i])) this.openOrder.splice(i, 1)
-    this.restoreView(view)
     this.cardRows.length = 0
     const liveCards = this.live.cards
     for (let i = 0; i < liveCards.length; i++) {
@@ -650,16 +744,27 @@ export class Inspector {
     // Under the planet's hour (UTC), the hour where you stand (#651): a line the row always has,
     // so nothing moves when it fills in, in the day length row's note style and the row's format.
     this.localClock = undefined; this.lastLocalHour = NaN
+    this.pauseSwitch = undefined
     const clockEntry = this.clockRow ? this.rows.get(sunTimeOfDay.def.id) : undefined
     const clockFormat = clockEntry ? this.resets.get(clockEntry.row)?.format : undefined
     if (clockEntry && clockFormat) {
       clockEntry.row.classList.add('wi-clock')
+      // The live update leaves a focused slider alone. Refresh it on blur even if time stopped.
+      clockEntry.row.querySelector('input[type=range]')?.addEventListener('blur', () => { this.lastClockHour = NaN })
       const note = document.createElement('small'); note.className = 'wi-day-note'
       const name = document.createElement('span'); name.textContent = 'Your local time'
       const out = document.createElement('output'); out.setAttribute('aria-label', 'Your local time')
       note.append(name, out); clockEntry.row.append(note)
       this.localClock = { out, format: clockFormat }
+      const pause = createSwitch('Pause time', {
+        className: 'wi-pause-time', word: false, checked: this.dayPause.sync(),
+        onChange: paused => { this.dayPause.set(paused); pause.set(this.dayPause.sync()) },
+      })
+      pause.input.setAttribute('aria-label', 'Pause time')
+      clockEntry.row.append(pause.element)
+      this.pauseSwitch = pause
     }
+    this.restoreView(view)
     this.editable = !canEditWorld(); this.update()
     this.refreshResets()
     const query = this.pendingQuery || this.element.querySelector<HTMLInputElement>('.wi-search')?.value || ''
@@ -779,8 +884,16 @@ export class Inspector {
     const head = document.createElement('button'); head.type = 'button'; head.className = 'wi-head'; head.dataset.wi = 'toggle'; head.setAttribute('aria-expanded', 'false')
     head.innerHTML = CARD_HEAD; head.querySelector('h3')!.textContent = title
     body.classList.add('wi-body'); body.hidden = true; body.inert = true
+    const phoneHomeButton = id === 'performance'
+      ? (this.phoneHomeButton ??= makePhoneHomeButton(this.abort.signal))
+      : undefined
+    if (phoneHomeButton) body.append(phoneHomeButton)
     card.append(head, this.panelClose(), body)
-    this.extras.set(id, { ...options, id, card, summary })
+    const fill = phoneHomeButton ? () => {
+      options.fill?.()
+      if (body.lastElementChild !== phoneHomeButton) body.append(phoneHomeButton)
+    } : options.fill
+    this.extras.set(id, { ...options, id, card, summary, fill })
     // Rebuild so the ids it owns leave their old cards, then place and fill it.
     // While closed or deferred before first open, place the card shell only and build once on open.
     if (!this.shown || this.dirty) {
@@ -1167,10 +1280,13 @@ export class Inspector {
         button.addEventListener('click', () => params.set(def.id, option.value, 'local')); seg.append(button)
       }
       if (hasGlyph) seg.classList.add('has-icons')
-      format = value => choices.options.find(option => option.value === Math.round(Number(value)))?.label ?? show(value, def)
+      format = value => {
+        const selected = choices.selected?.(Number(value)) ?? Math.round(Number(value))
+        return choices.options.find(option => option.value === selected)?.label ?? show(value, def)
+      }
       row.classList.add('is-choice'); row.append(label, seg)
       sync = value => {
-        const selected = explicitChoices?.selected?.(Number(value)) ?? Math.round(Number(value))
+        const selected = choices.selected?.(Number(value)) ?? Math.round(Number(value))
         for (const button of seg.querySelectorAll<HTMLElement>('button')) {
           const on = Number(button.dataset.value) === selected
           button.classList.toggle('is-on', on)
@@ -1213,11 +1329,27 @@ export class Inspector {
       // A property marked deferred (the terrain rebuilds) applies when the slider is let go.
       input.addEventListener(def.deferred ? 'change' : 'input', () => params.set(def.id, storedValue(def, Number(input.value)), 'local'))
       if (def.deferred) input.addEventListener('input', () => display(shown(storedValue(def, Number(input.value)))))
-      row.append(label, input, number)
+      // Master volume carries the shared mute just left of its slider, wherever the row is shown
+      // (the lobby's Settings and Search, the Sound card in a world; #747). The slider keeps its value.
+      if (def.id === MASTER_VOLUME_ID) {
+        const mute = document.createElement('button'); mute.className = 'wi-row-mute'
+        bindMuteButton(mute, this.abort.signal, 'wi-row-mute-icon')
+        row.classList.add('has-mute')
+        row.append(label, mute, input, number)
+      } else row.append(label, input, number)
       format = shown
       if (ranged) { track = input; notch = value => fraction(def, value) }
-      sync = value => { if (document.activeElement !== input) input.value = String(toShown(value)); display(shown(value)) }
+      sync = value => {
+        if (def.id === worldGravity.def.id || document.activeElement !== input) input.value = String(toShown(value))
+        display(shown(value))
+      }
       if (percent) number.dataset.percent = ''
+    }
+    if (def.id === worldGravity.def.id) {
+      const presets = gravityPresets()
+      row.append(presets.element)
+      const syncSlider = sync
+      sync = value => { syncSlider(value); presets.sync(value) }
     }
     // Back to default: one control for every row (resetControl.ts), in a slot the row always
     // keeps, so a value changing never moves anything. Its target is the true default
@@ -1239,8 +1371,17 @@ export class Inspector {
     this.queueResets()
     sync(param.value)
     row.addEventListener('pointerenter', event => { if (event.pointerType !== 'touch') this.detail(def, explicitChoices) })
-    row.addEventListener('focusin', () => this.detail(def, explicitChoices))
-    row.addEventListener('pointerdown', event => { if (event.pointerType === 'touch') this.detail(def, explicitChoices) })
+    const showDetail = (event: Event) => {
+      // The separate Pause time control shares the clock row for layout. Opening the clock
+      // tooltip here can change what is under a finger before its native click arrives.
+      if (event.target instanceof Element && event.target.closest('.wi-pause-time')) {
+        if (!this.tooltip.hidden) this.hideTooltip()
+        return
+      }
+      this.detail(def, explicitChoices)
+    }
+    row.addEventListener('focusin', showDetail)
+    row.addEventListener('pointerdown', event => { if (event.pointerType === 'touch') showDetail(event) })
     row.addEventListener('pointerleave', () => { this.tooltipTimer = setTimeout(() => this.hideTooltip(), 160) })
     row.addEventListener('focusout', event => { if (!row.contains(event.relatedTarget as Node)) this.hideTooltip() })
     for (const control of row.querySelectorAll('input, button')) control.setAttribute('aria-describedby', 'setting-tooltip')
@@ -1259,7 +1400,18 @@ export class Inspector {
     const before = String(percent ? Math.round(value * 100) : shownValue(def, value))
     field.value = before
     let done = false, flash: ReturnType<typeof setTimeout> | undefined
-    const mark = (element: HTMLElement) => { element.classList.remove('is-invalid'); void element.offsetWidth; element.classList.add('is-invalid'); clearTimeout(flash); flash = setTimeout(() => element.classList.remove('is-invalid'), 700) }
+    const clearFlash = () => {
+      if (flash !== undefined) { clearTimeout(flash); this.activeTimers.delete(flash); flash = undefined }
+    }
+    const mark = (element: HTMLElement) => {
+      element.classList.remove('is-invalid'); void element.offsetWidth; element.classList.add('is-invalid')
+      clearFlash()
+      flash = setTimeout(() => {
+        if (flash !== undefined) { this.activeTimers.delete(flash); flash = undefined }
+        element.classList.remove('is-invalid')
+      }, 700)
+      this.activeTimers.add(flash)
+    }
     const finish = (commit: boolean, refocus: boolean) => {
       if (done) return
       if (commit) {
@@ -1267,8 +1419,8 @@ export class Inspector {
         const typed = percent && !/%\s*$/.test(field.value) ? `${field.value.trim()}%` : field.value
         const typedValue = parseEdit(typed, shownDef(def)), value = typedValue === null ? null : storedValue(def, typedValue)
         // Nothing readable: put the old number back. Pressing Enter keeps the field open to try again.
-        if (value === null && refocus) { field.value = before; field.select(); mark(field); return }
-        if (value === null) mark(number)
+        if ((value === null || !Number.isFinite(value)) && refocus) { field.value = before; field.select(); mark(field); return }
+        if (value === null || !Number.isFinite(value)) mark(number)
         else params.set(def.id, value, 'local')
       }
       done = true; if (this.editing?.field === field) this.editing = null
@@ -1293,7 +1445,12 @@ export class Inspector {
    */
   refreshResets(): void {
     for (const [row, entry] of this.resets) {
-      if (!row.isConnected) { if (entry.seen) this.resets.delete(row); continue }
+      if (!row.isConnected) {
+        // Search Mira returns borrowed rows to the detached Settings panel.
+        // Only discard a previously mounted row once the inspector no longer owns it.
+        if (entry.seen && !this.element.contains(row)) this.resets.delete(row)
+        continue
+      }
       entry.seen = true
       const value = params.get(entry.def.id)?.value ?? entry.def.default, target = entry.target.value()
       const changed = differs(value, target)
@@ -1487,7 +1644,9 @@ export class Inspector {
     if (this.selected === def.id && !this.tooltip.hidden) return
     this.selected = def.id
     for (const { row } of this.rows.values()) row.classList.toggle('is-selected', row.dataset.id === def.id)
-    const pane = this.tooltip, value = params.get(def.id)?.value ?? def.default, at = fraction(def, value), home = fraction(def, def.default)
+    const rowEntry = this.rows.get(def.id)
+    const activeDefault = (rowEntry ? this.resets.get(rowEntry.row)?.target.value() : undefined) ?? defaultOf(def)
+    const pane = this.tooltip, value = params.get(def.id)?.value ?? def.default, at = fraction(def, value), home = fraction(def, activeDefault)
     const choices = explicitChoices ?? choicesOf(def)
     pane.replaceChildren()
     const head = document.createElement('div'); head.className = 'wi-detail-head'
@@ -1504,8 +1663,9 @@ export class Inspector {
       pane.append(bar)
     }
     const small = document.createElement('small')
-    const defaultChoice = explicitChoices?.options.find(option => option.value === def.default)
-    small.textContent = defaultChoice ? `Default: ${defaultChoice.label} · yours only` : limits(def)
+    const defaultChoice = explicitChoices?.options.find(option => option.value === activeDefault)
+    const limitsDef = typeof activeDefault === typeof def.default && !def.limitsText ? { ...def, default: activeDefault } : def
+    small.textContent = defaultChoice ? `Default: ${defaultChoice.label} · ${def.scope === 'world' ? 'shared with everyone in the room' : 'yours only'}` : limits(limitsDef)
     pane.append(small)
     pane.hidden = false
     const row = this.rows.get(def.id)!.row.getBoundingClientRect()
@@ -1752,9 +1912,15 @@ export class Inspector {
     if (card?.classList.contains('is-open')) this.queueFit(card)
   }
   private queueFit(keep: HTMLElement | null): void {
-    if (this.fitQueued) return
+    if (this.fitQueued || this.abort.signal.aborted) return
     this.fitQueued = true
-    requestAnimationFrame(() => { this.fitQueued = false; if (this.moving.size) { this.queueFit(keep); return } this.reflow(() => this.fit(keep)) })
+    this.fitFrame = requestAnimationFrame(() => {
+      this.fitFrame = 0
+      this.fitQueued = false
+      if (this.abort.signal.aborted) return
+      if (this.moving.size) { this.queueFit(keep); return }
+      this.reflow(() => this.fit(keep))
+    })
   }
   /**
    * A card the player is using, which is never the one closed (also: one holding an unsent draft,
@@ -1829,16 +1995,23 @@ export class Inspector {
    * otherwise its header at the top of the stack.
    */
   private revealAfterMotion(card: HTMLElement): void {
+    if (this.abort.signal.aborted) return
     const stack = this.element.querySelector<HTMLElement>('.wi-cards')!
     // The player scrolling or touching the stack meanwhile wins: no yank back afterwards.
     let moved = false
     const stop = new AbortController(), mark = () => { moved = true }
+    const cancelReveal = () => stop.abort()
+    this.abort.signal.addEventListener('abort', cancelReveal, { once: true, signal: stop.signal })
     for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const) stack.addEventListener(type, mark, { signal: stop.signal, passive: true })
     let before = stack.scrollTop
-    requestAnimationFrame(() => {
+    if (this.revealFrame) cancelAnimationFrame(this.revealFrame)
+    this.revealFrame = requestAnimationFrame(() => {
+      this.revealFrame = 0
+      if (this.abort.signal.aborted) { stop.abort(); return }
       before = stack.scrollTop
       void Promise.all([...this.moving.values()].map(motion => motion.finished.catch(() => undefined))).then(() => {
         stop.abort()
+        if (this.abort.signal.aborted) return
         // Any other scroll is the player's, except the browser clamping it as cards above close.
         const delta = stack.scrollTop - before, clamped = delta < 0 && stack.scrollTop >= stack.scrollHeight - stack.clientHeight - 1
         if (moved || Math.abs(delta) > 2 && !clamped) return
@@ -1886,7 +2059,7 @@ export class Inspector {
           if (control.closest('.wi-group.is-absent')) { hide(control, true); continue }
           const hit = headingHit || matches(haystack(control, () => `${control.dataset.search} ${control.textContent}`))
           hide(control, words.length > 0 && !hit)
-          if (hit) cardHits++
+          if (hit && !control.hidden) cardHits++
         }
         for (const fold of card.querySelectorAll<HTMLDetailsElement>('.wi-group:not(.is-absent)')) {
           let hits = 0
@@ -1894,7 +2067,11 @@ export class Inspector {
           // not searched while the group is absent.
           for (const row of fold.querySelectorAll<HTMLElement>('.wi-row')) {
             if (row.closest('.wi-group.is-absent')) continue
-            const hit = headingHit || matches(haystack(row, () => { const def = this.rows.get(row.dataset.id!)!.def; return `${def.label} ${def.group} ${def.id} ${row.dataset.where ?? ''} ${describe(def)}` }))
+            const hit = headingHit || matches(haystack(row, () => {
+              const def = this.rows.get(row.dataset.id!)!.def
+              const clockControls = def.id === sunTimeOfDay.def.id ? 'your local time pause time' : ''
+              return `${def.label} ${def.group} ${def.id} ${row.dataset.where ?? ''} ${describe(def)} ${clockControls}`
+            }))
             hide(row, words.length > 0 && !hit); if (hit) hits++
           }
           // Controls built by hand in a section (the vehicle picker and Name in Game > Me) match by
@@ -2011,5 +2188,15 @@ export class Inspector {
     }
     return res.line
   }
-  dispose(): void { if (this.searchFrame) { cancelAnimationFrame(this.searchFrame); this.searchFrame = 0 } this.glideStop?.(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort(); clearTimeout(this.armed); clearTimeout(this.tooltipTimer); for (const timer of this.activeTimers) clearTimeout(timer); this.activeTimers.clear(); this.tooltip.remove(); this.element.remove(); this.placeholder.remove(); this.flagged?.classList.remove('has-inspector') }
+  dispose(): void {
+    if (this.searchFrame) { cancelAnimationFrame(this.searchFrame); this.searchFrame = 0 }
+    if (this.fitFrame) { cancelAnimationFrame(this.fitFrame); this.fitFrame = 0 }
+    if (this.revealFrame) { cancelAnimationFrame(this.revealFrame); this.revealFrame = 0 }
+    this.fitQueued = false
+    this.contentWatch?.disconnect()
+    this.panelMotion?.(); this.glideStop?.(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort()
+    clearTimeout(this.armed); clearTimeout(this.tooltipTimer)
+    for (const timer of this.activeTimers) clearTimeout(timer); this.activeTimers.clear()
+    this.tooltip.remove(); this.element.remove(); this.placeholder.remove(); this.flagged?.classList.remove('has-inspector')
+  }
 }

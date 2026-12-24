@@ -80,7 +80,7 @@ export interface PlayHooks {
   distance(a: Vehicle, b: Vehicle): number
 }
 
-interface Person { firstSeen: number; clearSince: number; lastPlay: number; played: boolean; stopped: boolean; breaks: number; allowed: boolean }
+interface Person { firstSeen: number; lastSeen: number; clearSince: number; lastPlay: number; played: boolean; stopped: boolean; breaks: number; allowed: boolean }
 interface Play { person: number; tugs: Map<number, Tug>; started: number; attachedAt: number; pin: boolean; announcer: number }
 
 const START = [
@@ -118,11 +118,22 @@ export class PlayDirector {
     for (let i = 0; i < people.length; i++) {
       const p = people[i]
       let s = this.persons.get(p.id)
-      if (!s) this.persons.set(p.id, s = { firstSeen: now, clearSince: now, lastPlay: -Infinity, played: false, stopped: false, breaks: 0, allowed: p.allows })
+      if (!s) this.persons.set(p.id, s = { firstSeen: now, lastSeen: now, clearSince: now, lastPlay: -Infinity, played: false, stopped: false, breaks: 0, allowed: p.allows })
+      s.lastSeen = now
       if (p.busy) s.clearSince = now
       // Turning "Bots may play with me" off and on again is a fresh start: any stop is cleared.
       if (p.allows && !s.allowed) { s.stopped = false; s.breaks = 0 }
       s.allowed = p.allows
+    }
+    if (this.persons.size > people.length + 32) {
+      for (const [id, entry] of this.persons) {
+        if (now - entry.lastSeen > 60 && this.play?.person !== id) this.persons.delete(id)
+      }
+      while (this.persons.size > 128) {
+        const oldest = this.persons.keys().next().value
+        if (oldest === undefined || this.play?.person === oldest) break
+        this.persons.delete(oldest)
+      }
     }
     if (this.play) { this.tend(now, people); return }
     if (!botsPlay.value || !this.hooks.explore() || now - this.lastCheck < 5) return
@@ -178,7 +189,11 @@ export class PlayDirector {
     if (this.play?.person === person) this.end(false)
   }
 
-  dispose(): void { if (this.play) this.end(false) }
+  dispose(): void {
+    if (this.play) this.end(false)
+    this.persons.clear()
+    this.readyScratch.length = 0
+  }
 
   private eligible(p: PlayPerson, now: number): boolean {
     const s = this.persons.get(p.id)!

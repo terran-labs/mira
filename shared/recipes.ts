@@ -18,7 +18,7 @@ export function cleanRecipeId(id: unknown): RecipeId | null {
  * Owner's names: 8, formerly "swamp" and "Methane swamp", is the Mire, a warm wetland.
  * 9 is Mars (issue 449, #485): the cold barren rust desert of a small, thin-aired world.
  */
-export const BIOME_NAMES = ['Volcanic', 'Desert', 'Alpine', 'Archipelago', 'Ice moon', 'Obsidian', 'Badlands', 'Moon', 'Mire', 'Mars'] as const satisfies readonly string[] & { length: typeof RECIPE_IDS.length }
+export const BIOME_NAMES = ['Fire', 'Desert', 'Alpine', 'Tropic', 'Glacial', 'Obsidian', 'Badlands', 'Moon', 'Mire', 'Mars'] as const satisfies readonly string[] & { length: typeof RECIPE_IDS.length }
 export function biomeName(look: unknown): string | null {
   return typeof look === 'number' && Number.isInteger(look) ? BIOME_NAMES[look] ?? null : null
 }

@@ -62,11 +62,13 @@ export class ColorPaletteModal {
   private readonly closeBtn: HTMLButtonElement
   private readonly abort = new AbortController()
   private items: SavedColorPalette[]
+  private opener?: HTMLElement
 
   constructor(private readonly options: ColorPaletteModalOptions) {
     this.items = loadSavedPalettes(options.storage)
     const dialog = document.createElement('dialog')
     dialog.className = 'color-palette-dialog modal-card wi-glass'
+    dialog.tabIndex = -1
     dialog.setAttribute('closedby', 'any')
     dialog.setAttribute('aria-labelledby', 'color-palette-title')
     dialog.innerHTML = `
@@ -147,7 +149,10 @@ export class ColorPaletteModal {
 
     dialog.addEventListener('close', () => {
       if (dialog.parentElement) dialog.remove()
+      const opener = this.opener
+      this.opener = undefined
       this.options.onVisibilityChange?.(false)
+      if (opener?.isConnected && !opener.closest('[hidden], [inert]')) opener.focus({ preventScroll: true })
     }, { signal })
 
     this.bodyInput.addEventListener('input', () => {
@@ -189,6 +194,9 @@ export class ColorPaletteModal {
 
   open(): void {
     if (this.isOpen) return
+    this.opener = typeof HTMLElement !== 'undefined' && typeof document !== 'undefined' && document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+      ? document.activeElement
+      : undefined
     this.items = loadSavedPalettes(this.options.storage)
     this.labelInput.value = ''
     this.setStatus('')
@@ -197,7 +205,7 @@ export class ColorPaletteModal {
     if (this.dialog.parentElement !== this.options.host) this.options.host.append(this.dialog)
     if (typeof this.dialog.showModal === 'function') this.dialog.showModal()
     else this.dialog.setAttribute('open', '')
-    this.closeBtn.focus()
+    this.dialog.focus?.({ preventScroll: true })
     this.options.onVisibilityChange?.(true)
   }
 

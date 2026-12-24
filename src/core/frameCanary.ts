@@ -50,6 +50,8 @@ export class FrameCanary {
   private readonly staging: GPUBuffer[] = []
   private readonly stagingBusy: boolean[] = []
   private readonly bufferSeq = new WeakMap<GPUCommandBuffer, number>()
+  private disposed = false
+  private restoreWrap: (() => void) | null = null
   /** Test hook: the next command buffer submitted is withheld (never submitted). */
   private withhold = 0
   withheld = 0
@@ -72,12 +74,16 @@ export class FrameCanary {
   withholdNext(n = 1): void { this.withhold += n }
 
   private wrap(): void {
-    const device = this.device, create = device.createCommandEncoder.bind(device)
+    const device = this.device
+    const rawCreate = device.createCommandEncoder
+    const create = rawCreate.bind(device)
     const slotMask = CANARY_SLOTS - 1, readMask = READ_EVERY - 1
-    device.createCommandEncoder = (descriptor?: GPUCommandEncoderDescriptor) => {
+    const wrappedCreate = (descriptor?: GPUCommandEncoderDescriptor) => {
       const encoder = create(descriptor)
+      if (this.disposed) return encoder
       const rawFinish = encoder.finish
       encoder.finish = (d?: GPUCommandBufferDescriptor) => {
+        if (this.disposed) return rawFinish.call(encoder, d)
         this.events.pixelRatio(this.host.pixelRatio())
         const n = this.seq++, slot = n & slotMask
         // Clear this buffer's slot on the queue (ordered before its submit), then mark it from inside.
@@ -100,8 +106,12 @@ export class FrameCanary {
       }
       return encoder
     }
-    const queue = device.queue, submit = queue.submit.bind(queue)
-    queue.submit = (buffers: Iterable<GPUCommandBuffer>) => {
+    device.createCommandEncoder = wrappedCreate
+    const queue = device.queue
+    const rawSubmit = queue.submit
+    const submit = rawSubmit.bind(queue)
+    const wrappedSubmit = (buffers: Iterable<GPUCommandBuffer>) => {
+      if (this.disposed) { submit(buffers); return }
       let list: GPUCommandBuffer[] = Array.isArray(buffers) ? buffers : Array.from(buffers)
       // The test hook: the last buffer is accepted as far as the game knows, and never runs,
       // exactly what a silently dropped command buffer looks like.
@@ -124,28 +134,45 @@ export class FrameCanary {
         if (read !== undefined) { this.pendingRead.delete(n); void this.check(n, read) }
       }
     }
+    queue.submit = wrappedSubmit
+    this.restoreWrap = () => {
+      if (device.createCommandEncoder === wrappedCreate) device.createCommandEncoder = rawCreate
+      if (queue.submit === wrappedSubmit) queue.submit = rawSubmit
+    }
   }
   private readonly pendingRead = new Map<number, number>()
 
   /** Read the ring as the buffer `upTo` left it: every submitted buffer up to it should have marked its slot. */
   private async check(upTo: number, read: number): Promise<void> {
+    if (this.disposed) { this.stagingBusy[read] = false; return }
     const staging = this.staging[read]
     const slotMask = CANARY_SLOTS - 1
     let mapped = false
     try {
       await staging.mapAsync(MAP_READ_MODE)
       mapped = true
+      if (this.disposed) return
       const ring = new Uint32Array(staging.getMappedRange())
       // The reading buffer itself never ran: count it; the others are checked by the next read.
       if (ring[upTo & slotMask] === SENTINEL) {
         staging.unmap(); mapped = false
-        this.submitted.delete(upTo); this.checked++; this.drop(upTo); return
+        this.submitted.delete(upTo); this.checked++; this.drop(upTo); this.frameOf.delete(upTo); return
       }
       const from = Math.max(this.checkedUpTo + 1, upTo - CANARY_SLOTS + 1)
+      // Prune any entries older than the ring window so unsubmitted/skipped encoders never leak memory.
+      if (this.frameOf.size > CANARY_SLOTS) {
+        for (const k of this.frameOf.keys()) if (k < from) { this.frameOf.delete(k); this.submitted.delete(k) }
+      }
+      if (this.pendingRead.size > 0) {
+        for (const [k, slot] of this.pendingRead) {
+          if (k < from) { this.pendingRead.delete(k); this.stagingBusy[slot] = false }
+        }
+      }
       for (let n = from; n <= upTo; n++) {
-        if (!this.submitted.has(n)) continue // never submitted by the game: not the browser's doing
-        this.submitted.delete(n); this.checked++
-        if (ring[n & slotMask] !== 1) this.drop(n)
+        if (this.submitted.has(n)) {
+          this.submitted.delete(n); this.checked++
+          if (ring[n & slotMask] !== 1) this.drop(n)
+        }
         this.frameOf.delete(n)
       }
       staging.unmap(); mapped = false
@@ -160,8 +187,24 @@ export class FrameCanary {
     this.dropped++
     const t = now()
     this.droppedTimes.push(t)
+    while (this.droppedTimes.length && t - this.droppedTimes[0] > 60) this.droppedTimes.shift()
     this.lastDropped.push({ seq: n, frame: this.frameOf.get(n) ?? -1, at: t, recent: this.events.within(RECENT_S, t) })
     if (this.lastDropped.length > 5) this.lastDropped.shift()
+  }
+
+  /** Restore wrapped device/queue hooks and destroy canary GPU buffers. */
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.restoreWrap?.()
+    this.restoreWrap = null
+    this.frameOf.clear()
+    this.submitted.clear()
+    this.pendingRead.clear()
+    this.droppedTimes.length = 0
+    this.ring.destroy()
+    this.ones.destroy()
+    for (const s of this.staging) s.destroy()
   }
 
   /** For the on-screen counter: two short lines. */

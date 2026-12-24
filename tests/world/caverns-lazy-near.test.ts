@@ -25,9 +25,9 @@ import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { caveBounce } from '../../src/world/terrain/caves/caveBounce'
 import { horizonSky } from '../../src/world/sky/horizonSky'
 
-/** The cave level meshes precompileMeshes() yields, without the one-triangle finds warm mesh (#724). */
+/** The cave level meshes precompileMeshes() yields, without the one-triangle crystal warm meshes (#724, #726). */
 function caveLevelMeshes(caverns: { precompileMeshes(): Iterable<THREE.Mesh> }): THREE.Mesh[] {
-  return [...caverns.precompileMeshes()].filter(m => m.name !== 'cave-finds-warm')
+  return [...caverns.precompileMeshes()].filter(m => m.name !== 'cave-finds-warm' && m.name !== 'cave-crystals-warm')
 }
 
 beforeAll(initPhysics)
@@ -261,6 +261,13 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
       for (let tick = 0; tick < 16; tick++) {
         caverns.syncColliders(spawnX, spawnZ, [mover])
       }
+      // Urgent approach attaches the prebuilt 2 m fallback collider immediately on the poll tick (#408).
+      expect(physics.colliders.len()).toBe(1)
+      let drain = 0
+      while (caverns.hasPendingNearBuild && drain++ < 300) {
+        caverns.syncColliders(spawnX, spawnZ, [mover])
+      }
+      expect(caverns.hasPendingNearBuild).toBe(false)
       expect(caverns.stats.near).toBeGreaterThan(0)
       expect(caverns.stats.collider).toBeGreaterThan(0)
       expect(physics.colliders.len()).toBe(1)

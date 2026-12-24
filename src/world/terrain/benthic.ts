@@ -10,11 +10,13 @@ import { REEF_KIND, REEF_KIND_COUNT, REEF_KIND_HEIGHT } from './reefShapes'
 import { HeightSampler } from './sampler'
 import { lavaSurfaceAt } from './lava'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
+import { inlandBodyClaims, waterBodiesForData } from '../water/waterProperties'
 import { buildSunkenLayout } from './sunkenStructures'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { reefCatalog } from './sceneryCatalog'
 import { nearCavern } from './caves/cavernLayout'
 import { hasMarsOceans } from './settings'
+import { isFreshwaterWorld } from './worldTraits'
 
 /** The formations, drawn by reefShapes.ts. Kinds below `tableCoral` are rock. */
 export const BENTHIC_KIND = REEF_KIND
@@ -189,6 +191,7 @@ export function buildBenthicLayout(
   const spacing = Math.max(26, data.size / 84)
   const cells = Math.floor(data.size / spacing)
   const maxCount = Math.max(0, Math.min(MAX_BENTHIC_INSTANCES, Math.round(MAX_BENTHIC_INSTANCES * densityScale)))
+  const freshWater = isFreshwaterWorld(data)
   const iceBiome = look === 4
   const n = { x: 0, y: 0, z: 0 }
   const wrecks = buildSunkenLayout(data, sea)
@@ -216,14 +219,16 @@ export function buildBenthicLayout(
       const depth = sea - y
       if (depth < MIN_BENTHIC_DEPTH) continue
       if ((data.lava && lavaSurfaceAt(data.lava, x, z, sea) > sea) || (data.caves?.length && springCavePoolSurfaceAt(data.caves, x, z, sea) > sea)) continue
+      // #563: any recorded inland body above the sea also keeps reefs out (added exclusion only).
+      if (inlandBodyClaims(waterBodiesForData(data, sea), x, z, sea)) continue
       if (nearCavern(data, x, z, 12)) continue
       const flat = s.normalAt(x, z, n).y
       if (flat < 0.72) continue
 
-      const reefNoise = fbm(x * 0.0085, z * 0.0085, reefSeed, 2)
       const rockNoise = fbm(x * 0.011 + 31, z * 0.011 - 17, reefSeed + 5, 2)
       const roll = unit(hash2(cx, cz, seed31))
       const pick = unit(hash2(cx, cz, seed43))
+      const boulderPick = pick >= 0.44
       const sizeRoll = unit(hash2(cx, cz, seed57))
       const yaw = unit(hash2(cx, cz, seed71)) * Math.PI * 2
       // An arch wants level ground under both feet and water over its crown.
@@ -231,8 +236,9 @@ export function buildBenthicLayout(
 
       let kind = -1
       let scale = 1
-      if (!iceBiome) {
+      if (!iceBiome && !freshWater) {
         // Groves are thickest in the lit shallows and thin out, but do not stop, in the deep.
+        const reefNoise = fbm(x * 0.0085, z * 0.0085, reefSeed, 2)
         const groveChance = smoothstep(-0.08, 0.28, reefNoise) * 0.9 * densityScale * (1 - 0.5 * smoothstep(28, 58, depth))
         if (roll < groveChance) {
           kind = pickBiomeCoralKind(biomeWeights, pick, archFits)
@@ -246,11 +252,11 @@ export function buildBenthicLayout(
 
       if (kind < 0 && depth >= 11) {
         const rockChance = (0.2 + 0.6 * smoothstep(0.02, 0.42, rockNoise)) * densityScale * smoothstep(11, 20, depth)
-        if (roll < rockChance) {
+        if (roll < rockChance && (!freshWater || boulderPick)) {
           // Out in the deep, chimneys and crystal clusters dot rocky fissures; Ice seas keep strictly to rock.
           kind = pick < 0.05 && archFits && !iceBiome ? BENTHIC_KIND.coralArch
             : !iceBiome && pick < 0.14 ? (look === 2 || look === 5 ? BENTHIC_KIND.crystalCluster : BENTHIC_KIND.hydroChimney)
-            : pick < 0.44 ? BENTHIC_KIND.rockSpire
+            : !boulderPick ? BENTHIC_KIND.rockSpire
             : BENTHIC_KIND.boulderCluster
           scale = kind === BENTHIC_KIND.coralArch ? 0.9 + sizeRoll * 0.6
             : kind === BENTHIC_KIND.rockSpire ? 0.85 + sizeRoll * 1.55

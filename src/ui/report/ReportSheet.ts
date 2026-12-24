@@ -75,6 +75,7 @@ export class ReportSheet {
   private posting = false
   private report = ''
   private opener?: HTMLElement
+  private opened = false
   private generation = 0
 
   constructor(parent: HTMLElement, private readonly sources: ReportSources, signal: AbortSignal) {
@@ -82,6 +83,16 @@ export class ReportSheet {
     sheet.className = 'report-sheet'
     sheet.setAttribute('aria-labelledby', 'report-title')
     sheet.innerHTML = reportSheetHtml()
+    if (signal.aborted) {
+      this.whatEl = sheet.querySelector<HTMLInputElement>('.report-what')!
+      this.textEl = sheet.querySelector<HTMLElement>('.report-text')!
+      this.statusEl = sheet.querySelector<HTMLElement>('.report-status')!
+      this.howEl = sheet.querySelector<HTMLElement>('.report-how')!
+      this.bodyEl = sheet.querySelector<HTMLElement>('.report-body')!
+      this.headingEl = sheet.querySelector<HTMLElement>('h2')!
+      this.thumbEl = sheet.querySelector<HTMLImageElement>('.report-thumb')!
+      return
+    }
     parent.append(sheet)
     this.whatEl = sheet.querySelector<HTMLInputElement>('.report-what')!
     this.textEl = sheet.querySelector<HTMLElement>('.report-text')!
@@ -96,12 +107,31 @@ export class ReportSheet {
     discordBtn.addEventListener('click', () => { void this.post('Discord') }, { signal })
     sheet.querySelector('.report-github')!.addEventListener('click', () => { void this.post('GitHub') }, { signal })
     this.whatEl.addEventListener('input', () => this.render(), { signal })
-    // Enter in the field is "done", not a submit: it leaves the text as it is.
-    this.whatEl.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); discordBtn.focus() } }, { signal })
+    // Enter in the field is "done", not a submit: it leaves the text as it is and moves focus
+    // to the primary action. Listen on window capture so this runs before Shell's capture gate.
+    const onWhatEnter = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== 'Enter') return
+      event.preventDefault()
+      discordBtn.focus()
+    }
+    this.whatEl.addEventListener('keydown', onWhatEnter, { signal })
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('keydown', event => {
+        if (!this.isOpen || event.target !== this.whatEl) return
+        onWhatEnter(event)
+      }, { capture: true, signal })
+    }
     // The dialog's own Escape (cancel) and any other close go through close().
     sheet.addEventListener('cancel', event => { event.preventDefault(); this.close() }, { signal })
     sheet.addEventListener('close', () => { if (!sheet.open) this.close() }, { signal })
-    signal.addEventListener('abort', () => { this.generation++; this.release() }, { once: true })
+    signal.addEventListener('abort', () => {
+      this.generation++
+      this.opened = false
+      if (this.element.open) this.element.close()
+      this.element.parentElement?.classList.remove('is-reporting')
+      this.release()
+      this.element.remove()
+    }, { once: true })
   }
 
   get isOpen(): boolean { return this.element.open }
@@ -112,6 +142,7 @@ export class ReportSheet {
     if (this.isOpen) return
     const generation = ++this.generation
     this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    this.opened = true
     this.release(); this.fileOutcome = null; this.posting = false; this.whatEl.value = ''; this.say('')
     this.report = displayVehicles(sanitizeReport(this.sources.report() ?? 'Diagnostics were not ready.', this.sources.secrets()), VEHICLE_NAMES)
     const touch = this.sources.touch()
@@ -136,7 +167,8 @@ export class ReportSheet {
   }
 
   close(): void {
-    if (!this.element.open && !this.opener) return
+    if (!this.element.open && !this.opened) return
+    this.opened = false
     this.generation++
     if (this.element.open) this.element.close()
     this.element.parentElement?.classList.remove('is-reporting')

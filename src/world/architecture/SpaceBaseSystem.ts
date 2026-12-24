@@ -21,6 +21,7 @@ import type { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf, SPAWN_CLEARANCE } from '../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { generateWorldSpaceBase } from './archetypes'
+import { gardenDesign } from './spaceBaseGardens'
 import { ARRIVAL_COURT_RADIUS, buildArrivalCourtPlan } from './arrivalCourt'
 import {
   buildBiosphereButterflyGeometry,
@@ -33,9 +34,12 @@ import {
 import { paletteForLook, type SpaceBasePlan } from './grammar'
 import {
   attachSpaceBaseCollider,
+  removeSpaceBaseCollider,
+  translateSpaceBaseCollider,
   buildGlassBuffer,
   buildMergedSolidBuffer,
   buildSpaceBaseGeometry,
+  type BaseDetail,
   type BuiltSpaceBase,
   type ColliderMeshData,
   type SpaceBaseLod,
@@ -86,6 +90,7 @@ const BASE_MOVER_POLL_TICKS = 15
 
 interface PendingBaseBuild {
   readonly plan: SpaceBasePlan
+  readonly detail?: BaseDetail
   readonly acrossMode: 'auto' | 'above'
   readonly localGroundY?: (lx: number, lz: number) => number
 }
@@ -244,7 +249,7 @@ export class SpaceBaseSystem implements System {
       }
       this.group.remove(entry.root)
       retire(entry.root)
-      if (entry.collider?.isValid()) this.world.removeCollider(entry.collider, true)
+      if (entry.collider) removeSpaceBaseCollider(this.world, entry.collider)
       entry.collider = null
     }
     this.entries.length = 0
@@ -272,7 +277,7 @@ export class SpaceBaseSystem implements System {
     // When building LOD1 for a streamed base, capture its collider buffers in the same pass so
     // collider activation never repeats buildSpaceBaseGeometry(plan, 1).
     const needCollider = lod === 1 && this.streamColliders && !entry.isArrival && !entry.colliderData
-    const built = buildSpaceBaseGeometry(ctx.plan, lod, needCollider, ctx.localGroundY)
+    const built = buildSpaceBaseGeometry(ctx.plan, lod, needCollider, ctx.localGroundY, ctx.detail)
     if (needCollider) entry.colliderData = built.collider
 
     const solidGeom = buildMergedSolidBuffer(built)
@@ -312,7 +317,7 @@ export class SpaceBaseSystem implements System {
     if (!entry.solidMeshes[1]) this.ensureLod(entry, 1)
     if (entry.colliderData) return entry.colliderData
     const ctx = entry.buildCtx!
-    const built = buildSpaceBaseGeometry(ctx.plan, 1, true, ctx.localGroundY)
+    const built = buildSpaceBaseGeometry(ctx.plan, 1, true, ctx.localGroundY, ctx.detail)
     entry.colliderData = built.collider
     this.maybeReleaseBuildCtx(entry)
     return entry.colliderData
@@ -351,7 +356,8 @@ export class SpaceBaseSystem implements System {
     for (let i = 0; i < placements.length; i++) {
       const p = placements[i]
       const isArrival = p === arrival
-      const plan = isArrival ? this.arrivalPlan(p) : generateWorldSpaceBase(p.archetype, p.look, p.seed)
+      const source = p.plan ?? (isArrival ? this.arrivalPlan(p) : generateWorldSpaceBase(p.archetype, p.look, p.seed))
+      const { plan, detail } = p.featured ? gardenDesign(p.featured.biome, source) : { plan: source, detail: undefined }
       if (i === 0) this.glassTint.value.set(plan.palette.glass)
       // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
       // Arrival Court (#567) already computes its own wheel-track aprons inside arrivalPlan().
@@ -366,7 +372,9 @@ export class SpaceBaseSystem implements System {
       root.name = isArrival ? 'arrival-court' : `space-base-${p.archetype}-${i}`
       root.position.set(p.x, p.y, p.z)
       root.rotation.y = p.yaw
-      root.userData.rigidCurveRoot = true
+      // A rigid pivot lifts distant road vertices off the curved planet by
+      // roughly distance² / (2R). The road and pad must bend with the ground.
+      if (!p.featured) root.userData.rigidCurveRoot = true
 
       const acrossMode = isArrival ? 'auto' : 'above'
       const solidList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
@@ -379,7 +387,7 @@ export class SpaceBaseSystem implements System {
       if (deferDistant) {
         // Distant non-arrival station in streaming mode (#151): build only ultra-light LOD3 silhouette
         // at boot; defer LOD1/LOD2 visuals and the FIX_INTERNAL_EDGES trimesh collider until needed.
-        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY)
+        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY, detail)
         refBuilt = built3
         initLod = 3
         lodTris[3] = built3.triangleCount
@@ -410,9 +418,9 @@ export class SpaceBaseSystem implements System {
       } else {
         // Build canonical LOD1 first with full Rapier physics collider; LOD2/3 reuse the exact collider.
         // Hero LOD0 is deferred until quality allows minLod === 0 AND camera enters LOD0 distance (#151).
-        const built1 = buildSpaceBaseGeometry(plan, 1, true, localGroundY)
-        const built2 = buildSpaceBaseGeometry(plan, 2, false, localGroundY)
-        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY)
+        const built1 = buildSpaceBaseGeometry(plan, 1, true, localGroundY, detail)
+        const built2 = buildSpaceBaseGeometry(plan, 2, false, localGroundY, detail)
+        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY, detail)
         const builtByLod = [null, built1, built2, built3] as const
         refBuilt = built1
         initLod = Math.max(1, this.minLod) as SpaceBaseLod
@@ -484,7 +492,7 @@ export class SpaceBaseSystem implements System {
       root.updateMatrix()
       this.group.add(root)
 
-      const shD = 1040 + p.footprintRadius + 24
+      const shD = 1040 + (p.plan?.footprintRadius ?? p.footprintRadius) + 24
       const maxH = Math.max(24, refBuilt.bounds.max[1] + 4)
 
       this.entries.push({
@@ -494,7 +502,7 @@ export class SpaceBaseSystem implements System {
         solidMeshes: solidList as [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh],
         glassMeshes: glassList,
         lodTris,
-        buildCtx: { plan, acrossMode, localGroundY },
+        buildCtx: { plan, acrossMode, localGroundY, detail },
         mistMesh,
         butterflyMesh,
         collider,
@@ -534,7 +542,7 @@ export class SpaceBaseSystem implements System {
 
   /** Shift and stream Rapier colliders around the player and movers (`keepSeam()`). */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
-    if (this.entries.length === 0) return
+    if (this.entries.length === 0 || !Number.isFinite(px + pz)) return
     const moved = !(Math.abs(px - this.syncX) < BASE_SYNC_STEP && Math.abs(pz - this.syncZ) < BASE_SYNC_STEP)
     if (!this.streamColliders) {
       if (!moved) return
@@ -555,7 +563,7 @@ export class SpaceBaseSystem implements System {
         entry.colTileZ = wz
         if (entry.collider?.isValid()) {
           pos.x = wx; pos.y = p.y; pos.z = wz
-          entry.collider.setTranslation(pos)
+          translateSpaceBaseCollider(entry.collider, pos)
         }
       }
       return
@@ -613,14 +621,14 @@ export class SpaceBaseSystem implements System {
         entry.colTileZ = wz
         if (entry.collider?.isValid()) {
           pos.x = wx; pos.y = p.y; pos.z = wz
-          entry.collider.setTranslation(pos)
+          translateSpaceBaseCollider(entry.collider, pos)
         }
         continue
       }
 
       const pdx = wx - px, pdz = wz - pz
       const pd2 = pdx * pdx + pdz * pdz
-      const r = p.footprintRadius
+      const r = (p.plan?.footprintRadius ?? p.footprintRadius)
 
       if (entry.collider) {
         let keep = false
@@ -650,7 +658,7 @@ export class SpaceBaseSystem implements System {
           }
         }
         if (!keep) {
-          if (entry.collider.isValid()) this.world.removeCollider(entry.collider, true)
+          removeSpaceBaseCollider(this.world, entry.collider)
           entry.collider = null
           entry.colTileX = NaN
           entry.colTileZ = NaN
@@ -661,7 +669,7 @@ export class SpaceBaseSystem implements System {
           entry.colTileZ = tz
           if (entry.collider.isValid()) {
             pos.x = tx; pos.y = p.y; pos.z = tz
-            entry.collider.setTranslation(pos)
+            translateSpaceBaseCollider(entry.collider, pos)
           }
         }
         continue
@@ -747,7 +755,7 @@ export class SpaceBaseSystem implements System {
         entry.root.updateMatrix()
       }
       const dx = wx - camX, dz = wz - camZ, distSq = dx * dx + dz * dz
-      const maxD = drawDist + p.footprintRadius + 24
+      const maxD = drawDist + (p.plan?.footprintRadius ?? p.footprintRadius) + 24
       let visible = distSq <= maxD * maxD
       if (visible && hsInvR > 0) {
         const top = p.y + entry.height + 6
@@ -756,17 +764,17 @@ export class SpaceBaseSystem implements System {
           if (entry.topAngleInvR !== hsInvR) {
             entry.topAngleInvR = hsInvR
             entry.topAngle = Math.acos(hsR / (hsR + top + 2))
-            entry.horizBase = entry.topAngle * hsR + p.footprintRadius + 10
+            entry.horizBase = entry.topAngle * hsR + (p.plan?.footprintRadius ?? p.footprintRadius) + 10
           }
           maxDist = eyeDist + entry.horizBase
         } else {
-          maxDist = seaDist + p.footprintRadius + 10
+          maxDist = seaDist + (p.plan?.footprintRadius ?? p.footprintRadius) + 10
         }
         const hdx = wx - hsX, hdz = wz - hsZ
         if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
       }
       entry.root.visible = visible
-      const edgeDist = Math.max(0, Math.sqrt(distSq) - p.footprintRadius * 0.5)
+      const edgeDist = Math.max(0, Math.sqrt(distSq) - (p.plan?.footprintRadius ?? p.footprintRadius) * 0.5)
       const nextLod = selectSpaceBaseLod(edgeDist, entry.currentLod, this.minLod, this.lodScale)
       const castShadow = distSq <= entry.shDSq
       this.applyEntryLod(entry, nextLod, castShadow)
@@ -793,7 +801,7 @@ export class SpaceBaseSystem implements System {
 
   update(dt: number): void {
     if (this.entries.length === 0) return
-    this.clock.value += dt
+    if (Number.isFinite(dt) && dt > 0) this.clock.value += dt
     this.place()
   }
 

@@ -25,6 +25,8 @@ import type { Object3D } from 'three/webgpu'
 
 /** Drawn frames a retired object waits, so its replacement has drawn in every pass first. */
 export const RETIRE_FRAMES = 3
+/** Drawn frames between re-checks of `kept` when no new retirements arrive, so stale keepers evict promptly. */
+export const KEPT_SWEEP_FRAMES = 60
 
 /** The parts of three's renderer this reads: its render objects, and their graph and pipeline. */
 export interface RetireRenderer {
@@ -39,6 +41,7 @@ interface UseMap<T> { has(o: object): boolean; get(o: object): T }
 const pending: { objects: Object3D[]; frames: number }[] = []
 /** Retired objects kept because one of their render objects is the last user of a graph or pipeline. */
 let kept: Object3D[] = []
+let idleSweepFrames = 0
 
 /** Queue these objects and all their descendants to be freed in the renderer. Call once they are out of the scene. */
 export function retire(...roots: (Object3D | null | undefined)[]): void {
@@ -51,17 +54,24 @@ const EMPTY_USED: ReadonlySet<Used> = new Set()
 
 /** Called once after each drawn frame (Game.step). */
 export function freeRetired(renderer: RetireRenderer): void {
-  if (pending.length === 0) return
   let due: Set<Object3D> | null = null
-  for (let i = pending.length - 1; i >= 0; i--) {
-    const batch = pending[i]
-    if (--batch.frames > 0) continue
-    if (i === pending.length - 1) pending.pop()
-    else pending.splice(i, 1)
-    due ??= new Set<Object3D>()
-    for (let j = 0; j < batch.objects.length; j++) due.add(batch.objects[j])
+  if (pending.length > 0) {
+    idleSweepFrames = 0
+    for (let i = pending.length - 1; i >= 0; i--) {
+      const batch = pending[i]
+      if (--batch.frames > 0) continue
+      if (i === pending.length - 1) pending.pop()
+      else pending.splice(i, 1)
+      due ??= new Set<Object3D>()
+      for (let j = 0; j < batch.objects.length; j++) due.add(batch.objects[j])
+    }
+    if (!due) return
+  } else {
+    if (kept.length === 0) { idleSweepFrames = 0; return }
+    if (++idleSweepFrames < KEPT_SWEEP_FRAMES) return
+    idleSweepFrames = 0
+    due = new Set<Object3D>()
   }
-  if (!due) return
   // The objects kept last time are looked at again: a rebuild may have given their graphs new users.
   for (let i = 0; i < kept.length; i++) due.add(kept[i])
   kept.length = 0
@@ -92,6 +102,20 @@ export function freeRetired(renderer: RetireRenderer): void {
     if (isLast) kept.push(o)
     else o.dispose()
   }
+}
+
+/** Dispose and drop every pending and kept object (for Game.dispose teardown). */
+export function clearRetired(): void {
+  idleSweepFrames = 0
+  const all = new Set<Object3D>()
+  for (let i = 0; i < pending.length; i++) {
+    const objs = pending[i].objects
+    for (let j = 0; j < objs.length; j++) all.add(objs[j])
+  }
+  pending.length = 0
+  for (let i = 0; i < kept.length; i++) all.add(kept[i])
+  kept.length = 0
+  for (const o of all) if (!inScene(o)) o.dispose()
 }
 
 /** Objects waiting to be freed and objects kept for their graphs, for tests and diagnostics. */

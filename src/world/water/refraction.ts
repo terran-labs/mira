@@ -114,6 +114,17 @@ export function refractionOn(renderer: GateRenderer, d: CopyDevice = copyDevice(
 /** The frame copies, made only when the render call refracts (shared nodes: core/midPassCopy.ts). */
 const refractGate = (renderer: THREE.Renderer) => refractionOn(renderer as never)
 
+/**
+ * The frame's colour and depth copies for another reader in the same water material (the
+ * screen-space reflections, ssr.ts). The copies are shared per render call, so reading them here
+ * as well adds no copy and no pass break.
+ */
+export function sceneCopyNodes(): { colour: GatedViewportTexture; depth: GatedViewportDepthTexture } {
+  const colour = new GatedViewportTexture(); colour.gate = refractGate
+  const depth = new GatedViewportDepthTexture(); depth.gate = refractGate
+  return { colour, depth }
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
@@ -130,10 +141,14 @@ interface SurfaceOptics {
   coverage: N
   /**
    * The water's own share given the measured metres of water to the object seen behind it (#731):
-   * the shore fade on that path, never on the depth below, so a grazing view near a beach is not
-   * a window onto the seabed tens of metres away.
+   * the shore fade on that path can increase the surface coverage for a grazing view.
    */
   coverageAt?: (distance: N) => N
+  /**
+   * Light on the bed seen through the water at world `point` under `depth` metres (caustics.ts:
+   * the caustic web and the bank's contact shade), a multiplier. 1 when absent.
+   */
+  bedLight?: (point: N, depth: N) => N
 }
 
 /** Composite over the existing scene copy, after the material's lighting and fog. */
@@ -260,7 +275,8 @@ export function refractThrough(
                   const point = cameraWorldMatrix.mul(vec4(sampleView, 1)).xyz
                   const ray = cameraWorldMatrix.mul(vec4(sampleView.div(sampleDist.max(1e-6)), 0)).xyz
                   const airAtObject = airTo(fogNode, flatFromDrawn(point), sampleDist, ray)
-                  const incoming = airUndo(seen, airAtObject).mul(optics.absorb(distance))
+                  const lit = optics.bedLight ? optics.bedLight(point, depth) : float(1)
+                  const incoming = airUndo(seen, airAtObject).mul(optics.absorb(distance)).mul(lit)
                   res.rgb.assign(mix(incoming, res.rgb, opacity))
                 })
               })

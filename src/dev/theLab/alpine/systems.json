@@ -1,0 +1,195 @@
+[
+  {
+    "id": "delivery",
+    "title": "How the forest reaches the player",
+    "lead": "Keep a complete generated Alpine world. I would allow one experiment with optional, precomputed detail for the closest trees. It has to look better than the local version at the same frame cost, or save enough construction time to justify the download.",
+    "sections": [
+      {
+        "title": "What stays on the device",
+        "paragraphs": [
+          "Mira already serves current assets through a Worker and keeps frozen releases in Cloudflare R2. Build on that. Keep terrain, tree locations, collision, habitat, route clearance and every object a player can grab in the world generator. A phone offline and a desktop with a warm cache must agree where the tree is.",
+          "The current rule excludes binary art from ordinary play. The build ceiling is 21 MiB raw and 8.2 MiB gzip, excluding source maps and frozen versions. No video or GLB files. Ordinary images have a 250 KiB limit. The study changes none of those rules. Any optional binary experiment needs an explicit exception and a separate transfer and memory budget. Count its decoder in the game build if it ships there."
+        ],
+        "links": [
+          {
+            "title": "Vite production builds and old chunk recovery",
+            "url": "https://vite.dev/guide/build"
+          },
+          {
+            "title": "Cloudflare Workers static asset headers",
+            "url": "https://developers.cloudflare.com/workers/static-assets/headers/"
+          },
+          {
+            "title": "Mira performance standard",
+            "url": "https://github.com/terran-labs/mira/blob/0b62fd9da3bd462047f6e55ec16e81b67c312d2d/docs/PERFORMANCE-STANDARDS.md"
+          }
+        ]
+      },
+      {
+        "title": "What one mesh actually buys",
+        "paragraphs": [
+          "Generate a few reusable forms per species, wind exposure and age. Instance them in cells with seeded variation. Give the nearest trees solid trunks and forked limbs, the middle distance tightly cropped branch clusters and the horizon a continuous canopy. Match silhouette, color and wind phase when a tree changes detail. Prepare shader variants under cover. Put optional geometry work in a worker and cap the upload per frame.",
+          "Consider one example with 12,000 vertices at 20 bytes each and 20,000 triangles with 16 bit indices. That is 360,000 bytes before compression. Six distinct shapes take about 2.06 MiB before textures. A thousand instances of one shape can share those buffers, but if all are visible they still submit 20 million triangles per pass at full detail. Downloading the shape saves generation work. It does nothing about that draw cost, overlapping needles or extra shadow passes.",
+          "Compare three versions of the same stand. A generates every tier. B loads an artist’s compact recipe and grows it locally. C replaces only close boughs with precomputed clusters. Hold the camera, weather, density, wind and shadows still for each comparison. Choose C only if it wins in close views or construction time, stays inside the whole frame budget and preserves the first drive on a cold connection."
+        ],
+        "links": [
+          {
+            "title": "GPU Gems on trunk and leaf movement in Crysis",
+            "url": "https://developer.nvidia.com/gpugems/gpugems3/part-iii-rendering/chapter-16-vegetation-procedural-animation-and-shading-crysis"
+          }
+        ]
+      },
+      {
+        "title": "Start with one optional grove",
+        "paragraphs": [
+          "First try a text recipe with a proposed 100 KiB compressed cap. It describes branching, bend, color and masks. At 1 Mbit/s an 80 KiB recipe takes 0.66 seconds to transfer before latency or generation. If a handful of registry values achieves the same result, keep them in the generator.",
+          "For the binary trial, try one reusable cluster pack under 512 KiB on the wire and 8 MiB of extra resident memory. These are experiment limits. At 5 Mbit/s, 512 KiB takes 0.84 seconds plus request, decode and upload time. At 25 m/s a driver covers 21 metres during transfer alone. Fetch by projected approach to a grove. Skip speculative requests on data saver, under frame pressure or when a jet will pass before the pack is usable.",
+          "Start after world selection, below essential traffic. Share in-flight requests, cancel stale work on world changes and reject completions from an older visit. Verify bounds before decoding. Upload completed chunks during available frame time. Swap only at a distance where the silhouette agrees, or out of view. Keep an in-use reference count and evict the least recently used idle packs first. Count CPU copies, GPU buffers, mipmaps and temporary decode memory separately."
+        ],
+        "links": [
+          {
+            "title": "Cloudflare R2 consistency and edge cache behavior",
+            "url": "https://developers.cloudflare.com/r2/reference/consistency/"
+          },
+          {
+            "title": "Cloudflare R2 cross-origin configuration",
+            "url": "https://developers.cloudflare.com/r2/buckets/cors/"
+          },
+          {
+            "title": "MDN on measuring transfer bytes and cache hits",
+            "url": "https://developer.mozilla.org/en-US/docs/Web/API/PerformanceResourceTiming/transferSize"
+          }
+        ]
+      },
+      {
+        "title": "Grow once, publish by content",
+        "paragraphs": [
+          "Keep authored recipes, source provenance and generator versions in revision control. Keep private originals and intermediate exports in restricted object storage. A reproducible build takes a species seed, makes near and middle meshes, bakes far views from the same shape and records bounds, attachment sockets, wind weights and material slots. Preserve the same skeletal names and joint limits for future creatures.",
+          "Compare quantized glTF geometry with meshoptimizer compression and KTX2 textures against a locally generated branch sheet. Include decoder download, worker startup and texture transcoding in the trial. Reject external references, executable content, excessive expanded counts, broken normals, missing levels and silhouettes that pop. Render fixed views and test both WebGPU and WebGL 2 before publishing.",
+          "Store approved outputs separately from private sources in R2. Serve immutable bytes through the existing Worker at a same-origin path such as /art/sha256/<digest>. Each build pins a manifest digest. Each record names the species, tier, schema, generator, compatible reader, byte length, decoded limits, format, content digest, rights record and fallback. A room sends world and recipe versions. It never depends on a visitor’s cosmetic cache."
+        ],
+        "links": [
+          {
+            "title": "Quantization and gltfpack",
+            "url": "https://github.com/zeux/meshoptimizer/blob/master/gltf/README.md"
+          },
+          {
+            "title": "Khronos KTX2",
+            "url": "https://www.khronos.org/news/press/ktx-2-0-textures-enable-compact-visually-rich-gltf-3d-assets"
+          }
+        ]
+      },
+      {
+        "title": "A rollback that still has trees",
+        "paragraphs": [
+          "Upload objects first. Verify them through the edge, then write the immutable manifest and freeze its digest with the beta build. A revised fir gets a new digest. The old tab keeps the old fir. Promote the exact beta manifest with an approved release. Never resolve a saved world against a moving ‘latest’ catalog.",
+          "Use immutable HTTP caching and a small digest-keyed local cache only if repeat visits justify it. Check length, digest and reader compatibility. On a timeout, corrupt response, quota eviction or failed decode, leave the generated tree standing and record the reason. A channel switch can stop new loads. Roll back both build and manifest together. Retain dependencies referenced by frozen builds, saved creations and supported older clients before collecting unused objects.",
+          "Rehearse an old tab crossing a release, a rollback with a warm cache, an offline return, an interrupted warp and a malformed pack. Compare bytes, first drivable frame, long tasks, upload peaks and hot-device frame times. Keep the exception closed if the improvement only shows up in a still at maximum magnification."
+        ],
+        "links": [
+          {
+            "title": "Cloudflare Workers deployment rollback",
+            "url": "https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/"
+          }
+        ]
+      },
+      {
+        "title": "Let players breed a forest",
+        "paragraphs": [
+          "Start with a seed, branch controls, seasonal color and a planting brush. Give players a local preview and a cost readout. Save private drafts as versioned data. On explicit publication validate ranges, nesting, counts and expansion cost again on the server. Record author, rights and parent revision, then generate the public derivative through the same build process.",
+          "Consider mesh imports later. Quarantine submissions, enforce account quotas, review rights and moderation reports, strip scripts and external links, and rebuild allowed geometry in isolation. Publish only validated derivatives. A withdrawn pack falls back to the generated species. The room keeps control of contact and movement. A creator can change a creature’s markings without changing its reach."
+        ],
+        "links": []
+      }
+    ]
+  },
+  {
+    "id": "wildlife",
+    "title": "One shark in a shared sea",
+    "lead": "A family crossing the bay can be generated from a seed and the room clock. Two players close enough to see the same animal turn or tow need one agreed path through that encounter.",
+    "sections": [
+      {
+        "title": "Where agreement already holds",
+        "paragraphs": [
+          "In the shared playtest, the world seed, terrain, sea level and room clock define a 40 minute itinerary. The default adult is 14 metres long and cruises at 5 m/s. Nearby clients generate the body and place a kinematic proxy for contact. A distant animal needs no stream of poses.",
+          "Curiosity already takes a step off that route. Each client chooses among the vehicles it sees and smooths its target locally. Two players can see slightly different turns. That matters when a cord attaches to an adult. The room checks the shark ID and body-local anchor, while the actual pose still comes from the client. This is a risk to test, not a confirmed desync.",
+          "Real tracking supplies visual reference for sustained travel, pauses and variable dive profiles. Luminous families, planned breaches and curious visits are fictional behavior in Mira. Put the detail into slow weight shifts, a clear turn of the body and a tail that follows the turn with a delay. Keep the hardware-dependent detail on the surface and the shared pose in gameplay."
+        ],
+        "links": [
+          {
+            "title": "NOAA Fisheries whale-shark tracking",
+            "url": "https://www.fisheries.noaa.gov/feature-story/year-life-larry-whale-shark"
+          },
+          {
+            "title": "Published whale-shark vertical movement and dive profiles",
+            "url": "https://journals.plos.org/plosone/article?id=10.1371%2Fjournal.pone.0142156"
+          },
+          {
+            "title": "Mira’s whale shark controller",
+            "url": "https://github.com/terran-labs/mira/blob/0b62fd9da3bd462047f6e55ec16e81b67c312d2d/src/world/water/whaleSharks/WhaleSharks.ts"
+          }
+        ]
+      },
+      {
+        "title": "Three animals, three reasons to get close",
+        "paragraphs": [
+          "Start with a marmot on the talus. Its schedule moves between a sunning stone and a burrow. A slow approach makes it stand and listen. A fast approach triggers a whistle and a dash to cover. Broadcast the alert tick and refuge ID if neighbors should respond. A seeded clip handles the rest. No player needs to own a physics body.",
+          "Try a group of ibex crossing a shelf. Score nearby safe footholds by grade, herd distance and predicted vehicle path. A stopped buggy leaves them room to cross. A moving one can split the group. Let one controller choose the crossing and the regroup point. Animate ears, head turns and foot placement locally. Reject any return path that clips a cliff or crosses a moving vehicle.",
+          "Give a curious ray a reason to follow a quiet sub. Let its interest decay after a burst of thrust. A nearby browser could steer a purely decorative school. Once a tow line or shared collision is possible, transfer the agreed pose to the room before enabling contact. Keep player movement entirely in the existing physics system."
+        ],
+        "links": [
+          {
+            "title": "Marmot habitat and alarm calls",
+            "url": "https://www.nps.gov/articles/hoary-marmot.htm"
+          },
+          {
+            "title": "Craig Reynolds on steering and path following",
+            "url": "https://www.red3d.com/cwr/steer/gdc99/"
+          }
+        ]
+      },
+      {
+        "title": "Three ways to share the encounter",
+        "paragraphs": [
+          "Seed and clock alone cost zero creature-state bytes after synchronization. They suit migration, scheduled surfacing and purely cosmetic reactions. An agreed target and timestamp can extend this approach to a fixed scripted turn. Continuous tracking with each client's view of a moving target needs ongoing agreement if the path affects contact or towing. Full lockstep would require shared inputs, timing and deterministic replay beyond the current route sampler.",
+          "A proximity lease lets a selected nearby client supply encounter motion. The room issues an epoch, ranks healthy eligible players, and holds the lease through a wider exit radius and a short grace interval. It relays accepted snapshots and rejects stale epochs. The next owner needs pose, velocity, encounter phase, route revision, target and attachment state. That saves room simulation time, but browser suspension, disconnects, stale vehicle observations and differing clients all complicate recovery. Proximity is useful for deciding who receives updates and which player the creature considers. A nearby client gaining control is more machinery than this tow interaction warrants.",
+          "Test the lease first on a creature with no tow. For example, wake it at 25 m and release beyond 40 m after three seconds. Break equal-distance ties by stable player ID. Renew by heartbeat. Reject expired claims and implausible speed, turns or terrain crossings. On loss, elect the next eligible observer from the last accepted state. Without a successor, let the room schedule a return. These radii and times are starting points for a trial.",
+          "Prefer room-owned motion for active encounters and keep the deterministic sampler for the rest of the ocean. The room uses a versioned route, the room clock and bounded player reports to activate a family, then advances a small encounter controller. Clients still generate each mesh and use interpolated room poses for the visible animal and remote cord. The towing client predicts a bounded anchor from the same state and reconciles smoothly, while its vehicle continues to use the existing local physics path. This approach adds room CPU and outbound traffic during an encounter and removes a browser-authority handoff during a tow.",
+          "An illustrative 48 byte compact state at 10 Hz is 480 B/s per active creature per recipient before framing. Four creatures seen by eight recipients are about 15 KiB/s of outbound payload, plus sockets and transport overhead. Measure actual JSON or binary message sizes, CPU time and recipient fanout before choosing a protocol. With a 100 ms update interval and a 150 ms interpolation delay, displayed motion already trails the snapshot timeline by about 150 ms. Use room time and track correction distance and packet age instead of hiding that tradeoff behind a higher update rate."
+        ],
+        "links": [
+          {
+            "title": "Glenn Fiedler on deterministic lockstep",
+            "url": "https://gafferongames.com/post/deterministic_lockstep/"
+          },
+          {
+            "title": "Glenn Fiedler on buffering and interpolating snapshots",
+            "url": "https://gafferongames.com/post/snapshot_interpolation/"
+          },
+          {
+            "title": "Cloudflare Durable Objects WebSocket lifecycle",
+            "url": "https://developers.cloudflare.com/durable-objects/best-practices/websockets/"
+          }
+        ]
+      },
+      {
+        "title": "Two players at the same animal",
+        "paragraphs": [
+          "Suppose Ada approaches a migrating adult at room time 1200.0 s. The room activates an encounter from the animal's scheduled pose and velocity and announces its family and member ID, world revision, epoch, start tick and target. Ben approaches from the opposite side. His client receives the same epoch and latest state and sees the same turn. Both rigs can add local bubbles and light without changing the anchor. If Ben joins mid-turn, the welcome or interest-entry snapshot gives him the active state and recent history instead of starting the turn from scratch.",
+          "If Ada hooks the adult, the room validates the proposed body-local anchor, age, epoch and plausible reach against the latest accepted data. Both clients receive the same attachment. If Ada ascends out of range or disconnects, her attachment ends through the normal cord semantics. Ben may become the focus after a hold interval if still eligible. The animal continues from its current pose and velocity. Under a lease alternative Ada would also own simulation until the room granted Ben a higher epoch seeded from its last accepted state. Updates from Ada's returning tab would be discarded. With room ownership, only the focus changes.",
+          "When Ben leaves, the room proposes a safe intercept with the moving deterministic route. For example, a 10 m lateral error blended with cubic smoothstep over two seconds would add up to 7.5 m/s of correction at the midpoint. A six second blend brings that illustrative peak down to 2.5 m/s. Use actual turn, speed and depth limits to select a splice and verify the whole curve stays in water. Match position and velocity at both ends, defer the splice while anyone is attached, then send its agreed end tick and release the encounter. A closely timed breach or unsafe terrain calls for another intercept, so the shark never jumps across a reef to rejoin the route."
+        ],
+        "links": []
+      },
+      {
+        "title": "What earns the room upgrade",
+        "paragraphs": [
+          "Extract a pure encounter step and a compact route representation before considering a room tick. Check whether the room can reproduce or validate route clearance from shared terrain data without rebuilding client scene meshes. Grade the prototype against the existing deterministic system, beginning with one adult near two vehicles. Gate activation and the wire extension on a room-wide capability. Scope state by room, world revision, stable animal ID and encounter epoch. Snapshot active state on joins and reconnects, and use monotonic revisions with explicit attachment end reasons.",
+          "End ticking when encounters finish. Durable Objects can hibernate when idle and lose in-memory state, so define wake and restart behavior before depending on it. Store only the compact state needed for a bounded resume and never restore old cord forces from a stale world epoch. If continuity cannot be recovered, clear affected cords once, restore the deterministic phase and blend the visible creature when safe. Roll out behind a room setting. On disable, drain active encounters or explicitly release their cords before returning all clients to the existing route path.",
+          "Extend the existing route, tow and shape tests where a player-facing failure can be asserted. Prove that two clients agree on encounter identity and attachment, a stale epoch cannot move the shark, a paused or reconnecting tab cannot resurrect a cord, a player is never moved by a reset, and the rejoin stays in open water and remains continuous across the map seam. Cover simultaneous claims, a host transfer during a tow, an older client entering the room and a room restart. Use the local Workers runtime and a two-player smoke before acceptance, with a short matched clip of the handoff and readouts for correction distance, traffic and room CPU. None of these acceptance runs were performed in this research pass."
+        ],
+        "links": []
+      }
+    ]
+  }
+]

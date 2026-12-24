@@ -10,14 +10,14 @@
  */
 import { type TerrainData, rimRadius } from '../generate'
 import { subSeed } from '../noise'
-import { distanceToPolyline } from '../raster'
+import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
 import { reachableMouthFloor } from './mouthApproach'
-import { KIND_VOLCANIC } from '../settings'
+import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from '../settings'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
   CAVERN_REACH, type CavernKind, type CavernPlacement,
-  besideTurnRoom, centreline, deriveOpeningParams, floorAt, planDistance, toLocal, toWorld,
+  besideTurnRoom, centreline, deriveOpeningParams, floorAt, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
 } from './cavernShape'
 
 /** Minimum clearance from the caldera lava lake rim to any carved cavity or heightfield cell (m). */
@@ -52,6 +52,20 @@ interface VolcanoChamberSpec {
   apron: number
   bendMag: number
   withMagmaPool: boolean
+}
+
+const VOLCANO_CHAMBER_DEEP: VolcanoChamberSpec = {
+  kind: 'volcano-chamber',
+  seedSalt: 70531,
+  length: 76,
+  tunnelHalf: 6.4,
+  tunnelHeight: 9.2,
+  chamberLong: 27,
+  chamberWide: 22,
+  chamberHeight: 20.5,
+  apron: 12,
+  bendMag: 13,
+  withMagmaPool: true,
 }
 
 const VOLCANO_CHAMBER_PRIMARY: VolcanoChamberSpec = {
@@ -93,6 +107,20 @@ const VOLCANO_CHAMBER_ISLAND: VolcanoChamberSpec = {
   chamberHeight: 9.8,
   apron: 10,
   bendMag: 6,
+  withMagmaPool: false,
+}
+
+const LAVA_TUBE_DEEP: VolcanoChamberSpec = {
+  kind: 'lava-tube',
+  seedSalt: 70533,
+  length: 88,
+  tunnelHalf: 5.8,
+  tunnelHeight: 8.4,
+  chamberLong: 20,
+  chamberWide: 17,
+  chamberHeight: 15.0,
+  apron: 12,
+  bendMag: 16,
   withMagmaPool: false,
 }
 
@@ -175,7 +203,7 @@ function clearOfVolcanoHazards(
     const b = r.bounds
     if (x >= b.minX - pad && x <= b.maxX + pad && z >= b.minZ - pad && z <= b.maxZ + pad) {
       const minR = r.cascade ? r.width * 0.5 + 42 : r.width * 0.5 + 28
-      if (distanceToPolyline(r.points, false, x, z) < minR) return false
+      if (distanceToPolylineCapped(r.points, false, x, z, minR) < minR) return false
     }
     if (r.source && !far(r.source.x, r.source.z, r.source.radius + 32)) return false
     if (r.pool && !far(r.pool.x, r.pool.z, r.pool.radius + 32)) return false
@@ -184,7 +212,7 @@ function clearOfVolcanoHazards(
   if (data.monument && !far(data.monument.x, data.monument.z, data.monument.radius + 54)) return false
   for (const a of data.architectures ?? []) if (!far(a.x, a.z, a.radius * a.scale + 54)) return false
   for (const a of data.arches ?? []) if (!far(a.x, a.z, a.halfSpan + 54)) return false
-  for (const sb of data.spaceBases ?? []) if (!far(sb.x, sb.z, sb.footprintRadius + 50)) return false
+  for (const sb of data.spaceBases ?? []) if (!far(sb.x, sb.z, Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 50)) return false
   for (const cave of data.caves ?? []) if (!far(cave.x, cave.z, cave.clearRadius + 28)) return false
   return true
 }
@@ -213,12 +241,16 @@ function verifyCarveSafety(
 
   const minLakeSq = lakeClearR * lakeClearR
   const local = { s: 0, t: 0 }
-  for (let iz = iz0; iz <= iz1; iz++) {
+  // Nearly every cell of this square is far from the cavity; the boxes answer those (#840).
+  const near = planReachBoxes(c, CAVERN_REACH)
+  const [jx0, jz0, jx1, jz1] = planReachWindow(c, near, cell, half, ix0, iz0, ix1, iz1)
+  for (let iz = jz0; iz <= jz1; iz++) {
     const wz = -half + iz * cell
     const row = iz * n
-    for (let ix = ix0; ix <= ix1; ix++) {
+    for (let ix = jx0; ix <= jx1; ix++) {
       const wx = -half + ix * cell
       toLocal(c, wx, wz, local)
+      if (outsidePlanReach(near, local.s, local.t)) continue
       if (planDistance(c, local.s, local.t) >= CAVERN_REACH) continue
       if (data.roadDist[row + ix] < MIN_CARVED_ROAD_DIST) return false
       const ldx = wrapDelta(wx, lakeX, size), ldz = wrapDelta(wz, lakeZ, size)
@@ -236,7 +268,7 @@ function verifyCarveSafety(
       toWorld(c, ls, mid + off, w)
       for (let ri = 0; ri < data.roads.length; ri++) {
         const road = data.roads[ri]
-        if (distanceToPolyline(road.points, road.closed, w.x, w.z) < VOLCANO_ROAD_CLEARANCE) return false
+        if (distanceToPolylineCapped(road.points, road.closed, w.x, w.z, VOLCANO_ROAD_CLEARANCE) < VOLCANO_ROAD_CLEARANCE) return false
       }
     }
   }
@@ -490,7 +522,12 @@ export function findVolcanoChambers(
   const all: CavernPlacement[] = [...existing]
   const usedAngles: number[] = []
 
-  const primary = findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_PRIMARY, all, usedAngles)
+  const preSierra = data.settings.kind === KIND_ALPINE
+    && data.settings.look === LOOK_ALPINE
+    && (data.settings.alpineAscent ?? 0) === 1
+    && (data.settings.alpineRelief ?? 0) < 4
+  const primary = (!preSierra ? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_DEEP, all, usedAngles) : null)
+    ?? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_PRIMARY, all, usedAngles)
     ?? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_COMPACT, all, usedAngles)
     ?? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_ISLAND, all, usedAngles)
   if (primary) {
@@ -499,7 +536,8 @@ export function findVolcanoChambers(
     usedAngles.push(Math.atan2(primary.z - v.z, primary.x - v.x))
   }
 
-  const secondary = findSingleVolcanoChamber(data, s, LAVA_TUBE_PRIMARY, all, usedAngles)
+  const secondary = (!preSierra ? findSingleVolcanoChamber(data, s, LAVA_TUBE_DEEP, all, usedAngles) : null)
+    ?? findSingleVolcanoChamber(data, s, LAVA_TUBE_PRIMARY, all, usedAngles)
     ?? findSingleVolcanoChamber(data, s, LAVA_TUBE_COMPACT, all, usedAngles)
   if (secondary) {
     placed.push(secondary)

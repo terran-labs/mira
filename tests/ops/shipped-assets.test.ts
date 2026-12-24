@@ -21,6 +21,24 @@ const run = (...args: string[]) => spawnSync(process.execPath, ['tools/check-shi
 // header is all the check reads.
 const PAGE = '<meta property="og:image" content="https://mira.cc/brand/share-0123abcd.png" /><meta property="og:image:width" content="1200" /><meta property="og:image:height" content="630" /><meta name="twitter:image" content="https://mira.cc/brand/share-0123abcd.png" />'
 const pngHeader = (w: number, h: number) => { const b = Buffer.alloc(33); Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(b); b.write('IHDR', 12); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return b }
+const glbWithJson = (gltf: Record<string, unknown>) => {
+  const raw = Buffer.from(JSON.stringify(gltf), 'utf8')
+  const pad = (4 - (raw.length % 4)) % 4
+  const chunk = Buffer.concat([raw, Buffer.alloc(pad, 0x20)])
+  const buf = Buffer.alloc(20 + chunk.length)
+  buf.writeUInt32LE(0x46546c67, 0); buf.writeUInt32LE(2, 4); buf.writeUInt32LE(buf.length, 8)
+  buf.writeUInt32LE(chunk.length, 12); buf.writeUInt32LE(0x4e4f534a, 16)
+  chunk.copy(buf, 20)
+  return buf
+}
+const ktx2Header = ({ w = 512, h = 512, layers = 8, faces = 1, levels = 10, supercomp = 1 } = {}) => {
+  const buf = Buffer.alloc(64)
+  Buffer.from([0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0)
+  buf.writeUInt32LE(w, 20); buf.writeUInt32LE(h, 24); buf.writeUInt32LE(0, 28)
+  buf.writeUInt32LE(layers, 32); buf.writeUInt32LE(faces, 36); buf.writeUInt32LE(levels, 40)
+  buf.writeUInt32LE(supercomp, 44)
+  return buf
+}
 
 it('passes a site that ships only code, vectors, fonts and the required bitmaps', () => {
   for (const path of ['assets/app.js', 'brand/mira3-favicon.svg', 'brand/mira3-install1-icon-192.png', 'fonts/barlow-400-latin.woff2', 'v/26.11.1503/models/jet.glb']) put(path)
@@ -37,6 +55,82 @@ it.each(['assets/models/unused.glb', 'assets/lab/models/unused.GLB'])('rejects t
     const result = run(site)
     expect(result.status).toBe(1)
     expect(result.stderr).toContain(path)
+  } finally { rmSync(site, { recursive: true, force: true }) }
+})
+
+it('allows texture-free meshopt vehicle GLBs under hashed assets/vehicles/ and rejects textured or raw ones', () => {
+  const site = mkdtempSync(join(tmpdir(), 'mira-vehicle-glb-'))
+  try {
+    mkdirSync(join(site, 'assets/vehicles'), { recursive: true })
+    writeFileSync(
+      join(site, 'assets/vehicles/omega-base.a1b2c3d4.glb'),
+      glbWithJson({ asset: { version: '2.0' }, extensionsUsed: ['KHR_mesh_quantization', 'EXT_meshopt_compression'] }),
+    )
+    expect(findForbidden(site).models).toEqual([])
+    expect(run(site).status).toBe(0)
+
+    writeFileSync(
+      join(site, 'assets/vehicles/omega-textured.a1b2c3d4.glb'),
+      glbWithJson({
+        asset: { version: '2.0' },
+        extensionsUsed: ['EXT_meshopt_compression'],
+        images: [{ mimeType: 'image/webp' }],
+      }),
+    )
+    const found = findForbidden(site)
+    expect(found.models.map((f: { path: string }) => f.path)).toEqual(['assets/vehicles/omega-textured.a1b2c3d4.glb'])
+    const result = run(site)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('texture-free')
+  } finally { rmSync(site, { recursive: true, force: true }) }
+})
+
+it('allows valid hashed 8-layer KTX2 terrain packs under assets/terrain/ and rejects invalid or unhashed ones', () => {
+  const site = mkdtempSync(join(tmpdir(), 'mira-terrain-ktx2-'))
+  try {
+    mkdirSync(join(site, 'assets/terrain/basis'), { recursive: true })
+    writeFileSync(join(site, 'assets/terrain/alpine-512.Blg9-wQT.ktx2'), ktx2Header({ w: 512, h: 512, layers: 8, levels: 10, supercomp: 1 }))
+    writeFileSync(join(site, 'assets/terrain/alpine-1k.Dk_0Vk7_.ktx2'), ktx2Header({ w: 1024, h: 1024, layers: 8, levels: 11, supercomp: 2 }))
+    writeFileSync(join(site, 'assets/terrain/basis/basis_transcoder.js'), '// js')
+    writeFileSync(join(site, 'assets/terrain/basis/basis_transcoder.wasm'), 'wasm')
+    expect(findForbidden(site).images).toEqual([])
+    expect(run(site).status).toBe(0)
+
+    writeFileSync(join(site, 'assets/terrain/alpine-unhashed.ktx2'), ktx2Header())
+    writeFileSync(join(site, 'assets/terrain/alpine-bad.a1b2c3d4.ktx2'), ktx2Header({ w: 2048, h: 2048, layers: 4, levels: 1, supercomp: 0 }))
+    const found = findForbidden(site)
+    expect(found.images.map((f: { path: string }) => f.path).sort()).toEqual([
+      'assets/terrain/alpine-bad.a1b2c3d4.ktx2',
+      'assets/terrain/alpine-unhashed.ktx2',
+    ])
+    const result = run(site)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('layerCount 4')
+  } finally { rmSync(site, { recursive: true, force: true }) }
+})
+
+it('allows valid hashed Hero Cliff Kit GLBs and 2-to-8-layer KTX2 arrays under assets/terrain/cliffs/', () => {
+  const site = mkdtempSync(join(tmpdir(), 'mira-cliff-kit-'))
+  try {
+    mkdirSync(join(site, 'assets/terrain/cliffs'), { recursive: true })
+    writeFileSync(
+      join(site, 'assets/terrain/cliffs/alpine-cliff-face.a1b2c3d4.glb'),
+      glbWithJson({ asset: { version: '2.0' }, extensionsUsed: ['KHR_mesh_quantization', 'EXT_meshopt_compression'] }),
+    )
+    writeFileSync(
+      join(site, 'assets/terrain/cliffs/alpine-cliff-maps.a1b2c3d4.ktx2'),
+      ktx2Header({ w: 1024, h: 1024, layers: 2, levels: 11, supercomp: 1 }),
+    )
+    expect(findForbidden(site)).toEqual({ audio: [], images: [], models: [], waived: [] })
+    expect(run(site).status).toBe(0)
+
+    writeFileSync(
+      join(site, 'assets/terrain/cliffs/alpine-cliff-bad.a1b2c3d4.ktx2'),
+      ktx2Header({ w: 1024, h: 1024, layers: 1, levels: 11, supercomp: 1 }),
+    )
+    const found = findForbidden(site)
+    expect(found.images.map((f: { path: string }) => f.path)).toEqual(['assets/terrain/cliffs/alpine-cliff-bad.a1b2c3d4.ktx2'])
+    expect(run(site).status).toBe(1)
   } finally { rmSync(site, { recursive: true, force: true }) }
 })
 

@@ -3,7 +3,7 @@
  * middle of this tunnel. How am I supposed to navigate it?").
  *
  * The bug this catches: something placed by any system (the cave's own rock, a chamber pillar, a
- * magma pool, crystals, an Easter egg, trees, reef boulders, kelp, vents, crabs, succulents, ferns,
+ * magma pool, dripstone, trees, reef boulders, kelp, vents, crabs, succulents, ferns,
  * mushroom grottos, Mars rocks, sunken structures) standing in the lane the widest vehicle needs to
  * drive or swim from a cave's mouth to its far end and back out.
  *
@@ -14,8 +14,9 @@
  * carved rock is checked with the real collider and a Leviathan-sized box at every metre; placed
  * objects are checked as discs against the lane's plan footprint where they reach into its height.
  */
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { caveDripstoneDensity } from '../../src/world/terrain/caves/formations'
 import { params } from '../../shared/params'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
@@ -29,8 +30,7 @@ import {
   CLEAR_LANE_HALF, CLEAR_LANE_TOP, TURN_ROOM_RADIUS, type CavernPlacement, centreline, chamberTurnRoom, chamberCentreS, floorAt, hasChamber, toLocal, toWorld, tunnelEndS,
 } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
-import { buildFindGeometry, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
-import { buildGrottoEasterEggGeometry, grottoEasterEggPlacement } from '../../src/world/terrain/caves/grottoEasterEggs'
+import { buildCavernWondersGeometry, planCavernWonders } from '../../src/world/terrain/caves/formations'
 import { plantBankStones } from '../../src/world/terrain/LavaBankRocks'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { BENTHIC_STRIDE, buildBenthicLayout } from '../../src/world/terrain/benthic'
@@ -48,7 +48,11 @@ import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
 import { terrainCaves } from '../../shared/previewParams'
 
 beforeAll(initPhysics)
-afterEach(() => { params.set(terrainCaves.def.id, terrainCaves.def.default) })
+beforeEach(() => { params.set(caveDripstoneDensity.def.id, 1) })
+afterEach(() => {
+  params.set(caveDripstoneDensity.def.id, caveDripstoneDensity.def.default)
+  params.set(terrainCaves.def.id, terrainCaves.def.default)
+})
 afterAll(() => { applyPlanet('volcanic', 1, { nameSeed: 0 }); snapSeaLevel() })
 
 /** Leviathan footprint from its drawn shape: half width over the widest belt, half length. */
@@ -180,25 +184,15 @@ function placedObstacles(data: TerrainData, ground: HeightSampler, sea: number):
   return out
 }
 
-/** Objects the cave itself places: its crystals, Easter egg and magma pool. */
+/** Obstacles on the actual cave floor and ceiling. */
 function caveObstacles(data: TerrainData, c: CavernPlacement, volume: ReturnType<typeof buildCavernVolume>): Obstacle[] {
   const out: Obstacle[] = []
-  if (c.hasCrystals) {
-    // Every drawn vertex of the cave's mineral finds at full detail: a tip that leans into the lane counts (#724).
-    const g = buildFindGeometry(planCaveFinds(data, c, volume), 0)
+  const plan = planCavernWonders(data, c, volume)
+  for (const lod of [0, 1, 2] as const) {
+    const g = buildCavernWondersGeometry(plan, lod)
     for (let k = 0; k < g.positions.length; k += 3) {
       const x = g.positions[k] + c.centreX, y = g.positions[k + 1], z = g.positions[k + 2] + c.centreZ
-      out.push({ x, y, z, top: y, radius: 0, what: 'cave mineral find' })
-    }
-  }
-  const egg = grottoEasterEggPlacement(c)
-  if (egg) {
-    // The sanctum's drawn vertices, placed as createGrottoEasterEggMesh places them.
-    const pos = buildGrottoEasterEggGeometry(egg).getAttribute('position')
-    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), egg.yaw), p = new THREE.Vector3()
-    for (let k = 0; k < pos.count; k++) {
-      p.fromBufferAttribute(pos, k).applyQuaternion(q)
-      out.push({ x: egg.x + p.x, y: egg.y + p.y, z: egg.z + p.z, top: egg.y + p.y, radius: 0, what: 'grotto Easter egg' })
+      out.push({ x, y, z, top: y, radius: 0, what: 'dripstone' })
     }
   }
   if (c.magmaPool) {

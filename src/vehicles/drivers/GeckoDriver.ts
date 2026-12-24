@@ -14,6 +14,7 @@
  * on the seat cushion. `wheel` is where the steering wheel's centre is, in the same frame.
  */
 import * as T from 'three/webgpu'
+import { retire } from '../../core/retire'
 import { Batch, craftMaterial, disposeCraft, triangleCount } from '../omega/craftKit'
 import { mergeStatic } from '../skins/mergeStatic'
 
@@ -227,5 +228,9 @@ export class GeckoDriver {
   /** How far the head and the wheel are turned now, radians, and the cape's swing. For tests and tools. */
   get pose(): { head: number; wheel: number; cape: number } { return { head: this.headTurn, wheel: this.wheelTurn, cape: this.sway } }
   get triangles(): number { return triangleCount(this.object) }
-  dispose(): { geometries: number; materials: number } { return disposeCraft(this.object) }
+  dispose(): { geometries: number; materials: number } {
+    const counts = disposeCraft(this.object)
+    retire(this.object)
+    return counts
+  }
 }

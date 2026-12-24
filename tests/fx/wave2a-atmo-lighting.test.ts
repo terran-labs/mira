@@ -94,7 +94,7 @@ describe('#508 froxel headlight stability and underwater beam clipping', () => {
 
 describe('#509 cloud silhouettes and dense-atmosphere capping', () => {
   for (const [lang, Builder] of [['wgsl', THREE.WGSLNodeBuilder], ['glsl', THREE.GLSLNodeBuilder]] as const) {
-    it(`compiles CloudTemporal and sampleCompositeCloud cleanly in ${lang}`, () => {
+    it.each([false, true])(`compiles CloudTemporal (chromaClamp=%s) and sampleCompositeCloud cleanly in ${lang}`, chromaClamp => {
       const dummyTex = new THREE.DataTexture(new Uint8Array(16), 2, 2)
       const depthTex = new THREE.DepthTexture(2, 2)
       const currentNode = texture(dummyTex)
@@ -107,7 +107,7 @@ describe('#509 cloud silhouettes and dense-atmosphere capping', () => {
       }
       const temporal = new CloudTemporal(currentNode, depthNode, camNodes, 0.5, {
         coverage: 0.5, density: 0.8, speed: 1, atmosphere: 1, elevation: 0.5, offset: new THREE.Vector2(), scale: 1, worldSize: 2048,
-      })
+      }, { chromaClamp })
       try {
         const compMat = new THREE.NodeMaterial()
         compMat.fragmentNode = sampleCompositeCloud(currentNode, depthNode, camNodes.projInv, float(1))

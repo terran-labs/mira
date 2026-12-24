@@ -60,31 +60,65 @@ export function installWebGPUWriteCoalescer(renderer: WebGPURenderer): void {
     const isTyped = ArrayBuffer.isView(array)
     const elemBytes = (array as { BYTES_PER_ELEMENT?: number }).BYTES_PER_ELEMENT ?? 1
     const factor = isTyped ? 1 : elemBytes
-    const firstStart = ranges[0].start
-    const lastRange = ranges[ranges.length - 1]
-    const lastEnd = lastRange.start + lastRange.count
-    const totalSpanBytes = (lastEnd - firstStart) * elemBytes
 
+    // Scan bounds once: delegate sentinel/invalid ranges, and handle unsorted or overlapping ranges safely.
+    let minStart = Infinity
+    let maxEnd = -Infinity
+    let sorted = true
+    let prevStart = -Infinity
+    for (let i = 0, l = ranges.length; i < l; i++) {
+      const r = ranges[i]
+      if (!Number.isFinite(r.start) || !Number.isFinite(r.count) || r.start < 0 || r.count < 0) {
+        origUpdate.call(this, binding)
+        return
+      }
+      if (r.count === 0) continue
+      if (r.start < prevStart) sorted = false
+      prevStart = r.start
+      if (r.start < minStart) minStart = r.start
+      const end = r.start + r.count
+      if (end > maxEnd) maxEnd = end
+    }
+    if (maxEnd <= minStart) return
+
+    const totalSpanBytes = (maxEnd - minStart) * elemBytes
     if (totalSpanBytes <= FULL_COALESCE_MAX_BYTES) {
-      const dataOffset = firstStart * factor
-      const size = (lastEnd - firstStart) * factor
+      const dataOffset = minStart * factor
+      const size = (maxEnd - minStart) * factor
       const bufferOffset = dataOffset * (isTyped ? elemBytes : 1)
       device.queue.writeBuffer(gpuBuffer, bufferOffset, array, dataOffset, size)
       return
     }
 
-    // Large buffer (> 8 KB): merge nearby ranges separated by <= 1 KB to avoid huge empty uploads.
-    let start = firstStart
-    for (let i = 0, l = ranges.length; i < l; i++) {
-      const range = ranges[i]
-      const next = ranges[i + 1]
-      const end = range.start + range.count
-      if (next !== undefined && (next.start - end) * elemBytes <= GAP_COALESCE_MAX_BYTES) continue
+    // Large buffer (> 8 KB): merge nearby or overlapping ranges separated by <= 1 KB to avoid huge empty uploads.
+    const ordered = sorted ? ranges : ranges.slice().sort((a, b) => a.start - b.start)
+    let start = -1
+    let end = -1
+    for (let i = 0, l = ordered.length; i < l; i++) {
+      const range = ordered[i]
+      if (range.count === 0) continue
+      const rEnd = range.start + range.count
+      if (start < 0) {
+        start = range.start
+        end = rEnd
+        continue
+      }
+      if ((range.start - end) * elemBytes <= GAP_COALESCE_MAX_BYTES) {
+        if (rEnd > end) end = rEnd
+        continue
+      }
       const dataOffset = start * factor
       const size = (end - start) * factor
       const bufferOffset = dataOffset * (isTyped ? elemBytes : 1)
       device.queue.writeBuffer(gpuBuffer, bufferOffset, array, dataOffset, size)
-      if (next !== undefined) start = next.start
+      start = range.start
+      end = rEnd
+    }
+    if (start >= 0 && end > start) {
+      const dataOffset = start * factor
+      const size = (end - start) * factor
+      const bufferOffset = dataOffset * (isTyped ? elemBytes : 1)
+      device.queue.writeBuffer(gpuBuffer, bufferOffset, array, dataOffset, size)
     }
   }
 }

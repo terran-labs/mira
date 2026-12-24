@@ -5,8 +5,10 @@ export function lobbyTotalsText(population: LobbyPopulationSnapshot | null, form
   if (!population) return { online: '', today: 'Player totals unavailable' }
   const players = (count: number) => `${format.format(count)} ${count === 1 ? 'player' : 'players'}`
   return {
-    online: population.online > 0 ? `${players(population.online)} online` : '',
-    today: `${players(population.today)} today`,
+    // Absent just after the registry wakes (#759) and hidden at a confirmed zero: no line either way.
+    online: population.online !== undefined && population.online > 0 ? `${players(population.online)} online` : '',
+    // The day's count is left out while it cannot be read (#759); the live count stands on its own.
+    today: population.today === undefined ? '' : `${players(population.today)} today`,
   }
 }
 

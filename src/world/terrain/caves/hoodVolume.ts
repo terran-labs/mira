@@ -408,21 +408,27 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
     fieldGradient(field, nx, ny, nz, gx, gy, gz, grad)
     // Out of the rock, turned from the cave's frame (x across, z downstream) into the world's.
     let nX = -(grad.x * c.dirZ + grad.z * c.dirX), nY = -grad.y, nZ = -(-grad.x * c.dirX + grad.z * c.dirZ)
+    let vx = wx, vz = wz
     if (s.skin > 0) {
       // The terrain's own vertex normal here: central differences, as terrain/mesh.ts takes them.
       const dx = (sampler.heightAt(wx + cellSize, wz) - sampler.heightAt(wx - cellSize, wz)) * inv2Cell
       const dz = (sampler.heightAt(wx, wz + cellSize) - sampler.heightAt(wx, wz - cellSize)) * inv2Cell
       const inv = 1 / Math.sqrt(dx * dx + 1 + dz * dz)
-      nX += (-dx * inv - nX) * s.skin; nY += (inv - nY) * s.skin; nZ += (-dz * inv - nZ) * s.skin
+      const tnx = -dx * inv, tny = inv, tnz = -dz * inv
+      nX += (tnx - nX) * s.skin; nY += (tny - nY) * s.skin; nZ += (tnz - nZ) * s.skin
       const invL = 1 / (Math.sqrt(nX * nX + nY * nY + nZ * nZ) || 1)
       nX *= invL; nY *= invL; nZ *= invL
+      // Tuck outer spring-hood perimeter inward along the hillside normal on steep banks too (#705).
+      const bankTuck = smoothstep(0.65, 1, s.skin) * 0.24
+      vx -= tnx * bankTuck
+      vz -= tnz * bankTuck
     }
     // The join: snapped onto the heightfield's own surface as the rock becomes the hill, then
     // put just under it, so the hood's edge is in the ground on any slope, a cliff face too.
     const snap = smoothstep(0.85, 1, s.skin)
     y += (ground - c.y - y) * snap - JOIN_SINK * snap
     if (s.skin > 0.999) joinGap = Math.max(joinGap, y + c.y - ground)
-    pos[v3] = wx - c.x; pos[v3 + 1] = y + c.y; pos[v3 + 2] = wz - c.z
+    pos[v3] = vx - c.x; pos[v3 + 1] = y + c.y; pos[v3 + 2] = vz - c.z
     nor[v3] = nX; nor[v3 + 1] = nY; nor[v3 + 2] = nZ
     vol[v] = sampleGrid(data, data.volcanic, wx, wz)
     skin[v] = s.skin

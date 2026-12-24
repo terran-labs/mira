@@ -7,9 +7,11 @@ import type { Vehicle } from '../vehicles/Vehicle'
 import type { VehicleKind } from '../vehicles'
 import type { Terrain } from '../world/Terrain'
 import { currentHour } from '../world/sky/dayCycle'
+import { normalizeCameraMode } from './cameraModes'
 
 export const RESUME_KEY = 'mira.resume.v1'
 export const RESUME_MAX_AGE = 10 * 60 * 1000
+const RESUME_MAX_BYTES = 256 * 1024
 export interface ResumeSnapshot {
   version: 1; savedAt: number; room: string; seed: number; wasHost: boolean
   /** Seed in the page URL when saved, which may predate a host slider edit. */
@@ -17,7 +19,7 @@ export interface ResumeSnapshot {
   world: Record<string, ParamValue>
   kind: VehicleKind; colors: { body: string; accent: string; trim?: string }
   p: number[]; q: number[]; v: number[]; w: number[]
-  wingsOpen: boolean; special: boolean; cameraMode: number; timeOfDay: number
+  wingsOpen: boolean; special: boolean; zorbed?: boolean; cameraMode: number; timeOfDay: number
 }
 import { canonicalRoom, isDefaultRoom, roomFromQuery } from './roomAddress'
 import { publicRecipeOf } from './publicWorlds'
@@ -29,8 +31,9 @@ const color = (s: unknown) => typeof s === 'string' && /^#[a-f0-9]{6}$/i.test(s)
 
 /** Treat storage as untrusted input, including clocks that have moved backwards. */
 export function parseResume(raw: string | null, room?: string, seed?: number, now = Date.now()): ResumeSnapshot | null {
+  if (!raw || raw.length > RESUME_MAX_BYTES) return null
   try {
-    const s = JSON.parse(raw || 'null') as ResumeSnapshot
+    const s = JSON.parse(raw) as ResumeSnapshot
     if (!s || s.version !== 1 || !finite(s.savedAt) || now < s.savedAt || now - s.savedAt >= RESUME_MAX_AGE) return null
     // Public rooms are one place in an address (no ?room=): a saved planet's public room matches.
     if (typeof s.room !== 'string' || canonicalRoom(s.room) !== s.room || (room !== undefined && canonicalRoom(room) !== s.room && !(isDefaultRoom(room) && isDefaultRoom(s.room)))) return null
@@ -41,6 +44,7 @@ export function parseResume(raw: string | null, room?: string, seed?: number, no
     if (s.colors.trim !== undefined && !color(s.colors.trim)) delete s.colors.trim
     if (!vector(s.p, 3, 1e6) || !vector(s.q, 4, 1) || Math.abs(Math.sqrt(s.q[0] * s.q[0] + s.q[1] * s.q[1] + s.q[2] * s.q[2] + s.q[3] * s.q[3]) - 1) > 0.01 || !vector(s.v, 3, 500) || !vector(s.w, 3, 100)) return null
     if (typeof s.wasHost !== 'boolean' || typeof s.wingsOpen !== 'boolean' || typeof s.special !== 'boolean') return null
+    if (s.zorbed !== undefined && typeof s.zorbed !== 'boolean') return null
     if (!finite(s.cameraMode) || s.cameraMode < 0 || s.cameraMode > 4 || !finite(s.timeOfDay) || s.timeOfDay < 0 || s.timeOfDay > 24) return null
     if (s.entrySeed !== undefined && s.entrySeed !== null && !finite(s.entrySeed)) return null
     if (!s.world || typeof s.world !== 'object' || Array.isArray(s.world) || Object.keys(s.world).length > 1000) return null
@@ -55,12 +59,16 @@ export function parseResume(raw: string | null, room?: string, seed?: number, no
  */
 export function prepareResume(query: URLSearchParams, storage: Pick<Storage, 'getItem'> | null = sessionStore()): ResumeSnapshot | null {
   if (!storage) return null
+  const askedRoom = roomFromQuery(query)
   let saved: ResumeSnapshot | null
-  try { saved = parseResume(storage.getItem(RESUME_KEY), roomFromQuery(query)) } catch { return null }
+  try { saved = parseResume(storage.getItem(RESUME_KEY), askedRoom) } catch { return null }
   if (!saved) return null
   // An explicit ?planet=<id> invite points at that planet's public world: never let a prior
   // public session on another planet overwrite it. Reloading the same planet still resumes.
-  const linkPlanet = publicRecipeOf(query.get('room')) ?? query.get('planet')?.trim().toLowerCase()
+  // When an explicit private or parallel ?room= already matched saved.room above, preserve that
+  // room's saved pose even when ?planet=<id> stays in the URL.
+  const linkPlanet = publicRecipeOf(query.get('room'))
+    ?? (isDefaultRoom(askedRoom) ? query.get('planet')?.trim().toLowerCase() : null)
   if (linkPlanet && publicRecipeOf(saved.room) !== linkPlanet) return null
   // The unchanged URL can still contain the seed from before a host edited it. A link to a
   // different seed (?seed= or ?world=recipe.seed) is a new destination and wins.
@@ -74,14 +82,22 @@ export function prepareResume(query: URLSearchParams, storage: Pick<Storage, 'ge
   }
   params.set('world.seed', saved.seed, 'preset')
   if (saved.wasHost) params.set('sun.timeOfDay', saved.timeOfDay, 'preset')
-  params.set('camera.mode', saved.cameraMode)
+  params.set('camera.mode', normalizeCameraMode(saved.cameraMode))
   return saved
 }
-/** The seed an address names, by ?seed= or inside ?world=recipe.seed, or null if none. */
+/** The seed an address names, by ?seed= or inside ?world=recipe.seed, or null if none or invalid. */
 export function linkSeed(query: URLSearchParams): number | null {
-  if (query.has('seed')) return Number(query.get('seed'))
+  if (query.has('seed')) {
+    const raw = query.get('seed')?.trim() ?? ''
+    if (!raw) return null
+    const n = Number(raw)
+    if (!Number.isFinite(n)) return null
+    return Math.min(999999, Math.max(1, Math.round(n)))
+  }
   const world = /^[a-z]+\.(\d+)/.exec(query.get('world')?.trim() ?? '')
-  return world ? Number(world[1]) : null
+  if (!world) return null
+  const n = Number(world[1])
+  return Number.isFinite(n) ? Math.min(999999, Math.max(1, Math.round(n))) : null
 }
 /** 'buggy-syn3h' is an alias, and the retired 'buggy-classic' now resumes as the Mira buggy. */
 const normalizeKind = (kind: string) => kind === 'buggy-syn3h' || kind === 'buggy-classic' ? 'buggy' : kind
@@ -97,11 +113,12 @@ export function resumesHere(saved: ResumeSnapshot | null, room: string, kind: st
  * deep water resumes there (the owner's rule of 18 November 2026: the game never moves a
  * player for where they drove; see AGENTS.md).
  */
-export function safeResumePosition(saved: ResumeSnapshot, terrain: Pick<Terrain, 'size' | 'heightAt'>): boolean {
+export function safeResumePosition(saved: ResumeSnapshot, terrain: Pick<Terrain, 'size' | 'heightAt' | 'supportBelow'>): boolean {
   const [x, y, z] = saved.p
   if (![x, y, z].every(Number.isFinite)) return false
   if (Math.abs(x) > terrain.size / 2 + 2 || Math.abs(z) > terrain.size / 2 + 2) return false
-  const ground = terrain.heightAt(x, z)
+  // Under a roof (#705 trial) the ground is the floor beneath, not the hill above.
+  const ground = terrain.supportBelow ? terrain.supportBelow(x, y, z) : terrain.heightAt(x, z)
   return Number.isFinite(ground) && y >= ground + 0.2 && y <= ground + 10000
 }
 interface ResumeNetwork { connected: boolean; isHost: boolean; lastKnownHost?: boolean; setProfile?(profile: { colors: { body: string; accent: string; trim?: string } }): void }
@@ -121,10 +138,11 @@ interface ResumeOptions {
 export class ResumeSession implements System {
   private settled = false
   private restored = false
+  private pendingWorldSnapshot = false
   private elapsed = 0
   private world: Record<string, ParamValue>
   private readonly cameraModeParam = params.get('camera.mode')
-  private readonly fixedEntrySeed: number | null | undefined
+  private fixedEntrySeed: number | null | undefined
   private readonly unsubscribe: () => void
   private readonly onHide = () => this.save()
   constructor(private readonly options: ResumeOptions) {
@@ -173,9 +191,13 @@ export class ResumeSession implements System {
       o.game.input.state.special = s.special
       o.player.input.special = s.special
       o.player.wingsOpen = s.wingsOpen
+      if (s.zorbed) {
+        o.game.input.state.zorb = true
+        o.player.input.zorb = true
+      }
       o.player.setColors(s.colors.body, s.colors.accent, s.colors.trim)
       o.network?.setProfile?.({ colors: s.colors })
-      params.set('camera.mode', s.cameraMode)
+      params.set('camera.mode', normalizeCameraMode(s.cameraMode))
       ;(o.toast ?? resumedToast)('Resumed where you left off')
       this.restored = true
     }
@@ -188,16 +210,35 @@ export class ResumeSession implements System {
     this.restored = false
     this.snapshotInitialWorld()
   }
+  /** Clear prior-world host edits and entry seed when switching to another world in place. */
+  resetForWorldSwitch(entrySearch?: string): void {
+    this.settled = true
+    this.restored = false
+    this.elapsed = 0
+    this.world = {}
+    this.pendingWorldSnapshot = true
+    this.fixedEntrySeed = entrySearch !== undefined ? linkSeed(new URLSearchParams(entrySearch)) : null
+    try { sessionStore()?.removeItem(RESUME_KEY) } catch { /* Private browsing and restricted storage must not stop play. */ }
+  }
   update(dt: number): void {
     if (!this.settled) {
       this.restoreOnEntry()
       if (!this.settled) return
+    }
+    if (this.pendingWorldSnapshot && (!this.options.network || this.options.network.connected)) {
+      this.pendingWorldSnapshot = false
+      this.snapshotInitialWorld()
     }
     this.elapsed += dt
     if (this.elapsed >= 1.5) { this.elapsed = 0; this.save() }
   }
   save(): void {
     if (!this.settled || this.options.canSave?.() === false) return
+    if (this.pendingWorldSnapshot) {
+      if (this.options.network && !this.options.network.connected) return
+      this.pendingWorldSnapshot = false
+      this.snapshotInitialWorld()
+    }
     const start = longFrames.start()
     const o = this.options, state = o.player.getState()
     const entrySeed = this.fixedEntrySeed !== undefined
@@ -208,10 +249,10 @@ export class ResumeSession implements System {
       entrySeed,
       wasHost: !o.network || (o.network.lastKnownHost ?? o.network.isHost), world: this.world,
       kind: o.player.kind, colors: o.player.colors, p: state.p, q: state.q, v: state.v, w: state.w,
-      wingsOpen: o.player.wingsOpen, special: o.game.input.state.special,
-      cameraMode: Number((this.cameraModeParam ?? params.get('camera.mode'))?.value ?? 0), timeOfDay: currentHour(),
+      wingsOpen: o.player.wingsOpen, special: o.game.input.state.special, zorbed: Boolean(o.player.zorbed),
+      cameraMode: normalizeCameraMode(Number((this.cameraModeParam ?? params.get('camera.mode'))?.value ?? 0)), timeOfDay: currentHour(),
     }
-    try { (o.storage ?? sessionStorage).setItem(RESUME_KEY, JSON.stringify(saved)) } catch { /* Private browsing and full storage must not stop play. */ }
+    try { (o.storage ?? sessionStore())?.setItem(RESUME_KEY, JSON.stringify(saved)) } catch { /* Private browsing and full storage must not stop play. */ }
     longFrames.end('session.autosave', start)
   }
   dispose(): void {

@@ -15,6 +15,7 @@
  * The context is shared with GameAudio, which builds the mix on it.
  */
 import { params } from '../../shared/params'
+import { localStore } from '../core/safeStorage'
 import { sampleRate } from './params'
 const GESTURES = ['pointerdown', 'pointerup', 'mousedown', 'touchend', 'keydown', 'click'] as const
 
@@ -63,17 +64,19 @@ const listeners = new Set<() => void>()
  * (32 kHz on Android Chromium), so 0, the device's rate, is kept too when it was chosen.
  */
 const SAMPLE_RATE_KEY = 'mira.audioSampleRate'
-if (typeof localStorage !== 'undefined') {
+// `typeof localStorage` invokes its getter and throws SecurityError when site data is blocked (safeStorage.ts).
+const sampleRateStore = localStore()
+if (sampleRateStore) {
   try {
-    const raw = localStorage.getItem(SAMPLE_RATE_KEY), saved = Number(raw)
+    const raw = sampleRateStore.getItem(SAMPLE_RATE_KEY), saved = Number(raw)
     if (raw !== null && raw !== '' && (saved === 0 || saved >= 8000)) params.set(sampleRate.def.id, saved)
   } catch { /* Storage is optional. */ }
   params.onChange(id => {
     if (id !== sampleRate.def.id) return
     try {
       const value = sampleRate.value
-      if (value === sampleRate.def.default || !(value === 0 || value >= 8000)) localStorage.removeItem(SAMPLE_RATE_KEY)
-      else localStorage.setItem(SAMPLE_RATE_KEY, String(value))
+      if (value === sampleRate.def.default || !(value === 0 || value >= 8000)) sampleRateStore.removeItem(SAMPLE_RATE_KEY)
+      else sampleRateStore.setItem(SAMPLE_RATE_KEY, String(value))
     } catch { /* Storage is optional. */ }
   })
 }

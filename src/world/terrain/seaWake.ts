@@ -21,6 +21,7 @@
  * The lean is in the plant shader's own units: 1 is a full lean beside a slow vehicle.
  */
 import * as THREE from 'three/webgpu'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { abs, clamp, float, max, renderGroup, texture, uniform, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 
@@ -199,6 +200,7 @@ export class SeaWake {
    * stand the frame it has gone, as they did before there was a wake.
    */
   update(dt: number, camX: number, camZ: number, movers: readonly WakeMover[], count: number, bend = 1, memory = true): void {
+    if (!Number.isFinite(camX + camZ)) return
     let dirty = this.follow(camX, camZ)
     if (!(dt > 0) || !Number.isFinite(dt)) { if (dirty) this.texture.needsUpdate = true; return }
     const step = Math.min(dt, 1 / 20)
@@ -374,7 +376,7 @@ export class SeaWake {
     })
   }
 
-  dispose(): void { this.texture.dispose() }
+  dispose(): void { deferTextureDispose(this.texture); deferTextureDispose(this.coverTexture) }
 }
 
 /** The sea's one wake, shared by the seabed's plants and the reef's soft ones. */

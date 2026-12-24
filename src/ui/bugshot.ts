@@ -1,7 +1,7 @@
 import { params } from "../../shared/params"
 import { channel } from '../core/channel'
 import { systemReportLines } from '../core/diagnosticSystem'
-import { lateShaderWorkCount } from "../core/diagnosticShaders"
+import { coveredShaderWorkCount, lateShaderWorkCount } from "../core/diagnosticShaders"
 import { fieldSwitchLine } from '../core/fieldSwitches'
 import type { PerformanceSnapshot } from '../core/performance'
 import type { PostTier } from '../core/quality'
@@ -36,16 +36,23 @@ export function bugshotSections(snapshot: PerformanceSnapshot | null, world: str
   }
   const previewText = 'none'
   const overrideText = overrideParts.length > 0 ? overrideParts.join(', ') : 'none'
+  const safeAt = Number.isNaN(at.getTime()) ? new Date(0) : at
+  const liveFps = live && Number.isFinite(live.fps) && live.fps > 0 ? live.fps : 0
+  const meanMs = p && Number.isFinite(p.frameMs) && p.frameMs > 0 ? p.frameMs : 0
+  const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1
+  const fmtFixed = (v: number, digits = 1) => Number.isFinite(v) ? v.toFixed(digits) : 'unavailable'
+  const fmtCount = (v: number) => Number.isFinite(v) ? v.toLocaleString() : 'unavailable'
   return [
-    ['Build', live?.build ? "Version: " + live.build : pick('Version'), (import.meta.env.DEV ? "dev" : currentChannel) + ' · ' + pick('Source commit').replace(COMMIT_HASH_RE, hash => hash.slice(0, 9)), at.toISOString(), at.toLocaleString(undefined, {timeZoneName:'short'})],
-    ['Performance', pick('Graphics quality'), ...(live && live.fps > 0 ? ["Live FPS: " + live.fps.toFixed(1)] : []), p && p.frameMs > 0 ? Math.round(1000 / p.frameMs) + ' FPS · mean ' + p.frameMs.toFixed(1) + ' ms' : live && live.fps > 0 ? "Smoothed frame: " + (1000 / live.fps).toFixed(1) + " ms" : 'FPS unavailable',
-      p ? 'p90 / p95: ' + p.p90Ms.toFixed(1) + ' / ' + p.p95Ms.toFixed(1) + ' ms' : 'Frame percentiles unavailable',
-      (live ?? p) ? (live ?? p)!.drawCalls.toLocaleString() + ' draws · ' + (live ?? p)!.triangles.toLocaleString() + ' triangles' : 'Draw counts unavailable',
+    ['Build', live?.build ? "Version: " + live.build : pick('Version'), (import.meta.env.DEV ? "dev" : currentChannel) + ' · ' + pick('Source commit').replace(COMMIT_HASH_RE, hash => hash.slice(0, 9)), safeAt.toISOString(), safeAt.toLocaleString(undefined, {timeZoneName:'short'})],
+    ['Performance', pick('Graphics quality'), ...(liveFps > 0 ? ["Live FPS: " + liveFps.toFixed(1)] : []), meanMs > 0 ? Math.round(1000 / meanMs) + ' FPS · mean ' + meanMs.toFixed(1) + ' ms' : liveFps > 0 ? "Smoothed frame: " + (1000 / liveFps).toFixed(1) + " ms" : 'FPS unavailable',
+      p ? 'p90 / p95: ' + fmtFixed(p.p90Ms) + ' / ' + fmtFixed(p.p95Ms) + ' ms' : 'Frame percentiles unavailable',
+      (live ?? p) ? fmtCount((live ?? p)!.drawCalls) + ' draws · ' + fmtCount((live ?? p)!.triangles) + ' triangles' : 'Draw counts unavailable',
       p ? p.stalls + ' stalls / ' + p.frames + ' frames' : 'Stalls unavailable',
-      'Live pipelines: ' + (snapshot?.pipelines?.live ?? 'unavailable'), "Post-reveal build calls: " + lateShaderWorkCount()],
+      'Live pipelines: ' + (snapshot?.pipelines?.live ?? 'unavailable'),
+      `Builds in view after reveal: ${lateShaderWorkCount()} (${coveredShaderWorkCount()} under the veil)`],
     ['Renderer / device', pick('Renderer').split(';')[0], snapshot?.environment.adapter || pick('Adapter').split(';')[0], pick('Browser'), pick('OS').split(' (')[0],
-      'Viewport ' + innerWidth + ' × ' + innerHeight + ' · DPR ' + devicePixelRatio,
-      q ? 'Scale ' + (q.pixelRatio / devicePixelRatio).toFixed(2) + ' · shadows ' + q.shadows : 'Render settings unavailable',
+      'Viewport ' + innerWidth + ' × ' + innerHeight + ' · DPR ' + dpr,
+      q ? 'Scale ' + fmtFixed(q.pixelRatio / dpr, 2) + ' · shadows ' + q.shadows : 'Render settings unavailable',
       'Post setting ' + postStatus + ' · graph ' + (live?.postTier ?? 'unavailable') + ' · governor budget ' + (q?.post ?? 'unavailable')],
     ['World / player', ...world],
     ['Previews / diagnostics', "Beta previews: " + previewText, "Overrides: " + overrideText, fieldSwitchLine(), snapshot?.environment.deviceLost ? 'Graphics device lost' : 'No device loss recorded'],
@@ -55,15 +62,19 @@ export function bugshotSections(snapshot: PerformanceSnapshot | null, world: str
 /** Stamp a copy of the scene and append its diagnostics at the original scale. */
 export function composeBugshot(frame: HTMLCanvasElement, sections: string[][]): HTMLCanvasElement {
   const output = document.createElement('canvas')
-  const unit = frame.height / 900
+  const frameW = Math.max(1, Math.floor(Number.isFinite(frame.width) ? frame.width : 0))
+  const frameH = Math.max(1, Math.floor(Number.isFinite(frame.height) ? frame.height : 0))
+  const unit = frameH / 900
   const width = 370
-  output.width = frame.width + Math.ceil(width * unit)
-  output.height = frame.height
-  const ctx = output.getContext('2d')
+  output.width = frameW + Math.max(1, Math.ceil(width * unit))
+  output.height = frameH
+  const ctx = output.getContext('2d', { willReadFrequently: true })
   if (!ctx) throw new Error('Canvas unavailable')
-  ctx.drawImage(frame, 0, 0)
-  drawShotWatermark(ctx, frame.width, frame.height)
-  ctx.translate(frame.width, 0)
+  if (frame.width > 0 && frame.height > 0) {
+    ctx.drawImage(frame, 0, 0)
+    drawShotWatermark(ctx, frameW, frameH)
+  }
+  ctx.translate(frameW, 0)
   ctx.scale(unit, unit)
   ctx.fillStyle = '#152029'
   ctx.fillRect(0, 0, width + 1, 900)

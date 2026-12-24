@@ -424,9 +424,10 @@ describe('ChatCard Messages / Voice tabs', () => {
       send: (msg) => { sent.push(msg.text) },
     })
 
+    const input = { typing: false }
     const chat = new ChatCard(host, {
       channel,
-      input: { typing: false },
+      input,
       canOpen: () => true,
     })
 
@@ -434,7 +435,7 @@ describe('ChatCard Messages / Voice tabs', () => {
       channel.receive({ type: 'chat', from, text, t: seq++ })
     }
 
-    return { doc, chat, card: cardEl, summaryFn, setCardOpen, receive, sent, setConnected: (ok: boolean) => { isConnected = ok }, refits, showCalls, setPanels: (on: boolean) => { panelsShowing = on; notifyOpenChange() } }
+    return { doc, chat, card: cardEl, shell, input, summaryFn, setCardOpen, receive, sent, setConnected: (ok: boolean) => { isConnected = ok }, refits, showCalls, setPanels: (on: boolean) => { panelsShowing = on; notifyOpenChange() } }
   }
 
   it('builds a non-nested header toggle + tablist, hides tabs without voice, and exposes search aliases', () => {
@@ -645,6 +646,90 @@ describe('ChatCard Messages / Voice tabs', () => {
     field.value = 'offline draft'
     field.dispatchEvent({ type: 'input' })
     expect(send.disabled).toBe(true)
+
+    chat.dispose()
+  })
+
+  it('clears input.typing and blurs composer when collapsing Chat, hiding panels, or switching to Voice tab', () => {
+    const { doc, chat, card, input, setCardOpen, setPanels, setConnected } = setup()
+    const field = card.querySelector('.chat-field')!
+    chat.attachVoice(doc.createElement('div') as unknown as HTMLElement, () => 'Off')
+
+    // Simulate joining after construction: field was disabled while offline, then socket connects
+    // before the very first openAndFocus(). openAndFocus() must enable it synchronously before focus().
+    setConnected(false)
+    setCardOpen(true)
+    expect(field.disabled).toBe(true)
+    setCardOpen(false)
+    setConnected(true)
+    chat.openAndFocus()
+    expect(field.disabled).toBe(false)
+    expect(doc.activeElement).toBe(field)
+
+    setCardOpen(true)
+    field.focus()
+    field.dispatchEvent({ type: 'focus' })
+    expect(input.typing).toBe(true)
+
+    // Switching to Voice tab hides the composer and must clear input.typing even if blur never fires.
+    chat.setTab('voice')
+    expect(input.typing).toBe(false)
+    expect(doc.activeElement).not.toBe(field)
+
+    // Return to Messages, refocus, then collapse the Chat card.
+    chat.setTab('messages')
+    field.focus()
+    field.dispatchEvent({ type: 'focus' })
+    expect(input.typing).toBe(true)
+    setCardOpen(false)
+    expect(input.typing).toBe(false)
+
+    // Reopen, refocus, then close the sidebar panels directly.
+    setCardOpen(true)
+    field.focus()
+    field.dispatchEvent({ type: 'focus' })
+    expect(input.typing).toBe(true)
+    setPanels(false)
+    expect(input.typing).toBe(false)
+
+    chat.dispose()
+  })
+
+  it('clamps the mute menu inside the viewport and closes it on Escape', () => {
+    const { doc, chat, card, shell, receive, setCardOpen } = setup()
+    setCardOpen(true)
+    receive('hello', 2)
+
+    const nameBtn = card.querySelector('.chat-log .chat-name')!
+    const menu = shell.querySelector('.chat-menu')!
+    ;(globalThis as unknown as { innerWidth: number; innerHeight: number }).innerWidth = 360
+    ;(globalThis as unknown as { innerWidth: number; innerHeight: number }).innerHeight = 640
+    nameBtn.getBoundingClientRect = () => ({ top: 600, bottom: 620, left: 300, right: 350, width: 50, height: 20 })
+    menu.getBoundingClientRect = () => ({ top: 0, bottom: 44, left: 0, right: 240, width: 240, height: 44 })
+
+    nameBtn.dispatchEvent({ type: 'click', bubbles: true })
+    expect(menu.hidden).toBe(false)
+    const left = parseFloat(menu.style.left)
+    const top = parseFloat(menu.style.top)
+    expect(left).toBeGreaterThanOrEqual(8)
+    expect(left + 240).toBeLessThanOrEqual(360 - 8)
+    // Near bottom edge (bottom = 620, menuH = 44 > 640 - 8): flips above anchor.
+    expect(top).toBeLessThan(600)
+    expect(top).toBeGreaterThanOrEqual(8)
+
+    // Pressing Escape dismisses the mute menu and restores focus to the name button.
+    let prevented = false
+    ;(nameBtn as unknown as { isConnected: boolean }).isConnected = true
+    ;(window as unknown as { dispatchEvent: (e: unknown) => void }).dispatchEvent({
+      type: 'keydown',
+      key: 'Escape',
+      code: 'Escape',
+      preventDefault: () => { prevented = true },
+      stopImmediatePropagation: () => {},
+    })
+    expect(prevented).toBe(true)
+    expect(menu.hidden).toBe(true)
+    expect(doc.activeElement).toBe(nameBtn)
 
     chat.dispose()
   })

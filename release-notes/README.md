@@ -69,6 +69,20 @@ The fourteen chapters of 14 November 2026:
 
 m14.3-fixes and m14.4-fixes are unshipped candidates and have no version.
 
+## Optional weekly videos
+
+`release-notes/weeks.tsv` optionally pairs a Pacific week with a YouTube video shown on the
+Updates page (#536). Columns, tab separated:
+
+| Column | Example | Notes |
+|---|---|---|
+| week_start | 2026-12-14 | Monday Pacific date (`YYYY-MM-DD`) |
+| youtube_id | dQw4w9WgXcQ | Strict 11-character YouTube video ID |
+| title | Week of 14 December | Optional short title under 80 characters |
+
+Weeks without a row stay unchanged. The Updates page draws a generated SVG poster with zero
+outside requests until the player taps Play, then loads `youtube-nocookie.com/embed/<id>`.
+
 ## The tool
 
 ```sh

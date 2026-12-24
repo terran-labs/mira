@@ -28,7 +28,7 @@
  *  - every vehicle kind and every configuration it registers (lab-only too), with drawn skins,
  *    each with its gear effects (attachVehicleEffects: tracks, dust, trails, lamps, cones, pools)
  *    and its zorb ball switched on, so the shields are built;
- *  - the gear: tag lasers (impact pulses, impact effects, Plasma Thunder fireworks, weapon
+ *  - the gear: tag lasers (impact pulses, impact effects, Plasma Thunder fireworks, gear
  *    effects) with a tag shot and a Thunder shot in flight, bungee, yoink, pesters and Big Red;
  *  - then a short run of frames at the spawn, the deepest water, a shore, open lava and one
  *    landmark of each kind, with the camera above and then under each surface, so systems that
@@ -60,11 +60,12 @@ import { Materialize } from '../../src/vehicles/effects/Materialize'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { warmZorbShields } from '../../src/vehicles/zorb'
-import { BigRed } from '../../src/weapons/BigRed'
-import { Bungee } from '../../src/weapons/bungee/Bungee'
-import { Lasers } from '../../src/weapons/Lasers'
-import { Pesters } from '../../src/weapons/pester/Pesters'
-import { Yoink } from '../../src/weapons/yoink/Yoink'
+import { BigRed } from '../../src/gear/BigRed'
+import { Bungee } from '../../src/gear/bungee/Bungee'
+import { Lasers } from '../../src/gear/Lasers'
+import { Pesters } from '../../src/gear/pester/Pesters'
+import { PortalGun } from '../../src/gear/portal/PortalGun'
+import { Yoink } from '../../src/gear/yoink/Yoink'
 import { createTerrain } from '../../src/world'
 import { createEnvironment } from '../../src/world/Environment'
 import { applyPlanet } from '../../src/world/planets'
@@ -195,6 +196,14 @@ function buildWorld(planet: string, seed: number) {
   add('big red', () => new BigRed(game, {
     control: common.control, body: () => player.body, object: () => player.object, inHand: () => true, fire: () => {},
   }) as unknown as System)
+  const portalGun = add('portal gun', () => new PortalGun(game, {
+    self: () => 1, localVehicle: () => player, terrain: () => terrain, wrapSize: () => terrain.size, inHand: () => true,
+  }))
+  attempt('portals', () => {
+    const p = spawn.position
+    portalGun?.placeLocalPose(0, { p: [p.x + 8, p.y + 3, p.z], n: [0, 0, 1], up: [0, 1, 0] })
+    portalGun?.placeLocalPose(1, { p: [p.x - 8, p.y + 3, p.z], n: [0, 0, 1], up: [0, 1, 0] })
+  })
   attempt('shots', () => {
     const p = spawn.position
     lasers!.spawn(1, { id: 1, o: [p.x, p.y + 2, p.z], d: [0, 0, -1], boost: 0, t: 0 } as ShotInfo)

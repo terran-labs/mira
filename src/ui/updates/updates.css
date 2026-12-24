@@ -123,6 +123,12 @@
 .mira-shell.exploration-ui .update-banner-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: rgb(233 233 233 / .8); font-size: 13px; }
 .mira-shell.exploration-ui .update-banner-summary:empty { display: none; }
 .mira-shell.exploration-ui .update-banner-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+/* Seated apart from the current release (#836): here the sentence is the point, not a bonus. It
+ * takes a line of its own under the version, wraps instead of being cut short, and stays at
+ * every size, phones included. */
+.mira-shell.exploration-ui .galaxy-ui > .build-banner.update-banner[data-apart="true"] { white-space: normal; }
+.mira-shell.exploration-ui .update-banner[data-apart="true"] .update-banner-text { flex-direction: column; align-items: flex-start; gap: 2px; padding: 9px 0; }
+.mira-shell.exploration-ui .update-banner[data-apart="true"] .update-banner-summary { display: block; overflow: visible; text-overflow: clip; white-space: normal; line-height: 1.3; }
 /* The bar wears the house card (the lobby settings card's glass), not the build pill's white
    outline (the owner, 26 November 2026: "Remove the border. Use normal card styling"). :where keeps
    it under the glass materials' own rules (glass.css) while it outranks body .build-banner. */
@@ -159,7 +165,8 @@ html .mira-shell.exploration-ui .update-banner .update-banner-actions > .update-
 }
 .mira-shell.exploration-ui .update-banner-actions .update-dismiss { padding: 0; border: 0; border-radius: 999px; background: none; box-shadow: none; font-size: 18px; color: rgb(233 233 233 / .75); }
 .mira-shell.exploration-ui .update-banner-actions .update-dismiss:hover { background: rgb(205 205 205 / .1); }
-.mira-shell.exploration-ui .update-banner-actions button:focus-visible { outline: 2px solid var(--s3-accent); outline-offset: 2px; }
+.mira-shell.exploration-ui .update-banner-actions .update-dismiss:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
+.mira-shell.exploration-ui .update-banner-actions button:not(.update-dismiss):focus-visible { outline: 2px solid var(--s3-accent); outline-offset: 2px; }
 /* Narrow or short screens: version, Reload and close on one row. */
 @media (max-width: 900px), (max-height: 550px) {
   .mira-shell.exploration-ui .update-banner-summary { display: none; }
@@ -187,9 +194,41 @@ body.has-game-shell:has(.mira-shell:not(.is-playing)) #mira-build-notice { displ
 /* .update-badge.is-beta: a beta inside a production release, quieter than New. */
 .mira-shell.exploration-ui .update-badge.is-beta { color: var(--s3-ink); background: rgb(205 205 205 / .14); }
 
+/* Weekly video card (#536): procedural SVG poster, zero outside requests until tap, locked 16:9
+   frame so nothing on screen shifts when the YouTube embed mounts or closes. */
+.mira-shell.exploration-ui .update-week-video { position: relative; padding-left: 26px; }
+.mira-shell.exploration-ui .update-week-video::before { content: ''; position: absolute; left: calc(var(--rail-x) - 4px); top: 20px; width: 9px; height: 9px; box-sizing: border-box; border-radius: 2px; rotate: 45deg; background: rgb(10 10 11); box-shadow: inset 0 0 0 1px var(--s3-accent-2); }
+.mira-shell.exploration-ui .update-video-card { overflow: hidden; border: 1px solid var(--s3-line); border-radius: var(--halo-r, 16px); background: rgb(14 15 20 / .62); }
+.mira-shell.exploration-ui .update-video-head { position: relative; display: flex; align-items: center; gap: 10px; box-sizing: border-box; min-height: 56px; padding: 4px 58px 4px 16px; }
+.mira-shell.exploration-ui .update-video-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; padding: 6px 0; }
+.mira-shell.exploration-ui .update-video-kicker { color: var(--s3-dim); font: 500 11px/1.2 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; }
+.mira-shell.exploration-ui .update-video-title { color: var(--s3-accent-2); font: 500 15px/1.3 system-ui, sans-serif; letter-spacing: .02em; min-width: 0; overflow-wrap: anywhere; }
+/* Close sits in the reserved right gutter so showing or hiding it never reflows the title or card height. */
+html .mira-shell.exploration-ui button.card-close.update-video-close { position: absolute; top: 50%; right: 6px; translate: 0 -50%; }
+.mira-shell.exploration-ui .update-video-stage { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #0b101b; overflow: hidden; }
+.mira-shell.exploration-ui.exploration-ui .update-video-poster { position: absolute; inset: 0; display: block; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; background: #0b101b; box-shadow: none; color: inherit; font: inherit; text-align: center; cursor: pointer; overflow: hidden; }
+.mira-shell.exploration-ui.exploration-ui .update-video-poster:focus-visible { outline: 2px solid var(--s3-accent); outline-offset: -2px; }
+.mira-shell.exploration-ui .update-video-art { display: block; width: 100%; height: 100%; }
+.mira-shell.exploration-ui .update-video-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; background: radial-gradient(circle at 50% 48%, rgb(8 11 18 / .18), rgb(8 11 18 / .52) 72%); transition: background-color .16s ease; }
+.mira-shell.exploration-ui .update-video-poster:hover .update-video-overlay { background: radial-gradient(circle at 50% 48%, rgb(8 11 18 / .08), rgb(8 11 18 / .42) 72%); }
+.mira-shell.exploration-ui .update-video-play-ring { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 999px; border: 1px solid rgb(255 255 255 / .46); background: rgb(12 13 18 / .62); box-shadow: 0 8px 24px rgb(0 0 0 / .36); color: #fff; transition: border-color .16s ease, background-color .16s ease, scale .16s ease; }
+.mira-shell.exploration-ui .update-video-poster:hover .update-video-play-ring { border-color: rgb(255 255 255 / .82); background: rgb(255 255 255 / .18); scale: 1.05; }
+.mira-shell.exploration-ui .update-video-poster:active .update-video-play-ring { scale: .98; }
+.mira-shell.exploration-ui .update-video-play-icon { width: 26px; height: 26px; fill: currentColor; translate: 1px 0; }
+.mira-shell.exploration-ui .update-video-play-note { padding: 4px 12px; border-radius: 999px; border: 1px solid rgb(255 255 255 / .22); background: rgb(10 11 16 / .68); color: var(--s3-ink); font: 500 12px/1.2 system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; }
+.mira-shell.exploration-ui .update-video-frame { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; background: #000; }
+@media (prefers-reduced-motion: reduce) {
+  .mira-shell.exploration-ui .update-video-overlay,
+  .mira-shell.exploration-ui .update-video-play-ring { transition: none !important; }
+}
+
 /* Phones: a narrower rail, so a 320 px screen keeps room for the version and its time. */
 @media (max-width: 600px) {
-  .mira-shell.exploration-ui .update-day, .mira-shell.exploration-ui .updates-more { padding-left: 18px; }
+  .mira-shell.exploration-ui .update-day, .mira-shell.exploration-ui .update-week-video, .mira-shell.exploration-ui .updates-more { padding-left: 18px; }
+  .mira-shell.exploration-ui .update-video-head { padding: 4px 54px 4px 12px; }
+  html .mira-shell.exploration-ui button.card-close.update-video-close { right: 4px; }
+  .mira-shell.exploration-ui .update-video-play-ring { width: 56px; height: 56px; }
+  .mira-shell.exploration-ui .update-video-play-icon { width: 22px; height: 22px; }
   .mira-shell.exploration-ui .updates-days { --rail-x: 5px; }
   .mira-shell.exploration-ui .update-release-toggle .update-summary { padding-left: 22px; }
   .mira-shell.exploration-ui .update-day-betas { display: none; }
@@ -216,12 +255,4 @@ body.has-game-shell:has(.mira-shell:not(.is-playing)) #mira-build-notice { displ
   .mira-shell.exploration-ui .lobby-sheet-updates .update-day .update-releases { padding-right: 0; }
   .mira-shell.exploration-ui .lobby-sheet-updates .update-release .update-notes { padding-right: 0; }
   .mira-shell.exploration-ui .lobby-sheet-updates .update-release > .update-full { right: 0; }
-}
-
-@media (orientation: landscape) and (max-height: 500px) {
-  .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-panel {
-    top: max(6px, env(safe-area-inset-top)) !important;
-    bottom: max(4px, env(safe-area-inset-bottom));
-    height: auto !important;
-  }
 }

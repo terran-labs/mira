@@ -117,6 +117,7 @@ export class VoiceReadout {
   private pairs: VoiceCandidateTypes[] = []
   private capture?: { session: VoiceSession }
   private timer?: ReturnType<typeof setTimeout>
+  private pollToken = 0
   private active?: FrameWindow
   private readonly completed = new Map<boolean, FrameSummary>()
   private nextRenderAt = 0
@@ -124,8 +125,14 @@ export class VoiceReadout {
   private standaloneQuery?: MediaQueryList | null
   private disposed = false
   private readonly onToggle = () => {
-    if (!this.element.open) return
-    if (this.capture && !this.timer) void this.poll(this.capture)
+    if (this.disposed) return
+    if (!this.element.open) {
+      this.pollToken++
+      clearTimeout(this.timer)
+      this.timer = undefined
+      return
+    }
+    if (this.capture && !this.timer) void this.poll(this.capture, ++this.pollToken)
     this.render()
   }
   private readonly onVisibility = () => { if (document.hidden) this.finishWindow() }
@@ -210,14 +217,15 @@ export class VoiceReadout {
     }
     this.after = snapshot()
     this.secondTimer = setTimeout(() => {
-      if (this.capture?.session !== session || session.state.status !== 'live') return
+      this.secondTimer = undefined
+      if (this.disposed || this.capture?.session !== session || session.state.status !== 'live') return
       this.later = snapshot()
       this.render()
     }, 10_000)
     this.mic = session.micSettings()
     const capture = this.capture = { session }
     this.render()
-    if (this.element.open) void this.poll(capture)
+    if (this.element.open) void this.poll(capture, ++this.pollToken)
   }
 
   frame(driving: boolean, live: boolean): void {
@@ -265,26 +273,29 @@ export class VoiceReadout {
     if (this.element.open) this.render()
   }
 
-  private async poll(capture: { session: VoiceSession }): Promise<void> {
+  private async poll(capture: { session: VoiceSession }, token: number): Promise<void> {
     this.timer = undefined
     const { session } = capture
-    if (!this.element.open || this.capture !== capture || session.state.status !== 'live') return
+    if (this.disposed || token !== this.pollToken || !this.element.open || this.capture !== capture || session.state.status !== 'live') return
     const pairs = await session.selectedCandidateTypes()
-    if (!this.element.open || this.capture !== capture || session.state.status !== 'live') return
+    if (this.disposed || token !== this.pollToken || !this.element.open || this.capture !== capture || session.state.status !== 'live') return
     this.pairs = pairs
     this.connection = session.connectionSummary()
     this.render()
-    this.timer = setTimeout(() => void this.poll(capture), refreshMs)
+    this.timer = setTimeout(() => void this.poll(capture, token), refreshMs)
   }
 
   private stopPolling(): void {
+    this.pollToken++
     clearTimeout(this.secondTimer)
+    this.secondTimer = undefined
     clearTimeout(this.timer)
     this.timer = undefined
     this.capture = undefined
   }
 
   private render(): void {
+    if (this.disposed) return
     this.nextRenderAt = performance.now() + refreshMs
     const current = this.active && summarize(this.active)
     const frames = (live: boolean) =>

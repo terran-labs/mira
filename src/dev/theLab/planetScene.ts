@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { waitForLabRelease } from './lifetime'
 import { manifestSpecimen } from './manifestation'
 import { attribute, normalWorld, positionWorld, mix, color } from 'three/tsl'
@@ -164,7 +165,7 @@ export async function createScene(
     const { volcano: v } = sampler.data.layout
     const r = v.radius,
       h = v.height,
-      aspect = Math.max(0.3, canvas.clientWidth / canvas.clientHeight)
+      aspect = Math.max(0.3, Math.max(1, canvas.clientWidth) / Math.max(1, canvas.clientHeight))
     const wide = Math.max(1, 1.42 / aspect)
     target.set(v.x, h * 0.37, v.z)
     eye.copy(target).add(new T.Vector3(-1.18, 1.32, 2.32).multiplyScalar(r * wide * 1.42))
@@ -239,10 +240,12 @@ export async function createScene(
     }
     wetGeom.setIndex(wet)
     wetGeom.computeVertexNormals()
-    terrain.geometry.dispose()
+    const previousTerrain = terrain.geometry
     terrain.geometry = geom
-    flow.geometry.dispose()
+    deferTextureDispose(previousTerrain)
+    const previousFlow = flow.geometry
     flow.geometry = wetGeom
+    deferTextureDispose(previousFlow)
     sampler = new HeightSampler(data)
     const isLava = planet.values['world.seaKind'] === 0
     const pal = paletteFor(settings.look)
@@ -278,12 +281,13 @@ export async function createScene(
     disposeRenderer()
   }, { once: true })
   await renderer.setAnimationLoop(() => {
-    if (!sampler || !canvas.clientWidth) return
+    if (!sampler || !(canvas.clientWidth > 0 && canvas.clientHeight > 0)) return
     const now = performance.now(),
-      dt = Math.min(0.1, (now - prior) / 1000)
+      rawDt = (now - prior) / 1000,
+      dt = Number.isFinite(rawDt) ? Math.max(0, Math.min(0.1, rawDt)) : 0
     prior = now
-    const w = canvas.clientWidth,
-      h = canvas.clientHeight
+    const w = Math.max(1, Math.round(canvas.clientWidth)),
+      h = Math.max(1, Math.round(canvas.clientHeight))
     if (
       Math.abs(canvas.width - w * renderer.getPixelRatio()) >= 1 ||
       Math.abs(canvas.height - h * renderer.getPixelRatio()) >= 1

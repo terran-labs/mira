@@ -1,7 +1,8 @@
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { bankShimmerNow } from '../../world/terrain/lavaBanks'
 import { monumentPhenomena, underwaterOptics } from '../../../shared/previewParams'
 import { submergedOptics } from '../../world/water/opticsMath'
-import { sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
+import { localMushroomTrip, sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
 import { fwidth } from 'three/tsl'
 import { select } from 'three/tsl'
 import { FOCUS_WIDE_PREFILTER_PX, focusSpacingLimit, focusWidthNode } from './underwaterFocusWidth'
@@ -57,12 +58,12 @@ import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, abs, cos, sin, sqrt, clamp, dot, exp, float, interleavedGradientNoise, inverseSqrt, length, max, min, mix, pass,
-  builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, reference, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step, texture, toneMappingExposure, uniform, uv, vec2, vec3, vec4, wgslFn,
+  builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, positionView, reference, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step, texture, toneMappingExposure, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { liveGrade } from '../../world/terrain/caves/skyAccessParams'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
-import { cloudCompositeHdr, sunProbeCloudOpen } from './sunGlare'
+import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudHdrBackgroundScale, coveredSunGlare, coveredSunKept, coveredSunStep, easedDiscSeen, shaftShadeShareCpu, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
 import { PreparedGTAONode } from './PreparedGTAONode'
 import { BilateralAONode, bilateralAoSample, heatShimmerFactor, setTemporalDitherActive, submergedAoFactor, temporalDitherOffset } from './aoFilter'
@@ -70,9 +71,10 @@ import { contactShadow, type ContactShadowNode } from './ContactShadowNode'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js'
 import { taau } from './TAAUNode'
+import { CloudBackdrop } from './CloudBackdrop'
 import { CurvedVelocity } from './CurvedVelocity'
 import { getNormalsOnlyPrePassSkip, getPrePassSkip } from '../../core/prePassSkip'
-import { cloudVolume, compositeHighLayers, sampleCompositeCloud } from './clouds'
+import { cloudVolume, sampleCompositeCloud } from './clouds'
 import { CloudTemporal } from './cloudTemporal'
 import { filterCloudVolume } from './cloudStrata'
 import { sampleCompositeFog, volumetricFog, volumetricFogAmount, volumetricFogSpec } from './volumetricFog'
@@ -83,8 +85,9 @@ import { rayGlowShare } from '../../world/sky/skyMath'
 import { sunOpticsLive } from '../../world/sky/sunOptics'
 import { CLOUD_AIR_SHARE, SHADE_CORE_COS, SHADE_GONE_COS, type GodRayFrame, type GodRayTuning, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayShade, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
+import { waterHalfWeight } from '../../world/water/sideOfSurface'
 import { seaShieldDistanceNode, seaShieldOpen, seaShieldOpenSoft } from '../../world/water/seaShield'
-import { inlandAirStop } from '../../world/weather/waterLevelMap'
+import { flatFromDrawn, inlandAirStop } from '../../world/weather/waterLevelMap'
 import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../../world/weather/unifiedFog'
 import { cloudShade } from '../../world/weather/cloudShadow'
 import { FroxelFogNode } from './froxelFog'
@@ -100,8 +103,14 @@ import type { CoveredWarm } from '../../core/Game'
 import { autoQuality, resolvedQualityProfile, type QualityLevel, type QualityProfile } from '../../core/quality'
 import type { GuardedRenderer } from '../../core/deviceLoss'
 import { type PostTier, antialiasFor, drawsEffects, lowSunAmount, rayDryness, postTier, shaftTaps, sunHeightFactor, sunScreenFade } from './gate'
-import { type Grade, type Look, gradeFor, lookForScene } from './looks'
-import { RideHullOverlayPass, buildRideOverlayCompositeNode } from './rideHullOverlay'
+import { roomSeconds } from '../../core/clock'
+import {
+  BLUE_HALO_DOM_HI, BLUE_HALO_DOM_LO, BLUE_HALO_LUM_HI, BLUE_HALO_LUM_LO, BLUE_HALO_RESTORE,
+  type Grade, type Look, blueHaloPreserveStrength, gradeFor, lookForScene,
+} from './looks'
+import { skyMarsRealism } from '../../../shared/previewParams'
+import { RideHullOverlayPass, buildRideOverlayLayerNode, compositeRideOverlayLayer } from './rideHullOverlay'
+import { rideOverlayState } from '../../vehicles/effects/rideOverlayState'
 import * as P from './params'
 
 type N = any // TSL node
@@ -322,6 +331,8 @@ export const STRATA_THIN = 0.40, STRATA_SOLID = 0.68
  * starts to dim it.
  */
 export const SUN_TAPS = 16, SUN_PROBE = 0.012
+/** Where the sun probe's two texels are read (#792): the disc as seen through cloud, and as the depth alone sees it. */
+export const SUN_PROBE_SEEN_U = 0.25, SUN_PROBE_DEPTH_U = 0.75
 /** Maximum filter reach relative to screen height (8 pixels at 900p). */
 const FOCUS_RADIUS = 8 / 900
 /** Bilinear pair for the adjacent 4 and 1 lobes of a binomial filter. */
@@ -369,7 +380,7 @@ export interface SunSource {
   readonly sunDirection: THREE.Vector3
   readonly lightDirection?: THREE.Vector3
   readonly clouds?: CloudInputs
-  setVolumetricCloudsActive?(active: boolean): void
+  setVolumetricCloudsActive?(active: boolean, volumeShare?: number): void
   /** Linear colour times intensity of the direct light, and the horizon sky colour. */
   readonly sunColor?: THREE.Color
   readonly horizonColor?: THREE.Color
@@ -384,17 +395,19 @@ export interface SunSource {
 /** three's tone mapping constants for post.toneMap 0, 1, 2. */
 const TONE_MAPS = [THREE.ACESFilmicToneMapping, THREE.AgXToneMapping, THREE.NeutralToneMapping]
 
+function postDisplayMappingNode(hdr: N, toneMap: THREE.ToneMapping, outputColorSpace: string, builder: N): N {
+  const useF16Aces = toneMap === THREE.ACESFilmicToneMapping && outputColorSpace === THREE.SRGBColorSpace
+  if (useF16Aces && useShaderF16(builder)) {
+    enableF16(builder)
+    return vec4(acesToSrgbF16({ rawIn: hdr, exposure: toneMappingExposure }) as N, float(1))
+  }
+  return renderOutput(vec4(hdr, 1), toneMap, outputColorSpace)
+}
+
 export function postDisplayMapping(hdr: N, toneMap: THREE.ToneMapping, renderer: Pick<THREE.WebGPURenderer, 'outputColorSpace'>): N {
   // RenderPipeline switches the renderer to linear output while compiling and drawing this pass.
   const outputColorSpace = renderer.outputColorSpace
-  const useF16Aces = toneMap === THREE.ACESFilmicToneMapping && outputColorSpace === THREE.SRGBColorSpace
-  return Fn((_: unknown[], builder: N) => {
-    if (useF16Aces && useShaderF16(builder)) {
-      enableF16(builder)
-      return vec4(acesToSrgbF16({ rawIn: hdr, exposure: toneMappingExposure }) as N, float(1))
-    }
-    return renderOutput(vec4(hdr, 1), toneMap, outputColorSpace)
-  })()
+  return Fn((_: unknown[], builder: N) => postDisplayMappingNode(hdr, toneMap, outputColorSpace, builder))()
 }
 
 /** Fully resolved preset values, including player overrides. Undefined falls back to the live value. */
@@ -422,6 +435,10 @@ function makeWhiteTex(): THREE.DataTexture {
 }
 const SHED_AO_WHITE_TEX = makeWhiteTex()
 const SHED_CONTACT_WHITE_TEX = makeWhiteTex()
+/** The same for Ultra's indirect light: none of it (rgb 0), nothing occluded (a 1) (#882). */
+const SHED_GI_TEX = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType)
+SHED_GI_TEX.minFilter = SHED_GI_TEX.magFilter = THREE.LinearFilter
+SHED_GI_TEX.needsUpdate = true
 function makeWhiteTexNode(tex: THREE.DataTexture): N {
   const node = texture(tex)
   node.updateMatrix = false
@@ -452,6 +469,8 @@ interface GraphSpec {
   toneMap: THREE.ToneMapping
   debug: number
   giOn: boolean
+  /** Ultra's effects shed: its lit shaders keep their indirect light slot, bound to SHED_GI_TEX. */
+  giStub: boolean
   cloudsOn: boolean
   cloudScale: number
   cloudSteps: number
@@ -459,6 +478,9 @@ interface GraphSpec {
   cloudLook: number
   cloudHighRes: boolean
   cloudTemporal: boolean
+  cloudChromaClamp: boolean
+  cloudAdaptive: boolean
+  cloudBeforeTaau: boolean
   cloudLightTaps: number
   /** Volumetric fog march steps (0 is off) and its resolution scale. */
   fogSteps: number
@@ -513,6 +535,8 @@ interface Built {
   aoFilterNode: BilateralAONode | null
   sssNode: N | null
   giNode: N | null
+  /** The filtered indirect light and its occlusion, as the lit shaders read it. */
+  giTex: N | null
   temporalNode: N | null
   hasVelocityMrt: boolean
   froxelFog?: FroxelFogNode
@@ -536,6 +560,7 @@ export class PostChain {
   private lastPruneKeysSize = -1
   private readonly sharedAoTexNode: N = makeWhiteTexNode(SHED_AO_WHITE_TEX)
   private readonly sharedContactTexNode: N = makeWhiteTexNode(SHED_CONTACT_WHITE_TEX)
+  private readonly sharedGiTexNode: N = makeWhiteTexNode(SHED_GI_TEX)
   private readonly sharedVelocity = new CurvedVelocity()
   private readonly sharedVelocityMrt: N = mrt({ output, velocity: nodeObject(this.sharedVelocity) })
   private readonly sharedNormalsMrt: N = mrt({ output: normalView })
@@ -546,8 +571,8 @@ export class PostChain {
   private readonly liveSpec: GraphSpec = {
     glassOnly: false, key: '', tier: 'off', glowOn: false, sunProbeOn: false, shaftsOn: false, shaftRework: false, flareOn: false, flareRework: false,
     aoOn: false, aoStub: false, aoScale: 0.5, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping,
-    debug: 0, giOn: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0,
-    cloudHighRes: false, cloudTemporal: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, froxelSlices: 0, froxelSun: false, temporalOn: false, aaMode: 0, velocityMrt: false, taauScale: 1,
+    debug: 0, giOn: false, giStub: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0,
+    cloudHighRes: false, cloudTemporal: false, cloudChromaClamp: false, cloudAdaptive: false, cloudBeforeTaau: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, froxelSlices: 0, froxelSun: false, temporalOn: false, aaMode: 0, velocityMrt: false, taauScale: 1,
     sharpenOn: false, motionOn: false, composeOn: false,
   }
   private scope: GraphScope | null = null
@@ -609,6 +634,7 @@ export class PostChain {
   tier: PostTier = 'off'
 
   private readonly u = {
+    /** Effective volume share. Zero also stops the volume's passes. */
     cloudActive: uniform(0),
     exposure: uniform(1),
     invExposure: uniform(1),
@@ -617,6 +643,8 @@ export class PostChain {
     invScreenSize: uniform(new THREE.Vector2(1 / 1920, 1 / 1080)),
     xray: uniform(0),
     sanctuaryFlash: uniform(0),
+    /** Mushroom-contact psychedelic trip (strength 0..1, continuous elapsed seconds) (#801). */
+    mushroomTrip: uniform(new THREE.Vector2(0, 0)),
     sunUv: uniform(new THREE.Vector2(0.5, 0.3)),
     sunVis: uniform(0),
     bloom: uniform(0.5),
@@ -630,6 +658,10 @@ export class PostChain {
     shaftHaze: uniform(0.35),
     shaftReach: uniform(0.05),
     invShaftReach: uniform(1 / 0.05),
+    /** Share of the ridge's shade with the sun's disc covered (x), and what plain view of it adds (y) (#823). */
+    shadeSeen: uniform(new THREE.Vector2(1, 0)),
+    /** How far this frame moves the eased reading of the disc: x as it is covered, y as it comes out (sunGlare.ts coveredSunStep). */
+    seenStep: uniform(new THREE.Vector2(1, 1)),
     /** Swing at a fully edged path (post.gapShafts times post.gapContrast). */
     gapGain: uniform(1),
     /** Share of the forward glow the rays carry at this sun height (skyMath.rayGlowShare). */
@@ -645,6 +677,8 @@ export class PostChain {
     lift: uniform(new THREE.Vector3(0, 0, 0)),
     contrast: uniform(0),
     saturation: uniform(1),
+    /** Low-sun Mars highlight blue-chroma preservation weight (0 off Mars and at midday; #493). */
+    blueHaloPreserve: uniform(0),
     vignette: uniform(0.3),
     grain: uniform(0.35),
     sharpen: uniform(0),
@@ -688,6 +722,8 @@ export class PostChain {
     aoActive: uniform(1),
     /** 1 while contact shadows are active above low sun; 0 skips the march and the 4-tap opaque lookup. */
     contactActive: uniform(1),
+    /** 1 while Ultra SSGI/AO applies to scenePass; 0 skips background GI/AO bleed during Ride hull isolation (#782). */
+    giActive: uniform(1),
     motionNear: uniform(14),
     motionMax: uniform(0.04),
   }
@@ -699,6 +735,11 @@ export class PostChain {
   private hasPrev = false
   /** 0 to 1, jumps to 1 when the watched vehicle goes under and decays over about 0.7 s. */
   private lastAt = 0
+  /** Seconds since the last frame, and whether the view was cut, for what eases over time. */
+  private frameDt = 0
+  private viewCut = true
+  /** The graph whose sun probe ran last frame: its eased reading is only good from one frame to the next. */
+  private seenGraph: Built | null = null
   private readonly grade: Grade = { gain: [1, 1, 1], lift: [0, 0, 0], contrast: 0, saturation: 1 }
   private readonly gradeOpts = { contrast: 0, saturation: 0, warmth: 0 }
   private readonly godRayTuning: GodRayTuning = { amount: 0, air: 0, beams: 1, corona: 1, warmth: 1, shade: 1, ceiling: 1, length: 0.9, physical: null }
@@ -930,7 +971,8 @@ export class PostChain {
         this.clearGraphs()
       }
       renderer.render(scene, camera)
-      if (!this.covered) this.rideOverlay.renderFallback(renderer, scene, camera)
+      if (this.covered) this.rideOverlay.warmFallback(renderer)
+      else this.rideOverlay.renderFallback(renderer, scene, camera)
       return
     }
     const profile = resolvedQualityProfile()
@@ -993,6 +1035,9 @@ export class PostChain {
       gt.corona = P.postShaftCorona.value
       gt.physical = physicalAir
       gt.shade = P.postShaftShade.value
+      // The disc's reading means nothing once the sun is off the frame, so what it adds fades with the sun.
+      const covered = shaftShadeShareCpu(P.postShaftShadeCovered.value, 0)
+      ;(u.shadeSeen.value as THREE.Vector2).set(covered, (1 - covered) * this.screenFade)
       gt.length = P.postShaftLength.value
       writeGodRayFrame(this.godRays, godRayFrame(godRayStyle(P.postShaftStyle.value), this.sun.sunDirection.y, gt, this.godRayFrameBuf), godRayTaps(spec.tier))
     }
@@ -1011,6 +1056,7 @@ export class PostChain {
     const kindParam = this.terrainKindParam ?? (this.terrainKindParam = params.get('terrain.kind'))
     const lookParam = this.terrainLookParam ?? (this.terrainLookParam = params.get('terrain.look'))
     const kindVal = kindParam?.value
+    u.blueHaloPreserve.value = blueHaloPreserveStrength(lookParam?.value, skyMarsRealism.value, this.sun.sunDirection.y)
     const sceneLook = lookForScene(kindVal, lookParam?.value, P.postBiomeLooks.value)
     const postLook = P.postLook.value
     const postContrast = P.postContrast.value
@@ -1050,13 +1096,17 @@ export class PostChain {
     const b = this.built!
     setTemporalDitherActive(Boolean(b.temporalNode && effects), ditherFrame)
     const shedOfEffects = !effects && tier === 'base' && P.postOn.value && drawsEffects(qualityTier)
-    const cloudsWanted = (effects || shedOfEffects) && P.postClouds.value > 0
+    // Covered draws still warm the volume. Fair daylight affects only the live draw,
+    // leaving the prepared graph and the tier's cloud preference untouched.
+    const volumeShare = this.covered || P.postCloudLook.value <= 0 ? 1 : 1 - (this.sun.clouds?.fairDomeShare ?? 0)
+    const cloudsWanted = (effects || shedOfEffects) && P.postClouds.value > 0 && volumeShare > 0
     if (this.updateCloudPasses(b, cloudsWanted)) this.hasPrev = false
     this.updateCamera(camera as THREE.PerspectiveCamera, effects ? P.postMotionBlur.value * fade : 0)
     // Read camera liquid medium before AO/GI/heat updates so submerged lava suppresses raw AO and air shimmer (#667).
     const lens = cameraMediumFor(camera)
-    if (lens?.kind) this.lensInLava = lens.kind === 'lava'
     const submergedNow = cover === null ? underwaterAmountForCamera(camera) : cover === 'above' ? 0 : 1
+    if (lens?.kind) this.lensInLava = lens.kind === 'lava'
+    else if (submergedNow <= 0) this.lensInLava = false
     const activeLiquidKind: 'water' | 'lava' | null = lens?.kind ?? (submergedNow > 0 ? (this.lensInLava ? 'lava' : 'water') : null)
     const aoLiquidFade = submergedAoFactor(activeLiquidKind, submergedNow, lens?.depth ?? 0)
     const aoStrength = P.postAO.value * fade * aoLiquidFade
@@ -1074,6 +1124,7 @@ export class PostChain {
     const contactStrength = P.postContact.value * fade * sunUp
     u.aoActive.value = b.aoNode && aoStrength > 0.001 ? 1 : 0
     u.contactActive.value = b.sssNode && contactStrength > 0.001 ? 1 : 0
+    u.giActive.value = b.giNode ? 1 : 0
     this.prePassWanted = Boolean(
       (b.aoNode && aoStrength > 0.001)
       || (b.sssNode && contactStrength > 0.001)
@@ -1144,6 +1195,7 @@ export class PostChain {
     } else {
       u.sanctuaryFlash.value = 0
     }
+    ;(u.mushroomTrip.value as THREE.Vector2).set(this.covered ? 0 : localMushroomTrip.strength, localMushroomTrip.elapsed)
     // The shaft passes cost nothing while the sun is out of view: their stale contents are
     // multiplied by a sun visibility of 0, so they are simply not redrawn.
     const built = b
@@ -1173,7 +1225,11 @@ export class PostChain {
     // quality at night / away from the sun compiles them behind the veil instead of hitching mid-play.
     const warmShafts = this.covered ? 1 : 0
     updateFocusPass(built.maskTex, warmShafts || (sunLit && (reworkShaftsActive || debugView === 3) ? 1 : 0))
-    updateFocusPass(built.sunSeenTex, warmShafts || (sunLit && (u.glare.value > 0 || u.flare.value > 0 || debugView === 3) ? 1 : 0))
+    updateFocusPass(built.sunSeenTex, warmShafts || (sunLit && (reworkShaftsActive || u.glare.value > 0 || u.flare.value > 0 || debugView === 3) ? 1 : 0))
+    const seenRuns = built.sunSeenTex?.autoUpdate ? built : null
+    const fresh = this.covered || this.viewCut || this.seenGraph !== seenRuns
+    ;(u.seenStep.value as THREE.Vector2).set(coveredSunStep(this.frameDt, P.postCoveredSunEase.value, fresh), coveredSunStep(this.frameDt, P.postCoveredSunRelease.value, fresh))
+    this.seenGraph = this.covered ? null : seenRuns
     updateFocusPass(built.raysTex, warmShafts || (sunLit && reworkShaftsActive ? 1 : 0))
     updateFocusPass(built.raysFirstTex, warmShafts || (sunLit && reworkShaftsActive ? 1 : 0))
     // In air the blur is neither redrawn nor read (the composite branches on the same strength).
@@ -1191,9 +1247,8 @@ export class PostChain {
       built.froxelFog.active.value = 0
       built.froxelFog.resetHistory()
     }
-    this.setGraphEffectsActive(built.clouds, froxelWanted ? built.froxelFog : undefined)
+    this.setGraphEffectsActive(built.clouds, froxelWanted ? built.froxelFog : undefined, undefined, volumeShare)
     if (this.covered) this.rideOverlay.uniforms.active.value = 0
-    else this.rideOverlay.renderHull(renderer, scene, camera)
     this.drewGraph = true
     try {
       const lowQuality = level !== undefined && level < 2
@@ -1256,11 +1311,23 @@ export class PostChain {
       scope.context !== context || scope.device !== device || scope.scene !== scene || scope.camera !== camera
     const sky = !changed && this.sky?.parent === scene ? this.sky : findSky(scene)
     if (changed || sky !== this.sky) {
-      if (scope) this.clearGraphs()
+      if (scope) {
+        this.clearGraphs()
+        if (changed) {
+          this.sharedSceneContextCache.clear()
+          this.sharedMergedContextCache.clear()
+          this.aoStubEverOn = false
+          this.contactStubEverOn = false
+          this.velocityMrtEverOn = false
+          this.cachedSunLight = null
+          this.cachedSunScene = null
+        }
+      }
       if (this.sky && this.sky !== sky) this.sky.rays.strength.value = 0
       this.sky = sky
       this.scope = { renderer, backend, context, device, scene, camera }
       this.hasPrev = false
+      this.lensInLava = false
     }
   }
 
@@ -1334,6 +1401,8 @@ export class PostChain {
     const cloudLook = cloudsOn && vPostCloudLook > 0 ? (vPostCloudLook >= 2 ? 2 : 1) : 0
     const cloudHighRes = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudHighRes, preset) : P.postCloudHighRes.value)
     const cloudTemporal = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudTemporal, preset) : P.postCloudTemporal.value)
+    const cloudAdaptive = !!cloudLook && postValue(P.postCloudAdaptive, preset)
+    const cloudChromaClamp = cloudTemporal && postValue(P.postCloudChromaClamp, preset)
     const cloudLightTaps = cloudLook && vPostCloudLightTaps < 2.5 ? 2 : 3
     // The froxel volume (issue 403): the level gives the slices (PRESET_TABLE: 0 below Cinematic); post.froxelFog is the preview switch.
     const vFroxelFog = preset ? postValue(P.postFroxelFog, preset) : P.postFroxelFog.value
@@ -1349,6 +1418,7 @@ export class PostChain {
       if (aoOn && !giOn) this.aoStubEverOn = true
       if (light) this.contactStubEverOn = true
     }
+    const giStub = !giOn && shedOfEffects && vPostGI > 0
     const aoStub = !aoOn && !giOn && ((shedOfEffects && vPostAO > 0) || this.aoStubEverOn)
     const contactStubLight = !light && ((shedOfEffects && vPostContact > 0) || this.contactStubEverOn) ? this.resolveSun(scene) : null
     const activeLevel = preset?.level ?? this.host.quality.getQualityState?.().level ?? 0
@@ -1365,19 +1435,23 @@ export class PostChain {
     const aaMode = aa.aaMode, taauScale = aa.taauScale
     const sharpenOn = effects && debug === 0 && !(vPostTemporal && rawAAMode === 0) && Number(vPostSharpen) > 0
     const temporalOn = aa.temporalOn
+    const cloudBeforeTaau = (cloudsOn || fog.steps > 0 || froxelSlices > 0) && debug === 0 && postValue(P.postCloudBeforeTaau, preset)
+      && renderer.getOutputBufferType?.() === THREE.HalfFloatType
     const rawVelocityMrt = temporalOn && aaMode !== 3
     if (!preset && rawVelocityMrt) this.velocityMrtEverOn = true
-    const velocityMrt = rawVelocityMrt || this.velocityMrtEverOn
+    // A native MSAA scene cannot share the temporal target's pipeline.
+    const nativeMsaa = !temporalOn && aaMode !== 2 && tier !== 'base' && renderer.samples > 0
+    const velocityMrt = rawVelocityMrt || (this.velocityMrtEverOn && !(cloudBeforeTaau && nativeMsaa))
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudBeforeTaau ? 'b' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}`
     if (!preset) {
       const s = this.liveSpec
       s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.sunProbeOn = sunProbeOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
       s.flareOn = flareOn; s.flareRework = flareRework; s.aoOn = aoOn; s.aoStub = aoStub; s.aoScale = aoScale; s.focusOn = focusOn; s.focusScale = focusScale; s.light = light; s.contactStubLight = contactStubLight
-      s.toneMap = toneMap; s.debug = debug; s.giOn = giOn; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
-      s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal
+      s.toneMap = toneMap; s.debug = debug; s.giOn = giOn; s.giStub = giStub; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
+      s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal; s.cloudChromaClamp = cloudChromaClamp; s.cloudAdaptive = cloudAdaptive; s.cloudBeforeTaau = cloudBeforeTaau
       s.fogSteps = fog.steps; s.fogScale = fog.scale; s.froxelSlices = froxelSlices; s.froxelSun = froxelSun; s.temporalOn = temporalOn; s.aaMode = aaMode; s.velocityMrt = velocityMrt
       s.taauScale = taauScale; s.sharpenOn = sharpenOn; s.motionOn = motionOn; s.composeOn = composeOn
       if (this.canReuseLatchedDrop(s, activeLevel, flatGlass, renderer.outputColorSpace)) {
@@ -1392,7 +1466,7 @@ export class PostChain {
       }
       return s
     }
-    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn }
+    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn }
   }
 
   /**
@@ -1436,10 +1510,13 @@ export class PostChain {
     if (raw.aoOn && (!latched.aoOn || raw.aoScale > latched.aoScale + 1e-4)) return false
     if (raw.light && latched.light !== raw.light) return false
     if (raw.focusOn && (!latched.focusOn || raw.focusScale > latched.focusScale + 1e-4)) return false
+    // A drop that parks every atmospheric effect can reuse either order.
+    if ((raw.cloudsOn || raw.fogSteps > 0 || raw.froxelSlices > 0) && raw.cloudBeforeTaau !== latched.cloudBeforeTaau) return false
     if (raw.cloudsOn) {
       if (!latched.cloudsOn || raw.cloudLook !== latched.cloudLook) return false
       if (raw.cloudScale > latched.cloudScale + 1e-4 || raw.cloudSteps > latched.cloudSteps || raw.cloudLightTaps > latched.cloudLightTaps) return false
       if ((raw.cloudHighRes && !latched.cloudHighRes) || (raw.cloudTemporal && !latched.cloudTemporal)) return false
+      if (raw.cloudChromaClamp !== latched.cloudChromaClamp || raw.cloudAdaptive !== latched.cloudAdaptive) return false
     }
     if (raw.fogSteps > latched.fogSteps || (raw.fogSteps > 0 && raw.fogScale > latched.fogScale + 1e-4)) return false
     if (raw.froxelSlices > latched.froxelSlices || (raw.froxelSun && !latched.froxelSun)) return false
@@ -1493,6 +1570,7 @@ export class PostChain {
 
   private renderCovered(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, preset: PostGraphPreset): void {
     const clouds = this.volumetricCloudsActive
+    const volumeShare = this.u.cloudActive.value
     const froxelFog = this.activeFroxelFog
     const beams = this.froxelBeams
     const tier = this.coveredTier(preset)
@@ -1502,10 +1580,11 @@ export class PostChain {
       try {
         this.setGraphEffectsActive(false)
         renderer.render(scene, camera)
+        this.rideOverlay.warmFallback(renderer)
         this.coveredDraws++
         this.warmGraph = null
       } finally {
-        this.setGraphEffectsActive(clouds, froxelFog, beams)
+        this.setGraphEffectsActive(clouds, froxelFog, beams, volumeShare)
       }
       return
     }
@@ -1590,7 +1669,7 @@ export class PostChain {
         perspective.projectionMatrix.copy(cameraView.projection)
         perspective.projectionMatrixInverse.copy(cameraView.inverse)
       }
-      this.setGraphEffectsActive(clouds, froxelFog, beams)
+      this.setGraphEffectsActive(clouds, froxelFog, beams, volumeShare)
       if (graph.maskTex) graph.maskTex.autoUpdate = maskUpdate
       if (graph.raysTex) graph.raysTex.autoUpdate = raysUpdate
       if (graph.raysFirstTex) graph.raysFirstTex.autoUpdate = raysFirstUpdate
@@ -1698,12 +1777,27 @@ export class PostChain {
     if (graph.sssNode && this.sharedContactTexNode.value === graph.sssNode.getTextureNode().value) {
       this.sharedContactTexNode.value = SHED_CONTACT_WHITE_TEX
     }
+    if (graph.giTex && this.sharedGiTexNode.value === graph.giTex.value) this.sharedGiTexNode.value = SHED_GI_TEX
+    if (graph.froxelFog && this.scope?.scene.userData.froxelFog === graph.froxelFog.stats) {
+      delete this.scope.scene.userData.froxelFog
+    }
     graph.pipeline.dispose()
-    for (const node of graph.disposables) node.dispose?.()
+    for (const node of graph.disposables) {
+      if (typeof node.dispose !== 'function') continue
+      if (isSyncGpuNode(node)) deferTextureDispose(node as { dispose(): void })
+      else node.dispose()
+    }
   }
 
   /** Seed the next draw from the new scene even after a short background interval. */
   invalidateHistory(): void { this.hasPrev = false }
+
+  /**
+   * Forget every previous frame (Game.beginCapture, issue 535): the next frame is drawn as after a
+   * camera jump, so temporal anti-aliasing, cloud and froxel fog histories are cleared and the
+   * previous camera matrices are taken from that frame itself.
+   */
+  restartHistory(): void { this.hasPrev = false }
 
   private resetHistory(graph: Built): void {
     graph.froxelFog?.resetHistory()
@@ -1730,14 +1824,20 @@ export class PostChain {
   private activeFroxelFog?: FroxelFogNode
   private froxelBeams = false
 
-  private setGraphEffectsActive(clouds: boolean, froxelFog?: FroxelFogNode, beams = !!froxelFog && P.postFroxelLampGain.value > 0 && hasFreshFroxelLamps()): void {
+  private setGraphEffectsActive(
+    clouds: boolean,
+    froxelFog?: FroxelFogNode,
+    beams = !!froxelFog && P.postFroxelLampGain.value > 0 && hasFreshFroxelLamps(),
+    volumeShare = Number(clouds),
+  ): void {
     this.activeFroxelFog = froxelFog
     froxelFog?.restoreTargets()
     this.froxelBeams = beams
     setFroxelVolumeEnabled(!!froxelFog && P.postFroxelLampGain.value > 0)
     setFroxelLampsActive(beams)
-    this.u.cloudActive.value = Number(clouds)
-    this.sun.setVolumetricCloudsActive?.(clouds)
+    const activeShare = clouds ? volumeShare : 0
+    this.u.cloudActive.value = activeShare
+    this.sun.setVolumetricCloudsActive?.(clouds, activeShare)
     this.volumetricCloudsActive = clouds
   }
 
@@ -1751,6 +1851,9 @@ export class PostChain {
     this.rideOverlay.releaseTarget()
     this.glass?.release()
     this.setGraphEffectsActive(false)
+    const warm = this.warmGraph
+    this.warmGraph = undefined
+    if (warm && warm !== this.built && !this.standby.has(warm.key)) this.disposeGraph(warm)
     if (this.built) this.disposeGraph(this.built)
     for (const graph of this.standby.values()) this.disposeGraph(graph)
     this.built = null
@@ -1768,13 +1871,17 @@ export class PostChain {
     this.stopWorldHistory()
     this.sharedAoTexNode.value = SHED_AO_WHITE_TEX
     this.sharedContactTexNode.value = SHED_CONTACT_WHITE_TEX
+    this.sharedGiTexNode.value = SHED_GI_TEX
     this.sharedSceneContextCache.clear()
     this.sharedMergedContextCache.clear()
     this.aoStubEverOn = false
     this.contactStubEverOn = false
     this.velocityMrtEverOn = false
+    this.cachedSunLight = null
+    this.cachedSunScene = null
     this.glass?.dispose()
     this.disposed = true
+    this.lensInLava = false
     this.release()
     this.rideOverlay.dispose()
     this.scope = null
@@ -1814,6 +1921,8 @@ export class PostChain {
     const seatChanged = cameraMode !== this.prevCameraMode
     const jumped = !this.hasPrev || seatChanged || dt > 0.25 || posDeltaSq > 1600 || rotDot < 0.9
     this.prevCameraMode = cameraMode
+    this.frameDt = dt
+    this.viewCut = jumped
     // On Zero-MRT tiers (no per-object velocity buffer), a stationary camera has zero motion blur.
     const stillNoMrt = !jumped && !this.built?.hasVelocityMrt && posDeltaSq < 1e-8 && rotDot > 0.9999999
     if (jumped && this.built) this.resetHistory(this.built)
@@ -1843,7 +1952,7 @@ export class PostChain {
    */
   private updateBurst(camera: THREE.Camera, skyStrength: number): void {
     const sun = this.sun.sunDirection
-    if (!this.reducedMotion?.matches || this.burstClock === 0) this.burstClock = Date.now() * 0.001
+    if (!this.reducedMotion?.matches || this.burstClock === 0) this.burstClock = roomSeconds()
     if (!this.worldSeedParam) this.worldSeedParam = params.get('world.seed')
     const seed = Number(this.worldSeedParam?.value ?? 0)
     // Longer streaks as the sun drops toward the horizon.
@@ -1905,7 +2014,7 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps, fogScale, froxelSlices, froxelSun, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps, fogScale, froxelSlices, froxelSun, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
     if (aoOn && !giOn) this.aoStubEverOn = true
     if (light) this.contactStubEverOn = true
     if (velocityMrt) this.velocityMrtEverOn = true
@@ -1930,6 +2039,7 @@ export class PostChain {
     // TAAU so Medium -> Low shares sampleCount = 1 pipelines with zero MSAA recompile (#408).
     const msaaOff = temporalOn || aaMode === 2 || tier === 'base'
     const scenePass = pass(scene, camera, msaaOff ? { samples: 0 } : {})
+    const cloudMsaa = !msaaOff && renderer.samples > 0
     // Unify WebGPU scenePass colorSpace across full, lite, and base tiers so Auto drops never
     // re-key WebGPU render pipelines on target colorSpace mismatch (#408).
     if (this.isWebGPU(renderer)) scenePass.renderTarget.texture.colorSpace = THREE.LinearSRGBColorSpace
@@ -2061,35 +2171,9 @@ export class PostChain {
       )
       disposables.push(giNode, filter, filtered)
       giFilteredRef = filtered
-      const giSample = filtered.sample(screenUV).toVar()
-      const occlusion: N = aoOn ? giSample.a : float(1)
-      scenePass.contextNode = sceneGIContext(occlusion, giSample.rgb)
-      if (light) {
-        sssNode = contactShadow(prePass!.getTextureNode('depth'), normals, camera, light, { temporal: !!temporalNode, covered: () => this.covered, debug: debug >= 4 ? debug - 3 : 0 })
-        sssNode.resolutionScale = aoScale
-        disposables.push(sssNode)
-        const raw: N = sssNode.getTextureNode()
-        const blurAt = Fn(() => {
-          const out = float(1).toVar()
-          If(u.contactActive.greaterThan(0.001), () => {
-            const p = screenUV.toVar()
-            const px = u.invScreenSize.toVar()
-            out.assign(raw.sample(p.add(vec2(px.x.negate(), px.y.negate()))).r
-              .add(raw.sample(p.add(vec2(px.x, px.y.negate()))).r)
-              .add(raw.sample(p.add(vec2(px.x.negate(), px.y))).r)
-              .add(raw.sample(p.add(px)).r).mul(0.25))
-          })
-          return out
-        })
-        const contact = blurAt()
-        contactTex = contact
-        scenePass.contextNode = context({
-          ...(scenePass.contextNode?.value as object | undefined),
-          ...(builtinShadowContext(mix(float(1), contact, 0.6), light).value as object),
-        })
-      }
-    } else if (aoOn || aoStub || light || contactStubLight) {
-      if (aoOn) {
+    }
+    if (giOn || giStub || aoOn || aoStub || light || contactStubLight) {
+      if (aoOn && !giOn) {
         const preDepth = prePass!.getTextureNode('depth')
         aoNode = new PreparedGTAONode(preDepth, normals, camera)
         aoNode.resolutionScale = aoScale
@@ -2109,14 +2193,24 @@ export class PostChain {
         sssNode.resolutionScale = aoScale
         disposables.push(sssNode)
       }
-      const hasAoSlot = aoOn || aoStub
+      const hasGiSlot = giOn || giStub, hasAoSlot = !hasGiSlot && (aoOn || aoStub)
       const contactLight = light ?? contactStubLight
-      const ctxKey = `${hasAoSlot ? 1 : 0}|${contactLight ? contactLight.id : 'none'}`
+      const ctxKey = `${hasGiSlot ? 'gi' : hasAoSlot ? 1 : 0}|${contactLight ? contactLight.id : 'none'}`
       let cached = this.sharedSceneContextCache.get(ctxKey)
       if (!cached) {
         let ctx: N = null
         let cachedContact: N | null = null
-        if (hasAoSlot) {
+        if (hasGiSlot) {
+          // Read through a shared texture, never the pass itself: a lit shader that holds the pass is
+          // another shader once the effects are shed, and every switch rebuilt the scenery (#882).
+          const giTex = this.sharedGiTexNode
+          const giEval = Fn(() => {
+            const out = vec4(0, 0, 0, 1).toVar()
+            If(u.giActive.greaterThan(0.5), () => { out.assign(giTex.sample(screenUV)) })
+            return out
+          })().toVar()
+          ctx = sceneGIContext(giEval.a, giEval.rgb)
+        } else if (hasAoSlot) {
           const aoTex = this.sharedAoTexNode
           const aoEval = Fn(() => {
             const out = float(1).toVar()
@@ -2158,7 +2252,7 @@ export class PostChain {
       contactTex = cached.contactTex
       // Reuse the merged ContextNode instance across full-effects and shed scenePasses so
       // RenderObject.getDynamicCacheKey() sees the exact same renderer.contextNode.id and skips
-      // recompiling all ~48 lit scene shaders (~4.8 MB WGSL) on Desktop Cinematic warm-up and sheds.
+      // recompiling all ~48 lit scene shaders (~4.8 MB WGSL) on Desktop Cinematic and Ultra warm-up and sheds.
       const origGetCtx = (scenePass as N)._getContextNode.bind(scenePass)
       ;(scenePass as N)._getContextNode = (r: N) => {
         const rCtx = r.contextNode
@@ -2170,9 +2264,10 @@ export class PostChain {
         }
         return merged
       }
-      if (aoNode || sssNode) {
+      if (giFilteredRef || aoNode || sssNode) {
         const origSetup = (scenePass as N).setup.bind(scenePass)
         ;(scenePass as N).setup = (builder: N) => {
+          if (giFilteredRef) giFilteredRef.build(builder)
           if (aoNode) aoNode.build(builder)
           if (aoFilterNode) aoFilterNode.build(builder)
           if (sssNode) sssNode.build(builder)
@@ -2187,6 +2282,7 @@ export class PostChain {
         this.sharedContactTexNode.value = u.contactActive.value > 0.001 && sssNode
           ? sssNode.getTextureNode().value
           : SHED_CONTACT_WHITE_TEX
+        this.sharedGiTexNode.value = giFilteredRef ? giFilteredRef.value : SHED_GI_TEX
         return origSceneUpdate(frame)
       }
     }
@@ -2194,15 +2290,20 @@ export class PostChain {
     const wholeLens = uniform(0).setGroup(renderGroup).onRenderUpdate(() => underwaterAmountForCamera(camera))
     const cloudPasses: Built['cloudPasses'] = []
     let cloudHistory: CloudTemporal | undefined
-    let inlineCloud: { volume: N } | null = null
+    let cloudPrefixAt: ((view: N) => N) | undefined
+    let backdrop: CloudBackdrop | undefined
+    let atmosphereAtSurface: ((at: N, view: N) => N) | undefined
+    let mistAtSurface: ((at: N, view: N) => N) | undefined
     if (cloudsOn) {
-      const marched: N = cloudVolume(depth, u, this.sun as SunSource & { clouds: CloudInputs }, { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal, reduced: tier === 'base' })
+      const source = this.sun as SunSource & { clouds: CloudInputs }
+      const march = { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal, reduced: tier === 'base', adaptive: cloudAdaptive }
+      const marched: N = cloudVolume(depth, u, source, march)
       // The strata preview averages the march's per-pixel offsets over neighbours, at the
       // volume's own resolution, so the offsets leave no pattern (cloudStrata.ts).
       cloudPasses.push(marched)
       let volume: N = marched
       if (cloudTemporal) {
-        cloudHistory = new CloudTemporal(marched, depth, u, cloudScale, this.sun.clouds!)
+        cloudHistory = new CloudTemporal(marched, depth, u, cloudScale, this.sun.clouds!, { chromaClamp: cloudChromaClamp })
         volume = cloudHistory.outputTexture
         disposables.push(marched, cloudHistory)
       } else if (cloudLook) {
@@ -2218,11 +2319,49 @@ export class PostChain {
         }
       }
       cloudCover = volume
-      // Always fold cloud compositing into the final pass to eliminate a full-res rgba16float target.
-      // Terrain and vehicles still receive motion blur and RCAS before high-altitude clouds layer on top.
       disposables.push(volume)
-      inlineCloud = { volume }
+      if (cloudBeforeTaau) {
+        const prefix = { ...march, skipHighLayers: false, temporalJitter: false }
+        cloudPrefixAt = view => cloudVolume(null, u, source, prefix, view)
+      }
     }
+    if (cloudBeforeTaau) {
+      // Inline in the caller's shader. The march reads fragment coordinates and uses
+      // bindings from that shader's render and object groups.
+      atmosphereAtSurface = Fn(([at, view]: [N, N]) => {
+        const layer = vec4(0).toVar()
+        const pw = evalPostWaterSurface(at, u.projInv, u.camWorld).toVar()
+        const dry = float(1).sub(postWaterMedium(pw, wholeLens)).toVar()
+        If(dry.greaterThan(0.0005), () => {
+          if (cloudPrefixAt) If(u.cloudActive.greaterThan(0), () => {
+            layer.assign(cloudPrefixAt!(view).mul(dry.mul(u.cloudActive)))
+            const banks = this.sun.fogLayers
+            if (banks?.openBank) {
+              const weights = banks.openBank.input.weights
+              If(layer.a.greaterThan(0.003).and(unifiedFogOn.greaterThan(0.5)).and(weights.x.add(weights.y).greaterThan(0)), () => {
+                const ray = u.camWorld.mul(vec4(view, 0)).xyz.normalize()
+                const share = skyBankFactor(banks, u.camPos, ray)!
+                layer.assign(vec4(mix(layer.rgb, banks.bankColor.mul(layer.a), share), layer.a))
+              })
+            }
+          })
+          if (mistAtSurface) {
+            const mist = mistAtSurface(at, view).mul(dry).toVar()
+            const mistOpacity = float(mist.a).toVar()
+            const transmit = mistOpacity.oneMinus().toVar()
+            layer.assign(vec4(layer.rgb.mul(transmit).add(mist.rgb), layer.a.mul(transmit).add(mistOpacity)))
+          }
+        })
+        return layer
+      })
+      backdrop = new CloudBackdrop(scenePass, cloudCover, this.isWebGPU(renderer), atmosphereAtSurface(screenUV, positionView), !!temporalNode, cloudMsaa)
+      if (temporalNode) temporalNode.cloudBackdrop = backdrop
+      else {
+        color = backdrop.outputTexture
+        disposables.push(backdrop)
+      }
+    }
+    const inlineCloud = cloudCover && { volume: backdrop?.volume ?? cloudCover }
 
     // The scene colour as the eye sees it this frame: heat shimmer bends where it reads from,
     // camera motion blur smears it. A vehicle touching or going into a liquid never blurs or
@@ -2267,6 +2406,7 @@ export class PostChain {
       p: N
       pw: N
       d0: N
+      hasDepth: N
       vis: N
       view: N
       invDist: N
@@ -2364,16 +2504,40 @@ export class PostChain {
     // When both are active, share one depth read, one view ray, one waterline visibility, and
     // one skyBankFactor expansion instead of duplicating the fog-bank shader in two passes.
     const skyBanks = (this.sun as SunSource).fogLayers
-    if (inlineCloud && skyBanks?.openBank) {
-      const compositeCloudAndSkyBanks = (inHdr: N, ctx: HdrPixelCtx): N => {
-        const out = vec3(inHdr).toVar()
+    const cloudStages: Array<(inHdr: N, ctx: HdrPixelCtx, opacity?: N) => N> = backdrop ? [] : hdrStages
+    const edgeSky = inlineCloud && backdrop ? this.sky : null
+    const compositeAtmosphere = (inHdr: N, rawCloud: N, bankShare: N, ctx: HdrPixelCtx, opacity?: N): N => {
+      const cloud = edgeSky ? vec4(rawCloud).toVar() : rawCloud
+      if (edgeSky) {
+        const daylight = edgeSky.cloudGlacialDaylight
+        // Reuse clear depth on the backdrop composite so thin Alpine cloud edges blend cleanly
+        // into the rendered sky without overriding the 3D volume with 2D white sheets (#800).
+        If(daylight.greaterThan(0.001).and(cloud.a.greaterThan(0.0005)).and(cloud.a.lessThan(0.60))
+          .and(ctx.hasDepth.greaterThan(0.5)).and(ctx.d0.equal(1)), () => {
+          ctx.ensureRay()
+          const peak = max(inHdr.r, max(inHdr.g, inHdr.b)).toVar()
+          If(peak.lessThanEqual(CLOUD_SUN_TRIGGER_LO).and(ctx.ray.y.greaterThan(0.015)).and(dot(ctx.ray, edgeSky.sunDirection).lessThan(0.9975)), () => {
+            const diffuse = inHdr.mul(cloud.a).toVar()
+            cloud.rgb.assign(sierraCloudEdgeRadiance(cloud.rgb, diffuse, cloud.a, daylight))
+          })
+        })
+      }
+      const bankColor = skyBanks?.bankColor ?? vec3(0)
+      if (!opacity) return mix(cloudCompositeHdr(inHdr, cloud), bankColor, bankShare)
+      // Store a premultiplied layer for the native MSAA blit. The GPU applies it over each
+      // original color sample, preserving coverage at geometry edges and in later draws.
+      opacity.assign(float(1).sub(cloudHdrBackgroundScale(inHdr, cloud.a).mul(float(1).sub(bankShare))))
+      return mix(cloud.rgb, bankColor, bankShare)
+    }
+    const cloudDepth = backdrop ? texture(scenePass.getTexture('depth')) : depth
+    if ((inlineCloud || backdrop) && skyBanks?.openBank) {
+      const compositeCloudAndSkyBanks = (inHdr: N, ctx: HdrPixelCtx, opacity?: N): N => {
         const vis = ctx.vis
         const cloud = vec4(0).toVar()
-        // Skip full-res cloud bilateral upsample and high-layer raymarching while clouds are off or submerged underwater.
-        If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
-          const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, float(1), ctx.d0, ctx, tier === 'base').toVar()
-          const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
-          cloud.assign(layers.mul(vis))
+        // Skip full-res cloud bilateral upsample while clouds are off or submerged underwater.
+        if (inlineCloud) If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
+          const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base')
+          cloud.assign(deck.mul(vis.mul(u.cloudActive)))
         })
         const bankShare = float(0).toVar()
         const weights = skyBanks.openBank!.input.weights
@@ -2396,10 +2560,10 @@ export class PostChain {
             const edge = float(1).toVar()
             if (tier === 'full') If(aboveSea.and(far.lessThan(0.99995)), () => {
               edge.assign(0.5)
-              const t = u.invScreenSize
+              const t = backdrop ? vec2(1).div(vec2(cloudDepth.size())) : u.invScreenSize
               far.assign(max(
-                max(sampleDepthFn(p.add(vec2(t.x, 0))), sampleDepthFn(p.sub(vec2(t.x, 0)))),
-                max(sampleDepthFn(p.add(vec2(0, t.y))), sampleDepthFn(p.sub(vec2(0, t.y)))),
+                max(ctx.sampleDepth(p.add(vec2(t.x, 0))), ctx.sampleDepth(p.sub(vec2(t.x, 0)))),
+                max(ctx.sampleDepth(p.add(vec2(0, t.y))), ctx.sampleDepth(p.sub(vec2(0, t.y)))),
               ))
             })
             const skyOpen = far.greaterThanEqual(0.99995).and(aboveSea).toVar()
@@ -2415,28 +2579,21 @@ export class PostChain {
             })
           })
         })
-        If(cloud.a.greaterThan(0).or(cloud.r.add(cloud.g).add(cloud.b).greaterThan(0)), () => {
-          out.assign(cloudCompositeHdr(out, cloud))
-        })
-        If(bankShare.greaterThan(0), () => {
-          out.assign(mix(out, skyBanks.bankColor, bankShare))
-        })
-        return out
+        return compositeAtmosphere(inHdr, cloud, bankShare, ctx, opacity)
       }
-      hdrStages.push((inHdr, ctx) => compositeCloudAndSkyBanks(inHdr, ctx))
+      cloudStages.push(compositeCloudAndSkyBanks)
     } else if (inlineCloud) {
-      const compositeCloud = (inHdr: N, ctx: HdrPixelCtx): N => {
-        const result = vec3(inHdr).toVar()
+      const compositeCloud = (inHdr: N, ctx: HdrPixelCtx, opacity?: N): N => {
+        const result = vec3(opacity ? vec3(0) : inHdr).toVar()
         const vis = ctx.vis
         If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
-          const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, float(1), ctx.d0, ctx, tier === 'base').toVar()
-          const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
-          const cloud = layers.mul(vis).toVar()
-          result.assign(cloudCompositeHdr(result, cloud))
+          const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base')
+          const cloud = deck.mul(vis.mul(u.cloudActive)).toVar()
+          result.assign(compositeAtmosphere(inHdr, cloud, float(0), ctx, opacity))
         })
         return result
       }
-      hdrStages.push((inHdr, ctx) => compositeCloud(inHdr, ctx))
+      cloudStages.push(compositeCloud)
     } else if (skyBanks?.openBank) {
       const bankOnSky = (inHdr: N, ctx: HdrPixelCtx): N => {
         const out = vec3(inHdr).toVar()
@@ -2501,15 +2658,22 @@ export class PostChain {
       fogMarchedRef = marched; fogAveragedRef = averaged; fogVolumeRef = volume
       // At a surface the fog stops per pixel at the waterline, as the clouds do.
       // Uniform-guard against u.fog <= 0.001 so sleeping fog passes are never read stale and skip screenMedium + 5 depth taps.
-      const compositeMist = (inHdr: N, ctx: HdrPixelCtx): N => {
+      const sceneFog = backdrop ? texture(volume.value) : volume
+      if (backdrop) {
+        backdrop.layerDependencies.push(volume)
+        mistAtSurface = marched.atView
+      }
+      const compositeMist = (inHdr: N, ctx: HdrPixelCtx, opacity?: N): N => {
         const out = vec3(inHdr).toVar()
         If(u.fog.greaterThan(0.001), () => {
-          const mist = sampleCompositeFog(volume, depth, u.projInv, ctx.vis).toVar()
-          out.assign(inHdr.mul(float(1).sub(mist.a)).add(mist.rgb))
+          const mist = sampleCompositeFog(sceneFog, cloudDepth, u.projInv, ctx.vis).toVar()
+          const transmit = mist.a.oneMinus().toVar()
+          out.assign(inHdr.mul(transmit).add(mist.rgb))
+          if (opacity) opacity.assign(opacity.mul(transmit).add(mist.a))
         })
         return out
       }
-      hdrStages.push((inHdr, ctx) => compositeMist(inHdr, ctx))
+      cloudStages.push(compositeMist)
     }
 
     const froxels = froxelSlices > 0 ? froxelGrid(froxelSlices) : null
@@ -2533,7 +2697,20 @@ export class PostChain {
       }
       disposables.push(froxelFog)
       scene.userData.froxelFog = froxelFog.stats
-      const compositeFroxels = (inHdr: N, ctx: HdrPixelCtx): N => {
+      if (backdrop) {
+        backdrop.layerDependencies.push(froxelFog)
+        const legacyMist = mistAtSurface
+        mistAtSurface = (at, view) => {
+          const dist = length(view).toVar()
+          const ray = u.camWorld.mul(vec4(view.div(dist.max(1e-5)), 0)).xyz.toVar()
+          const stop = min(min(dist, seaShieldDistanceNode(u.camPos.y, ray.y)), inlandAirStop(u.camPos, ray, dist)).toVar()
+          if (froxelSun) return froxelFog.lookupVolume(at, stop).mul(u.fog)
+          const shafts = froxelFog.lookup(at, stop)
+          const legacy = legacyMist?.(at, view).toVar()
+          return legacy ? vec4(legacy.rgb.add(shafts), legacy.a) : vec4(shafts, 0)
+        }
+      }
+      const compositeFroxels = (inHdr: N, ctx: HdrPixelCtx, opacity?: N): N => {
         const out = vec3(inHdr).toVar()
         If(froxelFog.active.greaterThan(0.5), () => {
           ctx.ensureView()
@@ -2548,14 +2725,17 @@ export class PostChain {
             // Material fog already accounts for the scene's base extinction.
             const mist = froxelFog.lookupVolume(ctx.p, distance).toVar()
             const weight = dry.mul(u.fog).toVar()
-            out.assign(inHdr.mul(float(1).sub(mist.a.mul(weight))).add(mist.rgb.mul(weight)))
+            const mistOpacity = mist.a.mul(weight).toVar()
+            const transmit = mistOpacity.oneMinus().toVar()
+            out.assign(inHdr.mul(transmit).add(mist.rgb.mul(weight)))
+            if (opacity) opacity.assign(opacity.mul(transmit).add(mistOpacity))
           } else {
             out.addAssign(froxelFog.lookup(ctx.p, distance).mul(dry))
           }
         })
         return out
       }
-      hdrStages.push((inHdr, ctx) => compositeFroxels(inHdr, ctx))
+      cloudStages.push(compositeFroxels)
     }
 
     if (focusOn) {
@@ -2624,9 +2804,9 @@ export class PostChain {
         const gather = (count: number, split: boolean) => {
           const invSamples = 1 / (count * count)
           const invCount = 1 / count
-          Loop(count, ({ i: yi }) => {
+          Loop({ start: 0, end: count, type: 'int', condition: '<', name: 'yi' } as never, ({ yi }: N) => {
             const oy = float(yi).add(0.5).mul(invCount).sub(0.5).toVar()
-            Loop(count, ({ i: xi }) => {
+            Loop({ start: 0, end: count, type: 'int', condition: '<', name: 'xi' } as never, ({ xi }: N) => {
               const offset = vec2(float(xi).add(0.5).mul(invCount).sub(0.5), oy)
               const at = p.add(footprint.mul(offset))
               // At the waterline, classify the texel before interpolating any sky colour.
@@ -2804,8 +2984,9 @@ export class PostChain {
       const skyClouds = (this.sun as SunSource).clouds
       const cloudNode = <T,>(initial: T, read: () => T) => (uniform(initial as never) as N).setGroup(renderGroup).onRenderUpdate(read)
       const skyCloud = skyClouds ? {
-        coverage: cloudNode(0, () => (cloudCover && this.u.cloudActive.value > 0) || skyClouds.atmosphere <= 0 ? 0 : skyClouds.coverage), density: cloudNode(0, () => skyClouds.density),
+        coverage: cloudNode(0, () => (cloudCover && this.u.cloudActive.value >= 1) || skyClouds.atmosphere <= 0 ? 0 : skyClouds.coverage), density: cloudNode(0, () => skyClouds.density),
         scale: cloudNode(0, () => skyClouds.scale), elevation: cloudNode(0, () => skyClouds.elevation), speed: cloudNode(0, () => skyClouds.speed),
+        glacialSheets: cloudNode(0, () => skyClouds.sky?.glacialSheets ?? 0),
         offset: uniform(new THREE.Vector2()).setGroup(renderGroup).onRenderUpdate((_f, self) => { self.value.set(skyClouds.offset.x, skyClouds.offset.y) }),
         invFadeTop: cloudNode(1 / (0.03 + 0.06 * 0.5), () => 1 / (0.03 + 0.06 * skyClouds.elevation)),
         scaleOverElev: cloudNode(0.0002 / 0.55, () => skyClouds.scale / (1 - 0.9 * skyClouds.elevation)),
@@ -2820,19 +3001,19 @@ export class PostChain {
       // When a latched volumetric-cloud graph drops into a level with post.clouds = 0 (u.cloudActive = 0),
       // fall back to skyCloudField so sun glare and shafts keep matching the procedural sky clouds (#408, #699).
       const cloudAt = (p: N, direction: N, leanOctaves = false) => {
-        const cloud = float(0).toVar()
+        const volume = float(0).toVar()
+        const dome = float(0).toVar()
         if (volumeCover) {
+          If(u.cloudActive.greaterThan(0), () => {
+            volume.assign(volumeCover.sample(p).level(float(0)).a.mul(u.cloudActive))
+          })
           if (skyCloud) {
-            If(u.cloudActive.greaterThan(0), () => {
-              cloud.assign(volumeCover.sample(p).level(float(0)).a)
-            }).Else(() => {
-              cloud.assign(skyCloudField(direction, skyCloud, undefined, leanOctaves).opacity)
+            If(u.cloudActive.lessThan(1), () => {
+              dome.assign(skyCloudField(direction, skyCloud, undefined, leanOctaves).opacity.mul(u.cloudActive.oneMinus()))
             })
-          } else {
-            If(u.cloudActive.greaterThan(0), () => { cloud.assign(volumeCover.sample(p).level(float(0)).a) })
           }
-        } else if (skyCloud) cloud.assign(skyCloudField(direction, skyCloud, undefined, leanOctaves).opacity)
-        return cloud
+        } else if (skyCloud) dome.assign(skyCloudField(direction, skyCloud, undefined, leanOctaves).opacity)
+        return { volume, dome }
       }
       // The sun's disc as the glare and lens flare see it through cloud (issue 495, sunGlare.ts): by
       // how covered it looks, on every path. Thin cloud veils a sun that still shows; only cloud that
@@ -2841,22 +3022,18 @@ export class PostChain {
       // When volumetric clouds sleep on a latched downward drop (u.cloudActive <= 0), use procedural
       // skyCloudField thresholds (CLOUD_THIN / CLOUD_SOLID).
       const probeOpen = (p: N, direction: N) => {
-        const cloud = cloudAt(p, direction)
-        if (cloudLook && !cloudHighRes) {
-          if (volumeCover && skyCloud) {
-            return select(
-              u.cloudActive.greaterThan(0),
-              sunProbeCloudOpen(cloud, STRATA_THIN, STRATA_SOLID),
-              sunProbeCloudOpen(cloud, CLOUD_THIN, CLOUD_SOLID),
-            )
-          }
-          return sunProbeCloudOpen(cloud, STRATA_THIN, STRATA_SOLID)
-        }
-        return sunProbeCloudOpen(cloud, CLOUD_THIN, CLOUD_SOLID)
+        const { volume, dome } = cloudAt(p, direction)
+        const strata = cloudLook && !cloudHighRes
+        const strataDome = strata && !volumeCover
+        return sunProbeCloudOpen(volume, strata ? STRATA_THIN : CLOUD_THIN, strata ? STRATA_SOLID : CLOUD_SOLID)
+          .mul(sunProbeCloudOpen(dome, strataDome ? STRATA_THIN : CLOUD_THIN, strataDome ? STRATA_SOLID : CLOUD_SOLID))
       }
       // How much of the sun's disc is seen (r) and, when lens flare is enabled, the clamped
-      // in-air HDR sun light (gba), once a frame in a 1x1 pass: reads full-res depth at SUN_TAPS
-      // sunflower points over the disc via a TSL Loop (#151, #445).
+      // in-air HDR sun light (gba), once a frame in a 2x1 pass: reads full-res depth at SUN_TAPS
+      // sunflower points over the disc via a TSL Loop (#151, #445). The second texel is the disc as
+      // the depth alone sees it, terrain and objects over it but not cloud, for the glare (#792).
+      // Last frame's probe, copied below: a pass cannot read the target it draws.
+      const seenHistory = new THREE.RenderTarget(2, 1, { type: THREE.HalfFloatType, depthBuffer: false })
       const sunSeen = Fn(() => {
         const sum = float(0).toVar()
         const invAspect = u.invAspect
@@ -2866,50 +3043,71 @@ export class PostChain {
           const a = fi.mul(2.39996323).toVar()
           sum.addAssign(hermite(depth.sample(u.sunUv.add(vec2(invAspect.mul(cos(a).mul(r)), sin(a).mul(r)))).level(float(0)).r, 0.99995, 20000))
         })
-        const seenVal: N = sum.mul(1 / SUN_TAPS).mul(probeOpen(u.sunUv, skyDirection(u.sunUv)) as N)
-        if (!flareOn) return vec4(seenVal, 0, 0, 1)
-        const stepU = invAspect.mul(SUN_PROBE * 0.5)
-        const stepV = float(SUN_PROBE * 0.5)
-        const rawSun = max(
-          max(color.sample(u.sunUv).level(float(0)).rgb, color.sample(clamp(u.sunUv.add(vec2(stepU, 0)), 0, 1)).level(float(0)).rgb),
-          max(
-            max(color.sample(clamp(u.sunUv.sub(vec2(stepU, 0)), 0, 1)).level(float(0)).rgb, color.sample(clamp(u.sunUv.add(vec2(0, stepV)), 0, 1)).level(float(0)).rgb),
-            color.sample(clamp(u.sunUv.sub(vec2(0, stepV)), 0, 1)).level(float(0)).rgb,
-          ),
-        )
-        // Hoist frame-constant screenMedium(u.sunUv) and exposure clamp out of full-res applySunEffects
-        // into this 1x1 pass; clamped to [0, SHAFT_CLAMP] (1.5) so HalfFloatType stores it cleanly.
-        const sunInAir = float(1).sub(screenMedium(u.sunUv, u.projInv, u.camWorld, float(0)))
-        const sunLightAir = min(rawSun.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(sunInAir).toVar()
-        return vec4(seenVal, sunLightAir.r, sunLightAir.g, sunLightAir.b)
+        const depthSeen = sum.mul(1 / SUN_TAPS).toVar()
+        const out = vec4(depthSeen, 0, 0, 1).toVar()
+        If(screenCoordinate.x.lessThan(1), () => {
+          const seenVal: N = depthSeen.mul(probeOpen(u.sunUv, skyDirection(u.sunUv)) as N)
+          if (!flareOn) {
+            out.assign(vec4(seenVal, 0, 0, 1))
+            return
+          }
+          const stepU = invAspect.mul(SUN_PROBE * 0.5)
+          const stepV = float(SUN_PROBE * 0.5)
+          const rawSun = max(
+            max(color.sample(u.sunUv).level(float(0)).rgb, color.sample(clamp(u.sunUv.add(vec2(stepU, 0)), 0, 1)).level(float(0)).rgb),
+            max(
+              max(color.sample(clamp(u.sunUv.sub(vec2(stepU, 0)), 0, 1)).level(float(0)).rgb, color.sample(clamp(u.sunUv.add(vec2(0, stepV)), 0, 1)).level(float(0)).rgb),
+              color.sample(clamp(u.sunUv.sub(vec2(0, stepV)), 0, 1)).level(float(0)).rgb,
+            ),
+          )
+          // Hoist frame-constant screenMedium(u.sunUv) and exposure clamp out of full-res applySunEffects
+          // into this probe pass; clamped to [0, SHAFT_CLAMP] (1.5) so HalfFloatType stores it cleanly.
+          const sunInAir = float(1).sub(screenMedium(u.sunUv, u.projInv, u.camWorld, float(0)))
+          const sunLightAir = min(rawSun.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(sunInAir).toVar()
+          out.assign(vec4(seenVal, sunLightAir.r, sunLightAir.g, sunLightAir.b))
+        }).Else(() => {
+          // The depth's reading eased over time (g), for the glare and the ridge's shade: they reach far
+          // round the sun, and a cliff crossing the disc in a few frames stepped the whole sky (#823).
+          out.y.assign(easedDiscSeen(texture(seenHistory.texture).sample(vec2(SUN_PROBE_DEPTH_U, 0.5)).level(float(0)).g, depthSeen, u.seenStep))
+        })
+        return out
       })
-      const sunSeenTex: N = rtt(sunSeen(), 1, 1, { type: THREE.HalfFloatType, depthBuffer: false })
-      disposables.push(sunSeenTex)
+      const sunSeenTex: N = rtt(sunSeen(), 2, 1, { type: THREE.HalfFloatType, depthBuffer: false })
+      disposables.push(sunSeenTex, seenHistory)
       sunSeenRef = sunSeenTex
-      const sunProbe = sunSeenTex.sample(vec2(0.5, 0.5))
+      const drawProbe = sunSeenTex.updateBefore.bind(sunSeenTex)
+      let ready = false
+      // Released with its graph: a later draw makes it again rather than copying into a texture that is gone.
+      seenHistory.addEventListener('dispose', () => { ready = false })
+      sunSeenTex.updateBefore = (frame: N) => {
+        const due = sunSeenTex.autoUpdate || sunSeenTex.textureNeedsUpdate
+        if (!ready) { frame.renderer.initRenderTarget(seenHistory); ready = true }
+        drawProbe(frame)
+        if (due) frame.renderer.copyTextureToTexture(sunSeenTex.renderTarget.texture, seenHistory.texture)
+      }
+      const sunProbe = sunSeenTex.sample(vec2(SUN_PROBE_SEEN_U, 0.5))
+      // The disc as the depth sees it, for the glare (#792): cloud already takes the sun's glow away where
+      // it covers it (the dome's own subtraction, the volume's transmittance), so a glare that also answered
+      // to cloud took it twice and dug a dark well round a sun hidden in solid cloud.
+      // The g is that reading eased over time (#823). The ridge's shade answers to the same one.
+      const sunDepthSeen = sunSeenTex.sample(vec2(SUN_PROBE_DEPTH_U, 0.5)).g
 
       let maskTex: N = null
       let raysTex: N = null
       if (shaftsOn) {
         const skyDirectionVarying = (name: string) => u.camWorld.mul(vec4(getViewPosition(uv(), float(0.5), u.projInv), 0)).xyz.toVarying(name).normalize()
         const cloudOpen = (p: N, direction: N) => {
-          const cloud = cloudAt(p, direction, tier !== 'full')
+          const { volume, dome } = cloudAt(p, direction, tier !== 'full')
           // With the strata preview the thin mid and cirrus layers veil the sun without hiding
           // it (their opacity is capped, cloudStrata.ts THIN_LAYER_CAP): only the low deck's
           // body blocks it outright.
           // Reworked: the cloud's own transmittance, continuous, so a beam's edge is as soft as the cloud's.
-          if (shaftRework) return float(godRayCloudOpen(cloud, this.godRays))
-          if (cloudLook) {
-            if (volumeCover && skyCloud) {
-              return select(
-                u.cloudActive.greaterThan(0),
-                invHermite(cloud, STRATA_THIN, 1 / (STRATA_SOLID - STRATA_THIN)),
-                invHermite(cloud, CLOUD_THIN, 1 / (CLOUD_SOLID - CLOUD_THIN)),
-              )
-            }
-            return invHermite(cloud, STRATA_THIN, 1 / (STRATA_SOLID - STRATA_THIN))
-          }
-          return invHermite(cloud, CLOUD_THIN, 1 / (CLOUD_SOLID - CLOUD_THIN))
+          if (shaftRework) return float(godRayCloudOpen(volume.add(dome.mul(volume.oneMinus())), this.godRays))
+          const vOpen = cloudLook ? invHermite(volume, STRATA_THIN, 1 / (STRATA_SOLID - STRATA_THIN))
+            : invHermite(volume, CLOUD_THIN, 1 / (CLOUD_SOLID - CLOUD_THIN))
+          const dOpen = cloudLook && !volumeCover ? invHermite(dome, STRATA_THIN, 1 / (STRATA_SOLID - STRATA_THIN))
+            : invHermite(dome, CLOUD_THIN, 1 / (CLOUD_SOLID - CLOUD_THIN))
+          return vOpen.mul(dOpen)
         }
         // Reworked mask (issue 360): r the sun's light into the air toward this pixel (the warm
         // corona and forward lobe, godRays.ts) times how open the pixel is; g and a that openness.
@@ -3038,7 +3236,8 @@ export class PostChain {
             const inAir = float(1).sub(postWaterMedium(ctx.pw, float(0))).toVar()
             If(inAir.greaterThan(0.001), () => {
               const at = ctx.p
-              const glareRaw = u.glare.mul(float(1).sub(seenSun)).mul(inAir).toVar()
+              const discSeen = sunDepthSeen.toVar()
+              const glareRaw = coveredSunGlare(u.glare, discSeen, inAir).toVar()
               const glareActive = glareRaw.greaterThan(0.0005).toVar()
               let cosSun: N = null
               let reworkInCone: N = null
@@ -3065,6 +3264,10 @@ export class PostChain {
                   ctx.ensureRay()
                   solid.assign(float(1).sub(seaShieldOpen(u.camPos.y, ctx.ray.y)))
                 })
+                // What a covered sun leaves of this pixel's light. The lost glare and the ridge's shade
+                // are two readings of the same covered sun, so the stronger one counts and they never
+                // multiply: together they stood a near black slab over a peak at dusk (#823).
+                const kept = float(1).toVar()
                 const reworkShafts = () => If(reworkInCone, () => {
                   // The reworked shafts: the cascade's light, smooth (no streak pattern, issue 470),
                   // under a shoulder. Open sky takes it whole; cloud and distant terrain take the
@@ -3101,7 +3304,11 @@ export class PostChain {
                       })
                       const share = mix(haze, float(1), skyOpen).mul(inAir).toVar()
                       If(share.greaterThan(0.0005), () => {
-                        out.assign(godRayShade(out, blurred, share, cosSun, this.godRays))
+                        // Whole while the sun shows in a gap, so its rays stay bold (#494); eased as land
+                        // covers the disc, where the same shade is one wide smudge (#823).
+                        const shadeShare = u.shadeSeen.x.add(u.shadeSeen.y.mul(discSeen))
+                        const shaded = float(1).sub(godRayShade(vec3(1), blurred, share, cosSun, this.godRays).r)
+                        kept.assign(coveredSunKept(kept, float(1).sub(shaded.mul(shadeShare))))
                       })
                     })
                   })
@@ -3186,11 +3393,10 @@ export class PostChain {
                 const glareWeight = glareRaw.mul(float(1).sub(solid)).min(0.9).toVar()
                 If(glareWeight.greaterThan(0.0005), () => {
                   const glareAt = exp(length(at.sub(u.sunUv).mul(vec2(u.aspect, 1))).mul(u.negInvGlareReach))
-                  out.mulAssign(float(1).sub(glareWeight.mul(glareAt)))
+                  kept.assign(float(1).sub(glareWeight.mul(glareAt)))
                 })
-                // Reworked: drawn after the glare, so the rays a covered sun throws past a ridge are
-                // not dimmed along with the lens's own glare from its disc.
                 if (shaftRework) reworkShafts()
+                out.mulAssign(kept)
               })
             })
           })
@@ -3266,16 +3472,89 @@ export class PostChain {
       hdrStages.push((inHdr, ctx) => applySunEffects(inHdr, ctx))
     }
 
-    // Isolated Ride-view outer hull & screen-space outer silhouette contour (#653):
-    // composited after TAAU, FroxelFog, Clouds, and Sun effects (so TAAU never smears the
-    // 1.5 px contour and fog/clouds never punch holes) and right before ACES tonemapping.
+    // Keep hull depth, water and atmospheric textures in the Ride pass. The final HDR
+    // shader needs only its premultiplied layer and stays within the WebGPU binding limit.
     const reversedDepthRide = Boolean((renderer as unknown as { reversedDepthBuffer?: boolean }).reversedDepthBuffer)
-    hdrStages.push((inHdr, ctx) => buildRideOverlayCompositeNode(inHdr, ctx.p, this.rideOverlay.uniforms, {
-      sampleSceneDepth: ctx.sampleDepth,
+    const ride = this.rideOverlay.uniforms
+    const rideSceneDepth = texture(scenePass.getTexture('depth'))
+    const rideLayer = rtt(buildRideOverlayLayerNode(uv(), ride, {
+      sampleSceneDepth: at => rideSceneDepth.sample(at).level(float(0)).r,
       projInv: u.projInv,
       invExposure: u.invExposure,
+      cloudAtHull: atmosphereAtSurface,
+      // Hull depth contains the projected bend. The water split samples flat world height and XZ.
+      waterAtHull: view => waterHalfWeight(flatFromDrawn(u.camWorld.mul(vec4(view, 1)).xyz), 'near'),
       reversedDepth: reversedDepthRide,
-    }))
+    }), null, null, { depthBuffer: false })
+    rideLayer.name = 'Ride hull, atmosphere and contour'
+    const setupRideLayer = rideLayer.setup.bind(rideLayer)
+    rideLayer.setup = builder => {
+      // Schedule the live scene depth before the overlay samples its plain texture.
+      depth.build(builder)
+      froxelFog?.build(builder)
+      return setupRideLayer(builder)
+    }
+    const updateRideLayer = rideLayer.updateBefore.bind(rideLayer)
+    rideLayer.updateBefore = frame => {
+      const liveRide = !this.covered && !this.warmPreset && rideOverlayState.active
+      if (liveRide) {
+        if (rideLayer.width !== null || rideLayer.height !== null) {
+          rideLayer.width = null
+          rideLayer.height = null
+          rideLayer.textureNeedsUpdate = true
+        }
+        const prevAo = this.u.aoActive.value
+        const prevContact = this.u.contactActive.value
+        const prevGi = this.u.giActive.value
+        const prevAoTex = this.sharedAoTexNode.value
+        const prevContactTex = this.sharedContactTexNode.value
+        let drewHull = false
+        try {
+          // Gate screen-space AO/contact/GI off via uniforms while rendering the isolated hull
+          // with scenePass's exact RenderContext/MRT/contextNode so every hull mesh hits
+          // scenePass's compiled WebGPU pipeline with zero background-terrain bleed (#782).
+          this.u.aoActive.value = 0
+          this.u.contactActive.value = 0
+          this.u.giActive.value = 0
+          this.sharedAoTexNode.value = SHED_AO_WHITE_TEX
+          this.sharedContactTexNode.value = SHED_CONTACT_WHITE_TEX
+          drewHull = this.rideOverlay.renderHull(renderer, scene, camera, scenePass as never)
+        } finally {
+          this.u.aoActive.value = prevAo
+          this.u.contactActive.value = prevContact
+          this.u.giActive.value = prevGi
+          this.sharedAoTexNode.value = prevAoTex
+          this.sharedContactTexNode.value = prevContactTex
+        }
+        if (drewHull) return updateRideLayer(frame)
+        return undefined
+      }
+      ride.active.value = 0
+      if (this.covered || this.warmPreset) {
+        this.rideOverlay.syncDummy(renderer)
+        // Warm rideLayer asynchronously during CoveredPipelines at 1x1 with active = 0
+        // (early-out in fragment shader -> ~0 fill cost and 0 idle full-res VRAM, #782).
+        if (rideLayer.width !== 1 || rideLayer.height !== 1) {
+          rideLayer.width = 1
+          rideLayer.height = 1
+        }
+        if (rideLayer.renderTarget && (rideLayer.renderTarget.width !== 1 || rideLayer.renderTarget.height !== 1)) {
+          rideLayer.renderTarget.setSize(1, 1)
+        }
+        rideLayer.textureNeedsUpdate = true
+        return updateRideLayer(frame)
+      }
+      return undefined
+    }
+    disposables.push(rideLayer)
+    hdrStages.push((inHdr, ctx) => Fn(() => {
+      const out = vec3(inHdr).toVar()
+      If(ride.active.greaterThan(0.5), () => {
+        const layer = rideLayer.sample(ctx.p).level(float(0)).toVar()
+        out.assign(compositeRideOverlayLayer(out, layer))
+      })
+      return out
+    })())
 
     // Evaluate the drawn-surface waterline state, center depth, and lazy shared view/ray/distance
     // once at root scope so clouds, sky banks, froxels, and shafts never repeat getViewPosition or camWorld*vec4.
@@ -3291,7 +3570,7 @@ export class PostChain {
     const vPostWorldRay: N = needsSharedView
       ? u.camWorld.mul(vec4(getViewPosition(uv(), float(0.5), u.projInv), 0)).xyz.toVarying('vPostWorldRay')
       : null
-    const hdr: N = Fn((_: unknown[], builder: N) => {
+    const pixelContext = (builder: N, sampleDepthFn: (at: N) => N): HdrPixelCtx => {
       const p = uv().toVar()
       const pw = needsPw ? evalPostWaterSurface(p, u.projInv, u.camWorld).toVar() : vec2(0, 0)
       const d0 = float(1).toVar()
@@ -3327,28 +3606,63 @@ export class PostChain {
           hasRay.assign(1)
         })
       }
-      const ctx: HdrPixelCtx = { p, pw, d0, vis, view, invDist, dist, ray, builder, sampleDepth: sampleDepthFn, ensureDepth, ensureView, ensureRay }
+      return { p, pw, d0, hasDepth, vis, view, invDist, dist, ray, builder, sampleDepth: sampleDepthFn, ensureDepth, ensureView, ensureRay }
+    }
+    if (backdrop) {
+      const opaque = texture(scenePass.getTexture('output'))
+      backdrop.material.fragmentNode = Fn((_: unknown[], builder: N) => {
+        const ctx = pixelContext(builder, at => cloudDepth.sample(at).level(0).r)
+        const sceneColor = opaque.sample(ctx.p).level(float(0)).toVar()
+        let cur: N = cloudMsaa && !inlineCloud && !skyBanks?.openBank ? vec3(0) : sceneColor.rgb
+        const opacity = cloudMsaa ? float(0).toVar() : undefined
+        for (const stage of cloudStages) cur = stage(cur, ctx, opacity)
+        return vec4(cur, opacity ?? sceneColor.a)
+      })()
+    }
+    const hdr: N = Fn((_: unknown[], builder: N) => {
+      const ctx = pixelContext(builder, sampleDepthFn)
       let cur: N = composeOn ? base() : color.rgb
       for (const stage of hdrStages) cur = stage(cur, ctx)
       return cur
     })()
 
-    const mapped = postDisplayMapping(hdr, toneMap, renderer)
+    // Capture outputColorSpace at build() time before RenderPipeline temporarily switches it to linear at compile time.
+    const outputColorSpace = renderer.outputColorSpace
     const sanctuaryOptics = Boolean(monumentPhenomena.value)
     const graded = Fn((_: unknown[], builder: N) => {
       const p = uv()
       const useF16 = useShaderF16(builder)
       if (useF16) enableF16(builder)
+      const hdrCol = hdr.toVar()
+      const mappedRgb = postDisplayMappingNode(hdrCol, toneMap, outputColorSpace, builder).rgb.toVar()
+      // Preserve Martian low-sun blue halo chroma through ACES/AgX highlight compression (#493).
+      // Zero extra pass, zero extra texture samples, skipped completely off Mars and at midday.
+      If(u.blueHaloPreserve.greaterThan(0.001), () => {
+        const hdrSafe = max(hdrCol, vec3(0)).toVar() as N
+        const hdrMax = max(hdrSafe.x, max(hdrSafe.y, max(hdrSafe.z, float(1e-4)))).toVar() as N
+        const blueDom = clamp(hdrSafe.z.sub(hdrSafe.x).div(hdrMax), 0, 1)
+        const coolMask = smoothstep(BLUE_HALO_DOM_LO, BLUE_HALO_DOM_HI, blueDom)
+        const disp = clamp(mappedRgb, 0, 1).toVar() as N
+        const dispLum = dot(disp, vec3(0.2126, 0.7152, 0.0722)).toVar() as N
+        const shoulder = smoothstep(BLUE_HALO_LUM_LO, BLUE_HALO_LUM_HI, dispLum)
+        const w = u.blueHaloPreserve.mul(coolMask).mul(shoulder).mul(BLUE_HALO_RESTORE).toVar() as N
+        If(w.greaterThan(1e-5), () => {
+          const hue = clamp(hdrSafe.div(hdrMax), 0, 1).sqrt().toVar() as N
+          const hueLum = max(dot(hue, vec3(0.2126, 0.7152, 0.0722)), float(1e-4))
+          const restored = clamp(hue.mul(dispLum.div(hueLum)), 0, 1)
+          mappedRgb.assign(mix(disp, restored, w))
+        })
+      })
       let c3: N
       let lum: N
       if (useF16) {
         const g = (gradeDisplayF16({
-          col: mapped.rgb, gain: u.gain, lift: u.lift, contrast: u.contrast, saturation: u.saturation,
+          col: mappedRgb, gain: u.gain, lift: u.lift, contrast: u.contrast, saturation: u.saturation,
         }) as N).toVar()
         c3 = g.xyz
         lum = g.w
       } else {
-        const c0 = clamp(mapped.rgb, 0, 1).mul(u.gain).toVar()
+        const c0 = clamp(mappedRgb, 0, 1).mul(u.gain).toVar()
         const inv = float(1).sub(c0).toVar()
         const c1 = c0.add(u.lift.mul(inv).mul(inv)).toVar()
         const s = c1.mul(c1).mul(float(3).sub(c1.mul(2)))
@@ -3361,6 +3675,30 @@ export class PostChain {
         const edge = clamp(fwidth(lum).mul(6).add(fwidth(sampleDepthFn(p)).mul(180)), 0, 1)
         const film = mix(vec3(0.025, 0.008, 0.12), vec3(0.18, 0.48, 0.62), float(1).sub(lum))
         cX.assign(mix(c3, film.add(vec3(0.45, 0.95, 1).mul(edge)), u.xray))
+      })
+      If(u.mushroomTrip.x.greaterThan(0), () => {
+        const s = u.mushroomTrip.x
+        const phase = u.mushroomTrip.y
+        const q = p.sub(0.5).mul(vec2(max(u.aspect, 1), 1)).toVar()
+        const r = length(q).toVar()
+        const wave = sin(r.mul(5.2).sub(phase.mul(2.6))).mul(0.28).add(sin(p.x.add(p.y).mul(4.2).add(phase.mul(1.8))).mul(0.2))
+        const angle = phase.mul(1.55).add(wave).mul(s)
+        const ca = cos(angle)
+        const sa = sin(angle)
+        const avg = cX.x.add(cX.y).add(cX.z).mul(1 / 3)
+        const crossKC = vec3(cX.z.sub(cX.y), cX.x.sub(cX.z), cX.y.sub(cX.x)).mul(0.57735027)
+        const cRot = cX.mul(ca).add(crossKC.mul(sa)).add(vec3(avg).mul(float(1).sub(ca)))
+        const cSat = clamp(mix(vec3(lum), cRot, float(1).add(s.mul(0.65))), 0, 1)
+        const edge = clamp(fwidth(lum).mul(5.5), 0, 1)
+        const rim = smoothstep(0.26, 0.85, r)
+        const prismPhase = phase.mul(2.1).add(r.mul(3.6))
+        const prism = vec3(
+          cos(prismPhase),
+          cos(prismPhase.add(2.0943951)),
+          cos(prismPhase.add(4.1887902)),
+        ).mul(0.5).add(0.5)
+        const cTrip = clamp(cSat.add(prism.mul(edge.mul(0.3).add(rim.mul(0.16))).mul(s)), 0, 1)
+        cX.assign(mix(cX, cTrip, s))
       })
       // Skip vignette coordinate/radius math when vignette is off, and skip sqrt+smoothstep inside 0.32 radius.
       If(u.vignette.greaterThan(0.001), () => {
@@ -3388,7 +3726,7 @@ export class PostChain {
       return vec4(cX, 1)
     })
 
-    const display: N = spec.glassOnly ? mapped : graded()
+    const display: N = spec.glassOnly ? postDisplayMapping(hdr, toneMap, renderer) : graded()
     // Frame-varying 1-LSB TPDF dither: transpose the second sample to decorrelate gradients without locking to screen glass (#667).
     const ditherCoord = screenCoordinate.add(u.ditherOffset).toVar()
     const a = interleavedGradientNoise(ditherCoord)
@@ -3403,8 +3741,8 @@ export class PostChain {
     if (debug === 1 && aoDebugTex) out = vec4(vec3(aoFilterNode || aoNode ? aoDebugTex.sample(uv()).r : aoDebugTex.sample(uv()).a), 1)
     // 4 to 9 are the contact march's own diagnostics (ContactShadowNode CONTACT_DEBUG), seen the same way.
     if ((debug === 2 || debug >= 4) && contactTex) out = vec4(vec3(contactTex), 1)
-    if (debug === 3 && raysRef && maskRef && sunSeenRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(0.5, 0.5)).r, 1)
-    else if (debug === 3 && sunSeenRef) out = vec4(0, 0, sunSeenRef.sample(vec2(0.5, 0.5)).r, 1)
+    if (debug === 3 && raysRef && maskRef && sunSeenRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(SUN_PROBE_SEEN_U, 0.5)).r, 1)
+    else if (debug === 3 && sunSeenRef) out = vec4(0, 0, sunSeenRef.sample(vec2(SUN_PROBE_SEEN_U, 0.5)).r, 1)
     // In flatMode, composeFlatGlass outputs `out` bit-identically when bounds are empty.
     // Reuse its pipeline so we skip compiling a duplicate ~170 KB PostChain composite shader.
     const reuseFlat = Boolean(glass?.flatMode && !debug)
@@ -3417,22 +3755,49 @@ export class PostChain {
     }
     for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, mantaFocus, fogMarched: fogMarchedRef, fogAveraged: fogAveragedRef, fogVolume: fogVolumeRef, aoNode, aoFilterNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }
+    return { key, tier, pipeline, glass, disposables, targets: ownedTargets(disposables, glass?.blur?.passes), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, mantaFocus, fogMarched: fogMarchedRef, fogAveraged: fogAveragedRef, fogVolume: fogVolumeRef, aoNode, aoFilterNode, sssNode, giNode, giTex: giFilteredRef, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }
   }
 }
 
-/** Three's pass nodes own their targets directly, including Bloom's arrays of mip targets. */
-function ownedTargets(nodes: Built['disposables']): THREE.RenderTarget[] {
+/**
+ * Three's pass nodes own their targets directly, including Bloom's arrays of mip targets.
+ * Fixed-size RTTNode targets (`autoResize === false`, e.g. the 2x1 `sunSeenTex` probe) are
+ * skipped for `disposables` because `RTTNode.updateBefore()` never resizes them back after
+ * `park()` shrinks `graph.targets` to 1x1; `disposeGraph()` still disposes them via `disposables`.
+ * Externally resized passes (like `glass.blur.passes`) go in `managed` so `park()` and `reuseStats`
+ * keep tracking them.
+ */
+function ownedTargets(nodes: Built['disposables'], managed?: readonly object[]): THREE.RenderTarget[] {
   const targets = new Set<THREE.RenderTarget>()
-  for (const node of nodes) {
-    for (const field of Object.values(node)) {
-      if (field instanceof THREE.RenderTarget) targets.add(field)
-      else if (Array.isArray(field)) {
-        for (const entry of field) if (entry instanceof THREE.RenderTarget) targets.add(entry)
+  const collect = (list: readonly object[], skipFixedRtt: boolean) => {
+    for (const node of list) {
+      if (skipFixedRtt && isFixedSizeRtt(node)) continue
+      for (const field of Object.values(node)) {
+        if (field instanceof THREE.RenderTarget) targets.add(field)
+        else if (Array.isArray(field)) {
+          for (const entry of field) if (entry instanceof THREE.RenderTarget) targets.add(entry)
+        }
       }
     }
   }
+  collect(nodes, true)
+  if (managed) collect(managed, false)
   return [...targets]
+}
+
+function isFixedSizeRtt(node: object): boolean {
+  const candidate = node as { isRTTNode?: boolean; autoResize?: boolean }
+  return candidate.isRTTNode === true && candidate.autoResize === false
+}
+
+const SYNC_GPU_NODE_TYPES = new Set(['PassNode', 'RTTNode', 'GTAONode', 'SSGINode', 'DenoiseNode'])
+
+/** Three.js built-in pass/effect nodes destroy GPU textures synchronously in dispose(); defer them on WebGPU. */
+function isSyncGpuNode(node: object): boolean {
+  const candidate = node as { isRTTNode?: boolean; constructor?: { type?: string } }
+  if (candidate.isRTTNode === true) return true
+  const type = candidate.constructor?.type
+  return typeof type === 'string' && SYNC_GPU_NODE_TYPES.has(type)
 }
 
 function postTierRank(tier: PostTier): number {

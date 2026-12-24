@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION } from '../../shared/protocol'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { createdPublicRoom, exactPublicRoom, MAX_PUBLIC_ROOMS, publicRoomAddress, type CreatedPublicWorld } from '../../shared/publicRooms'
 import { REJOIN_GRACE } from '../../src/modes/params'
 import { PublicWorldClaims, publicWorldReservation, type PublicWorldClaim } from '../../server/publicWorldCreation'
 import { RoomRegistry } from '../../server/registry'
-import { Room } from '../../server/room'
+import { IDLE_RESET_MS, Room } from '../../server/room'
 import worker, { RoomDO } from '../../server/worker'
+import { parseRequestUrl } from '../../server/util'
 
 const attempt = (number: number) => `9808ab44-ad88-46ac-a408-${String(number).padStart(12, '0')}`
 const proposal = { recipeId: 'alpine' as const, seed: 42318, nameSeed: 88432, attempt: attempt(1) }
@@ -23,7 +25,8 @@ function peer() {
 
 function hello(name: string, resume?: string): string {
   return JSON.stringify({
-    type: 'hello', v: PROTOCOL_VERSION, name, resume, sparseWorld: true, modes: 2,
+    type: 'hello', v: PROTOCOL_VERSION, name, resume, sparseWorld: true, modes: 2, alpineRelief4: true,
+    terrainRevision: ALPINE_SIERRA_SETTINGS['terrain.alpineRevision'],
     params: { 'world.seed': 1, 'world.nameSeed': 2, 'terrain.look': 0 },
   })
 }
@@ -47,6 +50,207 @@ function fixture() {
 }
 
 describe('player-created public worlds', () => {
+  it('accepts stale relief on non-Alpine terrain but blocks live edits that would activate Sierra around an older guest', () => {
+    const room = new Room('p-abcdefghijklmnopqrstuv'), driver = peer()
+    const { alpineRelief4: _capability, ...old } = JSON.parse(hello('Frozen driver'))
+    room.connect(driver)
+    room.receive(driver, JSON.stringify({ ...old, params: {
+      'terrain.kind': 1, 'terrain.look': 2, 'terrain.alpineAscent': 1, 'terrain.alpineRelief': 4, 'world.seed': 82341,
+    } }))
+    expect(driver.sent.some(message => message.type === 'welcome')).toBe(true)
+    const change = (id: string, value: number) => room.receive(driver, JSON.stringify({ type: 'param', id, value }))
+    change('terrain.kind', 2)
+    expect(room.snapshot().params['terrain.kind']).toBe(1)
+    change('terrain.alpineAscent', 0)
+    change('terrain.kind', 2)
+    change('terrain.alpineAscent', 1)
+    expect(room.snapshot().params).toMatchObject({ 'terrain.kind': 2, 'terrain.alpineAscent': 0, 'terrain.alpineRelief': 4 })
+    room.receive(driver, JSON.stringify({ type: 'reset' }))
+    expect(room.snapshot().params['terrain.alpineRelief']).toBe(0)
+  })
+
+  it.each([5, '4'])('checks normalized Sierra relief %j before admitting an older client', raw => {
+    function connect(room: Room, capability?: true) {
+      const guest = peer()
+      room.connect(guest)
+      room.receive(guest, JSON.stringify({ ...JSON.parse(hello('Driver')), alpineRelief4: capability,
+        params: { 'terrain.kind': '2', 'terrain.alpineAscent': '1', 'terrain.alpineRelief': raw } }))
+      return guest
+    }
+    const old = connect(new Room('p-abcdefghijklmnopqrstuv'))
+    expect(old.closed).toEqual([4000])
+    expect(old.sent.some(message => message.type === 'welcome')).toBe(false)
+    const room = new Room('public-alpine')
+    const canonical = connect(room, true)
+    // A sparse welcome omits registered defaults. The room still stores them.
+    expect(canonical.sent.find(message => message.type === 'welcome')).toMatchObject({
+      params: { 'terrain.kind': 2, 'terrain.alpineAscent': 1, 'terrain.alpineRelief': 4 },
+    })
+    expect(room.snapshot().params).toMatchObject(ALPINE_SIERRA_SETTINGS)
+  })
+
+  it.each([1, 2, 3])('preserves legacy Ascent terrain %i while resetting edited weather', version => {
+    const room = new Room('p-abcdefghijklmnopqrstuv'), driver = peer()
+    room.connect(driver)
+    room.receive(driver, JSON.stringify({ ...JSON.parse(hello('Legacy driver')), params: {
+      'terrain.kind': 2, 'terrain.look': 2, 'terrain.alpineAscent': 1, 'terrain.alpineRelief': version,
+      'terrain.snowLine': .52, 'weather.hazeDensity': .002, 'sun.dayLength': 0, 'world.seed': 82341,
+    } }))
+    room.receive(driver, JSON.stringify({ type: 'reset' }))
+    const values = room.snapshot().params
+    expect(values).toMatchObject({ 'terrain.alpineRelief': version, 'terrain.alpineAscent': 1,
+      'terrain.kind': 2, 'terrain.snowLine': .52, 'world.seed': 82341 })
+    expect(values['weather.hazeDensity']).not.toBe(.002)
+    expect(values['sun.dayLength']).not.toBe(0)
+  })
+
+  it('allows frozen clients in legacy Alpine and sends the upgrade path for a Sierra room', () => {
+    const { alpineRelief4: _capability, ...old } = JSON.parse(hello('Frozen client'))
+    const legacy = new Room('public-alpine'), host = peer()
+    legacy.connect(host)
+    legacy.receive(host, JSON.stringify({ ...old, params: { ...old.params, 'terrain.alpineRelief': 0 } }))
+    expect(host.sent.some(message => message.type === 'welcome')).toBe(true)
+    expect(legacy.snapshot().params['terrain.alpineRelief']).toBe(0)
+    const modernGuest = peer()
+    legacy.connect(modernGuest)
+    legacy.receive(modernGuest, JSON.stringify({ ...JSON.parse(hello('Sierra preview')), params: ALPINE_SIERRA_SETTINGS }))
+    expect(modernGuest.sent.find(message => message.type === 'welcome')).toMatchObject({ alpineRelief4: true })
+    expect(legacy.snapshot().params['terrain.alpineRelief']).toBe(0)
+    legacy.receive(modernGuest, JSON.stringify({ type: 'param', id: 'terrain.alpineRelief', value: 4 }))
+    expect(legacy.snapshot().params['terrain.alpineRelief']).toBe(0)
+    expect(modernGuest.sent.at(-1)).toMatchObject({ type: 'param', id: 'terrain.alpineRelief', value: 0, from: 0 })
+    legacy.receive(host, JSON.stringify({ type: 'leave' }))
+    legacy.receive(modernGuest, JSON.stringify({ type: 'param', id: 'terrain.alpineRelief', value: 4 }))
+    expect(legacy.snapshot().params['terrain.alpineRelief']).toBe(4)
+
+    const sierra = new Room('public-alpine'), driver = peer(), guest = peer()
+    sierra.connect(driver); sierra.receive(driver, hello('Driver'))
+    sierra.connect(guest); sierra.receive(guest, JSON.stringify(old))
+    expect(guest.sent).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringContaining('protocol') }))
+    expect(guest.closed).toEqual([4000])
+    expect(guest.sent.some(message => message.type === 'welcome')).toBe(false)
+  })
+
+  it.each(['public-alpine', 'p-abcdefghijklmnopqrstuv'])('resets Sierra controls while retaining terrain in %s', address => {
+    const room = new Room(address), driver = peer()
+    room.connect(driver)
+    room.receive(driver, JSON.stringify({ ...JSON.parse(hello('Driver')),
+      params: { ...ALPINE_SIERRA_SETTINGS, 'terrain.look': 2, 'terrain.kind': 2, 'world.seed': 82341, 'world.nameSeed': 913 } }))
+    for (const [id, value] of Object.entries({ 'terrain.snowLine': .52, 'sun.dayLength': 0, 'weather.hazeDensity': .002 })) {
+      room.receive(driver, JSON.stringify({ type: 'param', id, value }))
+    }
+    const before = room.snapshot().params
+    expect(before).toMatchObject({ 'terrain.alpineRelief': 4, 'terrain.snowLine': .52, 'sun.dayLength': 0, 'weather.hazeDensity': .002 })
+    room.receive(driver, JSON.stringify({ type: 'reset' }))
+    expect(room.snapshot().params).toMatchObject({
+      'terrain.alpineRelief': 4, 'world.seed': before['world.seed'], 'world.nameSeed': before['world.nameSeed'],
+      'terrain.snowLine': before['terrain.snowLine'], 'weather.hazeDensity': ALPINE_SIERRA_SETTINGS['weather.hazeDensity'],
+    })
+    expect(room.snapshot().params['sun.dayLength']).not.toBe(0)
+  })
+
+  it('keeps a private Sierra terrain after idle reset and a stale returning hello', () => {
+    let now = 100_000
+    const room = new Room('p-abcdefghijklmnopqrstuv', { now: () => now }), host = peer()
+    room.connect(host)
+    room.receive(host, JSON.stringify({ ...JSON.parse(hello('Host')),
+      params: { ...ALPINE_SIERRA_SETTINGS, 'terrain.look': 2, 'terrain.kind': 2, 'world.seed': 82341 } }))
+    room.receive(host, JSON.stringify({ type: 'param', id: 'sun.dayLength', value: 0 }))
+    room.receive(host, JSON.stringify({ type: 'leave' }))
+    now += IDLE_RESET_MS + 1
+    room.tick()
+    expect(room.snapshot().params).toMatchObject({ 'world.seed': 82341, 'terrain.alpineRelief': 4 })
+    expect(room.snapshot().params['sun.dayLength']).not.toBe(0)
+    const returning = peer()
+    room.connect(returning); room.receive(returning, hello('Returning'))
+    expect(room.snapshot().params).toMatchObject({ 'world.seed': 82341, 'terrain.alpineRelief': 4 })
+  })
+
+  it('uses the server Sierra recipe for a new claim and keeps its version on sparse rejoin', async () => {
+    const now = 100_000, { wake } = fixture()
+    const claims = wake()
+    const created = worldOf(await claims.reserve(proposal, now))
+    expect(await claims.consume(created.room, proposal.attempt, now)).toBe(true)
+    const room = new Room(created.room, { now: () => now, createdWorld: created })
+    const creator = peer()
+    room.connect(creator)
+    const stale = JSON.parse(hello('Creator'))
+    room.receive(creator, JSON.stringify({ ...stale, claim: proposal.attempt,
+      params: { ...stale.params, 'terrain.alpineRelief': 4, 'sun.dayLength': 0, 'terrain.treeCover': .02 } }))
+    expect(room.snapshot().params).toMatchObject({ ...ALPINE_SIERRA_SETTINGS,
+      'world.seed': proposal.seed, 'world.nameSeed': proposal.nameSeed, 'terrain.look': 2 })
+    expect(room.snapshot().params['sun.dayLength']).not.toBe(0)
+    const restored = new Room(created.room, { now: () => now, createdWorld: created })
+    restored.restore(room.snapshot())
+    const guest = peer()
+    restored.connect(guest); restored.receive(guest, hello('Guest'))
+    expect(restored.snapshot().params).toMatchObject(ALPINE_SIERRA_SETTINGS)
+  })
+
+  it.each([{}, { 'terrain.alpineRelief': 4 }])('selects the authoritative recipe for a new canonical Alpine room with %j', options => {
+    const address = 'public-alpine', creator = peer()
+    const first = new Room(address)
+    const stale = JSON.parse(hello('Creator'))
+    first.connect(creator)
+    first.receive(creator, JSON.stringify({ ...stale, params: { ...stale.params, ...options, 'sun.dayLength': 0, 'terrain.treeCover': .02 } }))
+    expect(first.snapshot().params).toMatchObject({ ...ALPINE_SIERRA_SETTINGS, 'terrain.look': 2 })
+    expect(first.snapshot().params['sun.dayLength']).not.toBe(0)
+  })
+
+  it('starts the new basin when the first public visitor sends no world settings', () => {
+    const room = new Room('public-alpine')
+    const visitor = peer()
+    room.connect(visitor)
+    room.receive(visitor, JSON.stringify({ ...JSON.parse(hello('Visitor')), params: undefined }))
+    expect(room.snapshot().params).toMatchObject(ALPINE_SIERRA_SETTINGS)
+  })
+
+  it.each([undefined, 0, 1])('keeps a previously established Alpine room and its saved sky (%s) when a Sierra client arrives', visibility => {
+    const address = 'public-alpine'
+    const legacy = new Room(address), snapshot = legacy.snapshot()
+    delete snapshot.params['terrain.alpineRelief']
+    if (visibility === undefined) delete snapshot.params['sky.neighbourWorlds']
+    else snapshot.params['sky.neighbourWorlds'] = visibility
+    snapshot.params['sun.dayLength'] = 900
+    legacy.restore(snapshot)
+    const guest = peer()
+    legacy.connect(guest)
+    legacy.receive(guest, JSON.stringify({ ...JSON.parse(hello('Guest')), params: ALPINE_SIERRA_SETTINGS }))
+    expect(legacy.snapshot().params['terrain.alpineRelief']).toBe(0)
+    expect(legacy.snapshot().params['terrain.treeCover']).toBe(0)
+    expect(legacy.snapshot().params['sun.dayLength']).toBe(900)
+    expect(legacy.snapshot().params['sky.neighbourWorlds']).toBe(visibility ?? 1)
+    const welcome = guest.sent.find(message => message.type === 'welcome')
+    expect(welcome).toBeDefined()
+    if (visibility === 0) expect(welcome?.params).toMatchObject({ 'sky.neighbourWorlds': 0 })
+    else expect(welcome?.params).not.toHaveProperty(['sky.neighbourWorlds'])
+  })
+
+  it('adopts the Alpine proposal in a new named room', () => {
+    const room = new Room('snowline-friends'), creator = peer()
+    const offer = { ...ALPINE_SIERRA_SETTINGS, 'terrain.kind': 2, 'terrain.look': 2, 'world.seed': 82341 }
+    room.connect(creator)
+    room.receive(creator, JSON.stringify({ ...JSON.parse(hello('Creator')), params: undefined, alpineCreation: offer }))
+    expect(creator.sent.find(message => message.type === 'welcome')).toMatchObject({
+      alpineRelief4: true, params: { 'terrain.alpineRelief': 4, 'terrain.alpineAscent': 1, 'world.seed': 82341 },
+    })
+    expect(room.snapshot().params).toMatchObject(offer)
+  })
+
+  it.each([0, 2])('keeps an established named room of terrain kind %i when an Alpine preview joins', kind => {
+    const address = 'snowline-friends', room = new Room(address), guest = peer()
+    const saved = room.snapshot()
+    saved.params = { 'terrain.kind': kind, 'terrain.look': kind, 'world.seed': 44752, 'sun.dayLength': 900 }
+    room.restore(saved)
+    const offer = { ...ALPINE_SIERRA_SETTINGS, 'terrain.kind': 2, 'terrain.look': 2, 'world.seed': 82341 }
+    room.connect(guest)
+    room.receive(guest, JSON.stringify({ ...JSON.parse(hello('Visitor')), params: undefined, alpineCreation: offer }))
+    const welcome = guest.sent.find(message => message.type === 'welcome')
+    expect(welcome).toMatchObject({ alpineRelief4: true, params: { 'world.seed': 44752, 'sun.dayLength': 900 } })
+    expect(welcome?.params).not.toHaveProperty(['terrain.alpineRelief'])
+    expect(room.snapshot().params).toMatchObject({ ...saved.params, 'terrain.alpineRelief': 0, 'terrain.alpineAscent': 0 })
+  })
+
   it('arbitrates competing creators, replays the same attempt and admits one bootstrap', async () => {
     const { registry, wake } = fixture()
     const now = 100_000
@@ -216,4 +420,84 @@ describe('player-created public worlds', () => {
     await report(0)
     expect((await lookup()).status).toBe(404)
   })
+
+  it('returns 400 on POST /public-worlds when the request body stream aborts, and parseRequestUrl rejects malformed targets', async () => {
+    const env = {
+      ROOMS: { idFromName: (room: string) => room, get: () => ({ fetch: async () => new Response('unexpected', { status: 500 }) }) },
+    } as never
+    const brokenBody = new ReadableStream<Uint8Array>({
+      pull(controller) { controller.error(new Error('client disconnected')) },
+    })
+    const req = new Request('https://mira.cc/public-worlds', {
+      method: 'POST',
+      headers: { origin: 'https://mira.cc', 'content-type': 'application/json' },
+      body: brokenBody,
+      duplex: 'half',
+    } as RequestInit)
+    const res = await worker.fetch(req, env)
+    expect(res.status).toBe(400)
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(parseRequestUrl('//[::1/ws')).toBeNull()
+    expect(parseRequestUrl('/ws?room=public-alpine')?.pathname).toBe('/ws')
+  })
 })
+
+// #762: the terrain revision travels with the room's world as relief does. A world is stamped at creation no
+// later than its creator can build, kept while anyone is there, and a client below it is sent to update.
+describe('terrain revision capability (#762)', () => {
+  const REVISION = 'terrain.alpineRevision'
+  const current = ALPINE_SIERRA_SETTINGS[REVISION]
+  const older = () => {
+    const { terrainRevision: _revision, ...rest } = JSON.parse(hello('Older client'))
+    return rest
+  }
+
+  it('stamps a fresh public Alpine room at the current revision for a current client', () => {
+    expect(current).toBe(2)
+    const room = new Room('public-alpine'), visitor = peer()
+    room.connect(visitor)
+    room.receive(visitor, JSON.stringify({ ...JSON.parse(hello('Visitor')), params: undefined }))
+    expect(room.snapshot().params[REVISION]).toBe(current)
+    expect(room.snapshot().params['terrain.alpineRelief']).toBe(4)
+  })
+
+  it.each([0, 1])('stamps a fresh room no later than an older rev-%i creating client can build', clientRev => {
+    const room = new Room('public-alpine'), visitor = peer()
+    room.connect(visitor)
+    const msg = clientRev === 0 ? older() : { ...JSON.parse(hello('Rev 1 client')), terrainRevision: clientRev }
+    room.receive(visitor, JSON.stringify({ ...msg, params: undefined }))
+    expect(visitor.sent.some(message => message.type === 'welcome')).toBe(true)
+    expect(room.snapshot().params['terrain.alpineRelief']).toBe(4)
+    expect(room.snapshot().params[REVISION] ?? 0).toBe(clientRev)
+  })
+
+  it.each([0, 1])('refuses an older rev-%i client from a room stamped at a later revision, with the update close', clientRev => {
+    const room = new Room('public-alpine'), driver = peer(), guest = peer()
+    room.connect(driver); room.receive(driver, hello('Driver'))
+    expect(room.snapshot().params[REVISION]).toBe(current)
+    const msg = clientRev === 0 ? older() : { ...JSON.parse(hello('Rev 1 guest')), terrainRevision: clientRev }
+    room.connect(guest); room.receive(guest, JSON.stringify(msg))
+    expect(guest.sent).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringContaining('protocol') }))
+    expect(guest.closed).toEqual([4000])
+    expect(guest.sent.some(message => message.type === 'welcome')).toBe(false)
+  })
+
+  it('keeps a revision 0 room at 0 while anyone is there, and a forgotten room starts fresh at the current revision', () => {
+    const room = new Room('public-alpine'), first = peer(), later = peer()
+    room.connect(first); room.receive(first, JSON.stringify({ ...older(), params: undefined }))
+    room.connect(later); room.receive(later, hello('Current client'))
+    expect(later.sent.some(message => message.type === 'welcome')).toBe(true)
+    expect(room.snapshot().params[REVISION] ?? 0).toBe(0)
+    // Raising it under the older player is refused and snapped back.
+    room.receive(later, JSON.stringify({ type: 'param', id: REVISION, value: current }))
+    expect(room.snapshot().params[REVISION] ?? 0).toBe(0)
+    // An idle reset keeps the terrain, revision included, under anyone parked there.
+    room.receive(later, JSON.stringify({ type: 'reset' }))
+    expect(room.snapshot().params[REVISION] ?? 0).toBe(0)
+    // Empty, the room's storage is forgotten (worker.ts drop): the next first arrival creates afresh.
+    const fresh = new Room('public-alpine'), arrival = peer()
+    fresh.connect(arrival); fresh.receive(arrival, hello('Next visitor'))
+    expect(fresh.snapshot().params[REVISION]).toBe(current)
+  })
+})
+
