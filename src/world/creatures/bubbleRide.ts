@@ -10,7 +10,7 @@
  * flash, and the goat's place in the world, its trips and the room's records do not change.
  */
 import type { CreatureMember } from './plan'
-import { settlePose, type CreatureGround, type CreaturePose } from './pose'
+import { REACH, creatureHip, legReach, settlePose, type CreatureGround, type CreaturePose } from './pose'
 
 /** One hoof: how far it stands off the place its pose gives it, where its step began, and how far into that step it is. */
 interface Hoof { x: number; z: number; fromX: number; fromZ: number; step: number }
@@ -113,6 +113,8 @@ const TURNS = 1.2
 const PACE = 1.4, BACK = .7, WALK = 2
 /** Slower than this a goat of unit scale is as good as standing, and how fast it then edges over before it has turned the way it is going, metres a second. */
 const STILL = .5, EDGES = .15
+/** Nearer to its place than this it does not turn to walk there, metres: more, and it would be seen to back up as it grazes. */
+const NEAR = .25
 /** Past a vehicle slower than this a goat is not carried, metres a second: there it would only look like sliding. Its field
  * still takes over where the goat could not stand on either side, or when a driver steers after it until they touch. */
 const CREEP = 2
@@ -147,6 +149,8 @@ const SETTLES = .5
 const ALOFT = 10
 /** How far a hoof of unit scale may be left behind before its body waits for it to turn any further, metres. */
 const TRAIL = .16
+/** The underside of a goat of unit scale, as height above the ground it stands on and distance to the side, metres, and how near the rock it may come as it steps aside. */
+const BELLY = [[.47, 0], [.56, .14], [.56, -.14]], CLEAR = .06
 /** The furthest it is taken from its place, metres, where there is a choice. */
 const STRAY = 4.5
 
@@ -397,7 +401,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   // From the ground it was picked up off it goes level out over a drop, and then gently down.
   ride.y = ride.lift > 0 ? Math.max(floor(ride.x, ride.z), (wasUp ? ride.y : rise(wasX, wasZ)) - SINK * dt) : 0
   if (!pushed && !staying && ride.x === 0 && ride.z === 0) ride.id = undefined
-  // More than a pace or so and it turns to walk there, as anything on four legs does.
+  // More than half a pace and it turns to walk there, as anything on four legs does.
   if (ride.x === 0 && ride.z === 0 && !pushed) ride.aim = 0
   // One already walking faces the way it goes, all told, and straight ahead again once it is clear.
   else if (!ride.carried && at.speed > STROLL) {
@@ -406,7 +410,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   }
   // And one that has made room for its own next walk turns to that before it sets off.
   else if (ride.round && gap < .05) ride.aim = 0
-  else if (!ride.carried && gap > .6) ride.aim = Math.atan2(at.hx * gz - at.hz * gx, at.hx * gx + at.hz * gz)
+  else if (!ride.carried && gap > NEAR) ride.aim = Math.atan2(at.hx * gz - at.hz * gx, at.hx * gx + at.hz * gz)
   // Its hooves lead: a body that turned ahead of them would be pulled down to reach them.
   // One on its way turns to face ahead all the same, by as much as its next steps can make up: walking, its hooves are never all in place.
   const ahead = at.speed > STROLL && Math.abs(ride.aim) < Math.abs(ride.turn)
@@ -477,7 +481,33 @@ export function applyBubbleRide(ride: BubbleRide, member: CreatureMember, land: 
     if (hoof.step < 1) { foot.stance = 0; foot.swing = Math.max(foot.swing, hoof.step) }
   }
   settlePose(member, ground, pose)
+  keepOffRock(member, ground, pose)
   if (!ride.lift) return
   pose.y += ride.lift
   for (const foot of pose.feet) { foot.y += ride.lift; if (ride.lift > .02) foot.stance = 0 }
+}
+
+const hip = { x: 0, y: 0, z: 0 }
+/**
+ * On broken ground a hoof that is still down in a dip would draw the body after it until the belly met the rock.
+ * There the body stays up, and the hoof that no longer reaches comes off the ground, as it would on its next step.
+ */
+function keepOffRock(member: CreatureMember, ground: CreatureGround, pose: CreaturePose): void {
+  const { scale, species: { legs } } = member.spec, mid = legs.reduce((sum, leg) => sum + leg.hipY, 0) / legs.length
+  const cp = Math.cos(pose.pitch), sp = Math.sin(pose.pitch), cr = Math.cos(pose.roll), sr = Math.sin(pose.roll)
+  let up = 0
+  // Turned as `creatureHip` turns a hip.
+  for (const [high, side] of BELLY) for (let along = -.3; along < .4; along += .3) {
+    const on = (along * cp - (high - mid) * sp) * scale, rise = along * sp + (high - mid) * cp, out = (rise * sr + side * cr) * scale
+    const rock = ground(pose.x + on * pose.hx - out * pose.hz, pose.z + on * pose.hz + out * pose.hx)
+    up = Math.max(up, rock + CLEAR * scale - pose.y - (mid + rise * cr - side * sr) * scale)
+  }
+  if (!(up > 0)) return
+  pose.y += up
+  for (const [i, leg] of legs.entries()) {
+    const foot = pose.feet[i], far = legReach(leg) * scale * REACH
+    creatureHip(pose, member, i, hip)
+    const lowest = hip.y - leg.ankle * scale - Math.sqrt(Math.max(0, far * far - (hip.x - foot.x) ** 2 - (hip.z - foot.z) ** 2))
+    if (foot.y < lowest) { foot.y = lowest; foot.stance = 0 }
+  }
 }
