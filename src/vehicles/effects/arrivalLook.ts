@@ -33,7 +33,7 @@ import {luminousEnergyNode, pickEnergyTint} from './energyTint'
 import {fxLuminousEnergy} from '../../../shared/previewParams'
 import {vehicleNightAmount} from '../skins/nightReadability'
 import { retire } from '../../core/retire'
-import { materializeBeamDown, materializeScanIn, materializeXray, materializeXrayGlow, materializeXrayGrid, solidifyProgress, xrayScanInProgress } from './materializeParams'
+import { columnAspectScale, materializeBeamDown, materializeScanIn, materializeXray, materializeXrayGlow, materializeXrayGrid, solidifyProgress, xrayScanInProgress } from './materializeParams'
 import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
 
 // TSL nodes are dynamically typed; sprites.ts uses the same alias.
@@ -545,7 +545,7 @@ export class ArrivalLook {
    */
   departing = false
 
-  constructor(private level: number, private readonly terrain: Terrain, shared?: ArrivalMaterials) {
+  constructor(private level: number, private readonly terrain: Terrain, shared?: ArrivalMaterials, private groundFlash = level === 2) {
     this.materials = shared ?? new ArrivalMaterials()
     this.ownsMaterials = !shared
     const octaves = level < 2 ? 1 : 2
@@ -561,7 +561,7 @@ export class ArrivalLook {
     // The additive layer follows terrain and liquid. Lower tiers draw only the original decal.
     this.flash = new T.Mesh(new T.PlaneGeometry(2, 2, FLASH_SEGMENTS, FLASH_SEGMENTS).rotateX(-Math.PI / 2), this.materials.flash)
     this.flash.renderOrder = 3
-    this.flash.visible = level === 2
+    this.flash.visible = groundFlash
     const column = new T.CylinderGeometry(1, 1, 1, 16, 1, true).translate(0, .5, 0)
     this.beam = new T.Mesh(column, this.materials.beam)
     this.beam.renderOrder = 5
@@ -582,7 +582,12 @@ export class ArrivalLook {
     } finally { this.state.octaves = previous }
   }
 
-  setLevel(level: number): void {
+  setLevel(level: number, groundFlash = level === 2): void {
+    if (groundFlash !== this.groundFlash) {
+      this.groundFlash = this.flash.visible = groundFlash
+      this.state.flashStrength = 0
+      this.sampledReach = 0
+    }
     if (level === this.level) return
     if ((this.level === 0) !== (level === 0)) {
       this.volume.geometry.dispose()
@@ -590,7 +595,6 @@ export class ArrivalLook {
     }
     this.state.octaves = level === 2 ? 2 : 1
     this.level = level
-    this.flash.visible = level === 2
     this.sampledReach = 0
   }
 
@@ -649,7 +653,7 @@ export class ArrivalLook {
   *getPrecompileMeshes(): Iterable<T.Mesh> {
     yield this.volume
     yield this.ground
-    if (this.level === 2) yield this.flash
+    if (this.groundFlash) yield this.flash
     yield this.beam
     yield* this.silhouetteWarmMeshes
   }
@@ -674,8 +678,8 @@ export class ArrivalLook {
     this.attachGhosts(vehicle.object, concealed)
   }
 
-  /** Per frame while active. `progress` is the hold's share elapsed; `surface` the ground or liquid height under the centre; `eye` the camera, which the light column clears for. */
-  update(dt: number, progress: number, surface: number, size: number, intensity: number, distance = 0, eye?: T.Vector3): void {
+  /** Per frame while active. `progress` is the hold's share elapsed; `surface` the ground or liquid height under the centre; `eye` the camera, which the light column clears for; `aspect` the view's width over its height, which the column narrows for on a tall screen. */
+  update(dt: number, progress: number, surface: number, size: number, intensity: number, distance = 0, eye?: T.Vector3, aspect?: number): void {
     if (!this.active) return
     let strength = intensity
     if (this.cancelAge >= 0) {
@@ -720,7 +724,9 @@ export class ArrivalLook {
     }
     this.beam.position.set(this.centre.x, surface, this.centre.z)
     const distant = this.state.far
-    const beamW = (.45 + .15 * distant) * size * far
+    // Sized in metres against a vertical field of view, the column took over three times the share
+    // of an upright phone's width that it takes of a landscape screen's (#1029).
+    const beamW = (.45 + .15 * distant) * size * far * (aspect === undefined ? 1 : columnAspectScale(aspect))
     this.state.column = eye ? columnShare(Math.hypot(eye.x - this.centre.x, eye.z - this.centre.z), beamW) : 1
     this.beam.scale.set(beamW, (40 + 20 * distant) * size * sqrtFar, beamW)
     // Pass 1 (0..scanInShare): vertical X-ray beam-down scan-in; Beat: complete X-ray suspended;
