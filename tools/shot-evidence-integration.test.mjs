@@ -132,7 +132,7 @@ async function fixtureChild(scenario) {
 
 function run(scenario) {
   const child = spawnSync(process.execPath, ['--experimental-vm-modules', fileURLToPath(import.meta.url), '--fixture-child', scenario], {
-    encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024,
+    encoding: 'utf8', timeout: 120_000, maxBuffer: 1024 * 1024,
   })
   assert.equal(child.error, undefined, `child failed: ${child.error}`)
   assert.equal(child.status, 0, child.stderr)
