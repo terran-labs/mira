@@ -58,7 +58,7 @@ Git and GitHub issues are the sole record of built work (never chat history or m
 
 Operating rules:
 - **Builders:** push work branches the day they are created, name them with their issue number (`fix/586-polar-marker`), label tested revisions `built-unshipped`, remove `factory:ready`, and message the coordinator with the tip.
-- **Coordinator sweeps:** run `node tools/unshipped-report.mjs` at session start, every handoff, and before every beta train; run the copy on the newest `release/beta-N` branch, because the main checkout's copy is only as new as the last production release; resolve any unaccounted branch before pulling new backlog and log the sweep count in the journal.
+- **Coordinator sweeps:** run `node tools/unshipped-report.mjs` at session start, every handoff, and before every beta train; run the copy on the newest `release/beta-N` branch, because the main checkout's copy is only as new as the last production release (from the repository: `git show origin/release/beta-N:tools/unshipped-report.mjs > /tmp/unshipped-report.mjs`, then `node /tmp/unshipped-report.mjs`); resolve any unaccounted branch before pulling new backlog and log the sweep count in the journal.
 - **Handoffs rebuild from the record:** list every unmerged branch and open issue with a branch and reconcile the checklist before reporting status.
 - **Stopped workers leave a trail:** record on each issue what was pushed, what was not, and where uncommitted work lives the same day.
 - **Reviews have an owner and a day:** review offered tips in the same session or put them on the checklist with a named owner. Accepted branches ride the next train; missing two trains is a fault to explain on the issue.

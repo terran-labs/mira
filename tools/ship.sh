@@ -90,7 +90,7 @@ if [ "${MIRA_SHIP_DRY:-1}" != 0 ]; then
 fi
 
 # The gate: hold the machine fully ('gate') and wait for the load to stay low.
-mkdir -p "$HOLD_ROOT"; printf '%s\ngate\n' "$$" > "$HOLD"
+python3 tools/heavy.py hold gate "$$" || finish "another release holds the machine; nothing released"
 start=$(date +%s); since=0
 while :; do
   load=$(sysctl -n vm.loadavg | awk '{print $2}'); now=$(date +%s)

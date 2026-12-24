@@ -1,8 +1,8 @@
 // The unshipped-work report's state of a branch (AGENTS.md, "Nothing built is left unshipped in silence").
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -118,5 +118,21 @@ test('work merged for the next beta is accounted for but not called live', () =>
     assert.deepEqual(state('feat/12-just-cut'), { state: 'ON BETA v26.12.2308', tracked: true })
     assert.deepEqual(state('fix/13-next'), { state: 'ON release/beta-3527, NOT LIVE YET', tracked: true })
     assert.deepEqual(state('fix/14-unmerged'), { state: 'OPEN, NO STATE LABEL', tracked: false })
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+// Bug (#832): a copy run from /tmp, a link on macOS, printed nothing and exited 0, which reads as a clean sweep.
+test('the report never ends in silence: by a linked path, outside the repository or with nothing fetched', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mira-unshipped-'))
+  try {
+    const real = join(dir, 'real'), link = join(dir, 'link'), repo = join(dir, 'repo')
+    mkdirSync(real); mkdirSync(repo); symlinkSync(real, link)
+    copyFileSync(new URL('./unshipped-report.mjs', import.meta.url), join(real, 'unshipped-report.mjs'))
+    execFileSync('git', ['init', '-q'], { cwd: repo })
+    for (const cwd of [dir, repo]) {
+      const { status, stdout, stderr } = spawnSync(process.execPath, [join(link, 'unshipped-report.mjs')], { cwd, encoding: 'utf8' })
+      assert.equal(status, 2, `${cwd}: ${stdout}${stderr}`)
+      assert.match(stderr, /FAILED, nothing was checked/)
+    }
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })

@@ -586,11 +586,46 @@ class PhaseTests(unittest.TestCase):
         finally:
             stuck.terminate(); stuck.wait(timeout=10)
 
+    def take_hold_as_release_sh_does(self):
+        line = next(l for l in RELEASE.read_text().splitlines() if 'heavy.py hold running' in l)
+        return subprocess.run(['sh', '-c', line + '\necho $$'], cwd=RELEASE.parent.parent, env=self.env, capture_output=True, text=True)
+
     def test_release_sh_holds_the_machine_as_running(self):
-        line = next(l for l in RELEASE.read_text().splitlines() if '_hold_root=' in l and '/hold' in l)
-        out = subprocess.run(['sh', '-c', line + '\necho $$'], env={**self.env, 'MIRA_HEAVY_ROOT': str(self.slots)}, capture_output=True, text=True)
+        out = self.take_hold_as_release_sh_does()
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual((self.slots / 'hold').read_text().split(), [out.stdout.strip(), 'running'])
+
+    def test_a_second_release_is_refused_and_cannot_change_the_first_ones_phase(self):
+        # #832: the second overwrote the first's hold, then each waited out the other and deployed beside it.
+        first = self.quiet_release('sleep 30')
+        try:
+            deadline = time.time() + 10
+            while 'quiet' not in ((self.slots / 'hold').read_text() if (self.slots / 'hold').exists() else '') and time.time() < deadline: time.sleep(.05)
+            held = (self.slots / 'hold').read_text()
+            self.assertEqual(held.split(), [str(first.pid), 'quiet'])
+            second = self.take_hold_as_release_sh_does()
+            self.assertEqual((second.returncode, second.stdout), (3, ''), 'release.sh went on')
+            self.assertIn(f'another release (pid {first.pid})', second.stderr)
+            # By hand or from another release: neither ends the first one's quiet.
+            other = subprocess.run(['python3', str(SCRIPT.with_suffix('.py')), 'phase', 'running'], env=self.env, capture_output=True, text=True)
+            self.assertEqual(other.returncode, 0)
+            self.assertIn('left as it is', other.stdout)
+            self.assertEqual((self.slots / 'hold').read_text(), held)
+        finally:
+            first.terminate(); first.wait(timeout=20); first.stdout.close()
+        self.assertEqual(self.take_hold_as_release_sh_does().returncode, 0, 'free again once the first has ended')
+
+    def test_ship_is_refused_while_another_release_holds_the_machine(self):
+        other = subprocess.Popen(['sleep', '60'])
+        try:
+            (self.slots / 'hold').write_text(f'{other.pid}\nrunning\n')
+            load = self.root / 'load'; load.write_text('1.00')
+            self.ship(load, self.fake_release(0)).communicate(timeout=30)
+            self.assertIn('another release holds the machine', (self.root / 'mira-ship-7.done').read_text())
+            self.assertFalse((self.root / 'release-ran').exists())
+            self.assertEqual((self.slots / 'hold').read_text().split()[0], str(other.pid))
+        finally:
+            other.kill(); other.wait()
 
     def notes(self, version=None):
         # Release notes for the version ship.sh will compute, in a folder of their own
@@ -617,7 +652,7 @@ class PhaseTests(unittest.TestCase):
     def fake_release(self, secs):
         # Stands in for release.sh: takes the hold over as 'running', as the real one does.
         path = self.root / 'release'
-        path.write_text(f'#!/bin/sh\nprintf "%s\\nrunning\\n" $$ > "$MIRA_HEAVY_ROOT/hold"\necho started >> {self.root}/release-ran\nsleep {secs}\n')
+        path.write_text(f'#!/bin/sh\npython3 "{SCRIPT.with_suffix(".py")}" hold running $$ || exit 3\necho started >> {self.root}/release-ran\nsleep {secs}\n')
         path.chmod(0o755)
         return path
 

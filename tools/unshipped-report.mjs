@@ -16,6 +16,7 @@
 // ON release/beta-N, NOT LIVE YET: that branch carries the previous beta's record until it ships.
 // Branches whose issue is closed, missing, or unlabelled are the ones a coordinator must resolve.
 import { execFileSync } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
 const TRACKED_LABELS = ['ready-to-merge', 'built-unshipped', 'needs-owner', 'later']
@@ -200,11 +201,20 @@ export function issueOf(branch) {
   return match ? Number(match[1]) : null
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main()
+// By real path: a copy run from /tmp, a link on macOS, once printed nothing and exited 0, a clean sweep (#832).
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) main()
 
 function main() {
 const args = new Set(process.argv.slice(2))
 const run = (cmd, argv) => execFileSync(cmd, argv, { encoding: 'utf8', maxBuffer: 64 << 20 })
+
+// Nothing to compare is a failure, never an empty list: that reads as nothing unshipped.
+try {
+  execFileSync('git', ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main'], { stdio: 'ignore' })
+} catch {
+  console.error(`unshipped-report: FAILED, nothing was checked. ${process.cwd()} is not a Mira checkout with an origin/main; run it from the repository, after git fetch origin --prune.`)
+  process.exit(2)
+}
 
 const refs = run('git', [
   'for-each-ref', '--no-merged=origin/main',

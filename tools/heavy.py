@@ -342,17 +342,72 @@ def hold_phase():
     return parts[1] if len(parts) > 1 and parts[1] in ('gate', 'running', 'quiet') else ''
 
 
+def hold_guard():
+    """The kernel lock on changing the hold file, so two releases cannot both find it free."""
+    guard = open(root / 'hold.lock', 'a+')
+    fcntl.flock(guard, fcntl.LOCK_EX)
+    return guard
+
+
+def write_hold(pid, phase):
+    # Replaced whole: a job reading a half-written hold would see none and start.
+    draft = root / f'hold-draft.{os.getpid()}'
+    draft.write_text(f'{pid}\n{phase}\n')
+    os.replace(draft, hold)
+
+
+def holder():
+    """The PID of the live release that holds the machine, or None."""
+    try:
+        return None if hold_phase_for_others() is None else int(hold.read_text().split()[0])
+    except (FileNotFoundError, ValueError, IndexError):
+        return None
+
+
+def ancestry(pid):
+    """`pid` and every process above it."""
+    rows = subprocess.run(['ps', '-Ao', 'pid=,ppid='], capture_output=True, text=True, timeout=10).stdout.split()
+    parents = dict(zip(map(int, rows[::2]), map(int, rows[1::2])))
+    line = []
+    while pid and pid not in line:
+        line.append(pid)
+        pid = parents.get(pid, 0)
+    return line
+
+
+def take_hold(phase, pid):
+    """`heavy.py hold gate|running <pid>`: take the machine for the release that is `pid`. One release
+    at a time: refused, exit 3, while another live one has it. The second used to overwrite the
+    first's hold, and each then waited out the other and deployed beside it (#832). A release started
+    by tools/ship.sh takes over from it, because ship.sh is above it in the process tree."""
+    with hold_guard():
+        other = holder()
+        if other is not None and other not in ancestry(pid):
+            print(f'heavy: REFUSED, another release (pid {other}) holds the machine. Start again when it has ended. '
+                  f'If pid {other} is not a release, remove {hold}', file=sys.stderr)
+            sys.exit(3)
+        write_hold(pid, phase)
+
+
 def set_phase(phase):
     """Change a running release's own hold: `heavy.py phase quiet` before it deploys and smoke tests,
     `heavy.py phase running` when builders may share again. No new heavy job starts while quiet, and
     because one admitted earlier is never stopped, quiet also waits for it, up to
     MIRA_HEAVY_QUIET_WAIT_S (default 600), then says who is still there and goes on. Without that
     wait a capture let in during the build still spoils the smoke test (#832). Always exits 0:
-    a crowded machine is a reason to say so, not to fail a release."""
-    try:
-        pid = int(hold.read_text().split()[0])
-    except (FileNotFoundError, ValueError, IndexError):
-        print('heavy: no release hold to change')
+    a crowded machine is a reason to say so, not to fail a release. Only the release that holds the
+    machine can change it: from anywhere else, by hand or from another release, it does nothing."""
+    with hold_guard():
+        pid = holder()
+        if pid is None:
+            print('heavy: no release hold to change')
+            return
+        if pid not in ancestry(os.getpid()):
+            print(f'heavy: the hold belongs to another release (pid {pid}); left as it is')
+            return
+        write_hold(pid, phase)
+    print(f'heavy: release hold is now {phase}', flush=True)
+    if phase != 'quiet':
         return
 
     def owner(i):
@@ -362,16 +417,6 @@ def set_phase(phase):
             return None
 
     mine = [i for i in range(1, slots + 1) if owner(i) == pid]
-    if not mine:
-        print(f'heavy: the hold names pid {pid}, which has no slot; left as it is')
-        return
-    # Replaced whole: a job reading a half-written hold would see none and start.
-    draft = root / f'hold-draft.{os.getpid()}'
-    draft.write_text(f'{pid}\n{phase}\n')
-    os.replace(draft, hold)
-    print(f'heavy: release hold is now {phase}', flush=True)
-    if phase != 'quiet':
-        return
     limit = float(os.environ.get('MIRA_HEAVY_QUIET_WAIT_S', '600'))
     started = time.time()
     clear = 0
@@ -432,6 +477,9 @@ if sys.argv[1:] == ['status']:
     sys.exit(0)
 if sys.argv[1:] in (['phase', 'quiet'], ['phase', 'running']):
     set_phase(sys.argv[2])
+    sys.exit(0)
+if len(sys.argv) == 4 and sys.argv[1] == 'hold' and sys.argv[2] in ('gate', 'running') and sys.argv[3].isdigit():
+    take_hold(sys.argv[2], int(sys.argv[3]))
     sys.exit(0)
 
 lane = select_lane(sys.argv[1:])
