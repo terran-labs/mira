@@ -1,5 +1,7 @@
+import { ContactIK } from './contactIK'
 /** Local, render-only choreography for the existing Rey rig. Coordinates are in Omega's body frame. */
 import * as T from 'three/webgpu'
+import { reyBootSize } from './params'
 import type { Terrain } from '../../world/Terrain'
 import type { Omega } from '../omega/Omega'
 import { OMEGA_SEAT } from '../omega/omegaBody'
@@ -28,7 +30,6 @@ const EXIT_JOIN_SECONDS = .32
 const ELBOW_TO_PALM = .263
 const SOLE_TO_ANKLE = new T.Vector3(0, .109, .039)
 const UP = new T.Vector3(0, 1, 0)
-const DOWN = new T.Vector3(0, -1, 0)
 const FORWARD = new T.Vector3(0, 0, -1)
 const BACK = new T.Vector3(0, 0, 1)
 const RIGHT = new T.Vector3(1, 0, 0)
@@ -114,33 +115,6 @@ export function canTransfer(pose: PlayerSwapPose, vehicle: Vehicle, terrain: Ter
     && Number.isFinite(dryGround(terrain, position.x, position.z))
 }
 
-/** Aim a pair of bones at a contact with the elbow/knee bending toward the supplied pole. */
-class ContactIK {
-  private readonly direction = new T.Vector3()
-  private readonly bend = new T.Vector3()
-  private readonly upper = new T.Vector3()
-  private readonly lower = new T.Vector3()
-  private readonly inverse = new T.Quaternion()
-
-  solve(first: T.Group, second: T.Group, target: T.Vector3, pole: T.Vector3, lowerLength: number): void {
-    first.parent!.worldToLocal(this.direction.copy(target)).sub(first.position)
-    const upperLength = second.position.length()
-    const reach = T.MathUtils.clamp(this.direction.length(), .02, upperLength + lowerLength - .001)
-    if (this.direction.lengthSq() < 1e-8) this.direction.copy(DOWN)
-    else this.direction.normalize()
-    this.bend.copy(pole).addScaledVector(this.direction, -pole.dot(this.direction))
-    if (this.bend.lengthSq() < 1e-8) this.bend.set(1, 0, 0).addScaledVector(this.direction, -this.direction.x)
-    this.bend.normalize()
-    const along = (reach * reach + upperLength * upperLength - lowerLength * lowerLength) / (2 * reach)
-    this.upper.copy(this.direction).multiplyScalar(along)
-      .addScaledVector(this.bend, Math.sqrt(Math.max(0, upperLength * upperLength - along * along)))
-    this.lower.copy(this.direction).multiplyScalar(reach).sub(this.upper)
-    first.quaternion.setFromUnitVectors(DOWN, this.upper.normalize())
-    this.lower.applyQuaternion(this.inverse.copy(first.quaternion).invert())
-    second.quaternion.setFromUnitVectors(DOWN, this.lower.normalize())
-  }
-}
-
 /** The cached truck or rider is still owned by the swapper throughout the pose. */
 export class OmegaTransfer {
   private readonly ik = new ContactIK()
@@ -197,9 +171,8 @@ export class OmegaTransfer {
     readonly entering: boolean,
     private readonly terrain: TerrainSample,
   ) {
-    const { pelvis, torso, head, leftLeg, rightLeg, leftArm, rightArm } = this.rig
-    this.joints = [pelvis, torso, head, leftLeg.hip, leftLeg.knee, leftLeg.ankle, rightLeg.hip, rightLeg.knee,
-      rightLeg.ankle, leftArm.shoulder, leftArm.elbow, rightArm.shoulder, rightArm.elbow]
+    const { pelvis } = this.rig
+    this.joints = this.rig.skeleton.bones
       .map(joint => ({ joint, rotation: joint.quaternion.clone() }))
     this.pelvisPosition = pelvis.position.clone()
     this.rootPosition = this.rig.object.position.clone()
@@ -381,7 +354,8 @@ export class OmegaTransfer {
     truck.getWorldQuaternion(this.heading)
     rig.object.quaternion.setFromAxisAngle(UP, T.MathUtils.lerp(from.yaw, to.yaw, t)).premultiply(this.heading)
     rig.pelvis.position.copy(this.pelvisPosition)
-    rig.pelvis.quaternion.identity()
+    // The authored climb solves from the standing bind pose, even after a wave.
+    for (const { joint } of this.joints) joint.quaternion.identity()
     const duck = T.MathUtils.lerp(from.duck, to.duck, t)
     rig.torso.rotation.set(-duck, 0, 0)
     rig.head.rotation.set(.18 * duck, 0, 0)
@@ -398,8 +372,13 @@ export class OmegaTransfer {
     this.capeGather = T.MathUtils.smoothstep(time, .28, .69) * (1 - T.MathUtils.smoothstep(time, 1.47, DURATION))
     // With the rider still sideways, a positive pelvis-local roll carries the
     // hanging tail rearward in the cab as the trailing toe turns inboard.
-    this.tailDeflection = .38 * T.MathUtils.smoothstep(time, 1.14, 1.23)
-      * (1 - T.MathUtils.smoothstep(time, 1.33, 1.44))
+    // A larger boot (rey.bootSize) needs more room both times it passes the tail (#862). Over the
+    // sill its cuff brushes the hanging tail, which swings the other way to let it by. In the turn
+    // the same rearward roll goes further and holds longer. At the shipped size neither changes.
+    const big = Math.max(0, (Number(reyBootSize.value) - 1) / .2)
+    this.tailDeflection = (.38 + .3 * big) * T.MathUtils.smoothstep(time, 1.14 - .1 * big, 1.23)
+      * (1 - T.MathUtils.smoothstep(time, 1.33, 1.44 + .1 * big))
+      - .3 * big * T.MathUtils.smoothstep(time, .55, .68) * (1 - T.MathUtils.smoothstep(time, .80, .95))
     rig.syncPose(dt, this.capeGather, this.tailDeflection)
   }
 

@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { ReyEyes } from './eyes'
 import { frontOf, frontPatch, inlay, loft, oval, piping, plate, plateDepth, splitPlate, type Point, type Section } from './sculptGeometry'
 
 export type SculptLevel = 0 | 1 | 2
@@ -11,7 +12,7 @@ export type AddForm = (surface: Surface, geometry: T.BufferGeometry, localFrame?
 export const REY_SCULPT_SOLE_Y = -.109
 export const REY_SCULPT_SOLE_Z = -.039
 
-const chest: readonly Section[] = [
+export const chest: readonly Section[] = [
   [-.06, 0, 0], [-.02, .125, .086], [.06, .137, .091, .012],
   [.15, .142, .108, .006], [.25, .181, .138, .004], [.34, .208, .145, .006],
   [.404, .211, .128, .009], [.445, .157, .109, .009], [.48, .098, .079, .005], [.49, 0, 0],
@@ -27,9 +28,6 @@ const skull: readonly Section[] = [
 ]
 
 export function pelvisForms(add: AddForm, level: SculptLevel): void {
-  add('suit', level === 2
-    ? loft([[-.143, 0, 0], [-.093, .16, .11], [.053, .17, .106], [.123, 0, 0]], 4)
-    : oval([0, -.017, 0], [.18, .132, .123], level === 0 ? 16 : 8, level === 0 ? 8 : 4))
   if (level !== 0) return
   add('ceramic', loft([[.014, .169, .114], [.036, .178, .121], [.061, .176, .12],
     [.078, .161, .108]], 20))
@@ -40,10 +38,14 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   const profile = level === 0 ? chest
     : level === 1 ? chest.filter((_, i) => i !== 1 && i !== 4 && i !== 8)
       : [chest[0], chest[2], chest[5], chest[7], chest[9]]
-  add(level === 2 ? 'suit' : 'shell', loft(profile, level === 0 ? 20 : level === 1 ? 10 : 4))
-  if (level === 2) return
 
-  const start = level === 0 ? 24 : 12
+  if (level === 2) {
+    add('amber', frontPatch([0, .345], [[.05, .05, .008], [0, 0, .008]],
+      (x, y) => frontOf(profile, x, y), 6, Math.PI / 6))
+    return
+  }
+
+  const start = level === 0 ? 16 : 8
   // Ring includes the inward return at the top, where the gecko neck enters.
   const collar: readonly Section[] = [
     [.435, .126, .119, .005], [.451, .12, .114, .005], [.477, .115, .109, .005],
@@ -81,10 +83,11 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
       [.180, .409], [.191, .392], [.175, .378], [.146, .377], [.101, .387], [.064, .401]]
     const mirrored = (points: [number, number][]) => side === 1 ? points
       : points.map(([x, y]): [number, number] => [-x, y]).reverse()
-    panel(mirrored(wing), .008)
+    if (level === 0) panel(mirrored(wing), .008)
     const breast: [number, number][] = [[.054, .373], [.111, .377], [.155, .368], [.178, .344],
       [.167, .302], [.149, .268], [.112, .246], [.078, .263], [.046, .288], [.055, .318]]
     const { face, edge } = panel(mirrored(breast), .010, .90)
+    if (level === 1) continue
     panel(mirrored([[.077, .224], [.113, .240], [.144, .247], [.143, .211], [.127, .174],
       [.101, .146], [.074, .140], [.070, .159], [.084, .201]]), .008, .89)
     const line = (color: Surface, points: readonly (readonly [number, number])[], width: number,
@@ -112,12 +115,12 @@ function scales(angle: number, y: number): number {
   const cell = Math.sin(Math.PI * column) ** 2 * Math.sin(Math.PI * row) ** 2
   const front = T.MathUtils.smoothstep(-Math.sin(angle), .24, .83)
   const mask = 1 - front * T.MathUtils.smoothstep(y, .12, .17) * (1 - T.MathUtils.smoothstep(y, .292, .325))
-  return .00145 * cell * mask
+  return .00145 * cell * mask * T.MathUtils.smoothstep(y, 0, .05)
 }
 
 /** Shade the existing skin vertices at build time, with no added surface thickness. */
 function shadeSkin(add: AddForm, profile: readonly Section[], near: boolean): void {
-  const sides = near ? 32 : 12
+  const sides = near ? 24 : 12
   const geometry = loft(profile, sides, near ? scales : undefined)
   const { position, normal } = geometry.attributes
   const n = new T.Vector3()
@@ -149,44 +152,55 @@ function shadeSkin(add: AddForm, profile: readonly Section[], near: boolean): vo
   })
 }
 
-export function headForms(add: AddForm, level: SculptLevel): void {
+export function headForms(add: AddForm, level: SculptLevel, offset: () => number): ReyEyes | undefined {
   if (level === 2) {
-    add('skin', loft([skull[0], skull[2], skull[4], skull[7], skull[11], skull[13], skull[16]], 6))
+    const profile = [skull[1], skull[2], skull[4], skull[7], skull[11], skull[13], skull[16]]
+    add('skin', loft(profile, 8))
+    for (const side of [-1, 1]) {
+      const center = [side * .083, .264] as const
+      const face = (x: number, y: number) => frontOf(profile, x, y)
+      add('irisRim', frontPatch(center, [[.036, .042, .006], [0, 0, .008]], face, 6))
+    }
     return
   }
-  const dense = skull.flatMap((section, i) => i < 4 || i > 14 ? [section] : [
+  const dense = skull.flatMap((section, i) => i < 6 || i > 11 ? [section] : [
     interpolateHead(skull[i - 1], section, .5), section,
   ])
-  const medium = [skull[0], skull[2], skull[4], skull[6], skull[8], skull[10], skull[12], skull[14], skull[16]]
-  shadeSkin(add, level === 0 ? dense : medium, level === 0)
+  const medium = [skull[1], skull[2], skull[4], skull[6], skull[8], skull[10], skull[12], skull[14], skull[16]]
+  shadeSkin(add, level === 0 ? dense.slice(1) : medium, level === 0)
   const smile = [[-.118, .188], [-.086, .175], [-.044, .167], [0, .166],
     [.044, .167], [.086, .175], [.118, .188]] as const
   const profile = level === 0 ? skull : medium
+  const face = (x: number, y: number) => frontOf(profile, x, y)
+  const sides = level === 0 ? 16 : 8
+  const eyes = level === 0 ? new ReyEyes(face, sides, offset) : undefined
   add('mouth', piping(smile.map(([x, y]): Point => [x, y, frontOf(profile, x, y) - .0017]),
     level === 0 ? .0029 : .004, 4, level === 0 ? 16 : 6))
 
   for (const side of [-1, 1]) {
     const near = level === 0
-    const sides = near ? 16 : 10
     const center = [side * .083, .264] as const
-    const face = (x: number, y: number) => frontOf(profile, x, y)
     const eyeBand = (rings: readonly (readonly [number, number, number])[]) =>
       frontPatch(center, rings, face, sides)
-    // Contiguous bands share the face curvature. A shallow roll of skin wraps the sclera.
-    const lid = eyeBand([[.050, .053, 0], [.047, .050, .007], [.042, .044, .004]])
+    // The moving lid starts under the roll of skin. Recess the white below both
+    // layers so no sample on the socket seam can show through during a blink.
+    const rimSides = eyes?.lidSides ?? sides
+    const lid = frontPatch(center, [[.050, .053, 0], [.047, .050, .007],
+      eyes ? [.040, .042, .005] : [.042, .044, .004]], face, rimSides)
     if (near) {
       const normals = lid.getAttribute('normal')
       const n = new T.Vector3()
       // Tip the upper inner lip away from overhead light while leaving the outline intact.
-      for (let i = 2 * sides; i < 3 * sides; i++) {
+      for (let i = 2 * rimSides; i < 3 * rimSides; i++) {
         n.fromBufferAttribute(normals, i)
-        n.y -= .28 * Math.max(0, Math.sin((i % sides) * 2 * Math.PI / sides))
+        n.y -= .28 * Math.max(0, Math.sin((i % rimSides) * 2 * Math.PI / rimSides))
         n.normalize()
         normals.setXYZ(i, n.x, n.y, n.z)
       }
     }
     add('skin', lid)
-    add('sclera', eyeBand([[.042, .044, .004], [.030, .035, .0055]]))
+    if (eyes) add('skin', eyes.lids(center))
+    add('sclera', eyeBand([[.042, .044, eyes ? .0025 : .004], [.030, .035, .0055]]))
     add('irisRim', eyeBand([[.030, .035, .0055], [.027, .032, .006]]))
     const irisShade = (i: number): Surface =>
       i < sides || Math.sin((i % sides) * 2 * Math.PI / sides) > .70 ? 'irisRim' : 'iris'
@@ -194,10 +208,12 @@ export function headForms(add: AddForm, level: SculptLevel): void {
     add('pupil', eyeBand([[.015, .021, .007], [0, 0, .007]]))
     add('sclera', frontPatch([center[0] - .007, center[1] + .013],
       [[.0065, .007, .008], [0, 0, .0085]], face, near ? 8 : 6))
+    eyes?.endEye()
     if (!near) continue
     const nx = side * .043, ny = .216
     add('mouth', oval([nx, ny, frontOf(skull, nx, ny)], [.007, .0048, .0035], 8, 5, -side * .49))
   }
+  return eyes
 }
 
 const thigh: readonly Section[] = [
@@ -244,21 +260,8 @@ export function limbForms(add: AddForm, level: SculptLevel, limb: 'thigh' | 'shi
   const source: readonly Section[] = limb === 'shin'
     ? [[ankleY + cuff[0], cuff[1], cuff[2], cuff[3]], ...shinAboveCuff]
     : { thigh, upperArm, forearm }[limb]
-  const near = level === 0
-  const middle = source[Math.floor(source.length / 2)]
-  const sections = near ? source : [source[0], source[1], middle, source[source.length - 1]]
-  const armored = level !== 2 && limb !== 'shin'
-  const sides = limbSides(level)
-  const form = loft(sections, sides)
-  if (limb === 'shin') cuffNormals(form, sides, 0)
-  add(armored ? 'shell' : 'suit', form)
-  if (!near) return
-
-  if (limb === 'upperArm') {
-    add('shell', loft([[-.080, .054, .055], [-.060, .064, .065], [-.025, .071, .072],
-      [.022, .064, .061], [.052, .035, .033], [.062, 0, 0]], 12))
-  }
-
+  if (level !== 0) return
+  const armored = limb !== 'shin'
   if (armored) {
     const [top, bottom, width] = limb === 'thigh' ? [-.081, -.323, .047]
       : limb === 'upperArm' ? [-.079, -.221, .032] : [-.038, -.206, .029]
@@ -310,9 +313,11 @@ export function bootForms(add: AddForm, level: SculptLevel, side: number): void 
 
 /** Solid, shallow silhouettes so the far draw reads from either side with normal culling. */
 export function farCape(add: AddForm): void {
-  add('shell', loft([[-.34, 0, 0, .33], [-.285, .282, .014, .303],
+  const cape = loft([[-.34, 0, 0, .33], [-.285, .282, .014, .303],
     [.035, .286, .018, .205], [.328, .265, .024, .13], [.449, .225, .031, .095],
-    [.477, 0, 0, .09]], 4, undefined, .62))
+    [.477, 0, 0, .09]], 4, undefined, .62)
+  cape.userData.reyCape = true
+  add('shell', cape)
 }
 
 export function farTail(add: AddForm): void {
@@ -331,7 +336,7 @@ export function farBoard(add: AddForm): void {
 export function handForms(add: AddForm, level: SculptLevel): void {
   const near = level === 0
   if (level === 2) return
-  add('skin', oval([0, -.263, -.003], [.043, .039, .026], near ? 12 : 6, near ? 6 : 3))
+
   if (!near) return
   add('ceramic', loft([[-.247, .030, .028], [-.241, .035, .032],
     [-.215, .039, .036], [-.21, .035, .031]], 12))
@@ -339,7 +344,7 @@ export function handForms(add: AddForm, level: SculptLevel): void {
   for (const finger of [-1, 0, 1]) {
     const frame = new T.Matrix4().makeRotationZ(finger * .33).setPosition(finger * .026, -.278, -.005)
     const digit = loft([[-.069, 0, 0], [-.064, .012, .010, -.008], [-.054, .015, .012, -.006],
-      [-.041, .014, .013, -.003], [-.021, .013, .013], [0, .015, .013], [.01, 0, 0]], 8)
+      [-.041, .014, .013, -.003], [-.021, .013, .013], [0, .015, .013], [.01, 0, 0]], 6)
       .rotateZ(finger * .33).translate(finger * .026, -.278, -.005)
     add('skin', digit, frame)
   }

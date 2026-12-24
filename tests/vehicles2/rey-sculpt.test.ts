@@ -1,41 +1,22 @@
 import * as T from 'three/webgpu'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { vehicleShading } from '../../src/core/quality'
 import { createLiquidState } from '../../src/vehicles/lava'
 import { ReyRig } from '../../src/vehicles/rey/ReyRig'
 import { reyBootSize, reyFaceDepth, reyFingerLength } from '../../src/vehicles/rey/params'
-import { buildSculpt, REY_SCULPT_SOLE_Y, type ReySculpt, type ReySculptJoints } from '../../src/vehicles/rey/sculpt'
+import { buildSculpt, REY_SCULPT_SOLE_Y, type ReySculpt } from '../../src/vehicles/rey/sculpt'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { applySharedPlainShowroom } from '../../src/vehicles/skins/sharedPlain'
 import { roleOf } from '../../src/vehicles/skins/showroom'
 import { wetDarkening } from '../../src/vehicles/skins/wetSurface'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
+import { ReySkeleton } from '../../src/vehicles/rey/skeleton'
+
 function rig() {
-  const root = new T.Group()
-  const joint = (parent: T.Group, x: number, y: number, z = 0) => {
-    const group = new T.Group()
-    group.position.set(x, y, z)
-    parent.add(group)
-    return group
-  }
-  const pelvis = joint(root, 0, -.02)
-  const torso = joint(pelvis, 0, .08)
-  const head = joint(torso, 0, .52, .005)
-  const leg = (side: number) => {
-    const hip = joint(pelvis, side * .115, -.05)
-    const knee = joint(hip, 0, -.38)
-    return { hip, knee, ankle: joint(knee, 0, -.36) }
-  }
-  const arm = (side: number) => {
-    const shoulder = joint(torso, side * .23, .38, .005)
-    return { shoulder, elbow: joint(shoulder, 0, -.26) }
-  }
-  const boardAnchor = joint(root, 0, -.94)
-  const joints: ReySculptJoints = { pelvis, torso, head, boardAnchor, leftLeg: leg(-1), rightLeg: leg(1),
-    leftArm: arm(-1), rightArm: arm(1) }
-  return { root, joints }
+  const joints = new ReySkeleton()
+  return { root: joints.object, joints }
 }
 
 describe('Rey sculpt', () => {
@@ -61,7 +42,13 @@ describe('Rey sculpt', () => {
           const rim = seam.filter(i => skinIndex.getX(i) === ankle)
           expect(ends.length).toBeGreaterThanOrEqual(3)
           expect(rim).toHaveLength(ends.length)
-          return ends.map((i, j) => [i, rim[j]])
+          // Left and right legs wind from their outside edges, boots from +X.
+          return ends.map(i => {
+            const a = new T.Vector3().fromBufferAttribute(position, i)
+            const j = rim.find(k => a.distanceToSquared(new T.Vector3().fromBufferAttribute(position, k)) < 1e-10)
+            if (j === undefined) throw Error('Open cuff in the bind pose')
+            return [i, j]
+          })
         })
         const a = new T.Vector3(), b = new T.Vector3()
         for (const scale of [reyBootSize.def.min!, reyBootSize.def.default, reyBootSize.def.max!]) {
@@ -98,6 +85,9 @@ describe('Rey sculpt', () => {
     })
     const prior = vehicleShading.value
     let removeShowroom: (() => void) | undefined
+    // The skinned head asks the offline builder how many bone matrices fit.
+    const builder = T.NodeBuilder.prototype as T.NodeBuilder & { getUniformBufferLimit(): number }
+    const limit = vi.spyOn(builder, 'getUniformBufferLimit').mockReturnValue(65536)
     try {
       params.set(vehicleShading.def.id, 2)
       removeShowroom = applySharedPlainShowroom(sceneRoot)
@@ -113,6 +103,7 @@ describe('Rey sculpt', () => {
         expect(shaderScopeErrors(vertex, fragment, language)).toEqual([])
       }
     } finally {
+      limit.mockRestore()
       removeShowroom?.()
       params.set(vehicleShading.def.id, prior)
       for (const { sculpt } of fixtures) sculpt.dispose()
@@ -180,6 +171,92 @@ describe('Rey sculpt', () => {
     }
   })
 
+  it('keeps moving eye surfaces inside the sockets and covers both pupils on a blink', () => {
+    const { joints } = rig()
+    const sculpt = buildSculpt(joints, 0)
+    const depth = reyFaceDepth.value
+    try {
+      const head = joints.head.getObjectByName('rey-sculpt-head') as T.SkinnedMesh<T.BufferGeometry, T.Material>
+      const { position: p, surfaceId } = head.geometry.attributes
+      sculpt.setColors('#f2e5cf', '#ef7719')
+      const palette = mergedSurfaces.get(head.material)!
+      const skin = palette.findIndex(m => m.color.getHex() === 0xef7719)
+      const white = palette.findIndex(m => m.color.getHex() === 0xffefd7)
+      // Measure the actual rim of the white, independent of the authored eye size.
+      const rim = new T.Box3()
+      for (let i = 0; i < p.count; i++) {
+        if (surfaceId.getX(i) === white && p.getX(i) > 0) rim.expandByPoint(new T.Vector3().fromBufferAttribute(p, i))
+      }
+      const center = rim.getCenter(new T.Vector3()), radius = rim.getSize(new T.Vector3()).multiplyScalar(.5)
+      expect(radius.x * radius.y).toBeGreaterThan(0)
+      // The white and both lids once ended at exactly the same depth. Sample the
+      // actual boundary vertices on both eyes, where bright pinholes appeared.
+      const edge: number[] = []
+      for (let i = 0; i < p.count; i++) {
+        if (surfaceId.getX(i) !== white) continue
+        const u = (Math.abs(p.getX(i)) - center.x) / radius.x, v = (p.getY(i) - center.y) / radius.y
+        if (u * u + v * v >= 1 - 1e-5) edge.push(i)
+      }
+      for (const side of [-1, 1]) expect(edge.some(i => side * p.getX(i) > 0)).toBe(true)
+      joints.object.updateMatrixWorld(true)
+      const origin = joints.head.getWorldPosition(new T.Vector3())
+      const probe = new T.Raycaster(new T.Vector3(), new T.Vector3(0, 0, 1))
+      for (const scale of [reyFaceDepth.def.min!, depth, reyFaceDepth.def.max!]) {
+        params.set(reyFaceDepth.def.id, scale)
+        sculpt.update()
+        const rest = p.array.slice()
+        const vertex = new T.Vector3()
+        let furthest = 0, slide = 0, lid = 0
+        for (let b = 0; b <= 10; b++) for (let g = -10; g <= 10; g++) {
+          sculpt.update(0, { blink: b / 10, gaze: g / 10 })
+          joints.object.updateMatrixWorld(true)
+          for (let i = 0; i < p.count; i++) {
+            const { x, y, z } = head.getVertexPosition(i, vertex)
+            if (Math.abs(x - rest[i * 3]) + Math.abs(y - rest[i * 3 + 1]) + Math.abs(z - rest[i * 3 + 2]) < 1e-7) continue
+            if (!Number.isFinite(x + y + z)) throw new Error('Non-finite eye vertex')
+            slide = Math.max(slide, Math.abs(x - rest[i * 3]))
+            lid = Math.max(lid, Math.abs(y - rest[i * 3 + 1]))
+            furthest = Math.max(furthest, ((Math.abs(x) - center.x) / radius.x) ** 2 + ((y - center.y) / radius.y) ** 2)
+          }
+          if (g === 0) for (const i of edge) {
+            probe.ray.origin.set(p.getX(i), p.getY(i), -1).add(origin)
+            const hit = probe.intersectObject(head, false)[0]
+            if (!hit || surfaceId.getX(hit.face!.a) !== skin || hit.point.z - origin.z >= p.getZ(i) - 1e-6) {
+              throw new Error(`Uncovered sclera at vertex ${i}, blink ${b / 10}, face depth ${scale}`)
+            }
+          }
+          if ((b === 0 || b === 10) && g % 10 === 0) for (const side of [-1, 1]) {
+            const ray = new T.Raycaster(new T.Vector3(side * center.x + radius.x * .05, center.y, -1).add(origin), new T.Vector3(0, 0, 1))
+            const hit = ray.intersectObject(head, false)[0]
+            expect(surfaceId.getX(hit.face!.a) === skin).toBe(b === 10)
+          }
+        }
+        expect(furthest).toBeLessThanOrEqual(1 + 1e-5)
+        expect(slide).toBeGreaterThan(0)
+        expect(lid).toBeGreaterThan(0)
+        sculpt.update()
+        expect(p.array).toEqual(rest)
+      }
+    } finally {
+      params.set(reyFaceDepth.def.id, depth)
+      sculpt.dispose()
+    }
+  })
+
+  it.each([1, 2] as const)('leaves the LOD %i buffer untouched during eye motion', level => {
+    const sculpt = buildSculpt(rig().joints, level)
+    try {
+      const mesh = sculpt.object.getObjectByName('rey-sculpt-body') as T.SkinnedMesh
+      const position = mesh.geometry.getAttribute('position') as T.BufferAttribute
+      const version = position.version, rest = position.array.slice()
+      sculpt.update(0, { blink: 1, gaze: -1 })
+      expect(position.version).toBe(version)
+      expect(position.array).toEqual(rest)
+    } finally {
+      sculpt.dispose()
+    }
+  })
+
   it('keeps the chest armor finish when crossing between near and middle', () => {
     const near = buildSculpt(rig().joints, 0)
     const middle = buildSculpt(rig().joints, 1)
@@ -189,7 +266,7 @@ describe('Rey sculpt', () => {
       const bones = body.skeleton.bones
       // The torso branches to both arms. Sample the back of its breastplate,
       // where near-only front inlays cannot cover the base shell.
-      const torso = bones.findIndex(bone => bone.parent === bones[0] && bone.children.length > 1)
+      const torso = bones.findIndex(bone => bone.name === 'rey-chest')
       const { position, skinIndex, surfaceId } = body.geometry.attributes
       let chest = -1
       for (let i = 0; i < position.count; i++) {
@@ -305,7 +382,7 @@ describe('Rey sculpt', () => {
         const triangles = draws.reduce((sum, { geometry: g }) => sum + Math.min(g.index!.count, g.drawRange.count) / 3, 0)
         expect(draws.length).toBeLessThanOrEqual(drawLimit)
         expect(triangles).toBeLessThanOrEqual(triangleLimit)
-        const body = draws.find((mesh): mesh is T.SkinnedMesh => mesh instanceof T.SkinnedMesh)!
+        const body = draws.find((mesh): mesh is T.SkinnedMesh => mesh instanceof T.SkinnedMesh && mesh.name === 'rey-sculpt-body')!
         const soleY = -.81 + REY_SCULPT_SOLE_Y
         for (const mesh of draws) {
           const g = mesh.geometry
@@ -371,6 +448,6 @@ describe('Rey sculpt', () => {
         sculpt.dispose()
       }
       expect(sculpt.object.parent).toBeNull()
-      expect(joints.head.children).toHaveLength(0)
+      expect(joints.head.getObjectByName('rey-sculpt-head')).toBeUndefined()
     })
 })
