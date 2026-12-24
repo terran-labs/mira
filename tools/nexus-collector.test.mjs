@@ -69,7 +69,7 @@ test('the reader reports every state, writes nothing, and fails when there is no
     const before = readdirSync(home, { recursive: true }).sort()
     const { jobs } = JSON.parse(read(0).stdout)
     assert.deepEqual(jobs.map((j) => [j.id, j.folder]).sort(), [['d', 'done'], ['nofile', 'done'], ['r', 'running'], ['w', 'waiting']])
-    assert.equal(rowOf(jobs.find((j) => j.id === 'd')).text, 'Tests 5 passed (5); rc=0')
+    assert.equal(rowOf(jobs.find((j) => j.id === 'd')).text, 'Tests 5 passed (5)')
     assert.match(rowOf(jobs.find((j) => j.id === 'nofile')).text, /result file is missing/)
     // Bug: every read every minute carried two days of results again.
     assert.deepEqual(JSON.parse(read(Date.now() / 1000 + 60).stdout).jobs.map((j) => j.id).sort(), ['r', 'w'])
