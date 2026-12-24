@@ -1,0 +1,106 @@
+import * as T from 'three/webgpu'
+import { attribute, buffer, float, instanceIndex, uint } from 'three/tsl'
+import { lanternMinnow, ventShrimp, ventWorm, type VentDetail } from './ventShapes'
+
+export const FIELD_CAPACITY = 12
+
+/** A field instance draws one ordinal (e.g. the second shrimp and second fish) from
+ * every visible vent. Repeat the small meshes across vent slots, never across animals.
+ * Index order is M...M N F...F M...M. A contiguous slice covers every possible mix:
+ * with near, take M N F; without near, take F M. Only indices repeat in the last run.
+ * Changing distance edits the draw range and a slot table, never the meshes or springs. */
+export function ventField(worms: boolean) {
+  const geometry = new T.InstancedBufferGeometry()
+  const positions: number[] = [], normals: number[] = [], colours: number[] = [], parts: number[] = []
+  const indices: number[] = []
+  function tier(detail: VentDetail, start: number, count: number) {
+    const shapes = worms ? [ventWorm(detail)] : [ventShrimp(detail), lanternMinnow(detail)]
+    const first = indices.length
+    for (let slot = start; slot < start + count; slot++) {
+      for (const shape of shapes) {
+        const base = positions.length / 3
+        positions.push(...shape.attributes.position.array)
+        normals.push(...shape.attributes.normal.array)
+        colours.push(...shape.attributes.color.array)
+        const p = shape.attributes.part.array
+        for (let i = 0; i < p.length; i += 4) parts.push(p[i], p[i+1], p[i+2], slot)
+        for (const index of shape.index!.array) indices.push(base + index)
+      }
+    }
+    for (const shape of shapes) shape.dispose()
+    return (indices.length - first) / count
+  }
+  const cap = FIELD_CAPACITY
+  const midSize = tier(1, 0, cap)
+  const nearStart = indices.length
+  const nearSize = tier(0, cap, 1)
+  const farSize = tier(2, cap + 1, cap)
+  const farEnd = indices.length
+  for (let i = 0; i < nearStart; i++) indices.push(indices[i])
+  geometry.setIndex(indices)
+  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('normal', new T.Float32BufferAttribute(normals, 3))
+  geometry.setAttribute('color', new T.Float32BufferAttribute(colours, 3))
+  const name = worms ? 'aWormPart' : 'aCritSurf'
+  geometry.setAttribute(name, new T.Float32BufferAttribute(parts, 4))
+  geometry.instanceCount = 1
+  geometry.setDrawRange(nearStart, nearSize)
+
+  const slots = new Float32Array((2 * cap + 1) * 4)
+  const part = attribute(name, 'vec4')
+  const row = buffer(slots, 'vec4', slots.length / 4).element(uint(part.w))
+  const offset = worms ? float(instanceIndex) : float(instanceIndex).mul(2).add(part.x)
+  // A shallow shore can exclude an individual worm. Never read the next vent in its place.
+  const index = uint(row.x.add(offset.min(row.y.sub(1).max(0))))
+  const valid = offset.lessThan(row.y).select(1, 0)
+
+  function select(sites: readonly FieldSite[], mobile: boolean) {
+    let near = false, middle = 0, far = 0
+    for (const site of sites) {
+      if (site.detail === 0) near = true
+      if (site.detail === 1) middle++
+      if (site.detail === 2) far++
+    }
+    let m = near ? cap - middle : 0
+    let f = cap + 1 + (near ? 0 : cap - far)
+    for (const site of sites) {
+      const slot = site.detail === 0 ? cap : site.detail === 1 ? m++ : f++
+      slots[slot * 4] = worms ? site.wormStart : site.swimmerStart
+      slots[slot * 4 + 1] = worms ? site.wormCount : site.swimmerCount
+    }
+    const first = near ? nearStart - middle * midSize : farEnd - far * farSize
+    geometry.setDrawRange(first, middle * midSize + far * farSize + (near ? nearSize : 0))
+    geometry.instanceCount = (worms ? 20 : 8) / (mobile ? 2 : 1)
+  }
+  return { geometry, part, index, valid, select }
+}
+
+export interface FieldSite {
+  x: number
+  y: number
+  z: number
+  wormStart: number
+  wormCount: number
+  swimmerStart: number
+  swimmerCount: number
+  detail: VentDetail
+}
+
+/** Measure to the middle of the chimney, including height when approaching from above. */
+export function chooseVentDetail(sites: FieldSite[], eye: { x: number; y: number; z: number }, mobile: boolean) {
+  let nearest = (mobile ? 7 : 10) ** 2
+  let close: FieldSite | undefined
+  const middle = (mobile ? 21 : 32) ** 2
+  for (const site of sites) {
+    const d = (site.x - eye.x) ** 2 + (site.y - eye.y) ** 2 + (site.z - eye.z) ** 2
+    if (d < nearest) { nearest = d; close = site }
+  }
+  let changed = false
+  for (const site of sites) {
+    const d = (site.x - eye.x) ** 2 + (site.y - eye.y) ** 2 + (site.z - eye.z) ** 2
+    const next = site === close ? 0 : d < middle ? 1 : 2
+    if (site.detail !== next) changed = true
+    site.detail = next
+  }
+  return changed
+}
