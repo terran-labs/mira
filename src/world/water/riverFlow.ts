@@ -4,26 +4,27 @@ import { If, abs, float, inverseSqrt, max, mix, smoothstep, time, vec3 } from 't
 type Scalar = Node<'float'>
 
 /** Foam, coverage and the sheet itself (1 up to the ribbon's buried skirt) from the two existing noise
- * octaves. Both renderers use the same shoreline. Only the refraction path fills a settled mouth. */
+ * octaves. Both renderers use the same shoreline. Only the refraction path fills a settled mouth.
+ * `rim` is how many metres in from its edge the sheet is whole. */
 export function riverFlow(
   noise: (v: Node<'vec3'>) => Scalar, uv: Node<'vec2'>,
   depth: Scalar, edge: Scalar, steep: Scalar, speed: Scalar, churn: Scalar,
-  ripple: Scalar, settle: Scalar, fillMouth: Scalar | null,
+  ripple: Scalar, settle: Scalar, fillMouth: Scalar | null, rim: number,
 ): Node<'vec3'> {
   const fringe = float(0).toVar(), foam = float(0).toVar()
   If(settle.lessThan(0.998).and(depth.greaterThan(0)), () => {
-    const rapid = smoothstep(0.12, 0.85, steep).toVar()
+    const rapid = smoothstep(0.12, 0.85, steep).toConst()
     // The Froude number times the root of g: white from 2 to 4.
     const froude = speed.mul(inverseSqrt(depth.max(0.05)))
-    const breaking = max(max(churn, rapid.mul(0.16)), smoothstep(6.26, 12.53, froude).mul(0.2)).toVar()
+    const breaking = max(max(churn, rapid.mul(0.16)), smoothstep(6.26, 12.53, froude).mul(0.2)).toConst()
     const rock = ripple.clamp(-1, 1)
     fringe.assign(rock.mul(0.32))
     If(breaking.greaterThan(0.002), () => {
       // Surface metres at two speeds. Multiplying clock time by a spatially
       // varying velocity would stretch these filaments without limit.
-      const eddy = noise(vec3(uv.x.mul(0.92), uv.y.sub(time.mul(4.1)).mul(0.16), time.mul(0.29))).toVar()
+      const eddy = noise(vec3(uv.x.mul(0.92), uv.y.sub(time.mul(4.1)).mul(0.16), time.mul(0.29))).toConst()
       const across = uv.x.add(eddy.mul(0.19)).add(rock.mul(0.035))
-      const threads = noise(vec3(across.mul(5.7), uv.y.sub(time.mul(7.8)).mul(0.32), time.mul(0.42).add(9))).toVar()
+      const threads = noise(vec3(across.mul(5.7), uv.y.sub(time.mul(7.8)).mul(0.32), time.mul(0.42).add(9))).toConst()
       // Broad veils split into long strands. At the foot, air fills the
       // space between the strands as the slope flattens, and the froth takes the
       // ripples' shape: strands would turn the corner with the river.
@@ -48,7 +49,7 @@ export function riverFlow(
   })
   // `edge` falls to 0 where the sheet has gone under the bank. The ground itself cuts the waterline;
   // this only hides the last of the skirt, should coarse distant ground leave it showing.
-  return vec3(foam, cover, smoothstep(0.05, 0.4, edge))
+  return vec3(foam, cover, smoothstep(0.05, rim, edge))
 }
 
 export function aerationLight(foam: Scalar, current: Scalar, daylight: Scalar): Node<'vec3'> {

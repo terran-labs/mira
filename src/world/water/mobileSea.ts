@@ -9,7 +9,7 @@ import * as THREE from 'three/webgpu'
 import {
   abs, array, attribute, cameraNear, cameraPosition, color, cos, cubeTexture, dFdx, dFdy, dot, float, frontFacing,
   floor, inverseSqrt, Loop, max, min, mix, modelWorldMatrix, Fn, If, positionGeometry, positionLocal, positionView,
-  positionWorld, reflect, select, sin, smoothstep, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4,
+  positionWorld, reflect, select, sin, smoothstep, step, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4,
   renderGroup, wgslFn,
 } from 'three/tsl'
 import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
@@ -444,6 +444,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     // A running stream: 0 at sea, in a lake, and where a river has settled into one.
     const stream = waterModeU.y.mul(settle.oneMinus()).toConst()
     const detailShare: THREE.Node<'float'> = stream.oneMinus().toConst()
+    // 1 on a canopy's hanging water, which is all but still.
+    const hanging: THREE.Node<'float'> = step(churn, float(-0.5)).toConst()
     // Swells: all active components via compact Loop(WAVE_COUNT) with gentle far-field attenuation.
     If(anySwell.greaterThan(0.0001).and(needStill), () => {
       const shadeDistFade = invHermite(dist, 150, 1 / 750).toConst()
@@ -483,7 +485,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           })
         }
       })
-      const calmSwell = select(churn.lessThan(-0.5), float(0.08), detailShare).toConst()
+      const calmSwell = mix(detailShare, float(0.08), hanging).toConst()
       sx.mulAssign(shoalHere.mul(calmSwell))
       sz.mulAssign(shoalHere.mul(calmSwell))
       crest.mulAssign(calmSwell)
@@ -512,10 +514,9 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         .add(sin(along.mul(0.039).sub(across.mul(0.015)).sub(gustTime.mul(0.18))))
         .mul(0.25).add(0.5)
       const patch: THREE.Node<'float'> = mix(float(0.5), gust, patchiness).toConst()
-      const calmChop: THREE.Node<'float'> = select(churn.lessThan(-0.5), float(0.14), float(1))
-      const chopStrength: THREE.Node<'float'> = chop
-      const chopShare = chopStrength.mul(uStillScale).mul(calmChop).mul(float(0.35).add(patch.mul(0.65))).toConst()
-      const rippleShare = chopStrength.mul(uStillScale).mul(calmChop).mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toConst()
+      const chopStrength: THREE.Node<'float'> = chop.mul(uStillScale).mul(hanging.mul(-0.86).add(1)).toConst()
+      const chopShare = chopStrength.mul(float(0.35).add(patch.mul(0.65))).toConst()
+      const rippleShare = chopStrength.mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toConst()
       const fineVariance: THREE.Node<'float'> = rippleShare.mul(rippleShare).mul(chopLostBase.y).mul(detailShare)
       lost.addAssign(fineVariance)
       If(hasChop, () => {
@@ -565,7 +566,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     // Flowing river ripples (skipped on sea/still pixels).
     If(uIsRiver, () => {
       const nearR = invHermite(dist, 60, 1 / 440).toConst()
-      const rxR = float(0).toVar(), rzR = float(0).toVar()
+      const rxR = riverRipple, rzR = float(0).toVar()
       const running = settle.oneMinus().mul(nearR).toConst()
       If(running.greaterThan(0.001), () => {
         const q = vec3(riverUv.x.mul(1.6), riverUv.y.sub(time.mul(3)), time.mul(0.9)).toConst()
@@ -584,7 +585,6 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         rxR.addAssign(sin(fold.x).mul(fine))
         rzR.addAssign(sin(fold.y).mul(fine))
       })
-      riverRipple.assign(rxR)
       const sMag = float(0.18).add(steep.min(1.2).mul(0.38)).mul(running).toConst()
       const wKeep = resolved(1).toConst()
       sx.addAssign(rxR.mul(sMag).mul(wKeep))
@@ -645,10 +645,10 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       // How much of a stream is there: its body and foam, then its shine.
       const riverFade = vec2(1).toVar()
       If(uIsRiver, () => {
-        const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverRipple, settle, null).toVar()
+        const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverRipple, settle, null, calm ? 0.4 : 1.4).toConst()
         foam.assign(max(foam, flow.x))
         // The shine reaches the edge of the water. Only the body and foam thin out before it.
-        riverFade.assign(vec2(flow.y, mix(flow.z.mul(smoothstep(0.01, 0.14, depth)), flow.y, current)).mul(thinAttr))
+        riverFade.assign(vec2(flow.y, mix(flow.z.mul(smoothstep(0.01, calm ? 0.14 : 0.45, depth)), flow.y, current)).mul(thinAttr))
       })
 
       // On Sierra V4, the combined amount is a coverage fraction for the optical terms.
