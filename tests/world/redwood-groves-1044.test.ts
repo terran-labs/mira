@@ -2,7 +2,7 @@
  * Redwood groves on a fresh Alpine world (#1044). What must stay true for a player: the groves are
  * there, with ferns on their floor, in sight from beside any giant; nothing that grows or lies in a grove is on a road or a pad; no
  * fern stands inside a trunk; and a vehicle saved where a tree has since been planted is set down
- * beside it, at rest. How many of each is tuning and is reported by tools/forest-kinds-map.ts, not
+ * beside it, at rest; and a fern beside or under a vehicle gives way whole, never torn. How many of each is tuning and is reported by tools/forest-kinds-map.ts, not
  * held here.
  */
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -27,6 +27,8 @@ import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { LOG_HEADINGS, REDWOOD_FLARE_RADIUS, REDWOOD_LOG, REDWOOD_STUMP, REDWOOD_YOUNG_FOOT_RADIUS, logHeading } from '../../src/world/terrain/forestKinds'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { fernReaches } from '../../src/world/terrain/groveFerns'
+import { leanVertex, plantLean, standing } from '../../src/world/terrain/fernLean'
+import { largeFern } from '../../src/world/terrain/redwoods/largeFern'
 import { FERN_STRIDE, GROVE_FERN, groveFernSites } from '../../src/world/terrain/groveFernSites'
 import { PAD_VEGETATION_CLEAR } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -268,6 +270,56 @@ describe('Redwood groves (#1044)', () => {
       }
     } finally {
       vi.unstubAllGlobals()
+    }
+  })
+
+  it('leans a fern away from a vehicle and lays it down under one without tearing it', () => {
+    // The bug (the Alpine lead, 24 December 2026, from frames of a buggy parked in a grove): each
+    // vertex a hull covered was pressed straight down, so a metre-tall fern at the buggy's edge was
+    // cut in two and the fronds between hung as torn vertical ribbons. Held here on the real mesh:
+    // as a hull passes beside and over a fern, no edge of it ends longer than it began, no vertex
+    // ends further from the root or under the ground, and under the hull it is all below the floor.
+    const reach = GROVE_FERN.reach, gap = 0.6, sink = 0.04
+    const lean = standing(), at = { x: 0, y: 0, z: 0 }
+    for (const level of ['near', 'mid'] as const) {
+      const position = largeFern(7, level).getAttribute('position')
+      const count = position.count
+      const from = new Float32Array(count * 3), to = new Float32Array(count * 3)
+      for (let i = 0; i < count; i++) from.set([position.getX(i), position.getY(i) + sink, position.getZ(i)], i * 3)
+      const span = (p: Float32Array, a: number, b: number) => Math.hypot(p[a * 3] - p[b * 3], p[a * 3 + 1] - p[b * 3 + 1], p[a * 3 + 2] - p[b * 3 + 2])
+      // Worst cases over the whole pass, asserted once: an expect a vertex would take minutes.
+      let moved = 0, further = 0, sunk = 0, over = 0, longer = 0, broken = 0, touched = 0
+      for (const lane of [-3.4, -2.2, -1.5, -0.7, 0, 1.1]) for (const heading of [0, 0.9]) for (let along = -4.5; along <= 4.5; along += 0.3) {
+        const fx = Math.cos(heading), fz = Math.sin(heading), floor = 0.4
+        const hull = { x: fx * along - fz * lane, y: floor + 0.5, z: fz * along + fx * lane, halfHeight: 0.5, fx, fz, halfLength: 1.9, halfWidth: 0.95 }
+        plantLean(hull, 0, 0, 0, reach, gap, lean)
+        const under = Math.abs(lane) < 0.5 && Math.abs(along) < 1.4
+        // A hull out of reach leaves the fern exactly as placed.
+        if (Math.abs(lane) > 3.3 && (lean.angle !== 0 || lean.keep !== 1)) touched++
+        for (let i = 0; i < count; i++) {
+          const x = from[i * 3], y = from[i * 3 + 1], z = from[i * 3 + 2]
+          leanVertex(lean, x, y, z, at)
+          to.set([at.x, at.y, at.z], i * 3)
+          if (!Number.isFinite(at.x + at.y + at.z)) broken++
+          further = Math.max(further, Math.hypot(at.x, at.y, at.z) - Math.hypot(x, y, z))
+          sunk = Math.max(sunk, Math.min(y, 0) - at.y)
+          if (under) over = Math.max(over, at.y - (floor - 0.05))
+          if (Math.abs(at.x - x) + Math.abs(at.y - y) + Math.abs(at.z - z) > 0.02) moved++
+        }
+        // The mesh is plain triangles: every three vertices are one, and their sides its edges.
+        for (let i = 0; i + 2 < count; i += 3) for (let e = 0; e < 3; e++) {
+          const p = i + e, q = i + (e + 1) % 3
+          longer = Math.max(longer, span(to, p, q) - span(from, p, q) * 1.001)
+        }
+      }
+      expect(broken, `${level}: vertices that are not numbers`).toBe(0)
+      expect(touched, `${level}: moved by a hull out of reach`).toBe(0)
+      expect(further, `${level}: a vertex ends further from its root`).toBeLessThanOrEqual(1e-6)
+      expect(sunk, `${level}: a vertex ends under the ground`).toBeLessThanOrEqual(1e-6)
+      expect(over, `${level}: a vertex stands through the floor of the hull over it`).toBeLessThanOrEqual(1e-6)
+      expect(longer, `${level}: an edge ends longer than it began`).toBeLessThanOrEqual(1e-6)
+      // And it does give way: this is not held by a fern that never moves.
+      expect(moved).toBeGreaterThan(count)
     }
   })
 })

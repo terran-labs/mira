@@ -7,8 +7,8 @@
  * up to a most, so a level that draws trees as meshes further draws ferns further, with no row of
  * its own. A form fades
  * in fully before the one inside it fades out, so a fern changing form is never a screen of holes.
- * No shadows of their own (a grove's floor is in its giants' shade), no collider: fronds are pressed
- * down under a hull as the cascade ferns are (landParting.ts).
+ * No shadows of their own (a grove's floor is in its giants' shade), no collider: a fern leans away
+ * from a hull beside it and lies down under one, as a whole plant (landParting.ts, fernLean.ts).
  */
 import * as THREE from 'three/webgpu'
 import { cameraPosition, float, length, uniform } from 'three/tsl'
@@ -39,7 +39,7 @@ export function groveFernMaterial(): THREE.MeshStandardNodeMaterial {
   useSubsurfaceLighting(material, float(1), LEAF_TINT, false)
   useRoughEnvironment(material)
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
-  material.positionNode = landPartingPosition('press')
+  material.positionNode = landPartingPosition('lean')
   Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
   // Measured to the fern's root, so a whole plant changes form together.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -135,7 +135,7 @@ export class GroveFerns {
       mesh.setColorAt(0, this.c.setRGB(1, 1, 1))
       mesh.instanceColor!.setUsage(THREE.StreamDrawUsage)
       mesh.matrixAutoUpdate = false
-      // Only the two forms a hull can reach look their ferns up to press them down.
+      // Only the two forms a hull can reach look their ferns up to lean from it or lie under it.
       const patch = k < 2 ? landPartPatch() : -1
       if (patch >= 0) mesh.userData.partPatch = patch
       this.patches.push(patch)
