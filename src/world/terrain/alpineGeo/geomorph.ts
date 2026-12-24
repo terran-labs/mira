@@ -153,8 +153,8 @@ export const GLACIATED = {
   steps8: 3,
   screeTalus: 0.7,
   cliffTalus: 1.6,
-  bandHeight: 30,
-  strataWarp: 2.2,
+  bandHeight: 52,
+  strataWarp: 1.4,
   strataCells: 3,
   detail: 0.1,
   sharpen: 0.2,
@@ -1077,9 +1077,16 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         const f = band - Math.floor(band)
         const massive = 0.5 + 0.5 * pperlin(xNorm * 4, pz4, seed + 3, 4, 4)
         const hard = clamp(smoothstep(0.55, 0.7, f) * (1 - smoothstep(0.88, 0.97, f)) * 0.8 + 0.45 * massive - 0.15, 0, 1)
-        let scree = T.screeTalus
-        if (base && T.footEase > 0) scree *= 1 - T.footEase * (1 - smoothstep(0, 0.55 * T.summit, h[k] - base[k]))
-        out[k] = (scree + talusSpan * hard) * c
+        if (base) {
+          // The glaciated range (#1009). Hard beds stand only in some of the rock, so a bench runs
+          // for a while, thins and is gone, instead of ringing every slope like a contour. And the
+          // whole angle eases toward the foot, where soil and scree lie gentler than rock.
+          const beds = smoothstep(0.55, 0.7, f) * (1 - smoothstep(0.88, 0.97, f)) * smoothstep(0.45, 0.7, massive)
+          const ease = 1 - T.footEase * (1 - smoothstep(0, 0.55 * T.summit, h[k] - base[k]))
+          out[k] = (T.screeTalus + talusSpan * beds) * ease * c
+          continue
+        }
+        out[k] = (T.screeTalus + talusSpan * hard) * c
       }
     }
     return out
@@ -1148,11 +1155,11 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       const line = lo + T.iceLine * topTarget
       const ice = glaciate(h, lFloor, fixed, hard, n, c, {
         stages: [
-          { ela: line - 0.12 * topTarget, thickness: 1.5 * T.iceThickness, wear: T.iceWear, iterations: T.iceSteps },
+          { ela: line - 0.12 * topTarget, thickness: 1.6 * T.iceThickness, wear: T.iceWear, iterations: T.iceSteps },
           { ela: line, thickness: T.iceThickness, wear: 0.8 * T.iceWear, iterations: T.iceSteps },
         ],
         balanceSpan: 0.3 * topTarget, melt: T.iceMelt, fluxRef: T.iceCatchment,
-        lateralSlope: 0.06, lateralReach: T.iceReach, hardResist: 0.65,
+        lateralSlope: 0.04, lateralReach: T.iceReach, hardResist: 0.5,
         screeTan: T.screeTalus, cliffTan: T.cliffTalus, polish: T.icePolish,
       })
       iceCover = ice.cover

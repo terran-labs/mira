@@ -156,7 +156,7 @@ export function glaciate(
       for (let k = 0; k < count; k++) {
         const qn = Q[k] * invRef
         if (qn > 0.002) {
-          const root = Math.sqrt(qn > 2.5 ? 2.5 : qn)
+          const root = Math.sqrt(qn > 1.7 ? 1.7 : qn)
           level[k] = bed[k] + stage.thickness * root
           slide[k] = root > 1 ? 1 : root
         } else {
@@ -197,9 +197,11 @@ export function glaciate(
         H[k] = h
         if (h > cover[k]) cover[k] = h
         if (h <= 0 || fixed[k]) continue
+        // Wear grows faster than depth: the deep middle of a glacier does the cutting, which is
+        // what opens a V into a U and leaves thin ice on the valley sides doing little.
         let depth = h * invThick
-        if (depth > 1.6) depth = 1.6
-        let next = bed[k] - stage.wear * depth * slide[k] * (1 - P.hardResist * hard[k])
+        if (depth > 1.4) depth = 1.4
+        let next = bed[k] - stage.wear * depth * depth * slide[k] * (1 - P.hardResist * hard[k])
         if (next < floor[k]) next = floor[k]
         if (next < bed[k]) bed[k] = next
       }
