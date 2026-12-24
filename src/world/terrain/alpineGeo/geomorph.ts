@@ -277,6 +277,8 @@ export const GEOMORPH = {
   /** A second pair of bodies this many radians either side of the way out (0: none), homeBackSize times the first pair's size. */
   homeBack: 0,
   homeBackSize: 1,
+  /** The home mountains' face, height by (distance in from the foot over distance to the crest) to this power: over 1 is concave, a horn. 0: a massif like the rest. */
+  hornCurve: 0,
   homeWall: 0,
   homeValley: 45,
   /**
@@ -331,6 +333,7 @@ export const GLACIATED = {
   // percent of the ground without a road on all 12.
   homeSpread: 1.0,
   homeBack: 2.1,
+  hornCurve: 1.6,
   homeWall: 360,
   valeGrade: 0.05,
   peakSteep: 0.7,
@@ -1338,7 +1341,10 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     // massClose are closed: the range is fewer, wider bodies, and the valleys that remain are the
     // broad ones.
     const mass = blur(inside, fineN, Math.max(1, Math.round(T.massClose / fineCell)), 2)
+    /** How far each cell is one of the pads' home mountains (hornCurve): those are drawn as horns. */
+    let hornW: Float32Array | null = null
     if (T.homePeak > 0) {
+      if (T.hornCurve > 0) hornW = new Float32Array(fineCount)
       const hSeed = subSeed(options.seed, 1019)
       for (let p = 0; p < options.pads.length; p++) {
         const pad = options.pads[p]
@@ -1362,7 +1368,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
               const i = wrapIndex(ci + di, fineN)
               // A warped outline: a mountain's foot is bays and buttresses, not a circle.
               const edge = r * (1 + warped * pperlin((i * fineCell / size) * 9, (j * fineCell / size) * 9, hSeed + 3, 9, 9))
-              if (Math.hypot(di, dj) * fineCell <= edge) mass[j * fineN + i] = value
+              if (Math.hypot(di, dj) * fineCell <= edge) { mass[j * fineN + i] = value; if (hornW) hornW[j * fineN + i] = value }
             }
           }
         }
@@ -1386,6 +1392,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         }
       }
     }
+    // Where a home mountain runs into its neighbour the two profiles meet over a few cells.
+    if (hornW) hornW = blur(hornW, fineN, 3, 2)
     for (let k = 0; k < fineCount; k++) if (mass[k] > T.massLevel && footprint[k] < 1) footprint[k] = 1
     const dist = new Float64Array(fineCount)
     const FAR = 1e9
@@ -1662,6 +1670,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         const spur = 1 + T.spur * pperlin(xN * 14, zN * 14, pSeed + 5, 14, 14)
         const wide = pperlin(xN * 5, zN * 5, pSeed + 1, 5, 5)
         const tall = pperlin(xN * 4, zN * 4, pSeed + 2, 4, 4)
+        const horn = hornW ? hornW[k] : 0
         let t = d / wHere
         // Spurs and the gullies between them on the flanks, fading out toward the crest line.
         t *= 1 + (spur - 1) * (1 - t)
@@ -1777,7 +1786,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
               // Rock from just above the foot to the lip; the foot itself is left to settle as scree.
               wallRock = walled * stands * (s < 1 ? smoothstep(0.08, 0.3, s) : 1 - smoothstep(0, 16, t * wHere - foot - high / T.troughGrade))
               wallHigh[k] = high * walled * stands
-              if (ledges && walled === 1 && t <= t3 && high >= 20) ledges.mark(k, i, j, high, dist)
+              if (ledges && walled === 1 && t <= t3 && high >= 20 && horn < 0.5) ledges.mark(k, i, j, high, dist)
             }
           }
         }
@@ -1811,7 +1820,30 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           y += peak * rise
           q = peak * rise / (T.summit - alp)
           // A cirque can be cut at the foot of the rock.
-          if (u > 0.02 && u < 0.14) headSite[k] = 1
+          if (u > 0.02 && u < 0.14 && horn < 0.5) headSite[k] = 1
+        }
+        // A home mountain is a horn, not a massif. The massif's profile is a wall, a shelf and a roof
+        // set back on the shelf: from the pad, 100 m from its foot, the wall's lip hid everything
+        // above it and the mountain was a smooth bulge with a round top (pictured from the pad of
+        // seed 349433, all four ways). A horn's face is concave from its scree foot to its crest,
+        // so the eye's line climbs the whole face and ends on the crest: the further up, the
+        // steeper, and no lip. Its foot is lobed (the stamp's warped outline), so the distance in
+        // from the foot draws aretes down the lobes and bowls in the bays between them.
+        if (horn > 0) {
+          let u = t
+          if (T.arete > 0) {
+            const fold = pperlin(xN * 22, zN * 22, pSeed + 7, 22, 22) + 0.5 * pperlin(xN * 45, zN * 45, pSeed + 8, 45, 45)
+            const off = fold < 0 ? -fold : fold
+            u *= 1 - T.arete * (off > 0.5 ? 1 : off / 0.5) * (1 - 0.7 * u)
+          }
+          let peak = T.summit * (0.72 + 0.28 * smoothstep(-0.35, 0.35, tall))
+          const most = T.wallGrade * wHere
+          if (peak > most) peak = most
+          const face = peak * Math.pow(u, T.hornCurve)
+          y += (face - y) * horn
+          q += (face / T.summit - q) * horn
+          wallRock *= 1 - horn
+          wallHigh[k] *= 1 - horn
         }
         if (cragMid) {
           // On the roof only. On the trough wall it dug the face away (pictured: the wall in front
