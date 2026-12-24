@@ -11,7 +11,7 @@
  *
  * THE MIST that cloud raises off the fog, and the ground's memory of rain, are still worked out here, for they
  * change slowly and the fog map is made on the CPU. Each is laid out at every KEY_METRES of the way (a key) and
- * shown as a mix of the key behind and the key ahead every SHOW_SECONDS. The next key is made a few rows at a time
+ * shown as a mix of the key behind and the key ahead every SHOW_METRES. The next key is made a few rows at a time
  * over most of the way to it, so a frame's share is small and even. A device too slow for that shows mist a little
  * behind its cloud, and nothing else.
  *
@@ -31,8 +31,11 @@ export type { ColumnTable } from './weatherMix'
 
 /** Metres the systems travel between two layouts of the mist: about two cells of the fog map. */
 export const KEY_METRES = 48
-/** Seconds between two showings of the mist and the soak. */
-export const SHOW_SECONDS = 2
+/**
+ * Metres the systems travel between two showings of the mist and the soak. By the way and not by the clock, so a step
+ * is as small at 8 m/s as at 1. Eight metres could be seen as steps in the thick dawn fog of an ice world.
+ */
+export const SHOW_METRES = 2
 /** Cells a side of the ground's memory of rain, and the keys from one layout of it to the next. */
 export const SOAK_CELLS = 64, SOAK_KEYS = 2
 /** Drying times of rain looked back over, and the most layouts that may take. */
@@ -157,7 +160,8 @@ export function* movingSteps(layers: WeatherLayers, own: WeatherFields, track: W
 
   // The rain looked back on is the long part and hardly minds a second or two: it goes first, and the keys are
   // laid out for the moment it is done.
-  const timeOf = (t: number) => Math.floor(t / SHOW_SECONDS) * SHOW_SECONDS
+  const showSpan = SHOW_METRES / track.speed
+  const timeOf = (t: number) => Math.floor(t / showSpan) * showSpan
   const legAt = (t: number) => Math.floor(t / span)
   let soakFrom = Math.floor(legAt(clock()) / SOAK_KEYS), soakA = yield* soakSteps(soakFrom), soakB = yield* soakSteps(soakFrom + 1)
   let last = clock(), leg = legAt(last)
@@ -184,7 +188,8 @@ export function* movingSteps(layers: WeatherLayers, own: WeatherFields, track: W
       for (let i = 0; i < m.length; i++) { const from = a ? a[i] : 0; mist[i] = from + ((b ? b[i] : 0) - from) * s }
     } else mist = null
     // Past the later of its two layouts the soak waits there for the next, and is not the answer for this time.
-    right = time >= soakFrom * soakSpan && time <= (soakFrom + 1) * soakSpan
+    // A showing falls right on a layout, so rounding may put it a hair to the wrong side.
+    right = time >= (soakFrom - 1e-6) * soakSpan && time <= (soakFrom + 1 + 1e-6) * soakSpan
     const w = share(time, soakFrom, soakSpan)
     for (let i = 0; i < soakA.length; i++) soak.data[i * 4] = Math.round(soakA[i] + (soakB[i] - soakA[i]) * w)
     mistRevision++
