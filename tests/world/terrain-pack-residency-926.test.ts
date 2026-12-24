@@ -11,7 +11,7 @@ import { TERRAIN_PBR_PACKS, terrainPbrPackFor } from '../../src/world/terrain/pb
 import { PLANETS } from '../../src/world/planetRecipes'
 import { KIND_ALPINE } from '../../src/world/terrain/settings'
 
-type Id = 'alpine' | 'tropic'
+type Id = keyof typeof TERRAIN_PBR_PACKS
 interface Tex { name: string }
 
 function rig() {
@@ -112,7 +112,11 @@ describe('ground pack registry (#926)', () => {
     expect(terrainPbrPackFor({ look: 2, ascent: true, relief: 3 })).toBeNull()
     expect(terrainPbrPackFor({ look: 2, ascent: false, relief: 4 })).toBeNull()
     expect(terrainPbrPackFor({ look: 3, ascent: false, relief: 0 })).toBe('tropic')
-    expect(terrainPbrPackFor({ look: 1, ascent: false, relief: 0 })).toBeNull()
+    expect(terrainPbrPackFor({ look: 8, ascent: false, relief: 0 })).toBe('mire')
+    expect(terrainPbrPackFor({ look: 9, ascent: false, relief: 0 })).toBe('mars')
+    expect(terrainPbrPackFor({ look: 0, ascent: false, relief: 0 })).toBe('volcanic')
+    expect(terrainPbrPackFor({ look: 1, ascent: false, relief: 0 })).toBe('desert')
+    expect(terrainPbrPackFor({ look: 6, ascent: false, relief: 0 })).toBeNull()
   })
 
   it('no planet recipe can be claimed by two packs', () => {

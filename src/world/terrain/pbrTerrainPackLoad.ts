@@ -3,6 +3,14 @@ import alpine512Url from '../../assets/terrain/alpine-512.ktx2?url'
 import alpine1kUrl from '../../assets/terrain/alpine-1k.ktx2?url'
 import tropic512Url from '../../assets/terrain/tropic-512.ktx2?url'
 import tropic1kUrl from '../../assets/terrain/tropic-1k.ktx2?url'
+import mire512Url from '../../assets/terrain/mire-512.ktx2?url'
+import mire1kUrl from '../../assets/terrain/mire-1k.ktx2?url'
+import mars512Url from '../../assets/terrain/mars-512.ktx2?url'
+import mars1kUrl from '../../assets/terrain/mars-1k.ktx2?url'
+import volcanic512Url from '../../assets/terrain/volcanic-512.ktx2?url'
+import volcanic1kUrl from '../../assets/terrain/volcanic-1k.ktx2?url'
+import desert512Url from '../../assets/terrain/desert-512.ktx2?url'
+import desert1kUrl from '../../assets/terrain/desert-1k.ktx2?url'
 import type { TerrainPbrPackId } from './pbrTerrainPacks'
 import { getSharedKtx2Loader } from './sharedKtx2Loader'
 
@@ -25,6 +33,22 @@ export const TERRAIN_PBR_PACK_URLS: Readonly<Record<TerrainPbrPackId, TerrainPbr
   tropic: {
     mobileUrl: tropic512Url,
     desktopUrl: tropic1kUrl,
+  },
+  mire: {
+    mobileUrl: mire512Url,
+    desktopUrl: mire1kUrl,
+  },
+  mars: {
+    mobileUrl: mars512Url,
+    desktopUrl: mars1kUrl,
+  },
+  volcanic: {
+    mobileUrl: volcanic512Url,
+    desktopUrl: volcanic1kUrl,
+  },
+  desert: {
+    mobileUrl: desert512Url,
+    desktopUrl: desert1kUrl,
   },
 }
 

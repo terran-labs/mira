@@ -3751,7 +3751,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (ground.kind === 'layered') {
           const laid = pbrLayeredGroundSurface(terrainPbrPackNode(biomeLayeredPack), ground.look, {
             p, pN, dpx: pDx, dpy: pDy, normal: surfaceNormal, aboveWater: aboveSea, big, mid, fine,
-            natural: natural.mul(terrainPbrPackReady(biomeLayeredPack)), wet: shoreWet,
+            // Frost and snow lie over the pack as the generated ground painted them.
+            natural: natural.mul(terrainPbrPackReady(biomeLayeredPack)).mul(biomeSnow ? float(1).sub(base.snow) : float(1)), wet: shoreWet,
             generated: material.colorNode as GroundNode, rich: rich && !leanMobile,
           })
           const nW = vec3(surfaceNormal).normalize()

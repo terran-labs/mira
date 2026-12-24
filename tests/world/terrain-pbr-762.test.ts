@@ -40,7 +40,16 @@ afterAll(() => {
 const coverage = new T.DataTexture(new Uint8Array(4), 1, 1)
 const coverShade = (at: GroundNode, col: GroundNode): GroundNode => col.mul(texture(coverage, at.xz).r)
 
-function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, world: 'alpine' | 'tropic' = 'alpine', shadeFirst = false) {
+/** Worlds on a layered pack, as setLook receives them: look, lava sea, lava lake, snow line. */
+const LAYERED_WORLDS = {
+  tropic: [3, false, false, 20000],
+  mire: [8, false, false, 20000],
+  mars: [9, false, false, 220],
+  volcanic: [0, true, false, 20000],
+  desert: [1, false, false, 20000],
+} as const
+
+function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, world: 'alpine' | keyof typeof LAYERED_WORLDS = 'alpine', shadeFirst = false) {
   noteGrantedSampledTextures({ backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage: GROUND_SAMPLED_TEXTURES } } } })
   params.set(qualityProfile.def.id, prof)
   params.set(qualityLevel.def.id, level)
@@ -59,8 +68,7 @@ function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, wor
       ground.setLook(2, false, false, 95, false, true, 4)
       ground.setZoneTop(550)
     } else {
-      // Tropic (recipe archipelago): look 3, no snow, no granite landform.
-      ground.setLook(3, false, false, 20000)
+      ground.setLook(...LAYERED_WORLDS[world])
     }
     ground.setRoads([], 2048, [{ x: 0, z: 0 }])
     if (!shadeFirst) ground.setCoverShade(coverShade)
@@ -147,6 +155,19 @@ describe('biome KTX2 PBR terrain packs (#762)', () => {
       expect(pbr.arrays, `${label}: strictly 1 texture_2d_array binding`).toBe(1)
       expect(pbr.beside, `${label}: beside cascades`).toBeLessThanOrEqual(GROUND_TEXTURES_BESIDE_CASCADES)
       expect(pbr.totalTex, `${label}: total sampled textures`).toBeLessThanOrEqual(GROUND_SAMPLED_TEXTURES)
+    }
+  })
+
+  it('keeps every other layered world inside the same budget at its smallest and largest tier (#926)', () => {
+    // The bug this catches: a world that already paints more (Mars, lava banks) has no texture left for its pack.
+    for (const world of ['mire', 'mars', 'volcanic', 'desert'] as const) {
+      for (const [prof, level] of [[1, 2], [2, 5]] as [1 | 2, QualityLevel][]) {
+        const pbr = buildAlpineGroundWgsl(prof, level, 1, world)
+        console.log(`[wgsl-926] ${world} ${prof === 1 ? 'Phone Medium' : 'Desktop Ultra'}: ${(pbr.bytes / 1024).toFixed(1)} KB (${pbr.totalTex} tex, beside=${pbr.beside}, depth=${pbr.depth}), pack reads ${pbr.packReads}`)
+        expect(pbr.arrays, `${world}: one pack binding`).toBe(1)
+        expect(pbr.beside, `${world}: beside cascades`).toBeLessThanOrEqual(GROUND_TEXTURES_BESIDE_CASCADES)
+        expect(pbr.totalTex, `${world}: total sampled textures`).toBeLessThanOrEqual(GROUND_SAMPLED_TEXTURES)
+      }
     }
   })
 

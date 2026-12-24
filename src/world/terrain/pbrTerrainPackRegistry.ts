@@ -10,7 +10,7 @@
  * files to `pbrTerrainPackLoad.ts`, and build them with `tools/terrain-pack-build.mjs`. No
  * shader names a biome; the ground material asks `terrainPbrPackFor` once per world entry.
  */
-export type TerrainPbrPackId = 'alpine' | 'tropic'
+export type TerrainPbrPackId = 'alpine' | 'tropic' | 'mire' | 'mars' | 'volcanic' | 'desert'
 
 /** The four roles every pack fills, in layer order. */
 export const PACK_ROLE_WALL = 0
@@ -115,6 +115,98 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
         tideRock: [-1.6, 1.3],
         tideRockStrength: 0.75,
         wetDarken: 0.42,
+      },
+    },
+  },
+  mire: {
+    id: 'mire',
+    layers: ['mossy-rock', 'river-stone', 'wet-mud', 'creeper-mud'],
+    world: { look: 8 },
+    ground: {
+      kind: 'layered',
+      look: {
+        // Lichened rock, river stone, dark wet mud and creeper over mud.
+        mean: [[0.166, 0.159, 0.101], [0.2, 0.157, 0.109], [0.115, 0.095, 0.072], [0.139, 0.099, 0.033]],
+        colour: [[0.17, 0.15, 0.07], [0.14, 0.125, 0.075], [0.085, 0.07, 0.04], [0.11, 0.115, 0.04]],
+        share: [0.55, 0.6, 0.5, 0.45],
+        relief: [1.4, 1.3, 1.3, 1.2],
+        tile: [[9, 3], [8.7, 2.9], [5.2, 1.6], [5.2, 1.6]],
+        shoreTop: [0.6, 2.2],
+        wallSlope: [0.2, 0.34],
+        looseSlope: [0.1, 0.2],
+        looseStrength: 0.5,
+        tideRock: [-1.2, 0.8],
+        tideRockStrength: 0.3,
+        wetDarken: 0.35,
+      },
+    },
+  },
+  mars: {
+    id: 'mars',
+    layers: ['fractured-rock-face', 'red-gravel', 'dried-mud', 'pebbled-dust'],
+    world: { look: 9 },
+    ground: {
+      kind: 'layered',
+      look: {
+        // Rust rock and gravel, a dried shore and pebbled dust. The generated strata and craters keep the larger share.
+        mean: [[0.236, 0.146, 0.081], [0.081, 0.051, 0.032], [0.642, 0.411, 0.229], [0.133, 0.046, 0.024]],
+        colour: [[0.2, 0.085, 0.04], [0.16, 0.07, 0.035], [0.2, 0.09, 0.045], [0.36, 0.13, 0.045]],
+        share: [0.4, 0.5, 0.4, 0.35],
+        relief: [1.5, 1.4, 1.5, 1.3],
+        tile: [[11, 3.6], [6, 2], [6, 2.2], [7, 2]],
+        shoreTop: [0.8, 3],
+        wallSlope: [0.17, 0.31],
+        looseSlope: [0.06, 0.16],
+        looseStrength: 0.75,
+        tideRock: [-2, 2],
+        tideRockStrength: 0.5,
+        wetDarken: 0.3,
+      },
+    },
+  },
+  volcanic: {
+    id: 'volcanic',
+    layers: ['fractured-basalt', 'scoria', 'crusted-rock', 'ash-crust'],
+    world: { look: 0 },
+    ground: {
+      kind: 'layered',
+      look: {
+        // Basalt, scoria, a scorched shore and rust ash. The generated ash fields keep the larger share.
+        mean: [[0.04, 0.03, 0.021], [0.081, 0.051, 0.032], [0.282, 0.212, 0.134], [0.389, 0.312, 0.164]],
+        colour: [[0.07, 0.035, 0.024], [0.075, 0.035, 0.022], [0.045, 0.03, 0.025], [0.26, 0.06, 0.02]],
+        share: [0.45, 0.5, 0.5, 0.35],
+        relief: [1.4, 1.4, 1.3, 1.2],
+        tile: [[9, 3], [6, 2], [5.5, 1.6], [5.5, 1.6]],
+        shoreTop: [1.5, 4],
+        wallSlope: [0.16, 0.3],
+        looseSlope: [0.07, 0.17],
+        looseStrength: 0.75,
+        tideRock: [-1, 2.5],
+        tideRockStrength: 0.6,
+        wetDarken: 0,
+      },
+    },
+  },
+  desert: {
+    id: 'desert',
+    layers: ['banded-sandstone', 'cracked-sandstone', 'pebbled-earth', 'pebbled-sand'],
+    world: { look: 1 },
+    ground: {
+      kind: 'layered',
+      look: {
+        // Banded sandstone, cracked slabs, a pebbled shore and sand. The dunes keep their generated ripples.
+        mean: [[0.213, 0.089, 0.03], [0.65, 0.367, 0.181], [0.482, 0.269, 0.129], [0.297, 0.163, 0.074]],
+        colour: [[0.42, 0.18, 0.07], [0.5, 0.26, 0.1], [0.66, 0.5, 0.3], [0.62, 0.36, 0.11]],
+        share: [0.45, 0.45, 0.5, 0.4],
+        relief: [1.5, 1.3, 1.2, 1.1],
+        tile: [[14, 3.7], [7, 2], [7, 2.1], [8, 2.5]],
+        shoreTop: [0.9, 2.6],
+        wallSlope: [0.17, 0.31],
+        looseSlope: [0.08, 0.18],
+        looseStrength: 0.6,
+        tideRock: [-1.5, 1.2],
+        tideRockStrength: 0.5,
+        wetDarken: 0.35,
       },
     },
   },

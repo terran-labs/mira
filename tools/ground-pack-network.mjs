@@ -3,7 +3,7 @@
  * production build. Run by hand for a change to the packs or their caching; not a release gate.
  *
  *   node tools/ground-pack-network.mjs <snapshot> [--out=report.json]
- *     [--worlds=archipelago,volcanic] [--other=alpine]
+ *     [--worlds=archipelago,badlands] [--other=alpine]
  *
  * <snapshot> is a frozen build (dist, server, shared, src, node_modules), served with the Worker's
  * cache headers by tools/serve-stable.mjs. One browser profile, no request interception (that would
@@ -24,9 +24,9 @@ import { serveStable } from './serve-stable.mjs'
 const [dir, ...flags] = process.argv.slice(2)
 const flag = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
 if (!dir) { console.error('Usage: node tools/ground-pack-network.mjs <snapshot> [--out=report.json] [--worlds=a,b] [--other=c]'); process.exit(2) }
-const worlds = flag('worlds', 'archipelago,volcanic').split(','), other = flag('other', 'alpine')
+const worlds = flag('worlds', 'archipelago,badlands').split(','), other = flag('other', 'alpine')
 /** The pack each world owns, or null for a world on generated ground. Matches pbrTerrainPackRegistry.ts. */
-const PACK_OF = { archipelago: 'tropic', alpine: 'alpine' }
+const PACK_OF = { archipelago: 'tropic', alpine: 'alpine', swamp: 'mire', ares: 'mars', volcanic: 'volcanic', desert: 'desert' }
 setTimeout(() => { console.log('ground-pack-network: deadline reached, giving up'); process.exit(2) }, 9 * 60 * 1000).unref()
 
 const app = await serveStable({ dir, port: 0 })
