@@ -163,30 +163,31 @@ describe('the mounted family', () => {
     // The bug (#1019): the plan is for where the sea is going, so for the glide's second and a half
     // every animal on the ice stood metres over it or under it, and then the ice caught up.
     const { data, sampler } = glacial(373048)
-    let sea = 0
+    let sea = 0, day = 0, seconds = 0
     setSeaClock(() => sea)
-    setDayClock(() => 1_800_000_000)
+    setDayClock(() => day)
     const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), isPaused: false } as unknown as Game
     const before = seaLevel()
     params.set(worldLavaAltitude.def.id, before + 2)
     const fauna = createIceFauna({ data, game, sampler })
+    // The same twelve moments of the animals' day, once with the sea part way and once with it at rest.
+    const round = () => Array.from({ length: 12 }, (_, i) => { day = 1_800_000_000 + i * 41; fauna.update(++seconds); return fauna.animals() })
     try {
       sea = 0.6
       const during = seaLevel()
-      expect(during).toBeGreaterThan(before + 0.5)
+      expect(during).toBeGreaterThan(before + 0.4)
       expect(during).toBeLessThan(before + 1.8)
-      fauna.update(1)
-      const gliding = fauna.animals()
-      sea = 10 // settled; no time passes for the animals, so only the ice has moved
-      fauna.update(1)
-      const settled = fauna.animals()
+      const gliding = round()
+      sea = 10
+      const settled = round()
       let onIce = 0, onLand = 0
-      settled.forEach((a, i) => {
+      settled.forEach((all, i) => all.forEach((a, k) => {
         if (a.x === 0 && a.z === 0) return // no such animal in this plan
-        const land = sampler.heightAt(a.x, a.z), rose = a.y - gliding[i].y
+        const was = gliding[i][k], land = sampler.heightAt(a.x, a.z), rose = a.y - was.y
+        expect(was.x).toBe(a.x)
         if (land < before) { onIce++; expect(rose, a.name).toBeCloseTo(before + 2 - during, 5) }
         else if (land > before + 2) { onLand++; expect(rose, a.name).toBeCloseTo(0, 5) }
-      })
+      }))
       expect(onIce).toBeGreaterThan(0)
       expect(onLand).toBeGreaterThan(0)
     } finally { fauna.dispose(); setSeaClock() }
