@@ -87,6 +87,8 @@ export interface Traverse {
   y: number
   /** How it ends: a cut landing on a hard bed, or joining a tread at its level. */
   end: 'landing' | 'join'
+  /** Where it starts: 'floor', the valley floor at the trough wall's foot; 'face', reached ground below a face. */
+  from: 'floor' | 'face'
 }
 
 export interface TraverseOptions {
@@ -99,6 +101,16 @@ export interface TraverseOptions {
   water?: Uint8Array
   /** The landform's bed phase at a point (0 to 1 up through one bed): landings sit on hard tops. */
   bedPhase?: (x: number, z: number, y: number) => number
+  /**
+   * 'face' (default): climbs from reached ground at least startRise above the pad, up the face behind it,
+   * ending on a landing or a tread. 'floor' (#1009's trough wall): climbs from open valley floor at the
+   * wall's foot to a tread nothing reaches yet, ending only by joining it; lowest walls first.
+   */
+  from?: 'face' | 'floor'
+  /** Per grid vertex, 1 on ground a road pass graded: the reach flood treats it as absent (#1009's measure). */
+  roads?: Uint8Array
+  /** Per grid vertex, 1 where a 'floor' traverse may start (far enough from every road). */
+  startOk?: Uint8Array
   timings?: Record<string, number>
 }
 
@@ -140,14 +152,22 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     let a = 0, b = 0
     for (const p of options.pads) {
       const k = cellOf(p.x, p.z), i = k % n, j = (k - i) / n
-      if (!out[k]) { out[k] = 1; q[b++] = j * span + i }
+      if (!options.roads?.[k]) { if (!out[k]) { out[k] = 1; q[b++] = j * span + i } continue }
+      // A pad on a road: start from the open ground round it instead.
+      const r = Math.ceil(48 / cell)
+      for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+        if (di * di + dj * dj > r * r) continue
+        const ii = wrapI(i + di), jj = wrapI(j + dj), kk = jj * n + ii
+        if (out[kk] || options.roads[kk] || options.water?.[kk]) continue
+        out[kk] = 1; q[b++] = jj * span + ii
+      }
     }
     while (a < b) {
       const s = q[a++], i = s % span, j = (s - i) / span, y = at(i, j)
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
         if (!di && !dj) continue
         const ii = wrapI(i + di), jj = wrapI(j + dj), r = jj * n + ii
-        if (out[r] || options.water?.[r]) continue
+        if (out[r] || options.water?.[r] || options.roads?.[r]) continue
         if (Math.abs(heights[r] - y) > T.climb * cell * (di && dj ? Math.SQRT2 : 1)) continue
         const sx = (at(ii + 1, jj) - at(ii - 1, jj)) / (2 * cell), sz = (at(ii, jj + 1) - at(ii, jj - 1)) / (2 * cell)
         if (sx * sx + sz * sz > T.climb * T.climb) continue
@@ -159,25 +179,37 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   let reach = flood()
   const padY = options.pads.length ? height(options.pads[0].x, options.pads[0].z) : 0
 
-  // Starts: reachable ground high enough up, with a face rising behind it.
-  type Start = { x: number; z: number; y: number }
+  // Starts: reachable ground high enough up (or, from the floor, at the wall's foot), with a face rising behind it.
+  const fromFloor = options.from === 'floor'
+  type Start = { x: number; z: number; y: number; wall: number }
   const starts: Start[] = []
   const steps = Math.max(1, Math.round(size / T.lattice))
   for (let b = 0; b < steps; b++) for (let a = 0; a < steps; a++) {
     const x = -half + (a + 0.5) * size / steps, z = -half + (b + 0.5) * size / steps
     if (!reach[cellOf(x, z)]) continue
     const y = height(x, z)
-    if (y < padY + T.startRise || kept(x, z, 20)) continue
+    if (kept(x, z, 20)) continue
+    if (fromFloor ? !options.startOk?.[cellOf(x, z)] : y < padY + T.startRise) continue
     // The face: 16 m uphill (the massif's fall over 80 m) the ground must already be steep.
     const fx = (height(x + 40, z) - height(x - 40, z)) / 80, fz = (height(x, z + 40) - height(x, z - 40)) / 80
     const fs = Math.hypot(fx, fz)
     if (fs < 0.05) continue
     const ux = fx / fs, uz = fz / fs
     if (gradient(x + ux * 16, z + uz * 16).s < T.minFace) continue
-    starts.push({ x, z, y })
+    // From the floor: only where a tread nothing reaches lies up the wall, and how high the wall is to it.
+    let wall = 0
+    if (fromFloor) {
+      for (let t = 24; t <= 320; t += 8) {
+        const qx = x + ux * t, qz = z + uz * t, qy = height(qx, qz)
+        if (qy - y >= 12 && !reach[cellOf(qx, qz)] && gradient(qx, qz).s <= T.climb) { wall = qy - y; break }
+      }
+      if (!wall) continue
+    }
+    starts.push({ x, z, y, wall })
   }
-  // Highest first: the higher a start, the more of the rock its traverse opens.
-  starts.sort((p, q) => q.y - p.y)
+  // From the floor, the lowest wall first (#1009: where the wall is already low); otherwise highest first,
+  // since the higher a start, the more of the rock its traverse opens.
+  starts.sort(fromFloor ? (p, q) => p.wall - q.wall : (p, q) => q.y - p.y)
 
   const carvedFloor = new Float32Array(n * n).fill(NaN)
   const taken: number[] = []
@@ -211,15 +243,16 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       const ux = best.shape[q], uz = best.shape[q + 1], hin = best.shape[q + 2], hout = best.shape[q + 3]
       path[p] += ux * (hin - hout) / 2; path[p + 1] += uz * (hin - hout) / 2; path[p + 3] = (hin + hout) / 2
     }
-    traverses.push({ path, x0: s.x, z0: s.z, x: lx, z: lz, y: best.pts[best.pts.length - 2], end: best.end })
+    traverses.push({ path, x0: s.x, z0: s.z, x: lx, z: lz, y: best.pts[best.pts.length - 2], end: best.end, from: fromFloor ? 'floor' : 'face' })
   }
   for (let j = 0; j < n; j++) { heights[j * n + span] = heights[j * n]; clear[j * n + span] = clear[j * n] }
   for (let i = 0; i < n; i++) { heights[span * n + i] = heights[i]; clear[span * n + i] = clear[i] }
   if (options.timings) {
-    options.timings.benchTraverses = performance.now() - t0
-    options.timings['benchTraverses.count'] = traverses.length
-    options.timings['benchTraverses.starts'] = starts.length
-    for (const r in why) options.timings['benchTraverses.why.' + r] = why[r]
+    const label = fromFloor ? 'wallLinks' : 'benchTraverses'
+    options.timings[label] = performance.now() - t0
+    options.timings[label + '.count'] = traverses.length
+    options.timings[label + '.starts'] = starts.length
+    for (const r in why) options.timings[label + '.why.' + r] = why[r]
   }
   return { traverses, clear }
 
@@ -248,8 +281,8 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       const grade = T.minGrade + (T.maxGrade - T.minGrade) * (0.5 + 0.5 * pperlin((x + half) / size * 12, (z + half) / size * 12, noiseSeed + 1, 12, 12))
       const gr = gradient(x, z)
       const ground = height(x, z)
-      // Joined a tread at our level (gentle ground at the floor, not where we started).
-      if (along > 40 && gr.s < grade && Math.abs(ground - floor) < 1.5 && floor - y0 >= T.minRise * 0.5) {
+      // Joined a tread at our level (gentle ground at the floor, not where we started, not yet reached).
+      if (along > 40 && gr.s < grade && Math.abs(ground - floor) < 1.5 && floor - y0 >= T.minRise * 0.5 && !reach[cellOf(x, z)]) {
         const u = shape.length ? [shape[shape.length - 5], shape[shape.length - 4]] : [1, 0]
         pts.push(x, z, floor, w / 2); shape.push(u[0], u[1], w / 2, w / 2, 0)
         return { pts, shape, end: 'join' }
@@ -274,7 +307,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       pts.push(x, z, floor, w / 2)
       shape.push(ux, uz, w / 2 + bite * T.biteShift, Math.max(0.5, w / 2 - bite * (1 - T.biteShift)), cross)
       // A landing on a hard bed's top, once it has climbed enough.
-      if (floor - y0 >= T.minRise && options.bedPhase) {
+      if (!fromFloor && floor - y0 >= T.minRise && options.bedPhase) {
         const ph = options.bedPhase(x, z, floor)
         if (ph <= T.landTop && ph >= T.landTop - T.landBand && landingFits(x, z, floor)) {
           pts.push(x + ux * T.landing * 0.5, z + uz * T.landing * 0.5, floor, T.landing)

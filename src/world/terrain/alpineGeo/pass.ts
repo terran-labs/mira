@@ -110,12 +110,59 @@ function linkTreads(data: TerrainData): void {
   const noCut = protect.slice()
   for (let k = 0; k < noCut.length; k++) if (data.roadDist[k] < ROAD_ENVELOPE) noCut[k] = 1
   const seed = data.seed, size = data.size
+  // Reach is measured as #1009 holds the range to: graded road ground counts as absent, so a way up never
+  // hangs on a road or the monument's approach.
+  const { roads, startOk } = roadMasks(data, water, noCut)
+  // First the trough wall: from open valley floor to the treads above it nothing reaches yet.
+  const walls = carveTraverses(data, { seed, pads, keep, protect: noCut, water, roads, startOk, from: 'floor', timings: data.timings }, WALL_LINKS)
+  // Then climbing traverses up the rock above, where the landform leaves few treads to link.
   const climbs = carveTraverses(data, {
-    seed, pads, keep, protect: noCut, water, timings: data.timings,
+    seed, pads, keep, protect: noCut, water, roads, timings: data.timings,
     bedPhase: (x, z, y) => bedPhase(seed, size, x, z, y, 2),
   })
-  data.benchTraverses = climbs.traverses
-  for (let k = 0; k < climbs.clear.length; k++) if (climbs.clear[k]) links.clear[k] = 1
+  data.benchTraverses = [...walls.traverses, ...climbs.traverses]
+  for (const c of [walls.clear, climbs.clear]) for (let k = 0; k < c.length; k++) if (c[k]) links.clear[k] = 1
+}
+
+/** Wall links (#1009's target): 10 to 13 degrees, up to two dozen a world, a little closer together than the climbs. */
+const WALL_LINKS = { minGrade: 0.18, maxGrade: 0.23, maxTraverses: 24, spacing: 120 }
+/** Road ground (within this of a road's line, m) the reach flood treats as absent, and how far from it a wall link starts. */
+const ROAD_GRADED = 11.5
+const WALL_LINK_ROAD_CLEAR = 60
+
+/**
+ * `roads`: 1 on graded road ground. `startOk`: 1 where a wall link may start, at least WALL_LINK_ROAD_CLEAR
+ * from every road's line (a chamfer distance out from the graded ground), off water and reserved ground.
+ */
+function roadMasks(data: TerrainData, water: Uint8Array, noCut: Uint8Array): { roads: Uint8Array; startOk: Uint8Array } {
+  const n = data.resolution, span = n - 1, cell = data.cell
+  const roads = new Uint8Array(n * n)
+  const dist = new Float32Array(span * span).fill(Infinity)
+  for (let j = 0; j < span; j++) for (let i = 0; i < span; i++) {
+    if (data.roadDist[j * n + i] < ROAD_GRADED) { roads[j * n + i] = 1; dist[j * span + i] = 0 }
+  }
+  // Two chamfer sweeps on the wrapping grid, out to the clearance (a 3-4 metric, close enough here).
+  const d1 = cell, d2 = cell * Math.SQRT2
+  const relax = (i: number, j: number, di: number, dj: number, w: number) => {
+    const ii = (i + di + span) % span, jj = (j + dj + span) % span, v = dist[jj * span + ii] + w
+    if (v < dist[j * span + i]) dist[j * span + i] = v
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    for (let j = 0; j < span; j++) for (let i = 0; i < span; i++) {
+      relax(i, j, -1, 0, d1); relax(i, j, 0, -1, d1); relax(i, j, -1, -1, d2); relax(i, j, 1, -1, d2)
+    }
+    for (let j = span - 1; j >= 0; j--) for (let i = span - 1; i >= 0; i--) {
+      relax(i, j, 1, 0, d1); relax(i, j, 0, 1, d1); relax(i, j, 1, 1, d2); relax(i, j, -1, 1, d2)
+    }
+  }
+  const startOk = new Uint8Array(n * n)
+  for (let j = 0; j < span; j++) for (let i = 0; i < span; i++) {
+    const k = j * n + i
+    if (dist[j * span + i] + ROAD_GRADED >= WALL_LINK_ROAD_CLEAR && !water[k] && !noCut[k]) startOk[k] = 1
+  }
+  for (let j = 0; j < n; j++) { roads[j * n + span] = roads[j * n]; startOk[j * n + span] = startOk[j * n] }
+  for (let i = 0; i < n; i++) { roads[span * n + i] = roads[i]; startOk[span * n + i] = startOk[i] }
+  return { roads, startOk }
 }
 
 /**
