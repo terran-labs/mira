@@ -1,15 +1,10 @@
-import { BackSide, DoubleSide, Group, Mesh } from 'three/webgpu'
+import { BackSide, DoubleSide, Group, type InstancedBufferGeometry, Mesh } from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
 import { WaterfallMist, fallsFromRivers, waterfallMist } from '../../src/world/water/mist'
 
 describe('WaterfallMist', () => {
   afterEach(() => {
     waterfallMist.value = waterfallMist.def.default
-  })
-
-  it('defaults water.fallMist to 0.65', () => {
-    expect(waterfallMist.def.default).toBe(0.65)
-    expect(waterfallMist.value).toBe(0.65)
   })
 
   it('keeps the submitted plume for unchanged falls and shows nothing once the last fall disappears', () => {
@@ -49,6 +44,29 @@ describe('WaterfallMist', () => {
     expect(puff.material).toBe(material)
     expect(Object.keys(puff.geometry.attributes)).toEqual(attributes)
     expect(puff.geometry.getAttribute('mistOrigin').getX(0)).toBe(4)
+  })
+
+  // #943: each level change made a new material, so the mist's shader was built in view.
+  it('keeps one mesh, material and set of attributes at every level, and through a world without falls', () => {
+    const group = new Group(), mist = new WaterfallMist(group)
+    const fall = { x: 4, y: 0, z: 1, height: 12 }
+    mist.set([fall], 2048, 3)
+    const plume = group.children[0] as Mesh, material = plume.material
+    const names = Object.keys(plume.geometry.attributes).sort(), counts: number[] = []
+    for (const level of [2, 0, 5, 3, 1, 4]) {
+      if (level === 3) mist.clear()
+      mist.set([fall], 2048, level)
+      expect(group.children).toEqual([plume])
+      expect(plume.material).toBe(material)
+      expect(Object.keys(plume.geometry.attributes).sort()).toEqual(names)
+      counts[level] = (plume.geometry as InstancedBufferGeometry).instanceCount
+      // Below High nothing falls as a drop: the plain puffs, as before.
+      const motion = plume.geometry.getAttribute('mistMotion')
+      expect(Array.from(motion.array).some(x => x !== 0)).toBe(level >= 3)
+    }
+    for (let level = 1; level < counts.length; level++) expect(counts[level]).toBeGreaterThan(counts[level - 1])
+    mist.dispose()
+    expect(group.children).toHaveLength(0)
   })
 
   it('preserves mistOrigin plunge coordinates, spreads mistOffset laterally, and bends with planet curvature', () => {

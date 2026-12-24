@@ -938,6 +938,11 @@ export class MarsRocks implements System {
     }
   }
 
+  /** Before a covered draw: every shore boulder and erratic level gets a stone to draw, an empty one too (#1045). */
+  prepareCoveredDraw(): void {
+    this.shoreBoulders?.prepareCovered()
+  }
+
   /** One mesh of each archetype/detail for covered warmup so zero late GPU builds occur in play. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.shoreBoulders) yield* this.shoreBoulders.precompileMeshes()

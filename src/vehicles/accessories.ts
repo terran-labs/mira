@@ -74,6 +74,8 @@ export interface Accessory {
   toggle(input: Input): void
   /** Shown only while this is true; always shown without it. */
   shown?(vehicle: AccessoryVehicle): boolean
+  /** Held rather than switched: a pointer on its row holds it as the key would, and `toggle` is one short press of it. */
+  hold?(input: Input, down: boolean): void
   /** It makes its own sound, so its row plays no interface click on top (the horn). */
   readonly quiet?: boolean
 }
@@ -137,12 +139,13 @@ export const FLIP: Accessory = {
 
 /** The horn (#847): a two-tone horn in the key of the music. Every vehicle has one. */
 export const HORN: Accessory = {
-  id: 'horn', name: 'Horn', cap: 'T', code: 'KeyT', quiet: true, title: 'Horn: two tones, in key with the music. T sounds it; on a touch screen, tap your vehicle.',
+  id: 'horn', name: 'Horn', cap: 'T', code: 'KeyT', quiet: true, title: 'Horn: two tones, in key with the music. It sounds while you hold T, or your finger on your vehicle.',
   read(_vehicle, _input, out) {
     out.on = false; out.value = 'Ready'; out.moving = -1; out.unavailable = ''
     return out
   },
-  toggle(input) { input.requestHorn() },
+  toggle(input) { input.pressHorn('row'); input.releaseHorn('row') },
+  hold(input, down) { if (down) input.pressHorn('row'); else input.releaseHorn('row') },
 }
 
 /**

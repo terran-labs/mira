@@ -4,7 +4,7 @@
 // drawing twice; the merge changing what is planted.
 import * as THREE from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
-import { GroundCover, MergedCover } from '../../src/world/terrain/groundcover'
+import { COVER_LEVELS, GroundCover, MergedCover } from '../../src/world/terrain/groundcover'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
@@ -53,6 +53,118 @@ describe('merged ground cover draw', () => {
       for (const b of merged.batches) expect(b.mesh.parent).toBeNull()
       expect(m.mesh.visible).toBe(true)
     } finally { plain.cover.dispose(); merged.cover.dispose() }
+  })
+
+  // #943: a level change made the grass again with a new material, so its shader was built in view
+  // and every plant was planted in one frame.
+  it('changes level with the mesh and material it has, a little each frame, and ends as a fresh start would', () => {
+    const { cover, camera } = coverAt(true)
+    try {
+      const mesh = cover.mergedDraw!.mesh, material = mesh.material
+      const batches = () => (cover as unknown as { layers: LayerView[] }).layers.filter((l) => l.kind !== 'motes').flatMap((l) => l.allBatches)
+      for (const level of [2, 1, 3, 0, 5]) {
+        cover.sliceMs = 0
+        cover.setBudget(COVER_LEVELS[level])
+        cover.update()
+        expect(cover.mergedDraw!.mesh).toBe(mesh)
+        expect(mesh.material).toBe(material)
+        expect(mesh.parent!.visible).toBe(level > 0)
+        if (level === 0) continue
+        expect(cover.stats().settled).toBe(false) // not all of it in the frame of the change
+        cover.sliceMs = Infinity
+        cover.update()
+        expect(cover.stats().settled).toBe(true)
+        const fresh = new GroundCover(new THREE.Scene(), sampler, camera, () => 1, null, undefined, true)
+        try {
+          fresh.sliceMs = Infinity
+          fresh.update()
+          const layers = (fresh as unknown as { layers: LayerView[] }).layers.filter((l) => l.kind !== 'motes')
+          expect(plantsOf(batches())).toEqual(plantsOf(layers.flatMap((l) => l.allBatches)))
+        } finally { fresh.dispose() }
+      }
+    } finally { cover.dispose() }
+  }, 30_000)
+
+  // Behind the Applying cover it is all planted there: spread out, it thickened in view once the
+  // cover had lifted.
+  it('plants a level the player chose in one update, behind its cover', () => {
+    const { cover } = coverAt(true)
+    try {
+      cover.sliceMs = 0
+      for (const level of [1, 3]) {
+        cover.setBudget(COVER_LEVELS[level])
+        cover.prepareClimb(true)
+        cover.update()
+        expect(cover.stats().settled).toBe(true)
+      }
+    } finally { cover.dispose() }
+  })
+
+  // The camera jumps to the spawn pad behind the entry cover. Layers still empty at the covered draw
+  // grew in during play, and the first to need a shader had it built in view (#1045).
+  it('draws every plant in a covered draw after the camera has jumped', () => {
+    const jumped = coverAt(false), fresh = coverAt(false)
+    try {
+      const drawn = (c: typeof fresh) => c.batches.map((b) => b.mesh.visible ? b.drawn : 0)
+      const there = drawn(fresh)
+      jumped.camera.position.x += 300
+      jumped.cover.update()
+      jumped.camera.position.x -= 300
+      jumped.cover.sliceMs = 0
+      jumped.cover.update()
+      expect(drawn(jumped)).not.toEqual(there)
+      jumped.cover.prepareCoveredDraw()
+      expect(drawn(jumped)).toEqual(there)
+      expect(jumped.cover.sliceMs).toBe(0)
+    } finally { jumped.cover.dispose(); fresh.cover.dispose() }
+  })
+
+  // A kind of plant with none in reach of the spawn pad was never drawn behind the cover, so the
+  // first one the player drove up to had its shader built in view (#1045).
+  it('draws every kind of plant in a covered draw, including those that do not grow there', () => {
+    const { cover, camera, scene } = coverAt(false)
+    try {
+      const all = (cover as unknown as { layers: LayerView[] }).layers.flatMap((l) => l.allBatches)
+      const absent = () => all.filter((b) => b.drawn === 0)
+      const seen = () => all.map((b) => b.mesh.visible)
+      // The nearest place to the spawn where some kinds grow and others do not.
+      for (let step = 0; step < 80; step++) {
+        const turn = step * 2.4, away = 30 * Math.sqrt(step)
+        camera.position.set(pad.x + Math.cos(turn) * away, 0, pad.z + Math.sin(turn) * away)
+        cover.update()
+        if (absent().length > 0 && absent().length < all.length) break
+      }
+      expect(absent().length, 'no place found where a kind of plant is missing').toBeGreaterThan(0)
+      expect(absent().length).toBeLessThan(all.length)
+      const there = seen()
+      cover.prepareCoveredDraw()
+      // What Game draws: the meshes on show, and these, which it shows for the draw and hides again.
+      const shown = new Set(all.map((b) => b.mesh).filter((mesh) => mesh.visible))
+      for (const mesh of cover.precompileMeshes()) {
+        expect(mesh.parent).toBe(scene.getObjectByName('groundcover'))
+        shown.add(mesh)
+      }
+      const undrawn = all.filter(({ mesh }) => !shown.has(mesh) || !((mesh.geometry as THREE.InstancedBufferGeometry).instanceCount > 0))
+      expect(undrawn.length, 'kinds of plant whose shader would first be needed in view').toBe(0)
+      // The plant drawn for an absent kind has no size, counts as none, and is not left on show.
+      for (const b of absent()) expect(b.paramArr[1]).toBe(0)
+      expect(absent().length).toBeGreaterThan(0)
+      expect(seen()).toEqual(there)
+      cover.update()
+      expect(seen()).toEqual(there)
+    } finally { cover.dispose() }
+  })
+
+  it('shows the merged mesh for a covered draw even where nothing grows', () => {
+    const { cover, layers, batches } = coverAt(true)
+    try {
+      for (const layer of layers) layer.visible = false
+      cover.update()
+      expect(cover.mergedDraw!.mesh.visible).toBe(false)
+      const shown = [...cover.precompileMeshes()]
+      expect(shown).toContain(cover.mergedDraw!.mesh)
+      for (const b of batches) expect(shown).not.toContain(b.mesh)
+    } finally { cover.dispose() }
   })
 
   it('holds every batch plant, sorted, and finds each drawn vertex its plant and shape vertex', () => {

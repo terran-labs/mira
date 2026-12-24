@@ -16,6 +16,7 @@ import type { BuildHalf, BuildRefusal, WireLift } from './buildState'
 import { MAX_VOICE_JSON_BYTES, VOICE_SDP_MESSAGES, type VoiceChannel, type VoiceEndReason, type VoiceIceServer } from './voice'
 import { wrapDistance } from './wrap'
 import type { CreatureEventWire } from './creatureEvents'
+import type { HornTuneWire } from './botTune'
 
 export { MAX_WORLD_VEHICLES }
 
@@ -24,6 +25,14 @@ export const PROTOCOL_VERSION = 2
 /** The pitches a relayed horn may have, in Hz (#847). The game's own horns sit near the middle. */
 export const HORN_HZ_MIN = 200
 export const HORN_HZ_MAX = 1100
+/** What a toot takes of its vehicle's minute, and the longest a horn is heard by others in one press, ms (#1039). */
+export const HORN_TOOT_MS = 240
+export const HORN_HOLD_MS = 10_000
+/** How long a horn was held, off the wire: a finite number of ms up to that longest, or null for anything else. A tap is short: whoever plays it still sounds a whole toot. */
+export function cleanHornMs(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  return Math.round(Math.min(HORN_HOLD_MS, Math.max(0, value)))
+}
 /** A horn's pitch off the wire: a finite number held to the range, or null for anything else. */
 export function cleanHornHz(value: unknown): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value)) return null
@@ -693,9 +702,12 @@ export type ClientMessage =
   | { type: 'charge'; c: number; bot?: number }
   /**
    * My horn just sounded at this pitch in Hz (#847). Sent only to a room whose welcome says
-   * `horn`: an older room counts the type as malformed.
+   * `horn`: an older room counts the type as malformed. With `hold` it is still sounding, and
+   * `end` follows when I let go, with how long I held it in ms (#1039). A room from before that
+   * passes on the first as a single toot and drops the second.
    */
-  | { type: 'horn'; hz: number }
+  | { type: 'horn'; hz: number; hold?: true }
+  | { type: 'horn'; end: number }
   /** A human announces their own driving state; lobby spectators default to ineligible. */
   | { type: 'race-ready'; driving: boolean }
   | { type: 'race'; race: RaceUpdate }
@@ -725,6 +737,11 @@ export type ClientMessage =
    * room counts the type as malformed.
    */
   | { type: 'creature'; e: CreatureEventWire }
+  /**
+   * The host's bots start a tune on their horns (shared/botTune.ts, issue 1023). Sent only to a
+   * room whose welcome says `tunes`: an older room counts the type as malformed.
+   */
+  | { type: 'tune'; e: HornTuneWire }
 
 export type TagEvent =
   | 'default' | 'ram' | 'laser' | 'score' | 'leave' | 'lock' | 'host' | 'mute' | 'eject'
@@ -769,6 +786,8 @@ export type ServerMessage =
       chargeAim?: true
       /** This room relays horns (`horn`, #847). Absent from older rooms. */
       horn?: true
+      /** This room relays the bots' horn tunes (`tune`, #1023). Absent from older rooms. */
+      tunes?: true
       /** Voice is available in this room (configured and not switched off on the server). */
       voice?: true
       /** Player reporting is available in this room (optional email binding configured on the server). */
@@ -810,7 +829,9 @@ export type ServerMessage =
   /** Player `from`'s Plasma Thunder charge and aim (shared/chargeAim.ts), relayed; -1 when it ends. Older clients ignore it. */
   | { type: 'charge'; from: number; c: number }
   /** Player `from` sounded their horn at this pitch in Hz (#847), relayed. Older clients ignore it. */
-  | { type: 'horn'; from: number; hz: number }
+  | { type: 'horn'; from: number; hz: number; hold?: true }
+  /** Player `from` let go of a horn sent with `hold`, `end` ms after it began (#1039). The room sends it for them if they cannot. */
+  | { type: 'horn'; from: number; end: number }
   | { type: 'race'; race: RaceState | null }
   /** One part of a half of the room's build for world `w` (#542), at revision `rev`, with each item's number and author. Only to clients whose hello said `buildSync`. */
   | { type: 'build'; h: BuildHalf; w: string; rev: number; i: number; n: number; d: unknown[]; ns: number[]; as: number[] }
@@ -869,6 +890,8 @@ export type ServerMessage =
   | { type: 'report-result'; id: number; ok: boolean; status: ReportStatus; wait?: number }
   /** An animal's trip the room accepted, to everyone, its sender included. Older clients ignore it. */
   | { type: 'creature'; e: CreatureEventWire }
+  /** The bots start a tune on their horns (#1023), to everyone, the host included. Older clients ignore it. */
+  | { type: 'tune'; e: HornTuneWire }
 
 export const MAX_JSON_BYTES = 8192
 // The room retains its registered world settings and up to 256 additional ids. A 64-character id, finite number and JSON punctuation

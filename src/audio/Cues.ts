@@ -25,8 +25,11 @@ export interface CueOptions {
   /**
    * Materialize only: seconds the swoosh builds before the vehicle lands. Pass the length of
    * the spawn hold and the crackle and rise stretch to fill it (0.4 to 8 s).
+   * Horn: how long it is held (0.2 to 1 s), HORN_SECONDS when absent.
    */
   seconds?: number
+  /** Horn only: start this many seconds from now, for a note in time with the music. */
+  delay?: number
   /** Horn only: the pitch of its lower note in Hz, the root of the chord the music is on. */
   hz?: number
   /** Horn only: its upper note over its lower, HORN_MAJOR or HORN_MINOR to match the chord. */
@@ -58,6 +61,8 @@ export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise
   return ()=>{stopSources(sources);clean()}
 }
 
+/** A positioned cue has its whole level within this many metres, and from there falls off as the distance grows. */
+export const CUE_NEAR = 8
 /** The horn's pitch with no music playing: G above middle C. */
 export const HORN_HZ = 392
 /** The horn lasts this long, in seconds. */
@@ -72,22 +77,24 @@ export const HORN_MAJOR = 1.25, HORN_MINOR = 1.2
  * through a lowpass that opens and closes once; a highpass keeps it out of the motor's range.
  */
 function horn(context:BaseAudioContext,output:AudioNode,onEnd:()=>void,options:CueOptions):()=>void {
-  const now=context.currentTime,nodes:AudioNode[]=[],sources:AudioScheduledSourceNode[]=[]
+  const now=context.currentTime+(options.delay!>0&&options.delay!<2?options.delay!:0),nodes:AudioNode[]=[],sources:AudioScheduledSourceNode[]=[]
+  // A longer or shorter horn holds its middle: how it starts and lets go stay the same.
+  const held=(Number.isFinite(options.seconds)?Math.max(.2,Math.min(1,options.seconds!)):HORN_SECONDS)-HORN_SECONDS,off=now+held
   const root=clampAudioHz(context,Number.isFinite(options.hz)&&options.hz!>0?options.hz!:HORN_HZ,1)
   const ratio=Number.isFinite(options.ratio)&&options.ratio!>1&&options.ratio!<2?options.ratio!:HORN_MAJOR
-  const level=safeLevel(options.level),end=now+HORN_SECONDS
+  const level=safeLevel(options.level),end=off+HORN_SECONDS
   const gain=context.createGain(),tone=context.createBiquadFilter(),body=context.createBiquadFilter()
   body.type='highpass';body.frequency.value=210;body.Q.value=0
   tone.type='lowpass';tone.Q.value=-1
-  tone.frequency.setValueAtTime(820,now);tone.frequency.exponentialRampToValueAtTime(1480,now+.025);tone.frequency.exponentialRampToValueAtTime(1190,now+.115);tone.frequency.exponentialRampToValueAtTime(680,now+.225)
+  tone.frequency.setValueAtTime(820,now);tone.frequency.exponentialRampToValueAtTime(1480,now+.025);tone.frequency.exponentialRampToValueAtTime(1190,now+.115);tone.frequency.exponentialRampToValueAtTime(680,off+.225)
   gain.gain.setValueAtTime(0,now);gain.gain.linearRampToValueAtTime(.091*level+1e-4,now+.012);gain.gain.linearRampToValueAtTime(.078*level+1e-4,now+.04)
-  gain.gain.linearRampToValueAtTime(.071*level+1e-4,now+.148);gain.gain.linearRampToValueAtTime(.048*level+1e-4,now+.172);gain.gain.exponentialRampToValueAtTime(.0001,now+.242)
+  gain.gain.linearRampToValueAtTime(.071*level+1e-4,off+.148);gain.gain.linearRampToValueAtTime(.048*level+1e-4,off+.172);gain.gain.exponentialRampToValueAtTime(.0001,off+.242)
   tone.connect(body).connect(gain).connect(output);nodes.push(tone,body,gain)
   let last:OscillatorNode|undefined
   for(const [pitch,weight] of [[root,1],[clampAudioHz(context,root*ratio,1),.69]] as const) {
     const o=context.createOscillator(),g=context.createGain();o.type='sawtooth';g.gain.value=weight
     // A horn's pitch sags a little as it starts and as it lets go.
-    o.frequency.setValueAtTime(pitch*.975,now);o.frequency.exponentialRampToValueAtTime(pitch,now+.018);o.frequency.exponentialRampToValueAtTime(pitch*.998,now+.142);o.frequency.exponentialRampToValueAtTime(pitch*.981,now+.21)
+    o.frequency.setValueAtTime(pitch*.975,now);o.frequency.exponentialRampToValueAtTime(pitch,now+.018);o.frequency.exponentialRampToValueAtTime(pitch*.998,off+.142);o.frequency.exponentialRampToValueAtTime(pitch*.981,off+.21)
     o.connect(g).connect(tone);o.start(now);o.stop(end+.02);nodes.push(o,g);sources.push(o);last=o
   }
   let ended=false
