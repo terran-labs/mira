@@ -294,14 +294,16 @@ describe('Alpine lake shore stones', () => {
         expect(s.y - s.sy, `seed ${seed} stone grounded`).toBeLessThanOrEqual(h + 0.15)
       }
 
-      // Single shader pipeline + per-instance waterY precompiles cleanly.
+      // One shader for every stone drawn and one for every shadow, so none is built in view.
       const shore = new ShoreBoulders(new THREE.Scene())
       try {
         shore.rebuild(stones, data.size)
-        const arr = [...shore.precompileMeshes()]
+        const all = [...shore.precompileMeshes()], arr = all.filter(m => !m.castShadow), casters = all.filter(m => m.castShadow)
         expect(arr.length).toBeGreaterThanOrEqual(8)
         expect(arr.length).toBeLessThanOrEqual(14)
         expect(new Set(arr.map(m => m.material)).size).toBe(1)
+        expect(casters.length).toBe(new Set(boulders.map(s => s.form)).size)
+        expect(new Set(casters.map(m => m.material)).size).toBe(1)
         expect(arr[0].geometry.getAttribute('aStoneWaterY')).toBeDefined()
         expect(validateShaderMesh(arr[0])).toEqual([])
       } finally {
