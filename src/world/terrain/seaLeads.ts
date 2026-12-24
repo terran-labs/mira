@@ -433,22 +433,36 @@ export function iceTopAt(data: TerrainData, grid: Float32Array, x: number, z: nu
 
 
 /**
+ * The shelf mesh never lies within this many metres of the bed: where the ice top is that close to
+ * the bed or under it, the ground draws the floor and the shelf's vertex is sunk SHELF_UNDER_BED
+ * below it. Shelf and ground on one plane, on different triangulations, cut through each other
+ * (#892 frames: grey ground triangles through the pale shelf).
+ */
+export const SHELF_BED_CLEAR = 0.3
+/** How far under the bed a shelf vertex at the floor is sunk, so the ground wins there cleanly. */
+export const SHELF_UNDER_BED = 0.8
+
+/**
  * The submerged shelf as a mesh: every grid cell where the ice top lies below the sea level and
- * above the bed, on the same triangles as the ice collider (HeightSampler's split), so the ramp a
- * player sees under the lead's water is exactly the ramp they drive up. Positions are in world
- * metres on the tile; `null` when there is no shelf.
+ * clear of the bed, on the same triangles as the ice collider (HeightSampler's split), so the ramp a
+ * player sees under the lead's water is exactly the ramp they drive up. Where the ramp reaches the
+ * floor, the ground draws it (the floor the collider has there is the bed) and the shelf dips under
+ * the ground. Positions are in world metres on the tile; `null` when there is no shelf.
  */
 export function shelfGeometry(data: TerrainData, plan: LeadPlan, tops: Float32Array): { positions: Float32Array; indices: Uint32Array } | null {
   const n = data.resolution, cell = data.cell, half = data.size / 2, sea = plan.sea, h = data.heights
-  const wet = (i: number) => tops[i] < sea - LEAD_WATER_EPS && tops[i] > h[i] - 0.5
+  const wet = (i: number) => tops[i] < sea - LEAD_WATER_EPS && tops[i] > h[i] + SHELF_BED_CLEAR
   const index = new Int32Array(n * n).fill(-1)
   const pos: number[] = [], idx: number[] = []
   const vertex = (i: number): number => {
     if (index[i] < 0) {
       index[i] = pos.length / 3
       const ix = i % n, iz = (i - ix) / n
-      // A centimetre under the sea at the rim, so the shelf never shares the water surface's plane.
-      pos.push(-half + ix * cell, Math.min(sea - 0.01, Math.max(tops[i], h[i])), -half + iz * cell)
+      // A centimetre under the sea at the rim, so the shelf never shares the water surface's plane;
+      // under the ground at the floor, so it never shares the bed's.
+      const top = Math.min(sea - 0.01, tops[i])
+      const y = top <= h[i] + SHELF_BED_CLEAR ? h[i] - SHELF_UNDER_BED : top
+      pos.push(-half + ix * cell, y, -half + iz * cell)
     }
     return index[i]
   }

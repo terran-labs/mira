@@ -13,7 +13,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { createGridCollider, createTerrainCollider } from '../../src/world/terrain/collider'
 import {
-  LEAD_KIND, LEAD_LAND_CLEAR, LEAD_MIN_DEPTH, LEAD_SITE_CLEAR, LEAD_WATER_EPS, leadOpenAt, iceTopAt, iceTopGrid, leadEdgeAt, nearestLead, planLeads, shelfGeometry,
+  LEAD_KIND, LEAD_LAND_CLEAR, LEAD_MIN_DEPTH, LEAD_SITE_CLEAR, LEAD_WATER_EPS, SHELF_BED_CLEAR, SHELF_UNDER_BED, leadOpenAt, iceTopAt, iceTopGrid, leadEdgeAt, nearestLead, planLeads, shelfGeometry,
   type LeadOptions, type LeadPlan, type LeadPoint,
 } from '../../src/world/terrain/seaLeads'
 import { seaFloeBasinSize, seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadGreatLength, seaLeadGreatWidth, seaLeadLength, seaLeadPools, seaLeadShelf, seaLeadWidth } from '../../shared/seaLeadParams'
@@ -188,6 +188,25 @@ describe('what is drawn open is what the physics calls water', () => {
       }
     }
     expect(checked).toBeGreaterThan(100)
+  })
+
+  it('the shelf mesh never lies on the bed: clear above it, or sunk under the ground', () => {
+    // The bug: shelf and ground on one plane cut through each other in grey and pale triangles.
+    for (const seed of SEEDS) {
+      const { data, sea } = glacial(seed)
+      const plan = planLeads(data, sea, options())
+      const shelf = shelfGeometry(data, plan, iceTopGrid(data, plan))
+      expect(shelf).not.toBeNull()
+      const p = shelf!.positions, n = data.resolution, half = data.size / 2
+      let floor = 0
+      for (let v = 0; v < p.length; v += 3) {
+        const i = Math.round((p[v + 2] + half) / data.cell) * n + Math.round((p[v] + half) / data.cell)
+        const above = p[v + 1] - data.heights[i]
+        if (above < 0) { expect(above).toBeCloseTo(-SHELF_UNDER_BED, 5); floor++ } else expect(above).toBeGreaterThan(SHELF_BED_CLEAR - 1e-4)
+        expect(p[v + 1]).toBeLessThan(sea)
+      }
+      expect(floor).toBeGreaterThan(0)
+    }
   })
 
   it('with no leads planned, nothing is cut and there is no shelf', () => {
