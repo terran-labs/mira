@@ -166,24 +166,28 @@ function roundSockets(surface: THREE.BufferGeometry, hold: Hold) {
 // A few short guard hairs along the outline. Sample the finished skin by area
 // so extra rings in the cheek or a spotted coat don't multiply the hair count.
 function coatDetail(seed: number, fawn: boolean, mobile: boolean, skin: Hold) {
-  const random = randomStream(seed)
+  const placement = randomStream(seed)
   const spots: THREE.Vector3[] = []
   if (fawn) {
     for (const sign of sides) {
       for (let i = 0; i < 42; i++) {
-        const x = -.436 + .70*random(), y = .79 + .19*random()
+        const x = -.436 + .70*placement(), y = .79 + .19*placement()
         if (spots.some(p => p.z === sign && Math.hypot(p.x-x,p.y-y) < .054)) continue
         spots.push(V(x,y,sign))
         if (spots.filter(p => p.z === sign).length >= (mobile ? 15 : 21)) break
       }
     }
   }
+  // Each level starts fresh. Draw one radius per spot in placement order,
+  // even if two spots share a vertex or the coarser skin misses one.
+  const detailSeed = fawn ? Math.floor(placement()*0x7fffffff) : seed
   return (surface: THREE.BufferGeometry, level: number) => {
+    const random = randomStream(detailSeed)
     roundSockets(surface,skin)
     const attrs = surface.attributes as Record<string,THREE.BufferAttribute>
     const { position, normal, color, skinIndex } = attrs
     const tri = surface.index!.array
-    const centres = new Set<number>()
+    const centres = new Map<number,number>()
     for (const spot of spots) {
       let nearest = -1, best = level ? .08 : .044
       for (let i = 0; i < position.count; i++) {
@@ -191,14 +195,15 @@ function coatDetail(seed: number, fawn: boolean, mobile: boolean, skin: Hold) {
         const d = Math.hypot(position.getX(i)-spot.x,position.getY(i)-spot.y)
         if (d < best) { nearest = i; best = d }
       }
-      if (nearest >= 0) centres.add(nearest)
+      const radius = .019 + .007*random()
+      if (nearest >= 0) centres.set(nearest,radius)
     }
     // At distance the pattern fades into the colour of the flanks.
     const mark = (i: number, t: number) => {
       color.setXYZ(i, color.getX(i)*(1-t)+ivory.r*t, color.getY(i)*(1-t)+ivory.g*t, color.getZ(i)*(1-t)+ivory.b*t)
     }
     if (level === 2) {
-      for (const i of centres) mark(i,.09)
+      for (const i of centres.keys()) mark(i,.09)
       return
     }
     if (level && !fawn) return
@@ -212,7 +217,7 @@ function coatDetail(seed: number, fawn: boolean, mobile: boolean, skin: Hold) {
       if (known !== undefined) return known
       const d = Math.hypot(position.getX(i)-position.getX(j),position.getY(i)-position.getY(j),position.getZ(i)-position.getZ(j))
       const k = position.count+points.length
-      points.push([i,j,Math.min(.92,(.019+.007*random())/d)])
+      points.push([i,j,Math.min(.92,centres.get(i)!/d)])
       rim.set(key,k)
       return k
     }
@@ -244,7 +249,7 @@ function coatDetail(seed: number, fawn: boolean, mobile: boolean, skin: Hold) {
       }
       growFrom(slots,weights,[i,j,i],[1-t,t,0],v,1)
     }
-    for (const i of centres) tint.setXYZ(i,ivory.r,ivory.g,ivory.b)
+    for (const i of centres.keys()) tint.setXYZ(i,ivory.r,ivory.g,ivory.b)
     if (!hairs) {
       surface.setIndex(faces)
       return

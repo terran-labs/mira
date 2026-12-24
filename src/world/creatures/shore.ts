@@ -1,8 +1,5 @@
 import type { CreatureGrid, CreatureMember, CreatureWorld, GroupSpec } from './plan'
 
-/** Horizontal distance from the body origin to the lips, shared with the full drinking pose. */
-export const DEER_DRINK_REACH = .91
-
 interface Bank {
   x: number; z: number; hx: number; hz: number
 }
@@ -31,7 +28,7 @@ function bankAt(world: CreatureWorld, x: number, z: number, cell: number): Bank 
 }
 
 function stand(world: CreatureWorld, spec: GroupSpec, bank: Bank, member: CreatureMember, stop: number,
-  lead: boolean): DrinkingPlace | undefined {
+  reach: number, lead: boolean): DrinkingPlace | undefined {
   const { ground, water } = world
   const { species, scale } = member.spec
   const { hx, hz } = bank
@@ -40,7 +37,7 @@ function stand(world: CreatureWorld, spec: GroupSpec, bank: Bank, member: Creatu
   const front = Math.max(...species.legs.map((leg, i) => leg.footX + (step?.foot === i ? step.by : 0)))
   const x = bank.x - hx * (front + .05) * scale, z = bank.z - hz * (front + .05) * scale
   const at = (along: number, side = 0) => ground(x + (along * hx - side * hz) * scale, z + (along * hz + side * hx) * scale) - water
-  const depth = -at(DEER_DRINK_REACH)
+  const depth = -at(reach)
   if (!(depth >= (lead ? .052 : .01) && depth <= .398)) return
   const high = at(0)
   if (!(high > 0 && high < .225 * scale)) return
@@ -70,6 +67,8 @@ function stand(world: CreatureWorld, spec: GroupSpec, bank: Bank, member: Creatu
  */
 export function* drinkingPlaces(world: CreatureWorld, spec: GroupSpec, g: CreatureGrid,
   members: CreatureMember[], arriving: number): Generator<DrinkingPlace[]> {
+  const reach = spec.shallows
+  if (!reach) return
   const old = members[0].legs[arriving].path
   const ox = old.x[old.n - 1], oz = old.z[old.n - 1]
   const banks: Bank[] = []
@@ -82,7 +81,7 @@ export function* drinkingPlaces(world: CreatureWorld, spec: GroupSpec, g: Creatu
   }
   const distance = (p: Bank) => (p.x - ox) ** 2 + (p.z - oz) ** 2
   banks.sort((a, b) => distance(a) - distance(b))
-  const options = members.map((m, i) => banks.flatMap(bank => stand(world, spec, bank, m, arriving, i === 0) ?? []))
+  const options = members.map((m, i) => banks.flatMap(bank => stand(world, spec, bank, m, arriving, reach, i === 0) ?? []))
   const radii = members.map(m => m.spec.species.radius * m.spec.scale)
   for (const lead of options[0]) {
     const row = [lead]

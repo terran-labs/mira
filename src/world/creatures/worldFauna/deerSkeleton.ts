@@ -1,7 +1,7 @@
 /** Mule deer in a square stance, in metres. Forward +X, up +Y, right +Z. */
 import * as THREE from 'three/webgpu'
 import { Chain, carryHead, limitTurn, mouthToGround, placeOf } from '../chain'
-import { DEER_DRINK_REACH } from '../deerShore'
+import { SIERRA_DEER_FAMILY } from './species'
 import type { LegSpec } from '../plan'
 import { standLeg } from '../rig'
 import type { DeerLook } from './deer'
@@ -118,7 +118,7 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
     const amount = smooth(dip, .59, 1)
     let sipping = false
     if (amount > 0 && (look.drink ?? 0) > 0 && Number.isFinite(look.waterY)) {
-      root.localToWorld(surface.set(DEER_DRINK_REACH, 0, 0))
+      root.localToWorld(surface.set(SIERRA_DEER_FAMILY.shallows, 0, 0))
       const level = look.waterY!
       sipping = land(surface.x, surface.z) <= level && Math.abs(surface.y - level) <= .3 * root.scale.y
       surface.y = level + .001 * root.scale.y
