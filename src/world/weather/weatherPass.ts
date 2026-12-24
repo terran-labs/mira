@@ -107,7 +107,7 @@ export function createWeatherPass(cells: number): WeatherPass {
     _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
     try {
       if (mrt) renderer.setMRT(null)
-      renderer.autoClear = false
+      // The target is cleared first, though every pixel is written: a phone that is not told so loads the old picture into its tiles.
       renderer.setRenderTarget(target)
       quad.render(renderer)
       renderer.setRenderTarget(null)
