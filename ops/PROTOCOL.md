@@ -80,6 +80,43 @@ The release Mac has 12 cores (8 performance, 4 efficiency) and 3 heavy slots. Ov
   - From a release's deploy to the end of its live checks no other heavy job starts. Typechecks and named unit tests keep going.
   - Report counts from actual result lines, never totals.
 
+### Three machines, routed by queue
+
+Set down on 24 December 2026 from one night's lessons, at the owner's direction: "I want to ensure that our hard-earned learnings accumulate instead of slowly evaporating over time."
+
+| Machine | Cores | How work gets on it | What it is for |
+|---|---|---|---|
+| Release Mac | 12 | Trunk `tools/heavy.sh`: three heavy slots, two fast slots, and the release hold | Releases, and whatever must run beside the repository checkout |
+| Nexus | 32 | `python3 ~/mira-runner/nexus-queue.py` (commands below) | Suites, typechecks, named tests, captures, films and frame cost runs |
+| M5 | 18 | No queue. Start one job directly, after reading its load | Overflow for suites, typechecks and builds, and the single managed preview |
+
+On Nexus we work in our home directory only: no sudo, no credentials on the machine, and never a signal to another user's process. Other people use it, so its load is not ours to manage.
+
+The M5 carries load from outside this project. A load rule there only binds the lanes that obey it, so nobody can clear it by asking. Read its load once before starting a job, never poll it, and when it is busy move the job to another machine.
+
+1. **No clock-based quiet windows on any machine.** A cost run takes a machine alone only for its own duration, when its turn comes, and its result records the load so that a disturbed run is reported as unmeasured. The reason: on 24 December 2026 Nexus, 32 cores at a load of 17, held 17 ordinary jobs worth about 18 minutes of work from 2:00 AM under a window that ran to 6:00 AM, while builders waited. The window had been set at 8:55 PM the evening before, when the feature was installed. The owner: "Who set that quiet time? Why was there a quiet time? Why would there ever be a quiet time?" The queue's `quiet <HH:MM> <HH:MM>` command is gone. A cost run now keeps its place in the queue's order; when its turn comes the worker starts nothing else, lets running jobs finish, runs it alone and goes on.
+2. **Builders queue their own jobs and let the job's exit wake them.** Nobody waits for the coordinator to name a slot. Every job carries a time limit on every wait, and starts and stops its own server and browser by the process id it recorded.
+3. **A typecheck or a unit test is not a measurement and may run on a loaded machine. A frame cost or a timing may not.** Report it as unmeasured when the one-minute load is above the machine's core count. The reason, from 11 December 2026: one build's frame cost measured 30 ms on one run and 312 ms on the next on a loaded Mac. A suite's wall time moves the same way: the same audit suite took 210 seconds on Nexus and 378 seconds on the M5 at a load of 45 to 60, so a time from a loaded machine is not compared with one from a quiet machine.
+4. **Threads do not inherit execution nodes from the thread that created them.** A lead that has the node runs the checks for its workers, and says so in the assignment.
+5. **During a release, browser captures wait for it.** A capture running beside the staging smoke yields when the release operator asks.
+6. **Read a machine's load and queue before restricting or recommending it.** A rule from an earlier hour is not evidence. On 24 December 2026 Nexus read a load of 24 at 2:41 AM and 82 at 2:51 AM.
+
+**The Nexus queue.** `~/mira-runner/README.md` on Nexus carries the same list.
+
+| Command | What it does |
+|---|---|
+| `nexus-fetch.sh <bundle>` | Brings a commit onto Nexus. A job names a commit that is already there |
+| `add suite <commit>` | Typecheck, the full Vitest suite and the tool tests |
+| `add run <commit> <name> [--limit S] -- '<command>'` | One command that opens no browser, such as a typecheck or named tests |
+| `add capture <commit> <name> [options] -- '<command>'` | A browser capture. One that names cinema or a clip counts as a film |
+| `add cost <commit A> <commit B> [name]` | Frame cost of B against A. It takes its turn, then runs alone |
+| `list` | Every job in the order it will start, its state and its last line |
+| `wait <id>` | Returns when that job is done, with its last lines |
+| `drop <id>` | Withdraws a job that has not started |
+| `first <id>`, `next <id>`, `urgent`, `accept` | Ordering, kept by the coordinator |
+
+A job's result is `~/mira-queue/results/<id>.txt`. A cost run's result ends with a line such as `NEXUS COST LOAD before=12.0 after=14.5 cores=32: measured`, or says `UNMEASURED` when either load was above the core count.
+
 ## 5. Integration, merging, acceptance, and channels
 
 - **One trunk, one merger.** `main` is the integration branch and only the Orchestrator merges into it or edits the integration checkout. Everyone else works in isolated branches/worktrees. Coordinate shared seam changes (`Vehicle`, `shared/params.ts`, `main.ts`, terrain contracts) with consumers.
