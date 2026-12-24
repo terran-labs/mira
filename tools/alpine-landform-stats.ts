@@ -200,7 +200,7 @@ async function report(seed: number) {
       reachPct: +(sum(b => b.reach) / sum(b => b.cells) * 100).toFixed(1),
       reachNoRoadPct: +(sum(b => b.reachNoRoad) / sum(b => b.cells) * 100).toFixed(1),
     },
-    lakes: d.lava.pools.length, roads: d.roads.length,
+    lakes: d.lava.pools.length, inlandLakes: d.inlandLakes?.length ?? 0, roads: d.roads.length,
     timings,
   }))
   console.table(rows)
