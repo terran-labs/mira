@@ -451,6 +451,9 @@ export class Minimap {
     'M-1.6 -.5 Q-3.8 -2.8 -6.4 -4.8 Q-8.2 -6.2 -9.2 -8.4 M-4.4 -3.2 L-3.4 -6.8 M-6.4 -4.8 L-6.2 -8.8')
   private readonly bearHead = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-5.2 -3.6 A2.3 2.3 0 1 1 -1.8 -5.4 Q0 -6.0 1.8 -5.4 A2.3 2.3 0 1 1 5.2 -3.6 Q6.8 -.8 5.6 2.6 Q4.0 6.2 0 6.8 Q-4.0 6.2 -5.6 2.6 Q-6.8 -.8 -5.2 -3.6Z')
+  // A dolphin mid-leap, seen from the side: beak, swept dorsal fin, flukes (#863).
+  private readonly dolphin = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M7.5 2.6 L5.6 1.2 Q4.6 -2.2 1.2 -3.4 L.2 -6.2 Q-.6 -4.4 -1.6 -3.4 Q-4.8 -2.6 -6.2 1 L-8.4 2.2 L-6.6 3 L-7.2 5.2 L-5 2.6 Q-2.6 -.4 .4 .2 L.6 2.8 L2.4 .6 Q4.4 1.4 5.2 2.4Z')
   /** Which form people and you are drawn in. 'dart' ships; 'kite' is the alternative shown to the owner. */
   static markStyle: 'dart' | 'kite' = 'dart'
   readonly element = document.createElement('aside')
@@ -1311,6 +1314,19 @@ export class Minimap {
         ctx.stroke(this.bearHead)
         ctx.fillStyle = '#e8b982'
         ctx.fill(this.bearHead)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'dolphin') {
+      if (this.dolphin) {
+        const scale = .9 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(8, 38, 58, .86)'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.dolphin)
+        ctx.fillStyle = '#bfeeff'
+        ctx.fill(this.dolphin)
       }
       ctx.restore()
       return
