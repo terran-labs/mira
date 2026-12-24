@@ -597,7 +597,7 @@ export class Shell implements System {
       <div class="galaxy-ui" hidden><div class="galaxy-labels" role="group" aria-label="Worlds. Drag to look around; choose a world to go there."></div><nav class="lobby-links galaxy-links" aria-label="Lobby"${LOBBY_LINKS ? '' : ' hidden'}>${LOBBY_LINKS}</nav></div>
     </section>
     <dialog class="in-play-about" tabindex="-1" aria-label="Welcome to Mira"><header><button type="button" class="about-back card-close" aria-label="Close" data-tip="Close">${CARD_CLOSE}</button></header><div class="in-play-about-body">${aboutHtml()}</div></dialog>
-    <aside class="shell-hud" hidden><div class="shell-speed"><strong>0</strong><span>MPH</span><em class="shell-launch" data-phase="0" aria-live="polite"><b>LAUNCH</b><i>ARMED</i></em></div><div class="hud-scoreboard"></div></aside>
+    <aside class="shell-hud" hidden><div class="shell-speed"><strong>0</strong><span>MPH</span></div><div class="hud-scoreboard"></div></aside>
     <small class="buggy-forward-hold" role="status" hidden>Forward throttle held</small>
     <nav class="hud-navigation" aria-label="Game menu" hidden><button class="shell-menu-button inspector-toggle" type="button" aria-label="Open the controls" aria-pressed="false"><span class="nav-glyph" aria-hidden="true">≡</span>${PANELS_CHEVRONS_UP}<span class="nav-label"> Controls</span></button></nav>
     <div class="exit-confirm" role="alertdialog" aria-modal="true" aria-labelledby="exit-confirm-title" aria-describedby="exit-confirm-text" hidden><div class="exit-confirm-card"><strong id="exit-confirm-title">Leave this world?</strong><p id="exit-confirm-text">You will return to the galaxy.</p><div class="exit-confirm-actions"><button type="button" class="panel-action exit-stay">Stay</button><button type="button" class="panel-action exit-leave">Leave world</button></div></div></div>
@@ -5855,21 +5855,10 @@ export class Shell implements System {
    */
   private compassHeading(): number { return mapNorthUp.value || !this.minimap ? this.self?.heading ?? 0 : this.minimap.turn }
   private launchPhase = 0
-  private launchBadge?: HTMLElement | null
-  /**
-   * Launch mode's badge beside the speed (#922): hidden, ARMED, SPIN UP or READY. It always holds
-   * its place in the row at zero opacity, so showing it moves nothing (shell.css, .shell-launch).
-   */
+  /** Launch mode (#922): 0 off, 1 armed, 2 spinning up, 3 ready. The focus HUD draws the badge; touch relabels BRAKE. */
   setLaunchPhase(phase: number): void {
     if (phase === this.launchPhase) return
     this.launchPhase = phase
-    const badge = this.launchBadge ?? (this.launchBadge = this.element.querySelector<HTMLElement>('.shell-launch'))
-    if (badge) {
-      badge.dataset.phase = String(phase)
-      // The word stays through the fade out; it changes only when there is a new state to name.
-      const word = badge.querySelector('i')
-      if (word && phase > 0) word.textContent = phase === 3 ? 'READY' : phase === 2 ? 'SPIN UP' : 'ARMED'
-    }
     this.touch.setLaunchArmed(phase > 0)
   }
   private lastSpeedInt = NaN
@@ -5996,6 +5985,7 @@ export class Shell implements System {
       st.drive = rideDrive?.drive
       st.driveOpacity = rideDrive?.opacity
       st.world = this.lastWorldTitle
+      st.launch = this.launchPhase
       this.focusHud.update(true, st)
       if (!this.glassMarked) { this.glassMarked = true; if (this.element.dataset.glass !== '1') this.element.dataset.glass = '1' }
     }
