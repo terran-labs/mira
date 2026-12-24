@@ -12,6 +12,8 @@
  * fewer bands and none in a valley. At one height a drivable granite shelf
  * (`TerrainData.graniteShelves`) or bench (`benchPatches`) beats one only a goat can get to, and
  * either beats a natural bench in the rock. A band walks its ledge in single file, and stands or lies at the outer edge.
+ * Where a way a goat can bound up joins two benches (`benchLinks`), the band lives on both and goes up and down
+ * between them. A grassy alp is a bench too, and nobody's home.
  *
  * They never show fear (owner, 18 December 2026). They scurry because they like to, and walk off a
  * vehicle's line in their own time.
@@ -24,6 +26,7 @@ import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { planCreatures, type CreatureActivity, type CreatureGroup, type CreaturePlan, type CreatureWorld, type GaitSpec, type GroupSpec, type SpeciesSpec } from '../plan'
 import { freshwaterLakesOf } from '../../terrain/forestLayout'
 import { ZONE_BANDS } from '../../terrain/elevationZones'
+import type { BenchLink } from '../../terrain/alpineGeo/benchPatches'
 import type { TerrainData } from '../../terrain/generate'
 import { hash2, subSeed } from '../../terrain/noise'
 import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
@@ -89,6 +92,10 @@ export const GOAT_LOWEST = .2
 const GOAT_HOME_MAX = 44
 /** The shortest round worth living on, metres. On less than this a goat only shuffles about. */
 const LEAST_ROUND = 28
+/** How near both ends of a way between two benches must be for a band to live on the pair, metres. */
+const HOP_REACH = 36
+/** How far round either end of it they like to stop, metres. */
+const HOP_FOOT = 12
 /** Homes keep this far from an arrival pad, metres. */
 const PAD_CLEAR = 60
 
@@ -115,17 +122,10 @@ export function highLedgesOf(data: TerrainData): readonly GoatLedge[] {
   return (data as TerrainData & { goatLedges?: readonly GoatLedge[] }).goatLedges ?? []
 }
 
-/** A level tread among the cliffs, as a world with benched mountains lists them (#820): a spot near its widest point. */
-export interface GoatBench {
-  readonly x: number
-  readonly z: number
-  /** Its width across that spot, metres. */
-  readonly minWidth: number
-  /** Whether a vehicle can get up to it. */
-  readonly drivable: boolean
-}
-export function goatBenchesOf(data: TerrainData): readonly GoatBench[] {
-  return (data as TerrainData & { benchPatches?: readonly GoatBench[] }).benchPatches ?? []
+/** The ways up and down between two level treads that a goat takes at a bound, where neither tread is a meadow (#820). */
+export function goatHopsOf(data: TerrainData): readonly BenchLink[] {
+  const { benchPatches: benches = [], benchLinks = [] } = data
+  return benchLinks.filter(link => link.bound && !benches[link.a].alp && !benches[link.b].alp)
 }
 
 export interface GoatTuning {
@@ -154,6 +154,8 @@ interface Spot {
   x: number; z: number; score: number; order: number; ledge?: GoatLedge
   /** Room for one goat abreast, and whether the world made it for them rather than the rock happening to be level. */
   narrow: boolean; made: boolean
+  /** Whether a way a goat can bound up joins it to another bench. */
+  two: boolean
 }
 type Clear = (x: number, z: number, radius: number) => boolean
 
@@ -191,11 +193,16 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
   ]
   const lakes = freshwaterLakesOf(data)
 
+  const hops = goatHopsOf(data)
+  /** The ways between benches with both ends by here. */
+  const hopsBy = (x: number, z: number) => hops.filter(l => within(x, z, { x: l.ax, z: l.az }, HOP_REACH) && within(x, z, { x: l.bx, z: l.bz }, HOP_REACH))
+
   /** The ground round one home, asked only of what stands near it. */
   const worldAt = (home: GroupSpec['home'], ledges: readonly GoatLedge[]): CreatureWorld => {
     const near = built.filter(b => within(home.x, home.z, b, b.r + home.radius + 4))
     const wet = lakes.filter(l => within(home.x, home.z, l, l.radius + home.radius + 8))
     const shelves = ledges.filter(l => within(home.x, home.z, l, home.radius + l.length))
+    const feet = hopsBy(home.x, home.z).flatMap(l => [{ x: l.ax, z: l.az }, { x: l.bx, z: l.bz }])
     return {
       seed: data.seed, ground,
       // Lakes stand at many levels here, so each is kept off by its own shore below.
@@ -218,6 +225,7 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
         for (const { path, approachStart } of shelves) for (let k = 0; k < path.length; k += 8) {
           if (within(x, z, { x: path[k], z: path[k + 1] }, path[k + 3])) poor = Math.min(poor, k / 4 < approachStart ? .3 - .3 * edge : .4)
         }
+        for (const foot of feet) if (within(x, z, foot, HOP_FOOT)) poor = Math.min(poor, .3 - .3 * edge)
         return poor
       },
     }
@@ -232,12 +240,21 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
     if (!(h > lowest)) return
     // Height decides, up to the tree limit. Of two as high, the one somebody on a road below can look up and see.
     const seen = clamp01(1 - (roadAt(x, z) - 40) / 160)
-    spots.push({ x, z, score: 10 * Math.min(1, h / limit) + bonus + seen, order: spots.length, ledge, narrow, made: bonus >= 2 })
+    const two = bonus >= 2 && hopsBy(x, z).length > 0
+    spots.push({ x, z, score: 10 * Math.min(1, h / limit) + bonus + seen + (two ? .5 : 0), order: spots.length, ledge, narrow, made: bonus >= 2, two })
   }
   for (let k = 0; k < shelves.length; k++) add(shelves[k].x, shelves[k].z, 3 + .5 * luck(k, 1), shelves[k])
   for (let k = 0; k < high.length; k++) add(high[k].x, high[k].z, 2 + .5 * luck(k, 5), high[k])
-  const benches = goatBenchesOf(data)
-  for (let k = 0; k < benches.length; k++) add(benches[k].x, benches[k].z, (benches[k].drivable ? 3 : 2) + .5 * luck(k, 6), undefined, benches[k].minWidth < 14)
+  // The floor of a shelf or a ledge is a bench as well, and is in already.
+  const carved = (x: number, z: number) => ledges.some(({ path, approachStart }) => {
+    for (let k = 0; k < 4 * approachStart; k += 4) if (within(x, z, { x: path[k], z: path[k + 1] }, path[k + 3] + 4)) return true
+    return false
+  })
+  const benches = data.benchPatches ?? []
+  for (let k = 0; k < benches.length; k++) {
+    const { x, z, alp, drivable, minWidth } = benches[k]
+    if (!alp && !carved(x, z)) add(x, z, (drivable ? 3 : 2) + .5 * luck(k, 6), undefined, minWidth < 14)
+  }
   // Benches the mountain has of its own, read off the height grid: the best of each patch of eight cells by
   // eight, asked only for room enough for a band, not for a hillside a goat could walk all over.
   const n = data.resolution, { heights, cell } = data, wide = 8
@@ -268,7 +285,7 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
     // A shelf may run right up to a cavern's rim: the walkable ground leaves the cavern out.
     if (built.some(b => within(spot.x, spot.z, b, b.r + (spot.ledge ? 2 : 20)))) continue
     tries++
-    const home = { x: spot.x, z: spot.z, radius: spot.ledge ? Math.min(GOAT_HOME_MAX, Math.max(32, spot.ledge.length / 2 + 14)) : 34 }
+    const home = { x: spot.x, z: spot.z, radius: spot.two ? GOAT_HOME_MAX : spot.ledge ? Math.min(GOAT_HOME_MAX, Math.max(32, spot.ledge.length / 2 + 14)) : 34 }
     const spec: Omit<GroupSpec, 'id' | 'members'> = {
       home,
       stops: 6, drinks: false, activities: ON_ROCK,
