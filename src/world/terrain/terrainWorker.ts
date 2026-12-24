@@ -7,13 +7,11 @@
 import '../../core/clientDefaults'
 import type { ParamValue } from '../../../shared/params'
 import { paintPlanetMap } from '../planetMap'
-import { generateTerrain } from './generate'
-import { sealSeam } from './sampler'
 import type { TerrainSettings } from './settings'
 import { buildRtinChunks } from './rtin/rtinMesh'
 import { type RtinRequest, rtinTransfers } from './rtin/rtinWorkerClient'
-import { insetHoleCells } from './terrainInsets'
-import { applyRealHoleOpenings, realHoleTransfers, serializeRealHoleState } from './caves/realHoles'
+import { buildWorld, builtWorldTransfers } from './builtWorld'
+import { type BuiltWorld, type WorldBackend, RESTORE_WAIT_MS, generationFingerprint, indexedDbBackend, rememberBuiltWorld, restoreWorld, within, worldIdentity } from './worldStore'
 
 interface PlanetMapRequest {
   kind: 'planetMap'
@@ -28,8 +26,10 @@ interface PlanetMapRequest {
 }
 
 /** `rtinLevels`: also build the far RTIN chunks at these levels from the new heights (#762). */
-interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[] }
-const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
+/** `remember`: keep this world on the device and answer from the kept copy when it is the same world (#872). */
+interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; remember?: boolean }
+let store: WorldBackend | null | undefined
+const scope = self as unknown as { location?: { href: string }; onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 scope.onmessage = event => {
   if (!event.data) return
   // Planet maps painted off the main thread for the lobby galaxy (#476: shares the terrain worker bundle).
@@ -56,30 +56,30 @@ scope.onmessage = event => {
     }
     return
   }
-  const { key, seed, settings, rtinLevels } = event.data
-  try {
-    const start = performance.now()
-    // A word after every stage, so a slow phone still at work is not taken for a silent worker (#840).
-    const working = (stage: string) => scope.postMessage({ key, progress: stage })
-    const data = generateTerrain(seed, settings, { onPass: working })
-    const seam = sealSeam(data)
-    const holeState = applyRealHoleOpenings(data)
-    const realHoles = holeState ? serializeRealHoleState(holeState) : null
-    const ms = performance.now() - start
-    // The far chunks in the same job, before the heights are transferred away: the world arrives with
-    // them, so entry never waits on a second request (#762, RtinTerrain.offer). A failure here costs
-    // only the chunks: the main thread asks again.
-    let rtin = null
-    working('openings')
-    if (rtinLevels?.length) {
-      try { rtin = buildRtinChunks(data, rtinLevels, insetHoleCells(data)) } catch (error) { console.warn('Far terrain build failed in the worker', error) }
-    }
-    const transfer: Transferable[] = [data.heights.buffer, data.volcanic.buffer, data.roadDist.buffer, data.trees.buffer]
-    if (data.treeOriginalSlots) transfer.push(data.treeOriginalSlots.buffer)
-    if (realHoles) transfer.push(...realHoleTransfers(realHoles))
-    if (rtin) transfer.push(...rtinTransfers(rtin))
-    scope.postMessage({ key, data, seam, ms, rtin, realHoles }, transfer)
-  } catch (error) {
-    scope.postMessage({ key, error: String(error) })
+  const { key, seed, settings, rtinLevels, remember } = event.data
+  // Remember the last world (#872, worldStore.ts): only when asked, and only where this worker's
+  // own file name carries the hash of the generation code that a stored world is checked against.
+  const gen = remember ? generationFingerprint(String(scope.location?.href ?? '')) : null
+  const backend = gen ? (store ??= indexedDbBackend()) : null
+  const world = worldIdentity(seed, settings)
+  const send = (built: BuiltWorld, restored: boolean) => {
+    scope.postMessage({ key, ...built, ...(restored ? { restored: true } : {}) }, builtWorldTransfers(built))
   }
+  const build = () => {
+    try {
+      const built = buildWorld(seed, settings, rtinLevels, stage => scope.postMessage({ key, progress: stage }))
+      // Copied into the database inside this call, before the buffers leave for the page; a world
+      // whose far chunks failed is not kept. The write itself finishes after the answer.
+      if (backend && gen && (built.rtin || !rtinLevels?.length)) void rememberBuiltWorld(backend, gen, world, rtinLevels, built)
+      send(built, false)
+    } catch (error) {
+      scope.postMessage({ key, error: String(error) })
+    }
+  }
+  if (!backend || !gen) { build(); return }
+  const start = performance.now()
+  void within(restoreWorld(backend, gen, world, rtinLevels), RESTORE_WAIT_MS).then(found => {
+    if (!found) { build(); return }
+    try { send({ ...found, ms: performance.now() - start }, true) } catch { build() }
+  })
 }

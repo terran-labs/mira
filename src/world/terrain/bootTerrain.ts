@@ -12,6 +12,7 @@ import { levelsDownTo } from './rtin/rtinMesh'
 import { rtinFinest, rtinOn } from './rtin/rtinParams'
 import { type TerrainSettings, currentTerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
+import { rememberWorld } from './worldStore'
 
 /** One world's identity to the worker and the terrain: its seed and every setting that shapes it. */
 export function terrainKey(seed: number, settings: TerrainSettings): string { return `${seed | 0}:${JSON.stringify(settings)}` }
@@ -36,7 +37,7 @@ export function startBootTerrain(seed: number): BootTerrain | null {
   const settings = currentTerrainSettings()
   const finest = Number(rtinFinest.value) || 1
   const boot: BootTerrain = { key: terrainKey(seed, settings), rtinFinest: finest, worker, result: Promise.resolve(null) }
-  boot.result = requestTerrain(worker, boot.key, seed, settings, undefined, rtinOn.value > 0.5 ? levelsDownTo(finest) : undefined).then(result => {
+  boot.result = requestTerrain(worker, boot.key, seed, settings, undefined, rtinOn.value > 0.5 ? levelsDownTo(finest) : undefined, rememberWorld.value > 0.5).then(result => {
     if ('data' in result) return result
     if ('broken' in result) {
       console.warn('Terrain worker unavailable; generating on the main thread.', result.broken)
