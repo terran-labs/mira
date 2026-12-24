@@ -56,19 +56,15 @@ export function overDeck(stone: THREE.BufferGeometry): THREE.BufferGeometry {
   return cut
 }
 
-/** One arch's detail levels, above the deck, as meshes to draw over the picture. Made at its first crossing, and kept as long as the stone. */
+/** One arch's detail levels, above the deck, as meshes to draw over the picture: each in place beside its own, hidden until `show`. Made once the stone is seated. */
 export class RingOver {
-  private readonly made = new Map<THREE.Mesh, THREE.Mesh>()
+  readonly meshes: readonly THREE.Mesh[]
 
-  /** The one for the level on show, in place beside it. The rest are hidden. */
-  show(lods: readonly THREE.Mesh[]): THREE.Mesh | null {
-    const lod = lods.find(mesh => mesh.visible)
-    for (const [of, mesh] of this.made) mesh.visible = of === lod
-    if (!lod) return null
-    let ring = this.made.get(lod)
-    if (!ring) {
-      ring = new THREE.Mesh(overDeck(lod.geometry), lod.material)
+  constructor(private readonly lods: readonly THREE.Mesh[]) {
+    this.meshes = lods.map(lod => {
+      const ring = new THREE.Mesh(overDeck(lod.geometry), lod.material)
       ring.name = 'world-arch-ring-over'
+      ring.visible = false
       // The stone casts its own shadow already, and is drawn wherever it is.
       ring.castShadow = false
       ring.receiveShadow = lod.receiveShadow
@@ -76,22 +72,26 @@ export class RingOver {
       ring.matrixAutoUpdate = ring.matrixWorldAutoUpdate = false
       ring.matrix.copy(lod.matrix)
       ring.matrixWorld.copy(lod.matrixWorld)
-      this.made.set(lod, ring)
       lod.parent?.add(ring)
-    }
-    return ring
+      return ring
+    })
+  }
+
+  /** The one for the level on show. The rest are hidden. */
+  show(): THREE.Mesh | null {
+    this.meshes.forEach((mesh, level) => { mesh.visible = this.lods[level].visible })
+    return this.meshes.find(mesh => mesh.visible) ?? null
   }
 
   /** The stone itself is on show again. */
   hide(): void {
-    for (const mesh of this.made.values()) mesh.visible = false
+    for (const mesh of this.meshes) mesh.visible = false
   }
 
   dispose(): void {
-    for (const ring of this.made.values()) {
+    for (const ring of this.meshes) {
       ring.removeFromParent()
       ring.geometry.dispose()
     }
-    this.made.clear()
   }
 }

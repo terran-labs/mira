@@ -136,7 +136,7 @@ export class WorldArch implements System {
   private stage: HeldScene | null = null
   /** The vehicle's draw order, from a crossing to the end of its dissolve. */
   private over: DrawnOver | null = null
-  /** The ring's stone over the far view, from a crossing to the end of its dissolve. */
+  /** The ring's stone for over the far view, seen from a crossing to the end of its dissolve. */
   private ring: RingOver | null = null
   /** The shade under the vehicle over the far view, for as long, and how much of it is left as that dissolves. */
   private shadow: CarShadow | null = null
@@ -290,6 +290,14 @@ export class WorldArch implements System {
     if (this.shadow) this.shadow.mesh.visible = false
   }
 
+  /**
+   * Cut from the stone as soon as it stands, which is while the world is entered or a vehicle is held:
+   * nobody drives in that frame. A crossing's far arch is cut in the step its ground comes in.
+   */
+  private ringOver(): RingOver | null {
+    return this.letDriveOn && this.arch ? (this.ring ??= new RingOver(this.arch.lods)) : null
+  }
+
   private carShadow(): CarShadow {
     if (!this.shadow) this.game.scene.add((this.shadow = new CarShadow()).mesh)
     return this.shadow
@@ -326,7 +334,7 @@ export class WorldArch implements System {
     if (!this.over) return
     const vehicle = this.options.vehicle?.(), raised = this.game.scene.children.filter(o => vehicle && o.visible && VEHICLE_PARTS.includes(o.name))
     if (vehicle) raised.push(vehicle.object)
-    const stone = this.letDriveOn && this.arch ? (this.ring ??= new RingOver()).show(this.arch.lods) : null
+    const stone = this.ringOver()?.show()
     if (stone) raised.push(stone)
     this.over.raise(raised)
   }
@@ -488,8 +496,16 @@ export class WorldArch implements System {
       // The far scene's own pipelines, drawn once into its picture while the world is covered.
       try { this.view.warm() } catch (error) { console.warn('World arch: far view warm failed', error) }
       yield* this.view.precompileMeshes()
-      if (this.letDriveOn) yield this.carShadow().mesh
+      yield* this.overPicture()
     }
+  }
+
+  /** What a driver who is let go sees over the picture beside the vehicle: its shade, and the ring at each detail level. */
+  private *overPicture(): Iterable<THREE.Mesh> {
+    const ring = this.ringOver()
+    if (!ring) return
+    yield this.carShadow().mesh
+    yield* ring.meshes
   }
 
   /**
@@ -511,7 +527,7 @@ export class WorldArch implements System {
     }
     if (this.arch) yield* this.arch.lods
     if (view) yield* view.precompileQualityMeshes()
-    if (view && this.shadow) yield this.shadow.mesh
+    if (view) yield* this.overPicture()
   }
 
   /** The side of the opening the camera is on. On the plane itself the side it had is kept. */
@@ -608,6 +624,7 @@ export class WorldArch implements System {
     this.blend = 1
     this.game.scene.add(arch.group)
     this.arch = arch
+    this.ringOver()
     const origin = { x: p[0], y: p[1], z: p[2], scale: 1 }
     for (const spec of arch.colliders) {
       // The description comes placed at the origin given.
