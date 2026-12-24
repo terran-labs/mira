@@ -7,9 +7,12 @@ import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from '../../src
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import * as people from '../../src/world/people'
 import * as sky from '../../src/world/sky/dayCycle'
+import * as solar from '../../src/world/sky/hourWhere'
 import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
 import { YETI_CAMP_FAMILY } from '../../src/world/yetiCamp'
 import * as fire from '../../src/world/yetiCamp/fire'
+import { createYetiSpeechCue } from '../../src/world/yetiCamp/language'
+import { onYetiPhrase, type YetiPhrase } from '../../src/world/yetiSpeech'
 
 const size = 2048, hearth = { x: size / 2 - 2, y: 15, z: 4 }
 const gathering = { seed: 526290, phase: 0, hearth, approach: { x: 1, z: 0 }, seats: [] }
@@ -44,6 +47,58 @@ describe('Glacial camp and residents', () => {
       member.dispose()
     }
     expect(game.add).not.toHaveBeenCalled()
+  })
+
+  it('speaks once from the visible jaw and stops when the speaker leaves the seat or disappears', () => {
+    const { ctx } = scene()
+    vi.spyOn(solar, 'hourWhere').mockReturnValue(20)
+    const seat = { ...hearth, x: hearth.x - 4 }
+    const pose = { ...seat, moving: false }
+    const mouth = { x: seat.x - size, y: seat.y + 1, z: seat.z }
+    let drawn = true, acting = false
+    const speech = { ...createYetiSpeechCue(), seed: gathering.seed, speaker: 0, slot: 1,
+      meaning: 'visitor' as const, elapsed: -.2, duration: .7 }
+    const family = residents(new THREE.Group(), { yeti: hearth, gathering: { ...gathering, seats: [seat] } })
+    Object.assign(family, {
+      shownSeconds: 10, residents: { yeti: [{ pose }] },
+      mouth(index: number, out: THREE.Vector3) {
+        out.set(mouth.x, mouth.y, mouth.z)
+        return drawn && index === speech.speaker
+      },
+    })
+    Object.defineProperty(family, 'speech', { get: () => acting ? speech : undefined })
+    const heard: YetiPhrase[] = [], stopped: number[] = []
+    const camp = YETI_CAMP_FAMILY.create(ctx, { glacial: family })
+    const off = onYetiPhrase({ phrase: p => heard.push({ ...p }), cancel: i => stopped.push(i) })
+    try {
+      acting = true
+      camp.update(1)
+      camp.update(1.1)
+      expect(heard).toHaveLength(1)
+      expect(heard[0]).toMatchObject({ ...mouth, speaker: 0, slot: speech.slot,
+        meaning: speech.meaning, elapsed: speech.elapsed })
+      drawn = false
+      camp.update(2)
+      expect(stopped).toEqual([0])
+      drawn = true
+      camp.update(3)
+      expect(heard).toHaveLength(1)
+      speech.slot++
+      camp.update(4)
+      expect(heard).toHaveLength(2)
+      pose.x = hearth.x
+      camp.update(5)
+      expect(stopped).toEqual([0, 0])
+      pose.x = seat.x
+      speech.slot++
+      camp.update(6)
+      acting = false
+      camp.update(7)
+      expect(stopped).toEqual([0, 0, 0])
+    } finally {
+      camp.dispose()
+      off()
+    }
   })
 
   it('shares the home across the seam, freezes on pause and hides without replacing warmed materials', () => {

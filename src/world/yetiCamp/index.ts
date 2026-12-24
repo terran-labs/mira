@@ -14,7 +14,7 @@ import { nightAmount, solarCoordinates, sunDirection, type Vec3 } from '../sky/s
 import { sunAzimuth, sunTilt } from '../sky/skyParams'
 import { isGlacialWorld } from '../terrain/glacialFlora/glacialPlacement'
 import { createCampFire } from './fire'
-import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph, yetiSpeechAt } from './language'
+import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './language'
 import { createCampObjects } from './objects'
 import { glacialDeclinationAt } from './sky'
 
@@ -60,7 +60,7 @@ export const YETI_CAMP_FAMILY: CastFamily = {
     const warm = { precompileMeshes: () => meshes, precompileQualityMeshes: () => meshes, dispose() {} }
     game.add?.(warm, 'Yeti camp warm-up')
 
-    const cue = createYetiSpeechCue()
+    const quiet = createYetiSpeechCue()
     const emit = createYetiSpeechEmitter()
     const mouth = new THREE.Vector3()
     const sun: Vec3 = [0, 0, 0]
@@ -86,7 +86,7 @@ export const YETI_CAMP_FAMILY: CastFamily = {
         if (camp.visible) {
           camp.visible = false
           fire.update(0, 0, 0, 1) // Also extinguish spill on materials outside this subtree.
-          emit(cue, null, 0)
+          emit(quiet, null, 0)
         }
         return
       }
@@ -108,13 +108,14 @@ export const YETI_CAMP_FAMILY: CastFamily = {
       fire.update(room, night, detail, look)
 
       const shown = family.shownSeconds
-      if (game.isPaused || !Number.isFinite(shown) || !family.group.visible) {
-        emit(cue, null, 0)
+      // The rig has already sampled this exchange for the hands and jaw.
+      const cue = family.speech
+      if (!cue || game.isPaused || !Number.isFinite(shown) || !family.group.visible) {
+        emit(quiet, null, 0)
         return
       }
       const weight = gatheringWeight(hourWhere(home.x, size, shown))
       if (weight <= 0) { emit(cue, null, 0); return }
-      yetiSpeechAt(seed, shown + plan.phase, cue)
       const one = family.residents.yeti[cue.speaker]
       const talking = one && !one.trip && !one.pose.moving &&
         atFire(plan, cue.speaker, one.pose.x, one.pose.z) && family.mouth(cue.speaker, mouth)
@@ -127,7 +128,7 @@ export const YETI_CAMP_FAMILY: CastFamily = {
       dispose() {
         if (disposed) return
         disposed = true
-        emit(cue, null, 0)
+        emit(quiet, null, 0)
         game.remove?.(warm, false)
         camp.removeFromParent()
         retire(camp)
