@@ -12,6 +12,7 @@ import { recipeIdForLook } from '../shared/recipes'
 import { installCrashReporting, installPerfReporting, recordRoomEntry, reportCrash, reportEvent, setReportContext } from './net/analytics'
 import { perfFacts } from './net/deviceFacts'
 import { levelNumber, qualityLevel } from './core/quality'
+import { fetchWorldPieces } from './world/terrain/worldPieces'
 import { physicsLoadEvents, setPhysicsRetryNotice } from './core/physicsWasm'
 import { PhysicsGate } from './core/physicsGate'
 import { initPhysics } from './core/physics'
@@ -225,6 +226,7 @@ async function main(): Promise<void> {
     if (covered) game.pause()
     else if (!pause.paused && !document.hidden) game.resume(true)
   }
+  shell.onWorldCard = recipe => { void fetchWorldPieces(recipe) }
   const forgeVisit = query.has('forge') && shell.openForgeLink(lobbyAddress)
   shell.onNewWorldForMe = createNewWorldForMe({ roomURL: room => universes.roomURL(room), navigate: navigateToUniverse, claim: createPublicWorld })
   if (lobbyTwinsEnabled()) {

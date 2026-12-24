@@ -51,6 +51,8 @@ import {
 } from './shape'
 import { coverFrame, cyberSolarArray, cyberSolarDelay, solarReach } from './solarTonneau'
 import type { CyberSkin } from './CyberSkin'
+import { loadCyberPieces } from './cyberPieces'
+import { PIECE_RETRY_MS } from '../../core/pieceRetry'
 
 function cyberAxlePair(axle: number, front: boolean, steerShare = 1): [WheelSpec, WheelSpec] {
   return [
@@ -476,6 +478,10 @@ export class Cyber extends Vehicle {
   private readonly fbSpinners: THREE.Group[] = []
   private skin: CyberSkin | null = null
   private skinReady = false
+  /** When to ask again for a body that could not be fetched (#1008); Infinity while there is nothing to ask for. */
+  private bodyRetryAt = Infinity
+  private bodyRetried = false
+  private readonly skinFactory?: SkinFactory
   private disposed = false
   private lastHeadOn: boolean | null = null
   private lastBrakes: boolean | null = null
@@ -670,6 +676,7 @@ export class Cyber extends Vehicle {
     this.fbBody = new THREE.MeshBasicMaterial()
     this.buildFallback()
     this.object.add(this.fallback)
+    this.skinFactory = skinFactory
     if (skinFactory) this.attachSkin(skinFactory)
     this.placeWheels(1)
   }
@@ -730,7 +737,23 @@ export class Cyber extends Vehicle {
       if (this.skin === skin) this.skin = null
       skin.object.removeFromParent()
       skin.dispose()
+      if (!this.disposed && !this.bodyRetried) this.bodyRetryAt = performance.now() + PIECE_RETRY_MS
     })
+  }
+
+  /**
+   * The stand-in shows because the body's files could not be fetched: ask again after a pause, and mount
+   * the body once they are here. Only what is drawn changes; the chassis, wheels and pose are the same.
+   */
+  private retryBody(): void {
+    if (performance.now() < this.bodyRetryAt) return
+    this.bodyRetryAt = Infinity
+    void loadCyberPieces(this.config).then(() => {
+      if (this.disposed || this.skin || !this.skinFactory) return
+      // The files are here, so a body that fails now has another fault, which asking again cannot mend.
+      this.bodyRetried = true
+      this.attachSkin(this.skinFactory)
+    }, () => { this.bodyRetryAt = performance.now() + PIECE_RETRY_MS })
   }
 
   private showBody(): void {
@@ -1515,6 +1538,7 @@ export class Cyber extends Vehicle {
 
   override update(dt: number, alpha: number): void {
     super.update(dt, alpha)
+    this.retryBody()
     this.showBody()
     if (!this.object.visible && !this.isLocal) return
     this.wheelAlpha = alpha

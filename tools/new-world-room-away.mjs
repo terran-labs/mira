@@ -1,10 +1,12 @@
 // A real drive of #1008: New World for Me with the room service away, then back.
 //
-//   node tools/new-world-room-away.mjs <folder for frames> [desktop|phone] [--built <dist>] [--all-away] [--biome <id>] [--vehicle <kind>]
+//   node tools/new-world-room-away.mjs <folder for frames> [desktop|phone] [--built <dist>] [--all-away] [--biome <id>] [--vehicle <kind>] [--switch <kind>] [--hang]
 //
 // --built serves a production build instead of the dev server: the only one to time an entry on.
 // --all-away stops the page's own server too once the card is open, so nothing answers: every
-// request the page still makes is listed, and the run ends in the world, alone.
+// request the page still makes is listed, and the run ends in the world, alone. --switch changes to a
+// truck there, whose body cannot be fetched. When everything is back, each missing piece must arrive.
+// --hang (with --built): the away room service takes the call and never answers, instead of refusing.
 // Name one size to run it alone: the two share nothing and can run side by side.
 //
 // It starts its own dev server with no room service behind it, opens a biome card, presses New
@@ -26,7 +28,7 @@ const out = resolve(process.argv[2] ?? join(tmpdir(), 'mira-1008-frames'))
 const flag = name => { const at = process.argv.indexOf(name); return at < 0 ? undefined : process.argv[at + 1] }
 const only = process.argv[3]?.startsWith('--') ? undefined : process.argv[3]
 const built = flag('--built'), allAway = process.argv.includes('--all-away')
-const biome = flag('--biome') ?? 'volcanic', vehicle = flag('--vehicle')
+const biome = flag('--biome') ?? 'volcanic', vehicle = flag('--vehicle'), switchTo = flag('--switch'), hang = process.argv.includes('--hang')
 assert.ok(!only || only === 'desktop' || only === 'phone', `unknown size: ${only}`)
 mkdirSync(out, { recursive: true })
 const freePort = () => new Promise((done, fail) => {
@@ -74,7 +76,7 @@ async function serveBuilt(port, roomPort) {
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname)
     if (/^\/(presence|public-worlds|public-rooms|e)$/.test(path)) {
       const up = request({ host: '127.0.0.1', port: roomPort, path: req.url, method: req.method, headers: req.headers }, back => { res.writeHead(back.statusCode, back.headers); back.pipe(res) })
-      up.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end() })
+      up.on('error', () => { if (hang) return; if (!res.headersSent) res.writeHead(502); res.end() })
       req.pipe(up)
       return
     }
@@ -89,7 +91,7 @@ async function serveBuilt(port, roomPort) {
       up.write(`${req.method} ${req.url} HTTP/1.1\r\n${req.rawHeaders.reduce((text, part, i) => text + part + (i % 2 ? '\r\n' : ': '), '')}\r\n`)
       up.write(head); up.pipe(socket); socket.pipe(up)
     })
-    up.on('error', () => socket.destroy()); socket.on('error', () => up.destroy())
+    up.on('error', () => { if (!hang) socket.destroy() }); socket.on('error', () => up.destroy())
   })
   await new Promise(done => server.listen(port, '127.0.0.1', done))
   return { stop: () => new Promise(done => { server.close(done); for (const socket of sockets) socket.destroy() }) }
@@ -138,6 +140,15 @@ try {
     // Once everything is away: what the page still asked for, and what the game said about it.
     let away = false
     const missed = new Map(), warnings = []
+    // What the page downloads, by stage: an idle lobby must not fetch a world's pieces, a card must.
+    let stage = 'start'
+    const downloads = { start: [], idle: [], card: [], entry: [] }
+    page.on('requestfinished', async req => {
+      const at = stage, path = new URL(req.url()).pathname
+      if (!/\.(js|ts|ktx2|glb|wasm)$/.test(path)) return
+      const size = await req.sizes().then(sizes => sizes.responseBodySize, () => 0)
+      downloads[at].push([path.split('/').at(-1), size])
+    })
     page.on('requestfailed', req => { if (away) { const path = new URL(req.url()).pathname; missed.set(path, (missed.get(path) ?? 0) + 1) } })
     page.on('console', message => { if (away && /warning|error/.test(message.type())) warnings.push(message.text().slice(0, 220)) })
     const press = selector => view.context.hasTouch ? page.locator(selector).first().tap() : page.locator(selector).first().click()
@@ -162,7 +173,10 @@ try {
       window.__toasts1008 = []
       shell.toast = (text, ...rest) => { window.__toasts1008.push(text); return toast(text, ...rest) }
     })
-    // Open the Fire card. The label can be suppressed on a narrow screen; its key twin is always there.
+    stage = 'idle'
+    await sleep(4000)
+    stage = 'card'
+    // Open the card. The label can be suppressed on a narrow screen; its key twin is always there.
     await page.evaluate(id => {
       const target = document.querySelector(`.galaxy-label[data-world="${id}"]:not(:disabled)`) ?? document.querySelector(`.galaxy-world-key[data-world="${id}"]`)
       target.disabled = false; target.click()
@@ -181,6 +195,12 @@ try {
     record(`${view.name}: card settles to no line about the list`, !/could not|try again|unavailable|failed|finding public/i.test(card.text), JSON.stringify(card.text.replace(/\s+/g, ' ').slice(0, 160)))
     record(`${view.name}: New World for Me is enabled`, !card.disabled && card.ariaDisabled !== 'true')
 
+    stage = 'entry'
+    console.log(`${view.name} downloads, idle lobby:`, JSON.stringify(downloads.idle), 'on opening the card:', JSON.stringify(downloads.card))
+    const early = /FireFlora|grove|ktx2|pbrTerrainPack|basis/
+    record(`${view.name}: an idle lobby fetches no world's pieces`, !downloads.idle.some(([name]) => early.test(name)))
+    if (biome === 'volcanic') record(`${view.name}: opening the card fetches that world's plants`, downloads.card.some(([name]) => /FireFlora/.test(name)))
+    record(`${view.name}: opening the card leaves the ground pack alone`, !downloads.card.some(([name]) => /ktx2|pbrTerrainPack|basis/.test(name)))
     if (allAway) {
       away = true
       await pages.stop(); pages = undefined
@@ -213,10 +233,20 @@ try {
     const driven = await state()
     const moved = Math.hypot(driven.at[0] - alone.at[0], driven.at[2] - alone.at[2])
     record(`${view.name}: the vehicle moves under input with no room`, view.context.hasTouch || moved > 1, `${moved.toFixed(1)} m`)
+    if (allAway && switchTo) {
+      await page.evaluate(kind => { window.mira.swapVehicle(kind) }, switchTo)
+      await sleep(4000)
+      const truck = await page.evaluate(() => ({ kind: window.mira.player.kind, body: window.mira.player.bodyReady }))
+      record(`${view.name}: with nothing there, a ${switchTo} is driven as its stand-in`, truck.kind === switchTo && truck.body === false, JSON.stringify(truck))
+    }
     // The vehicle may still be rolling. A move by the game would be a jump: sample its place
     // ten times a second from here to the end and look at the longest single step.
     await page.evaluate(hours => {
-      const track = window.__track1008 = { longest: 0, excess: 0, last: null, speed: 0, hours: [] }
+      const track = window.__track1008 = { gap: 0, longest: 0, excess: 0, last: null, speed: 0, hours: [] }
+      // The longest wait between two frames: what a piece arriving in view costs.
+      let drawn = performance.now()
+      const tick = () => { const at = performance.now(); track.gap = Math.max(track.gap, at - drawn); drawn = at; requestAnimationFrame(tick) }
+      requestAnimationFrame(tick)
       let sky
       let place
       // Only the dev server has the modules by name: the hour is read there.
@@ -248,11 +278,23 @@ try {
       }))
       await frame('3-everything-away')
       record(`${view.name}: the vehicle can be seen`, shown.meshes > 0, `${shown.kind}, ${shown.meshes} meshes`)
+      if (biome === 'volcanic') record(`${view.name}: the world has its plants with nothing there`, await page.evaluate(() => Boolean(window.mira.terrain.fireFlora)))
       record(`${view.name}: no error left on screen`, !/could not|try again|failed|unavailable|cannot be reached/i.test(shown.text))
       console.log(`${view.name} asked for with nothing there:`, JSON.stringify([...missed], null, 1))
       console.log(`${view.name} warnings:`, JSON.stringify([...new Set(warnings)], null, 1))
+      console.log(`${view.name} longest frame before anything came back: ${await page.evaluate(() => { const gap = window.__track1008.gap; window.__track1008.gap = 0; return Math.round(gap) })} ms`)
       // The page's server and the rooms come back; the player is still in the world.
+      away = false
       await startPages()
+      const back = Date.now()
+      const arrives = async (name, test) => {
+        const ok = await page.waitForFunction(test, null, { timeout: 40_000 }).then(() => true, () => false)
+        record(`${view.name}: ${name} arrives by itself`, ok, `${((Date.now() - back) / 1000).toFixed(1)} s after the server returned`)
+      }
+      if (switchTo) await arrives(`the ${switchTo}'s real body`, () => window.mira.player.bodyReady === true)
+      if (biome === 'alpine') await arrives('the detailed ground', () => window.__miraPbrRocksStats?.ready === true && window.__miraTerrainPbrState().active)
+      await sleep(1500)
+      console.log(`${view.name} longest frame while the pieces arrived: ${await page.evaluate(() => Math.round(window.__track1008.gap))} ms`)
     }
 
     // The room service comes back behind the player.

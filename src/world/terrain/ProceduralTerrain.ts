@@ -102,6 +102,8 @@ import { Trees } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
 import { buildSolidObstacleGrid, type SolidObstacleGrid } from './solidObstacleGrid'
 import { prefetchConiferPrep } from './conifers/coniferPrep'
+import { retryTerrainPbrPack } from './pbrTerrainPacks'
+import { PIECE_RETRY_MS } from '../../core/pieceRetry'
 import { coniferDeepCrowns } from './conifers/coniferForest'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
@@ -431,7 +433,7 @@ export class ProceduralTerrain implements Terrain {
           return mod
         }).catch(err => {
           if (this.fireFloraImport === job) this.fireFloraImport = undefined
-          this.fireFloraRetryAt = performance.now() + 5000
+          this.fireFloraRetryAt = performance.now() + PIECE_RETRY_MS
           console.warn('Fire flora module failed to load; will retry later', err)
           return undefined
         })
@@ -513,6 +515,7 @@ export class ProceduralTerrain implements Terrain {
           startFireFloraLoad()
           this.fireFlora?.update(dt, game.camera, seaLevel())
         }
+        if (this.data.settings.look === 2 && !game.isPreEntry?.() && !isCoveredIdle()) retryTerrainPbrPack('alpine')
       },
     }, 'Terrain and collider')
     this.followCamera = () => {

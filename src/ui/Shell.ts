@@ -379,6 +379,8 @@ export class Shell implements System {
   selectedFreshAlpine = false
   private alpineSwitchRoom?: string
   onPreconnect?: (galaxyId: string) => void
+  /** A world's card opened in the lobby: fetch the late pieces that world needs, ahead of entry (#1008). */
+  onWorldCard?: (recipe: RecipeId) => void
   onCancelPreconnect?: () => void
   onLeaveWorld?: () => void
   onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }) => boolean
@@ -3836,6 +3838,7 @@ export class Shell implements System {
   /** `tapped`: a pointer tap on the globe itself, whose first card reveal may wait for the globe to clear the card (#747). */
   private activateGalaxyWorld(world: GalaxyWorld, opener?: HTMLElement, tapped = false): void {
     const recipe = cleanRecipeId(world.recipe)
+    if (recipe) this.onWorldCard?.(recipe)
     if (recipe && world.id === recipe && this.biomeBanner && this.publicDirectoryVisible()) {
       this.closePlanetDetails()
       if (this.selectedBiome?.recipe !== recipe) {

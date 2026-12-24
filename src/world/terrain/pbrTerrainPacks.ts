@@ -6,6 +6,7 @@ import {
 import { defineParam, params } from '../../../shared/params'
 import { onFieldSwitches } from '../../core/fieldSwitches'
 import { flashSwitches } from '../../core/flashSwitches'
+import { PIECE_RETRY_MS } from '../../core/pieceRetry'
 import { resolvedQualityProfile } from '../../core/quality'
 import type { GroundNode } from './material'
 import { shadeAt } from './seamShift'
@@ -122,8 +123,13 @@ interface PackRuntime {
   loadedTexture: THREE.CompressedArrayTexture | null
   version: number
   failed: boolean
+  /** When a failed pack may be asked for again; Infinity for one this device cannot use. */
+  retryAt: number
   stats: TerrainPbrPackStats | null
 }
+
+/** A pack that arrived but could not be decoded here. Downloading it again would not help. */
+export class TerrainPackUnusable extends Error {}
 
 const placeholderPack = createPlaceholderPack()
 const runtimes = new Map<TerrainPbrPackId, PackRuntime>()
@@ -144,6 +150,7 @@ function runtimeFor(packId: TerrainPbrPackId): PackRuntime {
       loadedTexture: null,
       version: 0,
       failed: false,
+      retryAt: Infinity,
       stats: null,
     }
     runtimes.set(packId, rt)
@@ -220,9 +227,24 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
   const tier: 'mobile' | 'desktop' = resolvedQualityProfile() === 'mobile' ? 'mobile' : 'desktop'
   if (rt.loadedTexture && rt.activeTier === tier) return Promise.resolve()
   if (rt.activeLoad && rt.activeTier === tier) return rt.activeLoad
+  return loadPack(packId, tier, activeRenderer)
+}
 
+/**
+ * Ask again for a pack whose download failed (#1008), after a pause. The ground keeps its procedural
+ * look meanwhile and takes the pack when it arrives. Called while the player is in the pack's world,
+ * so leaving that world ends the asking. A pack that arrived and could not be decoded stays off.
+ */
+export function retryTerrainPbrPack(packId: TerrainPbrPackId = 'alpine'): void {
+  const rt = runtimes.get(packId)
+  if (!rt?.failed || rt.activeLoad || !activeRenderer || performance.now() < rt.retryAt) return
+  if (flashSwitches.pbrRocks0 || terrainPbrRocks.value <= 0.5) return
+  void loadPack(packId, resolvedQualityProfile() === 'mobile' ? 'mobile' : 'desktop', activeRenderer)
+}
+
+function loadPack(packId: TerrainPbrPackId, tier: 'mobile' | 'desktop', renderer: THREE.WebGPURenderer): Promise<void> {
+  const rt = runtimeFor(packId)
   rt.activeTier = tier
-  const renderer = activeRenderer
   const stats: TerrainPbrPackStats = {
     packId,
     tier,
@@ -271,13 +293,20 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
       stats.format = Number(tex.format)
       stats.ready = true
       console.info('[terrainPbr]', JSON.stringify(stats))
+      if (rt.failed) {
+        rt.failed = false
+        notifyStateChange()
+      }
       for (const fn of readyListeners) fn(packId)
     } catch (err) {
       stats.failed = true
       stats.error = String(err)
+      const first = !rt.failed
       rt.failed = true
+      rt.retryAt = err instanceof TerrainPackUnusable ? Infinity : performance.now() + PIECE_RETRY_MS
       rt.activeLoad = null
       rt.activeTier = null
+      if (!first) return
       console.warn(`Mira terrain PBR pack "${packId}" failed; falling back to procedural:`, err)
       notifyStateChange()
     }

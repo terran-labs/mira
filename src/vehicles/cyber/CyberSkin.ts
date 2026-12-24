@@ -30,13 +30,14 @@ import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, cyberArches, cyberMaxHubY, typ
 import type { CyberThrusterMode } from './Cyber'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { CyberLinkages } from './cyberLinkages'
+import { loadCyberPieces } from './cyberPieces'
 import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
 import { trimTint } from '../skins/trimTint'
 import { markRideInterior } from '../effects/rideVisibility'
 import { meshToHubMatrix, treadPoints, treadReach as reachOf } from '../skins/treadReach'
 import { buildAeroWheel, buildBajaWheel, buildTrackPod, sampleTrackLoop, type BuiltWheelCorner } from './cyberWheels'
 import {
-  loadTrackPod, TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
+  TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
   mountTrackPodCorner, updateTrackPodScroll, type TrackPodHandle,
 } from '../trackPod'
 
@@ -434,10 +435,7 @@ export class CyberSkin implements BuggySkin {
     this.setLights(false, false)
 
     if (typeof window !== 'undefined') {
-      this.ready = Promise.all([
-        import('./stockBase').then(module => module.loadCyberShape(config)),
-        config === CYBER_CONFIG.tracks ? loadTrackPod() : null,
-      ]).then(([[base, delta, wheels], pod]) => {
+      this.ready = loadCyberPieces(config).then(([[base, delta, wheels], pod]) => {
         if (this.disposed) return
         const wheelScene = pod ?? wheels
         if (!wheelScene) throw new Error('Cyber configuration is missing its running gear')

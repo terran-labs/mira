@@ -1,3 +1,4 @@
+import { PIECE_RETRY_MS } from '../../../core/pieceRetry'
 import type { Camera, Mesh, Scene } from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
@@ -69,7 +70,7 @@ export class MireFlora implements System {
     }).catch(err => {
       if (revision === this.revision) {
         this.ready = true
-        this.retryAt = performance.now() + 5000
+        this.retryAt = performance.now() + PIECE_RETRY_MS
       }
       console.warn('Mire flora module failed to load; will retry later', err)
     })

@@ -1,8 +1,8 @@
 import * as THREE from 'three/webgpu'
 import alpine512Url from '../../assets/terrain/alpine-512.ktx2?url'
 import alpine1kUrl from '../../assets/terrain/alpine-1k.ktx2?url'
-import type { TerrainPbrPackId } from './pbrTerrainPacks'
-import { getSharedKtx2Loader } from './sharedKtx2Loader'
+import { TerrainPackUnusable, type TerrainPbrPackId } from './pbrTerrainPacks'
+import { disposeSharedKtx2Loader, getSharedKtx2Loader } from './sharedKtx2Loader'
 
 export interface TerrainPbrPackUrls {
   readonly mobileUrl: string
@@ -43,13 +43,22 @@ export async function fetchAndTranscodeTerrainPack(
   const loader = getSharedKtx2Loader(renderer)
 
   const tStart = performance.now()
-  const resp = await fetch(fullUrl)
-  if (!resp.ok) throw new Error(`KTX2 terrain pack ${pathname} returned ${resp.status}`)
-  const buf = await resp.arrayBuffer()
+  const download = async () => {
+    const resp = await fetch(fullUrl)
+    if (!resp.ok) throw new Error(`KTX2 terrain pack ${pathname} returned ${resp.status}`)
+    return resp.arrayBuffer()
+  }
+  // The decoder is two files of its own. KTX2Loader keeps a failed download of them for good, so a
+  // loader that could not get them is thrown away and the next try starts with a new one (#1008).
+  const [buf] = await Promise.all([download(), loader.init()]).catch(error => {
+    disposeSharedKtx2Loader()
+    throw error
+  })
   const wireBytes = buf.byteLength
   const tFetch = performance.now()
   const texture = await new Promise<THREE.CompressedArrayTexture>((resolve, reject) => {
-    loader.parse(buf, (t) => resolve(t as THREE.CompressedArrayTexture), reject)
+    loader.parse(buf, (t) => resolve(t as THREE.CompressedArrayTexture),
+      error => reject(new TerrainPackUnusable(`KTX2 terrain pack ${pathname} could not be decoded: ${String(error)}`)))
   })
   const tDone = performance.now()
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping

@@ -39,6 +39,7 @@
  * Nothing here moves the truck except forces (AGENTS.md: nothing but physics moves a player).
  */
 import * as THREE from 'three/webgpu'
+import { PIECE_RETRY_MS } from '../../core/pieceRetry'
 import type { Game } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../core/physics'
 import { RayCaster, ShapeCaster } from '../rayCast'
@@ -341,7 +342,9 @@ export class Omega extends Vehicle {
   private lastNight = NaN
   private lastHeadDrl = NaN
   /** Settles true once the sculpted meshes are mounted, false if they could not be (the box build stays). */
-  private readonly sculpting: Promise<boolean>
+  private sculpting: Promise<boolean>
+  /** When to ask again for a body that could not be fetched (#1008); Infinity while there is nothing to ask for. */
+  private bodyRetryAt = Infinity
   private gone = false
 
   constructor(game: Game, terrain: Terrain, position: THREE.Vector3, heading = 0, config = 0) {
@@ -458,25 +461,41 @@ export class Omega extends Vehicle {
       if (this.linkage) this.linkage.object.visible = next === 0
     })
     this.placeWheels(1)
-    this.sculpting = typeof window === 'undefined'
-      ? Promise.resolve(false)
-      : Promise.all([
-        import('./stockBase').then(module => module.loadOmegaShape(build.id)),
-        build.gear === 'tracks'
-          ? loadTrackPod('compact').catch(err => {
-            console.warn('Shared track pod could not be built; keeping fallback pod', err)
-            return null
-          })
-          : Promise.resolve(null),
-      ]).then(([[baseScene, deltaScene], pod]) => {
-        if (this.gone) return false
-        // The mount validates required nodes before replacing the fallback.
-        this.mountSculpted(baseScene, pod ?? undefined, deltaScene)
-        return true
-      }).catch(err => {
-        console.warn('Omega mesh failed to load or mount; keeping the box build', err)
-        return false
-      })
+    this.sculpting = typeof window === 'undefined' ? Promise.resolve(false) : this.sculpt()
+  }
+
+  /** Fetch the sculpted body and mount it over the box build; false if the box build stays. */
+  private async sculpt(): Promise<boolean> {
+    const fetched = await Promise.all([
+      import('./stockBase').then(module => module.loadOmegaShape(this.build.id)),
+      this.build.gear === 'tracks'
+        ? loadTrackPod('compact').catch(err => {
+          console.warn('Shared track pod could not be built; keeping fallback pod', err)
+          return null
+        })
+        : null,
+    ]).catch(err => {
+      console.warn('Omega mesh could not be fetched; keeping the box build and asking again', err)
+      this.bodyRetryAt = performance.now() + PIECE_RETRY_MS
+      return null
+    })
+    if (!fetched || this.gone) return false
+    const [[baseScene, deltaScene], pod] = fetched
+    try {
+      // The mount validates required nodes before replacing the fallback.
+      this.mountSculpted(baseScene, pod ?? undefined, deltaScene)
+      return true
+    } catch (err) {
+      console.warn('Omega mesh failed to mount; keeping the box build', err)
+      return false
+    }
+  }
+
+  /** The box build shows because the body's files could not be fetched: ask again after a pause. Only what is drawn changes. */
+  private retryBody(): void {
+    if (performance.now() < this.bodyRetryAt) return
+    this.bodyRetryAt = Infinity
+    this.sculpting = this.sculpt()
   }
 
   private attachFallbackShowroom(): (reason?: 'remount') => void {
@@ -1296,6 +1315,7 @@ export class Omega extends Vehicle {
 
   override update(dt: number, alpha: number): void {
     super.update(dt, alpha)
+    this.retryBody()
     if (!this.object.visible && !this.isLocal) return
     this.wheelAlpha = alpha
     this.placeWheels(alpha)
