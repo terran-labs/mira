@@ -343,10 +343,11 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
       root.visible = distance < (range * reach) ** 2
       root.userData.level = distance > (mid * reach) ** 2 || !close && distance > (near * reach) ** 2 ? 2
         : distance > (near * reach) ** 2 ? 1 : 0
-      if (!root.visible) { hideShield(animal); animal.eased = false; continue }
-      if (!paused) syncShield(animal, state, dt, simTime, vehicles, mobile || distance > 40 * 40)
+      // Placed whether or not it is drawn, so it is in the same place for every player and tool.
       root.position.set(state.x, state.y, state.z)
       root.rotation.set(0, state.yaw, state.slope, 'YZX')
+      if (!root.visible) { hideShield(animal); animal.eased = false; continue }
+      if (!paused) syncShield(animal, state, dt, simTime, vehicles, mobile || distance > 40 * 40)
       // The body's own numbers are exact; only the glance and the peek are eased, so a look
       // that begins or ends never snaps.
       drawn.roll = state.roll; drawn.stride = state.stride; drawn.trot = state.trot; drawn.stand = state.stand; drawn.blink = state.blink
@@ -395,10 +396,10 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
       root.visible = distance < (range * 1.5 * reach) ** 2
       root.userData.level = distance > (mid * 1.6 * reach) ** 2 || !close && distance > (near * 1.5 * reach) ** 2 ? 2
         : distance > (near * 1.5 * reach) ** 2 ? 1 : 0
-      if (!root.visible) { hideShield(animal); continue }
-      if (!paused) syncShield(animal, state, dt, simTime, vehicles, mobile || distance > 50 * 50)
       root.position.set(state.x, state.y, state.z)
       root.rotation.set(0, state.yaw, state.slope * (1 - .5 * Math.abs(state.bank)), 'YZX')
+      if (!root.visible) { hideShield(animal); continue }
+      if (!paused) syncShield(animal, state, dt, simTime, vehicles, mobile || distance > 50 * 50)
       drawn.ripple = state.ripple; drawn.amplitude = state.amplitude; drawn.bank = state.bank
       drawn.settle = state.settle; drawn.look = state.look; drawn.blink = state.blink
       animal.model.pose(drawn)
