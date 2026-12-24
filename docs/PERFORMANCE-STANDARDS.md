@@ -558,10 +558,11 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   body and the body of every truck already in the room, waiting up to 8 seconds
   (`src/vehicles/unseenBody.ts`). A Behemoth or Leviathan first met later is fetched in play, and its
   body mounts only while the truck cannot be seen (`Vehicle.whenUnseen`,
-  `tests/vehicles2/unseen-body-mount-1025.test.ts`): a player who changes truck, whether you or someone
-  else in the room, keeps the one they have until the new one is whole, for at most 8 seconds (#1092,
+  `tests/vehicles2/unseen-body-mount-1025.test.ts`): a player who changes truck keeps the one they have
+  until the new one is whole. Your own switch waits as long as the file takes. In your view of the room,
+  another player's old truck gives way after at most 8 seconds, to the new truck's generated build (#1092,
   `tests/net/keep-truck-until-body-1092.test.ts`). Someone who has just arrived is not drawn until their
-  truck's body is ready, within the same limit.
+  truck's body is ready, for at most the same 8 seconds.
   Measured on a Pixel 11 Pro in Chrome, Alpine, Medium with Auto, 24 December 2026: around the player's
   own first switch the longest frame was 50 to 63 ms, against 39 to 49 ms when the body mounted in view,
   and no shader or pipeline was built (`b35fa2175` against `f68fc3fda`, results on #1025).
