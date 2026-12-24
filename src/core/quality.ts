@@ -571,6 +571,15 @@ export function reportLoading(phase: LoadProgress['phase'], progress: number) {
 // ---------------------------------------------------------------------------------------
 
 /** Automatic quality. Off keeps each level's fixed budget; only the load crash fallback remains. */
+/**
+ * An experiment (#878): act on the first thermal step instead of waiting for the third. With it
+ * on, a status rising to THERMAL_EARLY_AT sheds one step of the current ladder and holds climbs
+ * while it stays there, so the device may never reach the point where it slows itself. Off until
+ * a matched pair of phone runs says it helps; with it off the governor is unchanged.
+ */
+export const thermalEarly = defineParam({ id: 'gfx.thermalEarly', label: 'Ease quality at the first sign of heat (experiment)', group: 'Graphics', scope: 'client', default: false })
+/** The status the experiment acts at: Android's "light", iPhone's "fair" (#878). */
+export const THERMAL_EARLY_AT = 1
 export const autoQuality = defineParam({ id: 'gfx.auto', label: 'Automatic quality', group: 'Graphics', scope: 'client', default: true })
 /** Optional 60 FPS power-saver cap. Off by default so native refresh rates (such as 120 Hz ProMotion) run unrestricted. */
 export const fpsCap60 = defineParam({ id: 'gfx.cap60', label: '60 FPS power saver', group: 'Graphics', scope: 'client', default: false, hidden: true })
@@ -1093,11 +1102,17 @@ export class QualityGovernor {
   thermal = 0
   /** Level drops taken on thermal evidence this session, for diagnostics and tests. */
   thermalDrops = 0
+  /**
+   * The experiment (#878): the step shed on first warming. While the device stays warm the
+   * governor does not climb back past it at that level, or good frame times would undo the
+   * shed within one climb wait. Forgotten when the device cools.
+   */
+  private earlyFloor: { level: QualityLevel; rung: number } | null = null
   /** Latest host thermal headroom forecast (0..1+, NaN when unavailable). */
   thermalHeadroom = Number.NaN
   /** Whether host thermal status or predictive headroom currently holds climbs and boosts. */
   private get thermallyWarm(): boolean {
-    return this.thermal >= GOVERNOR.thermalHoldAt
+    return this.thermal >= (thermalEarly.value ? THERMAL_EARLY_AT : GOVERNOR.thermalHoldAt)
       || (Number.isFinite(this.thermalHeadroom) && this.thermalHeadroom >= GOVERNOR.thermalHeadroomHoldAt)
   }
   /**
@@ -1127,6 +1142,16 @@ export class QualityGovernor {
     if (!Number.isFinite(status)) return null
     const before = this.thermal
     this.thermal = Math.max(0, Math.round(status))
+    // The experiment (#878): on first warming, shed one step of this level's ladder, whatever
+    // the frame times say. Level changes stay with the rule below, so a pinned level is safe.
+    if (thermalEarly.value && this.auto && before < THERMAL_EARLY_AT && this.thermal >= THERMAL_EARLY_AT
+      && this.thermal < GOVERNOR.thermalDropAt && this.rung < this.ladder.length - 1) {
+      this.probe = null; this.changes++; this.calibrating = false
+      this.rung++
+      this.earlyFloor = { level: this.level, rung: this.rung }
+      return this.change('thermal')
+    }
+    if (this.thermal < THERMAL_EARLY_AT) this.earlyFloor = null
     if (!this.auto || this.levelPinned || this.level === 0) return null
     if (this.thermal < GOVERNOR.thermalDropAt || this.thermal <= before) return null
     const from = this.settings
@@ -1432,6 +1457,7 @@ export class QualityGovernor {
     }
 
     if (this.rung > 0) {
+      if (thermalEarly.value && this.earlyFloor?.level === this.level && this.rung <= this.earlyFloor.rung) return null
       const next = this.ladder[this.rung - 1]
       if (this.thermallyWarm) {
         if ((next.terrainRadius ?? 0) > (cur.terrainRadius ?? 0)) return null

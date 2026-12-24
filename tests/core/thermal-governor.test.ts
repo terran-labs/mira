@@ -3,7 +3,8 @@
 // moved. Recovery is left to the frame-time rules once the status falls below the hold, so the
 // usual climb waits are the hysteresis. Thresholds come from GOVERNOR.
 import { describe, expect, it } from 'vitest'
-import { GOVERNOR, QualityGovernor, type QualityLevel } from '../../src/core/quality'
+import { GOVERNOR, QualityGovernor, THERMAL_EARLY_AT, thermalEarly, type QualityLevel } from '../../src/core/quality'
+import { params } from '../../shared/params'
 
 const at = (level: QualityLevel, pinned = false) => new QualityGovernor({ level, auto: true, levelPinned: pinned, devicePixelRatio: 1, resolution: 1 })
 
@@ -206,4 +207,54 @@ describe('thermalHeadroom 11 s finite cache and native frame-rate voting', () =>
       else (globalThis as { window?: unknown }).window = prevWindow
     }
   })
+})
+
+// Easing at the first sign of heat (#878, an experiment). The bugs these would catch: the
+// experiment changing anything while it is off, shedding again on every repeat of the same
+// status until the picture is mush, and running off the end of the ladder.
+describe('easing at the first thermal step', () => {
+  const on = (run: () => void) => { params.set(thermalEarly.def.id, true); try { run() } finally { params.set(thermalEarly.def.id, false) } }
+
+  it('is off by default, and then the first step changes nothing', () => {
+    expect(thermalEarly.def.default).toBe(false)
+    const g = new QualityGovernor({ level: 2, devicePixelRatio: 2, maxRatio: 1.5 }), key = g.key
+    expect(g.noteThermal(THERMAL_EARLY_AT)).toBeNull()
+    expect(g.key).toBe(key)
+    expect(g.climbWaitMs()).not.toBeNull()
+  })
+
+  it('sheds one step once on first warming, keeps it while warm, and frees it when the device cools', () => on(() => {
+    const g = new QualityGovernor({ level: 2, devicePixelRatio: 2, maxRatio: 1.5 })
+    const rung = g.rung
+    const change = g.noteThermal(THERMAL_EARLY_AT)
+    expect(change?.reason).toBe('thermal')
+    expect(g.level).toBe(2)
+    expect(g.rung).toBe(rung + 1)
+    // Good frame times do not win the step back while the device is still warm.
+    expect(g.climbWaitMs()).toBeNull()
+    for (let i = 0; i < 4000; i++) g.sample(10, true)
+    expect(g.rung).toBe(rung + 1)
+    // The same status, or the next one short of a drop, is not shed again.
+    expect(g.noteThermal(THERMAL_EARLY_AT)).toBeNull()
+    expect(g.noteThermal(GOVERNOR.thermalHoldAt)).toBeNull()
+    expect(g.rung).toBe(rung + 1)
+    g.noteThermal(0)
+    expect(g.climbWaitMs()).not.toBeNull()
+  }))
+
+  it('leaves the drop at the severe step as it was', () => on(() => {
+    const g = at(3)
+    expect(g.noteThermal(GOVERNOR.thermalDropAt)?.level).toBe(2)
+    expect(g.thermalDrops).toBe(1)
+  }))
+
+  it('does nothing with automation off or with nothing left to shed', () => on(() => {
+    const off = at(3); off.setAuto(false)
+    expect(off.noteThermal(THERMAL_EARLY_AT)).toBeNull()
+    const g = new QualityGovernor({ level: 1, devicePixelRatio: 2, maxRatio: 1.5 })
+    for (let i = 0; i < 40; i++) { g.noteThermal(0); g.noteThermal(THERMAL_EARLY_AT) }
+    expect(g.noteThermal(0)).toBeNull()
+    expect(g.noteThermal(THERMAL_EARLY_AT)).toBeNull()
+    expect(g.level).toBe(1)
+  }))
 })
