@@ -111,7 +111,7 @@ describe('an arrival that is not the first, or that names its hour, leaves the s
     welcome(): Extract<ServerMessage, { type: 'welcome' }> { return this.json.find(m => m.type === 'welcome') as never }
   }
   const hello = (name: string, world: Record<string, number>) =>
-    JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, params: world })
+    JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, largeWelcome: true, name, params: world })
 
   it('the room keeps the first player\'s clock when a second arrives with another', () => {
     const room = new Room('daylight', { now: () => now * 1000 })
