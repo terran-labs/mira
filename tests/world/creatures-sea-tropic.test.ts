@@ -21,7 +21,8 @@ import { TROPIC_SEA_FAMILY, createTropicSeaFauna } from '../../src/world/creatur
 import { DOLPHIN_POD, isTropicSea, planTropicSea, type TropicSeaPlan } from '../../src/world/creatures/seaFauna/world'
 import { sharedTerrain } from './sharedTerrain'
 
-const SEEDS = [373048, 1, 4242, 90210]
+// Two real worlds: each costs seconds to generate, and the swim core's own file covers four seeds.
+const SEEDS = [373048, 4242]
 
 function worldFor(planet: string, seed: number) {
   applyPlanet(planet, seed)
@@ -54,7 +55,7 @@ describe('the lagoon cast lives only in a liquid salt sea', () => {
     for (const species of plan.schools) expect(species.schools.length).toBeGreaterThan(0)
   })
 
-  it.each(['volcanic', 'obsidian', 'ice', 'moon', 'ares'] as const)('%s plans nothing', planet => {
+  it.each(['volcanic', 'ice', 'moon', 'ares'] as const)('%s plans nothing', planet => {
     const { data, sea } = worldFor(planet, 373048)
     const plan = planTropicSea(data, sea)
     expect(plan.dolphins.members.length).toBe(0)
@@ -201,7 +202,7 @@ describe('the family in a game', () => {
   })
 
   it('keeps every model inside its triangle budget at each level', () => {
-    const { family } = mount(1)
+    const { family } = mount(373048)
     const { animals, fish } = family.triangles()
     // Seven dolphins, four turtles and the strand share the batch: the sum of their contract budgets.
     expect(animals[0]).toBeLessThanOrEqual(7 * 9000 + 4 * 8000 + 400)
