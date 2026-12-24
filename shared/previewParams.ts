@@ -1205,6 +1205,8 @@ export const weatherSynoptic = defineParam<number>({
  * One weather for every player and every graphics level (#954, src/world/weather/weatherState.ts): the weather map is one
  * size whatever the level draws, a change in play is built a slice a frame, and cloud drifts on the
  * room's clock. 0 is the weather as it was.
+ * It does not give every player the same sky with the older cloud looks (post.cloudLook 0 and 1): their clouds drift
+ * together but change shape on each player's own clock.
  */
 export const weatherShared = defineParam<number>({
   id: 'weather.shared', label: 'One weather for every player and level (preview)', group: 'Weather', scope: 'world',
