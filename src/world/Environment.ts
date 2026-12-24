@@ -925,6 +925,8 @@ export function createEnvironment(
     sky: cloudSky,
     weatherMap,
   }
+  // The painted deck (sky.paintedDeck, issue 954) draws the same deck from the same sky where no level marches it.
+  sky.paintedDeck.source = { clouds, sunDirection, lightDirection, sunColor, horizonColor }
 
   // Rebind live shader texture nodes whenever weatherMap upgrades 128 -> 256 so neither
   // cloudShadow nor atmoNodes can submit a deferred-disposed DataTexture.
