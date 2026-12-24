@@ -8,12 +8,15 @@
  *  - The reeds stay under the tallest plant a vehicle may pass through with no collider, and are the
  *    only Mire plant let past the ground cover's own height cap. They keep a cheaper shape for the
  *    distance and stand only along the water.
+ *  - The sedge tussocks keep the cover's own height cap, draw a far cheaper shape in the distance and
+ *    stop at the top of their band. A failure means a shore view that costs many times its budget,
+ *    or a plant a vehicle should have met standing in its way.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { mireReedHeight, mireWetland } from '../../shared/previewParams'
 import { applyPlanet } from '../../src/world/planets'
-import { FLORA, MIRE_REED_BAND, MIRE_REED_SLOTS, type Ground, type Plant } from '../../src/world/terrain/flora'
+import { FLORA, MIRE_REED_BAND, MIRE_REED_SLOTS, MIRE_TUSSOCK_BAND, MIRE_TUSSOCK_SLOTS, type Ground, type Plant } from '../../src/world/terrain/flora'
 import { layerShapes } from '../../src/world/terrain/groundcover'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { seaLevel } from '../../src/world/seaLevel'
@@ -44,7 +47,7 @@ describe('the Mire wetland look (#919)', () => {
     applyPlanet('swamp', 373048, { source: 'preset' })
     params.set(mireWetland.def.id, 1, 'preset')
     const layers = FLORA[8].layers(100)
-    expect(layers.length).toBe(5)
+    expect(layers.length).toBe(6)
     const beds = layers[4]
     expect(beds.n).toBe(MIRE_REED_SLOTS)
     const [shape] = layerShapes(beds)
@@ -80,6 +83,34 @@ describe('the Mire wetland look (#919)', () => {
     const layers = FLORA[8].layers(100)
     expect(layers[4].heightCap).toBeLessThanOrEqual(1)
     // Grass and flowers keep the cover's own cap: the reeds are the one exception.
-    for (const other of layers.slice(0, 4)) expect(other.heightCap).toBeUndefined()
+    for (const other of [...layers.slice(0, 4), layers[5]]) expect(other.heightCap).toBeUndefined()
+  })
+
+  it('adds one layer of sedge tussocks with a far cheaper shape, ending at the top of its band', () => {
+    applyPlanet('swamp', 373048, { source: 'preset' })
+    params.set(mireWetland.def.id, 1, 'preset')
+    const stands = FLORA[8].layers(100)[5]
+    expect(stands.n).toBe(MIRE_TUSSOCK_SLOTS)
+    const [shape] = layerShapes(stands)
+    expect(shape.far).toBeDefined()
+    expect(triangles(shape.far!)).toBeLessThan(triangles(shape.geometry) * 0.2)
+    const out: Plant = { scale: 0, r: 1, g: 1, b: 1, lx: 0, lz: 0, shape: 0 }
+    const ground = (rise: number): Ground => ({
+      x: 0, z: 0, y: seaLevel() + rise, patch: 0.5, region: 0.5, rock: 0, flow: 1, clumpD: 0, clump: 0.5, outX: 1, outZ: 0, treeLine: 100, pocket: 0.9,
+    })
+    let grown = 0
+    for (let h = 0; h < 4000; h++) {
+      const hash = (h * 2654435761) >>> 0
+      out.scale = 0
+      stands.grow(ground(1.5), hash, out)
+      expect(Number.isFinite(out.scale)).toBe(true)
+      if (out.scale > 0) grown++
+      out.scale = 0
+      stands.grow(ground(MIRE_TUSSOCK_BAND.top + 0.5), hash, out)
+      expect(out.scale).toBe(0)
+    }
+    // Inside a stand some cells hold a tussock and some are bare mud.
+    expect(grown).toBeGreaterThan(400)
+    expect(grown).toBeLessThan(3600)
   })
 })

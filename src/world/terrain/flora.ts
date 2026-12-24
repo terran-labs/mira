@@ -1080,9 +1080,9 @@ export function reedBed(far = false): THREE.BufferGeometry {
   const foot = C(0x241d13), mid = C(0x3e4a1c), tip = C(0x857f42), head = C(0x3e2614)
   // Last year's leaves keep their own colour whatever the plant's tint.
   const dead = C(0x7d6c48), deadTip = C(0xab9a70)
-  const leaves = far ? 3 : 7, w = far ? 0.021 : 0.011
+  const leaves = far ? 3 : 7, w = far ? 0.029 : 0.0155
   for (let t = 0; t < 3; t++) {
-    const at = t * 2.1 + 0.4, out = 0.1 + 0.24 * r01(t + 1, 41)
+    const at = t * 2.1 + 0.4, out = 0.15 + 0.25 * r01(t + 1, 41)
     const tx = Math.cos(at) * out, tz = Math.sin(at) * out
     b.blade(tx, tz)
     for (let i = 0; i < leaves; i++) {
@@ -1107,6 +1107,136 @@ export function reedBed(far = false): THREE.BufferGeometry {
     ribbon(b, [tx, REED_FOOT, tz], [tx + 0.02, sway, tz], w * 0.5, w * 0.45, foot, mid, 0, 0.8)
     if (far) ribbon(b, [tx + 0.02, sway, tz], [tx + 0.024, h, tz], w * 0.8, w * 0.7, head, head, 0.8, 0.95)
     else stem(b, [[tx + 0.02, sway, tz], [tx + 0.024, h, tz]], w * 1.3, w, head, head, { s0: 0.8, s1: 0.95 })
+  }
+  return b.build()
+}
+
+/** A point `out` metres from a plant's middle along the unit direction (ox, oz), `side` metres across it, at height `y`. */
+const along = (ox: number, oz: number, out: number, y: number, side = 0): number[] => [ox * out - oz * side, y, oz * out + ox * side]
+
+/**
+ * A leaf that starts at a point, is widest partway along and ends at a point, bent at every
+ * place in `spine` (each [metres out, height, half width]): two triangles for the first bend
+ * and two more for each one after. `c` and `s` give the colour and sway at the foot, at each
+ * bend and at the tip.
+ */
+function archedLeaf(b: Builder, ox: number, oz: number, foot: number[], spine: number[][], tip: number[],
+  c: THREE.Color[], s: number[], tint: number, glow: readonly number[] = ZERO_GLOW): void {
+  let l = along(ox, oz, spine[0][0], spine[0][1], -spine[0][2]), r = along(ox, oz, spine[0][0], spine[0][1], spine[0][2])
+  b.tri(foot, l, r, [c[0], c[1], c[1]], [s[0], s[1], s[1]], tint, glow)
+  for (let i = 1; i < spine.length; i++) {
+    const nl = along(ox, oz, spine[i][0], spine[i][1], -spine[i][2]), nr = along(ox, oz, spine[i][0], spine[i][1], spine[i][2])
+    b.tri(l, r, nr, [c[i], c[i], c[i + 1]], [s[i], s[i], s[i + 1]], tint, glow)
+    b.tri(l, nr, nl, [c[i], c[i + 1], c[i + 1]], [s[i], s[i + 1], s[i + 1]], tint, glow)
+    l = nl; r = nr
+  }
+  const n = spine.length
+  b.tri(l, r, tip, [c[n], c[n], c[n + 1]], [s[n], s[n], s[n + 1]], tint, glow)
+}
+
+/** Leaves of a near plant that are drawn only close up: they shrink away before the far shape takes over (groundcover.ts, `detailEnd`). */
+const CLOSE_LEAF = [-1, -1, -1] as const
+
+/** How many leaves a tussock has close up, and at a distance. */
+export const TUSSOCK = { leaves: 30, long: 10, skirt: 7, farLeaves: 6 } as const
+/** How tall a tussock's tallest leaf stands before its plant is scaled (m): the same in both shapes. */
+const TUSSOCK_TOP = 0.46
+
+/**
+ * A sedge tussock (#919): what sedge is on open mud. A low dark mound of old roots; a skirt of
+ * last year's leaves, straw coloured, lying out from it over the mud; and from its crown a fountain
+ * of narrow leaves that rise and arch over, the inner ones tall and nearly upright, the outer ones
+ * swept out and drooping. Leaves run from dark olive at the crown to olive and to straw at the tip;
+ * about one in six is dead, straw its whole length.
+ *
+ * Every part keeps its own colour to its foot (see `reedBed`), and the mound's rim is under the
+ * ground, so nothing stands on air: the leaves end in the mound and the mound in the mud. The far
+ * shape keeps the mound, the height and the spread in a seventh of the triangles.
+ */
+export function mireTussock(far = false): THREE.BufferGeometry {
+  const b = new Builder(REED_FOOT)
+  const peat = C(0x17120b), thatch = C(0x3a2f1e), crown = C(0x262410)
+  const olive = C(0x47501f), sage = C(0x66662f), straw = C(0x8c8050)
+  const dead = C(0x77684a), deadTip = C(0xa3936a), lain = C(0x554a33), lainTip = C(0x857755)
+  // The mound: sunk rim, shoulder, crown. It takes no tint, so every tussock sits on the same dark seat.
+  const R = 0.15, shoulder = 0.085, top = 0.09, sides = far ? 5 : 7
+  const rim = (i: number) => { const a = i / sides * Math.PI * 2 + 0.3; return along(Math.cos(a), Math.sin(a), R * (0.9 + 0.2 * r01(i + 1, 43)), -0.035) }
+  const mid = (i: number) => { const a = (i + 0.5) / sides * Math.PI * 2 + 0.3; return along(Math.cos(a), Math.sin(a), shoulder * (0.85 + 0.3 * r01(i + 1, 61)), 0.058) }
+  b.blade(0, 0)
+  for (let i = 0; i < sides; i++) {
+    if (far) { b.tri(rim(i), rim(i + 1), [0, top, 0], [peat, peat, thatch], [0, 0, 0]); continue }
+    b.tri(rim(i), rim(i + 1), mid(i), [peat, peat, thatch], [0, 0, 0])
+    b.tri(mid(i), rim(i + 1), mid(i + 1), [thatch, peat, thatch], [0, 0, 0])
+    b.tri(mid(i), mid(i + 1), [0, top, 0], [thatch, thatch, crown], [0, 0, 0])
+  }
+  if (far) {
+    // Six broad leaves: four green ones that keep the full shape's height and spread, two of straw low at the sides.
+    for (let i = 0; i < TUSSOCK.farLeaves; i++) {
+      const a = i * 2.39996 + 0.5, ox = Math.cos(a), oz = Math.sin(a), old = i >= 4
+      const h = old ? 0.13 : i === 0 ? TUSSOCK_TOP : 0.3 + 0.12 * r01(i + 1, 37), reach = old ? 0.3 : 0.1 + 0.2 * r01(i + 2, 53)
+      b.blade(ox * reach * 0.5, oz * reach * 0.5)
+      const w = old ? 0.034 : 0.034
+      b.tri(along(ox, oz, 0.03, 0.06, -w), along(ox, oz, 0.03, 0.06, w), along(ox, oz, reach, old ? 0.02 : h),
+        old ? [thatch, thatch, deadTip] : [crown, crown, i % 2 ? straw : sage], [0, 0, old ? 0.15 : 1], old ? 0 : 1)
+    }
+    return b.build()
+  }
+  // Last year's leaves: out from under the crown, over the shoulder and down onto the mud.
+  for (let i = 0; i < TUSSOCK.skirt; i++) {
+    const a = i / TUSSOCK.skirt * Math.PI * 2 + 0.9 + 0.5 * r01(i + 1, 47), ox = Math.cos(a), oz = Math.sin(a)
+    const reach = 0.2 + 0.13 * r01(i + 2, 31), w = 0.011 + 0.005 * r01(i + 3, 59)
+    b.blade(ox * reach * 0.6, oz * reach * 0.6)
+    archedLeaf(b, ox, oz, along(ox, oz, 0.04, 0.074), [[reach * 0.5, 0.07 + 0.03 * r01(i + 4, 71), w]], along(ox, oz, reach, 0.004),
+      [thatch, lain, lainTip], [0, 0.1, 0.12], 0, i % 2 ? CLOSE_LEAF : ZERO_GLOW)
+  }
+  // This year's: a spiral, so no two leave the crown the same way.
+  for (let i = 0; i < TUSSOCK.leaves; i++) {
+    const a = i * 2.39996 + 0.4 * r01(i + 1, 37), ox = Math.cos(a), oz = Math.sin(a)
+    // 1 at the heart of the tussock, 0 at its edge.
+    const inner = i === 0 ? 1 : r01(i + 2, 53)
+    const h = i === 0 ? TUSSOCK_TOP : 0.2 + 0.2 * inner + 0.04 * r01(i + 3, 29)
+    const reach = 0.1 + 0.26 * (1 - inner) + 0.05 * r01(i + 4, 71)
+    const droop = h * (0.9 - 0.5 * (1 - inner) - 0.12 * r01(i + 5, 43))
+    const w = 0.0105 + 0.004 * r01(i + 6, 61)
+    const old = i % 6 === 5
+    const body = old ? dead : olive, end = old ? deadTip : i % 3 === 1 ? straw : sage, low = old ? thatch : crown
+    const foot = along(ox, oz, 0.025 + 0.03 * (1 - inner), 0.07)
+    b.blade(ox * reach * 0.5, oz * reach * 0.5)
+    if (i < TUSSOCK.long) {
+      // Up, over the top of its arch, and down.
+      archedLeaf(b, ox, oz, foot, [[reach * 0.24, 0.07 + (h - 0.07) * 0.66, w], [reach * 0.6, h, w * 0.8]], along(ox, oz, reach, droop),
+        [low, body, body.clone().lerp(end, 0.45), end], [0, 0.35, 0.75, 1], old ? 0 : 1)
+    } else {
+      archedLeaf(b, ox, oz, foot, [[reach * 0.45, h, w]], along(ox, oz, reach, droop),
+        [low, body, end], [0, 0.55, 1], old ? 0 : 1, CLOSE_LEAF)
+    }
+  }
+  return b.build()
+}
+/**
+ * The Mire's small sedge (#919): nine narrow leaves from one dark foot, olive to straw, in place of
+ * the shipped tuft's six broad ones while the wetland look is on. The same height and the same
+ * triangles as that tuft, near and far. It fades from the ground's colour over its first three
+ * centimetres only, so on bare ground it has a foot and does not read as loose chips.
+ */
+export function mireSedge(far = false): THREE.BufferGeometry {
+  const b = new Builder(0.03)
+  const foot = C(0x1f1c0e), olive = C(0x47501f), sage = C(0x69682f), straw = C(0x8c8050), dead = C(0x7a6b4b)
+  const leaves = far ? 3 : 9, H = 0.36
+  for (let i = 0; i < leaves; i++) {
+    const k = far ? i * 3 : i
+    const a = k * 2.39996 + 0.3, ox = Math.cos(a), oz = Math.sin(a)
+    const inner = k === 0 ? 1 : r01(k + 1, 53)
+    const h = H * (k === 0 ? 1 : 0.5 + 0.45 * inner), reach = 0.05 + 0.15 * (1 - inner) + 0.04 * r01(k + 2, 37)
+    const old = k % 5 === 4, end = old ? dead : k % 2 ? straw : sage, body = old ? dead : olive
+    const seat = 0.012 + 0.03 * r01(k + 3, 71)
+    b.blade(ox * reach * 0.5, oz * reach * 0.5)
+    if (far) {
+      b.tri(along(ox, oz, seat, -0.02, -0.03), along(ox, oz, seat, -0.02, 0.03), along(ox, oz, seat + reach, h), [foot, foot, end], [0, 0, 1], old ? 0 : 1)
+      continue
+    }
+    archedLeaf(b, ox, oz, along(ox, oz, seat, -0.02), [[seat + reach * 0.42, h * 0.62, 0.0105]], along(ox, oz, seat + reach, h),
+      [foot, body, end], [0, 0.5, 1], old ? 0 : 1)
   }
   return b.build()
 }
@@ -1858,25 +1988,25 @@ function swampLayers(): LayerSpec[] {
   return [
     {
       // Low olive sedge in clumps over the mud.
-      n: 176, spacing: 0.8, shade: true, region: false, shoreMargin: wetland ? MIRE_SEDGE_FROM : undefined, ...grass(6, 0.36, 0x262a10, 0x8a9440, { width: 0.026, curl: 0.1 }),
+      n: 176, spacing: 0.8, shade: true, region: false, shoreMargin: wetland ? MIRE_SEDGE_FROM : undefined,
+      ...(wetland ? { geometry: mireSedge(), far: mireSedge(true) } : grass(6, 0.36, 0x262a10, 0x8a9440, { width: 0.026, curl: 0.1 })),
       grow(c, h, out) {
         const roll = unit(h, 2)
-        // Wetland: sedge grows in stands with bare mud between, small ones by the water that widen
-        // and run together as the bank climbs. A stand is whole or absent, never thinned to strays.
-        let flats = 0
+        // Wetland: the low ground by the water is bare mud with tussocks on it (mireTussocks). The
+        // small sedge starts above it, at an edge that wanders up and down the bank by a couple of
+        // metres and is ragged plant by plant, short at first.
+        let low = 0
         if (wetland && c.flow > 0.3) {
-          flats = smooth(0.3, 0.85, c.flow)
-          const rise = c.y - seaLevel(), from = 0.56 - 0.36 * smooth(0.8, 3, rise)
-          const stand = smooth(from, from + 0.04, c.patch) * smooth(MIRE_SEDGE_FROM, 0.5, rise)
-          if (unit(h, 14) > 1 - flats * (1 - stand)) return
+          const rise = c.y - seaLevel(), edge = MIRE_SEDGE_EDGE.from + MIRE_SEDGE_EDGE.wander * c.patch
+          low = smooth(0.3, 0.6, c.flow) * (1 - smooth(edge, edge + MIRE_SEDGE_EDGE.band, rise))
+          if (unit(h, 14) < low * 1.05) return
         }
         if (roll > 0.6 + 0.4 * c.flow && roll > 0.6 + 0.4 * smooth(0.4, 0.7, c.patch)) return
         const k = clumped(c, h, out, 2.2)
         if (!k) return
-        out.scale = (0.9 + 0.6 * c.flow) * k
+        out.scale = (0.9 + 0.6 * c.flow) * k * (1 - 0.45 * low)
         const v = 0.8 + 0.4 * c.clump
-        // Olive on the mud, where the shipped tips came out lime against it.
-        out.r = v * (1 - 0.12 * flats); out.g = v * (1 - 0.3 * flats); out.b = v * 0.9 * (1 - 0.3 * flats)
+        if (wetland) { out.r = v; out.g = v * 0.94; out.b = v * 0.8 } else { out.r = v; out.g = v; out.b = v * 0.9 }
       },
     },
     {
@@ -1905,8 +2035,42 @@ function swampLayers(): LayerSpec[] {
     },
     // Fireflies over the wet ground: sickly green, now and then teal like the glowcaps.
     nightLife((c) => 0.05 + 0.3 * c.flow + 0.12 * smooth(0.5, 0.25, c.patch), [0xb8ff4a, 0x9aff4a, 0xd8ff7a, 0x2ae8c8], false, { floor: 0.12 }, { region: false }),
-    ...(wetland ? [mireReedBeds()] : []),
+    ...(wetland ? [mireReedBeds(), mireTussocks()] : []),
   ]
+}
+
+/** Where the Mire's small sedge begins above the mud with the wetland look on: metres over the water at the lowest, how far its edge wanders, and the band it thickens over. */
+const MIRE_SEDGE_EDGE = { from: 1.5, wander: 1.9, band: 1.2 } as const
+
+/** Where tussocks stand: from the first sedge above the water, thinning out between these heights over it (m). */
+export const MIRE_TUSSOCK_BAND = { thin: 3.2, top: 5 } as const
+
+/**
+ * The Mire's tussocks (#919): sedge on the open mud and crust between the reeds and the small
+ * sedge. Stands some nine metres across (the pocket noise) with bare mud between them, small by
+ * the water and larger up the bank. Inside a stand under half the cells hold a tussock, so a few
+ * touch and most have mud round them, and now and then one stands alone outside any stand.
+ */
+export const MIRE_TUSSOCK_SLOTS = 96
+function mireTussocks(): LayerSpec {
+  return {
+    n: MIRE_TUSSOCK_SLOTS, spacing: 1, geometry: mireTussock(), far: mireTussock(true),
+    clumps: false, region: false, patch: false, flow: false, pockets: true,
+    shoreMargin: MIRE_SEDGE_FROM, maxHeight: seaLevel() + MIRE_TUSSOCK_BAND.top, maxRoll22: 0.63,
+    grow(c, h, out) {
+      const rise = c.y - seaLevel()
+      const up = smooth(0.4, 2.2, rise), from = 0.5 - 0.1 * up
+      const stand = smooth(from, from + 0.07, c.pocket) * smooth(MIRE_SEDGE_FROM, 0.7, rise)
+      const fill = Math.max(0.04 * smooth(0.5, 1.2, rise), stand * (0.42 + 0.2 * up))
+      if (unit(h, 22) > fill) return
+      if (unit(h, 14) >= 1 - smooth(MIRE_TUSSOCK_BAND.thin, MIRE_TUSSOCK_BAND.top, rise)) return
+      // Larger at a stand's heart.
+      const heart = smooth(from + 0.05, from + 0.2, c.pocket)
+      out.scale = 0.8 + 0.5 * unit(h, 2) + 0.4 * heart
+      out.lx = 0.1 * (unit(h, 7) - 0.5); out.lz = 0.1 * (unit(h, 9) - 0.5)
+      setTint(out, unit(h, 4) < 0.3 ? 0xf0dcb0 : 0xe0e0c0, 0.25, h)
+    },
+  }
 }
 
 /** How far above the water the first tufts of sedge stand on the Mire's mud with the wetland look on (m). */
