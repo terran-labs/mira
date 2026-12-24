@@ -43,7 +43,7 @@ describe('Alpine Rev 2 driving hitch regressions (#408)', () => {
       const shield = shieldMesh!.userData.zorbShield as CreatureShieldVisual
       expect(shieldMesh!.children).toContain(shield.beyond)
       expect(shieldMesh!.visible).toBe(false)
-      expect(warmed.some(m => m.name === 'Deer shade')).toBe(true)
+      expect(warmed.some(m => m.name === 'Animal ground shade')).toBe(true)
       const wakes = scene.getObjectsByProperty('name', 'Water wake')
       expect(wakes.length).toBeGreaterThan(0)
       for (const wake of wakes) expect(warmed).toContain(wake)

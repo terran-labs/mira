@@ -17,6 +17,9 @@
  *
  * Like the plan itself this uses integer hashing and + - * / sqrt only, on the seed and the
  * generated ground. Nothing a player's graphics settings change is read.
+ *
+ * Homes are weighed on the world as it was made. Ground somebody has shaped is only asked whether
+ * the best of them still holds its family, so a hollow dug far away moves nobody (#542).
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { planCreatures, type CreatureGroup, type CreatureWorld, type GroupSpec } from '../plan'
@@ -25,6 +28,7 @@ import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
 import { glacialFieldPhases, sampleGlacialField } from '../../terrain/glacialFields'
 import { hash2, subSeed } from '../../terrain/noise'
 import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
+import { surveyGround } from '../../terrain/madeGround'
 import type { HeightSampler } from '../../terrain/sampler'
 
 /** Metres between the flood's nodes: wide enough to be quick, narrow enough to find a pass. */
@@ -100,31 +104,37 @@ function builtDiscs(data: TerrainData): { x: number; z: number; r: number }[] {
 }
 
 export interface ResidentSurvey {
+  /** What could be driven to in the world as it was made. */
   reach: Reach
+  /** The land as it was made, which homes are weighed on. */
+  made(x: number, z: number): number
   /** The world a group plans on at a home: `ice` lets it walk out onto the frozen sea. */
   worldAt(ice: boolean): CreatureWorld
   /** Whether a disc is clear of roads, the pad and everything built. */
   free(x: number, z: number, r: number): boolean
+  /** Metres to the nearest road the world was made with. */
   road(x: number, z: number): number
   apart(ax: number, az: number, bx: number, bz: number): number
 }
 
 export function surveyResidents(data: TerrainData, sampler: HeightSampler, clear?: Clear): ResidentSurvey {
   const { size } = data, half = size / 2
-  const reach = drivableReach(data, sampler)
+  const survey = surveyGround(sampler), made = data.made ?? data
+  const reach = drivableReach(made, survey)
   const built = builtDiscs(data)
   const pads = data.layout.spawns
-  const road = (x: number, z: number) => {
+  const roadIn = (world: TerrainData, x: number, z: number) => {
     const i = Math.min(data.resolution - 1, Math.max(0, Math.round((wrapCoord(x, size) + half) / data.cell)))
     const j = Math.min(data.resolution - 1, Math.max(0, Math.round((wrapCoord(z, size) + half) / data.cell)))
-    return data.roadDist[j * data.resolution + i]
+    return world.roadDist[j * data.resolution + i]
   }
   const apart = (ax: number, az: number, bx: number, bz: number) => {
     const dx = wrapDelta(ax, bx, size), dz = wrapDelta(az, bz, size)
     return Math.sqrt(dx * dx + dz * dz)
   }
   const free = (x: number, z: number, r: number) => {
-    if (road(x, z) < ROAD_FLAT_HALF + 2 + r) return false
+    sampler.heightAt(x, z) // Noted, should a road come or go here (terrain/groundTiles.ts NotingSampler).
+    if (roadIn(data, x, z) < ROAD_FLAT_HALF + 2 + r) return false
     for (const p of pads) if (apart(x, z, p.x, p.z) < 40 + r) return false
     for (const b of built) if (apart(x, z, b.x, b.z) < b.r + r) return false
     // A cavern's floor is walkable ground with a roof over it: the family lives at its mouth, not in it.
@@ -139,7 +149,7 @@ export function surveyResidents(data: TerrainData, sampler: HeightSampler, clear
     water: ice ? Number.NEGATIVE_INFINITY : SEA_LEVEL + .4,
     clear: free,
   })
-  return { reach, worldAt, free, road, apart }
+  return { reach, worldAt, free, apart, made: (x, z) => survey.heightAt(x, z), road: (x, z) => roadIn(made, x, z) }
 }
 
 /** Best first, each planned in turn, until one holds a whole round for every member. */
@@ -163,9 +173,9 @@ function settle(survey: ResidentSurvey, sites: Site[], ice: boolean, specAt: (x:
  * The Yeti family's home. A cavern mouth with a gentle apron beats a snow bowl, which beats open
  * ground; among equals, snow underfoot, room to stand, and a road near enough to be seen from.
  */
-export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: ResidentSurvey, specAt: (x: number, z: number) => GroupSpec): ResidentHome | undefined {
+export function yetiHome(data: TerrainData, survey: ResidentSurvey, specAt: (x: number, z: number) => GroupSpec): ResidentHome | undefined {
   const { size } = data, half = size / 2, seed = subSeed(data.seed, 0x1012)
-  const land = (x: number, z: number) => sampler.heightAt(x, z)
+  const land = survey.made
   const phases = glacialFieldPhases(data.seed)
   const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }
   const luck = (k: number, stream: number) => hash2(k, stream, seed) / 4294967296
@@ -213,10 +223,10 @@ export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: Resi
  * The bears' ranges, in the order of `specs`: gentle shore where the land meets the sea ice, away
  * from the Yeti and from one another. A world with no such shore has no bears.
  */
-export function bearHomes(data: TerrainData, sampler: HeightSampler, survey: ResidentSurvey, yeti: { x: number; z: number } | undefined,
+export function bearHomes(data: TerrainData, survey: ResidentSurvey, yeti: { x: number; z: number } | undefined,
   specs: readonly ((x: number, z: number) => GroupSpec)[]): (ResidentHome | undefined)[] {
   const { size } = data, half = size / 2, seed = subSeed(data.seed, 0x1013)
-  const land = (x: number, z: number) => sampler.heightAt(x, z)
+  const land = survey.made
   const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }
   const luck = (k: number, stream: number) => hash2(k, stream, seed) / 4294967296
   const sites: Site[] = []

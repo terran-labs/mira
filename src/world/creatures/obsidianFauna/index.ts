@@ -167,8 +167,9 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     root.scale.setScalar(member.spec.scale)
     const model = emberling({ mobile, palette, batch, random: randomStream(seed ^ (0x3e61 + i * 0x9e3)) },
       root, member.spec.species.legs, trunkHeight(member), i)
+    const pose = root.userData.stance = newCreaturePose(member.spec.species.legs.length)
     return {
-      member, root, model, pose: newCreaturePose(member.spec.species.legs.length), frame: newEmberlingFrame(),
+      member, root, model, pose, frame: newEmberlingFrame(),
       look: newEmberlingFrame().look, eased: false, phase: phases() * 36, meshes: [],
       shieldState: createCreatureShieldState(),
       shieldRadius: .5 * member.spec.scale, shieldRx: .62 * member.spec.scale, shieldRy: .4 * member.spec.scale,

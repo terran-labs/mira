@@ -155,12 +155,16 @@ function merge(parts: Part[], slots: number[][], glossy: boolean, level: number)
   return merged
 }
 
-/** An animal's plan on the ground, from its middle level's coat in the pose it was built in. */
+/**
+ * An animal's plan on the ground, from its middle level's coat in the pose it was built in. One that walks says so
+ * in its root's `userData`: its `stance`, or `onLegs` where its family keeps none. One without a stance must be
+ * built standing: sculpted with its legs gathered under its root, it would seem to be sunk in the ground.
+ */
 function plan(animal: Animal): Footprint {
-  const mesh = (animal.meshes[2] ?? animal.meshes[0] ?? animal.meshes[4])!
+  const { stance, onLegs } = animal.root.userData, mesh = (animal.meshes[2] ?? animal.meshes[0] ?? animal.meshes[4])!
   THREE.Object3D.prototype.updateMatrixWorld.call(animal.root, true) // shown or not
   const inverse = animal.root.matrixWorld.clone().invert()
-  return footprintOf(mesh.geometry.index!.array, skinPlacer(mesh, inverse))
+  return footprintOf(mesh.geometry.index!.array, skinPlacer(mesh, inverse), !!(stance || onLegs))
 }
 
 /**
@@ -303,7 +307,7 @@ export class FaunaBatch {
     }
     for (const part of this.parts) for (const geometry of part.levels) geometry?.dispose()
     if (ground && this.animals.length) {
-      this.shade = new GroundShade(this.animals.map(a => a.root.userData.scenery ? undefined : plan(a)), ground, !shadows)
+      this.shade = new GroundShade(this.animals.map(a => a.root.userData.scenery || a.root.userData.afloat ? undefined : plan(a)), ground, !shadows)
       top.add(this.shade.mesh)
     }
   }

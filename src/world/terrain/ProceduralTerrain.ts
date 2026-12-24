@@ -127,8 +127,8 @@ import { meetSpot } from '../creatures/meet'
 import type { MeetStart } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
 import { hasGlacialBasin } from './worldTraits'
-import { TREE_STRIDE, forestOccupancy, plannedTrees } from './forest'
-import { SceneryOccupancy } from './sceneryOccupancy'
+import { TREE_STRIDE, plannedTrees } from './forest'
+import { openGround } from './openGround'
 import { Volcanics } from './volcanics'
 import { activeVehicles } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
@@ -333,11 +333,9 @@ export class ProceduralTerrain implements Terrain {
     const bedMoved = moved && movedShore(moved, data, this.seaHere())
     const lived = this.families
     this.families = []
-    const forest = forestOccupancy(data)
-    const solid = new SceneryOccupancy(data.size)
-    for (let i = 0; i < rocks.length; i += 3) solid.register({ x: rocks[i], z: rocks[i + 2], radius: rocks[i + 1], clearance: 0, category: 'rock' })
-    this.faunaClear = (x, z, r) => !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r)
-    const madeForest = data.made ? forestOccupancy(data.made) : forest
+    const standing = [this.marsRocks, this.outcroppings, this.lakeFloor]
+    const open = this.faunaClear = openGround(data, standing)
+    const openAsMade = data.made ? openGround(data.made, standing) : open
     for (const family of CAST) {
       const old = lived.find(f => f.family === family)
       if (!family.matches(data)) { old?.cast?.dispose(); continue }
@@ -345,7 +343,7 @@ export class ProceduralTerrain implements Terrain {
       old?.cast?.dispose()
       // Every place the family asks about while it plans is noted, however it asks.
       const ground = new NotingSampler(data)
-      const clear = (x: number, z: number, r: number) => { ground.note(x, z); return !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r) }
+      const clear = (x: number, z: number, r: number) => { ground.note(x, z); return open(x, z, r) }
       const cast = createCast({
         data,
         game: this.game,
@@ -357,12 +355,7 @@ export class ProceduralTerrain implements Terrain {
         lakeHabitat: this.lakeFloor?.habitat(),
         grove: { water: this.openWaterIn, grottos: this.grottos.laid() },
         // Homes are chosen among the trees the world was made with, so one painted or felled elsewhere moves nobody.
-        // A rock in the way is noted: a new road can take it.
-        clearAsMade: (x, z, r) => {
-          if (!solid.overlaps(x, z, r)) return !madeForest.overlaps(x, z, r)
-          ground.note(x, z)
-          return false
-        },
+        clearAsMade: (x, z, r) => { ground.note(x, z); return openAsMade(x, z, r) },
       }, [family])
       ground.settle()
       this.families.push({ family, ground, cast })

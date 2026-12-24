@@ -28,6 +28,7 @@ import { sameValue, type GroundTiles } from './groundTiles'
 import type { HeightSampler } from './sampler'
 import { snowKey } from './snowKey'
 import { MAX_PIECES, composeBands } from './alpineCliffs/bands'
+import { CliffRock } from './alpineCliffs/cliffRock'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
 import { outsideCliffs, plantTalus } from './graniteBoulders/talus'
@@ -175,6 +176,7 @@ export class TerrainOutcroppings implements System {
   /** The clefts' fallen blocks and scree (#820), drawn, collided and listed with the talus. */
   fissureStones: readonly GraniteInstance[] = []
   private cliffView: CliffView | null = null
+  private cliffRock: CliffRock | null = null
   private solidSpecs: SolidOutcropSpec[] = []
   private solidObstaclesList: TerrainStaticObstacle[] = []
   private size = 0
@@ -240,6 +242,11 @@ export class TerrainOutcroppings implements System {
 
   obstacles(): readonly TerrainStaticObstacle[] {
     return this.solidObstaclesList
+  }
+
+  /** Whether a cliff's rock stands above the ground within `r` of a spot: all of it, where obstacles() has a circle in the middle (#820). */
+  rockOver(x: number, z: number, r: number): boolean {
+    return this.cliffRock?.over(x, z, r) ?? false
   }
 
   /**
@@ -334,7 +341,10 @@ export class TerrainOutcroppings implements System {
     const { geometries, matBundle } = this.ensureRecipeAssets(recipe)
     matBundle.syncTerrain?.(data)
     matBundle.bakeContacts?.(this.sampler, items, geometries[0])
-    if (procedural) this.cliffView = new CliffView()
+    if (procedural) {
+      this.cliffView = new CliffView()
+      this.cliffRock = new CliffRock(items, geometries[0], this.sampler)
+    }
 
     if (procedural) this.setTalus(debris, fallen)
     this.setSolids(items, debris, procedural ? [geometries[0], geometries[0], geometries[0], geometries[0]] : geometries)
@@ -388,6 +398,7 @@ export class TerrainOutcroppings implements System {
     this.lastActive = sites.length > 0
     if (!this.talusStands(debris, changed)) this.setTalus(debris, fallen)
     const shell = assets.geometries[0]
+    this.cliffRock = new CliffRock(sites, shell, this.sampler)
     this.setSolids(sites, debris, [shell, shell, shell, shell])
     this.fillBatches(sites, true)
     this.refreshVisibility()
@@ -830,6 +841,7 @@ export class TerrainOutcroppings implements System {
     this.stones = []
     this.fissureStones = []
     this.cliffView = null
+    this.cliffRock = null
     for (let i = 0; i < this.solidSpecs.length; i++) {
       const c = this.solidSpecs[i].collider
       if (c && c.isValid()) this.world.removeCollider(c, true)

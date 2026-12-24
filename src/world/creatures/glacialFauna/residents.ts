@@ -42,8 +42,8 @@ const nobody = (spec: GroupSpec): CreatureGroup => ({ id: spec.id, stops: [], me
 export function planResidents(data: TerrainData, sampler: HeightSampler, linger = 1,
   clear?: (x: number, z: number, radius: number) => boolean): ResidentPlans {
   const survey = surveyResidents(data, sampler, clear)
-  const yeti = yetiHome(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
-  const bears = bearHomes(data, sampler, survey, yeti, BEAR_FAMILIES.map((_, g) => (x: number, z: number) => bearGroup(g, { x, z }, linger)))
+  const yeti = yetiHome(data, survey, (x, z) => yetiGroup({ x, z }, linger))
+  const bears = bearHomes(data, survey, yeti, BEAR_FAMILIES.map((_, g) => (x: number, z: number) => bearGroup(g, { x, z }, linger)))
   return {
     yeti, bears,
     yetiPlan: { groups: [yeti?.group ?? nobody(yetiGroup({ x: 0, z: 0 }, linger))] },

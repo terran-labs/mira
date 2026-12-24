@@ -20,6 +20,7 @@
  *
  * Homes are chosen with integer hashing and + - * / sqrt only, like the plan itself, from the
  * seed and the generated ground: nothing a player's own graphics settings change is read here.
+ * Shaping the ground moves only a band whose own home it spoils: that one goes to the next best (#542).
  */
 import { GOATS_PER_BAND, GOAT_BANDS_MAX } from '../../../../shared/creatureEvents'
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
@@ -30,7 +31,8 @@ import type { BenchLink } from '../../terrain/alpineGeo/benchPatches'
 import type { TerrainData } from '../../terrain/generate'
 import { hash2, subSeed } from '../../terrain/noise'
 import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
-import { HeightSampler } from '../../terrain/sampler'
+import { surveyGround } from '../../terrain/madeGround'
+import type { HeightSampler } from '../../terrain/sampler'
 
 // The pivots sit inside a barrel as deep as the legs are long. The bones have more slack in them
 // than a deer's, for one foot up on a step and another below it.
@@ -90,6 +92,8 @@ const BENCH_SPACING = 1.4
 export const GOAT_LOWEST = .2
 /** The widest a band's home is, metres from its middle. */
 const GOAT_HOME_MAX = 44
+/** The furthest from one stop to the next, metres: on two benches as far as their home is wide, or the way between would be too long to use. */
+const REACH = 26
 /** The shortest round worth living on, metres. On less than this a goat only shuffles about. */
 const LEAST_ROUND = 28
 /** How near both ends of a way between two benches must be for a band to live on the pair, metres. */
@@ -158,6 +162,8 @@ interface Spot {
   two: boolean
 }
 type Clear = (x: number, z: number, radius: number) => boolean
+/** One ground a band might live on: the world as it was made, or as it now is. */
+interface Land { data: TerrainData; ground: (x: number, z: number) => number; clear?: Clear }
 
 /** Whether a band has somewhere to go: three stops or more, and a fair walk round them for every goat. */
 const roams = (band: CreatureGroup) => band.stops.length >= 3 && band.members.length === GOATS_PER_BAND
@@ -165,17 +171,20 @@ const roams = (band: CreatureGroup) => band.stops.length >= 3 && band.members.le
 
 const clamp01 = (x: number) => x < 0 ? 0 : x > 1 ? 1 : x
 
-/** Plan every band this world holds. Pure: the same world and tuning give the same bands. */
-export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: GoatTuning, clear?: Clear): GoatBands {
-  const groups: CreatureGroup[] = [], homes: GroupSpec['home'][] = []
+/** Plan every band this world holds. Pure: the same world and tuning give the same bands. `clearAsMade`: `clear` in the world as it was made. */
+export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: GoatTuning, clear?: Clear, clearAsMade = clear): GoatBands {
   const wanted = Math.min(GOAT_BANDS_MAX, Math.max(0, Math.round(tuning.bands)))
-  if (!(wanted > 0)) return { plan: { groups }, homes, sight: [] }
+  if (!(wanted > 0)) return { plan: { groups: [] }, homes: [], sight: [] }
   const { size } = data, half = size / 2, seed = subSeed(data.seed, 8201)
-  const ground = (x: number, z: number) => sampler.heightAt(x, z)
+  // Looking for a home asks about the whole world as it was made. Only the homes chosen are ground they live on, so
+  // only those are asked of `sampler`, which remembers what it was asked (terrain/groundTiles.ts NotingSampler).
+  const survey = surveyGround(sampler), made = data.made ?? data
+  const here: Land = { data, clear, ground: (x, z) => sampler.heightAt(x, z) }
+  const then: Land = { data: made, clear: clearAsMade, ground: (x, z) => survey.heightAt(x, z) }
   const { summitHeight } = data.layout, lowest = Math.max(2.2, GOAT_LOWEST * summitHeight)
-  const roadAt = (x: number, z: number) => {
+  const roadAt = (world: TerrainData, x: number, z: number) => {
     const i = Math.round((wrapCoord(x, size) + half) / data.cell), j = Math.round((wrapCoord(z, size) + half) / data.cell)
-    return data.roadDist[j * data.resolution + i]
+    return world.roadDist[j * data.resolution + i]
   }
   const within = (x: number, z: number, at: { x: number; z: number }, r: number) => {
     const dx = wrapDelta(at.x, x, size), dz = wrapDelta(at.z, z, size)
@@ -198,7 +207,7 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
   const hopsBy = (x: number, z: number) => hops.filter(l => within(x, z, { x: l.ax, z: l.az }, HOP_REACH) && within(x, z, { x: l.bx, z: l.bz }, HOP_REACH))
 
   /** The ground round one home, asked only of what stands near it. */
-  const worldAt = (home: GroupSpec['home'], ledges: readonly GoatLedge[]): CreatureWorld => {
+  const worldAt = (home: GroupSpec['home'], ledges: readonly GoatLedge[], { data: world, ground, clear: open }: Land): CreatureWorld => {
     const near = built.filter(b => within(home.x, home.z, b, b.r + home.radius + 4))
     const wet = lakes.filter(l => within(home.x, home.z, l, l.radius + home.radius + 8))
     const shelves = ledges.filter(l => within(home.x, home.z, l, home.radius + l.length))
@@ -209,10 +218,10 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
       water: Number.NEGATIVE_INFINITY,
       clear(x, z, r) {
         const h = ground(x, z)
-        if (!(h > lowest) || roadAt(x, z) < ROAD_FLAT_HALF + r) return false
+        if (!(h > lowest) || roadAt(world, x, z) < ROAD_FLAT_HALF + r) return false
         for (const b of near) if (within(x, z, b, b.r + r)) return false
         for (const l of wet) if (h < l.elevation + 1 && within(x, z, l, l.radius + 4 + r)) return false
-        return clear?.(x, z, r) ?? true
+        return open?.(x, z, r) ?? true
       },
       // How poor a perch this is. Nothing beats the edge of a ledge with the valley under it, then the rest of
       // its floor, then its trail, then anywhere that stands out from the slope.
@@ -231,18 +240,15 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
     }
   }
 
-  // Looking for a home asks about the whole world. Only the homes chosen are ground they live on, so only
-  // those are asked of `sampler`, which remembers what it was asked (terrain/groundTiles.ts NotingSampler).
-  const survey = new HeightSampler(data)
   const spots: Spot[] = []
   const shelves = goatLedgesOf(data), high = highLedgesOf(data), ledges = [...shelves, ...high]
   const luck = (k: number, stream: number) => hash2(k, stream, seed) / 4294967296
   const limit = ZONE_BANDS.treeLimit * summitHeight
   const add = (x: number, z: number, bonus: number, ledge?: GoatLedge, narrow = Boolean(ledge)) => {
-    const h = survey.heightAt(x, z)
+    const h = then.ground(x, z)
     if (!(h > lowest)) return
     // Height decides, up to the tree limit. Of two as high, the one somebody on a road below can look up and see.
-    const seen = clamp01(1 - (roadAt(x, z) - 40) / 160)
+    const seen = clamp01(1 - (roadAt(made, x, z) - 40) / 160)
     const two = bonus >= 2 && hopsBy(x, z).length > 0
     spots.push({ x, z, score: 10 * Math.min(1, h / limit) + bonus + seen + (two ? .5 : 0), order: spots.length, ledge, narrow, made: bonus >= 2, two })
   }
@@ -263,7 +269,7 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
   const grassy = (x: number, z: number, h: number) => alps.some(alp => Math.abs(h - alp.y) < 3 && within(x, z, alp, .5 * Math.sqrt(alp.area)))
   // Benches the mountain has of its own, read off the height grid: the best of each patch of eight cells by
   // eight, asked only for room enough for a band, not for a hillside a goat could walk all over.
-  const n = data.resolution, { heights, cell } = data, wide = 8
+  const n = data.resolution, { heights, cell } = made, wide = 8
   const rise = (k: number) => {
     const dx = heights[k + 1] - heights[k - 1], dz = heights[k + n] - heights[k - n]
     return Math.sqrt(dx * dx + dz * dz) / (2 * cell)
@@ -284,36 +290,58 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
   }
   spots.sort((a, b) => b.score - a.score || a.order - b.order)
 
-  // Best first, each a proper distance from the last. A bench that will not hold a round (cut up by
-  // cliffs, or grown over) is passed by; a bounded number of tries keeps loading quick.
-  let tries = 0
-  for (const spot of spots) {
-    if (groups.length >= wanted || tries >= 5 * wanted) break
-    if (homes.some(home => within(spot.x, spot.z, home, GOAT_SPACING * (spot.ledge ? 1 : BENCH_SPACING)))) continue
+  /** Whether a spot stands off from these homes, and from everything built. */
+  const apart = (spot: Spot, homes: readonly GroupSpec['home'][]) =>
+    !homes.some(home => within(spot.x, spot.z, home, GOAT_SPACING * (spot.ledge ? 1 : BENCH_SPACING)))
     // A shelf may run right up to a cavern's rim: the walkable ground leaves the cavern out.
-    if (built.some(b => within(spot.x, spot.z, b, b.r + (spot.ledge ? 2 : 20)))) continue
-    tries++
-    const home = { x: spot.x, z: spot.z, radius: spot.two ? GOAT_HOME_MAX : spot.ledge ? Math.min(GOAT_HOME_MAX, Math.max(32, spot.ledge.length / 2 + 14)) : 34 }
+    && !built.some(b => within(spot.x, spot.z, b, b.r + (spot.ledge ? 2 : 20)))
+  const homeOf = (spot: Spot): GroupSpec['home'] =>
+    ({ x: spot.x, z: spot.z, radius: spot.two ? GOAT_HOME_MAX : spot.ledge ? Math.min(GOAT_HOME_MAX, Math.max(32, spot.ledge.length / 2 + 14)) : 34 })
+  /** The band a spot holds on one ground, or none: it may be cut up by cliffs, or grown over. */
+  const bandOn = (land: Land, spot: Spot, id: number): CreatureGroup | undefined => {
     const spec: Omit<GroupSpec, 'id' | 'members'> = {
-      home,
+      home: homeOf(spot),
       stops: 6, drinks: false, activities: ON_ROCK,
       linger: [7 * tuning.linger, 17 * tuning.linger],
-      cell: .75, reach: 26, maxSlope: GOAT_MAX_SLOPE, stands: PERCH_SLOPE, sparse: 1.6, contour: 2.2, hurry: clamp01(tuning.scurry),
+      cell: .75, reach: spot.two ? GOAT_HOME_MAX : REACH, maxSlope: GOAT_MAX_SLOPE, stands: PERCH_SLOPE, sparse: 1.6, contour: 2.2, hurry: clamp01(tuning.scurry),
     }
-    const near = worldAt(home, ledges)
+    const near = worldAt(spec.home, ledges, land)
     // One draw of stops may strand somebody where the next would not. A home made for them is worth another two.
-    let band: CreatureGroup | undefined
     for (const members of spot.narrow ? [IN_FILE, GOAT_MEMBERS] : [GOAT_MEMBERS]) for (const draw of spot.made ? [0, 100, 200] : [0]) {
-      if (band) break
-      const drawn = planCreatures(near, [{ ...spec, id: 40 + groups.length + draw, members }]).groups[0]
-      if (roams(drawn)) band = drawn
+      const drawn = planCreatures(near, [{ ...spec, id: 40 + id + draw, members }]).groups[0]
+      if (roams(drawn)) return drawn
     }
-    if (!band) continue
-    band.aside = { pace: tuning.pace }
-    groups.push(band)
-    homes.push(home)
   }
-  const sight = homes.map(a => homes.reduce((least, b) => a === b ? least
+
+  // Best first, each a proper distance from the last: the homes of the world as it was made. A bench that will not
+  // hold a round is passed by; a bounded number of tries keeps loading quick.
+  const homes: GroupSpec['home'][] = [], bands: (CreatureGroup | undefined)[] = []
+  let tries = 0
+  for (const spot of spots) {
+    if (homes.length >= wanted || tries >= 5 * wanted) break
+    if (!apart(spot, homes)) continue
+    tries++
+    if (made !== data && !bandOn(then, spot, homes.length)) continue
+    const band = bandOn(here, spot, homes.length)
+    if (!band && made === data) continue
+    homes.push(homeOf(spot))
+    bands.push(band)
+  }
+  // A band whose home somebody has spoiled goes to the next best, and the others stay where they are.
+  const spoiled = homes.filter((_, k) => !bands[k])
+  tries = 0
+  for (let k = 0; k < homes.length; k++) for (const spot of bands[k] ? [] : spots) {
+    if (tries >= 5 * wanted) break
+    if (spoiled.some(home => home.x === spot.x && home.z === spot.z) || !apart(spot, homes.filter((_, other) => bands[other]))) continue
+    tries++
+    bands[k] = bandOn(here, spot, wanted + k)
+    if (!bands[k]) continue
+    homes[k] = homeOf(spot)
+    break
+  }
+  const lived = homes.filter((_, k) => bands[k]), groups = bands.filter(band => band !== undefined)
+  for (const band of groups) band.aside = { pace: tuning.pace }
+  const sight = lived.map(a => lived.reduce((least, b) => a === b ? least
     : Math.min(least, Math.hypot(wrapDelta(a.x, b.x, size), wrapDelta(a.z, b.z, size)) / 2 - GOAT_HOME_MAX), Infinity))
-  return { plan: { groups }, homes, sight }
+  return { plan: { groups }, homes: lived, sight }
 }
