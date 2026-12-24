@@ -1123,7 +1123,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       const cruise = member.spec.species.walk.speed*member.spec.scale
       let feed = Math.max(pose.graze,pose.drink)
       if (of.sidesteps) feed = deer.feed = deer.feed === undefined ? feed : deer.feed+(feed-deer.feed)*Math.min(1,dt*2.5)
-      const down = simTime-(deer.landed ?? -Infinity), shaking = down < 1.4 ? Math.sin(Math.PI*down/1.4) : 0
+      const down = deer.landed === undefined ? 1.4 : Math.min(1.4,simTime-deer.landed), shaking = Math.max(0,Math.sin(Math.PI*down/1.4))
       deer.animate(shown%3600+phase,{
         feed: feed*(1-shaking), alert: Math.max(.75*pose.look,curiosity,shaking),
         turn: (curiosity > .02 ? toward : scan)*(1-shaking)+.6*Math.sin(down*26)*shaking, rest: pose.rest,

@@ -341,6 +341,19 @@ it('one set of bodies stands in for the nearest band, on its ground, across the 
         expect(Math.abs(goat.position.y - sampler.heightAt(goat.position.x, goat.position.z))).toBeLessThan(1)
       }
     }
+    // Whole, too: one figure that is not a number and a goat, or a deer, is drawn without its head.
+    const marked: [number, number][] = []
+    forEachWildlifeMark(mark => { marked.push([mark.x, mark.z]) })
+    for (const [x, z] of marked) {
+      camera.position.set(x, sampler.heightAt(x, z) + 6, z)
+      step(.5)
+      scene.updateMatrixWorld()
+      const broken: string[] = []
+      scene.traverse(part => { if (!part.matrixWorld.elements.every(Number.isFinite)) broken.push(part.name || part.parent?.name || part.type) })
+      expect(broken, `parts near ${x},${z}`).toEqual([])
+    }
+    camera.position.set(homes[0].x, sampler.heightAt(homes[0].x, homes[0].z) + 20, homes[0].z)
+    step(.5)
     goatsDrawn.value = 1
     step()
     expect(goats().map(goat => goat.visible)).toEqual([true, false, false, false])
