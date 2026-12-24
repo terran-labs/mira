@@ -108,7 +108,7 @@ import { ServerClock } from './Clock'
 import { Connection, closePreconnectedSocket, preconnectRoomSocket, serverUrl } from './Connection'
 import { VehicleNameplates as NameTags, type NameplateInfo as TagInfo } from '../ui/nameplates/VehicleNameplates'
 import { terrainOcclusion } from '../ui/nameplates/terrain'
-import { currentHour, planetDayLength } from '../world/sky/dayCycle'
+import { currentHour, dayNow, planetDayLength } from '../world/sky/dayCycle'
 import { currentPlanet } from '../world/planets'
 import { applyRoomWorld, netExtrapolate, netInterpDelay, netMaxDelay, netProxyBlend, netProxyRadius, netSendRate } from './params'
 import { createWorldEntry, reseatPosition, seatAfterRebuild } from '../core/worldEntry'
@@ -2267,7 +2267,11 @@ export class NetClient implements System {
     // screen is this world's hour, so its host sets it again on the room's clock and no sky leaps.
     if (this.droveBeforeRoom && this.game.host === this.id) {
       const step = Math.abs(currentHour() - hour)
-      if (Math.min(step, 24 - step) > 0.02) params.set('sun.timeOfDay', hour, 'preset')
+      if (Math.min(step, 24 - step) > 0.02) {
+        params.set('sun.timeOfDay', hour, 'preset')
+        // Said outright: an hour equal to the one stored is no change, and would leave the old anchor.
+        params.set('sun.dayEpoch', dayNow(), 'preset')
+      }
     }
   }
 
@@ -3089,7 +3093,7 @@ export class NetClient implements System {
         // spawns, and onTerrainRegenerated seats us on the new ground.
         // The room's world replaces ours entirely, gaps included; see applyRoomWorld.
         applyRoomWorld(msg.params)
-        if (hour !== null) { this.unsentWorld.delete('sun.dayEpoch'); this.unsentWorld.set('sun.timeOfDay', hour) }
+        if (hour !== null) { this.unsentWorld.set('sun.timeOfDay', hour); this.unsentWorld.set('sun.dayEpoch', dayNow()) }
         this.roomPortals = msg.portalSync === true
         this.portals?.clearAll()
         if (Array.isArray(msg.portals)) {
