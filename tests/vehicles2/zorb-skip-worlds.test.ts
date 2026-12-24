@@ -45,7 +45,7 @@ function shell(data: TerrainData, seed: number): Shell {
     seed, data, sampler: new HeightSampler(data), look: quiet, game: { world }, collider: createTerrainCollider(world, data),
     listeners: new Set(), pictures: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0,
     colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
-    leads: new LeadKeeper(),
+    leads: new LeadKeeper(), families: [],
     bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
   })
   return t
