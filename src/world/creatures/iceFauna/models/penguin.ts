@@ -92,6 +92,8 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
       const prone = unit(p.prone), display = unit(p.display)*(1-prone)
       const gait = unit(p.gait)*(1-MathUtils.smoothstep(prone,0,.5))
       body.rotation.set(.19*gait*Math.sin(p.stride),0,-Math.PI/2*prone)
+      // Tipped over about its middle a penguin's belly would hang a hand's breadth off the ice: let it down.
+      body.position.y = -.161*MathUtils.smoothstep(prone,.3,1)
       look(head, eyes, p, .62, 1.47*prone + 1.1*display)
       jaw.rotation.z = -.32*unit(p.bill)
       for (const {s,wing,foot} of limbs) {
