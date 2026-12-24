@@ -141,7 +141,7 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
         // light is about twice as green as it is red, so both muds are browner here than they look.
         mean: [[0.166, 0.159, 0.101], [0.245, 0.204, 0.149], [0.092, 0.071, 0.045], [0.299, 0.254, 0.121]],
         colour: [[0.17, 0.15, 0.07], [0.45, 0.257, 0.155], [0.142, 0.092, 0.058], [0.1, 0.095, 0.03]],
-        share: [0, 0.7, 0.7, 0.5],
+        share: [0, 0.7, 0.7, 0],
         hue: [0.05, 1, 1, 1],
         relief: [1.4, 1.5, 1.4, 1.2],
         tile: [3, [12, 4], [4.5, 1.5], [7, 2]],
@@ -192,7 +192,8 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
         // Basalt, scoria, a scorched shore and rust ash.
         mean: [[0.178, 0.094, 0.055], [0.081, 0.051, 0.032], [0.282, 0.212, 0.134], [0.389, 0.312, 0.164]],
         colour: [[0.07, 0.035, 0.024], [0.075, 0.035, 0.022], [0.045, 0.03, 0.025], [0.26, 0.06, 0.02]],
-        share: [0, 0.4, 0.4, 0.15],
+        // The generated ash, paving stones and beds stay: the photographs are the grain on them.
+        share: [0, 0.2, 0.2, 0],
         hue: [0.05, 0.5, 0.5, 0.5],
         relief: [1.4, 1.4, 1.3, 1.2],
         tile: [2.6, [6, 2], [5.5, 1.6], [5.5, 1.6]],
