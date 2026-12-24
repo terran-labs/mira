@@ -16,10 +16,11 @@ python3 -I "$SRC/nexus-result.py" "$A" PASS 0 0 0 "$L" 75 | tee "$H/out.txt"
 R="$H/mira-queue/suites/suite-$A.json"
 check() { node --input-type=module -e '
 import { readFileSync } from "node:fs"
-const { checkNexusSuite } = await import(process.argv[1])
-const r = checkNexusSuite(JSON.parse(readFileSync(process.argv[2], "utf8")), { commit: process.argv[3], tree: process.argv[4] })
+const [, , tiers, file, commit, tree] = process.argv
+const { checkNexusSuite } = await import(tiers)
+const r = checkNexusSuite(JSON.parse(readFileSync(file, "utf8")), { commit, tree })
 console.log(r.passed ? "ACCEPTED" : "REFUSED", r.checks.map((c) => c.name + "=" + c.counted).join("; "), r.problems.join("; "))
-' "$TIERS" "$R" "$1" "$2" 2>&1; }
+' result-test "$TIERS" "$R" "$1" "$2" 2>&1; }  # argv[1] is a name: given the module's path there, the module runs as the tool
 OK="$(check "$A" "$TREE")"; OTHER="$(check "$(printf 'c%.0s' $(seq 1 40))" "$TREE")"
 # A second run of the same commit that fails keeps the first result beside it and is refused.
 printf ' Test Files  1 failed | 299 passed (300)\n      Tests  2 failed | 894 passed | 4 skipped (900)\n' > "$L-vitest.log"
