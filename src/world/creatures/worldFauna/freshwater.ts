@@ -4,7 +4,7 @@
  * - River otter: streamlined dark-chestnut swimmer with pale throat, whiskers, sinuous rudder
  *   tail, corkscrew swimming, playful belly-up back-floating, and curious underwater glances.
  * - Western painted pond turtle: domed olive-charcoal carapace with warm amber-vermilion rim
- *   markings, ochre plastron, striped head/neck, calm log basking, and four-flipper bed gliding.
+ *   markings, ochre plastron, striped throat, calm log basking and webbed feet.
  * - Common diving loon: bold black-and-white checkered alpine plumage, dark emerald head with
  *   crisp white ribbed necklace collar, dagger bill, ruby eye, peering pose, and smooth deep dives.
  */
@@ -225,96 +225,128 @@ export function riverOtter(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
   }
 }
 
-/**
- * Western painted freshwater pond turtle (~7 bones: carapace/plastron, head/neck, 4 webbed flippers).
- * Local +X forward, +Y up, +Z right; origin sits at bottom-centre of the plastron.
- */
+/** Rigid olive dome, tail and striped throat on a continuous skin. The thin
+ * plastron and all four planted feet share the local y = 0 resting plane. */
 export function pondTurtle(ctx: Coat, root: THREE.Group, scale = 1): (t: number, look: FreshwaterLook) => void {
   root.scale.setScalar(scale)
-  const shellPivot = joint(root, 'Turtle shell')
-
-  // Domed carapace + warm ochre plastron painted with crisp scute patterns and vermilion rim.
-  const shell = new Sculpt(ctx, shellPivot, 'Turtle carapace')
-  shell.loft([
-    [-0.165, 0.022, 0, 0.012, 0.042],
-    [-0.125, 0.044, 0, 0.040, 0.112],
-    [-0.045, 0.056, 0, 0.054, 0.136],
-    [0.040, 0.054, 0, 0.052, 0.132],
-    [0.118, 0.040, 0, 0.036, 0.102],
-    [0.155, 0.020, 0, 0.010, 0.038],
-  ], (p, top, flank) => {
-    if (top < -0.18) return turtlePlastron
-    // Warm amber-vermilion painted border along the lower carapace margin.
-    const rimBand = (1 - smooth(top, 0.05, 0.34)) * smooth(Math.abs(flank), 0.52, 0.92)
-    // Subtle dark hex/ring scute grooves across the dome.
-    const ridge = 0.5 + 0.5 * Math.sin(p.x * 46) * Math.cos(p.z * 38)
-    const dome = mix(turtleShell, turtleScute, ridge * 0.65)
-    return mix(dome, turtleRim, rimBand * 0.85)
-  }, { rings: 14, steps: 2, grain: 2.0 })
-  // Short tapered dark tail at rear of shell.
-  shell.loft([
-    [-0.215, 0.016, 0, 0.004, 0.005],
-    [-0.165, 0.022, 0, 0.011, 0.012],
-  ], turtleSkin, { rings: 6, steps: 1 })
-  shell.finish()
-
-  // Extendable olive-striped head & neck (stretches upward to soak in the sun while basking).
-  const headPivot = joint(shellPivot, 'Turtle head', 0.145, 0.036, 0)
-  const head = new Sculpt(ctx, headPivot, 'Turtle head')
-  const eyes = new Sculpt(ctx, headPivot, 'Turtle eyes', true)
-  head.loft([
-    [-0.025, 0.0, 0, 0.018, 0.019],
-    [0.025, 0.005, 0, 0.017, 0.018],
-    [0.068, 0.010, 0, 0.022, 0.023],
-    [0.105, 0.008, 0, 0.016, 0.017],
-    [0.122, 0.005, 0, 0.007, 0.008],
-  ], (_p, top, flank) => {
-    // Signature yellow neck and cheek stripes of a western painted turtle.
-    const stripe = smooth(Math.abs(flank), 0.65, 0.92) * (1 - smooth(Math.abs(top), 0.18, 0.45))
-    return mix(turtleSkin, turtleStripe, stripe * 0.85)
-  }, { rings: 9, steps: 1 })
-  for (const s of sides) {
-    eyes.oval([0.088, 0.016, s * 0.018], [0.006, 0.006, 0.005], 0x161410, 0, 6)
+  const shell = joint(root, 'Carapace')
+  const tail = joint(shell, 'Turtle tail', -.147, .022)
+  const neck = joint(shell, 'Neck root', .128, .032)
+  const throat = joint(neck, 'Striped throat', .033, .004)
+  const crown = joint(throat, 'Upper neck', .033, .008)
+  const head = joint(crown, 'Turtle head', .028, .006)
+  const spine = strand(root, tail, [cut(shell, -.15, 0, .016), cut(neck, .13, 0, .014),
+    cut(throat, .161, 0, .026), cut(crown, .194, 0, .024), cut(head, .222, 0, .018)])
+  const feet = [true, false].flatMap(front => sides.map(s => {
+    const f = front ? 1 : -1
+    const x = f * .094
+    const socket: Socket = {
+      at: new V(x, .02, s * .09), way: new V(.24 * f, -.65, s), along: .026, across: .019,
+    }
+    const shoulder = joint(shell, front ? 'Turtle shoulder' : 'Turtle hip', x, .026, .081 * s)
+    const elbow = joint(shoulder, front ? 'Elbow' : 'Knee', f * .011, -.005, s * .033)
+    const wrist = joint(elbow, front ? 'Wrist' : 'Ankle', f * .027, -.009, s * .018)
+    return { s, f, x, front, socket, shoulder, elbow, wrist }
+  }))
+  const skin = new Sculpt(ctx, root, 'Painted turtle', false, spine)
+  const eyes = new Sculpt(ctx, root, 'Turtle eyes', true, fixed(root, head))
+  const olive = mix(turtleShell, turtleScute, ctx.random() * .43)
+  const red = color(0xd24823)
+  const lemon = color(0xffdb72)
+  skin.loft([
+    [-.203, .014, 0, .001, .001], [-.18, .017, 0, .006, .007], [-.158, .02, 0, .009, .012],
+    [-.153, .025, 0, .012, .042], [-.145, .03, 0, .018, .063], [-.13, .036, 0, .027, .082],
+    [-.114, .041, 0, .035, .097], [-.096, .046, 0, .043, .107],
+    [-.076, .05, 0, .048, .114], [-.053, .053, 0, .052, .119],
+    [-.03, .055, 0, .054, .121], [-.007, .055, 0, .054, .121],
+    [.017, .054, 0, .053, .12], [.04, .052, 0, .051, .116],
+    [.062, .049, 0, .047, .111], [.082, .045, 0, .042, .105],
+    [.101, .041, 0, .036, .096], [.116, .037, 0, .03, .081],
+    [.128, .034, 0, .024, .061], [.137, .034, 0, .019, .036],
+    [.145, .034, 0, .016, .019], [.16, .036, 0, .016, .017],
+    [.177, .04, 0, .015, .016], [.194, .044, 0, .015, .016],
+    [.21, .048, 0, .018, .02], [.222, .05, 0, .022, .024],
+    [.237, .051, 0, .024, .025], [.251, .051, 0, .022, .023],
+    [.264, .05, 0, .016, .018], [.273, .05, 0, .01, .012], [.277, .05, 0, .004, .007],
+  ], (p, top, side) => {
+    if (p.x < -.151) return turtleSkin
+    if (p.x > .136) {
+      const cheek = smooth(p.x, .191, .22) * (1 - smooth(p.x, .235, .25))
+      const stripe = Math.max(1 - smooth(Math.abs(top), .03, .27),
+        (1 - smooth(Math.abs(top + .68), .04, .22)) * .89,
+        (1 - smooth(Math.abs(top - .53), .05, .27)) * (.58 + .42 * cheek))
+      return mix(turtleSkin, lemon, stripe * smooth(Math.abs(side), .36, .7))
+    }
+    if (top < -.53) return mix(turtlePlastron, turtleRim, .45 * smooth(Math.abs(p.z), .04, .11))
+    // Stagger the sutures between the spine and the next row of scutes.
+    const row = Math.floor(Math.abs(p.z) / .043)
+    const seam = Math.abs(Math.cos(54 * p.x + (row % 2) * Math.PI / 2))
+    const plate = mix(olive, turtleScute, smooth(seam, .1, .88) * (.48 + .25 * top))
+    const rim = 1 - smooth(Math.abs(top + .14), .10, .34)
+    const bars = .5 + .5 * Math.cos(2 * Math.PI * (p.x + .015) / .043)
+    return mix(plate, red, rim * (.26 + .74 * smooth(bars, .36, .78)))
+  }, { rings: 24, nearRings: 32, steps: 3, fixedUp: [0, 1, 0], sockets: feet.map(f => f.socket) })
+  for (const { s, f, x, shoulder, elbow, wrist, socket } of feet) {
+    const at = (bone: THREE.Group, x: number, z: number, soft: number): Link =>
+      ({ bone, at: new V(x, 0, s * z), way: new V(f * .63, 0, s), soft })
+    skin.over(strand(root, shell, [at(shoulder, x, .092, .018), at(elbow, x + f * .011, .114, .016),
+      at(wrist, x + f * .038, .132, .018)]))
+    skin.limb(socket, [
+      [x, .022, s * .104, .015, .019], [x + f * .012, .021, s * .115, .014, .016],
+      [x + f * .027, .015, s * .125, .011, .013], [x + f * .038, .011, s * .132, .009, .012],
+      [x + f * .055, .008, s * .14, .0075, .02], [x + f * .072, .006, s * .146, .004, .018],
+      [x + f * .079, .005, s * .148, .002, .01],
+    ], (_p, top, side, along) => {
+      const stripe = 1 - smooth(Math.abs(top - .53), .035, .34)
+      return mix(turtleSkin, along < .42 ? red : turtleStripe, stripe * (.53 + .38 * Math.abs(side)))
+    }, { rings: 10, nearRings: 14, steps: 2, fixedUp: [0, 1, 0] })
+    skin.over(fixed(root, wrist))
+    for (let i = -2; i <= 2; ++i) {
+      const reach = .09 - i * i * .0024 - i * .003
+      skin.tube([[x + f * .06, .008, s * (.142 + i * .006), .0042],
+        [x + f * (reach - .005), .004, s * (.148 + i * .009), .0037],
+        [x + f * reach, .003, s * (.149 + i * .009), .001]], turtleSkin, 6, 2)
+    }
   }
-  head.finish()
+  skin.over(fixed(root, head))
+  for (const s of sides) {
+    skin.oval([.229, .05, .023 * s], [.009, .005, .003], turtleStripe, .17, 10, true)
+    eyes.oval([.25, .058, .02 * s], [.0078, .0075, .006], turtleStripe, .09, 12)
+    eyes.oval([.251, .058, .022 * s], [.0057, .0059, .0052], 0x13130c, 0, 11)
+    skin.tube([[.241, .061, .022 * s, .002], [.25, .065, .022 * s, .002],
+      [.257, .062, .018 * s, .001]], turtleSkin, 6)
+    skin.tube([[.276, .046, 0, .0004], [.269, .044, .014 * s, .0009],
+      [.251, .046, .023 * s, .0003]], 0x231f12, 6)
+    eyes.oval([.272, .058, .006 * s], [.002, .0017, .0018], 0x191d12, .2, 7)
+  }
+  skin.finish()
   eyes.finish()
 
-  // Four articulated webbed paddle flippers.
-  const flippers = [
-    { x: 0.088, y: 0.024, z: 0.105, fore: true, s: 1 },
-    { x: 0.088, y: 0.024, z: -0.105, fore: true, s: -1 },
-    { x: -0.095, y: 0.022, z: 0.098, fore: false, s: 1 },
-    { x: -0.095, y: 0.022, z: -0.098, fore: false, s: -1 },
-  ].map(({ x, y, z, fore, s }) => {
-    const p = joint(shellPivot, `Turtle ${fore ? 'fore' : 'hind'} flipper ${s > 0 ? 'R' : 'L'}`, x, y, z)
-    const sc = new Sculpt(ctx, p, 'Turtle flipper')
-    const len = fore ? 0.095 : 0.085
-    sc.loft([
-      [0, 0, 0, 0.013, 0.014],
-      [fore ? 0.018 : -0.022, -0.005, s * len * 0.55, 0.011, 0.020],
-      [fore ? 0.010 : -0.036, -0.008, s * len, 0.006, 0.026],
-    ], (_p, top) => mix(turtleSkin, turtleStripe, 0.25 * smooth(top, 0.2, 0.8)), { rings: 6, steps: 1 })
-    sc.finish()
-    return { p, fore, s }
-  })
-
   return (t, look) => {
-    // Stretch head up calmly while basking in the sun; hold sleekly forward while underwater gliding.
-    const extend = 0.018 * look.rest
-    headPivot.position.x = 0.145 + extend
-    headPivot.rotation.z = 0.28 * look.rest + 0.08 * look.curiosity + 0.04 * Math.sin(t * 1.1)
-    headPivot.rotation.y = look.turn * 0.55 + 0.12 * Math.sin(t * 0.55) * look.rest
-
-    const swim = 1 - look.rest
-    const stroke = t * (2.6 + 1.4 * look.pace)
-    for (const { p, fore, s } of flippers) {
-      const phaseOffset = fore ? (s > 0 ? 0 : Math.PI) : (s > 0 ? Math.PI * 0.85 : -Math.PI * 0.15)
-      const sweep = Math.sin(stroke + phaseOffset) * swim
-      const feather = Math.cos(stroke + phaseOffset) * swim
-      // Calm basking splays hind legs lazily back and rests forelegs on the log.
-      const baskY = fore ? s * 0.35 : -s * 0.55
-      p.rotation.y = baskY * look.rest + s * (0.48 * sweep)
-      p.rotation.x = -s * (0.14 * look.rest + 0.22 * feather)
+    const { rest, submerged, turn, curiosity } = look
+    const stretch = .5 + .5 * Math.sin(t * .61)
+    const lift = (.45 + .29 * stretch) * rest + .11 * curiosity - .28 * look.play
+    const glance = .55 * turn + .13 * Math.sin(t * .49) * rest
+    neck.position.x = .128 + .006 * stretch * rest
+    neck.rotation.z = .32 * lift
+    throat.rotation.z = .58 * lift
+    crown.rotation.z = -.21 * lift
+    head.rotation.z = -.43 * lift + .031 * Math.sin(t * 1.13)
+    neck.rotation.y = .18 * glance
+    throat.rotation.y = .3 * glance
+    crown.rotation.y = .25 * glance
+    head.rotation.y = .27 * glance
+    tail.rotation.y = .12 * Math.sin(1.4 * t) * submerged
+    const phase = t * (scale < .95 ? 3.04 : 2.69)
+    for (const { shoulder, elbow, wrist, front, s, f } of feet) {
+      const sweep = Math.sin(phase) * s * f * submerged
+      const recovery = Math.cos(phase) * s * f * submerged
+      shoulder.rotation.y = s * (.45 * sweep - f * .2 * submerged)
+      shoulder.rotation.x = s * (.21 * submerged + .14 * recovery)
+      elbow.rotation.y = s * (.29 * sweep - f * .32 * recovery)
+      elbow.rotation.x = s * .13 * recovery
+      wrist.rotation.z = f * (.65 * recovery + .26 * submerged)
+      wrist.rotation.y = s * .31 * sweep
     }
   }
 }

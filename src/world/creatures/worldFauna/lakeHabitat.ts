@@ -788,23 +788,27 @@ export function evaluatePondTurtlePose(
     return out
   }
 
-  // Smooth transition between basking perch and underwater glide without clipping through the bank.
-  const x = lerp(gx, bask.x, baskWeight)
-  const z = lerp(gz, bask.z, baskWeight)
-  const y = lerp(gy, bask.y, baskWeight)
-  const yawDiff = Math.atan2(Math.sin(bask.yaw - gYaw), Math.cos(bask.yaw - gYaw))
-  out.x = x
-  out.y = y
-  out.z = z
-  out.yaw = gYaw + yawDiff * baskWeight
-  // Gentle downward pitch while sliding smoothly into the water.
-  const sliding = 4 * baskWeight * (1 - baskWeight)
-  out.pitch = lerp(0.06, 0.04, baskWeight) - 0.28 * sliding
-  out.roll = 0
+  // Turn towards the water at the end of the warm spell. The nose leads
+  // down the near side of the log before the feet begin their first stroke.
+  const depart = smooth01((localT - 18) / 4)
+  const wet = 1 - baskWeight
+  const sliding = 4 * wet * baskWeight
+  const turn = Math.atan2(-bask.waterDirZ, bask.waterDirX) - bask.yaw
+  const aim = bask.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * depart
+  const slip = depart * smooth01(wet / .37)
+  const glideWeight = lerp(wet, smooth01((wet - .18) / .82), depart)
+  out.x = lerp(bask.x + bask.waterDirX * .42 * slip, gx, glideWeight)
+  out.z = lerp(bask.z + bask.waterDirZ * .42 * slip, gz, glideWeight)
+  const y = lerp(bask.y, gy, glideWeight) + .02 * sliding * (1 - slip)
+  const bed = land(out.x, out.z)
+  out.y = Number.isFinite(bed) ? Math.max(y, bed + .06 * sliding) : y
+  out.yaw = aim + Math.atan2(Math.sin(gYaw - aim), Math.cos(gYaw - aim)) * glideWeight
+  out.pitch = .08 * Math.cos(ang * 2) * glideWeight - .31 * sliding * depart
+  out.roll = -.10 * Math.sin(ang) * glideWeight
   out.submerged = 1 - baskWeight
   out.pace = 0.65 * (1 - baskWeight)
   out.rest = baskWeight
-  out.play = 0
+  out.play = sliding * depart
   out.visible = true
   return out
 }
