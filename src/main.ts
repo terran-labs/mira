@@ -37,6 +37,8 @@ import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { buildModeEnabled } from '../shared/previewParams'
 import { BuildMode } from './build/BuildMode'
+import { landFor } from './build/landStore'
+import { setSculptSource } from './world/terrain/sculpt'
 import { worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
 import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
@@ -326,6 +328,8 @@ async function main(): Promise<void> {
       ? loadGlass().catch(error => { console.warn('Glass shader unavailable, using CSS', error) })
       : null
 
+    // Ground the player shaped by hand in this world is part of its generation (#542).
+    setSculptSource(() => landFor(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`))
     terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
@@ -1134,6 +1138,7 @@ async function main(): Promise<void> {
     setPreview: placement => terrain.setBasePreview?.(placement),
     movePreview: (x, y, z, yaw) => terrain.moveBasePreview?.(x, y, z, yaw),
     onWorldRebuilt: listener => terrain.onRegenerate?.(listener) ?? (() => {}),
+    reshape: () => terrain.reshape?.(),
     enterFreeCamera: () => {
       cameraBeforeBuild = camMode.value
       if (typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock?.()

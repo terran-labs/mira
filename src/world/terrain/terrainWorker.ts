@@ -4,6 +4,7 @@
  * Generation is pure (a seed and settings in, arrays out), so the result is the same as the
  * main thread's. One request at a time, answered with the arrays transferred.
  */
+import type { SculptStamp } from './sculpt'
 import '../../core/clientDefaults'
 import type { ParamValue } from '../../../shared/params'
 import { paintPlanetMap } from '../planetMap'
@@ -28,7 +29,7 @@ interface PlanetMapRequest {
 }
 
 /** `rtinLevels`: also build the far RTIN chunks at these levels from the new heights (#762). */
-interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[] }
+interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; sculpt?: SculptStamp[] }
 const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 scope.onmessage = event => {
   if (!event.data) return
@@ -56,10 +57,10 @@ scope.onmessage = event => {
     }
     return
   }
-  const { key, seed, settings, rtinLevels } = event.data
+  const { key, seed, settings, rtinLevels, sculpt } = event.data
   try {
     const start = performance.now()
-    const data = generateTerrain(seed, settings)
+    const data = generateTerrain(seed, settings, sculpt?.length ? { sculpt } : {})
     const seam = sealSeam(data)
     const holeState = applyRealHoleOpenings(data)
     const realHoles = holeState ? serializeRealHoleState(holeState) : null

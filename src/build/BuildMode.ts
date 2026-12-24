@@ -24,6 +24,8 @@ import * as THREE from 'three/webgpu'
 import { isEditableTarget } from '../core/Input'
 import { ARCH_PALETTES } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
+import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, SCULPT, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
+import { landFor, saveLand } from './landStore'
 import './build-mode.css'
 import {
   EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, clampScale, parseSave, pieceCenter, pieceKind, pieceRadius, pieceTops,
@@ -51,6 +53,8 @@ export interface BuildHost {
   /** Desktop only: free the cursor and fly the camera while building; restore on leaving. */
   enterFreeCamera(): void
   leaveFreeCamera(): void
+  /** Regenerate the ground after the player shaped it. Absent where the ground cannot be reshaped. */
+  reshape?(): void
 }
 
 const STORE = 'mira.build.v1:'
@@ -61,6 +65,18 @@ const FINISHES: readonly { id: FinishId | undefined; name: string; swatch: strin
   { id: undefined, name: 'This world', swatch: 'conic-gradient(#8fd3ff, #ffd28a, #c9a2ff, #8fd3ff)' },
   ...(Object.keys(ARCH_PALETTES) as FinishId[]).map(id => ({ id, name: ARCH_PALETTES[id].label, swatch: ARCH_PALETTES[id].glass })),
 ]
+
+interface Brush { readonly kind: SculptKind; readonly name: string; readonly blurb: string; readonly icon: string }
+const BRUSHES: readonly Brush[] = [
+  { kind: SCULPT.raise, name: 'Raise hills', blurb: 'Lift the ground under the brush. Drag to build a ridge.', icon: 'M2 19l6-9 4 5 3-4 7 8z' },
+  { kind: SCULPT.carve, name: 'Carve valleys', blurb: 'Dig the ground away. Below sea level the water comes in.', icon: 'M2 6h4l4 10 3-5 3 5 2-10h4M2 20h20' },
+  { kind: SCULPT.level, name: 'Level ground', blurb: 'Flatten to the height where the stroke began. Good under a base.', icon: 'M3 14h18M3 14l3-5M21 14l-3-5M6 9h12M7 18h10' },
+  { kind: SCULPT.smooth, name: 'Smooth', blurb: 'Soften sharp edges and steps.', icon: 'M2 16c4 0 4-7 8-7s4 7 8 7 4-3 4-3' },
+]
+const LAND = 'Land'
+type DockGroup = PieceGroup | typeof LAND
+
+interface State { readonly save: BuildSave; readonly land: readonly SculptStamp[] }
 
 interface Hit {
   x: number; y: number; z: number
@@ -82,14 +98,20 @@ const icon = (path: string): string =>
 
 export class BuildMode {
   private save: BuildSave = EMPTY_SAVE
-  private undone: BuildSave[] = []
-  private history: BuildSave[] = []
+  private land: readonly SculptStamp[] = []
+  private undone: State[] = []
+  private history: State[] = []
+  private brush: Brush = BRUSHES[0]
+  private brushRadius = 30
+  private brushStrength = 4
+  private stroke: { x: number; z: number; level: number } | null = null
+  private reshapeTimer: ReturnType<typeof setTimeout> | undefined
   private readonly cache = new PlacementCache()
   private key = ''
   private active = false
-  private tool: 'place' | 'erase' = 'place'
+  private tool: 'place' | 'erase' | 'land' = 'place'
   private kind: PieceKind = PIECE_KINDS[0]
-  private group: PieceGroup = PIECE_GROUPS[0]
+  private group: DockGroup = PIECE_GROUPS[0]
   private yaw = 0
   private scale = 1
   private lift = 0
@@ -170,6 +192,7 @@ export class BuildMode {
       let raw: unknown = null
       try { raw = JSON.parse(localStorage.getItem(STORE + key) ?? 'null') } catch { raw = null }
       this.save = parseSave(raw)
+      this.land = landFor(key)
     }
     this.apply(false)
   }
@@ -186,31 +209,51 @@ export class BuildMode {
   }
 
   private commit(next: BuildSave): void {
-    this.history.push(this.save)
+    this.remember()
+    this.save = next
+    this.apply()
+  }
+
+  private remember(): void {
+    this.history.push({ save: this.save, land: this.land })
     if (this.history.length > HISTORY) this.history.shift()
     this.undone = []
-    this.save = next
+  }
+
+  private restore(state: State): void {
+    this.save = state.save
+    if (state.land !== this.land) this.setLand(state.land, 0)
     this.apply()
   }
 
   undo(): void {
     const previous = this.history.pop()
     if (!previous) return
-    this.undone.push(this.save)
-    this.save = previous
-    this.apply()
+    this.undone.push({ save: this.save, land: this.land })
+    this.restore(previous)
   }
 
   redo(): void {
     const next = this.undone.pop()
     if (!next) return
-    this.history.push(this.save)
-    this.save = next
-    this.apply()
+    this.history.push({ save: this.save, land: this.land })
+    this.restore(next)
+  }
+
+  /** Keep the shaped ground and regenerate the world to it, after a short pause in the stroke. */
+  private setLand(stamps: readonly SculptStamp[], delay = 350): void {
+    this.land = stamps
+    saveLand(this.key, stamps)
+    clearTimeout(this.reshapeTimer)
+    this.reshapeTimer = setTimeout(() => this.host.reshape?.(), delay)
   }
 
   clearAll(): void {
-    if (this.save.pieces.length) this.commit({ v: 1, n: this.save.n, pieces: [] })
+    if (!this.save.pieces.length && !this.land.length) return
+    this.remember()
+    this.save = { v: 1, n: this.save.n, pieces: [] }
+    if (this.land.length) this.setLand([], 0)
+    this.apply()
   }
 
   // -------------------------------------------------------------------------------------------
@@ -253,7 +296,7 @@ export class BuildMode {
     return Math.max(this.host.heightAt(x, z), Number.isFinite(liquid) ? liquid + 0.3 : -Infinity)
   }
 
-  private pick(): Hit | null {
+  private pick(groundOnly = false): Hit | null {
     const p = this.pointer
     if (!p) return null
     const rect = this.host.canvas.getBoundingClientRect()
@@ -282,7 +325,7 @@ export class BuildMode {
     // The level tops of what is already built.
     let best: Hit | null = null
     let bestT = ground
-    if (d.y < -0.01) {
+    if (d.y < -0.01 && !groundOnly) {
       for (const piece of this.save.pieces) {
         for (const top of pieceTops(piece)) {
           const t = (top.y - o.y) / d.y
@@ -388,8 +431,13 @@ export class BuildMode {
     if (!this.active) return
     if (!playing) { this.close(); return }
     if (this.host.worldKey() !== this.key) this.loadWorld()
-    const hit = this.pick()
-    if (this.tool === 'erase') {
+    const hit = this.pick(this.tool === 'land')
+    if (this.tool === 'land') {
+      this.target = null
+      this.candidate = null
+      this.showBrush(hit)
+      if (this.stroke && hit) this.paint(hit)
+    } else if (this.tool === 'erase') {
       this.target = this.pieceUnder(hit)
       this.candidate = null
       this.showPreview(null)
@@ -440,6 +488,11 @@ export class BuildMode {
   /** Build, remove or set a span's first end, whichever the tool and cursor call for. */
   act(): void {
     if (!this.active) return
+    if (this.tool === 'land') {
+      const ground = this.pick(true)
+      if (ground) { this.beginStroke(ground); this.stroke = null }
+      return
+    }
     const hit = this.pick()
     if (this.tool === 'erase') {
       const target = this.pieceUnder(hit)
@@ -460,6 +513,55 @@ export class BuildMode {
     if (this.kind.form === 'base') this.seed = (this.seed * 1664525 + 1013904223) >>> 0
   }
 
+  private showBrush(hit: Hit | null): void {
+    if (!hit) {
+      if (this.shownShape) { this.host.setPreview(null); this.shownShape = '' }
+      return
+    }
+    // The brush is drawn as a thin lit ring, built from the same parts as a deck.
+    const r = this.brushRadius
+    const shape = `brush|${r}`
+    if (shape !== this.shownShape) {
+      this.shownShape = shape
+      const plan = previewPlan({ id: 0, k: 'pad', x: 0, y: 0, z: 0, r: 0, s: 1, g: 0 }, this.world())
+      if (!plan?.plan) return
+      this.host.setPreview({
+        ...plan, footprintRadius: r,
+        plan: { ...plan.plan, footprintRadius: r, primitives: [{ kind: 'deck', x: 0, y: 0, z: 0, radius: r, innerRadius: Math.max(r - 1.2, r * 0.9), sides: 32, thickness: 0.25, glowRim: true }] },
+      })
+    }
+    this.host.movePreview(hit.x, hit.y + 0.6, hit.z, 0)
+  }
+
+  private beginStroke(hit: Hit): void {
+    this.remember()
+    this.stroke = { x: Infinity, z: Infinity, level: this.host.heightAt(hit.x, hit.z) }
+    this.paint(hit)
+  }
+
+  /** Lay a stamp where the brush is, once it has moved far enough from the last one. */
+  private paint(hit: Hit): void {
+    const stroke = this.stroke
+    if (!stroke || this.land.length >= MAX_STAMPS) return
+    if (Math.hypot(hit.x - stroke.x, hit.z - stroke.z) < this.brushRadius * 0.45) return
+    stroke.x = hit.x
+    stroke.z = hit.z
+    const t = this.brush.kind
+    const a = t === SCULPT.level ? stroke.level : t === SCULPT.smooth ? 0.8 : this.brushStrength
+    this.setLand([...this.land, { t, x: hit.x, z: hit.z, r: this.brushRadius, a }])
+    this.renderState()
+  }
+
+  private chooseBrush(brush: Brush): void {
+    this.brush = brush
+    this.tool = 'land'
+    this.spanStart = null
+    this.shownShape = ''
+    this.host.setPreview(null)
+    this.renderShelf()
+    this.renderState()
+  }
+
   private choose(kind: PieceKind): void {
     this.kind = kind
     this.tool = 'place'
@@ -471,8 +573,16 @@ export class BuildMode {
   }
 
   private turnBy(steps: number): void { this.yaw = Math.round((this.yaw + steps * TURN) / TURN) * TURN }
-  private sizeBy(steps: number): void { this.scale = clampScale(Math.round((this.scale + steps * 0.1) * 10) / 10); this.renderState() }
-  private liftBy(steps: number): void { this.lift = Math.max(-6, Math.min(40, this.lift + steps)); this.renderState() }
+  private sizeBy(steps: number): void {
+    if (this.tool === 'land') this.brushRadius = Math.round(Math.max(MIN_BRUSH, Math.min(MAX_BRUSH, this.brushRadius * (steps > 0 ? 1.25 : 0.8))))
+    else this.scale = clampScale(Math.round((this.scale + steps * 0.1) * 10) / 10)
+    this.renderState()
+  }
+  private liftBy(steps: number): void {
+    if (this.tool === 'land') this.brushStrength = Math.max(1, Math.min(30, this.brushStrength + steps))
+    else this.lift = Math.max(-6, Math.min(40, this.lift + steps))
+    this.renderState()
+  }
 
   // -------------------------------------------------------------------------------------------
   // Input
@@ -513,7 +623,8 @@ export class BuildMode {
     e.stopImmediatePropagation()
     e.preventDefault()
     this.pointer = { x: e.clientX, y: e.clientY }
-    if (e.button === 0) this.act()
+    if (e.button === 0 && this.tool === 'land') { const ground = this.pick(true); if (ground) this.beginStroke(ground) }
+    else if (e.button === 0) this.act()
     else if (e.button === 2 || e.button === 1) this.looking = true
   }
 
@@ -537,15 +648,17 @@ export class BuildMode {
       }
       return
     }
+    this.stroke = null
     if (this.looking) { this.looking = false; e.stopImmediatePropagation() }
   }
 
   private onWheel(e: WheelEvent): void {
-    if (!this.onCanvas(e) || this.tool !== 'place') return
+    if (!this.onCanvas(e) || this.tool === 'erase') return
     e.preventDefault()
     e.stopImmediatePropagation()
     const step = e.deltaY > 0 ? 1 : -1
-    if (e.shiftKey) this.sizeBy(-step); else this.turnBy(step)
+    if (this.tool === 'land') this.sizeBy(-step)
+    else if (e.shiftKey) this.sizeBy(-step); else this.turnBy(step)
   }
 
   // -------------------------------------------------------------------------------------------
@@ -577,11 +690,11 @@ export class BuildMode {
     t.left = this.button('Turn left', 'Turn left (Shift R, or the wheel)', () => this.turnBy(-1), 'M9 5L4 9l5 4M4 9h10a6 6 0 0 1 0 12h-3')
     t.right = this.button('Turn right', 'Turn right (R, or the wheel)', () => this.turnBy(1), 'M15 5l5 4-5 4M20 9H10a6 6 0 0 0 0 12h3')
     t.smaller = this.button('Smaller', 'Smaller ( [ )', () => this.sizeBy(-1), 'M5 12h14')
-    t.size = this.button('100%', 'Size', () => { this.scale = 1; this.renderState() })
+    t.size = this.button('100%', 'Size', () => { if (this.tool !== 'land') this.scale = 1; this.renderState() })
     t.size.classList.add('mb-read')
     t.bigger = this.button('Bigger', 'Bigger ( ] )', () => this.sizeBy(1), 'M5 12h14M12 5v14')
     t.lower = this.button('Lower', 'Lower ( , )', () => this.liftBy(-1), 'M12 4v14M6 13l6 6 6-6')
-    t.lift = this.button('0 m', 'Height above the ground', () => { this.lift = 0; this.renderState() })
+    t.lift = this.button('0 m', 'Height above the ground', () => { if (this.tool !== 'land') this.lift = 0; this.renderState() })
     t.lift.classList.add('mb-read')
     t.raise = this.button('Raise', 'Raise ( . )', () => this.liftBy(1), 'M12 20V6M6 11l6-6 6 6')
     t.grid = this.button('Snap', 'Snap to a 2 m grid and to deck centres (G)', () => { this.grid = !this.grid; this.renderState() }, 'M4 9h16M4 15h16M9 4v16M15 4v16')
@@ -589,7 +702,7 @@ export class BuildMode {
     t.undo = this.button('Undo', 'Undo (Ctrl Z)', () => this.undo(), 'M8 6L3 10l5 4M3 10h11a6 6 0 0 1 0 12h-2')
     t.redo = this.button('Redo', 'Redo (Ctrl Shift Z)', () => this.redo(), 'M16 6l5 4-5 4M21 10H10a6 6 0 0 0 0 12h2')
     let armed = 0
-    t.clear = this.button('Clear', 'Remove everything you built in this world', () => {
+    t.clear = this.button('Clear', 'Remove everything you built and shaped in this world', () => {
       if (performance.now() - armed < 4000) { armed = 0; t.clear.textContent = 'Clear'; this.clearAll(); return }
       armed = performance.now()
       t.clear.textContent = 'Clear all?'
@@ -611,7 +724,7 @@ export class BuildMode {
     this.primary.type = 'button'
     this.primary.addEventListener('click', e => { e.stopPropagation(); this.act(); this.primary.blur() })
 
-    for (const group of PIECE_GROUPS) {
+    for (const group of [...PIECE_GROUPS, ...(this.host.reshape ? [LAND] as const : [])]) {
       const tab = el('button', 'mb-tab', group)
       tab.type = 'button'
       tab.dataset.group = group
@@ -635,6 +748,18 @@ export class BuildMode {
 
   private renderShelf(): void {
     for (const tab of this.tabs.children) tab.classList.toggle('is-on', (tab as HTMLElement).dataset.group === this.group)
+    if (this.group === LAND) {
+      this.shelf.replaceChildren(...BRUSHES.map(brush => {
+        const card = el('button', 'mb-card')
+        card.type = 'button'
+        card.classList.toggle('is-on', brush === this.brush && this.tool === 'land')
+        card.innerHTML = icon(brush.icon)
+        card.append(el('span', 'mb-name', brush.name), el('span', 'mb-blurb', brush.blurb))
+        card.addEventListener('click', e => { e.stopPropagation(); this.chooseBrush(brush); card.blur() })
+        return card
+      }))
+      return
+    }
     this.shelf.replaceChildren(...PIECE_KINDS.filter(k => k.group === this.group).map(kind => {
       const card = el('button', 'mb-card')
       card.type = 'button'
@@ -650,21 +775,27 @@ export class BuildMode {
     const t = this.toolButtons
     if (!t.erase) return
     const placing = this.tool === 'place'
-    const sized = placing && !this.kind.fixedSize && !this.kind.form
-    const lifted = placing && this.kind.form !== 'span'
-    t.erase.classList.toggle('is-on', !placing)
+    const shaping = this.tool === 'land'
+    const sized = shaping || (placing && !this.kind.fixedSize && !this.kind.form)
+    const lifted = shaping ? this.brush.kind === SCULPT.raise || this.brush.kind === SCULPT.carve : placing && this.kind.form !== 'span'
+    t.erase.classList.toggle('is-on', this.tool === 'erase')
     t.grid.classList.toggle('is-on', this.grid)
-    t.size.textContent = `${Math.round(this.scale * 100)}%`
-    t.lift.textContent = `${this.lift > 0 ? '+' : ''}${this.lift} m`
+    t.size.textContent = shaping ? `${this.brushRadius} m` : `${Math.round(this.scale * 100)}%`
+    t.size.title = shaping ? 'Brush width' : 'Size'
+    t.lift.textContent = shaping ? `${this.brushStrength} m` : `${this.lift > 0 ? '+' : ''}${this.lift} m`
+    t.lift.title = shaping ? 'Brush strength' : 'Height above the ground'
     for (const b of [t.smaller, t.size, t.bigger]) b.disabled = !sized
     for (const b of [t.lower, t.lift, t.raise]) b.disabled = !lifted
     for (const b of [t.left, t.right]) b.disabled = !placing || this.kind.form === 'span'
-    t.shuffle.hidden = this.kind.form !== 'base'
+    t.shuffle.hidden = !placing || this.kind.form !== 'base'
     t.undo.disabled = !this.history.length
     t.redo.disabled = !this.undone.length
-    t.clear.disabled = !this.save.pieces.length
+    t.clear.disabled = !this.save.pieces.length && !this.land.length
     for (const b of this.finishRow.children) b.classList.toggle('is-on', ((b as HTMLElement).dataset.finish || undefined) === this.finish)
-    for (const card of this.shelf.children) card.classList.toggle('is-on', placing && card.querySelector('.mb-name')?.textContent === this.kind.name)
+    for (const card of this.shelf.children) {
+      const name = card.querySelector('.mb-name')?.textContent
+      card.classList.toggle('is-on', (placing && name === this.kind.name) || (shaping && name === this.brush.name))
+    }
     this.count.textContent = `${this.save.pieces.length} of ${MAX_PIECES}`
     this.chip.classList.toggle('has-pieces', this.save.pieces.length > 0)
   }
@@ -675,7 +806,12 @@ export class BuildMode {
     let text: string
     let action = 'Place'
     let can = false
-    if (this.tool === 'erase') {
+    if (this.tool === 'land') {
+      action = 'Shape'
+      can = !!hit && this.land.length < MAX_STAMPS
+      text = this.land.length >= MAX_STAMPS ? 'This world has all the shaping it can hold. Undo or clear some.'
+        : touch ? 'Tap the ground, then press Shape.' : 'Click or drag on the ground. The wheel changes the brush width.'
+    } else if (this.tool === 'erase') {
       action = 'Remove'
       can = !!this.target
       text = this.target ? `${touch ? 'Press Remove' : 'Click'} to remove the ${pieceKind(this.target.k)?.name.toLowerCase()}.` : `${touch ? 'Tap' : 'Point at'} a piece to remove it.`

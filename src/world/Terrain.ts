@@ -221,6 +221,8 @@ export interface Terrain {
   setPlayerBases?(placements: readonly SpaceBasePlacement[]): void
   setBasePreview?(placement: SpaceBasePlacement | null): void
   moveBasePreview?(x: number, y: number, z: number, yaw: number): void
+  /** Regenerate the ground in place after the player shaped it by hand (sculpt.ts). */
+  reshape?(): void
   /**
    * While true, a change of world rebuilds in slices across frames (heights from a worker)
    * instead of in one frame. Only for while the world is covered; see `whenReady`.

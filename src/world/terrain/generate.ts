@@ -22,6 +22,7 @@
  * Rapier or the DOM, so it runs in tests, a worker or a server unchanged. See noise.ts for
  * the determinism rules this file must follow.
  */
+import { sculptPass, type SculptStamp } from './sculpt'
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestPass } from './forest'
@@ -377,6 +378,8 @@ export interface GenerateOptions {
   resolution?: number
   /** Replace the pass list (tests, future features). Defaults to defaultPasses(). */
   passes?: TerrainPass[]
+  /** Ground the player shaped by hand, applied straight after the planet's own shape (sculpt.ts). */
+  sculpt?: readonly SculptStamp[]
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1568,7 +1571,13 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     layout, timings,
   }
   // Composed through `passesForWorld(data)` from core world traits (rev 0 & rev 1 identical).
-  const passes = options.passes ?? passesForWorld(data)
+  let passes = options.passes ?? passesForWorld(data)
+  if (options.sculpt?.length && !options.passes) {
+    // Before the roads where a world lays them, else straight after its first shaping pass.
+    const roads = passes.indexOf(roadsPass)
+    const at = roads > 0 ? roads : 1
+    passes = [...passes.slice(0, at), sculptPass(options.sculpt), ...passes.slice(at)]
+  }
   for (const pass of passes) {
     t = now()
     pass.run(data)
