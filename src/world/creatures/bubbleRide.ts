@@ -21,12 +21,12 @@ export interface BubbleRide {
   id?: number
   /** The side of the vehicle it went to, and the way that vehicle was going. */
   side: number; hx: number; hz: number
-  /** Whether its bubble has it, rather than its feet. */
-  carried: boolean
+  /** Whether its bubble has it, rather than its feet, and the seconds since it last needed that. */
+  carried: boolean; idle: number
   hooves: Hoof[]
 }
 export const newBubbleRide = (): BubbleRide => ({
-  x: 0, z: 0, lift: 0, y: 0, side: 1, hx: 1, hz: 0, carried: false,
+  x: 0, z: 0, lift: 0, y: 0, side: 1, hx: 1, hz: 0, carried: false, idle: 0,
   hooves: Array.from({ length: 4 }, () => ({ x: 0, z: 0, fromX: 0, fromZ: 0, step: 1 })),
 })
 
@@ -35,13 +35,13 @@ export interface Rider { x: number; y: number; z: number; radius: number; scale:
 export interface Rammer { id: number; x: number; y: number; z: number; vx: number; vz: number; hull: number }
 
 /** Seconds before the vehicle arrives that the goat begins to step aside, and the furthest off it can be, metres. */
-const AHEAD = 2, FURTHEST = 12
+const AHEAD = 2.4, FURTHEST = 12
 /** How fast a goat of unit scale steps sideways, and walks back afterwards, metres a second. */
 const PACE = 1.4, BACK = .7
 /** Seconds a hoof is off the ground in a step at unit scale, shorter on shorter legs, and how high it goes, metres. */
 const STEP = .18, RISE = .1
-/** The fastest a bubble goes, metres a second. */
-const OUT = 9
+/** The fastest a bubble goes, metres a second, and how long it keeps hold once the goat could stand clear by itself, seconds. */
+const OUT = 9, HOLD = .5
 /** How high it floats, metres, and how fast it comes down into a drop it is carried over, metres a second. */
 const LIFT = .12, SINK = 1.2
 /** A vehicle's half width, as a share of the radius of its hull. */
@@ -67,7 +67,7 @@ export function stepBubbleRide(ride: BubbleRide, goat: Rider, vehicles: readonly
   const off = () => ride.lift > 0 || ride.x !== 0 || ride.z !== 0 || hooves.some(hoof => hoof.x !== 0 || hoof.z !== 0)
   if (!(dt > 0) || !Number.isFinite(goat.x + goat.y + goat.z + goat.radius)) return off()
   // What it is walking already comes off what its legs can add.
-  const full = PACE * Math.sqrt(goat.scale), pace = Math.max(.5 * full, full - goat.speed)
+  const full = PACE * Math.sqrt(goat.scale), pace = Math.max(.75 * full, full - goat.speed)
   // Ground it cannot stand on: too steep a way from its place, or an edge under its belly.
   const f = FEEL * goat.scale
   const poorFooting = (x: number, z: number) => {
@@ -114,11 +114,12 @@ export function stepBubbleRide(ride: BubbleRide, goat: Rider, vehicles: readonly
   }
   const pushed = soonest < Infinity
   if (!pushed && wait) { tx = ride.x; tz = ride.z }
-  // Once in the bubble it stays there until the vehicle is past, and it has it over any ground it could not
-  // stand on, there and back, and until it is down. Its own place it chose for itself.
-  ride.carried = late || (ride.carried && (moving || wait || ride.y > floor(ride.x, ride.z) + .05)) || (Math.hypot(ride.x, ride.z) > .3 && poorFooting(ride.x, ride.z))
+  // The bubble lets go as soon as the goat can manage by itself. It has it over any ground it could not stand
+  // on, there and back, and until it is down. Its own place it chose for itself.
+  ride.idle = late ? 0 : ride.idle + dt
+  ride.carried = late || (ride.carried && (ride.idle < HOLD || ride.y > floor(ride.x, ride.z) + .05)) || (Math.hypot(ride.x, ride.z) > .3 && poorFooting(ride.x, ride.z))
   const wasUp = ride.lift > 0, wasX = ride.x, wasZ = ride.z, gx = tx - wasX, gz = tz - wasZ, gap = Math.hypot(gx, gz)
-  const reach = (!pushed ? BACK * Math.sqrt(goat.scale) : ride.carried ? Math.min(OUT, 1 + 9 * gap) : going) * dt
+  const reach = (!pushed ? BACK * Math.sqrt(goat.scale) : ride.carried ? Math.min(OUT, Math.max(pace, 1.5 * gap / Math.max(.12, soonest))) : going) * dt
   if (gap <= reach) { ride.x = tx; ride.z = tz } else { ride.x += gx / gap * reach; ride.z += gz / gap * reach }
   ride.lift += ((ride.carried ? LIFT : 0) - ride.lift) * Math.min(1, dt * 7)
   if (!ride.carried && ride.lift < .004) ride.lift = 0

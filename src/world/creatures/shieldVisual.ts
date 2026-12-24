@@ -24,8 +24,8 @@ const PLANETARY_TINT = 0x4ef2da
 const ALPHA_DECAY = 9.0
 const RING_SWEEP_S = 0.42
 const SWELL_DECAY = 9.0
-/** How bright a field stays while it carries its animal. */
-const CARRYING_ALPHA = 0.55
+/** How bright a field stays while it carries its animal: seen, and the animal seen through it. */
+const CARRYING_ALPHA = 0.16
 
 export class CreatureShieldVisual implements ShieldData {
   readonly mesh: THREE.Mesh
