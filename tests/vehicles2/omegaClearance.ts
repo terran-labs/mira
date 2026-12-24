@@ -53,7 +53,7 @@ export async function shippedShape(build: number): Promise<{ base: THREE.Object3
 }
 
 /** A truck with its close build mounted, standing in an empty world, at tyre size setting `scale`. */
-export async function mountedTruck(build: OmegaBuild, scale = 1): Promise<{ truck: Omega; shape: 'shipped' | 'generated'; dispose(): void }> {
+export async function mountedTruck(build: OmegaBuild, scale = 1): Promise<{ truck: Omega; h: ReturnType<typeof harness>; shape: 'shipped' | 'generated'; dispose(): void }> {
   const before = omegaTireScale.value
   params.set(omegaTireScale.def.id, scale)
   const h = harness()
@@ -61,7 +61,7 @@ export async function mountedTruck(build: OmegaBuild, scale = 1): Promise<{ truc
   const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 3, 0), 0, build.id)
   truck.mountSculpted(base, undefined, delta)
   truck.object.updateWorldMatrix(true, true)
-  return { truck, shape, dispose() { truck.dispose(); h.world.free(); params.set(omegaTireScale.def.id, before) } }
+  return { truck, h, shape, dispose() { truck.dispose(); h.world.free(); params.set(omegaTireScale.def.id, before) } }
 }
 
 function eachTriangle(mesh: THREE.Mesh, toBody: THREE.Matrix4, fn: (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => void): void {

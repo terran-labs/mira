@@ -77,6 +77,7 @@ import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
 import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, omegaContactHull, omegaMainCollider, omegaSkidWedges, omegaSpareCollider, wheelZ, type OmegaBuild } from './omegaChassis'
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
+import { omegaSettingForStep, omegaStance, omegaTireLimit, omegaTyreWidth } from './omegaStance'
 import { loadOmegaGlb } from './omegaGlb'
 import { loadTrackPod, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 
@@ -152,6 +153,8 @@ const ROLL_RELIEF = 0.78
 /** How fast input eases (1/s), and how fast the tyre size and lift settings take effect (per second). */
 const INPUT_SMOOTHING = 8
 const STANCE_RATE = 0.6
+/** How fast the hubs step out and back for a tyre past its wells, metres a second (omegaStance.ts, #925). */
+const STEP_RATE = 0.6
 /** The shoulder catch acts with the body's up axis this little upright (cos 63 degrees) or less, down to a little past
  * lying on its side, and only with this much steering held. Samples round the shoulder ring, and the least upward
  * share of a ground normal it bites on. */
@@ -198,7 +201,7 @@ const PITCH_TUNE: PitchRockTune = { ...DEFAULT_PITCH_ROCK }
 const ROLL_SIDE = 0.3
 const SHOULDER_IN: ShoulderContact = { depth: 0, vN: 0, throttle: 0, share: 0, g: 9.81, grip: 1 }
 const SHOULDER_OUT: ShoulderOut = { normal: 0, drive: 0 }
-const LINK: LinkWheel = { x: 0, y: 0, z: 0, restY: 0 }
+const LINK: LinkWheel = { x: 0, y: 0, z: 0, restY: 0, step: 0, radius: 0, halfWidth: 0 }
 const SEAL: SealPath = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, grounded: true, gravity: 9.81, restHeight: 0, sillY: 0 }
 
 /** True on a Solar Laboratory visit (`?forge=`), where the lab-only builds are offered. */
@@ -251,7 +254,7 @@ export class Omega extends Vehicle {
   private readonly waterWheels: WaterWheel[]
   /** Vehicle.getWaterWheels: every wheel or track pod of this build (four or six), updated in place (issue 498). */
   override getWaterWheels(): readonly WaterWheel[] {
-    const radius = this.wheelRadius, width = OMEGA.wheelWidth * this.build.width, hubX = this.hubX
+    const radius = this.wheelRadius, width = this.tyreWidth, hubX = this.hubX
     // A pod's belt on the ground, scaled with the pod as its rays are (issue 708).
     const length = this.build.gear === 'tracks' ? TRACK_POD_TARGET_LENGTH * this.tyre : undefined
     for (let i = 0; i < this.wheels.length; i++) {
@@ -265,6 +268,10 @@ export class Omega extends Vehicle {
   /** Tyre size and lift in effect, eased toward the build's and the live settings. */
   tyre: number
   lift: number
+  /** How far the hubs stand out past the build's own track now, metres: the Monster stance's step, eased (omegaStance.ts, #925). */
+  stanceStep: number
+  /** Furthest any wheel steers now, degrees: comes in as a tyre past its wells grows. Infinity inside them. */
+  steerLock: number
   private readonly chassis: RAPIER.Collider
   private readonly spare: RAPIER.Collider
   private readonly massUnits: number
@@ -358,8 +365,8 @@ export class Omega extends Vehicle {
     this.wheelEffects = createWheelEffects(n)
     this.rimSpeed = zeros()
     this.waterWheels = createWaterWheels(n)
-    this.tyre = build.tyre * omegaTireScale.value
-    this.lift = build.lift + omegaSuspensionLift.value
+    this.tyre = this.lift = this.stanceStep = 0; this.steerLock = Infinity
+    this.snapStance()
 
     // Shaped main hull (issues 578, 656: +1.025 m cab roof, continuous flat sides from -0.42 m sill
     // to +0.91 m rail), bevelled front/rear bumper-skid wedges (-0.56 / -0.52 m), and tailgate
@@ -581,8 +588,21 @@ export class Omega extends Vehicle {
 
   /** A wheel's radius now; for a track pod, from its hub down to the bottom of its belt. */
   get wheelRadius(): number { return (this.build.gear === 'tracks' ? POD_RADIUS : OMEGA.wheelRadius) * this.tyre }
-  /** Half the track at the hubs. */
-  get hubX(): number { return OMEGA.track + this.build.outset }
+  /** Half the track at the hubs: the build's own, plus the step a tyre too big for its wells stands out by. */
+  get hubX(): number { return OMEGA.track + this.build.outset + this.stanceStep }
+  /** The tyre size setting in effect now: eased, and never past the build's limit. */
+  get tyreSetting(): number { return this.tyre / this.build.tyre }
+  /** A tyre's width now as a multiple of the standard wheel's, and in metres: drawn and driven alike. */
+  get tyreWidthScale(): number { return omegaTyreWidth(this.build, this.tyreSetting) }
+  get tyreWidth(): number { return OMEGA.wheelWidth * this.tyreWidthScale }
+  /** Take the tyre size and lift settings at once, with the stance they ask for: for a truck being placed, not one being driven. */
+  private snapStance(): void {
+    const stance = omegaStance(this.build, omegaTireScale.value)
+    this.tyre = this.build.tyre * stance.setting
+    this.stanceStep = stance.step
+    this.steerLock = stance.lock
+    this.lift = this.build.lift + omegaSuspensionLift.value
+  }
   /** Hub height in the body's frame at the bump stop, as the suspension has it. */
   private get bumpY(): number { return HUB_Y - this.lift + this.build.travel / 2 }
   /**
@@ -596,9 +616,18 @@ export class Omega extends Vehicle {
 
   /** The origin's height over level ground at rest, which moves with the tyres, the lift and the arches. */
   override restHeight(): number {
-    let bumpY = this.bumpY
-    for (const wheel of this.wheels) bumpY = Math.min(bumpY, this.bumpYFor(wheel))
-    return -(bumpY - this.build.travel / 2) + this.wheelRadius
+    // While a tyre size or lift setting is still easing in, the taller of where the truck stands now and
+    // where it will: a truck placed by this (a reload, a rebuilt world) is snapped to its settings as it
+    // is set down, and must not be set down with its tyres in the ground (#925).
+    const base = this.build.gear === 'tracks' ? POD_RADIUS : OMEGA.wheelRadius
+    const goal = this.restHeightAt(base * this.build.tyre * omegaStance(this.build, omegaTireScale.value).setting, this.build.lift + omegaSuspensionLift.value)
+    return Math.max(this.restHeightAt(this.wheelRadius, this.lift), goal)
+  }
+  private restHeightAt(radius: number, lift: number): number {
+    const own = HUB_Y - lift + this.build.travel / 2
+    let bumpY = own
+    for (const wheel of this.wheels) bumpY = Math.min(bumpY, effectiveBumpY(own, wheel.front ? this.build.archTop[0] : this.build.archTop[1], radius, ARCH_MARGIN))
+    return -(bumpY - this.build.travel / 2) + radius
   }
 
   /** Dynamic water cutout (issue 424 / 451): ALWAYS keeps Omega's cabin dry in water while windows and roof auto-seal. */
@@ -654,7 +683,17 @@ export class Omega extends Vehicle {
     const wantRoof = this.input.special && !this.zorbed && !this.underwaterSeal && !this.sealAhead ? 1 : 0
     this.roofOpen = moveToward(this.roofOpen, wantRoof, dt / ROOF_TIME)
     // The live tyre size and lift ease in, so a slider does not throw the truck.
-    this.tyre = moveToward(this.tyre, build.tyre * omegaTireScale.value, STANCE_RATE * dt)
+    // Past the size its wells hold, a tyre stands outside the body (omegaStance.ts, #925): the hubs go
+    // out first and the tyre grows into the room they make; coming back the tyre shrinks first.
+    const settingNow = this.tyre / build.tyre, settingGoal = Math.min(omegaTireScale.value, omegaTireLimit(build))
+    const stepGoal = Math.max(omegaStance(build, settingNow).step, omegaStance(build, settingGoal).step)
+    if (settingNow !== settingGoal || this.stanceStep !== stepGoal) {
+      this.stanceStep = moveToward(this.stanceStep, stepGoal, STEP_RATE * dt)
+      let next = moveToward(settingNow, settingGoal, STANCE_RATE * dt)
+      if (next > settingNow && omegaStance(build, next).step > this.stanceStep + 1e-6) next = Math.max(settingNow, Math.min(next, omegaSettingForStep(build, this.stanceStep)))
+      this.tyre = build.tyre * next
+      this.steerLock = omegaStance(build, next).lock
+    }
     this.lift = moveToward(this.lift, build.lift + omegaSuspensionLift.value, STANCE_RATE * dt)
 
     // Q and E are crab steer. The shared throttle latch clears `w` on the copy of the input a
@@ -793,7 +832,8 @@ export class Omega extends Vehicle {
     const probe = this.probe
     // A wheel's last droop, on a light spring, so it reaches the ground over a crest (chassis droopLoad).
     const droop = pods ? 0 : travel * DROOP_EXTRA
-    const trackMaxYaw = pods && build.maxSteerDeg !== undefined ? build.maxSteerDeg * Math.PI / 180 : Infinity
+    // No wheel steers past the lock its tyre's size leaves it beside the body (omegaStance.ts, #925).
+    const trackMaxYaw = Math.min(pods && build.maxSteerDeg !== undefined ? build.maxSteerDeg * Math.PI / 180 : Infinity, this.steerLock * Math.PI / 180)
     const creepFrontYaw = this.creep
       ? smoothWheelSteer(this.steer[0], clamp(wheelYaw(true, this.wheels[0].steerShare, STEER), -trackMaxYaw, trackMaxYaw), dt)
       : 0
@@ -860,10 +900,10 @@ export class Omega extends Vehicle {
         OMEGA_VOL_Q.wfx = -(r02 * pcy + r00 * psy); OMEGA_VOL_Q.wfy = -(r12 * pcy + r10 * psy); OMEGA_VOL_Q.wfz = -(r22 * pcy + r20 * psy)
         OMEGA_VOL_Q.yaw = probeYaw
         OMEGA_VOL_Q.radius = radius
-        OMEGA_VOL_Q.halfWidth = OMEGA.wheelWidth * build.width * 0.5
+        OMEGA_VOL_Q.halfWidth = this.tyreWidth * 0.5
         OMEGA_VOL_Q.reach = travel + droop
         OMEGA_VOL_Q.probe = this.botDriven ? this.botProbe : probe
-        OMEGA_VOL_Q.widthScale = build.width
+        OMEGA_VOL_Q.widthScale = this.tyreWidthScale
         OMEGA_VOL_Q.filterGroups = RAY_GROUPS
         OMEGA_VOL_Q.groundMin = GROUND_MIN
         OMEGA_VOL_Q.botDriven = this.botDriven
@@ -893,7 +933,7 @@ export class Omega extends Vehicle {
       grounded++
       if (wheel.front) frontGrounded++; else rearGrounded++
       this.drop[i] = clamp(dist - radius, 0, travel + droop)
-      eff.grounded = true; eff.point.copy(POINT); eff.normal.copy(NORMAL); eff.width = build.width
+      eff.grounded = true; eff.point.copy(POINT); eff.normal.copy(NORMAL); eff.width = this.tyreWidthScale
 
       // The contact's velocity over the ground.
       const rx = POINT.x - comX, ry = POINT.y - comY, rz = POINT.z - comZ
@@ -1068,7 +1108,7 @@ export class Omega extends Vehicle {
     // The bite comes in over a quarter of a second, so a tyre already sunk in the dirt digs in rather than springing out.
     this.shoulderEase = tilted && asking && !inLiquid ? Math.min(1, this.shoulderEase + dt / SHOULDER_EASE) : 0
     if (this.shoulderEase > 0 && !pods && grounded < n) {
-      const hw = OMEGA.wheelWidth * build.width / 2
+      const hw = this.tyreWidth / 2
       for (let i = 0; i < n; i++) {
         if (this.wheelEffects[i].grounded) continue
         const wheel = this.wheels[i], yaw = this.steer[i], cy = Math.cos(yaw), sy = Math.sin(yaw)
@@ -1259,8 +1299,11 @@ export class Omega extends Vehicle {
   private readonly wheelHub = new THREE.Vector3()
   private wheelAlpha = 1
 
+  /** The drawn tyre's half width, metres, for the links that must stay clear of it. */
+  private get linkHalfWidth(): number { return omegaStance(this.build, this.tyreSetting).halfWidth }
+
   private placeWheels(alpha: number, support?: WheelRenderSupport): void {
-    const hubX = this.hubX, width = this.build.width * (1 + (omegaTireScale.value - 1) * 0.5)
+    const hubX = this.hubX, width = this.tyreWidthScale
     for (let i = 0; i < this.wheelCount; i++) {
       const wheel = this.wheels[i], bumpY = this.bumpYFor(wheel)
       const drop = this.lastDrop[i] + (this.drop[i] - this.lastDrop[i]) * alpha
@@ -1276,6 +1319,7 @@ export class Omega extends Vehicle {
       this.gear.set(i, hub.x, hub.y, hub.z, steer, spin, this.tyre, width, run)
       if (this.linkage) {
         LINK.x = hub.x; LINK.y = hub.y; LINK.z = hub.z; LINK.restY = bumpY - this.build.travel / 2
+        LINK.step = this.stanceStep; LINK.radius = this.wheelRadius; LINK.halfWidth = this.linkHalfWidth
         this.linkage.set(i, wheel.side, LINK)
       }
     }
@@ -1372,15 +1416,15 @@ export class Omega extends Vehicle {
   override resetForWorld(): void {
     super.resetForWorld()
     this.resetTransientState(true)
-    this.tyre = this.build.tyre * omegaTireScale.value
-    this.lift = this.build.lift + omegaSuspensionLift.value
+    this.snapStance()
   }
 
   override teleport(position: THREE.Vector3, heading = 0): void {
     super.teleport(position, heading)
     this.resetTransientState()
-    this.tyre = this.build.tyre * omegaTireScale.value
-    this.lift = this.build.lift + omegaSuspensionLift.value
+    // A placed truck stands on the tyres its settings ask for at once; whoever placed it asked
+    // restHeight for where, which already counts them (#925).
+    this.snapStance()
   }
 
   override dispose(): void {
