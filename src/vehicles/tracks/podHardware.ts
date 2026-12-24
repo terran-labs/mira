@@ -134,6 +134,32 @@ function clevis(part: PodPart, top: P2, pin: P2, gap: number, thick = 0.01, wide
   part.plate(ear, [], -gap - thick, -gap, 0)
 }
 
+const take = import.meta.env.DEV && typeof location !== 'undefined'
+  ? new URLSearchParams(location.search).get('study1065') : null
+
+// The long carrier can carry an open truss, a solid guard with a slot, or two
+// independent wishbones. Keep their outer face just inside the belt shoulder.
+function carrierWeb(part: PodPart) {
+  const pivot: P2 = [0, 0]
+  const brace = (a: P2, b: P2, r: number, material: string) =>
+    part.plate(capsule(a, b, r, r * .68, 5), [], plateOuter - .002, .175, .002, material)
+  if (take === '1') {
+    brace(trail, pivot, .018, rotor)
+    brace(pivot, armPivot, .018, rotor)
+    brace([-.32, -.247], [.18, -.232], .014, 'CyberAccent')
+  } else if (take === '2') {
+    const guard = rounded([[-.38, -.252], [-.105, -.057], [.078, -.043],
+      [.267, -.204], [.18, -.242]], .018)
+    part.plate(guard, [capsule([-.15, -.188], [.087, -.159], .017, .032, 5)],
+      plateOuter - .002, .177, .003, 'CyberAccent')
+  } else if (take === '3') {
+    for (const y of tandems) {
+      brace([y, chordZ], [0, -.046], .031, 'CyberAccent')
+      brace([y, chordZ], y < 0 ? trail : armPivot, .018, rotor)
+    }
+  }
+}
+
 function carrier(compact: boolean) {
   const part = new PodPart('Track_Carrier', 'CyberAlloy')
   const [ty, tz] = trail,
@@ -190,6 +216,7 @@ function carrier(compact: boolean) {
     )
   ]
   part.plate(outline, holes, plateInner, plateOuter, compact ? 0 : 0.005)
+  if (!compact) carrierWeb(part)
   part.plate(outline, [], -plateOuter, -plateInner, 0)
   const xa = plateInner - 0.008,
     xb = plateOuter + 0.006
