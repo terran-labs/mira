@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
 import { ALPINE_CANOPY, ALPINE_SKY_CAST, birdPoseFrom, planAlpineSky } from '../../src/world/creatures/skyFauna/alpineSky'
-import { MODE_PERCH, requiredClearance, type FlightWorld } from '../../src/world/creatures/flight/plan'
+import { MODE_PERCH, SEAT, requiredClearance, type FlightWorld } from '../../src/world/creatures/flight/plan'
 import { flightPose, newFlightPose } from '../../src/world/creatures/flight/pose'
 import { CAST, hasCast } from '../../src/world/creatures/cast'
 
@@ -77,6 +77,32 @@ describe('creatures-sky', () => {
         flightPose(two.paths[i], t, q)
         expect([q.x, q.y, q.z, q.yaw, q.roll]).toEqual([p.x, p.y, p.z, p.yaw, p.roll])
       }
+    })
+  })
+
+  it.each(SIERRA_WORLDS)('seats every bird on top of its rock, with none of the hill or a crag over it, seed %i revision %i', (seed, revision) => {
+    const { flight, home, ground } = skyWorld(seed, revision)
+    // The far half of the valley is one long crag here: `clear`, which a walking animal goes by, does not know it.
+    const plan = planAlpineSky({ ...flight, bare: (x, z, r) => x - r > home.x && flight.clear!(x, z, r) }, home)
+    expect(plan.perches.length).toBeGreaterThan(1)
+    for (const p of plan.perches) {
+      const at = `the seat at ${p.x.toFixed(1)}, ${p.z.toFixed(1)}`
+      expect(p.x, `${at} is clear of the crags`).toBeGreaterThan(home.x)
+      expect(p.y, at).toBeCloseTo(ground(p.x, p.z), 3)
+      for (let r = .6; r <= SEAT; r += .6) for (let a = 0; a < 24; a++) {
+        const h = ground(p.x + Math.cos(a * Math.PI / 12) * r, p.z + Math.sin(a * Math.PI / 12) * r)
+        expect(h - p.y, `the hill beside ${at}`).toBeLessThan(.3)
+        expect(p.y - h, `the drop beside ${at}`).toBeLessThan(SEAT * 1.5)
+      }
+    }
+  })
+
+  it.each(SIERRA_WORLDS)('never gives two kinds of bird the same seat, seed %i revision %i', (seed, revision) => {
+    const { flight, home } = skyWorld(seed, revision)
+    const plan = planAlpineSky(flight, home), owner = new Map<object, string>()
+    plan.paths.forEach((path, i) => {
+      const kind = ALPINE_SKY_CAST[i].spec.style
+      for (const perch of path.perches) expect(owner.get(perch) ?? kind, `the seat at ${perch.x}, ${perch.z}`).toBe(kind), owner.set(perch, kind)
     })
   })
 

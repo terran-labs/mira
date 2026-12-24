@@ -146,7 +146,7 @@ describe('everything stays in the water it was given', () => {
   // Arms dipped under a sloping bed and their tips showed as loose pieces beside the animal.
   it('an octopus keeps every arm out of the sand, at home, walking and in between, on a slope', () => {
     const root = new THREE.Group(), joints = octopusJoints(root), pose = newSwimPose(), at = new THREE.Vector3()
-    const d = { x: 0, z: 0, y: -4, scale: 0.9, seed: 3.1 } as Parameters<typeof poseOctopus>[4]
+    const d = { x: 0, z: 0, y: -4, scale: 0.9, seed: 3.1 } as Parameters<typeof poseOctopus>[3]
     let deepest = Infinity, reach = 0
     for (const [sx, sz] of [[0, 0], [0.35, 0], [-0.2, 0.3], [0.5, 0.5]]) for (const tuck of [0, 0.4, 0.9, 1]) for (let t = 0; t < 26; t += 0.37) {
       const bed = { y: -4, sx, sz }

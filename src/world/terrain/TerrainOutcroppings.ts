@@ -19,7 +19,7 @@ import type { System } from '../../core/Game'
 import { effectiveFarObjectCap } from '../../core/captureLimits'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
-import { nearestImage } from '../../../shared/wrap'
+import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import { horizonState, markStaticCurveTree, overHorizon } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import type { TerrainStaticObstacle } from '../Terrain'
@@ -232,6 +232,20 @@ export class TerrainOutcroppings implements System {
 
   obstacles(): readonly TerrainStaticObstacle[] {
     return this.solidObstaclesList
+  }
+
+  /**
+   * Whether a crag or a fallen stone is drawn over the disc. `obstacles()` gives a cliff the disc a vehicle steers
+   * round, about half its width; this is its whole footprint, long side along the cliff. Asked while planning only.
+   */
+  drawnOver(x: number, z: number, radius: number): boolean {
+    const size = this.size
+    for (const batch of this.batches) for (const it of batch.items) {
+      const dx = wrapDelta(x, it.x, size), dz = wrapDelta(z, it.z, size), s = Math.sin(it.yaw), c = Math.cos(it.yaw)
+      if (((dx * c - dz * s) / (it.sx + radius)) ** 2 + ((dx * s + dz * c) / (it.sz + radius)) ** 2 < 1) return true
+    }
+    for (const stone of this.talusStones) if (wrapDelta(x, stone.x, size) ** 2 + wrapDelta(z, stone.z, size) ** 2 < (stone.radius + radius) ** 2) return true
+    return false
   }
 
   setDrawDistance(distance: number): void {

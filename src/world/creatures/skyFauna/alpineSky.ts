@@ -125,6 +125,8 @@ export function createAlpineSky(ctx: WorldFaunaContext): CastMember & { plan: Fl
     ground: (x, z) => ctx.sampler.heightAt(x, z),
     water: ctx.liquidHeightAt,
     clear: ctx.clear,
+    bare: ctx.bare,
+    grassy: ctx.grassy,
   }, home)
 
   const group = joint(scene, 'Alpine sky')

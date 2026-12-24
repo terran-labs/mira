@@ -31,6 +31,13 @@ export interface FlightWorld {
   water?(x: number, z: number): number
   /** False where a trunk or a rock fills the disc. Asked only while planning. */
   clear?(x: number, z: number, radius: number): boolean
+  /**
+   * The same question for a seat. `clear` gives a cliff only the disc a walking animal steps round; the rest of the
+   * crag is a wall of rock through a sitting bird.
+   */
+  bare?(x: number, z: number, radius: number): boolean
+  /** True where long grass grows. A small bird sitting in it is a pair of eyes: such a top is taken only when no other is left. */
+  grassy?(x: number, z: number): boolean
   /** Clear air kept above the ground in cruise, metres: the height of the tallest canopy plus a margin. */
   canopy: number
 }
@@ -122,10 +129,10 @@ function surface(world: FlightWorld, x: number, z: number): number {
 
 interface Scored { x: number; z: number; score: number; y: number }
 
-function pick(list: Scored[], count: number, apart: number): Scored[] {
+/** The best of `list`, `apart` from each other and from those already in `out`, until there are `count`. */
+function pick(list: Scored[], count: number, apart: number, out: Scored[] = []): Scored[] {
   // Highest score first; ties by position so the order never depends on the engine's sort.
   list.sort((a, b) => b.score - a.score || a.x - b.x || a.z - b.z)
-  const out: Scored[] = []
   for (const c of list) {
     if (out.length >= count) break
     let ok = true
@@ -135,9 +142,63 @@ function pick(list: Scored[], count: number, apart: number): Scored[] {
   return out
 }
 
+/** A top, and how far it stands over the ground forty metres round it. */
+interface Top extends Scored { over: number }
+
+/** Room for a pair side by side, metres: within it nothing stands higher than a sitting bird's feet, or much lower. */
+export const SEAT = 2.4
+/** Spacing of the points a top is looked for on, metres. */
+const TOPS = 12
+
+/** Whether the top `c` can be sat on: dry, not a needle, and with no trunk, boulder or crag over it. */
+function sittable(world: FlightWorld, c: Scored): boolean {
+  if (world.water && world.water(c.x, c.z) >= c.y - 1.5) return false
+  for (const [ax, az] of RING) {
+    const h = world.ground(c.x + ax * SEAT, c.z + az * SEAT)
+    if (h > c.y + .05 || h < c.y - SEAT) return false
+  }
+  const bare = world.bare ?? world.clear
+  return !bare || bare.call(world, c.x, c.z, SEAT + 1)
+}
+
+/**
+ * The tops a bird could sit on: every point of a fine grid with nothing higher beside it, walked up to the top itself.
+ * A bird put down on the survey's own points, tens of metres apart, sat wherever they fell: against a hillside with the
+ * rock through its tail, or in the long grass (#863).
+ */
+function tops(world: FlightWorld, home: FlightHome): Top[] {
+  const n = Math.floor(home.range / TOPS), w = n * 2 + 1, high = new Float64Array(w * w), out: Top[] = []
+  for (let i = 0; i < w; i++) for (let j = 0; j < w; j++) high[i * w + j] = world.ground(home.x + (i - n) * TOPS, home.z + (j - n) * TOPS)
+  for (let i = 1; i < w - 1; i++) for (let j = 1; j < w - 1; j++) {
+    const g = high[i * w + j]
+    if ((i - n) ** 2 + (j - n) ** 2 > n * n) continue
+    if (high[(i - 1) * w + j] > g || high[(i + 1) * w + j] > g || high[i * w + j - 1] > g || high[i * w + j + 1] > g) continue
+    if (high[(i - 1) * w + j - 1] > g || high[(i + 1) * w + j - 1] > g || high[(i - 1) * w + j + 1] > g || high[(i + 1) * w + j + 1] > g) continue
+    let x = home.x + (i - n) * TOPS, z = home.z + (j - n) * TOPS, y = g
+    for (let stride = TOPS / 2; stride > .3; stride *= .5) for (let k = 0; k < 4; k++) {
+      let bx = x, bz = z, by = y
+      for (const [ax, az] of RING) {
+        const h = world.ground(x + ax * stride, z + az * stride)
+        if (h > by) { bx = x + ax * stride; bz = z + az * stride; by = h }
+      }
+      if (by === y) break
+      x = bx; z = bz; y = by
+    }
+    let round = 0
+    for (let k = 0; k < 16; k += 2) round += world.ground(x + RING[k][0] * 40, z + RING[k][1] * 40)
+    const over = y - round / 8
+    if (over < .8) continue
+    // Any top that stands thirty metres clear is a fine lookout. Beyond that they are taken as they come, not highest
+    // first: a bird on every needle of the skyline is a bird nobody meets.
+    const jitter = hash(world.seed ^ 0x3b7d, (i + 512) * 1024 + j + 512) / 4294967296
+    out.push({ x, z, y, score: Math.min(30, over) + jitter * 10, over })
+  }
+  return out
+}
+
 /**
  * Thermals stand over the boldest relief (cliffs and sun-warmed slopes throw the strongest lift);
- * perches are the most prominent dry points with clear air round them.
+ * perches are tops that stand clear of what is round them.
  */
 export function surveyAir(world: FlightWorld, home: FlightHome): { thermals: Thermal[]; perches: Perch[] } {
   const step = Math.max(24, home.range / 9)
@@ -164,7 +225,16 @@ export function surveyAir(world: FlightWorld, home: FlightHome): { thermals: The
     const floor = c.y + world.canopy + 12
     return { x: c.x, z: c.z, radius: 1, floor, ceiling: floor + 110 + (hash(world.seed ^ 0x7e41, i) % 90) }
   })
-  const perches = pick(seats, 8, Math.max(60, home.range * .22)).map(c => ({ x: c.x, y: c.y, z: c.z }))
+  const apart = Math.max(60, home.range * .22)
+  const all = tops(world, home).filter(c => sittable(world, c))
+  // A swell in a meadow is a poor lookout, so tops that stand clear come first.
+  const bold = all.filter(c => c.over >= 3), open = world.grassy ? bold.filter(c => !world.grassy!(c.x, c.z)) : bold
+  // Bare rock and snow first, spread over the valley, then closer together, then the rest: enough for every bird to
+  // have seats of its own. A world too flat for a pair of tops seats them on the most prominent points it has.
+  let found: Scored[] = []
+  for (const [list, near] of [[open, 1], [open, .5], [bold, 1], [bold, .5], [all, .5], [all, .25]] as const) found = pick([...list], 8, apart * near, found)
+  if (found.length < 2) found = pick(seats, 8, apart)
+  const perches = found.map(c => ({ x: c.x, y: c.y, z: c.z }))
   return { thermals, perches }
 }
 
@@ -354,7 +424,7 @@ function nearestFirst<T extends { x: number; z: number }>(list: readonly T[], x:
   return [...list].sort((a, b) => ((a.x - x) ** 2 + (a.z - z) ** 2) - ((b.x - x) ** 2 + (b.z - z) ** 2) || a.x - b.x || a.z - b.z)
 }
 
-function layOut(world: FlightWorld, spec: FlightSpec, thermals: Thermal[], perches: Perch[], home: FlightHome, salt: number): Circuit {
+function layOut(world: FlightWorld, spec: FlightSpec, thermals: Thermal[], perches: readonly Perch[], home: FlightHome, salt: number): Circuit {
   const random = stream(hash(world.seed ^ 0x5ca1e, salt))
   const c = new Circuit(world)
   const int = (lo: number, hi: number) => lo + Math.floor(random() * (hi - lo + 1))
@@ -598,13 +668,18 @@ export function planFlight(
   const perches = air.perches?.length ? [...air.perches] : surveyed!.perches
   const paths: FlightPath[] = []
   let lead: Circuit | undefined, leadPhase = 0
+  // Two seats each and no sharing: a hawk and a raven given the same one sat inside each other.
+  let free = perches
   specs.forEach((spec, i) => {
     let c: Circuit, phase: number
     if (spec.follows && lead) {
       c = beside(world, lead, spec.follows)
       phase = leadPhase - spec.follows.behind
     } else {
-      c = layOut(world, spec, thermals, perches, home, i)
+      if (free.length < 2) free = perches
+      c = layOut(world, spec, thermals, free, home, i)
+      const taken = c.used
+      free = free.filter(p => !taken.includes(p))
       phase = (hash(world.seed ^ 0xf17, i) % 4096) / 4096 * c.t
       lead = c
       leadPhase = phase
