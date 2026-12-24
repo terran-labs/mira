@@ -17,6 +17,7 @@
  * system. Roads join data.roads and are graded by the same flattenRoads the world's roads use.
  */
 import { defineParam } from '../../../shared/params'
+import { wrapCoord as intoTile } from '../../../shared/wrap'
 import { ROAD_DIST_CAP, type TerrainData, type TerrainPass } from './generate'
 import { carveLake } from './inlandLakes'
 import { findDrops, lavaSurfaceAt, type LavaPool, type LavaRiver, type LavaRiverPoint } from './lava'
@@ -405,9 +406,19 @@ function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning)
     fitPond(g, pool, (x, z) => withinPolyline(points, false, x, z, half + 2))
     last.y = Math.min(last.y, pool.surface)
   }
-  data.lava.rivers.push(river)
-  if (pushPool) data.lava.pools.push(pool)
-  return river
+  // Into the tile (#542): water is found by distance to these, so a river or pool whose points lie
+  // past the edge was a carved bed with no water. The whole line moves by one offset, so it stays
+  // whole; a line that itself crosses the edge keeps water only on the side its start is on.
+  const ox = river.points.length ? river.points[0].x - intoTile(river.points[0].x, data.size) : 0
+  const oz = river.points.length ? river.points[0].z - intoTile(river.points[0].z, data.size) : 0
+  const placed: LavaRiver = ox || oz ? {
+    ...river,
+    points: river.points.map(p => ({ ...p, x: p.x - ox, z: p.z - oz })),
+    bounds: { minX: minX - ox, maxX: maxX - ox, minZ: minZ - oz, maxZ: maxZ - oz },
+  } : river
+  data.lava.rivers.push(placed)
+  if (pushPool) data.lava.pools.push({ ...pool, x: intoTile(pool.x, data.size), z: intoTile(pool.z, data.size) })
+  return placed
 }
 
 export function applyPlayerRivers(data: TerrainData, paths: PlayerPaths, tuning: PathTuning = DEFAULT_TUNING()): number {

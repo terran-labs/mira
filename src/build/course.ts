@@ -9,6 +9,7 @@
  * over. Nothing here moves or stops a vehicle: a missed gate is just a gate still to take.
  */
 import type { BuildPiece } from './playerBase'
+import { buildTileSize, tileDelta } from './tile'
 
 /** The piece kind that is a gate, and the opening it times, m. */
 export const GATE_KIND = 'gate'
@@ -28,15 +29,18 @@ export function gatesOf(pieces: readonly BuildPiece[]): Gate[] {
  * A gate spans its local x and is driven through along its local z; with the base system's turn,
  * world = [x cos + z sin, -x sin + z cos], so the way through is (sin, cos).
  */
-export function passes(gate: Gate, ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+export function passes(gate: Gate, ax: number, ay: number, az: number, bx: number, by: number, bz: number, size = buildTileSize()): boolean {
   const c = Math.cos(gate.r), s = Math.sin(gate.r)
-  const da = (ax - gate.x) * s + (az - gate.z) * c
-  const db = (bx - gate.x) * s + (bz - gate.z) * c
+  // Across the world's edge by the shortest way round: a gate saved just past it is the same gate (#542).
+  const axr = tileDelta(ax, gate.x, size), azr = tileDelta(az, gate.z, size)
+  const bxr = axr + tileDelta(bx, ax, size), bzr = azr + tileDelta(bz, az, size)
+  const da = axr * s + azr * c
+  const db = bxr * s + bzr * c
   // A step along the gate's own plane crosses nothing; rounding must not make it a crossing.
   if (Math.abs(da - db) < 1e-6 || (da > 0) === (db > 0)) return false
   const t = da / (da - db)
-  const x = ax + (bx - ax) * t, y = ay + (by - ay) * t, z = az + (bz - az) * t
-  const side = (x - gate.x) * c - (z - gate.z) * s
+  const x = axr + (bxr - axr) * t, y = ay + (by - ay) * t, z = azr + (bzr - azr) * t
+  const side = x * c - z * s
   return Math.abs(side) <= gate.half && y >= gate.y - 2 && y <= gate.y + GATE_HEIGHT
 }
 
@@ -65,9 +69,10 @@ export class CourseRun {
     this.last = { x, y, z }
     if (gates.length < 2) { this.next = 0; return null }
     if (this.next > gates.length) this.next = 0
-    // A jump across the world (a new world, a wrap) is not a drive through anything.
-    if (!last || Math.hypot(x - last.x, z - last.z) > 60) return null
-    const through = (i: number): boolean => passes(gates[i], last.x, last.y, last.z, x, y, z)
+    // A jump (a new world, a teleport) is not a drive through anything; crossing the world's edge is.
+    const size = buildTileSize()
+    if (!last || Math.hypot(tileDelta(x, last.x, size), tileDelta(z, last.z, size)) > 60) return null
+    const through = (i: number): boolean => passes(gates[i], last.x, last.y, last.z, x, y, z, size)
     if (this.next > 0 && this.next < gates.length && through(this.next)) {
       this.next++
       const seconds = (now - this.started) / 1000
