@@ -97,7 +97,10 @@ export class UpdateNotice {
     this.versionEl.textContent = versionText
     this.chipVersionEl.textContent = versionText
     this.summaryEl.textContent = this.newerWorld ? UpdateNotice.NEWER_WORLD : this.apart ? UpdateNotice.APART : ''
-    this.banner.setAttribute('data-apart', String(this.apart))
+    // `data-apart` asks the stylesheet to keep the sentence at every size on a line of its own.
+    // A refused world needs that as much as playing apart does: on a phone "Newer world" beside
+    // Reload, with the reason hidden, tells the player nothing (#1036).
+    this.banner.setAttribute('data-apart', String(this.apart || this.newerWorld))
     this.chip.hidden = false
     this.banner.hidden = false; this.place()
     if (!version) return
