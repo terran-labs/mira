@@ -124,6 +124,17 @@ describe('the water in the open leads', () => {
     } finally { volcanics.dispose() }
   })
 
+  it('starts building with the first covered draw, though none is in sight', () => {
+    // On a Pixel 11 Pro it started last and the world took five seconds longer to appear.
+    const { volcanics, rings, names } = outOfSight()
+    try {
+      const first = [...volcanics.precompileLongestMeshes()]
+      expect(first).toHaveLength(1)
+      expect(rings()).toContain(first[0])
+      expect(names()).toBe('') // handed over as it is: the covered draw shows it and puts it away again
+    } finally { volcanics.dispose() }
+  })
+
   it('is prepared with them when the quality climbs in play, though none is in sight', () => {
     const { scene, volcanics, names } = outOfSight()
     try {

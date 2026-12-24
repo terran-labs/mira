@@ -581,7 +581,7 @@ export const SHELF_UNDER_BED = 0.8
 /**
  * The shelf lies at least this far under the sea, metres. The hole is cut a grid cell further out than the ice
  * starts to drop (iceTopGrid), so just inside the drawn edge the ice underfoot is still level with the sea. It has
- * to be drawn there, clear of the water's own plane and below the 5 cm where the ice material stops cutting the hole.
+ * to be drawn there, clear of the water's own plane.
  */
 export const SHELF_SKIN = 0.15
 

@@ -18,6 +18,7 @@ import { Fn, If, attribute, dot, float, fract, inverseSqrt, mix, positionGeometr
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import { createSoftDepthTexture, particleLightingNodes, softParticleDepthFactor } from '../../fx/softDepth'
 import { worldGravity } from '../../../shared/params'
+import { setRiverBed } from '../water/riverBed'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
@@ -34,9 +35,9 @@ import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurfa
 import { setWaterSplitBed } from '../water/sideOfSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
-import { createLeadWallMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadOpen, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, SEA_ICE_FRICTION } from './seaIce'
+import { LEAD_SHELF_MESH, createLeadEdgeMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadOpen, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, SEA_ICE_FRICTION } from './seaIce'
 import { openWaterInSight, WALL_LIP_MAX, WALL_RANGE, wallTileImage, type ShelfTile, type WallTile } from './seaLeads'
-import { bakeIceShore, iceShoreAttribute } from './iceShore'
+import { bakeIceShore } from './iceShore'
 import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine, tuckStreamIce } from './alpineIce'
 import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -56,7 +57,7 @@ import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurfac
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, cascadeSpraySources, fallsFromRivers } from '../water/mist'
-import { type ConfluencePoint, blendCascadeShelves, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, drapedRivers, IN_STILL, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
+import { type ConfluencePoint, type ContainedHalfWidth, blendCascadeShelves, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, drapedRivers, IN_STILL, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
 import { paletteFor } from './palettes'
 import { retire } from '../../core/retire'
 
@@ -429,12 +430,14 @@ interface PendingWaterRiver {
   riverBlendAt: (x: number, z: number) => number
   spacing: number
   carvedHead: boolean
+  halfWidths?: ContainedHalfWidth[]
 }
 
 /** Keep frozen reaches on the same surveyed mesh and collider. Only
  * river ice needs the bank fade, never the ocean or still lake material. */
 function frozenRiverMaterial(): THREE.MeshStandardNodeMaterial {
-  const ice = createSeaIceMaterial()
+  // No lead opens in a river, so its ice carries none of the code that cuts them.
+  const ice = createSeaIceMaterial({ leads: false })
   ice.customProgramCacheKey = () => 'frozen-river'
   ice.transparent = true
   ice.depthWrite = false
@@ -448,7 +451,7 @@ function frozenRiverMaterial(): THREE.MeshStandardNodeMaterial {
 }
 
 function waterRibbon(ground: Ground, cell: number, seaLevel: number, seated: boolean, v2: boolean, item: PendingWaterRiver): THREE.BufferGeometry {
-  const { river: r, riverLine, riverBlendAt, spacing, carvedHead } = item
+  const { river: r, riverLine, riverBlendAt, spacing, carvedHead, halfWidths } = item
   return buildRiverSurface(
     ground, riverLine, r.width + (v2 ? 2.5 : 1.5),
     slope => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
@@ -458,7 +461,7 @@ function waterRibbon(ground: Ground, cell: number, seaLevel: number, seated: boo
       alongSurface: true,
       bankTucked: v2,
       waterBanks: { cell, carvedHead },
-      halfWidths: v2 ? computeContainedHalfWidths(ground, riverLine, r.width * 0.5, riverBlendAt, true) : undefined,
+      halfWidths,
     },
   )
 }
@@ -572,14 +575,14 @@ export class Volcanics implements System {
   /**
    * Open leads in a frozen sea (#892): the real sea surface, drawn only inside the leads (a second
    * clipmap on its own water material, masked by the same lead edges the ice is cut by), and the
-   * submerged shelf as a mesh of the ice material. Neither exists on a world without leads.
+   * submerged shelf and the walls as meshes of the lead edge's material. Neither exists on a world without leads.
    */
   private leadWater?: ReturnType<typeof createWaterSurface>
   private leadClip: Clipmap | null = null
   private leadShelf: { mesh: THREE.Mesh; tile: ShelfTile }[] = []
   /** The ice walls at the leads' edges, one mesh per tile, and their shared material (#892). */
   private leadWalls: { mesh: THREE.Mesh; tile: WallTile; radius: number }[] = []
-  private leadWallMaterial: THREE.MeshStandardNodeMaterial | null = null
+  private leadEdgeMaterial: THREE.MeshStandardNodeMaterial | null = null
   private readonly wallImage = { ox: 0, oz: 0 }
   private leadRev = -1
   /** Lake, pools and rivers, with their canonical centres, culling bounds, and whether their uvs are world metres. */
@@ -755,6 +758,12 @@ export class Volcanics implements System {
     // They are hidden unless a lead is in sight. The covered draw shows them itself, and it comes after this list
     // is read, so nothing here may show them only for the moment they are handed over (#1019).
     for (const mesh of [this.leadClip?.group.children[0], this.leadShelf[0]?.mesh, this.leadWalls[0]?.mesh]) if (mesh) yield mesh as THREE.Mesh
+  }
+
+  /** A lead's water is the largest shader on a frozen world, and at the landing it is mostly out of sight (#1019). */
+  *precompileLongestMeshes(): Iterable<THREE.Mesh> {
+    const water = this.leadClip?.group.children[0]
+    if (water) yield water as THREE.Mesh
   }
 
   prepareClimb(): void {
@@ -974,6 +983,7 @@ export class Volcanics implements System {
 
   private rebuildSurfaces(qualityOnly: boolean): void {
     this.clear()
+    setRiverBed(this.scene, [], 0, 0)
     const data: TerrainData = this.sampler.data
     const ground: Ground = { size: data.size, heightAt: (x, z) => this.sampler.heightAt(x, z) }
 
@@ -1082,7 +1092,8 @@ export class Volcanics implements System {
       if (ice && !laid) ice.dispose()
       if (ice && laid) {
         bakeIceShore(ice, worldUv ? this.sampler : undefined)
-        ice.computeVertexNormals()
+        // Lake ice is flat and needs none. With them it would compile a shader of its own, apart from the sea's (#1019).
+        if (!worldUv) ice.computeVertexNormals()
         this.alpineIceGround.add(ice)
         const positions = ice.getAttribute('position')
         const index = ice.getIndex()
@@ -1203,6 +1214,7 @@ export class Volcanics implements System {
       }, -Infinity)
       const drawn: { points: { x: number; y: number; z: number }[]; width: number; drops: RiverDrop[] }[] = []
       const pendingRivers: PendingWaterRiver[] = []
+      const beds: Parameters<typeof setRiverBed>[1][number][] = []
       // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
       const lines = drapedRivers(lava, this.sampler, seaLevel, seated)
       const outlets = (data.caverns ?? []).filter(isSpringOutlet)
@@ -1228,7 +1240,8 @@ export class Volcanics implements System {
         // Carved cliff spring outlet sides are real cliff banks. Raising the water vertices
         // to their height makes spikes above the waterline at the carved throat (#572, #705).
         const carvedHead = !!(r.source && outlets.some(o => Math.hypot(r.source!.x - o.centreX, r.source!.z - o.centreZ) < o.clearRadius))
-        const item = { river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead }
+        const item = { river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead,
+          halfWidths: v2 ? computeContainedHalfWidths(ground, riverLine, r.width * 0.5, riverBlendAt, true) : undefined }
         if (defer) {
           pendingRivers.push(item)
         } else {
@@ -1245,7 +1258,9 @@ export class Volcanics implements System {
           if (liquidSheet !== sheet) sheet.dispose()
         }
         drawn.push({ ...pieces, width: r.width })
+        beds.push(item.halfWidths ? { points: riverLine, width: r.width, halves: item.halfWidths } : { points: pieces.points, width: r.width })
       }
+      setRiverBed(this.scene, beds, data.size, waterRiverMaxSpeed.value, data.settings.look)
       const falls = fallsFromRivers(drawn).filter(fall => fall.y < iceLine)
       if (level >= 3) falls.push(...cascadeSpraySources(drawn, iceLine))
       this.hasFalls = falls.length > 0
@@ -1537,6 +1552,7 @@ export class Volcanics implements System {
     markStaticCurveTree(this.leadClip.group)
     this.group.add(this.leadClip.group)
     this.placedSeaLevel = NaN // place both clipmaps on the next frame
+    const edge = this.leadEdgeMaterial ??= createLeadEdgeMaterial()
     const shelf = seaLeadShelf()
     if (shelf) {
       // One set of points for every tile, with normals from the whole surface so no joint shows.
@@ -1544,16 +1560,16 @@ export class Volcanics implements System {
       whole.setAttribute('position', new THREE.BufferAttribute(shelf.positions, 3))
       whole.setIndex(new THREE.BufferAttribute(shelf.indices, 1))
       whole.computeVertexNormals()
-      const shore = iceShoreAttribute(shelf.positions.length / 3), top = currentSeaLeads()?.sea ?? seaLevel()
+      const top = currentSeaLeads()?.sea ?? seaLevel()
       for (const tile of shelf.tiles) {
         const g = new THREE.BufferGeometry()
         g.setAttribute('position', whole.getAttribute('position'))
         g.setAttribute('normal', whole.getAttribute('normal'))
-        g.setAttribute('iceShore', shore)
         g.setIndex(new THREE.BufferAttribute(shelf.indices.slice(tile.start, tile.start + tile.count), 1))
         g.boundingSphere = new THREE.Sphere(new THREE.Vector3(tile.cx, (top + tile.bottom) / 2, tile.cz), Math.hypot(tile.radius, (top - tile.bottom) / 2))
-        const mesh = new THREE.Mesh(g, this.seaIce)
+        const mesh = new THREE.Mesh(g, edge)
         mesh.name = 'Sea lead shelf'
+        mesh.userData[LEAD_SHELF_MESH] = true
         mesh.receiveShadow = true
         mesh.visible = false
         markStaticCurveTree(mesh)
@@ -1563,14 +1579,13 @@ export class Volcanics implements System {
     }
     const walls = seaLeadWalls()
     if (walls.length) {
-      this.leadWallMaterial ??= createLeadWallMaterial()
       for (const t of walls) {
         const g = new THREE.BufferGeometry()
         g.setAttribute('position', new THREE.BufferAttribute(t.positions, 3))
         g.setAttribute('normal', new THREE.BufferAttribute(t.normals, 3))
         g.setIndex(new THREE.BufferAttribute(t.indices, 1))
         g.computeBoundingSphere()
-        const mesh = new THREE.Mesh(g, this.leadWallMaterial)
+        const mesh = new THREE.Mesh(g, edge)
         mesh.name = 'Sea lead wall'
         mesh.receiveShadow = true
         mesh.visible = false
@@ -1915,6 +1930,7 @@ export class Volcanics implements System {
 
   dispose(): void {
     this.clear()
+    setRiverBed(this.scene, [], 0, 0)
     this.mist.clear()
     this.geyser.dispose()
     this.fallMaterial.dispose()
@@ -1933,7 +1949,7 @@ export class Volcanics implements System {
     this.calmLake?.material.dispose()
     this.riverIce.dispose()
     this.seaIce.dispose()
-    this.leadWallMaterial?.dispose()
+    this.leadEdgeMaterial?.dispose()
     this.seaIceClip.dispose()
     this.leadWater?.material.dispose()
   }

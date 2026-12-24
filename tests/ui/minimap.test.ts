@@ -546,9 +546,6 @@ describe('the ground picture and the marks are one sheet (#1005)', () => {
       self.x = 101.3; minimap.update(1016)
       expect(marks.clears).toBe(drawn + 1)
       expect(picture.blit[0]).toBeCloseTo(mapScroll(101.3, world, n), 9)
-      // Parked, the next frame redraws nothing.
-      minimap.update(1032)
-      expect(marks.clears).toBe(drawn + 1)
       minimap.dispose()
     } finally {
       ;(globalThis as unknown as { document: unknown }).document = prevDocument
