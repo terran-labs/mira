@@ -3,21 +3,34 @@
  *
  * What must stay true: nobody can add a family of animals the owner cannot find; every listed
  * animal that plans without a renderer gives a finite place in the world the table names for it;
- * and the start is on the ground, never in rock, on a slope or in water the vehicle cannot be on.
+ * the start is inside the world however long the room has run, on the ground, never in rock or
+ * in water the vehicle cannot be on; and an animal that is there is met, on a mountain too.
+ *
+ * Bugs it has caught: a dolphin link that started 2,963,067 km outside the world, because a pod's
+ * path runs on with the room clock and is only brought back inside where it is drawn; and a goat
+ * link that fell back to the pad because no level bench lay within 40 m of a ridge.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaParams'
 import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
-  MEET, MEET_ANIMALS, MEET_DRAUGHT, MEET_LEVEL, meetAfloat, meetAnimal, meetAtVent, meetLink, meetStartAt, meetSurface,
-  planWhereabouts, type MeetAnimal, type MeetGround, type Whereabouts,
+  MEET, MEET_ANIMALS, MEET_DRAUGHT, MEET_FURTHEST, MEET_LEVEL, MEET_NEAREST, MEET_STAND, meetAfloat, meetAnimal, meetAtVent, meetFind,
+  meetLink, meetRefused, meetStartAt, meetSurface, meetWithin, planWhereabouts, swimWhereabouts,
+  type MeetAnimal, type MeetGround, type Whereabouts,
 } from '../../src/world/creatures/meet'
+import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
+import { newSwimPose, podPose } from '../../src/world/creatures/swim/pose'
+import { applyPlanet } from '../../src/world/planets'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
+import { seaFrozen } from '../../src/world/terrain/seaIce'
+import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
+import { wrapDelta, wrapDistance } from '../../shared/wrap'
+import { sharedTerrain } from './sharedTerrain'
 import { planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { forestOccupancy } from '../../src/world/terrain/forest'
-import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 
 /**
@@ -96,8 +109,10 @@ describe('the start', () => {
     expect(afloat.y).toBe(-.2)
     expect(plain.liquidHeightAt(afloat.x, afloat.z) - plain.heightAt(afloat.x, afloat.z)).toBeGreaterThan(MEET_DRAUGHT)
     expect(facesIt(dolphin, afloat)).toBeGreaterThan(.999)
-    // A vehicle that does not float is never started on the water: here no dry ground is within reach.
-    expect(meetStartAt(dolphin, plain, false)).toBeUndefined()
+    // A vehicle that does not float is never started on the water: out here no dry ground is within reach.
+    const offshore = meetFind({ ...dolphin, x: 300 }, plain, false)!
+    expect(offshore.spot).toBeUndefined()
+    expect(meetRefused(offshore.refused)).toContain('water')
     // A vehicle that floats, with no open water in reach (a narwhal under the sea ice), starts on what is solid.
     const frozen: MeetGround = { ...plain, liquidHeightAt: () => -Infinity }
     const onIce = meetStartAt({ ...dolphin, x: 0 }, frozen, true)!
@@ -120,55 +135,181 @@ describe('the start', () => {
   })
 })
 
+describe('the widening', () => {
+  const goat = { x: 0, y: 0, z: 0, hx: 1, hz: 0 }
+  it('looks 15 to 60 m off when nothing 20 to 40 m off is fit, and says which rule stood in the way', () => {
+    // A bench 50 m out; everything nearer is a slope no start is put on by choice.
+    const ridge: MeetGround = { ...plain, liquidHeightAt: () => -Infinity, clear: undefined, upAt: (x, z) => Math.hypot(x, z) > 42 ? 1 : .75 }
+    const found = meetFind(goat, ridge)!
+    expect(found.spot!.by).toBe('wide')
+    expect(found.spot!.distance).toBeGreaterThan(42)
+    expect(found.spot!.distance).toBeLessThanOrEqual(60)
+    expect(meetRefused(found.refused)).toContain('too steep')
+  })
+
+  it('takes the flattest footing a vehicle can stand on when no level ground is in reach', () => {
+    // A mountain side: nothing level anywhere, and one way round it flatter than the rest.
+    const side: MeetGround = { ...plain, liquidHeightAt: () => -Infinity, clear: undefined, upAt: (x) => x > 10 ? .78 : .7 }
+    const found = meetFind(goat, side)!
+    expect(found.spot!.by).toBe('flattest')
+    expect(found.spot!.x).toBeGreaterThan(10)
+    expect(side.upAt(found.spot!.x, found.spot!.z)).toBeGreaterThanOrEqual(MEET_STAND)
+    expect(found.spot!.distance).toBeGreaterThanOrEqual(MEET_NEAREST)
+    expect(found.spot!.distance).toBeLessThanOrEqual(MEET_FURTHEST)
+    expect(facesIt(goat, found.spot!)).toBeGreaterThan(.999)
+    // Ground nothing can stand on, and rock, are refused by every search: then there is no start, and a reason.
+    const wall = meetFind(goat, { ...side, upAt: () => .4 })!
+    expect(wall.spot).toBeUndefined()
+    expect(meetRefused(wall.refused)).toContain('too steep')
+    expect(meetFind(goat, { ...side, clear: () => false })!.spot).toBeUndefined()
+  })
+})
+
+describe('a world that repeats', () => {
+  const size = 2048
+  const tile: MeetGround = { ...plain, size, liquidHeightAt: () => -Infinity, heightAt: () => 0, clear: undefined }
+  it('brings a place a plan gives billions of metres away back inside, and starts inside too', () => {
+    // What the dolphins' plan answered on 24 December 2026, at a room clock of 1.8 billion seconds.
+    const far = { x: 2963067207.3, y: -2.4, z: -2963066064.9, hx: 0, hz: 1 }
+    const found = meetFind(far, tile)!
+    for (const v of [found.animal.x, found.animal.z, found.spot!.x, found.spot!.z]) expect(Math.abs(v)).toBeLessThanOrEqual(size / 2)
+    expect(wrapDistance(found.animal.x, found.animal.z, far.x, far.z, size)).toBeLessThan(.01)
+    const d = wrapDistance(found.animal.x, found.animal.z, found.spot!.x, found.spot!.z, size)
+    expect(d).toBeGreaterThanOrEqual(20)
+    expect(d).toBeLessThanOrEqual(40)
+  })
+
+  it('starts across the seam from an animal at the edge, still facing it', () => {
+    const edge = { x: size / 2 - 5, y: 0, z: 0, hx: 1, hz: 0 }
+    const spot = meetStartAt(edge, tile)!
+    expect(spot.x).toBeLessThan(0)
+    // The nearest copy of the animal is 20 to 40 m ahead of the vehicle's nose (heading 0 faces -Z).
+    const dx = wrapDistance(spot.x, 0, edge.x, 0, size)
+    expect(-Math.sin(spot.heading) * -dx).toBeGreaterThan(19)
+    expect(Math.abs(Math.cos(spot.heading))).toBeLessThan(.01)
+  })
+
+  it('answers nothing for a place that is not finite, and never a start outside the world', () => {
+    expect(meetFind({ x: NaN, y: 0, z: 0, hx: 1, hz: 0 }, tile)).toBeUndefined()
+    expect(meetWithin({ x: Infinity, y: 0, z: 0, hx: 1, hz: 0 }, size)).toBeUndefined()
+    expect(meetSurface(tile, size, 0, false)).toBeNaN()
+  })
+})
+
 /** The animals whose plan needs no renderer, each in the world the table names for it. */
 describe('in the worlds the table names', () => {
-  const found = new Map<MeetAnimal, { at: (t: number) => Whereabouts | undefined; ground: MeetGround }>()
+  // Room clocks: the wall clock in Unix seconds, as a room's is. Today's, and a spread from a
+  // fixed day, so a failure can be run again.
+  const clocks = [Math.floor(Date.now() / 1000), ...Array.from({ length: 23 }, (_, i) => 1_800_000_000 + i * 157)]
+  /** Alpine worlds with goats: the one the table names, and others to hold the mountain rules. Seconds each to generate. */
+  const GOAT_SEEDS = [MEET.goat.seed, MEET.deer.seed, 4242, 1065, 820, 2026]
+  const WANTED_GOAT_WORLDS = 4
+  type Home = { at: (t: number) => Whereabouts | undefined; ground: MeetGround }
+  const found = new Map<string, Home>()
+  const goats: { seed: number; home: Home }[] = []
   beforeAll(() => {
-    const world = (animal: MeetAnimal) => {
-      const data = generateTerrain(MEET[animal].seed, settingsForRecipe(planetById(MEET[animal].planet)!))
+    const world = (planet: string, seed: number) => {
+      const data = sharedTerrain(seed, settingsForRecipe(planetById(planet)!))
       const sampler = new HeightSampler(data), trees = forestOccupancy(data), up = { x: 0, y: 1, z: 0 }
       const clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r)
       // The sampler's ground alone: the game's liquid answers are the terrain's, and the plain above holds the water rules.
       const ground: MeetGround = {
         heightAt: (x, z) => sampler.heightAt(x, z), liquidHeightAt: () => -Infinity, lavaAt: () => false,
-        upAt: (x, z) => sampler.normalAt(x, z, up).y, clear,
+        upAt: (x, z) => sampler.normalAt(x, z, up).y, clear, size: data.size,
       }
       return { data, sampler, clear, ground }
     }
-    const alpine = world('goat')
-    const bands = planGoats(alpine.data, alpine.sampler, { bands: goatBands.value, scurry: goatScurry.value, linger: goatLinger.value, pace: goatPace.value }, alpine.clear)
-    found.set('goat', { at: t => planWhereabouts(bands.plan, 0, 0, t, alpine.ground.heightAt), ground: alpine.ground })
-    const glacial = world('yeti')
+    for (const seed of GOAT_SEEDS) {
+      if (goats.length >= WANTED_GOAT_WORLDS) break
+      const alpine = world('alpine', seed)
+      const bands = planGoats(alpine.data, alpine.sampler, { bands: goatBands.value, scurry: goatScurry.value, linger: goatLinger.value, pace: goatPace.value }, alpine.clear)
+      if (!bands.plan.groups.length) continue
+      goats.push({ seed, home: { at: t => planWhereabouts(bands.plan, 0, 0, t, alpine.ground.heightAt), ground: alpine.ground } })
+    }
+    const glacial = world(MEET.yeti.planet, MEET.yeti.seed)
     const residents = new Residents(planResidents(glacial.data, glacial.sampler), glacial.sampler, glacial.data.size)
     for (const [animal, one] of [['yeti', residents.yeti[0]], ['polar-bear', residents.bears[0]]] as const) {
       found.set(animal, { at: t => one && planWhereabouts(one.plan, one.group, one.index, t, one.ground), ground: glacial.ground })
     }
-  }, 120_000)
+    // The lagoon, planned as the game plans it, with the sea itself as the ground.
+    applyPlanet(MEET.dolphin.planet, MEET.dolphin.seed)
+    snapSeaLevel()
+    const lagoon = sharedTerrain(MEET.dolphin.seed, currentTerrainSettings())
+    const sea = planTropicSea(lagoon, { sea: seaLevel(), seaKind: worldSeaKind.value, frozen: seaFrozen() })
+    const level = sea.sea.sea
+    found.set('dolphin', {
+      at: t => sea.dolphins.members.length ? swimWhereabouts(podPose(sea.dolphins, sea.sea, 0, t, newSwimPose())) : undefined,
+      ground: {
+        heightAt: (x, z) => { const d = sea.sea.oceanDepthAt(x, z); return d > 0 ? level - d : level + 1 },
+        liquidHeightAt: (x, z) => sea.sea.oceanDepthAt(x, z) > 0 ? level : -Infinity,
+        lavaAt: () => false, upAt: () => 1, size: lagoon.size,
+      },
+    })
+    applyPlanet('volcanic', 1)
+    snapSeaLevel()
+  }, 300_000)
 
-  it.each(['goat', 'yeti', 'polar-bear'] as const)('finds a %s and a start beside it through its day', animal => {
-    const { at, ground } = found.get(animal)!
+  /** What holds of any start: inside the world, in reach, on the surface it names, clear, and facing the animal. */
+  const sound = (animal: string, where: Whereabouts, home: Home, floats: boolean) => {
+    const got = meetFind(where, home.ground, floats)!
+    const half = home.ground.size! / 2, at = got.animal, spot = got.spot
+    expect(Math.abs(at.x) <= half && Math.abs(at.z) <= half, `${animal} is outside the world at ${where.x}, ${where.z}`).toBe(true)
+    if (!spot) return got
+    expect(Math.abs(spot.x) <= half && Math.abs(spot.z) <= half, `${animal}: the start is outside the world`).toBe(true)
+    const d = wrapDistance(at.x, at.z, spot.x, spot.z, home.ground.size!)
+    expect(d).toBeGreaterThanOrEqual(MEET_NEAREST - .01)
+    expect(d).toBeLessThanOrEqual(MEET_FURTHEST + .01)
+    if (spot.by !== 'flattest') { expect(d).toBeLessThanOrEqual(60.01) }
+    if (spot.by === 'near') { expect(d).toBeGreaterThanOrEqual(19.99); expect(d).toBeLessThanOrEqual(40.01) }
+    const liquid = home.ground.liquidHeightAt(spot.x, spot.z), bed = home.ground.heightAt(spot.x, spot.z)
+    // On the ground or on the water, never under either or inside anything.
+    expect(spot.y).toBe(liquid > bed ? liquid : bed)
+    if (!(liquid > bed)) expect(home.ground.upAt(spot.x, spot.z)).toBeGreaterThanOrEqual(spot.by === 'flattest' ? MEET_STAND : MEET_LEVEL)
+    expect(home.ground.clear?.(spot.x, spot.z, 0) ?? true).toBe(true)
+    // Facing it: the nearest copy of the animal is straight ahead of the nose.
+    const ax = spot.x + wrapDelta(spot.x, at.x, home.ground.size!), az = spot.z + wrapDelta(spot.z, at.z, home.ground.size!)
+    expect(facesIt({ ...at, x: ax, z: az }, spot)).toBeGreaterThan(.999)
+    return got
+  }
+
+  it('has goats to meet in four Alpine worlds, and a start beside them at every moment of their day', () => {
+    expect(goats.length, `goats in ${goats.map(g => g.seed).join(', ')} only`).toBe(WANTED_GOAT_WORLDS)
+    expect(goats[0].seed).toBe(MEET.goat.seed)
+    for (const { seed, home } of goats) {
+      const by: Record<string, number> = {}
+      for (const t of clocks) {
+        const where = home.at(t)!
+        expect(where, `no goat on ${seed} at ${t}`).toBeDefined()
+        const got = sound(`goat on ${seed}`, where, home, false)
+        // A goat that is there is met: the visit never falls back to the pad for want of a level bench.
+        expect(got.spot, `goat on ${seed} at ${t}, ${where.x.toFixed(0)}, ${where.z.toFixed(0)}: no start, ${meetRefused(got.refused)}`).toBeDefined()
+        by[got.spot!.by] = (by[got.spot!.by] ?? 0) + 1
+      }
+      console.info(`[meet test] goats on Alpine ${seed}: starts by search ${JSON.stringify(by)} of ${clocks.length} moments`)
+    }
+  })
+
+  it.each(['yeti', 'polar-bear'] as const)('finds a %s and a start beside it through its day', animal => {
+    const home = found.get(animal)!
     expect(meetAfloat(animal)).toBe(false)
-    let starts = 0
-    const times = 24
-    for (let i = 0; i < times; i++) {
-      const t = 1_800_000_000 + i * 157
-      const where = at(t)!
+    for (const t of clocks) {
+      const where = home.at(t)!
       expect(where, `no ${animal} at ${t}`).toBeDefined()
       for (const value of [where.x, where.y, where.z, where.hx, where.hz]) expect(Number.isFinite(value)).toBe(true)
-      const spot = meetStartAt(where, ground)
-      if (!spot) continue
-      starts++
-      const d = Math.hypot(spot.x - where.x, spot.z - where.z)
-      expect(d).toBeGreaterThanOrEqual(20)
-      expect(d).toBeLessThanOrEqual(40)
-      // On the ground, not under it or inside anything: the start is the ground's own height at a clear, level place.
-      expect(spot.y).toBe(ground.heightAt(spot.x, spot.z))
-      expect(ground.upAt(spot.x, spot.z)).toBeGreaterThanOrEqual(MEET_LEVEL)
-      expect(ground.clear!(spot.x, spot.z, 0)).toBe(true)
-      expect(facesIt(where, spot)).toBeGreaterThan(.999)
+      const got = sound(animal, where, home, false)
+      expect(got.spot, `${animal} at ${t}: no start, ${meetRefused(got.refused)}`).toBeDefined()
     }
-    // An animal may stand for a while where nothing near is fit to start on (a goat on a spire); then
-    // the visit starts at the pad and says so. It must not be the usual case.
-    expect(starts, `${animal}: a start in ${starts} of ${times} moments`).toBeGreaterThan(times / 2)
+  })
+
+  it('meets the dolphins inside the lagoon, afloat, at the room clock of today', () => {
+    const home = found.get('dolphin')!
+    for (const t of clocks) {
+      const where = home.at(t)!
+      expect(where, `no dolphin at ${t}`).toBeDefined()
+      const got = sound('dolphin', where, home, true)
+      expect(got.spot, `dolphin at ${t}: no start, ${meetRefused(got.refused)}`).toBeDefined()
+      // A dolphin is in open water, so a vehicle that floats starts on it.
+      expect(home.ground.liquidHeightAt(got.spot!.x, got.spot!.z)).toBeGreaterThan(home.ground.heightAt(got.spot!.x, got.spot!.z) + MEET_DRAUGHT)
+    }
   })
 })
