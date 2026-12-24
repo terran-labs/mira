@@ -182,6 +182,8 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
     const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
     const priv = chain as unknown as ChainPriv
     try {
+      // One frame per step, so what a drop turns off must sleep on that frame: no fade (#954).
+      setParam('post.cloudHandover', 0)
       // Level 4 (Desktop Cinematic)
       applyPreset(4, 'desktop')
       chain.render(renderer, scene, camera)
@@ -314,6 +316,8 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
     const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
     const priv4 = chain4 as unknown as ChainPriv
     try {
+      // One frame per step here too: no fade (#954).
+      setParam('post.cloudHandover', 0)
       applyPreset(4, 'mobile')
       chain4.render(renderer, scene, camera)
       const startBuilt = priv4.built!
@@ -414,6 +418,72 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
     } finally {
       chain3.dispose()
       renderSpy.mockRestore()
+    }
+  })
+
+  // Bugs this catches: the mist cut in one frame by an Auto drop, and the volume left drawing (and
+  // costing) at a level that does not ask for it once its fade is over.
+  it('fades the mist volume out through an Auto drop, lets it sleep, and fades it back in on a climb (#954)', () => {
+    const renderer = makeRenderer(1280, 720)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
+    camera.position.set(0, 50, 0)
+    camera.updateMatrixWorld()
+    let level: QualityLevel = 4
+    const chain = new PostChain(
+      {
+        quality: {
+          get postTier() { return levelsForProfile('desktop')[level].postTier },
+          postBudget: 1,
+          getQualityState: () => ({ level }),
+        },
+      },
+      { sunDirection: new THREE.Vector3(0, 0.35, -0.93).normalize(), clouds: makeStubClouds() },
+    )
+    vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const priv = chain as unknown as ChainPriv
+    let now = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const frame = () => { now += 1000 / 60; chain.render(renderer, scene, camera); return priv.u.fog.value }
+    try {
+      applyPreset(4, 'desktop')
+      const whole = frame()
+      const built = priv.built!
+      expect(whole).toBeGreaterThan(0)
+      expect(priv.froxelWanted).toBe(true)
+
+      level = 3
+      applyPreset(3, 'desktop')
+      let last = whole, frames = 0
+      for (;;) {
+        const share = frame()
+        expect(share).toBeLessThanOrEqual(last)
+        if (!priv.froxelWanted) { expect(share).toBe(0); break }
+        last = share
+        expect(++frames).toBeLessThan(10000)
+      }
+      expect(frames).toBeGreaterThan(2)
+      expect(built.froxelFog!.active.value).toBe(0)
+      const gpu = vi.spyOn(renderer, 'render').mockImplementation(() => {})
+      built.froxelFog!.updateBefore({ renderer })
+      expect(gpu).not.toHaveBeenCalled()
+
+      level = 4
+      applyPreset(4, 'desktop')
+      // Drawn before it shows, so it never appears with an empty history.
+      last = frame()
+      expect(last).toBe(0)
+      expect(priv.froxelWanted).toBe(true)
+      for (let i = 0; i < 10000 && last < whole; i++) {
+        const share = frame()
+        expect(share).toBeGreaterThanOrEqual(last)
+        last = share
+      }
+      expect(last).toBe(whole)
+      expect(chain.builds).toBe(1)
+      expect(priv.built).toBe(built)
+    } finally {
+      chain.dispose()
     }
   })
 
