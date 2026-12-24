@@ -86,6 +86,12 @@ const RETRY_DELAY_MS = 1_500
 const RETRY_LIMIT = 4
 const RETRY_RESET_MS = 20_000
 
+// The player's own pause keeps voice (#966), but it stops the game loop that drives this control.
+/** With no frame for this long the loop is taken as stopped, and the control drives itself. */
+const LOOP_STOPPED_MS = 250
+/** How often it then does: often enough for the talking marks. */
+const SELF_STEP_MS = 100
+
 export class VoiceControl {
   private readonly body = document.createElement('div')
   private readonly blurb = document.createElement('p')
@@ -240,6 +246,7 @@ export class VoiceControl {
     if (!this.connected || !voiceOn.value || !this.driving || this.starting || this.session) return
     const epoch = ++this.epoch
     this.starting = true
+    this.ticker ??= setInterval(this.tick, SELF_STEP_MS)
     this.message = ''
     // A return (the choice is still standing) keeps the mute and the channel; a fresh tap does not.
     const returning = this.wanted
@@ -349,8 +356,27 @@ export class VoiceControl {
     }
   }
 
-  /** Per frame: speech follows vehicles; voice ends on leaving play or when the room turns it off. */
+  private lastFrame = 0
+  private ticker?: ReturnType<typeof setInterval>
+  /**
+   * While voice is on or wanted, stand in for the game loop whenever it is stopped, so the marks,
+   * the return after a drop and the renewal all work through a pause. Not on a hidden page.
+   */
+  private readonly tick = () => {
+    if (!this.session && !this.starting && !this.wanted) { clearInterval(this.ticker); this.ticker = undefined; return }
+    if (this.away || performance.now() - this.lastFrame < LOOP_STOPPED_MS) return
+    this.step(this.driving)
+  }
+
+  /** Per frame, from the game loop. */
   update(driving: boolean): void {
+    this.lastFrame = performance.now()
+    this.step(driving)
+    this.readout.frame(driving, this.live)
+  }
+
+  /** Speech follows vehicles; voice ends on leaving play or when the room turns it off. */
+  private step(driving: boolean): void {
     if ((!driving || !voiceOn.value) && (this.session || this.starting)) {
       this.stop(true, driving ? 'room off' : 'not driving')
       // The host's switch ends the choice; a spell outside the world only pauses it.
@@ -364,7 +390,6 @@ export class VoiceControl {
     this.rejoin(performance.now())
     this.renew(performance.now())
     this.sweepLeaving(performance.now())
-    this.readout.frame(driving, this.live)
     this.positionSpeakers()
     this.readLevels(performance.now())
     const key = (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (driving ? 4 : 0) | (this.host.panelsOpen?.() === true ? 8 : 0)
@@ -684,6 +709,7 @@ export class VoiceControl {
     window.removeEventListener('pagehide', this.pageExit)
     window.removeEventListener('keydown', this.onKeyDown)
     document.removeEventListener('visibilitychange', this.onVisibility)
+    clearInterval(this.ticker); this.ticker = undefined
     this.stop()
     this.readout.dispose()
     this.chip.remove()

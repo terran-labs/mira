@@ -34,10 +34,12 @@ class FakeSession {
 }
 vi.mock('../../src/voice/VoiceSession', () => ({ VoiceSession: FakeSession }))
 
+/** Controls made by a test, so none keeps its own timer past it. */
+const open: { dispose(): void }[] = []
 let now = 0
 const sent: { type: string; channel?: string }[] = []
 beforeEach(() => { made.length = 0; sent.length = 0; nextEnable = 'live'; now = 1_000; vi.spyOn(performance, 'now').mockImplementation(() => now) })
-afterEach(() => { params.set(voiceOn.def.id, true); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+afterEach(() => { for (const vc of open.splice(0)) vc.dispose(); vi.useRealTimers(); params.set(voiceOn.def.id, true); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 async function control() {
   const makeEl = (): unknown => Object.assign(new EventTarget(), {
@@ -58,6 +60,7 @@ async function control() {
     muted: () => false, mutedIds: () => [], setMuted: () => {}, onMuteChange: () => () => {},
     isHost: () => false,
   })
+  open.push(vc)
   const mute = () => (vc as unknown as { mic: { onclick(): void } }).mic.onclick()
   const tap = () => (vc as unknown as { join: { onclick(): void } }).join.onclick()
   /** Let start()'s awaits settle. */
@@ -470,5 +473,54 @@ describe('a hidden page stops the microphone', () => {
     hide(false)
     expect(made.at(-1)!.state.muted).toBe(false)
     c.vc.dispose()
+  })
+})
+
+// The player's own pause stops the game loop but not voice (#966). The bugs: a talking mark frozen
+// on for the whole pause, and voice that dropped during a pause staying off until the player resumes.
+describe('voice through a pause, with the game loop stopped', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }) })
+  /** `ms` of a pause: no frames, only the control's own timer. */
+  const paused = async (c: Awaited<ReturnType<typeof control>>, ms: number) => {
+    for (let t = 0; t < ms; t += 100) { now += 100; vi.advanceTimersByTime(100); await c.settle() }
+  }
+
+  it('clears a talking mark when the speaker stops, and shows one who starts', async () => {
+    const c = await turnedOn()
+    const heard = { level: 1 }
+    ;(c.vc as unknown as { speakers: Map<number, unknown> }).speakers.set(2, { level: () => heard.level, position() {}, dispose() {} })
+    await c.frame(true, 200)
+    expect(c.vc.isSpeaking(2)).toBe(true)
+    heard.level = 0
+    await paused(c, 3_000)
+    expect(c.vc.isSpeaking(2)).toBe(false)
+    heard.level = 1
+    await paused(c, 3_000)
+    expect(c.vc.isSpeaking(2)).toBe(true)
+  })
+
+  it('brings voice back after a drop during the pause', async () => {
+    const c = await turnedOn()
+    c.vc.detach(); c.vc.attach('alpha')
+    expect(c.live()).toBe(0)
+    await paused(c, 10_000)
+    expect(c.live()).toBe(1)
+  })
+
+  it('stays quiet on a hidden page', async () => {
+    const c = await turnedOn()
+    ;(document as unknown as { hidden: boolean }).hidden = true
+    document.dispatchEvent(new Event('visibilitychange'))
+    c.vc.detach(); c.vc.attach('alpha')
+    await paused(c, 10_000)
+    expect(made.length).toBe(1)
+  })
+
+  it('lets its timer go once voice is off', async () => {
+    const c = await turnedOn()
+    expect(vi.getTimerCount()).toBe(1)
+    c.tap()
+    await paused(c, 300)
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
