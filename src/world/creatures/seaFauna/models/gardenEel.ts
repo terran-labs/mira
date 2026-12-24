@@ -43,7 +43,8 @@ export function gardenEelGeometry(level: 0 | 1 | 2) {
   const last = positions.length/3-count
   for (const eye of eyes) schoolEye(positions,colors,uv,indices,eye,.014,level===0)
   const tip = positions.length/3
-  vertex(.066,.404,0,.5,0xffdf91)
+  // The crown stays at the full height: `v` is 0 at the sand and exactly 1 here, which is what the bend reads.
+  vertex(.066,.4,0,.5,0xffdf91)
   for (let i = 0; i < count; i++) indices.push(tip,last+i,last+(i+1)%count)
   const mesh = new THREE.BufferGeometry()
   mesh.setAttribute('position',new THREE.Float32BufferAttribute(positions,3))
