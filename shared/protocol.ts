@@ -27,6 +27,15 @@ export const PROTOCOL_VERSION = 2
  * with players on the same release (the owner, 10 December 2026, #836). Returns the bare
  * version, or null for anything else (a development build has none).
  */
+/** The pitches a relayed horn may have, in Hz (#847). The game's own horns sit near the middle. */
+export const HORN_HZ_MIN = 200
+export const HORN_HZ_MAX = 1100
+/** A horn's pitch off the wire: a finite number held to the range, or null for anything else. */
+export function cleanHornHz(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  return Math.round(Math.min(HORN_HZ_MAX, Math.max(HORN_HZ_MIN, value)) * 10) / 10
+}
+
 export function releaseOf(value: string | null | undefined): string | null {
   return value ? (/^v?(\d{1,4}\.\d{1,4}\.\d{1,6})$/.exec(value.trim())?.[1] ?? null) : null
 }
@@ -665,6 +674,11 @@ export type ClientMessage =
    * to a room whose welcome says `chargeAim`: an older room counts the type as malformed.
    */
   | { type: 'charge'; c: number; bot?: number }
+  /**
+   * My horn just sounded at this pitch in Hz (#847). Sent only to a room whose welcome says
+   * `horn`: an older room counts the type as malformed.
+   */
+  | { type: 'horn'; hz: number }
   /** A human announces their own driving state; lobby spectators default to ineligible. */
   | { type: 'race-ready'; driving: boolean }
   | { type: 'race'; race: RaceUpdate }
@@ -723,6 +737,8 @@ export type ServerMessage =
       botRams?: true
       /** This room relays Plasma Thunder's charge and aim (`charge`). Absent from older rooms. */
       chargeAim?: true
+      /** This room relays horns (`horn`, #847). Absent from older rooms. */
+      horn?: true
       /** Voice is available in this room (configured and not switched off on the server). */
       voice?: true
       /** Player reporting is available in this room (optional email binding configured on the server). */
@@ -759,6 +775,8 @@ export type ServerMessage =
   | { type: 'portal'; from: number; portal: PortalWire }
   /** Player `from`'s Plasma Thunder charge and aim (shared/chargeAim.ts), relayed; -1 when it ends. Older clients ignore it. */
   | { type: 'charge'; from: number; c: number }
+  /** Player `from` sounded their horn at this pitch in Hz (#847), relayed. Older clients ignore it. */
+  | { type: 'horn'; from: number; hz: number }
   | { type: 'race'; race: RaceState | null }
   | { type: 'game'; game: GameState; event?: TagEvent; actor?: number; target?: number
       /** event 'host': the previous host and why it changed. event 'mute': the new state. */
