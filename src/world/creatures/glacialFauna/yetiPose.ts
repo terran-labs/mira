@@ -5,6 +5,7 @@ import type { CreaturePose, CreatureGround } from '../pose'
 import type { CreatureRig } from '../rig'
 import { smooth } from '../worldFauna/sculpt'
 import type { YetiLook } from './yeti'
+import { pressSnow } from './yetiHands'
 import type { YetiSkeleton } from './yetiSkeleton'
 
 const { sin, cos, PI } = Math
@@ -18,7 +19,7 @@ function sitDown(pose: CreaturePose, scale: number, tall: number, sit: number, g
   for (const [i, foot] of pose.feet.entries()) {
     const progress = smooth(sit, .18 + .36*i, .54 + .36*i)
     if (!progress) continue
-    const step = .53 * scale * progress
+    const step = .67 * scale * progress
     foot.x += pose.hx * step
     foot.z += pose.hz * step
     foot.swing = progress === 1 ? 0 : progress
@@ -43,15 +44,16 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: { stoop: nu
     const near = b.root.userData.level !== 1 && b.root.userData.level !== 2
     const breath = near ? sin(1.26*t+.26*sin(.54*t)) : 0
     const bounce = play * (.5+.5*sin(3.3*t)) ** 2
-    const idle = (1-v.alert)*(1-pace)*(1-huddle)
+    const press = v.pat ? pressSnow(t, v) : 0
+    const idle = (1-v.alert)*(1-pace)*(1-huddle)*(1-press)
     const scan = (lag: number) => .39*Math.tanh(2.2*sin((t-lag)*.31+.49*sin(.43*(t-lag))))*idle
     const look = (part: 'head' | 'chest' | 'neck' | 'eyes', lag: number) => clamp(v.gaze?.[part] ?? v.turn, -.82, .82) * v.alert + scan(lag)
     b.pelvis.position.set(0, -.125*bounce-.012*pace, .038*sway)
     b.pelvis.rotation.set(.036*sway, .062*twist, 0)
     b.spine.spread(-.14*twist+.17*look('chest', .33)+.48*play*sin(t*1.25),
-      -.069*pace-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce, .052*sway)
+      -.069*pace-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press, .052*sway+.27*press)
     b.chest.position.y = (.34 + .011 * breath) * build.tall
-    const pitch = -.04-.14*huddle-.036*build.stoop+.075*v.alert+.031*pace*sin(2*step)
+    const pitch = -.04-.35*press-.14*huddle-.036*build.stoop+.075*v.alert+.031*pace*sin(2*step)
     const roll = .28*v.tilt+.11*play*sin(2.1*t)
     b.cervical.spread(.47*look('neck', .17), pitch-.12*huddle, -.05*sway+.3*roll)
     placeOf(b.chest, b.root, at, frame)
@@ -59,7 +61,7 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: { stoop: nu
     carryHead(b.cervical, b.skull, mouth, wanted, .86)
     b.gaze.position.z = -.018 * clamp(look('eyes', 0)-.84*look('head', .065), -1, 1)
     const blink = near ? smooth(cos(t*1.07+.31*sin(.63*t)), .988, .9998) : 0
-    b.lids.position.x = .268 - .057 * (1 - blink)
+    b.lids.position.x = .25 - .057 * (1 - blink)
     b.lids.rotation.z = -1.61 * blink - .16 * huddle * (1 - blink)
     b.jaw.rotation.z = near ? .075*v.alert-.055*play*(.5+.5*sin(t*2.9))-.009*(1+breath) : 0
     for (const [i, limb] of b.arms.entries()) {

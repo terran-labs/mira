@@ -46,6 +46,7 @@ import { iceOrLand } from './habitat'
 import { polarBear, type BearLook } from './polarBear'
 import { planResidents, Residents, type Resident, type ResidentPlans } from './residents'
 import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
+import { foldKnees, restHands } from './yetiHands'
 import { YETI_FAMILY, YETI_RIDER, type YetiAge } from './yetiSpecies'
 
 /** How far off a resident is drawn, metres, before the quality level's scale. They are large and pale on a pale world. */
@@ -310,11 +311,14 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     look.alert = alert; look.turn = turn; look.tilt = tilt; look.wave = wave
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
     look.sit = sit; look.play = play; look.huddle = huddle * at
+    look.pat = age === 'young'
     look.carry = y.carries ? 1 - down : 0
     y.posture(pose, one.member, look, one.ground)
     applyCreaturePose(b.rig, one.member, pose)
     y.animate(t, look)
-    applyCreatureLegs(b.rig,one.member,pose)
+    applyCreatureLegs(b.rig, one.member, pose)
+    foldKnees(y.bones, one.member.spec.species.legs, look.sit)
+    restHands(y.bones, look, pose, t, one.ground)
   }
 
   function driveBear(b: Body, t: number, people: readonly WorldPerson[]) {
@@ -568,7 +572,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     if (b.yeti) {
       const y = b.yeti
       for (const set of [{}, { alert: 1, turn: .7 }, { alert: 1, turn: -.7 }, { wave: 1 }, { sit: 1 }] as Partial<YetiLook>[]) {
-        samples.push(() => { stand(); const v = { ...yetiLookAtRest(), ...set }; y.posture(one.pose, one.member, v, flat); applyCreaturePose(b.rig, one.member, one.pose); y.animate(0, v); applyCreatureLegs(b.rig, one.member, one.pose) })
+        samples.push(() => { stand(); const v = { ...yetiLookAtRest(), ...set }; y.posture(one.pose, one.member, v, flat); applyCreaturePose(b.rig, one.member, one.pose); y.animate(0, v); applyCreatureLegs(b.rig, one.member, one.pose); foldKnees(y.bones, one.member.spec.species.legs, v.sit); restHands(y.bones, v, one.pose, 0, flat) })
       }
     } else if (b.bear) {
       const bear = b.bear

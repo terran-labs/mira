@@ -6,6 +6,7 @@ import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { joint, materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { newCreaturePose, settlePose, standPose } from '../../src/world/creatures/pose'
 import { applyCreaturePose, applyCreatureLegs, trunkHeight } from '../../src/world/creatures/rig'
+import { foldKnees, palmPad, restHands } from '../../src/world/creatures/glacialFauna/yetiHands'
 import { followGaze } from '../../src/world/creatures/gaze'
 
 const baby = { ...YETI_RIDER, age: 'baby' as const, spec: { ...YETI_RIDER, side: 0, lag: 0 } }
@@ -73,6 +74,30 @@ describe('Yeti skin', () => {
     dispose()
   })
 
+  it('keeps a child’s palm still while pressing sloping snow', () => {
+    const { y, member, top, dispose } = model(false, 1, 3)
+    const ground = (x: number, z: number) => -.16 * z + .08 * x
+    const pose = newCreaturePose(2), look = { ...yetiLookAtRest(), sit: 1, pat: true }
+    member.hx = .6
+    member.hz = .8
+    standPose(member, member, ground, pose)
+    settlePose(member, ground, pose)
+    y.posture(pose, member, look, ground)
+    const where = (t: number) => {
+      applyCreaturePose(y.rig, member, pose)
+      y.animate(t, look)
+      applyCreatureLegs(y.rig, member, pose)
+      foldKnees(y.bones, member.spec.species.legs, look.sit)
+      restHands(y.bones, look, pose, t, ground)
+      top.updateMatrixWorld(true)
+      return palmPad(y.bones, new THREE.Vector3()).applyMatrix4(y.bones.arms[1].foot.matrixWorld)
+    }
+    const a = where(2.5), b = where(3.5)
+    expect(Math.abs(a.y - ground(a.x, a.z))).toBeLessThan(.002)
+    expect(a.distanceTo(b)).toBeLessThan(.002)
+    dispose()
+  })
+
   it.each([0, .13, -.2])('keeps each planted foot still through a sit on gradient %s', slope => {
     const { y, member, top, dispose } = model()
     const ground = (x: number, z: number) => slope * (.7 * x - z)
@@ -87,7 +112,17 @@ describe('Yeti skin', () => {
       applyCreaturePose(y.rig, member, pose)
       y.animate(i/20, look)
       applyCreatureLegs(y.rig, member, pose)
+      foldKnees(y.bones, member.spec.species.legs, look.sit)
+      restHands(y.bones, look, pose, i / 20, ground)
       top.updateMatrixWorld(true)
+      if (look.sit === 1) {
+        for (const arm of y.bones.arms) {
+          const knee = y.bones.limbs[arm.s > 0 ? 0 : 1].lower.getWorldPosition(new THREE.Vector3())
+          expect(knee.z * arm.s).toBeGreaterThan(0)
+          const hand = palmPad(y.bones, new THREE.Vector3()).applyMatrix4(arm.foot.matrixWorld)
+          expect(hand.distanceTo(knee)).toBeLessThan(.19)
+        }
+      }
       expect(pose.feet.some(f => f.stance)).toBe(true)
       for (const [j, foot] of pose.feet.entries()) {
         const p = y.bones.limbs[j].foot.getWorldPosition(new THREE.Vector3())

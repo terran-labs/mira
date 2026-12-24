@@ -82,6 +82,8 @@ export interface YetiLook {
   huddle: number
   /** Hands up at its shoulders, holding the feet of the child it carries, 0 to 1. */
   carry: number
+  /** A seated child exploring the snow. */
+  pat?: boolean
 }
 
 export const yetiLookAtRest = (): YetiLook => ({ alert: 0, turn: 0, pace: 0, stride: 0, sit: 0, play: 0, wave: 0, tilt: 0, huddle: 0, carry: 0 })
@@ -130,7 +132,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
     bones: [...back.bones, ...b.limbs.map(l => l.upper), ...b.arms.flatMap(a => [a.clavicle, a.upper])],
     weigh(p, amount, shares) {
       const outer = Math.abs(p.z) / g
-      const hip = smooth(outer, .02, .205) * (1-smooth(p.y, y(.98), y(1.4))) * (1-smooth(Math.abs(p.x), .29, .515))
+      const hip = smooth(outer, .02, .205) * (1-smooth(p.y, y(.98), y(1.4))) * smooth(p.x, -.26, .075) * (1-smooth(p.x, .29, .515))
       const arm = b.arms[p.z > 0 ? 1 : 0]
       const shoulder = smooth(outer, .25, .565) * smooth(p.y, y(1.55), y(1.96)) * (1-smooth(p.y, y(2.14), y(2.38)))
       const sleeve = .46 * smooth(outer, .36, .62) * (1-smooth(p.y, y(1.94), y(2.21)))
@@ -146,12 +148,16 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
   const frost = mix(look.fur, look.pale, .45 + .5 * build.grey)
   const hips: Socket[] = b.limbs.map(l => {
     const z = l.upper.position.z
-    return { at: new V(0, y(.987), z * 1.22), way: new V(0, -1, z * 4), along: .331, across: .232 }
+    return { at: new V(0, y(.985), z * 1.19), way: new V(0, -1, z * 4), along: .331, across: .232 }
   })
   const shoulders: Socket[] = b.arms.map(({ s }) => ({
     at: new V(0, y(2.02), s * .555 * g), way: new V(0, -.42, s), along: .255 * g, across: .256 * build.tall,
   }))
   const body: Paint = (p, h) => {
+    // Lift only the front of the lowest rings into the arch between the thighs.
+    // Leave the back low and round so it can take the weight in a sit.
+    const arch = smooth(p.x, -.235, .155) * (1 - smooth(Math.abs(p.z), .055, .3))
+    p.y += .193 * build.tall * arch * (1 - smooth(p.y, y(.83), y(1.22)))
     const flank = mix(look.fur, look.pale, .45 * smooth(h, .12, 1))
     const base = mix(flank, look.under, .24 * (1 - smooth(p.y, y(.83), y(1.6))))
     const saddle = mix(base, look.mantle, look.mantled * smooth(p.y, y(1.68), y(2.14)) * smooth(h, -.72, .59))
@@ -159,12 +165,12 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
   }
   // Keep sections horizontal across the forward sweep of the neck. A section normal
   // to this short, steep bend would turn back through the one below the chin.
-  const belly = .491 + .09 * (size - 1), ruff = look.ruff * size
-  const trunk = [[0, .825, .043, .053], [0, .858, .218, .25], [0, .946, .342, .4], [0, 1.095, .43, .498],
-    [.048, 1.324, belly, .539], [.036, 1.49, belly*.98, .544], [.018, 1.69, .458, .556], [0, 1.84, .46, .58],
-    [0, 1.98, .475, .602], [0, 2.09, .479, .587], [.021, 2.16, .469, .534], [.038, 2.206, .456, .483]]
+  const belly = .50 + .08 * (size - 1), ruff = look.ruff * size
+  const trunk = [[-.108, .828, .046, .049], [-.081, .867, .196, .252], [-.054, .95, .308, .411], [0, 1.084, .402, .475],
+    [.078, 1.308, belly, .491], [.066, 1.47, belly*.978, .476], [.025, 1.677, .464, .544], [.018, 1.84, .489, .604],
+    [0, 1.98, .495, .638], [0, 2.09, .479, .603], [.021, 2.16, .469, .534], [.038, 2.206, .456, .483]]
     .map(([x, h, d, w]) => [x, y(h), 0, d * g, w * g])
-  const crown = [[-.177, -.04, .441, .435], [-.122, .046, .407, .432], [-.066, .15, .359, .389],
+  const crown = [[-.188, -.04, .435, .435], [-.122, .046, .407, .432], [-.066, .15, .359, .389],
     [-.042, .249, .279, .311], [-.036, .324, .189, .226], [-.024, .362, .082, .096], [.01, .378, .019, .025]]
     .map(([x, h, d, w]) => {
       const extra = (size - 1) * (1 - smooth(h, -.05, .215))
@@ -186,7 +192,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
     const ring = (a: THREE.Vector3, c: THREE.Vector3, t: number, d: number, w: number) =>
       [...a.clone().lerp(c, t).toArray(), d * g, w * g]
     skin.over(legSkin).limb(hips[i], [
-      ring(thigh, knee, .454, .285, .244), ring(thigh, knee, .6, .241, .208),
+      ring(thigh, knee, .448, .292, .217), ring(thigh, knee, .6, .241, .208),
       ring(thigh, knee, .78, .201, .186), ring(thigh, knee, 1, .182, .171),
       ring(knee, heel, .24, .173, .161), ring(knee, heel, .49, .17, .16), ring(knee, heel, .81, .152, .145),
       ring(knee, heel, 1, .136, .135), [sole.x, .16, sole.z, .135, .134],
@@ -241,7 +247,7 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
   const wet = new Sculpt(ctx, skull, 'Nose', true, jawSkin)
   const glass = new Sculpt(ctx, gaze, 'Eyes', true, fixed(root, gaze))
   const e = .079 * Math.sqrt(build.eye)
-  const iris = color(0x754023), pupil = color(0x100c0d)
+  const iris = color(0x432519), pupil = color(0x0d090b)
   // Flat bridge, broad cheeks. Jaw shares rise towards the outer cheek, so the
   // mouth corners and the flesh under the eyes lift together when a visitor stops.
   const smile: Hold = {
@@ -255,7 +261,7 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
   }
   const atJaw = at(jaw, root)
   skin.over(smile).loft([[.154, .161, 0, .074, .118], [.171, .124, 0, .115, .222], [.173, .061, 0, .119, .284],
-    [.17, -.022, 0, .118, .317], [.174, -.086, 0, .129, .32], [.184, -.14, 0, .14, .292],
+    [.17, -.022, 0, .111, .317], [.174, -.086, 0, .123, .32], [.184, -.14, 0, .14, .292],
     [.183, -.192, 0, .128, .253], [.178, -.223, 0, .104, .19], [.17, -.229, 0, .083, .149], [.154, -.233, 0, .065, .08]],
   (p, h, f) => mix(look.face, look.faceLight, smooth(h, -.08, .87)*(.42+.5*(1-smooth(p.y, -.18, .03))+.12*Math.abs(f))),
   { rings: 16, nearRings: ctx.mobile ? 26 : 32, steps: 2 })
@@ -269,7 +275,7 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
     skin.over(back).loft([[.222, .112+lift, 0, .075, .045], [.24, .13+lift, s*.093, .083, .053],
       [.214, .115+lift, s*.196, .092, .062], [.153, .057, s*.283, .085, .066], [.079, -.06, s*.327, .04, .04]],
     (p, h) => mix(hood, look.under, .57*(1-smooth(p.y, .031, .13))), { rings: 9, nearRings: ctx.mobile ? 12 : 16, steps: 2, axis:[1, 0, 0] })
-    skin.over(smile).oval([.213, -.028, z], [.072, e*1.23, e*1.29], mix(look.faceLight, look.pale, .32), 0, 12)
+    skin.over(smile).oval([.205, -.028, z], [.068, e*1.23, e*1.29], mix(look.faceLight, look.pale, .32), 0, 12)
     glass.loft([[-.061, 0, z, .38*e], [-.034, 0, z, .9*e], [-.005, 0, z, e, e*1.03],
       [.019, 0, z, .92*e], [.034, 0, z, .76*e], [.041, 0, z, .64*e], [.049, 0, z, .14*e]],
     (p, h, f, t)=>mix(pupil, iris, smooth(t, .24, .48)*(1-smooth(t, .64, .82))*(.8-.47*h)),
