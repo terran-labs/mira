@@ -5,10 +5,11 @@ import { kRate } from './kRate'
 import { clampAudioHz } from './nyquist'
 import { dirtVolume, engineIdle, engineRange, engineVolume, slipVolume, windVolume } from './params'
 import { OmegaVoice, type OmegaMotion } from './omegaVoice'
+import { LaunchVoice } from './launchVoice'
 
 export function repulsorHumGain(load = 0): number { return unit(load) * .27 * engineVolume.value }
 
-export interface MotionAudio { repulsorLoad?: number; repulsorBurst?: number; thrusterLoad?: number; speed: number; throttle: number; airborne: boolean; grounded?: boolean; submerged?: number; roofOpen?: number; crab?: number; topSpeed?: number; wheelSpeed?: number; airSpool?: number; /** Accepted local Buggy air throttle magnitude (0..1), independent of motor spool. */ airDrive?: number; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Fraction of reported wheels or track pods carrying the vehicle on dry ground. */ rollingContact?: number; /** Sampled dry surface for local rolling, independent of scrub. */ rollingSurface?: SurfaceKind; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
+export interface MotionAudio { repulsorLoad?: number; repulsorBurst?: number; thrusterLoad?: number; speed: number; throttle: number; airborne: boolean; grounded?: boolean; submerged?: number; roofOpen?: number; crab?: number; topSpeed?: number; wheelSpeed?: number; airSpool?: number; /** Launch mode (#922): armed, squatting on its brakes. */ launchArmed?: boolean; /** Launch mode (#922): 0 to 1 as the armed truck's motor spins up. */ launchCharge?: number; /** Launch mode (#922): 1 falling to 0 through the surge. */ launchSurge?: number; /** Accepted local Buggy air throttle magnitude (0..1), independent of motor spool. */ airDrive?: number; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Fraction of reported wheels or track pods carrying the vehicle on dry ground. */ rollingContact?: number; /** Sampled dry surface for local rolling, independent of scrub. */ rollingSurface?: SurfaceKind; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
 export const unit = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0))
 const INV_55 = 1 / 55
 const INV_600 = 1 / 600
@@ -338,6 +339,8 @@ export class Engine {
   readonly omega: OmegaVoice
   private readonly omegaMotion: OmegaMotion = { speed: 0, throttle: 0, grounded: true, submerged: 0, roofOpen: 0, crab: 0, topSpeed: 42 }
   private omegaAt = NaN
+  /** The launch note (#922, launchVoice.ts): made the first time a truck arms, so no other vehicle pays for it. */
+  launchVoice?: LaunchVoice
   private airGlide = 0
   private windPlug?: IdlePlug
   private readonly grit: OscillatorNode
@@ -441,6 +444,7 @@ export class Engine {
     }
     if (!enabled) {
       this.omega.update(this.omegaMotion, omegaDt, false, now, 0)
+      this.launchVoice?.update(false, 0, 0, false, now, 0)
       this.scrubPlug.step(this.paramVal[11], now); this.fieldPlug.step(this.paramVal[10], now)
       this.dirtPlug.step(this.paramVal[5], now); this.windPlug?.step(this.paramVal[9], now)
       this.thrusterPlug.step(this.paramVal[16], now)
@@ -543,6 +547,10 @@ export class Engine {
     } else if (this.omega.connected) {
       this.omega.update(this.omegaMotion, omegaDt, false, now, 0)
     }
+    const launchCharge = unit(motion.launchCharge ?? 0), launchSurge = unit(motion.launchSurge ?? 0)
+    if (this.launchVoice || motion.launchArmed || launchCharge > 0 || launchSurge > 0) {
+      (this.launchVoice ??= new LaunchVoice(this.context, this.vehicleGain)).update(Boolean(motion.launchArmed), launchCharge, launchSurge, !this.zorbed, now, transmission)
+    }
     this.scrubPlug.step(this.paramVal[11], now); this.fieldPlug.step(this.paramVal[10], now)
     this.dirtPlug.step(this.paramVal[5], now); this.windPlug?.step(this.paramVal[9], now)
     this.thrusterPlug.step(this.paramVal[16], now)
@@ -551,6 +559,7 @@ export class Engine {
   dispose(immediate = false): void {
     if(this.disposed)return;this.disposed=true
     this.omega.dispose()
+    this.launchVoice?.dispose()
     if(immediate){for(const source of this.sources){source.onended=null;try{source.stop()}catch{/* already stopped */}}for(const node of this.nodes)node.disconnect();this.sources.length=0;this.nodes.length=0;return}
     const now=this.context.currentTime
     for(const g of [this.tone,this.roar,this.dirt,this.wind,this.field,this.scrub,this.pulseDepth,this.thrusterGain]){holdGain(g.gain, now);g.gain.linearRampToValueAtTime(0,now+.04)}

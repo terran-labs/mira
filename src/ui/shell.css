@@ -122,6 +122,15 @@ html[data-focus-by="pointer"] .mira-shell .lobby-gear-dock {
 .shell-speed { display: flex; align-items: baseline; gap: 8px; padding-bottom: 6px; }
 .shell-speed strong { font: 600 44px/1 var(--font-condensed); }
 .shell-speed span { font-size: 13px; color: var(--s3-dim); }
+/* Launch mode's badge (#922, Shell.setLaunchPhase). Always laid out, shown by opacity alone, so arming moves nothing. */
+.shell-launch { margin-left: auto; align-self: center; display: grid; justify-items: end; padding: 2px 6px; border: 1px solid #edac73; color: #edac73; font: 700 10px/1.1 var(--font-condensed); letter-spacing: .1em; white-space: nowrap; opacity: 0; transition: opacity 120ms ease-out; }
+.shell-launch b, .shell-launch i { font: inherit; }
+.shell-launch[data-phase="1"] { opacity: 1; animation: launch-armed 1s ease-in-out infinite; }
+.shell-launch[data-phase="2"] { opacity: 1; animation: launch-armed .5s ease-in-out infinite; }
+.shell-launch[data-phase="3"] { opacity: 1; background: #edac73; color: #16171c; }
+@keyframes launch-armed { 50% { opacity: .45; } }
+.touch-actions button.launch-armed { color: #edac73; }
+@media (prefers-reduced-motion: reduce) { .shell-launch { transition: none; } .shell-launch[data-phase="1"], .shell-launch[data-phase="2"] { animation: none; } }
 .hud-scoreboard { max-height: 180px; overflow: hidden; }
 .hud-scoreboard .score-row { font-size: 14px; padding: 4px; }
 .hud-scoreboard .score-detail { font-size: 10px; }
