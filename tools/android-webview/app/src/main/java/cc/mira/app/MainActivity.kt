@@ -10,6 +10,7 @@ import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -21,6 +22,8 @@ import android.os.PerformanceHintManager
 import android.os.Process
 import android.os.PowerManager
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.VibratorManager
 import android.provider.MediaStore
 import java.io.File
 import java.io.IOException
@@ -201,6 +204,30 @@ class MainActivity : Activity() {
             main.post { applyGameState(isLoading, mode) }
         }
         @JavascriptInterface fun version(): String = "mira-android ${BuildConfig.VERSION_NAME}"
+        /**
+         * One short thump, `strength` 0..1 (#874): a hard landing, a splash, the grapple catching.
+         * Strength sets how hard where the motor can vary it, and how long otherwise. The page
+         * paces these; a pulse here is at most 55 ms, so nothing can be made to buzz.
+         */
+        /** An older page asks with the strength alone: it follows the phone's silent setting. */
+        @JavascriptInterface fun haptic(strength: Float) = haptic(strength, false)
+
+        /**
+         * One pulse. On a phone its owner silenced (ringer mode silent, which Do Not Disturb
+         * also sets on most phones) nothing plays unless the player turned on "Haptics when the
+         * phone is silenced" in the game (#874, the owner's choice on 23 December 2026). A phone
+         * set to vibrate has not been silenced.
+         */
+        @JavascriptInterface fun haptic(strength: Float, whenSilenced: Boolean) {
+            if (!strength.isFinite() || strength <= 0f) return
+            if (!whenSilenced && getSystemService(AudioManager::class.java)?.ringerMode == AudioManager.RINGER_MODE_SILENT) return
+            val s = strength.coerceAtMost(1f)
+            val motor = getSystemService(VibratorManager::class.java)?.defaultVibrator ?: return
+            if (!motor.hasVibrator()) return
+            val effect = if (motor.hasAmplitudeControl()) VibrationEffect.createOneShot(30L, (40 + 215 * s).toInt().coerceIn(1, 255))
+            else VibrationEffect.createOneShot((12 + 43 * s).toLong(), VibrationEffect.DEFAULT_AMPLITUDE)
+            runCatching { motor.vibrate(effect) }
+        }
     }
 
     private fun isMiraUrl(url: Uri): Boolean =

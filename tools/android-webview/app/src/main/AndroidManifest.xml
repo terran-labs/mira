@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Landings, splashes and the grapple are felt (#874). Granted at install, with no prompt. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- The icon is the adaptive vector icon make-icon.ts generates from the web's brand mark. -->
     <application android:label="${label}" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:appCategory="game"
         android:enableOnBackInvokedCallback="true" android:usesCleartextTraffic="false" android:hardwareAccelerated="true">

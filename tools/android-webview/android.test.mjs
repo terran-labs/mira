@@ -156,3 +156,17 @@ test('optional bundled beta benchmark build packages assets only when miraBundle
   assert.ok(buildSh.includes("find \"$assets_dir\" -name '*.map' -delete"))
   assert.ok(buildSh.includes('trap cleanup_assets EXIT INT TERM'))
 })
+
+// The bug this would catch: the app offering MiraNative.haptic without the vibration permission.
+// Android then refuses every pulse without a word, and the phone never thumps (#874).
+test('the haptic the app offers has the permission it needs', () => {
+  const mainActivity = readFileSync(new URL('./app/src/main/java/cc/mira/app/MainActivity.kt', import.meta.url), 'utf8')
+  const manifest = readFileSync(new URL('./app/src/main/AndroidManifest.xml', import.meta.url), 'utf8')
+  assert.match(mainActivity, /@JavascriptInterface fun haptic\(strength: Float\)/)
+  // The owner's choice (#874): a silenced phone stays still unless the player's setting says otherwise,
+  // and a page that sends the strength alone gets the quiet behaviour.
+  assert.match(mainActivity, /fun haptic\(strength: Float\) = haptic\(strength, false\)/)
+  assert.match(mainActivity, /@JavascriptInterface fun haptic\(strength: Float, whenSilenced: Boolean\)/)
+  assert.match(mainActivity, /if \(!whenSilenced && [^\n]*ringerMode == AudioManager\.RINGER_MODE_SILENT\) return/)
+  assert.match(manifest, /<uses-permission android:name="android\.permission\.VIBRATE" \/>/)
+})
