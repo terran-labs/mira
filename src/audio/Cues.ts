@@ -112,6 +112,12 @@ const LOON_GAIN = [0,0, .075,.087, .23,.153, .34,.129, .413,.087, .522,.255, .64
 const LOON_SECOND = [0,.12, .34,.08, .46,.15, .65,.048, 1.67,.034, 2.22,.02] as const
 /** Successive calls differ a little in pitch and pace, as a bird's do. */
 const LOON_TUNE = [1, .978, 1.013, .991] as const, LOON_PACE = [1, 1.032, .983, 1.015] as const
+/**
+ * And in how long the held note lasts: everything after LOON_BREAK is this much as long. With
+ * only pitch and pace varied, four calls in a row held the same clean note for the same second
+ * (by ear, 23 December 2026).
+ */
+const LOON_HOLD = [1, .75, 1, .88] as const, LOON_BREAK = .65
 let loonCall = 0
 /**
  * A loon's wail across the lake (#849): a low note that catches, breaks upward, holds and
@@ -121,20 +127,22 @@ let loonCall = 0
  */
 function loon(context:BaseAudioContext,output:AudioNode,noise:AudioBuffer,onEnd:()=>void,options:CueOptions):()=>void {
   const now=context.currentTime,nodes:AudioNode[]=[],sources:AudioScheduledSourceNode[]=[]
-  const call=loonCall++%4,tune=LOON_TUNE[call],pace=1/LOON_PACE[call]
-  const level=safeLevel(options.level),end=now+LOON_SECONDS*pace
+  const call=loonCall++%4,tune=LOON_TUNE[call],pace=1/LOON_PACE[call],hold=LOON_HOLD[call]
+  /** A moment of the written call, as seconds from the start of this one. */
+  const at=(t:number):number=>(t<=LOON_BREAK?t:LOON_BREAK+(t-LOON_BREAK)*hold)*pace
+  const level=safeLevel(options.level),end=now+at(LOON_SECONDS)
   const keep=<T extends AudioNode>(node:T):T=>{nodes.push(node);return node}
   const out=keep(context.createGain());out.gain.value=0;out.connect(output)
   out.gain.setValueAtTime(0,now)
-  for(let i=2;i<LOON_GAIN.length;i+=2)out.gain.linearRampToValueAtTime(LOON_GAIN[i+1]*level,now+LOON_GAIN[i]*pace)
+  for(let i=2;i<LOON_GAIN.length;i+=2)out.gain.linearRampToValueAtTime(LOON_GAIN[i+1]*level,now+at(LOON_GAIN[i]))
   let last:OscillatorNode|undefined
   for(const harmonic of [1,2]) {
     const o=keep(context.createOscillator()),g=keep(context.createGain());o.type='sine'
     const hz=(f:number)=>clampAudioHz(context,f*tune*harmonic,1)
     o.frequency.setValueAtTime(hz(LOON_PITCH[1]),now)
-    for(let i=2;i<LOON_PITCH.length;i+=2)o.frequency.exponentialRampToValueAtTime(hz(LOON_PITCH[i+1]),now+LOON_PITCH[i]*pace)
+    for(let i=2;i<LOON_PITCH.length;i+=2)o.frequency.exponentialRampToValueAtTime(hz(LOON_PITCH[i+1]),now+at(LOON_PITCH[i]))
     if(harmonic===1)g.gain.value=1
-    else {g.gain.setValueAtTime(LOON_SECOND[1],now);for(let i=2;i<LOON_SECOND.length;i+=2)g.gain.linearRampToValueAtTime(LOON_SECOND[i+1],now+LOON_SECOND[i]*pace)}
+    else {g.gain.setValueAtTime(LOON_SECOND[1],now);for(let i=2;i<LOON_SECOND.length;i+=2)g.gain.linearRampToValueAtTime(LOON_SECOND[i+1],now+at(LOON_SECOND[i]))}
     o.connect(g).connect(out);o.start(now);o.stop(end+.02);sources.push(o);last=o
   }
   const air=keep(context.createBufferSource()),band=keep(context.createBiquadFilter()),breath=keep(context.createGain())
