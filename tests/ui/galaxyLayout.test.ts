@@ -1040,17 +1040,18 @@ describe('galaxy layout', () => {
   })
 
   it('never calls a pose clear when the selected world is not drawn', () => {
-    // A sliver of a view, a tenth as wide as it is tall, so most worlds are off it for most of the
-    // lap. Whichever world and moment, a selected world that is not drawn is never called clear.
+    // A view drawn six times too large for its frame, so only what stands near the Sun's line is
+    // on it and most worlds are off it for the whole lap. Whichever world and moment, a selected
+    // world that is not drawn is never called clear.
     const bodies = followBodies()
     let unseen = 0
     for (const [index, body] of bodies.entries()) for (let k = 0; k < 4; k++) {
-      const sliver = chooseFollowHeading({
+      const cropped = chooseFollowHeading({
         bodies, index, clock: 1797490444.424 + k * LOBBY_ORBIT_PERIOD / 4, pose: { yaw: 0.6, pitch: 0.16, distance: 16.263 },
-        yawMax: 0.35, pitchMax: 0.16, width: 40, height: 400, framing: [0.5, 0.5, 1], compression: 1, squeezeWidth: undefined, landscape: false,
+        yawMax: 0.35, pitchMax: 0.16, width: 40, height: 40, framing: [0.5, 0.5, 6], compression: 1, squeezeWidth: undefined, landscape: false,
       })
-      if (!sliver.selectedShown) { unseen++; expect(sliver.rule, body.id).toBe('least-bad'); expect(sliver.hard, body.id).toBeLessThan(0) }
-      else if (sliver.rule !== 'least-bad') expect(sliver.hard, body.id).toBeGreaterThanOrEqual(0)
+      if (!cropped.selectedShown) { unseen++; expect(cropped.rule, body.id).toBe('least-bad'); expect(cropped.hard, body.id).toBeLessThan(0) }
+      else if (cropped.rule !== 'least-bad') expect(cropped.hard, body.id).toBeGreaterThanOrEqual(0)
     }
     expect(unseen).toBeGreaterThan(0)
   })
