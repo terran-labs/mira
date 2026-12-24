@@ -2,6 +2,12 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 24 December (9:52 PST): a saved world opens on the improved terrain (`#819`)
+
+**Decided** by the owner, asked whether saved worlds should get the new spring caves: "Yes, replace the huts everywhere. Note: You weren't supposed to remove the spring caves. You were supposed to make them look completely unique and gorgeous. We have already talked about this. In cases where we're improving the terrain with things that are just better in every way, like this, saving a world should take you to that world with the improved terrain. If you want to play things exactly as they were, that's what the previous version system is for. Please ensure you're not doing a bunch of extra work to save old worlds in new versions of the game when players can instead just play the old version of the game."
+
+**What it changes.** This is the rule for all terrain work, not only the caves. A change that is better in every way goes to every world, new, saved or shared, with no setting that keeps the old ground, no legacy value, no row in `shared/worldLinkVersion.ts` and no code that rebuilds the old ground. Where a setting is needed, its improved value is the registry default, so a save that says nothing about it gets it. An old save or link must still open its own world, on whole ground (`tests/world/saved-link-ground.test.ts`). A row is only for a matter of taste, or for a change that would wreck something a player made or chose. Row 1 (river banks, `#816`) shipped before this and stays.
+
 ## Thursday 24 December (about 4:25 AM PST): helpers default to Claude, Astra for 3D modeling
 
 **Decided** by the owner, lifting a one-night rule that kept helpers on the connected Claude accounts only: "Rule is over. You've made excellent progress tonight. Allow any thread to delegate to Astra if it is doing 3D modeling or any other tasks that Astra is really good at. In my experience, Pico seems to be better than Astra at everything other than 3D modeling specifically."
