@@ -40,7 +40,7 @@ afterAll(() => {
 const coverage = new T.DataTexture(new Uint8Array(4), 1, 1)
 const coverShade = (at: GroundNode, col: GroundNode): GroundNode => col.mul(texture(coverage, at.xz).r)
 
-function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, world: 'alpine' | 'tropic' = 'alpine') {
+function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, world: 'alpine' | 'tropic' = 'alpine', shadeFirst = false) {
   noteGrantedSampledTextures({ backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage: GROUND_SAMPLED_TEXTURES } } } })
   params.set(qualityProfile.def.id, prof)
   params.set(qualityLevel.def.id, level)
@@ -54,6 +54,7 @@ function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, wor
     const field = new ClipmapField()
     field.setMicroGain(level >= 4 ? 1 : 0)
     const ground = createTerrainMaterial(field.nodes())
+    if (shadeFirst) ground.setCoverShade(coverShade)
     if (world === 'alpine') {
       ground.setLook(2, false, false, 95, false, true, 4)
       ground.setZoneTop(550)
@@ -62,7 +63,7 @@ function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, wor
       ground.setLook(3, false, false, 20000)
     }
     ground.setRoads([], 2048, [{ x: 0, z: 0 }])
-    ground.setCoverShade(coverShade)
+    if (!shadeFirst) ground.setCoverShade(coverShade)
     const geo = new T.PlaneGeometry(4, 4, 2, 2)
     const n = geo.getAttribute('position').count
     geo.setAttribute('volcanic', new T.BufferAttribute(new Float32Array(n), 1))
@@ -85,11 +86,13 @@ function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, wor
     const depth = texs.filter(x => x.startsWith('texture_depth')).length
     const bytes = Buffer.byteLength(b.fragmentShader, 'utf8')
     const arrays = texs.filter(t => t.includes('texture_2d_array')).length
+    // Reads of the pack: each albedo and each normal lookup is one explicit-gradient array sample.
+    const packReads = [...b.fragmentShader.matchAll(/textureSampleGrad\(/g)].length
     scene.remove(mesh)
     ground.dispose(); geo.dispose()
     // A short hash of the shader text, so two commits can be shown to build the same ground (#926).
     const hash = createHash('sha256').update(b.fragmentShader).digest('hex').slice(0, 16)
-    return { bytes, beside, depth, totalTex: beside + depth, arrays, hash }
+    return { bytes, beside, depth, totalTex: beside + depth, arrays, packReads, hash }
   } finally {
     env.dispose?.()
   }
@@ -144,6 +147,18 @@ describe('biome KTX2 PBR terrain packs (#762)', () => {
       expect(pbr.arrays, `${label}: strictly 1 texture_2d_array binding`).toBe(1)
       expect(pbr.beside, `${label}: beside cascades`).toBeLessThanOrEqual(GROUND_TEXTURES_BESIDE_CASCADES)
       expect(pbr.totalTex, `${label}: total sampled textures`).toBeLessThanOrEqual(GROUND_SAMPLED_TEXTURES)
+    }
+  })
+
+  it('keeps the pack in the ground colour when the grass shade is installed after the world (#926)', () => {
+    // The bug this catches: the game sets the world first and the grass shade second, and that
+    // second step rebuilt the colour alone. The photographs vanished and only their normals stayed.
+    for (const [prof, level] of [[1, 2], [2, 3]] as [1 | 2, QualityLevel][]) {
+      const asInGame = buildAlpineGroundWgsl(prof, level, 1, 'tropic')
+      const shadeFirst = buildAlpineGroundWgsl(prof, level, 1, 'tropic', true)
+      console.log(`[wgsl-926] pack reads: world then shade ${asInGame.packReads}, shade then world ${shadeFirst.packReads}`)
+      expect(asInGame.packReads).toBeGreaterThan(0)
+      expect(asInGame.packReads).toBe(shadeFirst.packReads)
     }
   })
 

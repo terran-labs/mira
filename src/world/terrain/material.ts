@@ -4269,6 +4269,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       banks = true
       if (!biomeLava) return
       surfaces.clear()
+      // As in setCoverShade: a colour-only rebuild would drop the world's ground pack (#926).
+      if (biomeLayeredPack) { rebuild(); return }
       const effectiveGeo = geologyOn && !(biomeGranitic && biomePbrRocks)
       material.colorNode = buildColour(effectiveGeo)
       material.roughnessNode = buildRoughness(shadedNormal, effectiveGeo)
@@ -4279,9 +4281,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     setCoverShade(fn) {
       coverShade = fn
       surfaces.clear()
-      // A colour-only rebuild would drop the shared granite over the
-      // finished hillside while leaving its normals on the old graph.
-      if (biomeGranitic) { rebuild(); return }
+      // A colour-only rebuild would drop the shared granite, or the world's ground pack (#926),
+      // over the finished hillside while leaving its normals on the old graph.
+      if (biomeGranitic || biomeLayeredPack) { rebuild(); return }
       const effectiveGeo = geologyOn && !(biomeGranitic && biomePbrRocks)
       material.colorNode = buildColour(effectiveGeo)
       material.roughnessNode = buildRoughness(shadedNormal, effectiveGeo)
