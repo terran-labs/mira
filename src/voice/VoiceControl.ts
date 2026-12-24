@@ -74,6 +74,14 @@ function rememberedMic(): string | undefined {
   try { return localStore()?.getItem(MIC_KEY) || undefined } catch { return undefined }
 }
 
+// Who is talking (#852), measured on this device from the speech it plays. Nothing is sent.
+/** Milliseconds between level reads. */
+const SPEAKING_POLL_MS = 80
+/** Mean square at or above which a heard voice counts as speech (0.02 RMS). */
+const SPEAKING_LEVEL = 0.02 * 0.02
+/** A speaker stays marked this long after the last loud read, so pauses between words do not flicker. */
+const SPEAKING_HOLD_MS = 350
+
 // Coming back by itself (#853). Once the player has turned voice on, a dropped socket, a failed
 // connection or a spell outside the world no longer ends that choice: voice starts again through
 // the ordinary start path when the same room and the world are back. The choice ends when the
@@ -116,6 +124,12 @@ export class VoiceControl {
   private readonly members = new Set<number>()
   private readonly speakers = new Map<number, Speaker>()
   private readonly pendingStreams = new Map<number, MediaStream>()
+  /** Players this listener can hear speaking right now. */
+  private readonly talking = new Set<number>()
+  private readonly lastSpeech = new Map<number, number>()
+  private nextLevels = 0
+  /** Roster rows by player, so a speaking mark toggles a class without rebuilding the list. */
+  private readonly rows = new Map<number, HTMLElement>()
   private connected = false
   private driving = false
   private starting = false
@@ -351,6 +365,7 @@ export class VoiceControl {
     this.readout.frame(driving, this.live)
     this.showLevel()
     this.positionSpeakers()
+    this.readLevels(performance.now())
     const key = (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (driving ? 4 : 0) | (this.host.panelsOpen?.() === true ? 8 : 0)
     if (key !== this.lastKey) this.render()
   }
@@ -419,6 +434,31 @@ export class VoiceControl {
     this.render()
   }
 
+  /** True while this listener hears that player speaking. A muted or out-of-range player never is. */
+  isSpeaking(id: number): boolean { return this.talking.has(id) }
+
+  /** Anyone marked as speaking: lets per-frame callers skip their loops in a quiet room. */
+  get anySpeaking(): boolean { return this.talking.size > 0 }
+
+  private readLevels(now: number): void {
+    if (this.speakers.size === 0 && this.talking.size === 0) return
+    if (now < this.nextLevels) return
+    this.nextLevels = now + SPEAKING_POLL_MS
+    for (const [id, speaker] of this.speakers) {
+      const loud = !this.host.muted(id) && speaker.level() >= SPEAKING_LEVEL
+      if (loud) this.lastSpeech.set(id, now)
+      const on = loud || (this.talking.has(id) && !this.host.muted(id) && now - (this.lastSpeech.get(id) ?? -Infinity) < SPEAKING_HOLD_MS)
+      if (on !== this.talking.has(id)) this.setTalking(id, on)
+    }
+    for (const id of this.talking) if (!this.speakers.has(id)) this.setTalking(id, false)
+  }
+
+  private setTalking(id: number, on: boolean): void {
+    if (on) this.talking.add(id)
+    else { this.talking.delete(id); this.lastSpeech.delete(id) }
+    this.rows.get(id)?.classList.toggle('is-speaking', on)
+  }
+
   private toggleMute(): void {
     const s = this.session
     if (!s || s.state.status !== 'live' || this.host.switches.listenOnly) return
@@ -467,7 +507,8 @@ export class VoiceControl {
     position()
     element.srcObject = stream
     void element.play().catch(() => {})
-    return { position, dispose() { offLoading?.(); element.pause(); element.srcObject = null } }
+    // The comparison route bypasses Web Audio, so it has no meter: nobody is marked on it.
+    return { level: () => 0, position, dispose() { offLoading?.(); element.pause(); element.srcObject = null } }
   }
 
   private summary(): string {
@@ -537,6 +578,7 @@ export class VoiceControl {
       this.roster.dataset.key = ''
       this.roster.hidden = true
       this.roster.replaceChildren()
+      this.rows.clear()
       return
     }
     const ids = [...this.members].sort((a, b) => a - b)
@@ -550,8 +592,11 @@ export class VoiceControl {
     this.lastRosterKey = key
     this.roster.dataset.key = key
     this.roster.hidden = false
+    this.rows.clear()
     this.roster.replaceChildren(...ids.map(id => {
       const row = document.createElement('li')
+      this.rows.set(id, row)
+      row.classList.toggle('is-speaking', this.talking.has(id))
       const name = document.createElement('span')
       name.className = 'voice-name'
       name.textContent = this.host.name(id)
@@ -594,6 +639,8 @@ export class VoiceControl {
     this.channel = DEFAULT_VOICE_CHANNEL
     for (const speaker of this.speakers.values()) speaker.dispose()
     this.speakers.clear()
+    for (const id of [...this.talking]) this.setTalking(id, false)
+    this.lastSpeech.clear()
   }
 
   dispose(): void {
