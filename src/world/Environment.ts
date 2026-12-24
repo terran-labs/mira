@@ -55,8 +55,8 @@ import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, airglowTint, atmoLive, atmoSunPat
 import { atmoShade, setAtmoShadeMaps, shaftSkyFloorAt, spaceSunCrisp, writeAtmoLut, writeAtmoSunLut } from './sky/atmoNodes'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
-import { marchSetting } from '../fx/post/cloudHandover'
-import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudStarlight, postCloudWeather } from '../fx/post/params'
+import { marchSetting, newStepHold, steppedCloudShadows, steppedLimbShafts } from '../fx/post/cloudHandover'
+import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudHandover, postCloudLook, postClouds, postCloudStarlight, postCloudWeather } from '../fx/post/params'
 import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, deckThickness, nightAmbientShare, sierraCloudSheets, strataFor, type CloudPalette, type CloudSky } from '../fx/post/cloudLook'
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyShaftCloudShade, skyShaftSkyFloor, skyShaftSkyFloorLow, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightSunrise, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
 import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize, terrainMarsRealism } from '../../shared/previewParams'
@@ -901,10 +901,8 @@ export function createEnvironment(
   /** The post chain is drawing some volumetric cloud. */
   let volumetricClouds = false
   let cloudVolumeShare = 1, fairDomeShare = 0
-  /** The last cloud shadow setting above 0, for the handover below the march (#954). */
-  let heldCloudShadows = 0
-  /** sky.limbShafts as last seen with the march at full share, with the dome alone, and on the last frame (#954). */
-  let limbWithMarch = 0, limbWithDome = 0, lastLimbShafts = 0
+  /** The cloud shadow and limb shaft strengths as last seen, for the handover across a level step (#954). */
+  const stepHold = newStepHold()
   const cloudShadowFrame: CloudShadowFrame = {
     setting: 0, lightY: 1, light: { x: 0, y: 1, z: 0 }, cover: 0, planetCover: 0, atmosphere: 0, matchesClouds: false,
     base: 300, thickness: 160, worldSize: 2048, cells: 17, driftX: 0, driftZ: 0, speed: 0, weatherAmount: 1, weatherTexture: null,
@@ -944,9 +942,8 @@ export function createEnvironment(
     const lowDeckShare = cloudVolumeShare
     // #954: a step below the march takes weather.cloudShadows to 0 on the step frame. While the march is
     // still drawn (the level no longer asks for it: it is fading out), its shadow fades with it instead.
-    if (weatherCloudShadows.value > 0) heldCloudShadows = weatherCloudShadows.value
-    const marchLeaving = volumetricClouds && postClouds.value <= 0
-    f.setting = (marchLeaving ? heldCloudShadows : weatherCloudShadows.value) * lowDeckShare
+    // Only where there is a fade: with post.cloudHandover 0 the setting is read live, as before.
+    f.setting = steppedCloudShadows(stepHold, weatherCloudShadows.value, volumetricClouds, postClouds.value > 0, postCloudHandover.value) * lowDeckShare
     if (atmoShade.strength > 0) atmoShade.cloud = Math.max(0, Math.min(1, P.cloudCoverage.value * 2.5)) * lowDeckShare
     f.lightY = lightDirection.y
     f.handover = skyStarlightNight.value > 0 && moonAmount(sunDirection.y) > 0 ? 0 : lightHandover(sunDirection.y)
@@ -1214,21 +1211,8 @@ export function createEnvironment(
     // between the strength the level with the march has and the strength the level without it has. On an
     // Auto drop the sky keeps its shaft code (AlienSkyMesh latchedLimbShafts), so this is one strength and
     // builds nothing.
-    const liveLimb = Math.max(0, Math.min(1, skyLimbShafts.value))
-    const marchWanted = postClouds.value > 0
-    let limb = liveLimb
-    if (volumetricClouds && cloudVolumeShare < 1) {
-      const above = marchWanted ? liveLimb : limbWithMarch, below = marchWanted ? limbWithDome : liveLimb
-      limb = below + (above - below) * cloudVolumeShare
-    } else if (volumetricClouds) {
-      // The frame of a step down: the level no longer asks for the march and the fade has not begun.
-      if (marchWanted) limbWithMarch = liveLimb
-      else limb = limbWithMarch
-    }
-    // The frame the level turns them on, the post chain has not yet said whether the march will fade in.
-    else if (liveLimb > lastLimbShafts) limb = lastLimbShafts
-    else limbWithDome = liveLimb
-    lastLimbShafts = liveLimb
+    // Only where there is a fade: with post.cloudHandover 0 the strength is the level's own on every frame.
+    const limb = steppedLimbShafts(stepHold, Math.max(0, Math.min(1, skyLimbShafts.value)), volumetricClouds, postClouds.value > 0, cloudVolumeShare, postCloudHandover.value)
     const shafts = planetary && atmo.air > 0 && sun[1] > 0.004 ? limb * Math.min(1, sun[1] / 0.03) : 0
     atmoShade.strength = shafts
     atmoShade.skyFloor = shaftSkyFloorAt(sun[1], skyShaftSkyFloor.value, skyShaftSkyFloorLow.value)

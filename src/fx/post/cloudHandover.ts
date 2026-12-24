@@ -32,6 +32,52 @@ export function marchSetting(param: { value: unknown }): number {
   return marchLeaving ? heldValues.get(param) ?? live : live
 }
 
+/**
+ * What the two level-driven numbers outside the post chain remember across a level step (Environment.ts):
+ * the cloud shadow strength and the limb shaft strength. A level row moves both on the step frame.
+ */
+export interface StepHold { cloudShadows: number; limbWithMarch: number; limbWithDome: number; lastLimb: number }
+export const newStepHold = (): StepHold => ({ cloudShadows: 0, limbWithMarch: 0, limbWithDome: 0, lastLimb: 0 })
+
+/**
+ * weather.cloudShadows as the shadow must read it. A step below the march takes the setting to 0 on the
+ * step frame; while the march is still drawn and no longer asked for, its shadow keeps the strength it had
+ * and fades with the march's share instead. With `seconds` (post.cloudHandover) at 0 there is no fade and
+ * nothing is held: the number is the live one on every frame, the step frame included, as before #954.
+ */
+export function steppedCloudShadows(hold: StepHold, live: number, marchDrawn: boolean, marchWanted: boolean, seconds: number): number {
+  if (live > 0) hold.cloudShadows = live
+  return seconds > 0 && marchDrawn && !marchWanted ? hold.cloudShadows : live
+}
+
+/**
+ * sky.limbShafts as the sky must read it. The level row turns the shafts on and off at the same step as the
+ * march, so across a fade they move with the march's `share`, between the strength the level with the march
+ * has and the strength the level without it has, and are held for the one frame on which the level has
+ * changed and the post chain has not yet started the fade. With `seconds` at 0 there is no fade, and the
+ * strength is the live one on every frame, as before #954: a one-frame hold there is a lag nothing explains.
+ */
+export function steppedLimbShafts(hold: StepHold, live: number, marchDrawn: boolean, marchWanted: boolean, share: number, seconds: number): number {
+  let limb = live
+  if (!(seconds > 0)) {
+    // Kept current, so a fade length raised in play starts from true values.
+    if (marchDrawn && marchWanted) hold.limbWithMarch = live
+    else if (!marchDrawn) hold.limbWithDome = live
+  } else if (marchDrawn && share < 1) {
+    const above = marchWanted ? live : hold.limbWithMarch, below = marchWanted ? hold.limbWithDome : live
+    limb = below + (above - below) * share
+  } else if (marchDrawn) {
+    // The frame of a step down: the level no longer asks for the march and the fade has not begun.
+    if (marchWanted) hold.limbWithMarch = live
+    else limb = hold.limbWithMarch
+  }
+  // The frame the level turns them on, the post chain has not yet said whether the march will fade in.
+  else if (live > hold.lastLimb) limb = hold.lastLimb
+  else hold.limbWithDome = live
+  hold.lastLimb = live
+  return limb
+}
+
 /** Frames the march draws at a share of 0 before it starts to show, so its history is settled when it does. */
 export const CLOUD_HANDOVER_WARM_FRAMES = 8
 /**
