@@ -18,6 +18,7 @@ import { CARRY_TALL, CARRY_WIDE, FAR_BOXES, GRADES, VEIL_TALL, VEIL_WIDE, carry,
 import { FALL_LOOKS, type FallPlace, fallAmount, fallLookFor } from '../../src/world/weather/fall/looks'
 import { fallHold, weatherFall } from '../../src/world/weather/fall/params'
 import { fallNow } from '../../src/world/weather/fall/weatherHere'
+import { validateShaderMesh } from '../lib/shaderScope'
 
 const ALPINE = RECIPE_IDS.indexOf('alpine'), MOON = RECIPE_IDS.indexOf('moon')
 const open: FallPlace = { rain: 1, cover: 0.9, base: 300, ash: 1, y: 40, snowLine: Infinity, enclosure: 0, submerged: false }
@@ -125,6 +126,16 @@ describe('falling weather', () => {
     }
     fall.dispose()
     for (const mesh of meshes) expect(trackedAcrossWater().has(mesh)).toBe(false)
+  })
+
+  it('every preview builds its shaders for WebGPU and WebGL 2', () => {
+    params.set('terrain.look', ALPINE)
+    for (const preview of [1, 2, 3]) {
+      params.set(weatherFall.def.id, preview)
+      const { fall } = world()
+      expect(fall.meshes).toHaveLength(preview === 1 ? 1 : 2)
+      for (const mesh of fall.meshes) expect(validateShaderMesh(mesh), `${mesh.name}, preview ${preview}`).toEqual([])
+    }
   })
 
   it('draws no curtain where it could only end in a hard line', () => {
