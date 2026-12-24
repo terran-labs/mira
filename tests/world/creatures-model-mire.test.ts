@@ -158,7 +158,8 @@ it.each([false,true])('moves the capybara perch with its back and keeps the nose
 it.each([false,true])('keeps the frog attached through a leap and expands the calling sac (mobile %s)',mobile => {
   const ctx = sample(mobile)
   const {model,root} = buildTreeFrog(ctx)
-  const check = rig(ctx,root,[6000,1600,400],16)
+  // Keep a smooth iris, brow and folded thigh at the leaf's viewing distance.
+  const check = rig(ctx,root,[7000,1600,400],16)
   const rest = {headYaw:0,headPitch:0,blink:0,crouch:0,leap:0,cling:0,call:0}
   model.pose(rest,0)
   const crouched = check.bounds()
