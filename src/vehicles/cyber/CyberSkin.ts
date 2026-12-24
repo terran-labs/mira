@@ -494,6 +494,8 @@ export class CyberSkin implements BuggySkin {
     this.detach = undefined
     this.pods?.dispose()
     this.pods = null
+    this.linkages?.dispose()
+    this.linkages = null
     const dropped: T.Object3D[] = []
     for (const group of [this.body, this.lod1, this.lod2]) {
       group.traverse(o => {
@@ -519,8 +521,6 @@ export class CyberSkin implements BuggySkin {
     if (dropped.length) retire(...dropped)
     this.wheelHandles.length = 0
     this.glbTonneau.length = 0
-    this.linkages?.dispose()
-    this.linkages = null
     this.hubCap.length = 0
     for (const g of this.owned) releaseVehicleGeometry(g)
     this.owned.length = 0
@@ -541,8 +541,12 @@ export class CyberSkin implements BuggySkin {
     const invBase = baseScene.matrixWorld.clone().invert()
     const invBody = bodySrc.matrixWorld.clone().invert()
 
-    const appendNode = (src: T.Object3D | undefined, invRoot: T.Matrix4, target: T.Group, far: boolean, extraMat?: T.Matrix4) => {
+    const appendNode = (src: T.Object3D | undefined, invRoot: T.Matrix4, target: T.Group, level: 0 | 1 | 2, extraMat?: T.Matrix4) => {
       if (!src) return
+      const far = level === 2
+      // The solar array needs two draws at middle distance. Fold the six wheeler's
+      // glass into the hull before the temporary group enters the shared cache.
+      const opaqueGlass = far || (six && level === 1)
       const mat4 = new T.Matrix4()
       src.traverse(o => {
         if (!(o instanceof T.Mesh)) return
@@ -550,7 +554,6 @@ export class CyberSkin implements BuggySkin {
         const matName = srcMat?.name ?? ''
         // At silhouette distance the glass and fixed bed cover are opaque parts of
         // the same draw. Only closer models need a separate retractable cover.
-        const opaqueGlass = far || (six && target === this.lod1)
         const mat = opaqueGlass && matName === 'CyberGlass' ? this.solarCell
           : far && matName === 'CyberTonneau' ? this.darkAlloy
           : this.mapGlbMaterial(matName)
@@ -597,17 +600,17 @@ export class CyberSkin implements BuggySkin {
     mountLod(this.body, six ? 'long body' : 'body', false, false, group => {
       const legacyLod0 = bodySrc.getObjectByName('LOD0')
       if (legacyLod0) {
-        appendNode(legacyLod0, invBody, group, false)
+        appendNode(legacyLod0, invBody, group, 0)
       } else {
-        appendNode(bodySrc.getObjectByName('LOD0_Steel'), invBody, group, false)
-        appendNode(bodySrc.getObjectByName('LOD0_Cladding'), invBody, group, false)
+        appendNode(bodySrc.getObjectByName('LOD0_Steel'), invBody, group, 0)
+        appendNode(bodySrc.getObjectByName('LOD0_Cladding'), invBody, group, 0)
         const sharedCarry = six ? LEVIATHAN_CARRY : undefined
         const sharedNames = [
           'Shared_Window', 'Shared_FrontLight', 'Shared_RearLight',
           'Shared_Interior', 'Shared_Trim', 'Shared_Seats', 'Shared_DriverSeat', 'Shared_Screen',
           ...(six ? [] : ['Shared_Thruster']),
         ]
-        for (const name of sharedNames) appendNode(baseScene.getObjectByName(name), invBase, group, false, sharedCarry)
+        for (const name of sharedNames) appendNode(baseScene.getObjectByName(name), invBase, group, 0, sharedCarry)
       }
     })
 
@@ -667,11 +670,11 @@ export class CyberSkin implements BuggySkin {
     const wheelKey = [this.config, this.shape.wheelRadius, this.shape.tyreHalfWidth, this.shape.hub.x,
       this.shape.hub.z, ...this.layout.flatMap(w => [w.side, w.axle])].join(',')
     mountLod(this.lod1, 'LOD1:' + wheelKey, true, false, group => {
-      appendNode(bodySrc.getObjectByName('LOD1'), invBody, group, false)
+      appendNode(bodySrc.getObjectByName('LOD1'), invBody, group, 1)
       appendPlainLodWheels(group, 8, false)
     })
     mountLod(this.lod2, 'LOD2:' + wheelKey, true, true, group => {
-      appendNode(bodySrc.getObjectByName('LOD2'), invBody, group, true)
+      appendNode(bodySrc.getObjectByName('LOD2'), invBody, group, 2)
       appendPlainLodWheels(group, 6, true)
     })
 
@@ -987,7 +990,7 @@ export class CyberSkin implements BuggySkin {
         if (this.pods && this.pods.meshes.includes(o as T.InstancedMesh)) return
         const g = o.geometry
         const tris = (g.index ? g.index.count : g.attributes.position.count) / 3
-        n += (o === this.batchedSpin || o === this.batchedCaliper) ? tris * (o as T.InstancedMesh).count : tris
+        n += o instanceof T.InstancedMesh ? tris * o.count : tris
       })
     }
     countRoot(this.body)

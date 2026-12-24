@@ -1,8 +1,8 @@
 /**
  * The Cyber's running gear between body and wheels (issue 450): for every wheel a double wishbone
  * (two legs to each arm), a coilover from the lower arm up into the well, and a half shaft from
- * the well's inner wall to the hub. Generated, not modelled: four instanced draws for the whole
- * truck whatever its wheel count (arms, shock bodies, springs, shafts), re-posed each frame from
+ * the well's inner wall to the hub. Three instanced draws for the whole
+ * truck whatever its wheel count (arms, coilovers, shafts), re-posed each frame from
  * the drawn hub so the arms swing and the coilover shortens as the wheel rises.
  *
  * Inboard points sit on the well's inner wall (cyber_build.py: the wells are cut from 0.54 m out,
@@ -12,6 +12,9 @@
 import * as T from 'three/webgpu'
 import { retire } from '../../core/retire'
 import type { WheelSpec } from '../MiraBuggy'
+import { coilover, damperGeometry } from '../skins/coilover'
+import { mergedMaterial } from '../skins/mergeStatic'
+import { roadStudy } from './standardStudy'
 
 /** Per build: the well's inner wall (half width, m), the hub's drawn rest height over the drawing's ground, and the drawing's ground. */
 export interface LinkageFrame {
@@ -38,7 +41,7 @@ export class CyberLinkages {
   readonly object = new T.Group()
   private readonly arms: T.InstancedMesh
   private readonly shocks: T.InstancedMesh
-  private readonly springs: T.InstancedMesh
+  private readonly shockMaterial: T.Material
   private readonly shafts: T.InstancedMesh
   private readonly owned: T.BufferGeometry[] = []
   private readonly m = new T.Matrix4()
@@ -51,7 +54,7 @@ export class CyberLinkages {
   private readonly lowerJoint = new T.Vector3()
   private readonly seat = new T.Vector3()
 
-  constructor(private readonly layout: readonly WheelSpec[], private readonly frame: LinkageFrame, mats: { arm: T.Material; shock: T.Material; spring: T.Material; shaft: T.Material }) {
+  constructor(private readonly layout: readonly WheelSpec[], private readonly frame: LinkageFrame, mats: { arm: T.Material; shock: T.MeshStandardMaterial; spring: T.MeshStandardMaterial; shaft: T.Material }) {
     this.object.name = 'cyber-linkages'
     const n = layout.length
     const make = (geo: T.BufferGeometry, mat: T.Material, count: number, name: string) => {
@@ -65,8 +68,12 @@ export class CyberLinkages {
       return mesh
     }
     this.arms = make(unitAlongY(new T.BoxGeometry(1, 1, 1)), mats.arm, n * LEGS, 'cyber-arms')
-    this.shocks = make(unitAlongY(new T.CylinderGeometry(1, 1, 1, 10, 1)), mats.shock, n, 'cyber-shocks')
-    this.springs = make(unitAlongY(new T.CylinderGeometry(1, 1, 1, 12, 1, true)), mats.spring, n, 'cyber-springs')
+    const damper = roadStudy ? coilover(.028, .052, .35, 5) : damperGeometry(
+      unitAlongY(new T.CylinderGeometry(.028, .028, 1, 10)),
+      unitAlongY(new T.CylinderGeometry(.052, .052, 1, 12, 1, true)).scale(1, .65, 1).translate(0, .35, 0),
+    )
+    this.shockMaterial = mergedMaterial([mats.shock, mats.spring])
+    this.shocks = make(damper, this.shockMaterial, n, 'cyber-shocks')
     this.shafts = make(unitAlongY(new T.CylinderGeometry(1, 1, 1, 8, 1)), mats.shaft, n, 'cyber-shafts')
     for (let i = 0; i < n; i++) this.setWheel(i, this.a.set(layout[i].side * (frame.wall + 0.36), frame.restHubY - frame.ground, 0), 0)
   }
@@ -103,14 +110,11 @@ export class CyberLinkages {
     // Coilover: from 70% out along the lower arm up and in to its tower in the well.
     this.seat.set(wall + (jointX - wall) * 0.7, rest - 0.13 + (hub.y - 0.11 - (rest - 0.13)) * 0.7, z - 0.02)
     this.b.set(wall + side * 0.06, rest + 0.42, z - 0.05)
-    this.place(this.shocks, index, this.seat, this.b, 0.028)
-    this.a.lerpVectors(this.seat, this.b, 0.35)
-    this.place(this.springs, index, this.a, this.b, 0.052)
+    this.place(this.shocks, index, this.seat, this.b, 1)
     // Half shaft: well wall to hub centre.
     this.place(this.shafts, index, this.a.set(wall, rest + 0.01, z), this.b.set(jointX, hub.y, z), 0.03)
     this.arms.instanceMatrix.needsUpdate = true
     this.shocks.instanceMatrix.needsUpdate = true
-    this.springs.instanceMatrix.needsUpdate = true
     this.shafts.instanceMatrix.needsUpdate = true
   }
 
@@ -121,7 +125,7 @@ export class CyberLinkages {
     this.disposed = true
     this.arms.dispose()
     this.shocks.dispose()
-    this.springs.dispose()
+    this.shockMaterial.dispose()
     this.shafts.dispose()
     for (const g of this.owned) g.dispose()
     this.object.removeFromParent()
