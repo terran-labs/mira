@@ -34,7 +34,7 @@
  */
 import { defineParam, params, type LobbySettingsGroup, type Param, type ParamValue } from '../../../shared/params'
 import type { RecipeId } from '../../../shared/recipes'
-import { Composer, levels, seeded, unit, type Mood, type Role, type WorldPhrase } from './Composer'
+import { Composer, levels, midiHz, seeded, unit, type Mood, type Role, type WorldPhrase } from './Composer'
 import { ScoreSynth, type Arc, type LobbyMix } from './ScoreSynth'
 import { deviceClassSync } from '../../core/device'
 import { OPENS, Travel, intensityCeiling, leadPresence, roleOpen, worldHour } from './arc'
@@ -168,7 +168,8 @@ export function scoreReportLine(score: Score | undefined): string {
   const tier = score.synth.lite ? 'lighter' : 'full'
   const why = score.liteReason
   const underruns = score.underruns === null ? 'underruns not reported' : `${score.underruns} underrun events`
-  return `Music: ${tier} score${why}; ${underruns}`
+  const title = score.worldTitle
+  return `Music: ${tier} score${why}; ${underruns}${title ? `; playing "${title}"` : ''}`
 }
 
 export class Score {
@@ -274,6 +275,26 @@ export class Score {
   get tempo(): number { return this.bpm }
   get mode(): string { return this.composer.mode }
   get soundscape(): SoundscapeProfile | null { return this.activeProfile }
+  /** The title of the world composition now playing (#848), or null in the lobby, on an unthemed world or while inactive. */
+  get worldTitle(): string | null { return this.active ? worldThemeFor(this.activeProfile)?.title ?? null : null }
+  /**
+   * The pitch a horn should sound to be in key (#847): the current chord's root, moved by
+   * octaves into the octave from middle C. Null while no music is playing.
+   */
+  get hornHz(): number | null {
+    if (!this.active) return null
+    let hz = this.synth.root
+    if (!(hz > 0)) return null
+    while (hz < 261.6) hz *= 2
+    while (hz >= 523.3) hz /= 2
+    return hz
+  }
+  /** A scale degree of the key and mode now playing, in Hz, with the tonic in the octave from middle C (issue 1023), or null with no music. */
+  degreeHz(degree: number): number | null { return this.active ? midiHz(this.composer.degree60(degree)) : null }
+  /** Called with each sixteenth as it is scheduled: when it sounds, how long it is, and its place in the bar. For horns that keep the music's time. */
+  onStep?: (time: number, seconds: number, position: number) => void
+  /** Whether the current chord is minor: the horn's upper note follows it. */
+  get hornMinor(): boolean { return this.active && this.synth.minor }
   /** The Lab's last phrase boundary reached on the audio clock, excluding lookahead. */
   get worldPhrase(): WorldPhrase | null {
     if (!this.active || this.synth.descending || this.context.state !== 'running') return null
@@ -581,6 +602,7 @@ export class Score {
     const duration = 15 / Math.max(20, Number.isFinite(this.bpm) ? this.bpm : 88)
     while (this.nextTime < now + LOOKAHEAD) {
       const step = this.composer.step(m)
+      this.onStep?.(this.nextTime, duration, this.composer.stepInBar)
       // One tag beam per sixteenth, each a chord tone higher than the last: rapid beams become a rising run.
       let tag: number | undefined
       if (this.tagHead < this.tags.length) {
