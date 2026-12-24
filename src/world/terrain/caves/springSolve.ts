@@ -756,8 +756,10 @@ function softenBox(a: Float32Array, nx: number, ny: number, nz: number): void {
  * Wear the hill back into its mouth. The owner: "All your caves are such hard cuts from the normal
  * outer face of the terrain. Can't you sculpt the terrain into the opening of the cave more?" So
  * there is no edge for a hollow to be cut through: from up to `BELL` metres out the face turns in, by
- * the metre each bed and crack allows, until it is the wall, the brow or the sill of the cave. Then
- * every edge left standing there is rounded as far as its bed lets it be, so none is sharp.
+ * the metre each bed and crack allows, until it is the wall or the sill of the cave. Over the opening
+ * it turns under within two or three: flared as wide as the sides, a brow had no line anywhere and its
+ * shaded underside read as a stain on the hill, not as a way in. Then every edge left standing there is
+ * rounded as far as its bed lets it be, so none is sharp.
  */
 function openBell(rock: Rock, field: Float32Array, worn: Float32Array, before: Float32Array, y0: number, base: number, seed: number): void {
   const { one } = rock
@@ -793,12 +795,14 @@ function openBell(rock: Rock, field: Float32Array, worn: Float32Array, before: F
   softenBox(face, nx, ny, nz); softenBox(wall, nx, ny, nz)
   // Some mouths open like a shell and others hardly at all, and one side goes further than the other.
   const round = 5.5 + 4.5 * one(44), reach = BELL - 4 * one(45)
+  // 1 in the rock over the hollow, 0 beside and under it: the way straight up leads away from the hollow.
+  const brow = (k: number): number => k < layer || k >= size - layer ? 0 : smoothstep(0.3, 0.8, (wall[k + layer] - wall[k - layer]) / 2)
   for (let y = ay, k = 0; y <= by; y++) for (let z = az; z <= bz; z++) for (let x = ax, i = (y * N + z) * N + ax; x <= bx; x++, i++, k++) {
     // Half a metre of each distance is the way to the surface between two samples.
     const a = face[k] - 0.5, b = wall[k] - 0.5
     if (hollow[k] || sky[k] || a >= WIDEST || b >= WIDEST || far[k] >= reach) continue
     const uneven = 1 + 0.55 * noise3((ax + x) / 7, y / 6, (az + z) / 7, seed + 91)
-    const r = Math.min(WIDEST, round * uneven * rock.gives(i) * smoothstep(reach, 0, far[k]))
+    const r = Math.min(WIDEST, round * uneven * rock.gives(i) * smoothstep(reach, 0, far[k])) * (1 - 0.7 * brow(k))
     if (r <= 0.5 || a >= r || b >= r) continue
     const v = r - Math.sqrt((r - a) * (r - a) + (r - b) * (r - b))
     if (v < field[i]) field[i] = Math.max(-3, v)
@@ -813,9 +817,9 @@ function openBell(rock: Rock, field: Float32Array, worn: Float32Array, before: F
   for (let y = ay, k = 0; y <= by; y++) for (let z = az; z <= bz; z++) for (let x = ax, i = (y * N + z) * N + ax; x <= bx; x++, i++, k++) {
     if (air[k]) continue
     const most = ball + 1.35 - off[k] + 0.3 * Math.max(0, far[k] - 6)
-    // The rock's own say can only take from this.
+    // The rock's own say can only take from this, and a brow keeps more of its edge.
     if (most - 0.6 >= field[i]) continue
-    const v = ball + 1.35 - 0.6 * Math.min(1, rock.gives(i)) - off[k] + 0.3 * Math.max(0, far[k] - 6)
+    const v = ball + 1.35 - 0.6 * Math.min(1, rock.gives(i)) + 0.6 * brow(k) - off[k] + 0.3 * Math.max(0, far[k] - 6)
     if (v < field[i]) field[i] = Math.max(-3, v)
   }
   // Carry it all out into the open air beside it, or the hill keeps a torn rim there (as wearEdge).

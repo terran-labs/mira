@@ -3104,7 +3104,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (clipmap) {
       const lit = float(clipmap.poolLit).toVar()
       If(lit.greaterThan(0.002), () => {
-        const thrown = biomeLava ? CAVE_LAVA_LIGHT.mul(glow) : sunOnOpenGround.mul(caveAccessAt(positionWorld)).mul(within).mul(0.55 / Math.PI)
+        // Eyes near a pool adapt to its light. From the hill outside, the same light made the back wall
+        // brighter than the brow over it, and the mouth read inside out (as rockMaterial.ts, adaptation).
+        const toEye = cameraPosition.sub(positionWorld)
+        const adapted = mix(float(1), float(0.12), smoothstep(12 * 12, 34 * 34, toEye.dot(toEye)))
+        const thrown = biomeLava ? CAVE_LAVA_LIGHT.mul(glow) : sunOnOpenGround.mul(caveAccessAt(positionWorld)).mul(within).mul(adapted).mul(0.55 / Math.PI)
         out.addAssign(diffuseColor.rgb.mul(thrown).mul(lit))
       })
     }

@@ -614,15 +614,16 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     const cave = accessByBuilder.get(builder)
     if (cave?.own && cave.threshold && !(builder.material as { userData?: { caveRock?: boolean } }).userData?.caveRock) {
       const deep = cave.own.mul(smoothstep(3, 12, cave.threshold)).mul(0.9)
-      // The light from below is sunlit country's. Before a mouth in its hill's shadow the ground has no sun to
-      // send back, and a brow leaning out over it glowed the green of a meadow in full day: a pale ring round
-      // every shaded cave. There the ground returns its share of the sky instead. A hill's face looks up and
-      // hardly sees it, so this comes in over the last metres before the door.
+      // The light from below is sunlit country's, green as its meadows. Before a cave the ground is stone, earth
+      // and water, so a brow leaning out over it takes the hue of light off stone: under the meadow's it was a
+      // teal stain on granite. Before a mouth in its hill's shadow the ground has no sun to send back either,
+      // and returns its share of the sky instead: a pale ring stood round every shaded cave. A hill's face
+      // looks up and hardly sees either, so this comes in over the last metres before the door.
       const sunlit = (self as unknown as { light: TerminatorSkyLight | null }).light?.landSunlight as N
-      const below = sunlit
-        ? mix(country, sky.mul(SHADED_GROUND), cave.own.mul(smoothstep(-THRESHOLD_OUTSIDE, -4, cave.threshold)).mul(float(1).sub(sunlit)))
-        : country
-      const offStone = (light: N): N => mix(light, vec3(CAVE_LIGHT_HUE[0], CAVE_LIGHT_HUE[1], CAVE_LIGHT_HUE[2]).mul(light.dot(vec3(0.2126, 0.7152, 0.0722))), deep)
+      const stony = (light: N): N => vec3(CAVE_LIGHT_HUE[0], CAVE_LIGHT_HUE[1], CAVE_LIGHT_HUE[2]).mul(light.dot(vec3(0.2126, 0.7152, 0.0722)))
+      const before = cave.own.mul(smoothstep(-THRESHOLD_OUTSIDE, -4, cave.threshold))
+      const below = mix(country, sunlit ? mix(sky.mul(SHADED_GROUND), stony(country), sunlit) : stony(country), before)
+      const offStone = (light: N): N => mix(light, stony(light), deep)
       self.colorNode = offStone(sky)
       self.groundColorNode = offStone(below)
     }
