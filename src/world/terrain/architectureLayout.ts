@@ -1024,19 +1024,42 @@ export function planMonumentApproach(data: TerrainData, sampler: HeightSampler, 
   let best: Junction | undefined, sound: Junction | undefined, first: Junction | undefined
   const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
   const { heights, roadDist } = data
+  const { size, cell, resolution } = data
+  const half = size / 2, period = resolution - 1
   /**
-   * The surface the grader will leave on a line `side` metres off the centre, `d` metres up the
-   * approach: a network road's flat stays as it is, the 12 m beside it eases from that road's
-   * height to the profile, and beyond that the ground is the profile.
+   * The height gradeRampRoad will leave at one cell of the grid, worked out as it works it out: a
+   * network road's flat stays as it is, the 12 m beside it eases from that road's height to the
+   * profile, and the approach's own shoulder blends back to what stood. The ground as it stands
+   * will not do: beside a road in a cutting the next cell out is the foot of the wall the grader
+   * is about to cut away, and every junction there read as a wall (seed 2024, 24 December 2026).
    */
+  const graded = (p: { x: number; z: number }, dx: number, dz: number, y0: number, y1: number, end: number, col: number, row: number) => {
+    const i = row * resolution + col
+    const was = heights[i], near = roadDist[i]
+    if (near <= ROAD_FLAT_HALF || (!data.settings.dry && was < 1)) return was
+    const x = col * cell - half - p.x, z = row * cell - half - p.z
+    const along = Math.max(0, Math.min(end, x * dx + z * dz))
+    const distance = Math.hypot(x - along * dx, z - along * dz)
+    if (distance >= reach) return was
+    const target = y0 + (y1 - y0) * smoothstep(0, end, along)
+    let meet = target
+    if (near < reach) {
+      const road = networkFlatHeight(data, heights, roadDist, x + p.x, z + p.z)
+      meet = road + (target - road) * smoothstep(ROAD_FLAT_HALF, reach, near)
+    }
+    if (distance <= ROAD_FLAT_HALF) return meet
+    const blended = was + (meet - was) * (1 - smoothstep(ROAD_FLAT_HALF, reach, distance))
+    if (near >= reach) return blended
+    const out = distance - ROAD_FLAT_HALF
+    return Math.max(meet - out * MOUTH_BANK, Math.min(meet + out * MOUTH_BATTER, blended))
+  }
+  /** That surface on a line `side` metres off the centre, `d` metres up the approach: between the four cells round the point. */
   const surface = (p: { x: number; z: number }, dx: number, dz: number, y0: number, y1: number, end: number, d: number, side: number) => {
-    const x = p.x + dx * d - dz * side, z = p.z + dz * d + dx * side
-    const near = sampleRoadDist(data, x, z)
-    if (near <= ROAD_FLAT_HALF) return sampler.heightAt(x, z)
-    const target = y0 + (y1 - y0) * smoothstep(0, end, d)
-    if (near >= reach) return target
-    const road = networkFlatHeight(data, heights, roadDist, x, z)
-    return road + (target - road) * smoothstep(ROAD_FLAT_HALF, reach, near)
+    const fx = Math.max(0, Math.min(period - 1e-3, (p.x + dx * d - dz * side + half) / cell))
+    const fz = Math.max(0, Math.min(period - 1e-3, (p.z + dz * d + dx * side + half) / cell))
+    const col = Math.floor(fx), row = Math.floor(fz), u = fx - col, w = fz - row
+    const at = (c: number, r: number) => graded(p, dx, dz, y0, y1, end, c, r)
+    return (at(col, row) * (1 - u) + at(col + 1, row) * u) * (1 - w) + (at(col, row + 1) * (1 - u) + at(col + 1, row + 1) * u) * w
   }
   /** The steepest 4 m step on that surface, on the centre line and both wheel lines, wherever a network road is near: degrees. */
   const mouthStep = (p: { x: number; z: number }, dx: number, dz: number, y0: number, y1: number, end: number) => {

@@ -27,7 +27,11 @@
  *   npx tsx tools/approach-junction-steps.ts --all                   every kind
  *   npx tsx tools/approach-junction-steps.ts --seeds 349433 --cells
  *     a CELL line for every cell of a network road's flat that any pass from the monument pass on
- *     moved: where, its height before and after, and the pass
+ *     moved: where, its height before and after, and the pass. Where a cave is the cause it also
+ *     says what a wheel stands on there (terrainInsets.ts): the height of the hill the cave kept
+ *     over the point, how many of the four terrain cells round the point the cave draws itself
+ *     (its copy of the hill, with its own collider; a cell it does not draw is the lowered grid,
+ *     open to the sky), and whether the point is over the cavity
  *   npx tsx tools/approach-junction-steps.ts --seeds 2024 --profile 160
  *     the approach's centre line every 4 m for that many metres: the ground before the roads
  *     pass, before the monument pass, after it, and finished, with the distance to a network road
@@ -39,6 +43,7 @@ import { applyPlanet, PLANETS } from '../src/world/planets'
 import { defaultPasses, generateTerrain, type TerrainData } from '../src/world/terrain/generate'
 import { HeightSampler } from '../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
+import { insetHoleCells, insetRoofAt, underInsetRoof } from '../src/world/terrain/terrainInsets'
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1] }
 const seeds = arg('--seeds')?.split(',').map(Number).filter(Number.isFinite) ?? [349433, 894493, 4, 7, 42, 1337, 2024, 31415, 65537, 123456, 271828, 777777]
@@ -131,6 +136,21 @@ for (const kind of kinds) {
         // ground on the approach's centre line, and to the cells of a network road's flat.
         const centre = [...new Map(line.map(q => [Math.round((q.z + half) / c) * n + Math.round((q.x + half) / c), q.s] as [number, number])).entries()]
         const xz = (k: number) => `x ${Math.round((k % n) * c - half)} z ${Math.round(Math.floor(k / n) * c - half)}`
+        // What a wheel stands on at a grid point a cave lowered, on the finished world.
+        const drawn = listCells ? insetHoleCells(data) : null
+        const under = (k: number) => {
+          const col = k % n, rowAt = Math.floor(k / n), x = col * c - half, z = rowAt * c - half
+          const roof = insetRoofAt(data, x, z)
+          if (roof !== roof) return ''
+          let own = 0, round = 0
+          for (const [dc, dr] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) {
+            const cc = col + dc, cr = rowAt + dr
+            if (cc < 0 || cr < 0 || cc >= n - 1 || cr >= n - 1) continue
+            round++
+            if (drawn && drawn[cr * (n - 1) + cc]) own++
+          }
+          return `; the hill a cave kept over it stands at ${roof.toFixed(2)}, the cave draws ${own} of the ${round} cells round it${own < round ? ' (the rest is the lowered grid, open)' : ''}${underInsetRoof(data, x, z) ? ', over the cavity' : ''}`
+        }
         const deeds = after.map((step, at) => {
           const was = at ? after[at - 1].heights : wasGround, now = step.heights
           let cut = 0, cutAt = 0, fill = 0, fillAt = 0
@@ -146,7 +166,7 @@ for (const kind of kinds) {
             if (Math.abs(d) <= 1e-4) continue
             touched++
             if (Math.abs(d) > Math.abs(most)) { most = d; mostK = k }
-            if (listCells) console.log(`${kind} CELL     seed ${seed} ${xz(k)}: ${was[k].toFixed(2)} before, ${now[k].toFixed(2)} after the ${step.pass} pass (${d > 0 ? 'raised' : 'lowered'} ${Math.abs(d).toFixed(2)} m; ${wasNet[k].toFixed(1)} m from a network road's centre line)`)
+            if (listCells) console.log(`${kind} CELL     seed ${seed} ${xz(k)}: ${was[k].toFixed(2)} before, ${now[k].toFixed(2)} after the ${step.pass} pass (${d > 0 ? 'raised' : 'lowered'} ${Math.abs(d).toFixed(2)} m; ${wasNet[k].toFixed(1)} m from a network road's centre line${under(k)})`)
           }
           return { pass: step.pass, cut, cutAt, fill, fillAt, touched, most, mostK, was, now }
         })
