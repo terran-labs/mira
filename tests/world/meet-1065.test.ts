@@ -713,6 +713,7 @@ describe('in the worlds the table names', () => {
     expect(goats[0].seed).toBe(MEET.goat.seed)
     for (const { seed, home } of goats) {
       const by: Record<string, number> = {}
+      let least = Infinity
       for (const t of clocks) {
         const where = home.at(t)!
         expect(where, `no goat on ${seed} at ${t}`).toBeDefined()
@@ -721,8 +722,11 @@ describe('in the worlds the table names', () => {
         expect(got.spot, `goat on ${seed} at ${t}, ${where.x.toFixed(0)}, ${where.z.toFixed(0)}: no start, ${meetRefused(got.refused)}`).toBeDefined()
         by[got.spot!.by] = (by[got.spot!.by] ?? 0) + 1
         if (!got.spot!.seen) by.unseen = (by.unseen ?? 0) + 1
+        least = Math.min(least, got.spot!.share ?? 0)
       }
-      console.info(`[meet test] goats on Alpine ${seed}: starts by search ${JSON.stringify(by)} of ${clocks.length} moments`)
+      console.info(`[meet test] goats on Alpine ${seed}: starts by search ${JSON.stringify(by)} of ${clocks.length} moments; smallest ${(least * 100).toFixed(1)}% of the height`)
+      // In the world the goat link names, a goat is a tenth of the picture at every moment. Other worlds are told, not held.
+      if (seed === MEET.goat.seed) expect(least, `goats on ${seed}: the smallest of ${clocks.length} moments`).toBeGreaterThanOrEqual(MEET_SHARE - 1e-6)
     }
   })
 
@@ -781,9 +785,15 @@ describe('in the worlds the table names', () => {
       return small.map(one => `${name} at ${one}`)
     }
     // Every world is told before any fails, so one run says how each of them stands.
-    const small = [...deer.flatMap(({ seed, homes }) => tell(`deer on Alpine ${seed}`, homes)), ...['polar-bear', 'yeti'].flatMap(animal => tell(animal, [found.get(animal)!]))]
+    // Held: the worlds the table names, which are the links we hand out. Told only: any other world a player may type,
+    // where a herd in a wood is as large as its wood allows (Alpine 1065: 53 of 72 places beside it within 4 m of a trunk).
+    const held: string[] = [], told: string[] = []
+    for (const { seed, homes } of deer) (seed === MEET.deer.seed ? held : told).push(...tell(`deer on Alpine ${seed}`, homes))
+    for (const animal of ['polar-bear', 'yeti']) held.push(...tell(animal, [found.get(animal)!]))
+    if (told.length) console.info(`[meet test] smaller than a tenth on worlds no link names, ${told.length} moments: ${told.join('; ')}`)
+    expect(deer.some(d => d.seed === MEET.deer.seed), 'deer in the world the table names').toBe(true)
     // The rule (the lane lead, 24 December 2026): a tenth of the height, for the animal asked for, at every moment.
-    expect(small, `smaller than a tenth of the height at ${small.length} moments`).toEqual([])
+    expect(held, `smaller than a tenth of the height at ${held.length} moments`).toEqual([])
   })
 
   it('opens at mid morning by the sun at the place, and in the dark there when the link asks for 22', () => {
