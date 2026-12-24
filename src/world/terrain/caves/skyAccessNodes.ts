@@ -20,7 +20,7 @@ import { Fn, If, abs, bool, cameraPosition, exp, float, max, min, mix, renderGro
 import { useShaderF16 } from '../../../core/shaderF16'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'
-import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, ROOF_SKIN, THRESHOLD_EDGE, THRESHOLD_OUTSIDE, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, nightGroundMinimum, openGroundTarget, type AccessGrid } from './skyAccessParams'
+import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, ROOF_SKIN, THRESHOLD_EDGE, THRESHOLD_OUTSIDE, caveFalloff, caveFloor, caveMinimum, doorstepFar, doorstepNear, doorstepSky, exposedForShown, liveGrade, nightGroundMinimum, openGroundTarget, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
 import { gridDistanceAt, skyAccess } from './skyAccessParams'
 
@@ -431,6 +431,19 @@ export const ownRockGlow = (stone: N, own: N, world: N): N => {
   const seen = mix(float(1), float(GLOW_FROM_AFAR), smoothstep(12 * 12, 34 * 34, eye.dot(eye)))
   return mix(vec3(1), mix(vec3(1), stone.div(lum), 0.7).mul(lum.mul(4.5).clamp(0.5, 1.7)).mul(seen), own)
 }
+
+const doorstep = new Vector3()
+/** (share given back, near and far squared), read from the registry once a frame. */
+const doorstepU: N = uniform(doorstep).setGroup(renderGroup).onRenderUpdate(() => {
+  const near = Math.max(0, doorstepNear.value), far = Math.max(near + 1, doorstepFar.value)
+  return doorstep.set(Math.min(1, Math.max(0, doorstepSky.value)), near * near, far * far)
+})
+/**
+ * How much of the sky light taken by a hill's shade is given back at a spring cave's door (light.doorstepSky),
+ * 0 to 1, by the hill's `own` rock, the distance to the `threshold` and the eye's distance squared.
+ */
+export const doorstepSkyAt = (own: N, threshold: N, eye2: N): N => own.mul(smoothstep(-THRESHOLD_OUTSIDE, -THRESHOLD_OUTSIDE / 2, threshold))
+  .mul(float(1).sub(smoothstep(doorstepU.y, doorstepU.z, eye2))).mul(doorstepU.x)
 
 /**
  * Whether the directional light is the night's starlight key (sky light, darkened in caves) rather

@@ -55,6 +55,25 @@ export const nightGroundMinimum = defineParam({
   id: 'light.nightGroundMinimum', label: 'Open ground at night never goes black: least brightness on screen', group: 'Light', scope: 'client',
   default: 0.03, min: 0, max: 0.2, step: 0.005,
 })
+/**
+ * A hill's shade takes a share of the sky's light as well as the sun (light.landShadowSky). At the door of
+ * a cave cut from that hill's own rock (#819) this much of it is given back to someone standing there, whose
+ * eye is used to the shade: the rock round the mouth was near black under a bright blue sky.
+ */
+export const doorstepSky = defineParam({
+  id: 'light.doorstepSky', label: 'Cave mouth in a hill\'s shade: sky light given back', group: 'Light', scope: 'client',
+  default: 0.85, min: 0, max: 1, step: 0.05,
+})
+/** Metres from the eye within which it is given back whole. */
+export const doorstepNear = defineParam({
+  id: 'light.doorstepNear', label: 'Cave mouth in a hill\'s shade: all of it within (m)', group: 'Light', scope: 'client',
+  default: 18, min: 0, max: 100, step: 1,
+})
+/** Metres from the eye past which none is, so from down the hill the shade is one shade with no pale ring in it. */
+export const doorstepFar = defineParam({
+  id: 'light.doorstepFar', label: 'Cave mouth in a hill\'s shade: none past (m)', group: 'Light', scope: 'client',
+  default: 42, min: 1, max: 200, step: 1,
+})
 /** The open-ground minimum is held at least this many times the cave minimum, so caves stay darker. */
 export const OPEN_OVER_CAVE = 1.5
 /** The open ground's on-screen minimum for given settings: never under OPEN_OVER_CAVE times the cave's. */

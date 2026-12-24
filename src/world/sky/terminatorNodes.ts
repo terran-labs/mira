@@ -22,7 +22,7 @@ import {
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
 import { landShadeHere, landSkylightHere } from '../weather/terrainShade'
-import { caveInside, caveMinimumRadiance, caveSkyAccess, caveSkyField, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
+import { caveInside, caveMinimumRadiance, caveSkyAccess, caveSkyField, doorstepSkyAt, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
 import { CAVE_MIN_EDGE, THRESHOLD_OUTSIDE } from '../terrain/caves/skyAccessParams'
 
 type N = any // TSL node
@@ -589,8 +589,6 @@ export class TerminatorSkyLight extends HemisphereLight {
 export const CAVE_LIGHT_HUE = [1.04, 1, 0.94] as const
 /** What ground in a hill's shadow sends back up of the sky light it still gets: its mean albedo. */
 const SHADED_GROUND = 0.28
-/** How much of the sky light a hill's shade takes (light.landShadowSky) is given back at a spring's door. */
-const DOORSTEP_SKY = 0.85
 /** The share of its sky light a cave keeps when looked into from the open, 34 m off and more. */
 const CAVE_FROM_AFAR = 0.1
 
@@ -631,8 +629,7 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
       // under a bright blue sky. It is given back near the door and near the eye alone, so from down the
       // hill the shade is one shade and no pale ring stands round the mouth.
       if ((self as unknown as { light: TerminatorSkyLight | null }).light?.landSunlight) {
-        const at = cave.own.mul(smoothstep(-THRESHOLD_OUTSIDE, -THRESHOLD_OUTSIDE / 2, cave.threshold)).mul(float(1).sub(smoothstep(18 * 18, 42 * 42, eye2)))
-        sky = plain.mul(mix(float(1), float(1).div((landSkylightHere as N).max(0.2)), at.mul(DOORSTEP_SKY)))
+        sky = plain.mul(mix(float(1), float(1).div((landSkylightHere as N).max(0.2)), doorstepSkyAt(cave.own, cave.threshold, eye2)))
         self.colorNode = sky
       }
     }
