@@ -275,6 +275,8 @@ export interface Terrain {
   worldForceAt?(x: number, y: number, z: number, out: { x: number; y: number; z: number }, vx?: number, vz?: number): void
   /** Proximity [0, 1] to the nearest cascading waterfall drop, for ambient audio. */
   waterfallProximity?(p: { x: number; y: number; z: number }): number
+  /** How near a space base is and whether the point is under one of its domes, for its hum (#850). */
+  spaceBaseHum?(p: { x: number; y: number; z: number }, out: { near: number; dome: number; x: number; z: number }): { near: number; dome: number; x: number; z: number }
   /** Proximity [0, 1] to the planet monolith landmark, for resonant ambient audio. */
   monumentProximity?(p: { x: number; y: number; z: number }): number
   /** Normalized [0, 1] Venturi tunnel intensity when driving or flying through a natural arch. */
