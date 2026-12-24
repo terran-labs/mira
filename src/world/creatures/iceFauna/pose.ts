@@ -322,12 +322,15 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
   pose.tailLift = 0; pose.tailSway = 0.2 * Math.sin(t * 1.1 + which)
   body.roll = 0; body.pitch = 0
   const side = which ? 1.2 : -1.2
+  // The two keep a fixed sideways spacing across the file's slide line, so neither ever jumps sideways
+  // when the route turns a corner (an offset off the route's own heading snaps at every corner).
+  const ox = -file.down[1] * side * 0.5, oz = file.down[0] * side * 0.5
   if (v < file.walkBack) {
     // Trailing the file home, at the last penguin's pace, ears forward.
     const raw = v * PENGUIN_WALK - lastGap - round.keep
     const dist = Math.max(0, raw)
     routeAt(file.back, dist, at)
-    body.x = at.x - at.hz * side * 0.5; body.z = at.z + at.hx * side * 0.5
+    body.x = at.x + ox; body.z = at.z + oz
     body.y = world.ground(body.x, body.z)
     body.yaw = yawOf(at.hx, at.hz)
     body.pitch = 0.6 * slopePitch(world, body.x, body.z, at.hx, at.hz)
@@ -351,7 +354,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
   if (u < round.trot) {
     const dist = sAt + (sNext - sAt) * (u / round.trot)
     routeAt(round.route, dist, at)
-    body.x = at.x - at.hz * side * 0.5; body.z = at.z + at.hx * side * 0.5
+    body.x = at.x + ox; body.z = at.z + oz
     body.y = world.ground(body.x, body.z)
     body.yaw = yawOf(at.hx, at.hz)
     body.pitch = 0.6 * slopePitch(world, body.x, body.z, at.hx, at.hz)
@@ -365,7 +368,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
   const hx = at.hx, hz = at.hz
   const s = u - round.trot
   body.yaw = yawOf(hx, hz)
-  const lx = at.x - hz * side * 0.5, lz = at.z + hx * side * 0.5
+  const lx = at.x + ox, lz = at.z + oz
   body.x = lx; body.z = lz
   if (i === legs - 1) {
     // By the end of the slide: sit and watch the slope, ears up, the tail curled round.

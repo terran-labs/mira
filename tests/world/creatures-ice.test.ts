@@ -120,7 +120,8 @@ describe('the mounted family', () => {
   it('holds still while paused, keeps within its triangle budgets and leaves nothing registered on dispose', () => {
     const { data, sampler } = glacial(373048)
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
-    const game = { scene, camera, isPaused: false } as unknown as Game
+    const state = { scene, camera, isPaused: false }
+    const game = state as unknown as Game
     let now = 1_800_000_000
     setDayClock(() => now)
     const before = wildlifeSourceCount()
@@ -135,7 +136,7 @@ describe('the mounted family', () => {
       for (let i = 0; i < 30; i++) { seconds += 0.1; now += 0.1; fauna.update(seconds) }
       expect(wildlifeSourceCount()).toBe(before + 1)
       const snapshot = (): number[] => { const all: number[] = []; scene.updateMatrixWorld(true); scene.traverse(o => all.push(...o.matrixWorld.elements)); return all }
-      game.isPaused = true
+      state.isPaused = true
       const held = snapshot()
       for (let i = 0; i < 20; i++) { seconds += 0.1; now += 0.1; fauna.update(seconds) }
       expect(snapshot()).toEqual(held)
