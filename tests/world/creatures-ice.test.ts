@@ -17,7 +17,7 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { ICE_FAMILY, createIceFauna, iceWorldOf, isGlacial } from '../../src/world/creatures/iceFauna'
 import { buildPenguin } from '../../src/world/creatures/iceFauna/models'
-import { planIce, type IcePlan, type IceWorld } from '../../src/world/creatures/iceFauna/plan'
+import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from '../../src/world/creatures/iceFauna/plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, penguinAt, sealAt, type IceBody } from '../../src/world/creatures/iceFauna/pose'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -132,6 +132,30 @@ describe('the mounted family', () => {
         lowest = Math.min(lowest, v.fromBufferAttribute(near.getAttribute('position'), i).applyMatrix4(anchor.matrixWorld).y + model.stand)
       expect(Math.abs(lowest), `prone ${prone}`).toBeLessThan(0.03)
     }
+  })
+
+  it('has a body for every animal a replanned world can hold, and takes its warm-up with it on dispose', () => {
+    // The bugs (#1019): a lead that opens or a sea that settles replans the ice, and a plan with more
+    // penguins, seals or foxes than the first one showed only the first plan's count; and every world
+    // build left a warm-up system behind in the game, one more for each visit to Glacial.
+    const { data, sampler } = glacial(373048)
+    const systems: unknown[] = []
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const game = {
+      scene, camera, isPaused: false,
+      add: (s: unknown) => { systems.push(s); return s },
+      remove: (s: unknown) => { const i = systems.indexOf(s); if (i >= 0) systems.splice(i, 1) },
+    } as unknown as Game
+    for (let visit = 0; visit < 3; visit++) {
+      const fauna = createIceFauna({ data, game, sampler })
+      const names = fauna.animals().map(a => a.name)
+      const count = (prefix: string) => names.filter(n => n.startsWith(prefix)).length
+      expect(count('Penguin ')).toBe(PENGUIN_FILES * PENGUIN_FILE_MOST)
+      expect(count('Weddell seal ')).toBe(SEALS)
+      expect(count('Arctic fox ')).toBe(FOXES * 2)
+      fauna.dispose()
+    }
+    expect(systems).toEqual([])
   })
 
   it('holds still while paused, keeps within its triangle budgets and leaves nothing registered on dispose', () => {

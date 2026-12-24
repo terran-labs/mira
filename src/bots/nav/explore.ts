@@ -10,7 +10,7 @@ import type { Terrain } from '../../world/Terrain'
 import { wrapDelta } from '../../../shared/wrap'
 import { type CavernPlacement, floorAt, toWorld } from '../../world/terrain/caves/cavernShape'
 import { isSeaCavern } from '../../world/terrain/caves/seaCaveLayout'
-import { EDGE_MARGIN, WET_CLEARANCE } from './grid'
+import { EDGE_MARGIN, WET_CLEARANCE, navLiquidLevel } from './grid'
 
 export type PoiKind = 'spawn' | 'summit' | 'road-end' | 'road-mid' | 'vent' | 'peak' | 'shore' | 'cavern'
 
@@ -49,6 +49,11 @@ function liquidAt(terrain: Terrain, x: number, z: number): number {
 
 function dry(terrain: Terrain, x: number, z: number): boolean {
   return terrain.heightAt(x, z) >= liquidAt(terrain, x, z) + WET_CLEARANCE
+}
+
+/** Ground to drive on: dry land, or a frozen sea's ice (grid.ts navLiquidLevel). Shore points still use `dry`. */
+function standable(terrain: Terrain, x: number, z: number): boolean {
+  return terrain.heightAt(x, z) >= navLiquidLevel(terrain, x, z) + WET_CLEARANCE
 }
 
 /**
@@ -234,7 +239,7 @@ export class ExplorationMap {
     this.poiAt = new Int32Array(cells).fill(-1)
     let land = 0
     for (let c = 0; c < cells; c++) {
-      if (dry(terrain, this.centreX(c), this.centreZ(c))) { this.land[c] = 1; land++ }
+      if (standable(terrain, this.centreX(c), this.centreZ(c))) { this.land[c] = 1; land++ }
     }
     this.landCells = land
     this.points = options.points ?? pointsOfInterest(terrain)
