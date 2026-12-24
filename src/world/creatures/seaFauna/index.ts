@@ -47,6 +47,7 @@ import { Sculpt, color, mix, randomStream, type Coat } from '../worldFauna/sculp
 import { seaSkin } from './skin'
 import { REEF_FISH_LENGTH, dolphinJoints, dolphinSkin, reefFishGeometry, turtleJoints, turtleSkin, type DolphinJoints, type TurtleJoints } from './models'
 import { STRAND_HOLD, poseDolphin, poseTurtle } from './rigs'
+import type { Whereabouts } from '../meet'
 import { ReefSchools, createReefFishMaterial, type ReefFishModel } from './schools'
 import { ReefDwellers } from './dwellers'
 import { DOLPHIN_POD, TURTLES, isTropicSea, planTropicSea, type TropicSeaPlan } from './world'
@@ -62,6 +63,8 @@ export interface SeaFaunaHandle {
   dispose(): void
   /** The lagoon's plan as it stands, for tools, the lab and tests. */
   plan(): TropicSeaPlan
+  /** Where the pod's lead dolphin is at room time `t`, for a visit that starts beside it (`meet.ts`). */
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
   /** Triangles in the skinned animals at the near, middle and far levels, and per fish per level. */
   triangles(): { animals: readonly number[]; fish: number[][]; eel: number[] }
 }
@@ -473,6 +476,12 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
   const handle: SeaFaunaHandle = {
     update,
     plan: current,
+    whereabouts(animal, t) {
+      const p = current()
+      if (animal !== 'dolphin' || !p.dolphins.members.length) return undefined
+      const pose = podPose(p.dolphins, p.sea, 0, t, newSwimPose())
+      return Number.isFinite(pose.x) && Number.isFinite(pose.z) ? { x: pose.x, y: pose.y, z: pose.z, hx: pose.hx, hz: pose.hz, afloat: true } : undefined
+    },
     triangles: () => ({ animals: batch.triangles, fish: schools.triangles(), eel: dwellers.eelTriangles() }),
     dispose(): void {
       if (active === handle) active = null

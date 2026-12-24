@@ -63,7 +63,7 @@ import type { LeadPlan } from './world/terrain/seaLeads'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, type WorldPerson } from './world/people'
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
-import { MEET_ANIMALS, meetAnimal } from './world/creatures/meet'
+import { MEET_ANIMALS, MEET_BOAT, MEET_PLACES, meetAfloat, meetAnimal } from './world/creatures/meet'
 import type { TerrainData } from './world/terrain/generate'
 import { BOT_ID_BASE, DEFAULT_TRIM, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
@@ -115,14 +115,17 @@ async function main(): Promise<void> {
   // here; the place is asked for once, at that start, when the room's clock is known.
   const meetAsked = query.get('meet')
   let meetWanted = meetAnimal(meetAsked)
-  if (meetAsked && !meetWanted) console.info(`[meet] "${meetAsked}" is not an animal this link knows (${MEET_ANIMALS.join(', ')}); starting at the pad`)
+  if (meetAsked && !meetWanted) console.info(`[meet] "${meetAsked}" is not an animal this link knows (${[...MEET_ANIMALS, ...MEET_PLACES].join(', ')}); starting at the pad`)
   const meeting = meetWanted !== undefined
+  // An animal of the water is met from a vehicle that floats, unless the link names its own.
+  if (meetWanted && meetAfloat(meetWanted) && !query.has('vehicle')) query.set('vehicle', MEET_BOAT)
   const meetStart = () => {
     const animal = meetWanted
     if (!animal) return undefined
     meetWanted = undefined
-    const start = terrain.meetStart?.(animal)
-    if (!start) console.info(`[meet] no ${animal} to start beside in this world; starting at the pad`)
+    const kind = slot.current.kind
+    const start = terrain.meetStart?.(animal, kind === 'hovercraft' || kind === 'jet')
+    if (!start) console.info(`[meet] no ${animal} in this world, or nowhere beside it that a ${kind} can start; starting at the pad`)
     else {
       const { position: p, animal: a } = start
       console.info(`[meet] ${animal} at ${a.x.toFixed(0)}, ${a.z.toFixed(0)}; starting ${Math.hypot(p.x - a.x, p.z - a.z).toFixed(0)} m from it at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}`)

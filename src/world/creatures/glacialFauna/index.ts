@@ -32,6 +32,7 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CreatureMember } from '../plan'
 import { creaturePose, newCreaturePose, settlePose, standPose, type CreatureGround, type CreaturePose } from '../pose'
+import { planWhereabouts } from '../meet'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
@@ -581,8 +582,13 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   }
   if (rider) rider.shield = { offsetX: 0, offsetY: .32, rx: .45, ry: .5, rz: .42, radius: .45 }
   update(0)
+  // The elder at the head of the family's file, and the first bear there is: the mother, where she has a home.
+  const meet = (animal: string, t: number) => {
+    const one = animal === 'yeti' ? residents.yeti[0] : animal === 'polar-bear' ? residents.bears[0] : undefined
+    return one && planWhereabouts(one.plan, one.group, one.index, t, one.ground)
+  }
   return {
-    update, dispose, residents, plans, triangles: batch.triangles,
+    update, dispose, residents, plans, triangles: batch.triangles, whereabouts: meet,
     creatures: plans.yetiPlan, smallCreatures: plans.bearPlan, goats: () => undefined,
   }
 }

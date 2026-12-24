@@ -1581,8 +1581,10 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   }
   shown = Number.NaN
   update(0)
-  // The lead goat of the first band: every band is planned the same way, and the first is as good as any.
-  const whereabouts = (animal: string, t: number) => animal === 'goat' ? planWhereabouts(bands?.plan, 0, 0, t, land) : undefined
+  // The lead goat of the first band (every band is planned the same way, and the first is as good
+  // as any) and the doe that leads the valley's herd.
+  const whereabouts = (animal: string, t: number) => animal === 'goat' ? planWhereabouts(bands?.plan, 0, 0, t, land)
+    : animal === 'deer' ? planWhereabouts(plan, 0, 0, t, land) : undefined
   return { update, dispose, creatures: plan, smallCreatures: smallPlan, goats: () => bands, whereabouts, freshwater }
 }
 
