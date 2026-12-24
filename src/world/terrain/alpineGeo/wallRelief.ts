@@ -1,4 +1,8 @@
-import { pperlin, smoothstep } from '../noise'
+import { hash2, pperlin, smoothstep } from '../noise'
+
+// tan(14 degrees). The toe allowance affects the shared height field, so
+// use the same literal on every engine.
+const BUGGY_GRADE = 0.24932800284318068
 
 interface WallTuning {
   troughGrade: number
@@ -86,7 +90,7 @@ function screeFans(mouths: number[], channels: Float32Array, walls: Float32Array
 // than the spare climb on the underlying relief. Deposits only add height,
 // so the larger of two allowances bounds the change between neighbours.
 function toeRoom(field: Float64Array, span: number, x: number, z: number, cell: number) {
-  const step = cell * Math.tan(14 * Math.PI / 180)
+  const step = cell * BUGGY_GRADE
   const h = field[z * span + x]
   let room = 0.8 * step
   for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
@@ -104,6 +108,18 @@ function toeRoom(field: Float64Array, span: number, x: number, z: number, cell: 
   return room
 }
 
+// A joint is a shared end of two straight panels. Jittering each end by
+// up to 4 m gives runs of about 20 to 36 m. The even count closes the
+// alternating folds at the seam. A typical fold turns through 20 degrees.
+function panelOffset(t: number, count: number, seed: number) {
+  const joint = (i: number) => i + 0.28 * (hash2((i + count) % count, 0, seed) / 4294967296 - 0.5)
+  const k = Math.floor(t + 0.5)
+  const centre = joint(k)
+  const end = joint(t < centre ? k - 1 : k + 1)
+  const fraction = (t - centre) / (end - centre)
+  return (k & 1 ? -1 : 1) * (1 - 2 * fraction)
+}
+
 /** The 8 m stations tell us which face we are on. Move that face sideways
  * and expose its beds on the final 4 m surface, after talus has settled. */
 export function troughLedges(n: number, cell: number, seed: number, T: WallTuning) {
@@ -117,6 +133,13 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
   const size = span * cell
   const inv = 1 / span
   const periods = Math.max(1, Math.round(size / 74))
+  const panels = 2 * Math.max(1, Math.round(size / 56))
+  // Resolve one riser and its softer apron over at least three cells.
+  // At grade 1.6 this is 19.2 m of rise over 12 m of run, split into
+  // 12 m of hard rock and a 7.2 m rise on a 9 m apron (39 degrees).
+  const pitch = Math.max(T.troughPitch, 3 * cell * T.troughGrade)
+  const apronGrade = Math.min(0.8 / T.troughGrade, 1)
+  const stepStrength = Math.min(1, T.troughLedge / (2 * cell))
   const audit = T.troughReport ? coverage(T, cell, span) : null
 
   function mark(k: number, i: number, j: number, high: number, dist: Float64Array) {
@@ -140,8 +163,13 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
     channels[k] = chute
     if (chute > 0.38) mouths.push(k)
     const shoulder = smoothstep(-0.43, 0.43, rib)
+    // Use the same projected contour at the foot and the lip. Weight each
+    // family by how nearly it runs along the wall to avoid a grid of cuts.
+    const alongX = panelOffset(x * panels / periods, panels, seed + 3)
+    const alongZ = panelOffset(z * panels / periods, panels, seed + 4)
+    const fold = (alongX * dz * dz + alongZ * dx * dx) / Math.max(1, dx * dx + dz * dz)
     const offset = T.troughSpur * ((0.62 + 0.78 * relief) * (shoulder - 0.5)
-      - chute * (0.14 + 0.54 * relief)) * scale / cell
+      - chute * (0.14 + 0.54 * relief) + 0.096 * fold * (1 - chute)) * scale / cell
     // The same drainage line cuts through the skyline. Resistant rock
     // between cuts survives as smaller towers on the forward shoulders.
     const joint = pperlin(x * 2, z * 2, seed + 2, periods * 2, periods * 2)
@@ -207,44 +235,53 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
       moved = Math.max(floor, moved + lip)
     }
 
-    // Anchor the main beds at a common elevation along strike. A second,
-    // less continuous ledge emerges halfway up each riser on taller walls.
-    // Share the available run between the two treads, leaving rock between.
+    // The steep face breaks at two changes of grade per bed. On gentler
+    // shoulders the aprons widen into traversable treads instead.
     let shaped = moved
     let onTread = false
-    const pitch = T.troughPitch
-    if (envelope > 0 && pitch > 0 && T.troughLedge > 0) {
+    if (envelope > 0 && T.troughPitch > 0 && T.troughLedge > 0) {
       const bed = T.troughBed + 9 * pperlin(i * inv * 4, j * inv * 4, seed, 4, 4)
-      const layer = 2 * Math.round((moved - bed) / (2 * pitch))
-      const level = bed + layer * pitch
-      const sign = moved < level ? -1 : 1
-      const next = level + sign * pitch
-      const h = Math.abs(moved - level)
-      const mainEdge = Math.min(level - floor, floor + high - level)
-      const nextEdge = Math.min(next - floor, floor + high - next)
-      const run = T.troughLedge * Math.max(1, slope) * 0.5
-      const band = pperlin(i * inv * 10, j * inv * 10, seed + 7 + layer, 10, 10)
-      let major = run * 1.35 * smoothstep(-0.58, -0.23, band) * smoothstep(3, 7, mainEdge)
-      let minor = 0
-      if (nextEdge > 3) {
-        // A low wall may fall entirely between two main beds. In that
-        // case keep the intervening ledge and let it take the full run.
-        const lone = 1 - smoothstep(3, 7, high - nextEdge - pitch)
-        const lens = pperlin(i * inv * 10, j * inv * 10, seed + 7 + layer + sign, 10, 10)
-        const thin = smoothstep(-0.23, 0.15, lens) * smoothstep(32, 65, high)
-        minor = run * smoothstep(3, 7, nextEdge) * (1.35 * lone + 0.65 * (1 - lone) * thin)
-      }
-      const budget = pitch * Math.min(0.68, Math.max(0.34, 1 - slope / 3.4))
-      if (major + minor > budget) {
-        const scale = budget / (major + minor)
-        major *= scale
-        minor *= scale
-      }
-      const rise = Math.min(1, Math.max(0, (h - major) / (pitch - major - minor)))
+      const face = smoothstep(0.88, 1.35, slope)
       const exposure = envelope * (1 - smoothstep(0.22, 0.78, chute))
         * smoothstep(0, 5, Math.min(moved - floor, floor + high - moved))
-      shaped += exposure * sign * (pitch * rise - h)
-      onTread = (major > 0 && h <= major || minor > 0 && h >= pitch - minor) && exposure > 0
+      if (face > 0) {
+        // The middle three quarters of the interval are the soft bed.
+        // The two half risers meet at the next bed without a height jump.
+        const phase = (moved - bed) / pitch
+        const t = phase - Math.round(phase)
+        const offset = Math.min(Math.abs(t), 3 * (0.5 - Math.abs(t)))
+        shaped -= Math.sign(t) * offset * (1 - apronGrade) * pitch * exposure * face * stepStrength
+      }
+      if (face < 1) {
+        const layer = 2 * Math.round((moved - bed) / (2 * pitch))
+        const level = bed + layer * pitch
+        const sign = moved < level ? -1 : 1
+        const next = level + sign * pitch
+        const h = Math.abs(moved - level)
+        const mainEdge = Math.min(level - floor, floor + high - level)
+        const nextEdge = Math.min(next - floor, floor + high - next)
+        const run = T.troughLedge * Math.max(1, slope) * 0.5
+        const band = pperlin(i * inv * 10, j * inv * 10, seed + 7 + layer, 10, 10)
+        let major = run * 1.35 * smoothstep(-0.58, -0.23, band) * smoothstep(3, 7, mainEdge)
+        let minor = 0
+        if (nextEdge > 3) {
+          // A low wall may fall entirely between two main beds. In that
+          // case keep the intervening ledge and let it take the full run.
+          const lone = 1 - smoothstep(3, 7, high - nextEdge - pitch)
+          const lens = pperlin(i * inv * 10, j * inv * 10, seed + 7 + layer + sign, 10, 10)
+          const thin = smoothstep(-0.23, 0.15, lens) * smoothstep(32, 65, high)
+          minor = run * smoothstep(3, 7, nextEdge) * (1.35 * lone + 0.65 * (1 - lone) * thin)
+        }
+        const budget = pitch * Math.min(0.68, Math.max(0.34, 1 - slope / 3.4))
+        if (major + minor > budget) {
+          const scale = budget / (major + minor)
+          major *= scale
+          minor *= scale
+        }
+        const rise = Math.min(1, Math.max(0, (h - major) / (pitch - major - minor)))
+        shaped += exposure * (1 - face) * sign * (pitch * rise - h)
+        onTread = (major > 0 && h <= major || minor > 0 && h >= pitch - minor) && exposure > 0
+      }
     }
     const fan = deposit > 0 && floor + deposit > shaped
     if (fan) shaped = floor + deposit
@@ -262,8 +299,8 @@ function coverage(T: WallTuning, cell: number, span: number) {
   const after = new Float32Array(span * span).fill(NaN)
   const ramp = new Uint8Array(after.length)
   const treads: number[] = []
-  const climb = Math.tan(14 * Math.PI / 180)
-  const step = climb * cell
+  const probeBeds: number[] = []
+  const step = BUGGY_GRADE * cell
   let towers = 0, notches = 0, toes = 0
   let shifted = 0, bedded = 0, changed = 0, probe = 0, fans = 0, gullies = 0
   function record(i: number, j: number, y: number, moved: number, shaped: number, original: number,
@@ -284,7 +321,10 @@ function coverage(T: WallTuning, cell: number, span: number) {
     if (chute) gullies++
     changed++
     if (Math.abs((i - span / 2) * cell - T.troughProbeX) <= 64
-      && Math.abs((j - span / 2) * cell - T.troughProbeZ) <= 64) probe++
+      && Math.abs((j - span / 2) * cell - T.troughProbeZ) <= 64) {
+      probe++
+      if (warp !== after[k] && !fan) probeBeds.push(k)
+    }
   }
   function print() {
     const at = (x: number, z: number) => ((z + span) % span) * span + (x + span) % span
@@ -326,7 +366,15 @@ function coverage(T: WallTuning, cell: number, span: number) {
         example ??= [(x - span / 2) * cell, after[k], (z - span / 2) * cell]
       }
     }
-    console.log('Trough cells', JSON.stringify({ shifted, bedded, changed, probe, gullies, fans, toes, towers, notches,
+    // Use the lab's central differences. These counts describe the
+    // composed wall, before roads and other later terrain passes.
+    let aprons = 0, risers = 0
+    for (const k of probeBeds) {
+      const degrees = Math.atan(Math.sqrt(grade2(after, k, span)) / (2 * cell)) * 180 / Math.PI
+      if (degrees >= 35 && degrees <= 45) aprons++
+      if (degrees >= 65) risers++
+    }
+    console.log('Trough cells', JSON.stringify({ shifted, bedded, changed, probe, aprons, risers, gullies, fans, toes, towers, notches,
       tread: treads.length, width: 2 * radius * cell, fullTread, joined, example }))
   }
   return { record, print }
