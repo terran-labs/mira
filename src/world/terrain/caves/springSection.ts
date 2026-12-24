@@ -5,6 +5,8 @@ import { noise3, smoothMax } from './field'
 import type { CavernPlacement } from './cavernShape'
 
 export interface SpringSurvey {
+  /** The natural roof closes downstream of the surveyed portal. */
+  openApproach?: boolean
   /** Regional bedding in the longitudinal and transverse directions. */
   along: number
   across: number
@@ -239,6 +241,12 @@ export function springCut(
     const bed = height - s * rock.along - t * rock.across
     const rib = noise3(s * 0.39, t * 0.46, bed * 0.78, c.seed + 127)
     distance += 0.32 * rib * smoothstep(1.6, 0.5, Math.abs(distance))
+  }
+  // Continue the existing banks to daylight until the first deeply buried
+  // section. Cut only above the bed and leave the survey and low banks alone.
+  if (rock.openApproach && height > 3.5) {
+    const trench = smoothMax(section.bank + rise * 0.12, Math.max(section.end, s - c.portal), 0.9)
+    distance += Math.min(0, trench - distance) * smoothstep(3.5, 4.25, height)
   }
   return distance
 }
