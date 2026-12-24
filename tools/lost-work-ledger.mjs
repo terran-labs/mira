@@ -116,7 +116,7 @@ const backedUp = (w) => (w.unpushed || (!w.copied && (w.files || w.untracked)) ?
 
 /** Worktree rows from local-rescue.json, or null when it is missing, failing or older than `limit`. */
 export function worktreesFrom(rescue, now, limit = 2 * 3_600_000) {
-  const good = time(rescue?.goodAt ?? rescue?.at)
+  const good = time(rescue?.goodAt) // never its `at`: a tool that has only ever failed here writes that too, with no rows
   if (rescue?.version !== 1 || !good || now - good > limit) return null
   // A local branch at the commit a worktree is on is the same work, so the two have one row, the worktree's. One
   // with no branch checked out knows neither its name nor whether it may be pushed: that comes from the branch.
@@ -282,7 +282,7 @@ async function readRecord({ root, common, out, state, memory, start, noWalk }) {
     return [[there.filter((l) => !have.has(l)).length, 'on GitHub are newer than this checkout'], [here.filter((l) => !names.has(l.split('\t')[1])).length, 'are gone from GitHub and still count here']].filter(([n]) => n).map(([n, what]) => `${n} branches ${what}`).join(', and ')
   })
   const rescue = json(join(out, 'local-rescue.json')), collector = json(join(out, 'nexus-collector.json'))
-  const rescuedAt = time(rescue?.goodAt ?? rescue?.at) ?? 0
+  const rescuedAt = time(rescue?.goodAt) ?? 0
   const fromRescue = noWalk && rescuedAt < (memory.treesAt ?? 0) ? null : worktreesFrom(rescue, now, noWalk ? Infinity : undefined)
   // The week goes back from the page the rule started with, and stays there: a row never leaves by growing old.
   const listed = (w) => Math.max(w.newestCommit ?? 0, w.newestEdit ?? 0) > (start?.page ?? now) - WEEK
@@ -309,16 +309,16 @@ async function readRecord({ root, common, out, state, memory, start, noWalk }) {
   const record = { now, start, problems, threads: await threads, branches: await branches, beta: await beta, accounts: accountsFrom(json(join(state, 'provider-usage-history.json'))) }
   if (await behind) problems.push({ source: 'GitHub', text: `${await behind}. Run git fetch origin --prune, then this again.` })
   for (const [name, file] of [['The Nexus collector', collector], ['The local rescue', rescue]]) {
-    const good = time(file?.goodAt ?? file?.at)
+    const good = time(file?.goodAt)
     const [gone, unread] = [file?.notWorktrees, file?.unreadable].map((list) => (list ?? []).filter((w) => !shut(w.path ?? w)))
     if (gone.length) problems.push({ source: name, text: `Nobody can say what changed in these folders, their git link is gone: ${gone.map((w) => w.path ?? w).join(', ')}.` })
     if (unread.length) problems.push({ source: name, text: `These worktrees could not be read, so work in them is not on this page: ${unread.map((w) => `${w.path} (${w.why})`).join(', ')}.` })
     // What went wrong in a closed place names it, or the list's own mistake does.
     const names = file === rescue && (!places || /closed place/.test(file?.problem) || (file?.unreadable ?? []).some((w) => shut(w.path)))
     // How old the worktree check is has a line of its own on the page: it waits for a quiet Mac.
-    if (file && (!file.ok || (file !== rescue && now - good > 2 * 3_600_000))) problems.push({ source: name, text: `${name} last worked ${good ? `${age(now - good)} ago` : 'at an unknown time'}${names ? '. The reason names a closed place or the list of them, so it is only in the record.' : file.problem ? `: ${file.problem}` : '.'}` })
+    if (file && (!file.ok || (file !== rescue && now - good > 2 * 3_600_000))) problems.push({ source: name, text: `${name} ${good ? `last worked ${age(now - good)} ago` : 'has never worked here'}${names ? '. The reason names a closed place or the list of them, so it is only in the record.' : file.problem ? `: ${file.problem}` : '.'}` })
   }
-  const jobsFresh = collector?.version === 1 && now - time(collector.goodAt ?? collector.at) < 2 * 3_600_000
+  const jobsFresh = collector?.version === 1 && now - time(collector.goodAt) < 2 * 3_600_000
   record.jobs = jobsFresh ? collector.rows.map((j) => ({ ...j, endedAt: time(j.endedAt) })) : []
   const hidden = await part('the Nexus jobs that hid a failure', false, async () => readHidden(root, out))
   record.hidden = hidden?.rows ?? null

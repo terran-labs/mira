@@ -408,6 +408,10 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     const rescued = (...rows) => writeFileSync(join(out, 'local-rescue.json'), JSON.stringify({ version: 1, ok: true, at: ago(0), goodAt: ago(0), rows, unreadable: [{ path: '/wt/shut', why: 'index file corrupt' }] }))
     assert.equal((await ledger('--start')).status, 1); await ledger('--no-walk')
     assert.equal((await ledger('--start')).status, 1); assert.equal(existsSync(file), false)
+    // Bug: a rescue that had only ever failed here was taken for one that had just found nothing, and the start for good excused nothing.
+    writeFileSync(join(out, 'local-rescue.json'), JSON.stringify({ version: 1, ok: false, at: ago(0), goodAt: null, rows: [], problem: 'it broke' })); await ledger('--no-walk')
+    assert.match(readFileSync(join(out, 'ledger.html'), 'utf8'), /Worktrees have never been checked[\s\S]*The local rescue has never worked here: it broke/)
+    assert.equal((await ledger('--start')).status, 1); assert.equal(existsSync(file), false)
     // A worktree with no branch checked out has the issue of the local branch that holds its commit.
     // A commit whose change is on GitHub under another commit id is not on this disk only.
     const copy = { ...row(null, 30, { head: git('commit-tree', 'origin/fix/11-no-label^{tree}', '-p', 'main', '-m', 'the same change'), unpushed: 1, files: 0, lastCommitAt: ago(30) }), branch: 'keep/16-copy' }
