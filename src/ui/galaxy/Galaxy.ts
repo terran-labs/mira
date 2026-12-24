@@ -422,8 +422,15 @@ const SCENE_BOTTOM_SAMPLES = 96
  * air gives (the owner, 24 December 2026, #1057: "Make it look more like a photorealistic shadow
  * line and less like some kind of atmospheric ripple"). At 1 a world with Earth's air has a band
  * about 8 degrees either side of the line and an airless one under 1 degree. 0 is a hard line.
+ *
+ * What he saw: the night side's fill (lobby.nightSide) was ramped on its own against the sun
+ * angle and cut off just past the shadow line, with a bump added on the line. It was brighter
+ * than the first sunlight there, so the light rose to a ring on the line and fell to a dark ring
+ * beside it before climbing into day. In the shader the fill is now the floor that sunlight rises
+ * from, fading by the sunlight's own curve, and that curve and its slope are continuous: nothing
+ * in the planet's light may be shaped by the sun angle apart from the sunlight itself.
  */
-const twilight = defineParam({ id: 'lobby.twilight', label: 'Lobby planets: twilight width along the shadow line (0 hard)', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+const twilight = defineParam({ id: 'lobby.twilight', label: 'Lobby planets: twilight width (0 a hard line)', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 const siteGlow = defineParam({ id: 'lobby.siteGlow', label: 'Lobby planets: arrival site glow', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 0.33, min: 0, max: 1, step: 0.01 })
 const MAX = GALAXY_MAX
 const ZERO_VEC4 = new Float32Array(4)
@@ -1996,8 +2003,7 @@ uniform vec3 uLand[${MAX}], uSea[${MAX}];
 uniform vec4 uMapRotation[${MAX}];
 uniform vec4 uSite[${MAX}];         // xyz arrival pad in body coordinates, w brightness
 uniform vec4 uKind[${MAX}];         // x glow, y has map, z spin, w seed
-uniform float uNight;               // the night side's fill (lobby.nightSide; 0 none)
-uniform float uTwilight;            // the twilight band's width (lobby.twilight; 1 as the air's depth gives)
+uniform float uNight, uTwilight;    // the night side's fill (lobby.nightSide) and the twilight's width (lobby.twilight)
 uniform vec4 uAir[${MAX}];          // the limb's colour, and how deep the air is (0 none)
 uniform vec4 uLook[${MAX}];         // x cloud cover, y ground gloss, z night glow (1 lava, 2 glowcaps), w land share
 uniform vec3 uCloud[${MAX}];        // each world's cloud colour
@@ -2375,22 +2381,16 @@ void main() {
       // On a marched world the tufts carry the cloud: the flat deck gives way as they come in.
       cloud *= 1.0 - deckFade;
     }
-    // Light (#1057): one curve from day to night. Sunlight is Lambert's, with its edge rounded over a
-    // twilight band as wide as the world's air is deep (lobby.twilight): past the band on either side
-    // it is exactly the sun's cosine, or nothing. Airless, the band is only the sun's own width, so
-    // the shadow line is sharp. The curve and its slope are continuous, so the line has no crease.
+    // Light: one curve from day to night (#1057, the note on lobby.twilight above). Sunlight is
+    // Lambert's, its edge rounded over a twilight band as wide as the air is deep; airless, a sharp line.
     float facing = dot(shadeN, light), soft = 0.06 * min(airOf.w, 1.5);
     float band = (airOf.w > 0.0 ? 0.04 + 0.1 * min(airOf.w, 1.5) : 0.015) * uTwilight + 1e-4;
     float sunUp = (facing + soft) / (1.0 + soft);
     float day = sunUp >= band ? sunUp : (sunUp <= -band ? 0.0 : (sunUp + band) * (sunUp + band) / (4.0 * band));
     if (airOf.w > 0.0) day = pow(day, 0.85);
     day *= 1.0 - tuftShadow;
-    // The night side (lobby.nightSide): a soft cool fill from the camera's side, strongest where
-    // the surface faces the viewer, as starlight and light off the rest of the system would give.
-    // It is the floor that sunlight rises from, fading by the same curve as the sun comes up, and
-    // never a layer with a ramp of its own: ramped apart from the sun and cut off just past the
-    // shadow line, it was brighter than the first sunlight and drew a light ring along the line
-    // with a dark one beside it (the owner, 24 December 2026).
+    // The night side (lobby.nightSide): a cool fill from the camera's side, strongest where the
+    // surface faces the viewer. It fades only by the sunlight's own curve, never a ramp of its own.
     vec3 fill = vec3(0.72, 0.82, 1.0) * uNight * (0.3 + 0.7 * clamp(dot(normal, -ray), 0.0, 1.0)) * (1.0 - day);
     // Glints: water always, glassy or icy ground by its gloss. Lava is too rough to mirror the sun.
     float shine = wet * (uKind[found].x > 0.5 ? 0.0 : 0.55) + look.y * (1.0 - wet) * 0.8;
