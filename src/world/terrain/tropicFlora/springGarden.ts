@@ -4,7 +4,7 @@
  * the wet ground beside it. Every plant hangs from rock that is there and leaves the way in clear.
  */
 import { SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
-import { springBrow, springRoofAt } from '../caves/springBrow'
+import { springBrow, springHoldAt, springRoofAt } from '../caves/springBrow'
 import { fbm, rng, subSeed } from '../noise'
 import { HeightSampler } from '../sampler'
 import { distanceToPolyline } from '../raster'
@@ -55,16 +55,16 @@ export function buildSpringGarden(data: TerrainData): SpringPlant[] {
       for (let k = 0; k < 2; k++) {
         if (rand() > 0.35 + much * 1.6) continue
         // A little way in under the edge, each at its own depth, and never two on one line.
-        const back = rand() * 1.7, along = (rand() - 0.5) * 0.7
+        const back = 0.3 + rand() * 1.6, along = (rand() - 0.5) * 0.7
         const x = p.x - m.outX * back + m.outZ * along, z = p.z - m.outZ * back - m.outX * along
-        const roof = springRoofAt(data, c, x, z)
+        const roof = springHoldAt(data, c, x, z, 0.35)
         if (!roof) continue
         const free = Math.abs(p.side + along) < LANE ? roof.drop - LANE_HIGH : roof.drop * 0.94
         const length = Math.min(free, 1.3 + 6 * rand() ** 1.5 * (0.6 + much))
         if (length < 0.9) continue
         // A short one is a small one, not a long one pressed flat.
-        const vine = rand() < 0.36, scale = Math.min(1.25, Math.max(0.3, length / ROOT_LENGTH)) * (0.8 + 0.3 * rand())
-        put(vine ? 'spring-vine' : 'spring-roots', vine ? SPRING_VINE : SPRING_ROOTS, x, roof.y + 0.1, z, scale, length / (ROOT_LENGTH * scale))
+        const vine = rand() < 0.36, scale = Math.min(1.25, Math.max(0.3, length / ROOT_LENGTH)) * (0.8 + 0.3 * rand()), whole = length + roof.sink
+        put(vine ? 'spring-vine' : 'spring-roots', vine ? SPRING_VINE : SPRING_ROOTS, x, roof.y + roof.sink, z, scale, whole / (ROOT_LENGTH * scale))
       }
       // Ferns on the ledge above, thickest over the curtains.
       for (let k = 0; k < 2; k++) {

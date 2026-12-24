@@ -43,6 +43,28 @@ export function springRoofAt(data: TerrainData, c: CavernPlacement, x: number, z
   return undefined
 }
 
+/** Rock a hanging needs over it, and the steepest underside it holds to, metres down for each metre along. */
+const THICK = 1.7, STEEP = 1.3
+/** How far a hanging runs up past the rock's own face: the drawn rock strays this far from the solved one. */
+const ROOT = 0.6
+
+/**
+ * The underside that something `reach` metres wide can hang from, and the `sink`, how far it must run up into
+ * the rock for none of its top to show. Undefined at an edge or on the wall's face, where part of it would
+ * hang from air or stick to the wall like a claw.
+ */
+export function springHoldAt(data: TerrainData, c: CavernPlacement, x: number, z: number, reach: number): { y: number; drop: number; thick: number; sink: number } | undefined {
+  const roof = springRoofAt(data, c, x, z)
+  if (!roof || roof.thick < THICK) return undefined
+  let rise = 0
+  for (const [dx, dz] of [[reach, 0], [-reach, 0], [0, reach], [0, -reach]]) {
+    const near = springRoofAt(data, c, x + dx, z + dz)
+    if (!near) return undefined
+    rise = Math.max(rise, Math.abs(near.y - roof.y))
+  }
+  return rise > STEEP * reach ? undefined : { ...roof, sink: Math.min(rise + ROOT, roof.thick - 0.3) }
+}
+
 /** The brow from one side of the mouth to the other, a point every `step` metres. Gaps are where there is no roof. */
 export function springBrow(data: TerrainData, c: CavernPlacement, step = 0.7): BrowPoint[] {
   const m = c.mouths?.[0], brow: BrowPoint[] = []

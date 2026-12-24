@@ -139,6 +139,8 @@ export interface SpringMarks {
   film: readonly [r: number, g: number, b: number, amount: number]
   streak: readonly [r: number, g: number, b: number, amount: number]
   dry: readonly [r: number, g: number, b: number, amount: number]
+  /** What the rock itself turns to past the door, where it does not stay the hill's own colour. */
+  deep?: readonly [r: number, g: number, b: number, amount: number]
   /** How much more of the wall runs with water than on Alpine, how strongly broken its stone is close up, and how glossy the film is. */
   spread: number
   grit: number
@@ -149,13 +151,14 @@ export const SPRING_MARKS: Readonly<Record<number, SpringMarks>> = {
   // Fire: black glassy film, sulphur beside it, white silica.
   0: { film: [0.42, 0.36, 0.33, 0.6], streak: [1.9, 1.5, 0.34, 0.6], dry: [1.1, 1.06, 0.98, 0.45], spread: 0, grit: 0.3, gloss: 0.85 },
   // Desert: dark varnish and salt.
-  1: { film: [0.42, 0.33, 0.27, 0.72], streak: [0.78, 0.5, 0.34, 0.5], dry: [1.16, 1.12, 1.04, 0.62], spread: 0, grit: 0.35, gloss: 0.7 },
+  1: { film: [0.42, 0.33, 0.27, 0.72], streak: [0.78, 0.5, 0.34, 0.5], dry: [1.1, 1.05, 0.97, 0.46], spread: 0, grit: 0.35, gloss: 0.7 },
   // Alpine: a dark film, thin rust where the iron comes out, pale lime.
   2: { film: [0.4, 0.39, 0.34, 0.72], streak: [1.28, 0.8, 0.48, 0.62], dry: [1.02, 0.99, 0.92, 0.5], spread: 0, grit: 0, gloss: 0.85 },
   // Tropic: black-green algae wherever it is wet, bright moss beside it, grey lichen.
   3: { film: [0.24, 0.34, 0.16, 0.84], streak: [0.52, 0.86, 0.18, 0.86], dry: [0.92, 0.97, 0.84, 0.4], spread: 0.2, grit: 0.55, gloss: 0.8 },
-  // Ice: the water froze as it ran. Clear blue ice, then rime.
-  4: { film: [0.46, 0.8, 1.1, 0.82], streak: [0.8, 1.05, 1.24, 0.6], dry: [1.1, 1.14, 1.2, 0.7], spread: 0.24, grit: 0.2, gloss: 1 },
+  // Ice: the water froze as it ran. Clear blue ice, then rime, and past the door old blue ice: snow-pale
+  // rock in there threw back so much of the day that a shallow cave read as a lit wall.
+  4: { film: [0.46, 0.8, 1.1, 0.82], streak: [0.8, 1.05, 1.24, 0.6], dry: [1.1, 1.14, 1.2, 0.7], deep: [0.1, 0.27, 0.44, 0.94], spread: 0.24, grit: 0.2, gloss: 1 },
   // Obsidian: teal copper on black.
   5: { film: [0.4, 0.4, 0.48, 0.7], streak: [0.4, 1.3, 1.1, 0.55], dry: [0.86, 1.0, 1.04, 0.35], spread: 0, grit: 0.25, gloss: 1 },
   // Badlands: desert varnish over red beds, and gypsum.
@@ -165,15 +168,17 @@ export const SPRING_MARKS: Readonly<Record<number, SpringMarks>> = {
   // Mars: dark brine and pale salts.
   9: { film: [0.36, 0.28, 0.26, 0.72], streak: [1.24, 0.66, 0.42, 0.4], dry: [1.16, 1.06, 0.98, 0.62], spread: 0, grit: 0.3, gloss: 0.6 },
 }
-const marks = { film: new Vector4(), streak: new Vector4(), dry: new Vector4(), more: new Vector3() }
+const marks = { film: new Vector4(), streak: new Vector4(), dry: new Vector4(), deep: new Vector4(), more: new Vector3() }
 const filmU: N = uniform(marks.film).setGroup(renderGroup)
 const streakU: N = uniform(marks.streak).setGroup(renderGroup)
 const dryU: N = uniform(marks.dry).setGroup(renderGroup)
+const deepU: N = uniform(marks.deep).setGroup(renderGroup)
 const moreU: N = uniform(marks.more).setGroup(renderGroup)
 /** Take a world's marks (material.ts, with the rest of its palette). */
 export function setSpringMarks(look: number): void {
   const m = SPRING_MARKS[look] ?? { film: [1, 1, 1, 0], streak: [1, 1, 1, 0], dry: [1, 1, 1, 0], spread: 0, grit: 0, gloss: 0 } as SpringMarks
   marks.film.set(...m.film); marks.streak.set(...m.streak); marks.dry.set(...m.dry)
+  marks.deep.set(...(m.deep ?? [1, 1, 1, 0]))
   marks.more.set(m.spread, m.grit, m.gloss)
 }
 
@@ -208,6 +213,7 @@ export const springMarksAt = (stone: N, p: N, threshold: N, own: N, steep: N): N
     rock.assign(mix(rock, streakU.xyz.mul(lum), streak.mul(streakU.w).mul(there)))
     rock.assign(mix(rock, dryU.xyz.mul(lum.mul(0.7).add(0.3)), dry.mul(dryU.w).mul(there)))
     rock.assign(mix(rock, filmU.xyz.mul(lum), film.mul(filmU.w).mul(there)))
+    rock.assign(mix(rock, deepU.xyz.mul(rock.dot(vec3(0.2126, 0.7152, 0.0722))), smoothstep(-1.5, 4.5, t).mul(deepU.w).mul(on)))
     out.assign(vec4(rock, smoothstep(0.3, 0.7, run).mul(moreU.z).mul(there)))
   })
   return out

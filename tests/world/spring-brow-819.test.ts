@@ -34,8 +34,9 @@ function holds(data: TerrainData, hung: readonly { x: number; y: number; z: numb
   expect(caves.length).toBeGreaterThan(0)
   expect(hung.length).toBeGreaterThan(0)
   for (const p of hung) {
-    const c = caves.reduce((a, b) => Math.hypot(a.mouths[0].x - p.x, a.mouths[0].z - p.z) < Math.hypot(b.mouths[0].x - p.x, b.mouths[0].z - p.z) ? a : b)
-    const m = c.mouths[0], roof = springRoofAt(data, c, p.x, p.z)
+    const far = (c: (typeof caves)[number]) => Math.hypot(c.mouths![0].x - p.x, c.mouths![0].z - p.z)
+    const c = caves.reduce((a, b) => far(a) < far(b) ? a : b)
+    const m = c.mouths![0], roof = springRoofAt(data, c, p.x, p.z)
     expect(roof, `nothing over ${p.x} ${p.z}`).toBeDefined()
     expect(p.y).toBeGreaterThanOrEqual(roof!.y)
     expect(p.y - roof!.y).toBeLessThan(roof!.thick)
