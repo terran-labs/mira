@@ -1048,6 +1048,36 @@ export class Rey extends Vehicle {
     }
   }
 
+  private lastLook?: Vehicle
+  private lookedAt = -Infinity
+  /** Prefer a new arrival to staring at the same neighbour. Use the drawn
+   * positions so a remote rider can still be interesting while physics sleeps. */
+  private readonly lookAside = (out: THREE.Vector3, now: number): boolean => {
+    const p = this.object.position, wrap = this.terrain.wrapSize ?? 0
+    const right = this.tmpRight.set(1, 0, 0).applyQuaternion(this.object.quaternion)
+    const front = this.tmpFwd.set(0, 0, -1).applyQuaternion(this.object.quaternion)
+    let best = 0, chosen: Vehicle | undefined
+    for (const v of activeVehicles) {
+      if (v === this || !v.object.visible || v.object.parent !== this.object.parent) continue
+      const q = v.object.position
+      const x = wrap > 0 ? wrapDelta(p.x, q.x, wrap) : q.x - p.x
+      const z = wrap > 0 ? wrapDelta(p.z, q.z, wrap) : q.z - p.z
+      const d = x * x + z * z + (q.y - p.y) ** 2
+      const ahead = x * front.x + z * front.z
+      if (!(d > 0 && d < 144) || ahead < -.32 * Math.sqrt(d)) continue
+      const interest = v === this.lastLook ? THREE.MathUtils.smoothstep(now - this.lookedAt, 4, 12) : 1
+      const score = interest / (1 + d)
+      if (score <= best) continue
+      best = score
+      chosen = v
+      out.set(x * right.x + z * right.z, q.y - p.y, -ahead)
+    }
+    if (!chosen) return false
+    this.lastLook = chosen
+    this.lookedAt = now
+    return true
+  }
+
   override update(dt: number, alpha: number): void {
     this.liveDetail = true
     try {
@@ -1080,6 +1110,8 @@ export class Rey extends Vehicle {
     const near = this.hoverboard.detail === 0
     const pose: ReyPoseInput = {
       dt,
+      riderName: this.name,
+      lookAside: this.lookAside,
       speed: horizSpd,
       forwardSpeed: fwdSpd,
       lateralSpeed: latSpd,
@@ -1105,11 +1137,8 @@ export class Rey extends Vehicle {
     this.rig.update(pose)
     // Follow the eye midpoint through a crouch or glide. The camera retains chassis
     // aim so the neck can turn toward the tow without steering the player's view.
-    const { head, torso, pelvis } = this.rig
-    this.ridePosition.position.set(0, 0.255, -0.14)
-      .applyQuaternion(head.quaternion).add(head.position)
-      .applyQuaternion(torso.quaternion).add(torso.position)
-      .applyQuaternion(pelvis.quaternion).add(pelvis.position)
+    const eye = this.ridePosition.position.set(0, .255, -.14)
+    this.object.worldToLocal(this.rig.head.localToWorld(eye))
     this.resetMotion = false
   }
 

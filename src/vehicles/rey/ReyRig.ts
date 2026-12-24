@@ -1,10 +1,11 @@
 import * as T from 'three/webgpu'
+import { ReySkeleton } from './skeleton'
 import { retire } from '../../core/retire'
 import { DEFAULT_TRIM } from '../../../shared/protocol'
 import type { ReyDetail } from './detail'
 import { ReyDrape } from './drape'
 import { ReyMotion, type ReyMotionInput } from './motion'
-import { pickReyEnergyHex } from './params'
+import { pickReyEnergyHex, reyEyeMotion } from './params'
 import { buildSculpt } from './sculpt'
 
 export interface ReyPoseInput extends ReyMotionInput {
@@ -33,39 +34,8 @@ export interface ReyPoseInput extends ReyMotionInput {
   readonly crouch: number
 }
 
-function joint(parent: T.Object3D, name: string, x: number, y: number, z: number): T.Group {
-  const node = new T.Group()
-  node.name = name
-  node.position.set(x, y, z)
-  parent.add(node)
-  return node
-}
-
-function leg(parent: T.Group, side: -1 | 1) {
-  const hip = joint(parent, 'rey-hip', side * 0.115, -0.05, 0)
-  const knee = joint(hip, 'rey-knee', 0, -0.38, 0)
-  const ankle = joint(knee, 'rey-ankle', 0, -0.36, 0)
-  return { hip, knee, ankle }
-}
-
-function arm(parent: T.Group, side: -1 | 1) {
-  const shoulder = joint(parent, 'rey-shoulder', side * 0.23, 0.38, 0.005)
-  const elbow = joint(shoulder, 'rey-elbow', 0, -0.26, 0)
-  return { shoulder, elbow }
-}
-
 /** One skeleton and contact history survive changes in distance and camera. */
-export class ReyRig {
-  readonly object = new T.Group()
-  readonly boardAnchor = joint(this.object, 'rey-board-anchor', 0, -0.88, 0)
-  readonly pelvis = joint(this.object, 'rey-pelvis', 0, -0.02, 0)
-  readonly torso = joint(this.pelvis, 'rey-torso', 0, 0.08, 0)
-  readonly head = joint(this.torso, 'rey-head', 0, 0.52, 0.005)
-  readonly leftLeg = leg(this.pelvis, -1)
-  readonly rightLeg = leg(this.pelvis, 1)
-  readonly leftArm = arm(this.torso, -1)
-  readonly rightArm = arm(this.torso, 1)
-
+export class ReyRig extends ReySkeleton {
   private readonly motion = new ReyMotion()
   private readonly views: { sculpt: ReturnType<typeof buildSculpt>; drape?: ReyDrape }[]
   private level: ReyDetail = 0
@@ -79,6 +49,7 @@ export class ReyRig {
   }
 
   constructor() {
+    super()
     this.object.name = 'rey-rig'
     this.head.userData.hideInRide = true
     this.views = ([0, 1, 2] as const).map(level => {
@@ -116,7 +87,7 @@ export class ReyRig {
     sculpt.update(this.lastPose?.boardBlend)
     if (this.lastPose && drape) {
       if (previousDrape) drape.copyMotionFrom(previousDrape)
-      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather, this.transferTail)
+      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather)
     }
   }
 
@@ -157,17 +128,18 @@ export class ReyRig {
     this.motion.update(p, this)
     const { sculpt, drape } = this.views[this.level]
     const boardBlend = Number.isFinite(p.boardBlend) ? p.boardBlend : 0
-    sculpt.update(boardBlend)
-    if (this.transferGather > 0 || this.transferTail > 0) {
+    sculpt.update(boardBlend, this.level === 0 && reyEyeMotion.value ? this.motion.eyes : undefined)
+    if (this.transferGather > 0 || this.transferTail !== 0) {
       // Ease the cloth and tail back to their live shapes after an interrupted exit.
       const dt = Number.isFinite(p.dt) && p.dt > 0 ? p.dt : 0
       const decay = Math.exp(-10 * dt)
       this.transferGather *= decay
       this.transferTail *= decay
       if (this.transferGather < .005) this.transferGather = 0
-      if (this.transferTail < .005) this.transferTail = 0
+      if (Math.abs(this.transferTail) < .005) this.transferTail = 0
     }
-    drape?.update(p, this.transferGather, this.transferTail)
+    this.tail.update(p, this.transferTail)
+    drape?.update(p, this.transferGather)
   }
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */
@@ -181,7 +153,8 @@ export class ReyRig {
     this.transferTail = safeTail
     this.transferPose.dt = safeDt
     this.transferPose.reset = safeDt === 0
-    drape?.update(this.transferPose, safeGather, safeTail)
+    this.tail.update(this.transferPose, safeTail, true)
+    drape?.update(this.transferPose, safeGather)
   }
 
   get triangles(): number {
@@ -202,6 +175,7 @@ export class ReyRig {
       sculpt.dispose()
     }
     this.object.removeFromParent()
+    this.skeleton.dispose()
     retire(this.object)
   }
 }

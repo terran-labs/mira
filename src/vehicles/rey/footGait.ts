@@ -1,5 +1,5 @@
 import { Quaternion, Vector3 } from 'three/webgpu'
-import { REY_REST_HEIGHT, reyGaitLift, reyGaitStep, reyWalkSpeed } from './params'
+import { REY_REST_HEIGHT, reyGaitLift, reyGaitStep, reyWalkSpeed, reyRunAt } from './params'
 
 export interface ReyGroundContact {
   readonly point: Vector3
@@ -79,6 +79,9 @@ export class ReyFootGait {
   private cycle = 0
   private ready = false
   private moving = false
+  running = false
+  runBlend = 0
+  private pace = 0
   private hadTerrainProbe = false
   private sideways = 0
   private readonly previous = new Vector3()
@@ -104,6 +107,8 @@ export class ReyFootGait {
     this.ready = false
     this.rootStep.set(0, 0, 0)
     this.moving = false
+    this.running = false
+    this.runBlend = this.pace = 0
     this.uphillSwing = undefined
     this.uphillCarry = 0
     this.recoveringUphill = false
@@ -147,9 +152,7 @@ export class ReyFootGait {
     const stance = phase < duty
     // A footfall is a boot that swung and has now come down: not a boot that was already
     // standing when the walk began, and not one every frame it stays down.
-    let landed = false
     if (!stance) foot.swung = true
-    else if (foot.swung) { foot.swung = false; this.footfalls++; landed = true }
     const wrapped = phase < foot.phase
     foot.phase = phase
     // A lower speed can widen nominal stance. Only a new cycle can replant an early release.
@@ -168,16 +171,12 @@ export class ReyFootGait {
     const along = supporting ? foot.takeoffRear : rear + (front - rear) * smooth(u)
     const hasSurface = this.sample(foot, root, rotation, along, probe)
     foot.sole.point.copy(this.terrain.point)
-    if (landed) {
-      this.footfall.point.copy(this.terrain.point)
-      this.footfall.facing.copy(this.forward)
-      this.footfall.side = foot.side
-    }
     if (takeoff === undefined) {
       foot.sole.normal.copy(this.terrain.normal)
       foot.facing.copy(this.forward)
     }
     foot.planted = supporting && !foot.stance && hasSurface
+    if (foot.planted && foot.swung) this.land(foot)
     foot.stance = stance
     if (!foot.planted) {
       const lift = supporting ? 0.035 : liftHeight * Math.sin(Math.PI * u)
@@ -191,6 +190,15 @@ export class ReyFootGait {
       foot.sole.normal.lerp(this.terrain.normal, blend).normalize()
       foot.facing.lerp(this.forward, blend).normalize()
     }
+  }
+
+  private land(foot: ReyGaitFoot): void {
+    foot.swung = false
+    this.footfalls++
+    this.footfall.point.copy(foot.sole.point)
+    this.footfall.facing.copy(foot.facing)
+    this.footfall.side = foot.side
+    this.running = this.pace >= reyRunAt.value * (this.running ? .84 : 1)
   }
 
   private settle(foot: ReyGaitFoot, root: Vector3, rotation: Quaternion, dt: number, snap: boolean, probe?: ReyTerrainProbe): void {
@@ -376,13 +384,7 @@ export class ReyFootGait {
     foot.planted = landed
     // The uphill handoff plants its own feet and never reaches stepFoot: count its landings here,
     // or a slow climb is silent and leaves no prints.
-    if (landed) {
-      foot.swung = false; this.footfalls++
-      // Where it landed, for the print (#887): the sole the handoff has just planted.
-      this.footfall.point.copy(foot.sole.point)
-      this.footfall.facing.copy(this.forward)
-      this.footfall.side = foot.side
-    }
+    if (landed) this.land(foot)
     if (landed && continueWalking && probe && this.climbGrade(foot) > 0.25
       && this.startUphillSwing(foot, root, rotation, probe, false, nextLift)) return
     // Use the contacts we still have when the slope ends or the planned touchdown misses.
@@ -420,6 +422,12 @@ export class ReyFootGait {
       this.revalidatePlant(this.right, root.y, probe)
     }
     this.hadTerrainProbe = probe !== undefined
+    this.pace = speed
+    if (reseat) {
+      this.running = speed >= reyRunAt.value
+      this.runBlend = Number(this.running)
+    }
+    this.runBlend += (Number(this.running) - this.runBlend) * (1 - Math.exp(-12 * dt))
 
     if (speed < 0.22 && travel <= dt * 0.22) {
       this.moving = false
@@ -427,15 +435,18 @@ export class ReyFootGait {
       this.uphillCarry = 0
       this.settle(this.left, root, rotation, dt, reseat, probe)
       this.settle(this.right, root, rotation, dt, reseat, probe)
+      if (this.left.planted && this.right.planted) this.running = false
       return
     }
-    const run = Math.min(1, speed / Math.max(1, reyWalkSpeed.value))
-    const maxCadence = 5.8 - run * 1.5
+    // Reach depends on actual travel even before the first touchdown. Using
+    // walk cadence here can seed a second, unreachable plant behind a climb.
+    const pace = Math.min(1, speed / Math.max(1, reyWalkSpeed.value))
+    const maxCadence = 5.8 - pace * 1.5
     const cycleLength = 2 * Math.max(reyGaitStep.value, speed / maxCadence)
     this.sideways = Math.min(1, Math.abs(this.forward.x * this.direction.z - this.forward.z * this.direction.x))
-    const span = Math.min(SUPPORT_TRAVEL - this.sideways * 0.08, cycleLength * 0.54)
+    const span = Math.min(SUPPORT_TRAVEL - this.sideways * 0.08, cycleLength * (.54 - .16 * this.runBlend))
     const duty = span / cycleLength
-    const lift = reyGaitLift.value * (0.7 + 0.75 * run)
+    const lift = reyGaitLift.value * (.7 + pace * .75 + this.runBlend * .24)
     const slowWalk = speed <= reyWalkSpeed.value * 0.55
     if (this.uphillSwing) {
       if (this.uphillDirection.dot(this.direction) < 0 && (this.left.planted || this.right.planted)) {

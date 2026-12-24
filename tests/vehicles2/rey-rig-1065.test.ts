@@ -1,0 +1,97 @@
+import { expect, it, onTestFinished } from 'vitest'
+import * as T from 'three/webgpu'
+import { ReyRig, type ReyPoseInput } from '../../src/vehicles/rey/ReyRig'
+import { REY_REST_HEIGHT, reyRunAt } from '../../src/vehicles/rey/params'
+import { ReyFootGait, type ReyTerrainProbe } from '../../src/vehicles/rey/footGait'
+
+const slope: ReyTerrainProbe = (x, z, _, hit) => {
+  hit.point.set(x, .19 * x - .12 * z, z)
+  hit.normal.set(-.19, 1, .12).normalize()
+  return true
+}
+const pose: ReyPoseInput = {
+  dt: 1 / 60, speed: 0, forwardSpeed: 0, lateralSpeed: 0, verticalSpeed: 0,
+  grounded: true, steer: 0, boardBlend: 0, bankRad: 0, glideBlend: 0, towed: false, crouch: 0,
+  terrain: slope,
+}
+function fixture() {
+  const rig = new ReyRig()
+  rig.object.position.y = REY_REST_HEIGHT
+  onTestFinished(() => rig.dispose())
+  return rig
+}
+
+it.each([0, 1, 2] as const)('keeps the skin attached with valid weights at detail %i', level => {
+  const rig = fixture()
+  rig.setDetail(level)
+  rig.update({ ...pose, attention: new T.Vector3(4, 2, 1), reset: true })
+  rig.object.updateMatrixWorld(true)
+  // Include the cloth and tail, which have their own draw at the two closer distances.
+  expect(rig.triangles).toBeLessThanOrEqual([8000, 1750, 500][level])
+  const mixed = new Set<T.Bone>()
+  const v = new T.Vector3()
+  rig.object.traverseVisible(mesh => {
+    if (!(mesh instanceof T.SkinnedMesh)) return
+    const { skinIndex, skinWeight, position } = mesh.geometry.attributes
+    for (let i = 0; i < position.count; i++) {
+      let sum = 0
+      for (let j = 0; j < 4; j++) {
+        const bone = mesh.skeleton.bones[skinIndex.getComponent(i, j)]
+        const weight = skinWeight.getComponent(i, j)
+        if (!bone || !(weight >= 0 && weight <= 1)) throw Error('Invalid bone influence')
+        if (weight > 0 && weight < 1) mixed.add(bone)
+        sum += weight
+      }
+      mesh.getVertexPosition(i, v)
+      if (!(Math.abs(sum - 1) < 1e-6 && Number.isFinite(v.lengthSq()))) throw Error('Detached skin vertex')
+    }
+  })
+  const joints = [rig.back, rig.chest, rig.neck, rig.nape, rig.leftLeg.hip, rig.rightLeg.hip,
+    rig.leftArm.shoulder, rig.rightArm.shoulder, rig.leftLeg.knee, rig.rightLeg.knee]
+  for (const joint of joints) expect(mixed.has(joint), joint.name).toBe(true)
+})
+
+it('changes gait on a real touchdown while a planted boot stays fixed on a turning slope', () => {
+  const gait = new ReyFootGait()
+  const root = new T.Vector3(0, REY_REST_HEIGHT, 0), rotation = new T.Quaternion()
+  const feet = [gait.left, gait.right]
+  let changes = 0, supports = 0
+  for (let frame = 0; frame < 240; frame++) {
+    const speed = frame < 60 || frame >= 160 ? reyRunAt.value * .5 : reyRunAt.value * 1.25
+    rotation.setFromAxisAngle(new T.Vector3(0, 1, 0), frame * .009)
+    root.add(new T.Vector3(0, 0, -speed * pose.dt).applyQuaternion(rotation))
+    root.y = REY_REST_HEIGHT + .19 * root.x - .12 * root.z
+    const before = feet.map(f => f.planted && f.sole.point.clone())
+    const count = gait.footfalls, run = gait.running
+    gait.update(pose.dt, speed, root, rotation, slope, speed, 0)
+    if (gait.running !== run) {
+      expect(gait.footfalls).toBeGreaterThan(count)
+      changes++
+    }
+    feet.forEach((foot, i) => {
+      const contact = before[i]
+      if (!foot.planted || !contact) return
+      expect(foot.sole.point.distanceTo(contact)).toBeLessThan(1e-6)
+      supports++
+    })
+  }
+  expect(changes).toBe(2)
+  expect(supports).toBeGreaterThan(0)
+})
+
+it('holds a world target as both neck joints follow, without dragging either sole', () => {
+  const rig = fixture()
+  rig.update({ ...pose, reset: true })
+  const legs = [rig.leftLeg, rig.rightLeg]
+  const sole = (leg: typeof rig.leftLeg) => leg.ankle.localToWorld(new T.Vector3(0, -.109, -.039))
+  const feet = legs.map(sole)
+  const attention = new T.Vector3(5, 2, -3)
+  for (let frame = 0; frame < 90; frame++) {
+    rig.update({ ...pose, attention })
+    legs.forEach((leg, i) => expect(sole(leg).distanceTo(feet[i])).toBeLessThan(.0001))
+  }
+  for (const bone of [rig.chest, rig.neck, rig.nape, rig.head]) expect(Math.abs(bone.rotation.y)).toBeGreaterThan(.01)
+  const look = new T.Vector3(0, 0, -1).applyQuaternion(rig.head.getWorldQuaternion(new T.Quaternion()))
+  const direction = attention.sub(rig.head.localToWorld(new T.Vector3(0, .255, -.14))).normalize()
+  expect(look.dot(direction)).toBeGreaterThan(.98)
+})
