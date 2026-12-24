@@ -41,7 +41,7 @@ type Level = 0 | 1 | 2
  */
 export class GameJet {
   readonly object = new THREE.Group()
-  readonly design = JET_AIRFRAMES[jetAirframe.value] ?? JET_AIRFRAMES[0]
+  readonly design: typeof JET_AIRFRAMES[number]
   /** Uniform scale from the design to jet.length (./size.ts), applied to the whole model. */
   readonly size = jetScale()
   /** The pilot's eye in the jet's frame, at this size. Known without building the close model. */
@@ -71,15 +71,18 @@ export class GameJet {
   /** The controls as the petals, collars and plume follow them: critically damped (jet.vectorEase). */
   private readonly steered = new THREE.Vector3()
   private readonly steering: [Eased, Eased, Eased] = [{ x: 0, v: 0 }, { x: 0, v: 0 }, { x: 0, v: 0 }]
-  private body: THREE.ColorRepresentation = this.design.paint
-  private accent: THREE.ColorRepresentation = this.design.accent
+  private body: THREE.ColorRepresentation
+  private accent: THREE.ColorRepresentation
   /** The trim colour (issue 529), once one is given; the models keep their own until then. */
   private trim?: THREE.ColorRepresentation
   private detachDetail = () => {}
   private attached = false
   private portPushZero = false
 
-  constructor(private readonly owner?: { readonly isLocal: boolean }) {
+  constructor(private readonly owner?: { readonly isLocal: boolean }, airframe = jetAirframe.value) {
+    this.design = JET_AIRFRAMES[airframe] ?? JET_AIRFRAMES[0]
+    this.body = this.design.paint
+    this.accent = this.design.accent
     this.object.scale.setScalar(this.size)
     this.plume.setColor(this.accent)
     this.object.add(this.plume.mesh)

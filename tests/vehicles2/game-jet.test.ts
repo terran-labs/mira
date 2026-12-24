@@ -11,9 +11,7 @@ import { roleOf } from '../../src/vehicles/skins/showroom'
 
 const airframes = jetAirframe.def.choices!
 function buildJet(choice: number): GameJet {
-  const saved = jetAirframe.value
-  jetAirframe.value = choice
-  try { return new GameJet() } finally { jetAirframe.value = saved }
+  return new GameJet(undefined, choice)
 }
 
 function visibleCost(root: THREE.Object3D) {
