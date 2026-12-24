@@ -129,7 +129,8 @@ it.each([false,true])('folds the heron neck and trails its legs in flight (mobil
 it.each([false,true])('moves the capybara perch with its back and keeps the nose above water (mobile %s)',mobile => {
   const ctx = sample(mobile)
   const {model,root} = buildCapybara(ctx)
-  const check = rig(ctx,root,[9000,2400,500],11)
+  // Four three-bone legs, a rolling back in three parts, neck, head, two ears and lids.
+  const check = rig(ctx,root,[9000,2400,500],20)
   const rest = {headYaw:0,headPitch:0,blink:0,stride:0,gait:0,loaf:0,float:0,side:0}
   const point = new THREE.Vector3()
   model.pose(rest,0)
