@@ -1248,7 +1248,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           if (packed) bed.assign(packed.x)
           const through = bed.fract().toVar()
           const edge: GroundNode = packed ? min(through, float(1).sub(through)).mul(packed.y) : min(through, float(1).sub(through))
-          const line = bed.add(0.5).floor().toVar(), bears = sin(line.mul(3.7).add(1.1))
+          const nearest = bed.add(0.5).floor(), line = core ? nearest.toVar() : nearest, bears = sin(line.mul(3.7).add(1.1))
           // At the old share the threads were the longest lines left on a cliff of broken beds (#898).
           const seam = core ? smoothstep(0.55, 0.97, bears) : smoothstep(0.25, 0.9, bears)
           const exposed = smoothstep(-0.22, 0.48, big.mul(0.55).add(mid.mul(0.45)))
