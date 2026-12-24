@@ -70,10 +70,11 @@ export const WATER_RENDER_ORDER = -2
 
 /**
  * The open leads' water (#892): the sea's own surface on a separate material, masked to the leads
- * (seaIce.ts seaLeadOpen), calm. Its own instance, so the ocean's material is never changed.
+ * (seaIce.ts seaLeadOpen), still (no swell or surf in its graph, so it binds five fewer uniform
+ * buffers than the sea). Its own instance, so the ocean's material is never changed.
  */
 export function createLeadWater(): ReturnType<typeof createWaterSurface> {
-  const water = createWaterSurface('sea')
+  const water = createWaterSurface('sea', false, false, true)
   water.material.name = 'sea-lead-water'
   water.material.maskNode = seaLeadOpen(positionWorld.xz)
   water.setWaveSource(() => liquidWaves(LEAD_BODY))

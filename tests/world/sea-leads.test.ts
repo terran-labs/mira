@@ -110,10 +110,13 @@ describe('what you drive on and where the water is agree', () => {
 describe('great leads and floe basins (#1019)', () => {
   it('every shape has a kind, great leads and basins are planned on the test worlds, and great leads are long', () => {
     let great = 0, basins = 0
+    const perSeed: string[] = []
     for (const seed of SEEDS) {
       const { data, sea } = glacial(seed)
       const plan = planLeads(data, sea, options())
       expect(plan.kinds.length).toBe(plan.shapes.length - 1)
+      // Reported, not asserted: the counts are tuning (sea.leads.greatCount, sea.floes.basins).
+      perSeed.push(`seed ${seed}: ${plan.kinds.filter(k => k === LEAD_KIND.great).length} great leads, ${plan.kinds.filter(k => k === LEAD_KIND.basin).length} basins`)
       for (let s = 0; s < plan.kinds.length; s++) {
         const k = plan.kinds[s]
         if (k === LEAD_KIND.great) {
@@ -125,6 +128,7 @@ describe('great leads and floe basins (#1019)', () => {
         if (k === LEAD_KIND.basin) basins++
       }
     }
+    console.info(`great leads and basins per seed:\n${perSeed.join('\n')}`)
     expect(great).toBeGreaterThan(0)
     expect(basins).toBeGreaterThan(0)
   })
