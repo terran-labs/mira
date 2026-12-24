@@ -25,6 +25,10 @@
  * largest move of each pass whether that cell lies under a cavern's roof: a move that does is a
  * tunnel under a hill and no pit, and the placer's check should not have turned on it.
  *
+ * Last it names every road that passes within 40 m of the point: its place in the road list, its
+ * kind and what it arrives at, the road's own height there, the ground the roads pass found and
+ * the ground now. That is how a cutting found on a map gets a name (which road, how deep).
+ *
  * Roads that arrive are always on (the check only exists with them). It runs the core pass list
  * (defaultPasses), which is what every kind builds from today. A report, not a check.
  */
@@ -104,7 +108,15 @@ function probe(name: string, data: TerrainData): void {
   last = heights.slice()
 }
 
-const passes = defaultPasses().map(pass => ({ name: pass.name, run(data: TerrainData) { pass.run(data); probe(pass.name, data) } }))
+let beforeRoads: Float32Array | null = null
+const passes = defaultPasses().map(pass => ({
+  name: pass.name,
+  run(data: TerrainData) {
+    if (pass.name === 'roads') beforeRoads = data.heights.slice()
+    pass.run(data)
+    probe(pass.name, data)
+  },
+}))
 const world = generateTerrain(seed, { ...currentTerrainSettings(), roadArrivals: 1 }, { passes })
 console.log(`${kind} seed ${seed}, ground within ${reach.toFixed(0)} m of x ${Math.round(at[0])} z ${Math.round(at[1])}${summit ? ` (the summit place: ${world.roadSummit?.where}${world.roadSummit?.refused ? ', refused' : ''})` : ''}, after each pass (moves are against the pass before):`)
 console.table(rows)
@@ -133,3 +145,20 @@ if (verdicts.length) {
   console.log('Each pass\'s largest and nearest move: under a cavern roof (the flood reads hillsideKept there) or a real change to the ground:')
   console.table(verdicts)
 }
+// Which roads pass the point, and how deep each one cut or filled there.
+const near = world.roads.map((road, index) => {
+  let best = Infinity, bestPoint = road.points[0]
+  for (const p of road.points) {
+    const d = Math.hypot(p.x - at[0], p.z - at[1])
+    if (d < best) { best = d; bestPoint = p }
+  }
+  const k = Math.round((bestPoint.z + half) / world.cell) * n + Math.round((bestPoint.x + half) / world.cell)
+  const found = beforeRoads ? beforeRoads[k] : NaN
+  return {
+    road: index, kind: road.kind, arrives: road.arrives ?? '', surface: road.surface ?? '', metresOff: Math.round(best),
+    x: Math.round(bestPoint.x), z: Math.round(bestPoint.z), roadY: +bestPoint.y.toFixed(1),
+    groundBeforeRoads: +found.toFixed(1), groundNow: +world.heights[k].toFixed(1), cutM: +(found - bestPoint.y).toFixed(1),
+  }
+}).filter(r => r.metresOff <= 40).sort((p, q) => p.metresOff - q.metresOff)
+console.log(near.length ? 'Roads within 40 m of the point (cutM over 0 is a cutting, under 0 a fill, at the road\'s nearest point):' : 'No road within 40 m of the point.')
+if (near.length) console.table(near)
