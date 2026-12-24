@@ -1,6 +1,7 @@
 import type { TerrainPass } from '../generate'
 import { alpineRevision, KIND_ALPINE } from '../settings'
-import { alpineGeomorph } from './geomorph'
+import { alpineGeomorph, bedPhase } from './geomorph'
+import { carveTraverses } from './traverses'
 import { BENCH_LINKS, carveGraniteShelves, GOAT_LEDGES, ROAD_ENVELOPE } from './shelves'
 import { BENCH_PATCHES, findBenchPatches, type BenchPatch } from './benchPatches'
 import { visitNearPolyline } from '../raster'
@@ -104,6 +105,17 @@ function linkTreads(data: TerrainData): void {
   data.graniteShelves = links.shelves
   data.goatLedges = []
   data.graniteShelfClear = links.clear
+  // Then climbing traverses up the rock above, where the landform leaves few treads to link.
+  const { protect, water } = prepare()
+  const noCut = protect.slice()
+  for (let k = 0; k < noCut.length; k++) if (data.roadDist[k] < ROAD_ENVELOPE) noCut[k] = 1
+  const seed = data.seed, size = data.size
+  const climbs = carveTraverses(data, {
+    seed, pads, keep, protect: noCut, water, timings: data.timings,
+    bedPhase: (x, z, y) => bedPhase(seed, size, x, z, y, 2),
+  })
+  data.benchTraverses = climbs.traverses
+  for (let k = 0; k < climbs.clear.length; k++) if (climbs.clear[k]) links.clear[k] = 1
 }
 
 /**

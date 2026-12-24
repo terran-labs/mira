@@ -1,0 +1,322 @@
+/**
+ * Climbing traverses (#820 on #1009's glaciated range): ledges that climb from ground a vehicle already
+ * reaches up across the rock to somewhere worth arriving at.
+ *
+ * The owner, 24 December 2026: "I need more drivable, not designated roads, but little shelves that are
+ * super fun for the goats and the buggy to explore." On the glaciated range the alps and low treads are
+ * drivable, but above about 70 m the rock has almost no treads, so nothing reaches it (2 to 4 percent at
+ * the Buggy's climb, seeds 349433 and 894493). A traverse is the fix, read as geology rather than a road:
+ *
+ *  - It follows the face. Each step runs along the contour and turns uphill just enough to climb at its
+ *    grade (11 to 13 degrees), so it wanders in plan as the face does.
+ *  - Its width breathes (BENCH_TRAVERSES.minWidth to maxWidth by a slow noise): the outer edge is the
+ *    rock breaking away, never filled out to a ribbon; the inner side is cut back as a low rock step.
+ *  - It ends on a hard bed (the landform's bedPhase) with a landing at least 14 m across, or where it
+ *    joins a tread at its own level. Never a dead end a Buggy must reverse out of.
+ *  - It never lowers ground a vehicle already reaches, never touches reserved ground or the keep discs
+ *    (pads, the horn), and any traverse whose landing the pad flood does not reach afterwards is undone.
+ *
+ * Its own module, called from the shelves pass with a thin hook, so the landform beneath can change.
+ */
+import { pperlin, subSeed } from '../noise'
+
+export const BENCH_TRAVERSES = {
+  /** Climb grade range (rise over run): about 11 to 13.5 degrees, under the Buggy's tested 14. */
+  minGrade: 0.19,
+  maxGrade: 0.24,
+  /** Width range (m). Two and a half to three and a half 4 m cells: the least the ground carries for wheels. */
+  minWidth: 10,
+  maxWidth: 14,
+  /** The cut step on the inner side (rise over run) and the deepest cut at the inner edge (m). */
+  wall: 3,
+  maxCut: 22,
+  /** Deepest dip in the floor filled level (m); beyond it the traverse stops (rock breaks away). */
+  maxFill: 2,
+  /** Landing radius (m): at least 14 m across, room to turn a Buggy and a view out. */
+  landing: 7,
+  /** Shortest climb before a landing may end it (m of rise), and longest traverse (m along). */
+  minRise: 24,
+  maxLength: 700,
+  /** Where a traverse may start: reachable ground at least this high above the pad. */
+  startRise: 30,
+  /** Starts are sought on this lattice (m) and kept at least this far apart (m). */
+  lattice: 16,
+  spacing: 140,
+  maxTraverses: 18,
+  /** Trace step (m) and the sharpest turn per step (cosine). */
+  step: 2,
+  turnCos: 0.9,
+  /** The face a traverse climbs: gradient at least this (steeper than the alp) and at most this. */
+  minFace: 0.45,
+  maxFace: 3.5,
+  /** bedPhase of a hard bed's top band where a landing sits: phase in [landTop - landBand, landTop]. */
+  landTop: 0.97,
+  landBand: 0.25,
+  /** The Buggy's tested climb, for the pad flood. */
+  climb: 0.249,
+} as const
+
+export interface TraverseGrid {
+  resolution: number
+  cell: number
+  size: number
+  heights: Float32Array
+}
+
+export interface Traverse {
+  /** Centreline: x, z, floor height, half width per point; the last point is the landing's centre. */
+  path: Float32Array
+  /** Start (on reachable ground) and landing centre, world metres, and the landing's height. */
+  x0: number
+  z0: number
+  x: number
+  z: number
+  y: number
+  /** How it ends: a cut landing on a hard bed, or joining a tread at its level. */
+  end: 'landing' | 'join'
+}
+
+export interface TraverseOptions {
+  seed: number
+  pads: readonly { x: number; z: number }[]
+  /** Discs left untouched (pads, the horn). */
+  keep: readonly { x: number; z: number; radius: number }[]
+  /** Per grid vertex, 1 where nothing may be cut (reserved ground, roads) and 1 on open water. */
+  protect?: Uint8Array
+  water?: Uint8Array
+  /** The landform's bed phase at a point (0 to 1 up through one bed): landings sit on hard tops. */
+  bedPhase?: (x: number, z: number, y: number) => number
+  timings?: Record<string, number>
+}
+
+/** Cut climbing traverses into `grid` in place. Returns what it kept and a per-vertex clear mask (no trees). */
+export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tuning: Partial<typeof BENCH_TRAVERSES> = {}): { traverses: Traverse[]; clear: Uint8Array } {
+  const T = { ...BENCH_TRAVERSES, ...tuning }
+  const t0 = performance.now()
+  const { resolution: n, cell, size, heights } = grid
+  const span = n - 1, half = size / 2
+  const clear = new Uint8Array(n * n)
+  const traverses: Traverse[] = []
+  const wrapI = (i: number) => ((i % span) + span) % span
+  const idx = (i: number, j: number) => wrapI(j) * n + wrapI(i)
+  const at = (i: number, j: number) => heights[idx(i, j)]
+  const height = (x: number, z: number) => {
+    const fx = (x + half) / cell, fz = (z + half) / cell
+    const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j
+    return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v
+  }
+  const g = { x: 0, z: 0, s: 0 }
+  const gradient = (x: number, z: number) => {
+    const e = 6
+    g.x = (height(x + e, z) - height(x - e, z)) / (2 * e)
+    g.z = (height(x, z + e) - height(x, z - e)) / (2 * e)
+    g.s = Math.hypot(g.x, g.z)
+    return g
+  }
+  const cellOf = (x: number, z: number) => idx(Math.round((x + half) / cell), Math.round((z + half) / cell))
+  const wrapD = (d: number) => d - size * Math.round(d / size)
+  const kept = (x: number, z: number, margin: number) => options.keep.some(k => Math.hypot(wrapD(x - k.x), wrapD(z - k.z)) < k.radius + margin)
+  const noiseSeed = subSeed(options.seed, 8203)
+
+  // Ground joined to a pad within the climb, over cells that themselves hold a vehicle; water impassable.
+  const flood = (): Uint8Array => {
+    const out = new Uint8Array(n * n), q = new Int32Array(span * span)
+    let a = 0, b = 0
+    for (const p of options.pads) {
+      const k = cellOf(p.x, p.z), i = k % n, j = (k - i) / n
+      if (!out[k]) { out[k] = 1; q[b++] = j * span + i }
+    }
+    while (a < b) {
+      const s = q[a++], i = s % span, j = (s - i) / span, y = at(i, j)
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        if (!di && !dj) continue
+        const ii = wrapI(i + di), jj = wrapI(j + dj), r = jj * n + ii
+        if (out[r] || options.water?.[r]) continue
+        if (Math.abs(heights[r] - y) > T.climb * cell * (di && dj ? Math.SQRT2 : 1)) continue
+        const sx = (at(ii + 1, jj) - at(ii - 1, jj)) / (2 * cell), sz = (at(ii, jj + 1) - at(ii, jj - 1)) / (2 * cell)
+        if (sx * sx + sz * sz > T.climb * T.climb) continue
+        out[r] = 1; q[b++] = jj * span + ii
+      }
+    }
+    return out
+  }
+  let reach = flood()
+  const padY = options.pads.length ? height(options.pads[0].x, options.pads[0].z) : 0
+
+  // Starts: reachable ground high enough up, with a face rising behind it.
+  type Start = { x: number; z: number; y: number }
+  const starts: Start[] = []
+  const steps = Math.max(1, Math.round(size / T.lattice))
+  for (let b = 0; b < steps; b++) for (let a = 0; a < steps; a++) {
+    const x = -half + (a + 0.5) * size / steps, z = -half + (b + 0.5) * size / steps
+    if (!reach[cellOf(x, z)]) continue
+    const y = height(x, z)
+    if (y < padY + T.startRise || kept(x, z, 20)) continue
+    // The face: 16 m uphill (the massif's fall over 80 m) the ground must already be steep.
+    const fx = (height(x + 40, z) - height(x - 40, z)) / 80, fz = (height(x, z + 40) - height(x, z - 40)) / 80
+    const fs = Math.hypot(fx, fz)
+    if (fs < 0.05) continue
+    const ux = fx / fs, uz = fz / fs
+    if (gradient(x + ux * 16, z + uz * 16).s < T.minFace) continue
+    starts.push({ x, z, y })
+  }
+  // Highest first: the higher a start, the more of the rock its traverse opens.
+  starts.sort((p, q) => q.y - p.y)
+
+  const carvedFloor = new Float32Array(n * n).fill(NaN)
+  const taken: number[] = []
+  const near = (x: number, z: number, r: number) => {
+    for (let k = 0; k < taken.length; k += 2) if (Math.hypot(wrapD(x - taken[k]), wrapD(z - taken[k + 1])) < r) return true
+    return false
+  }
+
+  for (const s of starts) {
+    if (traverses.length >= T.maxTraverses) break
+    if (near(s.x, s.z, T.spacing)) continue
+    let best: { pts: number[]; end: 'landing' | 'join' } | null = null
+    for (const side of [1, -1]) {
+      const t = climb(s, side)
+      if (t && (!best || t.pts.length > best.pts.length)) best = t
+    }
+    if (!best) continue
+    const kept0 = carve(best.pts)
+    if (!kept0) continue
+    // The landing must be reached by the pad flood on the carved ground, or the whole traverse is undone.
+    const nextReach = flood()
+    const lx = best.pts[best.pts.length - 4], lz = best.pts[best.pts.length - 3]
+    if (!nextReach[cellOf(lx, lz)]) { undo(kept0); continue }
+    reach = nextReach
+    for (const k of kept0.cells) clear[k] = 1
+    for (let k = 0; k < best.pts.length; k += 4) taken.push(best.pts[k], best.pts[k + 1])
+    const path = Float32Array.from(best.pts)
+    traverses.push({ path, x0: s.x, z0: s.z, x: lx, z: lz, y: best.pts[best.pts.length - 2], end: best.end })
+  }
+  for (let j = 0; j < n; j++) { heights[j * n + span] = heights[j * n]; clear[j * n + span] = clear[j * n] }
+  for (let i = 0; i < n; i++) { heights[span * n + i] = heights[i]; clear[span * n + i] = clear[i] }
+  if (options.timings) { options.timings.benchTraverses = performance.now() - t0; options.timings['benchTraverses.count'] = traverses.length }
+  return { traverses, clear }
+
+  /** Trace a climb from `s` along the face on `side`; points as x, z, floor, half width. */
+  function climb(s: Start, side: number): { pts: number[]; end: 'landing' | 'join' } | null {
+    const pts: number[] = []
+    let x = s.x, z = s.z, floor = s.y, px = 0, pz = 0, along = 0
+    // Walk uphill from the start to the foot of the face, on reachable ground.
+    for (let k = 0; k < 12; k++) {
+      const gr = gradient(x, z)
+      if (gr.s >= T.minFace * 0.7 || gr.s < 1e-3) break
+      x += gr.x / gr.s * T.step; z += gr.z / gr.s * T.step
+      if (!reach[cellOf(x, z)]) break
+      floor = height(x, z)
+    }
+    const y0 = floor
+    for (; along <= T.maxLength; along += T.step) {
+      const wob = pperlin((x + half) / size * 24, (z + half) / size * 24, noiseSeed, 24, 24)
+      const w = T.minWidth + (T.maxWidth - T.minWidth) * (0.5 + 0.5 * wob)
+      const grade = T.minGrade + (T.maxGrade - T.minGrade) * (0.5 + 0.5 * pperlin((x + half) / size * 12, (z + half) / size * 12, noiseSeed + 1, 12, 12))
+      const gr = gradient(x, z)
+      const ground = height(x, z)
+      // Joined a tread at our level (gentle ground at the floor, not where we started).
+      if (along > 40 && gr.s < grade && Math.abs(ground - floor) < 1.5 && floor - y0 >= T.minRise * 0.5) {
+        pts.push(x, z, floor, w / 2); return { pts, end: 'join' }
+      }
+      if (gr.s < T.minFace * 0.5 && along > 8) return null
+      if (gr.s > T.maxFace) return null
+      if (kept(x, z, w)) return null
+      const k = cellOf(x, z)
+      if (options.protect?.[k] || options.water?.[k]) return null
+      const c = carvedFloor[k]
+      if (c === c && Math.abs(c - floor) > 1) return null
+      const ux = gr.x / gr.s, uz = gr.z / gr.s
+      // Inner edge cut depth.
+      if (height(x + ux * w / 2, z + uz * w / 2) - floor > T.maxCut) return null
+      // Outer edge: the rock breaks away; a dip deeper than maxFill under the floor stops it.
+      if (floor - height(x - ux * w / 2, z - uz * w / 2) > T.maxFill + gr.s * w / 2) return null
+      pts.push(x, z, floor, w / 2)
+      // A landing on a hard bed's top, once it has climbed enough.
+      if (floor - y0 >= T.minRise && options.bedPhase) {
+        const ph = options.bedPhase(x, z, floor)
+        if (ph <= T.landTop && ph >= T.landTop - T.landBand && landingFits(x, z, floor)) {
+          pts.push(x + ux * T.landing * 0.5, z + uz * T.landing * 0.5, floor, T.landing)
+          return { pts, end: 'landing' }
+        }
+      }
+      // Along the contour on our side, turned uphill to climb at `grade`.
+      let tx = -uz * side, tz = ux * side
+      if (along > 0 && tx * px + tz * pz < 0) { tx = -tx; tz = -tz }
+      const sin = Math.min(0.95, grade / gr.s), cos = Math.sqrt(1 - sin * sin)
+      let dx = tx * cos + ux * sin, dz = tz * cos + uz * sin
+      const dl = Math.hypot(dx, dz) || 1
+      dx /= dl; dz /= dl
+      if (along > 0 && dx * px + dz * pz < T.turnCos) return null
+      px = dx; pz = dz
+      x += dx * T.step; z += dz * T.step
+      floor += grade * T.step
+      // Pull back onto the floor's contour (one bounded Newton step).
+      const g2 = gradient(x, z)
+      if (g2.s > 0.05) {
+        let pull = (height(x, z) - floor) / g2.s
+        pull = pull > 1.5 ? 1.5 : pull < -1.5 ? -1.5 : pull
+        x -= g2.x / g2.s * pull; z -= g2.z / g2.s * pull
+      }
+    }
+    return null
+  }
+
+  /** Room for a landing at (x, z): its disc clear of reserved ground and not cut deeper than maxCut. */
+  function landingFits(x: number, z: number, floor: number): boolean {
+    for (let a = 0; a < 12; a++) {
+      const ang = a / 12 * Math.PI * 2
+      const qx = x + Math.cos(ang) * T.landing, qz = z + Math.sin(ang) * T.landing
+      const k = cellOf(qx, qz)
+      if (options.protect?.[k] || options.water?.[k] || kept(qx, qz, 0)) return false
+      if (height(qx, qz) - floor > T.maxCut) return false
+    }
+    return true
+  }
+
+  type Done = { cells: number[]; before: number[] }
+  /**
+   * Cut the line. Each vertex takes the profile of its nearest centreline point: that point's floor inside
+   * its half width, its cut step beyond. (The lowest of every point in reach would turn the climb into
+   * steps, since a vertex sits within reach of points whose floors differ along the grade.) Ground below
+   * the floor is filled only inside the floor and only up to maxFill: the outer rock is left to break away.
+   */
+  function carve(pts: number[]): Done | null {
+    const count = pts.length / 4
+    let r = 0
+    for (let k = 0; k < count; k++) r = Math.max(r, pts[4 * k + 3])
+    r += T.maxCut / T.wall + cell
+    const nearest = new Map<number, { d: number; p: number }>()
+    for (let p = 0; p < count; p++) {
+      const x = pts[4 * p], z = pts[4 * p + 1]
+      const i0 = Math.floor((x - r + half) / cell), i1 = Math.ceil((x + r + half) / cell)
+      const j0 = Math.floor((z - r + half) / cell), j1 = Math.ceil((z + r + half) / cell)
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const d = Math.hypot(i * cell - half - x, j * cell - half - z)
+        if (d > r) continue
+        const k = idx(i, j), prev = nearest.get(k)
+        if (!prev || d < prev.d) nearest.set(k, { d, p })
+      }
+    }
+    const done: Done = { cells: [], before: [] }
+    for (const [k, { d, p }] of nearest) {
+      const floor = pts[4 * p + 2], hw = pts[4 * p + 3], inFloor = d <= hw
+      const y = inFloor ? floor : floor + (d - hw) * T.wall
+      const h = heights[k]
+      let next = h
+      if (h > y) next = y
+      else if (inFloor && y - h <= T.maxFill) next = y
+      if (next === h) continue
+      // Never lower ground a vehicle already reaches by more than a few centimetres, nor cut reserved ground.
+      if ((reach[k] && h - next > 0.05) || options.protect?.[k]) { undo(done); return null }
+      done.cells.push(k); done.before.push(h)
+      heights[k] = next
+      if (inFloor) carvedFloor[k] = next
+    }
+    return done
+  }
+
+  function undo(done: Done): void {
+    for (let q = done.cells.length - 1; q >= 0; q--) { heights[done.cells[q]] = done.before[q]; carvedFloor[done.cells[q]] = NaN }
+  }
+}

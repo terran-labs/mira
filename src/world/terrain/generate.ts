@@ -45,6 +45,7 @@ import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass, graniteShelvesPass } from './alpineGeo/pass'
 import type { GraniteShelf } from './alpineGeo/shelves'
 import type { BenchLink, BenchPatch } from './alpineGeo/benchPatches'
+import type { Traverse } from './alpineGeo/traverses'
 import { alpineGlaciatedPass, glaciatedRange, hornHeightFor, type AlpineLandforms } from './alpineGeo/landformPass'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
@@ -354,6 +355,8 @@ export interface TerrainData {
   /** Level treads above the meadow and the ramps joining them, read from the finished ground (#820, alpineGeo/benchPatches.ts): where goats live. */
   benchPatches?: BenchPatch[]
   benchLinks?: BenchLink[]
+  /** Climbing traverses up the glaciated range's rock (#820 on #1009, alpineGeo/traverses.ts). */
+  benchTraverses?: Traverse[]
   /**
    * The world's bodies of water, listed outright by a pass that makes them (the inland lakes).
    * Absent on worlds whose bodies are derived from their sea, lake and pools (water/waterBody.ts).
