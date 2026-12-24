@@ -2090,7 +2090,9 @@ class Layer {
       // Benches (#820): the shader paints soil, grit and slab on a tread with grass in tufts, and
       // talus and broken rock either side of its edge. Cover grows in the same clumps, thicker
       // toward the tread's middle, and none over the lip or the talus.
-      const { edge } = benchEdgeAt(this.bench, worldSize, wx, wz)
+      const { edge, rock } = benchEdgeAt(this.bench, worldSize, wx, wz)
+      // A climbing traverse is a ledge across bare rock: no grass on it, never a green stripe up a face.
+      if (rock && edge < 3.5) return false
       if (edge < 3.5) {
         if (edge > -0.8) return false
         const depth = Math.min(1, -edge / 4)

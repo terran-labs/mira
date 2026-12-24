@@ -36,6 +36,8 @@ export interface BenchGrid {
   heights: Float32Array
   graniteShelves?: readonly GraniteShelf[]
   goatLedges?: readonly GraniteShelf[]
+  /** Climbing traverses (#820 on #1009): treads like a shelf's, but on bare rock, so marked in alpha. */
+  benchTraverses?: readonly { path: Float32Array }[]
 }
 
 export interface BenchGround {
@@ -47,24 +49,26 @@ export interface BenchGround {
 
 // One bake per world: the main and the clipmap ground materials both ask for it.
 // Keyed on the world's data and checked against its bench lists, which a new world replaces.
-const baked = new WeakMap<object, { shelves: unknown, ledges: unknown, result: BenchGround | null }>()
+const baked = new WeakMap<object, { shelves: unknown, ledges: unknown, traverses: unknown, result: BenchGround | null }>()
 
 /** Bake the bench ground, or null when the world has no shelves or ledges. */
 export function bakeBenchGround(grid: BenchGrid): BenchGround | null {
   const hit = baked.get(grid)
-  if (hit && hit.shelves === grid.graniteShelves && hit.ledges === grid.goatLedges) return hit.result
+  if (hit && hit.shelves === grid.graniteShelves && hit.ledges === grid.goatLedges && hit.traverses === grid.benchTraverses) return hit.result
   const result = bake(grid)
-  baked.set(grid, { shelves: grid.graniteShelves, ledges: grid.goatLedges, result })
+  baked.set(grid, { shelves: grid.graniteShelves, ledges: grid.goatLedges, traverses: grid.benchTraverses, result })
   return result
 }
 
 function bake(grid: BenchGrid): BenchGround | null {
-  const benches = [...(grid.graniteShelves ?? []), ...(grid.goatLedges ?? [])]
+  const benches: { path: Float32Array; rock?: boolean }[] = [...(grid.graniteShelves ?? []), ...(grid.goatLedges ?? []), ...(grid.benchTraverses ?? []).map(t => ({ path: t.path, rock: true }))]
   if (benches.length === 0) return null
   const span = grid.resolution - 1
   const n = span, cell = grid.cell, size = grid.size, half = size / 2
   const signed = new Float32Array(n * n).fill(BENCH_RANGE)
   const floor = new Float32Array(n * n).fill(NaN)
+  // 1 where the nearest bench is a rock tread (a traverse): no grass grows on it.
+  const rock = new Uint8Array(n * n)
   const wrap = (v: number) => ((v % n) + n) % n
 
   for (const b of benches) {
@@ -87,7 +91,7 @@ function bake(grid: BenchGrid): BenchGround | null {
           const dx = x - (ax + ex * t), dz = z - (az + ez * t)
           const d = Math.sqrt(dx * dx + dz * dz) - (ah + (bh - ah) * t)
           const at = wrap(j) * n + wrap(i)
-          if (d < signed[at]) { signed[at] = d; floor[at] = af + (bf - af) * t }
+          if (d < signed[at]) { signed[at] = d; floor[at] = af + (bf - af) * t; rock[at] = b.rock ? 1 : 0 }
         }
       }
     }
@@ -111,6 +115,8 @@ function bake(grid: BenchGrid): BenchGround | null {
       const at = j * n + i
       const s = signed[at]
       data[4 * at] = Math.round(Math.min(1, Math.max(0, (s + BENCH_RANGE) / (2 * BENCH_RANGE))) * 255)
+      // Alpha: a rock tread. Read on the CPU only (ground cover); the shader samples xyz.
+      if (rock[at]) data[4 * at + 3] = 255
       if (floor[at] === floor[at] && height(i, j) > floor[at] + 1.5) data[4 * at + 2] = 255
       if (grad[at] >= CREST_GENTLE || s < BENCH_RANGE * 0.5) continue
       let steep = 0
@@ -132,7 +138,7 @@ function bake(grid: BenchGrid): BenchGround | null {
  * Metres from the nearest tread edge at (x, z), bilinear like the shader's read (negative on a
  * tread), and whether it is the riser side. For CPU placement: ground cover thins with it.
  */
-export function benchEdgeAt(bench: BenchGround, size: number, x: number, z: number): { edge: number; riser: boolean } {
+export function benchEdgeAt(bench: BenchGround, size: number, x: number, z: number): { edge: number; riser: boolean; rock: boolean } {
   const n = bench.n, cell = size / n, d = bench.data
   const fx = (x + size / 2) / cell, fz = (z + size / 2) / cell
   const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j
@@ -141,5 +147,6 @@ export function benchEdgeAt(bench: BenchGround, size: number, x: number, z: numb
   const k00 = at(i, j), k10 = at(i + 1, j), k01 = at(i, j + 1), k11 = at(i + 1, j + 1)
   const edge = (r(k00) * (1 - u) + r(k10) * u) * (1 - v) + (r(k01) * (1 - u) + r(k11) * u) * v
   const riser = ((d[k00 + 2] * (1 - u) + d[k10 + 2] * u) * (1 - v) + (d[k01 + 2] * (1 - u) + d[k11 + 2] * u) * v) > 127
-  return { edge, riser }
+  const rock = ((d[k00 + 3] * (1 - u) + d[k10 + 3] * u) * (1 - v) + (d[k01 + 3] * (1 - u) + d[k11 + 3] * u) * v) > 127
+  return { edge, riser, rock }
 }

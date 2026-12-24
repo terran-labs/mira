@@ -54,6 +54,19 @@ export const BENCH_TRAVERSES = {
   landBand: 0.25,
   /** The Buggy's tested climb, for the pad flood. */
   climb: 0.249,
+  /**
+   * The outer edge breaks away in bites (#1009's review: "bites of 3 to 8 m at irregular spacing"): runs
+   * of biteRun to biteRun * 2.3 m, a share biteShare of them bitten 3 to 8 m deep. The inner side cuts in
+   * by biteShift of each bite, so the ledge kinks into the hill where the rock fell and stays wide enough
+   * for wheels (at least about 8.4 m at the deepest bite on the narrowest ledge).
+   */
+  biteRun: 6,
+  biteShare: 0.45,
+  biteMin: 3,
+  biteMax: 8,
+  biteShift: 0.4,
+  /** The tread tilts across its width with the bed (rise over run, either way): never a crowned bench. */
+  crossDip: 0.07,
 } as const
 
 export interface TraverseGrid {
@@ -173,13 +186,13 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   for (const s of starts) {
     if (traverses.length >= T.maxTraverses) break
     if (near(s.x, s.z, T.spacing)) continue
-    let best: { pts: number[]; end: 'landing' | 'join' } | null = null
+    let best: { pts: number[]; shape: number[]; end: 'landing' | 'join' } | null = null
     for (const side of [1, -1]) {
       const t = climb(s, side)
       if (t && (!best || t.pts.length > best.pts.length)) best = t
     }
     if (!best) continue
-    const kept0 = carve(best.pts)
+    const kept0 = carve(best.pts, best.shape)
     if (!kept0) continue
     // The landing must be reached by the pad flood on the carved ground, or the whole traverse is undone.
     const nextReach = flood()
@@ -188,7 +201,13 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     reach = nextReach
     for (const k of kept0.cells) clear[k] = 1
     for (let k = 0; k < best.pts.length; k += 4) taken.push(best.pts[k], best.pts[k + 1])
+    // The path as the bench ground reads it: each point's floor as a disc, centred between its bitten
+    // outer edge and its inner edge, so the tread paints where the floor really is.
     const path = Float32Array.from(best.pts)
+    for (let p = 0, q = 0; p < path.length; p += 4, q += 5) {
+      const ux = best.shape[q], uz = best.shape[q + 1], hin = best.shape[q + 2], hout = best.shape[q + 3]
+      path[p] += ux * (hin - hout) / 2; path[p + 1] += uz * (hin - hout) / 2; path[p + 3] = (hin + hout) / 2
+    }
     traverses.push({ path, x0: s.x, z0: s.z, x: lx, z: lz, y: best.pts[best.pts.length - 2], end: best.end })
   }
   for (let j = 0; j < n; j++) { heights[j * n + span] = heights[j * n]; clear[j * n + span] = clear[j * n] }
@@ -197,8 +216,14 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   return { traverses, clear }
 
   /** Trace a climb from `s` along the face on `side`; points as x, z, floor, half width. */
-  function climb(s: Start, side: number): { pts: number[]; end: 'landing' | 'join' } | null {
+  function climb(s: Start, side: number): { pts: number[]; shape: number[]; end: 'landing' | 'join' } | null {
     const pts: number[] = []
+    // Per point: uphill unit (x, z), inner and outer half widths, cross tilt.
+    const shape: number[] = []
+    // The bites' runs, from a generator seeded by the start so the same ground gives the same edge.
+    let rng = (Math.imul(Math.round(s.x * 7) ^ Math.imul(Math.round(s.z * 13), 0x9e3779b1), 0x85ebca6b) ^ options.seed ^ (side > 0 ? 0x27d4eb2f : 0x165667b1)) >>> 0
+    const rand = () => { rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0; return rng / 4294967296 }
+    let runEnd = 0, bite = 0
     let x = s.x, z = s.z, floor = s.y, px = 0, pz = 0, along = 0
     // Walk uphill from the start to the foot of the face, on reachable ground.
     for (let k = 0; k < 12; k++) {
@@ -217,7 +242,9 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       const ground = height(x, z)
       // Joined a tread at our level (gentle ground at the floor, not where we started).
       if (along > 40 && gr.s < grade && Math.abs(ground - floor) < 1.5 && floor - y0 >= T.minRise * 0.5) {
-        pts.push(x, z, floor, w / 2); return { pts, end: 'join' }
+        const u = shape.length ? [shape[shape.length - 5], shape[shape.length - 4]] : [1, 0]
+        pts.push(x, z, floor, w / 2); shape.push(u[0], u[1], w / 2, w / 2, 0)
+        return { pts, shape, end: 'join' }
       }
       if (gr.s < T.minFace * 0.5 && along > 8) return null
       if (gr.s > T.maxFace) return null
@@ -231,13 +258,20 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       if (height(x + ux * w / 2, z + uz * w / 2) - floor > T.maxCut) return null
       // Outer edge: the rock breaks away; a dip deeper than maxFill under the floor stops it.
       if (floor - height(x - ux * w / 2, z - uz * w / 2) > T.maxFill + gr.s * w / 2) return null
+      if (along >= runEnd) {
+        runEnd = along + T.biteRun * (1 + 1.3 * rand())
+        bite = rand() < T.biteShare ? T.biteMin + (T.biteMax - T.biteMin) * rand() : 0
+      }
+      const cross = T.crossDip * pperlin((x + half) / size * 10, (z + half) / size * 10, noiseSeed + 2, 10, 10)
       pts.push(x, z, floor, w / 2)
+      shape.push(ux, uz, w / 2 + bite * T.biteShift, Math.max(0.5, w / 2 - bite * (1 - T.biteShift)), cross)
       // A landing on a hard bed's top, once it has climbed enough.
       if (floor - y0 >= T.minRise && options.bedPhase) {
         const ph = options.bedPhase(x, z, floor)
         if (ph <= T.landTop && ph >= T.landTop - T.landBand && landingFits(x, z, floor)) {
           pts.push(x + ux * T.landing * 0.5, z + uz * T.landing * 0.5, floor, T.landing)
-          return { pts, end: 'landing' }
+          shape.push(ux, uz, T.landing, T.landing, 0)
+          return { pts, shape, end: 'landing' }
         }
       }
       // Along the contour on our side, turned uphill to climb at `grade`.
@@ -281,10 +315,10 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
    * steps, since a vertex sits within reach of points whose floors differ along the grade.) Ground below
    * the floor is filled only inside the floor and only up to maxFill: the outer rock is left to break away.
    */
-  function carve(pts: number[]): Done | null {
+  function carve(pts: number[], shape: number[]): Done | null {
     const count = pts.length / 4
     let r = 0
-    for (let k = 0; k < count; k++) r = Math.max(r, pts[4 * k + 3])
+    for (let k = 0; k < count; k++) r = Math.max(r, shape[5 * k + 2], shape[5 * k + 3])
     r += T.maxCut / T.wall + cell
     const nearest = new Map<number, { d: number; p: number }>()
     for (let p = 0; p < count; p++) {
@@ -299,13 +333,27 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       }
     }
     const done: Done = { cells: [], before: [] }
-    for (const [k, { d, p }] of nearest) {
-      const floor = pts[4 * p + 2], hw = pts[4 * p + 3], inFloor = d <= hw
-      const y = inFloor ? floor : floor + (d - hw) * T.wall
+    for (const [k, { p }] of nearest) {
+      const i = k % n, j = (k - i) / n
+      const px = pts[4 * p], pz = pts[4 * p + 1], floor = pts[4 * p + 2]
+      const ux = shape[5 * p], uz = shape[5 * p + 1], hin = shape[5 * p + 2], hout = shape[5 * p + 3], cross = shape[5 * p + 4]
+      // Offset across the line: positive into the hill.
+      const lat = wrapD(i * cell - half - px) * ux + wrapD(j * cell - half - pz) * uz
+      const inFloor = lat >= 0 ? lat <= hin : -lat <= hout
       const h = heights[k]
       let next = h
-      if (h > y) next = y
-      else if (inFloor && y - h <= T.maxFill) next = y
+      if (inFloor) {
+        const y = floor + lat * cross
+        if (h > y) next = y
+        else if (y - h <= T.maxFill) next = y
+      } else if (lat > 0) {
+        // The inner step, from the tilted floor's inner edge.
+        const y = floor + hin * cross + (lat - hin) * T.wall
+        if (h > y) next = y
+      } else if (h > floor - hout * cross) {
+        // Beyond the broken outer edge the rock is left as it falls, only trimmed to the floor's level.
+        next = floor - hout * cross
+      }
       if (next === h) continue
       // Never lower ground a vehicle already reaches by more than a few centimetres, nor cut reserved ground.
       if ((reach[k] && h - next > 0.05) || options.protect?.[k]) { undo(done); return null }
