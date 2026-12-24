@@ -1922,21 +1922,21 @@ export class QualityController implements QualitySource {
 
   /** Counts the player's level choices, so a late fallback never replaces a newer one. */
   private levelChoices = 0
-  private restoringLevel = false
+  /** The change that puts a level back, known by itself: one the shell drops leaves nothing set. */
+  private levelReturn: (() => void) | null = null
   /**
    * Remember the level a covered change is about to replace. The returned function puts it back with
    * its pin and the player's own settings, and says whether there was a level to put back: nothing
    * automatic may change the level a player chose, pin Auto or clear their settings (#931).
+   * `change` is what is about to be applied.
    */
-  holdLevel(): () => boolean {
-    // The change being prepared is itself such a return: if that runs out of time too, it ends there.
-    if (this.restoringLevel) return () => false
+  holdLevel(change: () => void): () => boolean {
+    // It is itself such a return: if that runs out of time too, it ends there.
+    if (change === this.levelReturn) return () => false
     const { level, levelPinned } = this.governor, overrides = { ...this.overrides }, choices = this.levelChoices
     return () => {
       if (this.disposed || this.governor.level === level || this.levelChoices !== choices) return false
-      this.restoringLevel = true
-      this.manualChange(level, () => {
-        this.restoringLevel = false
+      this.manualChange(level, this.levelReturn = () => {
         if (this.disposed || this.levelChoices !== choices) return
         this.governor.reset(level, 'manual')
         this.governor.levelPinned = levelPinned
@@ -1952,7 +1952,6 @@ export class QualityController implements QualitySource {
   setLevel(level: number) {
     if (this.disposed) return
     this.levelChoices++
-    this.restoringLevel = false // a newer choice takes the place of a queued return
     const target = levelNumber(level)
     this.manualChange(target, () => {
       if (this.disposed) return

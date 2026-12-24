@@ -1823,7 +1823,7 @@ export class Game {
     let applied = false
     // The level this change replaces, with the pin and settings that belong to it, for putting
     // back if the new one cannot be prepared.
-    const restoreLevel = this.quality.holdLevel()
+    const restoreLevel = this.quality.holdLevel(apply)
     this.holdPresentedWorldSize()
     this.applyingQuality = true
     try {

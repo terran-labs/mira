@@ -784,7 +784,7 @@ it('returns to the previous level at the hard bound, building nothing after', as
 
 // #931: a cover that ran out of time went back by choosing the level for the player, which pinned
 // it against Auto and cleared their own settings, even when no level had changed.
-it.each(['glass', 'level', 'level twice', 'newer choice'])('keeps the player\'s quality settings when preparation runs out of time (%s)', async covered => {
+it.each(['glass', 'level', 'level twice', 'newer choice', 'pinned level', 'dropped return'])('keeps the player\'s quality settings when preparation runs out of time (%s)', async covered => {
   const original = params.snapshot('client')
   vi.stubGlobal('window', new EventTarget())
   vi.stubGlobal('document', new EventTarget())
@@ -793,10 +793,12 @@ it.each(['glass', 'level', 'level twice', 'newer choice'])('keeps the player\'s 
   const quality = new QualityController()
   try {
     quality.setAuto(true)
+    const pinned = covered === 'pinned level'
+    if (pinned) quality.setLevel(2)
     const { id, min, max } = vehicleShading.def
     params.set(id, vehicleShading.value === min ? max! : min!)
     const before = quality.getQualityState(), chosen = before.level === 1 ? 2 : 1
-    expect(before).toMatchObject({ auto: true, pinned: false, overrides: { [id]: vehicleShading.value } })
+    expect(before).toMatchObject({ auto: true, pinned, overrides: { [id]: vehicleShading.value } })
     // What the shell queues behind its cover, taken one at a time.
     const queue: Array<() => void> = []
     const { game } = slowManualChange(async () => {})
@@ -818,13 +820,31 @@ it.each(['glass', 'level', 'level twice', 'newer choice'])('keeps the player\'s 
       expect(quality.getQualityState()).toMatchObject({ level: chosen, pinned: true })
       expect(queue).toHaveLength(1)
       if (covered === 'level twice') await run(queue.shift()!)
-      else queue.shift()!()
+      else if (covered === 'dropped return') {
+        // The shell let the return go (a room move, an abort). The next change that runs out of
+        // time still goes back, to what was live when it began.
+        queue.length = 0
+        quality.setLevel(before.level === 3 ? 4 : 3)
+        await run(queue.shift()!)
+        expect(queue).toHaveLength(1)
+        queue.shift()!()
+        expect(quality.getQualityState()).toMatchObject({ level: chosen, pinned: true })
+        return
+      } else queue.shift()!()
       expect(queue).toEqual([])
     }
     const after = quality.getQualityState()
     if (covered === 'newer choice') expect(after).toMatchObject({ level: 3, pinned: true })
     else expect({ level: after.level, auto: after.auto, pinned: after.pinned, overrides: after.overrides })
-      .toEqual({ level: before.level, auto: true, pinned: false, overrides: before.overrides })
+      .toEqual({ level: before.level, auto: true, pinned, overrides: before.overrides })
+    if (pinned) {
+      // A minute of slow frames: Auto may ease inside a level the player pinned, never leave it.
+      for (let i = 0; i < 1200; i++) {
+        quality.governor.sample(50)
+        expect(quality.governor.level).toBe(before.level)
+      }
+      expect(quality.governor.rung).toBeGreaterThan(0)
+    }
   } finally {
     quality.dispose()
     for (const [id, value] of Object.entries(original)) if (params.get(id)?.value !== value) params.set(id, value, 'preset')
