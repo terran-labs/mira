@@ -10,7 +10,8 @@ import { Input } from '../../src/core/Input'
 import { TouchControls, routeStick } from '../../src/ui/TouchControls'
 
 function controls(input: Input): TouchControls {
-  return Object.assign(Object.create(TouchControls.prototype), { input, steerTarget: null }) as TouchControls
+  // No page here: the words of the stick's hint (syncHandedness) are not what these hold.
+  return Object.assign(Object.create(TouchControls.prototype), { input, steerTarget: null, syncHandedness() {} }) as TouchControls
 }
 
 it('gives the vehicle no drive from the stick while building, and gives it back on close', () => {
