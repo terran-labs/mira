@@ -1000,7 +1000,7 @@ async function main(): Promise<void> {
   game.add(whaleSharks, 'Whale sharks')
   // Ice floes adrift in a frozen sea's open water (issue 1019): every vehicle stands on them and tips them.
   const floeRiders: FloeRider[] = []
-  game.add(mountFloes(game, {
+  const iceFloes = mountFloes(game, {
     leads: () => (terrain as unknown as { seaLeads?: () => LeadPlan }).seaLeads?.() ?? null,
     seed: () => (terrain as unknown as { data?: TerrainData }).data?.seed ?? 0,
     cell: () => (terrain as unknown as { data?: TerrainData }).data?.cell ?? 4,
@@ -1018,7 +1018,14 @@ async function main(): Promise<void> {
       floeRiders.length = n
       return floeRiders
     },
-  }), 'Ice floes')
+  })
+  // In a room one client simulates each loaded floe and the rest follow it (src/net/floeSync.ts); alone, this one does.
+  iceFloes.floes.authority = {
+    mine: i => net ? net.floeSync.mine(i) : true,
+    follow: (i, state, at) => net ? net.floeSync.follow(i, state, at) : false,
+    stepped: (i, own, rest, state, at) => { net?.floeSync.stepped(i, own, rest, state, at) },
+  }
+  game.add(iceFloes, 'Ice floes')
   // The people in the room, for anything on land that must treat every player alike (#762).
   const landPeople: WorldPerson[] = []
   setWorldPeople(() => {
@@ -1144,7 +1151,7 @@ async function main(): Promise<void> {
     takeSample: () => takeModule?.sampleTake(),
     takeEnd: () => takeModule?.endTake() ?? null,
   }
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, iceFloes: iceFloes.floes, airVolume: airVolumeStats } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.

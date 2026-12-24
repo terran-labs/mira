@@ -13,7 +13,7 @@
  * heights in real metres, its top at y = 0 and the waterline at y = -FLOE_FREEBOARD, so every size
  * of floe has the same thickness and rim.
  */
-import { FLOE_FREEBOARD, FLOE_THICKNESS } from './plan'
+import { FLOE_FREEBOARD, FLOE_THICKNESS, floeKeelDepth } from './plan'
 import { floeOutline } from './shape'
 
 export const FLOE_LODS = 3
@@ -105,16 +105,25 @@ function smoothNormals(p: Float32Array, idx: Uint32Array): Float32Array {
 }
 
 /**
- * The collider's points for a floe of `radius`: the planned outline (the far build's, which is the
- * convex polygon the load test uses) at the top and the waterline, and drawn in at the keel. Its
- * origin is the middle of the top, as the drawn solid's is. x, y, z runs for a convex hull.
+ * The collider's points for a floe of `radius`, as two convex hulls with their origin at the middle of
+ * the top (as the drawn solid's is). x, y, z runs.
+ *
+ * `slab`: the planned outline (the convex polygon the load test uses) from the top to just under the
+ * waterline. This is what vehicles drive on, with sea ice's friction.
+ *
+ * `keel`: from the waterline down, drawn in, and hanging to a point under the middle, so the whole
+ * underside is a shallow cone rising toward the rim at about 7 degrees. It has no friction at all:
+ * wet ice under water. Anything buoyant that comes up under a floe is pressed against a slope it
+ * cannot grip and slides out to the rim by its own buoyancy, so nothing can be held under a slab.
  */
-export function floeHullPoints(shape: number, radius: number): Float32Array {
+export function floeHullPoints(shape: number, radius: number): { slab: Float32Array; keel: Float32Array } {
   const o = floeOutline(shape), n = o.length / 2
-  const out = new Float32Array(n * 9)
+  const slab = new Float32Array(n * 6), keel = new Float32Array(n * 6 + 3)
   for (let i = 0; i < n; i++) {
     const x = o[i * 2] * radius, z = o[i * 2 + 1] * radius
-    out.set([x, 0, z, x, -(W + 0.45), z, x * 0.8, -T, z * 0.8], i * 9)
+    slab.set([x, 0, z, x, -(W + 0.45), z], i * 6)
+    keel.set([x * 0.99, -(W + 0.4), z * 0.99, x * 0.8, -T, z * 0.8], i * 6)
   }
-  return out
+  keel.set([0, -floeKeelDepth(radius), 0], n * 6)
+  return { slab, keel }
 }

@@ -19,8 +19,13 @@ import { FLOE_SHAPES } from './shape'
 /** Ice thickness, metres, and how much of it stands out of the water. */
 export const FLOE_THICKNESS = 2.2
 export const FLOE_FREEBOARD = 0.5
-/** Water this deep, metres below the sea, floats a floe with room under its keel when it leans. */
-export const FLOE_WATER_DEPTH = 3
+/**
+ * The water a floe of radius `r` needs under it, metres: its keel (floeKeelDepth) and the dip of its
+ * low rim at full lean, with a metre to spare. A giant needs about 8 m, a small floe about 3.
+ */
+export function floeWaterDepth(r: number): number { return 2 + 0.15 * r }
+/** How far the keel's middle hangs below the top, metres: the underside is a shallow cone (geometry.ts floeHullPoints). */
+export function floeKeelDepth(r: number): number { return FLOE_THICKNESS + 0.12 * 0.8 * r }
 /** Metres kept between a floe, anywhere on its wander, and the edge of the deep water. */
 export const FLOE_CLEAR = 8
 /** Metres kept between two floes at their closest. */
@@ -82,18 +87,18 @@ const TAU = 6.283185307179586
 const wrapDelta = (d: number, size: number): number => d - size * Math.round(d / size)
 
 /**
- * Plan the floes. `deep(x, z)` is how far (x, z) lies inside water at least FLOE_WATER_DEPTH deep,
+ * Plan the floes. `deep(x, z, depth)` is how far (x, z) lies inside water at least `depth` deep,
  * metres, positive inside (the lead planner's `leadOpenAt`); it must not rise faster than a metre a
  * metre, which a distance does not. Deterministic: the same inputs give the same plan everywhere.
  */
 export function planFloes(seed: number, size: number, sea: number, sites: readonly FloeSite[],
-  deep: (x: number, z: number) => number, o: FloeOptions): FloePlan {
+  deep: (x: number, z: number, depth: number) => number, o: FloeOptions): FloePlan {
   const s = subSeed(seed, 0x1019)
   const giantR = Math.max(MIN_RADIUS, o.giant / 2)
   const rows: number[][] = []
   // Room for a floe of radius r at (x, z): returns the wander it can have there, or -1.
   const wanderAt = (x: number, z: number, r: number): number => {
-    const inside = deep(x, z)
+    const inside = deep(x, z, floeWaterDepth(r))
     if (!(inside >= r + FLOE_CLEAR)) return -1
     let amp = Math.min(o.drift, inside - r - FLOE_CLEAR)
     for (const q of rows) {

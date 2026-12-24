@@ -33,7 +33,7 @@ import { FLOE_LODS, buildFloeGeometry, floeHullPoints } from './geometry'
 import { FLOE_FREEBOARD, MAX_FLOES, emptyFloePlan, floePoseAt, type FloePlan, type FloePose } from './plan'
 import { FLOE_SHAPES } from './shape'
 import {
-  FLOE_STATE, addFloeLoad, clearFloeLoad, floeAtRest, floeRotation, floeSprings, floeTopAt, newFloeLoad, stepFloe,
+  FLOE_STATE, addFloeLoad, clearFloeLoad, floeAtRest, floeLoadMass, floeRotation, levelFloe, floeSprings, floeTopAt, newFloeLoad, stepFloe,
   type FloeLoad, type FloeSprings, type FloeTuning,
 } from './tilt'
 
@@ -51,10 +51,15 @@ export interface FloeRider { vehicle: Vehicle; simulated: boolean }
 
 /** Who integrates a floe. Offline or with no room support every floe is `mine`. */
 export interface FloeAuthority {
-  /** May this client integrate floe `i` this step? False: another client does, and its states are adopted. */
-  mine(i: number, loaded: boolean): boolean
-  /** Floe `i` was integrated here this step (`loaded`: something stands on it). */
-  stepped?(i: number, loaded: boolean, state: Float64Array): void
+  /** May this client integrate floe `i` this step? False: another client does, and `follow` supplies its state. */
+  mine(i: number): boolean
+  /** Move floe `i`'s six numbers (at `state[at]`) to where its simulator has it. */
+  follow?(i: number, state: Float64Array, at: number): boolean
+  /**
+   * Floe `i` was integrated here this step. `own`: a vehicle this client simulates stands on it.
+   * `rest`: it has just come level and still (said once).
+   */
+  stepped?(i: number, own: boolean, rest: boolean, state: Float64Array, at: number): void
 }
 const ALL_MINE: FloeAuthority = { mine: () => true }
 
@@ -85,7 +90,7 @@ export interface FloeView {
   shape: Uint8Array
 }
 
-interface Slot { body: RAPIER.RigidBody; collider: RAPIER.Collider | null; floe: number }
+interface Slot { body: RAPIER.RigidBody; colliders: RAPIER.Collider[]; floe: number }
 
 /** Shortest wrapped offset on a tile of side `size`. */
 const wrapDelta = (d: number, size: number): number => wrapCoord(d, size)
@@ -104,7 +109,11 @@ export class Floes {
   private plan: FloePlan = emptyFloePlan()
   private springs: FloeSprings = floeSprings(this.plan, { tipGiant: 0, tipSmall: 0, refMass: 1, period: 3, damping: 0.5, giantRadius: 1, gravity: 9.81 })
   private seen = Number.NaN
+  private tuning: FloeTuning = { tipGiant: 0, tipSmall: 0, refMass: 1, period: 3, damping: 0.5, giantRadius: 1, gravity: 9.81 }
   private loads: FloeLoad[] = []
+  /** Per floe: a vehicle this client simulates stands on it this step; and it was moving last step. */
+  private own = new Uint8Array(0)
+  private moving = new Uint8Array(0)
   /** Vehicle and floe pairs in contact last step, so a landing is counted once. */
   private touching = new Set<number>()
   private touchingNow = new Set<number>()
@@ -143,9 +152,12 @@ export class Floes {
     if (rev === this.seen) return
     this.seen = rev
     this.plan = this.hooks.plan()
-    this.springs = floeSprings(this.plan, this.hooks.tuning())
+    this.tuning = this.hooks.tuning()
+    this.springs = floeSprings(this.plan, this.tuning)
     this.state = new Float64Array(this.plan.count * FLOE_STATE)
     this.loads = Array.from({ length: this.plan.count }, newFloeLoad)
+    this.own = new Uint8Array(this.plan.count)
+    this.moving = new Uint8Array(this.plan.count)
     this.touching.clear()
     for (const s of this.slots) this.release(s)
     const v = this.viewData
@@ -165,13 +177,6 @@ export class Floes {
     return v
   }
 
-  /** Follow another client's simulation of floe `i`: take its six numbers as they are. */
-  adopt(i: number, six: ArrayLike<number>): void {
-    if (!(i >= 0 && i < this.plan.count)) return
-    for (let k = 0; k < FLOE_STATE; k++) { const n = six[k]; if (!Number.isFinite(n)) return }
-    for (let k = 0; k < FLOE_STATE; k++) this.state[i * FLOE_STATE + k] = six[k]
-  }
-
   /** One physics step: gather every vehicle's load, advance the floes, move the bodies. */
   fixedUpdate(dt: number): void {
     this.sync()
@@ -179,22 +184,29 @@ export class Floes {
     if (n === 0) return
     const t = this.hooks.roomTime()
     for (let i = 0; i < n; i++) clearFloeLoad(this.loads[i])
+    this.own.fill(0)
     this.touchingNow.clear()
     let riderIndex = 0
-    for (const rider of this.hooks.riders()) this.gather(rider.vehicle, riderIndex++, t)
+    for (const rider of this.hooks.riders()) this.gather(rider.vehicle, rider.simulated, riderIndex++, t)
     const swap = this.touching; this.touching = this.touchingNow; this.touchingNow = swap
     for (let i = 0; i < n; i++) {
+      const at = i * FLOE_STATE
+      // Another client simulates it: show what it has, and integrate nothing here.
+      if (!this.authority.mine(i)) { this.authority.follow?.(i, this.state, at); this.moving[i] = 1; continue }
       const loaded = this.loads[i].force > 0
-      if (!loaded && floeAtRest(this.state, i)) continue
-      if (!this.authority.mine(i, loaded)) continue
+      if (!loaded && floeAtRest(this.state, i)) {
+        if (this.moving[i]) { this.moving[i] = 0; levelFloe(this.state, i); this.authority.stepped?.(i, false, true, this.state, at) }
+        continue
+      }
       stepFloe(this.state, this.springs, i, dt, loaded ? this.loads[i] : null)
-      this.authority.stepped?.(i, loaded, this.state)
+      this.moving[i] = 1
+      this.authority.stepped?.(i, this.own[i] === 1, false, this.state, at)
     }
     if (this.world) this.moveBodies(t + dt)
   }
 
   /** Turn one vehicle into point loads on whichever floes it is over. */
-  private gather(vehicle: Vehicle, riderIndex: number, t: number): void {
+  private gather(vehicle: Vehicle, simulated: boolean, riderIndex: number, t: number): void {
     const body = vehicle.body
     const p = body.translation()
     if (!Number.isFinite(p.x + p.y + p.z)) return
@@ -208,7 +220,8 @@ export class Floes {
       const hx = wrapDelta(p.x - plan.homeX[i], size), hz = wrapDelta(p.z - plan.homeZ[i], size)
       if (hx * hx + hz * hz > reach * reach) continue
       floePoseAt(plan, i, t, _pose)
-      const mass = vehicle.mass
+      // What it presses with: heavier leans a floe further, though not in proportion (tilt.ts floeLoadMass).
+      const mass = floeLoadMass(vehicle.mass, this.tuning)
       if (!(mass > 0) || !Number.isFinite(mass)) return
       const g = this.gravity
       const r = body.rotation(), lin = body.linvel()
@@ -237,7 +250,7 @@ export class Floes {
           if (addFloeLoad(this.loads[i], plan, this.state, i, _pose, x, y, z, mass * g * 0.25 * fade, reachUp, arriving && air === null, mass * 0.25, sink)) on = true
         }
       }
-      if (on) this.touchingNow.add(key)
+      if (on) { this.touchingNow.add(key); if (simulated) this.own[i] = 1 }
     }
   }
 
@@ -254,12 +267,18 @@ export class Floes {
       let slot = this.slots.find(s => s.floe < 0)
       if (!slot) {
         if (this.slots.length >= FLOE_BODIES) continue
-        slot = { body: world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()), collider: null, floe: -1 }
+        slot = { body: world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()), colliders: [], floe: -1 }
         this.slots.push(slot)
       }
-      const desc = RAPIER.ColliderDesc.convexHull(floeHullPoints(plan.shape[i], plan.radius[i]))
-      if (!desc) continue
-      slot.collider = world.createCollider(desc.setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(SEA_ICE_FRICTION).setRestitution(0), slot.body)
+      const hulls = floeHullPoints(plan.shape[i], plan.radius[i])
+      const slab = RAPIER.ColliderDesc.convexHull(hulls.slab), keel = RAPIER.ColliderDesc.convexHull(hulls.keel)
+      if (!slab || !keel) continue
+      const ice = groups(GROUP_TERRAIN, GROUP_ALL)
+      slot.colliders.push(
+        world.createCollider(slab.setCollisionGroups(ice).setFriction(SEA_ICE_FRICTION).setRestitution(0), slot.body),
+        // The underside grips nothing, and takes the lesser friction of any pair: see floeHullPoints.
+        world.createCollider(keel.setCollisionGroups(ice).setFriction(0).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setRestitution(0), slot.body),
+      )
       slot.floe = i
       // A new body starts where its floe is: no sweep from wherever the slot last was.
       this.poseOf(i, next, _translation, _q)
@@ -289,8 +308,8 @@ export class Floes {
   private slotOf(i: number): Slot | undefined { for (const s of this.slots) if (s.floe === i) return s; return undefined }
 
   private release(s: Slot): void {
-    if (s.collider && this.world) this.world.removeCollider(s.collider, false)
-    s.collider = null
+    if (this.world) for (const c of s.colliders) this.world.removeCollider(c, false)
+    s.colliders.length = 0
     s.floe = -1
     // Park the empty body far below, so a stale kinematic target can never sweep through play.
     s.body.setTranslation({ x: 0, y: -1e4, z: 0 }, false)

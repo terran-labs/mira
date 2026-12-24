@@ -8,14 +8,14 @@
 import * as THREE from 'three/webgpu'
 import { worldGravity } from '../../../../shared/params'
 import {
-  seaFloeDamping, seaFloeDrift, seaFloeGiant, seaFloePeriod, seaFloeRefMass, seaFloesPerBasin, seaFloesPerLead, seaFloeTipAtRim, seaFloeTipSmall,
+  seaFloeDamping, seaFloeDrift, seaFloeGiant, seaFloeMassShare, seaFloePeriod, seaFloeRefMass, seaFloesPerBasin, seaFloesPerLead, seaFloeTipAtRim, seaFloeTipSmall,
 } from '../../../../shared/seaFloeParams'
 import type { Game, System } from '../../../core/Game'
 import { waterTime } from '../../water/seaWaves'
 import { seaLeadRevision } from '../seaIce'
 import { SHELF_DROP, leadEdgeAt, type LeadPlan } from '../seaLeads'
 import { Floes, type FloeRider, type FloeView } from './Floes'
-import { FLOE_WATER_DEPTH, emptyFloePlan, planFloes, type FloePlan, type FloeSite } from './plan'
+import { emptyFloePlan, planFloes, type FloePlan, type FloeSite } from './plan'
 
 export interface FloeGameHooks {
   /** The frozen sea's open water (ProceduralTerrain.seaLeads), or null with no terrain yet. */
@@ -68,7 +68,7 @@ export function deepInside(leads: LeadPlan, cell: number, depth: number, x: numb
 export function planWorldFloes(leads: LeadPlan, seed: number, cell: number): FloePlan {
   if (leads.count === 0) return emptyFloePlan(leads.size, leads.sea)
   const open = (leads as LeadPlan & { openAt?: (x: number, z: number, depth: number) => number }).openAt
-  const deep = open ? (x: number, z: number) => open(x, z, FLOE_WATER_DEPTH) : (x: number, z: number) => deepInside(leads, cell, FLOE_WATER_DEPTH, x, z)
+  const deep = open ? (x: number, z: number, depth: number) => open(x, z, depth) : (x: number, z: number, depth: number) => deepInside(leads, cell, depth, x, z)
   return planFloes(seed, leads.size, leads.sea, floeSites(leads, seaFloesPerBasin.value, seaFloesPerLead.value), deep,
     { giant: seaFloeGiant.value, drift: seaFloeDrift.value })
 }
@@ -86,7 +86,7 @@ export function mountFloes(game: Game, hooks: FloeGameHooks): System & { floes: 
       plan = leads ? planWorldFloes(leads, hooks.seed(), hooks.cell()) : emptyFloePlan()
       revision++
     }
-    const t = `${seaFloeTipAtRim.value}|${seaFloeTipSmall.value}|${seaFloeRefMass.value}|${seaFloePeriod.value}|${seaFloeDamping.value}|${worldGravity.value}`
+    const t = `${seaFloeTipAtRim.value}|${seaFloeTipSmall.value}|${seaFloeRefMass.value}|${seaFloePeriod.value}|${seaFloeDamping.value}|${worldGravity.value}|${seaFloeMassShare.value}`
     if (t !== tuned) { tuned = t; revision++ }
     return revision
   }
@@ -94,7 +94,7 @@ export function mountFloes(game: Game, hooks: FloeGameHooks): System & { floes: 
     plan: () => plan,
     tuning: () => ({
       tipGiant: seaFloeTipAtRim.value, tipSmall: seaFloeTipSmall.value, refMass: seaFloeRefMass.value, period: seaFloePeriod.value,
-      damping: seaFloeDamping.value, giantRadius: seaFloeGiant.value / 2, gravity: Math.abs(worldGravity.value) || 9.81,
+      damping: seaFloeDamping.value, giantRadius: seaFloeGiant.value / 2, gravity: Math.abs(worldGravity.value) || 9.81, massShare: seaFloeMassShare.value,
     }),
     revision: refresh,
     roomTime: () => waterTime(),

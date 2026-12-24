@@ -27,8 +27,18 @@ export const seaFloeGiant = defineParam({ ...P, id: 'sea.floes.giant', label: 'G
 export const seaFloeTipAtRim = defineParam({ ...P, id: 'sea.floes.tipAtRim', label: 'Giant floe lean at the rim (deg)', default: 8, min: 0, max: 14, step: 0.5 })
 /** The same for the smallest floes, which tip hard; sizes between lean between the two. */
 export const seaFloeTipSmall = defineParam({ ...P, id: 'sea.floes.tipSmall', label: 'Small floe lean at the rim (deg)', default: 13, min: 0, max: 20, step: 0.5 })
-/** The vehicle mass the two leans are stated for, kilograms. A heavier vehicle leans a floe more. */
-export const seaFloeRefMass = defineParam({ ...P, id: 'sea.floes.refMass', label: 'Floe lean reference mass (kg)', default: 1500, min: 300, max: 8000, step: 100 })
+/**
+ * The vehicle mass the two leans are stated for, in the game's own mass units: the Buggy's body.
+ * (Masses here are not real kilograms and are not comparable between vehicles: a Buggy is about 60,
+ * a Jet 400.)
+ */
+export const seaFloeRefMass = defineParam({ ...P, id: 'sea.floes.refMass', label: 'Floe lean reference mass', default: 60, min: 10, max: 1000, step: 5 })
+/**
+ * How much a heavier vehicle leans a floe more: the load is refMass * (mass / refMass) ^ this. At 1 the
+ * load is the vehicle's true weight, and a Jet, seven times a Buggy's mass, would throw every floe to
+ * its limit; at 0 every vehicle leans it alike. The default keeps heavier meaning further, gently.
+ */
+export const seaFloeMassShare = defineParam({ ...P, id: 'sea.floes.massShare', label: 'Floe lean by vehicle mass (0 alike, 1 true weight)', default: 0.35, min: 0, max: 1, step: 0.05 })
 /** Seconds a giant takes to rock once. Smaller floes rock faster. */
 export const seaFloePeriod = defineParam({ ...P, id: 'sea.floes.period', label: 'Giant floe rocking period (s)', default: 3.5, min: 1.5, max: 8, step: 0.1 })
 /** Damping as a share of critical: 1 settles without rocking, lower rocks longer. */

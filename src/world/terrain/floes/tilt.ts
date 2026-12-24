@@ -43,6 +43,18 @@ export interface FloeTuning {
   giantRadius: number
   /** Gravity, m/s², positive. */
   gravity: number
+  /** How much a heavier vehicle presses more: load mass = refMass * (mass / refMass) ^ massShare. Absent: 1, its true weight. */
+  massShare?: number
+}
+
+/**
+ * The mass a vehicle presses a floe with. The game's vehicle masses are not real and span 30 to several
+ * hundred, so the true weight would have a Jet throw every floe to its limit and a Buggy barely move
+ * one. Heavier still means further, by a power less than one (shared/seaFloeParams.ts massShare).
+ */
+export function floeLoadMass(mass: number, t: FloeTuning): number {
+  const ref = t.refMass > 0 ? t.refMass : 1, share = t.massShare ?? 1
+  return mass > 0 ? ref * Math.pow(mass / ref, share) : 0
 }
 
 /** Each floe's spring, worked out once from the tuning: tilt and heave stiffness, inertia and damping. */

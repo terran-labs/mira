@@ -14,7 +14,7 @@ import * as THREE from 'three/webgpu'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import { params } from '../../shared/params'
-import { seaFloeDamping, seaFloeGiant, seaFloePeriod, seaFloeRefMass, seaFloeTipAtRim, seaFloeTipSmall } from '../../shared/seaFloeParams'
+import { seaFloeDamping, seaFloeGiant, seaFloeMassShare, seaFloePeriod, seaFloeRefMass, seaFloeTipAtRim, seaFloeTipSmall } from '../../shared/seaFloeParams'
 import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { Floes } from '../../src/world/terrain/floes/Floes'
@@ -62,7 +62,7 @@ function scene(kind: VehicleKind, at: THREE.Vector3, radius = RADIUS) {
   const floes = new Floes(h.game.scene, {
     plan: () => plan,
     tuning: () => ({ tipGiant: seaFloeTipAtRim.value, tipSmall: seaFloeTipSmall.value, refMass: seaFloeRefMass.value, period: seaFloePeriod.value,
-      damping: seaFloeDamping.value, giantRadius: seaFloeGiant.value / 2, gravity: 9.81 }),
+      damping: seaFloeDamping.value, giantRadius: seaFloeGiant.value / 2, gravity: 9.81, massShare: seaFloeMassShare.value }),
     revision: () => 1, roomTime: () => t, riders: () => riders, view: out => out.set(0, 30, 0),
   }, h.world)
   const step = (n = 1): void => {
