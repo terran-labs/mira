@@ -7,10 +7,10 @@ import { curveParam, updateCurve } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { BadlandsFlora } from '../../src/world/terrain/badlandsFlora/BadlandsFlora'
-import { createGrove } from '../../src/world/terrain/badlandsFlora/grove'
+import { createGrove, plantMatrix } from '../../src/world/terrain/badlandsFlora/grove'
 import { badlandsFloraReach, badlandsFloraTriangles } from '../../src/world/terrain/badlandsFlora/params'
 import { growPlant, type Tier } from '../../src/world/terrain/badlandsFlora/plants'
-import { arrivalFrame, badlandsPlantSites, KINDS, LANE, PAD_CLEAR, SHAPE, type PlantSite } from '../../src/world/terrain/badlandsFlora/sites'
+import { ARRIVAL_CLEAR, arrivalFrame, badlandsPlantSites, KINDS, LANE, PAD_CLEAR, SHAPE, type PlantSite } from '../../src/world/terrain/badlandsFlora/sites'
 import { SEA_LEVEL } from '../../src/world/terrain/generate'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
@@ -43,7 +43,7 @@ describe('Badlands native plants (#864)', () => {
     for (const seed of SEEDS) {
       const { sampler, sites } = world(seed), { data } = sampler, a = arrivalFrame(sampler), half = data.size / 2
       const gap = (p: PlantSite, d: { x: number; z: number }) => Math.hypot(wrapDelta(d.x, p.x, data.size), wrapDelta(d.z, p.z, data.size)) - p.radius
-      expect(broken(sites, p => [a, ...data.layout.spawns].some(s => gap(p, s) < (SHAPE[p.kind].tall ? PAD_CLEAR.tall : PAD_CLEAR.low) - 1e-6)), `${seed} pad`).toEqual([])
+      expect(broken(sites, p => gap(p, a) < ARRIVAL_CLEAR[p.kind] - 1e-6 || data.layout.spawns.some(s => Math.hypot(wrapDelta(s.x, a.x, data.size), wrapDelta(s.z, a.z, data.size)) > 1 && gap(p, s) < (SHAPE[p.kind].tall ? PAD_CLEAR.tall : PAD_CLEAR.low) - 1e-6)), `${seed} pad`).toEqual([])
       expect(broken(sites, p => {
         const dx = wrapDelta(a.x, p.x, data.size), dz = wrapDelta(a.z, p.z, data.size), along = dx * a.fx + dz * a.fz
         return along > 0 && along < LANE.length && Math.abs(dx * a.fz - dz * a.fx) - p.radius < LANE.half - 1e-6
@@ -85,6 +85,24 @@ describe('Badlands native plants (#864)', () => {
     }
   })
 
+  it('no plant on a slope has a side of its foot hanging in the air', () => {
+    const m = new THREE.Matrix4(), p = new THREE.Vector3()
+    for (const seed of SEEDS) {
+      const { sampler, sites } = world(seed)
+      expect(broken(sites, s => {
+        // Trees stand on their bole; a shrub, a rosette and a cactus touch the ground across half their width.
+        const foot = SHAPE[s.kind].trunk?.radius ?? SHAPE[s.kind].radius * .5
+        plantMatrix(s, s.x, s.z, 1, m)
+        // Every model goes on for at least 6 cm below its own zero, so less than that is never seen.
+        for (let i = 0; i < 8; i++) {
+          p.set(Math.cos(i * Math.PI / 4) * foot, 0, Math.sin(i * Math.PI / 4) * foot).applyMatrix4(m)
+          if (p.y > sampler.heightAt(p.x, p.z) + .06) return true
+        }
+        return false
+      }), `${seed}`).toEqual([])
+    }
+  })
+
   it('a player who arrives sees living plants ahead', () => {
     for (const seed of SEEDS) {
       const { sampler, sites } = world(seed), a = arrivalFrame(sampler), size = sampler.data.size
@@ -97,7 +115,7 @@ describe('Badlands native plants (#864)', () => {
       for (const side of [-1, 1]) {
         const near = new Set(sites.filter(p => {
           const dx = wrapDelta(a.x, p.x, size), dz = wrapDelta(a.z, p.z, size), along = dx * a.fx + dz * a.fz, off = (dz * a.fx - dx * a.fz) * side - LANE.half
-          return along > 30 && along < 130 && off > 0 && off < 40
+          return Math.hypot(dx, dz) < 62 && along > 12 && off > 0
         }).map(p => p.kind))
         expect([near.has('cottonwood') || near.has('juniper'), near.has('sage'), near.has('soapweed') || near.has('pear')], `${seed} side ${side}: tree, sage, accent`).toEqual([true, true, true])
       }
@@ -122,7 +140,7 @@ describe('Badlands native plants (#864)', () => {
         let reach = 0, low = Infinity
         for (let i = 0; i < p.count; i++) { reach = Math.max(reach, Math.hypot(p.getX(i), p.getZ(i))); low = Math.min(low, p.getY(i)) }
         expect(reach, label).toBeLessThanOrEqual(SHAPE[kind].radius + 1e-4)
-        expect(low, `${label} is rooted`).toBeLessThanOrEqual(0)
+        expect(low, `${label} is rooted`).toBeLessThanOrEqual(-.06)
         expect(g.index!.count, label).toBeLessThan(last)
         last = g.index!.count
         g.dispose()
@@ -138,23 +156,26 @@ describe('Badlands native plants (#864)', () => {
       const camera = new THREE.PerspectiveCamera(65, 16 / 9, .1, 4000), y = sampler.heightAt(a.x, a.z) + 3
       camera.position.set(a.x, y, a.z)
       camera.lookAt(a.x + a.fx * 50, y, a.z + a.fz * 50)
-      for (const [triangles, reach] of [[90000, 1], [25000, .6]]) {
+      grove.update(0, camera)
+      const flat = grove.stats.plants
+      // On the round planet, as in the game: a flat world draws plants the horizon would hide.
+      curveParam.value = .71
+      updateCurve(camera.position, sampler.data.size)
+      for (const [triangles, reach] of [[45000, 1], [24000, .6]]) {
         badlandsFloraTriangles.value = triangles
         badlandsFloraReach.value = reach
         grove.update(0, camera)
         expect(grove.stats.plants).toBeGreaterThan(0)
         expect(grove.stats.triangles).toBeLessThanOrEqual(triangles)
-        expect(grove.stats.draws).toBeLessThanOrEqual(9)
+        expect(grove.stats.draws).toBeLessThanOrEqual(8)
         console.log(`arrival, ${triangles} allowed at reach ${reach}: ${JSON.stringify(grove.stats)}`)
       }
       // The bug: on the round planet every plant was judged by where the curve puts a point near the
       // world's middle, so with the pad 830 m from it the whole world stood empty.
-      const flat = grove.stats.plants
-      curveParam.value = .71
-      updateCurve(camera.position, sampler.data.size)
-      camera.position.y += .01
+      badlandsFloraTriangles.value = saved[0]
+      badlandsFloraReach.value = saved[1]
       grove.update(0, camera)
-      expect(grove.stats.plants, 'plants seen on the round planet').toBeGreaterThan(flat * .5)
+      expect(grove.stats.plants, 'plants seen on the round planet').toBeGreaterThan(flat * .25)
       curveParam.value = curveParam.def.default
       updateCurve(new THREE.Vector3(), sampler.data.size)
       const still = grove.clocks()

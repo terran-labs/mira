@@ -50,9 +50,7 @@ class Mesh {
     this.uv.push(cx + cw * (.02 + .96 * u), cy + ch * (.02 + .96 * v))
     const l = Math.hypot(n.x, n.y, n.z) || 1, up = Math.max(0, Math.min(1.2, p.y / this.height))
     this.pos.push(p.x, p.y, p.z); this.nor.push(n.x / l, n.y / l, n.z / l)
-    // Every plant darkens into its own shade at the foot, so none looks set down on the ground.
-    const shade = .42 + .58 * smooth(-.04, Math.min(.5, this.height * .3), p.y)
-    this.col.push(c.r * shade, c.g * shade, c.b * shade)
+    this.col.push(c.r, c.g, c.b)
     this.flora.push(leaf, up * up * GIVE[this.kind], tremble, phase)
     return this.pos.length / 3 - 1
   }
@@ -162,6 +160,12 @@ class Mesh {
     for (let i = 0; i < this.pos.length; i += 3) {
       const r = Math.hypot(this.pos[i], this.pos[i + 2])
       if (r > reach) { this.pos[i] *= reach / r; this.pos[i + 2] *= reach / r }
+    }
+    // Every plant darkens into its own shade at the foot, so none looks set down on the ground.
+    const soil = SHAPE[this.kind].sink
+    for (let i = 0; i < this.pos.length; i += 3) {
+      const shade = .38 + .62 * smooth(soil * .6, soil + Math.min(.5, this.height * .3), this.pos[i + 1])
+      for (let k = 0; k < 3; k++) this.col[i + k] *= shade
     }
     const geo = new THREE.BufferGeometry()
     geo.setIndex(this.index)
@@ -278,7 +282,7 @@ function juniper(tier: Tier): THREE.BufferGeometry {
     const path: V[] = []
     for (let i = 0; i <= steps; i++) {
       const t = i / steps, a = turn + 3.4 * t
-      path.push(v3(Math.cos(a) * r * (1 - .4 * t), -.18 + h * t, Math.sin(a) * r * (1 - .4 * t)).addScaledVector(bend, t * t))
+      path.push(v3(Math.cos(a) * r * (1 - .4 * t), -.42 + (h + .24) * t, Math.sin(a) * r * (1 - .4 * t)).addScaledVector(bend, t * t))
     }
     return path
   }
@@ -286,6 +290,12 @@ function juniper(tier: Tier): THREE.BufferGeometry {
   const alive = rope(0, .12, 1.45, bend), dead = rope(Math.PI, .12, 1.62, bend)
   m.stem(alive, t => .19 * (1 - .4 * t) + .13 * (1 - t) ** 4, sides, live, 2.2, tier ? 0 : 3)
   m.stem(dead, t => .17 * (1 - .45 * t) + .12 * (1 - t) ** 4, sides, silver, 2.6, tier ? 0 : 3)
+  // Roots leave the bole on three sides and dive into the ground well before their ends.
+  for (const [i, a] of [.5, 2.7, 4.5].entries()) {
+    const out = v3(Math.cos(a), 0, Math.sin(a)), at = (along: number, y: number) => out.clone().multiplyScalar(along).setY(y)
+    const path = bough(v3(.06, .46, .02), at(1, -.55), at(.66 + .08 * i, -.4), [7, 5, 3][tier])
+    m.stem(path, t => .13 + .05 * t * (1 - t) - .09 * t, [7, 5, 3][tier], (t, turn) => (i === 1 ? silver : live)(.3 + .7 * t, turn), .5)
+  }
   const top = alive[alive.length - 1], bare = dead[dead.length - 1]
   // Two bleached snags stand clear of the foliage, blunt and weathered at their ends.
   for (const [i, end] of [v3(-.52, 2.5, -.42), v3(-.95, 1.72, .3)].entries())
@@ -296,22 +306,19 @@ function juniper(tier: Tier): THREE.BufferGeometry {
     { p: v3(.05, 2.62, -.12), s: v3(.46, .36, .46) }, { p: v3(-.3, 1.75, .92), s: v3(.42, .3, .38) },
     { p: v3(.1, 1.72, -1.02), s: v3(.42, .3, .38) }, { p: v3(1.05, 1.3, -.2), s: v3(.4, .28, .42) },
   ]
-  const each = [58, 22, 8][tier], big = [.29, .43, .68][tier]
+  const each = [66, 26, 9][tier], big = [.3, .42, .66][tier]
   for (const [i, c] of clumps.entries()) {
     if (tier < 2) m.stem(limb(top, c.p, v3(0, -.16, 0), tier ? 2 : 4, .07, i), t => .075 * (1 - t) + .025, tier ? 3 : 5, (t, a) => live(.2 + .8 * t, a))
     for (let k = 0; k < each; k++) {
       const inner = k % 3 === 0, d = onBall(k, each, .97, -.8, i)
-      const at = c.p.clone().add(d.clone().multiply(c.s).multiplyScalar(inner ? .42 : .74 + .26 * random()))
+      const at = c.p.clone().add(d.clone().multiply(c.s).multiplyScalar(inner ? .4 : .7 + .16 * random()))
       // Tufts point every way out of the mass, and only lean to the light.
-      const up = d.clone().add(v3((random() - .5) * 1.5, .22 + (random() - .5) * 1.1, (random() - .5) * 1.5)).normalize()
+      const up = d.clone().add(v3((random() - .5) * 1.5, .3 + (random() - .5) * 1.1, (random() - .5) * 1.5)).normalize()
       const face = d.clone().add(v3(random() - .5, random() * .5, random() - .5)).normalize()
       const size = big * (.8 + .35 * random()), tone = mixHex(0x35554b, 0xa6c9b0, inner ? .06 : .36 + .36 * d.y + .34 * random())
-      m.spray('scale', at.addScaledVector(up, -size * .42), up, face, d.clone().add(v3(0, .35, 0)).normalize(), size, size * .95, tone.clone().multiplyScalar(.6), tone, { leaf: .5, tremble: .004, phase: random() * TAU })
-    }
-    // Pale blue berries, a dusting on the sunny side.
-    if (tier === 0) for (let k = 0; k < 5; k++) {
-      const d = onBall(k * 3 + i, 18, .8, -.2, i * 2)
-      m.mass(c.p.clone().add(d.multiply(c.s).multiplyScalar(1.02)), v3(.024, .024, .024), 5, 3, () => hex(0xa9bcd6), 0, k, 0)
+      // A few pale blue berries, each set on the middle of its own tuft.
+      if (tier === 0 && k % 13 === 4) m.mass(at.clone().addScaledVector(face, .012), v3(.022, .022, .022), 5, 3, () => hex(0xa9bcd6), 0, k, 0)
+      m.spray('scale', at.addScaledVector(up, -size * .48), up, face, d.clone().add(v3(0, .35, 0)).normalize(), size, size * .95, tone.clone().multiplyScalar(.6), tone, { leaf: .5, tremble: .004, phase: random() * TAU })
     }
   }
   return m.build()
@@ -378,7 +385,7 @@ function soapweed(tier: Tier): THREE.BufferGeometry {
       left = a; right = b
     }
   }
-  const stalk = limb(v3(0, .05, 0), v3(.06, 1.42, .03), v3(-.03, 0, .02), [7, 4, 2][tier])
+  const stalk = limb(v3(0, -.1, 0), v3(.06, 1.42, .03), v3(-.03, 0, .02), [7, 4, 2][tier])
   m.stem(stalk, t => .021 * (1 - .7 * t), [6, 4, 3][tier], t => mixHex(0x7f9169, 0xb9b487, t))
   const bells = [32, 15, 0][tier]
   if (tier === 2) m.mass(v3(.03, .98, .015), v3(.095, .47, .095), 5, 4, up => mixHex(0xf6eed3, 0xcfd3a0, smooth(.55, 1, up)), .45, 1, 0)
@@ -398,29 +405,42 @@ function soapweed(tier: Tier): THREE.BufferGeometry {
 
 function pear(tier: Tier): THREE.BufferGeometry {
   const m = new Mesh('pear'), random = rng(8645)
-  // Two plants grown into one mat: x, z, turn, lean, size, and the height a pad starts from.
-  const pads: [number, number, number, number, number, number][] = [
-    [-.3, .05, .4, .25, .17, 0], [-.52, -.16, 1.7, .6, .15, 0], [-.42, .32, 2.8, .5, .155, 0], [-.18, -.3, -.5, .5, .15, 0],
-    [.28, .12, 2.1, .3, .17, 0], [.5, -.12, .9, .6, .15, 0], [.42, .38, -.7, .55, .15, 0], [.12, -.02, 1.2, .5, .14, 0],
-    [-.33, .09, 1.6, .15, .125, .24], [-.22, .02, .1, .55, .115, .22], [.3, .16, .8, .2, .125, .24], [.44, .08, 2.6, .5, .11, .2],
+  // Pads in the ground: x, z, the way they face, how far they lean, size. A third of each is buried.
+  const ground = [
+    [-.33, .02, .4, .18, .19], [-.5, -.2, 1.7, .42, .165], [-.4, .3, 2.8, .36, .17], [-.12, -.27, -.5, .34, .16],
+    [.27, .1, 2.1, .2, .19], [.48, -.14, .9, .42, .165], [.4, .36, -.7, .38, .165], [.06, .05, 1.2, .3, .155],
   ]
-  const kept = tier === 2 ? [0, 2, 3, 4, 5, 6] : tier === 1 ? [0, 1, 2, 3, 4, 5, 6, 8, 10] : pads.map((_, i) => i)
-  for (const i of kept) {
-    const [px, pz, turn, lean, size, lift] = pads[i], x = px * .8, z = pz * .85, s = size * (tier === 2 ? 1.25 : 1)
+  // Pads on pads: the parent, how far round its rim they sit (0 is the top), their turn from it, size, flower.
+  const upper = [
+    [0, -.45, .5, .14, 1], [0, .6, -.6, .125, 1], [4, .4, .6, .14, 1], [4, -.62, -.5, .12, 1],
+    [2, .25, .7, .125, 1], [5, -.2, .8, .12, 1], [8, .3, .7, .1, 1], [10, -.3, -.7, .1, 1],
+  ]
+  const pads: { at: V; axis: V; face: V; size: number; flower: boolean; buried: boolean }[] = []
+  for (const [x, z, turn, lean, size] of ground) {
     const face = v3(Math.cos(turn), 0, Math.sin(turn)), axis = v3(0, 1, 0).addScaledVector(face, lean).normalize()
-    const first = m.pos.length / 3
-    const tone = random()
+    face.addScaledVector(axis, -face.dot(axis)).normalize()
+    pads.push({ at: v3(x, 0, z).addScaledVector(axis, size * .36), axis, face, size, flower: false, buried: true })
+  }
+  for (const [from, round, turn, size, flower] of upper) {
+    const p = pads[from], side = p.axis.clone().cross(p.face)
+    const out = p.axis.clone().multiplyScalar(Math.cos(round)).addScaledVector(side, Math.sin(round) * .82)
+    // The joint is inside the parent's rim, and the new pad reaches a fifth of its length below it.
+    const axis = out.clone().normalize().add(v3(0, .5, 0)).normalize(), face = p.face.clone().applyAxisAngle(axis, turn)
+    face.addScaledVector(axis, -face.dot(axis)).normalize()
+    pads.push({ at: p.at.clone().addScaledVector(out, p.size * .86).addScaledVector(axis, size * .7), axis, face, size, flower: !!flower, buried: false })
+  }
+  const kept = tier === 2 ? [0, 1, 2, 4, 5, 6, 8, 10] : tier === 1 ? [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12] : pads.map((_, i) => i)
+  for (const i of kept) {
+    const { at: foot, axis, face, size: s, flower, buried } = pads[i], x = foot.x, first = m.pos.length / 3, tone = random()
     m.mass(v3(0, 0, 0), v3(s * .82, s, s * .23), [11, 7, 5][tier], [7, 4, 3][tier],
-      up => mixHex(CLAY, mixHex(0x6b8f74, 0xa6bf94, .25 + .5 * up + .25 * tone).getHex(), lift ? 1 : smooth(.02, .3, up)), .12, i, .03, undefined, { cell: 'pad' })
-    // Stand the pad up: its thin side along `face`, its foot in the ground or on the pad below.
-    const basis = new THREE.Matrix4().makeBasis(axis.clone().cross(face.clone().addScaledVector(axis, -face.dot(axis)).normalize()), axis, face.clone().addScaledVector(axis, -face.dot(axis)).normalize())
-    const foot = v3(x, lift - .02, z).addScaledVector(axis, s * .93), p = v3(), n = v3()
+      up => mixHex(CLAY, mixHex(0x6b8f74, 0xa6bf94, .25 + .5 * up + .25 * tone).getHex(), buried ? smooth(.28, .5, up) : 1), .12, i, .03, undefined, { cell: 'pad' })
+    const basis = new THREE.Matrix4().makeBasis(axis.clone().cross(face), axis, face), p = v3(), n = v3()
     for (let k = first; k < m.pos.length / 3; k++) {
       p.fromArray(m.pos, k * 3).applyMatrix4(basis).add(foot).toArray(m.pos, k * 3)
       n.fromArray(m.nor, k * 3).applyMatrix4(basis).toArray(m.nor, k * 3)
       m.flora[k * 4 + 1] = 0
     }
-    if (i !== 0 && i !== 2 && i !== 5 && i !== 8 && i !== 9 && i !== 10 && i !== 11) continue
+    if (!flower) continue
     const gold = x < 0, rim = foot.clone().addScaledVector(axis, s * .94)
     const petals = [10, 6, 4][tier], wide = [.062, .075, .1][tier]
     for (let k = 0; k < petals; k++) {

@@ -64,17 +64,13 @@ function paintLevel(): Uint8Array {
       leaf(.5 + r * Math.sin(a), .5 + r * Math.cos(a) * 1.02, a + (random() - .5) * 2.4, .043 + .018 * random(), .036 + .014 * random(), .34, .6 + .36 * random() + .12 * (r / .43 - .5))
     }
   })
-  // Juniper: a loose tuft of blunt, scaly branchlets with gaps between them.
+  // Juniper: a round tuft of tiny scales, close at its heart, with small soft lobes round its edge.
   paintSpray(data, 'scale', 12, (leaf, random) => {
-    for (let i = 0; i < 11; i++) {
-      const a = (i - 5) * .23 + (random() - .5) * .16, bend = (random() - .5) * .5
-      const reach = Math.min(.56 + .3 * random() - Math.abs(i - 5) * .03, within(a + bend) * (.82 + .18 * random()))
-      for (let k = 0; k < 17; k++) {
-        const t = k / 16, b = a + bend * t * t, x = .5 + Math.sin(b) * reach * t, y = .04 + Math.cos(b) * reach * t
-        const shade = .5 + .4 * t + .12 * random()
-        if (k > 3) for (const s of [-1, 1]) leaf(x, y, b + s * (.62 + .3 * random()), .1 * (1.1 - .55 * t), .034, .55, shade)
-        leaf(x, y, b, .06, .034, .5, shade)
-      }
+    for (let i = 0; i < 560; i++) {
+      const a = i * 2.39996, f = Math.sqrt((i + .5) / 560), lobe = .9 + .07 * Math.cos(a * 9 + 1) + .04 * Math.cos(a * 5)
+      const r = .43 * f * lobe * (.94 + .1 * random())
+      if (random() < .1 + .16 * f * f) continue
+      leaf(.5 + r * Math.sin(a), .48 + r * Math.cos(a), a * (f > .3 ? 1 : 0) + (random() - .5) * 1.3, .05 + .016 * random(), .026 + .01 * random(), .55, .42 + .3 * f + .28 * random())
     }
   })
   // Sagebrush: upright shoots set with small wedge leaves, widest at their tips.

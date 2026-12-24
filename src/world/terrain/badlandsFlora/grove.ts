@@ -2,7 +2,7 @@
 import * as THREE from 'three/webgpu'
 import type { RAPIER } from '../../../core/physics'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
-import { curveDrop } from '../../curve'
+import { curveDrop, overHorizon } from '../../curve'
 import { shadowQuality } from '../../sky/skyParams'
 import { AstraFloraPhysics } from '../astraFloraPhysics'
 import type { HeightSampler } from '../sampler'
@@ -14,7 +14,7 @@ import { createSurface } from './surface'
 
 /** Metres to which a species is drawn at each level: beside the camera, across a clearing, far off. */
 export const LEVELS: Readonly<Record<Kind, readonly [number, number, number]>> = {
-  cottonwood: [44, 130, 620], juniper: [26, 80, 330], sage: [20, 52, 180], soapweed: [13, 40, 150], pear: [13, 34, 110],
+  cottonwood: [44, 90, 620], juniper: [26, 80, 330], sage: [20, 52, 180], soapweed: [13, 40, 150], pear: [13, 24, 110],
 }
 /** The two shades a species' plants lie between, as multipliers on its own colours. */
 const TONES: Readonly<Record<Kind, readonly [readonly [number, number, number], readonly [number, number, number]]>> = {
@@ -26,9 +26,14 @@ const CELL = 32
 const SHADOW_MARGIN = 9
 
 export function plantMatrix(p: PlantSite, x: number, z: number, grow: number, out: THREE.Matrix4): THREE.Matrix4 {
+  // The plant stands up and only its foot is cut to the slope, so no side of it is off the ground.
   up.set(p.leanX, Math.sqrt(Math.max(0, 1 - p.leanX * p.leanX - p.leanZ * p.leanZ)), p.leanZ)
   turn.setFromUnitVectors(UP, up).multiply(spin.setFromAxisAngle(UP, p.yaw))
-  return out.compose(place.set(x, p.y, z), turn, size3.set(p.girth * grow, p.scale * grow, p.girth * grow))
+  out.compose(place.set(x, p.y, z), turn, size3.set(p.girth * grow, p.scale * grow, p.girth * grow))
+  const e = out.elements
+  e[1] += e[0] * p.tiltX + e[2] * p.tiltZ
+  e[9] += e[8] * p.tiltX + e[10] * p.tiltZ
+  return out
 }
 const UP = new THREE.Vector3(0, 1, 0), up = new THREE.Vector3(), place = new THREE.Vector3(), size3 = new THREE.Vector3()
 const turn = new THREE.Quaternion(), spin = new THREE.Quaternion()
@@ -122,6 +127,7 @@ export function createGrove(scene: THREE.Scene, sampler: HeightSampler, keepOut:
         const x = item.x - eye.x, z = item.z - eye.z, y = p.y - eye.y, tallness = SHAPE[p.kind].height * p.scale
         item.d = Math.sqrt(x * x + y * y + z * z)
         if (item.d > LEVELS[p.kind][2] * reach) return
+        if (overHorizon(item.x, item.z, p.radius, p.y + tallness)) return
         // The planet falls away with distance, so test the plant where the curve puts it.
         ball.center.set(item.x, p.y + tallness * .5 - curveDrop(item.x, item.z), item.z)
         ball.radius = p.radius + tallness * .5 + (item.d < 90 ? SHADOW_MARGIN : 2)
@@ -155,10 +161,10 @@ export function createGrove(scene: THREE.Scene, sampler: HeightSampler, keepOut:
         b.mesh.setColorAt(b.mesh.count, item.colour)
         b.mesh.setMatrixAt(b.mesh.count++, plantMatrix(item.p, item.x, item.z, Math.max(.02, edge * (2 - edge)), matrix))
       }
-      for (const [k, row] of batches.entries()) for (const [tier, { mesh }] of row.entries()) {
+      for (const row of batches) for (const [tier, { mesh }] of row.entries()) {
         mesh.visible = mesh.count > 0
-        // Trees shade the ground from across a clearing; low plants only beside the camera.
-        mesh.castShadow = shadow > 0 && tier < (SHAPE[KINDS[k]].tall ? 2 : 1)
+        // Every plant shades the ground beside the camera and across a clearing; none does far off.
+        mesh.castShadow = shadow > 0 && tier < 2
         if (!mesh.visible) continue
         stats.draws++
         mesh.instanceMatrix.clearUpdateRanges()
