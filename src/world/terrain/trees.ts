@@ -46,7 +46,7 @@ import { conifersPrepPending, conifersPrepTiming, takePreparedAtlas } from './co
 import { riparianKindFor, willowLeanYaw } from './conifers/riparianPlanting'
 import { plantedConiferVariant } from './conifers/coniferVariants'
 export { riparianKindFor } from './conifers/riparianPlanting'
-import { CONIFER_HANDOVER_BAND, ConiferForest, coniferImpostorFar, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, coniferVariants, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
+import { ConiferForest, coniferHandoverBand, coniferImpostorFar, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, coniferVariants, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
 import { BARK_RELIEF, coniferMaterial } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
@@ -1321,9 +1321,11 @@ export class Trees implements System {
       const forestProfile = resolvedQualityProfile()
       const shadowLevel = shadowQuality.value
       this.conifers.update(this.camera, hasFrustum ? this.frustumFor() : null, {
-        // A 20 m hand-over band: wide enough on a phone's short mesh reach (50 to 75 m) that the
-        // screen-door cross-fade reads as a dissolve.
-        heroReach: coniferHeroReach.value, heroCount: coniferHeroCount.value, midReach: coniferMidReach.value, band: CONIFER_HANDOVER_BAND,
+        // The hand-over band: 20 m on a desktop, a share of the short mesh reach on a phone
+        // (coniferForest.ts, coniferHandoverBand), so the screen-door cross-fade reads as a dissolve
+        // without standing a grove in both forms over the whole screen.
+        heroReach: coniferHeroReach.value, heroCount: coniferHeroCount.value, midReach: coniferMidReach.value,
+        band: coniferHandoverBand(forestProfile === 'mobile', coniferMidReach.value),
         shadowReach: shadowLevel > 0 ? 26 + 24 * shadowLevel : 0, shadows: shadowLevel > 0,
         far: coniferImpostorFar(forestProfile === 'mobile', drawDist),
       })

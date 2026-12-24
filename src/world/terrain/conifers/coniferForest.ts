@@ -55,6 +55,21 @@ export const coniferMidReach = defineParam({
  */
 /** Metres over which a conifer hands over between its mesh and its impostor (both dissolve across it). */
 export const CONIFER_HANDOVER_BAND = 20
+/**
+ * A phone's band: a seventh of its mesh reach, 6 m at the least and the desktop's 20 m at the most.
+ *
+ * Across the band a tree is drawn twice, and how much of the screen that covers goes as the band's
+ * width over its distance. At a phone's 42 m reach a 20 m band stood a redwood grove's trees over
+ * 0.66 to 1.99 screens in both forms at once, against 0.05 to 0.22 on a desktop at 140 m (the grove
+ * film, 24 December 2026), on a level already over its GPU budget (docs/PERFORMANCE-STANDARDS.md).
+ * A seventh is the desktop's own ratio. What it costs the look: a tree changes form across 6 m of
+ * driving in place of 20, a quicker dissolve.
+ */
+export const CONIFER_PHONE_BAND = { share: 1 / 7, least: 6 } as const
+export function coniferHandoverBand(mobile: boolean, midReach: number): number {
+  if (!mobile) return CONIFER_HANDOVER_BAND
+  return Math.min(CONIFER_HANDOVER_BAND, Math.max(CONIFER_PHONE_BAND.least, midReach * CONIFER_PHONE_BAND.share))
+}
 
 export const IMPOSTOR_FAR = { mobile: 1600, desktop: 2000 } as const
 export function coniferImpostorFar(mobile: boolean, drawDistance: number): number {
