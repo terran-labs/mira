@@ -41,6 +41,8 @@ export interface CreaturePose {
   /** Strides into the current walk, for anything that keeps time with the feet. */
   stride: number
   moving: boolean
+  /** The gait it is moving in. None while it stands. */
+  gait?: GaitSpec
   /** How far into each activity the animal is, 0 to 1. At most one is above 0. */
   graze: number; look: number; rest: number; drink: number
   /** Seconds since it last arrived, and until it next steps off. */
@@ -177,7 +179,7 @@ export function walkPose(member: CreatureMember, leg: CreatureLeg, into: number,
   }
   pathAt(path, Math.min(path.length, Math.max(0, s + surge)), seat)
   out.x = seat.x; out.z = seat.z; out.hx = seat.hx; out.hz = seat.hz
-  out.speed = speed; out.stride = u; out.moving = true
+  out.speed = speed; out.stride = u; out.moving = true; out.gait = gait
   out.since = 0; out.until = 0
   if (bound) {
     // An arc through the air; nose up as it leaves, nose down as the fore feet reach.
@@ -236,7 +238,7 @@ export function standPose(member: CreatureMember, at: CreatureSeat, ground: Crea
     foot.y = ground(foot.x, foot.z); foot.stance = 1; foot.swing = 0; foot.lift = 0
   }
   out.x = at.x; out.z = at.z; out.hx = at.hx; out.hz = at.hz
-  out.speed = 0; out.stride = 0; out.moving = false
+  out.speed = 0; out.stride = 0; out.moving = false; out.gait = undefined
   ride.bob = 0; ride.rock = 0
 }
 

@@ -125,19 +125,24 @@ function goatLeg(ctx: Coat, root: THREE.Group, spec: LegSpec, limb: GoatSkeleton
     { bone: cannon, at: wrist, way: down, soft: .062 },
     { bone: foot, at: V(x, ankle), way: down, soft: .039 },
   ])
-  const dx = fore ? -.047 : .048, h = fore ? .14 : .155
+  // The inside of the socket reaches the belly. Start there and flare out
+  // towards the blade. Keep the front and back of each section level: a ring
+  // square to the bent leg doubles back on its neighbour above the elbow.
+  const dx = fore ? -.055 : .061, h = fore ? .129 : .14
   body.over(leg).limb(socket, [
-    [hipX + dx * .46, .555, .89 * z, h * .93, .094],
-    [hipX + dx * .86, .514, .87 * z, h * .88, .092],
-    [hipX + dx, .475, .85 * z, h * .82, .086], [hipX + .72 * dx, .42, .89 * z, .095, .078],
-    [hipX + .38 * dx, .352, .94 * z, .081, .064], [x, .295, z, .071, .054],
-    [x, wrist.y, z, .06, .05], [x, .225, z, .044, .039],
+    [hipX + .58 * dx, .522, .76 * z, h, .095],
+    [hipX + .87 * dx, .481, .87 * z, h * .93, .092],
+    [hipX + dx, .446, .91 * z, h * .84, .084],
+    [hipX + .91 * dx, .407, .93 * z, .096, .075],
+    [hipX + .61 * dx, .352, .96 * z, .081, .064],
+    [x + .21 * dx, .299, z, .07, .055],
+    [x, wrist.y, z, .056, .049], [x, .225, z, .044, .039],
     [x, .18, z, .035, .032], [x, .12, z, .032, .029],
     [x - .005, ankle, z, .04, .036], [x, ankle - .022, z, .028, .027],
   ], (p, h, f, t) => {
     const light = .31 + .44 * f * outer + .12 * h
     return mix(mix(oat, wool, light + .18), umber, .54 * (1 - light) * (.36 + .64 * smooth(t, .32, 1)))
-  }, { rings: 10, steps: 2 })
+  }, { rings: 10, steps: 2, fixedUp: [1, 0, 0] })
   const toes = new Sculpt(ctx, foot, 'Cloven hoof', false, fixed(root, foot))
   toes.loft([[-.005, spec.ankle + .02, 0, .031, .03], [.005, spec.ankle, 0, .038, .037],
     [.017, .036, 0, .031, .032]], oat, { rings: 7, steps: 1 })

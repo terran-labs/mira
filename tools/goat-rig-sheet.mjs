@@ -88,7 +88,7 @@ try {
       applyCreatureLegs(rig, member, at)
       batch.sync()
       camera.position.set(i === 5 ? 3.95 : i === 2 ? -1.5 : .49, i === 2 ? 2.69 : .98, i === 5 ? 1.5 : 4)
-      camera.lookAt(.11, .65, 0)
+      camera.lookAt(.11, i === 2 ? .74 : .65, 0)
       renderer.render(scene, camera)
       const point = bone => {
         const p = new T.Vector3().setFromMatrixPosition(bone.matrixWorld).project(camera)
