@@ -96,6 +96,68 @@ describe('the shade table in the sky\'s shader', () => {
   })
 })
 
+describe('drawing the shade table', () => {
+  /** A renderer that draws nothing: every method it is asked for answers null. */
+  const renderer = () => new Proxy({ autoClear: true } as Record<string | symbol, unknown>, { get: (own, name) => name in own ? own[name] : () => null }) as unknown as THREE.WebGPURenderer
+  /** The kinds of value the sky itself hands over (AlienSkyMesh). A tint is a vector: a colour has no x, y or z, and a table is not drawn from what is not a number. */
+  const table = (kind: SkyTableKind) => new SkyViewLut({
+    sunDirection: { value: new THREE.Vector3(0.5, 0.5, 0.7).normalize() },
+    mieDirectionalG: { value: 0.76 },
+    mieParams: { value: new THREE.Vector4(1, 1, 1, 1) },
+    glowTint: { value: new THREE.Vector3(1, 1, 1) },
+    duskTint: { value: new THREE.Vector3(1, 1, 1) },
+    sunTerms: { value: new THREE.Vector4(1, 1, 1, 1) },
+    gradePlanetarySky: ray => ray.light,
+  }, kind)
+
+  it('happens when the player, the shade or the weather moves, and not on a still frame', () => {
+    const on = atmoLive.on, shade = { ...atmoShade }, map = new THREE.DataTexture(new Uint8Array(4), 1, 1), cover = new THREE.DataTexture(new Uint8Array(4), 1, 1)
+    atmoLive.on = 1
+    Object.assign(atmoShade, { table: 1, blend: 1, camX: 0, camZ: 0, cloud: 0.4 })
+    setAtmoShadeMaps(map, cover)
+    const moves: [string, () => void][] = [
+      ['the player drove on', () => { atmoShade.camX += SHADE_TABLE_MOVE * 2 }],
+      ['the shade glides to its latest sweep', () => { atmoShade.blend = 0.5 }],
+      ['a sweep was shown', () => { map.needsUpdate = true }],
+      ['the clouds were laid out again', () => { cover.needsUpdate = true }],
+      ['more of the sky clouded over', () => { atmoShade.cloud = 0.6 }],
+    ]
+    const shaded = [table('shade'), table('shadedSky')], sky = table('sky')
+    try {
+      const all = [...shaded, sky]
+      for (const t of all) {
+        expect(t.ready, t.kind).toBe(false)
+        // Drawn the first time it is asked for, ahead of the sky that reads it: no frame of the sky goes without its shade.
+        t.update(renderer())
+        expect(t.ready, t.kind).toBe(true)
+        t.update(renderer())
+        expect(t.stats.renders, t.kind).toBe(1)
+      }
+      for (const [i, [what, move]] of moves.entries()) {
+        move()
+        for (const t of all) { t.update(renderer()); t.update(renderer()) }
+        for (const t of shaded) expect(t.stats.renders, `${t.kind}: ${what}`).toBe(i + 2)
+        // The shipped table holds no shade: none of this may cost it a draw.
+        expect(sky.stats.renders, what).toBe(1)
+      }
+      // At night the phone's table has no shade in it: drawn once without, then not again for driving on.
+      const night = shaded[1]
+      atmoShade.table = 0
+      night.update(renderer())
+      const drawn = night.stats.renders
+      atmoShade.camX += 50
+      night.update(renderer())
+      expect(night.stats.renders).toBe(drawn)
+    } finally {
+      for (const t of [...shaded, sky]) t.dispose()
+      setAtmoShadeMaps(null, null)
+      Object.assign(atmoShade, shade)
+      atmoLive.on = on
+      map.dispose(); cover.dispose()
+    }
+  })
+})
+
 describe('the land\'s shadow in the sky, swept for the table', () => {
   const make = () => createEnvironment({
     scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false,
@@ -171,60 +233,6 @@ describe('the land\'s shadow in the sky, swept for the table', () => {
       while (shade.sweeps < 2 && performance.now() < until) shade.refresh(sun, 600, 0, false, spread)
       expect(shade.sweeps).toBe(2)
       shade.dispose()
-    }
-  })
-})
-
-describe('drawing the shade table', () => {
-  /** A renderer that draws nothing: every method it is asked for answers null. */
-  const renderer = () => new Proxy({ autoClear: true } as Record<string | symbol, unknown>, { get: (own, name) => name in own ? own[name] : () => null }) as unknown as THREE.WebGPURenderer
-  const table = (kind: SkyTableKind) => new SkyViewLut({
-    sunDirection: { value: new THREE.Vector3(0.5, 0.5, 0.7).normalize() },
-    mieDirectionalG: { value: 0.76 },
-    mieParams: { value: new THREE.Vector4(1, 1, 1, 1) },
-    glowTint: { value: new THREE.Color(1, 1, 1) },
-    duskTint: { value: new THREE.Color(1, 1, 1) },
-    sunTerms: { value: new THREE.Vector4(1, 1, 1, 1) },
-    gradePlanetarySky: ray => ray.light,
-  }, kind)
-
-  it('happens when the player, the shade or the weather moves, and not on a still frame', () => {
-    const on = atmoLive.on, shade = { ...atmoShade }, map = new THREE.DataTexture(new Uint8Array(4), 1, 1), cover = new THREE.DataTexture(new Uint8Array(4), 1, 1)
-    atmoLive.on = 1
-    Object.assign(atmoShade, { table: 1, blend: 1, camX: 0, camZ: 0, cloud: 0.4 })
-    setAtmoShadeMaps(map, cover)
-    const moves: [string, () => void][] = [
-      ['the player drove on', () => { atmoShade.camX += SHADE_TABLE_MOVE * 2 }],
-      ['the shade glides to its latest sweep', () => { atmoShade.blend = 0.5 }],
-      ['a sweep was shown', () => { map.needsUpdate = true }],
-      ['the clouds were laid out again', () => { cover.needsUpdate = true }],
-      ['more of the sky clouded over', () => { atmoShade.cloud = 0.6 }],
-    ]
-    const shaded = [table('shade'), table('shadedSky')], sky = table('sky')
-    try {
-      const all = [...shaded, sky]
-      for (const t of all) { expect(t.ready).toBe(false); t.update(renderer()); t.update(renderer()); expect(t.ready).toBe(true); expect(t.stats.renders).toBe(1) }
-      for (const [i, [what, move]] of moves.entries()) {
-        move()
-        for (const t of all) { t.update(renderer()); t.update(renderer()) }
-        for (const t of shaded) expect(t.stats.renders, `${t.kind}: ${what}`).toBe(i + 2)
-        // The shipped table holds no shade: none of this may cost it a draw.
-        expect(sky.stats.renders, what).toBe(1)
-      }
-      // At night the phone's table has no shade in it: drawn once without, then not again for driving on.
-      const night = shaded[1]
-      atmoShade.table = 0
-      night.update(renderer())
-      const drawn = night.stats.renders
-      atmoShade.camX += 50
-      night.update(renderer())
-      expect(night.stats.renders).toBe(drawn)
-    } finally {
-      for (const t of [...shaded, sky]) t.dispose()
-      setAtmoShadeMaps(null, null)
-      Object.assign(atmoShade, shade)
-      atmoLive.on = on
-      map.dispose(); cover.dispose()
     }
   })
 })
