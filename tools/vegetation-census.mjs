@@ -249,7 +249,10 @@ async function open(world, seed, size) {
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
   await page.routeWebSocket(/\/ws/, (socket) => socket.close())
-  await page.goto(`${base}?autoplay=1&vehicle=buggy&world=${world}.${seed}&gfx=${phone ? 2 : 4}&daydream=0`)
+  // A ?world= link opens the bare recipe exactly. Alpine as a player meets it is a fresh
+  // ?planet=alpine start, which lays the Sierra settings (and its forest) over the recipe.
+  const which = world === 'alpine' ? `planet=alpine&seed=${seed}` : `world=${world}.${seed}`
+  await page.goto(`${base}?autoplay=1&vehicle=buggy&${which}&gfx=${phone ? 2 : 4}&daydream=0`)
   await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 240000 })
   await page.evaluate(helpers)
   const setting = await page.evaluate(() => {
