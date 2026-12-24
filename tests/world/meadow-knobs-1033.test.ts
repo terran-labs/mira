@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
 import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
-import { buildKnob, KNOB_LAP, KNOB_STAND, plantKnobAprons } from '../../src/world/terrain/alpineCliffs/meadow'
+import { buildKnob, CROWN_MAX, KNOB_LAP, KNOB_OVER, KNOB_STAND, plantKnobAprons } from '../../src/world/terrain/alpineCliffs/meadow'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -67,6 +67,16 @@ describe('Meadow outcrops (#1033)', () => {
       // The crown stands over the ground at the middle, so the rock is seen and can be driven onto.
       expect(k.topY - sampler.heightAt(k.x, k.z)).toBeGreaterThan(2)
       expect(k.sy).toBeLessThan(20)
+      // It stands over the slope behind it, unless its crown is already the tallest a knob gets. On
+      // steep ground a top level with the ground behind showed a notch with a face, a third of the
+      // old lump's size. The seat's own 16 points round the footprint.
+      let high = -Infinity
+      for (let a = 0; a < 16; a++) {
+        const lx = Math.sin(a / 16 * Math.PI * 2) * k.sx, lz = Math.cos(a / 16 * Math.PI * 2) * k.sz
+        high = Math.max(high, sampler.heightAt(k.x + c * lx + s * lz, k.z - s * lx + c * lz))
+      }
+      const crown = k.topY - sampler.heightAt(k.x, k.z)
+      expect(k.topY - high > KNOB_OVER - 0.05 || crown > CROWN_MAX - 0.05, `stand over the slope at (${k.x.toFixed(0)}, ${k.z.toFixed(0)})`).toBe(true)
       // It stands: the rock showing on its downhill side is no less than KNOB_STAND of its widest
       // span. A tenth of slack covers the two rounds the seat takes to settle.
       expect((k.topY - low) / (2 * Math.max(k.sx, k.sz))).toBeGreaterThan(KNOB_STAND * 0.9)
