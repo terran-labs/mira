@@ -1579,6 +1579,7 @@ export class BuildMode {
     fold.element.dataset.kinds = kinds.join()
     const brushes = scatterBrushesFor(kinds)
     if (this.tool === 'land' && 'scatter' in this.brush) this.putDown()
+    for (const item of this.picks.keys()) if ('scatter' in item) this.picks.delete(item)
     fold.grid.replaceChildren(...brushes.map(b => this.pickOf(b, () => this.chooseBrush(b))))
     fold.count.textContent = String(brushes.length)
     fold.element.hidden = !brushes.length
