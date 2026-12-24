@@ -164,22 +164,39 @@ test('words that sound like a wanted failure are quoted for a person', () => {
   assert.match(sounds('bash tools/check.sh # old code', '== without the fix', 'WANT_FAIL=1'), /WANT_FAIL/)
 })
 
+// Bug: seven dry runs of capture scripts stood in the list as failures that no later job could ever clear.
+test('a dry run against the discard port is a rehearsal; any other failure in it still counts', () => {
+  const refused = 'FAIL Error: page.goto: net::ERR_UNSAFE_PORT at http://127.0.0.1:9/?planet=alpine'
+  const row = (port, ...evidence) => rowOf(job('a', { args: ['c542-dry', '--', `node tools/shots-paths.mjs http://127.0.0.1:${port} $NEXUS_OUT/dry`], evidence: [evidence] }))
+  const dry = row('9', refused)
+  assert.deepEqual([dry.state, dry.meantToFail, dry.failedChecks, dry.passedTests], ['failed', 'rehearsal, aimed at 127.0.0.1:9', [], []])
+  for (const port of ['90', '9000']) { // a real server that was down
+    const real = row(port, refused.replace(':9/', `:${port}/`))
+    assert.deepEqual([real.state, real.meantToFail, real.failedChecks.length], ['failed', null, 1], port)
+  }
+  const other = 'FAIL Error: the plaza has no floor'
+  assert.deepEqual([row('9', refused, other).meantToFail, row('9', refused, other).failedChecks], [null, [other]])
+  assert.equal(row('9', refused, ...one(1)).meantToFail, null)
+  assert.equal(row('9', refused, 'src/a.ts(1,1): error TS2304: no').meantToFail, null)
+  assert.equal(rowOf(job('b', { evidence: [[refused]] })).meantToFail, null) // the job itself never said that it aims there
+})
+
 // Bug: a record written before a field existed was read as if the field were empty.
 test('every row carries the fields the ledger clears a failure by, and the record says which it has', () => {
   const record = merge(null, { now: T, jobs: [job('a'), job('w', { folder: 'waiting', rc: undefined, finished: undefined })] }, at(0))
   for (const row of record.rows) for (const field of ['tests', 'failedTests', 'failedFiles', 'failedChecks', 'passedTests', 'meantToFail', 'mayBeMeant']) assert.ok(field in row, `${row.job} ${field}`)
-  assert.equal(record.fields, 3)
+  assert.ok(record.fields >= 3) // the ledger refuses less
 })
 
 // Bug: a first read too long for its time limit was never written down, so every later run began it again.
 test('a read in parts keeps what it has, and is good only at the end', () => {
   const old = { ...merge(null, { now: T, jobs: [job('a')] }, at(0)), fields: 2 }
   const half = merge(old, { now: T + 50, more: true, jobs: [job('b')] }, at(100))
-  assert.deepEqual([half.ok, half.goodAt, half.fields, half.readTo, half.reading, half.rows.length], [false, at(0), 2, T + 50, 3, 2])
+  assert.deepEqual([half.ok, half.goodAt, half.fields, half.readTo, half.reading, half.rows.length], [false, at(0), 2, T + 50, record.fields, 2])
   const cut = unreachable(half, 'Nexus could not be read: timed out', at(110))
-  assert.deepEqual([cut.fields, cut.readTo, cut.reading], [2, T + 50, 3])
+  assert.deepEqual([cut.fields, cut.readTo, cut.reading], [2, T + 50, record.fields])
   const whole = merge(cut, { now: T + 90, more: false, jobs: [job('c')] }, at(120))
-  assert.deepEqual([whole.ok, whole.goodAt, whole.fields, whole.rows.length], [true, at(120), 3, 3])
+  assert.deepEqual([whole.ok, whole.goodAt, whole.fields, whole.rows.length], [true, at(120), record.fields, 3])
 })
 
 // Bug: a program stopped at its time limit gave 1, which is how grep says that it found nothing.

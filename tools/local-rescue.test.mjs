@@ -43,9 +43,9 @@ test('build output and the pictures under .runtime are left out; tracked and ord
 
 // Bug: work went to the public repository that should not have, or a branch was forced over another.
 test('a branch is held for every reason the coordinator named', () => {
-  const origin = (tips = {}, deleted = {}) => ({ tips: new Map(Object.entries(tips)), deleted: new Map(Object.entries(deleted)) })
+  const origin = (tips = {}, deleted = {}) => ({ tips: new Map(Object.entries(tips)), deleted: new Map(Object.entries(deleted)), takenDown: new Map([['c-old', 'fix/7-old']]) })
   const checked = (more) => ({ checked: { secret: new Set(), text: new Set(['b']), message: false, ...more } })
-  const base = { branch: 'fix/1008-new-world', lastCommit: 1000, adds: [{ blob: 'b', path: 'src/a.ts' }], sizes: new Map([['b', 10]]), published: new Set(['tests/cave-secrets.test.ts']), origin: origin({ main: 'm' }), follows: true, ...checked() }
+  const base = { branch: 'fix/1008-new-world', lastCommit: 1000, adds: [{ blob: 'b', path: 'src/a.ts' }], sizes: new Map([['b', 10]]), published: new Set(['tests/cave-secrets.test.ts']), origin: origin({ main: 'm' }), follows: true, unpushed: new Set(['c1']), ...checked() }
   const why = (more, options = {}) => heldBecause({ ...base, ...more }, { now: 1000, all: false, ...options })
   const adds = (path) => ({ adds: [{ blob: 'b', path }] }), there = { origin: origin({ 'fix/1008-new-world': 'abc' }, { 'fix/1008-new-world': '2026-12-20T01:02:03Z' }) }
   assert.equal(why({}), null)
@@ -53,6 +53,7 @@ test('a branch is held for every reason the coordinator named', () => {
   for (const branch of ['main', 'release/beta-3538']) assert.match(why({ branch }), /never pushed/)
   assert.match(why({ ...there, follows: false }), /never forces/)
   assert.match(why({ origin: origin({ main: 'm' }, { 'fix/1008-new-world': '2026-12-20T01:02:03Z' }) }), /was deleted on origin on 2026-12-20/)
+  assert.match(why({ unpushed: new Set(['c1', 'c-old']), origin: origin({ main: 'm' }, { 'fix/7-old': '2026-12-24T01:02:03Z' }) }), /it holds fix\/7-old, which was deleted on origin on 2026-12-24/)
   assert.match(why({ branch: 'ui/player-panel' }), /git branch -m ui\/player-panel ui\/<issue>-player-panel/)
   for (const path of ['docs/shot.png', 'a/rock.PLY', 'a/rock.dae', 'a/rock.usda', 'notes.pdf', 'saves.sqlite']) assert.match(why(adds(path)), /media, meshes, data or archives/, path)
   assert.match(why(adds('server/api-token.ts')), /looks like a secret/)
@@ -135,8 +136,8 @@ function setUp(name) {
 
 // Bug: a scheduled job that already runs at low priority stopped before it read anything (Nexus, 24 December 2026).
 test('it runs when it is started at a lower priority than its own', () => {
-  const { repo, at } = setUp('nice')
-  const r = spawnSync('nice', ['-n', '15', process.execPath, TOOL, '--out', join(at, 'nice.json')], { cwd: repo, encoding: 'utf8' })
+  const { repo, at, env } = setUp('nice')
+  const r = spawnSync('nice', ['-n', '15', process.execPath, TOOL, '--out', join(at, 'nice.json')], { cwd: repo, env, encoding: 'utf8' })
   assert.equal(r.status, 0, r.stderr)
   assert.equal(JSON.parse(readFileSync(join(at, 'nice.json'), 'utf8')).ok, true)
 })
@@ -150,8 +151,15 @@ test('push sends the ready branches and nothing else; a plain run sends nothing'
   commit('src/later.ts', 'the picture is in an older commit of the branch\n')
   branch('fix/14-token', 'src/c.ts', `const k = '${FAKE_TOKEN}'\n`)
   branch('ui/no-number', 'src/d.ts')
-  branch('fix/16-deleted', 'src/g.ts')
-  writeFileSync(join(at, 'deleted'), 'refs/heads/fix/16-deleted\t2026-12-20T01:02:03Z\n')
+  const deleted = branch('fix/16-deleted', 'src/g.ts')
+  // Bug: a branch that had just been deleted on origin came back, because a local one kept its commit under another name.
+  const old = branch('fix/32-kept', 'src/j.ts')
+  commit('src/more.ts', 'x\n')
+  // The same with a part of it: the deleted branch went on after the commit that a local one kept.
+  branch('fix/34-part', 'src/k.ts')
+  git('checkout', '-q', '--detach')
+  const whole = commit('src/even-more.ts', 'x\n')
+  writeFileSync(join(at, 'deleted'), `refs/heads/feat/34-whole\t2026-12-24T02:02:03Z\t${whole}\nrefs/heads/fix/16-deleted\t2026-12-20T01:02:03Z\t${deleted}\nrefs/heads/rescue/32-old\t2026-12-24T01:02:03Z\t${old}\n`)
   branch('fix/17-disguised', 'src/h.ts', 'a\0b\n')
   branch('fix/18-told', 'src/i.ts')
   git('commit', '-q', '--amend', '-m', `use ${FAKE_TOKEN}`)
@@ -192,6 +200,8 @@ test('push sends the ready branches and nothing else; a plain run sends nothing'
   assert.match(row('fix/15-moved').heldBecause, /never forces/)
   assert.match(row('main').heldBecause, /never pushed/)
   assert.match(row('fix/16-deleted').heldBecause, /deleted on origin/)
+  assert.match(row('fix/32-kept').heldBecause, /it holds rescue\/32-old, which was deleted on origin/)
+  assert.match(row('fix/34-part').heldBecause, /it holds feat\/34-whole, which was deleted on origin/)
   assert.match(row('fix/17-disguised').heldBecause, /binary files/)
   assert.match(row('fix/18-told').heldBecause, /message of an unpushed commit/)
   // Bug: a held branch came with a command to push it, ready to be pasted.
@@ -218,6 +228,9 @@ test('push sends the ready branches and nothing else; a plain run sends nothing'
   writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 1\n')
   const unasked = tool('--push', '--all')
   assert.equal(unasked.status, 1)
+  // Bug: a scheduled run that could not reach GitHub wrote a record marked good every hour.
+  const plain = tool()
+  assert.deepEqual([plain.status, plain.record.ok, plain.record.goodAt], [1, false, record.at])
   assert.deepEqual(remote(), before)
   writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncat "${join(at, 'deleted')}"\n`)
 
@@ -284,6 +297,10 @@ test('a worktree that cannot be read is named, and the rest of the record is goo
   assert.deepEqual([r.record.ok, r.record.goodAt], [true, r.record.at])
   assert.deepEqual(r.record.unreadable.map((u) => u.path), [join(at, 'broken')])
   assert.deepEqual(r.record.rows.map((row) => row.path), [repo])
+  // Bug: a backup that had to leave a worktree out ended well.
+  const copied = tool('--backup')
+  assert.deepEqual([copied.status, copied.record.ok], [1, false])
+  assert.match(copied.stderr, /broken was not copied/)
   assert.equal(tool('--only', join(at, 'broken')).record.ok, false) // nothing at all was read
 })
 
