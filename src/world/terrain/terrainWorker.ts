@@ -76,6 +76,7 @@ scope.onmessage = event => {
     }
     const transfer: Transferable[] = [data.heights.buffer, data.volcanic.buffer, data.roadDist.buffer, data.trees.buffer]
     if (data.treeOriginalSlots) transfer.push(data.treeOriginalSlots.buffer)
+    if (data.treePlan) transfer.push(data.treePlan.buffer)
     if (realHoles) transfer.push(...realHoleTransfers(realHoles))
     if (rtin) transfer.push(...rtinTransfers(rtin))
     scope.postMessage({ key, data, seam, ms, rtin, realHoles }, transfer)
