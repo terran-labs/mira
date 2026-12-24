@@ -3,7 +3,11 @@ import { gestures } from '../../yetiCamp/life/gestures'
 export { gatheringAt } from '../../yetiCamp/life/site'
 
 export interface YetiPoint { x: number; y: number; z: number }
-export interface YetiSeat extends YetiPoint { hx: number; hz: number }
+export interface YetiSeat extends YetiPoint {
+  hx: number; hz: number
+  /** From the smallest walking child (0) to the largest adult (1). */
+  size: number
+}
 export interface YetiGathering {
   seed: number
   /** Add to room seconds once to get the family's shared gesture time. */

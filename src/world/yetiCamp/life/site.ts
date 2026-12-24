@@ -109,12 +109,15 @@ const PLACES = [
 
 function circle(home: ResidentHome, world: CreatureWorld, x: number, z: number, ax: number, az: number): YetiSeat[] | undefined {
   const seats: YetiSeat[] = []
+  const scales = home.group.members.map(member => member.spec.scale)
+  const smallest = Math.min(...scales), range = Math.max(...scales) - smallest
   for (let i = 0; i < home.group.members.length; i++) {
     const [side, forward] = PLACES[i], length = Math.sqrt(side * side + forward * forward)
     const hx = -(side * az + forward * ax) / length, hz = (side * ax - forward * az) / length
     const sx = x - RING * hx, sz = z - RING * hz
     if (!gentle(world, sx, sz)) return
-    seats.push({ x: sx, y: world.ground(sx, sz), z: sz, hx, hz })
+    const size = range > 0 ? (scales[i] - smallest) / range : 1
+    seats.push({ x: sx, y: world.ground(sx, sz), z: sz, hx, hz, size })
   }
   return seats
 }

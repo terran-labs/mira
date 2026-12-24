@@ -95,6 +95,16 @@ describe('Glacial camp (#1087)', () => {
     console.info('Glacial camp', { seed, solids, hearth, parking, heading, degrees, camera: point(22), link })
   }, 120_000)
 
+  it('sizes each seat for its walker from the smallest child to the largest adult', () => {
+    const { seats } = gatheringAt(seed, home, flat, dry)!
+    const sizes = seats.map(s => s.size)
+    expect(Math.min(...sizes)).toBe(0)
+    expect(Math.max(...sizes)).toBe(1)
+    for (const [i, a] of home.group.members.entries()) for (const [j, b] of home.group.members.entries()) {
+      expect(Math.sign(sizes[i] - sizes[j])).toBe(Math.sign(a.spec.scale - b.spec.scale))
+    }
+  })
+
   it('refuses flooded ground, steep diagonals and unverified clearance', () => {
     expect(gatheringAt(seed, undefined, flat, dry)).toBeUndefined()
     expect(gatheringAt(seed, home, { ...flat, clear: undefined }, dry)).toBeUndefined()
