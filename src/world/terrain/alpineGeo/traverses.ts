@@ -24,9 +24,13 @@ export const BENCH_TRAVERSES = {
   /** Climb grade range (rise over run): about 11 to 13.5 degrees, under the Buggy's tested 14. */
   minGrade: 0.19,
   maxGrade: 0.24,
-  /** Width range (m). Two and a half to three and a half 4 m cells: the least the ground carries for wheels. */
-  minWidth: 10,
-  maxWidth: 14,
+  /**
+   * Width range (m). The pad's flood (and #1009's measure) reads a cell's slope across its neighbours 4 m either
+   * side, so a floor holds a drivable strip about 8 m narrower than itself: 10 to 14 m left one cell or none, and
+   * one rough cell broke it (#820, Nexus cross-sections on 349433 look B). 14 to 18 m leaves two to three.
+   */
+  minWidth: 14,
+  maxWidth: 18,
   /** The cut step on the inner side (rise over run) and the deepest cut at the inner edge (m). */
   wall: 3,
   maxCut: 26,
@@ -77,10 +81,11 @@ export const BENCH_TRAVERSES = {
   biteMax: 8,
   biteShift: 0.4,
   /**
-   * The tread tilts across its width with the bed (rise over run, either way): never a crowned bench. With the
-   * steepest grade, 0.24 along and 0.05 across stays under the Buggy's 0.249 (0.07 did not).
+   * The tread may tilt across its width with the bed (rise over run, either way). Off: with the steepest grade
+   * 0.24 along, any tilt across eats the last of the margin under the Buggy's 0.249, and the level floor reached
+   * more ground above 85 m on 349433 (Nexus sweep, 24 December 2026).
    */
-  crossDip: 0.05,
+  crossDip: 0,
 } as const
 
 export interface TraverseGrid {
