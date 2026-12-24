@@ -1,7 +1,7 @@
 #!/bin/bash
 # stale.sh <nexus-queue.py>: a job whose commit has been overtaken is skipped when it reaches the front, and whoever
 # waits for it is told why; the "before" of a comparison still runs. And `add` takes at most 8 waiting jobs for one
-# issue. In a throwaway home folder with its own small repository and stand-in scripts.
+# issue, or 4 for each of its threads and 24 in all. In a throwaway home folder with its own small repository and stand-in scripts.
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export HOME="$H" PATH="$H/bin:$PATH" NEXUS_LOAD_FOR_TEST=5 NEXUS_FAST_SLOTS=1; mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue"
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT
@@ -45,7 +45,20 @@ python3 -I "$NEW" add capture "$C1" 901-shot9 -- 'node 9' > "$H/ninth.txt" 2>&1;
 python3 -I "$NEW" add capture "$C1" 901-shot3 -- 'node 3' > "$H/again.txt" 2>&1; echo $? > "$H/again.rc"
 python3 -I "$NEW" add run "$C1" 901-types -- 'node t' > /dev/null 2>&1; echo $? > "$H/short.rc"
 python3 -I "$NEW" add capture "$C1" 904-other -- 'node o' > /dev/null 2>&1; echo $? > "$H/other.rc"
-echo "== listing"; cat "$H/list.txt"; echo "== the worker"; grep -v '^$' "$H/work.log" | cut -c1-150; echo "== told"; cat "$H/told.txt"; echo "== the ninth"; cat "$H/ninth.txt"; echo "== checks"
+# The cap when several threads share an issue. T <thread> <name>: adds one capture and prints add's exit.
+T() { python3 -I "$NEW" add --by "$1" capture "$C1" "$2" -- "node $2" > "$H/last.txt" 2>&1; echo $?; }
+{
+  for i in 1 2 3 4 5; do echo "first$i $(T a "908-a$i")"; done   # alone, a thread may pass four
+  echo "second1 $(T b 908-b1)"                                   # and does not shut another one out
+  echo "first6 $(T a 908-a6)"; cp "$H/last.txt" "$H/first6.txt"
+  for i in 2 3 4 5; do echo "second$i $(T b "908-b$i")"; done
+  cp "$H/last.txt" "$H/second5.txt"
+  for t in c d e; do for i in 1 2 3 4; do echo "$t$i $(T $t "908-$t$i")"; done; done
+  for i in 1 2 3 4; do echo "f$i $(T f "908-f$i")"; done         # 5 + 4 + 12 = 21, so f's fourth is the 25th
+  cp "$H/last.txt" "$H/f4.txt"
+  python3 -I "$NEW" add --by f run "$C1" 908-types -- 'node t' > /dev/null 2>&1; echo "types $?"
+} > "$H/shared.txt"
+echo "== listing"; cat "$H/list.txt"; echo "== the worker"; grep -v '^$' "$H/work.log" | cut -c1-150; echo "== told"; cat "$H/told.txt"; echo "== the ninth"; cat "$H/ninth.txt"; echo "== a shared issue"; tr '\n' ' ' < "$H/shared.txt"; echo; head -1 "$H/first6.txt"; head -1 "$H/f4.txt"; echo "== checks"
 python3 -I - "$H" <<'PY'
 import json, sys
 from pathlib import Path
@@ -55,6 +68,7 @@ ids = dict(l.split() for l in read('ids').splitlines())
 rc = lambda name: done.get(ids.get(name, name), {}).get('rc')
 waiting = [json.loads(p.read_text())['name'] for p in (h / 'mira-queue/waiting').glob('*.json')]
 line = [json.loads(p.read_text()) for p in (h / 'mira-queue/waiting').glob('*.json')]
+shared = dict(l.split() for l in read('shared.txt').splitlines())
 again, other = [j for j in line if j['name'] == '900-look'], [j for j in line if j['name'] == '900-look2']
 checks = {
     'a capture on a commit its branch has left behind is skipped': rc('moved') == 'stale',
@@ -72,6 +86,9 @@ checks = {
     'the ninth waiting job of an issue is refused with the eight and the way out': read('ninth.rc').strip() == '1' and '901-shot8' in read('ninth.txt') and 'into one job' in read('ninth.txt') and '901-shot9' not in waiting,
     'the same job again is not a ninth': read('again.rc').strip() == '0',
     'a short run and another issue are still taken': read('short.rc').strip() == '0' and read('other.rc').strip() == '0' and '901-types' in waiting and '904-other' in waiting,
+    'a thread alone on an issue may pass four, and does not shut a second one out': all(shared[f'first{i}'] == '0' for i in range(1, 6)) and shared['second1'] == '0',
+    'with a second thread there, each has four': shared['first6'] == '1' and 'this thread has 5 jobs of 908' in read('first6.txt') and '908-b1' not in read('first6.txt') and [shared[f'second{i}'] for i in range(2, 6)] == ['0', '0', '0', '1'] and 'this thread has 4 jobs of 908' in read('second5.txt'),
+    'and the issue has 24 in all, short runs not counted': all(shared[f'{t}{i}'] == '0' for t in 'cde' for i in range(1, 5)) and [shared[f'f{i}'] for i in range(1, 5)] == ['0', '0', '0', '1'] and '24 jobs waiting from all its threads' in read('f4.txt') and shared['types'] == '0',
 }
 for name, ok in checks.items():
     print('ok  ' if ok else 'FAIL', name)

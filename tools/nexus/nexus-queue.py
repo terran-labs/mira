@@ -84,7 +84,10 @@ FAST_SLOTS = int(os.environ.get('NEXUS_FAST_SLOTS') or 1)
 FAST_ASKS_S = 900
 FAST_LIMIT_S = float(os.environ.get('NEXUS_FAST_LIMIT_S') or 300)
 KEEPS_PLACE_S = 2 * 3600  # how long the place of a job skipped as stale waits for the same job on a newer commit
-MOST_WAITING = 8  # jobs of one issue in the ordinary line, checked at `add` (#1066)
+# How many jobs of one issue may wait in the ordinary line, checked at `add` (#1066). One thread alone: 8. An issue that
+# several threads work on (the --by ids of its jobs, running ones too) counts per thread instead: 4 each and 24 in all,
+# because ten modelers shared one issue on 24 December 2026 and the first two of them used up its eight places.
+MOST_WAITING, MOST_PER_THREAD, MOST_SHARED = 8, 4, 24
 KEEP_FREE = 4  # idle cores we leave alone
 RUNS_PAST_HELD = 2  # so many at once may pass a bigger job that waits for room, or they would keep it waiting
 KEEP_FREE_RUN = 1  # beside a `run`: typechecks and named tests are small and somebody waits for each
@@ -233,13 +236,24 @@ def add(kind, args, by=None, base=False, here=False):
             print(f"keeps the place of {old['id']}, which was skipped as stale", file=sys.stderr)
             break
     # The cap. A short run does not count and is not refused: the fast lane takes it past the captures anyway.
-    same = [j for j in jobs(WAITING) if 'type' in j and lane(j) == lane(job) and not may_be_fast(j)] if job['issues'] or job['branch'] else []
-    if len(same) >= MOST_WAITING and not may_be_fast(job) and rank(job, set())[1] != 'release':
-        sys.exit(f"{lane(job)} has {len(same)} jobs waiting and {MOST_WAITING} is the most, so nothing was added:\n"
-                 + '\n'.join(f"  {j['id']}  {j.get('name', '')}" for j in same)
-                 + "\nPut several captures into one job: one worktree and one server serve them all, as in\n"
-                 + f"  add capture <commit> <name> --limit 1800 -- 'node tools/a.mjs && node tools/b.mjs'\n"
-                 + 'or withdraw one that is no longer needed with: drop <id>')
+    if (job['issues'] or job['branch']) and not may_be_fast(job) and rank(job, set())[1] != 'release':
+        same = [j for j in jobs(WAITING) if 'type' in j and lane(j) == lane(job) and not may_be_fast(j)]
+        busy = [j for j in jobs(RUNNING) if 'type' in j and lane(j) == lane(job) and not may_be_fast(j)]
+        mine = [j for j in same if j.get('by') == by]
+        full = None
+        if len({by, *(j.get('by') for j in same + busy)}) == 1:
+            if len(same) >= MOST_WAITING:
+                full = same, f'{lane(job)} has {len(same)} jobs waiting and {MOST_WAITING} is the most'
+        elif len(mine) >= MOST_PER_THREAD:
+            full = mine, f"{'this thread' if by else 'jobs added without --by <thread id>'} has {len(mine)} jobs of {lane(job)} waiting and {MOST_PER_THREAD} is the most for each thread while several work on it"
+        elif len(same) >= MOST_SHARED:
+            full = same, f'{lane(job)} has {len(same)} jobs waiting from all its threads and {MOST_SHARED} is the most'
+        if full:
+            sys.exit(f"{full[1]}, so nothing was added:\n"
+                     + '\n'.join(f"  {j['id']}  {j.get('name', '')}" for j in full[0])
+                     + "\nPut several captures into one job: one worktree and one server serve them all, as in\n"
+                     + f"  add capture <commit> <name> --limit 1800 -- 'node tools/a.mjs && node tools/b.mjs'\n"
+                     + 'or withdraw one of your own that is no longer needed with: drop <id>')
     if kind == 'cost' and args[2] == 'pending':
         args[2] = jid
     if kind == 'run' and not may_be_fast(job):
