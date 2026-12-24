@@ -275,6 +275,15 @@ export const PIECE_KINDS: readonly PieceKind[] = [
       }),
     }],
   },
+  {
+    id: 'kicker', name: 'Jump kicker', group: 'Ramps', radius: 15, fixedSize: true,
+    blurb: 'A short ramp with an open lip. Take it at speed.',
+    icon: 'M3 19h7l9-7M19 12v3M10 19h4M17 6l3-2M14 5l1-3',
+    make: c => [{
+      kind: 'ramp', ...RAMP, supportEvery: 3, openTip: true, groundEntry: c.grounded,
+      points: buildStraightRampPoints({ x0: 0, y0: c.grounded ? 0.1 : 0.02, z0: 13, x1: 0, y1: 5.4, z1: -13, steps: 10 }),
+    }],
+  },
   // Whole bases: the game's own generators, with a seed the player can reroll.
   {
     id: 'base-overpass', name: 'Geodesic overpass', group: 'Whole bases', radius: 74, form: 'base', archetype: 'geodesic-overpass',
