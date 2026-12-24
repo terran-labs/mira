@@ -17,11 +17,13 @@ import { join } from 'node:path'
 
 export const CHROME_ARGS = ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--hide-scrollbars']
 
+const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
+
 /** Open a world, wait until it is playable, hide the interface and hold everything that wanders. */
 export async function openWorld(browser, { base, planet, seed, gfx = 3, width = 1280, height = 720, query = '' }) {
-  // A narrow window is not a phone: the game picks its phone shaders and levels by touch, so a phone page has it.
+  // A narrow window is not a phone: the game picks its phone shaders and levels by user agent and touch.
   const phone = width < 600
-  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, ...(phone ? { isMobile: true, hasTouch: true } : {}) })
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, ...(phone ? { isMobile: true, hasTouch: true, userAgent: PHONE_AGENT } : {}) })
   page.faults = []
   // A missing room server or release feed is the bench, not the game.
   const fault = text => { if (page.faults.length < 12 && !/failed to load resource|websocket/i.test(text)) page.faults.push(text) }
