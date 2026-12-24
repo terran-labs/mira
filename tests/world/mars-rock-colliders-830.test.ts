@@ -72,17 +72,21 @@ describe('solid Mars rocks', () => {
       scene.traverse(o => {
         const ground = o instanceof THREE.InstancedMesh && o.geometry.getAttribute('marsGround')
         if (!ground) return
-        const rocks = o as THREE.InstancedMesh, block = rocks.parent!.position
+        const rocks = o as THREE.InstancedMesh, bend = rocks.geometry.getAttribute('marsBend'), block = rocks.parent!.position
         for (let i = 0; i < rocks.count; i++) {
           rocks.getMatrixAt(i, at); spot.setFromMatrixPosition(at)
-          const plane = ground.getX(i) + ground.getY(i) * spot.x + ground.getZ(i) * spot.z
-          if (Math.abs(plane - sampler.heightAt(spot.x + block.x, spot.z + block.z)) > 0.3) off++
+          // Round the foot, where the surface uses it.
+          for (let a = 0; a < 6; a++) {
+            const x = spot.x + Math.cos(a) * 1.5, z = spot.z + Math.sin(a) * 1.5
+            const under = ground.getX(i) + ground.getY(i) * x + ground.getZ(i) * z + bend.getX(i) * (x * x - z * z) + bend.getY(i) * 2 * x * z
+            if (Math.abs(under - sampler.heightAt(x + block.x, z + block.z)) > 0.3) off++
+            read++
+          }
           ice.set(`${Math.round(spot.x + block.x)},${Math.round(spot.z + block.z)}`, ground.getW(i))
-          read++
         }
       })
-      expect(read).toBeGreaterThan(100)
-      // A few stand on cliff folds that no plane fits.
+      expect(read).toBeGreaterThan(600)
+      // A few stand on cliff folds that no smooth ground fits.
       expect(off / read).toBeLessThan(0.03)
       expect(ice.get('-41,108')).toBeLessThan(0.05)
       expect(ice.get('-56,-165')).toBeGreaterThan(0.9)

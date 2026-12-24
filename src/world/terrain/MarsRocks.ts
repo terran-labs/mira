@@ -90,12 +90,12 @@ fn marsRockSurfaceF16(broad : f32, micro : f32, ny : f32, strata : f32) -> vec4<
 /** Whether either kind shows one of the new looks: both then share their surface. */
 const windCut = (): boolean => marsSlabVariant.value > 0 || marsVentifactVariant.value > 0
 
-/** `g` with one block's `marsGround` beside it: the vertices and the index stay shared. */
-function grounded(g: THREE.BufferGeometry, ground: THREE.InstancedBufferAttribute): THREE.BufferGeometry {
+/** `g` with one block's ground beside it: the vertices and the index stay shared. */
+function grounded(g: THREE.BufferGeometry, ground: THREE.InstancedBufferAttribute, bend: THREE.InstancedBufferAttribute): THREE.BufferGeometry {
   const own = new THREE.BufferGeometry().setIndex(g.index)
   for (const [name, a] of Object.entries(g.attributes)) own.setAttribute(name, a)
   own.boundingSphere = g.boundingSphere
-  return own.setAttribute('marsGround', ground)
+  return own.setAttribute('marsGround', ground).setAttribute('marsBend', bend)
 }
 
 /** Read the selected pair once when the instanced geometry is built. */
@@ -739,7 +739,8 @@ export class MarsRocks implements System {
         if (!list.length) continue
         // The block's own view of the shared mesh, so each rock can carry the ground it stands on.
         const ground = groundOf ? new THREE.InstancedBufferAttribute(new Float32Array(list.length * 4), 4) : null
-        const shape = (g: THREE.BufferGeometry) => ground ? grounded(g, ground) : g
+        const bend = new THREE.InstancedBufferAttribute(new Float32Array(ground ? list.length * 2 : 0), 2)
+        const shape = (g: THREE.BufferGeometry) => ground ? grounded(g, ground, bend) : g
         const fine = new THREE.InstancedMesh(shape(fineGeos[vi]), material, list.length)
         let low = Infinity
         let high = -Infinity
@@ -751,8 +752,10 @@ export class MarsRocks implements System {
           fine.setMatrixAt(i, m)
           if (ground && groundOf) {
             // Block coordinates: the block moves whole when the world wraps.
-            const g = groundOf(r)
-            ground.setXYZW(i, g.y - g.gx * (r.x - cx) - g.gz * (r.z - cz), g.gx, g.gz, g.ice)
+            const g = groundOf(r), x = r.x - cx, z = r.z - cz
+            ground.setXYZW(i, g.y - g.gx * x - g.gz * z + g.bx * (x * x - z * z) + g.bz * 2 * x * z,
+              g.gx - 2 * (g.bx * x + g.bz * z), g.gz + 2 * (g.bx * z - g.bz * x), g.ice)
+            bend.setXY(i, g.bx, g.bz)
           }
           if (r.y < low) low = r.y
           if (r.y + r.sy > high) high = r.y + r.sy

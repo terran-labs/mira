@@ -2,8 +2,8 @@
  * The surface of the wind-cut Mars rocks (#830): matte, warm-dark basalt with rust dust lying where
  * the wind leaves it, and a foot that belongs to the ground it stands on.
  *
- * Every rock carries its ground as a plane fitted under its own rim, and how much ice covers that
- * ground, from the same rule the ground is drawn by (`snowCover.ts`). From those two:
+ * Every rock carries its ground as a tilt and a bend fitted under its own rim, and how much ice covers
+ * that ground, from the same rule the ground is drawn by (`snowCover.ts`). From those two:
  *  - stone darkens where it meets the ground, so a rock reads as standing there even with the sun
  *    high behind the camera, when no cast shadow falls toward the player;
  *  - sand drifts up the lee side only, and the windward foot stays scoured;
@@ -35,16 +35,19 @@ const GRAIN_REACH = 14, PIT_REACH = 6
 const RIM = 12
 
 export interface MarsRockGround {
-  /** Ground height under the rock's centre on the fitted plane, metres. */
+  /** Mean ground height round the rock's rim, metres. */
   y: number
-  /** Rise of that plane per metre along x and z. */
+  /** Rise of the ground per metre along x and z. */
   gx: number
   gz: number
+  /** How the ground bends, for gullies and crests: the shares of x² - z² and of 2xz, per metre. */
+  bx: number
+  bz: number
   /** Ice cover of the ground there, 0 to 1. */
   ice: number
 }
 
-/** Reads the ground each rock stands on: the plane that best fits its rim, and the ice over it. */
+/** Reads the ground each rock stands on: the tilt and bend that best fit its rim, and the ice over it. */
 export function marsRockGround(data: TerrainData, sampler: HeightSampler, blendWidth: number, useF16: boolean): (r: MarsRock) => MarsRockGround {
   const normal = { x: 0, y: 1, z: 0 }
   const q: TerrainSnowQuery = {
@@ -55,8 +58,8 @@ export function marsRockGround(data: TerrainData, sampler: HeightSampler, blendW
   }
   const rim = new Float64Array(RIM)
   return r => {
-    // Evenly spaced rim points and equal weights: the least squares plane needs no matrix.
-    let y = 0, gx = 0, gz = 0, ice = 0
+    // Evenly spaced rim points and equal weights: the least squares fit needs no matrix.
+    let y = 0, gx = 0, gz = 0, bx = 0, bz = 0, ice = 0
     const reach = r.radius * 0.9
     for (let i = 0; i < RIM; i++) {
       const c = Math.cos(i / RIM * Math.PI * 2), s = Math.sin(i / RIM * Math.PI * 2)
@@ -65,28 +68,30 @@ export function marsRockGround(data: TerrainData, sampler: HeightSampler, blendW
       y += h / RIM
       gx += h * c * 2 / (RIM * reach)
       gz += h * s * 2 / (RIM * reach)
+      bx += h * (c * c - s * s) * 2 / (RIM * reach * reach)
+      bz += h * 2 * c * s * 2 / (RIM * reach * reach)
       if (i % 3) continue
       q.x = x; q.y = h; q.z = z
       q.nx = normal.x; q.ny = normal.y; q.nz = normal.z
       ice += evalTerrainSnowCover(q) / (RIM / 3)
     }
-    // One rock in a hundred stands on a cliff fold no plane fits. Its plane goes down until it clears
-    // the ground, so the foot's shading may be missing there but never climbs the stone.
+    // A few rocks stand on cliff folds that no such shape fits. Their ground goes down until it clears
+    // the real one, so the foot's shading may be missing there but never climbs the stone.
     let over = 0
     for (let i = 0; i < RIM; i++) {
-      const a = i / RIM * Math.PI * 2
-      over = Math.max(over, y + (gx * Math.cos(a) + gz * Math.sin(a)) * reach - rim[i])
+      const x = Math.cos(i / RIM * Math.PI * 2) * reach, z = Math.sin(i / RIM * Math.PI * 2) * reach
+      over = Math.max(over, y + gx * x + gz * z + bx * (x * x - z * z) + bz * 2 * x * z - rim[i])
     }
-    return { y: y - Math.max(over - 0.08, 0), gx, gz, ice }
+    return { y: y - Math.max(over - 0.2, 0), gx, gz, bx, bz, ice }
   }
 }
 
-/** Gives `mat` the wind-cut surface. Its meshes need `marsWear` and the instanced `marsGround`. */
+/** Gives `mat` the wind-cut surface. Its meshes need `marsWear` and the instanced `marsGround` and `marsBend`. */
 export function dressWindRock(mat: THREE.MeshStandardNodeMaterial): void {
   mat.metalness = 0
   const p = positionWorld as N, up = (normalWorld as N).y
   const dist = p.sub(cameraPosition).length().toVarying('vMarsRockDist')
-  const wear = attribute('marsWear', 'vec2') as N, ground = attribute('marsGround', 'vec4') as N
+  const wear = attribute('marsWear', 'vec2') as N, ground = attribute('marsGround', 'vec4') as N, bend = attribute('marsBend', 'vec2') as N
 
   const share = (n: N) => n.mul(0.5).add(0.5)
   const broad = share(fastNoise3(p.mul(0.85))).toVar()
@@ -118,7 +123,9 @@ export function dressWindRock(mat: THREE.MeshStandardNodeMaterial): void {
 
   // Height above the ground, and how far the face turns out of the wind (1 full lee, -1 full windward).
   const local = p.sub((modelWorldMatrix as N).mul(vec4(0, 0, 0, 1)).xyz)
-  const clear = max(local.y.sub(ground.x).sub(ground.y.mul(local.x)).sub(ground.z.mul(local.z)), 0).toVar()
+  const under = ground.x.add(ground.y.mul(local.x)).add(ground.z.mul(local.z))
+    .add(bend.x.mul(local.x.mul(local.x).sub(local.z.mul(local.z)))).add(bend.y.mul(local.x).mul(local.z).mul(2))
+  const clear = max(local.y.sub(under).toVarying('vMarsRockClear'), 0).toVar()
   const ice = ground.w
   const lee = (normalWorld as N).x.mul(MARS_WIND[0]).add((normalWorld as N).z.mul(MARS_WIND[1])).toVar()
   const ragged = flute.sub(0.5).mul(0.5).add(broad.sub(0.5).mul(0.5)).add(grain.sub(0.5).mul(0.22)).toVar()
