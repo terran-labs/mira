@@ -2089,7 +2089,10 @@ class Layer {
     // Goat trails (#820): bare on the worn tread, thinning back to full growth over its edge.
     if (this.trails && !this.spec.motes) {
       const worn = this.trails.wearAt(wx, wz)
-      if (worn > 0 && (worn > 0.7 || unit(h, 29) < worn * 1.3)) return false
+      // Bare where worn hard; elsewhere some plants go and the rest are cropped short, so the edge
+      // frays into shortened grass instead of cutting from soil to full height (coordinator, 23 Dec).
+      if (worn > 0 && (worn > 0.7 || unit(h, 29) < worn * 0.9)) return false
+      if (worn > 0) roadScale = Math.min(roadScale, 1 - worn * 0.65)
     }
     const archs = this.nearArchs
     if (archs.length) {

@@ -96,9 +96,13 @@ export class GoatTrails {
       .mul(smoothstep(-0.55, -0.2, fine.add(wear.mul(0.6))))
     // Bare earth, varying only slowly along the thread: no repeating pattern at the tread's scale.
     const soil: N = mix(this.soilDark, this.soilLight, coarse.mul(0.35).add(0.45).add(core.mul(0.15)).clamp(0, 1))
-    // A few loose stones, small and sparse, most where the tread meets the turf.
-    const stones: N = smoothstep(0.62, 0.74, pebble.add(fine.mul(0.12)).add(float(1).sub(core).mul(0.08)))
-    m.colorNode = mix(soil, this.scree, stones.mul(0.7))
+    // Stretches of stony tread every ten metres or so, between stretches of soil (coordinator, 23 Dec:
+    // the bed was one flat mud colour end to end).
+    const stony: N = smoothstep(0.1, 0.55, fastNoise3(p.mul(0.11)))
+    // Loose stones, toned to the local rock, never bright dots; more of them on the stony stretches.
+    const stones: N = smoothstep(float(0.66).sub(stony.mul(0.16)), 0.76, pebble.add(fine.mul(0.12)).add(float(1).sub(core).mul(0.08)))
+    const ground: N = mix(soil, this.scree.mul(0.8), stony.mul(0.35))
+    m.colorNode = mix(ground, this.scree.mul(fine.mul(0.15).add(0.9)), stones.mul(0.6))
     m.roughnessNode = float(0.96).sub(stones.mul(0.08))
     m.metalnessNode = float(0)
     return m
@@ -135,7 +139,8 @@ export class GoatTrails {
     const soil = new T.Color(palette.groundDark).lerp(new T.Color(palette.rockDark), 0.25).lerp(new T.Color(palette.roadDark), 0.5).multiplyScalar(0.8)
     this.soilDark.value.copy(soil)
     this.soilLight.value.copy(soil).lerp(new T.Color(palette.rockLight), 0.22)
-    this.scree.value.setHex(palette.rockLight)
+    // Stones are the hillside's own rock, half way between its dark and light tones.
+    this.scree.value.setHex(palette.rockDark).lerp(new T.Color(palette.rockLight), 0.5)
     if (!this.bands || !(goatTrailStrength.value > 0)) return
     const ground = (x: number, z: number) => this.sampler.heightAt(x, z)
     const lines = goatTrailLines(this.bands, trailLedges(data), ground, data.size, { half: goatTrailWidth.value, trees: data.trees })
@@ -226,7 +231,7 @@ export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: numbe
         nrm.push(-gx * ni, ni, -gz * ni)
         // Ends taper so a line that stops does not end in a square cut.
         const end = Math.min(1, Math.min(i, count - 1 - i) / 3 + 0.25)
-        trail.push(reach * s, line.wear * end, line.half)
+        trail.push(reach * s, line.wear * end * (line.along?.[i] ?? 1), line.half)
         if (withSide) side.push(-tz, tx)
       }
       if (i) {
