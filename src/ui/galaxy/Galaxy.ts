@@ -41,7 +41,7 @@ import { insideDisc, type LabelPlace, type ScreenBox, type ScreenDisc } from './
 import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
 import { cameraEaseTime, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, portraitSqueeze, selectFraming, selectPitch, selectYawMax, selectZoom, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
 import { c2Omega, c2Redirect, c2Rest, c2Settled, c2SpringStep, type C2State } from './cameraEase'
-import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness } from './orbitSpacing'
+import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness, ringGap, ringInnerRadius, ringMoonRoom, ringTaper, ringTilt } from './orbitSpacing'
 import { PresentClock } from './presentClock'
 import { getMotionStudy, hasMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, LOBBY_ORBIT_PERIOD, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
 import { canWarm, flushWarmed, hasParallelCompile, linkProgram, programsReady, warmPrograms } from './programWarm'
@@ -566,6 +566,50 @@ function lobbyDisplayPhase(lane: number, count: number): number {
   return 0.9 + slot * 2 * Math.PI / count
 }
 
+/**
+ * The radii of the rings the lobby draws (#1073), innermost first.
+ *
+ * The drawn formation turns as one: every world shares a rate, and lobbyDisplayPhase stands
+ * radial neighbours well apart round the Sun. So two neighbouring rings may sit closer than a
+ * globe is wide without their globes ever meeting, which lets the inner worlds stand out of the
+ * Sun's glare and the outer rings close up. What still holds by construction:
+ *
+ * - Rings two apart keep their whole envelopes clear (globes and moons), whatever their phases.
+ * - Neighbouring rings whose worlds stand too near each other round the Sun for that keep their
+ *   whole envelopes clear too. It does not happen with today's six worlds; it guards a roster or
+ *   a phase rule that changes.
+ * - A ring keeps clear of a neighbour's moon by lobby.ringMoonRoom of the moon's swing, so at 1
+ *   the Moon stays between Alpine's neighbouring lines.
+ *
+ * The development motion study can give one world its own rate. It is not offered to players,
+ * and the rings do not make room for it.
+ */
+function lobbyRingOrbits(lanes: readonly OrbitLane[], eccentricities: readonly number[], globe: number): number[] {
+  const outer = lanes.length - 1, clear = orbitMinGap.value
+  const orbits: number[] = [], near: number[] = [], far: number[] = []
+  for (const [i, lane] of lanes.entries()) {
+    const e = eccentricities[i]
+    let least = ringInnerRadius.value
+    if (i > 0) {
+      const inner = lanes[i - 1]
+      const weight = 1 - ringTaper.value * (i - 1) / Math.max(1, outer - 1)
+      const moon = Math.max(inner.span, lane.span)
+      const moonRoom = moon > globe + 1e-9 ? ringMoonRoom.value * (moon + clear) : 0
+      // The least two worlds on neighbouring rings can be apart: the chord between their
+      // bearings at the inner ring's nearest point, with a tenth kept back for the tilts.
+      const turn = Math.abs(lobbyDisplayPhase(i, lanes.length) - lobbyDisplayPhase(i - 1, lanes.length)) % (2 * Math.PI)
+      const chord = 0.9 * 2 * near[i - 1] * Math.sin(Math.min(turn, 2 * Math.PI - turn) / 2)
+      const envelope = inner.span + lane.span + clear
+      least = far[i - 1] + Math.max(ringGap.value * weight, moonRoom, chord < envelope ? envelope : 0)
+      if (i > 1) least = Math.max(least, far[i - 2] + lanes[i - 2].span + lane.span + clear)
+    }
+    orbits[i] = least / (1 - e)
+    near[i] = least
+    far[i] = orbits[i] * (1 + e)
+  }
+  return orbits
+}
+
 /** Pack whole globe and moon envelopes. Use any freed radial space on the shortest line gaps. */
 function compactLobbyOrbits(lanes: readonly OrbitLane[], eccentricities: readonly number[], trimmed: readonly number[],
   wide: readonly number[], tightness: number, passShift: number, clearance: number): number[] {
@@ -1034,7 +1078,7 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
   const shapeFor = lobby ? lobbyOrbitShape : orbitShape
   const lanes = order.map((index, lane) => {
     const shape = shapeFor(lane)
-    return { ...shape, inclination: shape.inclination * (display ? 0.6 : 1), span: span(index) }
+    return { ...shape, inclination: shape.inclination * (display ? 0.6 * ringTilt.value : 1), span: span(index) }
   })
   const outer = lanes.length - 1
   // Only the lobby draws each lane with its full ellipse. The physical sky keeps its existing shapes.
@@ -1061,7 +1105,9 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
       (INNER + passShift) / (1 - eccentricities[0]), wide[outer],
       (spaced[outer] - spaced[0]) / outer)
     : resonantChain(lanes, eccentricities, spaced[outer])
-  const orbits = chain?.orbits ?? spaced
+  // The lobby draws its own rings. The solvers above still give the reference layout its
+  // radii, which set the camera's distance (fitDistance) and each world's sky.
+  const orbits = display ? lobbyRingOrbits(lanes, eccentricities, PLANET) : chain?.orbits ?? spaced
   const outerRate = chain ? RATE * Math.pow(INNER / orbits[outer], 1.5) : 0
   order.forEach((index, lane) => {
     const radius = radiusAt(index), shape = lanes[lane]

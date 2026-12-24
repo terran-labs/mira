@@ -31,3 +31,38 @@ export const orbitLineOpacity = defineParam({
   ...P, id: 'lobby.orbitLineOpacity', label: 'Lobby orbits: path line brightness',
   default: 0.1, min: 0, max: 0.5, step: 0.01,
 })
+
+// The lobby's drawn rings (#1073). The owner, 24 December 2026: "the near planets are a little
+// farther out and the far planets are a little nearer in ... tighten up the rings more on the
+// farther planets without planetary collisions". These shape only what the lobby draws
+// (lobbyRingOrbits in Galaxy.ts); the skies of the worlds keep their own orbits.
+
+/** How far from the Sun the innermost world's nearest point is. */
+export const ringInnerRadius = defineParam({
+  ...P, id: 'lobby.ringInnerRadius', label: 'Lobby rings: innermost ring radius',
+  default: 2, min: 1.5, max: 3, step: 0.01,
+})
+
+/** Space between the two innermost rings. The rings farther out close up by lobby.ringTaper. */
+export const ringGap = defineParam({
+  ...P, id: 'lobby.ringGap', label: 'Lobby rings: space between rings',
+  default: 1, min: 0.6, max: 1.6, step: 0.01,
+})
+
+/** Fraction by which the outermost space between rings is smaller than the innermost. */
+export const ringTaper = defineParam({
+  ...P, id: 'lobby.ringTaper', label: 'Lobby rings: outer rings closer together',
+  default: 0.3, min: 0, max: 0.5, step: 0.01,
+})
+
+/** Share of a moon's swing the neighbouring rings stay clear of. At 1 a moon never crosses a line. */
+export const ringMoonRoom = defineParam({
+  ...P, id: 'lobby.ringMoonRoom', label: 'Lobby rings: room kept for a moon',
+  default: 1, min: 0, max: 1, step: 0.01,
+})
+
+/** Tilt of the drawn rings against the system's plane, as a share of each ring's own tilt. */
+export const ringTilt = defineParam({
+  ...P, id: 'lobby.ringTilt', label: 'Lobby rings: tilt',
+  default: 1, min: 0, max: 1.5, step: 0.01,
+})

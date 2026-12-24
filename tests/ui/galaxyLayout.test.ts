@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { LOBBY_MARK_PLANE_APPROACH, lobbyMarkPlaneHeight, planeDissolveAtHeight, poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
 import { detailsPanShare, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
-import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
+import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness, ringGap, ringInnerRadius, ringMoonRoom, ringTaper, ringTilt } from '../../src/ui/galaxy/orbitSpacing'
 import { LOBBY_ORBIT_PERIOD } from '../../src/ui/galaxy/motionStudy'
-import { arrivalPose, balanceLobbyMoonLanes, bodyOf, Galaxy, LOBBY_FOLLOW_RATE, lobbyBannerFit, lobbyDrawnPositions, lobbyOrbitTransform, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, chooseFollowHeading, fitDistance, followHeadingSearch, GALAXY_MAX, LOBBY_FOLLOW_MAX_PITCH, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
+import { arrivalPose, balanceLobbyMoonLanes, bodyOf, Galaxy, LOBBY_FOLLOW_RATE, lobbyBannerFit, lobbyDrawnPositions, lobbyOrbitTransform, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, chooseFollowHeading, fitDistance, followHeadingSearch, GALAXY_MAX, LOBBY_FOLLOW_MAX_PITCH, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitalPaths, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionOptions } from '../../src/ui/galaxy/labels'
 import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
@@ -857,6 +857,68 @@ describe('galaxy layout', () => {
   })
 
 
+
+  // #1073, the owner: "tighten up the rings more on the farther planets without planetary
+  // collisions". The drawn rings may sit closer than a globe is wide, so what must stay true is
+  // that no two globes ever meet in space, with a public twin either side of a world, at every
+  // limit of the ring settings. The lap test above holds the same on screen at every heading.
+  it('never lets two globes meet in the drawn lobby at any limit of the ring settings (#1073)', () => {
+    const anchors = lobbyOrbitPlanets().map(recipe => ({ id: recipe.id, recipe: recipe.id, label: recipe.label, land: 0, sea: 0, glow: false, seed: 1 }))
+    const ringed = anchors.filter(anchor => anchor.id !== 'moon')
+    const twin = (anchor: typeof anchors[number], phase: number) => bodyOf({ ...anchor, id: `public-${anchor.id}#${phase > 0 ? 2 : 3}`, roomPhase: phase })
+    const settings = [ringInnerRadius, ringGap, ringTaper, ringMoonRoom, ringTilt]
+    const originals = settings.map(setting => setting.value)
+    try {
+      for (let corner = 0; corner < 1 << settings.length; corner++) {
+        settings.forEach((setting, k) => params.set(setting.def.id, corner >> k & 1 ? setting.def.max! : setting.def.min!))
+        for (const [k, anchor] of ringed.entries()) {
+          // This world's two twins, and one each on the worlds either side of it in the roster.
+          const before = ringed[(k + ringed.length - 1) % ringed.length], after = ringed[(k + 1) % ringed.length]
+          const bodies = [...anchors.map(bodyOf), twin(anchor, 72), twin(anchor, -72), twin(before, -72), twin(after, 72)]
+          const paths = orbitalPaths(bodies, false, 'lobby-display')
+          const rings = paths.filter(path => path.path).sort((a, b) => a.orbit - b.orbit)
+          expect(rings[0].orbit * (1 - rings[0].path!.eccentricity)).toBeGreaterThanOrEqual(ringInnerRadius.value - 1e-9)
+          for (const [i, ring] of rings.entries()) if (i) expect(ring.orbit).toBeGreaterThan(rings[i - 1].orbit)
+          // The lap is 150 s and the Moon's month 18 s: 450 s brings every arrangement round.
+          for (let time = 0; time < 450; time += 1.5) {
+            const at = paths.map(path => path.positionAt(time))
+            for (let a = 0; a < at.length; a++) {
+              for (let b = 0; b < a; b++) {
+                if (paths[a].parent === b || paths[b].parent === a) continue
+                const apart = Math.hypot(at[a][0] - at[b][0], at[a][1] - at[b][1], at[a][2] - at[b][2])
+                if (apart <= paths[a].radius + paths[b].radius) {
+                  throw new Error(`${bodies[a].id} and ${bodies[b].id} meet at ${time} s (${apart.toFixed(3)} apart) with settings ${settings.map(setting => `${setting.def.id}=${setting.value}`).join(', ')}`)
+                }
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      settings.forEach((setting, k) => params.set(setting.def.id, originals[k]))
+    }
+  })
+
+  it('keeps the Moon between its neighbours\' rings while the rings leave it its whole room (#1073)', () => {
+    const bodies = lapBodies()
+    const original = ringMoonRoom.value
+    params.set(ringMoonRoom.def.id, 1)
+    try {
+      const paths = orbitalPaths(bodies, false, 'lobby-display')
+      const rings = paths.filter(path => path.path).sort((a, b) => a.orbit - b.orbit)
+      for (const [m, moon] of paths.entries()) {
+        if (moon.parent === undefined) continue
+        const lane = rings.indexOf(paths[moon.parent]), inner = rings[lane - 1], outer = rings[lane + 1]
+        for (let time = 0; time < 450; time += 0.75) {
+          const fromSun = Math.hypot(...paths[m].positionAt(time))
+          if (inner) expect(fromSun - moon.radius).toBeGreaterThan(inner.orbit * (1 + inner.path!.eccentricity))
+          if (outer) expect(fromSun + moon.radius).toBeLessThan(outer.orbit * (1 - outer.path!.eccentricity))
+        }
+      }
+    } finally {
+      params.set(ringMoonRoom.def.id, original)
+    }
+  })
 
   // #747: an open card's view turns with the formation, and its heading is chosen once for the lap
   // ahead as the frame draws it. Live settled states measured on 16 December 2026 (card open,
