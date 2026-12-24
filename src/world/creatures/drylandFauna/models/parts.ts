@@ -37,12 +37,18 @@ export function span(g: T.Group, length: number, x: number, y: number, z: number
 export function eyes(ctx: Coat, head: T.Group, x: number, y: number, z: number, r: number) {
   const pair = sculpt(ctx, head, 'eyes', (s, tier) => {
     for (const side of sides) {
+      if (tier === 2) {
+        // Keep a dark eye spot on the blink joint inside the distant coat draw.
+        s.loft([[-r,0,side*z,r*.24],[0,0,side*z,r*1.35],[r,0,side*z,r*.24]],
+          0x160e12,{rings:3,steps:1})
+        continue
+      }
       s.oval([0, 0, side*z], [r, r*1.09, r], 0x291b18, 0, tier ? 5 : 10)
       if (tier) continue
       s.oval([r*.41, -.18*r, side*(z+.38*r)], [.57*r, .69*r, .56*r], 0x100f15, 0, 7)
       s.oval([r*.67, r*.4, side*(z+.6*r)], [.2*r, .2*r, .2*r], 0xfff7e3, 0, 5)
     }
-  }, true, 2)
+  }, true)
   pair.position.set(x, y, 0)
   return pair
 }
