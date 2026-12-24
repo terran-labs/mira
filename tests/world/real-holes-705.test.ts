@@ -132,7 +132,7 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
 
       // Every non-eligible cavern (submerged lake/sea cave, coastal grotto, magma-pool chamber) stays unflagged.
       for (const c of data.caverns ?? []) {
-        if (!isRealHoleEligible(c)) expect(c.realHole).toBeUndefined()
+        if (!isRealHoleEligible(c, data.settings.springRevision)) expect(c.realHole).toBeUndefined()
       }
 
       // Every grid vertex outside all eligible cavern ground patches stays bit-identical.

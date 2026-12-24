@@ -829,6 +829,8 @@ function carveRiverChannelV2(
   const n = data.resolution
   const half = data.size * 0.5
   const wetHalf = r.width * 0.5
+  // Its own world setting: worlds made before it keep the banks they were made with.
+  const alpineBanks = data.settings.kind === KIND_ALPINE && (data.settings.alpineRevision ?? 0) >= 2 && data.settings.alpineRiverBanks === 1
   const bankCrestOuter = wetHalf + Math.max(5.5, cell * 1.45)
   const maxReach = bankCrestOuter + 28
   const bankSeed = subSeed(data.seed, 91)
@@ -919,7 +921,9 @@ function carveRiverChannelV2(
     const out = d > flatShoulder ? (d - flatShoulder) / Math.max(1, localWetHalf) : 0
     const headMask = smoothstep(0.5, 3, seg)
     const steepExtra = Math.min(0.7, slopeShoulder * Math.min(1.2, slope) * 0.24) * (1 - onRoad) * headMask
-    const bedTarget = surface - floor - steepExtra + CHANNEL_DEPTH * out * out
+    // Leave room for the crossfall between the sampled bed and the two banks.
+    const incision = alpineBanks ? steepExtra * 0.65 * roadProtect : 0
+    const bedTarget = surface - floor - steepExtra - incision + CHANNEL_DEPTH * out * out
     if (d <= localWetHalf + 0.65) {
       let cutTarget = surface <= 0 ? Math.min(bedTarget, h[i]) : bedTarget
       // A ford on a road carriageway stays shallow (never trenching deeper than FORD_DEPTH).
@@ -938,11 +942,12 @@ function carveRiverChannelV2(
     }
 
     // 2. Both-side natural bank containment on low cross-sloped flanks.
-    if (d <= localWetHalf - 0.15 || roadProtect <= 0) { finishSeam(); continue }
+    const bankStart = localWetHalf - (alpineBanks ? Math.min(cell * 0.28, localWetHalf * 0.28) : 0.15)
+    if (d <= bankStart || roadProtect <= 0) { finishSeam(); continue }
 
-    // Mask bank-raising cleanly to 0 only at free-falling cliff plunges (waterfalls launch >= 0.8),
-    // ocean mouths, and receiving still basins.
-    const fallMask = 1 - smoothstep(0.72, 0.95, slope)
+    // A steep Alpine reach still needs shoulders. Keep the original mask on
+    // legacy saves and cap new fill so an exposed cliff cannot grow a dam.
+    const fallMask = alpineBanks ? 1 : 1 - smoothstep(0.72, 0.95, slope)
     const seaMask = smoothstep(0.35, 1.45, surface)
     const tribMask = r.tributary && seg >= pts.length - 3 ? 0 : 1
     let basinMask = 1
@@ -970,7 +975,7 @@ function carveRiverChannelV2(
 
     const bankNoise = 0.5 + 0.5 * perlin(vx * 0.045, vz * 0.045, bankSeed)
     const bankCrest = surface + 1.2 + 0.35 * bankNoise
-    const deficit = bankCrest - h[i]
+    const deficit = alpineBanks ? Math.min(2 * cell, bankCrest - h[i]) : bankCrest - h[i]
     if (deficit <= 0) { finishSeam(); continue }
 
     const bankTailOuter = localCrestOuter + Math.min(28, Math.max(12, deficit * 2.2))
@@ -978,7 +983,7 @@ function carveRiverChannelV2(
 
     let rw: number
     if (d < localWetHalf + 0.9) {
-      rw = smoothstep(localWetHalf - 0.15, localWetHalf + 0.9, d)
+      rw = smoothstep(bankStart, localWetHalf + 0.9, d)
     } else if (d <= localCrestOuter) {
       rw = 1
     } else {

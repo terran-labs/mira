@@ -183,7 +183,11 @@ export interface WireState {
   userPaused?: boolean
   /** True for a bot state (kind BIN_BOT_STATE). */
   bot?: boolean
-  /** Actual hovercraft mode, independent of the special button's press latch. */
+  /**
+   * One bit the sender's vehicle kind gives its meaning. Hovercraft: its actual submarine mode,
+   * independent of the special button's press latch. Rey: waving (#889). Other kinds leave it
+   * clear, and a receiver that does not know a kind's meaning ignores it.
+   */
   hoverSub?: boolean
   /** Discontinuous snap (Portal Gun transit or teleport): do not interpolate from the previous state. */
   teleported?: boolean

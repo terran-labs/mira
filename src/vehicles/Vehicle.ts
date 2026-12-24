@@ -310,6 +310,11 @@ export abstract class Vehicle implements System {
   get unloadedWheelSpeed(): number { return 0 }
   /** True while wings (or a flight mode) are deployed. For audio and effects. */
   wingsOpen = false
+  /**
+   * True while a rider with arms is waving (#889). Set by the local rider's own step and, on
+   * every other screen, from the state it sends (net/RemotePlayer.ts). Only ever a pose.
+   */
+  waving = false
   /** Current visible wing tip in vehicle-local coordinates; writes into caller-owned storage.
    * False means no anchor is available, so effects must discard the previous trail point. */
   getWingTip(_side: -1 | 1, _out: THREE.Vector3): boolean { return false }

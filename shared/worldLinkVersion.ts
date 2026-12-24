@@ -41,9 +41,22 @@ export interface LinkVersionRow {
 /** The link marker's key. Not a world setting, so readers before #827 skip it. */
 export const LINK_VERSION_KEY = 'v'
 
+/** The version the new Alpine river banks (#816) ship in. Assigned at acceptance, in shipping order. */
+export const ALPINE_RIVER_BANKS_VERSION = 1
+
+/**
+ * The spring caves' link version (#819). The Alpine lane's numbers, assigned once (23 December 2026):
+ * 1 river banks (#816), 2 shelves, ledges and fissures (#820), 3 spring caves (#819). A number ships
+ * only with or after every lower one; a feature that would ship ahead of a lower number is renumbered
+ * on that train, before any link carries it.
+ */
+export const SPRING_CAVES_LINK_VERSION = 3
+
 /** Every versioned world setting, oldest first. */
 export const LINK_VERSIONS: readonly LinkVersionRow[] = [
-  { version: 2, id: 'terrain.springRevision', value: 1, legacy: 0 },
+  { version: ALPINE_RIVER_BANKS_VERSION, id: 'terrain.alpineRiverBanks', value: 1, legacy: 0, recipes: ['alpine'], sierra: true },
+  // #819: spring cave mouths cut as real openings, every biome with springs.
+  { version: SPRING_CAVES_LINK_VERSION, id: 'terrain.springRevision', value: 1, legacy: 0 },
 ]
 
 /** The newest link version (0 while no row exists). */

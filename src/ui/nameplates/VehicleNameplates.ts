@@ -90,6 +90,8 @@ export interface NameplateInfo {
   color: string
   /** The room's role for this player (PlayerInfo.role): 'creator' draws the creator mark. */
   role?: 'creator'
+  /** This listener hears the player speaking in room voice right now (#852): the plate's rim lights in its tint. */
+  speaking?: boolean
 }
 export interface NameplateOptions {
   /** The shell supplies playing/menu state; labels never leak through a full-screen overlay. */
@@ -124,6 +126,8 @@ interface Plate {
   color: string; text: string; tag: string; transform: string; width: number; opacity: number; displayed: boolean
   paddingRight: string; isBot: boolean; botClassSynced: boolean; isCompact: boolean; rawName: string; rawRole: string | undefined; widthCached: boolean; widthMore: number; widthTag: string; widthCompact: boolean
   lastCx: number; lastBy: number; lastScale: number
+  /** The speaking rim is lit. */
+  speaking: boolean
 }
 /** One pooled overlay, drawn once per frame after the camera has moved (see renderHook.ts). */
 export class VehicleNameplates {
@@ -193,7 +197,7 @@ export class VehicleNameplates {
         stamp: 0, shown: { value: false, since: -Infinity }, behind: { value: false, since: -Infinity }, lifted: { value: false, since: -Infinity }, offered: false, nudge: { x: 0, v: 0 }, compact: { value: false, since: -Infinity }, px: NaN, scale: 1,
         alpha: 0, target: 0, color: '', text: '', tag: '', transform: '', width: 0, opacity: -1, displayed: false,
         paddingRight: '', isBot: false, botClassSynced: false, isCompact: false, rawName: '', rawRole: undefined, widthCached: false, widthMore: -1, widthTag: '', widthCompact: false,
-        lastCx: NaN, lastBy: NaN, lastScale: NaN }
+        lastCx: NaN, lastBy: NaN, lastScale: NaN, speaking: false }
     }
     this.reset(p)
     p.candidate.id = id; p.el.dataset.vehicle = id
@@ -207,6 +211,7 @@ export class VehicleNameplates {
     p.alpha = p.target = 0; this.paint(p)
     p.moreWant = 0; p.moreSince = -Infinity; this.showMore(p, 0)
     p.widthCached = false
+    if (p.speaking) { p.speaking = false; p.el.classList.remove('is-speaking') }
   }
   /** Write the stacked count, and the padding that keeps the name clear of it. */
   private showMore(p: Plate, count: number): void {
@@ -372,6 +377,8 @@ export class VehicleNameplates {
         p.el.classList.toggle('is-person', !t.bot)
       }
       if (p.isCompact !== compact) { p.isCompact = compact; p.el.classList.toggle('is-compact', compact) }
+      const speaking = t.speaking === true
+      if (p.speaking !== speaking) { p.speaking = speaking; p.el.classList.toggle('is-speaking', speaking) }
       // --vehicle-tint is the same colour under the name chat's speaker mark reads (src/ui/chat).
       if (colorChanged) { p.color = t.color; const tint = liftTint(t.color); p.el.style.setProperty('--plate-tint', tint); p.el.style.setProperty('--vehicle-tint', tint) }
       if (width !== p.width) { p.width = width; p.el.style.width = `${width}px` }

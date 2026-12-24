@@ -148,7 +148,15 @@ interface SurfaceOptics {
    * Light on the bed seen through the water at world `point` under `depth` metres (caustics.ts:
    * the caustic web and the bank's contact shade), a multiplier. 1 when absent.
    */
-  bedLight?: (point: N, depth: N) => N
+  bedLight?: (point: N, depth: N, receiver: N) => N
+  /** Metres of water at which the bend reaches full strength. REFRACT_DEPTH when absent. */
+  bendOver?: N
+  /**
+   * Light mirrored off the surface that clear water would otherwise lose. A mirror does not fade
+   * with the water under it, but the body's opacity scales everything the material drew. `under` is
+   * how many metres below the surface the bed seen there lies.
+   */
+  sheen?: (opacity: N, under: N) => N
 }
 
 /** Composite over the existing scene copy, after the material's lighting and fog. */
@@ -189,6 +197,7 @@ export function refractThrough(
             const hasReceiver = float(0).toVar()
             const straightTravel = float(0).toVar()
             const bendDepth = clamp(depth.mul(1 / 1.2), 0.3, 1).toVar()
+            const invReach = optics.bendOver ? float(1).div(optics.bendOver) : float(1 / REFRACT_DEPTH)
             If(fromAbove, () => {
               bendDepth.assign(0)
               const straightDepth = sceneDepth.sample(screenUV).level(float(0)).r.toVar()
@@ -200,7 +209,7 @@ export function refractThrough(
                   straightTravel.assign(view.sub(positionView).length())
                   // Bend the light over the water above the object. A tyre just below the
                   // interface cannot be displaced as far as the floor beneath it.
-                  bendDepth.assign(clamp(straightTravel.min(depth).mul(1 / REFRACT_DEPTH), 0, 1))
+                  bendDepth.assign(clamp(straightTravel.min(depth).mul(invReach), 0, 1))
                 })
               })
             })
@@ -243,7 +252,7 @@ export function refractThrough(
                     // organically with surface ripples, while still blocking near-waterline hulls
                     // or tyres from smearing far across deep water (#700).
                     const bentTravel = view.sub(positionView).length()
-                    const bentDepth = clamp(bentTravel.min(depth).mul(1 / REFRACT_DEPTH), 0, 1)
+                    const bentDepth = clamp(bentTravel.min(depth).mul(invReach), 0, 1)
                     const reachableLayer = bentDepth.greaterThanEqual(bendDepth.mul(REFRACT_LAYER_MIN_SHARE))
                     const ok = select(
                       fromAbove,
@@ -275,9 +284,11 @@ export function refractThrough(
                   const point = cameraWorldMatrix.mul(vec4(sampleView, 1)).xyz
                   const ray = cameraWorldMatrix.mul(vec4(sampleView.div(sampleDist.max(1e-6)), 0)).xyz
                   const airAtObject = airTo(fogNode, flatFromDrawn(point), sampleDist, ray)
-                  const lit = optics.bedLight ? optics.bedLight(point, depth) : float(1)
-                  const incoming = airUndo(seen, airAtObject).mul(optics.absorb(distance)).mul(lit)
+                  const receiver = airUndo(seen, airAtObject).toVar()
+                  const lit = optics.bedLight ? optics.bedLight(point, depth, receiver) : float(1)
+                  const incoming = receiver.mul(optics.absorb(distance)).mul(lit)
                   res.rgb.assign(mix(incoming, res.rgb, opacity))
+                  if (optics.sheen) res.rgb.addAssign(optics.sheen(opacity, surfaceWorldY.sub(point.y)))
                 })
               })
               res.assign(vec4(applyAir(res.rgb, airTo(fogNode)), cover))

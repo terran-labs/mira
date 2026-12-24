@@ -18,6 +18,14 @@ export const waterCaustics = defineParam<number>({
   id: 'water.caustics', label: 'Caustics on shallow beds', group: 'Water', scope: 'client',
   default: 1, min: 0, max: 3, step: 0.05,
 })
+export const riverCaustics = defineParam<number>({
+  id: 'water.riverCaustics', label: 'River caustic strength', group: 'Water', scope: 'client',
+  default: 0.45, min: 0, max: 1, step: 0.01,
+})
+export const riverCausticScale = defineParam<number>({
+  id: 'water.riverCausticScale', label: 'River caustic frequency', group: 'Water', scope: 'client',
+  default: 2.6, min: 0.5, max: 6, step: 0.1,
+})
 
 /** Metres of water over which the bank's contact shade fades out. */
 export const CONTACT_DEPTH = 0.35
@@ -41,10 +49,13 @@ export function causticWeb(xz: N, time: N): N {
  * by a sun `sunHeight` (its direction's y) at `daylight`, scaled by `ripple` (0 still, 1 rippled)
  * and `gain`, times the contact shade at the waterline.
  */
-export function bedLight(point: N, depth: N, time: N, sunHeight: N, daylight: N, ripple: N, gain: N): N {
+export function bedLight(point: N, depth: N, time: N, sunHeight: N, daylight: N, ripple: N, gain: N,
+  stream: N = float(0), frequency: N = float(1)): N {
   const shallow = smoothstep(0.1, 0.5, depth).mul(float(1).sub(smoothstep(2, 4, depth)))
   const sun = smoothstep(0.05, 0.5, sunHeight).mul(daylight)
-  const caustic = causticWeb(point.xz, time).mul(shallow).mul(sun).mul(mix(float(0.55), float(1), ripple)).mul(gain)
+  const caustic = causticWeb(point.xz.mul(frequency), time).mul(shallow).mul(sun).mul(mix(float(0.55), float(1), ripple)).mul(gain)
   const contact = mix(float(CONTACT_FLOOR), float(1), smoothstep(0.02, CONTACT_DEPTH, depth))
-  return float(1).add(caustic.mul(1.4)).mul(contact)
+  // The riverbed already supplies a damp margin. A second contact shadow
+  // on the water sheet would trace its polygon boundary in dark ink.
+  return float(1).add(caustic.mul(1.4)).mul(mix(contact, float(1), stream))
 }

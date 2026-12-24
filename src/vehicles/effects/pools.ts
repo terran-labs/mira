@@ -45,6 +45,7 @@ import { cameraInWaterNode } from '../../world/water/daylight'
 import { groundHit, lampAxis, lampRangeScale, type LampPose } from './lamps'
 import { underwaterReachScale } from '../../../shared/previewParams'
 import { headlightDarkGround, lampGroundGain } from './lampDarkGround'
+import { rideNearFade } from './rideLamp'
 
 type N = any // TSL node
 
@@ -90,6 +91,9 @@ export interface PoolSource {
   readonly size: number
   /** 0 to 1 and beyond: night ramp times the lamp's and the kind's factors times groundPools. */
   readonly strength: number
+  /** The local driver's Ride view only (rideLamp.ts): metres from the lamp where its light starts and is full. */
+  readonly near0?: number
+  readonly near1?: number
 }
 
 /** The colour of the surface a pool lies on; `beneath` when it lies on the bed under water. */
@@ -180,7 +184,7 @@ export class GroundPools {
       const distSq = camera.distanceToSquared(o.position)
       if (distSq > POOL_RANGE_SQ) continue
       const fade = distSq <= POOL_FADE_START_SQ ? 1 : (POOL_RANGE - Math.sqrt(distSq)) * INV_FADE_FAR
-      const strength = s.strength * fade
+      const strength = s.strength * fade, near0 = s.near0 ?? 0, near1 = s.near1 ?? 0
       if (!(strength > 0.002)) continue
       // The lamp's place and axis in the world, from its one pose (all local vectors have x = 0,
       // so columns Y and Z of o.quaternion suffice for lamp, axis, lower edge, and nose fallback).
@@ -257,7 +261,9 @@ export class GroundPools {
           const o = vertexCount++ * STRIDE
           const y = surfaceAt(x, z)
           d[o + POS] = x; d[o + POS + 1] = y + LIFT; d[o + POS + 2] = z
-          d[o + STRENGTH] = strength
+          // The driver's own pool from the seat eases in over its first metres (#858). Per vertex, so
+          // the shader is unchanged; the fade is several cells long.
+          d[o + STRENGTH] = near1 > 0 ? strength * rideNearFade(Math.hypot(x - lx, y - ly, z - lz), near0, near1) : strength
           // Per vertex: a pool that crosses a shore is beyond the water only where it is under it.
           d[o + BENEATH] = hasGroundAt && y < heightAt(x, z) - 0.01 ? 1 : 0
           d[o + TINT] = tr; d[o + TINT + 1] = tg; d[o + TINT + 2] = tb
