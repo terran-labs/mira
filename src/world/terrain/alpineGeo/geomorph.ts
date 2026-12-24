@@ -166,6 +166,8 @@ export const GEOMORPH = {
    */
   crag: 0,
   cragRadius: 48,
+  /** How far up a peak (0 its foot, 1 the summit height) the crag relief starts; it is full a quarter higher. Low on the rock it roughens the shelves a Buggy drives. */
+  cragFrom: 0,
   /** How quickly a ramp's side becomes wall, in the gap noise's own units. */
   troughEdge: 0.06,
   footShare: 0.3,
@@ -1357,7 +1359,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           // of the pad fell to a grass bank with grey painted on it). A notch takes half what a
           // tower adds, and no tower passes the summit height, or the pass's closing rescale
           // shrinks the whole range to fit one spike.
-          const w = smoothstep(0, 0.25, q)
+          const w = smoothstep(T.cragFrom, T.cragFrom + 0.25, q)
           if (w > 0) {
             let d = T.crag * (excess[k] - cragMid[k]) * w
             if (d < 0) d *= 0.5
