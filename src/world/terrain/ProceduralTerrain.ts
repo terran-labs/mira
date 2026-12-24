@@ -89,6 +89,7 @@ import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
 import { materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { GoatTrails } from './goatTrails/GoatTrails'
+import { JointSlots } from './goatTrails/JointSlots'
 import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
 import { createStarBlooms } from './starBloom/StarBlooms'
@@ -285,6 +286,7 @@ export class ProceduralTerrain implements Terrain {
     this.volcanics.afterCamera()
     this.fauna?.update(this.game.time)
     this.goatTrails.update(this.fauna?.goats?.(), this.game.camera)
+    this.jointSlots.update(this.game.camera)
   }
   private fauna?: WorldFaunaHandle
 
@@ -360,6 +362,8 @@ export class ProceduralTerrain implements Terrain {
   private readonly cover: GroundCover
   /** Worn paths where the mountain goats walk (#820): a look, and bare ground for the cover. */
   private readonly goatTrails: GoatTrails
+  /** Narrow open joints across bare granite (#820, fissure option A): a look only. */
+  private readonly jointSlots: JointSlots
   private staticObstacleCache: TerrainStaticObstacle[] = []
   private staticObstacleVer = -1
   private staticObstacleArches = false
@@ -647,6 +651,7 @@ export class ProceduralTerrain implements Terrain {
     this.refreshFauna()
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
     this.goatTrails = new GoatTrails(game.scene, this.sampler)
+    this.jointSlots = new JointSlots(game.scene, this.sampler)
     this.goatTrails.update(this.fauna?.goats?.(), game.camera)
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
@@ -2445,6 +2450,7 @@ export class ProceduralTerrain implements Terrain {
 
   dispose(): void {
     this.goatTrails.dispose()
+    this.jointSlots.dispose()
     this.disposed = true
     this.starBlooms?.dispose()
     this.fireFlora?.dispose()

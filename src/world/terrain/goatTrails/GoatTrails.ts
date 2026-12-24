@@ -63,6 +63,9 @@ export class GoatTrails {
     this.group.name = 'Goat trails'
     scene.add(this.group)
     this.material = this.makeMaterial()
+    // Always drawn and never seen, so the entry's precompile builds this material's pipeline even
+    // when no trail is near the camera ("build nothing in view").
+    this.group.add(warmMesh(this.material))
   }
 
   private makeMaterial(): T.MeshStandardNodeMaterial {
@@ -166,6 +169,7 @@ export class GoatTrails {
 
   dispose(): void {
     this.clear()
+    for (const child of [...this.group.children]) if (child instanceof T.Mesh) child.geometry.dispose()
     this.material.dispose()
     this.group.removeFromParent()
   }
@@ -173,12 +177,27 @@ export class GoatTrails {
 
 const scratch = new T.Vector3()
 
-/** Three vertices across each trail point (edge, middle, edge), each on the collider's surface. */
-function ribbon(lines: readonly TrailLine[], ground: (x: number, z: number) => number): T.BufferGeometry {
+/** One zero-area, fully transparent triangle with the ribbon's attributes: a pipeline warmer. */
+export function warmMesh(material: T.Material): T.Mesh {
+  const g = new T.BufferGeometry()
+  g.setAttribute('position', new T.Float32BufferAttribute([0, -1e4, 0, 0, -1e4, 0, 0, -1e4, 0], 3))
+  g.setAttribute('normal', new T.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3))
+  g.setAttribute('trail', new T.Float32BufferAttribute([0, 0, 0.1, 0, 0, 0.1, 0, 0, 0.1], 3))
+  const mesh = new T.Mesh(g, material)
+  mesh.name = `${material.name} warm`
+  mesh.frustumCulled = false
+  return mesh
+}
+
+/**
+ * Three vertices across each line point (edge, middle, edge), each on the collider's surface.
+ * `margin` is how far past a line's half width the ribbon reaches for its soft edge.
+ */
+export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: number) => number, margin = TRAIL_EDGE + 0.2, lift = LIFT): T.BufferGeometry {
   const pos: number[] = [], nrm: number[] = [], trail: number[] = [], index: number[] = []
   const e = 0.75
   for (const line of lines) {
-    const p = line.pts, count = p.length / 2, reach = line.half + TRAIL_EDGE + 0.2
+    const p = line.pts, count = p.length / 2, reach = line.half + margin
     const base = pos.length / 3
     for (let i = 0; i < count; i++) {
       const a = Math.max(0, i - 1), b = Math.min(count - 1, i + 1)
@@ -187,7 +206,7 @@ function ribbon(lines: readonly TrailLine[], ground: (x: number, z: number) => n
       tx *= inv; tz *= inv
       for (let s = -1; s <= 1; s++) {
         const x = p[2 * i] - tz * reach * s, z = p[2 * i + 1] + tx * reach * s
-        pos.push(x, ground(x, z) + LIFT, z)
+        pos.push(x, ground(x, z) + lift, z)
         const gx = (ground(x + e, z) - ground(x - e, z)) / (2 * e), gz = (ground(x, z + e) - ground(x, z - e)) / (2 * e)
         const ni = 1 / Math.sqrt(gx * gx + 1 + gz * gz)
         nrm.push(-gx * ni, ni, -gz * ni)
