@@ -172,6 +172,14 @@ export const GEOMORPH = {
   /** How far (m) the wall may stand over the alp's inner edge; the shelf behind it is then that much higher than the ramps arrive. */
   troughOver: 0,
   /**
+   * The gap noise: its cells across the world (gaps lie along its zero lines, so fewer cells is
+   * fewer gaps, further apart) and the share of fine noise that frays them. A gap a Buggy climbs
+   * needs a floor several cells wide; with troughRamp that sets the width, this sets how many,
+   * so wide ramps need not cost the wall its share of the range's edge.
+   */
+  troughGapCells: 6,
+  troughGapFine: 0.35,
+  /**
    * The grade of a ramp through the trough wall (tangent), 0 for the alp's own. The alp climbs at
    * alpGrade, 14 degrees, which is the most a Buggy stands on: drawn at that, smoothed and settled,
    * a ramp came out over the limit as often as under it, and on seed 894493 the only way up from
@@ -1282,6 +1290,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const width = blur(crest, fineN, 6, 2)
     const headSite = new Uint8Array(fineCount)
     const pSeed = subSeed(options.seed, 1009)
+    const gapCells = Math.max(1, Math.round(T.troughGapCells))
     for (let j = 0; j < fineN; j++) {
       const zN = (j * fineCell) / size
       for (let i = 0; i < fineN; i++) {
@@ -1307,7 +1316,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         // Buggy gets onto the shelves, and with the rock this far out there is no other.
         let walled = 0
         if (T.trough > 0) {
-          const gap = pperlin(xN * 6, zN * 6, pSeed + 11, 6, 6) + 0.35 * pperlin(xN * 17, zN * 17, pSeed + 12, 17, 17)
+          const gap = pperlin(xN * gapCells, zN * gapCells, pSeed + 11, gapCells, gapCells) + T.troughGapFine * pperlin(xN * 17, zN * 17, pSeed + 12, 17, 17)
           // Either broad gaps (a share of the edge is unwalled), or narrow ramps: the wall runs
           // nearly all the way round and a ramp climbs through it wherever the noise crosses zero,
           // so a massif keeps its face from the valley and a Buggy still finds a way up every
