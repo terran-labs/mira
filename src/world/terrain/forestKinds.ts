@@ -269,9 +269,10 @@ function surveyForestKinds(data: TerrainData): ForestKinds {
     lowFlat[c] = low * gentle
     even[c] = (1 - smoothstep(0.08, 0.26, slope)) * (1 - rough)
     // Fir and hemlock are the cool wood: full on north faces and up the mountain, thin on low sunny
-    // ground. About 1 on level ground, so the pull moves the wood and does not thin all of it.
+    // ground. Level ground keeps two thirds of its wood: the redwoods, parks and clones are new
+    // planted ground, and the world's planted share may grow by a tenth and no more.
     const high = smoothstep(0.08, 0.2, e)
-    fir[c] = Math.min(FIR_PULL_MOST, Math.max(0.4, 0.95 + 0.5 * shady + 0.25 * high - 0.5 * sunny * (1 - 0.6 * high)))
+    fir[c] = Math.min(FIR_PULL_MOST, Math.max(0.35, 0.68 + 0.6 * shady + 0.3 * high - 0.4 * sunny * (1 - 0.6 * high)))
     redwood[c] = clamp01(low * gentle * Math.max(wet, 0.7 * valley, 0.45 * hollow) * (0.82 + 0.3 * driftA))
     // Pine wants it dry and bright: a south face, or a rib the wind keeps open.
     const dry = 1 - smoothstep(0.12, 0.5, moist)
@@ -372,7 +373,7 @@ function chooseSites(data: TerrainData, kinds: ForestKinds): void {
   }
   // Prospects for aspen clones: many small ones, off the redwoods and the pines.
   const bench = boxMean(kinds.aspen, n, 1)
-  for (const s of pick(bench, 30, 0.1, 90, [...groves, ...parks])) {
+  for (const s of pick(bench, 30, 0.035, 90, [...groves, ...parks])) {
     clones.push({ x: cx(s.cell), z: cz(s.cell), radius: 18 + 20 * unit10(hash2(s.cell, 5, seed)), score: s.score })
   }
   kinds.groves = groves.slice(); kinds.clones = clones.slice(); kinds.parks = parks.slice()
