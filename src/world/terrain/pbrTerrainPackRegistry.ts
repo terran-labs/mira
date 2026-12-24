@@ -35,20 +35,26 @@ export interface TerrainPackWorldMatch {
   readonly relief?: number
 }
 
+/** Linear RGB. */
+type Rgb = readonly [number, number, number]
+/** One value per role, in layer order. */
+type PerRole<T> = readonly [T, T, T, T]
+
 /**
- * Numbers for the layered ground shading (`pbrLayeredGround.ts`): where each role lies and how
- * much of the photographed surface replaces the generated colour. Lengths are metres; tiles
- * are metres per repeat.
+ * Numbers for the layered ground shading (`pbrLayeredGround.ts`): where each role lies, how
+ * large it is and what colour it averages to. Lengths are metres; tiles are metres per repeat.
  */
 export interface LayeredGroundLook {
-  /** Mean linear luminance of each albedo layer, printed by the pack build. Used to read a layer as detail round 1. */
-  readonly meanLuma: readonly [number, number, number, number]
-  /** Colour multiplier on each layer's albedo. */
-  readonly tint: readonly [readonly [number, number, number], readonly [number, number, number], readonly [number, number, number], readonly [number, number, number]]
-  /** Share of each layer's own colour over the generated colour (the rest keeps the generated hue with the layer's detail). */
-  readonly share: readonly [number, number, number, number]
+  /** Mean of each albedo layer, printed by the pack build. A layer is read as contrast round it. */
+  readonly mean: PerRole<Rgb>
+  /** The colour each layer averages to on the ground. */
+  readonly colour: PerRole<Rgb>
+  /** How much of that average is `colour`; the rest is the generated ground's own colour, patches and all. */
+  readonly share: PerRole<number>
+  /** Strength of each layer's relief: 1 is the surface as it was measured. */
+  readonly relief: PerRole<number>
   /** Broad and close tile size of each role. */
-  readonly tile: readonly [readonly [number, number], readonly [number, number], readonly [number, number], readonly [number, number]]
+  readonly tile: PerRole<readonly [number, number]>
   /** Height over the water where shore sand gives way to ground cover: fully sand below [0], none above [1]. */
   readonly shoreTop: readonly [number, number]
   /** Slope (1 - up.y) where wall rock takes over: none below [0], full above [1]. */
@@ -59,7 +65,7 @@ export interface LayeredGroundLook {
   /** Height band over the water where loose rock crops out of the shore, and its strength. */
   readonly tideRock: readonly [number, number]
   readonly tideRockStrength: number
-  /** How much a wet shore darkens the photographed colour (0 none). */
+  /** How much a wet shore darkens the layers' own colours (0 none). */
   readonly wetDarken: number
 }
 
@@ -87,7 +93,7 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
   },
   tropic: {
     id: 'tropic',
-    layers: ['pale-limestone', 'dark-shore-rock', 'beach-sand', 'leaf-litter'],
+    layers: ['fractured-coral-rock', 'pebble-bank', 'coral-sand', 'leafy-turf'],
     world: { look: 3 },
     // With this pack the ground samples 17 textures at Desktop Ultra, the whole #772 budget
     // (tests/world/terrain-pbr-762.test.ts prints the count). The next sampled texture added to
@@ -95,11 +101,13 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
     ground: {
       kind: 'layered',
       look: {
-        // Printed by tools/terrain-pack-build.mjs for the desktop file, 23 December 2026.
-        meanLuma: [0.288, 0.05, 0.246, 0.189],
-        tint: [[1.06, 1.02, 0.94], [0.72, 0.74, 0.76], [1.08, 1.03, 0.94], [0.78, 0.98, 0.62]],
-        share: [0.72, 0.8, 0.5, 0.34],
-        tile: [[9, 2.4], [7.5, 2.1], [6, 1.5], [5.2, 1.4]],
+        // Printed by tools/terrain-pack-build.mjs for the desktop file, 24 December 2026.
+        mean: [[0.444, 0.300, 0.202], [0.175, 0.131, 0.079], [0.230, 0.175, 0.109], [0.327, 0.240, 0.105]],
+        // Pale coral rock, a rubble bank, warm white sand and leafy turf, beside the look's palette (palettes.ts).
+        colour: [[0.44, 0.4, 0.32], [0.27, 0.235, 0.165], [0.52, 0.45, 0.33], [0.12, 0.155, 0.045]],
+        share: [0.75, 0.8, 0.6, 0.5],
+        relief: [1.5, 1.4, 1.3, 1.2],
+        tile: [[13, 4.3], [9, 2.2], [15, 3.6], [7, 2]],
         shoreTop: [1.1, 2.6],
         wallSlope: [0.16, 0.3],
         looseSlope: [0.07, 0.17],

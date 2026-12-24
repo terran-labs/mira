@@ -214,6 +214,11 @@ export function residentTerrainPbrPack(): TerrainPbrPackId | null {
   return residency.resident()
 }
 
+/** 1 while `packId` is resident, else 0: a ground weighted by it stays generated until the pack is there. */
+export function terrainPbrPackReady(packId: TerrainPbrPackId): GroundNode {
+  return runtimeFor(packId).loadedU
+}
+
 /** The one sampled 8-layer binding of `packId`: a 4x4 stand-in until its pack is resident. */
 export function terrainPbrPackNode(packId: TerrainPbrPackId): GroundNode {
   return runtimeFor(packId).node

@@ -11,6 +11,7 @@
  *
  * Usage:
  *   node tools/terrain-pack-build.mjs <sourceDir> --encoder <dir> [--out src/assets/terrain] [--tier mobile|desktop]
+ *   node tools/terrain-pack-build.mjs <sourceDir> --means      print the averages only; needs no encoder
  *
  * <sourceDir> stays OUTSIDE the repository (a folder under /tmp). It holds the source maps and a
  * pack.json that names them, so no third-party file name ever enters the repository:
@@ -26,6 +27,11 @@
  *     "tiers": { "mobile": { "quality": 195 }, "desktop": { "quality": 120 } }   optional
  *   }
  *
+ * A layer may also carry "even": [cells, amount]. It takes that share (0..1) of the brightness and
+ * hue differences wider than 1/cells of the tile out of the albedo, keeping its average. Those wide
+ * blotches are what the eye catches repeating across a hillside; the generated ground supplies the
+ * broad variation instead.
+ *
  * For each layer it reads <prefix>_diff*.{jpg,png,webp} and <prefix>_nor_gl*.{...}, and
  * <prefix>_rough*.{...} when present. Sources must tile and must be public domain (CC0); keep
  * the origin record of each (the site's own info file) beside it in <sourceDir>.
@@ -37,9 +43,9 @@
  *   mkdir -p /tmp/mira-pack-encoder && cd /tmp/mira-pack-encoder && npm init -y && npm install ktx2-encoder@0.6.0
  *   node tools/terrain-pack-build.mjs /tmp/my-pack-sources --encoder /tmp/mira-pack-encoder
  *
- * Image reading uses this repository's own sharp (or one installed beside the encoder). The run prints each file's bytes and each
- * albedo layer's mean linear luminance, which goes in the pack's `meanLuma` in
- * src/world/terrain/pbrTerrainPackRegistry.ts.
+ * Image reading uses this repository's own sharp (or one installed beside the encoder). The run
+ * prints each file's bytes and each albedo layer's mean linear colour, which goes in the pack's
+ * `mean` in src/world/terrain/pbrTerrainPackRegistry.ts.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -61,12 +67,13 @@ function fail(line) {
 }
 
 function parseArgs(argv) {
-  const args = { sourceDir: null, encoder: process.env.MIRA_PACK_ENCODER ?? null, out: 'src/assets/terrain', tier: null }
+  const args = { sourceDir: null, encoder: process.env.MIRA_PACK_ENCODER ?? null, out: 'src/assets/terrain', tier: null, means: false }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--encoder') args.encoder = argv[++i]
     else if (a === '--out') args.out = argv[++i]
     else if (a === '--tier') args.tier = argv[++i]
+    else if (a === '--means') args.means = true
     else if (!args.sourceDir) args.sourceDir = a
     else fail(`unexpected argument ${a}`)
   }
@@ -130,15 +137,42 @@ function encodeArray(basis, slices, tier) {
   }
 }
 
-/** Mean linear luminance as the ground shader reads a layer (pow 2.2, then its luma weights). */
-function meanLinearLuma(rgba) {
-  let sum = 0
-  const n = rgba.length / 4
-  for (let i = 0; i < n; i++) {
-    const o = i * 4
-    sum += 0.27 * (rgba[o] / 255) ** 2.2 + 0.54 * (rgba[o + 1] / 255) ** 2.2 + 0.19 * (rgba[o + 2] / 255) ** 2.2
+/** Mean linear colour as the ground shader reads a layer (pow 2.2). */
+function meanLinear(rgba) {
+  const sum = [0, 0, 0], n = rgba.length / 4
+  for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) sum[c] += (rgba[i * 4 + c] / 255) ** 2.2
+  return sum.map(v => v / n)
+}
+
+/**
+ * Take `amount` of the differences wider than 1/cells of the tile out of an albedo, in linear light
+ * and keeping its mean: each texel is divided by the tile's own blur (a cells x cells average read
+ * back bilinearly, wrapping at the edges so the result still tiles).
+ */
+export function evenOut(rgba, size, cells, amount) {
+  const step = size / cells, low = new Float64Array(cells * cells * 3)
+  const linear = Float64Array.from({ length: 256 }, (_, v) => (v / 255) ** 2.2)
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const at = (Math.floor(y / step) * cells + Math.floor(x / step)) * 3
+    for (let c = 0; c < 3; c++) low[at + c] += linear[rgba[(y * size + x) * 4 + c]] / (step * step)
   }
-  return sum / n
+  const mean = [0, 1, 2].map(c => { let t = 0; for (let i = 0; i < cells * cells; i++) t += low[i * 3 + c]; return t / (cells * cells) })
+  const out = Uint8Array.from(rgba), wrap = i => (i + cells) % cells
+  for (let y = 0; y < size; y++) {
+    const v = (y + 0.5) / step - 0.5, y0 = Math.floor(v), fy = v - y0
+    for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / step - 0.5, x0 = Math.floor(u), fx = u - x0
+      const a = (wrap(y0) * cells + wrap(x0)) * 3, b = (wrap(y0) * cells + wrap(x0 + 1)) * 3
+      const d = (wrap(y0 + 1) * cells + wrap(x0)) * 3, e = (wrap(y0 + 1) * cells + wrap(x0 + 1)) * 3
+      const o = (y * size + x) * 4
+      for (let c = 0; c < 3; c++) {
+        const blur = (low[a + c] * (1 - fx) + low[b + c] * fx) * (1 - fy) + (low[d + c] * (1 - fx) + low[e + c] * fx) * fy
+        const lit = linear[rgba[o + c]] * (mean[c] / Math.max(blur, 1e-4)) ** amount
+        out[o + c] = Math.round(255 * Math.min(1, lit) ** (1 / 2.2))
+      }
+    }
+  }
+  return out
 }
 
 function percentile(sorted, q) {
@@ -160,22 +194,27 @@ async function main() {
   if (!tiers.length) fail(`unknown tier ${args.tier}`)
 
   const sharp = await loadSharp(args.encoder)
-  const basis = await loadEncoder(args.encoder)
-  mkdirSync(args.out, { recursive: true })
+  const basis = args.means ? null : await loadEncoder(args.encoder)
+  if (!args.means) mkdirSync(args.out, { recursive: true })
 
   const rgba = async (file, size) => new Uint8Array(await sharp(file).resize(size, size, { kernel: 'lanczos3' }).removeAlpha().ensureAlpha().raw().toBuffer())
 
   for (const tier of tiers) {
     const albedo = []
     const relief = []
-    const lumas = []
+    const means = []
     for (const [i, layer] of recipe.layers.entries()) {
       const diff = findMap(sourceDir, layer.source, 'diff')
       const nor = findMap(sourceDir, layer.source, 'nor_gl')
       const rough = findMap(sourceDir, layer.source, 'rough')
       if (!diff || !nor) fail(`layer ${i} (${layer.source}): needs <prefix>_diff* and <prefix>_nor_gl* images in ${sourceDir}`)
       const [lo, hi] = layer.roughness ?? [0.75, 0.95]
-      const d = await rgba(diff, tier.size)
+      const [cells, amount] = layer.even ?? [1, 0]
+      if (tier.size % cells) fail(`layer ${i}: "even" cells must divide ${tier.size}`)
+      const read = await rgba(diff, tier.size)
+      const d = amount ? evenOut(read, tier.size, cells, amount) : read
+      means.push(meanLinear(d))
+      if (args.means) continue
       const n = await rgba(nor, tier.size)
       const r = rough ? await rgba(rough, tier.size) : null
       const texels = tier.size * tier.size
@@ -206,14 +245,15 @@ async function main() {
       }
       albedo.push(d)
       relief.push(out)
-      lumas.push(meanLinearLuma(d))
     }
+    const printed = `mean [${means.map(m => `[${m.map(v => v.toFixed(3)).join(', ')}]`).join(', ')}]`
+    if (args.means) { console.log(`TERRAIN PACK ${recipe.id} ${tier.name}: ${printed}`); continue }
     const t0 = performance.now()
     const file = encodeArray(basis, [...albedo, ...relief], tier)
     const name = `${recipe.id}-${tier.suffix}.ktx2`
     writeFileSync(join(args.out, name), file)
     console.log(`TERRAIN PACK ${name}: ${file.length} bytes (${(file.length / KiB).toFixed(1)} KiB), ${tier.size}x${tier.size} x 8 layers, ETC1S quality ${tier.quality}, ${Math.round(performance.now() - t0)} ms`)
-    console.log(`  meanLuma [${lumas.map(v => v.toFixed(3)).join(', ')}]`)
+    console.log(`  ${printed}`)
   }
 }
 

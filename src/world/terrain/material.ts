@@ -39,7 +39,7 @@ import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } fro
 import { graniteFace, graniteGrain, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './graniteRock'
 import {
   ensureTerrainPbrPackLoaded, onPbrRocksReady, onTerrainPbrStateChange, pbrAlpineSurface, pbrPackVersion, pbrRocksActive,
-  setResidentTerrainPbrPack, terrainPbrPackNode,
+  setResidentTerrainPbrPack, terrainPbrPackNode, terrainPbrPackReady,
   type PbrAlpineSurfaceResult,
 } from './pbrTerrainPacks'
 import { TERRAIN_PBR_PACKS, TERRAIN_PBR_PACK_IDS, terrainPbrPackFor, type TerrainPbrPackId } from './pbrTerrainPackRegistry'
@@ -2550,7 +2550,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         return c
       })()
     }
-    if (shadeCover && !glacial) col = shadeCover(p, col)
+    // On a layered pack the shade goes over the finished layers in rebuild(), so photographs darken under plants too.
+    if (shadeCover && !glacial && !biomeLayeredPack) col = shadeCover(p, col)
     // Multiply by mixed tint so col (wildflowers Fn + coverShade puddle lookup) evaluates strictly once.
     if (withSnow) {
       const snowShadowTint = ascentStone ? vec3(0.69, 0.86, 1.20) : vec3(0.76, 0.89, 1.16)
@@ -3750,12 +3751,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (ground.kind === 'layered') {
           const laid = pbrLayeredGroundSurface(terrainPbrPackNode(biomeLayeredPack), ground.look, {
             p, pN, dpx: pDx, dpy: pDy, normal: surfaceNormal, aboveWater: aboveSea, big, mid, fine,
-            natural, wet: shoreWet, generated: material.colorNode as GroundNode, rich: rich && !leanMobile,
+            natural: natural.mul(terrainPbrPackReady(biomeLayeredPack)), wet: shoreWet,
+            generated: material.colorNode as GroundNode, rich: rich && !leanMobile,
           })
           const nW = vec3(surfaceNormal).normalize()
           const lean = vec3(laid.normalDelta).mul(laid.weight)
           const tangent = lean.sub(nW.mul(nW.dot(lean)))
-          material.colorNode = laid.colour
+          material.colorNode = coverShade ? coverShade(p, laid.colour) : laid.colour
           material.roughnessNode = mix(float(material.roughnessNode as GroundNode), laid.roughness, laid.weight)
           material.normalNode = shadedNormal = vec3(shadedNormal).add(cameraViewMatrix.mul(vec4(tangent, 0)).xyz.mul(0.55)).normalize()
         }
