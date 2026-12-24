@@ -12,14 +12,15 @@ import type { RoadPoint } from '../../src/world/terrain/roads'
 // On the smallest Archipelago tile a descending stream crosses the foot road.
 const archipelago = PLANETS.find(recipe => recipe.id === 'archipelago')!
 const alpine = PLANETS.find(recipe => recipe.id === 'alpine')!
+// (`name` because a title cannot read `recipe.id`: it printed 'undefined' for every planet.)
 const cases = [
-  ...PLANETS.map(recipe => ({ recipe, seed: 417, size: undefined })),
+  ...PLANETS.map(recipe => ({ recipe, seed: 417, size: undefined as number | undefined })),
   { recipe: archipelago, seed: 19, size: 1024 },
   { recipe: alpine, seed: 19, size: 1024 },
   { recipe: alpine, seed: 373048, size: undefined },
-]
+].map(c => ({ ...c, name: `${c.recipe.id} seed ${c.seed}${c.size ? ' at ' + c.size + ' m' : ''}` }))
 
-it.each(cases)('$recipe.id.$seed has a continuous climb from the deck to an open summit overlook', async ({ recipe, seed, size }) => {
+it.each(cases)('$name has a continuous climb from the deck to an open summit overlook', async ({ recipe, seed, size, name }) => {
   const settings = { ...settingsForRecipe(recipe), massifStyle: 1, caves: 1, riverSeating: 1, macroShapes: 1, alpineGranite: recipe === alpine ? 1 : 0 }
   const terrain = sharedTerrain(seed, settings, { size })
   console.log(recipe.id, 'generation ms', Math.round(Object.values(terrain.timings).reduce((a, b) => a + b, 0)))
@@ -71,16 +72,20 @@ it.each(cases)('$recipe.id.$seed has a continuous climb from the deck to an open
     }
 
     const cap = Math.tan(15 * Math.PI / 180)
-    for (const road of terrain.roads) {
+    for (const [index, road] of terrain.roads.entries()) {
       const heights = road.points.map(roadHeight)
-      let worst = 0
+      let worst = 0, at = 0
       for (let i = 2; i < road.points.length; i++) {
         const a = road.points[i - 2], b = road.points[i]
         const distance = Math.hypot(b.x - a.x, b.z - a.z)
         if (distance < 0.01) continue
-        worst = Math.max(worst, Math.abs(heights[i] - heights[i - 2]) / distance)
+        const grade = Math.abs(heights[i] - heights[i - 2]) / distance
+        if (grade > worst) { worst = grade; at = i }
       }
-      expect(worst, road.kind + ' road grade').toBeLessThan(cap)
+      // (tools/road-collider-grades.ts prints what stands at the spot.)
+      const where = `${name}: road ${index} (${road.kind}${road.arrives ? ', ' + road.arrives : ''}) at point ${at} of ${road.points.length},`
+        + ` x ${Math.round(road.points[at].x)} z ${Math.round(road.points[at].z)}: grade on the collider`
+      expect(worst, where).toBeLessThan(cap)
     }
   } finally {
     world.free()

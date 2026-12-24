@@ -1,0 +1,176 @@
+/**
+ * Every road's grade on the surface a vehicle drives, and which roads go over the rule (#1009).
+ *
+ * tests/world/massif-routes.test.ts holds every road of every planet under 15 degrees on the
+ * collider, measured over each pair of points two apart. When it fails it names a road's kind
+ * and a number. This prints the rest: which world, which road, where along it, what the road
+ * was planned at there, how far the finished surface is from the plan, and what else stands at
+ * that spot (another road, a turnout, the summit place, a pad, the monument, a ramp). That is
+ * what tells a road planned too steep from a road planned within the rule and then cut across
+ * by something laid after it.
+ *
+ * It also counts each world's roads by kind, and the outer roads by where they arrive, so two
+ * commits can be compared for what a player has to drive.
+ *
+ * The surface is the height field. Where a road runs over an enclosed spring outlet the height
+ * field holds the bore below and the test reads the cavern's roof instead; those points are
+ * left out here and counted.
+ *
+ * One line a world, one line under it for each road over the rule, then a table.
+ *
+ *   npx tsx tools/road-collider-grades.ts                      the massif routes test's 13 worlds, its settings
+ *   npx tsx tools/road-collider-grades.ts --as planet --only badlands --seeds 1,7,17
+ *                                                              as the game sets a planet up (applyPlanet)
+ *   npx tsx tools/road-collider-grades.ts --as planet --all --seeds 1,17
+ *   npx tsx tools/road-collider-grades.ts --as planet --fresh  a newly made world's settings
+ *   npx tsx tools/road-collider-grades.ts --set=terrain.hillRoads:0
+ *   npx tsx tools/road-collider-grades.ts --every              list every road, not only those over the rule
+ */
+import { params } from '../shared/params'
+import { PLANETS } from '../src/world/planetRecipes'
+import { applyPlanet } from '../src/world/planets'
+import { settingsForRecipe } from '../src/world/planetMap'
+import { generateTerrain, type TerrainData } from '../src/world/terrain/generate'
+import { distanceToPolyline } from '../src/world/terrain/raster'
+import type { Road } from '../src/world/terrain/roads'
+import { HeightSampler } from '../src/world/terrain/sampler'
+import { currentTerrainSettings, type TerrainSettings } from '../src/world/terrain/settings'
+
+const CAP = Math.tan(15 * Math.PI / 180)
+const arg = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1] }
+const flag = (name: string) => process.argv.includes(name)
+const sets = (process.argv.find(a => a.startsWith('--set='))?.slice(6) ?? '').split(',').filter(Boolean)
+  .map(pair => { const [id, value] = pair.split(':'); return [id, Number(value)] as const })
+const mode = arg('--as') ?? 'routes'
+const seeds = arg('--seeds')?.split(',').map(Number).filter(Number.isFinite) ?? [1, 7, 17]
+const kinds = flag('--all') ? PLANETS.map(p => p.id) : (arg('--only') ?? 'badlands').split(',')
+
+interface Case { name: string; seed: number; size?: number; settings: () => TerrainSettings }
+
+function routesCases(): Case[] {
+  // tests/world/massif-routes.test.ts, its cases and its settings.
+  const recipe = (id: string) => PLANETS.find(p => p.id === id)!
+  const of = (id: string, seed: number, size?: number): Case => ({
+    name: `${id}.${seed}${size ? ' size ' + size : ''}`, seed, size,
+    settings: () => {
+      const s = { ...settingsForRecipe(recipe(id)), massifStyle: 1, caves: 1, riverSeating: 1, macroShapes: 1, alpineGranite: id === 'alpine' ? 1 : 0 }
+      for (const [key, value] of sets) (s as unknown as Record<string, number>)[key.replace(/^terrain\./, '')] = value
+      return s
+    },
+  })
+  return [...PLANETS.map(p => of(p.id, 417)), of('archipelago', 19, 1024), of('alpine', 19, 1024), of('alpine', 373048)]
+}
+
+function planetCases(): Case[] {
+  return kinds.flatMap(kind => seeds.map((seed): Case => ({
+    name: `${kind}.${seed}`, seed,
+    settings: () => {
+      if (flag('--fresh')) applyPlanet(kind, seed, { nameSeed: 0, fresh: true })
+      else applyPlanet(kind, seed)
+      for (const [id, value] of sets) params.set(id, value)
+      return currentTerrainSettings()
+    },
+  })))
+}
+
+const deg = (grade: number) => (Math.atan(grade) * 180 / Math.PI).toFixed(1)
+const lengthOf = (road: Road) => {
+  let sum = 0
+  for (let i = 1; i < road.points.length; i++) sum += Math.hypot(road.points[i].x - road.points[i - 1].x, road.points[i].z - road.points[i - 1].z)
+  return sum
+}
+const label = (road: Road) => `${road.kind}${road.arrives ? ' (' + road.arrives + ')' : ''}${road.closed ? ' ring' : ''}`
+
+/** What else stands at a spot: the nearest other road and any level place or structure over it. */
+function standing(data: TerrainData, road: Road, x: number, z: number): string {
+  const out: string[] = []
+  let near = Infinity, which = -1
+  data.roads.forEach((other, index) => {
+    if (other === road) return
+    const d = distanceToPolyline(other.points, other.closed, x, z)
+    if (d < near) { near = d; which = index }
+  })
+  if (which >= 0) out.push(`nearest other road ${near.toFixed(0)} m (road ${which} ${label(data.roads[which])})`)
+  for (const t of data.roadTurnouts ?? []) {
+    const d = Math.hypot(x - t.x, z - t.z)
+    if (d < t.radius + 12) out.push(`${t.bench ? 'bench' : 'turnout'} of ${t.radius} m, centre ${d.toFixed(0)} m off`)
+  }
+  const place = data.roadSummit
+  if (place && !place.refused) {
+    const d = Math.hypot(x - place.x, z - place.z)
+    if (d < place.radius + 12) out.push(`summit place (${place.where}) of ${place.radius} m, centre ${d.toFixed(0)} m off`)
+  }
+  for (const pad of data.layout.spawns) {
+    const d = Math.hypot(x - pad.x, z - pad.z)
+    if (d < 60) out.push(`a pad ${d.toFixed(0)} m off`)
+  }
+  const m = data.monument
+  if (m) {
+    const d = Math.hypot(x - m.x, z - m.z)
+    if (d < m.radius + 30) out.push(`the monument ${d.toFixed(0)} m off`)
+  }
+  for (const a of data.architectures ?? []) {
+    const d = Math.hypot(x - a.x, z - a.z)
+    if (d < 60) out.push(`a ${a.kind} ${d.toFixed(0)} m off`)
+  }
+  return out.join('; ') || 'nothing else near'
+}
+
+const table: Record<string, string | number>[] = []
+for (const c of mode === 'planet' ? planetCases() : routesCases()) {
+  const data = generateTerrain(c.seed, c.settings(), c.size ? { size: c.size } : {})
+  const sampler = new HeightSampler(data)
+  const caverns = data.caverns ?? []
+  const overCavern = (x: number, z: number) => {
+    const ix = (x + data.size * 0.5) / data.cell, iz = (z + data.size * 0.5) / data.cell
+    return caverns.some(({ ground }) => ix >= ground.ix0 - 1 && ix <= ground.ix0 + ground.nx && iz >= ground.iz0 - 1 && iz <= ground.iz0 + ground.nz)
+  }
+  const byKind = new Map<string, number>()
+  for (const road of data.roads) byKind.set(label(road), (byKind.get(label(road)) ?? 0) + 1)
+  const lines: string[] = []
+  let over = 0, skipped = 0, worstGrade = 0
+  data.roads.forEach((road, index) => {
+    const pts = road.points
+    const h = pts.map(p => sampler.heightAt(p.x, p.z))
+    let worst = 0, at = -1, windows = 0, first = -1, last = -1
+    for (let i = 2; i < pts.length; i++) {
+      const a = pts[i - 2], b = pts[i]
+      const run = Math.hypot(b.x - a.x, b.z - a.z)
+      if (run < 0.01) continue
+      if (overCavern(a.x, a.z) || overCavern(b.x, b.z)) { skipped++; continue }
+      const grade = Math.abs(h[i] - h[i - 2]) / run
+      if (grade >= CAP) { windows++; if (first < 0) first = i - 2; last = i }
+      if (grade > worst) { worst = grade; at = i }
+    }
+    worstGrade = Math.max(worstGrade, worst)
+    if (worst < CAP && !flag('--every')) return
+    if (worst >= CAP) over++
+    if (at < 0) { lines.push(`    road ${index} ${label(road)}: ${pts.length} points, nothing to measure`); return }
+    const a = pts[at - 2], b = pts[at]
+    const run = Math.hypot(b.x - a.x, b.z - a.z)
+    const planned = Math.abs(b.y - a.y) / run
+    let plannedWorst = 0
+    for (let i = 2; i < pts.length; i++) {
+      const r = Math.hypot(pts[i].x - pts[i - 2].x, pts[i].z - pts[i - 2].z)
+      if (r >= 0.01) plannedWorst = Math.max(plannedWorst, Math.abs(pts[i].y - pts[i - 2].y) / r)
+    }
+    lines.push(`    road ${index} ${label(road)}, ${Math.round(lengthOf(road))} m, ${pts.length} points: surface ${deg(worst)} deg (${worst.toFixed(3)}) between points ${at - 2} and ${at}`
+      + ` at x ${Math.round((a.x + b.x) / 2)} z ${Math.round((a.z + b.z) / 2)}; planned there ${deg(planned)} deg, the road's steepest planned ${deg(plannedWorst)} deg;`
+      + ` surface off the plan by ${(h[at - 2] - a.y).toFixed(1)} m and ${(h[at] - b.y).toFixed(1)} m;`
+      + (windows ? ` ${windows} pairs over the rule, points ${first} to ${last};` : '')
+      + ` ${standing(data, road, (a.x + b.x) / 2, (a.z + b.z) / 2)}`)
+  })
+  const kindsLine = [...byKind.entries()].map(([k, n]) => `${k} ${n}`).join(', ')
+  console.log(`${c.name} | ${data.roads.length} roads: ${kindsLine || 'none'} | over 15 degrees: ${over}${skipped ? ` | ${skipped} pairs over a cavern left out` : ''}`)
+  for (const line of lines) console.log(line)
+  table.push({
+    world: c.name, roads: data.roads.length,
+    hill: data.roads.filter(r => r.kind === 'hill').length,
+    outer: data.roads.filter(r => r.kind === 'plain' && !!r.arrives).length,
+    rim: data.roads.filter(r => r.kind === 'rim').length,
+    over15: over, worstDeg: deg(worstGrade),
+  })
+}
+console.log(`\n${mode === 'planet' ? 'As the game sets a planet up' : 'The massif routes test\'s worlds and settings'}${sets.length ? '. Settings: ' + sets.map(([id, v]) => `${id} ${v}`).join(', ') : ''}.`
+  + ' outer: plain roads planned from the ground and marked with where they arrive (0 on a commit that lays the classic stubs, which are unmarked).')
+console.table(table)
