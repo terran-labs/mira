@@ -38,6 +38,7 @@ import { chromium } from 'playwright-core'
 import { browserEnv } from './lib/safe-env.mjs'
 import { createShotEvidence, createShotDecision } from './shot-evidence.mjs'
 import { legacyPageNames } from './lib/legacy-page-names.mjs'
+import { wrapDistance } from '../shared/wrap.ts'
 
 // Opt-in only. Reserve a caller-owned fresh directory before opening a browser.
 const evidenceDir = process.env.MIRA_SHOT_EVIDENCE_DIR
@@ -404,7 +405,11 @@ try {
     return [t.x, t.y, t.z]
   }, idA)
   const realA = () => a.evaluate(() => { const t = window.mira.player.body.translation(); return [t.x, t.y, t.z] })
-  const d2 = (p, q) => Math.hypot(p[0] - q[0], p[2] - q[2])
+  // The world is a repeating tile: B draws A at the image nearest to B, so once A has crossed an edge
+  // its two positions differ by a whole tile (release 3534). Measure the short way round, on this world.
+  const worldSize = await a.evaluate(() => window.mira.terrain.size)
+  if (!(worldSize > 0)) throw new Error(`no world size on the page: ${worldSize}`)
+  const d2 = (p, q) => wrapDistance(p[0], p[2], q[0], q[2], worldSize)
 
   // 2. Drive A forward and watch it on B.
   await step('drive', async () => {
@@ -433,6 +438,8 @@ try {
   const drivableT0 = Date.now()
   const drivable = await a.waitForFunction(() => { const v = window.mira.player; return !window.mira.materialize?.isMaterializing?.(v) && v.wheelsGrounded > 0 }, null, { timeout: 20000 }).then(() => true, () => false)
   const driveStart = { drivable, waitedForDrivableMs: Date.now() - drivableT0, ...(await driveState()), world: await a.evaluate(() => ({ planet: mira.planets.currentPlanet().id, seed: mira.params.get('world.seed').value, spawn: mira.player.spawnSlot })) }
+  // Where Alice is before the first key press, and how often it was rammed: it should still be on its pad.
+  console.log(`ALICE BEFORE FIRST KEY ${JSON.stringify({ position: await realA(), speed: driveStart.speed, inLiquid: driveStart.inLiquid, rams: await a.evaluate(() => window.miraNet.stats.rams), pageAgeS: await a.evaluate(() => Math.round(performance.now() / 1000)), worldSize })}`)
   const drivePerSecond = []
   await a.bringToFront()
   await a.keyboard.down('KeyW')
