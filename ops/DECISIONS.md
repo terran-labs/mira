@@ -2,6 +2,12 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 24 December (about 4:25 AM PST): helpers default to Claude, Astra for 3D modeling
+
+**Decided** by the owner, lifting a one-night rule that kept helpers on the connected Claude accounts only: "Rule is over. You've made excellent progress tonight. Allow any thread to delegate to Astra if it is doing 3D modeling or any other tasks that Astra is really good at. In my experience, Pico seems to be better than Astra at everything other than 3D modeling specifically."
+**Why.** The earlier line in `ops/PROTOCOL.md` named Astra for systems, physics, architecture and UI, and a builder spawned a helper on another provider from it that night.
+**What it changes.** `ops/PROTOCOL.md` section 1, Mode 2: helpers default to the Claude profiles (Fable for look and craft, Opus for systems and checks); any thread may delegate to Astra for 3D modeling or other work Astra is really good at.
+
 ## Sunday 20 December (14:40 PST): never hold back beta deploys for active players (`#761`)
 
 **Decided** by the owner as a standing order: "NEVER hold back a beta because a player is in it."
