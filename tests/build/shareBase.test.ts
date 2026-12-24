@@ -3,11 +3,13 @@
  *  - a base survives the trip through a link with its pieces, turns, sizes and finishes;
  *  - set down elsewhere and turned, every piece keeps its distance and height from every other,
  *    so floors still meet and ramps still reach;
+ *  - on ground that is not level nothing is buried, and what stands together stays together;
  *  - a link is untrusted: junk, unknown kinds and absurd positions never reach the world.
  */
 import { describe, expect, it } from 'vitest'
 import { MAX_PIECES, PlacementCache, type BuildPiece, type BuildSave } from '../../src/build/playerBase'
-import { blueprintOf, decodeBase, encodeBase, placeBlueprint, shareLink } from '../../src/build/shareBase'
+import { settled, seatHeight } from '../../src/build/seating'
+import { arrivedBase, blueprintOf, decodeBase, encodeBase, placeBlueprint, shareLink } from '../../src/build/shareBase'
 
 const save: BuildSave = {
   v: 1, n: 6, pieces: [
@@ -33,7 +35,11 @@ describe('a built base as a link', () => {
     // The lowest footing is the blueprint's floor.
     expect(Math.min(...back.pieces.filter(p => p.g === 1).map(p => p.y))).toBeCloseTo(0, 5)
     expect(back.radius).toBeGreaterThan(40)
-    expect(shareLink(save, 'https://example.test')).toMatch(/^https:\/\/example\.test\/\?base=b1\.[A-Za-z0-9_-]+$/)
+    // After the #, which no server is sent.
+    const link = new URL(shareLink(save, 'https://example.test'))
+    expect([link.search, link.pathname]).toEqual(['', '/'])
+    expect(arrivedBase(link.hash)!.pieces).toEqual(back.pieces)
+    expect(arrivedBase('#credits')).toBeNull()
     expect(encodeBase({ v: 1, n: 1, pieces: [] })).toBe('')
   })
 
@@ -54,6 +60,16 @@ describe('a built base as a link', () => {
     expect(Math.hypot(ramp.x2! - ramp.x, ramp.z2! - ramp.z)).toBeCloseTo(Math.hypot(was.x2! - was.x, was.z2! - was.z), 0)
     expect(ramp.y2! - ramp.y).toBeCloseTo(was.y2! - was.y, 0)
     expect(placed.every(p => [p.x, p.y, p.z, p.r].every(Number.isFinite))).toBe(true)
+  })
+
+  it('stands on a hillside with nothing buried and its terrace still on its plaza', () => {
+    const hill = (x: number, z: number) => 60 + x * 0.12 + z * 0.05
+    const [plaza, terrace, dome, ramp] = settled(placeBlueprint(blueprintOf({ ...save, pieces: save.pieces.slice(0, 4) }), { x: 300, y: hill(300, 0), z: 0 }, 0.7, 1), hill)
+    for (const [p, radius] of [[plaza, 26 * 1.2], [dome, 16 * 0.8]] as const) expect(p.y).toBeGreaterThanOrEqual(seatHeight(p.x, p.z, radius, false, hill) - 0.02)
+    expect(terrace.y - plaza.y).toBeCloseTo(9, 1)
+    expect(ramp.y).toBeGreaterThanOrEqual(hill(ramp.x, ramp.z) - 0.02)
+    // Set down again on the same ground it is the same base: nothing creeps.
+    expect(settled([plaza, terrace, dome, ramp], hill).map(p => p.y)).toEqual([plaza, terrace, dome, ramp].map(p => p.y))
   })
 
   it('builds in the world like pieces placed by hand', () => {

@@ -43,7 +43,15 @@ export type DesertSanctuaryId =
   | 'oasis-colonnade-bridge'
   | 'star-pavilion-biosphere'
 
+/** The featured base of Mars (aresRailhead.ts). Kept out of BASE_ARCHETYPE_IDS so no other planet draws it. */
+export type AresBaseId = 'ares-railhead'
+/** Kalraith's Shard Crown (#542). Featured only: kept out of `BASE_ARCHETYPE_IDS` so the random picks of existing worlds do not shift. */
+export type ShardCrownId = 'shard-crown'
+
 export type SpaceBaseArchetypeId = BaseArchetypeId | DesertSanctuaryId
+  | AresBaseId
+  | 'tropic-harbour'
+  | ShardCrownId
 
 export const BASE_ARCHETYPE_IDS: readonly BaseArchetypeId[] = [
   'mire-spire-atrium',
@@ -57,6 +65,8 @@ export const DESERT_SANCTUARY_IDS: readonly DesertSanctuaryId[] = [
   'oasis-colonnade-bridge',
   'star-pavilion-biosphere',
 ] as const
+
+export const ARES_BASE_IDS: readonly AresBaseId[] = ['ares-railhead'] as const
 
 export interface ArchPalette {
   readonly id: string
@@ -350,6 +360,12 @@ export interface DomeSpec {
   readonly haloRing?: boolean
   /** When present, turns the dome into a sealed showcase Biosphere Greenhouse with interior flora, mist & butterflies. */
   readonly biosphere?: BiosphereSpec
+  /**
+   * A vehicle can be inside it (the seabed dome, entered from below, #542): its glass collides from
+   * both sides. Otherwise the glass is one-sided outward, which suits a sealed dome: whatever is
+   * outside is held out, and anything that somehow got in is pushed out rather than trapped.
+   */
+  readonly enterable?: boolean
 }
 
 /** Playful sky-reaching glowing beacon spire with tapered ribs and floating luminous rings. */
@@ -364,6 +380,27 @@ export interface SpireSpec {
   readonly haloRings: number
   readonly leanX?: number
   readonly leanZ?: number
+}
+
+/**
+ * Leaning monolith blade of black volcanic glass with a lit seam up its inner ridge (#542).
+ * It collides, stands on the terrain, and is placed clear of every route.
+ */
+export interface ShardSpec {
+  readonly kind: 'shard'
+  readonly x: number
+  readonly y: number
+  readonly z: number
+  /** Bearing (radians) of the broad face's outward normal; the lit ridge faces the other way. */
+  readonly yaw: number
+  /** Breadth across the broad face at the ground (m). */
+  readonly width: number
+  /** Depth through the blade at the ground (m). */
+  readonly depth: number
+  readonly height: number
+  /** Horizontal offset of the tip from the foot (m). */
+  readonly leanX: number
+  readonly leanZ: number
 }
 
 /** Sweeping curved bioluminescent gateway arch (Mire's signature monolith silhouette). */
@@ -381,6 +418,8 @@ export interface SweepingArchSpec {
   readonly glowSpine?: boolean
   /** Seat freestanding terrain gateways even when the local terrain is high above the base. */
   readonly terrainFooting?: boolean
+  /** Segments along the arc at the nearest level of detail only, for an arch a player drives under (default 24). */
+  readonly arcSegments?: number
 }
 
 /** Ribbed / faceted Arabian Nights bulbous onion dome with fenestrated drum & lotus finial (#546). */
@@ -489,7 +528,25 @@ export interface AvenueTerrainGrid {
   readonly cell: number
 }
 
+/** Raked mast carrying one bellied, opaque membrane high over the road beneath it (Tropic, #542). */
+export interface SailSpec {
+  readonly kind: 'sail'
+  readonly x: number
+  readonly y: number
+  readonly z: number
+  /** Bearing (radians, from +x toward +z) in which the boom, and the mast's rake, point. */
+  readonly heading: number
+  readonly height: number
+  readonly mastRadius: number
+  /** Height (m) above `y` of the membrane's lower edge: its headroom over any road below. */
+  readonly foot: number
+  readonly reach: number
+  readonly belly: number
+  readonly rake: number
+}
+
 export type ArchPrimitive =
+  | SailSpec
   | PlinthSkirtSpec
   | DeckSpec
   | RampSpec
@@ -505,6 +562,7 @@ export type ArchPrimitive =
   | MinaretSpireSpec
   | GirihRosetteSpec
   | OasisPoolSpec
+  | ShardSpec
 
 export interface SpaceBasePlan {
   readonly archetype: SpaceBaseArchetypeId
@@ -521,6 +579,17 @@ export interface SpaceBasePlan {
   readonly footprintRadius: number
   /** Recommended placement for a scale-reference Omega Leviathan silhouette beside the main entrance. */
   readonly scaleVehiclePose: { readonly x: number; readonly y: number; readonly z: number; readonly yaw: number }
+  /**
+   * Join level, overlapping decks into one floor (deckFuse.ts). Set only on bases a player
+   * builds: a plan without it is meshed exactly as it always was. With it, the collider always
+   * has the one fused floor, so every player in a room drives the same surface.
+   */
+  readonly fuseDecks?: boolean
+  /**
+   * Whether the fused floor and its single outer rim are also what is drawn. A player's own
+   * setting (build.fuse): false draws each deck whole, and changes nothing a wheel can feel.
+   */
+  readonly fuseDrawn?: boolean
 }
 
 export interface ClearanceIssue {

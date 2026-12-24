@@ -34,6 +34,8 @@ export interface Fall {
   /** Horizontal distance from launch to impact, in metres. */
   run?: number
   chute?: boolean
+  /** A steep bed that levels out without a free-falling sheet. */
+  impact?: boolean
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -139,6 +141,8 @@ function createMistLighting(): { sunDir: N; sunRad: N; skyRad: N; groundRad: N }
 export class WaterfallMist {
   private mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial> | null = null
   private falls: readonly Fall[] = []
+  /** No falls yet: the mesh is only there for the covered entry to build its shaders with. */
+  private idle = false
   private level = -1
   private gravity = 0
   private readonly clock = uniform(0)
@@ -167,11 +171,15 @@ export class WaterfallMist {
     }
   }
 
-  /** Replace the falls. `tileSize` is the world's wrap width. */
+  /**
+   * Replace the falls. `tileSize` is the world's wrap width. A world without any keeps one hidden
+   * puff: a river a player pours in build mode (#542) can fall at any moment, and the mist must not
+   * build its shaders while they watch.
+   */
   set(falls: readonly Fall[], tileSize: number, level = 3, gravity = 9.81): void {
     this.tile.value = tileSize
     this.invTile.value = tileSize > 0 ? 1 / tileSize : 0
-    if (this.level === level && this.gravity === gravity && falls.length === this.falls.length && falls.every((fall, i) => {
+    if (this.mesh && this.level === level && this.gravity === gravity && falls.length === this.falls.length && falls.every((fall, i) => {
       const old = this.falls[i]
       return fall.x === old.x
         && fall.y === old.y
@@ -180,7 +188,7 @@ export class WaterfallMist {
         && fall.width === old.width
         && fall.dirX === old.dirX
         && fall.dirZ === old.dirZ
-        && fall.run === old.run && fall.chute === old.chute
+        && fall.run === old.run && fall.chute === old.chute && fall.impact === old.impact
     })) return
     this.clear()
     this.level = level
@@ -195,14 +203,15 @@ export class WaterfallMist {
     const share = Math.max(1, Math.floor(cap / Math.max(1, sources.length)))
     const batches = sources.map((f, index) => {
       if (index >= cap) return { puffs: 0, veil: 0, count: 0 }
-      const plume = f.chute ? 2 : Math.round(10 + 4 * Math.sqrt(Math.max(1, f.height)))
+      const plume = f.chute ? (f.impact ? 19 : 6) : Math.round(10 + 4 * Math.sqrt(Math.max(1, f.height)))
       const puffs = Math.min(share, [5, 9, 16, 28, 36, 44][tier], plume)
       const veil = Math.min(share - puffs, f.chute ? 0 : [0, 0, 0, 4, 6, 8][tier])
       const drops = Math.min(share - puffs - veil, [0, 0, 0, 28, 54, 84][tier])
       return { puffs, veil, count: puffs + veil + drops }
     })
-    const totalCount = batches.reduce((sum, b) => sum + b.count, 0)
-    if (!totalCount) return
+    const planned = batches.reduce((sum, b) => sum + b.count, 0)
+    this.idle = !planned
+    const totalCount = planned || 1
     const motion = detailed ? new Float32Array(totalCount * 3) : null
     const origins = new Float32Array(totalCount * 3)
     const offsets = new Float32Array(totalCount * 3)
@@ -219,11 +228,13 @@ export class WaterfallMist {
       const dz = hasDir ? f.dirZ! : Math.sin(index * 1.7)
       const sx = -dz
       const sz = dx
-      const latSpan = Math.max(3.5, fallWidth * 1.15)
-      const fwdSpan = Math.max(2.5, fallWidth * 0.6)
-      const plumeRadius = f.chute ? 1.45 : Math.min(5, 1.2 + energy * 0.48 + fallWidth * 0.09)
-      const riseHeight = f.chute ? 2.3 : Math.min(9, 2.4 + energy * 0.95)
-      const puffOpacity = f.chute ? 0.16 : Math.min(0.36, 0.17 + energy * 0.04)
+      // A chute hugs the face. Keep its spray close to the running water,
+      // reserving a wider fan for a plunge spreading over a flat pool.
+      const latSpan = f.chute ? Math.min(4, fallWidth * 0.62) : Math.max(3.5, fallWidth * 1.15)
+      const fwdSpan = f.chute ? 1.1 : Math.max(2.5, fallWidth * 0.6)
+      const plumeRadius = f.chute ? (f.impact ? 4.2 : 2.6) : Math.min(6, 1.7 + energy * 0.54 + fallWidth * 0.1)
+      const riseHeight = f.chute ? (f.impact ? 3.4 : 1.65) : Math.min(9, 2.4 + energy * 0.95)
+      const puffOpacity = f.chute ? (f.impact ? 0.6 : 0.32) : Math.min(0.54, 0.29 + energy * 0.05)
       const baseSeed = index * 131
       for (let i = 0; i < count; i++) {
         const o = cursor
@@ -284,7 +295,9 @@ export class WaterfallMist {
     const age = fract(this.clock.mul(rate).add(random.x)).toVar()
     const angle = random.y
     const spread = config.x.mul(age.sqrt()).mul(random.z.mul(0.55).add(0.45)).toVar()
-    const drift = this.wind.mul(age).mul(LIFETIME * 0.45).toVar()
+    // Newly entrained spray has little horizontal velocity. Only older
+    // vapour travels far downwind.
+    const drift = this.wind.mul(age.mul(age)).mul(LIFETIME * 0.34).toVar()
     const cloud = vec3(
       origin.x.add(shift.x).add(offset.x).add(angle.cos().mul(spread)).add(drift.x),
       origin.y.add(offset.y).add(age.mul(config.y)).add(0.35),
@@ -480,7 +493,7 @@ export class WaterfallMist {
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 2
     this.mesh.name = 'waterfall-mist'
-    this.mesh.visible = waterfallMist.value > 0
+    this.mesh.visible = !this.idle && waterfallMist.value > 0
     registerAcrossWater(this.mesh, 'above')
     this.parent.add(this.mesh)
   }
@@ -491,7 +504,7 @@ export class WaterfallMist {
     if (Number.isFinite(dt) && dt > 0) this.clock.value += dt
     if (!this.mesh || !Number.isFinite(cameraX + cameraY + cameraZ)) return
     const str = waterfallMist.value
-    let show = str > 0
+    let show = str > 0 && !this.idle
     if (show && this.falls.length > 0 && this.tile.value > 0) {
       const tile = this.tile.value
       const halfTile = tile * 0.5
@@ -569,15 +582,23 @@ export function cascadeSpraySources(
   const sources: Fall[] = []
   for (const { points, width } of rivers) {
     let lip = points[0]
+    let last: Fall | undefined
     for (let i = 1; i < points.length; i++) {
       const p = points[i], height = lip.y - p.y
       const dx = p.x - lip.x, dz = p.z - lip.z, run = Math.hypot(dx, dz)
       if (lip.y < iceLine && height < 6 && run < 10) continue
       if (lip.y < iceLine && height >= 4 && run > 0.1 && height > run * 0.55) {
-        sources.push({ x: p.x, y: p.y, z: p.z, height, width, dirX: dx / run, dirZ: dz / run, run, chute: true })
+        last = { x: p.x, y: p.y, z: p.z, height, width, dirX: dx / run, dirZ: dz / run, run, chute: true }
+        sources.push(last)
+      } else if (last) {
+        // A chute that hugs its bed never creates a ballistic drop. Put
+        // the denser cloud on the last steep reach before the runout.
+        last.impact = true
+        last = undefined
       }
       lip = p
     }
+    if (last) last.impact = true
   }
   return sources
 }

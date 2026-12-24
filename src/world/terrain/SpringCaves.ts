@@ -17,6 +17,7 @@ import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { TerrainMaterial } from './material'
 import { smoothstep } from './noise'
 import { paletteFor } from './palettes'
+import { sameValue, type GroundTiles } from './groundTiles'
 import type { HeightSampler } from './sampler'
 import { sampleGrid } from './surface'
 import {
@@ -54,6 +55,8 @@ interface CaveEntry {
   mouthSky?: [number, number, number]
 }
 
+/** How far beyond its clear radius a hood follows the slope it is grown from (m). */
+const HOOD_GROUND = 24
 /** Materialize deferred welded cave hood + trimesh when player or mover enters clearRadius + this distance (m). */
 const PHYSICS_BUILD_MARGIN = 240
 /** Max camera distance (beyond clearRadius) at which place() materializes a deferred welded cave hood (m). */
@@ -556,22 +559,18 @@ export class SpringCaves implements System {
     this.warmRevision++
     this.pendingNearestIdx = -1
     this.clearWarmMesh()
-    for (const entry of this.entries) {
-      if (entry.mesh) {
-        this.group.remove(entry.mesh)
-        entry.mesh.geometry.dispose()
-        retire(entry.mesh)
-      }
-      for (const c of entry.colliders) {
-        if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
-      }
-    }
+    for (const entry of this.entries) this.removeEntry(entry)
     this.entries.length = 0
     this.unbuiltCount = 0
     this.weldedBuiltCount = 0
   }
 
-  rebuild(): void {
+  /**
+   * Make the caves of the world as it now is. `changed`: the ground that moved since they were last
+   * made, where only a stroke of a brush did (#542): a cave on other ground stays as it stands.
+   */
+  rebuild(changed: GroundTiles | null = null): void {
+    if (changed && this.keepUnchanged(changed)) return
     this.clear()
     const caves = this.sampler.data.caves ?? []
     if (!caves.length) return
@@ -705,6 +704,37 @@ export class SpringCaves implements System {
     this.syncX = this.syncZ = Infinity
     this.lastPlaceCamX = NaN
     this.place()
+  }
+
+  /** Keep every cave whose site and ground are what they were, and make the others again where they stand. False: make all of them. */
+  private keepUnchanged(changed: GroundTiles): boolean {
+    const caves = this.sampler.data.caves ?? []
+    if (!caves.length || caves.length !== this.entries.length) return false
+    const moved = caves.flatMap((c, i) =>
+      sameValue(this.entries[i].placement, c, true) && !changed.touches(c.x, c.z, c.clearRadius + HOOD_GROUND) ? [] : [i])
+    if (!moved.length) return true
+    if (!this.sampler.data.settings.caves || !this.caveRock || !this.lazyWelded) return false
+    for (const i of moved) {
+      const old = this.entries[i], built = old.mesh !== null
+      if (built) this.weldedBuiltCount--; else this.unbuiltCount--
+      const next = this.entries[i] = this.createDeferredWeldedEntry(caves[i])
+      // What stood goes only once its successor is there, so nothing blinks and nothing falls through.
+      if (built) this.ensureCaveBuilt(next, old.colTileX, old.colTileZ)
+      this.removeEntry(old)
+    }
+    this.syncX = this.syncZ = Infinity
+    this.lastPlaceCamX = NaN
+    this.place()
+    return true
+  }
+
+  private removeEntry(entry: CaveEntry): void {
+    if (entry.mesh) {
+      this.group.remove(entry.mesh)
+      entry.mesh.geometry.dispose()
+      retire(entry.mesh)
+    }
+    for (const c of entry.colliders) if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
   }
 
   /** The most a welded hood's edge stands above the ground it joins, metres (negative: under it); 0 when none is welded. */

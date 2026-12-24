@@ -20,6 +20,8 @@ export interface AccessoryVehicle {
   readonly wingState?: number
   /** True while Flip upright can act and is offered (Vehicle.canFlip). */
   readonly canFlip?: boolean
+  /** True while Lift me out can act and is offered (Vehicle.canLift). */
+  readonly canLift?: boolean
   /** True on Cyber configs equipped with cold-gas thrusters (disabled on Leviathan 6x6). */
   readonly hasThrusters?: boolean
   /** Cold-gas tank level 0..1. */
@@ -32,6 +34,8 @@ export interface AccessoryVehicle {
   readonly crabLevel?: number
   /** Cyber Tracks crab walk (Q or E held on the ground): capability and active state. */
   readonly hasCrabToggle?: boolean
+  /** True while a rider is waving (Vehicle.waving). */
+  readonly waving?: boolean
   readonly crabWalk?: boolean
 }
 
@@ -70,6 +74,8 @@ export interface Accessory {
   toggle(input: Input): void
   /** Shown only while this is true; always shown without it. */
   shown?(vehicle: AccessoryVehicle): boolean
+  /** It makes its own sound, so its row plays no interface click on top (the horn). */
+  readonly quiet?: boolean
 }
 
 /** Ride inside a ball (src/vehicles/zorb.ts). Every vehicle has it; a world can turn it off. */
@@ -127,6 +133,27 @@ export const FLIP: Accessory = {
   },
   toggle(input) { input.requestFlip() },
   shown: vehicle => Boolean(vehicle.canFlip),
+}
+
+/** The horn (#847): a two-tone horn in the key of the music. Every vehicle has one. */
+export const HORN: Accessory = {
+  id: 'horn', name: 'Horn', cap: 'T', code: 'KeyT', quiet: true, title: 'Horn: two tones, in key with the music. T sounds it; on a touch screen, tap your vehicle.',
+  read(_vehicle, _input, out) {
+    out.on = false; out.value = 'Ready'; out.moving = -1; out.unavailable = ''
+    return out
+  },
+  toggle(input) { input.requestHorn() },
+}
+
+/**
+ * Lift me out (U, #542): the way out of ground shaped shut around the player, whom the game never
+ * moves by itself. Offered only while there is no way to drive out (build/wayOut.ts).
+ */
+export const LIFT: Accessory = {
+  id: 'lift', name: 'Lift me out', cap: 'U', code: 'KeyU', title: 'Lift me out: there is no way to drive out of here, so fly the vehicle over the bank to open ground. U.',
+  read: FLIP.read,
+  toggle(input) { input.requestFlip() },
+  shown: vehicle => Boolean(vehicle.canLift),
 }
 
 /**
@@ -218,11 +245,30 @@ const REY_BOARD: Accessory = {
   toggle: flipSpecial,
 }
 
-const DEFAULT_ACCESSORIES: readonly Accessory[] = [ZORB, FLIP]
-const BUGGY_ACCESSORIES: readonly Accessory[] = [WINGS, ZORB, FLIP]
-const CYBER_ACCESSORIES: readonly Accessory[] = [COLD_GAS, CYBER_CRAB, ZORB, FLIP]
-const OMEGA_ACCESSORIES: readonly Accessory[] = [OMEGA_ROOF, OMEGA_CRAB, ZORB, FLIP]
-const REY_ACCESSORIES: readonly Accessory[] = [REY_BOARD, ZORB, FLIP]
+/**
+ * Rey's wave (N): an action, not a switch. It raises a hand for a moment and every player in
+ * the room sees it (#889). It is only a pose: it never moves or slows the rider.
+ */
+const REY_WAVE: Accessory = {
+  id: 'wave', name: 'Wave', cap: 'N', code: 'KeyN',
+  title: 'Wave: raise a hand to say hello. Everyone nearby sees it. N waves.',
+  reasons: { 'In Zorb': 'There is no room to wave inside the Zorb.' },
+  read(vehicle, input, out) {
+    out.on = Boolean(vehicle.waving)
+    out.value = out.on ? 'Waving' : 'Ready'
+    out.level = -1
+    out.moving = -1
+    out.unavailable = input.zorb ? 'In Zorb' : ''
+    return out
+  },
+  toggle(input) { input.requestWave() },
+}
+
+const DEFAULT_ACCESSORIES: readonly Accessory[] = [ZORB, HORN, FLIP, LIFT]
+const BUGGY_ACCESSORIES: readonly Accessory[] = [WINGS, ZORB, HORN, FLIP, LIFT]
+const CYBER_ACCESSORIES: readonly Accessory[] = [COLD_GAS, CYBER_CRAB, ZORB, HORN, FLIP, LIFT]
+const OMEGA_ACCESSORIES: readonly Accessory[] = [OMEGA_ROOF, OMEGA_CRAB, ZORB, HORN, FLIP, LIFT]
+const REY_ACCESSORIES: readonly Accessory[] = [REY_BOARD, REY_WAVE, ZORB, HORN, FLIP, LIFT]
 
 /**
  * The registry: each vehicle kind's accessories, in the order the HUD lists them. Kinds not
@@ -232,7 +278,7 @@ export const ACCESSORIES: Readonly<Record<VehicleKind, readonly Accessory[]>> = 
   buggy: BUGGY_ACCESSORIES,
   'buggy-syn3h': BUGGY_ACCESSORIES,
   'buggy-classic': BUGGY_ACCESSORIES,
-  jet: [FLIGHT, ZORB, FLIP],
+  jet: [FLIGHT, ZORB, HORN, FLIP, LIFT],
   hovercraft: DEFAULT_ACCESSORIES,
   tank: DEFAULT_ACCESSORIES,
   cyber: CYBER_ACCESSORIES,

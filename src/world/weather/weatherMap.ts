@@ -433,7 +433,7 @@ export function createWeatherMap(
     return true
   }
   build(cells)
-  const unsubscribeTerrain = terrain.onRegenerate?.(() => build()) ?? (() => {})
+  const unsubscribeTerrain = terrain.onRegenerate?.(() => build(), true) ?? (() => {})
   // The settings lay the same world's weather out again, in place.
   const unsubscribeSetting = params.onChange(id => {
     if (id === weatherSynoptic.def.id || id === weatherOrographic.def.id) build()

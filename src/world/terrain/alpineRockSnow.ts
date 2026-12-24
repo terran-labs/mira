@@ -1,7 +1,6 @@
 /**
  * Snow on Alpine's granite outcroppings and cliff-wall meshes (#807, track 4). Pure TSL math, no
- * texture: shared by the KTX2 path (`pbrOutcropSurface`) and the procedural path
- * (`createOutcropMaterial`) so both draw the same snow.
+ * texture, used by the outcrop surface (`pbrOutcropSurface` in `pbrTerrainPacks.ts`).
  *
  * What it replaces: a flat elevation line times `smoothstep(0.54, 0.84, normal.y)`. On meshes
  * whose facets are a few metres across that threshold follows the triangles exactly, so snow
@@ -12,7 +11,7 @@
  *    with a ~20 m field, so it is never a contour.
  *  - How steep a face still holds snow is shifted per pixel by a ~1.5 m field, so an edge cuts
  *    across facets instead of along them.
- *  - Crevices and chimneys (the mesh's baked `aOutcropAo` below about 0.55) that face even
+ *  - Crevices and chimneys (the mesh's baked cavity below about 0.55) that face even
  *    slightly upward catch snow on faces too steep for cover: the white lines in a dark wall.
  *  - Close up (under ~70 m) the margin is granular: a fine field roughens it into frost grains.
  * The colour is shaded by the baked cavity, cooler and darker in crevices, with a faint

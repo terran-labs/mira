@@ -16,86 +16,122 @@ def clean_heavy_env(root_dir, slots='2', **overrides):
     return env
 
 
-class HeavyTests(unittest.TestCase):
+# Ends a hang; it judges nothing. A machine that stalls for 16 s once failed these tests on limits of 5 and
+# 10 s (#913), so they wait for the thing itself (a slot taken, a job queued), and a job meant to outlast a
+# step sleeps far longer than this.
+LIMIT = 120
+LONG = '900'
+
+
+class HeavyCase(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp.name)
-        self.env = clean_heavy_env(self.root / 'slots', '2')
-    def tearDown(self):
-        self.temp.cleanup()
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)  # registered first, so it runs after every process has been stopped
+        self.root = Path(temp.name)
+        self.slots = self.root / 'slots'; self.slots.mkdir()
+        self.env = clean_heavy_env(self.slots, '2')
+
+    def start(self, args, env=None, **kwargs):
+        """A process in a group of its own, stopped at the end of the test whatever happens in it."""
+        process = subprocess.Popen(args, env=env or self.env, start_new_session=True, **kwargs)
+        self.addCleanup(self.stop, process)
+        return process
+
+    def stop(self, process):
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGTERM)
+            process.wait(timeout=LIMIT)
+        if process.stdout: process.stdout.close()
+
+    def heavy(self, *args, env=None, **kwargs):
+        return self.start(['sh', str(SCRIPT), *args], env, **kwargs)
+
     def run_job(self, code, **kwargs):
-        return subprocess.Popen(['sh', str(SCRIPT), 'python3', '-c', code], env=self.env, **kwargs)
+        return self.heavy('python3', '-c', code, **kwargs)
+
+    def until(self, what, happened):
+        deadline = time.monotonic() + LIMIT
+        while not happened():
+            self.assertLess(time.monotonic(), deadline, f'never happened: {what}')
+            time.sleep(.05)
+
+    def until_taken(self, slot):
+        owner = self.slots / f'{slot}.owner'
+        self.until(f'{slot} taken', lambda: owner.exists() and owner.read_text())
+
+    def until_waiting(self, count, pattern='waiting-*'):
+        self.until(f'{count} in the queue', lambda: len(list(self.slots.glob(pattern))) >= count)
+
+    def hold_text(self):
+        try:
+            return (self.slots / 'hold').read_text()
+        except FileNotFoundError:
+            return ''
+
+
+class HeavyTests(HeavyCase):
     def test_a_job_over_its_time_limit_is_stopped_and_frees_its_slot(self):
         # A hung job held a slot for 84 minutes on 25 November.
         env = {**self.env, 'MIRA_HEAVY_SLOTS': '1', 'MIRA_HEAVY_TIMEOUT_S': '1'}
-        started = time.time()
-        hung = subprocess.run(['sh', str(SCRIPT), 'python3', '-c', 'import time; time.sleep(60)'], env=env, capture_output=True, text=True, timeout=40)
+        hung = subprocess.run(['sh', str(SCRIPT), 'python3', '-c', f'import time; time.sleep({LONG})'], env=env, capture_output=True, text=True, timeout=LIMIT)
         self.assertEqual(hung.returncode, 124)
-        self.assertLess(time.time() - started, 30)
         self.assertIn('stopped pid', hung.stderr)
         logged = (self.root / 'slots' / 'heavy.log').read_text()
-        self.assertIn('time.sleep(60)', logged)
+        self.assertIn(f'time.sleep({LONG})', logged)
         self.assertIn(f' in {os.getcwd()}:', logged, 'the log names the worktree the job ran in')
-        after = subprocess.run(['sh', str(SCRIPT), 'true'], env=env, timeout=20)
+        after = subprocess.run(['sh', str(SCRIPT), 'true'], env=env, timeout=LIMIT)
         self.assertEqual(after.returncode, 0, 'the slot is free again')
 
     def test_a_finished_job_leaves_nothing_holding_its_slot(self):
         # 26 November: a bounded job's watchdog, `( sleep 1800; kill $$ ) &`, inherited the slot's
         # lock and pinned the slot for up to 30 minutes after the job ended.
         env = {**self.env, 'MIRA_HEAVY_SLOTS': '1'}
-        done = subprocess.run(['sh', str(SCRIPT), 'sh', '-c', '( sleep 60 ) & echo started'], env=env, capture_output=True, text=True, timeout=30)
+        done = subprocess.run(['sh', str(SCRIPT), 'sh', '-c', f'( sleep {LONG} ) & echo started'], env=env, capture_output=True, text=True, timeout=LIMIT)
         self.assertEqual(done.returncode, 0)
-        started = time.time()
-        after = subprocess.run(['sh', str(SCRIPT), 'true'], env=env, timeout=20)
-        self.assertEqual(after.returncode, 0)
-        self.assertLess(time.time() - started, 8, 'the slot is free within seconds')
+        after = subprocess.run(['sh', str(SCRIPT), 'true'], env=env, timeout=LIMIT)
+        self.assertEqual(after.returncode, 0, 'the slot is free long before the watchdog would end')
 
     def test_a_priority_waiter_goes_before_an_older_ordinary_one(self):
         env = {**self.env, 'MIRA_HEAVY_SLOTS': '1'}
         order = self.root / 'order'
-        holder = subprocess.Popen(['sh', str(SCRIPT), 'sleep', '3'], env=env)
-        time.sleep(0.8)
-        ordinary = subprocess.Popen(['sh', str(SCRIPT), 'sh', '-c', f'echo ordinary >> {order}'], env=env)
-        time.sleep(0.8)
-        priority = subprocess.Popen(['sh', str(SCRIPT), 'sh', '-c', f'echo priority >> {order}'], env={**env, 'MIRA_HEAVY_PRIORITY': '1'})
-        for p in (holder, ordinary, priority):
-            p.wait(timeout=30)
+        holder = self.heavy('sleep', LONG, env=env)
+        self.until_taken('slot-1')
+        ordinary = self.heavy('sh', '-c', f'echo ordinary >> {order}', env=env)
+        self.until_waiting(1)
+        priority = self.heavy('sh', '-c', f'echo priority >> {order}', env={**env, 'MIRA_HEAVY_PRIORITY': '1'})
+        self.until_waiting(2)
+        holder.terminate()
+        for p in (ordinary, priority):
+            p.wait(timeout=LIMIT)
         self.assertEqual(order.read_text().split(), ['priority', 'ordinary'])
 
     def test_ordinary_waiters_go_oldest_first(self):
         env = {**self.env, 'MIRA_HEAVY_SLOTS': '1'}
         order = self.root / 'order'
-        holder = subprocess.Popen(['sh', str(SCRIPT), 'sleep', '3'], env=env)
-        time.sleep(0.8)
+        holder = self.heavy('sleep', LONG, env=env)
+        self.until_taken('slot-1')
         waiters = []
         for name in ('first', 'second', 'third'):
-            waiters.append(subprocess.Popen(['sh', str(SCRIPT), 'sh', '-c', f'echo {name} >> {order}'], env=env))
-            time.sleep(0.5)
-        for p in (holder, *waiters):
-            p.wait(timeout=30)
+            waiters.append(self.heavy('sh', '-c', f'echo {name} >> {order}', env=env))
+            self.until_waiting(len(waiters))
+        holder.terminate()
+        for p in waiters:
+            p.wait(timeout=LIMIT)
         self.assertEqual(order.read_text().split(), ['first', 'second', 'third'])
 
     def test_a_release_job_is_never_outranked_by_waiters_the_hold_confines(self):
         # 26 November: release 130 waited 17 minutes with two slots free, ranked behind older
         # waiters that its own hold confined to the one busy shared slot.
         env = {**self.env, 'MIRA_HEAVY_SLOTS': '3', 'MIRA_HEAVY_RUNNING_SLOTS': '1'}
-        slots = self.root / 'slots'; slots.mkdir(parents=True, exist_ok=True)
-        holder = subprocess.Popen(['sleep', '60'])
-        busy = older = None
-        try:
-            (slots / 'hold').write_text(f'{holder.pid}\nrunning\n')
-            busy = subprocess.Popen(['sh', str(SCRIPT), 'sleep', '20'], env=env)  # takes slot 3, the shared one
-            time.sleep(1.5)
-            older = subprocess.Popen(['sh', str(SCRIPT), 'true'], env=env)  # confined to slot 3: waits
-            time.sleep(1.5)
-            started = time.time()
-            release = subprocess.run(['sh', str(SCRIPT), 'true'], env={**env, 'MIRA_HEAVY_RELEASE': '1'}, timeout=15)
-            self.assertEqual(release.returncode, 0)
-            self.assertLess(time.time() - started, 5, 'the release takes a free slot at once')
-        finally:
-            for p in (busy, older):
-                if p and p.poll() is None: p.terminate(); p.wait(timeout=10)
-            holder.kill(); holder.wait()
+        holder = self.start(['sleep', LONG])
+        (self.slots / 'hold').write_text(f'{holder.pid}\nrunning\n')
+        busy = self.heavy('sleep', LONG, env=env)  # takes slot 3, the shared one
+        self.until_taken('slot-3')
+        older = self.heavy('true', env=env)  # confined to slot 3: waits
+        self.until_waiting(1)
+        release = subprocess.run(['sh', str(SCRIPT), 'true'], env={**env, 'MIRA_HEAVY_RELEASE': '1'}, timeout=LIMIT)
+        self.assertEqual(release.returncode, 0)
+        self.assertEqual((busy.poll(), older.poll()), (None, None), 'the release took a free slot while the others waited')
 
     def test_status_does_not_call_a_held_slot_free(self):
         import fcntl
@@ -104,116 +140,99 @@ class HeavyTests(unittest.TestCase):
         with open(slots / 'slot-1.lock', 'a+') as held:  # a leftover holding the lock, no owner file
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
             (slots / 'waiting-999999').write_text('999999 1700000000 gone\n')  # a dead waiter
-            out = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=10)
+            out = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=LIMIT)
         self.assertIn('slot 1: held by a leftover of a finished job', out.stdout)
         self.assertFalse((slots / 'waiting-999999').exists(), 'a dead waiter file is removed')
 
     def test_status_lists_holders_and_waiters_without_taking_a_slot(self):
         env = {**self.env, 'MIRA_HEAVY_SLOTS': '1'}
-        holder = subprocess.Popen(['sh', str(SCRIPT), 'python3', '-c', 'import time; time.sleep(30)'], env=env)
-        try:
-            time.sleep(1.5)
-            waiter = subprocess.Popen(['sh', str(SCRIPT), 'python3', '-c', 'print("waiting job")'], env=env)
-            time.sleep(1.5)
-            out = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=10)
-            self.assertEqual(out.returncode, 0)
-            self.assertIn('slot 1: pid', out.stdout)
-            self.assertIn('time.sleep(30)', out.stdout)
-            self.assertIn('waiting: pid', out.stdout)
-            self.assertIn('waiting job', out.stdout)
-            self.assertIsNone(waiter.poll(), 'status took no slot: the waiter still waits')
-        finally:
-            for p in (holder, locals().get('waiter')):
-                if p and p.poll() is None:
-                    p.terminate(); p.wait(timeout=10)
+        self.heavy('python3', '-c', f'import time; time.sleep({LONG})', env=env)
+        self.until_taken('slot-1')
+        waiter = self.heavy('python3', '-c', 'print("waiting job")', env=env)
+        self.until_waiting(1)
+        out = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=LIMIT)
+        self.assertEqual(out.returncode, 0)
+        self.assertIn('slot 1: pid', out.stdout)
+        self.assertIn(f'time.sleep({LONG})', out.stdout)
+        self.assertIn('waiting: pid', out.stdout)
+        self.assertIn('waiting job', out.stdout)
+        self.assertIsNone(waiter.poll(), 'status took no slot: the waiter still waits')
 
     def test_limits_concurrency_and_preserves_failure(self):
         log = self.root / 'events'
         code = f"import time; p={str(log)!r}; open(p,'a').write('1\\n'); time.sleep(.2); open(p,'a').write('-1\\n')"
         jobs = [self.run_job(code) for _ in range(6)]
         for job in jobs:
-            self.assertEqual(job.wait(timeout=12), 0)
+            self.assertEqual(job.wait(timeout=LIMIT), 0)
         count = maximum = 0
         for event in log.read_text().splitlines():
             count += int(event); maximum = max(maximum, count)
         self.assertEqual(count, 0)
         self.assertLessEqual(maximum, 2)
-        self.assertEqual(self.run_job('raise SystemExit(7)').wait(timeout=5), 7)
+        self.assertEqual(self.run_job('raise SystemExit(7)').wait(timeout=LIMIT), 7)
     def test_hold_waits_for_a_live_release_and_ignores_a_dead_one(self):
-        slots = self.root / 'slots'; slots.mkdir(parents=True, exist_ok=True)
-        holder = subprocess.Popen(['sleep', '30'])
-        try:
-            (slots / 'hold').write_text(f'{holder.pid}\n')
-            job = self.run_job('pass')
-            time.sleep(1.5)
-            self.assertIsNone(job.poll(), 'a job started while a live release held the machine')
-            released = subprocess.Popen(['sh', str(SCRIPT), 'python3', '-c', 'pass'], env={**self.env, 'MIRA_HEAVY_RELEASE': '1'})
-            self.assertEqual(released.wait(timeout=5), 0)
-            holder.kill(); holder.wait()
-            self.assertEqual(job.wait(timeout=8), 0)
-        finally:
-            if holder.poll() is None: holder.kill()
+        holder = self.start(['sleep', LONG])
+        (self.slots / 'hold').write_text(f'{holder.pid}\n')
+        job = self.run_job('pass')
+        self.until_waiting(1)
+        time.sleep(1.5)
+        self.assertIsNone(job.poll(), 'a job started while a live release held the machine')
+        released = self.run_job('pass', env={**self.env, 'MIRA_HEAVY_RELEASE': '1'})
+        self.assertEqual(released.wait(timeout=LIMIT), 0)
+        holder.kill(); holder.wait()
+        self.assertEqual(job.wait(timeout=LIMIT), 0)
         # A hold naming a process that no longer exists holds nothing.
-        self.assertEqual(self.run_job('pass').wait(timeout=5), 0)
+        self.assertEqual(self.run_job('pass').wait(timeout=LIMIT), 0)
 
     def test_a_hold_starts_no_new_job_but_lets_a_running_one_finish(self):
         # release-97, 21 Nov: a release waiting at its load gate holds the machine from that
         # moment. A job already running finishes; no queued job starts until the hold lifts;
         # the release's own jobs (MIRA_HEAVY_RELEASE) are never held.
-        slots = self.root / 'slots'; slots.mkdir(parents=True, exist_ok=True)
         log = self.root / 'events'
         mark = lambda name, secs: f"import time; p={str(log)!r}; open(p,'a').write({name!r} + ' start\\n'); time.sleep({secs}); open(p,'a').write({name!r} + ' end\\n')"
         running = self.run_job(mark('running', 1.5))
-        deadline = time.time() + 5
-        while not (log.exists() and 'running start' in log.read_text()) and time.time() < deadline: time.sleep(.05)
-        holder = subprocess.Popen(['sleep', '30'])
-        try:
-            (slots / 'hold').write_text(f'{holder.pid}\n')
-            queued = self.run_job(mark('queued', 0))
-            release = subprocess.Popen(['sh', str(SCRIPT), 'python3', '-c', mark('release', 0)], env={**self.env, 'MIRA_HEAVY_RELEASE': '1'})
-            self.assertEqual(release.wait(timeout=10), 0)
-            self.assertEqual(running.wait(timeout=10), 0)
-            time.sleep(2.5)  # several of heavy.py's polls after the running job has gone
-            self.assertNotIn('queued start', log.read_text())
-            self.assertIsNone(queued.poll())
-            holder.kill(); holder.wait()  # the release exits
-            self.assertEqual(queued.wait(timeout=10), 0)
-            events = log.read_text().splitlines()
-            self.assertLess(events.index('running end'), events.index('queued start'))
-            self.assertLess(events.index('release end'), events.index('queued start'))
-        finally:
-            if holder.poll() is None: holder.kill(); holder.wait()
+        self.until('the first job running', lambda: log.exists() and 'running start' in log.read_text())
+        holder = self.start(['sleep', LONG])
+        (self.slots / 'hold').write_text(f'{holder.pid}\n')
+        queued = self.run_job(mark('queued', 0))
+        release = self.run_job(mark('release', 0), env={**self.env, 'MIRA_HEAVY_RELEASE': '1'})
+        self.assertEqual(release.wait(timeout=LIMIT), 0)
+        self.assertEqual(running.wait(timeout=LIMIT), 0)
+        self.until_waiting(1)
+        time.sleep(2.5)  # several of heavy.py's polls after the running job has gone
+        self.assertNotIn('queued start', log.read_text())
+        self.assertIsNone(queued.poll())
+        holder.kill(); holder.wait()  # the release exits
+        self.assertEqual(queued.wait(timeout=LIMIT), 0)
+        events = log.read_text().splitlines()
+        self.assertLess(events.index('running end'), events.index('queued start'))
+        self.assertLess(events.index('release end'), events.index('queued start'))
 
     def test_held_slots_setting_lets_other_jobs_share_one_slot(self):
         self.env['MIRA_HEAVY_HELD_SLOTS'] = '1'
-        slots = self.root / 'slots'; slots.mkdir(parents=True, exist_ok=True)
-        holder = subprocess.Popen(['sleep', '30'])
+        holder = self.start(['sleep', LONG])
         log = self.root / 'events'
-        try:
-            (slots / 'hold').write_text(f'{holder.pid}\n')
-            code = f"import time; p={str(log)!r}; open(p,'a').write('1\\n'); time.sleep(.6); open(p,'a').write('-1\\n')"
-            jobs = [self.run_job(code) for _ in range(3)]
-            for job in jobs:
-                self.assertEqual(job.wait(timeout=12), 0)
-            count = maximum = 0
-            for event in log.read_text().splitlines():
-                count += int(event); maximum = max(maximum, count)
-            # Two slots, one held for the release: other jobs still run, one at a time.
-            self.assertEqual(maximum, 1)
-        finally:
-            holder.kill(); holder.wait()
+        (self.slots / 'hold').write_text(f'{holder.pid}\n')
+        code = f"import time; p={str(log)!r}; open(p,'a').write('1\\n'); time.sleep(.6); open(p,'a').write('-1\\n')"
+        jobs = [self.run_job(code) for _ in range(3)]
+        for job in jobs:
+            self.assertEqual(job.wait(timeout=LIMIT), 0)
+        count = maximum = 0
+        for event in log.read_text().splitlines():
+            count += int(event); maximum = max(maximum, count)
+        # Two slots, one held for the release: other jobs still run, one at a time.
+        self.assertEqual(maximum, 1)
 
     def test_stale_hold_is_ignored_and_a_release_lifts_its_own(self):
-        slots = self.root / 'slots'; slots.mkdir(parents=True, exist_ok=True)
-        hold = slots / 'hold'
+        hold = self.slots / 'hold'
         # Names a live process (this test) but is over three hours old: a recycled PID.
         hold.write_text(f'{os.getpid()}\n')
         old = time.time() - 4 * 3600
         os.utime(hold, (old, old))
-        self.assertEqual(self.run_job('pass').wait(timeout=5), 0)
+        self.assertEqual(self.run_job('pass').wait(timeout=LIMIT), 0)
         # A wrapper whose own PID is in the hold removes it when its command ends.
         code = f"import os; from pathlib import Path; Path({str(hold)!r}).write_text(str(os.getppid()) + '\\n')"
-        self.assertEqual(self.run_job(code).wait(timeout=5), 0)
+        self.assertEqual(self.run_job(code).wait(timeout=LIMIT), 0)
         self.assertFalse(hold.exists())
 
     def test_child_keeps_lock_after_wrapper_is_killed(self):
@@ -221,13 +240,10 @@ class HeavyTests(unittest.TestCase):
         started = self.root / 'started'
         ended = self.root / 'ended'
         first = self.run_job(f"import time; from pathlib import Path; Path({str(started)!r}).touch(); time.sleep(1.5); Path({str(ended)!r}).touch()")
-        deadline = time.monotonic() + 5
-        while not started.exists() and time.monotonic() < deadline:
-            time.sleep(.02)
-        self.assertTrue(started.exists())
+        self.until('the first job running', started.exists)
         first.kill(); first.wait()
         second = self.run_job(f"from pathlib import Path; assert Path({str(ended)!r}).exists()")
-        self.assertEqual(second.wait(timeout=8), 0)
+        self.assertEqual(second.wait(timeout=LIMIT), 0)
 
     def test_termination_during_spawn_is_forwarded(self):
         # Deliver TERM after the OS child exists but before Popen returns its handle.
@@ -240,37 +256,26 @@ def interrupted(*args, **kwargs):
     os.kill(os.getpid(), signal.SIGTERM)
     return child
 subprocess.Popen = interrupted
-sys.argv = [{script!r}, 'python3', '-c', 'import time; time.sleep(30)']
+sys.argv = [{script!r}, 'python3', '-c', 'import time; time.sleep({LONG})']
 runpy.run_path({script!r}, run_name='__main__')
 '''
-        result = subprocess.run(['python3', '-c', code], env=self.env, timeout=5)
+        result = subprocess.run(['python3', '-c', code], env=self.env, timeout=LIMIT)
         self.assertEqual(result.returncode, 143)
-        self.assertEqual(self.run_job('pass').wait(timeout=5), 0)
+        self.assertEqual(self.run_job('pass').wait(timeout=LIMIT), 0)
 
     def test_term_reaches_command_process_group(self):
         ready = self.root / 'ready'
         stopped = self.root / 'stopped'
-        child_code = f"import signal,time; from pathlib import Path; signal.signal(signal.SIGTERM,lambda *_:(Path({str(stopped)!r}).touch(),exit(0))); Path({str(ready)!r}).touch(); time.sleep(30)"
-        command = f"import subprocess,time; subprocess.Popen(['python3','-c',{child_code!r}]); time.sleep(30)"
+        child_code = f"import signal,time; from pathlib import Path; signal.signal(signal.SIGTERM,lambda *_:(Path({str(stopped)!r}).touch(),exit(0))); Path({str(ready)!r}).touch(); time.sleep({LONG})"
+        command = f"import subprocess,time; subprocess.Popen(['python3','-c',{child_code!r}]); time.sleep({LONG})"
         wrapper = self.run_job(command)
-        try:
-            deadline = time.monotonic() + 5
-            while not ready.exists() and time.monotonic() < deadline:
-                time.sleep(.02)
-            self.assertTrue(ready.exists())
-            wrapper.terminate()
-            self.assertEqual(wrapper.wait(timeout=5), 143)
-            deadline = time.monotonic() + 3
-            while not stopped.exists() and time.monotonic() < deadline:
-                time.sleep(.02)
-            self.assertTrue(stopped.exists())
-        finally:
-            if wrapper.poll() is None:
-                wrapper.kill(); wrapper.wait()
+        self.until('the grandchild running', ready.exists)
+        wrapper.terminate()
+        self.assertEqual(wrapper.wait(timeout=LIMIT), 143)
+        self.until('the grandchild told to stop', stopped.exists)
 
     def test_fast_lane_runs_typecheck_and_unit_jobs_without_waiting_for_heavy_slots(self):
         env = {**self.env, 'MIRA_HEAVY_SLOTS': '1', 'MIRA_HEAVY_FAST_SLOTS': '2'}
-        slots_dir = self.root / 'slots'
         bin_dir = self.root / 'bin'; bin_dir.mkdir()
         for tool in ('tsc', 'vitest', 'npx', 'npm'):
             path = bin_dir / tool
@@ -281,92 +286,98 @@ runpy.run_path({script!r}, run_name='__main__')
         py_test = self.root / 'sample.test.py'
         py_test.write_text("import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): pass\nunittest.main()\n")
         fast_env = {**env, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'}
-        holder = subprocess.Popen(['sh', str(SCRIPT), 'sleep', '20'], env=env)
-        forced_heavy = None
-        try:
-            deadline = time.monotonic() + 5
-            while not (slots_dir / 'slot-1.owner').exists() and time.monotonic() < deadline:
-                time.sleep(0.05)
-            self.assertTrue((slots_dir / 'slot-1.owner').exists())
-            commands = [
-                (['sh', str(SCRIPT), 'tsc', '--noEmit'], fast_env),
-                (['sh', str(SCRIPT), 'npx', 'tsc', '--noEmit'], fast_env),
-                (['sh', str(SCRIPT), 'vitest', 'run'], fast_env),
-                (['sh', str(SCRIPT), 'npm', 'run', 'typecheck'], fast_env),
-                (['sh', str(SCRIPT), 'npm', 'run', 'test:tools'], fast_env),
-                (['sh', str(SCRIPT), 'node', '--test', str(mjs_test)], fast_env),
-                (['sh', str(SCRIPT), 'python3', str(py_test)], fast_env),
-                (['sh', str(SCRIPT), 'true'], {**fast_env, 'MIRA_HEAVY_LANE': 'fast'}),
-                (['sh', str(SCRIPT), 'true'], {**fast_env, 'MIRA_HEAVY_FAST': '1'}),
-            ]
-            for cmd, cmd_env in commands:
-                started = time.monotonic()
-                res = subprocess.run(cmd, env=cmd_env, capture_output=True, text=True, timeout=5)
-                self.assertEqual(res.returncode, 0, f'{cmd}: {res.stdout}\n{res.stderr}')
-                self.assertLess(time.monotonic() - started, 4, f'{cmd} waited behind busy heavy slot')
-                self.assertIsNone(holder.poll())
-            forced_heavy = subprocess.Popen(['sh', str(SCRIPT), 'tsc', '--noEmit'], env={**fast_env, 'MIRA_HEAVY_LANE': 'heavy'})
-            time.sleep(1.2)
-            self.assertIsNone(forced_heavy.poll(), 'explicit heavy lane waits for the busy heavy slot')
-            holder.terminate(); holder.wait(timeout=10)
-            self.assertEqual(forced_heavy.wait(timeout=8), 0)
-        finally:
-            for p in (forced_heavy, holder):
-                if p and p.poll() is None:
-                    p.terminate(); p.wait(timeout=10)
+        holder = self.heavy('sleep', LONG, env=env)
+        self.until_taken('slot-1')
+        commands = [
+            (['sh', str(SCRIPT), 'tsc', '--noEmit'], fast_env),
+            (['sh', str(SCRIPT), 'npx', 'tsc', '--noEmit'], fast_env),
+            (['sh', str(SCRIPT), 'vitest', 'run', 'tests/net/wire.test.ts'], fast_env),
+            (['sh', str(SCRIPT), 'npx', 'vitest', 'run', '--maxWorkers', '2', 'tests/net'], fast_env),
+            (['sh', str(SCRIPT), 'npm', 'run', 'typecheck'], fast_env),
+            (['sh', str(SCRIPT), 'npm', 'run', 'test:tools'], fast_env),
+            (['sh', str(SCRIPT), 'node', '--test', str(mjs_test)], fast_env),
+            (['sh', str(SCRIPT), 'python3', str(py_test)], fast_env),
+            (['sh', str(SCRIPT), 'true'], {**fast_env, 'MIRA_HEAVY_LANE': 'fast'}),
+            (['sh', str(SCRIPT), 'true'], {**fast_env, 'MIRA_HEAVY_FAST': '1'}),
+        ]
+        for cmd, cmd_env in commands:
+            res = subprocess.run(cmd, env=cmd_env, capture_output=True, text=True, timeout=LIMIT)
+            self.assertEqual(res.returncode, 0, f'{cmd}: {res.stdout}\n{res.stderr}')
+            self.assertIsNone(holder.poll(), f'{cmd} waited behind the busy heavy slot')
+        forced_heavy = self.heavy('tsc', '--noEmit', env={**fast_env, 'MIRA_HEAVY_LANE': 'heavy'})
+        self.until_waiting(1)
+        time.sleep(1.2)
+        self.assertIsNone(forced_heavy.poll(), 'explicit heavy lane waits for the busy heavy slot')
+        holder.terminate()
+        self.assertEqual(forced_heavy.wait(timeout=LIMIT), 0)
+
+    def test_a_full_suite_takes_a_heavy_slot(self):
+        # #832: a bare `npx vitest run` took a fast slot, so two full suites ran at once.
+        env = {**self.env, 'MIRA_HEAVY_SLOTS': '1'}
+        bin_dir = self.root / 'bin'; bin_dir.mkdir()
+        for tool in ('vitest', 'npx', 'npm'):
+            (bin_dir / tool).write_text('#!/bin/sh\nexit 0\n'); (bin_dir / tool).chmod(0o755)
+        env['PATH'] = f'{bin_dir}:{os.environ["PATH"]}'
+        holder = self.heavy('sleep', LONG, env=env)
+        self.until_taken('slot-1')
+        suites = [(command, self.heavy(*command.split(), env=env)) for command in (
+            'npx vitest run', 'vitest run --maxWorkers=2', 'npx vitest run --reporter verbose',
+            'env CI=1 npx vitest run tests/', 'npm test')]
+        self.until('each suite queued or run', lambda: len(list(self.slots.glob('waiting-*'))) + sum(job.poll() is not None for _, job in suites) >= len(suites))
+        time.sleep(1.2)
+        for command, job in suites:
+            self.assertIsNone(job.poll(), f'{command} did not wait for a heavy slot')
+        holder.terminate()
+        for command, job in suites:
+            self.assertEqual(job.wait(timeout=LIMIT), 0, command)
 
     def test_fast_lane_limits_concurrency_orders_priority_and_respects_gate_hold(self):
         env = {**self.env, 'MIRA_HEAVY_SLOTS': '1', 'MIRA_HEAVY_FAST_SLOTS': '1'}
-        slots_dir = self.root / 'slots'; slots_dir.mkdir(parents=True, exist_ok=True)
         # Bounded fast concurrency.
         conc_log = self.root / 'fast-conc'
         conc_code = f"import time; p={str(conc_log)!r}; open(p,'a').write('1\\n'); time.sleep(.25); open(p,'a').write('-1\\n')"
-        jobs = [subprocess.Popen(['sh', str(SCRIPT), 'python3', '-c', conc_code], env={**env, 'MIRA_HEAVY_LANE': 'fast'}) for _ in range(4)]
+        jobs = [self.run_job(conc_code, env={**env, 'MIRA_HEAVY_LANE': 'fast'}) for _ in range(4)]
         for j in jobs:
-            self.assertEqual(j.wait(timeout=12), 0)
+            self.assertEqual(j.wait(timeout=LIMIT), 0)
         count = maximum = 0
         for line in conc_log.read_text().splitlines():
             count += int(line); maximum = max(maximum, count)
         self.assertEqual((count, maximum), (0, 1))
         # Priority ordering inside the fast lane.
         order = self.root / 'fast-order'
-        fast_holder = subprocess.Popen(['sh', str(SCRIPT), 'sleep', '3'], env={**env, 'MIRA_HEAVY_LANE': 'fast'})
-        time.sleep(0.8)
-        ordinary = subprocess.Popen(['sh', str(SCRIPT), 'sh', '-c', f'echo ordinary >> {order}'], env={**env, 'MIRA_HEAVY_LANE': 'fast'})
-        time.sleep(0.8)
-        priority = subprocess.Popen(['sh', str(SCRIPT), 'sh', '-c', f'echo priority >> {order}'], env={**env, 'MIRA_HEAVY_LANE': 'fast', 'MIRA_HEAVY_PRIORITY': '1'})
-        for p in (fast_holder, ordinary, priority):
-            p.wait(timeout=30)
+        fast = {**env, 'MIRA_HEAVY_LANE': 'fast'}
+        fast_holder = self.heavy('sleep', LONG, env=fast)
+        self.until_taken('fast-1')
+        ordinary = self.heavy('sh', '-c', f'echo ordinary >> {order}', env=fast)
+        self.until_waiting(1, 'fast-waiting-*')
+        priority = self.heavy('sh', '-c', f'echo priority >> {order}', env={**fast, 'MIRA_HEAVY_PRIORITY': '1'})
+        self.until_waiting(2, 'fast-waiting-*')
+        fast_holder.terminate()
+        for p in (ordinary, priority):
+            p.wait(timeout=LIMIT)
         self.assertEqual(order.read_text().split(), ['priority', 'ordinary'])
         # Gate pauses fast jobs; running shares one fast slot even when the shared heavy slot is busy.
-        rel_holder = subprocess.Popen(['sleep', '30'])
-        heavy_busy = gated_fast = None
+        release = self.start(['sleep', LONG])
         gated_marker = self.root / 'gated-ran'
-        try:
-            (slots_dir / 'hold').write_text(f'{rel_holder.pid}\ngate\n')
-            gated_fast = subprocess.Popen(['sh', str(SCRIPT), 'sh', '-c', f'echo ran > {gated_marker}'], env={**env, 'MIRA_HEAVY_LANE': 'fast'})
-            time.sleep(2.2)
-            self.assertIsNone(gated_fast.poll(), 'fast lane must wait while release is at gate')
-            self.assertFalse(gated_marker.exists())
-            (slots_dir / 'hold').write_text(f'{rel_holder.pid}\nrunning\n')
-            heavy_busy = subprocess.Popen(['sh', str(SCRIPT), 'sleep', '20'], env=env)
-            self.assertEqual(gated_fast.wait(timeout=8), 0)
-            self.assertTrue(gated_marker.exists())
-            self.assertIsNone(heavy_busy.poll(), 'fast lane finished while the heavy slot stayed busy')
-        finally:
-            for p in (heavy_busy, gated_fast):
-                if p and p.poll() is None:
-                    p.terminate(); p.wait(timeout=10)
-            if rel_holder.poll() is None:
-                rel_holder.kill(); rel_holder.wait()
+        (self.slots / 'hold').write_text(f'{release.pid}\ngate\n')
+        gated_fast = self.heavy('sh', '-c', f'echo ran > {gated_marker}', env=fast)
+        self.until_waiting(1, 'fast-waiting-*')
+        time.sleep(2.2)
+        self.assertIsNone(gated_fast.poll(), 'fast lane must wait while release is at gate')
+        self.assertFalse(gated_marker.exists())
+        (self.slots / 'hold').write_text(f'{release.pid}\nrunning\n')
+        heavy_busy = self.heavy('sleep', LONG, env=env)
+        self.assertEqual(gated_fast.wait(timeout=LIMIT), 0)
+        self.assertTrue(gated_marker.exists())
+        self.until_taken('slot-1')
+        self.assertIsNone(heavy_busy.poll(), 'fast lane finished while the heavy slot stayed busy')
 
     def test_status_names_orphaned_children_and_agrees_with_lsof(self):
         env = {**self.env, 'MIRA_HEAVY_SLOTS': '1', 'MIRA_HEAVY_FAST_SLOTS': '1'}
-        slots_dir = self.root / 'slots'
+        slots_dir = self.slots
         orphan_a = child_b = None
-        wrapper_b = f_holder = f_waiter = None
 
-        def wait_dead(pid, timeout=5.0):
+        def wait_dead(pid, timeout=LIMIT):
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 try:
@@ -381,16 +392,16 @@ runpy.run_path({script!r}, run_name='__main__')
             orphan_a_file = self.root / 'orphan-a.pid'
             spawn_orphan = (
                 'import pathlib, subprocess, sys; '
-                'p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], '
+                'p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(900)"], '
                 'start_new_session=True, close_fds=False); '
                 f'pathlib.Path({str(orphan_a_file)!r}).write_text(str(p.pid))'
             )
-            done = subprocess.run(['sh', str(SCRIPT), 'python3', '-c', spawn_orphan], env=env, timeout=15)
+            done = subprocess.run(['sh', str(SCRIPT), 'python3', '-c', spawn_orphan], env=env, timeout=LIMIT)
             self.assertEqual(done.returncode, 0)
             orphan_a = int(orphan_a_file.read_text().strip())
-            lsof_a = subprocess.run(['lsof', '-t', str(slots_dir / 'slot-1.lock')], capture_output=True, text=True, timeout=10).stdout.split()
+            lsof_a = subprocess.run(['lsof', '-t', str(slots_dir / 'slot-1.lock')], capture_output=True, text=True, timeout=LIMIT).stdout.split()
             self.assertIn(str(orphan_a), lsof_a)
-            out_a = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=10)
+            out_a = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=LIMIT)
             self.assertEqual(out_a.returncode, 0)
             self.assertIn('slot 1: held by a leftover of a finished job', out_a.stdout)
             self.assertIn(str(orphan_a), out_a.stdout)
@@ -398,7 +409,7 @@ runpy.run_path({script!r}, run_name='__main__')
             os.kill(orphan_a, signal.SIGKILL)
             self.assertTrue(wait_dead(orphan_a))
             orphan_a = None
-            out_a2 = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=10)
+            out_a2 = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=LIMIT)
             self.assertIn('slot 1: free', out_a2.stdout)
 
             # Case B: killed wrapper leaves stale owner while child still holds lock, then cleans up when child exits.
@@ -408,19 +419,15 @@ runpy.run_path({script!r}, run_name='__main__')
                 'import os, pathlib, time; '
                 f'pathlib.Path({str(child_b_file)!r}).write_text(str(os.getpid())); '
                 f'pathlib.Path({str(ready_b)!r}).touch(); '
-                'time.sleep(30)'
+                f'time.sleep({LONG})'
             )
-            wrapper_b = subprocess.Popen(['sh', str(SCRIPT), 'python3', '-c', hold_code], env=env)
-            deadline = time.monotonic() + 8
-            while not (ready_b.exists() and (slots_dir / 'slot-1.owner').exists()) and time.monotonic() < deadline:
-                time.sleep(0.05)
-            self.assertTrue(ready_b.exists())
+            wrapper_b = self.run_job(hold_code, env=env)
+            self.until('the job running', ready_b.exists)
             child_b = int(child_b_file.read_text().strip())
-            wrapper_b.kill(); wrapper_b.wait(timeout=5)
-            wrapper_b = None
-            lsof_b = subprocess.run(['lsof', '-t', str(slots_dir / 'slot-1.lock')], capture_output=True, text=True, timeout=10).stdout.split()
+            wrapper_b.kill(); wrapper_b.wait(timeout=LIMIT)
+            lsof_b = subprocess.run(['lsof', '-t', str(slots_dir / 'slot-1.lock')], capture_output=True, text=True, timeout=LIMIT).stdout.split()
             self.assertIn(str(child_b), lsof_b)
-            out_b = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=10)
+            out_b = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=LIMIT)
             self.assertEqual(out_b.returncode, 0)
             self.assertIn('slot 1: held by a leftover of a finished job', out_b.stdout)
             self.assertIn(str(child_b), out_b.stdout)
@@ -428,21 +435,17 @@ runpy.run_path({script!r}, run_name='__main__')
             os.kill(child_b, signal.SIGKILL)
             self.assertTrue(wait_dead(child_b))
             child_b = None
-            out_b2 = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=10)
+            out_b2 = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=LIMIT)
             self.assertIn('slot 1: free', out_b2.stdout)
             self.assertFalse((slots_dir / 'slot-1.owner').exists())
 
             # Case C: fast lane holder and waiter appear in status.
-            f_holder = subprocess.Popen(['sh', str(SCRIPT), 'sleep', '20'], env={**env, 'MIRA_HEAVY_LANE': 'fast'})
-            deadline = time.monotonic() + 5
-            while not (slots_dir / 'fast-1.owner').exists() and time.monotonic() < deadline:
-                time.sleep(0.05)
-            self.assertTrue((slots_dir / 'fast-1.owner').exists())
-            f_waiter = subprocess.Popen(['sh', str(SCRIPT), 'true'], env={**env, 'MIRA_HEAVY_LANE': 'fast'})
-            deadline = time.monotonic() + 5
-            while not list(slots_dir.glob('fast-waiting-*')) and time.monotonic() < deadline:
-                time.sleep(0.05)
-            out_c = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=10)
+            fast = {**env, 'MIRA_HEAVY_LANE': 'fast'}
+            self.heavy('sleep', LONG, env=fast)
+            self.until_taken('fast-1')
+            self.heavy('true', env=fast)
+            self.until_waiting(1, 'fast-waiting-*')
+            out_c = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=LIMIT)
             self.assertEqual(out_c.returncode, 0)
             self.assertIn('fast 1: pid', out_c.stdout)
             self.assertIn('waiting (fast): pid', out_c.stdout)
@@ -453,9 +456,6 @@ runpy.run_path({script!r}, run_name='__main__')
                         os.kill(pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
-            for p in (f_waiter, f_holder, wrapper_b):
-                if p and p.poll() is None:
-                    p.terminate(); p.wait(timeout=10)
 
     def test_suite_passes_when_invoked_from_priority_release_or_fast_lane(self):
         env = {
@@ -469,7 +469,7 @@ runpy.run_path({script!r}, run_name='__main__')
         }
         res = subprocess.run(
             ['python3', str(Path(__file__).resolve()), 'HeavyTests.test_a_priority_waiter_goes_before_an_older_ordinary_one'],
-            env=env, capture_output=True, text=True, timeout=40,
+            env=env, capture_output=True, text=True, timeout=LIMIT,
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
@@ -479,20 +479,15 @@ NOTES_TOOL = Path(__file__).with_name('release-notes.mjs').resolve()
 RELEASE = Path(__file__).with_name('release.sh').resolve()
 
 
-class PhaseTests(unittest.TestCase):
-    """The hold's phase (tools/ship.sh writes 'gate', release.sh 'running') decides how many
+class PhaseTests(HeavyCase):
+    """The hold's phase (tools/ship.sh writes 'gate', release.sh the rest) decides how many
     other jobs may start: none at the gate, one while running, none for a hold without one."""
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp.name)
-        self.slots = self.root / 'slots'; self.slots.mkdir()
-        self.env = clean_heavy_env(self.slots, '2')
+        super().setUp()
         self.log = self.root / 'events'
-    def tearDown(self):
-        self.temp.cleanup()
     def job(self, name, secs=0.6):
         code = f"import time; p={str(self.log)!r}; open(p,'a').write({name!r} + ' +\\n'); time.sleep({secs}); open(p,'a').write({name!r} + ' -\\n')"
-        return subprocess.Popen(['sh', str(SCRIPT), 'python3', '-c', code], env=self.env)
+        return self.run_job(code)
     def most_at_once(self):
         count = most = 0
         for line in self.log.read_text().splitlines():
@@ -500,23 +495,120 @@ class PhaseTests(unittest.TestCase):
         return most
 
     def test_gate_starts_nothing_and_running_shares_one_slot(self):
-        holder = subprocess.Popen(['sleep', '60'])
-        try:
-            (self.slots / 'hold').write_text(f'{holder.pid}\ngate\n')
-            jobs = [self.job(f'j{i}') for i in range(3)]
-            time.sleep(3)
-            self.assertFalse(self.log.exists(), 'a job started while the release waits at its gate')
-            (self.slots / 'hold').write_text(f'{holder.pid}\nrunning\n')
-            for j in jobs: self.assertEqual(j.wait(timeout=20), 0)
-            self.assertEqual(self.most_at_once(), 1, 'past the gate, other jobs share one slot')
-        finally:
-            holder.kill(); holder.wait()
+        release = self.start(['sleep', LONG])
+        (self.slots / 'hold').write_text(f'{release.pid}\ngate\n')
+        jobs = [self.job(f'j{i}') for i in range(3)]
+        self.until_waiting(3)
+        time.sleep(3)
+        self.assertFalse(self.log.exists(), 'a job started while the release waits at its gate')
+        (self.slots / 'hold').write_text(f'{release.pid}\nrunning\n')
+        for j in jobs: self.assertEqual(j.wait(timeout=LIMIT), 0)
+        self.assertEqual(self.most_at_once(), 1, 'past the gate, other jobs share one slot')
 
-    def test_release_sh_holds_the_machine_as_running(self):
-        line = next(l for l in RELEASE.read_text().splitlines() if '_hold_root=' in l and '/hold' in l)
-        out = subprocess.run(['sh', '-c', line + '\necho $$'], env={**self.env, 'MIRA_HEAVY_ROOT': str(self.slots)}, capture_output=True, text=True)
+    def quiet_release(self, body):
+        # A release as release.sh runs one: its hold names the PID that heavy.sh then keeps.
+        path = self.root / 'quiet-release'
+        path.write_text(f'#!/bin/sh\npython3 "{SCRIPT.with_suffix(".py")}" phase quiet\n{body}\n'); path.chmod(0o755)
+        start = f'printf "%s\\nrunning\\n" $$ > "{self.slots}/hold"; exec sh "{SCRIPT}" "{path}"'
+        return self.start(['sh', '-c', start], {**self.env, 'MIRA_HEAVY_RELEASE': '1'}, stdout=subprocess.PIPE, text=True)
+
+    def test_quiet_waits_out_a_running_capture_and_starts_no_other_but_keeps_fast_jobs(self):
+        # #832: a WebGPU capture shared the machine with the staging smoke test, which fell to 1.29 fps.
+        # Three slots, as on the Mac: with two, the shared slot is the release's own and proves nothing.
+        self.env['MIRA_HEAVY_SLOTS'] = '3'
+        say = lambda text: f'echo {text} >> {self.log}'
+        logged = lambda text: self.log.exists() and text in self.log.read_text().split()
+        once = lambda path: f'while [ ! -e {path} ]; do sleep .1; done'
+        capture_may_end, smoke_may_end = self.root / 'capture-may-end', self.root / 'smoke-may-end'
+        capture = self.heavy('sh', '-c', f'{say("capture-start")}; {once(capture_may_end)}; {say("capture-end")}')
+        self.until('a capture running', lambda: logged('capture-start'))
+        release = self.quiet_release(f'{say("smoke-start")}; {once(smoke_may_end)}; {say("smoke-end")}')
+        self.until('the release quiet', lambda: 'quiet' in self.hold_text())
+        builder = self.heavy('sh', '-c', say('builder-capture'))
+        self.until_waiting(1)
+        time.sleep(2.5)  # several polls of both
+        self.assertFalse(logged('smoke-start'), 'the smoke test started beside a running capture')
+        capture_may_end.touch()
+        self.until('the smoke test running', lambda: logged('smoke-start'))
+        typecheck = self.heavy('sh', '-c', say('typecheck'), env={**self.env, 'MIRA_HEAVY_LANE': 'fast'})
+        self.assertEqual(typecheck.wait(timeout=LIMIT), 0, 'a fast job was paused by the release')
+        time.sleep(2.5)
+        self.assertFalse(logged('builder-capture'), 'a capture started beside the smoke test')
+        smoke_may_end.touch()
+        for job in (capture, release, builder): self.assertEqual(job.wait(timeout=LIMIT), 0)
+        self.assertEqual(self.log.read_text().split(), ['capture-start', 'capture-end', 'smoke-start', 'typecheck', 'smoke-end', 'builder-capture'])
+
+    def test_quiet_names_an_idle_job_and_goes_on_beside_it(self):
+        # #918: a file server that did nothing held a release for ten minutes.
+        self.env.update({'MIRA_HEAVY_IDLE_S': '2', 'PASEO_AGENT_ID': 'pixel-lane'})
+        server = self.heavy('sleep', LONG)
+        self.until('the job marked idle', lambda: list(self.slots.glob('slot-*.idle')))
+        out, _ = self.quiet_release('echo smoke ran').communicate(timeout=LIMIT)  # it would wait 600 s for a busy one
+        self.assertIn('smoke ran', out)
+        self.assertRegex(out, rf'idle job[^\n]*\n  slot \d: pid {server.pid}, [^\n]*idle for [^\n]*sleep {LONG}\n    started by agent pixel-lane in ')
+        self.assertIsNone(server.poll(), 'the idle job was left running')
+        self.assertIn('idle in slot-', (self.slots / 'heavy.log').read_text())
+
+    def test_a_job_that_wakes_up_is_idle_no_longer(self):
+        self.env['MIRA_HEAVY_IDLE_S'] = '2'
+        go = self.root / 'go'
+        # The work is in a grandchild with a group of its own, as a capture's browser is. Stopping the
+        # job's group misses it, and each run once left a core burning for hours: so it ends itself as
+        # soon as its parent has gone, however the test ends.
+        pid = self.root / 'burner'
+        burn = f'import os,sys; open({str(pid)!r},"w").write(str(os.getpid()))\nwhile os.getppid() == int(sys.argv[1]): pass'
+        job = self.run_job(f"import os,subprocess,sys,time; from pathlib import Path\nwhile not Path({str(go)!r}).exists(): time.sleep(.3)\nsubprocess.Popen([sys.executable,'-c',{burn!r},str(os.getpid())],start_new_session=True).wait(timeout={LONG})")
+        self.until('the job marked idle', lambda: list(self.slots.glob('slot-*.idle')))
+        go.touch()
+        self.until('the mark gone', lambda: not list(self.slots.glob('slot-*.idle')))
+        self.stop(job)
+        burner = pid.read_text()
+        self.until('the burner ended', lambda: subprocess.run(['ps', '-p', burner], capture_output=True).returncode != 0)
+
+    def test_quiet_does_not_wait_for_ever_for_a_stuck_job(self):
+        self.env['MIRA_HEAVY_QUIET_WAIT_S'] = '1'
+        stuck = self.heavy('sleep', LONG)
+        self.until('a job running', lambda: list(self.slots.glob('slot-*.owner')))
+        out, _ = self.quiet_release('echo smoke ran').communicate(timeout=LIMIT)
+        self.assertIn('smoke ran', out)
+        self.assertRegex(out, rf'NOT QUIET[^\n]*\n  slot \d: pid \d+, [^\n]*sleep {LONG}')
+        self.assertIsNone(stuck.poll(), 'the running job was left alone')
+
+    def take_hold_as_release_sh_does(self):
+        line = next(l for l in RELEASE.read_text().splitlines() if 'heavy.py hold gate' in l)
+        return subprocess.run(['sh', '-c', line + '\necho $$'], cwd=RELEASE.parent.parent, env=self.env, capture_output=True, text=True)
+
+    def test_release_sh_keeps_the_full_hold_it_takes_over(self):
+        # As 'running' it let a capture start in the second before the unit suite.
+        out = self.take_hold_as_release_sh_does()
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual((self.slots / 'hold').read_text().split(), [out.stdout.strip(), 'running'])
+        self.assertEqual((self.slots / 'hold').read_text().split(), [out.stdout.strip(), 'gate'])
+
+    def test_a_second_release_is_refused_and_cannot_change_the_first_ones_phase(self):
+        # #832: the second overwrote the first's hold, then each waited out the other and deployed beside it.
+        first = self.quiet_release(f'sleep {LONG}')
+        self.until('the first release quiet', lambda: 'quiet' in self.hold_text())
+        held = self.hold_text()
+        self.assertEqual(held.split(), [str(first.pid), 'quiet'])
+        second = self.take_hold_as_release_sh_does()
+        self.assertEqual((second.returncode, second.stdout), (3, ''), 'release.sh went on')
+        self.assertIn(f'another release (pid {first.pid})', second.stderr)
+        # By hand or from another release: neither ends the first one's quiet.
+        other = subprocess.run(['python3', str(SCRIPT.with_suffix('.py')), 'phase', 'running'], env=self.env, capture_output=True, text=True)
+        self.assertEqual(other.returncode, 0)
+        self.assertIn('left as it is', other.stdout)
+        self.assertEqual(self.hold_text(), held)
+        self.stop(first)
+        self.assertEqual(self.take_hold_as_release_sh_does().returncode, 0, 'free again once the first has ended')
+
+    def test_ship_is_refused_while_another_release_holds_the_machine(self):
+        other = self.start(['sleep', LONG])
+        (self.slots / 'hold').write_text(f'{other.pid}\nrunning\n')
+        load = self.root / 'load'; load.write_text('1.00')
+        self.ship(load, self.fake_release()).communicate(timeout=LIMIT)
+        self.assertIn('another release holds the machine', (self.root / 'mira-ship-7.done').read_text())
+        self.assertFalse((self.root / 'release-ran').exists())
+        self.assertEqual(self.hold_text().split()[0], str(other.pid))
 
     def notes(self, version=None):
         # Release notes for the version ship.sh will compute, in a folder of their own
@@ -535,42 +627,41 @@ class PhaseTests(unittest.TestCase):
         bin_dir = self.root / 'bin'; bin_dir.mkdir(exist_ok=True)
         (bin_dir / 'sysctl').write_text(f'#!/bin/sh\necho "{{ $(cat {load_file}) 1.00 1.00 }}"\n'); (bin_dir / 'sysctl').chmod(0o755)
         env = {**self.env, 'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'MIRA_SHIP_GAP_S': '0', 'MIRA_SHIP_DRY': '0',
-               'MIRA_GATE_LOAD': '12', 'MIRA_GATE_HOLD_S': '1', 'MIRA_GATE_POLL_S': '1', 'MIRA_GATE_TIMEOUT_S': '60',
+               'MIRA_GATE_LOAD': '12', 'MIRA_GATE_HOLD_S': '1', 'MIRA_GATE_POLL_S': '1', 'MIRA_GATE_TIMEOUT_S': LONG,
                'MIRA_SHIP_RELEASE': str(release), 'MIRA_SHIP_OUT': str(self.root), 'MIRA_SHIP_STABLE': str(self.root / 'stable'),
                **({'MIRA_RELEASE_NOTES_DIR': str(notes)} if notes else {}), **(extra or {})}
-        return subprocess.Popen(['sh', str(SHIP), '7', 'test release'], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return self.start(['sh', str(SHIP), '7', 'test release'], env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
-    def fake_release(self, secs):
-        # Stands in for release.sh: takes the hold over as 'running', as the real one does.
+    def fake_release(self, body=''):
+        # Stands in for release.sh once it can share: takes the hold over as 'running'.
         path = self.root / 'release'
-        path.write_text(f'#!/bin/sh\nprintf "%s\\nrunning\\n" $$ > "$MIRA_HEAVY_ROOT/hold"\necho started >> {self.root}/release-ran\nsleep {secs}\n')
+        path.write_text(f'#!/bin/sh\npython3 "{SCRIPT.with_suffix(".py")}" hold running $$ || exit 3\necho started >> {self.root}/release-ran\n{body}\n')
         path.chmod(0o755)
         return path
 
     def test_ship_holds_fully_at_the_gate_then_shares_once_the_release_runs(self):
         load = self.root / 'load'; load.write_text('20.00')
-        ship = self.ship(load, self.fake_release(4))
-        try:
-            deadline = time.time() + 10
-            while not (self.slots / 'hold').exists() and time.time() < deadline: time.sleep(.1)
-            self.assertEqual((self.slots / 'hold').read_text().split(), [str(ship.pid), 'gate'])
-            queued = self.job('builder', 0.2)
-            time.sleep(3)
-            self.assertFalse(self.log.exists(), 'a builder job started during the gate wait')
-            load.write_text('3.00')  # the load falls: the gate passes, release.sh takes over
-            self.assertEqual(queued.wait(timeout=20), 0)
-            self.assertTrue((self.root / 'release-ran').exists(), 'the builder job started before the release')
-            self.assertEqual((self.slots / 'hold').read_text().split()[1], 'running')
-            out, _ = ship.communicate(timeout=20)
-            self.assertIn('GATE WAIT', out); self.assertIn('GATE PASSED', out)
-            self.assertEqual((self.root / 'mira-ship-7.done').read_text().strip(), 'release rc=0')
-        finally:
-            if ship.poll() is None: ship.kill()
+        may_end = self.root / 'release-may-end'
+        ship = self.ship(load, self.fake_release(f'while [ ! -e {may_end} ]; do sleep .1; done'))
+        self.until('the gate hold', self.hold_text)
+        self.assertEqual(self.hold_text().split(), [str(ship.pid), 'gate'])
+        queued = self.job('builder', 0.2)
+        self.until_waiting(1)
+        time.sleep(3)
+        self.assertFalse(self.log.exists(), 'a builder job started during the gate wait')
+        load.write_text('3.00')  # the load falls: the gate passes, release.sh takes over
+        self.assertEqual(queued.wait(timeout=LIMIT), 0)
+        self.assertTrue((self.root / 'release-ran').exists(), 'the builder job started before the release')
+        self.assertEqual(self.hold_text().split()[1], 'running')
+        may_end.touch()
+        out, _ = ship.communicate(timeout=LIMIT)
+        self.assertIn('GATE WAIT', out); self.assertIn('GATE PASSED', out)
+        self.assertEqual((self.root / 'mira-ship-7.done').read_text().strip(), 'release rc=0')
 
     def test_ship_gives_up_at_the_gate_timeout_and_lifts_its_hold(self):
         load = self.root / 'load'; load.write_text('20.00')
-        ship = self.ship(load, self.fake_release(0), {'MIRA_GATE_TIMEOUT_S': '2'})
-        out, _ = ship.communicate(timeout=20)
+        ship = self.ship(load, self.fake_release(), {'MIRA_GATE_TIMEOUT_S': '2'})
+        out, _ = ship.communicate(timeout=LIMIT)
         self.assertIn('gate timeout', (self.root / 'mira-ship-7.done').read_text())
         self.assertFalse((self.root / 'release-ran').exists())
         self.assertFalse((self.slots / 'hold').exists(), 'its own hold is lifted')
@@ -580,8 +671,8 @@ class PhaseTests(unittest.TestCase):
         # another version stop ship.sh before the gap, the dry run, the hold or the release.
         load = self.root / 'load'; load.write_text('1.00')
         notes = self.notes('v27.1.121')
-        ship = self.ship(load, self.fake_release(0), {'MIRA_RELEASE_NOTES_DIR': str(notes), 'MIRA_SHIP_GAP_S': '3600'})
-        out, _ = ship.communicate(timeout=30)
+        ship = self.ship(load, self.fake_release(), {'MIRA_RELEASE_NOTES_DIR': str(notes), 'MIRA_SHIP_GAP_S': '3600'})
+        out, _ = ship.communicate(timeout=LIMIT)
         self.assertIn('Version: v', out)
         self.assertIn('the release notes are not for', (self.root / 'mira-ship-7.done').read_text())
         self.assertFalse((self.root / 'release-ran').exists())
@@ -607,14 +698,9 @@ def _run_parallel():
     dots = []
     with ThreadPoolExecutor(max_workers=min(8, len(cases) or 1)) as pool:
         for case, res, _ in pool.map(run_one, cases):
-            if res.errors:
-                dots.append('E')
-                errors.extend(res.errors)
-            elif res.failures:
-                dots.append('F')
-                failures.extend(res.failures)
-            else:
-                dots.append('.')
+            errors.extend(res.errors)
+            failures.extend(res.failures)  # both: a failed cleanup must not hide why the test failed (#913)
+            dots.append('F' if res.failures else 'E' if res.errors else '.')
 
     elapsed = time.monotonic() - started
     out = _sys.stderr

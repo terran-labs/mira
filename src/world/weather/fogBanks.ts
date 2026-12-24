@@ -124,7 +124,7 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
   }
   if (!pending) build()
   const stopCoastChange = params.onChange(id => { if (id === 'weather.fogLavaCoast') build() })
-  const unsubscribe = terrain.onRegenerate?.(build) ?? (() => {})
+  const unsubscribe = terrain.onRegenerate?.(build, true) ?? (() => {})
 
   const banks: FogBanks = {
     input: { map: mapNode, weights, invSize, height, invHeight, detail, atCamera, glow, bridge, invBridgeReach, bridgeAtCamera },

@@ -50,6 +50,8 @@ describe('contextual help', () => {
     expect(ids({ touch: true })).toEqual(['jet.throttle', 'jet.mode'])
     expect(helpEntries({ ...base, touch: true, jetIntro: true }).flatMap(e => e.caps)).toEqual(['THR +', 'THR −', 'MODE'])
     expect(helpEntries({ ...base, touch: true, kind: 'buggy', sunk: 'zorb', canFlip: true }).map(e => e.caps[0])).toEqual(['ZORB', 'FLIP'])
+    expect(helpEntries({ ...base, touch: true, kind: 'buggy', canLift: true })).toMatchObject([{ caps: ['LIFT'], action: 'flip' }])
+    expect(helpEntries({ ...base, locked: true, kind: 'buggy', canLift: true })[0]).toMatchObject({ caps: ['U'], text: 'Lift me out' })
   })
 })
 

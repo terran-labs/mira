@@ -414,7 +414,8 @@ export class Game {
     this.quality.onTerrain = terrain => {
       this.markTerrainBuilt()
       // A world rebuilt mid-climb: stop the covered climb before it draws a disposed scene.
-      terrain.onRegenerate?.(() => { this.abortCoveredClimb(); this.endCapture('the world was rebuilt') })
+      // A player's own edit of the ground (#542, a reshape) is the same world: a film goes on.
+      terrain.onRegenerate?.(() => { this.abortCoveredClimb(); if (!terrain.regeneratedByReshape?.()) this.endCapture('the world was rebuilt') })
     }
   }
 
@@ -1821,8 +1822,9 @@ export class Game {
     signal.addEventListener('abort', cancel, { once: true })
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     let applied = false
-    // The level this change replaces, for falling back to if the new one cannot be prepared.
-    const previous = this.quality.governor.level
+    // The level this change replaces, with the pin and settings that belong to it, for putting
+    // back if the new one cannot be prepared.
+    const restoreLevel = this.quality.holdLevel(apply)
     this.holdPresentedWorldSize()
     this.applyingQuality = true
     try {
@@ -1860,10 +1862,10 @@ export class Game {
           stop.abort()
           this.manualQualityFallbacks++
           if (onShadingTimeout) { onShadingTimeout(); return }
-          progress('Could not prepare this level: staying at the previous one')
-          // The shell queues this behind its veil (Shell.ts manualChange), where the previous level,
-          // live a moment ago, prepares at once.
-          this.quality.setLevel(previous)
+          // Only a level that changed is put back; the shell queues that behind its veil (Shell.ts
+          // manualChange), where the previous level, live a moment ago, prepares at once. With no
+          // level change (glass, a post effect, Auto) the veil lifts and every setting stays (#931).
+          if (restoreLevel()) progress('Could not prepare this level: staying at the previous one')
         } else if (!applied) apply()
       }
     } finally {

@@ -136,14 +136,19 @@ export function compactAlpineGroves(plants: number[], size: number, islandRadius
 }
 
 const forestIndexes = new WeakMap<Float32Array, SceneryOccupancy>()
+/** Trees as placement planners see them: every tree the forest planted, before the #917 cliff cull. */
+export function plannedTrees(data: Pick<TerrainData, 'trees' | 'treePlan'>): Float32Array {
+  return data.treePlan ?? data.trees
+}
 export function forestOccupancy(data: TerrainData): SceneryOccupancy {
-  const cached = forestIndexes.get(data.trees)
+  const trees = plannedTrees(data)
+  const cached = forestIndexes.get(trees)
   if (cached) return cached
   const index = new SceneryOccupancy(data.size)
-  for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
-    index.register({ x: data.trees[i], z: data.trees[i + 2], radius: data.trees[i + 3] * SceneryCatalog.tree.radius, clearance: 0, category: 'tree' })
+  for (let i = 0; i < trees.length; i += TREE_STRIDE) {
+    index.register({ x: trees[i], z: trees[i + 2], radius: trees[i + 3] * SceneryCatalog.tree.radius, clearance: 0, category: 'tree' })
   }
-  forestIndexes.set(data.trees, index)
+  forestIndexes.set(trees, index)
   return index
 }
 /**
@@ -220,7 +225,7 @@ const D = 0.7071067811865476
 const DIRS = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -D]] as const
 
 /** True if open liquid (ground below the sea surface) is within `r` metres. */
-function nearSea(s: HeightSampler, x: number, z: number, r: number, threshold = 0.5): boolean {
+export function nearSea(s: HeightSampler, x: number, z: number, r: number, threshold = 0.5): boolean {
   const halfR = r * 0.5
   for (let i = 0; i < DIRS.length; i++) {
     const dir = DIRS[i], dx = dir[0], dz = dir[1]
@@ -230,8 +235,35 @@ function nearSea(s: HeightSampler, x: number, z: number, r: number, threshold = 
   return false
 }
 
+/**
+ * #917: a tree may stand on a cliff top, at a cliff's foot or on a wide ledge, but not on the face.
+ * The normal test sees only the ground at the root, and a rock face carries flat patches a metre
+ * or two across, so a tree could stand on one in mid-air. A root is on a face when, within
+ * CLIFF_DROP_RADIUS, the ground both falls away below it and rises above it more steeply than
+ * CLIFF_DROP_SLOPE (metres per metre out). Only a drop is a cliff top; only a rise is a cliff foot.
+ */
+export const CLIFF_DROP_SLOPE = 1.2
+export const CLIFF_DROP_RADIUS = 8
+const CLIFF_RADII = [CLIFF_DROP_RADIUS / 2, CLIFF_DROP_RADIUS] as const
+const CLIFF_DIRS = Array.from({ length: 16 }, (_, i) => [Math.cos(i * Math.PI / 8), Math.sin(i * Math.PI / 8)] as const)
+
+/** True if, within CLIFF_DROP_RADIUS of (x, y, z), the ground both drops and rises steeper than CLIFF_DROP_SLOPE. */
+export function onCliffFace(heightAt: (x: number, z: number) => number, x: number, y: number, z: number): boolean {
+  let drop = false, rise = false
+  for (let ri = 0; ri < CLIFF_RADII.length; ri++) {
+    const r = CLIFF_RADII[ri], reach = CLIFF_DROP_SLOPE * r
+    for (let i = 0; i < CLIFF_DIRS.length; i++) {
+      const h = heightAt(x + CLIFF_DIRS[i][0] * r, z + CLIFF_DIRS[i][1] * r)
+      if (h < y - reach) drop = true
+      else if (h > y + reach) rise = true
+      if (drop && rise) return true
+    }
+  }
+  return false
+}
+
 /** Distance from (x, z) to the nearest lava river edge, or Infinity if none is near. */
-function riverEdgeDistance(data: TerrainData, x: number, z: number, within: number): number {
+export function riverEdgeDistance(data: TerrainData, x: number, z: number, within: number): number {
   let best = Infinity
   const rivers = data.lava.rivers
   for (let i = 0; i < rivers.length; i++) {
@@ -276,6 +308,7 @@ export const forestPass: TerrainPass = {
   name: 'forest',
   run(data) {
     if (data.treeOriginalSlots) delete data.treeOriginalSlots
+    if (data.treePlan) delete data.treePlan
     const cover = data.settings.treeCover
     // Airless Moon (look 7, #478) and barren Mars (look 9, #485): never spawn trees or land flora.
     const look = Math.round(data.settings.look)
@@ -295,15 +328,21 @@ export const forestPass: TerrainPass = {
     const occupancy = structuralOccupancy(spawns === L.spawns ? data : { ...data, layout: { ...L, spawns } })
     const grove = ascent || sierra ? new SceneryOccupancy(data.size) : null
     const s = new HeightSampler(data)
+    const groundAt = (px: number, pz: number) => s.heightAt(px, pz)
     const seed = subSeed(data.seed, 70)
     const maskSeed = subSeed(data.seed, 71)
     // The basin lake's shore, islet and headland sites sit at height 0 by the frame: revisions 0 and 1
     // only; from revision 2 (#762, Option B) lakes and shores are driven by every freshwater WaterBody.
     const glacial = isFreshwaterWorld(data) && designed
     const multiLake = isFreshwaterWorld(data) && !designed && isMultiLakeWorld(data)
-    const freshwaterLakes = multiLake ? freshwaterLakesOf(data) : []
+    // The world's own water lays out its lakeside groves, bank willows and cove trees. Water the
+    // player poured (#542) does not: a pond by the arrival pad once filled the meadow, the player's
+    // plaza and their gates with a 95 m grove. Player pools still keep roots dry (playerPools below).
+    const playerPools = data.lava.pools.filter(p => p.player)
+    const natural = playerPools.length ? { ...data, lava: { ...data.lava, pools: data.lava.pools.filter(p => !p.player) } } : data
+    const freshwaterLakes = multiLake ? freshwaterLakesOf(natural) : []
     const sierraStand = multiLake
-      ? sierraMultiLakeStandField(data, maskSeed)
+      ? sierraMultiLakeStandField(natural, maskSeed)
       : sierra ? sierraStandField(data.size, maskSeed, glacial, frame) : undefined
     const shoreSites = glacial ? sierraShorePlantSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame) : undefined
     // The islet grove's stems add colliders: only worlds made at Alpine revision 1 or later (#762).
@@ -313,7 +352,7 @@ export const forestPass: TerrainPass = {
         ...sierraIsletGroveSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame),
         ...sierraBankThicketSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame),
       ] : []),
-    ] : multiLake ? sierraMultiLakeShoreSites(data, (x, z) => s.heightAt(x, z), maskSeed, cover) : undefined
+    ] : multiLake ? sierraMultiLakeShoreSites(natural, (x, z) => s.heightAt(x, z), maskSeed, cover) : undefined
     // Alternatives for each slot are contiguous.
     let plantedShoreSlot = -1
     const worldSize = data.size
@@ -449,7 +488,7 @@ export const forestPass: TerrainPass = {
         if (sierraStand) {
           if (y > treeLine) continue
           stand = sierraStand(x, y, z)
-          bank = multiLake ? freshwaterBankCover(data, x, y, z) : sierraBankCover(x, y, z, frame)
+          bank = multiLake ? freshwaterBankCover(natural, x, y, z) : sierraBankCover(x, y, z, frame)
           // Above the valley floor, the band (by height, aspect and shelter) sets density.
           if (zoned && !site && y > zoneFloor) {
             // Startup (#762): where the ground is too low to reach the subalpine band even on a shaded slope at the
@@ -644,6 +683,15 @@ export const forestPass: TerrainPass = {
               }
             }
             if (wetLake) continue
+            // A player's pond lays out no grove (natural, above) but no trunk stands in its water.
+            for (let pi = 0; pi < playerPools.length && !wetLake; pi++) {
+              const p = playerPools[pi]
+              let pdx = x - p.x; if (pdx > half) pdx -= worldSize; else if (pdx < -half) pdx += worldSize
+              let pdz = z - p.z; if (pdz > half) pdz -= worldSize; else if (pdz < -half) pdz += worldSize
+              const reach = p.radius + dryFoot + 1
+              if (pdx * pdx + pdz * pdz < reach * reach && y < p.surface + SIERRA_PLANT_HEIGHT + 0.5) wetLake = true
+            }
+            if (wetLake) continue
           } else {
             if (nearSea(s, x, z, dryFoot, sierra ? SIERRA_ROOT_DRY_HEIGHT : 0.5)) continue
             if (ascentPools.some(p => {
@@ -681,6 +729,26 @@ export const forestPass: TerrainPass = {
     }
     if (out.length && data.settings.alpineRelief === 2 && alpineLandscapeEnabled(data)) {
       data.treeOriginalSlots = compactAlpineGroves(out, worldSize, L.islandRadius, seed)
+    }
+    // #917: take trees off cliff faces after everything else is settled. Each tree's look and stem
+    // come from a hash of its slot, and grove selection ranks by slot, so the survivors keep the
+    // slot they had before the cull: every other tree stays exactly as it was.
+    const slots = data.treeOriginalSlots
+    const planned = new Float32Array(out)
+    let kept = 0
+    const keptSlots = new Uint16Array(out.length / TREE_STRIDE)
+    for (let i = 0, at = 0; at < out.length; i++, at += TREE_STRIDE) {
+      if (onCliffFace(groundAt, out[at], out[at + 1], out[at + 2])) continue
+      const to = kept * TREE_STRIDE
+      if (to !== at) for (let k = 0; k < TREE_STRIDE; k++) out[to + k] = out[at + k]
+      keptSlots[kept++] = slots ? slots[i] : i
+    }
+    if (kept * TREE_STRIDE < out.length) {
+      // Planners that keep rocks, boulders, caves and animals clear of trees read the plan, so
+      // nothing solid moves on a world made before the cull (forestOccupancy, outcropRecipes).
+      data.treePlan = planned
+      out.length = kept * TREE_STRIDE
+      data.treeOriginalSlots = keptSlots.slice(0, kept)
     }
     data.trees = new Float32Array(out)
   },

@@ -5,6 +5,8 @@
  * main thread's. One request at a time, answered with the arrays transferred.
  */
 import type { SculptStamp } from './sculpt'
+import type { KeepOut, ScatterStamp } from './scatter'
+import { parsePaths, hasPaths, type PathTuning } from './playerPaths'
 import '../../core/clientDefaults'
 import type { ParamValue } from '../../../shared/params'
 import { paintPlanetMap } from '../planetMap'
@@ -29,7 +31,7 @@ interface PlanetMapRequest {
 }
 
 /** `rtinLevels`: also build the far RTIN chunks at these levels from the new heights (#762). */
-interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; sculpt?: SculptStamp[] }
+interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; sculpt?: SculptStamp[]; paths?: unknown; pathTuning?: PathTuning; scatter?: ScatterStamp[]; scatterKeepOut?: KeepOut[] }
 const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 scope.onmessage = event => {
   if (!event.data) return
@@ -57,10 +59,13 @@ scope.onmessage = event => {
     }
     return
   }
-  const { key, seed, settings, rtinLevels, sculpt } = event.data
+  const { key, seed, settings, rtinLevels, sculpt, pathTuning, scatter, scatterKeepOut } = event.data
+  const paths = parsePaths(event.data.paths)
   try {
     const start = performance.now()
-    const data = generateTerrain(seed, settings, sculpt?.length ? { sculpt } : {})
+    // A word after every stage, so a slow phone still at work is not taken for a silent worker (#840).
+    const working = (stage: string) => scope.postMessage({ key, progress: stage })
+    const data = generateTerrain(seed, settings, { onPass: working, ...(sculpt?.length ? { sculpt } : {}), ...(hasPaths(paths) ? { paths, pathTuning } : {}), ...(scatter?.length ? { scatter } : {}), ...(scatterKeepOut?.length ? { scatterKeepOut } : {}) })
     const seam = sealSeam(data)
     const holeState = applyRealHoleOpenings(data)
     const realHoles = holeState ? serializeRealHoleState(holeState) : null
@@ -69,11 +74,13 @@ scope.onmessage = event => {
     // them, so entry never waits on a second request (#762, RtinTerrain.offer). A failure here costs
     // only the chunks: the main thread asks again.
     let rtin = null
+    working('openings')
     if (rtinLevels?.length) {
       try { rtin = buildRtinChunks(data, rtinLevels, insetHoleCells(data)) } catch (error) { console.warn('Far terrain build failed in the worker', error) }
     }
     const transfer: Transferable[] = [data.heights.buffer, data.volcanic.buffer, data.roadDist.buffer, data.trees.buffer]
     if (data.treeOriginalSlots) transfer.push(data.treeOriginalSlots.buffer)
+    if (data.treePlan) transfer.push(data.treePlan.buffer)
     if (realHoles) transfer.push(...realHoleTransfers(realHoles))
     if (rtin) transfer.push(...rtinTransfers(rtin))
     scope.postMessage({ key, data, seam, ms, rtin, realHoles }, transfer)

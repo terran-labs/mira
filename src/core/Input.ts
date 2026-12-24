@@ -86,6 +86,9 @@ class ThrottleAxis {
   }
 }
 
+/** How long a wave request waits for a rider to take it, in milliseconds: a few frames, no more (#889). */
+export const WAVE_REQUEST_MS = 400
+
 export class Input {
   readonly state: InputState = emptyInput()
   /** Additive UI controls. Special and zorb remain toggles on state; see `toggleZorb`. */
@@ -287,6 +290,8 @@ export class Input {
       }
       if (e.code === 'KeyZ') this.toggleZorb()
       if (e.code === 'KeyU') this.requestFlip()
+      if (e.code === 'KeyT') this.requestHorn()
+      if (e.code === 'KeyN' && !e.repeat) this.requestWave()
     })
     listen<GamepadEvent>(target as unknown as EventTarget, 'gamepaddisconnected', event => {
       this.padSpecialWasDown = false
@@ -353,8 +358,30 @@ export class Input {
    */
   held(code: string): boolean { return !this.suspended && !this.typing && this.keys.has(code) }
 
+  /**
+   * Brakes locked on, with nothing else reaching the vehicle from keys, pads or thumbs: while the build
+   * camera flies free of it (#542). It holds through typing and menus too, so a vehicle on a slope stays put.
+   */
+  private locked = false
+  get brakesLocked(): boolean { return this.locked }
+  set brakesLocked(on: boolean) {
+    if (on === this.locked) return
+    this.locked = on
+    this.cancelThrottle()
+    if (!on) this.state.brakes = false
+  }
+
   /** Call once per rendered frame, before the fixed steps. */
   poll(): InputState {
+    const s = this.gather()
+    if (this.locked) {
+      s.x = 0; s.y = 0; s.z = 0; s.w = 0; s.fire = false
+      if (!s.brakes) { s.brakes = true; this.cancelThrottle() }
+    }
+    return s
+  }
+
+  private gather(): InputState {
     const s = this.state
     if (this.typing) {
       if (this.keys.size) this.keys.clear()
@@ -496,6 +523,7 @@ export class Input {
     this.mouseRollLeft = false
     this.mouseRollRight = false
     this.flipRequested = false
+    this.waveRequested = false
     this.notifyClear()
   }
 
@@ -512,6 +540,27 @@ export class Input {
     return asked
   }
   private flipRequested = false
+
+  /** Sounds the horn. The shell sets this to the audio's horn. */
+  onHorn?: () => void
+  /** Sound the horn (the T key, its row in the HUD, or a tap on your vehicle on touch). It changes nothing about the drive. */
+  requestHorn(): void { this.onHorn?.() }
+  /** Ask for a wave (the N key, or the accessory row): a rider that can wave takes it next step (#889). */
+  requestWave(now = performance.now()): void {
+    this.waveRequested = true
+    this.waveRequestedAt = now
+  }
+
+  /** Whether a wave was asked for since the last call. The local rider calls this each step. */
+  takeWave(now = performance.now()): boolean {
+    // A press is for now. One made where it could not act (another vehicle, inside the Zorb, while
+    // paused) must not fire a wave later, when the player has forgotten it.
+    const asked = this.waveRequested && now - this.waveRequestedAt <= WAVE_REQUEST_MS
+    this.waveRequested = false
+    return asked
+  }
+  private waveRequestedAt = 0
+  private waveRequested = false
 
   /**
    * Switch zorb mode: the Z key, the touch ZORB button and the left column's Zorb all come here.

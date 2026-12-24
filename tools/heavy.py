@@ -22,6 +22,12 @@ log = root / 'heavy.log'
 # who and what. The release passes its own, longer limit (tools/release.sh), as may long proofs.
 TIMEOUT_S = float(os.environ.get('MIRA_HEAVY_TIMEOUT_S', '1800'))
 
+# A job that used under a twentieth of one core over this many seconds is idle. It is named in status and in
+# heavy.log and keeps its slot, but a release going quiet does not wait for it: on 23 December one waited its full
+# ten minutes for a file server with a phone at the other end (#918). Never refused, never stopped.
+IDLE_S = float(os.environ.get('MIRA_HEAVY_IDLE_S', '300'))
+IDLE_CORES = .05
+
 
 def alive(pid):
     try:
@@ -91,7 +97,8 @@ def slot_status_line(label, lock_path, owner_path):
             pid, start, command = record(owner_path)
             when = age(start or owner_path.stat().st_mtime)  # an older owner file: written at its start
             if alive(pid):
-                return f'  {label}: pid {pid}, {when}: {command[:160]}'
+                idle = idle_since(owner_path)
+                return f'  {label}: pid {pid}, {when}{f", idle for {age(idle)}" if idle else ""}: {command[:160]}'
             held = lsof_holders(lock_path)
             suffix = f': pid {", ".join(held)}' if held else ''
             return f'  {label}: held by a leftover of a finished job{suffix} (from pid {pid} gone, {when}: {command[:160]})'
@@ -106,6 +113,78 @@ def slot_status_line(label, lock_path, owner_path):
     finally:
         probe.close()
     return f'  {label}: free'
+
+
+def who(path):
+    """Whose job it is, from the note beside its owner file: the agent that started it and the folder it runs in."""
+    try:
+        return path.with_suffix('.who').read_text().strip()
+    except FileNotFoundError:
+        return ''
+
+
+def idle_since(owner_path):
+    """When the job now holding this slot went idle, or None. The mark names the job's PID, so one left behind by
+    a killed wrapper says nothing about the next job."""
+    try:
+        pid, since = owner_path.with_suffix('.idle').read_text().split()
+        return float(since) if int(pid) == record(owner_path)[0] and alive(int(pid)) else None
+    except (FileNotFoundError, ValueError, IndexError):
+        return None
+
+
+class IdleWatch:
+    """Marks this job's slot while the job and everything under it use next to no processor time."""
+
+    def __init__(self, child, owner):
+        self.child, self.owner, self.mark = child, owner, owner.with_suffix('.idle')
+        self.every = max(.2, IDLE_S / 10)
+        self.used, self.last = 0.0, self.times()  # seconds so far, and of each process when last read
+        self.seen = [(time.time(), 0.0)]
+
+    def times(self):
+        """Processor seconds of each process in the job: below it in the tree, or in its group."""
+        out = subprocess.run(['ps', '-Ao', 'pid=,ppid=,pgid=,time='], capture_output=True, text=True, timeout=120).stdout
+        rows = {int(pid): (int(ppid), int(pgid), spent) for pid, ppid, pgid, spent in (l.split() for l in out.splitlines() if len(l.split()) == 4)}
+        children = {}
+        for pid, (ppid, _, _) in rows.items():
+            children.setdefault(ppid, []).append(pid)
+        job, todo = set(), [self.child.pid, *(p for p, r in rows.items() if r[1] == self.child.pid)]
+        while todo:
+            pid = todo.pop()
+            if pid in rows and pid not in job:
+                job.add(pid)
+                todo += children.get(pid, [])
+        seconds = {}
+        for pid in job:
+            total = 0.0
+            for part in rows[pid][2].replace('-', ':').split(':'):  # 1-02:03:04.05, or 3:04.05
+                total = total * 60 + float(part)
+            seconds[pid] = total
+        return seconds
+
+    def look(self):
+        try:
+            now = self.times()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return  # a job is never disturbed because it could not be watched
+        self.used += sum(max(0.0, spent - self.last.get(pid, 0.0)) for pid, spent in now.items())
+        self.last = now
+        at = time.time()
+        self.seen.append((at, self.used))
+        while len(self.seen) > 2 and at - self.seen[1][0] >= IDLE_S:
+            self.seen.pop(0)
+        began, before = self.seen[0]
+        if at - began < IDLE_S:
+            return
+        if (self.used - before) / (at - began) >= IDLE_CORES:
+            self.mark.unlink(missing_ok=True)
+        elif idle_since(self.owner) is None:
+            draft = self.mark.with_suffix('.idle-draft')
+            draft.write_text(f'{os.getpid()} {began:.0f}\n')
+            os.replace(draft, self.mark)
+            with open(log, 'a') as f:
+                f.write(f'{time.strftime("%Y-%m-%d %H:%M:%S")} heavy: idle in {self.owner.stem} for {age(began)}, {who(self.owner)}: {" ".join(sys.argv[1:])[:300]}\n')
 
 
 def reap(group, grace=3.0):
@@ -208,18 +287,44 @@ def _next_arg(args, idx, value_flags, stop_flags=()):
     return -1
 
 
+# Vitest flags that take no value. Any other flag written without '=' is taken to swallow the next
+# word, so a flag missing here can only send a run to the heavy lane, never a full suite to the fast.
+VITEST_SWITCHES = {'--', '--run', '--silent', '--coverage', '--globals', '--dom', '--passWithNoTests', '--allowOnly',
+                   '--hideSkippedTests', '--expandSnapshotDiff', '-w', '--watch', '-u', '--update'}
+
+
+def vitest_lane(args):
+    """'fast' only when the run names its tests: with no file filter, or the whole tests folder,
+    `vitest run` is the full suite, and two of those once shared the machine (#832)."""
+    named = []
+    i = 1 if args[:1] and args[0] in ('run', 'watch', 'dev', 'related', 'bench', 'list') else 0
+    while i < len(args):
+        tok = args[i]
+        if not tok.startswith('-'):
+            named.append(os.path.basename(os.path.normpath(tok)))
+        elif '=' not in tok and tok not in VITEST_SWITCHES and not tok.startswith('--no-'):
+            i += 1
+        i += 1
+    return 'fast' if named and not {'.', 'tests'} & set(named) else 'heavy'
+
+
 def classify_lane(argv):
-    """Route pure typecheck and unit runs to the fast lane; keep browsers, builds and shells heavy."""
+    """Route typechecks and unit runs that name their tests to the fast lane; keep full suites,
+    browsers, builds and shells heavy."""
     args = unwrap_env(argv)
     if not args:
         return 'heavy'
     cmd = os.path.basename(args[0])
     rest = args[1:]
-    if cmd in ('tsc', 'vitest', 'pytest'):
+    if cmd == 'vitest':
+        return vitest_lane(rest)
+    if cmd in ('tsc', 'pytest'):
         return 'fast'
     if cmd in ('npx', 'pnpx'):
         i = _next_arg(rest, 0, ('-p', '--package', '--prefix', '-C', '--cache'), stop_flags=('-c', '--call'))
-        if i >= 0 and os.path.basename(rest[i]) in ('tsc', 'vitest'):
+        if i >= 0 and os.path.basename(rest[i]) == 'vitest':
+            return vitest_lane(rest[i + 1:])
+        if i >= 0 and os.path.basename(rest[i]) == 'tsc':
             return 'fast'
         return 'heavy'
     if cmd == 'npm':
@@ -227,11 +332,10 @@ def classify_lane(argv):
         if i < 0:
             return 'heavy'
         sub = rest[i]
-        if sub in ('test', 't'):
-            return 'fast'
+        # `npm test` is the full suite (package.json), whatever arguments follow: heavy.
         if sub in ('run', 'run-script'):
             j = _next_arg(rest, i + 1, ('--prefix', '-C'))
-            if j >= 0 and rest[j] in ('typecheck', 'test', 'test:tools'):
+            if j >= 0 and rest[j] in ('typecheck', 'test:tools'):
                 return 'fast'
         return 'heavy'
     if cmd == 'node':
@@ -297,7 +401,8 @@ def hold_phase():
 
     The hold file names the release's PID on its first line and, from tools/ship.sh and
     release.sh, its phase on the second: 'gate' while it waits for the load to fall before
-    starting, 'running' once release.sh runs. A hold without a phase (an older writer) is ''.
+    starting, 'running' while release.sh can share, 'quiet' while it runs a beta's unit suite, deploys
+    or measures the live game in a browser (set_phase). A hold without a phase (an older writer) is ''.
     It holds only while that process lives, so a crashed release cannot block anyone, and
     never once it is three hours old, so a dead PID recycled by some long-lived process cannot
     either. The release's own jobs set MIRA_HEAVY_RELEASE and are never held."""
@@ -313,7 +418,109 @@ def hold_phase():
         return None
     except PermissionError:
         pass
-    return parts[1] if len(parts) > 1 and parts[1] in ('gate', 'running') else ''
+    return parts[1] if len(parts) > 1 and parts[1] in ('gate', 'running', 'quiet') else ''
+
+
+def hold_guard():
+    """The kernel lock on changing the hold file, so two releases cannot both find it free."""
+    guard = open(root / 'hold.lock', 'a+')
+    fcntl.flock(guard, fcntl.LOCK_EX)
+    return guard
+
+
+def write_hold(pid, phase):
+    # Replaced whole: a job reading a half-written hold would see none and start.
+    draft = root / f'hold-draft.{os.getpid()}'
+    draft.write_text(f'{pid}\n{phase}\n')
+    os.replace(draft, hold)
+
+
+def holder():
+    """The PID of the live release that holds the machine, or None."""
+    try:
+        return None if hold_phase_for_others() is None else int(hold.read_text().split()[0])
+    except (FileNotFoundError, ValueError, IndexError):
+        return None
+
+
+def ancestry(pid):
+    """`pid` and every process above it."""
+    # A long limit: a machine once stalled for 16 s (#913), and a release that gives up here goes on without its quiet.
+    rows = subprocess.run(['ps', '-Ao', 'pid=,ppid='], capture_output=True, text=True, timeout=120).stdout.split()
+    parents = dict(zip(map(int, rows[::2]), map(int, rows[1::2])))
+    line = []
+    while pid and pid not in line:
+        line.append(pid)
+        pid = parents.get(pid, 0)
+    return line
+
+
+def take_hold(phase, pid):
+    """`heavy.py hold gate|running <pid>`: take the machine for the release that is `pid`. One release
+    at a time: refused, exit 3, while another live one has it. The second used to overwrite the
+    first's hold, and each then waited out the other and deployed beside it (#832). A release started
+    by tools/ship.sh takes over from it, because ship.sh is above it in the process tree."""
+    with hold_guard():
+        other = holder()
+        if other is not None and other not in ancestry(pid):
+            print(f'heavy: REFUSED, another release (pid {other}) holds the machine. Start again when it has ended. '
+                  f'If pid {other} is not a release, remove {hold}', file=sys.stderr)
+            sys.exit(3)
+        write_hold(pid, phase)
+
+
+def set_phase(phase):
+    """Change a running release's own hold: `heavy.py phase quiet` before it deploys and smoke tests,
+    `heavy.py phase running` when builders may share again. No new heavy job starts while quiet, and
+    because one admitted earlier is never stopped, quiet also waits for it, up to
+    MIRA_HEAVY_QUIET_WAIT_S (default 600), then says who is still there and goes on. Without that
+    wait a capture let in during the build still spoils the smoke test (#832). Always exits 0:
+    a crowded machine is a reason to say so, not to fail a release. Only the release that holds the
+    machine can change it: from anywhere else, by hand or from another release, it does nothing."""
+    with hold_guard():
+        pid = holder()
+        if pid is None:
+            print('heavy: no release hold to change')
+            return
+        if pid not in ancestry(os.getpid()):
+            print(f'heavy: the hold belongs to another release (pid {pid}); left as it is')
+            return
+        write_hold(pid, phase)
+    print(f'heavy: release hold is now {phase}', flush=True)
+    if phase != 'quiet':
+        return
+
+    def owner(i):
+        try:
+            return record(root / f'slot-{i}.owner')[0]
+        except (FileNotFoundError, ValueError, IndexError):
+            return None
+
+    mine = [i for i in range(1, slots + 1) if owner(i) == pid]
+    limit = float(os.environ.get('MIRA_HEAVY_QUIET_WAIT_S', '600'))
+    started = time.time()
+    clear, passed = 0, set()
+    while True:
+        busy = [i for i in range(1, slots + 1) if i not in mine and not slot_free(i)]
+        for i in list(busy):
+            path = root / f'slot-{i}.owner'
+            if idle_since(path) is not None:  # it is using nothing, so there is nothing to wait for (#918)
+                busy.remove(i)
+                if owner(i) not in passed:
+                    passed.add(owner(i))
+                    print('heavy: not waiting for an idle job, which is left running:\n'
+                          + slot_status_line(f'slot {i}', root / f'slot-{i}.lock', path) + f'\n    {who(path)}', flush=True)
+        # Twice in a row: a job that read the old phase may be taking its slot right now.
+        clear = 0 if busy else clear + 1
+        if clear == 2:
+            print(f'heavy: quiet after {age(started)}')
+            return
+        if busy and time.time() - started >= limit:
+            print(f'heavy: NOT QUIET after {age(started)}, going on beside:')
+            for i in busy:
+                print(slot_status_line(f'slot {i}', root / f'slot-{i}.lock', root / f'slot-{i}.owner'))
+            return
+        time.sleep(1)
 
 
 def hold_phase_for_others():
@@ -335,21 +542,33 @@ def env_slots(name, default):
 #              waited over 20 minutes at load 16 to 27 while jobs kept starting);
 #   running  1: past the gate, one builder job beside it keeps work moving without taking the
 #              load near the release's own limits (the 17 November reason for sharing);
+#   quiet    0: the release is running a beta's unit suite, where a 5 s test timed out at 60 s
+#              beside other jobs, or measuring the live game in a browser, and a capture beside it
+#              took the smoke test to 1.29 fps (#832). The fast lane keeps its running share: typechecks
+#              and named unit tests draw nothing, and builders are not paused during a deploy;
 #   ''       0: a hold without a phase, from a wrapper that does not say, is a full hold.
 # A job already running is never stopped; only new ones wait.
 HELD_SLOTS = {
     'gate': env_slots('MIRA_HEAVY_GATE_SLOTS', '0'),
     'running': env_slots('MIRA_HEAVY_RUNNING_SLOTS', '1'),
+    'quiet': env_slots('MIRA_HEAVY_QUIET_SLOTS', '0'),
     '': env_slots('MIRA_HEAVY_HELD_SLOTS', '0'),
 }
 FAST_HELD_SLOTS = {
     'gate': env_slots('MIRA_HEAVY_FAST_GATE_SLOTS', '0'),
     'running': env_slots('MIRA_HEAVY_FAST_RUNNING_SLOTS', '1'),
+    'quiet': env_slots('MIRA_HEAVY_FAST_QUIET_SLOTS', '1'),
     '': env_slots('MIRA_HEAVY_FAST_HELD_SLOTS', '0'),
 }
 
 if sys.argv[1:] == ['status']:
     status()
+    sys.exit(0)
+if sys.argv[1:] in (['phase', 'quiet'], ['phase', 'running']):
+    set_phase(sys.argv[2])
+    sys.exit(0)
+if len(sys.argv) == 4 and sys.argv[1] == 'hold' and sys.argv[2] in ('gate', 'running') and sys.argv[3].isdigit():
+    take_hold(sys.argv[2], int(sys.argv[3]))
     sys.exit(0)
 
 lane = select_lane(sys.argv[1:])
@@ -450,6 +669,8 @@ while True:
         owner = root / f'{lane_prefix}-{i}.owner'
         token = f'{os.getpid()} {uuid.uuid4()}'
         started = time.time()
+        owner.with_suffix('.idle').unlink(missing_ok=True)
+        owner.with_suffix('.who').write_text(f'started by agent {os.environ.get("PASEO_AGENT_ID") or "unknown"} in {os.getcwd()}\n')
         owner.write_text(token + f' {started:.0f} ' + ' '.join(sys.argv[1:]) + '\n')
         done_waiting()
         child = None
@@ -474,8 +695,18 @@ while True:
             if pending is not None:
                 forward(pending, None)
             try:
-                code = child.wait(timeout=TIMEOUT_S if TIMEOUT_S > 0 else None)
-            except subprocess.TimeoutExpired:
+                watch = IdleWatch(child, owner)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                watch = None
+            over = started + TIMEOUT_S if TIMEOUT_S > 0 else float('inf')
+            code = None
+            while code is None and time.time() < over:
+                try:
+                    code = child.wait(timeout=max(0, min(over - time.time(), watch.every if watch else 60)))
+                except subprocess.TimeoutExpired:
+                    if watch:
+                        watch.look()
+            if code is None:
                 # Over its limit: stop this job's own process group (never anything else),
                 # give it 15 s to end, then kill what is left; the slot frees when we exit.
                 line = (f'{time.strftime("%Y-%m-%d %H:%M:%S")} heavy: stopped pid {child.pid} after '
@@ -501,6 +732,8 @@ while True:
             try:
                 if owner.read_text().startswith(token + ' '):
                     owner.unlink()
+                    owner.with_suffix('.idle').unlink(missing_ok=True)
+                    owner.with_suffix('.who').unlink(missing_ok=True)
             except FileNotFoundError:
                 pass
             lock.close()

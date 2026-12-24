@@ -37,7 +37,7 @@ export function gripAt(terrain: Terrain, x: number, z: number, y?: number): numb
   if (liquidKindAt !== undefined && liquidKindAt.call(terrain, x, z) === 'water') {
     let wet = true
     if (y !== undefined && Number.isFinite(y) && typeof terrain.liquidHeightAt === 'function') {
-      const waterY = terrain.liquidHeightAt(x, z)
+      const waterY = terrain.liquidHeightAt(x, z, y)
       wet = Number.isFinite(waterY) && y <= waterY + WET_CONTACT_MARGIN
     }
     if (wet) {

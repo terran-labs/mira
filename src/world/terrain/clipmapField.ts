@@ -7,11 +7,12 @@ import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
 import { curveInverseRadius, limbEaseUniform } from '../curve'
-import { AO_LEAST, CAVITY_UNPACK, cachedCavity, packCavity } from './cavity'
+import { AO_LEAST, CAVITY_UNPACK, cachedCavity, cachedCavitySteps, packCavity } from './cavity'
 import { CANOPY_SCALE, ROAD_STEPS, bakeCanopyCover, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 import { insetSinkLevels } from './terrainInsets'
 import { ROAD_DIST_CAP } from './generate'
+import { drain } from '../../core/sliced'
 
 // Two 10-bit octahedral normal coordinates and one smoothing flag fit exactly in a float.
 const NORMAL_RANGE = 1024
@@ -28,7 +29,14 @@ export const HOLE_FLAG = 2 ** 22
  * inset's own surface: under the pit's floor and the rock's lowest wall.
  */
 export const HOLE_SINK = 40
-function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false): { rgba: Float32Array; relief: number } {
+interface Packed { rgba: Float32Array; relief: number }
+
+function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false): Packed {
+  return drain(packSteps(data, cavity, holes))
+}
+
+/** The packing, a few milliseconds of a desktop's a step (#542). */
+function* packSteps(data: TerrainData, cavity: boolean, holes: boolean): Generator<undefined, Packed> {
   const row = data.resolution
   const n = row - 1
   const isPow2 = (n & (n - 1)) === 0, mask = n - 1
@@ -109,7 +117,7 @@ function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false)
           }
         }
       }
-      for (const c of data.caverns ?? []) stampBox(c.centreX, c.centreZ, c.clearRadius + CAVERN_REACH + cell)
+      for (const c of data.caverns ?? []) { stampBox(c.centreX, c.centreZ, c.clearRadius + CAVERN_REACH + cell); yield }
       for (const c of data.caves ?? []) stampBox(c.x, c.z, c.clearRadius + 10)
     }
     if (hasBases) {
@@ -151,9 +159,11 @@ function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false)
       }
     }
   }
+  yield
   let top = 0
   const nM1 = n - 1
   for (let z = 0; z < n; z++) {
+    if (z === n >> 1) yield
     const zRow = z * row
     const zm = z === 0 ? nM1 : z - 1
     const zp = z === nM1 ? 0 : z + 1
@@ -236,6 +246,7 @@ function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false)
     if (heights[i] > top) top = heights[i]
   }
   for (let i = 0, k = 3, len = excluded.length; i < len; i++, k += 4) if (!excluded[i]) rgba[k] += MICRO_FLAG
+  yield
   const sink = holes ? insetSinkLevels(data) : null
   if (sink) for (let i = 0, k = 3, len = sink.length; i < len; i++, k += 4) if (sink[i]) rgba[k] += sink[i] * HOLE_FLAG
   if (cavity) {
@@ -314,6 +325,8 @@ export class ClipmapField {
   private readonly microListeners = new Set<() => void>()
   private data: TerrainData | null = null
   private _cavityPending = false
+  /** Packed by prepareSteps, waiting for its update(). */
+  private ready: { data: TerrainData; cavity: boolean; holes: boolean; packed: Packed } | null = null
   private revision = 0
   private disposed = false
   constructor() {
@@ -326,6 +339,15 @@ export class ClipmapField {
     return this._cavityPending
   }
 
+  /** Pack `data` before it is the ground, a part a step: the update() that follows only hands it over (#542). */
+  *prepareSteps(data: TerrainData): Generator<void> {
+    const cavity = this.cavity.value > 0.5 || this._cavityPending, holes = this.holes.value > 0.5
+    bakeCanopyCover(data)
+    yield
+    if (cavity) { yield* cachedCavitySteps(data); yield }
+    this.ready = { data, cavity, holes, packed: yield* packSteps(data, cavity, holes) }
+  }
+
   update(data: TerrainData, options?: ClipmapUpdateOptions) {
     if (this.disposed) return
     const n = data.resolution - 1
@@ -336,7 +358,10 @@ export class ClipmapField {
     const wantCavity = deferCavity ? false : (this.cavity.value > 0.5 || this._cavityPending)
     this._cavityPending = deferCavity
     this.cavity.value = wantCavity ? 1 : 0
-    const packed = packClipmapWithRelief(data, wantCavity, this.holes.value > 0.5)
+    const holes = this.holes.value > 0.5, ready = this.ready
+    this.ready = null
+    const packed = ready && ready.data === data && ready.cavity === wantCavity && ready.holes === holes
+      ? ready.packed : packClipmapWithRelief(data, wantCavity, holes)
     this.atlas.image = { data: packed.rgba, width: n, height: n }
     this.atlas.needsUpdate = true
     this.period.value = n

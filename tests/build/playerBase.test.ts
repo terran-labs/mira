@@ -6,11 +6,13 @@
  *  - a piece standing on a deck joins that deck's island, so their rails and ramps meet;
  *  - an edit rebuilds only the island it touched.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { params } from '../../shared/params'
 import {
-  EMPTY_SAVE, PIECE_KINDS, PlacementCache, STOREY, parseSave, serializeSave, spanAllowed,
+  EMPTY_SAVE, PIECE_KINDS, PlacementCache, STOREY, parseSave, seabedDome, serializeSave, spanAllowed,
   type BuildPiece, type BuildSave, type BuildWorld,
 } from '../../src/build/playerBase'
+import { buildTileSize, intoTile } from '../../src/build/tile'
 import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 
 const flat: BuildWorld = { look: 0, ground: () => 0 }
@@ -26,8 +28,11 @@ function finite(values: ArrayLike<number>): boolean {
 }
 
 describe('player base library', () => {
+  // Every card, the seabed dome's included, whatever its setting.
+  afterEach(() => params.set(seabedDome.def.id, seabedDome.def.default))
   const solid = PIECE_KINDS.filter(k => k.form !== 'span')
   it.each(solid.map(k => [k.id, k] as const))('%s builds a finite mesh and collider', (_, kind) => {
+    params.set(seabedDome.def.id, true)
     for (const world of [flat, slope]) {
       const p = piece(1, kind.id, 40, world.ground(40, -30) + 1, -30, { r: 0.7, seed: 9 })
       const [placement] = new PlacementCache().placements(save(p), world)
@@ -75,6 +80,27 @@ describe('player base islands', () => {
     expect(placements.length).toBe(2)
     const home = placements.find(p => p.plan!.primitives.some(q => q.kind === 'spire'))!
     expect(home.plan!.primitives.some(q => q.kind === 'deck')).toBe(true)
+  })
+
+  it('is the same base across the edge of the map as in the middle of it', () => {
+    const edge = buildTileSize() / 2
+    const at = (ox: number, oz: number) => {
+      const x = (v: number) => intoTile(ox + v), z = (v: number) => intoTile(oz + v)
+      const [home, ...rest] = new PlacementCache().placements(save(
+        piece(1, 'terrace', x(-8), 0, z(-6)),
+        piece(2, 'terrace', x(14), 0, z(5)),
+        piece(3, 'span', x(-60), 0, z(-6), { x2: x(-20), y2: STOREY, z2: z(-6), g: 1, g2: 0 }),
+      ), flat)
+      expect(rest, `${ox}, ${oz}`).toEqual([])
+      return { reach: home.footprintRadius, vertices: buildSpaceBaseGeometry(home.plan!, 1, true, () => 0).collider.vertices }
+    }
+    const middle = at(0, 0)
+    for (const [ox, oz] of [[edge, 0], [0, -edge], [edge, edge]]) {
+      const here = at(ox, oz)
+      expect(here.reach).toBeCloseTo(middle.reach, 3)
+      expect(here.vertices.length).toBe(middle.vertices.length)
+      expect(Math.max(...Array.from(here.vertices, (v, i) => Math.abs(v - middle.vertices[i])))).toBeLessThan(0.01)
+    }
   })
 
   it('keeps the placement of an island an edit did not touch', () => {

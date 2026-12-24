@@ -168,7 +168,7 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
 }
 
 /** A smooth welded blob: an icosphere pushed about by a few broad lumps, flat underneath. */
-function stoneGeometry(detail: number): THREE.BufferGeometry {
+export function bankStoneGeometry(detail: number): THREE.BufferGeometry {
   const raw = new THREE.IcosahedronGeometry(1, detail)
   raw.deleteAttribute('uv')
   const g = mergeVertices(raw, 1e-4)
@@ -200,8 +200,8 @@ interface Block { group: THREE.Group; fine: THREE.InstancedMesh; coarse: THREE.I
 
 export class LavaBankRocks {
   readonly group = new THREE.Group()
-  private readonly fineGeometry = stoneGeometry(3)
-  private readonly coarseGeometry = stoneGeometry(1)
+  private readonly fineGeometry = bankStoneGeometry(3)
+  private readonly coarseGeometry = bankStoneGeometry(1)
   private readonly material: THREE.MeshStandardNodeMaterial
   private blocks: Block[] = []
   private size = 0
@@ -389,7 +389,6 @@ export class LavaBankRocks {
     for (const b of this.blocks) {
       this.group.remove(b.group)
       b.fine.geometry.dispose(); b.coarse.geometry.dispose()
-      b.fine.dispose(); b.coarse.dispose()
       retire(b.fine); retire(b.coarse)
     }
     this.blocks = []

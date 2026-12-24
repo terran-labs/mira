@@ -1,6 +1,7 @@
 import type { RecipeId } from '../../../shared/recipes'
 import { archRng, type ArchPalette, type DomeSpec, type SpaceBasePlan } from './grammar'
 import type { BaseDetail, SpaceBaseLod } from './meshBuilder'
+import { railheadDetail } from './aresRailhead'
 
 type Point = [number, number, number]
 type Builder = Parameters<BaseDetail>[0]
@@ -242,8 +243,12 @@ export function gardenView(plan: SpaceBasePlan, biome: RecipeId, aspect: number)
 export function gardenDesign(biome: RecipeId, source: SpaceBasePlan) {
   const garden = gardens[biome]
   if (!garden) return { plan: source }
-  const plan = { ...source, palette: { ...source.palette, ...garden.palette } }
+  // The Shard Crown keeps its own black glass, seam light and basalt deck under Fire's kiln (#542).
+  const own = source.archetype === 'shard-crown'
+    ? { trim: source.palette.trim, glow: source.palette.glow, deck: source.palette.deck } : {}
+  const plan = { ...source, palette: { ...source.palette, ...garden.palette, ...own } }
   const detail: BaseDetail = (m, base, lod) => {
+    if (biome === 'ares') railheadDetail(m, base, lod)
     for (const d of base.primitives) {
       // Mire's beacons stand outside the rail. Fork their footings back
       // into the ring fascia without putting a column in the ramp below.

@@ -49,6 +49,7 @@ import { alpineRevision, hasMarsOceans, isLandlocked, worldSeaKind } from './set
 import { waterBodiesOf } from '../water/waterBody'
 import { sierraBasinFrame } from './glacialBasinFrame'
 import { lavaSurfaceAt } from './lava'
+import { alpineIceLine } from './alpineIce'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { inlandBodyClaims, waterBodiesForData } from '../water/waterProperties'
 import { buildSunkenLayout } from './sunkenStructures'
@@ -598,6 +599,8 @@ export function buildSeabedLifeLayout(
     const pondSeed = subSeed(data.seed, 981)
     let totalPond = 0
     let totalCobbles = 0
+    // A lake or tarn at or above the ice line is drawn as ice with snow drifted over it: no weed under it (#834).
+    const iceLine = Math.fround(alpineIceLine(data))
     for (let li = 0; li < multiLakes.length && totalPond < 1650; li++) {
       const lk = multiLakes[li]
       const waterY = lk.waterY
@@ -624,6 +627,10 @@ export function buildSeabedLifeLayout(
           const y = s.heightAt(x, z)
           const depth = waterY - y
           if (depth < 0.82 || depth > 11.5) continue
+          // Weed grows only under the lake itself (#834). Ground below the lake's level but outside its
+          // water is dry: an outlet's channel dropping away from the rim, or a hollow behind the bank,
+          // where the clumps stood in the open (in snow, beside the frozen tarn of Alpine 894493).
+          const underLake = dxL * dxL + dzL * dzL <= lk.radius * lk.radius && Math.fround(waterY) < iceLine
           if (nearCavern(data, x, z, 10)) continue
           const ny = s.normalAt(x, z, n).y
           if (1 - ny >= 0.44) continue
@@ -633,6 +640,7 @@ export function buildSeabedLifeLayout(
           const depthWeight = smoothstepNum(0.82, 1.6, depth) * (1 - 0.55 * smoothstepNum(6.5, 11.5, depth))
           const chance = 0.86 * depthWeight * smoothstepNum(-0.30, 0.18, clump)
           if (roll < chance && totalPond < 1650) {
+            if (!underLake) continue
             const tintShift = unit(hash2(px, pz, lkSeed + 41))
             const bright = 0.50 + 0.20 * unit(hash2(px, pz, lkSeed + 53))
             const rawScale = 1.05 + 1.25 * unit(hash2(px, pz, lkSeed + 89))
@@ -3221,7 +3229,6 @@ export class SeabedLife implements System {
       for (const mesh of p.detail ? [p.mesh, p.detail.mesh] : [p.mesh]) {
         this.group.remove(mesh)
         if (!p.isCobble) mesh.geometry.dispose()
-        mesh.dispose()
         retire(mesh)
       }
     }

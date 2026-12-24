@@ -54,6 +54,8 @@ export interface HelpState {
   readonly flight: boolean
   /** Flip upright would act now (Vehicle.canFlip). */
   readonly canFlip: boolean
+  /** Lift me out would act now: there is no way to drive out (Vehicle.canLift). */
+  readonly canLift?: boolean
   /** Sunk in lava or water: what floats this vehicle out (PlayHints.sunk). */
   readonly sunk: 'zorb' | 'wings' | null
   /** A parked jet pushed but not lifted (PlayHints), for a few seconds. */
@@ -90,6 +92,7 @@ const CAPS_ZORB = ['ZORB'] as const
 const CAPS_WINGS = ['WINGS'] as const
 const CAPS_U = ['U'] as const
 const CAPS_FLIP = ['FLIP'] as const
+const CAPS_LIFT = ['LIFT'] as const
 
 /** The jet's keys on a keyboard, in order. Pull back (S) is nose up in flight (Input.poll: y is W minus S). */
 export const JET_KEYS: readonly { caps: readonly string[]; hover: string; flight: string }[] = [
@@ -145,6 +148,7 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   if (s.sunk === 'zorb') out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_ZORB : CAPS_Z, text: s.touch ? 'Floats you out' : 'Zorb floats you out', action: 'zorb' })
   else if (s.sunk === 'wings') out.push({ id: 'wings', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_WINGS : CAPS_SPACE, text: s.touch ? 'Lift you out' : 'Wings lift you out' })
   if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: s.touch ? CAPS_FLIP : CAPS_U, text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })
+  else if (s.canLift && (s.touch || s.locked)) out.push({ id: 'lift', kind: 'prompt', priority: 22, caps: s.touch ? CAPS_LIFT : CAPS_U, text: s.touch ? 'Lifts you out' : 'Lift me out', action: 'flip' })
   if (s.kind === 'hovercraft' && !s.zorbed && s.subMode) {
     if (s.subMode === 'sub') out.push({ id: 'hovercraft.trim', kind: 'keys', priority: 31, caps: s.touch ? CAPS_ARROWS : CAPS_EQ, text: 'Surface / dive' })
     out.push({ id: 'hovercraft.mode', kind: 'prompt', priority: 32, caps: s.touch ? CAPS_MODE : CAPS_SP, text: s.subMode === 'sub' ? 'Switch to hover' : 'Switch to sub', action: 'flight' })

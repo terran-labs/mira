@@ -12,6 +12,7 @@ import {
   failureExcerpt,
   formatSummary,
   parseBrowserChecks,
+  describeUltraProbe,
   parseGlErrorProbe,
   parseNetSmoke,
   parsePublicCheck,
@@ -139,6 +140,18 @@ test('parseGlErrorProbe requires both webgl and webgpu clean lines and marker', 
   assert.equal(parseGlErrorProbe(clean.replace('webgl: GL errors by phase {}', 'webgl: GL errors by phase {\n "play: err": {}\n}'), 0).ok, false)
 })
 
+test('describeUltraProbe names what Ultra built, and never reads an unfinished run as clean', () => {
+  const run = (built) => `webgpu: GL errors by phase {}\nwebgpu: built in play ${built}\nwebgpu: page errors 0 []`
+  assert.equal(describeUltraProbe(run('0 {}'), 0), 'Ultra, report only: 0 built in play')
+  assert.equal(
+    describeUltraProbe(run('3 {"effects dropped":["graph a","pipeline a"],"effects back":["graph b"]}'), 1),
+    'Ultra, report only: LOOK AT THIS: 3 built in play (effects dropped 2, effects back 1)',
+  )
+  assert.match(describeUltraProbe('webgpu: 26 s dwell, 0 native builds []', 1), /did not finish \(exit 1\)/)
+  assert.match(describeUltraProbe(run('0 {}'), 1), /LOOK AT THIS: 0 built in play, but the probe failed/)
+  assert.match(describeUltraProbe(`webgpu: effects dropped did not happen (post effects are full, expected base)\n${run('0 {}')}`, 1), /LOOK AT THIS: effects dropped did not happen/)
+})
+
 test('parseQualityFrameCost requires 6 WebGPU + 6 WebGL 2 rows with finite metrics and rejects partial tables', () => {
   const makeRow = (b, q, gpu = '2.50') => `| ${b} | ${q} | 1.10 | 0.80 | 1.90 | 2.40 | ${gpu} |`
   const levels = ['Minimal', 'Low', 'Medium', 'High', 'Cinematic', 'Ultra']
@@ -248,6 +261,11 @@ test('release.sh wires beta tier before Freeze, beta live summary before BETA OK
   assert.ok(at('run_tier production') > at('need_secrets wrangler.toml syn3h')) // rename-keep
   assert.ok(at('run_tier production') < at('# --- Deploy'))
   assert.ok(at('# --- Deploy') < at('\n  DEPLOYED=1\n'))
+  // The unit suite gets the machine to itself, and the function it calls is defined by then.
+  assert.match(release, /\nif \[ -n "\$BETA" \] && \[ -z "\$RESUME" \]; then\n(?: {2}#.*\n)* {2}machine quiet\n/)
+  assert.ok(at('machine() {') > 0 && at('machine() {') < at('run_tier beta'))
+  // Production is checked in a browser too, so the machine goes quiet before its deploy (#832).
+  assert.match(release, /\n {2}machine quiet\n {2}echo "Deploying from the frozen copy/)
 
   const fnStart = release.indexOf('run_tier() {')
   const fnEnd = release.indexOf('\n}\n', fnStart) + 3

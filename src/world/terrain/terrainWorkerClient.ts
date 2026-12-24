@@ -5,6 +5,8 @@
  * the dive into it would hold in the air for nothing.
  */
 import type { SculptStamp } from './sculpt'
+import type { KeepOut, ScatterStamp } from './scatter'
+import { hasPaths, pathTuning, type PlayerPaths } from './playerPaths'
 import type { TerrainData } from './generate'
 import type { TerrainSettings } from './settings'
 import type { RtinBuild } from './rtin/rtinMesh'
@@ -32,11 +34,17 @@ type Reply = {
   rtin?: RtinBuild | null
   realHoles?: SerializedRealHoleState | null
   error?: string
+  /** The stage the worker has just finished: it is still at work on this world. */
+  progress?: string
 }
 
 /**
- * Long enough for a slow phone to generate a world (several times the 100 ms of a fast
- * desktop), short enough that a silent worker does not hold the dive to its own ceiling.
+ * How long the worker may stay silent before it is given up. It reports after every stage of a
+ * world (terrainWorker.ts), and each report starts the wait again, so this bounds one stage, not
+ * the whole world: a slow or hot phone that needs longer in total is still heard from and is left
+ * to finish. Giving up on a worker that was only slow cost the wait and then the same build again
+ * on the main thread, with the page frozen throughout (#840). A worker that stops talking is
+ * still given up after this long, so it does not hold the dive to its own ceiling.
  */
 export const WORKER_TIMEOUT_MS = 6000
 
@@ -46,7 +54,7 @@ export const WORKER_TIMEOUT_MS = 6000
  * never answered (do not use it again). Never rejects.
  */
 export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: number, settings: TerrainSettings, timeoutMs = WORKER_TIMEOUT_MS,
-  rtinLevels?: readonly number[], sculpt?: readonly SculptStamp[]): Promise<TerrainResult | { failed: string } | { broken: string }> {
+  rtinLevels?: readonly number[], sculpt?: readonly SculptStamp[], paths?: PlayerPaths, scatter?: readonly ScatterStamp[], keepOut?: readonly KeepOut[]): Promise<TerrainResult | { failed: string } | { broken: string }> {
   const waitMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : WORKER_TIMEOUT_MS
   return new Promise(resolve => {
     let settled = false
@@ -58,9 +66,15 @@ export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: num
       worker.removeEventListener('message', onMessage); worker.removeEventListener('error', onError); worker.removeEventListener('messageerror', onError)
       resolve(result)
     }
+    // Wait `waitMs` from now for the worker's next word.
+    const listen = () => {
+      clearTimeout(timer)
+      if (!settled) timer = setTimeout(() => finish({ broken: `no answer in ${waitMs} ms` }), waitMs)
+    }
     const onMessage = (event: Event) => {
       const reply = (event as MessageEvent<Reply>).data
       if (!reply || reply.key !== key) return
+      if (reply.progress !== undefined && !reply.data && reply.error === undefined) { listen(); return }
       if (reply.data) finish({
         data: reply.data,
         seam: reply.seam ?? 0,
@@ -72,7 +86,7 @@ export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: num
     }
     const onError = (event: Event) => finish({ broken: (event as ErrorEvent).message || event.type })
     worker.addEventListener('message', onMessage); worker.addEventListener('error', onError); worker.addEventListener('messageerror', onError)
-    timer = setTimeout(() => finish({ broken: `no answer in ${waitMs} ms` }), waitMs)
-    try { worker.postMessage({ key, seed: seed | 0, settings, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}), ...(sculpt?.length ? { sculpt: [...sculpt] } : {}) }) } catch (error) { finish({ broken: String(error) }) }
+    listen()
+    try { worker.postMessage({ key, seed: seed | 0, settings, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}), ...(sculpt?.length ? { sculpt: [...sculpt] } : {}), ...(hasPaths(paths) ? { paths, pathTuning: pathTuning() } : {}), ...(scatter?.length ? { scatter: [...scatter] } : {}), ...(keepOut?.length ? { scatterKeepOut: [...keepOut] } : {}) }) } catch (error) { finish({ broken: String(error) }) }
   })
 }

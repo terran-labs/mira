@@ -1,21 +1,24 @@
 /**
  * A built base as a link (#877).
  *
- * The owner chose this from the Factory ideas card, 23 December 2026: "Copy base link" in the
- * build dock, and a loader that offers to place it.
+ * The owner chose this from the Factory ideas card, 23 December 2026: "Copy base link" while
+ * building, and a way to set down the base that comes in one.
  *
- * A built base is a short list of pieces from the library, so the whole design fits in the link.
- * Nothing is uploaded. The link carries a blueprint: the pieces relative to the middle of the
- * base and to its lowest footing, so it can be set down on any ground in any world.
+ * A built base is a short list of pieces from the library, so the whole design fits in the link,
+ * after its #: no server is sent that part, and none limits its length. The link carries a
+ * blueprint: the pieces relative to the middle of the base and to its lowest footing, so it can be
+ * set down on any ground in any world.
  *
  * A link is untrusted input. It is decoded into the same shape as a save and read by the save's
  * own parser (parseSave), so unknown kinds, broken numbers and oversize lists are dropped there.
  */
 import { parseSave, pieceCenter, pieceKind, pieceRadius, type BuildPiece, type BuildSave } from './playerBase'
 
-/** The link parameter, and the version tag every code starts with. */
-export const SHARE_PARAM = 'base'
+/** What comes before the code in a link, and the version tag every code starts with. */
+const SHARE_MARK = '#base='
 const TAG = 'b1.'
+/** Read as the page loads: the game rewrites its own address later. */
+const ARRIVED = typeof location === 'undefined' ? '' : location.hash
 /** A blueprint reaches no further than this from its middle, m, and no higher or lower. */
 const MAX_REACH = 900
 const MAX_RISE = 400
@@ -135,8 +138,13 @@ export function placeBlueprint(
   })
 }
 
-/** The link for a save, on this page's own address with every other parameter dropped. */
+/** The base that came in this page's link, or null. */
+export function arrivedBase(hash = ARRIVED): Blueprint | null {
+  return hash.startsWith(SHARE_MARK) ? decodeBase(hash.slice(SHARE_MARK.length)) : null
+}
+
+/** The link for a save, on this page's own address with everything else in it dropped. */
 export function shareLink(save: BuildSave, origin: string, path = '/'): string {
   const code = encodeBase(save)
-  return code ? `${origin}${path}?${SHARE_PARAM}=${code}` : ''
+  return code ? `${origin}${path}${SHARE_MARK}${code}` : ''
 }

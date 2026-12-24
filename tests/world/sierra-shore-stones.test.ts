@@ -138,15 +138,18 @@ describe('Alpine lake shore stones', () => {
         expect(rocks.obstacles()).toHaveLength(rocks.solidPlanted)
         expect(rocks.shoreBoulders?.stats.solid ?? 0).toBe(shore + erratics)
         // A wrapped collider must stay on the rendered rock, including rotated
-        // and scaled faces. Match by actual instance origin, then probe the mesh.
+        // and scaled faces, as seen by a player standing at the stone: the
+        // camera sits on it, so the stone draws its near level (#821: coarser
+        // levels of a curved stone are not on the collider, and draw only
+        // beyond reach). Match by actual instance origin, then probe the mesh.
         const group = rocks.shoreBoulders!
         group.setDrawDistance(data.size)
         rocks.syncColliders(data.size, 0)
-        group.update(data.size, 0)
         const matrix = new THREE.Matrix4(), vertex = new THREE.Vector3()
-        const meshes = [...group.precompileMeshes()].filter(m => m.visible) as THREE.InstancedMesh[]
         world.forEachCollider(collider => {
           const center = collider.translation()
+          group.update(center.x, center.z)
+          const meshes = [...group.precompileMeshes()].filter(m => m.visible) as THREE.InstancedMesh[]
           for (const mesh of meshes) for (let i = 0; i < mesh.count; i++) {
             mesh.getMatrixAt(i, matrix)
             if (vertex.setFromMatrixPosition(matrix).distanceTo(center) > 0.001) continue

@@ -2,10 +2,11 @@
 import * as THREE from 'three/webgpu'
 import { terrainSierraShoreNear, terrainSierraShoreStones } from '../../../shared/previewParams'
 import { nearestImage } from '../../../shared/wrap'
+import { retire } from '../../core/retire'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
-import { fracturedGranite, type GraniteForm } from './graniteBoulders/fracture'
+import { weatheredGranite, type GraniteForm } from './graniteBoulders/weathered'
 import { graniteMaterial } from './graniteBoulders/surface'
 import { terrainSnowHeight } from './alpineIce'
 import { zoneTop } from './elevationZones'
@@ -19,6 +20,8 @@ export const SHORE_COBBLE_NEAR = 28
 export const SHORE_COBBLE_FAR = 90
 export const SHORE_DETAIL = { boulderFine: 3, boulderCoarse: 1, boulderFar: 0, cobbleFine: 1, cobbleCoarse: 0 } as const
 export const shoreBoulderMid = (near: number) => 50 + 1.5 * near
+/** A stone this wide in radius (m) or wider keeps the full reaches; smaller ones scale down to SHORE_SMALL_REACH of them (#821). */
+export const SHORE_FULL_RADIUS = 2.5, SHORE_COBBLE_FULL_RADIUS = 0.45, SHORE_SMALL_REACH = 0.35
 
 export function shoreShareNow(): number {
   const value = Number(terrainSierraShoreStones.value)
@@ -31,8 +34,9 @@ export function shoreNearNow(): number {
   return Math.max(0, Math.min(200, Number.isFinite(value) ? value : SHORE_BOULDER_NEAR))
 }
 
-export function buildShoreStoneGeometry(detail: number, kind: 0 | 1, form: ShoreForm = 0): THREE.BufferGeometry {
-  return fracturedGranite(kind === 1 ? 6 : form, detail, kind === 1)
+/** `chips` turns the small stones into broken talus chips; shore and river cobbles stay rounded. */
+export function buildShoreStoneGeometry(detail: number, kind: 0 | 1, form: GraniteForm = 0, chips = false): THREE.BufferGeometry {
+  return weatheredGranite(kind === 1 ? 6 : form, detail, kind === 1 ? (chips ? 'chip' : true) : false)
 }
 
 export const createShoreBoulderMaterial = () => graniteMaterial()
@@ -67,7 +71,8 @@ export class ShoreBoulders {
   private lastNear = NaN
   stats = { boulders: 0, cobbles: 0, solid: 0 }
 
-  constructor(parent: THREE.Object3D) {
+  /** `chips`: draw the small stones as broken talus chips rather than rounded cobbles (#821). */
+  constructor(parent: THREE.Object3D, private readonly chips = false) {
     this.group.name = 'shore-boulders'
     freezeMatrix(this.group)
     parent.add(this.group)
@@ -114,7 +119,7 @@ export class ShoreBoulders {
     for (const { list, levels } of this.batches.values()) {
       const count = list.length, { form, kind } = list[0]
       for (const detail of kind === 1 ? [1, 0] : [3, 1, 0]) {
-        const geo = fracturedGranite(kind === 1 ? 6 : form, detail, kind === 1)
+        const geo = buildShoreStoneGeometry(detail, kind, form, this.chips)
         const water = new THREE.InstancedBufferAttribute(new Float32Array(count), 1)
         const ground = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4)
         geo.setAttribute('aStoneWaterY', water)
@@ -163,10 +168,14 @@ export class ShoreBoulders {
           previous[i] = 3
           continue
         }
-        const first = s.kind ? SHORE_COBBLE_NEAR : s.erratic ? SHORE_BOULDER_NEAR : s.solid ? Math.max(12, near) : near
+        // A small block is a few pixels sooner than a big one: its reaches shrink with its size
+        // (#821), so a talus fan of metre-wide wedges does not draw every one at its finest.
+        // A solid stone keeps its finest level, its collider, within 12 m whatever its size.
+        const size = Math.min(1, Math.max(SHORE_SMALL_REACH, s.radius / (s.kind ? SHORE_COBBLE_FULL_RADIUS : SHORE_FULL_RADIUS)))
+        const first = s.kind ? SHORE_COBBLE_NEAR * size : s.erratic ? SHORE_BOULDER_NEAR : s.solid ? Math.max(12, near * size) : near * size
         const hold = last === 0 ? (s.kind ? 2 : s.erratic ? 4 : 3) : 0
         const lod = d2 < (first + s.radius + hold) ** 2 ? 0
-          : s.kind || d2 < (mid + s.radius + (last === 1 ? 4 : 0)) ** 2 ? 1 : 2
+          : s.kind || d2 < (mid * size + s.radius + (last === 1 ? 4 : 0)) ** 2 ? 1 : 2
         previous[i] = lod
         const { mesh, ground, water } = levels[lod]
         const at = mesh.count++
@@ -196,7 +205,7 @@ export class ShoreBoulders {
   clear(): void {
     for (const batch of this.batches.values()) for (const { mesh } of batch.levels) {
       this.group.remove(mesh)
-      deferTextureDispose(mesh)
+      retire(mesh)
       deferTextureDispose(mesh.geometry)
     }
     this.batches.clear()

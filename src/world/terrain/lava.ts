@@ -55,6 +55,11 @@ export interface LavaPool {
   /** A landing basin that a continuous Archipelago cascade passes through on its way downhill (#571). */
   cascadeShelf?: true
   hotSpring?: boolean
+  /**
+   * Poured by the player (a pond, or the pool a player's river ends in, #542). Water like any other,
+   * but the world's own scenery is not laid out round it: the forest plants no lakeside grove there.
+   */
+  player?: true
   x: number
   z: number
   radius: number
@@ -128,6 +133,8 @@ export interface LavaRiver {
   seaMouth?: boolean
   /** True when this river joins a primary river as a tributary confluence (#569). */
   tributary?: boolean
+  /** Laid by the player's river brush (#542): laid again at every edit, so nothing keeps its ground for it. */
+  player?: true
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number }
 }
 
@@ -135,6 +142,17 @@ export interface LavaFeatures {
   lake: LavaLake | null
   rivers: LavaRiver[]
   pools: LavaPool[]
+  /**
+   * The world tile's size, m, set as generation ends (generate.ts). With it, lavaSurfaceAt finds
+   * water across the tile's edge: a pool or river whose water reaches past the edge is wet on both
+   * sides (#542). Absent: distances are taken as they are, as before.
+   */
+  size?: number
+}
+
+/** `d` the shortest way round a tile of `size` (half its size `half`); unchanged within half a tile. */
+function aroundTile(d: number, size: number, half: number): number {
+  return d > half || d < -half ? d - Math.round(d / size) * size : d
 }
 
 export type VentKind = 'flame' | 'embers' | 'smoke'
@@ -829,7 +847,8 @@ function carveRiverChannelV2(
   const n = data.resolution
   const half = data.size * 0.5
   const wetHalf = r.width * 0.5
-  const alpineBanks = data.settings.kind === KIND_ALPINE && (data.settings.alpineRevision ?? 0) >= 2
+  // Its own world setting: worlds made before it keep the banks they were made with.
+  const alpineBanks = data.settings.kind === KIND_ALPINE && (data.settings.alpineRevision ?? 0) >= 2 && data.settings.alpineRiverBanks === 1
   const bankCrestOuter = wetHalf + Math.max(5.5, cell * 1.45)
   const maxReach = bankCrestOuter + 28
   const bankSeed = subSeed(data.seed, 91)
@@ -1677,31 +1696,60 @@ export function lavaSurfaceAt(
 ): number {
   if (!Number.isFinite(x) || !Number.isFinite(z)) return fallback
   let y = fallback
+  // Across the tile's edge by the shortest way round (#542). Within half a tile of a centre
+  // nothing changes, so every query inside the tile near its water reads exactly as before.
+  const size = lava.size !== undefined && lava.size > 0 ? lava.size : 0
+  const half = size * 0.5
   const lake = lava.lake
-  if (lake && lake.surface > y && sq(x - lake.x) + sq(z - lake.z) < sq(lake.radius)) y = lake.surface
+  if (lake && lake.surface > y) {
+    const dx = size ? aroundTile(x - lake.x, size, half) : x - lake.x, dz = size ? aroundTile(z - lake.z, size, half) : z - lake.z
+    if (dx * dx + dz * dz < sq(lake.radius)) y = lake.surface
+  }
   const pools = lava.pools
   for (let i = 0; i < pools.length; i++) {
     const p = pools[i]
-    if (p.surface > y && sq(x - p.x) + sq(z - p.z) < sq(p.radius)) y = p.surface
+    if (!(p.surface > y)) continue
+    const dx = size ? aroundTile(x - p.x, size, half) : x - p.x, dz = size ? aroundTile(z - p.z, size, half) : z - p.z
+    if (dx * dx + dz * dz < sq(p.radius)) y = p.surface
   }
   const lavaRivers = lava.rivers
   for (let ri = 0; ri < lavaRivers.length; ri++) {
     const r = lavaRivers[ri]
     const source = r.source
-    if (source && source.surface > y && sq(x - source.x) + sq(z - source.z) < sq(source.radius)) y = source.surface
+    if (source && source.surface > y) {
+      const dx = size ? aroundTile(x - source.x, size, half) : x - source.x, dz = size ? aroundTile(z - source.z, size, half) : z - source.z
+      if (dx * dx + dz * dz < sq(source.radius)) y = source.surface
+    }
     const b = r.bounds
     const w = r.width * 0.5
-    if (x < b.minX - w || x > b.maxX + w || z < b.minZ - w || z > b.maxZ + w) continue
+    // A river whose line runs past the tile's edge is also looked for one tile over, where the
+    // query's image lies; a river inside the tile is looked at once, as before.
+    const reachX = size > 0 && (b.minX - w < -half || b.maxX + w > half) ? 1 : 0
+    const reachZ = size > 0 && (b.minZ - w < -half || b.maxZ + w > half) ? 1 : 0
+    for (let ix = -reachX; ix <= reachX; ix++) for (let iz = -reachZ; iz <= reachZ; iz++) {
+      const sy = riverSurfaceAt(r, ri, x + ix * size, z + iz * size, w, rivers, seatGround)
+      if (sy > y) y = sy
+    }
+  }
+  return y
+}
+
+/** One river's surface at (x, z), or -Infinity off it (lavaSurfaceAt's inner test, unchanged). */
+function riverSurfaceAt(r: LavaRiver, ri: number, x: number, z: number, w: number,
+  rivers: readonly (readonly { x: number; y: number; z: number }[])[] | undefined, seatGround: number | undefined): number {
+  let y = -Infinity
+  const b = r.bounds
+  if (x < b.minX - w || x > b.maxX + w || z < b.minZ - w || z > b.maxZ + w) return y
+  {
     if (rivers) {
       let sy = riverStripAt(rivers[ri], w, x, z)
       // (Never below the pool it feeds, which backs up into its mouth: falls.ts seatLevel.)
       if (seatGround !== undefined && sy > seatGround + RIVER_DRAPE_DEPTH) sy = Math.max(seatGround + RIVER_DRAPE_DEPTH, Math.min(sy, r.pool.surface))
-      if (sy > y) y = sy
-      continue
+      return sy
     }
     const index = compileRiverPoints(r.points)
     const segCount = index.segCount
-    if (segCount === 0) continue
+    if (segCount === 0) return y
     const topBounds = index.topBounds
     const subBounds = index.subBounds
     const segs = index.segs

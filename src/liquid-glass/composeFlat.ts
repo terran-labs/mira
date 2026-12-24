@@ -26,8 +26,11 @@ fn flatGlassBlendF16(resIn: vec3<f32>, bgIn: vec3<f32>, bodyIn: vec4<f32>, satIn
  * Lightweight Flat frost compositor for Android WebGPU: renders CSS Flat's blurred, saturated
  * backdrop + neutral tint fill + active white ring inside the WebGPU post pass so Chrome skips
  * its cross-API WebGPU -> Skia backdrop-filter texture copy (~2 to 3 ms per frame).
+ *
+ * `frost` is the share of blur, 0 to 1. At 0 it paints what CSS Flat paints without a backdrop filter:
+ * the same tint, outline and ring over the plain scene.
  */
-export function composeFlatGlass(original: N, glass: GlassSurfaces, blurred?: (uv: N) => N): N {
+export function composeFlatGlass(original: N, glass: GlassSurfaces, blurred?: (uv: N) => N, frost?: N): N {
   return Fn((_: unknown[], builder: N) => {
     const useF16 = useShaderF16(builder)
     if (useF16) enableF16(builder)
@@ -68,8 +71,11 @@ export function composeFlatGlass(original: N, glass: GlassSurfaces, blurred?: (u
               })
               const coverage = clamp(float(0.5).sub(distance.mul(pixelsPerPoint)), 0, 1).toVar()
               If(coverage.greaterThan(0.001), () => {
-                const bg = (blurred ? blurred(uvCur) : result.rgb).toVar()
-                const sat = glass.filters.element(i).y
+                const bg = result.rgb.toVar()
+                if (blurred && frost) If(frost.greaterThan(0.001), () => { bg.assign(mix(bg, blurred(uvCur), frost)) })
+                else if (blurred) bg.assign(blurred(uvCur))
+                const filterSat = glass.filters.element(i).y
+                const sat = frost ? mix(float(1), filterSat, frost) : filterSat
                 const body = glass.bodies.element(i)
                 const ringOn = presentation?.z ?? float(0)
                 if (useF16) {

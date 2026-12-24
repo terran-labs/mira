@@ -1,0 +1,530 @@
+"""nexus-queue.py: the queue of our work on Nexus.
+
+  add suite <commit>
+  add capture <commit> <name> [nexus-capture.sh options] -- '<capture command>'
+  add film ...          the same, for anything recorded in real time or with cinema.mjs. A capture whose
+                        command mentions cinema or a clip is a film without being told
+  add run <commit> <name> [--limit S] -- '<command that opens no browser>'
+  add cost <commit A> <commit B> [name] [nexus-cost.mjs options]
+  add rest <commit>
+        prints the job id. The commit must already be on Nexus (nexus-fetch.sh). A suite, capture,
+        film or run replaces an older waiting one of the same branch and name.
+  list                  every job in the order it will start, its state and its last line
+  wait <id>             return when that job is done, with its last lines
+  drop <id>             withdraw a job that has not started
+  first <id>            put a waiting job ahead of everything, with the release
+  next <id>             put a waiting job right behind the release's
+  urgent [add|remove <branch>...]  branches whose jobs go with the release, for a fault that is live
+  accept [add|remove <issue or job id>...]   the issues, or single jobs, that go before other work
+                        The coordinator keeps both lists. Without add or remove they are only shown
+  quiet off             removes a quiet time left by an older version. There are no quiet times any more:
+                        a cost run has the box to itself only for as long as it runs
+  work [--hours H] [--memory GiB]   run jobs for H hours (default 10), then finish what is running
+  drain                 the worker starts nothing more and ends with its last job. A new one may start at once
+
+Order: a release's suite and checks, then jobs marked next, then the rest, oldest first. A job for an issue named
+with accept counts as 30 minutes older than it is, so it goes ahead without ever holding an older job back for
+longer than that. A job's issue is the number in its name, or in its branch. A cost run keeps its place in
+that order like any other job. When its turn comes the worker starts nothing else, lets what is running finish,
+runs it alone and then goes on with the queue. It is cut off and put back when release work arrives. Its result
+ends with the load before and after, and says UNMEASURED when either was above the number of cores. It takes its
+turn only while the one-minute load is at or below the number of cores. Otherwise it stands aside, the line moves
+on, and it is tried again each time a later job ends. After an hour of standing aside it ends with the UNMEASURED
+line, so that whoever waits for it is woken and can decide.
+How many run at once is worked out before each start from what other people are using: see room().
+One file per job moves through ~/mira-queue/waiting, running and done. The result of job X is
+~/mira-queue/results/X.txt (the last lines) and X.tgz (everything it kept, for one transfer to the host)."""
+import fcntl, json, os, re, signal, subprocess, sys, tarfile, time
+from pathlib import Path
+
+HOME = Path.home()
+ROOT, RUNNER = HOME / 'mira-queue', HOME / 'mira-runner'
+WAITING, RUNNING, DONE, RESULTS = (ROOT / n for n in ('waiting', 'running', 'done', 'results'))
+LOCKS = HOME / 'mira-locks'  # the lane slots heavy.py hands out, one folder a lane
+SCRIPT = {'suite': 'nexus-suite.sh', 'capture': 'nexus-capture.sh', 'film': 'nexus-capture.sh', 'cost': 'nexus-cost.sh', 'rest': 'nexus-rest.sh', 'run': 'nexus-run.sh'}
+# A suite takes 5 cores with the 4 test workers it uses when fewer than 8 are idle; it takes 8 workers only when they are.
+# The most of each kind at once, what one takes at its busiest, and how long one usually runs.
+# Four captures: measured on 23 December 2026 (nexus-ladder.mjs) at Cinematic, 1920 x 1080. One or two run at 60
+# frames a second, four at 47 to 57 with pictures no further apart than two single captures are. At six the game
+# starts to lower its own quality, which would change what a capture shows. Four already fill the GPU.
+MOST = {'suite': 3, 'capture': 4, 'film': 1, 'run': 4, 'rest': 1, 'cost': 1}
+CORES = {'suite': 5, 'capture': 2, 'film': 3, 'run': 2, 'rest': 3, 'cost': 2}
+GIB = {'suite': 3.5, 'capture': 4.6, 'film': 4.6, 'run': 1.5, 'rest': 4, 'cost': 3.5}
+MINUTES = {'suite': 10, 'capture': 2.5, 'film': 6, 'run': 1.5, 'rest': 4, 'cost': 12}
+BESIDE_FILM = 2  # captures beside a film
+KEEP_FREE = 4  # idle cores we leave alone
+RUNS_PAST_HELD = 2  # so many at once may pass a bigger job that waits for room, or they would keep it waiting
+KEEP_FREE_RUN = 1  # beside a `run`: typechecks and named tests are small and somebody waits for each
+ASIDE_RETRY_S = float(os.environ.get('NEXUS_ASIDE_RETRY_S', 60))  # a cost run that stood aside is tried again this often, as well as whenever a job ends
+ASIDE_LIMIT_S = float(os.environ.get('NEXUS_ASIDE_LIMIT_S', 3600))  # after standing aside this long it ends as UNMEASURED, so its owner is woken
+HEAD_START_S = 1800  # how much later than another job an accepted one may come and still go first
+# Longer than the scripts' own limits, which stop the work itself; this one also covers a wait for a slot.
+LIMIT_S = {'suite': 2 * 3600, 'capture': 2 * 3600, 'film': 3 * 3600, 'cost': 3 * 3600, 'rest': 2 * 3600, 'run': 2 * 3600}
+
+
+def put(path, job):
+    draft = path.with_name(f'.{path.name}.{os.getpid()}')
+    draft.write_text(json.dumps(job, indent=1))
+    os.replace(draft, path)
+
+
+def jobs(folder):
+    found = []
+    for p in folder.glob('*.json'):
+        try:
+            found.append(json.loads(p.read_text()))
+        except FileNotFoundError:
+            pass  # it moved on while we were looking
+    return sorted(found, key=lambda j: j['added'])
+
+
+def git(*args):
+    r = subprocess.run(['git', '-C', str(HOME / 'mira'), *args], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ''
+
+
+def known(commit):
+    return git('rev-parse', '-q', '--verify', commit + '^{commit}') or sys.exit(f'{commit} is not on Nexus: ship it first (nexus-ship.sh on the host, then nexus-fetch.sh here)')
+
+
+def describe(job):
+    """Which branch and issue a job is for: the number in its name, else the branch its commit is the tip of."""
+    kind, args = job['type'], job['args']
+    refs = [r.removeprefix('origin/') for r in git('for-each-ref', '--points-at', args[0], '--format=%(refname:short)', 'refs/remotes').split()]
+    refs.sort(key=lambda r: not r.startswith('release/'))
+    job['branch'] = refs[0] if refs else None
+    name = args[2] if kind == 'cost' else args[1] if kind in ('capture', 'film', 'run') else ''
+    job['name'] = name
+    numbers = re.findall(r'(?<!\d)\d{3,4}(?!\d)', '' if re.match(r'\d{4}-\d{6}-', name) else name) or re.findall(r'(?<!\d)\d{3,4}(?!\d)', job['branch'] or '')
+    job['issues'] = numbers
+    return job
+
+
+def rank(job, accept):
+    """Where a job stands: (class, time), smallest first, and the word for it. An accepted issue is a head start
+    of HEAD_START_S and not a class of its own, so a job is never overtaken by one that came later than that."""
+    if job.get('first') or job.get('branch') in listed('urgent') or (job['type'] in ('suite', 'rest') and re.match(r'release/', job.get('branch') or '')):
+        return (0, job['added']), 'release'
+    if job.get('next'):
+        return (1, job['added']), 'next'
+    if {job['id'], *job.get('issues', ())} & accept:
+        return (2, job['added']), 'to accept'
+    return (2, job['added'] + HEAD_START_S), 'later'
+
+
+def listed(name):
+    try:
+        return set((ROOT / name).read_text().split())
+    except FileNotFoundError:
+        return set()
+
+
+def in_order():
+    accept = listed('accept')
+    ours = [j for j in jobs(WAITING) if 'type' in j]
+    return sorted(ours, key=lambda j: rank(j, accept)[0]), accept
+
+
+def kind_of(kind, args):
+    return 'film' if kind == 'capture' and re.search(r'cinema|clip|recordVideo', args[-1], re.I) else kind
+
+
+def add(kind, args):
+    commits = 2 if kind == 'cost' else 1
+    if kind not in SCRIPT or len(args) < commits:
+        sys.exit(__doc__)
+    if kind in ('capture', 'film', 'run') and ('--' not in args or args.index('--') != len(args) - 2):
+        sys.exit("a capture, film or run ends with: -- '<one quoted command>'")
+    if kind == 'suite' and len(args) != 1:
+        sys.exit('a suite takes the commit and nothing else')
+    for script in [b for a, b in zip(args, args[1:]) if a == '--with' and b.endswith(('.mjs', '.js', '.cjs'))]:
+        node = next(iter(sorted((HOME / 'toolchains').glob('node-*/bin/node'))), None)
+        bad = node and subprocess.run([str(node), '--check', script], capture_output=True, text=True)
+        if bad and bad.returncode:  # a typo costs a second here and a slot later
+            sys.exit(f'{script} does not parse, so nothing was added:\n{bad.stderr[:600]}')
+    args = [known(a) for a in args[:commits]] + args[commits:]
+    kind = kind_of(kind, args)
+    if kind == 'cost' and (len(args) == 2 or args[2].startswith('--')):
+        args.insert(2, 'pending')  # the output folder is named after the job
+    jid = time.strftime('%m%d-%H%M%S') + f'-{kind}-{args[0][:9]}'
+    n = 1
+    while any((d / f'{jid}.json').exists() for d in (WAITING, RUNNING, DONE)):
+        n += 1
+        jid = re.sub(r'(~\d+)?$', f'~{n}', jid, count=1)
+    job = describe({'id': jid, 'kind': 'v2', 'type': kind, 'args': args, 'added': time.time()})
+    for old in jobs(WAITING):
+        if old.get('type') != kind or not old.get('name', '') == job['name']:
+            continue
+        if old['args'] == args:
+            print(f"the same job is waiting already: {old['id']}", file=sys.stderr)
+            return print(old['id'])
+        if kind in ('capture', 'film', 'run', 'suite') and job['branch'] and old.get('branch') == job['branch']:
+            job.update({k: old[k] for k in ('added', 'first', 'next') if k in old})  # it keeps the older one's place
+            try:
+                os.rename(WAITING / f"{old['id']}.json", RUNNING / f"{old['id']}.json")
+            except FileNotFoundError:
+                continue  # it has just started
+            finish(old, None, 'replaced', f"NEXUS REPLACED {old['id']} by the newer {jid}")
+            print(f"replaces the older waiting {old['id']}", file=sys.stderr)
+    if kind == 'cost' and args[2] == 'pending':
+        args[2] = jid
+    put(WAITING / f'{jid}.json', job)
+    print(jid)
+
+
+def last_line(j):
+    log = RESULTS / f"{j['id']}.txt"
+    lines = log.read_text(errors='replace').strip().splitlines() if log.exists() else []
+    last = [l for l in lines if l.startswith('NEXUS ')][-1:] or lines[-2:-1]
+    return last[0][:150] if last else ''
+
+
+def show():
+    order, accept = in_order()
+    for j in jobs(DONE)[-40:]:
+        print(f"done     {j['id']}  rc={j.get('rc')}  {last_line(j)}")
+    for j in jobs(RUNNING):
+        print(f"running  {j['id']}  {j.get('name', '')}  {(time.time() - j['started']) / 60:.0f} min" if 'started' in j else f"running  {j['id']}")
+    for i, j in enumerate(order, 1):
+        print(f"waiting  {j['id']}  {i}. {rank(j, accept)[1]}{', alone' if j['type'] == 'cost' else ''}{', aside since ' + time.strftime('%H:%M', time.localtime(j['aside_since'])) if j.get('aside_since') else ''}  {j.get('name', '') or j.get('branch') or ''}")
+    left = {k: sum(j['type'] == k for j in order) for k in MOST}
+    minutes = max([left[k] * MINUTES[k] / MOST[k] for k in ('suite', 'capture', 'film', 'run', 'rest')]) + left['cost'] * MINUTES['cost'] if order else 0
+    print(f"{len(order)} waiting ({', '.join(f'{n} {k}' for k, n in left.items() if n)}), about {minutes:.0f} minutes if other people leave us the room")
+
+
+def load_now():
+    """The one-minute load. In the queue's own tests NEXUS_LOAD_FOR_TEST stands in for it: a number, or a file that holds one."""
+    given = os.environ.get('NEXUS_LOAD_FOR_TEST')
+    if not given:
+        return os.getloadavg()[0]
+    return float(Path(given).read_text() if os.path.isfile(given) else given)
+
+
+def outside():
+    """Lane slots held or waited for by a live job that no queue job started, as 'lane pid command' lines.
+
+    The scripts refuse a direct call, so this finds one only if somebody set the queue's mark by hand or an older
+    script is still running. A cost run treats each as a job ahead of it: nexus-alone.py would wait for it with the
+    whole queue held, and its measurement would be taken beside it."""
+    ours = {j.get('pid') for j in jobs(RUNNING)}
+    found = []
+    for path in sorted(LOCKS.glob('*/slot-*.owner')) + sorted(LOCKS.glob('*/waiting-*')):
+        try:
+            words = path.read_text().split()
+            pid = int(words[0])
+            if pid in ours or os.getpgid(pid) in ours:
+                continue
+        except (OSError, ValueError, IndexError):
+            continue  # no such process any more, or a file being written
+        found.append(f"{path.parent.name} {pid} {' '.join(words[2:])[:120]}")
+    return found
+
+
+def load_note(job, text):
+    """The last line of a cost run's result: the one-minute load when it got the box to itself (nexus-alone.py
+    says it) and when it ended (the worker reads it). A frame cost taken while either was above the number of
+    cores is not a measurement, and neither is one that never got the box."""
+    began = re.findall(r'nothing else of ours is running, load ([\d.]+)', text)
+    after, cores = job.get('load_after'), os.cpu_count()
+    if not began or after is None:
+        job['unmeasured'] = True
+        return 'NEXUS COST LOAD not recorded, it did not run to its end alone: UNMEASURED'
+    before = float(began[-1])
+    job.update(load_before=before, unmeasured=max(before, after) > cores)
+    verdict = f'UNMEASURED, the load was above the {cores} cores' if job['unmeasured'] else 'measured'
+    return f'NEXUS COST LOAD before={before:.1f} after={after:.1f} cores={cores}: {verdict}'
+
+
+def finish(job, log, rc, note=''):
+    job.update(rc=rc, finished=time.time())
+    text = Path(log).read_text(errors='replace') if log and Path(log).exists() else note
+    if job.get('type') == 'cost' and log:
+        text = text.rstrip('\n') + '\n' + load_note(job, text) + '\n'
+    # What to send home: the log, and the folder the capture or cost run says it wrote.
+    kept = re.findall(r'^NEXUS (?:CAPTURE|COST) .*out=(\S+)$', text, re.M)
+    with tarfile.open(RESULTS / f"{job['id']}.part", 'w:gz') as tar:
+        if log and text:
+            tar.add(log, arcname='log.txt')
+        for folder in kept[-1:]:
+            if Path(folder).is_dir():
+                tar.add(folder, arcname='out')
+    os.replace(RESULTS / f"{job['id']}.part", RESULTS / f"{job['id']}.tgz")
+    (RESULTS / f"{job['id']}.txt").write_text('\n'.join(text.strip().splitlines()[-40:] + [f"rc={rc}"]) + '\n')
+    put(DONE / f"{job['id']}.json", job)
+    (RUNNING / f"{job['id']}.json").unlink(missing_ok=True)
+    print(f"[queue {time.strftime('%H:%M:%S')}] {job['id']} ended rc={rc}", flush=True, file=sys.stderr if rc == 'replaced' else sys.stdout)
+
+
+class Box:
+    """What the box has left: idle cores, and how much of the GPU other people use, over the last ten seconds."""
+
+    def __init__(self):
+        self.idle, self.gpu, self.last = 0.0, 0.0, None
+        self.look()
+
+    def gpu_time(self):
+        """GPU time so far of each process that is not ours, in ns. It counts work that comes in bursts."""
+        me, sums = os.getuid(), {}
+        owner = dict(l.split()[:2] for l in subprocess.run(['ps', '-Ao', 'pid=,uid='], capture_output=True, text=True).stdout.splitlines())
+        text = subprocess.run(['ioreg', '-r', '-c', 'AGXDeviceUserClient', '-l', '-w', '0'], capture_output=True, text=True).stdout
+        for block in text.split('+-o ')[1:]:
+            who = re.search(r'"IOUserClientCreator" = "pid (\d+)', block)
+            if who and owner.get(who[1]) != str(me):
+                sums[who[1]] = sums.get(who[1], 0) + sum(map(int, re.findall(r'"accumulatedGPUTime"=(\d+)', block)))
+        return time.time(), sums
+
+    def look(self):
+        if self.last and time.time() - self.last[0] < 10:
+            return
+        rows = subprocess.run(['iostat', '-n', '0', '-c', '2', '-w', '3'], capture_output=True, text=True).stdout.split('\n')
+        self.idle = float(rows[3].split()[2]) / 100 * os.cpu_count()  # us sy id: the second row covers these three seconds
+        before, self.last = self.last, self.gpu_time()
+        if before:
+            self.gpu = sum(max(0, v - before[1].get(p, 0)) for p, v in self.last[1].items()) / 1e7 / (self.last[0] - before[0])
+
+
+def room(kind, live, fresh, box, memory):
+    """'yes' when one more job of this kind fits now beside the kinds in `live`, 'enough' when there are as many
+    of its kind as may run together, 'full' when the box has too little left. `fresh` are those started so
+    recently that the idle cores do not show them yet."""
+    n = live.count
+    if n('cost'):
+        return 'enough'
+    # Four captures fill the GPU, so make room as soon as somebody else draws.
+    captures = MOST['capture'] if box.gpu < 10 else 3 if box.gpu < 40 else 2 if box.gpu < 70 else 1
+    if kind == 'film' and (n('capture') > BESIDE_FILM or box.gpu >= 40):
+        return 'enough'
+    most = min(captures, BESIDE_FILM) if kind == 'capture' and n('film') else captures if kind == 'capture' else MOST[kind]
+    if n(kind) >= most:
+        return 'enough'
+    if sum(GIB[k] for k in live) + GIB[kind] > memory:
+        return 'full'
+    if not live:
+        return 'yes'  # one job always runs, however busy the box
+    return 'yes' if CORES[kind] + sum(CORES[k] for k in fresh) + (KEEP_FREE_RUN if kind == 'run' else KEEP_FREE) <= box.idle else 'full'
+
+
+def orphans(seen):
+    """Settle jobs whose worker died: note the result of one that ended, put one that was cut off back in the
+    line once, and leave one that still runs alone. `seen` holds when each was first found without a worker."""
+    table = dict(l.strip().split(None, 1) for l in subprocess.run(['ps', '-U', str(os.getuid()), '-o', 'pid=,args=', '-ww'], capture_output=True, text=True).stdout.splitlines() if ' ' in l.strip())
+    for j in jobs(RUNNING):
+        jid = j['id']
+        kind = j.get('type') or kind_of(j['kind'], j['args'])
+        call = ' '.join([SCRIPT[kind], *j['args'][:1 if kind in ('suite', 'rest') else 2]])
+        going = call in table.get(str(j['pid']), '') if 'pid' in j else any(call in a for a in table.values())
+        if ('worker' in j and 'nexus-queue.py' in table.get(str(j['worker']), '')) or going:
+            seen.pop(jid, None)
+            continue
+        if time.time() - seen.setdefault(jid, time.time()) < 15:
+            continue  # look twice, so a job on its way from one folder to the next is not taken for a lost one
+        del seen[jid]
+        log = RESULTS / f'{jid}.log'
+        ended = re.findall(r'^NEXUS (?:SUITE (PASS|FAIL)|CAPTURE .*?rc=(\d+)|COST rc=(\d+))', log.read_text(errors='replace') if log.exists() else '', re.M)
+        if ended:
+            verdict, *codes = ended[-1]
+            finish(j, log, int(''.join(codes)) if not verdict else 0 if verdict == 'PASS' else 1)
+        elif j.get('again'):
+            finish(j, log, 'interrupted')
+        else:
+            for k in ('worker', 'pid', 'started'):
+                j.pop(k, None)
+            job = describe({**j, 'kind': 'v2', 'type': kind, 'again': True})
+            put(WAITING / f'{jid}.json', job)
+            (RUNNING / f'{jid}.json').unlink(missing_ok=True)
+            print(f"[queue {time.strftime('%H:%M:%S')}] {jid} was cut off with its worker and waits again", flush=True)
+
+
+def work(hours, memory):
+    lock = open(ROOT / 'worker-3.lock', 'a+')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit('a worker is already running this queue')
+    lock.truncate(0)
+    lock.write(str(os.getpid()))
+    lock.flush()
+    drain = ROOT / f'drain-{os.getpid()}'
+    stopping, lost, looked = [], {}, 0
+    aside, ended = {}, 0  # cost runs that stood aside, and how many of our jobs have ended
+    for s in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(s, lambda sig, _f: stopping.append(sig))
+    until, live, box = time.time() + hours * 3600, {}, Box()
+    print(f'[queue {time.strftime("%H:%M:%S")}] worker {os.getpid()} until {time.strftime("%H:%M", time.localtime(until))}, {memory} GiB', flush=True)
+    while True:
+        for jid, (job, child, log, began) in list(live.items()):
+            late = time.time() - began > LIMIT_S[job['type']]
+            if child.poll() is None and (late or stopping):
+                os.killpg(child.pid, signal.SIGTERM)
+                try:
+                    child.wait(timeout=40)
+                except subprocess.TimeoutExpired:
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.wait()
+            if child.poll() is not None:
+                if job['type'] == 'cost' and not late and not stopping:
+                    job['load_after'] = load_now()  # within two seconds of its end
+                finish(job, log, 'time limit' if late else child.returncode)
+                del live[jid]
+                ended += 1
+        ending = time.time() > until or drain.exists()
+        if ending and lock:
+            lock.close()  # the next worker may start while this one finishes its jobs
+            lock = None
+        if stopping or (ending and not live):
+            break
+        if not ending and time.time() - looked > 10:
+            orphans(lost)
+            looked = time.time()
+        if not ending:
+            box.look()
+            now = [j for j in jobs(RUNNING) if 'type' in j]  # another worker's too, while it finishes
+            kinds, fresh = [j['type'] for j in now], [j['type'] for j in now if time.time() - j.get('started', 0) < 25]
+            started, held = 0, False
+            order, accept = in_order()
+            release = [j for j in order if rank(j, accept)[0][0] == 0]
+            for jid, (job, child, log, _) in list(live.items()):
+                if job['type'] == 'cost' and release:  # a release does not wait for a measurement: it runs again later
+                    os.killpg(child.pid, signal.SIGTERM)
+                    try:
+                        child.wait(timeout=40)
+                    except subprocess.TimeoutExpired:  # the release does not wait for a job that ignores the request
+                        os.killpg(child.pid, signal.SIGKILL)
+                        child.wait()
+                    del live[jid]
+                    put(WAITING / f'{jid}.json', {k: v for k, v in job.items() if k not in ('worker', 'pid', 'started')})
+                    (RUNNING / f'{jid}.json').unlink(missing_ok=True)
+                    kinds.remove('cost')
+                    print(f"[queue {time.strftime('%H:%M:%S')}] {jid} was cut off for {release[0]['id']} and waits again", flush=True)
+            ahead = False  # does a job that goes before this one still wait?
+            for job in order:
+                kind = job['type']
+                if held and (kind != 'run' or kinds.count('run') >= RUNS_PAST_HELD):
+                    ahead = True
+                    continue
+                if started >= 2:
+                    break  # two at a time, then look again at what the box has left
+                if kind == 'cost':
+                    # Its turn has come when nothing that goes before it still waits. From then on nothing else starts:
+                    # what is running finishes, the cost run goes alone, and the queue goes on when it ends. No clock is
+                    # involved, so it holds other work back for its own length and no longer. nexus-alone.py then closes
+                    # the lanes, and a suite that had started but not yet taken its slot would be shut out until the
+                    # measurement ends, which is why nothing of ours may be running when it starts.
+                    jid = job['id']
+                    if isinstance(aside.get(jid), tuple) and aside[jid][0] == ended and time.time() < aside[jid][1]:
+                        continue  # it stood aside, and no job of ours has ended since
+                    if ahead:
+                        continue
+                    beside = outside()
+                    if beside:
+                        if aside.get(jid) != 'outside':
+                            print(f"[queue {time.strftime('%H:%M:%S')}] {jid} waits for a job that did not come through the queue: {'; '.join(beside)}", flush=True)
+                        aside[jid] = 'outside'
+                        continue
+                    if aside.get(jid) == 'outside':
+                        del aside[jid]
+                    # A frame cost taken above the core count is not a measurement, so it does not take the box for
+                    # one: twelve minutes of a thirty deep line for a line that says UNMEASURED. It is asked here, at
+                    # its turn, before the queue is held for it, and again at the moment it would start.
+                    load = load_now()
+                    if load > os.cpu_count():
+                        since = job.setdefault('aside_since', time.time())
+                        try:
+                            if time.time() - since > ASIDE_LIMIT_S:
+                                os.rename(WAITING / f'{jid}.json', RUNNING / f'{jid}.json')
+                                job['unmeasured'] = True
+                                finish(job, None, 'unmeasured', f'NEXUS COST LOAD it stood aside for {ASIDE_LIMIT_S / 60:.0f} minutes and the load stayed above the {os.cpu_count()} cores (now {load:.0f}): UNMEASURED')
+                                continue
+                            if (WAITING / f'{jid}.json').exists():
+                                put(WAITING / f'{jid}.json', job)
+                        except FileNotFoundError:
+                            continue  # dropped a moment ago
+                        if jid not in aside:
+                            print(f"[queue {time.strftime('%H:%M:%S')}] {jid} stands aside: load {load:.0f} on {os.cpu_count()} cores, so it would not be a measurement", flush=True)
+                        # Tried again when a job this worker started ends, and every ASIDE_RETRY_S besides, which covers
+                        # an empty line and jobs that another worker is finishing.
+                        aside[jid] = (ended, time.time() + ASIDE_RETRY_S)
+                        continue
+                    if kinds:
+                        break
+                    aside.pop(jid, None)
+                else:
+                    fits = room(kind, kinds, fresh, box, memory)
+                    if fits == 'full' and rank(job, accept)[0][0] == 0 and kinds.count(kind) < MOST[kind]:
+                        fits = 'yes'  # a release does not wait for idle cores
+                    if fits == 'full' and time.time() - job['added'] > 600:
+                        held = kind != 'run'  # it has waited long enough: only a `run` slips in front of it now
+                        ahead = True
+                        continue
+                    if fits != 'yes':
+                        ahead = True
+                        continue
+                try:
+                    os.rename(WAITING / f"{job['id']}.json", RUNNING / f"{job['id']}.json")
+                except FileNotFoundError:
+                    continue  # dropped a moment ago
+                job.pop('aside_since', None)
+                job.update(started=time.time(), worker=os.getpid())
+                put(RUNNING / f"{job['id']}.json", job)
+                log = RESULTS / f"{job['id']}.log"
+                with open(log, 'w') as out:
+                    child = subprocess.Popen(['bash', str(RUNNER / SCRIPT[kind]), *job['args']], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
+                                             env={**os.environ, 'NEXUS_QUEUE_JOB': job['id'], 'MIRA_HEAVY_PRIORITY': '1' if rank(job, accept)[0][0] == 0 else '0'})  # first in line for a slot too
+                job['pid'] = child.pid
+                put(RUNNING / f"{job['id']}.json", job)
+                live[job['id']] = (job, child, log, time.time())
+                kinds.append(kind)
+                fresh.append(kind)
+                started += 1
+                print(f"[queue {time.strftime('%H:%M:%S')}] {job['id']} {job.get('name', '')} started, pid {child.pid}, beside {len(kinds) - 1}, {box.idle:.0f} cores idle, other people use {box.gpu:.0f}% of the GPU, load {os.getloadavg()[0]:.0f}", flush=True)
+                if kind == 'cost':
+                    break
+        time.sleep(2)
+    drain.unlink(missing_ok=True)
+
+
+for folder in (WAITING, RUNNING, DONE, RESULTS):
+    folder.mkdir(parents=True, exist_ok=True)
+what, rest = (sys.argv[1] if len(sys.argv) > 1 else ''), sys.argv[2:]
+if what == 'add' and rest:
+    add(rest[0], rest[1:])
+elif what == 'list':
+    show()
+elif what == 'wait' and rest:
+    while not (DONE / f'{rest[0]}.json').exists():
+        if not any((d / f'{rest[0]}.json').exists() for d in (WAITING, RUNNING, DONE)):
+            sys.exit(f'no job {rest[0]}')
+        time.sleep(2)
+    print((RESULTS / f'{rest[0]}.txt').read_text(), end='')
+elif what == 'drop' and rest:
+    (WAITING / f'{rest[0]}.json').unlink()
+    print(f'{rest[0]} withdrawn')
+elif what in ('first', 'next') and rest:
+    job = json.loads((WAITING / f'{rest[0]}.json').read_text())
+    put(WAITING / f'{rest[0]}.json', {**job, what: True})
+    print(f'{rest[0]} goes {what}')
+elif what in ('accept', 'urgent'):
+    if rest:  # by name, so that nobody clears the coordinator's list while adding to it
+        if rest[0] not in ('add', 'remove') or len(rest) < 2:
+            sys.exit(f'the coordinator keeps this list: {what} add <...>, {what} remove <...>, or {what} alone to see it')
+        given = {r.lstrip('#') for r in rest[1:]}
+        now = listed(what) | given if rest[0] == 'add' else listed(what) - given
+        (ROOT / what).write_text(' '.join(sorted(now)) + '\n')
+    print(f'{what}:', ' '.join(sorted(listed(what))) or 'none')
+elif what == 'adopt':  # once: hand the jobs a worker of the first version has not started to this one
+    for j in jobs(WAITING):
+        if 'type' not in j:
+            kind = kind_of(j['kind'], j['args'])
+            put(WAITING / f"{j['id']}.json", describe({**j, 'kind': 'v2', 'type': kind}))
+elif what == 'quiet':
+    if rest and rest != ['off']:
+        sys.exit('there are no quiet times any more: a cost run takes its turn like any other job and has the box to itself only while it runs')
+    (ROOT / 'quiet').unlink(missing_ok=True)  # one left by an older version
+    print('no quiet time is set, and none can be')
+elif what == 'drain':
+    (ROOT / f"drain-{(ROOT / 'worker-3.lock').read_text().strip()}").touch()
+elif what == 'work':
+    opts = dict(zip(rest[::2], rest[1::2]))
+    work(float(opts.get('--hours', 10)), float(opts.get('--memory', 32)))
+else:
+    sys.exit(__doc__)

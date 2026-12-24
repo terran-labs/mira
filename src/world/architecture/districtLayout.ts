@@ -15,7 +15,8 @@ interface DistrictShape {
   readonly satellites: readonly (-1 | 1)[]
 }
 
-const SHAPES: Record<DistrictStyle, DistrictShape> = {
+/** The harbour's crescent is its whole road plan, so it takes no outer district. */
+const SHAPES: Record<Exclude<DistrictStyle, 'tropic-harbour'>, DistrictShape> = {
   'arrival-court': { form: 'crescent', reach: 38, spread: 31, lift: 6, satellites: [1] },
   'mire-spire-atrium': { form: 'fold', reach: 48, spread: 29, lift: 6.0, satellites: [-1] },
   'geodesic-overpass': { form: 'oval', reach: 46, spread: 37, lift: 9, satellites: [-1, 1] },
@@ -24,6 +25,8 @@ const SHAPES: Record<DistrictStyle, DistrictShape> = {
   'celestial-onion-citadel': { form: 'oval', reach: 44, spread: 49, lift: 8, satellites: [1] },
   'oasis-colonnade-bridge': { form: 'crescent', reach: 57, spread: 24, lift: 5, satellites: [-1, 1] },
   'star-pavilion-biosphere': { form: 'fold', reach: 53, spread: 28, lift: 6.2, satellites: [1] },
+  'ares-railhead': { form: 'crescent', reach: 44, spread: 33, lift: 6.4, satellites: [1] },
+  'shard-crown': { form: 'crescent', reach: 44, spread: 33, lift: 6.4, satellites: [1] },
 }
 
 const HALF_WIDTH = 5.8
@@ -88,6 +91,8 @@ function solidFootprint(p: ArchPrimitive): { x: number; z: number; r: number } |
       return { x: p.x, z: p.z, r: p.baseRadius + Math.hypot(p.leanX ?? 0, p.leanZ ?? 0) + 1 }
     case 'minaret':
       return { x: p.x, z: p.z, r: p.baseRadius * 2.4 }
+    case 'shard':
+      return { x: p.x, z: p.z, r: p.width * 0.5 + 1 }
     default:
       return undefined
   }
@@ -195,6 +200,7 @@ export function withSpaceBaseDistrict(
   style: DistrictStyle = plan.archetype,
   terrainY?: (x: number, z: number) => number,
 ): SpaceBasePlan {
+  if (style === 'tropic-harbour') return plan
   const shape = SHAPES[style]
   const next = archRng(plan.seed ^ 0x32bdf65)
   const reach = coreReach(plan)
@@ -407,6 +413,7 @@ export function fitSpaceBaseDistrict(
   style: DistrictStyle,
   terrainY: (x: number, z: number) => number,
 ): SpaceBasePlan | null {
+  if (style === 'tropic-harbour') return core
   const nominal = withSpaceBaseDistrict(core, style)
   const fitted = withSpaceBaseDistrict(core, style, terrainY)
   const approach = fitted.primitives.slice(core.primitives.length).find(p => p.kind === 'ramp')

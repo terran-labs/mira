@@ -45,14 +45,15 @@ import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { markRange } from '../../fx/updateRanges'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
-import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
 import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, setTint, unit } from './flora'
-import { lavaSurfaceAt } from './lava'
+import { lavaSurfaceAt, riverStripAt } from './lava'
+import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
 import { KIND_VOLCANIC } from './settings'
-import { waterRiverLines } from '../water/falls'
+import { RIVER_WIDEN, waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
 import { hash2, phash2, pperlin, smoothstep, subSeed } from './noise'
 import { ZONE_WIND, zoneTop } from './elevationZones'
@@ -93,6 +94,7 @@ import {
 import { FireflyScare, applyFireflyParams, fireflies, fireflyMaterial } from './fireflies'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { onCaptureClock } from '../../core/clock'
+import { floraAt, type FloraHere } from './scatter'
 export const groundCover = terrainGroundCover
 
 export const groundCoverShade = defineParam({
@@ -615,7 +617,13 @@ class Batch {
 
   constructor(shape: THREE.BufferGeometry, readonly room: number, material: THREE.Material) {
     const count = room
-    const g = shape as THREE.InstancedBufferGeometry
+    // The batch's own geometry over the shape's vertices. Two layers may draw one shape (the ferns
+    // on the bank and at the waterline): written on the shape itself, one layer's plants and count
+    // replaced the other's, and the ferns blinked out and back as the player drove (#1007).
+    const g = new THREE.InstancedBufferGeometry()
+    g.name = shape.name
+    g.setIndex(shape.index)
+    for (const [name, attribute] of Object.entries(shape.attributes)) g.setAttribute(name, attribute)
     g.instanceCount = 0
     this.geometry = g
     this.originArr = new Float32Array(count * 3)
@@ -740,6 +748,8 @@ const PLANT_FLOATS = 16
 /** Floats per shape vertex in the merged shape buffer: position, colour and aShape, a vec4 each. */
 const SHAPE_FLOATS = 12
 
+export interface CoverEntry { batch: Batch; shape: THREE.BufferGeometry; reach: number; nightFloor?: boolean }
+
 /**
  * Every plant batch of a world in one draw call instead of one per shape: 12 to 17 draws a frame
  * on the cover's worlds, each costing about 0.2 ms on a phone GPU (measured on a Pixel 11 Pro).
@@ -769,7 +779,7 @@ const SHAPE_FLOATS = 12
 export class MergedCover {
   readonly mesh: THREE.Mesh
   private readonly geometry = new THREE.BufferGeometry()
-  private readonly batches: Batch[]
+  private batches: Batch[] = []
   private readonly plantAt: Int32Array
   private readonly verts: Int32Array
   private readonly shapeAt: Int32Array
@@ -795,13 +805,12 @@ export class MergedCover {
   private readonly counts = new Int32Array(KEYS)
   private readonly scratch: Float32Array
 
-  constructor(entries: readonly { batch: Batch; shape: THREE.BufferGeometry; reach: number; nightFloor?: boolean }[], look: TerrainMaterial | null, coverMap: THREE.Texture | null, private readonly camera: THREE.Camera) {
+  constructor(entries: readonly CoverEntry[], look: TerrainMaterial | null, coverMap: THREE.Texture | null, private readonly camera: THREE.Camera) {
     if (entries.length * 2 > MAX_COVER_ROWS) throw new Error(`a world's cover has ${entries.length} shapes; one draw holds ${MAX_COVER_ROWS >> 1}`)
     const n = entries.length
-    this.batches = entries.map((e) => e.batch)
     this.plantAt = new Int32Array(n); this.verts = new Int32Array(n); this.shapeAt = new Int32Array(n)
-    this.reaches = Float64Array.from(entries, (e) => e.reach)
-    this.nightFloor = Uint8Array.from(entries, (e) => e.nightFloor ? 1 : 0)
+    this.reaches = new Float64Array(n)
+    this.nightFloor = new Uint8Array(n)
     this.centre = new Float64Array(n * 2); this.farR = new Float64Array(n)
     this.keyStart = new Int32Array(n * (KEYS + 1))
     this.keyLow = new Float32Array(n * KEYS); this.keyHigh = new Float32Array(n * KEYS)
@@ -819,18 +828,8 @@ export class MergedCover {
     this.plants.setUsage(THREE.StreamDrawUsage)
     // Shapes: each vertex's position, colour and aShape, as the batch's draw reads them (a
     // missing attribute reads as zero there too), indexed shapes written out triangle by triangle.
-    const shapeArr = new Float32Array(Math.max(1, shapeVerts) * SHAPE_FLOATS)
-    for (let i = 0; i < n; i++) {
-      const g = entries[i].shape, index = g.index
-      const pos = g.getAttribute('position'), col = g.getAttribute('color'), sh = g.getAttribute('aShape')
-      for (let v = 0; v < this.verts[i]; v++) {
-        const src = index ? index.getX(v) : v, o = (this.shapeAt[i] + v) * SHAPE_FLOATS
-        shapeArr[o] = pos.getX(src); shapeArr[o + 1] = pos.getY(src); shapeArr[o + 2] = pos.getZ(src)
-        if (col) { shapeArr[o + 4] = col.getX(src); shapeArr[o + 5] = col.getY(src); shapeArr[o + 6] = col.getZ(src); if (col.itemSize > 3) shapeArr[o + 7] = col.getW(src) }
-        if (sh) { shapeArr[o + 8] = sh.getX(src); shapeArr[o + 9] = sh.getY(src); shapeArr[o + 10] = sh.getZ(src); shapeArr[o + 11] = sh.getW(src) }
-      }
-    }
-    this.shapes = new THREE.StorageBufferAttribute(shapeArr, 4)
+    this.shapes = new THREE.StorageBufferAttribute(new Float32Array(Math.max(1, shapeVerts) * SHAPE_FLOATS), 4)
+    this.fill(entries)
     // Rows: (first vertex, first plant, vertices per plant, first shape vertex); unused rows
     // start past any vertex. Reach rows: the row's layer's reach terms, as attributeInputs makes them.
     this.rows = Array.from({ length: MAX_COVER_ROWS }, () => new THREE.Vector4(1e9, 0, 1, 0))
@@ -892,7 +891,40 @@ export class MergedCover {
     this.mesh.matrixWorld.copy(this.mesh.matrix)
     // Laid out for the camera that draws it, just before it does.
     this.mesh.onBeforeRender = (_renderer, _scene, camera) => this.layOut(camera)
-    for (let i = 0; i < n; i++) this.batches[i].merged = (batch) => this.take(i, batch)
+  }
+
+  /** Draw these batches, and write out their shapes. */
+  private fill(entries: readonly CoverEntry[]): void {
+    this.batches = entries.map((e) => e.batch)
+    const shapeArr = this.shapes.array as Float32Array
+    shapeArr.fill(0)
+    entries.forEach(({ batch, shape: g, reach, nightFloor }, i) => {
+      this.reaches[i] = reach
+      this.nightFloor[i] = nightFloor ? 1 : 0
+      batch.merged = (b) => this.take(i, b)
+      const index = g.index, pos = g.getAttribute('position'), col = g.getAttribute('color'), sh = g.getAttribute('aShape')
+      for (let v = 0; v < this.verts[i]; v++) {
+        const src = index ? index.getX(v) : v, o = (this.shapeAt[i] + v) * SHAPE_FLOATS
+        shapeArr[o] = pos.getX(src); shapeArr[o + 1] = pos.getY(src); shapeArr[o + 2] = pos.getZ(src)
+        if (col) { shapeArr[o + 4] = col.getX(src); shapeArr[o + 5] = col.getY(src); shapeArr[o + 6] = col.getZ(src); if (col.itemSize > 3) shapeArr[o + 7] = col.getW(src) }
+        if (sh) { shapeArr[o + 8] = sh.getX(src); shapeArr[o + 9] = sh.getY(src); shapeArr[o + 10] = sh.getZ(src); shapeArr[o + 11] = sh.getW(src) }
+      }
+    })
+    this.shapes.needsUpdate = true
+  }
+
+  /**
+   * Take over the cover of the same world after a brush stroke (#542): the same layers planted
+   * afresh. The buffers and the material stay, so no program is built while somebody is playing.
+   * False, and nothing changed, when these batches would not fit where the last ones were.
+   */
+  adopt(entries: readonly CoverEntry[]): boolean {
+    if (entries.length !== this.batches.length) return false
+    if (!entries.every(({ batch, shape: g }, i) => batch.room === this.batches[i].room && (g.index ? g.index.count : g.getAttribute('position').count) === this.verts[i])) return false
+    for (const b of this.batches) b.merged = null
+    this.keyStart.fill(0)
+    this.fill(entries)
+    return true
   }
 
   /**
@@ -1101,6 +1133,8 @@ class Layer {
   private readonly cellX: Int32Array
   private readonly cellZ: Int32Array
   private readonly plant: Plant = { scale: 0, r: 1, g: 1, b: 1, lx: 0, lz: 0, shape: 0 }
+  /** The painted flora or clear stamp over the cell being grown (scatter.ts floraAt). */
+  private readonly floraHere: FloraHere = { clear: false, extra: 0 }
   private readonly ground: Ground = {
     x: 0, z: 0, y: 0, patch: 0, region: 0, rock: 0, flow: 0, clumpD: 0, clump: 0, outX: 0, outZ: 0, treeLine: 0, pocket: 0,
   }
@@ -2125,6 +2159,20 @@ class Layer {
     // right down to `body.elevation + dryMargin` (+0.05 m for edge, +0.16 m for sward/grass) with zero submersion.
     const waterMargin = this.multiLake ? dryMargin : 0.3
     if (this.hasNearLava && lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - waterMargin) return false
+    // Keep every planted species back from damp gravel, including flowers and scatter.
+    if (this.nearRivers.length && rivers && data.settings.kind !== KIND_VOLCANIC && !this.spec.motes) {
+      for (let i = 0; i < rivers.length; i++) {
+        const { width, bounds } = data.lava.rivers[i]
+        const near = width * 0.5 + RIVER_MARGIN, half = near + RIVER_WIDEN
+        // The image of this spot nearest the river: its bank may lie across the world's seam.
+        const rx = nearestImage(wx, (bounds.minX + bounds.maxX) * 0.5, worldSize)
+        const rz = nearestImage(wz, (bounds.minZ + bounds.maxZ) * 0.5, worldSize)
+        if (rx < bounds.minX - half || rx > bounds.maxX + half || rz < bounds.minZ - half || rz > bounds.maxZ + half) continue
+        if (riverStripAt(rivers[i], near, rx, rz) >= y - BANK_RISE) return false
+        // The water may run on to the bank of a wider channel: nothing grows on ground under it.
+        if (riverStripAt(rivers[i], half, rx, rz) >= y + 0.1) return false
+      }
+    }
     // The hot margin beside lava grows nothing (issue 401, lavaBanks.ts): its edge is ragged over
     // a few metres and thinned plant by plant, so the bare ground has no drawn outline.
     // (Motes are the embers in the air there: they stay.)
@@ -2163,6 +2211,18 @@ class Layer {
     let rootCover = 0
     if (this.rootCover) rootCover = this.rootCover(g, h, p)
     else this.spec.grow(g, h, p)
+    // Painted by hand (#542, scatter.ts): a clear stamp grows nothing here; a flora stamp gives the
+    // cell a few more tries at this planet's own rules, so its own plants come up, only more of them.
+    if (data.scatter?.length && this.kind !== 'motes') {
+      const painted = floraAt(data.scatter, data.size, wx, wz, this.floraHere)
+      if (painted.clear) { p.scale = 0; rootCover = 0 }
+      else if (painted.extra > 0 && !(p.scale > 0) && !this.rootCover && !this.spec.forestFloor) {
+        for (let t = 1; t <= painted.extra && !(p.scale > 0); t++) {
+          p.scale = 0; p.lx = 0; p.lz = 0; p.shape = 0
+          this.spec.grow(g, hash2(h | 0, t, 0x5ca7), p)
+        }
+      }
+    }
     if (!(p.scale > 0)) return Math.round(rootCover)
     if (apron) p.scale = Math.min(p.scale, 0.44)
     p.scale *= roadScale
@@ -3360,8 +3420,11 @@ export class GroundCover implements System {
     for (const t of this.trail) { t.x += dx; t.z += dz }
   }
 
-  rebuild(): void {
+  rebuild(reshaped = false): void {
     if (this.disposed) return
+    // The same world under a brush stroke plants the same layers, so what draws them is kept for them (MergedCover.adopt).
+    let kept = reshaped ? this.merged : null
+    if (kept) this.merged = null
     // New layers start with their slots at the map's own grid.
     this.coverOff.x = 0; this.coverOff.z = 0
     ;(coverShift.value as THREE.Vector2).set(0, 0)
@@ -3903,17 +3966,19 @@ export class GroundCover implements System {
       return layer
     })
     if (this.mergeDraws) {
-      const entries: { batch: Batch; shape: THREE.BufferGeometry; reach: number; nightFloor: boolean }[] = []
+      const entries: CoverEntry[] = []
       this.layers.forEach((layer, i) => {
         if (layer.kind === 'motes') return
         const spec = specs[i], reach = spec.n * spec.spacing * 0.5, nightFloor = spec.forestFloor === 'stone'
         for (const batch of layer.allBatches) entries.push({ batch, shape: batch.shape, reach, nightFloor })
       })
-      if (entries.length > 0) {
+      if (kept?.adopt(entries)) { this.merged = kept; kept = null }
+      else if (entries.length > 0) {
         this.merged = new MergedCover(entries, this.look, this.coverTex, this.camera)
         this.group.add(this.merged.mesh)
       }
     }
+    if (kept) this.dropMerged(kept)
     markStaticCurveTree(this.group)
     this.amount = groundCover.value
     this.plantedCover = groundCover.value
@@ -4326,15 +4391,17 @@ export class GroundCover implements System {
   }
 
   private disposeLayers(): void {
-    if (this.merged) {
-      this.group.remove(this.merged.mesh); retire(this.merged.mesh); this.merged.dispose()
-      this.merged = null
-    }
+    if (this.merged) this.dropMerged(this.merged)
+    this.merged = null
     for (const l of this.layers) {
       if (l.kind === 'motes') for (const mesh of l.meshes) unregisterAcrossWater(mesh)
       this.group.remove(...l.meshes); l.dispose(); retire(...l.meshes)
     }
     this.layers = []
+  }
+
+  private dropMerged(merged: MergedCover): void {
+    this.group.remove(merged.mesh); retire(merged.mesh); merged.dispose()
   }
 
   private resetTransientEffects(): void {

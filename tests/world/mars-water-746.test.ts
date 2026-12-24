@@ -28,7 +28,8 @@ describe('Mars oceans', () => {
     expect(wetCells / data.heights.length).toBeLessThan(0.05)
     expect(submergedRoadCells).toBe(0)
     for (const pad of data.layout.spawns) expect(sampler.heightAt(pad.x, pad.z)).toBeGreaterThan(sea)
-    expect(data.lava).toEqual({ lake: null, rivers: [], pools: [] })
+    // No water feature of any kind; what else the record carries (its tile's size) is no concern here.
+    expect(data.lava).toMatchObject({ lake: null, rivers: [], pools: [] })
     expect(data.settings.dry).toBe(0)
   })
 
