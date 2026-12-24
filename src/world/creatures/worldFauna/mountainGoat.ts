@@ -328,11 +328,15 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
     const nod = bound ? -.12 * pace - .069 * extend : pace * (.048 * Math.sin(2 * cycle - .5) - .12)
     const carry = .018 * breath + .145 * alert + .13 * play - .17 * easy + nod
     const reach = .54 * (lookAt ? tracking * lookAt.neck : still * watch(t - .21) + alert * look.turn)
-    neck.spread((1 - dip) * reach, (carry - .2 * trunk.rotation.z) * (1 - dip) - 1.69 * dip)
+    // The trunk has already tipped down the slope. Keep the reach relative
+    // to gravity and the muzzle relative to the grass, or the poll hits its
+    // stop and each bite drives the nose further into the hill.
+    const slope = trunk.rotation.z
+    neck.spread((1 - dip) * reach, (carry - .2 * slope) * (1 - dip) - (1.69 + slope) * dip)
     placeOf(chest, root, place, turn)
     aim.set((.22 * play * Math.sin(t * 2) + still * .045 * glance(t)) * (1 - dip),
       gaze + dip * .083 * Math.sin(2.2 * t),
-      (.44 * carry + .02 * Math.sin(t * .93)) * (1 - dip) - dip * (.72 - .024 * chew), 'YZX')
+      (.44 * carry + .02 * Math.sin(t * .93)) * (1 - dip) - dip * (.72 - .024 * chew - slope), 'YZX')
     wanted.copy(turn).invert().multiply(turn.setFromEuler(aim))
     mouthToGround(neck, head, lips, wanted, limits.poll, land, smooth(dip, .66, 1))
     const eating = dip + .55 * easy
