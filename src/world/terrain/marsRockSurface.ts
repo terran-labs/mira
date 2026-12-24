@@ -23,6 +23,7 @@ import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { terrainSnowHeight } from './alpineIce'
 import type { TerrainData } from './generate'
 import { MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_WIND } from './marsRegolith'
+import { drawPickedForm, pickedWear } from './marsRockForms'
 import type { MarsRock } from './marsRockLayout'
 import type { HeightSampler } from './sampler'
 import { type TerrainSnowQuery, evalTerrainSnowCover } from './snowCover'
@@ -86,12 +87,12 @@ export function marsRockGround(data: TerrainData, sampler: HeightSampler, blendW
   }
 }
 
-/** Gives `mat` the wind-cut surface. Its meshes need `marsWear` and the instanced `marsGround` and `marsBend`. */
+/** Gives `mat` the wind-cut surface. Its meshes come from `pairForms`, with the instanced `marsGround` and `marsBend`. */
 export function dressWindRock(mat: THREE.MeshStandardNodeMaterial): void {
   mat.metalness = 0
   const p = positionWorld as N, up = (normalWorld as N).y
   const dist = p.sub(cameraPosition).length().toVarying('vMarsRockDist')
-  const wear = attribute('marsWear', 'vec2') as N, ground = attribute('marsGround', 'vec4') as N, bend = attribute('marsBend', 'vec2') as N
+  const wear = pickedWear(), ground = attribute('marsGround', 'vec4') as N, bend = attribute('marsBend', 'vec3') as N
 
   const share = (n: N) => n.mul(0.5).add(0.5)
   const broad = share(fastNoise3(p.mul(0.85))).toVar()
@@ -136,7 +137,7 @@ export function dressWindRock(mat: THREE.MeshStandardNodeMaterial): void {
   const stone = banded.mul(float(1).sub(pit.mul(0.45))).mul(smoothstep(0.1, 0.62, flute).mul(0.3).add(0.7))
 
   // Dust lies on anything level enough to hold it and stops short where the wind cuts.
-  const settle = up.sub(wear.x.mul(0.62)).add(lee.mul(0.14)).add(ragged.mul(0.55)).toVar()
+  const settle = up.sub(wear.mul(0.62)).add(lee.mul(0.14)).add(ragged.mul(0.55)).toVar()
   const dust = smoothstep(0.35, 0.5, settle).mul(ice.mul(-0.84).add(1)).toVar()
   const rust = mix(color(0x8a4526), color(MARS_COLORS.dustMantle), broad.mul(0.5).add(grain.mul(0.3)))
   const drift = float(1).sub(smoothstep(0, 0.07, clear.sub(max(lee.add(0.15), 0).mul(0.34)).sub(ragged.mul(0.2)).add(0.05)))
@@ -155,7 +156,7 @@ export function dressWindRock(mat: THREE.MeshStandardNodeMaterial): void {
   const col = mix(sanded, mix(color(0xb9aeb0), color(0xe2dad6), broad.mul(0.5).add(grain.mul(0.5))), rime)
 
   // Scoured crests take a little polish; nothing here is wet.
-  const matte = mix(float(0.88).sub(wear.x.mul(0.05)), float(MARS_DUST_ROUGHNESS), max(max(dust, drift), rime))
+  const matte = mix(float(0.88).sub(wear.mul(0.05)), float(MARS_DUST_ROUGHNESS), max(max(dust, drift), rime))
 
   const height = Fn(() => {
     const h = float(0).toVar()
@@ -184,4 +185,5 @@ export function dressWindRock(mat: THREE.MeshStandardNodeMaterial): void {
   mat.aoNode = skipInNormalsPrePass(open, float(1))
   mat.roughnessNode = skipInNormalsPrePass(matte.clamp(0.5, 0.96), float(1))
   mat.normalNode = bumped as N
+  drawPickedForm(mat)
 }

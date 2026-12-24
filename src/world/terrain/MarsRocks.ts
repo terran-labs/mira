@@ -34,6 +34,7 @@ import {
   MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_DUST_ROUGHNESS,
 } from './marsRegolith'
 import { MARS_ROCK_SKIRT_DEPTH, type MarsRock, plantMarsRocks } from './marsRockLayout'
+import { MIXED, formsOf, marsRockPicks, pairForms } from './marsRockForms'
 import { buildWindRock } from './marsRockShapes'
 import { dressWindRock, marsRockGround } from './marsRockSurface'
 import { terrainBlendWidth } from './material'
@@ -98,9 +99,9 @@ function grounded(g: THREE.BufferGeometry, ground: THREE.InstancedBufferAttribut
   return own.setAttribute('marsGround', ground).setAttribute('marsBend', bend)
 }
 
-/** Read the selected pair once when the instanced geometry is built. */
-export function buildMarsRockGeometry(variant: 0 | 1, detail: 1 | 3): THREE.BufferGeometry {
-  const look = variant === 0 ? marsSlabVariant.value : marsVentifactVariant.value
+/** One of the two shapes the look setting gives a kind of rock. They differ only when it mixes two. */
+export function buildMarsRockGeometry(variant: 0 | 1, detail: 1 | 3, form: 0 | 1 = 0): THREE.BufferGeometry {
+  const look = formsOf(variant, variant === 0 ? marsSlabVariant.value : marsVentifactVariant.value)[form]
   if (look === 1 || look === 2 || look === 3) return buildWindRock(variant, detail, look)
   return buildOriginalRock(variant, detail)
 }
@@ -504,6 +505,8 @@ export const DEFAULT_ROCK_RECIPES: readonly TerrainRockRecipe[] = [
 
 export class MarsRocks implements System {
   readonly group = new THREE.Group()
+  /** Both shapes of each kind as drawn up close, which is also how they collide. */
+  private readonly solidGeos: [THREE.BufferGeometry, THREE.BufferGeometry][]
   private readonly fineGeos: [THREE.BufferGeometry, THREE.BufferGeometry]
   private readonly coarseGeos: [THREE.BufferGeometry, THREE.BufferGeometry]
   private readonly material: THREE.MeshStandardNodeMaterial
@@ -546,8 +549,11 @@ export class MarsRocks implements System {
     freezeMatrix(this.group)
     this.scene.add(this.group)
 
-    this.fineGeos = [buildMarsRockGeometry(0, 3), buildMarsRockGeometry(1, 3)]
-    this.coarseGeos = [buildMarsRockGeometry(0, 1), buildMarsRockGeometry(1, 1)]
+    const forms = (v: 0 | 1, detail: 1 | 3): [THREE.BufferGeometry, THREE.BufferGeometry] => [buildMarsRockGeometry(v, detail), buildMarsRockGeometry(v, detail, 1)]
+    const drawn = (pair: [THREE.BufferGeometry, THREE.BufferGeometry]) => windCut() ? pairForms(...pair) : pair[0]
+    this.solidGeos = [forms(0, 3), forms(1, 3)]
+    this.fineGeos = [drawn(this.solidGeos[0]), drawn(this.solidGeos[1])]
+    this.coarseGeos = [drawn(forms(0, 1)), drawn(forms(1, 1))]
     this.material = this.createMaterial()
 
     this.rebuild()
@@ -699,9 +705,11 @@ export class MarsRocks implements System {
       }
     }
     if (!recipe || !rocks.length || granite) return
-    const { fineGeos, coarseGeos, material } = this
+    const { solidGeos, fineGeos, coarseGeos, material } = this
+    const mixes = marsSlabVariant.value === MIXED || marsVentifactVariant.value === MIXED
+    const picks = mixes ? marsRockPicks(rocks, data.size) : new Uint8Array(rocks.length)
 
-    const byBlock = new Map<number, { bx: number; bz: number; v0: MarsRock[]; v1: MarsRock[] }>()
+    const byBlock = new Map<number, { bx: number; bz: number; v0: number[]; v1: number[] }>()
     for (let i = 0; i < rocks.length; i++) {
       const r = rocks[i]
       const bx = Math.floor(r.x * INV_ROCK_BLOCK)
@@ -709,11 +717,11 @@ export class MarsRocks implements System {
       const key = (bx + 32768) * 65536 + (bz + 32768)
       let bucket = byBlock.get(key)
       if (!bucket) { bucket = { bx, bz, v0: [], v1: [] }; byBlock.set(key, bucket) }
-      if (r.variant === 0) bucket.v0.push(r)
-      else bucket.v1.push(r)
+      if (r.variant === 0) bucket.v0.push(i)
+      else bucket.v1.push(i)
 
       if (r.solid) {
-        this.addSolidCollider(r, fineGeos[r.variant])
+        this.addSolidCollider(r, solidGeos[r.variant][picks[i]])
         this.solidObstaclesList.push({ x: r.x, z: r.z, radius: r.radius + 0.45, topY: r.y + r.sy * 1.1 })
         this.solidPlanted++
       }
@@ -734,18 +742,18 @@ export class MarsRocks implements System {
       const fineList: THREE.InstancedMesh[] = []
       const coarseList: THREE.InstancedMesh[] = []
 
-      const variants: readonly [0 | 1, MarsRock[]][] = [[0, v0], [1, v1]]
+      const variants: readonly [0 | 1, number[]][] = [[0, v0], [1, v1]]
       for (const [vi, list] of variants) {
         if (!list.length) continue
         // The block's own view of the shared mesh, so each rock can carry the ground it stands on.
         const ground = groundOf ? new THREE.InstancedBufferAttribute(new Float32Array(list.length * 4), 4) : null
-        const bend = new THREE.InstancedBufferAttribute(new Float32Array(ground ? list.length * 2 : 0), 2)
+        const bend = new THREE.InstancedBufferAttribute(new Float32Array(ground ? list.length * 3 : 0), 3)
         const shape = (g: THREE.BufferGeometry) => ground ? grounded(g, ground, bend) : g
         const fine = new THREE.InstancedMesh(shape(fineGeos[vi]), material, list.length)
         let low = Infinity
         let high = -Infinity
         for (let i = 0; i < list.length; i++) {
-          const r = list[i]
+          const r = rocks[list[i]]
           e.set(r.pitch, r.yaw, r.roll, 'YXZ')
           q.setFromEuler(e)
           m.compose(v.set(r.x - cx, r.y, r.z - cz), q, sc.set(r.sx, r.sy, r.sz))
@@ -755,7 +763,7 @@ export class MarsRocks implements System {
             const g = groundOf(r), x = r.x - cx, z = r.z - cz
             ground.setXYZW(i, g.y - g.gx * x - g.gz * z + g.bx * (x * x - z * z) + g.bz * 2 * x * z,
               g.gx - 2 * (g.bx * x + g.bz * z), g.gz + 2 * (g.bx * z - g.bz * x), g.ice)
-            bend.setXY(i, g.bx, g.bz)
+            bend.setXYZ(i, g.bx, g.bz, picks[list[i]])
           }
           if (r.y < low) low = r.y
           if (r.y + r.sy > high) high = r.y + r.sy
@@ -1062,6 +1070,7 @@ export class MarsRocks implements System {
     this.unsubscribe()
     this.clear()
     this.shoreBoulders?.dispose()
+    for (const g of this.solidGeos.flat()) g.dispose()
     for (const g of this.fineGeos) g.dispose()
     for (const g of this.coarseGeos) g.dispose()
     this.material.dispose()

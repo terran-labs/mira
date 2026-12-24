@@ -13,6 +13,7 @@ import { marsSlabVariant, marsVentifactVariant } from '../../shared/params'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { MarsRocks, buildMarsRockGeometry } from '../../src/world/terrain/MarsRocks'
+import { marsRockPicks } from '../../src/world/terrain/marsRockForms'
 import { plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -26,15 +27,17 @@ afterEach(() => {
 })
 
 describe('solid Mars rocks', () => {
-  it.each([0, 1, 2, 3])('stop a ray exactly where look %i is drawn', look => {
+  it.each([0, 1, 2, 3, 4])('stop a ray exactly where look %i is drawn', look => {
     marsSlabVariant.value = marsVentifactVariant.value = look
     applyPlanet('ares', 4)
     const sampler = new HeightSampler(sharedTerrain(4, currentTerrainSettings()))
-    const rocks = plantMarsRocks(sampler.data, sampler).filter(r => r.solid)
+    const planted = plantMarsRocks(sampler.data, sampler), picks = marsRockPicks(planted, sampler.data.size)
+    const form = new Map(planted.map((r, i) => [r, look === 4 ? picks[i] as 0 | 1 : 0]))
+    const rocks = planted.filter(r => r.solid)
     const world = createWorld(9.81)
     const system = new MarsRocks(new THREE.Scene(), world, sampler, new THREE.PerspectiveCamera(), true)
     const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })
-    const drawn = ([0, 1] as const).map(v => new THREE.Mesh(buildMarsRockGeometry(v, 3), material))
+    const drawn = ([0, 1] as const).map(v => ([0, 1] as const).map(f => new THREE.Mesh(buildMarsRockGeometry(v, 3, f), material)))
     const caster = new THREE.Raycaster()
     try {
       let compared = 0
@@ -42,7 +45,7 @@ describe('solid Mars rocks', () => {
         system.syncColliders(r.x, r.z)
         const collider = world.colliders.getAll().find(c => Math.hypot(c.translation().x - r.x, c.translation().z - r.z) < 1e-3)!
         expect(collider.shapeType()).toBe(RAPIER.ShapeType.TriMesh)
-        const mesh = drawn[v]
+        const mesh = drawn[v][form.get(r)!]
         mesh.position.set(r.x, r.y, r.z); mesh.rotation.set(r.pitch, r.yaw, r.roll, 'YXZ'); mesh.scale.set(r.sx, r.sy, r.sz); mesh.updateMatrixWorld(true)
         for (let a = 0; a < 16; a++) for (const lift of [0.13, 0.41, 0.77]) {
           const from = new THREE.Vector3(r.x + Math.cos(a * 0.39 + 0.03) * 9, r.y + lift, r.z + Math.sin(a * 0.39 + 0.03) * 9)
@@ -56,7 +59,7 @@ describe('solid Mars rocks', () => {
       }
       expect(compared).toBeGreaterThan(200)
     } finally {
-      system.dispose(); world.free(); material.dispose(); for (const m of drawn) m.geometry.dispose()
+      system.dispose(); world.free(); material.dispose(); for (const m of drawn.flat()) m.geometry.dispose()
     }
   })
 
