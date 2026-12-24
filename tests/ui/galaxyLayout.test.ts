@@ -1160,6 +1160,31 @@ describe('galaxy layout', () => {
     expect(Math.abs(beyond() - landed)).toBeLessThan(1e-5)
   })
 
+  // A search can be dropped or cancelled only while it is in flight. It runs for a wall-clock budget
+  // each frame (FOLLOW_SEARCH_MS), so on a fast machine it can finish in the frame it begins in: a
+  // clock that advances a fixed step per reading gives each frame the same few search steps anywhere.
+  const steadyClock = () => {
+    let now = 0
+    return vi.spyOn(performance, 'now').mockImplementation(() => (now += 0.5))
+  }
+  // The tap driven until its search begins or its choice is made, whichever comes first.
+  const beginSearch = (tap: typeof tropicTap) => {
+    const rig = followRig(tap)
+    rig.g['pointers'].clear()
+    for (let i = 0; i < 600 && !rig.g['followSearch'] && rig.g['followPending']; i++) rig.frame(1000 / 60)
+    return rig
+  }
+  // A tap whose choice takes more than a frame: the recorded one first, then other worlds, moments
+  // and headings of the live list. The rings are tuned (#1073): at one recorded moment the first pose
+  // tried may already be clear, and the choice is then made within the frame it begins in.
+  const tapInFlight = () => {
+    const taps = [tropicTap, ...followBodies().flatMap(body => [0, 1, 2, 3, 4, 5].flatMap(k => [0, 1, 2, 3].map(h => (
+      { ...tropicTap, id: body.id, clock: tropicTap.clock + k * LOBBY_ORBIT_PERIOD / 6, yaw: tropicTap.yaw + h * Math.PI / 2 }))))]
+    const tap = taps.find(each => beginSearch(each).g['followSearch'])
+    if (!tap) throw new Error('no tap of the live list leaves a heading search in flight after a frame')
+    return tap
+  }
+
   it('lets the heading choice finish while the frame fit only creeps, and starts again when it really moves', () => {
     const { g, frame, fit } = followRig(tropicTap)
     g['pointers'].clear()
@@ -1172,36 +1197,22 @@ describe('galaxy layout', () => {
     expect(g['followPending']).toBe(false)
     expect(g['followChoice']).not.toBeNull()
     // A card that changes size moves the fit for real: a search in progress is dropped and begun again.
-    const { g: h, frame: step } = followRig(tropicTap)
-    h['pointers'].clear()
-    for (let i = 0; i < 80 && !h['followSearch']; i++) step(1000 / 60)
-    expect(h['followSearch']).not.toBeNull()
-    step(1000 / 60, { ...fit, lag: 0.05, framing: [0.5, 0.72, 1] })
-    expect(h['followSearch']).toBeNull()
-    expect(h['followPending']).toBe(true)
+    const clock = steadyClock()
+    try {
+      const { g: h, frame: step } = beginSearch(tapInFlight())
+      expect(h['followSearch']).not.toBeNull()
+      step(1000 / 60, { ...fit, lag: 0.05, framing: [0.5, 0.72, 1] })
+      expect(h['followSearch']).toBeNull()
+      expect(h['followPending']).toBe(true)
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('still cancels the heading choice on a clock jump and manual input, and leaves reduced motion alone', () => {
-    // The search runs for a wall-clock budget each frame (FOLLOW_SEARCH_MS), so on a fast machine it can
-    // finish within a fixed number of frames. Give it a clock that advances a fixed step per reading,
-    // so each frame takes the same few search steps on any machine, and act only while it is in flight.
-    let now = 0
-    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 0.5))
+    const clock = steadyClock()
     try {
-      // A search can be cancelled only while it is in flight, so the tap is one whose choice takes
-      // more than a frame: the recorded one first, then other worlds, moments and headings of the
-      // live list. The rings are tuned (#1073): at one recorded moment the first pose tried may
-      // already be clear, and the choice is then made within the frame it begins in.
-      const taps = [tropicTap, ...followBodies().flatMap(body => [0, 1, 2, 3, 4, 5].flatMap(k => [0, 1, 2, 3].map(h => (
-        { ...tropicTap, id: body.id, clock: tropicTap.clock + k * LOBBY_ORBIT_PERIOD / 6, yaw: tropicTap.yaw + h * Math.PI / 2 }))))]
-      const begin = (tap: typeof tropicTap) => {
-        const rig = followRig(tap)
-        rig.g['pointers'].clear()
-        for (let i = 0; i < 600 && !rig.g['followSearch'] && rig.g['followPending']; i++) rig.frame(1000 / 60)
-        return rig
-      }
-      const flightTap = taps.find(tap => begin(tap).g['followSearch'])
-      if (!flightTap) throw new Error('no tap of the live list leaves a heading search in flight after a frame')
+      const begin = beginSearch, flightTap = tapInFlight()
       const startSearch = (rig: ReturnType<typeof followRig>) => {
         expect(rig.g['followSearch'], 'the search has begun').not.toBeNull()
         expect(rig.g['followPending'], 'the choice is still under way').toBe(true)
