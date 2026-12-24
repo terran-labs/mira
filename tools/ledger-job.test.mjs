@@ -79,11 +79,17 @@ test('a turn reads the worktrees only on a quiet Mac, waits an hour after any at
     assert.equal(await gone, 143)
     assert.equal(alive(Number(readFileSync(grandchild, 'utf8'))), false)
     assert.equal(existsSync(join(out, 'job.pid')), false)
-    fake('node', 'exit 0')
+    // The start is written by the first install that works, before the first turn, and stays as it was written.
+    const begun = join(out, 'start.json')
+    fake('node', `case "$*" in *--start*) [ ! -f "${NO_PAGE:-}" ] || exit 1; [ -f ${begun} ] || date > ${begun} ;; esac`)
 
     const file = join(home, 'Library/LaunchAgents/cc.mira.lost-work-ledger.plist'), copy = join(out, 'job')
     for (const flag of ['--push', '--nudge']) assert.equal(job(['run', flag]).status, 1)
     assert.notEqual(job(['install']).status, 0)
+    assert.equal(job(['install', 'HEAD'], { NO_PAGE: log }).status, 1); assert.deepEqual([existsSync(file), existsSync(copy)], [false, false])
+    fake('launchctl', '[ "$1" != print ] && [ "$1" != bootstrap ]')
+    assert.equal(job(['install', 'HEAD']).status, 1); assert.equal(existsSync(begun), false)
+    fake('launchctl', 'echo "launchctl $1" >> "$FAKE_LOG"; [ "$1" != print ]')
     const done = job(['install', 'HEAD'])
     assert.equal(done.status, 0, done.stderr)
     execFileSync('plutil', ['-lint', file])
@@ -99,8 +105,10 @@ test('a turn reads the worktrees only on a quiet Mac, waits an hour after any at
     git('rm', '-q', '-r', '--cached', 'tools/lib'); git('commit', '-qm', 'no tools')
     assert.equal(job(['install', 'HEAD']).status, 1)
     assert.equal(readFileSync(join(copy, 'COMMIT'), 'utf8').trim(), git('rev-parse', 'HEAD^'))
-    assert.equal(job(['uninstall']).status, 0)
+    writeFileSync(begun, 'the first'); git('reset', '-q', '--hard', 'HEAD^'); assert.equal(job(['install', 'HEAD']).status, 0)
+    assert.equal(job(['uninstall']).status, 0); assert.equal(readFileSync(begun, 'utf8'), 'the first')
     assert.deepEqual([existsSync(file), existsSync(copy), existsSync(`${copy}.new`)], [false, false, false])
-    assert.deepEqual(calls().filter((l) => l.startsWith('launchctl')), ['launchctl bootout', 'launchctl print', 'launchctl bootstrap', 'launchctl bootout'])
+    const load = ['launchctl bootout', 'launchctl print', 'launchctl bootstrap']
+    assert.deepEqual(calls().filter((l) => l.startsWith('launchctl')), [...load, ...load, 'launchctl bootout'])
   } finally { for (const c of children) c.kill(); rmSync(dir, { recursive: true, force: true }) }
 })

@@ -128,6 +128,14 @@ describe('the real tools on a small train', { concurrency: true }, () => {
     const { status, stdout } = await accepted('check')
     assert.match(stdout, /MISSING fix\/23-picked .*taken back by the revert/)
     assert.match(stdout, /STOP, 2 accepted in the train, 0 left behind by name, 1 missing/); assert.equal(status, 1)
+    // Bug: a branch merged, taken back, and merged again with one commit more brought only that commit, and passed.
+    start('fix/24-merged-twice'); commit('most-of-it'); git('checkout', '-q', 'train'); git('merge', '-q', '--no-ff', '-m', 'Merge 24', 'fix/24-merged-twice')
+    git('revert', '--no-edit', '-m', '1', 'HEAD'); const taken = git('rev-parse', 'HEAD')
+    git('checkout', '-q', 'fix/24-merged-twice'); commit('the-rest'); git('push', '-q', 'origin', 'fix/24-merged-twice')
+    assert.equal((await accepted('accept', 'fix/24-merged-twice')).status, 0)
+    git('checkout', '-q', 'train'); git('merge', '-q', '--no-ff', '-m', 'Merge 24 again', 'fix/24-merged-twice')
+    assert.match((await accepted('check')).stdout, /MISSING fix\/24-merged-twice .*taken back by the revert/)
+    undo(taken); assert.doesNotMatch((await accepted('check')).stdout, /MISSING fix\/24/)
   }))
 
   // Bug: a "before" run on the beta a branch was built on was filed under the branch, by the issue number in its name.

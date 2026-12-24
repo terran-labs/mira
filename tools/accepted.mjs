@@ -75,10 +75,15 @@ function reverts(cwd, previous, rev) {
   return pairs
 }
 
-/** Whether `sha` has the change of commit `c`, or of what merge `c` brought: as that commit, or as a copy picked from one to the other. */
+/** Whether `sha` has the change of commit `c`, or any of what merge `c` brought: as that commit, or as a copy picked from one to the other. */
 function shares(cwd, sha, c) {
   if (inside(cwd, c, sha)) return true
-  try { return git(cwd, 'cherry', sha, c, `${c}^`).split('\n').some((l) => l.startsWith('-')) } catch { return false }
+  try {
+    // A branch that was merged, taken back, and went on from its own tip holds what the merge brought, not the merge.
+    const brought = (...not) => Number(git(cwd, 'rev-list', '--count', `${c}^1..${c}`, ...not))
+    if (brought(`^${sha}`) < brought()) return true
+    return git(cwd, 'cherry', sha, c, `${c}^`).split('\n').some((l) => l.startsWith('-'))
+  } catch { return false }
 }
 
 /** Compare a train with the list. @returns { missing, left, carried }. Throws when it cannot tell where the last beta ended. */
@@ -93,7 +98,8 @@ export function checkTrain(cwd, rev, accepted = readAccepted(cwd)) {
   }
   const pairs = reverts(cwd, previous, rev)
   // Taken back on the way here: a commit of the branch, a copy of one, or the merge that brought it. A revert
-  // the accepted work holds itself is part of that work.
+  // the accepted work holds itself is part of that work. One made before the previous beta is not seen: that
+  // beta's own check was asked about it.
   const reverted = (sha) => pairs.find(([by, c]) => !shares(cwd, sha, by) && ((shares(cwd, sha, c) && !inside(cwd, c, previous)) || (inside(cwd, sha, c) && !inside(cwd, sha, `${c}^1`))))?.[1]
   const out = { missing: [], left: [], carried: [] }
   for (const a of accepted) {

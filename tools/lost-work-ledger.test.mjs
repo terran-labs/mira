@@ -155,7 +155,11 @@ test('the local rescue file is believed only while it is fresh, and an edit afte
   assert.equal(worktreesFrom(null, NOW), null)
   // Bug: a branch made to keep a worktree's commit listed the same work twice. One without a worktree still counts.
   const both = file({}, { head: 'a'.repeat(40) }), kept = (head) => ({ ...both.rows[0], path: null, branch: 'keep/11-thing', head })
-  assert.deepEqual(worktreesFrom({ ...both, rows: [both.rows[0], kept('a'.repeat(40)), kept('b'.repeat(40))] }, NOW).map((w) => w.path), [both.rows[0].path, '(no worktree) keep/11-thing'])
+  const ready = { unpushed: 1, push: 'ready', heldBecause: null, pushCommand: 'git push origin it' }, tree = { ...both.rows[0], unpushed: 1, push: 'held', heldBecause: 'no branch checked out', pushCommand: null }
+  const one = worktreesFrom({ ...both, rows: [tree, { ...kept('a'.repeat(40)), ...ready }, { ...kept('a'.repeat(40)), branch: 'tmp/x', push: 'held' }, kept('b'.repeat(40))] }, NOW)
+  assert.deepEqual(one.map((w) => w.path), [tree.path, '(no worktree) keep/11-thing'])
+  // Bug: the worktree's row said "held, no branch checked out" of a branch that was ready to push.
+  assert.deepEqual([one[0].branch, one[0].push, one[0].heldBecause, one[0].pushCommand], ['keep/11-thing', 'ready', null, 'git push origin it'])
 })
 
 test('red: a finished Nexus job whose thread has not worked since', () => {
@@ -200,6 +204,8 @@ test('red: a job that reported a pass while a test failed, until a later pass of
   // Words that may excuse it are shown and stop nobody (the coordinator, 24 December), but they settle nothing: it is still open.
   const perhaps = { ...here, mayBeMeant: 'without the fix' }, amber = shown([perhaps]), said = shown([perhaps], { settled: { [failed.job]: 'real: the fix does not work' } })
   assert.deepEqual([amber.stopped, said.stopped, verdict([perhaps]), verdict([{ ...perhaps, failedChecks: ['FAIL black'] }])], [false, true, 'open', 'open'])
+  // Bug: a mark the collector had refused, because something beside the proof failed too, was amber.
+  assert.equal(shown([{ ...here, mayBeMeant: 'echo WANT_FAIL=$?' }]).stopped, true)
   const unsure = amber.rows.find((r) => r.key.startsWith('hidden:'))
   assert.deepEqual([unsure.level, unsure.reasons[0].text], ['watch', `Unmarked failure, may be deliberate: ${FILE}.`])
   assert.match(unsure.notes.join(' '), /may have been meant to fail: "without the fix"/)
@@ -209,21 +215,43 @@ test('lost work stops new work after two hours, and a run that could not see nev
   const verdict = (over) => judge(record(over))
   assert.equal(verdict({}).headline, 'New work may start')
   assert.equal(verdict({ branches: [branch({ at: NOW - H })], threads: [thread({ last: NOW - H })] }).headline, 'New work may start')
-  assert.equal(verdict({ branches: [branch()], threads: [thread()] }).headline, 'New work is stopped: 1 row red for more than two hours')
+  assert.equal(verdict({ branches: [branch()], threads: [thread()] }).headline, 'New work is stopped: 1 red row older than two hours')
   assert.equal(verdict({ branches: [branch({ labels: ['built-unshipped', 'later'] })] }).stopped, false)
   assert.equal(verdict({ treesAt: NOW - H, nexusAt: NOW - H }).headline, 'New work may start')
   assert.equal(verdict({ treesAt: NOW - 7 * H, nexusAt: null }).headline, 'New work may start, but this page has no recent reading of the worktrees or the Nexus jobs')
   // The coordinator, 24 December: past a day without a look at the worktrees, nobody can say nothing is lost.
   const day = (over) => { const v = verdict({ nexusAt: NOW, ...over }); return [v.stopped, v.headline] }
   assert.deepEqual(day({ treesAt: NOW - 23.9 * H }), [false, 'New work may start, but this page has no recent reading of the worktrees'])
-  assert.deepEqual(day({ treesAt: NOW - 25 * H }), [true, 'New work is stopped: the worktrees were last read 25 h ago'])
-  assert.deepEqual(day({ treesAt: NOW - 25 * H, branches: [branch()], threads: [thread()] }), [true, 'New work is stopped: 1 row red for more than two hours, and the worktrees were last read 25 h ago'])
+  assert.deepEqual(day({ treesAt: NOW - 25 * H }), [true, 'New work is stopped: the worktrees were last read in full 25 h ago'])
+  assert.deepEqual(day({ treesAt: NOW - 25 * H, branches: [branch()], threads: [thread()] }), [true, 'New work is stopped: 1 red row older than two hours, and the worktrees were last read in full 25 h ago'])
   // Never read: a new page has its day too, and no longer.
   assert.deepEqual(day({ treesAt: null, firstAt: NOW - 23.9 * H }), [false, 'New work may start, but this page has no recent reading of the worktrees'])
   assert.deepEqual(day({ treesAt: null, firstAt: NOW - 25 * H }), [true, 'New work is stopped: the worktrees have not been read once in 25 h'])
   const blind = verdict({ threads: null, branches: [branch()], problems: [{ source: 'the threads', blind: true, text: 'x' }] })
   assert.equal(blind.headline, 'New work is stopped: this run could not read the threads')
   assert.match(blind.rows[0].reasons[0].text, /Wake unknown/)
+})
+
+test('a fair start: no clock runs before it, and what was on one disk only by then has 48 hours unless it changes', () => {
+  const tree = (over) => ({ path: '/wt/11', branch: null, head: 'c', unpushed: 0, newestCommit: null, files: 2, untracked: 0, newestEdit: NOW - 100 * H, backedUp: null, issue: 11, ...over })
+  const start = (hours, over) => ({ at: NOW - hours * H, until: NOW + (48 - hours) * H, page: NOW - hours * H, rows: { 'disk:/wt/11': { head: 'c', files: 2 } }, ...over })
+  const verdict = (over) => { const v = judge(record(over)); return [v.stoppers.length, v.backlog && [v.backlog.push, v.backlog.backup]] }
+  const lost = { branches: [branch()], threads: [thread()] }
+  // Work that was lost for days counts two hours after the start, and not before.
+  assert.deepEqual([verdict(lost), verdict({ ...lost, start: start(1.9) }), verdict({ ...lost, start: start(2.1) })], [[1, null], [0, null], [1, null]])
+  // What was on the list by then waits for its backup or its push, and counts when the 48 hours are over.
+  const commits = tree({ unpushed: 1, newestCommit: NOW - 90 * H })
+  assert.deepEqual([verdict({ worktrees: [tree()] }), verdict({ worktrees: [tree()], start: start(47) }), verdict({ worktrees: [commits], start: start(47) }), verdict({ worktrees: [tree()], start: start(49) })], [[1, null], [0, [0, 1]], [0, [1, 0]], [1, null]])
+  // The excuse ends with a new edit, a new commit or a file more. It never covers a row that was not on the list.
+  for (const over of [{ newestEdit: NOW - 3 * H }, { files: 3 }, { unpushed: 1, newestCommit: NOW - 3 * H }, { path: '/wt/12' }]) assert.deepEqual(verdict({ worktrees: [tree(over)], start: start(47) }), [1, null], JSON.stringify(over))
+  // The same commits, still there after their folder was removed, are the same row.
+  assert.deepEqual(verdict({ worktrees: [{ ...commits, path: '(no worktree) keep/11-thing', branch: 'keep/11-thing', files: 0 }], start: start(47) }), [0, [1, 0]])
+  // The first line says what it leaves out, and the page says it before any row.
+  const v = judge(record({ worktrees: [commits], start: start(47), treesAt: NOW }))
+  assert.match(v.headline, /^New work may start, but 1 row from before the start does not count until Dec 24, 11:41/)
+  const html = page({ at: new Date(NOW).toISOString(), seconds: 1, problems: [], actions: [], beta: null, looked: null, accounts: {}, start: NOW - 47 * H, ...v }), said = html.indexOf('Not counted until Dec 24, 11:41')
+  assert.ok(said > 0 && said < html.indexOf('<article') && said < html.indexOf('<h2'), html)
+  assert.match(html, /commits that wait for a push, or a decision to drop them <span class="n">1</)
 })
 
 test('a nudge goes once per tip, to at most three stopped builders, never to one that is held or spent', () => {
@@ -260,7 +288,7 @@ test('the page asks the network for nothing, escapes what it quotes, and opens w
   const html = page({ at: new Date(NOW).toISOString(), seconds: 1, problems: [], actions: [], beta: null, looked: null, accounts: {}, ...verdict })
   assert.ok(!html.includes('<script>alert'))
   assert.doesNotMatch(html, /\b(?:src|href)=|url\(|@import|fetch\(/)
-  assert.ok(html.indexOf('New work is stopped: 1 row red') < html.indexOf('<article'))
+  assert.ok(html.indexOf('New work is stopped: 1 red row') < html.indexOf('<article'))
   // The worktree check waits for a quiet Mac, so its age is always shown, in red past six hours.
   const trees = (treesAt) => /<p id="trees" class="(\w+)">([^<]+)/.exec(page({ at: new Date(NOW).toISOString(), seconds: 1, problems: [], actions: [], beta: null, looked: null, accounts: {}, treesAt, ...verdict })).slice(1).join(' ')
   assert.match(trees(NOW - 5 * H), /^dim Worktrees last checked .* 5 h before/)
@@ -315,7 +343,7 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     assert.equal(plain.status, 0, plain.stderr)
     const red = data().rows.filter((r) => r.level === 'red').map((r) => `${r.issue} ${kinds(r)[0]}`).sort()
     assert.deepEqual(red, ['11 no-state', '12 nobody', '13 accepted-left', '13 hold-over', '14 one-disk'], plain.stdout + plain.stderr)
-    assert.match(plain.stdout, /^New work is stopped: 5 rows red/)
+    assert.match(plain.stdout, /^New work is stopped: 5 red rows older/)
     assert.deepEqual(data().rows.find((r) => r.issue === 11).notes, ['The issue never names this branch or its tip.'])
     // Bug: a parking line was read, and its branch stayed red because its name had no issue number.
     const parked = data().rows.find((r) => r.branch === 'tmp/15f-before')
@@ -334,6 +362,30 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     await ledger('--nudge')
     assert.equal(writes().filter((l) => l.startsWith('paseo')).length, 2, 'once per tip')
     assert.equal(refs(), before)
+  }))
+
+  // Bugs these guard: a second install that gives everything another 48 hours, and a row that leaves the page by growing old.
+  test('the start is written once, from a page that has read the worktrees, and no row leaves by growing old', inFolder(async ({ ledger, data, out }) => {
+    const file = join(out, 'start.json'), ago = (hours) => new Date(Date.now() - hours * H).toISOString(), read = () => JSON.parse(readFileSync(file, 'utf8'))
+    const row = (path, hours, over) => ({ path, branch: null, head: String(path).padEnd(40, 'c'), unpushed: 0, files: 1, untracked: 0, newestEdit: ago(hours), ...over })
+    const rescued = (...rows) => writeFileSync(join(out, 'local-rescue.json'), JSON.stringify({ version: 1, ok: true, at: ago(0), goodAt: ago(0), rows, unreadable: [{ path: '/wt/shut', why: 'index file corrupt' }] }))
+    assert.equal((await ledger('--start')).status, 1); await ledger('--no-walk')
+    assert.equal((await ledger('--start')).status, 1); assert.equal(existsSync(file), false)
+    // A worktree with no branch checked out has the issue of the local branch that holds its commit.
+    const rows = [row('/wt/a', 160), row('/wt/old', 200), row('/wt/copied', 30, { copiedAt: ago(1) }), row('/wt/b', 30, { head: 'b'.repeat(40) }), { ...row(null, 30, { head: 'b'.repeat(40) }), branch: 'keep/14-kept' }]
+    rescued(...rows); await ledger('--no-walk')
+    const disk = () => data().rows.filter((r) => r.key.startsWith('disk:') && r.level === 'red').map((r) => `${r.path} ${r.issue} ${r.backlog}`).sort()
+    assert.deepEqual([disk(), data().looked.older], [['/wt/a null null', '/wt/b 14 null'], 1])
+    assert.match(data().problems.map((p) => p.text).join(), /could not be read, so work in them is not on this page: \/wt\/shut \(index file corrupt\)/)
+    assert.match((await ledger('--start')).stdout, /^The rule starts now. 2 rows on one disk only do not count until /)
+    const first = read(); assert.deepEqual(Object.keys(first.rows).sort(), ['disk:/wt/a', 'disk:/wt/b'])
+    assert.equal(Date.parse(first.until) - Date.parse(first.at), 48 * H)
+    assert.equal((await ledger('--start')).status, 0); assert.deepEqual(read(), first)
+    const run = await ledger('--no-walk', '--gate')
+    assert.equal(run.status, 0, run.stdout); assert.match(run.stdout, /^New work may start, but 2 rows from before the start do not count until .*\nNot counted until /)
+    // Two days on, the oldest is past a week. It is still there, and now it counts.
+    writeFileSync(file, JSON.stringify({ ...first, at: ago(49), until: ago(1), page: ago(49) })); rescued(row('/wt/a', 209), row('/wt/old', 249), ...rows.slice(2)); await ledger('--no-walk')
+    assert.deepEqual([disk(), data().looked.older, data().stoppers.filter((k) => k.startsWith('disk:')).length], [['/wt/a null null', '/wt/b 14 null'], 1, 2])
   }))
 
   test('a run that does not read the worktrees remembers them, and a hidden failure is remembered until somebody answers it', inFolder(async ({ git, ledger, data, out, old, bin, repo }) => {

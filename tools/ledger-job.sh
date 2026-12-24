@@ -21,6 +21,10 @@
 # It never sends messages to threads: the ledger's --nudge cannot tell a thread that was paused in words
 # from one that was forgotten, so it is for a person to run.
 #
+# The first install writes down when it was made and which work was already on one disk only, in start.json
+# beside the page: no row's clock starts before that, and that work has 48 hours (the coordinator, 24 December
+# 2026). It is written once. Neither a second install nor uninstall moves it.
+#
 # launchd runs a copy of the tools as they were at <commit>, kept beside the page: a branch changing
 # here never changes what this Mac runs by itself. Install again to move to a newer commit.
 #
@@ -129,7 +133,7 @@ run() {
   [ $page = no ] || touch "$paged"
   cd "$ROOT" || exit 1
   # No automatic maintenance: in a repository with over a thousand worktrees it would be the heaviest step.
-  low git -c maintenance.auto=false -c gc.auto=0 fetch --quiet origin || say "could not fetch; the page says what is missing"
+  low git -c maintenance.auto=false -c gc.auto=0 fetch --quiet --prune origin || say "could not fetch; the page says what is missing"
   [ $page = no ] || low node "$HERE/nexus-collector.mjs" --out "$DIR/nexus-collector.json" >/dev/null || say "the Nexus collector failed; the page says how old its record is"
   # Asked again: those two may have taken many minutes.
   if [ $trees = yes ] && ! quiet; then
@@ -161,13 +165,15 @@ case "$COMMAND" in
     rm "$JOB.new/tools.tar"
     for f in $FILES; do [ -s "$JOB.new/$f" ] || fail "$f is missing from the copy in $JOB.new"; done
     echo "$COMMIT" > "$JOB.new/COMMIT"
+    started=no; [ -f "$DIR/start.json" ] || started=yes
+    (cd "$ROOT" && node "$JOB.new/tools/lost-work-ledger.mjs" --out "$DIR" --start) || fail "nothing was changed"
     launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
     # Unloading returns before it is done, and loading again too early fails.
     tries=0; while launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 && [ $tries -lt 20 ]; do sleep 1; tries=$((tries + 1)); done
     rm -rf "$JOB"
     mv "$JOB.new" "$JOB" || fail "could not put the new copy in place"
     plist "$@" > "$PLIST"
-    launchctl bootstrap "gui/$(id -u)" "$PLIST" || fail "launchctl would not load $PLIST"
+    launchctl bootstrap "gui/$(id -u)" "$PLIST" || { [ $started = no ] || rm -f "$DIR/start.json"; fail "launchctl would not load $PLIST"; }
     echo "Installed $LABEL from $COMMIT. Log: $DIR/job.log. Remove it with: tools/ledger-job.sh uninstall" ;;
   uninstall)
     launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || echo "It was not loaded."

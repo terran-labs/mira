@@ -10,7 +10,8 @@ const HOUR = 60 * MINUTE
 export const DEFAULTS = Object.freeze({
   quietMs: 30 * MINUTE, // a thread that stopped this recently is not lost yet
   freshMs: HOUR, // work this new may still be on one disk only
-  stopMs: 2 * HOUR, // red for longer than this stops new work (the owner, 24 December 2026)
+  stopMs: 2 * HOUR, // a red row whose work is older than this stops new work (the owner, 24 December 2026)
+  backlogMs: 48 * HOUR, // how long the work that was on one disk only at the install does not count (the coordinator)
   spentPercent: 99.5,
   usageMs: 2 * HOUR, // an account reading older than this says nothing
   coordinatorChildren: 40, // a thread with this many live children hands work out, it does not do it
@@ -33,6 +34,10 @@ export function age(ms) {
   if (ms < 48 * HOUR) return `${Math.round(ms / HOUR)} h`
   return `${Math.round(ms / HOUR / 24)} days`
 }
+
+const rowsOf = (b) => `${b.push + b.backup} row${b.push + b.backup > 1 ? 's' : ''}`
+/** What was on one disk only before the rule started, and until when it does not count. */
+export const backlogText = (b) => `Not counted until ${when(b.until)}: ${rowsOf(b)} on one disk only from before the start. With commits, waiting for a push or a decision to drop them: ${b.push}. Files only, waiting for the backup: ${b.backup}.`
 
 /** The allowance a thread has used up, or null. Readings that are missing or old answer null. */
 export function spentScope(thread, accounts, now, options = DEFAULTS) {
@@ -211,19 +216,28 @@ export function judge(record, overrides = {}) {
     }
   }
 
+  // Where the rule started, and the work that was on one disk only before anybody was asked to look (the
+  // coordinator, 24 December 2026): it does not count for 48 hours, unless its worktree has changed since.
+  const start = record.start
+  const before = (key, w, at) => {
+    const was = start && record.now < start.until && !(at > start.at) && (start.rows[key] ?? Object.values(start.rows).find((x) => w.unpushed && x.head === w.head))
+    return !was || w.files > was.files ? null : w.unpushed ? 'push' : 'backup'
+  }
+
   for (const w of record.worktrees ?? []) {
     if (!w.unpushed && !w.files && !w.untracked) continue
     const at = Math.max(w.unpushed ? w.newestCommit ?? 0 : 0, w.files || w.untracked ? w.newestEdit ?? 0 : 0) || null
     const what = [w.unpushed && `${w.unpushed} commit${w.unpushed > 1 ? 's' : ''} on no remote branch`, w.files && `${w.files} changed file${w.files > 1 ? 's' : ''} not committed`, w.untracked && `${w.untracked} new file${w.untracked > 1 ? 's' : ''} nobody added`].filter(Boolean).join(' and ')
     // New files alone are as often scratch as work, so they are shown and do not go red by themselves.
     const level = w.backedUp ? (w.skipped?.length ? 'watch' : 'done') : (at && now - at < options.freshMs) || !(w.unpushed || w.files) ? 'watch' : 'red'
-    add({ key: `disk:${w.path}`, issue: w.issue, title: w.title ?? '', branch: w.branch, tip: w.head?.slice(0, 9) ?? null, at, path: w.path, who: known ? ownersOf({ issue: w.issue, path: w.path }, threads, options).map(describe) : [], level, since: at,
+    add({ key: `disk:${w.path}`, backlog: level === 'red' ? before(`disk:${w.path}`, w, at) : null, issue: w.issue, title: w.title ?? '', branch: w.branch, tip: w.head?.slice(0, 9) ?? null, at, path: w.path, who: known ? ownersOf({ issue: w.issue, path: w.path }, threads, options).map(describe) : [], level, since: at,
       notes: [w.skipped?.length && `Never copied, and nothing else will save them: ${w.skipped.slice(0, 12).join(', ')}${w.skipped.length > 12 ? ` and ${w.skipped.length - 12} more` : ''}.`,
         // Git was told these are not work, so they hold no row open. They are named, because nobody else will.
         w.ignored?.all > 0 && `Ignored by git, so not copied: ${w.ignored.some.join(', ')}${w.ignored.all > w.ignored.some.length ? ` and ${w.ignored.all - w.ignored.some.length} more` : ''}.`].filter(Boolean),
       reasons: [{ kind: 'one-disk', text: w.backedUp ? `${what}, copied: ${w.backedUp}.` : `On this disk only: ${what}.` }],
-      // A push is only ever the rescue's own, of a commit it has looked through: this repository is public.
-      next: w.unpushed && w.push === 'ready' && w.pushCommand ? w.pushCommand : w.unpushed && w.push === 'held' ? `Not to be pushed as it is: ${w.heldBecause}.`
+      // A push is only ever the rescue's own, of a commit it has looked through: this repository is public. The
+      // command is not shown, because nobody runs it before the coordinator says so (24 December 2026).
+      next: w.unpushed && w.push === 'ready' ? 'The local rescue has looked through it and can push it, when the coordinator says so.' : w.unpushed && w.push === 'held' ? `Not to be pushed as it is: ${w.heldBecause}.`
         : w.unpushed ? `node tools/local-rescue.mjs --only ${w.branch ?? w.path}` : `Commit and push from ${w.path}, or drop it.` })
   }
 
@@ -249,7 +263,9 @@ export function judge(record, overrides = {}) {
   const order = { red: 0, watch: 1, owner: 2, ok: 3, parked: 4, done: 5 }
   rows.sort((a, b) => order[a.level] - order[b.level] || (b.at ?? 0) - (a.at ?? 0))
   const red = rows.filter((r) => r.level === 'red')
-  const stoppers = red.filter((r) => r.since && now - r.since > options.stopMs)
+  const stoppers = red.filter((r) => r.since && !r.backlog && now - Math.max(r.since, start?.at ?? 0) > options.stopMs)
+  const waiting = (what) => red.filter((r) => r.backlog === what).length
+  const backlog = red.some((r) => r.backlog) ? { until: start.until, push: waiting('push'), backup: waiting('backup') } : null
   const blind = (record.problems ?? []).filter((p) => p.blind)
   const counts = Object.fromEntries(Object.keys(order).map((level) => [level, rows.filter((r) => r.level === level).length]))
   // A run that could not see is never a green light, and an old reading takes the shine off one.
@@ -258,11 +274,12 @@ export function judge(record, overrides = {}) {
   // Never read at all: counted from the first page, so a new install on a busy Mac gets its day.
   const unread = record.treesAt === undefined ? 0 : now - (record.treesAt ?? record.firstAt ?? now)
   const stops = blind.length ? [`this run could not read ${blind.map((p) => p.source).join(' or ')}`]
-    : [stoppers.length && `${stoppers.length} row${stoppers.length > 1 ? 's' : ''} red for more than two hours`,
-      unread > options.treesStopMs && (record.treesAt ? `the worktrees were last read ${age(unread)} ago` : `the worktrees have not been read once in ${age(unread)}`)].filter(Boolean)
-  const headline = stops.length ? `New work is stopped: ${stops.join(', and ')}`
-    : unseen.length ? `New work may start, but this page has no recent reading of ${unseen.join(' or ')}` : 'New work may start'
-  return { headline, stopped: stops.length > 0, stoppers: stoppers.map((r) => r.key), rows, counts, attention: (issue) => attention({ issue }, null) }
+    : [stoppers.length && `${stoppers.length} red row${stoppers.length > 1 ? 's' : ''} older than two hours`,
+      unread > options.treesStopMs && (record.treesAt ? `the worktrees were last read in full ${age(unread)} ago` : `the worktrees have not been read once in ${age(unread)}`)].filter(Boolean)
+  // What the backlog excuses is said in the first line too: a go that leaves it out would be forgotten by its end.
+  const buts = [unseen.length && `this page has no recent reading of ${unseen.join(' or ')}`, backlog && `${rowsOf(backlog)} from before the start ${rowsOf(backlog) === '1 row' ? 'does' : 'do'} not count until ${when(backlog.until)}`].filter(Boolean)
+  const headline = stops.length ? `New work is stopped: ${stops.join(', and ')}` : `New work may start${buts.length ? `, but ${buts.join(', and ')}` : ''}`
+  return { headline, stopped: stops.length > 0, stoppers: stoppers.map((r) => r.key), backlog, rows, counts, attention: (issue) => attention({ issue }, null) }
 }
 
 /**

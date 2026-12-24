@@ -36,7 +36,8 @@ export function hiddenFailures(jobs, { settled = {}, proves }) {
     const by = check ? [] : passes.filter((p) => p.endedAt > j.endedAt && covers(p.passedTests, files) && proves(j, p)).map((p) => p.job)
     const verdict = said && !/^real\b/.test(said) ? 'settled' : j.meantToFail && !said && !check ? 'meant' : by.length ? 'passed' : 'open'
     // Words that may excuse it, and nobody's answer yet. The page shows it in amber; it is still open, and `accept` refuses it.
-    return { ...j, files, by, verdict, maybe: verdict === 'open' && !said && !check && Boolean(j.mayBeMeant) }
+    // A WANT_FAIL mark the collector did not take is not such a word: something beside the proof failed too.
+    return { ...j, files, by, verdict, maybe: verdict === 'open' && !said && !check && Boolean(j.mayBeMeant) && !/WANT_FAIL/.test(j.mayBeMeant) }
   })
 }
 
