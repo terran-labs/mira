@@ -6,6 +6,7 @@
 export const DESCRIPTIONS: Record<string, string> = {
   'net.shareLocation': 'Other players see your state or region and country, never closer. Off, they see only your kind of device.',
   'help.tips': 'Short tips right of the minimap for the vehicle you are in. Each goes once you have used its keys, and this device remembers. Show tips again brings them all back.',
+  'camera.seatEase': 'How long before a crossing the view begins to ease into the driver\'s seat, and how long it takes to ease back out, in seconds. Used by the portal crossing view that goes into the seat.',
   'camera.rideCentreClear': 'In ride view, how see-through your own vehicle is where it sits in the middle of the picture, so you can see the road ahead through it. It eases to the edge setting toward the sides.',
   'camera.rideEdgeClear': 'In ride view, how see-through your own vehicle is at the edges of the picture. Keep it low to see the vehicle around you while the middle stays clear.',
   'camera.rideVehicleVisibility': 'How much of your own vehicle shows in ride view, shared across all vehicles (80% default). At 100% it stays solid; lowering it fades the outer hull into a single translucent layer and brings up a clean outer silhouette contour below 70%, fading out smoothly toward 0%.',
@@ -171,6 +172,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'world.crabCatchlight': 'A small bright highlight in each beach crab eye, as a wet eye catches the light, so they look alive by day. 0 leaves the eyes plain dark glass.',
   'portal.allowed': 'Allows players in this world to open a linked pair of amber and cyan portals on terrain or cliffs and drive or fly straight through.',
   'gear.portalGun': 'Keeps the portal gun in your gear, so you can open a linked pair of your own. Turning this off closes the pair you have open. You can still drive through any pair another player opens.',
+  'portal.crossingLook': 'How the view takes a portal crossing. Through follows the vehicle through the opening. Into the seat eases to the driver\'s view on the way in and back out on the far side. Time warp blurs along the line of travel for a moment. Plain adds nothing.',
   'portal.range': 'Maximum distance in metres at which a portal can be placed onto terrain or rock surfaces.',
   'world.crabBurrowMark': 'How dark the mark is that a beach crab leaves in the sand when it burrows. 0 leaves no mark.',
   'terrain.alpineValleyPilot': 'Opens the treeless Alpine foothill-to-summit valley, mica-lit granite faces, and raised bedrock lookout turnout on Alpine seed 373048.',

@@ -41,6 +41,7 @@ import {
   isFiniteVec3,
   orthonormalPortalFrame,
   portalCrossedAt,
+  predictCrossing,
   portalTurn,
   shiftTurn,
   turnPoint,
@@ -75,6 +76,11 @@ export interface PortalGunHooks {
    * where it landed). Whatever follows the vehicle, the camera first, goes through the same turn.
    */
   onTransit?(turn: THREE.Matrix4, exit: PortalPose): void
+  /**
+   * Each step: seconds until the local vehicle passes through an opening on its present path, or
+   * null when none is ahead (portalMath.predictCrossing). For a view that prepares for a crossing.
+   */
+  onApproach?(seconds: number | null): void
   /** Procedural audio shimmer/whoosh cue. */
   cue?(name: 'portalPlace' | 'portalTransit', at: THREE.Vector3): void
 }
@@ -473,6 +479,27 @@ export class PortalGun implements System {
       }
     }
     this.prevVehiclePos.copy(curr)
+    if (this.hooks.onApproach) {
+      const ahead = portalAllowed.value && this.pairs.size > 0 ? this.crossingIn(vehicle, curr) : null
+      // Said every step while one is ahead, and once when there no longer is.
+      if (ahead !== null || this.wasAhead) this.hooks.onApproach(ahead)
+      this.wasAhead = ahead !== null
+    }
+  }
+  private wasAhead = false
+
+  /** Seconds until `vehicle` goes through the nearest opening in time on its present path, or null. */
+  private crossingIn(vehicle: PortalVehicle, at: THREE.Vector3): number | null {
+    const v = vehicle.body.linvel(), size = this.hooks.wrapSize()
+    let soonest: number | null = null
+    for (const pair of this.pairs.values()) {
+      if (!pair.a || !pair.b) continue
+      for (const from of [pair.a, pair.b]) {
+        const t = predictCrossing(this.imagedPose(from.pose, at.x, at.z, size), at, v)
+        if (t !== null && (soonest === null || t < soonest)) soonest = t
+      }
+    }
+    return soonest
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {

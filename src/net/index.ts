@@ -247,6 +247,8 @@ export interface NetContext {
    * the camera through the same turn.
    */
   onPortalTransit?(turn: THREE.Matrix4, exit: PortalPose): void
+  /** Seconds until the local vehicle goes through a portal on its present path, or null (#1075). */
+  onPortalApproach?(seconds: number | null): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
   onFreshArrival?(): void
   /** The host changed: the new host's id, the previous host's and why (newer rooms say). Once per change. */
@@ -794,6 +796,7 @@ export class NetClient implements System {
       wrapSize: () => this.wrapSize,
       inHand: () => this.gear.current === 'portal',
       cue: (name, at) => this.gearCue(name, at),
+      onApproach: seconds => this.ctx.onPortalApproach?.(seconds),
       onTransit: (turn, exit) => {
         this.ctx.onPortalTransit?.(turn, exit)
         if (this.connected && !this.heartbeat.paused && !document.hidden && !this.arrivalSpawnNeeded && !this.pendingPadStack) {

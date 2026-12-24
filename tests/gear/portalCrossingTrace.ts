@@ -76,6 +76,8 @@ export interface CrossingSetup {
   seconds?: number
   /** Wire the camera the way the game does (main.ts). Given the gun's own arguments. */
   onTransit?: (chase: ChaseCamera, turn: THREE.Matrix4, exit: PortalPose) => void
+  /** The gun's prediction each step: seconds to the crossing ahead, or null. */
+  onApproach?: (chase: ChaseCamera, seconds: number | null) => void
 }
 
 function flat(world: RAPIER.World, size = 2048): Terrain {
@@ -156,6 +158,7 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
     wrapSize: () => 0,
     inHand: () => false,
     onTransit: (turn, out) => { crossings++; setup.onTransit?.(chase, turn, out) },
+    onApproach: seconds => setup.onApproach?.(chase, seconds),
   })
 
   const frames: TraceFrame[] = []

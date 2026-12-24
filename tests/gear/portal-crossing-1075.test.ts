@@ -15,6 +15,9 @@ const drives: { name: string; setup: CrossingSetup }[] = [
   { name: 'walking pace, straight in', setup: { speed: 1.5 } },
   { name: 'at speed, straight in', setup: { speed: 18 } },
   { name: 'at speed, 40 degrees off and a metre beside the middle', setup: { speed: 18, angle: 40, beside: 1 } },
+  // The view that eases into the driver's seat on the way in and back out on the far side.
+  { name: 'at speed, easing into the seat and out again', setup: { speed: 18, onApproach: (chase, seconds) => chase.approach(seconds) } },
+  { name: 'walking pace, easing into the seat and out again', setup: { speed: 1.5, onApproach: (chase, seconds) => chase.approach(seconds) } },
 ]
 
 describe('a portal crossing has no jump in the vehicle or the camera (#1075)', () => {

@@ -1,0 +1,29 @@
+/**
+ * How the view takes a portal crossing (#1075). The crossing itself is always exact: the vehicle
+ * and its camera go through one rigid turn (portalMath.portalTurn) and nothing is reset. This is
+ * what is laid over that, for the owner to choose between on beta.
+ *
+ *  - through: the view simply follows the vehicle through the opening. Where the far side can be
+ *    seen through the opening the picture is whole from one side to the other.
+ *  - seat: the view eases into the driver's seat on the way in and back out on the far side
+ *    (ChaseCamera.approach).
+ *  - warp: a brief blur along the line of travel over the moment of the crossing.
+ *  - plain: nothing laid over it.
+ */
+import { defineParam } from '../../../shared/params'
+import { hasCreatorAccess } from '../../vehicles/available'
+
+export const PORTAL_LOOK = { through: 0, seat: 1, warp: 2, plain: 3 } as const
+
+export const portalCrossingLook = defineParam<number>({
+  id: 'portal.crossingLook',
+  label: 'Portal crossing view: 0 through, 1 into the seat, 2 time warp, 3 plain',
+  group: 'Portals',
+  scope: 'client',
+  default: PORTAL_LOOK.through,
+  min: 0,
+  max: 3,
+  step: 1,
+  choices: [0, 1, 2, 3],
+  get hidden() { return !hasCreatorAccess() },
+})

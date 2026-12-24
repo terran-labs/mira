@@ -43,6 +43,7 @@ import { resolveVehicleConfig } from './vehicles/configs'
 import { resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
+import { PORTAL_LOOK, portalCrossingLook } from './gear/portal/looks'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
 import { startFlashCounter } from './ui/flashCounter'
@@ -742,6 +743,7 @@ async function main(): Promise<void> {
         // The surroundings change in this frame, so last frame's picture is no history for them.
         game.invalidatePostHistory()
       },
+      onPortalApproach: seconds => camera.approach(portalCrossingLook.value === PORTAL_LOOK.seat ? seconds : null),
       nameplates: {
         shell: shell.element,
         visible: () => shell.vehicleLabelsVisible,
