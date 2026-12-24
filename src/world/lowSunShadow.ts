@@ -1,5 +1,5 @@
 import { defineParam } from '../../shared/params'
-import { MathUtils } from 'three/webgpu'
+import { MathUtils, Vector3 } from 'three/webgpu'
 
 const clientLight = { group: 'Light', scope: 'client' } as const
 export const lowSunShadow = defineParam({ ...clientLight, id: 'light.lowSunShadow', label: 'Stabilize low sun shadows', default: true })
