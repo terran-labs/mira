@@ -1,7 +1,10 @@
 // A real drive of #1008: New World for Me with the room service away, then back.
 //
-//   /Users/vtn/dev/Syn3h/tools/heavy.sh node tools/new-world-room-away.mjs <folder for frames> [desktop|phone]
+//   node tools/new-world-room-away.mjs <folder for frames> [desktop|phone] [--built <dist>] [--all-away] [--biome <id>] [--vehicle <kind>]
 //
+// --built serves a production build instead of the dev server: the only one to time an entry on.
+// --all-away stops the page's own server too once the card is open, so nothing answers: every
+// request the page still makes is listed, and the run ends in the world, alone.
 // Name one size to run it alone: the two share nothing and can run side by side.
 //
 // It starts its own dev server with no room service behind it, opens a biome card, presses New
@@ -11,15 +14,19 @@
 // A report, not a release gate: run it when the open or join path changes.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer as createPageServer, request } from 'node:http'
+import { connect, createServer } from 'node:net'
+import { loadavg, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 
 const root = resolve(import.meta.dirname, '..')
 const out = resolve(process.argv[2] ?? join(tmpdir(), 'mira-1008-frames'))
-const only = process.argv[3]
+const flag = name => { const at = process.argv.indexOf(name); return at < 0 ? undefined : process.argv[at + 1] }
+const only = process.argv[3]?.startsWith('--') ? undefined : process.argv[3]
+const built = flag('--built'), allAway = process.argv.includes('--all-away')
+const biome = flag('--biome') ?? 'volcanic', vehicle = flag('--vehicle')
 assert.ok(!only || only === 'desktop' || only === 'phone', `unknown size: ${only}`)
 mkdirSync(out, { recursive: true })
 const freePort = () => new Promise((done, fail) => {
@@ -57,6 +64,37 @@ async function answers(url, ms) {
   return false
 }
 
+// A production build as the public host serves it: hashed files may be kept, the page may not,
+// and the room service's own paths go to it, or fail when it is away.
+const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript', css: 'text/css', json: 'application/json', wasm: 'application/wasm', svg: 'image/svg+xml', webp: 'image/webp', png: 'image/png' }
+let pages
+async function serveBuilt(port, roomPort) {
+  const dist = resolve(built), sockets = new Set()
+  const server = createPageServer((req, res) => {
+    const path = decodeURIComponent(new URL(req.url, 'http://x').pathname)
+    if (/^\/(presence|public-worlds|public-rooms|e)$/.test(path)) {
+      const up = request({ host: '127.0.0.1', port: roomPort, path: req.url, method: req.method, headers: req.headers }, back => { res.writeHead(back.statusCode, back.headers); back.pipe(res) })
+      up.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end() })
+      req.pipe(up)
+      return
+    }
+    const file = resolve(dist, `.${path === '/' ? '/index.html' : path}`)
+    let body
+    try { assert.ok(file.startsWith(`${dist}/`)); body = readFileSync(file) } catch { res.writeHead(404).end(); return }
+    res.writeHead(200, { 'content-type': TYPES[file.split('.').at(-1)] ?? 'application/octet-stream', 'cache-control': path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache' }).end(body)
+  })
+  server.on('connection', socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)) })
+  server.on('upgrade', (req, socket, head) => {
+    const up = connect(roomPort, '127.0.0.1', () => {
+      up.write(`${req.method} ${req.url} HTTP/1.1\r\n${req.rawHeaders.reduce((text, part, i) => text + part + (i % 2 ? '\r\n' : ': '), '')}\r\n`)
+      up.write(head); up.pipe(socket); socket.pipe(up)
+    })
+    up.on('error', () => socket.destroy()); socket.on('error', () => up.destroy())
+  })
+  await new Promise(done => server.listen(port, '127.0.0.1', done))
+  return { stop: () => new Promise(done => { server.close(done); for (const socket of sockets) socket.destroy() }) }
+}
+
 const devPort = String(await freePort()), roomPort = String(await freePort())
 const base = `http://127.0.0.1:${devPort}/`
 const startRoom = async () => {
@@ -73,10 +111,17 @@ let browser
 try {
   // No room service: MIRA_NO_ROOM_SERVER stops the dev server from starting one, and its proxy
   // for the list, the claim and the socket points at a port nothing listens on.
-  start('dev', process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', devPort, '--strictPort'], {
-    MIRA_NO_ROOM_SERVER: '1', MIRA_ROOM_PORT: roomPort, MIRA_VITE_CACHE: mkdtempSync(join(tmpdir(), 'mira-1008-vite-')),
-  })
-  assert.ok(await answers(base, 180_000), 'the dev server started')
+  const startPages = async () => {
+    if (pages) return
+    if (built) pages = await serveBuilt(Number(devPort), Number(roomPort))
+    else {
+      start('dev', process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', devPort, '--strictPort'], {
+        MIRA_NO_ROOM_SERVER: '1', MIRA_ROOM_PORT: roomPort, MIRA_VITE_CACHE: mkdtempSync(join(tmpdir(), 'mira-1008-vite-')),
+      })
+      pages = { stop: () => stop('dev') }
+    }
+    assert.ok(await answers(base, 180_000), 'the page server started')
+  }
   browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--ignore-gpu-blocklist'] })
 
   const views = [
@@ -85,10 +130,16 @@ try {
   ]
   for (const view of views.filter(view => !only || view.name === only)) {
     await stop('room') // each size starts with the room service away
+    await startPages()
     const context = await browser.newContext({ ...view.context, reducedMotion: 'reduce' })
     const page = await context.newPage()
     const errors = []
     page.on('pageerror', error => errors.push(String(error)))
+    // Once everything is away: what the page still asked for, and what the game said about it.
+    let away = false
+    const missed = new Map(), warnings = []
+    page.on('requestfailed', req => { if (away) { const path = new URL(req.url()).pathname; missed.set(path, (missed.get(path) ?? 0) + 1) } })
+    page.on('console', message => { if (away && /warning|error/.test(message.type())) warnings.push(message.text().slice(0, 220)) })
     const press = selector => view.context.hasTouch ? page.locator(selector).first().tap() : page.locator(selector).first().click()
     const frame = (name, options = {}) => page.screenshot({ path: join(out, `${view.name}-${name}.png`), ...options })
     const state = () => page.evaluate(() => {
@@ -102,8 +153,8 @@ try {
       }
     })
 
-    await page.goto(`${base}?gfx=1`, { waitUntil: 'commit' })
-    await page.waitForFunction(() => window.mira?.shell && document.querySelector('.galaxy-label[data-world="volcanic"], .galaxy-world-key[data-world="volcanic"]'), null, { timeout: 120_000 })
+    await page.goto(`${base}?gfx=1${vehicle ? `&vehicle=${vehicle}` : ''}`, { waitUntil: 'commit' })
+    await page.waitForFunction(id => window.mira?.shell && document.querySelector(`.galaxy-label[data-world="${id}"], .galaxy-world-key[data-world="${id}"]`), biome, { timeout: 120_000 })
     await page.evaluate(() => {
       window.__drive1008 = 'same page'
       // Every line the player is shown at the top of the screen, in order.
@@ -112,10 +163,10 @@ try {
       shell.toast = (text, ...rest) => { window.__toasts1008.push(text); return toast(text, ...rest) }
     })
     // Open the Fire card. The label can be suppressed on a narrow screen; its key twin is always there.
-    await page.evaluate(() => {
-      const target = document.querySelector('.galaxy-label[data-world="volcanic"]:not(:disabled)') ?? document.querySelector('.galaxy-world-key[data-world="volcanic"]')
+    await page.evaluate(id => {
+      const target = document.querySelector(`.galaxy-label[data-world="${id}"]:not(:disabled)`) ?? document.querySelector(`.galaxy-world-key[data-world="${id}"]`)
       target.disabled = false; target.click()
-    })
+    }, biome)
     await page.waitForSelector('.biome-banner:not([hidden]) .biome-banner-new', { timeout: 30_000 })
     // Long enough for the list request to fail and be retried at least once.
     await page.locator('.biome-banner:not([hidden])').first().screenshot({ path: join(out, `${view.name}-0-card-first-moment.png`) })
@@ -130,6 +181,12 @@ try {
     record(`${view.name}: card settles to no line about the list`, !/could not|try again|unavailable|failed|finding public/i.test(card.text), JSON.stringify(card.text.replace(/\s+/g, ' ').slice(0, 160)))
     record(`${view.name}: New World for Me is enabled`, !card.disabled && card.ariaDisabled !== 'true')
 
+    if (allAway) {
+      away = true
+      await pages.stop(); pages = undefined
+      assert.ok(!await answers(base, 1000), 'the page server is gone')
+    }
+    const load = loadavg()[0]
     const pressed = Date.now(), pressedAt = await page.evaluate(() => performance.now())
     await press('.biome-banner:not([hidden]) .biome-banner-new')
     await page.waitForFunction(() => {
@@ -137,13 +194,16 @@ try {
       return shell?.playing && !shell.transitioning && !game.input.suspended && window.mira.player
     }, null, { timeout: 120_000 })
     const alone = await state()
-    const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+    const seconds = ((Date.now() - pressed) / 1000).toFixed(1)
+    const mobile = await page.evaluate(() => window.mira.game.quality.governor.mobile)
+    assert.equal(typeof mobile, 'boolean', 'the governor names its profile')
+    const profile = mobile ? 'mobile' : 'desktop'
     if (view.context.hasTouch && profile !== 'mobile') throw new Error(`the game runs its ${profile} profile on a phone page`)
-    const steps = await page.evaluate(async () => (await import('/src/core/diagnostics.ts')).startupTiming.entrySteps ?? [])
+    const steps = await page.evaluate(() => window.miraStartup.entrySteps ?? [])
     console.log(`${view.name} entry, ms from the press:`, JSON.stringify(steps.map(step => [step.name, Math.round(step.endMs - pressedAt)])))
     record(`${view.name}: no wait for a room that is not there`, !steps.some(step => /^join/.test(step.name) && step.ms > 1000), steps.filter(step => /^join/.test(step.name)).map(step => `${step.name} ${Math.round(step.ms)} ms`).join())
     record(`${view.name}: graphics profile`, true, profile)
-    record(`${view.name}: room service away, New World for Me ends in a playable world`, alone.playing === true, `${((Date.now() - pressed) / 1000).toFixed(1)} s after the press`)
+    record(`${view.name}: room service away, New World for Me ends in a playable world`, alone.playing === true, `${seconds} s after the press, ${built ? 'production build' : 'dev server'}, load ${load.toFixed(0)}`)
     record(`${view.name}: the world is a private one of the player's own`, /^p-[a-z0-9]{22}$/.test(alone.room ?? '') && alone.connected === false, String(alone.room))
     record(`${view.name}: the line shown while alone`, /yours alone/i.test(alone.notice), JSON.stringify(alone.notice))
     await frame('2-driving-alone')
@@ -155,12 +215,15 @@ try {
     record(`${view.name}: the vehicle moves under input with no room`, view.context.hasTouch || moved > 1, `${moved.toFixed(1)} m`)
     // The vehicle may still be rolling. A move by the game would be a jump: sample its place
     // ten times a second from here to the end and look at the longest single step.
-    await page.evaluate(() => {
+    await page.evaluate(hours => {
       const track = window.__track1008 = { longest: 0, excess: 0, last: null, speed: 0, hours: [] }
       let sky
       let place
-      void import('/src/world/sky/dayCycle.ts').then(module => { sky = module })
-      void import('/src/world/sky/localHour.ts').then(module => { place = module.localSolarHour })
+      // Only the dev server has the modules by name: the hour is read there.
+      if (hours) {
+        void import('/src/world/sky/dayCycle.ts').then(module => { sky = module })
+        void import('/src/world/sky/localHour.ts').then(module => { place = module.localSolarHour })
+      }
       setInterval(() => {
         const now = performance.now()
         const p = window.mira.player.body.translation(), v = window.mira.player.body.linvel()
@@ -175,16 +238,30 @@ try {
         track.speed = Math.max(track.speed, speed)
         if (sky && place) track.hours.push([now, sky.currentHour(), place.value])
       }, 100)
-    })
+    }, !built && !allAway)
     await sleep(2000)
+    if (allAway) {
+      await sleep(8000) // whatever the world loads late has been asked for by now
+      const shown = await page.evaluate(() => ({
+        kind: window.mira.player.kind, meshes: (() => { let n = 0; window.mira.player.object.traverseVisible(o => { if (o.isMesh) n++ }); return n })(),
+        text: document.body.innerText,
+      }))
+      await frame('3-everything-away')
+      record(`${view.name}: the vehicle can be seen`, shown.meshes > 0, `${shown.kind}, ${shown.meshes} meshes`)
+      record(`${view.name}: no error left on screen`, !/could not|try again|failed|unavailable|cannot be reached/i.test(shown.text))
+      console.log(`${view.name} asked for with nothing there:`, JSON.stringify([...missed], null, 1))
+      console.log(`${view.name} warnings:`, JSON.stringify([...new Set(warnings)], null, 1))
+      // The page's server and the rooms come back; the player is still in the world.
+      await startPages()
+    }
 
     // The room service comes back behind the player.
     await startRoom()
     const returned = Date.now()
-    await page.waitForFunction(() => {
+    await page.waitForFunction(id => {
       const net = window.miraChat?.net
-      return net?.connected && /^public-volcanic#\d+~/.test(net.room ?? '')
-    }, null, { timeout: 120_000 }).catch(() => {})
+      return net?.connected && net.room?.startsWith(`public-${id}#`)
+    }, biome, { timeout: 120_000 }).catch(() => {})
     await sleep(600)
     const shared = await state()
     // At its fastest the vehicle covers speed x 0.1 s between samples; a slow frame can double that.
@@ -196,18 +273,18 @@ try {
       return Math.max(most, Math.min(d, 24 - d) / Math.max(0.05, (sample[0] - track.hours[i][0]) / 1000))
     }, 0)
     const [first, last] = [track.hours[0], track.hours.at(-1)]
-    record(`${view.name}: the room returning makes the world public`, shared.connected === true && /^public-volcanic#\d+~/.test(shared.room ?? ''), `${shared.room} after ${((Date.now() - returned) / 1000).toFixed(1)} s`)
+    record(`${view.name}: the room returning makes the world public`, shared.connected === true && Boolean(shared.room?.startsWith(`public-${biome}#`)), `${shared.room} after ${((Date.now() - returned) / 1000).toFixed(1)} s`)
     record(`${view.name}: no reload`, shared.marker === 'same page' && shared.origin === alone.origin)
     record(`${view.name}: same world`, shared.seed === alone.seed && shared.nameSeed === alone.nameSeed, `seed ${alone.seed} then ${shared.seed}`)
     record(`${view.name}: the vehicle was not moved`, track.excess < 1.5, `at most ${track.excess.toFixed(2)} m beyond its speed, up to ${track.speed.toFixed(1)} m/s`)
     // A day runs 24 hours in minutes; a jump is hours between two samples.
-    for (const [column, label] of [[1, "the planet's hour"], [2, 'the hour overhead']]) {
+    if (!built && !allAway) for (const [column, label] of [[1, "the planet's hour"], [2, 'the hour overhead']]) {
       const rate = fastest(column)
       record(`${view.name}: ${label} did not jump`, track.hours.length > 10 && rate < 1, `${first?.[column].toFixed(2)} to ${last?.[column].toFixed(2)} in ${((last?.[0] - first?.[0]) / 1000).toFixed(1)} s, fastest ${rate.toFixed(3)} hours a second`)
     }
-    record(`${view.name}: the address names the public room`, /room=public-volcanic/.test(decodeURIComponent(shared.search)), shared.search)
+    record(`${view.name}: the address names the public room`, decodeURIComponent(shared.search).includes(`room=public-${biome}`), shared.search)
     record(`${view.name}: the line shown when shared`, /public/i.test(shared.notice), JSON.stringify(shared.notice))
-    const listed = await fetch(`http://127.0.0.1:${roomPort}/public-rooms?recipe=volcanic&order=recommended`).then(r => r.json()).catch(() => null)
+    const listed = await fetch(`http://127.0.0.1:${roomPort}/public-rooms?recipe=${biome}&order=recommended`).then(r => r.json()).catch(() => null)
     record(`${view.name}: the world is in the public list`, Boolean(listed?.rows?.some(row => row.room === shared.room)), `total ${listed?.total}`)
     await frame('3-now-public')
     record(`${view.name}: no page errors`, errors.length === 0, errors.slice(0, 2).join(' | '))
@@ -218,7 +295,7 @@ try {
 } finally {
   await browser?.close().catch(() => {})
   await stop('room')
-  await stop('dev')
+  await pages?.stop()
 }
 const failed = results.filter(r => !r.ok)
 console.log(`\n${results.length - failed.length} passed, ${failed.length} failed. Frames in ${out}`)
