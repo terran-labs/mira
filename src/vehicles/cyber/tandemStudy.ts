@@ -4,7 +4,7 @@ import { coverFrame } from './solarTonneau'
 import { LEVIATHAN_SHAPE, cyberArches } from './shape'
 import { CYBER_CONFIG } from './params'
 
-const take = import.meta.env.DEV && typeof location !== 'undefined'
+const take = typeof location !== 'undefined'
   ? new URLSearchParams(location.search).get('study1065') : null
 const profiles = {
   // Long continuous bright blade carried above the tandem pair.
