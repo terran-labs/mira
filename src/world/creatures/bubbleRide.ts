@@ -109,6 +109,8 @@ const LINGER = 2.5, TURN = 1.8
 const TURNS = 1.2
 /** How fast a goat of unit scale steps sideways, and walks back afterwards; and the fastest it goes on foot, all told, metres a second. */
 const PACE = 1.4, BACK = .7, WALK = 2
+/** How fast one that was standing edges over before it has turned the way it is going, metres a second. */
+const EDGES = .5
 /** Past a vehicle slower than this a goat is not carried, metres a second: there it would only look like sliding. Its field
  * still takes over where the goat could not stand on either side, or when a driver steers after it until they touch. */
 const CREEP = 2
@@ -178,7 +180,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   const way = goat.way ?? (at.speed > STROLL ? [{ x: at.x + at.hx * FURTHEST, z: at.z + at.hz * FURTHEST, t: now + on }] : [])
   // Stepping to the side as it walks, it goes at a slant: a little quicker than it was, all told, and no more.
   const slant = (speed: number) => Math.min(PACE * goat.pace * Math.sqrt(goat.scale), Math.max(.3, Math.sqrt(Math.max(WALK * WALK * goat.scale, 1.25 * speed * speed) - speed * speed)))
-  let soonest = Infinity, tx = 0, tz = 0, going = 0, top = OUT, moving = false, late = false, wait = false, kept: { x: number; z: number } | undefined
+  let soonest = Infinity, tx = 0, tz = 0, going = 0, due = Infinity, top = OUT, moving = false, late = false, wait = false, kept: { x: number; z: number } | undefined
   /** Whether a parked vehicle stands there. */
   const taken = (x: number, z: number) => vehicles.some(v => Math.hypot(v.vx, v.vz) < goat.least && Math.abs(v.y - at.y) <= 2.5
     && Math.hypot(delta(v.x, at.x) + x, delta(v.z, at.z) + z) < v.hull + .5 * goat.radius)
@@ -299,12 +301,13 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     if (nudged || (by && by.more > .02)) going = easy
     // Carried only when that would leave it in the way of the vehicle itself: never just to make room for another goat.
     const slow = round || speed < CREEP, short = flank - side * beside - (slow ? BRUSH : SNUG), nowhere = poorFooting(tx, tz)
-    const due = meets ? meets.t : time
-    late = goat.field && moving && short > 0 && ((!slow || due < LAST) && short > 1.1 * best * due || nowhere)
+    const left = meets ? meets.t : time
+    due = stopped ? Infinity : time
+    late = goat.field && moving && short > 0 && ((!slow || left < LAST) && short > 1.1 * best * left || nowhere)
     // Between a parked one and this it goes where there is room beside the parked one, over it in its bubble if it must: never into it.
     if (!parked && taken(tx, tz)) {
       const free = outside((x, z) => Math.abs(place(delta(v.x, at.x) + x, delta(v.z, at.z) + z)[1]) < flank - SNUG)
-      if (free) { tx = free.x; tz = free.z; going = best; late = goat.field && free.far > .1 && (free.over || free.far > 1.1 * best * due) }
+      if (free) { tx = free.x; tz = free.z; going = best; late = goat.field && free.far > .1 && (free.over || free.far > 1.1 * best * left) }
     }
     // One the vehicle would clear as it is stays where it is, on its feet or in its bubble, sooner than go over ground that will not hold it.
     if (nowhere && short <= 0) { tx = ride.x; tz = ride.z }
@@ -326,6 +329,9 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   ride.carried = late || (ride.carried && (ride.idle < HOLD || ride.y > floor(ride.x, ride.z) + .05 || (away && ride.idle < ALOFT && (spread(ride.x, ride.z) > SETTLES || taken(ride.x, ride.z)))))
     || (goat.field && away && poorFooting(ride.x, ride.z))
   const wasUp = ride.lift > 0, wasX = ride.x, wasZ = ride.z, gx = tx - wasX, gz = tz - wasZ, gap = Math.hypot(gx, gz)
+  // One that stands, or has all but stopped, turns first and walks after, unless that would make it late. Else it would glide off backwards.
+  const c = Math.cos(ride.turn), s = Math.sin(ride.turn), facing = ((at.hx * c - at.hz * s) * gx + (at.hx * s + at.hz * c) * gz) / Math.max(.001, gap)
+  if (at.speed < EDGES && facing < .7) going = Math.min(going, Math.max(EDGES * Math.sqrt(goat.scale), 1.1 * gap / Math.max(.05, due)))
   const reach = (!pushed ? BACK * goat.pace * Math.sqrt(goat.scale) : ride.carried ? Math.min(top, Math.max(pace, 1.5 * gap / Math.max(.12, soonest))) : going) * dt
   if (gap <= reach) { ride.x = tx; ride.z = tz } else { ride.x += gx / gap * reach; ride.z += gz / gap * reach }
   // One walking where there is no footing to go round by, and about to walk into a parked vehicle, has its bubble there as before a driven one.
