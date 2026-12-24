@@ -132,11 +132,11 @@ test('red: work on one disk only, until it is an hour old at most or copied', ()
   assert.equal(only({ worktrees: [tree({ unpushed: 0, files: 3, newestEdit: NOW - 3 * H })] }).level, 'red')
   assert.equal(only({ worktrees: [tree({ newestCommit: NOW - H / 2 })] }).level, 'watch')
   assert.equal(only({ worktrees: [tree({ backedUp: 'pushed to rescue/11' })] }).level, 'done')
-  // The repository is public: a push is printed only when the rescue has looked at that very commit and found nothing against it.
+  // The repository is public: no row hands out a push, not even the rescue's own, which waits for the coordinator.
   const next = (over) => only({ worktrees: [tree(over)] }).next
-  assert.equal(next({ push: 'ready', pushCommand: 'git push origin ccc:refs/heads/fix/11-thing' }), 'git push origin ccc:refs/heads/fix/11-thing')
-  assert.equal(next({ push: 'held', heldBecause: 'it adds a file named like a secret', pushCommand: 'git push origin ccc:refs/heads/fix/11-thing' }), 'Not to be pushed as it is: it adds a file named like a secret.')
-  for (const branch of ['main', 'release/beta-3539', 'fix/11-thing']) assert.doesNotMatch(next({ branch }), /git .*push/)
+  assert.match(next({ push: 'ready' }), /can push it, when the coordinator says so/)
+  assert.equal(next({ push: 'held', heldBecause: 'it adds a file named like a secret' }), 'Not to be pushed as it is: it adds a file named like a secret.')
+  for (const push of ['ready', undefined]) assert.doesNotMatch(next({ push, pushCommand: 'node x/tools/local-rescue.mjs --push --only fix/11-thing' }), /--push|git push/)
 })
 
 test('the local rescue file is believed only while it is fresh, and an edit after the copy is not backed up', () => {
@@ -155,11 +155,11 @@ test('the local rescue file is believed only while it is fresh, and an edit afte
   assert.equal(worktreesFrom(null, NOW), null)
   // Bug: a branch made to keep a worktree's commit listed the same work twice. One without a worktree still counts.
   const both = file({}, { head: 'a'.repeat(40) }), kept = (head) => ({ ...both.rows[0], path: null, branch: 'keep/11-thing', head })
-  const ready = { unpushed: 1, push: 'ready', heldBecause: null, pushCommand: 'git push origin it' }, tree = { ...both.rows[0], unpushed: 1, push: 'held', heldBecause: 'no branch checked out', pushCommand: null }
+  const ready = { unpushed: 1, push: 'ready', heldBecause: null }, tree = { ...both.rows[0], unpushed: 1, push: 'held', heldBecause: 'no branch checked out' }
   const one = worktreesFrom({ ...both, rows: [tree, { ...kept('a'.repeat(40)), ...ready }, { ...kept('a'.repeat(40)), branch: 'tmp/x', push: 'held' }, kept('b'.repeat(40))] }, NOW)
   assert.deepEqual(one.map((w) => w.path), [tree.path, '(no worktree) keep/11-thing'])
   // Bug: the worktree's row said "held, no branch checked out" of a branch that was ready to push.
-  assert.deepEqual([one[0].branch, one[0].push, one[0].heldBecause, one[0].pushCommand], ['keep/11-thing', 'ready', null, 'git push origin it'])
+  assert.deepEqual([one[0].branch, one[0].push, one[0].heldBecause], ['keep/11-thing', 'ready', null])
 })
 
 test('red: a finished Nexus job whose thread has not worked since', () => {
@@ -382,7 +382,7 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     assert.equal(Date.parse(first.until) - Date.parse(first.at), 48 * H)
     assert.equal((await ledger('--start')).status, 0); assert.deepEqual(read(), first)
     const run = await ledger('--no-walk', '--gate')
-    assert.equal(run.status, 0, run.stdout); assert.match(run.stdout, /^New work may start, but 2 rows from before the start do not count until .*\nNot counted until /)
+    assert.equal(run.status, 0, run.stdout); assert.match(run.stdout, /^New work may start, but .*2 rows from before the start do not count until .*\nNot counted until /)
     // Two days on, the oldest is past a week. It is still there, and now it counts.
     writeFileSync(file, JSON.stringify({ ...first, at: ago(49), until: ago(1), page: ago(49) })); rescued(row('/wt/a', 209), row('/wt/old', 249), ...rows.slice(2)); await ledger('--no-walk')
     assert.deepEqual([disk(), data().looked.older, data().stoppers.filter((k) => k.startsWith('disk:')).length], [['/wt/a null null', '/wt/b 14 null'], 1, 2])

@@ -81,7 +81,7 @@ test('a turn reads the worktrees only on a quiet Mac, waits an hour after any at
     assert.equal(existsSync(join(out, 'job.pid')), false)
     // The start is written by the first install that works, before the first turn, and stays as it was written.
     const begun = join(out, 'start.json')
-    fake('node', `case "$*" in *--start*) [ ! -f "${NO_PAGE:-}" ] || exit 1; [ -f ${begun} ] || date > ${begun} ;; esac`)
+    fake('node', `case "$*" in *--start*) [ ! -f "$NO_PAGE" ] || exit 1; [ -f ${begun} ] || date > ${begun} ;; esac`)
 
     const file = join(home, 'Library/LaunchAgents/cc.mira.lost-work-ledger.plist'), copy = join(out, 'job')
     for (const flag of ['--push', '--nudge']) assert.equal(job(['run', flag]).status, 1)

@@ -111,12 +111,12 @@ export function worktreesFrom(rescue, now, limit = 2 * 3_600_000) {
   // A local branch at the commit a worktree is on is the same work, so the two have one row, the worktree's. One
   // with no branch checked out knows neither its name nor whether it may be pushed: that comes from the branch.
   const shown = new Set(rescue.rows.filter((r) => r.path).map((r) => r.head)), named = new Map()
-  for (const r of rescue.rows) if (!r.path && (r.push === 'ready' || !named.has(r.head))) named.set(r.head, { branch: r.branch, push: r.push, heldBecause: r.heldBecause, pushCommand: r.pushCommand })
+  for (const r of rescue.rows) if (!r.path && (r.push === 'ready' || !named.has(r.head))) named.set(r.head, { branch: r.branch, push: r.push, heldBecause: r.heldBecause })
   return rescue.rows.filter((r) => r.path || !shown.has(r.head)).map((own) => {
     const r = own.branch ? own : { ...own, ...named.get(own.head) }
     const edited = time(r.newestEdit), pushed = !r.unpushed || Boolean(r.pushedTo), copied = !(r.files || r.untracked) || (r.copiedAt && (!edited || edited <= time(r.copiedAt)))
     return { path: r.path ?? `(no worktree) ${r.branch}`, branch: r.branch, head: r.head, unpushed: r.unpushed, newestCommit: time(r.lastCommitAt ?? r.newestEdit), files: r.files, untracked: r.untracked ?? 0, newestEdit: edited,
-      push: r.push, heldBecause: r.heldBecause, pushCommand: r.pushCommand, skipped: Object.entries(r.skipped ?? {}).filter(([kind, list]) => kind !== 'ignored' && Array.isArray(list)).flatMap(([, list]) => list),
+      push: r.push, heldBecause: r.heldBecause, skipped: Object.entries(r.skipped ?? {}).filter(([kind, list]) => kind !== 'ignored' && Array.isArray(list)).flatMap(([, list]) => list),
       ignored: { some: (r.skipped?.ignored ?? []).slice(0, 5), all: r.skipped?.ignored?.length ?? 0 },
       backedUp: pushed && copied ? [r.pushedTo && `pushed to ${r.pushedTo}`, (r.files || r.untracked) && `copied ${when(time(r.copiedAt))}`].filter(Boolean).join(', ') : null }
   })
