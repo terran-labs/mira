@@ -12,7 +12,14 @@
  * rock as lines that follow the dip. Two joints cut right through it and offset the ledges, and its
  * features are sized for a few metres of rock above the ground, where the wall shell keeps them
  * for a face tens of metres high. The first knob (24 December 2026) stepped radially and read as a
- * stack of discs: beds must run across a rock, never round it.
+ * stack of discs: beds must run across a rock, never round it. The second had level beds of like
+ * thickness, upright, evenly spaced joints and a level top, and from 30 m by day read as a ruined
+ * block wall (the coordinator, 24 December 2026: the owner asked what the old rock was supposed to
+ * be, and "this one answers 'masonry'"). So nothing on the rock is level or plumb. The bedding
+ * rises across the slope, and the top is the top bed, tilted with the rest: low where the beds come
+ * out of the turf, high at the other end. The two through joints lean with the bedding at uneven
+ * spacing, a short cross joint cuts only the lower beds, the beds' ends slant across the face, thick
+ * beds alternate with thin ones, and each knob is turned off its fall line by its own amount.
  *
  * The shell is built on the cliff shell's grid (buttress.ts buildShell), so it shares the material,
  * the pipeline, the levels of detail and the contact table. Every Alpine world with lakes
@@ -56,12 +63,26 @@ const SEED = 1033
 const TAU = Math.PI * 2
 
 /** Where each ledge of the broken face ends, as a share of the way from the brink to the foot. */
-const LEDGE_AT = [0, 0.08, 0.24, 0.42, 0.58, 0.78, 1]
-/** How far down the face each ledge stands, as a share of its height. Beds differ in thickness. */
-const LEDGE_DROP = [0.1, 0.3, 0.42, 0.66, 0.8, 1]
+const LEDGE_AT = [0, 0.07, 0.3, 0.4, 0.66, 0.8, 1]
+/** How far down the face each ledge stands, as a share of its height. Thick beds alternate with thin ones. */
+const LEDGE_DROP = [0.08, 0.36, 0.44, 0.74, 0.82, 1]
 /** Two joints run right through the rock. Each of the three parts between them breaks at its own brink and stands at its own height. */
 const PART_BRINK = [-0.13, 0.08, -0.04]
-const PART_LIFT = [0.8, 0.93, 0.69]
+const PART_LIFT = [0.56, 0.61, 0.53]
+/**
+ * How much the bedding rises across the slope, from the middle of the rock to its end, as a share of
+ * its height. Every bed, every ledge and the top tilt together: about 15 degrees in the face of a
+ * knob 28 m wide, more on a narrower one. The low end's beds run into the turf.
+ */
+const BED_DIP = 0.46
+/** The thickness of the stack of beds the face cuts through, as a share of the rock's height. */
+const FACE_STACK = 0.8
+/** Where the joints cross the brink, across the slope: the two through joints, then a short one that cuts only the lower beds. Unevenly spaced. */
+const JOINT_AT = [-0.45, 0.13, 0.56]
+/** How far each joint runs across the slope per unit downhill. On the face the two through joints lean 10 to 20 degrees, square to the bedding, and the short one crosses them. */
+const JOINT_LEAN = [0.26, 0.17, -0.3]
+/** How far the beds' ends slant across the face at the brink, as a share of the face's length, easing to nothing at the foot. Level ledges read as courses. */
+const FACE_SLANT = 0.22
 
 /**
  * The height of the rock over its seat ring, 0 to 1, at a point of its plan (x across the slope,
@@ -72,15 +93,19 @@ const PART_LIFT = [0.8, 0.93, 0.69]
  * in a broken face, so the ledges run across the rock as lines that follow the dip, not round it.
  */
 function knobSurface(x: number, z: number): { y: number; cavity: number } {
-  const j1 = -0.34 + perlin(z * 1.7 + 2, 0.5, SEED + 6) * 0.09
-  const j2 = 0.29 + perlin(z * 1.9 - 4, 1.5, SEED + 7) * 0.09
+  const j1 = JOINT_AT[0] + JOINT_LEAN[0] * (z - 0.2) + perlin(z * 1.7 + 2, 0.5, SEED + 6) * 0.09
+  const j2 = JOINT_AT[1] + JOINT_LEAN[1] * (z - 0.2) + perlin(z * 1.9 - 4, 1.5, SEED + 7) * 0.09
+  const j3 = JOINT_AT[2] + JOINT_LEAN[2] * (z - 0.2) + perlin(z * 2.3 + 9, 2.5, SEED + 9) * 0.06
   const part = x < j1 ? 0 : x < j2 ? 1 : 2
-  const groove = 1 - smoothstep(0, 0.05, Math.min(Math.abs(x - j1), Math.abs(x - j2)))
   const brink = 0.2 + PART_BRINK[part] + perlin(x * 1.6 + 3.3, 0.2, SEED + 8) * 0.1
-  // The top bed: highest at the brink, falling back toward the hill and to one side, and bowed.
-  const bed = PART_LIFT[part] * (1 - 0.2 * clamp01((brink - z) / (brink + 1)) + 0.07 * x - 0.05 * x * x)
+  // The top bed: a tilted plane rising across the slope, highest at the brink, falling back toward the hill, and bowed.
+  const bed = PART_LIFT[part] * (1 - 0.2 * clamp01((brink - z) / (brink + 1)) - 0.05 * x * x) + BED_DIP * x
   // Down the face: a riser where a bed ends, then the top of the bed below, falling outward.
-  const d = clamp01((z - brink) / (0.97 - brink))
+  const along = (z - brink) / (0.97 - brink)
+  const d = clamp01(along + FACE_SLANT * x * (1 - clamp01(along)))
+  // The short joint cuts the lower beds only: it opens at the second thick bed and is not there above it.
+  const through = 1 - smoothstep(0, 0.05, Math.min(Math.abs(x - j1), Math.abs(x - j2)))
+  const groove = Math.max(through, (1 - smoothstep(0, 0.04, Math.abs(x - j3))) * smoothstep(0.4, 0.5, d) * 0.8)
   let drop = 0, foot = 0
   if (d > 0) {
     let k = 0
@@ -91,7 +116,9 @@ function knobSurface(x: number, z: number): { y: number; cavity: number } {
     drop = above + (LEDGE_DROP[k] - above) * smoothstep(0, 0.34, phase) + 0.02 * smoothstep(0.34, 1, phase)
     foot = Math.max(0, 1 - Math.abs(phase - 0.36) * 7)
   }
-  return { y: Math.max(0, bed * (1 - Math.min(1, drop))), cavity: clamp01(0.99 - groove * 0.8 - foot * 0.42) }
+  // Each ledge is a bedding plane parallel to the top, so its line across the face tilts with it,
+  // and at the low end the lower beds are under the ground.
+  return { y: Math.max(0, bed - FACE_STACK * Math.min(1, drop)), cavity: clamp01(0.99 - groove * 0.8 - foot * 0.42) }
 }
 
 /**
@@ -138,7 +165,7 @@ const CROWN_MIN = 3.2, CROWN_SIZED = 5.5, CROWN_MAX = 6.5
 export const KNOB_STAND = 1 / 3
 
 /**
- * Seat a knob on its site: the plucked face turned downhill, the seat ring just under the lowest
+ * Seat a knob on its site: the plucked face turned downhill, give or take its own turn, the seat ring just under the lowest
  * ground round the footprint, and a crown 3.2 to 6.5 m over the ground at its middle. The uphill
  * side of the back therefore runs into the slope. A footprint whose downhill fall would show more
  * than a knob's worth of rock is drawn smaller round the same centre. One that would stand lower
@@ -150,7 +177,10 @@ export function seatKnob(sampler: HeightSampler, it: TerrainOutcropping): Terrai
   const reach = Math.min(it.sx, it.sz)
   const gx = (h(it.x + reach, it.z) - h(it.x - reach, it.z)) / (2 * reach)
   const gz = (h(it.x, it.z + reach) - h(it.x, it.z - reach)) / (2 * reach)
-  const yaw = Math.hypot(gx, gz) > 0.03 ? Math.atan2(-gx, -gz) : it.yaw
+  // Turned off the fall line by its own amount, up to 20 degrees either way: one shell serves every
+  // knob, and this is what keeps two neighbours from showing the same face to the same view.
+  const turn = (hash2(Math.round(it.x * 8), Math.round(it.z * 8), SEED + 11) / 4294967296 - 0.5) * 0.7
+  const yaw = (Math.hypot(gx, gz) > 0.03 ? Math.atan2(-gx, -gz) : it.yaw) + turn
   const c = Math.cos(yaw), s = Math.sin(yaw)
   const centre = h(it.x, it.z)
   let crown = Math.max(CROWN_MIN, Math.min(CROWN_SIZED, reach * 0.34))
