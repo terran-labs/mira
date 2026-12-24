@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { BEAR_FAMILIES, bearSlide, type BearMember } from '../../src/world/creatures/glacialFauna/bearFamily'
 import { BEAR_LOOK_COUNT, bearLookAtRest, polarBear, type BearLook } from '../../src/world/creatures/glacialFauna/polarBear'
-import { turnOnSpot, type CreatureLeg } from '../../src/world/creatures/plan'
+import { legOn, turnOnSpot, type CreatureLeg } from '../../src/world/creatures/plan'
 import { newCreaturePose, settlePose, standPose, walkPose, type CreatureGround } from '../../src/world/creatures/pose'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
@@ -22,7 +22,8 @@ function build(info: BearMember, mobile = false, variant = 0) {
     if (step) walkPose(member, step, t, member, ground, pose)
     else standPose(member, member, ground, pose)
     settlePose(member, ground, pose)
-    const look = { ...bearLookAtRest(), stride: pose.stride, ...set }
+    const pace = pose.speed / (member.spec.species.walk.speed * member.spec.scale)
+    const look = { ...bearLookAtRest(), pace, stride: pose.stride, ...set }
     bear.posture(pose, member, look, t, ground, hole)
     applyCreaturePose(bear.rig, member, pose)
     bear.animate(t, look)
@@ -90,23 +91,50 @@ describe('Glacial polar bears', () => {
     }
   })
 
-  it('leaves each supporting paw on the same point of a slope through an about turn', () => {
+  it('hands a sloping stance to a reach without a jump at the wrist or hock', () => {
+    const slope = (x: number, z: number) => .14 * x + .2 * z
+    for (const info of BEAR_FAMILIES[0].slice(0, 2)) {
+      const { bear, run, dispose } = build(info)
+      const joints = bear.rig.legs.flatMap(l => [l.lower, l.cannon, l.foot])
+      run({}, 2, slope)
+      const rest = joints.map(joint => joint.getWorldPosition(new THREE.Vector3()))
+      for (const begin of [{ rest: 1e-5 }, { sit: 1e-5 }, { inspect: 1e-5 }]) {
+        run(begin, 2, slope)
+        joints.forEach((joint, i) => {
+          const there = joint.getWorldPosition(new THREE.Vector3())
+          expect(there.distanceTo(rest[i]), joint.name).toBeLessThan(1e-5)
+        })
+      }
+      dispose()
+    }
+  })
+
+  it('keeps supporting pads planted and flush with a slope walking forward and turning around', () => {
     const slope = (x: number, z: number) => .12 * x - .16 * z
     for (const info of BEAR_FAMILIES[0].slice(0, 2)) {
-      const { run, pose, dispose } = build(info)
+      const { bear, run, pose, dispose } = build(info)
+      const normal = new THREE.Vector3(-.12, 1, .16).normalize(), up = new THREE.Vector3()
+      const gait = info.spec.species.walk, scale = info.spec.scale, n = 81
+      const path = { n, ds: .1, length: 8, x: Float64Array.from({ length: n }, (_, i) => i * .1),
+        hx: new Float64Array(n).fill(1), z: new Float64Array(n), hz: new Float64Array(n), u: new Float64Array(n) }
+      const walk = legOn(path, gait, scale, gait.speed * scale, 0)
       const turn = turnOnSpot(info.spec, 0, 0, 1, 0, -1, 0, 0)!
-      const contact: (THREE.Vector3 | undefined)[] = []
-      let planted = 0, lifted = 0
-      for (let t = 0; t < turn.pre + turn.move + turn.post; t += 1 / 30) {
-        const paws = run({}, t, slope, undefined, turn)
-        for (const [i, foot] of pose.feet.entries()) {
-          if (!foot.stance) { contact[i] = undefined; lifted++; continue }
-          const there = contact[i] ??= new THREE.Vector3(foot.x, foot.y, foot.z)
-          if (paws[i].distanceTo(there) > 1e-5) throw new Error('Sliding support in ' + info.name)
-          planted++
+      for (const step of [walk, turn]) {
+        const contact: (THREE.Vector3 | undefined)[] = []
+        let planted = 0, lifted = 0
+        for (let t = 0; t < step.pre + step.move + step.post; t += 1 / 30) {
+          const paws = run({}, t, slope, undefined, step)
+          for (const [i, foot] of pose.feet.entries()) {
+            if (!foot.stance) { contact[i] = undefined; lifted++; continue }
+            const there = contact[i] ??= new THREE.Vector3(foot.x, foot.y, foot.z)
+            if (paws[i].distanceTo(there) > 1e-5) throw new Error('Sliding support in ' + info.name)
+            up.set(0, 1, 0).transformDirection(bear.rig.legs[i].foot.matrixWorld)
+            if (up.distanceTo(normal) > 1e-5) throw new Error('Pad tilted away from slope in ' + info.name)
+            planted++
+          }
         }
+        expect(Math.min(lifted, planted)).toBeGreaterThan(0)
       }
-      expect(Math.min(lifted, planted)).toBeGreaterThan(0)
       dispose()
     }
   })
@@ -140,8 +168,16 @@ describe('Glacial polar bears', () => {
   it('keeps skin finite through deep folds and puts a fishing paw in the same place after seeking', () => {
     const { run, meshes, dispose } = build(BEAR_FAMILIES[0][0])
     const hole = { x: 1.5, z: 0 }, at = new THREE.Vector3()
-    const seek = () => run({ fish: 1 }, 7.3, undefined, hole)[0]
-    const first = seek()
+    // Seek to the actual dip. An arbitrary frame is usually between dips and hides a stale clock.
+    const reach = (t: number) => run({ fish: 1 }, t, undefined, hole)[0]
+    const right = run({ rest: 1 }, 0)[0]
+    let peak = 0, travel = 0
+    for (let t = .1; t <= 40; t += .1) {
+      const distance = right.distanceTo(reach(t))
+      if (distance > travel) { travel = distance; peak = t }
+    }
+    expect(travel).toBeGreaterThan(.01)
+    const first = reach(peak)
     for (const pose of [{ feed: 1 }, { roll: .5 }, { roll: 1 }, { slide: 1 }, { sit: 1 }, { play: 1 }, { inspect: 1 }]) {
       run(pose, 13)
       for (const mesh of meshes) {
@@ -151,7 +187,7 @@ describe('Glacial polar bears', () => {
         }
       }
     }
-    expect(seek().distanceTo(first)).toBeLessThan(1e-6)
+    expect(reach(peak).distanceTo(first)).toBeLessThan(1e-6)
     expect(run({ fish: 1 }, 5)[0].distanceTo(run({ rest: 1 }, 5)[0])).toBeLessThan(1e-6)
     dispose()
   })
