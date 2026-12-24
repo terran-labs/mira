@@ -51,11 +51,9 @@ describe('the wave is a pose of the right arm', () => {
     plain.run(1, {})
     waving.run(1, { waving: true })
     for (const part of ['leftArm', 'leftLeg', 'rightLeg'] as const) {
-      for (const joint of Object.keys(plain.rig[part]) as (keyof typeof plain.rig[typeof part])[]) {
-        const a = [plain.rig[part][joint]].flat()
-        const b = [waving.rig[part][joint]].flat()
-        a.forEach((bone, i) => expect(bone.quaternion.angleTo(b[i].quaternion)).toBeLessThan(1e-6))
-      }
+      const a: T.Bone[] = Object.values(plain.rig[part]).flat()
+      const b: T.Bone[] = Object.values(waving.rig[part]).flat()
+      a.forEach((bone, i) => expect(bone.quaternion.angleTo(b[i].quaternion)).toBeLessThan(1e-6))
     }
   })
 

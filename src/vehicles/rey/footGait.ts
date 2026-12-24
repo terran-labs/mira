@@ -438,13 +438,15 @@ export class ReyFootGait {
       if (this.left.planted && this.right.planted) this.running = false
       return
     }
-    const run = this.runBlend * Math.min(1, speed / Math.max(1, reyWalkSpeed.value))
-    const maxCadence = 5.8 - run * 1.5
+    // Reach depends on actual travel even before the first touchdown. Using
+    // walk cadence here can seed a second, unreachable plant behind a climb.
+    const pace = Math.min(1, speed / Math.max(1, reyWalkSpeed.value))
+    const maxCadence = 5.8 - pace * 1.5
     const cycleLength = 2 * Math.max(reyGaitStep.value, speed / maxCadence)
     this.sideways = Math.min(1, Math.abs(this.forward.x * this.direction.z - this.forward.z * this.direction.x))
     const span = Math.min(SUPPORT_TRAVEL - this.sideways * 0.08, cycleLength * (.54 - .16 * this.runBlend))
     const duty = span / cycleLength
-    const lift = reyGaitLift.value * (0.7 + 0.75 * run)
+    const lift = reyGaitLift.value * (.7 + pace * .75 + this.runBlend * .24)
     const slowWalk = speed <= reyWalkSpeed.value * 0.55
     if (this.uphillSwing) {
       if (this.uphillDirection.dot(this.direction) < 0 && (this.left.planted || this.right.planted)) {

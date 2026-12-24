@@ -1,3 +1,4 @@
+import * as T from 'three/webgpu'
 import { ReySkeleton } from './skeleton'
 import { retire } from '../../core/retire'
 import { DEFAULT_TRIM } from '../../../shared/protocol'

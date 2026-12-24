@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { vehicleShading } from '../../src/core/quality'
 import { createLiquidState } from '../../src/vehicles/lava'
@@ -42,7 +42,13 @@ describe('Rey sculpt', () => {
           const rim = seam.filter(i => skinIndex.getX(i) === ankle)
           expect(ends.length).toBeGreaterThanOrEqual(3)
           expect(rim).toHaveLength(ends.length)
-          return ends.map((i, j) => [i, rim[j]])
+          // Left and right legs wind from their outside edges, boots from +X.
+          return ends.map(i => {
+            const a = new T.Vector3().fromBufferAttribute(position, i)
+            const j = rim.find(k => a.distanceToSquared(new T.Vector3().fromBufferAttribute(position, k)) < 1e-10)
+            if (j === undefined) throw Error('Open cuff in the bind pose')
+            return [i, j]
+          })
         })
         const a = new T.Vector3(), b = new T.Vector3()
         for (const scale of [reyBootSize.def.min!, reyBootSize.def.default, reyBootSize.def.max!]) {
@@ -79,6 +85,9 @@ describe('Rey sculpt', () => {
     })
     const prior = vehicleShading.value
     let removeShowroom: (() => void) | undefined
+    // The skinned head asks the offline builder how many bone matrices fit.
+    const builder = T.NodeBuilder.prototype as T.NodeBuilder & { getUniformBufferLimit(): number }
+    const limit = vi.spyOn(builder, 'getUniformBufferLimit').mockReturnValue(65536)
     try {
       params.set(vehicleShading.def.id, 2)
       removeShowroom = applySharedPlainShowroom(sceneRoot)
@@ -94,6 +103,7 @@ describe('Rey sculpt', () => {
         expect(shaderScopeErrors(vertex, fragment, language)).toEqual([])
       }
     } finally {
+      limit.mockRestore()
       removeShowroom?.()
       params.set(vehicleShading.def.id, prior)
       for (const { sculpt } of fixtures) sculpt.dispose()
@@ -370,7 +380,7 @@ describe('Rey sculpt', () => {
         const triangles = draws.reduce((sum, { geometry: g }) => sum + Math.min(g.index!.count, g.drawRange.count) / 3, 0)
         expect(draws.length).toBeLessThanOrEqual(drawLimit)
         expect(triangles).toBeLessThanOrEqual(triangleLimit)
-        const body = draws.find((mesh): mesh is T.SkinnedMesh => mesh instanceof T.SkinnedMesh)!
+        const body = draws.find((mesh): mesh is T.SkinnedMesh => mesh instanceof T.SkinnedMesh && mesh.name === 'rey-sculpt-body')!
         const soleY = -.81 + REY_SCULPT_SOLE_Y
         for (const mesh of draws) {
           const g = mesh.geometry
