@@ -161,7 +161,11 @@ try {
       // over the terrain, and what the atlas itself holds at that spot. A seam between two meshes on
       // one material is a difference in these numbers.
       if ((process.env.PROBE ?? '').split(',').some(m => m === shot.name || m === `${type}:${shot.name}`)) {
-        const rows = await page.evaluate(({ index, row, col }) => {
+        const rows = await page.evaluate(async ({ index, row, col }) => {
+          // The page's own modules (the dev server hands back the instances the game runs): the
+          // cave sky access the materials read, and how the atlas packs cavity and occlusion.
+          const sky = await import('/src/world/terrain/caves/skyAccessNodes.ts').catch(e => ({ error: String(e) }))
+          const cav = await import('/src/world/terrain/cavity.ts').catch(() => null)
           const { game, terrain } = mira, cam = game.camera, V = cam.position.constructor
           const entry = terrain.caverns.entries.filter(e => e.placement.kind === 'spring-outlet')[index]
           const level = entry?.near ?? entry?.far
@@ -173,7 +177,9 @@ try {
             const n = atlas.width, ix = ((Math.round(x / cell + n / 2) % n) + n) % n, iz = ((Math.round(z / cell + n / 2) % n) + n) % n
             const k = (iz * n + ix) * 4, w = atlas.data[k + 3], bits = w % (1024 * 1024)
             const ox = (bits % 1024) * 2 / 1023 - 1, oz = Math.floor(bits / 1024) * 2 / 1023 - 1, oy = Math.max(0, 1 - Math.abs(ox) - Math.abs(oz)), l = Math.hypot(ox, oy, oz)
-            return { h: +atlas.data[k].toFixed(2), g: +atlas.data[k + 1].toFixed(3), b: +atlas.data[k + 2].toFixed(3), n: [ox / l, oy / l, oz / l].map(v => +v.toFixed(3)), sink: Math.floor(w / 2 ** 22) }
+            const U = cav?.CAVITY_UNPACK, code = Math.floor(atlas.data[k + 1]), hi = U ? Math.floor(code / U.levels) : 0
+            const baked = U ? { ao: +((code - hi * U.levels) * U.aoStep + cav.AO_LEAST).toFixed(3), cavity: +(hi * U.cavityStep - 1).toFixed(3) } : null
+            return { cell: [ix, iz], baked, h: +atlas.data[k].toFixed(2), g: +atlas.data[k + 1].toFixed(3), b: +atlas.data[k + 2].toFixed(3), n: [ox / l, oy / l, oz / l].map(v => +v.toFixed(3)), sink: Math.floor(w / 2 ** 22) }
           }
           const hit = (px, py) => {
             // The pixel's ray from the camera's world axes and its field of view. Unprojecting through
@@ -213,12 +219,12 @@ try {
           const out = [`eye ${eye.toArray().map(v => v.toFixed(1))} (position ${cam.position.toArray().map(v => v.toFixed(1))}) forward ${fwd.toArray().map(v => v.toFixed(2))}`, `meshes ${meshes.map(m => `${m.name} ${m.geometry.getIndex().count / 3} tris`).join(', ')}; atlas ${atlas?.width}; cell ${cell}`]
           const pixels = []
           for (let x = 40; x <= 720; x += 40) pixels.push([x, row])
-          for (let y = col === 0 ? 1e9 : 300; y <= 520; y += 20) pixels.push([col, y])
+          for (let y = col === 0 ? 1e9 : 300; y <= 520; y += 10) pixels.push([col, y])
           for (const [px, py] of pixels) {
             const h = hit(px, py)
             if (!h) { out.push(`px ${px},${py} | no inset mesh (the clipmap or sky)`); continue }
             const l = Math.hypot(...h.n), over = h.y - terrain.heightAt(h.x, h.z), a = atlasAt(h.x, h.z)
-            out.push(`px ${px},${py} | ${h.mesh} | at ${h.x.toFixed(1)},${h.y.toFixed(1)},${h.z.toFixed(1)} | over terrain ${over.toFixed(2)} m | normal ${h.n.map(v => (v / l).toFixed(3)).join(',')} | share ${h.share.toFixed(2)} own ao ${h.own.toFixed(2)} | atlas ${JSON.stringify(a)}`)
+            out.push(`px ${px},${py} | ${h.mesh} | at ${h.x.toFixed(1)},${h.y.toFixed(1)},${h.z.toFixed(1)} | over terrain ${over.toFixed(2)} m | normal ${h.n.map(v => (v / l).toFixed(3)).join(',')} | share ${h.share.toFixed(2)} own ao ${h.own.toFixed(2)} | sky access ${sky.skyAccessHere ? sky.skyAccessHere(h.x, h.y, h.z).toFixed(3) : sky.error ?? 'unread'} (slots ${sky.skyAccessSlotsInUse?.()}) | atlas ${JSON.stringify(a)}`)
           }
           return out
         }, { index: Number(shot.name.match(/\d+$/)?.[0] ?? 0), row: Number(process.env.PROBE_ROW ?? 600), col: Number(process.env.PROBE_COL ?? 160) })
