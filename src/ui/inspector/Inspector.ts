@@ -19,6 +19,7 @@ import { CAMERA_MODE_CHOICES, normalizeCameraMode } from '../../core/cameraModes
  * anywhere and it appears. The data side is model.ts, which has no DOM and is tested alone.
  */
 import { params, worldGravity, type ParamValue } from '../../../shared/params'
+import { isMergedWorld, recipeIdForLook } from '../../../shared/recipes'
 import { applyPreset, matchPreset, presetsFor } from '../../../shared/presets'
 import { canEditWorld, resetWorld } from '../worldPermissions'
 import { buildTree, migrateOpenCards, CARD_ORDER, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
@@ -224,6 +225,14 @@ interface RowChoices {
   name: string
   options: readonly { value: number; label: string; glyph?: string }[]
   selected?(value: number): number
+  /** Left out, every option is offered. Given, an option's button shows only while this is true for the row's current value. */
+  offered?(value: number, current: number): boolean
+}
+
+/** May the Biome row offer `look` on a world whose look is `current`? A merged world's look only to the world that has it. */
+export function lookOffered(look: number, current: number): boolean {
+  const id = recipeIdForLook(look)
+  return id !== null && (!isMergedWorld(id) || look === current)
 }
 
 /** "Mode (0 tag, 1 hill)" or "Glass: 0 Clear, 1 Frosted" gives a name and named choices. */
@@ -237,7 +246,11 @@ export function choicesOf(def: PropertyDef): RowChoices | null {
   const lo = Math.min(def.min, def.max), hi = Math.max(def.min, def.max)
   if (found.length < 2 || found.length !== hi - lo + 1 || found.some((option, i) => option.value !== lo + i)) return null
   const name = def.label.slice(0, def.label.search(/\d/)).replace(/[\s:(]+$/, '')
-  return { name: name || def.group, options: found.map(option => ({ value: option.value, label: option.label[0].toUpperCase() + option.label.slice(1) })) }
+  const options = found.map(option => ({ value: option.value, label: option.label[0].toUpperCase() + option.label.slice(1) }))
+  // The Biome row offers the worlds. The look of a merged world (#1093) shows only while this world
+  // already has it, so an old world still shows its own state and no other world can be turned into one.
+  if (def.id === 'terrain.look') return { name: name || def.group, options, offered: lookOffered }
+  return { name: name || def.group, options }
 }
 
 /**
@@ -1278,6 +1291,7 @@ export class Inspector {
           button.textContent = option.label
         }
         button.addEventListener('click', () => params.set(def.id, option.value, 'local')); seg.append(button)
+        if (choices.offered) button.hidden = !choices.offered(option.value, Math.round(Number(param.value)))
       }
       if (hasGlyph) seg.classList.add('has-icons')
       format = value => {
@@ -1291,6 +1305,7 @@ export class Inspector {
           const on = Number(button.dataset.value) === selected
           button.classList.toggle('is-on', on)
           button.setAttribute('aria-pressed', String(on))
+          if (choices.offered) button.hidden = !choices.offered(Number(button.dataset.value), selected)
         }
       }
     } else if (typeof def.default === 'boolean') {
