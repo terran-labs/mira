@@ -29,7 +29,7 @@ export const BENCH_TRAVERSES = {
   maxWidth: 14,
   /** The cut step on the inner side (rise over run) and the deepest cut at the inner edge (m). */
   wall: 3,
-  maxCut: 22,
+  maxCut: 26,
   /** Deepest dip in the floor filled level (m); beyond it the traverse stops (rock breaks away). */
   maxFill: 2,
   /**
@@ -74,8 +74,11 @@ export const BENCH_TRAVERSES = {
   biteMin: 3,
   biteMax: 8,
   biteShift: 0.4,
-  /** The tread tilts across its width with the bed (rise over run, either way): never a crowned bench. */
-  crossDip: 0.07,
+  /**
+   * The tread tilts across its width with the bed (rise over run, either way): never a crowned bench. With the
+   * steepest grade, 0.24 along and 0.05 across stays under the Buggy's 0.249 (0.07 did not).
+   */
+  crossDip: 0.05,
 } as const
 
 export interface TraverseGrid {
@@ -229,7 +232,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     const path = Float32Array.from(best.pts)
     for (let p = 0, q = 0; p < path.length; p += 4, q += 5) {
       const ux = best.shape[q], uz = best.shape[q + 1], hin = best.shape[q + 2], hout = best.shape[q + 3]
-      const shift = Math.max(0, hout - T.lip) + (hin - hout) / 2
+      const shift = Math.max(0, best.pts[p + 3] - T.lip) + (hin - hout) / 2
       path[p] += ux * shift; path[p + 1] += uz * shift; path[p + 3] = (hin + hout) / 2
     }
     traverses.push({ path, x0: s.x, z0: s.z, x: lx, z: lz, y: best.pts[best.pts.length - 2], end: best.end })
@@ -274,7 +277,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       const gr = gradient(x, z)
       const ground = height(x, z)
       // Joined a tread at our level (gentle ground at the floor, not where we started, not yet reached).
-      if (along > 40 && gr.s < grade && Math.abs(ground - floor) < 1.5 && floor - y0 >= T.minRise * 0.5 && !reach[cellOf(x, z)]) {
+      if (along > 24 && gr.s < grade && Math.abs(ground - floor) < 1.5 && floor - y0 >= T.minRise * 0.25 && !reach[cellOf(x, z)]) {
         const u = shape.length ? [shape[shape.length - 5], shape[shape.length - 4]] : [1, 0]
         pts.push(x, z, floor, w / 2); shape.push(u[0], u[1], w / 2, w / 2, 0)
         return { pts, shape, end: 'join' }
@@ -289,8 +292,10 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       const ux = gr.x / gr.s, uz = gr.z / gr.s
       // Inner edge cut depth: the tread lies inward of the contour but for its lip.
       if (height(x + ux * (w - T.lip), z + uz * (w - T.lip)) - floor > T.maxCut) return fail('deepCut')
-      // Outer edge: the rock breaks away; a dip deeper than maxFill under the floor stops it.
-      if (floor - height(x - ux * w / 2, z - uz * w / 2) > T.maxFill + gr.s * w / 2) return fail('dip')
+      // Outer edge: the lip stands on the contour; ground dropping away under it more than the face explains
+      // (a gully across the line) stops it.
+      const out = T.lip + cell
+      if (floor - height(x - ux * out, z - uz * out) > T.maxFill + gr.s * out) return fail('dip')
       if (along >= runEnd) {
         runEnd = along + T.biteRun * (1 + 1.3 * rand())
         bite = rand() < T.biteShare ? T.biteMin + (T.biteMax - T.biteMin) * rand() : 0
@@ -372,7 +377,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       const ux = shape[5 * p], uz = shape[5 * p + 1], hin = shape[5 * p + 2], hout = shape[5 * p + 3], cross = shape[5 * p + 4]
       // Offset across the line, positive into the hill, from the tread's centre: the contour plus the shift
       // that leaves only the lip outside it.
-      const lat = wrapD(i * cell - half - px) * ux + wrapD(j * cell - half - pz) * uz - Math.max(0, hout - T.lip)
+      const lat = wrapD(i * cell - half - px) * ux + wrapD(j * cell - half - pz) * uz - Math.max(0, pts[4 * p + 3] - T.lip)
       const inFloor = lat >= 0 ? lat <= hin : -lat <= hout
       const h = heights[k]
       let next = h

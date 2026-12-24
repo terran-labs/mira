@@ -56,7 +56,7 @@ describe('climbing traverses (#820)', () => {
     expect(traverses.length).toBeGreaterThan(0)
     const now = reached(g)
     for (const t of traverses) {
-      expect(t.y - 32, 'climbed above the alp').toBeGreaterThanOrEqual(BENCH_TRAVERSES.minRise * 0.5)
+      expect(t.y - 32, 'climbed above the alp').toBeGreaterThanOrEqual(BENCH_TRAVERSES.minRise * 0.25)
       const k = Math.round((t.z + SIZE / 2) / CELL) * RES + Math.round((t.x + SIZE / 2) / CELL)
       expect(now[k], `landing at (${t.x.toFixed(0)}, ${t.z.toFixed(0)}) reached`).toBe(1)
     }
