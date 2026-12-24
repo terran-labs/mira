@@ -8,6 +8,7 @@
  *   npx tsx tools/omega-clearance.ts            Markdown to stdout, a build at a time
  *   npx tsx tools/omega-clearance.ts --step 0.1 a coarser size sweep (default 0.1)
  *   npx tsx tools/omega-clearance.ts --only leviathan
+ *   npx tsx tools/omega-clearance.ts --brief    each build's fit points only
  */
 import { omegaTireScale } from '../shared/omegaParams'
 import { params } from '../shared/params'
@@ -18,7 +19,7 @@ import { OMEGA_BUILDS, wheelZ, type OmegaBuild } from '../src/vehicles/omega/ome
 import { omegaFit, omegaStance, omegaTireLimit } from '../src/vehicles/omega/omegaStance'
 import type { Omega } from '../src/vehicles/omega/Omega'
 import {
-  bodyCloud, drawnWidth, dropSweep, hits, minLower, minOutset, mountedTruck, samplePoints, tyreGap, wheelDiscs, yawReach, yawSweep,
+  bodyCloud, drawnWidth, dropSweep, hits, minLower, minOutset, mountedTruck, samplePoints, tyreGap, TYRE_CORE, wheelDiscs, yawReach, yawSweep,
   type Cloud, type WheelCase,
 } from '../tests/vehicles2/omegaClearance'
 
@@ -27,6 +28,7 @@ const args = process.argv.slice(2)
 const option = (name: string) => args.includes(name) ? args[args.indexOf(name) + 1] : undefined
 const step = Number(option('--step')) || 0.1
 const only = option('--only')?.toLowerCase() ?? null
+const brief = args.includes('--brief')
 const RAD = Math.PI / 180
 
 /** Hub steps tried, metres out from the build's own track, and steering locks, degrees (Infinity: the wheel's whole range). */
@@ -87,6 +89,12 @@ async function measure(build: OmegaBuild): Promise<void> {
       if (!build.wheels.every((_w, i) => hits(clouds[i], stock(i, scale, 0), true).count === 0)) break
       fits = scale
     }
+    // The same driving straight: the fit point the Monster stance starts from.
+    let straight = NaN
+    for (const scale of sizes(low, top, 0.01)) {
+      if (!build.wheels.every((_w, i) => hits(clouds[i], { ...stock(i, scale, 0), yaws: [0] }, true).count === 0)) break
+      straight = scale
+    }
     // The largest size the tandem tyres stay apart, hubs level, at every steering mix.
     let tandem: number | null = null
     const gapAt = (scale: number, hubX: number, lock = Infinity) => {
@@ -102,11 +110,27 @@ async function measure(build: OmegaBuild): Promise<void> {
       }
       return gap
     }
-    if (build.is6x6) for (const scale of sizes(low, top, 0.005)) { if (gapAt(scale, stockX) < MARGIN) break; tandem = scale }
-    say(`Largest size that clears the bodywork with the hubs where they are (no margin): ${Number.isFinite(fits) ? fits.toFixed(2) : 'none'}.` + (build.is6x6 ? ` Largest size the tandem tyres stay ${MARGIN * 1000} mm apart: ${tandem === null ? 'none' : tandem.toFixed(3)} (gap at 1.00: ${gapAt(1, stockX).toFixed(3)} m).` : ''))
+    let touch: number | null = null
+    if (build.is6x6) for (const scale of sizes(low, top, 0.005)) {
+      const gap = gapAt(scale, stockX)
+      if (gap >= MARGIN) tandem = scale
+      if (gap <= 0) break
+      touch = scale
+    }
+    say(`Largest size that clears the bodywork with the hubs where they are (no margin): at every steering angle ${Number.isFinite(fits) ? fits.toFixed(2) : 'none'}, driving straight ${Number.isFinite(straight) ? straight.toFixed(2) : 'none'}.`)
+    if (build.is6x6) {
+      say(`Tandem tyres, every steering mix: ${MARGIN * 1000} mm apart up to ${tandem === null ? 'none' : tandem.toFixed(3)}, not touching up to ${touch === null ? 'none' : touch.toFixed(3)}. Gap at 1.00: ${gapAt(1, stockX).toFixed(3)} m. Driving straight the gap is ${gapAt(1, stockX, 0).toFixed(3)} m at 1.00 and closes at ${((wheelZ(build.wheels[build.wheels.length - 1]) - wheelZ(build.wheels[build.wheels.length - 3])) / 2 / (OMEGA.wheelRadius * build.tyre)).toFixed(3)}.`)
+      say('Tandem gap by size and lock, metres:')
+      say()
+      say('| size | straight | 5 deg | 10 deg | own |')
+      say('|---|---|---|---|---|')
+      for (const scale of sizes(1, 1.1, 0.01)) say(`| ${scale.toFixed(2)} | ${[0, 5 * RAD, 10 * RAD, Infinity].map(lock => gapAt(scale, stockX, lock).toFixed(3)).join(' | ')} |`)
+      say()
+    }
     say(`Stance figures in the code: ${JSON.stringify(fit)}.`)
     say()
     note(`${build.name}: fit found at ${((Date.now() - started) / 1000).toFixed(0)} s`)
+    if (brief) return
 
     // One wheel an axle: the left one for the trade tables (the right is checked for hits beside it).
     const axles: { name: string; left: number; right: number }[] = []
@@ -164,7 +188,7 @@ async function measure(build: OmegaBuild): Promise<void> {
         for (const yaw of yawSweep(lock, 5)) for (const drop of [0, build.travel / 2, build.travel, build.travel * 1.5]) {
           for (let k = 0; k < build.wheels.length; k++) { posable.drop[k] = posable.lastDrop[k] = drop; posable.steer[k] = posable.lastSteer[k] = yaw }
           posable.placeWheels(1)
-          const link = hits(linkCloud(truck, i), { ...c, yaws: [yaw], drops: [drop] })
+          const link = hits(linkCloud(truck, i), { ...c, yaws: [yaw], drops: [drop], core: TYRE_CORE })
           linkHits = Math.max(linkHits, link.count); linkDepth = Math.max(linkDepth, link.depth)
         }
       }

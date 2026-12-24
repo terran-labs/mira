@@ -189,7 +189,15 @@ export interface WheelCase {
   drops: readonly number[]
   /** Clearance kept round the tyre, metres. */
   margin: number
+  /**
+   * Share of the tyre's radius that is the open wheel dish, where the hub carrier and the arm ends
+   * live: points nearer the axle than this are not in the tyre. Omit to treat the wheel as solid.
+   */
+  core?: number
 }
+
+/** The tyre's inner edge as a share of its radius: the sidewall ring OmegaWheels draws starts here. */
+export const TYRE_CORE = 0.6
 
 const span = (from: number, to: number, n: number): number[] => Array.from({ length: n }, (_, k) => from + (to - from) * k / Math.max(1, n - 1))
 /** `n` angles from one lock to the other. */
@@ -209,6 +217,7 @@ export function hits(cloud: Cloud, c: WheelCase, first = false): { count: number
   let count = 0, depth = 0
   const { reach, far2, deepest } = bounds(c)
   const trig = c.yaws.map(yaw => [Math.cos(yaw), Math.sin(yaw)] as const)
+  const core = (c.core ?? 0) * (reach - c.margin)
   for (let k = 0; k < cloud.length; k += 3) {
     const dx = cloud[k] - c.x, dy = cloud[k + 1] - c.y, dz = cloud[k + 2] - c.z
     if (dx * dx + dz * dz >= far2 || dy >= reach || dy <= -deepest - reach) continue
@@ -216,6 +225,7 @@ export function hits(cloud: Cloud, c: WheelCase, first = false): { count: number
       const a = Math.abs(dx * cos - dz * sin), f = dx * sin + dz * cos
       for (const drop of c.drops) {
         const r = Math.hypot(f, dy + drop)
+        if (r < core) continue
         let inside = 0
         for (const disc of c.discs) {
           const d = Math.min(disc.half * c.width + c.margin - a, disc.radius * c.size + c.margin - r)
