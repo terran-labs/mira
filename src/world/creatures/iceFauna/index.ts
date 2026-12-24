@@ -37,6 +37,9 @@ import { CreatureShieldVisual } from '../shieldVisual'
 import { FaunaBatch } from '../worldFauna/batch'
 import { materials, randomStream, type Coat } from '../worldFauna/sculpt'
 import { iceSkin } from './skin'
+import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
+import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
+import { leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
 import { buildFox, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose } from './models'
 import { planIce, type IcePlan, type IceWorld } from './plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, penguinAt, sealAt, type IceBody } from './pose'
@@ -79,8 +82,12 @@ export function isGlacial(data: Pick<TerrainData, 'settings'>): boolean {
 
 /** The world the plan reads: the land, or the frozen sea's top, whichever is higher. */
 export function iceWorldOf(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt'>, ice: number,
-  clear?: (x: number, z: number, r: number) => boolean): IceWorld {
-  return { seed: data.seed, size: data.size, ice, clear, ground: (x, z) => Math.max(sampler.heightAt(x, z), ice) }
+  clear?: (x: number, z: number, r: number) => boolean, leads: LeadPlan | null = null): IceWorld {
+  // In an open lead (#892) the ground is the bed under the water; everywhere else, the ice or the land.
+  const ground = leads && leads.count
+    ? (x: number, z: number) => leadEdgeAt(leads, x, z) < 0 ? sampler.heightAt(x, z) : Math.max(sampler.heightAt(x, z), ice)
+    : (x: number, z: number) => Math.max(sampler.heightAt(x, z), ice)
+  return { seed: data.seed, size: data.size, ice, clear, ground, leads }
 }
 
 interface Animal<P> {
@@ -109,10 +116,19 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   // The ice top follows the settled sea level: a changed level replans once.
   let plan!: IcePlan
   let world!: IceWorld
-  let key = NaN
+  let key = NaN, leadKey = -1
+  let crossings: LeadCrossing[] = []
   const current = (): IcePlan => {
     const ice = worldLavaAltitude.value
-    if (ice !== key) { key = ice; world = iceWorldOf(data, ctx.sampler, ice, ctx.clear); plan = planIce(world) }
+    const rev = seaLeadRevision()
+    if (ice !== key || rev !== leadKey) {
+      key = ice; leadKey = rev
+      const leads = currentSeaLeads()
+      world = iceWorldOf(data, ctx.sampler, ice, ctx.clear, leads)
+      plan = planIce(world)
+      // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
+      crossings = planLeadCrossings(world, leads)
+    }
     return plan
   }
   current()
@@ -136,6 +152,9 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     return { root: holder, model, pose, body: newBody(), shield: createCreatureShieldState(), pulse: 0, x: 0, z: 0, interest: 0 }
   }
   // Built once for the most the plan can hold, so a replanned world never builds in view.
+  // Built for the most a crossing can hold, so leads planned anew never build in view.
+  const crossers: Animal<PenguinPose>[][] = Array.from({ length: LEAD_FILES }, (_, i) =>
+    Array.from({ length: 8 }, (_, k) => make(buildPenguin, crossings[i]?.members[k]?.scale ?? 1, `Lead penguin ${i}.${k}`, newPenguinPose())))
   const penguins: Animal<PenguinPose>[][] = plan.files.map((f, i) =>
     f.members.map((m, k) => make(buildPenguin, m.scale, `Penguin ${i}.${k}`, newPenguinPose())))
   const seals = plan.seals.map((s, i) => make(buildSeal, s.scale, `Weddell seal ${i}`, newSealPose()))
@@ -190,7 +209,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
 
   const hide = (a: Animal<unknown>): void => { a.root.visible = false; releaseField(a) }
   const hideAll = (): void => {
-    for (const file of penguins) for (const a of file) hide(a)
+    for (const file of [...penguins, ...crossers]) for (const a of file) hide(a)
     for (const a of seals) hide(a)
     for (const a of foxes) hide(a)
     smoothBatch.sync(); furBatch.sync()
@@ -278,6 +297,18 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
         a.model.pose(a.pose, shown)
       }
     }
+    // Penguins crossing the leads (#1019): to the edge, queue, in, across, out.
+    for (let f = 0; f < crossers.length; f++) {
+      const cr = crossings[f]
+      for (let m = 0; m < crossers[f].length; m++) {
+        const a = crossers[f][m]
+        if (!cr || !cr.members[m]) { hide(a); continue }
+        crossingPenguinAt(cr, m, world, shown, a.body, a.pose)
+        if (!place(a, PENGUIN_LEVELS, reach, size)) continue
+        if (!paused) syncField(a, PENGUIN_FIELD, a.body.y + 0.35, dt, last, vehicles, true)
+        a.model.pose(a.pose, shown)
+      }
+    }
     // Seals: watch penguins sliding past, and a slow visitor for longer.
     for (let i = 0; i < seals.length; i++) {
       const a = seals[i], member = p.seals[i]
@@ -328,7 +359,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   // Bots and gear keep clear of each animal where it was last drawn.
   const unregisterWildlife = registerWildlifeSource(visit => {
     if (!(faunaRange.value > 0)) return
-    for (const file of penguins) for (const a of file) if (a.root.visible) visit(a.x, a.body.y, a.z, 0.3, 2.5, 'penguins', 'penguins', true)
+    for (const file of [...penguins, ...crossers]) for (const a of file) if (a.root.visible) visit(a.x, a.body.y, a.z, 0.3, 2.5, 'penguins', 'penguins', true)
     for (const a of seals) if (a.root.visible) visit(a.x, a.body.y, a.z, 1.4, 4, 'weddell-seals', 'a Weddell seal', true)
     for (const a of foxes) if (a.root.visible) visit(a.x, a.body.y, a.z, 0.45, 3, 'arctic-foxes', 'an arctic fox', true)
   })
@@ -350,13 +381,13 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     update,
     plan: current,
     triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i]),
-    animals: () => [...penguins.flat(), ...seals, ...foxes].map(a => ({ name: a.root.name, act: a.body.act, x: a.x, y: a.body.y, z: a.z, shown: a.root.visible })),
+    animals: () => [...penguins.flat(), ...crossers.flat(), ...seals, ...foxes].map(a => ({ name: a.root.name, act: a.body.act, x: a.x, y: a.body.y, z: a.z, shown: a.root.visible })),
     dispose(): void {
       if (active === handle) active = null
       disposed = true
       unregisterWildlife()
       unregisterMarks()
-      for (const file of penguins) for (const a of file) { a.field?.dispose(); a.field = undefined }
+      for (const file of [...penguins, ...crossers]) for (const a of file) { a.field?.dispose(); a.field = undefined }
       for (const a of [...seals, ...foxes]) { a.field?.dispose(); a.field = undefined }
       for (const field of fieldPool) field.dispose()
       fieldPool.length = 0

@@ -25,10 +25,13 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
   ], p => p.x > -.014 + Math.max(0,p.y-.085)*.51 && p.y < .186-.044*(p.z/.11)**2 ? snow : night, skin)
   suit.finish()
   const cap = new Sculpt(ctx,head,'Velvet hood')
+  // The hood's lower rings follow the body's own taper through the neck (#1019: the owner's sheet
+  // showed a hard line where they met), so the two surfaces cross at a shallow angle; more rings and
+  // steps round the crown's outline at the near level.
   cap.loft([
-    [0,-.082,0,.047],[0,-.042,0,.091],[0,0,0,.106,.102],[0,.05,0,.102,.1],
-    [.009,.095,0,.091,.09],[.015,.14,0,.061,.062],[.016,.16,0,.012],
-  ], black, skin)
+    [0,-.082,0,.112,.108],[0,-.042,0,.117,.111],[.002,0,0,.104,.1],[.006,.05,0,.097,.095],
+    [.011,.095,0,.087,.085],[.015,.128,0,.07,.069],[.016,.15,0,.042,.042],[.016,.163,0,.01],
+  ], black, { ...skin, rings: 16, steps: 3 })
   cap.loft([[.071,.072,0,.024,.031],[.106,.073,0,.019,.025],[.15,.071,0,.011,.015],[.168,.068,0,.004]],
     p => p.x > .146 ? horn : night, { ...skin, rings: 8 })
   cap.finish()
