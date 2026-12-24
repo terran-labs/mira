@@ -116,17 +116,29 @@ export const GEOMORPH = {
    * as a share of the summit zone's. */
   peakSteep: 0,
   lowWear: 1,
+  /**
+   * The angle of repose (tangent) the rock of a glaciated peak's face holds, hard bed or not. 0: a
+   * face is loose rock like any other slope and settles to scree, which is what turned every
+   * headwall under half the summit height into a smooth 20 to 35 degree bank of grass.
+   */
+  faceTalus: 0,
   /** The glaciated range's profile in from the valley floor to the crest. The alp is the outer
-   * alpShare of the way in, rising at alpGrade (tangent) to at most alpMax metres; the peak stands
-   * on it, its height rising as the peakPower of the way up it. Where the alp is stepped, not an
-   * even ramp, a footslope and a bank take these shares of its width and of its height. */
+   * alpShare of the way in, rising at alpGrade (tangent) to at most alpMax metres. Where the alp is
+   * stepped, not an even ramp, a footslope and a bank take these shares of its width and of its height. */
   alpShare: 0.56,
   alpGrade: 0.17,
   alpMax: 48,
-  peakPower: 1.5,
-  /** The share of the crag field's summit height at which a peak's rock begins. */
-  peakFoot: 0.3,
-  /** How far a peak's rock falls away between its ridge lines (0 a dome, 1 to nothing). */
+  /**
+   * The rock of a peak is a roof over the massif's core: it rises from the alp's inner edge with
+   * the distance in, so its crest is the massif's own middle line, an arete along a long massif and
+   * a horn on a round one. wallGrade is the steepest mean grade (tangent) a face may take, which
+   * holds a narrow massif to a low peak. headwallShare of the way up the face is the headwall, taking
+   * headwallLift of the height; the upper face above it is gentler.
+   */
+  wallGrade: 1.3,
+  headwallShare: 0.35,
+  headwallLift: 0.5,
+  /** How deep the couloirs between a face's ribs are cut, as a share of the face (0 a plain roof). */
   arete: 0,
   footShare: 0.3,
   footRise: 0.2,
@@ -164,6 +176,7 @@ export const GLACIATED = {
   massClose: 160,
   massLevel: 0.3,
   peakSteep: 0.7,
+  faceTalus: 1.3,
   lowWear: 0.25,
   upliftRadius: 96,
   footprintReach: 56,
@@ -179,11 +192,9 @@ export const GLACIATED = {
   cirque: 0.6,
   bench: 1,
   alpShare: 0.5,
-  peakPower: 1.2,
-  peakFoot: 0.22,
-  arete: 0.4,
+  arete: 0.3,
   screeTalus: 0.7,
-  cliffTalus: 1.6,
+  cliffTalus: 2.2,
   bandHeight: 52,
   strataWarp: 1.4,
   strataCells: 3,
@@ -1095,6 +1106,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   if (!(topBroad > 1)) return null
   const gain = T.glaciate ? T.summit / topBroad : 0.82 * topSource / topBroad
   const target = new Float64Array(fineCount)
+  /** The glaciated range only: 1 on open ground, rising to 2 with how far up the rock of a peak a cell stands. */
+  const zoneT = new Float32Array(T.glaciate ? fineCount : 0)
   /** Cirques cut into the glaciated range, on the 8 m lattice: centre cell, floor height over the valley floor, radius (m). */
   const cirques: { i: number; j: number; floor: number; radius: number }[] = []
   // The ranges keep the crag field's footprint, dilated a little for their aprons: the meadows,
@@ -1194,34 +1207,15 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     }
     const width = blur(crest, fineN, 6, 2)
     const headSite = new Uint8Array(fineCount)
-    /** 1 on open ground, rising to 2 with how far up the rock of a peak a cell stands. */
-    const zoneT = new Float32Array(fineCount)
     const pSeed = subSeed(options.seed, 1009)
-    // The crag field's height where the range's tallest summit stands, read outside the horn's disc
-    // (the horn is three times any other crag and would leave the range with no peaks at all).
-    let peakRef = 0
-    for (let j = 0; j < fineN; j++) {
-      const z = j * fineCell - size / 2
-      for (let i = 0; i < fineN; i++) {
-        const v = broad[j * fineN + i]
-        if (!(v > peakRef)) continue
-        const x = i * fineCell - size / 2
-        let kept = false
-        for (const o of options.keep ?? []) {
-          let dx = x - o.x, dz = z - o.z
-          dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size)
-          if (dx * dx + dz * dz < (o.radius + 120) * (o.radius + 120)) { kept = true; break }
-        }
-        if (!kept) peakRef = v
-      }
-    }
-    const invPeakRef = peakRef > 1 ? 1 / peakRef : 0
     for (let j = 0; j < fineN; j++) {
       const zN = (j * fineCell) / size
       for (let i = 0; i < fineN; i++) {
         const k = j * fineN + i
         const d = dist[k] >= FAR ? 0 : dist[k]
-        const wHere = width[k] > d ? width[k] : d
+        // The massif's width here: the smoothed crest distance, but never less than this cell's own
+        // crest, or every cell near a top would read as the top and the peak would be a table.
+        const wHere = width[k] > crest[k] ? width[k] : crest[k]
         if (!(d > 0) || !(wHere > 1)) { target[k] = 0; continue }
         const xN = (i * fineCell) / size
         const spur = 1 + T.spur * pperlin(xN * 14, zN * 14, pSeed + 5, 14, 14)
@@ -1247,31 +1241,42 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         const ramp = smoothstep(-0.25, 0.2, tall)
         let y = alp * (stepped + (along - stepped) * ramp)
         if (t > t3) y += 0.35 * alp * (t - t3) / (1 - t3)
-        // The peaks stand where the crag world's own summits cluster: its crag field, blurred, is a
-        // few ridges and tops to each massif, where the distance in from the valley would give one
-        // cone at the middle. Rock begins where that field passes peakFoot of its height and rises
-        // as the peakPower of the rest; it keeps off the outer alp, which stays open ground.
-        const crag = broad[k] * invPeakRef
-        let q = (crag - T.peakFoot) / (1 - T.peakFoot)
-        q = q < 0 ? 0 : q > 1 ? 1 : q
-        q *= smoothstep(0.35 * t3, 0.9 * t3, t)
-        // The blurred crag field alone is a dome. Ridge lines across it make it a peak: the rock
-        // stands full height along them and falls away between, so tops are crests and horns with
-        // faces between them, which the cirques then bite into.
-        if (q > 0 && T.arete > 0) {
-          const fold = pperlin(xN * 18, zN * 18, pSeed + 7, 18, 18) + 0.5 * pperlin(xN * 37, zN * 37, pSeed + 8, 37, 37)
-          const off = fold < 0 ? -fold : fold
-          q *= 1 - T.arete * (off > 0.55 ? 1 : off / 0.55)
+        // The rock. It is a roof over the core of the massif: height by the distance in past the
+        // alp's inner edge, so the crest runs along the massif's middle line and every flank is a
+        // face that stands on open alp. An earlier draw placed rock where the crag world's blurred
+        // summit field was high: that gave a few lumps on a plain of meadow, each fading out through
+        // a skirt of low rock painted on grass. Here a face starts at full grade from its first metre.
+        let q = 0
+        if (t > t3) {
+          let u = (t - t3) / (1 - t3)
+          // Ribs and the couloirs between them, deepest at the foot of the face, none at the crest.
+          if (T.arete > 0) {
+            const fold = pperlin(xN * 22, zN * 22, pSeed + 7, 22, 22) + 0.5 * pperlin(xN * 45, zN * 45, pSeed + 8, 45, 45)
+            const off = fold < 0 ? -fold : fold
+            u *= 1 - T.arete * (off > 0.5 ? 1 : off / 0.5) * (1 - 0.7 * u)
+          }
+          // How tall this massif's peak stands: the summit height, less on some massifs than others,
+          // and never more than its core's width lets a face carry.
+          let peak = (T.summit - alp) * (0.72 + 0.28 * smoothstep(-0.35, 0.35, tall))
+          const most = T.wallGrade * (1 - t3) * wHere
+          if (peak > most) peak = most
+          const a = T.headwallShare, b = T.headwallLift
+          const rise = u < a ? b * u / a : b + (1 - b) * (u - a) / (1 - a)
+          y += peak * rise
+          q = peak * rise / (T.summit - alp)
+          // A cirque can be cut at the foot of the rock.
+          if (u > 0.02 && u < 0.14) headSite[k] = 1
         }
-        if (q > 0) y += (T.summit - alp) * Math.pow(q, T.peakPower)
         target[k] = y
-        // A cirque can be cut at the foot of the rock.
-        if (q > 0.04 && q < 0.16) headSite[k] = 1
         zoneT[k] = 1 + q
       }
     }
+    // Smooth the drawn profile's seams, but not the rock's relief: the higher on a peak, the less.
     const shaped = blur(target, fineN, 1, 2)
-    for (let k = 0; k < fineCount; k++) target[k] = shaped[k]
+    for (let k = 0; k < fineCount; k++) {
+      const keep = smoothstep(1.03, 1.2, zoneT[k])
+      target[k] = shaped[k] + (target[k] - shaped[k]) * keep
+    }
     if (T.bench > 0) {
       // Benches. The rock is bedded, and the beds are folded (talus() below reads the same phase),
       // so the top of a hard bed is a surface that climbs across a face at the bed's dip. Cutting
@@ -1377,7 +1382,15 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           const ease = 1 - T.footEase * (1 - smoothstep(0, 0.55 * T.summit, h[k] - base[k]))
           // High rock is frost-shattered and bare: it stands steeper than anything below it.
           const high = T.peakSteep * smoothstep(0.5 * T.summit, 0.85 * T.summit, h[k] - base[k])
-          out[k] = ((T.screeTalus + talusSpan * beds) * ease + high) * c
+          let slope = (T.screeTalus + talusSpan * beds) * ease + high
+          // The rock of a face stands. Its lowest part does not: there the loose angle holds, so
+          // scree gathers along the foot of a wall and the meadow never meets rock on a ruled line.
+          if (T.faceTalus > 0 && n === fineN) {
+            const rock = smoothstep(1.03, 1.14, zoneT[k])
+            const face = T.faceTalus + (T.cliffTalus > T.faceTalus ? (T.cliffTalus - T.faceTalus) * beds : 0) + high
+            if (face > slope) slope += (face - slope) * rock
+          }
+          out[k] = slope * c
           continue
         }
         out[k] = (T.screeTalus + talusSpan * hard) * c
