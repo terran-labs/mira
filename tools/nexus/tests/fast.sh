@@ -13,7 +13,7 @@ printf '#!/bin/bash\necho "[alone 00:00:00] nothing else of ours is running, loa
 N=$(date +%s)
 # J <id> <type> <minutes ago> <seconds it takes> [<limit it asks for>]
 J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"$2\",\"branch\":\"b\",\"issues\":[],\"name\":\"$1\",\"args\":[\"x\",\"$1\",${5:+\"--limit\",\"$5\",}\"--\",\"$4\"],\"added\":$((N - $3 * 60))}" > "$H/mira-queue/waiting/.$1"; mv "$H/mira-queue/waiting/.$1" "$H/mira-queue/waiting/$1.json"; }
-Q() { python3 -I "$NEW" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
+Q() { python3 -I "$NEW" "$@" 2>&1 | grep --line-buffered -v -i 'safe-chain\|npm install'; }  # line by line: `said` reads it
 seen() { local n=0; until [ -e "$1" ] || [ $n -gt 180 ]; do sleep 0.5; n=$((n + 1)); done; }
 said() { local n=0; until grep -q "$1" "$H/work.log" 2>/dev/null || [ $n -gt 180 ]; do sleep 0.5; n=$((n + 1)); done; }
 D="$H/mira-queue/done"
