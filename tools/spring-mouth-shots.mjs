@@ -6,6 +6,7 @@
 //
 // The page must already be served (on Nexus the capture job does that and passes $NEXUS_URL).
 // SIZES=desktop,phone picks the sizes; HOURS=10,22 adds times of day; LEGACY=1 shows saved worlds.
+// EXTRA=shadows=0 adds link switches to the page's address (to tell a shadow's edge from a material's).
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
@@ -67,7 +68,7 @@ try {
       }
     }, process.env.SHADERS)
     console.log('opening', tag)
-    await page.goto(`${base}?world=${type}.${seed}~terrain.springRevision=${legacy ? 0 : 1}&autoplay=1&vehicle=buggy&bots=0&daydream=0&gfx=${gfx}&room=springs${Date.now()}`,
+    await page.goto(`${base}?world=${type}.${seed}~terrain.springRevision=${legacy ? 0 : 1}&autoplay=1&vehicle=buggy&bots=0&daydream=0&gfx=${gfx}&room=springs${Date.now()}${process.env.EXTRA ? '&' + process.env.EXTRA : ''}`,
       { waitUntil: 'domcontentloaded', timeout: 120_000 })
     await page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 180_000 })
     await page.addStyleTag({ content: 'body *:not(canvas):not(:has(canvas)), .shell-minimap, .shell-minimap * {visibility:hidden !important;}' })
