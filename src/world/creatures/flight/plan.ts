@@ -64,6 +64,22 @@ export interface FlightPath {
   perches: Perch[]
   /** Offset in seconds added to the room clock, so birds on like circuits are out of step. */
   phase: number
+  /**
+   * A companion flies none of its own knots in the air: it is the lead's finished curve at the same circuit time (its
+   * phase already puts it the lead's `behind` seconds later), set to one side and below. Its own knots give only its
+   * seats, its knot timing and its wings. Given knots of its own, a mate on the inside of a sharp turn had a few metres
+   * to fly in the time the lead flew twenty, stopped dead there and snapped round (#863).
+   */
+  follow?: FlightFollow
+}
+
+export interface FlightFollow {
+  lead: FlightPath
+  side: number
+  below: number
+  canopy: number
+  /** The ground or water surface under a point: the companion keeps its own clear air. */
+  surface(x: number, z: number): number
 }
 
 export interface FlightPlan {
@@ -690,7 +706,7 @@ export function planFlight(
   const thermals = air.thermals?.length ? [...air.thermals] : surveyed!.thermals
   const perches = air.perches?.length ? [...air.perches] : surveyed!.perches
   const paths: FlightPath[] = []
-  let lead: Circuit | undefined, leadPhase = 0
+  let lead: Circuit | undefined, leadPhase = 0, leadPath: FlightPath | undefined
   // Two seats each and no sharing: a hawk and a raven given the same one sat inside each other.
   let free = perches
   specs.forEach((spec, i) => {
@@ -708,7 +724,11 @@ export function planFlight(
       leadPhase = phase
     }
     lift(world, c)
-    paths.push({ knots: c.knots, period: c.knots[c.knots.length - 1].t, perches: c.used, phase })
+    const path: FlightPath = { knots: c.knots, period: c.knots[c.knots.length - 1].t, perches: c.used, phase }
+    if (spec.follows && leadPath) {
+      path.follow = { lead: leadPath, side: spec.follows.side, below: spec.follows.below, canopy: world.canopy, surface: (x, z) => surface(world, x, z) }
+    } else leadPath = path
+    paths.push(path)
   })
   return { thermals, perches, paths, canopy: world.canopy }
 }
