@@ -30,6 +30,7 @@ import {
   type HeroCliffKitId, type HeroCliffMaterialBundle, type LoadedHeroCliffKit,
 } from './heroCliffKit'
 import type { HeightSampler } from './sampler'
+import { type CavityField, cachedShade } from './cavity'
 import { composeBands } from './alpineCliffs/bands'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
@@ -68,6 +69,8 @@ export interface OutcropMaterialBundle {
   /** Optional hook called on rebuild to refresh biome uniforms (e.g., snowLine, zoneTop). */
   syncTerrain?(data: TerrainData): void
   bakeContacts?(sampler: HeightSampler, items: TerrainOutcropping[], shell: THREE.BufferGeometry): void
+  /** The baked shade of those contacts alone, when only that has changed. */
+  bakeContactShade?(sampler: HeightSampler, items: readonly TerrainOutcropping[], shell: THREE.BufferGeometry): void
   /** Optional hook for binding a biome KTX2 PBR texture array. */
   setPbrRockArray?(tex: THREE.Texture | null): void
 }
@@ -160,6 +163,8 @@ export class TerrainOutcroppings implements System {
   /** The talus as drawn, collided and listed for bots: one array feeds all three (#821). */
   talusStones: readonly GraniteInstance[] = []
   private cliffView: CliffView | null = null
+  /** What the cliffs' feet took from the land's baked shade, for `relight`. */
+  private contacts: { data: HeightSampler['data']; items: readonly TerrainOutcropping[]; shell: THREE.BufferGeometry; bundle: OutcropMaterialBundle; shade: CavityField } | null = null
   private solidSpecs: SolidOutcropSpec[] = []
   private solidObstaclesList: TerrainStaticObstacle[] = []
   private size = 0
@@ -261,6 +266,16 @@ export class TerrainOutcroppings implements System {
     return assets
   }
 
+  /** The land's baked shade has changed (weather/skyReach.ts): the cliffs' feet carry a copy, which would show as a seam. */
+  relight(): void {
+    const c = this.contacts
+    if (!c || c.data !== this.sampler.data) return
+    const shade = cachedShade(c.data)
+    if (shade === c.shade) return
+    c.shade = shade
+    c.bundle.bakeContactShade!(this.sampler, c.items, c.shell)
+  }
+
   rebuild(): void {
     this.clear()
     const data = this.sampler.data
@@ -279,6 +294,7 @@ export class TerrainOutcroppings implements System {
     const { geometries, matBundle } = this.ensureRecipeAssets(recipe)
     matBundle.syncTerrain?.(data)
     matBundle.bakeContacts?.(this.sampler, items, geometries[0])
+    if (matBundle.bakeContactShade) this.contacts = { data, items, shell: geometries[0], bundle: matBundle, shade: cachedShade(data) }
     if (procedural) this.cliffView = new CliffView()
 
     const buckets: [TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[]] = [[], [], [], []]
@@ -786,6 +802,7 @@ export class TerrainOutcroppings implements System {
     this.talus?.clear()
     this.talusStones = []
     this.cliffView = null
+    this.contacts = null
     for (let i = 0; i < this.solidSpecs.length; i++) {
       const c = this.solidSpecs[i].collider
       if (c && c.isValid()) this.world.removeCollider(c, true)

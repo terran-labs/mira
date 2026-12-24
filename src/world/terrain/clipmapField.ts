@@ -7,7 +7,7 @@ import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
 import { curveInverseRadius, limbEaseUniform } from '../curve'
-import { AO_LEAST, CAVITY_UNPACK, cachedCavity, packCavity } from './cavity'
+import { AO_LEAST, CAVITY_UNPACK, type CavityField, cachedShade, packCavity } from './cavity'
 import { CANOPY_SCALE, ROAD_STEPS, bakeCanopyCover, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 import { insetSinkLevels } from './terrainInsets'
@@ -239,7 +239,7 @@ function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false)
   const sink = holes ? insetSinkLevels(data) : null
   if (sink) for (let i = 0, k = 3, len = sink.length; i < len; i++, k += 4) if (sink[i]) rgba[k] += sink[i] * HOLE_FLAG
   if (cavity) {
-    const baked = cachedCavity(data)
+    const baked = cachedShade(data, true)
     for (let i = 0; i < baked.ao.length; i++) rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
   }
   return { rgba, relief: top }
@@ -314,6 +314,8 @@ export class ClipmapField {
   private readonly microListeners = new Set<() => void>()
   private data: TerrainData | null = null
   private _cavityPending = false
+  /** The baked shade the atlas holds now, null without it. */
+  private shade: CavityField | null = null
   private revision = 0
   private disposed = false
   constructor() {
@@ -337,6 +339,7 @@ export class ClipmapField {
     this._cavityPending = deferCavity
     this.cavity.value = wantCavity ? 1 : 0
     const packed = packClipmapWithRelief(data, wantCavity, this.holes.value > 0.5)
+    this.shade = wantCavity ? cachedShade(data) : null
     this.atlas.image = { data: packed.rgba, width: n, height: n }
     this.atlas.needsUpdate = true
     this.period.value = n
@@ -354,7 +357,7 @@ export class ClipmapField {
     const data = this.data
     const rgba = this.atlas.image.data as Float32Array | null | undefined
     if (this.disposed || !data || !rgba || this.cavity.value > 0.5) return
-    const baked = cachedCavity(data)
+    const baked = this.shade = cachedShade(data, true)
     for (let i = 0; i < baked.ao.length; i++) {
       rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
     }
@@ -377,6 +380,28 @@ export class ClipmapField {
     if (yieldFrame) await yieldFrame('Baking terrain cavity')
     if (this.disposed || !this._cavityPending || this.revision !== rev) return
     this.applyCavityInPlace()
+  }
+
+  /**
+   * Pack the shade of `data` again if it is no longer the one in the atlas (weather/skyReach.ts): 64 rows a step to one
+   * side, then into the atlas all at once, so the job can be dropped at any step. A texture upload, never a shader build.
+   */
+  *relight(data: TerrainData): Generator<void> {
+    const rev = this.revision
+    if (this.disposed || this.data !== data || !this.shade) return
+    const shade = cachedShade(data, true), { n } = shade
+    if (shade === this.shade) return
+    const packed = new Float32Array(n * n)
+    for (let z = 0, o = 0; z < n; z++) {
+      for (let x = 0; x < n; x++, o++) packed[o] = packCavity(data.volcanic[z * data.resolution + x], shade.ao[o], shade.cavity[o])
+      if (z % 64 === 63) yield
+    }
+    // Packed whole meanwhile, for another reason: that took the same settings.
+    if (this.disposed || this.revision !== rev) return
+    const rgba = this.atlas.image.data as Float32Array
+    for (let o = 0; o < packed.length; o++) rgba[4 * o + 1] = packed[o]
+    this.shade = shade
+    this.atlas.needsUpdate = true
   }
 
   /**

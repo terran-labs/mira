@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { Fn, attribute, float, storage, vec4 } from 'three/tsl'
-import { cachedCavity, sampleCavity } from '../cavity'
+import { cachedShade, sampleCavity } from '../cavity'
 import type { GroundNode } from '../material'
 import type { HeightSampler } from '../sampler'
 import type { TerrainOutcropping } from '../TerrainOutcroppings'
@@ -13,7 +13,7 @@ import { CONTACT_STRIDE } from './buttress'
 export function bakeContacts(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry,
   target: Float32Array): void {
   const { data } = sampler
-  const field = cachedCavity(data)
+  const field = cachedShade(data)
   const ao = { ...field, cavity: field.ao }
   const d = data.cell
   const pos = shell.getAttribute('position')
@@ -38,6 +38,18 @@ export function bakeContacts(sampler: HeightSampler, sites: TerrainOutcropping[]
   }
 }
 
+/** Only the baked shade of `bakeContacts`, when that alone has changed (weather/skyReach.ts): no height is worked out again. */
+export function bakeContactShade(sampler: HeightSampler, sites: readonly TerrainOutcropping[], shell: THREE.BufferGeometry, target: Float32Array): void {
+  const { data } = sampler, field = cachedShade(data), ao = { ...field, cavity: field.ao }, pos = shell.getAttribute('position')
+  for (let i = 0; i < sites.length; i++) {
+    const it = sites[i], c = Math.cos(it.yaw), s = Math.sin(it.yaw), start = i * CONTACT_STRIDE
+    for (let j = 0; j < pos.count; j++) {
+      const u = pos.getX(j) * it.sx, v = pos.getZ(j) * it.sz
+      target[(start + j) * 4 + 3] = sampleCavity(ao, data.size, data.cell, it.x + c * u + s * v, it.z - s * u + c * v)
+    }
+  }
+}
+
 /** One read per vertex, independent of camera culling, tile copies and instance order. */
 export function contactTable(p: GroundNode) {
   const buffer = new THREE.StorageBufferAttribute(MAX_PIECES * CONTACT_STRIDE, 4)
@@ -53,6 +65,10 @@ export function contactTable(p: GroundNode) {
     sample,
     bake(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry) {
       bakeContacts(sampler, sites, shell, buffer.array as Float32Array)
+      buffer.needsUpdate = true
+    },
+    bakeShade(sampler: HeightSampler, sites: readonly TerrainOutcropping[], shell: THREE.BufferGeometry) {
+      bakeContactShade(sampler, sites, shell, buffer.array as Float32Array)
       buffer.needsUpdate = true
     },
   }
