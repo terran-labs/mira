@@ -4704,11 +4704,6 @@ export class Shell implements System {
         const world = worlds.find(w => w.id === id)
         return world && !world.forming ? world.recipe ?? world.id : undefined
       },
-      nameOf: id => {
-        if (this.planetCardEntry?.id === id) return this.planetCardEntry.name
-        const world = worlds.find(w => w.id === id)
-        return world && !world.forming ? planetLabelText(world).name : undefined
-      },
       onShown: shownId => {
         for (const [key, chip] of chips) chip.classList.toggle('is-card-open', key === shownId)
       },

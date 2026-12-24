@@ -9,6 +9,7 @@ import { lobbyPlanetCards } from '../../shared/previewParams'
 import {
   CARD_DISSOLVE_IN_MS, CARD_DISSOLVE_OUT_MS, CARD_GAP, CARD_MARGIN, CROSSFADE_JUMP_PX, FACT_ICONS, PINNED_BODY_FADE, PINNED_MIN_HEIGHT, PlanetTooltip, SUN_CLEAR, TAIL_INSET, cardDissolve, cardScanGlow, pinnedBodyMask, placePinnedCard, placePlanetCard, planetCardShown, planetCardTail, tailBorderColor,
 } from '../../src/ui/galaxy/PlanetTooltip'
+import { biomeGlyph } from '../../src/ui/galaxy/biomeGlyphs'
 import { planetCardById } from '../../src/world/planetFacts'
 import { PLANETS } from '../../src/world/planets'
 
@@ -393,22 +394,17 @@ describe('the card in the lobby', () => {
     expect(card.visible).toBe(false)
   })
 
-  it('shows planet name over biome type without Planetary record and reports active shown world (issue #469)', () => {
+  // The owner, 24 December 2026 (#1031): "It's wrong that you're showing the planet names here. You
+  // should instead show the biome type with the custom icon for it."
+  it('heads the card with the biome type and its icon, never a planet name, and reports the shown world (#469, #1031)', () => {
     const dom = fakeDom()
     vi.stubGlobal('document', { createElement: dom.createElement })
-    const names: Record<string, string | undefined> = {
-      desert: 'Moririon Prime',
-      'desert~2': 'Aster',
-      archipelago: 'Ulveneth',
-      moon: 'Moon',
-    }
     const shownLog: (string | undefined)[] = []
     const rectLog: ({ x: number; y: number; width: number; height: number } | undefined)[] = []
     const state = { enabled: true, descending: false, now: 0 }
     const card = new PlanetTooltip(dom.host, {
       enabled: () => state.enabled,
       recipeOf: id => id.split('~')[0],
-      nameOf: id => names[id],
       onShown: id => shownLog.push(id),
       onCardRect: rect => rectLog.push(rect),
       descending: () => state.descending,
@@ -417,36 +413,33 @@ describe('the card in the lobby', () => {
       now: () => state.now,
     })
     const nameEl = card.element.querySelector('.pc-name')!
-    const typeEl = card.element.querySelector('.pc-type')!
+    const glyphEl = card.element.querySelector('.biome-heading-glyph')!
     const dualPlaces = [
       { id: 'desert', x: 260, y: 400, radius: 30, visible: true },
       { id: 'desert~2', x: 560, y: 400, radius: 30, visible: true },
       { id: 'archipelago', x: 960, y: 400, radius: 30, visible: true },
       { id: 'moon', x: 1120, y: 400, radius: 30, visible: true },
     ]
-    // Proper name on top, biome type beneath; never "Planetary record".
     card.point('desert'); card.layout(dualPlaces)
-    expect(nameEl.textContent).toBe('Moririon Prime')
-    expect(typeEl.textContent).toBe('Desert')
+    expect(nameEl.textContent).toBe('Desert')
+    expect(glyphEl.innerHTML).toBe(biomeGlyph('desert'))
     expect(card.element.innerHTML).not.toContain('Planetary record')
     expect(shownLog.at(-1)).toBe('desert')
 
-    // Switching directly to another world with the same recipe updates the proper name and shown world.
+    // Another world of the same biome keeps the heading and reports the new shown world.
     card.point('desert~2'); card.layout(dualPlaces)
-    expect(nameEl.textContent).toBe('Aster')
-    expect(typeEl.textContent).toBe('Desert')
+    expect(nameEl.textContent).toBe('Desert')
     expect(shownLog.at(-1)).toBe('desert~2')
 
-    // Switching to Tropic updates both header lines.
+    // Another biome changes the word and the icon together.
     card.point('archipelago'); card.layout(dualPlaces)
-    expect(nameEl.textContent).toBe('Ulveneth')
-    expect(typeEl.textContent).toBe('Tropic')
+    expect(nameEl.textContent).toBe('Tropic')
+    expect(glyphEl.innerHTML).toBe(biomeGlyph('archipelago'))
     expect(shownLog.at(-1)).toBe('archipelago')
 
-    // Proper name matching biome type does not duplicate the word.
     card.point('moon'); card.layout(dualPlaces)
     expect(nameEl.textContent).toBe('Moon')
-    expect(typeEl.textContent).toBe('')
+    expect(glyphEl.innerHTML).toBe(biomeGlyph('moon'))
 
     // Leaving or disabling clears onShown cleanly so the floating lobby label returns.
     card.point(undefined); card.layout(dualPlaces)
@@ -478,11 +471,9 @@ describe('the card in the lobby', () => {
     const dom = fakeDom()
     vi.stubGlobal('document', { createElement: dom.createElement })
     const state = { now: 1000, descending: false, reduced: false }
-    const names: Record<string, string> = { desert: 'Moririon Prime', archipelago: 'Ulveneth' }
     const card = new PlanetTooltip(dom.host, {
       enabled: () => true,
       recipeOf: id => id,
-      nameOf: id => names[id],
       descending: () => state.descending,
       coarse: () => false,
       reducedMotion: () => state.reduced,
@@ -511,7 +502,7 @@ describe('the card in the lobby', () => {
     const desertDriftedTransform = card.element.style.transform
     expect(desertDriftedTransform).not.toBe(desertTransform)
 
-    // Switch directly to Archipelago: Desert stays anchored in retiringElement fading OUT while Ulveneth fades IN.
+    // Switch directly to Archipelago: Desert stays anchored in retiringElement fading OUT while Tropic fades IN.
     card.point('archipelago')
     state.now += 60; card.layout(drifted)
     expect(card.uncovered).toBeGreaterThan(0)

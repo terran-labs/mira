@@ -20,6 +20,8 @@
 import { CARD_CLOSE } from '../cardClose'
 import { planetCardById, type PlanetCard, type PlanetFactKey } from '../../world/planetFacts'
 import './planet-tooltip.css'
+import { biomeGlyph } from './biomeGlyphs'
+import type { RecipeId } from '../../../shared/recipes'
 
 /** Clear space between the planet's disc and the card, and between the card and the view's edge, px. */
 export const CARD_GAP = 18, CARD_MARGIN = 12
@@ -247,8 +249,6 @@ export interface PlanetTooltipOptions {
   enabled(): boolean
   /** The recipe a lobby world is made from, or undefined for one with no card (a world still forming). */
   recipeOf(worldId: string): string | undefined
-  /** Proper display name for a lobby world (e.g. "Moririon Prime"), shown above its biome type (issue #469). */
-  nameOf?(worldId: string): string | undefined
   /** Called when the world whose card is currently shown changes, or undefined when no card is shown. */
   onShown?(worldId: string | undefined): void
   /** A descent has begun. */
@@ -278,8 +278,9 @@ export interface PlanetTooltipOptions {
 interface CardSlot {
   readonly el: HTMLElement
   readonly header: HTMLElement
+  /** The biome's icon and its name: the card's heading (#1031). */
+  readonly glyph: HTMLElement
   readonly name: HTMLElement
-  readonly type: HTMLElement
   readonly history: HTMLElement
   readonly facts: HTMLElement
   /** The history and facts: what scrolls in a fitted held card. */
@@ -289,7 +290,7 @@ interface CardSlot {
   readonly close: HTMLButtonElement
 }
 
-const CARD_MARKUP = `<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><header class="pc-head"><strong class="pc-name"></strong><span class="pc-type"></span></header><button class="card-close" type="button" aria-label="Close planet details" hidden>${CARD_CLOSE}</button><div class="pc-body"><p class="pc-history"></p><dl class="pc-facts"></dl></div><button class="pc-enter" type="button" tabindex="-1">Enter World</button><button class="panel-action pc-new-world" type="button" style="width:100%;margin-top:8px" hidden>New World for Me</button>`
+const CARD_MARKUP = `<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><header class="pc-head biome-heading"><span class="biome-heading-glyph" aria-hidden="true"></span><strong class="pc-name"></strong></header><button class="card-close" type="button" aria-label="Close planet details" hidden>${CARD_CLOSE}</button><div class="pc-body"><p class="pc-history"></p><dl class="pc-facts"></dl></div><button class="pc-enter" type="button" tabindex="-1">Enter World</button><button class="panel-action pc-new-world" type="button" style="width:100%;margin-top:8px" hidden>New World for Me</button>`
 
 export class PlanetTooltip {
   readonly element: HTMLElement
@@ -300,10 +301,8 @@ export class PlanetTooltip {
   private held = false
   private pointed: string | undefined
   private pendingCard: PlanetCard | undefined
-  private pendingTitle: string | undefined
   private renderedWorld: string | undefined
   private renderedCard: PlanetCard | undefined
-  private renderedTitle: string | undefined
   private renderedSide: CardSide | undefined
   private renderedTail: TailEdge | 'none' = 'none'
   private renderedTailOffset = 0
@@ -358,8 +357,8 @@ export class PlanetTooltip {
     return {
       el,
       header: el.querySelector('.pc-head')!,
+      glyph: el.querySelector('.biome-heading-glyph')!,
       name: el.querySelector('.pc-name')!,
-      type: el.querySelector('.pc-type')!,
       history: el.querySelector('.pc-history')!,
       facts: el.querySelector('.pc-facts')!,
       body,
@@ -388,9 +387,7 @@ export class PlanetTooltip {
     if (worldId === this.pointed) return
     this.pointed = worldId
     const card = worldId === undefined ? undefined : planetCardById(this.options.recipeOf(worldId))
-    const title = card && worldId !== undefined ? this.options.nameOf?.(worldId)?.trim() || undefined : undefined
     this.pendingCard = card
-    this.pendingTitle = title
     if (!card) this.show(false, false)
     this.caption = card && worldId !== undefined ? this.options.captionHalf?.(worldId) ?? 0 : 0
     this.live = !!card
@@ -417,7 +414,7 @@ export class PlanetTooltip {
   private retireActive(): void {
     if (!this.renderedCard || this.wipe <= 0) return
     const scrolled = this.active.body.scrollTop
-    this.writeSlot(this.retiring, this.renderedCard, this.renderedTitle)
+    this.writeSlot(this.retiring, this.renderedCard)
     this.retiring.el.style.transform = this.element.style.transform
     this.retiring.el.dataset.side = this.renderedSide ?? ''
     this.retiring.el.dataset.tail = this.renderedTail
@@ -500,11 +497,10 @@ export class PlanetTooltip {
     // A card opened or switched starts at the top of its body, never where another left off.
     if (opening || switchingWorld) this.resetBody()
 
-    if (this.pendingCard !== this.renderedCard || this.pendingTitle !== this.renderedTitle) {
-      this.writeSlot(this.active, this.pendingCard, this.pendingTitle)
+    if (this.pendingCard !== this.renderedCard) {
+      this.writeSlot(this.active, this.pendingCard)
       this.resetBody()
       this.renderedCard = this.pendingCard
-      this.renderedTitle = this.pendingTitle
       this.measured = false
     }
     if (held !== this.held) {
@@ -578,10 +574,14 @@ export class PlanetTooltip {
     }
   }
 
-  private writeSlot(slot: CardSlot, card: PlanetCard, title: string | undefined): void {
-    const hasProper = !!title && title.toLowerCase() !== card.name.toLowerCase()
-    slot.name.textContent = hasProper ? title : card.name
-    slot.type.textContent = hasProper ? card.name : ''
+  /**
+   * The heading is the biome's type with its icon, as on the larger card (the owner, 24 December
+   * 2026, #1031: "It's wrong that you're showing the planet names here. You should instead show the
+   * biome type with the custom icon for it."). A world's generated name is not shown on this card.
+   */
+  private writeSlot(slot: CardSlot, card: PlanetCard): void {
+    slot.glyph.innerHTML = biomeGlyph(card.id as RecipeId)
+    slot.name.textContent = card.name
     slot.history.textContent = card.history
     slot.facts.replaceChildren(...card.facts.map(fact => {
       const row = document.createElement('div')
