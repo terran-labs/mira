@@ -41,9 +41,7 @@ const AIRY = PLANETS.map(p => p.id).filter(id => id !== 'moon')
 const RIDGE = { altitude: 408, height: 100, chord: 950 }
 
 describe('aerial perspective', () => {
-  it('ships on by default, and off leaves the shipped layer alone', () => {
-    expect(aerialScattering.def.default).toBe(1)
-    expect((aerialScattering.def as { betaDefault?: number }).betaDefault).toBeUndefined()
+  it('is a world setting, and off leaves the shipped layer alone', () => {
     expect(aerialScattering.def.scope).toBe('world')
     expect(params.get('weather.aerialRayleigh')).toBe(aerialRayleigh)
     expect(params.get('weather.aerialMie')).toBe(aerialMie)

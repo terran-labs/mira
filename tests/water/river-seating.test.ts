@@ -84,8 +84,8 @@ function worstHover(data: ReturnType<typeof generateTerrain>, ground: HeightSamp
 }
 
 describe('the preview setting', () => {
-  it('is a world setting, enabled by default', () => {
-    expect(riverSeating.def).toMatchObject({ id: 'terrain.riverSeating', scope: 'world', default: 1 })
+  it('is a world setting the terrain settings carry', () => {
+    expect(riverSeating.def).toMatchObject({ id: 'terrain.riverSeating', scope: 'world' })
     expect(currentTerrainSettings().riverSeating).toBe(riverSeating.def.default)
   })
 

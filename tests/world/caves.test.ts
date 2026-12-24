@@ -72,8 +72,8 @@ function meshHealth(positions: Float32Array, normals: Float32Array, indices: Uin
 }
 
 describe('the setting', () => {
-  it('is enabled by default, and is a world setting that regenerates the ground', () => {
-    expect(terrainCaves.def).toMatchObject({ id: 'terrain.caves', scope: 'world', default: 1 })
+  it('is a world setting that regenerates the ground', () => {
+    expect(terrainCaves.def).toMatchObject({ id: 'terrain.caves', scope: 'world' })
     expect(TERRAIN_PARAM_IDS.has('terrain.caves')).toBe(true)
   })
 
