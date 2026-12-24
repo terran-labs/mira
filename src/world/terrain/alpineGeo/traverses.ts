@@ -146,7 +146,10 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   const noiseSeed = subSeed(options.seed, 8203)
   // Why traces end or are undone, counted into timings (benchTraverses.why.*) for the coverage probe.
   const why: Record<string, number> = {}
-  const fail = (r: string): null => { why[r] = (why[r] ?? 0) + 1; return null }
+  // Starts at least highRise over the pad are counted again on their own: they are the ones that can open the
+  // ground the owner misses (#1009: above 85 m), and a world-wide count hides what kills them.
+  let high = false
+  const fail = (r: string): null => { why[r] = (why[r] ?? 0) + 1; if (high) why['high.' + r] = (why['high.' + r] ?? 0) + 1; return null }
 
   // Ground joined to a pad within the climb, over cells that themselves hold a vehicle; water impassable.
   // With `roads`, a road at or above roadLift over the pad may be crossed but not followed: at most
@@ -212,6 +215,8 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   for (const s of starts) {
     if (traverses.length >= T.maxTraverses) break
     if (near(s.x, s.z, T.spacing)) continue
+    high = s.y >= padY + 60
+    if (high) why['high.tried'] = (why['high.tried'] ?? 0) + 1
     let best: { pts: number[]; shape: number[]; end: 'landing' | 'join' } | null = null
     for (const side of [1, -1]) {
       const t = climb(s, side)
