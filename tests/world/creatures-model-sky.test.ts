@@ -7,6 +7,7 @@ import { raven } from '../../src/world/creatures/skyFauna/birds/raven'
 import { redTailedHawk } from '../../src/world/creatures/skyFauna/birds/redTailedHawk'
 import { peregrine } from '../../src/world/creatures/skyFauna/birds/peregrine'
 import { goldenEagle } from '../../src/world/creatures/skyFauna/birds/goldenEagle'
+import { slotsOf } from './skinSlots'
 
 const soar: BirdPose = {
   spread: 1, flex: 0, tuck: 0, flap: 0, dihedral: 0, tail: 1, tailTwist: 0, tailPitch: 0,
@@ -44,14 +45,13 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
         expect(bones.length).toBeLessThanOrEqual(17)
         const bound = new Set<number>()
         for (const mesh of meshes) {
-          const { position, color, normal, uv, skinIndex, skinWeight } = mesh.geometry.attributes
+          const { position, color, normal, uv } = mesh.geometry.attributes
           for (const attr of [position, color, normal, uv]) expect(attr.array.every(Number.isFinite)).toBe(true)
           expect(mesh.geometry.index!.count).toBeGreaterThan(position.count)
           const n = new T.Vector3()
           for (let i = 0; i < position.count; i++) {
-            if (!bones[skinIndex.getX(i)] || skinWeight.getX(i) !== 1) throw Error('Unbound vertex')
             if (n.fromBufferAttribute(normal, i).lengthSq() < .98) throw Error('Missing smooth normal')
-            bound.add(skinIndex.getX(i))
+            for (const k of slotsOf(mesh, i)) bound.add(k)
           }
         }
         expect(bound.size).toBe(bones.length)
@@ -71,6 +71,7 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
                 mesh.applyBoneTransform(i, v)
                 if (!Number.isFinite(v.x + v.y + v.z)) throw Error('Invalid posed vertex')
                 box.expandByPoint(v)
+                // A skin that bends counts for the bone it follows most.
                 const part = bones[mesh.geometry.attributes.skinIndex.getX(i)].name
                 if (part === 'Crown and cheeks') crown.expandByPoint(v)
                 if (part === (shut ? 'Folded wings' : 'Primaries')) hands.expandByPoint(v)

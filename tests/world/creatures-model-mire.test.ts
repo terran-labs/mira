@@ -1,18 +1,23 @@
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { FaunaBatch, type Bend } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import {
   greatBlueHeron, buildCapybara, buildTreeFrog, type HeronPose,
 } from '../../src/world/creatures/mireFauna/models'
 import { frog, type Moment } from '../../src/world/creatures/mireFauna/motion'
 import { grow } from '../../src/world/terrain/mireFlora/flora'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
+import { slotsOf } from './skinSlots'
 
 class MarshBatch extends FaunaBatch {
+  /** Its stiff parts by their own node, and every bone a vertex may follow. */
   pieces = new Map<THREE.Object3D,THREE.BufferGeometry>()
+  bound = new Set<THREE.Object3D>()
 
-  override add(anchor: THREE.Object3D, glossy: boolean, levels: (THREE.BufferGeometry | undefined)[]) {
-    this.pieces.set(anchor,levels[0]!)
+  override add(anchor: THREE.Object3D, glossy: boolean, levels: (THREE.BufferGeometry | undefined)[], bend?: Bend) {
+    if (!bend) this.pieces.set(anchor,levels[0]!)
+    for (const bone of bend?.bones ?? [anchor]) this.bound.add(bone)
     for (const g of levels) {
       if (!g) continue
       const { position,normal,color,uv } = g.attributes
@@ -33,7 +38,7 @@ class MarshBatch extends FaunaBatch {
         if (used[index[i]] > 1 && a.equals(b) && b.equals(c)) throw Error('Flat body triangle')
       }
     }
-    super.add(anchor,glossy,levels)
+    super.add(anchor,glossy,levels,bend)
   }
 }
 
@@ -47,7 +52,7 @@ function rig(ctx: ReturnType<typeof sample>, root: THREE.Group, budget: number[]
   const {batch,palette} = ctx
   batch.build(top,palette.fur,palette.polished,false)
   console.info('Mire triangles',batch.triangles)
-  expect(batch.pieces.size).toBeLessThanOrEqual(bones)
+  expect(batch.bound.size).toBeLessThanOrEqual(bones)
   for (const level of [0,1,2]) {
     expect(batch.triangles[level]).toBeLessThanOrEqual(budget[level])
     root.userData.level = level
@@ -58,13 +63,11 @@ function rig(ctx: ReturnType<typeof sample>, root: THREE.Group, budget: number[]
     if (level === 0) {
       const bound = new Set<THREE.Object3D>()
       for (const m of draws) {
-        const { skinIndex,skinWeight } = m.geometry.attributes
-        for (let i=0;i<skinIndex.count;i++) {
-          if (skinWeight.getX(i) !== 1) throw Error('Unbound vertex')
-          bound.add(m.skeleton.bones[skinIndex.getX(i)])
+        for (let i=0;i<m.geometry.attributes.position.count;i++) {
+          for (const slot of slotsOf(m,i)) bound.add(m.skeleton.bones[slot])
         }
       }
-      for (const anchor of batch.pieces.keys()) {
+      for (const anchor of batch.bound) {
         expect(root.getObjectById(anchor.id)).toBe(anchor)
         expect(bound.has(anchor)).toBe(true)
       }
@@ -74,9 +77,9 @@ function rig(ctx: ReturnType<typeof sample>, root: THREE.Group, budget: number[]
     bounds() {
       root.updateMatrixWorld(true)
       const box = new THREE.Box3(), v = new THREE.Vector3()
-      for (const [anchor,g] of batch.pieces) {
-        const pos = g.attributes.position
-        for (let i=0;i<pos.count;i++) box.expandByPoint(v.fromBufferAttribute(pos,i).applyMatrix4(anchor.matrixWorld))
+      for (const m of top.children) if (m instanceof THREE.SkinnedMesh && m.name.startsWith(`${root.name}, near`)) {
+        const placed = skinPlacer(m,new THREE.Matrix4())
+        for (let i=0;i<m.geometry.attributes.position.count;i++) box.expandByPoint(placed(i,v))
       }
       expect([...box.min.toArray(),...box.max.toArray()].every(Number.isFinite)).toBe(true)
       return box

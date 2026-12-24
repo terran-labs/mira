@@ -6,6 +6,8 @@ import type { CreatureMember } from '../../src/world/creatures/plan'
 import { newCreaturePose } from '../../src/world/creatures/pose'
 import { applyCreaturePose } from '../../src/world/creatures/rig'
 import { basaltTortoise, cinderMoth, tortoiseLegs, volcanicMaterials } from '../../src/world/creatures/volcanicFauna/models'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
+import { slotsOf } from './skinSlots'
 
 const seeds = [373048,1,4242,90210]
 
@@ -28,13 +30,11 @@ function fixture<T>(name: string, variant: number, build: (ctx: Coat, root: THRE
     let count = 0, hot = 0, calls = 0
     for (const mesh of meshes) if (mesh.visible) {
       calls++
-      const { position, normal, color, skinWeight, skinIndex } = mesh.geometry.attributes
+      const { position, normal, color } = mesh.geometry.attributes
       expect(mesh.geometry.index!.count).toBeGreaterThan(position.count)
       const n = new THREE.Vector3()
       for (let i = 0; i < position.count; i++) {
-        const k = skinIndex.getX(i)
-        if (!bones[k] || skinWeight.getX(i) !== 1) throw Error('Unbound vertex')
-        if (!level) bound.add(k)
+        for (const k of slotsOf(mesh, i)) if (!level) bound.add(k)
         if (!(Math.abs(n.fromBufferAttribute(normal,i).length()-1) < .001)) throw Error('Invalid normal')
         const r = color.getX(i), g = color.getY(i), b = color.getZ(i)
         if (!Number.isFinite(r+g+b)) throw Error('Invalid colour')
@@ -58,9 +58,9 @@ function fixture<T>(name: string, variant: number, build: (ctx: Coat, root: THRE
     root.updateMatrixWorld(true)
     const box = new THREE.Box3(), point = new THREE.Vector3()
     for (const mesh of meshes) {
-      const { position, skinIndex } = mesh.geometry.attributes
+      const { position } = mesh.geometry.attributes, placed = skinPlacer(mesh, new THREE.Matrix4())
       for (let i = 0; i < position.count; i++) {
-        point.fromBufferAttribute(position,i).applyMatrix4(bones[skinIndex.getX(i)].matrixWorld)
+        placed(i, point)
         if (!Number.isFinite(point.lengthSq())) throw Error('Invalid posed vertex')
         box.expandByPoint(point)
       }

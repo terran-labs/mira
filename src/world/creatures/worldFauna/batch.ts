@@ -4,12 +4,14 @@
  * An articulated animal is a couple of dozen rigid parts, each with its own matrix. Drawn as
  * separate meshes, eight animals were 159 draws, a quarter of the frame. Here an animal's parts
  * are merged into one mesh per material (fur, and the glossy eyes and noses), and each vertex
- * follows exactly one part's matrix, which is skinning with a single full-weight bone.
- * A batched mesh was tried first and still issued one draw per part.
+ * of a rigid part follows exactly that part's matrix, which is skinning with a single full-weight
+ * bone. A batched mesh was tried first and still issued one draw per part.
  *
  * A part keeps a plain scene node, its anchor, where its mesh used to be. Animation code moves
- * the anchor or its parents exactly as before; the anchors are the skeleton's bones. Each part
- * is also sculpted in a second, plain version for distance: an animal is switched whole
+ * the anchor or its parents exactly as before; the anchors are the skeleton's bones. A part that
+ * bends (#1065, skin.ts) has no anchor: it brings its own bones, with the pose they rest in, and a
+ * vertex may follow up to four of them. Both kinds share one skeleton, one mesh and one shader,
+ * which reads four weights a vertex whether they are used or not. Each part is also sculpted in a second, plain version for distance: an animal is switched whole
  * between its two levels, never thinned.
  */
 import * as THREE from 'three/webgpu'
@@ -18,18 +20,30 @@ import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { overHorizon } from '../../curve'
 import { footprintOf, GroundShade, type Footprint } from '../groundShade'
 import type { Ground } from './sculpt'
+import { skinPlacer } from './skin'
 
 interface Part {
   anchor: THREE.Object3D
   glossy: boolean
   /** Near, middle and far versions; a part too fine to see at a level has none there. */
   levels: (THREE.BufferGeometry | undefined)[]
+  /** The bones it bends over, when it is not rigid. Its anchor is then the frame it was sculpted in. */
+  bend?: Bend
   root: THREE.Object3D
   /** The scale the animation gave it, kept while the part is hidden by shrinking to nothing. */
   scale: THREE.Vector3
   hidden: boolean
   /** The shape it shares with other animals, when it was built with `alike`. */
   mould?: Mould
+}
+
+/** What a part that bends brings with it: `rests` is where each bone stood in the animal's frame when it was sculpted. */
+export interface Bend {
+  root: THREE.Object3D
+  /** From the frame it was sculpted in to the animal's, at rest. */
+  frame: THREE.Matrix4
+  bones: readonly THREE.Object3D[]
+  rests: readonly THREE.Matrix4[]
 }
 
 /** One shape several animals wear: its parts as first sculpted, and its meshes once merged. */
@@ -64,7 +78,25 @@ export interface ShieldEllipsoid {
   radius: number
 }
 
-function merge(parts: Part[], glossy: boolean, level: number): THREE.BufferGeometry | undefined {
+/** The bones an animal's parts follow, each once, what undoes the pose it rests in, and every part's place among them. */
+function skeletonOf(parts: Part[]) {
+  const bones: THREE.Object3D[] = [], inverses: THREE.Matrix4[] = []
+  const slots = parts.map(({ anchor, bend }) => {
+    // A rigid part is sculpted in its bone's own frame, so there is no rest pose to undo.
+    if (!bend) { inverses.push(IDENTITY.clone()); return [bones.push(anchor) - 1] }
+    return bend.bones.map((bone, i) => {
+      const at = bones.indexOf(bone)
+      if (at >= 0) return at
+      inverses.push(bend.rests[i].clone().invert())
+      return bones.push(bone) - 1
+    })
+  })
+  return { bones, inverses, slots }
+}
+
+const point = new THREE.Vector3(), square = new THREE.Matrix3()
+
+function merge(parts: Part[], slots: number[][], glossy: boolean, level: number): THREE.BufferGeometry | undefined {
   let totalVerts = 0, totalIndices = 0
   for (let bone = 0; bone < parts.length; bone++) {
     const part = parts[bone]
@@ -94,9 +126,18 @@ function merge(parts: Part[], glossy: boolean, level: number): THREE.BufferGeome
     normals.set(geometry.attributes.normal.array as Float32Array, v3)
     colors.set(geometry.attributes.color.array as Float32Array, v3)
     uvs.set(geometry.attributes.uv.array as Float32Array, v2)
-    for (let i = 0; i < count; i++) {
+    if (part.bend) {
+      const { skinIndex, skinWeight } = geometry.attributes, { frame } = part.bend
+      square.getNormalMatrix(frame)
+      for (let i = 0; i < count; i++) {
+        point.fromArray(positions, v3 + i * 3).applyMatrix4(frame).toArray(positions, v3 + i * 3)
+        point.fromArray(normals, v3 + i * 3).applyNormalMatrix(square).toArray(normals, v3 + i * 3)
+      }
+      for (let i = 0; i < count * 4; i++) bones[v4 + i] = slots[bone][skinIndex.array[i]]
+      weights.set(skinWeight.array as Float32Array, v4)
+    } else for (let i = 0; i < count; i++) {
       const k = v4 + i * 4
-      bones[k] = bone
+      bones[k] = slots[bone][0]
       weights[k] = 1
     }
     const index = geometry.index!.array
@@ -119,11 +160,7 @@ function plan(animal: Animal): Footprint {
   const mesh = (animal.meshes[2] ?? animal.meshes[0] ?? animal.meshes[4])!
   THREE.Object3D.prototype.updateMatrixWorld.call(animal.root, true) // shown or not
   const inverse = animal.root.matrixWorld.clone().invert()
-  const bones = animal.parts.map(part => new THREE.Matrix4().multiplyMatrices(inverse, part.anchor.matrixWorld))
-  const { position, skinIndex } = mesh.geometry.attributes
-  return footprintOf(mesh.geometry.index!.array, (i, out) => {
-    out.fromBufferAttribute(position as THREE.BufferAttribute, i).applyMatrix4(bones[skinIndex.getX(i)])
-  })
+  return footprintOf(mesh.geometry.index!.array, skinPlacer(mesh, inverse))
 }
 
 /**
@@ -152,12 +189,15 @@ export class FaunaBatch {
   /** Triangles in the near, middle and far levels, all animals, for the record. */
   readonly triangles = [0, 0, 0]
 
-  add(anchor: THREE.Object3D, glossy: boolean, levels: (THREE.BufferGeometry | undefined)[]): void {
+  add(anchor: THREE.Object3D, glossy: boolean, levels: (THREE.BufferGeometry | undefined)[], bend?: Bend): void {
     const mould = this.mould
     if (mould?.sculpted) levels = mould.parts[this.next++]
     else mould?.parts.push(levels)
-    this.parts.push({ anchor, glossy, levels, root: anchor, scale: new THREE.Vector3(1, 1, 1), hidden: false, mould })
+    this.parts.push({ anchor, glossy, levels, bend, root: anchor, scale: new THREE.Vector3(1, 1, 1), hidden: false, mould })
   }
+
+  /** Bones in every skeleton of this batch, once built. */
+  bones = 0
 
   /**
    * Build one of several animals of a single shape. The first is sculpted; the others get their own joints
@@ -185,12 +225,13 @@ export class FaunaBatch {
   /**
    * Call once every animal is built. `top` holds the animals and sits unmoved at the world origin.
    * Given the `ground` they walk on, every animal standing on it gets a soft shade there (groundShade.ts).
+   * `atLeast` pads the skeletons to another batch's bone count, so the two share its pipelines too.
    */
-  build(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean, ground?: Ground): void {
+  build(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean, ground?: Ground, atLeast = 0): void {
     this.top = top
     const byRoot = new Map<THREE.Object3D, Part[]>()
     for (const part of this.parts) {
-      let root = part.anchor
+      let root = part.bend?.root ?? part.anchor
       while (root.parent && root.parent !== top) root = root.parent
       part.root = root
       let list = byRoot.get(root)
@@ -200,20 +241,20 @@ export class FaunaBatch {
     // Pad every animal's skeleton (and the warm-up copy) to the same bone count so Three.js
     // WebGPU's SkinningNode (`array<mat4x4<f32>, skeleton.bones.length>`) compiles ONE shared
     // pipeline per material instead of one per species bone count (#762).
-    let maxBones = 0
-    for (const parts of byRoot.values()) if (parts.length > maxBones) maxBones = parts.length
+    let maxBones = atLeast
+    const skeletons = new Map([...byRoot].map(([root, parts]) => [root, skeletonOf(parts)]))
+    for (const { bones } of skeletons.values()) if (bones.length > maxBones) maxBones = bones.length
+    this.bones = maxBones
     for (const [root, parts] of byRoot) {
       root.updateMatrixWorld = shownMatrixWorld
-      // The parts' own nodes are the bones. Vertices are sculpted in each part's frame, so a
-      // bone's world matrix is all a vertex needs: no bind pose to undo.
-      const bones = parts.map(part => part.anchor) as unknown as THREE.Bone[]
-      while (bones.length < maxBones) bones.push(root as unknown as THREE.Bone)
-      const skeleton = new THREE.Skeleton(bones, bones.map(() => IDENTITY.clone()))
+      const { bones, inverses, slots } = skeletons.get(root)!
+      while (bones.length < maxBones) { bones.push(root); inverses.push(IDENTITY.clone()) }
+      const skeleton = new THREE.Skeleton(bones as unknown as THREE.Bone[], inverses)
       const animal: Animal = { root, parts, meshes: [] }
       const mould = parts[0].mould
       for (const level of [0, 1, 2]) for (const glossy of [false, true]) {
         const slot = animal.meshes.length
-        const geometry = mould?.meshes[slot] ?? merge(parts, glossy, level)
+        const geometry = mould?.meshes[slot] ?? merge(parts, slots, glossy, level)
         if (mould) mould.meshes[slot] = geometry
         if (!geometry) { animal.meshes.push(undefined); continue }
         this.triangles[level] += geometry.index!.count / 3
@@ -289,6 +330,7 @@ export class FaunaBatch {
       }
       if (!shown) continue
       for (const part of animal.parts) {
+        if (part.bend) continue // it shares its bones, so nothing of its own can be shrunk
         let hidden = false
         for (let node: THREE.Object3D | null = part.anchor; !hidden && node && node !== animal.root; node = node.parent) hidden = !node.visible
         if (hidden === part.hidden) continue
@@ -326,16 +368,10 @@ export class FaunaBatch {
       const sx = Math.abs(root.scale.x) || 1
       const sy = Math.abs(root.scale.y) || 1
       const sz = Math.abs(root.scale.z) || 1
-      const boneCount = animal.parts.length
-      const boneMats: THREE.Matrix4[] = new Array(boneCount)
-      for (let b = 0; b < boneCount; b++) {
-        boneMats[b] = new THREE.Matrix4().multiplyMatrices(invRoot, animal.parts[b].anchor.matrixWorld)
-      }
       for (const mesh of nearMeshes) {
-        const pos = mesh.geometry.attributes.position as THREE.BufferAttribute
-        const skin = mesh.geometry.attributes.skinIndex as THREE.BufferAttribute
-        for (let i = 0; i < pos.count; i++) {
-          pt.fromBufferAttribute(pos, i).applyMatrix4(boneMats[skin.getX(i)] ?? IDENTITY)
+        const placed = skinPlacer(mesh, invRoot), count = mesh.geometry.attributes.position.count
+        for (let i = 0; i < count; i++) {
+          placed(i, pt)
           const wx = pt.x * sx, wy = pt.y * sy, wz = pt.z * sz
           samples.push(wx, wy, wz)
           if (wx < minX) minX = wx; if (wx > maxX) maxX = wx
