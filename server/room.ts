@@ -147,6 +147,13 @@ export interface RoomOptions {
   banishes?: unknown
   onBanishes?: (list: Banish[]) => void
   /**
+   * Called when a part of the room's build must be stored or forgotten (#542): one key for each half
+   * and one small entry naming the world and the revisions (BUILD_STORE_KEYS). `null` forgets the key.
+   * Kept apart from the snapshot, which is rewritten on every pause and score and would drag the
+   * whole build along each time. What was stored is handed back to restore().
+   */
+  onBuildStore?: (key: string, value: unknown | null) => void
+  /**
    * Cloudflare Realtime SFU and TURN (server/voiceProvider.ts), or null/absent where voice is
    * not configured or the server's VOICE switch is off: then no room offers voice.
    */
@@ -160,8 +167,20 @@ export interface RoomOptions {
   reportPlayer?: ReportSender | null
 }
 
+/** Where the room's build is stored (#542, RoomOptions.onBuildStore): the world and revisions, then each half. */
+export const BUILD_META_KEY = 'build:meta'
+export const buildHalfKey = (half: BuildHalf): string => `build:${half}`
+export const BUILD_STORE_KEYS: readonly string[] = [BUILD_META_KEY, ...BUILD_HALVES.map(buildHalfKey)]
+
 /** Who started a world, by everything that can tell them again: see Room.builder. */
-interface BuilderRecord { id: number; token: string | null; aid: string | null }
+interface BuilderRecord {
+  id: number; token: string | null; aid: string | null
+  /**
+   * Server ms when they started the world. The stored build carries the same number, so a build
+   * left in storage by an earlier world (a cleanup cut short) is never taken for this one's.
+   */
+  at: number
+}
 
 /** What a Durable Object stores to survive hibernation. */
 export interface RoomSnapshot {
@@ -457,6 +476,7 @@ export class Room {
   private readonly now: () => number
   private readonly banished: BanishList
   private readonly onBanishes?: (list: Banish[]) => void
+  private readonly onBuildStore?: (key: string, value: unknown | null) => void
   /** Bots' personality overrides by bot id (shared/protocol.ts BOT_TRAITS), kept across host changes. */
   private readonly botTraits = new Map<number, BotTraits>()
   /** Why the host is leaving right now, for the host event (set only during an eject). */
@@ -549,6 +569,7 @@ export class Room {
     this.now = opts.now ?? Date.now
     this.banished = new BanishList(opts.banishes, this.now)
     this.onBanishes = opts.onBanishes
+    this.onBuildStore = opts.onBuildStore
     this.analytics = opts.analytics
     this.trackTask = opts.track
     this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag, opts.track)
@@ -1109,7 +1130,7 @@ export class Room {
       this.koth.out = {}
       // The last player's build leaves with them (#542): whoever comes next must not find a
       // stranger's base, or save it as their own. Its maker keeps it, and brings it back.
-      this.build = null
+      this.dropBuild()
       this.builder = null
     }
     this.broadcast({ type: 'leave', id })
@@ -1260,7 +1281,7 @@ export class Room {
     }
   }
 
-  restore(s: RoomSnapshot): void {
+  restore(s: RoomSnapshot, storedBuild?: Readonly<Record<string, unknown>>): void {
     this.establishedWorld = true
     if (s.channel === 'beta' || s.channel === 'production') this.worldChannel = s.channel
     this.resetParamValues()
@@ -1310,9 +1331,11 @@ export class Room {
     }
     this.host = s.host ?? 0
     this.locked = Boolean(s.locked)
-    this.builder = s.builder && Number.isInteger(s.builder.id) ? {
+    this.builder = s.builder && Number.isInteger(s.builder.id) && s.builder.id >= 0 && s.builder.id <= MAX_PLAYER_ID ? {
       id: s.builder.id, token: isToken(s.builder.token) ? s.builder.token : null, aid: cleanFacts({ aid: s.builder.aid }).aid || null,
+      at: typeof s.builder.at === 'number' && Number.isFinite(s.builder.at) && s.builder.at > 0 ? s.builder.at : 0,
     } : null
+    this.restoreBuild(storedBuild)
     this.mode = this.paramNumber(gameMode.def)
     this.koth.zone = s.zone ? cleanZone(s.zone) : null
     if (this.mode === MODE_EXPLORE) this.resetRound()
@@ -1648,13 +1671,18 @@ export class Room {
     if (this.mutedKeys(player).some(k => this.roomMuted.has(k))) player.info.muted = true
     // Humans take priority over bots: keep total vehicles (players + bots) within maxPlayers.
     this.trimBotsToCap(this.players.size + 1)
+    const builderBefore = this.builderId()
     this.players.set(peer, player)
     this.scores[info.id] = 0
     this.beginSession(peer, player, msg)
     if (startsWorld) {
-      this.builder = { id: info.id, token: player.token, aid: aid ?? null }
-      this.build = null
+      this.builder = { id: info.id, token: player.token, aid: aid ?? null, at: this.now() }
+      this.dropBuild()
     }
+    // Whoever builds here may have changed with this arrival: the player who started the world is
+    // back in a new tab, or this join starts a world afresh. The newcomer's welcome says so; the
+    // others are told below, once they know the newcomer.
+    const builderNow = this.builderId()
 
     if (!this.it || !this.byId(this.it)) this.it = info.id
     if (!this.host || !this.byId(this.host)) {
@@ -1671,6 +1699,7 @@ export class Room {
     this.welcome(peer, player, msg.largeWelcome === true, msg.sparseWorld === true)
     logEvent('hello', { room: this.tag, player: info.id, bot: false, players: this.players.size, host: this.host === info.id })
     this.broadcast({ type: 'join', player: info }, peer)
+    if (builderNow !== builderBefore && this.players.size > 1) this.broadcast({ type: 'game', game: this.gameState(), actor: 0 }, peer)
     // Being "it" by default is news only while a game of tag is on.
     this.broadcast({ type: 'game', game: this.gameState(), event: this.mode === MODE_TAG && this.it === info.id ? 'default' : undefined, actor: this.mode === MODE_TAG ? this.it : 0 })
     this.persist()
@@ -2088,11 +2117,13 @@ export class Room {
     inbox.sends = inbox.sends.filter(t => now - t < 10_000)
     if (inbox.sends.length >= BUILD_SENDS_PER_10S) return
     inbox.sends.push(now)
-    if (!this.build || this.build.w !== w) this.build = { w, d: { p: [], s: [], c: [], r: [] }, rev: { p: 0, s: 0, c: 0, r: 0 }, from: player.info.id }
-    const build = this.build
+    const otherWorld = !this.build || this.build.w !== w
+    if (otherWorld) this.build = { w, d: { p: [], s: [], c: [], r: [] }, rev: { p: 0, s: 0, c: 0, r: 0 }, from: player.info.id }
+    const build = this.build!
     build.from = player.info.id
     build.d[half] = cleanBuildHalf(half, raw)
     build.rev[half]++
+    this.storeBuildHalf(half, otherWorld)
     for (const [other, p] of this.players) if (other !== peer) this.sendBuildHalf(other, p, half)
   }
 
@@ -2118,6 +2149,59 @@ export class Room {
     const parts = buildParts<unknown>(half, build.d[half])
     const rev = build.rev[half]
     parts.forEach((d, i) => this.sendTo(peer, { type: 'build', h: half, w: build.w, rev, from: build.from, i, n: parts.length, d }))
+  }
+
+  /**
+   * True while storage holds any part of a build. A room that never had one writes and deletes
+   * nothing when it empties.
+   */
+  private buildStored = false
+
+  /**
+   * Store the half just accepted, with the entry that names its world and revisions. A room that
+   * sleeps with people in it wakes with only what was stored: without this a later joiner would
+   * find no base until the builder's next edit, and then only that half of it. Whole halves arrive
+   * at most BUILD_SENDS_PER_10S times in ten seconds, so each is written as it is accepted and no
+   * timer is needed. `otherWorld`: this half begins a build for another world, so the old world's
+   * other halves are forgotten.
+   */
+  private storeBuildHalf(half: BuildHalf, otherWorld: boolean): void {
+    const build = this.build
+    if (!build || !this.onBuildStore) return
+    if (otherWorld && this.buildStored) for (const other of BUILD_HALVES) if (other !== half) this.onBuildStore(buildHalfKey(other), null)
+    this.onBuildStore(buildHalfKey(half), build.d[half])
+    this.onBuildStore(BUILD_META_KEY, { w: build.w, rev: { ...build.rev }, from: build.from, at: this.builder?.at ?? 0 })
+    this.buildStored = true
+  }
+
+  /** Forget the build, in memory and in storage: the last player left, or the world was started afresh or reset. */
+  private dropBuild(): void {
+    this.build = null
+    if (!this.buildStored) return
+    this.buildStored = false
+    for (const key of BUILD_STORE_KEYS) this.onBuildStore?.(key, null)
+  }
+
+  /**
+   * Take back what storage held (restore). Every half goes through the same checks as a send from
+   * a client: storage may be older than this build of the room. A build with nobody recorded as
+   * having started the world belongs to no one here, so it is forgotten, never handed on.
+   */
+  private restoreBuild(stored: Readonly<Record<string, unknown>> | undefined): void {
+    this.build = null
+    this.buildStored = !!stored && BUILD_STORE_KEYS.some(key => stored[key] !== undefined && stored[key] !== null)
+    if (!stored || !this.buildStored) return
+    const meta = stored[BUILD_META_KEY] as { w?: unknown; rev?: Record<string, unknown>; from?: unknown; at?: unknown } | null | undefined
+    const w = cleanBuildKey(meta?.w)
+    if (!this.builder || !meta || !w || !this.builder.at || meta.at !== this.builder.at) { this.dropBuild(); return }
+    const count = (raw: unknown) => typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 ? raw : 0
+    const d = { p: [], s: [], c: [], r: [] } as Record<BuildHalf, unknown[]>
+    const rev = { p: 0, s: 0, c: 0, r: 0 } as Record<BuildHalf, number>
+    for (const half of BUILD_HALVES) {
+      d[half] = cleanBuildHalf(half, stored[buildHalfKey(half)])
+      rev[half] = count(meta.rev?.[half])
+    }
+    this.build = { w, d, rev, from: count(meta.from) }
   }
 
   /** Everything the room holds, to one player: on joining, and to correct a refused edit. */
@@ -3378,6 +3462,8 @@ export class Room {
       return value === undefined ? [] : [[id, value] as const]
     }) : null
     this.setDefaults()
+    // The ground the build stood on is gone (#542): no joiner is told of a base for a world the room no longer has.
+    this.dropBuild()
     if (terrain) {
       // Reset controls to the version's preset. Preserve generator inputs, seed and name so
       // an idle or host reset cannot exchange the ground under a parked vehicle.
