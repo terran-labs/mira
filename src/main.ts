@@ -11,12 +11,13 @@ import './core/legacyWindowNames'
 import { recipeIdForLook } from '../shared/recipes'
 import { installCrashReporting, installPerfReporting, recordRoomEntry, reportCrash, reportEvent, setReportContext } from './net/analytics'
 import { perfFacts } from './net/deviceFacts'
-import { levelNumber, qualityLevel } from './core/quality'
+import { levelNumber, qualityLevel, resolvedQualityProfile } from './core/quality'
 import { physicsLoadEvents, setPhysicsRetryNotice } from './core/physicsWasm'
 import { PhysicsGate } from './core/physicsGate'
 import { initPhysics } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
+import { BED_LOOKS } from './world/terrain/bedBreakup'
 import { applyStartWorld, refuseNewerLink, type PublicWorldPreset } from './core/startWorld'
 import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
@@ -1173,6 +1174,43 @@ async function main(): Promise<void> {
     takeEnd: () => takeModule?.endTake() ?? null,
   }
   Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })
+  // THROWAWAY, frame cost of the bed breakup only (#898), never merged: the camera is held in front of a cliff that fills
+  // the picture, whatever view is asked for, and the page fails when anything is not what the run says it measures.
+  {
+    /* eslint-disable @typescript-eslint/no-explicit-any */
+    const want = (window as any).__bed898, rig = camera as any, land = terrain as any, ui = shell as any, play = game as any
+    const at: Record<string, number[]> = { fire: [-575.2, 44, -262, -574, 47, -286], desert: [-709.2, 24.3, -555.2, -688, 27.3, -544] }
+    const [ex, ey, ez, ax, ay, az] = at[want.view], V = game.camera.position
+    const eye = V.clone().set(ex, ey, ez), aim = V.clone().set(ax, ay, az), long = Math.hypot(ex - ax, ez - az)
+    // The vehicles wait on the ground 60 m behind the camera, so the ground is as fine here as round any player.
+    const px = ex + (ex - ax) / long * 60, pz = ez + (ez - az) / long * 60, spawn = land.spawnPoint.bind(land), plain = rig.setCinematicPose.bind(rig), move = rig.update.bind(rig)
+    let held = 0
+    land.spawnPoint = (i: number) => { const s = spawn(i); return held && i === 0 ? { ...s, position: V.clone().set(px, terrain.heightAt(px, pz), pz) } : s }
+    const hold = () => { plain(eye, aim, 60); for (const v of (bots as any).vehicles) Object.defineProperty(v.object, 'visible', { get: () => true, set: () => {}, configurable: true }) }
+    rig.setCinematicPose = hold
+    rig.update = (...a: any[]) => {
+      move(...a)
+      if (!ui.playing || ui.transitioning) return
+      if (!held) { held = performance.now(); hold() }
+      const c = play.camera, body = slot.current.body as any
+      body.setBodyType(1, true); body.setTranslation({ x: px, y: terrain.heightAt(px, pz) + 1, z: pz }, true)
+      c.position.copy(eye); c.lookAt(aim); c.fov = 60; c.updateProjectionMatrix(); c.updateMatrixWorld()
+    }
+    setInterval(() => {
+      if (!held || performance.now() - held < 6000) return
+      const value = (id: string) => Number(params.get(id)?.value), tier = value('terrain.cliffGeologyDetail'), arm = value('terrain.bedBreakup'), level = play.quality.governor.level
+      const looks: readonly number[] = tier > 0 ? BED_LOOKS.near : BED_LOOKS.phone, expected = want.arm > 0 && looks.includes(want.view === 'desert' ? 1 : 0)
+      const keys = new Set<string>()
+      play.scene.traverse((o: any) => { for (const m of [o.material ?? []].flat()) { const k = String(m.customProgramCacheKey?.() ?? ''); if (k.startsWith('terrain')) keys.add(k) } })
+      const ground = [...keys], broken = ground.some(k => k.includes(':beds')), profile = resolvedQualityProfile(), off = V.distanceTo(eye)
+      const seen = { ...want, level, tier, arm, profile, broken, expected, off: +off.toFixed(2), ground }
+      ;(window as any).__bed898seen = seen
+      const wrong = !ground.length ? 'no ground' : broken !== expected ? 'the ground is not what the switch says' : arm !== want.arm ? 'the switch moved' : off > 0.5 ? 'the camera moved'
+        : want.level !== null && level !== want.level ? 'another level' : want.phone !== null && profile !== (want.phone ? 'mobile' : 'desktop') ? 'another profile' : ''
+      if (wrong) throw Error(`bed cost: ${wrong} ${JSON.stringify(seen)}`)
+    }, 1000)
+    /* eslint-enable @typescript-eslint/no-explicit-any */
+  }
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.

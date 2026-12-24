@@ -1280,7 +1280,7 @@ export const terrainCliffGeology = defineParam<number>({
  */
 export const terrainBedBreakup = defineParam<number>({
   id: 'terrain.bedBreakup', label: 'Rock beds: fault blocks, dip and joints (0 off, 1 signed-off worlds, 2 every world)',
-  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 2, step: 1,
+  group: 'Terrain', scope: 'client', default: (globalThis as { __bed898?: { arm: number } }).__bed898?.arm ?? 1, min: 0, max: 2, step: 1,
 })
 export const terrainBedDip = defineParam<number>({
   id: 'terrain.bedDip', label: 'Rock beds: dip, times the planet\'s own',
