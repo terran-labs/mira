@@ -62,7 +62,9 @@ describe('inStickyLiquid', () => {
 })
 
 describe('StuckTimer', () => {
-  it('reports stuck once, then lifts the vehicle back to its pad after the delay', () => {
+  // 'returned' is for the host's bots only (net/index.ts hops a bot to a pad). A player's timer is
+  // given an infinite delay (LocalRescue), so it never returns: nothing moves a player out of lava.
+  it('reports stuck once, then says a bot is due back on its pad after the delay', () => {
     const t = new StuckTimer()
     expect(t.step(10, false, 3)).toBe(null)
     expect(t.step(11, true, 3)).toBe('stuck')
@@ -85,6 +87,12 @@ describe('StuckTimer', () => {
     expect(t.step(2.5, false, 3)).toBe('crawled')
     expect(t.stuck).toBe(false)
     expect(t.step(3, true, 3)).toBe('stuck')
+  })
+  it('never returns a player: with the infinite delay a player gets, it stays stuck until it crawls out', () => {
+    const t = new StuckTimer()
+    expect(t.step(1, true, Infinity)).toBe('stuck')
+    expect(t.step(1e6, true, Infinity)).toBe(null)
+    expect(t.stuck).toBe(true)
   })
   it('forgets the countdown when cleared', () => {
     const t = new StuckTimer()
