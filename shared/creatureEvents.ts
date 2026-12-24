@@ -29,7 +29,11 @@ export const CREATURE_VISIT = 1
 export const CREATURE_ASIDE = 2
 
 /** Plan keys. A world's fauna names its plan here so other worlds can share the record. */
-export const CREATURE_PLANS = { sierraDeer: 1 } as const
+// 2 is the Alpine mountain goats' on their own branch (#820): left free here so the two merge cleanly.
+export const CREATURE_PLANS = { sierraDeer: 1, glacialYeti: 3, glacialBears: 4 } as const
+/** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
+export const YETI_WALKERS = 10
+export const BEAR_GROUPS: readonly number[] = [3, 1]
 /**
  * Each plan's animals: members per group, by plan key. A record for any other plan, group or
  * member is refused when it is read, by the room and by clients alike, so everything the room
@@ -39,6 +43,10 @@ export const CREATURE_PLANS = { sierraDeer: 1 } as const
 export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> = {
   // The Sierra's mule deer: one family, a doe, her fawn and a buck.
   [CREATURE_PLANS.sierraDeer]: [3],
+  // Glacial's Yeti family (#1012): ten walk in file; the smallest rides and has no round of its own.
+  [CREATURE_PLANS.glacialYeti]: [YETI_WALKERS],
+  // Glacial's polar bears (#1012): a mother with two cubs, and a lone bear.
+  [CREATURE_PLANS.glacialBears]: BEAR_GROUPS,
 }
 
 /** How far ahead of the room clock a sender starts a trip, seconds, so it reaches everyone first. */
@@ -52,10 +60,12 @@ export const CREATURE_EVENT_WINDOW = 2
 export const CREATURE_TRIP_MAX = 60
 /**
  * Live trips one person or bot may hold at once. More than one because a vehicle passing a
- * family close and fast makes each of them step aside (three deer in the Sierra); a visitor is
- * standing still, so cannot also be the fast vehicle.
+ * family close and fast makes each of them step aside (three deer in the Sierra, and up to six of
+ * Glacial's ten walking Yeti stand within ASIDE_NEAR of one line through their file, #1012); a
+ * visitor is standing still, so cannot also be the fast vehicle. Any beyond this still step aside
+ * on the passing player's own screen (world/creatures/events.ts).
  */
-export const CREATURE_LIVE_PER_PERSON = 3
+export const CREATURE_LIVE_PER_PERSON = 6
 // What starts a trip, shared by the fauna that decides one (world/creatures/visit.ts,
 // creatures/worldFauna) and the room that checks the person concerned is really there.
 /** A visitor stands VISIT_NEAR to VISIT_FAR metres from the animal, which stops VISIT_KEEPS short. */

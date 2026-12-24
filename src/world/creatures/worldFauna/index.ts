@@ -47,6 +47,7 @@ import {
   type ResolvedFreshwaterHabitat, type SunkenLogAnchor, type Vec2XZ, type Vec3XYZ,
 } from './lakeHabitat'
 import { divingLoon, pondTurtle, riverOtter, type FreshwaterLook } from './freshwater'
+import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 
 export {
   resolveFreshwaterHabitat,
@@ -1294,7 +1295,7 @@ export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
 }
 
 /** Registered biome fauna recipes; future planets register their own species sets here. */
-export const DEFAULT_FAUNA_RECIPES: readonly WorldFaunaRecipe[] = [ALPINE_FAUNA_RECIPE]
+export const DEFAULT_FAUNA_RECIPES: readonly WorldFaunaRecipe[] = [ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE]
 
 /** True when any registered biome fauna recipe matches this world's terrain settings. */
 export function hasWorldFaunaRecipe(
