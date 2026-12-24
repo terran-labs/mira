@@ -1538,7 +1538,7 @@ export class FarView {
     // between them, shade at the foot, and pale dust on the ledge.
     const hardOf = (k: N): N => sin(k.mul(BED_HARD.k).add(BED_HARD.p)).mul(0.5).add(0.5), castOf = (k: N): N => sin(k.mul(BED_CAST.k).add(BED_CAST.p))
     const beside = number.add(sign(through.sub(0.5))), into = float(0.5).sub(smoothstep(0, max(float(0.035), span.mul(1.5)), edge).mul(0.5))
-    const hard = hardOf(number).toVar(), tone = mix(hard, hardOf(beside), into), cast = mix(castOf(number), castOf(beside), into).mul(this.uBeds.w)
+    const hard = hardOf(number).toVar(), tone = mix(hard, hardOf(beside), into), cast: N = mix(castOf(number), castOf(beside), into).mul(this.uBeds.w)
     const parting = float(1).sub(smoothstep(0.012, max(float(0.06), span.mul(2.5)), edge)).mul(sin(floor(bed.add(0.5)).mul(3.7).add(1.1)).mul(0.4).add(0.6)).toVar()
     const dust = smoothstep(0.74, 0.94, through).mul(float(1).sub(hard.mul(0.5))).mul(float(1).sub(parting)).mul(this.uSilt).mul(0.5)
     const lit = colour.mul(tone.sub(0.5).mul(this.uBeds.y).add(1)).mul(float(1).sub(parting.mul(this.uBeds.z))).mul(smoothstep(0, 0.3, edge).mul(0.24).add(0.76)).mul(vec3(cast.add(1), 1, float(1).sub(cast.mul(1.2))))
