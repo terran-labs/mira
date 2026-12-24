@@ -28,7 +28,9 @@ import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { createTerrainColliders, recenterTerrainColliders } from './collider'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
-import { createSeaIceCollider, seaFrozen } from './seaIce'
+import { createSeaIceCollider, seaFrozen, setSeaLeadField } from './seaIce'
+import { LEAD_WATER_EPS, bakeLeadField, emptyLeadPlan, iceTopAt, iceTopGrid, planLeads, type LeadPlan } from './seaLeads'
+import { seaLeadCount, seaLeadLength, seaLeadPools, seaLeadShelf, seaLeadWidth } from '../../../shared/seaLeadParams'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
@@ -859,20 +861,53 @@ export class ProceduralTerrain implements Terrain {
   private iceZ = NaN
   private iceSea = NaN
   private iceDirty = true
-  /** The ice sheet's top, or -Infinity when the sea is open. */
+  /** The ice sheet's top on solid ice, or -Infinity when the sea is open. */
   private iceTop = -Infinity
-  /** Keep the ice slab with the heightfield's window and the sea level, or remove it. */
+  /**
+   * Open leads in the frozen sea (seaLeads.ts, #892): the plan, the ice top on the terrain's grid
+   * (null with no leads, when the ice is the flat slab) and the field the ice material draws them from.
+   */
+  private leadPlan: LeadPlan = emptyLeadPlan(1, 0, 10)
+  private iceTops: Float32Array | null = null
+  private leadField: THREE.DataTexture | null = null
+  private leadKey = ''
+  /** Plan the leads again only when the world, the sea level or their shape changes. */
+  private syncLeads(frozen: boolean, sea: number): void {
+    const o = { leads: seaLeadCount.value, pools: seaLeadPools.value, width: seaLeadWidth.value, length: seaLeadLength.value, shelf: seaLeadShelf.value }
+    const key = frozen ? `${this.data.seed}|${this.version}|${sea}|${o.leads}|${o.pools}|${o.width}|${o.length}|${o.shelf}` : ''
+    if (key === this.leadKey) return
+    this.leadKey = key
+    this.leadField?.dispose()
+    this.leadField = null
+    this.leadPlan = frozen ? planLeads(this.data, sea, o) : emptyLeadPlan(this.data.size, sea, o.shelf)
+    this.iceTops = this.leadPlan.count ? iceTopGrid(this.data, this.leadPlan) : null
+    if (this.iceTops) this.leadField = bakeLeadField(this.leadPlan)
+    setSeaLeadField(this.leadField, this.data.size, o.shelf)
+    this.liquidCacheCount = 0
+  }
+  /** The ice top at (x, z): the sheet, shelving down into each open lead (-Infinity under open water or with no frozen sea). */
+  private iceTopHere(x: number, z: number): number {
+    if (!(this.iceTop > -Infinity)) return -Infinity
+    if (!this.iceTops) return this.iceTop
+    const top = iceTopAt(this.data, this.iceTops, x, z)
+    return top < this.iceTop - LEAD_WATER_EPS ? (top < this.iceTop - 2.6 ? -Infinity : top) : this.iceTop
+  }
+  /** Keep the ice with the heightfield's window and the sea level, or remove it. */
   private syncIce(): void {
     const frozen = seaFrozen() && this.data.settings.dry <= 0 && (worldSeaKind.value as number) === 1
     const sea = frozen ? seaLevel() : NaN
-    if (!this.iceDirty && frozen === this.iceFrozen && (!frozen || (this.colliderX === this.iceX && this.colliderZ === this.iceZ && sea === this.iceSea))) return
+    this.syncLeads(frozen, sea)
+    const tops = this.iceTops
+    if (!this.iceDirty && frozen === this.iceFrozen && tops === this.iceBuiltTops && (!frozen || (this.colliderX === this.iceX && this.colliderZ === this.iceZ && sea === this.iceSea))) return
     this.iceDirty = false
     this.iceFrozen = frozen
+    this.iceBuiltTops = tops
     this.iceX = this.colliderX; this.iceZ = this.colliderZ; this.iceSea = sea
     if (this.ice) { this.game.world.removeCollider(this.ice, true); this.ice = null }
-    if (frozen) this.ice = createSeaIceCollider(this.game.world, this.data, this.colliderX, this.colliderZ, sea)
+    if (frozen) this.ice = createSeaIceCollider(this.game.world, this.data, this.colliderX, this.colliderZ, sea, tops ?? undefined)
     this.iceTop = frozen ? sea : -Infinity
   }
+  private iceBuiltTops: Float32Array | null = null
 
   private moveCollider(x: number, z: number): void {
     const spanStart = longFrames.start()
@@ -946,7 +981,7 @@ export class ProceduralTerrain implements Terrain {
     // One combined height + normal lookup instead of separate heightAt/normalAt calls.
     const height = this.sampler.heightAndNormalAt(x, z, this.surfaceNormal)
     // A frozen sea is ice underfoot: the tyre marks, sound and grip all read it as ice.
-    if (height < this.iceTop || height < this.inlandIceHeightAt(x, z)) return 'ice'
+    if (height < this.iceTopHere(x, z) || height < this.inlandIceHeightAt(x, z)) return 'ice'
     const data = this.data
     const size = data.size
     const look = data.settings.look
@@ -1438,7 +1473,7 @@ export class ProceduralTerrain implements Terrain {
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
     const h = this.sampleHeightWrapped(wx, wz)
-    return Math.max(h, this.iceTop, this.inlandIceHeightAt(wx, wz))
+    return Math.max(h, this.iceTopHere(wx, wz), this.inlandIceHeightAt(wx, wz))
   }
 
   private inlandIceHeightAt(x: number, z: number, normal?: THREE.Vector3): number {
@@ -1510,6 +1545,8 @@ export class ProceduralTerrain implements Terrain {
   }
 
   get renderCellSize(): number { return this.data.cell }
+  /** The frozen sea's open leads (#892), for animals planning against them: see `nearestLead` in seaLeads.ts. Empty when the sea is open. */
+  seaLeads(): LeadPlan { return this.leadPlan }
   /** Frozen sea top height, or -Infinity when the sea is not frozen. */
   get iceSurfaceLevel(): number { return this.iceTop }
 
@@ -1520,7 +1557,15 @@ export class ProceduralTerrain implements Terrain {
       const size = this.data.size, half = size * 0.5
       const wx = x >= -half && x < half ? x : wrapCoord(x, size)
       const wz = z >= -half && z < half ? z : wrapCoord(z, size)
-      if (this.sampleHeightWrapped(wx, wz) < this.iceTop) return out.set(0, 1, 0)
+      const top = this.iceTopHere(wx, wz)
+      if (this.sampleHeightWrapped(wx, wz) < top) {
+        if (top >= this.iceTop || !this.iceTops) return out.set(0, 1, 0)
+        // On a lead's shelf: the slope of the ice top, from the same triangles the collider has.
+        const e = this.data.cell * 0.25
+        const dx = iceTopAt(this.data, this.iceTops, wx + e, wz) - iceTopAt(this.data, this.iceTops, wx - e, wz)
+        const dz = iceTopAt(this.data, this.iceTops, wx, wz + e) - iceTopAt(this.data, this.iceTops, wx, wz - e)
+        return out.set(-dx / (2 * e), 1, -dz / (2 * e)).normalize()
+      }
     }
     return this.sampler.normalAt(x, z, out)
   }
@@ -1634,6 +1679,8 @@ export class ProceduralTerrain implements Terrain {
   private readonly bodies = {
     sea: { kind: 'sea', liquid: 'water', frozen: false } as LiquidBody,
     inland: { kind: 'inland', liquid: 'water', frozen: false } as LiquidBody,
+    /** An open lead in a frozen sea (#892): liquid water with no waves. */
+    lead: { kind: 'sea', liquid: 'water', frozen: false, still: true } as LiquidBody,
   }
 
   /** The inland water's bounding box (lake, pools, rivers, spring pools), for maps built over it. */
@@ -1742,6 +1789,10 @@ export class ProceduralTerrain implements Terrain {
     if (this.inlandIceHeightAt(x, z) > this.restGround) {
       this.restSurface = -Infinity
       return null
+    }
+    if (code === 1 && this.bodies.sea.frozen && this.iceTops && iceTopAt(this.data, this.iceTops, x, z) < this.restSurface - LEAD_WATER_EPS) {
+      // Open water in a lead (#892): real water, calm, where the ice top lies below the sea.
+      return this.bodies.lead
     }
     return code === 1 ? this.bodies.sea : this.bodies.inland
   }
@@ -2481,6 +2532,9 @@ export class ProceduralTerrain implements Terrain {
       this.colliders.length = 0
     }
     if (this.ice) { this.game.world.removeCollider(this.ice, false); this.ice = null }
+    setSeaLeadField(null, 0, 0)
+    this.leadField?.dispose()
+    this.leadField = null
     if (getActiveSurfBreaks().breaks === this.activeSurfBreaks) setActiveSurfBreaks([], 2048)
   }
 }

@@ -1,0 +1,367 @@
+/**
+ * Open leads and polynyas in a frozen sea (issue #892).
+ *
+ * The owner chose "Open leads, on for everyone" on 23 December 2026: a frozen sea gets long cracks
+ * (leads) and rounded pools (polynyas) with real water in them, so what a player sees, drives on and
+ * where animals swim all agree.
+ *
+ * One function decides it all: `iceTopAt`, the height of the ice top at (x, z).
+ *  - On solid ice it is the sea level.
+ *  - Inside a lead's edge the ice slopes down under the water across a shelf (`sea.leads.shelf`
+ *    metres wide, SHELF_DROP deep at its inner edge), as rotten ice and brash shelve in a real lead.
+ *    A vehicle in the water meets a ramp it can drive out up, not a wall.
+ *  - Further in the ice is gone: the top lies below the sea bed, so the bed is the bottom.
+ * The ice collider is a heightfield of exactly these heights on the terrain's grid, and `iceTopAt`
+ * interpolates them on the collider's own triangles, so the physics and every query match to float
+ * precision. Wherever the ice top is below the sea level, the sea is liquid water there.
+ *
+ * Shapes are planned once per world from its seed, sea level and terrain. Planning uses integer
+ * hashing and + - * / sqrt only, so every client plans the same leads bit for bit. Leads keep to
+ * water deep enough for whales and well away from land, spawn pads, roads and bases.
+ */
+import * as THREE from 'three/webgpu'
+import { hash2, subSeed } from './noise'
+import type { TerrainData } from './generate'
+
+/** Depth of the shelf at its inner edge, metres below the sea level. */
+export const SHELF_DROP = 2.6
+/** Ground at least this far below the sea under every part of a lead (and its shelf). */
+export const LEAD_MIN_DEPTH = 9
+/** Metres kept between a lead's outer edge and any land. */
+export const LEAD_LAND_CLEAR = 40
+/** Metres kept between a lead's outer edge and a spawn pad, a road or a base. */
+export const LEAD_SITE_CLEAR = 90
+/** The ice top under open water sits this far below the bed, so the bed is the contact. */
+const UNDER_BED = 3
+/** Below this much under the sea level the ice top counts as water. */
+export const LEAD_WATER_EPS = 0.02
+
+export interface LeadOptions {
+  leads: number
+  pools: number
+  width: number
+  length: number
+  shelf: number
+}
+
+export interface LeadPlan {
+  /** Capsules as [ax, az, bx, bz, radius] runs: the open water out to the outer edge of the shelf. */
+  caps: Float64Array
+  count: number
+  shelf: number
+  size: number
+  sea: number
+  /** Bucket grid: for each 32 m cell, the capsule indices that reach it. */
+  bucket: number
+  nb: number
+  starts: Int32Array
+  items: Int32Array
+}
+
+/** The empty plan: solid ice everywhere. */
+export function emptyLeadPlan(size: number, sea: number, shelf: number): LeadPlan {
+  return { caps: new Float64Array(0), count: 0, shelf, size, sea, bucket: 32, nb: 1, starts: new Int32Array(2), items: new Int32Array(0) }
+}
+
+const unit = (h: number): number => (h >>> 8) / 16777216
+
+/** Ground height on the terrain grid's triangles, the same surface the terrain collider has. */
+function groundOf(data: TerrainData): (x: number, z: number) => number {
+  const n = data.resolution, cell = data.cell, half = data.size / 2, size = data.size, h = data.heights
+  const maxIdx = n - 2
+  return (x, z) => {
+    let wx = x, wz = z
+    if (wx < -half || wx >= half) wx -= size * Math.floor((wx + half) / size)
+    if (wz < -half || wz >= half) wz -= size * Math.floor((wz + half) / size)
+    const gx = (wx + half) / cell, gz = (wz + half) / cell
+    const ix = gx <= 0 ? 0 : gx > maxIdx ? maxIdx : gx | 0
+    const iz = gz <= 0 ? 0 : gz > maxIdx ? maxIdx : gz | 0
+    const fx = gx <= 0 ? 0 : gx > maxIdx + 1 ? 1 : gx - ix
+    const fz = gz <= 0 ? 0 : gz > maxIdx + 1 ? 1 : gz - iz
+    const i = iz * n + ix
+    if (fx + fz <= 1) return h[i] + (h[i + 1] - h[i]) * fx + (h[i + n] - h[i]) * fz
+    const h11 = h[i + n + 1]
+    return h11 + (h[i + n] - h11) * (1 - fx) + (h[i + 1] - h11) * (1 - fz)
+  }
+}
+
+/** Sixteen unit directions as fixed literals (no trigonometry): a ring for clearance checks. */
+const RING: readonly (readonly [number, number])[] = [
+  [1, 0], [0.92388, 0.38268], [0.70711, 0.70711], [0.38268, 0.92388], [0, 1], [-0.38268, 0.92388], [-0.70711, 0.70711], [-0.92388, 0.38268],
+  [-1, 0], [-0.92388, -0.38268], [-0.70711, -0.70711], [-0.38268, -0.92388], [0, -1], [0.38268, -0.92388], [0.70711, -0.70711], [0.92388, -0.38268],
+]
+
+/** Shortest wrapped offset on a tile of side `size`. */
+const wrapDelta = (d: number, size: number): number => d - size * Math.round(d / size)
+
+/** Plan the leads of a frozen sea. Deterministic: the same world and options give the same plan everywhere. */
+export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadPlan {
+  const size = data.size, half = size / 2
+  const ground = groundOf(data)
+  const seed = subSeed(data.seed, 0x892)
+  // Places the leads keep clear of: spawn pads and route anchors, road points, bases.
+  const sites: number[] = []
+  for (const p of data.layout.spawns) sites.push(p.x, p.z)
+  for (const p of data.layout.routeAnchors) sites.push(p.x, p.z)
+  for (const r of data.roads) for (let i = 0; i < r.points.length; i += 2) sites.push(r.points[i].x, r.points[i].z)
+  for (const b of data.spaceBases ?? []) sites.push(b.x, b.z)
+  const clearOfSites = (x: number, z: number, r: number): boolean => {
+    const keep = (r + LEAD_SITE_CLEAR) * (r + LEAD_SITE_CLEAR)
+    for (let i = 0; i < sites.length; i += 2) {
+      const dx = wrapDelta(x - sites[i], size), dz = wrapDelta(z - sites[i + 1], size)
+      if (dx * dx + dz * dz < keep) return false
+    }
+    return true
+  }
+  // Deep water under the whole disc, and no land within the clearance beyond it.
+  const deepDisc = (x: number, z: number, r: number): boolean => {
+    if (!(ground(x, z) < sea - LEAD_MIN_DEPTH)) return false
+    for (const [ux, uz] of RING) {
+      if (!(ground(x + ux * r, z + uz * r) < sea - LEAD_MIN_DEPTH)) return false
+      if (!(ground(x + ux * (r + LEAD_LAND_CLEAR), z + uz * (r + LEAD_LAND_CLEAR)) < sea - 1)) return false
+      if (!(ground(x + ux * (r * 0.5), z + uz * (r * 0.5)) < sea - LEAD_MIN_DEPTH)) return false
+    }
+    return true
+  }
+  const fits = (x: number, z: number, r: number): boolean => deepDisc(x, z, r) && clearOfSites(x, z, r)
+  const caps: number[] = []
+  const shapes: number[][] = []
+  /** No overlap with an earlier shape (a lead may touch its own previous capsule). */
+  const apart = (x: number, z: number, r: number, from: number): boolean => {
+    for (let s = 0; s < from; s++) {
+      const c = shapes[s]
+      for (let k = 0; k < c.length; k += 5) {
+        const d = segmentDistance(x, z, c[k], c[k + 1], c[k + 2], c[k + 3], size)
+        if (d < r + c[k + 4] + 30) return false
+      }
+    }
+    return true
+  }
+  const pick = (i: number, salt: number): number => (unit(hash2(i, salt, seed)) - 0.5) * size
+  const outer = (open: number): number => open + o.shelf
+
+  // Polynyas: one capsule each, short and round.
+  for (let i = 0, tries = 0; shapes.length < o.pools && tries < 400; tries++, i++) {
+    const r = outer(o.width * (0.7 + 0.8 * unit(hash2(i, 3, seed))))
+    const x = pick(i, 1), z = pick(i, 2)
+    if (!fits(x, z, r) || !apart(x, z, r, shapes.length)) continue
+    // A short axis along a hashed direction, so a pool is an oval, not a disc.
+    const len = r * 0.8 * unit(hash2(i, 4, seed))
+    const [dx, dz] = hashedDirection(seed, i, 5)
+    const ax = x - dx * len * 0.5, az = z - dz * len * 0.5, bx = x + dx * len * 0.5, bz = z + dz * len * 0.5
+    if (!fits(ax, az, r) || !fits(bx, bz, r)) continue
+    shapes.push([ax, az, bx, bz, r])
+  }
+  const pools = shapes.length
+  // Leads: a wandering chain of capsules, widest in the middle, tapering to a crack at each end.
+  for (let i = 0, tries = 0; shapes.length - pools < o.leads && tries < 400; tries++, i++) {
+    const salt = 1000 + i
+    let x = pick(salt, 1), z = pick(salt, 2)
+    let [dx, dz] = hashedDirection(seed, salt, 3)
+    const segments = 5
+    const seg = o.length / segments
+    const chain: number[] = []
+    const widest = o.width * (0.6 + 0.5 * unit(hash2(salt, 4, seed)))
+    for (let k = 0; k < segments; k++) {
+      // Taper: thin at the ends, full in the middle.
+      const m = (k + 0.5) / segments, taper = 1 - (2 * m - 1) * (2 * m - 1) * 0.75
+      const r = outer(widest * 0.5 * taper)
+      const nx = x + dx * seg, nz = z + dz * seg
+      if (!fits(x, z, r) || !fits(nx, nz, r) || !fits((x + nx) / 2, (z + nz) / 2, r) || !apart(nx, nz, r, shapes.length)) break
+      chain.push(x, z, nx, nz, r)
+      x = nx; z = nz
+      // Wander: bend the heading a little, renormalised with a square root.
+      const bend = (unit(hash2(salt, 10 + k, seed)) - 0.5) * 0.7
+      const ex = dx - dz * bend, ez = dz + dx * bend, l = Math.sqrt(ex * ex + ez * ez)
+      dx = ex / l; dz = ez / l
+    }
+    if (chain.length >= 15) shapes.push(chain)
+  }
+  for (const c of shapes) for (const v of c) caps.push(v)
+  return bucketize(Float64Array.from(caps), o.shelf, size, sea)
+}
+
+function hashedDirection(seed: number, i: number, salt: number): [number, number] {
+  for (let k = 0; k < 16; k++) {
+    const x = unit(hash2(i, salt * 31 + k, seed)) * 2 - 1, z = unit(hash2(i, salt * 37 + k, seed ^ 0x5a5a)) * 2 - 1
+    const d = x * x + z * z
+    if (d > 0.04 && d <= 1) { const l = Math.sqrt(d); return [x / l, z / l] }
+  }
+  return [1, 0]
+}
+
+/** Distance from (x, z) to the segment a..b on a wrapping tile. */
+function segmentDistance(x: number, z: number, ax: number, az: number, bx: number, bz: number, size: number): number {
+  const px = wrapDelta(x - ax, size), pz = wrapDelta(z - az, size)
+  const vx = bx - ax, vz = bz - az
+  const vv = vx * vx + vz * vz
+  let t = vv > 0 ? (px * vx + pz * vz) / vv : 0
+  t = t < 0 ? 0 : t > 1 ? 1 : t
+  const dx = px - vx * t, dz = pz - vz * t
+  return Math.sqrt(dx * dx + dz * dz)
+}
+
+/** A plan from capsules given directly ([ax, az, bx, bz, outer radius] runs): for tests and tools. */
+export function leadPlanOf(caps: readonly number[], shelf: number, size: number, sea: number): LeadPlan {
+  return bucketize(Float64Array.from(caps), shelf, size, sea)
+}
+
+function bucketize(caps: Float64Array, shelf: number, size: number, sea: number): LeadPlan {
+  const count = caps.length / 5
+  const bucket = 32
+  const nb = Math.max(1, Math.ceil(size / bucket))
+  const lists: number[][] = Array.from({ length: nb * nb }, () => [])
+  const half = size / 2
+  for (let c = 0; c < count; c++) {
+    const ax = caps[c * 5], az = caps[c * 5 + 1], bx = caps[c * 5 + 2], bz = caps[c * 5 + 3], r = caps[c * 5 + 4] + 1
+    const x0 = Math.floor((Math.min(ax, bx) - r + half) / bucket), x1 = Math.floor((Math.max(ax, bx) + r + half) / bucket)
+    const z0 = Math.floor((Math.min(az, bz) - r + half) / bucket), z1 = Math.floor((Math.max(az, bz) + r + half) / bucket)
+    for (let j = z0; j <= z1; j++) for (let i = x0; i <= x1; i++) {
+      const wi = ((i % nb) + nb) % nb, wj = ((j % nb) + nb) % nb
+      const list = lists[wj * nb + wi]
+      if (list[list.length - 1] !== c) list.push(c)
+    }
+  }
+  const starts = new Int32Array(nb * nb + 1)
+  let total = 0
+  for (let k = 0; k < lists.length; k++) { starts[k] = total; total += lists[k].length }
+  starts[lists.length] = total
+  const items = new Int32Array(total)
+  for (let k = 0, p = 0; k < lists.length; k++) for (const c of lists[k]) items[p++] = c
+  return { caps, count, shelf, size, sea, bucket, nb, starts, items }
+}
+
+/**
+ * Signed distance to the outer edge of the nearest lead's shelf, metres: positive on solid ice,
+ * negative inside (the shelf runs from 0 to -shelf, open water beyond). Exact per call.
+ */
+export function leadEdgeAt(plan: LeadPlan, x: number, z: number): number {
+  if (plan.count === 0) return Infinity
+  const size = plan.size, half = size / 2, nb = plan.nb
+  let wx = x, wz = z
+  if (wx < -half || wx >= half) wx -= size * Math.floor((wx + half) / size)
+  if (wz < -half || wz >= half) wz -= size * Math.floor((wz + half) / size)
+  let i = Math.floor((wx + half) / plan.bucket), j = Math.floor((wz + half) / plan.bucket)
+  i = i < 0 ? 0 : i >= nb ? nb - 1 : i
+  j = j < 0 ? 0 : j >= nb ? nb - 1 : j
+  const k = j * nb + i
+  let best = Infinity
+  const caps = plan.caps
+  for (let p = plan.starts[k]; p < plan.starts[k + 1]; p++) {
+    const c = plan.items[p] * 5
+    const d = segmentDistance(wx, wz, caps[c], caps[c + 1], caps[c + 2], caps[c + 3], size) - caps[c + 4]
+    if (d < best) best = d
+  }
+  return best
+}
+
+/** The nearest point on a lead's centre line, its heading along the lead and the signed edge distance there. */
+export interface LeadPoint { x: number; z: number; hx: number; hz: number; edge: number; open: number }
+
+/**
+ * The nearest open lead to (x, z) within `reach` metres, or null: the closest point on the centre
+ * line of the nearest capsule (in the image of the tile nearest (x, z)), the lead's heading there
+ * (a unit vector; a round pool reports +X), `edge` the signed edge distance of (x, z) (see leadEdgeAt)
+ * and `open` the open-water radius there. Cheap: it scans the capsules once, with no baking.
+ */
+export function nearestLead(plan: LeadPlan, x: number, z: number, reach: number, out: LeadPoint): LeadPoint | null {
+  let best = Infinity, found = -1, bt = 0
+  const caps = plan.caps, size = plan.size
+  for (let c = 0; c < plan.count; c++) {
+    const k = c * 5
+    const ax = caps[k], az = caps[k + 1], vx = caps[k + 2] - ax, vz = caps[k + 3] - az
+    const px = wrapDelta(x - ax, size), pz = wrapDelta(z - az, size)
+    const vv = vx * vx + vz * vz
+    let t = vv > 0 ? (px * vx + pz * vz) / vv : 0
+    t = t < 0 ? 0 : t > 1 ? 1 : t
+    const dx = px - vx * t, dz = pz - vz * t
+    const d = Math.sqrt(dx * dx + dz * dz) - caps[k + 4]
+    if (d < best) { best = d; found = c; bt = t }
+  }
+  if (found < 0 || best > reach) return null
+  const k = found * 5
+  const ax = caps[k], az = caps[k + 1], vx = caps[k + 2] - ax, vz = caps[k + 3] - az
+  const l = Math.sqrt(vx * vx + vz * vz)
+  // In the tile image nearest the asker.
+  const cx = ax + vx * bt, cz = az + vz * bt
+  out.x = x - wrapDelta(x - cx, size); out.z = z - wrapDelta(z - cz, size)
+  out.hx = l > 1e-6 ? vx / l : 1; out.hz = l > 1e-6 ? vz / l : 0
+  out.edge = best
+  out.open = caps[k + 4] - plan.shelf
+  return out
+}
+
+/** Metres the ice top lies below the sea at signed edge distance `d` (see leadEdgeAt); Infinity where it is gone. */
+export function shelfDrop(d: number, shelf: number): number {
+  if (!(d < 0)) return 0
+  const e = -d
+  return e < shelf ? SHELF_DROP * e / shelf : Infinity
+}
+
+/**
+ * The ice top on the terrain's grid, row major like `data.heights`: the sea level on solid ice,
+ * sloping down across each shelf, and below the bed where the water is open.
+ */
+export function iceTopGrid(data: TerrainData, plan: LeadPlan): Float32Array {
+  const n = data.resolution, cell = data.cell, half = data.size / 2
+  const out = new Float32Array(n * n)
+  const sea = plan.sea
+  for (let iz = 0; iz < n; iz++) {
+    const z = -half + iz * cell
+    for (let ix = 0; ix < n; ix++) {
+      const x = -half + ix * cell
+      const i = iz * n + ix
+      const drop = shelfDrop(leadEdgeAt(plan, x, z), plan.shelf)
+      // Open water: below the bed, so the bed is what a sinking vehicle meets. Planning keeps the
+      // bed at least LEAD_MIN_DEPTH down under every lead, well below the shelf.
+      const bed = data.heights[i] - UNDER_BED
+      out[i] = drop === 0 ? sea : drop === Infinity ? Math.min(bed, sea - SHELF_DROP - 1) : Math.max(bed, sea - drop)
+    }
+  }
+  return out
+}
+
+/** The ice top at (x, z), interpolated on the collider's own triangles over `grid`. */
+export function iceTopAt(data: TerrainData, grid: Float32Array, x: number, z: number): number {
+  const n = data.resolution, cell = data.cell, half = data.size / 2, size = data.size
+  const maxIdx = n - 2
+  let wx = x, wz = z
+  if (wx < -half || wx >= half) wx -= size * Math.floor((wx + half) / size)
+  if (wz < -half || wz >= half) wz -= size * Math.floor((wz + half) / size)
+  const gx = (wx + half) / cell, gz = (wz + half) / cell
+  const ix = gx <= 0 ? 0 : gx > maxIdx ? maxIdx : gx | 0
+  const iz = gz <= 0 ? 0 : gz > maxIdx ? maxIdx : gz | 0
+  const fx = gx <= 0 ? 0 : gx > maxIdx + 1 ? 1 : gx - ix
+  const fz = gz <= 0 ? 0 : gz > maxIdx + 1 ? 1 : gz - iz
+  const i = iz * n + ix
+  if (fx + fz <= 1) return grid[i] + (grid[i + 1] - grid[i]) * fx + (grid[i + n] - grid[i]) * fz
+  const h11 = grid[i + n + 1]
+  return h11 + (grid[i + n] - h11) * (1 - fx) + (grid[i + 1] - h11) * (1 - fz)
+}
+
+/** Texels per side of the lead field the ice material samples. */
+export const LEAD_FIELD_TEXELS = 512
+
+/**
+ * The lead field for the ice's look: the signed edge distance, clamped to +/- 48 m, on a texture over
+ * the world tile (repeat wrapped, as the world is). Generated at run time, never shipped.
+ */
+export function bakeLeadField(plan: LeadPlan, texels = LEAD_FIELD_TEXELS): THREE.DataTexture {
+  const data = new Float32Array(texels * texels)
+  const step = plan.size / texels, half = plan.size / 2
+  for (let j = 0; j < texels; j++) {
+    const z = -half + (j + 0.5) * step
+    for (let i = 0; i < texels; i++) {
+      const d = leadEdgeAt(plan, -half + (i + 0.5) * step, z)
+      data[j * texels + i] = d > 48 ? 48 : d < -48 ? -48 : d
+    }
+  }
+  const tex = new THREE.DataTexture(data, texels, texels, THREE.RedFormat, THREE.FloatType)
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+  tex.magFilter = THREE.LinearFilter
+  tex.minFilter = THREE.LinearFilter
+  tex.generateMipmaps = false
+  tex.name = 'sea-lead-field'
+  tex.needsUpdate = true
+  return tex
+}

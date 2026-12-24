@@ -9,12 +9,12 @@
  * Inland Alpine ice uses the same material and friction with its own clipped surfaces.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, attribute, cameraPosition, color, dot, float, mix, positionLocal, positionWorld, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, abs, attribute, cameraPosition, color, dot, float, mix, positionLocal, positionWorld, select, smoothstep, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { params } from '../../../shared/params'
 import { longFrames } from '../../core/longFrames'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
-import { COLLIDER_MARGIN } from './collider'
+import { COLLIDER_MARGIN, createGridCollider } from './collider'
 import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
 import { clipmapNodes } from '../water/clipmap'
@@ -41,11 +41,18 @@ export function seaFrozen(): boolean {
  * The ice sheet's collider: a slab with its top at `level`, covering the same window as the
  * terrain's heightfield centred at (centreX, centreZ). Where the ground rises above the sea
  * the heightfield is on top; where it lies below, the ice is.
+ *
+ * With open leads (`iceTops`, seaLeads.ts, #892) the ice is instead a heightfield of those heights
+ * on the terrain's own grid and window: the sea level on solid ice, shelving down at each lead's
+ * edge and below the bed where the water is open, so a vehicle floats in the lead and drives out up
+ * the shelf.
  */
-export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, centreX: number, centreZ: number, level: number): RAPIER.Collider {
+export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, centreX: number, centreZ: number, level: number,
+  iceTops?: Float32Array): RAPIER.Collider {
   const spanStart = longFrames.start()
   try {
     longFrames.event('terrain.collider.ice')
+    if (iceTops) return createGridCollider(world, data, iceTops, centreX, centreZ, SEA_ICE_FRICTION)
     const cx = Number.isFinite(centreX) ? centreX : 0
     const cz = Number.isFinite(centreZ) ? centreZ : 0
     const y = Number.isFinite(level) ? level : 0
@@ -61,6 +68,28 @@ export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, cen
   }
 }
 
+
+/** Solid ice everywhere: the lead field before a world with leads sets one. */
+const NO_LEADS = (() => {
+  const tex = new THREE.DataTexture(new Float32Array([48]), 1, 1, THREE.RedFormat, THREE.FloatType)
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+  tex.needsUpdate = true
+  return tex
+})()
+/** The open leads' signed edge distance over the world tile (seaLeads.ts bakeLeadField), shared by every sea-ice material. */
+const leadField = texture(NO_LEADS)
+const leadTile = uniform(2048)
+const leadShelf = uniform(10)
+
+/**
+ * Show a world's open leads on the ice (#892), or none with `field` null. The texture is the
+ * caller's: it is disposed by whoever baked it, after calling this with null.
+ */
+export function setSeaLeadField(field: THREE.Texture | null, tile: number, shelf: number): void {
+  leadField.value = field ?? NO_LEADS
+  leadTile.value = tile > 0 ? tile : 2048
+  leadShelf.value = shelf > 0 ? shelf : 10
+}
 
 /**
  * The ice sheet's look, from the driver's seat to the horizon. All generated from world
@@ -256,10 +285,24 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
   })() as THREE.Node<'vec4'>).toVar()
   const cloudy = vec3(0.58, 0.72, 0.83).add(margin.z.mul(0.17))
   const packed = vec3(...SHORE_SNOW).add(margin.z.mul(0.105))
-  material.colorNode = mix(mix(iceSurface.xyz, cloudy, margin.x), packed, margin.y)
-  // Polished blue ice is smooth and catches the sun; ridges and cracks are rough.
-  material.roughnessNode = mix(iceSurface.w, mix(0.43, SHORE_ROUGHNESS, margin.y), burial)
-  // Sea ice glows pale where the sun skims it (issue 430). Nothing with terrain.subsurfaceLook off.
-  useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true)
+  const iceColour = mix(mix(iceSurface.xyz, cloudy, margin.x), packed, margin.y)
+  const iceRough = mix(iceSurface.w, mix(0.43, SHORE_ROUGHNESS, margin.y), burial)
+  // Open leads (#892): the signed distance to a lead's outer shelf edge, metres (+ on the ice).
+  // Inside: the submerged shelf of pale ice going blue and then black as it drops away, under calm
+  // glassy water. At the edge: a thin dark wet line, and on the ice a few metres of brash and snow
+  // piled along the lip, broken up by the ice's own grain so the rim is never a clean cut-out.
+  const leadUv = positionWorld.xz.add(leadTile.mul(0.5)).div(leadTile)
+  const sd = texture(leadField, leadUv).r.add(grain.mul(18)).toVar()
+  const sunk = smoothstep(0, leadShelf.negate(), sd).toVar()
+  const wetWater = float(1).sub(smoothstep(-0.6, 0.15, sd)).toVar()
+  const shelfCol = mix(vec3(0.42, 0.62, 0.7), vec3(0.008, 0.026, 0.045), sunk.mul(sunk).mul(0.6).add(sunk.mul(0.4)))
+  const wetLine = float(1).sub(smoothstep(0.15, 0.9, sd)).mul(smoothstep(-0.6, 0.15, sd))
+  const lip = smoothstep(0.4, 1.4, sd).mul(float(1).sub(smoothstep(2.5, 6, sd)))
+  const onIce = mix(mix(iceColour, vec3(...SHORE_SNOW).mul(1.04), lip.mul(0.75)), vec3(0.3, 0.38, 0.44), wetLine.mul(0.8))
+  material.colorNode = mix(onIce, shelfCol, wetWater)
+  // Polished blue ice is smooth and catches the sun; ridges and cracks are rough. Open water is glassy.
+  material.roughnessNode = mix(mix(iceRough, float(0.62), lip.mul(0.6)), float(0.04), wetWater)
+  // Sea ice glows pale where the sun skims it (issue 430); open water does not. Nothing with terrain.subsurfaceLook off.
+  useSubsurfaceLighting(material, float(ICE_SHARE).mul(float(1).sub(wetWater)), SNOW_TINT, true)
   return material
 }
