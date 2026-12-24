@@ -1097,6 +1097,7 @@ export class NetClient implements System {
     this.uiDirty = true
     this.resetLocalMatchState(true)
     if (keepPlace) this.arrivalSpawnNeeded = false
+    else this.droveBeforeRoom = false
     beforeOpen?.()
     this.conn.open()
   }
@@ -3036,6 +3037,9 @@ export class NetClient implements System {
           }
           clearPublicWorldClaim(room)
         }
+        // A world already being driven keeps the hour on screen: a created room answers with its recipe's
+        // hour whatever the hello said (#1008). If we host, resendUnsent sets ours again below.
+        const hour = this.sharingFrom !== null || (this.droveBeforeRoom && !this.everWelcomed) ? currentHour() : null
         this.sharingFrom = null
         this.hostTerm++
         longFrames.event('network.welcome')
@@ -3083,6 +3087,7 @@ export class NetClient implements System {
         // spawns, and onTerrainRegenerated seats us on the new ground.
         // The room's world replaces ours entirely, gaps included; see applyRoomWorld.
         applyRoomWorld(msg.params)
+        if (hour !== null) { this.unsentWorld.delete('sun.dayEpoch'); this.unsentWorld.set('sun.timeOfDay', hour) }
         this.roomPortals = msg.portalSync === true
         this.portals?.clearAll()
         if (Array.isArray(msg.portals)) {

@@ -639,6 +639,8 @@ The next cold entry update defers helper passes through covered pipeline discove
 
 Room connection can overlap the descent after Play, including the return to the same planet. The lobby leaves the room socket closed until Play (#151, 13 December 2026).
 
+Opening a world's card fetches the code only that world's plants need (Fire and Mire; the other worlds need nothing more), so a lobby that then loses its connection can still open the whole world. An idle lobby fetches nothing, nothing is built or drawn before Play, and the Alpine ground pack is left out for its size. A plant grove, a Cyber or Omega body or an Alpine ground pack that could not be fetched is asked for again every five seconds in play (`src/core/pieceRetry.ts`). A piece that arrives late builds its materials in view, a departure from section 6 limited to a world entered while its files were out of reach (#1008, 24 December 2026).
+
 ## 8. Measuring
 
 Owner's decision, 14 November 2026 (`AGENTS.md`): measure before claiming a win, in bytes

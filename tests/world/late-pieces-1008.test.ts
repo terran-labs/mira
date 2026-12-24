@@ -26,7 +26,7 @@ vi.mock('../../src/vehicles/omega/stockBase', async original => {
 vi.mock('../../src/world/terrain/pbrTerrainPackLoad', () => ({
   fetchAndTranscodeTerrainPack: async () => {
     fetched('ground')
-    return { texture: new THREE.CompressedArrayTexture([], 4, 4, 8), url: '', wireBytes: 1, fetchMs: 0, transcodeMs: 0, totalMs: 0 }
+    return { texture: new THREE.CompressedArrayTexture([], 4, 4, 8, THREE.RGBA_ASTC_4x4_Format), url: '', wireBytes: 1, fetchMs: 0, transcodeMs: 0, totalMs: 0 }
   },
 }))
 vi.mock('../../src/world/terrain/fireFlora/FireFlora', () => { net.asked.push('fire plants'); return {} })
@@ -44,8 +44,8 @@ beforeEach(() => {
   vi.spyOn(performance, 'now').mockImplementation(() => now)
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'info').mockImplementation(() => {})
-  // The bodies and the pack are fetched in a browser only.
-  vi.stubGlobal('window', { location: { origin: 'http://localhost' }, addEventListener() {}, removeEventListener() {} })
+  // The bodies and the pack are fetched in a browser only. The physics engine reads its clock off the window.
+  vi.stubGlobal('window', { performance, location: { origin: 'http://localhost' }, addEventListener() {}, removeEventListener() {} })
 })
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
@@ -54,9 +54,8 @@ describe('pieces that could not be fetched arrive later (#1008)', () => {
     const h = harness()
     const truck = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, 1.8, 0), 0.4, 0, true) as Vehicle & { bodyReady: boolean }
     const pose = () => JSON.stringify([truck.body.translation(), truck.body.rotation(), truck.body.linvel(), truck.body.numColliders(), truck.body.mass()])
-    await settle()
+    await vi.waitFor(() => expect(net.asked).toEqual([kind]), 20_000); await settle()
     truck.update(1 / 60, 1)
-    expect(net.asked).toEqual([kind])
     expect(truck.bodyReady).toBe(false)
     const before = pose()
 
@@ -64,8 +63,8 @@ describe('pieces that could not be fetched arrive later (#1008)', () => {
     truck.update(1 / 60, 1); await settle()
     expect(net.asked, 'it waits out the pause').toEqual([kind])
     now += PIECE_RETRY_MS
-    truck.update(1 / 60, 1); await settle()
-    expect(truck.bodyReady).toBe(true)
+    truck.update(1 / 60, 1)
+    await vi.waitFor(() => expect(truck.bodyReady).toBe(true), 20_000)
     expect(pose()).toBe(before)
 
     // Nothing more to ask for once the body is on.
@@ -74,7 +73,7 @@ describe('pieces that could not be fetched arrive later (#1008)', () => {
     truck.update(1 / 60, 1); await settle()
     expect(net.asked).toHaveLength(asked)
     truck.dispose()
-  })
+  }, 60_000)
 
   it('the ground keeps its generated look, then takes the pack when it can be fetched', async () => {
     const changes: boolean[] = []

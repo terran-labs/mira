@@ -11,7 +11,9 @@ import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { CLOSE_ROOM_UNAVAILABLE, PROTOCOL_VERSION } from '../../shared/protocol'
 import { params } from '../../shared/params'
 import { NetClient } from '../../src/net'
-import { bindDayClock, currentHour, setDayClock } from '../../src/world/sky/dayCycle'
+import { Room } from '../../server/room'
+import { applyPlanet } from '../../src/world/planets'
+import { bindDayClock, currentHour, hourAt, setDayClock } from '../../src/world/sky/dayCycle'
 import { emptyInputLike } from './helpers'
 
 function makeNetHarness(room: string) {
@@ -204,6 +206,46 @@ describe('a world opened alone becomes shared in place', () => {
     } finally {
       net.dispose()
       unbind()
+      setDayClock(() => Date.now() / 1000)
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the hour on screen when the public room answers with its recipe\'s hour, for guests too', () => {
+    vi.useFakeTimers({ now: 1_798_000_000_000 })
+    setDayClock(() => Date.now() / 1000)
+    const unbind = bindDayClock()
+    const { net, sockets } = makeNetHarness(own)
+    try {
+      applyPlanet('volcanic', 82341, { nameSeed: 88432, timeOfDay: 3.5 })
+      net.conn.open()
+      net.finishArrivalPlacement()
+      vi.advanceTimersByTime(20_000)
+      const before = currentHour()
+      net.shareInto(shared)
+      const socket = sockets.at(-1)!
+      // The room server itself, as a claim leaves it: seeds and recipe pinned, nobody inside.
+      const room = new Room(shared, {
+        now: () => Date.now(),
+        createdWorld: { room: shared, recipeId: 'volcanic', seed: 82341, nameSeed: 88432, expiresAt: Date.now() + 60_000 },
+      })
+      const peer = { send: (data: string | Uint8Array) => { if (typeof data === 'string') socket.onmessage?.({ data }) }, close() {} }
+      room.connect(peer)
+      let passed = 0
+      const deliver = () => { for (; passed < socket.sent.length; passed++) { const m = socket.sent[passed]; if (typeof m === 'string') room.receive(peer, m) } }
+      socket.onopen?.()
+      deliver(); deliver()
+      expect(net.connected).toBe(true)
+      expect(net.isHost).toBe(true)
+      const apart = (hour: number) => Math.min(Math.abs(hour - before), 24 - Math.abs(hour - before))
+      expect(apart(currentHour())).toBeLessThan(0.1)
+      const kept = room.snapshot().params
+      expect(apart(hourAt(Number(kept['sun.timeOfDay']), Number(kept['sun.dayEpoch']), Number(kept['sun.dayLength']), Date.now() / 1000))).toBeLessThan(0.1)
+      expect(kept['world.seed']).toBe(82341)
+    } finally {
+      net.dispose()
+      unbind()
+      for (const p of params.all()) if (p.def.scope === 'world') params.set(p.def.id, p.def.default, 'remote')
       setDayClock(() => Date.now() / 1000)
       vi.useRealTimers()
     }
