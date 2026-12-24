@@ -398,8 +398,10 @@ export class ProceduralTerrain implements Terrain {
     this.data = this.generate()
     // Fire replaces the old snags and crystal props, including their tree colliders.
     if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
-    this.seatWorldArch()
     applyRealHoleOpenings(this.data)
+    // After the openings, as a rebuild does it: the arch is looked for on the ground as played, so a
+    // page that opens straight into a world and one that arrives by a rebuild agree where it stands.
+    this.seatWorldArch()
     recordInitialTerrainGeneration(this.lastGenerateMs)
     this.sampler = new HeightSampler(this.data)
     this.look = createTerrainMaterial()

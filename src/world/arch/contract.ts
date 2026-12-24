@@ -59,6 +59,8 @@ export type ArchLook = 0 | 1 | 2
 export interface ArchDestination {
   readonly recipe: string
   readonly seed: number
+  /** `world.spaceBases` of a private home world, read while the player stood in it. Unset: as a public world is played. */
+  readonly spaceBases?: number
 }
 
 /**
