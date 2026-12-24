@@ -28,7 +28,7 @@ export function redwoodLog(seed: number, level: ConiferLevel, look: RedwoodLook 
         for (const k of [j, j + 1]) for (const x of [xs[i - 1], xs[i]]) {
           const { p, n, a } = sector(k, x)
           const moss = barkTint(look, a, 0.6 + Math.sin(a * 3 + x) + 0.6 * Math.cos(x * 1.6), 0.4)
-          const v = x <= -4 ? (x + 8) / 4 : (x - xs[i - 1]) / 4
+          const v = xs[i] <= -4 ? (x + 8) / 4 : (x - xs[i - 1]) / 4
           out.vertex(p, n, 0.78, moss, barkUV('redwood', (j % 8 + k - j) / 8, v), 0)
         }
         out.quad(start, start + 2, start + 3, start + 1)

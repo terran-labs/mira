@@ -52,15 +52,16 @@ function trunk(seed: number, young: boolean, broken: boolean) {
 
 function column(out: MeshOut, tree: ReturnType<typeof trunk>, look: RedwoodLook, far: boolean) {
   const bands = far ? [[-1, 0, 2.5, 8, 18, 30, 44, 53, tree.top]] : [
-    [-1.3, 0, 0.35, 0.7, 1, 1.6, 2.5, 3, 3.3, 3.7, 4.5],
-    [4.5, 5.8, 7, 8.5, 11], [11, 16], [16, 22], [22, 30], [30, 37], [37, 44], [44, 50], [50, 56], [56, tree.top],
+    [-1.3, 0], [0, 0.35, 0.7, 1, 1.6], [1.6, 2.5, 3, 3.3, 3.7, 4.5],
+    [4.5, 5.8, 7], [7, 8.5, 11], [11, 16], [16, 22], [22, 30], [30, 37], [37, 44], [44, 50], [50, 56], [56, tree.top],
   ]
-  const sectors = far ? 1 : tree.young ? 3 : 6
+  const sectors = far ? 1 : tree.young ? 6 : 12
+  const steps = far ? 8 : 4
   // Split only at tile seams. Compute the same smooth normal on either side.
   for (const heights of bands) for (let sector = 0; sector < sectors; sector++) {
     const first = out.position.length / 3
-    for (const [row, y] of heights.entries()) for (let j = 0; j <= 8; j++) {
-      const a = (8 * sector + j) * tau / (sectors * 8)
+    for (const [row, y] of heights.entries()) for (let j = 0; j <= steps; j++) {
+      const a = (steps * sector + j) * tau / (sectors * steps)
       const p = tree.surface(y, a)
       const dy = sub(tree.surface(y + 0.01, a), tree.surface(y - 0.01, a))
       const da = sub(tree.surface(y, a + 0.045), tree.surface(y, a - 0.045))
@@ -70,16 +71,17 @@ function column(out: MeshOut, tree: ReturnType<typeof trunk>, look: RedwoodLook,
       const char = y < 4.5 ? smooth(0.925 + 0.014 * Math.max(0, y), 1, fire) * (1 - smooth(2.4, 4.5, y)) : 0
       const tint = barkTint(look, a, y, Math.sin(a + tree.phase))
       const v = (y - heights[0]) / (heights[heights.length - 1] - heights[0])
-      const shade = (1 - Math.max(-0.21, fold) * 1.1) * (1 - char * 0.94) * (0.51 + 0.49 * smooth(-0.4, 1.5, y))
-      out.vertex(p, normal, shade, tint, barkUV('redwood', j / 8, v), 0)
+      const shadow = 1 - 0.42 * smooth(-0.45, 0.05, fold) * (1 - smooth(3, 8, y))
+      const shade = shadow * (1 - char * 0.94) * (0.46 + 0.54 * smooth(-0.4, 1.5, y))
+      out.vertex(p, normal, shade, tint, barkUV('redwood', j / steps, v), 0)
       if (j && row) {
-        const k = first + row * 9 + j
-        out.quad(k - 10, k - 1, k, k - 9)
+        const k = first + row * (steps + 1) + j
+        out.quad(k - steps - 2, k - 1, k, k - steps - 1)
       }
     }
     if (!far && heights[heights.length - 1] === tree.top) {
       const cap = out.vertex(tree.axis(tree.top), v3(0, 1, 0), 0.85, [1, 0.8, 0.6], barkUV('redwood', 0.5, 0.5), 0)
-      for (let k = cap - 8; k < cap; k++) out.tri(cap, k, k - 1)
+      for (let k = cap - steps; k < cap; k++) out.tri(cap, k, k - 1)
     }
   }
 }
@@ -138,7 +140,7 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
     const d = radial(a), side = radial(a + Math.PI / 2)
     const r = secondary ? 0.26 : tree.radius(y)
     const origin = secondary ? add(elbowTop, sub(second, elbowTop), high) : tree.axis(y)
-    const size = young ? 5.7 - 4.78 * t : old ? 8.48 - 7.38 * high ** 2.7
+    const size = young ? 6.1 - 4.65 * t ** 1.48 : old ? 8.48 - 7.38 * high ** 2.7
       : secondary ? 3.18 - 2.05 * high : broken ? 8.27 - 3.56 * high ** 3
         : (7.3 + 1.3 * d.x) * (1 - 0.81 * high ** 3.5)
     const reach = huge ? 8.9 : Math.max(r + 0.62, size * (0.77 + random() * 0.23) * (low && !young ? 0.78 + i * 0.031 : 1))
@@ -158,15 +160,17 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
     }
     if (base) {
       limb(out, crown, [root, elbow, arch, end], huge ? 0.46 : 0.19 - t * 0.1, 0.018, 'redwood')
-      // A drooping fan from the elbow with a smaller, upturned terminal spray.
+      // The tile itself leaves a bare twig at the root. Start the two main
+      // sprays at the trunk, or the inner half of each bough goes bald.
+      const width = reach * (young ? 0.52 : 0.39) * spread
+      const shoot = sub(end, root)
+      leafCard(out, crown, 'pine', root, shoot, len(shoot), width, 0.28 * Math.sin(i), 0.04, foliage)
+      leafCard(out, crown, 'pine', root, shoot, len(shoot), width * 0.93, 1.33, 0.11, foliage)
       for (const hand of [-1, 1]) {
-        const fork = add(add(arch, side, hand * reach * 0.29), v3(0, -1, 0), reach * 0.1)
+        const fork = add(add(arch, side, hand * reach * 0.35), v3(0, -1, 0), reach * 0.09)
         const dir = sub(fork, elbow)
-        leafCard(out, crown, 'pine', elbow, dir, len(dir), reach * 0.24 * spread, hand * 0.74, 0.18, foliage)
+        leafCard(out, crown, 'pine', elbow, dir, len(dir), width * 0.79, hand * 0.74, 0.16, foliage)
       }
-      const shoot = sub(end, elbow)
-      leafCard(out, crown, 'pine', elbow, shoot, len(shoot), reach * 0.29 * spread, 0.26, 0.04, foliage)
-      leafCard(out, crown, 'pine', arch, sub(end, arch), len(sub(end, arch)), reach * 0.16, 1.25, 0.03, foliage)
     }
     if (detail) {
       for (const hand of [-1, 1]) {

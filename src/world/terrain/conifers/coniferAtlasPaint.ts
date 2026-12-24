@@ -219,7 +219,7 @@ function drawFlatSpray(c: Canvas, tile: Rect, seed: number, opts: {
 // on either side so a mip crossing a sector still sees bark.
 function drawRedwoodBark(c: Canvas, tile: Rect): void {
   const w = tile.w * c.res, h = tile.h * c.res
-  const heart = srgb(0x43291f), crest = srgb(0xbf9171), grey = srgb(0x9d948b)
+  const heart = srgb(0x53372e), crest = srgb(0xa6785e), grey = srgb(0x938981)
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const u = 1 + (x / c.res - 1) / (tile.w - 2)
     const v = 1 + (y / c.res - 4) / (tile.h - 8)
@@ -231,7 +231,7 @@ function drawRedwoodBark(c: Canvas, tile: Rect): void {
     const silver = smoothstep01(-0.19, 0.46, pperlin(fibre * 13, v * 3, 1048, 13, 3))
     const col = mix(heart, mix(crest, grey, silver), smoothstep01(0.06, 0.92, valley + 0.42 * split))
     const i = (tile.y * c.res + y) * c.W + tile.x * c.res + x
-    const shade = 0.95 + 0.41 * split + 0.36 * grain
+    const shade = 0.94 + 0.23 * split + 0.44 * grain
     c.r[i] = col[0] * shade; c.g[i] = col[1] * shade; c.b[i] = col[2] * shade; c.a[i] = 1
   }
 }
@@ -364,7 +364,7 @@ export function coniferAtlasLevels(res = 1): { data: Uint8Array; width: number; 
   })
   // The dormant pine spray slot now houses both redwood tiles.
   drawFlatSpray(c, SPRAY.pine, 1044, {
-    needle: 11, needleWidth: 1.65, branchletStep: 7.4,
+    needle: 12.8, needleWidth: 1.8, branchletStep: 6.3,
     envelope: t => 0.19 + Math.sin(Math.PI * t ** 0.78) * 0.73,
     dark: srgb(0x193b30), mid: srgb(0x356943), light: srgb(0x6f984e), tip: srgb(0x93bd64), wood: srgb(0x6e4836),
   })

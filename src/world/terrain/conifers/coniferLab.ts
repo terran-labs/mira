@@ -7,6 +7,8 @@
  * window.__conifer reports triangles per level and build times once the frame is drawn.
  */
 import * as THREE from 'three/webgpu'
+import { float } from 'three/tsl'
+import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
 import { coniferAtlas } from './coniferAtlas'
 import { coniferGeometry, coniferSpec, growConifer, type ConiferForm } from './coniferTree'
 import { coniferMaterial } from './coniferMaterial'
@@ -212,7 +214,9 @@ async function main() {
     for (let i = 0; i < colors.count; i++) rgb.setXYZ(i, colors.getX(i), colors.getY(i), colors.getZ(i))
     geometry.setAttribute('color', rgb)
     geometry.computeVertexNormals()
-    const specimen = new THREE.Mesh(geometry, new THREE.MeshStandardNodeMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1 }))
+    const fernMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1 })
+    useSubsurfaceLighting(fernMaterial, float(1), LEAF_TINT, false)
+    const specimen = new THREE.Mesh(geometry, fernMaterial)
     specimen.castShadow = specimen.receiveShadow = true
     const bed = view === 'bed'
     for (let k = 0; k < (bed ? 20 : 1); k++) {

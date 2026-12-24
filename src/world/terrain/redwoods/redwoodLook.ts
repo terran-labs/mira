@@ -13,5 +13,5 @@ export function barkTint(look: RedwoodLook, a: number, y: number, shade: number)
   const patch = Math.sin(a * 9 + y) * Math.cos(a * 4 - 2.7 * y)
   const green = Math.min(1, Math.max(0, moss * (0.75 + shade * 0.42 + 0.45 * patch) - y))
   const pale = lichen * Math.max(0, patch)
-  return [bark[0] * (1 - green * 0.69) + pale, bark[1] + pale * 1.65 + green * 0.22, bark[2] * (1 - green * 0.52) + pale * 1.74]
+  return [bark[0] * (1 - green * 0.65) + pale, bark[1] * (1 - green * 0.19) + pale * 1.65, bark[2] * (1 - green * 0.55) + pale * 1.74]
 }
