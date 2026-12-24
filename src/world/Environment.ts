@@ -66,6 +66,7 @@ import { disposeAirVolume } from './weather/airVolume'
 import { deferTextureDispose } from '../core/textureLifecycle'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { createFogCloudBridge } from './weather/fogBridge'
+import { type SkyShade, createSkyShade } from './weather/skyShade'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, sunShadowFade } from './lowSunShadow'
@@ -162,6 +163,8 @@ export interface Environment extends System {
   readonly fogLayers: FogLayers
   /** How high the land's shadow stands over the world (src/world/weather/terrainShade.ts), for lit air. */
   readonly terrainShade: TerrainShade
+  /** The same for the drawn sky, on the sphere round the camera (src/world/weather/skyShade.ts). */
+  readonly skyShade: SkyShade
 }
 
 const fogBaseColF16 = wgslFn(`
@@ -751,6 +754,8 @@ export function createEnvironment(
   const banks = createFogBanks(_terrain, deferFogMap ? { deferInitialBuild: true } : undefined)
   // Swept only when something asks (the volumetric fog, the land shadow), so it costs nothing where both are off.
   const terrainShade = createTerrainShade(_terrain)
+  // The same land's shade as the sky needs it, on the drawn sphere (#881). Worked out only while the sky's shafts are on.
+  const skyShade = createSkyShade(_terrain, terrainShade)
   // The far air takes its own place's share of the sky's light (sky.orbitalTerminator): 1 with it off.
   // Downward/level ground views (view.y <= 0.03, ~85% of fragments) have blend == 0 and skip Hermite + sky.haze.mid mix.
   const fogBaseCol = evalFogBaseCol(view, distCam)
@@ -921,7 +926,7 @@ export function createEnvironment(
   const ensureWeatherResolution = (): boolean => {
     if (!weatherMap.ensureResolution()) return false
     syncCloudShadowTexture(weatherMap.texture)
-    if (atmoShade.strength > 0) setAtmoShadeMaps(terrainShade.map.value, weatherMap.texture)
+    if (atmoShade.strength > 0) setAtmoShadeMaps(skyShade.texture, weatherMap.texture)
     else setAtmoShadeMaps(null, null)
     return true
   }
@@ -1195,21 +1200,22 @@ export function createEnvironment(
     // Orbital Sky Phase 2 (issue 387). Shafts in the planet's air: the sky's march reads the land's
     // shadow and the weather map (atmoNodes.ts). Only with the planet's air and the sun up, and
     // only where the level gives it a strength: off, nothing is swept and the march skips it.
-    const shafts = planetary && sun[1] > 0.004 ? Math.max(0, Math.min(1, skyLimbShafts.value)) * Math.min(1, sun[1] / 0.03) : 0
+    const shafts = planetary && atmo.air > 0 && sun[1] > 0.004 ? Math.max(0, Math.min(1, skyLimbShafts.value)) * Math.min(1, sun[1] / 0.03) : 0
     atmoShade.strength = shafts
     atmoShade.skyFloor = shaftSkyFloorAt(sun[1], skyShaftSkyFloor.value, skyShaftSkyFloorLow.value)
     atmoShade.cloudMost = Math.max(0, Math.min(1, skyShaftCloudShade.value))
     if (shafts > 0) {
       ensureWeatherResolution()
-      terrainShade.refresh(sunDirection)
-      setAtmoShadeMaps(terrainShade.map.value, weatherMap.texture)
+      skyShade.refresh(sunDirection, camera.x, camera.z, snapLandShadow)
+      atmoShade.blend = skyShade.blend
+      setAtmoShadeMaps(skyShade.texture, weatherMap.texture)
       atmoShade.invSize = 1 / Math.max(1, _terrain.size)
       atmoShade.weatherInvSize = atmoShade.invSize
       atmoShade.camX = camera.x; atmoShade.camZ = camera.z
       atmoShade.cloudHeight = atmoLive.cloudHeight
-      atmoShade.landTop = terrainShade.maxCeiling
+      atmoShade.landTop = skyShade.highest
       // No land shadow or cloud stands higher than this: steps above it are not asked.
-      atmoShade.top = Math.max(atmoLive.cloudHeight, terrainShade.maxCeiling) + 60
+      atmoShade.top = Math.max(atmoLive.cloudHeight, skyShade.highest) + 60
     } else {
       setAtmoShadeMaps(null, null)
     }
@@ -2052,6 +2058,7 @@ export function createEnvironment(
     fogBanks: banks,
     fogLayers: haze,
     terrainShade,
+    skyShade,
     sunDirection,
     sunColor,
     lightDirection,
@@ -2106,6 +2113,7 @@ export function createEnvironment(
       resetCloudShadow()
       banks.dispose()
       terrainShade.dispose()
+      skyShade.dispose()
       weatherMap.dispose()
       reflections.dispose()
       if (groundFar !== undefined) setFar(groundFar)
