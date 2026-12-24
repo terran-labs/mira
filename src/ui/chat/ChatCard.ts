@@ -296,9 +296,10 @@ export class ChatCard {
     const { channel } = options
     this.unsubscribe.push(channel.onShow((line) => this.onLine(line)))
     this.unsubscribe.push(channel.onChange(() => this.redraw()))
-    // A line the room did not take comes back to be sent again, unless something new is being typed.
+    // A line the room did not take comes back to be sent again. Something new being typed stays as it is:
+    // a note repeats the line instead, one for each, so its words are not lost (#1116).
     this.unsubscribe.push(channel.onReturned((text) => {
-      if (this.field.value.trim() && !this.handedBack.length) return
+      if (this.field.value.trim() && !this.handedBack.length) { channel.note(`Your line was not kept: "${text}"`); return }
       this.handedBack.push(text)
       this.showHandedBack()
     }))

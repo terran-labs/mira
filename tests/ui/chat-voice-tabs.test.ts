@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatChannel } from '../../src/net/chat'
 import { ChatCard, type ChatHost } from '../../src/ui/chat/ChatCard'
+import { MAX_CHAT_LENGTH } from '../../shared/chat'
 
 class FakeClassList {
   private readonly set = new Set<string>()
@@ -605,6 +606,24 @@ describe('ChatCard Messages / Voice tabs', () => {
     chat.dispose()
   })
 
+  const notKept = (card: FakeElement) => card.querySelectorAll('.chat-log .is-system').map(e => e.textContent).filter(t => t.includes('not kept'))
+
+  // Issue #1116. Bug caught: a line failed while the player was typing the next one, and its words were
+  // nowhere on screen.
+  it('repeats each line the box could not take back, and leaves what is being typed alone (#1116)', () => {
+    const { chat, card, setCardOpen, sent } = setup()
+    setCardOpen(true)
+    const field = card.querySelector('.chat-field')!
+    const type = (text: string) => { field.value = text; field.dispatchEvent({ type: 'input' }) }
+    const longest = 'x'.repeat(MAX_CHAT_LENGTH)
+    for (const line of ['race you to the volcano', longest]) { type(line); card.querySelector('.chat-form')!.requestSubmit() }
+    type('and then')
+    vi.advanceTimersByTime(10_000)
+    expect(notKept(card)).toEqual(['Your line was not kept: "race you to the volcano"', `Your line was not kept: "${longest}"`])
+    expect(field.value).toBe('and then'); expect(sent).toHaveLength(2)
+    chat.dispose()
+  })
+
   // Issue #989. Bug caught: the room answers after the line went back to the box, and the box still holds
   // a line everyone has read, one press of Enter from being said twice.
   describe('a line that went back to the box and was delivered after all (#989)', () => {
@@ -617,6 +636,7 @@ describe('ChatCard Messages / Voice tabs', () => {
       expect(field.value).toBe('')
       vi.advanceTimersByTime(10_000)
       expect(field.value).toBe(lines.join(' ')); expect(send.disabled).toBe(false)
+      expect(notKept(s.card)).toEqual([])
       return { ...s, field, send, type, answer: (text: string) => s.receive(text, 1) }
     }
 
