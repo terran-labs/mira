@@ -70,16 +70,27 @@ export const LUMP_WEIGHTS = [0.6, 0.4] as const
  */
 export const CELL_FADE = [5, 15, 30] as const
 
+/** The arithmetic a formula shared with the shader is written in: `T` is a number, or a shader node in cloudStrata.ts. */
+export interface Arithmetic<T> { of(v: number): T; add(a: T, b: T): T; sub(a: T, b: T): T; mul(a: T, b: T): T; max(a: T, b: T): T }
+const NUMBERS: Arithmetic<number> = { of: v => v, add: (a, b) => a + b, sub: (a, b) => a - b, mul: (a, b) => a * b, max: Math.max }
+
 /**
  * How much more of the shape noise a sample must clear with domes and lumps than the `needed` it must without,
  * never less than 0. `within` is its height in its own cloud (0 base, 1 top), so a base stays one flat floor and the
- * heads part toward the top; `cells` are the shape's three cell channels. The shader's copy is in cloudStrata.ts
- * sampleAfterColumn.
+ * heads part toward the top; `cells` are the shape's three cell channels. `lumps` is null in a build without them,
+ * which then holds none of their code. The one formula: the march calls it with nodes, a test with numbers.
  */
+export function carve<T>(m: Arithmetic<T>, needed: T, within: T, cells: readonly [T, T, T], domes: T, lumps: T | null): T {
+  const under = (top: number, v: T): T => m.max(m.of(0), m.sub(m.of(top), v))
+  let cut = m.mul(m.mul(m.mul(under(DOME_TOP, cells[0]), within), m.of(DOME_CUT)), domes)
+  if (lumps !== null) {
+    const lump = m.add(m.mul(cells[1], m.of(LUMP_WEIGHTS[0])), m.mul(cells[2], m.of(LUMP_WEIGHTS[1])))
+    cut = m.add(cut, m.mul(m.mul(under(LUMP_TOP, lump), m.of(LUMP_CUT)), lumps))
+  }
+  return m.mul(cut, under(ROOM, needed))
+}
 export function cloudCarve(needed: number, within: number, cells: readonly [number, number, number], domes: number, lumps: number): number {
-  const lump = cells[1] * LUMP_WEIGHTS[0] + cells[2] * LUMP_WEIGHTS[1]
-  return Math.max(0, ROOM - needed)
-    * (Math.max(0, DOME_TOP - cells[0]) * DOME_CUT * within * domes + Math.max(0, LUMP_TOP - lump) * LUMP_CUT * lumps)
+  return carve(NUMBERS, needed, within, cells, domes, lumps)
 }
 
 // Light ---------------------------------------------------------------------------------------
