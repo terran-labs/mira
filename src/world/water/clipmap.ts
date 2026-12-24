@@ -296,6 +296,11 @@ export class Clipmap {
     for (let i = 0; i < this.meshes.length; i++) this.meshes[i].renderOrder = order
   }
 
+  /** Whether the sun's shadows fall on it: on ice, never on water or lava (#1026). */
+  set receiveShadow(on: boolean) {
+    for (let i = 0; i < this.meshes.length; i++) this.meshes[i].receiveShadow = on
+  }
+
   get material(): THREE.Material {
     return this._material
   }
