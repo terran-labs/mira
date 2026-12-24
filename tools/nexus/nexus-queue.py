@@ -476,7 +476,7 @@ def lend(host, kind):
             beat(host, lane=lane(job), last=time.time())
         names = {w for t in texts_of(job) for w in re.findall(r'\b[0-9a-f]{7,40}\b', t) if re.search(r'\d', w) and re.search('[a-f]', w)}
         commits = {job['args'][0], *filter(None, (git('rev-parse', '-q', '--verify', w + '^{commit}') for w in sorted(names)[:40]))}
-        return print(json.dumps({**job, 'commits': sorted(commits)}))
+        return print(json.dumps({**job, 'most': most(job), 'commits': sorted(commits)}))
 
 
 def is_lent(jid, host, started):
@@ -685,6 +685,12 @@ def asks(job):
         return 900.0
 
 
+def most(job):
+    """After how many seconds the worker ends a job that is still there: LIMIT_S, or what it asked for and 20 minutes
+    more, since nexus-capture.sh gives it 15 to set up."""
+    return max(LIMIT_S[job['type']], asks(job) + 1200)
+
+
 def may_be_fast(job):
     return job['type'] == 'run' and not job.get('slow') and asks(job) <= FAST_ASKS_S
 
@@ -847,7 +853,7 @@ def work(hours, memory):
     print(f'[queue {time.strftime("%H:%M:%S")}] worker {os.getpid()} until {time.strftime("%H:%M", time.localtime(until))}, {memory} GiB', flush=True)
     while True:
         for jid, (job, child, log, began) in list(live.items()):
-            late = time.time() - began > LIMIT_S[job['type']]
+            late = time.time() - began > most(job)
             if child.poll() is None and (late or stopping):
                 os.killpg(child.pid, signal.SIGTERM)
                 try:

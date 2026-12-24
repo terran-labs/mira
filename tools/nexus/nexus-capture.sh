@@ -8,7 +8,7 @@
 #   $NEXUS_OUT                ~/mira-out/<name>, where the capture writes what you want to keep
 # --server  default: the dev server without file watching, nexus-serve.mjs   ('none' for no server)
 # --with    copy an uncommitted script into the worktree's tools folder
-# --limit   the capture's own limit in seconds, default 900. The queue ends any capture after two hours in all
+# --limit   the capture's own limit in seconds, default 900. The command sees it as MIRA_HEAVY_TIMEOUT_S
 set -u
 [ $# -ge 4 ] || { sed -n 2,14p "$0"; exit 2; }
 if [ -z "${NEXUS_INNER:-}" ]; then
@@ -46,7 +46,9 @@ for f in ${WITH[@]+"${WITH[@]}"}; do cp "$f" "$WT/tools/" || die "could not copy
 # tools/browser-checks.mjs starts a server for each file: ours, for the same reason (it watches no files).
 [ ! -f "$WT/tools/browser-checks.mjs" ] || sed -i '' "s#'node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', env.port, '--strictPort'#process.env.HOME + '/mira-runner/nexus-serve.mjs', env.port#" "$WT/tools/browser-checks.mjs"
 # NEXUS_NESTED: a nexus-build.sh in the command runs here and now. Waiting for a suite slot would hold this one idle.
-export NEXUS_NESTED=1 NEXUS_OUT="$HOME/mira-out/$NAME" MIRA_VITE_CACHE="$WT/.vite-cache"; mkdir -p "$NEXUS_OUT"
+# The time it has is told to the command, under the name heavy.py uses: the release's production tier refuses to start
+# under too short a limit (tools/release-tiers.mjs), and could not see this one on 24 December 2026.
+export MIRA_HEAVY_TIMEOUT_S="${LIMIT%.*}" NEXUS_NESTED=1 NEXUS_OUT="$HOME/mira-out/$NAME" MIRA_VITE_CACHE="$WT/.vite-cache"; mkdir -p "$NEXUS_OUT"
 read -r NEXUS_PORT MIRA_ROOM_PORT < <(python3 -c 'import socket
 a, b = socket.socket(), socket.socket()
 for s in (a, b): s.bind(("127.0.0.1", 0))

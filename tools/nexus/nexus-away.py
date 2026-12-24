@@ -42,7 +42,7 @@ EMPTY_S = float(os.environ.get('NEXUS_AWAY_EMPTY_S') or 60)  # nothing to take: 
 RETRY_S = min(15, EMPTY_S)  # a result that did not arrive is sent again after this
 NOT_YOURS = 3  # what `returned` ends with when the job is no longer lent to this Mac
 KINDS = {'runs': 'run', 'captures': 'capture'}
-# nexus-capture.sh stops a capture at its own limit; two hours cover one that hangs outside it. A run gets the 300 s of the fast lane.
+# nexus-capture.sh stops a capture at its own limit; two hours, or what the queue says for a longer one, cover one that hangs outside it. A run gets the 300 s of the fast lane.
 LIMIT_S = {'capture': 2 * 3600, 'run': float(os.environ.get('NEXUS_FAST_LIMIT_S') or 300)}
 TIMING_S = 2 * 3600  # a timing run's mark that is older was forgotten
 PLACE, OUT = HOME / 'mira-lent', HOME / 'mira-out'
@@ -360,7 +360,7 @@ def main(host, take, hours, most):
         while True:
             for j in list(live):
                 j.look()
-                if time.time() - j.began > LIMIT_S[j.kind] and not j.over():
+                if time.time() - j.began > (j.job.get('most', LIMIT_S['capture']) if j.kind == 'capture' else LIMIT_S[j.kind]) and not j.over():
                     j.late = True
                     j.stop()
                 if j.over():

@@ -10,6 +10,7 @@ printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/b
 git init -q "$H/mira"; git -C "$H/mira" -c user.name=t -c user.email=t@t commit -q --allow-empty -m a; A=$(git -C "$H/mira" rev-parse HEAD)
 
 # Part one: the real scripts, called by hand.
+cp "$NEW" "$SRC/nexus_short.py" "$H/"  # to ask it a question, further down
 cp "$SRC"/nexus-*.sh "$SRC"/heavy.py "$SRC"/legacy_env.py "$H/mira-runner/"
 R="$H/mira-runner"
 try() { local name="$1"; shift; "$@" > "$H/$name.out" 2>&1; echo "$?" > "$H/$name.rc"; }
@@ -57,7 +58,14 @@ for i, e in enumerate(events):
     at.setdefault(e, i)
 done = {p.stem: json.loads(p.read_text()) for p in (h / 'mira-queue/done').glob('*.json')}
 ran = (h / 'mira-queue/results/run-a.log').read_text() if (h / 'mira-queue/results/run-a.log').exists() else ''
+import importlib.util, io, contextlib
+sys.argv = ['nexus-queue.py', 'away']
+spec = importlib.util.spec_from_file_location('q', h / 'nexus-queue.py'); q = importlib.util.module_from_spec(spec)
+with contextlib.redirect_stdout(io.StringIO()):
+    spec.loader.exec_module(q)
+ends = [q.most({'type': 'capture', 'args': ['c', 'n', *limit, '--', 'x --limit 99999']}) for limit in ((), ('--limit', '1800'), ('--limit', '7200'), ('--limit', '10800'))]
 checks = {
+    'and the queue ends it later than that, never before': ends == [7200, 7200, 8400, 12000] and q.most({'type': 'suite', 'args': ['c']}) == 7200,
     'a job may take as long as its --limit asks and 15 minutes more, and never less than 45 minutes': (h / 'whole.txt').read_text().split() == ['whole=2700', 'whole=2700', 'whole=8100', 'whole=4500', 'whole=60'],
     'a suite by hand is refused with its add line': rc('suite') == '2' and 'nexus-queue.py add suite ' in out('suite'),
     'a run by hand is refused with its add line': rc('run') == '2' and re.search(r"add run \w+ check -- npm\\ run\\ test:tools", out('run')) is not None,
