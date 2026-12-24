@@ -111,6 +111,8 @@ export interface BuildHost {
   solidAt?(x: number, y: number, z: number): boolean
 }
 
+/** Opens and closes build mode. No other part of the game may use it (build-key.test.ts). */
+export const BUILD_KEY = 'KeyO'
 const STORE = 'mira.build.v1:'
 /** In sessionStorage: the world whose room was last sent this player's own save. */
 const SENT_OWN = 'mira.build.sentOwn'
@@ -1083,14 +1085,14 @@ export class BuildMode {
     if (isEditableTarget(e.target) || e.altKey) return
     const command = e.ctrlKey || e.metaKey
     if (!this.active) {
-      if (e.code === 'KeyT' && !command && !e.repeat && this.host.playing()) { this.open(); e.preventDefault(); e.stopImmediatePropagation() }
+      if (e.code === BUILD_KEY && !command && !e.repeat && this.host.playing()) { this.open(); e.preventDefault(); e.stopImmediatePropagation() }
       return
     }
     let used = true
     if (command && e.code === 'KeyZ') { if (e.shiftKey) this.redo(); else this.undo() }
     else if (command) used = false
     else if (e.code === 'Escape') { if (this.spanStart) this.spanStart = null; else this.close() }
-    else if (e.code === 'KeyT') { if (!e.repeat) this.close() }
+    else if (e.code === BUILD_KEY) { if (!e.repeat) this.close() }
     // A player who may only look has no tools: their keys do nothing, and stay out of the game's.
     // Enter still presses Done when Done has the focus.
     else if (!this.canEdit) used = BUILD_KEYS.has(e.code) && !(e.code === 'Enter' && e.target instanceof HTMLElement && this.dock.contains(e.target))
@@ -1174,7 +1176,7 @@ export class BuildMode {
 
   private buildDom(): void {
     this.chip.type = 'button'
-    this.chip.innerHTML = `${icon('M4 20h16M6 20V10l6-5 6 5v10M10 20v-5h4v5')}<span>Build</span><kbd>T</kbd>`
+    this.chip.innerHTML = `${icon('M4 20h16M6 20V10l6-5 6 5v10M10 20v-5h4v5')}<span>Build</span><kbd>${BUILD_KEY.slice(3)}</kbd>`
     this.chip.title = 'Build your own base here'
     this.chip.addEventListener('click', e => { e.stopPropagation(); this.toggle(); this.chip.blur() })
 
