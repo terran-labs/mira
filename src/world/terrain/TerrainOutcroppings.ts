@@ -70,7 +70,7 @@ export interface OutcropMaterialBundle {
   syncTerrain?(data: TerrainData): void
   bakeContacts?(sampler: HeightSampler, items: TerrainOutcropping[], shell: THREE.BufferGeometry): void
   /** The baked shade of those contacts alone, when only that has changed. */
-  bakeContactShade?(sampler: HeightSampler, items: readonly TerrainOutcropping[], shell: THREE.BufferGeometry): void
+  bakeContactShade?(sampler: HeightSampler, items: readonly TerrainOutcropping[], shell: THREE.BufferGeometry): Generator<void, () => void>
   /** Optional hook for binding a biome KTX2 PBR texture array. */
   setPbrRockArray?(tex: THREE.Texture | null): void
 }
@@ -266,14 +266,22 @@ export class TerrainOutcroppings implements System {
     return assets
   }
 
-  /** The land's baked shade has changed (weather/skyReach.ts): the cliffs' feet carry a copy, which would show as a seam. */
-  relight(): void {
+  /**
+   * The land's baked shade has changed (weather/skyReach.ts): the cliffs' feet carry a copy, which would show as a seam.
+   * Bakes it to one side, in steps, and returns the commit that puts it in.
+   */
+  *relight(): Generator<void, (() => void) | undefined> {
     const c = this.contacts
     if (!c || c.data !== this.sampler.data) return
     const shade = cachedShade(c.data)
     if (shade === c.shade) return
-    c.shade = shade
-    c.bundle.bakeContactShade!(this.sampler, c.items, c.shell)
+    const put = yield* c.bundle.bakeContactShade!(this.sampler, c.items, c.shell)
+    return () => {
+      // Built anew meanwhile: those took the same settings.
+      if (this.contacts !== c) return
+      c.shade = shade
+      put()
+    }
   }
 
   rebuild(): void {

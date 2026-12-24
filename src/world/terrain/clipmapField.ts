@@ -383,25 +383,27 @@ export class ClipmapField {
   }
 
   /**
-   * Pack the shade of `data` again if it is no longer the one in the atlas (weather/skyReach.ts): 64 rows a step to one
-   * side, then into the atlas all at once, so the job can be dropped at any step. A texture upload, never a shader build.
+   * Get the atlas ready with the shade of `data`, if that is no longer the one it holds (weather/skyReach.ts): a copy to
+   * one side, 16 rows a step. Nothing drawn changes until the returned commit puts it in. A texture upload, never a shader build.
    */
-  *relight(data: TerrainData): Generator<void> {
+  *relight(data: TerrainData): Generator<void, (() => void) | undefined> {
     const rev = this.revision
     if (this.disposed || this.data !== data || !this.shade) return
     const shade = cachedShade(data, true), { n } = shade
     if (shade === this.shade) return
-    const packed = new Float32Array(n * n)
+    const now = this.atlas.image.data as Float32Array, next = new Float32Array(now.length)
     for (let z = 0, o = 0; z < n; z++) {
-      for (let x = 0; x < n; x++, o++) packed[o] = packCavity(data.volcanic[z * data.resolution + x], shade.ao[o], shade.cavity[o])
-      if (z % 64 === 63) yield
+      if (z && z % 16 === 0) yield
+      next.set(now.subarray(4 * o, 4 * (o + n)), 4 * o)
+      for (let x = 0; x < n; x++, o++) next[4 * o + 1] = packCavity(data.volcanic[z * data.resolution + x], shade.ao[o], shade.cavity[o])
     }
-    // Packed whole meanwhile, for another reason: that took the same settings.
-    if (this.disposed || this.revision !== rev) return
-    const rgba = this.atlas.image.data as Float32Array
-    for (let o = 0; o < packed.length; o++) rgba[4 * o + 1] = packed[o]
-    this.shade = shade
-    this.atlas.needsUpdate = true
+    return () => {
+      // Packed whole meanwhile, for another reason: that took the same settings.
+      if (this.disposed || this.revision !== rev) return
+      this.atlas.image.data = next
+      this.shade = shade
+      this.atlas.needsUpdate = true
+    }
   }
 
   /**

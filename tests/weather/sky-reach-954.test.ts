@@ -7,7 +7,6 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params, worldLavaAltitude } from '../../shared/params'
-import { drain } from '../../src/core/sliced'
 import { curveRadius } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
 import type { TerrainOutcropping } from '../../src/world/terrain/TerrainOutcroppings'
@@ -35,6 +34,8 @@ const least = (v: Float32Array) => v.reduce((a, b) => Math.min(a, b), Infinity)
 /** A setting, taken as a new world or the settings veil takes it. */
 const put = (id: string, v: number) => { params.set(id, v); takeSkySettings() }
 const on = () => put(lightMap.def.id, 1)
+/** Runs a sliced job to its end and hands back its commit. */
+const ready = (job: Generator<void, (() => void) | undefined>) => { let step = job.next(); while (!step.done) step = job.next(); return step.value }
 /** The share of its sky the far land leaves a place, down to the 0.35 floor. */
 const sky = (land: ReturnType<typeof world>, x: number, z: number) => { finishWideSky(land); return withWideSkyAt(1, land, x, z) }
 afterEach(() => {
@@ -92,6 +93,11 @@ describe('the sky a place sees past the land beyond 48 m', () => {
     for (const _ of skySteps(sliced)) if (++slices === 3) finishWideSky(whole)
     expect(slices).toBeGreaterThan(3)
     expect(wideSky(sliced)).toEqual(wideSky(whole))
+    // The same land finished by somebody who could not wait, in the middle of a direction: none of its sky counts twice.
+    const hurried = world(land)
+    slices = 0
+    for (const _ of skySteps(hurried)) if (++slices === 6) finishWideSky(hurried)
+    expect(wideSky(hurried)).toEqual(wideSky(whole))
   })
 
   it('can leave ordinary ground its light and still darken a gorge', () => {
@@ -177,7 +183,9 @@ describe('in the shade the ground reads', () => {
     bakeContacts(sampler, cliff, shell, table)
 
     on()
-    drain(field.relight(data))
+    const commit = ready(field.relight(data))
+    expect(same(drawn(), shipped)).toBe(true)
+    commit!()
     expect(same(drawn(), packClipmap(data, true))).toBe(true)
     let darker = 0
     for (let i = 0; i < shipped.length; i += 4) {
@@ -190,7 +198,7 @@ describe('in the shade the ground reads', () => {
     expect(darker).toBeGreaterThan(0)
 
     // The cliff's foot takes the very shade it would have been built with.
-    bakeContactShade(sampler, cliff, shell, table)
+    ready(bakeContactShade(sampler, cliff, shell, table))!()
     const built = new Float32Array(table.length)
     bakeContacts(sampler, cliff, shell, built)
     expect(table).toEqual(built)
@@ -198,7 +206,7 @@ describe('in the shade the ground reads', () => {
     put(lightMap.def.id, 0)
     // Dropped half way, as a second switch does, it has changed nothing and the next one still lands.
     field.relight(data).next()
-    drain(field.relight(data))
+    ready(field.relight(data))!()
     expect(same(drawn(), shipped)).toBe(true)
     field.atlas.dispose(); shell.dispose()
   }, 60_000)

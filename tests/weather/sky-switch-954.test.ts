@@ -49,11 +49,16 @@ it('packs no ground on a switch until the veil is up, and still lands without on
     await land.warmClimbLooks!({ draw() {}, yieldFrame: async () => {} })
     game.isApplyingQuality = false
     expect(drawn().equals(shipped)).toBe(false)
+    const lit = Buffer.from(drawn())
 
     // Switched back with the veil given up before the terrain's turn: the frames that follow take it.
     params.set(lightMap.def.id, 0)
     veils[1]()
-    for (let i = 0; i < 200 && !drawn().equals(shipped); i++) frame()
+    for (let i = 0; i < 200 && !drawn().equals(shipped); i++) {
+      // Never half of a change: what is drawn is all of the one or all of the other.
+      expect(drawn().equals(lit)).toBe(true)
+      frame()
+    }
     expect(drawn().equals(shipped)).toBe(true)
   } finally {
     terrain.dispose()

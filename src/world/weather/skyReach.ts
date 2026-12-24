@@ -28,7 +28,7 @@ import type { TerrainData } from '../terrain/generate'
 
 /**
  * 0 is the shipped land, exactly. Each player's own: it changes only the picture. In the Weather group with every other
- * weather.* setting. A switch is taken behind the settings veil (terrain/ProceduralTerrain.ts): see `takeSkySettings`.
+ * weather.* setting. A switch is a job in small steps, run behind the settings veil (terrain/ProceduralTerrain.ts `landLight`).
  */
 export const lightMap = defineParam<number>({
   id: 'weather.lightMap', label: 'Gorges and valleys lose sky light (preview)', group: 'Weather', scope: 'client',
@@ -57,14 +57,16 @@ export type SkyLand = Pick<TerrainData, 'resolution' | 'heights' | 'cell'>
 /**
  * The settings in force: what the land is shaded with, the sea level and the planet's roundness among them. Everything
  * here reads these and never the sliders, so the ground, the cliffs and whatever else keeps a copy always agree.
- * They move only through `takeSkySettings`: when a world is built, and behind the veil of a settings change. A sea that
- * rises or falls in play leaves the shade as it was until the next of those.
+ * They move only through `takeSkySettings`: when a world is built, and at the first step of a change's job. That step is
+ * covered while the settings veil is up; if the veil was given up it is an ordinary frame. A sea that rises or falls in
+ * play leaves the shade as it was until the next of those.
  */
 interface SkySettings { map: number; floor: number; open: number; sea: number; curve: number }
 const chosen = (): SkySettings => ({
   map: lightMap.value, floor: lightMapFloor.value, open: lightMapOpen.value,
   sea: Number(worldLavaAltitude.value) || 0, curve: Number(params.get('world.curve')?.value ?? 0),
 })
+// One value for the page: it relies on one terrain a page (main.ts builds it once, worlds are swapped inside it). A second would need its own.
 let taken: SkySettings | null = null
 const inForce = (): SkySettings => taken ??= chosen()
 export function takeSkySettings(): void { taken = chosen() }
@@ -90,14 +92,18 @@ export function skyGround(data: SkyLand, cells = SKY_CELLS): Float32Array {
   return out
 }
 
-/** One direction of `ways`: adds its part of each cell's share of the sky to `out`. Land nearer than `near` metres is left out. `n` is a power of two. */
-export function sweepSkyWay(ground: Float32Array, n: number, size: number, near: number, way: number, ways: number, bend: number, sea: number, out: Float32Array): void {
-  const m = n - 1, angle = (way + 0.5) / ways * Math.PI * 2, c = Math.cos(angle), s = Math.sin(angle)
-  // Walk along the axis the direction leans most along, one cell at a time and at most one aside.
-  const alongX = Math.abs(c) >= Math.abs(s), lead = alongX ? c : s, side = (alongX ? s : c) / Math.abs(lead), toward = lead > 0 ? 1 : -1
+/** How the lines of one direction of `ways` cross the grid: along the axis it leans most along, one cell at a time and at most one aside. */
+function skyWay(way: number, ways: number) {
+  const angle = (way + 0.5) / ways * Math.PI * 2, c = Math.cos(angle), s = Math.sin(angle)
+  const alongX = Math.abs(c) >= Math.abs(s), lead = alongX ? c : s
+  return { alongX, side: (alongX ? s : c) / Math.abs(lead), toward: lead > 0 ? 1 : -1 }
+}
+/** Lines `from` to `to` of one direction: what each point of a line sees of the sky that way, into `seen`. Land nearer than `near` metres is left out. `n` is a power of two. */
+export function sweepSkyWay(ground: Float32Array, n: number, size: number, near: number, way: number, ways: number, bend: number, sea: number, seen: Float32Array, from: number, to: number): void {
+  const m = n - 1, { alongX, side, toward } = skyWay(way, ways)
   const len = size / n * Math.hypot(1, side), gap = Math.max(1, Math.ceil(near / len - 1e-6)), before = Math.min(n, Math.ceil(SKY_RANGE / len)), total = before + n
-  const seen = new Float32Array(n * n), high = new Float64Array(total), skyline = new Int32Array(total)
-  for (let line = 0; line < n; line++) {
+  const high = new Float64Array(total), skyline = new Int32Array(total)
+  for (let line = from; line < to; line++) {
     // The line walks away from what may stand in the way, so everything that can hide the sky is behind it.
     let held = 0
     for (let i = 0; i < total; i++) {
@@ -128,7 +134,10 @@ export function sweepSkyWay(ground: Float32Array, n: number, size: number, near:
       seen[k * n + line] = slope > 0 ? 1 / (1 + slope * slope) : 1
     }
   }
-  // The lines slant across the grid: each cell takes its share of the two that pass it.
+}
+/** Adds one direction's part of each cell's share of the sky to `out`. Its lines slant across the grid: each cell takes its share of the two that pass it. */
+export function addSkyWay(seen: Float32Array, n: number, way: number, ways: number, out: Float32Array): void {
+  const m = n - 1, { alongX, side, toward } = skyWay(way, ways)
   for (let k = 0; k < n; k++) {
     const a = -toward * k & m, row = k * n
     for (let j = 0; j < n; j++) {
@@ -159,8 +168,16 @@ function begun(data: SkyLand): WideSky {
   }
   return wide
 }
-function sweepNext(wide: WideSky): void {
-  sweepSkyWay(wide.ground!, SKY_CELLS, wide.size, wide.near, wide.done, SKY_WAYS, wide.bend, wide.sea, wide.share)
+/** The next direction, a quarter of its lines a step. */
+function* sweepNext(wide: WideSky): Generator<void> {
+  const way = wide.done, ground = wide.ground!, seen = new Float32Array(SKY_CELLS * SKY_CELLS), quarter = SKY_CELLS / 4
+  for (let from = 0; from < SKY_CELLS; from += quarter) {
+    if (from) yield
+    // Somebody who could not wait may have done this direction between two steps: it counts once.
+    if (wide.done !== way) return
+    sweepSkyWay(ground, SKY_CELLS, wide.size, wide.near, way, SKY_WAYS, wide.bend, wide.sea, seen, from, from + quarter)
+  }
+  addSkyWay(seen, SKY_CELLS, way, SKY_WAYS, wide.share)
   if (++wide.done < SKY_WAYS) return
   wide.ordinary = ordinaryShare(wide.share, wide.ground!, wide.sea)
   wide.ground = null
@@ -176,11 +193,11 @@ export function ordinaryShare(share: Float32Array, ground: Float32Array, sea: nu
   return Math.max(0.05, at / steps)
 }
 
-/** Work this land's wider sky out, one direction a step. Nothing to do with the setting off, or when it is known already. */
+/** Work this land's wider sky out, a quarter of a direction a step. Nothing to do with the setting off, or when it is known already. */
 export function* skySteps(data: SkyLand): Generator<void> {
   if (!wideSkyOn()) return
   const wide = begun(data)
-  while (wide.done < SKY_WAYS) { sweepNext(wide); yield }
+  while (wide.done < SKY_WAYS) { yield* sweepNext(wide); yield }
 }
 /** All of it at once. */
 export function finishWideSky(data: SkyLand): void {
@@ -232,7 +249,7 @@ export function withWideSky(bake: CavityField, data: SkyLand, least: number, lev
   return (share && mixedAlready(bake, share)) ?? bake
 }
 /**
- * Make that copy, 64 rows a step. Nothing to do when it is kept already or there is no wider sky to put in.
+ * Make that copy, 16 rows a step. Nothing to do when it is kept already or there is no wider sky to put in.
  *
  * The atlas holds the shade in `levels` steps from `least` to 1, about 2 percent of the sky's light each. Over a long
  * smooth slope those would draw faint terraces up to 40 m wide, so the pattern is added first and breaks them up. It is
@@ -245,7 +262,7 @@ export function* mixSteps(bake: CavityField, data: SkyLand, least: number, level
   const { floor, open } = inForce(), { n } = bake, ao = new Float32Array(n * n), ordinary = WIDE.get(data.heights)!.ordinary, per = SKY_CELLS / n
   const step = (1 - least) / (levels - 1) * 0.98
   for (let j = 0, o = 0; j < n; j++) {
-    if (j && j % 64 === 0) yield
+    if (j && j % 16 === 0) yield
     for (let i = 0; i < n; i++, o++) {
       const near = bake.ao[o], mixed = mixShade(near, against(readSky(share, i * per, j * per), ordinary, open), floor)
       ao[o] = Math.max(least, mixed + pattern(i, j) * Math.min(step, near - mixed))
