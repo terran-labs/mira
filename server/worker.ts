@@ -173,6 +173,13 @@ interface Attachment {
   terrainRevision?: number
   /** The release this room object seats when it is not the deployment's own (releaseRoomId). */
   release?: string
+  /**
+   * Room.profileVersionOf as of the `info` kept here, and the client's driving word
+   * (Room.drivingOf). `info` is rewritten whenever the version moves, so a wake rebuilds the
+   * player as they last were, not as they said hello (#946).
+   */
+  pv?: number
+  driving?: boolean
   /** The release this socket's client said it runs, as the Worker passed it on (#836). */
   rel?: string
 }
@@ -1570,12 +1577,24 @@ export class RoomDO {
           const state = room.stateOf(peer)
           const kept = room.sessionOf(peer)
           const caps = room.capabilitiesOf(peer)
-          ws.serializeAttachment({ ...att, info, token: room.token(peer), page: room.pageOf(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}), ...(room.automatedOf(peer) ? { auto: true as const } : {}), ...(caps.alpineRelief4 ? { alpineRelief4: true as const } : {}), ...(caps.terrainRevision ? { terrainRevision: caps.terrainRevision } : {}) } satisfies Attachment)
+          const driving = room.drivingOf(peer)
+          ws.serializeAttachment({ ...att, info, pv: room.profileVersionOf(peer), ...(driving !== undefined ? { driving } : {}), token: room.token(peer), page: room.pageOf(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}), ...(room.automatedOf(peer) ? { auto: true as const } : {}), ...(caps.alpineRelief4 ? { alpineRelief4: true as const } : {}), ...(caps.terrainRevision ? { terrainRevision: caps.terrainRevision } : {}) } satisfies Attachment)
           if (state) this.stateWrittenAt.set(ws, Date.now())
         }
       } else {
         // Cheap checks first (a bit and a number); the session and base64 state are copied only when a rewrite is due.
         const now = Date.now()
+        // The player changed vehicle, name, colours or driving state (or was muted or renamed):
+        // keep the socket's copy current at once. These are rare and budgeted by the room, so
+        // there is no throttle; a state costs one number compared.
+        const pv = room.profileVersionOf(peer)
+        const info = pv >= 0 && pv !== att.pv ? room.info(peer) : null
+        if (info) {
+          const driving = room.drivingOf(peer)
+          const { driving: _d, ...rest } = att
+          att = { ...rest, info, pv, ...(driving !== undefined ? { driving } : {}) }
+          ws.serializeAttachment(att satisfies Attachment)
+        }
         const version = room.sessionVersionOf(peer)
         const pauseOrSessionChanged = room.pausedOf(peer) !== Boolean(att.paused) || (version >= 0 && version !== att.sv)
         if (pauseOrSessionChanged && now - (this.pauseWrittenAt.get(ws) ?? 0) >= ATTACHMENT_PAUSE_MS) {
@@ -1795,7 +1814,7 @@ export class RoomDO {
       const att = ws.deserializeAttachment() as Attachment | null
       const socketChannel = attachmentChannel(att)
       if (att) room.setPlayersTodayKey(this.peer(ws), readPlayersTodayDigest(att.pt), att.auto === true)
-      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel, att.page, { alpineRelief4: att.alpineRelief4 === true, terrainRevision: att.terrainRevision })
+      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel, att.page, { alpineRelief4: att.alpineRelief4 === true, terrainRevision: att.terrainRevision }, att.driving)
       else room.connect(this.peer(ws), socketChannel)
     }
     this.room = room
