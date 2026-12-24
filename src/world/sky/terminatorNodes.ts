@@ -581,9 +581,14 @@ class TerminatorSunLightNode extends DirectionalLightNode {
  * summed: this light, and the sky's reflection with it, so a sea in the planet's night does not
  * mirror the camera's day. With the gate off the share is 1 and it is three's HemisphereLight.
  */
-export class TerminatorSkyLight extends HemisphereLight {}
+export class TerminatorSkyLight extends HemisphereLight {
+  /** Share of the sun reaching the surface being drawn (terrainShade.ts landSunlightHere), when the land casts shadows. */
+  landSunlight: ThreeNode | null = null
+}
 /** Hue of the light under a cave's roof, which has come off its stone. */
 export const CAVE_LIGHT_HUE = [1.04, 1, 0.94] as const
+/** What ground in a hill's shadow sends back up of the sky light it still gets: its mean albedo. */
+const SHADED_GROUND = 0.28
 class TerminatorSkyLightNode extends HemisphereLightNode {
   static get type() { return 'TerminatorSkyLightNode' }
   private readonly dirVal = new Vector3(0, 1, 0)
@@ -602,17 +607,24 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
   }
   override setup(builder: NodeBuilder) {
     // Going in at a doorway of the hill's own rock (#819), light has come off stone and not straight from
-    // the sky or the open country: it keeps its strength and eases to the hue of light off stone. Over the
-    // whole way in: a tall brow looks at the sky for metres past its door, and turning warm there in one
-    // stride drew a pale ring round the mouth of every shaded cave. On the hill, nothing.
+    // the sky or the open country: it keeps its strength and eases to the hue of light off stone. It eases
+    // over the whole way in, since a tall brow looks at the sky for metres past its door. On the hill, nothing.
     const self = this as unknown as { colorNode: N; groundColorNode: N }, sky = self.colorNode, country = self.groundColorNode
     caveAccessHere(builder, litWorld(builder))
     const cave = accessByBuilder.get(builder)
     if (cave?.own && cave.threshold && !(builder.material as { userData?: { caveRock?: boolean } }).userData?.caveRock) {
       const deep = cave.own.mul(smoothstep(3, 12, cave.threshold)).mul(0.9)
+      // The light from below is sunlit country's. Before a mouth in its hill's shadow the ground has no sun to
+      // send back, and a brow leaning out over it glowed the green of a meadow in full day: a pale ring round
+      // every shaded cave. There the ground returns its share of the sky instead. A hill's face looks up and
+      // hardly sees it, so this comes in over the last metres before the door.
+      const sunlit = (self as unknown as { light: TerminatorSkyLight | null }).light?.landSunlight as N
+      const below = sunlit
+        ? mix(country, sky.mul(SHADED_GROUND), cave.own.mul(smoothstep(-THRESHOLD_OUTSIDE, -4, cave.threshold)).mul(float(1).sub(sunlit)))
+        : country
       const offStone = (light: N): N => mix(light, vec3(CAVE_LIGHT_HUE[0], CAVE_LIGHT_HUE[1], CAVE_LIGHT_HUE[2]).mul(light.dot(vec3(0.2126, 0.7152, 0.0722))), deep)
       self.colorNode = offStone(sky)
-      self.groundColorNode = offStone(country)
+      self.groundColorNode = offStone(below)
     }
     ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
     self.colorNode = sky
