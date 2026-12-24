@@ -275,10 +275,12 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     const q = best.pts.length / 4 - 1
     const qu = best.shape[5 * q], qv = best.shape[5 * q + 1], qin = best.shape[5 * q + 2], qout = best.shape[5 * q + 3]
     const qShift = Math.max(0, best.pts[4 * q + 3] - T.lip) + (qin - qout) / 2
-    const cx = lx + qu * qShift, cz = lz + qv * qShift, cr = Math.max(cell, (qin + qout) / 2 - cell)
-    let landed = false
-    for (let dz = -cr; dz <= cr && !landed; dz += cell) for (let dx = -cr; dx <= cr && !landed; dx += cell) {
-      if (dx * dx + dz * dz <= cr * cr && local[cellOf(cx + dx, cz + dz)]) landed = true
+    const mx = lx + qu * qShift, mz = lz + qv * qShift, cr = Math.max(cell, (qin + qout) / 2 - cell)
+    // The landing kept is the reached cell nearest the middle (the record's point is driven to, #820 goats).
+    let landed = false, cx = mx, cz = mz, best2 = Infinity
+    for (let dz = -cr; dz <= cr; dz += cell) for (let dx = -cr; dx <= cr; dx += cell) {
+      const d2 = dx * dx + dz * dz
+      if (d2 <= cr * cr && d2 < best2 && local[cellOf(mx + dx, mz + dz)]) { landed = true; best2 = d2; cx = mx + dx; cz = mz + dz }
     }
     const opened: number[] = []
     for (let dj = 0; dj <= box.h; dj++) for (let di = 0; di <= box.w; di++) {
@@ -298,7 +300,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       const shift = Math.max(0, best.pts[p + 3] - T.lip) + (hin - hout) / 2
       path[p] += ux * shift; path[p + 1] += uz * shift; path[p + 3] = (hin + hout) / 2
     }
-    traverses.push({ path, x0: s.x, z0: s.z, x: lx, z: lz, y: best.pts[best.pts.length - 2], end: best.end })
+    traverses.push({ path, x0: s.x, z0: s.z, x: cx, z: cz, y: best.pts[best.pts.length - 2], end: best.end })
   }
   if (traverses.length === placedBefore) break
   }
@@ -417,7 +419,14 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       // The floor rises by the grade over the ground the step really covered: the pull shortens a step by up to
       // 1.5 m, and a floor raised by the full step then climbed at up to 0.32, past the Buggy's 0.249, so the
       // flood stopped a few points up the tread and the landing was undone as unreached.
-      floor = oFloor + grade * Math.min(T.step, Math.hypot(x - ox, z - oz))
+      // ...and over the step of the floor's middle: it lies about half the width inside the contour, and round a
+      // horn (a cone, contours 30 m across) that inner line is a fifth shorter, so a floor graded on the trace
+      // climbed at 0.29 in the middle and the flood never got along it.
+      const off = Math.max(0, w / 2 - T.lip)
+      const g3 = gradient(x, z)
+      const nux = g3.s > 0.05 ? g3.x / g3.s : ux, nuz = g3.s > 0.05 ? g3.z / g3.s : uz
+      const mid = Math.hypot(x + nux * off - ox - ux * off, z + nuz * off - oz - uz * off)
+      floor = oFloor + grade * Math.min(T.step, Math.hypot(x - ox, z - oz), mid)
     }
     return fail('long')
   }
