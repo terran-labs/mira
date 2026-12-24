@@ -33,7 +33,7 @@ import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial
 import { createSeaIceCollider, raiseSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
 import { LeadKeeper } from './leadKeeper'
 import { LEAD_WATER_EPS, NO_SEA_LEVEL, leadEdgeAt, leadWallTiles, shelfGeometry, iceTopAt, type LeadPlan } from './seaLeads'
-import { activeFloeView, activeFloes } from './floes/mount'
+import { activeFloeView, activeFloes, floeArrival } from './floes/mount'
 import type { FloeView } from './floes/Floes'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
@@ -2250,6 +2250,11 @@ export class ProceduralTerrain implements Terrain {
    * one does and nowhere round it is fit to start on.
    */
   meetStart(animal: string, floats = false): MeetStart | MeetRefusal | undefined {
+    // A place and not an animal (MEET_PLACES): the widest ice floe (#1019).
+    if (animal === 'floe') {
+      const on = this.iceTop > -Infinity ? floeArrival() : null
+      return on ? { position: new THREE.Vector3(on.x, on.y, on.z), heading: on.heading, animal: on } : undefined
+    }
     if (meetAtVent(animal)) {
       // On the surface straight above the first vent: its animals are on the bed, and the way to them is down.
       const site = this.thermalVentSites()[0]
