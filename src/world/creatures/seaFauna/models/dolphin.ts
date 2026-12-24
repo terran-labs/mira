@@ -18,7 +18,7 @@ const ink = color(0x192e43), cape = color(0x364d65), silver = color(0x99b6c5), p
 
 // The mouth turns upwards beneath the eye. Follow it with a whole row of
 // vertices so the very fine dark line survives the taper into the beak.
-const mouth = (x: number) => -.39 + .26*smooth(x,.51,.68) + .06*smooth(x,.76,.85)
+const mouth = (x: number) => -.36 - .15*smooth(x,.5,.61) + .37*smooth(x,.61,.679) + .1*smooth(x,.745,.85)
 
 function spinner(mark: number): Paint {
   return (p, top) => {
@@ -91,8 +91,10 @@ export function dolphinSkin(ctx: Coat, j: DolphinJoints) {
     for (let i = 0; i < position.count; i++) {
       const x = position.getX(i) - .494, y = position.getY(i) + .018
       const z = position.getZ(i), rim = smooth(Math.hypot(x/.018,y/.012),.67,1)
-      const tint = mix(ink,silver,.42*rim)
-      if (rim > 0) color.setXYZ(i,tint.r,tint.g,tint.b)
+      const lid = smooth(y,.002,.008)
+      const tint = mix(ink,silver,.42*rim + .31*lid)
+      if (rim > 0 || lid > 0) color.setXYZ(i,tint.r,tint.g,tint.b)
+      position.setY(i,position.getY(i) - .002*lid)
       const nz = normal.getZ(i)*Math.sign(z)
       normal.setXY(i,normal.getX(i)+.26*nz,normal.getY(i)-.21*nz)
       position.setZ(i,z + Math.sign(z)*(-.26*x+.21*y+.002*rim))
