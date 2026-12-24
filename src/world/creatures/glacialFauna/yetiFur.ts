@@ -32,6 +32,10 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   const leg = (p: THREE.Vector3) => brow ? 0 : (1 - smooth(Math.abs(p.z) / girth, .44, .515))
     * smooth(p.y - .24 * p.x, .085, .265) * (1 - smooth(p.y, .76, 1.08))
     * (.5 + .5 * smooth(p.x, -.17, .12))
+  // Redistribute the carrier's fixed number of locks onto the outside of
+  // the elbow. The shoulder below the band keeps shorter, overlapping fur.
+  const arm = (p: THREE.Vector3) => fit.pack && !brow ? smooth(Math.abs(p.z) / girth, .55, .73)
+    * smooth(p.y, wrist + .25, wrist + .56) * (1 - smooth(p.y, shoulder - .29, shoulder + .075)) : 0
   // No hair below the wrists, on the soles, or reaching across the eyes.
   // The brow is in skull space. The rest of the skin is in the root's frame.
   const coat = (x: number, y: number, z: number) => {
@@ -72,7 +76,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
     length, root: 1, tip: 1.31,
     thick(p) {
       const density = coat(p.x, p.y, p.z)
-      return density > .08 ? density * (1 + .86 * leg(p)) : 0
+      return density > .08 ? density * (1 + .86 * leg(p) + 1.18 * arm(p)) : 0
     },
     under(p, uv, n, shade, level) {
       const { x, y, z } = p
@@ -102,9 +106,10 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         .19 * (random() - .5) + .36 * crown * n.z + .65 * part * Math.tanh(9 * p.z))
       along.addScaledVector(n, -along.dot(n)).normalize()
       const len = length * Math.max(.08, coat(p.x, p.y, p.z)) * (.55 + .67 * random()) * (1 - .31 * crown)
-      const guard = leg(p)
+      const guard = leg(p) + .7 * arm(p)
+      const cap = fit.pack && !brow ? smooth(Math.abs(p.z) / girth, .56, .75) * smooth(p.y, shoulder - .32, shoulder) : 0
       hair.spread = width * (hair.level ? 1.83 : nearWidth) * (1 + .65 * guard)
-      hair.flare = .31 * crown
+      hair.flare = .31 * crown * (1 - cap)
       hair.lift = 1.04 + .39 * guard
       hair.shade.x *= .88
       hair.shade.z *= 1.055
@@ -112,7 +117,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         trail.push(next, Math.min(.105, len * .78) * smooth(Math.abs(p.z) / girth, .5, .58))
       }
       next++
-      return len * (1 + .24 * guard)
+      return len * (1 + .24 * guard - .26 * cap)
     },
   })
   return (surface: THREE.BufferGeometry, level: number) => {

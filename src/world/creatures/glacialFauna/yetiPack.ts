@@ -213,9 +213,11 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
       meshes.forEach((m, i) => { m.visible = i === level })
       const empty = smooth(down, .32, .52)
       const delayed = 2 * PI * stride - PI / 2
-      load.rotation.set(.044 * pace * sin(delayed), .082 * pace * Math.cos(delayed), .068 * empty)
+      // The upper roll settles inward against the shoulder blades as the
+      // seat loses its depth. Both ends remain stitched into the straps.
+      load.rotation.set(.044 * pace * sin(delayed), .082 * pace * Math.cos(delayed), -.155 * empty)
       load.position.y = .09 - .042 * empty + .013 * pace * sin(2 * delayed)
-      load.scale.set(1 - .64 * empty, 1 - .18 * empty, 1 - .14 * empty)
+      load.scale.set(1 - .79 * empty, 1 - .18 * empty, 1 - .14 * empty)
       b.seat.position.set(offset, -.002, 0).applyQuaternion(load.quaternion).add(load.position)
       b.seat.quaternion.copy(load.quaternion)
     },
