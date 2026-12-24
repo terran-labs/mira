@@ -477,6 +477,12 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
         dx = px * c - pz * sn; dz = px * sn + pz * c
         why.steered = (why.steered ?? 0) + 1
       }
+      // The tread's cross-profile lies square to where it heads, on the uphill side: profiled along the fall
+      // line instead, a climb turning up a face's easing top stood its own inner wall across its way (the test
+      // massif's climbs all reached the alp and none could be driven onto it).
+      let nx = -dz, nz = dx
+      if (nx * ux + nz * uz < 0) { nx = -nx; nz = -nz }
+      shape[shape.length - 5] = nx; shape[shape.length - 4] = nz
       px = dx; pz = dz
       const ox = x, oz = z, oFloor = floor
       x += dx * T.step; z += dz * T.step
