@@ -28,8 +28,8 @@ const SHELF_PAD_CLEAR = 90
 /**
  * Granite shelves (#820), the last pass to carve the ground, just before the forest: roads, rivers,
  * lakes, caves and structures are all in place, so nothing cuts a shelf afterwards and the shelves
- * keep clear of all of them. Fresh Alpine worlds only (terrain.alpineShelves, stamped at creation),
- * so a saved world keeps its ground.
+ * keep clear of all of them. Every revision 2 Alpine world, saved or new: better ground carries no link
+ * row (#1054). terrain.alpineShelves defaults on and is kept only to turn the pass off while tuning.
  *
  * Cost: it runs in the terrain worker during world entry and freezes no frame. Measured 23 December
  * 2026 on the M5 (Apple M5 Max, Node 24, shared and busy at the time), shelves and goat ledges

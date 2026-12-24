@@ -45,14 +45,15 @@ import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { markRange } from '../../fx/updateRanges'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
-import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
 import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, setTint, unit } from './flora'
-import { lavaSurfaceAt } from './lava'
+import { lavaSurfaceAt, riverStripAt } from './lava'
+import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
 import { KIND_VOLCANIC } from './settings'
-import { waterRiverLines } from '../water/falls'
+import { RIVER_WIDEN, waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
 import { hash2, phash2, pperlin, smoothstep, subSeed } from './noise'
 import { ZONE_WIND, zoneTop } from './elevationZones'
@@ -617,7 +618,13 @@ class Batch {
 
   constructor(shape: THREE.BufferGeometry, readonly room: number, material: THREE.Material) {
     const count = room
-    const g = shape as THREE.InstancedBufferGeometry
+    // The batch's own geometry over the shape's vertices. Two layers may draw one shape (the ferns
+    // on the bank and at the waterline): written on the shape itself, one layer's plants and count
+    // replaced the other's, and the ferns blinked out and back as the player drove (#1007).
+    const g = new THREE.InstancedBufferGeometry()
+    g.name = shape.name
+    g.setIndex(shape.index)
+    for (const [name, attribute] of Object.entries(shape.attributes)) g.setAttribute(name, attribute)
     g.instanceCount = 0
     this.geometry = g
     this.originArr = new Float32Array(count * 3)
@@ -2142,6 +2149,20 @@ class Layer {
     // right down to `body.elevation + dryMargin` (+0.05 m for edge, +0.16 m for sward/grass) with zero submersion.
     const waterMargin = this.multiLake ? dryMargin : 0.3
     if (this.hasNearLava && lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - waterMargin) return false
+    // Keep every planted species back from damp gravel, including flowers and scatter.
+    if (this.nearRivers.length && rivers && data.settings.kind !== KIND_VOLCANIC && !this.spec.motes) {
+      for (let i = 0; i < rivers.length; i++) {
+        const { width, bounds } = data.lava.rivers[i]
+        const near = width * 0.5 + RIVER_MARGIN, half = near + RIVER_WIDEN
+        // The image of this spot nearest the river: its bank may lie across the world's seam.
+        const rx = nearestImage(wx, (bounds.minX + bounds.maxX) * 0.5, worldSize)
+        const rz = nearestImage(wz, (bounds.minZ + bounds.maxZ) * 0.5, worldSize)
+        if (rx < bounds.minX - half || rx > bounds.maxX + half || rz < bounds.minZ - half || rz > bounds.maxZ + half) continue
+        if (riverStripAt(rivers[i], near, rx, rz) >= y - BANK_RISE) return false
+        // The water may run on to the bank of a wider channel: nothing grows on ground under it.
+        if (riverStripAt(rivers[i], half, rx, rz) >= y + 0.1) return false
+      }
+    }
     // The hot margin beside lava grows nothing (issue 401, lavaBanks.ts): its edge is ragged over
     // a few metres and thinned plant by plant, so the bare ground has no drawn outline.
     // (Motes are the embers in the air there: they stay.)
