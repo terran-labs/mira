@@ -834,6 +834,8 @@ export class GameAudio implements System {
     this.music!.gain.setTargetAtTime(this.musicLevel() * duck, now, time)
     this.effects!.gain.setTargetAtTime(effectsVolume.value * duck, now, time)
     this.engineBus?.gain.setTargetAtTime(duck, now, time)
+    // Gameplay cues dip; interface cues have their own bus and stay at full level.
+    this.cueBus?.gain.setTargetAtTime(cuesVolume.value * duck, now, time)
     this.ambientBus?.gain.setTargetAtTime(duck, now, time)
     this.worldBus!.gain.setTargetAtTime(worldVolume.value * duck, now, time)
     this.remoteBus!.gain.setTargetAtTime(remoteVolume.value * duck, now, time)
@@ -862,7 +864,7 @@ export class GameAudio implements System {
     this.effects!.gain.setTargetAtTime(effectsVolume.value * duck, now, 0.03)
     this.engineBus?.gain.setTargetAtTime(duck, now, 0.03)
     this.ambientBus?.gain.setTargetAtTime(duck, now, 0.03)
-    this.cueBus!.gain.setTargetAtTime(cuesVolume.value,now,.03)
+    this.cueBus!.gain.setTargetAtTime(cuesVolume.value * duck,now,.03)
     this.uiCueBus!.gain.setTargetAtTime(cuesVolume.value,now,.03)
     this.worldBus!.gain.setTargetAtTime(worldVolume.value * duck,now,.03)
     this.remoteBus!.gain.setTargetAtTime(remoteVolume.value * duck,now,.03)
@@ -1228,7 +1230,9 @@ export class GameAudio implements System {
     // Gear cues have several independently-shaped envelopes. Trim the completed one-shot,
     // rather than changing the splash's size or only one of a thunderclap's peaks.
     const trim = external ? this.context.createGain() : undefined
-    if (trim && external) { trim.gain.value = volume; trim.connect(external.filter) }
+    // A cue on the atmospheric filter takes the speech dip in its own trim, as it starts: the
+    // filter also carries buses that are already dipped, so it is never dipped as a whole.
+    if (trim && external) { trim.gain.value = volume * this.duck(); trim.connect(external.filter) }
     const bus = trim ?? (!position && UI_CUES.has(cue) ? (this.uiCueBus ?? this.cueBus!) : this.cueBus!)
     const out = position ? this.output(position, bus) : { node: bus, dispose() {} }
     let stop:()=>void
@@ -1457,7 +1461,7 @@ export class GameAudio implements System {
         const hull = v === this.local ? this.worldOut : remote
         if (air && hull && this.engine) {
           jump.lastJumpAt = now
-          const stop = synthHoverJump(this.context, air, hull, this.engine.noise, () => this.cueStops.delete(stop), effectsVolume.value)
+          const stop = synthHoverJump(this.context, air, hull, this.engine.noise, () => this.cueStops.delete(stop), effectsVolume.value * (v === this.local ? this.duck() : 1))
           this.cueStops.add(stop)
         }
       }
@@ -1681,7 +1685,7 @@ export class GameAudio implements System {
       cav.enclosure *= caveAir; cav.hasCrystals *= caveAir
     } else { cav.enclosure = 0; cav.scale = 0; cav.hasCrystals = 0 }
     const windAtten = cavernWindAttenuation(cav.enclosure)
-    const reverbWet = this.cavernAcoustics?.update(cav.enclosure, cav.scale, cav.hasCrystals, this.enabled && submerged <= 0, worldVolume.value, now) ?? 0
+    const reverbWet = this.cavernAcoustics?.update(cav.enclosure, cav.scale, cav.hasCrystals, this.enabled && submerged <= 0, worldVolume.value * this.duck(), now) ?? 0
     // The reef is on the listener's side of the surface low-pass. Keep its crackle audible.
     const volume = underwaterAmbience.value * worldVolume.value
     let ventProx = 0
