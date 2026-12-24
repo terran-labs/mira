@@ -1380,7 +1380,7 @@ export class Room {
   /** Re-attach a peer that was already joined before the process hibernated. No broadcast. */
   adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown,
     wasInVoice = false, state?: string | null, channel = this.worldChannel, page?: string | null,
-    caps?: { alpineRelief4?: boolean; terrainRevision?: number }, driving?: boolean): void {
+    caps?: { alpineRelief4?: boolean; terrainRevision?: number }, driving?: boolean, infoCurrent = false): void {
     this.peerChannels.set(peer, channel)
     // After hibernation the room is restored from storage first, which holds a place for
     // everyone on its roster, and then the sockets that are still connected are adopted. A
@@ -1403,15 +1403,20 @@ export class Room {
       }
       held.droppedAt = undefined
       // The socket's copy is written with the very message that changed it; the roster only at
-      // the room's next save. What the player set themselves comes from the socket (#946).
-      held.info.kind = cleanKind(info.kind) ?? held.info.kind
-      const heldVcfg = vcfgOf(info.vcfg).vcfg
-      if (heldVcfg) held.info.vcfg = heldVcfg; else delete held.info.vcfg
-      held.info.colors = cleanColors(info.colors) ?? held.info.colors
-      const heldTrim = cleanTrim(info.trim)
-      if (heldTrim) held.info.trim = heldTrim; else delete held.info.trim
-      if (this.nameAllowed(info.name, held.info.role)) held.info.name = info.name
-      if (info.play === false) held.info.play = false; else delete held.info.play
+      // the room's next save. What the player set themselves comes from the socket (#946), but
+      // only from a socket known to be kept current (`infoCurrent`: its attachment carries a
+      // profile version). One written before that was kept is as old as the hello, and must
+      // not undo a vehicle swap the roster saved.
+      if (infoCurrent) {
+        held.info.kind = cleanKind(info.kind) ?? held.info.kind
+        const heldVcfg = vcfgOf(info.vcfg).vcfg
+        if (heldVcfg) held.info.vcfg = heldVcfg; else delete held.info.vcfg
+        held.info.colors = cleanColors(info.colors) ?? held.info.colors
+        const heldTrim = cleanTrim(info.trim)
+        if (heldTrim) held.info.trim = heldTrim; else delete held.info.trim
+        if (this.nameAllowed(info.name, held.info.role)) held.info.name = info.name
+        if (info.play === false) held.info.play = false; else delete held.info.play
+      }
       if (driving !== undefined) { held.raceDriving = driving; held.inLobby = !driving }
       const kept = cleanSession(session)
       if (kept) held.session = kept

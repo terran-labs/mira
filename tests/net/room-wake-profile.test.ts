@@ -96,6 +96,30 @@ describe('a room woken from sleep with sockets open', () => {
     expect(silent.drivingOf(b)).toBeUndefined()
   })
 
+  it('a socket kept before profiles were tracked cannot undo a vehicle swap the roster saved', () => {
+    let now = 1_000_000
+    const peer = (): Peer => ({ send() {}, close() {} })
+    const before = new Room('wake-old-socket', { now: () => now })
+    const a = peer()
+    before.connect(a); before.receive(a, hello('A', { resume: 'a'.repeat(32) }))
+    const atHello = structuredClone(before.info(a)!)
+    before.receive(a, JSON.stringify({ type: 'profile', kind: 'jet' }))
+    const saved = structuredClone(before.snapshot())
+    now += 2000
+    // A wake inside the hold: the roster says jet, the old socket's copy still says buggy.
+    const old = new Room('wake-old-socket', { now: () => now })
+    old.restore(structuredClone(saved))
+    const p1 = peer()
+    old.adopt(p1, atHello, 'a'.repeat(32))
+    expect(old.info(p1)!.kind).toBe('jet')
+    // A socket kept current is the newer word and does win over the roster.
+    const current = new Room('wake-old-socket', { now: () => now })
+    current.restore(structuredClone(saved))
+    const p2 = peer()
+    current.adopt(p2, { ...atHello, kind: 'tank' }, 'a'.repeat(32), false, undefined, false, null, undefined, null, undefined, undefined, true)
+    expect(current.info(p2)!.kind).toBe('tank')
+  })
+
   it('rewrites what a socket keeps only when the profile changes, not on every state', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     let clock = 7_000_000
