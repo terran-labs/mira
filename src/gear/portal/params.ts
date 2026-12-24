@@ -30,6 +30,15 @@ export const portalRange = defineParam<number>({
 })
 
 /**
+ * How far the tool reaches from its muzzle, metres, for a value of `portal.range`. The client aims
+ * with it and the room checks placements against it, so the two cannot drift apart.
+ */
+export function portalReach(range: number): number {
+  const { min = 20, max = 400 } = portalRange.def
+  return Math.max(min, Math.min(max, range))
+}
+
+/**
  * Whether this player's gear offers the gateway gun (#1038). Off by default on the owner's word,
  * 24 December 2026. Personal on purpose: the room's `portal.allowed` closes every pair and refuses
  * every placement when it is off, while this one only takes the tool out of this player's hands
