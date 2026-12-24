@@ -23,7 +23,9 @@ export interface GuidePage {
   readonly fact: string
   /** Which generated outline to draw (silhouettes.ts). */
   readonly shape: string
-  /** Registry ids that open this page. An id ending in `:n` matches on the part before it. */
+  /** Registry ids that open this page. An id ending in `:n` matches on the part before it.
+   *  The sky and drylands pages list a species id first and the older per-animal ids after it,
+   *  so the page opens on either side of those families' id change. */
   readonly ids: readonly string[]
 }
 
@@ -96,25 +98,25 @@ export const GUIDE_GROUPS: readonly GuideGroup[] = [
     title: 'Alpine sky',
     pages: [
       {
-        key: 'golden-eagle', name: 'Golden eagle', shape: 'eagle', ids: ['Golden eagle', 'Golden eagle mate'],
+        key: 'golden-eagle', name: 'Golden eagle', shape: 'eagle', ids: ['alpine-golden-eagle', 'Golden eagle', 'Golden eagle mate'],
         doing: 'Circling the warm air off the granite with its mate, then crossing the valley in long swoops.',
         // https://www.allaboutbirds.org/guide/Golden_Eagle/lifehistory
         fact: 'A golden eagle\'s sky-dance can be up to twenty steep dives and upward swoops in a row, with a few wingbeats at the top of each.',
       },
       {
-        key: 'red-tailed-hawk', name: 'Red-tailed hawk', shape: 'hawk', ids: ['Red-tailed hawk'],
+        key: 'red-tailed-hawk', name: 'Red-tailed hawk', shape: 'hawk', ids: ['alpine-red-tailed-hawk', 'Red-tailed hawk'],
         doing: 'Working low over the open ground, and stopping to hang still on the wind.',
         // https://www.nps.gov/cabr/learn/nature/red-tailed-hawk.htm
         fact: 'The wild scream that films give to eagles is nearly always the call of a red-tailed hawk.',
       },
       {
-        key: 'peregrine', name: 'Peregrine falcon', shape: 'falcon', ids: ['Peregrine'],
+        key: 'peregrine', name: 'Peregrine falcon', shape: 'falcon', ids: ['alpine-peregrine', 'Peregrine'],
         doing: 'Climbing high and diving through empty air for the speed of it.',
         // https://www.livescience.com/fastest-flying-animal
         fact: 'In a dive, called a stoop, a peregrine can reach about 200 miles an hour, faster than any other animal.',
       },
       {
-        key: 'raven', name: 'Raven', shape: 'raven', ids: ['Raven', 'Raven second', 'Raven third'],
+        key: 'raven', name: 'Raven', shape: 'raven', ids: ['alpine-raven', 'Raven', 'Raven second', 'Raven third'],
         doing: 'Going about in a gang of three between favourite seats, rolling over in the air for no reason.',
         // https://tucsonbirds.org/?p=20342
         fact: 'Ravens barrel roll, somersault and fly upside down, sometimes for as far as half a mile.',
@@ -256,25 +258,25 @@ export const GUIDE_GROUPS: readonly GuideGroup[] = [
     title: 'Drylands',
     pages: [
       {
-        key: 'prairie-dog', name: 'Prairie dog', shape: 'prairieDog', ids: ['sentinel', 'west', 'east'],
+        key: 'prairie-dog', name: 'Prairie dog', shape: 'prairieDog', ids: ['dryland-prairie-dog', 'sentinel', 'west', 'east'],
         doing: 'Standing watch on its mound, or popping up to see what the neighbours are looking at.',
         // https://pmc.ncbi.nlm.nih.gov/articles/PMC3896008
         fact: 'When one prairie dog throws itself upright with a yip its neighbours copy it, and the jump-yip travels through the town like a stadium wave.',
       },
       {
-        key: 'burrowing-owl', name: 'Burrowing owl', shape: 'owl', ids: ['owl'],
+        key: 'burrowing-owl', name: 'Burrowing owl', shape: 'owl', ids: ['dryland-burrowing-owl', 'owl'],
         doing: 'Standing at a burrow among the prairie dogs, bobbing for a better look.',
         // https://cpw.state.co.us/species/burrowing-owl
         fact: 'Burrowing owls are out in daylight and nest underground, in burrows that prairie dogs dug.',
       },
       {
-        key: 'fennec-fox', name: 'Fennec fox', shape: 'fennec', ids: ['fox'],
+        key: 'fennec-fox', name: 'Fennec fox', shape: 'fennec', ids: ['dryland-fennec-fox', 'fox'],
         doing: 'Padding over the sand with its ears turned to whatever is going on.',
         // https://nationalzoo.si.edu/animals/fennec-fox
         fact: 'A fennec fox\'s ears can be six inches long, and it uses them to listen for what is moving under the sand.',
       },
       {
-        key: 'jerboa', name: 'Jerboa', shape: 'jerboa', ids: ['jerboa'],
+        key: 'jerboa', name: 'Jerboa', shape: 'jerboa', ids: ['dryland-jerboa', 'jerboa'],
         doing: 'Hopping about the sand on two long legs, tail streaming behind.',
         // https://en.wikipedia.org/wiki/Jerboa
         fact: 'A jerboa uses its long tail to balance as it hops, and as a prop when it sits upright.',
