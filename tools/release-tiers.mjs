@@ -433,7 +433,7 @@ function registerCleanup() {
   }
 }
 
-function runCommand(cmd, args, { cwd = REPO_ROOT, env = {}, stream = false, timeoutMs = 0 } = {}) {
+export function runCommand(cmd, args, { cwd = REPO_ROOT, env = {}, stream = false, timeoutMs = 0 } = {}) {
   registerCleanup()
   return new Promise((done) => {
     const t0 = Date.now()
@@ -593,18 +593,26 @@ async function runWithLatencyProxy(target, fn, { rtt = 150, jitter = 30 } = {}) 
 async function runCaveDriveReportForCommit(commit, frozenId, timeoutMs) {
   const args = ['tsx', 'tools/cave-drive-report.ts']
   if (!commit || gitHeadCommit(REPO_ROOT) === commit) return runCommand('npx', args, { timeoutMs })
+  // These git calls are synchronous: while one runs, no timer in this process can fire, so each
+  // carries its own limit. A tier stopped part way through leaves its checkout registered with its
+  // folder gone; prune clears such entries (and only those) before a new one is added.
+  spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'prune'], { stdio: 'ignore', timeout: GIT_STEP_TIMEOUT_MS })
   const wtRoot = mkdtempSync(`/tmp/mira-tier-cave-${frozenId}-`)
   const wtDir = join(wtRoot, 'checkout')
   try {
-    const add = spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'add', '--detach', wtDir, commit], { encoding: 'utf8' })
+    const add = spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'add', '--detach', wtDir, commit], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
+    if (add.error) throw new Error(`git worktree add did not finish for ${commit}: ${add.error.message}`)
     if (add.status !== 0) throw new Error(`git worktree add failed for ${commit}: ${add.stderr}`)
     symlinkSync(join(REPO_ROOT, 'node_modules'), join(wtDir, 'node_modules'))
     return await runCommand('npx', args, { cwd: wtDir, timeoutMs })
   } finally {
-    spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'remove', '--force', wtDir], { stdio: 'ignore' })
+    spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'remove', '--force', wtDir], { stdio: 'ignore', timeout: GIT_STEP_TIMEOUT_MS })
     rmSync(wtRoot, { recursive: true, force: true })
   }
 }
+
+/** Limit on each synchronous git step of the report's checkout (ms). */
+const GIT_STEP_TIMEOUT_MS = 60_000
 
 /**
  * Seconds the cave drive report may take before it is stopped and reported as unfinished. The
@@ -620,8 +628,9 @@ export const CAVE_REPORT_TIMEOUT_S = 900
 export async function runCaveDriveReport(run, timeoutS = CAVE_REPORT_TIMEOUT_S, graceMs = 10_000) {
   const name = 'cave-drive-report', t0 = Date.now()
   let timer
-  // The command has its own limit and stops its process; this second limit covers a run that
-  // never returns at all, such as a checkout step that hangs, `graceMs` after the first.
+  // The command has its own limit and stops its process. This second limit, `graceMs` later,
+  // covers a run whose promise never settles. It cannot cover a synchronous step that hangs,
+  // because no timer fires while one runs: the checkout's git steps carry their own limits.
   const limit = new Promise((done) => { timer = setTimeout(() => done({ timedOut: true }), timeoutS * 1000 + graceMs) })
   try {
     const res = await Promise.race([Promise.resolve().then(() => run(timeoutS * 1000)), limit])

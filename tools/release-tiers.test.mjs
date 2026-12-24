@@ -11,6 +11,7 @@ import {
   parseCaveDriveReport,
   finishProductionTier,
   runCaveDriveReport,
+  runCommand,
   TIER_TIMEOUT_DEFAULTS,
   failureExcerpt,
   formatSummary,
@@ -380,4 +381,16 @@ test('a cave report that never returns is given up on at its limit', async () =>
   const entry = await runCaveDriveReport(never, 0.05, 0) // a 50 ms limit and no grace
   assert.equal(entry.counted, 'did not finish')
   assert.ok(Date.now() - t0 < 2000)
+})
+
+test('a command given a time limit is stopped at it and says so', async () => {
+  const t0 = Date.now()
+  const res = await runCommand('sleep', ['30'], { timeoutMs: 200 })
+  assert.equal(res.timedOut, true)
+  assert.notEqual(res.exitCode, 0)
+  assert.ok(Date.now() - t0 < 5000, 'the sleeping command was not stopped')
+  // Without a limit a command runs to its end and is not marked.
+  const quick = await runCommand('true', [])
+  assert.equal(quick.timedOut, false)
+  assert.equal(quick.exitCode, 0)
 })

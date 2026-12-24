@@ -27,7 +27,9 @@ shared heavy slots, not the unit suite, were what made releases slow.
   before promoting: a vehicle stopped short of a mouth, or the report could not run, or it did
   not finish inside its time limit (900 s, `MIRA_CAVE_REPORT_TIMEOUT_S`). It never fails the
   tier, the tier's receipt is written before it starts, and it is skipped when the tier is run
-  with `--only`.
+  with `--only`. If a tier is stopped while the report runs, its temporary checkout under `/tmp`
+  can stay listed by `git worktree list`; the next report run prunes it, and `git worktree prune`
+  does the same by hand.
 
 A long production-tier job sets its own heavy time limit, and its report counts result lines.
 `tools/release-tiers.mjs` runs these tiers directly, refuses short heavy timeouts on
