@@ -22,6 +22,7 @@ import {
   LOOK_DESERT,
 } from '../../src/world/terrain/biomeFlora/BiomeFloraSystem'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
+import { lodLevelMesh } from '../../src/world/lod/lodInstances'
 import { buildDesertVariants } from '../../src/world/terrain/biomeFlora/biomeFloraForest'
 import { desertAtlas } from '../../src/world/terrain/biomeFlora/biomeFloraAtlas'
 import { buildDesertFloraLayout } from '../../src/world/terrain/biomeFlora/desertLayout'
@@ -115,8 +116,8 @@ describe('Live Desert procedural vegetation (#802)', () => {
         for (const key of ['position', 'normal', 'color', 'sap', 'uv']) {
           expect(geo.getAttribute(key).array.every(Number.isFinite)).toBe(true)
         }
-        const inst = new THREE.InstancedMesh(geo, mat, 1)
-        inst.setColorAt(0, new THREE.Color())
+        // As drawn: the hand-over between levels takes a buffer of its own (#1015).
+        const inst = lodLevelMesh(geo, mat, 1, v.species).mesh
         expect(countVertexBuffers(inst).count).toBeLessThanOrEqual(WEBGPU_MAX_VERTEX_BUFFERS)
         inst.dispose()
         geo.dispose()
