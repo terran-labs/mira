@@ -181,7 +181,7 @@ test('describeAutoProbe names what each Auto step built, and never reads an inco
   says(all, { start: { mobile: false } }, 'the page did not run the phone profile')
   says(all, { start: { webgpu: false } }, 'the run fell back to WebGL 2')
   says(all, { webgpuAtEnd: false }, 'the run fell back to WebGL 2')
-  says(all, { errors: ['boom'] }, 'page errors: boom')
+  says(all, { errors: ['boom'] }, 'errors on the page: boom')
   says([{ ...quiet, frames: 0 }, ...all.slice(1)], {}, '1 of 5 steps drew no frame')
   // What an incomplete run did build is still named.
   assert.match(describeAutoProbe(run([edge]), 0), /Cinematic to High \| built groundcover-merged/)

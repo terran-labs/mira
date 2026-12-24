@@ -247,7 +247,7 @@ export function describeAutoProbe(output, exitCode) {
     took('up', 3, 4) ? '' : `High to Cinematic was never taken${refused.includes(4) ? ', the game refused it' : ''}`,
     ...['hot', 'very hot'].map((act) => steps.some((s) => s.act === act && s.to < s.from) ? '' : `the ${act} step changed no level`),
     undrawn ? `${undrawn} of ${steps.length} steps drew no frame` : '',
-    errors.length ? `page errors: ${errors.join(' | ')}` : '',
+    errors.length ? `errors on the page: ${errors.join(' | ')}` : '',
   ].filter(Boolean)
   const name = (s) => {
     const heat = s.act.includes('hot') ? `${s.act}: ` : ''

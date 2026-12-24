@@ -204,6 +204,7 @@ async function autoPass() {
   })
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
   // Saved settings, not ?gfx=: a level in the address is pinned, and Auto then never crosses a level.
   await page.addInitScript(() => {
     localStorage.setItem('mira.quality.v2', JSON.stringify({ level: 4, auto: true, pinned: false, overrides: {} }))
@@ -233,7 +234,7 @@ async function autoPass() {
   const refused = []
   const step = async (act, settleMs) => {
     const took = await page.evaluate(async (act) => {
-      const { game } = window.mira, q = game.quality, g = q.governor, from = g.level, frames = game.frames
+      const { game } = window.mira, q = game.quality, g = q.governor, from = g.level, frames = game.performance.draws
       window.__gap = 0
       if (act === 'hot' || act === 'very hot') window.dispatchEvent(new CustomEvent('mira:thermal', { detail: { status: act === 'hot' ? 3 : 4 } }))
       else {
@@ -255,7 +256,8 @@ async function autoPass() {
     const saw = await page.evaluate(() => {
       const { game } = window.mira, { built, cover } = window.__step
       window.__step = { built: [], cover: false }
-      return { to: game.quality.governor.level, frames: game.frames, built: [...new Set(built)], cover, gapMs: window.__gap }
+      // Draws, not turns of the loop: after a lost device the loop goes on and draws nothing.
+      return { to: game.quality.governor.level, frames: game.performance.draws, built: [...new Set(built)], cover, gapMs: window.__gap }
     })
     steps.push({ act, ...took, ...saw, frames: saw.frames - took.frames })
     return true
