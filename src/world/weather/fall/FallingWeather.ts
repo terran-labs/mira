@@ -23,7 +23,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, abs, attribute, cameraPosition, cross, dot, float, floor, fract, ivec2, length, max, min, mix, normalize, positionGeometry,
+  Fn, If, abs, attribute, cameraPosition, cross, dot, float, floor, fract, int, ivec2, length, max, min, mix, normalize, positionGeometry,
   renderGroup, select, sin, smoothstep, step, time, uniform, uv, vec3, vec4,
 } from 'three/tsl'
 import { worldSeed } from '../../../../shared/params'
@@ -307,7 +307,7 @@ export class FallingWeather implements System {
       If(waterFieldParams.x.greaterThan(0.5), () => {
         const res = waterFieldParams.y
         const cell = min(floor(fract(xz.mul(waterFieldParams.z).add(0.5)).mul(res)), res.sub(1)).toVar()
-        const said = waterFieldTex.load(ivec2(cell.x, cell.y)).x.toVar()
+        const said = waterFieldTex.load(ivec2(int(cell.x), int(cell.y))).x.toVar()
         level.assign(select(said.greaterThan(FIELD_DRY / 2), said.sub(select(said.greaterThan(FIELD_SEA_OFFSET / 2), float(FIELD_SEA_OFFSET), float(0))), dry))
       })
       return level
