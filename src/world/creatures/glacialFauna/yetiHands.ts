@@ -6,6 +6,7 @@ import { smooth } from '../worldFauna/sculpt'
 import type { LegSpec } from '../plan'
 import type { YetiLook } from './yeti'
 import type { YetiSkeleton } from './yetiSkeleton'
+import type { YetiCue } from './yetiLife'
 
 const V = THREE.Vector3
 const at = new V(), fingers = new V(), palm = new V(), pole = new V()
@@ -48,6 +49,31 @@ export function hold(b: YetiSkeleton, arm: Arm, goal: THREE.Vector3, facing: THR
 export function pressSnow(t: number, look: YetiLook) {
   const phase = t % 12
   return smooth(phase, 1, 2.4) * (1 - smooth(phase, 3.6, 4.8)) * smooth(look.sit, .86, 1) * (1 - look.huddle)
+}
+
+const shoulder = new V(), chest = new V(), frame = new THREE.Quaternion()
+
+/** Map an adult's palm displacement from the shoulder to each walker's
+ * own reach. The ordinary knee pose remains underneath a fading gesture. */
+export function campHands(b: YetiSkeleton, cue: YetiCue) {
+  if (!cue.left.weight && !cue.right.weight) return
+  placeOf(b.chest, b.root, chest, frame)
+  const reach = b.spec.upper / .64
+  for (const arm of b.arms) {
+    const { s } = arm, hand = s > 0 ? cue.right : cue.left
+    if (!(hand.weight > 0)) continue
+    placeOf(arm.upper, b.chest, shoulder)
+    at.set(hand.x, hand.y - .14, hand.z - s*.62).multiplyScalar(reach).add(shoulder)
+      .applyQuaternion(frame).add(chest)
+    palm.set(hand.palm.x, hand.palm.y, hand.palm.z).normalize()
+    // The fingers point up on the open sign, forward near the fire.
+    fingers.set(-.52, -1, s*.18)
+    fingers.addScaledVector(palm, -palm.dot(fingers))
+    padTurn(fingers, palm, turn).premultiply(frame)
+    pole.set(-.19, -.85, s*.92).applyQuaternion(frame)
+    hold(b, arm, at, turn, pole, Math.min(1, hand.weight))
+    arm.fingers.rotation.z *= 1 - .88 * hand.weight
+  }
 }
 
 /** The footfall solver points the knee forward. Sitting brings the heel

@@ -12,6 +12,7 @@ import { makePack, type YetiPack } from './yetiPack'
 import { combYeti } from './yetiFur'
 import { yetiMotion } from './yetiPose'
 import type { YetiAge } from './yetiSpecies'
+import type { YetiCue } from './yetiLife'
 
 export const YETI_LOOK_COUNT = 3
 
@@ -96,6 +97,8 @@ export interface YetiLook {
   meet?: number
   /** A seated child exploring the snow. */
   pat?: boolean
+  /** Already eased by time seated at the fire. Absent away from camp. */
+  cue?: YetiCue
 }
 
 export const yetiLookAtRest = (): YetiLook => ({ alert: 0, turn: 0, pace: 0, stride: 0, sit: 0, play: 0, wave: 0, tilt: 0, huddle: 0, carry: 0 })
@@ -302,7 +305,18 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
     [.183, -.192, 0, .128, .253], [.178, -.223, 0, .104, .19], [.17, -.229, 0, .083, .149], [.154, -.233, 0, .065, .08]],
   (p, h, f) => mix(look.face, look.faceLight, smooth(h, -.08, .87)*(.42+.5*(1-smooth(p.y, -.18, .03))+.12*Math.abs(f))),
   { rings: 16, nearRings: ctx.mobile ? 26 : 32, steps: 2 })
-  skin.tube([[.297, -.126, -.135, .003], [.31, -.149, -.096, .008], [.317, -.163, -.05, .009],
+  // Give the dark smile a fixed upper edge and let the lower edge travel
+  // with the jaw. Keep both corners together as the mouth opens.
+  skin.over({
+    ...jawSkin,
+    weigh(p, amount, shares) {
+      const across = Math.abs(p.z) / (.135 * build.head)
+      const depth = -.097 + .041 * across * across - (p.y - atJaw.y) / build.head
+      const lower = smooth(depth, -.006, .006) * (1 - smooth(across, .56, 1))
+      shares.set(skull, amount * (1 - lower))
+      shares.set(jaw, amount * lower)
+    },
+  }).tube([[.297, -.126, -.135, .003], [.31, -.149, -.096, .008], [.317, -.163, -.05, .009],
     [.319, -.167, 0, .009], [.317, -.163, .05, .009], [.31, -.149, .096, .008], [.297, -.126, .135, .003]], 0x341e1c, 8, 2)
   wet.oval([.313, -.093, 0], [.029, .028, .058], 0x322322, 0, 10)
   const ruff = new Sculpt(ctx, skull, 'Hood', false, back)

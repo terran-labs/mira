@@ -67,6 +67,7 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: { stoop: nu
     const lowerChild = v.lower ?? 0, glance = v.glance ?? 0
     const fold = 4 * sit * (1 - sit)
     const press = v.pat ? pressSnow(t, v) : 0
+    const cue = v.cue
     const idle = (1-v.alert)*(1-pace)*(1-huddle)*(1-press)
     const scan = (lag: number) => .39*Math.tanh(2.2*sin((t-lag)*.31+.49*sin(.43*(t-lag))))*idle
     const meet = v.meet ?? 0
@@ -81,10 +82,11 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: { stoop: nu
     b.pelvis.position.set(0, -.125*bounce-.012*pace, .038*sway)
     b.pelvis.rotation.set(.036*sway, .062*twist, 0)
     b.spine.spread(-.28*lowerChild-.14*twist+.17*look('chest', .33)+.48*play*sin(t*1.25),
-      -.069*pace-.37*fold-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press-.34*lowerChild, .052*sway+.27*press+.25*lowerChild)
+      -.069*pace-.37*fold-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press-.34*lowerChild - (cue?.lean ?? 0),
+      .052*sway+.27*press+.25*lowerChild + (cue?.sway ?? 0))
     b.chest.position.y = (.34 + .011 * breath) * build.tall
-    const pitch = -.04-.35*press+.46*glance-.17*fold-.14*huddle-.036*build.stoop+.075*v.alert+.031*pace*sin(2*step)-.57*meet
-    const roll = .28*v.tilt+.11*glance+.11*play*sin(2.1*t)
+    const pitch = -.04-.35*press+.46*glance-.17*fold-.14*huddle-.036*build.stoop+.075*v.alert+.031*pace*sin(2*step)-.57*meet - (cue?.nod ?? 0)
+    const roll = .28*v.tilt+.11*glance+.11*play*sin(2.1*t) + (cue?.tilt ?? 0)
     b.cervical.spread(.47*look('neck', .17), pitch-.12*huddle, -.05*sway+.3*roll)
     placeOf(b.chest, b.root, at, frame)
     wanted.setFromEuler(angles.set(roll, lerp(look('head', .065), -1.17*glance, Math.abs(glance)), pitch-.33*huddle,'YZX')).premultiply(frame.invert())
@@ -97,7 +99,8 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: { stoop: nu
     const blink = near ? (1-watching)*smooth(cos(t*1.07+.31*sin(.63*t)), .988, .9998) : 0
     b.lids.position.x = .25 - .057 * (1 - blink)
     b.lids.rotation.z = -1.61 * blink - .16 * huddle * (1 - blink)
-    b.jaw.rotation.z = near ? .075*v.alert-.055*play*(.5+.5*sin(t*2.9))-.009*(1+breath) : 0
+    const opening = clamp(cue?.voiceOpen ?? 0, 0, 1)
+    b.jaw.rotation.z = (near ? .075*v.alert-.055*play*(.5+.5*sin(t*2.9))-.009*(1+breath) : 0) - .22 * opening
     for (const [i, limb] of b.arms.entries()) {
       const { s, clavicle, upper, lower, foot, thumb, fingers } = limb
       const hello = s > 0 ? wave : 0

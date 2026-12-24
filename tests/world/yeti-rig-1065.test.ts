@@ -8,7 +8,8 @@ import { joint, materials, randomStream } from '../../src/world/creatures/worldF
 import { newCreaturePose, settlePose, standPose } from '../../src/world/creatures/pose'
 import { applyCreaturePose, applyCreatureLegs, trunkHeight } from '../../src/world/creatures/rig'
 import { carryPose, ride } from '../../src/world/creatures/glacialFauna/yetiCarry'
-import { foldKnees, palmPad, restHands } from '../../src/world/creatures/glacialFauna/yetiHands'
+import { campHands, foldKnees, palmPad, restHands } from '../../src/world/creatures/glacialFauna/yetiHands'
+import { cueFor, newYetiCue } from '../../src/world/creatures/glacialFauna/yetiLife'
 import { followGaze } from '../../src/world/creatures/gaze'
 
 const baby = { ...YETI_RIDER, age: 'baby' as const, spec: { ...YETI_RIDER, side: 0, lag: 0 } }
@@ -28,6 +29,37 @@ function model(mobile = false, detail = 1, index = 1, variant = 0, shorn = false
 }
 
 describe('Yeti skin', () => {
+  it('articulates a sign from the chest at each age and releases it when the cue clears', () => {
+    const p = new THREE.Vector3()
+    for (const index of [0, 1, 3, 4]) {
+      const { y, top, dispose } = model(false, 1, index)
+      try {
+        const b = y.bones, arm = b.arms.find(a => a.s > 0)!
+        const look = { ...yetiLookAtRest(), sit: 1, cue: newYetiCue() }
+        const act = () => {
+          y.animate(1, look)
+          campHands(b, look.cue)
+          top.updateMatrixWorld(true)
+          return b.chest.worldToLocal(arm.foot.localToWorld(palmPad(b, p))).clone()
+        }
+        const rest = act(), shut = b.jaw.rotation.z
+        const hand = look.cue.right
+        hand.x = .68; hand.y = .29; hand.z = .53
+        hand.palm.x = hand.weight = look.cue.voiceOpen = 1
+        look.cue.lean = .1
+        const raised = act()
+        const target = b.chest.worldToLocal(arm.upper.getWorldPosition(p))
+          .addScaledVector(new THREE.Vector3(hand.x, hand.y - .14, hand.z - .62), b.spec.upper / .64)
+        expect(raised.distanceTo(target)).toBeLessThan(.015)
+        expect(b.jaw.rotation.z).toBeLessThan(shut)
+        // Reuse the same output on the next frame, away from the fire.
+        cueFor(index, 2, look.cue, { hour: 21, settled: 0 })
+        expect(act().distanceTo(rest)).toBeLessThan(1e-5)
+        expect(b.jaw.rotation.z).toBe(shut)
+      } finally { dispose() }
+    }
+  })
+
   it('keeps the surface attached to real bones through every distance switch', () => {
     for (const [i] of family.entries()) {
       const { meshes, y, batch, dispose } = model(i % 2 === 0, i % 3, i, i % 3)

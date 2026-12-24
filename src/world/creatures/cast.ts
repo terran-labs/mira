@@ -14,6 +14,7 @@ import type { TerrainData } from '../terrain/generate'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
 import type { GoatBands } from './worldFauna/goatHabitat'
 import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
+import { YETI_CAMP_FAMILY } from '../yetiCamp'
 import { ALPINE_SKY_FAMILY } from './skyFauna/alpineSky'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
 import { ICE_FAMILY } from './iceFauna'
@@ -44,12 +45,15 @@ export interface CastMember {
 export interface CastFamily {
   readonly id: string
   matches(data: Pick<TerrainData, 'settings'>): boolean
-  create(ctx: WorldFaunaContext): CastMember
+  create(ctx: WorldFaunaContext, mounted?: { glacial?: GlacialResidentsHandle }): CastMember
 }
 
 /** Every family, in mount order. A new family adds its import above and one entry here. */
 export const CAST: readonly CastFamily[] = [
-  ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, ALPINE_SKY_FAMILY, TROPIC_SEA_FAMILY, DESERT_SEA_FAMILY, MIRE_SEA_FAMILY, BADLANDS_SEA_FAMILY,
+  ALPINE_FAUNA_RECIPE,
+  // Mount the family first so the hearth shares its gathering plan and paused room clock.
+  GLACIAL_RESIDENTS_RECIPE, YETI_CAMP_FAMILY,
+  ALPINE_SKY_FAMILY, TROPIC_SEA_FAMILY, DESERT_SEA_FAMILY, MIRE_SEA_FAMILY, BADLANDS_SEA_FAMILY,
   ICE_FAMILY, VOLCANIC_CAST, OBSIDIAN_CAST, DRYLANDS_CAST, MIRE_CAST, ALPINE_BIG_CAST, ARES_CAST,
   { id: 'waft', matches: MIRE_CAST.matches, create: createGardener },
 ]
@@ -85,7 +89,7 @@ export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
     const family = cast[i]
     if (!family.matches(ctx.data)) continue
     try {
-      const member = family.create(ctx)
+      const member = family.create(ctx, { glacial })
       members.push(member)
       ids.push(family.id)
       if (family === ALPINE_FAUNA_RECIPE) alpine = member as WorldFaunaHandle
