@@ -2126,7 +2126,10 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       if (maskW <= 0) continue
 
       const x = i * cell - half
-      let pad = 1
+      // `pad`: how far the new ground has taken over from the old, out from a pad's clearing or the
+      // kept disc. `padCut` is the same over a shorter distance, for drawn valley floors that lie
+      // under the old ground: see below.
+      let pad = 1, padCut = 1
       for (let m = 0; m < padCount; m++) {
         const dz2 = padDz2[m]
         if (dz2 >= ease2) continue
@@ -2134,8 +2137,11 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         dx -= size * Math.round(dx * invSize)
         const d2 = dx * dx + dz2
         if (d2 < ease2) {
-          const p = smoothstep(padClear, ease, Math.sqrt(d2))
+          const d = Math.sqrt(d2)
+          const p = smoothstep(padClear, ease, d)
           if (p < pad) pad = p
+          const c = smoothstep(padClear, padClear + 30, d)
+          if (c < padCut) padCut = c
         }
       }
       if (pad <= 0) continue
@@ -2147,8 +2153,11 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         const d2 = dx * dx + dz2
         if (d2 < keepOuter2[m]) {
           const r = keeps[m].radius
-          const p = smoothstep(r, r + 80, Math.sqrt(d2))
+          const d = Math.sqrt(d2)
+          const p = smoothstep(r, r + 80, d)
           if (p < pad) pad = p
+          const c = smoothstep(r, r + 30, d)
+          if (c < padCut) padCut = c
         }
       }
       if (pad <= 0) continue
@@ -2158,7 +2167,10 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       const posRel = relU > 0 ? relU : 0
       const ground = baseUp ? valeLevel + baseUp[u] : floorUp[u]
       let carved = ground + posRel + T.detail * fineRelief * smoothstep(4, 40, relU)
-      const weight = baseUp ? pad : pad * smoothstep(1, 10, peak) * maskW
+      // A drawn valley floor under the old ground takes over within 30 m. Over the full 80 m the old
+      // crags that stood against the meadow were left half their height in a ring round the pad:
+      // a bank across the mouth of every valley (seed 349433, pictured close, nothing over 15 m reached).
+      const weight = baseUp ? (carved < original ? padCut : pad) : pad * smoothstep(1, 10, peak) * maskW
       if (weight <= 0) continue
       if (ledges) carved = ledges.shape(i, j, ground, carved, reliefUp, original, weight)
       heights[k] = Math.fround(original + (carved - original) * weight)
