@@ -729,27 +729,51 @@ export class TerrainOutcroppings implements System {
     this.stats.drawCalls = activeDraws
   }
 
-  /** One mesh per distinct material for covered shader precompile, including the shared talus material. */
-  *precompileMeshes(): Iterable<THREE.Mesh> {
-    if (this.talus) for (const mesh of this.talus.precompileMeshes()) {
-      yield mesh
-      break
+  /**
+   * Before a covered draw: give every batch with nothing in view one piece to draw (#1045).
+   *
+   * three shares one shader graph between instanced meshes only while the geometry's attributes
+   * and the instance matrix fit in eight vertex buffers (Instance.js, canReferenceInstanceData).
+   * The cliff shell carries eight attributes of its own, so each distance batch builds a graph of
+   * its own for the picture and for every sun shadow cascade the first time it is drawn. A batch
+   * with no instance is not drawn at all. The farthest batch is empty at most entries, and was
+   * first drawn, and built, when the camera next saw a distant wall: the production probe caught
+   * it at a vehicle switch. The knob shell's four batches (#1033) are on the same layout and are
+   * covered the same way. The next update() compacts the batches to what is really in view.
+   */
+  prepareCoveredDraw(): void {
+    this.talus?.prepareCovered()
+    this.knobScree?.prepareCovered()
+    let first: TerrainOutcropping | undefined, firstKnob: TerrainOutcropping | undefined
+    for (const batch of this.batches) for (const it of batch.items) {
+      first ??= it
+      if (it.variant) firstKnob ??= it
     }
-    // The knob scree's material is its own (it carries the weathering).
-    if (this.knobScree) for (const mesh of this.knobScree.precompileMeshes()) {
-      yield mesh
-      break
-    }
-    const seen = new Set<THREE.Material>()
-    for (let i = 0; i < this.batches.length; i++) {
-      const m = this.batches[i].mesh
-      const mat = m.material as THREE.Material
-      // Index 4 is the variant shell's first level (#1033): same material, its own geometry.
-      if (!seen.has(mat) || i === 4) {
-        seen.add(mat)
-        yield m
+    for (let index = 0; index < this.batches.length; index++) {
+      const batch = this.batches[index]
+      const mesh = batch.mesh
+      if (mesh.count > 0) continue
+      // A cliff batch draws any site of its shell, so the world's first serves it (a knob for the
+      // knob shell's batches, which follow the walls' four); other recipes draw their own list.
+      const it = this.cliffView ? (index >= 4 ? firstKnob ?? first : first) : batch.items[0]
+      if (!it) continue
+      this.writeInstanceMatrix(mesh, 0, it, it.x, it.z)
+      mesh.count = 1
+      mesh.instanceMatrix.needsUpdate = true
+      for (const name of ['cliffTile', 'cliffMorph', 'cliffGround', 'cliffDip']) {
+        const attribute = mesh.geometry.getAttribute(name)
+        if (attribute) attribute.needsUpdate = true
       }
     }
+    this.cullDirty = true
+  }
+
+  /** Every batch, talus level and knob scree level for covered shader precompile: each cliff batch has shader graphs of its own. */
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (this.talus) yield* this.talus.precompileMeshes()
+    // The knob scree's material is its own (it carries the weathering).
+    if (this.knobScree) yield* this.knobScree.precompileMeshes()
+    for (const batch of this.batches) yield batch.mesh
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
