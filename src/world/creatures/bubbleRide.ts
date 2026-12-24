@@ -183,8 +183,10 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     // On foot, in good time and no faster than that takes; at its briskest walk when an easy one would be late.
     going = Math.min(spot.push > .15 + 1.1 * pace * time ? brisk : pace, Math.max(.4 * pace, 1.3 * spot.push / Math.max(.05, time)))
     // Carried only when that would leave it in the way of the vehicle itself: never just to make room for another goat.
-    const slow = speed < CREEP
-    late = goat.field && moving && ((!slow || time < LAST) && flank - side * beside > (slow ? BRUSH : SNUG) + 1.1 * brisk * time || poorFooting(tx, tz))
+    const slow = speed < CREEP, short = flank - side * beside - (slow ? BRUSH : SNUG), nowhere = poorFooting(tx, tz)
+    late = goat.field && moving && short > 0 && ((!slow || time < LAST) && short > 1.1 * brisk * time || nowhere)
+    // One the vehicle would clear as it is stays where it stands sooner than step onto ground that will not hold it.
+    if (nowhere && short <= 0 && !ride.carried) { tx = ride.x; tz = ride.z }
     top = slow ? GENTLY : OUT
     ride.id = v.id; ride.side = side; ride.hx = hx; ride.hz = hz
   }

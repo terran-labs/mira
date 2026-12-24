@@ -115,7 +115,8 @@ function follow(member: CreatureMember, ground: CreatureGround, from: number, to
     }
     for (let i = 0; i < UNDER.length; i++) {
       creatureHip(now, belly, i, hip)
-      if (hip.y < ground(hip.x, hip.z)) throw Error(`Belly in the rock, ${at}`)
+      // Its coat is deeper than this. What shows is a belly that has gone into the rock.
+      if (hip.y < ground(hip.x, hip.z) - .02) throw Error(`Belly in the rock, ${at}`)
     }
     const swap = old; old = now; now = swap; carried = ahead
   }
@@ -214,6 +215,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
         if (gap < NEAR && stood && step && !step.leg.still && step.leg.move > 0 && step.leg !== trip?.back) throw Error(`Set off ${gap.toFixed(1)} m from it, ${label}, ${(t - meet).toFixed(1)} s`)
         stood = !step
       })
+      for (const { returned } of made) expect(Number.isFinite(returned.x + returned.z + returned.hx + returned.hz), `${label}, comes back to somewhere`).toBe(true)
       for (const { home, far } of made) expect(Math.hypot(far.x - home.x, far.z - home.z), `${label}, metres it went on the vehicle's account`).toBeLessThan(.3)
     }
     expect(Math.min(...Object.values(doing)), JSON.stringify(doing)).toBeGreaterThan(0)
@@ -378,6 +380,54 @@ it('are never lifted by a vehicle going past them, at any speed: only by one tha
     }
     expect(lifted, `lifted by one going past at ${speed} m/s`).toBe(false)
     expect(moved, `made room at ${speed} m/s`).toBeGreaterThan(.2)
+  }
+})
+
+it('stand still at the edge of a drop for a vehicle that would clear them, whoever steps up beside them', () => {
+  // The inner goat is in the way and makes room toward its neighbour, who is clear of the vehicle with a cliff at its heels.
+  const radius = MOUNTAIN_GOAT.radius, places = [1, 2.2], cliff = 2.7
+  // With a neighbour, and on its own where the vehicle would only brush it.
+  for (const alone of [false, true]) for (const speed of [1, 1.6, 3, 5, 9]) {
+    const at = alone ? [1.9] : places, last = at.length - 1
+    const rides = at.map(newBubbleRide), poses = at.map(() => newCreaturePose(4))
+    let lifted = false, furthest = 0
+    for (let k = 0; k < 24 / FRAME; k++) {
+      const band = at.map((place, i) => ({ x: rides[i].x, z: place + rides[i].z, radius }))
+      for (const [i, place] of at.entries()) {
+        Object.assign(poses[i], { x: 0, z: place })
+        stepBubbleRide(rides[i], poses[i], { radius, scale: 1, ahead: 2.4, pace: 1, least: .5, field: true, band, self: i },
+          [{ id: 7, x: speed * (k * FRAME - 12), y: 0, z: 0, vx: speed, vz: 0, hull: 2 }], FRAME, (a, b) => b - a, (_, dz) => place + dz > cliff ? -20 : 0)
+      }
+      lifted ||= rides[last].lift > 0
+      furthest = Math.max(furthest, at[last] + rides[last].z)
+    }
+    const label = `${alone ? 'alone' : 'the outer of two'} at ${speed} m/s`
+    expect(lifted, `lifted, ${label}`).toBe(false)
+    expect(furthest, `metres out, with the drop at ${cliff}, ${label}`).toBeLessThan(cliff - .2)
+  }
+})
+
+it('on a ledge no wider than the vehicle go up the hill, and never set a hoof over the drop', () => {
+  // The vehicle keeps to the middle of three metres of ledge, with rock above it and nothing below.
+  const { radius } = MOUNTAIN_GOAT, edge = -1.5, height = (z: number) => z < edge ? -20 : z > 1.5 ? 1.2 * (z - 1.5) : 0
+  for (const place of [-.6, 0, .6]) for (const speed of [1, 1.6, 3, 5, 9]) {
+    const ride = newBubbleRide(), pose = newCreaturePose(4), label = `a goat ${place} m off the middle, a vehicle at ${speed} m/s`
+    let through = Infinity, outermost = Infinity, side = 0, fastest = 0
+    for (let k = 0; k < 24 / FRAME; k++) {
+      const x = speed * (k * FRAME - 12), was = { x: ride.x, z: ride.z }, afoot = !ride.lift
+      Object.assign(pose, { x: 0, z: place })
+      stepBubbleRide(ride, pose, { radius, scale: 1, ahead: 2.4, pace: 1, least: .5, field: true },
+        [{ id: 7, x, y: 0, z: 0, vx: speed, vz: 0, hull: 2 }], FRAME, (a, b) => b - a, (_, dz) => height(place + dz) - height(place))
+      if (!ride.lift) outermost = Math.min(outermost, place + ride.z)
+      if (afoot && !ride.lift) fastest = Math.max(fastest, Math.hypot(ride.x - was.x, ride.z - was.z) / FRAME)
+      if (Math.abs(x) < 1.8) { through = Math.min(through, Math.abs(place + ride.z)); side = Math.sign(place + ride.z) }
+    }
+    expect(through, `metres off its line, ${label}`).toBeGreaterThan(1.1)
+    expect(outermost, `the furthest out it stood, with the drop at ${edge}, ${label}`).toBeGreaterThan(edge)
+    expect(fastest, `m/s on foot, ${label}`).toBeLessThan(2.05)
+    // One below the middle has time to cross in front of a slow vehicle, and none in front of a quick one.
+    if (place >= 0 || speed <= 1.6) expect(side, `the side it went to, ${label}`).toBe(1)
+    expect(Math.hypot(ride.x, ride.z) + ride.lift, `back in its place, ${label}`).toBeLessThan(.02)
   }
 })
 
