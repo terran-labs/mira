@@ -177,7 +177,7 @@ export function obsidianPlantSites(
     const seed = hash2(Math.floor(cx), Math.floor(cz), data.seed) | 0
     const before = sites.length
     const fill = (n: number, kind: ObsidianKind, long: number, wide: number, lo: number, hi: number) => {
-      for (let i = 0, got = 0; i < n * 4 && got < n; i++) {
+      for (let i = 0, got = 0; i < n * 9 && got < n; i++) {
         const p = scatter(cx, cz, ux, uz, long, wide, seed)
         const roll = random()
         if (place(p.x, p.z, kind, lo + (hi - lo) * roll * (0.4 + 0.6 * roll))) got++
@@ -191,7 +191,7 @@ export function obsidianPlantSites(
     }
     if (kind === 'reeds') {
       // Five stems to a root, so three to eight roots make a stand of 15 to 40.
-      fill(3 + Math.floor(5.99 * big), 'reed', 2.8 + 1.8 * big, 1.7 + 0.9 * big, 0.6, 1.2)
+      fill(3 + Math.floor(5.99 * big), 'reed', 2.6 + 1.6 * big, 1.6 + 0.9 * big, 0.6, 1.2)
       fill(1 + Math.floor(3 * random()), 'fern', 7.5, 5.5, 0.75, 1.15)
     } else if (kind === 'globes') {
       fill(4 + Math.floor(5.99 * big), 'globe', 6.5 + 2.5 * big, 4 + 2 * big, 0.55, 1.5)
@@ -206,6 +206,15 @@ export function obsidianPlantSites(
     for (let i = 0; i < cushions * 5; i++) {
       const p = scatter(cx, cz, ux, uz, 4.6 + 2 * big, 2.9 + 1.3 * big, seed)
       let mx = p.x, mz = p.z
+      const last = sites[sites.length - 1], step = 0.3 + 0.75 * random()
+      if (i % 3 && last.kind === 'moss') {
+        // Up against the last cushion, so they run together into one mat.
+        const a = random() * 2 - 1, b = random() * 2 - 1, d = Math.sqrt(a * a + b * b)
+        if (d < 0.05) continue
+        const gap = last.radius + step + 0.06
+        place(last.x + a / d * gap, last.z + b / d * gap, 'moss', step)
+        continue
+      }
       const q = scatter(cx, cz, ux, uz, 4.6 + 2 * big, 2.9 + 1.3 * big, seed)
       if (ground(q.x, q.z) < ground(mx, mz)) { mx = q.x; mz = q.z }
       place(mx, mz, 'moss', i < cushions * 1.5 ? 0.75 + 0.7 * random() : 0.3 + 0.4 * random())

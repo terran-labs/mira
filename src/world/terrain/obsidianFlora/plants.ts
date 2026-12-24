@@ -117,7 +117,7 @@ function stem(s: Shape, sides: number, rows: readonly number[], path: (t: number
  * along the crown and none stands out from it.
  */
 function globe(s: Shape, tier: Tier, R: number, high: number, random: () => number, full: number) {
-  const n = Math.round([132, 58, 26][tier] * full), rows = [5, 3, 2][tier], across = tier === 2 ? 1 : 2
+  const n = Math.round([132, 64, 30][tier] * full), rows = [5, 3, 2][tier], across = tier === 2 ? 1 : 2
   const width = R * [0.066, 0.098, 0.165][tier] / Math.sqrt(full)
   const middle = v3(0, high, 0)
   const outward = (p: V) => p.clone().sub(middle).add(v3(0, 0.1 * R, 0))
@@ -155,31 +155,31 @@ function spire(s: Shape, tier: Tier, random: () => number) {
     t => 0.06 * (1 - t) ** 0.7 + 0.012, t => ({ tint: mixInk(0x7b858c, 0x5b3157, t * 1.8), sway: 0.3 * t * t, silver: 0.4 * (1 - t) }))
   const FROM = 0.2
   /** How far the flowers stand from the stem, `f` of the way up the head: loose low down, close at the tip. */
-  const swell = (f: number) => 0.022 + 0.205 * sin(PI * Math.min(1, 0.16 + 0.84 * f)) ** 0.62 * (1 - 0.45 * f)
+  const swell = (f: number) => 0.016 + 0.235 * sin(PI * (0.13 + 0.87 * f)) ** 0.7 * (1 - 0.5 * f)
   const wayUp = (f: number) => FROM + (1 - FROM) * f
   // The head's own body, seen between the flowers as shade.
   s.patch([9, 8, 7][tier], [10, 9, 9][tier], (u, f) => {
     const a = u * TAU, c = path(wayUp(f)), bump = sin(a * 3 + f * 23) * cos(a * 2 - f * 31)
-    const r = swell(f) * (tier === 2 ? 1.12 + 0.2 * bump : 0.84) * (f <= 0 || f >= 1 ? 0.15 : 1)
+    const r = swell(f) * (tier === 2 ? 1.14 + 0.24 * bump : 0.84) * (f <= 0 || f >= 1 ? 0.15 : 1)
     const lit = tier === 2 ? 0.5 + 0.35 * bump : 0.16
     return { p: c.add(v3(cos(a) * r, 0, sin(a) * r)), tint: mixInk(0x561547, 0xc45a9c, lit), sway: 0.3 * wayUp(f) ** 2, soft: 0.4 }
   }, p => v3(p.x - 0.08, 0.1, p.z), 0.45, true)
   if (tier === 2) return
   // Full, ruffled heads, their petals curling back to the stem, so the spire is one soft mass.
-  const n = tier ? 54 : 118, nu = tier ? 5 : 10, nv = tier ? 1 : 2
+  const n = tier ? 62 : 136, nu = tier ? 5 : 10, nv = tier ? 1 : 2
   for (let i = 0; i < n; i++) {
-    const f = 1 - Math.sqrt(1 - (i + 0.5) / n * 0.985), a = i * GOLDEN + 0.5 * random(), t = wayUp(f)
-    const size = (tier ? 0.145 : 0.112) * (1 - 0.62 * f) * (0.8 + 0.4 * random())
+    const f = 0.985 * (1 - (1 - (i + 0.5) / n) ** 0.72), a = i * GOLDEN + 0.5 * random(), t = wayUp(f)
+    const size = (tier ? 0.15 : 0.118) * (1 - 0.74 * f) * (0.72 + 0.56 * random())
     const face = v3(cos(a), 0.05 - 0.55 * (1 - f) * random(), sin(a)).normalize()
     const side = face.clone().cross(UP).normalize(), top = side.clone().cross(face)
-    const at = path(t).addScaledVector(v3(cos(a), 0, sin(a)), swell(f) * (0.84 + 0.12 * random()))
+    const at = path(t).addScaledVector(v3(cos(a), 0, sin(a)), swell(f) * (0.8 + 0.34 * random()))
     const shade = random(), spin = random() * TAU
     s.patch(nu, nv, (u, v) => {
       const b = u * TAU, petal = 0.5 + 0.5 * cos(b * 5 + spin), r = size * v * (tier ? 1 : 0.8 + 0.3 * petal)
       return {
         p: at.clone().addScaledVector(side, cos(b) * r).addScaledVector(top, sin(b) * r)
           .addScaledVector(face, size * (0.5 * (1 - v * v) - 0.1 * v * (tier ? 0 : 1 - petal))),
-        tint: v < 0.2 ? mixInk(0xe08a5c, 0xe9a9a0, shade) : mixInk(0x8e1d66, 0xe67fbb, 0.18 + 0.5 * shade * v + 0.3 * f),
+        tint: v < 0.2 ? mixInk(0xb8447f, 0xe0a08c, shade * (1 - f) * (tier ? 0.4 : 1)) : mixInk(0x8e1d66, 0xe67fbb, 0.1 + 0.62 * shade * v + 0.12 * (1 - f)),
         sway: 0.3 * t * t, soft: 0.6 * v,
       }
     }, p => p.clone().sub(at).addScaledVector(face, size * 0.6).add(v3(0, size * 0.2, 0)), 0.45, true)
@@ -275,7 +275,7 @@ function moss(s: Shape, tier: Tier, random: () => number) {
     return h
   }
   s.patch([40, 22, 12][tier], [12, 7, 4][tier], (u, v) => {
-    const a = u * TAU, rim = 0.83 + 0.1 * sin(2 * a + 1) + 0.06 * sin(5 * a + 2.2)
+    const a = u * TAU, rim = 0.92 + 0.045 * sin(2 * a + 1) + 0.03 * sin(5 * a + 2.2)
     const x = cos(a) * rim * v, z = sin(a) * rim * v, bump = lumps(x, z)
     const y = (0.12 + bump) * (1 - v * v) ** 1.15 + 0.02 - 0.1 * v ** 8
     const top = Math.min(1, bump / 0.17)
