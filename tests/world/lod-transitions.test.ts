@@ -22,6 +22,7 @@ import '../../src/world/terrain/mireFlora/grove'
 import '../../src/world/terrain/fireFlora/FireFlora'
 import '../../src/world/terrain/ArchipelagoFerns'
 import '../../src/world/terrain/SucculentGroves'
+import '../../src/world/terrain/LavaBankRocks'
 
 const FRAME = 1 / 60
 

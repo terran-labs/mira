@@ -1654,7 +1654,7 @@ export class Volcanics implements System {
     if (this.banksWanted) {
       // A setting turned on in play (the first time): plant then.
       this.makeBankDress()
-      if (cam) this.bankRocks?.update(cam.x, cam.z)
+      if (this.camera) this.bankRocks?.update(dt, this.camera)
       if (this.camera) this.bankEmbers?.update(dt, this.banks.current, this.camera, dim, bankLightNow(), this.wind)
     }
     this.ambient.update(dt, level, dim, this.wind, lavaSeaLive ? liquidWaves(LAVA_BODY) : null, lavaSeaLive)
