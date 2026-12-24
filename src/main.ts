@@ -37,7 +37,7 @@ import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { buildModeEnabled } from '../shared/previewParams'
 import { BuildMode } from './build/BuildMode'
-import { WAY_CELL, WAY_REACH, WayOut, climbOf } from './build/wayOut'
+import { STAND, WAY_CELL, WAY_REACH, WayOut, climbOf } from './build/wayOut'
 import { landInPlay } from './build/landStore'
 import { pathsInPlay } from './build/pathStore'
 import { groundIsHeld } from './world/terrain/heldGround'
@@ -56,7 +56,7 @@ import { BotManager } from './bots/BotManager'
 import { resolveVehicleConfig } from './vehicles/configs'
 import { resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
-import { CAMERA_MODE, camMode, camSensitivity, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
+import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
 import { startFlashCounter } from './ui/flashCounter'
@@ -1172,6 +1172,8 @@ async function main(): Promise<void> {
   const firstSeen = new WeakMap<object, number>()
   const vehicleAt = (v: { object: { position: { x: number; y: number; z: number } } }) => ({ x: v.object.position.x, y: v.object.position.y, z: v.object.position.z })
   const otherVehicles = () => [...bots.vehicles.map(vehicleAt), ...[...(sessionNetwork?.remotes.values() ?? [])].map(r => vehicleAt(r.vehicle))]
+  // Far enough up and back that the cursor reaches the ground all round the vehicle, not only the horizon behind it.
+  const overVehicle = () => { const p = vehicleAt(slot.current); camera.buildCameraAt(p.x, p.y, p.z, 55) }
   const build = new BuildMode({
     canvas: game.canvas,
     camera: game.camera,
@@ -1190,6 +1192,7 @@ async function main(): Promise<void> {
     movePreview: (x, y, z, yaw) => terrain.moveBasePreview?.(x, y, z, yaw),
     onWorldRebuilt: listener => terrain.onRegenerate?.(listener) ?? (() => {}),
     reshape: () => terrain.reshape?.(),
+    groundMadeWith: (stamps, paths) => terrain.madeWith?.(stamps, paths) ?? true,
     scatterKinds: () => scatterKindsFor((terrain as { data?: { trees: Float32Array } }).data ?? { trees: new Float32Array(0) }, hasGroundFlora(currentTerrainSettings().look)),
     solo: () => roomHumans() === 0,
     // Both read the world as it stands (scatter.ts, sculpt.ts); no answer before there is one.
@@ -1217,45 +1220,46 @@ async function main(): Promise<void> {
     // This browser's own, or the copies of the host's.
     bots: () => [...bots.vehicles.map(vehicleAt), ...[...(sessionNetwork?.remotes.values() ?? [])].filter(r => r.info.bot || isBotId(r.info.id)).map(r => vehicleAt(r.vehicle))],
     players: () => [...(sessionNetwork?.remotes.values() ?? [])].filter(r => !r.info.bot && !isBotId(r.info.id)).map(r => ({ x: r.vehicle.object.position.x, z: r.vehicle.object.position.z })),
-    enterFreeCamera: () => {
-      cameraBeforeBuild = camMode.value
-      // On a phone the drive stick flies this camera over the ground and the vehicle stays
-      // parked: it takes no drive input until build mode closes (TouchControls.steerElsewhere).
-      if (matchMedia('(pointer: coarse)').matches) shell.touch.steerElsewhere((x, y) => camera.roamMove(x, y))
-      if (typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock?.()
-      game.input.mouseFire = false
-      shell.cameraFollows(CAMERA_MODE.roam)
-      params.set(camMode.def.id, CAMERA_MODE.roam)
-      // Start above and behind the vehicle looking down at the ground around it: from the driving
-      // view the cursor reaches only the horizon and whatever is built lands on the camera.
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        if (cameraBeforeBuild === null || normalizeCameraMode(camMode.value) !== CAMERA_MODE.roam) return
-        const eye = game.camera.position, at = slot.current.object.position
-        let dx = eye.x - at.x, dz = eye.z - at.z
-        const away = Math.hypot(dx, dz)
-        if (away < 0.5) { dx = 0; dz = 1 } else { dx /= away; dz /= away }
-        const x = at.x + dx * 46, z = at.z + dz * 46
-        eye.set(x, Math.max(at.y + 30, terrain.heightAt(x, z) + 14), z)
-        // 0.55 rad down, in the pointer travel the camera's own look handler takes.
-        camera.look(0, 0.55 / (camSensitivity.value * Math.PI / 180 * 0.1))
-      }))
-    },
-    leaveFreeCamera: () => {
+    card: (body, summary) => { if (body) shell.addCard('build', 'Build', body, summary, { remember: false }); else shell.removeCard('build') },
+    cardOpen: () => shell.cardShown('build'),
+    buildCamera: reach => {
+      game.input.brakesLocked = reach !== null
+      if (reach) {
+        cameraBeforeBuild = camMode.value
+        // On a phone the drive stick flies this camera over the ground (TouchControls.steerElsewhere).
+        if (matchMedia('(pointer: coarse)').matches) shell.touch.steerElsewhere((x, y) => camera.roamMove(x, y))
+        game.input.mouseFire = false
+        shell.cameraFollows(CAMERA_MODE.roam)
+        params.set(camMode.def.id, CAMERA_MODE.roam)
+        camera.buildCamera(reach)
+        overVehicle()
+        return
+      }
       shell.touch.steerElsewhere(null)
       camera.roamMove(0, 0)
+      camera.buildCamera(null)
       if (cameraBeforeBuild !== null && normalizeCameraMode(camMode.value) === CAMERA_MODE.roam) {
         shell.cameraFollows(cameraBeforeBuild)
         params.set(camMode.def.id, cameraBeforeBuild)
       }
       cameraBeforeBuild = null
     },
+    buildCameraHolds: () => normalizeCameraMode(camMode.value) === CAMERA_MODE.roam,
+    moveCamera: (turn, zoom) => camera.buildCameraMove(turn, zoom),
+    aimCamera: at => { if (at === 'above') camera.buildCameraAbove(); else overVehicle() },
   })
+  shell.worldInUse = () => build.isActive
   isBuilding = () => build.isActive
   // Lift me out (#542): offered while the ground a player shaped leaves no way to drive out (build/wayOut.ts).
   let groundChanges = 0
   let passage: ReturnType<NonNullable<typeof terrain.builtPassage>> = null
   const offGround = terrain.onRegenerate?.(() => { groundChanges++ })
   const surfaceAt = (x: number, z: number) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity)
+  const solidNear = (x: number, z: number): boolean => {
+    let hit = false
+    terrain.forEachSolidObstacleNear?.(x, z, STAND, () => { hit = true })
+    return hit
+  }
   const wayOut = new WayOut({
     vehicle: () => {
       const v = slot.current
@@ -1269,10 +1273,10 @@ async function main(): Promise<void> {
       passage = terrain.builtPassage?.() ?? null
       return { origin: (terrain.wrapSize ?? 0) / -2 % WAY_CELL, ground: surfaceAt, shaped: (x, z) => build.shapedAt(x, z), ...passage }
     },
-    // Dry ground with nothing built over it, and nobody there.
+    // Dry ground with nothing built over it, no trunk or boulder on it, and nobody there.
     clear: (x, z) => surfaceAt(x, z) === terrain.heightAt(x, z)
       && !((passage?.floor(x, z, terrain.heightAt(x, z) + 40) ?? -Infinity) > -Infinity)
-      && !otherVehicles().some(o => Math.hypot(o.x - x, o.z - z) < 8),
+      && !otherVehicles().some(o => Math.hypot(o.x - x, o.z - z) < 8) && !solidNear(x, z),
   })
   game.add({ update: (dt: number) => { wayOut.update(dt); slot.current.liftTo = wayOut.pocket }, dispose: () => offGround?.() }, 'Way out')
   Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, build, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })

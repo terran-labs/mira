@@ -62,6 +62,8 @@ const SCOOT_COS = Float64Array.from(SCOOT_ANGLES, (a) => Math.cos(a))
 const SCOOT_SIN = Float64Array.from(SCOOT_ANGLES, (a) => Math.sin(a))
 /** How far round a parked player each step of a detour aims, rad. */
 const HOLD_ROUND = Math.PI / 3
+/** The circle a wheeled bot turns on when it pulls away at walking pace, m. */
+const PULL_AWAY_RADIUS = 6
 
 export interface Place extends NavPoint { kind: string; name?: string }
 
@@ -692,7 +694,11 @@ export class Mind {
         goal.x = destX; goal.z = destZ
         goal.speed = isHover ? 10 : 8
         goal.stopWithin = 2.0
-        goal.noReverse = false
+        // A wheeled bot standing nose to the parked one swings through it if it drives off forwards:
+        // it backs out first (#542: one rolled a player's empty buggy 11 m while they were building).
+        const boxedIn = !isHover && this.turnSweeps(here, fwdX, fwdZ, destX, destZ, nearestX, nearestZ, nearestClear * 0.6)
+        if (boxedIn && goal.noReverse && !this.standable(here.x - fwdX * 5, here.z - fwdZ * 5)) goal.speed = 0
+        else { goal.noReverse = false; goal.reverse = boxedIn }
         if (act.kind === 'pause') act.until = 0
       }
     }
@@ -1225,6 +1231,20 @@ export class Mind {
       return this.clearOut
     }
     return null
+  }
+
+  /** Would turning toward (gx, gz) at walking pace carry this vehicle within `clear` m of the point (px, pz)? */
+  private turnSweeps(here: { x: number; z: number }, fwdX: number, fwdZ: number, gx: number, gz: number, px: number, pz: number, clear: number): boolean {
+    const dx = gx - here.x, dz = gz - here.z
+    const turn = Math.atan2(fwdX * dz - fwdZ * dx, fwdX * dx + fwdZ * dz), side = turn >= 0 ? PULL_AWAY_RADIUS : -PULL_AWAY_RADIUS
+    // From the centre of the turn to here, turned a sixth of the way at a time.
+    const cx = here.x - fwdZ * side, cz = here.z + fwdX * side, rx = here.x - cx, rz = here.z - cz
+    for (let i = 1; i <= 6; i++) {
+      const cs = Math.cos(turn * i / 6), sn = Math.sin(turn * i / 6)
+      const x = cx + rx * cs - rz * sn - px, z = cz + rx * sn + rz * cs - pz
+      if (x * x + z * z < clear * clear) return true
+    }
+    return false
   }
 
   /** Snapshot stationary obstacles within `reach + 13` m once per steerClear instead of per swerve. */

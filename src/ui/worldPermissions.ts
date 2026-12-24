@@ -8,6 +8,8 @@ export function canManageBots(): boolean {
   return !net || net.connected === false || net.isHost
 }
 export function canEditWorld(): boolean { return hostControls()?.canEditWorld ?? true }
+/** Why `resetWorld` just did nothing. */
+export const resetRefusal = (): string => canEditWorld() ? 'Only the player who started this world can reset it while something is built here.' : 'The host has locked this world.'
 /**
  * Put every shared slider, the seed included, back to its default. In a room the server does
  * it for everyone and starts a fresh round; before joining it resets this device's world.

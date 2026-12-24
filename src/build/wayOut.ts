@@ -29,6 +29,7 @@ export const WAY_REACH = 300
  * Steepest bank each vehicle drives up, as rise over run, measured on 90 m banks from 8 and 16 m of
  * run-up (24 December 2026). A vehicle with no entry is judged by the weakest climber, so it is
  * offered the control too readily and never too late. 0: it flies, and is never shut in.
+ * The tank is not offered to players (available.ts), and the two older buggies are built as this one.
  */
 const deg = (d: number): number => Math.tan(d * Math.PI / 180)
 const CLIMB: Readonly<Record<string, number>> = { buggy: deg(55), cyber: deg(55), rey: deg(55), omega: deg(50), hovercraft: deg(24), jet: 0 }
@@ -144,7 +145,7 @@ export interface Pocket { readonly x: number; readonly z: number; holds(x: numbe
 const RING = 6
 const GENTLE = 0.3
 /** A vehicle needs this much level ground round it, m. */
-const STAND = 4
+export const STAND = 4
 
 /**
  * Look for a way out, a little at a time: each `next` does a small piece of the work. Ends with
@@ -220,7 +221,8 @@ export class WayOut {
       this.wait = 0
       if (!v || !(v.climb > 0)) { this.stood = 0; return }
     }
-    if (this.pocket && !this.pocket.holds(v.x, v.z)) this.pocket = null
+    // The place to be set down is asked about again until the button is pressed: somebody may have parked there since.
+    if (this.pocket && (!this.pocket.holds(v.x, v.z) || !this.host.clear(this.pocket.x, this.pocket.z))) this.pocket = null
     this.stood = v.speed < STANDING ? this.stood + dt : 0
     this.wait -= dt
     if (!this.look) {

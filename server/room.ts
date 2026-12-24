@@ -884,6 +884,8 @@ export class Room {
       case 'reset':
         // Same permission as moving a shared slider.
         if (this.createdWorld && this.players.size > 1) break
+        // It takes the ground from under whatever is built here: then only whoever started the world may (#542).
+        if (this.buildStands && player.info.id !== this.builderId()) break
         if (!this.locked || player.info.id === this.host) this.resetWorld('host', player.info.id)
         break
       case 'bot':
@@ -1176,6 +1178,13 @@ export class Room {
     const nextIt = wasIt ? this.nextItHolder(now) : 0
     if (wasIt) this.it = nextIt
     if (wasIt && this.mode === MODE_TAG) this.setIt(nextIt, 'leave')
+    // Whoever started this world has left for good with nothing built in it: there is no work of theirs
+    // to keep safe, so the host starts it afresh. With anything standing, nobody wins it by waiting.
+    const heir = built === id && !this.builderId() && !this.buildStands ? this.byId(this.host) : undefined
+    if (heir && !heir.info.bot) {
+      this.builder = { id: heir.info.id, token: heir.token, aid: heir.aid ?? null, at: now }
+      for (const [peer, p] of this.players) if (p === heir) this.sendBuildAuthors(peer, p)
+    }
     // Nobody builds until whoever started this world is back: news of its own only where a new host's does not carry it.
     if (!(hostLeft && next) && this.players.size > 0 && this.builderId() !== built) this.broadcast({ type: 'game', game: this.gameState(), actor: 0 })
     if (hostLeft && next) this.broadcastGame('host', nextId, undefined, { from: id, reason: this.leaving ?? 'left' })
@@ -2212,10 +2221,10 @@ export class Room {
     const done = book.edit(half, by, msg.add, msg.drop, {
       vehicles, clearance: this.paramNumber(buildClearance.def), brush: this.paramNumber(buildGuestBrush.def),
       sharePercent: this.paramNumber(buildGuestShare.def), size: this.wrapSize(),
-    })
+    }, msg.lift)
     if (typeof done === 'string') { this.refuseBuild(peer, half, msg.q, done); return }
     if (book.reserve(0)) this.onBuildStore?.(BUILD_META_KEY, this.buildMeta(book))
-    const changed = done.add.length > 0 || done.drop.length > 0
+    const changed = done.add.length > 0 || done.drop.length > 0 || done.lift.length > 0
     if (changed) this.buildChanged(half)
     // An edit that changed nothing (what it took away was already gone) is answered, not announced.
     this.sendBuildEdit(half, done, player.info.id, msg.q, done.a > 0 ? book.authors[done.a].name : undefined, changed ? undefined : peer)
@@ -2227,7 +2236,7 @@ export class Room {
 
   private sendBuildEdit(h: BuildHalf, done: EditDone, from: number, q: number, name?: string, only?: Peer): void {
     const w = this.build!.w
-    for (const [to, p] of this.players) if (this.buildCapable.get(p) && (!only || to === only)) this.sendTo(to, { type: 'build-edit', h, w, n: done.n, a: done.a, from, q, add: done.add, drop: done.drop, ...(name ? { name } : {}) })
+    for (const [to, p] of this.players) if (this.buildCapable.get(p) && (!only || to === only)) this.sendTo(to, { type: 'build-edit', h, w, n: done.n, a: done.a, from, q, add: done.add, drop: done.drop, ...(done.lift.length ? { lift: done.lift } : {}), ...(name ? { name } : {}) })
   }
 
   /**
@@ -2311,6 +2320,9 @@ export class Room {
     this.onBuildStore(BUILD_META_KEY, this.buildMeta(book))
     this.buildStored = true
   }
+
+  /** Whether anybody's work stands in this room. */
+  private get buildStands(): boolean { return !!this.build && !this.build.empty }
 
   /** Forget the build, in memory and in storage: the last player left, or the world was started afresh or reset. */
   private dropBuild(): void {
@@ -3056,7 +3068,7 @@ export class Room {
 
   private kind(): RoomKind { return roomKind(this.name) }
   private moderator(p: Player): Moderator {
-    return { id: p.info.id, host: p.info.id === this.host, ...(p.info.role === 'creator' ? { role: 'creator' as const } : {}), ...(p.info.bot ? { bot: true } : {}) }
+    return { id: p.info.id, host: p.info.id === this.host, ...(p.info.role === 'creator' ? { role: 'creator' as const } : {}), ...(p.info.bot ? { bot: true } : {}), ...(p.info.id === this.builderId() ? { builder: true } : {}) }
   }
   /** May this player moderate anyone here (for the banish list): the rule against a plain stand-in. */
   private mayModerateHere(p: Player): boolean {
@@ -3533,6 +3545,8 @@ export class Room {
       return
     }
     if (this.vacant || this.createdWorld) return
+    // Whoever started this world is still here, if only in a pocket, and so is what was built: it is not up for the next player to replace (#542).
+    if (this.buildStands && this.builderId()) return
     const limit = this.activeLeft ? LEFT_RESET_MS : IDLE_RESET_MS
     if (now - this.activeAt >= limit) this.resetWorld('idle', 0)
   }
@@ -3604,12 +3618,12 @@ export class Room {
     logEvent('world_reset', { room: this.tag, reason, by: from })
     this.cancelRace('World reset')
     const prevValues = new Map(this.values)
-    const keepHostParams = reason === 'host' && from !== this.host
-      ? [...HOST_ONLY_PARAMS].flatMap((id) => {
-          const value = this.values.get(id)
-          return value === undefined ? [] : [[id, value] as const]
-        })
-      : []
+    // Somebody else's settings are not theirs to put back: the host's, and whoever started the world's (who may build, #542).
+    const kept = reason === 'host' ? [...(from !== this.host ? HOST_ONLY_PARAMS : []), ...(from !== this.builderId() ? BUILDER_PARAMS : [])] : []
+    const keepHostParams = kept.flatMap((id) => {
+      const value = this.values.get(id)
+      return value === undefined ? [] : [[id, value] as const]
+    })
     const version = this.alpineVersion(id => this.values.get(id))
     const terrain = version > 0 ? [...TERRAIN_PARAM_IDS, 'world.nameSeed'].flatMap(id => {
       const value = this.values.get(id)

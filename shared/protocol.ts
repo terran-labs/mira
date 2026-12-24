@@ -12,7 +12,7 @@
  */
 import { MAX_WORLD_VEHICLES, params } from './params'
 import type { ReportReasonId, ReportStatus } from './report'
-import type { BuildHalf, BuildRefusal } from './buildState'
+import type { BuildHalf, BuildRefusal, WireLift } from './buildState'
 import { MAX_VOICE_JSON_BYTES, VOICE_SDP_MESSAGES, type VoiceChannel, type VoiceEndReason, type VoiceIceServer } from './voice'
 import { wrapDistance } from './wrap'
 import type { CreatureEventWire } from './creatureEvents'
@@ -708,8 +708,12 @@ export type ClientMessage =
    * item 0, or which name in `who` (from 1, on the last part) made it on an earlier visit. Answered by `build-ok` or `build-no`.
    */
   | { type: 'build'; h: BuildHalf; w: string; q: number; i: number; n: number; d: unknown[]; as?: number[]; who?: string[] }
-  /** One change to one half: items to add, numbers to take away. `q` rises with each. Answered by the room's `build-edit`, or by `build-no`. */
-  | { type: 'build-edit'; h: BuildHalf; w: string; q: number; add: unknown[]; drop: number[] }
+  /**
+   * One change to one half: items to add, numbers to take away. `lift`: pieces set higher or lower
+   * where they stand (WireLift), from whoever started the world only, when the ground under them has
+   * moved. `q` rises with each. Answered by the room's `build-edit`, or by `build-no`.
+   */
+  | { type: 'build-edit'; h: BuildHalf; w: string; q: number; add: unknown[]; drop: number[]; lift?: WireLift[] }
   /**
    * A line of chat (shared/chat.ts). `bot`: the host speaks for bot `bot` it simulates.
    * Optional for older peers: an older room ignores the type, an older client never sends it.
@@ -817,7 +821,7 @@ export type ServerMessage =
    */
   | { type: 'build-authors'; w: string; you: number; lost: [number, number]; list: { a: number; name: string; past?: true }[] }
   /** An edit the room took, to everyone: the items by author `a` numbered from `n`, and the numbers gone. `q` is its sender's (`from`). */
-  | { type: 'build-edit'; h: BuildHalf; w: string; n: number; a: number; from: number; q: number; add: unknown[]; drop: number[]; name?: string }
+  | { type: 'build-edit'; h: BuildHalf; w: string; n: number; a: number; from: number; q: number; add: unknown[]; drop: number[]; lift?: WireLift[]; name?: string }
   /** A whole half taken: its items are numbered from `n`, and `who` gives each name sent its place among the authors. */
   | { type: 'build-ok'; h: BuildHalf; w: string; q: number; n: number; who: number[] }
   /** A send refused, all of it, to its sender alone. */

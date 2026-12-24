@@ -31,7 +31,7 @@ export function worldPoursNothing(): boolean {
   return s.dry > 0 || hasMarsOceans(s)
 }
 
-/** The hint the dock shows under a path brush. */
+/** The hint the Build card shows under a path brush. */
 export function pathHint(kind: PathBrushKind, paths: PlayerPaths, drawing: boolean, touch: boolean): { text: string; can: boolean } {
   if (kind === 'river') {
     if (worldPoursNothing()) return { text: 'This planet is dry. A river here would pour nothing.', can: false }

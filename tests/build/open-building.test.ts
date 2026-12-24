@@ -10,7 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Room } from '../../server/room'
-import { BUILD_HALVES, BUILD_LIMITS, BUILD_REACH, BUILD_SENDS_PER_10S, buildEveryone, buildGuestShare, guestLimit, type WirePiece } from '../../shared/buildState'
+import { BUILD_BASE_WEIGHT, BUILD_HALVES, BUILD_LIMITS, BUILD_REACH, BUILD_SENDS_PER_10S, buildEveryone, buildGuestShare, guestLimit, type WirePiece } from '../../shared/buildState'
 import { encodeState, tileSize } from '../../shared/protocol'
 import { params } from '../../shared/params'
 import { gatesOf } from '../../src/build/course'
@@ -42,6 +42,32 @@ beforeEach(() => {
   params.set(buildEveryone.def.id, true, 'remote')
 })
 afterEach(() => { vi.useRealTimers(); params.set(buildEveryone.def.id, false, 'remote') })
+
+it('only whoever started the world moves what stands in it, and a refused move changes nothing', () => {
+  const host = join('Host'), sam = join('Sam')
+  open(host); add(host, pad(0)); settle(host, sam); add(sam, pad(100)); settle(host, sam)
+  const lift = (who: Client, lift: unknown) => { say(who, { type: 'build-edit', h: 'p', w: KEY, q: 9000 + Math.floor(clock), add: [], drop: [], lift }); settle(host, sam) }
+  const ys = (who: Client) => who.copy.pieces(KEY)!.map(p => p.y)
+  lift(sam, [[2, 90]])
+  for (const bad of [[[1, 'high']], [[1]], [7], 'up', [[1, 50], [2, 1e9]]]) lift(host, bad)
+  for (const who of [host, sam, join('Late')]) expect(ys(who)).toEqual([40, 40])
+  lift(host, [[1, 44], [2, 45.5], [99, 60]])
+  for (const who of [host, sam, join('Later')]) expect(ys(who)).toEqual([44, 45.5])
+})
+
+it('a whole base takes the room of the many pieces it is made of, from the world and from a guest\'s share', () => {
+  const host = join('Host'), sam = join('Sam')
+  open(host); add(host, pad(0, -900)); settle(host, sam)
+  const base = (x: number, z = 0) => pad(x, z, 'base-star'), bases = (who: Client) => who.copy.pieces(KEY)!.filter(p => p.k === 'base-star').length
+  const share = Math.floor(guestLimit('piece', buildGuestShare.value) / BUILD_BASE_WEIGHT)
+  for (let i = 0; i < share + 2; i++) { add(sam, base(i * 200, 900)); settle(sam, host) }
+  expect(bases(host)).toBe(share)
+  expect(sam.copy.allowance('piece').used).toBe(share * BUILD_BASE_WEIGHT)
+  // The pad takes one, so the last base does not fit.
+  const most = Math.floor((BUILD_LIMITS.piece - 1) / BUILD_BASE_WEIGHT)
+  for (let i = 0; i < most + 2; i++) { add(host, base(i * 200)); settle(host, sam) }
+  for (const who of [host, sam, join('Late')]) expect(bases(who)).toBe(most)
+})
 
 describe('two people building at once', () => {
   it('leaves everybody with one build in one order, each edit that crossed another among them', () => {
@@ -144,6 +170,28 @@ describe('what a guest may not do', () => {
     expect(xs(sam)).toEqual([0])
   })
 
+  it('wipe the build with Reset world, though anybody may reset a world nothing stands in', () => {
+    const host = join('Host'), sam = join('Sam')
+    open(host)
+    add(host, pad(0)); settle(host, sam)
+    add(sam, pad(100)); settle(host, sam)
+    // Sam's own piece among them, and the sliders unlocked: still not theirs to clear.
+    say(sam, { type: 'reset' }); settle(host, sam)
+    expect(host.peer.of('reset')).toEqual([])
+    expect(xs(host)).toEqual([0, 100])
+    expect(xs(join('Late'))).toEqual([0, 100])
+    say(host, { type: 'reset' }); settle(host, sam)
+    expect(host.peer.of('reset').length).toBe(1)
+    expect(join('Later').welcome.buildWorld).toBeUndefined()
+    // Nothing stands now, so the room's usual rule holds. Who may build is still not a guest's to change.
+    open(host)
+    say(sam, { type: 'reset' }); settle(host, sam)
+    expect(host.peer.of('reset').length).toBe(2)
+    say(host, { type: 'build', h: 'p', w: KEY, q: 50, i: 0, n: 1, d: [] })
+    say(sam, { type: 'build-edit', h: 'p', w: KEY, q: 60, add: [pad(300)], drop: [] })
+    expect(xs(join('Last'))).toEqual([300])
+  })
+
   it('fill the world, alone or between them, and whoever started it can still build', () => {
     const host = join('Host'), most = guestLimit('piece', buildGuestShare.value)
     open(host)
@@ -177,6 +225,9 @@ describe('what a guest may not do', () => {
     const refused = () => sam.peer.of('build-no').at(-1)?.why
     add(sam, pad(205)); settle(host, sam)
     expect(refused()).toBe('near')
+    // Trees may go round a vehicle they were told of, and never up through one they were not.
+    const plant = (v?: number[], k: 0 | 1 = 0) => { const was = sam.copy.scatter(KEY)!, n = sam.peer.of('build-no').length; sam.copy.push('c', KEY, [...was, { k, x: 215, z: 0, r: 30, d: 0.5, s: 7, ...(v ? { v } : {}) }], was); settle(host, sam); return sam.peer.of('build-no').length === n ? 'planted' : refused() }
+    expect([plant(), plant([260, 0]), plant([201, 1]), plant(undefined, 1)]).toEqual(['near', 'near', 'planted', 'planted'])
     // Past the world's edge the piece would stand on ground nobody can reach, though its number is one a build may hold.
     const edge = tileSize(1) / 2
     add(sam, pad(edge + 40)); settle(host, sam)

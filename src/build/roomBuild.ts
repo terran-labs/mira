@@ -16,8 +16,8 @@
  */
 import {
   BUILD_EDIT_ADDS, BUILD_EDIT_CHARS, BUILD_EDIT_DROPS, BUILD_GUESTS_PART, BUILD_HALVES, BUILD_LIMITS, BuildAssembler, buildEveryone, buildGuestShare,
-  buildParts, buildText, buildTypes, cleanBuildItem, cleanBuildKey, cleanBuildRows, guestLimit, isBuildHalf,
-  type BuildHalf, type BuildRefusal, type BuildType, type WirePath, type WirePiece, type WireScatter, type WireStamp,
+  buildParts, buildText, buildTypes, buildWeight, cleanBuildItem, cleanBuildKey, cleanBuildRows, guestLimit, isBuildHalf, liftedPiece,
+  type BuildHalf, type BuildRefusal, type BuildType, type WireLift, type WirePath, type WirePiece, type WireScatter, type WireStamp,
 } from '../../shared/buildState'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
 import type { PlayerPaths } from '../world/terrain/playerPaths'
@@ -58,13 +58,15 @@ interface Row {
   wire: unknown
   text: string
 }
-interface Sent { q: number; msg: BuildSend[]; adds: Row[]; drops: Row[]; whole: boolean; at: number }
+interface Sent { q: number; msg: BuildSend[]; adds: Row[]; drops: Row[]; /** Pieces lifted, each as it was sent. */ lifts: ReadonlyMap<Row, string>; whole: boolean; at: number }
 interface Half {
   rows: Row[]
   /** False until the room's copy of this half has arrived. */
   here: boolean
   /** Rows taken away here that the room still has. */
   drops: Set<Row>
+  /** Pieces standing higher or lower here than the room has them (lift). */
+  lifts: Set<Row>
   sent: Sent | null
   /** The earliest the next send may go. */
   next: number
@@ -77,7 +79,7 @@ interface Half {
   /** True when the rows may no longer be what `items` says. */
   stale: boolean
 }
-const newHalf = (here: boolean): Half => ({ rows: [], here, drops: new Set(), sent: null, next: 0, timer: undefined, edits: false, list: null, items: [], stale: true })
+const newHalf = (here: boolean): Half => ({ rows: [], here, drops: new Set(), lifts: new Set(), sent: null, next: 0, timer: undefined, edits: false, list: null, items: [], stale: true })
 const perHalf = <T>(make: () => T): Record<BuildHalf, T> => ({ p: make(), s: make(), c: make(), r: make() })
 
 function itemOf(half: BuildHalf, wire: unknown, id: number): BuildItem {
@@ -142,6 +144,8 @@ export class RoomBuild {
   get mayEdit(): boolean { return this.link !== null && this.link.me() !== 0 && (this.isBuilder || buildEveryone.value) }
   /** False while whoever started this world is not in the room. */
   get builderHere(): boolean { return this.link !== null && this.link.builder() !== 0 }
+  /** Whether anybody's work stands in this room. */
+  get stands(): boolean { return BUILD_HALVES.some(half => this.halves[half].rows.length > 0) }
   /** The world the room holds a build for, if any. */
   get heldWorld(): string | null { return this.world }
 
@@ -252,6 +256,8 @@ export class RoomBuild {
       const old = byNumber.get(n) ?? (whole || a === this.mineA ? out.find(r => r.text === text && !claimed.has(r)) : undefined) ?? spare.get(text)?.shift()
       const row = old ?? this.row(half, n, a, d, text)
       row.n = n; row.a = a; row.by = undefined
+      // Lifted since this page last heard, unless it is this page that has yet to say so.
+      if (row.text !== text && !h.lifts.has(row)) this.raise(row, d as WirePiece)
       claimed.add(row)
       const taken = gone.has(n) || h.drops.has(row) || (this.dropped.has(n) && this.wasLost(n))
       if (taken) drops.add(row); else next.push(row)
@@ -278,6 +284,13 @@ export class RoomBuild {
     this.rowBy.set(item, row)
     return row
   }
+  /** The same piece at another height: a new object, so what is drawn from it is made again, with the number, the maker and the id it had. */
+  private raise(row: Row, wire: WirePiece, made?: WirePiece): void {
+    row.item = made ?? { ...wire, id: (row.item as WirePiece).id }
+    row.wire = wire
+    row.text = buildText('p', wire)
+    this.rowBy.set(row.item, row)
+  }
   private wasLost(n: number): boolean { return n >= this.lost[0] && n < this.lost[1] }
 
   /** An edit the room took, this player's own or somebody else's. */
@@ -291,6 +304,13 @@ export class RoomBuild {
       const gone = new Set(msg.drop)
       h.rows = h.rows.filter(r => !r.n || !gone.has(r.n))
       for (const r of h.drops) if (gone.has(r.n)) h.drops.delete(r)
+    }
+    for (const lift of Array.isArray(msg.lift) ? msg.lift : []) {
+      const row = h.rows.find(r => r.n === lift[0])
+      // This page's own, already standing there, or one it has lifted again since.
+      if (!row || sent || h.lifts.has(row)) continue
+      const wire = liftedPiece(row.wire as WirePiece, lift)
+      if (wire) this.raise(row, wire)
     }
     if (sent) {
       if (sent.adds.length) this.mineA = msg.a
@@ -333,7 +353,7 @@ export class RoomBuild {
     const h = half && this.halves[half]
     if (!half || !h?.sent || h.sent.q !== msg.q) return
     const { adds, drops, whole } = h.sent
-    this.answered(half)
+    this.answered(half, msg.why !== 'rate' && !(whole && msg.why === 'owner'))
     if (msg.why === 'rate') { h.next = Date.now() + RATE_WAIT_MS; this.pump(half); return }
     // Somebody else has work in this half by now, so the same changes go as edits.
     if (whole && msg.why === 'owner') { h.edits = true; this.pump(half); return }
@@ -348,7 +368,12 @@ export class RoomBuild {
     this.pump(half)
   }
 
-  private answered(half: BuildHalf): void { this.halves[half].sent = null }
+  /** What was sent has its answer. `settled`: false when the same is to be sent again. */
+  private answered(half: BuildHalf, settled = true): void {
+    const h = this.halves[half]
+    if (settled) for (const [row, text] of h.sent?.lifts ?? []) if (row.text === text) h.lifts.delete(row)
+    h.sent = null
+  }
 
   // -------------------------------------------------------------------------------------------
   // What is held
@@ -383,16 +408,17 @@ export class RoomBuild {
     return row.by !== undefined ? { name: row.by, builder: false } : { name: this.authors.get(row.a)?.name || 'Someone', builder: row.a === 0 }
   }
 
-  /** How many of a type this player has standing, and how many they may. */
+  /** How many of a type this player has standing, and how many they may. A whole base counts as many (buildWeight). */
   allowance(type: BuildType): { used: number; most: number } {
     let used = 0, all = 0, guests = 0
     const half: BuildHalf = type === 'piece' ? 'p' : type === 'plant' ? 'c' : type === 'road' || type === 'river' ? 'r' : 's'
     for (const r of this.halves[half].rows) {
       if (!buildTypes(half, r.wire).includes(type)) continue
-      all++
+      const weight = buildWeight(half, r.wire)
+      all += weight
       const own = r.n ? r.a === this.mineA : r.by === undefined
-      if (own) used++
-      if (r.a !== 0 && !this.authors.get(r.a)?.past || (!r.n && !this.isBuilder)) guests++
+      if (own) used += weight
+      if (r.a !== 0 && !this.authors.get(r.a)?.past || (!r.n && !this.isBuilder)) guests += weight
     }
     const world = BUILD_LIMITS[type]
     if (this.isBuilder) return { used: all, most: world }
@@ -418,6 +444,25 @@ export class RoomBuild {
     if (!this.ensure(key)) return
     const list = (v: readonly BuildItem[] | PlayerPaths | undefined): readonly BuildItem[] => !v ? [] : Array.isArray(v) ? v as readonly BuildItem[] : pathItems(v as PlayerPaths)
     this.change(half, list(next), before === undefined ? this.halves[half].rows.map(r => r.item) : list(before))
+  }
+
+  /**
+   * Set pieces higher or lower where they stand, each keeping its number, its place in the order and
+   * its maker: whoever started the world does this when the ground has moved (seating.ts).
+   */
+  lift(key: string, moved: ReadonlyMap<WirePiece, WirePiece>): void {
+    if (!this.isBuilder || key !== this.world) return
+    const h = this.halves.p
+    for (const row of h.rows) {
+      const to = moved.get(row.item as WirePiece), wire = to && wireOf('p', to) as WirePiece | undefined
+      if (!wire) continue
+      this.raise(row, wire, to)
+      // One the room has not been sent yet goes to it at its new height.
+      if (row.n || h.sent?.adds.includes(row)) h.lifts.add(row)
+    }
+    h.stale = true
+    this.version++
+    this.pump('p')
   }
 
   /**
@@ -496,12 +541,15 @@ export class RoomBuild {
     }
     const adds = h.rows.filter(r => !r.n)
     const drops = [...h.drops].filter(r => r.n)
-    if (!adds.length && !drops.length && this.begun) return
+    const lifts = h.lifts.size ? h.rows.filter(r => r.n && h.lifts.has(r)) : []
+    if (!adds.length && !drops.length && !lifts.length && this.begun) return
     if (h.next > now) { again(h.next - now); return }
     h.next = now + SEND_GAP_MS
     const q = ++this.seq
     const whole = this.isBuilder && !h.edits && (!this.begun || adds.length > WHOLE_ABOVE || adds.some(r => r.by !== undefined)) && !this.others(half)
     if (whole) this.sendWhole(half, q, now)
+    // On their own: a refusal of something new must not take what has only been lifted with it.
+    else if (lifts.length) this.sendLifts(half, q, now, lifts)
     else if (this.begun) this.sendEdit(half, q, now, adds, drops)
     if (h.sent) again(ANSWER_MS)
   }
@@ -521,8 +569,23 @@ export class RoomBuild {
       const as = rows.slice(at, at += d.length).map(r => r.by === undefined ? 0 : names.get(r.by)!)
       return { type: 'build', h: half, w: this.world!, q, i, n: parts.length, d, ...(who.length ? { as, ...(i === parts.length - 1 ? { who } : {}) } : {}) }
     })
-    h.sent = { q, msg, adds: rows, drops: [...h.drops], whole: true, at: now }
+    h.sent = { q, msg, adds: rows, drops: [...h.drops], lifts: new Map([...h.lifts].map(r => [r, r.text])), whole: true, at: now }
     for (const m of msg) this.link!.send(m)
+  }
+
+  private sendLifts(half: BuildHalf, q: number, now: number, lifted: readonly Row[]): void {
+    const msg = { type: 'build-edit' as const, h: half, w: this.world!, q, add: [], drop: [], lift: [] as WireLift[] }
+    let chars = JSON.stringify(msg).length
+    const lifts = new Map<Row, string>()
+    for (const row of lifted) {
+      const { y, y2 } = row.wire as WirePiece, lift: WireLift = y2 === undefined ? [row.n, y] : [row.n, y, y2]
+      chars += JSON.stringify(lift).length + 1
+      if (lifts.size >= BUILD_EDIT_DROPS || chars > BUILD_EDIT_CHARS) break
+      msg.lift.push(lift)
+      lifts.set(row, row.text)
+    }
+    this.halves[half].sent = { q, msg: [msg], adds: [], drops: [], lifts, whole: false, at: now }
+    this.link!.send(msg)
   }
 
   private sendEdit(half: BuildHalf, q: number, now: number, adds: readonly Row[], drops: readonly Row[]): void {
@@ -537,7 +600,7 @@ export class RoomBuild {
       add.push(r)
     }
     const msg: BuildSend = { type: 'build-edit', h: half, w: this.world!, q, add: add.map(r => r.wire), drop: drop.map(r => r.n) }
-    h.sent = { q, msg: [msg], adds: add, drops: drop, whole: false, at: now }
+    h.sent = { q, msg: [msg], adds: add, drops: drop, lifts: new Map(), whole: false, at: now }
     this.link!.send(msg)
   }
 }

@@ -12,9 +12,11 @@ import * as THREE from 'three/webgpu'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { RAPIER, initPhysics } from '../../src/core/physics'
 import { PIECE_KINDS, PlacementCache, previewPlan, type BuildPiece, type BuildWorld } from '../../src/build/playerBase'
-import { paletteForLook } from '../../src/world/architecture/grammar'
+import { buildTileSize } from '../../src/build/tile'
+import { ARCH_PALETTES, paletteForLook } from '../../src/world/architecture/grammar'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { applyPlanet } from '../../src/world/planets'
+import { GroundTiles } from '../../src/world/terrain/groundTiles'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -106,6 +108,26 @@ describe('build mode on a world with no bases', () => {
     try {
       const tint = (system as unknown as { glassTint: { value: THREE.Color } }).glassTint.value
       expect(tint.getHex()).toBe(new THREE.Color(paletteForLook(data.settings.look).glass).getHex())
+    } finally { system.dispose(); world.free() }
+  })
+
+  it('leaves the glass its colour when a brush stroke rebuilds the bases beside it', () => {
+    const { data, sampler, world, system, build } = stage()
+    try {
+      const tint = (system as unknown as { glassTint: { value: THREE.Color } }).glassTint.value
+      const plain = paletteForLook(data.settings.look).glass
+      const palette = Object.values(ARCH_PALETTES).find(p => p.glass !== plain)!
+      const [own] = new PlacementCache().placements({ v: 1, n: 2, pieces: [{ id: 1, k: 'garden', x: 120, y: sampler.heightAt(120, -80), z: -80, r: 0, s: 1, g: 1 }] }, build)
+      data.spaceBases = [{ ...own, plan: { ...own.plan!, palette } }]
+      system.rebuild()
+      const was = tint.getHex()
+      expect(was).toBe(new THREE.Color(palette.glass).getHex())
+      // The ground changed somewhere else: this base keeps standing as it is.
+      const standing = () => (system as unknown as { entries: { root: THREE.Object3D }[] }).entries.map(e => e.root)
+      const roots = standing()
+      system.rebuild(new GroundTiles(buildTileSize()))
+      expect(standing()).toEqual(roots)
+      expect(tint.getHex()).toBe(was)
     } finally { system.dispose(); world.free() }
   })
 })

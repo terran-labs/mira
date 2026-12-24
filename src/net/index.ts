@@ -1177,10 +1177,11 @@ export class NetClient implements System {
    * "Reset world to defaults" for the menu: every shared (world) parameter back to its default,
    * for everyone in the room, and a fresh round. Allowed when `canEditWorld` is (host, or
    * anyone while sliders are unlocked). Offline it resets this client's own world.
-   * Returns false when not allowed.
+   * Returns false when not allowed. While something is built in the room, only whoever started
+   * the world may (#542): the reset would take the ground from under it.
    */
   resetWorld(): boolean {
-    if (!this.canEditWorld) return false
+    if (!this.canEditWorld || (this.connected && roomBuild.stands && !roomBuild.isBuilder)) return false
     if (this.connected) {
       this.send({ type: 'reset' })
     } else {
@@ -3295,7 +3296,7 @@ export class NetClient implements System {
     const me = this.players.get(this.id), target = this.players.get(targetId)
     if (!this.roomKind || !me || !target) return { ok: false, reason: 'unknown' }
     if (target.bot) return botManagement(this.isHost)
-    const who = (p: PlayerInfo) => ({ id: p.id, host: p.id === this.game.host, ...(p.role === 'creator' ? { role: 'creator' as const } : {}), ...(p.bot ? { bot: true } : {}) })
+    const who = (p: PlayerInfo) => ({ id: p.id, host: p.id === this.game.host, ...(p.role === 'creator' ? { role: 'creator' as const } : {}), ...(p.bot ? { bot: true } : {}), ...(p.id === this.game.builder ? { builder: true } : {}) })
     return canModerate(who(me), who(target), this.roomKind)
   }
   /** Mute for everyone (moderators); the personal "Mute for me" is chat.mute(id). */

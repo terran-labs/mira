@@ -3,6 +3,7 @@
  * parked. What must stay true:
  *  - while building, stick input reaches the camera and gives the vehicle no drive at all;
  *  - a throttle the player had latched does not keep the vehicle going while they build;
+ *  - the brakes stay locked while the build camera flies, whatever is pressed, typed or opened;
  *  - closing hands the stick back to the vehicle, and the camera stops.
  */
 import { expect, it } from 'vitest'
@@ -42,4 +43,26 @@ it('lets go of a held drive when building starts', () => {
   expect(input.poll().y).toBeGreaterThan(0)
   touch.steerElsewhere(() => {})
   for (let i = 0; i < 5; i++) expect(input.poll().y).toBe(0)
+})
+
+it('holds the brakes and hears no drive while the build camera flies, and lets them go after', () => {
+  const target = new EventTarget() as unknown as Window
+  const input = new Input(target)
+  const key = (type: string, code: string) => target.dispatchEvent(Object.assign(new Event(type), { code, repeat: false }))
+  key('keydown', 'KeyW'); key('keydown', 'KeyL')
+  expect(input.poll().y).toBe(1)
+  input.brakesLocked = true
+  input.sampleTouchDrive(1)
+  // Typing in chat, or a menu, would otherwise let a vehicle parked on a slope roll away.
+  for (const change of [() => {}, () => { input.typing = true }, () => { input.typing = false; input.suspended = true }, () => { input.suspended = false }]) {
+    change()
+    const s = input.poll()
+    expect([s.x, s.y, s.z, s.w, s.fire, s.brakes]).toEqual([0, 0, 0, 0, false, true])
+  }
+  key('keyup', 'KeyW'); input.sampleTouchDrive(0)
+  input.brakesLocked = false
+  const s = input.poll()
+  expect([s.y, s.brakes]).toEqual([0, false])
+  key('keydown', 'KeyW')
+  expect(input.poll().y).toBe(1)
 })

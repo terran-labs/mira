@@ -9,12 +9,12 @@
  *  - the room's list of kinds and finishes is the game's (the room cannot import the mesh code).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BUILD_META_KEY, BUILD_STORE_KEYS, buildHalfKey, Room } from '../../server/room'
-import { MAX_NAME_LENGTH } from '../../shared/protocol'
+import { BUILD_META_KEY, BUILD_STORE_KEYS, IDLE_RESET_MS, buildHalfKey, Room } from '../../server/room'
+import { MAX_NAME_LENGTH, encodeState } from '../../shared/protocol'
 import { REJOIN_GRACE } from '../../src/modes/params'
 import {
-  BUILD_FINISHES, BUILD_KINDS, BUILD_SENDS_PER_10S, MAX_BUILD_AUTHORS, MAX_BUILD_PARKED, MAX_BUILD_PIECES, MAX_BUILD_PONDS, MAX_BUILD_RIVERS, MAX_BUILD_ROAD_POINTS, MAX_BUILD_ROADS,
-  MAX_BUILD_SCATTER, MAX_BUILD_STAMPS, buildParts, cleanBuildPaths, cleanBuildPieces, cleanBuildScatter, cleanBuildStamps, type BuildHalf,
+  BUILD_BASE_WEIGHT, BUILD_FINISHES, BUILD_KINDS, BUILD_SENDS_PER_10S, MAX_BUILD_AUTHORS, MAX_BUILD_PARKED, MAX_BUILD_PIECES, MAX_BUILD_PONDS, MAX_BUILD_RIVERS, MAX_BUILD_ROAD_POINTS, MAX_BUILD_ROADS,
+  MAX_BUILD_SCATTER, MAX_BUILD_STAMPS, buildParts, cleanBuildPaths, cleanBuildPieces, cleanBuildRows, cleanBuildScatter, cleanBuildStamps, type BuildHalf,
 } from '../../shared/buildState'
 import { MAX_PIECES, PIECE_KINDS, PlacementCache, parseSave, pieceTops, serializeSave } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
@@ -144,6 +144,50 @@ describe('a room carries its host\'s build', () => {
     expect(guest.copy.mayEdit).toBe(false)
     // The others are told who builds now at once, not at the next game message.
     expect(guest.peer.of('game').at(-1)!.game.builder).toBe(back.welcome.id)
+  })
+
+  // Somebody closes the game on their computer and opens the same world on their phone.
+  it('passes to the host once whoever started the world has left for good with nothing standing in it', () => {
+    for (const emptied of [false, true]) {
+      room = new Room('t', { now: () => clock })
+      const token = 'owner-token-0123456789abcdef', owner = join('Owner', true, token), guest = join('Guest', true, 'guest-token-0123456789abcdef')
+      // Something stood here once, and its builder took it all away again before leaving.
+      if (emptied) for (const [q, d] of [[1, pieces(2)], [2, []]] as const) room.receive(owner.peer, JSON.stringify({ type: 'build', h: 'p', w: KEY, q, i: 0, n: 1, d }))
+      room.disconnect(owner.peer)
+      guest.pump()
+      // Their place is kept for a dropped connection, and the world with it.
+      expect(guest.copy.mayEdit).toBe(false)
+      clock += REJOIN_GRACE * 1000 + 1000
+      room.tick()
+      guest.pump()
+      expect(guest.copy.mayEdit, `emptied ${emptied}`).toBe(true)
+      guest.copy.push('p', KEY, pieces(3))
+      guest.pump()
+      expect(guest.peer.of('build-no')).toEqual([])
+      expect(join('Late').copy.pieces(KEY)!.length).toBe(3)
+      // Whoever left comes back to a world that is somebody else's now.
+      expect(join('Owner', true, token).copy.mayEdit).toBe(false)
+    }
+  })
+
+  it('is still there, and still its builder\'s, after their tab has been hidden longer than an idle world is kept', () => {
+    for (const built of [true, false]) {
+      room = new Room('t', { now: () => clock })
+      const owner = join('Owner')
+      if (built) owner.copy.push('p', KEY, pieces(3))
+      for (let t = 0; t < IDLE_RESET_MS * 2; t += 1000) {
+        clock += 1000
+        room.receive(owner.peer, encodeState({ id: owner.welcome.id, t: 1, p: [0, 41, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input: { x: 0, y: 0, z: 0 }, speed: 0, paused: true } as never))
+        room.tick()
+      }
+      // A hidden tab with nothing built holds the world for nobody, as before.
+      expect(owner.peer.of('reset').length > 0, `built ${built}`).toBe(!built)
+      if (!built) continue
+      const stranger = join('Stranger')
+      expect(stranger.copy.pieces(KEY)!.length).toBe(3)
+      expect(stranger.copy.mayEdit).toBe(false)
+      expect(owner.copy.mayEdit).toBe(true)
+    }
   })
 
   it('remembers who started the world through a restart, whoever is back first', () => {
@@ -284,6 +328,18 @@ describe('a room carries its host\'s build', () => {
     }
     const ponds = Array.from({ length: MAX_PONDS + 9 }, (_, i) => [SCULPT.pond, i, 0, 30, 0])
     expect(cleanBuildStamps([...ponds, [SCULPT.raise, 0, 0, 30, 2]]).length).toBe(MAX_PONDS + 1)
+  })
+
+  it('holds no more whole bases than devices can carry, by the same count in a save and in the room', () => {
+    const base = (id: number) => ({ id, k: 'base-star', x: id * 170, y: 0, z: 0, r: 0, s: 1, g: 1 as const, seed: id })
+    const most = Math.floor(MAX_BUILD_PIECES / BUILD_BASE_WEIGHT)
+    // Bases that do not fit are left out, and the pieces after them still stand where there is room.
+    const many = [pieces(1)[0], ...Array.from({ length: most + 20 }, (_, i) => base(i + 2)), { ...pieces(1)[0], id: 999 }]
+    const kept = cleanBuildPieces(many).map(p => p.id)
+    expect(kept.length).toBe(most + 1)
+    expect(kept.at(-1)).toBe(999)
+    expect(parseSave({ v: 1, n: 1000, pieces: many }, 0).pieces.map(p => p.id)).toEqual(kept)
+    expect(cleanBuildRows('p', { d: many, ns: many.map(p => p.id), as: many.map(() => 0) }).map(r => r.n)).toEqual(kept)
   })
 
   it('fits every part of a full world under the room\'s message limit', () => {

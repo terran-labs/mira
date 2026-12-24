@@ -20,7 +20,7 @@ import {
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import { defineParam } from '../../shared/params'
 import { seabedDome, type DryPocket } from '../world/water/dryPocket'
-import { BUILD_SPAN_LEAST, BUILD_SPAN_MOST } from '../../shared/buildState'
+import { BUILD_SPAN_LEAST, BUILD_SPAN_MOST, buildWeight } from '../../shared/buildState'
 import { MAX_SAVED_COORD, buildTileSize, intoTile, tileDelta } from './tile'
 
 /**
@@ -38,6 +38,8 @@ export const STOREY = 9
 /** The steepest ramp a player may lay, a little inside what every vehicle climbs. */
 export const BUILD_RAMP_TAN = Math.min(MAX_DRIVABLE_RAMP_TAN, Math.tan((20 * Math.PI) / 180))
 export const MAX_PIECES = 240
+/** What pieces count against MAX_PIECES: one each, and a whole base as many as it is made of (buildWeight). */
+export const piecesCount = (pieces: readonly { readonly k: string }[]): number => pieces.reduce((n, p) => n + buildWeight('p', p), 0)
 export const MIN_SCALE = 0.6
 export const MAX_SCALE = 1.8
 
@@ -524,8 +526,9 @@ export function parseSave(raw: unknown, size = buildTileSize()): BuildSave {
   if ((raw as { v?: unknown }).v !== 1 || !Array.isArray(list)) return EMPTY_SAVE
   const pieces: BuildPiece[] = []
   const seen = new Set<number>()
+  let count = 0
   for (const item of list) {
-    if (pieces.length >= MAX_PIECES) break
+    if (count >= MAX_PIECES) break
     if (!item || typeof item !== 'object') continue
     const p = item as Record<string, unknown>
     const kind = typeof p.k === 'string' ? pieceKind(p.k) : undefined
@@ -533,6 +536,8 @@ export function parseSave(raw: unknown, size = buildTileSize()): BuildSave {
     if (!kind || !num(p.id) || seen.has(p.id) || !sane(p.x) || !sane(p.y) || !sane(p.z)) continue
     const span = kind.form === 'span'
     if (span && !(sane(p.x2) && sane(p.y2) && sane(p.z2) && spanAllowed(p.x, p.y, p.z, p.x2, p.y2, p.z2))) continue
+    if (count + buildWeight('p', { k: kind.id }) > MAX_PIECES) continue
+    count += buildWeight('p', { k: kind.id })
     seen.add(p.id)
     const x = intoTile(p.x, size), z = intoTile(p.z, size)
     pieces.push({
@@ -653,8 +658,14 @@ function openRails(primitives: ArchPrimitive[]): ArchPrimitive[] {
   })
 }
 
-/** Which pieces belong together. Returns, for each piece index, the index of its island's root. */
-function islands(pieces: readonly BuildPiece[]): number[] {
+/** Which pieces stand together: an island, and every other its bridges reach. For each piece, the index of the first of them. */
+export const standingTogether = (pieces: readonly BuildPiece[]): number[] => islands(pieces, true)
+
+/**
+ * Which pieces belong together. Returns, for each piece index, the index of its island's root.
+ * `bridged`: islands a ramp or bridge joins count as one, where otherwise it belongs to the one it lands on.
+ */
+function islands(pieces: readonly BuildPiece[], bridged = false): number[] {
   const parent = pieces.map((_, i) => i)
   const find = (i: number): number => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i }
   const join = (a: number, b: number) => { a = find(a); b = find(b); if (a !== b) parent[Math.max(a, b)] = Math.min(a, b) }
@@ -673,7 +684,7 @@ function islands(pieces: readonly BuildPiece[]): number[] {
       const low = (a.y2 ?? a.y) >= a.y ? [a.x, a.y, a.z] : [a.x2!, a.y2!, a.z2!]
       for (const end of [high, low]) {
         const j = pieces.findIndex((_, k) => k !== i && onTop(end[0], end[1], end[2], k, 3))
-        if (j >= 0) { join(i, j); break }
+        if (j >= 0) { join(i, j); if (!bridged) break }
       }
       continue
     }
@@ -744,7 +755,7 @@ export class PlacementCache {
     const oyaw = spanOnly ? 0 : origin.r
     const toLocal = (x: number, y: number, z: number): [number, number, number] => {
       const c = Math.cos(oyaw), s = Math.sin(oyaw)
-      const dx = x - ox, dz = z - oz
+      const dx = tileDelta(x, ox), dz = tileDelta(z, oz)
       return [dx * c - dz * s, y - oy, dx * s + dz * c]
     }
     const depths = members.map(p => (p.g && pieceKind(p.k)!.make ? Math.round(fall(world, p, pieceRadius(p)) * 2) / 2 : 0))
@@ -762,14 +773,14 @@ export class PlacementCache {
           const k = pieceKind(p.k)!
           if (k.form === 'span') {
             primitives.push(spanPrimitive(p, toLocal))
-            for (const [x, z] of [[p.x, p.z], [p.x2!, p.z2!]]) reach = Math.max(reach, Math.hypot(x - ox, z - oz) + RAMP.halfWidth + 2)
+            for (const [x, z] of [[p.x, p.z], [p.x2!, p.z2!]]) reach = Math.max(reach, Math.hypot(tileDelta(x, ox), tileDelta(z, oz)) + RAMP.halfWidth + 2)
             return
           }
           const s = pieceScale(p)
           const made = k.make!({ s, seed: Math.imul(seedOf(p) + 1, 2654435761) >>> 0, palette, depth: depths[i], grounded: p.g === 1 })
           const [lx, ly, lz] = toLocal(p.x, p.y, p.z)
           for (const prim of made) primitives.push(p === origin ? prim : movePrimitive(prim, lx, ly, lz, p.r - oyaw))
-          reach = Math.max(reach, Math.hypot(p.x - ox, p.z - oz) + k.radius * s + (p.g ? depths[i] * SKIRT_SPREAD + 2 : 0))
+          reach = Math.max(reach, Math.hypot(tileDelta(p.x, ox), tileDelta(p.z, oz)) + k.radius * s + (p.g ? depths[i] * SKIRT_SPREAD + 2 : 0))
         })
         primitives = openRails(primitives)
         const plan: SpaceBasePlan = {

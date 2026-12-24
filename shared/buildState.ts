@@ -46,6 +46,12 @@ export const BUILD_KINDS: Readonly<Record<string, 'piece' | 'span' | 'base'>> = 
   'base-overpass': 'base', 'base-skydeck': 'base', 'base-hangar': 'base', 'base-atrium': 'base',
   'base-citadel': 'base', 'base-colonnade': 'base', 'base-star': 'base',
 }
+/**
+ * A whole base is made of 15 to 24 of the parts a piece has one to three of, and is 18,000 to 45,000
+ * triangles near by where a piece is 130 to 5,000. So it counts as this many pieces, or a world of
+ * whole bases would be too much for the devices of everybody in it.
+ */
+export const BUILD_BASE_WEIGHT = 20
 export const BUILD_FINISHES: readonly string[] = ['mire', 'utopian', 'alpine', 'desert', 'volcanic']
 
 export type BuildHalf = 'p' | 's' | 'c' | 'r'
@@ -79,8 +85,9 @@ export function cleanBuildPieces(raw: unknown): WirePiece[] {
   if (!Array.isArray(raw)) return []
   const out: WirePiece[] = []
   const seen = new Set<number>()
+  let weight = 0
   for (const item of raw) {
-    if (out.length >= MAX_BUILD_PIECES) break
+    if (weight >= MAX_BUILD_PIECES) break
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue
     const p = item as Record<string, unknown>
     const form = typeof p.k === 'string' && Object.prototype.hasOwnProperty.call(BUILD_KINDS, p.k) ? BUILD_KINDS[p.k] : undefined
@@ -93,6 +100,9 @@ export function cleanBuildPieces(raw: unknown): WirePiece[] {
       const run = Math.hypot(p.x2 - p.x, p.z2 - p.z)
       if (run < BUILD_SPAN_LEAST - 0.02 || run > BUILD_SPAN_MOST + 0.02 || Math.abs(p.y2 - p.y) > run * SPAN_STEEPEST) continue
     }
+    const adds = form === 'base' ? BUILD_BASE_WEIGHT : 1
+    if (weight + adds > MAX_BUILD_PIECES) continue
+    weight += adds
     seen.add(p.id)
     out.push({
       id: p.id, k: p.k as string, x: round(p.x, 2), y: round(p.y, 2), z: round(p.z, 2),
@@ -244,6 +254,11 @@ export function buildTypes(half: BuildHalf, item: unknown): readonly BuildType[]
   return (item as WireStamp)[0] === 4 ? ['stroke', 'pond'] : ['stroke']
 }
 
+/** How much an item takes of each limit it counts against: one, but for a whole base. */
+export function buildWeight(half: BuildHalf, item: unknown): number {
+  return half === 'p' && BUILD_KINDS[(item as { k: string }).k] === 'base' ? BUILD_BASE_WEIGHT : 1
+}
+
 /** One checked item from untrusted JSON, or undefined. A piece's own id means nothing here: the room's number names it. */
 export function cleanBuildItem(half: BuildHalf, raw: unknown): unknown {
   const item = half === 'p' && raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw, id: 1 } : raw
@@ -257,6 +272,16 @@ export function buildText(half: BuildHalf, item: unknown): string {
   return JSON.stringify(rest)
 }
 
+/** A piece set higher or lower where it stands: its number, its height, and for a ramp or bridge its far end's. */
+export type WireLift = readonly [n: number, y: number, y2?: number]
+
+/** A piece at the heights a lift gives it, or undefined when that is not a piece that passes: too steep a ramp, or a height for an end it has not got. */
+export function liftedPiece(piece: WirePiece, lift: readonly unknown[]): WirePiece | undefined {
+  if (lift.length !== (piece.x2 === undefined ? 2 : 3)) return undefined
+  const lifted = cleanBuildItem('p', { ...piece, y: lift[1], ...(lift.length === 3 ? { y2: lift[2] } : {}) }) as WirePiece | undefined
+  return lifted && { ...lifted, id: piece.id }
+}
+
 /** An item as the room holds it. `n`: its number, rising with every item the room accepts. `a`: its author's place in the authors table. */
 export interface BuildRow { n: number; a: number; d: unknown }
 
@@ -267,15 +292,15 @@ export function cleanBuildRows(half: BuildHalf, raw: { d: readonly unknown[]; ns
   raw.d.forEach((item, i) => {
     const d = cleanBuildItem(half, item)
     if (d === undefined) return
-    const types = buildTypes(half, d)
-    if (types.some(t => (count[t] ?? 0) >= BUILD_LIMITS[t])) return
-    for (const t of types) count[t] = (count[t] ?? 0) + 1
+    const types = buildTypes(half, d), weight = buildWeight(half, d)
+    if (types.some(t => (count[t] ?? 0) + weight > BUILD_LIMITS[t])) return
+    for (const t of types) count[t] = (count[t] ?? 0) + weight
     out.push({ n: whole(raw.ns[i]), a: whole(raw.as[i]), d })
   })
   return out
 }
 
-/** The most an edit may carry: items added, numbers taken away, and characters in all, far under what any message may be. */
+/** The most an edit may carry: items added, numbers taken away (or pieces lifted), and characters in all, far under what any message may be. */
 export const BUILD_EDIT_ADDS = 64
 export const BUILD_EDIT_DROPS = 128
 export const BUILD_EDIT_CHARS = 2048
@@ -301,6 +326,11 @@ export const BUILD_REACH: Readonly<Record<string, number>> = {
 /** Half the width of a ramp or bridge, and of the ground a laid road is graded over, m. */
 export const BUILD_SPAN_HALF = 4.8
 const ROAD_HALF = 8
+
+/** A vehicle this near where a stamp of trees says it stood is the one it means, m: trees keep 7 m off that place (scatter.ts VEHICLE_REACH). */
+const NAMED = 5
+/** How far past the brush its outermost tree still reaches a vehicle, m. */
+const TRUNK = 3
 
 interface Disc { x: number; z: number; r: number }
 /** The ground an item covers, as discs: one, or a row of them along a ramp or a road. */
@@ -356,12 +386,20 @@ export interface GuestRules {
  *  - A piece keeps clear of other people's vehicles. Shaped ground only has to leave the ground they
  *    are on alone: a hill beside a parked vehicle moves nobody.
  *  - Nobody reshapes, floods or paves the ground under what somebody else built.
+ *  - Painted trees keep off the vehicles their stamp names, so everybody's under the brush must be named.
  */
 export function guestRefusal(half: BuildHalf, item: unknown, rules: GuestRules): 'size' | 'near' | 'owner' | null {
   if (half === 's' || half === 'c') if ((item as WireStamp)[3] > rules.brush) return 'size'
   // Everything build mode makes is inside the world's tile (a ramp by its first end).
   if (rules.size > 0 && discsOf(half, item).slice(0, 1).some(d => Math.max(Math.abs(d.x), Math.abs(d.z)) > rules.size / 2 + 0.1)) return 'size'
-  if (half === 'c') return null
+  if (half === 'c') {
+    const [kind, , , , , , ...named] = item as WireScatter
+    const clearOf = (v: { x: number; z: number }) => {
+      for (let i = 0; i + 1 < named.length; i += 2) if (Math.hypot(wrapDelta(named[i], v.x, rules.size), wrapDelta(named[i + 1], v.z, rules.size)) < NAMED) return true
+      return false
+    }
+    return kind === 0 && rules.vehicles.some(v => buildDistance(half, item, v.x, v.z, rules.size) < TRUNK && !clearOf(v)) ? 'near' : null
+  }
   const clear = half === 'p' ? rules.clearance : 0
   if (rules.vehicles.some(v => buildDistance(half, item, v.x, v.z, rules.size) < clear)) return 'near'
   if (half !== 'p' && rules.others.some(p => buildGap(half, item, 'p', p, rules.size) < 0)) return 'owner'
