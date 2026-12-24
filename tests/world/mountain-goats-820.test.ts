@@ -475,6 +475,28 @@ it('keep to the side they chose on broken ground, with a driver steering after t
   }
 })
 
+it('walk round a vehicle that is parked on their way, and never through it', () => {
+  // On open ground, and along a ledge with rock above and a drop below that has room for both.
+  const hull = 2.2, height = (z: number) => z < -3.8 ? -20 : z > 3.8 ? 1.2 * (z - 3.8) : 0
+  for (const ledge of [false, true]) for (const scale of [1, .55]) for (const place of [-.8, -.3, 0, .3, .8]) for (const speed of [.5, 1, 1.6]) {
+    const ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { hx: 1, hz: 0 }), radius = MOUNTAIN_GOAT.radius * scale
+    const land = ledge ? height : () => 0, label = `${ledge ? 'on a ledge' : 'in the open'}, a goat of ${scale}, ${place} m off the middle at ${speed} m/s`
+    let nearest = Infinity, outermost = Infinity, lifted = false
+    for (let k = 0; k < (34 / speed + 8) / FRAME; k++) {
+      Object.assign(pose, { x: speed * k * FRAME - 26, z: place, speed })
+      stepBubbleRide(ride, pose, { radius, scale, ahead: 2.4, pace: 1, least: .5, field: true },
+        [{ id: 7, x: 0, y: 0, z: 0, vx: 0, vz: 0, hull }], FRAME, (a, b) => b - a, (_, dz) => land(place + dz) - land(place))
+      nearest = Math.min(nearest, Math.hypot(pose.x + ride.x, place + ride.z))
+      outermost = Math.min(outermost, place + ride.z)
+      lifted ||= ride.lift > 0
+    }
+    expect(nearest, `metres from its middle, ${label}`).toBeGreaterThan(hull)
+    expect(lifted, `lifted, ${label}`).toBe(false)
+    if (ledge) expect(outermost, `how far out it went, ${label}`).toBeGreaterThan(-3.8)
+    expect(Math.hypot(ride.x, ride.z), `back on its own way, ${label}`).toBeLessThan(.02)
+  }
+})
+
 it('do not crowd together as they step aside', () => {
   // Three abreast, the vehicle's line through the first: all to one side, and still abreast.
   const radius = MOUNTAIN_GOAT.radius, places = [.2, 1.5, 2.6], rides = places.map(newBubbleRide), poses = places.map(() => newCreaturePose(4))
