@@ -31,6 +31,7 @@ import { OmegaTrackBatches } from '../omega/omegaTrackBatches'
 import { cyberBuildFor, type CyberThrusterMode } from './Cyber'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { CyberLinkages } from './cyberLinkages'
+import { roadStudy } from './standardStudy'
 import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
 import { trimTint } from '../skins/trimTint'
 import { markRideInterior } from '../effects/rideVisibility'
@@ -821,7 +822,7 @@ export class CyberSkin implements BuggySkin {
     }
 
     this.warmTread()
-    this.mountLinkages()
+    this.mountLinkages(roadStudy !== null)
     this.applyTyreScales()
     this.applyShowroomSafe()
     this.solar.object.visible = this.detail < 2
@@ -892,12 +893,12 @@ export class CyberSkin implements BuggySkin {
   }
 
   /** The running gear for wheeled builds, in the wheels' group so it shares their level of detail. */
-  private mountLinkages(): void {
+  private mountLinkages(coiled = false): void {
     if (this.config === CYBER_CONFIG.tracks) return
     const six = this.config === CYBER_CONFIG.leviathan
     this.linkages = new CyberLinkages(this.layout, { wall: 0.54 * (six ? 1.23 : 1), restHubY: this.restHubY(), ground: this.shape.ground, joint: six ? 0.12 : 0.10 }, {
       arm: this.darkAlloy, shock: this.rotor, spring: this.springMat, shaft: this.darkAlloy,
-    })
+    }, coiled)
     this.wheelsGroup.add(this.linkages.object)
   }
 
