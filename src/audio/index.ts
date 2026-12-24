@@ -692,18 +692,22 @@ export class GameAudio implements System {
   /** The music is off: after its fade the score and all its instruments are taken down. */
   private get musicSilenced(): boolean { return musicMuted.value || musicVolume.value <= 0 }
   /**
-   * Called with a world composition's title when it becomes audible (#848): once on entering a
-   * themed world with music on, and again if the music is switched back on there. Never in the lobby.
+   * Called with a world composition's title when it becomes audible (#848): once per visit to a
+   * themed world, when its music is first heard. Unmuting later does not repeat it. Never in the lobby.
    */
   onNowPlaying?: (title: string) => void
   private announcedTitle: string | null = null
+  /** The last title told to the player this visit: a mute toggle must not tell them again. */
+  private toldTitle: string | null = null
   /** The composition the player can hear now, or null. */
   get nowPlaying(): string | null { return this.announcedTitle }
   private syncNowPlaying(): void {
-    const title = this.enabled && !this.silenced && !this.musicSilenced ? this.score?.worldTitle ?? null : null
+    const title = this.enabled && !this.silenced && !this.musicSilenced && this.context?.state === 'running' ? this.score?.worldTitle ?? null : null
     if (title === this.announcedTitle) return
     this.announcedTitle = title
-    if (title && nowPlayingTitle.value) this.onNowPlaying?.(title)
+    if (!title || title === this.toldTitle) return
+    this.toldTitle = title
+    if (nowPlayingTitle.value) this.onNowPlaying?.(title)
   }
   /** True while the clock is stopped because sound is muted (not paused). */
   private hushed = false
@@ -1490,7 +1494,7 @@ export class GameAudio implements System {
     heard.clearance = 0; heard.altitude = 0; heard.submerged = 0
     heard.lava = 0; heard.convoy = this.convoy; heard.relief = this.relief; heard.wind = 0; heard.air = 1
     this.score?.update(heard, now)
-    this.announcedTitle = null
+    this.announcedTitle = null; this.toldTitle = null
   }
   update(): void {
     // Nothing is scheduled onto a paused clock: it would all fire at once on resume.
