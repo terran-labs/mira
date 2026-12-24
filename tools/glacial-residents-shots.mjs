@@ -6,9 +6,10 @@
  *   tools/heavy.sh node tools/glacial-residents-shots.mjs /tmp/out [--takes='[...]' | --takes-file=takes.json] [--frames=1] [--every=2]
  *
  * A take is { size: desktop|phone, level, hour, subject: 'yeti'|'bears'|'lone', look: 0|1|2,
- * shot: 'close'|'drive'|'wide'|'portrait' (of `member`, default the leader), tag, frames, every, params, at, seed, track, until } (`at`: seconds added to the room
+ * shot: 'close'|'drive'|'wide'|'portrait' (of `member`, default the leader), tag, frames, every, params, at, seed, track, until, clock, freeze } (`at`: seconds added to the room
  * clock, to film another part of their day; `until: 'walking'` runs the clock on until most of them walk;
- * `track` moves the camera with them). The camera stands still on the side of the animals
+ * `track` moves the camera with them; `clock` starts the room clock at that second and `freeze` stops it
+ * that many seconds on, so takes at different settings show the same moment). The camera stands still on the side of the animals
  * with the clearest view, `close` a few metres off at a standing person's eye, `drive` at a
  * driver's eye from where a passing vehicle would be, `wide` far enough to hold the whole file.
  * The page's clock advances 1/60 s per drawn frame, and the first recorded frame comes after a
@@ -63,10 +64,15 @@ const install = () => {
    * Run the animals' room clock on the page's frame clock, from `ahead` seconds after now. The room
    * clock is wall time, so on a slow machine everybody would otherwise walk fast between frames.
    */
-  window.frameClock = async (ahead) => {
+  // `clock` starts the room clock at that second whatever the wall says, so two takes can be of the
+  // same moment; `freeze` stops it that many seconds later, and the animals with it.
+  window.frameClock = async (ahead, clock = null, freeze = null) => {
     const day = await import('/src/world/sky/dayCycle.ts')
-    const t0 = day.dayNow() + ahead, f0 = window.__frames
-    day.setDayClock(() => t0 + (window.__frames - f0) / 60)
+    const t0 = clock ?? day.dayNow() + ahead, f0 = window.__frames
+    const stop = freeze == null ? Infinity : t0 + freeze
+    day.setDayClock(() => Math.min(stop, t0 + (window.__frames - f0) / 60))
+    window.clockNow = () => day.dayNow()
+    window.clockStopped = () => day.dayNow() >= stop
     return t0
   }
   /** How far the camera moved and turned since the last call: it eases to a pose, and a frame taken on the way is smeared. */
@@ -198,7 +204,7 @@ try {
       continue
     }
     await page.evaluate(install)
-    await page.evaluate(ahead => window.frameClock(ahead), take.at ?? 0)
+    await page.evaluate(([ahead, clock, freeze]) => window.frameClock(ahead, clock, freeze), [take.at ?? 0, take.clock ?? null, take.freeze ?? null])
     await page.evaluate(({ level }) => {
       const { game, params } = window.mira
       game.quality.setAuto(false); game.quality.setLevel(level === 0 ? 1 : 0); game.quality.setLevel(level)
@@ -218,6 +224,8 @@ try {
     // The look is a world setting: the residents are rebuilt with it, behind the veil.
     await ticks(page, 60); await veil(page)
     await page.waitForFunction(() => window.residents()?.all.length > 0, null, { timeout: 60000 }).catch(() => {})
+    // A take of one frozen moment waits for that moment.
+    if (take.freeze != null) await page.waitForFunction(() => window.clockStopped(), null, { timeout: 180000 })
     // A take of them walking waits for the walk: the clock runs until most of them are under way.
     if (take.until === 'walking') for (let i = 0; i < 900; i++) {
       const cast = await page.evaluate(subject => window.castNow(subject), take.subject)
@@ -239,6 +247,7 @@ try {
     let drift = Infinity
     for (let i = 0; i < (take.shot === 'portrait' || take.track ? 15 : 90) && drift > 1e-4; i++) { await ticks(page, 10); drift = await page.evaluate(() => window.cameraDrift()) }
     framing.cameraDrift = drift
+    framing.clock = await page.evaluate(() => window.clockNow())
     await ticks(page, 30)
     await page.evaluate(subject => window.castNow(subject), take.subject)
     const count = take.frames ?? FRAMES, every = take.every ?? EVERY

@@ -154,8 +154,8 @@ const sShade = new THREE.Color()
 
 // A batch is one rigid part. Each loft uses a moving elliptical section with
 // parallel transport, so a shoulder can flow into a foreleg without twisting.
-/** Locks to a square metre at which they are drawn at their modelled width. */
-const SHAG_FULL = 300
+/** Locks to a square metre at which they are drawn at their modelled width. More are drawn finer, fewer a little broader. */
+const SHAG_FULL = 180
 
 export class Sculpt {
   /** Locks of long hair laid so far, for the triangle report (`tools/glacial-residents-triangles.ts`). Three triangles each. */
@@ -325,7 +325,7 @@ export class Sculpt {
       // This row's band of skin, and the locks it is owed; the fraction left over is a chance of one more.
       const owed = density * Math.PI * (rh + rw) * span
       const perRow = Math.floor(owed) + (this.random() < owed % 1 ? 1 : 0)
-      const broad = Math.min(1.2, Math.sqrt(SHAG_FULL / density))
+      const broad = Math.min(1.2, Math.max(.75, Math.sqrt(SHAG_FULL / density)))
       // A part thinner than its hair is long would vanish inside it: shorten the hair there.
       const reach = Math.min(length, 2.4 * Math.min(rh, rw) + .25 * length)
       for (let k = 0; k < perRow; k++) {
@@ -333,6 +333,9 @@ export class Sculpt {
         n.copy(sUp).multiplyScalar(top / rh).addScaledVector(sSide, flank / rw).normalize()
         flow.set(0, -1, 0).addScaledVector(n, n.y)
         const steep = flow.length()
+        // On skin that faces the sky a lock lies close: one standing off it throws a shadow the
+        // shadow map can only draw as blocks, and the sun is on exactly that skin.
+        const stand = .25 + .75 * steep
         flow.addScaledVector(sTangent, direction * (1.15 - steep) * .8).addScaledVector(n, -flow.dot(n))
         if (flow.lengthSq() < 1e-6) continue
         flow.normalize()
@@ -346,7 +349,7 @@ export class Sculpt {
         const idx = this.b.positions.length / 3
         // Root sunk in the coat and shaded by the locks above it; tip lifted a little and lit.
         const station = (f: number, lift: number, half: number, light: number, side: number) => {
-          p.copy(root).addScaledVector(flow, f * l).addScaledVector(n, lift * l).addScaledVector(across, side * half + curl * f * f)
+          p.copy(root).addScaledVector(flow, f * l).addScaledVector(n, lift * l * stand).addScaledVector(across, side * half + curl * f * f)
           sShade.copy(shade).multiplyScalar(light * tone)
           this.vertex(p, sShade, u0 + f * l * grain * 3, v0 + side * half * grain * 4)
         }
