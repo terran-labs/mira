@@ -180,8 +180,8 @@ export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: Resi
     }
     return { h, room: level / (3 * ROUND.length), hollow: ring / ROUND.length - h }
   }
-  const add = (x: number, z: number, kind: Site['kind'], bonus: number) => {
-    const { h, room, hollow } = lie(x, z)
+  const add = (x: number, z: number, kind: Site['kind'], bonus: number, lay = lie(x, z)) => {
+    const { h, room, hollow } = lay
     if (!(h > SEA_LEVEL + 3) || room < .55) return
     const snow = sampleGlacialField(x, z, size, phases)
     // Near enough to a road to be noticed from it, and a walk from the pad, not a journey.
@@ -201,9 +201,9 @@ export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: Resi
   const patch = 48, cells = Math.floor(size / patch)
   for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
     const x = -half + (i + .2 + .6 * luck(j * cells + i, 2)) * patch, z = -half + (j + .2 + .6 * luck(j * cells + i, 3)) * patch
-    const { h, room, hollow } = lie(x, z)
+    const lay = lie(x, z), { h, room, hollow } = lay
     if (!(h > SEA_LEVEL + 3) || room < .7) continue
-    add(x, z, hollow > 2.5 ? 'bowl' : 'open', hollow > 2.5 ? 1.6 : 0)
+    add(x, z, hollow > 2.5 ? 'bowl' : 'open', hollow > 2.5 ? 1.6 : 0, lay)
   }
   return settle(survey, sites, false, specAt, site =>
     reachable(survey.reach, size, site.x, site.z) && survey.apart(site.x, site.z, pad.x, pad.z) > RESIDENT_PAD_CLEAR && survey.free(site.x, site.z, 6))

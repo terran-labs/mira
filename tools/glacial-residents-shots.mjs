@@ -22,6 +22,7 @@ const [out = '/tmp/mira1012-residents', ...flags] = process.argv.slice(2)
 const flag = (name) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3)
 const FRAMES = Number(flag('frames') ?? 1)
 const EVERY = Number(flag('every') ?? 2)
+const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 const VIEW = { desktop: { width: 1280, height: 720 }, phone: { width: 390, height: 844 } }
 const looks = [0, 1, 2], sizes = ['desktop', 'phone'], shots = ['close', 'drive']
 const takes = JSON.parse(flag('takes') ?? 'null') ?? ['yeti', 'bears'].flatMap(subject =>
@@ -127,19 +128,29 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 try {
   for (const take of takes) {
     const name = `${take.subject}-look${take.look}-${take.shot}-${take.size}-L${take.level}${take.tag ? `-${take.tag}` : ''}`
-    const page = await browser.newPage({ viewport: VIEW[take.size], deviceScaleFactor: take.size === 'phone' ? 2 : 1, isMobile: take.size === 'phone', hasTouch: take.size === 'phone' })
+    const phone = take.size === 'phone'
+    // A phone-sized window is not a phone page: the game calls a page a phone by its user agent
+    // (src/core/device.ts), so without one a narrow window still runs the desktop shaders.
+    const page = await browser.newPage({ viewport: VIEW[take.size], deviceScaleFactor: phone ? 2 : 1, isMobile: phone, hasTouch: phone, ...(phone ? { userAgent: PHONE_AGENT } : {}) })
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     page.on('console', m => { if (m.type() === 'error' && !/WebSocket connection to .* failed/.test(m.text())) errors.push(m.text()) })
     await page.addInitScript(initHook)
     await page.goto(`${base}?planet=ice&autoplay=1&vehicle=buggy&daydream=0&room=res-${Date.now().toString(36)}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
+    const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+    if (profile !== (phone ? 'mobile' : 'desktop')) {
+      report.push({ name, take, error: `the game runs its ${profile} profile on a ${take.size} page`, errors })
+      console.log(JSON.stringify({ name, error: `the game runs its ${profile} profile on a ${take.size} page` }))
+      await writeFile(`${out}/report.json`, JSON.stringify(report, null, 1))
+      await page.close()
+      continue
+    }
     await page.evaluate(install)
-    await page.evaluate(({ level, phone }) => {
+    await page.evaluate(({ level }) => {
       const { game, params } = window.mira
-      if (phone) params.set('gfx.profile', 1)
       game.quality.setAuto(false); game.quality.setLevel(level === 0 ? 1 : 0); game.quality.setLevel(level)
-    }, { level: take.level, phone: take.size === 'phone' })
+    }, { level: take.level })
     await page.waitForFunction(l => window.mira.game.quality.governor.level === l, take.level, { timeout: 120000 })
     await veil(page)
     await page.evaluate(take => {
@@ -179,7 +190,7 @@ try {
       await page.evaluate(() => { window.__hold = false })
       frames.push({ f, cast })
     }
-    report.push({ name, take, framing, frames, errors })
+    report.push({ name, take, profile, framing, frames, errors })
     console.log(JSON.stringify({ name, count: framing.count, dist: +framing.dist.toFixed(1), clear: +framing.clear.toFixed(2), errors: errors.length, firstError: errors[0] }))
     await writeFile(`${out}/report.json`, JSON.stringify(report, null, 1))
     await page.close()

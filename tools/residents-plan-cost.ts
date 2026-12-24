@@ -57,6 +57,17 @@ if (plans.yeti) {
   part('one Yeti round at the chosen home', () => planCreatures(found.worldAt(false), [home.spec]))
   part('the same round for the leader alone', () => planCreatures(found.worldAt(false), [{ ...home.spec, members: home.spec.members.slice(0, 1) }]))
 }
+// The same home planned on finer and coarser grids, turn about, so the machine's load is shared.
+if (plans.yeti && process.argv[3] === 'cells') {
+  const home = plans.yeti, cells = [.75, 1, 1.2, 1.5], took = cells.map(() => [] as number[]), got: string[] = []
+  for (let i = 0; i < runs; i++) cells.forEach((cell, c) => {
+    const s = performance.now()
+    const [group] = planCreatures(found.worldAt(false), [{ ...home.spec, cell }]).groups
+    took[c].push(performance.now() - s)
+    got[c] = `${group.members.length} walkers, ${group.stops.length} stops`
+  })
+  cells.forEach((cell, c) => console.log(`  Yeti round on a ${cell} m grid: median ${median(took[c]).toFixed(1)} ms, ${got[c]}`))
+}
 plans.bears.forEach((home, g) => { if (home) part(`one round for bear group ${g}`, () => planCreatures(found.worldAt(true), [home.spec])) })
 
 const [load] = loadavg(), cores = cpus().length

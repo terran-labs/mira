@@ -88,7 +88,9 @@ export function yetiGroup(home: { x: number; z: number }, linger: number): Group
     stops: 4,
     drinks: false,
     linger: [45 * linger, 95 * linger],
-    cell: .75,
+    // Coarse on purpose: the round is planned before the first frame, and most of that time is
+    // sampling this grid. The ground itself changes no faster than this (#1012).
+    cell: 1.2,
     reach: 44,
     maxSlope: YETI_MAX_SLOPE,
   }

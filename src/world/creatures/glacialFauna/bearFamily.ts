@@ -39,7 +39,9 @@ export function bearGroup(g: number, home: { x: number; z: number }, linger: num
     stops: 4,
     drinks: false,
     linger: [40 * linger, 110 * linger],
-    cell: .75,
+    // Coarse on purpose: the round is planned before the first frame, and most of that time is
+    // sampling this grid. The ground itself changes no faster than this (#1012).
+    cell: 1.2,
     reach: 42,
     maxSlope: BEAR_MAX_SLOPE,
   }
