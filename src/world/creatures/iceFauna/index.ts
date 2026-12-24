@@ -125,7 +125,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   let pod: NarwhalPod | null = null
   let leadsNow: LeadPlan | null = null
   const current = (): IcePlan => {
-    const ice = worldLavaAltitude.value
+    const ice = currentSeaLeads()?.sea ?? worldLavaAltitude.value
     const rev = seaLeadRevision()
     if (ice !== key || rev !== leadKey) {
       key = ice; leadKey = rev

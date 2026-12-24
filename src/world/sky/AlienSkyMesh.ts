@@ -39,6 +39,7 @@ import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTermin
 import { cloudSpeed, skyIonoLayers, skyUnderwaterSun, skyViewLut } from './skyParams'
 import { seaNoiseTime } from '../water/seaDetail'
 import { params } from '../../../shared/params'
+import { seaLeadsWanted } from '../../../shared/seaLeadParams'
 import { autoQuality, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
@@ -2340,7 +2341,7 @@ export class AlienSkyMesh extends Mesh {
       const seaKind = Number(params.get('world.seaKind')?.value ?? 1)
       const terrainKind = Number(params.get('terrain.kind')?.value ?? 1)
       const seaFrozen = params.get('world.seaFrozen')?.value === true
-      const hasWater = !dry && seaKind === 1 && !seaFrozen
+      const hasWater = !dry && seaKind === 1 && (!seaFrozen || seaLeadsWanted())
       const hasLava = !dry && (seaKind === 0 || terrainKind === 0)
       const baseLiquidMode = (hasLava ? 1 : 0) | (hasWater ? 2 : 0)
       this.latchedLiquidMode |= baseLiquidMode

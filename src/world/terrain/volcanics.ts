@@ -34,7 +34,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurfa
 import { setWaterSplitBed } from '../water/sideOfSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
-import { createLeadWallMaterial, createSeaIceMaterial, seaFrozen, seaLeadEdgeAt, seaLeadOpen, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, SEA_ICE_FRICTION } from './seaIce'
+import { createLeadWallMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadOpen, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, SEA_ICE_FRICTION } from './seaIce'
 import { WALL_RANGE, wallTileImage, type ShelfTile } from './seaLeads'
 import { bakeIceShore, iceShoreAttribute } from './iceShore'
 import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine, tuckStreamIce } from './alpineIce'
@@ -1448,15 +1448,16 @@ export class Volcanics implements System {
       syncStaticMeshPosition(this.apron!, outer.x, level, outer.z)
     }
     if (this.leadClip) this.leadClip.update(camX, camZ, level, this.minGroundInSquare)
-    const curve = this.leadShelf.length ? horizonState().invR : 0, img = this.wallImage
+    // The shelf and the walls are cut at the level the leads were planned for; while the sea glides they go with it.
+    const curve = this.leadShelf.length ? horizonState().invR : 0, img = this.wallImage, lift = level - (currentSeaLeads()?.sea ?? level)
     for (const { mesh, tile } of this.leadShelf) {
       wallTileImage(tile, camX, camZ, size, Infinity, img)
       const x = tile.cx + img.ox, z = tile.cz + img.oz
       mesh.visible = !overHorizon(x, z, tile.radius, level) &&
-        !(hasFwd && behindView(x - camX, z - camZ, tile.radius, level - camY, tile.bottom - camY, fx, fy, fz, curve))
-      if (mesh.visible && (mesh.position.x !== img.ox || mesh.position.z !== img.oz)) syncStaticMeshPosition(mesh, img.ox, 0, img.oz)
+        !(hasFwd && behindView(x - camX, z - camZ, tile.radius, level - camY, tile.bottom + lift - camY, fx, fy, fz, curve))
+      if (mesh.visible && (mesh.position.x !== img.ox || mesh.position.y !== lift || mesh.position.z !== img.oz)) syncStaticMeshPosition(mesh, img.ox, lift, img.oz)
     }
-    this.placeLeadWalls(camX, camZ, size)
+    this.placeLeadWalls(camX, camZ, size, lift)
     if (!samePos || !sameFwd) {
       const invSize = 1 / size
       const invR = horizonState().invR
@@ -1555,14 +1556,14 @@ export class Volcanics implements System {
       whole.setAttribute('position', new THREE.BufferAttribute(shelf.positions, 3))
       whole.setIndex(new THREE.BufferAttribute(shelf.indices, 1))
       whole.computeVertexNormals()
-      const shore = iceShoreAttribute(shelf.positions.length / 3)
+      const shore = iceShoreAttribute(shelf.positions.length / 3), top = currentSeaLeads()?.sea ?? seaLevel()
       for (const tile of shelf.tiles) {
         const g = new THREE.BufferGeometry()
         g.setAttribute('position', whole.getAttribute('position'))
         g.setAttribute('normal', whole.getAttribute('normal'))
         g.setAttribute('iceShore', shore)
         g.setIndex(new THREE.BufferAttribute(shelf.indices.slice(tile.start, tile.start + tile.count), 1))
-        g.boundingSphere = new THREE.Sphere(new THREE.Vector3(tile.cx, (seaLevel() + tile.bottom) / 2, tile.cz), Math.hypot(tile.radius, (seaLevel() - tile.bottom) / 2))
+        g.boundingSphere = new THREE.Sphere(new THREE.Vector3(tile.cx, (top + tile.bottom) / 2, tile.cz), Math.hypot(tile.radius, (top - tile.bottom) / 2))
         const mesh = new THREE.Mesh(g, this.seaIce)
         mesh.name = 'Sea lead shelf'
         mesh.receiveShadow = true
@@ -1604,13 +1605,13 @@ export class Volcanics implements System {
   }
 
   /** Draw each wall tile within range at its image nearest the camera, and hide the rest. */
-  private placeLeadWalls(camX: number, camZ: number, size: number): void {
+  private placeLeadWalls(camX: number, camZ: number, size: number, lift: number): void {
     if (!this.leadWalls.length) return
     const range = WALL_RANGE[resolvedQualityProfile()], img = this.wallImage
     for (const w of this.leadWalls) {
       const shown = wallTileImage(w, camX, camZ, size, range, img)
       w.mesh.visible = shown
-      if (shown && (w.mesh.position.x !== img.ox || w.mesh.position.z !== img.oz)) syncStaticMeshPosition(w.mesh, img.ox, 0, img.oz)
+      if (shown && (w.mesh.position.x !== img.ox || w.mesh.position.y !== lift || w.mesh.position.z !== img.oz)) syncStaticMeshPosition(w.mesh, img.ox, lift, img.oz)
     }
   }
 

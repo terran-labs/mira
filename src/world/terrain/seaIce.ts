@@ -17,7 +17,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { COLLIDER_MARGIN, createGridCollider } from './collider'
 import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
-import { RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
+import { NO_SEA_LEVEL, RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
 import { clipmapNodes } from '../water/clipmap'
 import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { SHORE_REACH, SHORE_ROUGHNESS, SHORE_SNOW } from './iceShore'
@@ -69,6 +69,14 @@ export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, cen
   }
 }
 
+/**
+ * Carry the ice collider to `level` while the sea glides, instead of cutting it again. `plannedAt` is the
+ * level its height field was made for, or null for the flat slab.
+ */
+export function raiseSeaIceCollider(ice: RAPIER.Collider, level: number, plannedAt: number | null): void {
+  const at = ice.translation()
+  ice.setTranslation({ x: at.x, y: plannedAt === null ? level - SLAB : level - plannedAt, z: at.z })
+}
 
 /**
  * Open leads (#892) for the ice's look: the capsules nearest the camera, already shifted to the
@@ -96,16 +104,18 @@ const LOOK_REACH = 8
  *  - LEAD_RADII + capsule: its radius in x;
  *  - LEAD_SHAPES + shape: bounding circle centre and radius, and its fade weight;
  *  - LEAD_RANGES + shape: its capsule range (start, end).
+ * After them, LEAD_CELLS + row: the tile in NEAR_CELLS by NEAR_CELLS squares, one bit each, set where any lead's
+ * look can reach. A fragment in a clear square, which is nearly all the ice, reads one vec4 and is done.
  */
-const LEAD_ENDS = 0, LEAD_RADII = LEAD_SLOTS, LEAD_SHAPES = 2 * LEAD_SLOTS, LEAD_RANGES = 3 * LEAD_SLOTS
-const leadData = uniformArray(Array.from({ length: 4 * LEAD_SLOTS }, () => new THREE.Vector4()), 'vec4')
+const LEAD_ENDS = 0, LEAD_RADII = LEAD_SLOTS, LEAD_SHAPES = 2 * LEAD_SLOTS, LEAD_RANGES = 3 * LEAD_SLOTS, LEAD_CELLS = 4 * LEAD_SLOTS
+/** 64 squares a side: a row is 64 bits, 16 to a component, which a 32 bit float holds exactly. */
+const NEAR_CELLS = 64
+const leadData = uniformArray(Array.from({ length: LEAD_CELLS + NEAR_CELLS }, () => new THREE.Vector4()), 'vec4')
 const leadSlot = (at: THREE.Node<'int'>, block: number): THREE.Node<'vec4'> => leadData.element(at.add(block)) as unknown as THREE.Node<'vec4'>
 const leadShapeCount = uniform(0, 'int')
 const leadShelf = uniform(10)
 /** The sea level the leads cut, metres: below it is the shelf mesh, which the hole never removes. */
-const leadSea = uniform(0)
-/** One circle round every kept lead (centre, radius plus the rim): a fragment outside it skips the loop. */
-const leadBound = uniform(new THREE.Vector4(0, 0, -1, 0))
+const leadSea = uniform(NO_SEA_LEVEL)
 /** The ragged edge (seaLeads.ts RAGGED_OCTAVES): the three octave seeds and the scale; and each octave's cells across the tile, and the tile. */
 const leadRagged = uniform(new THREE.Vector4(0, 0, 0, 0))
 const leadRaggedCells = uniform(new THREE.Vector4(1, 1, 1, 2048))
@@ -113,12 +123,41 @@ interface ShapeSlot { d: number; s: number; ox: number; oz: number; cx: number; 
 const slotScratch: ShapeSlot[] = []
 const byDistance = (a: ShapeSlot, b: ShapeSlot): number => a.d - b.d
 
+const nearRows = new Uint16Array(NEAR_CELLS * 4)
+let nearCaps: Float64Array | null = null, nearReach = NaN, nearSize = NaN
+/** Mark the squares any capsule's look can reach, for every lead of the plan (kept or not). Once per plan. */
+function markNearCells(caps: Float64Array, size: number, reachOut: number): void {
+  if (caps === nearCaps && reachOut === nearReach && size === nearSize) return
+  nearCaps = caps; nearReach = reachOut; nearSize = size
+  nearRows.fill(0)
+  const cell = size / NEAR_CELLS, half = size / 2
+  // A square counts when its middle is within the reach plus half its diagonal, and a little for rounding.
+  const pad = reachOut + cell * Math.SQRT1_2 + 0.5
+  for (let k = 0; k + 4 < caps.length; k += 5) {
+    const ax = caps[k], az = caps[k + 1], abx = caps[k + 2] - ax, abz = caps[k + 3] - az, r = caps[k + 4] + pad
+    const inv = 1 / Math.max(1e-6, abx * abx + abz * abz)
+    const x0 = Math.floor((Math.min(ax, ax + abx) - r + half) / cell), x1 = Math.floor((Math.max(ax, ax + abx) + r + half) / cell)
+    const z0 = Math.floor((Math.min(az, az + abz) - r + half) / cell), z1 = Math.floor((Math.max(az, az + abz) + r + half) / cell)
+    for (let j = z0; j <= z1; j++) {
+      for (let i = x0; i <= x1; i++) {
+        const px = (i + 0.5) * cell - half - ax, pz = (j + 0.5) * cell - half - az
+        const t = Math.min(1, Math.max(0, (px * abx + pz * abz) * inv))
+        if ((px - abx * t) ** 2 + (pz - abz * t) ** 2 > r * r) continue
+        const wi = ((i % NEAR_CELLS) + NEAR_CELLS) % NEAR_CELLS, wj = ((j % NEAR_CELLS) + NEAR_CELLS) % NEAR_CELLS
+        nearRows[wj * 4 + (wi >> 4)] |= 1 << (wi & 15)
+      }
+    }
+  }
+  const data = leadData.array as THREE.Vector4[]
+  for (let j = 0; j < NEAR_CELLS; j++) data[LEAD_CELLS + j].set(nearRows[j * 4], nearRows[j * 4 + 1], nearRows[j * 4 + 2], nearRows[j * 4 + 3])
+}
+
 /**
  * Point the ice's lead uniforms at the leads nearest (camX, camZ), whole shapes at a time, up to
  * LEAD_SLOTS capsules: call once a frame (one pass over the plan's shapes, no allocation once warm).
- * An empty plan shows none.
+ * An empty plan shows none. `sea` is always finite: the shelf's cut and the walls compare heights with it.
  */
-export function updateSeaLeadSlots(caps: Float64Array, shapes: Int32Array, shelf: number, size: number, camX: number, camZ: number, sea = 0,
+export function updateSeaLeadSlots(caps: Float64Array, shapes: Int32Array, shelf: number, size: number, camX: number, camZ: number, sea = NO_SEA_LEVEL,
   rag?: Pick<LeadPlan, 'ragged' | 'raggedSeeds' | 'raggedCells'>): void {
   const n = Math.max(0, shapes.length - 1)
   const ragged = rag ? rag.ragged : 0
@@ -126,7 +165,10 @@ export function updateSeaLeadSlots(caps: Float64Array, shapes: Int32Array, shelf
   const reachOut = LOOK_REACH + RAGGED_AMP * ragged
   if (rag) leadRagged.value.set(rag.raggedSeeds[0], rag.raggedSeeds[1], rag.raggedSeeds[2], ragged)
   else leadRagged.value.set(0, 0, 0, 0)
-  if (rag) leadRaggedCells.value.set(rag.raggedCells[0], rag.raggedCells[1], rag.raggedCells[2], size)
+  const tile = size > 0 ? size : 2048
+  if (rag) leadRaggedCells.value.set(rag.raggedCells[0], rag.raggedCells[1], rag.raggedCells[2], tile)
+  else leadRaggedCells.value.set(1, 1, 1, tile)
+  markNearCells(caps, tile, reachOut)
   while (slotScratch.length < n) slotScratch.push({ d: 0, s: 0, ox: 0, oz: 0, cx: 0, cz: 0, r: 0 })
   for (let s = 0; s < n; s++) {
     // Bounding circle of the shape: centre of its capsules' end points, radius to the farthest edge.
@@ -163,16 +205,7 @@ export function updateSeaLeadSlots(caps: Float64Array, shapes: Int32Array, shelf
     }
   }
   leadShapeCount.value = kept
-  leadSea.value = sea
-  // The coarse reject: a circle round every kept lead's own circle.
-  if (kept > 0) {
-    let bx = 0, bz = 0
-    for (let i = 0; i < kept; i++) { bx += data[LEAD_SHAPES + i].x; bz += data[LEAD_SHAPES + i].y }
-    bx /= kept; bz /= kept
-    let br = 0
-    for (let i = 0; i < kept; i++) { const sh = data[LEAD_SHAPES + i]; br = Math.max(br, Math.hypot(sh.x - bx, sh.y - bz) + sh.z) }
-    leadBound.value.set(bx, bz, br, 0)
-  } else leadBound.value.set(0, 0, -1, 0)
+  leadSea.value = Number.isFinite(sea) ? sea : NO_SEA_LEVEL
   leadShelf.value = shelf > 0 ? shelf : 10
 }
 
@@ -214,16 +247,22 @@ const raggedNode = (p: N): N => {
 
 /**
  * Signed distance to the nearest lead's outer shelf edge, metres (+ on the ice; LOOK_REACH with none
- * near), ragged edge included. One squared-distance test per lead rejects every lead whose rim cannot
- * reach the fragment (the reject circles are grown by the ragged edge's reach), so on open ice a
- * fragment pays one test per kept lead and nothing per capsule. The ragged edge's wobble is worked
+ * near), ragged edge included. A fragment in a square no lead reaches (LEAD_CELLS) stops after one read.
+ * In a marked square, one squared-distance test per lead rejects every lead whose rim cannot reach it (the
+ * reject circles are grown by the ragged edge's reach). The ragged edge's wobble is worked
  * once, after the nearest capsule is found, and only for a fragment near enough a rim to need it.
  */
-const leadEdge = Fn(([p]: [THREE.Node<'vec2'>]) => {
+const leadEdge = Fn(([p]: [N]) => {
   const reachOut = float(LOOK_REACH).add(leadRagged.w.mul(RAGGED_AMP)).toVar()
   const out = float(LOOK_REACH).toVar()
-  const far = p.sub(leadBound.xy)
-  If(dot(far, far).lessThan(leadBound.z.mul(leadBound.z.max(0))), () => {
+  const size = leadRaggedCells.w
+  const on = p.div(size).add(0.5).toVar()
+  const at = on.sub(floor(on)).mul(NEAR_CELLS).toVar()
+  // One number at a time: toInt of a pair keeps only its x.
+  const column = at.x.toInt().min(NEAR_CELLS - 1).toVar(), line = at.y.toInt().min(NEAR_CELLS - 1)
+  const row = leadSlot(line, LEAD_CELLS).toVar()
+  const word = select(column.lessThan(32), select(column.lessThan(16), row.x, row.y), select(column.lessThan(48), row.z, row.w))
+  If(word.toUint().shiftRight(column.toUint().bitAnd(uint(15))).bitAnd(uint(1)).equal(uint(1)), () => {
   const bestRaw = reachOut.toVar()
   const bestW = float(1).toVar()
   // Named counters (#775): nested TSL loops otherwise both declare `i` and the inner one corrupts the outer.
@@ -259,10 +298,12 @@ const leadEdge = Fn(([p]: [THREE.Node<'vec2'>]) => {
  * hold that what is drawn open is what the physics calls water.
  */
 export function seaLeadEdgeFromSlots(x: number, z: number): number {
-  const b = leadBound.value, rag = leadRagged.value, rc = leadRaggedCells.value
+  const rag = leadRagged.value, rc = leadRaggedCells.value
   const reachOut = LOOK_REACH + rag.w * RAGGED_AMP
-  if (!((x - b.x) ** 2 + (z - b.y) ** 2 < b.z * Math.max(0, b.z))) return LOOK_REACH
   const data = leadData.array as THREE.Vector4[]
+  const ox = x / rc.w + 0.5, oz = z / rc.w + 0.5
+  const i = Math.min(NEAR_CELLS - 1, Math.floor((ox - Math.floor(ox)) * NEAR_CELLS)), j = Math.min(NEAR_CELLS - 1, Math.floor((oz - Math.floor(oz)) * NEAR_CELLS))
+  if (!((data[LEAD_CELLS + j].getComponent(i >> 4) >> (i & 15)) & 1)) return LOOK_REACH
   let bestRaw = reachOut, bestW = 1
   for (let i = 0; i < (leadShapeCount.value as number); i++) {
     const sh = data[LEAD_SHAPES + i], range = data[LEAD_RANGES + i]
