@@ -162,6 +162,71 @@ export function driveLine(data: TerrainData, ground: HeightSampler, line: readon
   return out
 }
 
+/** Two roads this near at some point are joined there. */
+const LINK = 10
+
+export interface Way {
+  /** The way, point by point. */
+  line: Point[]
+  /** The road each point of the way belongs to, as an index into the roads given. */
+  road: number[]
+  /** True at each point of the way where another road comes within LINK of it: a fork or a crossing. */
+  meets: boolean[]
+}
+
+/**
+ * The shortest way over the roads from the road point nearest `from` to the road point nearest
+ * `to`, or null where the roads do not connect the two. For tools and tests: a plain search over
+ * every road point, with points of two roads within LINK of each other taken as joined.
+ */
+export function wayByRoad(roads: readonly { points: readonly Point[]; closed: boolean }[], from: Point, to: Point): Way | null {
+  const nodes: Point[] = [], owner: number[] = [], edges: number[][] = [], foreign: boolean[] = []
+  const link = (a: number, b: number) => { edges[a].push(b); edges[b].push(a) }
+  roads.forEach((road, index) => {
+    const first = nodes.length
+    for (const p of road.points) { nodes.push(p); owner.push(index); edges.push([]); foreign.push(false) }
+    for (let i = first + 1; i < nodes.length; i++) link(i - 1, i)
+    if (road.closed && nodes.length - first > 2) link(first, nodes.length - 1)
+  })
+  if (!nodes.length) return null
+  // Points of any two roads within LINK of each other, found through a grid of LINK cells.
+  const cells = new Map<string, number[]>()
+  nodes.forEach((p, i) => {
+    const key = `${Math.floor(p.x / LINK)},${Math.floor(p.z / LINK)}`
+    const list = cells.get(key)
+    if (list) list.push(i); else cells.set(key, [i])
+  })
+  nodes.forEach((p, i) => {
+    const cx = Math.floor(p.x / LINK), cz = Math.floor(p.z / LINK)
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+      for (const j of cells.get(`${cx + dx},${cz + dz}`) ?? []) {
+        if (j <= i || owner[j] === owner[i] || Math.hypot(nodes[j].x - p.x, nodes[j].z - p.z) > LINK) continue
+        link(i, j); foreign[i] = foreign[j] = true
+      }
+    }
+  })
+  const nearest = (q: Point) => nodes.reduce((best, p, i) => Math.hypot(p.x - q.x, p.z - q.z) < Math.hypot(nodes[best].x - q.x, nodes[best].z - q.z) ? i : best, 0)
+  const start = nearest(from), goal = nearest(to)
+  // Dijkstra with a plain scan for the next node: a few thousand points, run once a world.
+  const cost = new Float64Array(nodes.length).fill(Infinity), back = new Int32Array(nodes.length).fill(-1), done = new Uint8Array(nodes.length)
+  cost[start] = 0
+  for (;;) {
+    let k = -1
+    for (let i = 0; i < nodes.length; i++) if (!done[i] && cost[i] < Infinity && (k < 0 || cost[i] < cost[k])) k = i
+    if (k < 0 || k === goal) break
+    done[k] = 1
+    for (const j of edges[k]) {
+      const c = cost[k] + Math.hypot(nodes[j].x - nodes[k].x, nodes[j].z - nodes[k].z)
+      if (c < cost[j]) { cost[j] = c; back[j] = k }
+    }
+  }
+  if (cost[goal] === Infinity) return null
+  const order: number[] = []
+  for (let k = goal; k >= 0; k = back[k]) order.push(k)
+  order.reverse()
+  return { line: order.map(k => nodes[k]), road: order.map(k => owner[k]), meets: order.map(k => foreign[k]) }
+}
+
 /** The steepest 4 m of a road by its own points, as the index of the point it starts at. */
 export function steepest(points: readonly { x: number; y: number; z: number }[]): number {
   let worst = 0, index = 0

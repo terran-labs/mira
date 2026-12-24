@@ -26,10 +26,10 @@
 import { params, worldGravity } from '../shared/params'
 import { initPhysics } from '../src/core/physics'
 import { applyPlanet } from '../src/world/planets'
-import { generateTerrain, type TerrainData } from '../src/world/terrain/generate'
+import { generateTerrain } from '../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
-import { driveLine, normalPace, type Point, walkingPace } from '../tests/vehicles2/roadDrive'
+import { driveLine, normalPace, walkingPace, wayByRoad } from '../tests/vehicles2/roadDrive'
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1] }
 const flag = (name: string) => process.argv.includes(name)
@@ -38,58 +38,6 @@ const seeds = (arg('--seeds')?.split(',').map(Number).filter(Number.isFinite)) ?
 const sets = (process.argv.find(a => a.startsWith('--set='))?.slice(6) ?? '').split(',').filter(Boolean)
   .map(kv => { const [id, v] = kv.split(':'); return [id, Number(v)] as const })
 const which = arg('--pace') ?? 'both'
-/** Two roads this near at some point are joined there. */
-const LINK = 10
-
-/**
- * The shortest way over the roads from the point nearest `from` to the point `to` (a point of one
- * of them), or null where the roads do not connect the two.
- */
-function route(data: TerrainData, from: Point, to: Point): Point[] | null {
-  const nodes: Point[] = [], edges: number[][] = []
-  const link = (a: number, b: number) => { edges[a].push(b); edges[b].push(a) }
-  for (const road of data.roads) {
-    const first = nodes.length
-    for (const p of road.points) { nodes.push(p); edges.push([]) }
-    for (let i = first + 1; i < nodes.length; i++) link(i - 1, i)
-    if (road.closed && nodes.length - first > 2) link(first, nodes.length - 1)
-  }
-  // Points of any two roads within LINK of each other, found through a grid of LINK cells.
-  const cells = new Map<string, number[]>()
-  nodes.forEach((p, i) => {
-    const key = `${Math.floor(p.x / LINK)},${Math.floor(p.z / LINK)}`
-    const list = cells.get(key)
-    if (list) list.push(i); else cells.set(key, [i])
-  })
-  nodes.forEach((p, i) => {
-    const cx = Math.floor(p.x / LINK), cz = Math.floor(p.z / LINK)
-    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-      for (const j of cells.get(`${cx + dx},${cz + dz}`) ?? []) {
-        if (j > i + 1 && Math.hypot(nodes[j].x - p.x, nodes[j].z - p.z) <= LINK) link(i, j)
-      }
-    }
-  })
-  const nearest = (q: Point) => nodes.reduce((best, p, i) => Math.hypot(p.x - q.x, p.z - q.z) < Math.hypot(nodes[best].x - q.x, nodes[best].z - q.z) ? i : best, 0)
-  const start = nearest(from), goal = nearest(to)
-  // Dijkstra with a plain scan for the next node: a few thousand points, run once a world.
-  const cost = new Float64Array(nodes.length).fill(Infinity), back = new Int32Array(nodes.length).fill(-1), done = new Uint8Array(nodes.length)
-  cost[start] = 0
-  for (;;) {
-    let k = -1
-    for (let i = 0; i < nodes.length; i++) if (!done[i] && cost[i] < Infinity && (k < 0 || cost[i] < cost[k])) k = i
-    if (k < 0 || k === goal) break
-    done[k] = 1
-    for (const j of edges[k]) {
-      const c = cost[k] + Math.hypot(nodes[j].x - nodes[k].x, nodes[j].z - nodes[k].z)
-      if (c < cost[j]) { cost[j] = c; back[j] = k }
-    }
-  }
-  if (cost[goal] === Infinity) return null
-  const line: Point[] = []
-  for (let k = goal; k >= 0; k = back[k]) line.push(nodes[k])
-  return line.reverse()
-}
-
 await initPhysics()
 interface Row { ground: string; pace: string; worlds: number; reached: number; stopped: number; flipped: number; noRoad: number; meanRouteM: number; meanSeconds: number; meanSpeed: number; longestAirS: number; furthestOffM: number }
 const ground = sets.length ? sets.map(([id, v]) => `${id} ${v}`).join(', ') : 'alpine'
@@ -110,7 +58,7 @@ for (const seed of seeds) {
     continue
   }
   const own = (road.points.length - 1) * 4
-  const way = flag('--road') ? [] : route(data, pad, road.points[0])
+  const way = flag('--road') ? [] : wayByRoad(data.roads, pad, road.points[0])?.line ?? null
   if (!way) { console.log(`alpine seed ${seed}: NO WAY BY ROAD from the pad to the monument road's junction at x ${Math.round(road.points[0].x)} z ${Math.round(road.points[0].z)}`); failed = true; for (const row of rows) { row.worlds++; row.stopped++ } continue }
   const line = [...way, ...road.points.slice(1)]
   paces.forEach(([, pace, speed], index) => {

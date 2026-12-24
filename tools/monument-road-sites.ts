@@ -65,6 +65,7 @@ import { ARCHETYPE_MAX_HEIGHT } from '../src/world/terrain/monumentLayout'
 import { ROAD_FLAT_HALF } from '../src/world/terrain/roadConstants'
 import type { Road } from '../src/world/terrain/roads'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
+import { lengths, wayByRoad } from '../tests/vehicles2/roadDrive'
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1] }
 const flag = (name: string) => process.argv.includes(name)
@@ -282,6 +283,28 @@ for (const kind of kinds) {
     const seen = firstSeen(b.data, b.road)
     return seen ? `, first seen from the pad ${round(seen.out)} m out (aim --toward=${round(seen.x)},${round(seen.z)})` : ', none of it seen from the pad'
   }
+  /**
+   * The way by road from the pad to the monument road's junction: which road it leaves the pad
+   * by and toward where (the point AIM metres along, for the pad frames' --toward), on what
+   * compass bearing (0 is +z, 90 is +x), how far to the first place another road meets it, and
+   * how long the way is to the junction.
+   */
+  const AIM = 40
+  const wayOf = (b: Built): string => {
+    const pad = b.data.layout.spawns[0]
+    if (!b.road || !pad) return ''
+    const way = wayByRoad(b.data.roads, pad, b.road.points[0])
+    if (!way) return '; NO WAY BY ROAD from the pad to its junction'
+    const at = lengths(way.line), total = at[at.length - 1]
+    const far = at.findIndex(s => s >= AIM), aim = way.line[far < 0 ? way.line.length - 1 : far]
+    const first = b.data.roads[way.road[0]]
+    const bearing = (Math.atan2(aim.x - way.line[0].x, aim.z - way.line[0].z) * 180 / Math.PI + 360) % 360
+    // The first meeting past the pad's own apron, where the roads that start there still lie together.
+    const fork = way.meets.findIndex((meets, i) => meets && at[i] > AIM)
+    const turns = fork >= 0 && way.road.slice(fork, fork + 4).some(index => index !== way.road[Math.max(0, fork - 1)])
+    return `; the way there by road is ${round(total)} m to the junction, leaving the pad by road ${way.road[0]} (${first.kind}${first.surface ? ' ' + first.surface : ''}) on bearing ${round(bearing)} degrees (aim --toward=${round(aim.x)},${round(aim.z)}), ` +
+      (fork < 0 ? 'no other road meets it before the junction' : `first other road met ${round(at[fork])} m along, where the way ${turns ? 'turns onto it' : 'carries straight on'}`)
+  }
   const roadOf = (f: RoadFigures | null): string => f
     ? `road ${f.length} m, cut ${f.cut.toFixed(1)} fill ${f.fill.toFixed(1)} m${f.cut > LIMIT || f.fill > LIMIT ? ' OVER THE LIMIT' : ''}, steepest ${f.step.toFixed(1)} degrees, winding ${f.winding.toFixed(2)}, hairpins ${f.hairpins}${f.flats ? `, FLATS MOVED ${f.flats}` : ''}`
     : 'no road'
@@ -313,7 +336,7 @@ for (const kind of kinds) {
         const tried = a ? note.tries.find(t => Math.hypot(t.x - a.x, t.z - a.z) < 1) : undefined
         const fate = !a ? '' : moved <= 1 && b ? '' : tried ? `; classic site (tier ${tried.tier} rank ${tried.rank}) refused: ${tried.why}` : '; classic site never tried'
         if (tried && moved > 1) row.refused[tried.why] = (row.refused[tried.why] ?? 0) + 1
-        line += ` | ${ARRIVE}: ${note.road < 0 ? 'NO ROAD, ' : ''}${!b ? 'NO MONUMENT' : moved > 1 ? `MOVED ${round(moved)} m to tier ${note.tier} rank ${note.rank}, ${place(routed.data)}` : 'the classic site'}, ${roadOf(fb)}${fb ? seenOf(routed) : ''}${fate}`
+        line += ` | ${ARRIVE}: ${note.road < 0 ? 'NO ROAD, ' : ''}${!b ? 'NO MONUMENT' : moved > 1 ? `MOVED ${round(moved)} m to tier ${note.tier} rank ${note.rank}, ${place(routed.data)}` : 'the classic site'}, ${roadOf(fb)}${fb ? seenOf(routed) + wayOf(routed) : ''}${fate}`
         steps.push(`${ARRIVE} ${fb ? fb.stepAt : 'no road'}`)
         tries.push(`${note.passed} sites passed over${note.passed ? ' (' + Object.entries(note.why).map(([reason, count]) => `${count} ${reason}`).join(', ') + ')' : ''}`)
       }
