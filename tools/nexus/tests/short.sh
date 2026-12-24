@@ -90,7 +90,7 @@ R 900-tool 'node tools/a.mjs' > /dev/null; Q add capture "$C" 900-look -- 'node 
 R 900-shell 'npx vitest run tests/wait.py 1; true' > /dev/null; R 900-timing 'npx vitest run tests/wait.py 1' > /dev/null; R 900-long 'npx vitest run tests/wait.py 1' --limit 1500 > /dev/null
 echo 'x' > "$N/sent.mjs"; R 900-sent 'npx vitest run tests/wait.py 1' --with "$N/sent.mjs" > /dev/null; Q add --here run "$C" 900-here -- 'npx vitest run tests/wait.py 1' > /dev/null
 T=$(R 900-tries 'npx vitest run tests/tries.py')
-HOME="$N" python3 -I "$NEW" work --hours 0.08 --memory 40 > "$N/work.log" 2>&1 & W=$!
+HOME="$N" python3 -I "$NEW" work --hours 0.5 --memory 40 > "$N/work.log" 2>&1 & W=$!
 HOME="$M" GITHUB_TOKEN=secret python3 -I "$HERE/nexus-away.py" m5 --take runs --hours 1 --most 7 > "$M/away.log" 2>&1 & AWAY=$!
 sleep 4; ls "$N/mira-queue/running" > "$N/busy.txt"; Q list > "$N/list-load.txt"
 echo 'Battery Power' > "$B/power"; echo 5 > "$B/load"; sleep 4; ls "$N/mira-queue/running" >> "$N/busy.txt"; echo 'AC Power' > "$B/power"

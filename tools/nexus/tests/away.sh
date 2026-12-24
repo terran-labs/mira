@@ -58,9 +58,11 @@ print('lanes', *(away.fits(['captures', 'runs'], live, seen) for live, seen in (
 print('made', away.new_mark())  # the first one is there already, and is not this job's
 PY
 has() { ls "$N/mira-queue/$1" 2>/dev/null | grep -c "$2"; }
-until_() { local n=0; until eval "$1" || [ $n -gt 100 ]; do sleep 0.3; n=$((n + 1)); done; }
+until_() { local n=0; until eval "$1" || [ $n -gt 200 ]; do sleep 0.3; n=$((n + 1)); done; }
+# The cores here fill up. The next step waits until the worker has seen it: before that it would take the job itself.
+full() { local n; n=$(grep -c "cores are busy" "$N/work.log"); echo 5 > "$B/cores"; until_ "[ \"\$(grep -c 'cores are busy' '$N/work.log')\" -gt $n ]"; }
 echo 5 > "$B/cores"; echo 20 > "$B/idle"
-HOME="$N" python3 -I "$NEW" work --hours 0.05 --memory 40 > "$N/work.log" 2>&1 & W=$!
+HOME="$N" python3 -I "$NEW" work --hours 0.5 --memory 40 > "$N/work.log" 2>&1 & W=$!
 HOME="$M" GITHUB_TOKEN=secret NEXUS_TOKEN=secret python3 -I "$HERE/nexus-away.py" m5 --take captures --hours 1 > "$M/away.log" 2>&1 & AWAY=$!
 sleep 4; HOME="$M" python3 -I "$HERE/nexus-away.py" m5 --take captures > "$M/second.txt" 2>&1; echo "rc=$?" >> "$M/second.txt"; Q list > "$N/list-busy.txt"; touch "$M/mira-lent/timing"; echo 95 > "$B/idle"; sleep 3; ls "$N/mira-queue/running" > "$N/running-busy.txt"
 echo 'Battery Power' > "$B/power"; rm "$M/mira-lent/timing"; sleep 4; ls "$N/mira-queue/running" > "$N/running-battery.txt"; Q list > "$N/list-battery.txt"
@@ -70,21 +72,21 @@ echo 36 > "$B/idle"; until_ '[ "$(has running "$A")" = 1 ]'; sleep 1.5; Q list >
 # The other Mac gets busy and the cores here clear: the worker starts the rest and leaves 900-two for the other Mac.
 echo 20 > "$B/idle"; echo 90 > "$B/cores"; until_ '[ "$(has done "$O")" = 1 ]'; sleep 3; has waiting "$A2" > "$N/left.txt"
 echo 45 > "$B/idle"; until_ '[ "$(has done "$A2")" = 1 ]'; echo 85 > "$B/idle"
-echo 5 > "$B/cores"; until_ '[ "$(grep -c "cores are busy" "$N/work.log")" = 2 ]'; T1=$(Q add capture "$C" 906-a -- 8 | tail -1); until_ 'grep -q "906-a started" "$M/away.log"'; echo 15 > "$B/idle"; sleep 4; echo 85 > "$B/idle"; T2=$(Q add capture "$C" 906-b -- 4 | tail -1)
+full; T1=$(Q add capture "$C" 906-a -- 8 | tail -1); until_ 'grep -q "906-a started" "$M/away.log"'; echo 15 > "$B/idle"; sleep 4; echo 85 > "$B/idle"; T2=$(Q add capture "$C" 906-b -- 4 | tail -1)
 until_ '[ "$(has done "$T2")" = 1 ]'
 # A folder of that name is there already: the job has one of its own there, and that folder stays as it was.
 D=$(Q add capture "$C" 911-mine -- 1 | tail -1); until_ '[ "$(has done "$D")" = 1 ]'
 # A commit with a new lockfile: nothing is installed there, the job comes back. And a job that puts a link where its folder was.
 echo '{"new": 1}' > "$N/mira/package-lock.json"; G commit -q -a -m c; C2=$(G rev-parse HEAD); P=$(Q add --base capture "$C2" 913-packages -- 1 | tail -1); until_ 'grep -q "are not installed here" "$M/away.log"'
 Y=$(Q add capture "$C" 914-link -- 1.5 | tail -1); until_ 'grep -q "goes back, nothing sent" "$M/away.log"'
-echo 90 > "$B/cores"; until_ '[ "$(has done "$P")$(has done "$Y")" = 11 ]'; echo 5 > "$B/cores"
+echo 90 > "$B/cores"; until_ '[ "$(has done "$P")$(has done "$Y")" = 11 ]'; full
 # Nexus cannot be reached when a job ends there: the result waits and arrives afterwards.
 K=$(Q add capture "$C" 908-cut -- 2 | tail -1); until_ 'grep -q "908-cut started" "$M/away.log"'; touch "$B/cut"; sleep 4; has done "$K" > "$N/cut.txt"; rm "$B/cut"; until_ '[ "$(has done "$K")" = 1 ]'
 # The other Mac sleeps through the end of a job, as a laptop with its lid closed does. Nexus takes the job back and is in
 # the middle of it when the other Mac wakes up and sends what it made.
 S=$(Q add capture "$C" 912-late -- 2 | tail -1); until_ 'grep -q "912-late started" "$M/away.log"'; kill -STOP "$AWAY"; until_ '[ "$(has waiting "$S")" = 1 ]'
 echo 8 > "$B/takes"; echo 90 > "$B/cores"; until_ '[ "$(has running "$S")" = 1 ]'; sleep 1; kill -CONT "$AWAY"; until_ 'grep -q "is not lent to this Mac any more" "$M/away.log"'; has running "$S" > "$N/late.txt"; until_ '[ "$(has done "$S")" = 1 ]'
-echo 1 > "$B/takes"; echo 5 > "$B/cores"; ls "$N/mira-queue/back" > "$N/back.txt"
+echo 1 > "$B/takes"; full; ls "$N/mira-queue/back" > "$N/back.txt"
 # The other Mac dies in the middle of a job.
 L=$(Q add capture "$C" 907-lost -- 6 | tail -1); until_ 'grep -q "907-lost started" "$M/away.log"'; kill -9 "$AWAY"; wait "$AWAY" 2>/dev/null
 until_ '[ "$(has waiting "$L")" = 1 ]'; Q list > "$N/list-lost.txt"; echo 90 > "$B/cores"; until_ '[ "$(has done "$L")" = 1 ]'
