@@ -40,6 +40,8 @@ const LOOKS = {
 /** Eye, the way it looks (x, z) and its pitch, and the field of view. */
 const POSES = {
   buggy: { eye: [-624, 19, 579], dir: [0.562, -0.827], pitch: 0.1, fov: 62 },
+  // Beside the arrival pad, looking across the meadow at the nearest range (not the horn).
+  meadow: { eye: [-520, 24, 40], dir: [-0.85, 0.53], pitch: 0.1, fov: 62 },
   jet: { eye: [-170, 313, -465], dir: [0.81, 0.59], pitch: -0.3, fov: 70 },
   air: { eye: [-950, 430, 950], dir: [0.63, -0.77], pitch: -0.33, fov: 70 },
 }
