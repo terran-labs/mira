@@ -161,6 +161,8 @@ export interface BedView {
   pixel: Node
   /** Phones draw two sizes of stone, everything else three. */
   lean: boolean
+  /** The water over this bed is the phone surface, which has no refracted bed to light. */
+  dappled: boolean
 }
 
 /**
@@ -230,11 +232,11 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
         colour.mulAssign(mix(float(0.76), float(1.12), dry))
         colour.mulAssign(mix(vec3(1), vec3(0.93, 0.86, 0.68), film))
         colour.mulAssign(rockTint)
-        // Phones draw no refracted bed for the water to light (surface.ts bedLight), so the bed carries
-        // the moving dapple itself, under the water only.
-        if (view.lean) {
+        // Phone water at every level draws no refracted bed to light (surface.ts bedLight), so there the
+        // bed carries the moving dapple itself, under the water only.
+        if (view.dappled) {
           const wet = smoothstep(0.05, 0.4, depth).mul(float(1).sub(smoothstep(2, 4, depth)))
-          colour.mulAssign(causticWeb(p.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).add(1))
+          colour.mulAssign(causticWeb(p.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).mul(1.25).add(1))
         }
         out.assign(mix(out, max(colour, 0), weight))
       })

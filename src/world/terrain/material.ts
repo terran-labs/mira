@@ -2942,6 +2942,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         shadeRiverBed(p, out, {
           distance: camDist, normal: surfaceNormal, sun: sunDir, daylight: sunDaylight,
           pixel: pDx.dot(pDx).mul(pDy.dot(pDy)).sqrt().sqrt(), lean: isLeanMobile,
+          dappled: resolvedQualityProfile() === 'mobile',
         })
       }
       return out
