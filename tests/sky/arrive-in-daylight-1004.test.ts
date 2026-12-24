@@ -56,10 +56,12 @@ function padOf(planet: string, seed: number): { x: number; size: number } {
 }
 
 describe('the first player into a world arrives in daylight', () => {
-  // The canonical world everyone meets first, and two rolled ones, on every planet.
+  // The canonical world everyone meets first and a rolled one, on every planet. Each builds a
+  // terrain to find its real pad, which is the slow part; the sweep below covers every pad
+  // position without one.
   for (const planet of PLANETS) {
     it(`${planet.id}: daylight at the pad with at least half the day ahead`, () => {
-      for (const seed of [canonicalSeed(planet.id), 17, 4042]) {
+      for (const seed of [canonicalSeed(planet.id), 4042]) {
         const pad = padOf(planet.id, seed)
         // Whatever hour the lobby or the recipe left behind, night included.
         params.set(sunTimeOfDay.def.id, 23, 'preset')
