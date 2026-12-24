@@ -31,11 +31,16 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
   ],(p,top,side,t) => mix(fur(p,top,side,t),cocoa,smooth(p.x,.231,.35)*.84),{...coat,coat:.009})
   face.oval([.345,.058,0],[.032,.049,.101],cocoa,0,12)
   const gaze = new Sculpt(ctx,eyes,'Calm eyes',true)
+  // Short profiles keep the brow and dark eye at distance. Extra subdivisions
+  // round the same profiles up close without adding distant rings.
+  const rounded = {rings:10,steps:4}
   for (const s of sides) {
-    face.oval([.363,.081,.051*s],[.016,.014,.024],dark,0,9)
-    face.oval([.194,.136,s*.109],[.062,.042,.048],honey,0,10)
-    gaze.oval([.006,0,.144*s],[.025,.021,.014],dark,0,10)
-    gaze.oval([.016,.006,.156*s],[.005,.005,.003],flax,0,6)
+    face.oval([.368,.081,.051*s],[.016,.010,.010],dark,0,9)
+    face.loft([[.132,.136,s*.109,.009],[.194,.136,s*.109,.042,.048],
+      [.256,.136,s*.109,.009]],honey,rounded)
+    gaze.loft([[-.019,0,.144*s,.004],[.006,0,.144*s,.021,.014],
+      [.031,0,.144*s,.004]],dark,rounded)
+    gaze.oval([.014,.005,.155*s],[.005,.005,.003],flax,0,6)
     face.loft([[.029,.118,s*.116,.026],[.036,.168,s*.149,.045,.037],
       [.038,.22,s*.166,.033,.024],[.037,.234,s*.17,.012]],
     (p,top) => mix(cocoa,dark,smooth(-top,.14,.73)),{rings:10,steps:2,grain:1.8})
@@ -50,17 +55,18 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
     const ankle = joint(hip,id+'Foot',front ? -.021 : .039,-.157)
     const leg = new Sculpt(ctx,hip,'Haunch')
     leg.loft([[0,.107,0,.069],[0,.023,0,front ? .088 : .124,.091],
-      [.006,-.072,0,.074,.068],[ankle.position.x,-.153,0,.052,.044],
-      [ankle.position.x,-.185,0,.026]],honey,{...coat,coat:.006,rings:10})
+      [.006,-.083,0,.074,.068],[ankle.position.x,-.185,0,.036]],
+    honey,{...coat,coat:.006,rings:10,steps:3})
     leg.finish()
     const paw = new Sculpt(ctx,ankle,'Webbed foot')
-    paw.loft([[0,.048,0,.024],[0,0,0,.05,.043],[.001,-.082,0,.038,.032],
+    paw.loft([[0,.035,0,.041,.039],[.001,-.073,0,.038,.032],
       [.023,-.116,0,.035,.045],[.081,-.124,0,.019,.052]],
-    (_p,_top,_side,t) => mix(honey,cocoa,smooth(t,.25,.93)),{rings:10,steps:2})
+    (_p,_top,_side,t) => mix(honey,cocoa,smooth(t,.12,.93)),{rings:10,steps:3})
     const toes = front ? 4 : 3
     for (let i=0;i<toes;i++) {
       const side = i-(toes-1)*.5
-      paw.loft([[.057,-.122,.021*side,.013],[.091,-.127,.026*side,.015],
+      // The webbed foot carries the silhouette once individual toes disappear.
+      paw.loft([[.057,-.122,.021*side,.010],[.091,-.127,.026*side,.0105],
         [.119-.009*Math.abs(side),-.132,.032*side,.007]],cocoa,{rings:6,steps:1})
     }
     paw.finish()
