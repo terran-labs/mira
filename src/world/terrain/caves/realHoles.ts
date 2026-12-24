@@ -220,6 +220,10 @@ function cellChanged(
 function cavernYBounds(c: CavernPlacement): [number, number] {
   const yLo = Math.min(c.y, c.exitY ?? c.y) - 10
   const yHi = Math.max(c.y, c.exitY ?? c.y) + Math.max(c.tunnelHeight, c.chamberHeight) + 14
+  // A skylight's chimney opens the hill far above the roof, and on a steep slope above its own rim:
+  // no height is too high for one. Without this the cells its upper side cuts stayed the terrain's,
+  // and the chimney's wall ended on nothing there (#817: Tropic 751482, lava tube and volcano chamber).
+  if (c.skylights?.length) return [yLo, Infinity]
   return [yLo, yHi]
 }
 

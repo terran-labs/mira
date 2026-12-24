@@ -201,7 +201,7 @@ function soupFor(data: TerrainData, c: CavernPlacement, volume: CavernVolume, ho
 }
 
 /** Walk one mouth with sight lines and plumb lines. */
-function walkMouth(data: TerrainData, soup: Soup, m: Mouth): Fault[] {
+function walkMouth(data: TerrainData, soup: Soup, m: Mouth, c: CavernPlacement): Fault[] {
   const faults: Fault[] = []
   const latX = -m.outZ, latZ = m.outX
   const span = Math.min(9, m.half + 4)
@@ -210,8 +210,17 @@ function walkMouth(data: TerrainData, soup: Soup, m: Mouth): Fault[] {
   const eyes: [number, number, number][] = []
   for (const side of [-1, 0, 1]) for (const up of [1.6, 6.5]) {
     const ex = m.x + m.outX * (span + 4) + latX * side * (m.half + 1.5), ez = m.z + m.outZ * (span + 4) + latZ * side * (m.half + 1.5)
-    eyes.push([ex, Math.max(terrainSurfaceAt(data, ex, ez), m.floor) + up, ez])
+    const ey = Math.max(terrainSurfaceAt(data, ex, ez), m.floor) + up
+    // An eye stands in the open. One buried in rock (a sea cave's mouth under its own cliff) sees the
+    // back of everything, which says nothing about the join: the first thing over it is a back face.
+    const above = soup.cast(ex, ey, ez, 0, 1, 0, 400)
+    if (above && !above.front) continue
+    eyes.push([ex, ey, ez])
   }
+  // No eye in the open is a mouth this walk cannot see: said, never passed in silence.
+  if (!eyes.length) faults.push({ kind: 'see-through', x: m.x, y: m.floor, z: m.z, what: 'no eye in the open before this mouth' })
+  // What is drawn round the cave ends here (soupFor): a line is judged only as far as that.
+  const reach = c.clearRadius + 40
   for (let a = -span; a <= span; a += step) for (let b = -span; b <= span; b += step) {
     // Off the lattice lines, so no line runs exactly along a shared edge.
     const x = m.x + m.outX * (a + 0.0371) + latX * (b + 0.0113), z = m.z + m.outZ * (a + 0.0371) + latZ * (b + 0.0113)
@@ -237,8 +246,13 @@ function walkMouth(data: TerrainData, soup: Soup, m: Mouth): Fault[] {
           }
           continue
         }
-        // Nothing met: fair only if the line ends in the open (out of a through tunnel's far mouth).
-        const fx = ex + ux * 300, fy = ey + uy * 300, fz = ez + uz * 300
+        // Nothing met: fair only if the line ends in the open (out of a through tunnel's far mouth, or
+        // over a crest and on). It ends where the drawn ground ends: beyond that there is nothing to meet.
+        let far = 300
+        if (ux > 1e-9) far = Math.min(far, (c.centreX + reach - ex) / ux); else if (ux < -1e-9) far = Math.min(far, (c.centreX - reach - ex) / ux)
+        if (uz > 1e-9) far = Math.min(far, (c.centreZ + reach - ez) / uz); else if (uz < -1e-9) far = Math.min(far, (c.centreZ - reach - ez) / uz)
+        far = Math.max(0, far - 1)
+        const fx = ex + ux * far, fy = ey + uy * far, fz = ez + uz * far
         if (fy < terrainSurfaceAt(data, fx, fz) - 0.5) faults.push({ kind: 'see-through', x, y: ty, z, what: 'nothing met' })
       }
     }
@@ -306,7 +320,7 @@ describe('a hole in the ground at a cave mouth (#817)', () => {
             if (collider && voxel === 2) continue
             const soup = soupFor(data, c, volume, holes, collider)
             for (const m of mouthsOf(c)) {
-              const faults = walkMouth(data, soup, m)
+              const faults = walkMouth(data, soup, m, c)
               faultCount += faults.length
               if (faults.length) {
                 const f = faults[0]
