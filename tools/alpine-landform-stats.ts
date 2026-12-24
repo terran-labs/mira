@@ -1,0 +1,118 @@
+/**
+ * Alpine landform report (#1009). Generates a fresh Alpine world in Node and prints, per seed, the
+ * numbers the range is judged by: summit height (whole world, and outside the central horn), the
+ * hypsometric curve (share of ground by height band above the arrival pad), mean and 90th percentile
+ * slope in each band, and how much of each band a Buggy can stand on and reach from the pad.
+ *
+ * The climb limit is the Buggy's tested ramp (tests/vehicles2/buggy-shared-chassis-570: 14 degrees),
+ * the same figure and the same flood the shelves work uses (#820), so the two reports agree.
+ * A report, not a check: nothing here is pinned in a blocking test.
+ *
+ *   npx tsx tools/alpine-landform-stats.ts [seed ...] [--set=terrain.id:value,...]
+ */
+import { applyPlanet } from '../src/world/planets'
+import { params } from '../shared/params'
+import { currentTerrainSettings } from '../src/world/terrain/settings'
+import { generateTerrain, type TerrainData } from '../src/world/terrain/generate'
+
+const CLIMB_DEG = 14
+const CLIMB = Math.tan(CLIMB_DEG * Math.PI / 180)
+/** Height bands above the arrival pad, metres. */
+const BANDS = [-1e9, 0, 15, 40, 70, 100, 140, 180, 230, 1e9]
+
+const args = process.argv.slice(2)
+const seeds = args.filter(a => !a.startsWith('--')).map(Number)
+const sets = (args.find(a => a.startsWith('--set='))?.slice(6) ?? '').split(',').filter(Boolean)
+  .map(kv => { const [id, v] = kv.split(':'); return [id, Number(v)] as const })
+
+function world(seed: number): { data: TerrainData; ms: number } {
+  applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
+  for (const [id, value] of sets) params.set(id, value)
+  const t0 = performance.now()
+  const data = generateTerrain(seed, currentTerrainSettings())
+  return { data, ms: performance.now() - t0 }
+}
+
+function report(seed: number) {
+  const { data: d, ms } = world(seed)
+  const n = d.resolution, m = n - 1, h = d.heights, c = d.cell, half = d.size / 2
+  const wrap = (i: number) => ((i % m) + m) % m
+  const at = (i: number, j: number) => h[wrap(j) * n + wrap(i)]
+  const slope = new Float32Array(m * m)
+  for (let j = 0; j < m; j++) for (let i = 0; i < m; i++)
+    slope[j * m + i] = Math.hypot(at(i + 1, j) - at(i - 1, j), at(i, j + 1) - at(i, j - 1)) / (2 * c)
+
+  const pad = d.layout.spawns[0]
+  const pi = wrap(Math.round((pad.x + half) / c)), pj = wrap(Math.round((pad.z + half) / c))
+  const padY = at(pi, pj)
+
+  // The same flood as the shelves test: step and cell slope both within the climb.
+  const seen = new Uint8Array(m * m), queue = new Int32Array(m * m)
+  let qa = 0, qb = 0
+  seen[pj * m + pi] = 1; queue[qb++] = pj * m + pi
+  while (qa < qb) {
+    const k = queue[qa++], i = k % m, j = (k - i) / m, y = at(i, j)
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      if (!di && !dj) continue
+      const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii
+      if (seen[r] || slope[r] > CLIMB) continue
+      if (Math.abs(at(ii, jj) - y) / (c * Math.hypot(di, dj)) > CLIMB) continue
+      seen[r] = 1; queue[qb++] = r
+    }
+  }
+
+  const v = d.layout.volcano
+  const hornR = v.radius * 1.15
+  let top = -Infinity, topX = 0, topZ = 0, topOut = -Infinity, topOutX = 0, topOutZ = 0
+  const perBand = BANDS.slice(1).map(() => ({ cells: 0, sum: 0, slopes: [] as number[], stand: 0, reach: 0 }))
+  for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
+    const k = j * m + i, y = at(i, j), x = i * c - half, z = j * c - half
+    if (y > top) { top = y; topX = x; topZ = z }
+    let dx = x - v.x, dz = z - v.z
+    dx -= d.size * Math.round(dx / d.size); dz -= d.size * Math.round(dz / d.size)
+    if (dx * dx + dz * dz > hornR * hornR && y > topOut) { topOut = y; topOutX = x; topOutZ = z }
+    const rel = y - padY
+    let b = 0
+    while (rel >= BANDS[b + 1]) b++
+    const band = perBand[b]
+    band.cells++; band.sum += slope[k]; band.slopes.push(slope[k])
+    if (slope[k] <= CLIMB) band.stand++
+    if (seen[k]) band.reach++
+  }
+
+  const deg = (t: number) => Math.atan(t) * 180 / Math.PI
+  const total = m * m
+  const rows = perBand.map((band, b) => {
+    // Numeric sort of a typed copy: used only for this report's percentile.
+    const sorted = Float32Array.from(band.slopes).sort()
+    const p90 = sorted.length ? sorted[Math.floor(sorted.length * 0.9)] : 0
+    return {
+      band: `${BANDS[b] < -1e8 ? 'below' : BANDS[b]}..${BANDS[b + 1] > 1e8 ? 'top' : BANDS[b + 1]}`,
+      areaPct: +(band.cells / total * 100).toFixed(1),
+      meanDeg: band.cells ? +deg(band.sum / band.cells).toFixed(1) : 0,
+      p90Deg: +deg(p90).toFixed(1),
+      standPct: band.cells ? +(band.stand / band.cells * 100).toFixed(1) : 0,
+      reachPct: band.cells ? +(band.reach / band.cells * 100).toFixed(1) : 0,
+    }
+  })
+  const above = perBand.slice(2)
+  const sum = (f: (b: typeof perBand[number]) => number) => above.reduce((s, b) => s + f(b), 0)
+  const timings = Object.fromEntries(Object.entries(d.timings).map(([k, t]) => [k, Math.round(t)]).filter(([, t]) => (t as number) >= 20))
+  console.log(JSON.stringify({
+    seed, size: d.size, buildMs: Math.round(ms), climbDeg: CLIMB_DEG,
+    padY: +padY.toFixed(1),
+    summit: { y: +top.toFixed(1), x: Math.round(topX), z: Math.round(topZ) },
+    summitOutsideHorn: { y: +topOut.toFixed(1), x: Math.round(topOutX), z: Math.round(topOutZ) },
+    horn: { x: Math.round(v.x), z: Math.round(v.z), radius: Math.round(hornR) },
+    above15m: {
+      areaPct: +(sum(b => b.cells) / total * 100).toFixed(1),
+      standPct: +(sum(b => b.stand) / sum(b => b.cells) * 100).toFixed(1),
+      reachPct: +(sum(b => b.reach) / sum(b => b.cells) * 100).toFixed(1),
+    },
+    lakes: d.lava.pools.length, roads: d.roads.length,
+    timings,
+  }))
+  console.table(rows)
+}
+
+for (const seed of seeds.length ? seeds : [349433, 894493]) report(seed)
