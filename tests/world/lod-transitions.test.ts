@@ -12,8 +12,10 @@
  * comes from the kind's own reaches and the registry's fade settings.
  */
 import { describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
 import { lodEdge, LodField, lodFadeSeconds, lodHysteresis, lodKinds, lodViewFactor, wantedLevel } from '../../src/world/lod/lodTransitions'
-import { lodFadeValue } from '../../src/world/lod/lodFadeNode'
+import { LOD_FADE_SHOWN, lodFadeValue } from '../../src/world/lod/lodFadeNode'
+import { LodSlots, lodWholeShape } from '../../src/world/lod/lodInstances'
 // Importing a system registers its kinds.
 import '../../src/world/terrain/tropicFlora/TropicFlora'
 import '../../src/world/terrain/biomeFlora/BiomeFloraSystem'
@@ -145,6 +147,62 @@ describe('level of detail transitions (#1015)', () => {
     expect(lodViewFactor(80)).toBeCloseTo(1, 6)
     expect(lodViewFactor(40)).toBeLessThan(1)
     expect(lodViewFactor(110)).toBeGreaterThan(1)
+  })
+
+  it('draws each plant of a stand once a level it is at, as itself, and nothing at no size', () => {
+    // A stand's meshes hold only the plants at their level, so a plant changes place in a mesh when
+    // another leaves it. Losing track of one draws a plant in another's place, colour or fade.
+    const kind = lodKinds().find(k => k.levels.length === 3)!
+    const reaches = kind.reaches(), end = reaches[1] * 1.5, count = 14
+    const field = new LodField(kind, count), box = new THREE.BoxGeometry(), material = new THREE.MeshBasicMaterial()
+    const matrix = new THREE.Matrix4(), color = new THREE.Color(), at = new THREE.Vector3(), size = new THREE.Vector3()
+    const meshes = kind.levels.map(() => new THREE.InstancedMesh(lodWholeShape(box, count), material, count))
+    // Each plant is known by where it stands, and its colour says so too.
+    for (const mesh of meshes) for (let i = 0; i < count; i++) {
+      mesh.setMatrixAt(i, matrix.makeTranslation(i, 0, 0))
+      mesh.setColorAt(i, color.setRGB(i, 0, 0))
+    }
+    const places = meshes.map(() => new Array<number>(count).fill(-1))
+    const slots = new LodSlots(meshes, field, 0, (level, slot, place) => { places[level][slot] = place })
+    const height = new Array<number>(count).fill(0)
+    let mixed = 0
+    for (let frame = 0; frame < 900; frame++) {
+      field.begin()
+      const drawn = meshes.map(() => new Map<number, { left: number; share: number }>())
+      for (let i = 0; i < count; i++) {
+        const distance = end * 0.55 * (1 + Math.sin(frame * 0.013 * (1 + i * 0.17) + i))
+        const left = lodEdge(distance, end)
+        if (left > 0) field.step(i, distance, FRAME)
+        if ((frame + i) % 97 === 0) slots.pose(i, matrix.makeTranslation(i, height[i] = frame, 0))
+        slots.draw(i, left)
+        if (!(left > 0)) continue
+        const mix = field.mix[i]
+        drawn[field.level[i]].set(i, { left, share: mix < 1 ? lodFadeValue(mix, false) : LOD_FADE_SHOWN })
+        if (mix < 1) drawn[field.from[i]].set(i, { left, share: lodFadeValue(mix, true) })
+      }
+      slots.finish()
+      for (const [k, mesh] of meshes.entries()) {
+        expect(mesh.visible).toBe(drawn[k].size > 0)
+        if (!mesh.visible) continue
+        expect(mesh.count).toBe(drawn[k].size)
+        const fade = mesh.geometry.getAttribute('lodFade')
+        for (let place = 0; place < mesh.count; place++) {
+          mesh.getMatrixAt(place, matrix)
+          mesh.getColorAt(place, color)
+          at.setFromMatrixPosition(matrix)
+          const plant = drawn[k].get(at.x)!
+          expect(plant, `level ${k} place ${place}`).toBeDefined()
+          drawn[k].delete(at.x)
+          expect(at.y).toBe(height[at.x])
+          expect(color.r).toBe(at.x)
+          expect(size.setFromMatrixScale(matrix).x).toBeCloseTo(plant.left, 5)
+          expect(fade.getX(place)).toBeCloseTo(plant.share, 5)
+          expect(places[k][at.x]).toBe(place)
+        }
+      }
+      if (meshes.filter(mesh => mesh.visible).length > 1) mixed++
+    }
+    expect(mixed, 'the stand was seen at more than one level').toBeGreaterThan(100)
   })
 
   it('thins a kind out over the end of its reach instead of cutting it off', () => {

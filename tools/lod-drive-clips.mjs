@@ -275,7 +275,7 @@ async function film({ scene, start, fps, seconds, epoch, hour, sink, still, palm
       act()
       if (!s.capture.step(dt, { grab: shoot })) throw new Error(`frame ${i} was not drawn`)
       built += g.performance.pipelinesFresh ?? 0
-      const v = s.player.body.linvel(), row = { i, speed: +Math.hypot(v.x, v.y, v.z).toFixed(3), vy: +v.y.toFixed(3), throttle: +ext.z.toFixed(3),
+      const v = s.player.body.linvel(), row = { i, speed: +Math.hypot(v.x, v.y, v.z).toFixed(3), vy: +v.y.toFixed(3), throttle: +(ext.z ?? 0).toFixed(3),
         grounded: s.player.wheelsGrounded, wheels: s.player.getWaterWheels().map((w) => +w.y.toFixed(4)) }
       if (palm) {
         const c = g.camera.position, { field } = window.__plantsOf(world)
