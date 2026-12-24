@@ -114,6 +114,21 @@ await page.waitForTimeout(26000)
 const dwellBuilds = await page.evaluate(() => window.__dwellBuilds)
 console.log(`${label}: 26 s dwell, ${dwellBuilds.length} native builds ${JSON.stringify(dwellBuilds)}`)
 if (dwellBuilds.length) failed = true
+// Before night falls and the bots leave: with those two done first the cockpit glass rebuild (#911)
+// never showed, and a longer dwell did not help. Auto is off, or it moves the rung back itself.
+if (process.env.MIRA_PROBE_DROP) {
+  await page.evaluate(() => { window.__phase = 'play'; window.mira.game.quality.setAuto(false) })
+  await page.waitForTimeout(2000)
+  const setPost = (rung) => { window.mira.game.quality.governor.rung = rung }
+  for (const [name, rung, tier] of [['effects dropped', 1, 'base'], ['effects back', 0, 'full']]) {
+    await page.evaluate((n) => { window.__phase = n }, name)
+    await page.evaluate(setPost, rung)
+    await page.waitForTimeout(3000)
+    const drawnTier = await page.evaluate(() => window.mira.game.postChain?.built?.tier)
+    // A drop that never happened proves nothing, so it fails instead of passing quietly.
+    if (drawnTier !== tier) { failed = true; console.log(`${label}: ${name} did not happen (post effects are ${drawnTier}, expected ${tier})`) }
+  }
+}
 await page.evaluate(() => { window.__phase = 'play'; const { params, game } = window.mira; game.quality.setAuto(false); params.set('sun.timeOfDay', 23); params.set('bots.count', 0); params.set('daydream.seconds', 0) })
 await page.waitForTimeout(5000)
 // Settled: which named materials draw, and with a linked program, over 30 frames.
@@ -145,17 +160,6 @@ const qualityPhase = async (name, run) => {
   await page.waitForTimeout(150)
   await waitForQuality()
   await page.waitForTimeout(2500)
-}
-if (process.env.MIRA_PROBE_DROP) {
-  const setPost = (rung) => { window.mira.game.quality.governor.rung = rung }
-  for (const [name, rung, tier] of [['effects dropped', 1, 'base'], ['effects back', 0, 'full']]) {
-    await page.evaluate((n) => { window.__phase = n }, name)
-    await page.evaluate(setPost, rung)
-    await page.waitForTimeout(3000)
-    const drawnTier = await page.evaluate(() => window.mira.game.postChain?.built?.tier)
-    // A drop that never happened proves nothing, so it fails instead of passing quietly.
-    if (drawnTier !== tier) { failed = true; console.log(`${label}: ${name} did not happen (post effects are ${drawnTier}, expected ${tier})`) }
-  }
 }
 await qualityPhase('quality change', () => window.mira.game.quality.setLevel(Math.max(0, window.mira.game.quality.governor.level - 1)))
 await qualityPhase('quality back', () => window.mira.game.quality.setLevel(window.mira.game.quality.governor.level + 1))
