@@ -1,12 +1,18 @@
 /**
  * World arch (#993): the far view in the game's own arch, in the game's own frame.
  *
- *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert] [--tiers] [--eye] [--no-game]
+ *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game]
  *
  * With $NEXUS_URL set it uses that server and starts none; with $NEXUS_OUT set it writes there.
  * Otherwise it starts the dev server, records its process id and stops that process at the end.
  *
- * The takes, desktop size, for Alpine into Desert, Alpine into Fire and Desert into the islands:
+ * Each pair is lit on purpose. Both worlds' clocks are stopped at an hour with the sun well up at its
+ * own arch, and the HOURS line says which; a pair named with -night has the far world in deep night
+ * instead. The game's own frame of the far world is taken at the picture's hour, and the SUN line says
+ * how far apart the two suns stand: anything over a degree and the pair is not a fair one.
+ *
+ * The takes, desktop size, for Alpine into Desert, Alpine into Fire and Desert into the islands by day,
+ * and Alpine into Desert at night (25 m only):
  *  - drive-<near>-into-<far>-<tier>-<distance>m: the player's own view. The buggy stands at rest on
  *    the approach, facing the opening, and the camera is the game's own chase camera, untouched.
  *    25 m at each tier; 40, 12 and 6 m live (every tier with --tiers).
@@ -39,15 +45,20 @@ const only = onlyAt > 0 ? process.argv[onlyAt + 1].split(',') : null
 const port = 5600 + Math.floor(Math.random() * 300)
 await mkdir(out, { recursive: true })
 
-const USUAL = [{ near: 'alpine', far: 'desert', back: true }, { near: 'alpine', far: 'volcanic' }, { near: 'desert', far: 'archipelago' }]
+const USUAL = [{ near: 'alpine', far: 'desert', back: true }, { near: 'alpine', far: 'desert', night: true }, { near: 'alpine', far: 'volcanic' }, { near: 'desert', far: 'archipelago' }]
+const nameOf = p => `${p.near}-into-${p.far}${p.night ? '-night' : ''}`
 /** `--only` takes any two worlds, as near-into-far by recipe name, not only the usual three. */
-const PAIRS = only?.map(name => USUAL.find(p => name === `${p.near}-into-${p.far}`) ?? { near: name.split('-into-')[0], far: name.split('-into-')[1] }) ?? USUAL
+const PAIRS = only?.map(name => USUAL.find(p => name === nameOf(p)) ?? { near: name.split('-into-')[0], far: name.split('-into-')[1].replace(/-night$/, ''), night: name.endsWith('-night') }) ?? USUAL
+/** How high the sun may stand at an arch, degrees: well up and not overhead by day, well under by night. And the hours tried, best first. */
+const DAY = { up: [20, 62], hours: [15, 9.5, 14, 10.5, 12, 16, 8, 17, 7, 18, 6, 19, 5, 20, 4, 21, 3, 22, 2, 23, 1, 0] }
+const NIGHT = { up: [-90, -25], hours: [0, 23, 1, 22, 2, 21, 3, 20, 4, 19, 5, 18, 6, 17, 7, 16, 8, 15, 9, 14, 10, 13, 11, 12] }
 const TIERS = [[0, 'painted'], [1, 'lowrate'], [2, 'live']]
 const LIVE = TIERS[2]
 const DRIVE = has('--tiers') ? [25, 40, 12, 6].flatMap(d => TIERS.map(t => [d, t])) : [...TIERS.map(t => [25, t]), [40, LIVE], [12, LIVE], [6, LIVE]]
 const EYE = has('--eye') ? TIERS.flatMap(t => [60, 25, 8].map(d => [d, t])) : []
 const EYE_ABOVE_SILL = 1.6
-const OPENING_HEIGHT = 25 // src/world/arch/contract.ts ARCH_OPENING_HEIGHT
+/** The opening's height, metres: the game's own number, read in the page once a world is up. */
+let openingHeight = 0
 const ENTER_LIMIT_MS = 240000, SITE_LIMIT_MS = 30000, PICTURE_LIMIT_MS = 40000, SETTLE_LIMIT_MS = 10000
 const SIZE = { width: 1280, height: 800 }
 const seed = process.env.ARCH_SEED ?? '1'
@@ -116,6 +127,8 @@ async function enter(ctx, planet, row, worldSeed, bases) {
   }, { bases })
   console.log(`WORLD ${planet}: room ${resolved.room}, connected ${resolved.connected}, world.arch ${resolved.arch}, space bases ${resolved.bases}, recipe ${resolved.recipe}, seed ${resolved.seed} (${clock()})`)
   if (resolved.arch !== true) throw new Error(`world.arch did not turn on: ${JSON.stringify(resolved)}`)
+  openingHeight = await page.evaluate(async () => (await import('/src/world/arch/contract.ts')).ARCH_OPENING_HEIGHT)
+  if (!(openingHeight > 0)) throw new Error(`the arch's contract gives no opening height: ${openingHeight}`)
   await sleep(300)
   await page.waitForFunction(() => window.mira.terrain.ready !== false && !!window.mira.terrain.worldArchSite?.(), null, { timeout: SITE_LIMIT_MS })
   row.interfaceShowing = await hideInterface(page)
@@ -123,22 +136,51 @@ async function enter(ctx, planet, row, worldSeed, bases) {
   return { page, resolved }
 }
 
+/**
+ * Stop a clock at the first of `hours` that puts the sun within `up` at the arch: this world's own
+ * (`far` false), or the one the picture in the opening is lit by. The hour, and how high the sun then stands.
+ */
+const setHour = (page, far, { up, hours }) => page.evaluate(async ({ far, up, hours }) => {
+  const s = window.mira, arch = s.worldArch, frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+  const height = () => { const y = far ? arch.view?.uSun?.value?.y : window.__miraTerminator?.sun?.[1]; return typeof y === 'number' ? Math.asin(Math.max(-1, Math.min(1, y))) * 180 / Math.PI : null }
+  const set = async hour => {
+    if (far) { arch.options.hour = () => hour; arch.farSun = null; arch.sunLook = 0 } else { s.params.set('sun.dayLength', 0); s.params.set('sun.timeOfDay', hour) }
+    // The clock on show runs after the one that was set: wait until the sun stands still.
+    const until = performance.now() + 6000
+    let last = null, now = null, still = 0
+    while (performance.now() < until && still < 3) { await frame(); last = now; now = height(); still = now !== null && last !== null && Math.abs(now - last) < 0.01 ? still + 1 : 0 }
+    return now
+  }
+  let best = null
+  for (const hour of hours) {
+    const high = await set(hour)
+    if (high === null) return { hour, high: null, off: Infinity }
+    const off = Math.max(up[0] - high, high - up[1], 0)
+    if (!best || off < best.off) best = { hour, high, off }
+    if (off === 0) return best
+  }
+  best.high = await set(best.hour)
+  return best
+}, { far, up, hours })
+const sayHour = (world, h) => `${world} at ${h.hour} h with its sun ${h.high === null ? 'UNKNOWN' : `${h.high.toFixed(0)} deg up`}${h.off > 0 ? ' (the nearest there is)' : ''}`
+
 /** What the page says of the frame on screen: the camera, and the rows its sight lines fall on. */
-const measure = page => page.evaluate(() => {
+const measure = page => page.evaluate(height => {
   const s = window.mira, cam = s.game.camera, f = cam.getWorldDirection(cam.position.clone()), view = s.worldArch.view
   const h = window.innerHeight, focal = h / 2 / Math.tan(cam.fov * Math.PI / 360), pitch = Math.asin(f.y)
   const row = fall => h / 2 - focal * Math.tan(Math.atan(-fall) - pitch)
-  const site = s.terrain.worldArchSite(), p = site.pose.p, n = site.pose.n, c = cam.position, sill = p[1] - 25 / 2
+  const site = s.terrain.worldArchSite(), p = site.pose.p, n = site.pose.n, c = cam.position, sill = p[1] - height / 2
   const lines = view?.lines ? { ...view.lines } : null
   const t = s.player?.body?.translation?.()
   return {
     exposure: s.game.renderer.toneMappingExposure, camera: [c.x, c.y, c.z], forward: [f.x, f.y, f.z], fov: cam.fov, focal,
     eyeOverSill: c.y - sill, eyeBack: (c.x - p[0]) * n[0] + (c.z - p[2]) * n[2], vehicleBack: t ? (t.x - p[0]) * n[0] + (t.z - p[2]) * n[2] : null,
     lines, rows: lines ? { nearSill: row(lines.nearSill), farSill: row(lines.sill), farDeckEdge: row(lines.deck), farHorizon: row(lines.horizon), level: row(0) } : null,
+    sun: window.__miraTerminator?.sun ? [...window.__miraTerminator.sun] : null, farSun: view?.uSun?.value?.toArray?.() ?? null,
     farEye: view?.farEye?.toArray?.() ?? null, farLook: view?.farLook?.toArray?.() ?? null, pictureSite: s.worldArch.pictureSite?.() ?? null,
     shown: view?.apertureMesh?.visible ?? null, farView: s.params.get('arch.farView')?.value ?? null, stats: view?.stats ? { ...view.stats } : null,
   }
-})
+}, openingHeight)
 const say = (name, m) => {
   const r = m.rows
   console.log(`FRAME ${name}: eye ${m.eyeOverSill.toFixed(2)} m over the sill, ${Math.abs(m.eyeBack).toFixed(1)} m back, exposure ${Number(m.exposure).toFixed(3)} (${clock()})`)
@@ -157,7 +199,7 @@ async function seat(page, distance, face) {
     const y = Math.max(ground, sill - Math.max(0, distance - deck) * 0.2) + 1.2
     s.player.teleport({ x, y, z, clone() { return { ...this } } }, Math.atan2(nx, nz))
     return { x, y, z, ground, sill }
-  }, { distance, face, height: OPENING_HEIGHT })
+  }, { distance, face, height: openingHeight })
   const until = Date.now() + SETTLE_LIMIT_MS
   let still = 0
   while (Date.now() < until && still < 6) {
@@ -186,9 +228,9 @@ try {
   browser = process.env.NEXUS_CDP ? await chromium.connectOverCDP(process.env.NEXUS_CDP) : await chromium.launch({ ...(chromePath ? { executablePath: chromePath } : { channel: 'chrome' }), headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] })
   const ctx = await browser.newContext({ viewport: SIZE })
 
-  let near = null
-  for (const pair of PAIRS) {
-    const name = `${pair.near}-into-${pair.far}`
+  let near = null, farWorld = null
+  for (const [index, pair] of PAIRS.entries()) {
+    const name = nameOf(pair)
     const row = { name, takes: [], errors: [] }
     results.pairs.push(row)
     const take = async (label, body) => {
@@ -223,8 +265,15 @@ try {
       row.destination = shown
 
       // The far world loads meanwhile: its own frame is the last take and need not wait for it.
-      const farEntry = has('--no-game') ? null : enter(ctx, pair.far, row, shown.seed, true)
+      if (!has('--no-game') && farWorld?.key !== `${pair.far}:${shown.seed}`) farWorld = { key: `${pair.far}:${shown.seed}`, entry: enter(ctx, pair.far, row, shown.seed, true) }
+      const farEntry = has('--no-game') ? null : farWorld.entry
       farEntry?.catch(() => {})
+      // This world by day either way: what is judged is the picture. The far clock needs the far arch, so the picture first.
+      await setTier(page, 2)
+      await seat(page, 25, 1)
+      await page.waitForFunction(() => window.mira.worldArch.pictureSite?.() !== null, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
+      const hours = row.hours = { near: await setHour(page, false, DAY), far: await setHour(page, true, pair.night ? NIGHT : DAY) }
+      console.log(`HOURS ${name}: ${sayHour(pair.near, hours.near)}; ${sayHour(pair.far, hours.far)} (${clock()})`)
       const drive = (label, distance, tier, face) => take(label, async () => {
         await setTier(page, tier)
         const placed = await seat(page, distance, face)
@@ -239,7 +288,7 @@ try {
         return { placed, ...seen }
       })
       let live25 = null
-      for (const [distance, [tier, label]] of DRIVE) {
+      for (const [distance, [tier, label]] of pair.night ? DRIVE.filter(([d]) => d === 25) : DRIVE) {
         const got = await drive(`drive-${name}-${label}-${distance}m`, distance, tier, 1)
         if (distance === 25 && label === 'live' && got.ok) live25 = got
       }
@@ -258,7 +307,7 @@ try {
           // The point looked at is close by: the round planet lowers one 100 m off by 6 m, which tilts the eye.
           s.camera.setCinematicPose(new V(x, y, z), new V(x - n[0] * 2, y, z - n[2] * 2), 62)
           return { eye: [x, y, z], sill, ground }
-        }, { distance, above: EYE_ABOVE_SILL, height: OPENING_HEIGHT })
+        }, { distance, above: EYE_ABOVE_SILL, height: openingHeight })
         await page.waitForFunction(() => window.mira.worldArch.pictureSite?.() !== null, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
         await sleep(4500)
         const seen = await measure(page)
@@ -268,7 +317,8 @@ try {
       })
 
       // The far world itself, from the same eye.
-      if (live25 && farEntry) await take(`game-${pair.far}-from-${pair.near}-25m`, async () => {
+      const gameName = `game-${pair.far}-from-${pair.near}${pair.night ? '-night' : ''}-25m`
+      if (live25 && farEntry) await take(gameName, async () => {
         const far = await farEntry
         try {
           const placed = await far.page.evaluate(({ eye, look, fov, picture }) => {
@@ -283,13 +333,17 @@ try {
           }, { eye: live25.farEye, look: live25.farLook, fov: live25.fov, picture: live25.pictureSite })
           console.log(`PLACE ${pair.far}: the picture's arch is ${placed.off.toFixed(1)} m from the one standing in that world, ${placed.up.toFixed(1)} m up, turned ${placed.turned.toFixed(0)} deg`)
           // The ground's detail arrives round the new place, and the eye's adaptation settles.
-          await sleep(9000)
+          await sleep(1000)
+          await setHour(far.page, false, { up: [-90, 90], hours: [hours.far.hour] })
+          await sleep(8000)
           await hideInterface(far.page)
           const seen = await measure(far.page)
-          await far.page.screenshot({ path: path.join(out, `game-${pair.far}-from-${pair.near}-25m.png`) })
-          console.log(`FRAME game-${pair.far}-from-${pair.near}-25m: eye ${(live25.farEye[1] - placed.ground).toFixed(2)} m over the ground there, exposure ${Number(seen.exposure).toFixed(3)} (${clock()})`)
+          await far.page.screenshot({ path: path.join(out, `${gameName}.png`) })
+          const a = seen.sun, b = live25.farSun, apart = a && b ? Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))) * 180 / Math.PI : null
+          console.log(`SUN ${gameName}: the game's sun and the picture's are ${apart === null ? 'UNKNOWN' : apart.toFixed(2)} deg apart${apart === null || apart > 1 ? ': NOT A FAIR PAIR' : ''}`)
+          console.log(`FRAME ${gameName}: eye ${(live25.farEye[1] - placed.ground).toFixed(2)} m over the ground there, exposure ${Number(seen.exposure).toFixed(3)} (${clock()})`)
           return { placed, ...seen }
-        } finally { await far.page.close() }
+        } finally { if (PAIRS[index + 1]?.far !== pair.far) { await far.page.close(); farWorld = null } }
       })
     } catch (e) {
       if (e instanceof Stop) throw e
