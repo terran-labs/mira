@@ -631,6 +631,16 @@ export const lobbyVehiclePreload = defineParam<boolean>({
   id: 'gfx.lobbyVehiclePreload', label: 'Prepare vehicles in the galaxy lobby', group: 'Graphics',
   scope: 'client', default: false,
 })
+/**
+ * An experiment for #904. At the lobby tap, ask the browser to start building the graphics
+ * pipelines that do not depend on the world (sky and reflection helpers, post effects, vehicles),
+ * so they compile during the dive instead of after the world is built. Nothing is drawn and the
+ * entry still waits for every pipeline (Game.requestTapPipelines). Off on both channels.
+ */
+export const entryTapPipelines = defineParam<boolean>({
+  id: 'gfx.entryTapPipelines', label: 'Start building vehicle and effect shaders at the lobby tap', group: 'Graphics',
+  scope: 'client', default: false,
+})
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
 
 export type RungKind = 'post' | 'resolution' | 'terrain'

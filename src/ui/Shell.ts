@@ -2137,6 +2137,9 @@ export class Shell implements System {
     // Runs strictly after Play / planet tap, never in the idle lobby (#151).
     this.game.prefetchEntryFleet?.()
     this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
+    // The GPU compiler is idle for the whole dive. With gfx.entryTapPipelines on, hand it the
+    // pipelines that do not depend on the world now (#904). Off by default: this does nothing.
+    this.game.requestTapPipelines?.()
     const skipping = new AbortController()
     let covered = false, entering = false, landed = false, revealed = false
     let stopFollowingWorld: (() => void) | undefined
@@ -2156,6 +2159,9 @@ export class Shell implements System {
       // Listen from the next frame, so the tap that started the drop does not also end it.
       requestAnimationFrame(() => { for (const type of ['pointerdown', 'keydown'] as const) addEventListener(type, () => { skip = true; galaxy.skipDescent(); this.audio.cutLoadingFade() }, { signal: skipping.signal, capture: true }) })
       covered = await galaxy.descend(galaxyId, seen > 0)
+      // The world may be rebuilt from here on. The tap pass stops asking for pipelines against the
+      // scene it started with; what it already requested keeps compiling.
+      this.game.stopTapPipelines?.()
       if (!covered) return
       galaxy.setSurfaceWorld(galaxyId)
       // Only now can a recipe or a room welcome start rebuilding the world. Keep the
