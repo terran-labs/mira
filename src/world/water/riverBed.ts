@@ -1,5 +1,5 @@
 import { Color, DataTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, SRGBColorSpace, Vector3, Vector4, type Scene } from 'three/webgpu'
-import { Fn, If, cos, float, floor, fract, max, mix, positionWorld, renderGroup, select, sin, smoothstep, step, texture, uniform, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cos, float, floor, fract, max, mix, renderGroup, select, sin, smoothstep, step, texture, uniform, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { fastNoise3 } from '../../core/shaderF16'
 import { riverSpeed } from '../terrain/lava'
@@ -20,8 +20,10 @@ export const BANK_RISE = 0.48
 const N = 29, CELL = 4, MID = (N - 1) / 2
 const fields = new WeakMap<Scene, RiverBed>()
 export function setRiverBed(scene: Scene, reaches: readonly Reach[], size: number, speed: number, look = 2): void {
-  if (reaches.length) fields.set(scene, new RiverBed(reaches, size, speed, look))
-  else fields.delete(scene)
+  if (!reaches.length) { fields.delete(scene); return }
+  fields.set(scene, new RiverBed(reaches, size, speed, look))
+  anyRiver = true
+  drawGravel()
 }
 
 /** The average stone, for ground too far away to draw them one by one. */
@@ -200,6 +202,8 @@ export function gravelPixels(size = GRAVEL_SIZE): Uint8Array {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
+  // A table, not Math.sin: this runs two million times, once, before the browser has warmed to it.
+  const wave = Float32Array.from({ length: 256 }, (_, i) => Math.sin(i * Math.PI / 128) * 0.12)
   const ease = (a: number, b: number, x: number): number => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
   const count = size * size, height = new Float32Array(count), foot = new Float32Array(count).fill(1)
   const albedo = new Float32Array(count * 3)
@@ -221,11 +225,12 @@ export function gravelPixels(size = GRAVEL_SIZE): Uint8Array {
       rgb = [rgb[0] + (0.255 - rgb[0]) * sand, rgb[1] + (0.205 - rgb[1]) * sand, rgb[2] + (0.15 - rgb[2]) * sand]
       if (kind > 0.975) rgb = [0.33, 0.318, 0.286]
       else if (kind > 0.92) rgb = [0.185, 0.135, 0.102]
-      const reach = Math.ceil(radius * 1.45)
+      const reach = Math.ceil(radius * 1.45), bend = h[3] * 21
       for (let dz = -reach; dz <= reach; dz++) for (let dx = -reach; dx <= reach; dx++) {
         const px = Math.floor(x) + dx, pz = Math.floor(z) + dz, ox = px + 0.5 - x, oz = pz + 0.5 - z
         const u = (ox * c + oz * sn) / radius, v = (oz * c - ox * sn) * wide / radius
-        const eu = u + 0.12 * Math.sin(v * 2.4 + h[3] * 21), ev = v + 0.12 * Math.sin(u * 2.4 + h[3] * 21)
+        if (u * u + v * v > 2.6) continue
+        const eu = u + wave[(v * 2.4 + bend) * 40.744 & 255], ev = v + wave[(u * 2.4 + bend) * 40.744 & 255]
         const rim = 1 - eu * eu - ev * ev
         if (rim <= -0.9) continue
         const at = ((pz % size + size) % size) * size + (px % size + size) % size
@@ -248,10 +253,18 @@ export function gravelPixels(size = GRAVEL_SIZE): Uint8Array {
   }
   return data
 }
-let gravelMap: DataTexture | null = null
+let gravelMap: DataTexture | null = null, gravelDrawn = false, anyRiver = false
+/** Fill the gravel in, once there is both a river and a shader that reads it. Phones feel it: the
+ *  first version took a Pixel 11 Pro 0.2 s. */
+function drawGravel(): void {
+  if (gravelDrawn || !gravelMap || !anyRiver) return
+  gravelDrawn = true
+  gravelMap.image.data = gravelPixels()
+  gravelMap.needsUpdate = true
+}
 function gravelTexture(): DataTexture {
   if (gravelMap) return gravelMap
-  const map = gravelMap = new DataTexture(gravelPixels(), GRAVEL_SIZE, GRAVEL_SIZE)
+  const map = gravelMap = new DataTexture(new Uint8Array(GRAVEL_SIZE * GRAVEL_SIZE * 4), GRAVEL_SIZE, GRAVEL_SIZE)
   map.name = 'River gravel'
   map.colorSpace = SRGBColorSpace
   map.wrapS = map.wrapT = RepeatWrapping
@@ -259,6 +272,7 @@ function gravelTexture(): DataTexture {
   map.minFilter = LinearMipmapLinearFilter
   map.generateMipmaps = true
   map.needsUpdate = true
+  drawGravel()
   return map
 }
 
@@ -300,21 +314,6 @@ function shadeLeanBed(p: Node, out: Node, view: BedView, origin: Node, bed: Node
   })
 }
 
-/** The four posts round `xz`, blended: metres in from the water's edge, its level, its flow, its half width. */
-function postsAt(xz: Node): Node {
-  const grid = xz.sub(field.element(0).xy).div(CELL).clamp(0, N - 1.001).toVar()
-  const offset: Node = floor(grid).toVar()
-  const id = offset.x.add(offset.y.mul(N)).add(1).toInt().toVar()
-  const frac: Node = fract(grid)
-  return mix(mix(field.element(id), field.element(id.add(1)), frac.x),
-    mix(field.element(id.add(N)), field.element(id.add(N + 1)), frac.x), frac.y)
-}
-/**
- * The posts, looked up at the ground's vertices for phones up to High. Those stand no further apart than the
- * posts do near the camera, so the bed is the same and no pixel of dry ground pays for four reads.
- */
-const postsAtVertex = (): Node => (Fn(() => postsAt(positionWorld.xz))() as Node).toVarying('vRiverBed')
-
 /** What the ground material lends the bed. */
 export interface BedView {
   /** Metres from the camera. */
@@ -343,7 +342,14 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
   const origin = field.element(0)
   const reach = (MID - 1) * CELL
   If(origin.z.greaterThan(0).and(view.distance.lessThan(reach)), () => {
-    const bed: Node = view.lean ? postsAtVertex().toVar() : postsAt(p.xz).toVar()
+    // Four uniform reads for every pixel near a river. On a Pixel 11 Pro at Medium a half float texture, one
+    // read, cost about 0.4 ms more, and the ground's vertices with a varying 0.3 to 0.5 ms more (#816).
+    const grid = p.xz.sub(origin.xy).div(CELL).clamp(0, N - 1.001).toVar()
+    const offset: Node = floor(grid).toVar()
+    const id = offset.x.add(offset.y.mul(N)).add(1).toInt().toVar()
+    const frac: Node = fract(grid)
+    const bed: Node = mix(mix(field.element(id), field.element(id.add(1)), frac.x),
+      mix(field.element(id.add(N)), field.element(id.add(N + 1)), frac.x), frac.y).toVar()
     If(bed.x.greaterThan(-RIVER_MARGIN - 0.5), () => {
       // The sheet is not flat to its edge: it rolls down over the outer half of the channel and dives
       // into the bank beyond it (surface.ts buildRiverSurface). Shade the stones by the water drawn.
