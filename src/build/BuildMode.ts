@@ -284,7 +284,7 @@ export class BuildMode {
     return this.held.size ? { ...this.save, pieces: this.save.pieces.filter(p => !this.held.has(p.id)) } : this.save
   }
 
-  private say(text: string): void {
+  private refuse(text: string): void {
     this.notice = { text, until: performance.now() + 4500 }
   }
 
@@ -295,7 +295,7 @@ export class BuildMode {
   private refused(state: State, verb: 'undo' | 'redo'): boolean {
     const back = returningBlocked(this.save.pieces, state.save.pieces, this.drivers(), this.size, (x, z) => this.host.heightAt(x, z))
     if (!back) return false
-    this.say(`Your vehicle is where the ${pieceKind(back.k)?.name.toLowerCase() ?? 'piece'} would come back. Drive it clear, then ${verb} again.`)
+    this.refuse(`Your vehicle is where the ${pieceKind(back.k)?.name.toLowerCase() ?? 'piece'} would come back. Drive it clear, then ${verb} again.`)
     this.lastHint = ''
     return true
   }
@@ -602,7 +602,7 @@ export class BuildMode {
     }
     if (this.held.size) {
       if (this.releaseHeld()) this.apply(false)
-      if (this.held.size && this.active) this.say('Some pieces are waiting for your vehicle to drive clear of where they stand.')
+      if (this.held.size && this.active) this.refuse('Some pieces are waiting for your vehicle to drive clear of where they stand.')
     }
     this.runCourse(playing)
     if (!this.active) return
