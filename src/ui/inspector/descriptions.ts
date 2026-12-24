@@ -80,7 +80,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'sky.nightMeteorChance': 'How often a night brings a meteor shower. 0 never, 1 every night. Desert sees a few more and Mire fewer.',
   'sky.nightAuroraChance': 'Adds nights with an aurora beyond the ones this world\'s weather already brings. 0 adds none, 1 is every night. Desert and Badlands get theirs only at 1.',
   'sky.nightAuroraSurge': 'How much brighter an aurora grows in the middle of the night.',
-  'sky.nightMeteorBurst': 'How many times more often meteors appear at the height of a shower.',
+  'sky.nightMeteorBurst': 'How busy a meteor shower gets at its height. 1 is an ordinary night.',
   'weather.cloudCoverage': 'How much of the sky the clouds fill.',
   'weather.fogDensity': 'How quickly the distance fades into the air.',
   'weather.sunDogFrequency': 'How often Sun Dogs and 22 degree ice halos appear on a world. 0 turns them off, 0.5 uses each planet\'s natural rarity (most common on Ice and Alpine worlds, rare on warmer skies, absent on hot volcanic worlds), and 1 keeps them active at low to mid sun on any world with air.',

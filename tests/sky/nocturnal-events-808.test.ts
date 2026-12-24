@@ -41,7 +41,7 @@ import {
   skyNightAuroraChance,
   skyNocturnalEvents,
 } from '../../src/world/sky/nocturnalParams'
-import { meteorSlotChance, wrapHour } from '../../src/world/sky/skyMath'
+import { METEOR_LANE_PERIODS, METEOR_NIGHT_LANES, meteorLaneChance, meteorSlotChance, wrapHour } from '../../src/world/sky/skyMath'
 
 const ACTIVE_LOBBY_BIOMES = ['alpine', 'ice', 'archipelago', 'desert', 'swamp', 'volcanic', 'moon'] as const
 
@@ -205,6 +205,15 @@ describe('#808 Phase 3: staged nocturnal events invariants', () => {
     expect(meteorSlotChance(0.92, 1)).toBe(1)
     expect(share(skyNightMeteorBurst.def.default)).toBeGreaterThan(share(1))
     expect(share(skyNightMeteorBurst.def.max!)).toBeLessThanOrEqual(1)
+    // A shower's own lanes are silent on an ordinary night, whatever they roll, and open from nothing.
+    for (let lane = 0; lane < METEOR_LANE_PERIODS.length; lane++) {
+      for (const roll of [0, 0.5, 0.95, 1]) {
+        if (lane < METEOR_NIGHT_LANES) expect(meteorLaneChance(lane, roll, 1)).toBe(meteorSlotChance(roll, 1))
+        else for (const rate of [1, 0, Number.NaN]) expect(meteorLaneChance(lane, roll, rate)).toBe(0)
+      }
+      expect(meteorLaneChance(lane, 0.95, 1.001)).toBeLessThanOrEqual(meteorLaneChance(lane, 0.95, skyNightMeteorBurst.def.default))
+      expect(meteorLaneChance(lane, 0.95, skyNightMeteorBurst.def.default)).toBeGreaterThan(0)
+    }
   })
 
   it('stages an aurora on the share of nights the setting asks for, and none at 0 (#317, #808)', () => {
