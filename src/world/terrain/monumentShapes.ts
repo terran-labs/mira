@@ -965,6 +965,19 @@ const gnomon: Design = (b, C, ground, seed, R) => {
   b.hulls(Array.from({ length: 29 }, (_, k) => frameAt(k / 28)), bowlProf, -Infinity)
 }
 
+/** Frame of the Alpine Oculus at a fraction of one orbit. The section turns
+ * by an integer number of half turns, meeting itself below the paving. */
+export function oculusFrame(s: number, radius: number, cy: number, turns: number, lean: number): Frame {
+  const phi = -Math.PI / 2 + s * Math.PI * 2, twist = s * Math.PI * turns
+  const er: V3 = [Math.cos(phi), Math.sin(phi), 0], ez: V3 = [0, 0, 1]
+  const ct = Math.cos(twist), st = Math.sin(twist)
+  return {
+    o: aboutX([er[0] * radius, cy + er[1] * radius, 0], lean),
+    u: aboutX(add(mul(er, ct), mul(ez, st)), lean),
+    v: aboutX(add(mul(er, -st), mul(ez, ct)), lean),
+  }
+}
+
 /**
  * 2 Alpine, the Oculus: a single great ring standing on edge, wide enough to drive through.
  * Its square section turns on the way round, so two hairlines of frost wind over the crown.
@@ -979,17 +992,7 @@ const oculus: Design = (b, C, ground, seed, R) => {
   b.drape(R, 4.2, ground, C.paving, C.rim, C.inlay)
   const cy = radius - sink
   const xEnter = Math.sqrt(Math.max(1, radius * radius - cy * cy))
-  const frameAt = (s: number): Frame => {
-    // Starts and ends at the buried foot of the ring, where the join cannot be seen.
-    const phi = -Math.PI / 2 + s * Math.PI * 2, twist = s * Math.PI * turns
-    const er: V3 = [Math.cos(phi), Math.sin(phi), 0], ez: V3 = [0, 0, 1]
-    const ct = Math.cos(twist), st = Math.sin(twist)
-    return {
-      o: aboutX([er[0] * radius, cy + er[1] * radius, 0], lean),
-      u: aboutX(add(mul(er, ct), mul(ez, st)), lean),
-      v: aboutX(add(mul(er, -st), mul(ez, ct)), lean),
-    }
-  }
+  const frameAt = (s: number): Frame => oculusFrame(s, radius, cy, turns, lean)
   const steps = 132
   b.sweep(Array.from({ length: steps + 1 }, (_, i) => frameAt(i / steps)), bar(half, half, chamfer, hair), e => {
     if (e === 3 || e === 9) return { c: C.inlay, glow: 1, gloss: 0.4 }
