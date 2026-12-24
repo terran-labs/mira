@@ -113,6 +113,10 @@ export const GEOMORPH = {
   /** How far loose rock's angle of repose is eased at the foot of a range (0 none): soil-mantled
    * footslopes lie gentler than the rock above, so flanks sweep up concave. */
   footEase: 0,
+  /** Extra angle of repose (tangent) the summit rock holds, and the stream wear low ground takes
+   * as a share of the summit zone's. */
+  peakSteep: 0,
+  lowWear: 1,
   /** The glaciated range's profile in from the valley floor to the crest: the footslope, the trough
    * wall and the shoulder, each as a share of the way in and a share of the peak's height. The
    * summit rock takes what is left of both. */
@@ -151,25 +155,27 @@ export const GLACIATED = {
   summit: 170,
   massive: 0.55,
   footEase: 0.5,
-  upland: 0.7,
+  peakSteep: 0.7,
+  lowWear: 0.25,
+  upland: 0.35,
   upliftRadius: 96,
   footprintReach: 56,
-  upliftShare: 0.3,
-  upliftGain: 1.0,
-  erodibility: 0.004,
-  channelArea: 14000,
+  upliftShare: 0.45,
+  upliftGain: 1.3,
+  erodibility: 0.008,
+  channelArea: 7000,
   glacial: 0,
-  steps32: 18,
-  steps16: 8,
-  steps8: 2,
+  steps32: 30,
+  steps16: 10,
+  steps8: 3,
   screeTalus: 0.7,
   cliffTalus: 1.6,
   bandHeight: 52,
   strataWarp: 1.4,
   strataCells: 3,
   detail: 0.1,
-  sharpen: 0.2,
-  gullyDepth: 0.025,
+  sharpen: 0.5,
+  gullyDepth: 0.06,
 } as const
 
 type Tuning = { -readonly [K in keyof typeof GEOMORPH]: (typeof GEOMORPH)[K] extends readonly number[] ? readonly number[] : number }
@@ -617,6 +623,8 @@ function evolveTalus(
 function evolve(
   h: Float64Array, floor: Float64Array, uplift: Float64Array, talusLimit: Float64Array, fixed: Uint8Array,
   n: number, cell: number, steps: number, T: Tuning, snowY: number, seed: number,
+  /** Per-cell multiple of the stream erodibility (the glaciated range, #1009); null leaves it uniform. */
+  wearScale: Float64Array | null = null,
 ) {
   const count = n * n
 
@@ -740,7 +748,9 @@ function evolve(
         glacier = ii * g
       }
       if (c <= 0 && glacier <= 0) { h[k] = y; continue }
-      const rate = (c > 0 ? c * erodibility * Math.sqrt(ak) : 0) + (glacier > 0 ? glacier * glacial * Math.sqrt(sp) : 0)
+      const rate = wearScale
+        ? (c > 0 ? c * erodibility * wearScale[k] * Math.sqrt(ak) : 0)
+        : (c > 0 ? c * erodibility * Math.sqrt(ak) : 0) + (glacier > 0 ? glacier * glacial * Math.sqrt(sp) : 0)
       const f = recDiag[k] ? rate * INV_SQRT2 : rate
       let next = (y + f * h[r]) / (1 + f)
       const fl = floor[k]
@@ -1167,7 +1177,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         target[k] = peak * p
       }
     }
-    const shaped = blur(target, fineN, 2, 2)
+    const shaped = blur(target, fineN, 1, 2)
     for (let k = 0; k < fineCount; k++) target[k] = shaped[k]
   } else {
     for (let k = 0; k < fineCount; k++) target[k] = broad[k] * gain * smoothstep(0.04, 0.5, footprint[k])
@@ -1201,7 +1211,9 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           // whole angle eases toward the foot, where soil and scree lie gentler than rock.
           const beds = smoothstep(0.55, 0.7, f) * (1 - smoothstep(0.88, 0.97, f)) * smoothstep(0.45, 0.7, massive)
           const ease = 1 - T.footEase * (1 - smoothstep(0, 0.55 * T.summit, h[k] - base[k]))
-          out[k] = (T.screeTalus + talusSpan * beds) * ease * c
+          // High rock is frost-shattered and bare: it stands steeper than anything below it.
+          const high = T.peakSteep * smoothstep(0.5 * T.summit, 0.85 * T.summit, h[k] - base[k])
+          out[k] = ((T.screeTalus + talusSpan * beds) * ease + high) * c
           continue
         }
         out[k] = (T.screeTalus + talusSpan * hard) * c
@@ -1262,7 +1274,14 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       }
     }
     const repose = talus(n, c, h, fixed, T.glaciate ? lFloor : undefined)
-    evolve(h, lFloor, uplift, repose, fixed, n, c, steps, T, relSnow(lFloor), seed + level)
+    let wearScale: Float64Array | null = null
+    if (T.glaciate) {
+      // Streams cut hardest into the high rock, where the gullies and arêtes are, and lightly into
+      // the shoulders and footslopes, which stay whole enough to drive.
+      wearScale = new Float64Array(n * n)
+      for (let k = 0; k < wearScale.length; k++) wearScale[k] = T.lowWear + (1 - T.lowWear) * smoothstep(0.4 * T.summit, 0.8 * T.summit, lTarget[k])
+    }
+    evolve(h, lFloor, uplift, repose, fixed, n, c, steps, T, relSnow(lFloor), seed + level, wearScale)
     if (T.glaciate && factor === 2) {
       // The ice ages, on the 16 m lattice: rivers have cut the valleys, ice now widens them.
       if (T.upland > 0) {
