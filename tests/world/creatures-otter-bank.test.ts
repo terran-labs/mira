@@ -122,6 +122,17 @@ it('chooses the same bank and pose from the same world and room clock, even afte
       const guest = { x: first.x + 4, y: -.8, z: first.z }
       expect(evaluateRiverOtterPose(b, log, slope, water, t, phase, scale, guest, newAquaticPose())).toEqual(first)
     }
+    // A nearby diver must not pull the otter off its course in a single
+    // frame as the bank visit starts or ends.
+    for (const boundary of [44, 88]) {
+      const t = boundary - phase
+      const at = evaluateRiverOtterPose(a, log, slope, water, t, phase, scale, undefined, newAquaticPose())
+      const guest = { x: at.x + 6, y: -.8, z: at.z }
+      for (const dt of [-1 / 60, 1 / 60]) {
+        const next = evaluateRiverOtterPose(b, log, slope, water, t + dt, phase, scale, guest, newAquaticPose())
+        expect(Math.hypot(next.x - at.x, next.y - at.y, next.z - at.z)).toBeLessThan(.05)
+      }
+    }
   }
 
   // Multiplying the room time by the current pace can skip thousands of

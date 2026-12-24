@@ -625,7 +625,10 @@ function visitBank(bank: OtterBank, home: Vec2XZ, land: Ground, local: number, s
   const floor = Math.max(bed, front - .36 * rise, tail + .73 * rise - .045)
   const running = smooth01(reach * 10)
   const clearance = lift + running * .017 + afloat * .30
-  pose.y = Math.max(floor + clearance, lerp(pose.y, floor + clearance, brace))
+  // Ease out the extra tail clearance with the rest of the visit. The
+  // swimming loop has its own bed clearance at either end of the curve.
+  const supported = floor + clearance
+  pose.y = lerp(pose.y, supported, pose.y < supported ? blend : brace)
   pose.pitch = lerp(pose.pitch, pitch, brace)
   pose.roll = lerp(pose.roll, roll, brace)
   pose.pace = lerp(pose.pace, .65 * running, blend)
@@ -656,7 +659,8 @@ export function evaluateRiverOtterPose(
   const cycleLen = 44
   const localT = (((safeT + safePhase) % cycleLen) + cycleLen) % cycleLen
   // Back-floating calm spell from 25 s to 37 s; sinuous underwater corkscrew swim otherwise.
-  const bank = Math.floor((safeT + safePhase) / cycleLen) % 3 === 1 ? home.bank : undefined
+  const round = Math.floor((safeT + safePhase) / cycleLen) % 3
+  const bank = round === 1 ? home.bank : undefined
   const backFloat = bank ? 0 : smooth01((localT - 25) / 2.4) * (1 - smooth01((localT - 35.5) / 2.2))
 
   // Lemniscate / figure-8 loop aligned with the sunken log axis when present.
@@ -703,7 +707,10 @@ export function evaluateRiverOtterPose(
     const gx = guest.x - x, gz = guest.z - z
     const gd = Math.hypot(gx, gz)
     if (gd > 2.2 && gd < 14) {
-      curiousBlend = smooth01((14 - gd) / 5) * smooth01((gd - 2.2) / 1.8) * (1 - backFloat * 4)
+      // A visitor can draw the swimmer several metres off its loop. Give
+      // it time to rejoin before the shore trip and peel away afterwards.
+      const freedom = home.bank ? smooth01((round === 0 ? cycleLen - localT : localT) / 4) : 1
+      curiousBlend = freedom * smooth01((14 - gd) / 5) * smooth01((gd - 2.2) / 1.8) * (1 - backFloat * 4)
       // Orbit calmly at 2.9 m beside the diving vehicle's canopy.
       const orbitA = safeT * 0.48 + safePhase
       const targetX = guest.x + Math.cos(orbitA) * 2.9
