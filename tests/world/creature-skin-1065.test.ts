@@ -718,19 +718,45 @@ describe('feet on a slope', () => {
     }
     expect(lean(x => 3 * x)).toBeCloseTo(TREAD_LIMIT, 5)
     expect(lean(x => x > LEGS[0].footX + .02 ? -8 : 0)).toBeCloseTo(0, 6)
+    expect(lean(x => x > LEGS[0].footX + .02 ? 8 : 0)).toBeCloseTo(0, 6)
+  })
+
+  it('rests across the foot of a rise, and does not sink into it', () => {
+    // The first pair is under a nanny's hind foot on Alpine: her hoof went 46 mm into the ground.
+    for (const [before, after] of [[.06, .75], [-.3, .3], [0, .5], [-.6, -.1]]) for (const [hx, hz] of [[1, 0], [0, 1], [-1, 0]]) {
+      const level = pose(() => 0, hx, hz).feet[0], bank = (x: number) => (x > level.x ? after : before) * (x - level.x)
+      const at = pose(bank, hx, hz)
+      one.rig.tread = bank
+      applyCreaturePose(one.rig, member, at); applyCreatureLegs(one.rig, member, at)
+      one.root.updateMatrixWorld(true)
+      const gaps = [[.06, 0], [-.06, 0], [0, .06], [0, -.06], [0, 0]].map(([x, z]) => {
+        const edge = sole(one.legs[0].foot, x, z)
+        return edge.y - bank(edge.x)
+      })
+      expect(Math.min(...gaps)).toBeGreaterThan(-.001)
+      expect(Math.min(...gaps)).toBeLessThan(.003)
+    }
   })
 
   it('eases the foot off its slope and onto the next without a jump', () => {
-    const hill = (x: number) => .35 * x
-    one.rig.tread = hill
-    let last: THREE.Quaternion | undefined
-    for (let n = 0; n <= 200; n++) {
-      const at = pose(hill), foot = at.feet[0]
-      foot.swing = n / 200; foot.stance = n % 200 ? 0 : 1
-      foot.x += .3 * foot.swing; foot.y = hill(foot.x) + .1 * Math.sin(Math.PI * foot.swing)
-      applyCreaturePose(one.rig, member, at); applyCreatureLegs(one.rig, member, at)
-      if (last) expect(last.angleTo(one.legs[0].foot.quaternion)).toBeLessThan(.06)
-      last = one.legs[0].foot.quaternion.clone()
+    // The second is level and then rises, just where the foot comes down.
+    for (const hill of [(x: number) => .35 * x, (x: number) => .7 * Math.max(0, x - LEGS[0].footX - .28)]) {
+      one.rig.tread = hill
+      let last: THREE.Quaternion | undefined, height = NaN
+      for (let n = 0; n <= 200; n++) {
+        const at = pose(hill), foot = at.feet[0]
+        foot.swing = n / 200; foot.stance = n % 200 ? 0 : 1
+        foot.x += .3 * foot.swing; foot.y = hill(foot.x) + .1 * Math.sin(Math.PI * foot.swing)
+        applyCreaturePose(one.rig, member, at); applyCreatureLegs(one.rig, member, at)
+        one.root.updateMatrixWorld(true)
+        const { y } = sole(one.legs[0].foot)
+        if (last) {
+          expect(last.angleTo(one.legs[0].foot.quaternion)).toBeLessThan(.06)
+          expect(Math.abs(y - height)).toBeLessThan(.006)
+        }
+        last = one.legs[0].foot.quaternion.clone()
+        height = y
+      }
     }
   })
 
