@@ -116,6 +116,12 @@ export const GEOMORPH = {
    * as a share of the summit zone's. */
   peakSteep: 0,
   lowWear: 1,
+  /**
+   * The angle of repose (tangent) the rock of a glaciated peak's face holds, hard bed or not. 0: a
+   * face is loose rock like any other slope and settles to scree, which is what turned every
+   * headwall under half the summit height into a smooth 20 to 35 degree bank of grass.
+   */
+  faceTalus: 0,
   /** The glaciated range's profile in from the valley floor to the crest. The alp is the outer
    * alpShare of the way in, rising at alpGrade (tangent) to at most alpMax metres. Where the alp is
    * stepped, not an even ramp, a footslope and a bank take these shares of its width and of its height. */
@@ -170,6 +176,7 @@ export const GLACIATED = {
   massClose: 160,
   massLevel: 0.3,
   peakSteep: 0.7,
+  faceTalus: 1.3,
   lowWear: 0.25,
   upliftRadius: 96,
   footprintReach: 56,
@@ -187,7 +194,7 @@ export const GLACIATED = {
   alpShare: 0.5,
   arete: 0.3,
   screeTalus: 0.7,
-  cliffTalus: 1.6,
+  cliffTalus: 2.2,
   bandHeight: 52,
   strataWarp: 1.4,
   strataCells: 3,
@@ -1099,6 +1106,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   if (!(topBroad > 1)) return null
   const gain = T.glaciate ? T.summit / topBroad : 0.82 * topSource / topBroad
   const target = new Float64Array(fineCount)
+  /** The glaciated range only: 1 on open ground, rising to 2 with how far up the rock of a peak a cell stands. */
+  const zoneT = new Float32Array(T.glaciate ? fineCount : 0)
   /** Cirques cut into the glaciated range, on the 8 m lattice: centre cell, floor height over the valley floor, radius (m). */
   const cirques: { i: number; j: number; floor: number; radius: number }[] = []
   // The ranges keep the crag field's footprint, dilated a little for their aprons: the meadows,
@@ -1198,15 +1207,15 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     }
     const width = blur(crest, fineN, 6, 2)
     const headSite = new Uint8Array(fineCount)
-    /** 1 on open ground, rising to 2 with how far up the rock of a peak a cell stands. */
-    const zoneT = new Float32Array(fineCount)
     const pSeed = subSeed(options.seed, 1009)
     for (let j = 0; j < fineN; j++) {
       const zN = (j * fineCell) / size
       for (let i = 0; i < fineN; i++) {
         const k = j * fineN + i
         const d = dist[k] >= FAR ? 0 : dist[k]
-        const wHere = width[k] > d ? width[k] : d
+        // The massif's width here: the smoothed crest distance, but never less than this cell's own
+        // crest, or every cell near a top would read as the top and the peak would be a table.
+        const wHere = width[k] > crest[k] ? width[k] : crest[k]
         if (!(d > 0) || !(wHere > 1)) { target[k] = 0; continue }
         const xN = (i * fineCell) / size
         const spur = 1 + T.spur * pperlin(xN * 14, zN * 14, pSeed + 5, 14, 14)
@@ -1373,7 +1382,15 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           const ease = 1 - T.footEase * (1 - smoothstep(0, 0.55 * T.summit, h[k] - base[k]))
           // High rock is frost-shattered and bare: it stands steeper than anything below it.
           const high = T.peakSteep * smoothstep(0.5 * T.summit, 0.85 * T.summit, h[k] - base[k])
-          out[k] = ((T.screeTalus + talusSpan * beds) * ease + high) * c
+          let slope = (T.screeTalus + talusSpan * beds) * ease + high
+          // The rock of a face stands. Its lowest part does not: there the loose angle holds, so
+          // scree gathers along the foot of a wall and the meadow never meets rock on a ruled line.
+          if (T.faceTalus > 0 && n === fineN) {
+            const rock = smoothstep(1.03, 1.14, zoneT[k])
+            const face = T.faceTalus + (T.cliffTalus > T.faceTalus ? (T.cliffTalus - T.faceTalus) * beds : 0) + high
+            if (face > slope) slope += (face - slope) * rock
+          }
+          out[k] = slope * c
           continue
         }
         out[k] = (T.screeTalus + talusSpan * hard) * c
