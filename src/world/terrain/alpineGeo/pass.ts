@@ -49,9 +49,10 @@ export const graniteShelvesPass: TerrainPass = {
     const pad = data.layout.spawns[0]
     if (pad) {
       const { water } = shelfKeepOuts(data)
-      const blocked = water
+      // No patch on water or a road; roads stay passable to the flood (the pads sit on them).
+      const blocked = water.slice()
       for (let k = 0; k < blocked.length; k++) if (data.roadDist[k] < ROAD_ENVELOPE) blocked[k] = 1
-      const found = findBenchPatches(data, { pad, blocked })
+      const found = findBenchPatches(data, { pad, blocked, water })
       data.benchPatches = found.patches
       data.benchLinks = found.links
     }

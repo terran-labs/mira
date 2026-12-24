@@ -76,6 +76,15 @@ describe('bench patches (#820)', () => {
     expect(high.alp).toBe(false)
   })
 
+  it('reaches treads from a pad that sits on a road', () => {
+    const grid = staircase(0.2)
+    // A road under the pad: blocked for patches, still driven.
+    const blocked = new Uint8Array(RES * RES)
+    for (let j = 0; j < RES; j++) for (let i = 6; i < 15; i++) blocked[j * RES + i] = 1
+    const { patches } = findBenchPatches(grid, { pad, blocked })
+    expect(patches.find(p => Math.round(p.y) === 24)!.drivable).toBe(true)
+  })
+
   it('lists nothing on blocked ground', () => {
     const grid = staircase(0.2)
     const blocked = new Uint8Array(RES * RES)
@@ -101,6 +110,12 @@ describe('bench patches (#820)', () => {
       const g = Math.hypot(d.heights[k + 1] - d.heights[k - 1], d.heights[k + n] - d.heights[k - n]) / (2 * c)
       expect(g).toBeLessThanOrEqual(BENCH_PATCHES.tread + 1e-6)
       expect(d.roadDist[k]).toBeGreaterThanOrEqual(ROAD_ENVELOPE)
+    }
+    // A shelf a vehicle drives onto (the shelf test holds that) reads as a drivable patch: the pad sits
+    // on a road, and a flood that treated roads as walls once marked every patch undrivable.
+    for (const sh of d.graniteShelves ?? []) {
+      const near = patches.filter(p => Math.hypot(p.x - sh.x, p.z - sh.z) < sh.length / 2 + sh.width && Math.abs(p.y - sh.y) < 2)
+      if (near.length) expect(near.some(p => p.drivable), `shelf at (${sh.x.toFixed(0)}, ${sh.z.toFixed(0)})`).toBe(true)
     }
     for (const l of d.benchLinks ?? []) {
       expect(l.a).toBeLessThan(patches.length)
