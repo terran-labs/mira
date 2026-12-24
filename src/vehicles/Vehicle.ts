@@ -592,11 +592,11 @@ export abstract class Vehicle implements System {
       else this.throttleGesture.apply(controls, this.input, this.kind === 'jet', dt, this.ownsQE)
       this.zorbView = this.game.camera?.quaternion ?? null
       // Lifting out: the driving controls rest until it is down (liftOut.ts).
-      if (this.lift) { inp.x = inp.y = inp.z = inp.w = 0; inp.brakes = inp.fire = false }
+      if (this.flightOut) { inp.x = inp.y = inp.z = inp.w = 0; inp.brakes = inp.fire = false }
       const safety = this.localSafety()
       // One key, whichever is offered: Flip upright first, for a vehicle on its roof in a pocket.
       const asked = this.game.input.takeFlip?.() ?? false
-      const flipped = asked && !this.lift ? this.flipUpright() : false
+      const flipped = asked && !this.flightOut ? this.flipUpright() : false
       if (asked && !flipped) this.liftOut()
       this.liftReadyFor = this.liftPossible() ? this.liftReadyFor + dt : 0
       if (flipped || !safety) {
@@ -680,7 +680,7 @@ export abstract class Vehicle implements System {
       }
     }
     if (this.zorbed) this.zorb.dampMotion(dt, kinematic)
-    if (this.lift) this.stepLift(dt, kinematic)
+    if (this.flightOut) this.stepLift(dt, kinematic)
   }
 
   private readonly worldForce = { x: 0, y: 0, z: 0 }
@@ -970,17 +970,17 @@ export abstract class Vehicle implements System {
   liftTo: { readonly x: number; readonly z: number } | null = null
   /** Seconds Lift me out has been possible without a break. */
   private liftReadyFor = 0
-  private lift: LiftOut | null = null
+  private flightOut: LiftOut | null = null
 
   private liftPossible(): boolean {
-    if (!this.liftTo || this.lift || this.zorbed || !this.isLocal || this.body.isKinematic()) return false
+    if (!this.liftTo || this.flightOut || this.zorbed || !this.isLocal || this.body.isKinematic()) return false
     const v = this.body.linvel()
     return v.x * v.x + v.y * v.y + v.z * v.z < Vehicle.FLIP_MAX_SPEED ** 2
   }
   /** Whether the controls offer Lift me out: shut in, standing, and on its wheels (Flip upright comes first). */
   get canLift(): boolean { return this.liftReadyFor >= Vehicle.FLIP_OFFER_AFTER && !this.canFlip }
   /** True while it is being lifted out. */
-  get lifting(): boolean { return this.lift !== null }
+  get lifting(): boolean { return this.flightOut !== null }
 
   /**
    * The player's Lift me out control (the U key, or LIFT on touch): fly this vehicle over the bank
@@ -991,7 +991,7 @@ export abstract class Vehicle implements System {
     if (!this.liftPossible() || !this.liftTo) return false
     this.liftReadyFor = 0
     this.releaseHoverHold?.()
-    this.lift = new LiftOut(this.body.translation(), { x: this.liftTo.x, z: this.liftTo.z }, this.liftGround, this.restHeight())
+    this.flightOut = new LiftOut(this.body.translation(), { x: this.liftTo.x, z: this.liftTo.z }, this.liftGround, this.restHeight())
     return true
   }
   /** What a vehicle rests on at a point, for the lift: the ground, or the liquid over it. */
@@ -999,13 +999,13 @@ export abstract class Vehicle implements System {
     Math.max(this.terrain.heightAt(x, z), this.terrain.liquidHeightAt?.(x, z) ?? -Infinity)
 
   private stepLift(dt: number, kinematic: boolean): void {
-    if (!this.lift || kinematic) return
-    if (this.zorbed) { this.lift = null; return }
+    if (!this.flightOut || kinematic) return
+    if (this.zorbed) { this.flightOut = null; return }
     const gravity = Math.abs(this.game.world.gravity.y * this.body.gravityScale())
-    const step = this.lift.step(this.body, this.bodyMass(), gravity, dt)
+    const step = this.flightOut.step(this.body, this.bodyMass(), gravity, dt)
     if (step === 'lifting') return
-    const { x, z } = this.lift.to
-    this.lift = null
+    const { x, z } = this.flightOut.to
+    this.flightOut = null
     if (step === 'blocked') {
       const r = this.body.rotation()
       this.teleport(LIFT_AT.set(x, this.liftGround(x, z) + this.restHeight() + 0.1, z), Math.atan2(2 * (r.w * r.y + r.x * r.z), 1 - 2 * (r.x * r.x + r.y * r.y)))
@@ -1032,7 +1032,7 @@ export abstract class Vehicle implements System {
     this.currPos.x += dx; this.currPos.z += dz
     if (this.swapStillPos) { this.swapStillPos.x += dx; this.swapStillPos.z += dz }
     this.object.position.x += dx; this.object.position.z += dz
-    this.lift?.shift(dx, dz)
+    this.flightOut?.shift(dx, dz)
     this.liftTo = null
     this.onShiftBy?.(dx, dz)
     ;(this.object as THREE.Object3D<VehicleObjectEvents>).dispatchEvent({ type: 'tileshift', dx, dz })
@@ -1432,7 +1432,7 @@ export abstract class Vehicle implements System {
     this.landedThisStep = false
     this.landingImpact = 0
     this.flipReadyFor = 0
-    this.lift = null
+    this.flightOut = null
     this.liftTo = null
     this.stuckSteps = 0
     this.lastFlipTime = -Infinity
@@ -1446,7 +1446,7 @@ export abstract class Vehicle implements System {
     this.landedThisStep = false
     this.landingImpact = 0
     this.flipReadyFor = 0
-    this.lift = null
+    this.flightOut = null
     this.liftTo = null
     this.stuckSteps = 0
     this.resetLiquidState(false)

@@ -9,7 +9,7 @@
  * The question is answered by a flood over the ground from where the vehicle stands, in steps of a
  * terrain sample. A step goes up no bank steeper than this vehicle climbs, goes down anything, and
  * passes over built floors and ramps but not through built walls. The furthest place reached is
- * always tried next, so open country answers in about fifty steps and only a real pocket is
+ * always tried next, so open country answers in under a hundred steps and only a real pocket is
  * searched to its edges.
  *
  * A pocket the planet made is a place to be and to get out of, not a fault: the control is offered
@@ -19,8 +19,11 @@ import { NodeHeap } from '../bots/nav/heap'
 
 /** Step of the search, m: the terrain's own sample spacing, so no ridge can hide between two steps. */
 export const WAY_CELL = 4
-/** Driving this far from where the vehicle stands, m, is being out. */
-export const WAY_REACH = 200
+/**
+ * Driving this far from where the vehicle stands, m, is being out. A closed ring up to half as wide
+ * again as the widest brush is found from anywhere inside it.
+ */
+export const WAY_REACH = 300
 
 /**
  * Steepest bank each vehicle drives up, as rise over run, measured on 90 m banks from 8 and 16 m of
