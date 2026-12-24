@@ -1,16 +1,17 @@
+import { REDWOOD_LOG } from '../forestKinds'
 import { rng } from '../noise'
-import { barkUV } from '../conifers/coniferAtlasPaint'
+import { barkUV, rootSoilUV } from '../conifers/coniferAtlasPaint'
 import { MeshOut, add, cross, len, norm, sub, v3, type Vec, type ConiferLevel } from '../conifers/coniferTree'
 import { barkTint, DEFAULT_REDWOOD_LOOK, type RedwoodLook } from './redwoodLook'
 
 const tau = 2 * Math.PI
-const radial = (x: number, a: number, r: number) => v3(x, 1.18 + r * Math.cos(a), r * Math.sin(a))
-const plate = radial(-7.4, 0, 0)
+const radial = (x: number, a: number, r: number) => v3(x, REDWOOD_LOG.axisY + r * Math.cos(a), r * Math.sin(a))
+const plate = radial(REDWOOD_LOG.rootAt, 0, 0)
 
 // Keep even the torn tips inside the root ball in REDWOOD_LOG.
 function fit(p: Vec) {
   const d = sub(p, plate)
-  return len(d) > 2.3 ? add(plate, norm(d), 2.3) : p
+  return len(d) > REDWOOD_LOG.rootRadius ? add(plate, norm(d), REDWOOD_LOG.rootRadius) : p
 }
 
 /** Sweep a root over the rim. Carry the section around the bend so the bark
@@ -24,11 +25,16 @@ function root(out: MeshOut, path: Vec[], radii: number[], sides: number) {
     if (!i && Math.abs(axis.x) > 0.9) across = v3(0, 1, 0)
     const up = norm(cross(axis, across))
     across = cross(up, axis)
+    if (radii[i] === 0) {
+      const tip = out.vertex(fit(p), axis, 0.58, [1, 1, 1], barkUV('redwood', 0.4, 1), 0)
+      for (let j = 0; j < sides; j++) out.tri(tip - sides + j, tip - sides + (j + 1) % sides, tip)
+      return
+    }
     for (let j = 0; j < sides; j++) {
-      const a = j * tau / sides
+      const a = (j + 0.5) * tau / sides
       const n = add(add(v3(0, 0, 0), across, Math.cos(a)), up, Math.sin(a))
       const point = fit(add(p, n, radii[i]))
-      const k = out.vertex(point, n, i ? 0.78 : 0.51, [1, 0.88, 0.72], barkUV('redwood', j / sides, i / last), 0)
+      const k = out.vertex(point, n, i ? 0.78 : 0.51, [1, 0.88, 0.72], barkUV('redwood', 0.32 + j * radii[0] / sides, 0.1 + i / last * 0.65), 0)
       const next = j + 1 === sides ? k - j : k + 1
       if (i) out.quad(k - sides, next - sides, next, k)
     }
@@ -42,15 +48,15 @@ function root(out: MeshOut, path: Vec[], radii: number[], sides: number) {
 }
 
 // A partly buried stone or clod, anchored to a high point on the torn face.
-function clod(out: MeshOut, p: Vec, a: number, r: number) {
-  const tint = [0.54, 0.88, 1.09] as const
-  const tip = out.vertex(fit(add(p, v3(-r, 0, 0))), v3(-1, 0, 0), 0.78, tint, barkUV('redwood', 0.5, 0.5), 0)
-  for (let j = 0; j < 6; j++) {
-    const angle = a + tau * j / 6
+function clod(out: MeshOut, p: Vec, a: number, r: number, sides = 6) {
+  const tint = [1.1, 1.61, 2.25] as const
+  const tip = out.vertex(fit(add(p, v3(-r, 0, 0))), v3(-1, 0, 0), 0.78, tint, rootSoilUV(0.5, 0.5), 0)
+  for (let j = 0; j < sides; j++) {
+    const angle = a + tau * j / sides
     const n = norm(v3(-0.4, Math.cos(angle), 0.7 * Math.sin(angle)))
     const foot = add(add(p, v3(0.72 * r, 0, 0)), n, r * (1.1 + 0.24 * Math.sin(3 * angle)))
-    const k = out.vertex(fit(foot), n, 0.38, tint, barkUV('redwood', 0.5 + n.y * 0.1, 0.5 + n.z * 0.1), 0)
-    out.tri(tip, j === 5 ? tip + 1 : k + 1, k)
+    const k = out.vertex(fit(foot), n, 0.38, tint, rootSoilUV(0.5 + n.y * 0.4, 0.5 + n.z * 0.4), 0)
+    out.tri(tip, j === sides - 1 ? tip + 1 : k + 1, k)
   }
 }
 
@@ -61,72 +67,97 @@ export function redwoodLog(seed: number, level: ConiferLevel, look: RedwoodLook 
   const phase = random() * tau
   const sides = 28
   const base = level !== 'detail', detail = level !== 'mid'
-  // From the recessed earth at the centre, over the root flare, down the
+  // From the packed earth at the centre, over the root flare, down the
   // trunk and back inside the snapped end. Every fourth sector carries a rib.
   const sections = Array.from({ length: sides }, (_, j) => {
     const a = phase + j * tau / sides
     const rib = Math.cos(j * Math.PI / 2)
-    const radius = 1.7 + 0.16 * rib + 0.44 * (random() - 0.5)
+    const radius = 1.54 + 0.2 * rib + 0.64 * (random() - 0.5)
     const split = 7.48 + random() * (j % 2 ? 1.2 : 0.35)
     return [
-      radial(-8.21 - random() * 0.87, a + 0.09, 0.45 + random() * 0.37),
-      fit(radial(-8.02 - random() * 0.92, a - 0.08, radius * (0.62 + 0.22 * random()))),
+      radial(-8.93 - random() * 0.35, a + 0.09, 0.45 + random() * 0.37),
+      fit(radial(-8.23 - random() * 0.54, a - 0.08, radius * (0.62 + 0.22 * random()))),
       radial(-7.25 - random() * 0.68, a, radius),
       radial(-6.26, a + 0.08, 1.4 + 0.16 * rib),
-      radial(-4, a + 0.12, 1.265 + 0.032 * rib),
+      // This ring lies in both solids, so the faces between rings fit too.
+      radial(-5.61, a + 0.12, 1.265 + 0.032 * rib),
       radial(2, a + 0.16, 1.18 + 0.03 * rib),
       radial(split, a + 0.18, 1.02 + 0.06 * rib),
       radial(split - 0.15 - random() * 0.52, a + 0.18, 0.71 + random() * 0.18),
     ]
   })
   if (base) {
-    const earth = out.vertex(radial(-8.17, phase, 0.16), v3(-1, 0, 0), 0.19, [1, 1, 1], barkUV('redwood', 0.5, 0.5), 0)
-    const heart = out.vertex(radial(7.36, phase, 0.19), v3(1, 0, 0), 0.54, [1, 0.78, 0.58], barkUV('redwood', 0.5, 0.5), 0)
+    // Split at the lip so the bark never interpolates into the soil.
+    const earth = out.vertex(radial(-9.34, phase, 0.16), v3(-1, 0, 0), 0.87, [1, 1, 1], rootSoilUV(0.5, 0.5), 0)
+    const heart = out.vertex(radial(7.36, phase, 0.19), v3(1, 0, 0), 0.52, [1, 0.78, 0.58], barkUV('pine', 0.5, 0.5), 0)
     const at = (j: number, i: number) => sections[(j + sides) % sides][i]
-    const grain = [0, 0.2, 0.4, 0.6, 1, 0, 1, 0.82]
-    for (let sector = 0; sector < 4; sector++) for (let step = 0; step <= 7; step++) {
-      const j = sector * 7 + step
-      for (let i = 0; i < 8; i++) {
-        const p = at(j, i)
-        const around = sub(at(j + 1, i), at(j - 1, i))
-        const along = sub(at(j, Math.min(7, i + 1)), at(j, Math.max(0, i - 1)))
-        const n = norm(cross(around, along))
+    const grain = [0, 0, 0.4, 0.6, 1, 0, 1]
+    for (const [from, to] of [[0, 2], [2, 6], [6, 7]]) {
+      const stride = to - from + 1
+      for (let sector = 0; sector < 4; sector++) for (let step = 0; step <= 7; step++) {
+        const j = sector * 7 + step
         const a = phase + j * tau / sides
-        const soil = i < 2, wood = i === 7
-        const tint = soil ? [0.72, 0.75, 0.62] as const : wood ? [1.45, 1.31, 1.04] as const
-          : barkTint(look, a, 0.6 + Math.sin(a * 3 + p.x) + 0.6 * Math.cos(p.x * 1.6), 0.4)
-        const shade = soil ? 0.26 + (-p.x - 8) * 0.48 : wood ? 1.13 : 0.78
-        const k = out.vertex(p, n, shade, tint, barkUV('redwood', step / 7, grain[i]), 0)
-        if (step === 7) continue
-        const next = k + 8
-        if (i) out.quad(k - 1, next - 1, next, k)
-        else out.tri(earth, next, k)
-        if (wood) out.tri(heart, k, next)
+        for (let i = from; i <= to; i++) {
+          const p = at(j, i)
+          const around = sub(at(j + 1, i), at(j - 1, i))
+          const along = sub(at(j, Math.min(to, i + 1)), at(j, Math.max(from, i - 1)))
+          const n = norm(cross(around, along))
+          let k: number
+          if (from === 0) {
+            const normal = norm(v3(-1, p.y - plate.y, p.z))
+            const shade = 0.57 + (-p.x - 8) * 0.22 + 0.15 * Math.cos(9 * a)
+            const uv = rootSoilUV(0.5 + 0.46 * Math.cos(a * 9), 0.5 + 0.46 * Math.sin(5 * a + i * 2))
+            k = out.vertex(p, normal, shade, [1, 1, 1], uv, 0)
+          } else if (from === 6) {
+            const uv = barkUV('pine', 0.5 + 0.37 * p.z, 0.5 + 0.37 * (p.y - plate.y))
+            k = out.vertex(p, n, i === 6 ? 0.86 : 1.36, [1.1, 0.97, 0.82], uv, 0)
+          } else {
+            const moss = barkTint(look, a, 0.6 + Math.sin(a * 3 + p.x) + 0.6 * Math.cos(p.x * 1.6), 0.4)
+            k = out.vertex(p, n, 0.78, moss, barkUV('redwood', step / 7, grain[i]), 0)
+          }
+          if (step === 7) continue
+          const next = k + stride
+          if (i > from) out.quad(k - 1, next - 1, next, k)
+          if (i === 0) out.tri(earth, next, k)
+          if (i === 7) out.tri(heart, k, next)
+        }
       }
     }
   }
   for (let i = 0; i < 7; i++) {
     const a = phase + i * tau / 7
-    const turn = (i % 2 ? 1 : -1) * (0.15 + random() * 0.32)
-    const heel = radial(-6.06, a + 0.08, 1.22)
-    const rim = radial(-7.29, a, 1.84 + random() * 0.32)
-    const bend = radial(-8.18 - random() * 0.45, a + turn * 0.62, 1.74 + random() * 0.27)
-    const end = radial(-8.62 - random() * 0.7, a + turn, 0.83 + random() * 0.94)
-    const fork = radial(-7.8 - random() * 0.77, a - turn * 0.72, 2.15)
-    const snap = radial(-7.19 - random() * 1.92, a - turn * 1.4, 2.32)
-    const width = 0.26 + random() * 0.18
+    const turn = (i % 2 ? 1 : -1) * (0.12 + random() * 0.48)
+    const short = i === 1 || i === 3 || i === 6
+    const height = 1.65 + 0.47 * random()
+    const width = short ? 0.38 : 0.23 + random() * 0.16
+    const heel = radial(-5.97, a + 0.08, 1.05)
+    const shoulder = radial(-6.93, a, height * 0.85)
+    const rim = radial(-7.65, a + turn * 0.17, height)
+    const bend = radial(-8.37, a + turn * 0.48, height * 0.91)
+    const end = radial(-8.72 - random() * 0.56, a + turn, 0.61 + random() * 1.11)
+    const snap = radial(-7.72 - random() * 0.64, a + turn * 0.34, height + random() * 0.27)
+    const fork = radial(-7.65 - random() * 0.68, a - turn * 0.37, height + 0.16)
+    const broken = radial(-7.14 - random() * 1.47, a - turn * 1.21, 2.35)
+    const forked = i !== 1 && i !== 6
     if (base) {
-      root(out, [heel, rim, bend, end], [width, width * 0.86, 0.18, 0.076], 4)
-      root(out, [rim, fork, snap], [0.16, 0.09, 0.012], 3)
+      if (short) root(out, [heel, shoulder, rim, snap], [width, 0.29, 0.21, 0.14], 4)
+      else root(out, [heel, shoulder, rim, bend, end], [width, width * 0.9, 0.22, 0.15, 0.052], 4)
+      if (forked) root(out, [rim, fork, broken], [0.13, 0.086, 0.013], 3)
     }
-    const hang = 0.37 + random() * 0.62
-    if (detail) {
-      const twig = radial(-8.95, a + turn * 1.5, 1.29)
-      root(out, [bend, twig, add(twig, v3(-0.09, -hang, turn))], [0.066, 0.037, 0.005], 3)
+    // The fine roots fall under their own weight from different points
+    // along a fork. Draw the same random numbers for each layer.
+    const starts = [short ? snap : bend]
+    if (forked) starts.push(fork)
+    for (const start of starts) {
+      const length = 0.34 + random() * 0.94
+      const mid = add(start, v3(-0.24, -0.37 * length, turn * 0.34))
+      const tip = add(mid, v3(0.18 * random() - 0.09, -0.63 * length, turn * 0.13))
+      if (detail) root(out, [start, mid, tip], [0.053, 0.025, 0], 3)
     }
   }
-  for (let i = 0; i < 16; i++) {
-    if (i < 2 ? base : detail) clod(out, sections[i * 11 % sides][i % 2], i * 2.4, i < 2 ? 0.21 : 0.08 + 0.08 * Math.sin(i) ** 2)
+  if (base) clod(out, sections[1][1], 0, 0.26, 8)
+  if (detail) for (let i = 0; i < 10; i++) {
+    clod(out, sections[i * 11 % sides][i % 2], i * 2.4, 0.09 + 0.1 * Math.sin(i) ** 2)
   }
   return out.build()
 }

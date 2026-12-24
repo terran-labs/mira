@@ -8,7 +8,7 @@
  * must shade as the underside of the crown, not flip to face the camera.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, materialColor, vec2, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
+import { Fn, If, atan, materialColor, normalWorldGeometry, positionGeometry, vec2, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
 import type { Node } from 'three/webgpu'
 import { batchCurvePivot } from '../../curve'
 import { LEAF_TINT, SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
@@ -64,6 +64,39 @@ export interface ConiferMaterialOptions {
   fade?: boolean
 }
 
+// Desktop relief only. The inset is the repeating part of the bark tile,
+// excluding soil. Explicit mips are safe in the per-pixel distance branch.
+function closeRedwoodBark(atlas: THREE.Texture) {
+  const [x, y] = barkUV('redwood', 0, 0)
+  const [u, v] = barkUV('redwood', 1, 1)
+  return Fn(() => {
+    const colour = materialColor.toVar()
+    const d2 = positionView.dot(positionView)
+    const st = uv()
+    If(st.x.greaterThanEqual(x).and(st.y.lessThanEqual(v)).and(d2.lessThan(25)), () => {
+      const origin = vec2(x, y), size = vec2(u - x, v - y)
+      const tile = st.sub(origin).div(size)
+      const p = positionGeometry
+      // Undo the trunk twist. Thirteen wraps with eleven splits apiece
+      // give roughly 9 cm ropes at the stem and 12 cm round the flare.
+      const turn = atan(p.z, p.x).sub(p.y.mul(0.009)).mul(13 / (2 * Math.PI))
+      const trunk = vec2(turn, p.y.mul(0.36))
+      const ropeUV = p.x.abs().greaterThan(3.2).select(tile.mul(vec2(2, 3)), trunk)
+      const rope = texture(atlas, ropeUV.fract().mul(size).add(origin)).level(float(0))
+      const threads = tile.mul(vec2(8, 13)).add(vec2(rope.g.mul(0.15), 0))
+      const fibre = texture(atlas, threads.fract().mul(size).add(origin)).level(float(0))
+      const groove = smoothstep(0.025, 0.19, rope.g)
+      const light = fibre.g.sub(0.12).mul(3.8).add(0.53).add(groove.mul(0.8))
+      // Leave islands of pale lichen on the shaded crests.
+      const shade = smoothstep(0, 0.7, normalWorldGeometry.z.negate())
+      const patch = shade.mul(groove).mul(smoothstep(0.11, 0.21, fibre.b))
+      const bark = mix(colour.rgb, rope.rgb, float(0.38)).mul(light).add(vec3(0.12, 0.14, 0.1).mul(patch))
+      colour.rgb.assign(mix(bark, colour.rgb, smoothstep(4, 25, d2)))
+    })
+    return colour
+  })()
+}
+
 export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOptions | number = {}): THREE.MeshStandardNodeMaterial {
   const { relief = BARK_RELIEF, fade = false } = typeof options === 'number' ? { relief: options } : options
   const material = new THREE.MeshStandardNodeMaterial({
@@ -77,26 +110,7 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   // Foliage keeps the baked crown normal. Bark takes relief from its own painted plates:
   // dark fissures read as recessed, so a trunk catches light on its ridges up close.
   if (relief > 0) {
-    // Only the desktop relief path sees this. Repeat the existing seamless
-    // redwood tile at fibre scale, following the main ridges. An explicit
-    // mip keeps the sample legal inside the per-pixel distance branch.
-    material.colorNode = Fn(() => {
-      const colour = materialColor.toVar()
-      const d2 = positionView.dot(positionView)
-      const st = uv()
-      If(st.x.greaterThan(0.75).and(st.y.lessThan(0.25)).and(d2.lessThan(25)), () => {
-        const [x, y] = barkUV('redwood', 0, 0)
-        const [u, v] = barkUV('redwood', 1, 1)
-        const origin = vec2(x, y), size = vec2(u - x, v - y)
-        const grain = st.sub(origin).div(size).mul(vec2(7, 19))
-        const warp = vec2(colour.g.mul(0.18), colour.r.mul(0.39))
-        const fineUV = grain.add(warp).fract().mul(size).add(origin)
-        const fibre = texture(atlas, fineUV).level(0).g
-        const contrast = fibre.sub(0.12).mul(4.1).clamp(-0.55, 0.48)
-        colour.rgb.mulAssign(contrast.mul(float(1).sub(smoothstep(4, 25, d2))).add(1))
-      })
-      return colour
-    })()
+    material.colorNode = closeRedwoodBark(atlas)
     const barkRelief = bumpMap(texture(atlas, uv()).g, float(relief), normalViewGeometry)
     material.normalNode = attribute('leaf', 'float').greaterThan(0.5).select(normalViewGeometry, barkRelief)
   } else {

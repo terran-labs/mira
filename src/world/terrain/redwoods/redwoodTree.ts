@@ -136,7 +136,7 @@ function stub(out: MeshOut, root: Vec, tip: Vec, a: number, look: RedwoodLook) {
     const n = add(add(v3(0, 0, 0), side, Math.cos(angle)), up, Math.sin(angle))
     const split = 0.056 * Math.sin(3 * angle + a)
     const u = 0.25 + 0.43 * j / sides
-    const k = out.vertex(add(root, n, 0.265), norm(add(n, axis, 0.65)), 0.56, tint, barkUV('redwood', u, 0.24), 0)
+    const k = out.vertex(add(add(root, axis, -0.1), n, 0.28), norm(add(n, axis, 1.35)), 0.77, tint, barkUV('redwood', u, 0.24), 0)
     out.vertex(add(add(root, axis, 0.32), n, 0.125), norm(add(n, axis, 0.2)), 0.86, tint, barkUV('redwood', u, 0.29), 0)
     out.vertex(add(add(tip, axis, split), n, 0.061), n, 0.95, tint, barkUV('redwood', u, 0.4), 0)
     if (j) {
@@ -242,8 +242,13 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
       const tip = add(root, v3(Math.cos(a), 0.4, Math.sin(a)), 0.5 + random() * 0.8)
       stub(out, root, tip, a, look)
       if (i % 3 === 0) for (const turn of [-0.6, 0, 0.6]) {
-        leafCard(out, { center: root, radius: v3(2, 2, 2) }, 'pine', tip,
-          add(radial(a + turn), v3(0, 1, 0), random()), 1.2, 0.44, turn, 0.13, 0.92)
+        const bud = add(tip, norm(sub(root, tip)), 0.13)
+        const shoot = norm(add(radial(a + turn), v3(0, 1, 0), random()))
+        // The card fades near the lens. Give it a short woody rachis
+        // that stays attached to the side of the stub through that fade.
+        limb(out, crown, [bud, add(bud, shoot, 0.48)], 0.026, 0.008, 'redwood')
+        leafCard(out, { center: root, radius: v3(2, 2, 2) }, 'pine', bud,
+          shoot, 1.2, 0.44, turn, 0.13, 0.92)
       }
     }
   }
