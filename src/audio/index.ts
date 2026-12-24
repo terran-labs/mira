@@ -1517,6 +1517,8 @@ export class GameAudio implements System {
   private yetiPhrase(phrase: Readonly<YetiPhrase>): void {
     const context = this.context, volume = yetiVolume.value * worldVolume.value
     if (!this.enabled || this.paused || this.silenced || this.loadingHolds > 0 || context?.state !== 'running' || !(volume > 0) || this.submergeDepth > 0) return
+    // Before the wrap below, which puts a broken coordinate at the listener's own ear.
+    if (!finitePos(phrase) || !Number.isFinite(phrase.level) || !Number.isFinite(phrase.size)) return
     if (!(phrase.level > 0) || !(phrase.duration > 0 && phrase.duration <= YETI_PHRASE_MAX) || !(phrase.elapsed <= YETI_LATE && phrase.elapsed >= -YETI_EARLY)) return
     const size = this.worldSize(), here = this.position
     const away = Math.hypot((size > 0 ? nearestImage(phrase.x, here.x, size) : phrase.x) - here.x, phrase.y - here.y,
