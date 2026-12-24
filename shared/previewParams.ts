@@ -631,6 +631,29 @@ export const mushroomSpringPop = defineParam<number>({
   group: 'World', scope: 'world', default: 1.2, min: 0, max: 2, step: 0.05,
 })
 
+/**
+ * How long a mushroom trip lasts (issue 999): each trip draws its own length, uniform between
+ * these two, when it starts. Client scoped: a trip is drawn and played on each player's own
+ * screen and is never sent to the room. If the minimum is set above the maximum the two swap.
+ */
+export const mushroomTripMin = defineParam<number>({
+  id: 'world.mushroomTripMin', label: 'Mushroom trip shortest (s)',
+  group: 'World', scope: 'client', default: 20, min: 1, max: 600, step: 1,
+})
+export const mushroomTripMax = defineParam<number>({
+  id: 'world.mushroomTripMax', label: 'Mushroom trip longest (s)',
+  group: 'World', scope: 'client', default: 90, min: 1, max: 600, step: 1,
+})
+/**
+ * How round or sharp a mushroom trip's rise and fall is (issue 999). Strength follows one curve
+ * over the whole trip, zero at both ends and full at the middle: sin squared at 1, a broader
+ * crest below 1, a narrower one above. The peak stays at the middle at any value.
+ */
+export const mushroomTripShape = defineParam<number>({
+  id: 'world.mushroomTripShape', label: 'Mushroom trip curve (below 1 broad, above 1 sharp)',
+  group: 'World', scope: 'client', default: 1, min: 0.6, max: 3, step: 0.05,
+})
+
 export const floraBend = defineParam<number>({
   id: 'world.floraBend', label: 'Plant bend limit (radians)', group: 'World', scope: 'world',
   default: 1.2, min: 0.1, max: 1.45, step: 0.05,
