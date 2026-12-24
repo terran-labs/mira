@@ -79,7 +79,11 @@ class Surface {
         .sub(path(Math.max(0, t - 0.001)))
         .normalize()
       axis.addScaledVector(d, -axis.dot(d)).normalize()
-      const p = path(t).addScaledVector(axis.clone().applyAxisAngle(d, u * tau), ring(t))
+      // Wound against the path, so patch()'s triangles face out of the stem and the computed
+      // normals point out of it. Wound the other way every stem was inside out: bark was lit from
+      // its far side, and a trunk with its back to a low sun counted as facing it and took the
+      // bright sun-ward haze, pale grey at a distance (#1013).
+      const p = path(t).addScaledVector(axis.clone().applyAxisAngle(d, -u * tau), ring(t))
       return [p, new C(color).multiplyScalar(0.55 + 0.45 * t), light]
     })
   }
