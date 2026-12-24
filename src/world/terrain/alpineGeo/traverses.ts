@@ -542,13 +542,14 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       options.misses.push({ x: ox, z: oz, y: goal.y, top: goal.top, area: goal.area, reason, gap: Math.round(nearD), rise: Math.round(goal.y - heights[gk[l]]), fromX: Math.round(fx), fromZ: Math.round(fz) })
     }
     if (end < 0) { const r = nearD > 40 ? 'wall' : 'lip'; fail('route.' + r); missAt(r); return null }
-    // The line, start first, smoothed (five passes of a 1-2-1 average, ends held) and resampled every step.
+    // The line, start first, smoothed (two passes of a 1-2-1 average, ends held: five straightened the search's
+    // zigzags so far that the line came out shorter than its climb needed) and resampled every step.
     const line: number[] = []
     for (let l = end; l >= 0; l = prev[l]) line.push((i0 + l % W) * cell - half, (j0 + Math.floor(l / W)) * cell - half)
     const cnt = line.length / 2
     const lx = new Float64Array(cnt), lz = new Float64Array(cnt)
     for (let a = 0; a < cnt; a++) { lx[a] = line[2 * (cnt - 1 - a)]; lz[a] = line[2 * (cnt - 1 - a) + 1] }
-    for (let pass = 0; pass < 5; pass++) for (let a = 1; a < cnt - 1; a++) {
+    for (let pass = 0; pass < 2; pass++) for (let a = 1; a < cnt - 1; a++) {
       lx[a] = (lx[a - 1] + 2 * lx[a] + lx[a + 1]) / 4; lz[a] = (lz[a - 1] + 2 * lz[a] + lz[a + 1]) / 4
     }
     const px: number[] = [lx[0]], pz: number[] = [lz[0]]
@@ -585,8 +586,11 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       for (const o of [-T.lip, w[a] / 2 - T.lip, w[a] - T.lip]) {
         d = Math.min(d, Math.hypot(px[a] + nx[a] * o - px[a - 1] - nx[a - 1] * o, pz[a] + nz[a] * o - pz[a - 1] - nz[a - 1] * o))
       }
-      const rise = T.routeFloor * d
-      fl[a] = Math.min(fl[a - 1] + rise, Math.max(fl[a - 1] - rise, ground[a]))
+      // Up to the ground where it rises, within the grade; over a dip the floor holds its height while the fill
+      // stays in bounds (following every dip down lost height the climb then had to win back), and descends
+      // only to keep the fill within them.
+      const rise = T.routeFloor * d, hold = T.maxFill * 0.75
+      fl[a] = ground[a] > fl[a - 1] ? Math.min(fl[a - 1] + rise, ground[a]) : Math.max(fl[a - 1] - rise, Math.min(fl[a - 1], ground[a] + hold))
     }
     if (ground[m - 1] - fl[m - 1] > 1) { fail('route.grade'); missAt('floor'); return null }
     const pts: number[] = [], shape: number[] = []
