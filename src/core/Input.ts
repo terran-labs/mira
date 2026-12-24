@@ -290,6 +290,7 @@ export class Input {
       }
       if (e.code === 'KeyZ') this.toggleZorb()
       if (e.code === 'KeyU') this.requestFlip()
+      if (e.code === 'KeyT') this.requestHorn()
       if (e.code === 'KeyN' && !e.repeat) this.requestWave()
     })
     listen<GamepadEvent>(target as unknown as EventTarget, 'gamepaddisconnected', event => {
@@ -518,6 +519,10 @@ export class Input {
   }
   private flipRequested = false
 
+  /** Sounds the horn. The shell sets this to the audio's horn. */
+  onHorn?: () => void
+  /** Sound the horn (the T key, its row in the HUD, or a tap on your vehicle on touch). It changes nothing about the drive. */
+  requestHorn(): void { this.onHorn?.() }
   /** Ask for a wave (the N key, or the accessory row): a rider that can wave takes it next step (#889). */
   requestWave(now = performance.now()): void {
     this.waveRequested = true
