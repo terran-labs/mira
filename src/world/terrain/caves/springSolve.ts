@@ -32,6 +32,8 @@ const ROOF = 1.8
 const CLIMB = 0.42
 /** Dearest a metre of rock can be. */
 const HARDEST = 220
+/** Cracks and beds read either side of the spring: more than cross the block at their closest. */
+const ROWS = 72
 /** Marks rock the water never reached. */
 const NEVER = 0x3fffffff
 
@@ -141,6 +143,9 @@ class Rock {
   private readonly thick: number
   private readonly a: number[]
   private readonly b: number[]
+  /** Where each crack of the two sets lies, how strong it is and how far it is felt, and how strong each bed is. */
+  private readonly rows: Float64Array[]
+  private readonly beds = new Float64Array(2 * ROWS + 1)
   private readonly doorway: number
   /** How soon a crack closes as it climbs, a metre: some hills split to the brow and most do not. */
   private readonly pinch: number
@@ -171,6 +176,17 @@ class Rock {
     this.b = set(inX - inZ * skew, inZ + inX * skew, 0.8 * (one(9) - 0.5), 4 + 7 * one(11))
     this.doorway = 2.8 + 3.6 * one(12)
     this.pinch = 0.012 + 0.06 * one(42)
+    this.rows = [[21, this.a[3]], [22, this.b[3]]].map(([stream, gap]) => {
+      const row = new Float64Array(3 * (2 * ROWS + 1))
+      for (let k = -ROWS, e = 0; k <= ROWS; k++, e += 3) {
+        const strength = hash2(k, stream + 50, seed) / 4294967296
+        row[e] = (k + 0.5 + 0.7 * (hash2(k, stream, seed) / 4294967296 - 0.5)) * gap
+        row[e + 1] = 0.7 + 0.9 * strength
+        row[e + 2] = strength > 0.3 ? 1 : 0.3
+      }
+      return row
+    })
+    for (let k = -ROWS; k <= ROWS; k++) this.beds[k + ROWS] = hash2(k, 77, seed) / 4294967296
     this.ground.set(this.hill)
   }
 
@@ -182,16 +198,15 @@ class Rock {
 
   /** The nearest of an uneven row of cracks: how weak it is by how close, and which slab this is. */
   private slab = 0
-  private cracked(q: number, gap: number, stream: number): number {
+  private cracked(q: number, gap: number, row: Float64Array): number {
     const i = Math.floor(q / gap)
     let weak = 0
     this.slab = i - 1
-    for (let k = i - 1; k <= i + 1; k++) {
-      const at = (k + 0.5 + 0.7 * (hash2(k, stream, this.seed) / 4294967296 - 0.5)) * gap
+    for (let k = i - 1, e = (i - 1 + ROWS) * 3; k <= i + 1; k++, e += 3) {
+      const at = row[e]
       if (q > at) this.slab = k
-      const strength = hash2(k, stream + 50, this.seed) / 4294967296
-      const near = 1 - Math.abs(q - at) / (0.7 + 0.9 * strength)
-      if (near > 0) weak = Math.max(weak, near * (strength > 0.3 ? 1 : 0.3))
+      const near = (1 - Math.abs(q - at) / row[e + 1]) * row[e + 2]
+      if (near > weak) weak = near
     }
     return weak
   }
@@ -207,10 +222,10 @@ class Rock {
     const wave = 0.8 * noise3(x / 9, y / 9, z / 9, seed)
     const q = (py + px * this.dipX + pz * this.dipZ + wave) / thick
     const layer = Math.floor(q), part = q - layer
-    const strongBed = hash2(layer, 77, seed) / 4294967296
+    const strongBed = this.beds[layer + ROWS]
     const parting = Math.max(0, 1 - Math.min(part, 1 - part) * thick / 0.6)
-    const weakA = this.cracked(px * a[0] + pz * a[1] + py * a[2] + wave, a[3], 21), slabA = this.slab
-    const weakB = this.cracked(px * b[0] + pz * b[1] + py * b[2] + wave, b[3], 22), slabB = this.slab
+    const weakA = this.cracked(px * a[0] + pz * a[1] + py * a[2] + wave, a[3], this.rows[0]), slabA = this.slab
+    const weakB = this.cracked(px * b[0] + pz * b[1] + py * b[2] + wave, b[3], this.rows[1]), slabB = this.slab
     this.block[i] = hash2(hash2(layer, slabA, 5), slabB, 9) | 1
     // Cracks pinch shut as they climb, away from the water that opens them, so a fissure ends in a point.
     this.opened = Math.min(1, crack * Math.max(0, Math.max(weakA, 0.75 * weakB) - this.pinch * Math.max(0, py - 3)) * 1.15)
@@ -229,6 +244,11 @@ class Rock {
   /** The weather has taken this sample. */
   take(i: number): void { this.known[i] = 1; this.cost[i] = 0 }
 
+  /** Whether this sample is open air: over the hill, or taken by the weather. */
+  air(i: number): boolean {
+    return this.known[i] ? !this.cost[i] : this.ground[i % LAYER] - (this.y0 + Math.floor(i / LAYER)) <= 0
+  }
+
   at(i: number): number {
     if (this.known[i]) return this.cost[i]
     this.known[i] = 1
@@ -244,9 +264,11 @@ class Rock {
     c = c * reach * (1 - opened) + 7 * opened
     // A thin roof is a dry roof, so the hollow comes out to the day by its door: as far along the
     // beds, and as far up the cracks, as this hill lets go, and further wherever a crack leads.
-    const wide = this.wide / (0.7 + 1.5 * bed), high = py / (0.8 + 1.6 * crack), deep = px * site.inX + pz * site.inZ
-    const out = Math.sqrt(wide * wide + high * high + deep * deep * 0.3) + 2.6 * noise3(x / 3.6, y / 3.1, z / 3.6, seed + 13)
-    c *= 1 + Math.max(0, 1 - cover / 3.4) * 7 * (1 - 0.75 * opened) * smoothstep(this.doorway, this.doorway + 2.5, out)
+    if (cover < 3.4) {
+      const wide = this.wide / (0.7 + 1.5 * bed), high = py / (0.8 + 1.6 * crack), deep = px * site.inX + pz * site.inZ
+      const out = Math.sqrt(wide * wide + high * high + deep * deep * 0.3) + 2.6 * noise3(x / 3.6, y / 3.1, z / 3.6, seed + 13)
+      c *= 1 + (1 - cover / 3.4) * 7 * (1 - 0.75 * opened) * smoothstep(this.doorway, this.doorway + 2.5, out)
+    }
     // Nothing is known beyond the block, so nothing may grow to its edge.
     const ix = column % N, iz = Math.floor(column / N), edge = Math.min(ix, iz, N - 1 - ix, N - 1 - iz)
     if (edge < 9) c += (9 - edge) * 24
@@ -457,6 +479,12 @@ function sealPinholes(field: Float32Array, ground: Float32Array, y0: number, way
 export function solveSpring(site: SpringSite, heightAt: (x: number, z: number) => number): SolvedCave | undefined {
   const { inX, inZ, seed } = site
   const water = site.y - 0.35
+  // A spur the day shows through on the far side is no roof for a pool.
+  let backed = 0, asked = 0
+  for (let along = 8; along <= 36; along += 4) for (let side = -16; side <= 16; side += 4, asked++) {
+    if (heightAt(site.x + inX * along - inZ * side, site.z + inZ * along + inX * side) - water > 3.5 + 0.12 * along) backed++
+  }
+  if (backed < asked * 0.86) return undefined
   const x0 = Math.round(site.x + inX * 15) - N / 2, z0 = Math.round(site.z + inZ * 15) - N / 2, y0 = Math.floor(water) - 6
   const rock = new Rock(site, heightAt, x0, y0, z0, water)
   const { cost, ground, one } = rock
@@ -465,12 +493,6 @@ export function solveSpring(site: SpringSite, heightAt: (x: number, z: number) =
   const base = Math.round(lip - y0)
   const before = rock.hill
   const face = weather(rock, site, x0, y0, z0, base)
-  // A spur the day shows through on the far side is no roof for a pool.
-  let backed = 0, asked = 0
-  for (let along = 8; along <= 36; along += 4) for (let side = -16; side <= 16; side += 4, asked++) {
-    if (heightAt(site.x + inX * along - inZ * side, site.z + inZ * along + inX * side) - water > 3.5 + 0.12 * along) backed++
-  }
-  if (backed < asked * 0.86) return undefined
   const insideOf = (c: number) => (x0 + c % N - site.x) * inX + (z0 + Math.floor(c / N) - site.z) * inZ
 
   // The water comes in under the deepest cover within reach, a little above the pool or well above it.
@@ -550,6 +572,15 @@ export function solveSpring(site: SpringSite, heightAt: (x: number, z: number) =
   }
   bx0 = Math.max(2, bx0 - 3); bz0 = Math.max(2, bz0 - 3); bx1 = Math.min(N - 3, bx1 + 3); bz1 = Math.min(N - 3, bz1 + 3); by1 = Math.min(M - 4, by1 + 4)
   const tally = new Map<number, [size: number, gone: number]>()
+  // Neighbours mostly share a block, so the last one looked up is kept to hand.
+  let lastBlock = 0, last: [size: number, gone: number] = [0, 0]
+  const tallied = (block: number): [size: number, gone: number] => {
+    if (block === lastBlock) return last
+    let t = tally.get(block)
+    if (!t) tally.set(block, t = [0, 0])
+    lastBlock = block
+    return last = t
+  }
   const eachUpper = (visit: (i: number) => void) => {
     for (let iy = base + 2; iy <= by1; iy++) for (let iz = bz0; iz <= bz1; iz++) for (let ix = bx0; ix <= bx1; ix++) {
       const i = (iy * N + iz) * N + ix
@@ -557,17 +588,17 @@ export function solveSpring(site: SpringSite, heightAt: (x: number, z: number) =
     }
   }
   eachUpper(i => {
-    const t = tally.get(rock.block[i]) ?? [0, 0]
+    const t = tallied(rock.block[i])
     t[0]++
     if (time[i] <= grown) t[1]++
-    tally.set(rock.block[i], t)
   })
   // A block at the face has nothing in front of it, so it goes sooner.
   const holds = 0.3 + 0.35 * one(17), loose = holds * (0.12 + 0.5 * one(24))
   const fallen: number[] = []
   eachUpper(i => {
-    const [size, gone] = tally.get(rock.block[i])!
-    if (time[i] <= grown || gone / size < (insideOf(i % LAYER) < 5 ? loose : holds)) return
+    if (time[i] <= grown) return
+    const [size, gone] = tallied(rock.block[i])
+    if (gone / size < loose || (gone / size < holds && insideOf(i % LAYER) >= 5)) return
     const column = i % LAYER, cover = ground[column] - y0 - Math.floor(i / LAYER)
     if (cover < 1.6 && insideOf(column) > 6) return
     time[i] = grown - 60
@@ -582,9 +613,12 @@ export function solveSpring(site: SpringSite, heightAt: (x: number, z: number) =
   // Open air counts as air by the mouth and as rock elsewhere, so the blur neither seals nor frays it.
   for (let iy = 1; iy < M - 1; iy++) for (let iz = 1; iz < N - 1; iz++) for (let ix = 1; ix < N - 1; ix++) {
     const i = (iy * N + iz) * N + ix
-    if (rock.at(i)) continue
+    if (!rock.air(i)) continue
     let near = 3
-    for (const s of STEPS) { const j = i + s.at; if (cost[j] && field[j] < near) near = field[j] }
+    // The hollow lies inside the box, so nothing further off can be near it.
+    if (ix >= bx0 - 2 && ix <= bx1 + 2 && iz >= bz0 - 2 && iz <= bz1 + 2 && iy <= by1 + 2) {
+      for (const s of STEPS) { const j = i + s.at; if (cost[j] && field[j] < near) near = field[j] }
+    }
     field[i] = near < 0 ? near : 1.5
   }
   soften(field, new Float32Array(COUNT))
@@ -592,8 +626,14 @@ export function solveSpring(site: SpringSite, heightAt: (x: number, z: number) =
   sealPinholes(field, ground, y0, way)
   thicken(field, ground, y0)
   // The worn face and the hollow become one rock, and the edge between them is worn too.
-  for (let i = LAYER; i < COUNT - LAYER; i++) {
+  let wornFrom = COUNT, wornTo = 0
+  for (let i = 0; i < COUNT; i++) if (face[i] < 3) { if (i < wornFrom) wornFrom = i; wornTo = i }
+  for (let i = Math.max(LAYER, wornFrom - 2 * LAYER); i < Math.min(COUNT - LAYER, wornTo + 2 * LAYER); i++) {
     if (before[i % LAYER] > y0 + Math.floor(i / LAYER) || face[i] < 3) continue
+    // Only the air within a step of the hillside can touch what was worn from it.
+    const column = i % LAYER, up = y0 + Math.floor(i / LAYER) - 1
+    if (before[column] <= up && before[column - 1] <= up && before[column + 1] <= up && before[column - N] <= up && before[column + N] <= up
+      && before[column - N - 1] <= up && before[column - N + 1] <= up && before[column + N - 1] <= up && before[column + N + 1] <= up) continue
     let near = 3
     // Only what was rock before the weather came counts, or the open air would pass it on.
     for (const s of STEPS) { const j = i + s.at; if (j >= 0 && j < COUNT && face[j] < near && before[j % LAYER] > y0 + Math.floor(j / LAYER)) near = face[j] }

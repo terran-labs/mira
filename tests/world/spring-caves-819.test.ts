@@ -1,0 +1,148 @@
+/**
+ * Each spring's own cave (#819), in real worlds. The bugs this would catch, each one a thing a
+ * player would hit:
+ *  - a hill shaped under a road, a spawn pad or another river, which leaves it in the air or buried;
+ *  - an arch, a base or a landmark grading the ground a cave was cut from, which opens its roof;
+ *  - two players in one world given different caves;
+ *  - a pool nobody can drive to;
+ *  - ground that drops a vehicle through the hill over a cave, or through the cave's floor.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { params } from '../../shared/params'
+import { terrainCaves } from '../../shared/previewParams'
+import '../../src/core/quality'
+import { applyPlanet } from '../../src/world/planets'
+import { type TerrainData, SPAWN_BLEND_RADIUS, generateTerrain, passesForWorld } from '../../src/world/terrain/generate'
+import type { CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
+import { applyRealHoleOpenings, supportBelowAt } from '../../src/world/terrain/caves/realHoles'
+import { HEAD_REACH } from '../../src/world/terrain/caves/springHead'
+import { type SolvedCave, solvedPlanAt, solvedRockAt } from '../../src/world/terrain/caves/springSolve'
+import { ROAD_CLEARANCE } from '../../src/world/terrain/lava'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+
+interface World { name: string; data: TerrainData; caves: (CavernPlacement & { solved: SolvedCave })[]; afterLava: Float32Array }
+
+function build(planet: string, seed: number): World {
+  applyPlanet(planet, seed, { fresh: true, nameSeed: 1 })
+  params.set(terrainCaves.def.id, 1)
+  const settings = currentTerrainSettings()
+  let afterLava = new Float32Array(0)
+  const passes = passesForWorld({ settings }).map(p => ({ ...p, run: (d: TerrainData) => {
+    p.run(d)
+    if (p.name === 'lava') afterLava = d.heights.slice()
+  } }))
+  const data = generateTerrain(seed, settings, { passes })
+  const caves = (data.caverns ?? []).filter((c): c is CavernPlacement & { solved: SolvedCave } => c.solved !== undefined)
+  return { name: `${planet} ${seed}`, data, caves, afterLava }
+}
+
+/** Whether a buggy can drive from the pool out of the door: a way two metres wide with room over it, and no step it cannot climb. */
+function wayOut(c: CavernPlacement & { solved: SolvedCave }, heightAt: (x: number, z: number) => number): boolean {
+  const S = c.solved, G = 160, floors = new Float32Array(G * G).fill(NaN)
+  const rock = (x: number, y: number, z: number) => y >= heightAt(x, z) ? -1 : solvedRockAt(S, x, y, z)
+  for (let k = 0; k < G * G; k++) {
+    const x = S.pool.x + (k % G - G / 2) * 0.5, z = S.pool.z + (Math.floor(k / G) - G / 2) * 0.5
+    let y = S.water + 1.6
+    if (rock(x, y, z) >= 0) continue
+    while (y > S.water - 6 && rock(x, y, z) < 0) y -= 0.2
+    let up = S.water + 1.6
+    while (up < y + 2.8 && rock(x, up, z) < 0) up += 0.2
+    if (up >= y + 2.6) floors[k] = y
+  }
+  const fits = (k: number): boolean => {
+    for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) if (dx * dx + dz * dz <= 5 && !(floors[k + dz * G + dx] > -1e9)) return false
+    return true
+  }
+  let start = -1
+  for (let r = 0; r <= 6 && start < 0; r++) for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+    const k = (G / 2 + dz) * G + G / 2 + dx
+    if (start < 0 && fits(k)) start = k
+  }
+  if (start < 0) return false
+  const seen = new Uint8Array(G * G), line = [start]
+  seen[start] = 1
+  for (let n = 0; n < line.length; n++) {
+    const k = line[n], a = k % G, b = Math.floor(k / G)
+    const x = S.pool.x + (a - G / 2) * 0.5, z = S.pool.z + (b - G / 2) * 0.5
+    if ((x - c.x) * c.dirX + (z - c.z) * c.dirZ < -2) return true
+    for (const [da, db] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const j = k + db * G + da
+      if (a + da < 3 || b + db < 3 || a + da > G - 4 || b + db > G - 4 || seen[j] || !fits(j) || Math.abs(floors[j] - floors[k]) > 0.6) continue
+      seen[j] = 1
+      line.push(j)
+    }
+  }
+  return false
+}
+
+describe('spring caves in real worlds (#819)', () => {
+  const worlds: World[] = []
+  beforeAll(() => {
+    for (const [planet, seed] of [['alpine', 349433], ['archipelago', 751482], ['ice', 7]] as const) worlds.push(build(planet, seed))
+  })
+  afterAll(() => { applyPlanet('volcanic', 1, { nameSeed: 0 }); params.set(terrainCaves.def.id, terrainCaves.def.default) })
+
+  it('gives the hill rivers of a new world caves', () => {
+    for (const w of worlds) expect(w.caves.length, w.name).toBeGreaterThan(0)
+  })
+
+  it('leaves the ground a cave was solved from alone in every later pass', () => {
+    for (const { name, data, caves, afterLava } of worlds) for (const { solved: c } of caves) {
+      const { cell, resolution: n } = data, half = data.size / 2
+      let moved = 0
+      for (let iz = Math.floor((c.z + half) / cell); iz <= Math.ceil((c.z + c.nz + half) / cell); iz++) {
+        for (let ix = Math.floor((c.x + half) / cell); ix <= Math.ceil((c.x + c.nx + half) / cell); ix++) if (afterLava[iz * n + ix] !== data.heights[iz * n + ix]) moved++
+      }
+      expect(moved, name).toBe(0)
+    }
+  })
+
+  it('keeps every shaped hill off the roads, the pads and one another', () => {
+    for (const { name, data, caves } of worlds) for (const c of caves) {
+      const { cell, resolution: n } = data, half = data.size / 2
+      // The rock itself, not only the ground shaped round it.
+      for (let z = c.solved.z; z < c.solved.z + c.solved.nz; z += 4) for (let x = c.solved.x; x < c.solved.x + c.solved.nx; x += 4) {
+        if (solvedPlanAt(c.solved, x, z) > 0) continue
+        expect(data.roadDist[Math.round((z + half) / cell) * n + Math.round((x + half) / cell)], name).toBeGreaterThan(ROAD_CLEARANCE)
+        for (const s of data.layout.spawns) expect(Math.hypot(x - s.x, z - s.z), name).toBeGreaterThan(SPAWN_BLEND_RADIUS)
+      }
+      for (const o of caves) if (o !== c) expect(Math.hypot(o.x - c.x, o.z - c.z), name).toBeGreaterThan(HEAD_REACH)
+    }
+  })
+
+  it('solves the same caves every time', () => {
+    const [w] = worlds, again = build('alpine', 349433)
+    expect(again.caves.length).toBe(w.caves.length)
+    for (const [i, c] of again.caves.entries()) {
+      expect(Buffer.from(c.solved.rock.buffer).equals(Buffer.from(w.caves[i].solved.rock.buffer))).toBe(true)
+      expect(c.mouths).toEqual(w.caves[i].mouths)
+    }
+    expect(Buffer.from(again.data.heights.buffer).equals(Buffer.from(w.data.heights.buffer))).toBe(true)
+  })
+
+  it('lets a buggy drive from every pool to the open', () => {
+    for (const { name, data, caves } of worlds) {
+      const ground = new HeightSampler(data)
+      for (const [i, c] of caves.entries()) expect(wayOut(c, (x, z) => ground.heightAt(x, z)), `${name}, cave ${i}`).toBe(true)
+    }
+  })
+
+  it('holds a vehicle up on the hill over a pool and on the floor under it', () => {
+    for (const { name, data, caves } of worlds) {
+      sealSeam(data)
+      applyRealHoleOpenings(data)
+      const ground = new HeightSampler(data)
+      for (const [i, c] of caves.entries()) {
+        const { x, z } = c.solved.pool, hill = ground.heightAt(x, z), label = `${name}, cave ${i}`
+        expect(c.realHole, label).toBeTruthy()
+        const over = supportBelowAt(data, x, hill + 0.5, z, hill), under = supportBelowAt(data, x, c.solved.water + 0.5, z, hill)
+        expect(over.kind, label).toBe('exterior')
+        expect(over.y, label).toBeCloseTo(hill, 3)
+        expect(under.kind, label).toBe('cave')
+        expect(under.y, label).toBeLessThan(c.solved.water)
+        expect(under.y, label).toBeGreaterThan(c.solved.water - 6)
+      }
+    }
+  })
+})

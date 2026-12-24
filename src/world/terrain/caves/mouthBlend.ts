@@ -74,12 +74,12 @@ export const mouthBlendAt = (p: N, threshold: N): N => Fn(() => {
   If(t.greaterThan(-THRESHOLD_OUTSIDE + 0.05), () => {
     // Nothing at the field's far edge, whatever the settings: the blend ends by fading, never at a line.
     const near = smoothstep(-THRESHOLD_OUTSIDE, -THRESHOLD_OUTSIDE + 2, t)
-    const n = mx_noise_float(p.mul(0.37)).mul(0.7).add(mx_noise_float(p.mul(1.9).add(17)).mul(0.3)).toVar()
+    const n: N = mx_noise_float(p.mul(0.37)).mul(0.7).add(mx_noise_float(p.mul(1.9).add(17)).mul(0.3)).toVar()
     const w = t.add(n.mul(mouthU.z)).toVar()
     const bare = smoothstep(mouthU.x.negate(), -0.5, w).mul(near)
     const stone = smoothstep(mouthU.y.negate(), 0.75, w).mul(near)
     // Damp runs: narrow across the face and long down it, under the brow and for the first metres in.
-    const runs = smoothstep(0.05, 0.6, mx_noise_float(vec3(p.x.mul(2.3), p.y.mul(0.09), p.z.mul(2.3))))
+    const runs: N = smoothstep(0.05, 0.6, mx_noise_float(vec3(p.x.mul(2.3), p.y.mul(0.09), p.z.mul(2.3))))
     const brow = smoothstep(-2, 0.5, t).mul(float(1).sub(smoothstep(5, 11, t)))
     out.assign(vec4(bare, stone, runs.mul(brow).mul(mouthU.w), n))
   })

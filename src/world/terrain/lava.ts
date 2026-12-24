@@ -1443,6 +1443,9 @@ export const ventsPass: TerrainPass = {
           kind: 'embers',
           size: 2.5,
         })
+      } else if (data.caverns?.some(c => c.solved && Math.hypot(c.x - src.x, c.z - src.z) < 1)) {
+        // Embers drift out of a spring's cave; a flame would stand in its door.
+        vents.push({ x: src.x, y: src.y + 0.3, z: src.z, kind: 'embers', size: 2.5 })
       } else {
         vents.push({ x: src.x, y: src.y, z: src.z, kind: 'flame', size: 6 })
       }
