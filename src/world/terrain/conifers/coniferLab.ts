@@ -7,6 +7,8 @@
  * window.__conifer reports triangles per level and build times once the frame is drawn.
  */
 import * as THREE from 'three/webgpu'
+import { float } from 'three/tsl'
+import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
 import { coniferAtlas } from './coniferAtlas'
 import { coniferGeometry, coniferSpec, growConifer, type ConiferForm } from './coniferTree'
 import { coniferMaterial } from './coniferMaterial'
@@ -14,6 +16,10 @@ import { bakeImpostors, impostorGeometry, impostorMaterial } from './coniferImpo
 import { alderShrub, alderTree, willowShrub } from './broadleafTree'
 import { krummholzMat } from './krummholz'
 import { riparianTree } from './riparianTree'
+import { redwoodTree } from '../redwoods/redwoodTree'
+import { redwoodLog } from '../redwoods/redwoodLog'
+import { largeFern } from '../redwoods/largeFern'
+import { DEFAULT_REDWOOD_LOOK } from '../redwoods/redwoodLook'
 import './rawGeometry'
 
 const q = new URLSearchParams(location.search)
@@ -104,24 +110,34 @@ async function main() {
   const stems = Number(q.get('stems') ?? 1)
   // Riparian trees (Track 1): ?form=aspen|cottonwood|willowTree.
   const riparian = shrub === 'aspen' || shrub === 'cottonwood' || shrub === 'willowTree' ? (shrub === 'willowTree' ? 'willow' : shrub) : null
-  const spec = riparian ? { height: riparian === 'willow' ? 10 : 16 } : shrub === 'willow' ? { height: 1.65 } : shrub === 'alder' || shrub === 'alderShrub' ? { height: 8.2 } : shrub === 'krumMat' ? { height: 2.7 } : coniferSpec(form, STEM[form], 6 / 1.15)
+  // ?form=redwood&age=giant&seed=18&look=cinnamon&view=whole|bark|up|far
+  // ?form=log or ?form=fern&view=near|mid|far
+  const age = q.get('age'), style = q.get('look')
+  const look = style === 'ancient' || style === 'coastal' || style === 'cinnamon' ? style : DEFAULT_REDWOOD_LOOK
+  const tree = shrub === 'redwood'
+  const log = shrub === 'log'
+  const fern = shrub === 'fern'
+  const model = (level: 'hero' | 'mid' | 'detail' | 'far') => log ? redwoodLog(seed, level === 'far' ? 'mid' : level, look)
+    : redwoodTree(age === 'old' || age === 'young' ? age : 'giant', seed, level, look)
+  const spec = tree || log || fern ? { height: tree ? 62 : log ? 4 : 1.5 } : riparian ? { height: riparian === 'willow' ? 10 : 16 } : shrub === 'willow' ? { height: 1.65 } : shrub === 'alder' || shrub === 'alderShrub' ? { height: 8.2 } : shrub === 'krumMat' ? { height: 2.7 } : coniferSpec(form, STEM[form], 6 / 1.15)
   const t1 = performance.now()
-  const skeleton = riparian || shrub === 'willow' || shrub === 'alder' || shrub === 'alderShrub' || shrub === 'krumMat' ? { boughs: [] } : growConifer(spec as ReturnType<typeof coniferSpec>, seed)
-  const hero = riparian ? riparianTree(riparian, seed, 6 / 1.15) : shrub === 'willow' ? willowShrub(seed, 1.65, 2.2 / 1.15)
+  const skeleton = tree || log || fern || riparian || shrub === 'willow' || shrub === 'alder' || shrub === 'alderShrub' || shrub === 'krumMat' ? { boughs: [] } : growConifer(spec as ReturnType<typeof coniferSpec>, seed)
+  const hero = fern ? largeFern(seed, 'near', look) : tree || log ? model('hero') : riparian ? riparianTree(riparian, seed, 6 / 1.15) : shrub === 'willow' ? willowShrub(seed, 1.65, 2.2 / 1.15)
     : shrub === 'alder' ? alderTree(seed, 'hero', { height: 3.4, radius: 0.45, tip: 0.3 }, 6 / 1.15, stems)
       : shrub === 'alderShrub' ? alderShrub(seed, 7.4, 6 / 1.15)
         : shrub === 'krumMat' ? krummholzMat(seed, 'hero', { height: 2.4, lean: 0.65 }, 6 / 1.15)
           : coniferGeometry(skeleton as ReturnType<typeof growConifer>, 'hero')
   const t2 = performance.now()
-  const mid = riparian || shrub === 'willow' ? hero
+  const mid = fern ? largeFern(seed, 'mid', look) : tree || log ? model('mid') : riparian || shrub === 'willow' ? hero
     : shrub === 'alder' ? alderTree(seed, 'mid', { height: 3.4, radius: 0.45, tip: 0.3 }, 6 / 1.15, stems)
       : shrub === 'alderShrub' ? hero
         : shrub === 'krumMat' ? krummholzMat(seed, 'base', { height: 2.4, lean: 0.65 }, 6 / 1.15)
           : coniferGeometry(skeleton as ReturnType<typeof growConifer>, 'mid')
   const t3 = performance.now()
-  const tris = (g: THREE.BufferGeometry) => g.index!.count / 3
+  const tris = (g: THREE.BufferGeometry) => (g.index?.count ?? g.getAttribute('position').count) / 3
   const t4 = performance.now()
-  const atlasI = bakeImpostors(renderer, [hero], atlas, Number(q.get('frame') ?? 96))
+  const frame = Number(q.get('frame') ?? (tree ? q.get('views') === '2' ? 64 : 80 : 96))
+  const atlasI = fern ? null : bakeImpostors(renderer, [tree || log ? mid : hero], atlas, frame)
   const bakeMs = performance.now() - t4
   // The game's full set: every variant into one atlas, as covered entry does it.
   let allBakeMs = -1
@@ -133,11 +149,11 @@ async function main() {
     allBakeMs = performance.now() - t5
   }
   const impostors = impostorGeometry(256)
-  const impostorMesh = new THREE.Mesh(impostors, impostorMaterial(atlasI, { near: { value: 0 }, band: { value: 1 }, worldSize: { value: 0 }, far: { value: 1e9 } }, q.get('views') === '2' ? 2 : 3))
-  impostorMesh.frustumCulled = false
+  const impostorMesh = atlasI && new THREE.Mesh(impostors, impostorMaterial(atlasI, { near: { value: 0 }, band: { value: 1 }, worldSize: { value: 0 }, far: { value: 1e9 } }, q.get('views') === '2' ? 2 : 3))
+  if (impostorMesh) impostorMesh.frustumCulled = false
   const impostorAt = (x: number, z: number, yaw = 0, s = 1) => {
     const k = impostors.instanceCount++
-    ;(impostors.getAttribute('tree') as THREE.InstancedBufferAttribute).setXYZW(k, x, -0.4 * s, z, yaw)
+    ;(impostors.getAttribute('tree') as THREE.InstancedBufferAttribute).setXYZW(k, x, (tree || log ? 0 : -0.4) * s, z, yaw)
     ;(impostors.getAttribute('form') as THREE.InstancedBufferAttribute).setXYZW(k, s, s, 0, 1)
   }
   const useImpostors = q.get('far') !== 'mid'
@@ -159,11 +175,11 @@ async function main() {
   const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 5000)
   // ?split=1: near trees as the base crown plus the detail layer, as the game now draws them.
   const split = q.has('split') && 'boughs' in skeleton && (skeleton as { boughs: unknown[] }).boughs.length > 0
-  const detail = split ? coniferGeometry(skeleton as ReturnType<typeof growConifer>, 'detail') : null
+  const detail = (tree || log) && q.has('split') ? model('detail') : split ? coniferGeometry(skeleton as ReturnType<typeof growConifer>, 'detail') : null
   const place = (geometry: THREE.BufferGeometry, x: number, z: number, yaw = 0, s = 1) => {
     if (detail && geometry === hero) {
       const extra = new THREE.Mesh(detail, material)
-      extra.position.set(x, -0.4 * s, z)
+      extra.position.set(x, (tree || log ? 0 : -0.4) * s, z)
       extra.rotation.y = yaw
       extra.scale.setScalar(s)
       extra.castShadow = extra.receiveShadow = true
@@ -171,7 +187,7 @@ async function main() {
       geometry = mid
     }
     const mesh = new THREE.Mesh(geometry, material)
-    mesh.position.set(x, -0.4 * s, z)
+    mesh.position.set(x, (tree || log ? 0 : -0.4) * s, z)
     mesh.rotation.y = yaw
     mesh.scale.setScalar(s)
     mesh.castShadow = mesh.receiveShadow = true
@@ -188,7 +204,91 @@ async function main() {
   let sunDir = light === 'back' ? sunFrom(0.35, -1, 0.42) : sunFrom(0.6, 1, 0.75)
   let shadowSpan = 30
 
-  if (view === 'bark') {
+  if (tree && (view === 'scale' || view === 'family')) {
+    // Four metres long, the same reference box in each scale study.
+    const box = new THREE.Mesh(new THREE.BoxGeometry(4, 1.6, 1.9),
+      new THREE.MeshStandardNodeMaterial({ color: 0xcb772e, roughness: 0.82 }))
+    box.position.set(view === 'family' ? -25 : 6, 0.8, 0)
+    box.castShadow = box.receiveShadow = true
+    scene.add(box)
+  }
+  if (fern) {
+    const source = view === 'far' ? largeFern(seed, 'far', look) : view === 'mid' ? mid : hero
+    // Cover packs the track foot in alpha. The neutral lab uses just the RGB channels.
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', source.getAttribute('position'))
+    const colors = source.getAttribute('color')
+    const rgb = new THREE.BufferAttribute(new Float32Array(colors.count * 3), 3)
+    for (let i = 0; i < colors.count; i++) rgb.setXYZ(i, colors.getX(i), colors.getY(i), colors.getZ(i))
+    geometry.setAttribute('color', rgb)
+    geometry.computeVertexNormals()
+    const fernMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1 })
+    useSubsurfaceLighting(fernMaterial, float(1), LEAF_TINT, false)
+    const specimen = new THREE.Mesh(geometry, fernMaterial)
+    specimen.castShadow = specimen.receiveShadow = true
+    const bed = view === 'bed'
+    for (let k = 0; k < (bed ? 20 : 1); k++) {
+      const plant = specimen.clone()
+      plant.rotation.y = k * 2.4
+      if (bed) plant.position.set((k % 5 - 2) * 1.98 + Math.sin(k) * 0.34, 0, (Math.floor(k / 5) - 1.5) * 1.69)
+      scene.add(plant)
+    }
+    camera.position.set(0.1, bed ? 1.66 : 0.88, bed ? 8 : 2)
+    camera.lookAt(0, bed ? 0.46 : 0.52, 0)
+    shadowSpan = bed ? 10 : 3
+    sun.shadow.normalBias = 0.003
+  } else if (log) {
+    place(hero, 0, 0)
+    camera.position.set(-11, 4, Math.max(14, 17 / camera.aspect))
+    camera.lookAt(-1, 1.3, 0)
+  } else if (tree && (view === 'bark' || view === 'near' || view === 'up')) {
+    place(hero, 0, 0)
+    camera.position.set(0.65, 1.6, view === 'up' ? 3.5 : 6)
+    camera.lookAt(0, view === 'up' ? 14 : 1.96, 0)
+    shadowSpan = view === 'up' ? 66 : 13
+  } else if (tree && view === 'scale') {
+    place(hero, 0, 0)
+    camera.position.set(0, 1.6, 60)
+    camera.lookAt(0, 26.5, 0)
+    shadowSpan = 68
+  } else if (tree && view === 'foot') {
+    place(hero, 0, 0)
+    camera.position.set(0.5, 1.6, 12)
+    camera.lookAt(0, 5.4, 0)
+    shadowSpan = 16
+  } else if (tree && view === 'family') {
+    for (const [i, age] of (['giant', 'giant', 'old', 'young'] as const).entries()) {
+      place(redwoodTree(age, 18 + i, 'hero', look), (i - 1.5) * 21, 0, 0, [1, 1, 0.83, 0.6][i])
+    }
+    camera.position.set(0, 8, Math.max(69, 85 / camera.aspect))
+    camera.lookAt(0, 28, 0)
+    shadowSpan = 74
+  } else if (tree && view === 'handover') {
+    const distance = Number(q.get('distance') ?? 120)
+    const level = q.get('level')
+    if (level === 'baked') impostorAt(0, 0)
+    else place(level === 'far' ? model('far') : mid, 0, 0)
+    camera.position.set(0, 1.6, distance)
+    camera.lookAt(0, 29, 0)
+    shadowSpan = 70
+  } else if (tree && view === 'compare') {
+    // Same pose at 300 m. The third tree uses the chosen impostor frame resolution.
+    place(mid, -38, -300)
+    place(model('far'), 0, -300)
+    impostorAt(38, -300)
+    camera.position.set(0, 2, 0)
+    camera.lookAt(0, 31, -300)
+    camera.fov = 30
+  } else if (tree && (view === 'whole' || view === 'levels')) {
+    place(hero, view === 'levels' ? -18 : 0, 0)
+    if (view === 'levels') {
+      place(mid, 0, 0)
+      impostorAt(18, 0)
+    }
+    camera.position.set(0, 20, view === 'levels' ? Math.max(71, 54 / camera.aspect) : 68)
+    camera.lookAt(0, 29, 0)
+    shadowSpan = 67
+  } else if (view === 'bark') {
     place(hero, 0, 0)
     camera.position.set(0.4, 1.6, 2.6)
     camera.lookAt(0, 2.2, 0)
@@ -234,17 +334,26 @@ async function main() {
     camera.lookAt(0, 8, -40)
     shadowSpan = 70
   }
-  if (impostors.instanceCount) {
+  if (impostorMesh && impostors.instanceCount) {
     for (const name of ['tree', 'form']) impostors.getAttribute(name).needsUpdate = true
     scene.add(impostorMesh)
   }
-  if (impostorView) {
+  if (atlasI && impostorView) {
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicNodeMaterial({ map: atlasI.color, transparent: true }))
     const s2 = new THREE.Scene(); s2.background = new THREE.Color(0xd8d8d8); s2.add(plane)
     const cam2 = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10); cam2.position.z = 2
     renderer.render(s2, cam2)
     ;(window as unknown as { __conifer: unknown }).__conifer = { bakeMs }
     return
+  }
+  if (light === 'dusk') {
+    scene.background = new THREE.Color(0x927f97)
+    scene.fog.color.setHex(0xa896a5)
+    sunDir = sunFrom(-1, 0.4, 0.16)
+    sun.color.setHex(0xffac74)
+    sun.intensity = 2.2
+    hemi.color.setHex(0xabbde5)
+    hemi.intensity = 0.57
   }
   camera.updateProjectionMatrix()
   const focus = view === 'far' ? new THREE.Vector3(0, 0, -400) : view === 'grove' ? new THREE.Vector3(0, 0, -40) : new THREE.Vector3()
@@ -265,7 +374,7 @@ async function main() {
   renderer.render(scene, camera)
   renderer.render(scene, camera)
   let impostorWGSL: { vertex: number; fragment: number } | null = null
-  if (impostors.instanceCount) {
+  if (impostorMesh && impostors.instanceCount) {
     const shader = await renderer.debug.getShaderAsync(scene, camera, impostorMesh)
     impostorWGSL = { vertex: shader.vertexShader?.length ?? 0, fragment: shader.fragmentShader?.length ?? 0 }
   }

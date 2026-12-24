@@ -5,7 +5,7 @@
  * Layout, 1024 x 1024 (the lower half holds the bank shrubs' leaves and alder bark), every tile a power of two and aligned so a plain 2x2 box
  * filter never mixes two tiles in any mip:
  *
- *   [ fir spray   512x256 ][ pine tufts   512x256 ]
+ *   [ fir spray   512x256 ][ redwood spray + bark ]
  *   [ fir bark 256][pine bark 256][ young spray 512x256 ]
  *   [ willow leaves 512x256  ][ alder leaves 512x256 ]
  *   [alder bark 256][aspen bark 256][ aspen leaves 512x256 ]
@@ -28,18 +28,19 @@ export const ATLAS_H = 1024
 export const CONIFER_ALPHA_CUTOFF = 0.5
 
 export type SprayTile = 'fir' | 'pine' | 'young' | 'willow' | 'alder' | 'aspen'
-export type BarkTile = 'fir' | 'pine' | 'alder' | 'aspen'
+export type BarkTile = 'redwood' | 'fir' | 'pine' | 'alder' | 'aspen'
 
 interface Rect { x: number; y: number; w: number; h: number }
 const SPRAY: Record<SprayTile, Rect> = {
   fir: { x: 0, y: 0, w: 512, h: 256 },
-  pine: { x: 512, y: 0, w: 512, h: 256 },
+  pine: { x: 512, y: 0, w: 256, h: 256 },
   young: { x: 512, y: 256, w: 512, h: 256 },
   willow: { x: 0, y: 512, w: 512, h: 256 },
   alder: { x: 512, y: 512, w: 512, h: 256 },
   aspen: { x: 512, y: 768, w: 512, h: 256 },
 }
 const BARK: Record<BarkTile, Rect> = {
+  redwood: { x: 768, y: 0, w: 256, h: 256 },
   fir: { x: 0, y: 256, w: 256, h: 256 },
   pine: { x: 256, y: 256, w: 256, h: 256 },
   alder: { x: 0, y: 768, w: 256, h: 256 },
@@ -214,42 +215,24 @@ function drawFlatSpray(c: Canvas, tile: Rect, seed: number, opts: {
   for (let x = x0; x < x1; x += 4) c.stroke(tile, x, axisY(x), x + 4, axisY(x + 4), 3.2 * (1 - 0.6 * (x - x0) / length), 3 * (1 - 0.6 * (x + 4 - x0) / length), opts.wood, opts.wood, 0.85)
 }
 
-/**
- * A pine shoot seen side on: a woody twig carrying fascicles of long, thin needles that
- * all sweep forward, thickest round the twig and ragged and spiky at the edge, ending in
- * a dense terminal brush. The outline is made of needle tips, never a smooth lobe, so a
- * card of it reads as a bottle brush and not as a leaf.
- */
-function drawPineTufts(c: Canvas, tile: Rect, seed: number, dark: RGB, mid: RGB, light: RGB, wood: RGB): void {
-  const random = rng(seed)
-  const x0 = tile.x + GUTTER + 2, x1 = tile.x + tile.w - GUTTER - 4
-  const cy = tile.y + tile.h / 2, halfH = tile.h / 2 - GUTTER - 3
-  const length = x1 - x0
-  const axisY = (x: number) => cy + 2 * Math.sin((x - x0) / length * 2.4)
-  // Fascicles from a sixth of the way along; older needles near the base are shorter.
-  const start = x0 + length * 0.14
-  for (let pass = 0; pass < 2; pass++) {
-    for (let x = start; x < x1 - 4; x += pass ? 1.6 : 2.6) {
-      const t = (x - start) / (x1 - start)
-      const reach = halfH * (pass ? 1.15 : 0.85) * (0.55 + 0.45 * Math.sin(Math.PI * Math.min(1, 0.25 + t * 0.85)))
-      for (let k = 0; k < 3; k++) {
-        const side = random() < 0.5 ? -1 : 1
-        // Needles leave the twig at 15 to 50 degrees and sweep forward.
-        const angle = side * (0.26 + random() * 0.6) * (1 - 0.35 * t)
-        const len = reach / Math.max(0.35, Math.sin(Math.abs(angle))) * (0.55 + random() * 0.45) * 0.62
-        const ax = x, ay = axisY(x) + (random() - 0.5) * 2
-        const ex = ax + Math.cos(angle) * len, ey = ay + Math.sin(angle) * len
-        // Inner pass: darker, shaded needles that close the core. Outer pass: lit tips.
-        const shade = pass ? 0.85 + 0.35 * random() : 0.55 + 0.2 * random()
-        const base = scale(mix(dark, mid, random() * 0.5), shade)
-        const tip = scale(mix(mid, light, pass ? 0.4 + 0.6 * random() : 0.2 * random()), shade)
-        c.stroke(tile, ax, ay, ex, ey, pass ? 1.25 : 1.6, 0.6, base, tip)
-      }
-    }
-  }
-  // The twig, visible only near the base where the needles have fallen.
-  for (let x = x0; x < x0 + length * 0.3; x += 4) {
-    c.stroke(tile, x, axisY(x), x + 4, axisY(x + 4), 4 - 2 * (x - x0) / length, 4 - 2 * (x + 4 - x0) / length, wood, wood)
+// Long, interlaced fibres. Both axes repeat at the UV insets, with a gutter
+// on either side so a mip crossing a sector still sees bark.
+function drawRedwoodBark(c: Canvas, tile: Rect): void {
+  const w = tile.w * c.res, h = tile.h * c.res
+  const heart = srgb(0x53372e), crest = srgb(0xa6785e), grey = srgb(0x938981)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const u = 1 + (x / c.res - 1) / (tile.w - 2)
+    const v = 1 + (y / c.res - 4) / (tile.h - 8)
+    const drift = pperlin(u * 6, v * 3, 1044, 6, 3) * 0.05
+    const fibre = u + drift + 0.009 * pperlin(u * 27, v * 9, 1045, 27, 9)
+    const valley = Math.abs(Math.sin(Math.PI * 8 * fibre))
+    const split = pperlin(fibre * 61, v * 7, 1046, 61, 7)
+    const grain = pperlin(fibre * 115, v * 29, 1047, 115, 29)
+    const silver = smoothstep01(-0.19, 0.46, pperlin(fibre * 13, v * 3, 1048, 13, 3))
+    const col = mix(heart, mix(crest, grey, silver), smoothstep01(0.06, 0.92, valley + 0.42 * split))
+    const i = (tile.y * c.res + y) * c.W + tile.x * c.res + x
+    const shade = 0.94 + 0.23 * split + 0.44 * grain
+    c.r[i] = col[0] * shade; c.g[i] = col[1] * shade; c.b[i] = col[2] * shade; c.a[i] = 1
   }
 }
 
@@ -379,7 +362,13 @@ export function coniferAtlasLevels(res = 1): { data: Uint8Array; width: number; 
     envelope: t => Math.min(1, t / 0.25) ** 0.5 * (1 - Math.max(0, (t - 0.5) / 0.5) ** 1.8) + 0.1,
     dark: srgb(0x2b4f2d), mid: srgb(0x447a41), light: srgb(0x66a052), tip: srgb(0x9cc660), wood: srgb(0x6b5440),
   })
-  drawPineTufts(c, SPRAY.pine, 7623, srgb(0x274325), srgb(0x3d6a37), srgb(0x5e8f48), srgb(0x6a4e38))
+  // The dormant pine spray slot now houses both redwood tiles.
+  drawFlatSpray(c, SPRAY.pine, 1044, {
+    needle: 12.8, needleWidth: 1.8, branchletStep: 6.3,
+    envelope: t => 0.19 + Math.sin(Math.PI * t ** 0.78) * 0.73,
+    dark: srgb(0x193b30), mid: srgb(0x356943), light: srgb(0x6f984e), tip: srgb(0x93bd64), wood: srgb(0x6e4836),
+  })
+  drawRedwoodBark(c, BARK.redwood)
   // Grey-brown plates with pale ridges, about twice the earlier luminance; the fissures stay dark.
   drawBark(c, BARK.fir, 7624, srgb(0xa58f7c), srgb(0x45322a), 7, 0.3, 0.12)
   // Warm weathered grey-brown plates with a hint of rust: the Sierra pine's long bare trunk
