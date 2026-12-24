@@ -80,7 +80,9 @@ describe('a placed piece arrives', () => {
     try {
       const before = world.colliders.len()
       system.setPlayerBases([placement], cue)
-      expect(world.colliders.len()).toBe(before + 1)
+      // A base brings its driving surface and, where it has them, its guard rails.
+      const placed = world.colliders.len()
+      expect(placed).toBeGreaterThan(before)
       const arriving = roots().find(r => r.name === 'player-base-0')!
       const meshes = arriving.children.length
 
@@ -93,7 +95,7 @@ describe('a placed piece arrives', () => {
       const loaded = roots().find(r => r.name === 'player-base-0')!
       expect(Object.keys(loaded.userData).sort()).toEqual(Object.keys(arriving.userData).sort())
       expect(loaded.children.length).toBe(meshes)
-      expect(world.colliders.len()).toBe(before + 1)
+      expect(world.colliders.len()).toBe(placed)
     } finally { system.dispose() }
   })
 })
