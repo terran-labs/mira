@@ -290,9 +290,10 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
   const open = mix(mix(iceSurface.xyz, cloudy, margin.x), packed, margin.y)
   // The sea's cracks are tens of metres apart (its finest scale turns once in about six metres),
   // so a spring's pool ten metres across seldom holds one and was a blank sheet from inside (#819,
-  // Ice 7). Under the roof the ice is clear and dark, and what shows is on it and in it: straight
-  // fractures a few metres long meeting at angles (the borders of scattered cells, where the
-  // sea's own cracks are the winding contours of a noise), hairlines between them close to, the
+  // Ice 7: with the roof hidden the whole pool held two of them). Under the roof the ice is clear
+  // and dark, and what shows is on it and in it: straight fractures a few metres long that fork
+  // and stop (stretches of the borders of scattered cells, where the sea's own cracks are the
+  // winding contours of a noise), hairlines between them close to, the
   // same fracture planes going down into the ice (drawn again where the eye's ray meets them
   // deeper, so they lean away and slide as the eye moves), and the mouth's daylight mirrored
   // along the floor. All of it inside the roof's shade: the open sea and lakes run none of it.
@@ -328,17 +329,23 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
       }
       // A slow bend, so the fractures are not ruled lines.
       const bent = p.add(vec2(fastNoise3(vec3(p.x.mul(0.21), float(17.3), p.y.mul(0.21))), fastNoise3(vec3(p.x.mul(0.21), float(52.9), p.y.mul(0.21)))).mul(0.5)).toVar()
-      const top = line(bent, 0.36, 3.1, 0.02).toVar()
+      // Every border drawn is a honeycomb. A slow noise keeps a crack for a few metres and lets it
+      // die away, so the cracks start, run, fork and stop; a second set at another size crosses them.
+      const keep = (scale: number, salt: number, from: number): THREE.Node<'float'> =>
+        smoothstep(from, from + 0.25, fastNoise3(vec3(p.x.mul(scale), float(salt), p.y.mul(scale))))
+      const keepA = keep(0.19, 61.3, -0.12).toVar(), keepB = keep(0.23, 73.9, 0.1).toVar()
+      const top = line(bent, 0.24, 3.1, 0.011).mul(keepA).max(line(bent, 0.41, 5.9, 0.008).mul(keepB).mul(0.7)).toVar()
       const hair = float(0).toVar()
       If(range.lessThan(12), () => {
-        hair.assign(line(bent, 1.25, 7.7, 0.03).mul(float(1).sub(smoothstep(5, 12, range))))
+        hair.assign(line(bent, 1.1, 7.7, 0.012).mul(keep(0.5, 88.1, 0)).mul(float(1).sub(smoothstep(5, 12, range))))
       })
       // A phone draws the fractures on the surface and the mouth's light. Each layer at depth is
       // nine more cells a pixel over half the screen, so those are the desktop's.
       const sunk = float(0).toVar(), deep = float(0).toVar()
       if (!mobile) {
-        sunk.assign(line(bent.add(lean.mul(0.14)), 0.36, 3.1, 0.035))
-        deep.assign(line(bent.add(lean.mul(0.34)), 0.36, 3.1, 0.06))
+        // The main cracks only, wider and fainter the deeper they are met: a sheet seen edge on.
+        sunk.assign(line(bent.add(lean.mul(0.14)), 0.24, 3.1, 0.03).mul(keepA))
+        deep.assign(line(bent.add(lean.mul(0.36)), 0.24, 3.1, 0.07).mul(keepA))
       }
       const tone = fastNoise3(vec3(p.x.mul(0.27), float(41.7), p.y.mul(0.27))).toVar()
       // The mouth's light: the eye's ray mirrored off the flat ice and followed to the mouth's
@@ -356,9 +363,9 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
         glint.assign(fresnel.mul(float(1).sub(smoothstep(1, 3.2, side))).mul(float(1).sub(smoothstep(1.5, 4, up.mul(reach)))))
       })
       const body = iceSurface.xyz.mul(vec3(0.05, 0.1, 0.17)).mul(tone.mul(0.3).add(0.9))
-      const veils = vec3(0.6, 0.78, 0.9).mul(top.mul(0.5).add(hair.mul(0.16)))
-        .add(vec3(0.24, 0.42, 0.58).mul(sunk.mul(0.4)))
-        .add(vec3(0.1, 0.22, 0.36).mul(deep.mul(0.35)))
+      const veils = vec3(0.6, 0.78, 0.9).mul(top.mul(0.42).add(hair.mul(0.14)))
+        .add(vec3(0.24, 0.42, 0.58).mul(sunk.mul(0.45)))
+        .add(vec3(0.1, 0.22, 0.36).mul(deep.mul(0.5)))
       const light = vec3(0.6, 0.76, 0.92).mul(glint.mul(0.55)).mul(float(1).sub(top.mul(0.6)))
       out.assign(vec4(body.add(veils).add(light), iceSurface.w.mul(0.6).add(top.mul(0.3))))
     })
