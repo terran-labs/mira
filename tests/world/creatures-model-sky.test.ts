@@ -4,6 +4,7 @@ import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import type { BirdPose } from '../../src/world/creatures/skyFauna/birds/types'
 import { raven } from '../../src/world/creatures/skyFauna/birds/raven'
+import { redTailedHawk } from '../../src/world/creatures/skyFauna/birds/redTailedHawk'
 import { peregrine } from '../../src/world/creatures/skyFauna/birds/peregrine'
 import { goldenEagle } from '../../src/world/creatures/skyFauna/birds/goldenEagle'
 
@@ -20,7 +21,7 @@ const poses = [
   { ...soar, spread: .72, flex: .55, tuck: .11, legs: .53, level: .62, dihedral: .1 },
 ]
 
-for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine })) {
+for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTailedHawk })) {
   describe(name, () => {
     it('holds the silhouette, grip and detail budgets through articulated poses', () => {
       const batch = new FaunaBatch()
