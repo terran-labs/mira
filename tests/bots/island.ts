@@ -7,6 +7,7 @@ import { Vector3 } from 'three/webgpu'
 import type { RAPIER } from '../../src/core/physics'
 import type { BotTerrain } from '../../src/bots/BotBrain'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
+import { rimRoadRadius } from '../../src/world/terrain/roads'
 import { sharedTerrain } from '../world/sharedTerrain'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -29,12 +30,16 @@ export function island(world: RAPIER.World, seed = 1, settings: Partial<TerrainS
     liquidHeightAt: (x, z) => lavaSurfaceAt(data.lava, x, z, seaLevel),
     spawnPoint: i => { const s = spawnPointAt(sampler, i); return { position: new Vector3(s.x, s.y, s.z), heading: s.heading } },
     roadPaths: () => data.roads,
-    summit: () => rim ? {
+    // As the game's own accessor (ProceduralTerrain.summit): a world has its summit whether or
+    // not a spur is laid to it. Where the summit road stops at a built place and lays none
+    // (#1009), the ring's radius is the planned one and its height that place's.
+    summit: () => ({
       x: v.x, z: v.z,
-      rimRadius: rim.points.reduce((sum, p) => sum + Math.hypot(p.x - v.x, p.z - v.z), 0) / rim.points.length,
-      rimHeight: rim.points.reduce((sum, p) => sum + p.y, 0) / rim.points.length,
+      rimRadius: rim ? rim.points.reduce((sum, p) => sum + Math.hypot(p.x - v.x, p.z - v.z), 0) / rim.points.length : rimRoadRadius(data),
+      rimHeight: rim ? rim.points.reduce((sum, p) => sum + p.y, 0) / rim.points.length
+        : data.roadSummit?.y ?? sampler.heightAt(v.x + rimRoadRadius(data), v.z),
       lake: data.lava.lake ? { radius: data.lava.lake.radius, surface: data.lava.lake.surface } : null,
-    } : null,
+    }),
     dispose() {},
   } as BotTerrain
 }
