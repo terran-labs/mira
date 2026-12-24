@@ -1,52 +1,27 @@
 /**
- * An ice floe's solid, generated from its outline (issue #1019): no asset, three discrete builds.
- *
- *   level 0  near   every corner of the outline rounded twice, eleven rings top to keel
- *   level 1  mid    rounded once, six rings
- *   level 2  far    the outline as planned, three rings
- *
- * The builds are separate meshes switched per floe by distance and graphics level; none is a
- * thinned copy of another. All three have smooth shared normals: natural ice is never faceted
- * (docs/ART-STYLE.md).
- *
- * A unit build: the outline at radius 1 (the instance scales x and z by the floe's radius) with
- * heights in real metres, its top at y = 0 and the waterline at y = -FLOE_FREEBOARD, so every size
- * of floe has the same thickness and rim.
+ * Ice floes (#1019). Unit outline in x and z, metres in y. The instance supplies the radius.
+ * The cap stays on the driving plane, with the sea at -FLOE_FREEBOARD. All three builds share
+ * the broken edge's landmarks. Closer views resolve the smaller chips between them.
  */
+import { rng } from '../noise'
 import { FLOE_FREEBOARD, FLOE_THICKNESS, floeKeelDepth } from './plan'
 import { floeOutline } from './shape'
 
 export const FLOE_LODS = 3
-/** Corner-rounding passes per level. */
-const ROUNDING = [2, 1, 0] as const
-
-/**
- * Rings from the top's middle to the keel, as (share of the outline, metres below the top). The
- * top is a shade domed so it catches light; the rim rolls over; the flank is undercut at the
- * waterline where the sea eats it; the keel draws in under water.
- */
 const W = FLOE_FREEBOARD, T = FLOE_THICKNESS
-const PROFILES: readonly (readonly (readonly [number, number])[])[] = [
-  [[0.35, -0.05], [0.7, -0.03], [0.9, 0], [0.965, 0.04], [0.995, 0.16], [1, W - 0.12], [0.975, W + 0.05], [0.99, W + 0.45], [0.93, T * 0.62], [0.78, T * 0.9], [0.45, T]],
-  [[0.6, -0.04], [0.95, 0.02], [1, 0.18], [0.98, W + 0.05], [0.9, T * 0.7], [0.5, T]],
-  [[0.94, 0], [1, 0.2], [0.8, T]],
-]
 
-/** One pass of corner cutting (Chaikin): every corner becomes two points a quarter along its edges. */
-function round(poly: number[]): number[] {
-  const n = poly.length / 2, out: number[] = []
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n
-    const ax = poly[i * 2], az = poly[i * 2 + 1], bx = poly[j * 2], bz = poly[j * 2 + 1]
-    out.push(ax * 0.75 + bx * 0.25, az * 0.75 + bz * 0.25, ax * 0.25 + bx * 0.75, az * 0.25 + bz * 0.75)
-  }
-  return out
-}
+// Each cross section runs from the snow to the underside. Even the far build keeps the
+// cap, the wet shelf and the foot of each block. Only the near one resolves the undercut.
+const PROFILES = [
+  { stride: 1, rings: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] },
+  { stride: 2, rings: [0, 1, 3, 4, 7, 8] },
+  { stride: 4, rings: [0, 4, 8] },
+] as const
 
 export interface FloeMeshData {
   positions: Float32Array
   normals: Float32Array
-  /** Per vertex: metres above the waterline (negative under water), and how far out toward the rim (0 middle, 1 rim). */
+  /** Pattern seed carried by the slab and fraction of the outline (0 middle, 1 rim). */
   bands: Float32Array
   indices: Uint32Array
 }
@@ -54,25 +29,68 @@ export interface FloeMeshData {
 /** Build one outline at one level of detail. */
 export function buildFloeGeometry(shape: number, lod: number): FloeMeshData {
   const level = Math.min(FLOE_LODS - 1, Math.max(0, lod | 0))
-  let poly = Array.from(floeOutline(shape))
-  for (let p = 0; p < ROUNDING[level]; p++) poly = round(poly)
-  const n = poly.length / 2, rings = PROFILES[level], m = rings.length
-  // Vertices: the top's middle, then each ring, then the keel's middle.
-  const count = 1 + n * m + 1
+  const { stride, rings } = PROFILES[level]
+  const poly = floeOutline(shape), corners = poly.length / 2
+  const n = corners * 4 / stride, m = rings.length
+  const count = 2 + n * m
   const positions = new Float32Array(count * 3), bands = new Float32Array(count * 2)
-  positions[1] = 0.06
-  bands[0] = W + 0.06; bands[1] = 0
-  for (let r = 0; r < m; r++) {
-    const [s, down] = rings[r]
-    for (let i = 0; i < n; i++) {
-      const v = 1 + r * n + i
-      positions[v * 3] = poly[i * 2] * s; positions[v * 3 + 1] = -down; positions[v * 3 + 2] = poly[i * 2 + 1] * s
-      bands[v * 2] = W - down; bands[v * 2 + 1] = s
+  bands[0] = shape
+
+  // A broken face holds its thickness for a stretch, then shears off abruptly. Two bites
+  // through the lower layer expose hollows under the lip. Draw the whole sequence before
+  // selecting samples so a nearer view never rolls a new set of breaks.
+  const random = rng(0x1019ce + shape)
+  const bite = Math.floor(random() * corners)
+  const blocks = Array.from({ length: corners }, (_, i) => {
+    const hollow = i === bite || i === (bite + Math.floor(corners / 2)) % corners
+    return {
+      foot: hollow ? 0.8 : 0.88 + random() * 0.1,
+      depth: hollow ? 1.22 : T - random() * 0.65,
+      split: 0.23 + random() * 0.54,
+    }
+  })
+  for (let k = 0; k < corners; k++) {
+    const next = (k + 1) % corners
+    const a = blocks[k], b = blocks[next]
+    const samples = [0, a.split - 0.08, a.split + 0.05, (a.split + 1) / 2]
+    for (let j = 0; j < 4; j++) {
+      const chip = random() ** 3, lip = random(), cut = random(), ledge = random()
+      if (j % stride !== 0) continue
+      const u = samples[j], i = (4 * k + j) / stride
+      const x = poly[2 * k] * (1 - u) + poly[2 * next] * u
+      const z = poly[2 * k + 1] * (1 - u) + poly[2 * next + 1] * u
+      const block = j < 2 ? a : b
+      const foot = block.foot - 0.014 * cut
+      const depth = block.depth - 0.11 * lip
+      const shelf = 1 - 0.016 * ledge
+      // (fraction of the outline, depth in metres). The sea cuts back under the snow.
+      // The ledge below it projects again, then splits into partly submerged blocks.
+      const section = [
+        [0.997 - 0.003 * chip, 0],
+        [1 - 0.019 * chip, 0.05 + 0.13 * lip],
+        [0.998 - 0.028 * chip, 0.2 + 0.1 * lip],
+        [0.99 - 0.029 * cut, W - 0.17 + 0.07 * lip],
+        [shelf, W - 0.065 + 0.1 * ledge],
+        [shelf - 0.003, W + 0.1 + 0.08 * cut],
+        [0.94 - 0.06 * cut, W + 0.23 + 0.1 * chip],
+        [foot + 0.012, 0.88 + 0.13 * ledge],
+        [foot, depth],
+        [foot - 0.047, depth - 0.08 - 0.18 * cut],
+      ]
+      for (let r = 0; r < m; r++) {
+        const [s, down] = section[rings[r]]
+        const v = 1 + r * n + i
+        positions[v * 3] = x * s
+        positions[v * 3 + 1] = -down
+        positions[v * 3 + 2] = z * s
+        bands[v * 2] = shape
+        bands[v * 2 + 1] = s
+      }
     }
   }
   const last = count - 1
   positions[last * 3 + 1] = -T
-  bands[last * 2] = W - T; bands[last * 2 + 1] = 0
+  bands[last * 2] = shape
   const idx: number[] = []
   // The outline runs counter-clockwise with x right and z up, which is clockwise seen from above
   // (+y, z toward the viewer): so (centre, next, this) faces up.
@@ -84,7 +102,13 @@ export function buildFloeGeometry(shape: number, lod: number): FloeMeshData {
   }
   for (let i = 0; i < n; i++) { const j = (i + 1) % n; idx.push(last, 1 + (m - 1) * n + i, 1 + (m - 1) * n + j) }
   const indices = Uint32Array.from(idx)
-  return { positions, normals: smoothNormals(positions, indices), bands, indices }
+  const normals = smoothNormals(positions, indices)
+  // No side light across the flat cap, even when its rim meets a long far-build face.
+  for (let i = 1; i <= n; i++) {
+    normals[3 * i] = normals[3 * i + 2] = 0
+    normals[3 * i + 1] = 1
+  }
+  return { positions, normals, bands, indices }
 }
 
 /** Area-weighted vertex normals: every vertex is shared, so the whole solid shades smooth. */
