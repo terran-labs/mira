@@ -35,8 +35,10 @@ function body(first: number, last: number, origin: number) {
     const edge = station < first ? first : last
     const inset = Math.abs(station-edge)
     const [pivot,r,b] = spine[edge]
-    const overlap = Math.min(1, .4*inset*r/Math.abs(x-pivot))
-    const gain = inset === 1 ? .98 : .52
+    // Keep the collar almost tangent to the neighbouring skin. A steep
+    // inward cap tilts the averaged normals and leaves a bright ring.
+    const overlap = Math.min(1, .35*inset*r/Math.abs(x-pivot))
+    const gain = inset === 1 ? .99 : .89
     return [pivot-origin+(x-pivot)*overlap,0,0,(r+(h-r)*overlap)*gain,(b+(w-b)*overlap)*gain]
   })
 }
@@ -74,15 +76,21 @@ export function dolphinSkin(ctx: Coat, j: DolphinJoints) {
     [-.145,.34,0,.034,.012],[-.168,.366,0,.018,.008],[-.182,.374,0,.003],
   ], (p,top) => mix(cape, ink, smooth(p.y,.19,.38)*(.82+.18*top)), { ...skin, rings: 16, steps: 2 })
   head.loft([
-    ...body(14,16,.42),[.20,-.019,0,.084,.074],[.224,-.046,0,.042,.045],
-    [.26,-.05,0,.032,.037],[.36,-.046,0,.027,.028],[.404,-.039,0,.019,.019],[.414,-.038,0,.005],
+    ...body(14,16,.42),[.183,-.015,0,.092,.08],[.204,-.032,0,.068,.061],
+    [.219,-.046,0,.043,.041],[.237,-.052,0,.032,.029],[.26,-.051,0,.03,.026],
+    [.315,-.048,0,.026,.023],[.37,-.043,0,.022,.02],[.396,-.04,0,.018,.016],
+    [.409,-.039,0,.012,.011],[.414,-.039,0,.004],
   ], (p, top, side, t) => {
-    const jaw = mix(pearl, ink, smooth(p.y, -.054, -.043) + smooth(p.x, .37, .407))
-    return mix(face(p, top, side, t), jaw, smooth(p.x, .186, .24))
+    // One rounded rostrum. Paint a narrow mouth line on the surface so
+    // the jaw stays joined to the tip in profile and from below.
+    const chin = mix(pearl,silver,smooth(top,-.95,-.28))
+    const beak = mix(chin,cape,smooth(top,-.38,.42))
+    const smile = 1-smooth(Math.abs(top+.23),.035,.16)
+    const crease = smooth(top,.28,.81)*(1-smooth(Math.abs(p.x-.242),.005,.022))
+    const lip = mix(beak,ink,Math.max(smile,crease,.62*smooth(p.x,.37,.411)))
+    return mix(face(p, top, side, t),lip,smooth(p.x,.183,.23))
   }, skin)
   for (const s of sides) {
-    head.tube([[.086,-.029,s*.131,.004],[.161,-.049,s*.09,.005],[.23,-.055,s*.041,.003],
-      [.34,-.05,s*.029,.003],[.404,-.041,s*.018,.001]], ink)
     eyes.oval([.077,-.022,s*.134], [.022,.015,.01], 0x0c1826, .1, 12)
     eyes.oval([.083,-.017,s*.143], [.004,.003,.002], 0xe0f9ff, 0, 6)
     fluke.loft([
