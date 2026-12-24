@@ -24,8 +24,8 @@ function sitDown(pose: CreaturePose, scale: number, tall: number, sit: number, g
     foot.z += pose.hz * step
     foot.swing = progress === 1 ? 0 : progress
     foot.stance = progress === 1 ? 1 : 0
-    foot.lift = .083 * scale * sin(PI * progress)
-    foot.y = (ground ? ground(foot.x, foot.z) : foot.y) + foot.lift
+    foot.lift = 0
+    if (ground) foot.y = ground(foot.x, foot.z)
   }
 }
 
@@ -34,7 +34,27 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: { stoop: nu
   const mouth = new THREE.Vector3(.332, -.143, 0), at = new THREE.Vector3()
   function posture(pose: CreaturePose, member: CreatureMember, v: YetiLook, ground?: CreatureGround) {
     rig.tread = ground
-    if (v.sit > 0) sitDown(pose, member.spec.scale, build.tall, v.sit, ground)
+    const scale = member.spec.scale
+    if (v.sit > 0) sitDown(pose, scale, build.tall, v.sit, ground)
+    // The walking rig points a lifted foot down. A Yeti has a long forefoot,
+    // so let its toes unroll from the ball and clear the uphill edge as well.
+    for (const [i, { toes }] of b.limbs.entries()) {
+      const foot = pose.feet[i], swing = sin(PI * foot.swing)
+      toes.rotation.z = .41 * swing
+      if (!swing) continue
+      let height = .14 * scale * swing
+      if (ground && b.root.userData.level !== 2) {
+        const x = foot.x + .34 * scale * foot.hx, z = foot.z + .34 * scale * foot.hz
+        const dx = .13 * scale * foot.hz, dz = .13 * scale * foot.hx
+        const snow = Math.max(ground(x - dx, z + dz), ground(x + dx, z - dz))
+        const rise = snow - (foot.y - foot.lift)
+        if (Number.isFinite(rise) && rise > 0) height += rise * Math.min(1, swing / .75)
+      }
+      if (height > foot.lift) {
+        foot.y += height - foot.lift
+        foot.lift = height
+      }
+    }
   }
 
   function animate(t: number, v: YetiLook) {
