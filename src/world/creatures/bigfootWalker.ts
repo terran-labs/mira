@@ -1,0 +1,174 @@
+/** The forest walk and any short trips agreed by the room. */
+import {
+  CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, VISIT_FAR, VISIT_KEEPS, VISIT_NEAR,
+  creatureTripFits, toQuarters, type CreatureEvent,
+} from '../../../shared/creatureEvents'
+import { wrapDelta } from '../../../shared/wrap'
+import type { WorldPerson } from '../people'
+import type { BigfootTrail } from './bigfootTrail'
+import { creatureRoom, creatureTrip, followCreatureTrip, planHold, proposeCreatureTrip, type CreatureTripState } from './events'
+import { followGaze } from './gaze'
+import { yetiLookAtRest } from './glacialFauna/yeti'
+import { creatureOrigin, heedVehicle, planAside, type Parked } from './makeWay'
+import { creaturePose, creatureStanding, newCreaturePose } from './pose'
+import { planVisit, visitPose } from './visit'
+import { smooth } from './worldFauna/sculpt'
+
+const key = CREATURE_PLANS.alpineBigfoot
+
+/** One introduction per quiet stop. The first time he comes only a couple
+ * of metres closer. Later visits still leave room for the vehicle. */
+export function approach(distance: number, visits: number) {
+  return Math.min(distance, VISIT_KEEPS + 2 + Math.min(visits, 3)*.8)
+}
+
+interface Guest { x: number; z: number; since: number; last: number; visits: number; met: boolean }
+
+export function bigfootWalker(trail: BigfootTrail, size: number) {
+  const { plan, group, member, world } = trail
+  const pose = newCreaturePose(member.spec.species.legs.length)
+  const look = yetiLookAtRest(), state: CreatureTripState = {}
+  const seat = { x: 0, z: 0, hx: 1, hz: 0 }
+  const guests = new Map<number, Guest>()
+  const parked: Parked[] = []
+  let nextCheck = -Infinity, last = NaN
+
+  // A passing car and a walker already on the same line. Project the
+  // closest approach before deciding to leave the path. Start the turn
+  // from a planted foot and take the room's ordinary walking detour.
+  function passingCar(v: WorldPerson, dx: number, dz: number, t: number, start: number) {
+    const vx = v.vx ?? 0, vz = v.vz ?? 0, speed = Math.hypot(vx, vz)
+    if (speed < .5 || state.trip) return
+    const ux = vx - pose.speed*pose.hx, uz = vz - pose.speed*pose.hz
+    const when = -(dx*ux + dz*uz) / (ux*ux + uz*uz)
+    const room = (v.hull ?? v.radius ?? 2) + member.spec.species.radius + .75
+    if (!(when > 0 && when < 8 && Math.hypot(dx + when*ux, dz + when*uz) < room)) return
+    const origin = creatureOrigin(group, 0, undefined, start), { seat } = origin
+    const side = ((pose.x + dx - seat.x)*vz - (pose.z + dz - seat.z)*vx) / speed
+    const until = t + when + 2 + room/speed
+    if (Math.abs(side) > room) return planHold(plan, key, 0, 0, start, until, v.id,
+      undefined, e => creatureRoom()?.send(e))
+    for (const sign of [1, -1]) {
+      const step = (side < 0 ? -1 : 1) * sign * (room + .4) - side
+      const x = toQuarters(seat.x - step*vz/speed), z = toQuarters(seat.z + step*vx/speed)
+      const trip = planAside(group, 0, origin, start, x/4, z/4, { until })
+      if (!trip) continue
+      const record: CreatureEvent = {
+        plan: key, group: 0, member: 0, kind: CREATURE_ASIDE, who: v.id, start, end: trip.end, x, z,
+        from: [toQuarters(seat.x), toQuarters(seat.z)], after: 0,
+      }
+      const agreed = creatureTrip(plan, record)
+      if (!agreed || !creatureTripFits(record)) continue
+      creatureRoom()?.send(record)
+      return agreed
+    }
+  }
+
+  function makeRoom(t: number, vehicles: readonly WorldPerson[]) {
+    const room = creatureRoom()
+    parked.length = 0
+    for (const v of vehicles) {
+      if (Math.hypot(v.vx ?? 0, v.vz ?? 0) >= .5 || Math.abs(v.y - pose.y) > 3) continue
+      const dx = wrapDelta(pose.x, v.x, size), dz = wrapDelta(pose.z, v.z, size)
+      if (dx*dx + dz*dz < 30*30)
+        parked.push({ x: pose.x + dx, z: pose.z + dz, hull: v.hull ?? v.radius ?? 2 })
+    }
+    for (const v of vehicles) {
+      if (room && !room.speaksFor(v.id)) continue
+      const dx = wrapDelta(pose.x, v.x, size), dz = wrapDelta(pose.z, v.z, size)
+      const distance = Math.hypot(dx, dz)
+      if (!(distance < 60 && Math.abs(v.y-pose.y) < 2.5 + .4*distance)) continue
+      const start = Math.ceil(t*2)/2 + (room ? CREATURE_EVENT_LEAD : 0)
+      state.pending = passingCar(v, dx, dz, t, start)
+      if (state.pending) return
+      const passing = { x: pose.x + dx, z: pose.z + dz, vx: v.vx ?? 0, vz: v.vz ?? 0 }
+      const until = heedVehicle(group, 0, state.trip, t, passing, .5, parked)
+      if (until === undefined) continue
+      state.pending = planHold(plan, key, 0, 0, start, until, v.id, state.trip, room && (e => room.send(e)))
+      return
+    }
+  }
+
+  function visit(t: number, person: WorldPerson, guest: Guest, distance: number) {
+    if (state.trip || state.pending || guest.met || t - guest.since < 4 || pose.moving ||
+        distance < VISIT_NEAR || distance > VISIT_FAR) return
+    const room = creatureRoom()
+    if (room && !room.speaksFor(person.id)) return
+    const start = Math.ceil(t*2)/2 + (room ? CREATURE_EVENT_LEAD : 0)
+    const spare = creatureStanding(plan, 0, 0, start, seat) - 3
+    if (spare < 10) return
+    const f = approach(distance, guest.visits) / distance
+    const x = seat.x + wrapDelta(seat.x, person.x, size)*f
+    const z = seat.z + wrapDelta(seat.z, person.z, size)*f
+    if (room) proposeCreatureTrip(plan, key, 0, 0, CREATURE_VISIT, t, x, z, person.id)
+    else {
+      state.trip = planVisit(group, 0, seat, start, x, z, spare)
+      if (state.trip) state.visitor = person.id
+    }
+    // A blocked path is no reason to search the grid every frame.
+    guest.met = true
+  }
+
+  function advance(t: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[]) {
+    const dt = t - last
+    if (!Number.isFinite(t) || dt === 0) return
+    if (dt < 0) {
+      guests.clear()
+      state.pending = state.trip = state.visitor = state.tripEnd = undefined
+      nextCheck = -Infinity
+    }
+    last = t
+    trail.sync()
+    if (state.trip && t >= state.trip.end) {
+      const guest = state.visitor !== undefined && guests.get(state.visitor)
+      if (guest && state.trip.gaze && t - guest.last < 1) guest.visits++
+      state.tripEnd = state.trip.end
+      state.trip = state.visitor = undefined
+    }
+    followCreatureTrip(plan, key, 0, 0, t, state)
+    const visiting = state.trip ? visitPose(group, state.trip, t, world.ground, pose) : -1
+    if (visiting < 0) creaturePose(plan, 0, 0, t, world.ground, pose)
+    const check = t >= nextCheck
+    if (check) {
+      nextCheck = t + .2
+      if (!state.pending && !(state.trip && t < state.trip.start)) makeRoom(t, vehicles)
+      for (const [id, g] of guests) if (t - g.last > 600) guests.delete(id)
+    }
+    let angle = 0, best = 28
+    for (const v of people) {
+      const dx = wrapDelta(pose.x, v.x, size), dz = wrapDelta(pose.z, v.z, size)
+      const distance = Math.hypot(dx, dz)
+      if (!(distance < 28 && Math.abs(v.y - pose.y) < 5)) continue
+      if (distance < best) {
+        best = distance
+        angle = Math.atan2(pose.hz*dx - pose.hx*dz, pose.hx*dx + pose.hz*dz)
+      }
+      if (!check) continue
+      let guest = guests.get(v.id)
+      if (!guest) {
+        guest = { x: v.x, z: v.z, since: t, last: t, visits: 0, met: false }
+        guests.set(v.id, guest)
+      }
+      if (t - guest.last > 1 || Math.hypot(v.vx ?? 0, v.vz ?? 0) > .5 ||
+          Math.hypot(wrapDelta(guest.x, v.x, size), wrapDelta(guest.z, v.z, size)) > 1) {
+        guest.since = t
+        guest.x = v.x
+        guest.z = v.z
+        guest.met = false
+      }
+      guest.last = t
+      visit(t, v, guest, distance)
+    }
+    // At first the walker looks along the edge. Let the vehicle fall
+    // behind before the eyes lead the head and shoulders round.
+    const past = smooth(Math.abs(angle), 1.43, 1.83)
+    const glance = pose.moving ? past * (1 - smooth(Math.abs(angle), 2.2, 2.68)) : .72
+    const watch = Math.max(visiting, glance) * (1 - smooth(best, 19, 28))
+    look.gaze = followGaze(look.gaze, angle*watch, 1.85, dt > 0 ? dt : Infinity)
+    look.alert = 1
+    look.turn = look.gaze.head
+    look.stride = pose.stride
+    look.pace = pose.speed / member.spec.species.walk.speed
+  }
+  return { advance, pose, look, state }
+}

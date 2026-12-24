@@ -11,7 +11,7 @@ import { hash2 } from '../terrain/noise'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import { at, circle, type Habitat, type Point, type Site } from './alpineBig/habitat'
 import { bigfootSpecies, bigfootWalk } from './bigfoot'
-import { turnOnSpot, type CreatureGroup, type CreatureWorld } from './plan'
+import { buildGrid, turnOnSpot, type CreatureGroup, type CreatureWorld } from './plan'
 
 const start = -14, end = 6
 const slope = .29
@@ -112,6 +112,12 @@ export function planBigfoot(ctx: Habitat) {
     id: 1099, stops: [{ ...from, activity: 'look' }, { ...to, activity: 'rest' }],
     members: [member], cycle: 0, phase: 0, aside: { pace: species.walk.speed / 1.5 },
   }
+  // The crossing is a measured straight line. A visit or a detour still
+  // has to find a way round every trunk using the herd planner.
+  group.grid = buildGrid(world, {
+    id: group.id, home: { ...at(line, (start + end)/2), radius: 20 }, members: [spec],
+    drinks: false, stops: 1, cell: .625, maxSlope: slope, reach: end-start, linger: [30, 60],
+  })
   const plan = { groups: [group] }
   const dusk = 17.65 + .8 * seed / 4294967296
   // Begin the study two full strides in so neither a loading screen nor a

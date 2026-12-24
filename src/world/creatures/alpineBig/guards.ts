@@ -14,6 +14,7 @@ export interface Resident {
   root: THREE.Group
   bounds: ShieldEllipsoid
   bear: boolean
+  species?: { id: string; label: string; height: number; radius: number; buffer: number }
   frame: { body: CreaturePose }
 }
 
@@ -31,8 +32,12 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
   const unregister = registerWildlifeSource(visit => {
     if (!faunaRange.value) return
     // Bot avoidance uses the shared pose even beyond the camera's draw range.
-    for (const { frame, root, bear } of residents) {
+    for (const { frame, root, bear, species } of residents) {
       const p = frame.body, s = root.scale.x
+      if (species) {
+        visit(p.x, p.y + s * species.height, p.z, s * species.radius, species.buffer, species.id, species.label, true)
+        continue
+      }
       visit(p.x, p.y + s * (bear ? .67 : 1.155), p.z, s * (bear ? 1.24 : 1.74), bear ? 3 : 4, bear ? 'black-bear' : 'elk',
         bear ? 'Black bears' : 'Elk', true)
     }

@@ -76,6 +76,14 @@ export const residentMid = defineParam<number>({
   ...C, id: 'fauna.residentMid', label: 'Yeti and bear plain form beyond (m)', default: 55, min: 5, max: 200, step: 1,
 })
 
+/** Alpine's forest walker keeps the same route at every graphics level. */
+export const bigfootNear = defineParam<number>({
+  ...C, id: 'fauna.bigfootNear', label: 'Bigfoot full coat within (m)', default: 16, min: 0, max: 60, step: 1,
+})
+export const bigfootMid = defineParam<number>({
+  ...C, id: 'fauna.bigfootMid', label: 'Bigfoot plain form beyond (m)', default: 55, min: 5, max: 200, step: 1,
+})
+
 /**
  * Mountain goats (#820) on Alpine's steep granite. What they do is the same for every player in a
  * world, so it is the world's; how many goats of a band are drawn is this screen's.
