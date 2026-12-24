@@ -21,6 +21,7 @@ import { BufferAttribute, type BufferGeometry } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { rockFlatness, type Flatness } from '../lib/rockFlatness'
 import { buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
+import { buildKnob } from '../../src/world/terrain/alpineCliffs/meadow'
 import { bankStoneGeometry } from '../../src/world/terrain/LavaBankRocks'
 import { buildMarsRockGeometry } from '../../src/world/terrain/MarsRocks'
 import { buildPebbleGeometry } from '../../src/world/terrain/marsPebbleShapes'
@@ -49,6 +50,14 @@ function* rocks(): Generator<{ rock: string; what: string; level: Level; flat: F
   // 40 m from each of those walls, the game never chose it, phone or desktop.
   for (const [lod, level] of (['near', 'mid', 'far'] as const).entries()) {
     yield { rock: 'cliff wall', what: `lod ${lod}`, level, flat: measured(buildButtress(lod), [33, 60, 22]) }
+  }
+  // Meadow knobs (#1033), at the size `seatKnob` gives one on a meadow slope. The seat ring is at
+  // or under the ground all round, so the buried skirt below it is not measured.
+  for (const [lod, level] of (['near', 'mid', 'far'] as const).entries()) {
+    const knob = buildKnob(lod)
+    try {
+      yield { rock: 'meadow knob', what: `lod ${lod}`, level, flat: rockFlatness(knob.getAttribute('position') as BufferAttribute, knob.index!.array, [14, 7.5, 10], 0) }
+    } finally { knob.dispose() }
   }
   // The reef draws one level. Each stone of a formation is measured on its own, above half a metre
   // under the bed. The last three seeds held the flattest spires and boulders of 80 worlds.

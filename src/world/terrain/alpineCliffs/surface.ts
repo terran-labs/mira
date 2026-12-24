@@ -18,7 +18,8 @@ export function outdoorMinimum(viewNormal: GroundNode) {
 // Solid 3D grain has the same scale across all three projections. Keep
 // derivatives outside the slope branch so every quad has valid gradients.
 export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode, summit: GroundNode,
-  line: GroundNode, snowOn: GroundNode, mobile: boolean, amount: GroundNode, cavity: GroundNode) {
+  line: GroundNode, snowOn: GroundNode, mobile: boolean, amount: GroundNode, cavity: GroundNode,
+  dress?: (rock: GroundNode, fields: { macro: GroundNode; fault: GroundNode; grain: GroundNode }) => GroundNode) {
   const range = positionView.length()
   const dx = positionView.dFdx(), dy = positionView.dFdy()
   const footprint = dx.length().max(dy.length()).toVar()
@@ -60,10 +61,13 @@ export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode
       // the height derivatives so they do not form raised outlines.
       const vein = runoff.add(fault.mul(0.26)).add(grain.mul(0.21))
       const mica = float(1).sub(smoothstep(0.015, 0.092, vein.abs())).mul(smoothstep(-0.23, 0.37, fault))
-      const rock = mix(color(0x685c51), color(0xdacabc), mineral)
+      const bare = mix(color(0x685c51), color(0xdacabc), mineral)
         .mul(mix(vec3(1), vec3(0.81, 0.74, 0.68), stain)).mul(float(1).sub(seam.mul(0.52)))
         .mul(float(1).sub(mica.mul(0.51)))
         .mul(smoothstep(0.21, 0.91, cavity).mul(0.47).add(0.53))
+      // A caller may weather the stone or lap soil over it, under the snow (#1033). The ground and
+      // the cliff walls pass nothing and keep the bare stone.
+      const rock = dress ? dress(bare, { macro, fault, grain }) : bare
       // Distort the drift margin at both scales. Even above the snowline the
       // wind-scoured ribs and steep chimneys should still show exposed granite.
       const drift = fault.mul(0.32).add(grain.mul(0.23)).add(macro.mul(0.23))

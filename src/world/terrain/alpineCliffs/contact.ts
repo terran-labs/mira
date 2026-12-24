@@ -11,17 +11,20 @@ import { CONTACT_STRIDE } from './buttress'
  * fine sample. Store height, not blend weight, so a tall triangle crossing
  * the ground still reaches full terrain shading exactly at the cut. */
 export function bakeContacts(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry,
-  target: Float32Array): void {
+  target: Float32Array, variantShell?: THREE.BufferGeometry): void {
   const { data } = sampler
   const field = cachedCavity(data)
   const ao = { ...field, cavity: field.ao }
   const d = data.cell
-  const pos = shell.getAttribute('position')
+  const wallPos = shell.getAttribute('position')
+  // A knob (#1033) has the wall's vertex order and its own positions.
+  const knobPos = variantShell?.getAttribute('position') ?? wallPos
   const h = (x: number, z: number) => sampler.heightAt(x, z)
   for (let i = 0; i < sites.length; i++) {
     const it = sites[i]
     const c = Math.cos(it.yaw), s = Math.sin(it.yaw)
     const start = i * CONTACT_STRIDE
+    const pos = it.variant ? knobPos : wallPos
     // WebGL has no storage buffers. Keep a local tangent plane as a fallback.
     const gx = (h(it.x + d, it.z) - h(it.x - d, it.z)) / (2 * d)
     const gz = (h(it.x, it.z + d) - h(it.x, it.z - d)) / (2 * d)
@@ -51,8 +54,8 @@ export function contactTable(p: GroundNode) {
   })().toVarying('vCliffGround')
   return {
     sample,
-    bake(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry) {
-      bakeContacts(sampler, sites, shell, buffer.array as Float32Array)
+    bake(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry, variantShell?: THREE.BufferGeometry) {
+      bakeContacts(sampler, sites, shell, buffer.array as Float32Array, variantShell)
       buffer.needsUpdate = true
     },
   }

@@ -35,6 +35,7 @@ import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
 import { outsideCliffs, plantTalus } from './graniteBoulders/talus'
 import { CliffView } from './alpineCliffs/lod'
+import { knobScreeShare, plantKnobAprons, WALL_LAP } from './alpineCliffs/meadow'
 
 export type OutcropArchetype = 0 | 1 | 2 | 3
 export const OUTCROP_ARCHETYPES = 4
@@ -61,13 +62,17 @@ export interface TerrainOutcropping {
   ground?: THREE.Vector4
   /** Highest world Y of the outcrop crown, used for conservative spherical horizon culling. */
   topY: number
+  /** 1: drawn and collided with the recipe's variant shell (Alpine's meadow knob, #1033). */
+  variant?: 1
+  /** Metres above the ground over which this piece's shading runs into the ground's. Absent: a wall's 10 m. */
+  lap?: number
 }
 
 export interface OutcropMaterialBundle {
   material: THREE.MeshStandardNodeMaterial
   /** Optional hook called on rebuild to refresh biome uniforms (e.g., snowLine, zoneTop). */
   syncTerrain?(data: TerrainData): void
-  bakeContacts?(sampler: HeightSampler, items: TerrainOutcropping[], shell: THREE.BufferGeometry): void
+  bakeContacts?(sampler: HeightSampler, items: TerrainOutcropping[], shell: THREE.BufferGeometry, variantShell?: THREE.BufferGeometry): void
   /** Optional hook for binding a biome KTX2 PBR texture array. */
   setPbrRockArray?(tex: THREE.Texture | null): void
 }
@@ -81,6 +86,8 @@ export interface OutcropRecipe {
   matches(data: TerrainData): boolean
   plant(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[]
   buildGeometry(archetype: OutcropArchetype, mobile: boolean): THREE.BufferGeometry
+  /** A second shell on the same grid and attributes, for pieces marked `variant` (#1033). Built only when a world has one. */
+  buildVariantGeometry?(lod: OutcropArchetype, mobile: boolean): THREE.BufferGeometry
   createMaterial(mobile: boolean): OutcropMaterialBundle
 }
 
@@ -128,6 +135,7 @@ interface SolidOutcropSpec {
 
 interface RecipeAssets {
   geometries: [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry]
+  variants?: THREE.BufferGeometry[]
   matBundle: OutcropMaterialBundle
 }
 
@@ -276,9 +284,18 @@ export class TerrainOutcroppings implements System {
     if (!items.length) return
 
     this.group.name = recipe.groupName
-    const { geometries, matBundle } = this.ensureRecipeAssets(recipe)
+    const assets = this.ensureRecipeAssets(recipe)
+    const { geometries, matBundle } = assets
+    // The variant shell, built the first time a world has a piece that needs it.
+    const hasVariants = procedural && !!recipe.buildVariantGeometry && items.some(it => it.variant)
+    if (hasVariants) {
+      const mobileShell = resolvedQualityProfile() === 'mobile'
+      assets.variants ??= [0, 1, 2, 3].map(lod => recipe.buildVariantGeometry!(lod as OutcropArchetype, mobileShell))
+    }
+    const variants = hasVariants ? assets.variants! : null
+    const shellOf = (it: TerrainOutcropping) => it.variant && variants ? variants[0] : geometries[0]
     matBundle.syncTerrain?.(data)
-    matBundle.bakeContacts?.(this.sampler, items, geometries[0])
+    matBundle.bakeContacts?.(this.sampler, items, geometries[0], variants?.[0])
     if (procedural) this.cliffView = new CliffView()
 
     const buckets: [TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[]] = [[], [], [], []]
@@ -286,7 +303,7 @@ export class TerrainOutcroppings implements System {
       const it = items[i]
       buckets[it.archetype].push(it)
       if (it.solid) {
-        this.addSolidCollider(it, procedural ? geometries[0] : geometries[it.archetype])
+        this.addSolidCollider(it, procedural ? shellOf(it) : geometries[it.archetype])
         const obsRadius = it.archetype <= 1
           ? Math.max(2.5, Math.min(it.sx, it.sz) * 0.56)
           : it.radius * 0.88 + 0.6
@@ -296,7 +313,12 @@ export class TerrainOutcroppings implements System {
 
     if (procedural) {
       // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses.
-      const debris = outsideCliffs(plantTalus(data, this.sampler, items), items, geometries[0], data.size)
+      // A knob's own scree (#1033) joins the cliffs' talus after it, so the talus keeps its poses.
+      const knobs = variants ? items.filter(it => it.variant) : []
+      const walls = variants ? items.filter(it => !it.variant) : items
+      const planted = [...plantTalus(data, this.sampler, walls), ...plantKnobAprons(data, this.sampler, knobs, knobScreeShare.value)]
+      let debris = outsideCliffs(planted, walls, geometries[0], data.size)
+      if (variants) debris = outsideCliffs(debris, knobs, variants[0], data.size)
       this.talusStones = debris
       if (debris.length) {
         this.talus ??= new ShoreBoulders(this.scene, true)
@@ -341,6 +363,20 @@ export class TerrainOutcroppings implements System {
       for (let index = 0; index < list.length; index++) {
         batch.picks.push({ index, batch, distance: 0, selected: false })
       }
+    }
+    // Four more distance batches for the variant shell, after the walls' four (update() adds 4 to
+    // the level). Same material, attributes and triangle count per level; drawn only while a
+    // variant piece is in view at that level.
+    for (let lod = 0; variants && lod < 4; lod++) {
+      const mesh = new THREE.InstancedMesh(variants[lod], matBundle.material, items.length)
+      mesh.name = `${recipe.meshPrefix}-variant-${lod}`
+      mesh.receiveShadow = true
+      mesh.castShadow = !mobile
+      mesh.count = 0
+      mesh.frustumCulled = false
+      freezeMatrix(mesh)
+      this.group.add(mesh)
+      this.batches.push({ archetype: lod as OutcropArchetype, mesh, items: [], triPerInst: this.batches[lod].triPerInst, picks: [] })
     }
 
     const byArchetype: [number, number, number, number] = [
@@ -450,7 +486,7 @@ export class TerrainOutcroppings implements System {
       const ground = it.ground!
       mesh.geometry.getAttribute('cliffGround').setXYZW(i, ground.x, ground.y, ground.z, ground.w)
       const dip = it.dipCorrection ?? 0
-      mesh.geometry.getAttribute('cliffDip').setXY(i, dip, dip * morph)
+      mesh.geometry.getAttribute('cliffDip').setXYZ(i, dip, dip * morph, it.lap ?? WALL_LAP)
       mesh.geometry.getAttribute('cliffMorph').setXYZW(i, m[0] * morph, m[8] * morph, m[2] * morph, m[10] * morph)
     }
   }
@@ -712,7 +748,7 @@ export class TerrainOutcroppings implements System {
       const scale = mobile ? cliffs.scale(this.batches, MOBILE_VISIBLE_TRI_BUDGET) : 1
       for (let i = 0; i < cliffs.count; i++) {
         const lod = cliffs.lod(i, mobile, scale)
-        const { mesh } = this.batches[lod]
+        const { mesh } = this.batches[cliffs.sites[i].variant && this.batches.length > 4 ? lod + 4 : lod]
         this.writeInstanceMatrix(mesh, mesh.count++, cliffs.sites[i], cliffs.x[i], cliffs.z[i],
           cliffs.morph(i, lod, mobile, scale))
       }
@@ -771,7 +807,8 @@ export class TerrainOutcroppings implements System {
     for (let i = 0; i < this.batches.length; i++) {
       const m = this.batches[i].mesh
       const mat = m.material as THREE.Material
-      if (!seen.has(mat)) {
+      // Index 4 is the variant shell's first level (#1033): same material, its own geometry.
+      if (!seen.has(mat) || i === 4) {
         seen.add(mat)
         yield m
       }
@@ -816,6 +853,7 @@ export class TerrainOutcroppings implements System {
     this.clear()
     for (const assets of this.recipeAssets.values()) {
       for (let i = 0; i < assets.geometries.length; i++) assets.geometries[i].dispose()
+      for (const geo of assets.variants ?? []) geo.dispose()
       assets.matBundle.material.dispose()
     }
     this.recipeAssets.clear()

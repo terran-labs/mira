@@ -1,0 +1,222 @@
+/**
+ * Meadow outcrop captures (#1033): the owner's rock and four more of its kind, from driving distance
+ * and close, by day and in the Buggy's headlights. A capture for review, not a check.
+ *
+ *   MIRA_ROOM_PORT=8841 tools/heavy.sh node tools/meadow-outcrop-shots.mjs /tmp/out \
+ *     [--seeds=853714,349433] [--sizes=desktop,phone] [--hours=10.5,2.37] [--knobs=0|1] \
+ *     [--port=5233] [--url=http://127.0.0.1:5233/]
+ *
+ * With --url it uses a dev server that is already running and starts none of its own. It imports
+ * the game's own modules in the page, so it needs a dev server of the checkout, not a built site.
+ *
+ * It runs unchanged on any checkout, so the same poses can be taken before and after a change:
+ * the outcrops are picked from the world's own anchors (plantAlpineOutcroppings), which a change to
+ * how an outcrop is drawn does not move. --knobs=1 adds terrain.meadowKnobs=1 to the world, which a
+ * checkout without that setting ignores.
+ *
+ * The owner's pose, 24 December 2026, seed 853714: Buggy at (-781.1, 23.4, 367.2), camera at
+ * (-790.1, 24.1, 365.9), local solar hour 2.37, High. His rock is the outcrop anchored at
+ * (-760.5, 366.1). The same pose is taken at each hour given.
+ * Desktop 1280 x 720 at level 3 (High, where the headlights first light the ground), phone
+ * 915 x 412 at level 2 with the phone's own quality profile. The phone has no headlights at its
+ * level, so it takes the day hours only. WebGPU. The whole job has a deadline.
+ *
+ * The Buggy is placed, braked and left for 240 ticks before every frame, so it is at rest on its
+ * suspension with its lamps settled when the frame is taken.
+ */
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { chromium } from 'playwright-core'
+
+const [out = '/tmp/mira-1033/frames', ...flags] = process.argv.slice(2)
+const opt = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
+const seeds = opt('seeds', '853714,349433').split(',').map(Number)
+const sizes = opt('sizes', 'desktop,phone').split(',')
+const hours = opt('hours', '10.5,2.37').split(',').map(Number)
+const knobs = opt('knobs', '')
+const port = Number(opt('port', '5233'))
+const VIEW = { desktop: { width: 1280, height: 720, level: 3 }, phone: { width: 915, height: 412, level: 2 } }
+// A narrow window is not a phone: src/core/device.ts classes a page as a phone by its user agent alone.
+const PHONE_UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
+const givenUrl = opt('url', '')
+/** A night hour: the sun is down and the headlights are what lights the rock. */
+const isNight = hour => hour < 5 || hour > 20
+const OWNER = { seed: 853714, buggy: [-781.1, 23.4, 367.2], eye: [-790.1, 24.1, 365.9], rock: [-760.5, 366.1] }
+setTimeout(() => { console.log('meadow-outcrop-shots: deadline reached'); process.exit(2) }, 40 * 60 * 1000).unref()
+await mkdir(out, { recursive: true })
+
+// A fresh Alpine world (lobby selection) stamps these at creation; a bare world link does not, so
+// put them in the world code. Read from the source so the capture never drifts from the game.
+const sierraSource = await readFile(new URL('../shared/alpineSierra.ts', import.meta.url), 'utf8')
+const sierra = [...sierraSource.matchAll(/'([a-zA-Z]+\.[a-zA-Z]+)':\s*([-0-9.]+)/g)]
+  .filter(m => m[1] !== 'sun.timeOfDay' && (knobs === '' || m[1] !== 'terrain.meadowKnobs')).map(m => `${m[1]}=${m[2]}`).join(',')
+const world = knobs === '' ? sierra : `${sierra},terrain.meadowKnobs=${knobs}`
+
+let server = null
+if (!givenUrl) {
+  const { createServer } = await import('vite')
+  server = await createServer({ server: { port, host: '127.0.0.1', strictPort: true }, cacheDir: '/tmp/mira-1033/vite-cache', logLevel: 'warn' })
+  await server.listen()
+}
+const base = givenUrl ? givenUrl.replace(/\/*$/, '/') : `http://127.0.0.1:${port}/`
+
+const ticks = async (page, n) => {
+  const from = await page.evaluate(() => window.mira.game.tick)
+  await page.waitForFunction(({ from, n }) => window.mira.game.tick >= from + n, { from, n }, { timeout: 120000 })
+}
+
+const helpers = () => {
+  const s = window.mira, V = s.game.camera.position.constructor
+  window.hideUi = () => {
+    const canvas = document.querySelector('canvas')
+    for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
+  }
+  /**
+   * The meadow outcrops of this world: every drawn piece that stands exactly on a hillside anchor
+   * (archetype 2 or 3). The walls surveyed from steep ground stand on a 16 m grid of their own.
+   */
+  window.meadowOutcrops = async () => {
+    const { plantAlpineOutcroppings } = await import('/src/world/terrain/outcropRecipes.ts')
+    const { composeBands } = await import('/src/world/terrain/alpineCliffs/bands.ts')
+    const { HeightSampler } = await import('/src/world/terrain/sampler.ts')
+    const sampler = new HeightSampler(s.terrain.data)
+    const anchors = plantAlpineOutcroppings(s.terrain.data, sampler)
+    const drawn = composeBands(sampler, anchors)
+    const list = []
+    anchors.forEach((a, index) => {
+      if (a.archetype < 2) return
+      const piece = drawn.find(p => p.x === a.x && p.z === a.z)
+      if (piece) list.push({ index, x: a.x, z: a.z, archetype: a.archetype, sx: piece.sx, sy: piece.sy, sz: piece.sz, y: piece.y, top: piece.topY, knob: piece.variant ?? 0 })
+    })
+    return { total: drawn.length, anchors: anchors.length, list }
+  }
+  /** Stand the Buggy at `at`, nose toward `toward`, braked. Its forward is -Z, so heading h faces (-sin h, -cos h). */
+  window.park = (at, toward) => {
+    const y = s.terrain.heightAt(at[0], at[1]) + 1
+    s.player.teleport(new V(at[0], y, at[1]), Math.atan2(-(toward[0] - at[0]), -(toward[1] - at[1])))
+    s.game.input.external.brakes = true
+  }
+  window.look = (eye, target, fov) => {
+    const ground = s.terrain.heightAt(eye[0], eye[2])
+    const e = new V(eye[0], Math.max(eye[1], ground + 1.2), eye[2])
+    s.camera.setCinematicPose(e, new V(target[0], target[1], target[2]), fov)
+    return { eye: [e.x, e.y, e.z].map(v => +v.toFixed(1)), target: target.map(v => +v.toFixed(1)) }
+  }
+  /** A pose looking at an outcrop from `range` metres off its downhill edge, a little to one side, with the Buggy beside the eye. */
+  window.planOutcrop = (site, range) => {
+    const t = s.terrain, d = 6
+    const gx = (t.heightAt(site.x + d, site.z) - t.heightAt(site.x - d, site.z)) / (2 * d)
+    const gz = (t.heightAt(site.x, site.z + d) - t.heightAt(site.x, site.z - d)) / (2 * d)
+    const g = Math.hypot(gx, gz) || 1
+    // Downhill, turned 35 degrees so the face and one flank both show.
+    const a = Math.atan2(-gx / g, -gz / g) + 0.61
+    const reach = Math.max(site.sx, site.sz) + range
+    const ex = site.x + Math.sin(a) * reach, ez = site.z + Math.cos(a) * reach
+    const rockY = t.heightAt(site.x, site.z)
+    // The Buggy stands ahead of the eye and to its right, nose on the rock, so its lamps light the face.
+    const fx = (site.x - ex) / reach, fz = (site.z - ez) / reach
+    const ahead = Math.min(6, range * 0.4)
+    const buggy = [ex + fx * ahead - fz * 3.2, ez + fz * ahead + fx * 3.2]
+    return { eye: [ex, t.heightAt(ex, ez) + 1.8, ez], target: [site.x, rockY + 1.5, site.z], buggy, rock: [site.x, site.z], fov: 58 }
+  }
+}
+
+/** Two outcrops a seed is judged by: the first two anchors in planting order that stand 250 m apart and away from the owner's rock. */
+const pick = (list, seed) => {
+  const chosen = []
+  for (const site of list) {
+    if (seed === OWNER.seed && Math.hypot(site.x - OWNER.rock[0], site.z - OWNER.rock[1]) < 250) continue
+    if (chosen.some(c => Math.hypot(site.x - c.x, site.z - c.z) < 250)) continue
+    chosen.push(site)
+    if (chosen.length === 2) break
+  }
+  return chosen
+}
+
+const report = []
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
+try {
+  for (const seed of seeds) for (const size of sizes) {
+    const view = VIEW[size]
+    const context = await browser.newContext(size === 'phone'
+      ? { viewport: { width: view.width, height: view.height }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_UA }
+      : { viewport: { width: view.width, height: view.height }, deviceScaleFactor: 1 })
+    const page = await context.newPage()
+    const errors = []
+    page.on('pageerror', e => errors.push(e.message))
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+    const room = `rock1033-${seed}-${size}-${Date.now().toString(36)}`
+    await page.goto(`${base}?world=alpine.${seed}~${world}&autoplay=1&vehicle=buggy&daydream=0&gfx=${view.level}&room=${room}`)
+    await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
+    // A phone take that is not on the phone's quality profile is a desktop frame at phone size: refuse it.
+    const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+    if (size === 'phone' && profile !== 'mobile') throw new Error(`phone take resolved the '${profile}' quality profile, not 'mobile'`)
+    await page.evaluate(helpers)
+    await page.evaluate(({ level }) => {
+      const { params, game } = window.mira
+      game.quality.setAuto(false)
+      game.quality.setLevel(level)
+      params.set('bots.keepCount', true); params.set('bots.count', 0)
+      window.hideUi()
+    }, { level: view.level })
+    const outcrops = await page.evaluate(() => window.meadowOutcrops())
+    const settings = await page.evaluate(() => {
+      const d = window.mira.terrain.data
+      return { meadowKnobs: d.settings.meadowKnobs ?? null, geomorph: d.settings.alpineGeomorph ?? 0, backend: window.mira.game.backend }
+    })
+    console.log(JSON.stringify({ seed, size, profile, settings, drawn: outcrops.total, anchors: outcrops.anchors, meadow: outcrops.list.length, knobs: outcrops.list.filter(o => o.knob).length }))
+
+    /** [name, pose] where a pose has eye, target, buggy (x, z), rock (x, z) and fov. */
+    const poses = []
+    if (seed === OWNER.seed) {
+      const [bx, by, bz] = OWNER.buggy
+      poses.push(['owner', { eye: OWNER.eye, target: [(bx + OWNER.rock[0]) / 2, by + 3.2, (bz + OWNER.rock[1]) / 2], buggy: [bx, bz], rock: OWNER.rock, fov: 62 }])
+    }
+    const chosen = pick(outcrops.list, seed)
+    for (const [k, site] of chosen.entries()) {
+      for (const [name, range] of [['drive', 40], ['close', 10]]) {
+        poses.push([`rock${k + 1}-${name}`, await page.evaluate(({ site, range }) => window.planOutcrop(site, range), { site, range }), site])
+      }
+    }
+
+    for (const hour of hours) {
+      if (size === 'phone' && isNight(hour)) continue
+      // Hold the clock, then correct the planet's hour by what the local solar hour reads here.
+      const local = await page.evaluate(async hour => {
+        const { params } = window.mira
+        const { localSolarHour } = await import('/src/world/sky/localHour.ts')
+        params.set('sun.dayLength', 0)
+        params.set('sun.timeOfDay', hour)
+        await new Promise(r => setTimeout(r, 1500))
+        const read = localSolarHour.value
+        if (Number.isFinite(read)) {
+          params.set('sun.timeOfDay', ((hour + (hour - read)) % 24 + 24) % 24)
+          await new Promise(r => setTimeout(r, 1500))
+        }
+        return Number.isFinite(localSolarHour.value) ? +localSolarHour.value.toFixed(2) : null
+      }, hour)
+      for (const [name, p, site] of poses) {
+        await page.evaluate(p => window.park(p.buggy, p.rock), p)
+        // The Buggy drops a metre onto its suspension and comes to rest before the camera moves.
+        await ticks(page, 180)
+        const pose = await page.evaluate(p => window.look(p.eye, p.target, p.fov), p)
+        // The camera eases to its pose, the ground refines round it and the exposure settles.
+        await ticks(page, 240)
+        const file = `${name}-seed${seed}-${size}-h${hour}.png`
+        await page.screenshot({ path: `${out}/${file}` })
+        const state = await page.evaluate(() => {
+          const s = window.mira, v = s.player.body.linvel(), p = s.player.object.position
+          return { level: s.game.quality.governor.level, speed: +Math.hypot(v.x, v.y, v.z).toFixed(3), buggy: [p.x, p.y, p.z].map(n => +n.toFixed(1)) }
+        })
+        const row = { file, seed, size, hour, localHour: local, profile, settings, pose, site: site ?? null, ...state, errors: errors.splice(0) }
+        report.push(row)
+        console.log(JSON.stringify(row))
+      }
+    }
+    await context.close()
+  }
+} finally {
+  await browser.close()
+  if (server) await server.close()
+}
+await writeFile(`${out}/report.json`, JSON.stringify(report, null, 1))
+console.log(`meadow-outcrop-shots: ${report.length} frames, ${report.filter(r => r.errors.length).length} with errors`)

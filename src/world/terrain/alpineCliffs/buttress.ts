@@ -4,13 +4,13 @@ import { DIP_X, DIP_Z, MAX_PIECES } from './bands'
 
 // The finest ring has a sample every 2 to 3 metres on a 60 m wide wall.
 // Coarser rings use exact subsets, so the rock cannot change phase at a LOD seam.
-const COLUMNS = 64
-const ROWS = 40
+export const COLUMNS = 64
+export const ROWS = 40
 export const CONTACT_STRIDE = COLUMNS * ROWS + 2
 const SEED = 807
 
 /** One closed, star-shaped shell. Local +Z is downhill. Y is in units of exposed height. */
-function sculpt(i: number, j: number) {
+function sculpt(i: number, j: number): ShellSample {
   const angle = i * Math.PI * 2 / COLUMNS
   const x = Math.sin(angle), z = Math.cos(angle)
   const t = (j - 8) / 32
@@ -56,7 +56,17 @@ function sculpt(i: number, j: number) {
   }
 }
 
-export function buildButtress(lod: number): THREE.BufferGeometry {
+/** One sample of a shell: a local position, the dip weight and the crack shading. */
+export interface ShellSample { x: number; y: number; z: number; tilt: number; cavity: number }
+
+export const buildButtress = (lod: number) => buildShell(lod, sculpt)
+
+/**
+ * Build a closed shell from any sculpt over the same grid. Every shell built here has the same
+ * vertex order, index buffer and attributes, so two shapes share one material, one pipeline and
+ * one contact table layout (#1033: the meadow knob in meadow.ts).
+ */
+export function buildShell(lod: number, sculpt: (i: number, j: number) => ShellSample): THREE.BufferGeometry {
   const stride = 1 << lod
   const n = COLUMNS / stride, rows = ROWS / stride
   const vertices: number[] = []
@@ -98,7 +108,7 @@ export function buildButtress(lod: number): THREE.BufferGeometry {
   geo.setAttribute('cliffCavity', new THREE.Float32BufferAttribute(cavity, 3))
   geo.setAttribute('cliffGround', new THREE.InstancedBufferAttribute(new Float32Array(MAX_PIECES * 4), 4))
   geo.setAttribute('cliffDelta', new THREE.Float32BufferAttribute(deltas, 4))
-  geo.setAttribute('cliffDip', new THREE.InstancedBufferAttribute(new Float32Array(MAX_PIECES * 2), 2))
+  geo.setAttribute('cliffDip', new THREE.InstancedBufferAttribute(new Float32Array(MAX_PIECES * 3), 3))
   geo.setAttribute('cliffTile', new THREE.InstancedBufferAttribute(new Float32Array(MAX_PIECES * 3), 3))
   geo.setAttribute('cliffMorph', new THREE.InstancedBufferAttribute(new Float32Array(MAX_PIECES * 4), 4))
   // The collision surface shares this index buffer across all sites.

@@ -508,6 +508,17 @@ export const alpineGeomorph = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
 })
 
+/**
+ * Alpine meadow outcrops as bedrock knobs (#1033): 1 draws and collides each with the knob shell on
+ * its own seat, with scree at its foot (src/world/terrain/alpineCliffs/meadow.ts). 0 keeps the cliff
+ * shell and seat older worlds were made with, so nothing a player can hit moves in them. Fresh Alpine
+ * worlds stamp it on through a world link version row.
+ */
+export const meadowKnobs = defineParam<number>({
+  id: 'terrain.meadowKnobs', label: 'Meadow outcrops as bedrock knobs (#1033)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+})
+
 /** Saved vehicles rely on the original ground. 0 keeps the stock terrain,
  * 1 and 2 retain the Ascent valleys, 3 the original Sierra and 4 its glacial basin. */
 export const alpineRelief = defineParam<number>({
