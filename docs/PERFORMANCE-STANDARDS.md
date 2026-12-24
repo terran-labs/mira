@@ -603,8 +603,9 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   finish; the game's own code stays one file because its circular imports ran in the wrong
   order when split.
 - **Few binary assets in ordinary play.** Today's exceptions are Omega's five model files in
-  section 6 and two Alpine texture packs (#762), 1.26 MiB for desktops and 477 KiB for phones. The
-  cliff models and their 504 KiB texture also ship but are never requested (section 6). The About images load only after a deliberate About entry.
+  section 6 and the biome ground packs (#762, #926): a world with a pack fetches one file on entry, at
+  most 600 KiB on phones and 1.5 MiB on desktops, the lobby fetches none, and one pack is in graphics
+  memory at a time. The cliff models and their 504 KiB texture also ship but are never requested (section 6). The About images load only after a deliberate About entry.
 
 No byte or first-frame budget is set beyond these. `tools/startup-profile.mjs` measures where
 the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling):
@@ -686,9 +687,9 @@ Enforced today, so a change need not re-prove it:
 - `tools/living-docs.mjs check`, in `tools/release.sh`: the tables in section 3 match the code.
 - `tools/build-size-check.mjs`, in `tools/release.sh` and `npm run test:tools` (settled owner
   rule, 8 December 2026, `#476`): enforces zero video/gif binaries in deployed `dist/`, total
-  deployed `dist/` (excluding `.map` and `v/`) `<= 23.5 MiB` raw and `<= 10.5 MiB` gzip
-  (raised from 21.0 and 8.2 on 20 December 2026 for the terrain texture packs and their
-  decoder, `f05390542`, #762),
+  deployed `dist/` (excluding `.map`, `v/` and biome ground packs) `<= 21.4 MiB` raw and
+  `<= 8.4 MiB` gzip, each ground pack `<= 600 KiB` for phones and `<= 1.5 MiB` for desktops with
+  the total of all packs reported and not capped (the owner, 23 December 2026, #926),
   no GLB beyond the vehicle and cliff files in section 6 (`<= 250 KiB` a vehicle file and
   `<= 1.2 MiB` together, `<= 100 KiB` a cliff file), `<= 320 KiB` for the generated share card, and `<= 250 KiB` for any
   other deployed image. Welcome/About stills stay lightweight WebP files loaded only after
