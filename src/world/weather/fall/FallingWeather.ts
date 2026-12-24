@@ -23,8 +23,8 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, abs, attribute, cameraPosition, cross, dot, float, fract, length, max, min, mix, normalize, positionGeometry,
-  renderGroup, sin, smoothstep, step, time, uniform, uv, vec3, vec4,
+  Fn, If, abs, attribute, cameraPosition, cross, dot, float, floor, fract, ivec2, length, max, min, mix, normalize, positionGeometry,
+  renderGroup, select, sin, smoothstep, step, time, uniform, uv, vec3, vec4,
 } from 'three/tsl'
 import { worldSeed } from '../../../../shared/params'
 import { recipeIdForLook } from '../../../../shared/recipes'
@@ -44,7 +44,9 @@ import { terrainSnowHeight } from '../../terrain/alpineIce'
 import type { TerrainData } from '../../terrain/generate'
 import { terrainLook } from '../../terrain/settings'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { waterFieldParams } from '../../water/localSurface'
 import { type CockpitVolume, type CutoutSubject, cockpitVolumeOf } from '../../water/vehicleCutout'
+import { FIELD_DRY, FIELD_SEA_OFFSET, waterFieldTex } from '../waterLevelMap'
 import { prevailingWindBaseHeading, prevailingWindHeading, prevailingWindStrength, weatherTime } from '../wind'
 import { type WeatherState, activeWeather, emptyWeather } from '../weatherState'
 import { type AshField, ashField, ashShare } from './ashFall'
@@ -64,6 +66,8 @@ const NEAR_SHARE = 0.45
 const PIXEL = 0.0014
 /** Longest streak, metres. */
 const STREAK_MOST = 1.6
+/** Metres over the water in which a streak fades out, so its end is no hard line, and a height under any world's water. */
+const WATER_SOFT = 0.06, NO_WATER = -1e4
 /** Seconds the fall takes to follow the weather, and the camera's speed to settle. */
 const EASE_SECONDS = 1.5, CAMERA_SECONDS = 0.08
 /** A camera that moves faster than this was carried or cut, metres a second. */
@@ -140,7 +144,7 @@ export class FallingWeather implements System {
     sky: uniform(new THREE.Vector3()),
     sun: uniform(new THREE.Vector3()),
     toLight: uniform(new THREE.Vector3(0, 1, 0)),
-    /** Nothing falls under the liquid's surface (x) or over the cloud's base (y). */
+    /** The liquid's height at the camera or the sea's, the higher (x), for `waterUnder`, and the cloud's base, over which nothing falls (y). */
     between: uniform(new THREE.Vector2(-1e9, 1e9)),
     waves: uniform(new THREE.Vector4()),
     /** Phases of the two waves, and how far it clears between them. */
@@ -220,6 +224,9 @@ export class FallingWeather implements System {
     if (wanted === this.built || wanted === this.queued) return
     // A level on its way up comes to `prepareClimb` in a moment, still covered.
     if (setting === this.setting && this.game.isApplyingQuality) return
+    // `queued` can stick: Game.prepareManualQuality leaves without calling `apply` when it is cancelled in its first
+    // two frames (the page closing, or the Diagnostics performance check stopped). This change is then not asked for
+    // again until the setting moves or the next level change comes to `prepareClimb`. The cure belongs there, not here.
     this.setting = setting; this.queued = wanted
     const veil = this.game.quality?.preparePostChange
     if (veil) veil.call(this.game.quality, 'Applying falling weather', this.adopt)
@@ -285,6 +292,28 @@ export class FallingWeather implements System {
     return amount.mul(float(1).sub(p.z.mul(float(1).sub(smoothstep(-0.6, 0.8, wave)))))
   }
 
+  /**
+   * The water's height at flat world `xz`, or `dry` where there is none: what a flake stops at. One whole-texel
+   * read of the water field (waterLevelMap.ts), the nearest 4 m cell and not the four blended, because a lake is
+   * level and only a river slopes. For the vertex stage. What it does not know:
+   *   - waves: it is the water at rest;
+   *   - lava: that is drawn solid, so what falls behind its surface is hidden by depth;
+   *   - frozen inland water: it is in no cell, so a flake can still show through see-through river ice;
+   *   - a world without the field, the labs: there the height at the camera stands for everywhere.
+   */
+  private waterUnder(xz: N, dry: N): N {
+    return Fn(() => {
+      const level = float(this.u.between.x as N).toVar()
+      If(waterFieldParams.x.greaterThan(0.5), () => {
+        const res = waterFieldParams.y
+        const cell = min(floor(fract(xz.mul(waterFieldParams.z).add(0.5)).mul(res)), res.sub(1)).toVar()
+        const said = waterFieldTex.load(ivec2(cell.x, cell.y)).x.toVar()
+        level.assign(select(said.greaterThan(FIELD_DRY / 2), said.sub(select(said.greaterThan(FIELD_SEA_OFFSET / 2), float(FIELD_SEA_OFFSET), float(0))), dry))
+      })
+      return level
+    })()
+  }
+
   /** Light a small white thing sends the lens from `view`, the way the lens looks at it. */
   private lit(view: N): N {
     const u = this.u
@@ -304,6 +333,7 @@ export class FallingWeather implements System {
     const local = fract(moved.sub(cameraPosition).div(box)).sub(0.5).mul(box).add(wander).toVar()
     const away = max(length(local), 0.001).toVar()
     const at = cameraPosition.add(local).toVar()
+    const water = this.waterUnder(at.xz, float(NO_WATER)).toVar()
     // How much of it shows: gone before the box's edge and at the lens, and only its share of a light fall.
     const show = Fn(() => {
       const out = float(0).toVar()
@@ -311,7 +341,8 @@ export class FallingWeather implements System {
       If(edge.greaterThan(0.001), () => {
         const amount = this.amountAt(at, step).mul(1.12).toVar()
         const ranked = smoothstep(kind.x, kind.x.add(0.12), amount)
-        out.assign(edge.mul(ranked).mul(step01(u.between.x, at.y)).mul(step01(at.y, u.between.y)))
+        // A streak shows while any of it can be over the water; the pixel ends it at the surface.
+        out.assign(edge.mul(ranked).mul(step01(water, at.y.add(STREAK_MOST / 2))).mul(step01(at.y, u.between.y)))
       })
       return out
     })().toVar()
@@ -334,8 +365,9 @@ export class FallingWeather implements System {
       .add(side.mul(corner.x.mul(wide).mul(2)).mul(drawn))
       .add(along.mul(corner.y.mul(wide.mul(2).add(run))).mul(drawn)).toVar()
     material.positionNode = spot
-    // Even across the quad, so what reaches the pixel is its own exact place in the vehicle's frame, with no matrix sum there.
-    const cabin = this.dry.inverse.mul(vec4(spot, 1)).xyz.toVarying('vFallCabin') as N
+    // Even across the quad, so what reaches the pixel is its own exact place in the vehicle's frame, with no matrix sum
+    // there, and its own height over the water.
+    const there = vec4(this.dry.inverse.mul(vec4(spot, 1)).xyz, spot.y.sub(water)).toVarying('vFallThere') as N
     const colour = Fn(() => {
       const light = this.lit(toLens.negate()).toVar()
       const rgb = u.colour.mul(light).toVar()
@@ -353,7 +385,7 @@ export class FallingWeather implements System {
     // A soft round, or drawn out, with no edge.
     const r = length(uv().sub(0.5)).mul(2)
     material.colorNode = colour.xyz
-    material.opacityNode = colour.w.mul(float(1).sub(smoothstep(0.08, 1, r))).mul(this.outsideCockpit(cabin))
+    material.opacityNode = colour.w.mul(float(1).sub(smoothstep(0.08, 1, r))).mul(this.outsideCockpit(there.xyz)).mul(smoothstep(0, WATER_SOFT, there.w))
     return material
   }
 
@@ -366,10 +398,12 @@ export class FallingWeather implements System {
     const local = fract(moved.sub(cameraPosition).div(box)).sub(0.5).mul(box).toVar()
     const flat = max(length(local.xz), 0.001).toVar()
     const at = cameraPosition.add(local).toVar()
+    // A curtain is too wide for one place to speak for. Over dry ground it still ends at the sea, or at the camera's own water.
+    const water = this.waterUnder(at.xz, u.between.x).toVar()
     const show = Fn(() => {
       const ring = smoothstep(20, 34, flat).mul(float(1).sub(smoothstep(54, 72, flat))).mul(float(1).sub(smoothstep(10, 24, abs(local.y))))
       // One wholly over the base or under the sea draws nothing; its fragments fade the rest, below.
-      const some = step01(at.y, u.between.y.add(26 + CURTAIN_HEAD / 3)).mul(step01(u.between.x, at.y.add(26)))
+      const some = step01(at.y, u.between.y.add(26 + CURTAIN_HEAD / 3)).mul(step01(water, at.y.add(26)))
       return ring.mul(this.amountAt(at, step)).mul(u.fall.w).mul(some)
     })().toVar()
     const toLens = vec3(local.x.div(flat).negate(), 0, local.z.div(flat).negate()).toVar()
@@ -384,7 +418,7 @@ export class FallingWeather implements System {
     const colour = vec4(u.colour.mul(this.lit(toLens.negate())), show).toVarying('vCurtain') as N
     // Two numbers of its own, then how far this part of it is over the sea and under the base.
     const height = at.y.sub(upright.y)
-    const own = vec4(kind.w, seat.w, height.sub(u.between.x), u.between.y.sub(height)).toVarying('vCurtainOwn') as N
+    const own = vec4(kind.w, seat.w, height.sub(water), u.between.y.sub(height)).toVarying('vCurtainOwn') as N
     const depth = createSoftDepthTexture()
     material.colorNode = colour.xyz
     material.opacityNode = Fn(() => {
