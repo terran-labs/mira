@@ -30,7 +30,8 @@ import type { Node } from 'three/webgpu'
 import { applyCurve } from '../../curve'
 import { stationaryHistory } from '../chainSlots'
 import { ditherThreshold } from '../conifers/coniferImpostor'
-import { plantShadowMask } from '../plantShadows'
+import { qualityBudget } from '../../../core/quality'
+import { PlantShadowReach, plantShadowMask } from '../plantShadows'
 import { SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
 import { usePlantIrradiance } from '../vegBlend'
 import {
@@ -79,6 +80,9 @@ export const TROPIC_UNIFORMS = {
   lagoonFar: makeFloatUniform(240),
   lagoonBand: makeFloatUniform(28),
 }
+
+/** Whole to 67 m at High and 76 m from Cinematic, as the drawn trees' shadows were. */
+export const TROPIC_SHADOWS = new PlantShadowReach(() => 90 * qualityBudget().detail - 14)
 
 const TROPIC_BOUNCE = vec3(1.0, 0.88, 0.56)
 const TROPIC_SSS_TINT: readonly [number, number, number] = [1.18, 1.05, 0.44]
@@ -182,7 +186,7 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   const fade = dist.sub(TROPIC_UNIFORMS.near).div(TROPIC_UNIFORMS.band).clamp()
   material.opacityNode = fade.greaterThan(ditherThreshold()).select(float(0), coverage)
 
-  material.maskShadowNode = plantShadowMask()
+  material.maskShadowNode = plantShadowMask(TROPIC_SHADOWS)
 
   material.setupLightingModel = () => new TropicBotanicalLighting(leaf, 0.09)
   ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: unknown } }).__miraSubsurface = {

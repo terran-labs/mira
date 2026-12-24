@@ -6,11 +6,11 @@
  * drawn, so dark patches of ground came and went as the camera turned or a player drove toward a
  * tree. Here every plant that casts has one caster, always the same shape, on a layer only the
  * sun's shadow cameras draw. What casts is decided by how far the plant is and whether its shadow
- * can fall in view, never by whether the plant itself is on screen. All kinds end at one distance
- * (`light.plantShadowReach`) and dissolve toward it.
+ * can fall in view, never by whether the plant itself is on screen. Shadows dissolve toward
+ * `light.plantShadowReach`, or further out for a kind whose own `PlantShadowReach` asks for it.
  *
  * A plant system registers its plants when it plants them, gives its drawn meshes no shadow, puts
- * `plantShadowMask()` on its material and calls `update` each frame.
+ * `plantShadowMask(reach)` on its material and calls `update` each frame.
  */
 import * as THREE from 'three/webgpu'
 import { length, positionWorld, uniform } from 'three/tsl'
@@ -30,17 +30,29 @@ export const plantShadowReach = defineParam({
   default: 90, min: 0, max: 250, step: 5,
 })
 /** The last share of the reach, over which shadows dissolve. */
-const FADE_SHARE = 0.35
+const FADE_SHARE = 0.25
+/** Metres a frame the reach moves when the graphics level changes, so an Auto step never drops a ring of shadows at once. */
+const GLIDE = 0.5
 const CELL = 32
 /** Numbers kept for each plant: x, y, z, yaw, girth, height, kind. */
 const STRIDE = 7
 
-/** In the shadow pass `cameraPosition` is the light's, so the dissolve measures from this eye. */
-const FADE = { eye: uniform(new THREE.Vector3()), far: uniform(1e9), band: uniform(1) }
+/** How far one plant system's shadows go. `full`: metres they stay whole to at the least, whatever the setting says. */
+export class PlantShadowReach {
+  /** In the shadow pass `cameraPosition` is the light's, so the dissolve measures from this eye. */
+  readonly eye = uniform(new THREE.Vector3())
+  readonly far = uniform(1e9)
+  readonly band = uniform(1)
+  constructor(private readonly full: () => number) {}
+  /** Where these shadows end now. */
+  get value(): number {
+    return plantShadowReach.value > 0 ? Math.max(plantShadowReach.value, this.full() / (1 - FADE_SHARE)) : 0
+  }
+}
 
 /** For `maskShadowNode`: a shadow thins out toward the reach instead of ending in a line. */
-export function plantShadowMask(): Node<'bool'> {
-  const out = length(positionWorld.sub(FADE.eye)).sub(FADE.far.sub(FADE.band)).div(FADE.band).clamp()
+export function plantShadowMask({ eye, far, band }: PlantShadowReach): Node<'bool'> {
+  const out = length(positionWorld.sub(eye)).sub(far.sub(band)).div(band).clamp()
   return out.lessThanEqual(ditherThreshold())
 }
 
@@ -65,7 +77,7 @@ export class PlantShadows {
   /** What was handed to each shadow map at the last selection. */
   readonly stats = { casters: 0, triangles: 0, draws: 0 }
 
-  constructor(private readonly parent: THREE.Object3D) {}
+  constructor(private readonly parent: THREE.Object3D, readonly reach: PlantShadowReach) {}
 
   /** A shape that casts. Every plant of the kind casts this one, whatever is drawn on screen. */
   kind(name: string, geometry: THREE.BufferGeometry, material: THREE.Material): number {
@@ -133,7 +145,8 @@ export class PlantShadows {
 
   /** Choose the casters for this camera and light. `on`: whether these plants cast at this level. `changed`: a plant moved. */
   update(camera: THREE.Camera, on = true, changed = false): void {
-    const reach = on && shadowQuality.value > 0 ? plantShadowReach.value : 0
+    const wanted = on && shadowQuality.value > 0 ? this.reach.value : 0, was = this.lastReach
+    const reach = was > 0 && wanted > 0 ? was + Math.min(GLIDE, Math.max(-GLIDE, wanted - was)) : wanted
     camera.updateMatrixWorld()
     this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     if (!changed && reach === this.lastReach && this.lastProjection.equals(this.projection)
@@ -145,9 +158,9 @@ export class PlantShadows {
     stats.casters = stats.triangles = stats.draws = 0
     for (const k of this.kinds) k.picked.length = 0
     if (reach > 0) {
-      FADE.eye.value.copy(eye)
-      FADE.far.value = reach
-      FADE.band.value = Math.max(1, reach * FADE_SHARE)
+      this.reach.eye.value.copy(eye)
+      this.reach.far.value = reach
+      this.reach.band.value = Math.max(1, reach * FADE_SHARE)
       this.frustum.setFromProjectionMatrix(this.projection, camera.coordinateSystem, camera.reversedDepth)
       const span = Math.ceil((reach + this.widest) / CELL)
       if (span * 2 + 1 >= this.cellsPerSide) for (const list of this.cells.values()) this.pick(list, eye, reach)

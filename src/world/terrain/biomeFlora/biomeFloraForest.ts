@@ -1,7 +1,9 @@
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
+import { resolvedQualityProfile } from '../../../core/quality'
 import { composeTiltedMatrix } from '../astraFloraPhysics'
 import { PlantShadows } from '../plantShadows'
+import { DESERT_SHADOWS } from './biomeFloraMaterial'
 import type { DesertFloraSite } from './desertLayout'
 import { grow, species, type Tier } from './desertSpecies'
 
@@ -61,7 +63,7 @@ export function emptyStats() {
 export class BiomeFloraForest {
   readonly stats = emptyStats()
   readonly tilts: T.Quaternion[] = []
-  /** One mid shape for each plant at every distance. */
+  /** One shape for each plant at every distance: the mid one, or the light one on phones. */
   readonly shadows: PlantShadows
   private readonly batches: Batch[][] = []
   private readonly plants: Plant[] = []
@@ -81,8 +83,9 @@ export class BiomeFloraForest {
       for (const b of set) group.add(b.mesh)
       this.batches.push(set)
     }
-    this.shadows = new PlantShadows(group)
-    const casts = variants.map(v => this.shadows.kind(v.species, v.mid, material))
+    this.shadows = new PlantShadows(group, DESERT_SHADOWS)
+    const phone = resolvedQualityProfile() === 'mobile'
+    const casts = variants.map(v => this.shadows.kind(v.species, phone ? v.far : v.mid, material))
     for (const s of sites) {
       const batches = this.batches[species.indexOf(s.species)]
       const bounds = batches[0].mesh.geometry.boundingSphere!

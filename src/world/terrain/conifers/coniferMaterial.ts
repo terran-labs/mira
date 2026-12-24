@@ -14,7 +14,8 @@ import { batchCurvePivot } from '../../curve'
 import { LEAF_TINT, SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
 import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
 import { ditherThreshold } from './coniferImpostor'
-import { plantShadowMask } from '../plantShadows'
+import { shadowQuality } from '../../sky/skyParams'
+import { PlantShadowReach, plantShadowMask } from '../plantShadows'
 
 /** Bump strength for bark relief (three's bumpMap scale on the atlas's green channel). */
 export const BARK_RELIEF = 4
@@ -29,6 +30,8 @@ export const BARK_RELIEF = 4
 export const CONIFER_FADE = {
   near: uniform(1e9), band: uniform(15), detailNear: uniform(0), detailBand: uniform(12),
 }
+/** Whole to 35, 58 and 82 m at the three shadow levels, as the drawn trees' shadows were. */
+export const CONIFER_SHADOWS = new PlantShadowReach(() => [0, 35, 58, 82][shadowQuality.value] ?? 82)
 /** 1 while drawing a forest's detail layer (per object, no pipeline of its own). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const detailLayer = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferDetail ? 1 : 0)) as Node<'float'>
@@ -71,7 +74,7 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
     const detailOut = distance.sub(CONIFER_FADE.detailNear.sub(CONIFER_FADE.detailBand)).div(CONIFER_FADE.detailBand).clamp()
     const out = toImpostor.max(detailOut.mul(detailLayer))
     material.opacityNode = out.greaterThan(ditherThreshold()).select(float(0), coverage)
-    material.maskShadowNode = plantShadowMask()
+    material.maskShadowNode = plantShadowMask(CONIFER_SHADOWS)
   } else {
     material.opacityNode = coverage
   }

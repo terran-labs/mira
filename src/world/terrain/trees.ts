@@ -25,7 +25,8 @@ import { deferTextureDispose } from '../../core/textureLifecycle'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
-import { PlantShadows, plantShadowMask } from './plantShadows'
+import { shadowQuality } from '../sky/skyParams'
+import { PlantShadowReach, PlantShadows, plantShadowMask } from './plantShadows'
 import { alpineAscentActive, alpineLandscapeEnabled } from './alpineValley'
 import { ALPINE_CROWN_RADIUS } from './alpineCanopy'
 import type { TerrainData } from './generate'
@@ -481,10 +482,13 @@ interface CanopyPatch {
 
 const nearestCanopyPatch = (a: CanopyPatch, b: CanopyPatch) => a.distance2 - b.distance2
 
+/** Whole to 50, 74 and 98 m at the three shadow levels, as the drawn patches' shadows were. */
+const PATCH_SHADOWS = new PlantShadowReach(() => 26 + 24 * shadowQuality.value)
+
 export class Trees implements System {
   private readonly group = new THREE.Group()
   /** Shadows of the canopy and bank willow patches; the per-tree conifers have their own. */
-  private readonly shadows = new PlantShadows(this.group)
+  private readonly shadows = new PlantShadows(this.group, PATCH_SHADOWS)
   private readonly shadowKinds = new Map<number, number>()
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
   private readonly material = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide })
@@ -616,7 +620,7 @@ export class Trees implements System {
       useRoughEnvironment(material)
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
       material.positionNode = landChainPosition()
-      material.maskShadowNode = plantShadowMask()
+      material.maskShadowNode = plantShadowMask(PATCH_SHADOWS)
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material, 'instance')
       this.needleMaterial = material
@@ -914,7 +918,7 @@ export class Trees implements System {
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
       usePlantIrradiance(material)
       material.positionNode = landChainPosition()
-      material.maskShadowNode = plantShadowMask()
+      material.maskShadowNode = plantShadowMask(PATCH_SHADOWS)
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material, 'instance')
       this.shrubMaterial = material

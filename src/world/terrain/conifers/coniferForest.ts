@@ -15,7 +15,7 @@ import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { retire } from '../../../core/retire'
 import { PlantShadows } from '../plantShadows'
-import { CONIFER_FADE } from './coniferMaterial'
+import { CONIFER_FADE, CONIFER_SHADOWS } from './coniferMaterial'
 import { geometryFromRaw } from './rawGeometry'
 import { CONIFER_VARIANTS, growVariant } from './coniferVariants'
 import { takePreparedVariants } from './coniferPrep'
@@ -121,7 +121,7 @@ export interface ConiferView {
 export class ConiferForest {
   readonly group = new THREE.Group()
   /** The trees' shadows, from the base crown at every level. */
-  readonly shadows = new PlantShadows(this.group)
+  readonly shadows = new PlantShadows(this.group, CONIFER_SHADOWS)
   private readonly data: Float32Array
   private readonly count: number
   private readonly variants: Built[]

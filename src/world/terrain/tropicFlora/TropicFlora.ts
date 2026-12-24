@@ -24,6 +24,7 @@ import {
   createTropicAtlasTexture,
   createTropicLandMaterial,
   createTropicLagoonMaterial,
+  TROPIC_SHADOWS,
   TROPIC_UNIFORMS,
 } from './tropicMaterial'
 import { grow, species } from './tropicSpecies'
@@ -50,7 +51,7 @@ export class TropicFlora implements System {
   readonly group = new THREE.Group()
   private readonly warmGroup = new THREE.Group()
   /** The canopy's shadows. The lagoon plants float too low to throw one. */
-  private readonly shadows = new PlantShadows(this.group)
+  private readonly shadows = new PlantShadows(this.group, TROPIC_SHADOWS)
   private readonly physics: AstraFloraPhysics
   private atlas?: ReturnType<typeof createTropicAtlasTexture>
   private materials: THREE.Material[] = []

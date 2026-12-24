@@ -17,7 +17,7 @@ import { PlantShadows } from '../plantShadows'
 import type { HeightSampler } from '../sampler'
 import { usePlantIrradiance } from '../vegBlend'
 import { createGlacialFloraAtlas, type GlacialAtlasResult } from './glacialAtlas'
-import { createGlacialFloraMaterial } from './glacialMaterial'
+import { createGlacialFloraMaterial, GLACIAL_SHADOWS } from './glacialMaterial'
 import { isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
 import { species, buildGlacialVariants, type BuiltGlacialVariant } from './glacialSpecies'
 
@@ -50,7 +50,7 @@ export class GlacialFlora implements System {
   readonly group = new THREE.Group()
   private readonly warmGroup = new THREE.Group()
   /** One mid shape for each plant at every distance. */
-  private readonly shadows = new PlantShadows(this.group)
+  private readonly shadows = new PlantShadows(this.group, GLACIAL_SHADOWS)
   private readonly physics: AstraFloraPhysics
   private rendererFn: (() => THREE.WebGPURenderer | null | undefined) | null = null
   private drawDistance = 1400
@@ -287,7 +287,9 @@ export class GlacialFlora implements System {
     const sunroseShape = cachedAstraChainShape('glacial:sunrose', variants[1].mid)
     const chimesShape = cachedAstraChainShape('glacial:chimes', variants[2].mid)
     this.tilts = new Array(count)
-    for (const v of variants) this.shadows.kind(v.kind, v.mid, material)
+    // Phones cast the light shape at every distance; the mid one would cost them up to three times the triangles.
+    const phone = resolvedQualityProfile() === 'mobile'
+    for (const v of variants) this.shadows.kind(v.kind, phone ? v.far : v.mid, material)
 
     for (let i = 0; i < count; i++) {
       const p = this.placed[i],

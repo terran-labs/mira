@@ -9,7 +9,7 @@ import { ARCHIPELAGO_LOOK } from './archipelagoCascades'
 import { nearEnclosurePlan } from './caves/enclosurePlan'
 import { lavaSurfaceAt } from './lava'
 import { rng, subSeed } from './noise'
-import { PlantShadows, plantShadowMask } from './plantShadows'
+import { PlantShadowReach, PlantShadows, plantShadowMask } from './plantShadows'
 import { distanceToPolyline } from './raster'
 import type { HeightSampler } from './sampler'
 import { sampleGrid } from './surface'
@@ -134,13 +134,16 @@ export function fernSites(ground: HeightSampler): FernSite[][] {
 
 interface Stand { x: number; z: number; meshes: [THREE.InstancedMesh, THREE.InstancedMesh] }
 
+/** Whole to where the near fronds end, as their own shadows were. */
+const FERN_SHADOWS = new PlantShadowReach(() => 95)
+
 /** Two discrete frond meshes, each instanced once per cascade bank stand and warmed under the entry veil. */
 export class ArchipelagoFerns implements System {
   private readonly group = new THREE.Group()
   private geometry?: readonly [THREE.BufferGeometry, THREE.BufferGeometry]
   private material?: THREE.MeshStandardNodeMaterial
   private readonly stands: Stand[] = []
-  private readonly shadows = new PlantShadows(this.group)
+  private readonly shadows = new PlantShadows(this.group, FERN_SHADOWS)
   /** Ferns on soft springs (issue 710): a drag on what drives through them, by their size. */
   private springs?: SpringFlora
   private chain?: ChainShape
@@ -196,7 +199,7 @@ export class ArchipelagoFerns implements System {
       // Fronds are laid down under a hull, as grass is, instead of standing in its bodywork (issue 710).
       this.material.positionNode = landPartingPosition('press')
       Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
-      this.material.maskShadowNode = plantShadowMask()
+      this.material.maskShadowNode = plantShadowMask(FERN_SHADOWS)
       applyCurve(this.material)
     } else if (mobile) {
       this.material.userData.leanFog = 'fx'

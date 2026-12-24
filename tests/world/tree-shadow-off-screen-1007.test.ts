@@ -39,7 +39,6 @@ interface Inside {
 interface Bed { shadows: PlantShadows; group: THREE.Object3D; size: number; step(): void; dispose(): void }
 
 const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 4000)
-const REACH = 90
 const saved = { profile: qualityProfile.value, shadows: shadowQuality.value, reach: plantShadowReach.value }
 let world: RAPIER.World
 
@@ -105,7 +104,7 @@ beforeAll(async () => {
   await initPhysics()
   world = new RAPIER.World({ x: 0, y: -22, z: 0 })
   params.set(qualityProfile.def.id, 2)
-  params.set(plantShadowReach.def.id, REACH)
+  params.set(plantShadowReach.def.id, 90)
 })
 afterAll(() => {
   params.set(qualityProfile.def.id, saved.profile)
@@ -123,6 +122,7 @@ describe.each(Object.keys(BEDS))('shadows of %s (#1007)', name => {
       const { numbers: d, kinds } = bed.shadows as unknown as Inside
       const sphere = new THREE.Sphere(), frustum = new THREE.Frustum(), m = new THREE.Matrix4()
       let tried = 0
+      const reach = bed.shadows.reach.value
       for (let k = 0; k < kinds.length; k++) {
         const kind = kinds[k]
         if (!kind.count) continue
@@ -161,10 +161,10 @@ describe.each(Object.keys(BEDS))('shadows of %s (#1007)', name => {
         expect(casts(eye, ahead, [1, 0.25, 0]), `${kind.name}: shadow falls out of view`).toBe(false)
 
         // Driving up to it, through every change of level on the way.
-        for (let away = REACH - 1; away > 3; away -= 1.5) {
+        for (let away = reach - 1; away > 3; away -= 1.5) {
           expect(casts([x, middle, z + away], [x, middle, z], [0.3, 1, 0]), `${kind.name} at ${away} m`).toBe(true)
         }
-        expect(casts([x, middle, z + REACH + radius + 5], [x, middle, z], [0.3, 1, 0]), `${kind.name}: past the reach`).toBe(false)
+        expect(casts([x, middle, z + reach + radius + 5], [x, middle, z], [0.3, 1, 0]), `${kind.name}: past the reach`).toBe(false)
         params.set(shadowQuality.def.id, 0)
         expect(casts([x, middle, z + 20], [x, middle, z], [0.3, 1, 0]), `${kind.name}: shadows off`).toBe(false)
         params.set(shadowQuality.def.id, 2)
