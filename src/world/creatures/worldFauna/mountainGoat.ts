@@ -163,15 +163,22 @@ function goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuil
     [.122, -.084, .071, .059], [.167, -.128, .056, .048], [.199, -.158, .049, .047],
     [.218, -.173, .037, .043], [.232, -.185, .018, .029],
   ].map(([x, h, r, w]) => [.64 + size * (x + (muzzle - 1) * Math.max(0, x - .055)),
-    y + .165 + size * (h - (muzzle - 1) * .154 * smooth(x, .055, .19)), 0, size * r, size * w])
-  body.loft([
+    y + .165 + size * (h - (muzzle - 1) * .154 * smooth(x, .055, .19)), 0, size * r * (1 + .25 * smooth(x, .02, .14)), size * w])
+  const sections = [
     [-.565, .711, 0, .035, .035], [-.547, .715, 0, .118, .104], [-.495, .719, 0, .198, .158],
     [-.394, .718, 0, .238, .195], [-.276, .729, 0, .23, .191], [-.16, .729, 0, .229, .184],
     [-.047, .728 + .14 * hump, 0, .247 + .15 * hump, .188], [.068, .723 + .34 * hump, 0, .265 + .36 * hump, .199],
     [.194, .72 + .5 * hump, 0, .272 + .5 * hump, .196], [.316, .72 + .46 * hump, 0, .264 + .5 * hump, .185],
-    [.397, y - .039, 0, .281 + .19 * hump, .172], [.46, y + .01, 0, .255, .159],
-    [.509, y + .068, 0, .202, .141], [.552, y + .126, 0, .15, .119], ...skull,
-  ], (p, h, f, t) => {
+    [.397, y - .040, 0, .27 + .24 * hump, .172], [.46, y - .012, 0, .267, .159],
+    [.509, y + .028, 0, .225, .141], [.552, y + .086, 0, .17, .119], ...skull,
+  ]
+  // Keep the sections upright where the throat sweeps up to the poll.
+  const centre = new THREE.CatmullRomCurve3(sections.map(([x, y]) => V(x, y)), false, 'catmullrom')
+  const station = V(0, 0)
+  body.loft(sections.map(([x, , , h, w]) => [x, 0, 0, h, w]), (p, h, f, t) => {
+    centre.getPoint(t, station)
+    p.x = station.x
+    p.y += station.y
     const x = (p.x - .64) / size, v = (p.y - y - .165) / size
     const orbit = ((x - .047) / .04) ** 2 + ((v - .002) / .036) ** 2
     const cheek = mix(mix(wool, ivory, smooth(h, .1, .96)), oat, .68 * (1 - smooth(h, -.88, -.02)))
