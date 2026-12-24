@@ -55,6 +55,7 @@ import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, airglowTint, atmoLive, atmoSunPat
 import { atmoShade, setAtmoShadeMaps, shaftSkyFloorAt, spaceSunCrisp, writeAtmoLut, writeAtmoSunLut } from './sky/atmoNodes'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
+import { marchSetting } from '../fx/post/cloudHandover'
 import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudStarlight, postCloudWeather } from '../fx/post/params'
 import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, deckThickness, nightAmbientShare, sierraCloudSheets, strataFor, type CloudPalette, type CloudSky } from '../fx/post/cloudLook'
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyShaftCloudShade, skyShaftSkyFloor, skyShaftSkyFloorLow, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightSunrise, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
@@ -900,6 +901,10 @@ export function createEnvironment(
   /** The post chain is drawing some volumetric cloud. */
   let volumetricClouds = false
   let cloudVolumeShare = 1, fairDomeShare = 0
+  /** The last cloud shadow setting above 0, for the handover below the march (#954). */
+  let heldCloudShadows = 0
+  /** sky.limbShafts as last seen with the march at full share, with the dome alone, and on the last frame (#954). */
+  let limbWithMarch = 0, limbWithDome = 0, lastLimbShafts = 0
   const cloudShadowFrame: CloudShadowFrame = {
     setting: 0, lightY: 1, light: { x: 0, y: 1, z: 0 }, cover: 0, planetCover: 0, atmosphere: 0, matchesClouds: false,
     base: 300, thickness: 160, worldSize: 2048, cells: 17, driftX: 0, driftZ: 0, speed: 0, weatherAmount: 1, weatherTexture: null,
@@ -937,7 +942,11 @@ export function createEnvironment(
     const f = cloudShadowFrame, look = clouds.look ?? 2, strata = strataFor(look, clouds.atmosphere)
     // Fair Alpine keeps its 3D volumetric deck at every altitude (#800): never suppress deck shadows.
     const lowDeckShare = cloudVolumeShare
-    f.setting = weatherCloudShadows.value * lowDeckShare
+    // #954: a step below the march takes weather.cloudShadows to 0 on the step frame. While the march is
+    // still drawn (the level no longer asks for it: it is fading out), its shadow fades with it instead.
+    if (weatherCloudShadows.value > 0) heldCloudShadows = weatherCloudShadows.value
+    const marchLeaving = volumetricClouds && postClouds.value <= 0
+    f.setting = (marchLeaving ? heldCloudShadows : weatherCloudShadows.value) * lowDeckShare
     if (atmoShade.strength > 0) atmoShade.cloud = Math.max(0, Math.min(1, P.cloudCoverage.value * 2.5)) * lowDeckShare
     f.lightY = lightDirection.y
     f.handover = skyStarlightNight.value > 0 && moonAmount(sunDirection.y) > 0 ? 0 : lightHandover(sunDirection.y)
@@ -1138,7 +1147,7 @@ export function createEnvironment(
     cloudSky.glacialSheets = 0
     fairDomeShare = 0
     sky.cloudGlacialDaylight.value = cloudSky.glacialDaylight
-    sky.cloudGlacialSheets.value = volumetricClouds
+    sky.cloudGlacialSheets.value = volumetricClouds && cloudVolumeShare >= 1
       ? 0
       : sierraCloudSheets(cloudSky.glacialDaylight, clouds.coverage, clouds.density, storminess.value)
     const worldLowest = worldData?.heights ? lowestHeight(worldData.heights) : 0
@@ -1200,7 +1209,27 @@ export function createEnvironment(
     // Orbital Sky Phase 2 (issue 387). Shafts in the planet's air: the sky's march reads the land's
     // shadow and the weather map (atmoNodes.ts). Only with the planet's air and the sun up, and
     // only where the level gives it a strength: off, nothing is swept and the march skips it.
-    const shafts = planetary && atmo.air > 0 && sun[1] > 0.004 ? Math.max(0, Math.min(1, skyLimbShafts.value)) * Math.min(1, sun[1] / 0.03) : 0
+    // #954: the level row turns sky.limbShafts on and off at the same step as the march, on the step frame.
+    // Across that step the shafts follow the march's share instead: down from the leaving level's strength
+    // between the strength the level with the march has and the strength the level without it has. On an
+    // Auto drop the sky keeps its shaft code (AlienSkyMesh latchedLimbShafts), so this is one strength and
+    // builds nothing.
+    const liveLimb = Math.max(0, Math.min(1, skyLimbShafts.value))
+    const marchWanted = postClouds.value > 0
+    let limb = liveLimb
+    if (volumetricClouds && cloudVolumeShare < 1) {
+      const above = marchWanted ? liveLimb : limbWithMarch, below = marchWanted ? limbWithDome : liveLimb
+      limb = below + (above - below) * cloudVolumeShare
+    } else if (volumetricClouds) {
+      // The frame of a step down: the level no longer asks for the march and the fade has not begun.
+      if (marchWanted) limbWithMarch = liveLimb
+      else limb = limbWithMarch
+    }
+    // The frame the level turns them on, the post chain has not yet said whether the march will fade in.
+    else if (liveLimb > lastLimbShafts) limb = lastLimbShafts
+    else limbWithDome = liveLimb
+    lastLimbShafts = liveLimb
+    const shafts = planetary && atmo.air > 0 && sun[1] > 0.004 ? limb * Math.min(1, sun[1] / 0.03) : 0
     atmoShade.strength = shafts
     atmoShade.skyFloor = shaftSkyFloorAt(sun[1], skyShaftSkyFloor.value, skyShaftSkyFloorLow.value)
     atmoShade.cloudMost = Math.max(0, Math.min(1, skyShaftCloudShade.value))
@@ -1312,7 +1341,7 @@ export function createEnvironment(
       const halo = iceHaloWeight(sun[1])
       const cold = lookIdx === 2 || lookIdx === 4
       const cirrus = halo > 0 && !cold && volumetricClouds && postCloudLook.value > 0 && clouds.coverage > 0 && clouds.density > 0
-        ? strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, postClouds.value)
+        ? strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, marchSetting(postClouds))
         : 0
       optics.set(airVis, twilightOpticsWeight(sun[1]), halo * (cold ? 1 : Math.min(1, cirrus)) * sunDogGate, nightVis)
     } else optics.set(0, 0, 0, 0)
@@ -1326,7 +1355,7 @@ export function createEnvironment(
       const cold = freezingAir(Number(snowLineParam?.value ?? 2), game.camera.position.y / summit)
       // Cirrus is ice cloud: it rings the sun on any world with air, cold or not, when a Sun Dog window is active (#671).
       const cirrusIce = air > 0 && volumetricClouds && postCloudLook.value > 0 && clouds.coverage > 0 && clouds.density > 0
-        ? Math.min(1, strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, postClouds.value))
+        ? Math.min(1, strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, marchSetting(postClouds)))
         : 0
       const rawIce = Math.max(cold, cirrusIce)
       const si = sunAirInput
@@ -2066,7 +2095,8 @@ export function createEnvironment(
     setVolumetricCloudsActive(active, volumeShare = Number(active)) {
       sky.cloudLayerVisible = !active
       sky.cloudDomeBlend = 1 - volumeShare
-      sky.cloudGlacialSheets.value = active
+      // #954: the dome's sheets belong to the dome's clouds, so they show whenever the dome has a share.
+      sky.cloudGlacialSheets.value = active && volumeShare >= 1
         ? 0
         : sierraCloudSheets(cloudSky.glacialDaylight ?? 0, clouds.coverage, clouds.density, storminess.value)
       const nextShare = active ? volumeShare : 1

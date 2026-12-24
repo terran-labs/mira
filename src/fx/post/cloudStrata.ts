@@ -35,6 +35,7 @@ import {
 } from 'three/tsl'
 import { cloudMarchJitter } from './cloudTemporal'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudVisibilityNode } from './cloudOrbit'
+import { marchSetting } from './cloudHandover'
 import { curveFactor } from '../../world/curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
 import { drawnSunHeight, placeLight, terminatorOn } from '../../world/sky/terminatorNodes'
@@ -301,7 +302,7 @@ export function cloudDepthUV(at: N, size: N, depth: N, smoothing: N): N {
  * not cancel exactly, and what is left alternates from one pixel to the next, which this removes.
  */
 export function filterCloudVolume(volume: N, depth: N, projInv: N, scale: number, kernel: 'box' | 'cross' = 'box', reduced = false): N {
-  const smoothing = reduced ? uniform(0).onRenderUpdate(() => postCloudUpsample.value) : null
+  const smoothing = reduced ? uniform(0).onRenderUpdate(() => marchSetting(postCloudUpsample)) : null
   const target = rtt(Fn(() => {
     const p = uv()
     const texel = vec2(1).div(vec2(volume.size())).toVar()
@@ -462,7 +463,7 @@ export function cloudVolumeStrata(
       s.warp = warpTiles(tiles, s.breakup)
     }
     weatherNode.value = clouds.weatherMap?.texture ?? neutralWeatherTexture()
-    const postCloudVal = postClouds.value
+    const postCloudVal = marchSetting(postClouds)
     const atmoCap = Math.min(1, clouds.atmosphere)
     s.planetCover = clouds.coverage
     s.cover = Math.min(1, clouds.coverage * s.strata.cumulus)
@@ -749,8 +750,8 @@ export function cloudVolumeStrata(
   const atlasMoistScale = frameNumber(f => f.atlasMoistScale)
   const under2 = frameVec(f => f.under2)
   const detailAmount = live(() => Math.max(0, Math.min(1, postCloudDetail.value)))
-  const footprint = live(() => options.reduced ? postCloudDetailFootprint.value : 0)
-  const smoothing = options.reduced ? live(() => postCloudUpsample.value) : null
+  const footprint = live(() => options.reduced ? marchSetting(postCloudDetailFootprint) : 0)
+  const smoothing = options.reduced ? live(() => marchSetting(postCloudUpsample)) : null
   const weatherAmount = live(() => Math.max(0, Math.min(1, postCloudWeather.value)))
   const octave = live(() => octaveShare(postCloudMultiScatter.value))
   const evShape = evolve.mul(0.004)
