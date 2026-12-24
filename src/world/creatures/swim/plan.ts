@@ -53,14 +53,15 @@ export interface SwimPath {
  * Build a closed path from vertices and the speed (m/s) of the stretch leaving each one. A
  * circuit that goes round the world closes on the first vertex one tile on: `shift` is that step.
  */
-export function closedPath(points: readonly number[], speeds: readonly number[], shiftX = 0, shiftZ = 0): SwimPath {
+export function closedPath(points: readonly number[], speeds: readonly number[], shiftX = 0, shiftZ = 0, waits?: readonly number[]): SwimPath {
   const n = points.length / 2
   const xz = Float64Array.from(points)
   const at = new Float64Array(n + 1)
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n, wrap = i + 1 === n ? 1 : 0
     const dx = points[j * 2] + wrap * shiftX - points[i * 2], dz = points[j * 2 + 1] + wrap * shiftZ - points[i * 2 + 1]
-    at[i + 1] = at[i] + Math.sqrt(dx * dx + dz * dz) / Math.max(0.05, speeds[i])
+    // A wait is time spent on a stretch beyond what its length takes: a pause at a vertex.
+    at[i + 1] = at[i] + Math.sqrt(dx * dx + dz * dz) / Math.max(0.05, speeds[i]) + (waits?.[i] ?? 0)
   }
   return { xz, at, period: at[n], shiftX, shiftZ }
 }
@@ -148,6 +149,8 @@ export interface PodOptions {
   /** Leaps per member per circuit, and spy-hops per member per circuit. */
   leaps: number
   spyHops: number
+  /** Seconds the pod settles on the bed at each stop, part way round its milling; 0 for none. */
+  restFor?: number
 }
 
 export interface PodMember {
@@ -191,6 +194,8 @@ export interface PodPlan {
   path: SwimPath
   /** True on stretches where the pod mills round a stop, per path vertex. */
   milling: Uint8Array
+  /** True on the stretch that is a rest on the bed, per path vertex. */
+  resting: Uint8Array
   members: PodMember[]
   /** Sorted by start. */
   events: PodEvent[]
@@ -204,7 +209,7 @@ export const EMPTY_PATH: SwimPath = { xz: new Float64Array(0), at: new Float64Ar
 /** A pod that is nowhere: what a sea with no room for one gets. */
 export function emptyPod(sea: Pick<SwimSea, 'seed' | 'size' | 'sea'>, options: PodOptions): PodPlan {
   return {
-    seed: sea.seed, size: sea.size, sea: sea.sea, options, path: EMPTY_PATH, milling: new Uint8Array(0),
+    seed: sea.seed, size: sea.size, sea: sea.sea, options, path: EMPTY_PATH, milling: new Uint8Array(0), resting: new Uint8Array(0),
     members: [], events: [], stops: [], grid: { cell: 32, n: 0, depth: new Float32Array(0), safe: new Uint8Array(0) },
   }
 }
@@ -244,7 +249,8 @@ export function planPod(sea: SwimSea, options: PodOptions): PodPlan {
   }
 
   // One closed circuit: mill an octagon at each stop, then travel to the next.
-  const points: number[] = [], speeds: number[] = [], milling: number[] = []
+  const points: number[] = [], speeds: number[] = [], milling: number[] = [], resting: number[] = [], waits: number[] = []
+  const restFor = options.restFor ?? 0
   let ox = 0, oz = 0
   const stopVertex: number[] = []
   for (let k = 0; k < stops.length; k++) {
@@ -258,6 +264,14 @@ export function planPod(sea: SwimSea, options: PodOptions): PodPlan {
       points.push(here[0] + ox + cx * r, here[1] + oz + cz * r)
       speeds.push(v < 8 ? options.mill : options.cruise)
       milling.push(v < 8 ? 1 : 0)
+      resting.push(0); waits.push(0)
+      if (restFor > 0 && v === 4) {
+        // Half way round, settle: the same point again, with the rest as the wait between the two.
+        resting[resting.length - 1] = 1; waits[waits.length - 1] = restFor
+        speeds[speeds.length - 1] = options.mill
+        points.push(here[0] + ox + cx * r, here[1] + oz + cz * r)
+        speeds.push(options.mill); milling.push(1); resting.push(0); waits.push(0)
+      }
     }
     const next = stops[(k + 1) % stops.length]
     if (stops.length > 1) {
@@ -267,14 +281,14 @@ export function planPod(sea: SwimSea, options: PodOptions): PodPlan {
       for (let v = 0; v + 1 < route.length / 2; v++) {
         points.push(route[v * 2] + ox, route[v * 2 + 1] + oz)
         speeds.push(options.cruise)
-        milling.push(0)
+        milling.push(0); resting.push(0); waits.push(0)
       }
       const ex = route[route.length - 2] + ox, ez = route[route.length - 1] + oz
       ox = ex - next[0]; oz = ez - next[1]
     }
   }
   // A circuit that goes round the world ends one tile from where it began: carry that shift.
-  const path = closedPath(points, speeds, ox, oz)
+  const path = closedPath(points, speeds, ox, oz, waits)
   if (!(path.period > 0)) return empty()
 
   const members: PodMember[] = []
@@ -318,7 +332,7 @@ export function planPod(sea: SwimSea, options: PodOptions): PodPlan {
   }
   events.sort((a, b) => a.start - b.start || a.member - b.member)
   return {
-    seed, size: sea.size, sea: sea.sea, options, path, milling: Uint8Array.from(milling), members, events,
+    seed, size: sea.size, sea: sea.sea, options, path, milling: Uint8Array.from(milling), resting: Uint8Array.from(resting), members, events,
     stops: stops.map(([x, z]) => ({ x, z })), grid,
   }
 }

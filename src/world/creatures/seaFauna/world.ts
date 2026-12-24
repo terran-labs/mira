@@ -36,10 +36,12 @@ export const TURTLES = 4
  * Green sea turtles: slow glides and long dives. A real active dive runs about three minutes
  * and ends in a bout of several breaths; the dive is kept to two and a half minutes so a
  * player who waits sees one come up, and the bout is long enough for three lifts of the head.
+ * At each stop it settles on the bed beside the reef for a while, as a resting turtle does,
+ * and takes no breath until it lifts off again.
  */
 export const TURTLE_ROUND: PodOptions = {
   stream: 10, members: 1, minDepth: 5, cruise: 0.9, mill: 0.32, stops: 3,
-  breathEvery: 150, breathFor: 10, cruiseDepth: 4.5, leaps: 0, spyHops: 0,
+  breathEvery: 150, breathFor: 10, cruiseDepth: 4.5, leaps: 0, spyHops: 0, restFor: 75,
 }
 
 /** The three reef schools, in the modeller's species order (models/reefFish.ts). */

@@ -72,16 +72,18 @@ export interface TurtleLook {
  * strokes it glides. At the surface it stretches its neck up for each breath of a bout.
  */
 export function poseTurtle(root: THREE.Object3D, j: TurtleJoints, pose: SwimPose, member: PodMember, t: number, x: number, z: number, look: TurtleLook): void {
-  placeRoot(root, pose, x, z, pose.pitch * 0.8 + 0.18 * pose.breath, pose.roll * 0.6)
+  placeRoot(root, pose, x, z, (pose.pitch * 0.8 + 0.18 * pose.breath) * (1 - pose.rest), pose.roll * 0.6 * (1 - pose.rest))
   // A few strokes, then a glide: the stroke's strength comes and goes on a slower rhythm.
   const rate = member.beat * 0.27
   const w = TAU * (member.sway + rate * t)
   const glide = 0.5 + 0.5 * Math.sin(TAU * (member.sway * 3 + rate * 0.21 * t))
-  const a = clamp01(0.25 + pose.speed / 1.1) * (0.3 + 0.7 * glide) * (1 - 0.6 * pose.breath)
+  // Settled on the bed, the flippers are still and laid back along the shell.
+  const a = clamp01(0.25 + pose.speed / 1.1) * (0.3 + 0.7 * glide) * (1 - 0.6 * pose.breath) * (1 - pose.rest)
   const flap = 0.85 * a * Math.sin(w), sweep = 0.5 * a * Math.cos(w), trail = 0.45 * a * Math.sin(w - 0.9)
   // The left blade runs to -Z: its tip goes down on a negative roll, back on a positive yaw.
-  j.foreL.rotation.set(-flap, sweep + 0.12, 0)
-  j.foreR.rotation.set(flap, -sweep - 0.12, 0)
+  const fold = 0.55 * pose.rest
+  j.foreL.rotation.set(-flap, sweep + 0.12 + fold, 0)
+  j.foreR.rotation.set(flap, -sweep - 0.12 - fold, 0)
   j.foreBladeL.rotation.set(-trail, 0.2 * a, 0)
   j.foreBladeR.rotation.set(trail, -0.2 * a, 0)
   const rudder = pose.roll * 0.6

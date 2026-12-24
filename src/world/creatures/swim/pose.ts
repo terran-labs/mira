@@ -12,7 +12,7 @@
  */
 import { pathAt, pathVertexAt, type Dweller, type PodEvent, type PodPlan, type School, type SwimPath, type SwimSea } from './plan'
 
-export type SwimMood = 'travelling' | 'milling' | 'breathing' | 'leaping' | 'spyhop' | 'schooling' | 'home' | 'outing'
+export type SwimMood = 'travelling' | 'milling' | 'resting' | 'breathing' | 'leaping' | 'spyhop' | 'schooling' | 'home' | 'outing'
 
 export interface SwimPose {
   x: number
@@ -39,11 +39,13 @@ export interface SwimPose {
   upright: number
   /** 0 to 1: away from the den (bottom dwellers). */
   away: number
+  /** 0 to 1: settled on the bed for a rest. */
+  rest: number
   mood: SwimMood
 }
 
 export function newSwimPose(): SwimPose {
-  return { x: 0, y: 0, z: 0, hx: 1, hz: 0, yaw: 0, pitch: 0, roll: 0, speed: 0, breath: 0, air: 0, spin: 0, upright: 0, away: 0, mood: 'travelling' }
+  return { x: 0, y: 0, z: 0, hx: 1, hz: 0, yaw: 0, pitch: 0, roll: 0, speed: 0, breath: 0, air: 0, spin: 0, upright: 0, away: 0, rest: 0, mood: 'travelling' }
 }
 
 const TAU = Math.PI * 2
@@ -92,7 +94,12 @@ export function podPassAt(plan: PodPlan, t: number): { from: number; to: number;
   return null
 }
 
-interface Spot { x: number; y: number; z: number; breath: number; air: number; spin: number; upright: number; mood: SwimMood }
+interface Spot { x: number; y: number; z: number; hx: number; hz: number; breath: number; air: number; spin: number; upright: number; rest: number; mood: SwimMood }
+
+/** Seconds an animal takes to sink onto the bed for a rest, and to lift off it. */
+export const REST_EASE = 9
+/** How far above the bed a resting body's centre lies. */
+export const REST_CLEAR = 0.3
 const centre = { x: 0, z: 0 }, ahead = { x: 0, z: 0 }, held = { x: 0, z: 0 }
 
 /** Where the pod's middle is at `t`, corners rounded. */
@@ -109,12 +116,33 @@ function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): 
   let hx = ahead.x - centre.x, hz = ahead.z - centre.z
   const hl = Math.hypot(hx, hz)
   if (hl > 1e-6) { hx /= hl; hz /= hl } else { hx = 1; hz = 0 }
-  const sway = Math.sin(TAU * (member.sway + member.swayRate * t))
-  const right = member.right + 0.5 * sway, back = member.back + 0.4 * Math.cos(TAU * (member.sway + member.swayRate * 0.7 * t))
+  const vertex = pathVertexAt(plan.path, t)
+  // A rest: how settled it is, by how long it has been on the bed and how long it has left.
+  let rest = 0
+  if (plan.resting[vertex] === 1) {
+    const from = plan.path.at[vertex], to = plan.path.at[vertex + 1]
+    rest = smooth((tc - from) / REST_EASE) * smooth((to - tc) / REST_EASE)
+    // The path stands still here, so the heading comes from the plan: the way it arrived,
+    // turning over the rest to the way it will leave. Both meet the moving heading at the ends.
+    const xz = plan.path.xz, i = vertex * 2
+    let ax = xz[i] - xz[i - 2], az = xz[i + 1] - xz[i - 1]
+    let bx = xz[i + 4] - xz[i + 2], bz = xz[i + 5] - xz[i + 3]
+    const al = Math.hypot(ax, az), bl = Math.hypot(bx, bz)
+    if (al > 1e-6 && bl > 1e-6) {
+      ax /= al; az /= al; bx /= bl; bz /= bl
+      const w = smooth((tc - from) / (to - from))
+      const mx = ax + (bx - ax) * w, mz = az + (bz - az) * w, ml = Math.hypot(mx, mz)
+      if (ml > 1e-6) { hx = mx / ml; hz = mz / ml }
+    }
+  }
+  out.hx = hx; out.hz = hz
+  // A settled animal lies still: the drift within the pod dies away with the rest.
+  const sway = Math.sin(TAU * (member.sway + member.swayRate * t)) * (1 - rest)
+  const right = member.right + 0.5 * sway, back = member.back + 0.4 * Math.cos(TAU * (member.sway + member.swayRate * 0.7 * t)) * (1 - rest)
   // Right of a heading (hx, hz) is (-hz, hx) with +X forward and +Z to the right at zero yaw.
   let x = centre.x - hx * back - hz * right
   let z = centre.z - hz * back + hx * right
-  const milling = plan.milling[pathVertexAt(plan.path, t)] === 1
+  const milling = plan.milling[vertex] === 1
   let mood: SwimMood = milling ? 'milling' : 'travelling'
 
   const top = sea.sea - SURFACE_CLEAR
@@ -123,14 +151,15 @@ function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): 
   const beat = t - member.breathLag
   const phase = beat - Math.floor(beat / o.breathEvery) * o.breathEvery
   let breath = 0
-  if (phase < o.breathFor) {
+  // No breath is taken from the bed: a resting dive is a long one, and it surfaces after.
+  if (phase < o.breathFor && !(rest > 0)) {
     const s = Math.sin(Math.PI * phase / o.breathFor)
     breath = s * s
     y += (top - y) * breath
     if (breath > 0.5) mood = 'breathing'
   }
   let air = 0, spin = 0, upright = 0
-  const e = podEventAt(plan, m, tc)
+  const e = rest > 0 ? null : podEventAt(plan, m, tc)
   if (e) {
     const u = (tc - e.start) / e.duration
     // A spy-hop needs the pod idling: under way, the same slot is a leap instead.
@@ -159,12 +188,16 @@ function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): 
   // Never below the bed. Only a leap or a head out to look is allowed above the surface line.
   const depth = sea.oceanDepthAt(x, z)
   const floor = Math.min(top, sea.sea - depth + FLOOR_CLEAR)
-  if (y < floor) y = floor
+  if (rest > 0) {
+    y += (Math.min(top, sea.sea - depth + REST_CLEAR) - y) * rest
+    if (rest > 0.5) mood = 'resting'
+  } else if (y < floor) y = floor
   if (y > top && !(air > 0) && !(upright > 0)) y = top
+  out.rest = rest
   out.x = x; out.y = y; out.z = z; out.breath = breath; out.air = air; out.spin = spin; out.upright = upright; out.mood = mood
 }
 
-const s0: Spot = { x: 0, y: 0, z: 0, breath: 0, air: 0, spin: 0, upright: 0, mood: 'travelling' }
+const s0: Spot = { x: 0, y: 0, z: 0, hx: 1, hz: 0, breath: 0, air: 0, spin: 0, upright: 0, rest: 0, mood: 'travelling' }
 const s1: Spot = { ...s0 }, s2: Spot = { ...s0 }
 const STEP = 0.12
 
@@ -190,8 +223,16 @@ export function podPose(plan: PodPlan, sea: SwimSea, m: number, t: number, pose:
   podSpot(plan, sea, m, t + STEP, s2)
   podSpot(plan, sea, m, t, s1)
   pose.x = s1.x; pose.y = s1.y; pose.z = s1.z
+  // Too slow to read a heading from its own motion, it faces the way the plan does, so the
+  // pose never depends on the frame before it.
+  pose.hx = s1.hx; pose.hz = s1.hz
   attitude(pose, s0, s1, s2, STEP)
-  pose.breath = s1.breath; pose.air = s1.air; pose.spin = s1.spin; pose.upright = s1.upright; pose.away = 0; pose.mood = s1.mood
+  if (s1.rest > 0) {
+    const w = smooth(s1.rest * 6)
+    const mx = pose.hx + (s1.hx - pose.hx) * w, mz = pose.hz + (s1.hz - pose.hz) * w, ml = Math.hypot(mx, mz)
+    if (ml > 1e-6) { pose.hx = mx / ml; pose.hz = mz / ml; pose.yaw = Math.atan2(-pose.hz, pose.hx) }
+  }
+  pose.breath = s1.breath; pose.air = s1.air; pose.spin = s1.spin; pose.upright = s1.upright; pose.away = 0; pose.rest = s1.rest; pose.mood = s1.mood
   return pose
 }
 
@@ -229,7 +270,7 @@ export function schoolFishPose(school: School, sea: number, f: number, t: number
   fishSpot(school, sea, f, t, s1)
   pose.x = s1.x; pose.y = s1.y; pose.z = s1.z
   attitude(pose, s0, s1, s2, STEP)
-  pose.breath = 0; pose.air = 0; pose.spin = 0; pose.upright = 0; pose.away = 0; pose.mood = 'schooling'
+  pose.breath = 0; pose.air = 0; pose.spin = 0; pose.upright = 0; pose.away = 0; pose.rest = 0; pose.mood = 'schooling'
   return pose
 }
 
@@ -293,6 +334,6 @@ export function dwellerPose(d: Dweller, sea: SwimSea, hover: number, t: number, 
   dwellerSpot(d, sea, hover, t, d1)
   pose.x = d1.x; pose.y = d1.y; pose.z = d1.z
   attitude(pose, d0, d1, d2, STEP)
-  pose.breath = 0; pose.air = 0; pose.spin = 0; pose.upright = 0; pose.away = d1.away; pose.mood = d1.mood
+  pose.breath = 0; pose.air = 0; pose.spin = 0; pose.upright = 0; pose.away = d1.away; pose.rest = 0; pose.mood = d1.mood
   return pose
 }
