@@ -29,8 +29,10 @@
  * kind and what it arrives at, the road's own height there, the ground the roads pass found and
  * the ground now. That is how a cutting found on a map gets a name (which road, how deep).
  *
- * Roads that arrive are always on (the check only exists with them). It runs the core pass list
- * (defaultPasses), which is what every kind builds from today. A report, not a check.
+ * Roads that arrive are on unless --classic is given (the placer's check and the summit place
+ * only exist with them; --classic builds today's roads, for a cutting found on a world without
+ * the setting). It runs the core pass list (defaultPasses), which is what every kind builds from
+ * today. A report, not a check.
  */
 import { params } from '../shared/params'
 import { applyPlanet } from '../src/world/planets'
@@ -117,8 +119,9 @@ const passes = defaultPasses().map(pass => ({
     probe(pass.name, data)
   },
 }))
-const world = generateTerrain(seed, { ...currentTerrainSettings(), roadArrivals: 1 }, { passes })
-console.log(`${kind} seed ${seed}, ground within ${reach.toFixed(0)} m of x ${Math.round(at[0])} z ${Math.round(at[1])}${summit ? ` (the summit place: ${world.roadSummit?.where}${world.roadSummit?.refused ? ', refused' : ''})` : ''}, after each pass (moves are against the pass before):`)
+const classic = process.argv.includes('--classic')
+const world = generateTerrain(seed, { ...currentTerrainSettings(), roadArrivals: classic ? 0 : 1 }, { passes })
+console.log(`${kind} seed ${seed}${classic ? ", today's roads" : ', roads that arrive'}, ground within ${reach.toFixed(0)} m of x ${Math.round(at[0])} z ${Math.round(at[1])}${summit ? ` (the summit place: ${world.roadSummit?.where}${world.roadSummit?.refused ? ', refused' : ''})` : ''}, after each pass (moves are against the pass before):`)
 console.table(rows)
 const holes = [...(world.caves ?? []).map(c => ({ what: 'cave', x: c.x, z: c.z })), ...(world.caverns ?? []).map(c => ({ what: 'cavern', x: c.x, z: c.z }))]
   .map(h => ({ ...h, x: Math.round(h.x), z: Math.round(h.z), metresOff: Math.round(Math.hypot(h.x - at[0], h.z - at[1])) }))
