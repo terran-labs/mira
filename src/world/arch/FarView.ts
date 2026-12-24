@@ -2,8 +2,8 @@
  * World arch (#993): the far view. Through the opening you see the other world as it is.
  *
  * The opening is clear air onto another place, a door in a wall: no film, no swirl. A small
- * separate scene holds a coarse true copy of the destination (`farWorld.ts`): its ground, its
- * sea, its sky with its own sun, and its own haze. It is seen from the far arch, looking out
+ * separate scene holds a coarse true copy of the destination (`farWorld.ts`): its ground, what
+ * stands on it (`farStanding.ts`), its sea, its sky with its own sun, and its own haze. It is seen from the far arch, looking out
  * along its normal, and the picture is shown in a mesh that fills the near arch's opening.
  *
  * Three ways to make the picture, by the `arch.farView` setting:
@@ -28,8 +28,8 @@
  *
  * Cost out of range or out of view: nothing. No generation, no render pass, no draw.
  * Invariants: no binary assets, no material or pipeline built in view (`warm` and
- * `precompileMeshes` are for the covered preparation), one draw for the opening, three in the
- * far scene.
+ * `precompileMeshes` are for the covered preparation), one draw for the opening, six in the
+ * far scene (sky, sea, ground, near ground, threshold, and all that stands on the ground).
  */
 import * as THREE from 'three/webgpu'
 import {
@@ -51,6 +51,7 @@ import {
 } from './contract'
 import { FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farMeshIndices, type FarDeck, type FarMesh } from './farMesh'
 import { drawnAt, farEyeOverSill, farLines, horizonFall, type FarLines } from './farSight'
+import { emptyFarStanding, FAR_SURFACE, type FarStanding } from './farStanding'
 import { FAR_DEPTH_SPAN, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, farPlanetRadius, farRecipe, farSky, farWorldSteps, type FarWorld } from './farWorld'
 import type { FarWorldRequest, FarWorldResponse } from './farWorld.worker'
 import {
@@ -193,7 +194,7 @@ export class FarView {
    */
   readonly lines: FarLines & { nearSill: number; eyeOverSill: number } = { nearSill: 0, eyeOverSill: 0, sill: 0, deck: 0, horizon: 0 }
   /** Counters for tests and tools. */
-  readonly stats = { generations: 0, renders: 0, paints: 0, generationMs: 0, sliced: false }
+  readonly stats = { generations: 0, renders: 0, paints: 0, generationMs: 0, sliced: false, standingTriangles: 0 }
 
   private readonly renderer: THREE.WebGPURenderer
   private readonly tierOf: () => FarViewTier
@@ -218,6 +219,7 @@ export class FarView {
   private readonly blitFrom: N
   private readonly blit: THREE.QuadMesh
   private readonly deck: THREE.Mesh
+  private readonly standing: THREE.Mesh
   /** The radius the far world's planet is drawn with, metres (Infinity: flat). */
   farRadius = Infinity
   private plane: THREE.RenderTarget | null = null
@@ -246,7 +248,7 @@ export class FarView {
   private requested = ''
   private requestId = 0
   private worker: Worker | null = null
-  private steps: { key: string; gen: Generator<string, FarWorld, void>; site: ArchSite | null } | null = null
+  private steps: { key: string; gen: Generator<string, FarWorld, void> } | null = null
   private paintDirty = true
   private sinceRender = Infinity
   /** Which face of the near arch the driver is on, and which one the picture on show was made for. */
@@ -275,6 +277,8 @@ export class FarView {
   /** The far world's own exposure: what the game's tone mapping exposure would be standing there. */
   private readonly uExpose: N = uniform(0.3)
   private readonly uClouds: N = uniform(0)
+  /** How bright a base's own lights are: the game's gain, up as its daylight goes. */
+  private readonly uLamps: N = uniform(1)
   private readonly uAir: N = uniform(0.0006)
   private readonly uHaze: N = uniform(1)
   private readonly uDetail: N = uniform(1)
@@ -404,7 +408,13 @@ export class FarView {
     this.deck.frustumCulled = false
     this.deck.visible = false
     this.deck.renderOrder = 4
-    this.scene.add(this.dome, this.sheet, this.ground, this.fine, this.deck)
+    // What stands on the far world, all in one mesh. Each world brings its own count of triangles,
+    // so its shape is swapped whole: the same attributes, so the same pipeline.
+    this.standing = new THREE.Mesh(standingGeometry(emptyFarStanding()), this.standingMaterial())
+    this.standing.frustumCulled = false
+    this.standing.visible = false
+    this.standing.renderOrder = 5
+    this.scene.add(this.dome, this.sheet, this.ground, this.fine, this.deck, this.standing)
     const copy = this.bare()
     copy.depthTest = false
     copy.depthWrite = false
@@ -722,13 +732,15 @@ export class FarView {
   warm(): void {
     if (this.disposed) return
     const ground = this.ground.visible
-    this.ground.visible = this.fine.visible = this.deck.visible = true
+    this.showGround(true)
     try {
       if (this.tier === FAR_VIEW_PAINTED) this.paint()
       else this.draw(() => { this.renderer.setRenderTarget(this.plane); this.renderer.render(this.scene, this.windowCam) })
-    } finally { this.ground.visible = this.fine.visible = this.deck.visible = ground }
+    } finally { this.showGround(ground) }
     this.paintDirty = true
   }
+
+  private showGround(shown: boolean): void { this.ground.visible = this.fine.visible = this.deck.visible = this.standing.visible = shown }
 
   /** The opening, for the game's covered precompile of the main scene. */
   precompileMeshes(): Iterable<THREE.Mesh> { return [this.apertureMesh] }
@@ -746,7 +758,7 @@ export class FarView {
     ;(this.blit.material as THREE.Material).dispose()
     this.material?.dispose()
     this.apertureMesh.geometry.dispose()
-    for (const m of [this.ground, this.fine, this.sheet, this.dome, this.deck]) { m.geometry.dispose(); (m.material as THREE.Material).dispose() }
+    for (const m of [this.ground, this.fine, this.sheet, this.dome, this.deck, this.standing]) { m.geometry.dispose(); (m.material as THREE.Material).dispose() }
     this.skyTex.dispose(); this.depthTex.dispose()
   }
 
@@ -770,7 +782,7 @@ export class FarView {
       } catch { this.worker = null }
     }
     this.stats.sliced = true
-    this.steps = { key, gen: farWorldSteps(dest, this.hour, undefined, centreOf(site)), site }
+    this.steps = { key, gen: farWorldSteps(dest, this.hour, undefined, site ?? undefined) }
   }
 
   private startWorker(): Worker {
@@ -792,7 +804,7 @@ export class FarView {
     this.worker = null
     if (!this.dest || this.disposed) return
     this.stats.sliced = true
-    this.steps = { key: this.requested, gen: farWorldSteps(this.dest, this.hour, undefined, centreOf(this.given)), site: this.given }
+    this.steps = { key: this.requested, gen: farWorldSteps(this.dest, this.hour, undefined, this.given ?? undefined) }
   }
 
   /** A few milliseconds of sliced generation, where there is no worker. */
@@ -804,7 +816,7 @@ export class FarView {
       const r = s.gen.next()
       if (!r.done) continue
       this.steps = null
-      const site = s.site ?? r.value.site, [cx, , cz] = site.pose.p
+      const { site } = r.value, [cx, , cz] = site.pose.p
       if (s.key === this.requested) this.pendingWorld = { key: s.key, world: r.value, mesh: buildFarMesh(r.value, cx, cz), fine: buildFarFineMesh(r.value, cx, cz, site), deck: buildFarDeck(r.value, site) }
       return
     }
@@ -826,7 +838,7 @@ export class FarView {
         // The destination's sky and horizon: instant, no terrain needed.
         this.sunPlace = this.given ? [this.given.pose.p[0], this.given.pose.p[2]] : null
         this.applySky(this.skyNow())
-        this.ground.visible = this.fine.visible = this.deck.visible = false
+        this.showGround(false)
         this.haze = 1
         this.skyKey = key
         this.worldKey = ''
@@ -877,6 +889,8 @@ export class FarView {
     this.farExposure = sky.exposure
     this.uExpose.value = sky.exposure
     this.uClouds.value = sky.clouds
+    // The game's own lamps (SpaceBaseSystem.ts `setDaylight`, meshBuilder.ts' glow): full daylight from a sun a fifth up.
+    this.uLamps.value = 1.05 * (1.45 - 0.83 * Math.min(1, Math.max(0, sky.sun[1] * 5)))
     this.uAir.value = air.density * AIR_GAIN * archFarAir.value
   }
 
@@ -902,6 +916,9 @@ export class FarView {
         if (attr.array.length === array.length) { attr.array = array; attr.needsUpdate = true }
       }
     }
+    this.standing.geometry.dispose()
+    this.standing.geometry = standingGeometry(world.standing)
+    this.stats.standingTriangles = world.standing.indices.length / 3
     // The depth map drops the copy's last row and column, which repeat its first.
     const n = world.resolution, dn = FAR_WORLD_CELLS - 1, depth = this.depthTex.image.data as Uint8Array
     if (n === FAR_WORLD_CELLS) for (let z = 0; z < dn; z++) depth.set(world.depth.subarray(z * n, z * n + dn), z * dn)
@@ -922,7 +939,7 @@ export class FarView {
     this.sheet.position.y = kind === 'none' ? world.lowest - 1 : world.liquid.level
     if (!this.given) this.site = world.site
     this.weatherStone(world.look, this.site!)
-    this.ground.visible = this.fine.visible = this.deck.visible = true
+    this.showGround(true)
     this.worldKey = keyOf(this.dest!, this.given)
     this.paintDirty = true
   }
@@ -1153,6 +1170,30 @@ export class FarView {
     return m
   }
 
+  /** What stands on the far world: its bases' cladding, glass and lamps, in its own light and air. */
+  private standingMaterial(): THREE.NodeMaterial {
+    const m = this.bare()
+    m.side = THREE.DoubleSide
+    this.bend(m)
+    m.colorNode = Fn(() => {
+      const world = this.flatWorld().toVarying('farFlat')
+      const tint = attribute('farColor', 'vec4'), own: N = normalize(attribute('normal', 'vec3'))
+      const sight: N = normalize(world.sub(cameraPosition))
+      // Walls are single sheets: the side in view is the one that is lit.
+      const n: N = own.mul(select(dot(own, sight).greaterThan(0), float(-1), float(1)))
+      const albedo = pow(tint.rgb, vec3(2.2)).mul(fastNoise3(world.mul(0.12)).mul(0.1).add(fastNoise3(world.mul(0.7).add(5.1)).mul(0.07)).add(1)).toVar()
+      const glow = step((FAR_SURFACE.glass + FAR_SURFACE.glow) / 510, tint.a), glass = step(FAR_SURFACE.glass / 510, tint.a).mul(float(1).sub(glow))
+      const fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5))
+      const lit = albedo.mul(this.uSunlight.mul(max(dot(n, this.uSun), 0)).add(fill)).div(Math.PI).toVar()
+      // A dome's glass: each facet holds its own piece of sky, more of it the more it is seen edge on.
+      const edgeOn = pow(float(1).sub(clamp(dot(sight.negate(), n), 0, 1)), 2.4)
+      lit.assign(mix(lit, lit.mul(0.5).add(this.skyAt(reflect(sight, n)).mul(edgeOn.mul(0.65).add(0.12))), glass))
+      lit.addAssign(albedo.mul(glow).mul(this.uLamps))
+      return vec4(this.stored(this.aired(lit, world, float(0))), 1)
+    })()
+    return m
+  }
+
   private bare(): THREE.MeshBasicNodeMaterial {
     const m = new THREE.MeshBasicNodeMaterial()
     m.fog = false
@@ -1335,8 +1376,14 @@ export class FarView {
 
 const STAND_IN: ArchSite = { pose: { p: [0, 0, 0], n: [0, 0, 1], up: [0, 1, 0] }, groundY: 0, wet: false }
 
-/** Where to build the ground about, when the site is known. */
-const centreOf = (site: ArchSite | null): [number, number] | undefined => (site ? [site.pose.p[0], site.pose.p[2]] : undefined)
+function standingGeometry(s: FarStanding): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(s.positions, 3))
+  geo.setAttribute('normal', new THREE.BufferAttribute(s.normals, 3))
+  geo.setAttribute('farColor', new THREE.BufferAttribute(s.colors, 4, true))
+  geo.setIndex(new THREE.BufferAttribute(s.indices, 1))
+  return geo
+}
 
 function keyOf(dest: ArchDestination, site: ArchSite | null): string {
   const world = `${dest.recipe}:${dest.seed}:${dest.spaceBases ?? ''}`
