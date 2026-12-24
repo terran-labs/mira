@@ -60,7 +60,7 @@ import { ROCK_THRESHOLD, ROCK_THIN_BAND, terrainRockField, type RockField } from
 import { seamShift } from './seamShift'
 import { hash2, phash2, pperlin, smoothstep, subSeed } from './noise'
 import { ZONE_WIND, zoneTop } from './elevationZones'
-import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneWindScour } from './elevationZonesShader'
+import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneTalusAmount, zoneTint, zoneWindScour } from './elevationZonesShader'
 import { evalTerrainSnowCover, shaderNoise3, zoneSnowCover, type TerrainSnowQuery } from './snowCover'
 import { terrainSnowHeight } from './alpineIce'
 import { outdoorMinimum } from './alpineCliffs/surface'
@@ -3507,6 +3507,7 @@ export class GroundCover implements System {
     const zone: ZoneFloor = { share: 1, tundra: 0, scour: 0, lee: 0, snowFree: 1 }
     this.plantedRockThreshold = coverRockThreshold.value
     this.plantedRockBand = coverRockBand.value
+    this.plantedTalus = zoneTalusAmount.value * (0.5 + 0.5 * zoneTint.value)
     this.plantedBlend = terrainBlendWidth.value
     this.plantedPbr = pbrRocksActive()
     this.plantedCavity = terrainCavityAO.value > 0.5
@@ -3514,7 +3515,7 @@ export class GroundCover implements System {
     const rockAt = specs.length ? terrainRockField(data, {
       pbr: this.plantedPbr, blend: this.plantedBlend, cavityOn: this.plantedCavity,
       useF16: this.plantedF16, shift: seamShift.value, lakes: inlandWaterFor(data, seaLevel(), worldSeaKind.value),
-      ignoreBelow: Math.max(0, this.plantedRockThreshold - this.plantedRockBand),
+      ignoreBelow: Math.max(0, this.plantedRockThreshold - this.plantedRockBand), talus: this.plantedTalus,
     }) : undefined
     const stoneSnowHeight = terrainSnowHeight(data)
     const stoneSnowCavity = stoneSnowHeight < 10000 && data.settings.look === 2 && ascent && ((data.settings.alpineRelief ?? 0) === 4 || (data.settings.alpineRelief ?? 0) === 3)
@@ -4050,6 +4051,7 @@ export class GroundCover implements System {
 
   private plantedRockThreshold = 0
   private plantedRockBand = 0
+  private plantedTalus = 0
   private plantedBlend = 0
   private plantedPbr = false
   private plantedCavity = false
@@ -4067,6 +4069,7 @@ export class GroundCover implements System {
     return groundCover.value !== this.plantedCover
       || coverRockThreshold.value !== this.plantedRockThreshold
       || coverRockBand.value !== this.plantedRockBand
+      || zoneTalusAmount.value * (0.5 + 0.5 * zoneTint.value) !== this.plantedTalus
       || terrainBlendWidth.value !== this.plantedBlend
       || pbrRocksActive() !== this.plantedPbr
       || (terrainCavityAO.value > 0.5) !== this.plantedCavity

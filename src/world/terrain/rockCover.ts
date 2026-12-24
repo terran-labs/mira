@@ -13,8 +13,13 @@
  *
  * Where it is simpler than the shader it reads more rock, never less: made pads and their shoulders,
  * the turf that returns over faint procedural granite (sierraTurfedSlope), and snow lying on rock.
- * Not counted as rock: scree and talus colour, Kalraith's obsidian provinces, and the few
- * centimetres of micro relief that tilt the shaded normal on the highest graphics levels.
+ * With the Alpine texture pack the share also counts the other pale stone the surface lays over
+ * turf: the grus apron at the foot of a face and the talus of the upper bands. Grass on pale grey
+ * ground reads as grass on rock, whatever the layer is called. The apron is taken at its sunlit
+ * strength, since the planter cannot follow the sun.
+ * Not counted: scree on worlds without the texture pack (it lies inside the cliff's own edge band,
+ * where plants already thin), Kalraith's obsidian provinces, and the few centimetres of micro
+ * relief that tilt the shaded normal on the highest graphics levels.
  */
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { alpineLandscapeEnabled } from './alpineValley'
@@ -36,6 +41,13 @@ export const HIGH_ROCK = { lo: 0.43, hi: 0.69, wander: 36, slopeLo: 0.06, slopeH
 /** The Alpine texture pack's rock mask (pbrAlpineSurface). */
 export const PBR_ROCK = {
   lo: 0.085, hi: 0.195, broad: 0.045, mid: 0.046, fine: 0.022, hollow: 0.035, high: 0.82,
+} as const
+/** Decomposed granite sand round the foot of every face, as a band of the rock mask (#807). */
+export const GRUS = { hi: 0.2, offLo: 0.55, offHi: 0.9, base: 0.55, sun: 0.3, hollow: 0.4, max: 0.75 } as const
+/** Talus on mid-steep slopes of the upper bands and the stony fell-field above them, as shares of the top. */
+export const TALUS = {
+  slopeLo: 0.10, slopeHi: 0.22, steepLo: 0.36, steepHi: 0.52, bandLo: 0.24, bandHi: 0.48, wander: 24,
+  hollow: 0.25, fellLo: 0.55, fellHi: 0.72, cliff: 0.35, max: 0.92,
 } as const
 /** Slope over which the steep granite face is laid over any Sierra ground, its lake banks included. */
 export const GRANITE_FACE = { lo: 0.24, hi: 0.43 } as const
@@ -69,9 +81,11 @@ interface RockOptions {
   lakes: readonly { x: number; z: number; radius: number; surface: number }[]
   /** Skip noise where even the strongest possible exposure would leave plants untouched. */
   ignoreBelow?: number
+  /** Talus strength as the surface draws it: zones.talus times (0.5 + 0.5 zones.tint). Texture pack only. */
+  talus?: number
 }
 
-/** Drawn rock share, 0 to 1, of the ground at a world point `y` metres high. */
+/** Share of the ground drawn as stone (rock, and with the texture pack grus and talus), 0 to 1, at a world point `y` metres high. */
 export type RockField = (x: number, y: number, z: number, sea: number) => number
 
 // As in snowCover, allow headroom above unit noise when ruling out whole bands.
@@ -79,12 +93,14 @@ const PEAK = 1.25
 
 /** Built once per planting pass; no allocation per point, and noise only inside the band where it can matter. */
 export function terrainRockField(data: TerrainData, opts: RockOptions): RockField {
-  const { blend, useF16, shift, lakes, ignoreBelow = 0 } = opts
+  const { blend, useF16, shift, lakes, talus = 0 } = opts
   const ascent = alpineLandscapeEnabled(data)
   const relief = ascent ? data.settings.alpineRelief : 0
   const granitic = relief === 4
   const sierra = granitic || relief === 3
   const pbr = granitic && opts.pbr
+  // A quarter of the way to the thinning share the apron alone can already reach it.
+  const ignoreBelow = (opts.ignoreBelow ?? 0) * (pbr ? 0.25 : 1)
   const zoned = sierra && alpineRevision(data.settings) >= 1
   const top = Math.max(20, zoned ? zoneTop(data) : data.layout.summitHeight)
   const cavity = pbr && opts.cavityOn ? cachedCavity(data) : null
@@ -145,7 +161,9 @@ export function terrainRockField(data: TerrainData, opts: RockOptions): RockFiel
     return shaderNoise3(x * k, y * k, z * k, useF16)
   }
 
-  if (sierra) return (x, y, z, sea) => {
+  // What the last sierraRock call found on the way, for the stone laid over it.
+  let lastSlope = 0, lastLand = 0, lastFace = 0, lastHighSlope = 0
+  const sierraRock: RockField = (x, y, z, sea) => {
     // One answer for a point and its copy a world width away (#784): the noise is read at the wrapped place.
     x = wrapCoord(x, data.size); z = wrapCoord(z, data.size)
     const slope = read(x, z), px = x + shift.x, pz = z + shift.y
@@ -153,11 +171,12 @@ export function terrainRockField(data: TerrainData, opts: RockOptions): RockFiel
     const highSlope = zoned ? smoothstep(h.slopeLo, h.slopeHi, slope) : 1
     const highPossible = highSlope > 0 && y + h.wander * PEAK > top * h.lo
     const land = bare(x, y, z, sea)
+    lastSlope = slope; lastLand = land; lastFace = 0; lastHighSlope = highSlope
     if (!land && !highPossible) return 0
     let face = 0, broad = 0
     if (pbr) {
       const full = slope - pbrRange >= p.hi
-      if (full && land === 1) return 1
+      if (full && land === 1) { lastFace = 1; return 1 }
       if (!highPossible && slope <= GRANITE_FACE.lo && smoothstep(p.lo, p.hi, slope + pbrRange + p.hollow) * land <= ignoreBelow) return 0
       if (!full || highPossible) broad = noise(px, y, pz, ROCK_NOISE.broad)
       if (full) face = land
@@ -187,6 +206,7 @@ export function terrainRockField(data: TerrainData, opts: RockOptions): RockFiel
         }
       }
     }
+    lastFace = face
     const high = highPossible ? smoothstep(top * h.lo, top * h.hi, y + broad * h.wander) * highSlope : 0
     let rock = Math.max(face, high * (pbr ? p.high : s.high))
     // Procedural Sierra paints the lake bank over the hillside, including the granite beneath it.
@@ -197,6 +217,31 @@ export function terrainRockField(data: TerrainData, opts: RockOptions): RockFiel
     // The steep granite face goes on last, over the bank's turf as well.
     if (zoned && granitic && slope > GRANITE_FACE.lo) rock += (1 - rock) * smoothstep(GRANITE_FACE.lo, GRANITE_FACE.hi, slope) * land
     return rock
+  }
+  if (sierra && !pbr) return sierraRock
+  // The texture pack lays grus and talus over its turf (pbrAlpineSurface); they count as stone.
+  if (pbr) return (x, y, z, sea) => {
+    const rock = sierraRock(x, y, z, sea)
+    if (rock >= 1) return 1
+    const slope = lastSlope, land = lastLand, face = lastFace, hol = Math.max(0, hollow)
+    let stone = rock
+    const g = GRUS, t = TALUS
+    if (rock > 0 && rock < g.offHi) {
+      const strength = Math.min(g.max, Math.max(0, g.base + g.sun - hol * g.hollow))
+      stone += (1 - stone) * smoothstep(0, g.hi, rock) * (1 - smoothstep(g.offLo, g.offHi, rock)) * strength
+    }
+    if (talus > 0 && land > 0 && y + t.wander * PEAK > top * t.bandLo) {
+      const px = wrapCoord(x, data.size) + shift.x, pz = wrapCoord(z, data.size) + shift.y
+      const broad = noise(px, y, pz, ROCK_NOISE.broad), h = HIGH_ROCK
+      const scree = smoothstep(t.slopeLo, t.slopeHi, slope) * (1 - smoothstep(t.steepLo, t.steepHi, slope))
+        * smoothstep(top * t.bandLo, top * t.bandHi, y + broad * t.wander) * (1 + hol * t.hollow)
+      // The wind-scoured part of the fell-field is left out: it follows the snow settings.
+      const fell = smoothstep(top * h.lo, top * h.hi, y + broad * h.wander) * lastHighSlope
+        * (1 - smoothstep(t.slopeLo, t.slopeHi, slope)) * smoothstep(top * t.fellLo, top * t.fellHi, y)
+      const amount = Math.min(t.max, Math.max(scree, fell) * talus * land * (1 - face * t.cliff))
+      stone += (1 - stone) * amount
+    }
+    return stone
   }
 
   return (x, y, z, sea) => {

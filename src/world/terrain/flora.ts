@@ -102,11 +102,7 @@ export interface LayerSpec {
   grow(c: Ground, h: number, out: Plant): void
   /** This layer's plants darken the ground beneath them (see SHADE_N in groundcover.ts). */
   shade?: boolean
-  /**
-   * Lies on rock as well as soil (loose stones, fallen litter), or roots in the wet margin of a lake whatever the
-   * bank above it is drawn as (the waterline ferns and sedges, #762). Every other layer keeps to drawn soil and
-   * turf (rockCover.ts, #1035).
-   */
+  /** Lies on rock as well as soil (loose stones, fallen litter). Every other layer keeps to drawn soil and turf (rockCover.ts, #1035). */
   growsOnRock?: boolean
   /** Alpine floor forms with their own placement under a canopy or along a bank. */
   forestFloor?: 'low' | 'stone' | 'sprig' | 'under' | 'litter' | 'sward' | 'bankSward' | 'edge'
@@ -1616,7 +1612,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       // Waterline drifts: dense fern and sedge masses from the water's edge to about 4 m inland,
       // on a 0.8 m grid that reaches about 45 m, so a bank seen across the water carries them.
       // 150 x 0.6 m: about 45 m. Below High the drifts are thinned to the old 0.8 m density (groundcover.ts).
-      n: 150, spacing: 0.6, geometry: fern!.geometry, far: fern!.far, forestFloor: 'edge' as const, growsOnRock: true, undergrowth: true,
+      n: 150, spacing: 0.6, geometry: fern!.geometry, far: fern!.far, forestFloor: 'edge' as const, undergrowth: true,
       shapes: [fern!, { geometry: sierraRush(), far: sierraRush(true) }], share: 0.7,
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.95,
       grow() {},

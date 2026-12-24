@@ -9,6 +9,7 @@ import { FLORA, type LayerSpec } from '../../src/world/terrain/flora'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { GroundCover, coverRockThreshold } from '../../src/world/terrain/groundcover'
 import { inlandWaterFor, terrainBlendWidth } from '../../src/world/terrain/material'
+import { zoneTalusAmount, zoneTint } from '../../src/world/terrain/elevationZonesShader'
 import { pbrRocksActive } from '../../src/world/terrain/pbrTerrainPacks'
 import { terrainRockField, type RockField } from '../../src/world/terrain/rockCover'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -74,6 +75,7 @@ it.each(worlds)('grass and flowers never grow out of ground drawn as rock: $name
   const rock = terrainRockField(data, {
     pbr: pbrRocksActive(), blend: terrainBlendWidth.value, cavityOn: terrainCavityAO.value > 0.5,
     useF16: false, shift: { x: 0, y: 0 }, lakes: inlandWaterFor(data, sea, worldSeaKind.value),
+    talus: zoneTalusAmount.value * (0.5 + 0.5 * zoneTint.value),
   })
   const spot = whereRockMeetsSoil(data, rock, sea)
   expect(spot.both, 'the world has a place to test').toBeGreaterThan(0)
