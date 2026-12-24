@@ -61,6 +61,13 @@
  * FAIL for the witness no longer holding the crosser's vehicle and for the room the crosser is
  * in. A witness page shares the machine, so do not read a hold time from a witnessed run.
  *
+ * With --drive-on as well there are two of them, both at rest 25 m from an arch and a few metres to the side
+ * of the way through it. The first stands on the near side: near-before.png is the last it had of the
+ * vehicle, and near-0.0s, 0.2s, 0.4s and 0.9s.png follow its going. The second is in the far room before
+ * the driver, on the side they come out: far-01.png to far-10.png are the first ten frames in which it has
+ * the vehicle. It gets there by the very switch a crossing makes, so its room holds the world a driver
+ * would have made. WITNESS lines say where each last or first had the vehicle, and how fast.
+ *
  * The address does not set registry values, so `world.arch` is turned on in the page once the
  * world is entered, by the room's host (the only player in a room this script names). The script
  * prints the room joined and the setting as resolved, and stops within five seconds if the world
@@ -74,7 +81,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { describeFrame, driveOnVerdict, frameLengths, installShots, readPicture, recordCrossing } from './drive-on.mjs'
+import { describeArrival, describeFrame, describeLeave, driveOnVerdict, frameLengths, installShots, readPicture, recordCrossing, watchArrive, watchLeave } from './drive-on.mjs'
 import { between, describeParts, heightsVerdict, installProbe, watchHeights, watchWork } from './probe.mjs'
 
 const nexusUrl = process.env.NEXUS_URL
@@ -121,7 +128,7 @@ server?.stderr.on('data', d => { serverLog += d })
 
 const result = { room, query, from, to, witnessed, clip, driveOn, speedLimit, serverPid, crossed: false, lastHold: null, frames: [], trace: [], errors: [], failures: [], notes: [] }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
-let browser, page, witness
+let browser, page, witness, greeter
 
 /**
  * One tick of the drive, run in the page: hold the input toward the target and say where things
@@ -256,8 +263,7 @@ try {
   // The interface is not part of these frames: only the game's canvas is drawn. The rule goes
   // into every open shadow root too, and what is still showing is counted before any frame.
   const HIDE = '*:not(html):not(body):not(canvas) { visibility: hidden !important } canvas { visibility: visible !important }'
-  await page.addStyleTag({ content: HIDE })
-  const hideInterface = () => page.evaluate(css => {
+  const hideInterface = async (of = page) => (await of.addStyleTag({ content: HIDE }), of.evaluate(css => {
     let showing = 0
     const visit = root => {
       for (const el of root.querySelectorAll('*')) {
@@ -277,7 +283,7 @@ try {
     }
     visit(document.body)
     return showing
-  }, HIDE)
+  }, HIDE))
   result.interfaceShowing = await hideInterface()
   if (result.interfaceShowing > 0) result.notes.push(`${result.interfaceShowing} interface elements still report visible after hiding: look at the frames before sending them on`)
 
@@ -355,11 +361,11 @@ try {
     window.__archDrive = { lined: true, sign: -1, worst: 0, since: performance.now(), limit }
     return { from: [at.x, at.y, at.z], to: [x, ground + 1.5, z], ground, heading, front }
   }, { front, turn, limit: speedLimit })
-  const settle = async () => {
+  const settle = async (of = page) => {
     const by = Date.now() + SETTLE_LIMIT_MS
     let still = 0, at = null
     while (Date.now() < by) {
-      at = await page.evaluate(tick, 'wait')
+      at = await of.evaluate(tick, 'wait')
       still = at.speed < 0.3 ? still + 1 : 0
       if (still >= 5) return at
       await sleep(250)
@@ -415,15 +421,46 @@ try {
   result.destination = last.destination
   console.log(`FROM ${last.recipe} TO ${last.destination?.recipe ?? 'nothing'} (seed ${last.destination?.seed ?? '-'}), far world in the opening ${last.picture}`)
 
+  /** Another player's page, in the driver's room. */
+  const join = async () => {
+    const other = await browser.newContext({ viewport: { width: 960, height: 600 } }), of = await other.newPage()
+    of.on('pageerror', e => result.errors.push(`witness pageerror: ${e.message}`))
+    await of.goto(`${base}/?room=${room}&vehicle=buggy&autoplay=1`, { timeout: 60000 })
+    await of.waitForFunction(() => window.mira?.shell?.playing === true && !window.mira.shell.transitioning, null, { timeout: ENTER_LIMIT_MS })
+    return of
+  }
+  /** Until that player is in `room`, on the ground of `recipe` with its arch up, and their own arrival is over. */
+  const landed = (of, recipe, room) => of.waitForFunction(({ recipe, room }) => {
+    const mira = window.mira, net = window.miraNet ?? window.miraChat?.net
+    return net?.connected === true && net.room === room && mira.terrain.ready !== false && mira.worldArch.here === recipe && !!mira.worldArch.standing
+      && !mira.materialize.isMaterializing(mira.player) && mira.player.object.visible === true
+  }, { recipe, room }, { timeout: ENTER_LIMIT_MS })
+  /** Put that player's vehicle at rest near the arch, facing its opening: `front` metres in front of it, or behind it when negative. */
+  const stand = async (of, front) => {
+    for (const [out, side] of [[1, 8], [1, -8], [1.15, 9], [0.9, -8]]) {
+      const placed = await of.evaluate(({ front, side }) => {
+        const mira = window.mira, { p, n } = mira.terrain.worldArchSite().pose
+        const x = p[0] + n[0] * front + n[2] * side, z = p[2] + n[2] * front - n[0] * side, over = mira.terrain.heightAt(x, z) + 40
+        // On whatever carries a vehicle there: a ramp of the arch as well as the ground.
+        const hit = mira.game.world.castRay({ origin: { x, y: over, z }, dir: { x: 0, y: -1, z: 0 } }, 80, true, 8, (0xffff << 16) | 1)
+        const y = hit ? over - hit.timeOfImpact : over - 40
+        if ((mira.terrain.liquidHeightAt?.(x, z) ?? -Infinity) > y + 0.3) return false
+        mira.player.teleport({ x, y: y + 1.5, z, clone() { return { ...this } } }, Math.atan2(x - p[0], z - p[2]))
+        return true
+      }, { front: front * out, side })
+      const rest = placed ? await settle(of).catch(() => null) : null
+      if (!rest || Math.hypot(rest.front - front * out, rest.side - side) > 4) continue
+      try { await of.evaluate(() => window.mira.camera?.snapBehind?.(window.mira.player.body.rotation())) } catch { /* the chase camera catches up by itself */ }
+      return rest
+    }
+    throw new Error(`no dry place for a witness to rest ${Math.abs(front)} m ${front < 0 ? 'behind' : 'in front of'} the arch`)
+  }
+
   // A second player in the same room, who stays and watches.
   let crosserId = null
   if (witnessed) {
     crosserId = await page.evaluate(() => (window.miraNet ?? window.miraChat?.net)?.id ?? null)
-    const other = await browser.newContext({ viewport: { width: 960, height: 600 } })
-    witness = await other.newPage()
-    witness.on('pageerror', e => result.errors.push(`witness pageerror: ${e.message}`))
-    await witness.goto(`${base}/?room=${room}&vehicle=buggy&autoplay=1`, { timeout: 60000 })
-    await witness.waitForFunction(() => window.mira?.shell?.playing === true && !window.mira.shell.transitioning, null, { timeout: ENTER_LIMIT_MS })
+    witness = await join()
     let saw = false
     try {
       await witness.waitForFunction(id => (window.miraNet ?? window.miraChat?.net)?.remotes?.has(id) === true, crosserId, { timeout: 30000 })
@@ -431,6 +468,37 @@ try {
     } catch { /* reported below */ }
     console.log(`${saw ? 'PASS' : 'FAIL'} the witness holds the crosser's vehicle before the crossing (player ${crosserId})`)
     if (!saw) result.failures.push('the witness never saw the crosser before the crossing')
+    await hideInterface(witness)
+    if (driveOn) {
+      const { recipe } = last.destination, far = `${room}__${RECIPES.indexOf(from).toString(36)}${RECIPES.indexOf(recipe).toString(36)}`
+      await landed(witness, from, room)
+      const near = await stand(witness, 25)
+      await witness.evaluate(installShots)
+      await witness.evaluate(watchLeave, { id: crosserId, marks: [0, 0.2, 0.4, 0.9] })
+      // And a third, who goes ahead through the room switch alone, with no drive.
+      greeter = await join()
+      await landed(greeter, from, room)
+      const gone = await greeter.evaluate(recipe => {
+        const mira = window.mira, { terrain, worldArch, archTransit } = mira
+        for (let i = 0; i < 12 && worldArch.destination()?.recipe !== recipe; i++) worldArch.step(1)
+        const to = worldArch.destination(), staged = terrain.staged
+        if (to?.recipe !== recipe || !archTransit.hooks.begin(to)) return false
+        // The crossing would give the rebuild its share of each frame, and set it back at the end.
+        terrain.stagedBudgetMs = () => 32
+        window.__archUnstage = () => { terrain.staged = staged; terrain.stagedBudgetMs = undefined }
+        return true
+      }, recipe)
+      if (!gone) throw new Error(`the second witness could not go ahead to ${recipe}`)
+      await landed(greeter, recipe, far)
+      await greeter.evaluate(() => window.__archUnstage())
+      const beyond = await stand(greeter, -25)
+      await hideInterface(greeter)
+      await greeter.evaluate(installShots)
+      await greeter.evaluate(watchArrive, { frames: 10 })
+      console.log(`WITNESSES at rest: ${near.front.toFixed(1)} m in front of the near arch and ${Math.abs(near.side).toFixed(1)} m off the line, ${Math.abs(beyond.front).toFixed(1)} m behind the far one and ${Math.abs(beyond.side).toFixed(1)} m off it, in ${far}`)
+      last = await page.evaluate(tick, 'wait')
+      if (!last.picture) throw new Error('the far world went out of the opening while the witnesses came')
+    }
   }
   await sleep(1000)
 
@@ -657,6 +725,17 @@ try {
     const right = expected !== null && joined.connected && joined.room === expected
     console.log(`${right ? 'PASS' : 'FAIL'} the crosser is in ${joined.room} (expected ${expected}, connected ${joined.connected})`)
     if (!right) result.failures.push(`the crosser is in ${joined.room}, expected ${expected}`)
+    if (driveOn) {
+      const told = async (of, name, describe) => {
+        await of.waitForFunction(name => window[name].done, name, { timeout: 15000 }).catch(() => {})
+        const seen = (result[name] = await of.evaluate(name => window[name], name)), { line, seen: whole } = describe(seen, result.onward, last.lastHold)
+        console.log(line)
+        if (!whole) fail(line)
+        await savePictures(of, null)
+      }
+      await told(witness, '__archLeave', describeLeave)
+      await told(greeter, '__archArrive', describeArrival)
+    }
     await frame('witness-after', witness)
   }
   const hold = last.lastHold

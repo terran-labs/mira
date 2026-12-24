@@ -1,6 +1,6 @@
 /**
  * World arch (#993): what first-drive.mjs records when the driver is let go behind the picture
- * (`--drive-on`).
+ * (`--drive-on`), in the driver's page and in those of the witnesses.
  *
  * Nothing here stops a page. A picture is a copy of the game's canvas made straight after a draw, and
  * it is only turned into a file once the drive is over. The vehicle is looked at after every physics step
@@ -202,6 +202,48 @@ export function recordCrossing({ approach, on, dissolve }) {
   })
 }
 
+/** Runs in the page of a witness on the near side: pictures at `marks`, seconds after player `id`'s vehicle is gone. */
+export function watchLeave({ id, marks }) {
+  const shots = window.__archShots, net = window.miraNet ?? window.miraChat?.net
+  const r = (window.__archLeave = { last: null, goneAt: null, done: false })
+  shots.after.push(() => {
+    if (r.done) return
+    const at = performance.now(), wall = performance.timeOrigin + at, remote = net.remotes.get(id)
+    if (remote) {
+      r.last = { wall, ...shots.look(remote.vehicle) }
+      if (Math.abs(r.last.front) < 6) shots.keep('near-before', r.last)
+      return
+    }
+    if (!r.last) return
+    r.goneAt ??= wall
+    const mark = shots.due(marks, wall - r.goneAt)
+    if (mark !== null) shots.take(`near-${mark.toFixed(1)}s`, { after: wall - r.goneAt })
+    r.done = marks.length === 0
+  })
+}
+
+/** Runs in the page of a witness by the far arch: the first `frames` draws that have another player's vehicle in them. */
+export function watchArrive({ frames }) {
+  // shared/protocol.ts BOT_ID_BASE: from here up a player is a bot.
+  const BOTS = 0xff00
+  const shots = window.__archShots, net = window.miraNet ?? window.miraChat?.net
+  const r = (window.__archArrive = { listedAt: null, sights: [], done: false })
+  shots.after.push(() => {
+    if (r.done) return
+    for (const [id, { vehicle }] of net.remotes) {
+      if (id >= BOTS) continue
+      const wall = performance.timeOrigin + performance.now()
+      r.listedAt ??= wall
+      if (net.arrivals?.isWaiting(id) || !vehicle.object.parent || !vehicle.object.visible) return
+      const sight = { wall, ...shots.look(vehicle) }
+      r.sights.push(sight)
+      shots.take(`far-${String(r.sights.length).padStart(2, '0')}`, sight)
+      r.done = r.sights.length >= frames
+      return
+    }
+  })
+}
+
 /** Runs in the page: one of its pictures as a PNG, and how light it is: the darkest, the mean and the lightest of 640 places, 0 to 255. */
 export async function readPicture(index) {
   const { name, about, ready } = window.__archShots.pictures[index]
@@ -235,6 +277,7 @@ const places = { moved: 'PUT SOMEWHERE ELSE', jumped: 'JUMPED', 'held again': 'H
 export function describeFrame({ name, about, light, error }, leftAt) {
   if (error) return `FRAME ${name}: NOT SAVED, ${error}`
   const lit = `light ${light.map(v => v.toFixed(0)).join('/')}`
+  if (about.after !== undefined) return `FRAME ${name}: ${ms(about.after)} after it was gone, ${lit}`
   const when = typeof about.at === 'number' && leftAt !== null ? `${about.at < leftAt ? `${ms(leftAt - about.at)} before` : `${ms(about.at - leftAt)} after`} it was let go, ` : ''
   const stood = about.over === null ? 'NO GROUND UNDER IT' : `${about.over.toFixed(2)} m over ${about.on}`
   return `FRAME ${name}: ${when}${metres(Math.abs(about.front))} ${about.front < 0 ? 'past' : 'in front of'} the plane, ${stood}, ${speed(about.speed)}, up and down ${speed(about.vy)}, ${lit}`
@@ -273,4 +316,24 @@ export function driveOnVerdict({ record: r, hold, during, after }) {
     else failures.push(told(event))
   }
   return { lines, failures }
+}
+
+/** What the witness on the near side saw last. */
+export function describeLeave({ last, goneAt }, record, hold) {
+  if (goneAt === null) return { line: `WITNESS on the near side ${last ? 'still has the vehicle' : 'never had the vehicle'}`, seen: false }
+  const front = `${metres(Math.abs(last.front))} ${last.front < 0 ? 'past' : 'in front of'} the plane`
+  return { line: `WITNESS on the near side last had the vehicle ${front}, at ${speed(last.speed)}; it was gone ${ms(goneAt - record.wallFrom - hold.startedAt)} after the driver crossed`, seen: true }
+}
+
+/** What the witness by the far arch saw first, beside where the driver truly was at that moment. */
+export function describeArrival({ listedAt, sights }, record, hold) {
+  const [first] = sights, last = sights.at(-1), wall = at => record.wallFrom + at
+  if (!first) return { line: `WITNESS by the far arch never had the vehicle in a frame${listedAt === null ? ', nor on its list' : ''}`, seen: false }
+  const truth = record.samples.reduce((a, b) => (Math.abs(wall(b.at) - first.wall) < Math.abs(wall(a.at) - first.wall) ? b : a))
+  const at = s => `${metres(Math.abs(s.front))} ${s.front < 0 ? 'past' : 'in front of'} the plane, ${metres(Math.abs(s.side))} off the line`
+  const covered = sights.length > 1 ? Math.hypot(last.front - first.front, last.side - first.side) / ((last.wall - first.wall) / 1000) : null
+  return {
+    line: `WITNESS by the far arch first had the vehicle ${ms(first.wall - wall(hold.startedAt))} after the crossing (${ms(first.wall - wall(record.leftAt ?? record.crossedAt))} after it was let go, on its list ${ms(first.wall - listedAt)} before): ${at(first)}, ${first.over === null ? 'NO GROUND UNDER IT' : `${first.over.toFixed(2)} m over ${first.on}`}, at ${speed(first.speed)}${covered === null ? '' : `, ${speed(covered)} by its places in ${sights.length} frames`}; the driver was then ${at(truth)}, at ${speed(truth.speed)}`,
+    seen: true,
+  }
 }
