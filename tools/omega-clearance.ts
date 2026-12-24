@@ -9,6 +9,8 @@
  *   npx tsx tools/omega-clearance.ts --step 0.1 a coarser size sweep (default 0.1)
  *   npx tsx tools/omega-clearance.ts --only leviathan
  *   npx tsx tools/omega-clearance.ts --brief    each build's fit points only
+ *   npx tsx tools/omega-clearance.ts --table > src/vehicles/omega/omegaStanceTable.ts
+ *                                               measure and write the table the stance reads
  */
 import { omegaTireScale } from '../shared/omegaParams'
 import { params } from '../shared/params'
@@ -16,7 +18,7 @@ import { initPhysics } from '../src/core/physics'
 import { effectiveBumpY } from '../src/vehicles/chassis/WheelSuspension'
 import { OMEGA } from '../src/vehicles/omega/omegaBody'
 import { OMEGA_BUILDS, wheelZ, type OmegaBuild } from '../src/vehicles/omega/omegaChassis'
-import { omegaFit, omegaStance, omegaTireLimit } from '../src/vehicles/omega/omegaStance'
+import { omegaFit, omegaLockAt, omegaStance, omegaTireLimit } from '../src/vehicles/omega/omegaStance'
 import type { Omega } from '../src/vehicles/omega/Omega'
 import {
   bodyCloud, drawnWidth, dropSweep, hits, minLower, minOutset, mountedTruck, samplePoints, tyreGap, TYRE_CORE, wheelDiscs, yawReach, yawSweep,
@@ -127,7 +129,7 @@ async function measure(build: OmegaBuild): Promise<void> {
       for (const scale of sizes(1, 1.1, 0.01)) say(`| ${scale.toFixed(2)} | ${[0, 5 * RAD, 10 * RAD, Infinity].map(lock => gapAt(scale, stockX, lock).toFixed(3)).join(' | ')} |`)
       say()
     }
-    say(`Stance figures in the code: ${JSON.stringify(fit)}.`)
+    say(`Stance figures in the code: fit ${fit?.fit}, max ${fit?.max}.`)
     say()
     note(`${build.name}: fit found at ${((Date.now() - started) / 1000).toFixed(0)} s`)
     if (brief) return
@@ -168,8 +170,8 @@ async function measure(build: OmegaBuild): Promise<void> {
     // The Monster stance as the code has it: what the truck itself now does at each size.
     say('The Monster stance as built (omegaStance.ts): the truck set to each size, measured with no margin.')
     say()
-    say('| size asked | size held | step m | hub half-track m | lock deg | bump y | rest height m | body hit, worst wheel | deepest m | still out m | own links hit | deepest m | tandem gap m |')
-    say('|---|---|---|---|---|---|---|---|---|---|---|---|---|')
+    say('| size asked | size held | step m | lift m | hub half-track m | lock deg | bump y | rest height m | body hit, worst wheel | deepest m | still out m | own links hit | deepest m | tandem gap m |')
+    say('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
     const posable = truck as unknown as Posable
     for (const scale of [...new Set([...table, fit?.fit ?? 1, omegaTireLimit(build)])].sort((p, q) => p - q)) {
       params.set(omegaTireScale.def.id, scale)
@@ -193,15 +195,132 @@ async function measure(build: OmegaBuild): Promise<void> {
         }
       }
       const gap = build.is6x6 ? gapAt(stance.setting, truck.hubX, truck.steerLock * RAD).toFixed(3) : ''
-      say(`| ${scale.toFixed(2)} | ${stance.setting.toFixed(2)} | ${stance.step.toFixed(3)} | ${truck.hubX.toFixed(3)} | ${Number.isFinite(truck.steerLock) ? truck.steerLock.toFixed(1) : 'own'} | ${truck.bumpYFor(build.wheels[0]).toFixed(3)} | ${truck.restHeight().toFixed(3)} | ${worst} | ${deepest.toFixed(3)} | ${out.toFixed(3)} | ${linkHits} | ${linkDepth.toFixed(3)} | ${gap} |`)
+      say(`| ${scale.toFixed(2)} | ${stance.setting.toFixed(2)} | ${stance.step.toFixed(3)} | ${stance.lift.toFixed(3)} | ${truck.hubX.toFixed(3)} | ${Number.isFinite(truck.steerLock) ? truck.steerLock.toFixed(1) : 'own'} | ${truck.bumpYFor(build.wheels[0]).toFixed(3)} | ${truck.restHeight().toFixed(3)} | ${worst} | ${deepest.toFixed(3)} | ${out.toFixed(3)} | ${linkHits} | ${linkDepth.toFixed(3)} | ${gap} |`)
     }
     say()
     note(`${build.name}: done at ${((Date.now() - started) / 1000).toFixed(0)} s`)
   } finally { m.dispose() }
 }
 
+/** Air kept between the six-wheeler's tandem tyres at its largest size, metres. */
+const TANDEM_AIR = 0.005
+/** The table's grid: hub steps, metres, and the spacing of tyre sizes past the fit point. */
+const TABLE_STEPS = sizes(0, 0.7, 0.05)
+const TABLE_SIZE_STEP = 0.05
+
+/**
+ * One build's entry for omegaStanceTable.ts: its fit point, its limit, and the lift each size
+ * needs at each step, at the lock the stance gives that size (omegaLockAt).
+ */
+async function tableFor(build: OmegaBuild): Promise<string> {
+  const m = await mountedTruck(build, 1)
+  try {
+    const truck = m.truck
+    if (m.shape !== 'shipped') throw new Error(`${build.name}: measured on the stand-in body, not the shipped meshes`)
+    const discs = wheelDiscs(truck, 6)
+    const reach = yawReach(build)
+    const top = omegaTireScale.def.max!, low = omegaTireScale.def.min!
+    const stockX = OMEGA.track + build.outset
+    const clouds = build.wheels.map((_w, i) => bodyCloud(truck, i, OMEGA.wheelRadius * build.tyre * top + 0.4, 0.015))
+    const drops = dropSweep(build.travel, 0.04)
+    const at = (i: number, scale: number, margin: number, yaws: number[], step = 0, y?: number): WheelCase => {
+      const wheel = build.wheels[i]
+      return {
+        discs, side: wheel.side, x: wheel.side * (stockX + step), y: y ?? archBump(build, wheel.front, OMEGA.wheelRadius * build.tyre * scale), z: wheelZ(wheel),
+        size: build.tyre * scale, width: drawnWidth(build, scale), yaws, drops, margin,
+      }
+    }
+    // The limit: the slider's own, or for the six-wheeler the last size its tandem tyres keep their air at every steering mix.
+    let max = top
+    if (build.is6x6) {
+      max = low
+      for (const scale of sizes(low, top, 0.005)) {
+        let gap = Infinity
+        for (const side of [-1, 1]) {
+          const pair = build.wheels.map((w, i) => ({ w, i })).filter(e => !e.w.front && e.w.side === side)
+          for (const t of yawSweep(1, 9)) gap = Math.min(gap, tyreGap(discs, build.tyre * scale, drawnWidth(build, scale),
+            { x: side * stockX, y: 0, z: wheelZ(pair[0].w), yaw: reach[pair[0].i] * t }, { x: side * stockX, y: 0, z: wheelZ(pair[1].w), yaw: reach[pair[1].i] * t }))
+        }
+        if (gap < TANDEM_AIR) break
+        max = scale
+      }
+    }
+    // The fit point: the largest size clean driving straight through all travel, as shipped.
+    let fit = low
+    for (const scale of sizes(low, max, 0.01)) {
+      if (!build.wheels.every((_w, i) => hits(clouds[i], at(i, scale, 0, [0]), true).count === 0)) break
+      fit = scale
+    }
+    note(`${build.name}: fit ${fit}, max ${max}`)
+    if (fit >= max - 1e-9) return `  ${build.name}: { fit: ${max}, max: ${max}, sizes: [], steps: [], lift: [] },`
+    const grid = [fit]
+    for (let s = Math.ceil((fit + 0.02) / TABLE_SIZE_STEP) * TABLE_SIZE_STEP; s < max - 0.02; s += TABLE_SIZE_STEP) grid.push(Number(s.toFixed(4)))
+    grid.push(max)
+    const lefts = build.wheels.map((w, i) => ({ w, i })).filter(e => e.w.side < 0)
+    const rows = grid.map(scale => {
+      // At the fit point itself the row is the one a tyre a hair larger needs: the lock just past it.
+      const lock = omegaLockAt(build, Math.max(scale, fit + 1e-6), fit, max) * RAD
+      const row = TABLE_STEPS.map(step => {
+        let need = 0
+        for (const { w, i } of lefts) {
+          const lower = minLower(clouds[i], at(i, scale, MARGIN, yawSweep(Math.min(reach[i], lock)), step, ownBump(build)))
+          need = Math.max(need, lower - (ownBump(build) - archBump(build, w.front, OMEGA.wheelRadius * build.tyre * scale)))
+        }
+        return Math.max(0, need)
+      })
+      note(`${build.name}: size ${scale} measured`)
+      return row
+    })
+    // More step never needs more lift, and a bigger tyre never needs less: hold the table to that, erring toward room.
+    for (const row of rows) for (let k = row.length - 2; k >= 0; k--) row[k] = Math.max(row[k], row[k + 1])
+    for (let j = 1; j < rows.length; j++) for (let k = 0; k < rows[j].length; k++) rows[j][k] = Math.max(rows[j][k], rows[j - 1][k])
+    const list = (values: number[]) => `[${values.map(v => Number(v.toFixed(3))).join(', ')}]`
+    return [
+      `  ${build.name}: {`,
+      `    fit: ${fit}, max: ${max}, sizes: ${list(grid)}, steps: ${list(TABLE_STEPS)},`,
+      '    lift: [',
+      ...rows.map(row => `      ${list(row)},`),
+      '    ],',
+      '  },',
+    ].join('\n')
+  } finally { m.dispose() }
+}
+
+/** omegaStanceTable.ts, whole, to stdout. */
+async function writeTable(): Promise<void> {
+  const entries: string[] = []
+  for (const build of OMEGA_BUILDS) if (build.gear !== 'tracks') entries.push(await tableFor(build))
+  say(`/**
+ * The room the Omega's tyres need, measured from the shipped bodies and wheels (issue 925).
+ * WRITTEN BY \`npx tsx tools/omega-clearance.ts --table > src/vehicles/omega/omegaStanceTable.ts\`:
+ * do not edit by hand. Read by omegaStance.ts and held to the meshes by
+ * tests/vehicles2/omega-monster-stance.test.ts.
+ */
+export interface OmegaStanceTable {
+  /** The largest tyre size setting the build's wheel wells hold driving straight through all its travel: up to it the truck is as shipped. */
+  readonly fit: number
+  /** The largest setting the build takes. The six-wheeler's is where its tandem tyres would come within ${TANDEM_AIR * 1000} mm of touching. */
+  readonly max: number
+  /** Tyre size settings measured, rising from the fit point. */
+  readonly sizes: readonly number[]
+  /** Hub steps measured, metres out from the build's own track, rising from 0. */
+  readonly steps: readonly number[]
+  /**
+   * \`lift[size][step]\`: how far the bump stops must come down below where the arch limit already
+   * puts them, metres, for every tyre to clear the bodywork with ${MARGIN * 1000} mm of air at every steering
+   * angle up to that size's lock (omegaLockAt) and through all travel, with the hubs out by that step.
+   */
+  readonly lift: readonly (readonly number[])[]
+}
+
+export const OMEGA_STANCE_TABLE: Readonly<Record<string, OmegaStanceTable>> = {
+${entries.join('\n')}
+}`)
+}
+
 async function main() {
   await initPhysics()
+  if (args.includes('--table')) return writeTable()
   say('# Omega tyre clearance')
   say()
   say(`Clearance kept in the "out" and "lower" figures: ${MARGIN * 1000} mm. Sizes are the Tyre size setting (omega.tireScale).`)

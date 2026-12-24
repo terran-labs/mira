@@ -40,10 +40,12 @@ export interface LinkWheel {
   x: number; y: number; z: number
   /** The hub at rest (where the frame mounts are set from). */
   restY: number
-  /** How far the hub stands out past the build's own track, metres: the extra arm a Monster stance needs (omegaStance.ts, #925). */
-  step: number
-  /** The tyre on this hub: its radius and half width, metres, for links that must stay clear of it. */
-  radius: number; halfWidth: number
+  /** How far the hub stands out past the build's own track, metres: the extra arm a Monster stance needs (omegaStance.ts, #925). Absent: none. */
+  step?: number
+  /** How far the Monster stance has lifted the body over this hub, metres. Absent: none. */
+  lift?: number
+  /** The tyre on this hub: its radius and half width, metres, for links that must stay clear of it. Absent: not known, the stock wheel. */
+  radius?: number; halfWidth?: number
 }
 const A = new T.Vector3(), B = new T.Vector3(), MID = new T.Vector3(), DIR = new T.Vector3(), SCALE = new T.Vector3()
 const TURN = new T.Quaternion(), UP = new T.Vector3(0, 1, 0), M = new T.Matrix4()

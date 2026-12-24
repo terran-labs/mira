@@ -2,54 +2,38 @@
  * The Omega's Monster stance (issue 925; the owner's choice of 23 December 2026): what a tyre
  * size setting does to where the wheels stand.
  *
- * Up to the size a build's wheel wells hold (`fit`) nothing moves. Past it the tyre no longer goes
- * inside its arch, so the hubs step outboard on longer arms until the tyre's inner face stands
- * clear of the bodywork beside it, and the further a wheel then steers the more room its ends
- * need, so the steering lock comes in as the tyre grows. The truck already rides higher for a big
- * tyre: the hub keeps its place under the body, so the body rises by the growth in radius, and
- * the bump stop comes down to keep the tyre's top under the arch line (Omega.bumpYFor, archTop).
+ * Up to the size a build's wheel wells hold driving straight (`fit`) nothing moves: the truck is
+ * as it shipped. Past it the tyre no longer goes inside its arch, and the truck makes room two
+ * ways at once, the way a lifted truck does: it rides higher (the bump stop comes down, so the
+ * tyre stays below the arch edges and the sill) and the hubs step outboard on longer arms. How
+ * much of the room comes from each is one setting, `omega.stanceLift`. The further a wheel steers
+ * the more room its ends need, so the steering lock also comes in as the tyre grows.
+ *
+ * The truck already rode higher for a big tyre before this: the hub keeps its place under the
+ * body, so the body rises by the growth in radius, and the bump stop comes down to keep the
+ * tyre's top under the arch line (Omega.bumpYFor, archTop). The stance's `lift` is on top of that.
  *
  * One function, `omegaStance`, is the whole answer for a build and a setting. The physics
  * (Omega.ts), the water wheels and the drawn wheels and links all read it, so the track and ride
  * height a player sees are the ones the truck drives on. Plain numbers and pure functions, no
  * physics world.
  *
- * The figures in FIT are read from the meshes by `npx tsx tools/omega-clearance.ts` and held to
- * them by tests/vehicles2/omega-monster-stance.test.ts: a body or wheel change that makes one
- * wrong fails that test, with the new figure in its message.
+ * The room a tyre needs is measured from the meshes, not worked out: omegaStanceTable.ts is
+ * written by `npx tsx tools/omega-clearance.ts --write`, and tests/vehicles2/omega-monster-stance.test.ts
+ * holds the result to the meshes: a body or wheel change that makes the table wrong fails there.
  */
+import { omegaStanceLift } from '../../../shared/omegaParams'
 import { OMEGA } from './omegaBody'
 import type { OmegaBuild } from './omegaChassis'
+import { OMEGA_STANCE_TABLE, type OmegaStanceTable } from './omegaStanceTable'
 
-/** What the wheel meshes and the bodywork give a build's tyres, as measured. */
-export interface OmegaFit {
-  /** The largest tyre size setting the build's wheel wells hold at every steering angle and all its travel. */
-  readonly fit: number
-  /** The largest setting the build takes. The six-wheeler's is where its tandem tyres would touch. */
-  readonly max: number
-  /** The outermost bodywork a tyre larger than `fit` stands beside, |x| in the body's frame, metres. */
-  readonly flank: number
-  /** The mounted wheel mesh's half width at the standard size and the build's own width, metres. */
-  readonly halfWidth: number
-  /** Furthest the front wheels steer at the largest setting, degrees: the lock comes in to this from the build's own. */
-  readonly lockAtMax: number
-}
+/** Furthest any wheel steers at the largest tyre size, degrees: the lock comes in to this from the build's own. */
+export const LOCK_AT_MAX = 20
+/** The lock a build with no limit of its own starts from at the fit point, degrees: the creep lock (Omega.ts CREEP_MAX_STEER). */
+const OPEN_LOCK = 48
 
-/** Air kept between a stepped-out tyre's inner face and the bodywork, metres. */
-export const STANCE_GAP = 0.03
-
-/**
- * Measured 23 December 2026 from the shipped omega-*.glb bodies and wheels (tools/omega-clearance.ts).
- * Tracks has no entry: a pod is not a tyre and keeps the stance it had.
- */
-const FIT: Readonly<Record<string, OmegaFit>> = {
-  Standard: { fit: 1.06, max: 1.6, flank: 1.115, halfWidth: 0.2, lockAtMax: 20 },
-  Behemoth: { fit: 1.06, max: 1.6, flank: 1.255, halfWidth: 0.25, lockAtMax: 20 },
-  Leviathan: { fit: 1.05, max: 1.05, flank: 1.135, halfWidth: 0.2, lockAtMax: 25 },
-}
-
-/** The build's measured fit, or null for a build whose running gear is not a tyre. */
-export const omegaFit = (build: OmegaBuild): OmegaFit | null => build.gear === 'tracks' ? null : FIT[build.name] ?? null
+/** The build's measured table, or null for a build whose running gear is not a tyre (a pod keeps the stance it had). */
+export const omegaFit = (build: OmegaBuild): OmegaStanceTable | null => build.gear === 'tracks' ? null : OMEGA_STANCE_TABLE[build.name] ?? null
 
 /** The largest tyre size setting this build takes: the shared setting is held to it (the slider's own range is every build's). */
 export function omegaTireLimit(build: OmegaBuild): number {
@@ -58,6 +42,18 @@ export function omegaTireLimit(build: OmegaBuild): number {
 
 /** A tyre's drawn and driven width as a multiple of the standard wheel's: half the setting's growth, on the build's own. */
 export const omegaTyreWidth = (build: OmegaBuild, setting: number): number => build.width * (1 + (setting - 1) * 0.5)
+
+/**
+ * Furthest any wheel steers at a tyre size setting, degrees, for a build whose wells hold up to
+ * `fit` and which takes up to `max`. Infinity up to the fit point: the build's own limits stand.
+ * The measuring tool sweeps each size to this lock, so the table and the truck agree.
+ */
+export function omegaLockAt(build: OmegaBuild, setting: number, fit: number, max: number): number {
+  if (setting <= fit) return Infinity
+  const own = build.maxSteerDeg ?? OPEN_LOCK
+  const t = max > fit ? Math.min(1, (setting - fit) / (max - fit)) : 1
+  return own + (Math.min(own, LOCK_AT_MAX) - own) * t
+}
 
 export interface OmegaStance {
   /** The tyre size setting in effect: the one asked for, held to the build's limit. */
@@ -68,61 +64,62 @@ export interface OmegaStance {
   halfWidth: number
   /** How far each hub stands further out than the build's own track, metres: the extra length of each arm. 0 up to the fit point. */
   step: number
+  /** How far the bump stops come down below where the arch limit already puts them, metres: the truck rides this much higher. 0 up to the fit point. */
+  lift: number
   /** Half the track at the hubs, metres. */
   hubX: number
-  /** Furthest the front wheels may steer, degrees. Infinity up to the fit point: the build's own limits stand. */
+  /** Furthest any wheel may steer, degrees. Infinity up to the fit point: the build's own limits stand. */
   lock: number
 }
 
-const STANCE: OmegaStance = { setting: 1, radius: 0, halfWidth: 0, step: 0, hubX: 0, lock: Infinity }
+const STANCE: OmegaStance = { setting: 1, radius: 0, halfWidth: 0, step: 0, lift: 0, hubX: 0, lock: Infinity }
+/** The table's row for one size: lift needed at each step, blended between the two measured sizes either side. */
+let row = new Float64Array(0)
+
+/** `row` at a step, metres of lift: straight lines between the measured steps. */
+function liftAt(steps: readonly number[], step: number): number {
+  const last = steps.length - 1
+  if (step <= steps[0]) return row[0]
+  if (step >= steps[last]) return row[last]
+  let k = 1
+  while (steps[k] < step) k++
+  const t = (step - steps[k - 1]) / (steps[k] - steps[k - 1])
+  return row[k - 1] + (row[k] - row[k - 1]) * t
+}
 
 /**
- * Where a build's wheels stand for a tyre size setting. Written into `out` (a shared scratch
- * object when omitted: copy what you keep).
+ * Where a build's wheels stand for a tyre size setting. `share` is how much of the room a tyre
+ * past its wells needs comes from lift, 0 to 1 (omega.stanceLift): 0 is all step, 1 all lift.
+ * Written into `out` (a shared scratch object when omitted: copy what you keep).
  */
-export function omegaStance(build: OmegaBuild, setting: number, out: OmegaStance = STANCE): OmegaStance {
+export function omegaStance(build: OmegaBuild, setting: number, out: OmegaStance = STANCE, share: number = omegaStanceLift.value): OmegaStance {
   const fit = omegaFit(build)
   const s = Math.min(Number.isFinite(setting) ? setting : 1, fit?.max ?? Infinity)
   const stock = OMEGA.track + build.outset
   out.setting = s
   out.radius = OMEGA.wheelRadius * build.tyre * s
-  out.halfWidth = (fit?.halfWidth ?? OMEGA.wheelWidth / 2 * build.width) * (1 + (s - 1) * 0.5)
-  out.step = 0; out.hubX = stock; out.lock = Infinity
-  if (!fit || s <= fit.fit) return out
-  // Past the fit point the tyre stands outside the body. Its lock comes in evenly to `lockAtMax`
-  // at the largest setting, and the hub stands far enough out that at that lock the tyre's inner
-  // face and its swinging end both clear the flank.
-  const t = fit.max > fit.fit ? (s - fit.fit) / (fit.max - fit.fit) : 1
-  const own = build.maxSteerDeg ?? OPEN_LOCK
-  const lock = own + (Math.min(own, fit.lockAtMax) - own) * t
-  const rad = lock * Math.PI / 180
-  const hubX = fit.flank + STANCE_GAP + out.halfWidth * Math.cos(rad) + out.radius * Math.sin(rad) * SWING
-  out.hubX = Math.max(stock, hubX)
-  out.step = out.hubX - stock
-  out.lock = lock
-  return out
-}
-
-/** The lock a build with no limit of its own starts from at the fit point, degrees: the creep lock (Omega.ts CREEP_MAX_STEER). */
-const OPEN_LOCK = 48
-/**
- * Share of the tyre's radius its swinging end reaches toward the body at the height the bodywork
- * starts: the hub rides below the sill, so the tyre's widest chord passes under it.
- */
-const SWING = 0.5
-
-/**
- * The largest setting whose stance asks for no more step than `step`: how big the tyre may be
- * while the hubs are still on their way out. Bisection; the step grows with the setting.
- */
-export function omegaSettingForStep(build: OmegaBuild, step: number): number {
-  const fit = omegaFit(build)
-  if (!fit) return Infinity
-  if (omegaStance(build, fit.max).step <= step + 1e-9) return fit.max
-  let lo = fit.fit, hi = fit.max
-  for (let k = 0; k < 24; k++) {
-    const mid = (lo + hi) / 2
-    if (omegaStance(build, mid).step <= step + 1e-9) lo = mid; else hi = mid
+  out.halfWidth = OMEGA.wheelWidth / 2 * omegaTyreWidth(build, s)
+  out.step = 0; out.lift = 0; out.hubX = stock; out.lock = Infinity
+  if (!fit || s <= fit.fit || fit.sizes.length === 0) return out
+  // The measured row for this size: lift needed (beyond the arch limit) at each step out.
+  const { sizes, steps, lift } = fit
+  let j = 1
+  while (j < sizes.length - 1 && sizes[j] < s) j++
+  const lo = sizes.length > 1 ? j - 1 : 0, hi = sizes.length > 1 ? j : 0
+  const t = hi > lo ? Math.min(1, Math.max(0, (s - sizes[lo]) / (sizes[hi] - sizes[lo]))) : 0
+  if (row.length < steps.length) row = new Float64Array(steps.length)
+  for (let k = 0; k < steps.length; k++) row[k] = lift[lo][k] + (lift[hi][k] - lift[lo][k]) * t
+  // All step: the least step that needs no lift. The share moves back along the measured curve
+  // from there toward no step at all, taking whatever lift that step then needs.
+  let full = steps[steps.length - 1]
+  for (let k = 0; k < steps.length; k++) {
+    if (row[k] > 1e-9) continue
+    full = k === 0 ? steps[0] : steps[k - 1] + (steps[k] - steps[k - 1]) * (row[k - 1] / (row[k - 1] - row[k]))
+    break
   }
-  return lo
+  out.step = full * (1 - Math.min(1, Math.max(0, share)))
+  out.lift = liftAt(steps, out.step)
+  out.hubX = stock + out.step
+  out.lock = omegaLockAt(build, s, fit.fit, fit.max)
+  return out
 }

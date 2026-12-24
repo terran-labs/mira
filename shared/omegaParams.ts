@@ -16,6 +16,12 @@ export const omegaSpeed = omega('speed', 'Top speed, m/s', 42, 15, 70, 1)
 export const omegaGrip = omega('grip', 'Tyre grip', 1.5, 0.4, 2.5, 0.05)
 /** Tyre size, as a multiple of the size the configuration is built on. */
 export const omegaTireScale = omega('tireScale', 'Tyre size', 1, 0.8, 1.6, 0.01)
+/**
+ * Monster stance (issue 925): how a tyre too big for its wheel wells gets its room. 0: the wheels
+ * step outboard and the truck rides no higher than the tyre makes it. 1: the truck is lifted until
+ * the tyre clears and the wheels stay where they were. Between, a share of each (omegaStance.ts).
+ */
+export const omegaStanceLift = omega('stanceLift', 'Big tyres: lift against width', 0.5, 0, 1, 0.05)
 /** Extra ride height on top of the configuration's own, in metres. */
 export const omegaSuspensionLift = omega('suspensionLift', 'Suspension lift, m', 0, -0.05, 0.4, 0.01)
 /** Furthest the front wheels turn, in degrees, at walking pace. */
