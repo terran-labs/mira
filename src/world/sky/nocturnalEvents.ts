@@ -5,9 +5,10 @@
  * Every solar night (18:00 to 06:00) unfolds across two C1-smooth overlapping acts:
  *   - Act 1 (18:00-21:00): Dusk Settle. A quiet lead-in: it names the act and changes nothing drawn.
  *   - Act 2 (21:00-03:00): Deep Night Feature. An aurora the world's own weather brings
- *     (weather.auroraFrequency) grows brighter toward the middle of the night and settles again;
- *     nothing here makes one more often, unless sky.nightAuroraChance is raised. Some nights bring
- *     a meteor shower, chosen from (worldSeed, nightIndex) so every client in a room has the same.
+ *     (weather.auroraFrequency) grows brighter toward the middle of the night and settles again.
+ *     About one night in ten puts on a large aurora of its own (sky.nightAuroraChance; owner,
+ *     24 December 2026), and some others bring a meteor shower. Both are chosen from
+ *     (worldSeed, nightIndex) so every client in a room has the same.
  *     Hours are the camera's local hours, so the night is counted there too.
  * Nothing is staged before sunrise: thicker mist there was invisible in the dark and only washed
  * out the dawn, which has fog banks of its own (weather/fogMap.ts, FOG_DAWN).
@@ -63,6 +64,14 @@ const LOOK_MOON = 7
  */
 function showerLeaning(lookIdx: number): number {
   return lookIdx === 1 ? 1.4 : lookIdx === 8 ? 0.6 : 1
+}
+
+/**
+ * How a world leans on sky.nightAuroraChance. Desert, Badlands and Ares IV show light only at extreme
+ * peaks (auroraConfluence.ts, #317), so a staged aurora there would be a dark night without a shower.
+ */
+function auroraLeaning(lookIdx: number): number {
+  return lookIdx === 1 || lookIdx === 6 || lookIdx === 9 ? 0 : 1
 }
 
 /**
@@ -131,8 +140,9 @@ export function nocturnalActWeights(
 }
 
 /**
- * What a night stages of its own, for a world seed, night index and biome: a meteor shower, or an
- * aurora only where sky.nightAuroraChance asks for extra ones. A chance of 1 is every night.
+ * What a night stages of its own, for a world seed, night index and biome: a large aurora, or else
+ * a meteor shower. The aurora is rolled first, so its chance is the share of nights that have one.
+ * A chance of 1 is every night on any world with air.
  * Strictly `'calm'` on airless worlds (`airVis <= 0` or Moon `look === 7`).
  */
 export function pickNocturnalEvent(
@@ -149,9 +159,10 @@ export function pickNocturnalEvent(
   const seed = Number.isFinite(worldSeed) ? Math.round(worldSeed) : 0
   const night = Number.isFinite(nightIndex) ? Math.round(nightIndex) : 0
   // Two salts, so neither roll follows the other or the weather's own (auroraConfluence.ts).
+  const aurora = auroraChance >= 1 ? 1 : auroraChance * auroraLeaning(safeLook)
+  if (aurora > 0 && auroraNoise(seed ^ 0x3c91, night * 3 + 29) < aurora) return 'aurora'
   const meteors = meteorChance >= 1 ? 1 : meteorChance * showerLeaning(safeLook)
   if (meteors > 0 && auroraNoise(seed ^ 0x51a7, night * 3 + 11) < meteors) return 'meteors'
-  if (auroraChance > 0 && auroraNoise(seed ^ 0x3c91, night * 3 + 29) < auroraChance) return 'aurora'
   return 'calm'
 }
 

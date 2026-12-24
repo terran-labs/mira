@@ -207,10 +207,20 @@ describe('#808 Phase 3: staged nocturnal events invariants', () => {
     expect(share(skyNightMeteorBurst.def.max!)).toBeLessThanOrEqual(1)
   })
 
-  it('brings no aurora the weather did not, so a rare aurora stays rare (#317)', () => {
-    for (const look of [0, 1, 2, 3, 4, 8]) for (let night = 0; night < 200; night++) for (const hour of [19.5, 22, 0, 2, 4.5]) {
-      expect(evaluateNocturnalStage(look, 894493, night, hour, 1).auroraActivityFloor).toBe(0)
+  it('stages an aurora on the share of nights the setting asks for, and none at 0 (#317, #808)', () => {
+    const nights = 4000
+    const share = (look: number, chance: number) => {
+      let staged = 0
+      for (let night = 0; night < nights; night++) if (pickNocturnalEvent(look, 894493, night, 1, skyNightMeteorChance.def.default, chance) === 'aurora') staged++
+      return staged / nights
     }
+    for (const look of [0, 2, 3, 4, 8]) {
+      expect(share(look, 0), `look ${look}`).toBe(0)
+      // A shower must not take nights from it: the owner chose a share of all nights.
+      expect(Math.abs(share(look, skyNightAuroraChance.def.default) - skyNightAuroraChance.def.default), `look ${look}`).toBeLessThan(0.03)
+    }
+    // Desert shows light only at extreme peaks, so it keeps its showers instead.
+    expect(share(1, skyNightAuroraChance.def.default)).toBe(0)
     // One that is out is brightest in the middle of the night.
     const boost = (hour: number) => evaluateNocturnalStage(2, 894493, 0, hour, 1).auroraBoost
     expect(boost(0)).toBeGreaterThan(boost(21))

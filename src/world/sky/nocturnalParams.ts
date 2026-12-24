@@ -33,15 +33,16 @@ export const skyNightMeteorChance = defineParam({
 })
 
 /**
- * Chance that a night stages an aurora of its own, beyond those the world's weather brings
- * (weather.auroraFrequency). 0: most dark nights pass without one (owner, 5 December 2026, #317).
+ * Chance that a night stages a large aurora of its own, beyond those the world's weather brings
+ * (weather.auroraFrequency). About one night in ten (owner, 24 December 2026, #808), so most dark
+ * nights still pass without one (#317).
  */
 export const skyNightAuroraChance = defineParam({
   id: 'sky.nightAuroraChance',
   label: 'Extra aurora nights',
   group,
   scope: w,
-  default: 0,
+  default: 0.1,
   min: 0,
   max: 1,
   step: 0.05,
