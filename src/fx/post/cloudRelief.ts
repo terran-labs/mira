@@ -135,7 +135,5 @@ export const FOLD_SKY = 0.6, FOLD_SUN = 0.55, BASE_DARK = 0.5, BLEED_LESS = 0.8,
  */
 export const LOW_SUN_FROM = 0.08, LOW_SUN_TO = 0.35, LOW_KEEPS = 0.35
 
-/** The silver edge: how forward its light is, its cap and its strength against the sun's. */
+/** The silver edge: how forward its light is, its cap and its strength against the sun's. Only a body has one (solidShare). */
 export const RIM_PHASE = 0.72, RIM_CAP = 8, RIM_GAIN = 0.07
-/** The deck density at which a cloud has a rim to light. A thinner one is all rim, and takes its share or it would glow whole. */
-export const RIM_BODY = 0.6

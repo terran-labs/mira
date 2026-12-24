@@ -57,7 +57,7 @@ import {
 } from './params'
 import {
   BASE_DARK, BLEED_LESS, CELL_FADE, CELL_MIDDLE, CLOUD_EXTINCTION, DOME_CUT, DOME_TOP, FILL_LESS, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
-  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, LUMP_CUT, LUMP_TOP, LUMP_WEIGHTS, NEAR_LEAST, NEAR_MOST, NEAR_TAP, OVER_LESS, RIM_BODY, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SOLID_FROM, SOLID_TO, SUN_TAPS, UNDER_LESS,
+  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, LUMP_CUT, LUMP_TOP, LUMP_WEIGHTS, NEAR_LEAST, NEAR_MOST, NEAR_TAP, OVER_LESS, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SOLID_FROM, SOLID_TO, SUN_TAPS, UNDER_LESS,
   cloudBodyDensity, cloudShapeStep, solidShare,
 } from './cloudRelief'
 
@@ -772,7 +772,8 @@ export function cloudVolumeStrata(
   const tuned = (read: () => unknown): N => live(() => Math.max(0, Math.min(1, Number(read()) || 0)))
   /** 0 over a deck too thin to have a body, whatever the setting: mist keeps the light it had. */
   const selfShadow: N = relief ? frameNumber(f => Math.max(0, Math.min(1, postCloudSelfShadow.value)) * solidShare(f.deckDensity)) : null
-  const silverEdge: N = domed ? frameNumber(f => Math.max(0, Math.min(1, postCloudSilverEdge.value)) * Math.min(1, f.deckDensity / RIM_BODY)) : null
+  /** The same: a thin cloud is rim all through and would glow whole. */
+  const silverEdge: N = domed ? frameNumber(f => Math.max(0, Math.min(1, postCloudSilverEdge.value)) * solidShare(f.deckDensity)) : null
   /** Density of the body on the way to the sun, and on the way to the eye. */
   const sunDensity: N = relief ? frameNumber(f => f.sunDensity) : deckDensity
   const billowDomes: N = domed ? tuned(() => postCloudBillowDomes.value) : null, billowLumps: N = lumpy ? tuned(() => postCloudBillowLumps.value) : null
@@ -1339,6 +1340,15 @@ export function cloudVolumeStrata(
           If(deckTauRaw.lessThan(0.045), () => {
             transmission.assign(deckTauRaw.mul(smoothstep(0.018, 0.045, deckTauRaw)))
           })
+          // The silver edge (#954). Where a sight line passes through a body's thin rim with the sun behind it, the
+          // light comes on toward the eye. It lives where the deck is a third opaque and dies in the body. Added
+          // before the bellies are shaded (#699), so cloud across the sun's disc is not lit up again after it.
+          if (domed) If(silverEdge.greaterThan(0.001).and(hasLowSun), () => {
+            const open = transmission.clamp(0, 1).toVar()
+            const rim = float(1).sub(open).mul(open).mul(open).mul(6.75)
+            const toward = min(RIM_CAP, hgNode(cos, RIM_PHASE)).mul(RIM_GAIN)
+            radiance.addAssign(deckSun.mul(sunriseGlow).mul(albedo).mul(rim.mul(toward).mul(silverEdge).mul(float(1).sub(deckHazeWeight.mul(0.7)))))
+          })
           // Shade optically thick backlit cumulus bellies directly in front of the sun so overhead
           // cumulus bodies (cloud.a >= 0.30..0.65) do not blow out into pure-white lightbulbs while
           // thin edges keep bright silver linings and side/front-lit clouds stay untouched (#699).
@@ -1350,14 +1360,6 @@ export function cloudVolumeStrata(
           If(glacialDaylight.greaterThan(0.001), () => {
             const deckAlpha = float(1).sub(transmission.clamp(0, 1)).toVar()
             radiance.assign(glacialFill(radiance, deckAlpha, hazeColour, deckSun, deckNight, direction))
-          })
-          // The silver edge (#954). Where a sight line passes through a cloud's thin rim with the sun behind it,
-          // the light comes on toward the eye. It lives where the deck is a third opaque and dies in the body.
-          if (domed) If(silverEdge.greaterThan(0.001).and(hasLowSun), () => {
-            const open = transmission.clamp(0, 1).toVar()
-            const rim = float(1).sub(open).mul(open).mul(open).mul(6.75)
-            const toward = min(RIM_CAP, hgNode(cos, RIM_PHASE)).mul(RIM_GAIN)
-            radiance.addAssign(deckSun.mul(sunriseGlow).mul(albedo).mul(rim.mul(toward).mul(silverEdge).mul(float(1).sub(deckHazeWeight.mul(0.7)))))
           })
           // Apply the limb weight and ground/space visibility to the deck's premultiplied contribution.
           If(deckVisibility.lessThan(1), () => {
