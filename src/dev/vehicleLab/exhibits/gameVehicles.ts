@@ -52,7 +52,9 @@ const flat: Terrain = {
  */
 function loaded(vehicle: Vehicle): Promise<unknown> {
   const v = vehicle as unknown as { modelReady?: Promise<void>; skin?: { ready?: Promise<void> } | null; model?: { ready?: Promise<void> } }
-  const waits = [v.modelReady, v.skin?.ready, v.model?.ready].filter((p): p is Promise<void> => !!p)
+  // A truck can still be mounting its running gear after the last file arrives.
+  // Measure the wheel contact plane and frame the camera only once that mount settles.
+  const waits = [vehicle.waitForCoveredBody(), v.modelReady, v.skin?.ready, v.model?.ready]
   return Promise.race([Promise.allSettled(waits), new Promise(resolve => setTimeout(resolve, 20000))])
 }
 
@@ -147,7 +149,7 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
       object.traverse(o => { if (o.userData.hideInRide === true) hide.push(o) })
       const beams = addHeadlightBeams(object, [-1, 1].map(s => new THREE.Vector3(s * box.max.x * .55, box.min.y + (box.max.y - box.min.y) * .45, box.min.z + .15)))
 
-      // Detail: -1 lets the lab camera's distance decide, as in the game; 0 and 1 force it.
+      // Negative one restores distance control. Other values select a discrete level.
       let forced = -1
       let special = 0, time = 0, accumulator = 0
       const controls: LabControl[] = [{
@@ -163,8 +165,8 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
           options: ['Current', 'A', 'B', 'C'],
           index: selected && /^[123]$/.test(selected) ? Number(selected) : 0,
           onChange(i) {
-            // A fresh showroom builds the new templates under cover. Keep the
-            // vehicle, configuration and other options selected since entry.
+            // A fresh showroom rebuilds the cached templates for the new study.
+            // The lab keeps the current vehicle and configuration in its URL.
             const url = new URL(location.href)
             if (i) url.searchParams.set(key, String(i))
             else url.searchParams.delete(key)
@@ -196,6 +198,8 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
           if (forced === 0) eye.position.copy(vehicle.object.position)
           else if (forced > 0) eye.position.copy(vehicle.object.position).setX(ground && forced === 1 ? detailDistances().near * 2 : FAR)
           else object.worldToLocal(ctx.camera.getWorldPosition(eye.position))
+          // The studio beams and the model's actual lamp faces use separate scenes.
+          game.scene.userData.headlightLevel = state.headlights ? 1 : 0
           vehicle.update(dt, accumulator / FIXED_DT)
           beams.update(state)
         },
