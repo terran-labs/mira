@@ -221,6 +221,20 @@ const raggedHashNode = (i: N, j: N, s: N): N => {
   return float(h3.shiftRight(uint(8))).mul(2 / 16777216).sub(1)
 }
 
+/** One octave of the ragged edge at tile point `w`: `n` cells across a tile of `size`. One function, so a shader holds it once and not once per corner. */
+const raggedOctave = Fn(([w, size, n, seed]: [N, N, N, N]) => {
+  const ni = n.toInt(), s = seed.toUint()
+  const g = w.add(size.mul(0.5)).div(size.div(n)).toVar()
+  const f0: N = floor(g).toVar()
+  const u: N = g.sub(f0).toVar()
+  const sm = u.mul(u).mul(float(3).sub(u.mul(2))).toVar()
+  const i0 = f0.x.toInt().mod(ni).toVar(), j0 = f0.y.toInt().mod(ni).toVar()
+  const i1 = i0.add(1).mod(ni).toUint(), j1 = j0.add(1).mod(ni).toUint()
+  const a = raggedHashNode(i0.toUint(), j0.toUint(), s), b = raggedHashNode(i1, j0.toUint(), s)
+  const c = raggedHashNode(i0.toUint(), j1, s), d = raggedHashNode(i1, j1, s)
+  return mix(mix(a, b, sm.x), mix(c, d, sm.x), sm.y)
+}).setLayout({ name: 'raggedOctave', type: 'float', inputs: [{ name: 'w', type: 'vec2' }, { name: 'size', type: 'float' }, { name: 'n', type: 'float' }, { name: 'seed', type: 'float' }] }) as N
+
 /** The ragged edge's wobble at world point p, metres before its scale: seaLeads.ts raggedNoise, step for step. */
 const raggedNode = (p: N): N => {
   const size = leadRaggedCells.w
@@ -229,19 +243,7 @@ const raggedNode = (p: N): N => {
   const cells: N[] = [leadRaggedCells.x, leadRaggedCells.y, leadRaggedCells.z]
   const seeds: N[] = [leadRagged.x, leadRagged.y, leadRagged.z]
   let sum: N = float(0)
-  for (let k = 0; k < RAGGED_OCTAVES.length; k++) {
-    const n = cells[k], ni = n.toInt(), s = seeds[k].toUint()
-    const g = w.add(size.mul(0.5)).div(size.div(n)).toVar()
-    const f0: N = floor(g).toVar()
-    const u: N = g.sub(f0).toVar()
-    const sm = u.mul(u).mul(float(3).sub(u.mul(2))).toVar()
-    const i0 = f0.x.toInt().mod(ni).toVar(), j0 = f0.y.toInt().mod(ni).toVar()
-    const i1 = i0.add(1).mod(ni).toUint(), j1 = j0.add(1).mod(ni).toUint()
-    const a = raggedHashNode(i0.toUint(), j0.toUint(), s), b = raggedHashNode(i1, j0.toUint(), s)
-    const c = raggedHashNode(i0.toUint(), j1, s), d = raggedHashNode(i1, j1, s)
-    const top = mix(a, b, sm.x), bottom = mix(c, d, sm.x)
-    sum = sum.add(mix(top, bottom, sm.y).mul(RAGGED_OCTAVES[k][0]))
-  }
+  for (let k = 0; k < RAGGED_OCTAVES.length; k++) sum = sum.add(raggedOctave(w, size, cells[k], seeds[k]).mul(RAGGED_OCTAVES[k][0]))
   return sum
 }
 

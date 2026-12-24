@@ -143,6 +143,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   const uIsRiver = waterModeU.y.greaterThan(0.5)
   const uStillScale: THREE.Node<'float'> = waterModeU.w
   const hasRiverAttrs = mode !== 'still'
+  // The water in a lead (#892, #1019): the sea's clipmap, still, and never a river, a surf or a cave.
+  const lead = still && mode === 'sea'
   const confluence = hasRiverAttrs ? attribute<'vec2'>('confluence', 'vec2') : null
   const vertSettle: THREE.Node<'float'> = confluence ? confluence.x : float(0)
   const vertChurn: THREE.Node<'float'> = hasRiverAttrs ? attribute<'float'>('churn', 'float') : float(0)
@@ -226,7 +228,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const basePos = vec3(positionLocal).toVar()
       const lift = float(0).toVar()
       const lensVertex = float(0).toVar()
-      If(uIsSea, () => {
+      const onClipmap = (): void => {
         w.assign(grid.world)
         cellStep.assign(grid.fadeCell)
         c3.assign(grid.fadeCell.mul(3))
@@ -237,7 +239,10 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           lift.assign(height.sub(level))
           lensVertex.assign(1)
         })
-      }).Else(() => {
+      }
+      // A lead is drawn on the sea's clipmap and nothing else, so it carries no river's mesh.
+      if (lead) onClipmap()
+      else If(uIsSea, onClipmap).Else(() => {
         w.assign(modelWorldMatrix.mul(vec4(positionGeometry, 1)).xz)
         cellStep.assign(spacingParams.x)
         c3.assign(spacingParams.y)
@@ -296,7 +301,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           })
           lift.assign(baseLift.add(surfLift))
         })
-        If(inlandIce.x.greaterThan(0.5).and(uIsSea.not()), () => {
+        if (!lead) If(inlandIce.x.greaterThan(0.5).and(uIsSea.not()), () => {
           lift.mulAssign(smoothstep(0, ICE_WAVE_BLEND, inlandIce.y.sub(baseY)))
         })
       })
@@ -491,8 +496,9 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const windCap = uniformTerms.x
     const crestN = crest.mul(invAmpTotal).mul(shoalHere).toConst()
     const capCrest = hermite(crestN, capParams.x, capParams.y).toConst()
+    // No swell breaks in a lead and its edge is a wall of ice, so nothing in one is ever white.
     const mayCap = frontFacing.and(uIsSea).and(windCap.mul(capCrest).greaterThan(0.001))
-    If(needStill.and(hasChop.or(nearShore).or(mayCap)), () => {
+    If(lead ? hasChop : needStill.and(hasChop.or(nearShore).or(mayCap)), () => {
       sharedNoise.assign(waterNoise3DFn(vec3(p.x.mul(0.18).add(seaSeedOffset.x), p.z.mul(0.18).add(seaSeedOffset.y), seaNoiseTime.mul(0.32))))
     })
 
@@ -557,7 +563,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
     const riverRipple = float(0).toVar()
     // Flowing river ripples (skipped on sea/still pixels).
-    If(uIsRiver, () => {
+    if (!lead) If(uIsRiver, () => {
       const nearR = invHermite(dist, 60, 1 / 440).toConst()
       const rxR = float(0).toVar(), rzR = float(0).toVar()
       If(float(1).sub(settle).mul(nearR).greaterThan(0.001), () => {
@@ -594,10 +600,10 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       // The shore fade on metres of water along the sight line, as on desktop (surface.ts, #731).
       const shoreDepth = depth.add(lap.mul(0.03).mul(hermite(depth, 0, 1 / 0.12)))
       const rawShoreClear = hermite(sightPath(shoreDepth, grazingHere), 0, invShoreFade)
-      const shoreClear = mix(rawShoreClear, mix(float(1), rawShoreClear, settle), waterModeU.y)
+      const shoreClear = lead ? rawShoreClear : mix(rawShoreClear, mix(float(1), rawShoreClear, settle), waterModeU.y)
 
       const foam = float(0).toVar()
-      If(needStill.and(depth.greaterThan(0)).and(depth.lessThan(3.5)), () => {
+      if (!lead) If(needStill.and(depth.greaterThan(0)).and(depth.lessThan(3.5)), () => {
         const bandWidth = max(shoreWidth.mul(0.28), float(0.18))
         const bandPos = depth.add(lap.mul(0.12)).sub(bandWidth.mul(0.45)).abs()
         const shoreBand = float(1).sub(smoothstep(0, bandWidth, bandPos))
@@ -611,7 +617,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         })
         foam.mulAssign(detailShare)
       })
-      If(mayCap, () => {
+      if (!lead) If(mayCap, () => {
         const roughCap = uniformTerms.y
         const capBreakup = hermite(breakup, capParams.z, capParams.w)
         foam.assign(max(foam, capCrest.mul(max(roughCap, hermite(slopeSq.sqrt(), 0.11, 1 / 0.11).mul(windCap))).mul(capBreakup).mul(visual.min(1.2))))
@@ -619,7 +625,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
       const path = sightPath(depth, grazingHere).toConst()
       const riverFade = float(1).toVar()
-      If(uIsRiver, () => {
+      if (!lead) If(uIsRiver, () => {
         const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverRipple, settle, float(0)).toVar()
         foam.assign(max(foam, flow.x))
         riverFade.assign(flow.y.mul(thin))
@@ -748,8 +754,9 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         const glint = calm ? sunSpec.mul(calm.glint(depth, lakeGust)) : clearLook ? sunSpec.mul(clearLook.glint) : sunSpec
         // Deep inside roofed sea-grottos and caves the water cannot see the open sky (#715, #724).
         // Slot 0 tracks the cavern nearest the camera and skips on a single uniform branch outside caves.
-        const skyOpen = caveSkyAccess(p, 1).toConst()
-        const rgb = diffuse.add(envSpec.mul(fresnel)).add(glint).add(aerationLight(foam, current, liquidDaylightNode)).mul(skyOpen)
+        // A lead is a hole in the open sea's ice: there is no roof over it and no air beaten into it.
+        const lit = diffuse.add(envSpec.mul(fresnel)).add(glint)
+        const rgb = lead ? lit : lit.add(aerationLight(foam, current, liquidDaylightNode)).mul(caveSkyAccess(p, 1).toConst())
         const foamOp = foam.mul(0.9).toConst()
         const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, viewDir) : grazingHere
         const waterOp = callWaterOpacity(float(0), foamOp, path, extinction, opticalGrazing)
