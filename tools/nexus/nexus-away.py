@@ -39,6 +39,8 @@ LOOK_S = int(os.environ.get('NEXUS_AWAY_LOOK_S') or 10)  # two readings of this 
 USUAL_S = float(os.environ.get('NEXUS_AWAY_USUAL_S') or 100)  # a capture's middle time on Nexus, twelve hours to 24 December 2026
 REST_S = float(os.environ.get('NEXUS_AWAY_REST_S') or 300)  # no capture for so long after one that took over twice that
 EMPTY_S = float(os.environ.get('NEXUS_AWAY_EMPTY_S') or 60)  # nothing to take: ask again after this
+RETRY_S = min(15, EMPTY_S)  # a result that did not arrive is sent again after this
+NOT_YOURS = 3  # what `returned` ends with when the job is no longer lent to this Mac
 KINDS = {'runs': 'run', 'captures': 'capture'}
 # nexus-capture.sh stops a capture at its own limit; two hours cover one that hangs outside it. A run gets the 300 s of the fast lane.
 LIMIT_S = {'capture': 2 * 3600, 'run': float(os.environ.get('NEXUS_FAST_LIMIT_S') or 300)}
@@ -189,7 +191,7 @@ class Job:
 
     def __init__(self, job, before):
         self.job, self.id, self.kind, self.mark = job, job['id'], job['type'], new_mark()
-        self.late, self.peak, self.used, self.low, self.seen, self.looked, self.before = False, 0, 0, None, {}, 0, before
+        self.late, self.peak, self.used, self.low, self.seen, self.looked, self.wait, self.before = False, 0, 0, None, {}, 0, 0, before
         try:
             args = prepare(job, self.mark)
             self.log = places(self.mark)[0] / 'log.txt'
@@ -203,6 +205,9 @@ class Job:
             raise
         self.began = time.time()
         say(f"{self.id} {job.get('name', '')} started, pid {self.child.pid}")
+
+    def report(self, word):
+        return queue('returned', self.id, word, self.job['host'], repr(self.job['started']))
 
     def look(self):
         """Every five seconds: which processes are its own, and how much memory and processor time they take together."""
@@ -252,25 +257,26 @@ class Job:
             out.write(f'[away] {after}\n')
 
     def send(self):
-        """Send the log and the pictures, then report the end. False while Nexus cannot be reached."""
-        still, _ = on_nexus(f'test -e mira-queue/running/{shlex.quote(self.id)}.json')
-        if still == 1:  # Nexus had no word from here for too long, took the job back and makes it itself
-            say(f'{self.id} was taken back meanwhile, its result is dropped')
-            clean(self.mark)
-            return True
-        if still:
+        """Send the log and the pictures to a folder of their own on Nexus, then report the end. Only that report moves
+        them into place there, and only while the job is still lent to this Mac. False while Nexus cannot be reached;
+        the next try comes after RETRY_S."""
+        if time.time() < self.wait:
             return False
+        self.wait = time.time() + RETRY_S
         if self.kind == 'capture' or self.word == '0':  # a run that did not pass runs again on Nexus, with a log from there
-            pictures, there = places(self.mark)[1], 'mira-out/' + shlex.quote(self.job['args'][1])
-            if pictures.is_dir():
-                tar = subprocess.run(['tar', '-C', str(pictures), '-cf', '-', '.'], capture_output=True)
-                if on_nexus(f'mkdir -p {there} && tar -C {there} -xf -', tar.stdout, 600)[0]:
-                    return False
-            if on_nexus(f'cat > mira-queue/results/{shlex.quote(self.id)}.log', self.log.read_bytes(), 120)[0]:
+            pictures, there = places(self.mark)[1], 'mira-queue/back/' + shlex.quote(f"{self.id}-{self.job['started']!r}")
+            tar = subprocess.run(['tar', '-C', str(pictures), '-cf', '-', '.'], capture_output=True)
+            if on_nexus(f'mkdir -p {there}/pictures && tar -C {there}/pictures -xf -', tar.stdout, 600)[0] or on_nexus(f'cat > {there}/log.txt', self.log.read_bytes(), 120)[0]:
                 return False
-        if queue('returned', self.id, self.word)[0]:
+        code, text = self.report(self.word)
+        if code not in (0, NOT_YOURS):
+            if code != 255:  # Nexus answered, and could not take it
+                say(f"{self.id}: Nexus did not take the result (exit {code}), sent again later: {text.strip()[-200:]}")
             return False
         clean(self.mark)
+        if code:  # Nexus had no word from here for too long, took the job back and makes it itself
+            say(f'{self.id} is not lent to this Mac any more, its result is dropped')
+            return True
         say(f"{self.id} {'sent back' if self.kind == 'capture' or self.word == '0' else 'goes back to the line'}")
         return True
 
@@ -315,7 +321,7 @@ def main(host, take, hours, most):
         if stopping:
             for j in live:
                 j.stop()
-                queue('returned', j.id, 'again')
+                j.report('again')
                 clean(j.mark)
             break
         if ending and not live and not unsent:
@@ -355,7 +361,7 @@ def main(host, take, hours, most):
                             words, heard, count = f'{len(live)} running', '', count + 1
                         except Exception as e:  # a commit or a file did not come: Nexus makes this one itself
                             say(f"{job['id']} goes back: {e}")
-                            queue('returned', job['id'], 'again')
+                            queue('returned', job['id'], 'again', job['host'], repr(job['started']))
                     else:
                         empty = time.time() + EMPTY_S
                         words += ', nothing to take' if not code else ''

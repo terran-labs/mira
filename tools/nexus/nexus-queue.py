@@ -54,7 +54,7 @@ back to its place in the line. Join your checks with && in one job, as long as t
 sets up its own worktree, and the lane takes one job at a time.
 One file per job moves through ~/mira-queue/waiting, running and done. The result of job X is
 ~/mira-queue/results/X.txt (the last lines) and X.tgz (everything it kept, for one transfer to the host)."""
-import fcntl, json, os, re, signal, subprocess, sys, tarfile, time
+import fcntl, json, os, re, shutil, signal, subprocess, sys, tarfile, time
 from pathlib import Path
 
 sys.path.append(os.path.dirname(os.path.realpath(__file__)))  # python3 -I leaves this folder out
@@ -63,6 +63,7 @@ import nexus_short
 HOME = Path.home()
 ROOT, RUNNER = HOME / 'mira-queue', HOME / 'mira-runner'
 WAITING, RUNNING, DONE, RESULTS = (ROOT / n for n in ('waiting', 'running', 'done', 'results'))
+BACK, NOT_YOURS = ROOT / 'back', 3  # where another Mac puts a result, and the exit code that tells it the job is no longer its own
 LOCKS = HOME / 'mira-locks'  # the lane slots heavy.py hands out, one folder a lane
 SCRIPT = {'suite': 'nexus-suite.sh', 'capture': 'nexus-capture.sh', 'film': 'nexus-capture.sh', 'cost': 'nexus-cost.sh', 'rest': 'nexus-rest.sh', 'run': 'nexus-run.sh'}
 # A suite takes 5 cores with the 4 test workers it uses when fewer than 8 are idle; it takes 8 workers only when they are.
@@ -460,28 +461,56 @@ def lend(host, kind):
         return print(json.dumps({**job, 'commits': sorted(commits)}))
 
 
-def returned(jid, rc):
-    """A lent job is back: its log is in results/ and its pictures are in ~/mira-out already. `again` puts it back
-    in the line, for this machine only. So does a run that did not pass there, whatever the reason: it runs again here,
-    and only that result is told to anybody. `slow` is one that was stopped at the limit of the fast lane."""
-    job = json.loads((RUNNING / f'{jid}.json').read_text())
-    if not job.get('host'):
-        sys.exit(f'{jid} was not lent')
+def is_lent(jid, host, started):
+    """The record of a job that this Mac still has, lent at that time, or None. A Mac that was silent for too long lost
+    its job: the job waits here, runs here under the same id, or has ended here, and what that Mac made is dropped."""
+    try:
+        job = json.loads((RUNNING / f'{jid}.json').read_text())
+    except FileNotFoundError:
+        return None
+    return job if job.get('host') == host and repr(job.get('started')) == started else None
+
+
+def returned(jid, rc, host=None, started=None):
+    """A lent job is back. Its log and its pictures wait in ~/mira-queue/back/<id>-<when it was lent>, and only this
+    command puts them where a job's log and pictures go, after it has seen that the job is still lent to that Mac. When
+    it is not, it ends with NOT_YOURS and nothing here has changed. `again` puts the job back in the line, for this
+    machine only. So does a run that did not pass there, whatever the reason: it runs again here, and only that result
+    is told to anybody. `slow` is one that was stopped at the limit of the fast lane."""
+    if host is None and rc == 'again':  # by hand, after a crash there
+        job = json.loads((RUNNING / f'{jid}.json').read_text())
+        if not job.get('host'):
+            sys.exit(f'{jid} was not lent')
+    else:
+        beat(host)  # first, so that nobody takes the job for lost from here on
+        job, back = is_lent(jid, host, started), BACK / f'{jid}-{started}'
+        if job is None:
+            shutil.rmtree(back, ignore_errors=True)
+            print(f'{jid} is not lent to {host} any more, so its result is dropped')
+            sys.exit(NOT_YOURS)
     if rc == 'again':
         return come_back(job, 'came back undone')
     if job['type'] == 'run' and rc != '0':
         return come_back({**job, **({'slow': True} if rc == 'slow' else {})}, f'was still going after {FAST_LIMIT_S:.0f} s there, so it came back' if rc == 'slow' else f'did not pass there (rc={rc}), so it came back')
     log = RESULTS / f'{jid}.log'
-    text = log.read_text(errors='replace')
+    text = (back / 'log.txt').read_text(errors='replace')
+    if (back / 'pictures').is_dir():
+        out = HOME / 'mira-out' / job['args'][1]
+        out.mkdir(parents=True, exist_ok=True)
+        tar = subprocess.run(['tar', '-C', str(back / 'pictures'), '-cf', '-', '.'], capture_output=True, check=True)
+        subprocess.run(['tar', '-C', str(out), '-xf', '-'], input=tar.stdout, check=True)
     there = re.search(r'(?m)^NEXUS CAPTURE .*out=(\S+)$', text)
     if there:  # the folder has another name there
         text = text.replace(there[1], str(HOME / 'mira-out' / job['args'][1]))
     log.write_text(re.sub(r'(?m)^(?=NEXUS CAPTURE )', f"made on the {job['host'].upper()} and not on Nexus: compare its pictures with others made there\n" if job['type'] == 'capture' else f"made on the {job['host'].upper()} and not on Nexus\n", text, count=1))
     finish(job, log, int(rc))
+    shutil.rmtree(back, ignore_errors=True)
 
 
 def come_back(job, why):
     jid = job['id']
+    for part in BACK.glob(f'{jid}-*'):  # what arrived of a result that will not be used
+        shutil.rmtree(part, ignore_errors=True)
     put(WAITING / f'{jid}.json', {**{k: v for k, v in job.items() if k not in ('host', 'started')}, 'here': True})
     (RUNNING / f'{jid}.json').unlink(missing_ok=True)
     print(f"[queue {time.strftime('%H:%M:%S')}] {jid} {why} from the {job['host'].upper()} and waits here again", flush=True)
@@ -1021,7 +1050,7 @@ elif what == 'lend' and len(rest) == 2:  # these three are nexus-away.py's
     lend(*rest)
 elif what == 'beat' and rest:
     beat(rest[0], say=' '.join(rest[1:]))
-elif what == 'returned' and len(rest) == 2:
+elif what == 'returned' and (len(rest) == 2 and rest[1] == 'again' or len(rest) == 4 and re.fullmatch(r'\d+\.\d+', rest[3])):
     returned(*rest)
 elif what == 'drain':
     (ROOT / f"drain-{(ROOT / 'worker-3.lock').read_text().strip()}").touch()

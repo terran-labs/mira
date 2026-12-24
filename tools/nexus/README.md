@@ -194,7 +194,9 @@ The M5 belongs to other work too:
 - Everything stays in the home folder. The M5 reaches Nexus by an SSH entry it already had.
 
 `list` says what the M5 is doing and how many of the waiting captures could go there. If it goes silent for ten
-minutes its jobs come back to the line here, once, and run on Nexus. To start it, on the M5:
+minutes its jobs come back to the line here, once, and run on Nexus. A result that arrives after that is dropped: what
+the M5 sends waits in `~/mira-queue/back/`, and the queue puts it in place only while the job is still lent to the M5,
+by the time it was lent. To start it, on the M5:
 
     python3 ~/mira-runner/nexus-away.py m5 --take captures --hours 12     # or runs, or captures,runs
 
