@@ -95,7 +95,10 @@ function surface(atlas: T.Texture) {
   const map = texture(atlas, coord.xy)
   const grain = map.b.sub(0.5)
   const leaf = coord.z.max(0),
-    bark = coord.z.negate().max(0)
+    // Bark is -1, and sinks to -2 beside a limb that grows out of it: its lines end
+    // there by their own taper, and its grain eases off, so nothing breaks where the two barks meet.
+    bark = coord.z.negate().saturate(),
+    clear = coord.z.add(2).saturate()
   const shimmer = sin(facing.abs().mul(7).add(coord.y.mul(5)))
     .mul(0.5)
     .add(0.5)
@@ -104,10 +107,10 @@ function surface(atlas: T.Texture) {
   // The fourth components carry the small lights (glacialSpecies.ts): pigment.w the species and its
   // hidden core, tissue.w how strongly a part's veins shine.
   const pigment4 = attribute('pigment', 'vec4')
-  const shade = pigment4.xyz.mul(grain.mul(bark.mul(1.25).add(0.15)).add(1))
+  const shade = pigment4.xyz.mul(grain.mul(bark.mul(clear).mul(1.25).add(0.15)).add(1))
   // Light through a thin margin: wrapped round the rim and through from behind.
   const scatter = pearl.mul(rim.mul(0.31).add(back.mul(0.11)).mul(leaf))
-  return { normal, facing, coord, map, grain, leaf, bark, packed: pigment4.w, shade, scatter }
+  return { normal, facing, coord, map, grain, leaf, bark, clear, packed: pigment4.w, shade, scatter }
 }
 type Surface = ReturnType<typeof surface>
 
@@ -145,7 +148,7 @@ function veinLines(s: Surface, far: N, own: N, seconds: N): N {
         .mul(0.62)
         .add(sin(phase.mul(2.3).add(run.mul(4.7).sub(seconds.mul(0.05)).add(own.mul(91)))).mul(0.38))
         .sub(scarce),
-    )
+    ).mul(s.clear)
   // The two that climb, and where each runs round the limb.
   const lit = shown(vec2(0, 2.6))
   const home = sin(vec2(5.3, 3.9).mul(t).add(vec2(0.4, 2.1)))
@@ -202,7 +205,7 @@ function cracks(s: Surface, far: N, own: N): N {
   // The grooves are a fifth of a turn apart, so a plant's set moves by whole grooves.
   const at = s.coord.x.add(own.mul(5).floor().mul(0.2))
   const crack = (groove: N, top: N, length: N): N => {
-    const along = smoothstep(length.mul(far.mul(0.6).sub(1)).add(top), top, t).mul(smoothstep(top, top.add(0.015), t).oneMinus())
+    const along = smoothstep(length.mul(far.mul(0.6).sub(1)).add(top), top, t).mul(smoothstep(top, top.add(0.015), t).oneMinus()).mul(s.clear)
     const wide = along.mul(0.014).add(0.012).mul(far.mul(5).add(1))
     return soft(round(groove.sub(at)).div(wide).oneMinus()).mul(along).mul(along)
   }

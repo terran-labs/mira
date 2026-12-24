@@ -111,7 +111,20 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
       .lerp(color(0xd4fcff), Math.max(0, up) ** 4)
   const ribAt = (u: number) => 0.5 + 0.5 * cos(5 * tau * u)
   const girthOf = (radius: number, t: number, upright: boolean) =>
-    radius * (0.12 + 0.88 * (1 - t) ** 0.72 + (upright ? 0.84 : 0.2) * (1 - t) ** 9)
+    radius * (0.12 + 0.88 * Math.max(0, 1 - t) ** 0.72 + (upright ? 0.84 : 0.2) * (1 - t) ** 9)
+  /** A fluted limb's skin: the point on its line `u` at `t`, and the way out from its axis there. */
+  const barkSkin = (path: (t: number) => T.Vector3, radius: number, upright: boolean) => (u: number, t: number) => {
+    const { a, b } = frame(path, t, upright)
+    const angle = u * tau + 3 * t
+    const out = a.multiplyScalar(cos(angle)).addScaledVector(b, sin(angle))
+    return { p: path(t).addScaledVector(out, girthOf(radius, t, upright) * (0.92 + 0.22 * ribAt(u))), out }
+  }
+  /** Where a ring of a limb stands on one line of its skin, and how much of it is still the limb it grows out of. */
+  interface Joint {
+    p: T.Vector3
+    t: number
+    of?: { share: number; normal: T.Vector3; tint: T.Color; hush: number }
+  }
   function limb(
     path: (t: number) => T.Vector3,
     radius: number,
@@ -120,21 +133,26 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
     upright = false,
     lights?: (t: number) => Lights,
     rows?: number[],
-    /** Fits a point of the limb's skin to the limb it grows from: `c` its axis, `out` the way out from it. */
-    join?: (c: T.Vector3, out: T.Vector3, r: number, t: number, tint: T.Color) => Pick<Sample, 'p' | 'lean'>,
+    /** Grows the limb out of another: ring `j` on the line `u` of its skin. */
+    join?: (u: number, j: number) => Joint,
+    /** How far a vein is hushed at a point of the skin, 0 to 1: beside a limb that grows out of this one. */
+    hush?: (p: T.Vector3) => number,
   ) {
+    const skin = barkSkin(path, radius, upright)
     tubes.push([pos.length / 3, sides, steps])
-    patch(sides, steps, (u, t) => {
-      const { a, b } = frame(path, t, upright)
-      const rib = ribAt(u)
-      const r = girthOf(radius, t, upright) * (0.92 + 0.22 * rib)
-      const angle = u * tau + 3 * t
-      const offset = a.multiplyScalar(cos(angle)).addScaledVector(b, sin(angle))
-      const tint = barkTint(rib, offset.y)
+    patch(sides, steps, (u, v) => {
+      const grown = join?.(u, Math.round(v * steps)),
+        t = grown?.t ?? v,
+        other = grown?.of
+      const { p, out } = skin(u, t)
+      const tint = barkTint(ribAt(u), out.y)
+      if (other) tint.lerp(other.tint, other.share)
       return {
-        ...(join?.(path(t), offset, r, t, tint) ?? { p: path(t).addScaledVector(offset, r) }),
+        p: grown?.p ?? p,
         tint,
-        vein: -1,
+        uv: [u, t],
+        lean: other && [other.share, ...other.normal.toArray()],
+        vein: -1 - (other?.hush ?? hush?.(p) ?? 0),
         ...lights?.(t),
       }
     }, rows)
@@ -169,26 +187,97 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
     const TRUNK = 0.58
     const side = (sign: number) => turning((t) => spine(t).add(new V(sign * girthOf(TRUNK, Math.min(1, Math.max(0, t)), true), 0, 0)))
     const [left, right] = [side(-1), side(1)]
-    limb(spine, TRUNK, pick(35, 15, 6), pick(60, 15, 6), true, (t) => ({
-      thread: 0.3 + 0.7 * t,
-      core: t > 0.02 && t < 0.98 ? 1 : 0,
-    }), tier === 2 ? undefined : ringsBy(pick(60, 15, 6), (t) => 1.5 + Math.max(left(t), right(t))))
-    // The trunk's skin, for the limbs that grow out of it: the way out at a point, how far outside
-    // the skin it is, and the bark's own colour there.
-    const skin = Array.from({ length: 121 }, (_, i) => ({
-      t: i / 120, c: spine(i / 120), r: 1.03 * girthOf(TRUNK, i / 120, true), ...frame(spine, i / 120, true),
-    }))
-    const outOfTrunk = (p: T.Vector3) => {
-      let best = skin[0],
+    // The trunk's skin, for the limbs that grow out of it: how far outside it a point is, and the
+    // bark's own normal and colour beside the point, ribs and all.
+    const bark = barkSkin(spine, TRUNK, true)
+    const axis = Array.from({ length: 41 }, (_, i) => ({ t: i / 40, c: spine(i / 40), r: girthOf(TRUNK, i / 40, true) }))
+    const onTrunk = (p: T.Vector3) => {
+      let best = axis[0],
         off = Infinity
-      for (const s of skin) {
+      for (const s of axis) {
         const d = p.distanceTo(s.c) - s.r
         if (d < off) [best, off] = [s, d]
       }
-      const way = p.clone().sub(best.c).normalize()
-      const tint = () => barkTint(ribAt((Math.atan2(way.dot(best.b), way.dot(best.a)) - 3 * best.t) / tau), way.y)
-      return { off, way, tint }
+      const along = spine(best.t + 0.001).sub(spine(best.t - 0.001)).divideScalar(0.002)
+      const t = Math.min(1, Math.max(0, best.t + p.clone().sub(best.c).dot(along) / along.lengthSq()))
+      const way = p.clone().sub(spine(t)),
+        { a, b } = frame(spine, t, true)
+      const u = (Math.atan2(way.dot(b), way.dot(a)) - 3 * t) / tau
+      const { p: at, out } = bark(u, t)
+      return {
+        off: way.length() - at.distanceTo(spine(t)),
+        out,
+        normal: () => bark(u + 0.004, t).p.sub(bark(u - 0.004, t).p).cross(bark(u, t + 0.004).p.sub(bark(u, t - 0.004).p)).normalize(),
+        tint: () => barkTint(ribAt(u), out.y),
+      }
     }
+    const arms = Array.from({ length: 13 }, (_, i) => {
+      // Extra needles in a closer tier must never move the next branch.
+      const random = rng(seed + 7919 * i)
+      const h = 0.27 + i * 0.057
+      const az = i * 2.4 + 0.28 * random()
+      const span = (2.1 + 1.9 * random()) * (1 - 0.71 * (i / 12) ** 3)
+      const arm = (t: number) =>
+        polar(az + 0.36 * sin(t * PI), t * span, 0.76 * t + 0.31 * sin(t * 6) + 0.45 * t ** 4)
+          .add(spine(h))
+          .add(new V(0.59 * t, 0, 0))
+      const girth = 0.225 - 0.009 * i,
+        trunk = girthOf(TRUNK, h, true)
+      // How far its collar spreads over the trunk. It reaches 1.7 times that up the arm.
+      const spread = Math.min(0.55 * girth + 0.03, 0.45 * trunk)
+      const sides = pick(i < 7 ? 10 : 8, 5, 3)
+      // It starts no wider than the trunk it starts in, so that every line of its skin starts inside.
+      const fit = Math.min(1, (0.8 * trunk) / girthOf(girth, 0, false)),
+        skin = barkSkin(arm, girth, false)
+      const slim = (u: number, t: number) => skin(u, t).p.lerp(arm(t), (1 - fit) * Math.max(0, 1 - t / 0.15))
+      /** One line of the skin: where it lies under the bark, comes up along it, leaves it, and is the arm's own. */
+      const leave = (u: number) => {
+        // Where the line comes out of the trunk for good.
+        let inside = 0
+        for (let k = 1; k <= 14; k++) if (onTrunk(slim(u, 0.025 * k)).off < 0) inside = 0.025 * k
+        let outside = inside + 0.025
+        for (let k = 0; k < 7; k++) {
+          const middle = 0.5 * (inside + outside)
+          if (onTrunk(slim(u, middle)).off < 0) inside = middle
+          else outside = middle
+        }
+        const out = slim(u, inside),
+          up = onTrunk(out).normal(),
+          from = inside + (0.085 * spread) / arm(inside + 0.05).distanceTo(arm(inside))
+        // Out over the bark, away from the arm.
+        const over = out.clone().sub(arm(inside))
+        over.addScaledVector(up, -over.dot(up)).normalize()
+        const onBark = (d: number, under: number) => {
+          const q = out.clone().addScaledVector(over, d),
+            foot = onTrunk(q)
+          return q.addScaledVector(foot.out, -foot.off - under)
+        }
+        return { inside, from, curve: [onBark(spread + 0.07, 0.03), onBark(spread, 0), out, slim(u, from)] }
+      }
+      const lines = tier === 2 ? [{ inside: 0, from: 0, curve: [] as T.Vector3[] }] : Array.from({ length: sides + 1 }, (_, k) => leave(k / sides))
+      return { random, h, az, arm, girth, sides, slim, lines }
+    })
+    // Beside a trunk a vein ends before a collar it would run under, by the taper of its free ends:
+    // spent 5 cm short of the collar's border, over the 15 cm before that.
+    const borders = (tier ? [] : arms).map(({ lines }) => {
+      const centre = new V()
+      for (const { curve } of lines) centre.addScaledVector(curve[2], 1 / lines.length)
+      return { centre, edge: lines.map(({ curve }) => curve[1].clone().sub(centre)) }
+    })
+    const hush = (p: T.Vector3) => {
+      let near = Infinity
+      for (const { centre, edge } of borders) {
+        const d = p.clone().sub(centre)
+        // The border in this direction from the collar's middle.
+        const out = edge.reduce((best, e) => (e.dot(d) * best.length() > best.dot(d) * e.length() ? e : best))
+        near = Math.min(near, d.length() - out.length())
+      }
+      return Math.min(1, Math.max(0, (0.2 - near) / 0.15))
+    }
+    limb(spine, TRUNK, pick(35, 15, 6), pick(60, 15, 6), true, (t) => ({
+      thread: 0.3 + 0.7 * t,
+      core: t > 0.02 && t < 0.98 ? 1 : 0,
+    }), tier === 2 ? undefined : ringsBy(pick(60, 15, 6), (t) => 1.5 + Math.max(left(t), right(t))), undefined, hush)
     if (tier !== 2)
       for (let i = 0; i < 7; i++) {
         limb(
@@ -200,44 +289,40 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
           (t) => ({ thread: 0.25 * (1 - t) ** 2 }),
         )
       }
-    for (let i = 0; i < 13; i++) {
-      // Extra needles in a closer tier must never move the next branch.
-      const random = rng(seed + 7919 * i)
-      const h = 0.27 + i * 0.057
-      const az = i * 2.4 + 0.28 * random()
-      const span = (2.1 + 1.9 * random()) * (1 - 0.71 * (i / 12) ** 3)
-      const arm = (t: number) =>
-        polar(az + 0.36 * sin(t * PI), t * span, 0.76 * t + 0.31 * sin(t * 6) + 0.45 * t ** 4)
-          .add(spine(h))
-          .add(new V(0.59 * t, 0, 0))
+    for (const [i, { random, h, az, arm, girth, sides, slim, lines }] of arms.entries()) {
       // A few arms, and always the leader, carry veins to their end. Their own stream, so the
       // choice is the same at every level of detail and moves nothing else.
       const litArm = i === 12 || rng(seed + 104729 * (i + 1))() < 0.36
-      // An arm grows out of the trunk. Its skin swells to a collar where the two meet and takes the
-      // trunk's own normals and colour there, so the bark runs on from one to the other; and it
-      // starts no wider than the trunk it starts in, so its open end stays inside.
-      const girth = 0.225 - 0.009 * i,
-        reach = 1.5 * girth + 0.1,
-        fit = Math.min(1, (0.8 * girthOf(TRUNK, h, true)) / girthOf(girth, 0, false))
-      const collar = (c: T.Vector3, out: T.Vector3, r: number, t: number, bark: T.Color): Pick<Sample, 'p' | 'lean'> => {
-        r *= fit + (1 - fit) * Math.min(1, t / 0.15)
-        const { off, way, tint } = outOfTrunk(c.clone().addScaledVector(out, r))
-        const near = Math.max(0, 1 - abs(off) / reach) ** 2,
-          share = off < 0 ? 1 : near
-        if (share) bark.lerp(tint(), share)
-        return {
-          p: c.addScaledVector(out, r + 0.55 * girth * near),
-          lean: share ? [share, way.x, way.y, way.z] : undefined,
-        }
-      }
       // The lowest arms are the ones seen from beside the trunk.
       const steps = pick(i < 7 ? 14 : 9, 4, 2)
-      const bends = turning(arm)
-      const rows = tier ? undefined : ringsBy(steps, (t) => 2 + bends(t) + 14 * Math.max(0, 1 - abs(outOfTrunk(arm(t)).off) / 0.5))
+      // An arm grows out of the trunk by a collar. Each line of its skin starts a little under the
+      // bark, comes up along it and curves away into the arm, so there is no border where the two
+      // meet; and at the bark it has the trunk's own normal and colour, ribs and all.
+      const rise = pick(i < 7 ? 5 : 4, 2, 0),
+        bends = turning(arm)
+      const rest = rise ? ringsBy(steps - rise, (s) => 2 + bends(0.25 + 0.75 * s)) : [0, 0.5, 1]
+      const join = (u: number, j: number): Joint => {
+        const { inside, from, curve } = lines[rise && Math.round(u * sides)]
+        if (j > rise || !rise) {
+          const t = from + (1 - from) * rest[j - rise]
+          return { p: slim(u, t), t }
+        }
+        // A curve from along the bark to along the arm.
+        const q = j ? 0.12 + (0.88 * (j - 1)) / (rise - 1) : 0
+        const p = j
+          ? curve[1].clone().multiplyScalar((1 - q) ** 2).addScaledVector(curve[2], 2 * q * (1 - q)).addScaledVector(curve[3], q * q)
+          : curve[0].clone()
+        const { normal, tint } = onTrunk(p)
+        return {
+          p,
+          t: inside + (from - inside) * q * q,
+          of: { share: Math.min(1, 1.14 * (1 - q)) ** 1.5, normal: normal(), tint: tint(), hush: Math.min(1, 0.5 + 2 * (1 - q)) },
+        }
+      }
       // The lowest arms and the lit ones carry the trunk's veins on, thinning toward their end.
-      limb(arm, girth, pick(i < 7 ? 10 : 8, 5, 3), steps, false, (t) => ({
+      limb(arm, girth, sides, steps, false, (t) => ({
         thread: i < 5 || litArm ? 0.8 * (1 - 0.6 * t) : 0,
-      }), rows, collar)
+      }), undefined, join)
       for (let j = 0; j < pick(7, 5, 4); j++) {
         const k = j / (pick(7, 5, 4) - 1),
           base = arm(0.26 + 0.74 * k)
