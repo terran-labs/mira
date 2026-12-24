@@ -32,7 +32,7 @@ import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import { HeightSampler } from '../terrain/sampler'
 import { isLandlocked } from '../terrain/settings'
 import { materializationPointOf } from '../terrain/spawn'
-import { ARCH_APPROACH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT } from './archClearing'
+import { ARCH_APPROACH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT, archFootprintRadiusFor } from './archClearing'
 import {
   ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE,
   type ArchSite,
@@ -140,6 +140,8 @@ export interface ArchSiteSearch {
   readonly ahead: boolean
   /** 1 ahead and at most ARCH_DECK_MAX_PROUD proud, 2 ahead and at most ARCH_DECK_MAX_PROUD_AHEAD, 3 not ahead. */
   readonly rung: 1 | 2 | 3
+  /** The radius the site keeps clear round its plinth, terraces included, metres. */
+  readonly footprintRadius: number
   /** Forest plants within 8 m of the straight line from the arrival point to the corridor's start. */
   readonly standingOnLine: number
   /** Metres from the landing to the opening's centre. */
@@ -337,6 +339,13 @@ function consider(
   else if (pass === 2) { if (!wet || depth > WET_MAX_DEPTH || relief > ARCH_DECK_MAX_PROUD) return Infinity }
   else penalty += depth * 6 + Math.max(0, relief - ARCH_DECK_MAX_PROUD) * 4
   const sill = wet ? Math.max(hMax, liquid + ARCH_WET_FREEBOARD) : hMax
+  // A deck that steps down in terraces stands on a wider footing: roads and built things keep
+  // clear of that, not of the plain deck checked above.
+  const footprint = archFootprintRadiusFor(sill - hMin, wet)
+  if (footprint > ARCH_FOOTPRINT_RADIUS) {
+    if (clearance < footprint) { if (!last) return out_('built'); penalty += 200 + (footprint - clearance) }
+    if (road < ROAD_FLAT_HALF + footprint) { if (!last) return out_('road'); penalty += 120 + (ROAD_FLAT_HALF + footprint - road) }
+  }
 
   // The approach in front and the run-out behind: no wall, no drop-off, nothing built in the way.
   const frontLen = pass === 1 ? 32 : ARCH_APPROACH
@@ -403,7 +412,7 @@ function consider(
         continue
       }
       if (across > -8 && across < 8) crowd += 1
-      else if (dx * dx + dz * dz < sq(ARCH_FOOTPRINT_RADIUS)) crowd += 2
+      else if (dx * dx + dz * dz < sq(footprint)) crowd += 2
     }
   }
 
@@ -491,7 +500,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
     groundY: best.groundY,
     wet: best.wet,
   }
-  return { site, pass: found as 0 | 1 | 2 | 3, ahead, rung, standingOnLine: best.onLine, distance: best.dist, dirX: -best.nx, dirZ: -best.nz }
+  return { site, pass: found as 0 | 1 | 2 | 3, ahead, rung, footprintRadius: archFootprintRadiusFor(best.sill - best.groundY, best.wet), standingOnLine: best.onLine, distance: best.dist, dirX: -best.nx, dirZ: -best.nz }
 }
 
 /** Where this world's arch stands. See `archSiteSearch`. */

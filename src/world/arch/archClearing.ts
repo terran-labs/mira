@@ -8,13 +8,32 @@
  *
  * Imports only the contract, so the terrain's layout modules can use it without a cycle.
  */
-import type { ArchSite } from './contract'
+import { ARCH_OPENING_HEIGHT, type ArchSite } from './contract'
 
 /**
  * Radius kept clear of every other built, carved or growing thing round the plinth, metres:
  * past the far corner of the widest deck (archShapes.ts `footing`: 16.5 m to the side, 15 m in front).
  */
 export const ARCH_FOOTPRINT_RADIUS = 23
+/**
+ * The footing's terraces (archShapes.ts `footing`, ARCH_TERRACE_WALL and ARCH_TERRACE_TREAD,
+ * mirrored here because that module cannot be imported by placement): where the deck stands
+ * more than a lift above the ground it steps down in ceil(fall / lift) equal lifts, each lower
+ * terrace a tread wider all round. Placement reads the fall as the sill minus `groundY`.
+ */
+export const ARCH_FOOTPRINT_LIFT = 4
+export const ARCH_FOOTPRINT_TREAD = 4
+
+/** The footprint radius for a deck standing `proud` metres above its lowest ground; a wet site never steps. */
+export function archFootprintRadiusFor(proud: number, wet: boolean): number {
+  const lifts = wet || !(proud > 0) ? 1 : Math.max(1, Math.ceil(proud / ARCH_FOOTPRINT_LIFT))
+  return ARCH_FOOTPRINT_RADIUS + ARCH_FOOTPRINT_TREAD * (lifts - 1)
+}
+
+/** The radius a site keeps clear round its plinth, terraces included, metres. */
+export function archFootprintRadius(site: ArchSite): number {
+  return archFootprintRadiusFor(site.pose.p[1] - ARCH_OPENING_HEIGHT * 0.5 - site.groundY, site.wet)
+}
 /** Clear approach in front of the arch, metres. */
 export const ARCH_APPROACH = 60
 /** Clear run-out behind the far face, metres. */
@@ -27,7 +46,7 @@ const DISC_RADIUS = 9
 
 /** True when (dx, dz), an offset from the opening's centre, lies in the footprint or the corridor grown by `margin`. */
 export function inArchClearing(site: ArchSite, dx: number, dz: number, margin = 0): boolean {
-  const reach = ARCH_FOOTPRINT_RADIUS + margin
+  const reach = archFootprintRadius(site) + margin
   if (dx * dx + dz * dz < reach * reach) return true
   const nx = site.pose.n[0], nz = site.pose.n[2]
   const along = dx * nx + dz * nz
@@ -40,9 +59,10 @@ export function inArchClearing(site: ArchSite, dx: number, dz: number, margin = 
 export function archClearingDiscs(site: ArchSite): { x: number; z: number; radius: number }[] {
   const [x, , z] = site.pose.p
   const nx = site.pose.n[0], nz = site.pose.n[2]
-  const out = [{ x, z, radius: ARCH_FOOTPRINT_RADIUS }]
+  const footprint = archFootprintRadius(site)
+  const out = [{ x, z, radius: footprint }]
   for (let d = -ARCH_RUNOUT; d <= ARCH_APPROACH; d += DISC_STEP) {
-    if (d > -ARCH_FOOTPRINT_RADIUS + DISC_RADIUS && d < ARCH_FOOTPRINT_RADIUS - DISC_RADIUS) continue
+    if (d > -footprint + DISC_RADIUS && d < footprint - DISC_RADIUS) continue
     out.push({ x: x + nx * d, z: z + nz * d, radius: DISC_RADIUS })
   }
   return out
