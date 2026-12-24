@@ -2,6 +2,9 @@ import SwiftUI
 
 @main
 struct MiraApp: App {
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(MiraAppDelegate.self) private var delegate
+    #endif
     var body: some Scene {
         WindowGroup {
             GameWindow()
@@ -90,3 +93,39 @@ private struct GameWindow: View {
     }
     #endif
 }
+
+#if os(iOS)
+import UserNotifications
+
+/// Only what SwiftUI has no modifier for: the push address Apple hands back, and a tap on an
+/// arrival alert (#900). The app never registers for notifications on its own.
+@MainActor
+final class MiraAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        MiraPush.shared.registered(deviceToken)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        MiraPush.shared.registered(nil)
+    }
+
+    /// In the app but perhaps in another world: show it. The room does not alert a device whose
+    /// owner is in that world looking.
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+
+    /// A tap opens that world, by the same door as an invitation link.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard let link = MiraPush.link(for: response.notification.request.content.userInfo) else { return }
+        await UIApplication.shared.open(link)
+    }
+}
+#endif

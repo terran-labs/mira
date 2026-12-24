@@ -4,4 +4,7 @@
          /.well-known/apple-app-site-association (server/worker.ts). -->
     <key>com.apple.developer.associated-domains</key>
     <array><string>applinks:$(MIRA_HOST)</string></array>
+    <!-- Arrival alerts (#900). Xcode signs a store or TestFlight build with "production". -->
+    <key>aps-environment</key>
+    <string>development</string>
 </dict></plist>

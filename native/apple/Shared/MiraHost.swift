@@ -71,8 +71,12 @@ final class MiraHost: NSObject, WKScriptMessageHandlerWithReply {
         #if os(iOS)
         // Fire and forget: nothing waits on a thump.
         let haptic = "haptic: strength => { port.postMessage(['haptic', Number(strength)]).catch(() => {}); },"
+        // Resolves to { device, app, sandbox } once the player allows notifications, else null.
+        // The game calls it only when the player taps the bell (#900), never at launch.
+        let bell = "bell: () => port.postMessage(['bell']).then(value => value && typeof value === 'object' ? value : null, () => null),"
         #else
         let haptic = ""
+        let bell = ""
         #endif
         return """
         (() => {
@@ -90,6 +94,7 @@ final class MiraHost: NSObject, WKScriptMessageHandlerWithReply {
             copyImage: base64Png => call('copyImage', String(base64Png)),
             openExternal: url => call('openExternal', String(url)),
             \(haptic)
+            \(bell)
           }) });
           Object.defineProperty(window, '__miraHostState', { value: (thermal, lowPower) => {
             const heat = state.thermal !== thermal, power = state.lowPower !== lowPower;
@@ -135,6 +140,14 @@ final class MiraHost: NSObject, WKScriptMessageHandlerWithReply {
             if parts.count == 2, let strength = (parts[1] as? NSNumber)?.doubleValue { thump(strength) }
             #endif
             replyHandler(true, nil)
+            return
+        }
+        if name == "bell" {
+            #if os(iOS)
+            MiraPush.shared.ask { replyHandler($0, nil) }
+            #else
+            replyHandler(nil, nil)
+            #endif
             return
         }
         let text = parts.dropFirst().compactMap { $0 as? String }
@@ -237,3 +250,63 @@ final class MiraHost: NSObject, WKScriptMessageHandlerWithReply {
         #endif
     }
 }
+
+#if os(iOS)
+import UserNotifications
+
+/// The app's half of "tell me when someone arrives" (#900, server/arrivalBell.ts).
+///
+/// Nothing here runs until the game asks, which it does when the player taps the bell in a
+/// world. Then iOS shows its permission prompt (once ever), and Apple hands the app a push
+/// address for this device. The game gives that address to the room; the app keeps nothing.
+@MainActor
+final class MiraPush {
+    static let shared = MiraPush()
+    private var waiting: [(String?) -> Void] = []
+
+    /// A development build is served by Apple's sandbox; TestFlight and the store are not.
+    private static var sandbox: Bool {
+        #if DEBUG
+        true
+        #else
+        false
+        #endif
+    }
+
+    func ask(_ done: @escaping ([String: Any]?) -> Void) {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            Task { @MainActor in
+                guard granted else { done(nil); return }
+                self.waiting.append { device in
+                    done(device.map { ["device": $0, "app": Bundle.main.bundleIdentifier ?? "", "sandbox": Self.sandbox] })
+                }
+                UIApplication.shared.registerForRemoteNotifications()
+                // Apple answers in well under a second with a network, and not at all without one.
+                try? await Task.sleep(for: .seconds(15))
+                self.registered(nil)
+            }
+        }
+    }
+
+    /// Apple's answer, or nil when registration failed or timed out.
+    func registered(_ token: Data?) {
+        let device = token.map { $0.map { String(format: "%02x", $0) }.joined() }
+        let callbacks = waiting
+        waiting = []
+        callbacks.forEach { $0(device) }
+    }
+
+    /// The link an arrival alert opens: the app's own scheme with the room, which takes the same
+    /// path as an invitation (MiraConfig.page). Nil for anything that is not a plain room name.
+    static func link(for userInfo: [AnyHashable: Any]) -> URL? {
+        guard let mira = userInfo["mira"] as? [String: Any], let room = mira["room"] as? String,
+              !room.isEmpty, room.count <= 64,
+              room.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || "-_#".unicodeScalars.contains($0) }) else { return nil }
+        var parts = URLComponents()
+        parts.scheme = MiraConfig.urlScheme
+        parts.host = ""
+        parts.queryItems = [URLQueryItem(name: "room", value: room)]
+        return parts.url
+    }
+}
+#endif
