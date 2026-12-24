@@ -16,6 +16,7 @@ export const DEFAULTS = Object.freeze({
   coordinatorChildren: 40, // a thread with this many live children hands work out, it does not do it
   coordinatorIssues: 12, // so does one whose open checklist names more issues than this
   jobsMs: 15 * MINUTE, // how long a result may wait to be read
+  treesMs: 6 * HOUR, // a worktree check older than this is shown in red (the coordinator, 24 December 2026)
 })
 
 /** Issue numbers written as #123 in a text. */
@@ -95,7 +96,25 @@ export function traceOf(branch, record, options = DEFAULTS) {
 }
 
 /**
- * @param record { now, beta: {version, at, train}, branches, accepted, worktrees, threads, accounts, jobs }
+ * Nexus jobs that ended as passed (rc 0) although a test in them failed: on 24 December 2026 there had
+ * been 65 in two days, and four of the real failures had no later pass. Each comes back as 'meant' (its
+ * own words say so), 'passed' (a later pass covers every failed file), 'settled' (somebody wrote down
+ * what it was) or 'open'. Job names prove nothing: matching on them cleared one of those four.
+ * @param holds (commit, later) whether `later` contains `commit`
+ */
+export function hiddenFailures(jobs, { settled = {}, holds }) {
+  // A test filter covers a file when it is part of the file's path; '*' is a whole run.
+  const covers = (pass, files) => files.every((f) => pass.tests?.some((t) => t === '*' || (f !== '*' && f.includes(t))))
+  const passes = jobs.filter((j) => j.state === 'passed' && !j.meantToFail)
+  return jobs.filter((j) => j.state === 'failed' && j.rc === 0).map((j) => {
+    const files = j.failedTests?.length ? j.failedTests : j.tests ?? []
+    const later = files.length ? passes.find((p) => p.endedAt > j.endedAt && covers(p, files) && holds(j.tip, p.tip)) : null
+    return { ...j, files, by: later?.job ?? null, verdict: settled[j.job] ? 'settled' : j.meantToFail ? 'meant' : later ? 'passed' : 'open' }
+  })
+}
+
+/**
+ * @param record { now, beta: {version, at, train}, branches, accepted, worktrees, threads, accounts, jobs, hidden }
  *   A part that could not be read is null, and is named in `record.problems` as { source, text }.
  * @returns { headline, stopped, stoppers, rows, counts, attention }; attention(issue) says who is on an issue
  */
@@ -209,6 +228,15 @@ export function judge(record, overrides = {}) {
     const who = describe(t)
     if (['now', 'timer', 'event'].includes(who.wake.kind) && !who.spent) continue
     add({ key: `job:${job.job}`, issue: job.issue ?? t.titleIssues[0] ?? null, title: t.title, branch: job.branch ?? null, at: job.endedAt, since: job.endedAt, who: [who], level: 'red', reasons: [{ kind: 'job-untold', text: `Nexus job ${job.job} ${job.state}, and its thread has not worked since.` }], next: `Tell ${t.id.slice(0, 8)}.` })
+  }
+
+  for (const h of (record.hidden ?? []).filter((x) => x.verdict === 'open')) {
+    const on = record.branches?.find((b) => (h.branch ? b.branch === `origin/${h.branch}` : b.sha === h.tip))
+    const branch = h.branch ?? on?.branch.replace(/^origin\//, '') ?? null, tip = h.tip?.slice(0, 9) ?? null, issue = h.issue ?? on?.issue ?? null
+    add({ key: `hidden:${h.job}`, issue, title: on?.title ?? '', branch, tip, sha: h.tip, at: h.endedAt, since: h.endedAt, level: 'red', who: attention({ issue, branch }, h.endedAt).who,
+      reasons: [{ kind: 'hidden-failure', text: `Reported pass, test failed, no later pass${h.files.length ? `: ${h.files.join(', ')}` : ''}.` }],
+      notes: [`Nexus job ${h.job}${h.name ? ` (${h.name})` : ''}: ${h.text}`, on && on.sha !== h.tip && `The branch has moved on to ${on.tip}, and no pass of these files is on record there.`].filter(Boolean),
+      next: `Run it again on the branch's tip. If it was no fault: node tools/lost-work-ledger.mjs --answer ${h.job} "proof ..."` })
   }
 
   const order = { red: 0, watch: 1, owner: 2, ok: 3, parked: 4, done: 5 }

@@ -9,9 +9,13 @@
  *     --nudge           also send a stopped builder one message, once per tip, at most three a run
  *     --triage          read nothing new: print the last run's red rows by the thread that last held them,
  *                       with its account, model and allowance (the same list is `triage` in ledger.json)
+ *     --no-walk         do not read the worktrees again: keep what the last check found, and say how old it
+ *                       is. Reading them is most of a run's work (tools/ledger-job.sh)
  *     --gate            exit 3 when lost work stops new work (ops/PROTOCOL.md)
  *     --answer <key> "<answer>"   record what became of something the owner asked for, and stop there:
- *                       "#1051", "card ...", "answered ..." or "not work ..."; the page prints each key
+ *                       "#1051", "card ...", "answered ..." or "not work ..."; the page prints each key.
+ *                       For a Nexus job that hid a failure the key is the job, and the answer is
+ *                       "proof ...", "passed ...", "dropped ..." or "no fault ..."
  *     --host-state <folder>   Vorteo's state, default $PASEO_HOME or ~/.local/share/vorteo-host/state/host
  *
  * It reads: unmerged remote branches (tools/unshipped-report.mjs), accepted tips (tools/accepted.mjs),
@@ -36,7 +40,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { carries, parseLeftBehind, readAccepted } from './accepted.mjs'
 import { asksFrom, judgeAsks, parseAnswer, quotedOn, standingOf } from './lib/ledger-asks.mjs'
-import { age, issuesIn, judge, labelsFor, nudgesFor, triage, when } from './lib/ledger-judge.mjs'
+import { age, DEFAULTS, hiddenFailures, issuesIn, judge, labelsFor, nudgesFor, triage, when } from './lib/ledger-judge.mjs'
 import { page } from './lib/ledger-page.mjs'
 import { issueOf, parseLatestBetaRow, resolveLiveBeta } from './unshipped-report.mjs'
 
@@ -95,10 +99,10 @@ export function accountsFrom(history) {
   return out
 }
 
-/** Worktree rows from local-rescue.json, or null when it is missing, failing or old. */
-export function worktreesFrom(rescue, now) {
+/** Worktree rows from local-rescue.json, or null when it is missing, failing or older than `limit`. */
+export function worktreesFrom(rescue, now, limit = 2 * 3_600_000) {
   const good = time(rescue?.goodAt ?? rescue?.at)
-  if (rescue?.version !== 1 || !good || now - good > 2 * 3_600_000) return null
+  if (rescue?.version !== 1 || !good || now - good > limit) return null
   return rescue.rows.map((r) => {
     const edited = time(r.newestEdit), pushed = !r.unpushed || Boolean(r.pushedTo), copied = !(r.files || r.untracked) || (r.copiedAt && (!edited || edited <= time(r.copiedAt)))
     return { path: r.path ?? `(no worktree) ${r.branch}`, branch: r.branch, head: r.head, unpushed: r.unpushed, newestCommit: time(r.lastCommitAt ?? r.newestEdit), files: r.files, untracked: r.untracked ?? 0, newestEdit: edited,
@@ -131,7 +135,7 @@ async function walkWorktrees(root, common, always) {
   }
   const rows = await pool(recent, async (tree) => {
     let files = []
-    try { files = (await git(tree.path, 'status', '--porcelain', '--untracked-files=no')).split('\n').filter(Boolean).map((l) => l.slice(3).replace(/^.* -> /, '').replace(/^"|"$/g, '')) } catch { /* removed while we looked */ }
+    try { files = (await git(tree.path, '-c', 'core.preloadIndex=false', 'status', '--porcelain', '--untracked-files=no')).split('\n').filter(Boolean).map((l) => l.slice(3).replace(/^.* -> /, '').replace(/^"|"$/g, '')) } catch { /* removed while we looked */ }
     const own = new Set(), queue = [tree.head]
     while (queue.length) { const c = queue.pop(); if (loose.has(c) && !own.has(c)) { own.add(c); queue.push(...loose.get(c).from) } }
     // A merge, or a commit that changes nothing, holds no work of its own.
@@ -140,7 +144,7 @@ async function walkWorktrees(root, common, always) {
     const edited = files.map((f) => { try { return statSync(join(tree.path, f)).mtimeMs } catch { return 0 } })
     return { ...tree, files: files.length, newestEdit: Math.max(0, ...edited) || null, unpushed: commits.length, patches: commits.map((c) => c.patch), newestCommit: Math.max(0, ...commits.map((c) => c.at)) || null }
   })
-  return { rows: rows.filter(Boolean), looked: recent.length, total: trees.length }
+  return { from: 'walk', at: Date.now(), rows: rows.filter(Boolean), looked: recent.length, total: trees.length }
 }
 
 /** Which of these issues name one of their branches or its tip, from their text on GitHub. */
@@ -182,7 +186,7 @@ function ownerMessages(state, agents, now) {
 }
 
 /** Read everything at once. A part that fails is null and is named in `problems`; `blind` ones stop new work. */
-async function readRecord({ root, common, out, state, memory }) {
+async function readRecord({ root, common, out, state, memory, answers, noWalk }) {
   const now = Date.now(), problems = []
   const part = async (source, blind, work) => { try { return await work() } catch (error) { problems.push({ source, blind, text: why(error) }); return null } }
   const json = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null } }
@@ -213,8 +217,10 @@ async function readRecord({ root, common, out, state, memory }) {
     return theirs.split('\n').filter((l) => l && !have.has(l.replace('refs/heads/', ''))).length
   })
   const rescue = json(join(out, 'local-rescue.json')), collector = json(join(out, 'nexus-collector.json'))
-  const fromRescue = worktreesFrom(rescue, now)
-  const walked = part('the worktrees', false, async () => (fromRescue ? { rows: fromRescue.filter((w) => now - Math.max(w.newestCommit ?? 0, w.newestEdit ?? 0) < WEEK) }
+  const rescuedAt = time(rescue?.goodAt ?? rescue?.at) ?? 0
+  const fromRescue = noWalk && rescuedAt < (memory.treesAt ?? 0) ? null : worktreesFrom(rescue, now, noWalk ? Infinity : undefined)
+  const walked = part('the worktrees', false, async () => (fromRescue ? { from: 'rescue', at: rescuedAt, rows: fromRescue.filter((w) => now - Math.max(w.newestCommit ?? 0, w.newestEdit ?? 0) < WEEK) }
+    : noWalk ? { from: 'memory', at: memory.treesAt ?? null, rows: memory.treesAt ? memory.worktrees ?? [] : [] }
     : walkWorktrees(root, common, new Set([...agents.filter((a) => !a.archivedAt).map((a) => a.cwd), ...(memory.worktrees ?? []).map((w) => w.path)]))))
 
   // Quotations found once are remembered, so later runs read only the issues that changed since.
@@ -232,10 +238,14 @@ async function readRecord({ root, common, out, state, memory }) {
   for (const [name, file] of [['The Nexus collector', collector], ['The local rescue', rescue]]) {
     const good = time(file?.goodAt ?? file?.at)
     if (file?.notWorktrees?.length) problems.push({ source: name, text: `Nobody can say what changed in these folders, their git link is gone: ${file.notWorktrees.map((w) => w.path ?? w).join(', ')}.` })
-    if (file && (!file.ok || now - good > 2 * 3_600_000)) problems.push({ source: name, text: `${name} last worked ${good ? `${age(now - good)} ago` : 'at an unknown time'}${file.problem ? `: ${file.problem}` : '.'}` })
+    // How old the worktree check is has a line of its own on the page: it waits for a quiet Mac.
+    if (file && (!file.ok || (file !== rescue && now - good > 2 * 3_600_000))) problems.push({ source: name, text: `${name} last worked ${good ? `${age(now - good)} ago` : 'at an unknown time'}${file.problem ? `: ${file.problem}` : '.'}` })
   }
   const jobsFresh = collector?.version === 1 && now - time(collector.goodAt ?? collector.at) < 2 * 3_600_000
   record.jobs = jobsFresh ? collector.rows.map((j) => ({ ...j, endedAt: time(j.endedAt) })) : []
+  // The queue's record goes back 48 hours. A failure nobody has answered is remembered for longer.
+  const seen = new Set(record.jobs.map((j) => j.job))
+  record.hidden = hiddenFailures([...record.jobs, ...(memory.hidden ?? []).filter((j) => !seen.has(j.job))].sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0)), { settled: answers, holds: (commit, later) => commit === later || carries(root, later, commit) })
 
   const list = await accepted
   record.accepted = list?.map((a) => ({ ...a, seenAt: memory.accepted?.[a.branch]?.sha === a.sha ? memory.accepted[a.branch].seenAt : null,
@@ -246,12 +256,20 @@ async function readRecord({ root, common, out, state, memory }) {
   const text = await part('the issue text', false, () => issueText(root, [...new Set(unshipped.map((b) => b.issue))]))
   for (const b of unshipped) { const t = text?.get(b.issue); if (t !== undefined) b.named = t.includes(b.branch.replace(/^origin\//, '')) || t.includes(b.sha.slice(0, 7)) }
 
-  const found = await walked
-  record.looked = found && { looked: found.looked, total: found.total, rescue: Boolean(fromRescue) }
+  // A check that failed is named in `problems`, and the last one stands, with its age.
+  const found = (await walked) ?? { from: 'memory', at: memory.treesAt ?? null, rows: memory.worktrees ?? [] }
+  record.looked = { looked: found.looked, total: found.total, from: found.from }
+  record.treesAt = found.at
+  // An older check may list commits that have been pushed since. One question settles all of them.
+  if (found.from !== 'walk') try {
+    const heads = [...new Set(found.rows.filter((w) => w.unpushed && w.head).map((w) => w.head))]
+    const loose = new Set(heads.length ? (await run('git', ['rev-list', ...heads, '--not', '--remotes=origin'], { cwd: root })).split('\n') : [])
+    for (const w of found.rows) if (w.unpushed && w.head && !loose.has(w.head)) w.unpushed = 0
+  } catch { /* a commit that is gone from this checkout: the rows stay as they were */ }
   // A commit rebased or picked onto any branch on GitHub is not on one disk only: its patch is there.
   let onGitHub = new Set()
   try { onGitHub = new Set(readFileSync(patchFile, 'utf8').split('\n')); rmSync(patchFile) } catch { /* every local commit counts */ }
-  record.worktrees = found && found.rows.map(({ patches, ...w }) => {
+  record.worktrees = found.rows.map(({ patches, ...w }) => {
     const issue = w.branch ? issueOf(w.branch) : issueOf(`x/${w.path.split('/').at(-1)}`)
     return { ...w, unpushed: patches ? patches.filter((p) => !onGitHub.has(p)).length : w.unpushed, issue, title: titles.get(issue) ?? '' }
   }).filter((w) => w.unpushed || w.files || w.untracked)
@@ -282,7 +300,8 @@ async function main(argv) {
   if (existsSync(answersFile)) answers = JSON.parse(readFileSync(answersFile, 'utf8'))
   if (flag('--answer')) {
     const key = value('--answer'), text = argv[argv.indexOf('--answer') + 2]
-    if (!/^[0-9a-f]{8}:\d+$/.test(key ?? '') || !parseAnswer(text)) { console.error('usage: --answer <key from the page> "#1051" | "card ..." | "answered ..." | "not work ..."'); return 2 }
+    const good = /^[0-9a-f]{8}:\d+$/.test(key ?? '') ? parseAnswer(text) : /^\d{4}-\d{6}-[a-z]+-[0-9a-f]{9}(~\d+)?$/.test(key ?? '') && /^(proof|passed|dropped|no fault)[\s:]+\S/.test(text ?? '')
+    if (!good) { console.error('usage: --answer <key from the page> "#1051" | "card ..." | "answered ..." | "not work ..."\n       --answer <Nexus job> "proof ..." | "passed ..." | "dropped ..." | "no fault ..."'); return 2 }
     writeFileSync(`${answersFile}.draft`, JSON.stringify({ ...answers, [key]: text }, null, 1), { mode: 0o600 })
     renameSync(`${answersFile}.draft`, answersFile)
     console.log(`Recorded for ${key}: ${text}`)
@@ -300,7 +319,7 @@ async function main(argv) {
   let memory = {}
   try { memory = JSON.parse(readFileSync(dataFile, 'utf8')) } catch { /* the first run here */ }
 
-  const record = await readRecord({ root, common, out, state, memory: { ...memory.memory, worktrees: memory.worktrees } })
+  const record = await readRecord({ root, common, out, state, memory: { ...memory.memory, worktrees: memory.worktrees, treesAt: memory.treesAt }, answers, noWalk: flag('--no-walk') })
   const verdict = judge(record)
   const asks = record.asked && judgeAsks({ ...record.asked, answers, threads: record.threads, now: record.now, standing: standingOf(record.asked.issues, verdict.rows, verdict.attention) })
   const actions = []
@@ -320,9 +339,10 @@ async function main(argv) {
     } catch (error) { actions.push(`Could not tell "${pick.who.title}": ${why(error)}`) }
   }
   const accepted = Object.fromEntries((record.accepted ?? []).map((a) => [a.branch, { sha: a.sha, seenAt: a.seenAt ?? (memory.memory?.accepted ? record.now : null) }]))
+  const hidden = (record.hidden ?? []).reduce((n, h) => ({ ...n, [h.verdict]: (n[h.verdict] ?? 0) + 1 }), {})
   const data = { version: 1, at: new Date(record.now).toISOString(), seconds: Math.round((Date.now() - started) / 1000), headline: verdict.headline, stopped: verdict.stopped, stoppers: verdict.stoppers, counts: verdict.counts,
-    problems: record.problems, actions, beta: record.beta, looked: record.looked, accounts: record.accounts, rows: verdict.rows, triage: triage(verdict.rows), asks, skipped: record.asked?.skipped, worktrees: record.worktrees,
-    memory: { nudged, accepted, asks: record.asked ? { quoted: record.asked.quoted, issues: [...record.asked.issues], readAt: record.asked.readAt } : memory.memory?.asks } }
+    problems: record.problems, actions, beta: record.beta, looked: record.looked, treesAt: record.treesAt, hidden, accounts: record.accounts, rows: verdict.rows, triage: triage(verdict.rows), asks, skipped: record.asked?.skipped, worktrees: record.worktrees,
+    memory: { nudged, accepted, hidden: (record.hidden ?? []).filter((h) => h.verdict === 'open'), asks: record.asked ? { quoted: record.asked.quoted, issues: [...record.asked.issues], readAt: record.asked.readAt } : memory.memory?.asks } }
   for (const [file, text] of [[dataFile, JSON.stringify(data, null, 1)], [join(out, 'ledger.html'), page(data)]]) {
     writeFileSync(`${file}.draft`, text, { mode: 0o600 })
     renameSync(`${file}.draft`, file)
@@ -330,6 +350,8 @@ async function main(argv) {
   console.log(verdict.headline)
   for (const p of record.problems) console.log(`Could not see everything: ${p.source}: ${p.text}`)
   for (const a of actions) console.log(a)
+  console.log(record.treesAt ? `Worktrees last checked ${age(Date.now() - record.treesAt)} ago${Date.now() - record.treesAt > DEFAULTS.treesMs ? ': too long' : ''}` : 'Worktrees have never been checked')
+  if (hidden.open) console.log(`Reported pass, test failed, no later pass: ${hidden.open}`)
   if (asks) console.log(`The owner's requests: ${asks.filter((a) => a.level === 'red').length} of ${asks.length} red`)
   console.log(`${Object.entries(verdict.counts).map(([k, n]) => `${n} ${k}`).join(', ')}; ${data.seconds} s; ${join(out, 'ledger.html')}`)
   return flag('--gate') && verdict.stopped ? 3 : 0

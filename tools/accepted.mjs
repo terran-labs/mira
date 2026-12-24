@@ -12,6 +12,9 @@
  *   node tools/accepted.mjs accept <branch> [<tip>]   the coordinator: accept a branch at its tip on origin
  *   node tools/accepted.mjs check [<rev>]             tools/ship.sh: does this train (HEAD) carry them all?
  *
+ * `accept` refuses a branch when a Nexus job on it, or on a commit it contains, reported a pass while a
+ * test in it failed, with no later pass on record: the lost work ledger's page keeps that list.
+ *
  * `check` exits 0 when it does, 1 when an accepted tip is missing, 2 when the list could not be read.
  * To leave a branch behind on purpose, say so in a commit on the train, and the next train asks again:
  *   git commit --allow-empty -m "Leave the test audit for the next train" -m "Left-behind: fix/933-test-audit (waits for #1050)"
@@ -21,7 +24,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { readFileSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { issueOf } from './unshipped-report.mjs'
 import { previousBetaCommit } from './ship-dry.mjs'
@@ -60,6 +63,18 @@ export function checkTrain(cwd, rev, accepted = readAccepted(cwd)) {
   return out
 }
 
+/**
+ * The hidden failures (tools/lib/ledger-judge.mjs) on this branch or inside `sha`, by the ledger's last
+ * page: { at, rows }, or null when this machine has no page. A branch that has moved on since still counts:
+ * nothing on record says its new tip passes.
+ */
+export function hiddenIn(cwd, sha, branch) {
+  let page
+  try { page = JSON.parse(readFileSync(join(dirname(git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir')), '.runtime/ledger/ledger.json'), 'utf8')) } catch { return null }
+  const inside = (commit) => { try { git(cwd, 'merge-base', '--is-ancestor', commit, sha); return true } catch { return false } }
+  return { at: page.at, rows: page.rows.filter((r) => r.reasons.some((x) => x.kind === 'hidden-failure') && (r.branch === branch || inside(r.sha))) }
+}
+
 function main([command, ...args]) {
   const cwd = git(process.cwd(), 'rev-parse', '--show-toplevel')
   if (command === 'list') {
@@ -73,6 +88,13 @@ function main([command, ...args]) {
     const [onOrigin] = git(cwd, 'ls-remote', 'origin', `refs/heads/${branch}`).split('\t')
     if (!onOrigin) { console.error(`accepted: there is no branch ${branch} on origin. Nothing was accepted.`); return 1 }
     const sha = args[1] ? git(cwd, 'rev-parse', '--verify', `${args[1]}^{commit}`) : onOrigin
+    const hidden = hiddenIn(cwd, sha, branch)
+    if (hidden?.rows.length) {
+      for (const r of hidden.rows) console.error(`accepted: ${r.tip} on ${r.branch}. ${r.reasons[0].text} ${r.notes[0]}`)
+      console.error(`Nothing was accepted. Get a pass of those files on the branch, or say why it was no fault, then run the ledger again:\n${hidden.rows.map((r) => `  node tools/lost-work-ledger.mjs --answer ${r.key.replace('hidden:', '')} "no fault ..."`).join('\n')}`)
+      return 1
+    }
+    console.log(hidden ? `No hidden test failure on it, by the ledger's page of ${hidden.at}.` : 'Not checked for hidden test failures: there is no ledger page on this machine.')
     git(cwd, 'push', 'origin', `+${sha}:${PREFIX}${branch}`)
     const now = parseAccepted(git(cwd, 'ls-remote', 'origin', `${PREFIX}${branch}`))[0]
     if (now?.sha !== sha) { console.error(`accepted: origin does not list ${branch} at ${sha}. Check it with: node tools/accepted.mjs list`); return 1 }

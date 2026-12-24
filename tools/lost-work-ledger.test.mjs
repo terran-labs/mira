@@ -1,13 +1,13 @@
 // The lost work ledger (#1063): each kind of red row, what counts as a wake, and that a plain run changes nothing.
-import { test } from 'node:test'
+import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { asksFrom, judgeAsks, parseAnswer, quotedOn, standingOf } from './lib/ledger-asks.mjs'
-import { issuesIn, judge, labelsFor, nudgesFor, triage } from './lib/ledger-judge.mjs'
+import { hiddenFailures, issuesIn, judge, labelsFor, nudgesFor, triage } from './lib/ledger-judge.mjs'
 import { page } from './lib/ledger-page.mjs'
 import { threadsFrom, worktreesFrom } from './lost-work-ledger.mjs'
 
@@ -137,6 +137,29 @@ test('red: a finished Nexus job whose thread has not worked since', () => {
   assert.equal(judge(record({ threads: [thread()], jobs: [{ ...job, state: 'replaced' }] })).rows.length, 0)
 })
 
+// Bug: Nexus called 65 jobs passed in two days although a test in them had failed; four had no later pass.
+test('red: a job that reported a pass while a test failed, until a later pass of the same files or a word about it', () => {
+  const FILE = 'tests/world/arrive-in-daylight-1004.test.ts'
+  const failed = { job: '1224-093409-run-3c2d797ad', issue: 1004, branch: null, tip: 'c'.repeat(40), state: 'failed', rc: 0, endedAt: NOW - 8 * H, name: '1004-tests', text: 'rc=0, but tests failed', tests: ['tests/world'], failedTests: [FILE], meantToFail: null }
+  const pass = (over) => ({ ...failed, job: 'later', state: 'passed', endedAt: NOW - H, tip: 'd'.repeat(40), tests: ['arrive-in-daylight'], failedTests: [], ...over })
+  const verdict = (jobs, more = {}) => hiddenFailures(jobs, { holds: () => true, ...more })[0].verdict
+  assert.equal(verdict([failed]), 'open')
+  assert.equal(verdict([failed, pass()]), 'passed')
+  assert.equal(verdict([failed, pass({ tests: ['*'] })]), 'passed')
+  // None of these is a pass of that work: another file, a run before it, a proof, a commit without it, fields that cannot say.
+  for (const over of [{ tests: ['tests/net'] }, { endedAt: NOW - 9 * H }, { meantToFail: 'WANT_FAIL' }, { tests: null }, { tests: undefined }]) assert.equal(verdict([failed, pass(over)]), 'open', JSON.stringify(over))
+  assert.equal(verdict([failed, pass()], { holds: () => false }), 'open')
+  assert.equal(verdict([{ ...failed, tests: null, failedTests: [] }, pass({ tests: ['*'] })]), 'open')
+  assert.equal(verdict([{ ...failed, meantToFail: 'should fail' }]), 'meant')
+  assert.equal(verdict([failed], { settled: { [failed.job]: 'proof of the old code' } }), 'settled')
+  assert.deepEqual(hiddenFailures([{ ...failed, rc: 1 }], { holds: () => true }), [])
+  // The queue did not record the branch: the tip names it. A thread working on it does not make it green.
+  const { rows, stopped } = judge(record({ hidden: hiddenFailures([failed], { holds: () => true }), threads: [thread({ title: '#1004 x', status: 'running' })], branches: [branch({ branch: 'origin/feat/1004-daylight', sha: failed.tip, tip: 'ccccccccc', issue: 1004 })] }))
+  const row = rows.find((r) => r.key.startsWith('hidden:'))
+  assert.deepEqual([row.level, ...kinds(row), row.branch, stopped], ['red', 'hidden-failure', 'feat/1004-daylight', true])
+  assert.match(row.reasons[0].text, /^Reported pass, test failed, no later pass: tests\/world\/arrive/)
+})
+
 test('lost work stops new work after two hours, and a run that could not see never says go', () => {
   const verdict = (over) => judge(record(over))
   assert.equal(verdict({}).headline, 'New work may start')
@@ -197,39 +220,54 @@ test('the page asks the network for nothing, escapes what it quotes, and opens w
   assert.ok(!html.includes('<script>alert'))
   assert.doesNotMatch(html, /\b(?:src|href)=|url\(|@import|fetch\(/)
   assert.ok(html.indexOf('New work is stopped: 1 row red') < html.indexOf('<article'))
+  // The worktree check waits for a quiet Mac, so its age is always shown, in red past six hours.
+  const trees = (treesAt) => /<p id="trees" class="(\w+)">([^<]+)/.exec(page({ at: new Date(NOW).toISOString(), seconds: 1, problems: [], actions: [], beta: null, looked: null, accounts: {}, treesAt, ...verdict })).slice(1).join(' ')
+  assert.match(trees(NOW - 5 * H), /^dim Worktrees last checked .* 5 h before/)
+  assert.match(trees(NOW - 7 * H), /^problem Worktrees last checked .* 7 h before/)
+  assert.match(trees(null), /^problem Worktrees have never been checked/)
 })
 
-// Bug this guards: a tool on a timer that edits GitHub or messages threads without being asked to.
-test('a whole run on a small fake record: it finds the red rows, and changes nothing unless told to', () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'mira-ledger-')))
-  try {
-    const bin = join(dir, 'bin'), repo = join(dir, 'repo'), origin = join(dir, 'origin.git'), host = join(dir, 'host'), out = join(dir, 'out'), log = join(dir, 'log')
-    for (const d of [bin, join(repo, 'release-notes'), join(host, 'agents/repo'), join(host, 'schedules')]) mkdirSync(d, { recursive: true })
-    const old = new Date(Date.now() - 5 * H).toISOString()
-    const env = { ...process.env, PATH: bin + delimiter + process.env.PATH, FAKE_LOG: log, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_COMMITTER_DATE: old, GIT_AUTHOR_DATE: old,
-      GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' }
-    const git = (...args) => execFileSync('git', args, { cwd: repo, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-    const commit = (file) => { writeFileSync(join(repo, file), file); git('add', '-A'); git('commit', '-qm', file); return git('rev-parse', 'HEAD') }
-    git('init', '-q', '-b', 'main'); git('init', '-q', '--bare', origin); git('remote', 'add', 'origin', origin)
-    const base = commit('game')
-    writeFileSync(join(repo, 'release-notes/betas.tsv'), `v26.12.2402\ttag\t${base}\t${old}\n`)
-    git('add', '-A'); git('commit', '-qm', 'record'); git('push', '-q', 'origin', 'main', 'main:release/beta-3537')
-    for (const name of ['fix/11-no-label', 'fix/12-nobody', 'fix/13-accepted']) { git('checkout', '-q', '-b', name, 'main'); commit(name.replace('/', '-')); git('push', '-q', 'origin', name) }
-    git('push', '-q', 'origin', 'fix/13-accepted:refs/accepted/fix/13-accepted')
-    git('checkout', '-q', '-b', 'fix/14-this-disk', 'main'); commit('only-here')
-    writeFileSync(join(repo, 'game'), 'edited'); utimesSync(join(repo, 'game'), new Date(old), new Date(old))
-    const issue = (number, ...labels) => ({ number, state: 'OPEN', title: `Thing ${number}`, labels: ['graphics', ...labels].map((name) => ({ name })) })
-    const agent = (n, over) => ({ id: `agent-${n}`, title: `#${n} thing`, lastStatus: 'closed', lastActivityAt: old, cwd: repo, provider: 'acct', config: {}, tasks: [], ...over })
-    const agents = [agent(11), agent(12), agent(13, { tasks: [{ id: 'h', text: 'Wait', status: 'blocked', wakeCondition: { kind: 'deadline', at: old } }] })]
-    for (const a of agents) writeFileSync(join(host, 'agents/repo', `${a.id}.json`), JSON.stringify(a))
-    const fake = (name, body) => writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "$FAKE_LOG"\n${body}\n`, { mode: 0o755 })
-    fake('gh', `case "$1 $2" in "issue list") echo '${JSON.stringify([issue(11), issue(12, 'built-unshipped'), issue(13, 'ready-to-merge'), issue(14)])}' ;; "api graphql") echo '{"data":{"repository":{"i11":{"body":"","comments":{"nodes":[]}},"i12":{"body":"on fix/12-nobody","comments":{"nodes":[]}},"i13":null}}}' ;; esac`)
-    fake('paseo', `case "$1" in ls) echo '${JSON.stringify(agents.map((a) => ({ id: a.id, status: 'closed' })))}' ;; inspect) echo '{"Status":"closed"}' ;; esac`)
-    const ledger = (...flags) => spawnSync(process.execPath, [fileURLToPath(new URL('./lost-work-ledger.mjs', import.meta.url)), '--out', out, '--host-state', host, ...flags], { cwd: repo, env, encoding: 'utf8' })
-    const data = () => JSON.parse(readFileSync(join(out, 'ledger.json'), 'utf8'))
-    const refs = () => execFileSync('git', ['for-each-ref'], { cwd: origin, encoding: 'utf8' })
+/** Run a program without holding up the other test. */
+const runs = (cmd, args, options) => new Promise((done) => execFile(cmd, args, options, (error, stdout, stderr) => done({ status: error ? error.code : 0, stdout, stderr })))
 
-    const before = refs(), plain = ledger()
+/** A small checkout with one of each fault, a fake GitHub and a fake Vorteo; `ledger(...flags)` runs the real tool on it. */
+function fakeRecord(dir) {
+  const bin = join(dir, 'bin'), repo = join(dir, 'repo'), origin = join(dir, 'origin.git'), host = join(dir, 'host'), out = join(dir, 'out'), log = join(dir, 'log')
+  for (const d of [bin, join(repo, 'release-notes'), join(host, 'agents/repo'), join(host, 'schedules')]) mkdirSync(d, { recursive: true })
+  const old = new Date(Date.now() - 5 * H).toISOString()
+  const env = { ...process.env, PATH: bin + delimiter + process.env.PATH, FAKE_LOG: log, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_COMMITTER_DATE: old, GIT_AUTHOR_DATE: old,
+    GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' }
+  const git = (...args) => execFileSync('git', args, { cwd: repo, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  const commit = (file) => { writeFileSync(join(repo, file), file); git('add', '-A'); git('commit', '-qm', file); return git('rev-parse', 'HEAD') }
+  git('init', '-q', '-b', 'main'); git('init', '-q', '--bare', origin); git('remote', 'add', 'origin', origin)
+  const base = commit('game')
+  writeFileSync(join(repo, 'release-notes/betas.tsv'), `v26.12.2402\ttag\t${base}\t${old}\n`)
+  git('add', '-A'); git('commit', '-qm', 'record'); git('push', '-q', 'origin', 'main', 'main:release/beta-3537')
+  for (const name of ['fix/11-no-label', 'fix/12-nobody', 'fix/13-accepted']) { git('checkout', '-q', '-b', name, 'main'); commit(name.replace('/', '-')); git('push', '-q', 'origin', name) }
+  git('push', '-q', 'origin', 'fix/13-accepted:refs/accepted/fix/13-accepted')
+  git('checkout', '-q', '-b', 'fix/14-this-disk', 'main'); commit('only-here')
+  writeFileSync(join(repo, 'game'), 'edited'); utimesSync(join(repo, 'game'), new Date(old), new Date(old))
+  const issue = (number, ...labels) => ({ number, state: 'OPEN', title: `Thing ${number}`, labels: ['graphics', ...labels].map((name) => ({ name })) })
+  const agent = (n, over) => ({ id: `agent-${n}`, title: `#${n} thing`, lastStatus: 'closed', lastActivityAt: old, cwd: repo, provider: 'acct', config: {}, tasks: [], ...over })
+  const agents = [agent(11), agent(12), agent(13, { tasks: [{ id: 'h', text: 'Wait', status: 'blocked', wakeCondition: { kind: 'deadline', at: old } }] })]
+  for (const a of agents) writeFileSync(join(host, 'agents/repo', `${a.id}.json`), JSON.stringify(a))
+  const fake = (name, body) => writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "$FAKE_LOG"\n${body}\n`, { mode: 0o755 })
+  fake('gh', `case "$1 $2" in "issue list") echo '${JSON.stringify([issue(11), issue(12, 'built-unshipped'), issue(13, 'ready-to-merge'), issue(14)])}' ;; "api graphql") echo '{"data":{"repository":{"i11":{"body":"","comments":{"nodes":[]}},"i12":{"body":"on fix/12-nobody","comments":{"nodes":[]}},"i13":null}}}' ;; esac`)
+  fake('paseo', `case "$1" in ls) echo '${JSON.stringify(agents.map((a) => ({ id: a.id, status: 'closed' })))}' ;; inspect) echo '{"Status":"closed"}' ;; esac`)
+  const ledger = (...flags) => runs(process.execPath, [fileURLToPath(new URL('./lost-work-ledger.mjs', import.meta.url)), '--out', out, '--host-state', host, ...flags], { cwd: repo, env, encoding: 'utf8' })
+  const data = () => JSON.parse(readFileSync(join(out, 'ledger.json'), 'utf8'))
+  const refs = () => execFileSync('git', ['for-each-ref'], { cwd: origin, encoding: 'utf8' })
+  return { git, ledger, data, refs, log, out, old }
+}
+const inFolder = (work) => async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'mira-ledger-')))
+  try { await work(fakeRecord(dir)) } finally { rmSync(dir, { recursive: true, force: true }) }
+}
+
+describe('whole runs on a small fake record', { concurrency: true }, () => {
+  // Bug this guards: a tool on a timer that edits GitHub or messages threads without being asked to.
+  test('it finds the red rows, and changes nothing unless told to', inFolder(async ({ ledger, data, refs, log, out }) => {
+    const before = refs(), plain = await ledger()
     assert.equal(plain.status, 0, plain.stderr)
     const red = data().rows.filter((r) => r.level === 'red').map((r) => `${r.issue} ${kinds(r)[0]}`).sort()
     assert.deepEqual(red, ['11 no-state', '12 nobody', '13 accepted-left', '13 hold-over', '14 one-disk'], plain.stdout + plain.stderr)
@@ -241,13 +279,33 @@ test('a whole run on a small fake record: it finds the red rows, and changes not
     assert.deepEqual(writes(), [])
     assert.equal(refs(), before)
 
-    assert.equal(ledger('--gate').status, 3)
-    ledger('--label', '--nudge')
+    assert.equal((await ledger('--gate')).status, 3)
+    await ledger('--label', '--nudge')
     const sent = writes()
     assert.deepEqual(sent.filter((l) => l.startsWith('gh')), ['gh issue edit 11 --add-label built-unshipped'])
     assert.deepEqual(sent.filter((l) => l.startsWith('paseo')).map((l) => l.split(' ').slice(0, 6).join(' ')).sort(), ['paseo send agent-11 --behavior steer --no-wait', 'paseo send agent-12 --behavior steer --no-wait'])
-    ledger('--nudge')
+    await ledger('--nudge')
     assert.equal(writes().filter((l) => l.startsWith('paseo')).length, 2, 'once per tip')
     assert.equal(refs(), before)
-  } finally { rmSync(dir, { recursive: true, force: true }) }
+  }))
+
+  test('a run that does not read the worktrees remembers them, and a hidden failure is remembered until somebody answers it', inFolder(async ({ git, ledger, data, out, old }) => {
+    await ledger()
+    // A run that does not read the worktrees keeps what the last one found, until it has been pushed.
+    const disk = () => data().rows.filter((r) => r.key.startsWith('disk:')).map((r) => r.reasons[0].text), checked = data().treesAt
+    assert.equal((await ledger('--no-walk')).status, 0)
+    assert.deepEqual([disk(), data().treesAt], [['On this disk only: 1 commit on no remote branch and 1 changed file not committed.'], checked])
+    git('push', '-q', 'origin', 'HEAD:refs/heads/fix/12-nobody', '--force'); await ledger('--no-walk')
+    assert.deepEqual(disk(), ['On this disk only: 1 changed file not committed.'])
+
+    // A hidden failure outlives the two days the queue's record goes back, and goes when somebody says what it was.
+    const job = { job: '1224-093409-run-3c2d797ad', issue: 12, branch: 'fix/12-nobody', tip: git('rev-parse', 'fix/12-nobody'), state: 'failed', rc: 0, endedAt: old, text: 'rc=0, but tests failed', tests: ['tests/world'], failedTests: [] }
+    const collected = (...rows) => writeFileSync(join(out, 'nexus-collector.json'), JSON.stringify({ version: 1, at: new Date().toISOString(), goodAt: new Date().toISOString(), ok: true, problem: null, rows }))
+    const hidden = async () => { await ledger('--no-walk'); return data().rows.filter((r) => r.key.startsWith('hidden:')).length }
+    collected(job); assert.equal(await hidden(), 1)
+    collected(); assert.equal(await hidden(), 1)
+    assert.equal((await ledger('--answer', job.job, 'whatever')).status, 2)
+    assert.equal((await ledger('--answer', job.job, 'no fault: a check of the older base')).status, 0)
+    assert.equal(await hidden(), 0)
+  }))
 })

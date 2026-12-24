@@ -1,6 +1,6 @@
 // The lost work ledger as one page (tools/lost-work-ledger.mjs, #1063): no requests, readable on a
 // phone, red first. The page works out its own age when it is opened, so a stale one says so.
-import { age, when } from './ledger-judge.mjs'
+import { age, DEFAULTS, when } from './ledger-judge.mjs'
 
 const esc = (text) => String(text ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 
@@ -45,6 +45,8 @@ export function page(data) {
   const red = of('red')
   const asks = data.asks ?? [], unanswered = asks.filter((a) => a.level === 'red')
   const askFold = (title, rows, open) => (rows.length ? `<details${open ? ' open' : ''}><summary>${title} <span class="n">${rows.length}</span></summary>${rows.map(ask).join('\n')}</details>` : '')
+  const trees = data.treesAt ? `Worktrees last checked ${when(data.treesAt)}, ${age(now - data.treesAt)} before this page was built.` : 'Worktrees have never been checked: work on this disk only is not on this page.'
+  const hidden = data.hidden && Object.values(data.hidden).reduce((a, b) => a + b, 0)
   const spent = Object.entries(data.accounts ?? {}).flatMap(([account, scopes]) => scopes.filter((s) => s.percent >= 85 && now - s.at < 7_200_000).map((s) => `${account.replace(/-account-(\w{8})[\w-]*/, ' $1')} ${s.scope.replaceAll('_', ' ')} ${Math.round(s.percent)}%`))
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Lost work ledger</title>
@@ -64,6 +66,7 @@ summary{cursor:pointer;font-weight:600;padding:12px 0;font-size:1.05rem}.n{color
 <p class="problem" id="old"></p>
 <h1 class="${data.stopped ? 'no' : 'yes'}">${esc(data.headline)}</h1>
 <p class="dim">Built ${esc(when(now))} Pacific in ${data.seconds} seconds.${data.beta ? ` Newest beta: ${esc(data.beta.version)}.` : ''}</p>
+<p id="trees" class="${data.treesAt && now - data.treesAt <= DEFAULTS.treesMs ? 'dim' : 'problem'}">${esc(trees)}</p>
 ${unanswered.length ? `<p>${unanswered.length} of his requests have no answer or nobody on them: see the end of this page.</p>` : ''}
 ${data.problems.map((p) => `<p class="problem">${esc(p.text)}</p>`).join('\n')}
 ${data.actions.length ? `<h2>Done by this run</h2><ul>${data.actions.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
@@ -76,10 +79,12 @@ ${unanswered.length ? `<p class="dim">Record an answer with: node tools/lost-wor
 ${askFold('Red', unanswered, true)}${askFold('Not settled', asks.filter((a) => a.level === 'watch' || a.level === 'owner'))}${askFold('In hand', asks.filter((a) => a.level === 'ok' || a.level === 'parked'))}${askFold('Done', asks.filter((a) => a.level === 'done'))}
 <p class="dim">Not listed: ${data.skipped.relayed} messages from other agents, ${data.skipped.housekeeping} about accounts, ${data.skipped.short} under six words or with no words. "On an issue" means eight of his words in a row are quoted there.</p>` : ''}
 <h2>What this run looked at</h2>
-<p class="dim">${data.looked?.rescue ? 'Worktrees: as the local rescue found them.' : data.looked ? `Worktrees: ${data.looked.looked} of ${data.looked.total}, those with a commit or checkout in the last week or a thread in them. New files nobody added are not counted.` : 'Worktrees: not read.'}
+<p class="dim">${{ rescue: 'Worktrees: as the local rescue found them.', walk: `Worktrees: ${data.looked?.looked} of ${data.looked?.total}, those with a commit or checkout in the last week or a thread in them. New files nobody added are not counted.`, memory: 'Worktrees: as the last check left them. This run did not look again.' }[data.looked?.from] ?? 'Worktrees: not read.'}
+${hidden ? ` Nexus called ${hidden} jobs passed although a test in them failed: ${esc([['open', 'still red'], ['passed', 'passed later'], ['meant', 'meant to fail'], ['settled', 'settled by hand']].filter(([k]) => data.hidden[k]).map(([k, words]) => `${data.hidden[k]} ${words}`).join(', '))}.` : ''}
 ${spent.length ? ` Accounts at 85 percent or more: ${esc(spent.join('; '))}.` : ''} A pause written only as a sentence cannot be read: it shows as nothing due to wake the thread.</p>
 </main><script>
 var m=Math.round((Date.now()-${now})/60000);if(m>120){var o=document.getElementById('old');o.style.display='block';o.textContent='This page is '+(m<2880?Math.round(m/60)+' hours':Math.round(m/1440)+' days')+' old. The run that rebuilds it has stopped.'}
+var t=${data.treesAt ?? 0};if(t&&Date.now()-t>${DEFAULTS.treesMs})document.getElementById('trees').className='problem'
 </script></body></html>
 `
 }
