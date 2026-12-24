@@ -101,3 +101,49 @@ export function standing<S extends { x: number; y: number; z: number }>(now: Hei
   }
   return out
 }
+
+/** What `settled` moves of a boulder or a cliff: its ground, foot and top heights where it keeps them. */
+interface Rock { x: number; y: number; z: number; radius: number; footMinY?: number; footMaxY?: number; skirtBottomY?: number; topY?: number }
+const origins = new WeakMap<object, readonly unknown[]>()
+/** The list one of these was made from: every rock the world was made with, for what is laid round them. */
+export const asLaid = <R>(rocks: readonly R[]): readonly R[] => (origins.get(rocks) as readonly R[] | undefined) ?? rocks
+
+/**
+ * Rocks laid on the made world, as shaped ground now holds them. One rides up only where all of its
+ * ground rose, and sinks once more than `bury` metres of its foot would show, so none ever hangs over
+ * a hole. One a new road runs into is gone. `road`: metres it keeps from the middle of a road.
+ */
+export function settled<R extends Rock>(now: HeightSampler, laid: R[], road: number, bury: (rock: R, foot: number) => number = () => 0): R[] {
+  const made = madeGround(now)
+  if (made === now) return laid
+  const out: R[] = []
+  for (const rock of laid) {
+    const near = roadDistAt(now.data, rock.x, rock.z)
+    if (near < road + rock.radius && near < roadDistAt(made.data, rock.x, rock.z)) continue
+    let least = now.heightAt(rock.x, rock.z) - made.heightAt(rock.x, rock.z), changed = least !== 0
+    let foot = now.heightAt(rock.x, rock.z), high = foot, footWas = made.heightAt(rock.x, rock.z)
+    // Close enough together that no brush fits between two of them unseen.
+    const rings = Math.max(1, Math.ceil(rock.radius / 8))
+    for (let ring = 1; ring <= rings; ring++) {
+      const r = (rock.radius * ring) / rings, points = 8 * ring
+      for (let i = 0; i < points; i++) {
+        const x = rock.x + r * Math.cos((i / points) * 2 * Math.PI), z = rock.z + r * Math.sin((i / points) * 2 * Math.PI)
+        const h = now.heightAt(x, z), was = made.heightAt(x, z)
+        if (h !== was) changed = true
+        least = Math.min(least, h - was); foot = Math.min(foot, h); high = Math.max(high, h); footWas = Math.min(footWas, was)
+      }
+    }
+    if (!changed) { out.push(rock); continue }
+    const by = least > 0 ? least : Math.min(0, least + Math.max(0, bury(rock, footWas)))
+    out.push({
+      ...rock, y: rock.y + by,
+      ...(rock.footMinY === undefined ? {} : { footMinY: foot }), ...(rock.footMaxY === undefined ? {} : { footMaxY: high }),
+      ...(rock.skirtBottomY === undefined ? {} : { skirtBottomY: rock.skirtBottomY + by }), ...(rock.topY === undefined ? {} : { topY: rock.topY + by }),
+    })
+  }
+  origins.set(out, laid)
+  return out
+}
+
+/** How much of a cliff's buried skirt may come to light before it sinks, m: `settled`'s `bury` for one. */
+export const skirtLeft = (cliff: { skirtBottomY: number }, foot: number): number => foot - 2 - cliff.skirtBottomY

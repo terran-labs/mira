@@ -41,6 +41,7 @@ import { forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
 import { sameValue, type GroundTiles } from './groundTiles'
 import { snowKey } from './snowKey'
+import { laidOnce, madeGround, settled } from './madeGround'
 import { hash2, lerp, subSeed } from './noise'
 import { weatheredGranite } from './graniteBoulders/weathered'
 import { graniteMaterial } from './graniteBoulders/surface'
@@ -247,8 +248,13 @@ type ErraticInletSeat = { yaw: number; kind: 'wet-lead' | 'dry-face' }
 
 export const glacialErraticClearsArrival = arrivalLaneClears
 
+/** A glacial basin's erratic boulders, on its ground as it now is (madeGround.ts). */
+export function plantGlacialErratics(data: TerrainData, now: HeightSampler): MarsRock[] {
+  return settled(now, laidOnce(now, 'erratics', () => layGlacialErratics(data.made ?? data, madeGround(now))), ROAD_FLAT_HALF + 3.2)
+}
+
 /** Deterministic glacial erratic boulder placement for glacial basins, after forest & structures. */
-export function plantGlacialErratics(data: TerrainData, sampler: HeightSampler): MarsRock[] {
+function layGlacialErratics(data: TerrainData, sampler: HeightSampler): MarsRock[] {
   if (!hasGlacialBasin(data)) return []
   const seed = subSeed(data.seed, 762), out: MarsRock[] = []
   const size = data.size, half = size / 2
