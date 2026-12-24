@@ -27,6 +27,7 @@ import {
   centreline, floorAt, hasChamber, hasLiftedRockFloor, isSpringOutlet, isVolcanoChamber, magmaBasinDrop, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { noise3 } from './field'
+import { solvedRockAt } from './springSolve'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
 import { HOLE_SKIN_LIFT, LATTICE, realHoleOwnSurface, realHoleSkinFor, realHoleZoneFor, terrainNormalAt, terrainSurfaceAt } from './realHoles'
 
@@ -800,7 +801,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
           const floorY = floorAt(c, sc)
           if (hillSkin < 0.5) {
-            const nearFloor = y < floorY + 0.3 && y > floorY - 0.3
+            // A solved cave has a floor wherever there is air to stand up in, at whatever level.
+            const nearFloor = c.solved ? solvedRockAt(c.solved, world.x, y + 0.8, world.z) < -0.35 : y < floorY + 0.3 && y > floorY - 0.3
             const belowFloor = y < floorY - 0.45
             if (nearFloor || belowFloor) {
               const pd = planDistance(c, s, t)
@@ -870,7 +872,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // At ground level the field's 1.4 m smooth minimum scoops out
           // 35 cm exactly where the cut grass stops. Restore the driven
           // grade, letting the apron follow the falling hill outside.
-          if (real && distIn < 1 && y < floorY + FLOOR_LIFT && y > floorY - 1.5
+          // A solved cave's floor is its own rock, and the sill is no level for its pool (#819).
+          if (real && !c.solved && distIn < 1 && y < floorY + FLOOR_LIFT && y > floorY - 1.5
             && original > floorY - 1.5 && nY > 0.3 && planDistance(c, s, t) < 0) {
             const grade = floorY + FLOOR_LIFT
             // Never raise the outside apron above the meadow. Keep a

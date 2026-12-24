@@ -5,7 +5,8 @@
  *  - an arch, a base or a landmark grading the ground a cave was cut from, which opens its roof;
  *  - two players in one world given different caves;
  *  - a pool nobody can drive to;
- *  - ground that drops a vehicle through the hill over a cave, or through the cave's floor.
+ *  - ground that drops a vehicle through the hill over a cave, or through the cave's floor;
+ *  - a shelf in the pool that is neither drawn as rock nor known to the game, which wedged a truck.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
@@ -14,10 +15,11 @@ import '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { type TerrainData, SPAWN_BLEND_RADIUS, generateTerrain, passesForWorld } from '../../src/world/terrain/generate'
 import type { CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
+import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { applyRealHoleOpenings, supportBelowAt } from '../../src/world/terrain/caves/realHoles'
 import { HEAD_REACH } from '../../src/world/terrain/caves/springHead'
 import { type SolvedCave, solvedPlanAt, solvedRockAt } from '../../src/world/terrain/caves/springSolve'
-import { ROAD_CLEARANCE } from '../../src/world/terrain/lava'
+import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
@@ -101,10 +103,10 @@ describe('spring caves in real worlds (#819)', () => {
   it('keeps every shaped hill off the roads, the pads and one another', () => {
     for (const { name, data, caves } of worlds) for (const c of caves) {
       const { cell, resolution: n } = data, half = data.size / 2
-      // The rock itself, not only the ground shaped round it.
+      // No cave runs in under a road's own ground, nor a pad's.
       for (let z = c.solved.z; z < c.solved.z + c.solved.nz; z += 4) for (let x = c.solved.x; x < c.solved.x + c.solved.nx; x += 4) {
         if (solvedPlanAt(c.solved, x, z) > 0) continue
-        expect(data.roadDist[Math.round((z + half) / cell) * n + Math.round((x + half) / cell)], name).toBeGreaterThan(ROAD_CLEARANCE)
+        expect(data.roadDist[Math.round((z + half) / cell) * n + Math.round((x + half) / cell)], name).toBeGreaterThan(ROAD_FLAT_HALF + ROAD_SHOULDER)
         for (const s of data.layout.spawns) expect(Math.hypot(x - s.x, z - s.z), name).toBeGreaterThan(SPAWN_BLEND_RADIUS)
       }
       for (const o of caves) if (o !== c) expect(Math.hypot(o.x - c.x, o.z - c.z), name).toBeGreaterThan(HEAD_REACH)
@@ -142,6 +144,24 @@ describe('spring caves in real worlds (#819)', () => {
         expect(under.kind, label).toBe('cave')
         expect(under.y, label).toBeLessThan(c.solved.water)
         expect(under.y, label).toBeGreaterThan(c.solved.water - 6)
+      }
+    }
+  })
+
+  it('collides with the rock the cave is made of, and nothing else in its pool', () => {
+    for (const { name, data, caves } of worlds) {
+      const ground = new HeightSampler(data)
+      for (const [i, c] of caves.entries()) {
+        const { vertices } = buildCavernVolume(data, c, 1).collider
+        let asked = 0, off = 0
+        for (let v = 0; v < vertices.length; v += 3) {
+          const x = vertices[v] + c.centreX, y = vertices[v + 1], z = vertices[v + 2] + c.centreZ
+          if (y > c.solved.water + 1 || ground.heightAt(x, z) < y + 3 || solvedPlanAt(c.solved, x, z) > -1) continue
+          asked++
+          if (Math.abs(solvedRockAt(c.solved, x, y, z)) > 0.5) off++
+        }
+        expect(asked, `${name}, cave ${i}`).toBeGreaterThan(50)
+        expect(off / asked, `${name}, cave ${i}`).toBeLessThan(0.01)
       }
     }
   })

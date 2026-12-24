@@ -22,6 +22,8 @@ export const SOLVE_TALL = 32
 const N = SOLVE_WIDE, M = SOLVE_TALL, LAYER = N * N, COUNT = LAYER * M
 /** Half the width of the way a buggy needs, metres. */
 const LANE = 2
+/** Half the width kept clear of every ledge and fallen block along the way in, so the longest truck can back out, metres. */
+const BERTH = 3.1
 /** Half the width of the hall over the pool, so that a buggy can turn round, metres. */
 const TURN = 5
 /** Air over the floor along the way in, metres. */
@@ -90,6 +92,9 @@ for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = 
   if (k) STEPS.push({ dx, dy, dz, d: k === 1 ? 10 : k === 2 ? 14 : 17, at: (dy * N + dz) * N + dx })
 }
 
+/** Steps to the 8 neighbours on the map, and how far a floor may climb over each. */
+const PLAIN_STEPS: [number, number][] = [[1, CLIMB], [-1, CLIMB], [N, CLIMB], [-N, CLIMB], [N + 1, CLIMB * 1.414], [N - 1, CLIMB * 1.414], [1 - N, CLIMB * 1.414], [-1 - N, CLIMB * 1.414]]
+
 /** A queue of whole-number times, served earliest first and last in first out within a time. */
 class TimeQueue {
   private readonly head: Int32Array
@@ -124,6 +129,9 @@ class TimeQueue {
   }
 }
 
+/** Four metre squares across the block. */
+const ACRES = N / 4
+
 /** A hill's rock, read one sample at a time as the water reaches it. */
 class Rock {
   /** Work to dissolve a metre here, 1 to HARDEST; 0 is open air. Filled in by `at`. */
@@ -134,6 +142,8 @@ class Rock {
   readonly hill = new Float32Array(LAYER)
   readonly ground = new Float32Array(LAYER)
   private readonly known = new Uint8Array(COUNT)
+  /** How much harder the rock is under what must stay as it is, a road or a pad, by four metre squares. */
+  private readonly under = new Uint8Array(ACRES * ACRES)
   private readonly seed: number
   private readonly dipX: number
   private readonly dipZ: number
@@ -155,11 +165,13 @@ class Rock {
   constructor(
     private readonly site: SpringSite, heightAt: (x: number, z: number) => number,
     private readonly x0: number, private readonly y0: number, private readonly z0: number, private readonly water: number,
+    keep: (x: number, z: number) => number,
   ) {
     const { seed, inX, inZ } = site
     this.seed = seed
     this.level = y0
     for (let iz = 0; iz < N; iz++) for (let ix = 0; ix < N; ix++) this.hill[iz * N + ix] = heightAt(x0 + ix, z0 + iz)
+    for (let k = 0; k < this.under.length; k++) this.under[k] = Math.round(HARDEST * keep(x0 + k % ACRES * 4 + 2, z0 + Math.floor(k / ACRES) * 4 + 2))
     const one = this.one
     // Beds dip with the country they lie in, so neighbouring caves are cousins, not twins.
     this.dipX = 0.42 * perlin(site.x / 260, site.z / 260, 8191)
@@ -237,7 +249,7 @@ class Rock {
 
   /** What the weather pays for a metre from outside: the same beds and cracks, whatever the water's level. */
   worn(i: number): number {
-    const c = this.strength(i)
+    const c = this.strength(i) + this.under[(i % N >> 2) + (Math.floor(i / N) % N >> 2) * ACRES]
     return Math.max(6, Math.min(HARDEST, Math.round(c * (1 - 0.8 * this.opened) + 9 * this.opened)))
   }
 
@@ -272,6 +284,7 @@ class Rock {
     // Nothing is known beyond the block, so nothing may grow to its edge.
     const ix = column % N, iz = Math.floor(column / N), edge = Math.min(ix, iz, N - 1 - ix, N - 1 - iz)
     if (edge < 9) c += (9 - edge) * 24
+    c += this.under[(ix >> 2) + (iz >> 2) * ACRES]
     return this.cost[i] = Math.max(3, Math.min(HARDEST, Math.round(c)))
   }
 }
@@ -474,9 +487,11 @@ function sealPinholes(field: Float32Array, ground: Float32Array, y0: number, way
 
 /**
  * Solve the cave at `site`. Undefined where the hill is too low to hold one: that spring rises in
- * the open. `heightAt` is the ground before any cave opens it.
+ * the open. `heightAt` is the ground before any cave opens it, and `keep` is `SpringHead.keep`.
  */
-export function solveSpring(site: SpringSite, heightAt: (x: number, z: number) => number): SolvedCave | undefined {
+export function solveSpring(
+  site: SpringSite, heightAt: (x: number, z: number) => number, keep: (x: number, z: number) => number = () => 0,
+): SolvedCave | undefined {
   const { inX, inZ, seed } = site
   const water = site.y - 0.35
   // A spur the day shows through on the far side is no roof for a pool.
@@ -486,7 +501,7 @@ export function solveSpring(site: SpringSite, heightAt: (x: number, z: number) =
   }
   if (backed < asked * 0.86) return undefined
   const x0 = Math.round(site.x + inX * 15) - N / 2, z0 = Math.round(site.z + inZ * 15) - N / 2, y0 = Math.floor(water) - 6
-  const rock = new Rock(site, heightAt, x0, y0, z0, water)
+  const rock = new Rock(site, heightAt, x0, y0, z0, water, keep)
   const { cost, ground, one } = rock
   // How deep the water stands over the lip: a sill of strong rock drowns its own door.
   const lip = water - 0.3 - 0.6 * one(13) * one(14)
@@ -642,6 +657,11 @@ export function solveSpring(site: SpringSite, heightAt: (x: number, z: number) =
   soften(face, new Float32Array(COUNT))
   for (let i = 0; i < COUNT; i++) field[i] = smoothMin(field[i], face[i], 1.6)
 
+  // Water cuts under any ledge it laps at. What is left is a wall or a floor, never a step at bumper height.
+  for (let c = 0; c < LAYER; c++) {
+    const lap = (base + 1) * LAYER + c, over = Math.min(field[lap + LAYER], field[lap + 2 * LAYER])
+    if (over < 0 && field[lap] >= 0 && insideOf(c) > -1) field[lap] = over
+  }
   // How far each column of the hollow is from its walls, and from the water's way out of it.
   const depth = new Float32Array(LAYER)
   for (let round = 1; round <= 9; round++) {
@@ -660,6 +680,17 @@ export function solveSpring(site: SpringSite, heightAt: (x: number, z: number) =
       if (cx + dx < 0 || cz + dz < 0 || cx + dx >= N || cz + dz >= N) continue
       const d = Math.sqrt(dx * dx + dz * dz), j = c + dz * N + dx
       if (d < run[j]) run[j] = d
+    }
+  }
+  // Room to turn over the pool: the same clear berth, wider there, its edge as uneven as the rock.
+  const berth = run.slice()
+  {
+    const c = way[poolStep] % LAYER, cx = c % N, cz = Math.floor(c / N)
+    for (let dz = -8; dz <= 8; dz++) for (let dx = -8; dx <= 8; dx++) {
+      if (cx + dx < 0 || cz + dz < 0 || cx + dx >= N || cz + dz >= N) continue
+      const j = c + dz * N + dx, x = x0 + cx + dx, z = z0 + cz + dz
+      const d = Math.max(0, Math.sqrt(dx * dx + dz * dz) - (TURN + 0.6 - BERTH) - 1.1 * perlin(x / 3.4, z / 3.4, seed + 29))
+      if (d < berth[j]) berth[j] = d
     }
   }
   // The water stands where the hollow is widest and low; silt lies against the walls. How much of
@@ -695,9 +726,27 @@ export function solveSpring(site: SpringSite, heightAt: (x: number, z: number) =
       if (valley > f && off > 2.4) f = valley
     }
     floors[c] = f
-    if (inside > 5 && depth[c] > 1 && run[c] < 3.5 && f < deepest) { deepest = f; poolAt = c }
+    if (inside > 5 && depth[c] > 1 && berth[c] < BERTH - 1 && f < deepest) { deepest = f; poolAt = c }
   }
   if (poolAt < 0) return undefined
+  // Silt lies no steeper than a truck can climb wherever one may stand: high places slump and low
+  // ones fill until it does, so there is no crest to hang on and no wall of mud behind a bumper.
+  const lies = (c: number) => depth[c] > 0 && berth[c] < BERTH + 4 && insideOf(c) > -1
+  const cut = floors.slice(), fill = floors.slice()
+  for (let round = 0; round < 4; round++) for (let k = LAYER - 1; k >= 0; k--) {
+    const c = round & 1 ? LAYER - 1 - k : k
+    if (!lies(c)) continue
+    for (const [step, d] of PLAIN_STEPS) {
+      const j = c + step
+      if (!lies(j)) continue
+      if (cut[j] + d < cut[c]) cut[c] = cut[j] + d
+      if (fill[j] - d > fill[c]) fill[c] = fill[j] - d
+    }
+  }
+  for (let c = 0; c < LAYER; c++) if (lies(c)) {
+    const f = cut[c] * 0.8 + fill[c] * 0.2
+    floors[c] = insideOf(c) < 3 ? Math.max(f, lip - 0.05) : f
+  }
 
   // What came down lies where it fell, squared to the cracks that let it go, clear of the way in.
   const rubble: number[][] = []
@@ -705,7 +754,7 @@ export function solveSpring(site: SpringSite, heightAt: (x: number, z: number) =
   for (let k = 0, tries = 0; k < count && tries < count * 6 && fallen.length; tries++) {
     const c = fallen[hash2(seed, 400 + tries, 3) % fallen.length] % LAYER
     const size = 0.8 + 1.5 * (hash2(seed, 500 + tries, 3) / 4294967296)
-    if (run[c] < LANE + size * 0.8 || insideOf(c) < 1 || !depth[c]) continue
+    if (berth[c] < BERTH + size * 0.8 || insideOf(c) < 1 || !depth[c]) continue
     rubble.push([x0 + c % N, floors[c] + size * 0.25, z0 + Math.floor(c / N), size, size * (0.5 + 0.5 * (hash2(seed, 600 + tries, 3) / 4294967296)), size * (0.6 + 0.7 * (hash2(seed, 700 + tries, 3) / 4294967296)), 0.7 * (hash2(seed, 800 + tries, 3) / 4294967296 - 0.5)])
     k++
   }
@@ -717,8 +766,8 @@ export function solveSpring(site: SpringSite, heightAt: (x: number, z: number) =
       const i = iy * LAYER + c, r = Math.min(3, Math.max(-3, floors[c] - (y0 + iy)))
       // Under the water the floor is where it was laid; over it the walls stand as they were dissolved.
       if (r > field[i] || (depth[c] > 0 && y0 + iy < water + 0.5)) field[i] = r
-      if (run[c] < LANE + 1.5) {
-        const lane = Math.max(run[c] - LANE - 0.6, y0 + iy - floors[c] - HEADROOM, floors[c] - y0 - iy)
+      if (berth[c] < BERTH + 1) {
+        const lane = Math.max(berth[c] - BERTH, y0 + iy - floors[c] - HEADROOM, floors[c] - y0 - iy)
         if (lane < field[i]) field[i] = lane
       }
     }
@@ -936,7 +985,7 @@ export function springSites(
 export function openSpring<T extends SpringSite>(sites: readonly T[], shape: (site: T) => SpringHead<T>): { head: SpringHead<T>; cave: SolvedCave } | undefined {
   let best: { head: SpringHead<T>; cave: SolvedCave } | undefined
   for (const site of sites) {
-    const head = shape(site), cave = solveSpring(head.site, head.heightAt)
+    const head = shape(site), cave = solveSpring(head.site, head.heightAt, head.keep)
     if (!cave) continue
     if (!best || cave.mouth.character > best.cave.mouth.character) best = { head, cave }
     if (best.cave.mouth.character >= PLAIN) break

@@ -681,11 +681,13 @@ export function supportBelowAt(data: TerrainData, x: number, y: number, z: numbe
       if (pd > CAVITY_WALL_REACH) continue
       // The highest floor at or under `y`; a point just inside the rock is lifted to the floor over it.
       const under = Math.min(y + tol, h - 0.05)
-      for (let lift = 0; lift <= 3; lift += 0.5) {
+      // Under a low roof the point itself may be the only air there is.
+      const first = solvedRockAt(c.solved, wx, under, wz) < 0 ? 0 : -tol
+      for (let lift = first; lift <= 3; lift += 0.5) {
         if (under + lift > h - 0.05 || !(solvedRockAt(c.solved, wx, under + lift, wz) < 0)) continue
         const floor = solvedFloorAt(c.solved, wx, wz, under + lift)
         if (floor === undefined) break
-        if (lift === 0) { if (floor > best) { best = floor; kind = 'cave' } }
+        if (lift <= 0) { if (floor > best) { best = floor; kind = 'cave' } }
         else if (floor < nearestCaveFloor) nearestCaveFloor = floor
         break
       }

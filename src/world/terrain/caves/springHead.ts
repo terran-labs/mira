@@ -25,6 +25,8 @@ export interface SpringHead<T extends SpringSite> {
   iz: number
   wide: number
   heights: Float32Array
+  /** How far the ground at a place must stay as it is, 0 to 1: the cave keeps out from under it too. */
+  keep: (x: number, z: number) => number
   /** The shaped ground, on the triangles the collider uses. */
   heightAt: (x: number, z: number) => number
   /** The stream's way from the new spring to the old one, both left out. */
@@ -122,5 +124,5 @@ export function shapeHead<T extends SpringSite>(
   const on = (along: number) => { const m = middle(along); return { x: from.x + inX * along - inZ * m, z: from.z + inZ * along + inX * m } }
   const { x, z } = on(deep), course: { x: number; z: number }[] = []
   for (let along = deep - 6; along > 3; along -= 6) course.push(on(along))
-  return { site: { ...from, x, z, y: at(x, z) }, ix, iz, wide, heights, heightAt: at, course }
+  return { site: { ...from, x, z, y: at(x, z) }, ix, iz, wide, heights, keep, heightAt: at, course }
 }
