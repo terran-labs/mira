@@ -636,7 +636,7 @@ export class Mind {
       const wrap = this.terrain.wrapSize
       const others = this.options.others()
       const holding = act.kind === 'hold' ? act.destination : null
-      let nearestX = 0, nearestZ = 0, nearestClear = 0, worstMargin = Infinity, foundStopped = false
+      let nearestX = 0, nearestZ = 0, nearestClear = 0, worstMargin = Infinity, foundStopped = false, roundIt = false
       for (let i = 0; i < others.length; i++) {
         const other = others[i]
         if (other === this.vehicle || !other.body.isValid()) continue
@@ -664,7 +664,7 @@ export class Mind {
           if (margin < worstMargin) {
             worstMargin = margin
             nearestX = ox; nearestZ = oz; nearestClear = reqClear
-            foundStopped = true
+            foundStopped = true; roundIt = !isLevi
           }
         }
       }
@@ -674,7 +674,7 @@ export class Mind {
         let ax: number, az: number
         if (d > 0.25) { ax = dx / d; az = dz / d }
         else { ax = this.forward.x; az = this.forward.z }
-        if (holding) {
+        if (holding && roundIt) {
           // On its way somewhere: round the parked one on the side it is already on, not back the way it came.
           const tx = (wrap ? nearestImage(holding.x, nearestX, wrap) : holding.x) - nearestX, tz = (wrap ? nearestImage(holding.z, nearestZ, wrap) : holding.z) - nearestZ
           const turn = ax * tz - az * tx >= 0 ? HOLD_ROUND : -HOLD_ROUND
