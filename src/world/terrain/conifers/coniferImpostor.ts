@@ -90,7 +90,6 @@ function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget,
   scratch.texture.magFilter = THREE.NearestFilter
   // The same encoding as the target, so the texels that only pass through keep their values.
   if (srgb) scratch.texture.colorSpace = THREE.SRGBColorSpace
-  const quad = new THREE.QuadMesh()
   const pass = (from: THREE.Texture, to: THREE.RenderTarget, last: boolean) => {
     const material = new THREE.NodeMaterial()
     material.name = 'Conifer impostor edge spread'
@@ -109,7 +108,7 @@ function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget,
         const sum = vec4(0, 0, 0, 0).toVar()
         for (const reach of SPREAD_REACH) for (const [dx, dy] of SPREAD_RING) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const tap: any = textureLoad(from, clamp(at.add(ivec2(dx * reach, dy * reach)), ivec2(0, 0), ivec2(width - 1, height - 1)))
+          const tap: any = textureLoad(from, (clamp as any)(at.add(ivec2(dx * reach, dy * reach)), ivec2(0, 0), ivec2(width - 1, height - 1)))
           // The nearer ring counts four times the farther.
           sum.addAssign(vec4(tap.rgb, 1).mul(tap.a.greaterThan(SPREAD_MARK * 0.5).select(float(reach === 1 ? 4 : 1), float(0))))
         }
@@ -120,9 +119,8 @@ function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget,
       })
       return out
     })()
-    quad.material = material
     renderer.setRenderTarget(to)
-    quad.render(renderer)
+    new THREE.QuadMesh(material).render(renderer)
     material.dispose()
   }
   pass(target.texture, scratch, false)

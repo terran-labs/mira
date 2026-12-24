@@ -94,7 +94,7 @@ const BANK_SPECIES = { aspen: SPECIES.aspen, cottonwood: SPECIES.cottonwood, wil
  * tree's species says what it is, redwood, pine, aspen, cottonwood or willow, and nothing about it
  * is chosen when it is drawn, so its collider and its drawn stem agree.
  */
-export function forestKindsPlanted(data: TerrainData): boolean {
+export function forestKindsPlanted(data: Pick<TerrainData, 'settings'> & Partial<Pick<TerrainData, 'inlandLakes'>>): boolean {
   return sierraForestActive(data) && alpineRevision(data.settings) >= 1 && isFreshwaterWorld(data)
     && !usesGlacialBasinPasses(data) && isMultiLakeWorld(data)
 }
