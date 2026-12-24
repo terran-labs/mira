@@ -80,6 +80,13 @@ export interface SpeciesSpec {
   turnRadius: number
   /** Legs shorter than this many metres are travelled at the walk. */
   hurryOver: number
+  /**
+   * Where the trunk reads the ground for its pitch, metres fore and aft of the body origin at
+   * unit scale (aft is negative). A four-legged animal leaves this unset and its shoulders and
+   * haunches are used. A biped has only hips, which would be a span of nothing: it names the
+   * chest and the tail root it balances between.
+   */
+  trunk?: { fore: number; aft: number }
 }
 
 export interface MemberSpec {
@@ -89,6 +96,11 @@ export interface MemberSpec {
   lag: number
   /** Metres to the leader's right it stands at a stop. A leader turning right round swings left, away from its followers. */
   side: number
+  /**
+   * A follower that travels this many times the leader's speed, up to its own fast gait: with a
+   * long `lag` it sets off late and makes the ground up. Unset, it keeps the leader's speed.
+   */
+  hurry?: number
 }
 
 export interface GroupSpec {
@@ -869,6 +881,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             speed = Math.min(gait.speed * scale, pace)
           } else {
             speed = lead.speed
+            if (member.hurry) speed = Math.min(species.fast.speed * scale, speed * member.hurry)
             if (speed > 1.25 * species.walk.speed * scale) gait = species.fast
           }
           const leg = legOn(path, gait, scale, speed, to)
