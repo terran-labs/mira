@@ -139,6 +139,8 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
       // at once, the program it shares goes too, and the renderer builds it again while somebody is playing.
       const freed: string[] = []
       shaped.scene.traverse(o => { if ((o as THREE.Mesh).isMesh) (o as unknown as THREE.EventDispatcher<{ dispose: object }>).addEventListener('dispose', () => freed.push(o.name)) })
+      // The animals asked about the old cliffs when their world was made, before anybody touched the ground.
+      if (shaped.system instanceof TerrainOutcroppings) shaped.system.rockOver(0, 0, 1)
       shaped.ground.data = next
       shaped.system.rebuild(changed)
       expect(freed, `${name} frees nothing during a stroke`).toEqual([])
