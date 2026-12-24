@@ -615,6 +615,8 @@ class Batch {
   k = 0
   private lastCount = -1
   private layerVisible = true
+  /** Holds one plant of no size instead of none, for a covered draw (prepareCovered). */
+  private primed = false
 
   constructor(shape: THREE.BufferGeometry, readonly room: number, material: THREE.Material) {
     const count = room
@@ -678,12 +680,29 @@ class Batch {
   setLayerVisible(on: boolean): void {
     this.layerVisible = on
     if (this.merged) return
-    this.mesh.visible = on && this.geometry.instanceCount > 0
+    this.mesh.visible = on && this.drawn > 0
+  }
+
+  /**
+   * Before a covered draw: give a batch with no plants one of no size to draw (#1045). An instanced
+   * draw of nothing is never issued, so a kind of plant with none in reach of the spawn pad would
+   * have its shader finished in view, when the first one came into reach. The mesh stays hidden
+   * until Game shows it for that draw (precompileMeshes), and the next plants written replace this one.
+   */
+  prepareCovered(): void {
+    if (this.merged || this.primed || this.drawn > 0) return
+    this.primed = true
+    this.paramArr[1] = 0
+    this.param.clearUpdateRanges()
+    this.param.addUpdateRange(0, this.param.itemSize)
+    this.param.needsUpdate = true
+    this.geometry.instanceCount = 1
   }
 
   /** Draw what was added, uploading only that much. Hide empty batches so Three skips per-object render prep. */
   end(): void {
     const count = this.k
+    this.primed = false
     this.geometry.instanceCount = count
     if (this.merged) { this.merged(this); return }
     this.mesh.visible = this.layerVisible && count > 0
@@ -701,7 +720,7 @@ class Batch {
     }
   }
 
-  get drawn(): number { return this.geometry.instanceCount }
+  get drawn(): number { return this.primed ? 0 : this.geometry.instanceCount }
 
   dispose(): void { this.geometry.dispose() }
 }
@@ -3045,16 +3064,6 @@ export class GroundCover implements System {
     if (behindVeil) for (const l of this.layers) l.plantAtOnce()
   }
 
-  /**
-   * A covered draw builds only what it draws. A level that changed before entry (WebGL capped from
-   * Cinematic to Medium) left plants due that the first frames of play then grew, and a shape with
-   * none until then had its shader built in view: plant what is due before the draw.
-   */
-  prepareCoveredDraw(): void {
-    this.prepareClimb(true)
-    if (this.budget.density > 0 && this.layers.some((l) => !l.settled)) this.update(0)
-  }
-
   /** Night life was left out when the layers were made, because this level grew none. */
   private withoutNightLife = false
 
@@ -3073,6 +3082,21 @@ export class GroundCover implements System {
     for (const l of this.layers) l.replant()
     this.puddlesStale = true
     return true
+  }
+
+  /**
+   * A covered draw builds only the shaders of what it draws. The cover is first planted round
+   * wherever the camera starts, and once that jumps to the spawn pad it grows back a slice a frame:
+   * layers still empty at entry filled in during the first second of play, and the first to need a
+   * shader had it built in view (#1045). So did a level that changed before entry (WebGL capped from
+   * Cinematic to Medium), which leaves plants due (#1034). Nobody sees these frames, so plant all of it before the
+   * draw, and give every kind that does not grow round here one plant of no size to draw.
+   */
+  prepareCoveredDraw(): void {
+    const slice = this.sliceMs
+    this.sliceMs = Infinity
+    try { this.update(0) } finally { this.sliceMs = slice }
+    for (const layer of this.layers) for (const batch of layer.allBatches) batch.prepareCovered()
   }
 
   /** Take up the cover.* settings if any changed. */
@@ -4049,10 +4073,12 @@ export class GroundCover implements System {
     puddles.end()
   }
 
-  /** Night life meshes: revealed during covered entry so their transparent shaders compile up front. */
+  /** Every mesh the cover draws with, shown in a covered draw whether or not any of its plants grow round here (#1045). */
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (!this.group.visible) return
-    for (const layer of this.layers) if (layer.kind === 'motes') yield* layer.meshes
+    if (this.merged) yield this.merged.mesh
+    // With a merged draw the plants' own meshes are not in the scene; the night life's always are.
+    for (const layer of this.layers) if (!this.merged || layer.kind === 'motes') yield* layer.meshes
   }
 
   /** The sliders that decide what is planted, as one value to compare. */
