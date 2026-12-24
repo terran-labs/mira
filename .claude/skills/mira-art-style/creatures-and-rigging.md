@@ -2,13 +2,11 @@
 
 Open this before you model or rig anything alive. Movement is in [animation.md](animation.md), coats and eyes in [materials-and-textures.md](materials-and-textures.md).
 
-## What the owner asked for
+## What is asked for
 
-> C looks magnificent. We need to ensure that all the creatures we're building have proper rigging and don't just articulate joints in relation to each other. The first mountain goats had some serious issues with their necks.
+Every creature we build has a proper rig: one skin that bends over a skeleton, not a set of parts that turn against each other. Its feet meet the terrain and its legs are solved by inverse kinematics, to the standard of a big studio game (owner, #1065).
 
-> I want AAA style animations: terrain footfalls, inverse kinematics, all of it.
-
-Both are from #1065. The first sentence approves a look. The second says what that look still lacks.
+Goat family C has the approved look. It does not yet have the rig.
 
 ## Where the code stands today
 
@@ -25,7 +23,7 @@ Read this before you copy anything. It was checked in the code on 24 December 20
 
 ## Form comes first
 
-**N5. New in this guide, for the owner's approval.** Work in this order, and do not start a step until the one before it reads correctly from 10 m, 3 m and 1 m, in plain grey, from the side, front, back and above:
+**N5. Form before fur.** Owner approved, 24 December 2026 (#1065). Work in this order, and do not start a step until the one before it reads correctly from 10 m, 3 m and 1 m, in plain grey, from the side, front, back and above:
 
 1. **Silhouette.** You can name the animal, its age and its mood from the black outline.
 2. **Mass.** Ribcage, pelvis and skull are three solid volumes. Everything else hangs from them. The heavy end looks heavy.
@@ -49,7 +47,7 @@ Build bodies with `loft()` in `src/world/creatures/worldFauna/sculpt.ts`. It swe
 
 ### N1. One skin over a real skeleton
 
-**New in this guide, for the owner's approval.** The body is one continuous skin from haunch to poll, and the limbs belong to it. When a joint turns, the skin beside it stretches and folds.
+Owner approved, 24 December 2026 (#1065). The body is one continuous skin from haunch to poll, and the limbs belong to it. When a joint turns, the skin beside it stretches and folds.
 
 - Stiff parts on a single bone are allowed only where the real thing is hard: horn, antler, hoof, claw, beak, tooth, eyeball, shell.
 - Hiding a join under hair, a collar or a shadow is not a rig.
@@ -57,7 +55,7 @@ Build bodies with `loft()` in `src/world/creatures/worldFauna/sculpt.ts`. It swe
 
 ### N2. The skeleton
 
-**New in this guide, for the owner's approval.** Bones sit where the animal's joints are, in a true parent chain.
+Owner approved, 24 December 2026 (#1065). Bones sit where the animal's joints are, in a true parent chain.
 
 | Hoofed or pawed animal | Bones | Person or upright creature | Bones |
 |---|---|---|---|
@@ -80,7 +78,7 @@ Build bodies with `loft()` in `src/world/creatures/worldFauna/sculpt.ts`. It swe
 
 ### N3. Weights and the rest pose
 
-**New in this guide, for the owner's approval.**
+Owner approved, 24 December 2026 (#1065).
 
 - **At a hinge** (elbow, knee, hock) two bones share the skin. The blend starts about one limb radius before the joint and ends about one after it.
 - **Where three or more meet** (neck into chest, shoulder, hip, tail root) up to four bones share it.
@@ -100,7 +98,7 @@ Build bodies with `loft()` in `src/world/creatures/worldFauna/sculpt.ts`. It swe
 
 ### N4. The first build is a goat
 
-**New in this guide, for the owner's approval.** Family C's shapes are approved, so only the joining changes and any difference on screen is the rig. It is done when:
+Owner approved, 24 December 2026 (#1065). Family C's shapes are approved, so only the joining changes and any difference on screen is the rig. It is done when:
 
 - the neck goes from grazing to looking back over the shoulder with no crease, ring or gap, shown shorn as well as in full coat;
 - the goat still matches the approved family C frames when it stands still;
@@ -114,4 +112,4 @@ Near, middle and far are separate shapes made together, switched whole by distan
 
 ## Everyone in a family is somebody
 
-The owner ruled this for mushrooms ("more boring than seeing no mushrooms at all", #283) and flowers (#313). Holding animals to it is part of N5: vary age, build, coat, scars and habits from the seed. A herd whose members differ only in scale is one animal copied. The whole family shares one material and one skeleton layout: difference is carried by numbers, never by another material (`docs/ART-STYLE.md` section 5, the grottos).
+A crowd of copies is duller than an empty field. That was settled for mushrooms (#283) and flowers (#313), and N5 holds animals to it: vary age, build, coat, scars and habits from the seed. A herd whose members differ only in scale is one animal copied. The whole family shares one material and one skeleton layout: difference is carried by numbers, never by another material (`docs/ART-STYLE.md` section 5, the grottos).

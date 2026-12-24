@@ -2,9 +2,7 @@
 
 Open this before you choose a technique and again before you hand over. The standard is [docs/PERFORMANCE-STANDARDS.md](../../../docs/PERFORMANCE-STANDARDS.md); numbers here are copied from it with their source. If the two disagree, the standard is right.
 
-> Given that we have a finite budget, I'm trusting you to do the absolute best we can with what we have.
-
-Treat that as a tool, not an apology. Every millisecond goes where a player will see it.
+The budget is finite, and that is a tool, not an apology. Every millisecond goes where a player will see it.
 
 ## The budget
 
@@ -32,7 +30,7 @@ Pixels and full-screen passes are dear. Shape, vertex work and a good silhouette
 
 ## What to spend first
 
-**N22. New in this guide, for the owner's approval.** The order below is a judgement, best return first, from the costs above and from how each technique works in our code. Where it says "not measured", nobody knows the cost in Mira yet.
+**N22. Spend in this order.** Owner approved, 24 December 2026 (#1065). The order is a judgement, best return first, from the costs above and from how each technique works in our code. Where it says "not measured", nobody knows the cost in Mira yet.
 
 | | Technique | What it buys | What it costs a phone | Carried by |
 |---|---|---|---|---|
@@ -70,9 +68,9 @@ What animals use now, counted from the generators on 24 December 2026:
 
 The fawn is the smallest deer and the most expensive. The cottontail, chipmunk and beavers on beta are over 12,000 near on desktop as well. Those are faults to fix when each is rebuilt, not precedents.
 
-**N23. Limits for ordinary creatures. New in this guide, for the owner's approval.** Near 12,000 on desktop and 5,000 on a phone, middle 3,000, far 1,300. These are family C's own numbers, rounded. Only a creature the owner names is a hero.
+**N23. Limits for ordinary creatures.** Owner approved, 24 December 2026 (#1065). No test enforces them yet. Near 12,000 on desktop and 5,000 on a phone, middle 3,000, far 1,300. These are family C's own numbers, rounded. Only a creature the owner names is a hero.
 
-**The hero scene budget has no number yet.** It is being tried on the Yeti (#1012). Until it is set, report the triangles of the whole group in view, not of one animal. In the owner's words: "I only want to spend triangle performance where it's truly valuable for us."
+**The hero scene budget has no number yet.** It is being tried on the Yeti (#1012). Until it is set, report the triangles of the whole group in view, not of one animal. Triangles go only where they are truly worth it (owner, #1012).
 
 ## Distance
 
@@ -88,7 +86,7 @@ The fawn is the smallest deer and the most expensive. The cottontail, chipmunk a
 - **Eight vertex buffers.** An instanced mesh that goes past eight, its instance matrix included, builds a graph for every mesh (#1045).
 - **A feature joins the graphics levels through a row in `PRESET_TABLE`** (`src/core/quality.ts`) and a parameter. Never test the level's number.
 - **No new full-screen pass** for a look that belongs to one object.
-- **Bytes count.** Generated code ships in the first download. State the bytes added.
+- **Bytes count.** Generated code ships in the first download. A prepared file is a second one, and needs approval ([generate-or-load.md](generate-or-load.md)). State the bytes added.
 
 ## Measuring
 

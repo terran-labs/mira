@@ -4,7 +4,7 @@ Open this for any surface: fur, skin, stone, bark, water's edge, glow, glass, fi
 
 ## Where a surface comes from
 
-- **Generated first.** Shaders, vertex colour, seeded noise and small textures drawn at load. A texture made by code from a seed is fine; a texture shipped as a file needs the owner's approval by name. What ships as files today, Omega's body and Alpine's texture packs, is listed in `docs/PERFORMANCE-STANDARDS.md` sections 6 and 7.
+- **Generated first.** Shaders, vertex colour, seeded noise and small textures drawn at load. If a prepared surface would be clearly better, test it ([generate-or-load.md](generate-or-load.md)). A texture shipped as a file needs the owner's approval by name. What ships as files today, Omega's body and Alpine's texture packs, is listed in `docs/PERFORMANCE-STANDARDS.md` sections 6 and 7.
 - **One material for a kind, variety by numbers.** Each extra material is another pipeline to build and warm. Species, age, dirt and glow arrive as attributes or uniforms (`docs/ART-STYLE.md` section 5, the grottos).
 - **Tunable.** Anything the owner may want to nudge is on the parameter registry (`shared/params.ts`) with one default for beta and production.
 - **Both renderers.** It must read the same on WebGPU and on the WebGL 2 fallback.
@@ -18,7 +18,7 @@ Open this for any surface: fur, skin, stone, bark, water's edge, glow, glass, fi
 
 ## Fur, wool and hair
 
-**N12. Fur that survives on a phone. New in this guide, for the owner's approval.** Family C is the working example. Spend in this order and stop when it reads:
+**N12. Fur that survives on a phone.** Owner approved, 24 December 2026 (#1065). Family C is the working example. Spend in this order and stop when it reads:
 
 1. **Pattern in the vertices.** Dark roots, pale tips, saddle, belly, stockings. It costs nothing extra and is there at every distance.
 2. **A shaped outline.** Beard, skirt and crest are modelled into the body skin, so the coat has thickness from the side.
@@ -40,11 +40,11 @@ Wool drawn as hard flat plates is a fail at any distance.
 
 ## Wetness
 
-**N13. One wetness for everything. New in this guide, for the owner's approval.** Ground, bark, rock and coat use one rule with two inputs: how wet it is and how much it soaks up. Soft, thirsty surfaces go darker. Hard ones go glossy. Only standing water is flat and mirror bright. A trunk at the shore is as wet as the sand at its foot. The technique is from Uncharted 4. Today vehicles, the shore and the ground each have wetness of their own.
+**N13. One wetness for everything.** Owner approved, 24 December 2026 (#1065). Ground, bark, rock and coat use one rule with two inputs: how wet it is and how much it soaks up. Soft, thirsty surfaces go darker. Hard ones go glossy. Only standing water is flat and mirror bright. A trunk at the shore is as wet as the sand at its foot. The technique is from Uncharted 4. Today vehicles, the shore and the ground each have wetness of their own.
 
 ## Glow
 
-The owner: "I love it when vegetation glows." And: "There should be small glowing sections. The whole surface of every single piece of vegetation shouldn't be omissive" (#1056).
+Glowing plants are part of what makes Mira, and the glow lives in small sections. The whole surface of a plant never emits light (owner, #1056).
 
 - One light colour for a kind of organism, faint by day and alive from dusk, through `nightVisNode` in `src/world/terrain/bioGlow.ts`.
 - It rests dim and swells now and then, each plant on slow periods of its own (`bioSwell`). Never in step, never scrolling stripes.
@@ -52,7 +52,7 @@ The owner: "I love it when vegetation glows." And: "There should be small glowin
 - It is capped, and dims close to the lens.
 - Headlights stay the brightest thing in the water (#402).
 
-**N14. Light that has a source and a reason. New in this guide, for the owner's approval.**
+**N14. Light that has a source and a reason.** Owner approved, 24 December 2026 (#1065).
 - Bark, trunk, stem and leaf blade never emit. Tips, veins, buds, gills, spores and cores do.
 - As a starting figure, not a measurement: at night no more than about a fifth of the plant you can see is lit, and the rest is as dark as the ground beside it.
 - The light touches its neighbours. Tint the bark next to it, and lay a soft pool of the same colour on the ground, painted into a ground map when the world is built (`puddles` in `vegBlend.ts` already lays shade this way).
