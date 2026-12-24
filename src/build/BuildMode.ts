@@ -28,6 +28,7 @@ import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, SCULPT, type SculptKind, type SculptS
 import { landFor, saveLand } from './landStore'
 import { PATH_BRUSHES, PathEditor, pathHint, type PathBrushKind } from './pathBrushes'
 import type { PlayerPaths } from '../world/terrain/playerPaths'
+import { CourseRun, courseTime, gatesOf, type Gate } from './course'
 import './build-mode.css'
 import {
   EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, clampScale, parseSave, pieceCenter, pieceKind, pieceRadius, pieceTops,
@@ -59,6 +60,8 @@ export interface BuildHost {
   solo(): boolean
   /** Regenerate the ground after the player shaped it. Absent where the ground cannot be reshaped. */
   reshape?(): void
+  /** Where the player's vehicle is, so nothing is built on top of it. */
+  vehicle?(): { x: number; y: number; z: number } | null
 }
 
 const STORE = 'mira.build.v1:'
@@ -139,10 +142,16 @@ export class BuildMode {
   private frame = 0
   private offered = false
   private solo = true
+  /** True when the piece in hand cannot be built because the player's vehicle is under it. */
+  private parkedUnder = false
   private readonly ray = new THREE.Raycaster()
   private readonly ndc = new THREE.Vector2()
   private readonly abort = new AbortController()
 
+  private readonly course = new CourseRun()
+  private gates: Gate[] = []
+  private courseShown = 0
+  private readonly courseChip = el('div', 'mira-course')
   private readonly chip = el('button', 'mira-build-chip')
   private readonly dock = el('div', 'mira-build-dock')
   private readonly tabs = el('div', 'mb-tabs')
@@ -180,6 +189,7 @@ export class BuildMode {
     cancelAnimationFrame(this.frame)
     this.chip.remove()
     this.dock.remove()
+    this.courseChip.remove()
   }
 
   // -------------------------------------------------------------------------------------------
@@ -209,6 +219,9 @@ export class BuildMode {
 
   private apply(store = true): void {
     this.host.setPlayerBases(this.solo ? this.cache.placements(this.save, this.world()) : [])
+    this.gates = this.solo ? gatesOf(this.save.pieces) : []
+    this.course.reset()
+    this.course.best = this.bestTime()
     if (store) {
       try {
         if (this.save.pieces.length) localStorage.setItem(STORE + this.key, serializeSave(this.save))
@@ -401,6 +414,25 @@ export class BuildMode {
 
   /** The piece that would be built where the cursor is, or null when nothing can be. */
   private propose(hit: Hit | null): BuildPiece | null {
+    const piece = this.proposeAt(hit)
+    this.parkedUnder = !!piece && this.overVehicle(piece)
+    return this.parkedUnder ? null : piece
+  }
+
+  /**
+   * A solid set down around a parked vehicle would trap it or throw it, and the game never moves
+   * a vehicle for where it is (AGENTS.md). So the piece waits until the vehicle is clear of it.
+   * A piece well above the vehicle (a terrace over a plaza it stands on) is no obstacle.
+   */
+  private overVehicle(piece: BuildPiece): boolean {
+    const v = this.host.vehicle?.()
+    if (!v || pieceKind(piece.k)?.form === 'span') return false
+    const c = pieceCenter(piece)
+    if (Math.hypot(v.x - c.x, v.z - c.z) > pieceRadius(piece) + 3) return false
+    return piece.g === 1 || Math.abs(piece.y - v.y) < 6
+  }
+
+  private proposeAt(hit: Hit | null): BuildPiece | null {
     if (!hit) return null
     const kind = this.kind
     const base = { id: this.save.n, k: kind.id, r: this.yaw, s: kind.fixedSize ? 1 : this.scale, ...(this.finish ? { c: this.finish } : {}) }
@@ -461,6 +493,7 @@ export class BuildMode {
       this.apply(false)
       if (this.land.length || this.paths.any) this.host.reshape?.()
     }
+    this.runCourse(playing)
     if (!this.active) return
     if (!playing) { this.close(); return }
     if (this.host.worldKey() !== this.key) this.loadWorld()
@@ -487,6 +520,38 @@ export class BuildMode {
       this.showPreview(this.candidate)
     }
     this.renderHint(hit)
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // The course: gates timed in the order they were placed
+
+  private bestKey(): string { return `mira.course.v1:${this.key}:${this.gates.map(g => `${Math.round(g.x)},${Math.round(g.z)}`).join(';')}` }
+
+  private bestTime(): number {
+    if (this.gates.length < 2) return Infinity
+    try { const v = Number(localStorage.getItem(this.bestKey())); return v > 0 ? v : Infinity } catch { return Infinity }
+  }
+
+  private say(text: string, hold = 0): void {
+    this.courseChip.textContent = text
+    this.courseChip.hidden = !text
+    this.courseShown = hold ? performance.now() + hold : 0
+  }
+
+  private runCourse(playing: boolean): void {
+    const v = playing && !this.active && this.gates.length >= 2 ? this.host.vehicle?.() : null
+    if (!v) {
+      if (this.course.running || !this.courseChip.hidden) { this.course.reset(); this.say('') }
+      return
+    }
+    const now = performance.now()
+    const event = this.course.step(this.gates, v.x, v.y, v.z, now)
+    if (event?.kind === 'finish') {
+      if (event.record) { try { localStorage.setItem(this.bestKey(), String(event.seconds)) } catch { /* The time is still shown. */ } }
+      this.say(event.record ? `Course ${courseTime(event.seconds)}. A new best.` : `Course ${courseTime(event.seconds)}. Best ${courseTime(event.best)}.`, 7000)
+    } else if (this.course.running) {
+      this.say(`Gate ${this.course.taken} of ${this.gates.length}  ${courseTime(this.course.seconds(now))}`)
+    } else if (this.courseShown && now > this.courseShown) this.say('')
   }
 
   private showPreview(piece: BuildPiece | null): void {
@@ -796,7 +861,9 @@ export class BuildMode {
       this.dock.addEventListener(name, e => e.stopPropagation())
       this.chip.addEventListener(name, e => e.stopPropagation())
     }
-    document.body.append(this.chip, this.dock)
+    this.courseChip.hidden = true
+    this.courseChip.setAttribute('role', 'status')
+    document.body.append(this.chip, this.dock, this.courseChip)
     this.renderShelf()
     this.renderState()
   }
@@ -892,7 +959,8 @@ export class BuildMode {
       can = !!this.candidate
       text = this.candidate
         ? touch ? 'Press Place to build it here.' : 'Click to build. Wheel turns it. Right drag looks around.'
-        : touch ? 'Tap the ground, a deck or a roof.' : 'Point at the ground, a deck or a roof.'
+        : this.parkedUnder ? 'Your vehicle is in the way. Build beside it, or drive it clear first.'
+          : touch ? 'Tap the ground, a deck or a roof.' : 'Point at the ground, a deck or a roof.'
     }
     const state = `${text}|${action}|${can}`
     if (state === this.lastHint) return
