@@ -15,6 +15,8 @@ import { serveStable } from './serve-stable.mjs'
 const dir = process.argv[2] ?? '.'
 const host = process.argv[3] === "beta" ? "beta.localhost" : "127.0.0.1"
 const phone = process.argv[4] === 'phone'
+// A small window is not a phone page: src/core/device.ts goes by the user agent (#1032).
+const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 const level = process.env.MIRA_PROBE_GFX || (process.argv[4] ? (phone ? 2 : 4) : '')
 const graphics = level === '' ? '' : `&gfx=${level}`
 const backends = (process.env.MIRA_PROBE_BACKENDS || 'webgl,webgpu').split(',').map((s) => s.trim()).filter(Boolean)
@@ -28,7 +30,9 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 for (const planet of planets) {
 for (const backend of backends) {
 const label = planets.length > 1 ? `${planet}/${backend}` : backend
-const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: phone ? 2 : 1 })
+const page = await browser.newPage(phone
+  ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT }
+  : { viewport: { width: 1440, height: 900 } })
 await page.addInitScript(() => {
   const log = window.__glErrors = []
   window.__phase = 'loading'
@@ -103,6 +107,10 @@ const preparation = await page.evaluate(() => {
 console.log(`${label}: covered entry ${JSON.stringify({ route: fromLobby ? 'lobby' : 'autoplay', ...preparation })}`)
 const actualBackend = await page.evaluate(() => window.mira.game.renderer.backend.device ? 'webgpu' : 'webgl')
 if (actualBackend !== backend) throw new Error(`Expected ${backend}, got ${actualBackend}`)
+// A built page has no module to ask, so read the profile the quality governor runs.
+const mobile = await page.evaluate(() => window.mira.game.quality.governor.mobile)
+console.log(`${label}: profile ${mobile === undefined ? 'unknown' : mobile ? 'mobile' : 'desktop'}`)
+if (mobile !== phone) throw new Error(`the game does not run its ${phone ? 'mobile' : 'desktop'} profile on a ${phone ? 'phone' : 'desktop'} page`)
 await page.evaluate(() => { window.__phase = 'entry dwell' })
 await page.waitForTimeout(26000)
 const dwellBuilds = await page.evaluate(() => window.__dwellBuilds)
