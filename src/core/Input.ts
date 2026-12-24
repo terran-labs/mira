@@ -287,6 +287,7 @@ export class Input {
       }
       if (e.code === 'KeyZ') this.toggleZorb()
       if (e.code === 'KeyU') this.requestFlip()
+      if (e.code === 'KeyN') this.requestHorn()
     })
     listen<GamepadEvent>(target as unknown as EventTarget, 'gamepaddisconnected', event => {
       this.padSpecialWasDown = false
@@ -512,6 +513,11 @@ export class Input {
     return asked
   }
   private flipRequested = false
+
+  /** Sounds the horn. The shell sets this to the audio's horn. */
+  onHorn?: () => void
+  /** Sound the horn (the N key, or its row in the HUD). It changes nothing about the drive. */
+  requestHorn(): void { this.onHorn?.() }
 
   /**
    * Switch zorb mode: the Z key, the touch ZORB button and the left column's Zorb all come here.

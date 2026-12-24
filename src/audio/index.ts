@@ -19,7 +19,9 @@ import { params, worldGravity, worldSeed } from '../../shared/params'
 import { recipeIdForLook, type RecipeId } from '../../shared/recipes'
 import { Engine, SLIP_ALLOW, unit, whiteBuffer, type MotionAudio } from './Engine'
 import { BiomeAmbience } from './BiomeAmbience'
-import { synthCue, type Cue, type CueOptions } from './Cues'
+import { HORN_HZ, synthCue, type Cue, type CueOptions } from './Cues'
+/** The least time between two horns from one vehicle, in seconds: a held key cannot machine-gun it. */
+export const HORN_GAP = 0.6
 /** Metres above the surface at which a vehicle's bottom counts as going in (issue 498). */
 const ENTRY_BAND=.3
 /**
@@ -1160,6 +1162,22 @@ export class GameAudio implements System {
     stop=synthCue(this.context,out.node,cue,this.engine!.noise,()=>{this.cueStops.delete(stop);out.dispose();trim?.disconnect()},options)
     this.cueStops.add(stop)
   }
+  /**
+   * Sound the local vehicle's horn (#847): two notes pitched from the chord the music is on,
+   * so it plays in key, or a fixed pitch with the music off. At most one every HORN_GAP
+   * seconds, and at a level that leaves the motor in front.
+   */
+  horn(): void {
+    const context = this.context
+    if (context?.state !== 'running' || this.paused) return
+    const now = context.currentTime
+    if (now - this.hornAt < HORN_GAP) return
+    this.hornAt = now
+    this.hornOptions.hz = this.score?.hornHz ?? HORN_HZ
+    this.cue('horn', undefined, this.hornOptions)
+  }
+  private hornAt = -Infinity
+  private readonly hornOptions: CueOptions = { hz: HORN_HZ }
   /** The music line of Copy diagnostics. */
   get musicReportLine(): string { return scoreReportLine(this.score) }
   get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.cavernAcoustics?.nodeCount??0)+(this.biomeAmbience?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size,acoustics:this.acoustics?{...this.acoustics}:{cavernEnclosure:0,cavernScale:0,windAtten:1,reverbWet:0,ventProx:0,seaCaveEnclosure:0}}}

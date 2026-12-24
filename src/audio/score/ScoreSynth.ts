@@ -262,6 +262,8 @@ export class ScoreSynth {
   private risePhase = 0
   private riseTime = 0
   private rootHz = 55
+  /** The root of the chord most recently scheduled, in Hz, low in the bass. */
+  get root(): number { return this.rootHz }
   private chordHz = [220, 220, 220, 220]
   private readonly delays: DelayNode[] = []
   private readonly reverbSend: GainNode
