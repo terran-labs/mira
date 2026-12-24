@@ -32,7 +32,7 @@ describe('world arch far world', () => {
       expect(w.colors.length).toBe(w.resolution * w.resolution * 4)
       expect(w.sky.dome.length).toBe(FAR_SKY_AZ * FAR_SKY_EL * 3)
       expect(allFinite(w.sky.dome)).toBe(true)
-      expect(allFinite([...w.sky.sun, ...w.sky.sunlight, ...w.sky.zenith, ...w.sky.toward, ...w.sky.away, w.sky.day, w.air.density, w.liquid.level, w.lowest, w.highest])).toBe(true)
+      expect(allFinite([...w.sky.sun, ...w.sky.sunlight, ...w.sky.zenith, ...w.sky.toward, ...w.sky.away, ...w.sky.fillSky, ...w.sky.fillGround, w.sky.exposure, w.air.density, w.liquid.level, w.lowest, w.highest])).toBe(true)
       expect(Math.hypot(...w.sky.sun)).toBeCloseTo(1, 3)
       // The ground is not one flat colour: a world drawn as a grey slab is not a place.
       const seen = new Set<number>()
@@ -79,7 +79,6 @@ describe('world arch far world', () => {
     expect(buildFarWorld({ recipe: 'archipelago', seed: 3 }).liquid.kind).toBe('water')
     const moon = buildFarWorld({ recipe: 'moon', seed: 3 })
     expect(moon.liquid.kind).toBe('none')
-    expect(moon.sky.day).toBe(0)
     expect(Math.max(...moon.sky.dome)).toBe(0)
     // The sky alone, which the opening shows before the ground arrives, needs no terrain and is the same sky.
     const early = farSky(farRecipe({ recipe: 'desert', seed: 3 }))

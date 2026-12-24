@@ -6,12 +6,20 @@
  * With $NEXUS_URL set it uses that server and starts none; with $NEXUS_OUT set it writes there.
  *
  * Starts the dev server, records its process id, takes the frames, and stops that process.
+ * Three takes carry a magenta post in the far world, 8 m left of the far arch's axis: the run
+ * fails unless it shows left of the opening's centre and standing on its base, at every tier.
+ *
+ * Then the comparison, at desktop size: for each destination the game's own frame of that world,
+ * from the eye the far view is seen from at the same hour, beside the far view over the whole
+ * screen at each tier. `results.json` holds, for every one, the mean colour of three bands of the
+ * frame (high sky, low sky, ground) and the exposure in use. `--no-compare` leaves this out.
+ *
  * Writes <out-dir>/<name>-<size>.png and <out-dir>/results.json (timings, counters and page errors
  * for each frame). Every wait has a limit.
  */
 import { chromium } from 'playwright-core'
 import { spawn } from 'node:child_process'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 // On Nexus the capture runner starts the dev server and names the output folder.
@@ -50,7 +58,57 @@ const SHOTS = [
   { name: 'bench-site-live', query: `${A}&far=desert&farSeed=7&tier=2&farSite=bench`, desktop: true },
   { name: 'after-change-live', query: `${A}&far=desert&farSeed=7&tier=2&change=archipelago:3`, desktop: true },
   { name: 'sliced-live', query: `${A}&far=desert&farSeed=7&tier=2&noworker=1`, desktop: true },
+  // The post: left of centre and upright, or the picture is mirrored or upturned.
+  { name: 'marker-painted', query: `${A}&far=desert&farSeed=7&tier=0&dist=11&side=0&marker=1`, desktop: true, marker: true },
+  { name: 'marker-lowrate', query: `${A}&far=desert&farSeed=7&tier=1&dist=11&side=0&marker=1`, desktop: true, marker: true },
+  { name: 'marker-live', query: `${A}&far=desert&farSeed=7&tier=2&dist=11&side=0&marker=1`, desktop: true, marker: true },
 ].filter(s => !only || only.includes(s.name))
+// The comparison: every destination, seen from just inside the opening with the far view over the whole screen.
+const compare = !process.argv.includes('--no-compare')
+const WORLDS = [['volcanic', 2], ['desert', 7], ['alpine', 4], ['archipelago', 3], ['ice', 2], ['moon', 5], ['swamp', 2]]
+  .filter(([recipe]) => !only || only.includes(`compare-${recipe}`))
+const TIERS = [[0, 'painted'], [1, 'lowrate'], [2, 'live']]
+const BANDS = { highSky: [0.04, 0.2], lowSky: [0.28, 0.42], ground: [0.7, 0.94] }
+
+/**
+ * Read a saved frame's pixels in a blank page. `what` 'bands': the mean sRGB colour (0 to 255) of
+ * each band of BANDS. `what` 'marker': where the magenta post is, as shares of the frame, and its
+ * width at its top and bottom quarter.
+ */
+async function readFrame(ctx, file, what) {
+  const page = await ctx.newPage()
+  try {
+    const data = 'data:image/png;base64,' + (await readFile(file)).toString('base64')
+    return await page.evaluate(async ({ data, what, bands }) => {
+      const img = new Image()
+      img.src = data
+      await img.decode()
+      const c = document.createElement('canvas')
+      c.width = img.width; c.height = img.height
+      const g = c.getContext('2d')
+      g.drawImage(img, 0, 0)
+      const px = g.getImageData(0, 0, c.width, c.height).data
+      if (what === 'bands') {
+        const out = {}
+        for (const [name, [from, to]] of Object.entries(bands)) {
+          const sum = [0, 0, 0]
+          let n = 0
+          for (let y = Math.floor(from * c.height); y < Math.floor(to * c.height); y++) for (let x = 0; x < c.width; x += 2) { const o = (y * c.width + x) * 4; sum[0] += px[o]; sum[1] += px[o + 1]; sum[2] += px[o + 2]; n++ }
+          out[name] = sum.map(v => Math.round(v / n))
+        }
+        return out
+      }
+      let n = 0, sx = 0, sy = 0, top = c.height, bottom = 0
+      const rows = new Uint32Array(c.height)
+      for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+        const o = (y * c.width + x) * 4
+        if (px[o] > 150 && px[o + 2] > 150 && px[o + 1] < 110 && px[o] - px[o + 1] > 80) { n++; sx += x; sy += y; rows[y]++; if (y < top) top = y; if (y > bottom) bottom = y }
+      }
+      return { pixels: n, x: n ? sx / n / c.width : -1, y: n ? sy / n / c.height : -1, top: top / c.height, bottom: bottom / c.height }
+    }, { data, what, bands: BANDS })
+  } finally { await page.close() }
+}
+
 const SIZES = [{ label: 'desktop', width: 1280, height: 800 }, { label: 'phone', width: 390, height: 844 }]
 // A phone-sized window is not a phone page: the game calls a page a phone by its user agent (src/core/device.ts).
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
@@ -60,7 +118,7 @@ const serverPid = server?.pid
 let serverLog = ''
 server?.stdout.on('data', d => { serverLog += d })
 server?.stderr.on('data', d => { serverLog += d })
-const results = { port, serverPid, frames: [], failures: [] }
+const results = { port, serverPid, frames: [], comparison: [], failures: [] }
 let browser
 try {
   const base = `${nexusUrl ? nexusUrl.replace(/\/$/, '') : `http://127.0.0.1:${port}`}/src/world/arch/farViewHarness.html`
@@ -97,6 +155,14 @@ try {
         }
         await page.screenshot({ path: file })
         Object.assign(row, await page.evaluate(() => window.farViewBench), { ok: true })
+        if (shot.marker) {
+          // The post stands 8 m left of the axis, 30 m out, its base on the far arch's ground line: left of
+          // the frame's centre (the eye is on the axis), and below the opening's middle.
+          const post = row.marker = await readFrame(ctx, file, 'marker')
+          if (post.pixels < 40) throw new Error(`marker not seen (${post.pixels} magenta pixels)`)
+          if (post.x >= 0.5) throw new Error(`picture mirrored: marker at ${post.x.toFixed(3)} of the width, expected left of 0.5`)
+          if (post.y <= 0.5) throw new Error(`picture upturned: marker at ${post.y.toFixed(3)} of the height, expected below 0.5`)
+        }
       } catch (e) {
         row.error = String(e)
         try { Object.assign(row, { bench: await page.evaluate(() => window.farViewBench) }) } catch { /* page gone */ }
@@ -110,6 +176,7 @@ try {
     }
     await ctx.close()
   }
+  if (compare) await comparison(base)
 } catch (e) {
   results.failures.push(String(e))
   console.log('FAILED capture: ' + e)
@@ -120,3 +187,80 @@ try {
   await writeFile(path.join(out, 'results.json'), JSON.stringify(results, null, 2))
 }
 process.exit(results.failures.length ? 1 : 0)
+
+/** The far view of each destination at each tier, over the whole screen, and the game's own frame from the same eye. */
+async function comparison(base) {
+  const origin = new URL(base).origin
+  const ctx = await browser.newContext({ viewport: SIZES[0] })
+  for (const [recipe, seed] of WORLDS) {
+    const near = recipe === 'alpine' ? 'near=desert&nearSeed=7' : 'near=alpine&nearSeed=4'
+    const row = { recipe, seed, tiers: {}, game: null }
+    let eye = null
+    for (const [tier, label] of TIERS) {
+      const page = await ctx.newPage()
+      const file = path.join(out, `compare-${recipe}-${label}.png`)
+      try {
+        await page.goto(`${base}?${near}&far=${recipe}&farSeed=${seed}&tier=${tier}&dist=1&side=0&fill=1`, { timeout: 60000 })
+        await page.waitForFunction(() => window.farViewBench?.settled === true, null, { timeout: 90000 })
+        await page.screenshot({ path: file })
+        const bench = await page.evaluate(() => window.farViewBench)
+        eye = { eye: bench.farEye, look: bench.farLook, hour: bench.farHour, fov: bench.fov }
+        row.tiers[label] = { file, exposure: bench.farExposure, bands: await readFrame(ctx, file, 'bands'), errors: bench.errors }
+        console.log(`FRAME compare-${recipe}-${label}`)
+      } catch (e) {
+        row.tiers[label] = { error: String(e) }
+        results.failures.push(`compare-${recipe}-${label}: ${e}`)
+        console.log(`FAILED compare-${recipe}-${label}`)
+      }
+      await page.close()
+    }
+    // The game itself, in that world, its camera at the same eye at the same hour.
+    if (eye) {
+      const page = await ctx.newPage()
+      const file = path.join(out, `compare-${recipe}-game.png`)
+      const errors = []
+      page.on('pageerror', e => errors.push(e.message))
+      try {
+        await page.goto(`${origin}/?autoplay=1&vehicle=buggy&planet=${recipe}&seed=${seed}&room=fv${Date.now().toString(36)}&daydream=0`, { timeout: 60000 })
+        await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira.shell.playing, null, { timeout: 240000 })
+        const placed = await page.evaluate(({ eye, look, hour, fov }) => {
+          const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor
+          s.params.set('sun.timeOfDay', hour)
+          // The far view's ground is a coarse copy: where the true ground stands higher, the camera rides 1.6 m over it.
+          const ground = t.heightAt(eye[0], eye[2])
+          const y = Math.max(eye[1], ground + 1.6)
+          // The vehicle waits behind the camera, out of the frame.
+          const bx = eye[0] - look[0] * 40, bz = eye[2] - look[2] * 40
+          s.player.teleport({ x: bx, y: t.heightAt(bx, bz) + 3, z: bz }, 0)
+          s.camera.setCinematicPose(new V(eye[0], y, eye[2]), new V(eye[0] + look[0] * 100, y + look[1] * 100, eye[2] + look[2] * 100), fov)
+          // Only the game's own picture: no interface in the frame.
+          const canvas = s.game.renderer.domElement
+          canvas.setAttribute('data-farview-keep', '')
+          const style = document.createElement('style')
+          style.textContent = '* { visibility: hidden !important } [data-farview-keep] { visibility: visible !important }'
+          document.head.append(style)
+          return { ground, y, lifted: y - eye[1] }
+        }, eye)
+        await page.waitForFunction(() => { const s = window.mira, c = s.camera.cinematic, cam = s.game.camera; return !c || (Math.hypot(cam.position.x - c.position.x, cam.position.z - c.position.z) < 0.05 && c.look.distanceTo(c.target) < 0.1) }, null, { timeout: 60000, polling: 250 }).catch(() => {})
+        // The ground's detail arrives round the new place, and the eye's adaptation settles.
+        await page.waitForTimeout(8000)
+        await page.screenshot({ path: file })
+        const exposure = await page.evaluate(() => window.mira.game.renderer.toneMappingExposure)
+        row.game = { file, exposure, placed, bands: await readFrame(ctx, file, 'bands'), errors: errors.slice(0, 10) }
+        console.log(`FRAME compare-${recipe}-game`)
+      } catch (e) {
+        row.game = { error: String(e), errors: errors.slice(0, 10) }
+        try { await page.screenshot({ path: file.replace('.png', '-FAILED.png') }) } catch { /* nothing to show */ }
+        results.failures.push(`compare-${recipe}-game: ${e}`)
+        console.log(`FAILED compare-${recipe}-game`)
+      }
+      await page.close()
+    }
+    // One line a reader can take in: exposure and band colours, the game's beside each tier's.
+    const show = v => (v?.bands ? `exposure ${Number(v.exposure).toFixed(3)} high sky ${v.bands.highSky} low sky ${v.bands.lowSky} ground ${v.bands.ground}` : 'no frame')
+    console.log(`COMPARE ${recipe} game: ${show(row.game)}`)
+    for (const [, label] of TIERS) console.log(`COMPARE ${recipe} ${label}: ${show(row.tiers[label])}`)
+    results.comparison.push(row)
+  }
+  await ctx.close()
+}

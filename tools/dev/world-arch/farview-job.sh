@@ -36,8 +36,8 @@ if [[ $WHAT == check || $WHAT == all ]]; then
   grep -h "far world generation\|FAR-SITE" "$OUT/tests.log" | tee -a "$OUT/summary.txt"
 fi
 if [[ $WHAT == frames || $WHAT == all ]]; then
-  step frames 900 node tools/dev/world-arch/farview-capture.mjs "$OUT/frames"
-  grep -h "^FRAME\|^FAILED" "$OUT/frames.log" | tee -a "$OUT/summary.txt"
+  step frames 2400 node tools/dev/world-arch/farview-capture.mjs "$OUT/frames"
+  grep -h "^FRAME\|^FAILED\|^COMPARE" "$OUT/frames.log" | tee -a "$OUT/summary.txt"
 fi
 uptime | tee -a "$OUT/summary.txt"
 echo "wrote $OUT"

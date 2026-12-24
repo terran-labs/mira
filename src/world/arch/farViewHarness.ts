@@ -10,6 +10,7 @@
  *   &tier=0|1|2   force a tier; without it the tier is the quality level's own for this device's profile
  *   &change=archipelago:3   after the first world is ready, change destination (to capture the swap)
  *   &hold=1   never generate the ground: the sky-and-haze view shown before it arrives
+ *   &marker=1   a magenta post in the far world, left of centre, to prove the picture is neither mirrored nor upturned
  *   &noworker=1   generate in slices on the main thread   &drive=1   walk the eye in and out
  *
  * `window.farViewBench` reports { ready, phase, stats, ms, errors } for a capture script.
@@ -20,11 +21,11 @@ import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchSite, type FarViewTie
 import { archFarView, farViewTier } from './farViewParams'
 import { FarView } from './FarView'
 import { buildFarMesh, farMeshIndices } from './farMesh'
-import { buildFarWorld, farHeightAt, type FarWorld } from './farWorld'
+import { buildFarWorld, farHeightAt, farRecipe, type FarWorld } from './farWorld'
 
 const q = new URLSearchParams(location.search)
 const num = (k: string, d: number) => { const v = Number(q.get(k)); return q.has(k) && Number.isFinite(v) ? v : d }
-const bench = { profile: '', level: -1, tier: -1, ready: false, settled: false, stats: {} as Record<string, unknown>, ms: {} as Record<string, number>, errors: [] as string[], targetBytes: 0 }
+const bench = { profile: '', level: -1, tier: -1, ready: false, settled: false, stats: {} as Record<string, unknown>, ms: {} as Record<string, number>, errors: [] as string[], targetBytes: 0, farEye: [0, 0, 0], farLook: [0, 0, -1], farExposure: 0, nearExposure: 0, farHour: 0, fov: 0, far: { recipe: '', seed: 0 } }
 ;(window as unknown as { farViewBench: typeof bench }).farViewBench = bench
 addEventListener('error', e => bench.errors.push(String(e.message)))
 addEventListener('unhandledrejection', e => bench.errors.push(String(e.reason)))
@@ -70,10 +71,12 @@ const farSite = siteOn(farCopy, num('farShare', 0.62), true)
 
 const scene = new THREE.Scene()
 const sky = near.sky
-scene.background = new THREE.Color(sky.away[0], sky.away[1], sky.away[2]).multiplyScalar(0.6)
-const sun = new THREE.DirectionalLight(new THREE.Color(sky.sunlight[0], sky.sunlight[1], sky.sunlight[2]), 2.4)
+// The near world in the game's own light and exposure, so the opening's division by this exposure is exercised as in the game.
+renderer.toneMappingExposure = sky.exposure
+scene.background = new THREE.Color(sky.away[0], sky.away[1], sky.away[2])
+const sun = new THREE.DirectionalLight(new THREE.Color(sky.sunlight[0], sky.sunlight[1], sky.sunlight[2]), 1)
 sun.position.set(sky.sun[0], sky.sun[1], sky.sun[2])
-scene.add(sun, new THREE.HemisphereLight(new THREE.Color(sky.zenith[0], sky.zenith[1], sky.zenith[2]), 0x30281c, 0.9))
+scene.add(sun, new THREE.HemisphereLight(new THREE.Color(sky.fillSky[0], sky.fillSky[1], sky.fillSky[2]), new THREE.Color(sky.fillGround[0], sky.fillGround[1], sky.fillGround[2]), 1))
 {
   const mesh = buildFarMesh(near, nearSite.pose.p[0], nearSite.pose.p[2])
   const colors = new Float32Array(mesh.colors.length / 4 * 3)
@@ -118,10 +121,12 @@ const level = Math.max(0, Math.min(5, Math.round(num('level', 3)))) as QualityLe
 const profile = resolvedQualityProfile()
 const tier: FarViewTier = q.has('tier') ? Math.max(0, Math.min(2, Math.round(num('tier', 2)))) as FarViewTier : farViewTier(Number(presetCell(archFarView.def.id, level, profile) ?? archFarView.def.default))
 bench.profile = profile; bench.level = level; bench.tier = tier
-const view = new FarView({ renderer, tier: () => tier, curve: false, worker: !q.has('noworker'), holdGround: q.has('hold') })
+const view = new FarView({ renderer, tier: () => tier, curve: false, worker: !q.has('noworker'), holdGround: q.has('hold'), benchMarker: q.has('marker') })
 scene.add(view.apertureMesh)
 // By default the far view finds the far arch's site itself; ?farSite=bench hands it the bench's own pick.
 view.setDestination(farDest, q.get('farSite') === 'bench' ? farSite : null)
+bench.far = farDest
+{ const hour = farRecipe(farDest).values['sun.timeOfDay']; bench.farHour = typeof hour === 'number' ? hour : 16.5 }
 view.warm()
 bench.targetBytes = view.targetBytes
 
@@ -149,6 +154,8 @@ renderer.setAnimationLoop(() => {
   if (frames++ > 20) worst = Math.max(worst, performance.now() - t0)
   bench.stats = { ...view.stats, worstFrameScriptMs: worst }
   bench.ready = view.ready
+  bench.farEye = view.farEye.toArray(); bench.farLook = view.farLook.toArray()
+  bench.farExposure = view.farExposure; bench.nearExposure = renderer.toneMappingExposure; bench.fov = camera.fov
   if (view.ready && !readyAt) readyAt = now
   if (readyAt && change && !changed && now - readyAt > 2500) {
     changed = true

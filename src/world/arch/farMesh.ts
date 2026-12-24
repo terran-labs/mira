@@ -6,7 +6,7 @@
  * driver standing there sees it: the same island again in the distance.
  */
 import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH } from './contract'
-import { FAR_WORLD_CELLS, type FarWorld } from './farWorld'
+import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_WORLD_CELLS, type FarWorld } from './farWorld'
 
 /** Vertices a side of the far ground: two tiles of the coarse copy. Fixed, so its buffers never change layout. */
 export const FAR_MESH_SIDE = (FAR_WORLD_CELLS - 1) * 2 + 1
@@ -20,14 +20,14 @@ export interface FarMesh {
 }
 
 /** Empty arrays of the right size: what the ground's buffers hold before a world arrives. */
-export function emptyFarMesh(): FarMesh {
-  const count = FAR_MESH_SIDE * FAR_MESH_SIDE
+export function emptyFarMesh(side = FAR_MESH_SIDE): FarMesh {
+  const count = side * side
   return { positions: new Float32Array(count * 3), normals: new Float32Array(count * 3), colors: new Uint8Array(count * 4) }
 }
 
-/** Triangle indices for the far ground, the same for every world. */
-export function farMeshIndices(): Uint32Array {
-  const s = FAR_MESH_SIDE, out = new Uint32Array((s - 1) * (s - 1) * 6)
+/** Triangle indices for a square grid `side` vertices a side (the far ground by default), the same for every world. */
+export function farMeshIndices(side = FAR_MESH_SIDE): Uint32Array {
+  const s = side, out = new Uint32Array((s - 1) * (s - 1) * 6)
   let o = 0
   for (let z = 0; z < s - 1; z++) for (let x = 0; x < s - 1; x++) {
     const a = z * s + x, b = a + 1, c = a + s, d = c + 1
@@ -69,6 +69,39 @@ export function buildFarMesh(w: FarWorld, cx: number, cz: number, out: FarMesh =
       normals[p] = -gx * inv; normals[p + 1] = inv; normals[p + 2] = -gz * inv
       const k = g * 4
       colors[c] = w.colors[k]; colors[c + 1] = w.colors[k + 1]; colors[c + 2] = w.colors[k + 2]; colors[c + 3] = w.colors[k + 3]
+    }
+  }
+  return out
+}
+
+/** Half the side of the finer ring, metres: the coarse ground is not drawn inside it. */
+export const FAR_FINE_REACH = (FAR_FINE_SIDE - 1) / 2 * FAR_FINE_CELL
+
+/**
+ * The finer ring as vertex arrays, in the same frame as the far ground built about (cx, cz). Its
+ * colour is the coarse copy's, read between its samples; its shape and its normals are its own.
+ */
+export function buildFarFineMesh(w: FarWorld, cx: number, cz: number, out: FarMesh = emptyFarMesh(FAR_FINE_SIDE)): FarMesh {
+  const s = FAR_FINE_SIDE, half = (s - 1) / 2, cell = FAR_FINE_CELL, H = w.fine.heights
+  const { positions, normals, colors } = out
+  const n = w.resolution, last = n - 1, inv2 = 0.5 / cell
+  const at = (i: number, j: number) => H[Math.min(s - 1, Math.max(0, j)) * s + Math.min(s - 1, Math.max(0, i))]
+  for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) {
+    const v = j * s + i, p = v * 3, c = v * 4
+    const x = w.fine.cx + (i - half) * cell, z = w.fine.cz + (j - half) * cell
+    positions[p] = x - cx; positions[p + 1] = H[v]; positions[p + 2] = z - cz
+    const gx = (at(i + 1, j) - at(i - 1, j)) * inv2, gz = (at(i, j + 1) - at(i, j - 1)) * inv2
+    const inv = 1 / Math.sqrt(gx * gx + gz * gz + 1)
+    normals[p] = -gx * inv; normals[p + 1] = inv; normals[p + 2] = -gz * inv
+    // The coarse colour between its four samples round this point, through the wrap.
+    let fx = ((x + w.size / 2) / w.cell) % last, fz = ((z + w.size / 2) / w.cell) % last
+    if (fx < 0) fx += last
+    if (fz < 0) fz += last
+    const ix = Math.min(Math.floor(fx), last - 1), iz = Math.min(Math.floor(fz), last - 1), tx = fx - ix, tz = fz - iz
+    const a = (iz * n + ix) * 4, b = a + 4, d = a + n * 4, e = d + 4
+    for (let k = 0; k < 4; k++) {
+      const top = w.colors[a + k] + (w.colors[b + k] - w.colors[a + k]) * tx, bottom = w.colors[d + k] + (w.colors[e + k] - w.colors[d + k]) * tx
+      colors[c + k] = top + (bottom - top) * tz + 0.5
     }
   }
   return out

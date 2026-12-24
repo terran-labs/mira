@@ -14,7 +14,7 @@
  */
 import { planetById, PLANETS, type PlanetRecipe } from '../planetRecipes'
 import { settingsForRecipe } from '../planetMap'
-import { generateTerrain, passesForWorld, type TerrainData, type TerrainPass } from '../terrain/generate'
+import { generateTerrain, passesForWorld, shapeHeight, type TerrainData, type TerrainPass } from '../terrain/generate'
 import { TREE_STRIDE } from '../terrain/forest'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../terrain/glacialFields'
 import { paletteFor, SEA_ICE } from '../terrain/palettes'
@@ -24,7 +24,7 @@ import {
 } from '../terrain/regionalGeology'
 import { KIND_VOLCANIC } from '../terrain/settings'
 import { SKY_PRESETS } from '../sky/presets'
-import { horizonColors, luminance, skyRadiance, sunDirection, sunlightColor, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
+import { autoExposure, horizonColors, lowSunGrade, luminance, skyRadiance, sunDirection, sunlightColor, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
 import { archGroundOf, archSite } from './archLayout'
 import type { ArchDestination, ArchSite } from './contract'
 
@@ -35,6 +35,24 @@ export const FAR_DEPTH_SPAN = 48
 /** Sky table: azimuth steps round the horizon (the first is toward +x) and elevation rows. */
 export const FAR_SKY_AZ = 48
 export const FAR_SKY_EL = 14
+
+/**
+ * The finer ground round the far arch: samples a side and metres between them. The coarse copy's
+ * 16 m samples read as soft blobs right in front of the opening, where the eye is; this ring is the
+ * world's own analytic height field at the world's own 4 m spacing, for the 256 m round the arch.
+ */
+export const FAR_FINE_SIDE = 129
+export const FAR_FINE_CELL = 4
+/** Metres at the ring's edge over which it eases onto the coarse ground. */
+const FAR_FINE_EASE = 64
+
+export interface FarFine {
+  /** World (x, z) of the ring's middle sample. */
+  cx: number
+  cz: number
+  /** Row major, z rows: heights[iz * FAR_FINE_SIDE + ix] at (cx + (ix - half) * cell, cz + (iz - half) * cell). */
+  heights: Float32Array
+}
 
 export type FarLiquidKind = 'water' | 'lava' | 'ice' | 'none'
 
@@ -66,20 +84,27 @@ export interface FarWorld {
   sky: {
     /** Unit vector toward the sun, world axes (y up, -z north). */
     sun: Vec3
-    /** Direct sunlight, linear, about 1 for a high sun in clear air. */
+    /** The sun's light on the ground, linear, in the game's own units: the scattering model's sunlight times `sun.intensity`. */
     sunlight: RGB
     /**
-     * Sky radiance, linear, scaled so the mean horizon is about 1: FAR_SKY_EL rows from the
-     * horizon to the zenith (elevation = (row / (rows - 1))^2 * 90 degrees), FAR_SKY_AZ columns.
+     * Sky radiance, linear, in the scattering model's own units (the game's sky before exposure):
+     * FAR_SKY_EL rows from the horizon to the zenith (elevation = (row / (rows - 1))^2 * 90 degrees),
+     * FAR_SKY_AZ columns.
      */
     dome: Float32Array
-    /** The same scale: zenith, and the horizon toward and away from the sun and to its side. */
+    /** The same units: zenith, and the horizon toward and away from the sun and to its side. */
     zenith: RGB
     toward: RGB
     away: RGB
     side: RGB
-    /** 0 a black airless sky, 1 full daylight: how far stars are hidden. */
-    day: number
+    /** The sky's light on ground that faces up, and on ground that faces down: the game's hemisphere light. */
+    fillSky: RGB
+    fillGround: RGB
+    /**
+     * The exposure the game itself settles on in this world at this hour (`sky.exposure` times its
+     * eye adaptation to this sky): what its renderer's tone mapping exposure would be there.
+     */
+    exposure: number
     /** Cloud cover, 0 to 1, from the recipe's weather. */
     clouds: number
   }
@@ -88,6 +113,8 @@ export interface FarWorld {
    * uses (`archLayout.ts`). The real site is found on the full ground and may differ by some metres.
    */
   site: ArchSite
+  /** The finer ground round the far arch (or round the centre asked for). */
+  fine: FarFine
   /** Haze per metre from the recipe's weather and air density. */
   air: { density: number }
   /** Milliseconds each stage took, for the report. */
@@ -133,6 +160,9 @@ export function farSkyParams(recipe: PlanetRecipe): SkyParams {
   }
 }
 
+/** The low sun's share in the eye's adaptation and in the sky's fill: the game's own numbers (`Environment.ts`). */
+const SUNWARD_ADAPT = 0.1, LOW_SUN_FILL = 0.45
+
 /** The elevation, radians, of a sky table row. Rows crowd the horizon, where the colour changes fastest. */
 export function farSkyElevation(row: number): number {
   const t = row / (FAR_SKY_EL - 1)
@@ -147,13 +177,11 @@ export function farSky(recipe: PlanetRecipe, hour?: number): { sky: FarWorld['sk
   const p = farSkyParams(recipe)
   const sun = sunDirection(hour ?? num(recipe, 'sun.timeOfDay', 16.5), num(recipe, 'sun.tilt', 30), num(recipe, 'sun.azimuth', 0), [0, 0, 0])
   const h = horizonColors(sun, p)
-  const meanLum = Math.max(luminance(h.mean), luminance(h.zenith) * 0.8)
-  const airless = !(p.atmosphere! > 0.01) || meanLum < 1e-7
-  // One scale for the whole sky: its mean horizon becomes about 1, the far view's own exposure.
-  const k = airless ? 0 : 1 / meanLum
-  const sunlight = sunlightColor(sun, p, [0, 0, 0])
-  // Daylight left: the scale above would lift a dusk sky to noon, so it follows the sun's own light down.
-  const day = airless ? 0 : clamp01(0.18 + luminance(sunlight) * 1.4)
+  const airless = !(p.atmosphere! > 0.01)
+  // The sun's light as the game lights its ground: the model's sunlight, capped at 1, times sun.intensity.
+  const direct = sunlightColor(sun, p, [0, 0, 0])
+  const strength = num(recipe, 'sun.intensity', 12)
+  const sunlight: RGB = [cap(direct[0], 1) * strength, cap(direct[1], 1) * strength, cap(direct[2], 1) * strength]
   const dome = new Float32Array(FAR_SKY_AZ * FAR_SKY_EL * 3)
   const dir: Vec3 = [0, 0, 0], c: RGB = [0, 0, 0]
   for (let j = 0; j < FAR_SKY_EL; j++) {
@@ -164,23 +192,31 @@ export function farSky(recipe: PlanetRecipe, hour?: number): { sky: FarWorld['sk
       dir[0] = Math.cos(az) * ce; dir[2] = Math.sin(az) * ce
       skyRadiance(dir, sun, p, c)
       const o = (j * FAR_SKY_AZ + i) * 3
-      for (let ch = 0; ch < 3; ch++) {
-        const v = c[ch] * k * day
-        dome[o + ch] = Number.isFinite(v) ? Math.min(Math.max(v, 0), 64) : 0
-      }
+      for (let ch = 0; ch < 3; ch++) dome[o + ch] = airless ? 0 : cap(c[ch], 64)
     }
   }
-  const scaled = (v: RGB): RGB => [finite(v[0] * k * day), finite(v[1] * k * day), finite(v[2] * k * day)]
+  const raw = (v: RGB): RGB => (airless ? [0, 0, 0] : [cap(v[0], 50), cap(v[1], 50), cap(v[2], 50)])
+  const zenith = raw(h.zenith), mean = raw(h.mean), toward = raw(h.toward), side = raw(h.side)
+  // The game's eye adaptation, from the same sky: zenith and side horizon, with a share of the low sun's glow.
+  const low = lowSunGrade(sun[1])
+  const glow = low * SUNWARD_ADAPT
+  const metered: RGB = [0, 0, 0]
+  for (let i = 0; i < 3; i++) metered[i] = (1 - glow) * (0.5 * zenith[i] + 0.5 * side[i]) + glow * toward[i]
+  const exposure = num(recipe, 'sky.exposure', 0.3) * autoExposure(luminance(metered), num(recipe, 'sky.autoExposure', 0.8))
+  // The game's hemisphere light: the zenith by sun.ambient, a share of the horizon at a low sun, half the horizon from below.
+  const amb = Math.PI * num(recipe, 'sun.ambient', 0.6), fill = low * LOW_SUN_FILL * amb
+  const fillSky: RGB = [zenith[0] * amb + mean[0] * fill, zenith[1] * amb + mean[1] * fill, zenith[2] * amb + mean[2] * fill]
+  const fillGround: RGB = [mean[0] * amb * 0.5, mean[1] * amb * 0.5, mean[2] * amb * 0.5]
   return {
     sky: {
-      sun: [sun[0], sun[1], sun[2]], sunlight: [finite(sunlight[0]), finite(sunlight[1]), finite(sunlight[2])], dome,
-      zenith: scaled(h.zenith), toward: scaled(h.toward), away: scaled(h.away), side: scaled(h.side),
-      day, clouds: airless ? 0 : clamp01(num(recipe, 'weather.cloudCoverage', 0.15)),
+      sun: [sun[0], sun[1], sun[2]], sunlight, dome, zenith, toward, away: raw(h.away), side, fillSky, fillGround,
+      exposure: Number.isFinite(exposure) && exposure > 0 ? exposure : 0.3,
+      clouds: airless ? 0 : clamp01(num(recipe, 'weather.cloudCoverage', 0.15)),
     },
     air: { density: Math.max(0, num(recipe, 'weather.fogDensity', 0.0002)) * Math.max(0, num(recipe, 'world.atmosphere', 1)) },
   }
 }
-const finite = (v: number): number => (Number.isFinite(v) ? Math.min(Math.max(v, 0), 64) : 0)
+const cap = (v: number, most: number): number => (Number.isFinite(v) ? Math.min(Math.max(v, 0), most) : 0)
 
 /** Mark cells of a grid within `radius` metres of a point, wrapping, with a soft edge. */
 function stamp(grid: Float32Array, n: number, size: number, x: number, z: number, radius: number): void {
@@ -201,8 +237,9 @@ function stamp(grid: Float32Array, n: number, size: number, x: number, z: number
  * The far world in steps. Each `next()` does one terrain pass or one band of rows and yields a
  * label, so a caller with no worker can spend a frame's spare milliseconds on it; the last returns
  * the world. `hour` sets the destination's time of day (absent: the hour its recipe opens at).
+ * `centre` is where the finer ring is built; absent, round the arch site found on the copy.
  */
-export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution = FAR_WORLD_CELLS): Generator<string, FarWorld, void> {
+export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution = FAR_WORLD_CELLS, centre?: readonly [number, number]): Generator<string, FarWorld, void> {
   const timings: Record<string, number> = {}
   let t = now()
   const recipe = farRecipe(dest)
@@ -227,6 +264,30 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   const site = archSite(archGroundOf(data, { level: num(recipe, 'world.lavaAltitude', 0), frozen: recipe.values['world.seaKind'] !== 0 && recipe.values['world.seaFrozen'] === true }), recipe.id, dest.seed)
   timings.site = now() - t
   yield 'site'
+
+  // The finer ring: the analytic height field (the shape pass's own function) on a 4 m lattice.
+  // Later passes cut roads, lakes and pads into the real ground; where the copy differs from the
+  // analytic height by more than a few metres the copy is right, and the ring keeps to it. At its
+  // edge it eases onto the copy, so the two meet without a step.
+  t = now()
+  const fine: FarFine = { cx: centre ? centre[0] : site.pose.p[0], cz: centre ? centre[1] : site.pose.p[2], heights: new Float32Array(FAR_FINE_SIDE * FAR_FINE_SIDE) }
+  {
+    const fh = (FAR_FINE_SIDE - 1) / 2, reach = fh * FAR_FINE_CELL
+    const coarse = { resolution: data.resolution, size: data.size, cell: data.cell, heights: data.heights }
+    for (let iz = 0; iz < FAR_FINE_SIDE; iz++) {
+      const z = fine.cz + (iz - fh) * FAR_FINE_CELL
+      for (let ix = 0; ix < FAR_FINE_SIDE; ix++) {
+        const x = fine.cx + (ix - fh) * FAR_FINE_CELL
+        const low = farHeightAt(coarse, x, z)
+        const shaped = shapeHeight(data.layout, settings, x, z)
+        const d = Math.max(Math.abs(ix - fh), Math.abs(iz - fh)) * FAR_FINE_CELL
+        const w = Number.isFinite(shaped) ? smooth(reach, reach - FAR_FINE_EASE, d) * smooth(14, 6, Math.abs(shaped - low)) : 0
+        fine.heights[iz * FAR_FINE_SIDE + ix] = low + (shaped - low) * w || low
+      }
+      if (iz % 16 === 15) { timings.fine = (timings.fine ?? 0) + now() - t; yield 'fine'; t = now() }
+    }
+  }
+  timings.fine = (timings.fine ?? 0) + now() - t
 
   t = now()
   const n = data.resolution, size = data.size, half = size / 2, cell = data.cell, H = data.heights, last = n - 1
@@ -345,13 +406,13 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
     inlandLava,
     rock: { dark: groundPal.rockDark, light: groundPal.rockLight, banded },
     snow: { colour: pal.snow, line: Number.isFinite(effSnow) ? effSnow : 1e9 },
-    site, sky, air, timings,
+    site, fine, sky, air, timings,
   }
 }
 
 /** The far world in one call: a worker's whole job, and a test's. */
-export function buildFarWorld(dest: ArchDestination, hour?: number, resolution = FAR_WORLD_CELLS): FarWorld {
-  const steps = farWorldSteps(dest, hour, resolution)
+export function buildFarWorld(dest: ArchDestination, hour?: number, resolution = FAR_WORLD_CELLS, centre?: readonly [number, number]): FarWorld {
+  const steps = farWorldSteps(dest, hour, resolution, centre)
   for (;;) {
     const r = steps.next()
     if (r.done) return r.value
@@ -360,11 +421,11 @@ export function buildFarWorld(dest: ArchDestination, hour?: number, resolution =
 
 /** The buffers to hand over with a far world posted from a worker. */
 export function farWorldTransfers(w: FarWorld): ArrayBuffer[] {
-  return [w.heights.buffer as ArrayBuffer, w.colors.buffer as ArrayBuffer, w.depth.buffer as ArrayBuffer, w.sky.dome.buffer as ArrayBuffer]
+  return [w.heights.buffer as ArrayBuffer, w.colors.buffer as ArrayBuffer, w.depth.buffer as ArrayBuffer, w.sky.dome.buffer as ArrayBuffer, w.fine.heights.buffer as ArrayBuffer]
 }
 
 /** Ground height at world (x, z), bilinear on the coarse grid, wrapping. */
-export function farHeightAt(w: FarWorld, x: number, z: number): number {
+export function farHeightAt(w: Pick<FarWorld, 'resolution' | 'size' | 'cell' | 'heights'>, x: number, z: number): number {
   const n = w.resolution, last = n - 1
   let gx = ((x + w.size / 2) / w.cell) % last, gz = ((z + w.size / 2) / w.cell) % last
   if (gx < 0) gx += last
