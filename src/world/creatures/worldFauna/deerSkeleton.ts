@@ -1,0 +1,122 @@
+/** Mule deer in a square stance, in metres. Forward +X, up +Y, right +Z. */
+import * as THREE from 'three/webgpu'
+import { Chain, limitTurn, mouthToGround, placeOf } from '../chain'
+import type { LegSpec } from '../plan'
+import { standLeg } from '../rig'
+import type { DeerLook } from './deer'
+import { type Ground, joint, sides, smooth } from './sculpt'
+
+export function deerSkeleton(root: THREE.Group, legs: readonly LegSpec[], height: number) {
+  const trunk = joint(root, 'Deer trunk', 0, height)
+  const pelvis = joint(trunk, 'Pelvis', -.37, .86 - height)
+  const loin = joint(pelvis, 'Loin', .27, .04)
+  const chest = joint(loin, 'Chest', .28, 0)
+  const base = joint(chest, 'Neck base', .10, -.02)
+  const middle = joint(base, 'Middle neck', .094, .18)
+  const upper = joint(middle, 'Upper neck', .126, .164)
+  const head = joint(upper, 'Poll', .166, .126)
+  const jaw = joint(head, 'Mandible', .03, -.05)
+  const lids = joint(head, 'Eyelids', .067, -.005)
+  const gaze = joint(head, 'Gaze', .067, -.005)
+  const ears = sides.map(s => joint(head, s < 0 ? 'Left ear' : 'Right ear', -.056, .049, s * .055))
+  const tail = joint(pelvis, 'Tail', -.14, .08)
+  const tip = joint(tail, 'Tail tip', -.05, -.08)
+  const limbs = legs.map(spec => {
+    const name = (spec.hipZ < 0 ? 'Left ' : 'Right ') + (spec.fore ? 'fore ' : 'hind ')
+    const blade = spec.fore ? joint(chest, name + 'blade', .04, .085, Math.sign(spec.hipZ) * .083) : undefined
+    const limb = {
+      blade, upper: joint(root, name + (spec.fore ? 'upper arm' : 'thigh')),
+      lower: joint(root, name + (spec.fore ? 'forearm' : 'gaskin')),
+      cannon: joint(root, name + 'cannon'), foot: joint(root, name + 'hoof'),
+    }
+    standLeg(limb, spec)
+    // Keep the sole and the exact lengths from the shared standing solve.
+    const girdle = blade ?? pelvis
+    girdle.attach(limb.upper)
+    limb.upper.attach(limb.lower)
+    limb.lower.attach(limb.cannon)
+    limb.cannon.attach(limb.foot)
+    return limb
+  })
+  return { trunk, pelvis, loin, chest, base, middle, upper, head, jaw, lids, gaze, ears, tail, tip, limbs }
+}
+
+export type DeerSkeleton = ReturnType<typeof deerSkeleton>
+
+/** Use the room's time throughout, including follow-through. The same pose can be
+ * sampled out of order by the shield fit, the laboratory and a late joiner. */
+export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector3, land: Ground, kind: string) {
+  const { pelvis, loin, chest, base, middle, upper, head, jaw, lids, gaze, ears, tail, tip, limbs } = b
+  const neck = new Chain([base, middle, upper], head, [1.64, .94, .85], [.69, .21, .10])
+  const flag = new Chain([tail, tip], new THREE.Group(), [.88, .67], [.61, .39])
+  const give = { joint: chest, rest: chest.position.clone(), most: .095 }
+  const where = new THREE.Vector3(), parent = new THREE.Quaternion(), wanted = new THREE.Quaternion()
+  const angles = new THREE.Euler()
+  const fawn = kind === 'fawn', buck = kind === 'buck'
+  const glance = (t: number) => .38 * Math.tanh(2.7 * Math.sin(t * .47 + .63 * Math.sin(t * .71)))
+  let level = 0
+  const shore = (x: number, z: number) => Math.max(land(x, z), level)
+  return function animate(t: number, look: DeerLook) {
+    const near = !root.userData.level, far = root.userData.level === 2
+    const { alert, pace, stride } = look
+    const rest = look.rest * (1 - alert), play = (look.play ?? 0) * (1 - pace)
+    const dip = look.feed * (1 - alert)
+    const walk = !look.gait || look.gait.duty > .5
+    const phase = 2 * Math.PI * stride
+    const sway = near ? pace * Math.sin(phase + .49) * (walk ? 1 : .36) : 0
+    const nod = pace * (.042 * Math.sin(phase * 2 - .6) - (walk ? .068 : .145))
+    const bow = fawn ? play * Math.max(0, Math.sin(3.6 * t)) ** 6 : 0
+    const breath = near ? Math.sin(t * (fawn ? 2.42 : 1.65) + .31 * Math.sin(t * .51)) : 0
+    const lookAt = (lag: number) => far ? 0 : (1 - dip) * (
+      (1 - alert) * (1 - pace) * glance(t - lag) + smooth(alert, lag, 1) * look.turn)
+    const carry = .16 * alert - .26 * rest + .08 * play + nod - .17 * bow + .012 * breath
+
+    pelvis.position.z = -.013 * sway
+    pelvis.rotation.set(.035 * sway, -.043 * sway, .025 * bow - .019 * dip)
+    loin.rotation.set(-.03 * sway, .045 * sway, -.041 * dip + .007 * pace * Math.sin(2 * phase))
+    chest.rotation.set(-.04 * sway, .041 * sway + .14 * lookAt(.32), -.106 * dip - .064 * bow)
+    chest.scale.z = 1 + .012 * breath
+    for (const { blade } of limbs) {
+      if (blade) blade.rotation.z = .095 * pace * Math.sin(phase - .38) * Math.sign(blade.position.z)
+    }
+
+    // The poll turns back against the neck as the muzzle nears the ground.
+    // Keep the base seated between the blades. Only the chest can yield.
+    neck.spread(.61 * lookAt(.17), (carry - .2 * b.trunk.rotation.z) * (1 - dip) - 2.03 * dip)
+    placeOf(chest, root, where, parent)
+    const chew = t * (fawn ? 8.4 : 6.15) + .43 * Math.sin(1.43 * t)
+    angles.set(.185 * play * Math.sin(t * 2.3), lookAt(.075) + .057 * dip * Math.sin(t * 1.49),
+      (.42 * carry - .036) * (1 - dip) - dip * (fawn ? .96 : .88), 'YZX')
+    wanted.setFromEuler(angles).premultiply(parent.invert())
+    level = (look.drink ?? 0) > 0 && Number.isFinite(look.waterY) ? look.waterY! : -Infinity
+    const amount = smooth(dip, .59, 1)
+    const short = mouthToGround(neck, head, lip, wanted, 1.54, shore, amount, .012, give)
+    // Some shore stops face inland. Chew there instead of sipping dry ground.
+    let sipping = false
+    if (Number.isFinite(level) && amount > 0 && short < .002) {
+      head.localToWorld(where.copy(lip))
+      sipping = land(where.x, where.z) < level
+    }
+    const bite = near ? (sipping ? .17 : 1) * (dip + .41 * rest) : 0
+    const swallow = buck && near ? smooth(look.until ?? 0, 1, 2) * (1 - smooth(look.until ?? 0, 2, 3)) : 0
+    jaw.rotation.set(.024 * bite * Math.cos(chew), .021 * bite * Math.sin(chew),
+      -.022 * bite * (1 + Math.sin(chew)) + .024 * swallow)
+    const blink = near ? smooth(Math.cos(1.21 * t + .34 * Math.sin(.62 * t)), .987, .9998) : 0
+    lids.rotation.z = -.83 * blink - .16 * rest
+    gaze.rotation.set(0, .032 * lookAt(0), near ? -angles.z * .77 : 0)
+    for (const [i, ear] of ears.entries()) {
+      const listen = Math.max(0, Math.sin(.86 * t + 2.9 * i)) ** 8
+      const flick = Math.max(0, Math.cos(1.82 * t + 2.7 * i + .45 * Math.sin(t))) ** 34
+      const s = sides[i]
+      ear.rotation.set(near ? s * (.34 * flick - .18 * alert + .22 * rest) : 0,
+        near ? s * (.2 * alert - .56 * listen - .29 * dip * i + .35 * play * (1 - i)) + .25 * lookAt(.25) : 0, 0)
+      limitTurn(ear.quaternion, .82)
+    }
+    flag.trail(t, .105, (time, out) => {
+      if (far) return
+      out.x = .37 * Math.max(0, Math.sin(1.56 * time + .41 * Math.sin(.59 * time))) ** 22
+        + .38 * play * Math.sin(time * 7) + .11 * sway
+      out.z = -.18 * pace - .24 * play
+    })
+  }
+}
