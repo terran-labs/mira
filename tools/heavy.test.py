@@ -460,13 +460,18 @@ runpy.run_path({script!r}, run_name='__main__')
         # A pattern behind a `cd` was looked up in the folder the command was given in, found nothing there and was
         # refused as a full suite. One that matches no file anywhere runs no test, and Vitest says so.
         (tree / 'tests/net').mkdir(); (tree / 'tests/net/wire.test.ts').write_text('')
-        for pattern, code in (('tests/net/*.test.ts', 0), ('tests/nowhere/*.test.ts', 0), ('tests/*.test.ts', 2), ('tests/*/none*/*.test.ts', 0), ('tests/*/*/*.test.ts', 2)):
+        for pattern, code in (('tests/net/*.test.ts', 0), ('tests/nowhere/*.test.ts', 0), ('tests/*.test.ts', 2), ('tests/*/none*/*.test.ts', 0), ('tests/*/*/*.test.ts', 2),
+                              ('tests/*', 2), ('tests/n*', 0)):  # a folder stands for the files in it
             out = run(['bash', '-c', f'cd {tree} && npx vitest run {pattern}'], cwd=self.root)
             self.assertEqual(out.returncode, code, f'{pattern}: {out.stderr}')
         # Safari's engine crashes on Nexus, so the line it prints sends such a capture to the M5.
         (tree / 'tools/ipad.mjs').write_text("import { webkit } from 'playwright-core'\n")
         self.assertIn('nexus-queue.py add --away capture ', run(['node', 'tools/ipad.mjs']).stderr)
-        self.assertNotIn('--away', run(['node', 'tools/shots.mjs']).stderr)
+        # A phone's user agent in Chrome names that engine too, and so do CSS properties.
+        (tree / 'tools/android.mjs').write_text("import { chromium } from 'playwright-core'\nconst agent = 'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Mobile Safari/537.36'\nstyle.webkitBackdropFilter ??= style['-webkit-mask']\n")
+        for script in ('tools/shots.mjs', 'tools/android.mjs'):
+            out = run(['node', script]).stderr
+            self.assertIn('nexus-queue.py add capture ', out)
 
     def test_a_check_on_another_node_is_refused_with_the_way_to_get_the_right_one(self):
         # The bug: a login shell found Node 26 and a plain one 24, so two builders could see two results (#1050).

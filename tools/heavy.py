@@ -352,7 +352,8 @@ def vitest_lane(args, at=Path('.')):
     is filled in from the folder the run starts in, `at`. One that matches nothing there counts as the name in it:
     Vitest then runs no file and says so."""
     def names(tok):
-        found = glob.glob(str(at / tok)) if '*' in tok else [tok]
+        # A folder that a pattern finds stands for the test files in it: `tests/*` names 22 folders and is the full suite.
+        found = [f for n in glob.glob(str(at / tok)) for f in (map(str, Path(n).rglob('*.test.*')) if os.path.isdir(n) else [n])] if '*' in tok else [tok]
         said = [part for part in tok.replace('*', '').split('/') if part not in 'tests' and part not in '.test.ts']
         return [os.path.basename(os.path.normpath(n)) for n in found] or said[:1] or ['tests']
 
@@ -706,9 +707,10 @@ def nexus_line(kind, argv, at):
         return f"{queue} run {head} build-{head[:9]} -- '~/mira-runner/nexus-build.sh {head}'"
     if kind == 'cave':
         return f"{queue} run {head} cave-drive-report --limit 1200 -- 'bash \"$HOME/mira-runner/nexus-cave.sh\"'"
-    # WebKit crashes on Nexus, so what opens Safari's engine goes to the M5.
+    # WebKit crashes on Nexus, so what opens Safari's engine goes to the M5. The word stands alone in those scripts;
+    # Chrome's own user agent and the names of its CSS properties have it inside a longer one.
     scripts = [at / a for a in argv if a.endswith(('.mjs', '.js')) and (at / a).is_file()]
-    away = any(re.search(r'webkit|safari', f.name + f.read_text(errors='replace')[:400_000], re.I) for f in scripts)
+    away = any(re.search(r'(?<![\w-])webkit(?![\w-])|safaridriver', f.name + ' ' + f.read_text(errors='replace')[:400_000]) for f in scripts)
     return f"{queue}{' --away' if away else ''} capture {head} <name> -- {shlex.quote(shlex.join(argv))}"
 
 

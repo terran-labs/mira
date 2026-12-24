@@ -9,8 +9,8 @@
 # once have taken the whole home folder, on a Mac that is not ours. Short runs there have a test of their own, short.sh.
 NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; REAL_HOME="$HOME"; N="$(mktemp -d)"; M="$(mktemp -d)"; B="$(mktemp -d)"
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT NEXUS_QUEUE_JOB
-export NEXUS_FAST_SLOTS=0 NEXUS_LOAD_FOR_TEST=5 NEXUS_AWAY_LOAD_FOR_TEST="$B/load" NEXUS_SILENT_S=12 NEXUS_AWAY_LOOK_S=1 NEXUS_AWAY_EMPTY_S=1 NEXUS_AWAY_USUAL_S=3.8 NEXUS_AWAY_REST_S=6 PATH="$B:$PATH"
-printf '#!/bin/bash\nwhile [ "$1" = -o ]; do shift 2; done; shift\n[ ! -e "%s/cut" ] || exit 255\ncase "$*" in *"/pictures -xf -") if rm "%s/drop" 2>/dev/null; then head -c 1048576 > /dev/null; exit 255; elif [ -e "%s/slow" ]; then head -c 1048576 > /dev/null; exit 124; fi ;; esac\ncd "%s" && HOME="%s" exec bash -c "$*"\n' "$B" "$B" "$B" "$N" "$N" > "$B/ssh"
+export NEXUS_FAST_SLOTS=0 NEXUS_LOAD_FOR_TEST=5 NEXUS_AWAY_LOAD_FOR_TEST="$B/load" NEXUS_SILENT_S=12 NEXUS_AWAY_UPLOAD_S=8 NEXUS_AWAY_LOOK_S=1 NEXUS_AWAY_EMPTY_S=1 NEXUS_AWAY_USUAL_S=3.8 NEXUS_AWAY_REST_S=6 PATH="$B:$PATH"
+printf '#!/bin/bash\nwhile [ "$1" = -o ]; do shift 2; done; shift\n[ ! -e "%s/cut" ] || exit 255\ncase "$*" in *"/pictures -xf -") if rm "%s/drop" 2>/dev/null; then head -c 1048576 > /dev/null; exit 255; elif [ -e "%s/slow" ]; then head -c 1048576 > /dev/null; exec sleep 60; fi ;; *" returned "*" again "*) ;; *" returned "*) [ ! -e "%s/full" ] || { echo "No space left"; exit 1; } ;; esac\ncd "%s" && HOME="%s" exec bash -c "$*"\n' "$B" "$B" "$B" "$B" "$N" "$N" > "$B/ssh"
 printf '#!/bin/bash\nfor i in 1 2 3; do echo "CPU usage: 1.0%% user, 1.0%% sys, $(cat "%s/idle")%% idle"; done; sleep 0.3\n' "$B" > "$B/top"
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 %%s 1 1 1\\n" "$(cat "%s/cores")"\n' "$B" > "$B/iostat"
 printf '#!/bin/bash\necho "Now drawing from \x27$(cat "%s/power")\x27"\n' "$B" > "$B/pmset"; echo 'AC Power' > "$B/power"; echo 39 > "$B/load"; chmod +x "$B"/*
@@ -100,8 +100,11 @@ Z=$(Q add --away --base capture "$C2" 918-never -- 1 | tail -1); until_ '[ "$(ha
 V=$(Q add --away capture "$C" 916-big -- 1.3 | tail -1); until_ '[ "$(has done "$V")" = 1 ]'
 # The same once more, and the connection breaks after the first megabyte: nothing is wrong with the pictures, so they are sent again.
 touch "$B/drop"; V2=$(Q add --away capture "$C" 919-broken -- 1.3 | tail -1); until_ '[ "$(has done "$V2")" = 1 ]'; [ -e "$B/drop" ] || echo used > "$N/drop.txt"
-# A line too slow for the pictures: every upload is cut off at its time limit. After three the job goes back and is made again.
-touch "$B/slow"; V3=$(Q add --away capture "$C" 920-slow -- 1.3 | tail -1); until_ "grep -q '$V3 goes back' '$M/away.log'"; rm "$B/slow"; until_ '[ "$(has done "$V3")" = 1 ]'; full
+# A line too slow for the pictures: every upload is cut off at its time limit. After three the job goes back and is made
+# again. The three together take twice as long as Nexus waits for a word, and it does not take the job for lost.
+touch "$B/slow"; V3=$(Q add --away capture "$C" 920-slow -- 1.3 | tail -1); until_ "grep -q '$V3 goes back' '$M/away.log'"; rm "$B/slow"; until_ '[ "$(has done "$V3")" = 1 ]'
+# And Nexus is there and cannot take the result, with a full disk say: that ends after three tries too.
+touch "$B/full"; V4=$(Q add --away capture "$C" 921-full -- 1 | tail -1); until_ "grep -q '$V4 goes back' '$M/away.log'"; rm "$B/full"; until_ '[ "$(has done "$V4")" = 1 ]'; full
 # Nexus cannot be reached when a job ends there: the result waits and arrives afterwards.
 K=$(Q add capture "$C" 908-cut -- 2 | tail -1); until_ 'grep -q "908-cut started" "$M/away.log"'; touch "$B/cut"; sleep 4; has done "$K" > "$N/cut.txt"; rm "$B/cut"; until_ '[ "$(has done "$K")" = 1 ]'
 # The other Mac sleeps through the end of a job, as a laptop with its lid closed does. Nexus takes the job back and is in
@@ -143,7 +146,7 @@ checks = {
     'the lent job had its commit and its file': 'has the commit' in read(n / f'mira-queue/results/{a}.log') and read(n / 'mira-out/900-one/copy.txt').strip() == 'console.log("look 900")',
     'its result is where any other would be, pictures included': done[a]['rc'] == 0 and 'NEXUS CAPTURE DONE' in read(n / 'told.txt') and 'out/look.png' in read(n / 'tgz.txt'),
     'and says where it was made': 'made on the M5 and not on Nexus' in read(n / 'told.txt') and f'out={n}/mira-out/900-one' in read(n / 'told.txt'),
-    'nothing is left on the other Mac but the job it died in, the one with the link, the one that could not be packed and the one that did not get through': all(len([p for p in (m / f).iterdir() if re.fullmatch(r'\d{4}-\d{6}-\d+', p.name) and not p.name.startswith('1224-130000-')]) == 4 for f in ('mira-lent', 'mira-out')),
+    'nothing is left on the other Mac but the job it died in, the one with the link, the one that could not be packed and the two that did not get through': all(len([p for p in (m / f).iterdir() if re.fullmatch(r'\d{4}-\d{6}-\d+', p.name) and not p.name.startswith('1224-130000-')]) == 5 for f in ('mira-lent', 'mira-out')),
     'a result waits there while Nexus cannot be reached': read(n / 'cut.txt').strip() == '0' and done.get(cut, {}).get('host') == 'm5' and done[cut]['rc'] == 0,
     'a capture for another Mac alone waits for it, though this machine is free and makes others': read(n / 'only.txt').strip() == '1' and 'host' not in name['917-here'] and name['917-only'].get('host') == 'm5' and name['917-only']['rc'] == 0 and 'only on another Mac  917-only' in read(n / 'list-only.txt'),
     'also when it was waiting already, without --away': read(n / 'only-same.txt').strip() == 'same',
@@ -154,8 +157,10 @@ checks = {
         and 'tries' not in name['919-broken'] and name['919-broken']['id'] + ' goes back' not in away and away.count('919-broken started') == 1 and (n / 'mira-out/919-broken/big.bin').stat().st_size == 250 << 20,
     'its log says so once, not at every try': away.count(name['919-broken']['id'] + ': no connection to Nexus') == 1 and away.count(done[cut]['id'] + ': no connection to Nexus') == 1,
     'an upload that is cut off three times ends the sending: the job goes back, and the pictures stay there': [away.count(f"{name['920-slow']['id']}: its result did not arrive (cut off at its time limit), try {i} of 3") for i in (1, 2, 3, 4)] == [1, 1, 1, 0]
-        and away.count(name['920-slow']['id'] + ' goes back and its pictures stay in ') == 1 and away.count('920-slow started') == 2 and name['920-slow']['rc'] == 0 and name['920-slow']['tries'] == 1
+        and away.count(name['920-slow']['id'] + ' goes back and its pictures stay in ') == 1 and away.count('920-slow started') == 2 and name['920-slow']['rc'] == 0 and name['920-slow']['tries'] == 1 and name['920-slow']['id'] + ' was lost' not in work
         and len(list((m / 'mira-out').glob('*/big.bin'))) == 1 and (n / 'mira-out/920-slow/big.bin').stat().st_size == 250 << 20,
+    'and so does a result that Nexus cannot take': [away.count(f"{name['921-full']['id']}: its result did not arrive (exit 1, No space left), try {i} of 3") for i in (1, 2, 3, 4)] == [1, 1, 1, 0]
+        and away.count('921-full started') == 2 and name['921-full']['rc'] == 0 and name['921-full']['tries'] == 1,
     'nothing is installed there: a commit with a new lockfile comes back': '913-packages' not in ''.join(re.findall(r'.* started, pid', away)) and 'host' not in done[packages] and done[packages]['rc'] == 0 and len(list((m / 'mira-nm').iterdir())) == 1,
     'one whose pictures cannot be packed comes back, and what it made there stays': 'host' not in done[unread] and done[unread]['rc'] == 0 and read(n / 'mira-out/915-unread/look.png') == 'a picture from here\n'
         and len([p for p in (m / 'mira-out').glob('*/look.png') if not os.access(p, os.R_OK)]) == 1,

@@ -40,7 +40,8 @@ USUAL_S = float(os.environ.get('NEXUS_AWAY_USUAL_S') or 100)  # a capture's midd
 REST_S = float(os.environ.get('NEXUS_AWAY_REST_S') or 300)  # no capture for so long after one that took over twice that
 EMPTY_S = float(os.environ.get('NEXUS_AWAY_EMPTY_S') or 60)  # nothing to take: ask again after this
 RETRY_S = min(15, EMPTY_S)  # a result that did not arrive is sent again after this
-SENDS = 3  # uploads that may fail while Nexus answers; then the job goes back and its pictures stay here
+SENDS = 3  # times that Nexus may answer and still not have the result; then the job goes back and its pictures stay here
+UPLOAD_S = float(os.environ.get('NEXUS_AWAY_UPLOAD_S') or 480)  # for one upload. Nexus takes a job back after 600 s without a word (SILENT_S there), and none goes out during an upload
 NOT_YOURS = 3  # what `returned` ends with when the job is no longer lent to this Mac
 KINDS = {'runs': 'run', 'captures': 'capture'}
 # nexus-capture.sh stops a capture at its own limit; two hours, or what the queue says for a longer one, cover one that hangs outside it. A run gets the 300 s of the fast lane.
@@ -201,7 +202,7 @@ class Job:
     def __init__(self, job, before):
         self.job, self.id, self.kind, self.mark = job, job['id'], job['type'], new_mark()
         self.late, self.keep, self.peak, self.used, self.low, self.seen, self.looked, self.wait, self.before = False, False, 0, 0, None, {}, 0, 0, before
-        self.sends, self.lost, self.fault = 0, False, ''  # failed uploads, whether the last try found no connection, why it goes back
+        self.sends, self.lost, self.tried, self.fault = 0, False, False, ''  # failed tries, whether the last one found no connection, whether there was one, why it goes back
         try:
             args = prepare(job, self.mark)
             self.log = places(self.mark)[0] / 'log.txt'
@@ -301,7 +302,7 @@ class Job:
         memory limit, and the worker and that result were lost."""
         with open(places(self.mark)[0] / 'tar.txt', 'w+b') as said:
             tar = subprocess.Popen(['tar', '-C', str(pictures), '-cf', '-', '.'], stdout=subprocess.PIPE, stderr=said)
-            code = on_nexus(f'mkdir -p {there}/pictures && tar -C {there}/pictures -xf -', tar.stdout, 600)[0]
+            code = on_nexus(f'mkdir -p {there}/pictures && tar -C {there}/pictures -xf -', tar.stdout, UPLOAD_S)[0]
             tar.stdout.close()  # when the connection broke, tar ends on its next write
             # Ask the connection first. macOS's tar answers a broken one with an error of its own ("Write error", exit 1),
             # which says nothing about the pictures: they are whole here, and are sent again.
@@ -310,20 +311,33 @@ class Job:
             said.seek(0)
             return code, said.read().decode(errors='replace').strip()[-200:] or f'tar ended with {tar.returncode}'
 
-    def failed(self, code):
-        """Write down an upload that did not arrive. No connection (255) costs nothing and is tried for as long as it
-        takes, so it is said once and not every RETRY_S. Any other end cost up to ten minutes of sending with Nexus there
-        all along, a line too slow for these pictures say (124), and would cost the same again: after SENDS of them the
-        job goes back."""
+    def failed(self, code, said=''):
+        """Write down a try that did not bring the result to Nexus. No connection (255) costs nothing and is tried for as
+        long as it takes, so it is said once and not every RETRY_S. Any other end means that Nexus was there all along,
+        with a line too slow for these pictures say (124) or a full disk, and the next try costs as much again: after
+        SENDS of them the job goes back."""
         if code == 255:
             if not self.lost:
                 say(f'{self.id}: no connection to Nexus, its result waits here and is sent again')
             self.lost = True
-            return
+            return False
         self.lost, self.sends = False, self.sends + 1
-        say(f"{self.id}: its result did not arrive ({'cut off at its time limit' if code == 124 else f'exit {code}'}), try {self.sends} of {SENDS}")
-        if self.sends >= SENDS:
-            self.fault = f'its result did not get through in {SENDS} tries'
+        say(f"{self.id}: its result did not arrive ({'cut off at its time limit' if code == 124 else f'exit {code}'}{said and ', ' + said}), try {self.sends} of {SENDS}")
+        return self.sends >= SENDS and self.give_up(f'its result did not get through in {SENDS} tries')
+
+    def give_up(self, fault=''):
+        """Nexus makes this one itself, since half a folder must not pass for a whole one, and what is here stays. When
+        this word does not arrive, only the word is sent again and nothing else."""
+        if fault:
+            self.fault, self.keep = fault, True
+            say(f'{self.id} goes back and its pictures stay in {places(self.mark)[1]}: {fault}')
+        return self.report('again')[0] in (0, NOT_YOURS)
+
+    def not_ours(self):
+        """Nexus had no word from here for too long and took the job back, or its answer to the last try was lost."""
+        clean(self.mark)
+        say(f'{self.id} is not lent to this Mac any more, its result is dropped: Nexus has it already or makes it itself')
+        return True
 
     def send(self):
         """Send the log and the pictures to a folder of their own on Nexus, then report the end. Only that report moves
@@ -332,6 +346,13 @@ class Job:
         if time.time() < self.wait:
             return False
         self.wait = time.time() + RETRY_S
+        if self.fault:
+            return self.give_up()
+        if self.tried:  # minutes of sending are for nothing when Nexus took the job back meanwhile
+            code = queue('lent', self.id, self.job['host'], repr(self.job['started']))[0]
+            if code in (255, NOT_YOURS):
+                return self.not_ours() if code == NOT_YOURS else self.failed(code)
+        self.tried = True
         if self.kind == 'capture' or self.word == '0':  # a run that did not pass runs again on Nexus, with a log from there
             try:
                 pictures = places(self.mark)[1]
@@ -339,31 +360,22 @@ class Job:
                 say(f'{self.id} goes back, nothing sent: {e}')
                 return self.report('again')[0] in (0, NOT_YOURS)
             there = 'mira-queue/back/' + shlex.quote(f"{self.id}-{self.job['started']!r}")
-            if not self.fault:
-                code, fault = self.pack(pictures, there)
-                if fault:
-                    self.fault = f'its pictures could not be packed: {fault}'
-                elif not code:
-                    with open(self.log, 'rb') as log:
-                        code = on_nexus(f'cat > {there}/log.txt', log, 120)[0]
-                if code and not fault:
-                    self.failed(code)
-                if self.fault:  # half a folder must not pass for a whole one: Nexus makes this one itself, and what is here stays
-                    self.keep = True
-                    say(f'{self.id} goes back and its pictures stay in {pictures}: {self.fault}')
-                elif code:
-                    return False
-            if self.fault:  # also when only this word did not arrive the last time: nothing is packed or sent again
-                return self.report('again')[0] in (0, NOT_YOURS)
+            queue('beat', self.job['host'], 'sending a result')
+            code, fault = self.pack(pictures, there)
+            if fault:
+                return self.give_up(f'its pictures could not be packed: {fault}')
+            if not code:
+                queue('beat', self.job['host'], 'sending a result')
+                with open(self.log, 'rb') as log:
+                    code = on_nexus(f'cat > {there}/log.txt', log, 120)[0]
+            if code:
+                return self.failed(code)
         code, text = self.report(self.word)
-        if code not in (0, NOT_YOURS):
-            if code != 255:  # Nexus answered, and could not take it
-                say(f"{self.id}: Nexus did not take the result (exit {code}), sent again later: {text.strip()[-200:]}")
-            return False
+        if code == NOT_YOURS:
+            return self.not_ours()
+        if code:  # Nexus could not take it
+            return self.failed(code, text.strip()[-200:])
         clean(self.mark)
-        if code:  # Nexus had no word from here for too long and took the job back, or its answer to the last try was lost
-            say(f'{self.id} is not lent to this Mac any more, its result is dropped: Nexus has it already or makes it itself')
-            return True
         say(f"{self.id} {'sent back' if self.kind == 'capture' or self.word == '0' else 'goes back to the line'}")
         return True
 

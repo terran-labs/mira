@@ -232,6 +232,26 @@ def waiting_job(jid):
         sys.exit(f'{jid} {state}, so nothing was changed' if state else f'no job {jid}')
 
 
+def change(jid, without=(), **more):
+    """Write something into the record of a job that waits, and only while it waits. It is taken out of the line for
+    that moment: written over in place, a job that starts just then would be in the line again and run a second time.
+    False when it has started or ended already."""
+    try:
+        os.rename(WAITING / f'{jid}.json', RUNNING / f'{jid}.json')
+    except FileNotFoundError:
+        return False
+    job = json.loads((RUNNING / f'{jid}.json').read_text())
+    wait_again({**{k: v for k, v in job.items() if k not in without}, **more})
+    return True
+
+
+def wait_again(job):
+    """Put a job from running back in the line, in one step: the record is written where it is and then moved. Written
+    to the line first, it could start before the old record was deleted, and lose the new one."""
+    put(RUNNING / f"{job['id']}.json", job)
+    os.rename(RUNNING / f"{job['id']}.json", WAITING / f"{job['id']}.json")
+
+
 def sessions():
     """The ssh sessions of our account, and for each process of ours that runs under one: (that session, its command)."""
     table, ours, under = {}, set(), {}
@@ -345,9 +365,9 @@ def add(kind, args, by=None, base=False, here=False, away=False):
             continue
         if old['args'] == args:
             more = {word: True for word, on in (('here', here), ('away', away)) if on and not old.get(word)}
-            if more:  # where it may be made is news about the same job
-                put(WAITING / f"{old['id']}.json", {**{k: v for k, v in old.items() if k not in ('here', 'away')}, **more})
-            print(f"the same job is waiting already: {old['id']}{', from now on with --' + next(iter(more)) if more else ''}", file=sys.stderr)
+            # Where it may be made is news about the same job, unless it starts at this very moment.
+            waits = not more or change(old['id'], without=('here', 'away'), **more)
+            print(f"the same job {'is waiting' if waits else 'has started'} already: {old['id']}{', from now on with --' + next(iter(more)) if more and waits else ''}", file=sys.stderr)
             return print(old['id'])
         if kind in ('capture', 'film', 'run', 'suite') and job['branch'] and old.get('branch') == job['branch']:
             job.update({k: old[k] for k in ('added', 'first', 'next') if k in old})  # it keeps the older one's place
@@ -640,8 +660,7 @@ def come_back(job, why):
     tries = job.get('tries', 0) + 1
     if job.get('away') and tries >= AWAY_TRIES:  # it can wait for nobody else, and it must not go round for ever
         return finish(job, None, 'undone', f"NEXUS UNDONE {jid} came back from the {job['host'].upper()} {tries} times without a result, and only another Mac may make it. The log of the worker there says why")
-    put(WAITING / f'{jid}.json', {**{k: v for k, v in job.items() if k not in ('host', 'started')}, 'tries': tries, **({} if job.get('away') else {'here': True})})
-    (RUNNING / f'{jid}.json').unlink(missing_ok=True)
+    wait_again({**{k: v for k, v in job.items() if k not in ('host', 'started')}, 'tries': tries, **({} if job.get('away') else {'here': True})})
     print(f"[queue {time.strftime('%H:%M:%S')}] {jid} {why} from the {job['host'].upper()} and waits here again", flush=True)
 
 
@@ -905,8 +924,7 @@ def orphans(seen):
             for k in ('worker', 'pid', 'started'):
                 j.pop(k, None)
             job = describe({**j, 'kind': 'v2', 'type': kind, 'again': True})
-            put(WAITING / f'{jid}.json', job)
-            (RUNNING / f'{jid}.json').unlink(missing_ok=True)
+            wait_again(job)
             print(f"[queue {time.strftime('%H:%M:%S')}] {jid} was cut off with its worker and waits again", flush=True)
 
 
@@ -978,8 +996,7 @@ def work(hours, memory):
                     os.killpg(child.pid, signal.SIGKILL)
                     child.wait()
                 del live[jid]
-                put(WAITING / f'{jid}.json', {**{k: v for k, v in job.items() if k not in ('worker', 'pid', 'started', 'fast')}, 'slow': True})
-                (RUNNING / f'{jid}.json').unlink(missing_ok=True)
+                wait_again({**{k: v for k, v in job.items() if k not in ('worker', 'pid', 'started', 'fast')}, 'slow': True})
                 print(f"[queue {time.strftime('%H:%M:%S')}] {jid} was still going after {FAST_LIMIT_S:.0f} s in the fast lane and waits again in the ordinary line", flush=True)
                 continue
             if child.poll() is not None:
@@ -1017,8 +1034,7 @@ def work(hours, memory):
                         os.killpg(child.pid, signal.SIGKILL)
                         child.wait()
                     del live[jid]
-                    put(WAITING / f'{jid}.json', {k: v for k, v in job.items() if k not in ('worker', 'pid', 'started')})
-                    (RUNNING / f'{jid}.json').unlink(missing_ok=True)
+                    wait_again({k: v for k, v in job.items() if k not in ('worker', 'pid', 'started')})
                     kinds.remove('cost')
                     print(f"[queue {time.strftime('%H:%M:%S')}] {jid} was cut off for {release[0]['id']} and waits again", flush=True)
             line, cost_next = order, False
@@ -1073,8 +1089,8 @@ def work(hours, memory):
                                 job['unmeasured'] = True
                                 finish(job, None, 'unmeasured', f'NEXUS COST LOAD it stood aside for {ASIDE_LIMIT_S / 60:.0f} minutes and the load stayed above the {os.cpu_count()} cores (now {load:.0f}): UNMEASURED')
                                 continue
-                            if (WAITING / f'{jid}.json').exists():
-                                put(WAITING / f'{jid}.json', job)
+                            if not change(jid, aside_since=since):
+                                continue
                         except FileNotFoundError:
                             continue  # dropped a moment ago
                         if jid not in aside:
@@ -1120,7 +1136,7 @@ def work(hours, memory):
 for folder in (WAITING, RUNNING, DONE, RESULTS):
     folder.mkdir(parents=True, exist_ok=True)
 what, rest = (sys.argv[1] if len(sys.argv) > 1 else ''), sys.argv[2:]
-if what in ('wait', 'drop', 'first', 'next', 'release', 'returned', 'lend', 'beat') and rest and not PLAIN.fullmatch(rest[0]):
+if what in ('wait', 'drop', 'first', 'next', 'release', 'returned', 'lend', 'lent', 'beat') and rest and not PLAIN.fullmatch(rest[0]):
     sys.exit(f'{rest[0]!r} is not the id of a job or the name of a machine')
 if what == 'add' and rest:
     by, said = None, set()
@@ -1154,7 +1170,8 @@ elif what in ('first', 'next') and rest:
     if what == 'first' and job.get('by') not in listed('operator'):  # on 24 December 2026 ten lanes had marked their own work so
         sys.exit(f"`first` is for the release operator's jobs, and {rest[0]} was added {'by ' + job['by'] if job.get('by') else 'without --by'}. Nothing was changed.\n"
                  f'To go right behind the release: python3 ~/mira-runner/nexus-queue.py next {rest[0]}\nWhat cannot wait for that is a question for the coordinator.')
-    put(WAITING / f'{rest[0]}.json', {**job, what: True})
+    if not change(rest[0], **{what: True}):
+        waiting_job(rest[0])  # it has just started, and this says so and ends
     print(f'{rest[0]} goes {what}')
 elif what == 'release' and rest:
     state = next((d for d in (WAITING, RUNNING, DONE) if (d / f'{rest[0]}.json').exists()), None)
@@ -1166,7 +1183,8 @@ elif what == 'release' and rest:
     job = waiting_job(rest[0])
     if not release_suite(job):
         sys.exit(f"{rest[0]} is not the suite of a release branch ({job.get('type')}, {job.get('branch') or 'no branch'}), so it waits at the gate like every other job")
-    put(WAITING / f'{rest[0]}.json', {**job, 'release': True})
+    if not change(rest[0], release=True):
+        waiting_job(rest[0])  # it has just started, and this says so and ends
     print(f'{rest[0]} is a release\'s: it starts at {time.strftime("%H:%M", time.localtime(job["added"] + RELEASE_WAITS_S))} at the latest, or when no other suite runs after that')
 elif what in ('accept', 'urgent', 'away', 'operator'):
     if rest:  # by name, so that nobody clears the coordinator's list while adding to it
@@ -1188,6 +1206,8 @@ elif what == 'quiet':
     print('no quiet time is set, and none can be')
 elif what == 'lend' and len(rest) == 2:  # these three are nexus-away.py's
     lend(*rest)
+elif what == 'lent' and len(rest) == 3:  # asked before a result is sent once more
+    sys.exit(0 if is_lent(*rest) else NOT_YOURS)
 elif what == 'beat' and rest:
     beat(rest[0], say=' '.join(rest[1:]))
 elif what == 'returned' and (len(rest) == 2 and rest[1] == 'again' or len(rest) == 4 and re.fullmatch(r'\d+\.\d+', rest[3])):
