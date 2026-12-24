@@ -9,11 +9,11 @@ import { freshwaterLakesOf } from '../terrain/forestLayout'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { hash2 } from '../terrain/noise'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
-import { at, circle, type Habitat, type Point, type Site } from './alpineBig/habitat'
+import { SceneryOccupancy, type Footprint } from '../terrain/sceneryOccupancy'
+import { at, type Habitat, type Point, type Site } from './alpineBig/habitat'
 import { bigfootSpecies, bigfootWalk } from './bigfoot'
 import { buildGrid, turnOnSpot, type CreatureGroup, type CreatureWorld } from './plan'
 
-const start = -14, end = 6
 const slope = .29
 
 function groundAt({ data, sampler, clear }: Habitat): CreatureWorld {
@@ -42,52 +42,85 @@ function groundAt({ data, sampler, clear }: Habitat): CreatureWorld {
   }
 }
 
-function clearing(world: CreatureWorld, line: Site, parking: Point) {
+function clearing(world: CreatureWorld, line: Site, length: number, parking: Point) {
   const { ground, clear } = world
   if (!clear?.(parking.x, parking.z, 4)) return false
   const eye = ground(parking.x, parking.z) + 2
   const width = bigfootSpecies().radius
   // Check both feet along the whole crossing, including the two planted turns.
-  for (let d = start; d <= end; d += .5) {
+  for (let step = 0; step <= Math.ceil(length * 2); step++) {
+    const d = Math.min(length, step * .5)
     const { x, z } = at(line, d)
     if (!clear(x, z, width + .26)) return false
     const gx = ground(x + .5, z) - ground(x - .5, z)
     const gz = ground(x, z + .5) - ground(x, z - .5)
     if (!(gx*gx + gz*gz < slope*slope)) return false
-    if (d === -10 || d === -6 || d === -3) {
+    if (d === 3.5 || d === 6 || d === 9) {
       // Look from the parked vehicle at the chest before the tree cuts
       // across the view. A low ridge can hide the walker as well as a fir.
       const chest = ground(x, z) + 1.45
       for (let j = 0; j < 16; j++) {
         const t = j/16, u = x + (parking.x - x)*t, v = z + (parking.z - z)*t
-        if (!clear(u, v, 2.1) || ground(u, v) > chest + (eye - chest)*t - .55) return false
+        if (!clear(u, v, 1.35) || ground(u, v) > chest + (eye - chest)*t - .55) return false
       }
     }
   }
   return true
 }
 
-export function forestEdge(ctx: Habitat) {
-  const { trees, seed } = ctx.data
-  const world = groundAt(ctx)
-  const count = trees.length / TREE_STRIDE
-  if (!count) return
-  // Use the trees left after the cliff cull for the visible screen. Ground
-  // clearance still includes every planned trunk, like the other residents.
-  const first = hash2(1099, 0, seed) % count
-  for (let n = 0; n < count; n++) {
-    const i = ((first + n) % count) * TREE_STRIDE
-    const kind = trees[i + 4]
+// The first and last trees hide the walker at rest. A third tree crosses
+// the driver's sightline while the walker is still in full stride.
+const span = 22
+const setback = 9, depth = 3.6, along = 4
+const projection = (setback + depth) / setback
+const maxTrees = 384
+
+/** Number of candidate trunks examined, for the Alpine placement report. */
+export function forestEdge(ctx: Habitat, report?: { tried: number }) {
+  const { trees, seed, size } = ctx.data
+  if (report) report.tried = 0
+  // Only standing trunks can screen the walker. The ordinary ground check
+  // below still avoids every planned tree, even one culled by a cliff.
+  const forest = new SceneryOccupancy(size)
+  const trunks: Footprint[] = []
+  for (let i = 0; i < trees.length; i += TREE_STRIDE) {
+    const kind = trees[i + 4], radius = trees[i + 3]
     if (kind !== SPECIES.alpineFir && kind !== SPECIES.alpineHemlock && kind !== SPECIES.conifer) continue
-    const tree = { x: trees[i], z: trees[i + 2] }
-    const bearing = hash2(i, 1099, seed) % 12
-    for (let j = 0; j < 12; j++) {
-      const dir = circle(((bearing + j) % 12) / 12)
-      const axis = { ...tree, dx: dir.x, dz: dir.z }
-      const line = { ...axis, ...at(axis, 0, -3.5) }
-      const parking = at(line, -8.5, 12.25)
-      if (!clearing(world, line, parking)) continue
-      return { tree, line, parking, world, from: at(line, start), to: at(line, end), slope }
+    if (radius < .72) continue
+    const trunk = { x: trees[i], z: trees[i + 2], radius, clearance: span, category: 'tree' }
+    forest.register(trunk)
+    trunks.push(trunk)
+  }
+  if (!trunks.length) return
+  const world = groundAt(ctx)
+  const first = hash2(1099, 0, seed) % trunks.length
+  const count = Math.min(maxTrees, trunks.length)
+  // Spread the budget over the whole forest, even if the first grove is steep.
+  for (let n = 0; n < count; n++) {
+    if (report) report.tried++
+    const a = trunks[(first + Math.floor(n * trunks.length / count)) % trunks.length]
+    const nearby = forest.candidates(a.x, a.z)
+    for (const b of nearby) {
+      const x = b.x - a.x, z = b.z - a.z, d2 = x*x + z*z
+      if (d2 < 14*14 || d2 > span*span) continue
+      const d = Math.sqrt(d2), dx = x / d, dz = z / d
+      // Project both trunks from the driver's eye onto a parallel path
+      // behind them. This keeps each body centred on its cover at noon.
+      const length = d * projection
+      const tree = nearby.find(c => {
+        const u = c.x - a.x, v = c.z - a.z
+        const side = v*dx - u*dz
+        if (side < c.radius + 1 - depth || side > setback - 4) return false
+        const crossing = along*projection + (u*dx + v*dz - along)*(setback + depth)/(setback - side)
+        return crossing >= 13 && crossing <= length - 4
+      })
+      if (!tree) continue
+      const axis = { x: a.x, z: a.z, dx, dz }
+      const parking = at(axis, along, setback)
+      const from = at(axis, along * (1 - projection), -depth)
+      const line = { ...from, dx, dz }
+      if (!clearing(world, line, length, parking)) continue
+      return { tree, line, parking, world, from, to: at(line, length), slope, length, cover: [a, b] }
     }
   }
 }
@@ -97,7 +130,7 @@ export function forestEdge(ctx: Habitat) {
 export function planBigfoot(ctx: Habitat) {
   const edge = forestEdge(ctx)
   if (!edge) return
-  const { from, to, line, world } = edge
+  const { from, to, line, world, length } = edge
   const species = bigfootSpecies()
   const spec = { species, scale: 1, lag: 0, side: 0 }
   const out = bigfootWalk(species, from, to, 1), back = bigfootWalk(species, to, from, 0)
@@ -115,8 +148,8 @@ export function planBigfoot(ctx: Habitat) {
   // The crossing is a measured straight line. A visit or a detour still
   // has to find a way round every trunk using the herd planner.
   group.grid = buildGrid(world, {
-    id: group.id, home: { ...at(line, (start + end)/2), radius: 20 }, members: [spec],
-    drinks: false, stops: 1, cell: .625, maxSlope: slope, reach: end-start, linger: [30, 60],
+    id: group.id, home: { ...at(line, length/2), radius: length/2 + 10 }, members: [spec],
+    drinks: false, stops: 1, cell: .625, maxSlope: slope, reach: length, linger: [30, 60],
   })
   const plan = { groups: [group] }
   const dusk = 17.65 + .8 * seed / 4294967296

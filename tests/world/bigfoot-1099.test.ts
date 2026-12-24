@@ -4,7 +4,8 @@ import { bigfootSpecies, createBigfoot } from '../../src/world/creatures/bigfoot
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { roomSeconds } from '../../src/core/clock'
 import type { Game } from '../../src/core/Game'
-import { createForestWalker } from '../../src/world/creatures/bigfootAlpine'
+import { BIGFOOT_CAST, createForestWalker } from '../../src/world/creatures/bigfootAlpine'
+import { CAST } from '../../src/world/creatures/cast'
 import { planBigfoot } from '../../src/world/creatures/bigfootTrail'
 import { approach, bigfootWalker } from '../../src/world/creatures/bigfootWalker'
 import { setDayClock } from '../../src/world/sky/dayCycle'
@@ -15,10 +16,10 @@ import { hourWhere } from '../../src/world/sky/hourWhere'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { sharedTerrain } from './sharedTerrain'
 
-function edge() {
+function edge(seed = 373048) {
   const alpine = planetById('alpine')!
   const settings = settingsForRecipe({ ...alpine, values: { ...alpine.values, ...ALPINE_SIERRA_SETTINGS } })
-  const data = sharedTerrain(373048, settings)
+  const data = sharedTerrain(seed, settings)
   const ctx = { data, sampler: new HeightSampler(data) }
   const trail = planBigfoot(ctx)
   if (!trail) throw Error('No walkable forest edge in the Alpine study')
@@ -26,8 +27,8 @@ function edge() {
 }
 
 describe('Alpine tree line', () => {
-  it('crosses the view of a parked driver at local dusk and walks behind a real tree', () => {
-    const { ctx, trail, data } = edge()
+  it.each([373048, 894493, 4242])('crosses at dusk and rests behind a trunk at each end on Alpine %i', seed => {
+    const { ctx, trail, data } = edge(seed)
     const { plan, world, group, member, tree, parking, crossing, dusk, line } = trail
     const start = crossing - group.phase
     const speed = member.spec.species.walk.speed
@@ -57,6 +58,21 @@ describe('Alpine tree line', () => {
     }
     expect(left && behind && right).toBe(true)
     expect(turn).toBeGreaterThan(Math.PI/2)
+    // Look down the driver's sightline at each stop, after the walker
+    // has settled. A tree beside or behind the resting body won't do.
+    for (const leg of member.legs) {
+      const rest = leg.start + leg.pre + leg.move + leg.post + 4 - group.phase
+      walker.advance(rest, [], [])
+      const { x, z, moving } = walker.pose
+      expect(moving).toBe(false)
+      const cover = trail.cover[leg.to]
+      const u = cover.x - parking.x, v = cover.z - parking.z
+      const depth = Math.hypot(u, v)
+      const across = (u*(z - parking.z) - v*(x - parking.x))/depth
+      expect(Math.abs(across)).toBeLessThan(member.spec.species.radius / 2)
+      expect((u*(x - parking.x) + v*(z - parking.z))/depth).toBeGreaterThan(depth)
+      expect(walker.look.glance).toBeGreaterThan(0)
+    }
     console.info('Alpine crossing', { seed: data.seed, tree, parking, start, dusk })
   })
 
@@ -88,6 +104,7 @@ describe('Alpine tree line', () => {
 
   it('prepares the body, eyes and shield at entry and on a quality change, then releases them', () => {
     const { ctx, trail } = edge()
+    expect(CAST.filter(family => family.matches(ctx.data))).toContain(BIGFOOT_CAST)
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
     camera.position.set(trail.parking.x, trail.world.ground(trail.parking.x, trail.parking.z) + 2, trail.parking.z)
     type Warm = { precompileMeshes(): Iterable<THREE.Mesh>; precompileQualityMeshes(): Iterable<THREE.Mesh> }

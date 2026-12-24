@@ -165,7 +165,11 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     const glance = pose.moving ? past * (1 - smooth(Math.abs(angle), 2.2, 2.68)) : .72
     const watch = Math.max(visiting, glance) * (1 - smooth(best, 19, 28))
     look.gaze = followGaze(look.gaze, angle*watch, 1.85, dt > 0 ? dt : Infinity)
-    look.alert = 1
+    // Watch the upper branches between crossings. The planted turn and
+    // any visit take precedence over the idle glance.
+    const quiet = (pose.rest + pose.look) * smooth(best, 13, 25)
+    look.glance = quiet * (.36 + .32 * Math.sin(.33 * t + .6 * Math.sin(.17 * t)))
+    look.alert = 1 - .74 * quiet
     look.turn = look.gaze.head
     look.stride = pose.stride
     look.pace = pose.speed / member.spec.species.walk.speed

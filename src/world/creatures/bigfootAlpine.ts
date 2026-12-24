@@ -1,6 +1,6 @@
 /** One forest walker, with every distance and both materials built on entry. */
 import type * as THREE from 'three/webgpu'
-import { bigfootMid, bigfootNear, faunaRange } from '../../../shared/faunaParams'
+import { faunaRange, residentMid, residentNear } from '../../../shared/faunaParams'
 import { nearestImage } from '../../../shared/wrap'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
@@ -64,7 +64,7 @@ export function createForestWalker(ctx: WorldFaunaContext) {
     const x = nearestImage(pose.x, eye.x, size), z = nearestImage(pose.z, eye.z, size)
     const distance = Math.hypot(x - eye.x, pose.y - eye.y, z - eye.z)
     root.visible = distance < (mobile ? 84 : 148) * faunaRange.value
-    root.userData.level = distance > bigfootMid.value ? 2 : distance < bigfootNear.value ? 0 : 1
+    root.userData.level = distance > residentMid.value ? 2 : distance < residentNear.value ? 0 : 1
     if (root.visible || first) {
       adult.posture(pose, member, look, world.ground)
       applyCreaturePose(adult.rig, member, pose)
