@@ -71,6 +71,8 @@ export class CloudHandover {
   private drawing = false
   /** Nothing has been drawn yet, or everything was released: the first frame goes straight to its end. */
   private fresh = true
+  /** The march is drawn but no longer asked for: it is on its way out, whatever its share is this frame. */
+  private leaving = false
   private readonly state: CloudHandoverState = { draw: false, share: 0, resumed: false, faded: false }
 
   /**
@@ -108,6 +110,7 @@ export class CloudHandover {
     s.resumed = draw && !this.drawing
     s.faded = this.drawing && !draw && frame.able && !instant
     s.draw = draw
+    this.leaving = draw && !frame.wanted
     // While the level asks for the march its settings are the ones to keep; once it stops asking and the
     // march is still drawn, they are held (marchSetting above).
     if (this.holdsMarch) {
@@ -126,12 +129,17 @@ export class CloudHandover {
     this.warm = 0
     this.drawing = false
     this.fresh = true
+    this.leaving = false
     this.state.draw = false; this.state.share = 0; this.state.resumed = false; this.state.faded = false
     if (this.holdsMarch) marchLeaving = false
   }
 
   /** The march's share as of the last frame. */
   get share(): number { return this.state.share }
-  /** Whether a fade is under way: both pictures are being drawn. */
-  get fading(): boolean { return this.state.draw && this.state.share < 1 }
+  /**
+   * Whether a fade is under way: the march is drawn and either does not yet have the whole cloud picture or
+   * is on its way out. The second matters on the first frame of a fade out, and on any frame the clock did
+   * not move, when the share is still exactly 1.
+   */
+  get fading(): boolean { return this.state.draw && (this.state.share < 1 || this.leaving) }
 }

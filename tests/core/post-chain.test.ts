@@ -580,14 +580,14 @@ describe('covered post graphs', () => {
     ]
     const saved = settings.map(([p]) => p.value)
     const seed = params.get('world.seed')!.value
-    const draw = () => chain.render(renderer, scene, camera)
-    /** Draw frames a sixtieth of a second apart until the cloud handover has run to its end (#954). */
+    // One clock for the whole test, a sixtieth of a second a frame: the cloud handover (#954) runs on frame
+    // time, and a clock that jumped back between draws would hold a fade where it stood.
+    let now = performance.now()
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const draw = () => { now += 1000 / 60; chain.render(renderer, scene, camera) }
+    /** Draw frames until the cloud handover has run to its end (#954). */
     const finishHandover = () => {
-      let now = performance.now()
-      const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
-      try {
-        for (let i = 0; i < 600 && chain.cloudHandover.fading; i++) { now += 1000 / 60; draw() }
-      } finally { clock.mockRestore() }
+      for (let i = 0; i < 600 && chain.cloudHandover.fading; i++) draw()
       expect(chain.cloudHandover.fading).toBe(false)
     }
     const render = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
@@ -671,6 +671,7 @@ describe('covered post graphs', () => {
       settings.forEach(([p], i) => { p.value = saved[i] })
       params.set('world.seed', seed)
       render.mockRestore()
+      clock.mockRestore()
     }
   })
 

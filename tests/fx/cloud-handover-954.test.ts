@@ -131,6 +131,20 @@ describe('cloud handover between the dome and the march (#954)', () => {
     } finally { postClouds.value = before }
   })
 
+  it('reports a fade out as under way from its first frame, even on a frame the clock did not move', () => {
+    // A caller that waits for the fade to finish must not see it as finished while the march still has the
+    // whole picture and is only about to leave: its passes would never be seen to sleep.
+    const h = new CloudHandover()
+    settle(h, true)
+    expect(h.fading).toBe(false)
+    const s = live(h, false, 0)
+    expect(s).toMatchObject({ draw: true, share: 1 })
+    expect(h.fading).toBe(true)
+    let frames = 0
+    while (h.fading) { live(h, false); expect(++frames).toBeLessThan(10000) }
+    expect(h.share).toBe(0)
+  })
+
   it('swaps in one frame with the time set to 0, as before the fade existed', () => {
     const h = new CloudHandover()
     const at0 = (wanted: boolean) => ({ ...h.step({ wanted, able: true, dt: 1 / 60, seconds: 0, snap: false }) })
