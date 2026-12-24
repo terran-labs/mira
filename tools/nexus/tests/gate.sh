@@ -1,0 +1,64 @@
+#!/bin/bash
+# gate.sh <nexus-queue.py>: no new job starts while more than three quarters of the cores are busy, or while
+# the one-minute load is above twice the cores. What is running finishes, a release's suite waits like the
+# rest and goes first when the line moves, and `list` says which limit holds it. In a throwaway home folder
+# with stand-in scripts; the busy cores come from a stand-in iostat that reads the idle percentage from a file.
+NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
+export HOME="$H" PATH="$H/bin:$PATH"; mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"
+unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT
+printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 %%s 1 1 1\\n" "$(cat "%s/idle")"\n' "$H" > "$H/bin/iostat"; chmod +x "$H/bin/iostat"
+for s in suite capture run rest; do printf '#!/bin/bash\nsleep 4; echo "NEXUS CAPTURE DONE x rc=0 wall=4s"\n' > "$H/mira-runner/nexus-$s.sh"; done
+N=$(date +%s)
+J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"$2\",\"branch\":\"$4\",\"issues\":[],\"name\":\"$1\",\"args\":[\"x\",\"y\"],\"added\":$((N - $3 * 60))}" > "$H/mira-queue/waiting/$1.json"; }
+Q() { python3 -I "$NEW" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
+# 90% of the cores are busy and the load is low: nothing starts. The cores clear at 7 s and both runs start.
+# At 13 s, while they run, the load goes far above the limit and a release's suite and a later run arrive:
+# the two finish, nothing starts. The load falls at 22 s and the suite goes first.
+echo 10 > "$H/idle"; echo 5 > "$H/load"; export NEXUS_LOAD_FOR_TEST="$H/load"
+J run-a run 30 b; J run-b run 20 b
+( sleep 5; Q list > "$H/list1.txt" ) &
+( sleep 7; echo 85 > "$H/idle" ) &
+( sleep 13; echo 9999 > "$H/load"; J run-c run 5 b; J rel-suite suite 0 release/beta-1 ) &
+( sleep 19; Q list > "$H/list2.txt" ) &
+( sleep 22; echo 5 > "$H/load" ) &
+Q work --hours 0.011 --memory 40 | tee "$H/work.log" | cut -c1-170
+wait
+echo "== list while the cores were busy"; tail -1 "$H/list1.txt"
+echo "== list while the load was high"; tail -1 "$H/list2.txt"
+echo "== checks"
+python3 -I - "$H/work.log" "$H/list1.txt" "$H/list2.txt" "$H/mira-queue" <<'PY'
+import json, re, sys
+from pathlib import Path
+log = Path(sys.argv[1]).read_text()
+events = re.findall(r'\] (?:(\S+) (?:\S+ )?(started|ended)|(held): (.*?), so no new job|(clear) after)', log)
+events = [(a, b) if b else ('gate', c + ' ' + d if c else e) for a, b, c, d, e in events]
+at = {}
+for i, e in enumerate(events):
+    at.setdefault(e if e[0] != 'gate' else ('gate', e[1].split(':')[0][:40]), i)
+names = [e for e in events]
+held = [i for i, e in enumerate(events) if e[0] == 'gate' and e[1].startswith('held')]
+clear = [i for i, e in enumerate(events) if e == ('gate', 'clear')]
+first = lambda j, w: next((i for i, e in enumerate(events) if e == (j, w)), None)
+q = Path(sys.argv[4])
+done = {p.stem: json.loads(p.read_text()) for p in (q / 'done').glob('*.json')}
+l1, l2 = Path(sys.argv[2]).read_text(), Path(sys.argv[3]).read_text()
+ok_order = len(held) == 2 and len(clear) == 2
+checks = {
+    'the line was held twice and cleared twice': ok_order,
+    'nothing started while the cores were busy': ok_order and held[0] == 0 and clear[0] < first('run-a', 'started'),
+    'the first hold named the cores': ok_order and 'cores are busy' in events[held[0]][1] and 'load' not in events[held[0]][1],
+    'list said the cores held the line, and since when': 'cores are busy' in l1 and re.search(r'held since \d\d:\d\d', l1) is not None,
+    'both runs started once the cores cleared': first('run-a', 'started') is not None and first('run-b', 'started') is not None,
+    'the second hold named the load': ok_order and 'one-minute load' in events[held[1]][1],
+    'what was running finished during the hold': ok_order and held[1] < first('run-a', 'ended') < clear[1] and done.get('run-a', {}).get('rc') == 0 and done.get('run-b', {}).get('rc') == 0,
+    'nothing started while the load was high': ok_order and not any(e[1] == 'started' for e in events[held[1]:clear[1]]),
+    'list said the load held the line': 'one-minute load' in l2 and 'No new job starts' in l2,
+    "the release's suite waited too": ok_order and first('rel-suite', 'started') is not None and first('rel-suite', 'started') > clear[1],
+    'and went first when the line moved': first('rel-suite', 'started') is not None and first('run-c', 'started') is not None and first('rel-suite', 'started') < first('run-c', 'started'),
+    'the gate file is gone at the end': not (q / 'gate').exists(),
+}
+for name, ok in checks.items():
+    print('ok  ' if ok else 'FAIL', name)
+print('GATE TEST', 'PASS' if all(checks.values()) else 'FAIL', f'{sum(checks.values())}/{len(checks)}')
+PY
+export HOME="$REAL_HOME"

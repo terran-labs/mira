@@ -12,7 +12,9 @@ J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"$2\",\"branch\":\"b\",\"is
 Q() { python3 -I "$NEW" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
 # cost-1 is first in line on a box at load 99. The load falls to 5 while run-b runs. cost-never is added
 # once the load is back at 99 and gives up after its limit.
-echo 99 > "$H/load"; export NEXUS_LOAD_FOR_TEST="$H/load"
+# The gate's load limit is set out of the way here (tests/gate.sh holds the gate): this test is about the cost run
+# alone, which stands aside between the core count and the gate's limit of twice that.
+echo 99 > "$H/load"; export NEXUS_LOAD_FOR_TEST="$H/load" NEXUS_LOAD_LIMIT=1000
 J cost-1 cost 40; J run-a run 30; J run-b run 20
 ( sleep 3; Q list | grep cost-1 > "$H/list.txt" ) &
 ( sleep 7; echo 5 > "$H/load" ) &

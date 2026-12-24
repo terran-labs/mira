@@ -52,6 +52,21 @@ beside the new one with its time in the name.
   within half an hour goes ahead of it. Nothing needs lifting. This word was `later` until 24 December
   2026, and was misread as "waits until someone lifts it".
 
+## The gate: when no new job starts
+
+The box is shared, so the worker looks before every start and starts nothing while either holds:
+
+- more than three quarters of the cores are busy (24 of the 32), whoever is using them;
+- the one-minute load is above twice the cores (64). This is the backstop, not the gate.
+
+What is running finishes. A release's suite is first in line and waits like the rest. `list` ends with
+the line `held since HH:MM: ...` naming which of the two holds it. Suites run one at a time.
+
+Why processors and not the load: on 24 December 2026 the load read 73 to 92 while 13.5 of the 32 cores
+worked, and 63 of the 100 ready threads were other people's. A gate on the load alone would have parked
+every lane behind a number we do not make. Every job's result still carries the load, so a frame cost
+taken above the core count reads UNMEASURED as before. Held by `tests/gate.sh`.
+
 ## No quiet times
 
 There are no clock-based quiet windows, here or on any machine. On 24 December 2026 a window
@@ -102,6 +117,7 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/turn.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends TURN TEST PASS 9/9
     bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 7/7
     bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 14/14
+    bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 12/12
     bash tools/nexus/tests/strays.sh "$PWD/tools/nexus/nexus-queue.py"  # ends STRAYS TEST PASS
     bash tools/nexus/tests/result.sh "$PWD/tools/nexus/nexus-queue.py"  # ends RESULT TEST PASS
     bash tools/nexus/tests/all.sh   "$PWD/tools/nexus/nexus-queue.py"   # prints no Error or Traceback line

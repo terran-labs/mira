@@ -32,6 +32,9 @@ turn only while the one-minute load is at or below the number of cores. Otherwis
 on, and it is tried again each time a later job ends. After an hour of standing aside it ends with the UNMEASURED
 line, so that whoever waits for it is woken and can decide.
 How many run at once is worked out before each start from what other people are using: see room().
+No new job starts while more than three quarters of the cores are busy, or while the one-minute load is above twice
+the number of cores, whoever is using them. What is running finishes, a release waits like the rest, and `list`
+ends with a line that says which of the two holds the line and since when.
 One file per job moves through ~/mira-queue/waiting, running and done. The result of job X is
 ~/mira-queue/results/X.txt (the last lines) and X.tgz (everything it kept, for one transfer to the host)."""
 import fcntl, json, os, re, signal, subprocess, sys, tarfile, time
@@ -43,14 +46,20 @@ WAITING, RUNNING, DONE, RESULTS = (ROOT / n for n in ('waiting', 'running', 'don
 LOCKS = HOME / 'mira-locks'  # the lane slots heavy.py hands out, one folder a lane
 SCRIPT = {'suite': 'nexus-suite.sh', 'capture': 'nexus-capture.sh', 'film': 'nexus-capture.sh', 'cost': 'nexus-cost.sh', 'rest': 'nexus-rest.sh', 'run': 'nexus-run.sh'}
 # A suite takes 5 cores with the 4 test workers it uses when fewer than 8 are idle; it takes 8 workers only when they are.
+# One suite at a time since 24 December 2026 (it was 3): AGENTS.md says one full suite at a time for the lane, and
+# two suites together showed 15 ready threads each on 2 cores between them, so they wait on something shared and
+# that is where to be small on a box that is not ours.
 # The most of each kind at once, what one takes at its busiest, and how long one usually runs.
 # Four captures: measured on 23 December 2026 (nexus-ladder.mjs) at Cinematic, 1920 x 1080. One or two run at 60
 # frames a second, four at 47 to 57 with pictures no further apart than two single captures are. At six the game
 # starts to lower its own quality, which would change what a capture shows. Four already fill the GPU.
-MOST = {'suite': 3, 'capture': 4, 'film': 1, 'run': 4, 'rest': 1, 'cost': 1}
+MOST = {'suite': 1, 'capture': 4, 'film': 1, 'run': 4, 'rest': 1, 'cost': 1}
 CORES = {'suite': 5, 'capture': 2, 'film': 3, 'run': 2, 'rest': 3, 'cost': 2}
 GIB = {'suite': 3.5, 'capture': 4.6, 'film': 4.6, 'run': 1.5, 'rest': 4, 'cost': 3.5}
-MINUTES = {'suite': 10, 'capture': 2.5, 'film': 6, 'run': 1.5, 'rest': 4, 'cost': 12}
+# Measured over the 12 hours to 10:22 on 24 December 2026 (69 suites, 389 captures, 621 runs, 10 films, 11 rests,
+# 5 cost runs): medians 5.7, 1.7, 0.4, 1.3, 2.9 and 8.9 minutes, rounded up. The table before it said 10, 2.5,
+# 1.5, 6, 4 and 12, which made `list` call an hour of line three.
+MINUTES = {'suite': 6, 'capture': 2, 'film': 2, 'run': 1, 'rest': 3, 'cost': 9}
 BESIDE_FILM = 2  # captures beside a film
 KEEP_FREE = 4  # idle cores we leave alone
 RUNS_PAST_HELD = 2  # so many at once may pass a bigger job that waits for room, or they would keep it waiting
@@ -58,6 +67,14 @@ KEEP_FREE_RUN = 1  # beside a `run`: typechecks and named tests are small and so
 ASIDE_RETRY_S = float(os.environ.get('NEXUS_ASIDE_RETRY_S', 60))  # a cost run that stood aside is tried again this often, as well as whenever a job ends
 ASIDE_LIMIT_S = float(os.environ.get('NEXUS_ASIDE_LIMIT_S', 3600))  # after standing aside this long it ends as UNMEASURED, so its owner is woken
 HEAD_START_S = 1800  # how much later than another job an accepted one may come and still go first
+# The gate. No new job starts while more than BUSY_LIMIT cores are busy (three quarters of them: 24 of Nexus's 32)
+# or while the one-minute load is above LOAD_LIMIT (twice the cores: 64). What is running finishes; a release waits
+# like the rest. Processors first and the load only as a backstop, because the load is not ours to drive: on
+# 24 December 2026 it read 73 to 92 while 13.5 of the 32 cores worked and 63 of the 100 ready threads belonged
+# to other people, so a gate on the load alone would have parked the whole line behind a number we do not make.
+BUSY_LIMIT = float(os.environ.get('NEXUS_BUSY_LIMIT') or 0.75 * os.cpu_count())
+LOAD_LIMIT = float(os.environ.get('NEXUS_LOAD_LIMIT') or 2 * os.cpu_count())
+GATE = ROOT / 'gate'  # what holds the line now and since when, written by the worker for `list`
 # Longer than the scripts' own limits, which stop the work itself; this one also covers a wait for a slot.
 LIMIT_S = {'suite': 2 * 3600, 'capture': 2 * 3600, 'film': 3 * 3600, 'cost': 3 * 3600, 'rest': 2 * 3600, 'run': 2 * 3600}
 
@@ -192,6 +209,12 @@ def show():
     left = {k: sum(j['type'] == k for j in order) for k in MOST}
     minutes = max([left[k] * MINUTES[k] / MOST[k] for k in ('suite', 'capture', 'film', 'run', 'rest')]) + left['cost'] * MINUTES['cost'] if order else 0
     print(f"{len(order)} waiting ({', '.join(f'{n} {k}' for k, n in left.items() if n)}), about {minutes:.0f} minutes if other people leave us the room")
+    try:
+        gate = json.loads(GATE.read_text())
+        if time.time() - gate['seen'] < 60:  # an older one was left by a worker that is gone
+            print(f"held since {time.strftime('%H:%M', time.localtime(gate['since']))}: {gate['why']}. No new job starts until that clears; what is running finishes")
+    except (OSError, ValueError, KeyError):
+        pass
 
 
 def load_now():
@@ -285,6 +308,19 @@ class Box:
             self.gpu = sum(max(0, v - before[1].get(p, 0)) for p, v in self.last[1].items()) / 1e7 / (self.last[0] - before[0])
 
 
+def holds(box):
+    """What holds every new job back now: which of the two limits ('cores', 'load', 'cores+load' or ''), and the
+    words for the log and for `list`."""
+    busy, load, by, why = os.cpu_count() - box.idle, load_now(), [], []
+    if busy > BUSY_LIMIT + 1e-6:
+        by.append('cores')
+        why.append(f'{busy:.0f} of the {os.cpu_count()} cores are busy, above {BUSY_LIMIT:.0f}')
+    if load > LOAD_LIMIT:
+        by.append('load')
+        why.append(f'the one-minute load is {load:.0f}, above {LOAD_LIMIT:.0f}')
+    return '+'.join(by), ' and '.join(why)
+
+
 def room(kind, live, fresh, box, memory):
     """'yes' when one more job of this kind fits now beside the kinds in `live`, 'enough' when there are as many
     of its kind as may run together, 'full' when the box has too little left. `fresh` are those started so
@@ -349,6 +385,7 @@ def work(hours, memory):
     drain = ROOT / f'drain-{os.getpid()}'
     stopping, lost, looked = [], {}, 0
     aside, ended = {}, 0  # cost runs that stood aside, and how many of our jobs have ended
+    gate = None  # since when nothing starts because of the load
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda sig, _f: stopping.append(sig))
     until, live, box = time.time() + hours * 3600, {}, Box()
@@ -398,6 +435,17 @@ def work(hours, memory):
                     (RUNNING / f'{jid}.json').unlink(missing_ok=True)
                     kinds.remove('cost')
                     print(f"[queue {time.strftime('%H:%M:%S')}] {jid} was cut off for {release[0]['id']} and waits again", flush=True)
+            by, why = holds(box)
+            if why:
+                if not gate or gate['by'] != by:  # once for each hold, and again when what holds it changes
+                    print(f"[queue {time.strftime('%H:%M:%S')}] held: {why}, so no new job starts; {len(kinds)} running finish, {len(order)} wait", flush=True)
+                gate = {'since': gate['since'] if gate else time.time(), 'by': by, 'why': why, 'seen': time.time()}
+                put(GATE, gate)
+                order = []
+            elif gate:
+                print(f"[queue {time.strftime('%H:%M:%S')}] clear after {(time.time() - gate['since']) / 60:.0f} minutes held: jobs start again", flush=True)
+                gate = None
+                GATE.unlink(missing_ok=True)
             ahead = False  # does a job that goes before this one still wait?
             for job in order:
                 kind = job['type']
@@ -483,6 +531,8 @@ def work(hours, memory):
                     break
         time.sleep(2)
     drain.unlink(missing_ok=True)
+    if gate:
+        GATE.unlink(missing_ok=True)  # the next worker writes its own
 
 
 for folder in (WAITING, RUNNING, DONE, RESULTS):
