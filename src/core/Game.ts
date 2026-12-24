@@ -2026,9 +2026,21 @@ export class Game {
     // the fleet's warm state before this warm-up starts its own; its pipelines keep compiling and
     // warmEntry waits for them beside its own batch.
     const early = this.tapPasses?.splice(0) ?? []
+    let tapCut = false
     if (early.length) {
       for (const pass of early) pass.stop.abort()
-      await withDeadline(Promise.all(early.map(pass => pass.discovered)), 2_000)
+      // A stopped pass ends at its next check: every wait inside it (its frame yield, a vehicle
+      // body load through warm.wait, the post chain's warm) settles on the stop, so only one
+      // synchronous slice can remain. Wait for that, by the entry's own 15 s limit and not a
+      // shorter guess: starting while a system's warm is still the tap's would hand this warm-up
+      // that warm's promise (the vehicle cache keeps one in flight), and its poses would be
+      // staged into the tap pass and never confirmed here.
+      const handover = performance.now()
+      tapCut = !(await withDeadline(Promise.all(early.map(pass => pass.discovered)), 15_000)).ok
+      try { performance.measure('mira:tap pipelines handover', { start: handover, end: performance.now(), detail: { cut: tapCut } }) } catch { /* Older engines. */ }
+      // Only a slice that never returns or a system waiting on something outside the pass gets
+      // here. The entry then counts as incomplete at this level, as a timed-out warm-up does.
+      if (tapCut) recordEntryWarmIssue('Tap pipeline discovery did not stop')
     }
     if (this.lobbyWarm?.pending) {
       this.lobbyWarm.cancel()
@@ -2071,7 +2083,7 @@ export class Game {
       } else if (!result.ok) {
         recordEntryWarmIssue(result.reason === 'timeout' || performance.now() >= deadline ? 'Entry warm-up timed out' : 'Entry warm-up failed')
         if (result.reason === 'rejected') console.warn('Covered entry warm-up failed', result.error)
-      } else this.incompleteEntryLevel = undefined
+      } else if (!tapCut) this.incompleteEntryLevel = undefined
     } finally {
       // A skin load or frame callback may settle after the overlay has gone.
       stop.abort()
@@ -2141,6 +2153,13 @@ export class Game {
       }).catch(() => false)
       const pass: TapPass = { stop, batch, discovered, ready, set touch(value: (() => void) | undefined) { touch = value } }
       this.tapPasses.push(pass)
+      // A stopped pass whose pipelines have all settled has nothing left for an entry to wait for
+      // (a cancelled dive, or a slow world build). Drop it so passes do not pile up.
+      void ready.then(() => {
+        if (!stop.signal.aborted) return
+        const index = this.tapPasses.indexOf(pass)
+        if (index >= 0) this.tapPasses.splice(index, 1)
+      })
     } catch (error) {
       console.warn('Tap pipeline request failed', error)
     }
@@ -2674,6 +2693,12 @@ export class Game {
       await yieldFrame('')
       // The fleet's looks belong to the live post graph's scene pass. On a first visit nothing has
       // drawn yet, so build that graph with every mesh masked: only its own quads are requested.
+      // This is the live render path on purpose, the same one the entry's own first draw takes
+      // (draw(undefined, 'settled') below, through PostChain.render). A warmCovered draw would park
+      // its graph and leave drawCoveredVehicle refusing every fleet look (it needs a drawn live
+      // graph), so the fleet would request nothing. The live path tells the governor post effects
+      // are active (PostChain.reportActive, QualityController.setPostActive), as the entry's first
+      // draw would a few seconds later under the same hold: the ladder it settles is the same.
       drawPostOnly()
       await preTargetPost()
       await stageFleet(true, batch)

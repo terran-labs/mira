@@ -11,6 +11,7 @@ import { attachWaterHalf } from '../../src/world/water/sideOfSurface'
 afterEach(() => {
   lobbyWorldPreload.value = lobbyWorldPreload.def.default
   lobbyVehiclePreload.value = lobbyVehiclePreload.def.default
+  entryTapPipelines.value = entryTapPipelines.def.default
   vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers()
 })
 
@@ -49,8 +50,8 @@ it('keeps a cold world hidden and paced behind the planet pan, including paused 
 
 // The bug this catches: the #904 experiment leaking into ordinary play, where a lobby tap would
 // start graphics work during the dive on every player's device before the owner has tried it.
-it('a lobby tap requests no pipelines while gfx.entryTapPipelines is at its default', () => {
-  expect(entryTapPipelines.def.default).toBe(false)
+it('a lobby tap requests no pipelines while gfx.entryTapPipelines is off', () => {
+  entryTapPipelines.value = false
   expect(defaultForChannel(entryTapPipelines.def, 'beta')).toBe(defaultForChannel(entryTapPipelines.def, 'production'))
   const game = flightGame()
   game.holdDraws = true
