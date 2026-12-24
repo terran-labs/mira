@@ -218,7 +218,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   let shown = Number.NaN
   let last = Number.NaN
 
-  const hide = (a: Animal<unknown>): void => { a.root.visible = false; releaseField(a) }
+  const hide = (a: Animal<unknown>): void => { a.root.visible = false; releaseField(a); forget(a.notice) }
   const hideAll = (): void => {
     for (const file of [...penguins, ...crossers]) for (const a of file) hide(a)
     for (const a of narwhals) hide(a)
@@ -330,12 +330,11 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       const a = narwhals[m]
       if (!pod || !leadsNow || !pod.members[m]) { hide(a); continue }
       const n = a.notice
-      approach(n, a.body.x, a.body.z, m === looker ? lookAt : undefined, deepWater, dt)
+      approach(n, a.body.x, a.body.z, a.body.yaw, m === looker ? lookAt : undefined, deepWater, dt)
       if (n.interest > 0) {
         a.body.x += (n.x - a.body.x) * n.lean; a.body.z += (n.z - a.body.z) * n.lean
         a.body.y += (pod.sea - 1.1 - a.body.y) * n.interest
-        const want = Math.atan2(-(n.lookZ - a.body.z), n.lookX - a.body.x)
-        a.body.yaw += Math.atan2(Math.sin(want - a.body.yaw), Math.cos(want - a.body.yaw)) * n.interest
+        a.body.yaw += n.turn
         a.body.pitch *= 1 - n.interest
         a.pose.stroke *= 1 - 0.8 * n.interest
         if (n.interest > 0.5) a.body.act = 'look'
