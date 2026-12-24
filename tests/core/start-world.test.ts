@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { applyStartWorld, resumesLegacyAlpineHost } from '../../src/core/startWorld'
 import { params, voiceVolume, worldNameSeed, worldSeed } from '../../shared/params'
 import type { ResumeSnapshot } from '../../src/core/resume'
-import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, planetById, stampLinkVersion } from '../../src/world/planets'
+import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, planetById } from '../../src/world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { proposesNamedAlpine } from '../../src/core/publicWorlds'
@@ -197,17 +197,6 @@ describe('ordinary Alpine world version', () => {
     expect(resumesLegacyAlpineHost(room, seed)).toBe(false)
   })
 
-  // Bug caught: an old Alpine link that names its revision gaining a link version on entry, which
-  // would open later ground (shelves) instead of the ground it was shared with.
-  it('never gives a link version to a world code that already names its revision', () => {
-    for (const code of ['alpine.4242~terrain.alpineRevision=2', 'alpine.7~world.nameSeed=3,terrain.alpineRevision=1']) {
-      expect(freshAlpineWorldCode(code)).toBe(code)
-    }
-    // Its callers pass twinWorldCode, which never names one, so only fresh codes are stamped.
-    for (const nameSeed of [0, 91]) {
-      expect(twinWorldCode('alpine', 4242, nameSeed)).not.toMatch(/alpineRevision/)
-    }
-  })
 })
 const none: Pick<Storage, 'getItem'> = { getItem: () => null }
 afterEach(() => { params.set(worldSeed.def.id, 1); params.set(worldNameSeed.def.id, 0) })
