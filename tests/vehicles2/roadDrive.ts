@@ -1,0 +1,187 @@
+/**
+ * A Buggy driven along a line over a generated world's own ground, and what became of it (#1009).
+ *
+ * One place for the drive, so the blocking test (monument-road-drive-1009.test.ts) and the report
+ * (tools/monument-road-drive.ts) put the same driver on the same vehicle. The real Buggy's wheels
+ * and suspension run on the real terrain collider, as in cave-drive-through-705.test.ts.
+ *
+ * The driver is a test driver, not a player: pure pursuit of the line, a speed it holds below,
+ * and a slower speed into a bend. Its paces are shares of the Buggy's top speed on the flat, which
+ * comes off the registry (buggy.speed), so retuning the Buggy moves them with it.
+ */
+import * as THREE from 'three/webgpu'
+import { Input } from '../../src/core/Input'
+import { createVehicle } from '../../src/vehicles'
+import { buggySpeed } from '../../src/vehicles/buggyParams'
+import { BUGGY_TOP_PER_SPEED } from '../../src/vehicles/lava'
+import { createTerrainCollider } from '../../src/world/terrain/collider'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import type { HeightSampler } from '../../src/world/terrain/sampler'
+import { harness } from './harness'
+
+/** A person walking beside the vehicle, and a driver in no hurry, as shares of the Buggy's top speed. */
+export const WALK_SHARE = 0.02
+export const NORMAL_SHARE = 0.12
+export const buggyTop = (): number => BUGGY_TOP_PER_SPEED * buggySpeed.value
+export const walkingPace = (): number => WALK_SHARE * buggyTop()
+export const normalPace = (): number => NORMAL_SHARE * buggyTop()
+
+export interface Point { x: number; z: number }
+
+export interface Drive {
+  /** The vehicle came to the end of the line. */
+  reached: boolean
+  /** It stood on its side or its roof at some step. */
+  flipped: boolean
+  /** How far along the line it got, and the line's length, metres. */
+  along: number
+  length: number
+  /** Simulated seconds it took, or had when it was given up on. */
+  seconds: number
+  /** Its longest spell with no wheel on the ground, seconds, and how far along that began. */
+  air: number
+  airAlong: number
+  /** The furthest its body strayed from the line, metres. */
+  off: number
+  /** Where it was at the end, and why the drive ended if it did not reach the line's end. */
+  x: number
+  z: number
+  why: string
+}
+
+/** The running length of a line at each of its points. */
+export function lengths(line: readonly Point[]): number[] {
+  const out = [0]
+  for (let i = 1; i < line.length; i++) out.push(out[i - 1] + Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z))
+  return out
+}
+
+/**
+ * Drive the line from its first point to its last, holding the speed below `pace` (m/s).
+ * `ground` reads the same world's height field. The drive is given up where the vehicle makes no
+ * two metres of the line in eight seconds, or flips, or has had three times the line's time at
+ * that pace.
+ */
+export function driveLine(data: TerrainData, ground: HeightSampler, line: readonly Point[], pace: number, gravity: number): Drive {
+  const at = lengths(line), length = at[at.length - 1]
+  const h = harness(gravity, false)
+  createTerrainCollider(h.world, data, line[0].x, line[0].z)
+  const terrain = h.terrain as unknown as Record<string, unknown>
+  terrain.size = data.size
+  terrain.heightAt = (x: number, z: number) => ground.heightAt(x, z)
+  terrain.normalAt = (x: number, z: number, out: THREE.Vector3) => ground.normalAt(x, z, out)
+  terrain.liquidHeightAt = () => -Infinity
+  terrain.liquidKindAt = () => null
+  const input = new Input(new EventTarget() as unknown as Window)
+  const game = h.game as unknown as { input: Input; time: number }
+  game.input = input; game.time = 0
+
+  const first = line[0], next = line[Math.min(line.length - 1, 2)]
+  const start = new THREE.Vector3(first.x, ground.heightAt(first.x, first.z) + 1.4, first.z)
+  const v = createVehicle(h.game, h.terrain, 'buggy', start, 0, 0, false)
+  v.isLocal = true
+  // Face along the line: read the body's forward at heading 0, then correct the heading once.
+  const fwd = () => { const q = v.body.rotation(); return { x: -(2 * (q.x * q.z + q.w * q.y)), z: -(1 - 2 * (q.x * q.x + q.y * q.y)) } }
+  const f0 = fwd()
+  v.teleport(start, Math.atan2(next.x - first.x, next.z - first.z) - Math.atan2(f0.x, f0.z))
+  h.step(v, 50) // settle on the suspension
+
+  /** The point `s` metres along the line, from the segment `from` on. */
+  const pointAt = (s: number, from: number): Point => {
+    let i = from
+    while (i < line.length - 2 && at[i + 1] < s) i++
+    const span = at[i + 1] - at[i] || 1, u = Math.max(0, Math.min(1, (s - at[i]) / span))
+    return { x: line[i].x + (line[i + 1].x - line[i].x) * u, z: line[i].z + (line[i + 1].z - line[i].z) * u }
+  }
+  const bearing = (a: Point, b: Point) => Math.atan2(b.x - a.x, b.z - a.z)
+  const turn = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)))
+
+  const out: Drive = { reached: false, flipped: false, along: 0, length, seconds: 0, air: 0, airAlong: 0, off: 0, x: first.x, z: first.z, why: '' }
+  const limit = Math.round((3 * length / pace + 10) * 50)
+  let index = 0, airSteps = 0, airFrom = 0, markAlong = 0, markStep = 0
+  for (let step = 0; step < limit; step++) {
+    const p = v.body.translation(), q = v.body.rotation(), vel = v.body.linvel()
+    // The nearest point of the line, looking only a little ahead of the last one (so the next leg
+    // of a hairpin, a few metres off, is not taken for this one).
+    let best = index, bestD = Infinity
+    for (let i = index; i < Math.min(line.length, index + 5); i++) {
+      const d = Math.hypot(line[i].x - p.x, line[i].z - p.z)
+      if (d < bestD) { bestD = d; best = i }
+    }
+    index = best
+    out.along = at[index]; out.x = p.x; out.z = p.z; out.seconds = step / 50
+    if (bestD > out.off) out.off = bestD
+    if (1 - 2 * (q.x * q.x + q.z * q.z) < 0.2) { out.flipped = true; out.why = 'on its side or its roof'; break }
+    if (index >= line.length - 2) { out.reached = true; break }
+    if (v.wheelsGrounded === 0) {
+      if (airSteps === 0) airFrom = out.along
+      airSteps++
+      if (airSteps / 50 > out.air) { out.air = airSteps / 50; out.airAlong = airFrom }
+    } else airSteps = 0
+    if (out.along > markAlong + 2) { markAlong = out.along; markStep = step }
+    else if (step - markStep > 8 * 50) { out.why = 'made no two metres in eight seconds'; break }
+
+    const f = fwd(), speed = vel.x * f.x + vel.z * f.z
+    const look = Math.max(6, Math.abs(speed) * 0.8)
+    const target = pointAt(out.along + look, index)
+    const err = Math.atan2(Math.sin(bearing(p, target) - Math.atan2(f.x, f.z)), Math.cos(bearing(p, target) - Math.atan2(f.x, f.z)))
+    // Slower into a bend: by how far the line turns over the next stretch.
+    const here = pointAt(out.along, index), soon = pointAt(out.along + 4, index)
+    const far = pointAt(out.along + look + 12, index), farther = pointAt(out.along + look + 16, index)
+    const hold = pace * Math.max(0.35, 1 - turn(bearing(here, soon), bearing(far, farther)) / 1.5)
+    input.state.y = Math.max(0, Math.min(1, (hold - speed) / Math.max(1, hold * 0.5)))
+    input.state.brakes = speed > hold * 1.3 + 0.5
+    input.state.x = Math.max(-1, Math.min(1, -err * 2.5))
+    h.step(v)
+    game.time += 0.02
+  }
+  if (!out.reached && !out.why) out.why = 'ran out of time'
+  h.world.free()
+  return out
+}
+
+/** The steepest 4 m of a road by its own points, as the index of the point it starts at. */
+export function steepest(points: readonly { x: number; y: number; z: number }[]): number {
+  let worst = 0, index = 0
+  for (let i = 0; i + 1 < points.length; i++) {
+    const run = Math.hypot(points[i + 1].x - points[i].x, points[i + 1].z - points[i].z)
+    const grade = Math.abs(points[i + 1].y - points[i].y) / Math.max(run, 1e-6)
+    if (grade > worst) { worst = grade; index = i }
+  }
+  return index
+}
+
+/**
+ * The turn onto a road from the road it leaves: `lead` metres of the road that passes nearest its
+ * first point, taken from the side that makes the gentler turn, then the road itself for `run`
+ * metres. Where no other road passes within 12 m of the first point the line is the road alone.
+ */
+export function turnOnto(roads: readonly { points: readonly Point[] }[], road: { points: readonly Point[] }, lead: number, run: number): Point[] {
+  const pts = road.points, origin = pts[0]
+  const own: Point[] = []
+  const at = lengths(pts)
+  for (let i = 0; i < pts.length && at[i] <= run; i++) own.push(pts[i])
+  let best: { points: readonly Point[]; i: number } | null = null, bestD = 12
+  for (const other of roads) {
+    if (other === road) continue
+    for (let i = 0; i < other.points.length; i++) {
+      const d = Math.hypot(other.points[i].x - origin.x, other.points[i].z - origin.z)
+      if (d < bestD) { bestD = d; best = { points: other.points, i } }
+    }
+  }
+  if (!best || own.length < 2) return own
+  const out = Math.atan2(own[1].x - origin.x, own[1].z - origin.z)
+  const sides = [-1, 1].map(step => {
+    const line: Point[] = []
+    let gone = 0
+    for (let i = best!.i + step; best!.points[i] && gone < lead; i += step) {
+      gone += Math.hypot(best!.points[i].x - best!.points[i - step].x, best!.points[i].z - best!.points[i - step].z)
+      line.push(best!.points[i])
+    }
+    // Driven toward the junction, so its bearing there is from its last point back to the first.
+    const a = line[0]
+    const bearing = a ? Math.atan2(best!.points[best!.i].x - a.x, best!.points[best!.i].z - a.z) : out + Math.PI
+    return { line: line.reverse(), turn: Math.abs(Math.atan2(Math.sin(bearing - out), Math.cos(bearing - out))) }
+  }).filter(side => side.line.length >= 2).sort((one, two) => one.turn - two.turn)
+  return sides.length ? [...sides[0].line, ...own] : own
+}
