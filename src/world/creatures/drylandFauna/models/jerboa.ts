@@ -1,5 +1,5 @@
 import { color, joint, mix, sides, smooth, type Paint } from '../../worldFauna/sculpt'
-import { eyes, sculpt, span, whiskers } from './parts'
+import { eyes, sculpt, span, whiskers, FINE } from './parts'
 import type { DrylandBuilder, JerboaPose } from './types'
 
 export const jerboa: DrylandBuilder<JerboaPose> = (ctx, root) => {
@@ -9,23 +9,23 @@ export const jerboa: DrylandBuilder<JerboaPose> = (ctx, root) => {
   const body = sculpt(ctx,root,'rump',(s,t) => {
     if (t === 2) {
       s.loft([[-.048,0,0,.006],[-.02,0,0,.034,.03],[.012,0,0,.031,.027],
-        [.04,.008,0,.01]],fur,{rings:4,steps:1})
+        [.04,.008,0,.01]],fur,{grain:FINE,rings:4,steps:1})
       return
     }
     s.loft([[-.048,0,0,.004],[-.037,0,0,.024,.023],[-.015,0,0,.033,.029],
       [.008,0,0,.03,.026],[.025,.004,0,.021],[.04,.008,0,.009]],
-    fur,{rings:t ? 8 : 15,steps:t ? 1 : 2})
+    fur,{grain:FINE,rings:t ? 8 : 15,steps:t ? 1 : 2})
   })
   const head = sculpt(ctx,root,'cheeks',(s,t) => {
     if (t === 2) {
       s.loft([[-.024,0,0,.006],[-.01,0,0,.024,.025],[.01,0,0,.024,.026],
         [.028,-.006,0,.013],[.04,-.005,0,.004]],
-      (p,top) => mix(fur(p,top,0,0),dusk,smooth(p.x,.029,.039)),{rings:6,steps:1})
+      (p,top) => mix(fur(p,top,0,0),dusk,smooth(p.x,.029,.039)),{grain:FINE,rings:6,steps:1})
       return
     }
     s.loft([[-.024,0,0,.005],[-.012,0,0,.021,.022],[.004,0,0,.024,.026],
       [.018,-.002,0,.019,.021],[.03,-.006,0,.011,.012],[.037,-.006,0,.004]],
-    fur,{rings:t ? 8 : 16,steps:t ? 1 : 2})
+    fur,{grain:FINE,rings:t ? 8 : 16,steps:t ? 1 : 2})
     s.oval([.036,-.005,0],[.004,.003,.0045],0x7e4641,0,t ? 5 : 9)
     if (t) return
     for (const d of sides) {
@@ -45,14 +45,14 @@ export const jerboa: DrylandBuilder<JerboaPose> = (ctx, root) => {
         [-.001,.04,0,.004,.009],[.002,.044,0,.002,.003]],
       (_,top,side,a) => mix(mix(buff,color(0xedac95),smooth(-top,.2,.78)),
         dusk,smooth(a,.8,1)*.65+smooth(Math.abs(side),.76,1)*.22),
-      {rings:[12,7,4][t],steps:t ? 1 : 2})
+      {grain:FINE,rings:[12,7,4][t],steps:t ? 1 : 2})
       if (!t) s.loft([[.004,.005,0,.001,.002],[.003,.018,0,.002,.006],
-        [.002,.029,0,.002,.009],[.003,.038,0,.001,.003]],0xd78370,{rings:8,steps:2})
+        [.002,.029,0,.002,.009],[.003,.038,0,.001,.003]],0xd78370,{grain:FINE,rings:8,steps:2})
     })
     ear.position.set(-.01,.013,d*.013)
     const haunch = sculpt(ctx,root,'haunch',(s,t) => {
       s.loft([[-.018,0,0,.007],[0,0,0,.023,.016],[.019,0,0,.021,.014],
-        [.035,0,0,.014,.011],[.045,0,0,.005]],fur,{rings:[11,6,3][t],steps:t ? 1 : 2})
+        [.035,0,0,.014,.011],[.045,0,0,.005]],fur,{grain:FINE,rings:[11,6,3][t],steps:t ? 1 : 2})
     })
     const shank = sculpt(ctx,root,'shank',(s,t) => {
       s.tube([[-.008,0,0,.007],[.009,0,0,.011],[.042,.001,0,.004],[.056,0,0,.003]],
@@ -85,7 +85,7 @@ export const jerboa: DrylandBuilder<JerboaPose> = (ctx, root) => {
     s.loft([[-.002,0,0,.0022],[.017,.003,0,.0025],[.033,.001,0,.006,.005],
       [.049,.003,0,.008,.006],[.062,.005,0,.006],[.073,.009,0,.001]],
     (_,__,___,a) => mix(mix(cream,dusk,smooth(a,.14,.37)),cream,smooth(a,.64,.76)),
-    {rings:[12,6,3][t],steps:t ? 1 : 2})
+    {grain:FINE,rings:[12,6,3][t],steps:t ? 1 : 2})
     if (!t) for (const d of sides) s.tube([[.057,.004,0,.003],[.066,.008,.003*d,.003],
       [.072,.013,.006*d,.0002]],cream,6,2)
   })

@@ -2,7 +2,7 @@ import { Vector3, type Group } from 'three/webgpu'
 import { color, joint, mix, sides, type Coat } from '../../worldFauna/sculpt'
 import type { BirdBuilder, BirdPose } from './types'
 import { part, type Plumage } from './plumage'
-import { tail, wing } from './wings'
+import { foldedWings, tail, wing } from './wings'
 
 const upright = .86
 const hipX = -.067, hipY = -.048, ankleX = .016, ankleY = -.17
@@ -101,6 +101,7 @@ export function bird(plum: Plumage): BirdBuilder {
         [plum.bill - .013, -.004, 0, .002]], 0x292732, { rings: tier ? 5 : 8, steps: tier ? 1 : 2 })
     }, true, 2)
     const wings = sides.map(side => wing(ctx, body, side, plum))
+    const folded = foldedWings(ctx, body, plum)
     const legs = sides.map(side => leg(ctx, body, side, plum))
     const steer = tail(ctx, body, plum)
     const perch = new Vector3(hipX * Math.cos(upright) - hipY * Math.sin(upright) + ankleX,
@@ -115,6 +116,7 @@ export function bird(plum: Plumage): BirdBuilder {
         head.rotation.set(0, -.72 * p.headYaw, -pitch - .08 * (1 - p.level) - .78 * p.headPitch, 'YZX')
         jaw.rotation.z = -.48 * p.beak
         for (const move of wings) move(p)
+        folded(p)
         steer(p)
         for (const move of legs) move(p, pitch)
       },
