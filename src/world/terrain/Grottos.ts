@@ -6,6 +6,8 @@ import { mushroomBendNode } from './mushroomBendNode'
 import { forestOccupancy } from './forest'
 import { structuralOccupancy, SceneryOccupancy, type Footprint } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
+import { mushroomStack, type PlantSpace } from './plantSpace'
+import { canopySpace } from './plantOrder'
 /**
  * Mushroom grottos on land (#37; the owner, 3 December 2026: keep the procedural mushroom
  * designs for above-ground grottos, strictly on land).
@@ -91,9 +93,18 @@ const fall = (lo: number, hi: number, x: N): N => float(1).sub(hermite(x, lo, 1 
 /** Metres a grotto's middle keeps from each thing that has its own ground. */
 export const GROTTO_CLEAR = { architectures: 110, arches: 70, caves: 70, spawns: 70, routeAnchors: 50, monument: 90, road: 16 } as const
 
-export interface GrottoPlant { x: number; y: number; z: number; scale: number; yaw: number; variant: number; tone: number }
+export interface GrottoPlant {
+  x: number; y: number; z: number; scale: number; yaw: number; variant: number; tone: number
+  /** A young mushroom's place among its stand's young as planted, before any removal (issue 1016). Absent on the grown. */
+  youngRank?: number
+}
 /** `style` is the formation (0 elder grove, 1 fairy ring, 2 table stand); `species` an index into GROTTO_SPECIES. */
-export interface GrottoSite { x: number; z: number; style: number; species: number; plants: GrottoPlant[] }
+export interface GrottoSite {
+  x: number; z: number; style: number; species: number; plants: GrottoPlant[]
+  /** Mushrooms and young mushrooms the layout planted here, before any was removed for cutting through another kind (issue 1016). */
+  planned?: number
+  youngPlanned?: number
+}
 
 /** The formation every site is held to at `world.grottos` 2 to 4; at 1 they are mixed. */
 const FORMATION_OF_TREATMENT: Record<number, number> = { 2: 1, 3: 2, 4: 0 }
@@ -113,6 +124,8 @@ export function buildGrottoLayout(
   data: TerrainData, heightAt: (x: number, z: number) => number, slopeAt: (x: number, z: number) => number,
   liquidTop: (x: number, z: number) => number, wet: (x: number, z: number) => boolean,
   treatment: number, seed: number, density: number,
+  /** The plants of higher rank already standing (plantSpace.ts): a mushroom that would cut through one is dropped. */
+  higher?: PlantSpace,
 ): GrottoSite[] {
   const sites: GrottoSite[] = []
   if (!(treatment >= 1) || !hasMarineEcosystem(data)) return sites
@@ -221,7 +234,20 @@ export function buildGrottoLayout(
       const small = 4 + Math.round(2 * r(1))
       for (let i = 0; i < small; i++) { const a = r(30 + i) * Math.PI * 2, d = 5 + 4.5 * r(30 + i, 11); put(x + Math.cos(a) * d, z + Math.sin(a) * d, 0.4 + 0.5 * r(40 + i), 10 + i) }
     }
-    if (plants.length >= 4) sites.push({ x, z, style, species: kind, plants })
+    if (plants.length >= 4) {
+      let young = 0
+      for (const p of plants) if (p.scale < SOLID_SCALE) p.youngRank = young++
+      sites.push({ x, z, style, species: kind, plants, planned: plants.length, youngPlanned: young })
+    }
+  }
+  // Issue 1016: everything above is the layout as it always was, the four-mushroom test included,
+  // so a find never vanishes for losing a cap. Only now is a mushroom that cuts through a plant of
+  // higher rank dropped; its neighbours stay where they are.
+  if (higher?.count) {
+    for (const site of sites) {
+      const build = GROTTO_SPECIES[site.species]
+      site.plants = site.plants.filter(p => higher.mayStand(mushroomStack(site.style, p, data.seed, build.girth, build.tall)))
+    }
   }
   return sites
 }
@@ -835,6 +861,8 @@ export class Grottos implements System {
     this.sites = buildGrottoLayout(
       data, (x, z) => this.sampler.heightAt(x, z), (x, z) => 1 - this.sampler.normalAt(x, z, n).y,
       this.liquidTop, this.wet, treatment, worldGrottoSeed.value, worldGrottoDensity.value,
+      // The canopy at the settled sea this layout is built for: the same sea gives the same mushrooms.
+      canopySpace(data, Number.isFinite(this.seaQ) ? this.seaQ / 10 : seaLevel()),
     )
     if (!this.sites.length) { this.group.visible = false; return }
     this.footprints = new SceneryOccupancy(data.size)
@@ -1265,14 +1293,16 @@ export class Grottos implements System {
         // The young are thinned for a weaker device; the grown, which can be hit, are always drawn.
         let young = 0
         let maxWant = -1
-        const youngShown = Math.round(s.youngTotal * qualityShare)
+        // By the stand as planted, and each young mushroom by its planted place among the young
+        // (issue 1016): removing one never changes which of the others a weaker device draws.
+        const youngShown = Math.round((s.site.youngPlanned ?? s.youngTotal) * qualityShare)
         const plants = s.site.plants
         const offX = x - s.x - camX, offZ = z - s.z - camZ
         const standTall6 = GROTTO_HEIGHT * s.tall * 0.6
         for (let i = 0; i < plants.length; i++) {
           const pl = plants[i]
           let want = -1
-          if (pl.scale >= SOLID_SCALE || young++ < youngShown) {
+          if (pl.scale >= SOLID_SCALE || (pl.youngRank ?? young++) < youngShown) {
             // Distance for its size: a mushroom twice as tall holds each level twice as far.
             const now = s.level[i] < 0 ? -1 : s.level[i]
             if (c) {

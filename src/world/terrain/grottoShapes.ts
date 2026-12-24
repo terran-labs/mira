@@ -82,6 +82,19 @@ export function grottoNeckHeight(style: number, variant: number, seed: number): 
   return proportions(style, variant, seed).neckHeight
 }
 
+/**
+ * How much room a shape takes, at unit scale, from the same seeded proportions it is drawn by
+ * (issue 1016: a cap must not pass through another kind of plant). `capRadius` includes the
+ * widest the rim wanders; `capBottom` is where the cap's underside starts, a little below the neck
+ * where the cap is sunk onto the stalk.
+ */
+export function grottoExtent(style: number, variant: number, seed: number): { stemRadius: number; capRadius: number; capBottom: number; height: number } {
+  const { s, B, V, capR, stemR, neckHeight } = proportions(style, variant, seed)
+  // The rim's radial wander at its outer ring: 0.05 + 0.03 + 0.012 of the radius, times the build's wave.
+  const wander = 0.092 * V.wave * WAVE_BY_STYLE[s]
+  return { stemRadius: stemR, capRadius: capR * (1 + wander), capBottom: neckHeight - (0.06 + 0.5 * B.under) * capR, height: GROTTO_HEIGHT }
+}
+
 export interface GrottoContactProfile {
   foot: V3
   mid: V3

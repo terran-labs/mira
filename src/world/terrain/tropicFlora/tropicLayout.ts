@@ -8,6 +8,7 @@ import { distanceToPolyline } from '../raster'
 import { ROAD_FLAT_HALF } from '../roadConstants'
 import { HeightSampler } from '../sampler'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
+import { PlantSpace, kindProfile, plantStack, type PlantStack } from '../plantSpace'
 import { buildSpaceCrabColonies } from '../SpaceCrabs'
 import { sampleGrid } from '../surface'
 
@@ -43,6 +44,42 @@ export interface TropicFloraLayout {
   coveCount: number
   /** Fraction of eligible island dry-land cells left open as drivable clearings/corridors. */
   openCorridorShare: number
+  /** Canopy trees the layout planted before any was removed for cutting through another kind (issue 1016). */
+  canopyPlanned?: number
+}
+
+/** A canopy tree's room (plantSpace.ts): its trunk, roots and crown by height, as it is drawn. */
+export function tropicCanopyStack(site: TropicCanopySite): PlantStack {
+  const fig = site.kind === 'cathedral-fig'
+  return plantStack(
+    kindProfile(fig ? 'tropic:Cathedral Fig' : 'tropic:Sunscroll Tree Fern'),
+    fig ? 'tropic:fig' : 'tropic:sunscroll',
+    { x: site.x, y: site.y, z: site.z, yaw: site.yaw, girth: site.scale, height: site.scale },
+  )
+}
+
+/**
+ * The canopy trees left standing once no two kinds cut through each other (issue 1016), in their
+ * planted order. Figs are seated first and Sunscrolls after them, each against everything already
+ * in `space` (PLANT_RANK); a tree that clashes is dropped and no other tree moves. `space` is left
+ * holding the survivors, for the kinds that yield to the canopy.
+ */
+export function standingTropicCanopy(
+  canopy: readonly TropicCanopySite[],
+  worldSize: number,
+  space = new PlantSpace(worldSize),
+): TropicCanopySite[] {
+  const stands = new Uint8Array(canopy.length)
+  for (const kind of ['cathedral-fig', 'sunscroll'] as const) {
+    for (let i = 0; i < canopy.length; i++) {
+      if (canopy[i].kind !== kind) continue
+      const stack = tropicCanopyStack(canopy[i])
+      if (!space.mayStand(stack)) continue
+      space.stand(stack)
+      stands[i] = 1
+    }
+  }
+  return canopy.filter((_, i) => stands[i] === 1)
 }
 
 /** Extract a uniform [0, 1) float from the low 16 bits of a hash (safe after right-shifting). */
@@ -66,8 +103,13 @@ export function buildTropicFloraLayout(
   sea = 0,
   seaKind = 1,
   seaFrozen = false,
+  /**
+   * `unfiltered` returns every tree the layout planted, clashes included (the census's "before").
+   * `canopyOnly` skips the lagoon gardens, for a caller that wants the trees alone.
+   */
+  options: { unfiltered?: boolean; canopyOnly?: boolean } = {},
 ): TropicFloraLayout {
-  const empty: TropicFloraLayout = { canopy: [], lagoon: [], coveCount: 0, openCorridorShare: 1 }
+  const empty: TropicFloraLayout = { canopy: [], lagoon: [], coveCount: 0, openCorridorShare: 1, canopyPlanned: 0 }
   if (
     Math.round(data.settings.look) !== ARCHIPELAGO_LOOK ||
     data.settings.dry > 0 ||
@@ -215,6 +257,13 @@ export function buildTropicFloraLayout(
     plantedLandCells++
   }
 
+  // Issue 1016: the layout above is exactly what it always was. Only now are the trees that cut
+  // through another kind dropped, so every survivor stands where it stood.
+  const canopyPlanned = canopy.length
+  const standing = options.unfiltered ? canopy : standingTropicCanopy(canopy, worldSize)
+  const openShare = eligibleLandCells > 0 ? 1 - plantedLandCells / eligibleLandCells : 1
+  if (options.canopyOnly) return { canopy: standing, lagoon: [], coveCount: 0, openCorridorShare: openShare, canopyPlanned }
+
   // ---------------------------------------------------------------------------
   // 2. FLOATING LAGOON FLORA: Tidewheel and Moonfire
   //    Sheltered shallow turquoise coves, clear of surf breaks, spawn pads, and sea caves
@@ -342,8 +391,7 @@ export function buildTropicFloraLayout(
     }
   }
 
-  const openCorridorShare = eligibleLandCells > 0 ? 1 - plantedLandCells / eligibleLandCells : 1
-  return { canopy, lagoon, coveCount, openCorridorShare }
+  return { canopy: standing, lagoon, coveCount, openCorridorShare: openShare, canopyPlanned }
 }
 
 /** Use the same clearance while the tide is moving as when planting the settled shoreline. */
