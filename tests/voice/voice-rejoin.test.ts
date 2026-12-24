@@ -403,6 +403,36 @@ describe('a hidden page stops the microphone', () => {
     c.vc.dispose()
   })
 
+  // The microphone prompt and the connection take a moment, and the page can change in it.
+  it.each([
+    { name: 'hidden while connecting: goes live muted, and opens on return', before: false, during: true },
+    { name: 'shown while connecting: goes live open', before: true, during: false },
+  ])('$name', async ({ before, during }) => {
+    const c = await control()
+    c.vc.attach('alpha')
+    await c.frame()
+    let release!: () => void
+    const held = new Promise<void>(done => { release = done })
+    const enable = FakeSession.prototype.enable
+    FakeSession.prototype.enable = async function (this: FakeSession) { await held; return enable.call(this) }
+    try {
+      hide(before)
+      c.tap()
+      await c.settle()
+      expect(c.live()).toBe(0) // still connecting
+      hide(during)
+      release()
+      for (let i = 0; i < 3; i++) await c.settle()
+    } finally {
+      FakeSession.prototype.enable = enable
+    }
+    expect(c.live()).toBe(1)
+    expect(made.at(-1)!.state.muted).toBe(during)
+    hide(false)
+    expect(made.at(-1)!.state.muted).toBe(false)
+    c.vc.dispose()
+  })
+
   it('leaves a player who had muted still muted after the page returns', async () => {
     const c = await turnedOn()
     c.mute()

@@ -285,6 +285,9 @@ export class VoiceControl {
       this.wanted = true
       this.wantedRoom = this.roomName
       this.liveSince = performance.now()
+      // The page may have been hidden, or come back, while the session was connecting: settle the
+      // microphone now, or it would be open on a hidden page (or stay shut on a visible one).
+      this.applyMute()
       this.endRenewal()
       this.sentMutes = ''
       this.sendMutes()
