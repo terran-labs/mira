@@ -3459,7 +3459,7 @@ export class NetClient implements System {
     }
     const a = msg.actor ? this.nameOf(msg.actor) : ''
     const b = msg.target ? this.nameOf(msg.target) : ''
-    const is = (name: string) => (name === 'You' ? 'are' : 'is')
+    const is = (name: string) => (name === 'You' ? 'are' : 'is'), was = (name: string) => (name === 'You' ? 'were' : 'was')
     switch (msg.event) {
       case 'ram': this.event(`${a} rammed ${b} and ${is(a)} it`); break
       case 'laser': this.event(`${a} tagged ${b} with a beam and ${is(a)} it`); break
@@ -3480,9 +3480,9 @@ export class NetClient implements System {
         if (msg.actor === this.id) this.applyHostBotOverrides()
         break
       }
-      case 'mute': this.event(msg.muted ? `${b} was muted for everyone` : `${b} can be heard again`); break
+      case 'mute': this.event(msg.muted ? `${b} ${was(b)} muted for everyone` : `${b} can be heard again`); break
       case 'eject':
-        this.event(`${b} was ejected from this world`)
+        this.event(`${b} ${was(b)} ejected from this world`)
         // The host's simulation drops that very bot (the room has already lowered the count).
         if (msg.target !== undefined && isBotId(msg.target) && this.isHost) this.bots?.ejectBot?.(msg.target - BOT_ID_BASE)
         break
