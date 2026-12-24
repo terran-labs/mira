@@ -3,9 +3,10 @@ import {
   type BufferGeometry, type Mesh,
 } from 'three/webgpu'
 import { graniteMaterial } from '../graniteBoulders/surface'
-import { weatheredGranite, type GraniteForm } from '../graniteBoulders/weathered'
+import { weatheredGranite } from '../graniteBoulders/weathered'
 import { lavaSurfaceAt } from '../lava'
 import { rng } from '../noise'
+import { terrainSnowHeight } from '../alpineIce'
 import { LOOK_GLACIAL } from '../glacialFields'
 import type { HeightSampler } from '../sampler'
 import { centreline, floorAt, toWorld, type CavernPlacement } from './cavernShape'
@@ -65,88 +66,117 @@ export function dressSpring(c: CavernPlacement, sampler: HeightSampler, volume: 
   const random = rng(c.seed ^ 0x51a776)
   const between = (lo: number, hi: number) => lo + (hi - lo) * random()
   const { jointing, along, across } = survey
-  const form: GraniteForm = jointing < 0.42 ? 6 : jointing < 0.76 ? 7 : 2
-  const large = weatheredGranite(form, 1), distant = weatheredGranite(form, 0)
-  const chips = weatheredGranite(Math.floor(random() * 6) as GraniteForm, 1, 'chip')
+  const ice = data.settings.look === LOOK_GLACIAL
+  const form = jointing < 0.55 ? 6 : 7
+  const large = weatheredGranite(form, 3), distant = weatheredGranite(form, 0)
+  // Granite forms are scaled by their longest radius. Use the actual joint extents for
+  // fallen beds so that thickness is independent of span. Both levels use the same box.
+  large.computeBoundingBox()
+  const centre = large.boundingBox!.getCenter(new Vector3())
+  const size = large.boundingBox!.getSize(new Vector3())
+  for (const geometry of [large, distant]) {
+    geometry.translate(-centre.x, -centre.y, -centre.z)
+    geometry.scale(1 / size.x, 1 / size.y, 1 / size.z)
+  }
+  const chips = weatheredGranite(form === 6 ? 7 : 6, 1, 'chip')
   const round = weatheredGranite(4, 1, true)
   const blocks: Stone[] = [], talus: Stone[] = [], gravel: Stone[] = []
   const up = new Vector3(0, 1, 0)
   const heading = new Quaternion().setFromAxisAngle(up, -Math.atan2(c.dirZ, c.dirX))
   const vertex = new Vector3()
 
-  function seat(list: Stone[], s: number, side: number, offset: number, scale: Vector3, yaw: number) {
+  function seat(list: Stone[], s: number, side: number, offset: number, scale: Vector3, yaw: number, pitch = 0, roll = 0) {
     const block = list === blocks, cobble = list === gravel
-    const tumble = block ? 0.14 : cobble ? 0.06 : 0.32
-    const normal = new Vector3(-along + between(-tumble, tumble), 1,
-      -(cobble ? 0 : across) + between(-tumble, tumble)).normalize()
+    const tumble = block ? 0.045 : cobble ? 0.06 : 0.32
+    const normal = new Vector3(-along - pitch + between(-tumble, tumble), 1,
+      -(cobble ? 0 : across) - side * roll + between(-tumble, tumble)).normalize()
     const q = heading.clone().multiply(new Quaternion().setFromUnitVectors(up, normal))
       .multiply(new Quaternion().setFromAxisAngle(up, yaw))
     const pose = new Matrix4().makeRotationFromQuaternion(q).scale(scale)
     // Bound the whole footprint at BOTH levels. The centreline bends even under the lip.
-    let inner = 0, reach = 0
+    let inner = 0, reach = 0, low = Infinity, high = -Infinity
     for (const geometry of block ? [large, distant] : [cobble ? round : chips]) {
       const attr = geometry.getAttribute('position')
       for (let i = 0; i < attr.count; i++) {
         vertex.fromBufferAttribute(attr, i).applyMatrix4(pose)
+        low = Math.min(low, vertex.y)
+        high = Math.max(high, vertex.y)
         inner = Math.max(inner, side * (vertex.x * c.dirZ - vertex.z * c.dirX))
         reach = Math.max(reach, Math.abs(vertex.x * c.dirX + vertex.z * c.dirZ))
       }
     }
-    let bend = 0
-    for (let u = -reach; u <= reach + 0.1; u += 0.1) bend = Math.max(bend, side * centreline(c, s + u))
-    const t = side * (3.5 + bend + inner + offset)
-    const { x, z } = toWorld(c, s, t, { x: 0, z: 0 })
-    const lx = x - c.centreX, lz = z - c.centreZ
-    const ceiling = floorAt(c, s) + 3.65
-    let ground = Math.max(bankAt(volume.rock, lx, lz, ceiling), bankAt(volume.ground, lx, lz, ceiling))
-    if (!Number.isFinite(ground)) ground = terrainSurfaceAt(data, x, z)
-    if (ground > ceiling) return
-    const water = lavaSurfaceAt(data.lava, x, z, -1e6)
-    if (cobble && water - ground > scale.y * 0.84) return
-    pose.setPosition(lx, ground + scale.y * (block ? 0.08 : 0.13), lz)
-    list.push({ pose, ground, water })
+    // A narrow cut can hide a block inside solid hillside. Follow the trench downhill
+    // until there is floor for its toe. Keep a companion on the same fall.
+    for (let step = 0; step <= (block ? 5 : 0); step++, s -= 1.2) {
+      let bend = 0
+      for (let u = -reach; u <= reach + 0.1; u += 0.1) bend = Math.max(bend, side * centreline(c, s + u))
+      const t = side * (3.5 + bend + inner + offset)
+      const { x, z } = toWorld(c, s, t, { x: 0, z: 0 })
+      const lx = x - c.centreX, lz = z - c.centreZ
+      const ceiling = floorAt(c, s) + 3.65
+      let ground = Math.max(bankAt(volume.rock, lx, lz, ceiling), bankAt(volume.ground, lx, lz, ceiling))
+      if (!Number.isFinite(ground)) ground = terrainSurfaceAt(data, x, z)
+      if (ground > ceiling) continue
+      const water = lavaSurfaceAt(data.lava, x, z, -1e6)
+      const depth = (high - low) * (block ? 0.34 : 0.46)
+      if (cobble && ground - low - depth + high < water) return
+      pose.setPosition(lx, ground - low - depth, lz)
+      list.push({ pose, ground, water })
+      return s
+    }
   }
 
-  // A single fall leaves a large toe against one cheek and a shorter, partly buried
-  // companion overlapping it downstream. The opposite bank sheds at a different joint.
+  // One end of a detached bed digs in. The other rises over the broken toe.
+  // Jointed beds leave thicker, shorter wedges, bedded slopes long tilted sheets.
   const heavy = random() < 0.5 ? 1 : -1
+  const fall = between(0.35, 0.65)
   for (const side of [heavy, -heavy]) {
+    const main = side === heavy
     const slot = side < 0 ? survey.slotLeft : survey.slotRight
-    const toe = Math.min(1.9, (slot - 3.9) * between(0.16, 0.39))
-    const s = c.portal - between(0.7, 4.8)
-    const radius = between(1.75, 2.35) * (side === heavy ? 1 : 0.79)
-    const height = radius * (0.72 + 0.39 * jointing)
-    const yaw = between(-0.46, 0.46)
-    seat(blocks, s, side, toe, new Vector3(radius, height, radius * 0.88), yaw)
-    if (side === heavy) {
-      seat(blocks, s - radius * 1.04, side, toe * 0.85,
-        new Vector3(radius * 0.77, height * 0.62, radius * 0.67), yaw + between(-0.6, 0.6))
+    const toe = Math.max(0, slot - 6.2) * (main ? 0.46 : 0.31)
+    const start = c.portal - (main ? between(3.5, 5.2) : between(1.6, 3.7))
+    const length = (main ? 4.95 : between(3.1, 4.25)) - jointing * 0.46
+    const thickness = between(0.83, 1) + 0.2 * jointing
+    const yaw = side * between(0.1, 0.56) + across
+    const s = seat(blocks, start, side, toe, new Vector3(length, thickness, between(1.9, 2.6)),
+      yaw, main ? -fall : fall * 0.44, main ? 0.34 : 0.68) ?? start
+    if (main) {
+      seat(blocks, s - length * 0.42, side, toe * 0.81,
+        new Vector3(2.85, thickness * 0.78, 1.73), yaw - side * 0.91, 0.14, 0.24)
     }
-    // Chips grade down in size as they fan out of the fall.
-    for (let i = 0; i < 7; i++) {
-      const f = (i + random()) / 7
-      const r = (0.57 - f * 0.43) * between(0.71, 1.1)
-      const alongBank = (i % 3 === 1 ? 1 : -1) * (0.6 + f * 4.9)
-      seat(talus, s + alongBank, side, toe * (1 - f) + random() * (0.4 + f),
-        new Vector3(r, r * between(0.51, 0.88), r * between(0.53, 1)), random() * Math.PI)
+    // A heap at each broken end, with the largest spalls high against the wall.
+    // Leave the rest of the bank bare. Ice has no loose stones on the frozen stream.
+    const count = (main ? 4 : 3) + (ice ? 2 : 0)
+    const base = s - (main ? 2.56 : 1.29)
+    for (let i = 0; i < count; i++) {
+      const f = (i + random()) / count
+      const r = (0.94 - f * 0.72) * between(0.84, 1.13)
+      const at = base + between(-0.74, 0.74) - 1.12 * f
+      seat(talus, at, side, (toe + 0.84) * (1 - f) + random() * 0.36,
+        new Vector3(r, r * between(0.48, 0.83), r * between(0.65, 0.98)),
+        yaw + between(-0.63, 0.63), between(-0.4, 0.24), 0.38)
     }
   }
-
-  // Two bars of water-worn stone. Stay on the margins even where the stream narrows
-  // until the whole wet section belongs to the drive lane.
-  for (let i = 0; i < 9; i++) {
-    const side = i % 2 ? heavy : -heavy
-    const r = between(0.2, 0.56)
-    const s = c.portal - i * 1.32 + between(-0.65, 0.65)
-    seat(gravel, s, side, random() * 0.34, new Vector3(r, r * 0.72, r * 0.8), between(-0.8, 0.8))
+  if (!ice) {
+    for (const side of [heavy, -heavy]) {
+      const bar = c.portal - (side === heavy ? between(6, 10) : between(0, 3))
+      for (const r of [between(0.54, 0.72), between(0.26, 0.42)]) {
+        seat(gravel, bar - 2 * r, side, random() * 0.23, new Vector3(r, r * 0.67, r * 0.76), between(-0.8, 0.8))
+      }
+    }
   }
 
   addBlocks(volume.collider, distant, blocks)
-  const line = data.settings.look === LOOK_GLACIAL ? -1e6
-    : data.settings.snowLine >= 2 ? 1e6 : data.layout.summitHeight * data.settings.snowLine
+  const line = ice ? -1e6 : terrainSnowHeight(data)
   const material = graniteMaterial(true, () => line)
-  large.addEventListener('dispose', () => material.dispose())
+  let owners = 0
   function batch(parent: Mesh, name: string, geo: BufferGeometry, list: Stone[]) {
+    if (!list.length) {
+      geo.dispose()
+      return 0
+    }
+    owners++
+    geo.addEventListener('dispose', () => { if (--owners === 0) material.dispose() })
     const mesh = new InstancedMesh(geo, material, list.length)
     mesh.name = 'spring-dressing-' + name
     const planes = new InstancedBufferAttribute(new Float32Array(list.length * 4), 4)
@@ -159,12 +189,13 @@ export function dressSpring(c: CavernPlacement, sampler: HeightSampler, volume: 
       water.setX(i, stone.water)
     })
     mesh.receiveShadow = true
-    mesh.visible = list.length > 0
     parent.add(mesh)
     return geo.getIndex()!.count / 3 * list.length
   }
-  return {
+  const totals = {
     near: batch(near, 'fall', large, blocks) + batch(near, 'talus', chips, talus) + batch(near, 'cobbles', round, gravel),
     far: batch(far, 'fall-far', distant, blocks),
   }
+  if (!owners) material.dispose()
+  return totals
 }
