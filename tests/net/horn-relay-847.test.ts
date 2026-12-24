@@ -6,9 +6,10 @@
  * into a car alarm for the whole room; and a number that is not a pitch reaching every
  * player's speakers.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { HORN_RELAY_MS, HORNS_PER_MINUTE, Room, type Peer } from '../../server/room'
 import { cleanHornHz, encodeState, HORN_HZ_MAX, HORN_HZ_MIN, PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
+import { NetClient } from '../../src/net/index'
 import { emptyInputLike } from './helpers'
 
 type Heard = Peer & { got: ServerMessage[] }
@@ -84,6 +85,34 @@ describe('a horn in a shared world', () => {
     r.receive(a, state()); clock.now += 5_000
     r.receive(a, horn(392))
     expect(horns(b)).toEqual([])
+  })
+})
+
+/** Bug caught: a player you silenced, or the host silenced, still has the horn to bother you with. */
+describe('a muted player\'s horn', () => {
+  it('is not passed on while the host has them muted, and is again once unmuted', () => {
+    const { r, clock, a, b, c, id } = room()
+    r.receive(a, JSON.stringify({ type: 'mute', id: id(b), muted: true }))
+    r.receive(b, horn(392))
+    expect(horns(a)).toEqual([])
+    expect(horns(c)).toEqual([])
+    r.receive(a, JSON.stringify({ type: 'mute', id: id(b), muted: false }))
+    clock.now += HORN_RELAY_MS
+    r.receive(b, state()); r.receive(b, horn(392))
+    expect(horns(a)).toHaveLength(1)
+  })
+
+  it('is not played to a player who muted them, and is to one who did not', () => {
+    const remoteHorn = vi.fn(), muted = new Set<number>()
+    const client = Object.assign(Object.create(NetClient.prototype), {
+      id: 1, chat: { muted }, ctx: { audio: { remoteHorn } },
+      remotes: new Map([[2, { vehicle: { object: { position: { x: 5, y: 0, z: 0 } } } }]]),
+    }) as { onMessage(msg: unknown): void }
+    client.onMessage({ type: 'horn', from: 2, hz: 392 })
+    expect(remoteHorn).toHaveBeenCalledTimes(1)
+    muted.add(2)
+    client.onMessage({ type: 'horn', from: 2, hz: 392 })
+    expect(remoteHorn).toHaveBeenCalledTimes(1)
   })
 })
 

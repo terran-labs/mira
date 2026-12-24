@@ -148,7 +148,7 @@ export class BaseHumVoice {
     if (mix.vent !== this.lastVent) { this.vent.gain.setTargetAtTime(mix.vent, now, 0.35); this.lastVent = mix.vent }
     if (mix.cutoff !== this.lastCutoff) { this.filter.frequency.setTargetAtTime(clampAudioHz(this.context, mix.cutoff, 1), now, 0.3); this.lastCutoff = mix.cutoff }
     if (mix.ring !== this.lastRing) { this.ring.gain.setTargetAtTime(mix.ring, now, 0.3); this.lastRing = mix.ring }
-    if (mix.pan !== this.lastPan) { this.pan.pan.setTargetAtTime(mix.pan, now, 0.2); this.lastPan = mix.pan }
+    if (!(Math.abs(mix.pan - this.lastPan) <= 1e-3)) { this.pan.pan.setTargetAtTime(mix.pan, now, 0.2); this.lastPan = mix.pan }
     this.plug.step(mix.gain, now)
     return mix
   }

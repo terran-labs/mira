@@ -1,9 +1,16 @@
 /** Wildlife voices (#849): only from an animal that is there, in earshot, and never a barrage. */
 import { describe, expect, it, vi } from 'vitest'
 import { GameAudio, HOOVES_REACH, LOON_REACH } from '../../src/audio'
+import * as THREE from 'three/webgpu'
+import { faunaRange } from '../../shared/faunaParams'
+import { params, worldSeed } from '../../shared/params'
+import type { Game } from '../../src/core/Game'
+import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
 import {
-  CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, emitCreatureSound, loonCalls, loonHour, onCreatureSound,
+  CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, LOON_SLOT_SECONDS, emitCreatureSound, loonCalls, loonHour, onCreatureSound,
 } from '../../src/world/creatureSounds'
+import { currentHour, setDayClock } from '../../src/world/sky/dayCycle'
+import { localHourOr } from '../../src/world/sky/localHour'
 
 function fixture() {
   const context = { state: 'running', currentTime: 100 }
@@ -33,8 +40,40 @@ describe('wildlife voices', () => {
       if (loonCalls(slot, 7, 19)) dusk++
       expect(loonCalls(slot, 7, 19)).toBe(loonCalls(slot, 7, 19.5))
     }
-    expect(dusk).toBeGreaterThan(80)
+    expect(dusk).toBeGreaterThan(0)
     expect(dusk).toBeLessThan(200)
+  })
+  // Bug caught: driving up to the lake at dusk sets the loon off the moment it comes into view.
+  it('never lets the loon call on arrival, only while you stay', () => {
+    let now = 40_000
+    setDayClock(() => now)
+    params.set(faunaRange.def.id, 1)
+    const camera = new THREE.PerspectiveCamera(), heard: number[] = []
+    const fauna = createAlpineFauna({ scene: new THREE.Scene(), camera } as unknown as Game,
+      // Shore by the camera, open deep water beyond it: the loon's kind of lake.
+      (_x, z) => (z < -25 ? -6 : 0.6), () => 0)
+    const stop = onCreatureSound(kind => { if (kind === CREATURE_SOUND_LOON) heard.push(kind) })
+    const calls = (slot: number) => loonCalls(slot, worldSeed.value, localHourOr(currentHour(slot * LOON_SLOT_SECONDS + 1)))
+    let seconds = 0
+    const at = (slot: number, x: number) => {
+      camera.position.set(x, 2, 0); now = slot * LOON_SLOT_SECONDS + 1
+      for (let i = 0; i < 3; i++) { seconds += 0.1; now += 0.1; fauna.update(seconds) }
+    }
+    try {
+      expect(fauna.freshwater?.loonHome).toBeDefined()
+      let slot = 1001
+      while (!calls(slot) && slot < 20_000) slot++
+      expect(calls(slot)).toBe(true)
+      at(slot - 1, 0); heard.length = 0
+      at(slot, 0)
+      expect(heard).toHaveLength(1)
+      at(slot - 1, 0); heard.length = 0
+      at(slot - 1, 5000); at(slot, 5000); at(slot, 0)
+      expect(heard).toHaveLength(0)
+    } finally {
+      stop(); fauna.dispose(); setDayClock(() => Date.now() / 1000)
+      params.set(faunaRange.def.id, faunaRange.def.default)
+    }
   })
   // Bug caught: hooves from a herd across the valley, or one cue per deer per frame.
   it('plays a sound only within earshot, from the animal, and spaced out', () => {

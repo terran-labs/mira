@@ -736,6 +736,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     const reach = faunaRange.value
     if (!(reach > 0)) group.visible = false
     if (!group.visible) {
+      // Coming back counts as arriving: the loon's first slot in view is skipped again.
+      loonSlot = Number.NaN
       if (!frozen) {
         for (const actor of actors) { actor.quietSince = undefined; hideShield(actor) }
         for (const deer of herd) hideShield(deer)

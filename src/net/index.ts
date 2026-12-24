@@ -3095,8 +3095,9 @@ export class NetClient implements System {
         if (msg.from !== this.id && this.players.has(msg.from) && !this.botGear.has(msg.from)) this.remoteCharges.apply(msg.from, msg.c)
         break
       case 'horn': {
-        // Heard from where their vehicle is drawn here. One we cannot see is one we cannot hear.
-        const at = msg.from !== this.id ? this.remotes.get(msg.from)?.vehicle.object.position : undefined
+        // Heard from where their vehicle is drawn here. One we cannot see is one we cannot hear,
+        // and a player we muted is muted here too.
+        const at = msg.from !== this.id && !this.chat.muted.has(msg.from) ? this.remotes.get(msg.from)?.vehicle.object.position : undefined
         const hz = cleanHornHz(msg.hz)
         if (at && hz !== null) { try { this.ctx.audio?.remoteHorn?.(at, hz) } catch { /* audio without a horn */ } }
         break
