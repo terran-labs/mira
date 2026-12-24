@@ -59,8 +59,8 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx, root) => {
   const legs = [false,true].flatMap(front => sides.map(d => {
     const thigh = sculpt(ctx,root,'upper leg',(s,t) => {
       const r = front ? .027 : .039
-      s.loft([[-.021,0,0,.009],[.005,0,0,r],[.04,0,0,r*.89],[.08,0,0,.014]],
-        dune,{rings:[9,5,3][t],steps:t ? 1 : 2})
+      const bulge = t === 2 ? [[.02,0,0,r]] : [[.005,0,0,r],[.04,0,0,r*.89]]
+      s.loft([[-.021,0,0,.009],...bulge,[.08,0,0,.014]],dune,{rings:[9,5,3][t],steps:t ? 1 : 2})
     })
     const shin = sculpt(ctx,root,'sock',(s,t) => {
       s.tube([[0,.007,0,.014],[0,-.034,0,.012],[.002,-.066,0,.009],[.011,-.076,0,.01]],
@@ -101,7 +101,8 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx, root) => {
         shin.rotation.z = step*4 + (front ? .19 : -.24) + (front ? .18*dig : 0)
         const footHeight = .025*lift*(run+(front ? dig : 0))
         const offset = Math.sin(shin.rotation.z)
-        const pad = offset > 0 ? .005 : .029
+        // Rock onto the heel as the toes lift during a digging stroke.
+        const pad = offset > 0 ? .005 - .01*offset : .029
         shin.scale.y = Math.max(.22,(kneeY+pad*offset-footHeight)/(.089*Math.cos(shin.rotation.z)))
       }
       let x = -.128-.015*c, h = y-.018*sit, z = .006*c
