@@ -115,7 +115,7 @@ export interface HarbourAudit {
 }
 export const harbourAudit: { current: HarbourAudit | null } = { current: null }
 
-/** Full checks spent on each size, counting only poses that already stand clear. */
+/** Best-scored poses checked in full at each size. */
 const FULL_CHECKS = 240
 
 /**
@@ -144,12 +144,6 @@ export function fitHarbourSite(
     const roads = core.primitives.filter(p => p.kind === 'ramp')
     const toes = roads.map(p => p.points[0])
     const raised = roads.flatMap(p => p.points.filter(q => q[1] > 7))
-    // Points just past both edges of the crescent, where a vehicle that comes off it lands.
-    const ring = core.primitives.find(p => p.kind === 'dome')!.x
-    const beside = raised.flatMap(([u, , v]) => {
-      const l = Math.hypot(u - ring, v), off = roads[0].halfWidth + FALL - STEP
-      return [-1, 1].map(side => [u + (u - ring) / l * off * side, v + v / l * off * side])
-    })
     // Domes stand inside their decks, and the court is held dry below.
     const over: SpaceBasePlan = { ...core, primitives: core.primitives.filter(p =>
       p.kind !== 'dome' && p.kind !== 'plinth') }
@@ -179,21 +173,12 @@ export function fitHarbourSite(
           // On a real beach most of the crescent stands in water.
           if (score > 100) { refuse('bed under the road too deep or too high'); continue }
           if (wet < raised.length * minWet) { refuse('too little water under the road'); continue }
-          // Try first the poses whose lagoon is shallow and gently shelving past the road's edges.
-          let trapped = 0
-          for (let i = 0; i < beside.length; i++) {
-            const [u, , v] = raised[i >> 1]
-            const bed = height(beside[i][0], beside[i][1])
-            const climb = Math.abs(Math.max(bed, -FLOAT) - Math.max(height(u, v), -FLOAT))
-            if (bed < -HARBOUR_MAX_DEPTH || climb > (roads[0].halfWidth + FALL - STEP) * MAX_DRIVABLE_RAMP_TAN) trapped++
-          }
-          sites.push({ x, z, yaw, score: score - 20 * wet / raised.length + 10 * trapped })
+          sites.push({ x, z, yaw, score: score - 20 * wet / raised.length })
         }
       }
     }
     sites.sort((a, b) => a.score - b.score)
-    let checks = 0
-    for (const { x, z, yaw } of sites) {
+    for (const { x, z, yaw } of audit ? sites : sites.slice(0, FULL_CHECKS)) {
       const c = Math.cos(yaw), s = Math.sin(yaw)
       const world = (u: number, v: number): [number, number] => [x + u * c + v * s, z - u * s + v * c]
       // Level the court just proud of the beach, whatever small dune the sample stood on.
@@ -205,7 +190,6 @@ export function fitHarbourSite(
         return bed > 1 || deckY > OVER_WATER_Y && bed > -HARBOUR_MAX_DEPTH
       })
       if (!standing) { refuse('a deck, bridge or lane over deep, low or claimed ground'); continue }
-      if (++checks > FULL_CHECKS && !audit) break
       const before = audit && { ...gradeRefusals }
       const placed = planDistrictSite(sampler, core, base => base, x, z, y, yaw, HARBOUR_PAD_RADIUS, dry, true)
       if (!placed?.grade.lanes.length) {
