@@ -11,8 +11,9 @@
  * data, so both loads use the same eye, target and hour:
  *  - beach: on the sand at the waterline nearest the pad, eye at buggy height (1.6 m), looking
  *    along the shore so the wet edge crosses the frame.
- *  - cliff: the steepest ground between 3 and 60 m up, seen from 14 m downhill at buggy height.
- *  - jungle: level ground more than 8 m up nearest the pad, eye at buggy height, looking down
+ *  - cliff: a face near 45 degrees between 2 and 30 m up, seen from 12 m downhill at buggy
+ *    height.
+ *  - jungle: level ground more than 8 m up, 45 m or more from the pad, eye at buggy height, looking down
  *    at the floor 9 m ahead.
  *  - wide: 70 m over the pad, facing the highest ground.
  *
@@ -104,15 +105,20 @@ const helpers = () => {
       return { eye: new V(ex, h(ex, ez) + EYE, ez), look: new V(lx, Math.max(h(lx, lz), 0) + 0.2, lz), fov: 62, at }
     },
     cliff() {
-      const at = search(4, (x, z, y) => (y < 3 || y > 60 ? null : -slopeAt(x, z) + near(x, z) * 0.0004))
+      // A face near 45 degrees, low enough to carry shore rock. The steepest ground on the island
+      // is the rim of a cave mouth (seed 7: slope 7.7), and from below that is the inside of a hole.
+      const at = search(4, (x, z, y) => {
+        const sl = slopeAt(x, z)
+        return y < 2 || y > 30 || sl < 0.6 || sl > 2 ? null : Math.abs(sl - 1.1) + y * 0.01 + near(x, z) * 0.0004
+      })
       if (!at) return window.poses.wide()
       const [gx, gz] = grad(at.x, at.z), l = Math.hypot(gx, gz) || 1
-      const ex = at.x - (gx / l) * 14, ez = at.z - (gz / l) * 14
+      const ex = at.x - (gx / l) * 12, ez = at.z - (gz / l) * 12
       // Over the sea when downhill of the face is water: buggy height above the surface.
       return { eye: new V(ex, Math.max(h(ex, ez), 0) + EYE, ez), look: new V(at.x, at.y + 1.5, at.z), fov: 60, at: { ...at, slope: slopeAt(at.x, at.z) } }
     },
     jungle() {
-      const at = search(4, (x, z, y) => (y < 8 || slopeAt(x, z) > 0.1 || near(x, z) < 25 ? null : near(x, z)))
+      const at = search(4, (x, z, y) => (y < 8 || slopeAt(x, z) > 0.1 || near(x, z) < 45 ? null : near(x, z)))
       if (!at) return window.poses.wide()
       const l = Math.hypot(summit.x - at.x, summit.z - at.z) || 1
       const dx = (summit.x - at.x) / l, dz = (summit.z - at.z) / l
