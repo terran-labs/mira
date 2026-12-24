@@ -86,8 +86,9 @@ export function glaciatedTuning(s: RangeSettings) {
     // range was a green plain with a few horns stood on it. A quarter is a range with shelves.)
     alpShare: 0.5 - 0.2 * rock,
     cirque: 0.25 + 0.65 * rock,
-    // And the valley's walls stand taller.
-    trough: 40 + 60 * rock,
+    // And the valley's walls stand taller: 70 to 130 m. Under about 95 m a wall 150 m off is hidden
+    // by the trees round the pad, on the planet the game draws.
+    trough: 70 + 60 * rock,
   }
 }
 

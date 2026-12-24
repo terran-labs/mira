@@ -180,6 +180,26 @@ export const GEOMORPH = {
   /** How far (m) the wall may stand over the alp's inner edge; the shelf behind it is then that much higher than the ramps arrive. */
   troughOver: 0,
   /**
+   * The valley wall at its own height (0: no taller than the alp behind it, as above). The game
+   * draws the world as a planet 770 m in radius (world/curve.ts), and on it a wall is seen over the
+   * trees only if it stands about 95 m within 150 m of the eye: measured from the pad of seed
+   * 349433 along sight lines over that planet, the alp-high wall (20 to 46 m, and the summits
+   * behind it 400 m off) showed rock on 0 of 72 bearings, where the ground that ships shows it on
+   * 28. So the wall stands `trough` metres whatever the alp's width allows, held only to this share
+   * of the massif's width, and the shelf lies on top of it: a hanging alp.
+   */
+  troughShare: 0,
+  /**
+   * With troughShare: the way onto that shelf. A side valley (a gate) climbs at rampGrade for its
+   * whole length and ends in a bowl; the shelf round the bowl stands no higher than the bowl's
+   * floor plus this grade (tangent) times the distance from it. So from the head of each side
+   * valley the shelf climbs away along the range at a grade a Buggy holds, and the wall at the
+   * valley's edge, a gate's length from the bowl, keeps its height. 0: no bowl, the shelf is level.
+   */
+  shelfGrade: 0,
+  /** Where the wall's foot stands in from the range's edge, metres, before its bays and buttresses move it. */
+  troughFoot: 16,
+  /**
    * The gap noise: its cells across the world (gaps lie along its zero lines, so fewer cells is
    * fewer gaps, further apart) and the share of fine noise that frays them. A gap a Buggy climbs
    * needs a floor several cells wide; with troughRamp that sets the width, this sets how many,
@@ -300,7 +320,7 @@ export const GLACIATED = {
   // is over the limit everywhere but its centre line. Half as many gap lines, each wide enough to
   // carry a floor; from the pad of seed 349433 the south is then an open valley rising to peaks
   // where it was a wall with no sky over it.
-  troughRamp: 0.1,
+  troughRamp: 0.03,
   troughGapCells: 2,
   troughGapFine: 0.1,
   // And one side valley beside every pad, whatever the noise did (see padGate).
@@ -308,6 +328,13 @@ export const GLACIATED = {
   keepGates: 6,
   arete: 0.3,
   trough: 70,
+  // A hanging alp: the wall at its own height at the valley's edge, the side valleys climbing to
+  // bowls the shelf rises away from. From the pad of seed 349433, along sight lines over the round
+  // planet, rock over the trees on 0 of 72 bearings became 17 with the walls alone.
+  troughShare: 0.45,
+  shelfGrade: 0.14,
+  rampGrade: 0.15,
+  troughFoot: 10,
   troughLedge: 8,
   troughSpur: 26,
   screeTalus: 0.7,
@@ -1384,6 +1411,11 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       }
     }
     for (const g of gates) sideValleys.push({ ...g, halfWidth: T.padGateWidth })
+    const tallWall = T.trough > 0 && T.troughShare > 0
+    // Each gate's bowl: where its floor ends, and how high it has climbed by then.
+    const bowls = tallWall && T.shelfGrade > 0 && T.rampGrade > 0
+      ? gates.map(g => ({ x: g.x + g.ux * g.length, z: g.z + g.uz * g.length, top: T.rampGrade * g.length }))
+      : []
     for (let j = 0; j < fineN; j++) {
       const zN = (j * fineCell) / size
       for (let i = 0; i < fineN; i++) {
@@ -1429,12 +1461,38 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         if (T.alpWide > 0 && t3 * wHere > T.alpWide) t3 = T.alpWide / wHere
         let alp = T.alpGrade * t3 * wHere
         if (alp > T.alpMax) alp = T.alpMax
+        // The hanging alp's height here: the wall's own, by the massif's width, and round a side
+        // valley's bowl no higher than the shelf can climb from it.
+        let highPlain = 0
+        if (tallWall) {
+          highPlain = T.trough * (0.8 + 0.4 * tall)
+          const most = T.troughShare * wHere
+          if (highPlain > most) highPlain = most
+          const px = i * fineCell - size / 2, pz = j * fineCell - size / 2
+          for (const b of bowls) {
+            let dx = px - b.x, dz = pz - b.z
+            dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size)
+            const cap = b.top + T.shelfGrade * Math.hypot(dx, dz)
+            if (cap < highPlain) highPlain = cap
+          }
+        }
         // A ramp reaches the same shelf at its own, gentler grade: further in, through the gap.
         const gapHere = T.trough > 0 && T.rampGrade > 0 ? 1 - walled : 0
         if (gapHere > 0) {
-          let deep = alp / (T.rampGrade * wHere)
-          if (deep > 0.85) deep = 0.85
-          if (deep > t3) t3 += (deep - t3) * gapHere
+          if (tallWall) {
+            // It climbs for as long as the massif lets it, to the shelf's height if it can.
+            let top = T.rampGrade * 0.85 * wHere
+            if (top > highPlain) top = highPlain
+            if (top > alp) {
+              const deep = top / (T.rampGrade * wHere)
+              if (deep > t3) t3 += (deep - t3) * gapHere
+              alp += (top - alp) * gapHere
+            }
+          } else {
+            let deep = alp / (T.rampGrade * wHere)
+            if (deep > 0.85) deep = 0.85
+            if (deep > t3) t3 += (deep - t3) * gapHere
+          }
         }
         // Up the alp two ways, mixed by where on the range it is: an even ramp, or a footslope, a
         // steep bank and a shelf above it. Past its inner edge it goes on rising, gently.
@@ -1461,13 +1519,13 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
             // is the same shelf a gap's ramp arrives at: drive up a gap, turn along the range, and
             // you are on the lip of the wall. (Taller than that, measured: a wall nothing climbs,
             // and a lip corrugated by its own buttresses, 0.3 percent of the high ground reached.)
-            let high = T.trough * (0.8 + 0.4 * tall)
-            if (high > alp + T.troughOver) high = alp + T.troughOver
+            let high = tallWall ? highPlain : T.trough * (0.8 + 0.4 * tall)
+            if (!tallWall && high > alp + T.troughOver) high = alp + T.troughOver
             // A massif too narrow to carry a wall has none: under about 20 m it was a grey band
             // painted round a grass hump, rock showing with no relief under it.
             const stands = smoothstep(12, 22, high)
             if (high < 6) high = 6
-            const foot = 16 + 16 * bay - 14 * rib
+            const foot = T.troughFoot * (1 + bay - 0.875 * rib)
             const up = (t * wHere - foot) * T.troughGrade / high
             const s = up <= 0 ? 0 : up >= 1 ? 1 : up
             const wall = high * s
