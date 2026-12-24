@@ -1,5 +1,6 @@
 /** Glacial polar bears (#1012, #1065). One standing skin from rump to muzzle and down to four soles. */
 import * as THREE from 'three/webgpu'
+import type { Gaze } from '../gaze'
 import type { CreatureMember, LegSpec } from '../plan'
 import type { CreatureGround, CreaturePose } from '../pose'
 import { padTurn, solveLimb, type CreatureRig } from '../rig'
@@ -21,6 +22,7 @@ export interface BearLook {
   alert: number
   /** Where the attentive head turns, radians from straight ahead. */
   turn: number
+  gaze?: Gaze
   /** Lying easy, chin toward its paws, 0 to 1. */
   rest: number
   /** How fast it is going against its cruise, 0 to 1, and strides walked. */
@@ -390,7 +392,9 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
     const watch = (time: number) => Math.tanh(2.65 * Math.sin(time * .39 + .57 * Math.sin(time * .64) + quirk))
     const lookTo = Math.max(-2.24, Math.min(2.24, finite(look.turn)))
     const idle = (1 - alert) * (1 - pace) * (1 - sniff) * (w.stand + w.sit)
-    const yaw = far ? 0 : (alert * lookTo + .31 * idle * watch(t - .1)) * (1 - w.roll) - .32 * inspect
+    const follow = (part: keyof Gaze, lag: number) => far ? 0 :
+      (alert * (look.gaze?.[part] ?? lookTo) + .31 * idle * watch(t - lag)) * (1 - w.roll) - .32 * inspect
+    const yaw = follow('head', .1)
 
     // Lower the body, not its root. The shadow and feet stay in the terrain frame.
     trunk.position.y = hipHeight - belly * lying - (cub ? .374 : .452) * w.sit
@@ -403,7 +407,7 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
       .085 * w.sit - .083 * sniff + .011 * pace * Math.sin(2 * cycle))
     chest.position.copy(breast)
     chest.position.y += .006 * breath - .038 * sniff - .024 * lying
-    chest.rotation.set(-.037 * step + .13 * Math.sin(roll), .053 * step + .096 * yaw,
+    chest.rotation.set(-.037 * step + .13 * Math.sin(roll), .053 * step + .096 * follow('chest', .46),
       -.16 * sniff + .08 * bounce - .05 * w.sit)
     for (const [i, limb] of limbs.entries()) {
       if (!limb.blade) continue
@@ -425,7 +429,7 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
     const lift = .26 * alert + .16 * play + bob + .011 * breath
     const neckPitch = lift * w.stand - 1.26 * sniff - .45 * w.sit - .47 * w.rest - .36 * w.fish
       + .27 * w.slide - .53 * w.roll - .37 * inspect
-    neck.spread(.68 * yaw, neckPitch, .11 * play * Math.sin(2.3 * t))
+    neck.spread(.68 * follow('neck', .25), neckPitch, .11 * play * Math.sin(2.3 * t))
     placeOf(chest, root, point, turn)
     angles.set(.17 * play * Math.sin(t * 2.3) + .16 * w.roll * Math.sin(1.7 * t),
       yaw + .078 * sniff * Math.sin(t * 1.4), .53 * lift - .89 * sniff - .07 * w.sit
@@ -443,7 +447,7 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
     else flag.spread(0, 0)
     const blink = smooth(Math.cos(t * 1.24 + .18 * Math.sin(t * .7) + quirk), .992, .99992)
     lids.position.y = .04 - .044 * (near ? Math.max(blink, .9 * w.rest) : 0)
-    gaze.position.x = .117 + (far ? 0 : .004 * (watch(t) - watch(t - .14)))
+    gaze.position.z = -.004 * Math.tanh(3 * (follow('eyes', 0) - yaw))
     jaw.rotation.z = near ? -.025 * sniff * Math.max(0, Math.sin(t * 5)) - .07 * play : 0
     for (const [i, ear] of ears.entries()) {
       const flick = Math.max(0, Math.cos(t * 1.6 + 2.4 * i + quirk)) ** 42
