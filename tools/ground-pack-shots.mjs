@@ -93,14 +93,17 @@ const helpers = soilMin => {
   const roadAt = (x, z) => d.roadDist[Math.round((z + d.size / 2) / d.cell) * d.resolution + Math.round((x + d.size / 2) / d.cell)] ?? 0
   /** Natural ground: off every road's shoulder and every pad's collar. */
   const wild = (x, z) => roadAt(x, z) > 22 && d.layout.spawns.every(q => Math.hypot(x - q.x, z - q.z) > 40)
-  /** Whether a tree stands within `gap` metres of the line from one point to another. `d.trees` holds five numbers a tree, x and z first. */
-  const treeBetween = (ax, az, bx, bz, gap) => {
+  /** Every trunk as x, z, the metres its crown needs and how fast that widens along the view: `d.trees` holds five numbers a tree, x and z first, and the Tropic keeps its great trees apart. */
+  const trunks = []
+  for (let i = 0; i < d.trees.length; i += 5) trunks.push([d.trees[i], d.trees[i + 1], 7, 0])
+  for (const t of s.terrain.tropicFlora?.layout?.canopy ?? []) trunks.push([t.x, t.z, 11 * t.scale, 0.3])
+  /** Whether a tree's crown reaches the line from one point to another. */
+  const treeBetween = (ax, az, bx, bz) => {
     const lx = bx - ax, lz = bz - az, ll = lx * lx + lz * lz || 1
-    for (let i = 0; i < d.trees.length; i += 5) {
-      const t = Math.max(0, Math.min(1, ((d.trees[i] - ax) * lx + (d.trees[i + 1] - az) * lz) / ll))
-      if (Math.hypot(ax + lx * t - d.trees[i], az + lz * t - d.trees[i + 1]) < gap) return true
-    }
-    return false
+    return trunks.some(([x, z, gap, widen]) => {
+      const t = Math.max(0, Math.min(1, ((x - ax) * lx + (z - az) * lz) / ll))
+      return Math.hypot(ax + lx * t - x, az + lz * t - z) < gap + widen * t * Math.sqrt(ll)
+    })
   }
   let summit = { x: 0, z: 0, y: -1e9 }
   for (let x = -half; x <= half; x += 16) for (let z = -half; z <= half; z += 16) { const y = h(x, z); if (y > summit.y) summit = { x, y, z } }
@@ -121,7 +124,7 @@ const helpers = soilMin => {
       const ex = at.x - ux * away, ez = at.z - uz * away, ey = Math.max(h(ex, ez), 0) + EYE + 0.6
       let clear = Math.max(h(ex, ez), 0) < at.y
       for (let t = 0.1; t < 0.85 && clear; t += 0.08) clear = h(ex + (at.x - ex) * t, ez + (at.z - ez) * t) < ey + (at.y + 1 - ey) * t
-      if (clear && !treeBetween(ex, ez, at.x, at.z, 7)) return new V(ex, ey, ez)
+      if (clear && !treeBetween(ex, ez, at.x, at.z)) return new V(ex, ey, ez)
     }
     return null
   }
@@ -156,7 +159,7 @@ const helpers = soilMin => {
       const lx = at.x + ((summit.x - at.x) / l) * 6, lz = at.z + ((summit.z - at.z) / l) * 6
       return { eye: new V(at.x, at.y + EYE, at.z), look: new V(lx, h(lx, lz) + 0.1, lz), fov: 62, at }
     },
-    slope: () => face(0.35, 1.0, 4, 40),
+    slope: () => face(0.35, 1.0, 4, 40) ?? face(0.35, 1.0, 4, 26),
     rock: () => face(1.43, 4, 20, 12) ?? face(1.43, 4, 8, 12),
     wide() {
       const l = Math.hypot(summit.x - pad.x, summit.z - pad.z) || 1
