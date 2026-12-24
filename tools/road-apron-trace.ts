@@ -20,13 +20,18 @@
  *     the same for the summit place: the point is where the roads pass put it and the reach is
  *     its disc, so the pass after which cells move is the one that left it out of level.
  *
+ * The check reads the hillside over a roofed cavern, not the cavern floor the height grid holds
+ * there (roadEnds.ts, roofedGround). So after the passes the tool says of the nearest and the
+ * largest move of each pass whether that cell lies under a cavern's roof: a move that does is a
+ * tunnel under a hill and no pit, and the placer's check should not have turned on it.
+ *
  * Roads that arrive are always on (the check only exists with them). It runs the core pass list
  * (defaultPasses), which is what every kind builds from today. A report, not a check.
  */
 import { params } from '../shared/params'
 import { applyPlanet } from '../src/world/planets'
 import { defaultPasses, generateTerrain, SEA_LEVEL, type TerrainData } from '../src/world/terrain/generate'
-import { CLIMB_DEG, pocketFlood, STEEP_DEG } from '../src/world/terrain/roadEnds'
+import { CLIMB_DEG, pocketFlood, roofedGround, STEEP_DEG, underCavernRoof } from '../src/world/terrain/roadEnds'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1] }
@@ -42,6 +47,7 @@ applyPlanet(kind, seed, { nameSeed: 0, fresh: true })
 for (const [id, value] of sets) params.set(id, value)
 
 let last: Float32Array | null = null
+const movedCells: { after: string; which: string; x: number; z: number; by: number }[] = []
 const rows: Record<string, string | number>[] = []
 function probe(name: string, data: TerrainData): void {
   if (summit) {
@@ -56,6 +62,7 @@ function probe(name: string, data: TerrainData): void {
   const j0 = Math.max(0, Math.floor((at[1] - reach + half) / c)), j1 = Math.min(n - 1, Math.ceil((at[1] + reach + half) / c))
   let low = Infinity, high = -Infinity
   let cells = 0, sum = 0, moved = 0, most = 0, mostAt = '', lowered = 0, raised = 0, nearest = Infinity, nearestAt = ''
+  let mostCell: { x: number; z: number } | null = null, nearestCell: { x: number; z: number; by: number } | null = null
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
     const x = i * c - half, z = j * c - half
     const off = Math.hypot(x - at[0], z - at[1])
@@ -70,9 +77,9 @@ function probe(name: string, data: TerrainData): void {
     if (Math.abs(d) > 0.25) {
       moved++
       if (d < 0) lowered++; else raised++
-      if (off < nearest) { nearest = off; nearestAt = `${Math.round(off)} m off at x ${Math.round(x)} z ${Math.round(z)} (${d.toFixed(1)} m)` }
+      if (off < nearest) { nearest = off; nearestCell = { x, z, by: d }; nearestAt = `${Math.round(off)} m off at x ${Math.round(x)} z ${Math.round(z)} (${d.toFixed(1)} m)` }
     }
-    if (Math.abs(d) > Math.abs(most)) { most = d; mostAt = `x ${Math.round(x)} z ${Math.round(z)}` }
+    if (Math.abs(d) > Math.abs(most)) { most = d; mostCell = { x, z }; mostAt = `x ${Math.round(x)} z ${Math.round(z)}` }
   }
   // The placer's check on the strip nearest the point, on the ground as it stands now.
   let verdict = 'no strip yet'
@@ -92,6 +99,8 @@ function probe(name: string, data: TerrainData): void {
     after: name, meanHeight: +(sum / Math.max(1, cells)).toFixed(2), reliefM: +(high - low).toFixed(2), cellsMovedOver25cm: moved, lowered, raised,
     largestMoveM: +most.toFixed(2), largestAt: mostAt, nearestMove: nearestAt, placerCheck: verdict,
   })
+  if (moved && mostCell) movedCells.push({ after: name, which: 'largest move', ...(mostCell as { x: number; z: number }), by: most })
+  if (nearestCell) movedCells.push({ after: name, which: 'nearest move', ...(nearestCell as { x: number; z: number; by: number }) })
   last = heights.slice()
 }
 
@@ -104,3 +113,23 @@ const holes = [...(world.caves ?? []).map(c => ({ what: 'cave', x: c.x, z: c.z }
   .filter(h => h.metresOff <= reach).sort((p, q) => p.metresOff - q.metresOff)
 console.log(holes.length ? 'Caves and caverns within reach (their mouths; a cavern also carves its passages):' : 'No cave or cavern mouth within reach.')
 if (holes.length) console.table(holes)
+// Is each move a real hole, or a cavern's floor under its roof?
+const roofed = roofedGround(world)
+const n = world.resolution, half = world.size / 2
+const verdicts = movedCells.map(cell => {
+  const k = Math.round((cell.z + half) / world.cell) * n + Math.round((cell.x + half) / world.cell)
+  const inWindow = (world.caverns ?? []).filter(c => c.ground.nx > 0).find(c => {
+    const i = Math.round((cell.x + half) / world.cell) - c.ground.ix0, j = Math.round((cell.z + half) / world.cell) - c.ground.iz0
+    return i >= 0 && j >= 0 && i < c.ground.nx && j < c.ground.nz
+  })
+  return {
+    after: cell.after, which: cell.which, x: Math.round(cell.x), z: Math.round(cell.z), movedM: +cell.by.toFixed(1),
+    inCavernWindow: inWindow ? `yes, mouth x ${Math.round(inWindow.x)} z ${Math.round(inWindow.z)}${inWindow.through ? ', a through tunnel' : ''}` : 'no',
+    underRoof: inWindow ? underCavernRoof(inWindow, cell.x, cell.z) : false,
+    gridNow: +world.heights[k].toFixed(1), hillsideKept: roofed && roofed[k] === roofed[k] ? +roofed[k].toFixed(1) : 'none',
+  }
+})
+if (verdicts.length) {
+  console.log('Each pass\'s largest and nearest move: under a cavern roof (the flood reads hillsideKept there) or a real change to the ground:')
+  console.table(verdicts)
+}

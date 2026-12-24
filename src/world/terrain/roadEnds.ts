@@ -31,7 +31,15 @@
  *                 every wheeled vehicle, so a walled dead end is a box canyon on any reading.
  *
  * The flood stops counting at FLOOD_CAP, so an open end costs a few thousand cells.
+ *
+ * Under a cavern the height grid holds the cavern's floor, not the hill: the carve lowers the
+ * grid under the whole chamber or tunnel and keeps the hillside as the placement's `ground`, which
+ * the roof is built from (caves/cavernLayout.ts, carveCavern). A tunnel through a 108 m massif is
+ * a 108 m slot in the grid and a mountain to a driver. The flood reads the kept hillside there
+ * (`roofedGround`), or it calls a strip beside a tunnelled massif walled by a pit that is not
+ * there (Alpine seed 894493, 24 December 2026).
  */
+import { toLocal, type CavernPlacement } from './caves/cavernShape'
 import { rimRadius, SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
 import { ROAD_FLAT_HALF } from './roadConstants'
 import type { Road } from './roads'
@@ -131,6 +139,39 @@ function places(data: TerrainData): Place[] {
 }
 
 /**
+ * Whether a cell of a cavern's kept ground lies under its roof: along the tunnel between its
+ * portals (or behind its one portal). In front of a portal the cut is open to the sky and the
+ * grid is the ground.
+ */
+const local = { s: 0, t: 0 }
+export function underCavernRoof(c: CavernPlacement, x: number, z: number): boolean {
+  toLocal(c, x, z, local)
+  return local.s >= c.portal && (c.exitPortal === undefined || local.s <= c.exitPortal)
+}
+
+/**
+ * The hillside over every roofed cavern cell, by grid index, where it stands above the carved
+ * grid; NaN elsewhere. Null on a world with no carved cavern (and before the caverns pass).
+ */
+export function roofedGround(data: TerrainData): Float32Array | null {
+  const n = data.resolution, c = data.cell, half = data.size / 2
+  let kept: Float32Array | null = null
+  for (const cavern of data.caverns ?? []) {
+    const g = cavern.ground
+    if (!g || g.nx === 0) continue
+    for (let jz = 0; jz < g.nz; jz++) for (let jx = 0; jx < g.nx; jx++) {
+      const before = g.heights[jz * g.nx + jx], k = (g.iz0 + jz) * n + g.ix0 + jx
+      // Half a metre: the shallow ring round a pit is the hill's own skin, not a roof.
+      if (before - data.heights[k] < 0.5) continue
+      if (!underCavernRoof(cavern, (g.ix0 + jx) * c - half, (g.iz0 + jz) * c - half)) continue
+      kept ??= new Float32Array(n * n).fill(NaN)
+      if (!(kept[k] >= before)) kept[k] = before
+    }
+  }
+  return kept
+}
+
+/**
  * The flood the classifier judges a road end by, set up once for a world so that it can be asked
  * about many ends (the classifier's own, and a ramp's run-in before the ramp is placed).
  * `seaLevel` is the height of the world's sea of water or lava, or null on a world without one.
@@ -138,7 +179,12 @@ function places(data: TerrainData): Place[] {
 export function pocketFlood(data: TerrainData, seaLevel: number | null) {
   const n = data.resolution, m = n - 1, h = data.heights, c = data.cell, half = data.size / 2
   const wrap = (i: number) => ((i % m) + m) % m
-  const at = (i: number, j: number) => h[wrap(j) * n + wrap(i)]
+  // Read live from the grid (the ramp placer grades and restores it between floods), except
+  // under a cavern's roof, where the ground is the hillside the cavern kept.
+  const roofed = roofedGround(data)
+  const at = roofed
+    ? (i: number, j: number) => { const k = wrap(j) * n + wrap(i), y = roofed[k]; return y === y ? y : h[k] }
+    : (i: number, j: number) => h[wrap(j) * n + wrap(i)]
   const wrapD = (d: number) => d - data.size * Math.round(d / data.size)
   const named = places(data)
   const basins = named.filter(p => p.name === 'shore')
