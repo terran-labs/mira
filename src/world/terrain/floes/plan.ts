@@ -56,7 +56,7 @@ export interface FloePlan {
   count: number
   /** The world tile's side, metres: coordinates are on the tile and wrap. */
   size: number
-  /** The sea level the plan was made for. */
+  /** The sea level the floes ride: the one the plan was made for, then kept live by the game (mount.ts). */
   sea: number
   homeX: Float64Array
   homeZ: Float64Array

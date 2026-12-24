@@ -12,6 +12,7 @@ import {
 } from '../../../../shared/seaFloeParams'
 import type { Game, System } from '../../../core/Game'
 import { waterTime } from '../../water/seaWaves'
+import { seaLevel } from '../../seaLevel'
 import { seaLeadRevision } from '../seaIce'
 import { LEAD_KIND, leadEdgeAt, leadOpenAt, type LeadPlan } from '../seaLeads'
 import { HeightSampler } from '../sampler'
@@ -116,6 +117,9 @@ export function mountFloes(game: Game, hooks: FloeGameHooks): System & { floes: 
       plan = leads ? planWorldFloes(leads, hooks.seed(), data ? narwhalWater(data, leads) : null) : emptyFloePlan()
       revision++
     }
+    // The slabs ride the sea as it is now. While the level glides the lead plan keeps its old water
+    // (it is planned again once the sea settles), so the height is taken live, never from the plan's making.
+    if (plan.count) plan.sea = seaLevel()
     const t = `${seaFloeTipAtRim.value}|${seaFloeTipSmall.value}|${seaFloeRefMass.value}|${seaFloePeriod.value}|${seaFloeDamping.value}|${worldGravity.value}|${seaFloeMassShare.value}`
     if (t !== tuned) { tuned = t; revision++ }
     return revision
