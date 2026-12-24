@@ -158,7 +158,7 @@ export const GLACIATED = {
   strataCells: 3,
   detail: 0.1,
   sharpen: 0.2,
-  gullyDepth: 0.1,
+  gullyDepth: 0.025,
 } as const
 
 type Tuning = { -readonly [K in keyof typeof GEOMORPH]: (typeof GEOMORPH)[K] extends readonly number[] ? readonly number[] : number }
