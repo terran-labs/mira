@@ -321,10 +321,9 @@ export const GLACIATED = {
   crag: 1,
   cragFrom: 0.3,
   massLevel: 0.5,
-  // Measured from the pad of seed 349433 over the round planet: at 180 m and 1.1 radians rock over
-  // the trees on 22 of 72 bearings; at 200 and 1.3, 28 (the ground that ships: 28), the south and
-  // west both faces 190 m tall within 400 m.
-  homePeak: 200,
+  // Their radius. At 200 a horn's crest stood 300 to 350 m from the pad and 11 degrees up, under
+  // the trees; at 150 it is nearer and its top stands 18 to 20 degrees up (seed 349433).
+  homePeak: 150,
   // Four home mountains, not two: a pair a radian either side of the way out and a pair behind the
   // pad at 2.1. Two alone filled two compass quarters, and rock stood in three of four directions
   // from the pad on 3 of the 12 census seeds; with four it does on 6 of 12, which is what today's
@@ -333,7 +332,7 @@ export const GLACIATED = {
   // percent of the ground without a road on all 12.
   homeSpread: 1.0,
   homeBack: 2.1,
-  hornCurve: 1.6,
+  hornCurve: 1.1,
   homeWall: 360,
   valeGrade: 0.05,
   peakSteep: 0.7,
@@ -1380,8 +1379,23 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         for (let t = 0; t < turns.length; t++) for (let side = -1; side <= 1; side += 2) {
           const id = p * 4 + t * 2 + (side + 1) / 2
           const u1 = hash2(id, 1, hSeed) / 4294967296, u2 = hash2(id, 2, hSeed) / 4294967296
-          const a = out + side * (turns[t] + 0.2 * (u1 - 0.5))
           const r = T.homePeak * (t === 0 ? 1 : T.homeBackSize) * (0.9 + 0.25 * u2)
+          // The back pair stands as far round toward the meadow as the meadow lets a whole mountain
+          // stand: the kept disc's meadow is left open whatever is stamped on it, and at a fixed
+          // turn the meadow cut these two down to slivers (seed 349433: nothing to the north at all).
+          let turn = turns[t] + 0.2 * (u1 - 0.5)
+          if (t > 0) for (; turn > T.homeSpread + 0.5; turn -= 0.05) {
+            const a = out + side * turn
+            const cx = pad.x + Math.cos(a) * (clear + r), cz = pad.z + Math.sin(a) * (clear + r)
+            let whole = true
+            for (const o of options.keep ?? []) {
+              let dx = cx - o.x, dz = cz - o.z
+              dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size)
+              if (Math.hypot(dx, dz) < o.radius + 80 + 0.6 * r) whole = false
+            }
+            if (whole) break
+          }
+          const a = out + side * turn
           if (t === 0 && r > longest) longest = r
           stamp(pad.x + Math.cos(a) * (clear + r), pad.z + Math.sin(a) * (clear + r), r, 1, 0.3)
         }
@@ -1854,6 +1868,12 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           if (w > 0) {
             let d = T.crag * (excess[k] - cragMid[k]) * w
             if (d < 0) d *= 0.5
+            // On a horn a tower is a tooth on the crest, not a needle: uncapped, the crag field's
+            // towers stood 60 m tall and 12 m wide on its face (pictured from the pad).
+            if (horn > 0) {
+              const most = (0.18 + 0.82 * (1 - horn)) * y
+              if (d > most) d = most
+            }
             if (y + d > T.summit) d = y < T.summit ? T.summit - y : 0
             y += d < -0.3 * y ? -0.3 * y : d
           }
