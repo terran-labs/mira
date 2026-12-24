@@ -164,7 +164,7 @@ describe('voice earshot', () => {
     expect(b.hears).toEqual([a.id])
   })
 
-  it('a listener flipping its own range cannot do it either, and a repeated range costs no budget', async () => {
+  it('a listener flipping its own range cannot do it either', async () => {
     const f = fixture()
     const [a, b] = [f.join(), f.join()]
     await f.speak(a); await f.speak(b)
@@ -176,11 +176,18 @@ describe('voice earshot', () => {
     const MAX = voiceRange.def.max ?? 1600
     for (let i = 0; i < 12; i++) { f.send(b, { type: 'voice-range', m: i % 2 ? MAX : RANGE }); f.place(a, BEYOND); await f.settle([a, b]) }
     expect(calls() - before).toBeLessThanOrEqual(2 * Math.ceil(12 * (VOICE_EARSHOT_SWEEP_MS + 1) / VOICE_EARSHOT_DWELL_MS) + 2)
-    // Far more repeats of one value than the voice budget holds, then a real change: it still lands.
-    f.pass(VOICE_EARSHOT_DWELL_MS); f.send(b, { type: 'voice-range', m: MAX }); f.place(a, BEYOND)
+  })
+
+  it('a repeated range costs no voice budget, so a real change after many repeats still lands', async () => {
+    const f = fixture()
+    const [a, b] = [f.join(), f.join()]
+    await f.speak(a); await f.speak(b)
+    f.place(b, 0); f.place(a, BEYOND)
     await f.settle([a, b])
-    for (let i = 0; i < 200; i++) f.send(b, { type: 'voice-range', m: MAX })
-    f.send(b, { type: 'voice-range', m: RANGE }); f.place(a, BEYOND)
+    expect(b.hears).toEqual([a.id])
+    // Far more repeats of the range the room already holds than the voice budget has tokens.
+    for (let i = 0; i < 200; i++) f.send(b, { type: 'voice-range', m: voiceRange.def.max ?? 1600 })
+    f.send(b, { type: 'voice-range', m: RANGE })
     await f.settle([a, b])
     expect(b.hears).toEqual([])
   })
@@ -234,6 +241,9 @@ describe('voice earshot', () => {
     expect(b.hears).toEqual([a.id])
 
     f.send(b, { type: 'voice-range', m: -5_000 }) // clamps to the narrowest, never below
+    await f.settle([a, b])
+    expect(b.hears).toEqual([]) // at the narrowest range the far speaker falls away
+    f.pass(VOICE_EARSHOT_DWELL_MS) // and comes back once near, after the dwell
     f.place(b, INSIDE)
     await f.settle([a, b])
     expect(b.hears).toEqual([a.id])
