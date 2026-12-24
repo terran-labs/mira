@@ -77,7 +77,7 @@ export const BENCH_TRAVERSES = {
    * A hollow this far under its averaged ground (m) bars a tread: the search reads the averaged ground and a
    * gully narrower than the blur looked level to it, then the floor could not cross it inside maxFill.
    */
-  routeDip: 1000,
+  routeDip: 3,
   routeSteep: 2,
   /**
    * A turn's cost, per metre of the move and per unit of (1 - cos) of its angle to the move before. On an even
