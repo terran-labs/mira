@@ -61,23 +61,30 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
     const { alert, pace, stride } = look
     const rest = look.rest * (1 - alert), play = (look.play ?? 0) * (1 - pace)
     const dip = look.feed * (1 - alert)
-    const walk = !look.gait || look.gait.duty > .5
+    const gait = look.gait
+    const walk = !gait || gait.duty > .5
     const phase = 2 * Math.PI * stride
     const sway = near ? pace * Math.sin(phase + .49) * (walk ? 1 : .36) : 0
     const nod = pace * (.042 * Math.sin(phase * 2 - .6) - (walk ? .068 : .145))
     const bow = fawn ? play * Math.max(0, Math.sin(3.6 * t)) ** 6 : 0
     const breath = near ? Math.sin(t * (fawn ? 2.42 : 1.65) + .31 * Math.sin(t * .51)) : 0
+    // Stop the glance behind the shoulder before a rear bearing wraps through pi.
+    const turn = THREE.MathUtils.clamp(look.turn, -1.12, 1.12) *
+      (1 - smooth(Math.abs(look.turn), 2.25, Math.PI))
     const lookAt = (lag: number) => far ? 0 : (1 - dip) * (
-      (1 - alert) * (1 - pace) * glance(t - lag) + smooth(alert, lag, 1) * look.turn)
+      (1 - alert) * (1 - pace) * glance(t - lag) + smooth(alert, lag, 1) * turn)
     const carry = .16 * alert - .26 * rest + .08 * play + nod - .17 * bow + .012 * breath
 
     pelvis.position.z = -.013 * sway
     pelvis.rotation.set(.035 * sway, -.043 * sway, .025 * bow - .019 * dip)
     loin.rotation.set(-.03 * sway, .045 * sway, -.041 * dip + .007 * pace * Math.sin(2 * phase))
     chest.rotation.set(-.04 * sway, .041 * sway + .14 * lookAt(.32), -.106 * dip - .064 * bow)
-    chest.scale.z = 1 + .012 * breath
-    for (const { blade } of limbs) {
-      if (blade) blade.rotation.z = .095 * pace * Math.sin(phase - .38) * Math.sign(blade.position.z)
+    for (let i = 0; i < limbs.length; i++) {
+      const { blade } = limbs[i]
+      // The hoof is ahead on touchdown, below the shoulder halfway through
+      // stance and behind at lift. Each blade follows its own leg.
+      if (blade) blade.rotation.z = gait ? .105 * pace *
+        Math.sin(2 * Math.PI * (gait.phases[i] + .5 * gait.duty - stride)) : 0
     }
 
     // The poll turns back against the neck as the muzzle nears the ground.
@@ -102,8 +109,12 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
     jaw.rotation.set(.024 * bite * Math.cos(chew), .021 * bite * Math.sin(chew),
       -.022 * bite * (1 + Math.sin(chew)) + .024 * swallow)
     const blink = near ? smooth(Math.cos(1.21 * t + .34 * Math.sin(.62 * t)), .987, .9998) : 0
-    lids.rotation.z = -.83 * blink - .16 * rest
-    gaze.rotation.set(0, .032 * lookAt(0), near ? -angles.z * .77 : 0)
+    // Leave the globe whole. Unfold the lid from its upper edge, with the
+    // dark lower margin travelling over the eye to meet the lower rim.
+    const close = blink + (1 - blink) * .16 * rest
+    lids.scale.y = 1 + 2.2 * close
+    lids.position.y = -.005 - .026 * (lids.scale.y - 1)
+    gaze.rotation.set(0, .032 * lookAt(0), near ? -.32 * angles.z : 0)
     for (const [i, ear] of ears.entries()) {
       const listen = Math.max(0, Math.sin(.86 * t + 2.9 * i)) ** 8
       const flick = Math.max(0, Math.cos(1.82 * t + 2.7 * i + .45 * Math.sin(t))) ** 34

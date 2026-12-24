@@ -12,29 +12,54 @@ const cream = color(0xe6d4b7), ivory = color(0xf8ebd1), chocolate = color(0x4931
 const ash = color(0x776250), dark = color(0x271c19), black = color(0x110f10)
 const pollX = .666, pollY = 1.35
 
-function deerLeg(ctx: Coat, body: Sculpt, socket: Socket, back: Hold, spec: LegSpec,
-  limb: DeerSkeleton['limbs'][number], coat: THREE.Color) {
-  const { upper, lower, cannon, foot, blade } = limb
-  const { fore, footX: x, footZ: z, hipX, hipY, ankle } = spec
+// The same field covers both sides of a socket. The back keeps the midline,
+// while the outer skin follows the blade and arm or the sweep of the thigh.
+function pelt(back: Hold, legs: readonly LegSpec[], limbs: DeerSkeleton['limbs']): Hold {
   const { root } = back
-  const elbow = V(0, 0), wrist = V(0, 0), down = V(0, -1)
+  const down = V(0, -1)
+  const holds = legs.map(({ footX, hipX, hipY, ankle }, i) => {
+    const { upper, lower, cannon, foot, blade } = limbs[i]
+    const elbow = V(0,0), wrist = V(0,0)
+    placeOf(lower, root, elbow)
+    placeOf(cannon, root, wrist)
+    return strand(root, blade ?? upper, [
+      { bone: upper, at: V(hipX, hipY - .06), way: down, soft: .147 },
+      { bone: lower, at: elbow, way: down, soft: .126 },
+      { bone: cannon, at: wrist, way: down, soft: .088 },
+      { bone: foot, at: V(footX, ankle), way: down, soft: .05 },
+    ])
+  })
+  return {
+    root, bones: [...new Set([...back.bones, ...holds.flatMap(h => h.bones)])],
+    weigh(p, amount, shares) {
+      const fore = p.x > 0
+      const i = legs.findIndex(l => l.fore === fore && l.hipZ * p.z > 0)
+      if (i < 0) return back.weigh(p,amount,shares)
+      const x = legs[i].hipX + (fore ? -.067 : .064)
+      const breadth = 1 - smooth(Math.abs(x-p.x), .04, .302)
+      const side = smooth(Math.abs(p.z), 0, .126)
+      const flank = side * breadth * (1 - smooth(p.y, .63, fore ? 1.058 : 1.034))
+      const leg = (1 - smooth(p.y, .52, .786)) * smooth(Math.abs(p.z), 0, .066)
+      const share = leg + (1-leg)*flank
+      if (share < 1) back.weigh(p,amount*(1-share),shares)
+      if (share > 0) holds[i].weigh(p,amount*share,shares)
+    },
+  }
+}
+
+function deerLeg(ctx: Coat, body: Sculpt, socket: Socket, root: THREE.Group, spec: LegSpec,
+  limb: DeerSkeleton['limbs'][number], coat: THREE.Color) {
+  const { lower, cannon, foot } = limb
+  const { fore, footX: x, footZ: z, ankle } = spec
+  const elbow = V(0,0), wrist = V(0,0)
   placeOf(lower, root, elbow)
   placeOf(cannon, root, wrist)
-  const support = blade ? strand(root, back, [
-    { bone: blade, at: V(hipX, hipY + .04), way: down, soft: .16 },
-  ]) : back
-  const leg = strand(root, support, [
-    { bone: upper, at: V(hipX, hipY - .052), way: down, soft: .162 },
-    { bone: lower, at: elbow, way: down, soft: .126 },
-    { bone: cannon, at: wrist, way: down, soft: .068 },
-    { bone: foot, at: V(x, ankle), way: down, soft: .038 },
-  ])
   // Taper through the elbow or stifle. Level rings and a broad transfer to
   // the lower bone keep the leading edge from folding over like a cuff.
   const e = elbow.y, w = wrist.y, dx = x - elbow.x, k = fore ? 1 : 1.14
-  body.over(leg).limb(socket, [
-    [elbow.x + .53*dx,e+.096,.75*z,.12*k,.083],
-    [elbow.x + .39*dx,e+.061,.79*z,.108*k,.078],
+  body.limb(socket, [
+    [elbow.x + .53*dx,e+.117,.83*z,.127*k,.077],
+    [elbow.x + .39*dx,e+.069,.83*z,.11*k,.076],
     [elbow.x + .29*dx,e+.026,.82*z,.094*k,.07],
     [elbow.x + .24*dx,e-.008,.85*z,.083*k,.064],
     [elbow.x + .24*dx,e-.046,.87*z,.074*k,.057],
@@ -47,6 +72,9 @@ function deerLeg(ctx: Coat, body: Sculpt, socket: Socket, back: Hold, spec: LegS
     [x,ankle,z,.026,.024], [x+.009,.039,z,.022,.019],
   ], (p,h,f) => {
     const inside = smooth(-Math.sign(z)*f, .1, .96)
+    // The outside rises onto the haunch. The inside meets the lower rim
+    // beneath the belly instead of doubling back through it.
+    p.y += (.049 - .134*inside) * smooth(p.y, e-.061, e+.117)
     const sock = mix(ash, dark, .34 + .27*h)
     return mix(mix(coat, cream, .56*inside), sock, 1-smooth(p.y, .09, .58))
   }, { rings: 9, nearRings: 12, steps: 2, fixedUp: [1,0,0] })
@@ -64,18 +92,18 @@ function hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly LegS
   const { pelvis, loin, chest, base, middle, upper, head, tail, tip } = b
   const forward = V(1,0)
   const back = strand(root, pelvis, [
-    { bone: loin, at: V(-.195,.86), way: forward, soft: .191 },
+    { bone: loin, at: V(-.195,.86), way: forward, soft: .23 },
     { bone: chest, at: V(.066,.88), way: forward, soft: .205 },
     { bone: base, at: V(.34,.964), way: V(.85,.72), soft: .244 },
     { bone: middle, at: V(.408,1.105), way: V(.71,.94), soft: .156 },
-    { bone: upper, at: V(.501,1.21), way: V(.84,.66), soft: .131 },
-    { bone: head, at: V(.595,1.30), way: V(1,.34), soft: .091 },
+    { bone: upper, at: V(.501,1.21), way: V(.84,.66), soft: .17 },
+    { bone: head, at: V(.595,1.30), way: V(1,.34), soft: .15 },
   ])
-  const body = new Sculpt(ctx, root, 'Mule deer', false, back)
+  const body = new Sculpt(ctx, root, 'Mule deer', false, pelt(back,legs,b.limbs))
   const sockets = legs.map(({ fore, hipX, hipZ }) => {
     const s = Math.sign(hipZ)
     return { at: V(hipX + (fore ? -.067 : .064), .727, .131*s),
-      way: V(0, -.79, .61*s), along: fore ? .148 : .16, across: .137 }
+      way: V(0, -.79, .61*s), along: fore ? .143 : .152, across: .112 }
   })
   const trunk = [
     [-.553,.864,0,.04,.044],[-.533,.871,0,.111,.108],[-.481,.865,0,.161,.147],
@@ -101,10 +129,10 @@ function hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly LegS
     const face = mix(brow, dark, .86*(1-smooth(eye,.18,.94)))
     return mix(face,ash,.58*smooth(x,.785,.925))
   }, { rings: 21, nearRings: 30, steps: 3, fixedUp: [0,1,0], sockets })
-  legs.forEach((spec,i) => deerLeg(ctx, body, sockets[i], back, spec, b.limbs[i], coat))
+  legs.forEach((spec,i) => deerLeg(ctx, body, sockets[i], root, spec, b.limbs[i], coat))
   body.finish(true)
   const flag = new Sculpt(ctx, tail, 'Black-tipped flag', false, strand(root,pelvis,[
-    { bone: tail, at: V(-.514,.939), way: V(-1,-.28), soft: .042 },
+    { bone: tail, at: V(-.514,.939), way: V(-1,-.28), soft: .086 },
     { bone: tip, at: V(-.56,.86), way: V(-.16,-1), soft: .061 },
   ]))
   flag.loft([[.027,-.007,0,.021],[-.026,-.019,0,.033],[-.05,-.077,0,.031],
@@ -135,7 +163,7 @@ function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color) 
   const rack = new Sculpt(ctx, head, 'Forked rack', false, bone)
   const snout = new Sculpt(ctx, head, 'Muzzle', true, bone)
   const lower = new Sculpt(ctx, head, 'Jaw', false, strand(root,head,[
-    { bone: jaw, at: V(.748,1.261), way: V(.46,-1), soft: .053 },
+    { bone: jaw, at: V(.748,1.261), way: V(.46,-1), soft: .081 },
   ]))
   lower.loft([[.017,-.061,0,.031,.05],[.076,-.095,0,.037,.057],[.16,-.135,0,.029,.043],
     [.228,-.149,0,.019,.037],[.266,-.14,0,.011,.026]],
@@ -144,9 +172,7 @@ function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color) 
     [.27,-.112,0,.024,.042],[.281,-.12,0,.013,.032],[.284,-.127,0,.005,.019]],
   (p,h) => mix(black,ash,.19*(1+h)), {rings: 10, steps: 1})
   const eyes = new Sculpt(ctx, gaze, 'Cinnamon eyes', true, fixed(root,gaze))
-  const eyelids = new Sculpt(ctx, lids, 'Upper lids', false, strand(root,head,[
-    { bone: lids, at: V(.733,1.365), way: V(0,-1), soft: .024 },
-  ]))
+  const eyelids = new Sculpt(ctx, lids, 'Upper lids', false, fixed(root,lids))
   for (const [i,s] of sides.entries()) {
     forkedAntler(rack,s,.955+.09*ctx.random())
     snout.tube([[.245,-.113,s*.042,.001],[.26,-.103,s*.044,.006],
@@ -158,12 +184,12 @@ function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color) 
     eyes.loft([[-.028,0,s*.092,.004,.004],[-.013,.002,s*.094,.015,.012],
       [.004,.001,s*.093,.017,.014],[.018,-.002,s*.09,.013,.011],[.028,-.006,s*.084,.002,.003]],
     (p,h) => mix(black,chocolate,.92*smooth(Math.abs(p.y),.003,.011)),{rings:10,steps:2})
-    eyelids.loft([[-.029,.007,s*.095,.002,.003],[-.013,.016,s*.102,.005,.006],
-      [.006,.017,s*.102,.005,.007],[.021,.009,s*.097,.005,.006],[.03,-.005,s*.083,.001,.002]],
-    (p,h) => mix(dark,coat,smooth(h,-.1,1)), {rings:6,steps:1,near:true})
+    eyelids.loft([[-.032,.017,s*.094,.005,.005],[-.015,.018,s*.103,.008,.009],
+      [.004,.018,s*.104,.008,.009],[.019,.017,s*.098,.008,.009],[.032,.015,s*.086,.005,.006]],
+    (p,h) => mix(dark,coat,smooth(h,-1,-.43)), {rings:6,steps:1,near:true,fixedUp:[0,1,0]})
     const pivot = ears[i]
     const ear = new Sculpt(ctx,pivot,'Listening ear',false,strand(root, head, [
-      { bone: pivot, at: V(.60,1.414,s*.072), way: V(-.22,.9,s), soft: .052 },
+      { bone: pivot, at: V(.60,1.414,s*.072), way: V(-.22,.9,s), soft: .11 },
     ]))
     ear.loft([[0,0,0,.016,.015],[-.018,.043,s*.042,.024,.031],
       [-.038,.096,s*.092,.032,.054],[-.049,.148,s*.148,.029,.056],

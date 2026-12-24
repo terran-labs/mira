@@ -92,7 +92,7 @@ try {
       settlePose(member, land, at)
       applyCreaturePose(rig, member, at)
       animate(2.7, { feed: +(label === 'Grazing' || drink), drink: +drink, waterY: lake.position.y,
-        alert: +back, turn: 2.4, rest: 0, pace: +(stride || folded), stride: .27, gait: stride ? species.fast : undefined })
+        alert: +back, turn: 2.4, rest: 0, pace: +(stride || folded), stride: stride ? 0 : .27, gait: stride ? species.fast : undefined })
       applyCreatureLegs(rig, member, at)
       batch.sync()
       camera.position.set(slope ? 3.95 : back ? -1.5 : .49, back ? 2.96 : 1.23, slope ? 1.5 : 4)
