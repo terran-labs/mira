@@ -234,10 +234,21 @@ const LEVEL_NAMES = ['Minimal', 'Low', 'Medium', 'High', 'Cinematic', 'Ultra']
 export function describeAutoProbe(output, exitCode) {
   const clean = stripAnsi(output), found = /^auto steps (\{.*\})\s*$/m.exec(clean)
   if (!found || !/^AUTO PASS: finished$/m.test(clean)) return `Auto in play on a phone, report only: did not finish (exit ${exitCode})`
-  const { start, steps } = JSON.parse(found[1])
-  if (!start.webgpu) return 'Auto in play on a phone, report only: LOOK AT THIS: the run fell back to WebGL 2, so it says nothing about WebGPU'
-  const crossed = steps.some((s) => s.to !== s.from)
-  if (!start.auto || start.pinned || !crossed) return 'Auto in play on a phone, report only: LOOK AT THIS: Auto never changed the level, so this proves nothing'
+  const { start, steps, refused, errors, webgpuAtEnd } = JSON.parse(found[1])
+  // What the run did not do. The heat steps cross levels by themselves, so each forced step is asked for by name.
+  const took = (act, from, to) => steps.some((s) => s.act === act && s.from === from && s.to === to)
+  const undrawn = steps.filter((s) => !(s.frames > 0)).length
+  const missing = [
+    start.webgpu && webgpuAtEnd ? '' : 'the run fell back to WebGL 2',
+    start.mobile ? '' : 'the page did not run the phone profile',
+    start.auto && !start.pinned ? '' : 'Auto was off',
+    start.level === 4 ? '' : `it started at ${LEVEL_NAMES[start.level]}, not Cinematic`,
+    took('down', 4, 3) ? '' : 'Cinematic to High was never taken',
+    took('up', 3, 4) ? '' : `High to Cinematic was never taken${refused.includes(4) ? ', the game refused it' : ''}`,
+    ...['hot', 'very hot'].map((act) => steps.some((s) => s.act === act && s.to < s.from) ? '' : `the ${act} step changed no level`),
+    undrawn ? `${undrawn} of ${steps.length} steps drew no frame` : '',
+    errors.length ? `page errors: ${errors.join(' | ')}` : '',
+  ].filter(Boolean)
   const name = (s) => {
     const heat = s.act.includes('hot') ? `${s.act}: ` : ''
     return heat + (s.from === s.to ? `${s.kind} ${s.act} inside ${LEVEL_NAMES[s.to]}` : `${LEVEL_NAMES[s.from]} to ${LEVEL_NAMES[s.to]}`)
@@ -245,10 +256,11 @@ export function describeAutoProbe(output, exitCode) {
   const seen = steps.filter((s) => s.built.length || s.cover), quiet = steps.length - seen.length
   const gaps = [...steps].sort((a, b) => b.gapMs - a.gapMs).slice(0, 3)
   return [
+    ...(missing.length ? [`Auto in play on a phone, report only: LOOK AT THIS: the run is not complete, so what it did not build proves little: ${missing.join('; ')}`] : []),
     `Auto in play on a phone, report only: ${seen.length ? `LOOK AT THIS: ${seen.length} of ${steps.length} steps built a shader in view or raised a cover` : `${steps.length} steps, nothing built in view, no cover`}`,
     ...seen.map((s) => `  ${name(s)} | built ${s.built.join(', ') || 'nothing'} | cover ${s.cover ? 'yes' : 'no'}`),
     ...(seen.length && quiet ? [`  ${quiet} other ${quiet === 1 ? 'step' : 'steps'} | built nothing | cover no`] : []),
-    `  Longest frame gaps, which depend on machine load: ${gaps.map((s) => `${name(s)} ${s.gapMs} ms`).join(', ')}`,
+    ...(gaps.length ? [`  Longest frame gaps, which depend on machine load: ${gaps.map((s) => `${name(s)} ${s.gapMs} ms`).join(', ')}`] : []),
   ].join('\n')
 }
 

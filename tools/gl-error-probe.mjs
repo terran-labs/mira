@@ -27,6 +27,9 @@ const fromLobby = process.argv[5] === 'from-lobby'
 // The world(s) probed: Alpine unless MIRA_PROBE_PLANET names one or a comma-separated list
 // (e.g. archipelago,volcanic shares one serveStable + Chromium launch, #706).
 const planets = (process.env.MIRA_PROBE_PLANET || 'alpine').split(',').map((s) => s.trim()).filter(Boolean)
+// The whole run is bounded: a page that stops answering must not hold a release or a heavy slot.
+const LIMIT_MIN = process.env.MIRA_PROBE_AUTO ? 4 : 40
+setTimeout(() => { console.log(`GL ERROR PROBE: gave up after ${LIMIT_MIN} minutes`); process.exit(2) }, LIMIT_MIN * 60 * 1000).unref()
 let failed = false
 const app = await serveStable({ dir, port: 0 })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
@@ -199,6 +202,8 @@ async function autoPass() {
     viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
     userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 11 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36',
   })
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
   // Saved settings, not ?gfx=: a level in the address is pinned, and Auto then never crosses a level.
   await page.addInitScript(() => {
     localStorage.setItem('mira.quality.v2', JSON.stringify({ level: 4, auto: true, pinned: false, overrides: {} }))
@@ -222,28 +227,37 @@ async function autoPass() {
     game.quality.governor.sample = () => null
   })
   await page.waitForTimeout(3000)
-  const start = await page.evaluate(() => { const g = window.mira.game.quality.governor; return { level: g.level, auto: g.auto, pinned: g.levelPinned, webgpu: !!window.mira.game.renderer.backend.device } })
+  const start = await page.evaluate(() => { const g = window.mira.game.quality.governor; return { level: g.level, auto: g.auto, pinned: g.levelPinned, mobile: g.mobile, webgpu: !!window.mira.game.renderer.backend.device } })
   const steps = []
+  /** The levels a climb was asked for and the game would not take in play. */
+  const refused = []
   const step = async (act, settleMs) => {
     const took = await page.evaluate(async (act) => {
-      const q = window.mira.game.quality, g = q.governor, from = g.level
-      window.__step = { built: [], cover: false }; window.__gap = 0
+      const { game } = window.mira, q = game.quality, g = q.governor, from = g.level, frames = game.frames
+      window.__gap = 0
       if (act === 'hot' || act === 'very hot') window.dispatchEvent(new CustomEvent('mira:thermal', { detail: { status: act === 'hot' ? 3 : 4 } }))
       else {
         const up = act === 'up' ? g.climbTarget() : null
         // Auto climbs a level in play only when that level is prepared; it is not asked to here either.
-        if (act === 'up' && (!up || (up.level !== from && !(g.canClimbVisible?.(up.level) ?? true)))) return null
+        if (act === 'up' && !up) return null
+        if (up && up.level !== from && !(g.canClimbVisible?.(up.level) ?? true)) return { refused: up.level }
         if (act === 'down' && from === 0 && !g.nextShedStep()) return null
         const change = act === 'down' ? g.shed() : g.climb()
         if (!change) return null
         q.lastReason = change.reason; q.apply('governor')
       }
-      return { from, kind: act.includes('hot') ? act : g.settings.kind }
+      return { from, frames, kind: act.includes('hot') ? act : g.settings.kind }
     }, act)
     if (!took) return false
+    if (took.refused !== undefined) { refused.push(took.refused); return false }
     await page.waitForTimeout(settleMs)
-    const saw = await page.evaluate(() => ({ to: window.mira.game.quality.governor.level, built: [...new Set(window.__step.built)], cover: window.__step.cover, gapMs: window.__gap }))
-    steps.push({ act, ...took, ...saw })
+    // Read and cleared in one call, so a build that comes late is counted with the next step and never lost.
+    const saw = await page.evaluate(() => {
+      const { game } = window.mira, { built, cover } = window.__step
+      window.__step = { built: [], cover: false }
+      return { to: game.quality.governor.level, frames: game.frames, built: [...new Set(built)], cover, gapMs: window.__gap }
+    })
+    steps.push({ act, ...took, ...saw, frames: saw.frames - took.frames })
     return true
   }
   for (let i = 0; i < 20 && steps.every((s) => s.to === start.level); i++) if (!await step('down', 1100)) break
@@ -251,6 +265,7 @@ async function autoPass() {
   for (let i = 0; i < 20; i++) if (!await step('up', 1100)) break
   await step('hot', 2000)
   await step('very hot', 2000)
-  console.log(`auto steps ${JSON.stringify({ start, steps })}`)
+  const webgpuAtEnd = await page.evaluate(() => !!window.mira.game.renderer.backend.device)
+  console.log(`auto steps ${JSON.stringify({ start, steps, refused, errors: errors.slice(0, 5), webgpuAtEnd })}`)
   await page.close()
 }

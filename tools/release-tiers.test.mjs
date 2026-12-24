@@ -153,23 +153,38 @@ test('describeUltraProbe names what Ultra built, and never reads an unfinished r
   assert.match(describeUltraProbe(`webgpu: effects dropped did not happen (post effects are full, expected base)\n${run('0 {}')}`, 1), /LOOK AT THIS: effects dropped did not happen/)
 })
 
-test('describeAutoProbe names what each Auto step built, and never reads a run where Auto stood still as clean', () => {
-  const start = { level: 4, auto: true, pinned: false, webgpu: true }
-  const quiet = { act: 'down', kind: 'resolution', from: 4, to: 4, built: [], cover: false, gapMs: 24 }
-  const edge = { act: 'down', kind: 'resolution', from: 4, to: 3, built: ['groundcover-merged', 'waterfall-mist'], cover: false, gapMs: 323 }
-  const heat = { act: 'hot', kind: 'hot', from: 3, to: 2, built: [], cover: true, gapMs: 62 }
-  const run = (steps, s = start) => `auto steps ${JSON.stringify({ start: s, steps })}\nAUTO PASS: finished`
-  assert.equal(describeAutoProbe(run([quiet, edge, heat]), 0), [
-    'Auto in play on a phone, report only: LOOK AT THIS: 2 of 3 steps built a shader in view or raised a cover',
+test('describeAutoProbe names what each Auto step built, and never reads an incomplete run as clean', () => {
+  const start = { level: 4, auto: true, pinned: false, mobile: true, webgpu: true }
+  const quiet = { act: 'down', kind: 'resolution', from: 4, to: 4, built: [], cover: false, gapMs: 24, frames: 60 }
+  const edge = { ...quiet, to: 3, built: ['groundcover-merged', 'waterfall-mist'], gapMs: 323 }
+  const back = { ...quiet, act: 'up', from: 3 }
+  const hot = { ...quiet, act: 'hot', kind: 'hot', to: 3, gapMs: 22 }
+  const veryHot = { ...hot, act: 'very hot', kind: 'very hot', from: 3, to: 2, cover: true, gapMs: 62 }
+  const run = (steps, { start: s = {}, ...rest } = {}) =>
+    `auto steps ${JSON.stringify({ start: { ...start, ...s }, steps, refused: [], errors: [], webgpuAtEnd: true, ...rest })}\nAUTO PASS: finished`
+  assert.equal(describeAutoProbe(run([quiet, edge, back, hot, veryHot]), 0), [
+    'Auto in play on a phone, report only: LOOK AT THIS: 2 of 5 steps built a shader in view or raised a cover',
     '  Cinematic to High | built groundcover-merged, waterfall-mist | cover no',
-    '  hot: High to Medium | built nothing | cover yes',
-    '  1 other step | built nothing | cover no',
-    '  Longest frame gaps, which depend on machine load: Cinematic to High 323 ms, hot: High to Medium 62 ms, resolution down inside Cinematic 24 ms',
+    '  very hot: High to Medium | built nothing | cover yes',
+    '  3 other steps | built nothing | cover no',
+    '  Longest frame gaps, which depend on machine load: Cinematic to High 323 ms, very hot: High to Medium 62 ms, resolution down inside Cinematic 24 ms',
   ].join('\n'))
-  assert.match(describeAutoProbe(run([quiet, { ...edge, built: [] }]), 0), /^Auto in play on a phone, report only: 2 steps, nothing built in view, no cover\n {2}Longest/)
-  assert.match(describeAutoProbe(run([quiet]), 0), /LOOK AT THIS: Auto never changed the level/)
-  assert.match(describeAutoProbe(run([edge], { ...start, pinned: true }), 0), /Auto never changed the level/)
-  assert.match(describeAutoProbe(run([quiet, edge], { ...start, webgpu: false }), 0), /LOOK AT THIS: the run fell back to WebGL 2/)
+  const all = [quiet, { ...edge, built: [] }, back, hot, { ...veryHot, cover: false }]
+  assert.match(describeAutoProbe(run(all), 0), /^Auto in play on a phone, report only: 5 steps, nothing built in view, no cover\n {2}Longest/)
+  // Each way a run can miss what it is for. The heat steps alone cross levels, so they do not stand in for Auto's own.
+  const says = (steps, rest, what) => assert.match(describeAutoProbe(run(steps, rest), 0), new RegExp(`^Auto in play on a phone, report only: LOOK AT THIS: the run is not complete.*${what}`))
+  says([hot, veryHot], {}, 'Cinematic to High was never taken; High to Cinematic was never taken')
+  says([quiet, edge, hot, veryHot], { refused: [4] }, 'High to Cinematic was never taken, the game refused it')
+  says([quiet, edge, back, hot], {}, 'the very hot step changed no level')
+  says(all, { start: { pinned: true } }, 'Auto was off')
+  says(all, { start: { level: 3 } }, 'it started at High, not Cinematic')
+  says(all, { start: { mobile: false } }, 'the page did not run the phone profile')
+  says(all, { start: { webgpu: false } }, 'the run fell back to WebGL 2')
+  says(all, { webgpuAtEnd: false }, 'the run fell back to WebGL 2')
+  says(all, { errors: ['boom'] }, 'page errors: boom')
+  says([{ ...quiet, frames: 0 }, ...all.slice(1)], {}, '1 of 5 steps drew no frame')
+  // What an incomplete run did build is still named.
+  assert.match(describeAutoProbe(run([edge]), 0), /Cinematic to High \| built groundcover-merged/)
   assert.match(describeAutoProbe('GL ERROR PROBE: clean', 1), /did not finish \(exit 1\)/)
 })
 
