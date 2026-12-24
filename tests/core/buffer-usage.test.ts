@@ -7,7 +7,7 @@ import { LAMP_POSES } from '../../src/vehicles/effects/lamps'
 import { ParticleBatch } from '../../src/vehicles/effects/ParticleBatch'
 import { RibbonBatch } from '../../src/vehicles/effects/RibbonBatch'
 import { dustSprite, tyreMarkAlpha } from '../../src/vehicles/effects/sprites'
-import { SparkBatch } from '../../src/weapons/impact/SparkBatch'
+import { SparkBatch } from '../../src/gear/impact/SparkBatch'
 
 const SRC_ROOT = resolve(import.meta.dirname, '../../src')
 

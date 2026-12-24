@@ -3,7 +3,7 @@ import { licencesHtml, welcomeActionsHtml } from '../data/credits'
 import { NEWSLETTER_URL } from '../newsletter'
 import { ACCORDION_ARROW } from '../accordionArrow'
 import { frozenResourceURL } from '../../core/frozenResources'
-import { GEAR_DESCRIPTIONS, GEAR_LABELS } from '../../weapons/Gear'
+import { GEAR_DESCRIPTIONS, GEAR_LABELS } from '../../gear/Gear'
 import { VEHICLE_GLYPHS } from '../VehicleChoice'
 import { WELCOME_SHOTS } from './shots.generated'
 import { ringHtml, wireRing, type RingShot } from './ring'
@@ -39,6 +39,7 @@ const GEAR_MARKS: Record<keyof typeof GEAR_LABELS, string> = {
   yoink: '<path d="M12 3v7"/><path d="M8 7l4 3 4-3"/><rect x="6" y="14" width="12" height="6" rx="2"/>',
   red: '<circle cx="12" cy="12" r="2.5"/><circle cx="12" cy="12" r="6" opacity=".6"/><circle cx="12" cy="12" r="9.5" opacity=".3"/>',
   pester: '<circle cx="7" cy="9" r="1.8"/><circle cx="11" cy="6" r="1.3"/><circle cx="10" cy="12" r="1.5"/><path d="M13 12h4"/><path d="M15 9l4 3-4 3"/>',
+  portal: '<ellipse cx="8" cy="12" rx="4.2" ry="7.2" fill="none" stroke="currentColor" stroke-width="2"/><ellipse cx="16" cy="12" rx="4.2" ry="7.2" fill="none" stroke="currentColor" stroke-width="2" opacity=".7"/>',
 }
 const gearList = (Object.keys(GEAR_LABELS) as (keyof typeof GEAR_LABELS)[]).map(id => `<li><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${GEAR_MARKS[id]}</svg><div><strong>${escape(GEAR_LABELS[id])}</strong><span>${escape(GEAR_DESCRIPTIONS[id])}</span></div></li>`).join('')
 
@@ -77,7 +78,7 @@ ${ringHtml(RING_SHOTS.map(pic => {
   <li>${machineGlyph('jet')}<strong>Jet</strong><span>Lifts off on its own thrust and climbs until the whole planet curls up beneath you. ${k('Space')} switches it between hover and cruise.</span></li>
   <li>${machineGlyph('hovercraft')}<strong>Hovercraft</strong><span>Rides a cushion of air over sand, water and lava alike. The shortest way across a lagoon.</span></li>
 </ul>
-<p>Switch machines from the panels whenever you like. On any of them, ${k('X')} closes a Zorb ball around you: roll it, bounce it, shove your friends with it.</p>
+<p>Switch machines from the panels whenever you like. On any of them, ${k('Z')} closes a Zorb ball around you: roll it, bounce it, shove your friends with it.</p>
 <h3>Gear</h3>
 <p>Five tools ride in the rack on the left. Pick one with the number keys, or click or tap it in the rack. ${k('L')} or a click in the world uses it; on a phone, <strong>TAG</strong> does. In Explore they are toys. In a match they are tactics.</p>
 <ul class="welcome-gear">${gearList}</ul>
@@ -99,7 +100,7 @@ ${ringHtml(RING_SHOTS.map(pic => {
       <li><span>${k('E')}${k('Q')}</span>jet: climb, descend</li>
       <li><span>${k('L')}<i>or</i>${k('click')}</span>use gear</li>
       <li><span>${k('1')}<i>to</i>${k('5')}</span>choose gear</li>
-      <li><span>${k('X')}</span>Zorb ball</li>
+      <li><span>${k('Z')}</span>Zorb ball</li>
       <li><span>${k('U')}</span>flip upright, when nearly stopped</li>
       <li><span>${k('click')}</span>capture the mouse to look round</li>
       <li><span>${k('C')}</span>camera views</li>
@@ -107,6 +108,7 @@ ${ringHtml(RING_SHOTS.map(pic => {
       <li><span>${k('J')}</span>invite players</li>
       <li><span>${k('Y')}</span>chat</li>
       <li><span>${k('I')}</span>interface: full, driving, hidden</li>
+      <li><span>${k('X')}</span>pause and resume</li>
       <li><span>${k('Esc')}</span>free the mouse, open the panels</li>
     </ul>
   </section>
@@ -185,12 +187,17 @@ export function mountWelcome(body: HTMLElement, options: WelcomeOptions = {}): W
     if (!heading) return
     credits.open = true
     requestAnimationFrame(() => {
-      if (options.where === 'lobby') body.scrollTop += heading.getBoundingClientRect().top - body.getBoundingClientRect().top
+      if (options.signal?.aborted) return
+      if (options.where === 'lobby') {
+        const inset = parseFloat(getComputedStyle(body).scrollPaddingTop) || 0
+        body.scrollTop += heading.getBoundingClientRect().top - body.getBoundingClientRect().top - inset
+      }
       else heading.scrollIntoView({ block: 'start' })
     })
   }
   if (options.where === 'play') {
     const openAnchor = () => {
+      if (options.signal?.aborted) return
       if (!['#TOS', '#licensing', '#credits'].includes(location.hash)) return
       const lobby = document.querySelector<HTMLButtonElement>('.lobby-about')
       if (lobby?.getClientRects().length) {

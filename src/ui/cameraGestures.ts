@@ -19,6 +19,7 @@ export class CameraGestures {
   claimed(id: number): boolean { return this.contacts.get(id)?.claimed === true }
 
   down(id: number, x: number, y: number, time: number, free: boolean): boolean {
+    if (!Number.isFinite(x + y + time)) return false
     const first = this.contacts.size > 0 ? this.contacts.values().next().value : undefined
     const p = { id, x, y, startX: x, startY: y, time, eligible: free, claimed: false }
     this.contacts.set(id, p)
@@ -37,6 +38,7 @@ export class CameraGestures {
   }
 
   move(id: number, x: number, y: number): void {
+    if (!Number.isFinite(x + y)) return
     const p = this.contacts.get(id)
     if (!p) return
     p.x = x; p.y = y
@@ -74,7 +76,7 @@ export class CameraGestures {
     // While ambiguous, preserve pinch response. When a swipe becomes clear, apply only
     // its new travel so changing axes cannot replay the distance already covered.
     const delta = pair.mode === 'swipe' ? together - pair.previousTravel : pair.previousSpread - spread
-    if (delta !== 0) this.zoom(delta)
+    if (Number.isFinite(delta) && delta !== 0) this.zoom(delta)
     pair.previousTravel = together
     pair.previousSpread = spread
   }

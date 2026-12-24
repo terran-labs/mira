@@ -23,11 +23,13 @@ export class Emitters implements System {
   private readonly state = createLavaParticleState(0)
   private dirty = false
   private budget = -1
+  private disposed = false
   /** At most 48 particles per vent, 2400 globally by default, and three draws. */
   particleCount = 0
   get ventCount() { return this.vents.length }
   constructor(private readonly scene: Scene) {}
   addVent(position: { x: number; y: number; z: number }, options: VentOptions) {
+    if (this.disposed) return
     if (!Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z) ||
         !Number.isFinite(options.radius) || !Number.isFinite(options.height) || !Number.isFinite(options.intensity)) throw new Error('Vent values must be finite')
     if (options.radius <= 0 || options.height <= 0 || options.intensity < 0) throw new Error('Invalid vent dimensions')
@@ -99,16 +101,20 @@ export class Emitters implements System {
   private lastNearX = NaN
   private lastNearZ = NaN
   prepareBatches(): void {
-    if (!this.vents.length) return
-    const budget = Math.max(0, Math.floor(Math.min(particleBudget.value, qualityBudget().particles) * PARTICLE_SHARES.vents))
+    if (this.disposed || !this.vents.length) return
+    const rawBudget = Math.min(particleBudget.value, qualityBudget().particles)
+    const budget = Number.isFinite(rawBudget) ? Math.max(0, Math.floor(rawBudget * PARTICLE_SHARES.vents)) : 0
     if (this.dirty || budget !== this.budget) this.rebuild(budget)
   }
   update(dt: number) {
+    if (this.disposed) return
     if (this.vents.length === 0 && !this.dirty && this.meshes.length === 0) return
     // The weather's wind at the vent nearest the camera (one sample: all vents share one
     // uniform, and the nearest is the one that is seen), plus the old lava.windX and windZ
     // sliders as an offset so saved worlds keep their lean.
-    const lx = this.listener.x, lz = this.listener.z
+    const lx = Number.isFinite(this.listener.x) ? this.listener.x : 0
+    const ly = Number.isFinite(this.listener.y) ? this.listener.y : 0
+    const lz = Number.isFinite(this.listener.z) ? this.listener.z : 0
     const ldx = lx - this.lastNearX, ldz = lz - this.lastNearZ
     if (!(ldx * ldx + ldz * ldz < 16)) {
       this.lastNearX = lx
@@ -121,16 +127,22 @@ export class Emitters implements System {
       }
       this.cachedNear = near
     }
-    const at = this.cachedNear ?? this.listener
-    windDrift(at.x, at.y, at.z, this.drift)
-    this.state.clock += dt
-    this.state.wind.set(this.drift.x + windX.value, this.drift.z + windZ.value)
+    const at = this.cachedNear
+    windDrift(at ? at.x : lx, at ? at.y : ly, at ? at.z : lz, this.drift)
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    this.state.clock += safeDt
+    this.state.wind.set(
+      (Number.isFinite(this.drift.x) ? this.drift.x : 0) + windX.value,
+      (Number.isFinite(this.drift.z) ? this.drift.z : 0) + windZ.value,
+    )
     this.state.tall = flameHeight.value
     this.state.turbulence = flameTurbulence.value
     this.state.body = flameBody.value
     this.prepareBatches()
   }
   dispose() {
+    if (this.disposed) return
+    this.disposed = true
     this.clear()
     for (const kind of this.materials.keys()) releaseLavaParticleMaterial(kind)
     this.materials.clear()

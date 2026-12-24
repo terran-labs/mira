@@ -38,7 +38,8 @@ export function storedValue(def: Pick<PropertyDef, 'display'>, shown: number): n
   // Rounded off at the tenth place so -0.3 shown is -0.7 stored, not -0.7000000000000001.
   const d = def.display
   if (!d) return shown
-  return Number((d.power ? Math.log(shown / d.scale) / Math.log(d.power) + d.offset : shown / d.scale + d.offset).toFixed(10))
+  const raw = d.power ? Math.log(shown / d.scale) / Math.log(d.power) + d.offset : shown / d.scale + d.offset
+  return Number.isFinite(raw) ? Number(raw.toFixed(10)) : NaN
 }
 /**
  * The definition as the settings UI sees it: limits and default in display units, low to
@@ -105,7 +106,7 @@ export const SECTIONS: readonly SectionSpec[] = [
     { title: 'Game', ids: ['game.mode', 'race.auto'], open: true, flat: true },
   ] }),
   card({ id: 'world', title: 'World', blurb: 'The world and everything in it. Most of it is shared with the room.', scope: 'world', aliases: 'vehicles game', parts: [
-    { title: 'This world', leadIds: ['sun.timeOfDay'], groups: ['World'], open: true, flat: true },
+    { title: 'This world', leadIds: ['sun.timeOfDay', 'world.gravity'], groups: ['World'], open: true, flat: true },
     { title: 'Time and weather', groups: ['Sun', 'Sky', 'Weather'] },
     { title: 'Water', groups: ['Water', 'Liquid'], titles: { Water: 'Water and floating', Liquid: 'Wings in water' } },
     { title: 'Terrain', groups: ['Terrain', 'Lava'] },
@@ -121,9 +122,14 @@ export const SECTIONS: readonly SectionSpec[] = [
     { title: 'Post effects', groups: ['Post'] },
     { title: 'Light', groups: ['Light'] },
     { title: 'Interface', groups: ['Interface', 'Chat', 'Glass', 'Clear lens'], flat: true },
+    {
+      title: 'Minimap', aliases: 'map radar landmarks caves whale sharks deer wildlife',
+      groups: ['Map navigation', 'Map places', 'Map entrances', 'Map vehicles', 'Map surface'],
+      titles: { 'Map navigation': 'Navigation', 'Map places': 'Places and wildlife', 'Map entrances': 'Caves and tunnels', 'Map vehicles': 'Vehicles and games', 'Map surface': 'Surface' },
+    },
     // Sound, Camera and Controls live here, in the renamed card (the owner, 25 November 2026).
     { title: 'Sound', groups: ['Audio', 'Adaptive score'] },
-    { title: 'Camera', groups: ['Camera'] },
+    { title: 'Camera', leadIds: ['camera.mode', 'camera.autoFollow'], groups: ['Camera'] },
     { title: 'Controls', groups: ['Input', 'Daydream'], flat: true },
     { title: 'Network', groups: ['Network'] },
   ] }),
@@ -214,15 +220,19 @@ export function buildTree(defs: readonly PropertyDef[]): SectionNode[] {
     const fallbackRank = section.groups.length
     for (let pi = 0; pi < section.parts.length; pi++) {
       const part = section.parts[pi]
-      if (part.groups.length <= 1) continue
       const lead = spec?.parts[pi]?.leadIds
+      const rankOf = (id: string) => {
+        const rank = lead?.indexOf(id) ?? -1
+        return rank < 0 ? Infinity : rank
+      }
+      if (lead?.length) for (const group of part.groups) {
+        group.properties.sort((a, b) => Math.min(lead.length, rankOf(a.id)) - Math.min(lead.length, rankOf(b.id)))
+      }
+      if (part.groups.length <= 1) continue
       const leadRank = (g: GroupNode) => {
         if (!lead?.length) return Infinity
         let best = Infinity
-        for (let k = 0; k < g.properties.length; k++) {
-          const idx = lead.indexOf(g.properties[k].id)
-          if (idx >= 0 && idx < best) best = idx
-        }
+        for (const def of g.properties) best = Math.min(best, rankOf(def.id))
         return best
       }
       part.groups.sort((a, b) => {
@@ -267,11 +277,11 @@ export function limits(def: PropertyDef): string {
 }
 /** Where a value sits between its limits, 0 to 1, for the guard bar. Null without limits. */
 export function fraction(def: PropertyDef, value: number | boolean): number | null {
-  if (typeof value !== 'number' || def.min === undefined || def.max === undefined || def.max === def.min) return null
+  if (typeof value !== 'number' || !Number.isFinite(value) || def.min === undefined || def.max === undefined || def.max === def.min) return null
   const v = def.display ? shownValue(def, value) : value
   const a = def.display ? shownValue(def, def.min) : def.min
   const b = def.display ? shownValue(def, def.max) : def.max
-  if (a === b) return null
+  if (!Number.isFinite(v) || !Number.isFinite(a) || !Number.isFinite(b) || a === b) return null
   const lo = Math.min(a, b), hi = Math.max(a, b)
   return Math.min(1, Math.max(0, (v - lo) / (hi - lo)))
 }

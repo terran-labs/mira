@@ -19,33 +19,33 @@ export const MARS_WIND: readonly [number, number] = [0.8412, 0.5407]
 export const MARS_CROSS: readonly [number, number] = [-0.5407, 0.8412]
 
 /** Ripple spatial frequencies (cycles per metre) and normal-height amplitudes (metres). */
-export const MARS_MEGA_FREQ = 0.62 // ~1.6 m Transverse Aeolian Ridges (megaripples)
+export const MARS_MEGA_FREQ = 0.58 // ~1.7 m Transverse Aeolian Ridges (megaripples)
 export const MARS_FINE_FREQ = 3.45 // ~0.29 m fine wind-sculpted dust ripples
-export const MARS_MEGA_AMP = 0.085
-export const MARS_FINE_AMP = 0.022
+export const MARS_MEGA_AMP = 0.105
+export const MARS_FINE_AMP = 0.028
 /** Maximum camera distance (m) for megaripples and fine dust ripples. */
-export const MARS_MEGA_REACH = 125
-export const MARS_FINE_REACH = 32
+export const MARS_MEGA_REACH = 135
+export const MARS_FINE_REACH = 36
 /** Slope (1 - normal.y) band over which aeolian ripples yield to bedrock outcrops. */
 export const MARS_RIPPLE_SLOPE_LO = 0.08
 export const MARS_RIPPLE_SLOPE_HI = 0.25
 
 /** Surface roughness targets on Mars: dusty ochre regolith vs wind-sorted sand vs bare basalt. */
-export const MARS_DUST_ROUGHNESS = 0.92
-export const MARS_SAND_ROUGHNESS = 0.78
-export const MARS_BASALT_ROUGHNESS = 0.58
-export const MARS_ROUGHNESS_MIN = 0.54
+export const MARS_DUST_ROUGHNESS = 0.93
+export const MARS_SAND_ROUGHNESS = 0.76
+export const MARS_BASALT_ROUGHNESS = 0.56
+export const MARS_ROUGHNESS_MIN = 0.50
 export const MARS_ROUGHNESS_MAX = 0.96
 
 /** Martian stratigraphic linear-ish palette accents (hex sRGB, matching `palettes.ts`). */
 export const MARS_COLORS = {
-  ochreCrest: 0xd8884d,
-  hematiteTrough: 0x743620,
-  basaltSand: 0x382824,
-  sulfateVein: 0xdcb992,
-  hematiteBed: 0x62291c,
-  charcoalBasalt: 0x26201f,
-  dustMantle: 0xc27642,
+  ochreCrest: 0xde8d4f,
+  hematiteTrough: 0x6c301c,
+  basaltSand: 0x342420,
+  sulfateVein: 0xd9b995,
+  hematiteBed: 0x5c2418,
+  charcoalBasalt: 0x221c1b,
+  dustMantle: 0xc57842,
 } as const
 
 /** Calibrated Mars iron-oxide regolith wheel mark overrides (when `terrain.marsRealism > 0`). */
@@ -57,9 +57,9 @@ export interface MarsWheelOverrides {
 export const MARS_WHEEL: MarsWheelOverrides = {
   // Crushing bright dust crust exposes compacted dark-rust subsurface regolith with sharp lug prints.
   // Stays strictly lighter in slip darkening than swamp mud (`treads.test.ts` invariant).
-  tread: { shade: 0.27, sat: 0.92, frost: 0, roll: 0.26, slip: 0.49, tread: 0.88, width: 1.08, life: 95 },
+  tread: { shade: 0.25, sat: 0.94, frost: 0, roll: 0.30, slip: 0.49, tread: 0.94, width: 1.12, life: 110 },
   // Fine iron-oxide dust billows higher and hangs longer in 0.38g thin air, catching low Martian sun.
-  dust: { shade: 1.32, sat: 0.96, frost: 0, amount: 1.48, life: 1.85, size: 0.44, rise: 0.82 },
+  dust: { shade: 1.18, sat: 0.96, frost: 0, amount: 1.65, life: 5.6, size: 0.54, rise: 1.48 },
 }
 
 /** Subtle warm butterscotch shift applied to Martian dust clouds so sunlit plumes glow warm ochre. */
@@ -154,4 +154,35 @@ export function applyMarsDustGlow(src: Readonly<RGB>, out: RGB): RGB {
   out[1] = Math.min(1, Math.max(0, src[1] * MARS_DUST_GLOW[1]))
   out[2] = Math.min(1, Math.max(0, src[2] * MARS_DUST_GLOW[2]))
   return out
+}
+
+/**
+ * Pure CPU mirror of the stepped Martian sedimentary bed relief in `[0, 1]` for cliff strata.
+ * Asymmetric resistant caprock step with a sharp undercut parting shadow beneath each ledge.
+ */
+export function marsStrataStep(phase: number): number {
+  if (!Number.isFinite(phase)) return 0.5
+  const uneven = phase + Math.sin(phase * 1.7 + 0.5) * 0.28
+  const frac = uneven - Math.floor(uneven)
+  const x = frac * 2 - 1
+  const x2 = x * x
+  return clamp01(1 - x2 * x2)
+}
+
+/**
+ * Pure CPU mirror of the anti-aliased conjugate basalt fracture joint mask in `[0, 1]`.
+ * Two intersecting near-vertical cleavage directions replace organic noise contour loops and
+ * smoothly attenuate to 0 once joints drop below pixel resolution.
+ */
+export function marsJointMask(x: number, z: number, warp: number, worldFoot: number, bedId = 0): number {
+  if (!Number.isFinite(x + z + warp + worldFoot + bedId) || worldFoot < 0) return 0
+  const res = marsWaveResolved(worldFoot, 0.85)
+  if (res <= 0) return 0
+  const w = Math.max(0.11, worldFoot * 0.9)
+  const b = Math.floor(bedId)
+  const u1 = Math.abs(Math.sin(x * 0.95 + z * 0.56 + warp * 2.4 + b * 1.7))
+  const u2 = Math.abs(Math.sin(-x * 0.48 + z * 0.88 - warp * 2.1 + b * 2.3))
+  const j1 = 1 - smooth(0.02, 0.02 + w, u1)
+  const j2 = 1 - smooth(0.02, 0.02 + w, u2)
+  return clamp01(Math.max(j1, j2 * 0.65) * res)
 }

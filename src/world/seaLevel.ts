@@ -41,10 +41,11 @@ let cachedSpeed = 0
 
 /** Evaluate and cache level and speed at time t for repeated same-tick queries during a glide. */
 function sample(t: number): void {
+  if (!Number.isFinite(t)) { cachedLevel = target; cachedSpeed = 0; return }
   if (t === cachedT) return
   cachedT = t
   const s = (t - start) * INV_GLIDE_SECONDS
-  if (!moving || s >= 1) { cachedLevel = target; cachedSpeed = 0; return }
+  if (!moving || !Number.isFinite(s) || s >= 1) { cachedLevel = target; cachedSpeed = 0; return }
   const u = s > 0 ? s : 0
   // Cubic Hermite: from `from` with speed `fromSpeed`, to `target` at rest.
   const u2 = u * u, u3 = u2 * u
@@ -70,7 +71,10 @@ export function seaLevelSpeed(): number {
 
 /** True once the sea has reached the setting. */
 export function seaSettled(): boolean {
-  if (moving && clock() - start >= GLIDE_SECONDS) finish()
+  if (moving) {
+    const now = clock()
+    if (!Number.isFinite(now) || !Number.isFinite(start) || now - start >= GLIDE_SECONDS) finish()
+  }
   return !moving
 }
 
@@ -83,7 +87,8 @@ export function onSeaSettled(listener: () => void): () => void {
 /** Jump straight to the setting: the terrain under the sea has been replaced. */
 export function snapSeaLevel(): void {
   const wasMoving = moving
-  target = worldLavaAltitude.value as number
+  const next = Number(worldLavaAltitude.value)
+  target = Number.isFinite(next) ? next : 0
   from = target; fromSpeed = 0; m0 = 0; moving = false; cachedT = NaN
   clearTimeout(settleTimer)
   if (wasMoving) for (const l of settled) l()
@@ -97,15 +102,32 @@ function finish(): void {
   for (const l of settled) l()
 }
 
+/**
+ * Check for the end of the glide after `ms` of wall time, and again every 100 ms until it has
+ * ended on the glide's clock. Under a capture's clock (core/clock.ts), which runs slower than
+ * the wall, the glide is still going and is looked at again.
+ */
+function armSettle(ms: number): void {
+  settleTimer = setTimeout(() => { if (!seaSettled()) armSettle(100) }, ms)
+}
+
 /** Start gliding from wherever the sea is now to a new level. */
 function retarget(level: number): void {
-  const t = clock()
-  sample(t)
+  if (!Number.isFinite(level)) return
+  const rawT = clock()
+  if (!Number.isFinite(rawT)) {
+    const wasMoving = moving
+    target = level; from = level; fromSpeed = 0; m0 = 0; moving = false; cachedT = NaN
+    clearTimeout(settleTimer)
+    if (wasMoving) for (const l of settled) l()
+    return
+  }
+  sample(rawT)
   from = cachedLevel; fromSpeed = cachedSpeed; m0 = fromSpeed * GLIDE_SECONDS
-  target = level; start = t; cachedT = NaN
+  target = level; start = rawT; cachedT = NaN
   moving = from !== target || fromSpeed !== 0
   clearTimeout(settleTimer)
-  if (moving) settleTimer = setTimeout(() => seaSettled(), GLIDE_SECONDS * 1000 + 20)
+  if (moving) armSettle(GLIDE_SECONDS * 1000 + 20)
 }
 
 params.onChange((id, value) => { if (id === worldLavaAltitude.def.id) retarget(Number(value)) })

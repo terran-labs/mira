@@ -28,7 +28,8 @@ const BELOW = 15
 const HEADROOM = 25
 
 export function computeHillZone(t: HillTerrain, scale = 1): HillZone {
-  const half = HALF_WIDTH * scale
+  const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
+  const half = HALF_WIDTH * safeScale
   const s = t.summit?.() ?? null
   if (s?.landing) {
     const { x, y, z } = s.landing
@@ -45,10 +46,10 @@ export function computeHillZone(t: HillTerrain, scale = 1): HillZone {
   // No volcano in this world: a disc where everyone starts.
   const p = t.spawnPoint(0).position
   const h = t.heightAt(p.x, p.z)
-  return finish({ x: p.x, z: p.z, inner: 0, outer: 25 * scale, yMin: h - 6, yMax: h + HEADROOM })
+  return finish({ x: p.x, z: p.z, inner: 0, outer: 25 * safeScale, yMin: h - 6, yMax: h + HEADROOM })
 }
 
-function round2(n: number): number { return Math.round(n * 100) / 100 }
+function round2(n: number): number { return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0 }
 
 /** Round so tiny float differences between clients never look like a new zone. */
 function finish(z: HillZone): HillZone {

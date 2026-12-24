@@ -8,16 +8,29 @@ import { Vector3 } from 'three/webgpu'
 import type { TerrainData } from './generate'
 import { lavaSurfaceAt } from './lava'
 import { paletteFor, SEA_ICE } from './palettes'
+import {
+  BADLANDS_PROVINCE_COLORS, KALRAITH_OBSIDIAN_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
+  badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces,
+} from './regionalGeology'
 import { ROAD_WIDTH } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
 import { sampleGrid } from './surface'
+import { nearCavern } from './caves/cavernLayout'
+import { CAVERN_REACH, planDistance, toLocal } from './caves/cavernShape'
+import { cavernRoofAt } from './caves/cavernVolume'
+import { wrapDelta } from '../../../shared/wrap'
 
 /** Cells across the baked grid: 8 m each on a 2 km world, finer than any minimap draws. */
 export const MAP_GRID = 256
 
+/** Immutable for the lifetime of a map bake. Omitted for the standard world palette. */
+export type MapSurface = Readonly<Record<
+  'terrain' | 'snow' | 'shore' | 'roads' | 'sea' | 'ice' | 'rivers' | 'lakes' | 'pools' | 'lava', boolean
+>>
+
 const mixHex = (a: number, b: number, t: number): number => {
-  if (t <= 0) return a
+  if (!(t > 0)) return a
   if (t >= 1) return b
   const u = 1 - t
   return (
@@ -33,7 +46,7 @@ const mixHex = (a: number, b: number, t: number): number => {
  */
 export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt' | 'normalAt'>, sea: { sea: number; lava: boolean; frozen: boolean; snow: number },
   /** The river lines the water is drawn at (falls.ts waterRiverLines); planned lines if undefined. */
-  rivers?: readonly (readonly { x: number; y: number; z: number }[])[]): Uint32Array {
+  rivers?: readonly (readonly { x: number; y: number; z: number }[])[], layers?: MapSurface): Uint32Array {
   const n = MAP_GRID, invN = 1 / n, size = data.size, pal = paletteFor(data.settings.look), dry = data.settings.dry > 0
   const summit = Math.max(1, data.layout.summitHeight), invSummit = 1 / summit
   const out = new Uint32Array(n * n), normal = new Vector3()
@@ -47,42 +60,90 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
   const groundDark = pal.groundDark, groundLight = pal.groundLight
   const rockDark = pal.rockDark, shore = pal.shore, snow = pal.snow
   const seaDeep = pal.seaDeep, seaShallow = pal.seaShallow
-  const lavaData = data.lava
+  // Select whole bodies once. Never edit the world data or filter the river lines out of order.
+  const inland = !dry && (data.settings.kind !== KIND_VOLCANIC || layers?.lava !== false)
+  const lavaData = layers ? {
+    lake: layers.lakes ? data.lava.lake : null,
+    pools: layers.pools ? data.lava.pools : [],
+    rivers: layers.rivers ? data.lava.rivers : [],
+  } : data.lava
+  const showSea = seaLava ? layers?.lava !== false : layers?.sea !== false
+  const neutral = 0x28303c
+  const isKalraith = data.settings.look === LOOK_KALRAITH
+  const isBadlands = data.settings.look === LOOK_BADLANDS
+  const badProv: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
+  const caverns = data.caverns
+  const hasCaverns = Boolean(caverns && caverns.length > 0)
+  const cavLocal = { s: 0, t: 0 }
   for (let iz = 0; iz < n; iz++) {
     const z = ((iz + 0.5) * invN - 0.5) * size
     const rowOffset = iz * n
     for (let ix = 0; ix < n; ix++) {
       const x = ((ix + 0.5) * invN - 0.5) * size
-      const h = sampler.heightAt(x, z)
+      let h = sampler.heightAt(x, z)
+      let roofSlope = -1
+      // Dry coastal tide-grotto roofs stand above sea level over a flooded floor: read the
+      // pre-carve roof of the covering cavern so the minimap paints cliff land instead of ocean blue (#705).
+      if (!dry && h <= seaLevel && hasCaverns && nearCavern(data, x, z, CAVERN_REACH)) {
+        for (let ci = 0; ci < caverns!.length; ci++) {
+          const cav = caverns![ci]
+          const rMax = cav.clearRadius + CAVERN_REACH
+          const dx = wrapDelta(x, cav.centreX, size), dz = wrapDelta(z, cav.centreZ, size)
+          if (dx * dx + dz * dz > rMax * rMax) continue
+          const cx = cav.centreX - dx, cz = cav.centreZ - dz
+          toLocal(cav, cx, cz, cavLocal)
+          if (cavLocal.s < cav.portal - 2 || planDistance(cav, cavLocal.s, cavLocal.t) >= CAVERN_REACH) continue
+          const roof = cavernRoofAt(data, cav, cx, cz)
+          if (roof > h && roof > seaLevel) {
+            h = roof
+            const dxR = cavernRoofAt(data, cav, cx + data.cell, cz) - cavernRoofAt(data, cav, cx - data.cell, cz)
+            const dzR = cavernRoofAt(data, cav, cx, cz + data.cell) - cavernRoofAt(data, cav, cx, cz - data.cell)
+            const inv2c = 0.5 / data.cell
+            const gx = dxR * inv2c, gz = dzR * inv2c
+            roofSlope = 1 - 1 / Math.sqrt(1 + gx * gx + gz * gz)
+          }
+        }
+      }
       let c: number
       if (!dry && h <= seaLevel) {
-        if (seaLava) {
+        if (!showSea) c = neutral
+        else if (seaLava) {
           const d = 1 + (h - seaLevel) / 30
           c = mixHex(0x2a0703, 0xff7a1a, 0.35 + 0.4 * (d > 0 ? d : 0))
-        } else if (seaFrozen) {
+        } else if (seaFrozen && layers?.ice !== false) {
           c = frozenColor
         } else {
           c = mixHex(seaDeep, seaShallow, 1 + (h - seaLevel) / 40)
         }
       } else {
-        const slope = 1 - sampler.normalAt(x, z, normal).y
+        const slope = roofSlope >= 0 ? roofSlope : 1 - sampler.normalAt(x, z, normal).y
         c = mixHex(groundDark, groundLight, 0.3 + 0.6 * (h > 0 ? h : 0) * invSummit)
         if (slope > 0.12) c = mixHex(c, rockDark, (slope - 0.12) * 4)
-        if (!dry && h < shoreTop) c = mixHex(c, shore, (shoreTop - h) * 0.25)
-        if (h > snowLine && slope < 0.48) {
+        if (isKalraith) {
+          const obs = kalraithObsidianZone(x, z, size)
+          if (obs > 0.01) c = mixHex(c, slope > 0.16 ? KALRAITH_OBSIDIAN_COLORS.rockDark : KALRAITH_OBSIDIAN_COLORS.groundLight, obs * 0.9)
+        } else if (isBadlands) {
+          badlandsProvinces(x, z, size, badProv)
+          if (badProv.alkali > 0.02 && slope < 0.25) c = mixHex(c, BADLANDS_PROVINCE_COLORS.alkaliFlat, badProv.alkali * 0.8)
+          if (badProv.basalt > 0.02) c = mixHex(c, BADLANDS_PROVINCE_COLORS.basaltDark, badProv.basalt * (slope > 0.14 ? 0.85 : 0.45))
+          if (badProv.hoodoo > 0.02) c = mixHex(c, BADLANDS_PROVINCE_COLORS.hoodooOchre, badProv.hoodoo * 0.65)
+        }
+        if (layers?.terrain === false) c = neutral
+        if (layers?.shore !== false && !dry && h < shoreTop) c = mixHex(c, shore, (shoreTop - h) * 0.25)
+        if (layers?.snow !== false && h > snowLine && slope < 0.48) {
           const snowSlope = (0.48 - slope) / 0.26
           const sFactor = snowSlope < 1 ? snowSlope : 1
           const hFactor = (h - snowLine) / 30
           c = mixHex(c, snow, (hFactor < 1 ? hFactor : 1) * sFactor)
         }
-        if (hasRoad) {
+        if (hasRoad && layers?.roads !== false) {
           const rd = sampleGrid(data, data.roadDist, x, z)
           if (rd < roadReach) {
             c = mixHex(c, roadColor, (1 - rd * invRoadReach) * 0.72)
           }
         }
         // Lake, pools and rivers above the sea: lava on a volcano's world, else water.
-        if (!dry && lavaSurfaceAt(lavaData, x, z, -Infinity, rivers) > h - 0.5) c = lakeColor
+        if (inland && lavaSurfaceAt(lavaData, x, z, -Infinity, rivers) > h - 0.5) c = lakeColor
       }
       out[rowOffset + ix] = c
     }

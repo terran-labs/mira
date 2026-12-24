@@ -27,6 +27,7 @@
  * choices are a few dozen height samples a second per rescuer. No per-frame work here.
  */
 import type { InputState } from '../../core/Input'
+import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import { PlayTug } from '../play/PlayTug'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { BOT_ID_BASE, MODE_TAG } from '../../../shared/protocol'
@@ -36,7 +37,7 @@ import type { BotGearHooks } from '../gear'
 import { createPilot } from '../pilot'
 import type { Navigator } from '../pilot/types'
 import { VOICES, voiceFor } from '../banter/voices'
-import { bungeeAllowed, bungeeVehicles } from '../../weapons/bungee/params'
+import { bungeeAllowed, bungeeVehicles } from '../../gear/bungee/params'
 import { TowRescue, type StuckKind, type TowGear, type TowPhase } from './TowRescue'
 import { MAX_RESCUERS, MishapSchedule, botMishaps, chooseRescuers, pullDirection, rescueAfter, rescuePatience, stuckKind, torn, type Candidate } from './rules'
 
@@ -68,6 +69,22 @@ const ZERO_TROUBLE = { stuck: 0, flipped: 0, bog: 0 }
 const TROUBLE_RADII = [30, 60, 100, 150] as const
 const TROUBLE_COS = Float64Array.from({ length: 16 }, (_, k) => Math.cos((k / 16) * Math.PI * 2))
 const TROUBLE_SIN = Float64Array.from({ length: 16 }, (_, k) => Math.sin((k / 16) * Math.PI * 2))
+
+/**
+ * Vertical offset above `target.body.translation().y` (metres) for bot grapple aim (#693).
+ * Aims squarely into each vehicle's opaque lower-middle structural hull instead of the old
+ * `+0.9 m` offset that sailed over Cyber's nose/vault or grazed transparent cabin glass.
+ */
+export function botGrappleAimUp(target: Pick<Vehicle, 'kind'>): number {
+  switch (target.kind) {
+    case 'cyber': return 0.25
+    case 'hovercraft': return 0.2
+    case 'jet':
+    case 'rey': return 0.15
+    case 'omega': return 0.3
+    default: return 0.35
+  }
+}
 
 export type RescueEvent =
   | { kind: 'stuck'; stuck: number; clumsy: boolean; count: number }
@@ -129,6 +146,8 @@ interface Rescue {
   progressAt: number
   /** The bot's own recoveries when the rescue began: one more means it was recovered (lost). */
   recoveries: number
+  /** Vehicle portal-transit counter when the rescue began: a change ends the rescue cleanly. */
+  teleportSeq: number
   /** Since when nobody at all could come (no bot able to drive), or -1. */
   aloneSince: number
   /** A person was asked for a hand in this rescue. */
@@ -183,6 +202,7 @@ export class HostRescue {
 
   /** Call every frame; it works on its own slow timer. */
   update(dt: number): void {
+    if (!Number.isFinite(dt) || dt < 0) return
     this.time += dt
     this.decideTime += dt
     if (this.decideTime < DECIDE) return
@@ -205,10 +225,13 @@ export class HostRescue {
   helpPlayer(player: number): boolean {
     if (!botRescue.value || !bungeeAllowed.value || this.rescues.has(player)) return this.rescues.has(player)
     const v = this.net.vehicleOf(player)
-    if (!v) return false
+    if (!v || !v.body.isValid()) return false
     const at = v.body.translation(), liquid = this.terrain.liquidHeightAt?.(at.x, at.z)
     const wet = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(at.x, at.z) < liquid + 0.3
-    const r = this.newRescue(player, wet ? 'bogged' : 'wedged', true, v)
+    const rot = v.body.rotation()
+    const upY = 1 - 2 * (rot.x * rot.x + rot.z * rot.z)
+    const kind: StuckKind = wet ? 'bogged' : upY < 0.3 ? 'flipped' : 'wedged'
+    const r = this.newRescue(player, kind, true, v)
     this.rescues.set(player, r)
     this.recruit(r)
     if (!r.rescuers.size) { this.rescues.delete(player); return false }
@@ -232,13 +255,27 @@ export class HostRescue {
     return {
       stuck, kind, since: this.time, rescuers: new Map(), declined: new Map(), rested: new Map(), playersNear: new Set(), hooked: new Set(),
       pointedAt: this.time, person, attempts: 0, from: { x: p.x, z: p.z }, best: 0, progressAt: this.time,
-      recoveries: person ? 0 : this.brain(stuck)?.rescues ?? 0, aloneSince: -1, asked: false, freeFor: 0,
+      recoveries: person ? 0 : this.brain(stuck)?.rescues ?? 0, teleportSeq: v.teleportSeq ?? 0, aloneSince: -1, asked: false, freeFor: 0,
     }
+  }
+
+  private deltaX(fromX: number, toX: number): number {
+    const w = this.terrain.wrapSize
+    return w ? wrapDelta(fromX, toX, w) : toX - fromX
+  }
+
+  private deltaZ(fromZ: number, toZ: number): number {
+    const w = this.terrain.wrapSize
+    return w ? wrapDelta(fromZ, toZ, w) : toZ - fromZ
   }
 
   /** Each bot's recent positions, for the way it came in. */
   private track(): void {
     const cutoff = this.time - TRACK * 3
+    const maxId = BOT_ID_BASE + this.bots.vehicles.length
+    for (const id of this.tracks.keys()) {
+      if (id < BOT_ID_BASE || id >= maxId) this.tracks.delete(id)
+    }
     for (let i = 0; i < this.bots.vehicles.length; i++) {
       const v = this.bots.vehicles[i], id = BOT_ID_BASE + i
       if (!v.body.isValid()) continue
@@ -246,7 +283,12 @@ export class HostRescue {
       let list = this.tracks.get(id)
       if (!list) { list = []; this.tracks.set(id, list) }
       const last = list[list.length - 1]
-      if (!last || (p.x - last.x) * (p.x - last.x) + (p.z - last.z) * (p.z - last.z) > 2.25) list.push({ t: this.time, x: p.x, z: p.z })
+      if (!last) {
+        list.push({ t: this.time, x: p.x, z: p.z })
+      } else {
+        const dx = this.deltaX(last.x, p.x), dz = this.deltaZ(last.z, p.z)
+        if (dx * dx + dz * dz > 2.25) list.push({ t: this.time, x: p.x, z: p.z })
+      }
       let drop = 0
       while (drop < list.length && list[drop].t < cutoff) drop++
       if (drop > 0) list.splice(0, drop)
@@ -336,7 +378,12 @@ export class HostRescue {
 
   private manage(r: Rescue): void {
     const stuckVehicle = this.vehicle(r.stuck)
-    if (!stuckVehicle) { this.end(r); return }
+    if (
+      !stuckVehicle ||
+      !stuckVehicle.body.isValid() ||
+      stuckVehicle.zorbed ||
+      (stuckVehicle.teleportSeq ?? 0) !== r.teleportSeq
+    ) { this.end(r); return }
     const brain = r.person ? undefined : this.brain(r.stuck)
     // Recovered underneath us (it was lost: below the world, or non-finite): end silently.
     if (brain && brain.rescues > r.recoveries) { this.end(r); return }
@@ -345,23 +392,21 @@ export class HostRescue {
     if (!r.person && !r.rescuers.size && !stuckKind(brain?.trouble ?? ZERO_TROUBLE)) { this.finish(r, true); return }
     // Progress: the stuck vehicle got farther from where it was stuck than ever before.
     const s = stuckVehicle.body.translation()
-    const mdx = s.x - r.from.x, mdz = s.z - r.from.z
+    const mdx = this.deltaX(r.from.x, s.x), mdz = this.deltaZ(r.from.z, s.z)
     const moved = Math.sqrt(mdx * mdx + mdz * mdz)
     if (moved > r.best + PROGRESS_M) { r.best = moved; r.progressAt = this.time }
     // Out, judged here when no bot's tow is judging it (a person pulled it, or it crawled out
-    // while the rescuers were still on their way): upright, out of the liquid, off the spot.
-    if (!r.person) {
-      let judging = false
-      for (const tow of r.rescuers.values()) {
-        if (tow.phase === 'tow' || tow.phase === 'ease') { judging = true; break }
-      }
-      if (!judging) {
-        const q = stuckVehicle.body.rotation(), upY = 1 - 2 * (q.x * q.x + q.z * q.z)
-        const liquid = this.terrain.liquidHeightAt?.(s.x, s.z)
-        const wet = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(s.x, s.z) <= liquid + 0.3
-        r.freeFor = upY > 0.75 && !wet && (r.kind === 'flipped' || moved > 3.5) ? r.freeFor + DECIDE : 0
-        if (r.freeFor >= 1) { this.finish(r, true); return }
-      }
+    // or self-righted while rescuers were on their way or resting): upright, out of the liquid, off the spot.
+    let judging = false
+    for (const tow of r.rescuers.values()) {
+      if (tow.phase === 'tow' || tow.phase === 'ease') { judging = true; break }
+    }
+    if (!judging) {
+      const q = stuckVehicle.body.rotation(), upY = 1 - 2 * (q.x * q.x + q.z * q.z)
+      const liquid = this.terrain.liquidHeightAt?.(s.x, s.z)
+      const wet = liquid != null && Number.isFinite(liquid) && this.terrain.heightAt(s.x, s.z) <= liquid + 0.3
+      r.freeFor = upY > 0.75 && !wet && (r.kind === 'flipped' || moved > 3.5) ? r.freeFor + DECIDE : 0
+      if (r.freeFor >= 1) { this.finish(r, true); return }
     }
     // The backstop: minutes of real attempts and no progress at all.
     const patience = rescuePatience.value
@@ -385,7 +430,7 @@ export class HostRescue {
     // it becomes a rescue of its own, and the next decision sends someone else.
     for (const [id, tow] of r.rescuers) {
       const v = this.vehicle(id)
-      if (!v || tow.finished) continue
+      if (!v || !v.body.isValid() || tow.finished) continue
       const p = v.body.translation(), q = v.body.rotation()
       const upY = 1 - 2 * (q.x * q.x + q.z * q.z)
       let bogged = false
@@ -411,7 +456,7 @@ export class HostRescue {
       const pv = this.vehicle(pid)
       if (!pv || r.playersNear.has(pid)) continue
       const q = pv.body.translation()
-      const qdx = q.x - s.x, qdz = q.z - s.z
+      const qdx = this.deltaX(s.x, q.x), qdz = this.deltaZ(s.z, q.z)
       if (qdx * qdx + qdz * qdz < 100) { r.playersNear.add(pid); this.onEvent({ kind: 'player.came', player: pid, stuck: r.stuck }) }
     }
     // Send help: one at first, a second after the first pull fails, a third after several.
@@ -444,7 +489,7 @@ export class HostRescue {
       const pv = this.vehicle(pid)
       if (!pv) continue
       const q = pv.body.translation()
-      const qdx = q.x - s.x, qdz = q.z - s.z
+      const qdx = this.deltaX(s.x, q.x), qdz = this.deltaZ(s.z, q.z)
       if (qdx * qdx + qdz * qdz > ASK_RANGE * ASK_RANGE) continue
       r.asked = true; this.askedAt.set(pid, this.time)
       this.onEvent({ kind: 'player.ask', player: pid, stuck: r.stuck })
@@ -468,7 +513,7 @@ export class HostRescue {
       // Loyalty binds fully to a player who asked for this bot; merely trailing the host, half.
       // (In a room with one person every bot trails the host, and with full loyalty nobody went.)
       const asked = this.escorting(id) !== null
-      const cdx = p.x - s.x, cdz = p.z - s.z
+      const cdx = this.deltaX(s.x, p.x), cdz = this.deltaZ(s.z, p.z)
       candidates.push({ id, distance: Math.sqrt(cdx * cdx + cdz * cdz), loyalty: asked ? voice.loyalty : voice.loyalty * 0.5, withPlayer: this.withPlayer(id) !== null, able: Boolean(free), eager: voice.id === 'intern', floats: v.kind === 'jet' || (v.kind === 'hovercraft' && v.body.mass() >= stuckVehicle.body.mass() * 0.8) })
     }
     const situation = { stuckFor: this.time - r.since, helpers: r.rescuers.size, tag: this.net.mode === MODE_TAG, enabled: Boolean(botRescue.value), liquid: r.kind === 'bogged' }
@@ -499,7 +544,11 @@ export class HostRescue {
     if (!pilot) return false
     const s = stuckVehicle.body.translation()
     const list = this.tracks.get(r.stuck) ?? []
-    const back = list.find((p) => this.time - p.t > TRACK) ?? list[0] ?? null
+    const rawBack = list.find((p) => this.time - p.t > TRACK) ?? list[0] ?? null
+    const wrap = this.terrain.wrapSize
+    const back = rawBack && wrap
+      ? { x: nearestImage(rawBack.x, s.x, wrap), z: nearestImage(rawBack.z, s.z, wrap) }
+      : rawBack
     const q = stuckVehicle.body.rotation()
     // Forward (-z) of the stuck vehicle on the ground.
     const fx = -(2 * (q.x * q.z + q.w * q.y)), fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
@@ -534,7 +583,7 @@ export class HostRescue {
     if (!brain || !v || brain.directive) return null
     const pilot = createPilot(v, this.terrain)
     if (!pilot) return null
-    const tow = new PlayTug(v, target, this.gearFor(id, v), pilot, pull, hold)
+    const tow = new PlayTug(v, target, this.gearFor(id, v), pilot, pull, hold, this.terrain.wrapSize)
     let cancelled = false
     const directive = { kind: 'control' as const, step: (dt: number, input: InputState) => { if (cancelled) return false; tow.step(dt, input); return !tow.finished } }
     brain.directive = directive
@@ -566,7 +615,7 @@ export class HostRescue {
   private gearFor(id: number, v: Vehicle): TowGear {
     const hooks = this.net.botGearHooks
     const act = (target: Vehicle, phase: 'press' | 'hold' | 'release', reel = true, slack = false) =>
-      hooks.act(v, { gear: 'bungee', target, phase, aimUp: 0.9, reel, slack })
+      hooks.act(v, { gear: 'bungee', target, phase, aimUp: botGrappleAimUp(target), reel, slack })
     return {
       fire: (t) => act(t, 'press'),
       reel: (t) => act(t, 'hold'),
@@ -625,6 +674,11 @@ export class HostRescue {
     this.rescues.clear()
     for (const id of this.quiet.keys()) { const brain = this.brain(id); if (brain) brain.holdRecovery = false }
     this.quiet.clear()
+    this.tracks.clear()
+    this.count.clear()
+    this.troubleOf.clear()
+    this.askedAt.clear()
+    this.selfRescue.clear()
   }
 
   /**

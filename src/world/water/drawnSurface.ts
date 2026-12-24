@@ -146,6 +146,8 @@ let lensCamera: THREE.Camera | null = null
 let near = 0
 /** The drawn sea asks for the per-pixel medium (updateDrawnSea). */
 let seaNear = 0
+/** 1 while the camera sits inside a dry vehicle cockpit cutout (#424): suppresses near-plane waterline split. */
+let lensCockpitDry = 0
 
 /**
  * A liquid surface fitted as a plane at the lens (lakes, rivers, pools, lava): its height under the
@@ -161,7 +163,13 @@ const planeAt = uniform(planeAtVal).setGroup(renderGroup).onRenderUpdate(() => p
 const planeSlope = uniform(planeSlopeVal).setGroup(renderGroup).onRenderUpdate(() => planeSlopeVal.set(planeState.slopeX, planeState.slopeZ))
 /** 0 while the lens's liquid is lava: the water surface's underside must not follow it. */
 const lensWater = uniform(1).setGroup(renderGroup).onRenderUpdate(() => (planeState.on ? planeState.water : (seaState.lava ? 0 : 1)))
-const refreshNear = () => { near = planeState.on ? 1 : seaNear }
+const refreshNear = () => { near = lensCockpitDry ? 0 : (planeState.on ? 1 : seaNear) }
+
+/** Suppress per-pixel near-plane waterline splitting while the camera sits inside a dry cockpit cutout (#424). */
+export function setLensCockpitDry(dry: boolean): void {
+  lensCockpitDry = dry ? 1 : 0
+  refreshNear()
+}
 
 const seaState = {
   level: 0,
@@ -525,6 +533,25 @@ export function updateDrawnSea(f: DrawnSeaFrame): void {
     seaState.compAmp[i] = c.amplitude * u * u * (3 - 2 * u)
   }
   seaState.rev++
+}
+
+/** Clear module-level drawn-sea and lens-blend state on world teardown so Lobby and dry worlds never inherit a stale waterline. */
+export function resetDrawnSea(): void {
+  seaNear = 0
+  seaState.near = false
+  seaState.lava = false
+  seaState.shoal = 0
+  seaState.lensDepth = 0
+  bakedFrame = -1
+  bakedCam = null
+  lensBlend.value = 0
+  if (!planeState.on) {
+    bandMinVal = -1e9
+    bandMaxVal = 1e9
+    bandMin.value = bandMinVal
+    bandMax.value = bandMaxVal
+  }
+  refreshNear()
 }
 
 /** Read a clipmap vertex height from the CPU-baked 9x9 patch at relative integer coords `(gx, gz)`. */

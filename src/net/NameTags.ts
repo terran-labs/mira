@@ -124,6 +124,7 @@ export class NameTags {
         this.tags.delete(vehicle)
       }
     }
+    seen.clear()
   }
 
   dispose(): void {

@@ -14,10 +14,10 @@ await mkdir(shots, { recursive: true })
 
 const value = (page, id) => page.evaluate(id => mira.params.get(id).value, id)
 /** Wait until no card is mid-animation. */
-const settled = page => page.waitForFunction(() => !document.querySelector('.wi-cards').getAnimations({ subtree: true }).some(a => a.playState === 'running'))
+const settled = page => page.waitForFunction(() => !document.querySelector('aside.world-inspector .wi-cards').getAnimations({ subtree: true }).some(a => a.playState === 'running'))
 /** Open the card and the fold that hold a property, then bring its row into view. */
 async function reveal(page, id) {
-  const row = page.locator(`.wi-row[data-id="${id}"]`)
+  const row = page.locator(`aside.world-inspector .wi-row[data-id="${id}"]`)
   await row.evaluate(row => {
     const card = row.closest('.wi-card')
     if (!card.classList.contains('is-open')) card.querySelector('.wi-head').click()
@@ -41,21 +41,107 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     // Newer shells open the rail whenever the cursor is free and drop the desktop toggle.
     // Panels show when the cursor is free; touch has one switch for them.
     if (await page.evaluate(() => !!document.pointerLockElement)) { await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.pointerLockElement) }
-    if (await page.locator('.inspector-toggle').isVisible() && await page.locator('.world-inspector').isHidden()) await page.locator('.inspector-toggle').click()
-    await page.locator('.world-inspector').waitFor({ state: 'visible' })
-    await page.locator('.world-inspector').waitFor({ state: 'visible' })
+    // The World inspector itself (Search Mira is also a .world-inspector). On touch its switch can
+    // appear a moment after the veil lifts: wait for the panel or the switch before deciding.
+    await page.waitForFunction(() => [document.querySelector('aside.world-inspector'), document.querySelector('.inspector-toggle')]
+      .some(el => el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'), null, { timeout: 30000 })
+    if (await page.locator('.inspector-toggle').isVisible() && await page.locator('aside.world-inspector').isHidden()) {
+      if (touch) await page.locator('.inspector-toggle').tap(); else await page.locator('.inspector-toggle').click()
+    }
+    await page.locator('aside.world-inspector').waitFor({ state: 'visible' })
+    await page.locator('aside.world-inspector').waitFor({ state: 'visible' })
     const press = async locator => touch ? locator.tap() : locator.click()
 
     // ---- Target sizes, measured from what the browser lays out. ----
     const minHead = touch ? 48 : 44, minRow = touch ? 44 : 40
     const gravity = await reveal(page, 'world.gravity')
+    const presets = gravity.getByRole('group', { name: 'World gravity presets' })
+    const choices = presets.getByRole('button')
+    assert.deepEqual((await choices.allTextContents()).map(label => label.split(' ')[0]), ['Earth', 'Mars', 'Moon'])
+    assert.equal(await page.locator('aside.world-inspector .wi-card[data-section="performance"] .wi-gravity-presets, aside.world-inspector .wi-card[data-section="performance"] .wi-gravity-quick').count(), 0)
+    // One centred line: all three share a top and a middle, and their span is centred on the World
+    // row itself, not only on the group (#757: the group was centred while its buttons sat right).
+    const line = () => presets.evaluate(group => {
+      const row = group.closest('.wi-row').getBoundingClientRect(), card = group.closest('.wi-card').getBoundingClientRect()
+      const buttons = [...group.children].map(button => button.getBoundingClientRect())
+      return {
+        width: innerWidth, tops: buttons.map(b => Math.round(b.top)), middles: buttons.map(b => Math.round(b.top + b.height / 2)),
+        offset: (buttons[0].left + buttons.at(-1).right) / 2 - (row.left + row.right) / 2,
+        // Nothing clips: on a 320 px phone the line reaches into the card's own padding.
+        inside: buttons.every(b => b.left >= card.left - 0.5 && b.right <= card.right + 0.5),
+      }
+    })
+    const oneLine = (l, label) => {
+      assert.ok(new Set(l.tops).size === 1 && new Set(l.middles).size === 1, `${label}: the gravity presets share one line ${JSON.stringify(l)}`)
+      assert.ok(Math.abs(l.offset) <= 1, `${label}: the gravity presets are centred in the World row ${JSON.stringify(l)}`)
+      assert.ok(l.inside, `${label}: the gravity presets stay inside the World card ${JSON.stringify(l)}`)
+    }
+    oneLine(await line(), mode)
+    if (mode === 'phone') {
+      // The narrowest phone the game supports.
+      const size = page.viewportSize()
+      await page.setViewportSize({ width: 320, height: 640 }); await page.waitForTimeout(400)
+      await gravity.scrollIntoViewIfNeeded()
+      oneLine(await line(), 'phone at 320 px')
+      // Bug caught (#757): at 320 px the World slider rows left their name a 2 px track, so
+      // "Gravity (m/s²)" stacked one character per line. The name, its slider and number, and the
+      // reset all keep room, here and in the rows above and below it.
+      for (const id of ['sun.timeOfDay', 'world.gravity', 'world.lavaAltitude']) {
+        const row = page.locator(`aside.world-inspector .wi-row[data-id="${id}"]`)
+        await row.scrollIntoViewIfNeeded()
+        const r = await row.evaluate(row => {
+          const box = el => el?.getBoundingClientRect()
+          const label = row.querySelector('.wi-label'), range = document.createRange(); range.selectNodeContents(label)
+          const text = [...range.getClientRects()].filter(b => b.width > 0)
+          const card = box(row.closest('.wi-card')), slider = box(row.querySelector('input[type=range]')), number = box(row.querySelector('.wi-num'))
+          const reset = box(row.querySelector('.reset-control')), presets = box(row.querySelector('.wi-gravity-presets'))
+          const apart = (a, b) => !a || !b || a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5
+          return {
+            labelWidth: Math.round(box(label).width), lines: new Set(text.map(b => Math.round(b.top))).size,
+            slider: Math.round(slider.width), inside: [slider, number].every(b => b.left >= card.left - 0.5 && b.right <= card.right + 0.5),
+            resetClear: text.every(b => apart(b, reset)) && apart(presets, reset),
+          }
+        })
+        assert.ok(r.labelWidth >= 96 && r.lines <= 2, `phone at 320 px: ${id} has room for its name ${JSON.stringify(r)}`)
+        assert.ok(r.slider >= 100 && r.inside, `phone at 320 px: ${id} keeps its slider and number in the card ${JSON.stringify(r)}`)
+        assert.ok(r.resetClear, `phone at 320 px: ${id} reset clear of its name and the presets ${JSON.stringify(r)}`)
+      }
+      const spill = await page.evaluate(() => { const c = document.querySelector('aside.world-inspector .wi-cards'); return c.scrollWidth - c.clientWidth })
+      assert.ok(spill <= 1, `phone at 320 px: no horizontal overflow (${spill})`)
+      await page.setViewportSize(size); await page.waitForTimeout(400)
+      await gravity.scrollIntoViewIfNeeded()
+    }
+    const previousGravity = await value(page, 'world.gravity')
+    const mars = presets.getByRole('button', { name: /^Mars / })
+    if (touch) await mars.tap()
+    else await mars.press('Space')
+    assert.equal(await value(page, 'world.gravity'), 3.72)
+    assert.equal(await mars.getAttribute('aria-pressed'), 'true')
+    assert.equal(Number(await gravity.locator('input[type=range]').inputValue()), 3.72)
+    await page.evaluate(v => mira.params.set('world.gravity', v, 'local'), previousGravity)
+
+    const search = page.locator('aside.world-inspector .wi-search')
+    // The phone layout hides the rail's search box; its filter is the same one, so drive it directly there.
+    const find = async text => (await search.isVisible()) ? search.fill(text)
+      : search.evaluate((el, text) => { el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })) }, text)
+    await find('gravity mars')
+    await page.waitForFunction(() => {
+      const row = document.querySelector('aside.world-inspector .wi-card[data-section="world"] .wi-row[data-id="world.gravity"]')
+      return row && !row.classList.contains('is-search-hidden') &&
+        document.querySelector('aside.world-inspector .wi-card[data-section="performance"]')?.classList.contains('is-search-hidden')
+    })
+    await find('')
+    await page.waitForFunction(() => !document.querySelector('aside.world-inspector.is-searching'))
     await reveal(page, 'sky.sunDisc'); await reveal(page, 'world.seaKind')
+    // Rows use content-visibility: let a row just scrolled into view render its contents before
+    // hit-testing them (WebKit otherwise answers with the row itself).
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
     const sizes = await page.evaluate(() => {
-      const boxes = selector => [...document.querySelectorAll(selector)].map(el => el.getBoundingClientRect()).filter(r => r.width && r.height)
+      const boxes = selector => [...document.querySelector('aside.world-inspector').querySelectorAll(selector)].map(el => el.getBoundingClientRect()).filter(r => r.width && r.height)
       // A segmented button's hit area includes its pseudo-element: walk out from its centre.
       // Only buttons scrolled into view can be hit-tested.
       const centre = el => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === el }
-      const hit = [...document.querySelectorAll('.wi-card.is-open .wi-seg button')].filter(centre).map(button => {
+      const hit = [...document.querySelectorAll('aside.world-inspector .wi-card.is-open .wi-seg button')].filter(centre).map(button => {
         const r = button.getBoundingClientRect(), x = r.left + r.width / 2
         let top = r.top + r.height / 2, bottom = top
         while (document.elementFromPoint(x, top - 1) === button) top--
@@ -66,12 +152,15 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
         heads: boxes('.wi-head').map(r => r.height), rows: boxes('.wi-card.is-open .wi-row').map(r => r.height),
         ranges: boxes('.wi-card.is-open .wi-row input[type=range]').map(r => r.height), boxes: boxes('.wi-card.is-open .wi-hit').map(r => Math.min(r.width, r.height)),
         summaries: boxes('.wi-card.is-open .wi-group > summary').map(r => r.height), seg: hit,
-        overflow: document.querySelector('.wi-cards').scrollWidth - document.querySelector('.wi-cards').clientWidth,
+        overflow: document.querySelector('aside.world-inspector .wi-cards').scrollWidth - document.querySelector('aside.world-inspector .wi-cards').clientWidth,
+        // What a missing measurement saw: segment buttons on screen and what covers their centres.
+        segSeen: [...document.querySelectorAll('aside.world-inspector .wi-card.is-open .wi-seg button')].filter(b => { const r = b.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.width })
+          .slice(0, 6).map(b => { const r = b.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return `${b.textContent}@${Math.round(r.top)}:${at ? `${at.tagName}.${String(at.className).split(' ')[0]}` : 'none'}` }),
       }
     })
     const atLeast = (list, min, what) => { assert.ok(list.length, `${what} measured`); for (const h of list) assert.ok(h >= min - .5, `${what} ${h}px >= ${min}px`) }
     atLeast(sizes.heads, minHead, 'card header'); atLeast(sizes.rows, minRow, 'row'); atLeast(sizes.ranges, 44, 'slider hit area')
-    atLeast(sizes.boxes, 44, 'checkbox hit area'); atLeast(sizes.summaries, 44, 'group fold'); atLeast(sizes.seg, 44, 'segmented button hit area')
+    atLeast(sizes.boxes, 44, 'checkbox hit area'); atLeast(sizes.summaries, 44, 'group fold'); atLeast(sizes.seg, 44, `segmented button hit area (${JSON.stringify(sizes.segSeen)})`)
     assert.ok(sizes.overflow <= 1, 'no horizontal overflow')
 
     // ---- Click a number, type, Enter: applied, clamped, snapped. ----
@@ -100,7 +189,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     await press(number); await page.keyboard.type('3'); await page.keyboard.press('Escape')
     assert.equal(await value(page, 'world.gravity'), 9.5, 'Escape keeps the old value')
     assert.equal(await field.count(), 0)
-    assert.equal(await page.locator('.world-inspector').isVisible(), true, 'Escape in the field leaves the rail open')
+    assert.equal(await page.locator('aside.world-inspector').isVisible(), true, 'Escape in the field leaves the rail open')
 
     // ---- Garbage: the old value comes back, marked, and the field stays for another try. ----
     await press(number); await page.keyboard.type('fast please'); await page.keyboard.press('Enter')
@@ -114,7 +203,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
 
     // ---- Keyboard isolation: nothing typed in the field reaches driving, and keyup still does. ----
     await press(number); await field.waitFor()
-    for (const code of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyW', 'KeyX', 'Digit5', 'Enter']) {
+    for (const code of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyW', 'KeyX', 'KeyZ', 'Digit5', 'Enter']) {
       const result = await field.evaluate((el, code) => {
         const input = window.mira.game.input, special = input.state.special
         const before = { ...input.poll() }
@@ -140,7 +229,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     // The arrow key above went to the window, outside any field, which means "drive": it may
     // have captured the cursor. Make sure the panels are showing again before going on.
     await page.waitForTimeout(300)
-    if (await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape'); await page.locator('.world-inspector').waitFor({ state: 'visible' })
+    if (await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape'); await page.locator('aside.world-inspector').waitFor({ state: 'visible' })
 
     // ---- A deferred row commits once, snapped to its step. ----
     const budget = await reveal(page, 'lava.particleBudget')
@@ -150,12 +239,12 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     assert.equal(await page.evaluate(() => window.budgetChanges), 1, 'deferred row committed once')
 
     // ---- Disabled numbers are not editable. ----
-    await page.evaluate(() => { document.querySelector('.wi-row[data-id="world.gravity"] .wi-num').disabled = true })
+    await page.evaluate(() => { document.querySelector('aside.world-inspector .wi-row[data-id="world.gravity"] .wi-num').disabled = true })
     // On a phone one card is open at a time, so revealing the budget above closed World.
     await reveal(page, 'world.gravity')
     await number.click({ force: true })
     assert.equal(await field.count(), 0, 'a locked number stays a number')
-    await page.evaluate(() => { document.querySelector('.wi-row[data-id="world.gravity"] .wi-num').disabled = false })
+    await page.evaluate(() => { document.querySelector('aside.world-inspector .wi-row[data-id="world.gravity"] .wi-num').disabled = false })
 
     // ---- Cards ease their heights together. ----
     // The Gravity tooltip from the steps above can sit over the World header on a phone, so
@@ -165,12 +254,12 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     // Move it off the rail and tap from here on.
     if (touch) await page.mouse.move(1, 1)
     await page.evaluate(() => mira.shell.inspector.hideTooltip())
-    const heights = () => page.evaluate(() => [...document.querySelectorAll('.wi-card')].map(c => c.getBoundingClientRect().height))
-    await page.evaluate(() => { for (const card of document.querySelectorAll('.wi-card.is-open')) card.querySelector('.wi-head').click() })
+    const heights = () => page.evaluate(() => [...document.querySelectorAll('aside.world-inspector .wi-card')].map(c => c.getBoundingClientRect().height))
+    await page.evaluate(() => { for (const card of document.querySelectorAll('aside.world-inspector .wi-card.is-open')) card.querySelector('.wi-head').click() })
     await settled(page)
     const closed = await heights()
     const run = await page.evaluate(() => new Promise(resolve => {
-      const card = document.querySelector('.wi-card[data-section=game]'), start = card.getBoundingClientRect().height, samples = []
+      const card = document.querySelector('aside.world-inspector .wi-card[data-section=game]'), start = card.getBoundingClientRect().height, samples = []
       card.querySelector('.wi-head').click()
       const t0 = performance.now()
       const look = () => { samples.push(card.getBoundingClientRect().height); performance.now() - t0 < 500 ? requestAnimationFrame(look) : resolve({ start, samples, running: document.getAnimations().filter(a => a.playState === 'running' && a.effect?.target?.classList?.contains('wi-card')).length }) }
@@ -179,8 +268,8 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     const end = run.samples.at(-1)
     // If the card did not open, say what state it was in: this check has failed without a cause before.
     if (!(end > run.start + 100)) console.log('card state at failure', JSON.stringify(await page.evaluate(() => {
-      const card = document.querySelector('.wi-card[data-section=game]'), body = card.querySelector('.wi-body'), stack = document.querySelector('.wi-cards')
-      return { cardClass: card.className, bodyHidden: body.hidden, bodyDisplay: getComputedStyle(body).display, bodyHeight: Math.round(body.getBoundingClientRect().height), bodyChildren: body.childElementCount, cardFlex: getComputedStyle(card).flex, cardMinHeight: getComputedStyle(card).minHeight, stack: [stack.clientHeight, stack.scrollHeight], rail: Math.round(document.querySelector('.world-inspector').getBoundingClientRect().height), railChildren: [...document.querySelector('.world-inspector').children].map(c => `${c.className.split(' ')[0]}:${Math.round(c.getBoundingClientRect().height)}`), cards: [...document.querySelectorAll('.wi-card')].map(c => `${c.dataset.section}:${Math.round(c.getBoundingClientRect().height)}:${c.classList.contains('is-open') ? 'open' : 'closed'}`), moving: document.querySelectorAll('.is-moving').length, animations: document.getAnimations().length, paused: mira.shell.userPaused, locked: !!document.pointerLockElement, viewport: [innerWidth, innerHeight] }
+      const card = document.querySelector('aside.world-inspector .wi-card[data-section=game]'), body = card.querySelector('.wi-body'), stack = document.querySelector('aside.world-inspector .wi-cards')
+      return { cardClass: card.className, bodyHidden: body.hidden, bodyDisplay: getComputedStyle(body).display, bodyHeight: Math.round(body.getBoundingClientRect().height), bodyChildren: body.childElementCount, cardFlex: getComputedStyle(card).flex, cardMinHeight: getComputedStyle(card).minHeight, stack: [stack.clientHeight, stack.scrollHeight], rail: Math.round(document.querySelector('aside.world-inspector').getBoundingClientRect().height), railChildren: [...document.querySelector('aside.world-inspector').children].map(c => `${c.className.split(' ')[0]}:${Math.round(c.getBoundingClientRect().height)}`), cards: [...document.querySelectorAll('aside.world-inspector .wi-card')].map(c => `${c.dataset.section}:${Math.round(c.getBoundingClientRect().height)}:${c.classList.contains('is-open') ? 'open' : 'closed'}`), moving: document.querySelectorAll('.is-moving').length, animations: document.getAnimations().length, paused: mira.shell.userPaused, locked: !!document.pointerLockElement, viewport: [innerWidth, innerHeight] }
     })))
     assert.ok(end > run.start + 100, `the card opened (${run.start} to ${end})`)
     // Whether the height eases on the way is motion design (it changed with the cards' rework,
@@ -188,24 +277,24 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     // The motion's duration is tuning and stretches on a loaded machine; landing is checked below.
     await settled(page)
     const animated = await heights()
-    assert.equal(await page.locator('.wi-card[data-section=game] .wi-body').evaluate(el => !el.hidden && !el.inert), true)
+    assert.equal(await page.locator('aside.world-inspector .wi-card[data-section=game] .wi-body').evaluate(el => !el.hidden && !el.inert), true)
     // Closing hides the body once the card has shrunk.
-    await press(page.locator('.wi-card[data-section=game] .wi-head')); await settled(page)
+    await press(page.locator('aside.world-inspector .wi-card[data-section=game] .wi-head')); await settled(page)
     assert.deepEqual((await heights()).map(Math.round), closed.map(Math.round), 'closing returns to the closed layout')
-    assert.equal(await page.locator('.wi-card[data-section=game] .wi-body').evaluate(el => el.hidden && el.inert), true, 'closed body leaves the tab order')
+    assert.equal(await page.locator('aside.world-inspector .wi-card[data-section=game] .wi-body').evaluate(el => el.hidden && el.inert), true, 'closed body leaves the tab order')
     // A screenshot half way through opening.
-    await press(page.locator('.wi-card[data-section=game] .wi-head'))
+    await press(page.locator('aside.world-inspector .wi-card[data-section=game] .wi-head'))
     await page.waitForTimeout(90)
-    await page.evaluate(() => { for (const a of document.querySelector('.wi-cards').getAnimations({ subtree: true })) a.pause() })
+    await page.evaluate(() => { for (const a of document.querySelector('aside.world-inspector .wi-cards').getAnimations({ subtree: true })) a.pause() })
     await page.screenshot({ path: `${shots}/${mode}-card-opening.png` })
-    await page.evaluate(() => { for (const a of document.querySelector('.wi-cards').getAnimations({ subtree: true })) a.play() })
+    await page.evaluate(() => { for (const a of document.querySelector('aside.world-inspector .wi-cards').getAnimations({ subtree: true })) a.play() })
     await settled(page)
 
     // ---- Reduced motion: no animation, and the same final layout. ----
-    await press(page.locator('.wi-card[data-section=game] .wi-head')); await settled(page)
+    await press(page.locator('aside.world-inspector .wi-card[data-section=game] .wi-head')); await settled(page)
     await page.emulateMedia({ reducedMotion: 'reduce' })
     const still = await page.evaluate(() => {
-      const card = document.querySelector('.wi-card[data-section=game]')
+      const card = document.querySelector('aside.world-inspector .wi-card[data-section=game]')
       card.querySelector('.wi-head').click()
       return { animations: card.getAnimations().length, height: card.getBoundingClientRect().height }
     })
@@ -214,11 +303,11 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     await page.emulateMedia({ reducedMotion: 'no-preference' })
 
     // ---- Every header reachable, nothing wider than the rail. ----
-    await page.evaluate(() => { for (const card of document.querySelectorAll('.wi-card:not(.is-open)')) card.querySelector('.wi-head').click() })
+    await page.evaluate(() => { for (const card of document.querySelectorAll('aside.world-inspector .wi-card:not(.is-open)')) card.querySelector('.wi-head').click() })
     await settled(page)
     const reach = await page.evaluate(() => {
-      const stack = document.querySelector('.wi-cards')
-      return [...document.querySelectorAll('.wi-head')].map(head => {
+      const stack = document.querySelector('aside.world-inspector .wi-cards')
+      return [...document.querySelectorAll('aside.world-inspector .wi-head')].map(head => {
         head.scrollIntoView({ block: 'nearest' })
         const r = head.getBoundingClientRect(), s = stack.getBoundingClientRect()
         return r.top >= s.top - 1 && r.bottom <= s.bottom + 1
@@ -227,7 +316,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     // A phone shows one panel at a time (phone-panels.mjs checks every card is reachable there),
     // so "all open" is a desktop and tablet state.
     if (!touch) assert.ok(reach, 'every header can be reached with all cards open')
-    await page.evaluate(() => { document.querySelector('.wi-cards').scrollTop = 0; for (const card of document.querySelectorAll('.wi-card.is-open:not([data-section=game])')) card.querySelector('.wi-head').click() })
+    await page.evaluate(() => { document.querySelector('aside.world-inspector .wi-cards').scrollTop = 0; for (const card of document.querySelectorAll('aside.world-inspector .wi-card.is-open:not([data-section=game])')) card.querySelector('.wi-head').click() })
     await settled(page)
     await page.screenshot({ path: `${shots}/${mode}-rail.png` })
 

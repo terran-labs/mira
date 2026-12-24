@@ -18,12 +18,12 @@ const EMPTY_SOURCE: Source = {}
 /** Observe actual backend submissions only during the check. A render target or shadow pass
  * can contribute to the picture. A matched draw does not establish pixel coverage. */
 export function observeCheckDraws(game: Game, veiled: () => boolean) {
-  const backend = game.renderer.backend as unknown as Backend
-  const builder = backend.createNodeBuilder, pipeline = backend.createRenderPipeline
-  const compute = backend.createComputePipeline, draw = backend.draw
+  const backend = game.renderer.backend as unknown as Backend | undefined
+  const builder = backend?.createNodeBuilder, pipeline = backend?.createRenderPipeline
+  const compute = backend?.createComputePipeline, draw = backend?.draw
   let current = row(), workAtStart = shaderWorkCount(), frame = -1, open = true
   const pending = new Map<Source['object'], Map<Source['material'], Kind[]>>()
-  const available = typeof builder === 'function' && typeof pipeline === 'function' && typeof draw === 'function'
+  const available = Boolean(backend && typeof builder === 'function' && typeof pipeline === 'function' && typeof draw === 'function')
   function record(source: Source, kind: Kind) {
     if (!open) return
     if (veiled()) { current.veil[kind]++; return }
@@ -39,9 +39,10 @@ export function observeCheckDraws(game: Game, veiled: () => boolean) {
     if (kinds) kinds.push(kind)
     else group.set(source.material, [kind])
   }
-  if (available) {
+  if (available && backend && builder && pipeline && draw) {
+    const origBuilder = builder, origPipeline = pipeline, origDraw = draw
     backend.createNodeBuilder = function(object, renderer) {
-      const b = builder.call(this, object, renderer), build = b.build
+      const b = origBuilder.call(this, object, renderer), build = b.build
       b.build = function(...args) {
         try { return build.apply(this, args) }
         finally { record(this, 'graph'); b.build = build }
@@ -49,14 +50,14 @@ export function observeCheckDraws(game: Game, veiled: () => boolean) {
       return b
     }
     backend.createRenderPipeline = function(source, ...args) {
-      try { return pipeline.call(this, source, ...args) }
+      try { return origPipeline.call(this, source, ...args) }
       finally { record(source, 'pipeline') }
     }
     if (compute) backend.createComputePipeline = function(...args) {
       try { return compute.apply(this, args) } finally { record(EMPTY_SOURCE, 'pipeline') }
     }
     backend.draw = function(source, ...args) {
-      const result = draw.call(this, source, ...args)
+      const result = origDraw.call(this, source, ...args)
       if (frame === game.frames && pending.size) {
         const group = pending.get(source.object), kinds = group?.get(source.material)
         if (kinds) {
@@ -86,9 +87,10 @@ export function observeCheckDraws(game: Game, veiled: () => boolean) {
         : ['?', '?', '?', (shaderWorkCount() - workAtStart) + ' total']
     },
     dispose() {
+      if (!open) return
       open = false; pending.clear()
-      if (available) {
-        backend.createNodeBuilder = builder; backend.createRenderPipeline = pipeline; backend.draw = draw
+      if (available && backend) {
+        backend.createNodeBuilder = builder!; backend.createRenderPipeline = pipeline!; backend.draw = draw!
         if (compute) backend.createComputePipeline = compute
       }
     },

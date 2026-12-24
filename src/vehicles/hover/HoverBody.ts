@@ -3,7 +3,7 @@ import type Node from 'three/src/nodes/core/Node.js'
 import { attribute, float, uniform, vec2, vec3 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Mat } from '../jetgen/shapes'
-import { mergeStatic, mergedSurfaces, standardEmission } from '../skins/mergeStatic'
+import { isSharedGeometry, mergeStatic, mergedSurfaces, standardEmission } from '../skins/mergeStatic'
 import { applyShowroom, markReducedShowroomDetail, setRole } from '../skins/showroom'
 import { headlightDrl } from '../effects/headlights'
 import { markRideInterior } from '../effects/rideVisibility'
@@ -315,11 +315,16 @@ export class HoverBody {
     colors.wingTip.emissive.copy(this.aqua).multiplyScalar(.55 * tip)
   }
 
+  /** `trim`: stern plane deflection, radians (#716): the swept wings turn as all-moving stern planes. */
   setSubPose(fold: number, trim: number): void {
     if (!this.torpedo || (fold === this.fold && trim === this.trim)) return
     const foldChanged = fold !== this.fold
     this.fold = fold
     this.trim = trim
+    // The wings pitch about their roots with the plane command, in full once they have swept back.
+    const incidence = trim * stage(fold, .55, 1)
+    const wingsPitch = this.wingGroups
+    for (let i = 0; i < wingsPitch.length; i++) wingsPitch[i].group.rotation.x = incidence
     if (foldChanged) {
       const sweep = stage(fold, .3, .75) * (26 * Math.PI / 180)
       const retract = stage(fold, .05, .35) * .14
@@ -389,7 +394,8 @@ export class HoverBody {
     const geometries = new Set<T.BufferGeometry>(), materials = new Set(this.sources)
     this.object.traverse(o => { if (o instanceof T.Mesh) { geometries.add(o.geometry); for (const m of Array.isArray(o.material) ? o.material : [o.material]) materials.add(m) } })
     // In game use the geometry belongs to the shared cache and outlives this craft.
-    if (!this.game) geometries.forEach(g => g.dispose())
+    // Even in non-game builds, module-cached Torpedo fittings are shared across craft and must stay intact.
+    if (!this.game) geometries.forEach(g => { if (!isSharedGeometry(g)) g.dispose() })
     materials.forEach(m => m.dispose())
   }
 }

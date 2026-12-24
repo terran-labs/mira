@@ -14,10 +14,11 @@ const destinations = [
   ['Terran Labs', 'https://terranlabs.com'],
 ]
 const destinationHosts = new Set(destinations.map(([, url]) => new URL(url).hostname))
-const profiles = [[320, 568], [390, 844], [844, 390], [1280, 800], [1440, 900]]
+const profiles = [[289, 625], [320, 568], [390, 844], [844, 390], [1280, 800], [1440, 900]]
 const versionSelector = '[data-lobby-version]'
 const updatesSelector = '.lobby-sheet-updates[open]'
-const dockSelector = '.lobby-version-dock'
+const dockSelector = '.lobby-version-dock:has(.lobby-community)'
+const menuSelector = '.lobby-menu-button'
 const gearSelector = '.lobby-gear'
 const welcomeSelector = '.lobby-sheet-about[open]'
 const report = { layouts: [], creator: {}, failures: [] }
@@ -41,7 +42,7 @@ const server = await createServer({
       })
       server.middlewares.use('/presence', (_request, response) => {
         response.setHeader('content-type', 'application/json; charset=utf-8')
-        response.end('{}')
+        response.end(JSON.stringify({ version: 1, generatedAt: Date.now(), ttlMs: 90_000, byRecipe: [], population: { online: 3, today: 12 } }))
       })
       server.middlewares.use((request, response, next) => {
         if (request.url?.startsWith('/e?') || request.url === '/e') {
@@ -66,10 +67,11 @@ async function waitForLobby(page, address) {
     if (!galaxy?.live || galaxy.opening !== null || galaxy.returning !== null || !galaxy.settled
       || document.documentElement.hasAttribute('data-opening')) return false
     if (!document.querySelector('.galaxy-label:not([disabled])')) return false
-    const targets = document.querySelectorAll(
-      '.lobby-version-dock button, .lobby-community a, .lobby-gear-dock > button',
-    )
-    return targets.length === 7 && [...targets].every(target => {
+    const compact = matchMedia('(max-width: 640px), (orientation: landscape) and (max-height: 480px) and (max-width: 900px), (orientation: landscape) and (max-height: 480px) and (max-width: 1024px) and (pointer: coarse)').matches
+    const targets = document.querySelectorAll(compact
+      ? '.lobby-menu-button'
+      : '.lobby-version-dock button, .lobby-community a, .lobby-gear-dock > button:not(.lobby-menu-button)')
+    return targets.length === (compact ? 1 : 7) && [...targets].every(target => {
       for (let element = target; element; element = element.parentElement) {
         const style = getComputedStyle(element)
         if (element.hidden || element.inert || style.visibility !== 'visible' || Number(style.opacity) !== 1) return false
@@ -120,6 +122,10 @@ async function observeActivation(page) {
 const activation = page => page.evaluate(() => window.dockCheck)
 const pointerAt = (page, touch, [x, y]) => touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y)
 const pointer = (control, touch) => touch ? control.tap() : control.click()
+async function revealMenu(page, touch) {
+  const menu = page.locator(menuSelector)
+  if (await menu.isVisible() && await menu.getAttribute('aria-expanded') === 'false') await pointer(menu, touch)
+}
 
 function center(control) {
   return control.evaluate(element => {
@@ -140,10 +146,10 @@ async function openUpdates(page, action) {
   }
 }
 
-async function dismissUpdates(page, version) {
+async function dismissUpdates(page, opener) {
   await page.keyboard.press('Escape')
   await page.locator(updatesSelector).waitFor({ state: 'hidden' })
-  assert.ok(await version.evaluate(element => element === document.activeElement), 'Updates restores version focus')
+  assert.ok(await opener.evaluate(element => element === document.activeElement), 'Updates restores focus to its entry point')
 }
 
 async function openLink(page, action, url) {
@@ -183,6 +189,18 @@ async function session(browser, width, height, run) {
 
 async function checkLayout(page, touch, requested, result) {
   const version = page.locator(versionSelector)
+  const menu = page.locator(menuSelector)
+  const compact = await menu.isVisible()
+  const opener = compact ? menu : version
+  if (compact) {
+    assert.equal(await version.isVisible(), false)
+    await page.getByText('3 players online', { exact: true }).waitFor()
+    const countsBox = await page.locator('.lobby-totals').boundingBox()
+    const menuBox = await menu.boundingBox()
+    assert.ok(Math.abs(countsBox.x + countsBox.width / 2 - result.width / 2) < 1, 'totals centered')
+    assert.ok(countsBox.x + countsBox.width <= menuBox.x && menuBox.height >= 44, 'Menu clears centered totals')
+  }
+  await revealMenu(page, touch)
   const dock = page.locator(dockSelector)
   const nav = dock.getByRole('navigation', { name: 'Mira community' })
   const targets = nav.locator('a, button')
@@ -193,12 +211,12 @@ async function checkLayout(page, touch, requested, result) {
   ])), destinations.map(link => [...link, '_blank', 'noopener noreferrer']))
   assert.equal(await nav.getByRole('link', { name: 'Terran Labs' }).textContent(), 'terranlabs.com')
   assert.equal(await nav.locator('svg > path').count(), 2)
-  Object.assign(result, await targets.evaluateAll(elements => {
+  Object.assign(result, await targets.evaluateAll((elements, isCompact) => {
     const rect = element => element.getBoundingClientRect().toJSON()
     return {
-      dock: rect(document.querySelector('.lobby-version-dock')),
-      controls: rect(document.querySelector('.lobby-gear-dock')),
-      captions: [...document.querySelectorAll('.galaxy-label:not([disabled]) .galaxy-caption-text')]
+      dock: rect(elements[0].closest('.lobby-version-dock')),
+      controls: rect(document.querySelector(isCompact ? '.lobby-menu-button' : '.lobby-gear-dock')),
+      captions: [...document.querySelectorAll('.galaxy-label:not([disabled]) .galaxy-caption-text:not(.galaxy-name-lines)')]
         .map(caption => ({ name: caption.querySelector('strong').textContent, box: rect(caption) })),
       targets: elements.map(element => {
         const box = rect(element)
@@ -212,7 +230,7 @@ async function checkLayout(page, touch, requested, result) {
         return range.getBoundingClientRect().left
       }),
     }
-  }))
+  }, compact))
   const { dock: box, controls, width, height } = result
   const [githubBox, versionBox, discordBox, studioBox] = result.targets
   assert.ok(box.left >= 0 && box.top >= 0 && box.right <= width && box.bottom <= height, 'dock fits the viewport')
@@ -245,15 +263,17 @@ async function checkLayout(page, touch, requested, result) {
   assert.ok(log.versionClicks[0].detail > 0)
   result.firstTapMs = log.updatesOpens[0] - log.versionClicks[0].at
   await dock.waitFor({ state: 'hidden' })
-  await dismissUpdates(page, version)
+  await dismissUpdates(page, opener)
+  if (compact) { await page.keyboard.press('Enter'); await version.focus() }
   await openUpdates(page, () => page.keyboard.press('Enter'))
   log = await activation(page)
   assert.equal(log.versionClicks.length, 2)
   assert.equal(log.versionClicks[1].detail, 0)
   assert.equal(log.creatorEvents, 0)
-  await dismissUpdates(page, version)
+  await dismissUpdates(page, opener)
 
   result.stage = 'opening Welcome and Settings'
+  await revealMenu(page, touch)
   await pointer(page.locator('.lobby-about'), touch)
   await page.locator(welcomeSelector).waitFor()
   await dock.waitFor({ state: 'hidden' })
@@ -272,14 +292,14 @@ async function checkLayout(page, touch, requested, result) {
     await page.screenshot({ path: resolve(out, result.id + '-welcome.png') })
   }
   await page.keyboard.press('Escape')
-  await dock.waitFor()
+  await revealMenu(page, touch)
   await pointer(page.locator(gearSelector), touch)
   const settings = page.locator('.lobby-settings')
   await settings.waitFor()
   await dock.waitFor({ state: 'hidden' })
   assert.equal(await settings.locator('[data-section="creator"]').count(), 0)
   await page.keyboard.press('Escape')
-  await dock.waitFor()
+  await revealMenu(page, touch)
 
   result.stage = 'checking link popups and focus'
   const [github, updates, discord, studio] = await targets.all()
@@ -290,6 +310,7 @@ async function checkLayout(page, touch, requested, result) {
   }
   await openLink(page, () => page.keyboard.press('Enter'), destinations[2][1])
   for (const [link, [, url]] of [[github, destinations[0]], [discord, destinations[1]], [studio, destinations[2]]]) {
+    await revealMenu(page, touch)
     await openLink(page, () => pointer(link, touch), url)
   }
   log = await activation(page)
@@ -298,33 +319,42 @@ async function checkLayout(page, touch, requested, result) {
   assert.equal(log.creatorEvents, 0)
   assert.equal(await page.locator(updatesSelector).count(), 0)
   assert.equal(requested.length, 4)
+  await revealMenu(page, touch)
   const restoredPoint = await center(version)
   await openUpdates(page, () => pointerAt(page, touch, restoredPoint))
   assert.equal((await activation(page)).versionClicks.length, 3)
   assert.equal(requested.length, 4, 'Version opens no external destination')
-  await dismissUpdates(page, version)
+  await dismissUpdates(page, opener)
 }
 
 async function checkCreator(page, touch, requested) {
-  const version = page.locator(versionSelector)
   const github = page.getByRole('link', { name: destinations[0][0] })
   report.creator.stage = 'five GitHub taps'
-  for (let i = 0; i < 5; i++) await openLink(page, () => pointer(github, touch), destinations[0][1])
+  for (let i = 0; i < 5; i++) {
+    await revealMenu(page, touch)
+    await openLink(page, () => pointer(github, touch), destinations[0][1])
+  }
   let log = await activation(page)
   assert.equal(log.githubClicks, 5)
   assert.equal(requested.length, 5)
   assert.deepEqual(log.versionClicks, [])
   assert.deepEqual(log.updatesOpens, [])
-  assert.equal(log.creatorEvents, 0)
-  report.creator.github = { clicks: log.githubClicks, versionClicks: 0, updatesOpens: 0, creatorEvents: 0 }
+  assert.equal(await page.locator('dialog.creator-portal[open]').count(), 0)
+  report.creator.github = { clicks: log.githubClicks, versionClicks: 0, updatesOpens: 0, portalOpens: 0 }
+
+  report.creator.stage = 'five Settings heading taps'
+  await revealMenu(page, touch)
+  await pointer(page.locator(gearSelector), touch)
+  const settings = page.locator('.lobby-settings')
+  await settings.waitFor()
+  const heading = settings.locator('.lobby-settings-head h2')
+  const point = await center(heading)
+  assert.ok(await heading.evaluate((element, point) => element.contains(document.elementFromPoint(...point)), point),
+    'the first-tap point hits the Settings heading')
+  const firstTapRect = await heading.evaluate(element => element.getBoundingClientRect().toJSON())
+  log = await activation(page)
   const offset = log.taps.length
   const touchOffset = log.touches.length
-
-  report.creator.stage = 'five version taps'
-  const point = await center(version)
-  assert.ok(await version.evaluate((element, point) => element.contains(document.elementFromPoint(...point)), point),
-    'the first-tap point hits the version button')
-  const firstTapRect = await version.evaluate(element => element.getBoundingClientRect().toJSON())
   let popups = 0
   page.on('popup', () => popups++)
   const navigationRequests = []
@@ -332,38 +362,36 @@ async function checkCreator(page, touch, requested) {
     if (request.isNavigationRequest()) navigationRequests.push(request.url())
   })
   const requestsBefore = requested.length
-  // Keep the window between real taps free of locator waits and page reads.
+  // Keep the window between real taps free of locator waits and page reads (bindPortalHeading 2500 ms window).
   for (let i = 0; i < 5; i++) await pointerAt(page, touch, point)
+  const portal = page.locator('dialog.creator-portal[open]')
+  await portal.waitFor()
   log = await activation(page)
   const taps = log.taps.slice(offset)
   const touches = log.touches.slice(touchOffset)
-  report.creator.version = { point, firstTapRect, touches, taps, versionClicks: log.versionClicks, updatesOpens: log.updatesOpens,
-    elapsedMs: taps.length === 5 ? taps[4].at - taps[0].at : null, creatorEvents: log.creatorEvents, navigationRequests }
-  assert.deepEqual(touches, Array.from({ length: 5 }, () => ({ x: point[0], y: point[1] })),
-    'all five trusted touch starts land at the original coordinate')
+  report.creator.portal = {
+    point, firstTapRect, touches, taps,
+    elapsedMs: taps.length === 5 ? taps[4].at - taps[0].at : null,
+    navigationRequests,
+  }
+  if (touch) {
+    assert.deepEqual(touches, Array.from({ length: 5 }, () => ({ x: point[0], y: point[1] })),
+      'all five trusted touch starts land at the Settings heading coordinate')
+  }
   assert.equal(taps.length, 5)
-  // Chromium may move the follow-up click toward the link hit by the touch.
   const { left, right, top, bottom } = firstTapRect
   assert.ok(taps.every(({ x, y }) => x >= left && x <= right && y >= top && y <= bottom),
-    'all five resulting clicks land inside the first-tap version rectangle')
-  assert.ok(taps.every(tap => tap.creatorEvents === 0), 'the portal stays hidden until the fifth click')
-  assert.equal(log.versionClicks.length, 1)
-  assert.equal(log.updatesOpens.length, 1)
-  assert.ok(report.creator.version.elapsedMs < 3000, 'the five trusted taps fit the gesture window')
-  report.creator.version.firstTapMs = log.updatesOpens[0] - log.versionClicks[0].at
-  await page.waitForFunction(() => window.dockCheck.creatorEvents === 1)
-  await page.locator(updatesSelector).waitFor({ state: 'hidden' })
-  report.creator.version.creatorEvents = (await activation(page)).creatorEvents
-  await pointer(page.locator(gearSelector), touch)
-  const card = page.locator('.lobby-settings [data-section="creator"]')
-  await card.waitFor()
-  report.creator.settingsTitle = (await card.innerText()).trim()
+    'all five resulting clicks land inside the Settings heading rectangle')
+  assert.ok(report.creator.portal.elapsedMs < 2500, 'the five trusted taps fit the gesture window')
+  report.creator.settingsTitle = (await portal.locator('#creator-portal-title').innerText()).trim()
   assert.match(report.creator.settingsTitle, /Dimensional portal/i)
-  report.creator.version.externalNavigations = requested.slice(requestsBefore)
-  report.creator.version.popups = popups
+  report.creator.portal.externalNavigations = requested.slice(requestsBefore)
+  report.creator.portal.popups = popups
   assert.deepEqual(navigationRequests, [], 'captured taps send no document request')
-  assert.deepEqual(report.creator.version.externalNavigations, [], 'captured taps attempt no external navigation')
+  assert.deepEqual(report.creator.portal.externalNavigations, [], 'captured taps attempt no external navigation')
   assert.equal(popups, 0, 'captured taps open no popup')
+  await page.keyboard.press('Escape')
+  await portal.waitFor({ state: 'hidden' })
 }
 
 let browser

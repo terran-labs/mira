@@ -101,6 +101,8 @@ class DesignMaterials {
       case 'TailLights': { const m = lamp('tail'); this.tail.push(m); return m }
       // Scoops and sockets: near black, slightly glossy.
       case 'Dark': return new THREE.MeshPhysicalMaterial({ name: 'Dark', color: 0x08090b, metalness: .3, roughness: .6 })
+      // Cockpit tub (buggygen/parts/interior.ts): matte dark trim matching MiraBuggySkin (#213).
+      case 'Interior': return new THREE.MeshPhysicalMaterial({ name: 'Interior', color: new THREE.Color().setRGB(.035, .038, .045), metalness: 0, roughness: 1 })
       case 'StrutMetal': return darkMetal()
       case 'Tire': case 'Tyre': case 'Rubber': {
         const m = rubber()

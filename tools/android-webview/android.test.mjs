@@ -114,3 +114,45 @@ test('the top-level report bridge uses the transferred port and resolves each na
   listeners.get('pagehide')()
   assert.equal(await pending, false)
 })
+
+test('release player apps stay HTTPS-only and fixed-host while debug builds allow loopback cleartext only', () => {
+  const mainManifest = readFileSync(new URL('./app/src/main/AndroidManifest.xml', import.meta.url), 'utf8')
+  assert.match(mainManifest, /android:usesCleartextTraffic="false"/)
+  assert.doesNotMatch(mainManifest, /android:networkSecurityConfig=/)
+  const mainActivity = readFileSync(new URL('./app/src/main/java/cc/mira/app/MainActivity.kt', import.meta.url), 'utf8')
+  assert.ok(mainActivity.includes('WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)'))
+  assert.ok(mainActivity.includes('web.loadUrl("https://${BuildConfig.HOST}/")'))
+  const debugManifest = readFileSync(new URL('./app/src/debug/AndroidManifest.xml', import.meta.url), 'utf8')
+  assert.match(debugManifest, /android:networkSecurityConfig="@xml\/network_security_config"/)
+  const netConfig = readFileSync(new URL('./app/src/debug/res/xml/network_security_config.xml', import.meta.url), 'utf8')
+  assert.match(netConfig, /<base-config\s+cleartextTrafficPermitted="false"\s*\/>/)
+  assert.match(netConfig, /<domain-config\s+cleartextTrafficPermitted="true">/)
+  assert.match(netConfig, /<domain\s+includeSubdomains="false">localhost<\/domain>/)
+  assert.match(netConfig, /<domain\s+includeSubdomains="false">127\.0\.0\.1<\/domain>/)
+})
+
+test('optional bundled beta benchmark build packages assets only when miraBundled is enabled (#634)', () => {
+  const gradle = readFileSync(new URL('./app/build.gradle.kts', import.meta.url), 'utf8')
+  assert.ok(gradle.includes('val miraBundled = providers.gradleProperty("miraBundled").orNull == "true"'))
+  assert.ok(gradle.includes('buildConfigField("boolean", "BUNDLED", miraBundled.toString())'))
+  assert.ok(gradle.includes('if (miraBundled) listOf("src/main/assets") else emptyList()'))
+
+  const mainActivity = readFileSync(new URL('./app/src/main/java/cc/mira/app/MainActivity.kt', import.meta.url), 'utf8')
+  assert.doesNotMatch(mainActivity, /\bimport androidx\./)
+  for (const required of [
+    'override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse?',
+    'BuildConfig.BUNDLED',
+    'openBundledAsset(request.url)',
+    '"wasm" to "application/wasm"',
+    'it == ".."',
+    'assets.open(assetPath)',
+  ]) {
+    assert.ok(mainActivity.includes(required), `MainActivity.kt missing ${required}`)
+  }
+
+  const buildSh = readFileSync(new URL('./build.sh', import.meta.url), 'utf8')
+  assert.ok(buildSh.includes('--bundled'))
+  assert.ok(buildSh.includes('-PmiraBundled=true'))
+  assert.ok(buildSh.includes("find \"$assets_dir\" -name '*.map' -delete"))
+  assert.ok(buildSh.includes('trap cleanup_assets EXIT INT TERM'))
+})

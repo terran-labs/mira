@@ -15,7 +15,7 @@
  *             power, never a threshold.
  *   cascade   two radial blurs toward the sun, each of `godRayTaps` taps. The first covers a
  *             short span finely, the second steps by that span, so together they are taps
- *             squared evenly spaced samples (64 or 144) for the cost of 16 or 24. Weights
+ *             squared evenly spaced samples (36 or 144) for the cost of 12 or 24. Weights
  *             decay along the ray from the pixel toward the sun, and the first pass is
  *             jittered, so a beam is feathered along its length and across it.
  *   composite the DIFFERENCE occlusion makes, and nothing else (issue 493). The sky already holds
@@ -46,7 +46,7 @@ type N = any // TSL node
 export const GOD_RAY_PASSES = 2
 /** Taps each blur takes: taps squared evenly spaced samples along the way to the sun. */
 export function godRayTaps(tier: PostTier): number {
-  return tier === 'full' ? 12 : tier === 'lite' ? 8 : 0
+  return tier === 'full' ? 12 : tier === 'lite' ? 6 : 0
 }
 
 /**
@@ -405,12 +405,12 @@ fn godRayEmitterF16(cosVal: f32, mie: vec4<f32>, corona: vec4<f32>) -> f32 {
   let c = f16(cosVal);
   let angle = sqrt(max(1.0h - c, 0.0h) * 2.0h);
   let invSqrtDen = inverseSqrt(max(f16(mie.z) - f16(mie.y) * c, 1e-4h));
-  var out = f16(mie.x) * invSqrtDen * invSqrtDen * invSqrtDen;
+  var sum = f16(mie.x) * invSqrtDen * invSqrtDen * invSqrtDen;
   let coreArg = angle * f16(corona.y);
-  if (coreArg > -12.0h) { out += f16(corona.x) * exp(coreArg); }
+  if (coreArg > -12.0h) { sum += f16(corona.x) * exp(coreArg); }
   let wideArg = angle * f16(corona.w);
-  if (wideArg > -12.0h) { out += f16(corona.z) * exp(wideArg); }
-  return f32(out);
+  if (wideArg > -12.0h) { sum += f16(corona.z) * exp(wideArg); }
+  return f32(sum);
 }
 `)
 

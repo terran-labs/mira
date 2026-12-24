@@ -149,6 +149,7 @@ export function laplaceHeld(turns: readonly number[], second: number, branch: re
   return phases
 }
 
+const MAX_PHASE_CACHE = 64
 const cache = new Map<string, readonly number[]>()
 /**
  * Where each planet starts, in turns: phases that hold every Laplace angle at 180 degrees and,
@@ -162,6 +163,10 @@ export function spreadPhases(turns: readonly number[]): readonly number[] {
   if (known) return known
   // A light search: it runs once, in the lobby, when a chain is first met.
   const found = searchPhases(turns, 48, Math.min(900, turns[0] * 16))
+  if (cache.size >= MAX_PHASE_CACHE) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) cache.delete(oldest)
+  }
   cache.set(key, found)
   return found
 }

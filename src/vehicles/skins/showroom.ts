@@ -30,6 +30,7 @@ import {
   renderGroup, select, sign, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { retire } from '../../core/retire'
 import { defineParam, params } from '../../../shared/params'
 import { lightTwilightReadability } from '../../../shared/previewParams'
 import { effectiveQuality, graphicsLevel, vehicleShading } from '../../core/quality'
@@ -42,10 +43,11 @@ import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { addWetSurface, wetDarkening } from './wetSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { applyInlineRideFade } from '../effects/rideVisibility'
-import { attachFollowingWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
+import { attachFollowingWaterHalf, inheritWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
 import { eitherSideNormal, eitherSideOpaque, oneProgramBothSides, oneProgramEitherSide } from './bothSides'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
 import { showroomLights } from './showroomLights'
+import { DynamicMeshBatch } from './dynamicBatch'
 
 /**
  * Player-facing paint controls. Each drives a shader uniform, so a change shows on the next
@@ -79,6 +81,10 @@ export const paintCanopy = defineParam({ id: 'paint.forceFieldCanopy', label: 'F
 export const paintMetallic = defineParam({
   id: 'paint.metallicClearcoat', label: 'Metallic clear coat paint (Omega)', group: 'Vehicle paint', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,
+})
+export const paintOmegaSatin = defineParam({
+  id: 'paint.omegaSatin', label: 'Omega satin paint (overrides metallic finish)', group: 'Vehicle paint',
+  scope: 'client', default: true,
 })
 /** The metallic base's own roughness and metalness, under the coat (#549/#551 Option B, dialed up #678). */
 const METALLIC_BASE = { roughness: .26, metalness: .68 }
@@ -151,7 +157,7 @@ export function setRole<M extends T.Material>(material: M, role: SurfaceRole): M
 // them every pipeline, and when the shading tier changes.
 //
 // Vehicles take turns, so a fleet arriving at once spreads its compiling over many frames.
-// The same pattern as the gear's warm-up (src/weapons/warm.ts).
+// The same pattern as the gear's warm-up (src/gear/warm.ts).
 
 /** Drawn frames a vehicle's proxies stay in the scene. The first draw compiles; the rest are slack for passes that join late. */
 const WARM_FRAMES = 3
@@ -360,6 +366,52 @@ let lastPaintValue: Paint | undefined = undefined
 function setPaintOf(object: T.Object3D, paint: Paint): void {
   paintOf.set(object, paint)
   if (lastPaintObject === object) lastPaintValue = paint
+}
+function copyPhysicalNodeMaterial(source: T.MeshPhysicalMaterial): T.MeshPhysicalNodeMaterial {
+  // Mirrors Three r187 NodeMaterial.prototype.copy while skipping the deprecated
+  // iridescenceThicknessRange accessor so physical glass keeps exact NodeMaterial properties with zero warnings.
+  const copy = new T.MeshPhysicalNodeMaterial()
+  const target = copy as unknown as Record<string, unknown>
+  const src = source as unknown as Record<string, unknown>
+  for (let proto = Object.getPrototypeOf(copy); proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) {
+    const descriptors = Object.getOwnPropertyDescriptors(proto)
+    for (const property in descriptors) {
+      if (property === 'iridescenceThicknessRange') continue
+      if (descriptors[property].set !== undefined && src[property] !== undefined) {
+        const value = src[property]
+        const current = target[property] as { copy?: (v: unknown) => void } | undefined
+        if (current && typeof current.copy === 'function') current.copy(value)
+        else target[property] = value
+      }
+    }
+  }
+  for (const property in copy) {
+    if (/^(?:is[A-Z]|_)|^(?:id|uuid|version|type|userData|clippingPlanes)$/.test(property)) continue
+    if (target[property] !== undefined && src[property] !== undefined) {
+      const value = src[property]
+      const current = target[property] as { copy?: (v: unknown) => void } | undefined
+      if (current && typeof current.copy === 'function') current.copy(value)
+      else target[property] = value
+    }
+  }
+  copy.clippingPlanes = source.clippingPlanes ? source.clippingPlanes.map(plane => plane.clone()) : null
+  copy.userData = JSON.parse(JSON.stringify(source.userData))
+  return copy
+}
+
+function showroomProxy(mesh: T.Mesh, material: T.Material, castShadow: boolean): T.Mesh {
+  // A dynamic batch's vertices already live in its geometry. Clone calls the
+  // subclass constructor, which needs a source template and a slot count.
+  const proxy = mesh instanceof DynamicMeshBatch
+    ? new T.Mesh(mesh.geometry, mesh.material).copy(mesh, false)
+    : mesh.clone(false)
+  const paint = paintOf.get(mesh)
+  if (paint) setPaintOf(proxy, paint)
+  proxy.material = material
+  proxy.visible = true
+  proxy.frustumCulled = false
+  proxy.castShadow = castShadow
+  return proxy
 }
 function paintFor(object: T.Object3D): Paint | undefined {
   if (object === lastPaintObject) return lastPaintValue
@@ -1100,11 +1152,18 @@ const hash3 = Fn(([c]: [N]) => fract(sin(vec3(dot(c, vec3(127.1, 311.7, 74.7)), 
  * it built a showroom graph of its own (per-surface uniforms and varyings, about 59 KB of WGSL).
  */
 const MERGED_PALETTE_SLOTS = PALETTE_SLOTS
+
+/** Pure safe 3D normalizer shared across metallicSparkle vector normalizations (#151, #445). */
+const safeNorm3 = Fn(([v]: [N]) => v.mul(inverseSqrt(max(dot(v, v), float(1e-8))))).setLayout({
+  name: 'showroomSafeNorm3',
+  type: 'vec3',
+  inputs: [{ name: 'v', type: 'vec3' }],
+})
 /** Materials with `userData.noScales === true` (e.g. Cyber & Omega) skip the hexagonal scale pattern while sharing the flat showroom shader pool. */
 function scaleCellOf(s: Standard, role: SurfaceRole): number {
   return s.userData.noScales === true ? 0 : LOOK[role].cell
 }
-interface SurfaceMeta { role: SurfaceRole; own: boolean; isPhys: boolean; look: Look; cell: number; invCell: number; flake: number }
+interface SurfaceMeta { role: SurfaceRole; own: boolean; isPhys: boolean; look: Look; cell: number; invCell: number; flake: number; satin: boolean }
 const surfaceMetaCache = new WeakMap<readonly Standard[], SurfaceMeta[]>()
 function surfaceMetaFor(list: readonly Standard[], meshName: string): SurfaceMeta[] {
   let meta = surfaceMetaCache.get(list)
@@ -1115,7 +1174,11 @@ function surfaceMetaFor(list: readonly Standard[], meshName: string): SurfaceMet
     const cell = scaleCellOf(s, role)
     const isPhys = s instanceof T.MeshPhysicalMaterial
     const own = isPhys || role === 'trim' || role === 'lamp'
-    return { role, own, isPhys, look, cell, invCell: cell > 0 ? 1 / cell : 0, flake: role === 'paint' || role === 'accent' ? 1 : 0 }
+    return {
+      role, own, isPhys, look, cell, invCell: cell > 0 ? 1 / cell : 0,
+      flake: role === 'paint' || role === 'accent' ? 1 : 0,
+      satin: role === 'paint' && s.userData.satinPaint === true,
+    }
   })
   surfaceMetaCache.set(list, meta)
   return meta
@@ -1183,7 +1246,7 @@ function canUseTyrePalette(sources: readonly Standard[], roles: readonly Surface
  * emission node the mesh's material already had, if any: a skin may add its own glow to it after
  * merging (the Mira stator tips do), and every tier must keep that.
  */
-function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, meshName: string, authoredEmission: N | null, accent: T.Color | null, instancedScroll = false, stator?: StatorEmission): T.Material {
+function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, meshName: string, authoredEmission: N | null, accent: T.Color | null, instancedScroll = false, stator?: StatorEmission, interpolatePackedColor = false): T.Material {
   const roles = sources.map(s => roleOf(s, meshName))
   // The cockpit canopy is its own draw (see `separate` in mergeStatic), so it can blend.
   if (!merged && (roles[0] === 'canopy' || (roles[0] === 'glass' && paintCanopy.value))) return buildCanopy(sources[0], tier, accent)
@@ -1202,10 +1265,14 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   const first = sources[0]
   material.name = `${first.name || meshName} showroom ${tier}`
   material.side = first.side; material.transparent = first.transparent; material.opacity = first.opacity
+  material.depthWrite = first.depthWrite
+  if (material.transparent) material.userData.cloudedTransparency = true
   material.forceSinglePass = first.forceSinglePass
   material.userData.leanFog = material.transparent ? 'fx' : 'vehicle'
   // Faceted panels are a property of the surface, not a look: carried into every tier.
   material.flatShading = first.flatShading
+  // A single continuous surface can carry several colors, such as Rey's linen and tail.
+  material.vertexColors = !merged && first.vertexColors
   const id = merged ? attribute<'float'>('surfaceId', 'float').round().toVar() : null
   const masks: N[] = sources.map((_, i) => (id ? id.equal(i).select(1, 0).toVar() : float(1)))
   const cellMasks = new Map<string, N>()
@@ -1249,9 +1316,10 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // noScales parts, metallic paint (Omega), and non-metallic bodies share one pipeline.
     material.userData.mergedPalette = true
     const MATS = MERGED_PALETTE_SLOTS / 4
+    const needsCt = physical || flaky || hasMetallic
     const crMats = Array.from({ length: MATS }, () => new T.Matrix4())
     const emMats = Array.from({ length: MATS }, () => new T.Matrix4())
-    const ctMats = Array.from({ length: MATS }, () => new T.Matrix4())
+    const ctMats = needsCt ? Array.from({ length: MATS }, () => new T.Matrix4()) : null
     const scMats = Array.from({ length: MATS }, () => new T.Matrix4())
     let lastFillObject: T.Object3D | null | undefined = undefined
     let lastFillRenderId = -1
@@ -1262,27 +1330,37 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       const list = (object ? paintFor(object)?.sources : undefined) ?? sources
       const meta = surfaceMetaFor(list, object?.name || meshName)
       const count = Math.min(list.length, MERGED_PALETTE_SLOTS)
+      const satinEnabled = paintOmegaSatin.value
       for (let i = 0; i < count; i++) {
         const s = list[i], md = meta[i], lk = md.look
-        const metal = tier >= 2 && isMetallicPaint(s, md.role)
+        // Satin uses the source's plain response. Keep the original graph and change only
+        // the drawn slot, so a cached material can serve both finishes in the same frame.
+        const satin = satinEnabled && md.satin
+        const metal = !satin && tier >= 2 && isMetallicPaint(s, md.role)
         const m = i >> 2, o = (i & 3) << 2
-        const cre = crMats[m].elements, eme = emMats[m].elements, cte = ctMats[m].elements, sce = scMats[m].elements
+        const cre = crMats[m].elements, eme = emMats[m].elements, sce = scMats[m].elements
         cre[o] = s.color.r; cre[o + 1] = s.color.g; cre[o + 2] = s.color.b
-        cre[o + 3] = metal ? METALLIC_BASE.roughness : (md.own ? s.roughness : lk.roughness)
+        cre[o + 3] = metal ? METALLIC_BASE.roughness : (satin || md.own ? s.roughness : lk.roughness)
         const ei = s.emissiveIntensity
         eme[o] = s.emissive.r * ei; eme[o + 1] = s.emissive.g * ei; eme[o + 2] = s.emissive.b * ei
-        eme[o + 3] = metal ? METALLIC_BASE.metalness : (md.own ? s.metalness : lk.metalness)
-        cte[o] = metal ? 1 : (md.own ? (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoat : 0) : lk.coat)
-        cte[o + 1] = metal ? METALLIC_COAT_ROUGHNESS : (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoatRoughness : LACQUER_ROUGHNESS)
-        cte[o + 2] = md.flake; cte[o + 3] = metal ? 1 : 0
+        eme[o + 3] = metal ? METALLIC_BASE.metalness : (satin || md.own ? s.metalness : lk.metalness)
+        if (ctMats) {
+          const cte = ctMats[m].elements
+          cte[o] = satin ? 0 : metal ? 1 : (md.own ? (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoat : 0) : lk.coat)
+          cte[o + 1] = metal ? METALLIC_COAT_ROUGHNESS : (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoatRoughness : LACQUER_ROUGHNESS)
+          cte[o + 2] = satin ? 0 : md.flake; cte[o + 3] = metal ? 1 : 0
+        }
         sce[o] = md.cell; sce[o + 1] = md.invCell; sce[o + 2] = md.cell > 0 ? lk.relief : 0; sce[o + 3] = 0
       }
       for (let i = count; i < MERGED_PALETTE_SLOTS; i++) {
         const m = i >> 2, o = (i & 3) << 2
-        const cre = crMats[m].elements, eme = emMats[m].elements, cte = ctMats[m].elements, sce = scMats[m].elements
+        const cre = crMats[m].elements, eme = emMats[m].elements, sce = scMats[m].elements
         cre[o] = 0; cre[o + 1] = 0; cre[o + 2] = 0; cre[o + 3] = .5
         eme[o] = 0; eme[o + 1] = 0; eme[o + 2] = 0; eme[o + 3] = 0
-        cte[o] = 0; cte[o + 1] = LACQUER_ROUGHNESS; cte[o + 2] = 0; cte[o + 3] = 0
+        if (ctMats) {
+          const cte = ctMats[m].elements
+          cte[o] = 0; cte[o + 1] = LACQUER_ROUGHNESS; cte[o + 2] = 0; cte[o + 3] = 0
+        }
         sce[o] = 0; sce[o + 1] = 0; sce[o + 2] = 0; sce[o + 3] = 0
       }
     }
@@ -1290,18 +1368,26 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // Binding fill to scU[0] keeps scMats current during leanInNormalsPrePass (where crU/emU/ctU are pruned, #678).
     const crU = crMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object, renderId }) => { fill(object, renderId); return mat } : () => mat))
     const emU = emMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object, renderId }) => { fill(object, renderId); return mat } : () => mat))
-    const ctU = ctMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object, renderId }) => { fill(object, renderId); return mat } : () => mat))
     const w = paletteWeights(id!)
-    const cr = paletteSum(crU, w), em = paletteSum(emU, w), ct = paletteSum(ctU, w)
-    color = cr.xyz
-    flake = ct.z
-    flip = flake
+    const cr = paletteSum(crU, w), em = paletteSum(emU, w)
+    // Resolve colors at each vertex for meshes with mixed slots on a triangle.
+    // Other palette channels still use the fragment selector.
+    color = interpolatePackedColor
+      ? paletteSum(crU, paletteWeights(attribute<'float'>('surfaceId', 'float').round().toVar())).xyz
+        .toVarying('vShowPackedBaseColor')
+      : cr.xyz
     hasEmission = true
     emission = em.xyz
     metalness = em.w
-    coat = ct.x
-    coatRoughness = ct.y
-    if (physical) paletteMetalMask = ct.w
+    if (ctMats) {
+      const ctU = ctMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object, renderId }) => { fill(object, renderId); return mat } : () => mat))
+      const ct = paletteSum(ctU, w)
+      flake = ct.z
+      flip = flake
+      coat = ct.x
+      coatRoughness = ct.y
+      if (physical) paletteMetalMask = ct.w
+    }
     const scU = scMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object, renderId }) => { fill(object, renderId); return mat } : () => mat))
     const sc: N = paletteSum(scU, w)
     // Slot layout: cell, 1 / cell, relief, unused (it held the scale lean until #503).
@@ -1606,8 +1692,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   let metallicSparkle: N | null = null
   if (metalMask) {
     const mMask = metalMask.toVar()
-    // Safe normalizer: guards opposing-sun or degenerate vectors against 0/0 NaN smears on GLSL/WGSL.
-    const safeNorm = (v: N): N => v.mul(inverseSqrt(max(dot(v, v), float(1e-8))))
+    const safeNorm = (v: N): N => safeNorm3(v)
     metallicSparkle = Fn(([baseCol, m]: [N, N]) => {
       const res = vec3(0).toVar()
       If(m.greaterThan(0.001), () => {
@@ -1731,6 +1816,9 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   // and an opaque one the same shader as a front-sided part with the same look (bothSides.ts).
   oneProgramBothSides(material)
   oneProgramEitherSide(material)
+  // Transparent showroom PBR parts (e.g. Jet ribbon windows, Cyber armored glass) fade inline in
+  // Ride view instead of cloning a fallback shader per vehicle (#749, #782).
+  if (material.transparent) applyInlineRideFade(material, 'alpha')
   return material
 }
 
@@ -1754,6 +1842,7 @@ function glowTint(color: N, white: number): N {
 function buildGlow(source: Standard, accent: T.Color | null): T.Material {
   const material = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending })
   material.name = `${source.name || 'glow'} glow`
+  material.userData.cloudedTransparency = true
   material.fog = false
   material.forceSinglePass = true
   const level = uniform(1).onObjectUpdate(({ object }) => Number(object?.userData.glow ?? 1))
@@ -1768,8 +1857,9 @@ function buildGlow(source: Standard, accent: T.Color | null): T.Material {
     return out
   })()
   material.colorNode = vGlowTint.mul(core)
-  // Unfogged (additive): it dims with the water as the hull beside it does (issue 501).
-  return fadeGlowWithWater(material, 'additive')
+  // Unfogged (additive): it dims with the water as the hull beside it does (issue 501),
+  // and fades inline in Ride view so Jet/Hovercraft/Tank never clone a separate Ride glow shader (#782).
+  return applyInlineRideFade(fadeGlowWithWater(material, 'additive'), 'additive')
 }
 const GLOW_GAIN = 3
 /** The vehicle's accent, per object; a model shown alone falls back to the colour it was authored with. */
@@ -1903,6 +1993,7 @@ fn canopyStrengthF16(
 function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null): T.Material {
   const material = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })
   material.name = `${source.name || 'canopy'} force field`
+  material.userData.cloudedTransparency = true
   material.fog = false
   // Additive light does not depend on draw order, so both faces go in one pass.
   material.forceSinglePass = true
@@ -2003,8 +2094,10 @@ function buildGlass(source: Standard): T.Material {
   const material = new T.MeshPhysicalNodeMaterial()
   material.name = `${source.name || 'canopy'} glass`
   material.transparent = true
+  material.depthWrite = false
   // Glass mirrors the sky a little more strongly than paint (see `refresh`).
   material.userData.glass = true
+  material.userData.cloudedTransparency = true
   material.userData.leanFog = 'fx'
   const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
   const fresnel = float(.9).sub(facing.mul(.5))
@@ -2016,7 +2109,7 @@ function buildGlass(source: Standard): T.Material {
   material.metalnessNode = float(.6)
   material.clearcoatNode = float(1)
   material.clearcoatRoughnessNode = float(.03)
-  return material
+  return applyInlineRideFade(material, 'alpha')
 }
 
 /**
@@ -2100,7 +2193,7 @@ function plainPacked(source: T.Material, surfaces: readonly Standard[], stator?:
  * nothing that is read per object (colours, accent). Null when the surface carries emission of
  * its vehicle's own (see standardEmission): that one is built for its vehicle alone.
  */
-function signature(sources: readonly Standard[], merged: boolean, tier: number, meshName: string, authored: N | null, accent: T.Color | null, instanced: boolean, decorate: Decorate, heated: boolean, stator?: StatorEmission): string | null {
+function signature(sources: readonly Standard[], merged: boolean, tier: number, meshName: string, authored: N | null, accent: T.Color | null, instanced: boolean, decorate: Decorate, heated: boolean, stator?: StatorEmission, interpolatePackedColor = false): string | null {
   if (authored && !stator && !standardEmission.has(authored)) return null
   if (tier === 0 && merged && sources.length <= PLAIN_PALETTE_SLOTS) {
     const m = sources[0]
@@ -2124,7 +2217,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
       m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
-    ].join('|')
+    ].join('|') + (interpolatePackedColor ? '|interpolatedBase' : '')
   }
   if (merged && tier > 0 && canUseTyrePalette(sources, roles, accent)) {
     for (let i = 0; i < sources.length; i++) { void sources[i].roughness; void sources[i].metalness }
@@ -2152,7 +2245,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       const lookKey = cell > 0 ? 'sc' : (role === 'tyre' || role === 'track' ? role : 'flat')
       const flakeKey = tier === 3 && (role === 'paint' || role === 'accent') ? 'fl' : ''
       return [
-        lookKey, flakeKey, effCoat > 0 ? 'p' : 's', Number(intensity) > 0 ? 'e' : '', tier >= 2 && isMetallicPaint(m, role) ? 'mp' : '',
+        lookKey, flakeKey, m.vertexColors ? 'vertex' : '', effCoat > 0 ? 'p' : 's', Number(intensity) > 0 ? 'e' : '', tier >= 2 && isMetallicPaint(m, role) ? 'mp' : '',
         role === 'paint' && m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '', m.forceSinglePass ? '1p' : '',
       ].join(':')
     }
@@ -2288,25 +2381,42 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           && canUseTyrePalette([e.source], ['tyre'], accent)
           && e.mesh.geometry?.getAttribute('position'),
         )
-        const singlePalette = !packedSource && tier > 0 && !stator && (
+        const singlePalette = !packedSource && !e.source.vertexColors && tier > 0 && !stator && (
           canUseSinglePalette(e.source, singleRole!, e.mesh, own, accent, instanced) || singleTyre
         )
         if (singlePalette) ensureZeroSurfaceId(e.mesh.geometry)
         const shared = instanced ? instancedCache : singlePalette ? paletteCache : cache
         const delegatedToSharedPalette = sharePlainPacked && !stator && Boolean(packedSource) && packedSource!.length <= PLAIN_PALETTE_SLOTS && !e.source.transparent && !e.source.flatShading
         const poolPlain = stator || (sharePlainPacked && !delegatedToSharedPalette && Boolean(packedSource) && standardEmission.has(own))
-        let variant = tier === 0 && !poolPlain ? e.source : shared.get(e.source)
+        const plainSplit = tier === 0 && e.source.transparent && splitParts.has(e.mesh)
+        let variant = tier === 0 && !poolPlain && !plainSplit ? e.source : shared.get(e.source)
+        if (!variant && plainSplit) {
+          const source = e.source
+          const node = (source as Standard & { isNodeMaterial?: boolean }).isNodeMaterial
+            ? source.clone()
+            : source instanceof T.MeshPhysicalMaterial
+              ? copyPhysicalNodeMaterial(source)
+              : new T.MeshStandardNodeMaterial().copy(source)
+          // Vehicle paint setters hold the authored colors. Keep those references on the new material.
+          node.color = source.color
+          node.emissive = source.emissive
+          node.userData = { ...source.userData, cloudedTransparency: true }
+          variant = weighWaterHalf(node)
+          shared.set(source, variant)
+          built.add(variant)
+        }
         if (!variant) {
           const packed = mergedSurfaces.get(e.source), sources = packed ?? [e.source]
           const useMerged = Boolean(packed) || singlePalette
           const program = tier === 0 ? 0 : programTier(tier as 1 | 2 | 3)
-          const key = signature(sources, useMerged, program, e.mesh.name, own, accent, instanced, decorate, heated, stator)
+          const interpolatePackedColor = Boolean(packed) && e.source.userData.interpolatePackedColor === true
+          const key = signature(sources, useMerged, program, e.mesh.name, own, accent, instanced, decorate, heated, stator, interpolatePackedColor)
           const found = key === null ? undefined : pool.get(key)
           if (found) { variant = found.material; if (!taken.has(variant)) { taken.add(variant); found.users++; showroomShare.users++; showroomShare.reused++ } }
           else {
             variant = tier === 0
               ? plainPacked(e.source, sources, stator)
-              : build(sources, useMerged, program as 1 | 2 | 3, e.mesh.name, own && standardEmission.has(own) ? null : own, accent, instanced, stator)
+              : build(sources, useMerged, program as 1 | 2 | 3, e.mesh.name, own && standardEmission.has(own) ? null : own, accent, instanced, stator, interpolatePackedColor)
             // Split at the waterline per pixel (issue 507): before it is first drawn or warmed.
             if (splitParts.has(e.mesh)) weighWaterHalf(variant)
             // Only initialize new showroom materials. Parked users must preserve a live sky binding.
@@ -2406,9 +2516,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           const pair = `${e.mesh.geometry.uuid}:${material.uuid}:${(e.mesh as Partial<T.InstancedMesh>).isInstancedMesh ? 'i' : 'm'}:${e.castShadow}:${e.mesh.receiveShadow}`
           if (seen.has(pair)) continue
           seen.add(pair)
-          const proxy = e.mesh.clone(false)
-          const paint = paintOf.get(e.mesh); if (paint) setPaintOf(proxy, paint)
-          proxy.material = material; proxy.visible = true; proxy.frustumCulled = false; proxy.castShadow = e.castShadow
+          const proxy = showroomProxy(e.mesh, material, e.castShadow)
           // Only frames that really draw count: the world is not rendered behind the lobby.
           proxy.onBeforeRender = () => { job.drawn = true }
           group.add(proxy); showroomWarm.proxies++
@@ -2475,6 +2583,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           } else {
             const tint = fadeGlowWithWater(new T.MeshBasicNodeMaterial({ transparent: true, opacity: .08, depthWrite: false, side: T.DoubleSide, fog: false }), 'alpha')
             tint.name = 'plain force field'
+            tint.userData.cloudedTransparency = true
             tint.colorNode = accentOf(e.source, accent)
             tint.forceSinglePass = true
             // Split at the waterline per pixel (issue 507), as the other tiers' canopies are.
@@ -2537,10 +2646,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           const pair = `${e.mesh.geometry.uuid}:${material.uuid}:${(e.mesh as Partial<T.InstancedMesh>).isInstancedMesh ? 'i' : 'm'}:${e.castShadow}:${e.mesh.receiveShadow}`
           if (seen.has(pair)) continue
           seen.add(pair)
-          const proxy = e.mesh.clone(false)
-          const paint = paintOf.get(e.mesh); if (paint) setPaintOf(proxy, paint)
-          proxy.material = material; proxy.visible = true; proxy.frustumCulled = false; proxy.castShadow = e.castShadow
-          made.push(proxy)
+          made.push(showroomProxy(e.mesh, material, e.castShadow))
         }
       }
     } finally {
@@ -2578,6 +2684,18 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
       if (!on) { const plain = tiers[0]?.get(e.mesh); if (plain) e.mesh.material = plain; continue }
       const twin = facedTwins.get(e.mesh)
       if (twin) { e.mesh.material = twin; continue }
+      const near = tiers[0]?.get(e.mesh)
+      if (farUncoated(e) && near instanceof T.MeshStandardNodeMaterial) {
+        // Drop the coat without losing the pane's weighted output or water-half registration.
+        const standard = new T.MeshStandardNodeMaterial().copy(near)
+        standard.color = near.color
+        standard.emissive = near.emissive
+        inheritWaterHalf(near, standard)
+        e.mesh.material = standard
+        facedTwins.set(e.mesh, standard)
+        built.add(standard)
+        continue
+      }
       // A standard copy keeps every standard property of the physical part and leaves its coat.
       const copy = farUncoated(e) ? new T.MeshStandardMaterial().copy(e.source) : e.source.clone()
       if (copy.side === T.DoubleSide && !copy.transparent) copy.side = T.FrontSide
@@ -2632,15 +2750,25 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
       refresh()
     } else if (id === vehicleShading.def.id || id === paintGloss.def.id) refresh()
   })
+  const releaseWaterHalves = (): void => {
+    const halves: T.Object3D[] = []
+    for (const part of splitParts) {
+      for (const child of part.children) {
+        if (child.userData.waterFarHalf === true) halves.push(child)
+      }
+    }
+    for (const detachHalf of detachHalves) detachHalf()
+    if (halves.length) retire(...halves)
+  }
   // A first build that fails leaves nothing behind: no detail callback or settings listener for a
   // vehicle whose caller never got the disposer (use() has already given back what it took).
-  try { refresh() } catch (error) { for (const detachHalf of detachHalves) detachHalf(); detach(); unsubscribe(); throw error }
+  try { refresh() } catch (error) { releaseWaterHalves(); detach(); unsubscribe(); throw error }
   activeShowroomRefreshes.add(refresh)
   coveredShading.set(root, useCoveredVariant)
   climbSets.set(root, climbStandIns)
   return () => {
     activeShowroomRefreshes.delete(refresh)
-    for (const detachHalf of detachHalves) detachHalf()
+    releaseWaterHalves()
     for (const { mesh } of entries) forgetShowroomDraws(mesh)
     coveredShading.delete(root)
     climbSets.delete(root); releaseClimbKept(climbKept); climbKept = []

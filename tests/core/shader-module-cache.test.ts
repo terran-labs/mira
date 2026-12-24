@@ -168,4 +168,47 @@ fn fn77 ( x : u32, k : i32 ) -> u32 { return ( x << u32( k ) ); }
     expect(backend.get(pB).module?.module).toBe(backend.get(pA).module?.module)
     expect(backend.get(pC).module?.module).not.toBe(backend.get(pA).module?.module)
   })
+
+  it('evicts cached modules and bypasses reuse after device.lost resolves, and preserves non-main entry points', async () => {
+    let resolveLost!: (info: { reason: string }) => void
+    const lost = new Promise<{ reason: string }>(resolve => { resolveLost = resolve })
+    let count = 0
+    const device = {
+      lost,
+      createShaderModule: vi.fn((desc: { code?: string }) => ({ id: ++count, code: desc.code })),
+    }
+    const map = new WeakMap<object, { module?: { module: unknown; entryPoint: string } }>()
+    const backend = {
+      isWebGPUBackend: true,
+      device,
+      get(key: object) {
+        let entry = map.get(key)
+        if (!entry) { entry = {}; map.set(key, entry) }
+        return entry
+      },
+      createProgram(program: { code: string; stage: string; name: string }) {
+        this.get(program).module = {
+          module: this.device.createShaderModule({ code: program.code }),
+          entryPoint: program.name === 'compute-custom' ? 'cs_main' : 'main',
+        }
+      },
+    }
+    installShaderModuleCache({ backend } as never)
+
+    const p1 = { code: '@compute @workgroup_size(1) fn cs_main() {}', stage: 'compute', name: 'compute-custom' }
+    const p2 = { code: '@compute @workgroup_size(1) fn cs_main() {}', stage: 'compute', name: 'compute-custom-2' }
+    backend.createProgram(p1)
+    backend.createProgram(p2)
+    expect(device.createShaderModule).toHaveBeenCalledTimes(1)
+    expect(backend.get(p2).module?.entryPoint).toBe('cs_main')
+
+    resolveLost({ reason: 'destroyed' })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    const p3 = { code: '@compute @workgroup_size(1) fn cs_main() {}', stage: 'compute', name: 'compute-after-loss' }
+    backend.createProgram(p3)
+    expect(device.createShaderModule).toHaveBeenCalledTimes(2)
+    expect(backend.get(p3).module?.module).not.toBe(backend.get(p1).module?.module)
+  })
 })

@@ -8,23 +8,25 @@ import type { Game } from '../../src/core/Game'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { AcrossSurface, BELOW_WATER_SHIFT, trackedAcrossWater, orderFor } from '../../src/world/water/acrossSurface'
 import { attachWaterHalf, beyondSurface, hasWaterSplit, resetWaterSplitSurface, setWaterSplitSurface, syncWaterHalves } from '../../src/world/water/sideOfSurface'
-import { grappleGroundHeight, type GrappleSurfaceTerrain } from '../../src/weapons/bungee/drape'
-import { TetherLook } from '../../src/weapons/bungee/tether'
+import { grappleGroundHeight, type GrappleSurfaceTerrain } from '../../src/gear/bungee/drape'
+import { TetherLook } from '../../src/gear/bungee/tether'
 import { JetPlume } from '../../src/vehicles/jetgen/JetPlume'
 import { MK2_FITTINGS } from '../../src/vehicles/jetgen/shipped'
 import { ZorbShield, ZorbBall } from '../../src/vehicles/zorb'
-import { LiftFieldLook } from '../../src/weapons/yoink/field'
+import { LiftFieldLook } from '../../src/gear/yoink/field'
 import { ParticleBatch } from '../../src/vehicles/effects/ParticleBatch'
 import { dustSprite } from '../../src/vehicles/effects/sprites'
 import { RibbonBatch } from '../../src/vehicles/effects/RibbonBatch'
-import { PesterCloud } from '../../src/weapons/pester/cloud'
-import { ImpactPulses } from '../../src/weapons/pulse'
-import { SparkBatch } from '../../src/weapons/impact/SparkBatch'
-import { ScorchMarks } from '../../src/weapons/impact/ScorchMarks'
+import { PesterCloud } from '../../src/gear/pester/cloud'
+import { ImpactPulses } from '../../src/gear/pulse'
+import { SparkBatch } from '../../src/gear/impact/SparkBatch'
+import { ScorchMarks } from '../../src/gear/impact/ScorchMarks'
 import { AbyssalFauna } from '../../src/world/water/AbyssalFauna'
+import { WhaleSharks } from '../../src/world/water/whaleSharks/WhaleSharks'
+import { emptyPlan } from '../../src/world/water/whaleSharks/plan'
 import { UnderwaterBubbles } from '../../src/world/water/bubbles'
 import { Motes } from '../../src/world/water/motes'
-import { GroundGlow } from '../../src/weapons/fireworks/GroundGlow'
+import { GroundGlow } from '../../src/gear/fireworks/GroundGlow'
 import { GLARE_ORDER, HeadlampBatch } from '../../src/vehicles/effects/headlampOptics'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
@@ -34,11 +36,48 @@ import { BenthicReef, CRYSTAL_RENDER_ORDER } from '../../src/world/terrain/Benth
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from '../world/sharedTerrain'
-import { ChargeField } from '../../src/weapons/chargeField'
+import { ChargeField } from '../../src/gear/chargeField'
 
 describe('underwater grapple drape and transparent effect water splits', () => {
   afterEach(() => {
     resetWaterSplitSurface()
+  })
+
+  it('keeps a water-contact pulse bright and clears a reused dry outline slot', () => {
+    const scene = new THREE.Scene()
+    const pulses = new ImpactPulses({ scene } as Game)
+    const at = new THREE.Vector3()
+    const up = new THREE.Vector3(0, 1, 0)
+    const batch = (name: string) => scene.children.find(child =>
+      (child as THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material>).material?.name === name
+    ) as THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material>
+    const light = batch('gear impact ring')
+    const edge = batch('gear ring edge')
+    const outline = edge.geometry.getAttribute('edgeLook')
+    const dry = { radius: 2, seconds: 0.8, color: new THREE.Color(0, 1, 0) }
+    const wet = { ...dry, darkEdge: false }
+    const rendered = new THREE.Color()
+    try {
+      for (let i = 0; i < light.count; i++) pulses.emit(at, up, dry)
+      pulses.update(0.1)
+      expect(edge.visible).toBe(true)
+      expect(outline.getX(0)).toBeGreaterThan(0)
+
+      pulses.emit(at, up, wet)
+      pulses.emit(at, up, { ...wet, color: new THREE.Color(1, 0, 0) })
+      pulses.update(0)
+      expect(outline.getX(0)).toBe(0)
+      expect(outline.getX(1)).toBe(0)
+      expect(outline.getX(2)).toBeGreaterThan(0)
+      expect(light.visible).toBe(true)
+      expect(light.material.blending).toBe(THREE.AdditiveBlending)
+      light.getColorAt(0, rendered)
+      expect(rendered.g).toBeGreaterThan(0)
+      light.getColorAt(1, rendered)
+      expect(rendered.r).toBeGreaterThan(0)
+    } finally {
+      pulses.dispose()
+    }
   })
 
   it('sorts submerged fauna and motes as underwater batches until disposal', () => {
@@ -59,6 +98,26 @@ describe('underwater grapple drape and transparent effect water splits', () => {
       bubbles.dispose()
     }
     for (const mesh of batches) expect(trackedAcrossWater().has(mesh)).toBe(false)
+  })
+
+  it('sorts whale shark bubble rings as an underwater batch until disposal, and draws the bodies opaque (#717)', () => {
+    const scene = new THREE.Scene()
+    const sharks = new WhaleSharks(scene, {
+      plan: () => emptyPlan({ seed: 1, size: 2048, sea: 0 }), roomTime: () => 0, eye: out => out.set(0, 0, 0),
+      people: () => [], towed: () => false, game: {},
+    }, null)
+    try {
+      expect(trackedAcrossWater().get(sharks.bubbles)).toBe('below')
+      expect(orderFor(sharks.bubbles.renderOrder, true)).toBeLessThan(WATER_RENDER_ORDER)
+      expect(sharks.bubbles.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
+      for (const mesh of sharks.meshes) {
+        if (mesh === sharks.bubbles) continue
+        expect((mesh.material as THREE.Material).transparent).toBe(false)
+      }
+    } finally {
+      sharks.dispose()
+    }
+    expect(trackedAcrossWater().has(sharks.bubbles)).toBe(false)
   })
 
   it('draws translucent crystal spires as underwater batches, and none with the preview off (#314)', async () => {

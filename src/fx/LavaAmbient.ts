@@ -17,8 +17,10 @@
 import * as T from 'three/webgpu'
 import type { System } from '../core/Game'
 import { qualityBudget } from '../core/quality'
+import { retire } from '../core/retire'
 import { NO_BED, type WaterBed } from '../world/water/bed'
 import { applyCurve } from '../world/curve'
+import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
 import type { WaveField } from '../world/water/surface'
 import { PARTICLE_SHARES, flameBody, flameHeight, flameTurbulence, lavaEmbers, lavaFire, particleBudget, windX, windZ } from './params'
 import {
@@ -35,8 +37,11 @@ const KIND = { great: 0.05, tongue: 0.38, line: 0.5, ember: 0.84, spark: 0.93 } 
 
 /** Particles to draw for a total lava budget and the two amount sliders, never above the ambient share. */
 export function ambientCount(budget: number, fire = 1, embers = 1): number {
-  const share = Math.floor(Math.max(0, budget) * PARTICLE_SHARES.ambient)
-  const amount = Math.max(0, Math.min(1, (Math.max(0, fire) + Math.max(0, embers)) / 2))
+  const safeBudget = Number.isFinite(budget) ? Math.max(0, budget) : 0
+  const safeFire = Number.isFinite(fire) ? Math.max(0, fire) : 0
+  const safeEmbers = Number.isFinite(embers) ? Math.max(0, embers) : 0
+  const share = Math.floor(safeBudget * PARTICLE_SHARES.ambient)
+  const amount = Math.max(0, Math.min(1, (safeFire + safeEmbers) / 2))
   return Math.min(AMBIENT_CAPACITY, share, Math.floor(share * amount))
 }
 
@@ -105,16 +110,24 @@ export class LavaAmbient implements System {
       mesh.renderOrder = order
       mesh.visible = false
       applyCurve(mesh.material)
+      // Over the lava, never under water: drawn after the water, and before it while the camera
+      // is under water, like the vents' flames (Emitters.ts; #736).
+      registerAcrossWater(mesh, 'above')
       scene.add(mesh)
     }
   }
 
   setBed(bed: WaterBed | null): void {
     this.state.bedTexture = bed?.texture ?? NO_BED
-    this.state.bedFrame.set(1 / (bed?.size ?? 2048), bed ? 0.5 / bed.texture.image.width : 0, bed?.reference ?? 0)
+    const size = bed && Number.isFinite(bed.size) && bed.size > 0 ? bed.size : 2048
+    const width = (bed?.texture?.image as { width?: number } | undefined)?.width ?? 0
+    const halfTexel = bed && Number.isFinite(width) && width > 0 ? 0.5 / width : 0
+    const ref = bed && Number.isFinite(bed.reference) ? bed.reference : 0
+    this.state.bedFrame.set(1 / size, halfTexel, ref)
   }
 
   prepareBatches(active: boolean): void {
+    if (this.disposed) return
     if (!active && this.totalCount === 0) return
     const budget = active ? Math.min(particleBudget.value, qualityBudget().particles) : 0
     const count = active ? ambientCount(budget, lavaFire.value, lavaEmbers.value) : 0
@@ -142,6 +155,7 @@ export class LavaAmbient implements System {
 
   /** Per frame. Drawn while `on` and the sea is lava (`seaActive`): every layer lives on the sea. */
   update(_dt: number, level = 0, dim = 1, wind?: { x: number; z: number }, swell?: WaveField | null, seaActive = true): void {
+    if (this.disposed) return
     this.prepareBatches(this.on && seaActive)
     if (this.totalCount === 0) return
     if (swell) {
@@ -149,20 +163,26 @@ export class LavaAmbient implements System {
       const comps = swell.components
       for (let i = 0; i < this.state.swell.length; i++) {
         const c = comps[i]
-        this.state.swell[i].set(c?.kx ?? 0, c?.kz ?? 0, c?.phase ?? 0, c && c.active !== false ? c.amplitude : 0)
+        const kx = c && Number.isFinite(c.kx) ? c.kx : 0
+        const kz = c && Number.isFinite(c.kz) ? c.kz : 0
+        const phase = c && Number.isFinite(c.phase) ? c.phase : 0
+        const amp = c && c.active !== false && Number.isFinite(c.amplitude) ? c.amplitude : 0
+        this.state.swell[i].set(kx, kz, phase, amp)
       }
     } else if (!this.wasEmptySwell) {
       this.wasEmptySwell = true
       for (let i = 0; i < this.state.swell.length; i++) this.state.swell[i].set(0, 0, 0, 0)
     }
-    this.state.level = level
+    this.state.level = Number.isFinite(level) ? level : 0
     this.state.fire = lavaFire.value
     this.state.embers = lavaEmbers.value
     this.state.tall = flameHeight.value
     this.state.turbulence = flameTurbulence.value
     this.state.body = flameBody.value
-    this.state.dim = dim
-    this.state.wind.set((wind?.x ?? 0) + windX.value, (wind?.z ?? 0) + windZ.value)
+    this.state.dim = Number.isFinite(dim) ? Math.max(0, dim) : 1
+    const wx = wind && Number.isFinite(wind.x) ? wind.x : 0
+    const wz = wind && Number.isFinite(wind.z) ? wind.z : 0
+    this.state.wind.set(wx + windX.value, wz + windZ.value)
   }
 
   get count(): number { return this.totalCount }
@@ -170,7 +190,10 @@ export class LavaAmbient implements System {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    for (const mesh of [this.flames, this.glow, this.smoke]) { this.scene.remove(mesh); mesh.geometry.dispose() }
+    this.on = false
+    this.totalCount = 0
+    this.state.bedTexture = NO_BED
+    for (const mesh of [this.flames, this.glow, this.smoke]) { unregisterAcrossWater(mesh); this.scene.remove(mesh); mesh.geometry.dispose(); retire(mesh) }
     releaseLavaParticleMaterial('flame')
     releaseLavaParticleMaterial('embers')
     releaseLavaParticleMaterial('smoke')

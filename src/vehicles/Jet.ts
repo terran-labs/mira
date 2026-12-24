@@ -479,6 +479,8 @@ export class Jet extends Vehicle {
   private tailFold = NaN
   private readonly tailQuery: TailFoldQuery = { hover: true, zorbed: false, speed: 0, stall: 0, gearDown: false, submerged: false, stowed: true }
   /** The tail ring's fold as drawn, 0 flight to 1 stowed; 0 on a jet built without the fold. */
+  setHeadlampLevel(level: number): void { this.model.setHeadlampLevel(level) }
+
   get tailFoldAmount(): number { return this.model.foldable && Number.isFinite(this.tailFold) ? this.tailFold : 0 }
   /**
    * Ease the tail ring toward where the mode, speed, gear and liquid put it (tailFoldState.ts).
@@ -504,6 +506,7 @@ export class Jet extends Vehicle {
    * reverse; 0 with the brakes on); in hover the lift axis (Q below zero is the descent).
    */
   get thrustReadout(): number {
+    if (this.immersed) return 0
     if (this.throttleLatchState !== null) return this.throttleLatchState
     return this.hoverMode?clamp(this.input.z,-1,1):this.input.brakes?0:clamp(this.input.z,0,1)
   }
@@ -1012,6 +1015,7 @@ export class Jet extends Vehicle {
   private lastCtrlDt = -1
   private lastCtrlAlpha = 0
   override update(dt:number,alpha:number):void {
+    if(!Number.isFinite(dt)||dt<0)dt=0
     super.update(dt,alpha)
     // Visual only: the moving parts follow the stick in both modes. Pulling back (y below 0) is
     // nose up; x is roll right, and in hover also a turn (the hover torque yaws on x + w); w is
@@ -1093,7 +1097,7 @@ export class Jet extends Vehicle {
     this.model.plume.setWater(this.terrain, dt)
   }
   /** The existing gear batch and plume can be submitted even when gameplay hides them. */
-  drawCoveredGear(deploy: boolean, draw: () => void): void {
+  drawCoveredLandingGear(deploy: boolean, draw: () => void): void {
     const near = this.model.near
     const gear = near.gear, plume = this.model.plume.mesh
     const bodyVisible = near.object.visible, gearVisible = gear.visible, plumeVisible = plume.visible
@@ -1115,10 +1119,28 @@ export class Jet extends Vehicle {
   protected override applyColors():void {
     this.model?.setColors(this.colors.body, this.colors.accent, this.colors.trim)
   }
-  override teleport(position:THREE.Vector3,heading=0):void {super.teleport(position,heading);this.smoothed.set(0,0,0,0)}
+  private resetTransientLiquidAndFlight(): void {
+    this.immersed = false
+    this.tumbleClock = 0
+    this.tumblePhase = 0
+    this.wasFlying = false
+    this.catchRemaining = 0
+    this.object.userData.repulsorBurst = 0
+    this.object.userData.repulsorLoad = 0
+  }
+  override setParked(parked: boolean): void {
+    super.setParked(parked)
+    if (parked) this.resetTransientLiquidAndFlight()
+  }
+  override teleport(position:THREE.Vector3,heading=0):void {
+    this.resetTransientLiquidAndFlight()
+    super.teleport(position,heading)
+    this.smoothed.set(0,0,0,0)
+  }
   /** A fresh jet: gear as built and any altitude-hold release from an earlier arrival forgotten. */
   override resetForWorld():void {
     super.resetForWorld()
+    this.resetTransientLiquidAndFlight()
     this.gearAmount = 0
     this.gearCollider.setEnabled(false)
     this.colliderGear = 0

@@ -17,7 +17,34 @@ import { installRenderPipelineCache } from './renderPipelineCache'
 import { installOpaqueShadowStrip } from './shadowNodeStrip'
 import { installLightingSkip } from './lightingSkip'
 import { installUniformBufferSkip } from './uniformBufferSkip'
+import { installEmptyDrawSkip } from './emptyDrawSkip'
 import { installWebGPUWriteCoalescer } from './writeBufferCoalesce'
+import type { Vehicle } from '../vehicles/Vehicle'
+
+type SavedDrawRange = { geometry: THREE.BufferGeometry; start: number; count: number }
+
+/**
+ * Temporarily expose a 1-triangle draw range on an empty pooled geometry during covered
+ * precompilation so WebGPU confirms its pipeline without issuing a 0-count draw call (#408).
+ */
+function exposePrecompileDrawRange(mesh: THREE.Object3D, saved: SavedDrawRange[], seen: Set<THREE.BufferGeometry>): void {
+  const geometry = (mesh as THREE.Mesh).geometry
+  if (!geometry || seen.has(geometry)) return
+  const { start, count } = geometry.drawRange
+  if (count !== 0) return
+  const avail = geometry.index ? geometry.index.count : (geometry.attributes.position?.count ?? 0)
+  if (!(avail > 0)) return
+  seen.add(geometry)
+  saved.push({ geometry, start, count })
+  geometry.setDrawRange(0, Math.min(3, avail))
+}
+
+function restorePrecompileDrawRanges(saved: SavedDrawRange[]): void {
+  for (let i = saved.length - 1; i >= 0; i--) {
+    const r = saved[i]
+    r.geometry.setDrawRange(r.start, r.count)
+  }
+}
 /**
  * Game: owns the renderer, scene, physics world and the fixed step loop.
  *
@@ -31,23 +58,27 @@ import { installWebGPUWriteCoalescer } from './writeBufferCoalesce'
  */
 import * as THREE from 'three/webgpu'
 import { canCreateWebGL2, NoGraphicsError, webgpuUsable } from './graphicsSupport'
-import { installRenderDiagnostics, recordCoveredVehicleDraw, recordEntryWarmIssue, recordStartupGameDraw, recordStartupPhase, recordStartupPrecompile, showRendererLost, startupTiming, timeStartup } from './diagnostics'
+import { type EntryStep, installRenderDiagnostics, recordCoveredVehicleDraw, recordEntryStep, recordEntryWarmIssue, recordStartupGameDraw, recordStartupPhase, recordStartupPrecompile, showRendererLost, startupTiming, timeStartup } from './diagnostics'
 import { shaderWorkCount } from './diagnosticShaders'
 import { guardDevice, runGuarded, type GuardedRenderer } from './deviceLoss'
 import { snapshotPixelRatio } from './snapshotScale'
-import { ViewFit } from './viewFit'
-import { coveredTickDue, drawFrame, gpuDeadlineMs, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
-import { disposeSharedRideHullFallback, renderRideHullDirectFallback } from '../fx/post/rideHullOverlay'
+import { measureCanvasViewport, ViewFit, watchCanvasViewport } from './viewFit'
+import { coveredTickDue, drawFrame, gpuDeadlineMs, probeAdapter, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
+import { noteGrantedSampledTextures, sampledTexturesToRequest } from './textureBudget'
+import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHullDirectFallback } from '../fx/post/rideHullOverlay'
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
 import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
-import { freeRetired, type RetireRenderer } from './retire'
+import { clearRetired, freeRetired, type RetireRenderer } from './retire'
+import { deferTextureDispose } from './textureLifecycle'
 import { climbShowroomStandIns, drawCoveredShowroomVariant, syncShowroomEnvironment } from '../vehicles/skins/showroom'
 import { PipelineCounter } from './performanceHistory'
 import { setNativeFrameRate, thermalStatus } from './thermal'
 import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
+import { advanceCaptureClock, beginCaptureClock, capturing, endCaptureClock, enterCaptureStep, leaveCaptureStep } from './clock'
+import type { CapturedFrame, CaptureLens, FrameGrabber, LensView, MatteFrame, MatteSubject, SubjectMatte } from './captureFrame'
 
 const VSYNC_SNAP_RATES = [240, 165, 144, 120, 100, 90, 75, 72, 60, 50, 48, 30] as const
 function snapVsyncMs(ms: number): number {
@@ -249,6 +280,17 @@ export interface System {
 }
 
 const MAX_STEPS_PER_FRAME = 5
+/**
+ * A capture's Date.now() at its first frame when the scene names none (Game.beginCapture): a fixed
+ * instant, so two runs of a scene agree on everything that reads the date. 9 December 2026, 00:00 UTC.
+ */
+export const CAPTURE_EPOCH_MS = Date.UTC(2026, 11, 9)
+/** Simulated seconds, and three's shader time, at a capture's first frame (Game.beginCapture). */
+const CAPTURE_START_S = 3600
+/** Seconds a capture's accumulator may fall short of a fixed step and still take it (rounding only). */
+const CAPTURE_STEP_SLACK = 1e-9
+/** World fixtures a capture leaves out of the picture by name: the spawn pads (MaterializationPad.ts). */
+const CAPTURE_MARKER_NAMES = ['materialization-pad'] as const
 const INV_FIXED_DT = 1 / FIXED_DT
 /**
  * A manual quality change behind its veil (Game.prepareManualQuality): past the soft point the veil
@@ -279,6 +321,31 @@ function staticScene(): THREE.Scene {
   const scene = new THREE.Scene()
   scene.matrixAutoUpdate = false
   return scene
+}
+
+/**
+ * Minimum CSS buffer dimension passed to WebGPURenderer.setSize(). Sub-resolution post passes
+ * (0.25x to 0.75x) floor `size * scale`, so a collapsed 1x1 viewport yields 0x0 extents that
+ * fail WebGPU CopyTextureToTexture validation on 1x1 Depth24Plus textures. Flooring the buffer
+ * to 16 CSS px with updateStyle=false keeps CSS layout and camera.aspect exact while guaranteeing
+ * every scaled pass stays >= 1x1.
+ */
+export const MIN_RENDER_BUFFER_CSS_PX = 16
+
+export function createClampedSizedRenderer(
+  renderer: { getSize(target: THREE.Vector2): THREE.Vector2; setSize(width: number, height: number, updateStyle?: boolean): void },
+  scratch = new THREE.Vector2(),
+): { getSize(target: THREE.Vector2): THREE.Vector2; setSize(width: number, height: number, updateStyle?: boolean): void } {
+  return {
+    getSize: target => renderer.getSize(target),
+    setSize: (width, height, updateStyle) => {
+      const w = Math.max(MIN_RENDER_BUFFER_CSS_PX, width)
+      const h = Math.max(MIN_RENDER_BUFFER_CSS_PX, height)
+      const cur = renderer.getSize(scratch)
+      if (cur.x === w && cur.y === h) return
+      renderer.setSize(w, h, updateStyle)
+    },
+  }
 }
 
 export class Game {
@@ -320,6 +387,11 @@ export class Game {
   private readonly traceLabels = new WeakMap<System, { name: string; singleton: System[] }>()
   private readonly systems: System[] = []
   private readonly fixedSystems: System[] = []
+  /**
+   * Take hook (issue 619; captureTake.ts, loaded on first use): records or replays vehicle inputs
+   * and transforms during a capture. Null in ordinary play.
+   */
+  captureTake: { input(vehicle: Vehicle): void; afterPhysics(): void } | null = null
   private readonly postPhysicsSystems: System[] = []
   private readonly updateSystems: System[] = []
   private readonly lobbyUpdateSystems: System[] = []
@@ -342,7 +414,7 @@ export class Game {
     this.quality.onTerrain = terrain => {
       this.markTerrainBuilt()
       // A world rebuilt mid-climb: stop the covered climb before it draws a disposed scene.
-      terrain.onRegenerate?.(() => this.abortCoveredClimb())
+      terrain.onRegenerate?.(() => { this.abortCoveredClimb(); this.endCapture('the world was rebuilt') })
     }
   }
 
@@ -369,19 +441,32 @@ export class Game {
     // Nothing to draw with: no WebGPU adapter to start (or WebGL forced) and no WebGL 2 context
     // either. Stop here with a plain reason rather than inside three.js (graphicsSupport.ts).
     if ((forceWebGL || !webgpuUsable(probe)) && !canCreateWebGL2()) throw new NoGraphicsError(`no WebGL 2 context; WebGPU ${forceWebGL ? 'not tried (?webgl=1)' : `adapter probe: ${probe}`}`)
+    // The lit ground samples more textures than a WebGPU device grants by default (#772,
+    // core/textureBudget.ts): ask for what it needs, capped by what the adapter three.js itself
+    // will use reports (the same options as its WebGPUBackend), so the device request cannot fail
+    // on the limit. ?textures=16 asks for nothing extra, as a device that grants no more.
+    let sampledTextures: number | undefined
+    if (!forceWebGL && webgpuUsable(probe) && probe !== 'timeout' && !flashSwitches.textures16) {
+      const gpu = (navigator as Navigator & { gpu?: { requestAdapter(o?: object): Promise<{ limits?: { maxSampledTexturesPerShaderStage?: number }; isFallbackAdapter?: boolean } | null> } }).gpu
+      const { adapter } = await probeAdapter(gpu, { featureLevel: 'compatibility' }, gpuDeadlineMs(location.search))
+      sampledTextures = sampledTexturesToRequest(adapter?.limits?.maxSampledTexturesPerShaderStage)
+    }
     const started = await timeStartup('renderer.init (adapter, device, context)', () => startRenderer((webgl, freshCanvas) => {
       if (freshCanvas) this.replaceCanvas()
       // ?samples=1 / ?samples=4 (core/flashSwitches.ts): single-sample by default on phones/tablets
       // (Medium..Ultra use Zero-MRT TAAU; Low/Minimal/shed share single-sample pipelines with no 4x MSAA stall).
       // ?presentLate=1 (presentLate.ts): installed on the canvas before three takes its context.
       if (!webgl && flashSwitches.presentLate) installPresentLate(this.canvas)
-      this.renderer = new THREE.WebGPURenderer({ canvas: this.canvas, antialias: rendererAntialias(deviceClassSync(), flashSwitches), forceWebGL: webgl, alpha: !flashSwitches.canvasOpaque })
+      this.renderer = new THREE.WebGPURenderer({ canvas: this.canvas, antialias: rendererAntialias(deviceClassSync(), flashSwitches), forceWebGL: webgl, alpha: !flashSwitches.canvasOpaque,
+        ...(!webgl && sampledTextures !== undefined ? { requiredLimits: { maxSampledTexturesPerShaderStage: sampledTextures } } : {}) })
       this.observeRenderer?.()
       return this.renderer
     }, { forceWebGL, deadlineMs: gpuDeadlineMs(location.search), probe, skipWebGPU: probe === 'timeout' ? 'the WebGPU adapter probe stalled; started WebGL 2' : undefined }))
     this.renderer = started.renderer
     if (started.fallbackReason) { startupTiming.fallbackReason = started.fallbackReason; console.warn(`Mira: ${started.fallbackReason}`) }
     this.backend = (this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'webgpu' : 'webgl'
+    // What the device actually granted: the sun's cascades fit within it (world/Environment.ts).
+    startupTiming.sampledTextures = noteGrantedSampledTextures(this.renderer as unknown as Parameters<typeof noteGrantedSampledTextures>[0], flashSwitches.textures16)
     startupTiming.backend = this.backend
     // Device or context loss leaves a frozen canvas; tell the player and offer a reload. Once:
     // three's device.lost and the guard below can both report the same loss.
@@ -406,6 +491,7 @@ export class Game {
     installLightingSkip()
     installWebGPUWriteCoalescer(this.renderer)
     installUniformBufferSkip(this.renderer)
+    installEmptyDrawSkip(this.renderer)
     installShaderModuleCache(this.renderer)
     installRenderPipelineCache(this.renderer)
     installOpaqueShadowStrip(this.renderer)
@@ -439,38 +525,46 @@ export class Game {
     // ?shadowFilter=hard (flashSwitches.ts): one depth compare per cascade, no filtering.
     if (flashSwitches.shadowHard) this.renderer.shadowMap.type = THREE.BasicShadowMap
 
-    // The view follows the canvas's own laid-out size (viewFit.ts): measured on resize and by a
-    // ResizeObserver, and checked before every drawn frame, so a stale size cannot stick.
-    const fit = this.viewFit = new ViewFit(this.renderer, this.camera, new THREE.Vector2())
-    const measure = () => {
-      const { clientWidth, clientHeight } = this.canvas
-      if (clientWidth > 0 && clientHeight > 0) fit.measure(clientWidth, clientHeight)
-      else fit.measure(window.innerWidth, window.innerHeight)
+    // The view follows the canvas's own laid-out size (viewFit.ts): measured on window resize,
+    // visualViewport resize (mobile toolbars), orientation flips (+ iOS settle re-check) and by a
+    // ResizeObserver, and checked before every drawn frame, so a stale size cannot stick (#19).
+    const fit = this.viewFit = new ViewFit(createClampedSizedRenderer(this.renderer), this.camera, new THREE.Vector2())
+    const syncMeasured = (source: 'viewport' | 'observer') => {
+      if (this.holdDraws) return
+      if (this.paused) { if (fit.fit()) this.redrawPaused() }
+      else if (source === 'viewport' && !this.applyingQuality && this.view() === 'playing') fit.fit()
+    }
+    const viewportEnv = {
+      window,
+      visualViewport: window.visualViewport,
+      screenOrientation: typeof screen !== 'undefined' ? screen.orientation : null,
+      observeResize: typeof ResizeObserver !== 'undefined'
+        ? (onResize: (width: number, height: number) => void) => {
+            const observer = new ResizeObserver(entries => {
+              const box = entries[entries.length - 1]?.contentRect
+              if (box) onResize(box.width, box.height)
+            })
+            observer.observe(this.canvas)
+            return () => observer.disconnect()
+          }
+        : undefined,
     }
     // Resize events come before the frame is drawn, so sizing here never shows a cleared canvas.
     // Only in play does a draw follow in this frame. While draws are held (a quality change behind
     // the menu or a veil) or thinned (the world behind the galaxy menu, twice a second), a resize
     // here would leave the canvas cleared until the next draw: only measure then; every drawn frame
     // applies the size just before it draws. A stopped loop applies and redraws at once.
-    window.addEventListener('resize', () => {
-      measure()
-      if (this.holdDraws) return
-      if (this.paused) { if (fit.fit()) this.redrawPaused() }
-      else if (!this.applyingQuality && this.view() === 'playing') fit.fit()
-    })
-    if (typeof ResizeObserver !== 'undefined') {
-      // Reported after layout, once the rotation has settled. Only recorded while the loop runs:
-      // the next frame applies it just before it draws. A stopped loop applies and redraws here.
-      new ResizeObserver(entries => {
-        const box = entries[entries.length - 1]?.contentRect
-        if (box) fit.measure(box.width, box.height)
-        if (!this.holdDraws && this.paused && fit.fit()) this.redrawPaused()
-      }).observe(this.canvas)
-    }
-    measure(); if (!this.holdDraws) fit.fit()
+    this.stopViewportWatch = watchCanvasViewport(this.canvas, fit, syncMeasured, viewportEnv)
+    const initialSize = measureCanvasViewport(this.canvas, viewportEnv)
+    fit.measure(initialSize.width, initialSize.height)
+    if (!this.holdDraws) fit.fit()
     // Without physics there is no game: stop the one loop already running (the display probe)
     // and let the failure reach the page, which asks for a reload. Nothing else has started.
-    try { await timeStartup('wait for physics after the renderer', () => physics) } catch (error) { this.quality.dispose(); throw error }
+    try { await timeStartup('wait for physics after the renderer', () => physics) } catch (error) {
+      this.stopViewportWatch?.(); this.stopViewportWatch = undefined
+      this.quality.dispose()
+      throw error
+    }
     this.world = createWorld(worldGravity.value)
     // Bot and player vehicles use the same Rapier world. Capture actual collider creation
     // inside construction separately from mesh creation and the enclosing bot spawn.
@@ -480,7 +574,7 @@ export class Game {
       try { return createCollider.call(this, descriptor, parent) }
       finally { longFrames.end('Physics collider creation', start) }
     }
-    params.onChange((id, value) => {
+    this.unparam = params.onChange((id, value) => {
       if (id === worldGravity.def.id) this.world.gravity = { x: 0, y: -(value as number), z: 0 }
       if (id === lobbyVehiclePreload.def.id && !value) this.lobbyWarm?.cancel()
     })
@@ -567,9 +661,33 @@ export class Game {
 
   private started = false
   private paused = false
+  private disposed = false
   private viewFit?: ViewFit
+  private stopViewportWatch?: () => void
+  private unparam?: () => void
   /** True while the loop is stopped because nobody can see the page. */
   get isPaused(): boolean { return this.paused }
+
+  /** Stop the loop, cancel in-flight warm/climb jobs, release viewport/param listeners, and dispose systems. */
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.pause()
+    this.lobbyWarm?.cancel()
+    this.abortCoveredClimb()
+    this.finishHeldClimb()
+    this.stopViewportWatch?.(); this.stopViewportWatch = undefined
+    this.unparam?.(); this.unparam = undefined
+    if (this.climbHold) { this.climbHold.dispose(); this.climbHold = null }
+    this.probeSun = null
+    this.presentedWorldSurface = null
+    const snapshot = [...this.systems].reverse()
+    this.systems.length = 0
+    this.rebuildHookLists()
+    for (const system of snapshot) system.dispose?.()
+    this.quality.dispose()
+    clearRetired()
+  }
 
   /**
    * Stops everything the loop drives: physics steps, every system's updates and rendering.
@@ -577,6 +695,9 @@ export class Game {
    * shader or pipeline is rebuilt on the way back. Safe before `start` and when already paused.
    */
   pause(): void {
+    // A capture ends first, without restarting the loop, then the game pauses as in play: whichever
+    // of the lifecycle and the capture's own listener hears the page go hidden first.
+    if (this.captureLoop) this.endCapture('the page was hidden', false)
     if (this.paused) return
     longFrames.pause()
     this.paused = true
@@ -593,8 +714,8 @@ export class Game {
    * frame clock restarts and the leftover fraction of a step is dropped, so the first frame
    * back takes at most one ordinary step and there is no catch-up burst.
    */
-  resume(): void {
-    if (!this.paused) return
+  resume(resetRenderHistory = false): void {
+    if (!this.paused || this.captureLoop) return
     this.paused = false
     if (!this.started) return
     this.last = performance.now()
@@ -603,15 +724,24 @@ export class Game {
     this.pendingPhysicsMs = 0
     this.framePacer.reset()
     this.accumulator = 0
+    const clock = (this.renderer as unknown as { _nodes?: { nodeFrame?: { lastTime?: number } } })._nodes?.nodeFrame
+    if (clock && clock.lastTime !== undefined) clock.lastTime = performance.now()
+    if (resetRenderHistory) this.postChain?.invalidateHistory?.()
     this.renderer.setAnimationLoop(this.frameBound)
+  }
+
+  /** Reset temporal post-processing history after an instantaneous camera jump (e.g. Portal Gun transit, #37). */
+  invalidatePostHistory(): void {
+    this.postChain?.invalidateHistory?.()
   }
 
   async ultrashot(): Promise<HTMLCanvasElement | null> {
     if (this.holdDraws || !this.paused || !this.started || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return null
     const ratio = this.renderer.getPixelRatio()
+    const targetRatio = snapshotPixelRatio(ratio, devicePixelRatio || 1, Math.max(innerWidth, innerHeight), 3840)
     try {
       return await this.quality.withUltraCapture(async () => {
-        this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 3840 / Math.max(innerWidth, innerHeight)))
+        this.renderer.setPixelRatio(targetRatio)
         // WebGL links on the first visible draw. Batch WebGPU pipelines before settling.
         const batch = this.backend === 'webgpu' ? CoveredPipelines.forRenderer(this.renderer, this.scene) : null
         if (this.systems) for (const system of this.systems) system.prepareClimb?.()
@@ -629,8 +759,9 @@ export class Game {
         }
         await this.finishWorldFrame(new AbortController().signal, () => {}, false)
         if (!this.paused || this.holdDraws) return null
+        if (this.renderer.getPixelRatio() !== targetRatio) this.renderer.setPixelRatio(targetRatio)
         return this.copyFrame(2, true)
-      })
+      }, targetRatio)
     } finally {
       this.renderer.setPixelRatio(ratio)
       for (const system of this.systems) system.prepareClimb?.()
@@ -679,7 +810,7 @@ export class Game {
     const { width, height } = this.canvas
     if (!width || !height) return null
     const copy = document.createElement('canvas'); copy.width = width; copy.height = height
-    const context = copy.getContext('2d'); if (!context) return null
+    const context = copy.getContext('2d', { willReadFrequently: true }); if (!context) return null
     let drawn = false
     const draw = () => { drawn = this.drawWorldCapture(draws) }
     if (this.postChain?.withoutGlass) this.postChain.withoutGlass(draw)
@@ -695,7 +826,236 @@ export class Game {
    * Physics and the simulation clock stay stopped. */
   redrawPaused(): void {
     if (this.holdDraws || !this.started || !this.paused || document.hidden) return
+    this.viewFit?.fit()
     this.drawWorldCapture(1)
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // Capture (?capture=1, tools/cinema.mjs, issue 535): the loop stepped from outside.
+  // ---------------------------------------------------------------------------------------
+
+  private captureLoop: {
+    queued: FrameRequestCallback | null
+    grabber: FrameGrabber | null
+    grab: boolean
+    jitter: readonly [number, number] | null
+    drawn: boolean
+    dtMs: number
+    frameStart: boolean
+    guard: (() => string | null) | null
+    openGate: number | null
+    unlisten: () => void
+    lens: CaptureLens | null
+    matte: (() => MatteSubject[]) | null
+    matter: SubjectMatte | null
+    lensView: LensView | null
+  } | null = null
+  /** Why the last capture ended, for the tool: 'ended' when endCapture was asked for. */
+  captureEnded: string | null = null
+  /**
+   * Called once each time a capture ends, whatever ended it, after the page's clocks are back:
+   * main.ts lets the bots' capture mode go (bots.choreo.release) so the two always end together.
+   */
+  onCaptureEnded: ((reason: string) => void) | null = null
+  /** Objects a capture leaves out of the picture: gameplay markers that registered (hideInCapture). */
+  private readonly captureHidden = new Set<THREE.Object3D>()
+  /** Whether a capture leaves gameplay markers out of the picture. On unless a scene wants them. */
+  captureHidesMarkers = true
+  /** The frame grabber's module, loaded only when a capture begins (not in the first bundle). */
+  private grabberModule: typeof import('./captureFrame') | null = null
+
+  /** True while a capture owns the loop (beginCapture to endCapture). */
+  get capturing(): boolean { return this.captureLoop !== null }
+
+  /**
+   * A gameplay marker (the hill's walls, the "it" marker, an aiming ring) that a capture should
+   * leave out of the picture. Only hidden for a capture's own draws, never in play. Returns the
+   * unregister. World fixtures named in CAPTURE_MARKER_NAMES (the spawn pads) need not register.
+   */
+  hideInCapture(object: THREE.Object3D): () => void {
+    this.captureHidden.add(object)
+    return () => { this.captureHidden.delete(object) }
+  }
+
+  private animation(): { start(): void; stop(): void; setContext(context: Pick<Window, 'requestAnimationFrame' | 'cancelAnimationFrame'>): void } {
+    return (this.renderer as unknown as { _animation: ReturnType<Game['animation']> })._animation
+  }
+
+  /**
+   * Take the loop over for a capture. From here the game runs one frame per stepFrame and none
+   * otherwise; performance.now and, inside stepped frames, Math.random follow the capture's
+   * timeline (clock.ts). Needs ?capture=1 in the address, and a started, visible game.
+   */
+  async beginCapture(options: { epochMs?: number; seed?: string | number; guard?: () => string | null; openGate?: number | null } = {}): Promise<void> {
+    if (!flashSwitches.capture) throw new Error('Capture needs ?capture=1 in the address')
+    if (this.captureLoop || capturing()) throw new Error('A capture is already running')
+    if (!this.started || this.paused || document.hidden) throw new Error('Capture needs a started game on a visible page')
+    const refused = options.guard?.()
+    if (refused) throw new Error(`Capture refused: ${refused}`)
+    const gate = options.openGate ?? null
+    if (gate !== null && !(Number.isFinite(gate) && gate > 0.1 && gate < 10)) throw new Error('openGate: the composed width over height, e.g. 16 / 9')
+    this.grabberModule ??= await import('./captureFrame')
+    if (this.captureLoop || capturing()) throw new Error('A capture is already running')
+    const animation = this.animation()
+    animation.stop()
+    const onHidden = () => { if (document.hidden) this.pause() }
+    const onLeave = () => this.endCapture('the page was closed')
+    document.addEventListener('visibilitychange', onHidden)
+    addEventListener('pagehide', onLeave)
+    const loop = this.captureLoop = {
+      queued: null as FrameRequestCallback | null, grabber: null, grab: false, jitter: null, drawn: false, dtMs: 0, frameStart: true,
+      guard: options.guard ?? null, openGate: gate, lens: null, matte: null, matter: null, lensView: null,
+      unlisten: () => { document.removeEventListener('visibilitychange', onHidden); removeEventListener('pagehide', onLeave) },
+    }
+    this.captureEnded = null
+    animation.setContext({
+      requestAnimationFrame: (callback: FrameRequestCallback) => { loop.queued = callback; return 1 },
+      cancelAnimationFrame: () => { loop.queued = null },
+    })
+    beginCaptureClock({ epochMs: options.epochMs ?? CAPTURE_EPOCH_MS, seed: options.seed ?? 'mira' })
+    this.last = performance.now()
+    this.lastRafTime = 0
+    this.framePacer.reset()
+    this.accumulator = 0; this.updateDt = 0; this.renderDt = 0
+    const next = (value: number, step: number) => Math.max(step, Math.ceil((value + 1) / step) * step)
+    const startS = next(this.time, CAPTURE_START_S)
+    this.time = startS
+    this.tick = next(this.tick, Math.round(CAPTURE_START_S / FIXED_DT))
+    this.frames = next(this.frames, CAPTURE_START_S * 60)
+    const nodeFrame = (this.renderer as unknown as { _nodes?: { nodeFrame?: { time: number; lastTime?: number; frameId: number } } })._nodes?.nodeFrame
+    if (nodeFrame) {
+      nodeFrame.time = startS
+      nodeFrame.lastTime = performance.now()
+      nodeFrame.frameId = next(nodeFrame.frameId, CAPTURE_START_S * 60)
+    }
+    this.postChain?.restartHistory?.()
+  }
+
+  /**
+   * One frame of a capture: advance capture clock by `dtMs`, step fixed physics, update systems,
+   * and draw once without interface glass or registered gameplay markers.
+   */
+  stepFrame(dtMs: number, options: { grab?: boolean; jitter?: readonly [number, number]; frameStart?: boolean; lens?: CaptureLens; matte?: () => MatteSubject[] } = {}): boolean {
+    const loop = this.captureLoop
+    if (!loop) throw new Error(`No capture is running${this.captureEnded ? ` (it ended: ${this.captureEnded})` : ' (game.beginCapture)'}`)
+    const refused = loop.guard?.()
+    if (refused) { this.endCapture(refused); throw new Error(`Capture ended: ${refused}`) }
+    loop.grab = options.grab === true; loop.jitter = options.jitter ?? null; loop.drawn = false
+    loop.lens = options.lens ?? null; loop.matte = options.matte ?? null
+    loop.frameStart = options.frameStart !== false
+    loop.dtMs = dtMs
+    enterCaptureStep()
+    try {
+      advanceCaptureClock(dtMs)
+      const update = loop.queued
+      loop.queued = null
+      if (update) update(performance.now())
+      else this.animation().start()
+    } catch (error) {
+      this.endCapture(`a frame failed: ${error instanceof Error ? error.message : String(error)}`)
+      throw error
+    } finally {
+      leaveCaptureStep()
+      loop.grab = false; loop.jitter = null; loop.lens = null; loop.matte = null
+    }
+    return loop.drawn
+  }
+
+  /** A capture's draw (step, captureFrame): glass and markers out, jitter in, then the grab. */
+  private captureDraw(frameMs: number): void {
+    const loop = this.captureLoop!
+    const camera = this.camera
+    const hidden: THREE.Object3D[] = []
+    if (this.captureHidesMarkers) {
+      const hide = (object: THREE.Object3D) => { if (object.visible) { object.visible = false; hidden.push(object) } }
+      for (const object of this.captureHidden) hide(object)
+      for (let i = 0; i < CAPTURE_MARKER_NAMES.length; i++) for (const object of this.scene.getObjectsByProperty('name', CAPTURE_MARKER_NAMES[i])) hide(object)
+    }
+    const zoom = loop.openGate ? Math.min(1, camera.aspect / loop.openGate) : 1
+    const zoomBefore = camera.zoom
+    if (zoom !== zoomBefore) { camera.zoom = zoom; camera.updateProjectionMatrix() }
+    const lens = loop.lens && !camera.view?.enabled ? this.grabberModule!.applyLens(camera, loop.lens, this.canvas.width, this.canvas.height) : null
+    loop.lensView = lens
+    const jitter = (loop.jitter || lens) && !camera.view?.enabled ? [(loop.jitter?.[0] ?? 0) + (lens?.offsetX ?? 0), (loop.jitter?.[1] ?? 0) + (lens?.offsetY ?? 0)] : null
+    if (jitter) { const { width, height } = this.canvas; camera.setViewOffset(width, height, jitter[0], jitter[1], width, height) }
+    const draw = () => this.drawPresentedWorld(frameMs)
+    try {
+      if (this.postChain?.withoutGlass) this.postChain.withoutGlass(draw)
+      else draw()
+      loop.drawn = true
+      if (loop.grab) (loop.grabber ??= this.grabberModule!.frameGrabber(this.canvas, (this.renderer.backend as { device?: GPUDevice }).device)).add()
+      if (loop.matte) {
+        if (jitter) camera.clearViewOffset()
+        lens?.restore()
+        ;(loop.matter ??= new this.grabberModule!.SubjectMatte(this.renderer)).render(this.scene, camera, loop.matte())
+      }
+    } finally {
+      lens?.restore()
+      if (jitter) camera.clearViewOffset()
+      if (zoom !== zoomBefore) { camera.zoom = zoomBefore; camera.updateProjectionMatrix() }
+      for (let i = 0; i < hidden.length; i++) hidden[i].visible = true
+    }
+  }
+
+  /**
+   * The canvas's pixels, without the page or the interface glass, at the drawing-buffer size:
+   * the average of every frame stepFrame grabbed since the last call, or the current view drawn once.
+   */
+  async captureFrame(format: 'rgba' | 'rgb' = 'rgba'): Promise<CapturedFrame> {
+    const loop = this.captureLoop
+    if (!loop) throw new Error(`No capture is running${this.captureEnded ? ` (it ended: ${this.captureEnded})` : ' (game.beginCapture)'}`)
+    try {
+      if (!loop.grabber?.samples) {
+        loop.grab = true
+        enterCaptureStep()
+        try {
+          runGuarded(this.renderer as unknown as GuardedRenderer, () => {
+            const clock = (this.renderer as unknown as { _nodes?: { nodeFrame?: { frameId: number } } })._nodes?.nodeFrame
+            if (clock) clock.frameId++
+            this.captureDraw(16)
+          })
+        } finally { loop.grab = false; leaveCaptureStep() }
+        if (!loop.grabber?.samples) throw new Error('The frame could not be drawn (lost device?)')
+      }
+      return await loop.grabber.read(format)
+    } catch (error) {
+      this.endCapture(`reading a frame failed: ${error instanceof Error ? error.message : String(error)}`)
+      throw error
+    }
+  }
+
+  /** Issue 619: the subject matte drawn by the last stepFrame given `matte`. */
+  async captureMatte(): Promise<MatteFrame> {
+    const matter = this.captureLoop?.matter
+    if (!matter) throw new Error('No matte has been drawn (stepFrame with matte)')
+    return matter.read()
+  }
+
+  /** Issue 619: what the lens did in the capture's last draw (focal length, pupil, focus, blur), or null. */
+  get captureLensView(): Omit<LensView, 'restore'> | null {
+    const v = this.captureLoop?.lensView
+    return v ? { offsetX: v.offsetX, offsetY: v.offsetY, focalMm: v.focalMm, pupilM: v.pupilM, focusM: v.focusM, infinityBlurPx: v.infinityBlurPx } : null
+  }
+
+  /** Give the loop back to the browser's frames and the page its own clocks. Safe to call twice. */
+  endCapture(reason = 'ended', restart = true): void {
+    const loop = this.captureLoop
+    if (!loop) return
+    this.captureLoop = null
+    this.captureEnded = reason
+    this.captureTake = null
+    loop.unlisten()
+    endCaptureClock()
+    try { loop.grabber?.dispose(); loop.matter?.dispose() } catch { /* The clocks are back; nothing else to restore. */ }
+    const animation = this.animation()
+    animation.stop()
+    animation.setContext(self)
+    this.last = performance.now()
+    this.lastRafTime = 0
+    this.framePacer.reset()
+    this.accumulator = 0
+    if (restart && !this.paused) animation.start()
+    try { this.onCaptureEnded?.(reason) } catch (error) { console.error('Ending capture', error) }
   }
 
   // Only a presented world frame selects the diagnostic source. Covered preparation
@@ -725,11 +1085,39 @@ export class Game {
     runGuarded(this.renderer as unknown as GuardedRenderer, () => {
       for (const system of this.systems) system.prepareWorldCapture?.()
       // pause() stops Three's animation bookkeeping too. Invalidate per-frame
-      // pass caches without advancing shader time, physics or the camera.
-      const clock = (this.renderer as unknown as { _nodes?: { nodeFrame?: { frameId: number } } })._nodes?.nodeFrame
-      for (let i = 0; i < draws; i++) {
-        if (this.paused && clock) clock.frameId++
-        this.drawPresentedWorld(16)
+      // pass caches without advancing shader time, physics or the camera (#796).
+      type NodeFrameClock = { frameId: number; time?: number; deltaTime?: number; lastTime?: number; update?: () => void }
+      const clock = (this.renderer as unknown as { _nodes?: { nodeFrame?: NodeFrameClock } })._nodes?.nodeFrame
+      const freezeClock = Boolean(this.paused && clock)
+      const savedTime = freezeClock ? clock!.time : undefined
+      const savedDelta = freezeClock ? clock!.deltaTime : undefined
+      const savedUpdate = freezeClock ? clock!.update : undefined
+      if (freezeClock && clock) {
+        clock.update = () => {
+          clock.frameId++
+          clock.deltaTime = 0
+          clock.lastTime = performance.now()
+          if (savedTime !== undefined) clock.time = savedTime
+        }
+      }
+      try {
+        for (let i = 0; i < draws; i++) {
+          if (this.paused && clock) clock.frameId++
+          this.drawPresentedWorld(16)
+        }
+      } finally {
+        if (this.paused) {
+          // Three's render()/compute() unconditionally calls _animation.start(), which would leave
+          // a 60 Hz rAF ticking nodeFrame.update() throughout pause and Ultra Shot (#796).
+          ;(this.renderer as unknown as { _animation?: { stop?: () => void } })._animation?.stop?.()
+        }
+        if (freezeClock && clock) {
+          if (savedUpdate !== undefined) clock.update = savedUpdate
+          else delete clock.update
+          if (savedTime !== undefined) clock.time = savedTime
+          if (savedDelta !== undefined) clock.deltaTime = savedDelta
+          clock.lastTime = performance.now()
+        }
       }
       drawn = true
     })
@@ -765,9 +1153,14 @@ export class Game {
    * lookahead without running Rapier or scene rendering.
    */
   private stepLobbyTick(): void {
-    if (this.paused || !this.lobbyUpdateSystems.length) return
+    if (this.paused) return
     const deferLobby = this.view() === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
     if (!deferLobby) return
+    // coveredTickSkipped() bypasses step() throughout pre-entry deferLobby, so clear the startup
+    // load flag and hide the unseen world canvas here just as 3a858055b intended (#745).
+    if (this.quality?.isLoading) this.quality.finishLobbyLoad?.()
+    if (this.canvas) this.setCanvasHidden(true)
+    if (!this.lobbyUpdateSystems.length) return
     const now = performance.now()
     const elapsed = this.lastLobbyTick > 0 ? now - this.lastLobbyTick : 66
     if (elapsed < 66) return
@@ -845,10 +1238,10 @@ export class Game {
     this.frames++
     longFrames.begin(now, this.frames, this.backend, this.quality.governor.level, this.vehicleKind())
     if (this.loopStart) { recordStartupPhase('game.start to first animation frame', this.loopStart); this.loopStart = 0 }
-    const frameMs = paceNow > this.last ? paceNow - this.last : Math.max(0, now - this.last)
+    const frameMs = this.captureLoop ? this.captureLoop.dtMs : (paceNow > this.last ? paceNow - this.last : Math.max(0, now - this.last))
     this.lastFrameMs = frameMs
     const frameDt = Math.min(0.25, frameMs * 0.001)
-    this.last = paceNow
+    this.last = this.captureLoop ? now : paceNow
 
     this.input.poll()
 
@@ -857,7 +1250,8 @@ export class Game {
     const physicsStart = performance.now()
     this.accumulator += frameDt
     let steps = 0
-    while (this.accumulator >= FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
+    const due = this.captureLoop ? FIXED_DT - CAPTURE_STEP_SLACK : FIXED_DT
+    while (this.accumulator >= due && steps < MAX_STEPS_PER_FRAME) {
       if (longFrames.tracing) this.traceSystems(this.fixedSystems, 'fixedUpdate', FIXED_DT, 0, profile)
       else if (profile) profile.run(this.fixedSystems, 'fixedUpdate', FIXED_DT)
       else {
@@ -867,6 +1261,7 @@ export class Game {
       const physicsStep = longFrames.start()
       const stepStart = profile ? performance.now() : 0
       stepPhysicsWorld(this.world)
+      this.captureTake?.afterPhysics()
       if (profile) profile.add(Phase.Physics, performance.now() - stepStart)
       longFrames.end('Physics step', physicsStep)
       if (longFrames.tracing) this.traceSystems(this.postPhysicsSystems, 'postPhysics', FIXED_DT, 0, profile)
@@ -875,7 +1270,7 @@ export class Game {
         const list = this.postPhysicsSystems
         for (let i = 0; i < list.length; i++) list[i].postPhysics!(FIXED_DT)
       }
-      this.accumulator -= FIXED_DT
+      this.accumulator = Math.max(0, this.accumulator - FIXED_DT)
       this.time += FIXED_DT
       this.tick++
       steps++
@@ -889,7 +1284,7 @@ export class Game {
     const view = this.view()
     const capHz = flashSwitches.frameCap30 ? 30 : frameCapHz()
     setNativeFrameRate(capHz)
-    const pacing = capHz > 0 && (view === 'playing' || view === 'lobby')
+    const pacing = capHz > 0 && !this.captureLoop && (view === 'playing' || view === 'lobby')
     const sinceDraw = this.lastDraw > 0 ? Math.max(0, paceNow - this.lastDraw) : frameMs
     const capped = pacing && (flashSwitches.frameCap30 ? sinceDraw < 30 : !this.framePacer.due(paceNow, capHz, vsyncMs))
     const updateStart = afterPhysics
@@ -962,7 +1357,8 @@ export class Game {
       else for (let i = 0; i < prepList.length; i++) prepList[i].prepareWorldDraw!()
       const probing = view === 'playing' ? this.frameProbe : null
       probing?.beforeDraw()
-      if (profile) {
+      if (this.captureLoop) this.captureDraw(frameMs)
+      else if (profile) {
         const gpu = profile.startGpu(this.renderer, now)
         const submit = performance.now()
         try { this.drawPresentedWorld(frameMs) }
@@ -1073,6 +1469,8 @@ export class Game {
     const camera = this.camera
     const behind = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-1000).add(camera.position)
     const moved: { mesh: THREE.Object3D; position: THREE.Vector3; scale: THREE.Vector3; culled: boolean }[] = []
+    const drawRanges: SavedDrawRange[] = []
+    const seenRanges = new Set<THREE.BufferGeometry>()
     const culled: THREE.Object3D[] = []
     // A share of the scene for this draw (see climbShares): the rest is hidden for its length.
     const unshared: THREE.Object3D[] = []
@@ -1082,6 +1480,7 @@ export class Game {
       if (parts.systems) for (const system of this.systems) system.prepareClimb?.()
       for (const system of this.systems) {
         for (const mesh of system.precompileQualityMeshes?.() ?? []) {
+          exposePrecompileDrawRange(mesh, drawRanges, seenRanges)
           if (mesh.visible) continue
           let shown = true
           for (let o = mesh.parent; o && o !== this.scene; o = o.parent) if (!o.visible) { shown = false; break }
@@ -1114,6 +1513,7 @@ export class Game {
     } finally {
       for (const o of culled) o.frustumCulled = true
       for (const m of moved) { m.mesh.visible = false; m.mesh.frustumCulled = m.culled; m.mesh.position.copy(m.position); m.mesh.scale.copy(m.scale) }
+      restorePrecompileDrawRanges(drawRanges)
       for (const child of unshared) child.visible = true
       longFrames.end('Climbed level preparation', start)
     }
@@ -1193,13 +1593,44 @@ export class Game {
    */
   private async runCoveredClimb(): Promise<void> {
     const q = this.quality, from = q.governor.level, start = performance.now()
-    const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const run = this.climbRun = new CoveredClimbRun(CLIMB_VEIL_MS)
     const check = () => run.check()
+    const frame = () => new Promise<void>((resolve, reject) => {
+      if (run.signal.aborted) { reject(run.signal.reason); return }
+      let rafId: number | undefined
+      const onAbort = () => {
+        if (rafId !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
+        rafId = undefined
+        reject(run.signal.reason)
+      }
+      run.signal.addEventListener('abort', onAbort, { once: true })
+      rafId = requestAnimationFrame(() => {
+        rafId = undefined
+        run.signal.removeEventListener('abort', onAbort)
+        resolve()
+      })
+    })
     // Between slices: behind an open menu, after input has had its turn (idle callback), then the
     // next frame; behind the veil, the next frame.
     const next = async () => {
-      if (!this.climbVeiled && typeof requestIdleCallback === 'function') await new Promise<void>(resolve => requestIdleCallback(() => resolve(), { timeout: 100 }))
+      if (!this.climbVeiled && typeof requestIdleCallback === 'function') {
+        await new Promise<void>((resolve, reject) => {
+          if (run.signal.aborted) { reject(run.signal.reason); return }
+          let idleId: number | undefined
+          const onAbort = () => {
+            if (idleId !== undefined && typeof cancelIdleCallback === 'function') cancelIdleCallback(idleId)
+            idleId = undefined
+            reject(run.signal.reason)
+          }
+          run.signal.addEventListener('abort', onAbort, { once: true })
+          idleId = requestIdleCallback(() => {
+            idleId = undefined
+            run.signal.removeEventListener('abort', onAbort)
+            resolve()
+          }, { timeout: 100 })
+        })
+        check()
+      }
       await frame(); check()
     }
     const progress = (phase: string) => this.climbStatus?.(phase)
@@ -1221,7 +1652,7 @@ export class Game {
       // The hold target carries the renderer's own MSAA sample count: with a render target set, three
       // takes the sample count from it (Renderer.currentSamples), so a target without samples made
       // the climb prepare 1-sample pipelines for levels that draw with 4 (Cinematic, Ultra).
-      if (this.climbHold && this.climbHold.samples !== this.renderer.samples) { this.climbHold.dispose(); this.climbHold = null }
+      if (this.climbHold && this.climbHold.samples !== this.renderer.samples) { deferTextureDispose(this.climbHold); this.climbHold = null }
       const holdTarget = this.climbHold ??= new THREE.RenderTarget(4, 4, { samples: this.renderer.samples })
       // The last picture is held (the preparation draws composite off screen) only where the world
       // is visible behind the menu. Where the galaxy covers it, or the veil does, the preparation
@@ -1282,13 +1713,19 @@ export class Game {
       check()
       this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
       // Ordinary frames behind the veil until no shader work is left, as a manual change ends.
+      // Keep isApplyingQuality true through the settle frames so #719 diagnostics classify any
+      // behind-the-veil shader work as covered rather than post-reveal.
+      this.settlingQuality = true
       this.applyingQuality = false
       let clean = 0
-      for (let i = 0; i < 8 && clean < 2; i++) {
+      for (let i = 0; i < 12 && clean < 2; i++) {
         const before = shaderWorkCount()
+        const beforeDraws = this.draws
         await frame(); check()
+        if (!this.paused && this.draws === beforeDraws) continue
         clean = shaderWorkCount() === before ? clean + 1 : 0
       }
+      this.settlingQuality = false
     }
     try {
       const outcome = await run.run(work)
@@ -1309,6 +1746,7 @@ export class Game {
       run.abort()
       if (this.climbRun === run) this.climbRun = null
       this.applyingQuality = false
+      this.settlingQuality = false
       Object.assign(this.climbStats, { lastMs: Math.round(performance.now() - start), slices: slices.map(Math.round), longestSliceMs: Math.round(Math.max(0, ...slices)) })
     }
   }
@@ -1328,8 +1766,9 @@ export class Game {
     } else this.finishHeldClimb()
   }
   private applyingQuality = false
-  /** True while Game is applying a quality change behind a covered veil. */
-  get isApplyingQuality(): boolean { return this.applyingQuality }
+  private settlingQuality = false
+  /** True while Game is applying or settling a quality change behind a covered veil. */
+  get isApplyingQuality(): boolean { return this.applyingQuality || this.settlingQuality }
   /** Manual quality changes given up at MANUAL_PREPARE_HARD_MS (evidence and tests). */
   manualQualityFallbacks = 0
 
@@ -1358,7 +1797,7 @@ export class Game {
         Math.abs(level - current.level) > 1) return false
     const fromPreset = presetFor(current.level)
     const toPreset = presetFor(level)
-    for (const id of ['light.headlights', 'vehicle.shading', 'light.landShadow', 'weather.cloudShadows', 'terrain.cliffGeologyDetail', 'sky.ionoLayers', 'sky.limbShafts'] as const) {
+    for (const id of ['light.headlights', 'gfx.vehicleShading', 'light.landShadow', 'weather.cloudShadows', 'terrain.cliffGeologyDetail', 'sky.ionoLayers', 'sky.limbShafts'] as const) {
       if (fromPreset[id] !== toPreset[id]) return false
     }
     const actor = this.scene.userData.playerVehicleCache?.active
@@ -1399,7 +1838,7 @@ export class Game {
         await frame()
         await frame() // Let normal system updates adopt the new geometry and effects.
         stop.signal.throwIfAborted()
-        await this.warmVisibleQuality(stop.signal, progress, prepareGlass)
+        await this.warmVisibleQuality(stop.signal, progress, prepareGlass, !!onShadingTimeout)
         this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
         if (this.quality.governor.level === this.incompleteEntryLevel) this.incompleteEntryLevel = undefined
       }
@@ -1431,18 +1870,37 @@ export class Game {
       stop.abort()
       signal.removeEventListener('abort', cancel)
       this.applyingQuality = false
+      this.settlingQuality = false
     }
   }
 
-  private async warmVisibleQuality(signal: AbortSignal, progress: (phase: string) => void, prepareGlass: boolean): Promise<void> {
-    const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  private async warmVisibleQuality(signal: AbortSignal, progress: (phase: string) => void, prepareGlass: boolean,
+    shadingOnly: boolean): Promise<void> {
+    const frame = () => new Promise<void>((resolve, reject) => {
+      if (signal.aborted) { reject(signal.reason); return }
+      let rafId: number | undefined
+      const onAbort = () => {
+        if (rafId !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
+        rafId = undefined
+        reject(signal.reason)
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      rafId = requestAnimationFrame(() => {
+        rafId = undefined
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      })
+    })
     const submit = () => {
       signal.throwIfAborted()
       const hidden: THREE.Object3D[] = []
+      const drawRanges: SavedDrawRange[] = []
+      const seenRanges = new Set<THREE.BufferGeometry>()
       try {
         for (const system of this.systems) {
           if (!system.precompileQualityMeshes) continue
           for (const mesh of system.precompileQualityMeshes()) {
+            exposePrecompileDrawRange(mesh, drawRanges, seenRanges)
             for (let o: THREE.Object3D | null = mesh; o && o !== this.scene; o = o.parent) {
               if (!o.visible) { hidden.push(o); o.visible = true }
             }
@@ -1450,10 +1908,14 @@ export class Game {
         }
         for (const system of this.systems) system.prepareWorldDraw?.()
         this.postChain?.setCovered?.(true)
-        drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+        runGuarded(this.renderer as unknown as GuardedRenderer, () => {
+          drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+          if (!this.postChain) warmRideHullDirectFallback(this.renderer)
+        })
       } finally {
         this.postChain?.setCovered?.(false)
         for (let i = hidden.length - 1; i >= 0; i--) hidden[i].visible = false
+        restorePrecompileDrawRanges(drawRanges)
       }
     }
     progress('Preparing visible surfaces')
@@ -1464,6 +1926,7 @@ export class Game {
       batch.run(true, submit)
       progress('Compiling graphics pipelines')
       await batch.ready()
+      signal.throwIfAborted()
     }
     // A player enabling Liquid mid-drive missed entry's covered preset sweep.
     // Reserve the lower eligible presets before any automatic quality change can reveal them.
@@ -1477,7 +1940,7 @@ export class Game {
             draw: () => { if (batch) batch.run(true, submit); else submit() } }, target)
         }
       }
-      if (batch) await batch.ready()
+      if (batch) { await batch.ready(); signal.throwIfAborted() }
     }
     // Every look of every bot kind and every parked player vehicle at the new level. This draws
     // only what is on screen now: a look no bot shows at this moment (another detail level, another
@@ -1489,29 +1952,54 @@ export class Game {
     // frame, then one wait for them all. One look a frame where it has not.
     for (const system of this.systems) {
       if (!system.warmClimbLooks) continue
+      signal.throwIfAborted()
       progress('Preparing vehicles')
+      // Only the bot reserve owns drawReliefFleet. Stage its full manual sweep and
+      // confirm each pose with a fresh set for the selected shading tier.
+      if (shadingOnly && batch && system.drawReliefFleet) {
+        try {
+          const complete = await warmCoveredFleet(warm => system.warmClimbLooks!(warm), new Set(), batch,
+            async () => signal.throwIfAborted(), work => work, submit, () => undefined)
+          signal.throwIfAborted()
+          if (complete) continue
+        } catch (error) {
+          signal.throwIfAborted()
+          console.warn('Grouped bot preparation failed, preparing individual poses', error)
+          await batch.ready()
+          signal.throwIfAborted()
+        }
+        // A missing owner or failed group must still get the ordinary individual draws.
+      }
       await system.warmClimbLooks({
         draw: () => { if (batch) batch.run(true, submit); else submit() },
         yieldFrame: async () => { if (!batch) await frame(); signal.throwIfAborted() },
       })
       signal.throwIfAborted()
-      if (batch) await batch.ready()
+      if (batch) { await batch.ready(); signal.throwIfAborted() }
     }
+    signal.throwIfAborted()
     progress('Drawing the new level')
     await frame()
+    signal.throwIfAborted()
     submit()
     await this.finishWorldFrame(signal, () => signal.throwIfAborted(), false)
     signal.throwIfAborted()
     // Let the ordinary camera, governor and post chain present both temporal targets
     // behind the veil. A slow GPU drain can leave the camera far from its last draw.
+    // Keep isApplyingQuality true through these settle frames so #719 classifies any
+    // behind-the-veil shader work as covered until the veil lowers.
+    this.settlingQuality = true
     this.applyingQuality = false
     let clean = 0
-    for (let i = 0; i < 8 && clean < 2; i++) {
+    for (let i = 0; i < 12 && clean < 2; i++) {
       const before = shaderWorkCount()
+      const beforeDraws = this.draws
       await frame()
       signal.throwIfAborted()
+      if (!this.paused && this.draws === beforeDraws) continue
       clean = shaderWorkCount() === before ? clean + 1 : 0
     }
+    this.settlingQuality = false
   }
 
   /**
@@ -1537,6 +2025,7 @@ export class Game {
     this.incompleteEntryLevel = this.entryQualityLevel
     this.quality?.beginEntryLoad?.()
     const start = performance.now()
+    recordEntryStep('before precompile', start)
     const stop = new AbortController()
     const limit = 15_000
     // A finite set of required vehicle poses can take longer than the scenery budget.
@@ -1568,6 +2057,7 @@ export class Game {
       stop.abort()
       if (!(this.renderer as unknown as GuardedRenderer)._isDeviceLost) this.quality?.finishEntryLoad?.()
       const end = performance.now()
+      recordEntryStep('precompile exit', end)
       recordStartupPrecompile(end - start)
       try { performance.measure('mira:precompile', { start, end }) } catch { /* Older engines. */ }
     }
@@ -1660,11 +2150,14 @@ export class Game {
       const culled: THREE.Object3D[] = []
       if (view === 'all' || view === 'entry') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
       const hidden: THREE.Object3D[] = []
+      const drawRanges: SavedDrawRange[] = []
+      const seenRanges = new Set<THREE.BufferGeometry>()
       const layerMasks: number[] = []
       try {
         const expose = (meshes?: Iterable<THREE.Object3D>) => {
           if (!meshes) return
           for (const mesh of meshes) {
+            exposePrecompileDrawRange(mesh, drawRanges, seenRanges)
             for (let object: THREE.Object3D | null = mesh; object && object !== this.scene; object = object.parent) {
               if (!object.visible) { hidden.push(object); object.visible = true }
             }
@@ -1683,7 +2176,10 @@ export class Game {
           unit.layers.disableAll()
         }
         this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
-        const submit = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+        const submit = () => {
+          drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+          if (!this.postChain && !vehicleRoot) warmRideHullDirectFallback(this.renderer)
+        }
         runGuarded(this.renderer as unknown as GuardedRenderer, () => {
           if (batch) batch.run(discover, submit)
           else submit()
@@ -1696,6 +2192,7 @@ export class Game {
         this.postChain?.setCovered?.(false)
         if (omit) for (let i = 0; i < layerMasks.length; i++) omit[i].layers.mask = layerMasks[i]
         for (let j = hidden.length - 1; j >= 0; j--) hidden[j].visible = false
+        restorePrecompileDrawRanges(drawRanges)
         for (const o of culled) o.frustumCulled = true
         if (vehicleKind) recordCoveredVehicleDraw(vehicleKind, performance.now() - drawStart)
         longFrames.end('Covered precompile', drawStart)
@@ -1771,7 +2268,7 @@ export class Game {
           const nextPose = (roots: readonly THREE.Object3D[]) => {
             check()
             let submitted = false
-            const pose = () => { submitted = this.drawVehicleLook(16, undefined, undefined, roots) }
+            const pose = () => { submitted = this.drawVehicleLook(16, 'fleet', undefined, roots) }
             if (batch) batch.run(discover, pose)
             else pose()
             if (!submitted) { fullDraw(); return }
@@ -1884,11 +2381,15 @@ export class Game {
         drawOnly(root, 'hovercraft')
       })
     }
-    const markPhase = (name: string, from: number) => {
+    // Retain the inclusive browser measures for existing probes. In the first
+    // Play timeline only their component steps count, never the parent too.
+    const markPhase = (name: EntryStep, from: number, inclusive = false) => {
+      if (!inclusive) recordEntryStep(name)
       try { performance.measure(`mira:precompile:${name}`, { start: from, end: performance.now() }) } catch { /* Older engines. */ }
       return performance.now()
     }
     let phaseAt = performance.now()
+    recordEntryStep('precompile setup', phaseAt)
     drawPriority()
     const fleet = this.systems.filter(system => system.warmInLobby)
     // A cold autoplay can arrive before there has been a live scene target. One
@@ -1932,7 +2433,7 @@ export class Game {
       (label, discovery) => { fleetDiscovery = discovery; return yieldFrame(label, discovery) },
       wait, roots => {
         check()
-        this.drawVehicleLook(16, undefined, undefined, roots)
+        this.drawVehicleLook(16, 'fleet', undefined, roots)
         if (!fleetDiscovery) confirmationDraws++
         progress?.()
       })
@@ -1960,7 +2461,7 @@ export class Game {
       (label, discovery) => { fleetDiscovery = discovery; return yieldFrame(label, discovery) },
       wait, roots => {
         check()
-        this.drawVehicleLook(16, undefined, undefined, roots)
+        this.drawVehicleLook(16, 'fleet', undefined, roots)
         if (!fleetDiscovery) confirmationDraws++
         progress?.()
       }, () => this.startupWarm)
@@ -2005,6 +2506,7 @@ export class Game {
       discover = true
       this.prefetchEntryFleet()
       const worldStart = performance.now()
+      recordEntryStep('fleet prefetch', worldStart)
       // Pre-dispatch every distinct shed and relief PostChain graph right after drawPriority()
       // (including lower relief levels on unpinned Auto alongside shed) using an empty-scene pass
       // so ONLY PostChain's own resolve quads compile in parallel with worldDiscovery without
@@ -2075,7 +2577,7 @@ export class Game {
       const nearStart = markPhase('worldPrimaryDiscovery', worldStart)
       const nearStaged = await stageFleet(true, batch)
       markPhase('nearStaging', nearStart)
-      phaseAt = markPhase('fleetNear', phaseAt)
+      phaseAt = markPhase('fleetNear', phaseAt, true)
       await warmCurrentWorld()
       markPhase('worldDiscovery', worldStart)
       beginScenery?.()
@@ -2087,15 +2589,21 @@ export class Game {
       progress?.('Compiling graphics pipelines')
       const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
       if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
+      recordEntryStep('pipeline wait')
       check()
       const startup = this.startupWarm
       if (startup) await wait(startup)
+      recordEntryStep('startup wait')
       discover = false
       if (drewPriority) drawPriority()
+      recordEntryStep('priority confirmation')
       if (nearStaged && !await nearStaged.confirm()) recordEntryWarmIssue('Vehicle look did not submit')
+      recordEntryStep('near confirmation')
       if (farStaged && !await farStaged.confirm()) recordEntryWarmIssue('Vehicle look did not submit')
+      recordEntryStep('far confirmation')
       if (batch.needsConfirmation) await warmCurrentWorld()
-      phaseAt = markPhase('world', phaseAt)
+      recordEntryStep('world confirmation')
+      phaseAt = markPhase('world', phaseAt, true)
       if (batch.needsConfirmation) await warmAlternates()
       phaseAt = markPhase('alternates', phaseAt)
     } else {
@@ -2125,6 +2633,7 @@ export class Game {
     markPhase('final', phaseAt)
     await this.finishWorldFrame(signal, check, true)
     this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
+    recordEntryStep('queue drain')
     for (const level of preparedLevels) this.rememberVehicleLevel(level)
     for (const shade of preparedShades) this.quality?.markVehicleShadingWarmed?.(shade)
   }
@@ -2158,6 +2667,8 @@ export class Game {
     readonly activeGraphKey?: string | null
     readonly drawnPostTier?: PostTier
     readonly vehicleWarmContext?: object | null
+    invalidateHistory?(): void
+    restartHistory?(): void
     drawCoveredVehicle?(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): boolean
     withoutGlass?<T>(draw: () => T): T
     warmCovered?(warm: CoveredWarm, preset: AdjacentRenderPreset): Promise<void>
@@ -2274,7 +2785,7 @@ export class Game {
       if (!lobbyVehiclePreload.value || (!this.startupWarmPasses && !this.startupFrames) ||
           (this.postChain && this.postChain.activeGraphKey !== 'off' && !this.postChain.vehicleWarmContext)) return null
       const confirmed = this.confirmedVehicleLooks()
-      const idle = () => lobbyVehiclePreload.value && !this.holdDraws && !this.paused && !this.applyingQuality && !document.hidden &&
+      const idle = () => lobbyVehiclePreload.value && !this.holdDraws && !this.paused && !this.isApplyingQuality && !document.hidden &&
         this.view() === 'covered' &&
         !(this.renderer as unknown as GuardedRenderer)._isDeviceLost && this.confirmedVehicleLooks() === confirmed
       // A reserve can register equipment as it is made. Visit gear after the actual vehicles.

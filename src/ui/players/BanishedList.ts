@@ -16,8 +16,9 @@ export interface Banish {
 
 /** "22 min left", "3 h left", "Permanently"; "Ending" in the last few seconds. */
 export function timeLeft(until: number | null, now = Date.now()): string {
-  if (until === null) return 'Permanently'
-  const seconds = Math.max(0, Math.round((until - now) / 1000))
+  if (until === null || !Number.isFinite(until)) return 'Permanently'
+  const safeNow = Number.isFinite(now) ? now : Date.now()
+  const seconds = Math.max(0, Math.round((until - safeNow) / 1000))
   if (seconds < 60) return seconds > 5 ? '1 min left' : 'Ending'
   const minutes = Math.ceil(seconds / 60)
   if (minutes < 60) return `${formatInt(minutes)} min left`
@@ -87,5 +88,12 @@ export class BanishedList {
       const next = timeLeft(entry.until, now)
       if (entry.el.textContent !== next) entry.el.textContent = next
     }
+  }
+
+  dispose(): void {
+    clearInterval(this.timer)
+    this.timer = 0
+    this.timed = []
+    this.details.remove()
   }
 }

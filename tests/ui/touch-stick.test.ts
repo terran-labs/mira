@@ -4,13 +4,38 @@ import { Input } from '../../src/core/Input'
 import { jetDoubleTap, ThrottleLatch } from '../../src/core/ThrottleLatch'
 import { TouchControls, bindThrottleButton, DRAG_THRESHOLD, STICK_DEAD_ZONE, isDrag, stickRadius, stickResponse, stickVector } from '../../src/ui/TouchControls'
 
+it('marks only the latched Jet throttle button, including minimum throttle', () => {
+  const makeButton = (action: string) => {
+    const attrs = new Map<string, string>()
+    return {
+      dataset: { action }, getAttribute: (name: string) => attrs.get(name) ?? null,
+      setAttribute: vi.fn((name: string, value: string) => attrs.set(name, value)),
+    }
+  }
+  const up = makeButton('throttleUp'), down = makeButton('throttleDown')
+  const controls: TouchControls = Object.assign(Object.create(TouchControls.prototype), {
+    kind: 'jet', active: true, jetThrottleLatch: null, throttleButtons: [up, down], resetters: [],
+  })
+  const pressed = () => [up.getAttribute('aria-pressed'), down.getAttribute('aria-pressed')]
+
+  controls.setJetThrottleLatch(1)
+  expect(pressed()).toEqual(['true', 'false'])
+  controls.setJetThrottleLatch(0)
+  expect(pressed()).toEqual(['false', 'true'])
+  const writes = [up.setAttribute.mock.calls.length, down.setAttribute.mock.calls.length]
+  controls.setJetThrottleLatch(0)
+  expect([up.setAttribute.mock.calls.length, down.setAttribute.mock.calls.length]).toEqual(writes)
+  controls.cancelActive()
+  expect(pressed()).toEqual(['false', 'false'])
+})
+
 it.each([1, -1] as const)('treats overlapping fingers as one THR press and ignores lost capture after release (%s)', direction => {
   const input = new Input(new EventTarget() as Window)
   const button = Object.assign(new EventTarget(), { setPointerCapture() {} }) as unknown as HTMLButtonElement
   const latch = new ThrottleLatch()
   const reset = bindThrottleButton(button, input, direction, () => true, down => {
     input.external.z = down ? direction : 0
-  }, new AbortController().signal)
+  }, new AbortController().signal, () => true)
   const send = (type: string, pointerId: number) => button.dispatchEvent(Object.assign(new Event(type), { pointerId }))
   const sample = () => latch.apply(input, { ...input.poll() }, true, 1 / 60)
   send('pointerdown', 1); send('pointerdown', 2); send('pointerup', 1); send('lostpointercapture', 1)
@@ -32,6 +57,68 @@ it.each([1, -1] as const)('treats overlapping fingers as one THR press and ignor
     expect(latch.value).toBeNull()
     expect(input.external.z).toBe(0)
   }
+})
+
+it.each([
+  [1, false, false], [-1, false, true], [1, true, true], [-1, true, false],
+] as const)('latches the observed Jet touch pair (%s, flight %s, queued %s)', (direction, flight, queued) => {
+  const input = new Input(new EventTarget() as Window), latch = new ThrottleLatch()
+  const button = Object.assign(new EventTarget(), { setPointerCapture() {} }) as unknown as HTMLButtonElement
+  const reset = bindThrottleButton(button, input, direction, () => true, down => {
+    input.external.z = down ? direction : 0
+  }, new AbortController().signal, () => true)
+  input.state.special = flight
+  input.sampleTouchDrive(.8, 1)
+  const latchedThrottle = direction === 1 ? 1 : flight ? 0 : -1
+  // Preserve the proportions of the observed 187 ms press and 165 ms gap if the window is tuned.
+  const relative = (ms: number) => 1000 + ms * (jetDoubleTap.value / .3)
+  const send = (type: string, timeStamp: number) => {
+    const event = Object.assign(new Event(type), { pointerId: 1 })
+    Object.defineProperty(event, 'timeStamp', { value: timeStamp })
+    button.dispatchEvent(event)
+  }
+  const frame = () => {
+    const command = { ...input.poll() }
+    latch.apply(input, command, true, 1 / 60)
+    return command
+  }
+
+  send('pointerdown', relative(0))
+  if (!queued) {
+    expect(frame()).toMatchObject({ y: .8, z: direction })
+    expect(latch.value).toBeNull()
+  }
+  send('pointerup', relative(187))
+  if (!queued) expect(frame().z).toBe(0)
+  send('pointerdown', relative(352))
+  if (!queued) {
+    expect(frame().z).toBe(latchedThrottle)
+    expect(latch.value).toBe(Number(direction > 0))
+  }
+  send('pointerup', relative(516))
+  expect(frame()).toMatchObject({ y: .8, z: latchedThrottle })
+  expect(latch.value).toBe(Number(direction > 0))
+  send('pointerdown', relative(537)); send('pointerup', relative(577))
+  expect(frame().z).toBe(0)
+  expect(latch.value).toBeNull()
+
+  const overWindow = Math.ceil(jetDoubleTap.value * 1000) + 1
+  const start = relative(577) + overWindow
+  // A long hold cannot prime a latch even when the next touch lands immediately after lift.
+  send('pointerdown', start)
+  send('pointerup', start + overWindow)
+  send('pointerdown', start + overWindow + 1)
+  expect(frame().z).toBe(direction)
+  expect(latch.value).toBeNull()
+  reset()
+  // A short tap cannot prime a latch past the full gap, either.
+  const later = start + 2 * overWindow
+  send('pointerdown', later)
+  send('pointerup', later + 1)
+  send('pointerdown', later + 1 + overWindow)
+  expect(frame().z).toBe(direction)
+  expect(latch.value).toBeNull()
+  reset()
 })
 
 it('recognizes two full drive strokes between polls and discards interrupted or late strokes', () => {
@@ -133,5 +220,113 @@ describe('touch stick maths', () => {
     expect(isDrag(10, 10, 15, 15)).toBe(false)
     expect(isDrag(10, 10, 18, 10)).toBe(true)
     expect(isDrag(10, 10, 4, 4)).toBe(true)
+  })
+
+  it('releases active touch controls when input becomes suspended (e.g. Pause open)', () => {
+    const input = new Input(new EventTarget() as Window)
+    let resets = 0
+    const touch = Object.assign(Object.create(TouchControls.prototype), {
+      available: true,
+      input,
+      wasSuspended: false,
+      kind: 'buggy',
+      active: true,
+      jetThrottleLatch: null,
+      throttleButtons: [],
+      cordButtons: [],
+      tagStick: { held: false },
+      lastCord: false,
+      lastSpecialPressed: false,
+      lastZorbPressed: false,
+      syncGearButton() {},
+      resetters: [() => { resets++; input.external.x = 0; input.external.y = 0; input.external.brakes = false }],
+    }) as TouchControls
+
+    input.external.x = 0.6
+    input.external.y = 0.8
+    input.external.brakes = true
+    touch.update()
+    expect(resets).toBe(0)
+
+    input.suspended = true
+    touch.update()
+    expect(resets).toBe(1)
+    expect(input.external.x).toBe(0)
+    expect(input.external.y).toBe(0)
+    expect(input.external.brakes).toBe(false)
+
+    // Staying suspended does not repeatedly reset every frame.
+    touch.update()
+    expect(resets).toBe(1)
+
+    // Resuming and pausing again triggers another clean reset.
+    input.suspended = false
+    touch.update()
+    input.suspended = true
+    touch.update()
+    expect(resets).toBe(2)
+  })
+
+  it('releases held BRAKE and FLIP state when setFlipReady hides either button', () => {
+    const input = new Input(new EventTarget() as Window)
+    const makeBtn = () => {
+      const classes = new Set<string>(['held'])
+      return {
+        hidden: false,
+        classList: {
+          remove(name: string) { classes.delete(name) },
+          contains(name: string) { return classes.has(name) },
+        },
+      }
+    }
+    const brakesButton = makeBtn()
+    const flipButton = makeBtn()
+    flipButton.hidden = true
+    let brakeReleases = 0
+    let flipReleases = 0
+    const buttonReleasers = new Map<unknown, () => void>([
+      [brakesButton, () => { brakeReleases++; input.external.brakes = false; brakesButton.classList.remove('held') }],
+      [flipButton, () => { flipReleases++; flipButton.classList.remove('held') }],
+    ])
+    const touch = Object.assign(Object.create(TouchControls.prototype), {
+      available: true,
+      flipReady: false,
+      brakesButton,
+      flipButton,
+      buttonReleasers,
+    }) as TouchControls
+
+    // Holding BRAKE while capsizing must release external.brakes and visual highlight once FLIP replaces BRAKE.
+    input.external.brakes = true
+    touch.setFlipReady(true)
+    expect(brakesButton.hidden).toBe(true)
+    expect(flipButton.hidden).toBe(false)
+    expect(brakeReleases).toBe(1)
+    expect(input.external.brakes).toBe(false)
+    expect(brakesButton.classList.contains('held')).toBe(false)
+
+    // Returning upright hides FLIP, restores BRAKE, and clears any held state on FLIP.
+    touch.setFlipReady(false)
+    expect(flipButton.hidden).toBe(true)
+    expect(brakesButton.hidden).toBe(false)
+    expect(flipReleases).toBe(1)
+    expect(flipButton.classList.contains('held')).toBe(false)
+  })
+
+  it('ignores throttle button presses and resets active touch controls while Chat is typing', () => {
+    const input = new Input(new EventTarget() as Window)
+    const button = new EventTarget() as unknown as HTMLButtonElement
+    const abort = new AbortController()
+    let heldCount = 0
+    bindThrottleButton(button, input, 1, () => true, (down) => { if (down) heldCount++ }, abort.signal)
+
+    input.typing = true
+    button.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerId: 1 }))
+    expect(heldCount).toBe(0)
+
+    input.typing = false
+    button.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerId: 2 }))
+    expect(heldCount).toBe(1)
+    abort.abort()
   })
 })

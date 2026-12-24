@@ -9,6 +9,7 @@
 import * as THREE from 'three/webgpu'
 import type { HillZone } from '../../shared/protocol'
 import type { Game, System } from '../core/Game'
+import { retire } from '../core/retire'
 import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
 
 export type HillTint = 'free' | 'mine' | 'theirs' | 'contested'
@@ -40,6 +41,7 @@ export interface HillGround {
 export class HillMarker implements System {
   tint: HillTint = 'free'
   private readonly group = new THREE.Group()
+  private readonly bandGeos: THREE.CylinderGeometry[]
   /** Per wall (inner, outer), one material per band, so each wall fades on its own. */
   private readonly wallMaterials: THREE.MeshBasicMaterial[][] = []
   private readonly walls: THREE.Group[] = []
@@ -57,10 +59,11 @@ export class HillMarker implements System {
   private readonly postMatScratch = new THREE.Matrix4()
   /** Whole-tile displacement of the drawn zone, x and z; see setImage. */
   private readonly image = new THREE.Vector2()
+  private disposed = false
 
   constructor(private readonly game: Game, private readonly ground: HillGround) {
     // Share the three band cylinder geometries between inner and outer walls.
-    const bandGeos = BANDS.map(([lo, hi]) => new THREE.CylinderGeometry(1, 1, hi - lo, 96, 1, true))
+    const bandGeos = this.bandGeos = BANDS.map(([lo, hi]) => new THREE.CylinderGeometry(1, 1, hi - lo, 96, 1, true))
     for (let w = 0; w < 2; w++) {
       const wall = new THREE.Group()
       const mats: THREE.MeshBasicMaterial[] = []
@@ -82,22 +85,48 @@ export class HillMarker implements System {
     }
     // Posts live in world space (each stands on the ground), not in the wall group.
     this.postMaterial = new THREE.MeshBasicMaterial({ color: TINTS.free.clone(), transparent: true, opacity: 0.9 })
-    const postGeo = new THREE.CylinderGeometry(0.18, 0.18, POST_HEIGHT, 6, 1).translate(0, POST_HEIGHT / 2, 0)
+    const postGeo = new THREE.CylinderGeometry(0.18, 0.18, POST_HEIGHT, 12, 1).translate(0, POST_HEIGHT / 2, 0)
     this.posts = new THREE.InstancedMesh(postGeo, this.postMaterial, MAX_POSTS)
     this.posts.frustumCulled = false
-    this.posts.count = 0
+    // Seed one zero-scale instance while hidden so covered precompile builds the instanced
+    // post pipeline without issuing a zero-instance draw; setZone/placePosts overwrites it.
+    this.postMatScratch.makeScale(0, 0, 0)
+    this.posts.setMatrixAt(0, this.postMatScratch)
+    this.posts.instanceMatrix.needsUpdate = true
+    this.posts.count = 1
     this.group.visible = false
     this.posts.visible = false
     registerAcrossWater(this.group, 'above')
     registerAcrossWater(this.posts, 'above')
     game.scene.add(this.group, this.posts)
+    // Left out of filmed shots (Game.hideInCapture, issue 535).
+    if (typeof game.hideInCapture === 'function') this.unhide.push(game.hideInCapture(this.group), game.hideInCapture(this.posts))
+  }
+
+  precompileMeshes(): Iterable<THREE.Mesh> {
+    return [this.walls[0].children[0] as THREE.Mesh, this.posts]
+  }
+
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return this.precompileMeshes()
   }
 
   setZone(zone: HillZone | null): void {
+    const valid = zone !== null
+      && Number.isFinite(zone.x) && Number.isFinite(zone.z)
+      && Number.isFinite(zone.inner) && Number.isFinite(zone.outer) && zone.outer > 0
+      && Number.isFinite(zone.yMin) && Number.isFinite(zone.yMax)
+    if (!valid) {
+      this.zone = null
+      this.lastZoneX = NaN
+      this.group.visible = false
+      this.posts.visible = false
+      return
+    }
     this.zone = zone
-    this.group.visible = Boolean(zone)
-    this.posts.visible = Boolean(zone)
-    if (!zone) return
+    this.group.visible = true
+    this.posts.visible = true
+    this.group.position.set(zone.x + this.image.x, zone.yMin, zone.z + this.image.y)
     if (
       zone.x === this.lastZoneX && zone.z === this.lastZoneZ &&
       zone.inner === this.lastZoneInner && zone.outer === this.lastZoneOuter &&
@@ -106,7 +135,6 @@ export class HillMarker implements System {
     this.lastZoneX = zone.x; this.lastZoneZ = zone.z
     this.lastZoneInner = zone.inner; this.lastZoneOuter = zone.outer
     this.lastZoneYMin = zone.yMin; this.lastZoneYMax = zone.yMax
-    this.group.position.set(zone.x + this.image.x, zone.yMin, zone.z + this.image.y)
     const [inner, outer] = this.walls
     // A disc zone has no inner wall.
     inner.visible = zone.inner > 1
@@ -124,18 +152,21 @@ export class HillMarker implements System {
    * nearest the player. The posts' heights hold: the ground repeats with the tile.
    */
   setImage(dx: number, dz: number): void {
-    if (dx === this.image.x && dz === this.image.y) return
-    this.image.set(dx, dz)
-    if (this.zone) this.group.position.set(this.zone.x + dx, this.zone.yMin, this.zone.z + dz)
-    this.posts.position.set(dx, 0, dz)
+    const safeDx = Number.isFinite(dx) ? dx : 0
+    const safeDz = Number.isFinite(dz) ? dz : 0
+    if (safeDx === this.image.x && safeDz === this.image.y) return
+    this.image.set(safeDx, safeDz)
+    if (this.zone) this.group.position.set(this.zone.x + safeDx, this.zone.yMin, this.zone.z + safeDz)
+    this.posts.position.set(safeDx, 0, safeDz)
   }
 
   update(dt: number): void {
     const zone = this.zone
-    if (!zone) return
-    this.time += dt
+    if (!zone || this.disposed) return
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    this.time += safeDt
     // Ease between tints so a capture reads as a change, not a flicker; breathe gently.
-    const k = Math.min(1, dt * 4)
+    const k = Math.min(1, safeDt * 4)
     const breathe = 0.88 + Math.sin(this.time * 2.2) * 0.12
     const camera = this.game.camera
     if (camera.parent === null || camera.parent === this.game.scene) {
@@ -172,10 +203,25 @@ export class HillMarker implements System {
     }
   }
 
+  /** Unregisters from Game.hideInCapture, called in dispose. */
+  private readonly unhide: (() => void)[] = []
   dispose(): void {
+    for (const off of this.unhide.splice(0)) off()
+    if (this.disposed) return
+    this.disposed = true
+    this.zone = null
     unregisterAcrossWater(this.group)
     unregisterAcrossWater(this.posts)
     this.game.scene.remove(this.group, this.posts)
+    for (let i = 0; i < this.bandGeos.length; i++) this.bandGeos[i].dispose()
+    for (let w = 0; w < this.wallMaterials.length; w++) {
+      const mats = this.wallMaterials[w]
+      for (let i = 0; i < mats.length; i++) mats[i].dispose()
+    }
+    this.posts.geometry.dispose()
+    this.postMaterial.dispose()
+    this.posts.dispose()
+    retire(this.group, this.posts)
   }
 
   private placePosts(zone: HillZone): void {
@@ -192,7 +238,9 @@ export class HillMarker implements System {
         const a = i * step
         const x = zone.x + Math.cos(a) * r
         const z = zone.z + Math.sin(a) * r
-        m.makeTranslation(x, this.ground.heightAt(x, z) - 0.5, z)
+        const rawH = this.ground.heightAt(x, z)
+        const y = Number.isFinite(rawH) ? rawH - 0.5 : zone.yMin
+        m.makeTranslation(x, y, z)
         this.posts.setMatrixAt(n++, m)
       }
     }

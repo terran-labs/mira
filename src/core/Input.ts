@@ -3,7 +3,7 @@
  *
  * Original mapping (VehicleMe.js): input.x Horizontal, input.y Vertical, input.z Throttle,
  * input.w Yaw, Space toggles the special ability (buggy wings, jet hover), Shift brakes.
- * X toggles zorb mode, the original "/x" command (Messaging.js 67, Settings.js 423).
+ * Z toggles zorb mode (#711; X before, the original "/x" command, Messaging.js 67, Settings.js 423).
  */
 
 import { readGamepads } from '../../shared/gamepad'
@@ -28,12 +28,20 @@ export interface InputState {
 /** Input states whose next Zorb close keeps `special` on (Input.pressSpecial). */
 export const KEEP_SPECIAL_ON_EXIT = new WeakSet<InputState>()
 
+const finiteAxis = (v: number | undefined): number => Number.isFinite(v) ? Math.max(-1, Math.min(1, v!)) : 0
+const finiteTrigger = (v: number | undefined): number => Number.isFinite(v) ? Math.max(0, Math.min(1, v!)) : 0
+
 export function emptyInput(): InputState {
   return { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false, zorb: false }
 }
 
-const HAS_HTML_INPUT = typeof HTMLInputElement !== 'undefined'
-const HAS_HTML_TEXTAREA = typeof HTMLTextAreaElement !== 'undefined'
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!target) return false
+  if (typeof HTMLInputElement !== 'undefined' && target instanceof HTMLInputElement) return true
+  if (typeof HTMLTextAreaElement !== 'undefined' && target instanceof HTMLTextAreaElement) return true
+  if (typeof HTMLSelectElement !== 'undefined' && target instanceof HTMLSelectElement) return true
+  return (target as { isContentEditable?: boolean }).isContentEditable === true
+}
 
 const HELD_DRIVE_KEYS = new Set([
   'KeyW', 'KeyS', 'KeyA', 'KeyD',
@@ -42,7 +50,7 @@ const HELD_DRIVE_KEYS = new Set([
   'ShiftLeft', 'ShiftRight',
 ])
 
-type ThrottleEdge = { source: string; direction: number; at: number; kind: 'press' | 'move' | 'cancel' }
+type ThrottleEdge = { source: string; direction: number; at: number; kind: 'press' | 'release' | 'move' | 'cancel' }
 const NEUTRAL = .12
 const FULL_STROKE = .75
 // A channel must return near centre before another full stroke counts.
@@ -102,12 +110,29 @@ export class Input {
     return this.strafeEnabled && !this.hoverSubTrim ? Number(this.held('KeyE')) - Number(this.held('KeyQ')) : 0
   }
   private readonly keys = new Set<string>()
+  private readonly clearListeners = new Set<() => void>()
+  /** Subscribe to synchronous input-clear transitions (suspend, typing, blur, tab hide, releaseHeld). */
+  onClear(listener: () => void): () => void {
+    this.clearListeners.add(listener)
+    return () => { this.clearListeners.delete(listener) }
+  }
+  private notifyClear(): void {
+    for (const fn of this.clearListeners) fn()
+  }
   /** Set true by UI code (chat, text fields) to stop driving while typing. */
   private paused = false
   get suspended(): boolean { return this.paused }
   set suspended(value: boolean) {
-    if (value && !this.paused) this.cancelThrottle()
+    const entering = value && !this.paused
     this.paused = value
+    if (entering) {
+      this.throttleButtons.clear()
+      this.cancelThrottle()
+      this.mouseFire = false
+      this.mouseRollLeft = false
+      this.mouseRollRight = false
+      this.notifyClear()
+    }
   }
   /**
    * Set by the chat field while it has focus (src/ui/chat). Separate from `suspended`, which
@@ -117,15 +142,26 @@ export class Input {
   private editing = false
   get typing(): boolean { return this.editing }
   set typing(value: boolean) {
-    if (value && !this.editing) this.cancelThrottle()
+    const entering = value && !this.editing
     this.editing = value
+    if (entering) this.releaseHeld()
   }
 
   private veilBlocksThrottle = false
   get throttleBlocked() { return this.veilBlocksThrottle }
   set throttleBlocked(value: boolean) {
-    if (value !== this.veilBlocksThrottle) this.cancelThrottle()
+    const entering = value && !this.veilBlocksThrottle
+    if (value !== this.veilBlocksThrottle) {
+      if (entering) this.throttleButtons.clear()
+      this.cancelThrottle()
+    }
     this.veilBlocksThrottle = value
+    if (entering) {
+      this.mouseFire = false
+      this.mouseRollLeft = false
+      this.mouseRollRight = false
+      this.notifyClear()
+    }
   }
 
   throttleRevision = 0
@@ -158,8 +194,10 @@ export class Input {
   }
   throttleEdge(source: string, direction: number, kind: ThrottleEdge['kind'], timeMs = performance.now()): void {
     if (this.suspended || this.typing || this.state.zorb || this.throttleBlocked) return
+    if (!Number.isFinite(direction)) return
+    const atMs = Number.isFinite(timeMs) ? timeMs : performance.now()
     if (this.throttlePresses.length >= 16) { this.throttlePresses.length = 0; this.throttleRevision++ }
-    this.throttlePresses.push({ source, direction, kind, at: timeMs / 1000 })
+    this.throttlePresses.push({ source, direction, kind, at: atMs / 1000 })
   }
   private throttleDown(source: string, direction: number, timeMs: number): void {
     if (this.throttleButtons.has(source)) return
@@ -170,14 +208,22 @@ export class Input {
   }
   /** Pointer strokes can start and end between polls. Both paths sample the same axis. */
   sampleTouchDrive(value: number, timeMs?: number): void {
-    this.external.y = value
-    this.touchDrive.sample(value, this, timeMs)
+    const clean = finiteAxis(value)
+    this.external.y = clean
+    this.touchDrive.sample(clean, this, timeMs)
   }
   pressThrottle(direction: number, timeMs = performance.now()): void {
-    this.throttleDown(direction > 0 ? 'touchUp' : 'touchDown', direction, timeMs)
+    if (!Number.isFinite(direction) || direction === 0) return
+    const dir = direction > 0 ? 1 : -1
+    this.throttleDown(dir > 0 ? 'touchUp' : 'touchDown', dir, timeMs)
   }
-  releaseThrottle(direction: number): void {
-    this.throttleButtons.delete(direction > 0 ? 'touchUp' : 'touchDown')
+  releaseThrottle(direction: number, timeMs?: number): void {
+    if (!Number.isFinite(direction) || direction === 0) return
+    const dir = direction > 0 ? 1 : -1
+    const source = dir > 0 ? 'touchUp' : 'touchDown'
+    if (this.throttleButtons.delete(source) && timeMs !== undefined) {
+      this.throttleEdge(source, dir, 'release', timeMs)
+    }
   }
   private get touchThrottleHeld(): boolean { return this.throttleButtons.has('touchUp') || this.throttleButtons.has('touchDown') }
   conflictingThrottle(jet: boolean, source?: string): boolean {
@@ -190,15 +236,40 @@ export class Input {
     }
     return count > (source === undefined ? 1 : 0)
   }
+  /**
+   * Let go of every held key, the throttle hold and mouse fire, as if each were released (#747):
+   * opening Search in a world does this, so a key held as it opened, or one whose release a shortcut
+   * swallowed, never drives on after it closes. A key still physically down drives again only on its
+   * next press. Toggles (wings, Zorb) stay as they are, unlike releaseAll.
+   */
+  releaseHeld(): void {
+    this.keys.clear(); this.throttleButtons.clear(); this.cancelThrottle(); this.mouseFire = false; this.mouseRollLeft = false; this.mouseRollRight = false
+    this.notifyClear()
+  }
   takeThrottlePresses() { return this.throttlePresses.length ? this.throttlePresses.splice(0) : undefined }
 
+  private readonly unbindListeners: Array<() => void> = []
+
   constructor(target: Window = window) {
-    target.addEventListener('keydown', (e) => {
+    const listen = <T extends Event>(
+      emitter: { addEventListener(type: string, fn: EventListener): void; removeEventListener?: (type: string, fn: EventListener) => void },
+      type: string,
+      fn: (e: T) => void,
+    ) => {
+      const handler = fn as EventListener
+      emitter.addEventListener(type, handler)
+      if (typeof emitter.removeEventListener === 'function') {
+        this.unbindListeners.push(() => emitter.removeEventListener!(type, handler))
+      }
+    }
+
+    listen<KeyboardEvent>(target as unknown as EventTarget, 'keydown', (e) => {
       if (this.typing || e.repeat) return
-      const isField =
-        (HAS_HTML_INPUT && e.target instanceof HTMLInputElement) ||
-        (HAS_HTML_TEXTAREA && e.target instanceof HTMLTextAreaElement)
-      if (isField) return
+      // A key pressed with Ctrl or Command held is a shortcut (Search's Ctrl or Command K, the
+      // browser's own), never driving (#747). Its release still clears below. On a Mac a letter's
+      // release while Command is held may never arrive, so it must not be recorded as held.
+      if (e.ctrlKey || e.metaKey) return
+      if (isEditableTarget(e.target)) return
       if (this.suspended) {
         if (HELD_DRIVE_KEYS.has(e.code)) this.keys.add(e.code)
         return
@@ -214,17 +285,65 @@ export class Input {
         this.pressSpecial()
         e.preventDefault()
       }
-      if (e.code === 'KeyX') this.toggleZorb()
+      if (e.code === 'KeyZ') this.toggleZorb()
       if (e.code === 'KeyU') this.requestFlip()
     })
-    target.addEventListener('gamepaddisconnected', event => {
+    listen<GamepadEvent>(target as unknown as EventTarget, 'gamepaddisconnected', event => {
+      this.padSpecialWasDown = false
       // A replacement can occupy the same slot with the same model before the next poll.
       if (this.throttlePad?.index === event.gamepad.index && this.throttlePad?.id === event.gamepad.id) {
         this.forgetThrottlePad()
       }
     })
-    target.addEventListener('keyup', (e) => { this.keys.delete(e.code); this.throttleButtons.delete(e.code) })
-    target.addEventListener('blur', () => { this.keys.clear(); this.throttleButtons.clear(); this.cancelThrottle() })
+    listen<KeyboardEvent>(target as unknown as EventTarget, 'keyup', (e) => { this.keys.delete(e.code); this.throttleButtons.delete(e.code) })
+    // Optional Mouse 4 / 5 side thumb buttons mirror Q / E directional air roll (#778) during active play.
+    listen<PointerEvent>(target as unknown as EventTarget, 'pointerdown', (e) => {
+      if (e.button !== 3 && e.button !== 4) return
+      if (this.suspended || this.typing) return
+      if (isEditableTarget(e.target)) return
+      e.preventDefault()
+      if (e.button === 3) this.mouseRollLeft = true
+      else this.mouseRollRight = true
+    })
+    listen<PointerEvent>(target as unknown as EventTarget, 'pointerup', (e) => {
+      if (e.button === 3) this.mouseRollLeft = false
+      else if (e.button === 4) this.mouseRollRight = false
+    })
+    listen<Event>(target as unknown as EventTarget, 'pointercancel', () => {
+      this.mouseFire = false
+      this.mouseRollLeft = false
+      this.mouseRollRight = false
+    })
+    listen<MouseEvent>(target as unknown as EventTarget, 'auxclick', (e) => {
+      if ((e.button === 3 || e.button === 4) && !this.suspended && !this.typing) e.preventDefault()
+    })
+    const clearHeldAndAxes = () => {
+      this.releaseHeld()
+      const s = this.state
+      s.x = 0; s.y = 0; s.z = 0; s.w = 0; s.brakes = false; s.fire = false
+    }
+    listen<Event>(target as unknown as EventTarget, 'blur', clearHeldAndAxes)
+    const doc = (target as { document?: Document }).document
+      ?? (typeof document !== 'undefined' && typeof window !== 'undefined' && target === window ? document : undefined)
+    if (typeof doc?.addEventListener === 'function') {
+      listen<Event>(doc as unknown as EventTarget, 'visibilitychange', () => { if (doc.hidden) clearHeldAndAxes() })
+      listen<Event>(doc as unknown as EventTarget, 'pointerlockchange', () => {
+        if ((doc as { pointerLockElement?: unknown }).pointerLockElement) return
+        if (!this.mouseFire && !this.mouseRollLeft && !this.mouseRollRight) return
+        this.mouseFire = false
+        this.mouseRollLeft = false
+        this.mouseRollRight = false
+        this.state.fire = false
+        if (this.keys.size === 0) this.state.w = 0
+        this.notifyClear()
+      })
+    }
+  }
+
+  /** Detach all window/document event listeners and release held inputs. */
+  dispose(): void {
+    while (this.unbindListeners.length) this.unbindListeners.pop()!()
+    this.releaseAll()
   }
 
   /**
@@ -239,6 +358,8 @@ export class Input {
     const s = this.state
     if (this.typing) {
       if (this.keys.size) this.keys.clear()
+      this.mouseFire = false
+      this.mouseRollLeft = false; this.mouseRollRight = false
       s.x = 0; s.y = 0; s.z = 0; s.w = 0; s.brakes = false; s.fire = false
       return s
     }
@@ -248,10 +369,12 @@ export class Input {
         for (const code of this.keys) if (!HELD_DRIVE_KEYS.has(code)) this.keys.delete(code)
       }
       this.mouseFire = false
+      this.mouseRollLeft = false; this.mouseRollRight = false
       s.x = 0; s.y = 0; s.z = 0; s.w = 0; s.brakes = false; s.fire = false
       return s
     }
     const keys = this.keys
+    const mouseW = (this.mouseRollRight ? 1 : 0) - (this.mouseRollLeft ? 1 : 0)
     if (keys.size > 0) {
       let vx = 0
       if (keys.has('KeyA')) vx -= 1
@@ -277,12 +400,13 @@ export class Input {
         s.w = 0
       } else {
         s.z = (keys.has('KeyR') ? 1 : 0) - (keys.has('KeyF') ? 1 : 0)
-        s.w = (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0)
+        const vw = (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0) + mouseW
+        s.w = vw < -1 ? -1 : vw > 1 ? 1 : vw
       }
       s.brakes = keys.has('ShiftLeft') || keys.has('ShiftRight')
       s.fire = keys.has('KeyL') || keys.has('Enter') || this.mouseFire
     } else {
-      s.x = 0; s.y = 0; s.z = 0; s.w = 0
+      s.x = 0; s.y = 0; s.z = 0; s.w = this.hoverSubTrim ? 0 : mouseW
       s.brakes = false
       s.fire = this.mouseFire
     }
@@ -297,7 +421,7 @@ export class Input {
       this.forgetThrottlePad()
     }
     this.throttlePad = pad
-    const rt = pad?.buttons[7]?.value ?? 0, lt = pad?.buttons[6]?.value ?? 0
+    const rt = finiteTrigger(pad?.buttons[7]?.value), lt = finiteTrigger(pad?.buttons[6]?.value)
     const up = !!pad?.buttons[12]?.pressed, down = !!pad?.buttons[13]?.pressed
     const bothTriggers = rt > NEUTRAL && lt > NEUTRAL
     const opposed = bothTriggers || (up && down)
@@ -307,27 +431,27 @@ export class Input {
     // release can rearm them for the next stroke.
     if (bothTriggers) this.triggers.waitForNeutral = true
     else this.triggers.sample(rt - lt, this)
-    this.rightStick.sample(-(pad?.axes[3] ?? 0), this)
+    this.rightStick.sample(-finiteAxis(pad?.axes[3]), this)
     if (up && down) this.dpad.waitForNeutral = true
     else this.dpad.sample(Number(up) - Number(down), this)
-    this.driveStick.sample(-(pad?.axes[1] ?? 0), this)
-    this.touchDrive.sample(this.external.y ?? 0, this)
-    this.externalThrottle.sample(this.touchThrottleHeld ? 0 : this.external.z ?? 0, this)
+    this.driveStick.sample(-finiteAxis(pad?.axes[1]), this)
+    this.touchDrive.sample(finiteAxis(this.external.y), this)
+    this.externalThrottle.sample(this.touchThrottleHeld ? 0 : finiteAxis(this.external.z), this)
     if (pad) {
-      const a0 = pad.axes[0] ?? 0
+      const a0 = finiteAxis(pad.axes[0])
       const px = Math.abs(a0) < 0.12 ? 0 : a0
       const trigger = rt - lt
-      const a1 = pad.axes[1] ?? 0
+      const a1 = finiteAxis(pad.axes[1])
       const py = Math.abs(trigger) > 0.05 ? trigger : -(Math.abs(a1) < 0.12 ? 0 : a1)
       if (px !== 0) s.x = px
       if (py !== 0) s.y = py
       if (!s.w) {
-        const a2 = pad.axes[2] ?? 0
+        const a2 = finiteAxis(pad.axes[2])
         s.w = Math.abs(a2) < 0.12 ? 0 : a2
       }
       // Throttle (z) on the right stick's vertical axis, with the D-pad as a digital fallback.
       // The jet uses z to lift off. The hovercraft uses it for submarine trim.
-      const a3 = pad.axes[3] ?? 0
+      const a3 = finiteAxis(pad.axes[3])
       const pz = -(Math.abs(a3) < 0.12 ? 0 : a3) || (Number(up) - Number(down))
       if (pz !== 0) s.z = pz
       s.brakes = s.brakes || Boolean(pad.buttons[1]?.pressed)
@@ -335,12 +459,14 @@ export class Input {
       const specialDown = Boolean(pad.buttons[3]?.pressed)
       if (specialDown && !this.padSpecialWasDown) this.pressSpecial()
       this.padSpecialWasDown = specialDown
+    } else {
+      this.padSpecialWasDown = false
     }
     const ext = this.external
-    if (ext.x !== undefined) s.x = Math.max(-1, Math.min(1, s.x + ext.x))
-    if (ext.y !== undefined) s.y = Math.max(-1, Math.min(1, s.y + ext.y))
-    if (ext.z !== undefined) s.z = Math.max(-1, Math.min(1, s.z + ext.z))
-    if (ext.w !== undefined) s.w = Math.max(-1, Math.min(1, s.w + ext.w))
+    if (ext.x !== undefined && Number.isFinite(ext.x)) s.x = Math.max(-1, Math.min(1, s.x + ext.x))
+    if (ext.y !== undefined && Number.isFinite(ext.y)) s.y = Math.max(-1, Math.min(1, s.y + ext.y))
+    if (ext.z !== undefined && Number.isFinite(ext.z)) s.z = Math.max(-1, Math.min(1, s.z + ext.z))
+    if (ext.w !== undefined && Number.isFinite(ext.w)) s.w = Math.max(-1, Math.min(1, s.w + ext.w))
     s.brakes ||= ext.brakes ?? false
     if (s.brakes && !this.brakeWasDown) this.cancelThrottle()
     this.brakeWasDown = s.brakes
@@ -367,7 +493,10 @@ export class Input {
     s.brakes = false; s.special = false; s.fire = false; s.zorb = false
     for (const key in this.external) delete this.external[key as keyof typeof this.external]
     this.mouseFire = false
+    this.mouseRollLeft = false
+    this.mouseRollRight = false
     this.flipRequested = false
+    this.notifyClear()
   }
 
   /** Ask for Flip upright (the U key, or a touch button): the local vehicle takes it next step. */
@@ -385,7 +514,7 @@ export class Input {
   private flipRequested = false
 
   /**
-   * Switch zorb mode: the X key, the touch ZORB button and the left column's Zorb all come here.
+   * Switch zorb mode: the Z key, the touch ZORB button and the left column's Zorb all come here.
    * Turning it on also turns the wings (or the jet's flight mode, `special`) off at once (the
    * owner, 22 November 2026: "if I have wings on, then tap zorb, wings should turn off as the
    * zorb turns on"). The ball already stowed them for the ride and cleared `special` when it
@@ -413,8 +542,12 @@ export class Input {
     if (this.state.zorb) this.state.special = false
   }
 
-  /** Set by the game when the pointer is held on the canvas. */
-  mouseFire = false
+  /** Set by the game when the pointer is held on the canvas; ignored while paused or typing in Chat. */
+  private mouseFireHeld = false
+  get mouseFire(): boolean { return this.mouseFireHeld }
+  set mouseFire(value: boolean) { this.mouseFireHeld = value && !this.paused && !this.editing }
+  private mouseRollLeft = false
+  private mouseRollRight = false
   private brakeWasDown = false
   private padSpecialWasDown = false
 }

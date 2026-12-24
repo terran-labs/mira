@@ -114,7 +114,10 @@ export function dustStyleFor(look:number,kind:SurfaceKind,marsRealism=false):Dus
 }
 
 export interface DustStyle extends Tone {
-  /** Emission relative to dry soil: 0 none, above 1 more. */
+  /**
+   * Reference emission relative to dry soil. The live amount per surface is the registry table
+   * fx.dustAmount.* (dustSource.ts, #725); this only sets the Mars realism plume's share over it.
+   */
   amount:number
   /** Seconds a particle lives. */
   life:number
@@ -125,21 +128,25 @@ export interface DustStyle extends Tone {
 }
 
 export const DUSTS:Readonly<Record<SurfaceKind,DustStyle>>={
-  mud:{shade:.6,sat:.6,frost:0,amount:.08,life:.6,size:.3,rise:.3},
-  dust:{shade:1.15,sat:.7,frost:0,amount:1,life:1,size:.3,rise:.6},
-  // Sand hangs in the air.
-  sand:{shade:1.1,sat:.85,frost:0,amount:1.5,life:1.6,size:.35,rise:.7},
-  // A few green-brown flecks.
-  grass:{shade:.7,sat:.6,frost:0,earth:.45,amount:.3,life:.7,size:.22,rise:.5},
-  // Fine pale crystals: less, smaller, settling fast.
-  snow:{shade:1,sat:.4,frost:.8,amount:.45,life:.55,size:.2,rise:.4},
-  ice:{shade:1,sat:.3,frost:.85,amount:.3,life:.45,size:.16,rise:.3},
-  glass:{shade:2.5,sat:.3,frost:0,amount:.2,life:.6,size:.2,rise:.4},
-  regolith:{shade:1.1,sat:1,frost:0,amount:1.2,life:1.4,size:.3,rise:.5},
-  // Sparse grey grit.
-  rock:{shade:1,sat:.2,frost:0,amount:.2,life:.5,size:.18,rise:.4},
-  road:{shade:1,sat:.3,frost:0,amount:.12,life:.5,size:.2,rise:.4},
-  track:{shade:1.1,sat:.75,frost:0,amount:.9,life:1,size:.3,rise:.6},
+  // Wet swamp peat: heavier earthy spray that hangs briefly and stays close to the ground hue.
+  mud:{shade:.90,sat:.94,frost:0,amount:.12,life:2.0,size:.30,rise:.55},
+  // Dry soil, ash, clay and highland dust: restrained wake plumes matching terrain albedo.
+  dust:{shade:.98,sat:.96,frost:0,amount:.65,life:3.6,size:.36,rise:.90},
+  // Sand hangs longest in the air and forms cohesive sunlit wake plumes.
+  sand:{shade:1.0,sat:.95,frost:0,amount:.85,life:4.2,size:.38,rise:.96},
+  // Turf kickup: dark meadow turf and damp soil, compact and short-lived (#725, #794).
+  grass:{shade:.88,sat:.88,frost:0,earth:.08,amount:.12,life:1.8,size:.24,rise:.55},
+  // Fine pale powder spray: lifts cleanly and drifts smoothly in winter air.
+  snow:{shade:1.02,sat:.45,frost:.82,amount:.45,life:2.4,size:.32,rise:.82},
+  ice:{shade:1.0,sat:.35,frost:.86,amount:.25,life:1.8,size:.26,rise:.65},
+  // Obsidian glass ash: the glass's own charcoal-violet, a little lighter as fine ash is (#725).
+  glass:{shade:1.18,sat:.92,frost:0,amount:.2,life:2.3,size:.30,rise:.76},
+  // Fine lunar regolith powder hanging smoothly in wide wakes.
+  regolith:{shade:1.0,sat:1,frost:0,amount:.8,life:4.0,size:.38,rise:.88},
+  // Mineral rock grit retaining the cliff/bedrock hue.
+  rock:{shade:.98,sat:.92,frost:0,amount:.2,life:2.0,size:.28,rise:.68},
+  road:{shade:.96,sat:.92,frost:0,amount:.1,life:1.8,size:.26,rise:.60},
+  track:{shade:.98,sat:.96,frost:0,amount:.65,life:3.5,size:.36,rise:.88},
 }
 
 /**

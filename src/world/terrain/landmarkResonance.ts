@@ -81,18 +81,25 @@ export function stepResonance(
 ): void {
   const rawStep = finite(dt)
   const step = rawStep < 0 ? 0 : rawStep > 0.25 ? 0.25 : rawStep
-  if (step > 0 && last.set) {
-    const mdx = cx - last.x, mdy = cy - last.y, mdz = cz - last.z
-    const moved = Math.sqrt(mdx * mdx + mdy * mdy + mdz * mdz) / step
-    if (moved < MAX_SPEED) {
-      const k = step * INV_SPEED_SMOOTH
-      s.speed += (moved - s.speed) * (k < 1 ? k : 1)
+  const camFinite = Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(cz)
+  if (camFinite) {
+    if (step > 0 && last.set && Number.isFinite(last.x) && Number.isFinite(last.y) && Number.isFinite(last.z)) {
+      const mdx = cx - last.x, mdy = cy - last.y, mdz = cz - last.z
+      const moved = Math.sqrt(mdx * mdx + mdy * mdy + mdz * mdz) / step
+      if (moved < MAX_SPEED) {
+        const k = step * INV_SPEED_SMOOTH
+        s.speed += (moved - s.speed) * (k < 1 ? k : 1)
+      }
     }
+    last.x = cx; last.y = cy; last.z = cz; last.set = true
   }
-  last.x = cx; last.y = cy; last.z = cz; last.set = true
   s.speed = finite(s.speed)
-  const dx = cx - s.x, dy = cy - s.y, dz = cz - s.z
-  s.distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
+  if (camFinite && Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.z)) {
+    const dx = cx - s.x, dy = cy - s.y, dz = cz - s.z
+    s.distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
+  } else {
+    s.distance = Infinity
+  }
   s.clock = finite(s.clock + step)
   const want = s.active && s.effect > 0 ? resonanceDrive(s.distance, s.speed, s.radius) : 0
   if (want !== s.swell) {

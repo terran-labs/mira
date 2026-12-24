@@ -4,21 +4,59 @@ import { Connection } from '../../src/net/Connection'
 import { CLOSE_REPLACED } from '../../shared/protocol'
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 describe('legacy full-room fallback', () => {
-  it('handles the existing refusal with local bots and a persistent visible notice', () => {
+  it.each([
+    ['lobby', 'No room available. Playing locally with bots.'],
+    ['public-alpine#1025~d3a7594c-474f-42ef-a68a-136e4c73317d', 'This public planet is full. Choose another planet in the galaxy.'],
+  ])('stops retrying a full room at %s and shows its notice', (room, notice) => {
     vi.useFakeTimers()
     const bots = { remote: true, vehicles: [] }
     const net = Object.create(NetClient.prototype)
-    Object.assign(net, { ctx: { onJoinStatus: vi.fn() }, conn: { state: 'closed', close: vi.fn() },
+    Object.assign(net, { ctx: { room, onJoinStatus: vi.fn() }, conn: { state: 'closed', close: vi.fn(), reconnectSoon: vi.fn() },
+      overflowRetries: 2,
       bots, botKinds: new Map(), remotes: new Map(), players: new Map([[1, {}]]),
       wasHost: false, onDisconnect: vi.fn(), welcomed: false })
     net.onMessage({ type: 'error', message: 'room is full' })
     expect(net.conn.close).toHaveBeenCalledOnce()
+    expect(net.conn.reconnectSoon).not.toHaveBeenCalled()
     expect(net.onDisconnect).toHaveBeenCalledWith(false)
     expect(bots.remote).toBe(false)
     expect(net.isHost).toBe(false)
     expect(net.players.size).toBe(0)
-    expect(net.ctx.onJoinStatus).toHaveBeenCalledWith('No room available. Playing locally with bots.')
+    expect(net.ctx.onJoinStatus).toHaveBeenCalledWith(notice)
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('marks the base room refused when a stale saved overflow seat falls back to a full base room (#747)', () => {
+    const baseNet = Object.create(NetClient.prototype)
+    Object.assign(baseNet, {
+      ctx: { room: 'public-alpine', onJoinStatus: vi.fn() },
+      conn: { reconnectSoon: vi.fn(), close: vi.fn() },
+      assignedRoom: 'public-alpine#2',
+      refusedRoom: null,
+      overflowRetries: 0,
+      clearAssignedSeat: vi.fn(),
+    })
+    // Base public rooms omit msg.room on refusal; must blame public-alpine, not the stale #2 seat.
+    baseNet.onMessage({ type: 'error', message: 'room is full' })
+    expect(baseNet.refusedRoom).toBe('public-alpine')
+    expect(baseNet.assignedRoom).toBeNull()
+    expect(baseNet.overflowRetries).toBe(1)
+    expect(baseNet.clearAssignedSeat).toHaveBeenCalledWith('public-alpine')
+    expect(baseNet.conn.reconnectSoon).toHaveBeenCalledWith(150)
+
+    // Overflow rooms include msg.room on refusal; must blame that exact overflow room.
+    const overflowNet = Object.create(NetClient.prototype)
+    Object.assign(overflowNet, {
+      ctx: { room: 'public-alpine', onJoinStatus: vi.fn() },
+      conn: { reconnectSoon: vi.fn(), close: vi.fn() },
+      assignedRoom: 'public-alpine#2',
+      refusedRoom: null,
+      overflowRetries: 0,
+      clearAssignedSeat: vi.fn(),
+    })
+    overflowNet.onMessage({ type: 'error', message: 'room is full', room: 'public-alpine#2' })
+    expect(overflowNet.refusedRoom).toBe('public-alpine#2')
+    expect(overflowNet.overflowRetries).toBe(1)
   })
   it('ignores late socket callbacks after deliberately stopping retries', () => {
     vi.useFakeTimers()

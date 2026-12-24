@@ -34,7 +34,7 @@ export interface Hint { id: 'liftoff' | 'zorb' | 'wings'; text: string; touchAct
 const LIFTOFF_TOUCH: Hint = { id: 'liftoff', text: 'Hold THR + to lift off', touchAction: 'throttleUp' }
 const LIFTOFF_KEY: Hint = { id: 'liftoff', text: 'Hold E to lift off' }
 const ZORB_TOUCH: Hint = { id: 'zorb', text: 'The Zorb floats you out', cue: 'zorb' }
-const ZORB_KEY: Hint = { id: 'zorb', text: 'X: the Zorb floats you out', cue: 'zorb' }
+const ZORB_KEY: Hint = { id: 'zorb', text: 'Z: the Zorb floats you out', cue: 'zorb' }
 const WINGS_TOUCH: Hint = { id: 'wings', text: 'WINGS: lift out', touchAction: 'special' }
 const WINGS_KEY: Hint = { id: 'wings', text: 'Space: wings to lift out' }
 
@@ -86,11 +86,12 @@ export class PlayHints {
    */
   sunk: 'zorb' | 'wings' | null = null
   update(dt: number, s: HintState): Hint | null {
-    if (this.rest > 0) { const r = this.rest - dt; this.rest = r > 0 ? r : 0 }
-    if (this.cueLeft > 0) { const c = this.cueLeft - dt; this.cueLeft = c > 0 ? c : 0 }
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    if (this.rest > 0) { const r = this.rest - safeDt; this.rest = r > 0 ? r : 0 }
+    if (this.cueLeft > 0) { const c = this.cueLeft - safeDt; this.cueLeft = c > 0 ? c : 0 }
     let sunk: Hint | null = null
     if (s.canLiftOut) {
-      this.stuck += dt; this.dry = 0
+      this.stuck += safeDt; this.dry = 0
       // Most of a second in the liquid, so a splash through a puddle says nothing.
       if (this.stuck >= 0.8 && !this.cued) {
         this.cued = true
@@ -100,7 +101,7 @@ export class PlayHints {
     } else {
       this.stuck = 0
       if (this.cued) {
-        this.dry += dt
+        this.dry += safeDt
         if (this.dry >= DRY_TO_REARM) this.cued = false
       }
     }
@@ -115,7 +116,7 @@ export class PlayHints {
     const parked = s.hoverMode && s.altitude < 2.5 && s.speed < 3
     const trying = s.pitch > 0.3 || s.pitch < -0.3 || s.steer > 0.3 || s.steer < -0.3
     if (!parked || !trying) { this.shown = 0; this.pushing = 0; return null }
-    this.pushing += dt
+    this.pushing += safeDt
     if (this.pushing < 2 || this.rest > 0 || this.shown >= 3) return null
     this.pushing = 0; this.rest = 12; this.shown++
     return s.touch ? LIFTOFF_TOUCH : LIFTOFF_KEY

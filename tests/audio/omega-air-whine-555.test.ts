@@ -12,6 +12,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
+import { GameAudio } from '../../src/audio'
 import { OmegaVoice, omegaMix, type OmegaMotion } from '../../src/audio/omegaVoice'
 import { engineVolume, omegaAirWhine, omegaBaseHz, omegaResonance, omegaShimmer, omegaSpanHz } from '../../src/audio/params'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
@@ -80,6 +81,15 @@ function fakeAudioContext() {
 }
 
 describe('Omega airborne motor spool and inverter whine (#555)', () => {
+  it('uses remote pedal load without inventing wheel rev pitch when spool is unavailable', () => {
+    const remote = motion({ grounded: false, speed: 42, airSpool: undefined })
+    const coast = omegaMix(remote, 0, true)
+    const driving = omegaMix({ ...remote, throttle: 1 }, 0, true)
+    expect(driving.hum).toBeGreaterThan(coast.hum)
+    expect(driving.pitch).toBe(coast.pitch)
+    expect(omegaMix({ ...remote, throttle: 1, airSpool: 0 }, 0, true)).toEqual(coast)
+  })
+
   it('enables Omega airborne motor whine by default (1) and stays invariant when turned off (0)', () => {
     expect(omegaAirWhine.def.default).toBe(1)
     expect(omegaAirWhine.value).toBe(1)
@@ -97,9 +107,13 @@ describe('Omega airborne motor spool and inverter whine (#555)', () => {
     const fullSpool = omegaMix(motion({ grounded: false, speed: 14, throttle: 1, wheelSpeed: 42, airSpool: 1 }), 0, true)
     const revSpool = omegaMix(motion({ grounded: false, speed: 14, throttle: -1, wheelSpeed: -42, airSpool: 1 }), 0, true)
 
-    // Inside grace window (airSpool = 0): pitch and Q stay at baseline (no bump spike).
-    expect(graceAir.pitch).toBeCloseTo(coastAir.pitch, 6)
-    expect(graceAir.humQ).toBeCloseTo(coastAir.humQ, 6)
+    // Held input and wheel speed alone must leave the entire airborne motor mix coasting.
+    expect(graceAir).toEqual(coastAir)
+
+    const releasing = omegaMix(motion({ grounded: false, throttle: 0, wheelSpeed: 30, airSpool: 0.5 }), 0, true)
+    expect(releasing.pitch).toBeGreaterThan(coastAir.pitch)
+    expect(releasing.pitch).toBeLessThan(fullSpool.pitch)
+    expect(releasing.whine).toBeGreaterThan(coastAir.whine)
 
     // Smooth monotonic spool-up from grace -> mid -> full.
     expect(midSpool.pitch).toBeGreaterThan(graceAir.pitch)
@@ -112,6 +126,18 @@ describe('Omega airborne motor spool and inverter whine (#555)', () => {
     expect(fullSpool.humQ).toBeLessThanOrEqual(2.6)
     expect(fullSpool.whinePitch).toBeLessThanOrEqual(360)
     expect(fullSpool.hum).toBeGreaterThan(graceAir.hum)
+
+    for (const speed of [42, 52]) {
+      const fast = motion({ grounded: false, speed, topSpeed: 42, throttle: 1, wheelSpeed: 42, airSpool: 1 })
+      const lagging = { ...fast, wheelSpeed: 21 }
+      const fastCoast = { ...fast, throttle: 0, airSpool: 0 }
+      expect(omegaMix(lagging, 0, true).pitch).toBeGreaterThan(omegaMix(fastCoast, 0, true).pitch)
+      expect(omegaMix(fast, 0, true).pitch).toBeGreaterThan(omegaMix(lagging, 0, true).pitch)
+    }
+    const fast = motion({ grounded: false, speed: 42, wheelSpeed: 42, airSpool: 1 })
+    for (const invalid of [NaN, Infinity, -Infinity]) {
+      expect(omegaMix({ ...fast, airSpool: invalid }, 0, true)).toEqual(omegaMix({ ...fast, airSpool: 0 }, 0, true))
+    }
 
     // Reverse airborne spools identically to forward airborne.
     expect(revSpool.pitch).toBeCloseTo(fullSpool.pitch, 6)
@@ -184,7 +210,7 @@ describe('Omega airborne motor spool and inverter whine (#555)', () => {
     voice.dispose()
   })
 
-  it('live Omega reports airSpool and unloadedWheelSpeed while airborne under throttle, suppresses them under airborne brakes, and resets both on touchdown', () => {
+  it('live Omega spools after a retap, loses wheel rev pitch under brakes, and resets on touchdown', () => {
     omegaAirWhine.value = omegaAirWhine.def.default
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
     const scene = new THREE.Scene()
@@ -214,14 +240,26 @@ describe('Omega airborne motor spool and inverter whine (#555)', () => {
     expect(truck.airSpool).toBe(0)
     expect(truck.unloadedWheelSpeed).toBe(0)
 
-    // Launch high into air with full throttle: 0 during grace, ramps up cleanly after grace.
+    // Launch high into air with full throttle already held: the traction computer does not spin
+    // the motors up for a throttle held from takeoff (#712), so there is no spool and no whine.
+    truck.input.y = 1
+    step(1)
+    expect(truck.wheelsGrounded).toBeGreaterThan(0)
     truck.body.setTranslation({ x: 0, y: 60, z: 0 }, true)
     truck.body.setLinvel({ x: 0, y: 12, z: -10 }, true)
-    truck.input.y = 1
     step(8) // 0.133 s < 0.18 s grace
     expect(truck.wheelsGrounded).toBe(0)
     expect(truck.airSpool).toBe(0)
-    step(30) // 0.633 s total -> well into/past spool
+    step(30) // 0.633 s held from takeoff
+    expect(truck.wheelsGrounded).toBe(0)
+    expect(truck.airSpool).toBe(0)
+
+    // Release and press again in the air: the drivetrain spools up cleanly and the whine comes in.
+    truck.input.y = 0
+    step(6)
+    truck.input.y = 1
+    step(30)
+    expect(truck.wheelsGrounded).toBe(0)
     expect(truck.airSpool).toBeGreaterThan(0.8)
     expect(truck.unloadedWheelSpeed).toBeGreaterThan(20)
 
@@ -234,17 +272,19 @@ describe('Omega airborne motor spool and inverter whine (#555)', () => {
     expect(airMix.pitch).toBeGreaterThan(groundMix.pitch)
     expect(airMix.humQ).toBeGreaterThan(groundMix.humQ)
 
-    // Holding brakes + throttle while airborne stops hanging wheels and prevents free-rev whine spool.
+    // Braking can command the gyro. The actual audio input must still read a coasting motor.
     truck.input.brakes = true
     step(10)
     expect(truck.unloadedWheelSpeed).toBe(0)
+    const audio = Object.create(GameAudio.prototype) as GameAudio
+    const braked = audio['readVehicle'](truck, { speed: 0, throttle: 0, airborne: false })
+    expect(braked.wheelSpeed).toBe(0)
+    expect(braked.airSpool).toBe(0)
     const brakedAirMix = omegaMix(motion({
-      grounded: false, speed: 12, throttle: 1,
-      wheelSpeed: truck.input.brakes ? 0 : truck.unloadedWheelSpeed,
-      airSpool: truck.input.brakes ? 0 : truck.airSpool,
+      grounded: false, speed: 12, throttle: braked.throttle,
+      wheelSpeed: braked.wheelSpeed, airSpool: braked.airSpool,
     }), 0, true)
-    expect(brakedAirMix.pitch).toBeCloseTo(groundMix.pitch, 6)
-    expect(brakedAirMix.humQ).toBeCloseTo(groundMix.humQ, 6)
+    expect(brakedAirMix).toEqual(omegaMix(motion({ grounded: false, speed: 12 }), 0, true))
     truck.input.brakes = false
 
     // Place back on ground: both reset cleanly to 0.

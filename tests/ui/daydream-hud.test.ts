@@ -46,6 +46,7 @@ describe('#499 Daydream HUD class lifecycle and CSS invariants', () => {
       whisper: vi.fn(),
       syncPanels: vi.fn(),
       element: {
+        matches: () => true,
         classList: {
           toggle(cls: string, force?: boolean) { if (force) classes.add(cls); else classes.delete(cls) },
           remove(...list: string[]) { for (const cls of list) classes.delete(cls) },
@@ -55,9 +56,26 @@ describe('#499 Daydream HUD class lifecycle and CSS invariants', () => {
       },
     })
 
-    shell.applyPause(true, 'user')
-    expect(classes.has('is-paused')).toBe(true)
-    expect(classes.has('is-daydream')).toBe(false)
+    const prevWindow = globalThis.window
+    const dispatched: string[] = []
+    ;(globalThis as unknown as { window: EventTarget }).window = {
+      dispatchEvent(event: Event) { dispatched.push(event.type); return true },
+    } as unknown as EventTarget
+    try {
+      shell.applyPause(true, 'user')
+      expect(classes.has('is-paused')).toBe(true)
+      expect(classes.has('is-daydream')).toBe(false)
+      expect(dispatched).toEqual(['mira:driveActivity'])
+
+      // Resuming or hiding a tab must not emit driveActivity.
+      dispatched.length = 0
+      shell.applyPause(false, null)
+      shell.applyPause(true, 'hidden')
+      expect(dispatched).toEqual([])
+    } finally {
+      if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window
+      else (globalThis as { window: unknown }).window = prevWindow
+    }
   })
 
   it('hides FocusHud [data-style="0"] and gear-selector (including locked/touch + drum/buttons) during is-daydream', () => {

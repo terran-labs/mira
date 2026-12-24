@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { manifestSpecimen } from './manifestation'
-import { freeRetired, type RetireRenderer } from '../../core/retire'
+import { freeRetired, retire, type RetireRenderer } from '../../core/retire'
 import { paletteFor } from '../../world/terrain/palettes'
 import { cameraInWater, liquidDaylight } from '../../world/water/daylight'
 import { visibleBounds } from '../vehicleLab/logic'
@@ -54,6 +54,7 @@ export class Stage {
     grid.addEventListener('lostpointercapture', () => { drag = undefined }, { signal })
     grid.addEventListener('wheel', event => {
       if (this.tiles.length !== 1 || !(event.target instanceof HTMLCanvasElement)) return
+      if (!Number.isFinite(event.deltaY)) return
       event.preventDefault()
       this.zoom = THREE.MathUtils.clamp(this.zoom * Math.exp(event.deltaY * .001), .45, 3)
     }, { passive: false, signal })
@@ -63,13 +64,21 @@ export class Stage {
   }
 
   private clear() {
+    const dropped: THREE.Object3D[] = []
     for (const tile of this.tiles) {
+      tile.model.object.traverse(o => { dropped.push(o) })
+      tile.model.object.removeFromParent()
       tile.model.dispose?.()
-      tile.floor?.geometry.dispose()
-      tile.floor?.material.dispose()
+      if (tile.floor) {
+        tile.floor.removeFromParent()
+        dropped.push(tile.floor)
+        tile.floor.geometry.dispose()
+        tile.floor.material.dispose()
+      }
       tile.scene.traverse(obj => { if (obj instanceof THREE.DirectionalLight) obj.dispose() })
       tile.scene.clear()
     }
+    if (dropped.length) retire(...dropped)
     this.tiles = []
     this.corners = []
     this.grid.replaceChildren()
@@ -80,6 +89,7 @@ export class Stage {
     this.disposed = true
     ++this.version
     this.clear()
+    void this.renderer.setAnimationLoop(null)
     return this.renderer.dispose()
   }
 
@@ -94,14 +104,20 @@ export class Stage {
       if (version !== this.version) return
       const camera = new THREE.PerspectiveCamera(34, 1, .02, 3000)
       const model = await exhibit.build(look, { renderer: this.renderer, camera })
-      if (version !== this.version) { model.dispose?.(); return }
+      if (version !== this.version) {
+        const dropped: THREE.Object3D[] = []
+        model.object.traverse(o => { dropped.push(o) })
+        model.dispose?.()
+        retire(...dropped)
+        return
+      }
       const scene = new THREE.Scene()
       const palette = paletteFor(look)
       const nightGlade = exhibit.id === 'fireflies'
       const underwater = (exhibit.category === 'Creatures' && !nightGlade) || /kelp|seagrass|seaweed|lantern-plume/.test(exhibit.id)
       scene.background = new THREE.Color(underwater ? 0xc6dbd6 : 0xf5e7cb)
         .lerp(new THREE.Color(underwater ? palette.seaDeep : palette.groundDark), .06)
-      if (nightGlade) scene.background.set(0x111a22)
+      if (nightGlade || (underwater && model.daylight !== undefined && model.daylight < .1)) scene.background.set(0x0a1418)
       scene.fog = new THREE.FogExp2(scene.background, .001)
       scene.add(model.object, new THREE.HemisphereLight(0xfff9ea, 0x899697, 2.15))
       const key = new THREE.DirectionalLight(0xffedcf, 2.7)
@@ -164,9 +180,9 @@ export class Stage {
     if (!this.tiles.length) return
     const tile = this.tiles[this.next++ % this.tiles.length]
     const { canvas, camera, radius, centre } = tile
-    const scale = Math.min(devicePixelRatio, 1.5)
+    const scale = Math.min(devicePixelRatio || 1, 1.5)
     const w = Math.round(canvas.clientWidth * scale), h = Math.round(canvas.clientHeight * scale)
-    if (!w || !h) return
+    if (!(w > 0 && h > 0)) return
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h }
     const backing = this.renderer.domElement
     if (backing.width !== w || backing.height !== h) this.renderer.setSize(w, h, false)
@@ -185,10 +201,11 @@ export class Stage {
     camera.position.copy(this.direction).multiplyScalar(distance * this.zoom).add(centre)
     camera.lookAt(centre)
     const now = performance.now()
-    tile.model.update?.(tile.last ? Math.min(.25, (now - tile.last) / 1000) : 0)
+    const rawDt = tile.last ? (now - tile.last) / 1000 : 0
+    tile.model.update?.(Number.isFinite(rawDt) ? Math.max(0, Math.min(.25, rawDt)) : 0)
     tile.last = now
     cameraInWater.value = Number(tile.underwater)
-    liquidDaylight.value = tile.underwater ? .15 : 1
+    liquidDaylight.value = tile.underwater ? (tile.model.daylight ?? .15) : 1
     this.renderer.render(tile.scene, camera)
     tile.surface.drawImage(backing, 0, 0)
     if (!canvas.dataset.drawn) {

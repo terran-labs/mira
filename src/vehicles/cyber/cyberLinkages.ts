@@ -10,6 +10,7 @@
  * get none of this.
  */
 import * as T from 'three/webgpu'
+import { retire } from '../../core/retire'
 import type { WheelSpec } from '../MiraBuggy'
 
 /** Per build: the well's inner wall (half width, m), the hub's drawn rest height over the drawing's ground, and the drawing's ground. */
@@ -84,7 +85,7 @@ export class CyberLinkages {
   /** Re-pose wheel `index`'s linkage to its drawn hub (body frame). */
   setWheel(index: number, hub: T.Vector3, _steer: number): void {
     const w = this.layout[index]
-    if (!w) return
+    if (!w || !Number.isFinite(hub.x) || !Number.isFinite(hub.y) || !Number.isFinite(hub.z)) return
     const side = w.side
     const f = this.frame
     const rest = f.restHubY - f.ground
@@ -113,8 +114,17 @@ export class CyberLinkages {
     this.shafts.instanceMatrix.needsUpdate = true
   }
 
+  private disposed = false
+
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.arms.dispose()
+    this.shocks.dispose()
+    this.springs.dispose()
+    this.shafts.dispose()
     for (const g of this.owned) g.dispose()
     this.object.removeFromParent()
+    retire(this.object)
   }
 }

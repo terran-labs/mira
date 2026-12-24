@@ -1,6 +1,7 @@
 import { Float32BufferAttribute, Mesh, PlaneGeometry, Scene } from 'three/webgpu'
 import { worldLavaAltitude } from '../../shared/params'
 import type { System } from '../core/Game'
+import { retire } from '../core/retire'
 import type { Terrain } from '../world/Terrain'
 import { createLavaMaterial } from './material'
 
@@ -8,6 +9,7 @@ export class LavaSurface implements System {
   readonly mesh: Mesh
   private readonly shader = createLavaMaterial(false, true)
   private lastAltitude = NaN
+  private disposed = false
   constructor(private readonly scene: Scene, terrain: Pick<Terrain, 'size' | 'heightAt'>) {
     const geometry = new PlaneGeometry(terrain.size, terrain.size, 128, 128)
     geometry.rotateX(-Math.PI / 2)
@@ -18,7 +20,8 @@ export class LavaSurface implements System {
     const ground = new Float32Array(count)
     for (let i = 0, p3 = 0, u2 = 0; i < count; i++, p3 += 3, u2 += 2) {
       const x = posArr[p3], z = posArr[p3 + 2]
-      ground[i] = terrain.heightAt(x, z)
+      const h = terrain.heightAt(x, z)
+      ground[i] = Number.isFinite(h) ? h : 0
       uvArr[u2] = x
       uvArr[u2 + 1] = z
     }
@@ -29,12 +32,18 @@ export class LavaSurface implements System {
     this.update(0)
   }
   update(dt: number) {
-    const alt = worldLavaAltitude.value
+    if (this.disposed) return
+    const rawAlt = worldLavaAltitude.value
+    const alt = Number.isFinite(rawAlt) ? rawAlt : 0
     if (alt !== this.lastAltitude) {
       this.lastAltitude = alt
       this.mesh.position.y = alt
     }
     this.shader.update(dt, alt)
   }
-  dispose() { this.scene.remove(this.mesh); this.mesh.geometry.dispose(); this.shader.material.dispose() }
+  dispose() {
+    if (this.disposed) return
+    this.disposed = true
+    this.scene.remove(this.mesh); this.mesh.geometry.dispose(); this.shader.material.dispose(); retire(this.mesh)
+  }
 }

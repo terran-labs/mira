@@ -1,15 +1,19 @@
 // What "back to default" restores (src/ui/inspector/defaults.ts). The rows themselves are
 // checked in the browser by reset-defaults.mjs.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { defaultOf, differs } from '../../src/ui/inspector/defaults'
+import { defaultOf, differs, worldRecipeDefault } from '../../src/ui/inspector/defaults'
 import { defaultTint } from '../../src/ui/glassMaterial'
 import { glassStyle, params } from '../../shared/params'
 
 describe('a reset restores the true default', () => {
   afterEach(() => { vi.unstubAllGlobals(); params.set(glassStyle.def.id, glassStyle.def.default) })
   // Bug: a reset that puts every setting back to its declaration, even where the game starts it elsewhere.
-  it('is the registry default for an ordinary setting', () => {
-    for (const p of params.all()) if (!['hud.surfaceCoverage', 'chat.overlay'].includes(p.def.id)) expect(defaultOf(p.def)).toBe(p.def.default)
+  it('is the registry default for an ordinary setting not overridden by the device or active biome recipe', () => {
+    for (const p of params.all()) {
+      if (['hud.surfaceCoverage', 'chat.overlay'].includes(p.def.id)) continue
+      const recipe = worldRecipeDefault(p.def)
+      expect(defaultOf(p.def), p.def.id).toBe(recipe !== undefined ? recipe : p.def.default)
+    }
     expect(defaultOf({ id: 'paint.gloss', default: 0.42 })).toBe(0.42)
   })
   // Bug: Tint reset to one number while each glass style has its own measured tint.

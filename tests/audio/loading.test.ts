@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GameAudio } from '../../src/audio'
 import { synthMaterialize } from '../../src/audio/VehicleCues'
+import * as roomArrival from '../../src/audio/RoomArrival'
+import * as engine from '../../src/audio/Engine'
+import { muted } from '../../src/audio/params'
+import { params } from '../../shared/params'
 import { PerspectiveCamera } from 'three/webgpu'
 
 function param() {
@@ -27,6 +31,64 @@ function mix() {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('loading audio', () => {
+  it('schedules the original opening once and ramps from the current master gain', () => {
+    const { audio, clock, output } = mix()
+    const bang = vi.fn()
+    audio['context'] = Object.assign(clock, { close: vi.fn(), baseLatency: .02 }) as unknown as AudioContext
+    audio['master'] = output as unknown as GainNode
+    audio['score'] = { synth: { bang }, dispose: vi.fn() } as unknown as NonNullable<typeof audio['score']>
+    try {
+      expect(audio.beginIfRunning(1.2)).toBe(true)
+      expect(audio.beginIfRunning(1.2)).toBe(false)
+      expect(bang).toHaveBeenCalledOnce()
+      const [start, pop] = bang.mock.calls[0]
+      expect(pop - start).toBeCloseTo(1.2)
+      expect(audio.bangAt?.context).toBeCloseTo(start + .02)
+      expect(output.gain.cancelAndHoldAtTime).toHaveBeenCalledWith(clock.currentTime)
+      expect(output.gain.linearRampToValueAtTime).toHaveBeenCalledWith(expect.any(Number), start)
+    } finally { audio.dispose() }
+  })
+
+  it('does not play a pending Bang after the veil has left while the graph is building', async () => {
+    const { audio, clock, output } = mix()
+    let finishGraph!: () => void, stillOpening = true
+    const bang = vi.fn()
+    audio['pending'] = Object.assign(clock, { close: vi.fn(), resume: vi.fn(async () => {}) }) as unknown as AudioContext
+    audio['graph'] = new Promise<void>(resolve => { finishGraph = resolve })
+    audio['master'] = { gain: { ...output.gain, cancelScheduledValues: vi.fn() }, disconnect: vi.fn() } as unknown as GainNode
+    audio['score'] = { synth: { bang }, setActive: vi.fn(), dispose: vi.fn() } as unknown as NonNullable<typeof audio['score']>
+    vi.spyOn(audio as unknown as { syncMix(): void }, 'syncMix').mockImplementation(() => {})
+    try {
+      const start = audio.begin(1.2, () => stillOpening)
+      stillOpening = false
+      finishGraph()
+      await start
+      expect(bang).not.toHaveBeenCalled()
+      expect(audio.bangAt).toBeUndefined()
+    } finally { audio.dispose() }
+  })
+
+  it('fades only the SolarForge music envelope and restores it on exit', () => {
+    const { audio, clock, output } = mix()
+    const music = param(), master = param()
+    audio['labMusic'] = output as unknown as GainNode
+    audio['music'] = { ...node(), gain: music } as unknown as GainNode
+    audio['master'] = { ...node(), gain: master } as unknown as GainNode
+    try {
+      audio.setLabAudioDuck(true)
+      audio.setLabAudioDuck(true)
+      expect(output.gain.linearRampToValueAtTime.mock.calls).toEqual([[0, expect.any(Number)]])
+      expect(output.gain.linearRampToValueAtTime.mock.lastCall![1]).toBeGreaterThan(clock.currentTime)
+      audio.setLabAudioDuck(false)
+      expect(output.gain.linearRampToValueAtTime).toHaveBeenLastCalledWith(1, expect.any(Number))
+      expect(music.linearRampToValueAtTime).not.toHaveBeenCalled()
+      expect(master.linearRampToValueAtTime).not.toHaveBeenCalled()
+      clock.state = 'suspended'
+      audio.setLabAudioDuck(true)
+      expect(output.gain.setValueAtTime).toHaveBeenLastCalledWith(0, clock.currentTime)
+    } finally { audio.dispose() }
+  })
+
   it('schedules silence on the speaker clock before another frame and resumes only after the last entry releases', () => {
     const { audio, clock, output, mix: source, meter, connect } = mix()
     try {
@@ -74,6 +136,52 @@ describe('loading audio', () => {
       interrupted()
     } finally { audio.dispose() }
     expect(output.disconnect).toHaveBeenCalledOnce()
+  })
+
+  it('plays a direct arrival only after the final hold and cancels it when another load starts', () => {
+    const { audio, clock, output } = mix()
+    const noise = vi.spyOn(engine, 'whiteBuffer').mockReturnValue({} as AudioBuffer)
+    const stop = vi.fn()
+    const synth = vi.spyOn(roomArrival, 'synthRoomArrival').mockImplementation((_context, _output, _noise, ended) => {
+      stop.mockImplementation(ended)
+      return stop
+    })
+    audio['context'] = Object.assign(clock, { close: vi.fn() }) as unknown as AudioContext
+    audio['uiCueBus'] = output as unknown as GainNode
+    audio.enabled = true
+    try {
+      const outer = audio.holdLoadingAudio(), inner = audio.holdLoadingAudio()
+      inner()
+      const reveal = vi.fn()
+      audio.roomArrival(reveal)
+      expect(reveal).toHaveBeenCalledOnce()
+      expect(synth).not.toHaveBeenCalled()
+      outer()
+      audio.roomArrival(reveal)
+      expect(synth).toHaveBeenCalledOnce()
+      const next = audio.holdLoadingAudio()
+      expect(stop).toHaveBeenCalledOnce()
+      next()
+    } finally { audio.dispose(); synth.mockRestore(); noise.mockRestore() }
+  })
+
+  it('keeps a muted direct reveal from falling back to the local materialization voice', () => {
+    const { audio, clock, output } = mix()
+    const originalMute = muted.value
+    const synth = vi.spyOn(roomArrival, 'synthRoomArrival')
+    const local = {} as NonNullable<typeof audio['local']>
+    try {
+      params.set(muted.def.id, true)
+      audio['context'] = Object.assign(clock, { close: vi.fn() }) as unknown as AudioContext
+      audio['uiCueBus'] = output as unknown as GainNode
+      audio['local'] = local
+      audio.enabled = true
+      const position = { x: 0, y: 0, z: 0 }
+      audio.roomArrival(() => audio.materialize('materializeStart', position, local, 1))
+      audio.materialize('materializeRelease', position, local)
+      expect(synth).not.toHaveBeenCalled()
+      expect(audio.diagnostics.oneShots).toBe(0)
+    } finally { audio.dispose(); synth.mockRestore(); params.set(muted.def.id, originalMute) }
   })
 
   it('schedules every held materialization voice to fade, stop and clean up when no simulation release arrives', () => {

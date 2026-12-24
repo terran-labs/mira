@@ -8,9 +8,13 @@
       "type": "service",
       "command": "npx vite --host 127.0.0.1 --port $PASEO_PORT --strictPort"
     },
+    "factory-preview": {
+      "type": "service",
+      "command": "MIRA_NO_ROOM_SERVER=1 ./node_modules/.bin/vite --host 127.0.0.1 --port $PASEO_PORT --strictPort"
+    },
     "terrainlab": {
       "type": "service",
-      "command": "SYN3H_NO_ROOM_SERVER=1 npx vite --host 127.0.0.1 --port $PASEO_PORT --strictPort"
+      "command": "MIRA_NO_ROOM_SERVER=1 npx vite --host 127.0.0.1 --port $PASEO_PORT --strictPort"
     },
     "stable": {
       "type": "service",
@@ -18,15 +22,15 @@
     },
     "scorelab": {
       "type": "service",
-      "command": "SYN3H_NO_ROOM_SERVER=1 npx vite --host 127.0.0.1 --port $PASEO_PORT --strictPort"
+      "command": "MIRA_NO_ROOM_SERVER=1 npx vite --host 127.0.0.1 --port $PASEO_PORT --strictPort"
     },
     "vegetationlab": {
       "type": "service",
-      "command": "SYN3H_NO_ROOM_SERVER=1 npx vite --host 127.0.0.1 --port $PASEO_PORT --strictPort"
+      "command": "MIRA_NO_ROOM_SERVER=1 npx vite --host 127.0.0.1 --port $PASEO_PORT --strictPort"
     },
     "waterlab": {
       "type": "service",
-      "command": "SYN3H_NO_ROOM_SERVER=1 npx vite --host 127.0.0.1 --port $PASEO_PORT --strictPort"
+      "command": "MIRA_NO_ROOM_SERVER=1 npx vite --host 127.0.0.1 --port $PASEO_PORT --strictPort"
     },
     "lab": {
       "type": "service",
@@ -34,7 +38,7 @@
     },
     "ux": {
       "type": "service",
-      "command": "cd /Users/vtn/dev/Syn3h-wt/audio && SYN3H_NO_ROOM_SERVER=1 npx vite --host 127.0.0.1 --port $PASEO_PORT --strictPort"
+      "command": "cd /Users/vtn/dev/Syn3h-wt/audio && MIRA_NO_ROOM_SERVER=1 npx vite --host 127.0.0.1 --port $PASEO_PORT --strictPort"
     },
     "integration": {
       "type": "service",
@@ -42,7 +46,7 @@
     },
     "logolab": {
       "type": "service",
-      "command": "SYN3H_NO_ROOM_SERVER=1 npx vite --host 127.0.0.1 --port $PASEO_PORT --strictPort"
+      "command": "MIRA_NO_ROOM_SERVER=1 npx vite --host 127.0.0.1 --port $PASEO_PORT --strictPort"
     },
     "playtest": {
       "type": "service",

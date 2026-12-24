@@ -1,0 +1,23 @@
+{
+  "template": "melodic-trance.v1",
+  "lane": "melodic-trance",
+  "label": "Melodic euphoric trance",
+  "tempo": 138,
+  "key": "A minor",
+  "traits": ["melodic euphoric trance", "rolling offbeat bass", "supersaw lead with long reverb", "arpeggiated synth layers", "emotional chord progression that lifts in the breakdown", "big uplifting climax"],
+  "instruments": ["supersaw lead", "gated pads", "arpeggiator", "rolling bass", "electronic drum kit", "noise risers"],
+  "mood": ["euphoric", "soaring", "hopeful"],
+  "avoid": ["vocals", "singing", "spoken word", "lyrics"],
+  "structure": [
+    { "name": "intro", "bars": 16, "styles": ["kick and rolling bass", "filtered arp"] },
+    { "name": "build", "bars": 8, "styles": ["arp opening up", "snare build"] },
+    { "name": "breakdown", "bars": 16, "styles": ["no drums", "emotional pads", "lead melody introduced softly"] },
+    { "name": "drop", "bars": 16, "styles": ["euphoric climax", "full supersaw lead", "driving kick"] },
+    { "name": "outro", "bars": 8, "styles": ["arp alone", "clean ending"] }
+  ],
+  "model": "music_v2_5",
+  "mode": "plan",
+  "outputFormat": "mp3_48000_192",
+  "stems": false,
+  "seed": null
+}

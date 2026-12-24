@@ -6,7 +6,6 @@ import { type BuildAction, type BuildFeature, buildManifest, issueURL, playtestU
 import { FEEDBACK_KEY, VERDICTS, allMarkdown, cardMarkdown, feedbackEvent, loadFeedback, reviewedCount, saveFeedback, setNote, toggleVerdict } from './sunFeedback'
 import { specimenPrint } from './specimenPrint'
 import { sectionLink } from './routes'
-import { renderMarsFeaturedCard } from './marsCard'
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
   const node = document.createElement(tag)
@@ -57,7 +56,7 @@ export function mountShowcase(query: URLSearchParams, portal: boolean) {
   const copyAll = el('button', 'review-copy', 'Copy All Feedback')
   copyAll.type = 'button'
   bar.append(count, said, copyAll)
-  cards.before(renderMarsFeaturedCard(new URL(location.href), portal), bar)
+  cards.before(bar)
   const tally = () => { count.textContent = `${reviewedCount(buildManifest, feedback)} / ${buildManifest.length} reviewed` }
   let quiet = 0
   const say = (text: string) => {
@@ -80,9 +79,9 @@ export function mountShowcase(query: URLSearchParams, portal: boolean) {
     }
     const link = el('a', 'feature-action')
     if (a.kind === 'inspect') {
-      link.textContent = a.label ?? 'Inspect in The Forge'
+      link.textContent = a.label ?? 'Inspect in SolarForge'
       link.href = sectionLink(a.section, query, a.query)
-      // shell.ts turns a click on this into a move inside The Forge, releasing this page first.
+      // shell.ts turns a click on this into a move inside SolarForge, releasing this page first.
       link.dataset.specimen = feature.id
     } else {
       link.textContent = a.label ?? 'Playtest in World'
@@ -106,9 +105,9 @@ export function mountShowcase(query: URLSearchParams, portal: boolean) {
     art.innerHTML = specimenPrint(feature.print)
     const info = el('div', 'feature-info')
     const meta = el('div', 'feature-meta')
-    const badge = el('span', 'status-badge', feature.status === 'Void Study' ? 'Forge Study' : feature.status)
+    const badge = el('span', 'status-badge', feature.status)
     badge.dataset.status = feature.status
-    meta.append(el('small', '', `${feature.category} · ${feature.issues.map(n => `#${n}`).join(' ')}`), badge)
+    meta.append(el('small', '', `${feature.category} · #${feature.issues[0]}`), badge)
     const title = el('h3', '', feature.title)
     title.id = `feature-${feature.id}`
     card.setAttribute('aria-labelledby', title.id)
@@ -146,6 +145,32 @@ export function mountShowcase(query: URLSearchParams, portal: boolean) {
     copy.onclick = async () => { say(await copyText(cardMarkdown(feature, feedback[feature.id])) ? `Copied the note on ${feature.title}` : 'Could not copy') }
     links.append(issue, copy)
     own.append(pills, note, links)
+    const previous = el('details', 'previous-feedback')
+    previous.append(el('summary', '', 'Earlier feedback'))
+    for (const item of feature.previousCards ?? []) {
+      const anchor = el('span')
+      anchor.id = `feature-${item.id}`
+      title.append(anchor)
+      const earlier = feedback[item.id]
+      if (!earlier) continue
+      previous.append(el('h4', '', item.title))
+      if (earlier.verdict) previous.append(el('p', '', earlier.verdict))
+      if (earlier.note) previous.append(el('p', '', earlier.note))
+    }
+    if (previous.childElementCount > 1) own.append(previous)
+    if (feature.issues.length > 1) {
+      const related = el('details', 'related-issues')
+      const list = el('div', 'feedback-links')
+      for (const number of feature.issues.slice(1)) {
+        const link = el('a', '', `#${number}`)
+        link.href = issueURL(number)
+        link.target = '_blank'
+        link.rel = 'noopener noreferrer'
+        list.append(link)
+      }
+      related.append(el('summary', '', 'Related issues'), list)
+      own.append(related)
+    }
     const paint = () => {
       const verdict = feedback[feature.id]?.verdict
       for (const pill of buttons) pill.setAttribute('aria-pressed', String(pill.dataset.verdict === verdict))

@@ -7,13 +7,14 @@
  * an object-group uniform stayed frozen at its first upload in r187. With the gate off
  * (shape.w 0) every caller selects its old value and nothing here reaches the picture.
  */
-import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4 } from 'three/webgpu'
+import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RepeatWrapping, RGBAFormat, Vector2, Vector3, Vector4 } from 'three/webgpu'
 import { Break, Fn, If, Loop, abs, acos, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { stampSwappableTexture } from '../../core/textureLifecycle'
 import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, LOCAL_SUN, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, SUN_PATH_ALT_COMPRESS, SUN_PATH_MS_CAP, SUN_PATH_MS_GAIN, SUN_PATH_MS_START, SUN_PATH_OZONE_G, atmoLive, type AtmoLut } from './planetaryAtmo'
 import { duskLiftU, lightSpreadU, spreadUp } from './terminatorNodes'
 import { CUTOFF_ANGLE } from './skyMath'
-import { terrainShadeCeiling } from '../weather/terrainShade'
+import { SHADE_CELLS, terrainShadeCeiling } from '../weather/terrainShade'
 import { limbEasedHeight } from '../curve'
 
 type N = any // TSL node
@@ -135,8 +136,13 @@ const sunLutNode: N = texture(sunLutTexture)
 // round planet is turned back onto it (curve.ts: arc length on the sphere is distance on the tile).
 // Two samplers in the sky's own shader, read only while the strength is above nothing.
 
-/** The shade's softness: a step's light fades over this many metres of height round a shadow's top, and no less than a share of the step. */
-export const SHAFT_SOFT = 18, SHAFT_STEP_SOFT = 0.3
+/**
+ * The shade's softness: a step's light fades over this many metres of height round a shadow's top,
+ * and over no less than one cell of the shade map (#823), so the map's bilinear cells never print.
+ */
+export const SHAFT_SOFT = 18
+/** The cloud deck's fade round its base, as a share of a march step (#809). */
+export const SHAFT_STEP_SOFT = 0.3
 /** Weather cover between which a cloud goes from letting the sun through to its full shade. */
 export const SHAFT_CLOUD_FROM = 0.5, SHAFT_CLOUD_TO = 0.85
 /**
@@ -161,6 +167,31 @@ export function shaftLand(height: number, ceiling: number, soft: number): number
   if (!Number.isFinite(height + ceiling + soft)) return 1
   const s = Math.max(1e-3, soft)
   return ramp(ceiling - s, ceiling + s, height)
+}
+/**
+ * Share of one march step that is clear of the land's shadow (#823). The march takes 8 to 12 steps
+ * through hundreds of metres of air each; asking only at a step's middle flipped the whole step
+ * from lit to shaded at one sharp line, so a low sun drew the sky in hard wedges and arcs, and
+ * where a step sat at the shadow's top the shade map's cells printed. `clearA` and `clearB` are
+ * height above the shadow's top at the step's two ends, taken as linear between them; the result
+ * is the step's mean of a ramp `soft` metres either side of the top. It moves continuously with
+ * the view, so neighbouring steps blend and the sum has no edges, and it adds no noise.
+ */
+export function shaftLandStep(clearA: number, clearB: number, soft: number): number {
+  if (!Number.isFinite(clearA + clearB + soft)) return 1
+  const w = Math.max(1e-3, soft)
+  const G = (x: number) => x <= -w ? 0 : x >= w ? x : (x + w) * (x + w) / (4 * w)
+  const d = clearB - clearA
+  const mean = Math.abs(d) > 1e-3 * w ? (G(clearB) - G(clearA)) / d : (clearA + clearB) / (4 * w) + 0.5
+  return Math.min(1, Math.max(0, mean))
+}
+const shaftLandStepNode = (a: N, b: N, w: N): N => {
+  const G = (x: N): N => select(x.lessThanEqual(w.negate()), float(0.0),
+    select(x.greaterThanEqual(w), x, x.add(w).mul(x.add(w)).div(w.mul(4.0))))
+  const d = b.sub(a).toVar() as N
+  const exact = G(b).sub(G(a)).div(select(abs(d).greaterThan(w.mul(1e-3)), d, float(1.0)))
+  const near = a.add(b).div(w.mul(4.0)).add(0.5)
+  return clamp(select(abs(d).greaterThan(w.mul(1e-3)), exact, near), 0.0, 1.0)
 }
 /** Share of the sun a cloud of weather cover `cover` lets through, under a sky whose cloud setting is `amount` (0 to 1). */
 export function shaftCloud(cover: number, amount: number, most = SHAFT_CLOUD_MOST): number {
@@ -194,10 +225,19 @@ export function shaftTile(px: number, py: number, pz: number, radius: number): {
 export const atmoShade = { strength: 0, invSize: 1 / 2048, camX: 0, camZ: 0, top: 500, landTop: 260, cloud: 0, cloudHeight: 380, weatherInvSize: 1 / 2048, crisp: 0, skyFloor: 0, cloudMost: 0.7 }
 const blankHalf = new DataTexture(new Uint16Array(4), 1, 1, RGBAFormat, HalfFloatType)
 blankHalf.name = 'Limb shaft shade stand-in'
-blankHalf.needsUpdate = true
+// Match the real terrainShade texture's filter and wrap state BEFORE texture() builds the
+// sky-dome WGSL: Three.js r187 treats a NearestFilter DataTexture as unfilterable and permanently
+// compiles integer textureLoad + ClampToEdge instead of hardware-filtered textureSampleLevel (#809).
+blankHalf.magFilter = blankHalf.minFilter = LinearFilter
+blankHalf.wrapS = blankHalf.wrapT = RepeatWrapping
+blankHalf.generateMipmaps = false
+stampSwappableTexture(blankHalf)
 const blankByte = new DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, RGBAFormat)
 blankByte.name = 'Limb shaft weather stand-in'
-blankByte.needsUpdate = true
+blankByte.magFilter = blankByte.minFilter = LinearFilter
+blankByte.wrapS = blankByte.wrapT = RepeatWrapping
+blankByte.generateMipmaps = false
+stampSwappableTexture(blankByte)
 const shadeNode: N = texture(blankHalf)
 const weatherNode: N = texture(blankByte)
 const shadeValue = new Vector4(), shade2Value = new Vector4()
@@ -227,6 +267,11 @@ export function setAtmoShadeMaps(shade: DataTexture | null, weather: DataTexture
   const s = shade ?? blankHalf, w = weather ?? blankByte
   if (shadeNode.value !== s) shadeNode.value = s
   if (weatherNode.value !== w) weatherNode.value = w
+}
+
+/** Currently bound limb-shaft shade and weather textures (for tests). */
+export function getAtmoShadeMaps(): { shade: DataTexture; weather: DataTexture } {
+  return { shade: shadeNode.value as DataTexture, weather: weatherNode.value as DataTexture }
 }
 
 let atmoLutVersion = 0
@@ -382,12 +427,19 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       const b2 = b.mul(2.0).toVar() as N
       // Hoist loop-invariant limb-shaft projection and threshold terms outside the 8-12 step march.
       const shaftOn = includeLimbShafts ? shadeU.x.greaterThan(0.001).toVar() as N : null
-      const shaftSoft = includeLimbShafts ? max(float(SHAFT_SOFT), ds.mul(SHAFT_STEP_SOFT)).toVar() as N : null
+      // The land's shadow: one cell of the shade map in metres (shadeU.y is 1 / world size). The step's own
+      // length is covered by shaftLandStep, the share of the step clear of the shadow (#823).
+      const shaftSoft = includeLimbShafts ? max(float(SHAFT_SOFT), float(1 / SHADE_CELLS).div(max(shadeU.y, 1e-9))).toVar() as N : null
+      const halfDs = ds.mul(0.5).toVar() as N
+      // The cloud deck's base is still read at each step's middle. Along steep upward rays dh = ds * |mu| can
+      // exceed 2 * (ds * SHAFT_STEP_SOFT), slicing it into concentric shells; widen its fade with |mu| (#809).
+      const cloudSoft = includeLimbShafts ? max(float(SHAFT_SOFT), ds.mul(max(float(SHAFT_STEP_SOFT), abs(mu).mul(0.75)))).toVar() as N : null
       const shaftLandLimit = includeLimbShafts ? shadeLandTopU.add(shaftSoft).toVar() as N : null
       const shaftCloudOn = includeLimbShafts ? shade2U.y.greaterThan(0.001).and(sunDir.y.greaterThan(0.03)).toVar() as N : null
+      const shaftCloudTop = includeLimbShafts ? shade2U.z.add(cloudSoft).toVar() as N : null
       const shaftInvSunY = includeLimbShafts ? float(1.0).div(max(sunDir.y, 0.03)).toVar() as N : null
       const shaftDirR = includeLimbShafts ? select(dirFlat.greaterThan(1e-5), direction.xz.mul(R.div(max(dirFlat, 1e-5))), vec2(0.0)).toVar() as N : null
-      const shaftActiveTop = includeLimbShafts ? select(shaftCloudOn, max(shaftLandLimit, shade2U.z), shaftLandLimit).min(shade2U.x).toVar() as N : null
+      const shaftActiveTop = includeLimbShafts ? select(shaftCloudOn, max(shaftLandLimit, shaftCloudTop), shaftLandLimit).min(shade2U.x).toVar() as N : null
       const sunPathOn = (atmoU.sunPath.x as N).greaterThan(0.5)
       const sunPathPinU = atmoU.sunPath.y as N
       const sunPathAltScale = float(1.0).sub(sunPathPinU.mul(SUN_PATH_ALT_COMPRESS)).toVar() as N
@@ -444,7 +496,18 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
           const stepSun = mix(float(1.0), stepLocal, localU).toVar() as N
           // Shafts (sky.limbShafts): the land's shadow and the clouds take their share of this step's sun.
           // Omitted at compile time when sky.limbShafts is off (Minimal/Low/Medium) so 2 texture reads and atan() leave the loop.
-          if (includeLimbShafts) If(shaftOn.and(stepSun.greaterThan(1e-4)).and(h.lessThan(shaftActiveTop)), () => {
+          // The step's two ends, for the share of it in the land's shadow (#823).
+          const tA = includeLimbShafts ? t.sub(halfDs).toVar() as N : null
+          const tB = includeLimbShafts ? t.add(halfDs).toVar() as N : null
+          const heightAt = (tt: N): N => {
+            const qq = tt.mul(tt.add(b2)).toVar() as N
+            const pp = rc2.add(qq)
+            return max(0.0, h0.add(qq.div(sqrt(pp).add(rc))))
+          }
+          const hA = includeLimbShafts ? heightAt(tA).toVar() as N : null
+          const hB = includeLimbShafts ? heightAt(tB).toVar() as N : null
+          const hLow = includeLimbShafts ? min(h, min(hA, hB)).toVar() as N : null
+          if (includeLimbShafts) If(shaftOn.and(stepSun.greaterThan(1e-4)).and(hLow.lessThan(shaftActiveTop)), () => {
             const py = rc.add(direction.y.mul(t)).toVar() as N
             If(py.greaterThan(1.0), () => {
               const ang = atan(dirFlat.mul(t).div(py)).toVar() as N
@@ -455,16 +518,22 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
               // day halo (#607). The shaft terms let go there, as the thin cloud layers do on the far side.
               const tileEdge = float(0.5).div(shadeU.y.mul(R).max(1e-6)).toVar() as N
               const beyondTile = smoothstep(tileEdge, tileEdge.add(0.4), ang).toVar() as N
-              If(beyondTile.lessThan(0.999).and(h.lessThan(shaftLandLimit)), () => {
+              If(beyondTile.lessThan(0.999).and(hLow.lessThan(shaftLandLimit)), () => {
                 // The shadow's top is the flat land's; this step's height is drawn, so lower the top as the
                 // outline ease draws that land (#607, curve.ts). Unchanged while the ease is off.
-                const ceiling = limbEasedHeight(terrainShadeCeiling(shadeNode, xz.mul(shadeU.y).add(0.5)), ang)
-                lit.assign(smoothstep(ceiling.sub(shaftSoft), ceiling.add(shaftSoft), h))
+                const clearAt = (tt: N, hh: N): N => {
+                  const pyEnd = max(rc.add(direction.y.mul(tt)), 1.0)
+                  const angEnd = atan(dirFlat.mul(tt).div(pyEnd)).toVar() as N
+                  const at = vec2(shadeU.z.add(shaftDirR.x.mul(angEnd)), shadeU.w.add(shaftDirR.y.mul(angEnd)))
+                  return hh.sub(limbEasedHeight(terrainShadeCeiling(shadeNode, at.mul(shadeU.y).add(0.5)), angEnd))
+                }
+                lit.assign(shaftLandStepNode(clearAt(tA, hA), clearAt(tB, hB), shaftSoft))
               })
-              If(beyondTile.lessThan(0.999).and(shaftCloudOn).and(h.lessThan(shade2U.z)).and(lit.greaterThan(0.001)), () => {
-                const reach = min(shade2U.z.sub(h).mul(shaftInvSunY), float(SHAFT_CLOUD_REACH))
+              If(beyondTile.lessThan(0.999).and(shaftCloudOn).and(h.lessThan(shaftCloudTop)).and(lit.greaterThan(0.001)), () => {
+                const reach = min(max(shade2U.z.sub(h), float(0.0)).mul(shaftInvSunY), float(SHAFT_CLOUD_REACH))
                 const cover = weatherNode.sample(xz.add(sunDir.xz.mul(reach)).mul(shade2U.w).add(0.5)).level(float(0)).r as N
-                lit.mulAssign(float(1.0).sub(shade2U.y.mul(shadeCloudMostU).mul(smoothstep(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover))))
+                const underDeck = float(1.0).sub(smoothstep(shade2U.z.sub(cloudSoft), shaftCloudTop, h))
+                lit.mulAssign(float(1.0).sub(shade2U.y.mul(shadeCloudMostU).mul(underDeck).mul(smoothstep(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover))))
               })
               lit.assign(mix(lit, float(1.0), beyondTile))
               // The sky light scattered more than once stays inside the shadow (sky.shaftSkyFloor, #556).

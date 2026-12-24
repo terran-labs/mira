@@ -11,6 +11,7 @@
 import { Vector3 } from 'three/webgpu'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
+import { CYBER_CONFIG } from '../../vehicles/cyber/params'
 import { isSafeGround, type BotTerrain } from '../BotBrain'
 import { roadPaths, roadWaypoint } from '../navigation'
 import { freeSpirit, jetCruiseSpeed, jetForwardFlight, roadSpeed } from '../params'
@@ -18,7 +19,13 @@ import type { DriveGoal, Navigator, NavPoint, Pilot, PilotPose, PilotStatus, Rou
 import { planningBudget, type PlanningBudget } from '../nav/budget'
 import { hashString, seededRandom } from '../random'
 import { nearestImage } from '../../../shared/wrap'
+import { SolidAvoidBuffer, solidAvoidMargin } from './obstacleSteer'
+import {
+  WildlifeAvoidBuffer, wildlifeBrakePad, wildlifeVehiclePad,
+  WILDLIFE_GENTLE_SPEED, WILDLIFE_SWERVES, WILDLIFE_SWERVE_COS, WILDLIFE_SWERVE_SIN,
+} from './wildlifeSteer'
 import { type Personality, personalityFor } from './personality'
+import { planDistance, toLocal } from '../../world/terrain/caves/cavernShape'
 
 export type ActivityKind = 'road' | 'summit' | 'explore' | 'follow' | 'donut' | 'weave' | 'pause' | 'retreat' | 'visit' | 'flee' | 'hold'
 
@@ -31,6 +38,28 @@ export interface Activity {
   /** Mind time at which it gives up or finishes, seconds. */
   until: number
 }
+
+/** True when `v` is a Cyber Leviathan capable of deploying the 3x3 solar array (#695). */
+export function isSolarCapableCyber(v: Vehicle): boolean {
+  if (v.kind !== 'cyber' || !v.body.isValid() || v.zorbed) return false
+  const cfg = (v as Vehicle & { config?: number }).config
+  return cfg === CYBER_CONFIG.leviathan
+}
+
+/**
+ * Minimum center-to-center stand-off radius (metres) around a stopped Cyber Leviathan so a bot's
+ * hull and Hovercraft drift never intrude into `Cyber.checkSides()` solar deployment rays (#695:
+ * Leviathan aft reach 6.57 m + Hovercraft half-length ~3.0 m + drift/turn safety margin).
+ */
+export function cyberSolarClearance(botKind: Vehicle['kind']): number {
+  if (botKind === 'hovercraft') return 13.5
+  if (botKind === 'jet' || botKind === 'rey') return 12.5
+  return 11.5
+}
+
+const SCOOT_ANGLES = [0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1] as const
+const SCOOT_COS = Float64Array.from(SCOOT_ANGLES, (a) => Math.cos(a))
+const SCOOT_SIN = Float64Array.from(SCOOT_ANGLES, (a) => Math.sin(a))
 
 export interface Place extends NavPoint { kind: string; name?: string }
 
@@ -126,8 +155,15 @@ export class Mind {
   private readonly avoidPool: { x: number; y: number; z: number }[] = []
   private readonly followDest: NavPoint = { x: 0, z: 0 }
   private readonly fleeDest: NavPoint = { x: 0, z: 0 }
+  private readonly cavernGoal: NavPoint = { x: 0, z: 0 }
+  private readonly cavernLocal = { s: 0, t: 0 }
   private readonly roadTarget = { x: 0, y: 0, z: 0 }
   private readonly clearOut = { x: 0, z: 0, swerved: false }
+  private readonly solidObs = new SolidAvoidBuffer()
+  private readonly trunkMargin: number
+  private readonly wildlifeObs = new WildlifeAvoidBuffer()
+  private readonly wildlifePad: number
+  private readonly wildlifeBrake: number
   private activitySeq = 0
   private readonly minNormalY: number
   private readonly idle: PilotStatus = { stuckFor: 0, airborne: false, flipped: false }
@@ -142,7 +178,8 @@ export class Mind {
   constructor(
     readonly vehicle: Vehicle,
     private readonly terrain: BotTerrain,
-    private readonly pilot: Pilot,
+    /** Public for choreography (src/bots/choreo.ts), which drives it directly for a scripted shot. */
+    readonly pilot: Pilot,
     private readonly options: MindOptions,
   ) {
     this.personality = options.personality ?? personalityFor(options.seed, vehicle.kind)
@@ -150,6 +187,9 @@ export class Mind {
     this.budget = options.navigator ? planningBudget(options.navigator) : null
     const g = pilot.profile.maxGrade * 1.5
     this.minNormalY = 1 / Math.sqrt(1 + g * g)
+    this.trunkMargin = solidAvoidMargin(vehicle.kind)
+    this.wildlifePad = wildlifeVehiclePad(vehicle.kind)
+    this.wildlifeBrake = wildlifeBrakePad(vehicle.kind)
   }
 
   private pushAvoid(x: number, y: number, z: number): void {
@@ -212,12 +252,15 @@ export class Mind {
   step(dt: number, input: InputState, knownPos?: { x: number; y: number; z: number }): PilotStatus {
     const body = this.vehicle.body
     if (!body.isValid()) return this.idle
+    if (!Number.isFinite(dt) || dt < 0) dt = 0
     this.time += dt
     this.budget?.enter(this)
     // Snapshot reads (vehicles/bodyState.ts): the numbers Rapier gives, without a new object
     // per read. Nothing in a mind's step moves a body, so none of them goes stale here.
     const state = this.vehicle.state
-    const here = knownPos ?? state.translation(), v = state.linvel(), speed = Math.sqrt(v.x * v.x + v.z * v.z)
+    const here = knownPos ?? state.translation(), v = state.linvel()
+    if (!Number.isFinite(here.x) || !Number.isFinite(here.y) || !Number.isFinite(here.z)) return this.idle
+    const speed = Number.isFinite(v.x) && Number.isFinite(v.z) ? Math.sqrt(v.x * v.x + v.z * v.z) : 0
     const r = state.rotation(), qx = r.x, qy = r.y, qz = r.z, qw = r.w
     this.forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
     const pp = this.pilotPose
@@ -271,9 +314,11 @@ export class Mind {
       const raw = a.leader.state.translation(), wrap = this.terrain.wrapSize
       const px = wrap ? nearestImage(raw.x, here.x, wrap) : raw.x
       const pz = wrap ? nearestImage(raw.z, here.z, wrap) : raw.z
-      const lv = a.leader.state.linvel(), lvSpeed = Math.sqrt(lv.x * lv.x + lv.z * lv.z), invLs = 1 / (lvSpeed || 1)
+      const lv = a.leader.state.linvel(), lvSpeed = Math.sqrt(lv.x * lv.x + lv.z * lv.z)
       followPx = px; followPy = raw.y; followPz = pz; followVx = lv.x; followVz = lv.z; followSpeed = lvSpeed; followCached = true; followSeq = this.activitySeq
-      const side = this.personality.mischief > 0.5 ? 4 : -4
+      const isLevi = isSolarCapableCyber(a.leader)
+      const sideMag = isLevi ? 6 : 4
+      const side = this.personality.mischief > 0.5 ? sideMag : -sideMag
       const fd = this.followDest
       if (this.contact) {
         // For contact: where it will be a moment from now, not a few lengths behind it.
@@ -281,13 +326,34 @@ export class Mind {
         const lead = Math.min(1.2, Math.sqrt(fdx * fdx + fdz * fdz) * 0.05)
         fd.x = px + lv.x * lead; fd.z = pz + lv.z * lead
       } else {
-        const lvx = lv.x * invLs, lvz = lv.z * invLs
-        fd.x = px - lvx * 9 + lvz * side
-        fd.z = pz - lvz * 9 - lvx * side
+        // When any followed leader slows or stops, fall back to its facing heading (never
+        // divide by sub-millimetre physics jitter or collapse onto the leader's centre).
+        let lvx: number, lvz: number
+        if (lvSpeed >= 0.5) {
+          const invLs = 1 / lvSpeed
+          lvx = lv.x * invLs; lvz = lv.z * invLs
+        } else {
+          const lr = a.leader.state.rotation()
+          const fx = -2 * (lr.x * lr.z + lr.w * lr.y)
+          const fz = -(1 - 2 * (lr.x * lr.x + lr.y * lr.y))
+          const fl = Math.sqrt(fx * fx + fz * fz)
+          if (fl > 1e-4) { lvx = fx / fl; lvz = fz / fl }
+          else {
+            const bdx = px - here.x, bdz = pz - here.z, bl = Math.sqrt(bdx * bdx + bdz * bdz) || 1
+            lvx = bdx / bl; lvz = bdz / bl
+          }
+        }
+        const trail = isLevi ? cyberSolarClearance(this.vehicle.kind) + 1.5 : 9.5
+        fd.x = px - lvx * trail + lvz * side
+        fd.z = pz - lvz * trail - lvx * side
       }
       a.destination = fd
-      // A leader that has stopped is no longer leading anywhere (unless the point is to reach it).
-      this.leaderIdle = !this.contact && lvSpeed < 1.5 ? this.leaderIdle + dt : 0
+      // A leader that has stopped is no longer leading anywhere (unless the point is to reach it,
+      // or freeSpirit === 0 asks bots to stay in company). Wait until the bot actually arrives
+      // within 22 m before counting idle time so a bot crossing a pond does not give up mid-way.
+      const ldx = px - here.x, ldz = pz - here.z
+      const nearLeader = ldx * ldx + ldz * ldz < 484
+      this.leaderIdle = !this.contact && freeSpirit.value > 0 && lvSpeed < 1.5 && nearLeader ? this.leaderIdle + dt : 0
       if (this.leaderIdle > (this.pilot.profile.flies ? 10 : 4)) a.until = 0
     }
     if (a.kind === 'flee') {
@@ -297,8 +363,10 @@ export class Mind {
       if (!a.leader?.body.isValid()) a.until = 0
       else if (this.fleeTime <= 0 || !a.destination) {
         this.fleeTime = 2
-        const t = a.leader.state.translation()
-        const tdx = t.x - here.x, tdz = t.z - here.z
+        const rawT = a.leader.state.translation(), wrap = this.terrain.wrapSize
+        const tx = wrap ? nearestImage(rawT.x, here.x, wrap) : rawT.x
+        const tz = wrap ? nearestImage(rawT.z, here.z, wrap) : rawT.z
+        const tdx = tx - here.x, tdz = tz - here.z
         const distSq = tdx * tdx + tdz * tdz
         const invAway = distSq > 1e-12 ? 1 / Math.sqrt(distSq) : 0
         const ax = invAway > 0 ? -tdx * invAway : 1, az = invAway > 0 ? -tdz * invAway : 0
@@ -343,51 +411,105 @@ export class Mind {
     const goal = this.goal
     goal.special = false; goal.stopWithin = undefined; goal.altitude = undefined
     goal.keepWings = false; goal.targetAltitudeY = undefined; goal.matchSpeed = undefined; goal.avoidPeers = undefined
+    goal.reverse = false
+    const invFlatF = 1 / (Math.sqrt(this.forward.x * this.forward.x + this.forward.z * this.forward.z) || 1)
+    const fwdX = this.forward.x * invFlatF, fwdZ = this.forward.z * invFlatF
     // What is behind matters to a pilot that backs out of trouble: look two lengths back and
     // one, and forbid reversing onto anything this vehicle cannot stand on.
     // A vehicle cruising forward (> 3 m/s along its nose) is neither stuck nor reversing, so skip both probes.
     if (this.pilot.profile.flies || v.x * this.forward.x + v.z * this.forward.z > 3) {
       goal.noReverse = false
     } else {
-      const invFlatF = 1 / (Math.sqrt(this.forward.x * this.forward.x + this.forward.z * this.forward.z) || 1)
-      const bx = -this.forward.x * invFlatF, bz = -this.forward.z * invFlatF
+      const bx = -fwdX, bz = -fwdZ
       goal.noReverse = !this.standable(here.x + bx * 5, here.z + bz * 5) || !this.standable(here.x + bx * 10, here.z + bz * 10)
     }
     const act = this.activity
+    this.wildlifeObs.count = 0
     if (act.kind === 'pause') {
       goal.x = here.x + this.forward.x * 10; goal.z = here.z + this.forward.z * 10; goal.speed = 0; goal.stopWithin = 1e6
+      if (!this.pilot.profile.flies) this.wildlifeObs.collect(here.x, here.y, here.z, 22, this.wildlifePad, this.terrain.wrapSize)
     } else if (act.kind === 'donut') {
       // A point always off to one side is a circle; full lock and a steady speed do the rest.
       goal.x = here.x + this.forward.x * 2 - this.forward.z * 6 * this.swerveSide
       goal.z = here.z + this.forward.z * 2 + this.forward.x * 6 * this.swerveSide
       goal.speed = 9
+      // Never do donuts near native wildlife (#795).
+      if (!this.pilot.profile.flies && this.wildlifeObs.collect(here.x, here.y, here.z, 22, this.wildlifePad, this.terrain.wrapSize) > 0 && this.wildlifeObs.hasWithin(18)) {
+        act.until = 0
+      }
       // A donut drifts. If it has wandered to within a few lengths of anything it cannot
       // stand on, that is the end of the show.
       for (let i = 0; i < 6; i++) if (!this.standable(here.x + HEX_COS[i] * 12, here.z + HEX_SIN[i] * 12)) { act.until = 0; break }
     } else {
-      // A follow chosen this step has no offset point yet: aim at the leader itself for now.
-      const target = act.destination ?? act.leader?.body.translation() ?? here
+      // A follow chosen this step has no offset point yet: aim at the nearest image of the leader for now.
+      let target: NavPoint = here
+      if (act.destination) {
+        target = act.destination
+      } else if (act.leader?.body.isValid()) {
+        const rawL = act.leader.state.translation(), wrap = this.terrain.wrapSize
+        this.followDest.x = wrap ? nearestImage(rawL.x, here.x, wrap) : rawL.x
+        this.followDest.z = wrap ? nearestImage(rawL.z, here.z, wrap) : rawL.z
+        target = this.followDest
+      }
       this.aimFor(here, target, speed, dt)
       let aimX = this.waypoint?.x ?? target.x, aimZ = this.waypoint?.z ?? target.z
       if (act.kind === 'weave') {
         const dx = aimX - here.x, dz = aimZ - here.z, scale = Math.sin(this.time * 1.6) * 7 / (Math.sqrt(dx * dx + dz * dz) || 1)
-        aimX += dz * scale; aimZ -= dx * scale
+        const wx = aimX + dz * scale, wz = aimZ - dx * scale
+        // Never weave laterally into water, lava, or steep banks (#798).
+        if (this.standable(wx, wz) && this.standable(here.x + dz * scale, here.z - dx * scale)) {
+          aimX = wx; aimZ = wz
+        }
       }
       goal.speed = this.cruiseSpeed(act, distance)
       let clear: { x: number; z: number; swerved: boolean } | null
       if (act.kind === 'retreat') {
+        if (!this.pilot.profile.flies) this.wildlifeObs.collect(here.x, here.y, here.z, 22, this.wildlifePad, this.terrain.wrapSize)
         this.clearOut.x = aimX; this.clearOut.z = aimZ; this.clearOut.swerved = true
         clear = this.clearOut
       } else {
-        clear = this.steerClear(here, aimX, aimZ, speed)
+        clear = this.steerClear(here, aimX, aimZ, speed, fwdX, fwdZ)
       }
-      if (clear) { goal.x = clear.x; goal.z = clear.z; if (clear.swerved) goal.speed = Math.min(goal.speed, 7) }
+      // If a ground vehicle is crawling nose-first right against a solid trunk or boulder,
+      // back out immediately instead of grinding full forward throttle into it for 1.5 s.
+      const nosePinned = !this.pilot.profile.flies && speed < 2.2 && !goal.noReverse
+        ? this.solidObs.nearestAhead(fwdX, fwdZ, 3.25)
+        : null
+      const wildlifeHold = !clear && this.wildlifeObs.count > 0 && this.wildlifeObs.hasWithin(16)
+      if (clear && !nosePinned) {
+        goal.x = clear.x; goal.z = clear.z
+        if (clear.swerved) goal.speed = Math.min(goal.speed, 6.5)
+        else if (!this.pilot.profile.flies && this.solidObs.hasClose(3.0)) goal.speed = Math.min(goal.speed, 7.5)
+      }
       else {
-        // Nothing ahead is drivable: stop, let the pilot back out, and count the trouble.
-        goal.x = here.x - this.forward.x * 10; goal.z = here.z - this.forward.z * 10; goal.speed = 4
+        // Nothing ahead is drivable (or nose is pinned against a trunk): back away cleanly
+        // (steering off any trunk right on the nose) and count the trouble.
+        const blocked = nosePinned ?? (!this.pilot.profile.flies ? this.solidObs.nearestAhead(fwdX, fwdZ, 4.5) : null)
+        if (blocked) {
+          // Aim rear-quarter away from the trunk's side so the pilot turns off it while backing out.
+          const away = blocked.side >= 0 ? -1 : 1
+          const rx = -fwdZ * away, rz = fwdX * away
+          goal.x = here.x - fwdX * 8 + rx * 5
+          goal.z = here.z - fwdZ * 8 + rz * 5
+        } else {
+          goal.x = here.x - fwdX * 10; goal.z = here.z - fwdZ * 10
+        }
+        goal.speed = wildlifeHold ? WILDLIFE_GENTLE_SPEED : 4
+        if (!this.pilot.profile.flies && !wildlifeHold && (nosePinned || speed < 2.5)) goal.reverse = true
       }
-      this.troubleFor = clear ? Math.max(0, this.troubleFor - dt) : this.troubleFor + dt
-      if (act.kind === 'follow' && distance < 6) { goal.stopWithin = 6; goal.x = target.x; goal.z = target.z }
+      this.troubleFor = clear || wildlifeHold ? Math.max(0, this.troubleFor - dt) : this.troubleFor + dt
+      if (act.kind === 'follow' && !this.contact && act.leader && followSpeed < 2.5 && !this.pilot.profile.flies) {
+        // Stopped or nearly stopped leader: engage smooth braking well before the stand-off slot
+        // so air-cushion Hovercrafts and ground bots never skid into a parked player or Leviathan.
+        const slowRange = isSolarCapableCyber(act.leader) ? 18 : 16
+        if (distance < slowRange) {
+          goal.stopWithin = 3.0
+          goal.speed = Math.min(goal.speed, Math.max(2, distance * 0.7))
+        }
+        if (distance < 6) { goal.x = target.x; goal.z = target.z }
+      } else if (act.kind === 'follow' && distance < 6) {
+        goal.stopWithin = 6; goal.x = target.x; goal.z = target.z
+      }
       // On the hill: stop well inside the zone and stay, rather than circling its centre.
       if (act.kind === 'hold' && distance < this.holdRadius * 0.6) { goal.stopWithin = this.holdRadius * 0.6; goal.x = target.x; goal.z = target.z }
       // Coming in to a hold: slow on the pilot's own stopping profile, so it reaches the stop
@@ -498,8 +620,125 @@ export class Mind {
         }
       }
     }
+    // Never park, drift, or linger inside a stopped Cyber Leviathan's 3x3 solar canopy clearance
+    // (#695) or inside a stopped vehicle's hull standoff envelope (e.g. a parked player on Pad 0).
+    if (!this.pilot.profile.flies && !this.contact && this.options.others) {
+      const leviClear = cyberSolarClearance(this.vehicle.kind)
+      const isHover = this.vehicle.kind === 'hovercraft'
+      const humanClear = isHover ? 8.5 : 6.5
+      const peerClear = isHover ? 6.8 : 5.5
+      const wrap = this.terrain.wrapSize
+      const others = this.options.others()
+      let nearestX = 0, nearestZ = 0, nearestClear = 0, worstMargin = Infinity, foundStopped = false
+      for (let i = 0; i < others.length; i++) {
+        const other = others[i]
+        if (other === this.vehicle || !other.body.isValid()) continue
+        const isLevi = isSolarCapableCyber(other)
+        // During 'hold' (KotH / race), only enforce Cyber Leviathan solar clearance so bots can still contest the hill.
+        if (!isLevi && act.kind === 'hold') continue
+        const ov = other.state.linvel()
+        const maxVelSq = isLevi ? 6.25 : 4.0
+        if (ov.x * ov.x + ov.z * ov.z > maxVelSq) continue
+        const op = other.state.translation()
+        if (Math.abs(op.y - here.y) > 4.5) continue
+        const ox = wrap ? nearestImage(op.x, here.x, wrap) : op.x
+        const oz = wrap ? nearestImage(op.z, here.z, wrap) : op.z
+        const dx = here.x - ox, dz = here.z - oz
+        const dSq = dx * dx + dz * dz
+        const reqClear = isLevi ? leviClear : (!other.botDriven ? humanClear : peerClear)
+        if (dSq < reqClear * reqClear) {
+          const margin = Math.sqrt(dSq) - reqClear
+          if (margin < worstMargin) {
+            worstMargin = margin
+            nearestX = ox; nearestZ = oz; nearestClear = reqClear
+            foundStopped = true
+          }
+        }
+      }
+      if (foundStopped) {
+        const dx = here.x - nearestX, dz = here.z - nearestZ
+        const d = Math.sqrt(dx * dx + dz * dz)
+        let ax: number, az: number
+        if (d > 0.25) { ax = dx / d; az = dz / d }
+        else { ax = this.forward.x; az = this.forward.z }
+        const scootDist = nearestClear + 3.5
+        let destX = nearestX + ax * scootDist, destZ = nearestZ + az * scootDist
+        for (let si = 0; si < SCOOT_COS.length; si++) {
+          const cs = SCOOT_COS[si], sn = SCOOT_SIN[si]
+          const rx = ax * cs - az * sn, rz = ax * sn + az * cs
+          const cx = nearestX + rx * scootDist, cz = nearestZ + rz * scootDist
+          if (this.standable(cx, cz)) { destX = cx; destZ = cz; break }
+        }
+        goal.x = destX; goal.z = destZ
+        goal.speed = isHover ? 10 : 8
+        goal.stopWithin = 2.0
+        goal.noReverse = false
+        if (act.kind === 'pause') act.until = 0
+      }
+    }
+    // Native wildlife personal-space guard (#795): never crowd, speed past, or intrude into
+    // any native animal's protected bubble, regardless of mode (Explore, Tag, Hill, Follow).
+    let wildlifeYielding = false
+    let wildlifeSpeedLimit = Infinity
+    if (!this.pilot.profile.flies && this.wildlifeObs.count > 0) {
+      const wg = this.wildlifeObs.evaluateGuard(fwdX, fwdZ, v.x, v.z, this.wildlifeBrake)
+      wildlifeSpeedLimit = wg.speedLimit
+      if (wg.intruding) {
+        wildlifeYielding = true
+        const awayDot = fwdX * wg.awayX + fwdZ * wg.awayZ
+        const escapeDist = 11
+        let escX = here.x + wg.awayX * escapeDist
+        let escZ = here.z + wg.awayZ * escapeDist
+        for (let si = 0; si < SCOOT_COS.length; si++) {
+          const cs = SCOOT_COS[si], sn = SCOOT_SIN[si]
+          const rx = wg.awayX * cs - wg.awayZ * sn, rz = wg.awayX * sn + wg.awayZ * cs
+          const cx = here.x + rx * escapeDist, cz = here.z + rz * escapeDist
+          if (this.standable(cx, cz) && !this.wildlifeObs.pointInsideProtected(rx * escapeDist, rz * escapeDist, 1.0)) {
+            escX = cx; escZ = cz
+            break
+          }
+        }
+        goal.x = escX; goal.z = escZ
+        const reverseClear = !goal.noReverse && !this.wildlifeObs.pointInsideProtected(-fwdX * 5, -fwdZ * 5, 0.5)
+        // Always back out or roll out strictly below the 3.5 m/s wildlife etiquette limit (#795).
+        const escapeSpeed = WILDLIFE_GENTLE_SPEED
+        wildlifeSpeedLimit = escapeSpeed
+        if (awayDot < -0.15 && reverseClear) {
+          goal.speed = escapeSpeed
+          goal.reverse = true
+          goal.stopWithin = undefined
+        } else if (awayDot >= -0.15) {
+          goal.speed = escapeSpeed
+          goal.reverse = false
+          goal.stopWithin = 2.0
+        } else {
+          // Boxed in behind by another animal or drop-off: hold calmly still instead of backing into wildlife.
+          goal.x = here.x + fwdX * 6; goal.z = here.z + fwdZ * 6
+          goal.speed = 0
+          goal.reverse = false
+          goal.stopWithin = 1e6
+          wildlifeSpeedLimit = 0
+        }
+        this.troubleFor = Math.max(0, this.troubleFor - dt)
+      } else if (wg.yielding) {
+        wildlifeYielding = true
+        goal.x = here.x + fwdX * 6; goal.z = here.z + fwdZ * 6
+        goal.speed = 0
+        goal.stopWithin = 1e6
+        goal.reverse = false
+        this.troubleFor = Math.max(0, this.troubleFor - dt)
+      } else if (wg.speedLimit < goal.speed) {
+        goal.speed = Math.min(goal.speed, wg.speedLimit)
+      }
+    }
     const status = this.pilot.drive(goal, input, dt)
-    if (status.stuckFor > 3 || status.flipped) this.troubleFor += dt
+    // Bypass ground-pilot coast hysteresis near wildlife so bots always stay < 3.5 m/s within 10 m,
+    // whether driving forward or backing out (#795).
+    if (!this.pilot.profile.flies && wildlifeSpeedLimit < Infinity && speed > wildlifeSpeedLimit + 0.2) {
+      input.y = 0
+      input.brakes = true
+    }
+    if (!wildlifeYielding && (status.stuckFor > 3 || status.flipped)) this.troubleFor += dt
     return status
   }
 
@@ -716,6 +955,45 @@ export class Mind {
 
   // ---- getting there -----------------------------------------------------------------
 
+  /**
+   * When an exterior ground bot aims for a point buried inside a carved hillside cavern
+   * (e.g., following a player who drove underground or visiting a cavern POI), the heightfield
+   * above that (x, z) is an unreachable steep hillside. Route to the cavern's exterior mouth
+   * apron instead so A* finds a real entrance route instead of flooding the whole island (#408).
+   */
+  private cavernRouteTarget(here: { x: number; y: number; z: number }, target: NavPoint): NavPoint {
+    if (this.pilot.profile.flies) return target
+    const caverns = this.terrain.data?.caverns
+    if (!caverns?.length) return target
+    const wrap = this.terrain.wrapSize ?? 0
+    const targetY = target.y ?? (this.activity.kind === 'follow' ? this.activity.leader?.state.translation().y : undefined)
+    for (let i = 0; i < caverns.length; i++) {
+      const c = caverns[i]
+      const tx = wrap > 0 ? nearestImage(target.x, c.centreX, wrap) : target.x
+      const tz = wrap > 0 ? nearestImage(target.z, c.centreZ, wrap) : target.z
+      const dx = tx - c.centreX, dz = tz - c.centreZ
+      const bound = (c.clearRadius ?? 60) + 8
+      if (dx * dx + dz * dz > bound * bound) continue
+      toLocal(c, tx, tz, this.cavernLocal)
+      if (this.cavernLocal.s <= 2 || planDistance(c, this.cavernLocal.s, this.cavernLocal.t) >= 4) continue
+      // Only redirect if the target is actually underground (or has no elevation, like a cavern POI).
+      if (targetY !== undefined && targetY >= this.terrain.heightAt(tx, tz) - 4) continue
+      // If this bot is already inside the same cavern, leave the target untouched.
+      const hx = wrap > 0 ? nearestImage(here.x, c.centreX, wrap) : here.x
+      const hz = wrap > 0 ? nearestImage(here.z, c.centreZ, wrap) : here.z
+      toLocal(c, hx, hz, this.cavernLocal)
+      if (this.cavernLocal.s > 0 && planDistance(c, this.cavernLocal.s, this.cavernLocal.t) < 4
+          && here.y < this.terrain.heightAt(hx, hz) - 4) return target
+      const apron = c.apron ?? 12
+      const mx = c.x - c.dirX * apron
+      const mz = c.z - c.dirZ * apron
+      this.cavernGoal.x = wrap > 0 ? nearestImage(mx, here.x, wrap) : mx
+      this.cavernGoal.z = wrap > 0 ? nearestImage(mz, here.z, wrap) : mz
+      return this.cavernGoal
+    }
+    return target
+  }
+
   /** Refresh the look ahead point: along a planned route, else along the roads, else direct. */
   private aimFor(here: { x: number; y: number; z: number }, target: NavPoint, speed: number, dt: number): void {
     // Look further ahead the faster it goes, as a driver does: a near aim point at speed
@@ -728,12 +1006,13 @@ export class Mind {
       // is spent, keep the route it has (or steer by the roads) and ask again next step. Not
       // while a new choice is being made: the old target is about to be dropped.
       if ((!this.route || this.routeTime <= 0) && !this.deciding && this.mayPlan()) {
-        this.route = navigator.route(here, target, this.pilot.profile); this.routeIndex = 0
-        this.routeTime = this.activity.kind === 'follow' ? 1.5 : 4
+        const routeTarget = this.cavernRouteTarget(here, target)
+        this.route = navigator.route(here, routeTarget, this.pilot.profile); this.routeIndex = 0
+        this.routeTime = this.activity.kind === 'follow' ? (this.route?.reached === false ? 3.5 : 1.5) : 4
         // The planner says there is no way there: do not spend a minute proving it by driving.
         if (this.route && !this.route.reached && this.activity.kind !== 'follow' && this.activity.kind !== 'retreat') {
           const end = this.route.points[this.route.points.length - 1]
-          if (!end || (end.x - target.x) * (end.x - target.x) + (end.z - target.z) * (end.z - target.z) > 625) { this.abandoned++; this.activity.until = 0 }
+          if (!end || (end.x - routeTarget.x) * (end.x - routeTarget.x) + (end.z - routeTarget.z) * (end.z - routeTarget.z) > 625) { this.abandoned++; this.activity.until = 0 }
         }
       }
       const points = this.route?.points
@@ -793,24 +1072,35 @@ export class Mind {
     return speed
   }
 
-  private readonly parkedBuf: { px: number; pz: number }[] = []
-  private readonly parkedPool: { px: number; pz: number }[] = []
+  private readonly parkedBuf: { px: number; pz: number; r: number; levi: boolean }[] = []
+  private readonly parkedPool: { px: number; pz: number; r: number; levi: boolean }[] = []
 
   /**
    * Check the ground toward the aim point and, if it is not drivable, the nearest heading
    * that is. Returns null when every direction ahead is blocked.
    */
-  private steerClear(here: { x: number; y: number; z: number }, aimX: number, aimZ: number, speed: number): { x: number; z: number; swerved: boolean } | null {
+  private steerClear(here: { x: number; y: number; z: number }, aimX: number, aimZ: number, speed: number, fwdX: number, fwdZ: number): { x: number; z: number; swerved: boolean } | null {
     const profile = this.pilot.profile
     const dx = aimX - here.x, dz = aimZ - here.z, d = Math.sqrt(dx * dx + dz * dz) || 1
     const invD = 1 / d
     // An aircraft looks much further: what matters is a wall it cannot out-climb.
     // A driver who turns the wheel smoothly has to see trouble earlier: about two seconds ahead.
     const reach = profile.flies ? 70 : Math.max(10, Math.min(36, speed * 2))
+    const trunkReach = Math.max(8, Math.min(20, speed * 1.15 + 5))
+    const trunkCheckLen = Math.min(trunkReach, Math.max(6, d))
+    const wildlifeReach = Math.max(15, Math.min(28, speed * 1.5 + 11))
     const qReach = reach * 0.25, hReach = reach * 0.5
     const hereSurf = profile.flies ? 0 : this.surface(here.x, here.z)
     const ux = dx * invD, uz = dz * invD
     let parkedReady = false
+    if (!profile.flies) {
+      // Collect local solid obstacles and native wildlife up front so guards stay fresh even if all swerves fail.
+      this.solidObs.collect(this.terrain, here.x, here.z, trunkCheckLen + 2.5, this.trunkMargin)
+      this.wildlifeObs.collect(here.x, here.y, here.z, wildlifeReach + 12, this.wildlifePad, this.terrain.wrapSize)
+    }
+    let straightTrunkBlocked = false
+    let straightWildlifeBlocked = false
+    let bestPartialScore = -Infinity, bestCx = ux, bestCz = uz, bestSwerve = 0, bestHit = 0
     for (let si = 0; si < SWERVES.length; si++) {
       const swerve = SWERVES[si]
       // Try the side it last chose first, so it does not dither between two ways round.
@@ -835,25 +1125,89 @@ export class Mind {
         const midSurf = this.groundStepCrossable(nearSurf, midX, midZ, qReach)
         if (Number.isNaN(midSurf)) continue
         if (Number.isNaN(this.groundStepCrossable(midSurf, endX, endZ, hReach))) continue
+        // Check the turn-in midpoint chord against liquid/impassable terrain when turning sharply
+        // so a finite turning radius never cuts across a shoreline (#798).
+        if (profile.liquid === 'blocked') {
+          const turnDot = fwdX * cx + fwdZ * cz
+          if (turnDot < 0.92 && turnDot > -0.35) {
+            const mx = fwdX * 0.45 + cx * 0.55, mz = fwdZ * 0.45 + cz * 0.55
+            const mLen = Math.sqrt(mx * mx + mz * mz)
+            if (mLen > 0.1) {
+              const invM = 1 / mLen
+              const arcLen = Math.min(8, hReach)
+              const arcSurf = this.groundStepCrossable(hereSurf, here.x + mx * invM * (arcLen * 0.5), here.z + mz * invM * (arcLen * 0.5), arcLen * 0.5)
+              if (Number.isNaN(arcSurf) || Number.isNaN(this.groundStepCrossable(arcSurf, here.x + mx * invM * arcLen, here.z + mz * invM * arcLen, arcLen * 0.5))) continue
+            }
+          }
+        }
         if (!parkedReady) {
           this.collectParked(here, reach)
           parkedReady = true
         }
         if (this.parkedInWayCached(cx * reach, cz * reach, reach)) continue
+        if (this.wildlifeObs.count > 0 && this.wildlifeObs.arcHit(fwdX, fwdZ, cx, cz, wildlifeReach) < Infinity) {
+          if (swerve === 0) straightWildlifeBlocked = true
+          continue
+        }
+        const straightHit = this.solidObs.firstHit(cx, cz, trunkCheckLen)
+        const trunkHit = this.solidObs.arcHit(fwdX, fwdZ, cx, cz, trunkCheckLen)
+        if (trunkHit < Infinity) {
+          if (swerve === 0) straightTrunkBlocked = true
+          // In dense groves where every straight ray or turn-in chord grazes a trunk, remember the
+          // heading with the deepest unobstructed gap (preferring clear straight corridors so close
+          // trunks still trigger an active swerve instead of giving up).
+          const effectiveHit = straightHit >= 4.5 ? Math.min(straightHit, trunkCheckLen) : trunkHit
+          if (effectiveHit >= 4.5) {
+            const turnClear = trunkHit < trunkCheckLen ? trunkHit : trunkCheckLen
+            const score = effectiveHit * 0.65 + turnClear * 0.35 - (swerve < 0 ? -swerve : swerve) * 2.5 + (swerve >= 0 ? 0.5 : 0)
+            if (score > bestPartialScore) {
+              bestPartialScore = score; bestCx = cx; bestCz = cz; bestSwerve = swerve; bestHit = effectiveHit
+            }
+          }
+          continue
+        }
       }
       if (swerve === 0) {
         this.clearOut.x = aimX; this.clearOut.z = aimZ; this.clearOut.swerved = false
         return this.clearOut
       }
-      if (swerve * this.swerveSide < 0) this.swerveSide = -this.swerveSide
-      const stepDist = Math.max(reach, Math.min(d, 20))
+      // SWERVE_SIN is already scaled by this.swerveSide, so swerve < 0 means the opposite side won.
+      if (swerve < 0) this.swerveSide = -this.swerveSide
+      // Tighter lookahead when swerving closely around a trunk so the ground pilot applies crisp steering lock;
+      // wide arc when routing around a wildlife herd so the bot sweeps smoothly past.
+      const stepDist = straightWildlifeBlocked ? Math.max(11, Math.min(d, 18)) : straightTrunkBlocked ? 6 : Math.max(reach, Math.min(d, 20))
       this.clearOut.x = here.x + cx * stepDist; this.clearOut.z = here.z + cz * stepDist; this.clearOut.swerved = true
+      return this.clearOut
+    }
+    // Wide fallback scan when a wildlife herd spans the normal forward swerve cone (#795).
+    if (!profile.flies && this.wildlifeObs.count > 0) {
+      const wideReach = Math.min(reach, 14)
+      const qWide = wideReach * 0.5
+      for (let wi = 1; wi < WILDLIFE_SWERVES.length; wi++) {
+        const swerve = WILDLIFE_SWERVES[wi]
+        const cs = WILDLIFE_SWERVE_COS[wi], sn = WILDLIFE_SWERVE_SIN[wi] * this.swerveSide
+        const cx = ux * cs - uz * sn
+        const cz = ux * sn + uz * cs
+        const midSurf = this.groundStepCrossable(hereSurf, here.x + cx * qWide, here.z + cz * qWide, qWide)
+        if (Number.isNaN(midSurf)) continue
+        if (Number.isNaN(this.groundStepCrossable(midSurf, here.x + cx * wideReach, here.z + cz * wideReach, qWide))) continue
+        if (this.solidObs.arcHit(fwdX, fwdZ, cx, cz, Math.min(trunkCheckLen, wideReach)) < Infinity) continue
+        if (this.wildlifeObs.arcHit(fwdX, fwdZ, cx, cz, wildlifeReach) < Infinity) continue
+        if (swerve < 0) this.swerveSide = -this.swerveSide
+        this.clearOut.x = here.x + cx * 12; this.clearOut.z = here.z + cz * 12; this.clearOut.swerved = true
+        return this.clearOut
+      }
+    }
+    if (bestPartialScore > -Infinity) {
+      if (bestSwerve < 0) this.swerveSide = -this.swerveSide
+      const stepDist = Math.max(6, Math.min(bestHit, 14))
+      this.clearOut.x = here.x + bestCx * stepDist; this.clearOut.z = here.z + bestCz * stepDist; this.clearOut.swerved = true
       return this.clearOut
     }
     return null
   }
 
-  /** Snapshot stationary obstacles within `reach + 4` m once per steerClear instead of per swerve. */
+  /** Snapshot stationary obstacles within `reach + 13` m once per steerClear instead of per swerve. */
   private collectParked(here: { x: number; z: number }, reach: number): void {
     const buf = this.parkedBuf
     buf.length = 0
@@ -861,30 +1215,42 @@ export class Mind {
     if (!others) return
     const a = this.activity, hill = a.kind === 'hold' ? a.destination : null
     const holdRadiusSq = this.holdRadius * this.holdRadius
-    const maxDistSq = (reach + 4) * (reach + 4)
+    const isHover = this.vehicle.kind === 'hovercraft'
+    const leviClear = cyberSolarClearance(this.vehicle.kind) + 2.5
+    const baseClear = isHover ? 7.5 : 6.0
+    const wrap = this.terrain.wrapSize
     for (let i = 0; i < others.length; i++) {
       const other = others[i]
-      if (other === this.vehicle || other === a.leader || !other.body.isValid()) continue
+      if (other === this.vehicle || !other.body.isValid()) continue
+      const isLevi = !this.contact && isSolarCapableCyber(other)
+      // Only ignore the leader when intentionally going for contact (Tag / KotH hunt).
+      // Non-contact followers must route cleanly around a parked leader instead of driving through them.
+      if (other === a.leader && this.contact) continue
       const v = other.state.linvel()
       if (v.x * v.x + v.z * v.z > 9) continue
-      const p = other.state.translation(), px = p.x - here.x, pz = p.z - here.z
-      if (px * px + pz * pz > maxDistSq) continue
-      if (hill) {
-        const hdx = p.x - hill.x, hdz = p.z - hill.z
+      const r = isLevi ? leviClear : baseClear
+      const maxDist = reach + r
+      const rawP = other.state.translation()
+      const ox = wrap ? nearestImage(rawP.x, here.x, wrap) : rawP.x
+      const oz = wrap ? nearestImage(rawP.z, here.z, wrap) : rawP.z
+      const px = ox - here.x, pz = oz - here.z
+      if (px * px + pz * pz > maxDist * maxDist) continue
+      if (hill && !isLevi) {
+        const hdx = ox - hill.x, hdz = oz - hill.z
         if (hdx * hdx + hdz * hdz < holdRadiusSq) continue
       }
       const idx = buf.length
       let slot = this.parkedPool[idx]
-      if (!slot) { slot = { px, pz }; this.parkedPool[idx] = slot }
-      else { slot.px = px; slot.pz = pz }
+      if (!slot) { slot = { px, pz, r, levi: isLevi }; this.parkedPool[idx] = slot }
+      else { slot.px = px; slot.pz = pz; slot.r = r; slot.levi = isLevi }
       buf.push(slot)
     }
   }
 
   /**
    * Is a vehicle that is standing still (or nearly) on the line from here to here + (dx, dz)?
-   * Moving traffic sorts itself out; a parked one has to be driven round. The vehicle being
-   * tailed and anything on a hill this mind is trying to hold do not count.
+   * Moving traffic sorts itself out; a parked one has to be driven round, including a parked
+   * non-contact leader so Hovercrafts never cut through a player sitting on the pad.
    */
   private parkedInWayCached(dx: number, dz: number, length: number): boolean {
     const buf = this.parkedBuf
@@ -892,10 +1258,12 @@ export class Mind {
     const invLen = 1 / (length || 1)
     const ux = dx * invLen, uz = dz * invLen
     for (let i = 0; i < buf.length; i++) {
-      const { px, pz } = buf[i]
+      const { px, pz, r } = buf[i]
       const along = px * ux + pz * uz
-      if (along < 0 || along > length) continue
-      if (Math.abs(px * uz - pz * ux) < 4) return true
+      if (along < 0) continue
+      const clamped = along < length ? along : length
+      const cx = px - ux * clamped, cz = pz - uz * clamped
+      if (cx * cx + cz * cz < r * r) return true
     }
     return false
   }

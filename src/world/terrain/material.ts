@@ -10,28 +10,49 @@
 import { RUT_HALF_TRACK } from './ruts'
 import { bankGround } from './lavaBanks'
 import { longFrames } from '../../core/longFrames'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, Loop, atan, attribute, cameraPosition, color, cos, float, floor, inverseSqrt, max, min, mix, mod as wrap,
+  Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
   normalGeometry, normalView, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
-  uniform, vec2, vec3, vec4, wgslFn,
+  uniform, uniformArray, vec2, vec3, vec4, viewportSize, wgslFn, length, round,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
+import { shadeAt } from './seamShift'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { applyCurve } from '../curve'
 import { paletteFor } from './palettes'
+import { LOOK_GLACIAL, type GlacialFieldPhases } from './glacialFields'
+import { glacialSurface } from './glacialMaterial'
+import { applyFireHistory, fireHistoryObsidian } from './fireHistoryShading'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
-import { PLANET_ROAD_SURFACES, rasterCauseway } from './routeSurface'
+import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor } from './routeSurface'
 import type { Road } from './roads'
-import { LOOK_ALPINE, terrainRoadStyle } from './settings'
+import { LOOK_ALPINE, isLandlocked, terrainRoadStyle } from './settings'
+import { waterBodiesOf } from '../water/waterBody'
+import { alpineIceLine } from './alpineIce'
+import { SHORE_SNOW, SHORE_ROUGHNESS } from './iceShore'
+import type { TerrainData } from './generate'
+import { wrapDelta } from '../../../shared/wrap'
 import { GRANITE_FRACTURE } from './alpineGranite'
+import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
+import { graniteFace, graniteGrain, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './graniteRock'
+import {
+  ensureTerrainPbrPackLoaded, onPbrRocksReady, onTerrainPbrStateChange, pbrAlpineSurface, pbrPackVersion, pbrRocksActive,
+  type PbrAlpineSurfaceResult,
+} from './pbrTerrainPacks'
+import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
-import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism } from '../../../shared/previewParams'
+import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
 import {
   LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP, MARS_FINE_FREQ,
   MARS_FINE_REACH, MARS_MEGA_AMP, MARS_MEGA_FREQ, MARS_MEGA_REACH, MARS_RIPPLE_SLOPE_HI, MARS_RIPPLE_SLOPE_LO,
   MARS_ROUGHNESS_MAX, MARS_ROUGHNESS_MIN, MARS_SAND_ROUGHNESS, MARS_WIND, marsRealismActive,
 } from './marsRegolith'
+import {
+  BADLANDS_ALKALI_ROUGHNESS, BADLANDS_BASALT_ROUGHNESS, BADLANDS_PROVINCE_COLORS,
+  KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, KALRAITH_SOIL_ROAD_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
+} from './regionalGeology'
 import {
   BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, GRAIN_ALBEDO, GRAIN_ROUGHNESS, NOSE_HEIGHT, RIB_FROM, RIB_FULL,
   ROUGHNESS_MAX, ROUGHNESS_MIN, geologyStyle, geologyTier,
@@ -40,7 +61,9 @@ import {
   BUTTRESS_HEIGHT, CRAG_FREQUENCY, CRAG_HEIGHT, MACRO_FADE, MACRO_FROM, MACRO_FULL, MACRO_GAIN, MACRO_TO, SPECULAR_AA_CAP, SPECULAR_AA_GAIN,
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
 } from './macroRelief'
-import { daylightAt } from '../sky/terminatorNodes'
+import { caveAccessAt, daylightAt } from '../sky/terminatorNodes'
+import { caveInside, caveMinimumRadiance, setTerrainSkyHeight } from './caves/skyAccessNodes'
+import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
@@ -378,6 +401,7 @@ export class RoadField {
   }
 
   update(camX: number, camZ: number): void {
+    if (!Number.isFinite(camX) || !Number.isFinite(camZ)) return
     if (this.slices.length === 0 && this.cleared) return
     const nx = Math.floor(camX * INV_ROAD_TEX_CELL) - ROAD_TEX_HALF
     const nz = Math.floor(camZ * INV_ROAD_TEX_CELL) - ROAD_TEX_HALF
@@ -552,7 +576,7 @@ export class RoadField {
   }
 
   dispose(): void {
-    this.texture.dispose()
+    deferTextureDispose(this.texture)
   }
 }
 
@@ -568,10 +592,22 @@ export interface TerrainMaterial {
   readonly coverShade: Parameters<TerrainMaterial['setCoverShade']>[0]
   material: THREE.MeshStandardNodeMaterial
   setSummit(height: number): void
+  /**
+   * The height elevation zones measure against (elevationZones.ts zoneTop), or 0 for a world made before zones
+   * (Alpine revision 0), which keeps its earlier snow.
+   */
+  setZoneTop(height: number): void
   setSea(level: number): void
   setSun(dir: THREE.Vector3, daylight: number): void
-  setLook(look: number, lavaSea: boolean, lavaLake: boolean, snowHeight: number): void
+  /** Ascent comes from the adopted terrain's Alpine kind and ascent setting. */
+  setLook(look: number, lavaSea: boolean, lavaLake: boolean, snowHeight: number, valleyPilot?: boolean, ascent?: boolean, relief?: number): void
+  setGlacialField(phases: GlacialFieldPhases): void
   setLake(x: number, z: number, radius: number, surface: number): void
+  /**
+   * The world's inland lakes and tarns (#762), up to INLAND_WATER_MAX, each (x, z, radius, surface):
+   * ground inside one colours by its own waterline (bed, wet collar, shore) instead of the sea's.
+   */
+  setInlandWater(bodies: readonly { x: number; z: number; radius: number; surface: number }[], data?: TerrainData): void
   /** Register road splines and spawn/materialization pad centres for crisp close-up road/pad rendering. */
   setRoads(roads: readonly Road[], worldSize: number, spawns?: readonly { x: number; z: number }[]): void
   /** Update the rolling high-resolution RoadField around the active camera position. */
@@ -640,26 +676,26 @@ fn terrainBaseBlendF16(
   groundDark: vec3<f32>, groundLight: vec3<f32>, rockDark: vec3<f32>, rockLight: vec3<f32>
 ) -> vec3<f32> {
   let cf = f16(c);
-  var out = vec3<f16>(0.0h);
+  var res = vec3<f16>(0.0h);
   var soilCol = vec3<f16>(0.0h);
   if (cf < 0.999h) {
     let sT = smoothstep(-1.1h, 1.1h, f16(huge) * 0.9h + f16(big) * 0.45h + f16(mid) * 0.25h);
     soilCol = mix(vec3<f16>(groundDark), vec3<f16>(groundLight), sT);
-    out = soilCol;
+    res = soilCol;
   }
   if (cf > 0.001h) {
     let strata = f16(sin(atY * 0.3 + big * 7.0 + mid * 2.5)) * 0.5h + 0.5h;
     let rock = mix(vec3<f16>(rockDark), vec3<f16>(rockLight), strata * 0.22h + f16(mid) * 0.45h + 0.35h);
     let rockMix = select(mix(soilCol, rock, cf), rock, cf >= 0.999h);
-    out = rockMix;
+    res = rockMix;
     let screeAmt = cf * (1.0h - cf) * 4.0h * f16(uScree) * 0.7h;
     if (screeAmt > 0.001h) {
       let stones = smoothstep(-0.6h, 0.7h, f16(grit) + f16(mid) * 0.6h);
       let talus = mix(soilCol * 0.88h, rock * 1.1h, stones);
-      out = mix(rockMix, talus, screeAmt);
+      res = mix(rockMix, talus, screeAmt);
     }
   }
-  return vec3<f32>(out);
+  return vec3<f32>(res);
 }
 `)
 
@@ -717,14 +753,14 @@ fn terrainGeologyBedColorF16(
   outIn: vec3<f32>, rockDark: vec3<f32>, rockLight: vec3<f32>, midIn: f32, cliffIn: f32,
   bedX: f32, bedY: f32, bedZ: f32, markIn: vec4<f32>, geoRockIn: vec4<f32>, shareIn: f32
 ) -> vec3<f32> {
-  let out = vec3<f16>(outIn);
+  let res = vec3<f16>(outIn);
   let seen = f16(bedY);
   let mark = vec4<f16>(markIn);
   let geoRock = vec4<f16>(geoRockIn);
   let through = f16(fract(bedX));
   let edge = min(through, 1.0h - through);
   let ribRock = mix(vec3<f16>(rockDark), vec3<f16>(rockLight), f16(midIn) * 0.3h + 0.45h);
-  let stone = mix(out, ribRock, max(f16(bedZ) - f16(cliffIn), 0.0h) * seen);
+  let stone = mix(res, ribRock, max(f16(bedZ) - f16(cliffIn), 0.0h) * seen);
   let eT = clamp(edge * f16(1.0 / 0.3), 0.0h, 1.0h);
   let foot = mix(1.0h, eT * eT * (3.0h - 2.0h * eT) * 0.24h + 0.76h, seen);
   let light = (1.0h + (mark.x - 0.5h) * geoRock.y * seen) * (1.0h - mark.z * geoRock.z * seen) * foot;
@@ -732,7 +768,7 @@ fn terrainGeologyBedColorF16(
   let lit = stone * light * vec3<f16>(1.0h + castV, 1.0h, 1.0h - castV * 1.2h);
   let lum = dot(stone, vec3<f16>(0.3h, 0.55h, 0.15h));
   let pale = mix(stone, vec3<f16>(lum), 0.6h) * vec3<f16>(1.5h, 1.46h, 1.3h);
-  return vec3<f32>(mix(out, mix(lit, pale, mark.w * seen), f16(shareIn)));
+  return vec3<f32>(mix(res, mix(lit, pale, mark.w * seen), f16(shareIn)));
 }
 `)
 
@@ -847,12 +883,35 @@ fn terrainWettedRoughF16(rIn: f32, midIn: f32, shoreWetIn: f32) -> f32 {
 }
 `)
 
+/** Most inland lakes and tarns the ground shades by their own waterline (#762). */
+export const INLAND_WATER_MAX = 8
+
+/**
+ * The lakes and tarns a world's ground shades by their own waterline (setInlandWater), largest first:
+ * a landlocked world's fresh inland bodies; none on any other world, whose ground keeps the sea's
+ * waterline exactly as before (#762).
+ */
+export function inlandWaterFor(world: Parameters<typeof waterBodiesOf>[0], sea: number, seaKind: number): { x: number; z: number; radius: number; surface: number }[] {
+  if (!isLandlocked(world.settings)) return []
+  return waterBodiesOf(world, sea, seaKind)
+    .filter(b => b.center && b.radius && b.kind !== 'lava' && b.kind !== 'ocean')
+    .sort((a, b) => b.radius! - a.radius!)
+    .slice(0, INLAND_WATER_MAX)
+    .map(b => ({ x: b.center!.x, z: b.center!.z, radius: b.radius!, surface: b.elevation }))
+}
+/** How far past a lake's radius its waterline still holds, metres, feathering back to the sea's. */
+const INLAND_WATER_FEATHER = 12
+
 export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapField').ClipmapField['nodes']>, sharedRoadField?: RoadField): TerrainMaterial {
   const surfaceNormal = clipmap?.normal ?? normalGeometry
   const summit = uniform(200)
   const sea = uniform(0)
   const lake = uniform(new THREE.Vector4(0, 0, 0, -1000))
   const p = positionWorld
+  // Where the shading patterns are read: the world position plus the tiles the camera has been
+  // carried across the world's seam, so a crossing changes no pattern (seamShift.ts, #784). Roads,
+  // pads, heights and distances keep `p`.
+  const pN = shadeAt(p).toVar()
   const volcanicMask = attribute<'float'>('volcanic', 'float')
   const volcanic = clipmap?.volcanic ?? volcanicMask
   // Baked cavity light (issue 428, cavity.ts): 1 and 0 with terrain.cavityAO off or no clipmap, which change nothing below.
@@ -867,6 +926,64 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })
   const uWorldSize = uniform(2048)
   const uInvWorldSize = uniform(1 / 2048)
+  // Inland lakes and tarns (#762): (x, z, radius, surface) each, with their count. A landlocked world
+  // has no sea to set a waterline, so its lake beds were coloured as meadow (green from above, the
+  // arrival descent showed). Count 0, as on every world with none, leaves the sea's waterline exact.
+  // In the render group, as the other uniforms the shared ground helpers read (object-group uniforms
+  // collided by name between the terrain's materials and broke their WGSL: "nodeUniform0 not found").
+  const inlandWater = (uniformArray(Array.from({ length: INLAND_WATER_MAX }, () => new THREE.Vector4(0, 0, 0, -1000)), 'vec4') as GroundNode).setGroup(renderGroup)
+  const inlandCount = uniform(0).setGroup(renderGroup)
+  // Keep the frozen bank independent of the eight lakebed colour slots.
+  // Only the nearest basin needs a close-up glaze. Select it on the CPU,
+  // including small summit tarns on worlds with a sea.
+  let basins: THREE.Vector4[] = []
+  let hasSea = false
+  const frozenSea = uniform(0).setGroup(renderGroup).onRenderUpdate(() => hasSea && waterSeaFrozen.value ? 1 : 0)
+  const frozenBasin = uniform(new THREE.Vector4()).setGroup(renderGroup)
+  frozenBasin.onRenderUpdate(frame => {
+    const eye = frame.camera?.position, v = frozenBasin.value
+    v.set(0, 0, 0, -10000)
+    if (!eye) return v
+    let best = Infinity
+    for (const b of basins) {
+      const dx = wrapDelta(eye.x, b.x, uWorldSize.value), dz = wrapDelta(eye.z, b.y, uWorldSize.value)
+      const distance = Math.max(0, Math.sqrt(dx * dx + dz * dz) - b.z)
+      const score = distance * distance + (eye.y - b.w) ** 2
+      if (score < best) { best = score; v.copy(b) }
+    }
+    return v
+  })
+  /** (how far inside the nearest inland lake 0..1, height over its surface) at `at`. */
+  // JS-unrolled across INLAND_WATER_MAX slots (zero TSL Loop node so mobile High stays at 0 WGSL loops, #445/#762)
+  // and inlined at each call site (no Fn layout around renderGroup uniforms, keeping multi-material WGSL valid).
+  const inlandWaterAt = (at: GroundNode): GroundNode => Fn(() => {
+    const out = vec2(0, 0).toVar()
+    If(inlandCount.greaterThan(0.5), () => {
+      for (let i = 0; i < INLAND_WATER_MAX; i++) {
+        const evalSlot = () => {
+          const b = (inlandWater.element(i) as GroundNode).toVar()
+          // Wrapped on the world's tile, as the ground itself.
+          const d = vec2(at.x.sub(b.x), at.z.sub(b.y)).toVar()
+          d.assign(d.sub(round(d.mul(uInvWorldSize)).mul(uWorldSize)))
+          const w = float(1).sub(smoothstep(b.z, b.z.add(INLAND_WATER_FEATHER), length(d)))
+          out.assign(select(w.greaterThan(out.x), vec2(w, at.y.sub(b.w)), out))
+        }
+        if (i === 0) evalSlot()
+        else If(inlandCount.greaterThan(i + 0.5), evalSlot)
+      }
+    })
+    return out
+  })().toVar()
+  /** Height over the water that colours the ground at `at`: the sea's, or an inland lake's inside one. */
+  // The shaded point's, built once and shared by every use (one unrolled check per fragment).
+  const inlandP = inlandWaterAt(p)
+  const aboveWaterP = mix(p.y.sub(sea), inlandP.y, inlandP.x)
+  const aboveWaterAt = (at: GroundNode): GroundNode => {
+    if (at === p) return aboveWaterP
+    const rel = inlandWaterAt(at)
+    return mix(at.y.sub(sea), rel.y, rel.x)
+  }
+  const uGlacialPhases = uniform(new THREE.Vector3())
   const uPadCount = uniform(0)
   const padUniforms = Array.from({ length: MAX_PADS }, () => uniform(new THREE.Vector2(1e6, 1e6)))
 
@@ -922,7 +1039,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const out = float(0).toVar()
     const w = fineFade.toVar()
     If(w.greaterThan(0.001), () => {
-      out.assign(mx_noise_float(p.mul(0.7)).mul(w))
+      out.assign(mx_noise_float(pN.mul(0.7)).mul(w))
     })
     return out
   })().toVar()
@@ -932,18 +1049,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     mx_noise_float(at.mul(0.0025)), mx_noise_float(at.mul(0.0019).add(31)),
     mx_noise_float(at.mul(0.0041).add(77)), mx_noise_float(at.mul(0.006).add(3)),
   )
-  const terrainSlow = slowNoise(p).toVarying()
+  const terrainSlow = slowNoise(pN).toVarying()
   const bedWave = (at: GroundNode): GroundNode =>
     sin(at.x.mul(BED_WAVE.kx)).mul(BED_WAVE.ax).add(sin(at.z.mul(BED_WAVE.kz)).mul(BED_WAVE.az))
   // Pack 83 m macro noise (0.012), 250 m vein mask (0.004), and 300-370 m cliff-geology bed wave
   // in one vec3 vertex varying so terrain fragments skip a full 3D Simplex noise and 2 sin() calls.
   const terrainMidSlow = vec3(
-    mx_noise_float(p.mul(0.012)),
-    mx_noise_float(p.mul(0.004).add(17)),
-    bedWave(p),
+    mx_noise_float(pN.mul(0.012)),
+    mx_noise_float(pN.mul(0.004).add(17)),
+    bedWave(pN),
   ).toVarying()
   // Share one 0.09/m noise across terrain ground(), shoreWet, roads, cliffs, and geology after rebuild().
-  const terrainMid = mx_noise_float(p.mul(0.09)).toVar()
+  const terrainMid = mx_noise_float(pN.mul(0.09)).toVar()
 
   const U = (hex: number) => uniform(new THREE.Color(hex))
   const pal = {
@@ -952,8 +1069,26 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
   const glow = uniform(1)
   const snowLine = uniform(1e6)
+  // Elevation zones (#762, elevationZones.ts): the live snow and ice settings, shares of the summit height.
+  // The highest ground: zones are shares of it (setZoneTop; until set, the summit).
+  const zTop = uniform(200)
+  // 1 where zones apply (Alpine revision 1 and above); 0 keeps a saved world's earlier shelf snow. A uniform, so no rebuild.
+  const zOn = uniform(0)
+  const zLine = uniform(zoneSnowLine.value).setGroup(renderGroup).onRenderUpdate(() => zoneSnowLine.value)
+  const zSoft = uniform(zoneSnowSoftness.value).setGroup(renderGroup).onRenderUpdate(() => zoneSnowSoftness.value)
+  const zAspect = uniform(zoneSnowAspect.value).setGroup(renderGroup).onRenderUpdate(() => zoneSnowAspect.value)
+  const zIce = uniform(zoneIceLine.value).setGroup(renderGroup).onRenderUpdate(() => zoneIceLine.value)
+  const zHold = uniform(zoneSnowHold.value).setGroup(renderGroup).onRenderUpdate(() => zoneSnowHold.value)
+  const zScour = uniform(zoneWindScour.value).setGroup(renderGroup).onRenderUpdate(() => zoneWindScour.value)
+  const zTintU = uniform(zoneTint.value).setGroup(renderGroup).onRenderUpdate(() => zoneTint.value)
+  const zLedge = uniform(zoneLedgeSnow.value).setGroup(renderGroup).onRenderUpdate(() => zoneLedgeSnow.value)
+  const zTalusU = uniform(zoneTalusAmount.value).setGroup(renderGroup).onRenderUpdate(() => zoneTalusAmount.value)
+  const zSnowU = uniform(zoneSnowOn.value).setGroup(renderGroup).onRenderUpdate(() => zoneSnowOn.value)
+  // Zoned snow applies only where zones do and its switch is on; otherwise the earlier shelf snow.
+  const zSnowOn = zOn.mul(select(zSnowU.greaterThan(0.5), float(1), float(0)))
   const alpine = uniform(0)
   const granite = uniform(0).setGroup(renderGroup).onRenderUpdate(() => alpineGranite.value)
+  const valleyPilot = uniform(0)
   const snowColour = U(0xeef2f6)
   // setSun writes these once a frame for every terrain ring: one shared copy per pass, not one per ring.
   const sunDir = uniform(new THREE.Vector3(0.4, 0.5, 0.7)).setGroup(renderGroup)
@@ -1043,20 +1178,22 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // the violet mineral, with gaps within a seam and whole beds left bare (#643).
   const mineralAccent = (
     at: GroundNode, base: GroundNode, cliff: GroundNode, big: GroundNode, mid: GroundNode, slow: GroundNode,
+    includeVolcanicBands = true,
   ): GroundNode => Fn(() => {
     const out = vec3(base).toVar()
+    const atN = at === p ? pN : shadeAt(at)
     If(accentMode.x.greaterThan(0.01).and(uAccent.greaterThan(0.001)), () => {
       const amount = float(0).toVar()
-      If(uVolcanicAccentBands.lessThan(1), () => {
+      const addStandardAccent = () => {
         const where = smoothstep(0, 0.45, slow.w).toVar()
         If(where.greaterThan(0.001), () => {
           const streak = float(0).toVar(), margin = float(0).toVar()
           If(cliff.greaterThan(0.01).and(accentMode.y.lessThan(0.99)), () => {
-            const drift = mx_noise_float(vec3(at.x.mul(0.11), at.y.mul(0.015), at.z.mul(0.11)).add(9))
+            const drift = mx_noise_float(vec3(atN.x.mul(0.11), at.y.mul(0.015), atN.z.mul(0.11)).add(9))
             streak.assign(smoothstep(0.2, 0.65, drift).mul(cliff))
           })
           If(accentMode.y.greaterThan(0.01), () => {
-            const up = at.y.sub(sea).toVar()
+            const up = aboveWaterAt(at).toVar()
             If(up.greaterThan(1.5).and(up.lessThan(16.0)), () => {
               const upBand = smoothstep(1.5, 4.0, up).mul(float(1).sub(smoothstep(7.0, 16.0, up)))
               margin.assign(upBand.mul(float(1).sub(cliff)).mul(smoothstep(-0.3, 0.3, mid)))
@@ -1064,23 +1201,28 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           })
           amount.assign(mix(streak, margin, accentMode.y).mul(where))
         })
-      })
-      If(uVolcanicAccentBands.greaterThan(0), () => {
-        const wave = at === p ? terrainMidSlow.z : bedWave(at)
-        const b0 = at.y.add(wave).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid))
-          .div(geologyStyle(0).bed).toVar()
-        const bed = b0.add(sin(b0.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).toVar()
-        const through = bed.fract().toVar()
-        const edge = min(through, float(1).sub(through))
-        const seam = smoothstep(0.25, 0.9, sin(bed.add(0.5).floor().mul(3.7).add(1.1)))
-        const exposed = smoothstep(-0.22, 0.48, big.mul(0.55).add(mid.mul(0.45)))
-        const width = mix(0.105, 0.20, exposed)
-        const band = float(1).sub(smoothstep(0.035, width, edge))
-        // Fade narrow bands into stone as they approach the size of a pixel.
-        const seen = float(1).sub(smoothstep(110, 320, positionView.z.abs()))
-        const vein = band.mul(seam).mul(exposed).mul(cliff).mul(seen)
-        amount.assign(mix(amount, vein, uVolcanicAccentBands))
-      })
+      }
+      if (includeVolcanicBands) {
+        If(uVolcanicAccentBands.lessThan(1), addStandardAccent)
+        If(uVolcanicAccentBands.greaterThan(0), () => {
+          const wave = at === p ? terrainMidSlow.z : bedWave(atN)
+          const b0 = at.y.add(wave).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid))
+            .div(geologyStyle(0).bed).toVar()
+          const bed = b0.add(sin(b0.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).toVar()
+          const through = bed.fract().toVar()
+          const edge = min(through, float(1).sub(through))
+          const seam = smoothstep(0.25, 0.9, sin(bed.add(0.5).floor().mul(3.7).add(1.1)))
+          const exposed = smoothstep(-0.22, 0.48, big.mul(0.55).add(mid.mul(0.45)))
+          const width = mix(0.105, 0.20, exposed)
+          const band = float(1).sub(smoothstep(0.035, width, edge))
+          // Fade narrow bands into stone as they approach the size of a pixel.
+          const seen = float(1).sub(smoothstep(110, 320, positionView.z.abs()))
+          const vein = band.mul(seam).mul(exposed).mul(cliff).mul(seen)
+          amount.assign(mix(amount, vein, uVolcanicAccentBands))
+        })
+      } else {
+        addStandardAccent()
+      }
       out.assign(mix(base, accent, amount.mul(accentMode.x).mul(uAccent).mul(0.6)))
     })
     return out
@@ -1100,16 +1242,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     normalY: any,
     rockMask: any,
     rockOnly: boolean | GroundNode = false,
-    opts: { alpine: boolean; snow: boolean; lava: boolean } = { alpine: true, snow: true, lava: true },
+    opts: { alpine: boolean; snow: boolean; lava: boolean; accent?: boolean; volcanicBands?: boolean; ascent?: boolean; roadWeather?: GroundNode } = { alpine: true, snow: true, lava: true, accent: true, volcanicBands: true },
   ) => {
     const isDynamicRock = typeof rockOnly !== 'boolean'
-    const slow = at === p ? terrainSlow : slowNoise(at).toVar()
+    const atN = at === p ? pN : shadeAt(at).toVar()
+    const slow = at === p ? terrainSlow : slowNoise(atN).toVar()
     const huge = slow.x
-    const big = at === p ? terrainMidSlow.x : mx_noise_float(at.mul(0.012)).toVar()
-    const mid = at === p ? terrainMid : mx_noise_float(at.mul(0.09)).toVar()
+    const big = at === p ? terrainMidSlow.x : mx_noise_float(atN.mul(0.012)).toVar()
+    const mid = at === p ? terrainMid : mx_noise_float(atN.mul(0.09)).toVar()
     const slope = float(1).sub(normalY).toVar()
     // ~1.5 m grain; the terrain's own pixels already have it.
-    const grit = at === p ? fine : mx_noise_float(at.mul(0.7)).toVar()
+    const grit = at === p ? fine : mx_noise_float(atN.mul(0.7)).toVar()
     // Soil to cliff rock: the slope band widens about its old midpoint (0.27) and its edge wanders
     // with four octaves, so rock comes in as tongues and patches, not a contour line. The extra
     // wander needs some slope, so level ground never grows rock.
@@ -1180,7 +1323,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const rockOnlyArg = rockOnly === true ? float(1) : isDynamicRock ? (rockOnly as GroundNode) : float(0)
         return terrainBasaltShoreMacroF16({
           baseCIn: preBasalt, rmIn: rockMask, slopeIn: slope, bigIn: big, midIn: mid, gritIn: grit, uBlendIn: uBlend,
-          dyIn: at.y.sub(sea), blendLoIn: uBlendParams.z, blendHiIn: uBlendHi.y, isRockOnly: rockOnlyArg,
+          dyIn: aboveWaterAt(at), blendLoIn: uBlendParams.z, blendHiIn: uBlendHi.y, isRockOnly: rockOnlyArg,
           darkRockA: pal.darkRockA, darkRockB: pal.darkRockB, shoreCol: pal.shore,
           richOn: float(rich ? 1 : 0), m1In: rich ? slow.y : float(0), m2In: rich ? slow.z : float(0), uMacroIn: uMacro,
         })
@@ -1197,13 +1340,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         amt.assign(clamped)
       })
       const rockShore = () => {
-        const dy = at.y.sub(sea).toVar()
+        const dy = aboveWaterAt(at).toVar()
         If(dy.lessThan(5.0), () => {
           c.assign(mix(c, pal.shore, float(1).sub(smoothstep(0, 5, dy)).mul(0.4)))
         })
       }
       const groundShore = () => {
-        const strand = at.y.sub(sea).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
+        const strand = aboveWaterAt(at).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
         If(strand.lessThan(uBlendHi.y), () => {
           c.assign(mix(c, pal.shore, float(1).sub(smoothstep(uBlendParams.z, uBlendHi.y, strand)).mul(0.9)))
         })
@@ -1224,7 +1367,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     col = basaltShoreMacro.xyz
     const rockAmount = basaltShoreMacro.w
 
-    if (rich) col = mineralAccent(at, col, cliff, big, mid, slow)
+    if (rich && opts.accent !== false) col = mineralAccent(at, col, cliff, big, mid, slow, opts.volcanicBands !== false)
 
     // Compile-time omit Alpine tundra zone on non-Alpine worlds.
     let zone: GroundNode = float(0)
@@ -1250,8 +1393,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
 
     // Compile-time omit snow calculation on snowless worlds, and gate by slope and height bounds.
-    let snow: GroundNode = float(0)
-    if (opts.snow) {
+    const ascentSnowPack = opts.ascent && opts.snow
+      ? ascentSnow(at.y, slope, snowLine, huge, big, mid, grit, opts.roadWeather)
+      : null
+    let snow: GroundNode = ascentSnowPack ? ascentSnowPack.x : float(0)
+    if (opts.snow && !ascentSnowPack) {
       snow = Fn(() => {
         const s = float(0).toVar()
         If(snowLine.lessThan(10000).and(slope.lessThan(0.5)), () => {
@@ -1264,12 +1410,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })().toVar()
     }
     if (opts.lava) col = col.mul(float(1).sub(glow.mul(rockMask).mul(0.28)))
-    if (opts.snow) col = mix(col, snowColour, snow)
+    if (opts.snow) {
+      const upperSnow = ascentSnowPack ? mix(snowColour, color(0x96bbd2), ascentSnowPack.y) : snowColour
+      col = mix(col, upperSnow, snow)
+    }
 
-  return { col, cliff, mid, big, zone, snow, rockAmount }
+  return { col, cliff, mid, big, zone, snow, rockAmount, ascentIce: ascentSnowPack?.y ?? float(0) }
   }
   // Persistent non-subscribing consumers (GroundCover, SpringCaves, SeabedLife, MarsPebbles) share
   // one shader across world switches, so shared/single ground helpers keep full biome flags.
+  // Captured object-group uniforms are not allowed here: keep shared uniforms in renderGroup to avoid per-object naming collisions.
   const sharedGroundFns: [GroundNode | null, GroundNode | null] = [null, null]
   const getSharedGroundFn = (): GroundNode => {
     const idx = rich ? 1 : 0
@@ -1283,11 +1433,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return fn
   }
 
-  let base = ground(p, surfaceNormal.y, volcanic, false, { alpine: false, snow: false, lava: false })
+  let base = ground(p, surfaceNormal.y, volcanic, false, { alpine: false, snow: false, lava: false, accent: false, volcanicBands: false })
   const cliff = terrainCliff
   const mid = terrainMid
   const big = terrainMidSlow.x
-  const aboveSea = p.y.sub(sea)
+  const aboveSea = aboveWaterAt(p)
   // Wet shores (issue 429, #524, surfaceLook.ts): gradual, multi-scale noise-broken feathering
   // from saturated shore into dry land (0 away from a water sea's edge or on lava/frozen seas).
   const wetOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (wetShoresActive(wetShoresSetting(), glow.value > 0.5, waterSeaFrozen.value === true) ? 1 : 0))
@@ -1295,7 +1445,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const out = float(0).toVar()
     const h = aboveSea.toVar()
     If(wetOn.greaterThan(0.5).and(h.lessThan(WET_REACH)).and(h.greaterThan(WET_UNDER_GONE)), () => {
-      const fine = mx_noise_float(p.mul(0.38))
+      const fine = mx_noise_float(pN.mul(0.38))
       if (useShaderF16(builder)) {
         enableF16(builder)
         out.assign(terrainShoreWetEvalF16({ hIn: h, bigIn: big, midIn: mid, fineIn: fine }))
@@ -1433,18 +1583,22 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const gChannel = invHermite(gOff, 0.16, 1 / 0.49).mul(nearRoadFade).mul(fade)
           out.assign(vec4(m.mul(rf), m, float(0), gChannel))
         } else {
-          const ragged = d.add(mid.mul(1.2)).add(fine.mul(0.42)).toVar()
-          If(ragged.lessThan(5.2), () => {
-            const worn = invHermite(ragged, 1.6, 1 / 2.8)
+          // Organic multi-scale shoulder breakup (broad wind-drift + medium gravel + fine grit)
+          // so natural tracks feather organically into local ground instead of ruler-straight stripes (#690).
+          const gritDrift = mid.mul(1.55).add(fine.mul(0.75)).add(big.mul(0.45))
+          const ragged = d.add(gritDrift).toVar()
+          If(ragged.lessThan(5.6), () => {
+            const worn = invHermite(ragged, 1.1, 1 / 3.8)
             const r = float(0).toVar()
-            If(d.lessThan(3.2).and(fade.greaterThan(0.01)), () => {
-              const wobble = mx_noise_float(p.mul(0.21)).mul(0.11)
+            If(d.lessThan(3.4).and(fade.greaterThan(0.01)), () => {
+              const wobble = mx_noise_float(pN.mul(0.21)).mul(0.16)
               const rOff = d.sub(RUT_HALF_TRACK).add(wobble).abs()
-              r.assign(invHermite(rOff, 0.12, 2).mul(fade))
+              const dustBreak = float(0.68).add(fine.mul(0.18)).clamp(0.45, 0.92)
+              r.assign(invHermite(rOff, 0.16, 1 / 0.58).mul(fade).mul(dustBreak))
             })
-            const crown = invHermite(d, 0.2, 1 / 0.55)
-            const edgeFade = invHermite(ragged, 3.6, 1 / 1.6)
-            const trackAmount = worn.mul(wear).mul(float(1).sub(crown.mul(0.55))).mul(0.82).max(r.mul(0.95)).mul(edgeFade)
+            const crown = invHermite(d, 0.25, 1 / 0.65)
+            const edgeFade = invHermite(ragged, 2.8, 1 / 2.6)
+            const trackAmount = worn.mul(wear).mul(float(1).sub(crown.mul(0.28))).mul(0.76).add(r.mul(0.32)).clamp(0, 0.92).mul(edgeFade)
             out.assign(vec4(trackAmount.mul(rf), float(0), r, float(0)))
           })
         }
@@ -1550,6 +1704,32 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const patternStrength = select(lookOverride.equal(1), smoothstep(float(0), float(0.48), weight.sub(0.5).abs()), float(1)).toVar()
   const uLegacyDetail = uniform(1)
   const uLookSmooth = select(uLook.greaterThan(2.5), float(0.25), float(1)).toVar()
+  // Biome-adaptive procedural road surface palette (#319): updated in setLook() from PLANET_ROAD_SURFACES
+  // so every planet gets its own cohesive flagstones, kerbs, mineral pass, bedrock, cobbles, and verge
+  // with zero extra textures and zero extra shader pipelines.
+  const initRoutePal = roadSurfacePaletteFor(LOOK_ALPINE)
+  const routePal = {
+    stoneDark: uniform(new THREE.Color(initRoutePal.stoneDark)),
+    stoneLight: uniform(new THREE.Color(initRoutePal.stoneLight)),
+    stoneWarm: uniform(new THREE.Color(initRoutePal.stoneWarm)),
+    accentDark: uniform(new THREE.Color(initRoutePal.accentDark)),
+    accentLight: uniform(new THREE.Color(initRoutePal.accentLight)),
+    kerbDark: uniform(new THREE.Color(initRoutePal.kerbDark)),
+    kerbLight: uniform(new THREE.Color(initRoutePal.kerbLight)),
+    joint: uniform(new THREE.Color(initRoutePal.joint)),
+    passDark: uniform(new THREE.Color(initRoutePal.passDark)),
+    passLight: uniform(new THREE.Color(initRoutePal.passLight)),
+    bedrockDark: uniform(new THREE.Color(initRoutePal.bedrockDark)),
+    bedrockLight: uniform(new THREE.Color(initRoutePal.bedrockLight)),
+    cobbleDark: uniform(new THREE.Color(initRoutePal.cobbleDark)),
+    cobbleLight: uniform(new THREE.Color(initRoutePal.cobbleLight)),
+    vergeSoil: uniform(new THREE.Color(initRoutePal.vergeSoil)),
+    vergeCast: uniform(new THREE.Color(initRoutePal.vergeCast)),
+    vergeGrowthDark: uniform(new THREE.Color(initRoutePal.vergeGrowthDark)),
+    vergeGrowthLight: uniform(new THREE.Color(initRoutePal.vergeGrowthLight)),
+  }
+  const routeRough = uniform(new THREE.Vector4(...initRoutePal.roughness))
+  const routeParams = uniform(new THREE.Vector2(initRoutePal.vergeGrowthStrength, initRoutePal.passStrength))
   const FLAG = 1.45 // m, causeway flagstone spacing
   const COBBLE = 0.32 // m, the pass's loose stone spacing
   const HEX = 2.8 // m, decking panel across flats
@@ -1571,8 +1751,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const f1 = float(9).toVar()
     const f2 = float(9).toVar()
     const id = float(0).toVar()
-    Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i: j }) => {
-      Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i }) => {
+    Loop(
+      { start: -1, end: 2, type: 'int', condition: '<' },
+      { start: -1, end: 2, type: 'int', condition: '<' },
+      ({ i, j }) => {
         const off = vec2(float(i), float(j))
         const h = hash2(cell.add(off)).toVar()
         const r = off.add(h.mul(0.76).add(0.12)).sub(fr).toVar()
@@ -1580,8 +1762,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         f2.assign(min(f2, max(f1, d2)))
         id.assign(select(d2.lessThan(f1), h.x, id))
         f1.assign(min(f1, d2))
-      })
-    })
+      },
+    )
     const near: GroundNode = f1.sqrt().toVar()
     return vec3(near.mul(size) as GroundNode, f2.sqrt().sub(near).mul(size) as GroundNode, id)
   }, { at: 'vec2', size: 'float', return: 'vec3' })
@@ -1594,12 +1776,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    * On Mobile Minimal..High (`leanMobile`), omit the 3x3 Voronoi `cells()` loops; omit Look 2
    * hexagonal decking unless `includeDecking` is active (`alpineRoadLook === 3`).
    */
-  const makeLookPat = (leanMobileRoute: boolean, includeDecking: boolean, padMaskNode: GroundNode, roadAlongNode: GroundNode) => Fn(() => {
+  const makeLookPat = (
+    leanMobileRoute: boolean, includeDecking: boolean, padMaskNode: GroundNode, roadAlongNode: GroundNode,
+    roadWeather: GroundNode | null = null, skipCobbleDecals = false,
+  ) => Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     const d = roadDist.toVar()
     const dCam = camDist.toVar()
     const footSq = worldFootprintSq.toVar()
-    const q = vec2(p.x, p.z).toVar()
+    const q = vec2(pN.x, pN.z).toVar()
     const m = mid.toVar()
     const f = fine.toVar()
     const bg = big.toVar()
@@ -1671,7 +1856,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const slabNoise = mx_noise_float(vec3(q.x.mul(0.11), q.y.mul(0.11), 55.5))
         const slab = hermite(slabNoise.add(bg.mul(0.3)).add(m.mul(0.2)), 0.05, 1 / 0.45).toVar()
         const stoneShade = float(0).toVar()
-        if (!leanMobileRoute) {
+        if (!leanMobileRoute && !skipCobbleDecals) {
           const cobSeen = seen(foot, COBBLE * 0.7).toVar()
           // Skip 3x3 Voronoi cells() (18 sin + 2 sqrt) once loose 32 cm cobbles fall below pixel size (~15 m).
           If(cobSeen.greaterThan(0.001), () => {
@@ -1690,11 +1875,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           })
         }
         const ruts = invHermite(d.sub(RUT_HALF_TRACK).add(m.mul(0.12)).abs(), 0.25, 1 / 0.45).mul(nearTex).mul(rutFade)
+        const stone = roadWeather ? max(float(slab), float(roadWeather.x).mul(0.9)) : slab
+        const rutOnStone = ruts.mul(float(1).sub(slab.mul(0.6)))
+        const tyreShade = roadWeather ? rutOnStone.mul(float(1).sub(roadWeather.x.mul(1.45).min(1))) : rutOnStone
         out.assign(vec4(
-          slab,
+          stone,
           stoneShade,
-          invHermite(d.add(m.mul(1.9)).add(f.mul(0.55)), edge - 2.1, 1 / 2.8),
-          ruts.mul(float(1).sub(slab.mul(0.6))),
+          invHermite(d.add(m.mul(1.9)).add(f.mul(0.55)), edge - 2.1, 1 / 2.8).mul(routeParams.y),
+          tyreShade,
         ))
       }
       if (includeDecking) {
@@ -1757,7 +1945,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    * x: roughness of the road surface, y: snow lying on it or its verge, z: light from the decking's
    * kerb markers, w: the verge beside the road (1, 3) or the decking's wheel troughs (2).
    */
-  const makeLookAux = (curSnow: GroundNode, lookPatNode: GroundNode, includeDecking: boolean, padMaskNode: GroundNode, roadAlongNode: GroundNode) => Fn(() => {
+  const makeLookAux = (
+    curSnow: GroundNode, lookPatNode: GroundNode, includeDecking: boolean, padMaskNode: GroundNode, roadAlongNode: GroundNode,
+    roadWeather: GroundNode | null = null,
+  ) => Fn(() => {
     const out = vec4(0.8, 0, 0, 0).toVar()
     const d = roadDist.toVar()
     const dCam = camDist.toVar()
@@ -1776,8 +1967,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const damp = hermite(bg.add(m.mul(0.35)), -0.1, 1 / 0.6)
       const causewayAux = () => {
         const slate = step(0.74, pat.x)
-        const stone = mix(float(0.86), float(0.9), slate).sub(damp.mul(0.08))
-        const rough = mix(mix(stone, float(0.78), pat.w), float(0.96), hermite(pat.y, 0.4, 2.5))
+        const stone = mix(routeRough.x, min(float(0.96), routeRough.x.add(0.04)), slate).sub(damp.mul(0.08))
+        const rough = mix(mix(stone, routeRough.w, pat.w), float(0.96), hermite(pat.y, 0.4, 2.5))
         // Snow drifts in from the shoulders, lies in the joints and dusts the crown; skip 4 Hermites when snowless.
         const snowOut = float(0).toVar()
         If(sn.greaterThan(0.001), () => {
@@ -1789,13 +1980,19 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         out.assign(vec4(rough, snowOut, 0, verge))
       }
       const passAux = () => {
-        const rough = mix(mix(mix(float(0.94), float(0.84), pat.w), float(0.66).sub(damp.mul(0.14)), pat.x), float(0.72), step(0.01, pat.y))
+        const rough = mix(mix(mix(routeRough.y, routeRough.y.sub(0.1).max(0.32), pat.w), routeRough.z.sub(damp.mul(0.14)).max(0.24), pat.x), routeRough.z.add(0.06).min(0.96), step(0.01, pat.y))
         // Snow lies on the crown and shoulders; wheels keep the ruts clear and wind the bedrock. Skip 3 Hermites when snowless.
         const snow = float(0).toVar()
         If(sn.greaterThan(0.001), () => {
           const lie = hermite(m.add(f.mul(0.4)), -0.25, 1 / 0.7).mul(0.5).add(0.3).sub(pat.x.mul(0.2))
           const shoulder = hermite(d.add(m), edge - 2.6, 1 / 3.2)
           snow.assign(hermite(sn.mul(max(lie, shoulder)).mul(float(1).sub(pat.w.mul(0.9))).mul(float(1).sub(pat.y.mul(0.5))), 0.3, 2.5))
+          if (roadWeather) {
+            // Carry the same drifts onto the granite layer. Sparse dust stays
+            // over the swept stone, while the lee pockets join verge snow.
+            const dust = sn.mul(mix(float(0.26), float(0.78), roadWeather.y))
+            snow.assign(mix(snow, dust, max(roadWeather.x, roadWeather.y)))
+          }
         })
         // Bare trodden soil under the loose stone, to both sides.
         const scree = hermite(d.add(m), edge - 3.0, 1 / 2.2).mul(invHermite(d.add(m.mul(0.8)), edge + 0.9, 0.4))
@@ -1848,54 +2045,55 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       grit.assign(f.mul(0.5))
     } else {
       const gritSeen = seen(foot, 0.3).toVar()
-      If(gritSeen.greaterThan(0.01), () => { grit.assign(mx_noise_float(p.mul(5.5)).mul(gritSeen)) })
+      If(gritSeen.greaterThan(0.01), () => { grit.assign(mx_noise_float(pN.mul(5.5)).mul(gritSeen)) })
     }
     const causewayCol = () => {
-      const moss = mix(color(0x34401f), color(0x4c552b), hermite(m, -0.3, 1 / 0.7)).toVar()
+      const growthAmt = meadowAmt.mul(routeParams.x).clamp(0, 1.25).toVar()
+      const moss = mix(routePal.vergeGrowthDark, routePal.vergeGrowthLight, hermite(m, -0.3, 1 / 0.7)).toVar()
       const within = pat.x.mul(7.31).fract().toVar()
       const warm = pat.x.mul(13.7).fract()
-      // Mostly granite in a narrow run of warm greys; about one stone in four a darker slate.
-      const granite = mix(mix(color(0x57534c), color(0x7b766c), within), color(0x74695a), warm.mul(0.35))
-      const slate = mix(color(0x3d3833), color(0x514a42), within)
-      // Lichen and weather: blotches a metre across that ignore the joints, and grain within them.
+      // Primary fitted stone in a natural mineral run; roughly one stone in four a darker accent stone.
+      const primaryStone = mix(mix(routePal.stoneDark, routePal.stoneLight, within), routePal.stoneWarm, warm.mul(0.35))
+      const accentStone = mix(routePal.accentDark, routePal.accentLight, within)
+      // Weather blotches a metre across that ignore joints, plus fine mineral grit.
       const blotch = hermite(m.mul(0.7).add(f.mul(0.9)), -0.45, 1)
-      const stone = mix(granite, slate, step(0.74, pat.x)).mul(blotch.mul(0.42).add(0.76)).mul(grit.mul(0.16).add(1)).toVar()
+      const stone = mix(primaryStone, accentStone, step(0.74, pat.x)).mul(blotch.mul(0.42).add(0.76)).mul(grit.mul(0.16).add(1)).toVar()
       // Each stone is worn round at its shoulder: darker toward the joint.
       stone.assign(stone.mul(float(1).sub(pat.y.mul(1 / 0.35).min(1).mul(0.2))))
-      stone.assign(mix(stone, mix(color(0x716d64), color(0x959085), grainTone).mul(grit.mul(0.09).add(1)), pat.w.mul(float(1).sub(pat.y.mul(0.5)))))
-      // Moss works in from the verge across the outer stones, in meadow only.
-      const creep = meadowAmt.mul(hermite(d.add(m.mul(1.3)), edge - 2.4, 1 / 2.2)).mul(hermite(f.add(m.mul(0.5)).add(grit.mul(0.5)), -0.1, 1 / 0.6)).mul(0.55)
-      stone.assign(mix(stone, moss, creep))
-      const jointCol = mix(color(0x1d1b18), moss.mul(0.75), meadowAmt.mul(0.7))
+      stone.assign(mix(stone, mix(routePal.kerbDark, routePal.kerbLight, grainTone).mul(grit.mul(0.09).add(1)), pat.w.mul(float(1).sub(pat.y.mul(0.5)))))
+      // Vegetation/moss works in from the verge on vegetated worlds only (vergeGrowthStrength > 0).
+      const creep = growthAmt.mul(hermite(d.add(m.mul(1.3)), edge - 2.4, 1 / 2.2)).mul(hermite(f.add(m.mul(0.5)).add(grit.mul(0.5)), -0.1, 1 / 0.6)).mul(0.55)
+      stone.assign(mix(stone, moss, creep.clamp(0, 0.85)))
+      const jointCol = mix(routePal.joint, moss.mul(0.75), growthAmt.mul(0.7).clamp(0, 0.85))
       stone.assign(mix(stone, jointCol, hermite(pat.y, 0.4, 2.5).mul(0.9)))
-      const gravel = mix(color(0x4a453c), color(0x756f62), grainTone).mul(grit.mul(0.2).add(1))
-      const vergeCol = mix(gravel, moss, meadowAmt.mul(hermite(m.add(f.mul(0.3)), -0.25, 1 / 0.7)))
+      const gravel = mix(routePal.passDark, routePal.passLight, grainTone).mul(grit.mul(0.2).add(1))
+      const vergeCol = mix(gravel, moss, growthAmt.mul(hermite(m.add(f.mul(0.3)), -0.25, 1 / 0.7)).clamp(0, 0.9))
       outCol.assign(mix(outCol, vergeCol, aux.w.mul(0.8)))
       outCol.assign(mix(outCol, stone, pat.z))
     }
     const passCol = () => {
-      // Crushed granite: two tones of fines with paler pebbles standing out of them.
-      const gravel = mix(color(0x564f42), color(0x7c7462), grainTone).mul(grit.mul(0.2).add(1))
+      const growthAmt = meadowAmt.mul(routeParams.x).clamp(0, 1.25).toVar()
+      // Compacted biome mineral gravel: two tones of fines with lighter pebbles standing out.
+      const gravel = mix(routePal.passDark, routePal.passLight, grainTone).mul(grit.mul(0.2).add(1))
         .add(hermite(grit, 0.25, 4).mul(0.035))
-      // Where traffic has worn through: paler, smoother bedrock with no hard outline.
-      const bedrock = mix(color(0x6d6960), color(0x8d897e), hermite(m, -0.4, 1.25)).mul(grit.mul(0.07).add(1))
+      // Where traffic has worn through: exposed underlying biome bedrock with soft edges.
+      const bedrock = mix(routePal.bedrockDark, routePal.bedrockLight, hermite(m, -0.4, 1.25)).mul(grit.mul(0.07).add(1))
       const surface = mix(gravel, bedrock, pat.x.mul(0.85)).toVar()
       surface.assign(surface.mul(float(1).sub(pat.w.mul(0.3))))
-      // A strip of turf between the ruts, in meadow.
-      const crown = invHermite(d.add(m.mul(0.25)), 0.3, 1 / 0.55).mul(nearTex).mul(meadowAmt).mul(float(1).sub(pat.x))
+      // A strip of turf/moss between the ruts on vegetated worlds.
+      const crown = invHermite(d.add(m.mul(0.25)), 0.3, 1 / 0.55).mul(nearTex).mul(growthAmt).mul(float(1).sub(pat.x))
         .mul(hermite(m.add(f.mul(0.6)).add(grit.mul(0.6)), -0.35, 1 / 0.6))
-      surface.assign(mix(surface, outCol.mul(0.9), crown.mul(0.75)))
-      const soil = mix(outCol, color(0x4b4439), aux.w.mul(0.55).mul(float(1).sub(pat.z)))
+      surface.assign(mix(surface, outCol.mul(0.9), crown.mul(0.75).clamp(0, 0.8)))
+      const soil = mix(outCol, routePal.vergeSoil, aux.w.mul(0.55).mul(float(1).sub(pat.z)))
       const withRoad = mix(soil, surface, pat.z)
       if (leanMobileRoute) {
-        outCol.assign(mix(withRoad, color(0x8a857a), aux.w.mul(0.3)))
+        outCol.assign(mix(withRoad, routePal.vergeCast, aux.w.mul(0.3)))
       } else {
-        // Loose stones, each its own shade, lit from above and shaded at the foot.
+        // Loose shoulder stones, each its own shade.
         const has = step(0.01, pat.y)
-        const stoneCol = mix(color(0x4c483f), color(0x77726a), pat.y).mul(grit.mul(0.1).add(1))
-        // Too far to count stones: the shoulders keep their paler cast.
+        const stoneCol = mix(routePal.cobbleDark, routePal.cobbleLight, pat.y).mul(grit.mul(0.1).add(1))
         const farCast = aux.w.mul(float(1).sub(seen(foot, COBBLE * 0.7))).mul(0.3)
-        outCol.assign(mix(mix(withRoad, color(0x8a857a), farCast), stoneCol, has.mul(hermite(pat.y, 0, 1 / 0.3))))
+        outCol.assign(mix(mix(withRoad, routePal.vergeCast, farCast), stoneCol, has.mul(hermite(pat.y, 0, 1 / 0.3))))
       }
     }
     if (includeDecking) {
@@ -1925,40 +2123,80 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   /* eslint-enable @typescript-eslint/no-explicit-any */
 
   const worldFoot = worldFootprintSq.sqrt().toVar()
+  // A pixel's footprint that stays smooth across the mesh's triangles (#762): the camera's
+  // distance times one pixel's angle, over how squarely the ground meets the view. worldFoot
+  // comes from the position's screen derivatives, which change plane at every triangle edge;
+  // a shader that fades by it at a grazing view prints the 4 m mesh as a faint grid.
+  const smoothFootprint = () => camDist
+    .mul(float(2).div(cameraProjectionMatrix.mul(vec4(0, 1, 0, 0)).y.mul(viewportSize.y)))
+    .div(max(cameraPosition.sub(p).normalize().dot(surfaceNormal).abs(), 0.12))
   const resolved = (frequency: number) => float(1).sub(smoothstep(0.25, 0.75, worldFoot.mul(frequency)))
+  // A stretched grain in the ground plane. Use the same transform for its
+  // position and derivatives so grazing pixels filter across the short axis.
+  const duffCoordinates = (at: GroundNode) => vec3(
+    float(at.x).mul(0.60).add(float(at.z).mul(0.34)), at.y,
+    float(at.z).mul(1.13).sub(float(at.x).mul(0.64)),
+  )
 
   /**
-   * The three close octaves of grain (3.1, 8.7 and 23 to the metre), packed as
-   * `vec2(closeSum, grainMix)` once inside `camDist < 60` so normal, colour, and roughness
-   * share one evaluation without carrying three separate octaves or recomputing the fade.
+   * The close octaves of grain (primary, 8.7 and 23 to the metre; 23/m omitted on lean mobile),
+   * packed as `vec2(closeSum, grainMix)` once inside `camDist < 60` so normal, colour, and roughness
+   * share one evaluation. Sierra also packs a ground colour channel weighted
+   * toward the isotropic octaves, without changing the existing two outputs.
    */
-  const closeGrain = Fn(() => {
-    const out = vec2(0).toVar()
-    If(camDist.lessThan(60).and(uDetail.greaterThan(0)), () => {
-      const r31 = resolved(3.1).toVar()
-      If(r31.greaterThan(0.001), () => {
-        const g0 = mx_noise_float(p.mul(3.1)).mul(r31).toVar()
+  const makeCloseGrain = (withMicro23: boolean, sierra = false): GroundNode => Fn(() => {
+    const out = sierra ? null : vec2(0).toVar()
+    const sierraOut = sierra ? vec3(0).toVar() : null
+    const near = camDist.lessThan(60)
+    const detail = uDetail.greaterThan(0)
+    const primaryFrequency = sierra ? (withMicro23 ? 2.55 : 1.45) : 3.1
+    const sierraPrimary = sierra ? Fn(() => {
+      const dx = duffCoordinates(pDx).toVar(), dy = duffCoordinates(pDy).toVar()
+      const cycles = max(dx.dot(dx), dy.dot(dy)).sqrt().mul(primaryFrequency)
+      return float(1).sub(smoothstep(0.28, 0.78, cycles))
+    })().toVar() : undefined
+    If(sierra ? near : near.and(detail), () => {
+      const primary = sierraPrimary ?? resolved(primaryFrequency).toVar()
+      If(primary.greaterThan(0.001), () => {
+        const g0 = mx_noise_float((sierra ? duffCoordinates(pN) : pN).mul(primaryFrequency)).mul(primary).toVar()
         const sum = g0.mul(0.05).toVar()
         const mixSum = g0.mul(0.5).toVar()
+        // The duff's long axis can still resolve on a grazing pixel while
+        // its short axis is lost. Fade that colour separately; roughness
+        // and the close normal retain their existing filtered signals.
+        const fragments = sierra ? g0.mul(0.19)
+          .mul(float(1).sub(smoothstep(0.095, 0.27, worldFoot))).toVar() : null
         const r87 = resolved(8.7).toVar()
-        If(r87.greaterThan(0.001), () => {
-          const g1 = mx_noise_float(p.mul(8.7)).mul(r87).toVar()
+        const secondary = r87.greaterThan(0.001)
+        If(sierra ? secondary.and(detail) : secondary, () => {
+          const g1 = mx_noise_float(pN.mul(8.7)).mul(r87).toVar()
           sum.addAssign(g1.mul(0.02))
           mixSum.addAssign(g1.mul(0.3))
-          const r23 = resolved(23).toVar()
-          If(r23.greaterThan(0.001), () => {
-            const g2 = mx_noise_float(p.mul(23)).mul(r23).toVar()
-            sum.addAssign(g2.mul(0.008))
-            mixSum.addAssign(g2.mul(0.2))
-          })
+          if (fragments) fragments.addAssign(g1.mul(0.78))
+          if (withMicro23) {
+            const r23 = resolved(23).toVar()
+            If(r23.greaterThan(0.001), () => {
+              const g2 = mx_noise_float(pN.mul(23)).mul(r23).toVar()
+              sum.addAssign(g2.mul(0.008))
+              mixSum.addAssign(g2.mul(0.2))
+              if (fragments) fragments.addAssign(g2.mul(0.28))
+            })
+          }
         })
-        out.assign(vec2(sum, mixSum.mul(invHermite(camDist, 6, 1 / 54))))
+        const fade = invHermite(camDist, 6, 1 / 54)
+        if (sierraOut && fragments) sierraOut.assign(vec3(sum, mixSum.mul(fade), fragments.mul(fade)))
+        else if (out) out.assign(vec2(sum, mixSum.mul(fade)))
       })
     })
-    return out
+    return sierraOut ?? out ?? vec2(0)
   })().toVar()
-  /** The grain as one number about -1 to 1, each octave back at its own size, for colour and roughness. */
-  const grainMix: GroundNode = closeGrain.y
+  const wantLeanMobile = () => resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 3
+  let leanMobile = wantLeanMobile()
+  // Close granite grain (#762) is compiled from High up on desktop and Cinematic+ on mobile;
+  // phones at High and below keep the lighter ground shader (-14.5 KB WGSL on Phone High).
+  const wantGraniteGrain = () => Math.round(qualityLevel.value) >= (resolvedQualityProfile() === 'mobile' ? 4 : 3)
+  let graniteGrainOn = wantGraniteGrain()
+  let curCloseGrain: GroundNode = makeCloseGrain(!leanMobile)
 
   /**
    * Cliff geology (cliffGeology.ts, issue 448), worked out once a pixel and read by colour, roughness and
@@ -1987,18 +2225,22 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return vec3(sheets, joint, variation)
   }, { pos: 'vec3', return: 'vec3' })
   const graniteStructure = () => graniteStructureFn(p)
-  const makeGeologyNodes = (curSnow: GroundNode | null, withAlpine = false, pavedNode: GroundNode = curRoadPad.paved) => {
+  const makeGeologyNodes = (curSnow: GroundNode | null, withAlpine = false, pavedNode: GroundNode = curRoadPad.paved,
+    withTier2 = true, ascentCoverage?: GroundNode) => {
     const bedWidth = withAlpine ? geologyRock.x.mul(mix(1, 1.55, granite)) : geologyRock.x
     const bedPixelOf = () => worldFoot.div(bedWidth).mul(1.3)
     const bed: GroundNode = Fn(() => {
       const out = vec4(0, 0, 0, 0.5).toVar()
       const enabled = uGeology.greaterThan(0.5).and(camDist.lessThan(GEOLOGY_REACH))
       If(enabled, () => {
-        const slope = float(1).sub(surfaceNormal.y)
-        // Ribs are part of the full geology only (tier 2).
-        const ribBand = hermite(slope, RIB_FROM, 1 / (RIB_FULL - RIB_FROM)).mul(geologyDust.y).mul(select(uGeology.greaterThan(1.5), float(1), float(0))).toVar()
-        If(max(cliff, ribBand).greaterThan(0.01), () => {
-          const seen = invHermite(bedPixelOf(), 0.25, 1 / 0.35).mul(invHermite(camDist, GEOLOGY_FADE, 1 / (GEOLOGY_REACH - GEOLOGY_FADE))).toVar()
+        // Ribs are part of the full geology only (tier 2). Compile-time prune on Tier 1 (Mobile High / Desktop Medium).
+        const ribBand = withTier2
+          ? hermite(float(1).sub(surfaceNormal.y), RIB_FROM, 1 / (RIB_FULL - RIB_FROM)).mul(geologyDust.y).mul(select(uGeology.greaterThan(1.5), float(1), float(0))).toVar()
+          : null
+        const maskTest = ribBand ? max(cliff, ribBand).greaterThan(0.01) : cliff.greaterThan(0.01)
+        If(maskTest, () => {
+          const visibleBeds = invHermite(bedPixelOf(), 0.25, 1 / 0.35).mul(invHermite(camDist, GEOLOGY_FADE, 1 / (GEOLOGY_REACH - GEOLOGY_FADE)))
+          const seen = (ascentCoverage ? visibleBeds.mul(float(1).sub(ascentCoverage)) : visibleBeds).toVar()
           If(seen.greaterThan(0.001), () => {
             const height = p.y.add(terrainMidSlow.z).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid)).toVar()
             const weight = float(seen).toVar()
@@ -2013,7 +2255,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const b = b0.add(sin(b0.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).toVar()
             const hard = hardOf(b.floor()).toVar()
             // Hard beds stand out of a gentler slope as ribs; the cliff itself is rock already. Roads and snow stay as they are.
-            let rock: GroundNode = max(cliff, ribBand.mul(hermite(hard, 0.45, 1 / 0.25))).mul(float(1).sub(pavedNode))
+            let rock: GroundNode = (ribBand ? max(cliff, ribBand.mul(hermite(hard, 0.45, 1 / 0.25))) : cliff).mul(float(1).sub(pavedNode))
             if (curSnow) rock = rock.mul(float(1).sub(curSnow))
             out.assign(vec4(b, weight, rock, hard))
           })
@@ -2026,29 +2268,34 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const bedIn = vec4(bed).toVar()
       If(bedIn.y.mul(bedIn.z).greaterThan(0.002), () => {
         const b = bedIn.x, hard = bedIn.w
-        const bedFloor = b.floor().toVar(), through = b.fract().toVar()
-        const edge = min(through, float(1).sub(through)).toVar()
-        const tone = float(hard).toVar(), cast = castOf(bedFloor).toVar()
-        const parting = float(0).toVar(), dust = float(0).toVar()
-        If(uGeology.greaterThan(1.5), () => {
-          const bedPixel = bedPixelOf().toVar()
-          // A bed's tone runs into its neighbour's over a few pixels at their boundary.
-          const into = float(0.5).sub(smoothstep(0.0, max(float(0.035), bedPixel.mul(1.5)), edge).mul(0.5)).toVar()
-          If(into.greaterThan(0.001), () => {
-            const beside = bedFloor.add(through.sub(0.5).sign()).toVar()
-            tone.assign(mix(hard, hardOf(beside), into))
-            cast.assign(mix(cast, castOf(beside), into))
+        const bedFloor = b.floor().toVar()
+        if (withTier2) {
+          const through = b.fract().toVar()
+          const edge = min(through, float(1).sub(through)).toVar()
+          const tone = float(hard).toVar(), cast = castOf(bedFloor).toVar()
+          const parting = float(0).toVar(), dust = float(0).toVar()
+          If(uGeology.greaterThan(1.5), () => {
+            const bedPixel = bedPixelOf().toVar()
+            // A bed's tone runs into its neighbour's over a few pixels at their boundary.
+            const into = float(0.5).sub(smoothstep(0.0, max(float(0.035), bedPixel.mul(1.5)), edge).mul(0.5)).toVar()
+            If(into.greaterThan(0.001), () => {
+              const beside = bedFloor.add(through.sub(0.5).sign()).toVar()
+              tone.assign(mix(hard, hardOf(beside), into))
+              cast.assign(mix(cast, castOf(beside), into))
+            })
+            // A parting is as open as its own number says, and breaks off where the stone has healed.
+            const band = float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge)).toVar()
+            If(band.greaterThan(0.001), () => {
+              const open = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
+              parting.assign(band.mul(open).mul(hermite(fine.add(mid.mul(0.5)), -0.45, 1 / 0.55)))
+            })
+            // Pale dust lies on the top of a bed, least on a hard one and none in a parting.
+            dust.assign(hermite(through, 0.74, 1 / 0.2).mul(float(1).sub(hard.mul(0.5))).mul(float(1).sub(parting)).mul(geologyDust.x).mul(0.5))
           })
-          // A parting is as open as its own number says, and breaks off where the stone has healed.
-          const band = float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge)).toVar()
-          If(band.greaterThan(0.001), () => {
-            const open = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
-            parting.assign(band.mul(open).mul(hermite(fine.add(mid.mul(0.5)), -0.45, 1 / 0.55)))
-          })
-          // Pale dust lies on the top of a bed, least on a hard one and none in a parting.
-          dust.assign(hermite(through, 0.74, 1 / 0.2).mul(float(1).sub(hard.mul(0.5))).mul(float(1).sub(parting)).mul(geologyDust.x).mul(0.5))
-        })
-        out.assign(vec4(tone, cast, parting, dust))
+          out.assign(vec4(tone, cast, parting, dust))
+        } else {
+          out.assign(vec4(hard, castOf(bedFloor), float(0), float(0)))
+        }
       })
       return out
     })().toVar()
@@ -2066,19 +2313,39 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })().toVar()
     return { bed, mark, share, ledge }
   }
-  let curGeo = makeGeologyNodes(null)
-
   let geologyOn = uGeology.value > 0
+  let geoTier2 = uGeology.value > 1.5
+  let curGeo = makeGeologyNodes(null, false, curRoadPad.paved, geoTier2)
+
   let biomeSnow = false
   const snowListeners = new Set<() => void>()
   const groundBiomeListeners = new Set<() => void>()
   let biomeLava = false
   let biomeSeam = false
   let biomeAlpine = false
+  let biomeAscent = false
+  let biomeSierra = false
+  let biomeGranitic = false
+  let biomePbrRocks = pbrRocksActive('alpine')
+  let curAscentGranite: GroundNode | null = null
+  let curPbrAlpine: PbrAlpineSurfaceResult | null = null
+  // Sierra granite's stains, joints and ledges (#762): colour multiplier xyz, relief metres w.
+  let curGraniteFace: GroundNode | null = null
+  // Close granite grain (#762): vec4(height slope across, up, albedo change, drawn), or null where compiled out.
+  let curGraniteGrain: GroundNode | null = null
+  /** Zoned snow on Sierra granite (#762): vec4(cover, ice, scour, drift) from elevationZones.zoneSnow, or null. */
+  let curZoneSnow: GroundNode | null = null
   let biomeRouteLook = false
   let biomeSparkle = false
   let biomeMars = false
+  let biomeKalraith = false
+  let biomeBadlands = false
+  let biomeGlacial = false
   let biomeTrack = false
+  let biomeAccent = false
+  let biomeVolcanicBands = false
+  const wantWetShore = (lava = biomeLava) => wetShoresActive(wetShoresSetting(), lava, waterSeaFrozen.value === true) && params.get('terrain.dry')?.value !== true
+  let biomeWetShore = wantWetShore(false)
 
   /**
    * Photorealistic Mars surface fields (issue 486, `marsRegolith.ts`): compiled ONLY when
@@ -2106,85 +2373,165 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const rippleH = float(0).toVar()
       const crestTone = float(0).toVar()
       If(flatW.greaterThan(0.005).and(camDist.lessThan(MARS_MEGA_REACH)), () => {
-        const along = p.x.mul(MARS_WIND[0]).add(p.z.mul(MARS_WIND[1])).toVar()
-        const across = p.x.mul(MARS_CROSS[0]).add(p.z.mul(MARS_CROSS[1])).toVar()
-        // Medium wind-aligned Transverse Aeolian Ridges (megaripples, ~1.6 m spacing), bifurcating cross-wind.
-        const megaRes = resolved(MARS_MEGA_FREQ).mul(invHermite(camDist, 35, 1 / (MARS_MEGA_REACH - 35))).toVar()
+        const along = pN.x.mul(MARS_WIND[0]).add(pN.z.mul(MARS_WIND[1])).toVar()
+        const across = pN.x.mul(MARS_CROSS[0]).add(pN.z.mul(MARS_CROSS[1])).toVar()
+        // Medium wind-aligned Transverse Aeolian Ridges (megaripples, ~1.7 m spacing), bifurcating cross-wind.
+        const megaRes = resolved(MARS_MEGA_FREQ).mul(invHermite(camDist, 38, 1 / (MARS_MEGA_REACH - 38))).toVar()
         If(megaRes.greaterThan(0.002), () => {
-          const bifurcate = sin(across.mul(0.17).add(warp.mul(3.1))).mul(1.65).add(sin(across.mul(0.07).sub(big.mul(2.4))).mul(2.1))
-          // Natural wind-swept TAR corridors interleaved with smoother gravelly flats (no uniform corduroy wallpaper).
-          const trainMask = hermite(big.mul(0.85).add(mid.mul(0.55)).add(bakedCavity.max(0).mul(0.55)), -0.08, 1 / 0.68).mul(0.92).add(0.08)
-          const megaC = marsAeolianCrest(along.mul(Math.PI * 2 * MARS_MEGA_FREQ).add(warp.mul(6.4)).add(bifurcate))
+          const bifurcate = sin(across.mul(0.15).add(warp.mul(3.4))).mul(1.85).add(sin(across.mul(0.065).sub(big.mul(2.8))).mul(2.35))
+          // Organic TAR dune corridors interleaved with firmer oxidized gravel lag flats (zero uniform corduroy stripes).
+          const corridor = big.mul(0.95).add(mid.mul(0.65)).add(bakedCavity.max(0).mul(0.70))
+          const trainMask = hermite(corridor, 0.02, 1 / 0.62).mul(0.92).add(0.08)
+          const megaC = marsAeolianCrest(along.mul(Math.PI * 2 * MARS_MEGA_FREQ).add(warp.mul(6.8)).add(bifurcate))
           const signed = megaC.sub(0.5).mul(megaRes).mul(trainMask)
           rippleH.addAssign(signed.mul(MARS_MEGA_AMP))
-          crestTone.addAssign(signed.mul(0.78))
+          crestTone.addAssign(signed.mul(0.88))
         })
         // Fine close-up aeolian dust ripples (~0.29 m spacing), slightly angled across micro-basins.
         If(camDist.lessThan(MARS_FINE_REACH), () => {
-          const fineRes = resolved(MARS_FINE_FREQ).mul(invHermite(camDist, 8, 1 / (MARS_FINE_REACH - 8))).toVar()
+          const fineRes = resolved(MARS_FINE_FREQ).mul(invHermite(camDist, 10, 1 / (MARS_FINE_REACH - 10))).toVar()
           If(fineRes.greaterThan(0.002), () => {
             const fineAlong = along.mul(0.96).add(across.mul(0.28))
             const fineC = marsAeolianCrest(fineAlong.mul(Math.PI * 2 * MARS_FINE_FREQ).add(warp.mul(2.1)))
             const signedF = fineC.sub(0.5).mul(fineRes)
             rippleH.addAssign(signedF.mul(MARS_FINE_AMP))
-            crestTone.addAssign(signedF.mul(0.35))
+            crestTone.addAssign(signedF.mul(0.40))
           })
         })
         rippleH.mulAssign(flatW)
         crestTone.mulAssign(flatW)
       })
-      // Dark wind-sorted basaltic sand pockets in sheltered hollows, crater floors, and low basins.
-      const hollowBias = bakedCavity.max(0).mul(1.25).add(invHermite(p.y, 18, 1 / 38).mul(0.28))
-      const sandNoise = hermite(big.mul(0.7).sub(mid.mul(0.45)).add(hollowBias), 0.12, 1 / 0.58)
-      const sandPocket = sandNoise.mul(flatW).mul(0.88).clamp(0, 1)
+      // Dark wind-sorted basaltic sand drifts in sheltered hollows, crater floors, and low basins.
+      const hollowBias = bakedCavity.max(0).mul(1.35).add(invHermite(p.y, 18, 1 / 42).mul(0.32))
+      const sandNoise = hermite(big.mul(0.72).sub(mid.mul(0.48)).add(hollowBias), 0.10, 1 / 0.56)
+      const sandPocket = sandNoise.mul(flatW).mul(0.92).clamp(0, 1)
       // Exposed fractured dark basalt bedrock on steep crater walls, caldera rims, and canyon scarps.
-      const wallMask = max(cliff, curRock.mul(0.85)).mul(notRoad).toVar()
-      const basaltBand = hermite(sin(p.y.mul(0.22).add(big.mul(4.5)).add(mid.mul(1.4))), -0.1, 1 / 0.65)
-      const basaltOutcrop = wallMask.mul(basaltBand.mul(0.65).add(curRock.mul(0.45)).add(0.18)).clamp(0, 1)
+      const wallMask = max(cliff, curRock.mul(0.88)).mul(notRoad).toVar()
+      const basaltBand = hermite(sin(p.y.mul(0.20).add(big.mul(4.2)).add(mid.mul(1.35))), -0.12, 1 / 0.62)
+      const basaltOutcrop = wallMask.mul(basaltBand.mul(0.68).add(curRock.mul(0.48)).add(0.20)).clamp(0, 1)
       out.assign(vec4(rippleH, crestTone, sandPocket, basaltOutcrop))
     })
     return out
   })().toVar()
   let curMarsSignal: GroundNode = vec4(0, 0, 0, 0)
 
-  const wantLeanMobile = () => resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 3
-  let leanMobile = wantLeanMobile()
+  /**
+   * Kalraith coalesced obsidian lava-flow vein mask (`look === 0`, #690): exact periodic TSL mirror
+   * of `kalraithObsidianZone(at.x, at.z, worldSize)`. Terrain hoists this to `vKalraithObs` (Wave 37C),
+   * while `groundColourPair` evaluates it in fragment space from existing `at` so `cave-rock` adds
+   * zero inter-stage `@location` varyings (WebGPU `maxInterStageShaderVariables = 16`).
+   */
+  const evalKalraithObsidian = (at: GroundNode) => Fn(() => {
+    const k = uInvWorldSize.mul(Math.PI * 2)
+    const u = at.x.mul(k).toVar()
+    const v = at.z.mul(k).toVar()
+    const u1 = u.add(sin(v.add(0.6)).mul(0.64)).add(cos(u.mul(2).sub(v).sub(0.5)).mul(0.36)).toVar()
+    const v1 = v.add(cos(u.sub(0.9)).mul(0.64)).add(sin(u.add(v.mul(2)).add(0.7)).mul(0.36)).toVar()
+    const wu = u1.add(sin(v1.mul(2).add(u1).add(0.4)).mul(0.32)).add(cos(u1.mul(3).sub(v1.mul(2)).sub(1.2)).mul(0.14)).toVar()
+    const wv = v1.add(cos(u1.mul(2).sub(v1).sub(0.9)).mul(0.32)).add(sin(u1.mul(2).add(v1.mul(3)).add(0.6)).mul(0.14)).toVar()
+    const rA = float(1).sub(sin(wu.add(wv.mul(2)).add(0.15)).abs())
+    const rB = float(1).sub(sin(wu.mul(2).sub(wv).sub(0.65)).abs())
+    const vA = rA.mul(float(0.84).add(sin(wu.mul(2).sub(wv).add(0.4)).mul(0.16))).toVar()
+    const vB = rB.mul(float(0.84).add(cos(wu.add(wv.mul(2)).sub(0.7)).mul(0.16))).toVar()
+    const trunk = max(vA, vB).toVar()
+    const junction = vA.mul(vB)
+    const rC = float(1).sub(sin(wu.mul(3).add(wv.mul(2)).add(0.85).add(sin(wu.mul(2).sub(wv.mul(3))).mul(0.52))).abs())
+    const corridor = smoothstep(0.26, 0.72, trunk)
+    const trib = smoothstep(0.68, 0.94, rC).mul(float(0.28).add(corridor.mul(0.72)))
+    const splay = sin(wu.mul(5).sub(wv.mul(4)).sub(0.3)).mul(0.55).add(cos(wu.mul(4).add(wv.mul(6)).add(1.1)).mul(0.45))
+    const raw = max(trunk, trib.mul(0.90)).add(junction.mul(0.25)).add(splay.mul(smoothstep(0.32, 0.86, trunk)).mul(0.085))
+    return smoothstep(0.57, 0.75, raw)
+  })()
+  const makeKalraithObsidian = () => evalKalraithObsidian(p).toVarying('vKalraithObs')
+  /** Runtime gate (0 off, 1 Kalraith) so cave-rock-lava shares one pipeline across Volcanic & Obsidian (#690). */
+  const uKalraithObs = uniform(0)
+  let curKalraithObs: GroundNode = float(0)
+
+  /**
+   * Badlands four-province geological mask (`look === 6`, #690): exact periodic TSL mirror of
+   * `badlandsProvinces(p.x, p.z, worldSize)` returning `vec4(painted, alkali, basalt, hoodoo)`,
+   * compiled ONLY when `biomeBadlands` is active.
+   */
+  const makeBadlandsProvinces = () => Fn(() => {
+    const k = uInvWorldSize.mul(Math.PI * 2)
+    const u = p.x.mul(k).toVar()
+    const v = p.z.mul(k).toVar()
+    const wu = u.add(sin(u.sub(v).add(0.5)).mul(0.48)).add(cos(u.mul(2).add(v).sub(1.1)).mul(0.25)).toVar()
+    const wv = v.add(cos(u.add(v).sub(0.8)).mul(0.48)).add(sin(u.sub(v.mul(2)).add(0.6)).mul(0.25)).toVar()
+    const axisA = float(0.5)
+      .add(sin(wu.add(0.2)).mul(0.3))
+      .add(cos(wv.sub(wu).add(1.4)).mul(0.18))
+      .add(sin(wu.mul(2).add(wv)).mul(0.1))
+      .toVar()
+    const axisB = float(0.5)
+      .add(cos(wv.sub(0.6)).mul(0.3))
+      .add(sin(wu.add(wv).sub(0.9)).mul(0.18))
+      .add(cos(wu.sub(wv.mul(2)).add(0.5)).mul(0.1))
+      .toVar()
+    const alkaliRaw = smoothstep(0.5, 0.72, axisA).mul(float(1).sub(smoothstep(0.34, 0.58, axisB))).toVar()
+    const basaltRaw = smoothstep(0.5, 0.72, axisB).mul(float(1).sub(smoothstep(0.34, 0.58, axisA))).toVar()
+    const hoodooRaw = smoothstep(0.48, 0.7, axisA).mul(smoothstep(0.48, 0.7, axisB)).toVar()
+    const paintedRaw = max(float(0.06), float(1).sub(alkaliRaw).sub(basaltRaw).sub(hoodooRaw)).toVar()
+    const invSum = float(1).div(paintedRaw.add(alkaliRaw).add(basaltRaw).add(hoodooRaw))
+    return vec4(paintedRaw.mul(invSum), alkaliRaw.mul(invSum), basaltRaw.mul(invSum), hoodooRaw.mul(invSum))
+  })().toVar()
+  let curBadlandsProv: GroundNode = vec4(1, 0, 0, 0)
   let includeDecking = Math.round(alpineRoadLook.value) === 3
+  let curGlacial: ReturnType<typeof glacialSurface> | null = null
 
   const buildColour = (
     withGeo = geologyOn, withSnow = biomeSnow, withAlpine = biomeAlpine, withRouteLook = biomeRouteLook,
     withMars = biomeMars, isLeanMobile = leanMobile, withDecking = includeDecking, withTrack = biomeTrack,
+    withWetShore = biomeWetShore, withGeoTier2 = geoTier2,
+    withKalraith = biomeKalraith, withBadlands = biomeBadlands,
   ) => {
     const { padSignals, padMask, padShoulder, padCollar, padSeam, roadSignals, rut, guideChannel, paved, legacyPaved, roadAlongWave, slabJoint, ribWave } = curRoadPad
+    const glacial = curGlacial
+    const ascentStone = curAscentGranite
+    const pbrAlpine = curPbrAlpine
+    const sierra = biomeSierra
+    const granitic = biomeGranitic
+    // On zoned ground the snow is painted after the land colour (zoneSnowColour), so the land paints none of its own.
+    const zoneSnowCover = curZoneSnow
+    const shelfSnow = granitic ? (zoneSnowCover ? base.snow.mul(float(1).sub(zSnowOn)) : base.snow) : undefined
+    const sierraCloseGrain = granitic && !pbrAlpine ? curCloseGrain.z : undefined
+    const shadeCover = coverShade
     let col = base.col
     const curZone = withAlpine ? base.zone : float(0)
     const curSnow = withSnow ? base.snow : float(0)
     const meadow = float(1).sub(curZone).mul(float(1).sub(cliff)).toVar()
-    if (withAlpine) {
+    if (withAlpine && !pbrAlpine) {
       const before = col
       col = Fn(() => {
         const baseC = vec3(before).toVar()
         const c = vec3(baseC).toVar()
-        If(granite.greaterThan(0.5).and(cliff.greaterThan(0.05)), () => {
+        const classicRock = ascentStone ? float(1).sub(ascentStone.w) : float(1)
+        If(granite.greaterThan(0.5).and(cliff.greaterThan(0.05)).and(classicRock.greaterThan(0.002)), () => {
           // Broad mineral faces with irregular diagonal joints. Reuse the terrain's existing
           // noise at both scales and leave the snow on the benches and the road surface alone.
           const grain = big.mul(0.62).add(mid.mul(0.38)).toVar()
           const rock = mix(color(0x817b82), color(0xc6baaa), smoothstep(-0.65, 0.65, grain))
           const structure = graniteStructure().toVar()
           const fracture = structure.y.mul(smoothstep(-0.44, 0.30, mid)).mul(invHermite(camDist, 980, 1 / 540))
-          const face = cliff.mul(float(1).sub(curSnow)).mul(float(1).sub(paved)).mul(0.83)
+          const face = cliff.mul(float(1).sub(curSnow)).mul(float(1).sub(paved)).mul(0.83).mul(classicRock)
           c.assign(mix(baseC, rock.mul(float(1).sub(fracture.mul(0.51))), face))
+          If(valleyPilot.greaterThan(0.5), () => {
+            const foothill = invHermite(p.xz.sub(vec2(177, 58)).length(), 90, 1 / 140)
+              .mul(invHermite(p.y, 35, 1 / 65))
+            const mica = smoothstep(-0.35, 0.55, grain).mul(0.13).add(0.09)
+            c.assign(mix(c, c.mul(float(1).add(mica)), foothill.mul(face)))
+          })
         })
         if (!isLeanMobile) {
           const open = meadow.toVar()
           If(alpine.greaterThan(0.5).and(camDist.lessThan(160)).and(open.greaterThan(0.01)), () => {
-            const patch = hermite(mx_noise_float(p.mul(0.021).add(40)), 0.25, 1 / 0.35).toVar()
+            const patch = hermite(mx_noise_float(pN.mul(0.021).add(40)), 0.25, 1 / 0.35).toVar()
             // Skip petal and bloom 3D Simplex noises on ~75% of Alpine meadow pixels outside wildflower patches.
             If(patch.greaterThan(0.001), () => {
-              const petal = hermite(mx_noise_float(p.mul(1.9)), 0.35, 2.5).toVar()
+              const petal = hermite(mx_noise_float(pN.mul(1.9)), 0.35, 2.5).toVar()
               // Skip bloom 3D Simplex noise on ~75% of wildflower patch pixels between petals.
               If(petal.greaterThan(0.001), () => {
-                const bloom = mix(color(0xe8c93a), color(0xb06ad0), hermite(mx_noise_float(p.mul(0.008).add(90)), -0.2, 2.5))
+                const bloom = mix(color(0xe8c93a), color(0xb06ad0), hermite(mx_noise_float(pN.mul(0.008).add(90)), -0.2, 2.5))
                 const nearGround = invHermite(camDist, 30, 1 / 130)
                 c.assign(mix(c, bloom, patch.mul(petal).mul(nearGround).mul(open).mul(0.7)))
               })
@@ -2194,10 +2541,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         return c
       })()
     }
-    if (coverShade) col = coverShade(p, col)
+    if (shadeCover && !glacial) col = shadeCover(p, col)
     // Multiply by mixed tint so col (wildflowers Fn + coverShade puddle lookup) evaluates strictly once.
     if (withSnow) {
-      col = col.mul(mix(vec3(1, 1, 1), vec3(0.76, 0.89, 1.16), curSnowShadowAmt.mul(0.85)))
+      const snowShadowTint = ascentStone ? vec3(0.69, 0.86, 1.20) : vec3(0.76, 0.89, 1.16)
+      col = col.mul(mix(vec3(1, 1, 1), snowShadowTint, curSnowShadowAmt.mul(0.85)))
     }
 
     // Guard road & pad composite shading behind paved/padShoulder > 0.001 so ~92% of off-road
@@ -2225,9 +2573,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         : pAmt.greaterThan(0.001).or(shAmt.greaterThan(0.001))
       If(roadOrLook, () => {
         // Procedural road & pad aggregate base colour: dark slate-basalt composite on Alpine/made roads,
-        // biome-matched compacted mineral earth/sand/ash/regolith on track worlds.
-        const rawPacked = mix(pal.roadDark, pal.roadLight, hermite(mid.add(fine.mul(0.35)), -0.6, 1 / 1.2)).toVar()
-        const baseCol = mix(baseG, mix(baseG.mul(0.8), rawPacked, 0.45), shAmt).toVar()
+        // biome-matched compacted mineral earth/sand/ash/regolith on track worlds (Kalraith volcanic
+        // soil uses darker compacted volcanic earth instead of bright pale tan, #690).
+        const packedGrain = hermite(mid.add(fine.mul(0.45)), -0.6, 1 / 1.2)
+        const rawPacked = (withKalraith
+          ? mix(color(KALRAITH_SOIL_ROAD_COLORS.roadDark), color(KALRAITH_SOIL_ROAD_COLORS.roadLight), packedGrain)
+          : mix(pal.roadDark, pal.roadLight, packedGrain)
+        ).toVar()
+        const baseCol = mix(baseG, mix(baseG.mul(0.82), rawPacked, 0.42), shAmt).toVar()
         c.assign(baseCol)
         If(pAmt.greaterThan(0.001), () => {
           // Compile-time split of made-road (withTrack=false) vs natural-track (withTrack=true) shading.
@@ -2247,23 +2600,28 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               .mul(float(1).sub(padSeam.mul(0.16).mul(roadProfile.y)))
             roadShade = mix(madeDetailed, madePad, padMask)
           } else {
-            // Track worlds: compacted ground with crisp parallel wheel ruts + fine tread variation (zero diamonds).
-            const compactedTrack = mix(baseCol.mul(0.64), rawPacked, 0.62).toVar()
-            const cleatShade = mix(float(0.94), float(1.02), ribWave)
+            // Track worlds: couple compacted track closely to underlying local ground colour so roads
+            // belong organically to soil, rock slopes, sand, and gravel, with subtle wheel ruts (#690).
+            const gravelMix = float(0.42).add(hermite(fine.mul(0.75).add(mid.mul(0.45)), -0.65, 1 / 1.3).mul(0.16))
+            const compactedTrack = mix(baseCol.mul(0.76), rawPacked, gravelMix).toVar()
+            const cleatShade = glacial ? float(0.98) : mix(float(0.94), float(1.02), ribWave)
             const trackWithRuts = mix(compactedTrack, compactedTrack.mul(0.84).mul(cleatShade), rut.mul(0.75).mul(nearRoadFade))
             // Circular pad staging texture on natural/track worlds: compacted mineral aggregate matching the planet.
             const radialGrade = invHermite(padDist, 7.0, 1 / (PAD_SURFACE_RADIUS - 7.0)).mul(0.14).add(0.86)
-            const wornPad = mix(baseCol.mul(0.58), rawPacked, 0.78).mul(radialGrade).mul(float(1).sub(padCollar.mul(0.08)))
+            const wornPad = mix(baseCol.mul(0.66), rawPacked, 0.72).mul(radialGrade).mul(float(1).sub(padCollar.mul(0.08)))
             roadShade = mix(trackWithRuts, wornPad, padMask)
           }
-          c.assign(mix(baseCol, roadShade, withTrack ? pAmt : pAmt.mul(0.94)))
+          const trackBlend = withTrack
+            ? smoothstep(0.06, 0.9, pAmt.add(fine.mul(0.1)).clamp(0, 1))
+            : pAmt.mul(0.94)
+          c.assign(mix(baseCol, roadShade, trackBlend))
         })
         if (withRouteLook) {
           If(lookAmt!.greaterThan(0.001), () => {
             const lFoot = lFootSq!.sqrt().toVar()
             const coloured = lookColour(c, pat!, aux!, lk!, lD!, lM!, lF!, lMeadow!, lZone!, lRib!, lFoot, lNear!, isLeanMobile, withDecking)
-            const aggregate = mix(color(0x564f42), color(0x7c7462), hermite(lF!, -0.5, 1))
-            const join = mix(c, aggregate, invHermite(lD!, edge - 1, 0.5).mul(roadFade).mul(float(1).sub(padMask)))
+            const aggregate = mix(routePal.passDark, routePal.passLight, hermite(lF!, -0.5, 1))
+            const join = mix(c, aggregate, invHermite(lD!, edge - 1, 0.5).mul(roadFade).mul(float(1).sub(padMask)).mul(routeParams.y))
             c.assign(mix(join, coloured, patternStrength))
           })
         }
@@ -2296,7 +2654,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         .add(roadSignals.x)
         .add(paved)
         .add(roadAlongWave.x)
-        .add(shoreWet)
+      // Anchor the shared grain before the natural-ground branch so colour
+      // and the other material outputs can reference it in the same scope.
+      if (sierraCloseGrain) anchorNode = anchorNode.add(sierraCloseGrain)
+      if (withWetShore) anchorNode = anchorNode.add(shoreWet)
       if (withSnow) anchorNode = anchorNode.add(curSnow)
       if (withRouteLook) {
         anchorNode = anchorNode
@@ -2310,12 +2671,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const out: GroundNode = vec3(sharedAnchor, sharedAnchor, sharedAnchor).toVar()
       out.addAssign(dry)
       if (withGeo) {
-        const grainVal = closeGrain.y.toVar()
         const gMark = curGeo.mark.toVar()
-        If(uGeology.greaterThan(1.5), () => {
-          // Grit, sand and soil vary by a tenth or so close up; a road keeps its made surface.
-          out.mulAssign(float(1).add(grainVal.mul(GRAIN_ALBEDO).mul(float(1).sub(paved))))
-        })
+        if (withGeoTier2) {
+          const grainVal = curCloseGrain.y.toVar()
+          If(uGeology.greaterThan(1.5), () => {
+            // Grit, sand and soil vary by a tenth or so close up; a road keeps its made surface.
+            out.mulAssign(float(1).add(grainVal.mul(GRAIN_ALBEDO).mul(float(1).sub(paved))))
+          })
+        }
         const share = float(curGeo.share).toVar()
         If(share.greaterThan(0.002), () => {
           out.assign(Fn((_: unknown[], builder: GroundNode) => {
@@ -2346,58 +2709,240 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         If(uMarsRealism.greaterThan(0.5), () => {
           const ms = curMarsSignal.toVar()
           const notRoad = float(1).sub(paved).mul(float(1).sub(curSnow)).toVar()
+          const slopeM = float(1).sub(surfaceNormal.y).toVar()
           // 1. Directional aeolian ripples: warm sunlit ochre dust crests vs deeper oxidized hematite troughs.
           const ochre = color(MARS_COLORS.ochreCrest)
           const hemTrough = color(MARS_COLORS.hematiteTrough)
-          const crestAmt = ms.y.max(0).mul(0.95).clamp(0, 0.40)
-          const troughAmt = ms.y.negate().max(0).mul(1.05).clamp(0, 0.38)
+          const crestAmt = ms.y.max(0).mul(1.05).clamp(0, 0.44)
+          const troughAmt = ms.y.negate().max(0).mul(1.15).clamp(0, 0.42)
           out.assign(mix(out, ochre, crestAmt))
           out.assign(mix(out, hemTrough, troughAmt))
-          // 2. Wind-sorted dark basaltic sand pockets in crater basins and sheltered hollows.
+          // 2. Wind-sorted dark basaltic sand drifts in crater basins, leeward pockets, and sheltered hollows.
           const basaltSandCol = mix(color(MARS_COLORS.basaltSand), color(MARS_COLORS.charcoalBasalt), fine.mul(0.35).add(0.5).clamp(0, 1))
-          out.assign(mix(out, basaltSandCol, ms.z.mul(0.68)))
-          // 3. Exposed layered sedimentary & fractured dark basaltic bedrock on crater walls & canyon scarps.
+          out.assign(mix(out, basaltSandCol, ms.z.mul(0.74)))
+          // 2b. Weathered basaltic scree and talus aprons transitioning escarpments into dusty plains.
+          const talusBand = hermite(slopeM, 0.11, 1 / 0.14).mul(invHermite(slopeM, 0.28, 1 / 0.18)).mul(notRoad)
+          const screeNoise = hermite(mid.mul(0.65).add(fine.mul(0.55)), -0.15, 1 / 0.75)
+          out.assign(mix(out, basaltSandCol, talusBand.mul(screeNoise).mul(0.46)))
+          // 3. Exposed Gale/Jezero layered sedimentary strata & angular fractured basaltic bedrock on crater walls & scarps.
           const wall = max(cliff, withGeo ? curGeo.bed.z : float(0)).mul(notRoad).toVar()
           If(wall.greaterThan(0.01), () => {
-            const stratPhase = p.y.mul(0.68).add(big.mul(5.8)).add(mid.mul(1.85)).toVar()
-            // Dusty ochre mudstone vs deep oxidized hematite layers.
-            const hemBand = hermite(sin(stratPhase), 0.15, 1 / 0.55)
-            const dustLedge = hermite(sin(stratPhase.mul(0.55).add(1.7)), 0.2, 1 / 0.5)
-            const stratCol = mix(out, color(MARS_COLORS.hematiteBed), hemBand.mul(0.45)).toVar()
-            stratCol.assign(mix(stratCol, color(MARS_COLORS.dustMantle), dustLedge.mul(0.35)))
-            // Thin pale calcium-sulfate / evaporite mineral veins cutting sedimentary cliff bands (anti-aliased).
-            const veinRes = resolved(1.1).toVar()
-            If(veinRes.greaterThan(0.002).and(camDist.lessThan(220)), () => {
-              const veinWave = sin(stratPhase.mul(2.15).add(fine.mul(0.5))).abs()
-              const veinMask = invHermite(veinWave, 0.015, 1 / 0.065).mul(veinRes).mul(hermite(mid, -0.1, 1 / 0.55))
-              stratCol.assign(mix(stratCol, color(MARS_COLORS.sulfateVein), veinMask.mul(0.52)))
+            const bedCoordM = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15)).toVar()
+            const unevenBed = bedCoordM.add(sin(bedCoordM.mul(1.7).add(0.5)).mul(0.28)).toVar()
+            const bedFrac = unevenBed.fract().toVar()
+            const bedEdge = min(bedFrac, float(1).sub(bedFrac)).toVar()
+            // Uneven alternating bands of deep oxidized hematite ironstone, warm ochre mudstone, and dusty shelves.
+            const hemBand = hermite(sin(unevenBed.mul(2.15).add(0.6)), 0.10, 1 / 0.58)
+            const dustLedge = hermite(sin(unevenBed.mul(1.18).add(2.1)), 0.18, 1 / 0.52)
+            const stratCol = mix(out, color(MARS_COLORS.hematiteBed), hemBand.mul(0.52)).toVar()
+            stratCol.assign(mix(stratCol, color(MARS_COLORS.dustMantle), dustLedge.mul(0.38)))
+            // Smoothly anti-aliased pale sandstone / evaporite beds (never 1-pixel stippled lines).
+            const shelfRes = resolved(0.45).mul(invHermite(camDist, 90, 1 / 170)).toVar()
+            If(shelfRes.greaterThan(0.002), () => {
+              const shelfWidth = max(float(0.10), worldFoot.mul(0.35)).toVar()
+              const paleBand = hermite(sin(unevenBed.mul(3.14159).add(0.9)), 0.55, 1 / 0.38).mul(invHermite(bedEdge, 0.04, float(1).div(shelfWidth)))
+              const shelfMask = paleBand.mul(shelfRes).mul(hermite(mid, -0.15, 1 / 0.6))
+              stratCol.assign(mix(stratCol, color(MARS_COLORS.sulfateVein), shelfMask.mul(0.42)))
             })
-            // Fractured charcoal basalt caprock & vertical/diagonal joint cracks.
+            // Crisp undercut bed-parting shadow beneath resistant ledges, smoothly widened by worldFoot.
+            const partRes = resolved(0.48).mul(invHermite(camDist, 75, 1 / 165)).toVar()
+            If(partRes.greaterThan(0.002), () => {
+              const partW = max(float(0.07), worldFoot.mul(0.30)).toVar()
+              const parting = float(1).sub(smoothstep(float(0.015), float(0.015).add(partW), bedEdge)).mul(partRes)
+              stratCol.mulAssign(float(1).sub(parting.mul(0.36)))
+            })
+            // Fractured dark charcoal-basalt caprock & discontinuous blocky joint cleavage on hard beds only.
             const darkBasalt = mix(color(MARS_COLORS.charcoalBasalt), color(MARS_COLORS.basaltSand), fine.mul(0.3).add(0.45).clamp(0, 1))
-            stratCol.assign(mix(stratCol, darkBasalt, ms.w.mul(0.62)))
-            const fracRes = resolved(1.4).toVar()
-            If(fracRes.greaterThan(0.002).and(camDist.lessThan(140)), () => {
-              const crack = invHermite(mx_noise_float(vec3(p.x.mul(1.25), p.y.mul(0.42), p.z.mul(1.25)).add(37)).abs(), 0.02, 1 / 0.09).mul(fracRes)
-              stratCol.mulAssign(float(1).sub(crack.mul(ms.w.mul(0.45).add(0.15))))
+            stratCol.assign(mix(stratCol, darkBasalt, ms.w.mul(0.68)))
+            const jointRes = resolved(0.85).mul(invHermite(camDist, 45, 1 / 85)).toVar()
+            const hardBed = hermite(sin(unevenBed.mul(2.15).add(0.6)), 0.15, 1 / 0.45)
+            If(jointRes.greaterThan(0.002).and(ms.w.greaterThan(0.12)), () => {
+              const warpJ = mid.mul(0.75).add(fine.mul(0.45)).toVar()
+              const jW = max(float(0.11), worldFoot.mul(0.9)).toVar()
+              const u1 = sin(pN.x.mul(0.95).add(pN.z.mul(0.56)).add(warpJ.mul(2.4)).add(unevenBed.floor().mul(1.7))).abs()
+              const u2 = sin(pN.x.mul(-0.48).add(pN.z.mul(0.88)).sub(warpJ.mul(2.1)).add(unevenBed.floor().mul(2.3))).abs()
+              const j1 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jW), u1))
+              const j2 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jW), u2))
+              const jointMask = max(j1, j2.mul(0.65)).mul(jointRes).mul(ms.w).mul(hardBed)
+              stratCol.mulAssign(float(1).sub(jointMask.mul(0.24)))
             })
             out.assign(mix(out, stratCol, wall.clamp(0, 1)))
           })
         })
       }
-      If(shoreWet.greaterThan(0.001), () => {
-        out.assign(Fn((_: unknown[], builder: GroundNode) => {
-          if (useShaderF16(builder)) {
-            enableF16(builder)
-            return terrainShoreWetF16({ col: out, shoreWet })
+      if (withKalraith) {
+        // Kalraith dual-geology (#690): coalesced black obsidian lava-flow veins interwoven through
+        // Volfana's Martian rust soil, with crisp cooled-lava tongues at vein edges and dark
+        // crushed-obsidian slate roads where routes cross veins.
+        const obs = curKalraithObs.toVar()
+        If(obs.greaterThan(0.005), () => {
+          const edgeMask = obs.mul(float(1).sub(obs)).mul(4)
+          const marginTongue = mid.mul(0.15).add(fine.mul(0.08)).mul(edgeMask)
+          const obsCrisp = smoothstep(0.08, 0.86, obs.add(marginTongue)).toVar()
+          const scorchedRim = obsCrisp.mul(float(1).sub(obsCrisp)).mul(4)
+          const shadeT = smoothstep(-0.85, 0.85, big.mul(0.6).add(mid.mul(0.4)).add(fine.mul(0.2))).toVar()
+          const veinCore = smoothstep(0.55, 0.96, obsCrisp)
+          const obsApron = mix(color(KALRAITH_OBSIDIAN_COLORS.groundDark), color(KALRAITH_OBSIDIAN_COLORS.groundLight), shadeT)
+          const obsGround = mix(obsApron, color(KALRAITH_OBSIDIAN_COLORS.rockDark), veinCore.mul(0.42))
+          const obsCliffRaw = mix(color(KALRAITH_OBSIDIAN_COLORS.rockDark), color(KALRAITH_OBSIDIAN_COLORS.rockLight), shadeT)
+          // Deepen sheared vertical obsidian cleavage faces and pick out crisp fracture bands (#690).
+          const facetWave = sin(p.y.mul(0.55).add(big.mul(4.5)).add(mid.mul(2.4))).mul(0.5).add(0.5)
+          const facetBand = smoothstep(0.58, 0.90, facetWave).mul(cliff)
+          const obsCliffDeep = mix(obsCliffRaw, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), cliff.mul(0.38))
+          const obsCliff = mix(obsCliffDeep, color(KALRAITH_OBSIDIAN_COLORS.facetEdge), facetBand.mul(0.50))
+          const obsTerrain = mix(obsGround, obsCliff, max(cliff, base.rockAmount.mul(0.75)))
+          const obsRoadRaw = mix(color(KALRAITH_OBSIDIAN_COLORS.roadDark), color(KALRAITH_OBSIDIAN_COLORS.roadLight), shadeT).toVar()
+          const obsRoad = mix(obsRoadRaw, obsRoadRaw.mul(0.78), rut.mul(0.75).mul(nearRoadFade))
+          const obsRoadBlend = smoothstep(0.06, 0.9, paved.add(fine.mul(0.1)).clamp(0, 1))
+          const obsCol = mix(obsTerrain, obsRoad, obsRoadBlend.mul(0.92))
+          const soilScorched = mix(out, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), scorchedRim.mul(0.32).mul(float(1).sub(paved)))
+          // Keep procedural route-look flagstones/pass readable where routes cross obsidian provinces (#319).
+          const routeKeep = withRouteLook ? float(1).sub(curLookPat.z.mul(uLookOn).mul(0.8)) : float(1)
+          out.assign(mix(soilScorched, obsCol, obsCrisp.mul(0.95).mul(routeKeep)))
+        })
+        // Fire's eruption history (#685): old ash, folded glass at selected vents, young downhill
+        // basalt, laid over the regional ground. Strength 0 by default (terrain.fireHistory).
+        out.assign(applyFireHistory(out, p, cliff, paved, mid, fine))
+      }
+      if (withBadlands) {
+        // Badlands regional geological variety (#690): alkali salt flats, dark basalt caprock, and ribbed
+        // hoodoo strata, harmonizing roads gently with each province so tracks never look pasted on.
+        const bp = curBadlandsProv.toVar()
+        const roadMix = smoothstep(0.06, 0.9, paved.add(fine.mul(0.1)).clamp(0, 1)).toVar()
+        const rutDim = mix(float(1), float(0.84), rut.mul(0.75).mul(nearRoadFade)).toVar()
+        const alkaliAmt = bp.y.mul(float(1).sub(cliff.mul(0.85))).toVar()
+        const routeKeepB = withRouteLook ? float(1).sub(curLookPat.z.mul(uLookOn).mul(0.8)) : float(1)
+        If(alkaliAmt.greaterThan(0.005), () => {
+          const saltMottle = smoothstep(-0.7, 0.7, mid.mul(0.65).add(fine.mul(0.35)))
+          const saltCol = mix(color(BADLANDS_PROVINCE_COLORS.alkaliRim), color(BADLANDS_PROVINCE_COLORS.alkaliFlat), saltMottle)
+          const saltFinal = mix(saltCol, color(BADLANDS_PROVINCE_COLORS.alkaliRoad).mul(rutDim), roadMix.mul(0.78))
+          out.assign(mix(out, saltFinal, alkaliAmt.mul(0.82).mul(routeKeepB)))
+        })
+        const basaltAmt = bp.z.mul(max(cliff, base.rockAmount).mul(0.72).add(0.22)).toVar()
+        If(basaltAmt.greaterThan(0.005), () => {
+          const capTone = smoothstep(-0.75, 0.75, big.mul(0.55).add(mid.mul(0.45)))
+          const basaltCol = mix(color(BADLANDS_PROVINCE_COLORS.basaltDark), color(BADLANDS_PROVINCE_COLORS.basaltLight), capTone)
+          const basaltFinal = mix(basaltCol, color(BADLANDS_PROVINCE_COLORS.basaltRoad).mul(rutDim), roadMix.mul(0.78))
+          out.assign(mix(out, basaltFinal, basaltAmt.clamp(0, 0.88).mul(routeKeepB)))
+        })
+        const hoodooAmt = bp.w.toVar()
+        If(hoodooAmt.greaterThan(0.005), () => {
+          const bandPhase = p.y.mul(0.52).add(big.mul(5.2)).add(mid.mul(1.7))
+          const creamBand = smoothstep(0.15, 0.85, sin(bandPhase).mul(0.5).add(0.5))
+          const roseBand = smoothstep(0.35, 0.9, sin(bandPhase.mul(0.47).add(1.9)).mul(0.5).add(0.5))
+          const sandCol = mix(color(BADLANDS_PROVINCE_COLORS.hoodooOchre), color(BADLANDS_PROVINCE_COLORS.hoodooCream), creamBand.mul(0.65)).toVar()
+          sandCol.assign(mix(sandCol, color(BADLANDS_PROVINCE_COLORS.hoodooRose), roseBand.mul(0.35)))
+          const hoodooFinal = mix(sandCol, color(BADLANDS_PROVINCE_COLORS.hoodooRoad).mul(rutDim), roadMix.mul(0.72))
+          out.assign(mix(out, hoodooFinal, hoodooAmt.mul(cliff.mul(0.55).add(0.35)).clamp(0, 0.82)))
+        })
+      }
+      if (pbrAlpine) {
+        const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
+        If(natural.greaterThan(0.002), () => {
+          const basePbr = pbrAlpine.colour
+          out.assign(mix(out, shadeCover ? shadeCover(p, basePbr) : basePbr, natural))
+          if (zoneSnowCover) {
+            const zs = vec4(zoneSnowCover)
+            If(zs.x.greaterThan(0.001), () => {
+              out.assign(mix(out, zoneSnowColour(zs, surfaceNormal, sunDir, mid, fine), zs.x.mul(natural).mul(zSnowOn)))
+            })
+            if (shelfSnow) {
+              const mottled = smoothstep(-0.48, 0.51, float(big).mul(0.65).add(float(mid).mul(0.35)))
+              const snow = mix(color(0xbfc4c7), color(0xf6f3e9), mottled)
+              out.assign(mix(out, snow, shelfSnow.mul(natural)))
+            }
+          } else if (shelfSnow) {
+            const mottled = smoothstep(-0.48, 0.51, float(big).mul(0.65).add(float(mid).mul(0.35)))
+            const snow = mix(color(0xbfc4c7), color(0xf6f3e9), mottled)
+            out.assign(mix(out, snow, shelfSnow.mul(natural)))
           }
-          return mix(out, pow(max(out, vec3(0)), vec3(WET_POWER)).mul(WET_GAIN), shoreWet)
-        })())
-      })
+        })
+      } else if (sierra && ascentStone) {
+        const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
+        // Build the shared face outside the branch below so the normal can read it too.
+        const face = granitic && curGraniteFace ? vec4(curGraniteFace).toVar() : undefined
+        If(natural.greaterThan(0.002), () => {
+          const sunward = granitic ? smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight) : undefined
+          const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine,
+            worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward, sierraCloseGrain, face,
+            granitic ? clipmap?.canopy : undefined, zTop, zOn)
+          out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
+          if (zoneSnowCover) {
+            // Band colours on gentle ground (#762): forest floor, parkland, talus. Rock faces (stone exposure) and
+            // steep ground keep the land colour; snow lies over all of it below.
+            const gentle = float(1).sub(smoothstep(0.16, 0.42, float(1).sub(vec3(surfaceNormal).y)))
+            const bare = ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.85)) : float(1)
+            const zoneAmount = bare.mul(natural).mul(zTintU).mul(zOn).toVar()
+            // Talus spills over the foot of exposed granite too: only the barest faces keep their stone.
+            const talusAmount = (ascentStone ? float(1).sub(vec4(ascentStone).w.mul(0.2)) : float(1)).mul(natural)
+              .mul(zTintU.mul(0.5).add(0.5)).mul(zTalusU).mul(zOn).toVar()
+            If(max(zoneAmount, talusAmount).greaterThan(0.002), () => {
+              const weights = zoneWeights(p, surfaceNormal, zTop, bakedCavity, big, mid)
+              // Wind scour from the zoned snow (vec4 z), so bare fell-field and scoured snow agree.
+              const windScoured = vec4(zoneSnowCover).z
+              const band = zoneGroundColour(weights, surfaceNormal, bakedCavity, windScoured, mid, fine)
+              // From the montane band up only: the valley floor, its strand and banks keep the land colour.
+              out.assign(mix(out, band, zoneAmount.mul(gentle).mul(vec4(weights).x)))
+              // Talus and scree below the walls, and the stony fell-field of the alpine band (zones.talus 0 skips it).
+              If(talusAmount.greaterThan(0.002), () => {
+                const talus = vec4(zoneTalus(p, cameraPosition, weights, surfaceNormal, bakedCavity, mid, fine, !leanMobile, windScoured,
+                  worldFootprintSq.sqrt()))
+                out.assign(mix(out, talus.xyz, talus.w.mul(talusAmount)))
+              })
+            })
+            const zs = vec4(zoneSnowCover)
+            If(zs.x.greaterThan(0.001), () => {
+              out.assign(mix(out, zoneSnowColour(zs, surfaceNormal, sunDir, mid, fine), zs.x.mul(natural).mul(zSnowOn)))
+            })
+          }
+        })
+      } else if (ascentStone) {
+        const stone = vec4(ascentStone).toVar()
+        If(stone.w.greaterThan(0.002), () => {
+          out.assign(ascentGraniteColour(out, stone))
+        })
+      }
+      if (clipmap?.canopy && !pbrAlpine && !(sierra && ascentStone && granitic)) {
+        // Core dappled forest-floor canopy shade on every forested planet (#762, zero extra
+        // texture bindings: reads atlas channel B). Treeless worlds bake 0 and skip the branch.
+        const can = float(clipmap.canopy).toVar()
+        const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1)
+        const canopyShade = smoothstep(0.08, 0.72, can)
+          .mul(float(1).sub(base.cliff.clamp(0, 1))).mul(natural).toVar()
+        If(canopyShade.greaterThan(0.002), () => {
+          const dapple = smoothstep(0.14, 0.70, float(fine).mul(0.65).add(float(mid).mul(0.35)))
+            .mul(float(1).sub(smoothstep(0.62, 0.92, can)))
+          const litter = smoothstep(0.35, 0.85, can.add(float(fine).mul(0.16)))
+          const deepShade = mix(vec3(0.44, 0.49, 0.42), vec3(0.46, 0.37, 0.27), litter.mul(0.45))
+          const floorTone = mix(deepShade, vec3(0.86, 0.88, 0.78), dapple.mul(0.68))
+          out.assign(mix(out, out.mul(floorTone), canopyShade.mul(0.88)))
+        })
+      }
+      if (withWetShore) {
+        // Sierra's natural bank already darkens toward the water. Keep the
+        // shared wet colour where the underlying pad and road still show.
+        const wetColour = granitic ? shoreWet.mul(max(paved, max(padMask, padShoulder))).toVar() : shoreWet
+        If(wetColour.greaterThan(0.001), () => {
+          out.assign(Fn((_: unknown[], builder: GroundNode) => {
+            if (useShaderF16(builder)) {
+              enableF16(builder)
+              return terrainShoreWetF16({ col: out, shoreWet: wetColour })
+            }
+            return mix(out, pow(max(out, vec3(0)), vec3(WET_POWER)).mul(WET_GAIN), wetColour)
+          })())
+        })
+      }
+      if (glacial) {
+        out.mulAssign(glacial.rockTint).mulAssign(glacial.rockBalance)
+        out.assign(mix(out, glacial.iceColour, glacial.ice))
+        if (shadeCover) out.assign(shadeCover(p, out))
+      }
       return out
     })()
   }
 
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 })
+  if (clipmap) setTerrainSkyHeight(material, clipmap.nativeHeight)
   useAdaptiveRoughEnvironment(material, 0.84)
   const wrapPrePassOutputs = () => {
     material.colorNode = skipInNormalsPrePass(material.colorNode, vec3(0.5))
@@ -2406,7 +2951,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
   material.colorNode = buildColour()
   // The sky's light reaches a hollow less: the baked occlusion, on every level and device. 1 with terrain.cavityAO off.
-  material.aoNode = skipInNormalsPrePass(bakedAo, float(1))
+  const groundAo = skipInNormalsPrePass(bakedAo, float(1))
+  material.aoNode = groundAo
   // Snow takes light a little past the terminator and glows where the sun skims it (issue 430).
   // Compile the custom subsurface lighting model ONLY on snow worlds (Alpine, Ice) on Desktop
   // or Mobile Cinematic/Ultra; snowless worlds and Mobile <= High keep standard PhysicalLightingModel
@@ -2420,27 +2966,42 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       delete (material as unknown as { __miraSubsurface?: unknown }).__miraSubsurface
     }
   }
-  material.customProgramCacheKey = () => `${useSnowSss() ? 'terrain-sss' : 'terrain'}${clipmap?.hasMicro?.() ? ':micro' : ''}`
+  material.customProgramCacheKey = () => `${useSnowSss() ? 'terrain-sss' : 'terrain'}${clipmap?.hasMicro?.() ? ':micro' : ''}${biomeGranitic && biomePbrRocks ? `:pbr${pbrPackVersion('alpine')}` : ''}`
   const stopMicroEnable = clipmap?.onMicroEnable?.(() => { material.needsUpdate = true }) ?? null
   applyLightingModel()
 
-  const shoreGlow = Fn(() => {
+  /**
+   * The lava's glow on the shore: by height over the lava sea, and with the #685 trial's `contact`
+   * (bankGround: height over the nearest lava's own level, weight) the larger of that and the same
+   * profile by the local height times its weight, never their sum. One source for both: the cracks
+   * noise is read once and the pulse applied once (using seam-shifted `pN`, #784). Without `contact`
+   * (no banks drawn) the graph is the shipped one; with the trial off the weight is 0 and the value
+   * is the shipped one. Both are gated and scaled by `glow` as before: banks have sources only on
+   * volcanic worlds, which always have their crater lake (lava.ts lavaPass), so `glow` is 1 wherever
+   * the contact can act.
+   */
+  const makeShoreGlow = (contact: GroundNode | null) => Fn(() => {
     const out = float(0).toVar()
     const h = aboveSea.toVar()
-    If(glow.greaterThan(0.001).and(h.lessThan(3.0)), () => {
+    const hl = contact ? contact.x.toVar() : null
+    const local = contact ? contact.y.greaterThan(0.001).and(hl!.lessThan(3.0)).toVar() : null
+    If(glow.greaterThan(0.001).and(local ? h.lessThan(3.0).or(local) : h.lessThan(3.0)), () => {
       const cracks = float(0).toVar()
-      If(h.lessThan(1.2), () => {
-        cracks.assign(hermite(mx_noise_float(vec3(p.x.mul(0.55), p.z.mul(0.55), time.mul(0.15))).mul(0.5).add(0.5), 0.62, 1 / 0.23))
+      If(local ? h.lessThan(1.2).or(local.and(hl!.lessThan(1.2))) : h.lessThan(1.2), () => {
+        cracks.assign(hermite(mx_noise_float(vec3(pN.x.mul(0.55), pN.z.mul(0.55), time.mul(0.15))).mul(0.5).add(0.5), 0.62, 1 / 0.23))
       })
-      const shoreS = invHermite(h, -1.5, 1 / 4.5).toVar()
-      out.assign(
-        shoreS.mul(shoreS).mul(0.55)
-          .add(invHermite(h, -0.2, 1 / 1.4).mul(cracks).mul(1.4))
-          .mul(sin(time.mul(0.9).add(p.x.mul(0.13)).add(p.z.mul(0.11))).mul(0.12).add(0.95)),
-      )
+      const profile = (x: GroundNode) => {
+        const shoreS = invHermite(x, -1.5, 1 / 4.5).toVar()
+        return shoreS.mul(shoreS).mul(0.55).add(invHermite(x, -0.2, 1 / 1.4).mul(cracks).mul(1.4))
+      }
+      const level: GroundNode = local
+        ? max(select(h.lessThan(3.0), profile(h), float(0)), select(local, profile(hl!).mul(float(contact!.y)), float(0)))
+        : profile(h)
+      out.assign(level.mul(sin(time.mul(0.9).add(pN.x.mul(0.13)).add(pN.z.mul(0.11))).mul(0.12).add(0.95)))
     })
     return out
   })()
+  const shoreGlow = makeShoreGlow(null)
 
   // Skip crater lava-lake distance sqrt and facing dot on all water, ice, and dry worlds (glow == 0),
   // and pre-reject volcanic pixels outside the 2.6 * radius glow reach by squared distance.
@@ -2488,11 +3049,46 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return out
   })()
   let curKerbMarkerEmissive: GroundNode = vec3(0)
-  const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking): GroundNode => {
+  const caveGroundMinimum: GroundNode = Fn(() => {
+    const out = vec3(0).toVar()
+    // Inside a cave the cave's minimum; in the open at night the open ground's, which is kept above it so
+    // a cave always reads darker than outside (#715). Both are on-screen values held through the grade.
+    const within = caveInside(caveAccessAt(positionWorld)).toVar()
+    const { form, floor: openFloor } = outdoorMinimum(normalView)
+    out.assign(mix(openFloor, caveMinimumRadiance.mul(form), within))
+    return out
+  })()
+  // `contact`: the #685 trial contact from the banks (bankGround), (height, weight, gloss), while they are drawn.
+  const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith, contact: GroundNode | null = null): GroundNode => {
     let em: GroundNode = withRouteLook && withDecking ? curKerbMarkerEmissive : vec3(0)
-    if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul(shoreGlow.add(lakeGlow)).mul(glow))
+    if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul((contact ? makeShoreGlow(contact) : shoreGlow).add(lakeGlow)).mul(glow))
     if (withSeam) em = em.add(seam.mul(curVein).mul(0.55))
-    if (withSnow) em = em.add(vec3(0.055 * 0.45, 0.125 * 0.45, 0.25 * 0.45).mul(curSnowShadowAmt))
+    if (withKalraith) {
+      // Glowing crimson-magenta magma fissures strictly inside Kalraith's obsidian glass provinces (#690).
+      const kalraithVein = Fn(() => {
+        const out = float(0).toVar()
+        const obs = curKalraithObs.toVar()
+        If(obs.greaterThan(0.42), () => {
+          const seamOff = big.add(mid.mul(0.12)).abs().toVar()
+          const maskVal = terrainMidSlow.y.toVar()
+          If(seamOff.lessThan(0.015).and(maskVal.greaterThan(-0.2)), () => {
+            const maskH = hermite(maskVal, -0.2, 1 / 0.55)
+            const obsFade = smoothstep(0.42, 0.84, obs)
+            out.assign(invHermite(seamOff, 0, 1 / 0.015).mul(maskH).mul(obsFade).mul(float(1).sub(curRoadPad.paved)))
+          })
+        })
+        return out
+      })()
+      em = em.add(color(KALRAITH_OBSIDIAN_COLORS.seamGlow).mul(kalraithVein).mul(0.52))
+    }
+    if (withSnow) {
+      const snowSky = biomeGranitic ? vec3(0.027, 0.031, 0.036) : vec3(0.055 * 0.45, 0.125 * 0.45, 0.25 * 0.45)
+      em = em.add(snowSky.mul(curSnowShadowAmt))
+    }
+    // Cave floors never go fully black either (#715): where the terrain's own ground runs inside a cave,
+    // the same faint cool minimum as the cave rock, scaled by neither the night level, the depth nor the
+    // ground's colour, and nothing in open air.
+    em = em.add(caveGroundMinimum)
     return em
   }
 
@@ -2509,7 +3105,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const distVis = invHermite(dCam, 6, 1 / 29)
           const amount = lse.mul(grainVisibility).mul(distVis).mul(uResponse).toVar()
           If(amount.greaterThan(0.001), () => {
-            const cellAt = p.mul(45).floor().mul(0.731)
+            const cellAt = pN.mul(45).floor().mul(0.731)
             const sn = mx_noise_float(cellAt.add(0.37)).toVar()
             If(sn.greaterThan(0.42), () => {
               s.assign(hermite(sn, 0.42, 12.5).mul(amount))
@@ -2543,23 +3139,49 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const alpha = r.mul(r)
     return select(uFarRelief.greaterThan(0.5), alpha.mul(alpha).add(kernel).sqrt().sqrt().min(1), r)
   })()
-  const buildRoughness = (shadedNormal: GroundNode, withGeo = geologyOn, withRouteLook = biomeRouteLook, withGlint = biomeSnow || biomeSparkle, withMars = biomeMars, withLava = biomeLava, withSnow = biomeSnow, withTrack = biomeTrack) => {
+  const buildRoughness = (shadedNormal: GroundNode, withGeo = geologyOn, withRouteLook = biomeRouteLook, withGlint = biomeSnow || biomeSparkle, withMars = biomeMars, withLava = biomeLava, withSnow = biomeSnow, withTrack = biomeTrack, withWetShore = biomeWetShore, withGeoTier2 = geoTier2, withKalraith = biomeKalraith, withBadlands = biomeBadlands) => {
     const { rut, guideChannel, paved, legacyPaved } = curRoadPad
     const curRock = base.rockAmount
     const curSnow = withSnow ? base.snow : float(0)
+    const grainMix: GroundNode = curCloseGrain.y
+    const glacial = curGlacial
+    // A lit ice facet is glossier, so the sun's highlight on it turns with the view (#756).
+    const withGlacial = (r: GroundNode) => glacial
+      ? mix(mix(mix(r, glacial.rockRoughness, glacial.rockCoverage), glacial.iceRoughness, glacial.ice), float(0.2), glacial.facet)
+      : r
+    const withIce = (r: GroundNode) => biomeAscent
+      ? mix(r, float(0.34), base.ascentIce.mul(curSnow).mul(float(1).sub(paved)))
+      : r
+    // Bare Sierra granite is matte (#762), with small glacier-polished patches that break up
+    // the sun's highlight. Reuses the 11 m noise; no new taps.
+    const granite = curAscentGranite
+    const pbrAlpine = curPbrAlpine
+    const withAscentIce = (r: GroundNode) => pbrAlpine
+      ? mix(withIce(r), pbrAlpine.roughness, float(1).sub(paved).mul(float(1).sub(curSnow)).clamp(0, 1))
+      : biomeGranitic && granite
+        ? mix(max(withIce(r), mix(withIce(r), float(0.93), vec4(granite).w)), float(0.7),
+            smoothstep(0.55, 0.75, mid).mul(vec4(granite).w).mul(float(1).sub(curSnow)).mul(0.5))
+        : withIce(r)
     // Wet ground is glossy: a sheen by the ground's noise where the band is wet, the same roughness elsewhere.
-    const wetted = (r: GroundNode): GroundNode => Fn((_: unknown[], builder: GroundNode) => {
+    // #762 lake lane: on the Sierra lake's natural bank the full sheen read as plastic up close (phone
+    // lake frames, 23 to 29 degree banks). There it is at most half strength and gone on banks steeper
+    // than about 25 degrees, so the band reads as damp soil and stone (about 0.55 at its wettest).
+    const sheenWet = biomeGranitic
+      ? shoreWet.mul(float(1).sub(smoothstep(0.04, 0.1, float(1).sub(vec3(surfaceNormal).y)))).mul(0.5).toVar()
+      : shoreWet
+    const wetted = (r: GroundNode): GroundNode => !withWetShore ? r : Fn((_: unknown[], builder: GroundNode) => {
       if (useShaderF16(builder)) {
         enableF16(builder)
-        return terrainWettedRoughF16({ rIn: r, midIn: mid, shoreWetIn: shoreWet })
+        return terrainWettedRoughF16({ rIn: r, midIn: mid, shoreWetIn: sheenWet })
       }
-      return mix(r, mid.mul(0.5).add(0.5).clamp().mul(WET_ROUGHNESS[1] - WET_ROUGHNESS[0]).add(WET_ROUGHNESS[0]), shoreWet)
+      return mix(r, mid.mul(0.5).add(0.5).clamp().mul(WET_ROUGHNESS[1] - WET_ROUGHNESS[0]).add(WET_ROUGHNESS[0]), sheenWet)
     })()
     if (!rich) {
       const plain = withTrack
         ? max(float(0.78), float(0.97).sub(cliff.mul(0.1)))
         : max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16)))
-      return steadyHighlight(wetted(plain.sub(gloss)), shadedNormal)
+      const basePlain = withKalraith ? plain.sub(gloss).sub(curKalraithObs.mul(KALRAITH_OBSIDIAN_GLOSS * 0.75)).max(0.14) : plain.sub(gloss)
+      return steadyHighlight(withGlacial(wetted(withAscentIce(basePlain))), shadedNormal)
     }
     const shoreGloss = withLava ? invHermite(aboveSea, 1, 1 / 11).mul(glow).mul(0.12) : float(0)
     const roughPair = (Fn((_: unknown[], builder: GroundNode) => {
@@ -2604,36 +3226,64 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return z
     })()
     const shipped = (withGlint ? mix(mix(plain, zoned, uResponse), float(0.1), curSpark) : mix(plain, zoned, uResponse)).sub(gloss).max(0.08)
-    const glintNode = withGlint ? curSpark : undefined
+    const glintNode = withGlint
+      ? (glacial ? curSpark.mul(float(1).sub(glacial.ice)) : curSpark)
+      : undefined
     const applyMarsRoughness = (rNode: GroundNode): GroundNode => {
-      if (!withMars) return rNode
+      if (!withMars && !withKalraith && !withBadlands) return rNode
       return Fn(() => {
         const r = float(rNode).toVar()
-        If(uMarsRealism.greaterThan(0.5), () => {
-          const ms = curMarsSignal.toVar()
-          const notRoad = float(1).sub(paved).mul(float(1).sub(curSnow))
-          // Dusty ochre regolith stays matte (~0.92), basalt sand pockets drop (~0.78),
-          // and exposed wind-scoured basaltic outcrops glint crisply (~0.58).
-          const regolithR = mix(float(MARS_DUST_ROUGHNESS), float(MARS_SAND_ROUGHNESS), ms.z)
-          const targetR = mix(regolithR, float(MARS_BASALT_ROUGHNESS), ms.w.mul(0.88))
-          const dustBoost = ms.y.max(0).mul(0.04)
-          r.assign(mix(r, targetR.add(dustBoost).clamp(MARS_ROUGHNESS_MIN, MARS_ROUGHNESS_MAX), notRoad))
-        })
+        if (withMars) {
+          If(uMarsRealism.greaterThan(0.5), () => {
+            const ms = curMarsSignal.toVar()
+            const notRoad = float(1).sub(paved).mul(float(1).sub(curSnow))
+            // Dusty ochre regolith stays chalky matte (~0.93..0.96), dark basalt sand drifts drop (~0.76),
+            // and exposed sun-polished dark basaltic outcrops glint crisply (~0.52..0.56).
+            const regolithR = mix(float(MARS_DUST_ROUGHNESS), float(MARS_SAND_ROUGHNESS), ms.z)
+            const targetR = mix(regolithR, float(MARS_BASALT_ROUGHNESS - 0.03), ms.w.mul(0.92))
+            const dustBoost = ms.y.max(0).mul(0.04)
+            r.assign(mix(r, targetR.add(dustBoost).clamp(MARS_ROUGHNESS_MIN, MARS_ROUGHNESS_MAX), notRoad))
+          })
+        }
+        if (withKalraith) {
+          // Volcanic glass sheen strictly in Kalraith's obsidian provinces: steep sheared obsidian
+          // cliff facets polish glossier than flat ash-dusted obsidian plains, and crushed obsidian
+          // road gravel carries subtle worn-glass sheen while Martian rust stays matte (#690).
+          const obs = curKalraithObs.toVar()
+          If(obs.greaterThan(0.005), () => {
+            const notRoad = float(1).sub(paved)
+            const offRoadGloss = float(0.78).add(cliff.mul(0.52)).mul(notRoad)
+            const roadGloss = paved.mul(0.5)
+            const facetGloss = float(KALRAITH_OBSIDIAN_GLOSS).mul(offRoadGloss.add(roadGloss))
+            r.assign(r.sub(obs.mul(facetGloss)).max(0.11))
+          })
+        }
+        if (withBadlands) {
+          // Sunlit salt crust glaze on alkali flats and firmer dark basalt caprock facets (#690).
+          const bp = curBadlandsProv.toVar()
+          const notRoad = float(1).sub(paved)
+          const saltW = bp.y.mul(float(1).sub(cliff.mul(0.85))).mul(notRoad)
+          const basaltW = bp.z.mul(max(cliff, curRock).mul(0.75).add(0.18)).mul(notRoad)
+          r.assign(mix(r, float(BADLANDS_ALKALI_ROUGHNESS), saltW.mul(0.75)))
+          r.assign(mix(r, float(BADLANDS_BASALT_ROUGHNESS), basaltW.clamp(0, 0.85)))
+        }
         return r
       })()
     }
-    if (!withGeo) return steadyHighlight(wetted(applyMarsRoughness(shipped)), shadedNormal, glintNode)
+    if (!withGeo) return steadyHighlight(withGlacial(wetted(withAscentIce(applyMarsRoughness(shipped)))), shadedNormal, glintNode)
     // Cliff geology (issue 448): rock takes its beds' roughness, and close ground its grain's.
     const withGeology = Fn((_: unknown[], builder: GroundNode) => {
       const out = float(shipped).toVar()
       const useF16 = useShaderF16(builder)
       if (useF16) enableF16(builder)
       If(uGeology.greaterThan(0.5), () => {
-        If(uGeology.greaterThan(1.5), () => {
-          let grainStep = grainMix.mul(GRAIN_ROUGHNESS * 0.5).mul(float(1).sub(paved))
-          if (withGlint) grainStep = grainStep.mul(float(1).sub(curSpark.clamp(0, 1)))
-          out.addAssign(grainStep)
-        })
+        if (withGeoTier2) {
+          If(uGeology.greaterThan(1.5), () => {
+            let grainStep = grainMix.mul(GRAIN_ROUGHNESS * 0.5).mul(float(1).sub(paved))
+            if (withGlint) grainStep = grainStep.mul(float(1).sub(curSpark.clamp(0, 1)))
+            out.addAssign(grainStep)
+          })
+        }
         const share = float(curGeo.share).toVar()
         If(share.greaterThan(0.002), () => {
           // Hard beds a little polished, partings and dust rough, patina glossier, the grain breaking it up.
@@ -2653,29 +3303,32 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       return out
     })()
-    return steadyHighlight(wetted(applyMarsRoughness(withGeology)), shadedNormal, glintNode)
+    return steadyHighlight(withGlacial(wetted(withAscentIce(applyMarsRoughness(withGeology)))), shadedNormal, glintNode)
   }
 
-  const buildNormal = (richSurface: boolean, withGeo = geologyOn, withRouteLook = biomeRouteLook, withSparkle = biomeSparkle, withGlint = biomeSnow || biomeSparkle, withMars = biomeMars, withTrack = biomeTrack) => {
+  const buildNormal = (richSurface: boolean, withGeo = geologyOn, withRouteLook = biomeRouteLook, withSparkle = biomeSparkle, withGlint = biomeSnow || biomeSparkle, withMars = biomeMars, withTrack = biomeTrack, isLeanMobile = leanMobile) => {
     const { padMask, padSeam, made, rut, guideChannel, paved, slabJoint, ribWave } = curRoadPad
+    const glacial = curGlacial
+    const ascentStone = curAscentGranite
+    const pbrAlpine = curPbrAlpine
     return Fn(() => {
     const dist = camDist.toVar()
     const height = float(0).toVar()
-    If(dist.lessThan(220), () => {
+    if (!pbrAlpine) If(dist.lessThan(220), () => {
       const fade = invHermite(dist, 40, 1 / 180)
       // Damp natural macro lumpiness on made composite roads and staging pads so they read smooth and graded.
       const smoothRoadMask = (withTrack ? padMask.mul(0.35) : max(made, padMask.mul(0.95))).mul(roadFade)
       const lumpScale = withRouteLook ? float(1).sub(smoothRoadMask.mul(0.72).mul(uLookSmooth)) : float(1).sub(smoothRoadMask.mul(0.72))
       height.assign(mid.mul(0.5).mul(lumpScale).add(fine.mul(0.1).mul(resolved(0.7))).mul(fade))
     })
-    if (richSurface) {
+    if (richSurface && !pbrAlpine) {
       const mid10 = mid.toVar()
       const pavedLocal = paved.toVar()
       If(dist.lessThan(60).and(uDetail.greaterThan(0)), () => {
         // Nest monotonic resolution octaves (3.1 < 8.7 < 23/m) so pixels past ~30 m skip
         // 8.7/m & 23/m smoothsteps + noises and past ~12 m skip 23/m noise.
         // The three octaves are worked out once for the pixel (closeGrain above) and shared with colour and roughness.
-        const close = closeGrain.x.toVar()
+        const close = curCloseGrain.x.toVar()
         const ripple = float(0).toVar()
         if (withSparkle) {
           const curRock = base.rockAmount
@@ -2684,7 +3337,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             // Skip sand ripple sin() + 3D Simplex noise once ripples fall below pixel resolution (~22-60 m).
             const r2 = resolved(2).toVar()
             If(r2.greaterThan(0.001), () => {
-              ripple.assign(sin(p.x.mul(9.2).add(p.z.mul(7.6)).add(mid10.mul(14)).add(mx_noise_float(p.mul(0.35)).mul(5))).mul(0.007).mul(sandy).mul(r2))
+              ripple.assign(sin(pN.x.mul(9.2).add(pN.z.mul(7.6)).add(mid10.mul(14)).add(mx_noise_float(pN.mul(0.35)).mul(5))).mul(0.007).mul(sandy).mul(r2))
             })
           })
         }
@@ -2719,7 +3372,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         height.addAssign((withSparkle ? close.add(ripple).add(roadMicro) : close.add(roadMicro)).mul(closeFade).mul(uDetail))
       })
     }
-    const cliffAmount = cliff.mul(uCliffRelief).toVar()
+    // Granite height supplies the relief on these faces. Keep the original
+    // normal bands in the uncovered surface, with a gradual handoff at its edges.
+    if (!pbrAlpine) {
+    const legacyCliff = ascentStone ? cliff.mul(float(1).sub(ascentStone.w)) : cliff
+    const cliffAmount = legacyCliff.mul(uCliffRelief).toVar()
     const bigN = big.toVar()
     const midN = mid.toVar()
     If(cliffAmount.greaterThan(0.01).and(dist.lessThan(380)), () => {
@@ -2733,11 +3390,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (biomeAlpine) If(granite.greaterThan(0.5), () => { cliffH.mulAssign(graniteStructure().x.mul(0.76)) })
         const rCrag = resolved(0.68).toVar()
         If(rCrag.greaterThan(0.001), () => {
-          cliffH.addAssign(mx_noise_float(vec3(p.x.mul(0.32), p.y.mul(0.68), p.z.mul(0.32)).add(19)).mul(0.32).mul(rCrag))
-          const rGrit = resolved(1.8).toVar()
-          If(rGrit.greaterThan(0.001), () => {
-            cliffH.addAssign(mx_noise_float(p.mul(1.8).add(43)).mul(0.08).mul(rGrit))
-          })
+          cliffH.addAssign(mx_noise_float(vec3(pN.x.mul(0.32), p.y.mul(0.68), pN.z.mul(0.32)).add(19)).mul(0.32).mul(rCrag))
+          if (!isLeanMobile) {
+            const rGrit = resolved(1.8).toVar()
+            If(rGrit.greaterThan(0.001), () => {
+              cliffH.addAssign(mx_noise_float(pN.mul(1.8).add(43)).mul(0.08).mul(rGrit))
+            })
+          }
         })
         height.addAssign(cliffH.mul(cliffAmount).mul(cliffFade).mul(2.4))
       })
@@ -2755,27 +3414,53 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (biomeAlpine) If(granite.greaterThan(0.5), () => { layers.mulAssign(graniteStructure().x.mul(0.90)) })
       height.addAssign(layers.add(crags).mul(cliffAmount).mul(float(1).sub(paved)).mul(share).mul(MACRO_GAIN))
     })
+    }
     if (withMars) {
       If(uMarsRealism.greaterThan(0.5), () => {
         const ms = curMarsSignal.toVar()
         // Sharp-crested wind ripples and megaripples (pre-antialiased in marsSignal.x).
-        height.addAssign(ms.x.mul(2.1))
-        // Crisp vertical/diagonal basalt fracture seams on steep Martian crater walls and canyon scarps.
-        If(ms.w.greaterThan(0.02).and(dist.lessThan(140)), () => {
-          const fracRes = resolved(1.4).mul(invHermite(dist, 45, 1 / 95)).toVar()
-          If(fracRes.greaterThan(0.002), () => {
-            const frac = mx_noise_float(vec3(p.x.mul(1.25), p.y.mul(0.42), p.z.mul(1.25)).add(37)).abs()
-            const seamGroove = invHermite(frac, 0.02, 1 / 0.1).mul(fracRes).mul(ms.w)
-            height.subAssign(seamGroove.mul(0.18))
+        height.addAssign(ms.x.mul(2.35))
+        // Stepped sedimentary terrace ledges & clean anti-aliased conjugate basalt joints on steep crater walls.
+        const wallN = max(cliff, ms.w).toVar()
+        If(wallN.greaterThan(0.02).and(dist.lessThan(180)), () => {
+          const stepRes = resolved(0.48).mul(invHermite(dist, 65, 1 / 115)).toVar()
+          If(stepRes.greaterThan(0.002), () => {
+            const bedCoordN = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15))
+            const unevenN = bedCoordN.add(sin(bedCoordN.mul(1.7).add(0.5)).mul(0.28))
+            const bx = unevenN.fract().mul(2).sub(1)
+            const bx2 = bx.mul(bx)
+            const ledgeNose = float(1).sub(bx2.mul(bx2))
+            height.addAssign(ledgeNose.sub(0.5).mul(0.24).mul(stepRes).mul(wallN))
+          })
+          const jointResN = resolved(0.85).mul(invHermite(dist, 45, 1 / 85)).toVar()
+          If(jointResN.greaterThan(0.002).and(ms.w.greaterThan(0.12)), () => {
+            const bedCoordNJ = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15))
+            const unevenNJ = bedCoordNJ.add(sin(bedCoordNJ.mul(1.7).add(0.5)).mul(0.28)).toVar()
+            const hardBedN = hermite(sin(unevenNJ.mul(2.15).add(0.6)), 0.15, 1 / 0.45)
+            const warpJN = mid.mul(0.75).add(fine.mul(0.45)).toVar()
+            const jWN = max(float(0.11), worldFoot.mul(0.9)).toVar()
+            const u1 = sin(pN.x.mul(0.95).add(pN.z.mul(0.56)).add(warpJN.mul(2.4)).add(unevenNJ.floor().mul(1.7))).abs()
+            const u2 = sin(pN.x.mul(-0.48).add(pN.z.mul(0.88)).sub(warpJN.mul(2.1)).add(unevenNJ.floor().mul(2.3))).abs()
+            const j1 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jWN), u1))
+            const j2 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jWN), u2))
+            const seamGroove = max(j1, j2.mul(0.65)).mul(jointResN).mul(ms.w).mul(hardBedN)
+            height.subAssign(seamGroove.mul(0.11))
           })
         })
       })
     }
     // Cliff geology's ledges (issue 448) tilt the light at their own strength, apart from the grain's: a bed's
     // nose is real metres of relief. Combine uniform-scaled heights before dFdx/dFdy (linearity) to halve derivatives.
-    const totalH = (withGeo
-      ? height.mul(uRelief).add(curGeo.ledge.mul(uGeologyRelief))
-      : height.mul(uRelief)
+    const bedRelief = glacial ? uGeologyRelief.mul(0.38) : uGeologyRelief
+    let terrainHeight: GroundNode = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
+    if (ascentStone) terrainHeight = terrainHeight.add(ascentStone.z.mul(uCliffRelief).mul(uRelief))
+    // Ledge steps and joint grooves on exposed Sierra granite (#762).
+    if (ascentStone && curGraniteFace) {
+      terrainHeight = terrainHeight.add(float(curGraniteFace.w).mul(ascentStone.w).mul(uCliffRelief).mul(uRelief))
+    }
+    const totalH = (glacial
+      ? terrainHeight.mul(float(1).sub(glacial.ice.mul(0.87))).add(glacial.relief)
+      : terrainHeight
     ).toVar()
     const dH = vec2(totalH.dFdx(), totalH.dFdy()).toVar()
     const sx = positionView.dFdx().toVar()
@@ -2784,17 +3469,39 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const out = vec3(0, 1, 0).toVar()
     out.assign(n)
     // Derivatives run unconditionally for uniform 2x2 quad evaluation; skip Mikkelsen cross/normalize on flat/distant ground.
-    If(dH.x.abs().add(dH.y.abs()).greaterThan(1e-6), () => {
+    if (!pbrAlpine) If(dH.x.abs().add(dH.y.abs()).greaterThan(1e-6), () => {
       const r1 = sy.cross(n).toVar()
       const r2 = n.cross(sx)
       const det = sx.dot(r1).toVar()
       const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
       out.assign(det.abs().mul(n).sub(grad).normalize())
     })
+    if (pbrAlpine) {
+      const naturalN = float(1).sub(max(paved, padMask)).clamp(0, 1)
+      const snowDamp = biomeSnow ? float(1).sub(base.snow.mul(0.85)) : float(1)
+      const nW = vec3(surfaceNormal).normalize().toVar()
+      const delta = pbrAlpine.normalDelta.mul(naturalN).mul(snowDamp).mul(uCliffRelief.div(0.35)).toVar()
+      const tangent = delta.sub(nW.mul(nW.dot(delta)))
+      out.assign(out.add(cameraViewMatrix.mul(vec4(tangent, 0)).xyz.mul(0.55)).normalize())
+    }
+    // Close granite grain (#762): the analytic gradient of a smooth height on the face's own axes
+    // leans the normal against it; no screen derivatives. Scaled by the cliff relief setting.
+    if (curGraniteGrain && ascentStone) {
+      const gr = vec4(curGraniteGrain)
+      const nW = vec3(surfaceNormal).normalize().toVar()
+      const sx = nW.x.mul(nW.x), sz = nW.z.mul(nW.z)
+      // The grain's across axis: z for faces looking along x, x otherwise (graniteGrain).
+      const toZ = select(sx.div(max(sx.add(sz), 0.0001)).greaterThan(0.5), float(1), float(0))
+      const acrossDir = vec3(float(1).sub(toZ), 0, toZ)
+      const lean = acrossDir.mul(gr.x).add(vec3(0, 1, 0).mul(gr.y))
+        .mul(vec4(ascentStone).w).mul(uCliffRelief.div(0.35)).toVar()
+      const tangent = lean.sub(nW.mul(nW.dot(lean)))
+      out.assign(out.sub(cameraViewMatrix.mul(vec4(tangent, 0)).xyz).normalize())
+    }
     if (!richSurface || !withGlint) return vec3(out)
-    const glint = curSpark.toVar()
+    const glint = (glacial ? curSpark.mul(float(1).sub(glacial.ice)) : curSpark).toVar()
     If(glint.greaterThan(0), () => {
-      const cellAt = p.mul(45).floor().mul(0.731).toVar()
+      const cellAt = pN.mul(45).floor().mul(0.731).toVar()
       const tilt = vec3(mx_noise_float(cellAt.add(5.1)), mx_noise_float(cellAt.add(11.7)), 0)
       out.assign(out.add(tilt.mul(glint).mul(0.7)).normalize())
     })
@@ -2808,28 +3515,74 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   material.emissiveNode = buildBaseEmissive()
   wrapPrePassOutputs()
   // The lava banks (lavaBanks.ts): laid over the finished colour and roughness, with their light
-  // added to the emissive. Called after every build of those two from the ground up.
+  // added to the emissive. Only compiled onto lava worlds (`biomeLava`): once a player visits a
+  // volcanic world (including the lobby boot world), `banks` latches true, so gating on `biomeLava`
+  // keeps non-lava worlds like Alpine KTX2 PBR free of an unused lava-bank texture binding (#796).
   let banks = false
   const applyBank = () => {
-    const em = buildBaseEmissive()
-    if (!banks) {
-      material.emissiveNode = em
+    // Restore the original graph only when leaving a glazed variant.
+    if (material.aoNode !== groundAo) material.aoNode = groundAo
+    if (!banks || !biomeLava) {
+      if ((biomeAlpine || biomeGlacial) && !biomeLava) {
+        const snow = biomeGlacial ? float(1) : curZoneSnow ? max(base.snow, curZoneSnow.x) : base.snow
+        const clear = float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1)
+        const glaze = Fn(() => {
+          const h = select(frozenSea.greaterThan(0.5), p.y.sub(sea).abs(), float(10000)).toVar()
+          If(frozenBasin.z.greaterThan(0), () => {
+            const delta = p.xz.sub(frozenBasin.xy).toVar()
+            delta.subAssign(round(delta.mul(uInvWorldSize)).mul(uWorldSize))
+            const outside = length(delta).sub(frozenBasin.z).max(0)
+            const spread = smoothstep(16, 55, frozenBasin.z).mul(1.5).add(1)
+            h.assign(min(h, p.y.sub(frozenBasin.w).abs().div(spread).add(outside)))
+          })
+          const reach = float(0.12).add(length(surfaceNormal.xz).mul(1.12)).add(mid.mul(0.16)).max(0.08)
+          return float(1).sub(smoothstep(0, reach, h)).mul(smoothstep(0.67, 0.92, surfaceNormal.y))
+            .mul(snow).mul(clear).mul(float(1).sub(smoothstep(240, 320, camDist))).toVar()
+        })().toVar()
+        material.colorNode = mix(vec3(material.colorNode as GroundNode), vec3(...SHORE_SNOW), glaze)
+        material.roughnessNode = mix(float(material.roughnessNode as GroundNode), float(SHORE_ROUGHNESS), glaze)
+        // The heightfield bake sees the hollow under the lake. Packed snow
+        // at the level of the ice no longer sits at the bottom of that hollow.
+        material.aoNode = skipInNormalsPrePass(mix(bakedAo, float(1), glaze), float(1))
+        // The level ice and the last few centimetres of compressed snow
+        // reflect the same sky. Leave steep rock and the collision slope alone.
+        const up = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz
+        material.normalNode = mix(vec3(shadedNormal), up, glaze.mul(0.94)).normalize()
+      }
+      material.emissiveNode = buildBaseEmissive()
       wrapPrePassOutputs()
       return
     }
-    const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time)
+    // The #685 trial's shore gloss: the sea's (buildRoughness shoreGloss) by height over the local
+    // level instead, only by what it exceeds the sea's, and only where the sea's applies (rich tiers
+    // of a lava world). 0 to 0.12; bankGround never takes roughness below CONTACT_GLOSS_FLOOR with it.
+    const contactGloss = biomeLava && rich
+      ? (h: GroundNode, weight: GroundNode) => max(invHermite(h, 1, 1 / 11).mul(weight).sub(invHermite(aboveSea, 1, 1 / 11)), 0).mul(glow).mul(0.12)
+      : undefined
+    const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time, contactGloss)
     material.colorNode = bank.colour
     material.roughnessNode = bank.roughness
-    material.emissiveNode = em.add(bank.light)
+    material.emissiveNode = buildBaseEmissive(biomeLava, biomeSeam, biomeSnow, biomeRouteLook, includeDecking, biomeKalraith, bank.contact).add(bank.light)
     wrapPrePassOutputs()
   }
   const surfaceKey = () =>
-    (rich ? 1 : 0) | (geologyOn ? 2 : 0) | (banks ? 4 : 0)
+    (rich ? 1 : 0) | (geologyOn ? 2 : 0) | (banks && biomeLava ? 4 : 0)
     | (biomeSnow ? 8 : 0) | (biomeLava ? 16 : 0) | (biomeSeam ? 32 : 0) | (biomeAlpine ? 64 : 0)
     | (biomeRouteLook ? 128 : 0) | (biomeSparkle ? 256 : 0) | (biomeMars ? 512 : 0)
     | (leanMobile ? 1024 : 0) | (includeDecking ? 2048 : 0) | (biomeTrack ? 4096 : 0)
+    | (biomeAccent ? 8192 : 0) | (biomeVolcanicBands ? 16384 : 0)
+    | (biomeWetShore ? 32768 : 0) | (geoTier2 ? 65536 : 0)
+    | (biomeKalraith ? 131072 : 0) | (biomeBadlands ? 262144 : 0) | (biomeGlacial ? 524288 : 0)
+    | (biomeAscent ? 1048576 : 0) | (biomeSierra ? 2097152 : 0) | (biomeGranitic ? 4194304 : 0)
+    | (graniteGrainOn ? 8388608 : 0) | (biomePbrRocks ? 16777216 : 0)
   const snapshot = () => ({
     base,
+    curCloseGrain,
+    curAscentGranite,
+    curPbrAlpine,
+    curGraniteFace,
+    curGraniteGrain,
+    curZoneSnow,
     curRoadPad,
     curVein,
     curSnowShadowAmt,
@@ -2837,10 +3590,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     curLookAux,
     curGeo,
     curMarsSignal,
+    curKalraithObs,
+    curBadlandsProv,
+    curGlacial,
     curKerbMarkerEmissive,
     curSpark,
     colorNode: material.colorNode,
+    aoNode: material.aoNode,
     normalNode: material.normalNode,
+    shadedNormal,
     roughnessNode: material.roughnessNode,
     emissiveNode: material.emissiveNode,
   })
@@ -2850,6 +3608,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const saved = surfaces.get(key)
     if (saved) {
       base = saved.base
+      curCloseGrain = saved.curCloseGrain
+      curAscentGranite = saved.curAscentGranite
+      curPbrAlpine = saved.curPbrAlpine
+      curGraniteFace = saved.curGraniteFace
+      curGraniteGrain = saved.curGraniteGrain
+      curZoneSnow = saved.curZoneSnow
       curRoadPad = saved.curRoadPad
       curVein = saved.curVein
       curSnowShadowAmt = saved.curSnowShadowAmt
@@ -2857,29 +3621,119 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curLookAux = saved.curLookAux
       curGeo = saved.curGeo
       curMarsSignal = saved.curMarsSignal
+      curKalraithObs = saved.curKalraithObs
+      curBadlandsProv = saved.curBadlandsProv
+      curGlacial = saved.curGlacial
       curKerbMarkerEmissive = saved.curKerbMarkerEmissive
       curSpark = saved.curSpark
       material.colorNode = saved.colorNode
+      material.aoNode = saved.aoNode
       material.roughnessNode = saved.roughnessNode
       material.normalNode = saved.normalNode
-      shadedNormal = saved.normalNode
+      shadedNormal = saved.shadedNormal
       material.emissiveNode = saved.emissiveNode
     } else {
-      base = ground(p, surfaceNormal.y, volcanic, false, { alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava })
+      const roadWeather = biomeAscent && biomeSnow
+        ? ascentRoadWeather(p.y, snowLine, surfaceNormal, roadDist, edge, big, mid, fine)
+        : null
+      base = ground(p, surfaceNormal.y, volcanic, false, {
+        alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava,
+        accent: biomeAccent, volcanicBands: biomeVolcanicBands, ascent: biomeAscent,
+        roadWeather: roadWeather ?? undefined,
+      })
+      const usePbrAlpine = biomeGranitic && biomePbrRocks
+      if (usePbrAlpine) void ensureTerrainPbrPackLoaded('alpine')
+      // The wider Sierra primary octave remains available to colour on
+      // tiers that omit close normal detail. Fine octaves keep the tier gate.
+      curCloseGrain = usePbrAlpine ? vec3(0, 0, 0) : makeCloseGrain(!leanMobile, biomeGranitic)
       curRoadPad = makeRoadPadNodes(biomeTrack, biomeRouteLook)
+      const natural = float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1)
+      const bareGround = smoothstep(0, 1, aboveSea).mul(natural)
+      curZoneSnow = null
+      if (biomeGranitic && biomeSnow) {
+        // Where snow truly lies (#762, elevationZones.ts): the zoned line by aspect, shelter and wind, held on gentle
+        // ground and ledges, scoured off crests, with glacial ice in high bowls. Replaces the shelf snow.
+        // A world made before zones (zOn 0), or with zones.snow off, keeps the earlier shelf snow exactly and computes
+        // no zoned snow: the switch is a uniform, so the branch is skipped in uniform control flow.
+        const foot = worldFootprintSq.sqrt()
+        const zoned = Fn(() => {
+          const cover = vec4(0).toVar()
+          If(zSnowOn.greaterThan(0.5), () => {
+            cover.assign(zoneSnow(p, surfaceNormal, zTop, bakedCavity, big, mid, fine, zLine, zSoft, zAspect, zIce, zHold, zScour, zLedge,
+              uGlacialPhases, foot))
+          })
+          return cover
+        })().toVar()
+        const shelves = sierraShelfSnow(p, surfaceNormal, summit, snowLine, big, mid, bakedCavity)
+        curZoneSnow = zoned
+        base = { ...base, snow: mix(base.snow, mix(shelves, vec4(zoned).x, zSnowOn), bareGround).toVar() }
+      }
+      const richGranite = rich && geoTier2 && !leanMobile
+      const graniteWeight = smoothstep(0.24, 0.43, terrainSlope).mul(bareGround).mul(zOn).toVar()
+      if (usePbrAlpine) {
+        const sunward = smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight)
+        curPbrAlpine = pbrAlpineSurface(
+          p, pN, pDx, pDy, surfaceNormal, summit, bakedCavity, big, mid, fine, bareGround, sunward,
+          clipmap?.canopy, zTop, zOn, zTalusU, zTintU, curZoneSnow, richGranite, graniteWeight, inlandP,
+        )
+        curAscentGranite = null
+        curGraniteGrain = null
+        curGraniteFace = null
+      } else {
+        curPbrAlpine = null
+        curAscentGranite = biomeSierra
+          ? sierraStone(pN, uInvWorldSize, terrainSlope, bareGround, base.snow, big, mid, fine, worldFoot, richGranite,
+            biomeGranitic, biomeGranitic ? sierraJointInputs(p, uInvWorldSize, pDx, pDy, surfaceNormal) : undefined)
+          : biomeAscent
+            ? ascentGranite(pN, uInvWorldSize, base.cliff, bareGround, base.snow, big, mid, fine, worldFoot, richGranite)
+            : null
+        curGraniteGrain = biomeGranitic && graniteGrainOn
+          ? graniteGrain(p, surfaceNormal, uGlacialPhases, pDx, pDy).toVar()
+          : null
+        curGraniteFace = biomeGranitic
+          ? graniteFace(p, surfaceNormal, uGlacialPhases, big, mid, smoothFootprint(), richGranite, fine, pDx, pDy,
+            // #762: the close block layer still aliases into a comb on faces turning away from the view.
+            // Off on every tier until it is rebuilt to hold at any angle; it also saves 12 KB of WGSL.
+            false, curGraniteGrain).toVar()
+          : null
+      }
+      const naturalLand = biomeGlacial
+        ? smoothstep(0, 1, aboveSea).mul(float(1).sub(max(curRoadPad.paved, curRoadPad.padShoulder)).clamp(0, 1))
+        : null
+      curGlacial = naturalLand
+        ? glacialSurface(
+          p.xz.mul(uInvWorldSize), uGlacialPhases, surfaceNormal, cameraPosition.sub(p),
+          sunDir, naturalLand, vec2(mid, fine), camDist, leanMobile,
+        )
+        : null
       curVein = biomeSeam ? makeVein(curRoadPad.paved) : float(0)
       const curSnowNode = biomeSnow ? base.snow : null
       curSnowShadowAmt = curSnowNode ? makeSnowShadowAmt(curSnowNode, curRoadPad.paved) : float(0)
-      curLookPat = biomeRouteLook ? makeLookPat(leanMobile, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong) : vec4(0, 0, 0, 0)
-      curLookAux = biomeRouteLook ? makeLookAux(curSnowNode ?? float(0), curLookPat, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong) : vec4(0.8, 0, 0, 0)
-      curGeo = geologyOn ? makeGeologyNodes(curSnowNode, biomeAlpine, curRoadPad.paved) : curGeo
+      curLookPat = biomeRouteLook ? makeLookPat(leanMobile, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather, biomeMars) : vec4(0, 0, 0, 0)
+      curLookAux = biomeRouteLook ? makeLookAux(curSnowNode ?? float(0), curLookPat, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather) : vec4(0.8, 0, 0, 0)
+      const effectiveGeo = geologyOn && !usePbrAlpine
+      curGeo = effectiveGeo ? makeGeologyNodes(curSnowNode, biomeAlpine, curRoadPad.paved, geoTier2, curAscentGranite?.w) : curGeo
       curMarsSignal = biomeMars ? makeMarsSignal(curSnowNode, base.rockAmount, curRoadPad.paved) : vec4(0, 0, 0, 0)
+      // The obsidian mask every Fire layer reads (colour, sheen, fissure glow): the history's glass replaces
+      // the old seedless veins as terrain.fireHistory rises (#685), so nothing of the old pattern is left at 1.
+      curKalraithObs = biomeKalraith ? fireHistoryObsidian(makeKalraithObsidian(), p) : float(0)
+      curBadlandsProv = biomeBadlands ? makeBadlandsProvinces() : vec4(1, 0, 0, 0)
       curKerbMarkerEmissive = biomeRouteLook && includeDecking ? makeKerbMarkerEmissive(curLookAux, biomeAlpine ? base.zone : float(0)) : vec3(0)
       curSpark = (biomeSnow || biomeSparkle) ? makeSpark(curSnowNode ?? float(0), base.rockAmount, curRoadPad.paved) : float(0)
-      material.colorNode = buildColour(geologyOn, biomeSnow, biomeAlpine, biomeRouteLook, biomeMars, leanMobile, includeDecking, biomeTrack)
-      shadedNormal = buildNormal(rich, geologyOn, biomeRouteLook, biomeSparkle, biomeSnow || biomeSparkle, biomeMars, biomeTrack)
+      material.colorNode = buildColour(effectiveGeo, biomeSnow, biomeAlpine, biomeRouteLook, biomeMars, leanMobile, includeDecking, biomeTrack, biomeWetShore, geoTier2, biomeKalraith, biomeBadlands)
+      shadedNormal = buildNormal(rich, effectiveGeo, biomeRouteLook, biomeSparkle, biomeSnow || biomeSparkle, biomeMars, biomeTrack, leanMobile)
       material.normalNode = shadedNormal
-      material.roughnessNode = buildRoughness(shadedNormal, geologyOn, biomeRouteLook, biomeSnow || biomeSparkle, biomeMars, biomeLava, biomeSnow, biomeTrack)
+      material.roughnessNode = buildRoughness(shadedNormal, effectiveGeo, biomeRouteLook, biomeSnow || biomeSparkle, biomeMars, biomeLava, biomeSnow, biomeTrack, biomeWetShore, geoTier2, biomeKalraith, biomeBadlands)
+      if (biomeGranitic) {
+        // At a steep contact both draws evaluate the same granite. Keep the
+        // zoned ground on gentler slopes and preserve roads and pads.
+        const amount = graniteWeight
+        const rock = graniteSurfaceNodes(shadeAt(p), surfaceNormal.y, clipmap?.viewNormal ?? normalView,
+          zTop, zLine, zSnowOn, resolvedQualityProfile() === 'mobile', amount, float(1))
+        material.colorNode = mix(vec3(material.colorNode as GroundNode), rock.colour, amount)
+        material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rock.roughness, amount)
+        material.normalNode = shadedNormal = mix(vec3(shadedNormal), rock.normal, amount).normalize()
+      }
       applyBank()
       surfaces.set(key, snapshot())
     }
@@ -2889,14 +3743,45 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const syncMarsRealism = () => {
     uMarsRealism.value = marsRealismActive(currentLook, terrainMarsRealism.value) ? 1 : 0
   }
+  const stopPbrReady = onPbrRocksReady((packId) => {
+    if (packId === 'alpine' && biomeGranitic && biomePbrRocks) material.needsUpdate = true
+  })
+  const stopPbrState = onTerrainPbrStateChange(() => {
+    const nextPbr = pbrRocksActive('alpine')
+    if (nextPbr !== biomePbrRocks) {
+      biomePbrRocks = nextPbr
+      if (biomeGranitic) {
+        if (nextPbr) void ensureTerrainPbrPackLoaded('alpine')
+        rebuild()
+      }
+    }
+  })
   const stopMaterialSettings = params.onChange((id) => {
     if (id === qualityLevel.def.id || id === qualityProfile.def.id) {
       const nextLean = wantLeanMobile()
-      if (nextLean !== leanMobile) { leanMobile = nextLean; rebuild() }
+      const nextGrain = wantGraniteGrain()
+      // One-way latch on qualityLevel drops (#408): Mobile Cinematic (4) -> High (3) keeps
+      // the compiled shader instead of stalling mid-drive; stepping up (<= 3 -> 4/5) or
+      // switching qualityProfile updates cleanly. Granite grain latches the same way.
+      const profile = id === qualityProfile.def.id
+      const leanMoves = profile ? nextLean !== leanMobile : (!nextLean && leanMobile)
+      const grainMoves = profile ? nextGrain !== graniteGrainOn : (nextGrain && !graniteGrainOn)
+      if (leanMoves || grainMoves) {
+        if (leanMoves) leanMobile = nextLean
+        if (grainMoves) graniteGrainOn = nextGrain
+        rebuild()
+      }
       return
     }
     if (id === volcanicAccentBands.def.id) {
       syncVolcanicAccent()
+      const nextVolcBands = uVolcanicAccentBands.value > 0
+      if (nextVolcBands !== biomeVolcanicBands) { biomeVolcanicBands = nextVolcBands; rebuild() }
+      return
+    }
+    if (id === terrainWetShores.def.id || id === waterSeaFrozen.def.id || id === 'terrain.dry') {
+      const nextWet = wantWetShore()
+      if (nextWet !== biomeWetShore) { biomeWetShore = nextWet; rebuild() }
       return
     }
     if (id === terrainRelief.def.id) { uRelief.value = terrainRelief.value; return }
@@ -2907,7 +3792,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const next = geologyTier(terrainCliffGeology.value, terrainCliffGeologyDetail.value)
       uGeology.value = next
       const wantGeo = next > 0
-      if (wantGeo !== geologyOn) { geologyOn = wantGeo; rebuild() }
+      const wantGeoTier2 = next > 1.5
+      // One-way session latch (#408): uGeology already gates both geology tiers at runtime,
+      // so Auto drops (2 -> 1 -> 0) skip the ALU immediately with zero mid-drive terrain recompile.
+      // Stepping upward (0 -> 1 -> 2) latches and rebuilds cleanly.
+      if ((wantGeo && !geologyOn) || (wantGeoTier2 && !geoTier2)) {
+        if (wantGeo) geologyOn = true
+        if (wantGeoTier2) geoTier2 = true
+        rebuild()
+      }
       return
     }
     if (id === terrainCliffGeologyRelief.def.id) { uGeologyRelief.value = terrainCliffGeologyRelief.value; return }
@@ -2923,7 +3816,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     uMacro.value = m
     uAccent.value = a
     const on = d > 0 || r > 0 || m > 0 || a > 0
-    if (on !== rich) { rich = on; rebuild() }
+    // One-way session latch (#408): rich branches are uniform-gated by uDetail/uResponse/
+    // uMacro/uAccent, so Low -> Minimal drops zero them at runtime without recompiling terrain.
+    if (on && !rich) { rich = true; rebuild() }
   }
   if (clipmap) material.positionNode = clipmap.position
   material.name = 'terrain'
@@ -2936,10 +3831,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     track.value = t > 0 ? 1 : 0
     wear.value = t
   }
-  // A look applies to Alpine's made roads only. One uniform picks it, so a change builds nothing.
+  // Multi-style procedural road looks (#319) apply to every biome wired in PLANET_ROAD_SURFACES
+  // unless the player explicitly forces plain worn tracks (terrain.roadStyle === 2).
   let hasRoutePalette = false
   const applyRoadLook = (allowRebuild = true) => {
-    const look = hasRoutePalette && track.value === 0 ? Math.round(alpineRoadLook.value) : 0
+    const look = hasRoutePalette && (terrainRoadStyle.value as number) !== 2 ? Math.round(alpineRoadLook.value) : 0
     lookOverride.value = look
     uLookOn.value = look > 0 ? 1 : 0
     // The composite's guide-channel ribs stay under the decking's wheel troughs only.
@@ -2969,7 +3865,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     [0.05, 0.35, 0.12, 0.5],  // 1 Desert: dry packed sand/sandstone gravel
     [0.82, 0.85, -0.1, 0.35], // 2 Alpine: weathered basalt-slate composite, zero stripes
     [0.05, 0.35, 0.08, 0.55], // 3 Archipelago: warm compacted earth/coral tracks
-    [0.45, 0.65, -0.26, 0.7], // 4 Ice: wind-packed blue-grey glacier cleats
+    [0.45, 0.65, -0.26, 0],   // 4 Glacial: wind-packed tracks with continuous ruts
     [0.6, 0.7, -0.22, 0.6],   // 5 Obsidian: scoured volcanic glass tracks
     [0.12, 0.4, 0.06, 0.55],  // 6 Badlands: compacted red-clay aggregate
     [0.35, 0.6, 0.08, 0.85],  // 7 Moon: pressed regolith rover treads
@@ -2984,55 +3880,128 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     get coverShade() { return coverShade },
     setSummit(height) {
       summit.value = Math.max(20, height)
+      zTop.value = Math.max(zTop.value, summit.value)
     },
-    setLook(look, lavaSea, lavaLake, snowHeight) {
+    setZoneTop(height) {
+      zOn.value = height > 0 ? 1 : 0
+      if (height > 0) zTop.value = Math.max(20, height)
+    },
+    setGlacialField(phases) {
+      uGlacialPhases.value.set(...phases)
+    },
+    setLook(look, lavaSea, lavaLake, snowHeight, pilot = false, ascent = false, relief = 0) {
+      valleyPilot.value = pilot ? 1 : 0
       currentLook = look
       syncVolcanicAccent()
       syncMarsRealism()
-      const c = paletteFor(look)
+      const nextGlacial = look === LOOK_GLACIAL
+      // Share the Moon's regolith palette, including the response of steep exposed rock.
+      const groundLook = nextGlacial ? 7 : look
+      const original = paletteFor(look)
+      const c = nextGlacial ? paletteFor(groundLook) : original
       for (const k in pal) pal[k as keyof typeof pal].value.setHex(c[k as keyof typeof pal])
+      if (nextGlacial) {
+        pal.shore.value.setHex(original.shore)
+        pal.roadDark.value.setHex(original.roadDark)
+        pal.roadLight.value.setHex(original.roadLight)
+        pal.roadLine.value.setHex(original.roadLine)
+      }
       snowColour.value.setHex(c.snow)
       seam.value.setHex(c.seam)
       hasSeam.value = c.seam ? 1 : 0
       accent.value.setHex(c.accent)
-      paletteTrack = c.track
+      paletteTrack = original.track
       applyRoadStyle()
       accentMode.value.set(c.accent ? 1 : 0, c.accentShore, c.sparkle)
       gloss.value = c.gloss
-      const rock = geologyStyle(look)
-      geologyRock.value.set(rock.bed, rock.tone, rock.parting, rock.cast)
-      geologyDust.value.set(rock.silt, rock.ribs)
+      const rock = geologyStyle(groundLook)
+      if (nextGlacial) {
+        geologyRock.value.set(rock.bed, rock.tone * 0.48, rock.parting * 0.38, rock.cast)
+        geologyDust.value.set(rock.silt * 0.46, rock.ribs * 0.45)
+      } else {
+        geologyRock.value.set(rock.bed, rock.tone, rock.parting, rock.cast)
+        geologyDust.value.set(rock.silt, rock.ribs)
+      }
       const prof = ROAD_PROFILES[look] ?? ROAD_PROFILES[0]
       roadProfile.value.set(prof[0], prof[1], prof[2], prof[3])
       if (lavaSea) pal.shore.value.setHex(0x140a08)
       glow.value = lavaSea || lavaLake ? 1 : 0
-      snowLine.value = snowHeight
+      snowLine.value = nextGlacial ? 1e6 : snowHeight
       applyBlendAndSnow()
       alpine.value = look === LOOK_ALPINE ? 1 : 0
       hasRoutePalette = !!PLANET_ROAD_SURFACES[look]
+      const rPal = roadSurfacePaletteFor(look)
+      routePal.stoneDark.value.setHex(rPal.stoneDark)
+      routePal.stoneLight.value.setHex(rPal.stoneLight)
+      routePal.stoneWarm.value.setHex(rPal.stoneWarm)
+      routePal.accentDark.value.setHex(rPal.accentDark)
+      routePal.accentLight.value.setHex(rPal.accentLight)
+      routePal.kerbDark.value.setHex(rPal.kerbDark)
+      routePal.kerbLight.value.setHex(rPal.kerbLight)
+      routePal.joint.value.setHex(rPal.joint)
+      routePal.passDark.value.setHex(rPal.passDark)
+      routePal.passLight.value.setHex(rPal.passLight)
+      routePal.bedrockDark.value.setHex(rPal.bedrockDark)
+      routePal.bedrockLight.value.setHex(rPal.bedrockLight)
+      routePal.cobbleDark.value.setHex(rPal.cobbleDark)
+      routePal.cobbleLight.value.setHex(rPal.cobbleLight)
+      routePal.vergeSoil.value.setHex(rPal.vergeSoil)
+      routePal.vergeCast.value.setHex(rPal.vergeCast)
+      routePal.vergeGrowthDark.value.setHex(rPal.vergeGrowthDark)
+      routePal.vergeGrowthLight.value.setHex(rPal.vergeGrowthLight)
+      routeRough.value.set(rPal.roughness[0], rPal.roughness[1], rPal.roughness[2], rPal.roughness[3])
+      routeParams.value.set(rPal.vergeGrowthStrength, rPal.passStrength)
       const prevDecking = includeDecking
       applyRoadLook(false)
       const nextLava = lavaSea || lavaLake
       const nextSeam = Boolean(c.seam)
-      const nextSnow = snowHeight < 10000
+      const nextSnow = snowLine.value < 10000
       const nextAlpine = look === LOOK_ALPINE
+      const nextAscent = nextAlpine && ascent
+      const nextGranitic = ascent && relief === 4
+      const nextSierra = nextGranitic || (ascent && relief === 3)
       const nextRouteLook = hasRoutePalette
       const nextSparkle = c.sparkle > 0
       const nextMars = Math.round(look) === LOOK_MARS
+      const nextKalraith = Math.round(look) === LOOK_KALRAITH
+      uKalraithObs.value = nextKalraith ? 1 : 0
+      const nextBadlands = Math.round(look) === LOOK_BADLANDS
       const nextLeanMobile = wantLeanMobile()
+      const nextGraniteGrain = wantGraniteGrain()
       const nextTrack = track.value > 0.5
-      if (nextLava !== biomeLava || nextSeam !== biomeSeam || nextSnow !== biomeSnow || nextAlpine !== biomeAlpine || nextRouteLook !== biomeRouteLook || nextSparkle !== biomeSparkle || nextMars !== biomeMars || nextLeanMobile !== leanMobile || includeDecking !== prevDecking || nextTrack !== biomeTrack) {
+      const nextAccent = Boolean(c.accent)
+      const nextVolcanicBands = uVolcanicAccentBands.value > 0
+      const nextWetShore = wantWetShore(nextLava)
+      if (
+        nextLava !== biomeLava || nextSeam !== biomeSeam || nextSnow !== biomeSnow
+        || nextAlpine !== biomeAlpine || nextAscent !== biomeAscent || nextSierra !== biomeSierra || nextGranitic !== biomeGranitic
+        || nextRouteLook !== biomeRouteLook || nextSparkle !== biomeSparkle
+        || nextMars !== biomeMars || nextLeanMobile !== leanMobile || nextGraniteGrain !== graniteGrainOn || includeDecking !== prevDecking
+        || nextKalraith !== biomeKalraith || nextBadlands !== biomeBadlands || nextGlacial !== biomeGlacial
+        || nextTrack !== biomeTrack || nextAccent !== biomeAccent
+        || nextVolcanicBands !== biomeVolcanicBands || nextWetShore !== biomeWetShore
+      ) {
         const snowChanged = nextSnow !== biomeSnow
         const groundBiomeChanged = snowChanged || nextAlpine !== biomeAlpine || nextLava !== biomeLava
         biomeLava = nextLava
         biomeSeam = nextSeam
         biomeSnow = nextSnow
         biomeAlpine = nextAlpine
+        biomeAscent = nextAscent
+        biomeSierra = nextSierra
+        biomeGranitic = nextGranitic
         biomeRouteLook = nextRouteLook
         biomeSparkle = nextSparkle
         biomeMars = nextMars
+        biomeKalraith = nextKalraith
+        biomeBadlands = nextBadlands
+        biomeGlacial = nextGlacial
         leanMobile = nextLeanMobile
+        graniteGrainOn = nextGraniteGrain
         biomeTrack = nextTrack
+        biomeAccent = nextAccent
+        biomeVolcanicBands = nextVolcanicBands
+        biomeWetShore = nextWetShore
         rebuild()
         if (snowChanged) {
           for (const fn of snowListeners) fn()
@@ -3064,17 +4033,30 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return ground(at, normalY, rockMask, rockOnly).col
     },
     groundColourPair(at, normalY, rockMaskA, rockMaskB, wantRock, wantGround) {
-      const slow = slowNoise(at).toVarying()
+      const atN = shadeAt(at)
+      const slow = slowNoise(atN).toVarying()
       const huge = slow.x
-      const big = mx_noise_float(at.mul(0.012)).toVarying()
-      const mid = mx_noise_float(at.mul(0.09)).toVar()
+      const big = mx_noise_float(atN.mul(0.012)).toVarying()
+      const mid = mx_noise_float(atN.mul(0.09)).toVar()
+      // Evaluate Kalraith obsidian mask in fragment space from existing interpolated `at` on lava
+      // worlds only (0 extra @location vertex varyings so cave-rock stays <= 16 inter-stage outputs;
+      // gated at runtime by uKalraithObs so cave-rock-lava adds zero new pipelines and skips on Obsidian).
+      const kalraithObs = biomeLava
+        ? Fn(() => {
+          const o = float(0).toVar()
+          If(uKalraithObs.greaterThan(0.5), () => {
+            o.assign(evalKalraithObsidian(at))
+          })
+          return o
+        })().toVar()
+        : null
       const slope = float(1).sub(normalY).toVar()
       const grit = float(0).toVar()
       const snow = biomeSnow ? float(0).toVar() : null
       if (biomeSnow) {
         const needSnow = snowLine.lessThan(10000).and(slope.lessThan(0.5))
         If(wantGround.or(needSnow), () => {
-          grit.assign(mx_noise_float(at.mul(0.7)))
+          grit.assign(mx_noise_float(atN.mul(0.7)))
         })
         If(needSnow, () => {
           const sIn = at.y.add(big.mul(22)).add(mid.mul(6)).add(huge.mul(16).add(grit.mul(3)).mul(uBlend)).toVar()
@@ -3084,7 +4066,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
       } else {
         If(wantGround, () => {
-          grit.assign(mx_noise_float(at.mul(0.7)))
+          grit.assign(mx_noise_float(atN.mul(0.7)))
         })
       }
 
@@ -3139,19 +4121,21 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const c = select(isRock, float(1), cliff).toVar()
           const rm = select(isRock, rockMaskA, rockMaskB).toVar()
           const col = select(isRock, rockInit, groundInit).toVar()
+          const rockAmount = float(0).toVar()
           If(rm.greaterThan(0.0001), () => {
             const basalt = mix(pal.darkRockA, pal.darkRockB, smoothstep(-0.8, 0.8, big.mul(0.7).add(mid.mul(0.3))))
             const basaltEdge = rm.add(big.mul(0.4).add(mid.mul(0.3)).mul(uBlend).mul(rm.mul(float(1).sub(rm)).mul(4)))
             const clamped = basaltEdge.mul(float(0.5).add(smoothstep(0.03, 0.2, slope).mul(0.4))).clamp(0, 1)
             col.assign(mix(col, basalt, clamped))
+            rockAmount.assign(clamped)
           })
           If(isRock, () => {
-            const dy = at.y.sub(sea).toVar()
+            const dy = aboveWaterAt(at).toVar()
             If(dy.lessThan(5.0), () => {
               col.assign(mix(col, pal.shore, float(1).sub(smoothstep(0, 5, dy)).mul(0.4)))
             })
           }).Else(() => {
-            const strand = at.y.sub(sea).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
+            const strand = aboveWaterAt(at).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
             If(strand.lessThan(uBlendHi.y), () => {
               col.assign(mix(col, pal.shore, float(1).sub(smoothstep(uBlendParams.z, uBlendHi.y, strand)).mul(0.9)))
             })
@@ -3171,6 +4155,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             })
           }
           if (biomeLava) col.mulAssign(float(1).sub(glow.mul(rm).mul(0.28)))
+          if (kalraithObs) {
+            // Kalraith obsidian province tint on cavern/tunnel ground patches & collars (#690/#662/#696).
+            const obs = kalraithObs.toVar()
+            If(obs.greaterThan(0.005), () => {
+              const shadeT = smoothstep(-0.85, 0.85, big.mul(0.6).add(mid.mul(0.4)))
+              const obsGround = mix(color(KALRAITH_OBSIDIAN_COLORS.groundDark), color(KALRAITH_OBSIDIAN_COLORS.groundLight), shadeT)
+              const obsCliff = mix(color(KALRAITH_OBSIDIAN_COLORS.rockDark), color(KALRAITH_OBSIDIAN_COLORS.rockLight), shadeT)
+              const obsCol = mix(obsGround, obsCliff, max(c, rockAmount.mul(0.75)))
+              col.assign(mix(col, obsCol, obs.mul(0.92)))
+            })
+          }
           if (snow) col.assign(mix(col, snowColour, snow))
           If(isRock, () => { rockOut.assign(col) }).Else(() => { groundOut.assign(col) })
         })
@@ -3185,17 +4180,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // (alpine/snow/lava = 0): exact soil + shore strand + macro warmth/mineralAccent without
       // cliff strata, scree, basalt, alpine tundra, snow, or lava branches (#151).
       return Fn(() => {
-        const slow = slowNoise(at).toVar()
+        const atN = shadeAt(at).toVar()
+        const slow = slowNoise(atN).toVar()
         const huge = slow.x
-        const big = mx_noise_float(at.mul(0.012)).toVar()
-        const mid = mx_noise_float(at.mul(0.09)).toVar()
-        const grit = mx_noise_float(at.mul(0.7)).toVar()
+        const big = mx_noise_float(atN.mul(0.012)).toVar()
+        const mid = mx_noise_float(atN.mul(0.09)).toVar()
+        const grit = mx_noise_float(atN.mul(0.7)).toVar()
         const col: GroundNode = mix(
           pal.groundDark,
           pal.groundLight,
           smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25))),
         ).toVar()
-        const strand = at.y.sub(sea).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
+        const strand = aboveWaterAt(at).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
         If(strand.lessThan(uBlendHi.y), () => {
           col.assign(mix(col, pal.shore, float(1).sub(smoothstep(uBlendParams.z, uBlendHi.y, strand)).mul(0.9)))
         })
@@ -3232,9 +4228,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     setLavaBanks() {
       if (banks) return
       banks = true
+      if (!biomeLava) return
       surfaces.clear()
-      material.colorNode = buildColour()
-      material.roughnessNode = buildRoughness(shadedNormal)
+      const effectiveGeo = geologyOn && !(biomeGranitic && biomePbrRocks)
+      material.colorNode = buildColour(effectiveGeo)
+      material.roughnessNode = buildRoughness(shadedNormal, effectiveGeo)
       applyBank()
       surfaces.set(surfaceKey(), snapshot())
       material.needsUpdate = true
@@ -3242,21 +4240,46 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     setCoverShade(fn) {
       coverShade = fn
       surfaces.clear()
-      material.colorNode = buildColour()
-      material.roughnessNode = buildRoughness(shadedNormal)
+      // A colour-only rebuild would drop the shared granite over the
+      // finished hillside while leaving its normals on the old graph.
+      if (biomeGranitic) { rebuild(); return }
+      const effectiveGeo = geologyOn && !(biomeGranitic && biomePbrRocks)
+      material.colorNode = buildColour(effectiveGeo)
+      material.roughnessNode = buildRoughness(shadedNormal, effectiveGeo)
       applyBank()
       surfaces.set(surfaceKey(), snapshot())
       material.needsUpdate = true
     },
     setLake(x, z, radius, surface) {
+      if (!Number.isFinite(x + z + radius + surface)) return
       lake.value.set(x, z, radius, surface)
       uLakeInvReach.value = radius > 0 ? 1 / (radius * 1.7) : 0
     },
     setSea(level) {
+      if (!Number.isFinite(level)) return
       sea.value = level
     },
+    setInlandWater(bodies, data) {
+      hasSea = !!data && !data.settings.dry && !isLandlocked(data.settings)
+      basins = []
+      if (data) {
+        const ice = Math.fround(alpineIceLine(data))
+        for (const b of [data.lava?.lake, ...(data.lava?.pools ?? [])]) {
+          if (b && Math.fround(b.surface) >= ice) basins.push(new THREE.Vector4(b.x, b.z, b.radius, b.surface))
+        }
+      }
+      const n = Math.min(INLAND_WATER_MAX, bodies.length)
+      for (let i = 0; i < INLAND_WATER_MAX; i++) {
+        const b = bodies[i]
+        ;(inlandWater.array[i] as THREE.Vector4).set(i < n ? b.x : 0, i < n ? b.z : 0, i < n ? b.radius : 0, i < n ? b.surface : -1000)
+      }
+      inlandCount.value = n
+    },
     setSun(dir, daylight) {
+      if (!Number.isFinite(dir.x + dir.y + dir.z + daylight)) return
       if (dir.x === lastSunX && dir.y === lastSunY && dir.z === lastSunZ && daylight === lastDaylight) return
+      const lenSq = dir.x * dir.x + dir.y * dir.y + dir.z * dir.z
+      if (!(lenSq > 1e-12)) return
       lastSunX = dir.x; lastSunY = dir.y; lastSunZ = dir.z; lastDaylight = daylight
       sunDir.value.copy(dir).normalize()
       sunDaylight.value = daylight
@@ -3278,10 +4301,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     },
     dispose() {
       stopMaterialSettings()
+      stopPbrReady()
+      stopPbrState()
       stopRoadStyle()
       stopMicroEnable?.()
       snowListeners.clear()
       groundBiomeListeners.clear()
+      surfaces.clear()
       if (!sharedRoadField) roadField.dispose()
       material.dispose()
     },

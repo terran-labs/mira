@@ -8,6 +8,10 @@ on:
         description: App Store Connect channel
         type: choice
         options: ['Mira Beta', 'Mira']
+      version:
+        description: Optional Mira calendar version (vMAJOR.MINOR.PATCH)
+        type: string
+        default: ''
       upload:
         description: Upload builds to App Store Connect
         type: boolean
@@ -31,6 +35,7 @@ jobs:
       - name: Build disk image
         env:
           SCHEME: ${{ matrix.scheme }}
+          MIRA_VERSION: ${{ github.event.release.tag_name || inputs.version || '' }}
           CERTIFICATE: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
           CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
           DEVELOPER_ID_APPLICATION: ${{ secrets.DEVELOPER_ID_APPLICATION }}
@@ -58,9 +63,26 @@ jobs:
           native/apple/scripts/build-macos-dmg.sh "$SCHEME"
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.scheme }} macOS
+          name: apple-macos-${{ matrix.scheme == 'Mira Beta' && 'beta' || 'prod' }}
           path: ${{ runner.temp }}/products/*.dmg
           if-no-files-found: error
+
+  attach:
+    needs: dmg
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: apple-macos-*
+          path: packages
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" packages/*.dmg --repo "$GITHUB_REPOSITORY" --clobber
 
   credentials:
     if: github.event_name == 'workflow_dispatch' && inputs.upload
@@ -105,6 +127,7 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          MIRA_VERSION: ${{ inputs.version || '' }}
           SCHEME: ${{ inputs.scheme }}
           PLATFORM: ${{ matrix.platform }}
         run: |

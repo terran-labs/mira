@@ -9,6 +9,7 @@ import { chromium, webkit, devices } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { openInTurn } from './lib/card-stack.mjs'
+import { waitForLobby } from './lib/lobbyReady.mjs'
 
 const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5173/'
 const out = 'tests/ui/artifacts/lobby-settings'
@@ -24,7 +25,7 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     const page = await browser.newPage(IPAD[mode] ?? (mode === 'landscape' ? { ...devices['iPhone 14 landscape'], viewport: { width: 844, height: 390 } } : touch ? devices['iPhone 14'] : { viewport: { width: 1440, height: 900 } }))
     const errors = []; page.on('pageerror', (e) => errors.push(e.message))
     await page.goto(`${base}?tap=0&intro=0&room=lobby-settings-${mode}-${Date.now()}`)
-    await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 120000 })
+    await waitForLobby(page)
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
     await page.waitForTimeout(2000)
     await page.evaluate(async () => {
@@ -35,15 +36,42 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     })
     await page.waitForFunction(() => Number(document.documentElement.dataset.gfx) > 0 && document.querySelector('.mira-shell').dataset.uiFrost === 'on')
     const tap = (locator) => touch ? locator.tap() : locator.click()
+    const menu = page.locator('.lobby-menu-button')
+    const compact = await menu.isVisible()
+    const mute = page.locator('.lobby-mute')
+    await mute.waitFor({ state: 'visible' })
+    assert.equal(await mute.getAttribute('aria-label'), 'Mute sound')
+    const muteBox = await mute.boundingBox()
+    assert.ok(muteBox.width >= 44 && muteBox.height >= 44, `${mode}: mute is a 44 px target`)
+    assert.deepEqual(await mute.evaluate(el => {
+      const style = getComputedStyle(el)
+      return [style.backgroundColor, style.borderRadius]
+    }), ['rgba(0, 0, 0, 0)', '50%'])
+    if (compact) {
+      const box = await menu.boundingBox()
+      assert.ok(box.width >= 44 && box.height >= 44, `${mode}: Menu is a 44 px target`)
+      assert.ok(muteBox.y + muteBox.height <= box.y, `${mode}: mute is above the compact Menu`)
+      assert.equal(await page.locator('.lobby-gear').isVisible(), false)
+      await tap(menu)
+    }
 
     // The gear and the version beside it, clear of the planet labels, the buttons and the hint.
     const gear = page.getByRole('button', { name: 'Settings', exact: true })
     await gear.waitFor({ state: 'visible' })
     const gearBox = await gear.boundingBox()
+    if (!compact) {
+      const quickBox = await page.locator('.lobby-quick-controls').boundingBox()
+      const searchBox = await page.locator('.lobby-search').boundingBox()
+      assert.ok(searchBox.width >= 44 && searchBox.height >= 44, `${mode}: search is a 44 px target`)
+      assert.ok(muteBox.y + muteBox.height <= gearBox.y, `${mode}: mute is above Settings`)
+      // Search + Mute sit centered as one quick-controls pair above Settings (#747, #791).
+      assert.ok(Math.abs((quickBox.x + quickBox.width / 2) - (gearBox.x + gearBox.width / 2)) <= 2, `${mode}: quick controls centered over Settings`)
+      assert.ok(quickBox.x >= gearBox.x - 1 && quickBox.x + quickBox.width <= gearBox.x + gearBox.width + 1, `${mode}: quick controls stay inside Settings width`)
+    }
     assert.ok(gearBox.width >= 44 && gearBox.height >= 44, `${mode}: gear is a 44 px target`)
     assert.equal(await page.locator('.galaxy-links [data-goto=settings]').count(), 0, `${mode}: no SETTINGS text button`)
     // Settings above Welcome and Keep Mira (the owner, 20 November 2026), and no Updates button: the version opens it.
-    assert.deepEqual(await page.$$eval('.lobby-gear-dock .lobby-control', (bs) => bs.map((b) => b.textContent.trim())), ['Settings', 'Welcome', 'Keep Mira'], `${mode}: Settings above Welcome and Keep Mira, no Updates button`)
+    assert.deepEqual(await page.$$eval('.lobby-gear-dock .lobby-control:not(.lobby-menu-button)', (bs) => bs.map((b) => b.textContent.trim())), ['Settings', 'Welcome', 'Keep Mira'], `${mode}: Settings above Welcome and Keep Mira, no duplicate Updates button`)
     const keepLook = await page.evaluate(() => {
       const keepBtn = document.querySelector('.lobby-gear-dock .lobby-keep')
       const welcomeIcon = document.querySelector('.lobby-gear-dock .lobby-about .lobby-control-icon')
@@ -83,6 +111,7 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     await tap(gear)
     const panel = page.locator('#lobby-settings')
     await panel.waitFor({ state: 'visible' })
+    await mute.waitFor({ state: 'hidden' })
     assert.equal(await page.locator('dialog.lobby-sheet[open]').count(), 0, `${mode}: no full-screen sheet`)
     assert.ok(await page.evaluate(() => document.activeElement?.closest('#lobby-settings') !== null), `${mode}: focus inside the card`)
     // One glass surface: the card, and nothing inside it.
@@ -204,14 +233,14 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     await page.screenshot({ path: `${out}/${mode}-sound.png` })
     // Mute is the standard switch: role and aria-checked agree with the setting, Space and
     // Enter toggle it, and its label text toggles it too.
-    const mute = sound.getByRole('switch', { name: 'Mute audio' })
+    const muteSwitch = sound.getByRole('switch', { name: 'Mute audio' })
     const muted = () => page.evaluate(() => window.mira.params.get('audio.muted').value)
     const wasMuted = await muted()
-    assert.equal(await mute.getAttribute('aria-checked'), String(wasMuted), `${mode}: mute aria-checked`)
-    await mute.focus(); await page.keyboard.press('Space')
-    assert.equal(await muted(), !wasMuted, `${mode}: Space toggles`); assert.equal(await mute.getAttribute('aria-checked'), String(!wasMuted))
+    assert.equal(await muteSwitch.getAttribute('aria-checked'), String(wasMuted), `${mode}: mute aria-checked`)
+    await muteSwitch.focus(); await page.keyboard.press('Space')
+    assert.equal(await muted(), !wasMuted, `${mode}: Space toggles`); assert.equal(await muteSwitch.getAttribute('aria-checked'), String(!wasMuted))
     await page.keyboard.press('Enter')
-    assert.equal(await muted(), wasMuted, `${mode}: Enter toggles`); assert.equal(await mute.getAttribute('aria-checked'), String(wasMuted))
+    assert.equal(await muted(), wasMuted, `${mode}: Enter toggles`); assert.equal(await muteSwitch.getAttribute('aria-checked'), String(wasMuted))
     if (!touch) { await sound.locator('.wi-row[data-id="audio.muted"] .wi-label').click(); assert.equal(await muted(), !wasMuted, `${mode}: the label toggles`); await page.evaluate((v) => window.mira.params.set('audio.muted', v), wasMuted) }
     assert.ok((await sound.locator('.wi-row[data-id="audio.muted"] .wi-hit').boundingBox()).height >= 44 - .5, `${mode}: the switch is a 44 px target`)
     await page.evaluate((value) => window.mira.params.set('audio.music', value), before)
@@ -298,7 +327,7 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     if (touch) await tap(panel.locator('.lobby-settings-close'))
     else await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('#lobby-settings'))
-    assert.ok(await page.evaluate(() => document.activeElement?.classList.contains('lobby-gear')), `${mode}: focus back on the gear`)
+    assert.ok(await page.evaluate(compact => document.activeElement?.classList.contains(compact ? 'lobby-menu-button' : 'lobby-gear'), compact), `${mode}: focus back on the Settings entry point`)
     if (!touch) {
       // Tab stays inside while open; a click outside closes without reaching the galaxy.
       await gear.click(); await panel.waitFor({ state: 'visible' })
@@ -309,11 +338,26 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
       assert.equal(await page.evaluate(() => document.querySelector('.shell-overlay .lobby-panels')?.hidden ?? true), true, 'desktop: outside click did not open a planet')
     }
     // The version beside the gear opens the Updates sheet.
+    if (compact) await tap(menu)
     await tap(page.locator('[data-lobby-version]'))
     await page.locator('.lobby-sheet-updates .about-updates').waitFor({ state: 'visible', timeout: 10000 })
     await page.keyboard.press('Escape'); await page.locator('.lobby-sheet-updates').waitFor({ state: 'hidden' })
     // Closed, the card is gone from the page.
     assert.equal(await page.locator('.world-inspector.lobby-settings:visible').count(), 0)
+    await mute.waitFor({ state: 'visible' })
+    await tap(mute)
+    assert.equal(await page.evaluate(() => mira.params.get('audio.muted').value), true)
+    assert.equal(await mute.getAttribute('aria-label'), 'Unmute sound')
+    if (mode === 'desktop' || mode === 'phone') {
+      await page.reload()
+      await page.waitForFunction(() => window.mira?.params)
+      assert.equal(await page.evaluate(() => mira.params.get('audio.muted').value), true)
+      await waitForLobby(page)
+      await mute.waitFor({ state: 'visible' })
+      assert.equal(await mute.getAttribute('aria-label'), 'Unmute sound')
+    }
+    await tap(mute)
+    assert.equal(await page.evaluate(() => mira.params.get('audio.muted').value), false)
     assert.deepEqual(errors, [], `${mode}: no page errors`)
     console.log(`${mode}: ok`)
   } finally { await browser.close() }

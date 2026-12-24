@@ -23,7 +23,7 @@ import { terrainSubsurfaceLook, terrainWetShores } from '../../../shared/preview
 
 type N = any // TSL node
 
-const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
+const clamp01 = (x: number) => (Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0)
 const ease = (lo: number, hi: number, x: number) => { const t = clamp01((x - lo) / (hi - lo)); return t * t * (3 - 2 * t) }
 
 // Wet shores -------------------------------------------------------------------------------------
@@ -50,13 +50,14 @@ export function shoreWetness(height: number, noise: number): number {
 }
 /** One channel of the ground's colour at a wetness. */
 export function wetColour(channel: number, wet: number): number {
-  const c = Math.max(0, channel)
+  const c = Number.isFinite(channel) ? Math.max(0, channel) : 0
   return c + (Math.pow(c, WET_POWER) * WET_GAIN - c) * clamp01(wet)
 }
 /** The ground's roughness at a wetness, where the ground's noise is `noise`. */
 export function wetRoughness(roughness: number, wet: number, noise: number): number {
+  const r = Number.isFinite(roughness) ? roughness : 1
   const target = WET_ROUGHNESS[0] + (WET_ROUGHNESS[1] - WET_ROUGHNESS[0]) * clamp01(noise * 0.5 + 0.5)
-  return roughness + (target - roughness) * clamp01(wet)
+  return r + (target - r) * clamp01(wet)
 }
 /** Whether the band is drawn at all: the setting on, a water sea (not lava, not frozen). */
 export const wetShoresActive = (setting: number, lava: boolean, frozen: boolean): boolean => setting > 0.5 && !lava && !frozen

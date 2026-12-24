@@ -18,7 +18,7 @@
  * the hull leaves, the wake's springs let go and the plant rises back upright as they settle.
  *
  * `keelBow` is the plain function, for tests and for anything on the CPU; `keelBowNode` is the
- * same arithmetic for a plant's vertex shader. Both shaders that draw tall sea plants use it
+ * same arithmetic for a plant's vertex shader, weighted by how much a hull covers the plant. Both shaders that draw tall sea plants use it
  * (SeabedLife.ts, BenthicReef.ts). Everything it reads is a uniform: no setting builds a shader.
  */
 import { abs, float, max, min, renderGroup, smoothstep, step, uniform, vec2 } from 'three/tsl'
@@ -76,8 +76,9 @@ export interface KeelBow { aside: number; height: number }
  * never comes in toward the root's axis, never goes below the root and never returns anything not finite.
  */
 export function keelBow(arm: number, aside: number, height: number, clear: number, weight: number, out: KeelBow = { aside: 0, height: 0 }): KeelBow {
-  out.aside = aside; out.height = height
-  if (!(weight > 0) || !Number.isFinite(arm + aside + height + weight) || !(clear < Infinity)) return out
+  out.aside = Number.isFinite(aside) ? aside : 0
+  out.height = Number.isFinite(height) ? height : 0
+  if (!(weight > 0) || !Number.isFinite(arm + aside + height + weight) || !Number.isFinite(clear)) return out
   const k = KEEL_SOFT
   const h = Math.max(k - Math.abs(height - clear), 0) / k
   const capped = Math.max(0, Math.min(height, clear) - h * h * k * 0.25)
@@ -108,11 +109,14 @@ type N = any
  * drawn now: (aside, height). Unchanged with the setting at 0, under no hull, or for a hull
  * below the root. The caller turns `aside` along the way the plant already leans.
  */
-export function keelBowNode(wake: N, footY: N, arm: N, aside: N, height: N): N {
+export function keelBowNode(wake: N, footY: N, arm: N, aside: N, height: N, cover: N = float(1)): N {
   const on = keelUniform.x
   const lean = wake.xy.length()
+  // `cover`: how much of the water over the plant a hull covers (seaWake.ts `wakeCoverNode`). The
+  // wake's push reaches metres past a hull; only a plant a keel is over bows to it (issue 710:
+  // seaweed and plumes lay flat on the sand while a hull was still metres away).
   const weight = smoothstep(KEEL_LEAN_FROM, KEEL_LEAN_FULL, lean).mul(on)
-    .mul(step(footY, wake.z))
+    .mul(step(footY, wake.z)).mul(cover)
   const clear = max(float(KEEL_FLOOR), wake.z.sub(max(wake.w, 0)).sub(keelUniform.y).sub(footY))
   const h = max(float(KEEL_SOFT).sub(abs(height.sub(clear))), 0).div(KEEL_SOFT)
   const capped = max(min(height, clear).sub(h.mul(h).mul(KEEL_SOFT * 0.25)), 0)

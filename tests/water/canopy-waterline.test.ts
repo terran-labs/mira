@@ -17,12 +17,18 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
 import { vehicleShading } from '../../src/core/quality'
+import { RideVehicleLook } from '../../src/vehicles/effects/rideVisibility'
+import { RibbonBatch } from '../../src/vehicles/effects/RibbonBatch'
+import { tyreMarkAlpha } from '../../src/vehicles/effects/sprites'
 import { applyShowroom, setRole } from '../../src/vehicles/skins/showroom'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { AcrossSurface, BELOW_WATER_SHIFT } from '../../src/world/water/acrossSurface'
+import { buildWaterLevelMap, clearWaterLevelMap } from '../../src/world/weather/waterLevelMap'
+import { localSurfaceAt } from '../../src/world/water/localSurface'
+import { COLUMN_SCATTER, groundSeenThroughWater, sightNumbers, waterSight } from '../../src/world/water/sight'
 import { attachFollowingWaterHalf, beyondSurface, isWaterHalfMaterial, resetWaterSplitSurface, setWaterSplitSurface, syncWaterHalves, weighWaterHalf } from '../../src/world/water/sideOfSurface'
 
-afterEach(() => { params.set(vehicleShading.def.id, 3); resetWaterSplitSurface() })
+afterEach(() => { params.set(vehicleShading.def.id, 3); resetWaterSplitSurface(); clearWaterLevelMap() })
 
 const std = (name: string, extra: Partial<Pick<T.MeshStandardMaterial, 'transparent' | 'opacity' | 'depthWrite' | 'side'>> = {}) => { const m = new T.MeshStandardMaterial({ color: 0x336699 }); Object.assign(m, extra); m.name = name; return m }
 /** A vehicle with a body, a canopy (role canopy, opaque source as the buggy's is) and a see-through hovercraft-style dome. */
@@ -88,6 +94,74 @@ describe('vehicle canopies split at the waterline per pixel', () => {
       syncWaterHalves(1.5)
       expect(beyond.visible).toBe(true)
     } finally { dispose() }
+  })
+
+  it('splits against the water it is under, not the sea: a lake 48.8 m up seen from the air (#563)', () => {
+    // The owner's Mire frame: camera in air at 60 m over a lake at 48.8 m, the buggy on the bed at 43.7 m.
+    // Against the sea's plane at 0 both are on the same side and the far half was culled: the canopy drew
+    // after the lake, untouched by it. Against the lake the canopy is beyond the surface.
+    const inLake = (x: number, z: number) => Math.hypot(x, z) < 60
+    buildWaterLevelMap(512, 0, (x, z) => (inLake(x, z) ? 48.8 : 0), (x, z) => (inLake(x, z) ? 43 : 70), 128)
+    setWaterSplitSurface(true, 0, true)
+    const v = vehicle()
+    const dispose = applyShowroom(v.root, () => {})
+    try {
+      const beyond = beyondOf(v.canopy)!
+      v.owner.position.set(0, 43.7, 0); v.owner.updateMatrixWorld(true)
+      syncWaterHalves(60.2)
+      expect(beyond.visible).toBe(true)
+      v.owner.position.set(61, 47, 0); v.owner.updateMatrixWorld(true)
+      syncWaterHalves(60.2)
+      expect(beyond.visible, 'a dry centre cannot cull a canopy crossing the bank').toBe(true)
+      // The same canopy on dry ground high above every water: one draw.
+      v.owner.position.set(150, 75, 150); v.owner.updateMatrixWorld(true)
+      syncWaterHalves(80)
+      expect(beyond.visible).toBe(false)
+    } finally { dispose() }
+  })
+
+  it('keeps the Mire bed mark below the lake draw and attenuates its contrast through the local column', () => {
+    const inLake = (x: number, z: number) => Math.hypot(x, z) < 60
+    buildWaterLevelMap(512, 0, (x, z) => inLake(x, z) ? 48.8 : 0, (x, z) => inLake(x, z) ? 43.7 : 70, 128)
+    const mark = new RibbonBatch(32, tyreMarkAlpha)
+    try {
+      const bed = 43.7
+      const water = localSurfaceAt(0, 0)
+      expect(beyondSurface(bed, water, 0)).toBe(1)
+      expect(mark.beyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
+      expect(mark.mesh.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
+      const contrast = (surface: number, height: number) => groundSeenThroughWater(
+        sightNumbers, 0, 0, waterSight.extinction, Math.max(0, surface - height), waterSight.columnLoss * COLUMN_SCATTER,
+      )
+      expect(contrast(water, bed)).toBeLessThan(1)
+      expect(contrast(localSurfaceAt(100, 100), 70)).toBe(1)
+    } finally { mark.dispose() }
+  })
+
+  it('retains the split on a fading Ride glass clone without wrapping its water weight again', () => {
+    const material = weighWaterHalf(new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false }))
+    const part = new T.Mesh(new T.SphereGeometry(0.5), material)
+    const root = new T.Group()
+    root.add(part)
+    setWaterSplitSurface(true, 0, false)
+    const detach = attachFollowingWaterHalf(part, 1)
+    const ride = new RideVehicleLook()
+    try {
+      const beyond = beyondOf(part)!
+      ride.select({ object: root })
+      ride.apply(80)
+      syncWaterHalves(0)
+      expect(part.material).not.toBe(material)
+      expect(isWaterHalfMaterial(part.material)).toBe(true)
+      expect(beyond.visible).toBe(true)
+      expect(beyond.material).toBe(part.material)
+      const output = part.material.outputNode
+      expect(output).not.toBe(material.outputNode)
+      weighWaterHalf(part.material)
+      expect(part.material.outputNode).toBe(output)
+      ride.apply(100)
+      expect(part.material).toBe(material)
+    } finally { ride.dispose(); detach(); part.geometry.dispose(); material.dispose() }
   })
 
   it('splits per pixel: the two halves\' weights add to one through the surface band, for either camera side', () => {

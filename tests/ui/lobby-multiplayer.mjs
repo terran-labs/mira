@@ -17,7 +17,8 @@ for (const [name, options] of Object.entries({ desktop: { viewport: { width: 144
     const page = await browser.newPage(options)
     const press = l => touch ? l.tap() : l.click()
     await page.goto(`${base}?room=mp-${name}-${Date.now()}`)
-    await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 120000 })
+    // Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the galaxy's own renderer instead (#745).
+    await page.waitForFunction(() => window.mira?.shell?.galaxy?.live, null, { timeout: 120000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
     // The lobby's opening (about nine seconds) hides its controls; a key skips to the settled lobby.
     await page.keyboard.press('Shift'); await page.waitForTimeout(1500)
@@ -43,7 +44,7 @@ for (const [name, options] of Object.entries({ desktop: { viewport: { width: 144
     await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira.shell.playing, null, { timeout: 120000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
     if (touch) await page.locator('.inspector-toggle').tap(); else if (await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
-    const rail = page.locator('.world-inspector'); await rail.waitFor({ state: 'visible' })
+    const rail = page.locator('aside.world-inspector'); await rail.waitFor({ state: 'visible' })
     await page.evaluate(() => window.mira.shell.inspector.revealCard('players'))
     await page.waitForTimeout(500); await page.screenshot({ path: `${out}/${name}-play-players.png` })
     await press(page.locator('.rail-invite')); await page.locator('.join-view').waitFor({ state: 'visible' }); await page.waitForTimeout(500)

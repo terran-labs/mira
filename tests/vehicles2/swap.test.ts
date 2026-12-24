@@ -3,7 +3,7 @@ import * as T from 'three/webgpu'
 import {ChaseCamera} from '../../src/core/ChaseCamera'
 import {RIDE_HULL_LAYER,rideOverlayState} from '../../src/vehicles/effects/rideOverlayState'
 import {initPhysics,FIXED_DT,createWorld,GROUP_ALL,GROUP_TERRAIN,groups,RAPIER} from '../../src/core/physics'
-import {emptyInput} from '../../src/core/Input'
+import {emptyInput,KEEP_SPECIAL_ON_EXIT} from '../../src/core/Input'
 import type {Game,System} from '../../src/core/Game'
 import type {Terrain} from '../../src/world/Terrain'
 import {createVehicle,isVehicleAvailable,type VehicleKind} from '../../src/vehicles'
@@ -363,5 +363,70 @@ describe('swapping the player vehicle in place',()=>{
   expect(()=>swapper.swap('jet')).toThrow('listener failed')
   expect(old.body.isEnabled()).toBe(false);expect(slot.current.kind).toBe('jet');expect(w.systems.includes(old)).toBe(false)
   w.physics.free()
+ })
+ it('releases parked ZorbShield cleanly when swapping while zorbed and never flashes a stale shield on return',()=>{
+  const w=world(),{slot,swapper}=player(w,'buggy')
+  const countZorbShields=()=>{
+   let total=0,visible=0
+   w.game.scene.traverse(o=>{
+    if(o.name==='zorb-shield'){total++;if(o.visible)visible++}
+   })
+   return {total,visible}
+  }
+  try{
+   w.step(10)
+   w.game.input.state.zorb=true
+   slot.current.input.zorb=true
+   w.step(15)
+   expect(countZorbShields()).toEqual({total:1,visible:1})
+   for(const kind of ['jet','hovercraft','buggy'] as const){
+    swapper.swap(kind)
+    w.step(10)
+    expect(countZorbShields(),`after zorbed swap to ${kind}`).toEqual({total:1,visible:1})
+   }
+   // Turn Zorb off and let the active shield collapse completely.
+   w.game.input.state.zorb=false
+   slot.current.input.zorb=false
+   w.step(120)
+   expect(countZorbShields()).toEqual({total:0,visible:0})
+   // Swapping back to previously zorbed cached vehicles with Zorb OFF must never flash a stale shield.
+   for(const kind of ['jet','hovercraft'] as const){
+    swapper.swap(kind)
+    expect(countZorbShields(),`immediate frame swapping back to ${kind} with Zorb off`).toEqual({total:0,visible:0})
+    w.step(5)
+    expect(countZorbShields(),`after stepping ${kind} with Zorb off`).toEqual({total:0,visible:0})
+   }
+  }finally{
+   swapper.dispose();slot.current.dispose();w.physics.free()
+  }
+ })
+ it('clears vehicle-specific special toggle across vehicle-kind swaps while keeping zorb',()=>{
+  const w=world(),{slot,swapper}=player(w,'hovercraft')
+  try{
+   w.step(10)
+   w.game.input.state.special=true
+   w.game.input.state.zorb=true
+   KEEP_SPECIAL_ON_EXIT.add(w.game.input.state)
+   slot.current.input.special=true
+   slot.current.input.zorb=true
+   KEEP_SPECIAL_ON_EXIT.add(slot.current.input)
+   const buggy=swapper.swap('buggy')
+   expect(w.game.input.state.special).toBe(false)
+   expect(buggy.input.special).toBe(false)
+   expect(KEEP_SPECIAL_ON_EXIT.has(w.game.input.state)).toBe(false)
+   expect(KEEP_SPECIAL_ON_EXIT.has(buggy.input)).toBe(false)
+   expect(buggy.input.zorb).toBe(true)
+   w.step(5)
+   expect(buggy.wingsOpen).toBe(false)
+   // Enable Buggy wings and verify swapping to Jet also clears special while keeping zorb.
+   w.game.input.state.special=true
+   buggy.input.special=true
+   const jet=swapper.swap('jet')
+   expect(w.game.input.state.special).toBe(false)
+   expect(jet.input.special).toBe(false)
+   expect(jet.input.zorb).toBe(true)
+  }finally{
+   swapper.dispose();slot.current.dispose();w.physics.free()
+  }
  })
 })

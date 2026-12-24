@@ -49,6 +49,7 @@ import {
   vec4,
 } from 'three/tsl'
 import { atmoLive } from './planetaryAtmo'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { atmoMarchNode, atmoU, getAtmoLutVersion, type AtmoRayVars } from './atmoNodes'
 import { terminatorLive } from './terminator'
 import {
@@ -301,6 +302,12 @@ export class SkyViewLut {
 
     const s = this.curState
     captureSkyViewState(s, this.inputs.sunDirection.value, this.inputs.mieDirectionalG.value, this.inputs.glowTint.value, this.inputs.duskTint.value)
+    for (let i = 0; i < SKY_VIEW_STATE_FLOATS; i++) {
+      if (!Number.isFinite(s[i])) {
+        this.stats.skips++
+        return
+      }
+    }
 
     if (this.valid && skyViewStateMatches(s, this.lastState)) {
       this.stats.skips++
@@ -327,7 +334,7 @@ export class SkyViewLut {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    this.target.dispose()
+    deferTextureDispose(this.target)
     this.material.dispose()
     this.quad.dispose()
   }

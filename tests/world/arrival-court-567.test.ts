@@ -1,13 +1,16 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { Scene } from 'three/webgpu'
+import { Matrix4, Quaternion, Scene, Vector3 } from 'three/webgpu'
 import { worldArrivalCourt } from '../../shared/previewParams'
 import { wrapDistance } from '../../shared/wrap'
-import { RAPIER } from '../../src/core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../src/core/physics'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { ARRIVAL_COURT_RADIUS } from '../../src/world/architecture/arrivalCourt'
+import { MAX_DRIVABLE_RAMP_SLOPE_DEG } from '../../src/world/architecture/grammar'
+import { BUGGY_CHASSIS } from '../../src/vehicles/MiraBuggy'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { materializationPointOf, resolveMaterializationSpot, spawnPointAt } from '../../src/world/terrain/spawn'
 
@@ -51,12 +54,22 @@ describe('connected arrival court', () => {
       for (const station of stations) {
         expect(wrapDistance(pad.x, pad.z, station.x, station.z, on.size)).toBeGreaterThan(ARRIVAL_COURT_RADIUS + station.footprintRadius)
       }
-      expect(world.colliders.len()).toBe(stations.length + 1)
+      const countSurfaces = () => {
+        let count = 0
+        world.forEachCollider(collider => {
+          if (collider.collisionGroups() === groups(GROUP_TERRAIN, GROUP_ALL)) count++
+        })
+        return count
+      }
+      expect(countSurfaces()).toBe(stations.length + 1)
+      const withArrival = world.colliders.len()
 
       sampler.data.settings.arrivalCourt = 0
       bases.rebuild()
       expect(scene.getObjectByName('arrival-court')).toBeUndefined()
-      expect(world.colliders.len()).toBe(stations.length)
+      expect(countSurfaces()).toBe(stations.length)
+      // The court owns a driving surface and a separate physical guard.
+      expect(world.colliders.len()).toBe(withArrival - 2)
     } finally {
       bases.dispose()
       world.free()
@@ -64,7 +77,7 @@ describe('connected arrival court', () => {
   })
 
   it.each(PLANETS)('keeps 8 large vehicle arrivals and four ground exits clear on $label', recipe => {
-    const data = generateTerrain(1042, { ...settingsForRecipe(recipe), arrivalCourt: 1, spaceBases: 0 })
+    const data = sharedTerrain(1042, { ...settingsForRecipe(recipe), arrivalCourt: 1, spaceBases: 0 })
     const sampler = new HeightSampler(data)
     const pad = materializationPointOf(sampler)
     const cos = Math.cos(pad.heading), sin = Math.sin(pad.heading)
@@ -107,15 +120,18 @@ describe('connected arrival court', () => {
 
   it('supports a vehicle from the pavilion across the lookout spur without a curb across the lane', () => {
     const recipe = PLANETS.find(p => p.id === 'alpine')!
-    const sampler = new HeightSampler(generateTerrain(1042, { ...settingsForRecipe(recipe), arrivalCourt: 1, spaceBases: 0 }))
+    const sampler = new HeightSampler(sharedTerrain(1042, { ...settingsForRecipe(recipe), arrivalCourt: 1, spaceBases: 0 }))
     const pad = materializationPointOf(sampler)
     const floor = sampler.heightAt(pad.x, pad.z)
     const cos = Math.cos(pad.heading), sin = Math.sin(pad.heading)
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
     const bases = new SpaceBaseSystem(new Scene(), world, sampler)
     const hull = new RAPIER.Cuboid(1.4, 0.85, 2.8)
-    const halfYaw = (pad.heading + Math.atan2(7.8, 15.1)) / 2
-    const rotation = { x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) }
+    const yaw = pad.heading + Math.atan2(7.8, 15.1)
+    const forwardX = Math.sin(yaw), forwardZ = Math.cos(yaw)
+    const track = BUGGY_CHASSIS.wheel
+    const ground = groups(GROUP_ALL, GROUP_TERRAIN)
+    const minNormal = Math.cos(MAX_DRIVABLE_RAMP_SLOPE_DEG * Math.PI / 180)
     try {
       world.step()
       for (let i = -2; i <= 10; i++) {
@@ -124,10 +140,39 @@ describe('connected arrival court', () => {
         const z = pad.z - localX * sin + localZ * cos
         const origin = { x, y: floor + 7, z }
         const ray = new RAPIER.Ray(origin, { x: 0, y: -1, z: 0 })
-        const support = world.castRay(ray, 4, true)
+        const support = world.castRay(ray, 4, false, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, ground)
         expect(Boolean(support), `deck support at step ${i}`).toBe(true)
-        const y = origin.y - support!.timeOfImpact + 1.2
-        expect(Boolean(world.intersectionWithShape({ x, y, z }, rotation, hull)), `deck clearance at step ${i}`).toBe(false)
+        const surface = origin.y - support!.timeOfImpact
+        const wheelHeight = (right: number, forward: number) => {
+          const rayStart = {
+            x: x + right * forwardZ + forward * forwardX,
+            y: surface + hull.halfExtents.y,
+            z: z - right * forwardX + forward * forwardZ,
+          }
+          const ray = new RAPIER.Ray(rayStart, { x: 0, y: -1, z: 0 })
+          const hit = world.castRayAndGetNormal(ray, 2 * hull.halfExtents.y, false, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, ground)
+          expect(hit && hit.normal.y >= minNormal, `wheel-track support at step ${i}, ${right}, ${forward}`).toBe(true)
+          return rayStart.y - hit!.timeOfImpact
+        }
+        const leftRear = wheelHeight(-track.x, -track.z), rightRear = wheelHeight(track.x, -track.z)
+        const leftFront = wheelHeight(-track.x, track.z), rightFront = wheelHeight(track.x, track.z)
+        const pitch = (leftFront + rightFront - leftRear - rightRear) / (4 * track.z)
+        const camber = (rightFront + rightRear - leftFront - leftRear) / (4 * track.x)
+        const forward = new Vector3(forwardX, pitch, forwardZ).normalize()
+        const up = forward.clone().cross(new Vector3(forwardZ, camber, -forwardX)).normalize()
+        const rotation = new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(up.clone().cross(forward), up, forward))
+        const base = Math.max(surface,
+          leftRear + track.x * camber + track.z * pitch, rightRear - track.x * camber + track.z * pitch,
+          leftFront + track.x * camber - track.z * pitch, rightFront - track.x * camber - track.z * pitch,
+        )
+        const position = { x: x + up.x * 1.2, y: base + up.y * 1.2, z: z + up.z * 1.2 }
+        const hit = world.intersectionWithShape(position, rotation, hull)
+        const contact = hit?.contactShape(hull, position, rotation, 0)
+        const detail = hit ? JSON.stringify({
+          groups: hit.collisionGroups().toString(16), supportY: surface - floor, pitch, camber,
+          contact: contact && { point: contact.point1, normal: contact.normal1, distance: contact.distance },
+        }) : ''
+        expect(Boolean(hit), `deck clearance at step ${i} ${detail}`).toBe(false)
       }
     } finally {
       bases.dispose()

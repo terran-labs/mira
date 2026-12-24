@@ -83,7 +83,6 @@ export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'c
   const h = new Float32Array(count), tmp = new Float32Array(count), mean = new Float32Array(count), colSum = new Float64Array(n)
   const ao = new Float32Array(count), cavity = new Float32Array(count)
   for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) { const v = data.heights[z * row + x]; h[z * n + x] = Number.isFinite(v) ? v : 0 }
-  const occluded = new Float32Array(count)
   let fine = 0
   for (const [r, share] of CAVITY_RADII) fine += r <= 5 ? share : 0
   for (const [r, share] of CAVITY_RADII) {
@@ -95,16 +94,55 @@ export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'c
       // How steeply the ground round this cell rises above it, on average: above 0 in a hollow.
       const slope = (mean[i] - h[i]) * perSlope
       const t = slope * (1 / CAVITY_FULL_SLOPE)
-      occluded[i] += share * (t <= 0 ? 0 : t >= 1 ? 1 : t)
+      ao[i] += share * (t <= 0 ? 0 : t >= 1 ? 1 : t)
       if (sign > 0) { const c = slope * (1 / CREVICE_FULL_SLOPE); cavity[i] += sign * (c <= -1 ? -1 : c >= 1 ? 1 : c) }
     }
   }
   for (let i = 0; i < count; i++) {
-    const o = occluded[i] > 1 ? 1 : occluded[i]
+    const o = ao[i] > 1 ? 1 : ao[i]
     // Eased, so shallow ground keeps its light and only real hollows go dark.
     ao[i] = 1 - (1 - AO_LEAST) * o * o * (3 - 2 * o)
   }
   return { n, ao, cavity }
+}
+
+const CAVITY_CACHE = new WeakMap<object, CavityField>()
+
+/** Bake once per height array and reuse across the clipmap atlas and CPU surface queries (#727). */
+export function cachedCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): CavityField {
+  let field = CAVITY_CACHE.get(data.heights)
+  if (!field) {
+    field = bakeCavity(data)
+    CAVITY_CACHE.set(data.heights, field)
+  }
+  return field
+}
+
+/** Bilinear read of the baked signed cavity (-1 crest .. 1 crevice) at wrapped world (x, z). */
+export function sampleCavity(field: CavityField, size: number, cell: number, x: number, z: number): number {
+  const n = field.n
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !(size > 0) || !(cell > 0) || !(n > 0)) return 0
+  const half = size * 0.5
+  let wx = x
+  if (wx < -half || wx >= half) { wx = ((wx + half) % size + size) % size - half }
+  let wz = z
+  if (wz < -half || wz >= half) { wz = ((wz + half) % size + size) % size - half }
+  const gx = (wx + half) / cell
+  const gz = (wz + half) / cell
+  const ix0 = Math.floor(gx)
+  const iz0 = Math.floor(gz)
+  const fx = gx - ix0
+  const fz = gz - iz0
+  const x0 = ((ix0 % n) + n) % n
+  const z0 = ((iz0 % n) + n) % n
+  const x1 = x0 + 1 < n ? x0 + 1 : 0
+  const z1 = z0 + 1 < n ? z0 + 1 : 0
+  const c = field.cavity
+  const row0 = z0 * n
+  const row1 = z1 * n
+  const top = c[row0 + x0] + (c[row0 + x1] - c[row0 + x0]) * fx
+  const bot = c[row1 + x0] + (c[row1 + x1] - c[row1 + x0]) * fx
+  return top + (bot - top) * fz
 }
 
 /** The atlas value that carries a volcanic mask with a cell's occlusion and cavity. */
@@ -118,6 +156,7 @@ export function packCavity(volcanic: number, ao: number, cavity: number): number
 
 /** What the shader reads back from a packed value: the same sums, in the same order. */
 export function unpackCavity(packed: number): { volcanic: number; ao: number; cavity: number } {
+  if (!Number.isFinite(packed)) return { volcanic: 0, ao: 1, cavity: 0 }
   const code = Math.floor(packed)
   const hi = Math.floor(code * (1 / CAVITY_LEVELS)), lo = code - hi * CAVITY_LEVELS
   return { volcanic: (packed - code) * 2, ao: AO_LEAST + lo * ((1 - AO_LEAST) / (CAVITY_LEVELS - 1)), cavity: hi * (1 / CAVITY_ZERO) - 1 }

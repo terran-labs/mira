@@ -78,6 +78,8 @@ export function rapierWasmAsset({ preload = true } = {}) {
       order: 'post',
       handler(_html, ctx) {
         if (!ctx.bundle) return
+        // Only index.html eagerly fetches the physics binary; Lab documents load it lazily on demand.
+        if (ctx.filename && !/(?:^|\/)index\.html$/.test(ctx.filename.replaceAll('\\', '/'))) return
         // The game always bundles physics: not having rewritten it means the inlined copy shipped.
         if (seen !== 1) throw new Error(`Rapier's module was rewritten ${seen} times, expected 1. Is the package import path still dist/rapier.mjs?`)
         if (preload) return [physicsEarlyFetchTag(Object.keys(ctx.bundle), base)]

@@ -1,6 +1,7 @@
 import { longFrames } from './longFrames'
 /** Local rendering quality. World parameters and physics resolution are never changed here. */
 import { flashPostTier, flashSwitches, gateSunShadows, pinnedValue } from './flashSwitches'
+import { onFieldSwitches } from './fieldSwitches'
 import { midPassCopyProven } from './midPassCopy'
 import { androidGameMode, hasThermalHeadroom, onThermal, setNativeFrameRate, THERMAL_HEADROOM_CACHE_MS, thermalHeadroom, thermalStatus, type AndroidGameMode } from './thermal'
 import { deviceClassSync, type DeviceClass } from './device'
@@ -99,8 +100,8 @@ export const MOBILE_LEVELS: readonly LevelBudget[] = [
   { name: 'Minimal', pixelRatio: 0.8, targetFps: 30, shadows: 0, shading: 0, particles: 180, bots: 2, drawDistance: 600, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'off' },
   { name: 'Low', pixelRatio: 0.85, targetFps: 30, shadows: 0, shading: 0, particles: 480, bots: 4, drawDistance: 1000, detail: 0.65, groundCover: true, effectsRate: 0.4, cheapShield: false, uiFrost: true, postTier: 'base' },
   { name: 'Medium', pixelRatio: 0.9, targetFps: 60, shadows: 1, shading: 2, particles: 720, bots: 4, drawDistance: 1200, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'lite' },
-  { name: 'High', pixelRatio: 1, targetFps: 60, shadows: 1, shading: 2, particles: 1000, bots: 6, drawDistance: 1600, detail: 0.8, groundCover: true, effectsRate: 0.8, cheapShield: false, uiFrost: true, postTier: 'lite' },
-  { name: 'Cinematic', pixelRatio: 1.2, targetFps: 60, shadows: 2, shading: 2, particles: 1600, bots: 8, drawDistance: 2200, detail: 0.9, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'lite' },
+  { name: 'High', pixelRatio: 1.25, targetFps: 60, shadows: 1, shading: 2, particles: 1000, bots: 6, drawDistance: 1600, detail: 0.8, groundCover: true, effectsRate: 0.8, cheapShield: false, uiFrost: true, postTier: 'lite' },
+  { name: 'Cinematic', pixelRatio: 1.25, targetFps: 60, shadows: 2, shading: 2, particles: 1600, bots: 8, drawDistance: 2200, detail: 0.9, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'lite' },
   { name: 'Ultra', pixelRatio: 1.35, targetFps: 60, shadows: 2, shading: 3, particles: 2400, bots: MAX_WORLD_BOTS, drawDistance: 2600, detail: 1, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'full' },
 ]
 export function levelsForProfile(profile: QualityProfile = resolvedQualityProfile()): readonly LevelBudget[] {
@@ -155,7 +156,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Other vehicles cast shadows within this many metres (src/vehicles/skins/mergeStatic.ts).
   'vehicle.shadowFar': [0, 0, 35, 45, 70, 110],
   'lava.particleBudget': [240, 960, 960, 1600, 2400, 4800],
-  // Share of Plasma Thunder's charge funnel drawn (src/weapons/chargeField.ts): fewer motes orbit
+  // Share of Plasma Thunder's charge funnel drawn (src/gear/chargeField.ts): fewer motes orbit
   // the same orb at lower levels. This uniform needs no material rebuild.
   'thunder.chargeDetail': [0.35, 0.5, 0.7, 0.85, 1, 1],
   'water.ripples': [false, true, true, true, true, true],
@@ -164,9 +165,23 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'water.fallMist': [0, 0.45, D, D, D, D],
   // The sea's chop and fine ripples (surface.ts): weak phones keep the swell and its sheen only.
   'water.detail': [false, false, true, true, true, true],
+  // Fine ripple streaks in the Alpine lake's reflections (surface.ts, issue 762): one more noise per
+  // near lake pixel, so High and up only. The phone path never draws them.
+  'water.lakeStreaks': [0, 0, 0, D, D, D],
   'water.caustics': [0, D, D, D, D, D],
   'water.sunPath': [0, 0.35, 0.75, D, D, D],
   'water.seabedLife': [0, 0, 0.45, 0.75, D, D],
+  // Whale shark families (issue 717, src/world/water/whaleSharks/): none at Minimal; the near
+  // shape from Medium; bubble rings thin at Medium.
+  // Land animals (issue 762, src/world/creatures/worldFauna/): each animal's draw distance is
+  // scaled by the level, and the shade under each planted hoof is drawn from High.
+  'fauna.range': [0.5, 0.6, 0.8, 1, 1, 1.2],
+  'fauna.detail': [0, 0, 0, 1, 1, 1],
+  'water.whaleSharkDrawn': [0, 2, 4, 6, 6, 6],
+  'water.whaleSharkNear': [0, 0, 40, 60, 60, 60],
+  'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
+  'water.whaleSharkFar': [220, 220, 260, 320, 320, 320],
+  'water.whaleSharkBubbles': [0, 0, 0.34, 1, 1, 1],
   // The Mire's night glow under water (issue 402): fog-node work only while the lens is in the
   // Mire's water after dark. The two levels with the least to spare keep the dark water.
   'water.mireNightGlow': [0, 0, D, D, D, D],
@@ -178,6 +193,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'terrain.lodRadius': [32, 32, 48, 64, 80, 96],
   'terrain.lodMaxStep': [0, 0, 64, 32, 16, 16],
   'terrain.lodBias': [D, D, D, D, D, D],
+  // Far terrain (#762, src/world/terrain/rtin/): the finest error level kept, metres, and the
+  // most a chunk's shape may be off on screen, pixels.
+  'terrain.rtinFinest': [2, 2, 1, 1, 1, 1],
+  'terrain.rtinPixels': [2, 1.5, 1.25, 1.0, 1.0, 1.0],
   'terrain.autoDetail': [D, D, D, D, D, D],
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0.65, 1],
   // Cliff geology (issue 448, terrain/cliffGeology.ts): 0 none, 1 the beds, 2 with partings, dust, ribs and
@@ -219,7 +238,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // at Minimal, Low and Medium, whose sky takes few steps. Default is 1.
   'sky.limbShafts': [0, 0, 0, D, D, D],
   'post.bloom': highOn,
-  'post.heat': highOn,
+  'post.heat': [0, 0, 0, 0, 0, 0],
   'post.temporal': [false, false, false, false, true, true],
   // Medium and High default to Zero-MRT TAAU at 0.75x with lighter volumetric clouds
   // (0.35x / 16 steps) while Cinematic and Ultra stay at native 1.0x and full 0.5x / 24 steps.
@@ -237,6 +256,14 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // composite shader; keep them in the sub-resolution cloud pass below Cinematic on desktop
   // and below Ultra on mobile (MOBILE_PRESET_OVERRIDES).
   'post.cloudHighRes': [false, false, false, false, D, D],
+  'post.cloudChromaClamp': [false, false, false, D, D, D],
+  'post.cloudAdaptive': [false, false, false, D, D, D],
+  // Far cloud's new sample through the balanced 3x3 mean (issue 709). Desktop keeps the raw sample: at
+  // 0.35 and 0.5 scale its history leaves no visible march pattern and far edges stay crisp (#556).
+  'post.cloudFarSmooth': [D, D, D, D, D, D],
+  // When Auto reduces post effects, smooth the quarter-resolution clouds (#709).
+  'post.cloudUpsample': [0, 0, 0, 1, 1, 1],
+  'post.cloudDetailFootprint': [0, 0, 0, 1, 1, 1],
   // Cloud shadows on the ground (issue 386) follow the volumetric clouds they are cut from.
   'weather.cloudShadows': highOn,
   'post.flare': highOn,
@@ -267,14 +294,35 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // change of level builds nothing.
   'lava.bankRocks': [0, 0, 0.6, D, D, D],
   'lava.bankEmbers': [0, 0, 0.5, D, D, D],
+  // Shoreline granite boulders (src/world/terrain/ShoreBoulders.ts, issue 762): solid boulders
+  // draw at every level; this is the share of the other boulders, wading stones and cobbles, and
+  // the reach of the fine boulder form. Both set instance counts and block levels, so a change of
+  // level builds nothing.
+  'terrain.sierraShoreStones': [0.3, 0.5, 0.75, D, D, D],
+  'terrain.sierraShoreNear': [15, 25, 40, D, D, D],
   // Ground cover. The numbers are Vegetation's COVER_LEVELS rows (src/world/terrain/groundcover.ts);
   // the shared amount, terrain.groundCover, is a world parameter and is not touched.
   'cover.density': [0, 0.3, 0.5, 0.8, 1, 1],
   'cover.reach': [0, 0.45, 0.6, 0.8, 1, 1],
   'cover.detail': [0, 12, 18, 24, 24, 40],
+  // Alpine conifers (issue 762): full-detail trees nearest the camera, mesh trees out to the
+  // mid reach, baked impostors beyond (src/world/terrain/conifers/coniferForest.ts).
+  'trees.coniferHeroReach': [0, 16, 22, 28, 32, 40],
+  'trees.coniferHeroCount': [0, 4, 6, 10, 12, 16],
+  'trees.coniferMidReach': [60, 90, 110, 140, 170, 200],
+  'trees.coniferDeepCrowns': [true, true, true, true, true, true],
+  'trees.coniferImpostorViews': [3, 3, 3, 3, 3, 3],
   'cover.flowers': [0, 0.5, 1, 1, 1, 1],
   'cover.bend': [false, false, true, true, true, true],
   'cover.nightLife': [0, 0, 0.5, 0.75, 1, 1],
+  // Ferns, low shrubs and forest litter (#762, only the glacial Alpine lake grows them): on top
+  // of the flowers row, none at Low.
+  'cover.undergrowth': [0, 0, 1, 1, 1, 1],
+  // Where cover starts to thin with distance on the glacial Alpine lake (#762), as a share of reach.
+  'cover.lakeThin': [0.5, 0.5, 0.62, 0.7, 0.72, 0.72],
+  // Subalpine and tree-limit turf, cushions and willow on the Alpine lake world (#762), on top of
+  // the undergrowth row.
+  'cover.tundra': [0, 0, 1, 1, 1, 1],
   // Tyre marks: none at Minimal, shorter lived at Low (src/vehicles/effects/markParams.ts).
   'gfx.tyreMarks.strength': [0, D, D, D, D, D],
   'gfx.tyreMarks.life': [0.4, 0.6, D, D, D, D],
@@ -305,8 +353,19 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'lava.particleBudget': [180, 480, 720, 1000, 1600, 2400],
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],
+  'fauna.range': [0.35, 0.45, 0.6, 0.8, 1, 1],
+  'water.whaleSharkDrawn': [0, 0, 2, 4, 6, 6],
+  'water.whaleSharkNear': [0, 0, 0, 40, 60, 60],
+  'water.whaleSharkMid': [90, 90, 90, 120, 160, 160],
+  'water.whaleSharkFar': [220, 220, 220, 260, 320, 320],
+  'water.whaleSharkBubbles': [0, 0, 0, 0.34, 1, 1],
   'terrain.lodRadius': [32, 32, 32, 32, 48, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
+  // Phones keep 1 m finest far terrain from Medium upward so mountains never pop at the 120 m
+  // clipmap handoff; spherical overHorizon culling in RtinTerrain keeps drawn chunks and triangles
+  // within budget at world.curve = 0.75 (#762).
+  'terrain.rtinFinest': [4, 2, 1, 1, 1, 1],
+  'terrain.rtinPixels': [2.5, 2.0, 1.75, 1.25, 1.0, 1.0],
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0, 0.65],
   'terrain.cliffGeologyDetail': [0, 0, 0, 1, 2, 2],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
@@ -321,8 +380,20 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'post.cloudSteps': [12, 12, 12, 12, 12, 16],
   'post.cloudLightTaps': [2, 2, 2, 2, 2, 3],
   'post.cloudHighRes': [false, false, false, false, false, D],
+  'post.cloudChromaClamp': [false, false, false, false, D, D],
+  'post.cloudAdaptive': [false, false, false, false, D, D],
+  // Issue 709: the phone marches cloud coarsely (Cinematic a quarter resolution and twelve steps, Ultra
+  // 0.35 and sixteen), where the raw 2x2 phases crawled across every cloud. With the mean, thin-cloud
+  // flashes fell from 0.33% to 0.002% at Cinematic and 0.12% to 0.015% at Ultra (emulated phone, 15 December).
+  'post.cloudFarSmooth': [D, D, D, D, 1, 1],
+  // Keep the current phone filters until measured on the reference device.
+  'post.cloudUpsample': [0, 0, 0, 0, 0, 0],
+  'post.cloudDetailFootprint': [0, 0, 0, 0, 0, 0],
   'weather.cloudShadows': [0, 0, 0, 0, D, D],
   'post.motionBlur': [0, 0, 0, 0, 0, D],
+  // Underwater murk focus: off on Mobile High so High drops 3 focus passes and shares
+  // Mobile Medium's post graph shape without focus pipeline rebuilds (#445, #151).
+  'post.underwaterFocus': [0, 0, 0, 0, D, D],
   'post.volumetricFog': [0, 0, 0, 0, 0, 0],
   // Mobile froxel volume budget: 32 slices (64x36x32 = 73k cells) at Cinematic and 40 at Ultra,
   // 3.4x lighter than Desktop's 48-slice atlas while keeping smooth volumetric headlight beams.
@@ -340,10 +411,26 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'post.shafts': [D, D, 0, D, D, D],
   'lava.bankRocks': [0, 0, 0.45, 0.7, D, D],
   'lava.bankEmbers': [0, 0, 0.35, 0.6, D, D],
+  'terrain.sierraShoreStones': [0.2, 0.3, 0.38, 0.6, 0.85, D],
+  'terrain.sierraShoreNear': [0, 10, 20, 30, 45, D],
   'cover.density': [0, 0.2, 0.35, 0.45, 0.65, 1],
   'cover.reach': [0, 0.35, 0.45, 0.55, 0.7, 1],
   'cover.detail': [0, 10, 12, 14, 24, 32],
+  // Phones lean on impostors early: High on the reference phone is already over its GPU budget.
+  'trees.coniferHeroReach': [0, 0, 12, 16, 20, 24],
+  'trees.coniferHeroCount': [0, 0, 3, 4, 6, 8],
+  // Medium 42 m (was 50). On a Pixel 11 Pro at Medium, impostors beyond 30 m and no hero trees saved 1.77 ms (Factory, 19 Dec 2026);
+  // trimming 50 -> 42 m cuts the alpine-drive grove peak (24 mid trees / 73k alphaToCoverage tris) without losing near-camera silhouettes.
+  'trees.coniferMidReach': [40, 42, 42, 75, 90, 110],
+  // Phones keep the hero conifer at its earlier triangle count.
+  'trees.coniferDeepCrowns': [false, false, false, false, false, false],
+  // Two baked views per distant conifer pixel on phones: four texture reads instead of six
+  // (Pixel 11 Pro run 3, Medium GPU over budget).
+  'trees.coniferImpostorViews': [2, 2, 2, 2, 2, 2],
   'cover.flowers': [0, 0.25, 0.45, 0.6, 0.85, 1],
+  'cover.undergrowth': [0, 0, 0.42, 0.7, 0.85, 1],
+  'cover.lakeThin': [0.5, 0.5, 0.55, 0.62, 0.68, 0.72],
+  'cover.tundra': [0, 0, 0.4, 0.7, 0.85, 1],
   // Dust devils on Mars: from High on a phone, one level later than on a desktop.
   'weather.dustDevilCount': [0, 0, 0, 2, 3, D],
   // Mars pebbles: High on the reference phone is already over its GPU budget, so none below Cinematic.
@@ -502,8 +589,10 @@ export const FRAME_CAP_CHOICES = [30, 60, 90, 0] as const
  */
 export const frameCap = defineParam({ id: 'gfx.frameCap', label: 'Frame rate cap (Hz, 0 display maximum)', group: 'Graphics', scope: 'client', default: defaultFrameCap(), min: 0, max: 240, step: 1 })
 export const FRAME_CAP_KEY = 'mira.graphics.frameCap'
-/** The cap in force from the settings, in Hz; 0 for none. The ?frameCap=30 switch is applied by the caller. */
+/** The cap in force from the settings, in Hz; 0 for none. The ?frameCap=30 switch is applied by effectiveFrameCapHz(). */
 export function frameCapHz(): number { const hz = Number(frameCap.value); return hz > 0 ? hz : fpsCap60.value ? 60 : 0 }
+/** The active frame-rate cap in Hz, including the ?frameCap=30 field switch; 0 for none. */
+export function effectiveFrameCapHz(): number { return flashSwitches.frameCap30 ? 30 : frameCapHz() }
 /** The shortest frame interval the loop allows under the cap, in ms; 0 for no cap. Half a millisecond under, so a frame is never a whole vsync late. */
 /**
  * The loop draws on the first animation frame at or past this interval since the last draw. A tenth
@@ -580,6 +669,21 @@ export const RESOLUTION_LADDER = [2, 1.5, 1.25, 1, 0.85, 0.7, 0.6] as const
  * draws stays readable.
  */
 export const MOBILE_RESOLUTION_FLOOR = 0.8
+/**
+ * Render pixels a phone or tablet may draw at each level, in megapixels of the output buffer (#810).
+ * Pixel ratios alone do not bound the buffer: an unfolded Galaxy Fold's inner screen is about twice
+ * a phone's CSS area, so a Medium boost to 1.5 drew about 1.8 MP on a phone GPU. On a Pixel 11 Pro a
+ * 0.75 render scale saved 3.09 ms. On the mobile profile the governor's highest ratio for a level is
+ * lowered until the buffer fits, never below MOBILE_RESOLUTION_FLOOR. Ordinary phones sit under
+ * these at every rung; a render resolution chosen by hand is never capped.
+ */
+export const MOBILE_RENDER_MEGAPIXELS = [0.9, 0.9, 0.9, 1.4, 1.9, 2.4] as const
+/** The highest pixel ratio that keeps a viewport of `cssPixels` within its level's budget (Infinity: no cap). */
+export function pixelBudgetRatio(level: QualityLevel, cssPixels: number, profile: QualityProfile = resolvedQualityProfile()): number {
+  if (profile !== 'mobile' || !(cssPixels > 0) || !Number.isFinite(cssPixels)) return Infinity
+  const budget = MOBILE_RENDER_MEGAPIXELS[level] * 1e6
+  return Math.max(MOBILE_RESOLUTION_FLOOR, Math.floor(Math.sqrt(budget / cssPixels) * 100) / 100)
+}
 /** The lowest pixel ratio the governor sheds to for a profile. */
 export function resolutionFloor(profile: QualityProfile = resolvedQualityProfile()): number {
   return profile === 'mobile' ? MOBILE_RESOLUTION_FLOOR : RESOLUTION_LADDER.at(-1)!
@@ -744,7 +848,8 @@ export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActiv
   const budget = levelsForProfile(profile)[level], top = topRatio(devicePixelRatio, resolution, maxRatio), start = startRatio(level, devicePixelRatio, resolution, maxRatio, profile)
   const baseRadius = Number(presetCell('terrain.lodRadius', level, profile) ?? PRESET_TABLE['terrain.lodRadius'][level])
   // A pinned level can still earn the next prebuilt terrain radius on sustained headroom.
-  let terrainRadius = terrainAuto ? TERRAIN_LOD_RADII.find(radius => radius > baseRadius) ?? baseRadius : undefined
+  const boostTerrain = terrainAuto ? TERRAIN_LOD_RADII.find(radius => radius > baseRadius) ?? baseRadius : undefined
+  let terrainRadius = terrainAuto ? baseRadius : undefined
   const chosen = renderResolution(resolution)
   const dynamicTaau = taauAuto
   const taauFloor = chosen !== null && start >= 1.75 ? TAAU_HIGH_DPR_FLOOR : TAAU_SCALE_FLOOR
@@ -767,14 +872,15 @@ export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActiv
   )
   const ladder: RungSettings[] = []
   const push = (next: RungSettings) => { const last = ladder.at(-1); if (!last || !sameSettings(next, last)) ladder.push(next) }
-  // Above the level's start: climb output pixelRatio up to top (sharper TAAU output canvas)
-  // before climbing to the next quality level.
-  if (top > start + 1e-9) push(at(top, postActive ? 1 : 0, 'resolution', baseTaau))
-  for (const step of RESOLUTION_LADDER) if (step < top - 1e-9 && step > start + 1e-9) push(at(step, postActive ? 1 : 0, 'resolution', baseTaau))
-  if (terrainRadius !== undefined && terrainRadius > baseRadius) {
-    push(at(start, postActive ? 1 : 0, 'terrain', baseTaau))
+  // Above the level's start (richest first): climbing upward from `base` boosts output
+  // pixelRatio up to `top` BEFORE expanding terrainRadius so cool headroom goes to sharpness first (#445).
+  if (boostTerrain !== undefined && boostTerrain > baseRadius) {
+    terrainRadius = boostTerrain
+    push(at(top, postActive ? 1 : 0, 'terrain', baseTaau))
     terrainRadius = baseRadius
   }
+  if (top > start + 1e-9) push(at(top, postActive ? 1 : 0, 'resolution', baseTaau))
+  for (const step of RESOLUTION_LADDER) if (step < top - 1e-9 && step > start + 1e-9) push(at(step, postActive ? 1 : 0, 'resolution', baseTaau))
   // The level's start. On a high-DPR manual resolution (>= 1.75x) with dynamic TAAU, shed
   // internal TAAU scale first while keeping post effects intact, then fade post at minTaau.
   // Otherwise fade post first, then slide TAAU scale down before shrinking output pixelRatio.
@@ -821,6 +927,8 @@ export interface GovernorOptions {
   resolution?: number | null
   /** Frame-rate cap in force, Hz; 0 or absent for none. The target never asks for more than the cap. */
   frameCap?: number
+  /** The viewport's area in CSS pixels, for the mobile render pixel budget (#810); 0 or absent: unknown, no cap. */
+  viewportPixels?: number
   /** Highest automatic render scale (gfx.maxPixelRatio); absent reads the parameter. */
   maxRatio?: number
   /** Terrain shares the resolution ladder when enabled and free of a manual distance pin. */
@@ -911,6 +1019,7 @@ export class QualityGovernor {
     this.resolution = renderResolution(options.resolution)
     this.frameCap = options.frameCap && options.frameCap > 0 ? options.frameCap : 0
     this.maxRatio = options.maxRatio ?? Number(maxPixelRatio.value)
+    this.viewportPixels = options.viewportPixels ?? 0
     this.terrainAuto = options.terrainAuto ?? false
     this.taauAuto = options.taauAuto ?? false
     this.ladder = this.ladderFor(this.level)
@@ -934,7 +1043,7 @@ export class QualityGovernor {
   get paceMs() { return Math.max(this.displayMs ?? 0, this.capMs) }
   /** The cap changed (a setting or the ?frameCap switch). The target follows it; evidence restarts. */
   setFrameCap(hz: number): GovernorChange | null {
-    const next = hz > 0 ? hz : 0
+    const next = Number.isFinite(hz) && hz > 0 ? hz : 0
     if (next === this.frameCap) return null
     this.frameCap = next
     return this.change('manual', GOVERNOR.manualSettleMs)
@@ -942,7 +1051,7 @@ export class QualityGovernor {
   /** The highest automatic render scale changed. Keeps the ratio drawn now where the new axis still has it. */
   setMaxRatio(ratio: number): GovernorChange | null {
     const next = Number(ratio)
-    if (!(next > 0) || next === this.maxRatio) return null
+    if (!Number.isFinite(next) || !(next > 0) || next === this.maxRatio) return null
     const from = this.settings
     this.maxRatio = next; this.ladder = this.ladderFor(this.level)
     this.postHeldOff = false; this.heldTerrainRadius = null
@@ -1015,6 +1124,7 @@ export class QualityGovernor {
    * is never moved. Returns the change to apply, or null.
    */
   noteThermal(status: number): GovernorChange | null {
+    if (!Number.isFinite(status)) return null
     const before = this.thermal
     this.thermal = Math.max(0, Math.round(status))
     if (!this.auto || this.levelPinned || this.level === 0) return null
@@ -1034,6 +1144,7 @@ export class QualityGovernor {
    * not trip the GPU hang watchdog (GL_GUILTY_CONTEXT_RESET_KHR seen at status 3 on Fold8).
    */
   prepareEntryThermal(status = this.thermal): GovernorChange | null {
+    if (!Number.isFinite(status)) return null
     this.thermal = Math.max(0, Math.round(status))
     if (!this.auto || this.levelPinned || this.thermal < GOVERNOR.thermalDropAt) return null
     const maxLevel = (this.thermal >= GOVERNOR.thermalDropAt + 1 ? 1 : 2) as QualityLevel
@@ -1108,7 +1219,23 @@ export class QualityGovernor {
   }
   /** The phone and tablet profile, whose recovery rules differ (MOBILE_RECOVERY). */
   private get mobile() { return resolvedQualityProfile() === 'mobile' }
-  private ladderFor(level: QualityLevel) { return buildLadder(level, this.devicePixelRatio, this.postActive, this.resolution, this.maxRatio, this.terrainAuto, resolvedQualityProfile(), this.taauAuto) }
+  private ladderFor(level: QualityLevel) { return buildLadder(level, this.devicePixelRatio, this.postActive, this.resolution, this.ratioCap(level), this.terrainAuto, resolvedQualityProfile(), this.taauAuto) }
+  /** The viewport's area in CSS pixels (#810). */
+  viewportPixels = 0
+  /** gfx.maxPixelRatio, lowered on a phone or tablet to the level's render pixel budget (#810). */
+  ratioCap(level: QualityLevel = this.level): number { return Math.min(this.maxRatio, pixelBudgetRatio(level, this.viewportPixels)) }
+  /** The viewport changed size (a foldable opened, a rotation). Rebuilds the ladder only when the cap moves. */
+  setViewport(cssWidth: number, cssHeight: number): GovernorChange | null {
+    const pixels = Number.isFinite(cssWidth) && Number.isFinite(cssHeight) ? Math.max(0, Math.round(cssWidth) * Math.round(cssHeight)) : 0
+    if (pixels === this.viewportPixels) return null
+    const before = this.ratioCap()
+    this.viewportPixels = pixels
+    if (this.ratioCap() === before) return null
+    const from = this.settings
+    this.ladder = this.ladderFor(this.level); this.postHeldOff = false; this.heldTerrainRadius = null
+    this.rung = this.mapRung({ ...from, pixelRatio: Math.min(from.pixelRatio, startRatio(this.level, this.devicePixelRatio, this.resolution, this.ratioCap())) })
+    return this.change('display')
+  }
   setTaauAuto(on: boolean, silent = false) {
     if (this.taauAuto === on) return
     const from = this.settings
@@ -1174,11 +1301,11 @@ export class QualityGovernor {
   setCeiling(level: QualityLevel) { this.ceiling = level }
   /** The window moved to a display with another pixel ratio. Keeps the post budget. */
   setDevicePixelRatio(dpr: number): GovernorChange | null {
-    if (!(dpr > 0) || dpr === this.devicePixelRatio) return null
+    if (!Number.isFinite(dpr) || !(dpr > 0) || dpr === this.devicePixelRatio) return null
     const from = this.settings
     this.devicePixelRatio = dpr; this.ladder = this.ladderFor(this.level); this.postHeldOff = false; this.heldTerrainRadius = null
     // The new display starts where the level starts; slow frames shed again within seconds, headroom climbs.
-    this.rung = this.mapRung({ ...from, pixelRatio: startRatio(this.level, dpr, this.resolution, this.maxRatio) })
+    this.rung = this.mapRung({ ...from, pixelRatio: startRatio(this.level, dpr, this.resolution, this.ratioCap()) })
     return this.change('display')
   }
   /**
@@ -1190,7 +1317,7 @@ export class QualityGovernor {
     if (next === this.resolution) return null
     const from = this.settings
     this.resolution = next; this.ladder = this.ladderFor(this.level); this.postHeldOff = false; this.heldTerrainRadius = null
-    this.rung = this.mapRung({ ...from, pixelRatio: startRatio(this.level, this.devicePixelRatio, next, this.maxRatio) })
+    this.rung = this.mapRung({ ...from, pixelRatio: startRatio(this.level, this.devicePixelRatio, next, this.ratioCap()) })
     return this.change('manual', GOVERNOR.manualSettleMs)
   }
   /** Turning automation off returns to the level's full budget. Turning it on releases a hand-set level. */
@@ -1232,6 +1359,9 @@ export class QualityGovernor {
     const baseRung = this.startRung()
     const base = this.ladder[baseRung]
     const cur = this.settings
+    // Warm mobile ceiling: allow full recovery back to the level's own base pixelRatio
+    // (1.25 on Mobile High, >= 1.0 on lower tiers) while blocking surplus boosts above base (#445).
+    const warmRatioCap = Math.max(1, base.pixelRatio)
     // Battery mode can restore shed quality, but spends no extra power climbing above the preset.
     if (this.gameMode === 'battery' && this.rung <= baseRung && !this.postHeldOff && this.heldTerrainRadius === null) return null
 
@@ -1245,7 +1375,7 @@ export class QualityGovernor {
       if (needSharpness && (next.post > 0 || warmTerrainBlocked)) {
         for (let r = this.rung - 1; r >= baseRung; r--) {
           const cand = this.ladder[r]
-          if (this.thermallyWarm && cand.pixelRatio > 1 && cand.pixelRatio > cur.pixelRatio) continue
+          if (this.thermallyWarm && cand.pixelRatio > warmRatioCap && cand.pixelRatio > cur.pixelRatio) continue
           if ((cand.taauScale ?? 0) > (cur.taauScale ?? 0)) {
             const holdPost = cand.post > 0
             const holdTerrain = this.thermallyWarm && (cand.terrainRadius ?? 0) > (cur.terrainRadius ?? 0)
@@ -1262,7 +1392,7 @@ export class QualityGovernor {
         const held = this.heldTerrainRadius ?? cur.terrainRadius ?? null
         for (let r = this.rung - 1; r >= baseRung; r--) {
           const cand = this.ladder[r]
-          if (cand.pixelRatio > 1 && cand.pixelRatio > cur.pixelRatio) continue
+          if (cand.pixelRatio > warmRatioCap && cand.pixelRatio > cur.pixelRatio) continue
           if ((cand.taauScale ?? 0) > (base.taauScale ?? 1) && (cand.taauScale ?? 0) > (cur.taauScale ?? 0)) continue
           const holdPost = needSharpness && cand.post > 0
           const eff = this.settingsAt(r, holdPost, held)
@@ -1276,7 +1406,7 @@ export class QualityGovernor {
       if (this.thermallyWarm) {
         if (warmTerrainBlocked) return null
         if (this.mobile) {
-          if (next.pixelRatio > 1 && next.pixelRatio > cur.pixelRatio) return null
+          if (next.pixelRatio > warmRatioCap && next.pixelRatio > cur.pixelRatio) return null
           if ((next.taauScale ?? 0) > (base?.taauScale ?? 1) && (next.taauScale ?? 0) > (cur.taauScale ?? 0)) return null
         }
       }
@@ -1306,9 +1436,9 @@ export class QualityGovernor {
       if (this.thermallyWarm) {
         if ((next.terrainRadius ?? 0) > (cur.terrainRadius ?? 0)) return null
         // Thermal-safe mobile boost: once warm (thermalHoldAt or predictive headroom >= 0.90), a phone may still
-        // recover shed rungs back to 1.0 / base TAAU scale, but never boosts above 1.0 or base TAAU.
+        // recover shed rungs back to its base pixelRatio / base TAAU scale, but never boosts above base.
         if (this.mobile) {
-          if (next.pixelRatio > 1 && next.pixelRatio > cur.pixelRatio) return null
+          if (next.pixelRatio > warmRatioCap && next.pixelRatio > cur.pixelRatio) return null
           if ((next.taauScale ?? 0) > (base?.taauScale ?? 1) && (next.taauScale ?? 0) > (cur.taauScale ?? 0)) return null
         }
       }
@@ -1592,6 +1722,7 @@ export class QualityController implements QualitySource {
   readonly qualityLevels = Object.freeze(LEVELS.map((level, index) => Object.freeze({ index: index as QualityLevel, name: level.name })))
   private lastReason: GovernorReason | 'start' = 'start'
   private unsubscribeThermal?: () => void
+  private unsubscribeFieldSwitches?: () => void
   private thermalHeadroomTimer: ReturnType<typeof setInterval> | null = null
   private readonly pollThermalHeadroom = (): void => {
     if (this.disposed || !thermalGuard.value) return
@@ -1705,7 +1836,7 @@ export class QualityController implements QualitySource {
     this.store = null
     this.overrides = { ...overrides }
     this.governor = new QualityGovernor({ level: original.level, auto: false, levelPinned: false,
-      resolution: original.resolution, ceiling: 5, devicePixelRatio: original.devicePixelRatio, frameCap: original.frameCap, maxRatio: original.maxRatio })
+      resolution: original.resolution, ceiling: 5, devicePixelRatio: original.devicePixelRatio, frameCap: original.frameCap, maxRatio: original.maxRatio, viewportPixels: original.viewportPixels })
     this.governor.ladder = original.ladder.slice()
     this.governor.rung = original.rung
     this.governor.displayMs = original.displayMs
@@ -1732,11 +1863,22 @@ export class QualityController implements QualitySource {
       },
     }
   }
+  private ultraCaptureDepth = 0
+  private ultraCapturePixelRatio: number | null = null
+  /** True while a temporary paused Ultra Shot preset swap is active (suppresses live UI quality veils). */
+  get isUltraCapturing(): boolean { return this.ultraCaptureDepth > 0 }
   /** Render a paused photo with an isolated governor and the full Ultra preset. */
-  async withUltraCapture<T>(capture: () => Promise<T>): Promise<T> {
+  async withUltraCapture<T>(capture: () => Promise<T>, capturePixelRatio?: number): Promise<T> {
     const values = params.snapshot('all')
     const pending = this.pendingPixelRatio
     const session = this.session
+    const prevManual = this.manualChange
+    const prevPost = this.preparePostChange
+    const prevUltraRatio = this.ultraCapturePixelRatio
+    this.ultraCaptureDepth++
+    this.ultraCapturePixelRatio = capturePixelRatio !== undefined && Number.isFinite(capturePixelRatio) && capturePixelRatio > 0 ? capturePixelRatio : null
+    this.manualChange = (_level, apply) => apply()
+    this.preparePostChange = (_label, apply) => apply()
     const sweep = this.beginDiagnosticSweep()
     try {
       this.session = null
@@ -1748,11 +1890,17 @@ export class QualityController implements QualitySource {
       return await capture()
     } finally {
       try {
+        this.ultraCapturePixelRatio = prevUltraRatio
         sweep.restore()
         for (const id of PRESET_IDS) {
           if (values[id] !== undefined && params.get(id)?.value !== values[id]) this.write(id, values[id])
         }
+        // Let any param-change microtasks scheduled by the temporary restore run while isUltraCapturing is still true.
+        await Promise.resolve()
       } finally {
+        this.ultraCaptureDepth = Math.max(0, this.ultraCaptureDepth - 1)
+        this.manualChange = prevManual
+        this.preparePostChange = prevPost
         this.pendingPixelRatio = pending
         this.session = session
       }
@@ -1933,7 +2081,7 @@ export class QualityController implements QualitySource {
     values[qualityLevel.def.id] = level
     values[graphicsLevel.def.id] = legacyTier(level)
     return { level, tier: this.tierFor(level, automatic), shed,
-      pixelRatio: startRatio(level, this.governor.devicePixelRatio, this.governor.resolution, this.governor.maxRatio),
+      pixelRatio: startRatio(level, this.governor.devicePixelRatio, this.governor.resolution, this.governor.ratioCap(level)),
       value: id => values[id] }
   }
 
@@ -1947,15 +2095,16 @@ export class QualityController implements QualitySource {
     this.capability = assessCapability({ memoryGB: nav.deviceMemory })
     const saved = loadSavedQuality([this.store, this.session])
     this.firstVisit = saved === null
-    const pending = storageRead(this.session, LOAD_KEY)
-    if (pending !== null) this.crashCap = Math.max(0, levelNumber(Number(pending)) - 1) as QualityLevel
-    const initial = beginLoad(this.session, saved?.level ?? defaultStartLevel(this.capability))
-    // A level in the address (?gfx=) is a choice made by hand for this page load. It pins the
-    // level like setLevel, and nothing is saved until the player changes a setting.
     const override = graphicsOverride(location.search)
     this.transient = override !== undefined
-    const level = override ?? initial
-    storageWrite(this.session, LOAD_KEY, String(level))
+    const pending = storageRead(this.session, LOAD_KEY)
+    // An explicit ?gfx=N override pins the requested level for this load and must not be clamped
+    // by a stale crashCap from an earlier session (#445).
+    if (pending !== null && !this.transient) this.crashCap = Math.max(0, levelNumber(Number(pending)) - 1) as QualityLevel
+    // A level in the address (?gfx=) is a choice made by hand for this page load. It pins the
+    // level like setLevel, and nothing is saved until the player changes a setting.
+    const level: QualityLevel = override !== undefined ? override : beginLoad(this.session, saved?.level ?? defaultStartLevel(this.capability))
+    if (!this.transient) storageWrite(this.session, LOAD_KEY, String(level))
     if (saved) { this.overrides = { ...saved.overrides }; this.write(autoQuality.def.id, saved.auto) }
     // The frame-rate cap and the highest automatic render scale are kept on the device, like the render resolution.
     const savedCap = Number(storageRead(this.store, FRAME_CAP_KEY)); if (Number.isFinite(savedCap) && savedCap >= 0 && storageRead(this.store, FRAME_CAP_KEY) !== null) this.write(frameCap.def.id, savedCap)
@@ -1966,12 +2115,14 @@ export class QualityController implements QualitySource {
       auto: autoQuality.value, levelPinned: override !== undefined || saved?.pinned === true,
       resolution: renderResolution(storageRead(this.store, RESOLUTION_KEY)),
       // ?frameCap=30 (core/flashSwitches.ts) is a cap like any other to the governor: capped frames are not a slow device.
-      frameCap: flashSwitches.frameCap30 ? 30 : frameCapHz(), maxRatio: Number(maxPixelRatio.value),
+      frameCap: effectiveFrameCapHz(), maxRatio: Number(maxPixelRatio.value), viewportPixels: Math.round(window.innerWidth) * Math.round(window.innerHeight),
     })
     this.governor.setGameMode(androidGameMode())
     reportLoading('device', 0.05)
     this.probeDisplay()
     window.addEventListener('keydown', this.onKey)
+    window.addEventListener('pagehide', this.onPageLeave)
+    window.addEventListener('beforeunload', this.onPageLeave)
     document.addEventListener('visibilitychange', this.onVisibility)
     window.addEventListener('mira:gamemode', this.onGameMode)
     // The registry reports only the new value. Track preset and pin writes too,
@@ -1997,11 +2148,7 @@ export class QualityController implements QualitySource {
       }
       if (id === frameCap.def.id || id === fpsCap60.def.id) {
         if (id === frameCap.def.id) storageWrite(this.store, FRAME_CAP_KEY, Number(value) === defaultFrameCap() ? null : String(Number(value)))
-        const effectiveCap = flashSwitches.frameCap30 ? 30 : frameCapHz()
-        setNativeFrameRate(effectiveCap)
-        const change = this.governor.setFrameCap(effectiveCap)
-        if (change) { this.lastReason = change.reason; this.apply() } else this.publishQuality()
-        this.publishPerformance(); return
+        this.syncFrameCap(true); return
       }
       if (id === maxPixelRatio.def.id) {
         storageWrite(this.store, MAX_RATIO_KEY, Number(value) === defaultMaxPixelRatio() ? null : String(Number(value)))
@@ -2037,8 +2184,9 @@ export class QualityController implements QualitySource {
         else this.publishQuality()
       }
     })
-    setNativeFrameRate(flashSwitches.frameCap30 ? 30 : frameCapHz())
+    setNativeFrameRate(effectiveFrameCapHz())
     this.apply('start')
+    this.unsubscribeFieldSwitches = onFieldSwitches(() => this.syncFrameCap())
     // A native shell's thermal status (core/thermal.ts). A browser reports none and this never fires.
     this.unsubscribeThermal = onThermal(status => {
       if (this.disposed || !thermalGuard.value) return
@@ -2051,6 +2199,17 @@ export class QualityController implements QualitySource {
         this.thermalHeadroomTimer = setInterval(this.pollThermalHeadroom, THERMAL_HEADROOM_CACHE_MS)
       }
     }
+  }
+  /** Sync governor target and native frame rate when gfx.frameCap or ?frameCap=30 changes. */
+  private syncFrameCap(alwaysPublish = false): void {
+    if (this.disposed) return
+    const effectiveCap = effectiveFrameCapHz()
+    const changed = effectiveCap !== this.governor.frameCap
+    if (!changed && !alwaysPublish) return
+    setNativeFrameRate(effectiveCap)
+    const change = this.governor.setFrameCap(effectiveCap)
+    if (change) { this.lastReason = change.reason; this.apply() }
+    else { this.publishQuality(); this.publishPerformance() }
   }
   /** Apply thermal guard before world entry so a hot phone enters at a safe level and scale. */
   prepareForEntry(): boolean {
@@ -2209,12 +2368,13 @@ export class QualityController implements QualitySource {
     const s = g.settings
     this.appliedLevel = level
     if (qualityLevel.value !== level) this.write(qualityLevel.def.id, level)
-    if (this.loading) storageWrite(this.session, LOAD_KEY, String(level))
+    if (this.loading && !this.transient) storageWrite(this.session, LOAD_KEY, String(level))
     this.writePreset(by, covered)
     if (s.terrainRadius !== undefined && s.terrainRadius !== terrainLodRadius.value) this.write(terrainLodRadius.def.id, s.terrainRadius)
     if (s.taauScale !== undefined && Math.abs(s.taauScale - Number(params.get('post.taauScale')?.value ?? s.taauScale)) > 1e-4) this.write('post.taauScale', s.taauScale)
-    if (this.deferPixelRatio) this.pendingPixelRatio = s.pixelRatio
-    else this.renderer?.setPixelRatio(s.pixelRatio)
+    const appliedRatio = this.ultraCapturePixelRatio ?? s.pixelRatio
+    if (this.deferPixelRatio) this.pendingPixelRatio = appliedRatio
+    else this.renderer?.setPixelRatio(appliedRatio)
     if (this.terrain && (levelChanged || !this.terrainWritten)) { this.terrain.setRenderQuality?.({ level: legacyTier(level), quality: level, drawDistance: budget.drawDistance, detail: budget.detail, groundCover: budget.groundCover }); this.terrainWritten = true }
     const effectiveShading = vehicleShading.def.id in this.overrides
       ? Number(this.overrides[vehicleShading.def.id])
@@ -2266,8 +2426,13 @@ export class QualityController implements QualitySource {
     for (const store of [this.store, this.session]) { storageWrite(store, LEVEL_KEY, null); storageWrite(store, MANUAL_KEY, null) }
   }
   /** Guard first-entry shader compilation with the same crash marker used during startup. */
-  beginEntryLoad() { storageWrite(this.session, LOAD_KEY, String(this.governor.level)) }
+  beginEntryLoad() { if (!this.transient) storageWrite(this.session, LOAD_KEY, String(this.governor.level)) }
   finishEntryLoad() { finishLoad(this.session) }
+  private readonly onPageLeave = () => {
+    // Normal reloads, tab closes, and Android WebView app switches fire pagehide/beforeunload,
+    // whereas real GPU/OOM renderer crashes terminate without firing either (#445).
+    finishLoad(this.session)
+  }
   /**
    * Once per rendered frame. `judge` is false while a lobby or menu is on screen: those
    * frames are spent on the lobby's own drawing, so they must not step the game's quality
@@ -2281,10 +2446,11 @@ export class QualityController implements QualitySource {
     const hidden = document.hidden
     const wasLoading=this.loading
     const counted=this.history.observe(metrics,!hidden)
+    const dtMs = Number.isFinite(metrics.frameMs) && metrics.frameMs > 0 ? metrics.frameMs : 0
     if (this.counting) {
       const c = this.counting
       if (typeof metrics.pipelinesFresh === 'number') c.record.pipelinesCreated = (c.record.pipelinesCreated ?? 0) + metrics.pipelinesFresh
-      c.leftMs -= Math.max(0, metrics.frameMs); if (c.leftMs <= 0) this.counting = null
+      c.leftMs -= dtMs; if (c.leftMs <= 0) this.counting = null
     }
     if (this.loading && metrics.drawCalls > 0) {
       this.loading = false; finishLoad(this.session); reportLoading('ready', 1)
@@ -2295,7 +2461,7 @@ export class QualityController implements QualitySource {
     if (this.appliedIds.size < PRESET_IDS.length && this.writePreset()) this.publishQuality()
     // ?freeze=1 (core/flashSwitches.ts): no governor step at all, and the render scale stays put.
     if (!this.loading && !flashSwitches.freeze) {
-      const moved = this.governor.setDevicePixelRatio(window.devicePixelRatio || 1)
+      const moved = this.governor.setDevicePixelRatio(window.devicePixelRatio || 1) ?? this.governor.setViewport(window.innerWidth, window.innerHeight)
       let change = this.governor.sample(metrics.frameMs, judge && !hidden, metrics.physicsMs) ?? moved
       const covered = !change && !judge
       if (covered && !this.holdPendingClimb) change = this.governor.applyPendingClimb()
@@ -2316,9 +2482,9 @@ export class QualityController implements QualitySource {
     this.botChangesSeen=botChanges
     // Ease toward the rung's budget: full while effects are not faded (or none are active).
     const wanted = this.targetPostBudget
-    const step = Math.min(1, Math.max(0, metrics.frameMs) * 0.002)
+    const step = Math.min(1, dtMs * 0.002)
     this.budget += Math.max(-step, Math.min(step, wanted - this.budget))
-    this.hudElapsed += metrics.frameMs
+    this.hudElapsed += dtMs
     if (this.hud && !this.hud.hidden && this.hudElapsed >= 250) {
       this.hudElapsed = 0
       const g = this.governor, s = g.settings, kind = s.kind === 'base' ? 'full' : s.kind
@@ -2328,11 +2494,10 @@ export class QualityController implements QualitySource {
     }
   }
   dispose() {
-    this.disposed=true;this.unsubscribe?.();this.unsubscribeThermal?.();this.performanceListeners.clear();this.qualityListeners.clear();this.environment=null
+    this.disposed=true;this.unsubscribe?.();this.unsubscribeThermal?.();this.unsubscribeFieldSwitches?.();this.unsubscribeFieldSwitches=undefined;this.performanceListeners.clear();this.qualityListeners.clear();this.environment=null
     if (this.thermalHeadroomTimer !== null) { clearInterval(this.thermalHeadroomTimer); this.thermalHeadroomTimer = null }
-    if(typeof window!=='undefined')window.removeEventListener('keydown',this.onKey)
+    if(typeof window!=='undefined'){window.removeEventListener('keydown',this.onKey);window.removeEventListener('pagehide',this.onPageLeave);window.removeEventListener('beforeunload',this.onPageLeave);window.removeEventListener('mira:gamemode',this.onGameMode)}
     if(typeof document!=='undefined')document.removeEventListener('visibilitychange',this.onVisibility)
-    if(typeof window!=='undefined')window.removeEventListener('mira:gamemode',this.onGameMode)
     if(this.displayFrame!==null&&typeof cancelAnimationFrame!=='undefined')cancelAnimationFrame(this.displayFrame)
     this.hud?.remove()
   }

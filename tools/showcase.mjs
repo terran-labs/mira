@@ -577,8 +577,8 @@ const STAGES = {
       h.onFrame = (i) => {
         h.key('KeyW', i < 95)
         h.key('KeyL', (i > 10 && i % 12 < 4) || i >= 80)
-        if (i === 30) h.key('KeyX', true)
-        if (i === 31) h.key('KeyX', false)
+        if (i === 30) h.key('KeyZ', true)
+        if (i === 31) h.key('KeyZ', false)
       }
       const py = h.ground(p.x, p.z) + 1.2
       h.snapCamera(
@@ -637,8 +637,8 @@ const STAGES = {
           h.driveBotToward(1, goalLeft, 0.35)
           h.driveBotToward(3, goalFar, 0.35)
         }
-        if (i === 24) h.key('KeyX', true)
-        if (i === 25) h.key('KeyX', false)
+        if (i === 24) h.key('KeyZ', true)
+        if (i === 25) h.key('KeyZ', false)
       }
       h.snapCamera(
         { x: p.x + f.x * 15 - f.z * 23, y: py + 5.8, z: p.z + f.z * 15 + f.x * 23 },

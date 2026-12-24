@@ -5,13 +5,15 @@
  * 1. Harsh high-pitched airborne buzzing/whining when holding throttle in midair on Buggy,
  *    Cyber, Hovercraft, Jet, or Omega.
  * 2. Airborne wheeled motor gain failing to duck noticeably below grounded full throttle (<= 0.65x).
- * 3. Hovercraft losing its signature sub-bass repulsor throb when leaving the ground, or Jet's
- *    repulsor field beating statically at 147 Hz against its turbine fundamental.
+ * 3. Hovercraft pulsing during ordinary driving (#741), or Jet's repulsor field beating
+ *    statically at 147 Hz against its turbine fundamental.
  * 4. Cyber cold-gas Q/E thrusters reverting to a piercing 1.8 to 3.3 kHz hiss.
  * 5. Single-frame audio snaps when transitioning between ground and air.
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { GameAudio } from '../../src/audio'
 import { Engine, motionMix, motorLevel, voiceProfile, type MotionAudio } from '../../src/audio/Engine'
+import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { OmegaVoice, omegaMix } from '../../src/audio/omegaVoice'
 import { engineIdle, engineRange, engineVolume, omegaAirWhine, omegaBaseHz, omegaResonance, omegaShimmer, omegaSpanHz } from '../../src/audio/params'
 
@@ -107,6 +109,153 @@ function fakeEngineContext() {
 }
 
 describe('airborne throttle audio warmth and per-vehicle voices (#670)', () => {
+  it('reads only the local Buggy pedal direction accepted by its air gyro, even at zero spool', () => {
+    const audio = Object.create(GameAudio.prototype) as GameAudio
+    const buggy = {
+      kind: 'buggy', wheelsGrounded: 0, wingsOpen: false, zorbed: false,
+      body: { linvel: () => ({ x: 55, y: 0, z: 0 }) }, object: { position: { x: 0, y: 10, z: 0 } },
+      input: { y: 1, brakes: false }, zorb: { followsRemotePose: false }, unloadedWheelSpeed: 25,
+      airAttitude: { airTime: .3, spool: 0, forwardArmed: false, reverseArmed: false },
+    }
+    const sample: MotionAudio = { speed: 0, throttle: 0, airborne: false }
+    const read = (local = true) => audio['readVehicle'](buggy as unknown as Vehicle, sample, local)
+    expect(read().airDrive).toBeUndefined()
+    expect(sample.throttle).toBe(1)
+
+    buggy.airAttitude.forwardArmed = true
+    expect(read().airDrive).toBe(1)
+    expect(sample.airSpool).toBe(0)
+    buggy.input.y = 0
+    expect(read().airDrive).toBeUndefined()
+    buggy.input.y = -.5
+    expect(read().airDrive).toBeUndefined()
+    buggy.airAttitude.reverseArmed = true
+    buggy.kind = 'buggy-syn3h'
+    expect(read().airDrive).toBe(.5)
+    expect(sample.throttle).toBe(-.5)
+
+    buggy.input.brakes = true
+    expect(read().airDrive).toBeUndefined()
+    expect(sample.throttle).toBe(-.5)
+    buggy.input.brakes = false
+    buggy.wingsOpen = true
+    expect(read().airDrive).toBeUndefined()
+    buggy.wingsOpen = false
+    buggy.wheelsGrounded = 1
+    expect(read().airDrive).toBeUndefined()
+    buggy.wheelsGrounded = 0
+    expect(read(false).airDrive).toBeUndefined()
+    buggy.zorb.followsRemotePose = true
+    expect(read().airDrive).toBeUndefined()
+    buggy.zorb.followsRemotePose = false
+    expect(read().airDrive).toBe(.5)
+    buggy.airAttitude.airTime = NaN
+    expect(read().airDrive).toBeUndefined()
+    buggy.airAttitude.airTime = 0
+    expect(read().airDrive).toBeUndefined()
+  })
+
+  it('brings up both Buggy motor layers on an armed press while pitch follows the wheels', () => {
+    const { context, output } = fakeEngineContext()
+    const engine = new Engine(context, output)
+    const tone = engine['tone'].gain, roar = engine['roar'].gain
+    const attack = vi.spyOn(tone, 'setTargetAtTime')
+    const held: MotionAudio = { kind: 'buggy', speed: 55, throttle: 1, airborne: true, airSpool: 0, wheelSpeed: 25 }
+    try {
+      engine.update(held, true, 0)
+      const coastTone = tone.value, coastRoar = roar.value
+      const normalAttack = attack.mock.lastCall![2]
+      const driven = { ...held, airDrive: 1 }
+      engine.update(driven, true, .02)
+      expect(tone.value).toBeGreaterThan(coastTone)
+      expect(roar.value).toBeGreaterThan(coastRoar)
+      expect(attack.mock.lastCall![2]).toBeLessThan(normalAttack)
+      expect(voiceProfile(driven).pitch).toBe(voiceProfile(held).pitch)
+
+      const spooled = { ...driven, airSpool: 1 }
+      engine.update(spooled, true, .4)
+      const steadyTone = tone.value
+      const ground = { ...spooled, airborne: false }
+      expect(steadyTone).toBeLessThan(motionMix(ground).engine * voiceProfile(ground).tone)
+      expect(steadyTone).toBeGreaterThan(motionMix(spooled).engine * voiceProfile({ ...spooled, airDrive: 0 }).tone)
+      expect(voiceProfile(spooled).pitch).toBeGreaterThan(voiceProfile({ ...spooled, wheelSpeed: 0 }).pitch)
+      engine.update({ ...held, throttle: 0 }, true, .42)
+      expect(tone.value).toBe(coastTone)
+      expect(attack.mock.lastCall![2]).toBe(normalAttack)
+      engine.update({ ...spooled, wings: true }, true, .44)
+      expect(tone.value).toBe(0)
+    } finally { engine.dispose() }
+  })
+
+  it('reads Cyber pedal load with fuelled thrusters, and wheel spool only in wheel attitude mode', () => {
+    const audio = Object.create(GameAudio.prototype) as GameAudio
+    const cyber = {
+      kind: 'cyber', wheelsGrounded: 0, wingsOpen: false, hasThrusters: true, thrusterFuel: 1,
+      body: { linvel: () => ({ x: 55, y: 0, z: 0 }) }, object: { position: { x: 0, y: 10, z: 0 } },
+      input: { y: 0, brakes: false }, airAttitude: { spool: 0 }, unloadedWheelSpeed: 25,
+      zorb: { followsRemotePose: false },
+    }
+    const sample = { speed: 0, throttle: 0, airborne: false }
+    const read = () => audio['readVehicle'](cyber as unknown as Vehicle, sample)
+    const coast = voiceProfile(read()).pitch
+    cyber.input.y = 1
+    expect(read().airSpool).toBeUndefined()
+    expect(voiceProfile(read()).pitch).toBeGreaterThan(coast)
+    cyber.input.brakes = true
+    expect(read().throttle).toBe(1)
+    expect(voiceProfile(read()).pitch).toBe(coast)
+    cyber.input.brakes = false
+
+    cyber.thrusterFuel = 0
+    expect(voiceProfile(read()).pitch).toBe(coast)
+    cyber.airAttitude.spool = 1
+    expect(read().wheelSpeed).toBe(cyber.unloadedWheelSpeed)
+    expect(voiceProfile(read()).pitch).toBeGreaterThan(coast)
+    cyber.hasThrusters = false
+    cyber.thrusterFuel = 1
+    expect(read().airSpool).toBe(cyber.airAttitude.spool)
+    cyber.input.brakes = true
+    expect(read().airSpool).toBe(0)
+    expect(voiceProfile(read()).pitch).toBe(coast)
+
+    cyber.zorb.followsRemotePose = true
+    cyber.input.brakes = false
+    expect(read().airSpool).toBeUndefined()
+    expect(read().wheelSpeed).toBe(0)
+    expect(voiceProfile(read()).pitch).toBeGreaterThan(coast)
+    cyber.input.brakes = true
+    expect(voiceProfile(read()).pitch).toBe(coast)
+  })
+
+  it.each(['buggy-classic', 'buggy-syn3h', 'cyber'])('%s follows airborne gyro spool and wheel speed through pedal release', kind => {
+    const held: MotionAudio = { kind, speed: 18, throttle: 1, airborne: true, airSpool: 0, wheelSpeed: 44 }
+    const coast = { ...held, throttle: 0, wheelSpeed: 0 }
+    expect(voiceProfile(held)).toEqual(voiceProfile(coast))
+    expect(motionMix(held)).toEqual(motionMix(coast))
+
+    const spooled = { ...held, airSpool: 1 }
+    expect(voiceProfile(spooled).pitch).toBeGreaterThan(voiceProfile(held).pitch)
+    expect(voiceProfile(spooled).pitch).toBeGreaterThan(voiceProfile({ ...spooled, wheelSpeed: 0 }).pitch)
+    expect(motionMix(spooled).engine).toBeGreaterThan(motionMix(held).engine)
+    expect(voiceProfile({ ...spooled, throttle: -1, wheelSpeed: -44 })).toEqual(voiceProfile(spooled))
+
+    const releasing = { ...spooled, throttle: 0, airSpool: 0.5 }
+    expect(voiceProfile(releasing).pitch).toBeGreaterThan(voiceProfile(coast).pitch)
+    expect(voiceProfile(releasing).pitch).toBeLessThan(voiceProfile(spooled).pitch)
+    expect(motionMix(releasing).engine).toBeGreaterThan(motionMix(coast).engine)
+
+    const fast = { ...spooled, speed: 65 }
+    const lagging = { ...fast, wheelSpeed: 22 }
+    const fastCoast = { ...fast, throttle: 0, airSpool: 0 }
+    expect(voiceProfile(lagging).pitch).toBeGreaterThan(voiceProfile(fastCoast).pitch)
+    expect(voiceProfile(fast).pitch).toBeGreaterThan(voiceProfile(lagging).pitch)
+
+    const landed = { ...spooled, airborne: false }
+    const loaded = { ...landed, airSpool: undefined, wheelSpeed: undefined }
+    expect(voiceProfile(landed)).toEqual(voiceProfile(loaded))
+    expect(motionMix(landed)).toEqual(motionMix(loaded))
+  })
+
   it('keeps airborne fundamentals and tone cutoffs warm and attenuates airborne wheeled motor gain <= 0.65x grounded', () => {
     const wheeledKinds = ['buggy-syn3h', 'buggy-classic', 'cyber'] as const
     for (const kind of wheeledKinds) {
@@ -147,17 +296,13 @@ describe('airborne throttle audio warmth and per-vehicle voices (#670)', () => {
     expect(cyberAir.pitch).toBeLessThanOrEqual(165)
     expect(cyberAir.toneCutoff).toBeLessThanOrEqual(480)
 
-    // Hovercraft airborne specifics: preserves signature repulsor throb 0.10..0.14 at 26..40 Hz, warm <= 420 Hz tone, 350..750 Hz duct rush.
+    // Hovercraft airborne specifics: warm tone and duct rush.
     const hoverGround = voiceProfile({ kind: 'hovercraft', speed: 40, throttle: 1, airborne: false })
     const hoverAir = voiceProfile({ kind: 'hovercraft', speed: 40, throttle: 1, airborne: true })
     expect(hoverAir.tone / hoverGround.tone).toBeLessThanOrEqual(0.65)
     expect(hoverAir.toneCutoff).toBeLessThanOrEqual(420)
     expect(hoverAir.cutoff).toBeGreaterThanOrEqual(350)
     expect(hoverAir.cutoff).toBeLessThanOrEqual(750)
-    expect(hoverAir.pulse).toBeGreaterThanOrEqual(26)
-    expect(hoverAir.pulse).toBeLessThanOrEqual(40)
-    expect(hoverAir.airPulseDepth).toBeGreaterThanOrEqual(0.10)
-    expect(hoverAir.airPulseDepth).toBeLessThanOrEqual(0.14)
 
     // Jet specifics: warm <= 380 Hz tone filter.
     const jetAir = voiceProfile({ kind: 'jet', speed: 55, throttle: 1, airborne: true, wings: true })
@@ -196,7 +341,7 @@ describe('airborne throttle audio warmth and per-vehicle voices (#670)', () => {
     voice.dispose()
   })
 
-  it('glides airborne transitions smoothly in Engine, tracks Jet sub-hum at 0.5x pitch, keeps Hovercraft air throb, and softens Cyber thrusters', () => {
+  it('glides airborne transitions smoothly in Engine, tracks Jet sub-hum at 0.5x pitch, keeps Hovercraft motor and duct rush steady, and softens Cyber thrusters', () => {
     const { context, output, filters, oscillators, gains } = fakeEngineContext()
     const engine = new Engine(context, output)
     try {
@@ -222,13 +367,15 @@ describe('airborne throttle audio warmth and per-vehicle voices (#670)', () => {
       expect(oscillators[0].frequency.value).toBeLessThan(groundPitch)
       expect(oscillators[0].frequency.value).toBeLessThanOrEqual(215)
 
-      // Hovercraft airborne keeps non-zero pulseDepth repulsor throb even with dirt = 0.
-      const pulseDepthGain = gains[9] // vehicleGain(0), tone(1), roar(2), dirt(3), wind(4), field(5), scrub(6), osc0g(7), osc1g(8), pulseDepth(9)
-      for (let t = 2.25; t <= 3.2; t += 0.05) {
-        engine.update({ kind: 'hovercraft', speed: 35, throttle: 1, airborne: true }, true, t)
+      // The shared oscillator must stop modulating both supported hover and flight.
+      const toneGain = gains[1], roarGain = gains[2], pulseDepthGain = gains[9]
+      expect(pulseDepthGain.gain.value).toBeGreaterThan(0)
+      for (const [airborne, now] of [[false, 2.25], [true, 3.2]] as const) {
+        engine.update({ kind: 'hovercraft', speed: 55, throttle: 1, airborne }, true, now)
+        expect(pulseDepthGain.gain.value).toBe(0)
+        expect(toneGain.gain.value).toBeGreaterThan(0)
+        expect(roarGain.gain.value).toBeGreaterThan(0)
       }
-      expect(pulseDepthGain.gain.value).toBeGreaterThan(0.005)
-      expect(toneFilter.frequency.value).toBeLessThanOrEqual(425)
 
       // Cyber Q/E cold-gas thruster band stays warm (900..1700 Hz instead of 1800..3300 Hz).
       const thrusterBand = filters.find(f => f.type === 'bandpass' && f.Q.value === 0.85)!

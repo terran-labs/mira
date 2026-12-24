@@ -21,6 +21,8 @@ import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, cameraPosition, clamp, float, mix, normalWorld, positionLocal, positionWorld, renderGroup, step, time, uniform, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
+import { resolvedQualityProfile } from '../../core/quality'
+import { retire } from '../../core/retire'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { lavaBankRocks } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
@@ -46,6 +48,8 @@ export interface BankGround {
   heightAt(x: number, z: number): number
   /** Metres to the nearest road at a place, large when none is near. */
   roadDistanceAt(x: number, z: number): number
+  /** True where no stone may lie, such as in a cave's mouth or lane (#705). */
+  blocked?(x: number, z: number): boolean
 }
 
 /** One stone: where it stands, how it is turned and sized, and its rank (it draws while rank < share). */
@@ -90,6 +94,7 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
     }
     const bx = x + nx * contact, bz = z + nz * contact
     if (ground.roadDistanceAt(bx, bz) < ROAD_CLEAR) return
+    if (ground.blocked?.(bx, bz)) return
     // A bank steeper than a scree slope carries nothing: the lava runs against a wall there.
     const rise = ground.heightAt(bx + nx * 1.2, bz + nz * 1.2) - ground.heightAt(bx, bz)
     if (rise > 1.5) return
@@ -216,7 +221,7 @@ export class LavaBankRocks {
     const rank = attribute('rank', 'float') as N
     const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.7, metalness: 0 })
     material.name = 'Lava bank stones'
-    material.userData.leanFog = 'underwater'
+    if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
     useAdaptiveRoughEnvironment(material, 0.84)
     // A stone below the share is not drawn: collapsed to a point, in the vertex stage.
     material.positionNode = (positionLocal as N).mul(step(rank, share))
@@ -310,7 +315,7 @@ export class LavaBankRocks {
       for (const mesh of [fine, coarse]) {
         mesh.boundingSphere = sphere
         mesh.castShadow = false
-        mesh.receiveShadow = true
+        mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
         mesh.visible = false
       }
       const group = new THREE.Group()
@@ -331,6 +336,7 @@ export class LavaBankRocks {
 
   /** Choose each block's level of detail for the camera. Returns the blocks drawn. */
   update(cameraX: number, cameraZ: number): number {
+    if (!Number.isFinite(cameraX) || !Number.isFinite(cameraZ)) return this.lastDrawn
     const on = rockShareNow() > 0
     if (!on) {
       if (!this.anyVisible) return 0
@@ -384,6 +390,7 @@ export class LavaBankRocks {
       this.group.remove(b.group)
       b.fine.geometry.dispose(); b.coarse.geometry.dispose()
       b.fine.dispose(); b.coarse.dispose()
+      retire(b.fine); retire(b.coarse)
     }
     this.blocks = []
     this.anyVisible = false

@@ -4,14 +4,18 @@
  *
  *   tools/heavy.sh node tools/underwater-focus-check.mjs <checkout with dist> <out>
  *       [--frames] [--cost] [--builds] [--invariants] [--backends webgpu,webgl] [--levels 0,2,3,5]
+ *       [--planet archipelago] [--seed 4]
  * --invariants checks the weight texture at the waterline, the focal range and the dry pass gates.
  *
- * Alpine 4 with the clock stopped at the hour the sun is highest over each pose, and no bots. The camera is held by a system placed
- * ahead of the underwater one, at one of four poses found from the terrain:
- *   air      5 m over the sea by a kelp grove, looking out over the water
- *   shallow  on the bed 9 m from the densest kelp grove in 6 to 11 m of water, the vehicle beside it
- *   across   3.5 m over a bed 22 to 40 m down, looking along it
- *   up       from the bed by the kelp, looking up at the surface and the window overhead
+ * Defaults to Archipelago 4 (Tropic ocean, which grows dense kelp forests after #762 rebuilt Alpine
+ * into a kelp-free Sierra granite lake) with the clock stopped at the hour the sun is highest over
+ * each pose, and no bots. When run on a kelp-free lake world (`--planet alpine`), the pose finder
+ * falls back cleanly from kelp to seabed flora (`seabed-grass`) or open lake water. The camera is
+ * held by a system placed ahead of the underwater one, at one of four poses found from the terrain:
+ *   air      5 m over the water by a kelp/flora grove, looking out over the water
+ *   shallow  on the bed 9 m from the densest grove in 6 to 11 m of water, the vehicle beside it
+ *   across   3.5 m over a deep bed (22 to 40 m in open sea, or deepest lake basin), looking along it
+ *   up       from the bed by the grove, looking up at the surface and the window overhead
  *
  * --frames  each under water pose with the effect off and on, at 1440x900 and at 390x844 (a
  *           touch phone, DPR 2) on Cinematic, the level the quality table gives the effect.
@@ -28,7 +32,7 @@
  *           are the noise of the method. Per-pass timestamps are not used: on a tile-based GPU
  *           passes overlap and a pass's own begin-to-end time is mostly waiting.
  * --builds  node graphs built and pipelines requested from a settled view in air through a dive
- *           to the kelp, a look up, back into air and a second dive: with the effect off, switched on through the settings
+ *           to the grove, a look up, back into air and a second dive: with the effect off, switched on through the settings
  *           veil, and on from a saved setting at entry (the covered entry preparation).
  */
 import { chromium } from 'playwright-core'
@@ -36,26 +40,77 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { cpus, loadavg } from 'node:os'
+import { pathToFileURL } from 'node:url'
 import { serveStable } from './serve-stable.mjs'
 
-const argv = process.argv.slice(2)
-const flag = (n) => argv.includes(n)
-const opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d }
-const [dir, out] = argv
-if (!dir || !out || dir.startsWith('--') || out.startsWith('--')) throw new Error('usage: underwater-focus-check.mjs <checkout> <out> [--frames] [--cost] [--builds]')
-const backends = opt('--backends', 'webgpu,webgl').split(',')
-const levels = opt('--levels', '0,2,3,5').split(',').map(Number)
-const all = !flag('--frames') && !flag('--cost') && !flag('--builds') && !flag('--invariants')
+/** Parse CLI arguments (pure, exported for unit tests). */
+export function parseArgs(argv) {
+  const flag = (n) => argv.includes(n)
+  const opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d }
+  const [dir, out] = argv
+  if (!dir || !out || dir.startsWith('--') || out.startsWith('--')) {
+    throw new Error('usage: underwater-focus-check.mjs <checkout> <out> [--frames] [--cost] [--builds] [--invariants] [--planet archipelago] [--seed 4]')
+  }
+  const backends = opt('--backends', 'webgpu,webgl').split(',')
+  const levels = opt('--levels', '0,2,3,5').split(',').map(Number)
+  const planet = opt('--planet', 'archipelago')
+  const seed = Number(opt('--seed', '4'))
+  if (!Number.isFinite(seed)) throw new Error(`invalid --seed: ${opt('--seed', '4')}`)
+  const frames = flag('--frames')
+  const cost = flag('--cost')
+  const builds = flag('--builds')
+  const invariants = flag('--invariants')
+  const all = !frames && !cost && !builds && !invariants
+  return { dir, out, backends, levels, planet, seed, frames, cost, builds, invariants, all }
+}
+
+/**
+ * Pick the densest underwater target grove from flora instances (pure, exported for unit tests).
+ * Prefers ocean kelp in 6 to 11 m of open sea; on kelp-free lake worlds (post-#762 Alpine), falls
+ * back to other seabed flora (`seabed-grass`, etc.) in 6 to 11 m, then 4 to 14 m, and finally
+ * relaxes the open-sea check for perched freshwater lakes.
+ */
+export function selectTargetGrove(candidates, radius = 14) {
+  const pickDensest = (points) => {
+    let grove = null, most = -1
+    for (const p of points) {
+      let n = 0
+      for (const o of points) if (Math.hypot(o.x - p.x, o.z - p.z) < radius) n++
+      if (n > most) { most = n; grove = p }
+    }
+    return grove ? { grove, plantsWithin14m: most, candidatesInRange: points.length } : null
+  }
+  const tiers = [
+    { kind: 'kelp', filter: (c) => c.isKelp && c.openSea && c.depth >= 6 && c.depth <= 11 },
+    { kind: 'kelp', filter: (c) => c.isKelp && c.depth >= 6 && c.depth <= 11 },
+    { kind: 'flora', filter: (c) => c.openSea && c.depth >= 6 && c.depth <= 11 },
+    { kind: 'flora', filter: (c) => c.depth >= 6 && c.depth <= 11 },
+    { kind: 'flora', filter: (c) => c.depth >= 4 && c.depth <= 14 },
+  ]
+  for (const tier of tiers) {
+    const found = pickDensest(candidates.filter(tier.filter))
+    if (found) return { ...found, targetKind: tier.kind }
+  }
+  return null
+}
+
 const PARAM = 'post.underwaterFocus'
 /** Below the chain's 0.001 cut-off: the graph keeps the pass, which is neither redrawn nor read. */
 const IDLE = 0.0005
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main()
+
+async function main() {
+const cfg = parseArgs(process.argv.slice(2))
+const { dir, out, backends, levels, planet, seed, all } = cfg
+const flag = (n) => (n === '--frames' ? cfg.frames : n === '--cost' ? cfg.cost : n === '--builds' ? cfg.builds : n === '--invariants' ? cfg.invariants : false)
 await mkdir(out, { recursive: true })
 
 const app = await serveStable({ dir, port: 0 })
 const port = app.server.address().port
 if (Number(execFileSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t']).toString().trim().split('\n')[0]) !== process.pid) throw new Error(`port ${port} is not ours`)
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] })
-const report = { dir, chrome: browser.version(), cpu: cpus()[0].model, loadAtStart: loadavg(), errors: [], frames: [], cost: [], builds: [] }
+const report = { dir, planet, seed, chrome: browser.version(), cpu: cpus()[0].model, loadAtStart: loadavg(), errors: [], frames: [], cost: [], builds: [] }
 
 /** Enter play on a fresh page. `saved` is written as the device's saved quality before the game reads it. */
 async function enter(backend, context, saved) {
@@ -63,7 +118,7 @@ async function enter(backend, context, saved) {
   const page = await ctx.newPage()
   page.on('pageerror', (e) => report.errors.push(`${backend}: ${e.message}`))
   if (saved) await page.addInitScript((state) => { localStorage.setItem('mira.quality.v2', JSON.stringify(state)) }, saved)
-  await page.goto(`http://127.0.0.1:${port}/?autoplay=1&vehicle=hovercraft&planet=alpine&seed=4&daydream=0&room=uf${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
+  await page.goto(`http://127.0.0.1:${port}/?autoplay=1&vehicle=hovercraft&planet=${encodeURIComponent(planet)}&seed=${seed}&daydream=0&room=uf${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
   await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
   const drawn = await page.evaluate(() => window.mira.game.backend)
   if (drawn !== backend) throw new Error(`asked for ${backend}, drawing with ${drawn}`)
@@ -82,32 +137,63 @@ async function rig(page) {
     const wet = (x, z) => t.liquidKindAt(x, z) === 'water'
     const sea = (x, z) => t.liquidHeightAt(x, z), bed = (x, z) => t.heightAt(x, z)
     const depth = (x, z) => (wet(x, z) ? sea(x, z) - bed(x, z) : -1)
-    // The open sea only: a lake or a pool above sea level has its own light.
+    // Open sea matches world.lavaAltitude; perched Sierra lakes (#762) sit above sea level.
     const seaLevel = Number(s.params.get('world.lavaAltitude').value)
     const openSea = (x, z) => Math.abs(sea(x, z) - seaLevel) < 0.5
-    // Kelp: every plant's origin, from the flora meshes' own instance attribute.
-    const kelp = [], names = new Set()
+    // Collect seabed flora origins: prefer kelp in 6 to 11 m of open sea, falling back cleanly
+    // to seabed-grass or other flora (or open lake water) on kelp-free lakes like post-#762 Alpine.
+    const candidates = [], names = new Set()
     s.game.scene.traverse((o) => {
       const origin = o.geometry?.getAttribute?.('floraOrigin')
       if (!origin) return
       names.add(o.name)
-      if (!/kelp/i.test(o.name)) return
-      for (let i = 0; i < origin.count; i++) { const x = origin.getX(i), z = origin.getZ(i), d = depth(x, z); if (d >= 6 && d <= 11 && openSea(x, z)) kelp.push({ x, z }) }
+      const isKelp = /kelp/i.test(o.name)
+      // Cap dense seagrass sampling to keep O(n^2) grove density lookup fast.
+      const step = isKelp ? 1 : Math.max(1, Math.floor(origin.count / 1200))
+      for (let i = 0; i < origin.count; i += step) {
+        const x = origin.getX(i), z = origin.getZ(i), d = depth(x, z)
+        if (d >= 4 && d <= 14) candidates.push({ x, z, depth: d, isKelp, openSea: openSea(x, z) })
+      }
     })
-    let grove = null, most = -1
-    for (const k of kelp) {
-      let n = 0
-      for (const o of kelp) if (Math.hypot(o.x - k.x, o.z - k.z) < 14) n++
-      if (n > most) { most = n; grove = k }
+    const pickDensest = (points) => {
+      let best = null, most = -1
+      for (const p of points) {
+        let n = 0
+        for (const o of points) if (Math.hypot(o.x - p.x, o.z - p.z) < 14) n++
+        if (n > most) { most = n; best = p }
+      }
+      return best ? { grove: best, most, count: points.length } : null
     }
-    if (!grove) throw new Error(`no kelp in 6 to 11 m of water; flora meshes: ${[...names].join(', ')}`)
+    const tiers = [
+      ['kelp', (c) => c.isKelp && c.openSea && c.depth >= 6 && c.depth <= 11],
+      ['kelp', (c) => c.isKelp && c.depth >= 6 && c.depth <= 11],
+      ['flora', (c) => c.openSea && c.depth >= 6 && c.depth <= 11],
+      ['flora', (c) => c.depth >= 6 && c.depth <= 11],
+      ['flora', (c) => c.depth >= 4 && c.depth <= 14],
+    ]
+    let picked = null, targetKind = 'basin'
+    for (const [kind, fn] of tiers) {
+      const res = pickDensest(candidates.filter(fn))
+      if (res) { picked = res; targetKind = kind; break }
+    }
+    let grove = picked?.grove ?? null, most = picked?.most ?? 0, inRange = picked?.count ?? 0
+    if (!grove) {
+      // Fallback for worlds with deep water but no flora in 4 to 14 m: scan a clear basin point.
+      for (let gx = -size / 2; gx < size / 2 && !grove; gx += 16) for (let gz = -size / 2; gz < size / 2 && !grove; gz += 16) {
+        const d = depth(gx, gz)
+        if (d >= 6 && d <= 11) grove = { x: gx, z: gz }
+      }
+    }
+    if (!grove) throw new Error(`no underwater target in 4 to 14 m of water; flora meshes: ${[...names].join(', ')}`)
     let stand = null
-    for (let a = 0; a < 16 && !stand; a++) {
-      const h = (a / 16) * Math.PI * 2, x = grove.x + Math.cos(h) * 9, z = grove.z + Math.sin(h) * 9
-      if (depth(x, z) >= 5) stand = { x, z, h }
+    for (const minStandDepth of [5, 3.5]) {
+      for (let a = 0; a < 16 && !stand; a++) {
+        const h = (a / 16) * Math.PI * 2, x = grove.x + Math.cos(h) * 9, z = grove.z + Math.sin(h) * 9
+        if (depth(x, z) >= minStandDepth) stand = { x, z, h }
+      }
     }
-    if (!stand) throw new Error('no place to stand by the kelp grove')
-    let deep = null
+    if (!stand) throw new Error(`no place to stand by the ${targetKind} grove`)
+    let deep = null, deepDir = [1, 0]
     for (let gx = -size / 2; gx < size / 2 && !deep; gx += 24) for (let gz = -size / 2; gz < size / 2 && !deep; gz += 24) {
       const d = depth(gx, gz)
       if (d < 22 || d > 40) continue
@@ -115,30 +201,45 @@ async function rig(page) {
       for (let k = 12; k <= 120 && ok; k += 12) ok = depth(gx + k, gz) > 15
       if (ok) deep = { x: gx, z: gz }
     }
+    if (!deep) {
+      // Fallback for shallower freshwater lakes (post-#762 Alpine): find deepest clear underwater sightline.
+      let bestDepth = -1
+      for (let gx = -size / 2; gx < size / 2; gx += 16) for (let gz = -size / 2; gz < size / 2; gz += 16) {
+        const d = depth(gx, gz)
+        if (d < 8 || d <= bestDepth) continue
+        for (let a = 0; a < 8; a++) {
+          const ang = (a / 8) * Math.PI * 2, dx = Math.cos(ang), dz = Math.sin(ang)
+          let ok = true
+          for (let k = 10; k <= 60 && ok; k += 10) ok = depth(gx + dx * k, gz + dz * k) > 5
+          if (ok) { bestDepth = d; deep = { x: gx, z: gz }; deepDir = [dx, dz]; break }
+        }
+      }
+    }
     if (!deep) throw new Error('no deep water with a long view along the bed')
     const toGrove = { x: (grove.x - stand.x) / 9, z: (grove.z - stand.z) / 9 }
+    const standWaterY = sea(stand.x, stand.z)
     const poses = {
       split: {
-        eye: [stand.x, seaLevel, stand.z], look: [grove.x, seaLevel, grove.z],
+        eye: [stand.x, standWaterY, stand.z], look: [grove.x, standWaterY, grove.z],
         vehicle: [stand.x, bed(stand.x, stand.z) + 1, stand.z],
       },
       air: {
-        eye: [stand.x, sea(stand.x, stand.z) + 5, stand.z], look: [grove.x + toGrove.x * 60, sea(stand.x, stand.z) + 1, grove.z + toGrove.z * 60],
-        vehicle: [stand.x + toGrove.x * 7, sea(stand.x, stand.z) + 0.4, stand.z + toGrove.z * 7],
+        eye: [stand.x, standWaterY + 5, stand.z], look: [grove.x + toGrove.x * 60, standWaterY + 1, grove.z + toGrove.z * 60],
+        vehicle: [stand.x + toGrove.x * 7, standWaterY + 0.4, stand.z + toGrove.z * 7],
       },
       shallow: {
-        eye: [stand.x, Math.min(bed(stand.x, stand.z) + 1.6, sea(stand.x, stand.z) - 2), stand.z], look: [grove.x, bed(grove.x, grove.z) + 2.5, grove.z],
+        eye: [stand.x, Math.min(bed(stand.x, stand.z) + 1.6, standWaterY - 2), stand.z], look: [grove.x, bed(grove.x, grove.z) + 2.5, grove.z],
         // The vehicle 4.5 m ahead and to one side, on the bed.
         vehicle: [stand.x + toGrove.x * 4.5 - toGrove.z * 2.2, bed(stand.x + toGrove.x * 4.5, stand.z + toGrove.z * 4.5) + 1.2, stand.z + toGrove.z * 4.5 + toGrove.x * 2.2],
       },
       across: {
-        eye: [deep.x, bed(deep.x, deep.z) + 3.5, deep.z], look: [deep.x + 40, bed(deep.x + 40, deep.z) + 1, deep.z],
-        vehicle: [deep.x + 6, bed(deep.x + 6, deep.z) + 2, deep.z + 2.5],
+        eye: [deep.x, bed(deep.x, deep.z) + 3.5, deep.z], look: [deep.x + deepDir[0] * 40, bed(deep.x + deepDir[0] * 40, deep.z + deepDir[1] * 40) + 1, deep.z + deepDir[1] * 40],
+        vehicle: [deep.x + deepDir[0] * 6 - deepDir[1] * 2.5, bed(deep.x + deepDir[0] * 6, deep.z + deepDir[1] * 6) + 2, deep.z + deepDir[1] * 6 + deepDir[0] * 2.5],
       },
-      // From the bed by the kelp, up through the grove at the surface: the window overhead.
+      // From the bed by the grove, up through the water at the surface: the window overhead.
       up: {
-        eye: [stand.x, Math.min(bed(stand.x, stand.z) + 1.6, sea(stand.x, stand.z) - 2), stand.z], look: [stand.x + toGrove.x * 3.2, sea(stand.x, stand.z), stand.z + toGrove.z * 3.2],
-        vehicle: [stand.x + toGrove.x * 5 - toGrove.z * 2.5, sea(stand.x, stand.z) - 2.2, stand.z + toGrove.z * 5 + toGrove.x * 2.5],
+        eye: [stand.x, Math.min(bed(stand.x, stand.z) + 1.6, standWaterY - 2), stand.z], look: [stand.x + toGrove.x * 3.2, standWaterY, stand.z + toGrove.z * 3.2],
+        vehicle: [stand.x + toGrove.x * 5 - toGrove.z * 2.5, standWaterY - 2.2, stand.z + toGrove.z * 5 + toGrove.x * 2.5],
       },
     }
     window.focusRig = { pose: 'air', poses }
@@ -159,7 +260,7 @@ async function rig(page) {
     const index = s.game.systems.findIndex((system) => system.underwater)
     if (index < 0) throw new Error('no underwater system to place the camera ahead of')
     s.game.add(hold, s.game.systems[index])
-    return { seaLevel, groveSea: sea(grove.x, grove.z), kelpInRange: kelp.length, grove: { ...grove, plantsWithin14m: most, depth: depth(grove.x, grove.z) }, deep: { ...deep, depth: depth(deep.x, deep.z) } }
+    return { seaLevel, groveSea: sea(grove.x, grove.z), targetKind, floraMeshes: [...names], targetsInRange: inRange, kelpInRange: targetKind === 'kelp' ? inRange : 0, grove: { ...grove, plantsWithin14m: most, depth: depth(grove.x, grove.z) }, deep: { ...deep, depth: depth(deep.x, deep.z) } }
   })
 }
 
@@ -480,5 +581,6 @@ report.loadAtEnd = loadavg()
 await browser.close()
 await app.close()
 await writeFile(`${out}/report${flag('--frames') ? '-frames' : flag('--cost') ? '-cost' : flag('--builds') ? '-builds' : ''}.json`, JSON.stringify(report, null, 1))
-console.log(JSON.stringify({ errors: report.errors, frames: report.frames.length, cost: report.cost.length, builds: report.builds.length }))
+console.log(JSON.stringify({ planet, seed, errors: report.errors, frames: report.frames.length, cost: report.cost.length, builds: report.builds.length }))
 process.exit(report.errors.length ? 1 : 0)
+}

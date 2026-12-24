@@ -7,7 +7,9 @@ export interface PreviewWorld { recipe: RecipeId; name: string }
 
 /** The room may be empty. An invite carries the same world code the client decodes. */
 export function linkedWorld(url: URL): PreviewWorld | null {
-  const code = /^([a-z]+)\.(\d+)(?:~(.*))?$/.exec(url.searchParams.get('world')?.trim() ?? '')
+  const rawWorld = url.searchParams.get('world')?.trim() ?? ''
+  if (rawWorld.length > 4096) return null
+  const code = /^([a-z]+)\.(\d+)(?:~(.*))?$/.exec(rawWorld)
   const recipe = cleanRecipeId(code?.[1] ?? url.searchParams.get('planet') ?? publicRecipeOf(url.searchParams.get('room')))
   if (!recipe) return null
   if (!code && !url.searchParams.has('seed')) return { recipe, name: worldName(canonicalNameSeed(recipe), canonicalSeed(recipe)) }
@@ -24,14 +26,21 @@ const scene: Partial<Record<RecipeId, string>> = {
   volcanic: 'lava-splash-anim',
 }
 
-const escape = (value: string) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+const escape = (value: string) => value
+  .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+  .replaceAll('&', '&amp;')
+  .replaceAll('"', '&quot;')
+  .replaceAll("'", '&#39;')
+  .replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;')
 
 /** Change metadata only. Unpictured biomes keep the brand card rather than borrowing another planet. */
 export async function invitePreview(response: Response, url: URL, world: PreviewWorld | null) {
-  const address = new URL('/', url.origin)
+  const origin = url.origin && url.origin !== 'null' ? url.origin : 'https://mira.cc'
+  const address = new URL('/', origin)
   for (const key of ['room', 'world', 'planet', 'seed', 'v']) {
     const value = url.searchParams.get(key)
-    if (value) address.searchParams.set(key, value)
+    if (value) address.searchParams.set(key, value.slice(0, 2048))
   }
   const tags = new Map<string, string>([['og:url', address.href]])
   const shotId = world ? scene[world.recipe] : 'jet-formation-clean'
@@ -50,7 +59,7 @@ export async function invitePreview(response: Response, url: URL, world: Preview
       tags.set(prefix + 'title', 'Join a room in Mira')
     }
     if (shot && image) {
-      tags.set(prefix + 'image', new URL(generated ?? image.url, url.origin).href)
+      tags.set(prefix + 'image', new URL(generated ?? image.url, origin).href)
       tags.set(prefix + 'image:alt', generated ? 'An orange buggy at the edge of an Archipelago lagoon, with a hovercraft offshore' : shot.alt)
       tags.set('og:image:width', String(image.width))
       tags.set('og:image:height', String(Math.round(image.width * shot.height / shot.width)))

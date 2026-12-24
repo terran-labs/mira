@@ -22,10 +22,4 @@ export { glassStyle } from '../../../shared/params'
  */
 export const interfaceMode = defineParam<number>({ id: 'hud.mode', label: 'Interface: 0 Full, 1 Driving, 2 Hidden', group: 'Interface', scope: 'client', default: 0, min: 0, max: 2, step: 1 })
 
-/**
- * The minimap's orientation. Off (the default): heading up, the map turns with the camera so
- * up is the way you look and the N travels round the rim. On: north up, a fixed map.
- */
-export const mapNorthUp = defineParam({ id: 'hud.mapNorthUp', label: 'Minimap north up', group: 'Interface', scope: 'client', default: false })
-
 export const diagnostics = defineParam({ id: 'hud.diagnostics', label: 'Connection diagnostics', group: 'Interface', scope: 'client', default: false })

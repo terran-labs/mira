@@ -374,12 +374,14 @@ describe('ride vehicle visibility and isolated outer contour (#653)', () => {
     }
   })
 
-  it('uses "Ride" instead of "Cockpit" in all player-facing camera labels and help text (#653)', () => {
-    expect(camMode.def.label).toBe('0 chase 1 ride 2 orbit 3 stationary 4 roam')
+  it('uses "Ride" instead of "Cockpit" and unified "Orbit" in all player-facing camera labels and help text (#653, #777)', () => {
+    expect(camMode.def.label).toBe('0 orbit 1 ride 3 stationary 4 roam')
     expect(cockpitZoomDial.def.label).toBe('Ride zoom dial')
+    expect(cameraModeToastText(0)).toBe('Switched camera to Orbit')
     expect(cameraModeToastText(1)).toBe('Switched camera to Ride')
     expect(cameraHelp.join(' ').toLowerCase()).not.toContain('cockpit')
-    expect(cameraHelp[1]).toContain('ride')
+    expect(cameraHelp[1]).toContain('orbit, ride, stationary, roam')
+    expect(cameraHelp[1]).not.toContain('chase')
     expect(DESCRIPTIONS['camera.mode'].toLowerCase()).not.toContain('cockpit')
     expect(DESCRIPTIONS['camera.rideVehicleVisibility']).toContain('80%')
     expect(DESCRIPTIONS['camera.rideVehicleVisibility']).toContain('100%')
@@ -512,7 +514,8 @@ describe('ride vehicle visibility and isolated outer contour (#653)', () => {
       reyRig.head.traverse(o => {
         if (o instanceof Mesh) { headMeshes++; expect(o.layers.mask).toBe(0) }
       })
-      reyRig.torso.traverse(o => {
+      // The skinned hull is attached beside the skeleton. Only the head is hidden.
+      reyRig.object.traverseVisible(o => {
         if (o instanceof Mesh && o.parent !== reyRig.head) {
           let inHead = false
           for (let p = o.parent; p; p = p.parent) if (p === reyRig.head) { inHead = true; break }

@@ -1,0 +1,146 @@
+/**
+ * #762: Biome KTX2 PBR terrain packs (1-binding 8-layer CompressedArrayTexture).
+ *
+ * Invariants guarded:
+ *  - `terrain.pbrRocks` defaults to 1 (identical on beta and production, #680).
+ *  - `?pbrRocks=0` disables PBR packs live and falls back to the procedural path.
+ *  - Alpine granitic ground (relief 4) with KTX2 PBR binds strictly one `texture_2d_array`,
+ *    fits within #772's 13 beside-cascade / 17 Ultra texture budgets, and keeps ground WGSL
+ *    smaller than the procedural fallback.
+ *  - Track 1B shoreline boulders (`ShoreBoulders`) and glacial erratics compile valid WGSL
+ *    under both KTX2 PBR and procedural fallback modes.
+ */
+import { afterAll, describe, expect, it } from 'vitest'
+import * as T from 'three/webgpu'
+import { texture } from 'three/tsl'
+import { params } from '../../shared/params'
+import '../../src/world/terrain/settings'
+import { flashSwitches } from '../../src/core/flashSwitches'
+import { presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
+import { GROUND_SAMPLED_TEXTURES, GROUND_TEXTURES_BESIDE_CASCADES, LIVE_ONLY_TEXTURES, noteGrantedSampledTextures } from '../../src/core/textureBudget'
+import { ClipmapField } from '../../src/world/terrain/clipmapField'
+import { createTerrainMaterial, type GroundNode } from '../../src/world/terrain/material'
+import { pbrRocksActive, terrainPbrRocks } from '../../src/world/terrain/pbrTerrainPacks'
+import { buildGlacialErraticGeometry, createGlacialErraticMaterial } from '../../src/world/terrain/MarsRocks'
+import { buildShoreStoneGeometry, createShoreBoulderMaterial, SHORE_DETAIL } from '../../src/world/terrain/ShoreBoulders'
+import { createEnvironment } from '../../src/world/Environment'
+import type { Game } from '../../src/core/Game'
+import type { Terrain } from '../../src/world/Terrain'
+import { validateShaderMesh } from '../lib/shaderScope'
+
+const saved = params.snapshot('all')
+const savedPbrSwitch = flashSwitches.pbrRocks0
+afterAll(() => {
+  params.applySnapshot(saved)
+  flashSwitches.pbrRocks0 = savedPbrSwitch
+  noteGrantedSampledTextures({ backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage: 16 } } } })
+})
+
+const coverage = new T.DataTexture(new Uint8Array(4), 1, 1)
+const coverShade = (at: GroundNode, col: GroundNode): GroundNode => col.mul(texture(coverage, at.xz).r)
+
+function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1) {
+  noteGrantedSampledTextures({ backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage: GROUND_SAMPLED_TEXTURES } } } })
+  params.set(qualityProfile.def.id, prof)
+  params.set(qualityLevel.def.id, level)
+  for (const [id, v] of Object.entries(presetFor(level))) params.set(id, v)
+  params.set(terrainPbrRocks.def.id, pbr)
+  flashSwitches.pbrRocks0 = false
+
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const env = createEnvironment({ scene, camera, renderer: {}, worldDrawDue: () => false } as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
+  try {
+    const field = new ClipmapField()
+    field.setMicroGain(level >= 4 ? 1 : 0)
+    const ground = createTerrainMaterial(field.nodes())
+    ground.setLook(2, false, false, 95, false, true, 4)
+    ground.setZoneTop(550)
+    ground.setRoads([], 2048, [{ x: 0, z: 0 }])
+    ground.setCoverShade(coverShade)
+    const geo = new T.PlaneGeometry(4, 4, 2, 2)
+    const n = geo.getAttribute('position').count
+    geo.setAttribute('volcanic', new T.BufferAttribute(new Float32Array(n), 1))
+    geo.setAttribute('road', new T.BufferAttribute(new Float32Array(n), 1))
+    const mesh = new T.Mesh(geo, ground.material)
+    const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+    Object.assign(renderer, { _bindings: undefined })
+    Object.assign(renderer.backend, { renderer })
+    renderer.hasFeature = () => false
+    ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
+    renderer.shadowMap.enabled = true
+    mesh.receiveShadow = true
+    scene.add(mesh)
+    const lights = scene.children.filter(o => (o as T.Light).isLight) as T.Light[]
+    const b = new T.WGSLNodeBuilder(mesh, renderer) as unknown as { scene: T.Scene; camera: T.Camera; lightsNode: unknown; build(): void; fragmentShader: string }
+    b.scene = scene; b.camera = camera; b.lightsNode = new T.LightsNode().setLights(lights)
+    b.build()
+    const texs = [...b.fragmentShader.matchAll(/var\s+\w+\s*:\s*(texture_[\w<>, ]+)/g)].map(m => m[1])
+    const beside = texs.filter(x => !x.startsWith('texture_depth')).length + LIVE_ONLY_TEXTURES
+    const depth = texs.filter(x => x.startsWith('texture_depth')).length
+    const bytes = Buffer.byteLength(b.fragmentShader, 'utf8')
+    const arrays = texs.filter(t => t.includes('texture_2d_array')).length
+    scene.remove(mesh)
+    ground.dispose(); geo.dispose()
+    return { bytes, beside, depth, totalTex: beside + depth, arrays }
+  } finally {
+    env.dispose?.()
+  }
+}
+
+describe('biome KTX2 PBR terrain packs (#762)', () => {
+  it('defaults terrain.pbrRocks to 1 and honours ?pbrRocks=0 live fallback', () => {
+    expect(terrainPbrRocks.def.default).toBe(1)
+    params.set(terrainPbrRocks.def.id, 1)
+    flashSwitches.pbrRocks0 = false
+    expect(pbrRocksActive('alpine')).toBe(true)
+    flashSwitches.pbrRocks0 = true
+    expect(pbrRocksActive('alpine')).toBe(false)
+    flashSwitches.pbrRocks0 = false
+    params.set(terrainPbrRocks.def.id, 0)
+    expect(pbrRocksActive('alpine')).toBe(false)
+    params.set(terrainPbrRocks.def.id, 1)
+  })
+
+  it('keeps Alpine granitic ground within #772 texture budget with 1 texture_2d_array and smaller WGSL', () => {
+    const tiers: [string, 1 | 2, QualityLevel][] = [
+      ['Phone Medium (gfx=2)', 1, 2],
+      ['Phone High (gfx=3)', 1, 3],
+      ['Desktop High (gfx=3)', 2, 3],
+      ['Desktop Ultra (gfx=5)', 2, 5],
+    ]
+    for (const [label, prof, level] of tiers) {
+      const proc = buildAlpineGroundWgsl(prof, level, 0)
+      const pbr = buildAlpineGroundWgsl(prof, level, 1)
+      console.log(`[wgsl-762] ${label}: proc=${(proc.bytes / 1024).toFixed(1)} KB (${proc.totalTex} tex) -> pbr=${(pbr.bytes / 1024).toFixed(1)} KB (${pbr.totalTex} tex, beside=${pbr.beside}, depth=${pbr.depth}, arrays=${pbr.arrays})`)
+      expect(pbr.arrays, `${label}: strictly 1 texture_2d_array binding`).toBe(1)
+      expect(pbr.beside, `${label}: beside cascades`).toBeLessThanOrEqual(GROUND_TEXTURES_BESIDE_CASCADES)
+      expect(pbr.totalTex, `${label}: total sampled textures`).toBeLessThanOrEqual(GROUND_SAMPLED_TEXTURES)
+      expect(pbr.bytes, `${label}: PBR WGSL smaller than procedural`).toBeLessThan(proc.bytes)
+    }
+  })
+
+  it('compiles valid WGSL for shoreline boulders and glacial erratics in both PBR and procedural modes', () => {
+    const shoreGeo = buildShoreStoneGeometry(SHORE_DETAIL.boulderFine, 0, 0)
+    // ShoreBoulders attaches these per instance when it builds the batch.
+    shoreGeo.setAttribute('aStoneWaterY', new T.InstancedBufferAttribute(new Float32Array(1), 1))
+    shoreGeo.setAttribute('aStoneGround', new T.InstancedBufferAttribute(new Float32Array([0, 1, 0, 0]), 4))
+    const errGeo = buildGlacialErraticGeometry(0, 1)
+    try {
+      for (const mode of [1, 0] as const) {
+        params.set(terrainPbrRocks.def.id, mode)
+        flashSwitches.pbrRocks0 = false
+        const shoreMat = createShoreBoulderMaterial()
+        const errMat = createGlacialErraticMaterial()
+        const shoreMesh = new T.InstancedMesh(shoreGeo, shoreMat, 1)
+        expect(validateShaderMesh(shoreMesh), `shore mode=${mode}`).toEqual([])
+        shoreMesh.dispose()
+        expect(validateShaderMesh(new T.Mesh(errGeo, errMat)), `erratic mode=${mode}`).toEqual([])
+        shoreMat.dispose()
+        errMat.dispose()
+      }
+    } finally {
+      shoreGeo.dispose()
+      errGeo.dispose()
+    }
+  })
+})

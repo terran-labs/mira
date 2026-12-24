@@ -16,6 +16,7 @@ const entry = new URL(origin)
 entry.searchParams.set('room', room)
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 const savedEntries = page => page.evaluate(() => JSON.parse(localStorage.getItem('mira.savedWorlds.v1')).entries)
+const enterSaved = page => page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
 const visibleToast = page => page.locator('.shell-toast:not([hidden])').allTextContents()
 async function worldSaveControl(page) {
   await page.locator('.mira-shell.is-playing:not(.is-descending)').waitFor({ state: 'attached', timeout: 120000 })
@@ -86,6 +87,7 @@ try {
     // An invitation cannot be replaced by different saved settings, even with the same recipe.
     await page.evaluate(() => { window.mira.shell.invited = true })
     await page.locator('.saved-world-moon').dispatchEvent('click')
+    await enterSaved(page)
     assert.equal(await page.evaluate(() => window.mira.shell.dropping), false)
     assert.equal(await page.evaluate(() => window.mira.params.get('world.seed').value), 888)
     await page.evaluate(() => { window.mira.shell.invited = false })
@@ -95,6 +97,8 @@ try {
     const roomBefore = await page.evaluate(() => window.mira.shell.roomInput.value)
     assert.equal(roomBefore, room)
     await page.mouse.click(moonBox.x + moonBox.width / 2, moonBox.y + moonBox.height / 2)
+    assert.equal(await page.evaluate(() => window.mira.shell.dropping), false)
+    await enterSaved(page)
     await page.waitForFunction(() => window.mira.shell.dropping)
     // The room can welcome the host while terrain and graphics still prepare behind the descent.
     await waitForState(page, 'the host playing the restored world after covered entry', () =>
@@ -172,6 +176,7 @@ try {
       await guest.emulateMedia({ reducedMotion: 'reduce' })
       const [beforeJoin] = await visibleToast(guest)
       await guest.locator('.saved-world-moon').dispatchEvent('click')
+      await enterSaved(guest)
       await waitForState(guest, 'the guest connected and playing with saved-world feedback', previous => {
         const text = document.querySelector('.shell-toast:not([hidden])')?.textContent.trim()
         return window.miraNet?.connected && window.mira.shell.playing && !window.mira.shell.savedEntering && text && text !== previous
@@ -188,6 +193,7 @@ try {
       assert.equal(await guest.evaluate(() => JSON.parse(localStorage.getItem('mira.savedWorlds.v1')).entries.length), 2)
       const firstId = await guest.evaluate(() => JSON.parse(localStorage.getItem('mira.savedWorlds.v1')).entries[0].id)
       await guest.locator(`.saved-world-moon[data-saved-world="${firstId}"]`).dispatchEvent('click')
+      await enterSaved(guest)
       assert.equal(await guest.evaluate(() => window.mira.shell.dropping), false)
       assert.equal(await guest.evaluate(() => window.mira.params.get('world.seed').value), 777)
       // (Deleting and entering a bookmark from the Worlds panel was checked here; that panel is
@@ -212,6 +218,7 @@ try {
     const moon = await page.locator('.saved-world-moon').boundingBox()
     const [beforeRestore] = await visibleToast(page)
     await page.mouse.click(moon.x + moon.width / 2, moon.y + moon.height / 2)
+    await enterSaved(page)
     // The failed restore ends the drop at once (too quickly to catch it under way): the player is
     // told, and nothing is left held.
     await waitForState(page, 'the failed drop to recover and say so', previous => {
@@ -219,10 +226,92 @@ try {
       return window.__restoreAttempted && !window.mira.shell.dropping && !window.mira.shell.savedEntering && text && text !== previous
     }, beforeRestore?.trim(), 30)
     assert.equal(await page.evaluate(() => window.mira.shell.galaxy.savedTarget), false)
-    assert.equal(await page.evaluate(() => window.mira.game.input.suspended), false)
+    assert.deepEqual(await page.evaluate(() => ({
+      playing: window.mira.shell.playing,
+      inert: window.mira.shell.overlay.inert,
+      suspended: window.mira.game.input.suspended,
+    })), { playing: false, inert: false, suspended: true })
     assert.equal(await page.evaluate(() => JSON.stringify(window.mira.shell.galaxy.options.worlds.find(world => world.id === 'custom'))), custom)
     await page.evaluate(() => { window.mira.params.applySnapshot = window.__apply })
     assert.deepEqual(errors, [])
     console.log('Chromium: save/reload, direct moon drop, snapshot restore, room route and failure recovery OK')
+    const legacy = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'no-preference' })
+    try {
+      const bookmark = {
+        id: '8c378f18-14eb-4567-997d-35f1590884c4', savedAt: 1, recipeId: 'badlands', seed: 42,
+        world: { mira: 'world', version: 1, values: { 'world.seed': 42, 'world.nameSeed': 77, 'terrain.look': 6 } },
+      }
+      await legacy.addInitScript(entry => localStorage.setItem('mira.savedWorlds.v1', JSON.stringify({ version: 1, entries: [entry] })), bookmark)
+      const destination = new URL(origin)
+      const legacyRoom = `saved-badlands-${Date.now()}`
+      destination.searchParams.set('room', legacyRoom)
+      await legacy.goto(destination.href)
+      await readyPage(legacy)
+      await holdGalaxyAt(legacy)
+      await settledLobby(legacy)
+      assert.equal(await legacy.locator('.galaxy-label[data-world="badlands"]').count(), 0)
+      const moon = legacy.locator(`.saved-world-moon[data-saved-world="${bookmark.id}"]`)
+      assert.match(await moon.getAttribute('aria-label'), /Badlands/)
+      await moon.tap()
+      await enterSaved(legacy)
+      await waitForState(legacy, 'the original saved Badlands world after entry', () =>
+        window.miraNet?.connected && window.mira.shell.playing && !window.mira.shell.savedEntering, undefined, 120)
+      const restored = await legacy.evaluate(() => {
+        const { params, planets } = window.mira
+        return { look: params.get('terrain.look').value, seed: params.get('world.seed').value,
+          nameSeed: params.get('world.nameSeed').value, code: planets.encodeWorld(), room: window.miraNet.ctx.room }
+      })
+      assert.deepEqual({ look: restored.look, seed: restored.seed, nameSeed: restored.nameSeed, room: restored.room },
+        { look: 6, seed: 42, nameSeed: 77, room: legacyRoom })
+      assert.match(restored.code, /^badlands\.42~/)
+      assert.match(restored.code, /(?:~|,)world\.nameSeed=77(?:,|$)/)
+      assert.deepEqual(await savedEntries(legacy), [bookmark])
+    } finally { await legacy.close() }
+
+    const direct = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' })
+    try {
+      const link = new URL(origin)
+      link.searchParams.set('planet', 'badlands')
+      await direct.goto(link.href)
+      await readyPage(direct)
+      const enter = direct.getByRole('button', { name: 'Enter Badlands', exact: true })
+      await enter.waitFor({ state: 'visible' })
+      for (const viewport of [{ width: 390, height: 844 }, { width: 625, height: 289 }, { width: 1280, height: 900 }]) {
+        await direct.setViewportSize(viewport)
+        for (const population of [null, { online: 0, today: 7 }, { online: 3, today: 12 }]) {
+          const layout = await direct.evaluate(snapshot => {
+            window.mira.shell.lobbyTotals.setPopulation(snapshot)
+            const button = document.querySelector('.galaxy-linked-entry')
+            const nav = button?.closest('.galaxy-links')
+            const footer = document.querySelector('.galaxy-totals-footer')
+            const box = element => element?.getClientRects().length ? element.getBoundingClientRect().toJSON() : null
+            return {
+              viewport: { width: innerWidth, height: innerHeight },
+              action: box(button), nav: box(nav), footer: box(footer),
+              navMarginBottom: nav && getComputedStyle(nav).marginBottom,
+              footerPosition: footer && getComputedStyle(footer).position,
+              totals: footer?.innerText,
+            }
+          }, population)
+          const { action, footer } = layout
+          const condition = `${viewport.width} × ${viewport.height}, population ${JSON.stringify(population)}, layout ${JSON.stringify(layout)}`
+          assert.ok(action, `legacy entry has a layout box at ${condition}`)
+          assert.ok(footer, `totals have a layout box at ${condition}`)
+          assert.ok(action.height >= 44, `legacy entry has a 44 px target at ${condition}`)
+          assert.ok(action.bottom + 8 <= footer.top + 0.01, `legacy entry clears the totals at ${condition}`)
+          assert.ok(footer.bottom <= viewport.height - 12, `totals clear the bottom edge at ${condition}`)
+        }
+      }
+      await direct.setViewportSize({ width: 390, height: 844 })
+      const menu = direct.getByRole('button', { name: 'Menu', exact: true })
+      await menu.tap()
+      await enter.waitFor({ state: 'hidden' })
+      await menu.tap()
+      await enter.tap()
+      await waitForState(direct, 'direct entry into Badlands', () =>
+        window.mira.shell.playing && !window.mira.shell.transitioning && window.mira.planets.currentPlanet().id === 'badlands',
+      undefined, 120)
+    } finally { await direct.close() }
+
   } finally { await browser.close() }
 } finally { /* the runner stops its servers */ }

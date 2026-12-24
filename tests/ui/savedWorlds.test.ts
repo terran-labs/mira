@@ -3,7 +3,7 @@ import { readSavedWorlds, SavedWorldStore, savedWorldPlan, SAVED_WORLDS_KEY } fr
 import type { ParamDef } from '../../shared/params'
 const defs: ParamDef[] = [
   { id: 'world.seed', label: 'Seed', group: 'World', scope: 'world', default: 1, min: 1, max: 999999 },
-  { id: 'terrain.look', label: 'Look', group: 'World', scope: 'world', default: 0, min: 0, max: 8 },
+  { id: 'terrain.look', label: 'Look', group: 'World', scope: 'world', default: 0, min: 0, max: 9 },
   { id: 'terrain.height', label: 'Height', group: 'World', scope: 'world', default: 5, min: 0, max: 100 },
   { id: 'world.enabled', label: 'Enabled', group: 'World', scope: 'world', default: true },
   { id: 'audio.level', label: 'Audio', group: 'Audio', scope: 'client', default: 1 },
@@ -31,6 +31,21 @@ describe('local saved worlds', () => {
     for (const world of [entry.world.values, { ...entry.world, mira: 'section' }, { ...entry.world, version: 2 }, { ...entry.world, values: { ...entry.world.values, 'terrain.height': 'broken' } }]) expect(() => read({ ...entry, world })).toThrow()
     expect(() => read({ ...entry, seed: 456 })).toThrow()
     expect(() => read({ ...entry, recipeId: 'desert' })).toThrow()
+  })
+  it('keeps a legacy Badlands save separate from Mars at the same seed', () => {
+    const { data, store } = fixture()
+    const legacy = { ...values, 'terrain.look': 6 }
+    const id = '8c378f18-14eb-4567-997d-35f1590884c4'
+    data.set(SAVED_WORLDS_KEY, JSON.stringify({
+      version: 1,
+      entries: [{ id, savedAt: 1, recipeId: 'badlands', seed: values['world.seed'], world: { mira: 'world', version: 1, values: legacy } }],
+    }))
+    const saved = store.save({ ...values, 'terrain.look': 9 })
+    expect(saved.duplicate).toBe(false)
+    expect(store.read().entries.map(entry => entry.recipeId)).toEqual(['badlands', 'ares'])
+    const badlands = store.read().entries[0]
+    expect(badlands.id).toBe(id)
+    expect(savedWorldPlan(badlands, defs)['terrain.look']).toBe(6)
   })
   it('defaults new settings without inheriting prior world state and reports removed settings', () => {
     const { store } = fixture(), entry = store.save(values).entry

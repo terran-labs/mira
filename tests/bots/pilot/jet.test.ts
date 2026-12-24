@@ -284,3 +284,31 @@ it('commands the same torque for equivalent principal inertia bases', () => {
     for (const axis of ['x', 'y', 'z', 'w'] as const) expect(second[axis]).toBeCloseTo(first[axis], 8)
   } finally { f.w.free() }
 })
+
+// A filmed timeline's height rule (DriveGoal.heightRule, bots/choreo.ts, issue 535). Bugs caught: a
+// rule that does not let a jet below the pilot's own terrain margin (a formation lifted into the
+// clouds); one that flies it into the ground; one that sticks after the cue that set it ends.
+it('flies at a height rule only while the goal carries it, never into the ground', () => {
+  const f = launch(() => 0, new THREE.Vector3(0, 30, 1400), 0, 3200)
+  const goal: DriveGoal = { x: 0, z: -1500, speed: 40, special: true, keepWings: true, matchSpeed: 40, targetAltitudeY: 5 }
+  try {
+    const phase = (seconds: number) => {
+      let sum = 0, n = 0, lowest = Infinity
+      fly(f, goal, seconds, undefined, () => { if (f.v.input.special) { sum += agl(f); n++ } lowest = Math.min(lowest, agl(f)) })
+      // The last ten seconds, once settled.
+      let late = 0, m = 0
+      fly(f, goal, 10, undefined, () => { late += agl(f); m++; lowest = Math.min(lowest, agl(f)) })
+      return { mean: late / m, lowest, winged: n > 0 || f.v.input.special }
+    }
+    const own = phase(15)
+    goal.heightRule = { floor: 'below', clearance: 5 }
+    const ruled = phase(10)
+    goal.heightRule = undefined
+    const back = phase(10)
+    report('height rule', { own: own.mean, ruled: ruled.mean, back: back.mean, lowestRuled: ruled.lowest })
+    expect(ruled.winged, 'still in winged flight').toBe(true)
+    expect(ruled.mean, 'below the pilot\'s own margin with the rule').toBeLessThan(own.mean - 4)
+    expect(ruled.lowest, 'never into the ground').toBeGreaterThan(GEAR)
+    expect(back.mean, 'the pilot\'s own margin once the rule is gone').toBeGreaterThan(ruled.mean + 4)
+  } finally { f.w.free() }
+}, 60_000)

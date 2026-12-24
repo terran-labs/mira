@@ -7,17 +7,23 @@
  *  - A sunk vehicle does not open a hole in the surface over it.
  *  - Off, nothing is cut.
  */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import {
-  COCKPIT_VOLUMES, cockpitDistance, cockpitVolumeOf, insideCockpit, refreshCutout, setCutoutSubject,
+  COCKPIT_VOLUMES, activeCockpitTopY, cockpitDistance, cockpitVolumeOf, insideCockpit, refreshCutout, setCutoutSubject, syncCutout,
 } from '../../src/world/water/vehicleCutout'
 import { waterVehicleCutout } from '../../src/world/water/params'
+import { lensCoverNow, lensNearSeaNow, setLensCamera, setLensCockpitDry, updateDrawnSea } from '../../src/world/water/drawnSurface'
+import { Underwater, cameraMedium } from '../../src/world/water/underwater'
 import { CYBER_COCKPIT, LEVIATHAN_COCKPIT, Cyber } from '../../src/vehicles/cyber/Cyber'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { OMEGA_COCKPIT_4X4, OMEGA_COCKPIT_6X6, Omega } from '../../src/vehicles/omega/Omega'
 import { OMEGA_EYE, OMEGA_SEAT } from '../../src/vehicles/omega/omegaBody'
 import { makeBed } from '../vehicles/harness'
+import type { Game } from '../../src/core/Game'
+import type { Terrain } from '../../src/world/Terrain'
 
 const buggy = COCKPIT_VOLUMES.buggy
 /** The driver's eye in each vehicle's frame (MiraBuggy RIDE_HEIGHT, GameJet eye, lowwing eye). */
@@ -35,7 +41,12 @@ const inverseOf = (o: THREE.Object3D) => o.matrixWorld.clone().invert().elements
 const world = (o: THREE.Object3D, x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyMatrix4(o.matrixWorld)
 
 let frame = 1000
-afterEach(() => { setCutoutSubject(null); waterVehicleCutout.value = waterVehicleCutout.def.default; refreshCutout(++frame) })
+afterEach(() => {
+  setCutoutSubject(null)
+  setLensCockpitDry(false)
+  waterVehicleCutout.value = waterVehicleCutout.def.default
+  refreshCutout(++frame)
+})
 
 describe('the cockpit volume', () => {
   it('holds the driver\'s eye and the lap below it, in every vehicle with a cockpit', () => {
@@ -260,5 +271,87 @@ describe('what the water\'s shader is given each frame', () => {
     const sixState = refreshCutout(++frame)
     expect(sixState.box.w).toBe(1)
     expect([sixState.box.x, sixState.box.y, sixState.box.z]).toEqual([...OMEGA_COCKPIT_6X6.half])
+
+    // Every registered vehicle's Ride eye sits strictly inside its active cockpit cutout with >= 6 cm headroom (#424).
+    const eyeMargin = (pos: THREE.Vector3, vol: typeof OMEGA_COCKPIT_4X4) => cockpitDistance(pos.x, pos.y, pos.z, vol)
+    expect(eyeMargin(cyberStd.ridePosition.position, CYBER_COCKPIT), 'Cyber 4x4 ride eye').toBeLessThanOrEqual(-0.06)
+    expect(eyeMargin(cyberLev.ridePosition.position, LEVIATHAN_COCKPIT), 'Cyber 6x6 ride eye').toBeLessThanOrEqual(-0.06)
+    expect(eyeMargin(omega.ridePosition.position, OMEGA_COCKPIT_4X4), 'Omega 4x4 ride eye').toBeLessThanOrEqual(-0.06)
+    expect(eyeMargin(omega6.ridePosition.position, OMEGA_COCKPIT_6X6), 'Omega 6x6 ride eye').toBeLessThanOrEqual(-0.06)
+    expect(cockpitVolumeOf('omega')).toEqual(OMEGA_COCKPIT_4X4)
+
+    // Pass 4 Omega anchors.json cockpit water bounds stay bit-synced with OMEGA_COCKPIT_4X4 / 6X6.
+    const anchors = JSON.parse(readFileSync(resolve('src/vehicles/omega/meshes/anchors.json'), 'utf8')) as {
+      builds: Record<string, { cockpitWaterCentre: number[]; cockpitWaterMin: number[]; cockpitWaterMax: number[]; cockpitWaterRadius: number[] }>
+    }
+    for (const [buildName, vol] of [['standard', OMEGA_COCKPIT_4X4], ['behemoth', OMEGA_COCKPIT_4X4], ['tracks', OMEGA_COCKPIT_4X4], ['leviathan', OMEGA_COCKPIT_6X6]] as const) {
+      const b = anchors.builds[buildName]
+      for (let i = 0; i < 3; i++) {
+        expect(b.cockpitWaterCentre[i]).toBeCloseTo(vol.centre[i], 3)
+        expect((b.cockpitWaterMax[i] - b.cockpitWaterMin[i]) * 0.5).toBeCloseTo(vol.half[i], 3)
+      }
+      expect(b.cockpitWaterRadius[0]).toBeCloseTo(vol.radius, 3)
+    }
+  })
+})
+
+describe('dry cockpit suppresses waterline split and premature underwater lens tint (#424)', () => {
+  it('keeps lens tint and near-plane waterline off inside a half-submerged cockpit, then ramps smoothly once the roof submerges', () => {
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 500)
+    const sea = 0
+    const terrain = {
+      liquidKindAt: () => 'water' as const,
+      liquidHeightAt: () => sea,
+      liquidLevelAt: () => sea,
+    } as unknown as Terrain
+    const game = { scene, camera } as unknown as Game
+
+    // Place Omega 4x4 so the waterline sits ABOVE the driver's eye (y = 0.755) but BELOW the roof cutout (y = 0.88).
+    const omegaObj = vehicleAt(new THREE.Vector3(0, -0.82, 0))
+    setCutoutSubject(() => ({ kind: 'omega', object: omegaObj, cockpitCutout: () => OMEGA_COCKPIT_4X4 }))
+    waterVehicleCutout.value = 1
+
+    const underwater = new Underwater(game, terrain)
+    try {
+      setLensCamera(camera)
+      updateDrawnSea({ level: sea, components: [], shoal: 0, cell: 1, near: true })
+
+      // 1. Ride camera inside dry cockpit, 6.5 cm BELOW sea level while canopy roof is 6 cm ABOVE sea level.
+      const eyeWorld = world(omegaObj, OMEGA_EYE[0], OMEGA_EYE[1], OMEGA_EYE[2])
+      expect(eyeWorld.y).toBeLessThan(sea)
+      camera.position.copy(eyeWorld)
+      camera.updateMatrixWorld(true)
+      expect(syncCutout()).toBe(true)
+      expect(activeCockpitTopY()).toBeGreaterThan(sea)
+
+      for (let i = 0; i < 20; i++) underwater.update(1 / 60, 1, 'water', sea)
+      expect(underwater.amount).toBe(0)
+      expect(cameraMedium().kind).toBeNull()
+      expect(lensNearSeaNow()).toBe(false)
+      expect(lensCoverNow(camera)).toBeNull()
+
+      // 2. Sink Omega so the entire cockpit roof drops 0.6 m below sea level -> underwater view ramps in smoothly.
+      omegaObj.position.set(0, -1.48, 0)
+      omegaObj.updateMatrixWorld(true)
+      camera.position.copy(world(omegaObj, OMEGA_EYE[0], OMEGA_EYE[1], OMEGA_EYE[2]))
+      camera.updateMatrixWorld(true)
+      expect(syncCutout()).toBe(true)
+      expect(activeCockpitTopY()).toBeLessThan(sea)
+
+      for (let i = 0; i < 30; i++) underwater.update(1 / 60, 0, 'water', sea)
+      expect(underwater.amount).toBeGreaterThan(0.95)
+      expect(cameraMedium().kind).toBe('water')
+      expect(lensNearSeaNow()).toBe(false)
+
+      // 3. Exterior camera at the waterline outside the cockpit still gets normal per-pixel split and underwater tint.
+      camera.position.set(5, -0.1, 5)
+      camera.updateMatrixWorld(true)
+      underwater.update(1 / 60, 0, 'water', sea)
+      expect(lensNearSeaNow()).toBe(true)
+      expect(cameraMedium().kind).toBe('water')
+    } finally {
+      underwater.dispose()
+    }
   })
 })

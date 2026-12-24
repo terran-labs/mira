@@ -1,0 +1,187 @@
+import * as T from 'three/webgpu'
+import { rng } from '../noise'
+import { tile } from './biomeFloraAtlas'
+
+export const species = ['Sunvault', 'Ember Harp', 'Dawnwheel', 'Windbells'] as const
+export type Species = typeof species[number]
+export type Tier = 0 | 1 | 2
+const { sin, cos, PI } = Math
+const tau = PI * 2, golden = 2.399963
+const V = T.Vector3
+const C = (hex: number) => new T.Color(hex)
+const radial = (o: T.Vector3, a: number, r: number, y: number, side = 0) =>
+  new V(o.x + r * cos(a) - side * sin(a), o.y + y, o.z + r * sin(a) + side * cos(a))
+type Sample = (u: number, t: number) => [T.Vector3, T.Color, T.Color]
+
+/** A species is a single indexed mesh. Each tier samples the same curved growth axes. */
+export function grow(name: Species, lod: Tier, seed: number) {
+  const random = rng(seed)
+  const detail = (hero: number, mid: number, far: number) => [hero, mid, far][lod]
+  const pos: number[] = [], rgb: number[] = [], sap: number[] = [], uv: number[] = [], faces: number[] = []
+  const root = new V(0, -.17, 0)
+  function patch(w: number, h: number, region: number, sample: Sample) {
+    for (let y = 0; y <= h; y++) for (let x = 0; x <= w; x++) {
+      const i = pos.length / 3, u = x / w, t = y / h
+      const [p, color, glow] = sample(u, t)
+      pos.push(p.x, p.y, p.z)
+      rgb.push(color.r, color.g, color.b)
+      sap.push(glow.r, glow.g, glow.b)
+      uv.push(((region & 1) + .012 + .976 * u) / 2, ((region >> 1) + .012 + .976 * t) / 2)
+      if (x && y) faces.push(i - w - 2, i - w - 1, i, i - w - 2, i, i - 1)
+    }
+  }
+  // Parallel transport keeps rings continuous around elbows and pendant tips.
+  function limb(path: (t: number) => T.Vector3, radius: (t: number) => number,
+    w: number, h: number, from: number, to: number, ribs = 0, glow = 0) {
+    const axis = new V(1, 0, .17), side = new V(), tangent = new V()
+    let center = root
+    patch(w, h, tile.rind, (u, t) => {
+      if (u === 0) {
+        center = path(t)
+        tangent.copy(path(Math.min(1, t + .002))).sub(path(Math.max(0, t - .002))).normalize()
+        side.crossVectors(tangent, axis).normalize()
+        axis.crossVectors(side, tangent).normalize()
+      }
+      const a = tau * u, flute = ribs ? cos(ribs * a + t * 2.3) : 0
+      const r = radius(t) * (1 + flute * .127)
+      const p = center.clone().addScaledVector(axis, r * cos(a)).addScaledVector(side, r * sin(a))
+      return [p, C(from).lerp(C(to), t).multiplyScalar(.82 + flute * .23),
+        C(glow).multiplyScalar(.13 + .87 * Math.max(0, flute) ** 3)]
+    })
+  }
+  function drop(p: T.Vector3, r: number, h: number, color: number, glow: number) {
+    patch(detail(7, 4, 3), detail(5, 3, 2), tile.silk, (u, t) => [
+      radial(p, tau * u, r * sin(PI * t) ** .72, h * (t - .5)),
+      C(0x872337).lerp(C(color), t), C(glow).multiplyScalar(.67 + .75 * t),
+    ])
+  }
+  function leaf(p: T.Vector3, a: number, reach: number, width: number, lift: number,
+    arch: number, twist: number, from: number, to: number, glow: number, region: number, w: number, h: number) {
+    patch(w, h, region, (u, t) => {
+      const s = 2 * u - 1, fan = region === tile.fan
+      const bell = sin(PI * t)
+      const spread = width * (fan ? 1 : .022 + bell ** .7 * (.69 + .58 * t))
+      const fold = (.26 * s * s + .13 * Math.exp(-45 * s * s) + .027 * cos(4 * PI * s)) * spread
+      const curl = .06 * spread * s ** 3 * sin(t * 22 + a)
+      const v = radial(p, a + twist * t, reach * t, lift * t + arch * bell + fold + curl, spread * s)
+      const edge = Math.abs(s) ** 9
+      const color = C(from).lerp(C(to), t ** 1.35).multiplyScalar(.41 + .59 * Math.min(1, t * 2.6))
+      if (!fan) color.lerp(C(region === tile.silk ? 0xffcb5c : 0xff9850), edge * .89)
+      return [v, color, C(glow).multiplyScalar(.25 + .47 * t + .36 * edge)]
+    })
+  }
+  function flower(center: T.Vector3, scale: number, big: boolean) {
+    const layers = big ? detail(3, 3, 1) : detail(2, 1, 1)
+    for (let j = 0; j < layers; j++) {
+      const count = big ? detail(13, 10, 8) : detail(8, 6, 4)
+      for (let i = 0; i < count; i++) {
+        const a = tau * i / count + j * golden
+        const r = scale * (1 - .25 * j)
+        leaf(center, a, r, r * (big ? .31 : .49), scale * (.29 + .29 * j + .074 * sin(a * 3)),
+          scale * (.092 - .068 * j), .23 + .096 * j, 0x830843, [0xff2451, 0xff5828, 0xffc53e][j],
+          [0xff1a20, 0xff5009, 0xff9921][j], tile.silk,
+          big ? detail(6, 4, 2) : detail(4, 2, 1), big ? detail(9, 5, 3) : detail(5, 3, 2))
+      }
+    }
+    drop(center.clone().add(new V(0, .47 * scale, 0)), scale * .27, scale * 1.14, 0xffe873, 0xff970e)
+    if (big && lod === 0) for (let i = 0; i < 16; i++) {
+      const a = i * golden
+      const style = (t: number) => radial(center, a, .29 * scale * t ** 2, scale * (1.09 + .15 * sin(a * 4)) * t)
+      limb(style, () => .012, 3, 5, 0xff9c18, 0xffec94, 0, 0xff8604)
+      drop(style(1), .033, .105, 0xffda42, 0xffce56)
+    }
+  }
+
+  if (name === 'Sunvault') {
+    const trunk = (t: number) => radial(root, .2, .76 * sin(t * 4), 6.55 * t, .57 * t)
+    limb(trunk, t => .97 - .59 * t + .51 * (1 - t) ** 6, detail(24, 12, 6), detail(14, 8, 4),
+      0x552637, 0xffb766, 8, 0x582006)
+    if (lod !== 2) for (let i = 0; i < 7; i++) {
+      const a = i * golden
+      limb(t => radial(trunk(.47 * (1 - t)), a + .41 * t, .16 + 2.16 * t ** 2, -.11 * t),
+        t => .32 + .15 * sin(t * PI), detail(7, 4, 0), detail(7, 3, 0), 0xb25634, 0x53223a, 3)
+    }
+    for (let i = 0; i < 6; i++) {
+      const a = i * golden, length = 3.6 + random() * 1.6, branch = trunk(.54 + .077 * i)
+      const bough = (t: number) => radial(branch, a + .27 * t, length * t ** 1.36,
+        (7.1 - branch.y + .32 * i) * t + .42 * sin(t * tau), .47 * sin(t * PI))
+      limb(bough, t => .61 - .44 * t, detail(10, 6, 3), detail(10, 6, 3), 0x96432a, 0xffc984, 4)
+      for (let j = 0; j < 3; j++) {
+        const b = a + .3 + (j - 1) * 1.45
+        const fork = (t: number) => radial(bough(.78), b, 1.42 * t, (1.04 + .34 * cos(b)) * t ** 1.6)
+        limb(fork, t => .24 - .15 * t, detail(6, 3, 3), detail(4, 3, 1), 0xb86029, 0xf0a149)
+        const head = fork(1)
+        const count = detail(11, 7, 3)
+        for (let k = 0; k < count; k++) {
+          const angle = k * golden + b
+          leaf(head, angle, 1.65 + .53 * cos(k * 4), detail(.75, .99, 1.52),
+            .48 * sin(3 * angle) - .32, .68, .18,
+            0x073f47, k % 3 ? 0x48c8ac : 0xcede64, 0x1eac8c, tile.fan, detail(4, 2, 1), detail(5, 3, 2))
+        }
+        if (lod !== 2 && j !== 1) {
+          const cord = (t: number) => radial(head, b, .35 * sin(2 * t), -t * (2.17 + .86 * cos(b * 2)))
+          limb(cord, () => .028, 3, detail(6, 2, 0), 0x993222, 0xe78229)
+          drop(cord(1), .19, .74, 0xffae20, 0xff8514)
+        }
+      }
+    }
+  }
+  if (name === 'Ember Harp') {
+    for (let i = 0; i < 6; i++) {
+      const a = i * golden, height = i ? 3 + random() * 2.4 : 6.7
+      const spine = (t: number) => radial(root, a + .35 * t, i ? (.19 + .23 * i) * (1 - cos(PI * t)) : .13 * t,
+        height * t, .21 * sin(t * tau))
+      const r = (t: number) => (i ? .31 : .57) * (.66 + .53 * sin(PI * t) ** .65 + .27 * cos(3 * PI * t))
+      limb(spine, r, detail(24, 10, 4), detail(16, 9, 4), 0x123348, 0x56cfa0, 8, 0x26846a)
+      if (lod === 0) for (let k = 1; k <= 9; k++) for (let j = 0; j < 5; j++) {
+        const t = k / 11, b = tau * j / 5 + t * 1.72
+        const base = radial(spine(t), b, .86 * r(t), 0)
+        patch(2, 1, tile.sword, (u, v) => [radial(base, b, .18 * v, .265 * v,
+          (u - .5) * .105 * (1 - v)), C(0xffc361), C(0xb44309)])
+      }
+      flower(spine(1), i ? .64 : .92, false)
+    }
+  }
+  if (name === 'Dawnwheel') {
+    limb(t => new V(0, 1.39 * t - .14, 0), t => .13 + .12 * (1 - t),
+      detail(14, 8, 4), detail(6, 3, 2), 0x0a3336, 0x30877c, 5)
+    for (let j = 0; j < 3; j++) {
+      const count = detail(14, 11, 8)
+      for (let i = 0; i < count; i++) {
+        const a = i * tau / count + golden * j
+        leaf(radial(root, a, .02, .18 + .11 * j), a, 2.04 - j * .42, .42 - .054 * j,
+          .27 + .58 * j + .115 * sin(a * 5), .32 - .085 * j, .16,
+          0x06264c, [0x1586aa, 0x27c3b3, 0x84ddb4][j], 0x19b8a0,
+          tile.sword, detail(8, 4, 2), detail(11, 7, 4))
+      }
+    }
+    flower(new V(0, 1.19, 0), 1.03, true)
+  }
+  if (name === 'Windbells') {
+    for (let i = 0; i < detail(27, 18, 10); i++) {
+      const a = i * golden
+      leaf(root, a, .82 + .37 * sin(a * 4), .13, .72 + .44 * sin(3 * a), .27, .43,
+        0x56293b, 0xe8ab48, 0x984014, tile.sword, detail(3, 2, 1), detail(7, 4, 2))
+    }
+    for (let i = 0; i < 7; i++) {
+      const a = golden * i, h = 1.24 + .73 * random()
+      const reed = (t: number) => radial(root, a, .89 * t ** 1.7, h * sin(t * 1.98))
+      limb(reed, t => .04 - .021 * t, detail(5, 3, 3), detail(11, 7, 4), 0x663131, 0xff9452)
+      const tip = reed(1)
+      patch(detail(16, 8, 4), detail(8, 5, 3), tile.silk, (u, t) => {
+        const ripple = cos(6 * tau * u)
+        return [radial(tip, tau * u, (.02 + .15 * t + .04 * sin(t * tau)) * (1 + .14 * ripple),
+          -.33 * t + .04 * ripple * t), C(0x9e1741).lerp(C(0xffbc32), t), C(0xff4404).multiplyScalar(t)]
+      })
+      drop(radial(tip, 0, 0, -.34), .068, .19, 0xffdb6a, 0xffb516)
+    }
+  }
+  const geo = new T.BufferGeometry()
+  geo.setIndex(faces)
+  for (const [key, values] of Object.entries({ position: pos, color: rgb, sap, uv })) {
+    geo.setAttribute(key, new T.Float32BufferAttribute(values, key === 'uv' ? 2 : 3))
+  }
+  geo.computeVertexNormals()
+  geo.computeBoundingSphere()
+  return geo
+}

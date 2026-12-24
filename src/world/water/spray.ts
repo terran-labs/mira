@@ -1,6 +1,8 @@
 import * as T from 'three/webgpu'
 import { attribute, cameraPosition, cos, cross, dot, float, Fn, If, inverseSqrt, max, mix, normalize, positionWorld, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { fastFractalNoise3 as mx_fractal_noise_float } from '../../core/shaderF16'
+import { createSoftDepthTexture, softParticleDepthFactor } from '../../fx/softDepth'
+import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
 import { defineParam, params, worldGravity } from '../../../shared/params'
 import { paletteFor } from '../terrain/palettes'
 import { graphicsLevel } from '../../core/quality'
@@ -228,6 +230,8 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
     return out
   })().toVarying('vSprayShape')
   const bigDrop = vShape.x, vStretchMix = vShape.y, vInvLen = vShape.z, vAhead = vShape.w
+  const vSpraySoft = size.mul(0.6).toVarying('vSpraySoft')
+  const sprayDepthTex = createSoftDepthTexture()
 
   // Procedural organic splash evaluator shared by large wisps (`kind === 2`) and big water drops
   // (`big > 0.001`), switching live on `water.splashLook` (0 legacy, 1 droplet clusters, 2 breaking
@@ -345,7 +349,13 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
           const puffAlpha = mistEnv.mul(coarse.mul(.4).add(.6)).mul(.34)
           const dFade = float(1).toVar()
           If(vDist.lessThan(10.0), () => { dFade.assign(hermite(vDist, 4.0, 1 / 6.0)) })
-          const alpha = rawAlpha.mul(dFade)
+          const soft = softParticleDepthFactor(vSpraySoft, {
+            depthTex: sprayDepthTex,
+            nearFade: false,
+            minRange: 0.35,
+            maxRange: 2.8,
+          })
+          const alpha = rawAlpha.mul(dFade).mul(soft)
           If(lavaOn, () => {
             const heat = rawAlpha.clamp(0, 1)
             out.assign(vec4(mix(vec3(.25, .2, .2), vec3(.9, .3, .06), heat.mul(.6)), puffAlpha.mul(alpha)))
@@ -370,7 +380,13 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
           const coarse = mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5).toVar()
           const dFade = float(1).toVar()
           If(vDist.lessThan(7.5), () => { dFade.assign(hermite(vDist, 3.0, 1 / 4.5)) })
-          const alpha = rawAlpha.mul(dFade)
+          const soft = softParticleDepthFactor(vSpraySoft, {
+            depthTex: sprayDepthTex,
+            nearFade: false,
+            minRange: 0.35,
+            maxRange: 2.8,
+          })
+          const alpha = rawAlpha.mul(dFade).mul(soft)
           If(lavaOn, () => {
             const eIn = radial.add(coarse.sub(.5).mul(.32)).toVar()
             If(eIn.lessThan(0.96), () => {
@@ -672,7 +688,7 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
  * `exited` marks an exit. Strength per frame scales with the frame's length, so the wake is the
  * same at any frame rate.
  */
-export function vehicleRipples(ripples: Ripples, position: T.Vector3, velocity: T.Vector3, submergedFraction: number, dt: number, shape: WakeShape | undefined, entry: number, exited: boolean): void {
+export function vehicleRipples(ripples: Ripples, position: T.Vector3, velocity: T.Vector3, submergedFraction: number, dt: number, shape: WakeShape | undefined, entry: number, exited: boolean, transitionBurst = false): void {
   const sub = Math.max(0, Math.min(1, Number.isFinite(submergedFraction) ? submergedFraction : 0))
   const speed = Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z), frame = Math.min(.1, Math.max(0, Number.isFinite(dt) ? dt : 0)) * 60
   const ball = shape?.ball && shape.ball > 0 ? shape.ball : 0
@@ -689,6 +705,23 @@ export function vehicleRipples(ripples: Ripples, position: T.Vector3, velocity: 
   // Air pressing on the water (a cushion, a downwash) dents a wider patch of it, even at rest.
   const near = shape?.air && sub <= 0 ? Math.max(0, Math.min(1, shape.near ?? 0)) : 0
   if (near > .02) ripples.disturb(x, z, (shape!.beam ?? 1.5) * 1.5, -k * near * (shape!.air === 'cushion' ? .16 : .1) * frame)
+  // Staged dive-transition wave pumping: pressurized vent depression + outer lip and plunge wake (#498, #701).
+  const transVent = !ball && shape?.transitionVent && Number.isFinite(shape.transitionVent) ? Math.max(0, Math.min(1, shape.transitionVent)) : 0
+  const transPlunge = !ball && shape?.transitionPlunge && Number.isFinite(shape.transitionPlunge) ? Math.max(0, Math.min(1, shape.transitionPlunge)) : 0
+  if (transVent > .02) {
+    const beam = Math.max(1.2, shape?.beam ?? 1.6)
+    ripples.disturb(x, z, beam * 1.85, -k * transVent * .44 * frame)
+    ripples.disturb(x, z, beam * 3.0, k * transVent * .24 * frame)
+  }
+  if (transPlunge > .02) {
+    const beam = Math.max(1.2, shape?.beam ?? 1.6)
+    ripples.disturb(x, z, beam * 2.1, -k * transPlunge * .36 * frame)
+  }
+  if (transitionBurst) {
+    const size = ball ? 1 : sizeScale(shape ?? { ball: 0 }) * Math.max(1, Math.min(3, (shape?.beam ?? 1.2) / 1.2))
+    const beam = Math.max(1.2, shape?.beam ?? 1.6)
+    ripples.splash(x, z, (2.2 + beam * 1.1) * Math.sqrt(size), k * 2.4 * Math.min(2.5, size))
+  }
   // Rings spreading from the hole: a crater, wider and deeper for a harder hit, ringed by a lip.
   if (entry >= 0) {
     // A heavier, wider craft opens a wider, deeper hole (issue 498): by its size against a buggy's
@@ -711,7 +744,7 @@ function shownWhen(mesh: T.Mesh<T.InstancedBufferGeometry>, want: boolean, packe
     if (!mesh.visible) mesh.visible = true
     return
   }
-  // An empty batch drawing one instance is a warm-up's exposure (weapons/warm.ts exposeBatch): leave it.
+  // An empty batch drawing one instance is a warm-up's exposure (gear/warm.ts exposeBatch): leave it.
   if (geometry.instanceCount !== packed) return
   if (mesh.visible) mesh.visible = false
 }
@@ -754,7 +787,8 @@ export class Spray {
       oldFoam.dispose()
       if (!dropMesh.parent) this.scene.add(dropMesh, foamMesh)
     } else {
-      const light = sprayLight(), tint = waterTint()
+      // Spray inside a cave is lit only by the sky light that reaches it (#715).
+      const light = sprayLight().mul(caveSkyAccess(positionWorld)), tint = waterTint()
       dropMesh = new T.Mesh(d.g, dropletMaterial(light, tint, lava, octaves))
       foamMesh = new T.Mesh(f.g, foamMaterial(light, tint, lava, octaves))
       dropMesh.name = `${this.liquid}-spray`; foamMesh.name = `${this.liquid}-foam`
@@ -824,7 +858,7 @@ export class Spray {
    * pack wrote instances, and hidden otherwise, so an idle batch no longer costs a draw call every
    * pass of every frame. Its pipelines are still built before play: it is drawn on the frame it is
    * allocated, by the gear warm-up whenever graphics change (registered by WaterEffects,
-   * weapons/warm.ts), and by covered entry (WaterEffects.precompileMeshes). A batch the warm-up
+   * gear/warm.ts), and by covered entry (WaterEffects.precompileMeshes). A batch the warm-up
    * has exposed (one instance in an empty batch) is left as it is.
    */
   settleDrawn(): void {
@@ -850,18 +884,31 @@ export class Spray {
     const exitsBefore = sim.exits
     const leadsBefore = sim.leadingBreaches
     const trailsBefore = sim.trailingBreaches
+    const transBefore = sim.transitionBursts
     const isLava = this.liquid === 'lava'
     sim.restrainedWake = !isLava && waterWakeLook.value === 1
     const entering = sim.vehicle(id, position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, submergedFraction, dt, waterSprayScale.value * (isLava ? .7 : 1), shape, touchdown, crossing)
     if (isLava) return entering
     const breached = sim.exits > exitsBefore || sim.leadingBreaches > leadsBefore || sim.trailingBreaches > trailsBefore
-    vehicleRipples(this.ripples, position, velocity, submergedFraction, dt, shape, entering ? sim.lastSplash : -1, breached)
+    const transBurst = sim.transitionBursts > transBefore
+    vehicleRipples(this.ripples, position, velocity, submergedFraction, dt, shape, entering ? sim.lastSplash : -1, breached, transBurst)
     return entering
   }
   /**
    * A splash where something that is not a vehicle hits the surface (a shot): the same crown,
    * column and foam ring as an entry at `speed` m/s straight down, with ripples on water.
    */
+  /** A big body that is not a vehicle crossing the surface (a breaching whale shark, #717): as a vehicle entry of that mass and beam. */
+  bodyEntry(position: T.Vector3, velocity: T.Vector3, halfBeam: number, mass: number) {
+    if (this.liquid !== 'lava') {
+      const v = velocity.length()
+      this.ripples.splash(position.x, position.z, 2 + halfBeam * 1.5, waterRippleEffects.value * Math.min(3, .8 + v * .12))
+    }
+    if (!waterSpray.value) return
+    if (!this.sim) this.allocate(Math.max(0, Math.min(2, Math.round(graphicsLevel.value))))
+    this.sim!.bodyEntry(position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, waterSprayScale.value, halfBeam, mass)
+  }
+
   impact(position: T.Vector3, speed: number) {
     // Rings of ripples whether or not spray is drawn: a crater ringed by a raised lip.
     if (this.liquid !== 'lava' && Number.isFinite(speed)) {
@@ -914,6 +961,16 @@ export class Spray {
   }
   /** The world moved by a whole tile under the player: move what spray has left behind with it. */
   shift(dx: number, dz: number) { this.sim?.shift(dx, dz) }
+  /** Clear live droplets, foam rings, ripplets and wakes on world switch without discarding compiled batches. */
+  clear() {
+    if (!this.sim) return
+    this.sim.clear()
+    this.packed = this.sim.version
+    this.drawnDrops = 0
+    this.drawnFoam = 0
+    if (this.drops) { this.drops.mesh.geometry.instanceCount = 0; this.drops.mesh.visible = false }
+    if (this.foam) { this.foam.mesh.geometry.instanceCount = 0; this.foam.mesh.visible = false }
+  }
   private release() {
     for (const mesh of [this.drops?.mesh, this.foam?.mesh]) if (mesh) {
       unregisterAcrossWater(mesh)

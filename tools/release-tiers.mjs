@@ -558,11 +558,19 @@ async function runWithLatencyProxy(target, fn, { rtt = 150, jitter = 30 } = {}) 
 
 // --- Tier runners ---------------------------------------------------------------------------
 
-function printFailureTail(name, output) {
+/** Preserve Vitest's failed test names even when their details run past the tail. */
+export function failureExcerpt(output) {
   const lines = stripAnsi(output).split('\n').map((l) => l.trimEnd()).filter(Boolean)
+  const tailLength = 20
+  const earlierFailures = lines.slice(0, -tailLength).filter(line => /^\s*FAIL\s+\S/.test(line))
+  return [...earlierFailures, ...lines.slice(-tailLength)]
+}
+
+function printFailureTail(name, output) {
+  const lines = failureExcerpt(output)
   if (!lines.length) return
   console.error(`--- ${name} output tail ---`)
-  for (const line of lines.slice(-20)) console.error(`  ${line}`)
+  for (const line of lines) console.error(`  ${line}`)
 }
 
 async function runBranchTier(opts) {
@@ -633,7 +641,14 @@ async function runBetaTier(opts) {
   }
 
   const keepGoing = opts.keepGoing
-  const cleanTierEnv = { env: { MIRA_RELEASE_VERSION: undefined, SYN3H_RELEASE_VERSION: undefined } } // rename-keep
+  const releaseWorkers = process.env.MIRA_RELEASE_VITEST_WORKERS || (process.env.MIRA_HEAVY_RELEASE ? '6' : undefined)
+  const cleanTierEnv = {
+    env: {
+      MIRA_RELEASE_VERSION: undefined,
+      SYN3H_RELEASE_VERSION: undefined, // rename-keep
+      ...(releaseWorkers ? { VITEST_MAX_WORKERS: releaseWorkers, VITEST_MAX_THREADS: releaseWorkers, VITEST_MAX_FORKS: releaseWorkers } : {}),
+    },
+  }
   let ok = await runStep('typecheck', 'npm', ['run', 'typecheck'], parseTypecheck, cleanTierEnv)
   if (ok || keepGoing) ok = (await runStep('unit-suite', 'npx', ['vitest', 'run'], parseVitest, cleanTierEnv)) && ok
   if (ok || keepGoing) ok = (await runStep('tool-tests', 'npm', ['run', 'test:tools'], parseToolTests, cleanTierEnv)) && ok

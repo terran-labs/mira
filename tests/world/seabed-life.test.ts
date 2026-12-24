@@ -523,3 +523,85 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
     desktopLife.dispose()
   })
 })
+
+describe('uniform seabed density thinning across patches (#600)', () => {
+  beforeAll(async () => { await RAPIER.init() })
+
+  it('thins kelp uniformly across north and south halves of every patch at density < 1 without raising global counts', () => {
+    applyPlanet('alpine', 7)
+    snapSeaLevel()
+    params.set(waterSeabedLife.def.id, 0.35)
+    params.set(waterKelpDetail.def.id, 0)
+    const data = sharedTerrain(7, currentTerrainSettings())
+    const fullLayout = buildSeabedLifeLayout(data, 0, 1, false, true)
+    const scene = new THREE.Scene()
+    const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+    const life = new SeabedLife(scene, new HeightSampler(data), undefined, world)
+    try {
+      life.update()
+      const grp = scene.getObjectByName('seabed-life')!
+      const cell = data.size / 8
+      const half = data.size * 0.5
+      let northHalf = 0
+      let southHalf = 0
+      let drawnTotal = 0
+      const drawnKeys = new Set<string>()
+      let southGroveWithin40 = 0
+
+      // Pick the densest southern-patch-edge grove from the full layout (terrain-excavated
+      // submarine sea caves may occupy any one fixed coordinate, #705) and verify proportional
+      // coverage survives uniform 0.35 thinning.
+      let groveX = 444, groveZ = 764, groveFull = 0
+      for (const k of fullLayout.kelp) {
+        const lz = ((k.z + half) % cell + cell) % cell
+        if (lz < cell * 0.72) continue
+        let count = 0
+        for (const o of fullLayout.kelp) {
+          if (Math.hypot(o.x - k.x, o.z - k.z) <= 40) count++
+        }
+        if (count > groveFull) { groveFull = count; groveX = k.x; groveZ = k.z }
+      }
+      expect(groveFull).toBeGreaterThanOrEqual(15)
+
+      for (const ch of grp.children) {
+        if (!(ch instanceof THREE.Mesh) || ch.name !== 'seabed-kelp') continue
+        const geom = ch.geometry as THREE.InstancedBufferGeometry
+        const arr = geom.getAttribute('floraOrigin').array
+        const count = geom.instanceCount
+        drawnTotal += count
+        for (let i = 0; i < count; i++) {
+          const x = arr[i * 4]
+          const z = arr[i * 4 + 2]
+          drawnKeys.add(`${x.toFixed(2)},${z.toFixed(2)}`)
+          const localZ = ((z + half) % cell + cell) % cell
+          if (localZ < cell * 0.5) northHalf++
+          else southHalf++
+          if (Math.hypot(x - groveX, z - groveZ) <= 40) southGroveWithin40++
+        }
+      }
+
+      // Total drawn count matches ~35% of the unchanged layout (no global density inflation).
+      expect(drawnTotal).toBeGreaterThan(Math.floor(fullLayout.kelp.length * 0.30))
+      expect(drawnTotal).toBeLessThan(Math.ceil(fullLayout.kelp.length * 0.40))
+      // Southern halves of patches must not be shaved bare by row-major prefix slicing.
+      const southShare = southHalf / Math.max(1, northHalf + southHalf)
+      expect(southShare).toBeGreaterThan(0.35)
+      expect(southShare).toBeLessThan(0.65)
+      // Dense southern-patch-edge grove on Alpine seed 7 retains proportional coverage.
+      expect(southGroveWithin40).toBeGreaterThanOrEqual(5)
+
+      // 1:1 collider-to-drawn parity at density 0.35 (zero invisible holdfasts).
+      life.syncColliders(groveX, groveZ)
+      let colliderCount = 0
+      world.forEachCollider(col => {
+        const p = col.translation()
+        colliderCount++
+        expect(drawnKeys.has(`${p.x.toFixed(2)},${p.z.toFixed(2)}`)).toBe(true)
+      })
+      expect(colliderCount).toBeGreaterThan(0)
+    } finally {
+      life.dispose()
+      world.free()
+    }
+  })
+})

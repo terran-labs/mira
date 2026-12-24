@@ -46,7 +46,8 @@ try {
     const page = await context.newPage()
     page.on('pageerror', e => errors.push(`${c.tag}: ${e.message}`))
     await page.goto(`${base}?room=return-frames-${c.tag}-${Date.now()}${c.engine === 'webgl2' ? '&webgl=1' : ''}`, { waitUntil: 'load' })
-    await page.waitForFunction(() => window.mira?.game?.tick > 25 && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
+    // Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the galaxy's own renderer instead (#745).
+    await page.waitForFunction(() => window.mira?.shell?.galaxy?.live && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
     await settledLobby(page)
     await page.evaluate(() => window.mira.params.set('bots.count', 0))
     // The settled lobby's own pacing on this machine, for comparison: frame gaps over 3 s.
@@ -55,6 +56,7 @@ try {
     for (let run = 0; run < runs; run++) {
       const world = ['alpine', 'desert', 'volcanic'][run % 3]
       await page.locator(`.galaxy-label[data-world="${world}"]`).dispatchEvent('click')
+      await page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
       await waitForState(page, `playing on ${world}`, () => { const s = document.querySelector('.mira-shell'); return s.classList.contains('is-playing') && !s.classList.contains('is-descending') }, undefined, 60)
       await page.waitForTimeout(3000)
       const cdp = profiling ? await context.newCDPSession(page) : null

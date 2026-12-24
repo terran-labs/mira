@@ -52,16 +52,22 @@ export class BanishList {
    * ending soonest; a new permanent one, or any when every entry is permanent, is refused ('full')
    * rather than silently dropping someone else's.
    */
-  add(b: Omit<Banish, 'ref'>): Banish | 'full' {
+  add(b: Omit<Banish, 'ref'>): Banish | 'full' | null {
     this.prune()
+    const until = b.until === null ? null : (typeof b.until === 'number' && Number.isFinite(b.until) ? b.until : null)
+    const aid = typeof b.aid === 'string' && b.aid.length > 0 ? b.aid : undefined
+    const token = typeof b.token === 'string' && b.token.length > 0 ? b.token : undefined
+    if (!aid && !token) return null
     // The same person again: the new choice replaces the old one.
-    this.entries = this.entries.filter(e => !((b.aid && e.aid === b.aid) || (b.token && e.token === b.token)))
+    this.entries = this.entries.filter(e => !((aid && e.aid === aid) || (token && e.token === token)))
     if (this.entries.length >= BANISH_CAP) {
       const timed = this.entries.filter(e => e.until !== null).sort((x, y) => x.until! - y.until!)
-      if (b.until === null || !timed.length) return 'full'
+      if (until === null || !timed.length) return 'full'
       this.entries.splice(this.entries.indexOf(timed[0]), 1)
     }
-    const entry = { ...b, ref: this.ref() }
+    let ref = this.ref()
+    for (let tries = 0; tries < 8 && (!ref || this.entries.some(e => e.ref === ref)); tries++) ref = this.ref()
+    const entry: Banish = { ...b, aid, token, until, ref: ref || `b${this.entries.length}` }
     this.entries.push(entry)
     return entry
   }
@@ -82,6 +88,7 @@ export class BanishList {
 
 function isBanish(x: unknown): x is Banish {
   const b = x as Banish
-  return !!b && typeof b.ref === 'string' && typeof b.name === 'string' && (b.until === null || typeof b.until === 'number')
-    && (typeof b.aid === 'string' || typeof b.token === 'string')
+  return !!b && typeof b.ref === 'string' && b.ref.length > 0 && typeof b.name === 'string'
+    && (b.until === null || (typeof b.until === 'number' && Number.isFinite(b.until)))
+    && ((typeof b.aid === 'string' && b.aid.length > 0) || (typeof b.token === 'string' && b.token.length > 0))
 }

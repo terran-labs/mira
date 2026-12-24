@@ -22,11 +22,15 @@ async function check(name, query, touch) {
   if (await page.evaluate(() => window.mira.game.backend) !== 'webgpu') { console.log(`${name}: skipped, this browser did not start WebGPU`); await page.close(); return }
   await page.evaluate(() => window.mira.params.set('gfx.auto', false))
   await page.waitForTimeout(5000)
+  await waitForState(page, 'at least 60 frames probed', () => {
+    const p = window.mira.game.frameProbe
+    return p.probed >= 60 && p.withScene >= 60
+  }, undefined, 15)
   const probe = () => page.evaluate(() => { const p = window.mira.game.frameProbe; return { probed: p.probed, withScene: p.withScene, bad: p.bad, testBad: p.testBad, counts: { ...p.counts }, nonFinite: { ...p.nonFinite }, nonFiniteFrames: p.nonFiniteFrames, shadows: !!window.mira.game.renderer.shadowMap.enabled && window.mira.params.get('gfx.shadowQuality')?.value > 0 } })
   const normal = await probe()
   console.log(`${name}, normal play: ${JSON.stringify(normal)}`)
-  assert.ok(normal.probed > 60, 'frames read back')
-  assert.ok(normal.withScene > 60, 'the scene image read too (the post chain draws at Medium)')
+  assert.ok(normal.probed >= 60, 'frames read back')
+  assert.ok(normal.withScene >= 60, 'the scene image read too (the post chain draws at Medium)')
   assert.equal(normal.shadows, true, 'sun shadows on')
   assert.equal(normal.bad, 0, `no bad frame in normal play: ${JSON.stringify(normal.counts)} ${JSON.stringify(normal.nonFinite)}`)
   // The counter box: the probe's lines and its test control.

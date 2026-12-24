@@ -1,6 +1,7 @@
 import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector2, Vector3, Vector4, type DirectionalLight, type Texture } from 'three/webgpu'
 import { Fn, If, clamp, dot, float, floor, inverseSqrt, ivec2, smoothstep, step, texture, uniform, vec2, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { fogDensity } from '../../world/sky/skyParams'
 import { aerialHeightNow, fogLighting } from '../../world/weather/fog'
 import { atmoLive } from '../../world/sky/planetaryAtmo'
@@ -185,5 +186,5 @@ export class FroxelSun {
     })()
   }
 
-  dispose(): void { for (const slot of this.slots) slot.fallback.dispose() }
+  dispose(): void { for (const slot of this.slots) deferTextureDispose(slot.fallback) }
 }

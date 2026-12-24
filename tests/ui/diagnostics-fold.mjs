@@ -18,7 +18,7 @@ try {
   await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
   await page.waitForFunction(() => document.querySelector('.mira-shell')?.classList.contains('is-playing') && !document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 120000 })
   if (await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
-  await page.locator('.world-inspector').waitFor({ state: 'visible' })
+  await page.locator('aside.world-inspector').waitFor({ state: 'visible' })
   const card = page.locator('.wi-card[data-section=performance]')
   if (!(await card.evaluate(el => el.classList.contains('is-open')))) await card.locator('.wi-head').click()
   const fold = card.locator('details.performance-diagnostics')

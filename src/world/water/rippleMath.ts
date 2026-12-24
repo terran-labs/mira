@@ -31,7 +31,7 @@ export class RippleSleep {
   /** Call once a frame with the disturbances waiting. True while the field must run. */
   step(pending: number, dt: number): boolean {
     if (pending > 0) this.quiet = 0
-    else this.quiet += Math.max(0, dt)
+    else if (Number.isFinite(dt) && dt > 0) this.quiet += dt
     return this.quiet < this.settle
   }
   reset(): void { this.quiet = Infinity }

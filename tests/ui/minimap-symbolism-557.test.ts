@@ -1,9 +1,10 @@
 /**
- * Minimap 3-tier landmark symbolism, local-range Tier 3 rim clamping,
+ * Minimap 3-tier landmark symbolism, vehicle-only rim indicators,
  * host world layer controls, and authenticated full-visibility override (#557).
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
+import { whaleSharkDrawn } from '../../shared/whaleSharkParams'
 import {
   LANDMARK_DEFAULT_COLORS,
   effectiveMapLayers,
@@ -20,15 +21,18 @@ import {
 import {
   Minimap,
   RIM,
-  TIER3_RIM_RANGE,
   classifyLandmark,
-  landmarkRimFade,
   type MapEntity,
 } from '../../src/ui/Minimap'
+import {
+  mapBots, mapCutaway, mapFlares, mapHill, mapLandmarks as personal,
+  mapPlayers as personalPlayers, mapRim, mapSelf, mapSurfBreaks, mapSurface, mapVisible, mapWhaleSharks,
+} from '../../src/ui/minimapLayers'
 import { DESCRIPTIONS } from '../../src/ui/inspector/descriptions'
 import { buildTree, type PropertyDef } from '../../src/ui/inspector/model'
 import { hasCreatorAccess, setCreatorSession } from '../../src/vehicles/available'
 import type { Terrain } from '../../src/world/Terrain'
+import { activeWhaleSharks, setActiveWhaleSharks } from '../../src/world/water/whaleSharks/active'
 
 interface DrawOp {
   op: 'arc' | 'moveTo' | 'lineTo' | 'fill' | 'stroke'
@@ -52,12 +56,16 @@ function createMinimapHarness(size = 1000) {
       lineCap: 'butt',
       setTransform() {},
       translate() {},
+      scale() {},
+      save() {},
+      restore() {},
       clearRect() {},
       beginPath() {},
       closePath() {},
       arc(...args: number[]) { ops.push({ op: 'arc', args }) },
       moveTo(...args: number[]) { ops.push({ op: 'moveTo', args }) },
       lineTo(...args: number[]) { ops.push({ op: 'lineTo', args }) },
+      quadraticCurveTo() {},
       fill() { ops.push({ op: 'fill', fillStyle: String(ctx.fillStyle) }) },
       stroke() { ops.push({ op: 'stroke', strokeStyle: String(ctx.strokeStyle) }) },
       drawImage() {},
@@ -123,7 +131,7 @@ const ALL_KINDS: readonly LandmarkKind[] = [
   'minor',
 ]
 
-describe('minimap 3-tier landmark classification and rim clamping (#557)', () => {
+describe('minimap landmark classification and rim visibility (#557)', () => {
   it('classifies every subtype into its exact tier with safe legacy fallback', () => {
     expect(landmarkTier('base')).toBe(1)
     expect(landmarkTier('sanctuary')).toBe(1)
@@ -142,32 +150,64 @@ describe('minimap 3-tier landmark classification and rim clamping (#557)', () =>
     })
   })
 
-  it('keeps Tier 1 and Tier 2 rim pointers visible planet-wide while clamping Tier 3 to local range', () => {
-    const size = 2048
-    const rimDistance = (RIM * size) / 2
-    const farthest = size * Math.SQRT1_2
-
-    // Tier 1 stays full strength everywhere on the planet.
-    expect(landmarkRimFade(1, rimDistance * 1.1, rimDistance, farthest)).toBe(1)
-    expect(landmarkRimFade(1, farthest, rimDistance, farthest)).toBe(1)
-
-    // Tier 2 stays clearly visible planet-wide, brighter when closer.
-    const t2Near = landmarkRimFade(2, rimDistance * 1.1, rimDistance, farthest)
-    const t2Far = landmarkRimFade(2, farthest, rimDistance, farthest)
-    expect(t2Near).toBeGreaterThan(t2Far)
-    expect(t2Far).toBeGreaterThanOrEqual(0.7)
-
-    // Tier 3 shows a subtle local tick just past the rim and disappears cleanly beyond TIER3_RIM_RANGE.
-    const t3Local = landmarkRimFade(3, rimDistance * 1.2, rimDistance, farthest)
-    const t3Cutoff = landmarkRimFade(3, rimDistance * TIER3_RIM_RANGE, rimDistance, farthest)
-    const t3Far = landmarkRimFade(3, farthest, rimDistance, farthest)
-    expect(t3Local).toBeGreaterThan(0.2)
-    expect(t3Local).toBeLessThan(0.75)
-    expect(t3Cutoff).toBe(0)
-    expect(t3Far).toBe(0)
+  it('applies personal landmark filters without hiding a sibling with the same icon', () => {
+    const { minimap, marksOps, cleanup } = createMinimapHarness()
+    const saved = [mapSelf, mapRim, personal.arch, personal.monument, mapCutaway, personal.sea, mapSurface.roads]
+    const previous = saved.map(p => p.value)
+    try {
+      params.set(mapSelf.def.id, false)
+      params.set(mapRim.def.id, true)
+      params.set(personal.monument.def.id, true)
+      params.set(personal.arch.def.id, false)
+      let now = 0
+      const draws = (x: number, landmark: LandmarkKind, feature?: MapEntity['feature']) => {
+        marksOps.length = 0
+        minimap.setEntities([{ x, z: 0, heading: 0, color: '#ffffff', kind: 'landmark', landmark, feature }])
+        minimap.update(now += 200)
+        return marksOps.length > 0
+      }
+      expect(draws(0, 'monument', 'arch')).toBe(false)
+      expect(draws(0, 'monument')).toBe(true)
+      expect(draws(490, 'monument')).toBe(false)
+      // Even a stale cavern entity must never add an entrance icon or a distant arrow.
+      const revision = minimap.element.dataset.revision
+      params.set(personal.sea.def.id, true)
+      for (const enabled of [true, false]) {
+        params.set(mapCutaway.def.id, enabled)
+        for (const x of [0, 490]) {
+          expect(draws(x, 'cavern')).toBe(false)
+          expect(draws(x, 'cavern', 'sea')).toBe(false)
+        }
+      }
+      params.set(mapRim.def.id, false)
+      expect(draws(490, 'monument')).toBe(false)
+      expect(draws(0, 'monument')).toBe(true)
+      expect(minimap.element.dataset.revision).toBe(revision)
+      params.set(mapSurface.roads.def.id, !mapSurface.roads.value)
+      expect(minimap.needsTerrainBake).toBe(true)
+    } finally {
+      saved.forEach((p, i) => params.set(p.def.id, previous[i]))
+      cleanup()
+    }
   })
 
-  it('draws distinct vector glyphs per subtype inside the rim and distinct rim pointers outside', () => {
+  it('keeps personal switches in Settings and out of room snapshots', () => {
+    const defs = params.all().map(p => p.def as PropertyDef)
+    const settings = buildTree(defs).find(s => s.id === 'performance')!
+    const part = settings.parts.find(p => p.title === 'Minimap')!
+    const ids = part.groups.flatMap(g => g.properties.map(p => p.id))
+    const client = params.snapshot('client')
+    const world = params.snapshot('world')
+    expect(ids).toContain(mapVisible.def.id)
+    for (const def of defs.filter(d => d.id.startsWith('hud.map'))) {
+      expect(ids).toContain(def.id)
+      expect(client[def.id]).toBeDefined()
+      expect(world[def.id]).toBeUndefined()
+    }
+    expect(ids).not.toContain(mapShow.def.id)
+  })
+
+  it('draws distinct vector glyphs for landmark subtypes inside the rim', () => {
     const { minimap, marksOps, cleanup } = createMinimapHarness(1000)
     try {
       minimap.setSelf({ x: 0, z: 0, heading: 0, color: '#ffffff', self: true })
@@ -186,60 +226,69 @@ describe('minimap 3-tier landmark classification and rim clamping (#557)', () =>
         return `a=${arcs}|l=${lines}|f=${fills}|s=${strokes}`
       }
 
-      // Inside rim: every subtype renders a real vector glyph with distinct structural signature.
+      const iconKinds = ALL_KINDS.filter(kind => kind !== 'cavern')
       const insideSigs = new Map<LandmarkKind, string>()
-      for (const kind of ALL_KINDS) {
+      for (const kind of iconKinds) {
         insideSigs.set(kind, signature({
           x: 60, z: -40, heading: 0.4, color: LANDMARK_DEFAULT_COLORS[kind], kind: 'landmark', landmark: kind,
         }))
       }
-      // Every subtype must have its own distinct draw signature inside the map.
-      expect(new Set(insideSigs.values()).size).toBe(ALL_KINDS.length)
-      // Cavern portal arch specifically includes the dark cavern mouth cutout.
-      expect(insideSigs.get('cavern')).toContain('#0d0a1a')
-
-      // Rim arrows at far planetary distance (x = 400, z = 380 on a 1000 m world: dist = 551.5 m,
-      // rimDistance = 385 m, TIER3_RIM_RANGE * rimDistance = 508.2 m).
-      // Tier 1 & Tier 2 all render distinct rim pointers across the planet.
-      const rimFarSigs = new Map<LandmarkKind, string>()
-      for (const kind of ['base', 'sanctuary', 'shipwreck', 'monument', 'grove', 'cavern'] as const) {
-        rimFarSigs.set(kind, signature({
-          x: 400, z: 380, heading: 0, color: LANDMARK_DEFAULT_COLORS[kind], kind: 'landmark', landmark: kind,
-        }))
-      }
-      // Tier 2 subtypes all have distinct rim arrow shapes/colors (shipwreck, monument, grove, cavern).
-      const tier2RimSet = new Set(['shipwreck', 'monument', 'grove', 'cavern'].map(k => rimFarSigs.get(k as LandmarkKind)))
-      expect(tier2RimSet.size).toBe(4)
-      expect(rimFarSigs.get('cavern')).toContain('#0d0a1a')
-      // Tier 1 base/sanctuary draws its bold double-chevron pointer (more polygon vertices than Tier 2 single arrows).
-      marksOps.length = 0
-      minimap.setEntities([{ x: 400, z: 380, heading: 0, color: LANDMARK_DEFAULT_COLORS.base, kind: 'landmark', landmark: 'base' }])
-      now += 200
-      minimap.update(now)
-      const baseFarOps = marksOps.length
-      marksOps.length = 0
-      minimap.setEntities([])
-      now += 200
-      minimap.update(now)
-      const selfOnlyOps = marksOps.length
-      expect(baseFarOps).toBeGreaterThan(selfOnlyOps + 10)
-
-      // Tier 3 renders a subtle local rim tick just past the rim (420 m < 508.2 m),
-      // and renders ZERO extra draw ops beyond TIER3_RIM_RANGE (551.5 m > 508.2 m).
-      for (const kind of ['spring', 'ramp', 'minor'] as const) {
-        marksOps.length = 0
-        minimap.setEntities([{ x: 420, z: 0, heading: 0, color: LANDMARK_DEFAULT_COLORS[kind], kind: 'landmark', landmark: kind }])
-        now += 200
-        minimap.update(now)
-        expect(marksOps.length).toBeGreaterThan(selfOnlyOps)
-
-        marksOps.length = 0
-        minimap.setEntities([{ x: 400, z: 380, heading: 0, color: LANDMARK_DEFAULT_COLORS[kind], kind: 'landmark', landmark: kind }])
-        now += 200
-        minimap.update(now)
-        expect(marksOps.length).toBe(selfOnlyOps)
-      }
+      expect(new Set(insideSigs.values()).size).toBe(iconKinds.length)
     } finally {
+      cleanup()
+    }
+  })
+
+  it('keeps non-vehicles out of rim drawing and layout while respecting vehicle preferences', () => {
+    const { minimap, marksOps, cleanup } = createMinimapHarness()
+    const saved = [mapSelf, mapRim, personalPlayers, mapBots, mapHill, mapFlares, mapSurfBreaks]
+    const previous = saved.map(p => p.value)
+    try {
+      for (const p of saved) params.set(p.def.id, p !== mapSelf)
+      minimap.setSelf({ x: 0, z: 0, heading: 0, color: '#ffffff', self: true })
+      let now = 0
+      const draw = (entities: readonly MapEntity[]): DrawOp[] => {
+        marksOps.length = 0
+        minimap.setEntities(entities)
+        minimap.update(now += 200)
+        return marksOps.slice()
+      }
+      const edge = RIM * 500
+      const marker = { x: edge + 1, z: 0, heading: 0, color: '#4ef2e8' }
+      const person: MapEntity = { ...marker, kind: 'person' }
+      const bot: MapEntity = { ...marker, kind: 'bot', color: '#ffd966' }
+      const nonVehicles: MapEntity[] = [
+        ...ALL_KINDS.map((landmark): MapEntity => ({ ...marker, kind: 'landmark', landmark })),
+        { ...marker, kind: 'zone' },
+        { ...marker, kind: 'flare' },
+        { ...marker, kind: 'surf' },
+      ]
+      const empty = draw([])
+      const personOnly = draw([person])
+      const botOnly = draw([bot])
+      expect(personOnly).not.toEqual(empty)
+      expect(botOnly).not.toEqual(empty)
+      expect(draw(nonVehicles)).toEqual(empty)
+      for (const kind of ['zone', 'flare', 'surf'] as const) {
+        expect(draw([{ ...marker, kind, x: edge - 1 }])).not.toEqual(empty)
+      }
+      const pair = draw([person, bot])
+      expect(draw([person, ...nonVehicles, bot])).toEqual(pair)
+      const crowd = [person, ...Array.from({ length: 8 }, (_, i) => ({ ...bot, z: i - 4 }))]
+      const crowdOnly = draw(crowd)
+      expect(draw([...nonVehicles, ...crowd])).toEqual(crowdOnly)
+
+      params.set(personalPlayers.def.id, false)
+      expect(draw([person, bot])).toEqual(botOnly)
+      params.set(personalPlayers.def.id, true)
+      params.set(mapBots.def.id, false)
+      expect(draw([person, bot])).toEqual(personOnly)
+      params.set(mapBots.def.id, true)
+      params.set(mapRim.def.id, false)
+      expect(draw([person, bot])).toEqual(empty)
+      expect(draw([{ ...person, x: edge - 1 }, { ...bot, x: edge - 1 }])).not.toEqual(empty)
+    } finally {
+      saved.forEach((p, i) => params.set(p.def.id, previous[i]))
       cleanup()
     }
   })
@@ -259,6 +308,51 @@ describe('minimap 3-tier landmark classification and rim clamping (#557)', () =>
       cleanup()
     }
   })
+})
+
+it('shows live whale sharks with zero mesh budget, only inside the map and while enabled (#750)', () => {
+  vi.stubGlobal('Path2D', class {})
+  const { minimap, marksOps, cleanup } = createMinimapHarness()
+  const previous = { active: activeWhaleSharks, drawn: whaleSharkDrawn.value, marks: mapWhaleSharks.value }
+  const position = { x: 80, z: 0, mood: 'pod' as const }
+  const family = { members: [{ adult: false }] }
+  const source = {
+    clock: { t: 0 },
+    currentPlan: () => ({ size: 1000, families: [family] }),
+    mapPositions: () => [position],
+  } as unknown as NonNullable<typeof activeWhaleSharks>
+  let now = 0
+  const sharkDrawn = () => {
+    marksOps.length = 0
+    minimap.update(now += 200)
+    return marksOps.some(op => op.op === 'fill' && op.fillStyle === '#87fff3')
+  }
+  try {
+    expect(mapWhaleSharks.def.default).toBe(true)
+    params.set(mapWhaleSharks.def.id, mapWhaleSharks.def.default)
+    params.set(whaleSharkDrawn.def.id, 0)
+    setActiveWhaleSharks(source)
+    expect(sharkDrawn()).toBe(true)
+
+    position.x = RIM * 500 + 1
+    expect(sharkDrawn()).toBe(false)
+    minimap.setSelf({ x: 490, z: 0, heading: 0, color: '#ffffff', self: true })
+    position.x = -490
+    expect(sharkDrawn()).toBe(true)
+
+    params.set(mapWhaleSharks.def.id, false)
+    expect(sharkDrawn()).toBe(false)
+    params.set(mapWhaleSharks.def.id, true)
+    expect(sharkDrawn()).toBe(true)
+    setActiveWhaleSharks(null)
+    expect(sharkDrawn()).toBe(false)
+  } finally {
+    setActiveWhaleSharks(previous.active)
+    params.set(whaleSharkDrawn.def.id, previous.drawn)
+    params.set(mapWhaleSharks.def.id, previous.marks)
+    cleanup()
+    vi.unstubAllGlobals()
+  }
 })
 
 describe('host world minimap controls and full-visibility session override (#557)', () => {

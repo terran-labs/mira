@@ -18,9 +18,10 @@ const ramp = (x: number, a: number, b: number) => { const t = Math.max(0, Math.m
  * gives exactly `base`.
  */
 export function trimTint(out: T.Color, base: T.Color, trim: T.Color, strength = 0.28): T.Color {
+  if (!Number.isFinite(strength) || strength <= 0) return out.copy(base)
   trim.getHSL(hsl, T.SRGBColorSpace)
   const k = strength * ramp(hsl.s, 0.25, 0.6) * ramp(hsl.l, 0.08, 0.25) * (1 - ramp(hsl.l, 0.85, 0.97))
-  if (k <= 0) return out.copy(base)
+  if (!Number.isFinite(k) || k <= 0) return out.copy(base)
   // The hue at full brightness, scaled so the tint keeps the base's brightness.
   hue.setHSL(hsl.h, 1, 0.5)
   const lum = (c: T.Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b

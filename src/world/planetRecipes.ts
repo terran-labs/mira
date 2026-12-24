@@ -1,5 +1,5 @@
 /** Renderer-independent planet presets shared by the room and the lobby. */
-import type { ParamValue } from '../../shared/params'
+import { worldGravity, type ParamValue } from '../../shared/params'
 import { BIOME_NAMES } from '../../shared/recipes'
 import { SKY_PRESETS } from './sky/presets'
 import { planetWeather } from './weather/planetWeather'
@@ -47,6 +47,7 @@ export type IslandSize = keyof typeof ISLAND_SIZES
 
 const MARS: Record<string, ParamValue> = {
   ...SKY_PRESETS['Mars day'],
+  'weather.fogDensity': 0.00012,
   'sky.aurora': 0.6, 'sky.meteors': 1.0,
   'terrain.kind': 0, 'terrain.look': 0, 'world.seaKind': 0, 'world.lavaAltitude': 0,
   'terrain.islandRadius': 800, 'terrain.coastWobble': 0.2,
@@ -59,7 +60,7 @@ const MARS: Record<string, ParamValue> = {
 export const PLANETS: readonly PlanetRecipe[] = [
   {
     id: 'volcanic', label: BIOME_NAMES[0], centre: 'A volcano with a lava lake in its crater',
-    blurb: 'Rust plains and black spires round a live volcano, in a sea of glowing lava.',
+    blurb: 'Martian rust plains and black obsidian spirefields round a live volcano, in a sea of glowing lava.',
     swatch: [0xc24a22, 0xff7a1a], body: { size: 0.9, heat: 1.0, density: 3.1 }, values: MARS,
   },
   {
@@ -80,8 +81,8 @@ export const PLANETS: readonly PlanetRecipe[] = [
     },
   },
   {
-    id: 'alpine', label: BIOME_NAMES[2], centre: 'A snow peak with a tarn at its summit',
-    blurb: 'Pine forest and granite ranges under a snow peak, in a cold blue sea.',
+    id: 'alpine', label: BIOME_NAMES[2], centre: 'A glacial lake below granite cliffs',
+    blurb: 'Fir groves line the lake. Above the meadows, snow holds in the cracks of the granite walls.',
     swatch: [0x5f8a3a, 0x1c5f9a], body: { size: 1.0, heat: 0.4, density: 2.8 },
     values: {
       ...planetWeather('alpine'),
@@ -112,8 +113,8 @@ export const PLANETS: readonly PlanetRecipe[] = [
   },
   {
     id: 'ice', label: BIOME_NAMES[4], centre: 'A frozen horn with a tarn at its summit',
-    blurb: 'White ice plains and pale cliffs round a frozen sea you can drive on, under a low hazy winter sun.',
-    swatch: [0xd6e8f4, 0x1f5f8a], body: { size: 0.5, heat: 0.05, density: 1.2 },
+    blurb: 'Opaline glaciers flow between gray, cratered highlands. Below the frozen summit, a hard sea of ice stretches beneath a low winter sun.',
+    swatch: [0xb8d3d7, 0x6a6a6e], body: { size: 0.5, heat: 0.05, density: 1.2 },
     values: {
       ...planetWeather('ice'),
       ...SKY_PRESETS['Glacial haze'], 'sky.aurora': 1.45, 'sky.meteors': 1.1, 'weather.cloudCoverage': 0.2, 'sun.timeOfDay': 16.0,
@@ -139,7 +140,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
       // burgundy mid-sky to molten copper-amber and crimson at dusk without noon Mie washout.
       'sky.rayleighR': 13, 'sky.rayleighG': 14.5, 'sky.rayleighB': 28, 'sky.rayleigh': 1.0,
       'sky.turbidity': 3.4, 'sky.mieCoefficient': 0.0085, 'sky.mieDirectionalG': 0.78, 'sky.nightBrightness': 1.15,
-      'sky.aurora': 1.15, 'sky.meteors': 1.25, 'weather.cloudCoverage': 0.12, 'sun.timeOfDay': 16.3, 'world.atmosphere': 1.12,
+      'sky.aurora': 1.15, 'sky.meteors': 1.25, 'weather.cloudCoverage': 0.12, 'weather.fogDensity': 0.00010, 'sun.timeOfDay': 16.3, 'world.atmosphere': 1.12,
       // The black glass reflects much less skylight than the other ground palettes.
       'sun.nightSkyFill': 1.8,
       'terrain.kind': 0, 'terrain.look': 5, 'world.seaKind': 0, 'world.lavaAltitude': 0,
@@ -152,7 +153,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
   },
   {
     id: 'badlands', label: BIOME_NAMES[6], centre: 'The tallest butte, with a road spiralling up it',
-    blurb: 'Almost all land: a maze of banded red buttes and canyons, with rivers at the bottom.',
+    blurb: 'Painted red buttes, pale alkali salt flats, dark basalt caprock and sandstone hoodoo canyons.',
     swatch: [0xd27a4a, 0x3fb0a0], body: { size: 1.05, heat: 0.65, density: 2.7 },
     values: {
       ...planetWeather('badlands'),
@@ -173,7 +174,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
       ...planetWeather('moon'),
       'sky.rayleighR': 5.8, 'sky.rayleighG': 13.5, 'sky.rayleighB': 30, 'sky.rayleigh': 0,
       'sky.turbidity': 0, 'sky.mieCoefficient': 0, 'sky.mieDirectionalG': 0.8,
-      'sky.nightBrightness': 3, 'sky.aurora': 0, 'sky.meteors': 1.7, 'weather.cloudCoverage': 0, 'weather.fogDensity': 0,
+      'sky.nightBrightness': 3, 'sky.aurora': 0, 'sky.meteors': 0, 'weather.cloudCoverage': 0, 'weather.fogDensity': 0,
       'sun.timeOfDay': 15.2,
       // No sky to meter from: a black sky would push the auto exposure until the dust burns white.
       'sky.autoExposure': 0, 'sky.exposure': 0.28,
@@ -207,21 +208,21 @@ export const PLANETS: readonly PlanetRecipe[] = [
     },
   },
   {
-    // Mars (issue 449, #485; recipe id stays 'ares' for backward-compatible links): a small cold barren
-    // rust desert under thin dusty air. A broad shield volcano with a wide caldera, rift canyons between
-    // mesas, old craters softened by dust, frost on the heights, no open liquid, no flora or mushrooms,
-    // and zero puffy cumulus clouds. Gravity is 0.38 of the usual; the sunsets are blue.
+    // Mars (issue 449, #485, graduated to first-class orbiting planet in #698; recipe id stays 'ares'
+    // for backward-compatible links): a small cold barren rust desert under thin dusty air. A broad
+    // shield volcano with a wide caldera, rift canyons between mesas, old craters softened by dust,
+    // frost on the heights, small seas, no rivers, and zero puffy cumulus clouds.
     id: 'ares', label: BIOME_NAMES[9], centre: 'A shield volcano with a caldera you could lose a city in',
-    blurb: 'Barren rust dust, rift canyons and old craters under thin butterscotch air, in 0.38 of the gravity. The sunsets are blue.',
+    blurb: 'Rust dust, rift canyons, old craters and small seas under thin butterscotch air. The sunsets are blue.',
     // Cold and far out: past the temperate band, inside the ice. Two captured moonlets cross its sky.
     swatch: [0xc77a44, 0x4a2c20], body: { size: 0.65, heat: 0.25, density: 3.93, moonlets: 2 },
     values: {
       ...planetWeather('ares'),
       ...SKY_PRESETS['Mars blue'], 'sky.aurora': 0.2, 'sky.meteors': 1.4,
       'weather.cloudCoverage': 0,
-      'world.gravity': 3.72, 'world.atmosphere': 0.32, 'world.grottos': 0,
-      'terrain.kind': 0, 'terrain.look': 9, 'terrain.dry': 1, 'terrain.craters': 0.55,
-      'world.seaKind': 1, 'world.lavaAltitude': -80,
+      'world.gravity': worldGravity.def.default, 'world.atmosphere': 0.32, 'world.grottos': 0,
+      'terrain.kind': 0, 'terrain.look': 9, 'terrain.dry': 0, 'terrain.marsOceans': 1, 'terrain.craters': 0.55,
+      'world.seaKind': 1, 'world.lavaAltitude': -65,
       'terrain.landShare': 0.75,
       'terrain.islandRadius': 800, 'terrain.coastWobble': 0.22,
       // The shield: low for its width (the widest the terrain allows), with a caldera a quarter of its radius across.
@@ -244,13 +245,18 @@ for (let i = 0; i < PLANETS.length; i++) {
 }
 
 export function planetById(id: string | null | undefined): PlanetRecipe | undefined {
-  return id ? PLANETS_BY_ID.get(id) : undefined
+  if (!id) return undefined
+  return PLANETS_BY_ID.get(id) ?? (id.toLowerCase() === 'kalraith' ? PLANETS_BY_ID.get('volcanic') : undefined)
 }
 
-/** Worlds featured inside the Central Sun portal instead of orbiting in the primary lobby ring (#485). */
-export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set(['ares'])
+/**
+ * Retired lobby destinations. Their recipes still resolve for saves, links and rooms.
+ * Karaith merged into Kalraith (#690), and Badlands into Mars (#746). The private
+ * playtest omits Mars from selection while the Desert prototype is in progress.
+ */
+export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set(['obsidian', 'badlands', 'ares'])
 
-/** The worlds that orbit in the primary lobby galaxy (Mars lives in the Central Sun portal, #485). */
+/** The destinations offered in the lobby galaxy and flat selector. */
 export function lobbyOrbitPlanets(): readonly PlanetRecipe[] {
   return PLANETS.filter(planet => !LOBBY_ORBIT_HIDDEN.has(planet.id))
 }

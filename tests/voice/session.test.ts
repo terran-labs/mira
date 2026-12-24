@@ -43,6 +43,11 @@ class Peer {
   createAnswer = vi.fn(async () => { this.log.push('createAnswer'); return { type: 'answer', sdp: 'v=0\r\nlocal-answer' } })
   setLocalDescription = vi.fn(async (d: RTCSessionDescriptionInit) => {
     this.log.push(`local:${d.type}`)
+    if (d.type === 'rollback') {
+      this.localDescription = null
+      this.signalingState = 'stable'
+      return
+    }
     this.localDescription = d
     this.signalingState = d.type === 'offer' ? 'have-local-offer' : 'stable'
   })
@@ -270,5 +275,62 @@ describe('VoiceSession through the SFU', () => {
     getUserMedia.mockRejectedValueOnce(new DOMException('', 'NotAllowedError'))
     expect(await voice.enable()).toBe(false)
     expect(audioSession.type).toBe('playback')
+  })
+
+  it('recovers cleanly from NotFoundError and AbortError and allows immediate retry', async () => {
+    const { voice, sent } = setup()
+    getUserMedia.mockRejectedValueOnce(new DOMException('No mic', 'NotFoundError'))
+    expect(await voice.enable()).toBe(false)
+    expect(voice.state).toMatchObject({ status: 'error', failure: 'NotFoundError' })
+    expect(sent).toEqual([])
+
+    getUserMedia.mockRejectedValueOnce(new DOMException('Aborted', 'AbortError'))
+    expect(await voice.enable()).toBe(false)
+    expect(voice.state).toMatchObject({ status: 'error', failure: 'AbortError' })
+    expect(sent).toEqual([])
+
+    expect(await voice.enable()).toBe(true)
+    expect(voice.state.status).toBe('live')
+    expect(sent).toEqual([{ type: 'voice-join' }])
+  })
+
+  it('rolls back local offer cleanly on offer/answer glare when voice-offer arrives before voice-answer', async () => {
+    const { voice, sent } = setup()
+    await voice.enable()
+    await voice.receive(session(9))
+    const [peer] = Peer.instances
+    expect(peer.signalingState).toBe('have-local-offer')
+
+    await voice.receive(offer(9, [{ mid: '2', from: 11 }]))
+    expect(peer.log).toEqual(['createOffer', 'local:offer', 'local:rollback', 'remote:offer', 'createAnswer', 'local:answer'])
+    expect(voice.state.status).toBe('live')
+    expect(sent.at(-1)).toEqual({ type: 'voice-answer', gen: 9, sdp: 'v=0\r\nlocal-answer' })
+  })
+
+  it('emits a single atomic error transition on ICE failure and skips voice-leave when disposed with notify=false', async () => {
+    const { voice, sent, onState } = setup()
+    await voice.enable()
+    await voice.receive(session(11))
+    onState.mockClear()
+
+    const [peer] = Peer.instances
+    peer.iceConnectionState = 'failed'
+    peer.oniceconnectionstatechange?.()
+
+    // Single atomic error update (no intermediate status='off' flicker) and one voice-leave.
+    expect(onState).toHaveBeenCalledTimes(1)
+    expect(onState).toHaveBeenCalledWith(expect.objectContaining({ status: 'error', failure: 'Connection failed' }))
+    expect(sent.filter(m => m.type === 'voice-leave')).toHaveLength(1)
+    expect(peer.close).toHaveBeenCalledOnce()
+    expect(track.stop).toHaveBeenCalledOnce()
+
+    // Re-enable then dispose with notify=false (e.g. dead socket on detach): sends zero voice-leave.
+    track = new Track()
+    getUserMedia.mockResolvedValueOnce(new Stream([track]))
+    expect(await voice.enable()).toBe(true)
+    const leavesBefore = sent.filter(m => m.type === 'voice-leave').length
+    voice.dispose(false)
+    expect(sent.filter(m => m.type === 'voice-leave')).toHaveLength(leavesBefore)
+    expect(track.stop).toHaveBeenCalledOnce()
   })
 })

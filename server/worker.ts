@@ -1,6 +1,9 @@
 import { linkedWorld, invitePreview, type PreviewWorld } from './linkPreview'
 import { worldName } from '../src/world/worldName'
 import { recipeIdForLook } from '../shared/recipes'
+import { createdPublicRoom, exactPublicBase, exactPublicRoom, isPublicWorldAttempt, type CreatedPublicWorld } from '../shared/publicRooms'
+import { PUBLIC_SEARCH_BODY_MAX, publicSearchQuery } from '../shared/publicSearch'
+import { allowPublicSearch, publicSearchResponse, readSearchQuery } from './publicSearch'
 import { legalPage } from './legalPages'
 /**
  * Cloudflare Worker: serves the built client from `dist/` and routes `/ws?room=<name>` to one
@@ -10,17 +13,23 @@ import { legalPage } from './legalPages'
  *
  * The Workers runtime types are declared minimally below rather than adding a dependency.
  */
-import { CLOSE_BUSY, MAX_ROOM_PLAYERS, type PlayerInfo } from '../shared/protocol'
+import { CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION, parseJson, type PlayerInfo } from '../shared/protocol'
 import {
-  ACTIVE_SAVE_MS, ASSIGN_PATIENCE_MS, ASSIGN_SLOW_MS, type AssignRequest, FLAG_TRUST_MS,
+  ASSIGN_PATIENCE_MS, ASSIGN_SLOW_MS, type AssignRequest, FLAG_TRUST_MS,
   isAnyPublicRoom, isPublicBase, isPublicRoom, OFF_CACHE_MS, PUBLIC_BASE, PUBLIC_ROOM_HEADER,
-  RoomRegistry, type RegistryEntry, STALE_MS,
+  PRESENCE_TTL_MS, RoomRegistry, type RegistryEntry, STALE_MS,
 } from './registry'
 import {
   type AnalyticsSink, cleanClientPost, dataPoint, endRows, GEO_HEADER, geoFromHeader, geoHeader, geoOf,
   POST_MAX_BYTES, postKey, PostLimiter, PRESENCE_SNAPSHOT_MS, readCapped, ROOM_ROWS_PER_MINUTE, RowBudget, type SessionRecord,
 } from './analytics'
 import { PresenceReporter } from './presenceReporter'
+import { LOBBY_POPULATION_DAY_MS, LobbyPopulationStore, type LobbyPopulation, type PopulationSql } from './lobbyPopulation'
+import {
+  PLAYERS_TODAY_HEADER, PLAYERS_TODAY_ID, PLAYERS_TODAY_TIMEOUT_MS, SharedPlayersToday, newPlayerId, playerCookie,
+  playersTodayDigest, readPlayerId, readPlayersTodayDigest,
+} from './playersToday'
+export { PlayersTodayDO } from './playersToday'
 import { ATTACHMENT_PAUSE_MS, CLOCK_MS, type Peer, Room, snapshotHoldDeadline, type RoomSnapshot } from './room'
 import { REJOIN_GRACE } from '../src/modes/params'
 import type { VoiceChannel } from '../shared/voice'
@@ -28,7 +37,8 @@ import { CloudflareRealtime, voiceConfig } from './voiceProvider'
 import { createReportSender, type SendEmailBinding } from './report'
 import { roomName } from './util'
 import { channelOf, type Channel } from '../shared/channel'
-import { logError, logEvent } from './log'
+import { logError, logEvent, sha256Hex } from './log'
+import { cleanPublicWorldProposal, PUBLIC_WORLD_HEADER, PUBLIC_WORLD_STORAGE_PREFIX, PublicWorldClaims, publicWorldReservation, readPublicWorldHeader, type PublicWorldClaim } from './publicWorldCreation'
 
 interface DurableObjectId {}
 interface DurableObjectStub {
@@ -42,7 +52,11 @@ interface Fetcher {
   fetch(req: Request): Promise<Response>
 }
 interface DurableObjectStorage {
+  sql?: PopulationSql
+  transactionSync?<T>(callback: () => T): T
+  getAlarm?(): Promise<number | null>
   get<T>(key: string): Promise<T | undefined>
+  list?<T>(options: { prefix: string; start?: string; limit: number }): Promise<Map<string, T>>
   put(key: string, value: unknown): Promise<void>
   delete?(key: string): Promise<boolean>
   deleteAll(): Promise<void>
@@ -54,6 +68,7 @@ interface HibernatingWebSocket extends WebSocket {
   deserializeAttachment(): unknown
 }
 interface DurableObjectState {
+  id?: DurableObjectId
   storage: DurableObjectStorage
   waitUntil(promise: Promise<unknown>): void
   acceptWebSocket(ws: WebSocket): void
@@ -83,6 +98,13 @@ export interface FrozenBucket {
 
 interface Env {
   ROOMS: DurableObjectNamespace
+  /**
+   * The shared Players today counter (server/playersToday.ts, #759). Bound only where that host's
+   * count is shared; without it a registry counts its own host's day, as before.
+   */
+  PLAYERS_TODAY?: DurableObjectNamespace
+  /** The domain whose hosts share one Players today id (mira.cc when unset). */
+  PLAYERS_COOKIE_DOMAIN?: string
   ASSETS: Fetcher
   /** Frozen versions in R2 (v/<version>/<path>); absent in local dev and tests that omit it. */
   FROZEN?: FrozenBucket
@@ -120,6 +142,9 @@ interface Env {
 
 interface Attachment {
   room: string
+  requireOccupied?: true
+  createdWorld?: CreatedPublicWorld
+  creationPending?: true
   /** This socket's hostname channel, so its hello can choose a vacant room's defaults. */
   channel?: Channel
   info?: PlayerInfo
@@ -133,12 +158,19 @@ interface Attachment {
   voiceChannel?: VoiceChannel
   /** Epoch ms the socket was accepted, for the close line's openMs. */
   at?: number
+  /** The browser's Players today digest (#759), from the Worker, kept for a wake. */
+  pt?: string
+  /** The page reported browser automation (#759), kept for a wake. */
+  auto?: true
   /** The player was paused as last seen (Room.pausedOf), so a wake counts them right (adopt). */
   paused?: boolean
   /** Last binary vehicle state (base64), kept for hibernation wakes so newcomers see parked players. */
   state?: string
   /** Distinguishes an immediate same-page reconnect from a second tab after wake. */
   page?: string | null
+  /** Client terrain-generation capabilities kept across hibernation wakes. */
+  alpineRelief4?: true
+  terrainRevision?: number
 }
 
 function attachmentChannel(att: Attachment | null): Channel | undefined {
@@ -146,9 +178,52 @@ function attachmentChannel(att: Attachment | null): Channel | undefined {
   return channel === 'beta' || channel === 'production' ? channel : undefined
 }
 
+function rawPathOf(reqUrl: string): string {
+  const scheme = reqUrl.indexOf('://')
+  if (scheme < 0) return reqUrl.split(/[?#]/, 1)[0]
+  const slash = reqUrl.indexOf('/', scheme + 3)
+  if (slash < 0) return '/'
+  return reqUrl.slice(slash).split(/[?#]/, 1)[0]
+}
+
+/** Reject path traversal, double/protocol-relative slashes, encoded slashes/backslashes/nulls, and malformed percent escapes. */
+export function hasUnsafePath(pathname: string): boolean {
+  if (!pathname.startsWith('/')) return true
+  if (pathname.includes('//') || pathname.includes('\\') || /[\x00-\x1f\x7f]/.test(pathname)) return true
+  if (/%2f|%5c|%00/i.test(pathname)) return true
+  let decoded: string
+  try { decoded = decodeURIComponent(pathname) } catch { return true }
+  if (decoded.includes('//') || decoded.includes('\\') || /[\x00-\x1f\x7f]/.test(decoded)) return true
+  if (/(?:^|\/)\.\.?(?:\/|$)/.test(decoded)) return true
+  return false
+}
+
+function rejectOpenRedirect(res: Response, origin: string): Response {
+  if (res.status < 300 || res.status >= 400) return res
+  const loc = res.headers.get('location')
+  if (!loc) return res
+  if (/^\/\//.test(loc) || loc.includes('\\')) {
+    return new Response('bad request', { status: 400, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } })
+  }
+  try {
+    if (new URL(loc, origin).origin !== origin) {
+      return new Response('bad request', { status: 400, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } })
+    }
+  } catch {
+    return new Response('bad request', { status: 400, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } })
+  }
+  return res
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url)
+    if (hasUnsafePath(rawPathOf(req.url)) || hasUnsafePath(url.pathname)) {
+      return withSecurityHeaders(new Response('bad request', {
+        status: 400,
+        headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+      }))
+    }
     // Production hosts get exactly what route() answers. Beta hosts (shared/channel.ts) are never
     // indexed and share themselves, not production (forBeta).
     const beta = channelOf(url.hostname) === 'beta'
@@ -157,12 +232,33 @@ export default {
       return withSecurityHeaders(new Response(`User-agent: *\n${rules}\n`, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' } }))
     }
     if (url.pathname === '/sitemap.xml') {
-      if (beta) return withSecurityHeaders(new Response(null, { status: 404 }))
-      return withSecurityHeaders(new Response('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://mira.cc/</loc></url></urlset>', { headers: { 'content-type': 'application/xml; charset=utf-8' } }))
+      if (beta) return withSecurityHeaders(new Response(null, { status: 404, headers: { 'cache-control': 'no-cache' } }))
+      return withSecurityHeaders(new Response('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://mira.cc/</loc></url></urlset>', { headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'no-cache' } }))
     }
-    if (!beta) return withSecurityHeaders(await route(req, env, url))
-    return withSecurityHeaders(await forBeta(await route(req, env, url), url.origin))
+    const routed = rejectOpenRedirect(withPlayerCookie(req, url, env, await route(req, env, url)), url.origin)
+    if (!beta) return withSecurityHeaders(routed)
+    return withSecurityHeaders(await forBeta(routed, url.origin))
   },
+}
+
+/**
+ * The Players today cookie (#759). Every page this Worker serves (the entry page, a frozen
+ * version's page, any HTML) sets it, or refreshes the one the browser sent. A room connection only
+ * refreshes a cookie it carries and never makes one: an id made there would not be the one that
+ * connection is counted by, and a browser that cannot keep cookies would get a new id on every
+ * connection. Such a browser keeps its own stable key in its rooms (Room.presence). Every other
+ * response passes untouched.
+ */
+export function withPlayerCookie(req: Request, url: URL, env: Env, res: Response): Response {
+  const sent = readPlayerId(req.headers.get('cookie'))
+  const socket = url.pathname === '/ws' && (res.status === 101 || Boolean((res as { webSocket?: unknown }).webSocket))
+  const page = req.method === 'GET' && res.status === 200 && /^text\/html\b/i.test(res.headers.get('content-type') ?? '')
+  if (socket ? !sent : !page) return res
+  const id = sent ?? newPlayerId()
+  const headers = new Headers(res.headers)
+  headers.append('set-cookie', playerCookie(id, url, env.PLAYERS_COOKIE_DOMAIN))
+  if (socket) return new Response(null, { status: 101, webSocket: (res as { webSocket?: unknown }).webSocket, headers } as ResponseInit)
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
 }
 
 /** Baseline HTTP hardening headers; WebSocket upgrades pass through untouched. */
@@ -198,7 +294,11 @@ export async function forBeta(res: Response, origin: string): Promise<Response> 
 async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (req.method === 'GET' || req.method === 'HEAD') {
     const policy = legalPage(url.pathname)
-    if (policy) return req.method === 'HEAD' ? new Response(null, { headers: policy.headers }) : policy
+    if (policy) {
+      const headers = new Headers(policy.headers)
+      if (!headers.has('cache-control')) headers.set('cache-control', 'no-cache')
+      return new Response(req.method === 'HEAD' ? null : policy.body, { status: policy.status, headers })
+    }
   }
   if (url.pathname === '/ws') {
     if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
@@ -210,8 +310,33 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     // and the channel by hostname, never the address. Only this Worker sets GEO_HEADER and PUBLIC_ROOM_HEADER.
     const headers = new Headers(req.headers)
     headers.delete(PUBLIC_ROOM_HEADER)
+    headers.delete(PUBLIC_WORLD_HEADER)
+    // The room hears this browser only by its Players today digest (#759): never the raw cookie,
+    // and never a digest the client wrote itself. A socket without the cookie has none.
+    const playerId = readPlayerId(req.headers.get('cookie'))
+    headers.delete('cookie')
+    headers.delete(PLAYERS_TODAY_HEADER)
+    if (playerId) headers.set(PLAYERS_TODAY_HEADER, playersTodayDigest(playerId))
     headers.set(GEO_HEADER, geoHeader(geoOf((req as Request & { cf?: unknown }).cf, channelOf(url.hostname))))
-    const name = roomName(url.searchParams.get('room'))
+    const asked = url.searchParams.get('room') ?? ''
+    const exactBase = exactPublicBase(asked)
+    if (exactBase) {
+      const exact = exactPublicRoom(asked)
+      if (!exact) return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+      if (createdPublicRoom(exact)) {
+        const target = await publicWorldSocket(env, exact)
+        if (target === 'busy') return busy()
+        if (!target) return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+        headers.set(PUBLIC_WORLD_HEADER, JSON.stringify(target))
+      } else if (exact !== exactBase) {
+        const active = await publicRoomInUse(env, exact)
+        if (active === null) return busy()
+        if (!active) return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+      }
+      headers.set(PUBLIC_ROOM_HEADER, exact)
+      return env.ROOMS.get(env.ROOMS.idFromName(exact)).fetch(new Request(req, { headers }))
+    }
+    const name = roomName(asked)
     // Public room overflow: only clients that ask (assign=1) and only with the master switch at "runtime".
     if (isPublicBase(name) && url.searchParams.get('assign') === '1' && env.PUBLIC_OVERFLOW === 'runtime') {
       const seat = await assignPublic(env, name, url.searchParams.get('prefer'), url.searchParams.get('full'))
@@ -227,10 +352,42 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (url.pathname === '/e') return clientPost(req, url, env)
   // The overflow runtime switch: GET reads it, POST {"on": boolean} sets it. Bearer only.
   if (url.pathname === '/overflow') return overflowSwitch(req, env)
+  if (url.pathname === '/public-worlds') {
+    const registry = env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
+    if (req.method === 'GET') return registry.fetch(new Request(`https://registry/public-worlds${url.search}`))
+    if (req.method !== 'POST') return new Response('GET or POST only', { status: 405, headers: { allow: 'GET, POST' } })
+    const origin = req.headers.get('Origin')
+    if (origin && origin !== url.origin) return new Response('forbidden origin', { status: 403 })
+    const proposal = await readCapped(req.body, 512).catch(() => null)
+    if (proposal === null) return new Response('invalid public world proposal', { status: 400 })
+    return registry.fetch(new Request('https://registry/public-worlds', { method: 'POST', body: proposal }))
+  }
+  if (url.pathname === '/public-rooms') {
+    const registry = env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
+    if (req.method === 'GET') return registry.fetch(new Request(`https://registry/public-rooms${url.search}`))
+    if (req.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'GET, POST' } })
+    const origin = req.headers.get('Origin')
+    if (origin && origin !== url.origin) return new Response(null, { status: 403 })
+    if (!allowPublicSearch(req.headers.get('x-mira-search-key'))) return new Response(null, { status: 429 })
+    const query = readSearchQuery(await readCapped(req.body, PUBLIC_SEARCH_BODY_MAX).catch(() => null))
+    if (query === null) return new Response(null, { status: 400 })
+    return registry.fetch(new Request('https://registry/public-rooms', {
+      method: 'POST', body: JSON.stringify({ query }), signal: req.signal,
+    }))
+  }
   // How many people are playing, in total: counts only. Read before a release.
   if (url.pathname === '/status' || url.pathname === '/presence') {
     if (req.method !== 'GET') return new Response('GET only', { status: 405, headers: { allow: 'GET' } })
     return env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID)).fetch(new Request(`https://registry/${url.pathname === '/presence' ? 'presence' : 'totals'}`))
+  }
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    const direct = url.pathname.startsWith('/v/') ? DIRECT.exec(url.pathname) : null
+    const path = direct?.[2] ?? url.pathname
+    const legacy = (path === '/' || path === '/index.html') && url.searchParams.has('forge')
+    if (legacy || path === '/forge' || path === '/forge/' || path === FORGE_DOCUMENT) {
+      const forge = await serveForgeDocument(req, url, env, legacy, direct?.[1])
+      if (forge) return forge
+    }
   }
   // The standalone present test and Creation Void documents keep their .html addresses:
   // Workers Assets' default html_handling answers /name.html with a 307 to /name, and the
@@ -259,9 +416,13 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   const room = url.searchParams.get('room')
   if (room) {
     try {
-      const stub = env.ROOMS.get(env.ROOMS.idFromName(roomName(room)))
-      const live = await stub.fetch(new Request('https://room/preview', { signal: AbortSignal.timeout(2000) }))
-      if (live.ok) world = (await live.json() as PreviewWorld | null) ?? world
+      const base = exactPublicBase(room)
+      const exact = exactPublicRoom(room)
+      if (!base || exact && (exact === base || await publicRoomInUse(env, exact))) {
+        const stub = env.ROOMS.get(env.ROOMS.idFromName(exact ?? roomName(room)))
+        const live = await stub.fetch(new Request('https://room/preview', { signal: AbortSignal.timeout(2000) }))
+        if (live.ok) world = (await live.json() as PreviewWorld | null) ?? world
+      }
     } catch { /* The invite still describes the world encoded in the link. */ }
   }
   return invitePreview(page, url, world)
@@ -271,6 +432,30 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 let flag: { on: boolean; at: number } | null = null
 /** Tests run many deployments in one isolate. */
 export function forgetOverflowCache(): void { flag = null }
+
+async function publicWorldSocket(env: Env, room: string): Promise<{ world: CreatedPublicWorld; pending: boolean } | 'busy' | null> {
+  try {
+    const url = new URL('https://registry/public-world-socket')
+    url.searchParams.set('room', room)
+    const response = await env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
+      .fetch(new Request(url, { signal: AbortSignal.timeout(ASSIGN_PATIENCE_MS) }))
+    if (response.ok) return await response.json() as { world: CreatedPublicWorld; pending: boolean }
+    if (response.status === 404) return null
+  } catch { /* A registry interruption is retryable at the same exact address. */ }
+  return 'busy'
+}
+
+async function publicRoomInUse(env: Env, room: string): Promise<boolean | null> {
+  try {
+    const url = new URL('https://registry/public-room-in-use')
+    url.searchParams.set('room', room)
+    const response = await env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
+      .fetch(new Request(url, { signal: AbortSignal.timeout(ASSIGN_PATIENCE_MS) }))
+    if (response.status === 204) return true
+    if (response.status === 404) return false
+  } catch { /* Transient registry failure: the socket can retry the same exact address. */ }
+  return null
+}
 
 /**
  * The public room this arrival should join (server/registry.ts PublicSeats), or null for
@@ -282,7 +467,6 @@ async function assignPublic(env: Env, base: string, prefer: string | null, full:
   let timer: ReturnType<typeof setTimeout> | undefined
   const started = Date.now()
   let outcome = 'ok'
-  let seat: string | null = null
   try {
     const body: AssignRequest = { base, prefer, full, cap: MAX_ROOM_PLAYERS }
     const asked = env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
@@ -290,13 +474,14 @@ async function assignPublic(env: Env, base: string, prefer: string | null, full:
       .then(async (r) => {
         const said = r.headers.get('x-overflow')
         if (said === 'on' || said === 'off') flag = { on: said === 'on', at: Date.now() }
+        if (said === 'on' && r.status === 503) outcome = 'full'
         return r.ok ? r.text() : null
       })
     const patience = new Promise<null>((resolve) => { timer = setTimeout(() => { outcome = 'timeout'; resolve(null) }, ASSIGN_PATIENCE_MS) })
     const answer = await Promise.race([asked, patience])
     if (isPublicRoom(answer, base)) {
       if (Date.now() - started > ASSIGN_PATIENCE_MS) outcome = 'late'
-      return (seat = answer)
+      return answer
     }
     if (outcome === 'ok') outcome = 'nonsense'
   } catch (error) {
@@ -305,10 +490,9 @@ async function assignPublic(env: Env, base: string, prefer: string | null, full:
   } finally {
     clearTimeout(timer)
     const ms = Date.now() - started
-    if (outcome !== 'ok' || ms > ASSIGN_SLOW_MS) logEvent('assign_slow', { ms, outcome })
+    if ((outcome !== 'ok' && outcome !== 'full') || ms > ASSIGN_SLOW_MS) logEvent('assign_slow', { ms, outcome })
   }
-  if (seat) return seat
-  if (returning) return returning
+  if (returning || full === base) return null
   const on = flag !== null && flag.on && Date.now() - flag.at < FLAG_TRUST_MS
   return on ? null : base
 }
@@ -324,11 +508,15 @@ export function roomNameFor(req: Request): string {
 
 /** A socket that says the server is busy and closes (CLOSE_BUSY): the client retries once. */
 function busy(): Response {
+  return socketRefusal(CLOSE_BUSY, 'busy')
+}
+
+function socketRefusal(code: number, reason: string): Response {
   const pair = new WebSocketPair()
   const socket = pair[1] as HibernatingWebSocket & { accept(): void }
   socket.accept()
-  socket.send(JSON.stringify({ type: 'error', message: 'busy' }))
-  socket.close(CLOSE_BUSY, 'busy')
+  socket.send(JSON.stringify({ type: 'error', message: reason }))
+  socket.close(code, reason)
   return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit)
 }
 
@@ -352,7 +540,14 @@ async function overflowSwitch(req: Request, env: Env): Promise<Response> {
   if (req.method !== 'GET' && req.method !== 'POST') return new Response('GET or POST', { status: 405, headers: { allow: 'GET, POST' } })
   let on: boolean | undefined
   if (req.method === 'POST') {
-    const body = (await req.json().catch(() => null)) as { on?: unknown } | null
+    if (Number(req.headers.get('content-length') ?? 0) > 256) {
+      void req.body?.cancel().catch(() => {})
+      return new Response('body too large', { status: 413 })
+    }
+    const text = await readCapped(req.body, 256).catch(() => null)
+    if (text === null) return new Response('body too large', { status: 413 })
+    let body: { on?: unknown } | null = null
+    try { body = JSON.parse(text) as { on?: unknown } | null } catch { /* malformed JSON */ }
     if (typeof body?.on !== 'boolean') return new Response('expected {"on": true|false}', { status: 400 })
     on = body.on
   }
@@ -395,7 +590,8 @@ async function clientPost(req: Request, url: URL, env: Env): Promise<Response> {
 }
 
 const CREATION_PAGE = /^\/assets\/creation-[a-f0-9]{40}\/(?:lab|vehicle-lab)\.html$/
-const isStandalonePage = (path: string) => path === '/webgpu-present-test.html' || CREATION_PAGE.test(path)
+const FORGE_DOCUMENT = '/forge.html'
+const isStandalonePage = (path: string) => path === '/webgpu-present-test.html' || path === FORGE_DOCUMENT || CREATION_PAGE.test(path)
 /** Read the extensionless static asset while preserving the document's public URL. */
 function htmlAsset(assets: Fetcher): Fetcher {
   // Only fetch: it is all serveVersioned and the functions it calls use of ASSETS.
@@ -413,30 +609,134 @@ function htmlAsset(assets: Fetcher): Fetcher {
   } as unknown as Fetcher
 }
 
+async function serveForgeDocument(req: Request, url: URL, env: Env, legacy: boolean, pathVersion?: string): Promise<Response | undefined> {
+  const selection = selectVersion(url.searchParams, pathVersion)
+  if (selection.kind === 'invalid') {
+    return unknownVersion(req, selection.asked, await frozenVersions(req, env))
+  }
+  const version = selection.kind === 'valid' ? selection.version : undefined
+
+  const target = new URL(req.url)
+  target.pathname = version ? `/v/${version}${FORGE_DOCUMENT}` : FORGE_DOCUMENT
+  target.search = ''
+  const assetEnv = { ...env, ASSETS: htmlAsset(env.ASSETS) }
+  const asset = version
+    ? await serveVersioned(req, target, assetEnv)
+    : await assetEnv.ASSETS.fetch(new Request(target, { method: req.method, headers: req.headers }))
+  if (asset.status === 404 && legacy && version) {
+    // Releases predating the standalone page still open Forge through their own game shell.
+    if (!pathVersion) return
+    target.pathname = '/'
+    target.search = url.search
+    target.searchParams.set('v', version)
+    return serveVersioned(req, target, env)
+  }
+  const page = new Response(asset.body, asset)
+  page.headers.set('cache-control', 'no-store')
+  page.headers.set('x-frame-options', 'SAMEORIGIN')
+  return page
+}
+
+type ParsedByteRange =
+  | { kind: 'none' }
+  | { kind: 'unsatisfiable' }
+  | { kind: 'valid'; start?: number; end?: number; suffix?: number }
+
+/**
+ * Parse a single RFC 9110 byte-range header (`bytes=start-end`, `bytes=start-`, `bytes=-suffix`).
+ * Syntactically invalid or multi-range headers return `'none'` so the full representation is
+ * served with 200 OK instead of a bogus 206. A zero suffix (`bytes=-0`) is unsatisfiable (416).
+ */
+function parseByteRange(header: string | null): ParsedByteRange {
+  if (!header) return { kind: 'none' }
+  const match = /^\s*bytes=(\d*)-(\d*)\s*$/i.exec(header)
+  if (!match) return { kind: 'none' }
+  const [, rawStart, rawEnd] = match
+  if (!rawStart && !rawEnd) return { kind: 'none' }
+  if (!rawStart) {
+    const suffix = Number(rawEnd)
+    if (!Number.isSafeInteger(suffix) || suffix === 0) return { kind: 'unsatisfiable' }
+    return { kind: 'valid', suffix }
+  }
+  const start = Number(rawStart)
+  if (!Number.isSafeInteger(start)) return { kind: 'unsatisfiable' }
+  if (!rawEnd) return { kind: 'valid', start }
+  const end = Number(rawEnd)
+  if (!Number.isSafeInteger(end)) return { kind: 'valid', start }
+  if (start > end) return { kind: 'none' }
+  return { kind: 'valid', start, end }
+}
+
+function rangeUnsatisfiableForSize(range: ParsedByteRange, size: number): boolean {
+  if (range.kind === 'unsatisfiable') return true
+  if (range.kind !== 'valid') return false
+  if (size <= 0) return true
+  if (range.start !== undefined && range.start >= size) return true
+  return false
+}
+
 /**
  * Frozen versions in R2, the durable copy: v/<version>/<path> in the syn3h-versions bucket
  * (tools/frozen-versions.mjs r2-upload). Answers a GET or HEAD for `path` of `version`, honouring
- * If-None-Match and If-Modified-Since (304) and Range (206), or null when the object is not there.
+ * If-None-Match and If-Modified-Since (304) and Range (206 / 416), or null when the object is not
+ * there.
  */
 const HASHED = /-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/
+const DOT_HASHED_ASSET = /^\/assets\/(?:vehicles|terrain)\/.*\.[A-Za-z0-9_-]{8,}\.(?:glb|ktx2)$/
+const isHashedPath = (path: string) => HASHED.test(path) || DOT_HASHED_ASSET.test(path)
 async function fromR2(req: Request, env: Env, version: string, path: string, kind: 'document' | 'routed' | 'direct'): Promise<Response | null> {
   if (!env.FROZEN) return null
+  if (kind !== 'document' && (!path.startsWith('/') || hasUnsafePath(path))) return null
   const key = `v/${version}${kind === 'document' ? '/index.html' : path}`
+  if (!key.startsWith(`v/${version}/`)) return null
   const head = req.method === 'HEAD'
-  const object = head ? await env.FROZEN.head(key) : await env.FROZEN.get(key, { onlyIf: req.headers, range: req.headers })
+  const buildHeaders = (object: R2Object): Headers => {
+    const headers = new Headers()
+    object.writeHttpMetadata(headers)
+    headers.set('etag', object.httpEtag)
+    headers.set('x-syn3h-version', version)
+    // A page is never cached (its version comes from the address). A file whose address names it
+    // uniquely (a content hash, or /v/<version>/...) never changes. A root path chosen by the
+    // Referer (build.json, models) is the same address for every version: revalidate it.
+    if (kind === 'document') headers.set('cache-control', 'no-store')
+    else if (kind === 'direct' || isHashedPath(path)) headers.set('cache-control', 'public, max-age=31536000, immutable')
+    else headers.set('cache-control', 'no-cache')
+    if (kind === 'routed') headers.append('vary', 'Referer')
+    return headers
+  }
+  const unsatisfiable = (object: R2Object): Response => {
+    const headers = buildHeaders(object)
+    headers.set('content-range', `bytes */${object.size}`)
+    return new Response(null, { status: 416, headers })
+  }
+  if (head) {
+    const object = await env.FROZEN.head(key)
+    if (!object) return null
+    const headers = buildHeaders(object)
+    headers.set('content-length', String(object.size))
+    return new Response(null, { headers })
+  }
+  const parsedRange = parseByteRange(req.headers.get('Range'))
+  if (parsedRange.kind === 'unsatisfiable') {
+    const meta = await env.FROZEN.head(key)
+    return meta ? unsatisfiable(meta) : null
+  }
+  const wantRange = parsedRange.kind === 'valid'
+  let object: R2Object | R2ObjectBody | null
+  try {
+    object = await env.FROZEN.get(key, wantRange ? { onlyIf: req.headers, range: req.headers } : { onlyIf: req.headers })
+  } catch (error) {
+    if (!wantRange) throw error
+    // Cloudflare R2 throws error 10039 when a valid Range starts past EOF. Confirm against HEAD
+    // so unsatisfiable ranges answer 416 instead of crashing the Worker with 500 (1101), while
+    // genuine storage errors still propagate.
+    const meta = await env.FROZEN.head(key)
+    if (!meta) return null
+    if (rangeUnsatisfiableForSize(parsedRange, meta.size)) return unsatisfiable(meta)
+    throw error
+  }
   if (!object) return null
-  const headers = new Headers()
-  object.writeHttpMetadata(headers)
-  headers.set('etag', object.httpEtag)
-  headers.set('x-syn3h-version', version)
-  // A page is never cached (its version comes from the address). A file whose address names it
-  // uniquely (a content hash, or /v/<version>/...) never changes. A root path chosen by the
-  // Referer (build.json, models) is the same address for every version: revalidate it.
-  if (kind === 'document') headers.set('cache-control', 'no-store')
-  else if (kind === 'direct' || HASHED.test(path)) headers.set('cache-control', 'public, max-age=31536000, immutable')
-  else headers.set('cache-control', 'no-cache')
-  if (kind === 'routed') headers.append('vary', 'Referer')
-  if (head) { headers.set('content-length', String(object.size)); return new Response(null, { headers }) }
+  const headers = buildHeaders(object)
   const body = 'body' in object ? (object as R2ObjectBody).body : null
   if (!body) {
     // A precondition held back the body: unchanged for If-None-Match or If-Modified-Since.
@@ -444,11 +744,29 @@ async function fromR2(req: Request, env: Env, version: string, path: string, kin
     return new Response(null, { status: unchanged ? 304 : 412, headers })
   }
   const range = object.range
-  if (range && req.headers.has('Range')) {
-    const offset = range.suffix !== undefined ? object.size - range.suffix : range.offset ?? 0
-    const length = range.suffix !== undefined ? range.suffix : range.length ?? object.size - offset
-    headers.set('content-range', `bytes ${offset}-${offset + length - 1}/${object.size}`)
-    return new Response(body, { status: 206, headers })
+  if (wantRange) {
+    if (rangeUnsatisfiableForSize(parsedRange, object.size)) {
+      void body.cancel().catch(() => {})
+      return unsatisfiable(object)
+    }
+    if (range) {
+      let offset: number
+      let length: number
+      if (range.suffix !== undefined) {
+        length = Math.min(range.suffix, object.size)
+        offset = object.size - length
+      } else {
+        offset = range.offset ?? 0
+        const remaining = object.size - offset
+        length = Math.min(range.length ?? remaining, remaining)
+      }
+      if (offset < 0 || offset >= object.size || length <= 0) {
+        void body.cancel().catch(() => {})
+        return unsatisfiable(object)
+      }
+      headers.set('content-range', `bytes ${offset}-${offset + length - 1}/${object.size}`)
+      return new Response(body, { status: 206, headers })
+    }
   }
   return new Response(body, { headers })
 }
@@ -466,12 +784,44 @@ const VERSION = /^v?(\d+\.\d+\.\d+)$/
 function versionOf(value: string | null): string | null {
   return value ? (VERSION.exec(value.trim())?.[1] ?? null) : null
 }
+function compareVersion(a: string, b: string): number {
+  const x = a.split('.').map(Number)
+  const y = b.split('.').map(Number)
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
+}
+type VersionSelection =
+  | { kind: 'none' }
+  | { kind: 'valid'; version: string }
+  | { kind: 'invalid'; asked: string }
+/** Validate all `?v=` query parameters (and optional `/v/<version>/` path) together so conflicting selectors never silently serve one build. */
+function selectVersion(params: URLSearchParams, pathVersion?: string): VersionSelection {
+  const raw = params.getAll('v')
+  const versions = raw.map(versionOf)
+  if (pathVersion) versions.push(pathVersion)
+  if (!versions.length) return { kind: 'none' }
+  const first = versions[0]
+  if (!first || versions.some((value) => !value || value !== first)) {
+    const bad = raw.find((value) => {
+      const parsed = versionOf(value)
+      return !parsed || (first !== null && parsed !== first)
+    })
+    return { kind: 'invalid', asked: bad ?? raw[0] ?? pathVersion ?? '' }
+  }
+  return { kind: 'valid', version: first }
+}
 async function frozenVersions(req: Request, env: Env): Promise<string[]> {
   try {
     const r = await env.ASSETS.fetch(new Request(new URL('/v/versions.json', req.url)))
     if (!r.ok) return []
     const list = ((await r.json()) as { versions?: unknown }).versions
-    return Array.isArray(list) ? list.filter((v): v is string => typeof v === 'string') : []
+    if (!Array.isArray(list)) return []
+    const unique = new Set<string>()
+    for (const item of list) {
+      if (typeof item !== 'string') continue
+      const parsed = versionOf(item)
+      if (parsed) unique.add(parsed)
+    }
+    return [...unique].sort(compareVersion)
   } catch {
     return []
   }
@@ -489,6 +839,7 @@ function ownVersion(req: Request, env: Env): Promise<string | null> {
 export function forgetOwnVersion(): void { own = undefined }
 /** A response from this deployment's own static assets, marked as `version`. */
 async function fromOwnAssets(req: Request, env: Env, path: string, version: string, kind: 'document' | 'routed' | 'direct'): Promise<Response> {
+  if (!path.startsWith('/') || hasUnsafePath(path)) return notFound()
   const target = new URL(req.url)
   target.pathname = path
   target.search = ''
@@ -497,19 +848,29 @@ async function fromOwnAssets(req: Request, env: Env, path: string, version: stri
   if (!got.ok && got.status !== 304) return out
   out.headers.set('x-syn3h-version', version)
   if (kind === 'document') out.headers.set('cache-control', 'no-store')
+  else if (kind === 'direct' || isHashedPath(path)) out.headers.set('cache-control', 'public, max-age=31536000, immutable')
+  else out.headers.set('cache-control', 'no-cache')
   if (kind === 'routed') out.headers.append('vary', 'Referer')
   return out
 }
-const notFound = () => new Response('not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } })
-const DIRECT = /^\/v\/(\d+\.\d+\.\d+)(\/(?![/\\])[^\\]+)$/
+const notFound = () => new Response('not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } })
+const DIRECT = /^\/v\/(\d+\.\d+\.\d+)(\/(?![/\\])[^\\]*)$/
 const HASHED_ASSET = /^\/assets\/.*-[A-Za-z0-9_-]{8}\.(?:js|css|wasm|glb|md|json)$/
 const HASHED_INVITE = /^\/assets\/archipelago-invite-[0-9a-f]{8}\.webp$/
 async function serveVersioned(req: Request, url: URL, env: Env): Promise<Response> {
   if (req.method !== 'GET' && req.method !== 'HEAD') return env.ASSETS.fetch(req)
-  if (url.pathname === '/v/versions.json') return env.ASSETS.fetch(req)
-  // A frozen page's own address for a file: /v/<version>/<path>.
-  const direct = DIRECT.exec(url.pathname)
-  if (direct) {
+  if (url.pathname === '/v/versions.json') {
+    const res = await env.ASSETS.fetch(req)
+    if (!res.ok) return res
+    const out = new Response(res.body, res)
+    if (!out.headers.has('cache-control')) out.headers.set('cache-control', 'no-cache')
+    return out
+  }
+  // A frozen page's own address for a file: /v/<version>/<path>. Any other /v/ path is a 404
+  // and never falls through to static assets.
+  if (url.pathname === '/v' || url.pathname.startsWith('/v/')) {
+    const direct = DIRECT.exec(url.pathname)
+    if (!direct || direct[2] === '/') return notFound()
     if (direct[1] === await ownVersion(req, env)) return fromOwnAssets(req, env, direct[2], direct[1], 'direct')
     return (await fromR2(req, env, direct[1], direct[2], 'direct')) ?? notFound()
   }
@@ -524,24 +885,48 @@ async function serveVersioned(req: Request, url: URL, env: Env): Promise<Respons
   let referrerV: string | null = null
   try {
     const ref = req.headers.get('Referer')
-    if (ref) referrerV = versionOf(new URL(ref).searchParams.get('v'))
+    if (ref) {
+      const refSel = selectVersion(new URL(ref).searchParams)
+      if (refSel.kind === 'valid') referrerV = refSel.version
+    }
   } catch {
     // An unparsable Referer selects nothing.
   }
-  const asked = url.searchParams.has('v')
-  const wanted = isDocument ? versionOf(url.searchParams.get('v')) : referrerV
-  if (isDocument && asked && !wanted) return unknownVersion(url.searchParams.get('v') ?? '', await frozenVersions(req, env))
+  const docSel = isDocument ? selectVersion(url.searchParams) : null
+  if (docSel?.kind === 'invalid') return unknownVersion(req, docSel.asked, await frozenVersions(req, env))
+  const wanted = isDocument ? (docSel?.kind === 'valid' ? docSel.version : null) : referrerV
   if (wanted) {
     const kind = isDocument ? 'document' : 'routed'
     if (wanted === await ownVersion(req, env)) return fromOwnAssets(req, env, isDocument ? '/' : url.pathname, wanted, kind)
     const stored = await fromR2(req, env, wanted, url.pathname, kind)
     if (stored) return stored
-    if (isDocument) return unknownVersion(wanted, await frozenVersions(req, env))
+    if (isDocument) return unknownVersion(req, wanted, await frozenVersions(req, env))
     // A root file this version never had: the latest build's, as a browser would get it.
   }
   const latest = await env.ASSETS.fetch(req)
-  if (latest.status !== 404 || isDocument) return latest
-  if (!HASHED_ASSET.test(url.pathname) && !HASHED_INVITE.test(url.pathname)) return latest
+  if (latest.status !== 404 || isDocument) {
+    if (latest.ok || latest.status === 304) {
+      if (isDocument || url.pathname === '/build.json') {
+        const out = new Response(latest.body, latest)
+        out.headers.set('cache-control', 'no-store')
+        return out
+      }
+      if (!latest.headers.has('cache-control')) {
+        if (isHashedPath(url.pathname) || HASHED_ASSET.test(url.pathname) || HASHED_INVITE.test(url.pathname)) {
+          const out = new Response(latest.body, latest)
+          out.headers.set('cache-control', 'public, max-age=31536000, immutable')
+          return out
+        }
+        if (/^text\/html\b/i.test(latest.headers.get('content-type') ?? '')) {
+          const out = new Response(latest.body, latest)
+          out.headers.set('cache-control', 'no-cache')
+          return out
+        }
+      }
+    }
+    return latest
+  }
+  if (!HASHED_ASSET.test(url.pathname) && !HASHED_INVITE.test(url.pathname) && !DOT_HASHED_ASSET.test(url.pathname)) return latest
   // A content-hashed file the latest build no longer has, asked without a usable Referer: the
   // release that owns it is in R2. Only hashed names are searched.
   const mine = await ownVersion(req, env)
@@ -577,9 +962,12 @@ async function searchHashed(req: Request, env: Env, url: URL, versions: string[]
   }
   return null
 }
-function unknownVersion(asked: string, versions: string[]): Response {
-  const list = versions.map(v => `https://mira.cc/?v=${v}`).join('\n')
-  return new Response(`Mira has no frozen version "${asked.slice(0, 64)}".\n\nFrozen versions:\n${list}\n`, {
+function unknownVersion(req: Request, asked: string, versions: string[]): Response {
+  // List newest versions first so recent releases appear at the top on mobile viewports and
+  // clipped previews instead of being buried beneath months of older frozen builds.
+  const list = [...versions].reverse().map(v => `https://mira.cc/?v=${v}`).join('\n')
+  const body = req.method === 'HEAD' ? null : `Mira has no frozen version "${asked.slice(0, 64)}".\n\nFrozen versions:\n${list}\n`
+  return new Response(body, {
     status: 404,
     headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
   })
@@ -594,11 +982,13 @@ function unknownVersion(asked: string, versions: string[]): Response {
  * a-z, 0-9, _ and - (roomName), and this has neither only those nor comes from a URL.
  */
 const REGISTRY_ID = '#status'
+const OCCUPANCY_PREFIX = 'occupancy:'
 
 export class RoomDO {
   private room: Room | null = null
   private snapshot: RoomSnapshot | undefined
   private readonly peers = new WeakMap<WebSocket, Peer>()
+  private readonly openingWorld = new WeakSet<WebSocket>()
   /** When each socket's attachment last took a pause/session change (ms): see ATTACHMENT_PAUSE_MS. */
   private readonly pauseWrittenAt = new WeakMap<WebSocket, number>()
   /** When each socket's attachment last refreshed its compact vehicle state (ms). */
@@ -636,17 +1026,190 @@ export class RoomDO {
 
   /** Counting never blocks gameplay; hold the event alive until ordered delivery finishes. */
   private report(room: Room): void {
-    const { seed, ...presence } = room.presence()
+    const presence = room.presence(true)
     // The channel its players connected through (launch analytics' presence rows), if known.
-    this.state.waitUntil(this.reporter.report({ room: room.name, ...presence, ...(this.channel ? { channel: this.channel } : {}) }, seed))
+    const report = { room: room.name, ...presence, nameSeed: room.worldNameSeed, ...(this.channel ? { channel: this.channel } : {}) }
+    this.state.waitUntil(this.reporter.report(report, [presence.seed, report.nameSeed]))
   }
 
   /** Only on the registry instance: the counts, loaded from storage on first use. */
   private registryReady: Promise<RoomRegistry> | null = null
+  private publicWorldsReady: Promise<PublicWorldClaims> | null = null
+  private population: LobbyPopulation | null = null
+  private populationStoreFailed = false
+  /** On the registry, where the shared counter is bound: what it gathers for it (#759). */
+  private readonly sharedToday = new SharedPlayersToday()
+  private sharedBackfilled = false
+
+  /** Send what the shared counter is owed, in the background; never awaited by a room or the lobby. */
+  private flushSharedToday(now: number): void {
+    const counter = this.env.PLAYERS_TODAY
+    if (!counter || !this.sharedToday.due(now)) return
+    const stub = counter.get(counter.idFromName(PLAYERS_TODAY_ID))
+    this.state.waitUntil(this.sharedToday.flush(now, async entries => {
+      const res = await stub.fetch(entries
+        ? new Request('https://players-today/report', { method: 'POST', body: JSON.stringify({ entries }), signal: AbortSignal.timeout(PLAYERS_TODAY_TIMEOUT_MS) })
+        : new Request('https://players-today/count', { signal: AbortSignal.timeout(PLAYERS_TODAY_TIMEOUT_MS) }))
+      if (!res.ok) throw new Error(`players today ${res.status}`)
+      return (await res.json() as { today?: unknown }).today as number
+    }).catch(() => logEvent('error', { where: 'players_today' })))
+  }
+
+  private populationStore(): LobbyPopulationStore | null {
+    const { sql } = this.state.storage
+    return sql ? new LobbyPopulationStore(sql, PRESENCE_TTL_MS) : null
+  }
+
+  private async schedulePopulationExpiry(store: LobbyPopulationStore): Promise<void> {
+    const storage = this.state.storage
+    const scheduled = await storage.getAlarm?.()
+    const next = store.nextExpiry()
+    if (next === null) return
+    if (scheduled == null || next < scheduled) await storage.setAlarm(Math.max(Date.now() + 1000, next))
+  }
+
+  private async recordPopulation(room: string, active: number, keys: unknown, now: number): Promise<void> {
+    // A live room with a legacy report (no key list) cannot confirm a global zero. An explicit
+    // empty list is complete: a room whose only active players are bots, its people paused (#759).
+    const members = active === 0 ? [] : Array.isArray(keys)
+      && keys.length <= MAX_ROOM_PLAYERS && keys.length <= active
+      && keys.every(key => typeof key === 'string' && /^[0-9a-f]{64}$/.test(key)) ? keys : null
+    const storage = this.state.storage
+    const store = this.populationStore()
+    if (!store || !storage.transactionSync) return
+    const roomKey = sha256Hex(`lobby-room:${room}`)
+    try {
+      if (!this.population) {
+        if (!store.exists()) storage.transactionSync(() => store.create())
+        this.population = store.load(now)
+      }
+      storage.transactionSync(() => store.report(roomKey, members, now))
+      if (members) this.population.report(roomKey, members, now)
+      else this.population.awaitReport(roomKey, now)
+      if (this.env.PLAYERS_TODAY) {
+        // The first time, everything this host already counted, each with its own expiry, so the
+        // shared count takes it over without extending any visit.
+        if (!this.sharedBackfilled) { this.sharedToday.note(this.population.seenEntries(now), now); this.sharedBackfilled = true }
+        if (members?.length) this.sharedToday.note(members.map(key => [key, now + LOBBY_POPULATION_DAY_MS] as const), now)
+        this.flushSharedToday(now)
+      }
+      await this.schedulePopulationExpiry(store)
+      this.populationStoreFailed = false
+    } catch {
+      // Keep seat assignment and room presence available if population storage is unhealthy.
+      this.population = null
+      this.populationStoreFailed = true
+      logEvent('error', { where: 'lobby_population_store' })
+    }
+  }
+
+  private populationSnapshot(now: number, hasKnownRooms: boolean) {
+    if (this.populationStoreFailed) return undefined
+    if (!this.population) {
+      try {
+        const store = this.populationStore()
+        if (!store) return undefined
+        if (!store.exists()) {
+          if (hasKnownRooms) return undefined
+          if (!this.env.PLAYERS_TODAY) return { online: 0, today: 0 }
+          // An empty host bound to the shared counter: its live zero is exact, but the day is the
+          // counter's (other hosts may have counted players today), so it is read, never assumed 0.
+          this.flushSharedToday(now)
+          const today = this.sharedToday.today(now)
+          return today === null ? { online: 0 } : { online: 0, today }
+        }
+        this.population = store.load(now)
+      } catch {
+        return undefined
+      }
+    }
+    // Only what is exact (#759). Just after this registry wakes, the live count waits for each
+    // remembered room's next report (or its lease's end); the day's count, saved as reports arrive,
+    // stays unless a live room's players' keys are unknown. Nothing exact: no snapshot at all.
+    const local = this.population.known(now)
+    const online = local.online !== undefined ? { online: local.online } : {}
+    if (!this.env.PLAYERS_TODAY) return local.online !== undefined || local.today !== undefined ? local : undefined
+    // Shared: the day's count is the counter's, or left out while it cannot be read. Never this
+    // host's own smaller number in its place. The live count stays this host's. The read is kept
+    // warm while rooms are still reporting, so the day's count is ready as soon as it can be.
+    this.flushSharedToday(now)
+    const today = this.sharedToday.today(now)
+    // A live room whose players' keys are unknown never reached the counter either: its day would
+    // undercount, so it is withheld (still warmed) until fresh complete reports or the lease's end.
+    if (today === null || local.today === undefined) return local.online !== undefined ? online : undefined
+    return { ...online, today }
+  }
   /** Only on the registry instance: the overflow runtime flag (off unless set by /overflow). */
   private overflowReady: Promise<boolean> | null = null
-  /** Only on the registry instance: when the counts were last stored (ms), see ACTIVE_SAVE_MS. */
-  private countsSavedAt = -Infinity
+  /** Legacy snapshot entries need a tombstone until the old value expires. */
+  private readonly legacyCounts = new Map<string, number>()
+
+  private async loadPublicWorlds(registry: RoomRegistry): Promise<PublicWorldClaims> {
+    const storage = this.state.storage
+    const saved: PublicWorldClaim[] = []
+    if (storage.list) {
+      let start: string | undefined
+      for (;;) {
+        const page = await storage.list<PublicWorldClaim | null>({ prefix: PUBLIC_WORLD_STORAGE_PREFIX, start, limit: 128 })
+        for (const [key, claim] of page) {
+          start = key + '\0'
+          if (claim) saved.push(claim)
+        }
+        if (page.size < 128) break
+      }
+    }
+    return new PublicWorldClaims(room => registry.entry(room), (room, now) => registry.publicInUse(room, now),
+      (recipe, now) => registry.publicWorldsInBiome(recipe, now), {
+        put: claim => storage.put(PUBLIC_WORLD_STORAGE_PREFIX + claim.room, claim),
+        remove: async room => {
+          const key = PUBLIC_WORLD_STORAGE_PREFIX + room
+          if (storage.delete) await storage.delete(key)
+          else await storage.put(key, null)
+        },
+      }, saved)
+  }
+
+  private publicWorlds(registry: RoomRegistry): Promise<PublicWorldClaims> {
+    return this.publicWorldsReady ??= this.loadPublicWorlds(registry)
+  }
+
+  private async loadRegistry(): Promise<RoomRegistry> {
+    const storage = this.state.storage
+    const now = Date.now()
+    const old = await storage.get<Record<string, RegistryEntry>>('counts')
+    const counts = new Map<string, RegistryEntry>()
+    for (const [name, entry] of Object.entries(old ?? {})) {
+      if (entry && now - entry.at <= STALE_MS) {
+        this.legacyCounts.set(name, entry.at)
+        counts.set(name, entry)
+      }
+    }
+    if (storage.list) {
+      let start: string | undefined
+      for (;;) {
+        const page = await storage.list<RegistryEntry | null>({ prefix: OCCUPANCY_PREFIX, start, limit: 128 })
+        for (const [key, entry] of page) {
+          start = key + '\0'
+          const name = key.slice(OCCUPANCY_PREFIX.length)
+          if (entry && now - entry.at <= STALE_MS) counts.set(name, entry)
+          else counts.delete(name)
+        }
+        if (page.size < 128) break
+      }
+    }
+    return new RoomRegistry(Object.fromEntries(counts))
+  }
+
+  private async saveOccupancy(room: string, entry: RegistryEntry | null, now: number): Promise<void> {
+    const key = OCCUPANCY_PREFIX + room
+    const legacyAt = this.legacyCounts.get(room) ?? -Infinity
+    if (entry || now - legacyAt <= STALE_MS || !this.state.storage.delete) {
+      await this.state.storage.put(key, entry)
+    } else {
+      this.legacyCounts.delete(room)
+      await this.state.storage.delete(key)
+    }
+  }
   /** Only on the registry instance: when the last presence snapshot was written (ms). */
   private presenceAt = -Infinity
   /**
@@ -703,9 +1266,61 @@ export class RoomDO {
 
   /** The registry instance's requests; see REGISTRY_ID. */
   private async registryFetch(req: Request, path: string): Promise<Response> {
-    this.registryReady ??= this.state.storage.get<Record<string, RegistryEntry>>('counts').then(saved => new RoomRegistry(saved))
+    this.registryReady ??= this.loadRegistry()
     this.overflowReady ??= this.state.storage.get<boolean>('overflow').then(on => on === true)
     const registry = await this.registryReady
+    if (path === '/public-worlds' || path === '/public-world-socket' || path === '/public-world-claim') {
+      const worlds = await this.publicWorlds(registry)
+      const room = new URL(req.url).searchParams.get('room') ?? ''
+      const headers = { 'cache-control': 'no-store' }
+      if (path === '/public-world-socket') {
+        const target = worlds.forSocket(room, Date.now())
+        if (target === 'joining') return new Response(null, { status: 503, headers })
+        return target ? Response.json(target, { headers }) : new Response(null, { status: 404, headers })
+      }
+      if (path === '/public-world-claim') {
+        const attempt = await req.text()
+        return new Response(null, { status: await worlds.consume(room, attempt, Date.now()) ? 204 : 409, headers })
+      }
+      if (req.method === 'GET') {
+        const world = worlds.forGuest(room, Date.now())
+        return world ? Response.json(world, { headers }) : new Response(null, { status: 404, headers })
+      }
+      const proposal = cleanPublicWorldProposal(await req.json().catch(() => null))
+      const result = proposal ? await worlds.reserve(proposal, Date.now()) : 'invalid-proposal'
+      if (typeof result !== 'string') return Response.json(publicWorldReservation(result), { headers })
+      return Response.json({ code: result }, { status: result === 'capacity' ? 503 : result === 'invalid-proposal' ? 400 : 409, headers })
+    }
+    if (path === '/public-rooms') {
+      if (req.method === 'POST') {
+        const query = readSearchQuery(await readCapped(req.body, PUBLIC_SEARCH_BODY_MAX).catch(() => null))
+        if (query === null) return new Response(null, { status: 400 })
+        const now = Date.now()
+        const rooms = registry.publicPlayerCandidates(query, now, MAX_ROOM_PLAYERS)
+        const players = await Promise.all(rooms.map(async room => {
+          try {
+            const signal = AbortSignal.any([req.signal, AbortSignal.timeout(1500)])
+            signal.throwIfAborted()
+            const response = await this.env.ROOMS.get(this.env.ROOMS.idFromName(room)).fetch(new Request('https://search/public-search-match', {
+              method: 'POST', signal, body: JSON.stringify({ query, room }),
+            }))
+            if (!response.ok || signal.aborted) return []
+            const names: unknown = await response.json()
+            return signal.aborted ? [] : registry.publicPlayerHits(room, query, names, Date.now(), MAX_ROOM_PLAYERS)
+          } catch { return [] }
+        }))
+        req.signal.throwIfAborted()
+        return publicSearchResponse(registry.searchPublicWorlds(query, Date.now(), MAX_ROOM_PLAYERS), players.flat())
+      }
+      const result = registry.publicDirectory(new URL(req.url).searchParams, Date.now(), MAX_ROOM_PLAYERS)
+      if (result === 'expired') return new Response('public room ranking expired', { status: 409, headers: { 'cache-control': 'no-store' } })
+      if (!result) return new Response('invalid public room query', { status: 400 })
+      return Response.json(result, { headers: { 'cache-control': 'no-store' } })
+    }
+    if (path === '/public-room-in-use') {
+      const room = new URL(req.url).searchParams.get('room')
+      return new Response(null, { status: isAnyPublicRoom(room) && registry.publicInUse(room, Date.now()) ? 204 : 404 })
+    }
     if (path === '/assign' && req.method === 'POST') {
       // Overflow off (the default): draining. New arrivals go to the base room and nothing is
       // reserved; a returning player still goes back to an overflow room that exists.
@@ -714,7 +1329,7 @@ export class RoomDO {
       const base = isPublicBase(body?.base) ? body.base : PUBLIC_BASE
       const cap = typeof body?.cap === 'number' && Number.isInteger(body.cap) && body.cap > 0 ? body.cap : MAX_ROOM_PLAYERS
       const seat = registry.assign({ base, prefer: body?.prefer ?? null, full: body?.full ?? null, cap, open }, Date.now())
-      return new Response(seat, { headers: { 'x-overflow': open ? 'on' : 'off' } })
+      return new Response(seat, { status: seat === null ? 503 : 200, headers: { 'x-overflow': open ? 'on' : 'off' } })
     }
     if (path === '/overflow') {
       if (req.method === 'POST') {
@@ -728,19 +1343,29 @@ export class RoomDO {
       return new Response(JSON.stringify({ on: await this.overflowReady }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
     }
     if (path === '/report' && req.method === 'POST') {
-      const body = (await req.json().catch(() => null)) as { room?: unknown; players?: unknown; recipeId?: unknown; active?: unknown; held?: unknown; channel?: unknown } | null
+      const body = (await req.json().catch(() => null)) as { room?: unknown; players?: unknown; recipeId?: unknown; active?: unknown; held?: unknown; channel?: unknown; seed?: unknown; nameSeed?: unknown; populationKeys?: unknown; searchPrefixes?: unknown } | null
       if (body && typeof body.room === 'string' && typeof body.players === 'number') {
-        const durability = registry.report(body.room, body.players, Date.now(), body.recipeId, body.active, body.held)
+        const now = Date.now()
+        const held = typeof body.held === 'number' ? body.held : 0
+        const worlds = createdPublicRoom(body.room) ? await this.publicWorlds(registry) : null
+        if (worlds && !worlds.canReport(body.room, body.players, held, now)) return new Response(null, { status: 204 })
+        const durability = registry.report(body.room, body.players, now, body.recipeId, body.active, body.held, body.seed, body.nameSeed)
+        registry.reportPublicSearch(body.room, body.searchPrefixes, now, MAX_ROOM_PLAYERS)
+        const entry = registry.entry(body.room)
         this.noteChannel(body.room, body.players, body.channel)
         this.presenceSnapshot(registry)
-        if (durability === 'save' || (durability === 'later' && Date.now() - this.countsSavedAt >= ACTIVE_SAVE_MS)) {
-          this.countsSavedAt = Date.now()
-          await this.state.storage.put('counts', registry.save())
-        }
+        if (durability === 'save') await this.saveOccupancy(body.room, entry, now)
+        if (worlds && !entry) await worlds.retire(body.room)
+        const activeCount = entry ? (entry.active ?? entry.players) : 0
+        await this.recordPopulation(body.room, activeCount, body.populationKeys, Date.now())
       }
       return new Response(null, { status: 204 })
     }
-    return new Response(JSON.stringify(path === '/presence' ? registry.presence(Date.now()) : registry.totals(Date.now())), {
+    const now = Date.now()
+    const presence = path === '/presence' ? registry.presence(now) : null
+    return new Response(JSON.stringify(presence
+      ? { ...presence, population: this.populationSnapshot(now, presence.byRecipe.length > 0) }
+      : registry.totals(now)), {
       headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
     })
   }
@@ -748,6 +1373,17 @@ export class RoomDO {
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url)
     const path = url.pathname
+    if (path === '/public-search-match') {
+      // Binding-only request; never adopt sockets or start a room for a lookup.
+      const room = this.room
+      if (req.method !== 'POST' || url.hostname !== 'search' || !room) return new Response(null, { status: 404 })
+      const match = await req.json().catch(() => null) as { query?: unknown; room?: unknown } | null
+      const query = publicSearchQuery(match?.query)
+      if (query === null || !match || match.room !== room.name || this.room !== room || req.signal.aborted) {
+        return new Response(null, { status: 404 })
+      }
+      return Response.json(room.matchPublicSearch(query), { headers: { 'cache-control': 'no-store' } })
+    }
     if (path === '/preview') {
       // Reading identity must not connect a player or bring an empty room into play.
       const saved = this.room?.snapshot() ?? this.snapshot
@@ -757,37 +1393,92 @@ export class RoomDO {
       } : null
       return Response.json(world)
     }
-    if (path === '/report' || path === '/totals' || path === '/presence' || path === '/assign' || path === '/overflow') return this.registryFetch(req, path)
+    if (path === '/report' || path === '/totals' || path === '/presence' || path === '/assign' || path === '/overflow'
+        || path === '/public-rooms' || path === '/public-room-in-use' || path === '/public-worlds'
+        || path === '/public-world-socket' || path === '/public-world-claim') return this.registryFetch(req, path)
     const name = roomNameFor(req)
     const channel = channelOf(url.hostname)
-    const room = this.ensureRoom(name, channel)
+    const authorization = req.headers.get(PUBLIC_WORLD_HEADER)
+    let createdWorld: CreatedPublicWorld | undefined
+    let pending = false
+    if (createdPublicRoom(name)) {
+      try {
+        const data = JSON.parse(authorization ?? '') as { world: CreatedPublicWorld; pending: boolean }
+        createdWorld = readPublicWorldHeader(JSON.stringify(data.world), name)
+        pending = data.pending === true
+      } catch { /* The exact generated room requires authorization from the Worker. */ }
+      if (!createdWorld) return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+    }
+    const room = this.ensureRoom(name, channel, createdWorld)
     const pair = new WebSocketPair()
     const server = pair[1]
     this.state.acceptWebSocket(server)
-    server.serializeAttachment({ room: name, channel, at: Date.now() } satisfies Attachment)
+    const requireOccupied = name.includes('#') && exactPublicRoom(url.searchParams.get('room') ?? '') === name
+    const pt = readPlayersTodayDigest(req.headers.get(PLAYERS_TODAY_HEADER))
+    server.serializeAttachment({
+      room: name, channel, at: Date.now(), ...(requireOccupied ? { requireOccupied: true } : {}),
+      ...(createdWorld ? { createdWorld } : {}), ...(pending ? { creationPending: true } : {}),
+      ...(pt ? { pt } : {}),
+    } satisfies Attachment)
     const geo = geoFromHeader(req.headers.get(GEO_HEADER))
     if (geo.channel) this.channel = geo.channel
     room.setGeo(this.peer(server), geo)
+    room.setPlayersTodayKey(this.peer(server), pt)
     room.connect(this.peer(server), channel)
     logEvent('socket_open', { room: room.tag, sockets: this.state.getWebSockets().length })
     return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit)
   }
 
-  webSocketMessage(ws: HibernatingWebSocket, message: string | ArrayBuffer): void {
+  webSocketMessage(ws: HibernatingWebSocket, message: string | ArrayBuffer): void | Promise<void> {
+    const att = ws.deserializeAttachment() as Attachment | null
+    if (!att) return
+    if (att.creationPending) return this.openPublicWorld(ws, message, att)
+    this.deliver(ws, message, att)
+  }
+
+  private async openPublicWorld(ws: HibernatingWebSocket, message: string | ArrayBuffer, att: Attachment): Promise<void> {
+    if (this.openingWorld.has(ws)) return
+    const hello = typeof message === 'string' ? parseJson<{ type?: unknown; v?: unknown; claim?: unknown }>(message, 'hello') : null
+    if (hello?.type !== 'hello' || hello.v !== PROTOCOL_VERSION || !isPublicWorldAttempt(hello.claim) || !att.createdWorld) {
+      ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+      return
+    }
+    this.openingWorld.add(ws)
+    try {
+      const url = new URL('https://registry/public-world-claim')
+      url.searchParams.set('room', att.room)
+      const result = await this.env.ROOMS.get(this.env.ROOMS.idFromName(REGISTRY_ID))
+        .fetch(new Request(url, { method: 'POST', body: hello.claim }))
+      if (ws.readyState !== 1) return
+      if (!result.ok || Date.now() >= att.createdWorld.expiresAt) {
+        ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+        return
+      }
+      const { creationPending: _spent, ...joined } = att
+      ws.serializeAttachment(joined)
+      this.deliver(ws, message, joined, true)
+    } catch {
+      if (ws.readyState === 1) ws.close(CLOSE_BUSY, 'busy')
+    } finally {
+      this.openingWorld.delete(ws)
+    }
+  }
+
+  private deliver(ws: HibernatingWebSocket, message: string | ArrayBuffer, att: Attachment, opening = false): void {
     const room = this.roomFor(ws)
     if (!room) return
     try {
       const peer = this.peer(ws)
-      room.receive(peer, message)
+      room.receive(peer, message, !opening && att.requireOccupied === true)
       this.report(room)
       this.keepClock(room)
-      const att = ws.deserializeAttachment() as Attachment
       if (!att.info) {
         const info = room.info(peer)
         if (info) {
           const state = room.stateOf(peer)
           const kept = room.sessionOf(peer)
-          ws.serializeAttachment({ ...att, info, token: room.token(peer), page: room.pageOf(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}) } satisfies Attachment)
+          const caps = room.capabilitiesOf(peer)
+          ws.serializeAttachment({ ...att, info, token: room.token(peer), page: room.pageOf(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}), ...(room.automatedOf(peer) ? { auto: true as const } : {}), ...(caps.alpineRelief4 ? { alpineRelief4: true as const } : {}), ...(caps.terrainRevision ? { terrainRevision: caps.terrainRevision } : {}) } satisfies Attachment)
           if (state) this.stateWrittenAt.set(ws, Date.now())
         }
       } else {
@@ -900,6 +1591,15 @@ export class RoomDO {
    */
   async alarm(): Promise<void> {
     try {
+      if (this.state.id && this.state.id.toString() === this.env.ROOMS.idFromName(REGISTRY_ID).toString()) {
+        const store = this.populationStore()
+        if (store?.exists()) {
+          store.expireBatch(Date.now())
+          const next = store.nextExpiry()
+          if (next !== null) await this.state.storage.setAlarm(Math.max(Date.now() + 1000, next))
+        }
+        return
+      }
       await this.runAlarm()
     } catch (error) {
       // Logged, then thrown on so the runtime retries the alarm as before.
@@ -948,6 +1648,8 @@ export class RoomDO {
       // Every held place has expired: end their sessions as of when the room last saved them
       // (Room's analytics comment lists every ending).
       this.endRosterSessions()
+      const created = this.snapshot?.createdWorld
+      if (created) await this.reporter.report({ room: created.room, players: 0, held: 0, recipeId: created.recipeId }, created.seed)
     }
     logEvent('room_cleanup', { room: this.tag(), reason: 'holds_expired' })
     if (this.state.storage.delete) await this.state.storage.delete('room')
@@ -978,13 +1680,14 @@ export class RoomDO {
   private roomFor(ws: HibernatingWebSocket): Room | null {
     if (this.room) return this.room
     const att = ws.deserializeAttachment() as Attachment | null
-    return att ? this.ensureRoom(att.room, attachmentChannel(att)) : null
+    return att ? this.ensureRoom(att.room, attachmentChannel(att), att.createdWorld) : null
   }
 
-  private ensureRoom(name: string, channel?: Channel): Room {
+  private ensureRoom(name: string, channel?: Channel, createdWorld = this.snapshot?.createdWorld): Room {
     if (this.room) return this.room
     const room = new Room(name, {
       channel,
+      createdWorld,
       onPersist: (s) => { this.snapshot = s; void this.state.storage.put('room', s) },
       banishes: this.banishes,
       onBanishes: (list) => void this.state.storage.put('banishes', list),
@@ -999,7 +1702,8 @@ export class RoomDO {
     for (const ws of this.state.getWebSockets()) {
       const att = ws.deserializeAttachment() as Attachment | null
       const socketChannel = attachmentChannel(att)
-      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel, att.page)
+      if (att) room.setPlayersTodayKey(this.peer(ws), readPlayersTodayDigest(att.pt), att.auto === true)
+      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel, att.page, { alpineRelief4: att.alpineRelief4 === true, terrainRevision: att.terrainRevision })
       else room.connect(this.peer(ws), socketChannel)
     }
     this.room = room

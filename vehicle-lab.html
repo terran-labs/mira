@@ -131,6 +131,16 @@ body.collapsed #hud{left:calc(var(--rail) + 12px)}
 .submorph-row input[type=range]{flex:1 1 90px;min-width:0;height:var(--target)}
 #options .submorph-row input[type=range]{flex-basis:100%}
 #hud .submorph{max-width:620px}
+/* The Hover-Sub panel's fold (#373): only on phones and short landscape screens (hoverSubMorph.ts SMALL_SCREEN). */
+.submorph-fold{display:none}
+@media (max-width:699px),(max-height:500px){
+  #hud .submorph-fold{display:inline-flex}
+  #hud .submorph.is-folded{padding-top:8px;padding-bottom:8px}
+  #hud .submorph.is-folded > :not(.submorph-row){display:none}
+  #hud .submorph.is-folded .submorph-row{margin-top:0}
+  #hud .submorph.is-folded .submorph-row > input[type=range],#hud .submorph.is-folded .submorph-row > .btn:nth-child(3){display:none}
+  #hud .submorph-row .submorph-fold{margin-left:auto}
+}
 
 /* Bottom sheet: narrow or portrait screens. Keep in step with SHEET in lab.ts. */
 @media (max-width:699px),(orientation:portrait) and (max-width:1100px){
@@ -140,6 +150,9 @@ body.collapsed #hud{left:calc(var(--rail) + 12px)}
   body.collapsed #side{width:auto;height:calc(var(--head) + 8px + env(safe-area-inset-bottom))}
   body.collapsed .brand{display:block}
   body.collapsed .side-head{padding:8px 8px 0 4px}
+  body.collapsed:has(#hud > .lamp-study, #hud > .submorph > .seg.inline ~ .seg.inline) .brand{
+    font-size:14px;line-height:1.2;white-space:normal;text-wrap:balance
+  }
   #hud,body.collapsed #hud{left:8px;right:8px}
   #hud .submorph .seg-track label{font-size:12px;padding:0}
 }
@@ -150,6 +163,25 @@ body.still #side,body.still #status,body.still #hud{display:none}
 .lamp-study label:first-child{flex-grow:1.6}
 #hud .lamp-study{max-width:680px;padding:8px 12px}
 .lamp-study .btn{min-height:34px}
+/* Wide layout: allow space for the longest native Scheme option and its arrow. */
+@media (min-width:700px) and (orientation:landscape),(min-width:1101px){
+  #hud .lamp-study{max-width:740px}
+  #hud .lamp-study > label:first-child{flex-basis:240px}
+}
+@media (max-width:480px){
+  /* The Buggy lamp panel has several inline groups. The morph panel has only one. */
+  #hud .submorph:has(> .seg.inline ~ .seg.inline) .seg-track:has(> label:nth-of-type(3)) > label{
+    padding-inline:2px;
+    white-space:normal;
+    overflow-wrap:anywhere;
+    text-align:center;
+    text-wrap:balance;
+    line-height:1.2;
+  }
+  /* Native selects need room for the chosen label and their disclosure arrow. */
+  #hud .lamp-study > label:first-child{flex-basis:100%}
+  #hud .lamp-study > label:nth-child(2){flex-basis:150px}
+}
 .creation-studio{--panel:rgba(37,34,30,.91);--raise:#3b3833;--accent:#dcc797;--accent-ink:#2c261f;--line:#514b41;--muted:#d1c7b7;background:#f3e8d2}
 .creation-studio #side{border-radius:12px;border:1px solid #e7dbc744;overflow:hidden}
 .creation-studio .tree-item[aria-current=true],.creation-studio .seg-track input:checked+label{background:#575043}
@@ -160,7 +192,7 @@ body.still #side,body.still #status,body.still #hud{display:none}
   <div class="handle" aria-hidden="true"></div>
   <div class="side-head">
     <button id="collapse" class="icon" type="button" aria-controls="side-scroll" aria-expanded="true" aria-label="Hide the sidebar"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button>
-    <a class="brand" id="brand" href="./lab.html?item=game-buggy" title="Open The Forge">Mira vehicle lab</a>
+    <a class="brand" id="brand" href="./lab.html?item=game-buggy" title="Open SolarForge">Mira vehicle lab</a>
   </div>
   <div class="side-scroll" id="side-scroll">
     <nav id="tree" aria-label="Vehicles"></nav>

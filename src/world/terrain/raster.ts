@@ -91,6 +91,10 @@ interface PolylineIndex {
   closed: boolean
   segs: number
   chunkCount: number
+  minX: number
+  maxX: number
+  minZ: number
+  maxZ: number
   /** [minX, maxX, minZ, maxZ] per 16-segment chunk. */
   chunkBounds: Float64Array
   /** [minX, maxX, minZ, maxZ, ax, az, dx, dz] per segment (8 floats). */
@@ -114,6 +118,7 @@ function getPolylineIndex(pts: readonly P2[], closed: boolean): PolylineIndex {
   const segData = new Float64Array(segs * 8)
   const segLen2 = new Float64Array(segs)
 
+  let pMinX = Infinity, pMaxX = -Infinity, pMinZ = Infinity, pMaxZ = -Infinity
   for (let c = 0; c < chunkCount; c++) {
     let cMinX = Infinity, cMaxX = -Infinity, cMinZ = Infinity, cMaxZ = -Infinity
     const sStart = c << 4
@@ -145,9 +150,13 @@ function getPolylineIndex(pts: readonly P2[], closed: boolean): PolylineIndex {
     chunkBounds[co + 1] = cMaxX
     chunkBounds[co + 2] = cMinZ
     chunkBounds[co + 3] = cMaxZ
+    if (cMinX < pMinX) pMinX = cMinX
+    if (cMaxX > pMaxX) pMaxX = cMaxX
+    if (cMinZ < pMinZ) pMinZ = cMinZ
+    if (cMaxZ > pMaxZ) pMaxZ = cMaxZ
   }
 
-  const index: PolylineIndex = { len: ptsLen, closed, segs, chunkCount, chunkBounds, segData, segLen2 }
+  const index: PolylineIndex = { len: ptsLen, closed, segs, chunkCount, minX: pMinX, maxX: pMaxX, minZ: pMinZ, maxZ: pMaxZ, chunkBounds, segData, segLen2 }
   cache.set(pts, index)
   return index
 }
@@ -162,6 +171,7 @@ export function distanceToPolylineCapped(pts: readonly P2[], closed: boolean, x:
   const segs = closed ? ptsLen : ptsLen - 1
   if (segs >= 24) {
     const idx = getPolylineIndex(pts, closed)
+    if (x < idx.minX - pad || x > idx.maxX + pad || z < idx.minZ - pad || z > idx.maxZ + pad) return Infinity
     const { chunkCount, chunkBounds, segData, segLen2 } = idx
     for (let c = 0; c < chunkCount; c++) {
       const co = c << 2
@@ -222,6 +232,7 @@ export function withinPolyline(pts: readonly P2[], closed: boolean, x: number, z
   const r2 = dist * dist * (1 + 1e-12)
   if (segs >= 24) {
     const idx = getPolylineIndex(pts, closed)
+    if (x < idx.minX - pad || x > idx.maxX + pad || z < idx.minZ - pad || z > idx.maxZ + pad) return false
     const { chunkCount, chunkBounds, segData, segLen2 } = idx
     for (let c = 0; c < chunkCount; c++) {
       const co = c << 2

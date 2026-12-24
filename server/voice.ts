@@ -137,7 +137,10 @@ export class RoomVoice {
     m.sessionId = sessionRes.value
     if (!this.current(m)) { this.release(m); return }
     m.busy = false
-    sendTo(m.peer, { type: 'voice-session', gen: m.gen, iceServers: ice.iceServers, ttl: VOICE_TURN_TTL_S })
+    if (!sendTo(m.peer, { type: 'voice-session', gen: m.gen, iceServers: ice.iceServers, ttl: VOICE_TURN_TTL_S })) {
+      this.fail(m, new VoiceProviderError('session', 200, 'size'))
+      return
+    }
     logEvent('voice_join', { room: this.tag, player: m.player.info.id, listen: m.listen, members: this.members.size })
     // Who else is here, both ways.
     for (const other of this.members.values()) {
@@ -355,6 +358,11 @@ export class RoomVoice {
       tracks.push({ mid: t.mid, from: s.player.info.id })
     }
     for (const s of speakers) if (!tracks.some(t => t.from === s.player.info.id)) this.bumpMiss(m, s)
+    if (!tracks.length) {
+      m.busy = false
+      if ([...m.misses.values()].some(entry => entry.count < VOICE_RETRIES)) this.retryLater(m)
+      return
+    }
     if (!sendTo(m.peer, { type: 'voice-offer', gen: m.gen, sdp: result.offer, tracks })) { this.fail(m, new VoiceProviderError('offer', 200, 'size')); return }
     let answer: string
     try {

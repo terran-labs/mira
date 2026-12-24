@@ -30,6 +30,9 @@ export const shadowStrength = defineParam({ id: 'light.shadowStrength', label: '
 
 const albedo = new THREE.Color()
 const dark = new THREE.Color()
+const rock = new THREE.Color()
+/** Alpine's terrain look index (palettes.ts row 2). */
+const LOOK_ALPINE_BOUNCE = 2
 let terrainLookParam = params.get('terrain.look')
 let cachedLook = NaN
 let cachedAlbedoR = 0
@@ -56,6 +59,15 @@ export function applyBounce(ground: THREE.Color, skyGround: THREE.Color, sunColo
     albedo.setHex(pal.groundLight, THREE.SRGBColorSpace)
     dark.setHex(pal.groundDark, THREE.SRGBColorSpace)
     albedo.lerp(dark, 0.5)
+    if (look === LOOK_ALPINE_BOUNCE) {
+      // #807: on Alpine what lies under a shaded wall is granite, scree and snow as much as meadow;
+      // the meadow mean alone filled every shaded cliff and snow-line face with green. Blend in the
+      // rock mean and take half the saturation out, so shade reads cool and grey, lit by the sky.
+      rock.setHex(pal.rockLight, THREE.SRGBColorSpace).lerp(dark.setHex(pal.rockDark, THREE.SRGBColorSpace), 0.5)
+      albedo.lerp(rock, 0.55)
+      const l = 0.2126 * albedo.r + 0.7152 * albedo.g + 0.0722 * albedo.b
+      albedo.setRGB(albedo.r + (l - albedo.r) * 0.5, albedo.g + (l - albedo.g) * 0.5, albedo.b + (l - albedo.b) * 0.5)
+    }
     cachedAlbedoR = albedo.r
     cachedAlbedoG = albedo.g
     cachedAlbedoB = albedo.b
@@ -63,7 +75,7 @@ export function applyBounce(ground: THREE.Color, skyGround: THREE.Color, sunColo
   // Irradiance on flat ground from the sun is its colour times the sine of its height; the
   // ground reflects albedo of it back up. The old sky term fades as the bounce takes over.
   const skyScale = 1 - 0.5 * (bounce < 1 ? bounce : 1)
-  const scale = (sunY > 0 ? sunY : 0) * bounce
+  const scale = Number.isFinite(sunY) && sunY > 0 ? Math.min(1, sunY) * bounce : 0
   ground.r = skyGround.r * skyScale + cachedAlbedoR * sunColor.r * scale
   ground.g = skyGround.g * skyScale + cachedAlbedoG * sunColor.g * scale
   ground.b = skyGround.b * skyScale + cachedAlbedoB * sunColor.b * scale

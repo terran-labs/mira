@@ -9,7 +9,7 @@ import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, rmSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildFeed, buildFeeds, feedInputs, forPlayers, parseDaySummary, requireDaySummary, requireDigest } from './release-feed.mjs'
+import { buildFeed, buildFeeds, feedInputs, forPlayers, parseDaySummary, parseWeeklyVideos, requireDaySummary, requireDigest, weekKey } from './release-feed.mjs'
 import { bannedWords } from './lib/public-words.mjs'
 
 const LEAK = "Dimensional portal: the creator's sign-in, revealed by five taps on the version label"
@@ -221,4 +221,51 @@ test('the recorded production 315 and beta 805 histories expose only their compl
     assert.deepEqual(Object.keys(summaries).sort(), beta ? dates : dates.filter(day => day <= '2026-12-03'))
     assert.equal(JSON.stringify([recent, older]).includes('On the coast, 2026-12-04.'), beta)
   }
+})
+
+test('weekly videos validate Monday keys, strict YouTube IDs, public copy and attach only to matching feed chunks', t => {
+  assert.equal(weekKey('2026-11-24'), '2026-11-23')
+  assert.equal(weekKey('2026-11-23'), '2026-11-23')
+  assert.equal(weekKey('2026-11-29'), '2026-11-23')
+
+  const parsed = parseWeeklyVideos('# Weekly recap videos\n\n2026-11-23\tM7lc1UVf-VE\tWater wakes and dunes\n2026-11-16\taB3_dE6-gH9\n')
+  assert.deepEqual(parsed.problems, [])
+  assert.deepEqual(parsed.videos, {
+    '2026-11-23': { id: 'M7lc1UVf-VE', title: 'Water wakes and dunes' },
+    '2026-11-16': { id: 'aB3_dE6-gH9' },
+  })
+
+  for (const bad of [
+    '2026-11-24\tM7lc1UVf-VE\n', // Tuesday, not a Monday
+    '2026-02-31\tM7lc1UVf-VE\n', // Impossible calendar date
+    '2026-11-23\thttps://youtu.be/M7lc1UVf-VE\n', // Full URL instead of strict ID
+    '2026-11-23\tshort\n', // Wrong ID length
+    '2026-11-23\tM7lc1UVf-VE\tFirst\n2026-11-23\taB3_dE6-gH9\tDuplicate\n',
+    '2026-11-23\tM7lc1UVf-VE\tWater\u2014dunes\n', // Em dash
+    '2026-11-23\tM7lc1UVf-VE\tTODO recap\n',
+    '2026-11-23\tM7lc1UVf-VE\tWeapon demo\n', // Banned word
+  ]) {
+    assert.ok(parseWeeklyVideos(bad).problems.length > 0, JSON.stringify(bad))
+  }
+
+  const repo = fixture('Vehicles skip across water.')
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  const weeksFile = join(repo, 'release-notes', 'weeks.tsv')
+
+  // Without weeks.tsv, feeds omit videos completely.
+  assert.equal('videos' in buildFeed(repo, 60, ''), false)
+
+  // Adding weeks.tsv invalidates feedInputs and attaches only matching weeks to each chunk.
+  const before = feedInputs(repo)
+  writeFileSync(weeksFile, '2026-11-23\tM7lc1UVf-VE\tWater wakes\n2026-11-09\taB3_dE6-gH9\tUnmatched older week\n')
+  assert.notEqual(feedInputs(repo), before)
+
+  const built = buildFeeds(repo, 1, '')
+  assert.deepEqual(built.recent.videos, { '2026-11-23': { id: 'M7lc1UVf-VE', title: 'Water wakes' } })
+  assert.deepEqual(built.older.videos, { '2026-11-23': { id: 'M7lc1UVf-VE', title: 'Water wakes' } })
+  assert.equal(JSON.stringify(built).includes('aB3_dE6-gH9'), false)
+
+  // Invalid weeks.tsv fails the build loudly.
+  writeFileSync(weeksFile, '2026-11-24\tM7lc1UVf-VE\n')
+  assert.throws(() => buildFeeds(repo, 1, ''), /weeks\.tsv is not ready/)
 })

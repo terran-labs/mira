@@ -45,8 +45,10 @@ function closest(frame: SkyPlanetTooltipFrame, ray: Vector3, held: string | unde
 
 /** Only a candidate disc pays for a terrain walk. Cover near ridges more densely than distant ones. */
 function behindRidge(frame: SkyPlanetTooltipFrame, eye: Vector3, body: SkyBody) {
+  if (!(frame.size > 0 && Number.isFinite(frame.size))) return false
   const [dx, dy, dz] = body.direction
   const reach = Math.min(frame.size * .55, 1400)
+  if (!(reach > 10)) return false
   const step = (reach / 10) ** (1 / 13)
   for (let i = 0, d = 10; i < 14; i++, d *= step) {
     const x = eye.x + d * dx, z = eye.z + d * dz
@@ -124,6 +126,8 @@ export class SkyPlanetTooltip {
     canvas.addEventListener('pointerleave', () => { if (!document.pointerLockElement) clearPointer() }, passive)
     canvas.addEventListener('pointercancel', clearPointer, passive)
     document.addEventListener('pointerlockchange', clearPointer, passive)
+    if (typeof window !== 'undefined') window.addEventListener('blur', clearPointer, passive)
+    document.addEventListener('visibilitychange', () => { if (document.hidden) clearPointer() }, passive)
   }
 
   /** Shell calls hide directly while disabled or behind a blocking surface. */
@@ -172,11 +176,14 @@ export class SkyPlanetTooltip {
     }
     this.lastHit = now
     rect ??= this.canvas.getBoundingClientRect()
+    if (!rect.width || !rect.height) { this.hide(); return }
     this.center.fromArray(body.direction).transformDirection(camera.matrixWorldInverse)
     if (this.center.z >= 0) { this.hide(); return }
     this.center.applyMatrix4(camera.projectionMatrix)
-    const radius = Math.tan(body.radius) * rect.height * camera.projectionMatrix.elements[5] / 2
-    if (Math.abs(this.center.x) > 1 + 2 * radius / rect.width || Math.abs(this.center.y) > 1 + 2 * radius / rect.height) {
+    const angularRadius = Math.min(Math.PI * 0.45, Math.max(0, Number.isFinite(body.radius) ? body.radius : 0))
+    const radius = Math.tan(angularRadius) * rect.height * camera.projectionMatrix.elements[5] / 2
+    if (!Number.isFinite(this.center.x + this.center.y + radius) ||
+        Math.abs(this.center.x) > 1 + 2 * radius / rect.width || Math.abs(this.center.y) > 1 + 2 * radius / rect.height) {
       this.hide(); return
     }
     const box = this.element!

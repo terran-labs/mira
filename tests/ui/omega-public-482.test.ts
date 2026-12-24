@@ -1,6 +1,6 @@
 /**
  * Blocking invariants for #482:
- *   - Omega is selectable for ALL users when vehicles.newTrucks is enabled (beta), while Cyber stays admin-only.
+ *   - Omega and Cyber (#450) are selectable together for ALL users when vehicles.newTrucks is enabled; Rey stays admin-only.
  *   - In-game config selectors exclude Tracks (2) for both Omega and Cyber and sanitize saved 2 -> 0.
  *   - Solar Laboratory (?forge=) continues to expose Tracks (2) as selectable and buildable for both Cyber and Omega.
  */
@@ -20,26 +20,28 @@ afterEach(() => {
 })
 
 describe('#482: Omega public selectability, in-game Tracks removal, and Solar Lab retention', () => {
-  it('offers Omega to non-admins on beta (4 vehicles) while keeping Cyber admin-only (5 vehicles)', () => {
-    // Production default (vehicles.newTrucks = 0): neither truck is selectable.
+  it('offers Cyber beside Omega to non-admins (5 vehicles) while keeping Rey admin-only (6 vehicles)', () => {
+    // Truck setting off (vehicles.newTrucks = 0): neither truck is selectable.
     params.set('vehicles.newTrucks', 0)
     setCreatorSession(false)
     expect(playVehicles().map(v => v.id)).toEqual(['buggy-syn3h', 'jet', 'hovercraft'])
     expect(isVehicleSelectable('omega')).toBe(false)
     expect(isVehicleSelectable('cyber')).toBe(false)
 
-    // Beta (vehicles.newTrucks = 1), non-admin: Omega is selectable, Cyber is NOT.
+    // Truck setting on (vehicles.newTrucks = 1), non-admin: Cyber sits right before Omega (#450); Rey is NOT offered.
     params.set('vehicles.newTrucks', 1)
     setCreatorSession(false)
     expect(isVehicleAvailable('omega')).toBe(true)
     expect(isVehicleSelectable('omega')).toBe(true)
     expect(isVehicleAvailable('cyber')).toBe(true)
-    expect(isVehicleSelectable('cyber')).toBe(false)
-    expect(playVehicles().map(v => v.id)).toEqual(['buggy-syn3h', 'jet', 'hovercraft', 'omega'])
+    expect(isVehicleSelectable('cyber')).toBe(true)
+    expect(isVehicleSelectable('rey')).toBe(false)
+    expect(playVehicles().map(v => v.id)).toEqual(['buggy-syn3h', 'jet', 'hovercraft', 'cyber', 'omega'])
     expect(sanitizeVehicleChoice({ vehicleKind: 'omega' }).vehicleKind).toBe('omega')
-    expect(sanitizeVehicleChoice({ vehicleKind: 'cyber' }).vehicleKind).toBe('buggy-syn3h')
+    expect(sanitizeVehicleChoice({ vehicleKind: 'cyber' }).vehicleKind).toBe('cyber')
+    expect(sanitizeVehicleChoice({ vehicleKind: 'rey' }).vehicleKind).toBe('buggy-syn3h')
 
-    // Beta, authenticated admin: all 6 vehicles selectable (including admin-only Cyber and Rey) in consistent order.
+    // Authenticated admin: all 6 vehicles selectable (adding admin-only Rey) in consistent order.
     setCreatorSession(true)
     expect(isVehicleSelectable('omega')).toBe(true)
     expect(isVehicleSelectable('cyber')).toBe(true)
@@ -50,17 +52,25 @@ describe('#482: Omega public selectability, in-game Tracks removal, and Solar La
     expect(PLAY_VEHICLES.map(v => v.id)).toEqual(['buggy-syn3h', 'jet', 'hovercraft'])
   })
 
-  it('blocks non-admin ?vehicle=cyber URL override while allowing ?vehicle=omega', () => {
+  it('lets non-admins open ?vehicle=cyber and restore a saved Cyber like Omega, while blocking ?vehicle=rey', () => {
     params.set('vehicles.newTrucks', 1)
     setCreatorSession(false)
-    expect(resolveInitialVehicleKind('cyber', 'omega')).toBe('omega')
-    expect(resolveInitialVehicleKind('cyber', 'cyber')).toBe('buggy')
-    expect(resolveInitialVehicleKind('cyber', null)).toBe('buggy')
+    expect(resolveInitialVehicleKind('cyber', 'omega')).toBe('cyber')
+    expect(resolveInitialVehicleKind('cyber', null)).toBe('cyber')
+    expect(resolveInitialVehicleKind(null, 'cyber')).toBe('cyber')
     expect(resolveInitialVehicleKind('omega', 'buggy-syn3h')).toBe('omega')
     expect(resolveInitialVehicleKind(null, 'omega')).toBe('omega')
+    expect(resolveInitialVehicleKind('rey', 'cyber')).toBe('cyber')
+    expect(resolveInitialVehicleKind('rey', null)).toBe('buggy')
+    expect(resolveInitialVehicleKind(null, 'rey')).toBe('buggy')
 
+    // Truck setting off: neither a link nor a saved choice reaches Cyber.
+    params.set('vehicles.newTrucks', 0)
+    expect(resolveInitialVehicleKind('cyber', 'cyber')).toBe('buggy')
+
+    params.set('vehicles.newTrucks', 1)
     setCreatorSession(true)
-    expect(resolveInitialVehicleKind('cyber', 'buggy-syn3h')).toBe('cyber')
+    expect(resolveInitialVehicleKind('rey', 'buggy-syn3h')).toBe('rey')
   })
 
   it('excludes Tracks (2) from in-game selectors and sanitizes saved 2 -> 0 while keeping unified Standard/Behemoth/Leviathan', () => {

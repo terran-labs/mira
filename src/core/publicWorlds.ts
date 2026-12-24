@@ -16,8 +16,10 @@
  * Older frozen clients still join "lobby" and never meet these rooms, nor do these clients ever
  * join "lobby".
  */
-import { isDefaultRoom } from './roomAddress'
+import { canonicalRoom, isDefaultRoom } from './roomAddress'
 import { linkSeed } from './resume'
+import { exactPublicBase } from '../../shared/publicRooms'
+import { isParallelRoom } from '../net/parallel'
 
 export const PUBLIC_PREFIX = 'public-'
 
@@ -46,7 +48,20 @@ export function namesItsOwnWorld(query: URLSearchParams, currentSeed: number): b
   return seed !== null && seed === currentSeed
 }
 
+/** A room name entered by the player can address an existing world or a new one. */
+export function isNamedWorldRoom(room: string): boolean {
+  return !isDefaultRoom(room) && !exactPublicBase(canonicalRoom(room)) && !isParallelRoom(room)
+}
+
+/** Decide at Play, after the last Room edit and any automatic private room assignment. */
+export function proposesNamedAlpine(room: string, recipe: string, freshAlpineSelection: boolean): boolean {
+  return freshAlpineSelection && recipe === 'alpine' && isNamedWorldRoom(room)
+}
+
 export function joinRoom(asked: string, currentRecipe: string): { room: string; recipe: string | null } {
+  const address = canonicalRoom(asked)
+  const exactBase = exactPublicBase(address)
+  if (exactBase) return { room: address, recipe: publicRecipeOf(exactBase) }
   if (!isDefaultRoom(asked)) return { room: asked, recipe: null }
   const recipe = publicRecipeOf(asked) ?? currentRecipe
   return { room: publicRoomFor(recipe), recipe }

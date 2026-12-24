@@ -83,11 +83,13 @@ export const PALETTES: readonly Palette[] = [
     sparkle: 0.7, accent: 0x3fd0e0, accentShore: 0,
     track: 0.7,
   },
-  // 5 Obsidian: black volcanic glass with faint magenta seams.
+  // 5 Obsidian: deep volcanic glass with magenta seams. Keeps physically realistic dark-charcoal
+  // reflectance (~1.5-6.5% linear instead of sub-1% black) so twilight slopes, roads, and
+  // headlights stay readable after night fog cleanup (#683, #696).
   {
-    groundDark: 0x0e0c12, groundLight: 0x262130, rockDark: 0x08070b, rockLight: 0x2c2636,
-    darkRockA: 0x050507, darkRockB: 0x1c1826, shore: 0x140a08,
-    roadDark: 0x2c2630, roadLight: 0x3a3340, roadLine: 0x9a4a8a,
+    groundDark: 0x262133, groundLight: 0x453d56, rockDark: 0x1d1927, rockLight: 0x4d4460,
+    darkRockA: 0x16131f, darkRockB: 0x362f46, shore: 0x221614,
+    roadDark: 0x4c4258, roadLight: 0x665a74, roadLine: 0xc272b0,
     snow: 0xeef2f6, gloss: 0.38, seam: 0xff2a9a, ...WATER,
     ...NO_ACCENT,
     track: 0.55,
@@ -117,12 +119,11 @@ export const PALETTES: readonly Palette[] = [
     track: 0.9,
   },
   // 9 Ares IV (issue 449): oxidised iron dust, rust and ochre, over dark basalt sand and outcrops,
-  // with hematite-dark slopes and pale frost on the heights. A dry world: its "sea" colours are the
-  // dark basalt plains the lobby's painted globe shows in the lowlands.
+  // with hematite-dark slopes, pale frost on the heights and slate-blue basin water.
   {
     groundDark: 0x8a4a2a, groundLight: 0xc77a44, rockDark: 0x4a2c20, rockLight: 0x9a5a38,
     darkRockA: 0x2e2220, darkRockB: 0x5a3a30, shore: 0x6e4630,
-    roadDark: 0x5a3626, roadLight: 0x7a4a32, roadLine: 0xe0b890, snow: 0xf2ece6, gloss: 0, seam: 0, seaDeep: 0x3a2620, seaShallow: 0x6a4030,
+    roadDark: 0x5a3626, roadLight: 0x7a4a32, roadLine: 0xe0b890, snow: 0xf2ece6, gloss: 0, seam: 0, seaDeep: 0x223846, seaShallow: 0x54777c,
     sparkle: 0.12, accent: 0x3c2a28, accentShore: 0,
     track: 0.5,
   },

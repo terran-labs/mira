@@ -52,6 +52,7 @@ const GUIDE_Y_30 = HEIGHT - Math.min(1, (1000 / 30) / SCALE_MS) * HEIGHT + .5
  * and 0 (nothing recorded) for the animation frames in between.
  */
 export function sampleInterval(state: { pendingMs: number; lastDraws: number }, dt: number, metrics?: Pick<FrameMetrics, 'paced' | 'draws'>): number {
+  if (!(dt > 0 && Number.isFinite(dt))) return 0
   const draws = metrics?.draws ?? 0
   if (!metrics?.paced) { state.pendingMs = 0; state.lastDraws = draws; return dt }
   state.pendingMs += dt
@@ -194,7 +195,7 @@ export class FpsMeter {
         scale = 1
         for (let i = 0; i < count; i++) {
           const v = values[i]
-          if (v > scale) scale = v
+          if (Number.isFinite(v) && v > scale) scale = v
         }
       }
       const invScale = 1 / scale
@@ -206,8 +207,9 @@ export class FpsMeter {
         const value = values[idx]
         if (++idx === SAMPLES) idx = 0
         if (!Number.isFinite(value)) { connected = false; continue }
-        const norm = value * invScale
-        const height = PLOT_BOTTOM - (norm < 1 ? norm : 1) * PLOT_HEIGHT
+        const rawNorm = value * invScale
+        const norm = rawNorm <= 0 ? 0 : rawNorm >= 1 ? 1 : rawNorm
+        const height = PLOT_BOTTOM - norm * PLOT_HEIGHT
         if (connected) g.lineTo(x, height); else g.moveTo(x, height)
         connected = true
       }
@@ -215,5 +217,5 @@ export class FpsMeter {
     }
   }
 
-  dispose(): void { if (this.profiler) this.profiler.meter = false; this.off(); document.removeEventListener('visibilitychange', this.onVisibility); if (this.frame) cancelAnimationFrame(this.frame); this.element.remove() }
+  dispose(): void { if (this.profiler) this.profiler.meter = false; this.off(); document.removeEventListener('visibilitychange', this.onVisibility); if (this.frame) { cancelAnimationFrame(this.frame); this.frame = 0 } this.element.remove() }
 }

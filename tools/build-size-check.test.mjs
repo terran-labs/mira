@@ -15,6 +15,50 @@ function makeDist(files) {
   return dir
 }
 
+/** Build a valid GLB v2 binary buffer with the given glTF JSON root and optional BIN payload. */
+function makeGlb(gltf, binBytes = 0) {
+  const rawJson = Buffer.from(JSON.stringify(gltf), 'utf8')
+  const jsonPad = (4 - (rawJson.length % 4)) % 4
+  const jsonChunk = Buffer.concat([rawJson, Buffer.alloc(jsonPad, 0x20)])
+  const binPad = binBytes > 0 ? (4 - (binBytes % 4)) % 4 : 0
+  const hasBin = binBytes > 0
+  const totalLen = 12 + 8 + jsonChunk.length + (hasBin ? 8 + binBytes + binPad : 0)
+  const buf = Buffer.alloc(totalLen)
+  buf.writeUInt32LE(0x46546c67, 0) // "glTF"
+  buf.writeUInt32LE(2, 4)
+  buf.writeUInt32LE(totalLen, 8)
+  buf.writeUInt32LE(jsonChunk.length, 12)
+  buf.writeUInt32LE(0x4e4f534a, 16) // "JSON"
+  jsonChunk.copy(buf, 20)
+  if (hasBin) {
+    const off = 20 + jsonChunk.length
+    buf.writeUInt32LE(binBytes + binPad, off)
+    buf.writeUInt32LE(0x004e4942, off + 4) // "BIN\0"
+    buf.fill(0x55, off + 8, off + 8 + binBytes)
+  }
+  return buf
+}
+
+const VALID_VEHICLE_GLTF = {
+  asset: { version: '2.0' },
+  extensionsUsed: ['KHR_mesh_quantization', 'EXT_meshopt_compression'],
+  buffers: [{ byteLength: 64 }],
+}
+
+/** Build a minimal KTX2 header + payload buffer for terrain PBR pack gate tests. */
+function makeKtx2({ width = 512, height = 512, layers = 8, faces = 1, levels = 10, supercomp = 1, totalBytes = 64 } = {}) {
+  const buf = Buffer.alloc(Math.max(64, totalBytes))
+  Buffer.from([0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0)
+  buf.writeUInt32LE(width, 20)
+  buf.writeUInt32LE(height, 24)
+  buf.writeUInt32LE(0, 28)
+  buf.writeUInt32LE(layers, 32)
+  buf.writeUInt32LE(faces, 36)
+  buf.writeUInt32LE(levels, 40)
+  buf.writeUInt32LE(supercomp, 44)
+  return buf
+}
+
 describe('build-size-check (#476)', () => {
   it('passes a clean lightweight dist/ and ignores .map and v/', () => {
     const dir = makeDist({
@@ -61,6 +105,148 @@ describe('build-size-check (#476)', () => {
       assert.deepEqual(res.violations.sort(), [game, lab].map(path => `forbidden GLB in dist/: ${path} (1 B)`).sort())
     } finally {
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('allows a small texture-free meshopt vehicle GLB under assets/vehicles/', () => {
+    const glb = makeGlb(VALID_VEHICLE_GLTF, 16 * 1024)
+    const dir = makeDist({
+      'index.html': '<!doctype html><title>Mira</title>',
+      'assets/vehicles/omega-base.a1b2c3d4.glb': glb,
+    })
+    try {
+      const res = checkBuildSize(dir)
+      assert.equal(res.ok, true, formatReport(res))
+      assert.equal(res.categories.glb.files, 1)
+      assert.equal(res.categories.glb.raw, glb.length)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects oversized (>250 KiB) vehicle GLBs and >1.2 MiB total vehicle GLBs', () => {
+    const oversized = makeGlb(VALID_VEHICLE_GLTF, LIMITS.maxVehicleGlbBytes + 64)
+    const dirSingle = makeDist({ 'assets/vehicles/omega-huge.a1b2c3d4.glb': oversized })
+    try {
+      const res = checkBuildSize(dirSingle)
+      assert.equal(res.ok, false)
+      assert.ok(res.violations.some(v => v.includes('vehicle GLB exceeds')))
+    } finally {
+      rmSync(dirSingle, { recursive: true, force: true })
+    }
+
+    // 6 files x 220 KiB = 1.32 MiB > 1.2 MiB total vehicle GLB ceiling (each individually <= 250 KiB).
+    const chunk = makeGlb(VALID_VEHICLE_GLTF, 220 * 1024)
+    const files = {}
+    for (let i = 0; i < 6; i++) files[`assets/vehicles/omega-part${i}.a1b2c3d${i}.glb`] = chunk
+    const dirTotal = makeDist(files)
+    try {
+      const res = checkBuildSize(dirTotal)
+      assert.equal(res.ok, false)
+      assert.ok(res.violations.some(v => v.includes('total vehicle GLBs')))
+    } finally {
+      rmSync(dirTotal, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects textured, uncompressed, Draco, or unhashed vehicle GLBs', () => {
+    const dir = makeDist({
+      'assets/vehicles/omega-tex.a1b2c3d4.glb': makeGlb({
+        ...VALID_VEHICLE_GLTF,
+        images: [{ mimeType: 'image/png', bufferView: 0 }],
+        textures: [{ source: 0 }],
+      }, 64),
+      'assets/vehicles/omega-raw.a1b2c3d4.glb': makeGlb({ asset: { version: '2.0' } }, 64),
+      'assets/vehicles/omega-draco.a1b2c3d4.glb': makeGlb({
+        asset: { version: '2.0' },
+        extensionsUsed: ['KHR_draco_mesh_compression'],
+      }, 64),
+      'assets/vehicles/omega-unhashed.glb': makeGlb(VALID_VEHICLE_GLTF, 64),
+    })
+    try {
+      const res = checkBuildSize(dir)
+      assert.equal(res.ok, false)
+      assert.ok(res.violations.some(v => v.includes('omega-tex.a1b2c3d4.glb') && v.includes('embedded image')))
+      assert.ok(res.violations.some(v => v.includes('omega-tex.a1b2c3d4.glb') && v.includes('texture')))
+      assert.ok(res.violations.some(v => v.includes('omega-raw.a1b2c3d4.glb') && v.includes('EXT_meshopt_compression')))
+      assert.ok(res.violations.some(v => v.includes('omega-draco.a1b2c3d4.glb') && v.includes('KHR_draco_mesh_compression')))
+      assert.ok(res.violations.some(v => v.includes('forbidden GLB in dist/: assets/vehicles/omega-unhashed.glb')))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('allows valid hashed terrain KTX2 packs and Basis transcoder under assets/terrain/', () => {
+    const mobile = makeKtx2({ width: 512, height: 512, layers: 8, levels: 10, supercomp: 1, totalBytes: 400 * 1024 })
+    const desktop = makeKtx2({ width: 1024, height: 1024, layers: 8, levels: 11, supercomp: 1, totalBytes: 1200 * 1024 })
+    const dir = makeDist({
+      'index.html': '<!doctype html><title>Mira</title>',
+      'assets/terrain/alpine-512.Blg9-wQT.ktx2': mobile,
+      'assets/terrain/alpine-1k.Dk_0Vk7_.ktx2': desktop,
+      'assets/terrain/basis/basis_transcoder.js': '// transcoder',
+      'assets/terrain/basis/basis_transcoder.wasm': Buffer.alloc(1024, 0x42),
+    })
+    try {
+      const res = checkBuildSize(dir)
+      assert.equal(res.ok, true, formatReport(res))
+      assert.equal(res.categories.terrain.files, 4)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects stray, malformed, or oversized terrain KTX2 packs', () => {
+    const dir = makeDist({
+      'assets/terrain/alpine-unhashed.ktx2': makeKtx2(),
+      'assets/terrain/alpine-bad.a1b2c3d4.ktx2': makeKtx2({ width: 2048, height: 2048, layers: 4, levels: 1, supercomp: 0 }),
+      'assets/terrain/alpine-512-big.a1b2c3d4.ktx2': makeKtx2({ width: 512, height: 512, totalBytes: LIMITS.maxTerrainKtx2MobileBytes + 64 }),
+      'assets/terrain/alpine-1k-big.a1b2c3d4.ktx2': makeKtx2({ width: 1024, height: 1024, totalBytes: LIMITS.maxTerrainKtx2DesktopBytes + 64 }),
+    })
+    try {
+      const res = checkBuildSize(dir)
+      assert.equal(res.ok, false)
+      assert.ok(res.violations.some(v => v.includes('forbidden KTX2 in dist/: assets/terrain/alpine-unhashed.ktx2')))
+      assert.ok(res.violations.some(v => v.includes('alpine-bad.a1b2c3d4.ktx2') && v.includes('layerCount 4')))
+      assert.ok(res.violations.some(v => v.includes('terrain mobile KTX2 exceeds')))
+      assert.ok(res.violations.some(v => v.includes('terrain desktop KTX2 exceeds')))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('allows valid hashed terrain cliff kit GLBs and KTX2 arrays under assets/terrain/cliffs/ and enforces ceilings', () => {
+    const faceGlb = makeGlb(VALID_VEHICLE_GLTF, 32 * 1024)
+    const wingGlb = makeGlb(VALID_VEHICLE_GLTF, 22 * 1024)
+    const mapsKtx2 = makeKtx2({ width: 1024, height: 1024, layers: 2, levels: 11, supercomp: 1, totalBytes: 500 * 1024 })
+    const okDir = makeDist({
+      'index.html': '<!doctype html><title>Mira</title>',
+      'assets/terrain/cliffs/alpine-cliff-face.a1b2c3d4.glb': faceGlb,
+      'assets/terrain/cliffs/alpine-cliff-wing.e5f6g7h8.glb': wingGlb,
+      'assets/terrain/cliffs/alpine-cliff-maps.i9j0k1l2.ktx2': mapsKtx2,
+    })
+    try {
+      const res = checkBuildSize(okDir)
+      assert.equal(res.ok, true, formatReport(res))
+      assert.equal(res.categories.terrain.files, 3)
+    } finally {
+      rmSync(okDir, { recursive: true, force: true })
+    }
+
+    const badDir = makeDist({
+      'assets/terrain/cliffs/alpine-unhashed.glb': faceGlb,
+      'assets/terrain/cliffs/alpine-big.a1b2c3d4.glb': makeGlb(VALID_VEHICLE_GLTF, LIMITS.maxTerrainCliffGlbBytes + 64),
+      'assets/terrain/cliffs/alpine-bad.a1b2c3d4.ktx2': makeKtx2({ width: 1024, height: 1024, layers: 1, levels: 11, supercomp: 1 }),
+      'assets/terrain/cliffs/alpine-huge.a1b2c3d4.ktx2': makeKtx2({ width: 1024, height: 1024, layers: 2, levels: 11, supercomp: 1, totalBytes: LIMITS.maxTerrainCliffKtx2Bytes + 64 }),
+    })
+    try {
+      const res = checkBuildSize(badDir)
+      assert.equal(res.ok, false)
+      assert.ok(res.violations.some(v => v.includes('forbidden GLB in dist/: assets/terrain/cliffs/alpine-unhashed.glb')))
+      assert.ok(res.violations.some(v => v.includes('terrain cliff GLB exceeds')))
+      assert.ok(res.violations.some(v => v.includes('layerCount 1 outside allowed 2..8')))
+      assert.ok(res.violations.some(v => v.includes('terrain cliff KTX2 exceeds')))
+    } finally {
+      rmSync(badDir, { recursive: true, force: true })
     }
   })
 

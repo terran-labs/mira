@@ -7,13 +7,14 @@ import type { Game } from '../../src/core/Game'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { AIR_GYRO_GRACE } from '../../src/vehicles/chassis/BrushDrivetrain'
 import type { Terrain } from '../../src/world/Terrain'
+import { armAirControl } from './harness'
 
 beforeAll(initPhysics)
 beforeEach(() => {
   for (const p of params.all().filter(p => p.def.group === 'Buggy')) params.set(p.def.id, p.def.default)
 })
 
-function makeAirborneBuggy(vx = 0, vy = 0, vz = 0, motorSpeed = 20) {
+function makeAirborneBuggy(vx = 0, vy = 0, vz = 0, motorSpeed = 20, heldThrottle = 0) {
   const world = new RAPIER.World({ x: 0, y: 0, z: 0 }) // zero-g keeps the buggy cleanly airborne for controlled gyro tests
   const scene = new THREE.Scene()
   const game = { world, scene, time: 0, camera: new THREE.PerspectiveCamera(), input: { state: emptyInput() } } as unknown as Game
@@ -26,15 +27,17 @@ function makeAirborneBuggy(vx = 0, vy = 0, vz = 0, motorSpeed = 20) {
   buggy.isLocal = false
   buggy.body.setLinvel({ x: vx, y: vy, z: vz }, true)
   ;(buggy as unknown as { motorSpeed: number }).motorSpeed = motorSpeed
-  // Prime one neutral step so wheelsGrounded === 0 is established cleanly.
+  // Prime one step so wheelsGrounded === 0 is established cleanly, with the throttle the test
+  // holds from takeoff (#712: held unchanged, it stays quiet).
+  buggy.input.y = heldThrottle
   buggy.fixedUpdate(FIXED_DT)
   world.step()
   return { world, buggy }
 }
 
 describe('mid-air wheeled vehicle gyroscopic pitch/roll & max-reach 4WS (#513, #570)', () => {
-  it('stays silent during brief crest unloading (< AIR_GYRO_GRACE) so bumps never pop wheelies (#570)', () => {
-    const { world, buggy } = makeAirborneBuggy(0, 0, -25, 25)
+  it('stays silent through brief crest unloading (< AIR_GYRO_GRACE) with throttle held, so bumps never pop wheelies (#570, #712)', () => {
+    const { world, buggy } = makeAirborneBuggy(0, 0, -25, 25, 1)
     buggy.input.y = 1
     // makeAirborneBuggy primes 1 step; stay strictly within AIR_GYRO_GRACE (< 0.20 s total).
     const graceSteps = Math.max(1, Math.floor(AIR_GYRO_GRACE / FIXED_DT) - 2)
@@ -48,8 +51,9 @@ describe('mid-air wheeled vehicle gyroscopic pitch/roll & max-reach 4WS (#513, #
 
   it('pitches nose UP on forward throttle and nose DOWN on braking/reverse progressively on real jumps', () => {
     const { world: wUp, buggy: bUp } = makeAirborneBuggy(0, 0, -20, 15)
+    armAirControl(bUp)
     bUp.input.y = 1
-    // First 14 steps (~0.23 s, just past grace) build gently; full jump (42 steps = 0.70 s) builds strongly.
+    // Armed, it acts from the first step (#712); the full jump (42 steps = 0.70 s) builds strongly.
     for (let i = 0; i < 14; i++) {
       bUp.fixedUpdate(FIXED_DT)
       wUp.step()
@@ -62,12 +66,12 @@ describe('mid-air wheeled vehicle gyroscopic pitch/roll & max-reach 4WS (#513, #
     const qUp = bUp.body.rotation()
     const noseUp = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(qUp.x, qUp.y, qUp.z, qUp.w))
     expect(bUp.wheelsGrounded).toBe(0)
-    expect(earlyWx).toBeGreaterThanOrEqual(0)
-    expect(earlyWx).toBeLessThan(0.2)
+    expect(earlyWx).toBeGreaterThan(0)
     expect(bUp.body.angvel().x).toBeGreaterThan(0.5)
     expect(noseUp.y).toBeGreaterThan(0.08)
 
     const { world: wBrake, buggy: bBrake } = makeAirborneBuggy(0, 0, -20, 22)
+    armAirControl(bBrake)
     bBrake.input.brakes = true
     for (let i = 0; i < 42; i++) {
       bBrake.fixedUpdate(FIXED_DT)
@@ -79,6 +83,7 @@ describe('mid-air wheeled vehicle gyroscopic pitch/roll & max-reach 4WS (#513, #
     expect(noseBrake.y).toBeLessThan(-0.08)
 
     const { world: wRev, buggy: bRev } = makeAirborneBuggy(0, 0, -20, 10)
+    armAirControl(bRev)
     bRev.input.y = -1
     for (let i = 0; i < 42; i++) {
       bRev.fixedUpdate(FIXED_DT)

@@ -4,20 +4,78 @@
  * Generation is pure (a seed and settings in, arrays out), so the result is the same as the
  * main thread's. One request at a time, answered with the arrays transferred.
  */
+import '../../core/clientDefaults'
+import type { ParamValue } from '../../../shared/params'
+import { paintPlanetMap } from '../planetMap'
 import { generateTerrain } from './generate'
 import { sealSeam } from './sampler'
 import type { TerrainSettings } from './settings'
+import { buildRtinChunks } from './rtin/rtinMesh'
+import { type RtinRequest, rtinTransfers } from './rtin/rtinWorkerClient'
+import { insetHoleCells } from './terrainInsets'
+import { applyRealHoleOpenings, realHoleTransfers, serializeRealHoleState } from './caves/realHoles'
 
-interface Request { key: string; seed: number; settings: TerrainSettings }
-const scope = self as unknown as { onmessage: ((event: MessageEvent<Request>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
+interface PlanetMapRequest {
+  kind: 'planetMap'
+  key: string
+  id: string
+  seed: number
+  width: number
+  height: number
+  overrides?: Record<string, ParamValue>
+  /** Also paint the half-size ground height (planetMap.ts PlanetRelief, #747). */
+  relief?: boolean
+}
+
+/** `rtinLevels`: also build the far RTIN chunks at these levels from the new heights (#762). */
+interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[] }
+const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 scope.onmessage = event => {
-  const { key, seed, settings } = event.data
+  if (!event.data) return
+  // Planet maps painted off the main thread for the lobby galaxy (#476: shares the terrain worker bundle).
+  if (event.data.kind === 'planetMap') {
+    const { key, id, seed, width, height, overrides, relief } = event.data
+    try {
+      const map = paintPlanetMap(id, seed, width, height, overrides, undefined, relief === true)
+      const transfer: Transferable[] = [map.data.buffer]
+      if (map.relief) transfer.push(map.relief.data.buffer)
+      scope.postMessage({ key, width: map.width, height: map.height, site: map.site, data: map.data, ...(map.relief ? { relief: map.relief } : {}) }, transfer)
+    } catch (error) {
+      scope.postMessage({ key, error: String(error) })
+    }
+    return
+  }
+  // A world's far RTIN chunks (#762, rtin/rtinWorkerClient.ts): heights in, meshes out.
+  if (event.data.kind === 'rtin') {
+    const r = event.data
+    try {
+      const rtin = buildRtinChunks(r, r.levels, r.holes)
+      scope.postMessage({ key: r.key, rtin }, rtinTransfers(rtin))
+    } catch (error) {
+      scope.postMessage({ key: r.key, error: String(error) })
+    }
+    return
+  }
+  const { key, seed, settings, rtinLevels } = event.data
   try {
     const start = performance.now()
     const data = generateTerrain(seed, settings)
     const seam = sealSeam(data)
+    const holeState = applyRealHoleOpenings(data)
+    const realHoles = holeState ? serializeRealHoleState(holeState) : null
     const ms = performance.now() - start
-    scope.postMessage({ key, data, seam, ms }, [data.heights.buffer, data.volcanic.buffer, data.roadDist.buffer, data.trees.buffer])
+    // The far chunks in the same job, before the heights are transferred away: the world arrives with
+    // them, so entry never waits on a second request (#762, RtinTerrain.offer). A failure here costs
+    // only the chunks: the main thread asks again.
+    let rtin = null
+    if (rtinLevels?.length) {
+      try { rtin = buildRtinChunks(data, rtinLevels, insetHoleCells(data)) } catch (error) { console.warn('Far terrain build failed in the worker', error) }
+    }
+    const transfer: Transferable[] = [data.heights.buffer, data.volcanic.buffer, data.roadDist.buffer, data.trees.buffer]
+    if (data.treeOriginalSlots) transfer.push(data.treeOriginalSlots.buffer)
+    if (realHoles) transfer.push(...realHoleTransfers(realHoles))
+    if (rtin) transfer.push(...rtinTransfers(rtin))
+    scope.postMessage({ key, data, seam, ms, rtin, realHoles }, transfer)
   } catch (error) {
     scope.postMessage({ key, error: String(error) })
   }

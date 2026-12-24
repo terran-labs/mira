@@ -92,18 +92,30 @@ export class FrameProfiler {
   finishGpu(renderer: WebGPURenderer): void {
     const backend = renderer.backend as unknown as QueryBackend
     this.pending = true
+    let queued = false
     try {
-      void backend.resolveTimestampsAsync('render').then(() => {
+      const promise = backend.resolveTimestampsAsync('render')
+      queued = true
+      void promise.then(() => {
         const passes = backend.timestampQueryPool.render?.timestamps
         let total = 0
         this.passCount = 0
         if (passes) for (const ms of passes.values()) {
           if (!Number.isFinite(ms) || ms < 0) continue
-          this.gpuPasses[this.passCount++] = ms
+          if (this.passCount < this.gpuPasses.length) this.gpuPasses[this.passCount++] = ms
           total += ms
         }
         this.latestGpu = this.passCount ? total : NaN
       }).catch(() => { this.latestGpu = NaN; this.passCount = 0; this.gpuAvailable = false; this.gpuFailed = true }).finally(() => { this.pending = false })
-    } finally { backend.trackTimestamp = false; frameTimestampOwners.delete(renderer) }
+    } catch {
+      this.latestGpu = NaN
+      this.passCount = 0
+      this.gpuAvailable = false
+      this.gpuFailed = true
+    } finally {
+      if (!queued) this.pending = false
+      backend.trackTimestamp = false
+      frameTimestampOwners.delete(renderer)
+    }
   }
 }

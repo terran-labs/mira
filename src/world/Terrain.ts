@@ -10,11 +10,15 @@
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
+import type { SpringCavePlacement } from './terrain/springCaveLayout'
+import type { CavernKind, CavernPlacement } from './terrain/caves/cavernShape'
+import type { MapSurface } from './terrain/mapColours'
 import type { SurfaceKind } from './terrain/surface'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
+import type { LiquidBody } from './water/liquidWaves'
 
-export type { LandmarkKind, LandmarkTier }
+export type { LandmarkKind, LandmarkTier, LiquidBody }
 
 /** One world landmark or local feature shown on the minimap (#557). */
 export interface TerrainLandmark {
@@ -24,6 +28,10 @@ export interface TerrainLandmark {
   color?: string
   /** Landmark subtype for 3-tier iconography and layer filtering. Defaults to 'monument' (Tier 2). */
   kind?: LandmarkKind
+  /** Personal map layer for places sharing a host category and icon. */
+  feature?: 'arch' | 'inland' | 'sea' | 'grotto' | 'spring-cave' | Exclude<CavernKind, 'cavern'>
+  /** Local references only. The map reads the same plans that carved these entrances. */
+  passage?: CavernPlacement | SpringCavePlacement
   /** Optional world heading (radians about +Y, 0 facing -Z) for directional features such as launch ramps. */
   heading?: number
 }
@@ -119,8 +127,15 @@ export interface Terrain {
    * over a cavern, whose floor is the height grid: from above, the ground is the hill's surface.
    */
   viewHeightAt?(x: number, z: number, y: number): number
+  /**
+   * The ground a body at height `y` stands on at (x, z): `heightAt` everywhere except on a world with
+   * real holes (the #705 trial, caves/realHoles.ts), where a tunnel's floor under its roof counts.
+   */
+  supportBelow?(x: number, y: number, z: number): number
   /** True inside a roofed cavern, including where the hillside wraps across a world seam. */
   isInsideCavernAt?(x: number, y: number, z: number): boolean
+  /** The water at (x, z) and what it can hold (#563 water/waterProperties.ts), written into `out`; null where none or not yet known. */
+  waterPropertiesAt?(x: number, z: number, out?: import('./water/waterProperties').WaterBodyProperties): import('./water/waterProperties').WaterBodyProperties | null
   /** Base grid spacing for exact visual segment/triangle intersection samples. */
   readonly renderCellSize?: number
   /** Unit ground normal at a world position. */
@@ -154,7 +169,7 @@ export interface Terrain {
    * ground palette by height and slope, snow above its snow line, its sea, lake and rivers as
    * water or lava, and ice where the sea is frozen. O(1) per call after a one-off bake.
    */
-  mapColourAt?(x: number, z: number): number
+  mapColourAt?(x: number, z: number, layers?: MapSurface): number
   /**
    * What mapColourAt's picture depends on, as a string: it changes exactly when that picture
    * would (a new world or seed, the sea level, the sea's kind, a freeze). Cheap, never bakes.
@@ -169,11 +184,26 @@ export interface Terrain {
    */
   liquidKindAt?(x: number, z: number): 'lava' | 'water' | null
   /**
+   * The liquid body at (x, z), distinguishing open-ocean water ('sea') from inland lakes,
+   * summit tarns, oases, rivers, and spring cavern pools ('inland'), or null on dry ground.
+   */
+  liquidBodyAt?(x: number, z: number): LiquidBody | null
+  /** A lake can use the ocean wave surface without supporting marine life. */
+  isFreshwaterSea?(): boolean
+  /**
    * What the ground is made of at a world position (see terrain/surface.ts): mud, sand, snow,
    * rock, a road and so on. Tyre marks choose their look from it. Cheap enough to call per
    * wheel per mark; a stand-in terrain may leave it undefined.
    */
   surfaceAt?(x: number, z: number): SurfaceKind
+  /**
+   * What the ground is made of at a point with its height (#724): 'rock' inside any cave (cavern of
+   * every kind, spring hood), where the heightfield alone would name the hill's ground; otherwise
+   * `surfaceAt`. For tyre marks, sound, grip, impacts and dust.
+   */
+  groundAt?(x: number, y: number, z: number): SurfaceKind
+  /** True inside any enclosed space at (x, y, z): a cavern of any kind or a spring hood (#724). */
+  isInsideEnclosureAt?(x: number, y: number, z: number): boolean
   /**
    * Index of this world's look into the ground palettes (terrain/palettes.ts), so wheel
    * effects can colour marks and dust like the ground. A stand-in terrain may leave it out.
@@ -213,8 +243,21 @@ export interface Terrain {
    * Each entry carries an optional subtype (`kind`) and `#rrggbb` tint for 3-tier minimap rendering.
    */
   landmarks?(): readonly TerrainLandmark[]
+  /** Exact chamber landmark, queried only for a room-confirmed creator. */
+  mapSanctum?(cave: CavernPlacement): { x: number; z: number } | null
   /** Static obstacle cylinders (monuments, caves, arch piers/crowns) for bot pathing. */
   staticObstacles?(): readonly TerrainStaticObstacle[]
+  /**
+   * Zero-allocation O(1) spatial query over nearby solid ground obstacles (colliding tree trunks
+   * and solid boulders/rocks) for local bot steering. Invokes `visit(ox, oz, radius)` with each
+   * obstacle's nearest wrapped image `(ox, oz)` within `queryRadius + radius` of `(x, z)`.
+   */
+  forEachSolidObstacleNear?(
+    x: number,
+    z: number,
+    queryRadius: number,
+    visit: (ox: number, oz: number, radius: number) => void,
+  ): void
   /** Reduce or restore render detail (level of detail distances). Visual only. */
   setRenderQuality?(quality: TerrainRenderQuality): void
   /**
@@ -259,9 +302,11 @@ export interface Terrain {
 export function createPlaceholderTerrain(game: Game, seed: number): Terrain {
   const size = 600
   const segments = 128
-  const s = seed * 0.37
-  const height = (x: number, z: number) =>
-    Math.sin(x * 0.02 + s) * 6 + Math.cos(z * 0.025 - s) * 5 + Math.sin((x + z) * 0.07) * 1.2
+  const s = (Number.isFinite(seed) ? seed : 0) * 0.37
+  const height = (x: number, z: number) => {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return 0
+    return Math.sin(x * 0.02 + s) * 6 + Math.cos(z * 0.025 - s) * 5 + Math.sin((x + z) * 0.07) * 1.2
+  }
 
   const geometry = new THREE.PlaneGeometry(size, size, segments, segments)
   geometry.rotateX(-Math.PI / 2)
@@ -269,7 +314,8 @@ export function createPlaceholderTerrain(game: Game, seed: number): Terrain {
   for (let i = 0; i < pos.count; i++) pos.setY(i, height(pos.getX(i), pos.getZ(i)))
   geometry.computeVertexNormals()
 
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0x9a4b2b, roughness: 1 }))
+  const material = new THREE.MeshStandardMaterial({ color: 0x9a4b2b, roughness: 1 })
+  const mesh = new THREE.Mesh(geometry, material)
   mesh.receiveShadow = true
   game.scene.add(mesh)
 
@@ -286,14 +332,16 @@ export function createPlaceholderTerrain(game: Game, seed: number): Terrain {
     size,
     heightAt: height,
     normalAt(x, z, out) {
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return out.set(0, 1, 0)
       const e = 0.5
       return out
         .set(height(x - e, z) - height(x + e, z), 2 * e, height(x, z - e) - height(x, z + e))
         .normalize()
     },
     spawnPoint(index) {
-      const a = index * 2.399963 // golden angle, so spawns spread without overlapping
-      const r = 12 + index * 3
+      const idx = Number.isFinite(index) ? index : 0
+      const a = idx * 2.399963 // golden angle, so spawns spread without overlapping
+      const r = 12 + idx * 3
       const x = Math.cos(a) * r
       const z = Math.sin(a) * r
       return { position: new THREE.Vector3(x, height(x, z) + 2, z), heading: 0 }
@@ -301,6 +349,7 @@ export function createPlaceholderTerrain(game: Game, seed: number): Terrain {
     dispose() {
       game.scene.remove(mesh)
       geometry.dispose()
+      material.dispose()
       game.world.removeCollider(collider, false)
     },
   }

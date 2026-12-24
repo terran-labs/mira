@@ -19,7 +19,9 @@ const frame = {} as WindFrame
 
 /** Advance a cloud UV offset by one frame. `speed` is the `weather.cloudSpeed` slider. */
 export function advanceCloudDrift(offset: { x: number; y: number }, speed: number, dt: number, terrain?: Partial<Terrain> | null): void {
-  if (speed === 0 || dt === 0) return
+  if (!Number.isFinite(offset.x)) offset.x = 0
+  if (!Number.isFinite(offset.y)) offset.y = 0
+  if (!Number.isFinite(speed) || !Number.isFinite(dt) || speed === 0 || dt === 0) return
   const f = currentWindFrame(terrain, frame)
   const step = speed * dt
   if (!(f.atmosphere > 0)) {
@@ -29,7 +31,8 @@ export function advanceCloudDrift(offset: { x: number; y: number }, speed: numbe
     return
   }
   const a = windHeading(f, weatherTime())
-  const s = Math.SQRT2 * step * (1 + CLOUD_STORM_SPEEDUP * f.storminess)
+  const storm = Number.isFinite(f.storminess) && f.storminess > 0 ? f.storminess : 0
+  const s = Math.SQRT2 * step * (1 + CLOUD_STORM_SPEEDUP * storm)
   // Moving the lookup against the wind carries the pattern downwind.
   offset.x -= Math.cos(a) * s
   offset.y -= Math.sin(a) * s

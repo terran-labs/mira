@@ -30,7 +30,7 @@ for (const [engine, browser] of engines) for (const [size, device] of sizes) for
     }
     await page.waitForFunction(() => document.querySelector('.mira-shell')?.classList.contains('is-playing') && window.miraNet?.connected, null, { timeout: 120000 })
     await page.waitForTimeout(4000)
-    const seen = await page.evaluate(() => { const cards = document.querySelector('.world-inspector'), map = document.querySelector('.shell-minimap'), r = map?.getBoundingClientRect(); return { cards: !cards.hidden, map: r && r.width > 0 && getComputedStyle(map).opacity !== '0' ? Math.round(r.left) : null } })
+    const seen = await page.evaluate(() => { const cards = document.querySelector('aside.world-inspector'), map = document.querySelector('.shell-minimap'), r = map?.getBoundingClientRect(); return { cards: !!cards && !cards.hidden, map: r && r.width > 0 && getComputedStyle(map).opacity !== '0' ? Math.round(r.left) : null } })
     await page.screenshot({ path: `${out}${name}.png` })
     rows.push({ name, ...seen })
     if (seen.cards) errors.push(`${name}: cards open on landing`)

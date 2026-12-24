@@ -26,7 +26,7 @@ import { MONUMENT_ACCENT_HEX } from './monumentShapes'
 import type { HeightSampler } from './sampler'
 import { worldSeaKind } from './settings'
 import {
-  SUNKEN_KIND, SUNKEN_MARKER_COLOR, buildSunkenLayout, buildSunkenShape, starshipRearTunnel, worldSunkenGlow,
+  SUNKEN_KIND, SUNKEN_MARKER_COLOR, buildDistantStarship, buildSunkenLayout, buildSunkenShape, starshipRearTunnel, worldSunkenGlow,
   type SunkenSite,
 } from './sunkenStructures'
 import { freezeMatrix } from '../staticMatrix'
@@ -34,6 +34,7 @@ import { freezeMatrix } from '../staticMatrix'
 interface Placed {
   site: SunkenSite
   mesh: THREE.Mesh
+  wreckLod: { near: THREE.BufferGeometry; far: THREE.BufferGeometry } | null
   beam: THREE.Mesh | null
   tunnel: { center: readonly [number, number, number]; along: readonly [number, number, number] } | null
   height: number
@@ -54,6 +55,25 @@ interface Placed {
 const STREAM_ACTIVATE_R = 240
 const STREAM_PRUNE_R = 285
 const STREAM_SYNC_STEP = 16
+
+// Measure from the wreck's footprint and leave room for camera movement at the boundary.
+const WRECK_DETAIL_ENTER = 62
+const WRECK_DETAIL_EXIT = 80
+
+function sunkenGeometry(shape: ReturnType<typeof buildSunkenShape>): THREE.BufferGeometry {
+  const geometry = solidGeometry(shape)
+  // The shared architectural material takes surf:vec3; seabed solids store glow and polish.
+  const surf2 = geometry.getAttribute('surf')
+  const surf3 = new Float32Array(surf2.count * 3)
+  for (let i = 0; i < surf2.count; i++) {
+    surf3[i * 3] = surf2.getX(i)
+    surf3[i * 3 + 1] = surf2.getY(i)
+  }
+  geometry.setAttribute('surf', new THREE.BufferAttribute(surf3, 3))
+  geometry.computeBoundingBox()
+  geometry.computeBoundingSphere()
+  return geometry
+}
 
 /** A ring gate's centre above its site, metres before scale (`ringGate` in sunkenStructures.ts). */
 const GATE_CENTRE_Y = 4.6
@@ -384,7 +404,12 @@ export class SunkenStructures implements System {
   private clear(): void {
     for (const p of this.placed) {
       this.group.remove(p.mesh)
-      p.mesh.geometry.dispose()
+      if (p.wreckLod) {
+        p.wreckLod.near.dispose()
+        p.wreckLod.far.dispose()
+      } else {
+        p.mesh.geometry.dispose()
+      }
       retire(p.mesh)
       if (p.beam) {
         unregisterAcrossWater(p.beam)
@@ -459,21 +484,11 @@ export class SunkenStructures implements System {
 
     for (const site of buildSunkenLayout(data, sea)) {
       const shape = buildSunkenShape(site)
-      const geometry = solidGeometry(shape)
-      // Pad `surf` from vec2 (glow, metal) to vec3 so sunken structures share MonumentSystem's
-      // 4-slot architectural vertex layout (`position, normal, color, surf:vec3`).
-      const surf2 = geometry.getAttribute('surf') as THREE.BufferAttribute
-      const sCount = surf2.count
-      const surf3 = new Float32Array(sCount * 3)
-      const sArr = surf2.array as Float32Array
-      for (let i = 0; i < sCount; i++) {
-        surf3[i * 3] = sArr[i * 2]
-        surf3[i * 3 + 1] = sArr[i * 2 + 1]
-      }
-      geometry.setAttribute('surf', new THREE.BufferAttribute(surf3, 3))
-      geometry.computeBoundingBox()
-      geometry.computeBoundingSphere()
-      const mesh = new THREE.Mesh(geometry, this.material)
+      const geometry = sunkenGeometry(shape)
+      const wreckLod = site.kind === SUNKEN_KIND.starship
+        ? { near: geometry, far: sunkenGeometry(buildDistantStarship(site.seed)) }
+        : null
+      const mesh = new THREE.Mesh(wreckLod?.far ?? geometry, this.material)
       mesh.userData.archSolid = this.archSolidState
       const yaw = Math.atan2(site.dirX, site.dirZ)
       mesh.rotation.y = yaw
@@ -510,7 +525,7 @@ export class SunkenStructures implements System {
       const deepMax = 320 + site.radius
       const beamMax = 520 + site.radius
       this.placed.push({
-        site, mesh, beam: beamMesh, tunnel, height: shape.top * site.scale, colliders,
+        site, mesh, wreckLod, beam: beamMesh, tunnel, height: shape.top * site.scale, colliders,
         hulls: this.streamColliders ? shape.hulls : [],
         rotation,
         tileX: site.x, tileZ: site.z, topAngle: 0, topAngleInvR: -1, horizBase: 0,
@@ -526,7 +541,7 @@ export class SunkenStructures implements System {
 
   /** Shift or stream each wreck's colliders around the player (`keepSeam()`). */
   syncColliders(px: number, pz: number): void {
-    if (!this.placed.length) return
+    if (!this.placed.length || !Number.isFinite(px) || !Number.isFinite(pz)) return
     const step = this.streamColliders ? STREAM_SYNC_STEP : 6
     if (Math.abs(px - this.syncX) < step && Math.abs(pz - this.syncZ) < step) return
     this.syncX = px
@@ -697,6 +712,13 @@ export class SunkenStructures implements System {
       }
       const deepHidden = aboveSea && (site.y + p.height < deepCutoffY) && distSq > p.deepMaxSq
       p.mesh.visible = inRange && !deepHidden
+      if (p.mesh.visible && p.wreckLod) {
+        const lod = p.wreckLod
+        const reach = site.radius + (p.mesh.geometry === lod.near ? WRECK_DETAIL_EXIT : WRECK_DETAIL_ENTER)
+        const dy = site.y + p.height * 0.4 - cam.y
+        const geometry = distSq + dy * dy <= reach * reach ? lod.near : lod.far
+        if (p.mesh.geometry !== geometry) p.mesh.geometry = geometry
+      }
       if (p.beam) {
         p.beam.visible = inRange && glowActive && (!aboveSea || distSq <= p.beamMaxSq)
       }
@@ -721,7 +743,8 @@ export class SunkenStructures implements System {
     const sea = seaLevel()
     const kind = worldSeaKind.value as number
     if (!this.built || kind !== this.builtSeaKind || (!Object.is(sea, this.builtSea) && seaSettled())) this.rebuild()
-    this.clock.value += dt
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    this.clock.value += safeDt
     const glow = Math.max(0, Math.min(2, worldSunkenGlow.value))
     this.glowScale.value = glow
     if (this.placed.length && glow > 0.001) this.auraBreath.value = Math.sin(this.clock.value * 0.37) * 0.14 + 0.86

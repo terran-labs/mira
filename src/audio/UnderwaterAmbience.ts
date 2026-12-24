@@ -1,6 +1,26 @@
 import { depthRamp } from '../world/water/waterEffectsMath'
+import { clampAudioHz } from './nyquist'
 
 export interface UnderwaterLayerLevels { shrimp: number; whale: number; creak: number }
+
+export interface UnderwaterAcousticExtras {
+  /** Proximity [0..1] to the nearest open-ocean hydrothermal vent (#694). */
+  ventProximity?: number
+  /** Enclosure [0..1] inside an underwater coral/crystal sea cave (#694). */
+  seaCaveEnclosure?: number
+  /**
+   * The water here carries whales (#563 water/waterProperties.ts habitat.whales: the sea, deep enough). Only
+   * `true` lets the whale layer sound: a lake, unknown water, or a world whose water index is still pending
+   * gets none.
+   */
+  marine?: boolean
+}
+
+const CRYSTAL_FREQS = [528, 594, 660, 792, 880, 1056] as const
+
+function clampUnit(v: number | undefined): number {
+  return typeof v === 'number' && Number.isFinite(v) ? (v <= 0 ? 0 : v >= 1 ? 1 : v) : 0
+}
 
 export function underwaterLayers(
   depth: number,
@@ -8,11 +28,13 @@ export function underwaterLayers(
   descent: number,
   water: boolean,
   out: UnderwaterLayerLevels = { shrimp: 0, whale: 0, creak: 0 },
+  /** Whales only in water that carries them (#563); true by default for this pure layer function. */
+  marine = true,
 ): UnderwaterLayerLevels {
   const wet = water ? depthRamp(depth, 0, .5) : 0
   if (wet === 0) { out.shrimp = 0; out.whale = 0; out.creak = 0; return out }
   out.shrimp = wet * (1 - depthRamp(depth, 6, 15)) * (1 - depthRamp(clearance, 3, 14))
-  out.whale = wet * depthRamp(depth, 12, 24)
+  out.whale = marine ? wet * depthRamp(depth, 12, 24) : 0
   out.creak = wet * depthRamp(depth, 7, 26) * (.22 + .78 * depthRamp(descent, 0, 5))
   return out
 }
@@ -29,6 +51,19 @@ export class UnderwaterAmbience {
   private shrimpAt = 0
   private whaleAt = Infinity
   private creakAt = 0
+  private bubbleAt = 0
+  private shimmerAt = 0
+  private ventSource?: AudioBufferSourceNode
+  private ventFilter?: BiquadFilterNode
+  private ventGain?: GainNode
+  private lastVent = -1
+  private ventQuietAt = NaN
+  private caveSource?: AudioBufferSourceNode
+  private caveFilter?: BiquadFilterNode
+  private caveGain?: GainNode
+  private lastCave = -1
+  private caveQuietAt = NaN
+  private disposed = false
   private readonly layerScratch: UnderwaterLayerLevels = { shrimp: 0, whale: 0, creak: 0 }
 
   constructor(private ctx: AudioContext, output: AudioNode, private noise: AudioBuffer, private seed: number) {
@@ -42,10 +77,72 @@ export class UnderwaterAmbience {
     return this.seed * INV_U32
   }
 
-  update(depth: number, clearance: number, volume: number) {
-    const target = depth > 0 && volume > 0 ? depthRamp(depth, 0, .5) * volume : 0
-    if (target === 0 && this.gain === 0) {
-      if (this.last >= 0) { this.last = -1; this.whaleAt = Infinity; this.shrimpAt = 0 }
+  private ensureVentBed(): void {
+    if (this.ventSource) return
+    const ctx = this.ctx
+    const src = ctx.createBufferSource()
+    src.buffer = this.noise
+    src.loop = true
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'bandpass'
+    filter.frequency.value = 110
+    filter.Q.value = 1.6
+    const gain = ctx.createGain()
+    gain.gain.value = 0
+    src.connect(filter).connect(gain).connect(this.bus)
+    src.start()
+    this.ventSource = src
+    this.ventFilter = filter
+    this.ventGain = gain
+    this.ventQuietAt = NaN
+  }
+
+  private teardownVentBed(): void {
+    if (this.ventSource) { try { this.ventSource.stop() } catch { /* already stopped */ } this.ventSource.disconnect(); this.ventSource = undefined }
+    if (this.ventFilter) { this.ventFilter.disconnect(); this.ventFilter = undefined }
+    if (this.ventGain) { this.ventGain.disconnect(); this.ventGain = undefined }
+    this.lastVent = -1
+    this.ventQuietAt = NaN
+  }
+
+  private ensureCaveBed(): void {
+    if (this.caveSource) return
+    const ctx = this.ctx
+    const src = ctx.createBufferSource()
+    src.buffer = this.noise
+    src.loop = true
+    const filter = ctx.createBiquadFilter()
+    filter.type = 'lowpass'
+    filter.frequency.value = 115
+    filter.Q.value = 2.4
+    const gain = ctx.createGain()
+    gain.gain.value = 0
+    src.connect(filter).connect(gain).connect(this.bus)
+    src.start()
+    this.caveSource = src
+    this.caveFilter = filter
+    this.caveGain = gain
+    this.caveQuietAt = NaN
+  }
+
+  private teardownCaveBed(): void {
+    if (this.caveSource) { try { this.caveSource.stop() } catch { /* already stopped */ } this.caveSource.disconnect(); this.caveSource = undefined }
+    if (this.caveFilter) { this.caveFilter.disconnect(); this.caveFilter = undefined }
+    if (this.caveGain) { this.caveGain.disconnect(); this.caveGain = undefined }
+    this.lastCave = -1
+    this.caveQuietAt = NaN
+  }
+
+  update(depth: number, clearance: number, volume: number, extras?: UnderwaterAcousticExtras) {
+    if (this.disposed) return
+    const safeDepth = Number.isFinite(depth) && depth > 0 ? depth : 0
+    const safeClearance = Number.isFinite(clearance) ? clearance : 20
+    const safeVolume = Number.isFinite(volume) && volume > 0 ? Math.min(4, volume) : 0
+    const target = safeDepth > 0 && safeVolume > 0 ? depthRamp(safeDepth, 0, .5) * safeVolume : 0
+    const ventProx = target > 0 ? clampUnit(extras?.ventProximity) : 0
+    const seaCave = target > 0 ? clampUnit(extras?.seaCaveEnclosure) : 0
+    if (target === 0 && this.gain === 0 && this.lastVent <= 0 && this.lastCave <= 0 && !this.ventSource && !this.caveSource) {
+      if (this.last >= 0) { this.last = -1; this.whaleAt = Infinity; this.shrimpAt = 0; this.bubbleAt = 0; this.shimmerAt = 0 }
       return
     }
     const now = this.ctx.currentTime
@@ -53,11 +150,43 @@ export class UnderwaterAmbience {
       this.gain = target
       this.bus.gain.setTargetAtTime(target, now, .025)
     }
-    if (!target) { this.last = -1; this.whaleAt = Infinity; this.shrimpAt = 0; return }
+    if (ventProx > 0 || this.ventGain) {
+      if (ventProx > 0) {
+        this.ensureVentBed()
+        this.ventQuietAt = NaN
+      }
+      const ventTarget = ventProx * 0.18
+      if (Math.abs(ventTarget - this.lastVent) > 1e-4) {
+        this.lastVent = ventTarget
+        this.ventGain!.gain.setTargetAtTime(ventTarget, now, .16)
+        this.ventFilter!.frequency.setTargetAtTime(88 + ventProx * 68, now, .22)
+      }
+      if (ventProx === 0 && this.ventSource) {
+        if (Number.isNaN(this.ventQuietAt)) this.ventQuietAt = now
+        else if (now - this.ventQuietAt >= 1.0) this.teardownVentBed()
+      }
+    }
+    if (seaCave > 0 || this.caveGain) {
+      if (seaCave > 0) {
+        this.ensureCaveBed()
+        this.caveQuietAt = NaN
+      }
+      const caveTarget = seaCave * 0.11
+      if (Math.abs(caveTarget - this.lastCave) > 1e-4) {
+        this.lastCave = caveTarget
+        this.caveGain!.gain.setTargetAtTime(caveTarget, now, .22)
+        this.caveFilter!.frequency.setTargetAtTime(125 - seaCave * 32, now, .25)
+      }
+      if (seaCave === 0 && this.caveSource) {
+        if (Number.isNaN(this.caveQuietAt)) this.caveQuietAt = now
+        else if (now - this.caveQuietAt >= 1.2) this.teardownCaveBed()
+      }
+    }
+    if (!target) { this.last = -1; this.whaleAt = Infinity; this.shrimpAt = 0; this.bubbleAt = 0; this.shimmerAt = 0; return }
     if (this.last >= 0 && now - this.last < .08) return
-    const descent = this.last < 0 ? 0 : (depth - this.depth) / (now - this.last)
-    const layer = underwaterLayers(depth, clearance, descent, true, this.layerScratch)
-    this.depth = depth
+    const descent = this.last < 0 ? 0 : (safeDepth - this.depth) / (now - this.last)
+    const layer = underwaterLayers(safeDepth, safeClearance, descent, true, this.layerScratch, extras?.marine === true)
+    this.depth = safeDepth
     this.last = now
     if (layer.shrimp && now >= this.shrimpAt) {
       this.note('shrimp', 1800 + this.random() * 2400, .012, .12 * layer.shrimp, now)
@@ -74,9 +203,24 @@ export class UnderwaterAmbience {
       this.note('creak', 94 + this.random() * 170, .12 + this.random() * .44, .055 * layer.creak, now)
       this.creakAt = now + 1.8 + this.random() * 5
     }
+    // Hydrothermal vent rising bubble-pop grain stream (#694), scheduled on context time.
+    if (ventProx > 0.04 && now >= this.bubbleAt) {
+      const f0 = 165 + this.random() * 320
+      const dur = 0.032 + this.random() * 0.045
+      this.note('bubble', f0, dur, (0.04 + 0.095 * ventProx) * (0.7 + 0.3 * this.random()), now)
+      const rr = this.random()
+      this.bubbleAt = now + (0.055 + rr * rr * 0.24) / Math.max(0.22, ventProx)
+    }
+    // Underwater sea-cave delicate crystal shimmer harmonics (#694).
+    if (seaCave > 0.15 && now >= this.shimmerAt) {
+      const idx = Math.floor(this.random() * CRYSTAL_FREQS.length)
+      const hz = CRYSTAL_FREQS[idx] * (0.992 + this.random() * 0.016)
+      this.note('crystal', hz, 1.6 + this.random() * 1.1, 0.03 * seaCave, now)
+      this.shimmerAt = now + (2.2 + this.random() * 3.8) / Math.max(0.35, seaCave)
+    }
   }
 
-  private note(kind: 'shrimp' | 'whale' | 'creak', hz: number, duration: number, gain: number, t: number) {
+  private note(kind: 'shrimp' | 'whale' | 'creak' | 'bubble' | 'crystal', hz: number, duration: number, gain: number, t: number) {
     const ctx = this.ctx
     const filter = ctx.createBiquadFilter(), envelope = ctx.createGain()
     let source: AudioScheduledSourceNode
@@ -84,6 +228,18 @@ export class UnderwaterAmbience {
       const click = ctx.createBufferSource()
       click.buffer = this.noise
       source = click
+    } else if (kind === 'bubble') {
+      const voice = ctx.createOscillator()
+      voice.type = 'sine'
+      voice.frequency.setValueAtTime(hz, t)
+      voice.frequency.exponentialRampToValueAtTime(hz * (1.8 + this.random() * 0.55), t + duration)
+      source = voice
+    } else if (kind === 'crystal') {
+      const voice = ctx.createOscillator()
+      voice.type = 'sine'
+      voice.frequency.setValueAtTime(hz, t)
+      voice.frequency.exponentialRampToValueAtTime(hz * 1.004, t + duration)
+      source = voice
     } else {
       const voice = ctx.createOscillator()
       voice.type = kind === 'whale' ? 'triangle' : 'sawtooth'
@@ -94,23 +250,34 @@ export class UnderwaterAmbience {
     }
     source.connect(filter)
     filter.type = 'bandpass'
-    filter.frequency.setValueAtTime(kind === 'shrimp' ? hz : hz * 3, t)
-    filter.frequency.exponentialRampToValueAtTime(hz * 1.7, t + duration)
-    filter.Q.value = kind === 'creak' ? 4 : .75
+    if (kind === 'bubble') {
+      filter.frequency.setValueAtTime(clampAudioHz(ctx, hz * 1.15, 1), t)
+      filter.frequency.exponentialRampToValueAtTime(clampAudioHz(ctx, hz * 2.2, 1), t + duration)
+      filter.Q.value = 3.0
+    } else if (kind === 'crystal') {
+      filter.frequency.setValueAtTime(clampAudioHz(ctx, hz, 1), t)
+      filter.Q.value = 4.5
+    } else {
+      filter.frequency.setValueAtTime(clampAudioHz(ctx, kind === 'shrimp' ? hz : hz * 3, 1), t)
+      filter.frequency.exponentialRampToValueAtTime(clampAudioHz(ctx, hz * 1.7, 1), t + duration)
+      filter.Q.value = kind === 'creak' ? 4 : .75
+    }
     filter.connect(envelope).connect(this.bus)
     let tail = 0
     let delay: DelayNode | null = null
     let feedback: GainNode | null = null
-    if (kind === 'whale') {
+    if (kind === 'whale' || kind === 'crystal') {
       delay = ctx.createDelay(); feedback = ctx.createGain()
-      delay.delayTime.value = .37
-      feedback.gain.value = .35
+      delay.delayTime.value = kind === 'whale' ? .37 : .29
+      feedback.gain.value = kind === 'whale' ? .35 : .42
       envelope.connect(delay).connect(feedback).connect(delay)
       feedback.connect(this.bus)
-      tail = 2.6
+      tail = kind === 'whale' ? 2.6 : 1.4
     }
     envelope.gain.setValueAtTime(0, t)
-    envelope.gain.linearRampToValueAtTime(gain, t + duration * .17)
+    const attack = kind === 'crystal' ? duration * .24 : duration * .17
+    const peakGain = Math.max(1e-5, Number.isFinite(gain) ? gain : 0)
+    envelope.gain.linearRampToValueAtTime(peakGain, t + attack)
     envelope.gain.exponentialRampToValueAtTime(.000001, t + duration)
     envelope.gain.linearRampToValueAtTime(0, t + duration + .002)
     const cleanup = () => {
@@ -129,7 +296,14 @@ export class UnderwaterAmbience {
   }
 
   dispose() {
-    for (const [source, cleanup] of this.voices) { source.stop(); cleanup() }
+    if (this.disposed) return
+    this.disposed = true
+    for (const [source, cleanup] of this.voices) {
+      try { source.stop() } catch { /* already stopped */ }
+      cleanup()
+    }
+    this.teardownVentBed()
+    this.teardownCaveBed()
     this.bus.disconnect()
   }
 }

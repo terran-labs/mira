@@ -280,6 +280,7 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
   body.replaceChildren(pinCard, newsletterCard)
 
   const abort = new AbortController()
+  let disposed = false
   let activeTab: PwaGuideTab | null = null
   let statusText = ''
   let qrOpened = false
@@ -288,6 +289,7 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
   const labelTimers = new Map<HTMLElement, number>()
 
   const flashLabel = (button: HTMLButtonElement, message: string, fallbackLabel: string) => {
+    if (disposed || button.isConnected === false) return
     const word = button.querySelector('span')
     if (!word) return
     word.textContent = message
@@ -295,7 +297,7 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
     if (prev) clearTimeout(prev)
     const id = Number(setTimeout(() => {
       labelTimers.delete(button)
-      word.textContent = fallbackLabel
+      if (!disposed) word.textContent = fallbackLabel
     }, 2000))
     labelTimers.set(button, id)
   }
@@ -303,6 +305,7 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
   const wireCopyButton = (button: HTMLButtonElement, url: string, copiedLabel: string, defaultLabel: string) => {
     button.addEventListener('click', async () => {
       const ok = await copyUrl(url)
+      if (disposed) return
       flashLabel(button, ok ? copiedLabel : 'Copy unavailable', defaultLabel)
     }, { signal: abort.signal })
   }
@@ -316,13 +319,16 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
             text: 'Drive, fly, and explore alien worlds together in your browser.',
             url,
           })
+          if (disposed) return
           flashLabel(button, 'Shared', 'Share Mira')
           return
         } catch (error) {
+          if (disposed) return
           if (error instanceof Error && error.name === 'AbortError') return
         }
       }
       const ok = await copyUrl(url)
+      if (disposed) return
       flashLabel(button, ok ? 'Link copied' : 'Copy unavailable', 'Share Mira')
     }, { signal: abort.signal })
   }
@@ -403,12 +409,16 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
       const hint = document.createElement('p')
       hint.className = 'keep-qr-hint'
       hint.textContent = 'Pin on your phone in 10 seconds: scan with your camera'
-      const svg = qrSvg(appUrl)
-      svg.setAttribute('aria-label', 'Scan to open Mira on your phone')
       const cap = document.createElement('span')
       cap.className = 'keep-qr-caption'
       cap.textContent = appUrl
-      qrWrap.append(hint, svg, cap)
+      try {
+        const svg = qrSvg(appUrl)
+        svg.setAttribute('aria-label', 'Scan to open Mira on your phone')
+        qrWrap.append(hint, svg, cap)
+      } catch {
+        qrWrap.append(hint, cap)
+      }
     }
     if (qrOpened) ensureQr()
     qrFold.addEventListener('toggle', () => {
@@ -423,6 +433,13 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
   }
 
   const buildPinCard = () => {
+    if (disposed) return
+    for (const [btn, timer] of labelTimers) {
+      if (pinCard.contains(btn) || btn.isConnected === false) {
+        clearTimeout(timer)
+        labelTimers.delete(btn)
+      }
+    }
     const snap = controller.snapshot()
     const detected = defaultGuideTab(snap.platform)
     if (!activeTab) activeTab = detected
@@ -489,10 +506,17 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
       statusEl.setAttribute('aria-live', 'polite')
       statusEl.textContent = statusText
       installBtn.addEventListener('click', async () => {
+        if (disposed) return
         installBtn.disabled = true
         statusText = 'Opening install prompt...'
         statusEl.textContent = statusText
-        const outcome = await controller.prompt()
+        let outcome: 'accepted' | 'dismissed' | 'unavailable' = 'unavailable'
+        try {
+          outcome = await controller.prompt()
+        } catch {
+          outcome = 'unavailable'
+        }
+        if (disposed) return
         installBtn.disabled = false
         statusText = outcome === 'accepted' ? 'Pinned on this device.' : ''
         buildPinCard()
@@ -520,6 +544,8 @@ export function mountKeep(body: HTMLElement, controller: PwaInstallController = 
   return {
     refresh: () => buildPinCard(),
     dispose: () => {
+      if (disposed) return
+      disposed = true
       for (const timer of labelTimers.values()) clearTimeout(timer)
       labelTimers.clear()
       unsub()

@@ -19,6 +19,8 @@ export interface GalacticSkyInputs {
   exposure: Node<'float'>
   /** Optional compile-time Milky Way look (0 = legacy band, 1 = organic band). Omitted builds both dynamically. */
   milkyWayLookMode?: 0 | 1
+  /** When true (Mobile Minimal..High), trims the 3rd sub-pixel dust octave in organicBand while preserving brightness. */
+  leanMobile?: boolean
 }
 
 type RGB = readonly [number, number, number]
@@ -359,7 +361,7 @@ const organicControls = () => organic ??= {
 }
 
 /** The organic band in the shader, as `organicBandSample` and `organicBandRGB`. Returns (rgb, star mask). */
-function organicBand(d: V, clarity: N): Node<'vec4'> {
+function organicBand(d: V, clarity: N, leanMobile = false): Node<'vec4'> {
   const u = organicControls()
   return Fn(() => {
     const out = vec4(0).toVar()
@@ -368,20 +370,22 @@ function organicBand(d: V, clarity: N): Node<'vec4'> {
     const lum = halo.mul(u.glow).toVar(), mask = float(0).toVar(), warmth = float(0).toVar()
     If(abs(lat0).lessThan(ORGANIC_LIMIT), () => {
       const n = (sc: number, ph: number) => noise3(d.mul(sc).add(vec3(ph, -ph, 2 * ph))).toVar()
-      const fbm3 = (sc: number, ph: number) => n(sc, ph).mul(.55).add(n(sc * 2.03, ph + 1).mul(.3)).add(n(sc * 4.1, ph + 2).mul(.15))
+      const fbm = (sc: number, ph: number) => leanMobile
+        ? n(sc, ph).mul(0.647).add(n(sc * 2.03, ph + 1).mul(0.353))
+        : n(sc, ph).mul(.55).add(n(sc * 2.03, ph + 1).mul(.3)).add(n(sc * 4.1, ph + 2).mul(.15))
       const w1 = n(1.3, 3), w2 = n(2.6, 5), r1 = n(1.9, 29), r2 = n(3.4, 37)
       const spine = u.wander.mul(.25).mul(w1.sub(.5).add(w2.sub(.5).mul(.5)))
       const lat = lat0.sub(spine).toVar()
       const sigma = u.width.mul(.15).mul(w2.mul(.55).add(.75)).toVar()
       const edge = float(1).sub(smoothstep(.4, ORGANIC_LIMIT, abs(lat0)))
       const core = exp(lat.mul(lat).div(sigma.mul(sigma).mul(-2))).mul(edge).toVar()
-      // Skip 3-octave mottle and dust lane FBM evaluations when core is zero on the outer band wings.
+      // Skip mottle and dust lane FBM evaluations when core is zero on the outer band wings.
       const mottle = float(0).toVar()
       const lanes = float(0).toVar()
       If(core.greaterThan(0.001), () => {
-        mottle.assign(smoothstep(.28, .8, fbm3(4.5, 17)))
+        mottle.assign(smoothstep(.28, .8, fbm(4.5, 17)))
         If(u.dust.greaterThan(0.001), () => {
-          lanes.assign(smoothstep(.56, .8, fbm3(9, 41)))
+          lanes.assign(smoothstep(.56, .8, fbm(9, 41)))
         })
       })
       const riftWidth = r2.mul(.035).add(.02)
@@ -412,7 +416,7 @@ export function galacticSkyNode(i: GalacticSkyInputs): V {
     if (includeOrganic) {
       const cond = i.milkyWayLookMode === 1 ? i.milkyWay.greaterThan(0) : i.milkyWay.greaterThan(0).and(look.greaterThan(.5))
       If(cond, () => {
-        const band = organicBand(i.skyDir, clarity).toVar()
+        const band = organicBand(i.skyDir, clarity, Boolean(i.leanMobile)).toVar()
         light.addAssign(band.xyz.mul(i.milkyWay))
         mask.assign(band.w)
         If(mask.greaterThan(.05).and(clarity.greaterThan(.2)), () => {

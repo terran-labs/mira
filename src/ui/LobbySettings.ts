@@ -31,7 +31,8 @@ import { params, type LobbySettingsGroup } from '../../shared/params'
 import type { QualitySource } from '../core/quality'
 import { createFrozenResourceResolver } from '../core/frozenResources'
 import { Inspector } from './inspector/Inspector'
-import type { PropertyDef } from './inspector/model'
+import { describe, type PropertyDef } from './inspector/model'
+import type { SpotlightResult } from './galaxy/LobbySpotlight'
 import { PerformancePanel } from './PerformancePanel'
 import { playWithMe } from '../bots/play/PlayDirector'
 import { SOUND_STARTED, soundWaiting } from '../audio/unlock'
@@ -41,6 +42,8 @@ import { channel, type Channel } from '../core/channel'
 import { communityNav } from './communityLinks'
 import { PLACEMENTS, placementOf } from './brand/wordmarkScene'
 import { introMode } from './galaxy/opening'
+import { bindMuteButton } from './muteToggle'
+import { SEARCH_ARIA_SHORTCUTS, SEARCH_SHORTCUTS_TEXT } from './searchShortcut'
 
 const SCENE_GROUPS = ['Sun', 'Planets', 'Orbits', 'Camera', 'Mira name', 'Opening', 'Lobby music'] as const satisfies readonly LobbySettingsGroup[]
 
@@ -95,6 +98,8 @@ export function gearPath(teeth = 8, outer = 10.5, inner = 8, hub = 3.4): string 
 export const WELCOME_ICON = 'M12 6.6C10 5.3 7 4.9 3.6 5.3V18.4C7 18 10 18.4 12 19.7C14 18.4 17 18 20.4 18.4V5.3C17 4.9 14 5.3 12 6.6ZM12 6.6V19.7'
 /** Keep Mira: an outline heart for pinning the app and joining the newsletter. */
 export const HEART_ICON = 'M12 20.3C11.6 20.3 4 15.1 4 9.2C4 6.5 6.1 4.5 8.6 4.5C10.2 4.5 11.4 5.3 12 6.5C12.6 5.3 13.8 4.5 15.4 4.5C17.9 4.5 20 6.5 20 9.2C20 15.1 12.4 20.3 12 20.3Z'
+export { SPEAKER_ICON, SPEAKER_MUTED_ICON, muteButtonState } from './muteToggle'
+
 /**
  * One of the lobby's three buttons: a small icon at its left edge and its word, in the game's
  * one glass button style (.liquid-glass, glass.css). Its layout is lobby-settings.css.
@@ -118,6 +123,8 @@ export interface LobbySettingsOptions {
   build?: string
   /** A click cue. */
   cue?(): void
+  /** The compact menu takes over the same space as the biome banner. */
+  menuOpening?(): void
   /** Called as the card opens: the shell closes any lobby sheet. */
   opening?(): void
   /** Called right before the Dimensional portal modal opens so open lobby UI closes cleanly. */
@@ -138,9 +145,14 @@ export interface LobbySettingsOptions {
 const CARD_HIDDEN_TO_SHOWN: Keyframe[] = [{ opacity: 0, transform: 'scale(.9)' }, { opacity: 1, transform: 'none' }]
 const CARD_SHOWN_TO_HIDDEN: Keyframe[] = [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.9)' }]
 
+const COMPACT_LANDSCAPE = '(orientation: landscape) and (max-height: 480px) and (max-width: 900px), ' +
+  '(orientation: landscape) and (max-height: 480px) and (max-width: 1024px) and (pointer: coarse)'
+
 export class LobbySettings {
   /** Settings, Welcome and Updates, for the lobby to place in its lower right. */
   readonly dock = document.createElement('div')
+  readonly menuPanel = document.createElement('div')
+  private readonly menu = document.createElement('button')
   private readonly foot = document.createElement('button')
   readonly gear = document.createElement('button')
   /** The version's own corner, the lower left, for the lobby to place beside the dock. */
@@ -154,6 +166,13 @@ export class LobbySettings {
   readonly about = document.createElement('button')
   /** Keep Mira, under Welcome. The shell wires its click to the install and newsletter sheet. */
   readonly keep = document.createElement('button')
+  /**
+   * Mute, above Settings (the owner, 15 December 2026, #739): a round ghost button with a speaker,
+   * no background. It drives the one mute setting (audio.muted), which also survives a reload.
+   * Hidden, keeping its place, while Settings is open (lobby-settings.css), so nothing moves.
+   */
+  readonly mute = document.createElement('button')
+  readonly search = document.createElement('button')
   /** Holds the panel and its tooltip; attached to the page only while open. */
   private readonly host = document.createElement('div')
   private readonly inspector: Inspector
@@ -168,8 +187,11 @@ export class LobbySettings {
   private roomCard?: HTMLElement
   private readonly replay = document.createElement('button')
   private readonly closeBtn: HTMLButtonElement
+  private spotlightSettingsCount = -1
   private readonly glassParam = params.get('hud.glass')
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  private readonly compactMenu = matchMedia(`(max-width: 640px), ${COMPACT_LANDSCAPE}`)
+  private readonly compactLinks = matchMedia(`(max-width: 540px), ${COMPACT_LANDSCAPE}`)
 
   constructor(private readonly parent: HTMLElement, private readonly options: LobbySettingsOptions = {}) {
     const signal = this.abort.signal
@@ -185,9 +207,74 @@ export class LobbySettings {
     this.gear.setAttribute('aria-expanded', 'false'); this.gear.setAttribute('aria-controls', 'lobby-settings')
     this.version.type = 'button'; this.version.className = 'lobby-version'; this.version.dataset.lobbyVersion = ''
     this.version.textContent = label; this.version.title = `Version ${label}: what is new`; this.version.setAttribute('aria-label', `Version ${label}, open Updates`); this.version.setAttribute('aria-haspopup', 'dialog')
-    this.dock.append(this.gear, this.about, this.keep)
-    // The version and community links share the lower-left dock.
-    this.versionDock.className = 'lobby-version-dock'; this.versionDock.append(communityNav(this.version))
+    this.menu.type = 'button'
+    this.menu.className = 'lobby-control lobby-menu-button liquid-glass'
+    this.menu.textContent = 'Menu'
+    this.menu.setAttribute('aria-expanded', 'false')
+    this.menu.setAttribute('aria-controls', 'lobby-menu-panel')
+    this.menuPanel.id = 'lobby-menu-panel'
+    this.menuPanel.className = 'lobby-menu-panel modal-card liquid-glass'
+    this.menuPanel.hidden = true
+    // The shared mute toggle (muteToggle.ts): its tooltip says what a press does. The click cue
+    // sounds only when sound is coming back on.
+    this.mute.className = 'lobby-mute'
+    bindMuteButton(this.mute, signal, 'lobby-mute-icon', () => options.cue?.())
+    this.search.type = 'button'; this.search.className = 'lobby-search'
+    // Its tooltip names the shortcut that opens it from anywhere (searchShortcut.ts).
+    this.search.dataset.tip = `Search Mira (${SEARCH_SHORTCUTS_TEXT})`
+    this.search.setAttribute('aria-label', 'Search Mira')
+    this.search.setAttribute('aria-keyshortcuts', SEARCH_ARIA_SHORTCUTS)
+    this.search.setAttribute('aria-haspopup', 'dialog')
+    this.search.setAttribute('aria-controls', 'lobby-spotlight')
+    this.search.innerHTML = '<svg class="lobby-mute-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 16l4.5 4.5 M17.5 10.75a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 0 1 13.5 0Z"/></svg>'
+    const quick = document.createElement('div')
+    quick.className = 'lobby-quick-controls'
+    quick.append(this.search, this.mute)
+    this.dock.append(quick, this.menu, this.menuPanel)
+
+    const nav = communityNav(this.version)
+    this.versionDock.className = 'lobby-version-dock'
+    const menuLinks = document.createElement('div')
+    menuLinks.className = 'lobby-version-dock lobby-menu-links'
+    const syncFooter = () => {
+      const focused = document.activeElement
+      this.closeMenu()
+      const host = this.compactMenu.matches ? this.menuPanel : this.dock
+      host.append(this.gear, this.about, this.keep)
+      if (this.compactLinks.matches) {
+        this.menuPanel.append(menuLinks)
+        menuLinks.append(nav)
+      } else {
+        this.versionDock.append(nav)
+        menuLinks.remove()
+      }
+      if (focused instanceof HTMLElement && (this.dock.contains(focused) || this.versionDock.contains(focused))) {
+        const target = focused === this.menu && !this.compactMenu.matches ? this.gear : this.footerOpener(focused)
+        target.focus({ preventScroll: true })
+      }
+    }
+    syncFooter()
+    this.compactMenu.addEventListener('change', syncFooter, { signal })
+    this.compactLinks.addEventListener('change', syncFooter, { signal })
+    this.menu.addEventListener('click', () => {
+      if (!this.menuPanel.hidden) { this.closeMenu(); return }
+      options.menuOpening?.()
+      this.menuPanel.hidden = false
+      this.menu.setAttribute('aria-expanded', 'true')
+    }, { signal })
+    this.menuPanel.addEventListener('click', event => {
+      if (event.target instanceof Element && event.target.closest('a')) this.closeMenu(true)
+    }, { signal })
+    const dismissMenu = (event: Event) => {
+      if (event.target instanceof Node && !this.dock.contains(event.target)) this.closeMenu()
+    }
+    window.addEventListener('pointerdown', dismissMenu, { capture: true, signal })
+    window.addEventListener('focusin', dismissMenu, { signal })
+    window.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || this.menuPanel.hidden) return
+      event.preventDefault(); event.stopImmediatePropagation()
+      this.closeMenu(true)
+    }, { capture: true, signal })
 
     this.host.className = 'lobby-settings-host'
     // One section open at a time, and the card scrolls inside: on a short screen Graphics alone
@@ -195,7 +282,7 @@ export class LobbySettings {
     this.inspector = new Inspector(this.host, { summary: () => '', vehicles: () => ({ options: [], current: '' }), onVehicle() {}, sections: [], percent: isVolume, oneOpen: () => true, deferBuild: true })
     const panel = this.inspector.element
     // One card, one glass surface: the class is on the card and on nothing inside it.
-    panel.classList.add('lobby-settings', 'liquid-glass'); panel.id = 'lobby-settings'
+    panel.classList.add('lobby-settings', 'liquid-glass'); panel.id = 'lobby-settings'; panel.tabIndex = -1
     panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true'); panel.setAttribute('aria-label', 'Settings')
     const head = document.createElement('header'); head.className = 'lobby-settings-head'; head.dataset.scrollHeaderRule = ''
     head.innerHTML = `<h2>Settings</h2><button type="button" class="lobby-settings-close lobby-close card-close" aria-label="Close" data-tip="Close">${CARD_CLOSE}</button>`
@@ -380,7 +467,59 @@ export class LobbySettings {
     this.replay.disabled = this.reducedMotion.matches || introMode.value < 0.5 || !this.options.canReplayOpening?.()
   }
 
+  spotlightSettings(): SpotlightResult[] {
+    // The inspector owns the definitions and labels. Build its detached rows once at search
+    // entry. Collect only the live controls available for this world and glass style.
+    if (this.spotlightSettingsCount !== params.count) {
+      this.inspector.rebuild()
+      this.spotlightSettingsCount = params.count
+    }
+    const panel = this.inspector.element
+    const settings: SpotlightResult[] = []
+    const add = (control: HTMLElement | null, id: string, label: string, detail: string, keywords?: string) => {
+      if (!control || control.hidden || control.closest('.is-absent, .lobby-liquid-wrap:is([hidden], [inert])')) return
+      settings.push({ id, kind: 'setting', label, detail, keywords, control,
+        activate: () => {
+          const focusable = 'input:enabled, select:enabled, button:enabled'
+          const target = control.matches(focusable) ? control : control.querySelector<HTMLElement>(focusable)
+          target?.focus({ preventScroll: true })
+        },
+      })
+    }
+    // Borrow the real inputs from the detached panel, including its quality controller,
+    // conversion rules, room permissions and reset buttons.
+    add(this.nameInput, 'player-name', 'Player Name', 'Settings', 'rename identity')
+    add(panel.querySelector('.wi-level-select'), 'quality', 'Quality level', 'Graphics')
+    add(panel.querySelector('.wi-framecap-select'), 'frame-cap', 'Frame rate cap', 'Graphics', 'fps')
+    add(panel.querySelector('.wi-resolution'), 'resolution', 'Render resolution', 'Graphics')
+    if (this.options.inRoom?.()) add(panel.querySelector('.host-lock'), 'host-lock', 'Lock shared sliders', 'Room')
+    for (const row of panel.querySelectorAll<HTMLElement>('.wi-row[data-id]')) {
+      const id = row.dataset.id!, def = params.get(id)?.def
+      const label = row.querySelector('.wi-label')?.textContent?.trim() || def?.label
+      const detail = row.closest('[data-section]')?.querySelector('h3')?.textContent?.trim() || 'Settings'
+      if (label && def && !def.hidden) add(row, id, label, detail,
+        `${def.group} ${def.lobbyGroup ?? ''} ${describe(def as PropertyDef)}`)
+    }
+    return settings
+  }
+
+  syncSearchControls(): void {
+    this.performance.flush()
+    this.inspector.refreshResets()
+  }
+
   get isOpen(): boolean { return this.shown }
+
+  closeMenu(returnFocus = false): void {
+    if (this.menuPanel.hidden) return
+    this.menuPanel.hidden = true
+    this.menu.setAttribute('aria-expanded', 'false')
+    if (returnFocus) this.menu.focus({ preventScroll: true })
+  }
+
+  footerOpener(target: HTMLElement): HTMLElement {
+    return this.menuPanel.contains(target) ? this.menu : target
+  }
 
   /** The Liquid glass fold's frame: it opens out under Style and Tint at Liquid (lobby-settings.css). */
   private readonly liquid = document.createElement('div')
@@ -415,7 +554,7 @@ export class LobbySettings {
 
   /** Where Settings stands, for the card's foot to sit on it (lobby-settings.css). */
   private anchor(): void {
-    const r = this.gear.getBoundingClientRect(), root = document.documentElement, s = this.inspector.element.style
+    const r = this.footerOpener(this.gear).getBoundingClientRect(), root = document.documentElement, s = this.inspector.element.style
     s.setProperty('--gear-bottom', `${root.clientHeight - r.bottom}px`); s.setProperty('--gear-right', `${root.clientWidth - r.right}px`)
     s.setProperty('--gear-width', `${r.width}px`); s.setProperty('--gear-height', `${r.height}px`)
   }
@@ -427,6 +566,7 @@ export class LobbySettings {
 
   open(): void {
     if (this.shown) return
+    this.closeMenu()
     this.shown = true; this.closing?.cancel(); this.closing = undefined
     this.options.cue?.(); this.options.opening?.()
     const group = (this.options.gameInspector?.() ?? this.parent).querySelector<HTMLElement>('.world-inspector:not(.lobby-settings) .wi-group[data-group="Glass"]')
@@ -451,7 +591,7 @@ export class LobbySettings {
     if (!this.reducedMotion.matches) {
       this.inspector.element.animate(CARD_HIDDEN_TO_SHOWN, { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' }).finished.then(under, () => {})
     } else under()
-    this.closeBtn.focus({ preventScroll: true })
+    this.inspector.element.focus?.({ preventScroll: true })
   }
 
   /** `returnFocus` false: something else is taking over (a sheet or modal opening) and owns focus. */
@@ -462,7 +602,7 @@ export class LobbySettings {
     this.inspector.hideTooltip()
     // The button is back under the card at once; the card shrinks and fades into it.
     this.gear.setAttribute('aria-expanded', 'false'); this.gear.classList.remove('is-current', 'is-under-card'); this.dock.classList.remove('is-open')
-    if (returnFocus) this.gear.focus({ preventScroll: true })
+    if (returnFocus) this.footerOpener(this.gear).focus({ preventScroll: true })
     const detach = () => { if (!this.shown) this.detach() }
     if (immediate || this.reducedMotion.matches) { detach(); return }
     // fill 'forwards': the shader's clock finishes the animation itself, and without a fill the
@@ -493,5 +633,9 @@ export class LobbySettings {
     }
   }
 
-  dispose(): void { this.abort.abort(); this.performance.dispose(); this.inspector.dispose(); this.detach(); this.dock.remove() }
+  dispose(): void {
+    clearTimeout(this.liquidGone); this.liquidGone = 0
+    this.closing?.cancel(); this.closing = undefined
+    this.abort.abort(); this.performance.dispose(); this.inspector.dispose(); this.detach(); this.dock.remove()
+  }
 }

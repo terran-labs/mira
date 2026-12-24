@@ -1,17 +1,34 @@
 import * as T from 'three/webgpu'
 import {
-  Fn, If, dot, exp, float, getDistanceAttenuation, inverseSqrt, lightTargetDirection, max, mix,
+  Fn, If, diffuseColor, dot, exp, float, getDistanceAttenuation, inverseSqrt, lightTargetDirection, max, mix,
   positionWorld, renderGroup, smoothstep, uniform, vec3, vec4,
 } from 'three/tsl'
+import { LAMP_DARK_GAIN_MAX, headlightDarkGround } from './lampDarkGround'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { waterSight } from '../../world/water/sight'
+import { RIDE_HULL_LAYER } from './rideOverlayState'
 
 /** Forward optics on the player's existing spots. No extra light, shadow map or render pass. */
 export class HeadlightSpot extends T.SpotLight {
   readonly waterRange = new T.Vector3(1, 0, 1) // range multiplier, source water level, wet source gain
+  constructor(
+    color?: T.ColorRepresentation,
+    intensity?: number,
+    distance?: number,
+    angle?: number,
+    penumbra?: number,
+    decay?: number,
+  ) {
+    super(color, intensity, distance, angle, penumbra, decay)
+    // Keep the isolated Ride hull overlay's lightsNode identical to scenePass so opaque hulls
+    // reuse scenePass's compiled WebGPU PBR pipelines with zero recompiles (#782).
+    this.layers.enable(RIDE_HULL_LAYER)
+  }
 }
 
 const extinction = uniform(0).setGroup(renderGroup).onRenderUpdate(() => waterSight.extinction)
+/** light.headlightDarkGround, the least reflectance the lamps see (#715). */
+const leastReflectance = uniform(headlightDarkGround.value).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, headlightDarkGround.value))
 
 /** Keep the first few metres at the original power. Farther out, a grazing bed loses
  * one power of distance to the lamp and another to the angle of incidence. */
@@ -98,7 +115,11 @@ class HeadlightSpotNode extends T.SpotLightNode {
       })
       return out
     })().toVar()
-    return { lightColor: packed.xyz, lightDirection: lightVector.mul(packed.w) }
+    // Headlights light dark ground (#715): the lamps see every surface as reflecting at least
+    // light.headlightDarkGround, so basalt and black glass return a visible pool (lampDarkGround.ts).
+    const albedo = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)).max(1e-4)
+    const darkGain = leastReflectance.div(albedo).clamp(1, LAMP_DARK_GAIN_MAX)
+    return { lightColor: packed.xyz.mul(darkGain), lightDirection: lightVector.mul(packed.w) }
   }
 }
 

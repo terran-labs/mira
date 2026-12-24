@@ -26,7 +26,9 @@
  * against the sun and worlds by its real depth, then drifts back to its place.
  */
 import { defineParam } from '../../../shared/params'
-import { FIELD_GLSL } from './wordmarkField'
+import { ORIGINAL_HOLOGRAM, hologramCoverage, hologramFront } from './hologramReveal'
+import { HOLOGRAM_CLEAR as MARK_PLANE_DISSOLVE_CLEAR, HOLOGRAM_TOP as MARK_PLANE_DISSOLVE_TOP } from './hologramReveal'
+import { FIELD_BOUNDS, FIELD_GLSL } from './wordmarkField'
 import { wordmarkContours } from './wordmarkMesh'
 
 export const wordmarkPlacement = defineParam({
@@ -64,7 +66,7 @@ export type Vec3 = [number, number, number]
 export interface View { eye: Vec3; forward: Vec3; right: Vec3; up: Vec3; tan: number }
 /** A box on screen in the galaxy shader's q units (-1 to 1 on the short side, y up). */
 export interface ScreenBox { x: number; y: number; /** q units per wordmark unit (the box height). */ unit: number }
-export interface Placement { centre: Vec3; right: Vec3; up: Vec3; /** Distance from the sun to the centre. */ sunDistance: number; shape: Shape }
+export interface Placement { centre: Vec3; right: Vec3; up: Vec3; /** Distance from the sun to the centre. */ sunDistance: number; shape: Shape; pitch?: number }
 
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 const add = (a: Vec3, b: Vec3, k = 1): Vec3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
@@ -114,8 +116,22 @@ export const wordmarkCurvature = defineParam({ id: 'lobby.logo.curvature', lobby
 export const logoSpring = defineParam({ id: 'lobby.logo.spring', lobbyGroup: 'Mira name', label: 'Name follow: spring stiffness (radians per second)', group: 'Lobby logo', scope: 'client', default: 6, min: 1.5, max: 25, step: 0.5 })
 export const logoDamping = defineParam({ id: 'lobby.logo.damping', lobbyGroup: 'Mira name', label: 'Name follow: damping ratio (1 settles without bouncing past)', group: 'Lobby logo', scope: 'client', default: 1, min: 0.5, max: 1.5, step: 0.01 })
 export const logoLag = defineParam({ id: 'lobby.logo.lag', lobbyGroup: 'Mira name', label: 'Name follow: most it trails a turn (radians, soft)', group: 'Lobby logo', scope: 'client', default: 0.66, min: 0.05, max: 1, step: 0.01 })
-/** Camera height span (±sin of tilt around y = 0) over which the holographic dissolve wipes the name right as the letters cross the galactic plane. */
-export const logoPlaneFade = defineParam({ id: 'lobby.logo.planeFade', lobbyGroup: 'Mira name', label: 'Name holographic dissolve: span around galactic plane', group: 'Lobby logo', scope: 'client', default: 0.025, min: 0.01, max: 0.25, step: 0.005 })
+/**
+ * How far below the galactic plane the name is gone, as the sine of the camera's tilt (#747, #780:
+ * the raised lobby name dissolves gradually through the galactic plane on the wide original
+ * hologram). 0.12 is about 6.9 degrees under it, symmetric with logoPlaneFadeTop (7 degrees) so
+ * the dissolve centres right on the galactic plane (0 degrees).
+ */
+export const logoPlaneFade = defineParam({ id: 'lobby.logo.planeFade', lobbyGroup: 'Mira name', label: 'Name holographic dissolve: gone below the plane (sine of tilt)', group: 'Lobby logo', scope: 'client', default: 0.12, min: 0.01, max: 0.25, step: 0.005 })
+/**
+ * The camera elevation, in degrees above the galactic plane, at which the name is fully solid
+ * again (#747, the owner, 16 December 2026: it should dissolve only "when I rotate down towards and
+ * below the galactic plane", and stay visible in a flat framed view). Below it the hologram sweeps
+ * out gradually, through the plane, to the planeFade edge under it. 7 keeps the selected world's
+ * view (lobby.select.pitch, 9.2 degrees) and the study panel's Owner target (8.0) whole; it was
+ * 4 on 16 December, which crossed in a quarter of the original's range, and 19 before that.
+ */
+export const logoPlaneFadeTop = defineParam({ id: 'lobby.logo.planeFadeTop', lobbyGroup: 'Mira name', label: 'Name holographic dissolve: fully solid above (degrees)', group: 'Lobby logo', scope: 'client', default: 7, min: 1, max: 30, step: 0.5 })
 
 /**
  * Holographic vertical dissolve progress (1 fully solid -> 0 dissolved invisible) as a direct
@@ -144,10 +160,16 @@ export const MARK_PLANE_FEATHER = 0.015
  *     transition through the glowing holographic frontier and dissolve cleanly to 0 by
  *     MARK_PLANE_DISSOLVE_CLEAR, staying locked 1:1 to the plane as the camera pitches vertically.
  */
-export const MARK_PLANE_DISSOLVE_TOP = 0.015
-export const MARK_PLANE_DISSOLVE_BOT = -0.095
-export const MARK_PLANE_DISSOLVE_NOISE = 0.055
-export const MARK_PLANE_DISSOLVE_CLEAR = -0.14
+export { HOLOGRAM_TOP as MARK_PLANE_DISSOLVE_TOP, HOLOGRAM_BOTTOM as MARK_PLANE_DISSOLVE_BOT,
+  HOLOGRAM_CLEAR as MARK_PLANE_DISSOLVE_CLEAR, HOLOGRAM_GRAIN_DEPTH as MARK_PLANE_DISSOLVE_NOISE } from './hologramReveal'
+/** The raised lobby mark begins dissolving before it reaches the projected orbit plane. */
+export const LOBBY_MARK_PLANE_APPROACH = 0.35
+export const LOBBY_MARK_LIMB_FEATHER = 1.6
+export function lobbyMarkPlaneHeight(height: number): number {
+  return MARK_PLANE_DISSOLVE_CLEAR + height / LOBBY_MARK_PLANE_APPROACH *
+    (MARK_PLANE_DISSOLVE_TOP - MARK_PLANE_DISSOLVE_CLEAR)
+}
+
 
 /**
  * Signed vertical height of 3D world point `at` above the projected horizontal galactic plane
@@ -175,12 +197,7 @@ function hermiteJs(x: number, e0: number, invSpan: number): number {
  * `abovePlane` (wordmark units) above the projected galactic plane line, matching Galaxy.ts GLSL.
  */
 export function planeDissolveAtHeight(abovePlane: number, noise01 = 0.5): number {
-  if (!Number.isFinite(abovePlane)) return 0
-  if (abovePlane >= MARK_PLANE_DISSOLVE_TOP) return 1
-  if (abovePlane <= MARK_PLANE_DISSOLVE_CLEAR) return 0
-  const noiseRamp = hermiteJs(MARK_PLANE_DISSOLVE_TOP - abovePlane, 0, 1 / 0.03)
-  const pDist = abovePlane + (noise01 - 0.5) * MARK_PLANE_DISSOLVE_NOISE * noiseRamp
-  return hermiteJs(pDist, MARK_PLANE_DISSOLVE_BOT, 1 / (MARK_PLANE_DISSOLVE_TOP - MARK_PLANE_DISSOLVE_BOT - 0.005))
+  return hologramCoverage(abovePlane, noise01)
 }
 
 /**
@@ -198,6 +215,75 @@ export function wordmarkVisibleAbovePlane(p: Placement, view: View, sunScreenY =
   return planeHeightAbove(top, view, p.up, sunScreenY) > MARK_PLANE_DISSOLVE_CLEAR
 }
 
+/** Feed the hologram sweep from camera elevation even when the mark stays raised on screen. */
+export function lobbyWordmarkWipe(p: Placement, view: View, sunScreenY: number): number {
+  if (!wordmarkVisibleAbovePlane(p, view, sunScreenY)) return 0
+  const elevation = view.eye[1] / Math.max(1e-6, len3(view.eye))
+  // Solid above logoPlaneFadeTop; sweeps gradually through the plane and clears planeFade under it.
+  // Uses the original blended ease (planeWipeAtHeight) so mid-dissolve does not rush through the letters.
+  const full = Math.sin(logoPlaneFadeTop.value * Math.PI / 180)
+  const clear = -logoPlaneFade.value
+  const raw = (elevation - clear) / (full - clear)
+  if (raw <= 1e-12) return 0
+  if (raw >= 1 - 1e-12) return 1
+  return 0.5 * raw + 0.5 * (raw * raw * (3 - 2 * raw))
+}
+
+export interface WordmarkDisc { x: number; y: number; radius: number }
+export interface WordmarkBox { x: number; y: number; width: number; height: number }
+
+export function wordmarkOverviewAnchor(top: number, sunY: number, discs: readonly WordmarkDisc[], height: number): number {
+  const edge = discs.reduce((highest, disc) => Math.min(highest, disc.y - disc.radius), Infinity)
+  const midpoint = (top + (Number.isFinite(edge) ? edge : sunY)) / 2
+  return Math.max(top + height / 2, midpoint)
+}
+
+export function followWordmarkAnchor(current: number, target: number, elapsed: number, dragging: boolean, reduced: boolean): number {
+  if (dragging) return current
+  if (reduced || Math.abs(target - current) < 0.05) return target
+  return current + (target - current) * (1 - Math.exp(-elapsed / 0.32))
+}
+
+/** The same sweep clears the whole mark as a globe approaches, independent of draw depth. */
+/**
+ * The share of the projected box, from its top, that the plane dissolve can still draw at plane wipe
+ * `planeWipe` (#747, #780). The box spans local y -0.5 to 0.5; at mean grain the wide holographic
+ * dissolve (`uMarkWipe` / ORIGINAL_HOLOGRAM) draws no letterform below `wipeFront + floor` in field
+ * UV, so globes passing under already-dissolved lower letters do not clear the remaining upper mark.
+ */
+export function wordmarkDrawnShare(planeWipe: number): number {
+  const w = Number.isFinite(planeWipe) ? Math.max(0, Math.min(1, planeWipe)) : 1
+  if (w <= 0) return 0
+  if (w >= 1) return 1
+  const { front, floor } = ORIGINAL_HOLOGRAM
+  const wipeFront = front.to + (front.from - front.to) * (1 - w)
+  const lowest = Math.max(-0.5, FIELD_BOUNDS[1] + (wipeFront + floor) * FIELD_BOUNDS[3])
+  return Math.max(0, Math.min(1, 0.5 - lowest))
+}
+
+/**
+ * 1 while every globe keeps clear of the name, easing to 0 as one reaches it. `drawn` is the share
+ * of the box still drawn from its top (wordmarkDrawnShare): a globe under letters the plane has
+ * already dissolved does not take the rest (#747). The falloff stays the full name's, so little
+ * left does not make the cut sharper.
+ */
+export function wordmarkGlobeWipe(mark: WordmarkBox, discs: readonly WordmarkDisc[], drawn = 1): number {
+  if (!(drawn > 0)) return 1
+  const height = mark.height * Math.min(1, drawn)
+  let clearance = Infinity
+  for (const disc of discs) {
+    const dx = Math.max(mark.x - disc.x, 0, disc.x - mark.x - mark.width)
+    const dy = Math.max(mark.y - disc.y, 0, disc.y - mark.y - height)
+    clearance = Math.min(clearance, Math.hypot(dx, dy) - disc.radius)
+  }
+  return hermiteJs(clearance, 0, 1 / Math.max(1, mark.height * 0.45))
+}
+
+/** Local Y of the original plane dissolve's frontier, including the field's outer glow. */
+export function wordmarkDissolveFront(wipe: number): number {
+  return hologramFront(wipe, FIELD_BOUNDS[1], FIELD_BOUNDS[1] + FIELD_BOUNDS[3])
+}
+
 export function planeCutAtHeight(worldY: number, size: number): number {
   if (!Number.isFinite(worldY) || !Number.isFinite(size)) return 0
   const t = Math.max(0, Math.min(1, worldY / Math.max(1e-6, MARK_PLANE_FEATHER * Math.abs(size))))
@@ -207,6 +293,7 @@ export function planeCutAtHeight(worldY: number, size: number): number {
 export const planeCutApplies = (mode: number): boolean => mode >= 4
 
 export function planeWipeAtHeight(eyeY: number, distance: number, halfBand: number): number {
+  if (!Number.isFinite(eyeY) || !Number.isFinite(distance) || !Number.isFinite(halfBand)) return 1
   const h = eyeY / Math.max(1e-6, distance)
   const span = Math.max(1e-4, halfBand)
   const t = Math.max(0, Math.min(1, (h + span) / (2 * span)))
@@ -324,12 +411,105 @@ export function planeSide(view: View): number {
   return x * x * (3 - 2 * x) * 2 - 1
 }
 
+/**
+ * Distance (#747): the mark moves away along the ray from a reference eye through its centre, in
+ * world space, and keeps its physical size, so it really is farther: smaller on screen by about the
+ * depth, behind what now stands in front of it, and still on its anchor as seen from that eye. Its
+ * cylinder grows about the same eye so the letters keep their shape. Depth 1 is the mark unchanged.
+ */
+export function deepenWordmark(p: Placement, eye: Vec3, depth: number): Placement {
+  if (depth === 1) return p
+  const translate = scale(eye, 1 - depth)
+  const centre = add(translate, p.centre, depth)
+  const s = p.shape
+  const shape = s.kind === 0 ? s : {
+    ...s,
+    radius: s.radius * depth,
+    offset: translate[1] + s.offset * depth,
+    axisX: translate[0] + s.axisX * depth,
+    axisZ: translate[2] + s.axisZ * depth,
+  }
+  return { ...p, centre, shape, sunDistance: len3(centre) }
+}
+
+/** Elevation of the camera relative to the mark's horizontal forward normal. */
+export function wordmarkCameraElevation(p: Placement, eye: Vec3): number {
+  const toEye = add(eye, p.centre, -1)
+  const n: Vec3 = [-p.right[2], 0, p.right[0]]
+  return Math.atan2(toEye[1], Math.max(1e-4, dot(toEye, n) / (len3(n) || 1)))
+}
+
+function wordmarkPitchVector(v: Vec3, right: Vec3, pitch: number): Vec3 {
+  const r = scale(right, 1 / len3(right))
+  const c = Math.cos(pitch), s = Math.sin(pitch)
+  const cross: Vec3 = [r[1] * v[2] - r[2] * v[1], r[2] * v[0] - r[0] * v[2], r[0] * v[1] - r[1] * v[0]]
+  return add(add(scale(v, c), cross, s), r, dot(r, v) * (1 - c))
+}
+
+/** Pivot around the horizontal baseline, keeping the mark's world-space center fixed. */
+export function pitchWordmark(p: Placement, pitch: number): Placement {
+  if (Math.abs(pitch) < 1e-6) return p
+  return { ...p, up: wordmarkPitchVector(p.up, p.right, pitch), pitch }
+}
+
 /** The point in space of a wordmark point (wordmark units) on a placement's surface. */
 export function surfacePoint(p: Placement, x: number, y: number): Vec3 {
   const s = p.shape
   if (s.kind === 0) return add(add(p.centre, p.right, x), p.up, y)
   const bearing = s.bearing + x * s.size / s.radius * s.flip
-  return [s.axisX + Math.cos(bearing) * s.radius, s.offset + y * s.size, s.axisZ + Math.sin(bearing) * s.radius]
+  const point: Vec3 = [s.axisX + Math.cos(bearing) * s.radius, s.offset + y * s.size, s.axisZ + Math.sin(bearing) * s.radius]
+  return p.pitch ? add(p.centre, wordmarkPitchVector(add(point, p.centre, -1), p.right, p.pitch)) : point
+}
+
+/** Align the projected top/bottom bounds with a vertical screen slope, without resizing the mark. */
+export function wordmarkRiseToViewY(p: Placement, view: View, target: number, aspect: number, samples: Float64Array): number {
+  const flat = p.shape.kind === 0
+  const upLength = len3(p.up)
+  const riseY = flat ? dot(p.up, view.up) / upLength : view.up[1]
+  const riseZ = flat ? dot(p.up, view.forward) / upLength : view.forward[1]
+  if (flat && Math.abs(riseZ) < 1e-6 && Math.abs(dot(p.right, view.forward)) < 1e-6 && Math.abs(riseY) > 1e-6) {
+    const centre = add(p.centre, view.eye, -1)
+    return (target * dot(centre, view.forward) - dot(centre, view.up)) / riseY
+  }
+  const steps = flat ? 1 : 8
+  const shape = p.shape
+  let count = 0
+  for (let i = 0; i <= steps; i++) {
+    const x = (i / steps - 0.5) * aspect
+    const bearing = flat ? 0 : shape.bearing + x * shape.size / shape.radius * shape.flip
+    const px = (flat ? p.centre[0] + x * p.right[0] : shape.axisX + Math.cos(bearing) * shape.radius) - view.eye[0]
+    const py = (flat ? p.centre[1] + x * p.right[1] : shape.offset) - view.eye[1]
+    const pz = (flat ? p.centre[2] + x * p.right[2] : shape.axisZ + Math.sin(bearing) * shape.radius) - view.eye[2]
+    const y = px * view.up[0] + py * view.up[1] + pz * view.up[2]
+    const z = px * view.forward[0] + py * view.forward[1] + pz * view.forward[2]
+    const edgeY = riseY * (flat ? upLength : shape.size) / 2
+    const edgeZ = riseZ * (flat ? upLength : shape.size) / 2
+    samples[count++] = y + edgeY
+    samples[count++] = z + edgeZ
+    samples[count++] = y - edgeY
+    samples[count++] = z - edgeZ
+  }
+  let rise = 0
+  const limit = len3(view.eye) + p.sunDistance
+  for (let step = 0; step < 5; step++) {
+    let top = -Infinity, bottom = Infinity, topSlope = 0, bottomSlope = 0
+    for (let i = 0; i < count; i += 2) {
+      const y = samples[i], z = samples[i + 1]
+      const depth = z + rise * riseZ
+      if (depth <= 1e-3) return 0
+      const screen = (y + rise * riseY) / depth
+      const slope = (riseY * z - riseZ * y) / (depth * depth)
+      if (screen > top) { top = screen; topSlope = slope }
+      if (screen < bottom) { bottom = screen; bottomSlope = slope }
+    }
+    const error = target - (top + bottom) / 2
+    if (Math.abs(error) < 1e-5) break
+    const slope = (topSlope + bottomSlope) / 2
+    if (Math.abs(slope) < 1e-6) return 0
+    rise += error / slope
+    if (!(Math.abs(rise) <= limit)) return 0
+  }
+  return rise
 }
 
 /** The camera's pose, as the galaxy keeps it. */
@@ -456,11 +636,26 @@ export function markLightVector(at: Vec3): Vec3 {
  * and markShadow (the share of the light from the sun's point on the plane to this one that the
  * letters stop).
  */
+const STUDY_PITCH_GLSL = import.meta.env.DEV ? `
+uniform vec2 uMarkStudyPitch; // sin, cos
+uniform float uMarkStudyPlane;
+vec3 markPitchVec(vec3 v, float s) {
+  if (s == 0.0) return v;
+  vec3 a = normalize(uMarkRight);
+  return v * uMarkStudyPitch.y + cross(a, v) * s + a * dot(a, v) * (1.0 - uMarkStudyPitch.y);
+}
+vec3 markUnpitchPoint(vec3 p) {
+  if (uMarkStudyPitch.x == 0.0) return p;
+  return uMarkCentre + markPitchVec(p - uMarkCentre, -uMarkStudyPitch.x);
+}
+` : ''
+
 export const WORDMARK_SCENE_GLSL = `
 ${FIELD_GLSL}
 uniform int uMarkMode; // 1 behind the sun, 2 in front of it, 3 and up lit by the shafts (see placeWordmark)
 uniform vec4 uMarkShape; uniform vec4 uMarkShape2;  // Shape: kind, radius, bearing, size; offset, flip, axisX, axisZ
 uniform int uMarkModePad; uniform vec3 uMarkCentre, uMarkRight, uMarkUp; uniform float uMarkOpacity, uMarkSun, uMarkWipe;
+${STUDY_PITCH_GLSL}
 vec3 markHit(vec3 eye, vec3 dir) {
   vec3 n = cross(uMarkRight, uMarkUp); float den = dot(dir, n);
   float t = abs(den) > 1e-9 ? dot(uMarkCentre - eye, n) / den : -1.0;
@@ -471,6 +666,7 @@ vec3 markHit(vec3 eye, vec3 dir) {
 // Where a ray meets the wordmark's surface, whichever shape it is: model x, y and the distance.
 vec3 markSurface(vec3 eye, vec3 dir) {
   if (abs(uMarkShape.x) < 0.5) return markHit(eye, dir);
+  ${import.meta.env.DEV ? 'eye = markUnpitchPoint(eye); dir = markPitchVec(dir, -uMarkStudyPitch.x);' : ''}
   float signK = sign(uMarkShape.x), radius = uMarkShape.y, invSize = 1.0 / uMarkShape.w;
   vec2 e = eye.xz - uMarkShape2.zw;
   // Upright cylinder: far wall when curving with the galaxy (+1), near wall when curving away (-1).

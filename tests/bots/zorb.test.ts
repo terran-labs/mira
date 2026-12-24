@@ -4,6 +4,7 @@ import { params } from '../../shared/params'
 import { BOT_ID_BASE, decodeState, encodeState } from '../../shared/protocol'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
+import { Hovercraft } from '../../src/vehicles/Hovercraft'
 import { BotBrain } from '../../src/bots/BotBrain'
 import { createPilot } from '../../src/bots/pilot'
 import { Mind } from '../../src/bots/mind/Mind'
@@ -90,36 +91,51 @@ describe('Playful bot Zorb mode', () => {
     }
   }, 30_000)
 
-  it('activates on water approach and turns off cleanly when bots.playfulZorb is disabled', () => {
+  it('never triggers playful Zorb on water approach for wheeled bots, while hovercrafts still do and respect bots.playfulZorb', () => {
     const w = testWorld(() => 0, 800, 8, (_x, z) => (z < 0 ? 1 : -10))
     const player = new MiraBuggy(w.game, w.terrain, new THREE.Vector3(0, 1, 40))
     const buggy = new MiraBuggy(w.game, w.terrain, new THREE.Vector3(0, 1, 8))
-    const brain = new BotBrain(w.game, w.terrain, buggy, player, 1)
-    brain.mind = new Mind(buggy, w.terrain, createPilot(buggy, w.terrain)!, {
-      seed: 'playful-zorb-water',
+    const buggyBrain = new BotBrain(w.game, w.terrain, buggy, player, 1)
+    buggyBrain.mind = new Mind(buggy, w.terrain, createPilot(buggy, w.terrain)!, {
+      seed: 'playful-zorb-water-buggy',
+      personality: { archetype: 'trickster', boldness: 0.7, curiosity: 0.7, patience: 0.3, sociability: 0.5, mischief: 0.9 },
+    })
+    const hover = new Hovercraft(w.game, w.terrain, new THREE.Vector3(20, 1, 8))
+    const hoverBrain = new BotBrain(w.game, w.terrain, hover, player, 2)
+    hoverBrain.mind = new Mind(hover, w.terrain, createPilot(hover, w.terrain)!, {
+      seed: 'playful-zorb-water-hover',
       personality: { archetype: 'trickster', boldness: 0.7, curiosity: 0.7, patience: 0.3, sociability: 0.5, mischief: 0.9 },
     })
     params.set('bots.freeSpirit', 1)
     params.set('bots.playfulness', 1)
 
-    let waterZorbed = false
+    let buggyZorbed = false
+    let hoverZorbed = false
     try {
       for (let i = 0; i < Math.round(8 / FIXED_DT); i++) {
-        brain.fixedUpdate(FIXED_DT)
-        if (buggy.input.zorb) { waterZorbed = true; break }
+        buggyBrain.fixedUpdate(FIXED_DT)
+        hoverBrain.fixedUpdate(FIXED_DT)
+        if (buggy.input.zorb) buggyZorbed = true
+        if (hover.input.zorb) hoverZorbed = true
         buggy.fixedUpdate(FIXED_DT)
+        hover.fixedUpdate(FIXED_DT)
         w.world.step()
         buggy.postPhysics(FIXED_DT)
+        hover.postPhysics(FIXED_DT)
+        if (hoverZorbed && i > Math.round(4 / FIXED_DT)) break
       }
-      expect(waterZorbed).toBe(true)
+      expect(buggyZorbed).toBe(false)
+      expect(hoverZorbed).toBe(true)
 
       params.set('bots.playfulZorb', false)
-      brain.fixedUpdate(FIXED_DT)
-      expect(buggy.input.zorb).toBe(false)
-      expect(buggy.zorbView).toBeNull()
+      hoverBrain.fixedUpdate(FIXED_DT)
+      expect(hover.input.zorb).toBe(false)
+      expect(hover.zorbView).toBeNull()
     } finally {
-      brain.dispose()
+      buggyBrain.dispose()
+      hoverBrain.dispose()
       buggy.dispose()
+      hover.dispose()
       player.dispose()
       w.free()
     }

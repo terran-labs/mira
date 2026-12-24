@@ -1,0 +1,16 @@
+{
+  "name": "example-drive",
+  "resolution": "3840x2160",
+  "fps": 60,
+  "duration": 10,
+  "preroll": 1,
+  "timeOfDay": 16.5,
+  "dayLength": 0,
+  "weather": 0.2,
+  "quality": 5,
+  "epoch": "2026-12-09T00:00:00Z",
+  "random": "example-drive",
+  "motionBlur": { "subframes": 16, "shutter": 180 },
+  "params": { "bots.count": 0 },
+  "input": [{ "at": 0, "code": "KeyW", "down": true }]
+}

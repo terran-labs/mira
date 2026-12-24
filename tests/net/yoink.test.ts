@@ -1,7 +1,7 @@
 /**
  * The room's hold on Yoink (grab, carry, fling, gust), from the networking side. The vehicle
  * acted on is moved by its own client on the word of the relayed message, so the room's
- * checks are what stop a modified client. (The Yoink's own tests are in tests/weapons.)
+ * checks are what stop a modified client. (The Yoink's own tests are in tests/gear.)
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'

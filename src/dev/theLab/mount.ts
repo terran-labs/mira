@@ -8,7 +8,6 @@ interface LabCallbacks {
   onClose(): void
   onPlaytest(url: URL): void
   onReady?(): void
-  onAudioActive?(active: boolean): void
   entryURL?: URL
   signal?: AbortSignal
 }
@@ -17,7 +16,7 @@ interface LabCallbacks {
  * Removing that document also releases specimen modules, workers and GPU contexts. */
 export function openCreationLab(root: HTMLElement, callbacks: LabCallbacks): () => Promise<void> | undefined {
   const frame = document.createElement('iframe')
-  frame.title = 'The Forge'
+  frame.title = 'SolarForge'
   frame.style.cssText = 'display:block;width:100%;height:100%;border:0;background:#faf3df'
   const entry = callbacks.entryURL ?? new URL(location.href)
   const url = copyLabVisitSwitches(entry, new URL('/lab.html', entry))
@@ -33,7 +32,6 @@ export function openCreationLab(root: HTMLElement, callbacks: LabCallbacks): () 
   const dispose = () => {
     if (disposed) return pending
     disposed = true
-    callbacks.onAudioActive?.(false)
     window.removeEventListener('message', receive)
     callbacks.signal?.removeEventListener('abort', dispose)
     pending = disposeLabFrame(frame)
@@ -42,7 +40,6 @@ export function openCreationLab(root: HTMLElement, callbacks: LabCallbacks): () 
   function receive(event: MessageEvent) {
     if (event.source !== frame.contentWindow || event.origin !== location.origin) return
     if (event.data?.type === 'mira-lab-ready') callbacks.onReady?.()
-    if (event.data?.type === 'mira-lab-audio') callbacks.onAudioActive?.(Boolean(event.data.active))
     if (event.data?.type === 'mira-lab-close') {
       const release = dispose()
       if (release) void release.then(callbacks.onClose)

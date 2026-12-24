@@ -8,7 +8,18 @@
  */
 import { nearestImage } from '../../../shared/wrap'
 import type { Vehicle } from '../../vehicles/Vehicle'
-import { type CavernPlacement, centreline, toLocal, toWorld } from '../../world/terrain/caves/cavernShape'
+import {
+  type CavernPlacement,
+  centreline,
+  chamberCentreS,
+  chamberPillarLocal,
+  isBurrow,
+  planDistance,
+  toLocal,
+  toWorld,
+} from '../../world/terrain/caves/cavernShape'
+import { isSeaCavern } from '../../world/terrain/caves/seaCaveLayout'
+import { cavernSkylights } from '../../world/terrain/caves/skyAccess'
 import type { BotBrain, BotTerrain, BrainDirective } from '../BotBrain'
 import { createGroundPilot } from '../pilot/ground'
 import * as tuning from '../params'
@@ -50,6 +61,31 @@ export const CAVERN_EXIT_LINES = [
   'Time to roll back outside. Same cavern later.',
 ] as const
 
+/** Wholesome discovery remarks bots share when spotting crystals, side branches, skylights, or a visiting player (#805). */
+export const CAVERN_CRYSTAL_LINES = [
+  'Look at those crystal clusters lighting up the vault.',
+  'Headlights on these crystal seams look like a whole galaxy underground.',
+  'Pull up by the crystals for a second. The reflections in here are unreal.',
+] as const
+
+export const CAVERN_BRANCH_LINES = [
+  'Found a side gallery branching off the main hall. Going to scout the pocket.',
+  'There is a hidden side tunnel over here. Looping down to check the back room.',
+  'Splitting off into the side branch for a quick look. Meet you back by the pillar.',
+] as const
+
+export const CAVERN_SKYLIGHT_LINES = [
+  'Look up. Sunlight pouring straight down through that roof skylight.',
+  'There is a natural skylight opening right over the chamber floor.',
+  'Caught a shaft of sky right in the middle of the cave.',
+] as const
+
+export const CAVERN_PLAYER_WELCOME_LINES = [
+  'Welcome to the secret cave! Plenty of room to cruise around the vault.',
+  'Glad you followed us in. Try the side tunnels and listen to those echoes.',
+  'You found the hideout! Stick around and explore the deep chamber.',
+] as const
+
 const GROUND_KINDS = new Set(['buggy', 'buggy-syn3h', 'buggy-classic', 'cyber', 'omega', 'tank'])
 const INITIAL_DELAY_S = 35
 const APPROACH_TIMEOUT_S = 80
@@ -60,13 +96,13 @@ const APPROACH_SPEED = 14
 const PAUSE_CYCLE_S = 34
 const PAUSE_HOLD_S = 9
 const HUMAN_CLEARANCE = 11
+/** Least distance (m) from a chamber pillar's centre to the hangout ring. */
+const HANGOUT_PILLAR_CLEAR = 6.2
 
 /** Exact local (s, t) coordinates of a cavern's standing central rock column (matches cavernShape.ts). */
 export function cavernPillarLocal(c: CavernPlacement): { s: number; t: number } {
-  return {
-    s: c.length + c.chamberLong * 0.22,
-    t: c.bend - Math.sign(c.bend || 1) * c.chamberWide * 0.3,
-  }
+  // A chamber too narrow for a free-standing pillar has none: circle its centre instead.
+  return chamberPillarLocal(c) ?? { s: chamberCentreS(c), t: centreline(c, chamberCentreS(c)) }
 }
 
 /**
@@ -80,22 +116,30 @@ export function cavernFormationPoint(
   laneOffset = 0,
   out: Point = { x: 0, z: 0 },
 ): Point {
-  const pillar = cavernPillarLocal(c)
+  // The ring circles the chamber's open floor, beside the pillar where it has one (#705: the
+  // pillar stands off the drive lane near the wall, so a ring round it would run into the wall).
+  const pillar = chamberPillarLocal(c)
+  const chS = chamberCentreS(c), chT = centreline(c, chS)
+  const sideSign = Math.sign(c.bend || 1)
+  const centre = pillar ? { s: chS, t: chT + sideSign * Math.min(4, c.chamberWide * 0.3) } : { s: chS, t: chT }
   const a = Math.max(6, c.chamberLong - 3.6)
   const b = Math.max(6, c.chamberWide - 3.6)
-  const ds = pillar.s - c.length
-  const dt = pillar.t - c.bend
-  const cs = Math.cos(angle)
-  const ct = Math.sin(angle)
+  const ds = centre.s - c.length
+  const dt = centre.t - c.bend
+  const safeAngle = Number.isFinite(angle) ? angle : 0
+  const cs = Math.cos(safeAngle)
+  const ct = Math.sin(safeAngle)
   const qa = (cs * cs) / (a * a) + (ct * ct) / (b * b)
   const qb = (ds * cs) / (a * a) + (dt * ct) / (b * b)
   const qc = (ds * ds) / (a * a) + (dt * dt) / (b * b) - 1
   const disc = Math.max(0, qb * qb - qa * qc)
-  const rMax = qa > 1e-8 ? Math.max(5.5, (-qb + Math.sqrt(disc)) / qa) : 8
+  let rMax = qa > 1e-8 ? Math.max(5.5, (-qb + Math.sqrt(disc)) / qa) : 8
+  // Keep the whole ring HANGOUT_PILLAR_CLEAR from the pillar without flipping negative.
+  if (pillar) rMax = Math.max(0.5, Math.min(rMax, Math.hypot(centre.s - pillar.s, centre.t - pillar.t) - HANGOUT_PILLAR_CLEAR))
   const rMin = Math.min(6.4, rMax * 0.88)
-  const lane = Math.max(-1, Math.min(1, laneOffset))
+  const lane = Number.isFinite(laneOffset) ? Math.max(-1, Math.min(1, laneOffset)) : 0
   const r = rMin + (rMax - rMin) * Math.max(0.15, Math.min(0.85, 0.5 + lane * 0.2))
-  return toWorld(c, pillar.s + cs * r, pillar.t + ct * r, out)
+  return toWorld(c, centre.s + cs * r, centre.t + ct * r, out)
 }
 
 /**
@@ -131,7 +175,52 @@ export function cavernTunnelWaypoint(
   return { x: out.x, z: out.z, s: loc.s, t: loc.t }
 }
 
+/**
+ * Safe drivable world point along a welded cavern side branch (`c.branches[branchIndex]`) and its
+ * back turnaround pocket (#805).
+ *
+ * `progress` in `[0, 1]`:
+ *  - `0.0 .. 0.72`: runs smoothly down the branch centreline from the fork origin to the pocket.
+ *  - `0.72 .. 1.0`: curves gently inside the turnaround pocket with safe wall clearance so a bot
+ *    can loop cleanly back out without scraping rock.
+ */
+export function cavernBranchWaypoint(
+  c: CavernPlacement,
+  branchIndex: number,
+  progress: number,
+  out: Point = { x: 0, z: 0 },
+): Point {
+  const branches = c.branches
+  const chS = chamberCentreS(c)
+  if (!branches || branchIndex < 0 || branchIndex >= branches.length) {
+    return toWorld(c, chS, centreline(c, chS), out)
+  }
+  const b = branches[branchIndex]
+  const u = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0
+  const dirLen = Math.hypot(b.dirS, b.dirT)
+  const ds = dirLen > 1e-6 ? b.dirS / dirLen : 1
+  const dt = dirLen > 1e-6 ? b.dirT / dirLen : 0
+  const perpS = -dt
+  const perpT = ds
+  const endS = b.startS + ds * b.length
+  const endT = b.startT + dt * b.length
+
+  if (u <= 0.72) {
+    const along = u / 0.72
+    const dist = along * b.length
+    return toWorld(c, b.startS + ds * dist, b.startT + dt * dist, out)
+  }
+  // Arc smoothly around the turnaround pocket interior with >= 2.2 m wall margin.
+  const arcU = (u - 0.72) / 0.28
+  const pocketR = Math.max(0, Math.min(b.pocketRadius - 2.4, b.pocketRadius * 0.42))
+  const angle = arcU * Math.PI
+  const ls = endS + (ds * Math.sin(angle) + perpS * Math.cos(angle)) * pocketR
+  const lt = endT + (dt * Math.sin(angle) + perpT * Math.cos(angle)) * pocketR
+  return toWorld(c, ls, lt, out)
+}
+
 type Phase = 'approach' | 'enter' | 'hangout' | 'exit'
+type BranchStage = 'none' | 'out' | 'back'
 
 interface Member {
   brain: BotBrain
@@ -140,6 +229,10 @@ interface Member {
   slot: number
   lane: number
   enteredAt: number
+  branchIndex: number
+  branchStage: BranchStage
+  branchProgress: number
+  branchDone: boolean
 }
 
 interface Session {
@@ -152,6 +245,8 @@ interface Session {
   lastOrbitTime: number
   replied: boolean
   insideSpoken: boolean
+  discoverySpoken: boolean
+  playerWelcomed: boolean
   exitSpoken: boolean
   members: Member[]
 }
@@ -189,6 +284,7 @@ export class CavernHangout {
       }
       this.session = null
     }
+    this.people = []
     this.nextAt = INITIAL_DELAY_S
   }
 
@@ -201,6 +297,7 @@ export class CavernHangout {
     say: Tell,
   ): void {
     this.people = people
+    if (!Number.isFinite(now)) return
     if (!explore || !tuning.botsCavernHangout.value || brains.some(b => b.raceGoal)) {
       if (this.session) this.clear()
       return
@@ -212,7 +309,7 @@ export class CavernHangout {
     }
 
     if (this.session) {
-      this.tendSession(now, brains, say)
+      this.tendSession(now, terrain, brains, say)
       return
     }
 
@@ -221,7 +318,7 @@ export class CavernHangout {
     this.tryStart(now, terrain, caverns, brains, say)
   }
 
-  private tendSession(now: number, brains: readonly BotBrain[], say: Tell): void {
+  private tendSession(now: number, terrain: BotTerrain, brains: readonly BotBrain[], say: Tell): void {
     const s = this.session!
     // Drop bots that left, lost their directive, or finished exiting.
     s.members = s.members.filter(m => brains.includes(m.brain) && m.brain.directive === m.control)
@@ -245,6 +342,47 @@ export class CavernHangout {
       s.insideSpoken = true
       const speaker = s.members.find(m => m.phase === 'hangout') ?? s.members[0]
       say(speaker.brain, this.pick(CAVERN_INSIDE_LINES))
+    }
+
+    // Playful feature discovery chatter (#805): rate-limited to one wonder line per hangout,
+    // firing only when the cavern actually contains crystals, side branches, or roof skylights.
+    if (s.insideSpoken && !s.discoverySpoken && s.hangoutStartedAt >= 0 && now - s.hangoutStartedAt >= 12) {
+      const hasBranches = Boolean(s.cavern.branches && s.cavern.branches.length > 0)
+      const hasSkylights = cavernSkylights(s.cavern).length > 0
+      const hasCrystals = Boolean(s.cavern.hasCrystals)
+      const pools: (readonly string[])[] = []
+      if (hasBranches) pools.push(CAVERN_BRANCH_LINES)
+      if (hasSkylights) pools.push(CAVERN_SKYLIGHT_LINES)
+      if (hasCrystals) pools.push(CAVERN_CRYSTAL_LINES)
+      if (pools.length > 0) {
+        s.discoverySpoken = true
+        const scout = s.members.find(m => m.branchStage !== 'none')
+          ?? s.members.find(m => m.phase === 'hangout')
+          ?? s.members[0]
+        const chosenPool = hasBranches && scout.branchStage !== 'none'
+          ? CAVERN_BRANCH_LINES
+          : pools[Math.floor(this.random() * pools.length)]
+        say(scout.brain, this.pick(chosenPool))
+      }
+    }
+
+    // Friendly welcome when a human player explores inside the cavern alongside the crew (#805).
+    if (!s.playerWelcomed && insideCount > 0 && this.people.length > 0) {
+      const size = terrain.wrapSize
+      for (let hi = 0; hi < this.people.length; hi++) {
+        const human = this.people[hi]
+        if (!human.body.isValid()) continue
+        const p = human.body.translation()
+        const hx = size ? nearestImage(p.x, s.cavern.x, size) : p.x
+        const hz = size ? nearestImage(p.z, s.cavern.z, size) : p.z
+        const loc = toLocal(s.cavern, hx, hz, this.scratchLoc)
+        if (loc.s >= s.cavern.portal - 2 && planDistance(s.cavern, loc.s, loc.t) < 2) {
+          s.playerWelcomed = true
+          const greeter = s.members.find(m => m.phase === 'hangout') ?? s.members[0]
+          say(greeter.brain, this.pick(CAVERN_PLAYER_WELCOME_LINES))
+          break
+        }
+      }
     }
 
     // Advance shared formation orbit angle (pauses smoothly during periodic hangout stops).
@@ -290,7 +428,10 @@ export class CavernHangout {
     )
     if (free.length < 2) return
 
-    const cavern = caverns[Math.floor(this.random() * caverns.length)]
+    // A bot flock circles a chamber; a hillside burrow's turnaround room is too small for one (#705 phase 4).
+    const dryCaverns = caverns.filter(c => !isSeaCavern(c) && !isBurrow(c))
+    if (dryCaverns.length === 0) return
+    const cavern = dryCaverns[Math.floor(this.random() * dryCaverns.length)]
     const size = terrain.wrapSize
     const near = (v: number, ref: number) => size ? nearestImage(v, ref, size) : v
     const mouth = toWorld(cavern, -cavern.apron, 0, { x: 0, z: 0 })
@@ -316,6 +457,8 @@ export class CavernHangout {
       lastOrbitTime: now,
       replied: false,
       insideSpoken: false,
+      discoverySpoken: false,
+      playerWelcomed: false,
       exitSpoken: false,
       members: [],
     }
@@ -328,6 +471,7 @@ export class CavernHangout {
       const pilot = createGroundPilot(vehicle)
       let elapsed = 0
       let exitElapsed = 0
+      const branchCount = cavern.branches?.length ?? 0
       const member: Member = {
         brain,
         control: null as unknown as Control,
@@ -335,11 +479,16 @@ export class CavernHangout {
         slot: i,
         lane: count <= 2 ? 0 : (i % 2 === 0 ? -0.45 : 0.45),
         enteredAt: -1,
+        branchIndex: branchCount > 0 && (i % 2 === 1 || count === 1) ? i % branchCount : -1,
+        branchStage: 'none',
+        branchProgress: 0,
+        branchDone: false,
       }
       const control: Control = {
         kind: 'control',
         step: (dt, input) => {
-          elapsed += dt
+          const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+          elapsed += safeDt
           if (brain.remote || vehicle.isLocal || vehicle.zorb.active || brain.raceGoal || !tuning.botsCavernHangout.value) return false
           const pos = vehicle.body.translation()
           const wx = near(pos.x, cavern.x)
@@ -374,23 +523,67 @@ export class CavernHangout {
 
           if (member.phase === 'hangout') {
             const hangoutAge = session.hangoutStartedAt >= 0 ? elapsed - Math.max(0, member.enteredAt) : 0
-            const slotAngle = session.orbitAngle + (member.slot * Math.PI * 2) / Math.max(1, session.members.length)
-            const leadAngle = slotAngle + session.orbitDir * 0.42
-            const wp = cavernFormationPoint(cavern, leadAngle, member.lane, this.scratchA)
-            targetX = wp.x; targetZ = wp.z
-            speed = CIRCLE_SPEED
-            if (this.isPausing(hangoutAge)) {
-              holdBrake = true
-              speed = 0
+            // Playful branch scout excursion (#805): designated crew members loop down a welded
+            // side gallery to its turnaround pocket and return cleanly to the main chamber ring.
+            if (member.branchIndex >= 0 && !member.branchDone && member.branchStage === 'none' && hangoutAge >= 8) {
+              member.branchStage = 'out'
+              member.branchProgress = 0.15
+            }
+
+            if (member.branchStage !== 'none' && member.branchIndex >= 0) {
+              const wp = cavernBranchWaypoint(cavern, member.branchIndex, member.branchProgress, this.scratchA)
+              targetX = wp.x; targetZ = wp.z
+              speed = CIRCLE_SPEED
+              const dx = wx - targetX
+              const dz = wz - targetZ
+              if (dx * dx + dz * dz < 6.5 * 6.5) {
+                if (member.branchStage === 'out') {
+                  member.branchProgress += 0.25
+                  if (member.branchProgress >= 1) {
+                    member.branchProgress = 0.65
+                    member.branchStage = 'back'
+                  }
+                } else {
+                  member.branchProgress -= 0.28
+                  if (member.branchProgress <= 0) {
+                    member.branchProgress = 0
+                    member.branchStage = 'none'
+                    member.branchDone = true
+                  }
+                }
+              }
+            } else {
+              const slotAngle = session.orbitAngle + (member.slot * Math.PI * 2) / Math.max(1, session.members.length)
+              const leadAngle = slotAngle + session.orbitDir * 0.42
+              const wp = cavernFormationPoint(cavern, leadAngle, member.lane, this.scratchA)
+              targetX = wp.x; targetZ = wp.z
+              speed = CIRCLE_SPEED
+              if (this.isPausing(hangoutAge)) {
+                holdBrake = true
+                speed = 0
+              }
             }
           }
 
           if (member.phase === 'exit') {
-            exitElapsed += dt
+            exitElapsed += safeDt
             if (exitElapsed > EXIT_TIMEOUT_S || loc.s < -cavern.apron - 5) return false
-            const wp = cavernTunnelWaypoint(cavern, wx, wz, false, this.scratchA)
-            targetX = wp.x; targetZ = wp.z
-            speed = TUNNEL_SPEED
+            if (member.branchStage !== 'none' && member.branchIndex >= 0) {
+              // Return cleanly to the branch fork before heading out the main tunnel.
+              const fork = cavernBranchWaypoint(cavern, member.branchIndex, 0, this.scratchA)
+              targetX = fork.x; targetZ = fork.z
+              speed = TUNNEL_SPEED
+              const fdx = wx - targetX
+              const fdz = wz - targetZ
+              if (fdx * fdx + fdz * fdz < 7 * 7) {
+                member.branchStage = 'none'
+                member.branchDone = true
+              }
+            } else {
+              const wp = cavernTunnelWaypoint(cavern, wx, wz, false, this.scratchA)
+              targetX = wp.x; targetZ = wp.z
+              speed = TUNNEL_SPEED
+            }
           }
 
           // Yield gently if a human player is close ahead inside the cavern or tunnel.
@@ -414,7 +607,7 @@ export class CavernHangout {
           }
           const tx = near(targetX, pos.x)
           const tz = near(targetZ, pos.z)
-          const status = pilot.drive({ x: tx, z: tz, speed }, input, dt)
+          const status = pilot.drive({ x: tx, z: tz, speed }, input, safeDt)
           return !status.flipped && status.stuckFor < tuning.recoveryTime.value * 1.5
         },
       }

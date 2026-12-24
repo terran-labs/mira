@@ -46,16 +46,27 @@ class Choir extends AudioWorkletProcessor {
     this.banks = Array.from({ length: 4 }, (_, b) => ({ x1: 0, x2: 0, y1: new Float64Array(5), y2: new Float64Array(5), coeffs: b < 2 ? this.menCoeffs : this.womenCoeffs }))
     this.sums = Array.from({ length: 4 }, () => new Float32Array(128))
     this.port.onmessage = event => {
-      const { notes, glide } = event.data
-      for (const singer of this.singers) singer.target = notes[singer.part]
-      this.glide = 1 - Math.exp(-128 / (sampleRate * Math.max(0.01, glide)))
+      const { notes, glide } = event.data ?? {}
+      if (!Array.isArray(notes)) return
+      for (const singer of this.singers) {
+        const hz = notes[singer.part]
+        if (Number.isFinite(hz) && hz > 10 && hz < sampleRate * 0.45) singer.target = hz
+      }
+      const safeGlide = Number.isFinite(glide) ? Math.max(0.01, glide) : 0.01
+      this.glide = 1 - Math.exp(-128 / (sampleRate * safeGlide))
     }
   }
   /** Set a section's formants for a mouth that is `open` between "oo" (0) and "ah" (1). */
   shape(coeffs, voice, open) {
     const twoPiInvSr = (2 * Math.PI) / sampleRate
+    const maxHz = sampleRate * 0.45
     for (let f = 0; f < 5; f++) {
-      const hz = voice.oo[f] + (voice.ah[f] - voice.oo[f]) * open, w = hz * twoPiInvSr
+      const hz = voice.oo[f] + (voice.ah[f] - voice.oo[f]) * open
+      if (!(hz > 0 && hz < maxHz)) {
+        coeffs.b0[f] = 0; coeffs.a1[f] = 0; coeffs.a2[f] = 0; coeffs.gain[f] = 0
+        continue
+      }
+      const w = hz * twoPiInvSr
       const alpha = (Math.sin(w) * voice.width[f]) / (2 * hz), invA0 = 1 / (1 + alpha)
       coeffs.b0[f] = alpha * invA0; coeffs.a1[f] = -2 * Math.cos(w) * invA0; coeffs.a2[f] = (1 - alpha) * invA0
       coeffs.gain[f] = voice.ooGain[f] + (voice.ahGain[f] - voice.ooGain[f]) * open
@@ -63,14 +74,20 @@ class Choir extends AudioWorkletProcessor {
   }
   process(_inputs, outputs, parameters) {
     const left = outputs[0][0], right = outputs[0][1] ?? left, frames = left.length
-    const men = parameters.men[0], women = parameters.women[0], open = parameters.open[0]
+    const rawMen = parameters.men[0], rawWomen = parameters.women[0], rawOpen = parameters.open[0]
+    const men = Number.isFinite(rawMen) && rawMen > 0 ? Math.min(1, rawMen) : 0
+    const women = Number.isFinite(rawWomen) && rawWomen > 0 ? Math.min(1, rawWomen) : 0
+    const open = Number.isFinite(rawOpen) ? Math.max(0, Math.min(1, rawOpen)) : 0.3
     if (men < 0.0005 && women < 0.0005) return true
+    if (frames > this.sums[0].length) {
+      this.sums = Array.from({ length: 4 }, () => new Float32Array(frames))
+    }
     if (open !== this.lastOpen) {
       this.lastOpen = open
       this.shape(this.menCoeffs, MEN, open)
       this.shape(this.womenCoeffs, WOMEN, open)
     }
-    const sums = this.sums, invSr = 1 / sampleRate, blockRad = (2 * Math.PI * frames) * invSr
+    const sums = this.sums, invSr = 1 / sampleRate, blockRad = (2 * Math.PI * frames) * invSr, twoPi = 2 * Math.PI
     if (men >= 0.0005) { sums[0].fill(0, 0, frames); sums[1].fill(0, 0, frames) }
     if (women >= 0.0005) { sums[2].fill(0, 0, frames); sums[3].fill(0, 0, frames) }
     let seed = this.seed
@@ -81,8 +98,8 @@ class Choir extends AudioWorkletProcessor {
       if ((singer.part < 2 ? men : women) < 0.0005) { singer.hz = singer.target; continue }
       // Pitch, vibrato and the breathing swell move slowly, so once per block is enough.
       singer.hz += (singer.target - singer.hz) * this.glide
-      singer.vibrato += singer.rate * blockRad
-      singer.swell += singer.swellRate * blockRad
+      singer.vibrato = (singer.vibrato + singer.rate * blockRad) % twoPi
+      singer.swell = (singer.swell + singer.swellRate * blockRad) % twoPi
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
       const step = singer.hz * singer.tune * (1 + singer.depth * Math.sin(singer.vibrato) + (seed * (1 / 4294967296) - 0.5) * 0.002) * invSr
       const loud = 0.75 + 0.25 * Math.sin(singer.swell)
@@ -124,9 +141,14 @@ class Choir extends AudioWorkletProcessor {
         x2 = x1; x1 = x
         out[i] += v0 * gs0 + v1 * gs1 + v2 * gs2 + v3 * gs3 + v4 * gs4
       }
-      bank.x1 = x1; bank.x2 = x2
-      y1[0] = y10; y1[1] = y11; y1[2] = y12; y1[3] = y13; y1[4] = y14
-      y2[0] = y20; y2[1] = y21; y2[2] = y22; y2[3] = y23; y2[4] = y24
+      if (Number.isFinite(x1 + x2 + y10 + y11 + y12 + y13 + y14 + y20 + y21 + y22 + y23 + y24)) {
+        bank.x1 = x1; bank.x2 = x2
+        y1[0] = y10; y1[1] = y11; y1[2] = y12; y1[3] = y13; y1[4] = y14
+        y2[0] = y20; y2[1] = y21; y2[2] = y22; y2[3] = y23; y2[4] = y24
+      } else {
+        bank.x1 = 0; bank.x2 = 0; y1.fill(0); y2.fill(0)
+        for (let i = 0; i < frames; i++) if (!Number.isFinite(out[i])) out[i] = 0
+      }
     }
     this.seed = seed
     return true

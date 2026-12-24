@@ -196,14 +196,14 @@ export class VoiceSession {
     return request
   }
 
-  /** Leave voice: tell the room, close the connection, release the microphone. */
-  disable(): void {
-    if (this.joined) this.options.send({ type: 'voice-leave' })
+  /** Leave voice: tell the room (when `notify` is true), close the connection, release the microphone. */
+  disable(notify = true): void {
+    if (notify && this.joined) this.options.send({ type: 'voice-leave' })
     this.reset('off')
   }
 
-  dispose(): void {
-    this.disable()
+  dispose(notify = true): void {
+    this.disable(notify)
     this.disposed = true
   }
 
@@ -232,8 +232,7 @@ export class VoiceSession {
     }).catch(() => {
       if (generation !== this.generation) return
       this.counts.failures++
-      this.disable()
-      this.update({ status: 'error', failure: 'Negotiation failed' })
+      this.leaveWithError('Negotiation failed')
     })
     return this.queue
   }
@@ -264,6 +263,10 @@ export class VoiceSession {
         if (!connection) return
         this.counts.offers++
         for (const { mid, from } of msg.tracks) this.mids.set(mid, from)
+        if (connection.signalingState === 'have-local-offer') {
+          await connection.setLocalDescription({ type: 'rollback' })
+          if (!this.isCurrent(connection)) return
+        }
         await connection.setRemoteDescription({ type: 'offer', sdp: msg.sdp })
         if (!this.isCurrent(connection)) return
         const answer = await connection.createAnswer()
@@ -318,8 +321,7 @@ export class VoiceSession {
       if (!this.isCurrent(connection)) return
       if (connection.connectionState === 'failed' || connection.iceConnectionState === 'failed') {
         this.counts.failures++
-        this.disable()
-        this.update({ status: 'error', failure: 'Connection failed' })
+        this.leaveWithError('Connection failed')
       }
     }
     connection.onconnectionstatechange = check
@@ -329,7 +331,9 @@ export class VoiceSession {
 
   private scheduleRefresh(ttlSeconds: number): void {
     clearTimeout(this.refresh)
-    const ms = Math.max(60, ttlSeconds) * 1000 * VOICE_TURN_REFRESH
+    // Cap TTL to 24h so ms stays well under the 32-bit signed setTimeout overflow limit (2^31 - 1 ms).
+    const safeTtl = Number.isFinite(ttlSeconds) ? Math.min(86_400, Math.max(60, ttlSeconds)) : 300
+    const ms = safeTtl * 1000 * VOICE_TURN_REFRESH
     const gen = this.gen
     this.refresh = setTimeout(() => {
       if (this.gen === gen && this.current.status === 'live') this.options.send({ type: 'voice-ice', gen })
@@ -360,8 +364,7 @@ export class VoiceSession {
         track.enabled = !this.current.muted
         track.addEventListener('ended', () => {
           if (this.stream === stream && tracks.every(track => track.readyState === 'ended')) {
-            this.options.send({ type: 'voice-leave' })
-            this.fail('Track ended')
+            this.leaveWithError('Track ended')
           }
         }, { once: true })
       }
@@ -387,6 +390,11 @@ export class VoiceSession {
     return false
   }
 
+  private leaveWithError(failure: CaptureFailure): void {
+    if (this.joined) this.options.send({ type: 'voice-leave' })
+    this.fail(failure)
+  }
+
   private reset(status: 'off' | 'error', failure?: CaptureFailure, ended?: VoiceEndReason): void {
     ++this.generation
     this.joined = false
@@ -394,6 +402,7 @@ export class VoiceSession {
     this.gen = 0
     this.queue = Promise.resolve()
     clearTimeout(this.refresh)
+    this.refresh = undefined
     const stream = this.stream
     this.stream = undefined
     for (const track of stream?.getTracks() ?? []) track.stop()

@@ -63,6 +63,8 @@ export interface HelpState {
   readonly jetIntro: boolean
   /** A jet hovering slowly near the ground, where Space (flight mode) is what gets it going. */
   readonly nearPad?: boolean
+  /** True while the Grapple cord is attached so V pays out the cord instead of switching vehicles (#735). */
+  readonly grappleAttached?: boolean
   readonly tipsDisabled?: boolean
   readonly toFly?: boolean
   readonly subMode?: 'dive' | 'sub' | null
@@ -79,10 +81,11 @@ const CAPS_THR = ['THR +', 'THR −'] as const
 const CAPS_DOWN_S = ['↓', 'S'] as const
 const CAPS_STICK_DOWN = ['Stick ↓'] as const
 const CAPS_SPACE = ['Space'] as const
+const CAPS_SP = ['SP'] as const
 const CAPS_MODE = ['MODE'] as const
 const CAPS_UP = [UP] as const
 const CAPS_THR_PLUS = ['THR +'] as const
-const CAPS_X = ['X'] as const
+const CAPS_Z = ['Z'] as const
 const CAPS_ZORB = ['ZORB'] as const
 const CAPS_WINGS = ['WINGS'] as const
 const CAPS_U = ['U'] as const
@@ -110,7 +113,7 @@ export const JET_TOUCH: readonly { caps: readonly string[]; hover: string; fligh
 export function helpEntries(s: HelpState): HelpEntry[] {
   const out: HelpEntry[] = []
   if (s.locked) out.push({ id: 'unlock', kind: 'keys', priority: 99, caps: CAPS_ESC, text: 'Unlock controls' })
-  if (s.nearPad) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
+  if (s.nearPad && !s.grappleAttached) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
   if (!s.kind || s.tipsDisabled) return out
   const jet = s.kind === 'jet' && !s.zorbed, mode = s.flight ? 'flight' : 'hover'
   if (jet && (s.touch ? !s.jetIntro : s.locked)) {
@@ -139,12 +142,12 @@ export function helpEntries(s: HelpState): HelpEntry[] {
     hasFly = true
     out.push({ id: 'fly', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_MODE : CAPS_SPACE, text: 'Switch to fly', action: 'flight' })
   }
-  if (s.sunk === 'zorb') out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_ZORB : CAPS_X, text: s.touch ? 'Floats you out' : 'Zorb floats you out', action: 'zorb' })
+  if (s.sunk === 'zorb') out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_ZORB : CAPS_Z, text: s.touch ? 'Floats you out' : 'Zorb floats you out', action: 'zorb' })
   else if (s.sunk === 'wings') out.push({ id: 'wings', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_WINGS : CAPS_SPACE, text: s.touch ? 'Lift you out' : 'Wings lift you out' })
   if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: s.touch ? CAPS_FLIP : CAPS_U, text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })
   if (s.kind === 'hovercraft' && !s.zorbed && s.subMode) {
-    out.push({ id: 'hovercraft.mode', kind: 'prompt', priority: 31, caps: s.touch ? CAPS_MODE : CAPS_SPACE, text: s.subMode === 'sub' ? 'Switch to hover' : 'Switch to sub', action: 'flight' })
-    if (s.subMode === 'sub') out.push({ id: 'hovercraft.trim', kind: 'keys', priority: 32, caps: s.touch ? CAPS_ARROWS : CAPS_EQ, text: 'Surface / dive' })
+    if (s.subMode === 'sub') out.push({ id: 'hovercraft.trim', kind: 'keys', priority: 31, caps: s.touch ? CAPS_ARROWS : CAPS_EQ, text: 'Surface / dive' })
+    out.push({ id: 'hovercraft.mode', kind: 'prompt', priority: 32, caps: s.touch ? CAPS_MODE : CAPS_SP, text: s.subMode === 'sub' ? 'Switch to hover' : 'Switch to sub', action: 'flight' })
   }
   if (hasFly) {
     for (let i = 0; i < out.length; i++) {
@@ -155,7 +158,8 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   if (s.performed?.size) {
     for (let i = 0; i < out.length; i++) {
       const row = out[i]
-      // Keep the desktop submerged Surface / dive key hint visible directly above Esc Unlock controls (#676).
+      // Entering sub mode demonstrates the switch, but the return instruction still applies.
+      if (s.subMode === 'sub' && row.id === 'hovercraft.mode') continue
       if (row.id === 'hovercraft.trim' && !s.touch) continue
       const action = pilotingAction(row.id, s.flight)
       if (action && s.performed.has(action)) out[i] = { ...row, learned: true }
@@ -337,7 +341,7 @@ export class FirstUse {
   /** True while it should show. Counts down only while `showing`. */
   pending(dt: number, showing: boolean): boolean {
     if (this.seen) return false
-    if (showing) { this.left -= dt; if (this.left <= 0) this.done() }
+    if (showing && Number.isFinite(dt) && dt > 0) { this.left -= dt; if (this.left <= 0) this.done() }
     return !this.seen
   }
   done(): void { if (this.seen) return; this.seen = true; try { localStorage.setItem(this.key, '1') } catch { /* No storage: it shows again next visit. */ } }

@@ -8,6 +8,7 @@ const vec2Hermite0 = (x: any, invSpan: number): any => {
   return u.mul(u).mul(vec2(3).sub(u.mul(2)))
 }
 import { defineParam } from '../../../shared/params'
+import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { DisturbanceQueue, RipplePulses, RippleSleep, snappedOrigin } from './rippleMath'
 
 const EMPTY_RIPPLE_TEX = (() => {
@@ -96,8 +97,9 @@ export class Ripples {
   }
   disturb(x:number,z:number,radius:number,strength:number,hullWake=false) {
     if(!waterRipples.value)return
+    if(!Number.isFinite(x)||!Number.isFinite(z)||!Number.isFinite(radius)||!Number.isFinite(strength))return
     strength*=waterRippleGain.value
-    if(!(strength!==0))return
+    if(!Number.isFinite(strength)||strength===0)return
     const tile=this.tileSize.value
     if(tile>0&&this.positioned){const inv=this.invTileSize.value;x+=Math.round((this.origin.value.x+this.extent.value*0.5-x)*inv)*tile;z+=Math.round((this.origin.value.y+this.extent.value*0.5-z)*inv)*tile}
     this.queue.push(x,z,radius,strength,hullWake)
@@ -107,7 +109,7 @@ export class Ripples {
    * the same spot worked up and down for a moment (RipplePulses), so tight rings run out from it.
    */
   splash(x:number,z:number,radius:number,strength:number) {
-    if(!waterRipples.value||!Number.isFinite(strength))return
+    if(!waterRipples.value||!Number.isFinite(x)||!Number.isFinite(z)||!Number.isFinite(radius)||!Number.isFinite(strength))return
     this.disturb(x,z,radius,-strength)
     this.disturb(x,z,radius*1.8,strength*.4)
     this.pulses.add(x,z,Math.max(.6,radius*.4),strength*.5)
@@ -219,7 +221,11 @@ export class Ripples {
     return vec3(s.x.negate(), 1, s.y.negate()).normalize()
   }
   private allocate() {
-    this.targets=Array.from({length:2},()=>new T.RenderTarget(this.cells,this.cells,{type:T.HalfFloatType,format:T.RGBAFormat,minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:false}))
+    this.targets=Array.from({length:2},()=>{
+      const rt=new T.RenderTarget(this.cells,this.cells,{type:T.HalfFloatType,format:T.RGBAFormat,minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:false})
+      stampSwappableTexture(rt.texture,false)
+      return rt
+    })
     this.flatten()
     // Fresh targets restart the ping-pong. Keeping an old index of 1 made the next step
     // render into targets[0] while sampling it.
@@ -320,6 +326,8 @@ export class Ripples {
     this.pulses.clear()
     this.sleep.reset()
   }
+  /** Put the ripple field back to sleep and clear queued disturbances on world switch. */
+  clear() { this.resetField() }
   private readonly emitDisturb = (x: number, z: number, r: number, s: number) => this.disturb(x, z, r, s)
   update(dt:number,cameraX:number,cameraZ:number) {
     if(!this.renderer)return
@@ -327,7 +335,9 @@ export class Ripples {
       if(this.positioned||this.queue.events.length||this.pulses.count)this.resetField()
       return
     }
-    if(this.pulses.count)this.pulses.step(dt,this.emitDisturb)
+    if(!Number.isFinite(cameraX)||!Number.isFinite(cameraZ))return
+    const safeDt=Number.isFinite(dt)?Math.max(0,dt):0
+    if(this.pulses.count)this.pulses.step(safeDt,this.emitDisturb)
     // Per 120 Hz step, so the field falls to 1/e over water.ripplePersistence seconds.
     const persistence=Math.max(.05,waterRipplePersistence.value)
     if(persistence!==this.lastSleepPersistence){
@@ -336,7 +346,7 @@ export class Ripples {
     }
     // Asleep until something disturbs the water: no passes, no uploads, and the sea shader
     // reads a flat field through `active`. The targets and pipeline stay, so waking is free.
-    if(!this.sleep.step(this.queue.events.length,dt)){
+    if(!this.sleep.step(this.queue.events.length,safeDt)){
       if(this.active.value){this.active.value=0;this.positioned=false;this.accumulator=0}
       return
     }
@@ -366,7 +376,7 @@ export class Ripples {
     const invS=this.invExtent.value
     this.shift.value.set(this.positioned?(next.x-this.origin.value.x)*invS:0,this.positioned?(next.z-this.origin.value.y)*invS:0)
     this.origin.value.set(next.x,next.z);this.center.value.set(next.x+size*0.5,next.z+size*0.5);this.positioned=true;this.active.value=1
-    this.accumulator+=Math.max(0,Math.min(.05,dt))
+    this.accumulator+=Math.min(.05,safeDt)
     const count=Math.min(6,Math.floor(this.accumulator*120));this.accumulator-=count*(1/120)
     const events=this.queue.drain()
     const activeEvents=Math.min(this.eventVecs.length,events.length)
@@ -395,7 +405,7 @@ export class Ripples {
       }
     } finally {this.renderer.setRenderTarget(saved)}
   }
-  dispose(){this.source.value=EMPTY_RIPPLE_TEX;for(const t of this.targets)t.dispose();this.targets=[];(this.quad?.material as T.Material | undefined)?.dispose();this.quad?.dispose();this.quad=null;this.coveredDiscovered=false;this.coveredConfirmed=false;this.resetField()}
+  dispose(){this.source.value=EMPTY_RIPPLE_TEX;for(const t of this.targets)deferTextureDispose(t);this.targets=[];(this.quad?.material as T.Material | undefined)?.dispose();this.quad?.dispose();this.quad=null;this.coveredDiscovered=false;this.coveredConfirmed=false;this.resetField()}
 }
 
 /** Shared by the sea shader and the game effects system; no GPU targets until enabled. */

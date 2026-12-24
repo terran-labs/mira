@@ -80,6 +80,40 @@ function spawnOmegaOnBase(
 }
 
 describe('Space Bases airtight geodesic domes, upward colliders, railings & multi-LOD (#552)', () => {
+  it('keeps ribbon rail joins clear of cross-faces and still blocks at corners and real ends', () => {
+    const halfWidth = 4
+    const ramp: RampSpec = {
+      kind: 'ramp', points: [[0, 2, 0], [8, 2, 0], [16, 2, 2], [24, 2, 4]],
+      halfWidth, thickness: 0.4, guardRails: true, openTip: true, supportEvery: 0,
+    }
+    const corner: RampSpec = { ...ramp, points: [[0, 2, 30], [8, 2, 30], [8, 2, 38], [8, 2, 44]] }
+    const plan: SpaceBasePlan = {
+      ...generateBaseArchetype('geodesic-overpass', 42),
+      primitives: [ramp, corner],
+    }
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    try {
+      attachSpaceBaseCollider(world, buildSpaceBaseGeometry(plan))
+      world.step()
+      const cast = (x: number, z: number, dx: number, dz: number, reach: number) =>
+        world.castRay(new RAPIER.Ray({ x, y: 2.5, z }, { x: dx, y: 0, z: dz }), reach, true)
+      const railOffset = halfWidth - 0.1
+      const span = Math.hypot(16, 2)
+      for (const side of [-1, 1]) {
+        // A short along-rail ray inside the width crosses the seam but must meet no cross-face.
+        const jointX = 8 - side * railOffset * 2 / span
+        const jointZ = side * railOffset * 16 / span
+        expect(cast(jointX - 0.25, jointZ, 1, 0, 0.5)).toBeNull()
+        expect(cast(-1, side * railOffset, 1, 0, 2)).not.toBeNull()
+        expect(cast(22, 3.5, 0, side, 6)).toBeNull()
+      }
+      // The outside of the right-angle bend remains a solid barrier.
+      expect(cast(14, 24, -Math.SQRT1_2, Math.SQRT1_2, 7)).not.toBeNull()
+    } finally {
+      world.free()
+    }
+  })
+
   it('clips every geodesic dome (freq 1, 2, 3) horizontally flush to y = dome.y at exact radius with zero sawtooth gaps', () => {
     for (const freq of [1, 2, 3] as const) {
       const dome: DomeSpec = {
@@ -639,5 +673,38 @@ describe('Space Bases airtight geodesic domes, upward colliders, railings & mult
       world.free()
       applyPlanet('volcanic', 1)
     }
+  })
+
+  it('seats LOD0 deck column base collars and ground-level ogee-arch piers below sloped downhill terrain', () => {
+    // Steep 25-degree slope dropping along +X: center ground is 0, downhill rim (+1.85 m) drops ~0.86 m.
+    const slopedGround = (lx: number, _lz: number) => -lx * 0.46
+    const basePlan = generateDesertSanctuary('star-pavilion-biosphere', 4)
+    const deckPlan: SpaceBasePlan = {
+      ...basePlan,
+      primitives: [
+        { kind: 'deck', x: 0, y: 8.6, z: 0, radius: 14, sides: 16, thickness: 1.1, columns: 6, glowRim: true },
+        { kind: 'ogee-arch', x: 6, y: 0.2, z: 0, yaw: 0, halfSpan: 5, height: 8, depth: 2.4, frameWidth: 1.8 },
+      ],
+    }
+
+    const built = buildSpaceBaseGeometry(deckPlan, 0, false, slopedGround)
+    const trimPos = built.meshes.trim.positions
+    expect(trimPos.length).toBeGreaterThan(0)
+    // Every trim collar vertex must extend below the downhill rim height at its column.
+    let minTrimY = Infinity
+    for (let i = 0; i < trimPos.length; i += 3) {
+      if (trimPos[i + 1] < minTrimY) minTrimY = trimPos[i + 1]
+    }
+    const worstColX = 14 * 0.72 * Math.cos(Math.PI / 6) + 1.85
+    expect(minTrimY).toBeLessThan(slopedGround(worstColX, 0))
+
+    // The ground-level ogee arch pier at x = 6 + (5 + 0.9) = 11.9 sits at ground = -5.47 m;
+    // shell footing must reach well below it instead of stopping at y - 1.5 (-1.3 m).
+    const shellPos = built.meshes.shell.positions
+    let minArchPierY = Infinity
+    for (let i = 0; i < shellPos.length; i += 3) {
+      if (shellPos[i] > 10.5 && shellPos[i + 1] < minArchPierY) minArchPierY = shellPos[i + 1]
+    }
+    expect(minArchPierY).toBeLessThan(slopedGround(11.9, 0) - 2.0)
   })
 })

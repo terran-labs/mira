@@ -51,7 +51,23 @@ export const ALLOWLIST = [
   // so it is not parsed as text inside the main script (tools/rapier-wasm.mjs).
   { kind: 'wasm', pattern: /^\/assets\/rapier_wasm3d_bg-[\w-]+\.wasm$/, why: 'Rapier physics engine, code, loaded from its own file', term: 'permanent' },
   { kind: 'image', type: 'other', pattern: /^\/brand\/mira3-install1-(apple-touch-icon|icon-192|icon-512|icon-maskable-512)\.png$/, why: 'install icon fetched by the browser from the index.html link tag, not by the game', term: 'permanent' },
+  // Permanent. Option C (#783): lazy-loaded, in-house build-generated, texture-free,
+  // quantized + EXT_meshopt_compression vehicle geometry GLBs (validated by build-size-check.mjs).
+  { kind: 'model', pattern: /^\/assets\/vehicles\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.glb$/, why: 'Option C build-generated, texture-free, meshopt vehicle geometry GLB (#783)', term: 'permanent' },
+  // Permanent. Biome KTX2 PBR terrain packs (#762): lazy-loaded per biome (0 requests in lobby
+  // or non-PBR biomes), 1-binding 8-layer compressed texture arrays + Basis transcoder.
+  { kind: 'image', pattern: /^\/assets\/terrain\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.ktx2$/, why: 'lazy-loaded 8-layer biome KTX2 PBR terrain pack (#762)', term: 'permanent' },
+  { kind: 'model', pattern: /^\/assets\/terrain\/cliffs\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.glb$/, why: 'lazy-loaded, texture-free, meshopt biome hero cliff geometry GLB (#762)', term: 'permanent' },
+  { kind: 'image', pattern: /^\/assets\/terrain\/cliffs\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.ktx2$/, why: 'lazy-loaded biome hero cliff normal/AO KTX2 texture array (#762)', term: 'permanent' },
+  { kind: 'wasm', pattern: /^\/assets\/terrain\/basis\/basis_transcoder\.wasm$/, why: 'Basis Universal WebAssembly transcoder for biome KTX2 terrain packs (#762)', term: 'permanent' },
 ]
+
+/**
+ * Maximum unpacked byte size for the tiny inline WebAssembly kernel inside three's
+ * `meshopt_decoder.module.js` (8,475 B base / 12,273 B SIMD; zero .wasm file ships in dist/).
+ * Large inlined binaries (Draco 285 KB, Rapier 3 MB) remain strictly forbidden.
+ */
+export const MESHOPT_DECODER_MAX_WASM_BYTES = 16 * 1024
 
 /** Kinds that fail the gate unless allowed. */
 export const BINARY_KINDS = new Set(['audio', 'image', 'video', 'model', 'font'])
@@ -110,8 +126,14 @@ export function attributeStreams(decodes, network) {
   return decodes
 }
 
+export function isAllowedMeshoptWasm(record) {
+  return record.kind === 'wasm' && record.source === 'buffer' && !record.path
+    && typeof record.bytes === 'number' && record.bytes > 0 && record.bytes <= MESHOPT_DECODER_MAX_WASM_BYTES
+}
+
 export function wasmViolation(record) {
   if (record.kind !== 'wasm' || record.source === 'module') return false
+  if (isAllowedMeshoptWasm(record)) return false
   return record.source === 'buffer' || !allowed(record)
 }
 
@@ -119,7 +141,7 @@ export function wasmViolation(record) {
 // In-page instrumentation. Runs before any page script. Records go to Node through a binding;
 // a queue covers the moment before the binding exists.
 
-const INSTRUMENT = String.raw`(() => {
+export const INSTRUMENT = String.raw`(() => {
   if (window.__assetGateInstalled) return; window.__assetGateInstalled = true
   const queue = []
   const send = (r) => { r.at = Math.round(performance.now()); const f = window.__assetGateRecord; if (f) { while (queue.length) f(queue.shift()); f(r) } else queue.push(r) }
@@ -209,7 +231,79 @@ const INSTRUMENT = String.raw`(() => {
   for (const k of ['exports', 'imports', 'customSections']) W.Module[k] = M[k]
   // new Audio(url) sets the source inside the constructor, not through the src setter.
   if (window.Audio) { const A = window.Audio; window.Audio = function (u) { if (u) { const r = describe(u); send({ api: 'new Audio', url: short(u), ...r, mime: r.mime || 'audio/*', caller: caller() }) } return u === undefined ? new A() : new A(u) }; window.Audio.prototype = A.prototype }
-  if (window.Worker) { const Wk = window.Worker; window.Worker = function (u, o) { send({ api: 'Worker', url: short(u), ...describe(u), mime: 'text/javascript', caller: caller() }); return new Wk(u, o) }; window.Worker.prototype = Wk.prototype }
+  if (window.Worker) {
+    const Wk = window.Worker
+    // Instrument same-origin module Workers so Blobs produced by OffscreenCanvas.convertToBlob
+    // inside a Worker (e.g. hologramBand.worker.ts, #747) are credited 1-for-1 into madeBlobs
+    // when posted back to window, while forged or fetched Blobs stay untrusted.
+    const workerPrelude = [
+      'const made = new WeakSet()',
+      'if (typeof OffscreenCanvas === "function" && OffscreenCanvas.prototype.convertToBlob) {',
+      '  const conv = OffscreenCanvas.prototype.convertToBlob',
+      '  OffscreenCanvas.prototype.convertToBlob = function (...a) {',
+      '    return conv.apply(this, a).then((b) => { if (b) made.add(b); return b })',
+      '  }',
+      '}',
+      'const walk = (v, out, seen) => {',
+      '  if (!v || typeof v !== "object" || v instanceof ArrayBuffer || ArrayBuffer.isView(v) || seen.has(v)) return',
+      '  seen.add(v)',
+      '  if (v instanceof Blob) { if (made.has(v)) out.push([v.type, v.size]); return }',
+      '  if (Array.isArray(v)) { for (const x of v) walk(x, out, seen); return }',
+      '  for (const k of Object.keys(v)) walk(v[k], out, seen)',
+      '}',
+      'const origPost = self.postMessage.bind(self)',
+      'self.postMessage = function (msg, ...rest) {',
+      '  const blobs = []',
+      '  walk(msg, blobs, new Set())',
+      '  if (blobs.length) origPost({ __miraAssetGateBlobs: blobs })',
+      '  return origPost(msg, ...rest)',
+      '}',
+    ].join('\n')
+    let preludeUrl = ''
+    const wrapModuleWorker = (u, o) => {
+      if (!o || o.type !== 'module') return null
+      let href
+      try { href = u instanceof URL ? u.href : new URL(String(u), location.href).href } catch { return null }
+      if (!href.startsWith(location.origin + '/')) return null
+      if (!preludeUrl) preludeUrl = origCreate.call(URL, new Blob([workerPrelude], { type: 'text/javascript' }))
+      const entry = 'import ' + JSON.stringify(preludeUrl) + ';\nimport ' + JSON.stringify(href) + ';\n'
+      return origCreate.call(URL, new Blob([entry], { type: 'text/javascript' }))
+    }
+    window.Worker = function (u, o) {
+      send({ api: 'Worker', url: short(u), ...describe(u), mime: 'text/javascript', caller: caller() })
+      const wrapped = wrapModuleWorker(u, o)
+      const w = new Wk(wrapped || u, o)
+      if (wrapped) {
+        let pending = null
+        w.addEventListener('message', (e) => {
+          const d = e.data
+          if (d && typeof d === 'object' && Array.isArray(d.__miraAssetGateBlobs)) {
+            pending = d.__miraAssetGateBlobs
+            e.stopImmediatePropagation()
+            return
+          }
+          if (!pending) return
+          const credits = pending
+          pending = null
+          const seen = new Set()
+          const claim = (v) => {
+            if (!v || typeof v !== 'object' || v instanceof ArrayBuffer || ArrayBuffer.isView(v) || seen.has(v)) return
+            seen.add(v)
+            if (v instanceof Blob) {
+              const i = credits.findIndex(([t, s]) => t === v.type && s === v.size)
+              if (i >= 0) { credits.splice(i, 1); madeBlobs.add(v) }
+              return
+            }
+            if (Array.isArray(v)) { for (const x of v) claim(x); return }
+            for (const k of Object.keys(v)) claim(v[k])
+          }
+          claim(d)
+        })
+      }
+      return w
+    }
+    window.Worker.prototype = Wk.prototype
+  }
 })()`
 
 // ---------------------------------------------------------------------------------------------

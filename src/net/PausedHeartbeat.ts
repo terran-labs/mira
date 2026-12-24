@@ -32,6 +32,7 @@ export class PausedHeartbeat {
   private timer: unknown = null
   /** `setPaused` has been called: the pause state decides, not the page's visibility. */
   private driven = false
+  private stopped = false
   private readonly tick: () => void
 
   constructor(private readonly hooks: HeartbeatHooks) {
@@ -56,20 +57,27 @@ export class PausedHeartbeat {
 
   /** Stop for good (the client is being disposed). Does not count as resuming. */
   stop(): void {
+    this.stopped = true
+    this.clearTimer()
+  }
+
+  private clearTimer(): void {
     if (this.timer === null) return
     ;(this.hooks.clearInterval ?? defaultClearInterval)(this.timer)
     this.timer = null
   }
 
   private apply(paused: boolean): void {
+    if (this.stopped) return
     if (paused) {
       if (this.timer !== null) return
-      this.timer = (this.hooks.setInterval ?? defaultSetInterval)(this.tick, this.hooks.interval)
+      const ms = Number.isFinite(this.hooks.interval) && this.hooks.interval > 0 ? this.hooks.interval : 1000
+      this.timer = (this.hooks.setInterval ?? defaultSetInterval)(this.tick, ms)
       // At once as well, so the others stop extrapolating us within a frame, not a second.
       this.hooks.send()
     } else {
       if (this.timer === null) return
-      this.stop()
+      this.clearTimer()
       this.hooks.resumed()
     }
   }

@@ -1,5 +1,5 @@
 import { sampleBodyHeadlight } from '../../vehicles/effects/headlights'
-import { warmGear } from '../../weapons/warm'
+import { warmGear } from '../../gear/warm'
 import { shoalTraffic } from './fishLamp'
 import { reactiveFauna, thermalVents } from '../../../shared/previewParams'
 import { params, worldGravity } from '../../../shared/params'
@@ -12,27 +12,31 @@ import { Vector3 } from 'three/webgpu'
 import type { Game, System } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { applyWaterQuery } from './params'
-import type { Vehicle, VehicleObjectEvents } from '../../vehicles/Vehicle'
+import type { LiquidTransitionFx, Vehicle, VehicleObjectEvents } from '../../vehicles/Vehicle'
 import type { PlayerSlot } from '../../vehicles/PlayerSlot'
 import { net } from '../../net'
 import { Ripples, rippleField, waterRipples } from './ripples'
 import { Spray, waterSpray, waterTyreSpray } from './spray'
 import { VehicleLiquidFx, localBox } from './vehicleWaterFx'
-import { setSplash } from './splash'
+import { setBodySplash, setSplash } from './splash'
 import { Underwater, cameraMedium, liquidSurfaceSlope, waterUnderwater } from './underwater'
+import { isInsideActiveCockpit, syncCutout } from './vehicleCutout'
 import { Motes } from './motes'
 import { setLavaContacts, type LavaContact } from '../../fx/material'
 import { newLavaWakeState, stepLavaWake, type LavaWakeState } from '../../fx/lavaWake'
 import { Waterline } from './waterline'
 import { UnderwaterBubbles } from './bubbles'
 import { lensWash, newLensState, stepLens } from './underwaterCamera'
-import { camMode } from '../../core/ChaseCamera'
+import { CAMERA_MODE, camMode, normalizeCameraMode } from '../../core/ChaseCamera'
 import { easeWake, submergedFraction, wakePresence } from './waterEffectsMath'
-import { AcrossSurface, trackedAcrossWater, type AcrossWaterMode } from './acrossSurface'
+import { AcrossSurface, cameraSubmergedInRiver, riverMeshCoversCamera, trackedAcrossWater, unsortedTransparent, type AcrossWaterMode } from './acrossSurface'
+import type { TerrainData } from '../terrain/generate'
 import { syncWaterHalves } from './sideOfSurface'
 import { submergedThrusters } from '../../vehicles/thrusterOutlets'
 import { lensCoverNow } from './drawnSurface'
-import { AbyssalFauna, type FaunaStimulus } from './AbyssalFauna'
+import { AbyssalFauna, type FaunaStimulus, collectFaunaFlashes, decayFaunaFlashes, emitFaunaFlash } from './AbyssalFauna'
+import { forEachActiveShot, onDisturbance } from '../disturbance'
+import { exciteBioGlow } from '../terrain/bioGlow'
 import { liquidDaylight } from './daylight'
 import { updateDirectWaterSubject } from './directOptics'
 
@@ -59,6 +63,7 @@ export class WaterEffects implements System {
   private lastCamQz=NaN
   private lastCamQw=NaN
   private lastAcrossBelow:boolean|null=null
+  private lastAcrossInRiver=false
   private syncedStaticAcross=new WeakSet<THREE.Object3D>()
   /** When each vehicle last planed on the water, by this system's clock. */
   private readonly planingAt=new WeakMap<object,number>()
@@ -81,7 +86,8 @@ export class WaterEffects implements System {
   private serial=0
   private point=new Vector3()
   private velocity=new Vector3()
-  private readonly shape:{ball:number;air:'cushion'|'downwash'|null;near:number;beam:number;mass:number;under:number;height:number}={ball:0,air:null,near:0,beam:1,mass:30,under:-1,height:1}
+  private readonly transitionFx: LiquidTransitionFx = { vent: 0, plunge: 0, seq: 0 }
+  private readonly shape:{ball:number;air:'cushion'|'downwash'|null;near:number;beam:number;mass:number;under:number;height:number;transitionVent:number;transitionPlunge:number;transitionSeq:number}={ball:0,air:null,near:0,beam:1,mass:30,under:-1,height:1,transitionVent:0,transitionPlunge:0,transitionSeq:0}
   constructor(private game:Game,private terrain:Terrain,private slot:PlayerSlot,private bots:{readonly vehicles:readonly Vehicle[]}){
     this.ripples=rippleField;this.ripples.attach(game.renderer);this.spray=new Spray(game.scene,this.ripples,terrain);this.lavaSpray=new Spray(game.scene,this.ripples,terrain,'lava');this.vehicleFx=new VehicleLiquidFx(terrain,this.spray);
     // Idle spray is hidden (Spray.settleDrawn): the gear warm-up exposes only the active world's
@@ -95,6 +101,7 @@ export class WaterEffects implements System {
     this.underwater=new Underwater(game,terrain);this.bubbles=new UnderwaterBubbles(game.scene,terrain,game.camera)
     this.motes=new Motes(game.scene);this.waterline=new Waterline(game.scene)
     this.fauna=new AbyssalFauna(game.scene,terrain,game.camera)
+    this.unregen=terrain.onRegenerate?.(()=>this.resetForWorld())
     this.hideUnusedLiquidMeshes()
     // A world seam moves the player a whole tile and the world is redrawn round it: spray left
     // behind moves the same way. (The ripple field wraps at the tile, so it needs nothing.)
@@ -103,6 +110,18 @@ export class WaterEffects implements System {
     this.unfollow=slot.onChange((next,previous)=>{this.listen(previous,false);this.listen(next,true)})
     // A shot hitting the surface splashes through the same sprays (splash.ts).
     setSplash(game,(at,kind,speed)=>(kind==='lava'?this.lavaSpray:this.spray).impact(at,speed))
+    // A breaching whale shark (#717) splashes as a vehicle of its mass and beam would.
+    setBodySplash(game,(at,vel,beam,mass)=>this.spray.bodyEntry(at,vel,beam,mass))
+    // Underwater laser/plasma entries and impacts excite both deep-sea fauna and seabed bioluminescence (#188).
+    this.unwatchDisturbance=onDisturbance((x,y,z,radius)=>{
+      if(!this.hasWaterNow())return
+      if(this.terrain.liquidKindAt?.(x,z)!=='water')return
+      const surface=this.terrain.liquidHeightAt?.(x,z)??-Infinity
+      if(!Number.isFinite(surface)||y>surface+4)return
+      const strength=Math.min(1,Math.max(0.55,radius*0.45))
+      emitFaunaFlash(x,y,z,strength)
+      exciteBioGlow(x,y,z,strength*0.85)
+    })
   }
   private onTileShift=({dx,dz}:{dx:number;dz:number})=>{this.spray.shift(dx,dz);this.lavaSpray.shift(dx,dz)}
   /** `?water=1` preview switch: applied once play has begun, after any room state lands. */
@@ -123,10 +142,32 @@ export class WaterEffects implements System {
     }
     return list
   }
+  private unsortedClock=0
+  private readonly unsortedWarned=new WeakSet<THREE.Object3D>()
+  /**
+   * Development builds only: every two seconds, name in the console each visible transparent
+   * mesh that nothing sorts against the water (acrossSurface.ts waterSortOf). Such a mesh draws
+   * crisp on top of the sea when it is under it (#736). Each is named once.
+   */
+  private warnUnsorted(dt:number){
+    this.unsortedClock+=dt
+    if(this.unsortedClock<2)return
+    this.unsortedClock=0
+    for(const mesh of unsortedTransparent(this.game.scene)){
+      if(this.unsortedWarned.has(mesh))continue
+      let shown=true
+      for(let o:THREE.Object3D|null=mesh;o;o=o.parent)if(!o.visible){shown=false;break}
+      if(!shown)continue
+      this.unsortedWarned.add(mesh)
+      console.warn(`[water] transparent mesh "${mesh.name||mesh.type}" (material "${(Array.isArray(mesh.material)?mesh.material[0]:mesh.material)?.name||'?'}", render order ${mesh.renderOrder}) is not sorted against the water: under the surface it will draw on top of it. Register it with registerAcrossWater or attachWaterHalf (src/world/water/acrossSurface.ts, sideOfSurface.ts; AGENTS.md, water transparency).`)
+    }
+  }
   private lastHasW:boolean|null=null
   private lastHasL:boolean|null=null
   renderUpdate(dt:number){
-    this.time+=Math.max(0,dt)
+    const safeDt=Number.isFinite(dt)&&dt>0?dt:0
+    dt=safeDt
+    this.time+=safeDt
     this.vehicleFx.time=this.time
     if(!this.queryApplied&&this.game.time>2){this.queryApplied=true;applyWaterQuery()}
     const {game,terrain}=this,size=terrain.wrapSize??terrain.size
@@ -138,6 +179,7 @@ export class WaterEffects implements System {
     }
     if(hasW)this.spray.update(dt)
     if(hasL)this.lavaSpray.update(dt)
+    if(import.meta.env.DEV&&hasW)this.warnUnsorted(dt)
     const activeVehicles=net?net.audibleVehicles():this.bots.vehicles
     const sprayOrRipples=waterSpray.value||waterRipples.value
     const lavaHits=this.lavaHits
@@ -210,7 +252,7 @@ export class WaterEffects implements System {
           }
           if(!velocity){velocity=v.body.linvel();if(isPlayer)playerVel=velocity}
           this.point.set(x,surface,z);this.velocity.set(velocity.x,velocity.y,velocity.z)
-          this.shape.under=p.y>surface?surface-p.y:surface-p.y-2;this.shape.height=1;this.shape.ball=0;this.shape.air=null;this.shape.near=0;this.shape.beam=this.vehicleFx.halfBeam(v);this.shape.mass=v.mass
+          this.shape.under=p.y>surface?surface-p.y:surface-p.y-2;this.shape.height=1;this.shape.ball=0;this.shape.air=null;this.shape.near=0;this.shape.beam=this.vehicleFx.halfBeam(v);this.shape.mass=v.mass;this.shape.transitionVent=0;this.shape.transitionPlunge=0;this.shape.transitionSeq=0
           let id=existingId;if(!id){id=`water-${++this.serial}`;this.ids.set(v,id)}
           if((kind==='lava'?this.lavaSpray:this.spray).vehicle(id,this.point,this.velocity,presence,dt,this.shape,false,crossing))this.vehicleFx.stats.entrySplashes++
           if(kind==='water'){
@@ -282,6 +324,15 @@ export class WaterEffects implements System {
         // Half the craft's beam from its own wheels or colliders, not a fixed figure (issue 498).
         this.shape.beam=hover?Math.max(1.6,this.vehicleFx.halfBeam(v)):this.vehicleFx.halfBeam(v) + (v.object.userData?.repulsorLoad ?? 0) * .5
         this.shape.mass=v.mass
+        if(kind==='water'&&!v.zorbed&&v.liquidTransitionFx(this.transitionFx)){
+          this.shape.transitionVent=this.transitionFx.vent
+          this.shape.transitionPlunge=this.transitionFx.plunge
+          this.shape.transitionSeq=this.transitionFx.seq
+        }else{
+          this.shape.transitionVent=0
+          this.shape.transitionPlunge=0
+          this.shape.transitionSeq=0
+        }
         const fraction=submergedFraction(bottom,top,surface)*presence
         let id=this.ids.get(v);if(!id){id=`water-${++this.serial}`;this.ids.set(v,id)}
         if(!velocity){velocity=v.body.linvel();if(isPlayer)playerVel=velocity}
@@ -303,7 +354,9 @@ export class WaterEffects implements System {
     this.ripples.update(dt,camPos.x,camPos.z)
     const camKind=waterUnderwater.value?terrain.liquidKindAt?.(camPos.x,camPos.z)??null:null
     const camSurface=camKind?terrain.liquidHeightAt?.(camPos.x,camPos.z)??-Infinity:-Infinity
-    this.applyLens(dt,camKind==='water'?camSurface:-Infinity)
+    syncCutout()
+    const camDryCockpit=isInsideActiveCockpit(camPos.x,camPos.y,camPos.z)
+    this.applyLens(dt,camDryCockpit?-Infinity:(camKind==='water'?camSurface:-Infinity))
     const camQ=game.camera.quaternion
     if(
       camPos.x!==this.lastCamPosX||camPos.y!==this.lastCamPosY||camPos.z!==this.lastCamPosZ
@@ -313,15 +366,24 @@ export class WaterEffects implements System {
       this.lastCamPosX=camPos.x;this.lastCamPosY=camPos.y;this.lastCamPosZ=camPos.z
       this.lastCamQx=camQ.x;this.lastCamQy=camQ.y;this.lastCamQz=camQ.z;this.lastCamQw=camQ.w
     }
-    this.underwater.update(dt,lensWash(this.lens),camKind,camSurface)
+    this.underwater.update(dt,camDryCockpit?0:lensWash(this.lens),camKind,camSurface)
     syncWaterHalves(camPos.y)
     const camWaterSurface=camKind==='water'?camSurface:-Infinity
     if (hasW) {
       const shoals = reactiveFauna.value > 0 && camPos.y < camWaterSurface
-      const stimuli = shoals || this.fauna.needsStimuli() ? this.faunaStimuli(dt, vehicles ?? activeVehicles, playerPos, playerVel) : EMPTY_STIMULI
-      shoalTraffic.vehicles = shoals ? stimuli : EMPTY_STIMULI
-      this.fauna.update(dt, stimuli, camKind==='water'?camSurface:NaN)
+      const needFauna = shoals || this.fauna.needsStimuli()
+      if (needFauna) {
+        const stimuli = this.faunaStimuli(dt, vehicles ?? activeVehicles, playerPos, playerVel)
+        shoalTraffic.vehicles = shoals ? stimuli : EMPTY_STIMULI
+        this.fauna.update(dt, stimuli, camKind==='water'?camSurface:NaN)
+      } else {
+        decayFaunaFlashes(dt)
+        if (dt > 0 && camPos.y < camWaterSurface + 12) this.scanShotsForSeabed(size, camPos.x, camPos.y, camPos.z)
+        shoalTraffic.vehicles = EMPTY_STIMULI
+        this.fauna.update(dt, EMPTY_STIMULI, camKind==='water'?camSurface:NaN)
+      }
     } else {
+      decayFaunaFlashes(dt)
       shoalTraffic.vehicles = EMPTY_STIMULI
     }
     let splitView=false
@@ -329,12 +391,22 @@ export class WaterEffects implements System {
       // Skip 4 ocean-wave slope queries when the camera is well away from the liquid surface.
       const nearBand=Math.max(6,game.camera.near*6)
       let sx=0,sz=0
-      if(camKind&&Number.isFinite(camSurface)&&Math.abs(camPos.y-camSurface)<=nearBand){
+      if(!camDryCockpit&&camKind&&Number.isFinite(camSurface)&&Math.abs(camPos.y-camSurface)<=nearBand){
         const slope=liquidSurfaceSlope(terrain,camPos.x,camPos.z,camSurface,camKind)
         sx=slope.sx;sz=slope.sz
       }
       const cover=lensCoverNow(game.camera)
-      this.waterline.update(game.camera,camSurface,camKind,this.underwater.tintColour,dt,lensWash(this.lens),sx,sz,cover)
+      this.waterline.update(
+        game.camera,
+        camDryCockpit?-Infinity:camSurface,
+        camDryCockpit?null:camKind,
+        this.underwater.tintColour,
+        dt,
+        camDryCockpit?0:lensWash(this.lens),
+        sx,
+        sz,
+        cover,
+      )
       // At a surface the view is split per pixel (drawnSurface.ts): the motes hang below the line
       // as soon as any of the lens is in the liquid, and never above it.
       const medium=cameraMedium()
@@ -343,7 +415,7 @@ export class WaterEffects implements System {
       else this.motes.update(medium.kind,medium.amount,this.underwater.tintColour)
     }
     if (hasW) {
-      this.motes.updatePlankton(game, camWaterSurface > camPos.y)
+      this.motes.updatePlankton(game, camWaterSurface > camPos.y && !terrain.isFreshwaterSea?.())
       this.trailBubbles(dt,splitView,camWaterSurface,vehicles ?? activeVehicles,playerPos,playerVel)
       this.thrusterBubbles(dt,splitView,camWaterSurface)
       if (waterSpray.value) this.emitSurfCrestMist(dt, terrain, camPos, size)
@@ -418,7 +490,41 @@ export class WaterEffects implements System {
   // Spray draws only what it has (Spray.settleDrawn), decided here after every system has emitted.
   prepareWorldDraw(){this.spray.settleDrawn();this.lavaSpray.settleDrawn();if(this.sortedFrame===this.game.frames)return;syncWaterHalves(this.game.camera.position.y);this.sortAcrossSurface()}
   private readonly stirrers:FaunaStimulus[]=Array.from({length:FAUNA_STIRRERS},()=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,fx:0,fy:0,fz:-1,beam:0,radius:2.2}))
+  private readonly shotStirrers:FaunaStimulus[]=Array.from({length:FAUNA_STIRRERS},()=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,fx:0,fy:0,fz:-1,beam:0,radius:0,presence:0,flash:0.9}))
   private readonly stirring:FaunaStimulus[]=[]
+  private readonly unwatchDisturbance:()=>void
+  private shotCamX=0
+  private shotCamY=0
+  private shotCamZ=0
+  private shotSize=2048
+  private shotCount=0
+  private shotAllowBio=false
+  private lastShotBioGlow=-Infinity
+  private readonly visitShot=(x:number,y:number,z:number,vx:number,vy:number,vz:number)=>{
+    if(this.terrain.liquidKindAt?.(x,z)!=='water')return
+    const surface=this.terrain.liquidHeightAt?.(x,z)??-Infinity
+    if(!Number.isFinite(surface)||y>surface+2)return
+    const size=this.shotSize,half=size*0.5,invSize=size>0?1/size:0
+    const rawDx=x-this.shotCamX,rawDz=z-this.shotCamZ
+    const wx=(rawDx<=half&&rawDx>=-half)||!(invSize>0)?x:x-Math.round(rawDx*invSize)*size
+    const wz=(rawDz<=half&&rawDz>=-half)||!(invSize>0)?z:z-Math.round(rawDz*invSize)*size
+    const dx=wx-this.shotCamX,dz=wz-this.shotCamZ
+    if(dx*dx+dz*dz>FAUNA_STIR_REACH_SQ)return
+    if(this.shotAllowBio&&this.time-this.lastShotBioGlow>=0.22){
+      this.lastShotBioGlow=this.time
+      exciteBioGlow(x,y,z,0.75)
+    }
+    if(this.shotCount>=FAUNA_STIRRERS)return
+    const s=this.shotStirrers[this.shotCount++]
+    s.x=wx;s.y=y;s.z=wz;s.vx=vx;s.vy=vy;s.vz=vz;s.flash=0.9
+    this.stirring.push(s)
+  }
+  private scanShotsForSeabed(size:number,camX:number,camY:number,camZ:number):void {
+    if(this.time-this.lastShotBioGlow<0.22)return
+    this.shotSize=size;this.shotCamX=camX;this.shotCamY=camY;this.shotCamZ=camZ
+    this.shotCount=FAUNA_STIRRERS;this.shotAllowBio=true
+    forEachActiveShot(this.visitShot)
+  }
   /**
    * The vehicles near the camera, for the deep-sea fauna to flare at and drift round
    * (AbyssalFauna.ts): where each is in the camera's image of the world, how it moves, and
@@ -461,6 +567,11 @@ export class WaterEffects implements System {
     }else{
       for(const v of list)if(v!==this.player)this.addFaunaStimulus(v,size,camera.x,camera.y,camera.z,night,dt)
     }
+    // Live underwater laser/plasma bolts and recent impacts/bumps illuminate deep-sea fauna (#188).
+    this.shotSize=size;this.shotCamX=camera.x;this.shotCamY=camera.y;this.shotCamZ=camera.z
+    this.shotCount=0;this.shotAllowBio=dt>0
+    forEachActiveShot(this.visitShot)
+    collectFaunaFlashes(dt,camera.x,camera.y,camera.z,size,out)
     return out
   }
   /** Every vehicle's liquid effects that come from its own wheels and bounds (vehicleWaterFx.ts, issue 498). */
@@ -469,7 +580,7 @@ export class WaterEffects implements System {
   get fxStats(){return this.vehicleFx.stats}
   /**
    * Transparent parts on the far side of the water from the camera draw before it
-   * (acrossSurface.ts): vehicles' canopies, wings and glows, zorb shields, non-split weapon
+   * (acrossSurface.ts): vehicles' canopies, wings and glows, zorb shields, non-split gear
    * effects, and the underwater bubbles, which are always below it.
    */
   private readonly across=new AcrossSurface()
@@ -502,8 +613,10 @@ export class WaterEffects implements System {
     const {game,across}=this,c=game.camera.position,camX=c.x,camZ=c.z,size=this.terrain.wrapSize??this.terrain.size,halfSize=size*0.5,invSize=size>0?1/size:0
     const camSurface=knownCamSurface!==undefined?knownCamSurface:this.waterAt(camX,camZ)
     const camBelow=c.y<camSurface
-    if(camBelow!==this.lastAcrossBelow){
+    const camInRiver=camBelow&&cameraSubmergedInRiver(this.terrain as Terrain & { data?: TerrainData },camX,camZ,camSurface)
+    if(camBelow!==this.lastAcrossBelow||camInRiver!==this.lastAcrossInRiver){
       this.lastAcrossBelow=camBelow
+      this.lastAcrossInRiver=camInRiver
       this.syncedStaticAcross=new WeakSet()
     }
     across.begin(camBelow,this.waterAt,camSurface)
@@ -519,16 +632,21 @@ export class WaterEffects implements System {
     for(let i=0;i<sceneChildren.length;i++){const o=sceneChildren[i];if(o.visible&&o.userData.zorbShield&&o.userData.splitAcrossWater!==true&&this.near(o,camX,camZ,size,halfSize,invSize))across.visit(o)}
     // Map.forEach with a bound visitor: the same entries in the same order, without an iterator
     // and an entry array for every tracked object every frame.
-    const t=this.trackScratch;t.camX=camX;t.camZ=camZ;t.size=size;t.halfSize=halfSize;t.invSize=invSize
+    const t=this.trackScratch;t.camX=camX;t.camZ=camZ;t.size=size;t.halfSize=halfSize;t.invSize=invSize;t.camSurface=camSurface;t.camInRiver=camInRiver
     trackedAcrossWater().forEach(this.sortTracked)
   }
-  private readonly trackScratch={camX:0,camZ:0,size:0,halfSize:0,invSize:0}
+  private readonly trackScratch={camX:0,camZ:0,size:0,halfSize:0,invSize:0,camSurface:-Infinity,camInRiver:false}
   private readonly sortTracked=(mode:AcrossWaterMode,o:THREE.Object3D)=>{
     if(!o.parent||!o.visible)return
-    const across=this.across,syncedStatic=this.syncedStaticAcross,{camX,camZ,size,halfSize,invSize}=this.trackScratch
+    const across=this.across,syncedStatic=this.syncedStaticAcross,{camX,camZ,size,halfSize,invSize,camSurface,camInRiver}=this.trackScratch
     if(mode==='above'){
-      if((o as THREE.Mesh).isMesh&&o.children.length===0){if(!syncedStatic.has(o)){across.place(o,1,0);syncedStatic.add(o)}}
-      else o.traverseVisible(this.placeAbove)
+      if((o as THREE.Mesh).isMesh&&o.children.length===0){
+        if(o.userData.waterRiverSheet===true&&camInRiver){
+          across.place(o,riverMeshCoversCamera(o as THREE.Mesh,camX,camZ,camSurface)?-1:1,0)
+        }else if(!syncedStatic.has(o)){
+          across.place(o,1,0);syncedStatic.add(o)
+        }
+      }else o.traverseVisible(this.placeAbove)
     }else if(mode==='below'){
       if((o as THREE.Mesh).isMesh&&o.children.length===0){if(!syncedStatic.has(o)){across.place(o,-1,0);syncedStatic.add(o)}}
       else o.traverseVisible(this.placeBelow)
@@ -551,9 +669,9 @@ export class WaterEffects implements System {
     // the surface; Cockpit/Ride mode (1, or first-person scope) stays pinned to the driver's
     // seat so wave crests never detach the eye above the roof or down into the floor (#507).
     let surface=-Infinity
-    const mode=Math.round(camMode.value)
-    const firstPerson=mode===1||this.game.camera.userData.firstPerson===true
-    if(waterUnderwater.value&&mode!==4&&!firstPerson){
+    const mode=normalizeCameraMode(camMode.value)
+    const firstPerson=mode===CAMERA_MODE.ride||this.game.camera.userData.firstPerson===true
+    if(waterUnderwater.value&&mode!==CAMERA_MODE.roam&&!firstPerson){
       surface=knownWaterSurface!==undefined?knownWaterSurface:(terrain.liquidKindAt?.(p.x,p.z)==='water'?terrain.liquidHeightAt?.(p.x,p.z)??-Infinity:-Infinity)
     }
     p.y=stepLens(this.lens,p.y,surface,dt)
@@ -652,9 +770,14 @@ export class WaterEffects implements System {
   private thrusterDt=0
   private readonly emitThrusterOutlet=(x:number,y:number,z:number,dx:number,dy:number,dz:number,reach:number,power:number)=>{
     const eye=this.game.camera.position
+    const size=this.terrain.wrapSize??this.terrain.size
+    const half=size*0.5,invSize=size>0?1/size:0
+    const rawX=x-eye.x,rawZ=z-eye.z
+    const wx=(rawX<=half&&rawX>=-half)||!(invSize>0)?x:x-Math.round(rawX*invSize)*size
+    const wz=(rawZ<=half&&rawZ>=-half)||!(invSize>0)?z:z-Math.round(rawZ*invSize)*size
     // The field keeps bubbles within 12 m of the eye only.
-    const ox=x-eye.x,oy=y-eye.y,oz=z-eye.z
-    if(ox*ox+oy*oy+oz*oz<196)this.bubbles.jet(x,y,z,dx,dy,dz,reach,power,this.thrusterDt)
+    const ox=wx-eye.x,oy=y-eye.y,oz=wz-eye.z
+    if(ox*ox+oy*oy+oz*oz<196)this.bubbles.jet(wx,y,wz,dx,dy,dz,reach,power,this.thrusterDt)
   }
   /** Every submerged thruster near enough to matter sheds bubbles along its jet (issue 81). */
   private thrusterBubbles(dt:number,split=false,camSurface?:number){
@@ -712,5 +835,25 @@ export class WaterEffects implements System {
   }
   precompileQualityMeshes(){return this.precompileMeshes()}
   private readonly unwarmSpray: () => void
-  dispose(){shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.unwarmSpray();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
+  private readonly unregen: (() => void) | undefined
+  /** Clear all per-world liquid effects on terrain regeneration so a new world never inherits stale spray, wakes, ripples, or underwater blend. */
+  private resetForWorld(){
+    this.underwater.reset()
+    this.waterline.reset()
+    this.motes.clear()
+    this.spray.clear()
+    this.lavaSpray.clear()
+    this.ripples.clear()
+    this.lens.side=1;this.lens.t=-1;this.lens.offset=0;this.lens.y=NaN;this.lens.desired=NaN;this.lens.envelope=NaN;this.lens.moved=0
+    this.entryCrossings.clear()
+    this.vehicleWaterSurf.clear()
+    this.hadLavaContacts=false
+    setLavaContacts(EMPTY_LAVA_CONTACTS)
+    this.lastHasW=null;this.lastHasL=null
+    this.lastAcrossBelow=null;this.lastAcrossInRiver=false
+    this.syncedStaticAcross=new WeakSet()
+    this.surfMistAccum=0
+    this.hideUnusedLiquidMeshes()
+  }
+  dispose(){this.unregen?.();this.unwatchDisturbance();shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);setBodySplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.unwarmSpray();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
 }

@@ -3,6 +3,7 @@ import { Fn, If, abs, attribute, dot, float, max, min, mix, normalView, position
 import { defineParam, localizedThermals, worldSeed } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
+import { retire } from '../../core/retire'
 import type { Terrain } from '../Terrain'
 import { applyCurve } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -121,6 +122,7 @@ export class ThermalPlumes implements System {
     12 * 8,
   )
   private readonly point = new THREE.Object3D()
+  private disposed = false
 
   constructor(private readonly game: Game, private readonly terrain: Terrain, private readonly sunDirection: THREE.Vector3) {
     const centre = attribute('plumeCentre', 'vec3')
@@ -170,7 +172,8 @@ export class ThermalPlumes implements System {
   }
 
   update(dt: number): void {
-    this.time += dt
+    if (this.disposed) return
+    if (Number.isFinite(dt) && dt > 0) this.time += dt
     const columns = atmosphereValue() > 0.05 && thermals.value > 0 ? thermalColumns(this.terrain, worldSeed.value) : null
     if (!columns?.length && this.mesh.geometry.instanceCount === 0 && this.bubbles.count === 0) return
     const localized = localizedThermals.value > 0
@@ -179,9 +182,12 @@ export class ThermalPlumes implements System {
     const camera = this.game.camera
     let count = 0
     let bubbleCount = 0
-    if (columns?.length) {
+    const maxPlumes = 12 * Math.max(flecks, SPARKLE.count)
+    const maxBubbles = 12 * 8
+    const camPos = camera.position
+    if (columns?.length && Number.isFinite(camPos.x) && Number.isFinite(camPos.y) && Number.isFinite(camPos.z)) {
       const size = this.terrain.wrapSize
-      const camX = camera.position.x, camZ = camera.position.z
+      const camX = camPos.x, camZ = camPos.z
       // All quads face the game camera, including when an auxiliary camera draws this scene.
       this.cameraRight.value.set(1, 0, 0).applyQuaternion(camera.quaternion)
       this.cameraUp.value.set(0, 1, 0).applyQuaternion(camera.quaternion)
@@ -190,9 +196,10 @@ export class ThermalPlumes implements System {
       const pPos = this.point.position
       const halfSize = size ? size * 0.5 : 0
       const thermGain = thermals.value
-      const camY = camera.position.y
+      const camY = camPos.y
       // The world's light: its biome's tint by day, a cooler and fainter glint at night.
-      const day = Math.min(1, Math.max(0, (this.sunDirection.y + 0.05) * 4))
+      const sunY = Number.isFinite(this.sunDirection.y) ? this.sunDirection.y : 0
+      const day = Math.min(1, Math.max(0, (sunY + 0.05) * 4))
       const look = SPARKLE_TINT[terrainLook.value] ?? SPARKLE_TINT[1]
       const sparkleGain = SPARKLE.gain * thermalSparkle.value * Math.min(1, thermals.value) * (0.35 + 0.65 * day)
       const sparkleScale = thermalSparkleSize.value
@@ -211,7 +218,7 @@ export class ThermalPlumes implements System {
         }
         const dx = x - camX, dz = z - camZ
         if (dx * dx + dz * dz > 78400) continue
-        if (c.hotSpring) {
+        if (c.hotSpring && bubbleCount + 8 <= maxBubbles) {
           for (let i = 0; i < 8; i++) {
             const cycle = this.time * BUB_RATE[i] + BUB_OFF[i]
             const floorCycle = Math.floor(cycle)
@@ -241,7 +248,7 @@ export class ThermalPlumes implements System {
           const cCos = Math.cos(cRot), cSin = Math.sin(cRot)
           const nearCap = Math.max(SP_NEAR * sparkleScale, SP_PIXEL)
           const colRadius = c.radius, colHeight = c.height, colY = c.y
-          for (let i = 0; i < SP_COUNT; i++) {
+          for (let i = 0; i < SP_COUNT && count < maxPlumes; i++) {
             const angle = SP_ANGLE[i] + c.x
             const phase = (tLocRate * SP_RATE[i] + SP_PHASE_OFF[i]) % 1
             const radius = colRadius * SP_RADIAL[i]
@@ -282,7 +289,7 @@ export class ThermalPlumes implements System {
           }
           continue
         }
-        for (let i = 0; i < flecks; i++) {
+        for (let i = 0; i < flecks && count < maxPlumes; i++) {
           const angle = i * 2.4 + c.x
           const phase = (this.time * (0.09 + (i % 3) * 0.02) + i * 0.618) % 1
           plumePosition(c, i, flecks, angle, phase, false, pPos)
@@ -321,6 +328,8 @@ export class ThermalPlumes implements System {
   }
 
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     unregisterAcrossWater(this.bubbles)
     this.bubbles.removeFromParent()
     this.bubbles.dispose()
@@ -330,5 +339,6 @@ export class ThermalPlumes implements System {
     this.mesh.removeFromParent()
     this.mesh.geometry.dispose()
     this.material.dispose()
+    retire(this.mesh, this.bubbles)
   }
 }

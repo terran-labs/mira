@@ -4,10 +4,10 @@ import { buildStages, validateShaderMesh } from '../lib/shaderScope'
 import { ArrivalLook, ArrivalMaterials } from '../../src/vehicles/effects/arrivalLook'
 import { Emitters } from '../../src/fx/Emitters'
 import { LavaAmbient } from '../../src/fx/LavaAmbient'
-import { Lasers } from '../../src/weapons/Lasers'
+import { Lasers } from '../../src/gear/Lasers'
 import type { Terrain } from '../../src/world/Terrain'
 
-describe('Wave 32D shared FX & weapon pipeline pool (#151)', () => {
+describe('Wave 32D shared FX & gear pipeline pool (#151)', () => {
   it('shares one MeshBasicNodeMaterial for green and red laser firing glows with distinct per-mesh tint', () => {
     const glowMat = (Lasers as unknown as { glowMaterial(n: string, c: T.Color): T.MeshBasicNodeMaterial })
       .glowMaterial('gear beam glow', new T.Color(0.25, 1.6, 0.45))

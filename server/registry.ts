@@ -1,6 +1,20 @@
-import { cleanRecipeId, type RecipeId } from '../shared/recipes'
+import { BIOME_NAMES, RECIPE_IDS, cleanRecipeId, type RecipeId } from '../shared/recipes'
+import { publicPlanetIdentity } from '../shared/publicPlanetNames'
+import { canonicalNameSeed, canonicalSeed } from '../shared/publicWorldIdentity'
+import { worldName } from '../src/world/worldName'
+import { MAX_NAME_LENGTH } from '../shared/protocol'
 import type { PresenceSnapshot } from '../shared/presence'
+import {
+  foldPublicSearch, PUBLIC_SEARCH_LIMIT, publicPlayerQuery, publicSearchPrefix, type PublicSearchHit,
+} from '../shared/publicSearch'
+import { cleanSearchPrefixes, PublicPrefixIndex, searchPlayerHint } from './publicSearch'
 import { REJOIN_GRACE } from '../src/modes/params'
+import {
+  createdPublicRoom, MAX_PUBLIC_DIRECTORY_SLOT, MAX_PUBLIC_ROOMS, PUBLIC_ROOM_PAGE_SIZE, PUBLIC_ROOM_TTL_MS,
+  exactPublicRoom, PUBLIC_ROOM_AVAILABILITY_TTL_MS, publicAvailabilitySlot, publicDirectorySlot, publicRoomId, publicSlot,
+  type PublicRankedRoomPage, type PublicRoomAvailability, type PublicRoomPage, type PublicRoomRow, type PublicRoomSummary,
+} from '../shared/publicRooms'
+export { MAX_PUBLIC_ROOMS } from '../shared/publicRooms'
 /**
  * How many people are playing, across every room: the answer /status gives, so a release is
  * not deployed under anyone (a deploy resets occupied rooms; see docs/CUTOVER.md).
@@ -25,20 +39,34 @@ export const REFRESH_MS = 2 * 60_000
 
 export const PRESENCE_REFRESH_MS = 30_000
 /**
- * A report that changed only a room's active count is saved to storage at most once per this
- * long for the whole registry, ms: the counts in memory are current at once, and /status, the
- * reason the counts are stored, never reads `active`. With reports of active-only changes
- * bounded per room (server/presenceReporter.ts ACTIVE_REPORT_MS), pausing and resuming
- * anywhere costs the shared registry at most two storage writes a minute. Cost: after an
- * eviction, a planet's active count may be up to this old until its rooms report again.
- * Known limit, accepted: if a pause is acknowledged as 'later', the paused page then freezes
- * (sending nothing more) and the registry is evicted before this save, the reloaded counts
- * show that player as active until the room's silent socket closes (SILENT_MS, 3 min).
+ * A report that changed only a room's active count updates memory immediately.
+ * The count is persisted on the next regular occupancy report, normally after 30 seconds
+ * of traffic. After eviction, active counts may lag until a room reports again.
  */
-export const ACTIVE_SAVE_MS = 30_000
-/** What a report means for the stored counts: write now, write within ACTIVE_SAVE_MS, nothing. */
+/** What a report means for the stored counts: write now, defer to refresh, or nothing. */
 export type Durability = 'save' | 'later' | 'none'
 export const PRESENCE_TTL_MS = 90_000
+const DIRECTORY_CACHE_MS = 5000
+const RANKING_TTL_MS = 30_000
+const RANKING_CURSOR = /^([a-z0-9]+):([0-9a-f-]{36}):([1-9][0-9]{0,3})$/
+
+type RankedRoom = PublicRankedRoomPage['rows'][number]
+interface RankedSnapshot {
+  id: string
+  at: number
+  rooms: { slot: number; room: string }[]
+}
+
+function rankedGroup(room: RankedRoom): number {
+  if (!room.joinable) return 3
+  if (room.active > 0) return room.availableSeats >= 2 ? 0 : 1
+  return 2
+}
+
+function compareRankedRooms(a: RankedRoom, b: RankedRoom): number {
+  return rankedGroup(a) - rankedGroup(b) || b.active - a.active
+    || b.availableSeats - a.availableSeats || a.slot - b.slot
+}
 export interface RegistryEntry {
   players: number
   at: number
@@ -47,6 +75,8 @@ export interface RegistryEntry {
   active?: number
   /** Places held for dropped players (game.rejoin): they occupy seats but are not playing. */
   held?: number
+  seed?: number
+  nameSeed?: number
 }
 
 export interface Totals {
@@ -56,22 +86,152 @@ export interface Totals {
   players: number
 }
 
+const SEARCH_BUCKET_SCAN = 64
+const SEARCH_LIVE_ROOMS = 4
+
+function publicWorldAliases(recipe: RecipeId, slot: number, entry?: RegistryEntry): string[] {
+  const identity = publicPlanetIdentity(recipe, slot)
+  if (slot === 1) return [worldName(canonicalNameSeed(recipe), canonicalSeed(recipe)), BIOME_NAMES[RECIPE_IDS.indexOf(recipe)]]
+  if (slot > MAX_PUBLIC_ROOMS) {
+    if (entry?.seed === undefined || entry.nameSeed === undefined) return []
+    const name = worldName(entry.nameSeed, entry.seed)
+    return identity ? [name, identity.code] : [name]
+  }
+  return identity ? [identity.name, identity.code] : []
+}
+
+function worldSearchKeys(aliases: readonly string[]): string[] {
+  return aliases.flatMap(alias => {
+    const folded = foldPublicSearch(alias)
+    return [`=${folded}`, publicSearchPrefix(folded)]
+  })
+}
+
 export class RoomRegistry {
   /** Room name to its last reported count and when (ms). */
   private readonly entries = new Map<string, RegistryEntry>()
+  private readonly publicEntries = new Map<RecipeId, Map<number, { room: string; entry: RegistryEntry }>>()
+  private directory: PublicRoomSummary | null = null
+  private directoryCapacity = -1
+  private readonly rankings = new Map<RecipeId, RankedSnapshot[]>()
+  private readonly worldSearch = new PublicPrefixIndex()
+  private readonly playerSearch = new PublicPrefixIndex()
 
   constructor(saved?: Record<string, RegistryEntry>) {
+    for (const recipe of RECIPE_IDS) {
+      this.worldSearch.replace(`public-${recipe}`, worldSearchKeys(publicWorldAliases(recipe, 1)))
+    }
     for (const [room, e] of Object.entries(saved ?? {})) {
       if (e && Number.isInteger(e.players) && e.players >= 0 && Number.isFinite(e.at) && e.players + cleanHeld(e.held) > 0) {
-        this.entries.set(room, {
+        this.setEntry(room, {
           players: e.players,
           at: e.at,
           recipeId: cleanRecipeId(e.recipeId),
           ...activeOf(e.active, e.players),
           ...(cleanHeld(e.held) ? { held: cleanHeld(e.held) } : {}),
+          ...worldSeeds(e.seed, e.nameSeed),
         })
       }
     }
+  }
+
+  private setEntry(room: string, entry: RegistryEntry | null): void {
+    if (entry) this.entries.set(room, entry)
+    else this.entries.delete(room)
+    const created = createdPublicRoom(room)
+    const [base, suffix] = room.split('#', 2)
+    if (!base.startsWith('public-')) return
+    const recipeName = base.slice(7)
+    const recipe = cleanRecipeId(recipeName)
+    const slot = created?.slot ?? (suffix === undefined ? 1 : publicSlot(suffix))
+    if (recipe !== recipeName || !slot || (!created && publicRoomId(base, slot) !== room)) return
+    let rooms = this.publicEntries.get(recipe)
+    if (entry) {
+      if (!rooms) this.publicEntries.set(recipe, rooms = new Map())
+      const previous = rooms.get(slot)
+      if (previous && previous.room !== room && previous.entry.at > entry.at) return
+      rooms.set(slot, { room, entry })
+      if (previous && previous.room !== room) {
+        this.worldSearch.replace(previous.room, [])
+        this.playerSearch.replace(previous.room, [])
+      }
+    } else if (rooms?.get(slot)?.room === room) rooms.delete(slot)
+    const aliases = entry?.players || slot === 1 ? publicWorldAliases(recipe, slot, entry ?? undefined) : []
+    this.worldSearch.replace(room, worldSearchKeys(aliases))
+    if (!entry?.players) this.playerSearch.replace(room, [])
+  }
+
+  reportPublicSearch(room: string, prefixes: unknown, now: number, playerCap: number): void {
+    this.playerSearch.replace(room, this.searchDestination(room, now, playerCap, true)
+      ? cleanSearchPrefixes(prefixes, playerCap) : [])
+  }
+
+  private searchDestination(room: string, now: number, capacity: number, occupied: boolean) {
+    const created = createdPublicRoom(room)
+    const [base, suffix] = room.split('#', 2)
+    const recipeId = base.startsWith('public-') ? cleanRecipeId(base.slice(7)) : null
+    const slot = created?.slot ?? (suffix === undefined ? 1 : publicSlot(suffix))
+    if (!recipeId || base !== `public-${recipeId}` || !slot || (!created && publicRoomId(base, slot) !== room)) return null
+    const entry = this.freshPublicEntry(recipeId, slot, now)
+    if (entry?.room !== room && (occupied || slot !== 1)) return null
+    const row = this.publicRow(recipeId, slot, now, capacity)
+    if (occupied && !row?.active) return null
+    const aliases = publicWorldAliases(recipeId, slot, entry?.entry)
+    if (!aliases.length) return null
+    return { aliases, room: { room, recipeId, slot, joinable: row?.joinable ?? slot === 1 } }
+  }
+
+  searchPublicWorlds(query: string, now: number, capacity: number): PublicSearchHit[] {
+    const hits: PublicSearchHit[] = []
+    const seen = new Set<string>()
+    const keys = publicPlayerQuery(query) ? [`=${query}`, publicSearchPrefix(query)] : [`=${query}`]
+    // An exact name or code still works when a broad prefix bucket is crowded.
+    let examined = 0
+    for (const key of keys) for (const room of this.worldSearch.matching(key)) {
+      if (seen.has(room)) continue
+      if (++examined > SEARCH_BUCKET_SCAN || hits.length >= PUBLIC_SEARCH_LIMIT) return hits
+      seen.add(room)
+      const destination = this.searchDestination(room, now, capacity, false)
+      if (!destination) {
+        this.worldSearch.replace(room, [])
+        continue
+      }
+      const matches = destination.aliases.map(foldPublicSearch)
+      if (!matches.includes(query) && (!publicPlayerQuery(query) || !matches.some(alias => alias.startsWith(query)))) continue
+      hits.push({ kind: 'world', label: destination.aliases[0], world: destination.aliases[0], room: destination.room })
+    }
+    return hits
+  }
+
+  publicPlayerCandidates(query: string, now: number, capacity: number): string[] {
+    if (!publicPlayerQuery(query)) return []
+    const rooms: string[] = []
+    const seen = new Set<string>()
+    let examined = 0
+    const keys = [searchPlayerHint('exact', query), searchPlayerHint('prefix', query)]
+    for (const key of keys) for (const room of this.playerSearch.matching(key)) {
+      if (seen.has(room)) continue
+      if (++examined > SEARCH_BUCKET_SCAN || rooms.length >= SEARCH_LIVE_ROOMS) return rooms
+      seen.add(room)
+      if (this.searchDestination(room, now, capacity, true)) rooms.push(room)
+      else this.playerSearch.replace(room, [])
+    }
+    return rooms
+  }
+
+  publicPlayerHits(room: string, query: string, names: unknown, now: number, capacity: number): PublicSearchHit[] {
+    const destination = this.searchDestination(room, now, capacity, true)
+    if (!destination || !publicPlayerQuery(query) || !Array.isArray(names) || names.length > PUBLIC_SEARCH_LIMIT) return []
+    const exact: PublicSearchHit[] = [], partial: PublicSearchHit[] = []
+    for (const name of new Set(names)) {
+      if (typeof name !== 'string' || name.length > MAX_NAME_LENGTH) continue
+      const folded = foldPublicSearch(name)
+      if (/^player \d+(?: \d+)?$/u.test(folded) || !folded.startsWith(query)) continue
+      const hit: PublicSearchHit = { kind: 'player', label: name, world: destination.aliases[0], room: destination.room }
+      const group = folded === query ? exact : partial
+      group.push(hit)
+    }
+    return [...exact, ...partial]
   }
 
   /**
@@ -81,11 +241,12 @@ export class RoomRegistry {
    * absent players is kept for seat assignment (`assign`) but counts as nobody playing in totals
    * and presence.
    */
-  report(room: string, players: number, now: number, recipeId?: unknown, active?: unknown, held?: unknown): Durability {
-    if (typeof room !== 'string' || !room || room.length > 128) return 'none'
+  report(room: string, players: number, now: number, recipeId?: unknown, active?: unknown, held?: unknown, seed?: unknown, nameSeed?: unknown): Durability {
+    if (typeof room !== 'string' || !room || room.length > 128 || !Number.isFinite(now)) return 'none'
     const h = cleanHeld(held)
     if (!Number.isInteger(players) || players < 0 || players + h <= 0) {
-      const deleted = this.entries.delete(room)
+      const deleted = this.entries.has(room)
+      this.setEntry(room, null)
       this.seats?.reported(room, Infinity, 0)
       return deleted ? 'save' : 'none'
     }
@@ -97,12 +258,14 @@ export class RoomRegistry {
       recipeId: cleanRecipeId(recipeId),
       ...activeOf(active, n),
       ...(h ? { held: h } : {}),
+      ...worldSeeds(seed, nameSeed),
     }
-    this.entries.set(room, next)
+    this.setEntry(room, next)
     this.seats?.reported(room, before ? before.players + (before.held ?? 0) : 0, next.players + h)
-    // Only the active count moved: nothing /status or overflow seating depends on. See ACTIVE_SAVE_MS.
+    // Only the active count moved. Status and overflow seating depend on occupancy.
     const activeOnly = before !== undefined && before.players === next.players && (before.held ?? 0) === h &&
-      before.recipeId === next.recipeId && before.active !== next.active && now - before.at < REFRESH_MS
+      before.recipeId === next.recipeId && before.seed === next.seed && before.nameSeed === next.nameSeed
+      && before.active !== next.active && now - before.at < REFRESH_MS
     return activeOnly ? 'later' : 'save'
   }
 
@@ -110,7 +273,7 @@ export class RoomRegistry {
   private seats: PublicSeats | null = null
 
   /** Pick the public room a new arrival should join: see PublicSeats.assign. */
-  assign(request: AssignRequest, now: number): string {
+  assign(request: AssignRequest, now: number): string | null {
     this.seats ??= new PublicSeats()
     return this.seats.assign(request, now, (room) => this.fresh(room, now))
   }
@@ -131,11 +294,12 @@ export class RoomRegistry {
   }
 
   totals(now: number): Totals {
+    if (!Number.isFinite(now)) return { rooms: 0, players: 0 }
     let rooms = 0
     let players = 0
     for (const [room, e] of this.entries) {
-      if (now - e.at > STALE_MS) {
-        this.entries.delete(room)
+      if (!Number.isFinite(e.at) || now - e.at > STALE_MS) {
+        this.setEntry(room, null)
         continue
       }
       if (e.players <= 0) continue // Only held places: nobody is playing there.
@@ -160,6 +324,176 @@ export class RoomRegistry {
       byRecipe: [...groups.values()].sort((a, b) => (a.recipeId ?? '').localeCompare(b.recipeId ?? '')) }
   }
 
+  private publicRow(recipeId: RecipeId, slot: number, now: number, capacity: number): PublicRoomRow | null {
+    return this.publicRoomState(recipeId, slot, now, capacity)?.row ?? null
+  }
+
+  private freshPublicEntry(recipeId: RecipeId, slot: number, now: number) {
+    const row = this.publicEntries.get(recipeId)?.get(slot)
+    if (!row || row.entry.players === 0 || now < row.entry.at || now - row.entry.at >= PRESENCE_TTL_MS) return null
+    return row
+  }
+
+  private publicRoomState(recipeId: RecipeId, slot: number, now: number, capacity: number) {
+    const record = this.freshPublicEntry(recipeId, slot, now)
+    if (!record) return null
+    const { room, entry } = record
+    const players = entry.players
+    const held = now - entry.at < HELD_TTL_MS ? entry.held ?? 0 : 0
+    const availableSeats = Math.max(0, capacity - players - held - (this.seats?.pending(room, now) ?? 0))
+    return {
+      row: { room, recipeId, slot, players, active: entry.active ?? players, held, capacity, joinable: availableSeats > 0,
+        ...(createdPublicRoom(room) && entry.seed !== undefined && entry.nameSeed !== undefined
+          ? { name: worldName(entry.nameSeed, entry.seed) } : {}) },
+      availableSeats,
+    }
+  }
+
+  private rankedRoom(recipe: RecipeId, slot: number, now: number, capacity: number): RankedRoom | null {
+    const state = this.publicRoomState(recipe, slot, now, capacity)
+    return state ? { ...state.row, availableSeats: state.availableSeats } : null
+  }
+
+  private rankedPage(recipe: RecipeId, now: number, capacity: number, cursor: string | null): PublicRankedRoomPage | 'expired' | null {
+    const match = cursor === null ? null : RANKING_CURSOR.exec(cursor)
+    if (cursor !== null && (!match || match[1] !== recipe || Number(match[3]) >= MAX_PUBLIC_DIRECTORY_SLOT)) return null
+    const snapshots = (this.rankings.get(recipe) ?? []).filter(snapshot => now >= snapshot.at && now - snapshot.at < RANKING_TTL_MS)
+    this.rankings.set(recipe, snapshots)
+    let snapshot = match ? snapshots.find(candidate => candidate.id === match[2]) : snapshots.at(-1)
+    if (match && !snapshot) return 'expired'
+    if (!snapshot || (!match && now - snapshot.at >= DIRECTORY_CACHE_MS)) {
+      const rooms: RankedRoom[] = []
+      for (const slot of this.publicEntries.get(recipe)?.keys() ?? []) {
+        const room = this.rankedRoom(recipe, slot, now, capacity)
+        if (room) rooms.push(room)
+      }
+      snapshot = { id: crypto.randomUUID(), at: now, rooms: rooms.sort(compareRankedRooms).map(({ slot, room }) => ({ slot, room })) }
+      snapshots.push(snapshot)
+      if (snapshots.length > 16) snapshots.splice(0, snapshots.length - 16)
+    }
+
+    // Pin order for this traversal. Refresh availability and omit retired slots when serving a page.
+    const offset = match ? Number(match[3]) : 0
+    if (match && offset >= snapshot.rooms.length) return null
+    let nextCursor: string | null = null
+    let total = 0
+    const rows: RankedRoom[] = []
+    for (const [index, { slot, room: exact }] of snapshot.rooms.entries()) {
+      if (this.freshPublicEntry(recipe, slot, now)?.room !== exact) continue
+      total++
+      if (index < offset) continue
+      if (rows.length < PUBLIC_ROOM_PAGE_SIZE) {
+        const room = this.rankedRoom(recipe, slot, now, capacity)
+        if (room) rows.push(room)
+      } else nextCursor ??= `${recipe}:${snapshot.id}:${index}`
+    }
+    return {
+      version: 1, generatedAt: now, ttlMs: RANKING_TTL_MS - (now - snapshot.at),
+      total, rows, next: null, nextCursor,
+    }
+  }
+
+  publicSummary(now: number, capacity: number): PublicRoomSummary {
+    if (
+      this.directory && this.directoryCapacity === capacity
+      && now >= this.directory.generatedAt && now - this.directory.generatedAt < DIRECTORY_CACHE_MS
+    ) return this.directory
+    const byRecipe: PublicRoomSummary['byRecipe'] = []
+    for (const [recipeId, rooms] of this.publicEntries) {
+      let total = 0
+      const sample: PublicRoomRow[] = []
+      for (const slot of rooms.keys()) {
+        const row = this.publicRow(recipeId, slot, now, capacity)
+        if (!row) continue
+        total++
+        const index = sample.findIndex(existing => existing.slot > slot)
+        if (index < 0) {
+          if (sample.length < 3) sample.push(row)
+        } else {
+          sample.splice(index, 0, row)
+          if (sample.length > 3) sample.pop()
+        }
+      }
+      if (total) byRecipe.push({ recipeId, total, sample })
+    }
+    this.directoryCapacity = capacity
+    return this.directory = { version: 1, generatedAt: now, ttlMs: PUBLIC_ROOM_TTL_MS, byRecipe }
+  }
+
+  publicDirectory(query: URLSearchParams, now: number, capacity: number): PublicRoomPage | PublicRoomSummary | PublicRoomAvailability | 'expired' | null {
+    const recipe = cleanRecipeId(query.get('recipe'))
+    if (query.get('order') === 'availability') {
+      if (!recipe || query.get('recipe') !== recipe || query.has('after') || query.has('slot') || query.has('q') || query.has('cursor')) return null
+      const addresses = query.getAll('room')
+      if (addresses.length === 0 || addresses.length > PUBLIC_ROOM_PAGE_SIZE || new Set(addresses).size !== addresses.length) return null
+      const rows: RankedRoom[] = []
+      for (const address of addresses) {
+        const slot = publicAvailabilitySlot(recipe, address)
+        if (slot === null) return null
+        const row = this.rankedRoom(recipe, slot, now, capacity)
+        if (row && row.room === exactPublicRoom(address)) rows.push(row)
+      }
+      return { version: 1, kind: 'availability', recipeId: recipe, generatedAt: now,
+        ttlMs: PUBLIC_ROOM_AVAILABILITY_TTL_MS, addresses, rows }
+    }
+    if (query.get('order') === 'recommended') {
+      if (!recipe || query.has('after') || query.has('slot') || query.has('q')) return null
+      return this.rankedPage(recipe, now, capacity, query.get('cursor'))
+    }
+    if (query.has('order') || query.has('cursor')) return null
+    const afterValue = query.get('after')
+    const after = afterValue === null || afterValue === '0' ? 0 : publicDirectorySlot(afterValue)
+    const slot = publicDirectorySlot(query.get('slot'))
+    const search = (query.get('q') ?? '').trim().toLowerCase()
+    if ((query.has('recipe') && !recipe) || after === null || search.length > 64
+        || (query.has('slot') && (slot === null || after > 0 || search))
+        || (!recipe && (after > 0 || slot !== null || search))) return null
+    return recipe ? this.publicPage(recipe, now, capacity, after, slot, search) : this.publicSummary(now, capacity)
+  }
+
+  private publicPage(recipe: RecipeId, now: number, capacity: number, after: number, slot: number | null, search: string): PublicRoomPage {
+    let total = search ? 0 : this.publicSummary(now, capacity).byRecipe.find(row => row.recipeId === recipe)?.total ?? 0
+    const rows: PublicRoomRow[] = []
+    if (slot !== null) {
+      const row = this.publicRow(recipe, slot, now, capacity)
+      if (row) rows.push(row)
+    } else if (this.publicEntries.has(recipe)) {
+      for (let index = search ? 1 : after + 1; index <= MAX_PUBLIC_DIRECTORY_SLOT; index++) {
+        const row = this.publicRow(recipe, index, now, capacity)
+        if (!row) continue
+        if (search) {
+          const identity = publicPlanetIdentity(recipe, index)
+          const name = row.name ?? identity?.name ?? worldName(canonicalNameSeed(recipe), canonicalSeed(recipe))
+          if (!name.toLowerCase().includes(search) && !identity?.code.toLowerCase().includes(search)) continue
+          total++
+          if (index <= after || rows.length > PUBLIC_ROOM_PAGE_SIZE) continue
+        }
+        rows.push(row)
+        if (!search && rows.length > PUBLIC_ROOM_PAGE_SIZE) break
+      }
+    }
+    const hasMore = rows.length > PUBLIC_ROOM_PAGE_SIZE
+    if (hasMore) rows.pop()
+    return { version: 1, generatedAt: now, ttlMs: PUBLIC_ROOM_TTL_MS, total, rows, next: hasMore ? rows[rows.length - 1].slot : null }
+  }
+
+  entry(room: string): RegistryEntry | null {
+    return this.entries.get(room) ?? null
+  }
+
+  publicWorldsInBiome(recipe: RecipeId, now: number): RegistryEntry[] {
+    const worlds: RegistryEntry[] = []
+    for (const { room, entry } of this.publicEntries.get(recipe)?.values() ?? []) {
+      if (this.publicInUse(room, now)) worlds.push(entry)
+    }
+    return worlds
+  }
+
+  publicInUse(room: string, now: number): boolean {
+    const entry = this.fresh(room, now)
+    return !!entry && (entry.players > 0 || (entry.held ?? 0) > 0 && now - entry.at < HELD_TTL_MS)
+  }
+
   /** For storage, so the counts survive the registry object being evicted. */
   save(): Record<string, RegistryEntry> {
     return Object.fromEntries(this.entries)
@@ -175,6 +509,11 @@ function cleanHeld(raw: unknown): number {
   return Number.isInteger(raw) && (raw as number) > 0 ? Math.min(raw as number, 1000) : 0
 }
 
+function worldSeeds(seed: unknown, nameSeed: unknown): { seed?: number; nameSeed?: number } {
+  return typeof seed === 'number' && Number.isSafeInteger(seed) && typeof nameSeed === 'number' && Number.isSafeInteger(nameSeed)
+    ? { seed, nameSeed } : {}
+}
+
 /**
  * Public room overflow ("lobby", then "lobby#2", "lobby#3" ... and per-planet public bases).
  * When a public room is full, the next new arrival is sent to the lowest numbered overflow room
@@ -188,8 +527,6 @@ function cleanHeld(raw: unknown): number {
  * room object its name in PUBLIC_ROOM_HEADER, which it strips from every incoming request.
  */
 export const PUBLIC_BASE = 'lobby'
-/** Public rooms per base: base plus base#2 ... base#64, about 1,000 players. */
-export const MAX_PUBLIC_ROOMS = 64
 /** The request header in which the Worker names an assigned overflow room to its object. */
 export const PUBLIC_ROOM_HEADER = 'x-mira-public-room'
 /** A seat handed out is held for its arrival this long, ms. */
@@ -242,31 +579,38 @@ export interface AssignRequest {
 
 /** The public room names of a base, in fill order. */
 export function publicRooms(base = PUBLIC_BASE): string[] {
-  return Array.from({ length: MAX_PUBLIC_ROOMS }, (_, i) => (i === 0 ? base : `${base}#${i + 1}`))
+  return Array.from({ length: MAX_PUBLIC_ROOMS }, (_, i) => publicRoomId(base, i + 1))
 }
 
 /** True for a name assign could have handed out for `base`. */
 export function isPublicRoom(name: unknown, base = PUBLIC_BASE): name is string {
   if (typeof name !== 'string') return false
   if (name === base) return true
-  const m = name.startsWith(`${base}#`) ? /^([2-9]|[1-9][0-9])$/.exec(name.slice(base.length + 1)) : null
-  return !!m && Number(m[1]) <= MAX_PUBLIC_ROOMS
+  const slot = name.startsWith(`${base}#`) ? publicSlot(name.slice(base.length + 1)) : null
+  return slot !== null && slot > 1
 }
 
 /** True for a canonical public base room ("lobby" or "public-<recipe>"). */
 export function isPublicBase(name: unknown): name is string {
-  return typeof name === 'string' && (name === PUBLIC_BASE || (name.startsWith('public-') && cleanRecipeId(name.slice('public-'.length)) !== null))
+  if (typeof name !== 'string') return false
+  if (name === PUBLIC_BASE) return true
+  const recipe = name.slice(7)
+  return name.startsWith('public-') && cleanRecipeId(recipe) === recipe
 }
 
 /** True for any public room or overflow room belonging to a canonical public base. */
 export function isAnyPublicRoom(name: unknown): name is string {
   if (typeof name !== 'string') return false
+  if (createdPublicRoom(name)) return true
   const hash = name.indexOf('#')
   const base = hash >= 0 ? name.slice(0, hash) : name
   return isPublicBase(base) && isPublicRoom(name, base)
 }
 
 class PublicSeats {
+  /** A full block stays full until a report arrives or its first expiry. */
+  private readonly fullBlocks = new Map<string, { cap: number; until: number[] }>()
+  private static readonly blockSize = 32
   /** Room to the times (ms) of its live reservations, oldest first. */
   private readonly reserved = new Map<string, number[]>()
   /** Rooms a client reported full, to when that stops being believed (ms). */
@@ -274,29 +618,34 @@ class PublicSeats {
 
   /** A room reported: it overrides any hint, and a rise in occupancy uses up reservations. */
   reported(room: string, before: number, after: number): void {
+    const [base, suffix] = room.split('#', 2)
+    const slot = suffix === undefined ? 1 : publicSlot(suffix)
+    const cached = slot && this.fullBlocks.get(base)
+    if (slot && cached) cached.until[Math.floor((slot - 1) / PublicSeats.blockSize)] = 0
     this.refused.delete(room)
     const r = this.reserved.get(room)
     if (!r) return
-    if (after === 0) { this.reserved.delete(room); return }
     if (after > before) r.splice(0, after - before)
     if (!r.length) this.reserved.delete(room)
   }
 
-  assign(request: AssignRequest, now: number, entry: (room: string) => RegistryEntry | null): string {
+  pending(room: string, now: number): number {
+    const r = this.reserved.get(room)
+    if (!r) return 0
+    while (r.length && now - r[0] >= RESERVE_MS) r.shift()
+    if (!r.length) this.reserved.delete(room)
+    return r.length
+  }
+
+  assign(request: AssignRequest, now: number, entry: (room: string) => RegistryEntry | null): string | null {
     const base = request.base ?? PUBLIC_BASE
     const cap = request.cap
-    const live = (room: string): number => {
-      const r = this.reserved.get(room)
-      if (!r) return 0
-      while (r.length && now - r[0] >= RESERVE_MS) r.shift()
-      if (!r.length) this.reserved.delete(room)
-      return r.length
-    }
+    if (!isPublicBase(base) || !Number.isFinite(cap) || cap <= 0 || !Number.isFinite(now)) return null
     const reported = (room: string): number => {
       const e = entry(room)
       return e ? e.players + (now - e.at < HELD_TTL_MS ? e.held ?? 0 : 0) : 0
     }
-    const occupied = (room: string): number => reported(room) + live(room)
+    const occupied = (room: string): number => reported(room) + this.pending(room, now)
     const refused = (room: string): boolean => {
       const until = this.refused.get(room)
       if (until === undefined) return false
@@ -321,10 +670,32 @@ class PublicSeats {
     if (request.open === false) return prefer ?? base
     if (full && reported(full) >= cap - FULL_HINT_SLACK) this.refused.set(full, now + FULL_HINT_MS)
     if (prefer) return take(prefer)
-    for (const room of publicRooms(base)) {
-      if (room !== full && !refused(room) && occupied(room) < cap) return take(room)
+    let cached = this.fullBlocks.get(base)
+    if (cached?.cap !== cap) this.fullBlocks.set(base, cached = { cap, until: [] })
+    const blockSize = PublicSeats.blockSize
+    for (let first = 1; first <= MAX_PUBLIC_ROOMS; first += blockSize) {
+      const block = Math.floor((first - 1) / blockSize)
+      if ((cached.until[block] ?? 0) > now) continue
+      let until = Infinity
+      const end = Math.min(first + blockSize, MAX_PUBLIC_ROOMS + 1)
+      for (let slot = first; slot < end; slot++) {
+        const room = publicRoomId(base, slot)
+        if (!refused(room) && occupied(room) < cap) {
+          if (room !== full) return take(room)
+          until = now
+          continue
+        }
+        const report = entry(room)
+        const oldestReservation = this.reserved.get(room)?.[0]
+        if (report) {
+          until = Math.min(until, report.at + ASSIGN_TTL_MS)
+          if (report.held && now - report.at < HELD_TTL_MS) until = Math.min(until, report.at + HELD_TTL_MS)
+        }
+        if (oldestReservation !== undefined) until = Math.min(until, oldestReservation + RESERVE_MS)
+        until = Math.min(until, this.refused.get(room) ?? Infinity)
+      }
+      cached.until[block] = until
     }
-    // Every public room is full: today's behaviour, the room refuses and the client copes.
-    return base
+    return null
   }
 }

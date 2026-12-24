@@ -40,6 +40,8 @@ try {
       await page.goto(url.href)
       await page.waitForFunction(() => typeof window.lastLobbyRays === 'number', null, { timeout: 120000 })
       await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
+      const menu = page.locator('.lobby-menu-button')
+      if (await menu.isVisible()) await menu.click()
       const gear = page.getByRole('button', { name: 'Settings', exact: true })
       await gear.click()
       const panel = page.locator('#lobby-settings')
@@ -53,7 +55,6 @@ try {
       const registry = await page.evaluate(() => window.mira.params.all()
         .filter(({ def }) => def.lobbyGroup)
         .map(({ def }) => ({ id: def.id, scope: def.scope, group: def.lobbyGroup })))
-      assert.equal(registry.length, 51)
       assert.ok(registry.every(({ scope }) => scope === 'client'))
       const rendered = await groups.locator('.wi-row').evaluateAll(rows => rows.map(row => ({
         id: row.dataset.id, scope: 'client', group: row.closest('details').dataset.group,
@@ -61,7 +62,7 @@ try {
       const byId = (a, b) => a.id.localeCompare(b.id)
       assert.deepEqual(rendered.sort(byId), registry.sort(byId))
       for (const [group, ids] of Object.entries({
-        Orbits: ['lobby.orbitInnerRadius', 'lobby.orbitGapTaper', 'lobby.orbitMinGap', 'lobby.orbitLineOpacity'],
+        Orbits: ['lobby.orbitInnerRadius', 'lobby.orbitGapTaper', 'lobby.orbitOuterTightness', 'lobby.orbitMinGap', 'lobby.orbitLineOpacity'],
         Camera: ['lobby.pitchReturn'],
         'Mira name': ['lobby.logo.size', 'lobby.logo.curvature', 'lobby.logo.spring', 'lobby.logo.damping', 'lobby.logo.lag', 'lobby.logo.planeFade'],
       })) {

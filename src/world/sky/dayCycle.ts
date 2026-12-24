@@ -3,8 +3,9 @@ import { params, type ParamSource } from '../../../shared/params'
 import { currentPlanet, PLANETS } from '../planets'
 import { orbitalPaths, solarDeclination } from '../../ui/galaxy/Galaxy'
 import { sunDayEpoch, sunDayLength, sunTimeOfDay } from './skyParams'
-import { dayCompression, dayFloor, spreadDays, sunYearDays } from './dayParams'
+import { dayCompression, dayFloor, spreadDays, sunNightShare, sunYearDays } from './dayParams'
 import { wrapHour } from './skyMath'
+import { roomSeconds } from '../../core/clock'
 
 /** `sun.dayLength` value meaning "follow the planet's orbit". */
 export const ORBIT_DEFAULT = -1
@@ -223,11 +224,130 @@ export function effectiveDayLength(setting: number = sunDayLength.value, planetI
   return setting > 0 ? setting : 0
 }
 
-/** The hour at room time `now` given an anchor hour, the room time it held, and the day length. */
-export function hourAt(anchorHour: number, anchorTime: number, dayLength: number, now: number): number {
+/** Twilight speed-transition half-width in solar-cycle fraction (1.5 h / 24 h = 1/16) around 06:00 and 18:00. */
+const NIGHT_WARP_HALF_W = 1.5 / 24
+/** Integral factor K = 1 - 4*w*(1 - 2/pi) so cyclePhaseFromSolarHour(18h) === 1 - nightShare exactly. */
+const NIGHT_WARP_K = 1 - 4 * NIGHT_WARP_HALF_W * (1 - 2 / Math.PI)
+const NIGHT_WARP_TWO_OVER_PI = 2 / Math.PI
+const NIGHT_WARP_HALF_PI_OVER_W = Math.PI / (2 * NIGHT_WARP_HALF_W)
+
+function clampNightShare(nightShare: number): number {
+  if (!Number.isFinite(nightShare)) return 0.5
+  return Math.min(0.5, Math.max(0.15, nightShare))
+}
+
+/**
+ * Maps solar fraction `u` in [0, 1) (0 = 06:00 sunrise, 0.5 = 18:00 sunset) to real-time cycle
+ * phase `p` in [0, 1), with C1-continuous cosine-blended transitions over ±1.5 h around sunrise
+ * and sunset and exact day/night wall-time split `p(0.5) = 1 - nightShare` (#808).
+ */
+function phaseFromSolarFrac(u: number, delta: number): number {
+  if (delta === 0) return u
+  const w = NIGHT_WARP_HALF_W
+  const k = NIGHT_WARP_HALF_PI_OVER_W
+  const invK = 1 / k
+  const pW = w + delta * w * NIGHT_WARP_TWO_OVER_PI
+  if (u <= w) {
+    return u + delta * invK * (1 - Math.cos(k * u))
+  }
+  const dayEnd = 0.5 - w
+  const dayRate = 1 + delta
+  if (u <= dayEnd) {
+    return pW + (u - w) * dayRate
+  }
+  const pDayEnd = pW + (dayEnd - w) * dayRate
+  const duskEnd = 0.5 + w
+  if (u <= duskEnd) {
+    const x = u - 0.5
+    // Integral of (1 - delta * sin(k * t)) from -w to x
+    return pDayEnd + (x + w) + delta * invK * Math.cos(k * x)
+  }
+  const pDuskEnd = pDayEnd + 2 * w
+  const nightEnd = 1 - w
+  const nightRate = 1 - delta
+  if (u <= nightEnd) {
+    return pDuskEnd + (u - duskEnd) * nightRate
+  }
+  const pNightEnd = pDuskEnd + (nightEnd - duskEnd) * nightRate
+  const x = u - 1
+  // Integral of (1 + delta * sin(k * t)) from -w to x
+  return pNightEnd + (x + w) - delta * invK * Math.cos(k * x)
+}
+
+function phaseDerivAtSolarFrac(u: number, delta: number): number {
+  const w = NIGHT_WARP_HALF_W
+  const k = NIGHT_WARP_HALF_PI_OVER_W
+  if (u <= w) return 1 + delta * Math.sin(k * u)
+  if (u <= 0.5 - w) return 1 + delta
+  if (u <= 0.5 + w) return 1 - delta * Math.sin(k * (u - 0.5))
+  if (u <= 1 - w) return 1 - delta
+  return 1 + delta * Math.sin(k * (u - 1))
+}
+
+/**
+ * Exact C1-continuous map from solar hour `h` in [0, 24) to normalized real-time cycle phase
+ * `p` in [0, 1) (with `p = 0` at 06:00 sunrise and `p = 1 - nightShare` at 18:00 sunset).
+ * At `nightShare = 0.5`, reduces to exact linear pacing.
+ */
+export function cyclePhaseFromSolarHour(hour: number, nightShare: number = sunNightShare.value): number {
+  const h = wrapHour(hour)
+  const u = (((h - 6) % 24) + 24) % 24 / 24
+  const ns = clampNightShare(nightShare)
+  if (Math.abs(ns - 0.5) < 1e-9) return u
+  const delta = (1 - 2 * ns) / NIGHT_WARP_K
+  const p = phaseFromSolarFrac(u, delta)
+  return p >= 1 ? p - 1 : p < 0 ? p + 1 : p
+}
+
+/**
+ * Exact inverse of `cyclePhaseFromSolarHour`: maps normalized real-time cycle phase `p` in [0, 1)
+ * back to solar hour `h` in [0, 24) (#808). Closed-form on the steady day/night interiors and
+ * bracketed Newton-Raphson (< 1e-14 accuracy) on the ±1.5 h dawn/dusk arcs.
+ */
+export function solarHourFromCyclePhase(phase: number, nightShare: number = sunNightShare.value): number {
+  const p = Number.isFinite(phase) ? ((phase % 1) + 1) % 1 : 0
+  const ns = clampNightShare(nightShare)
+  if (Math.abs(ns - 0.5) < 1e-9) return wrapHour(6 + p * 24)
+  const delta = (1 - 2 * ns) / NIGHT_WARP_K
+  const w = NIGHT_WARP_HALF_W
+  const dayEnd = 0.5 - w
+  const duskEnd = 0.5 + w
+  const nightEnd = 1 - w
+  const dayRate = 1 + delta
+  const nightRate = 1 - delta
+  const pW = w + delta * w * NIGHT_WARP_TWO_OVER_PI
+  const pDayEnd = pW + (dayEnd - w) * dayRate
+  const pDuskEnd = pDayEnd + 2 * w
+  const pNightEnd = pDuskEnd + (nightEnd - duskEnd) * nightRate
+  let u: number
+  if (p >= pW && p <= pDayEnd) {
+    u = w + (p - pW) / dayRate
+  } else if (p >= pDuskEnd && p <= pNightEnd) {
+    u = duskEnd + (p - pDuskEnd) / nightRate
+  } else {
+    let lo: number, hi: number, pLo: number, pHi: number
+    if (p < pW) { lo = 0; hi = w; pLo = 0; pHi = pW }
+    else if (p < pDuskEnd) { lo = dayEnd; hi = duskEnd; pLo = pDayEnd; pHi = pDuskEnd }
+    else { lo = nightEnd; hi = 1; pLo = pNightEnd; pHi = 1 }
+    u = lo + (hi - lo) * ((p - pLo) / Math.max(1e-12, pHi - pLo))
+    for (let i = 0; i < 6; i++) {
+      const err = phaseFromSolarFrac(u, delta) - p
+      if (Math.abs(err) < 1e-14) break
+      if (err < 0) lo = u; else hi = u
+      const next = u - err / Math.max(1e-6, phaseDerivAtSolarFrac(u, delta))
+      u = next > lo && next < hi ? next : 0.5 * (lo + hi)
+    }
+  }
+  return wrapHour(6 + u * 24)
+}
+
+/** The hour at room time `now` given an anchor hour, the room time it held, the day length, and night share. */
+export function hourAt(anchorHour: number, anchorTime: number, dayLength: number, now: number, nightShare: number = sunNightShare.value): number {
   const elapsed = now - anchorTime
-  if (!(dayLength > 0) || !Number.isFinite(elapsed)) return wrapHour(anchorHour)
-  return wrapHour(anchorHour + (elapsed % dayLength) * 24 / dayLength)
+  if (!(dayLength > 0) || !Number.isFinite(dayLength) || !Number.isFinite(elapsed)) return wrapHour(anchorHour)
+  const anchorPhase = cyclePhaseFromSolarHour(anchorHour, nightShare)
+  const phase = (((anchorPhase + (elapsed % dayLength) / dayLength) % 1) + 1) % 1
+  return solarHourFromCyclePhase(phase, nightShare)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -235,7 +355,7 @@ export function hourAt(anchorHour: number, anchorTime: number, dayLength: number
 // ---------------------------------------------------------------------------------------
 
 /** Off line, the wall clock in Unix seconds: the same base as a room's server. */
-let clock: () => number = () => Date.now() / 1000
+let clock: () => number = roomSeconds
 /** Follow the room's clock once networking has synced it (src/net, onRoomClock). */
 export function setDayClock(now: () => number): void { clock = now }
 /** Room seconds now, as the day reads them. */
@@ -255,9 +375,11 @@ export function currentHour(now: number = dayNow()): number {
 let lastFollowDt = -1, lastFollowSec = -1, lastFollowK = 0
 
 export function followHour(shown: number | undefined, target: number, dt: number, seconds = 0.35): number {
-  if (shown === undefined || !Number.isFinite(shown)) return wrapHour(target)
-  const diff = ((((target - shown) % 24) + 36) % 24) - 12
-  if (Math.abs(diff) < 0.05 || !(dt > 0)) return wrapHour(target)
+  const safeTarget = wrapHour(target)
+  if (shown === undefined || !Number.isFinite(shown)) return safeTarget
+  if (!Number.isFinite(target)) return wrapHour(shown)
+  const diff = ((((safeTarget - shown) % 24) + 36) % 24) - 12
+  if (Math.abs(diff) < 0.05 || !(dt > 0) || !Number.isFinite(dt) || !(seconds > 0) || !Number.isFinite(seconds)) return safeTarget
   if (dt !== lastFollowDt || seconds !== lastFollowSec) {
     lastFollowDt = dt; lastFollowSec = seconds
     lastFollowK = 1 - Math.exp(-dt / seconds)
@@ -277,6 +399,7 @@ export function bindDayClock(): () => void {
   let recipeDay = planetDayLength(currentPlanet().id)
   if (sunDayLength.value < 0 && sunDayEpoch.value === 0) params.set(sunDayLength.def.id, recipeDay, 'preset')
   let length = effectiveDayLength()
+  let nightShare = sunNightShare.value
   const anchor = (hour: number, source: ParamSource) => {
     anchoring = true
     try { params.set(sunTimeOfDay.def.id, hour, source); params.set(sunDayEpoch.def.id, dayNow(), source) } finally { anchoring = false }
@@ -290,6 +413,12 @@ export function bindDayClock(): () => void {
     } else if (id === sunDayEpoch.def.id) {
       // A local reset puts the anchor back to 0: start the day again from now.
       if (source !== 'remote' && value === 0) anchor(sunTimeOfDay.value, source)
+    } else if (id === sunNightShare.def.id) {
+      const beforeShare = nightShare
+      nightShare = sunNightShare.value
+      if (source !== 'remote' && beforeShare !== nightShare) {
+        anchor(hourAt(sunTimeOfDay.value, sunDayEpoch.value, length, dayNow(), beforeShare), source)
+      }
     } else if (id === sunDayLength.def.id || id === 'terrain.look' || id === dayFloor.def.id || id === dayCompression.def.id || id === spreadDays.def.id) {
       const before = length
       const previousRecipe = recipeDay
@@ -302,7 +431,7 @@ export function bindDayClock(): () => void {
       length = effectiveDayLength()
       if (source === 'remote') return
       if (id === 'terrain.look') anchor(sunTimeOfDay.value, source)
-      else if (before !== length) anchor(hourAt(sunTimeOfDay.value, sunDayEpoch.value, before, dayNow()), source)
+      else if (before !== length) anchor(hourAt(sunTimeOfDay.value, sunDayEpoch.value, before, dayNow(), nightShare), source)
     }
   })
 }

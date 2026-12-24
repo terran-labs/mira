@@ -1,0 +1,99 @@
+/**
+ * How many sampled textures one fragment shader may bind, and what the lit ground needs (#772).
+ *
+ * WebGPU devices start at 16 sampled textures per shader stage (maxSampledTexturesPerShaderStage)
+ * unless the page asks for more; WebGL 2 guarantees 16 texture units (MAX_TEXTURE_IMAGE_UNITS). The
+ * lit ground is the material that needs the most: at desktop Ultra on a lava world it sampled 17
+ * (release/beta-3464, Volcanic, 18 December 2026), so on a device that took the default the ground's
+ * pipeline failed validation and no ground was drawn.
+ *
+ * Two parts keep the count a guaranteed property rather than a coincidence of the device:
+ *
+ *  - `sampledTexturesToRequest`: Game asks the device for what the ground needs, never more than
+ *    the adapter reports.
+ *  - `sunCascadesWithin`: whatever was granted, the sun compiles no more shadow cascades than
+ *    fit beside the ground's other textures (world/Environment.ts). A device granted 16 draws
+ *    Ultra with three cascades, as Cinematic does, and the ground keeps every texture of its own.
+ *
+ * The counts are held by tests/core/texture-budget-772.test.ts, which builds every ground variant
+ * in the real lit scene and fails when the ground needs more than these numbers allow.
+ */
+
+/** Sampled textures per fragment stage every device grants without being asked. */
+export const BASELINE_SAMPLED_TEXTURES = 16
+
+/**
+ * Textures the lit ground samples besides the sun's shadow cascades, at its richest: the ground's
+ * own and what every lit surface shares (cloud shadows, the sky's environment
+ * maps and the rest the running renderer binds). Measured on release/beta-3464 in headless Chrome
+ * WebGPU, Volcanic 6 at Ultra with ground cover on: 17 at desktop with 4 cascades, 15 at phone with
+ * 2; 13 either way (18 December 2026).
+ */
+export const GROUND_TEXTURES_BESIDE_CASCADES = 13
+
+/**
+ * Of those, the textures only a live renderer binds, which an offline node build of the same ground
+ * does not declare (the sky's environment cube among them). Derived once, 19 December 2026, on the
+ * variant measured live above (clipmap ring, Volcanic, ground-cover shade on, desktop Ultra): the
+ * offline build in tests/core/texture-budget-772.test.ts declares 9 textures beside its 4 cascades,
+ * the live bind group layout 13; 13 - 9 = 4. The phone variant agrees: 9 offline, 13 live, beside 2.
+ */
+export const LIVE_ONLY_TEXTURES = 4
+
+/** The most sun shadow cascades any level compiles (world/Environment.ts QUALITY, desktop Ultra). */
+export const MAX_SUN_CASCADES = 4
+
+/** What the ground needs at its richest: asked of the device where the adapter allows it. */
+export const GROUND_SAMPLED_TEXTURES = GROUND_TEXTURES_BESIDE_CASCADES + MAX_SUN_CASCADES
+
+/**
+ * The limit to put in requiredLimits: what the ground needs, capped by what the adapter reports, or
+ * undefined to leave the device at its default (no adapter limit known, it allows no more than the
+ * default, or ?textures=16 holds the device at the default to show the fallback).
+ */
+export function sampledTexturesToRequest(adapterLimit: number | undefined, holdAtBaseline = false): number | undefined {
+  if (holdAtBaseline || adapterLimit === undefined || !(adapterLimit > BASELINE_SAMPLED_TEXTURES)) return undefined
+  return Math.min(adapterLimit, GROUND_SAMPLED_TEXTURES)
+}
+
+let granted = BASELINE_SAMPLED_TEXTURES
+
+/** What the started renderer may bind per fragment stage; BASELINE until noteGrantedSampledTextures runs. */
+export function grantedSampledTextures(): number {
+  return granted
+}
+
+interface BudgetRenderer {
+  backend: {
+    isWebGPUBackend?: boolean
+    device?: { limits?: { maxSampledTexturesPerShaderStage?: number } } | null
+    gl?: { MAX_TEXTURE_IMAGE_UNITS: number; getParameter(p: number): unknown } | null
+  }
+}
+
+/**
+ * Read the limit the started renderer actually has: the WebGPU device's granted limit, or WebGL 2's
+ * fragment texture units. `holdAtBaseline` (?textures=16) caps it at the baseline whatever the
+ * device has, so the fallback can be seen on any machine. Call once the renderer is initialised and
+ * before the sun's shadow is built.
+ */
+export function noteGrantedSampledTextures(renderer: BudgetRenderer, holdAtBaseline = false): number {
+  const b = renderer.backend
+  let limit: number | undefined
+  if (b.isWebGPUBackend) limit = b.device?.limits?.maxSampledTexturesPerShaderStage
+  else if (b.gl) {
+    const units = Number(b.gl.getParameter(b.gl.MAX_TEXTURE_IMAGE_UNITS))
+    limit = Number.isFinite(units) && units > 0 ? units : undefined
+  }
+  granted = Math.max(1, limit ?? BASELINE_SAMPLED_TEXTURES)
+  if (holdAtBaseline) granted = Math.min(granted, BASELINE_SAMPLED_TEXTURES)
+  return granted
+}
+
+/**
+ * The sun shadow cascades a level may compile within `limit`: its own count, less one for each
+ * texture the ground would need beyond the limit, and at least one.
+ */
+export function sunCascadesWithin(levelCascades: number, limit = granted): number {
+  return Math.max(1, Math.min(levelCascades, limit - GROUND_TEXTURES_BESIDE_CASCADES))
+}

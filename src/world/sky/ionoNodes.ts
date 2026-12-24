@@ -92,7 +92,7 @@ const ionoCurvedMomentsFn: N = Fn(([u0, slope, curve, width, invWidth]: [N, N, N
   })
   // Loop the two monotonic halves [0, turn] and [turn, 1] and the two/three sub-steps inside so
   // ionoCurvedMoments stays a single-level WGSL function (deterministic emit order, 1x codegen).
-  Loop(2, ({ i: halfIdx }: N) => {
+  Loop({ start: 0, end: 2, type: 'int', condition: '<', name: 'halfIdx' } as never, ({ halfIdx }: N) => {
     const pFrom = select(halfIdx.equal(0), float(0.0), turn).toVar() as N
     const pTo = select(halfIdx.equal(0), turn, float(1.0)).toVar() as N
     If(pTo.greaterThan(pFrom), () => {
@@ -104,7 +104,7 @@ const ionoCurvedMomentsFn: N = Fn(([u0, slope, curve, width, invWidth]: [N, N, N
         const rFirst = float(pFrom).toVar() as N
         const rMid = float(pFrom).toVar() as N
         const rLast = float(pFrom).toVar() as N
-        Loop(3, ({ i: rIdx }: N) => {
+        Loop({ start: 0, end: 3, type: 'int', condition: '<', name: 'rIdx' } as never, ({ rIdx }: N) => {
           const lv = select(rIdx.equal(0), way.mul(width).negate(), select(rIdx.equal(1), float(0.0), way.mul(width))).toVar() as N
           const rOut = float(pFrom).toVar() as N
           If(way.mul(lv.sub(uFrom)).greaterThan(0.0), () => {
@@ -124,7 +124,7 @@ const ionoCurvedMomentsFn: N = Fn(([u0, slope, curve, width, invWidth]: [N, N, N
             .ElseIf(rIdx.equal(1), () => { rMid.assign(rOut) })
             .Else(() => { rLast.assign(rOut) })
         })
-        Loop(2, ({ i: partIdx }: N) => {
+        Loop({ start: 0, end: 2, type: 'int', condition: '<', name: 'partIdx' } as never, ({ partIdx }: N) => {
           const a = select(partIdx.equal(0), rFirst, rMid).toVar() as N
           const b = select(partIdx.equal(0), rMid, rLast).toVar() as N
           const pSide = select(partIdx.equal(0), way.negate(), way).toVar() as N

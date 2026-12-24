@@ -6,11 +6,13 @@ export interface Model {
   update?(dt: number): void
   dispose?(): void
   radius?: number
+  /** Water daylight for an underwater tile, 0 night to 1 noon; unset, the studio's dim 0.15. */
+  daylight?: number
 }
 export interface Exhibit {
   id: string
   label: string
-  category: Category
+  category: Category | 'NPCs'
   build(look: number, ctx: {renderer: THREE.WebGPURenderer; camera: THREE.PerspectiveCamera}): Model | Promise<Model>
   parameters?: string[]
 }

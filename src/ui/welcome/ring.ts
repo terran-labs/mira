@@ -61,14 +61,15 @@ export interface Ring {
 
 /** Wire a ring made by ringHtml. */
 export function wireRing(root: HTMLElement, shots: readonly RingShot[], signal?: AbortSignal): Ring {
-  const track = root.querySelector<HTMLElement>('.welcome-ring-track')!
+  const track = root.querySelector<HTMLElement>('.welcome-ring-track')
   const cards = [...root.querySelectorAll<HTMLElement>('.welcome-ring-card')]
+  const count = Math.min(cards.length, shots.length)
+  if (!track || count === 0) return { current: 0, measure() {} }
   const dots = [...root.querySelectorAll<HTMLButtonElement>('.welcome-ring-dot')]
   const caption = root.querySelector<HTMLElement>('.welcome-ring-caption')!
   const captionTitle = caption.querySelector('strong')!
   const captionBody = caption.querySelector('span')!
   const status = root.querySelector<HTMLElement>('.welcome-ring-status')!
-  const count = cards.length
   const motionQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
   const still = () => motionQuery ? motionQuery.matches : false
   // `position` is unwrapped, so the ring always turns the short way and never spins back round.
@@ -185,9 +186,11 @@ export function wireRing(root: HTMLElement, shots: readonly RingShot[], signal?:
 
   window.addEventListener('resize', measure, { signal })
   // Shown, hidden or resized by its host (a tab, a sheet's column): measure again.
-  const observer = new ResizeObserver(measure)
-  observer.observe(root)
-  signal?.addEventListener('abort', () => observer.disconnect())
+  if (typeof ResizeObserver !== 'undefined' && !signal?.aborted) {
+    const observer = new ResizeObserver(measure)
+    observer.observe(root)
+    signal?.addEventListener('abort', () => observer.disconnect(), { once: true })
+  }
   show(false)
   return { get current() { return wrap(position, count) }, measure }
 }

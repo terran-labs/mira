@@ -18,10 +18,11 @@ import type { Vehicle } from '../../../src/vehicles/Vehicle'
 import { MiraBuggy } from '../../../src/vehicles/MiraBuggy'
 import { Hovercraft } from '../../../src/vehicles/Hovercraft'
 import { Jet } from '../../../src/vehicles/Jet'
-import { BotGear } from '../../../src/weapons/BotGear'
+import { BotGear } from '../../../src/gear/BotGear'
 import { createPilot } from '../../../src/bots/pilot'
 import { createNavigator } from '../../../src/bots/nav'
 import type { BotTerrain } from '../../../src/bots/BotBrain'
+import { botGrappleAimUp } from '../../../src/bots/rescue/HostRescue'
 import { TowRescue, type StuckKind, type TowGear, type TowPhase } from '../../../src/bots/rescue/TowRescue'
 import { seededRandom } from '../../../src/bots/random'
 
@@ -97,11 +98,12 @@ export function trial(scenario: Scenario, seed: number, limit = 60, selfTry = 4,
   if (scenario === 'notch') {
     params.set('buggy.fin', 0)
     params.set('buggy.roofGrip', 0.6)
-    // A trench 3.35 m deep and 3.2 m wide across the z axis, steep walls.
-    // Deepened slightly from 3.2 m after #570 silenced tick-1 bump-gyro kicks during brief wheel
-    // unloads, which otherwise let the buggy back out of the shallower 3.2 m notch on its own.
-    height = (x, z) => -3.35 * Math.max(0, 1 - Math.abs(z) / 1.6) ** 0.6 * Math.min(1, Math.max(0, (14 - Math.abs(x)) / 3))
-    stuckAt = new Vector3(0, 0.5, -0.4); stuckHeading = 0; kind = 'wedged'
+    // A trench 3.2 m deep and 4.4 m wide across the z axis, steep walls (pow 0.35).
+    // Centred at z = 0 and widened from 3.2 m to 4.4 m after #697's upturned waxed-toboggan bow
+    // (z = -2.04) penetrated the narrower 3.2 m wall on spawn and launched out during settle
+    // (previously deepened from 3.2 m to 3.35 m after #570).
+    height = (x, z) => -3.2 * Math.max(0, 1 - Math.abs(z) / 2.2) ** 0.35 * Math.min(1, Math.max(0, (14 - Math.abs(x)) / 3))
+    stuckAt = new Vector3(0, 0.5, 0); stuckHeading = 0; kind = 'wedged'
     pull = { x: 0, z: 1 } // back out the way it came in (it drove in from +z, heading -z)
   } else if (scenario === 'flipped') {
     // A 14 degree slope rising towards +x.
@@ -128,9 +130,10 @@ export function trial(scenario: Scenario, seed: number, limit = 60, selfTry = 4,
   const place = (p: Vector3, heading: number) => new Vector3(p.x, terrain.heightAt(p.x, p.z) + (flip ? 1.4 : 0.9), p.z)
   const stuck = new MiraBuggy(game, terrain, place(stuckAt, stuckHeading), stuckHeading); stuck.isLocal = false
   if (flip) {
-    // Every vehicle sets itself upright after 3 s on its roof near the ground (Vehicle.uprightRescue),
-    // so in play a flipped bot rarely waits for help. Switched off here to test the grapple's pull.
-    ;(stuck as unknown as { uprightRescue(): void }).uprightRescue = () => {}
+    // Every vehicle sets itself upright after 3 s on its roof near the ground (Vehicle.uprightRescue)
+    // and applies contact self-righting on slopes (MiraBuggy.selfRight); switched off here to test the grapple's pull.
+    ;(stuck as unknown as { uprightRescue(): void; selfRight(): void }).uprightRescue = () => {}
+    ;(stuck as unknown as { selfRight(): void }).selfRight = () => {}
     const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), stuckHeading).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI))
     stuck.body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true)
   }
@@ -153,10 +156,11 @@ export function trial(scenario: Scenario, seed: number, limit = 60, selfTry = 4,
     owns: () => true, lagOf: () => 0, wrapSize: () => 0, now: () => game.time,
     heldElsewhere: () => false, responding: () => true, sendCord: () => {}, sendYoink: () => {}, fireRed: () => {}, launchPester: () => true,
   })
+  const aimUp = (target: Vehicle) => (flip ? botGrappleAimUp(target) : AIM_UP)
   const tow: TowGear = {
-    fire: (target) => gear.act({ gear: 'bungee', target, phase: 'press', aimUp: AIM_UP }),
-    reel: (target) => gear.act({ gear: 'bungee', target, phase: 'hold', aimUp: AIM_UP }),
-    hold: (target) => gear.act({ gear: 'bungee', target, phase: 'hold', aimUp: AIM_UP, reel: false }),
+    fire: (target) => gear.act({ gear: 'bungee', target, phase: 'press', aimUp: aimUp(target) }),
+    reel: (target) => gear.act({ gear: 'bungee', target, phase: 'hold', aimUp: aimUp(target) }),
+    hold: (target) => gear.act({ gear: 'bungee', target, phase: 'hold', aimUp: aimUp(target), reel: false }),
     release: (target) => gear.act({ gear: 'bungee', target, phase: 'release' }),
     attachedTo: (target) => { const c = gear.bungee.mine; return !!c && !c.hook && c.to !== null && ids.get(c.to) === target },
     flying: () => !!gear.bungee.mine?.hook,

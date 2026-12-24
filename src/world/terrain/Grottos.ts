@@ -15,7 +15,8 @@ import { SceneryCatalog } from './sceneryCatalog'
  * are matte, earthy forms; after dark their gills breathe light (`fungalGlow`, the light the
  * sea mushrooms had), each cap on its own clock.
  *
- * Off by default: `world.grottos` 0 builds nothing at all, so the game is exactly as it was.
+ * A treatment of zero disables grottos. Fresh glacial lakes exclude them even if
+ * a host carries a mushroom setting from another biome.
  * There are three formations:
  *
  *   Elder grove   one towering umbrella cap with its family round it.
@@ -50,19 +51,22 @@ import {
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { defineParam } from '../../../shared/params'
+import { effectiveSubsystemCeiling } from '../../core/captureLimits'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
-import { qualityLevel } from '../../core/quality'
+import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { solidGeometry } from './BenthicReef'
 import { nightVisNode } from './bioGlow'
 import type { TerrainData } from './generate'
+import { hasMarineEcosystem } from './worldTraits'
 import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom, buildGrottoContactShape, type GrottoContactProfile } from './grottoShapes'
 import { GROTTO_SPECIES, grottoSpeciesFor, shuffled } from './grottoSpecies'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
+import { clearMushroomTrips, triggerMushroomTrip } from './sanctuaryVisit'
 
 const W = { group: 'World', scope: 'world' as const }
 export { worldGrottos }
@@ -74,7 +78,7 @@ export const worldGrottoDensity = defineParam({ ...W, id: 'world.grottoDensity',
 export const grottoGlow = defineParam({ id: 'grotto.glow', label: 'Grotto glow after dark', group: 'World', scope: 'client', default: 1, min: 0, max: 3, step: 0.05 })
 
 /** A mushroom at or above this scale (4.2 m tall) has a stem a vehicle runs into. */
-const SOLID_SCALE = 1.4
+export const SOLID_SCALE = 1.4
 /** Share of a grotto's young mushrooms drawn at each graphics level; the solid ones are always drawn. */
 const QUALITY_SHARE = [0, 0.35, 0.6, 0.8, 1, 1] as const
 /** Gills round a cap. A whole number, so the seam closes. */
@@ -111,7 +115,7 @@ export function buildGrottoLayout(
   treatment: number, seed: number, density: number,
 ): GrottoSite[] {
   const sites: GrottoSite[] = []
-  if (!(treatment >= 1)) return sites
+  if (!(treatment >= 1) || !hasMarineEcosystem(data)) return sites
   // Airless Moon (look 7, #478) and barren Mars (look 9, #485): never spawn mushroom grottos.
   const look = Math.round(data.settings.look)
   if (look === 7 || look === 9) return sites
@@ -343,10 +347,13 @@ export class Grottos implements System {
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
   private readonly profiles = new Map<number, GrottoContactProfile>()
   private stands: Stand[] = []
-  private colliders: { collider: RAPIER.Collider; x: number; y: number; z: number; wx: number; wz: number }[] = []
+  private colliders: { collider: RAPIER.Collider; x: number; y: number; z: number; wx: number; wz: number; radius: number; halfHeight: number; touching: Set<number> }[] = []
   private springs?: SpringFlora
   private readonly springTilt = new Map<GrottoPlant, THREE.Quaternion>()
   private contacts?: SceneryOccupancy<Footprint & { plant: GrottoPlant }>
+  private readonly contactTouching = new Map<GrottoPlant, Set<number>>()
+  private readonly hitPlantsScratch = new Set<GrottoPlant>()
+  private readonly contactHit = new RAPIER.ShapeContact(0, new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3())
   private readonly lean = new Map<GrottoPlant, Lean>()
   private readonly slots = new Map<GrottoPlant, { mesh: THREE.InstancedMesh; slot: number; stand: Stand }>()
   private readonly tilt = new THREE.Quaternion()
@@ -386,7 +393,7 @@ export class Grottos implements System {
   ) {
     this.group.name = 'grottos'
     this.material.name = 'grotto-mushrooms'
-    this.material.userData.leanFog = 'fx'
+    if (resolvedQualityProfile() === 'mobile') this.material.userData.leanFog = 'fx'
     // Never moved; each stand's meshes are placed once with updateMatrix(). Kept out of the
     // per-render matrix walk with the scene's static root (Game.ts).
     this.group.matrixAutoUpdate = false
@@ -625,7 +632,7 @@ export class Grottos implements System {
     this.rebuild()
   }
 
-  setDrawDistance(metres: number): void { this.drawDistance = Math.max(200, Math.min(900, metres)) }
+  setDrawDistance(metres: number): void { this.drawDistance = Math.max(200, Math.min(effectiveSubsystemCeiling(900), metres)) }
 
   /** What is planted now, for capture tools and tests. */
   layout(): readonly GrottoSite[] { return this.sites }
@@ -655,10 +662,12 @@ export class Grottos implements System {
   }
 
   private clear(): void {
+    clearMushroomTrips()
     this.springs?.dispose()
     this.springs = undefined
     this.springTilt.clear()
     this.contacts = undefined
+    this.contactTouching.clear()
     this.lean.clear()
     this.slots.clear()
     for (const c of this.colliders) if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
@@ -736,7 +745,7 @@ export class Grottos implements System {
         // No cast shadow, as the reef has none: each shadow pass is a pipeline of its own, built
         // the first time a grotto is seen and again when the moon takes over from the sun.
         mesh.castShadow = false
-        mesh.receiveShadow = true
+        mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
         mesh.matrixAutoUpdate = false
         mesh.name = 'grotto-mushrooms'
         mesh.userData.lod = lod
@@ -769,6 +778,7 @@ export class Grottos implements System {
         const mushroom = flex ? this.contactShape(style, plant, data.seed, s.girth, s.tall) : undefined
         this.springs.register({
           ...plant, mushroom, radius: height + cap, visible: () => this.slots.has(plant),
+          onContact: plant.scale >= SOLID_SCALE ? body => triggerMushroomTrip(body.handle) : undefined,
           shapes: () => mushroomShapes(height, stem, cap),
           draw: tilt => {
             const q = this.springTilt.get(plant) ?? new THREE.Quaternion()
@@ -808,7 +818,7 @@ export class Grottos implements System {
       const desc = RAPIER.ColliderDesc.capsule(halfHeight, radius)
         .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.6)
         .setTranslation(wx, pl.y + halfHeight, wz)
-      this.colliders.push({ collider: this.world.createCollider(desc), x: pl.x, y: pl.y + halfHeight, z: pl.z, wx, wz })
+      this.colliders.push({ collider: this.world.createCollider(desc), x: pl.x, y: pl.y + halfHeight, z: pl.z, wx, wz, radius, halfHeight, touching: new Set() })
     }
   }
 
@@ -826,6 +836,7 @@ export class Grottos implements System {
       data, (x, z) => this.sampler.heightAt(x, z), (x, z) => 1 - this.sampler.normalAt(x, z, n).y,
       this.liquidTop, this.wet, treatment, worldGrottoSeed.value, worldGrottoDensity.value,
     )
+    if (!this.sites.length) { this.group.visible = false; return }
     this.footprints = new SceneryOccupancy(data.size)
     const flex = scenerySpringPhysics.value > 0 && this.builtUpgrade > 0
     this.builtFlex = flex
@@ -912,6 +923,7 @@ export class Grottos implements System {
 
   /** Keep each collider on the tile image nearest the player (`keepSeam()`), lazily building nearby stands. */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+    if (!Number.isFinite(px) || !Number.isFinite(pz)) return
     const moved = !(Math.abs(px - this.syncX) < GROTTO_SYNC_STEP && Math.abs(pz - this.syncZ) < GROTTO_SYNC_STEP)
     if (!this.lazyStands) {
       if (!this.colliders.length || !moved) return
@@ -999,29 +1011,99 @@ export class Grottos implements System {
     }
   }
 
+  /**
+   * Detect physical contact between vehicles and static solid mushroom stem colliders (used when
+   * spring flex is disabled or for elder inner cores). Fast-exits when no solid colliders exist.
+   */
+  checkColliderContacts(body: RAPIER.RigidBody, extraBodies?: readonly RAPIER.RigidBody[]): void {
+    const cols = this.colliders
+    if (cols.length === 0) return
+    const extraLen = extraBodies ? extraBodies.length : 0
+    for (let bi = -1; bi < extraLen; bi++) {
+      const b = bi < 0 ? body : extraBodies![bi]
+      if (!b.isValid()) continue
+      const bp = b.translation()
+      const handle = b.handle
+      const numCol = b.numColliders()
+      for (let i = 0; i < cols.length; i++) {
+        const c = cols[i]
+        const wasTouching = c.touching.has(handle)
+        const reach = c.radius + 6
+        const dx = bp.x - c.wx, dz = bp.z - c.wz
+        let touching = false
+        if (dx * dx + dz * dz < reach * reach && Math.abs(bp.y - c.y) < c.halfHeight + 6 && c.collider.isValid()) {
+          for (let j = 0; j < numCol; j++) {
+            const chassis = b.collider(j)
+            if (chassis.isSensor()) continue
+            if (chassis.contactCollider(c.collider, 0.12, this.contactHit)) {
+              touching = true
+              break
+            }
+          }
+        }
+        if (touching) {
+          if (!wasTouching) {
+            c.touching.add(handle)
+            triggerMushroomTrip(handle)
+          }
+        } else if (wasTouching) {
+          c.touching.delete(handle)
+        }
+      }
+    }
+  }
+
   interact(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheelsOf?: FloraWheels): void {
+    if (!Number.isFinite(dt) || dt < 0) return
     this.springs?.step(body, dt, extraBodies, wheelsOf)
+    this.checkColliderContacts(body, extraBodies)
     const part = SceneryCatalog.mushroom.parts.stem
     if (part.tier !== 'springy') return
     if (!this.contacts && this.lean.size === 0) return
-    const p = body.translation(), v = body.linvel(), size = this.sampler.data.size, halfSize = size * 0.5, invSize = 1 / size
+    const size = this.sampler.data.size, halfSize = size * 0.5, invSize = 1 / size
     if (this.contacts) {
-      for (const { plant: pl } of this.contacts.candidates(p.x, p.z)) {
-        const stand = this.slots.get(pl)?.stand
-        if (!stand || p.y < pl.y - 1 || p.y > pl.y + GROTTO_HEIGHT * pl.scale * stand.tall * 0.75 + 1) continue
-        const prior = this.lean.get(pl), h = Math.max(0, p.y - pl.y)
-        const dpx = pl.x - p.x, dpz = pl.z - p.z
-        const plx = dpx > halfSize || dpx < -halfSize ? pl.x - size * Math.round(dpx * invSize) : pl.x
-        const plz = dpz > halfSize || dpz < -halfSize ? pl.z - size * Math.round(dpz * invSize) : pl.z
-        const dx = p.x - plx - (prior?.x ?? 0) * h
-        const dz = p.z - plz - (prior?.z ?? 0) * h
-        const force = vehicleContact(body, part, pl.scale, dx, dz, GROTTO_BUILD[stand.site.style].stem * pl.scale * stand.girth, v.x, v.z, dt)
-        if (!force) continue
-        applyContact(body, force)
-        const lean = prior ?? newLean()
-        lean.vx += force.bendX
-        lean.vz += force.bendZ
-        this.lean.set(pl, lean)
+      const extraLen = extraBodies ? extraBodies.length : 0
+      for (let bi = -1; bi < extraLen; bi++) {
+        const b = bi < 0 ? body : extraBodies![bi]
+        if (!b.isValid()) continue
+        const p = b.translation(), v = b.linvel(), handle = b.handle
+        this.hitPlantsScratch.clear()
+        for (const { plant: pl } of this.contacts.candidates(p.x, p.z)) {
+          const stand = this.slots.get(pl)?.stand
+          if (!stand || p.y < pl.y - 1 || p.y > pl.y + GROTTO_HEIGHT * pl.scale * stand.tall * 0.75 + 1) continue
+          const prior = this.lean.get(pl), h = Math.max(0, p.y - pl.y)
+          const dpx = pl.x - p.x, dpz = pl.z - p.z
+          const plx = dpx > halfSize || dpx < -halfSize ? pl.x - size * Math.round(dpx * invSize) : pl.x
+          const plz = dpz > halfSize || dpz < -halfSize ? pl.z - size * Math.round(dpz * invSize) : pl.z
+          const dx = p.x - plx - (prior?.x ?? 0) * h
+          const dz = p.z - plz - (prior?.z ?? 0) * h
+          const force = vehicleContact(b, part, pl.scale, dx, dz, GROTTO_BUILD[stand.site.style].stem * pl.scale * stand.girth, v.x, v.z, dt)
+          if (!force) continue
+          if (bi < 0) {
+            applyContact(b, force)
+            const lean = prior ?? newLean()
+            lean.vx += force.bendX
+            lean.vz += force.bendZ
+            this.lean.set(pl, lean)
+          }
+          if (pl.scale >= SOLID_SCALE) {
+            this.hitPlantsScratch.add(pl)
+            let set = this.contactTouching.get(pl)
+            if (!set) { set = new Set(); this.contactTouching.set(pl, set) }
+            if (!set.has(handle)) {
+              set.add(handle)
+              triggerMushroomTrip(handle)
+            }
+          }
+        }
+        if (this.contactTouching.size > 0) {
+          for (const [pl, set] of this.contactTouching) {
+            if (set.has(handle) && !this.hitPlantsScratch.has(pl)) {
+              set.delete(handle)
+              if (set.size === 0) this.contactTouching.delete(pl)
+            }
+          }
+        }
       }
     }
     for (const [pl, lean] of this.lean) {

@@ -8,7 +8,7 @@ import { nearestImage } from '../../shared/wrap'
 import * as THREE from 'three/webgpu'
 import { isBotId, type PlayerInfo, type WireState } from '../../shared/protocol'
 import { RAPIER } from '../core/physics'
-import type { Vehicle } from '../vehicles/Vehicle'
+import type { Vehicle, VehicleObjectEvents } from '../vehicles/Vehicle'
 import { emptySample, type Sample, SnapshotBuffer } from './SnapshotBuffer'
 
 /** Bounds on the learned ride height, metres; see RemotePlayer.clearance. */
@@ -54,7 +54,7 @@ export class RemotePlayer {
    * over, and carrying on along the last velocity runs into a rising slope. At speed that
    * was metres deep. So the placed height is never below the ground plus `clearance`.
    */
-  groundAt: ((x: number, z: number) => number) | null = null
+  groundAt: ((x: number, z: number, y?: number) => number) | null = null
   /**
    * The least height above the ground this vehicle's own snapshots have shown, metres: its
    * ride height at its most compressed, learned from the sender, which is never underground.
@@ -70,6 +70,9 @@ export class RemotePlayer {
   disposeEffects: () => void = () => {}
   private readonly q = new THREE.Quaternion()
   private readonly qt = new THREE.Quaternion()
+  private readonly snapPos = new THREE.Vector3()
+  private readonly snapQuat = new THREE.Quaternion()
+  private lastEpoch = -1
 
   /**
    * `owned` is false when the vehicle belongs to someone else (a bot manager's vehicle that
@@ -102,7 +105,7 @@ export class RemotePlayer {
       }
     }
     if (this.groundAt) {
-      const above = p[1] - this.groundAt(p[0], p[2])
+      const above = p[1] - this.groundAt(p[0], p[2], p[1] + 1.5)
       // A state at or under the ground teaches nothing (and is lifted like any other sample).
       if (above > 0) this.clearance = Math.max(MIN_CLEARANCE, Math.min(this.clearance, above))
     }
@@ -142,12 +145,36 @@ export class RemotePlayer {
         this.jumped = true
       }
     }
-    // Never inside a hill: see groundAt. Aircraft and anything airborne are untouched.
-    if (this.groundAt) py = Math.max(py, this.groundAt(px, pz) + this.clearance)
-    const ndx = cx - localPos.x, ndy = cy - localPos.y, ndz = cz - localPos.z
+    // Never inside a hill: see groundAt. Aircraft, airborne vehicles, and #705 cavern interiors stay at their true floor.
+    if (this.groundAt) {
+      const ground = this.groundAt(px, pz, py + 1.5)
+      if (Number.isFinite(ground)) py = Math.max(py, ground + this.clearance)
+    }
+    const teleported = this.lastEpoch !== -1 && s.epoch !== this.lastEpoch
+    this.lastEpoch = s.epoch
+    const refX = teleported ? px : cx, refY = teleported ? py : cy, refZ = teleported ? pz : cz
+    const ndx = refX - localPos.x, ndy = refY - localPos.y, ndz = refZ - localPos.z
     const near = ndx * ndx + ndy * ndy + ndz * ndz < radius * radius
     // A parked (hidden tab) vehicle is frozen on its owner's screen, so it is a wall here too.
     this.setPhysical(near && this.responding && !this.paused)
+
+    const ex = px - cx, ey = py - cy, ez = pz - cz
+    const snap = teleported || ex * ex + ey * ey + ez * ez > SNAP_DISTANCE_SQ
+    if (snap) {
+      scratchPos.x = px; scratchPos.y = py; scratchPos.z = pz
+      scratchRot.x = s.q[0]; scratchRot.y = s.q[1]; scratchRot.z = s.q[2]; scratchRot.w = s.q[3]
+      this.snapTo(scratchPos, scratchRot)
+      if (!this.physical) {
+        body.setNextKinematicTranslation(scratchPos)
+        body.setNextKinematicRotation(scratchRot)
+      } else {
+        scratchVec.x = s.v[0]; scratchVec.y = s.v[1]; scratchVec.z = s.v[2]
+        body.setLinvel(scratchVec, true)
+        scratchVec.x = s.w[0]; scratchVec.y = s.w[1]; scratchVec.z = s.w[2]
+        body.setAngvel(scratchVec, true)
+      }
+      return
+    }
 
     if (!this.physical) {
       scratchPos.x = px; scratchPos.y = py; scratchPos.z = pz
@@ -156,22 +183,33 @@ export class RemotePlayer {
       body.setNextKinematicRotation(scratchRot)
       return
     }
-    const ex = px - cx, ey = py - cy, ez = pz - cz
-    const k = ex * ex + ey * ey + ez * ez > SNAP_DISTANCE_SQ ? 1 : blend
-    scratchPos.x = cx + ex * k; scratchPos.y = cy + ey * k; scratchPos.z = cz + ez * k
+    scratchPos.x = cx + ex * blend; scratchPos.y = cy + ey * blend; scratchPos.z = cz + ez * blend
     body.setTranslation(scratchPos, true)
-    if (k === 1) {
-      scratchRot.x = s.q[0]; scratchRot.y = s.q[1]; scratchRot.z = s.q[2]; scratchRot.w = s.q[3]
-      body.setRotation(scratchRot, true)
-    } else {
-      const r = body.rotation()
-      this.q.set(r.x, r.y, r.z, r.w).slerp(this.qt.set(s.q[0], s.q[1], s.q[2], s.q[3]), k)
-      body.setRotation(this.q, true)
-    }
+    const r = body.rotation()
+    this.q.set(r.x, r.y, r.z, r.w).slerp(this.qt.set(s.q[0], s.q[1], s.q[2], s.q[3]), blend)
+    body.setRotation(this.q, true)
     scratchVec.x = s.v[0]; scratchVec.y = s.v[1]; scratchVec.z = s.v[2]
     body.setLinvel(scratchVec, true)
     scratchVec.x = s.w[0]; scratchVec.y = s.w[1]; scratchVec.z = s.w[2]
     body.setAngvel(scratchVec, true)
+  }
+
+  /** Snap both physics and render interpolation pose cleanly, breaking trails across a portal or long jump. */
+  private snapTo(pos: { x: number; y: number; z: number }, rot: { x: number; y: number; z: number; w: number }): void {
+    const v = this.vehicle
+    if (typeof v.snapPose === 'function') {
+      this.snapPos.set(pos.x, pos.y, pos.z)
+      this.snapQuat.set(rot.x, rot.y, rot.z, rot.w)
+      v.snapPose(this.snapPos, this.snapQuat)
+    } else {
+      v.body.setTranslation(pos, true)
+      v.body.setRotation(rot, true)
+    }
+    if (v.object) {
+      v.object.position.set(pos.x, pos.y, pos.z)
+      v.object.quaternion.set(rot.x, rot.y, rot.z, rot.w)
+      ;(v.object as THREE.Object3D<VehicleObjectEvents>).dispatchEvent?.({ type: 'tileshift', dx: 0, dz: 0 })
+    }
   }
 
   /**
@@ -214,9 +252,12 @@ export class RemotePlayer {
       this.vehicle.zorb.remove()
     }
     this.buffer.clear()
+    this.lastEpoch = -1
     this.setPhysical(false)
     const t = this.vehicle.body.translation()
-    const groundY = heightAt(t.x, t.z)
+    // From the newest known height (#705 trial): under a roof the floor beneath, else heightAt as before.
+    const refY = newest ? newest.p[1] : t.y
+    const groundY = Number.isFinite(refY) ? this.vehicle.groundUnder(t.x, refY, t.z) : heightAt(t.x, t.z)
     const y = preserveNewest && newest
       ? Math.max(newest.p[1], (Number.isFinite(groundY) ? groundY : 0) + 0.25)
       : (Number.isFinite(groundY) ? groundY : 0) + this.vehicle.restHeight()

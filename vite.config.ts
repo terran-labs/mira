@@ -2,11 +2,13 @@ import './tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.
 import { createHash } from 'node:crypto'
 import { execFileSync, execSync, spawn, type ChildProcess } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { cpus } from 'node:os'
 import { type Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 import { manualReload } from './tools/manual-reload.mjs'
 import { releaseFeed } from './tools/release-feed.mjs'
 import { rapierWasmAsset } from './tools/rapier-wasm.mjs'
+import { terrainBasisTranscoder } from './tools/terrain-basis.mjs'
 import { bootBytes } from './tools/boot-bytes.mjs'
 import { devLabel } from './tools/build-label.mjs'
 import { installIcons } from './tools/brand/install-icons'
@@ -16,6 +18,24 @@ import { shareCardAsset } from './tools/brand/share-card.mjs'
 // When launched by the preview broker, PASEO_PREVIEW_ORIGIN is the HTTPS origin the owner
 // opens. Hot reload has to connect back through it over WSS.
 const origin = process.env.PASEO_PREVIEW_ORIGIN ? new URL(process.env.PASEO_PREVIEW_ORIGIN) : null
+
+function forgeEntry(): Plugin {
+  return {
+    name: 'mira-forge-entry',
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        if (req.url && (req.method === 'GET' || req.method === 'HEAD')) {
+          const { pathname, search, searchParams } = new URL(req.url, 'http://vite.local')
+          const legacy = (pathname === '/' || pathname === '/index.html') && searchParams.has('forge')
+          if (legacy || pathname === '/forge' || pathname === '/forge/' || pathname === '/forge.html') {
+            req.url = '/lab.html' + search
+          }
+        }
+        next()
+      })
+    },
+  }
+}
 
 /**
  * Starts the multiplayer room server beside the dev server, so one command gives a working
@@ -73,6 +93,75 @@ function sourceCommit(): string | null {
   catch { return null }
 }
 
+const CREATION_PAGES = ['lab.html', 'vehicle-lab.html'] as const
+const LAB_ONLY_MODULE = /\/src\/(?:dev\/(?:theLab|vehicleLab)\/|ui\/galaxy\/(?:creationPortal|solarCorona)\.)/
+const INDEX_ENTRY_MODULE = /(?:^|\/)(?:index\.html|src\/main\.ts)$/
+
+function createStartupReachability() {
+  const cache = new Map<string, boolean>()
+  const visiting = new Set<string>()
+  const reset = () => { cache.clear(); visiting.clear() }
+  const isStaticallyInIndex = (moduleId: string, getModuleInfo: (id: string) => { importers?: readonly string[] } | null): boolean => {
+    const cached = cache.get(moduleId)
+    if (cached !== undefined) return cached
+    const norm = moduleId.replaceAll('\\', '/')
+    if (INDEX_ENTRY_MODULE.test(norm)) {
+      cache.set(moduleId, true)
+      return true
+    }
+    if (visiting.has(moduleId)) return false
+    visiting.add(moduleId)
+    const info = getModuleInfo(moduleId)
+    let reachable = false
+    if (info?.importers) {
+      for (const importer of info.importers) {
+        if (isStaticallyInIndex(importer, getModuleInfo)) {
+          reachable = true
+          break
+        }
+      }
+    }
+    visiting.delete(moduleId)
+    // Only cache negative results when not blocked by an active cycle frame above us.
+    if (reachable || visiting.size === 0) cache.set(moduleId, reachable)
+    return reachable
+  }
+  return { reset, isStaticallyInIndex }
+}
+
+const startupReachability = createStartupReachability()
+
+function frozenCreationDocuments(): Plugin {
+  return {
+    name: 'frozen-creation-documents',
+    apply: 'build',
+    buildStart() {
+      startupReachability.reset()
+    },
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        const commit = sourceCommit()
+        if (!commit) this.error('Missing git commit for Creation Void documents')
+        // Frozen versions share the asset host. The HTML wrappers must also
+        // have immutable addresses, while identical JS and CSS retain their hashes.
+        const creationDirectory = `assets/creation-${commit}`
+        for (const page of CREATION_PAGES) {
+          const asset = bundle[page]
+          if (asset?.type !== 'asset') this.error(`Missing Creation Void document: ${page}`)
+          this.emitFile({ type: 'asset', fileName: `${creationDirectory}/${page}`, source: asset.source })
+          if (page === 'lab.html') {
+            const html = typeof asset.source === 'string' ? asset.source : Buffer.from(asset.source).toString('utf8')
+            const meta = `<meta name="mira-forge-creation" content="/${creationDirectory}">`
+            this.emitFile({ type: 'asset', fileName: 'forge.html', source: html.replace('</head>', `${meta}\n</head>`) })
+          }
+          delete bundle[page]
+        }
+      },
+    },
+  }
+}
+
 // Frozen releases also distribute the optional shader. Keep its notices beside
 // the built assets without making the page fetch them on entry.
 function glassNotices(): Plugin {
@@ -101,6 +190,11 @@ function glassNotices(): Plugin {
   }
 }
 
+const envWorkers = Number(process.env.VITEST_MAX_WORKERS)
+const defaultWorkers = Number.isFinite(envWorkers) && envWorkers > 0
+  ? Math.floor(envWorkers)
+  : Math.min(6, Math.max(2, Math.floor(cpus().length / 2)))
+
 export default defineConfig({
   // Dependency pre-bundles. node_modules is one symlink every worktree shares, so its default
   // .vite cache is shared too, and another lane's dev server re-optimizing it stalls or 404s a
@@ -116,14 +210,24 @@ export default defineConfig({
   // rapierWasmAsset: the physics engine's WebAssembly ships as its own hashed file, preloaded.
   // bootBytes: the startup set's byte total, written into index.html for the veil's progress bar.
   // Last: it measures the page as written, after every other plugin has changed it.
-  plugins: [glassNotices(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), bootBytes()],
+  plugins: [glassNotices(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), terrainBasisTranscoder(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), frozenCreationDocuments(), bootBytes()],
   server: {
     host: '127.0.0.1',
     port: 5173,
     allowedHosts: origin ? [origin.hostname] : true,
     // Same-origin /ws keeps HTTPS previews working: a secure page cannot open ws://.
-    proxy: { '/presence': { target: `http://127.0.0.1:${roomPort}` }, '^/e(\\?|$)': { target: `http://127.0.0.1:${roomPort}` }, '/ws': { target: `ws://127.0.0.1:${roomPort}`, ws: true } },
+    proxy: { '/presence': { target: `http://127.0.0.1:${roomPort}` }, '/public-worlds': { target: `http://127.0.0.1:${roomPort}` }, '/public-rooms': { target: `http://127.0.0.1:${roomPort}` }, '^/e(\\?|$)': { target: `http://127.0.0.1:${roomPort}` }, '/ws': { target: `ws://127.0.0.1:${roomPort}`, ws: true } },
     hmr: origin ? { protocol: 'wss', host: origin.hostname, clientPort: Number(origin.port || 443) } : undefined,
+  },
+  worker: {
+    rolldownOptions: {
+      output: {
+        // Keep the SolarForge-only planet worker under assets/lab/ so deployed size reporting stays clear.
+        entryFileNames: chunk => chunk.name === 'planetWorker'
+          ? 'assets/lab/[name]-[hash].js'
+          : 'assets/[name]-[hash].js',
+      },
+    },
   },
   build: {
     target: 'es2022', sourcemap: true,
@@ -133,15 +237,74 @@ export default defineConfig({
     // only count files that have finished. Same bytes, fetched in parallel (each preloaded by
     // the entry). The game's code stays one file: split by size, its modules' circular imports
     // ran in the wrong order.
-    rolldownOptions: { output: { codeSplitting: { groups: [
-      { name: 'three', test: /node_modules[\\/]three[\\/]/, maxSize: 480_000 },
-      { name: 'vendor', test: /node_modules[\\/]/, maxSize: 480_000 },
-    ] } } },
+    // Unified multi-page build (#476): index.html, lab.html, and vehicle-lab.html share
+    // compiled Three.js and game chunks once instead of shipping duplicate copies under assets/lab/.
+    // tools/boot-bytes.mjs enforces that zero Lab modules ever enter index.html's startup chunk set.
+    rolldownOptions: {
+      input: {
+        index: 'index.html',
+        lab: 'lab.html',
+        'vehicle-lab': 'vehicle-lab.html',
+      },
+      output: {
+        entryFileNames: chunk => (chunk.name === 'lab' || chunk.name === 'vehicle-lab')
+          ? 'assets/lab/[name]-[hash].js'
+          : 'assets/[name]-[hash].js',
+        chunkFileNames: chunk => chunk.moduleIds.length > 0
+          && chunk.moduleIds.every(id => id.replaceAll('\\', '/').includes('/src/dev/'))
+          ? 'assets/lab/[name]-[hash].js'
+          : 'assets/[name]-[hash].js',
+        // Option C (#783) meshopt vehicle GLBs -> assets/vehicles/; Hero Cliff Kits (#762) -> assets/terrain/cliffs/;
+        // biome KTX2 PBR terrain packs (#762) -> assets/terrain/.
+        assetFileNames: asset => {
+          const isCliffKit = asset.originalFileNames?.some(n => n.replaceAll('\\', '/').includes('/terrain/cliffs/'))
+            || asset.names.some(n => /-cliff-/.test(n))
+          if (isCliffKit && asset.names.some(n => n.endsWith('.glb') || n.endsWith('.ktx2'))) {
+            return 'assets/terrain/cliffs/[name].[hash][extname]'
+          }
+          if (asset.names.some(name => name.endsWith('.glb'))) return 'assets/vehicles/[name].[hash][extname]'
+          if (asset.names.some(name => name.endsWith('.ktx2'))) return 'assets/terrain/[name].[hash][extname]'
+          return 'assets/[name]-[hash][extname]'
+        },
+        codeSplitting: { groups: [
+          // Share Three.js core/webgpu/tsl builds across game and SolarForge without pulling Lab-only jsm (Reflector, OrbitControls) into game startup.
+          { name: 'three', test: /node_modules[\\/]three[\\/]build[\\/]/, maxSize: 480_000, priority: 30 },
+          // Keep only index.html's static three/examples/jsm imports in a shared jsm chunk; Lab-only jsm stays lazy with Lab.
+          {
+            debugName: 'three-jsm',
+            name: (moduleId, ctx) => startupReachability.isStaticallyInIndex(moduleId, id => ctx.getModuleInfo(id)) ? 'three-jsm' : null,
+            test: /node_modules[\\/]three[\\/]examples[\\/]jsm[\\/]/,
+            includeDependenciesRecursively: false,
+            priority: 25,
+          },
+          { name: 'vendor', test: /node_modules[\\/](?!three[\\/])/, maxSize: 480_000, priority: 20 },
+          // Coalesce game startup modules that SolarForge also imports into one shared chunk so index.html stays at ~15 startup requests instead of 100+ fragments.
+          {
+            debugName: 'game-shared',
+            name: (moduleId, ctx) => {
+              const norm = moduleId.replaceAll('\\', '/')
+              if (norm.includes('/node_modules/') || LAB_ONLY_MODULE.test(norm)) return null
+              return startupReachability.isStaticallyInIndex(moduleId, id => ctx.getModuleInfo(id)) ? 'game-shared' : null
+            },
+            minShareCount: 2,
+            includeDependenciesRecursively: false,
+            priority: 10,
+          },
+        ] },
+      },
+    },
   },
   // tools/*.test.mjs and .github/scripts/*.test.mjs use node:test and run with `npm run test:tools`, not vitest; `npm test` runs both.
   test: {
     // .claude/: agent worktrees nested in the checkout carry their own copies of every test.
     exclude: ['**/node_modules/**', '**/dist/**', 'tools/**', '.claude/**', '.github/**'],
+    // Keep default concurrency on the M2's performance cores (6 workers on 12-core M2) rather than
+    // oversubscribing E-cores; tools/heavy.sh still caps ordinary builder slots at 2 (#706).
+    maxWorkers: defaultWorkers,
+    // Keep full per-file isolation (zero cross-file singleton/material-cache flakes) while
+    // persisting Vite's transform cache and source-hashed read-only terrain fixtures across runs (#706).
+    fsModuleCache: true,
+    globalSetup: ['./tests/global-setup-terrain-cache.ts'],
     // A timeout is there to stop a hung test, not to time one: vitest's 5 s default failed
     // world generation tests at a machine load of 45 with nothing wrong (AGENTS.md, testing:
     // a timing limit that fails on load must not block a release). A test that needs a real

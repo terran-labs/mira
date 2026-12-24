@@ -1,0 +1,70 @@
+/**
+ * Issue 715: the cave sky access lookup compiles in every material that uses it, on WebGPU and WebGL 2,
+ * when many materials are built by one renderer, as in the game. The bug this holds off: written as a
+ * shader function with a layout, three reused its body in later materials with the first one's uniform
+ * and texture names, which those never declared, and water spray, foam and every lit surface after the
+ * first failed to compile (GL probe, 15 December 2026).
+ */
+import { expect, it } from 'vitest'
+import * as T from 'three/webgpu'
+import { positionWorld, uniform, renderGroup, vec3, vec4, float } from 'three/tsl'
+import { caveSkyAccess, setTerrainSkyHeight } from '../../src/world/terrain/caves/skyAccessNodes'
+import { ClipmapField } from '../../src/world/terrain/clipmapField'
+
+type Built = { scene: T.Scene; camera: T.Camera; lightsNode: unknown; build(): void; vertexShader: string; fragmentShader: string }
+function builder(Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder) {
+  const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+  Object.assign(renderer, { _bindings: undefined })
+  Object.assign(renderer.backend, { renderer })
+  renderer.hasFeature = () => false
+  ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(), sky = new T.HemisphereLight()
+  scene.add(sky)
+  return (mesh: T.Mesh) => {
+    scene.add(mesh)
+    const b = new Builder(mesh, renderer) as unknown as Built
+    b.scene = scene; b.camera = camera; b.lightsNode = new T.LightsNode().setLights([sky])
+    b.build()
+    scene.remove(mesh)
+    return { vertex: b.vertexShader, fragment: b.fragmentShader }
+  }
+}
+
+it('declares every uniform it reads, in every material built after the first, in WGSL and GLSL', () => {
+  const g = new T.PlaneGeometry()
+  const other = uniform(new T.Matrix4()).setGroup(renderGroup)
+  const otherF = uniform(1).setGroup(renderGroup)
+  const mats: [string, T.Material][] = []
+  const plain = new T.MeshBasicNodeMaterial(); plain.colorNode = vec3(otherF).add((other as unknown as { element(i: number): { xyz: never } }).element(0).xyz); mats.push(['plain', plain])
+  const a = new T.MeshBasicNodeMaterial(); a.colorNode = vec3(1).mul(caveSkyAccess(positionWorld)); mats.push(['access', a])
+  const b2 = new T.MeshBasicNodeMaterial(); b2.colorNode = vec3(otherF).add((other as unknown as { element(i: number): { xyz: never } }).element(1).xyz).mul(caveSkyAccess(positionWorld)); mats.push(['mixed', b2])
+  const st = new T.MeshStandardNodeMaterial(); st.colorNode = vec3(float(0.5).mul(caveSkyAccess(positionWorld))); mats.push(['standard', st])
+  const terrain = new T.MeshStandardNodeMaterial()
+  const field = new ClipmapField()
+  terrain.colorNode = vec3(caveSkyAccess(positionWorld))
+  setTerrainSkyHeight(terrain, field.nodes().nativeHeight)
+  mats.push(['terrain', terrain])
+  const lines: string[] = []
+  // The lookup adds no uniform buffer of its own to a shader: WebGPU allows 12 a stage, and the
+  // heaviest materials (inland water) failed their pipelines when it added three (GL probe, #715).
+  const buffers = (src: string) => (src.match(/var<uniform>/g) ?? []).length
+  const bufferCounts = new Map<string, number>()
+  for (const [lang, B] of [['wgsl', T.WGSLNodeBuilder], ['glsl', T.GLSLNodeBuilder]] as const) {
+    const build = builder(B as never)
+    for (const [name, m] of mats) {
+      const { vertex, fragment } = build(new T.Mesh(g, m))
+      if (lang === 'wgsl') bufferCounts.set(name, buffers(fragment))
+      for (const [stage, src] of [['vertex', vertex], ['fragment', fragment]] as const) {
+        const used = new Set(src.match(/nodeUniform\d+/g) ?? [])
+        for (const u of used) {
+          const decl = new RegExp(`(^|[\\s{,(])${u}\\s*(:|\\[|;)|\\b\\w+\\s+${u}\\s*(\\[|;)|var<uniform> ${u}\\b|var ${u}\\b`, 'm')
+          if (!decl.test(src)) lines.push(`${lang} ${name} ${stage}: ${u} used but not declared`)
+        }
+      }
+    }
+  }
+  expect(lines).toEqual([])
+  expect(bufferCounts.get('access')).toBe(bufferCounts.get('plain'))
+  expect(bufferCounts.get('terrain')).toBeLessThanOrEqual(12)
+  field.dispose()
+})

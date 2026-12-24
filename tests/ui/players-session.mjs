@@ -94,14 +94,17 @@ try {
         await setRange(host, slider, 4)
         await value(guest, slider, 4)
         await host.evaluate(() => miraNet.setLocked(false))
-        await guest.waitForFunction(() => !document.querySelector('#session-bot-count').disabled)
-        assert.equal(await less(guest).isEnabled(), true)
-        await less(guest).click()
+        await guest.waitForFunction(() => !miraNet.locked)
+        // The current host owns the bot count even in an unlocked room (5e03edb85).
+        for (const control of [guest.locator(slider), less(guest), more(guest)]) {
+          assert.equal(await control.isDisabled(), true)
+        }
+        await less(host).click()
         await value(host, slider, 3); await value(guest, slider, 3)
-        await setRange(guest, slider, 4)
+        await setRange(host, slider, 4)
         await value(host, slider, 4); await value(guest, slider, 4)
         await host.evaluate(() => miraNet.setLocked(true))
-        await guest.waitForFunction(() => document.querySelector('#session-bot-count').disabled)
+        await guest.waitForFunction(() => miraNet.locked && document.querySelector('#session-bot-count').disabled)
         await Promise.all([show(host, 'players'), show(guest, 'players')])
 
         if (size === 'portrait' && expectReset) {

@@ -1,8 +1,12 @@
 import { WORDMARK_HEIGHT, WORDMARK_PATH, WORDMARK_WIDTH } from './brand/wordmarkPath'
 
-/** Stamp the export's scene rectangle. Bugshot passes the scene width alone. */
-export function drawShotWatermark(ctx: CanvasRenderingContext2D, width: number, height: number, side: 'left' | 'right' = 'right'): void {
-  if (width < 1 || height < 1) return
+/**
+ * Stamp the export's scene rectangle with the wordmark, in its lower left corner: every screenshot,
+ * ultra shot and bug shot (the owner, 15 December 2026, #730: "you should move it to the lower left
+ * for all screenshots"). Bugshot passes the scene width alone, so the diagnostics panel stays clear.
+ */
+export function drawShotWatermark(ctx: CanvasRenderingContext2D, width: number, height: number): void {
+  if (!Number.isFinite(width + height) || width < 1 || height < 1) return
 
   const shortSide = Math.min(width, height)
   const markWidth = Math.max(width * .12, shortSide * .20)
@@ -16,11 +20,16 @@ export function drawShotWatermark(ctx: CanvasRenderingContext2D, width: number, 
     ctx.font = `600 ${WORDMARK_HEIGHT * .72}px sans-serif`
     ctx.textAlign = 'left'
     ctx.textBaseline = 'alphabetic'
-    const scale = markWidth / (suffixX + ctx.measureText(suffix).width)
-    const x = side === 'left' ? margin : width - markWidth - margin
+    const totalMarkWidth = suffixX + ctx.measureText(suffix).width
+    if (!(totalMarkWidth > 0 && Number.isFinite(totalMarkWidth))) return
+    const scale = markWidth / totalMarkWidth
+    const x = margin
     const y = height - WORDMARK_HEIGHT * scale - margin
-    const left = Math.floor(x), top = Math.floor(y)
-    const pixels = ctx.getImageData(left, top, Math.ceil(x + markWidth) - left, Math.ceil(height - margin) - top).data
+    const left = Math.max(0, Math.min(Math.floor(width) - 1, Math.floor(x)))
+    const top = Math.max(0, Math.min(Math.floor(height) - 1, Math.floor(y)))
+    const sampleW = Math.max(1, Math.min(Math.floor(width) - left, Math.ceil(x + markWidth) - left))
+    const sampleH = Math.max(1, Math.min(Math.floor(height) - top, Math.ceil(height - margin) - top))
+    const pixels = ctx.getImageData(left, top, sampleW, sampleH).data
 
     // Perceptual brightness in the mark's footprint. The opposing edge keeps the
     // lettering legible when the footprint crosses a light/dark boundary.
@@ -29,7 +38,7 @@ export function drawShotWatermark(ctx: CanvasRenderingContext2D, width: number, 
       brightness += .2126 * pixels[i] + .7152 * pixels[i + 1] + .0722 * pixels[i + 2]
       samples++
     }
-    const bright = brightness / samples > 138
+    const bright = samples > 0 && brightness / samples > 138
 
     ctx.translate(x, y)
     ctx.scale(scale, scale)

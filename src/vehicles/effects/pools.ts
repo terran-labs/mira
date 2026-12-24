@@ -44,6 +44,7 @@ import { applyCurve } from '../../world/curve'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { groundHit, lampAxis, lampRangeScale, type LampPose } from './lamps'
 import { underwaterReachScale } from '../../../shared/previewParams'
+import { headlightDarkGround, lampGroundGain } from './lampDarkGround'
 
 type N = any // TSL node
 
@@ -156,6 +157,8 @@ export class GroundPools {
     this.beyond.name = "Other vehicles' headlight pools beyond the water"
     this.beyond.frustumCulled = false
     this.beyond.renderOrder = POOL_ORDER_BEYOND_WATER
+    // Each pool vertex is drawn by exactly one of the two, by its side of the surface (#736).
+    this.mesh.userData.splitAcrossWater = this.beyond.userData.splitAcrossWater = true
     // One patch always submitted (at strength 0 it changes nothing), so the pipeline is built by
     // the covered preparation draw and never during play.
     geometry.setDrawRange(0, 3)
@@ -244,7 +247,9 @@ export class GroundPools {
       const tx = lx + alongX * 8, tz = lz + alongZ * 8
       tintAt(tx, tz, this.tint, hasGroundAt && groundAt(tx, tz) < heightAt(tx, tz) - 0.01)
       const first = vertexCount
-      const tr = this.tint.r, tg = this.tint.g, tb = this.tint.b
+      // Dark ground returns a visible pool too (#715, lampDarkGround.ts): the lamps see it at least this bright.
+      const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, headlightDarkGround.value)
+      const tr = this.tint.r * lift, tg = this.tint.g * lift, tb = this.tint.b * lift
       for (let j = 0; j < rows; j++) {
         const z = back + j * pitch
         for (let i = 0; i < cols; i++) {
@@ -308,7 +313,7 @@ export class GroundPools {
   }
 
   dispose(): void {
-    this.mesh.removeFromParent(); this.beyond.removeFromParent(); this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose()
+    this.mesh.removeFromParent(); this.beyond.removeFromParent(); this.mesh.dispose(); this.beyond.dispose(); this.mesh.geometry.dispose(); (this.mesh.material as T.Material).dispose()
   }
 }
 
@@ -320,6 +325,7 @@ export class GroundPools {
  */
 function poolMaterial(): T.MeshBasicNodeMaterial {
   const material = new T.MeshBasicNodeMaterial()
+  material.name = 'headlamp-pools'
   const tint = attribute('poolTint', 'vec3') as N
   // Beyond the water from the camera: on the bed seen from above, or out of the water seen from below.
   const under = attribute('poolBeneath', 'float') as N

@@ -11,3 +11,12 @@ export function roomName(raw: string | null | undefined): string {
     .slice(0, 32)
   return s || 'lobby'
 }
+
+/** Parse an HTTP request target against a local base, returning null when malformed. */
+export function parseRequestUrl(raw: string | null | undefined, base = 'http://localhost'): URL | null {
+  try {
+    return new URL(raw ?? '/', base)
+  } catch {
+    return null
+  }
+}

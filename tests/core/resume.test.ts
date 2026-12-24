@@ -168,4 +168,67 @@ describe('resume validation', () => {
     } finally { session.dispose() }
   })
 
+  it('normalizes legacy saved cameraMode 2 into unified Orbit (0) while preserving Ride (1), Stationary (3), and Roam (4) (#777)', async () => {
+    const { camMode } = await import('../../src/core/ChaseCamera')
+    const cases: readonly [number, number][] = [[0, 0], [1, 1], [2, 0], [3, 3], [4, 4]]
+    try {
+      for (const [savedMode, expectedMode] of cases) {
+        params.set(camMode.def.id, 1)
+        const s = { ...saved(), cameraMode: savedMode }
+        const restored = prepareResume(new URLSearchParams(), { getItem: () => JSON.stringify(s) })
+        expect(restored?.cameraMode).toBe(savedMode)
+        expect(camMode.value, `savedMode=${savedMode}`).toBe(expectedMode)
+      }
+    } finally {
+      params.set(camMode.def.id, 0)
+    }
+  })
+
+  it('resumes a matching parallel or private room even when ?planet=<id> stays in the URL', () => {
+    const parallelRoom = 'p-2uncpo4h80wp571rky7s2e'
+    const s = { ...saved(), room: parallelRoom, seed: 1, entrySeed: 1, kind: 'hovercraft' as const, wingsOpen: true }
+    const storage = { getItem: () => JSON.stringify(s) }
+    // Reloading a parallel room whose URL still carries ?planet=volcanic or ?planet=archipelago must resume.
+    const resumed = prepareResume(
+      new URLSearchParams(`autoplay=1&planet=archipelago&seed=1&vehicle=hovercraft&room=${parallelRoom}`),
+      storage,
+    )
+    expect(resumed?.room).toBe(parallelRoom)
+    expect(resumed?.wingsOpen).toBe(true)
+
+    // Explicit public ?planet= invite (no private ?room=) still blocks a prior public session on another planet.
+    const alpinePublic = { ...saved(), room: 'public-alpine', seed: 4 }
+    expect(prepareResume(new URLSearchParams('planet=volcanic'), { getItem: () => JSON.stringify(alpinePublic) })).toBeNull()
+    expect(prepareResume(new URLSearchParams('planet=alpine'), { getItem: () => JSON.stringify(alpinePublic) })?.room).toBe('public-alpine')
+  })
+
+  it('persists and restores optional zorbed state on reload without breaking legacy snapshots', () => {
+    vi.stubGlobal('window', new EventTarget())
+    vi.stubGlobal('document', new EventTarget())
+    const s = { ...saved(), zorbed: true }
+    expect(parseResume(JSON.stringify(s))?.zorbed).toBe(true)
+    expect(parseResume(JSON.stringify({ ...saved(), zorbed: 'yes' }))).toBeNull()
+    const teleport = vi.fn(), toast = vi.fn()
+    const inputState = { special: false, zorb: false }
+    const playerInput = { special: false, zorb: false }
+    const player = {
+      kind: 'buggy', spawnSlot: 0, colors: s.colors, wingsOpen: false, zorbed: true, teleport,
+      body: { setRotation: vi.fn(), setLinvel: vi.fn(), setAngvel: vi.fn() },
+      postPhysics: vi.fn(), input: playerInput, setColors: vi.fn(), getState: () => s,
+    }
+    const writes: string[] = []
+    const session = new ResumeSession({
+      game: { input: { state: inputState } }, player,
+      terrain: { size: 100, heightAt: () => 10, ready: true },
+      room: 'lobby', saved: s, storage: { setItem: (_k: string, v: string) => writes.push(v) }, toast,
+    } as any)
+    try {
+      expect(session.restoreOnEntry(true)).toBe(true)
+      expect(inputState.zorb).toBe(true)
+      expect(playerInput.zorb).toBe(true)
+      session.save()
+      expect(parseResume(writes[0])?.zorbed).toBe(true)
+    } finally { session.dispose() }
+  })
+
 })

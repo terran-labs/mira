@@ -163,6 +163,24 @@ describe('land shadows glide', () => {
     })
   })
 
+  it('publishes the current sun shadow immediately after background restore', () => {
+    const current = withShade(shade => {
+      shade.cast(sun(8))
+      clock += 400
+      shade.cast(sun(9))
+      expect(shade.state.sweeping).toBe(true)
+      shade.cast(sun(12), 1, true)
+      expect(shade.state.sweeping).toBe(false)
+      expect(shade.state.blend).toBe(1)
+      return shade.state.data.slice()
+    })
+    const fresh = withShade(shade => {
+      shade.cast(sun(12))
+      return shade.state.data.slice()
+    })
+    expect(current).toEqual(fresh)
+  })
+
   it('holds nothing non-finite whatever the light, and a new world starts clean', () => {
     withShade(shade => {
       const finite = () => { const d = shade.state.data; for (let i = 0; i < d.length; i++) if (!Number.isFinite(half(d[i]))) return false; return Number.isFinite(shade.state.blend) }

@@ -34,9 +34,12 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/brand/mira3-install1-apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" sizes="any" href="/brand/mira3-favicon.svg" />
     <style>
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #01020a; color: #e8e6e3;
+      html, body { margin: 0; width: 100%; height: 100%; height: 100dvh; overflow: hidden; background: #01020a; color: #e8e6e3;
         font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
-      #game { display: block; width: 100vw; height: 100vh; touch-action: none; }
+      /* Fixed to the live dynamic viewport (100dvh, falling back to 100%): 100vh is the largest
+         viewport Safari can show, and static flow can fall out of step with the visible viewport
+         when Safari's bars move or an iPhone turns sideways (#19). */
+      #game { position: fixed; inset: 0; display: block; width: 100%; height: 100%; height: 100dvh; touch-action: none; }
       #hud { position: fixed; left: 12px; bottom: 10px; pointer-events: none; text-shadow: 0 1px 2px #000; white-space: pre; }
       /* Never zoom, part 1: no double-tap zoom anywhere (manipulation allows only panning
          and, where the viewport permits it, pinching, which the script below also stops), no
@@ -329,11 +332,15 @@
       .tap-gate.is-keyed:focus-visible .tap-gate-line { outline: 2px solid #b6b6b6; outline-offset: 4px; }
       @keyframes tap-gate-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
       @media (prefers-reduced-motion: reduce) { .tap-gate.is-shown .tap-gate-line { animation: none; } }
-      /* While the opening plays, the lobby's own controls (hint, links, settings gear and
-         version, update banner) wait; they fade in as it settles.
+      /* While the opening plays, the lobby controls and player totals wait together.
          The galaxy sets data-opening (src/ui/galaxy/Galaxy.ts); a skip clears it at once. */
-      html[data-opening="playing"] :is(.galaxy-hint, .galaxy-links, .lobby-gear-dock, .lobby-version-dock, .update-banner) { opacity: 0; visibility: hidden; }
-      html[data-opening="settling"] :is(.galaxy-hint, .galaxy-links, .lobby-gear-dock, .lobby-version-dock, .update-banner) { transition: opacity 0.5s ease; }
+      html[data-opening="playing"] :is(.galaxy-hint, .galaxy-links, .lobby-gear-dock, .lobby-version-dock, .galaxy-totals-footer, .update-banner) { opacity: 0; visibility: hidden; }
+      @media (prefers-reduced-motion: no-preference) {
+        html[data-opening="settling"] :is(.galaxy-hint, .update-banner),
+        html[data-opening="settling"] .mira-shell.galaxy-open:not(.biome-banner-open) .galaxy-ui > :is(.galaxy-links, .lobby-gear-dock, .lobby-version-dock, .galaxy-totals-footer) {
+          transition: opacity 0.5s ease;
+        }
+      }
       /* The planets' plates come in as the opening settles: faded in where they stand, slowly. */
       html .mira-shell .galaxy-label.is-unrevealed { opacity: 0; pointer-events: none; }
       html[data-opening] .mira-shell button.galaxy-label { transition: opacity 0.45s ease; }

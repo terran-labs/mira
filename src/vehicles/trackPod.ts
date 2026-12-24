@@ -8,9 +8,9 @@ import * as T from 'three/webgpu'
 import { retainVehicleGeometry } from './skins/geometryLifetime'
 
 /** Only the selected Tracks configuration needs the authored running gear. */
-export async function loadTrackPod(): Promise<T.Group> {
+export async function loadTrackPod(detail: 'full' | 'compact' = 'full'): Promise<T.Group> {
   const { stockTrackPod } = await import('./tracks/stockTrackPod')
-  return stockTrackPod()
+  return stockTrackPod(detail)
 }
 
 /** Owner-locked chamfer-a track pod geometry & steering envelope. */
@@ -168,6 +168,7 @@ export function mountTrackPodCorner(opts: MountTrackPodOptions): TrackPodHandle 
  */
 /** Update drive sprocket spin and directional belt UV scroll without touching rock pitch. */
 export function updateTrackPodScroll(handle: TrackPodHandle, runMetres: number, wheelRadius: number): void {
+  if (!Number.isFinite(runMetres) || !Number.isFinite(wheelRadius)) return
   const spinRad = -runMetres / Math.max(0.1, wheelRadius)
   if (handle.sprocket) handle.sprocket.rotation.x = handle.flipped ? -spinRad : spinRad
   const scroll = handle.flipped ? -runMetres : runMetres
@@ -177,6 +178,6 @@ export function updateTrackPodScroll(handle: TrackPodHandle, runMetres: number, 
 }
 
 export function updateTrackPodAnim(handle: TrackPodHandle, rockAngle: number, runMetres: number, wheelRadius: number): void {
-  handle.rock.rotation.x = rockAngle
+  if (Number.isFinite(rockAngle)) handle.rock.rotation.x = rockAngle
   updateTrackPodScroll(handle, runMetres, wheelRadius)
 }

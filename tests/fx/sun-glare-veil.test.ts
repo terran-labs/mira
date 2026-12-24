@@ -55,17 +55,10 @@ describe('the sun glare through a thin veil (issue 495)', () => {
       last = f
     }
     expect(last).toBeLessThan(0.5)
-    // Cloud thickening over the sun to solid: the same, with no step.
-    for (const [thin, solid] of [[STRATA_THIN, STRATA_SOLID], [CLOUD_THIN, CLOUD_SOLID]] as const) {
-      let prev = 1
-      for (let op = 0; op <= 1.0001; op += 0.02) {
-        const f = sunGlareFactorCpu(glare, sunSeenCpu(depthWithEdge(29), sunProbeCloudOpenCpu(op, thin, solid)), px(15), reach)
-        expect(f).toBeLessThanOrEqual(prev + 1e-9)
-        expect(prev - f).toBeLessThan(0.1)
-        prev = f
-      }
-      expect(prev).toBeLessThan(0.5)
-    }
+    // Cloud over the sun is not the glare's (#792): the sky already takes the glow where cloud covers the
+    // disc, so the glare reads the depth alone (PostChain's probe, its second texel) and leaves cloud as drawn.
+    // That reading is tests/sky/dome-sun-well-792.test.ts's; here, a clear disc's depth takes nothing.
+    expect(sunGlareFactorCpu(glare, sunSeenCpu(depthWithEdge(29), 1), px(15), reach)).toBe(1)
   })
 
   it('changes nothing where the glare already behaved: clear sky, and the shipped shafts\' path', () => {

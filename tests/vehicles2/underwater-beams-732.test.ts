@@ -1,0 +1,122 @@
+/**
+ * Headlight beams under water (#732) and the cone colour applied once (#728).
+ *
+ * The owner, 15 December 2026, at Cinematic 25 m down at night: "Why are there no visible beams
+ * for this hovercraft underwater?" At Cinematic and Ultra the beam cones were hidden whenever the
+ * froxel fog volume was on, and the volume never takes a lamp under water (#508), so no vehicle
+ * threw a beam under water there. Bugs these catch:
+ *  - with the froxel volume on, a submerged lamp's cone hidden or dark, for any vehicle with cones;
+ *  - a submerged lamp's beam missing by day (lamps light under water at any hour);
+ *  - a dry lamp drawn twice, by its cone and by the volume;
+ *  - the cone colour applied twice again: three multiplies a material's colour by the mesh's
+ *    instanceColor on its own, so the cones must not have one and must read their own attribute.
+ */
+import { afterEach, describe, expect, it } from 'vitest'
+import * as T from 'three/webgpu'
+import type { Game, System } from '../../src/core/Game'
+import type { Terrain } from '../../src/world/Terrain'
+import { attachVehicleEffects } from '../../src/vehicles/effects'
+import { hasCone, headlightCones } from '../../src/vehicles/effects/cones'
+import { headlightsEnabled } from '../../src/vehicles/effects/headlights'
+import { LAMP_POSES } from '../../src/vehicles/effects/lamps'
+import type { Vehicle } from '../../src/vehicles/Vehicle'
+import { VEHICLE_KINDS } from '../../src/vehicles'
+import { qualityLevel } from '../../src/core/quality'
+import { params } from '../../shared/params'
+import { setFroxelVolumeEnabled } from '../../src/fx/post/froxelLamps'
+
+const restore: (() => void)[] = []
+afterEach(() => { while (restore.length) restore.pop()!() })
+
+/** Every vehicle kind that throws beams, from the registry: never a list of names here. */
+const CONE_KINDS = VEHICLE_KINDS.map(v => v.kind).filter(k => hasCone(k) && k in LAMP_POSES) as (keyof typeof LAMP_POSES)[]
+
+/** One vehicle's lamps `lampHeight` above (negative: below) a sea at 0 over a bed 30 m down. */
+function rig(kind: keyof typeof LAMP_POSES, lampHeight: number, opts: { froxel: boolean; night: number }) {
+  const prev = { lights: headlightsEnabled.value, cones: headlightCones.value, quality: qualityLevel.value }
+  restore.push(() => {
+    headlightsEnabled.value = prev.lights
+    params.set(headlightCones.def.id, prev.cones)
+    qualityLevel.value = prev.quality
+    setFroxelVolumeEnabled(false)
+  })
+  headlightsEnabled.value = false
+  params.set(headlightCones.def.id, 1)
+  qualityLevel.value = 4
+  setFroxelVolumeEnabled(opts.froxel)
+  const systems: System[] = []
+  const camera = new T.PerspectiveCamera()
+  camera.position.set(-9, lampHeight + 1, 0)
+  camera.updateMatrixWorld(true)
+  const scene = new T.Scene()
+  scene.userData.headlightLevel = opts.night
+  const game = {
+    scene, camera, frames: 1, renderer: { toneMappingExposure: 1 },
+    add(s: System) { systems.push(s); return s },
+    remove(s: System) { systems.splice(systems.indexOf(s), 1); s.dispose?.() },
+  } as unknown as Game
+  const terrain = {
+    size: 400, renderCellSize: 4,
+    heightAt: () => -30, liquidHeightAt: () => 0, liquidLevelAt: () => 0, liquidKindAt: () => 'water',
+    normalAt: (_x: number, _z: number, out: T.Vector3) => out.set(0, 1, 0),
+  } as unknown as Terrain
+  const pose = LAMP_POSES[kind]
+  const object = new T.Group()
+  object.position.set(0, lampHeight - pose.y, 0)
+  object.updateMatrixWorld(true)
+  scene.add(object)
+  const vehicle = {
+    kind, object,
+    body: { translation: () => ({ x: 0, y: object.position.y, z: 0 }), linvel: () => ({ x: 0, y: 0, z: 0 }) },
+    prevPos: new T.Vector3(), currPos: new T.Vector3(),
+    input: { x: 0, y: 0, z: 0, brakes: false, special: false },
+    colors: { accent: '#40c0ff' }, wheelsGrounded: 4, wingsOpen: false, landedThisStep: false, landingImpact: 0, zorbed: false,
+  } as unknown as Vehicle
+  const detach = attachVehicleEffects(game, terrain, vehicle, { local: true })
+  restore.push(detach)
+  const world = systems[0] as unknown as { update(dt: number): void }
+  world.update(1)
+  const near = scene.getObjectByName('headlight-cones') as T.InstancedMesh
+  const far = scene.getObjectByName('headlight-cones-beyond-water') as T.InstancedMesh
+  // Write the batch as the renderer would just before drawing it.
+  near.onBeforeRender?.(undefined as never, scene, camera, undefined as never, near.material as never, undefined as never)
+  const colour = near.geometry.getAttribute('coneColour') as T.InstancedBufferAttribute
+  const light = (i: number) => colour.getX(i) + colour.getY(i) + colour.getZ(i)
+  return { near, far, light }
+}
+
+describe('headlight beams under water (#732)', () => {
+  it.each(CONE_KINDS)('%s: a lamp 25 m down at night throws its beam with the froxel volume on', (kind) => {
+    const r = rig(kind, -25, { froxel: true, night: 1 })
+    expect(r.near.visible).toBe(true)
+    expect(r.light(0)).toBeGreaterThan(0)
+  })
+
+  it.each(CONE_KINDS)('%s: a lamp 25 m down by day throws its beam too', (kind) => {
+    const r = rig(kind, -25, { froxel: true, night: 0 })
+    expect(r.near.visible).toBe(true)
+    expect(r.light(0)).toBeGreaterThan(0)
+  })
+
+  it.each(CONE_KINDS)('%s: a lamp 25 m down throws its beam with the froxel volume off', (kind) => {
+    const r = rig(kind, -25, { froxel: false, night: 1 })
+    expect(r.near.visible).toBe(true)
+    expect(r.light(0)).toBeGreaterThan(0)
+  })
+
+  it('leaves a dry lamp to the froxel volume: no cone drawn for it while the volume is on', () => {
+    const r = rig('buggy', 2, { froxel: true, night: 1 })
+    expect(r.near.visible).toBe(false)
+  })
+})
+
+describe('headlight cone colour applied once (#728)', () => {
+  it('gives the cone meshes no instanceColor, so three never multiplies it in a second time', () => {
+    const r = rig('buggy', -5, { froxel: false, night: 1 })
+    expect(r.near.instanceColor).toBeNull()
+    expect(r.far.instanceColor).toBeNull()
+    // The far half draws the same instances: it shares the geometry, and so the colour.
+    expect(r.far.geometry).toBe(r.near.geometry)
+    expect(r.near.geometry.getAttribute('coneColour')).toBeTruthy()
+  })
+})

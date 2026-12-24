@@ -63,7 +63,6 @@ html .mira-shell .world-inspector .wi-foot:has(> .reset-all) {
 .mira-shell .world-inspector .wi-json-actions {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
 }
-html .mira-shell.has-touch .world-inspector .wi-json-actions { gap: 16px; }
 html .mira-shell .world-inspector button.panel-action.wi-json-btn.wi-json-btn.wi-json-btn {
   position: relative; display: inline-grid; place-items: center;
   width: 30px; min-width: 30px; height: 30px; min-height: 30px; padding: 0;
@@ -81,15 +80,36 @@ html .mira-shell .world-inspector button.panel-action.wi-json-btn.wi-json-btn.wi
 html .mira-shell .world-inspector button.panel-action.wi-json-btn.wi-json-btn.wi-json-btn.is-warning {
   border-color: rgb(255 170 90 / .6); color: #ffd9b0; background: rgb(255 170 90 / .1);
 }
+/* Touch screens: size JSON copy/apply and summary reset buttons to real 44 px targets while
+   keeping desktop compact. */
+html .mira-shell.has-touch .world-inspector .wi-json-actions { gap: 8px; }
+html .mira-shell.has-touch .world-inspector button.panel-action.wi-json-btn.wi-json-btn.wi-json-btn {
+  width: var(--wi-hit, 44px); min-width: var(--wi-hit, 44px); height: var(--wi-hit, 44px); min-height: var(--wi-hit, 44px);
+}
 html .mira-shell.has-touch .world-inspector button.panel-action.wi-json-btn.wi-json-btn.wi-json-btn::after {
-  content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 46px);
-  transform: translate(-50%, -50%); background: none; pointer-events: auto;
+  content: none;
+}
+html .mira-shell.exploration-ui.has-touch .world-inspector button.panel-action.reset-all.reset-all:not([hidden]) {
+  height: auto; min-height: var(--wi-hit, 44px); min-width: var(--wi-hit, 44px);
+  padding: 8px 14px; border-radius: var(--glass-control-radius, 24px);
+}
+html .mira-shell.exploration-ui.has-touch .world-inspector button.panel-action.reset-all.reset-all:not([hidden])::after {
+  content: none;
 }
 @media (pointer: coarse) {
-  html .mira-shell .world-inspector .wi-json-actions { gap: 16px; }
+  html .mira-shell .world-inspector .wi-json-actions { gap: 8px; }
+  html .mira-shell .world-inspector button.panel-action.wi-json-btn.wi-json-btn.wi-json-btn {
+    width: var(--wi-hit, 44px); min-width: var(--wi-hit, 44px); height: var(--wi-hit, 44px); min-height: var(--wi-hit, 44px);
+  }
   html .mira-shell .world-inspector button.panel-action.wi-json-btn.wi-json-btn.wi-json-btn::after {
-    content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 46px);
-    transform: translate(-50%, -50%); background: none; pointer-events: auto;
+    content: none;
+  }
+  html .mira-shell.exploration-ui .world-inspector button.panel-action.reset-all.reset-all:not([hidden]) {
+    height: auto; min-height: var(--wi-hit, 44px); min-width: var(--wi-hit, 44px);
+    padding: 8px 14px; border-radius: var(--glass-control-radius, 24px);
+  }
+  html .mira-shell.exploration-ui .world-inspector button.panel-action.reset-all.reset-all:not([hidden])::after {
+    content: none;
   }
 }
 :root .mira-shell .wi-json-glyph {

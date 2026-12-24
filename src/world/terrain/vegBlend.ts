@@ -28,6 +28,7 @@ import {
   Fn, If, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, mix, normalView, normalWorld, pmremTexture, positionViewDirection, renderGroup, roughness, texture, uniform, vec2, vec3, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 import { vegBacklight, vegBlend, vegContactShade, vegRootBlend, vegSeat } from '../../../shared/previewParams'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -59,11 +60,16 @@ export const PUDDLE_DEPTH = 0.32
 /** How far a tip's light wraps past the ground's horizon (1 would light a blade facing straight away). */
 export const TIP_WRAP = 0.6
 
-const clamp01 = (x: number) => Math.max(0, Math.min(1, x))
-const ease = (a: number, b: number, x: number) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t) }
+const clamp01 = (x: number) => (Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0)
+const ease = (a: number, b: number, x: number) => {
+  const span = b - a
+  if (!(span > 0) || !Number.isFinite(span)) return x < a ? 0 : 1
+  const t = clamp01((x - a) / span)
+  return t * t * (3 - 2 * t)
+}
 
 /** The power in `rootMix` for a `terrain.vegRootBlend` value: a longer reach is a gentler curve. */
-export function rootPower(reach: number): number { return ROOT_SHARPNESS / Math.max(0.1, reach) }
+export function rootPower(reach: number): number { return ROOT_SHARPNESS / Math.max(0.1, Number.isFinite(reach) ? reach : 1) }
 
 /**
  * How much of the plant's own colour a pixel shows: 0 is the ground's. `own` is the shape's
@@ -89,6 +95,7 @@ export function clumpShade(height: number, density: number, strength = 1): numbe
  * the whole plant onto the slope, so stems stay upright and nothing comes apart.
  */
 export function seatDrop(offX: number, offZ: number, nx: number, ny: number, nz: number, sink: number): number {
+  if (!Number.isFinite(offX + offZ + nx + ny + nz + sink)) return 0
   return -(offX * nx + offZ * nz) / Math.max(0.5, ny) - sink
 }
 
@@ -323,6 +330,7 @@ export class PuddleField {
 
   /** Start a pass centred on (x, z). */
   begin(x: number, z: number): void {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return
     if (this.drew) {
       this.data.fill(0)
       this.drawnTiles.fill(0)
@@ -335,15 +343,39 @@ export class PuddleField {
 
   /** Draw one plant's shade. `weight` 0..1 thins it (dense growth already shades its ground). */
   splat(x: number, z: number, scale: number, weight: number): void {
-    if (!(weight > 0.02)) return
+    if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(weight) || !(weight > 0.02)) return
     const dx = x - this.cx, dz = z - this.cz
     if (dx * dx + dz * dz > PUDDLE_REACH_SQ) return
-    const radius = puddleRadius(scale), data = this.data
+    this.drawPuddle(x, z, puddleRadius(scale), weight, 0, false)
+  }
+
+  /** Draw a seated footprint with a soft outer edge on the same camera-local map. */
+  splatFootprint(x: number, z: number, radius: number, weight: number, core = 0): void {
+    if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(radius) || !(radius > 0) || !Number.isFinite(weight) || !(weight > 0.02)) return
+    const dx = x - this.cx, dz = z - this.cz
+    const reach = PUDDLE_REACH + radius
+    if (dx * dx + dz * dz >= reach * reach) return
+    this.drawPuddle(x, z, radius, weight, core, true)
+  }
+
+  private drawPuddle(x: number, z: number, radius: number, weight: number, core: number, clip: boolean): void {
+    if (!Number.isFinite(radius) || !(radius > 0)) return
+    const data = this.data
+    const safeCore = Number.isFinite(core) && core > 0 && core < radius - 1e-4 ? core : 0
     const radiusSq = radius * radius
-    const lutScale = PUDDLE_LUT_STEPS / radiusSq
-    const scale255 = 255 * weight
-    const i0 = Math.floor((x - radius) * INV_PUDDLE_CELL), i1 = Math.floor((x + radius) * INV_PUDDLE_CELL)
-    const j0 = Math.floor((z - radius) * INV_PUDDLE_CELL), j1 = Math.floor((z + radius) * INV_PUDDLE_CELL)
+    const coreSq = safeCore * safeCore
+    const lutScale = PUDDLE_LUT_STEPS / (radiusSq - coreSq)
+    const lutOffset = 0.5 - coreSq * lutScale
+    const scale255 = 255 * Math.min(1, weight)
+    let i0 = Math.floor((x - radius) * INV_PUDDLE_CELL), i1 = Math.floor((x + radius) * INV_PUDDLE_CELL)
+    let j0 = Math.floor((z - radius) * INV_PUDDLE_CELL), j1 = Math.floor((z + radius) * INV_PUDDLE_CELL)
+    // A large footprint near the edge must not wrap into the opposite side of this camera's map.
+    if (clip) {
+      const firstX = Math.round(this.cx * INV_PUDDLE_CELL) - PUDDLE_N / 2
+      const firstZ = Math.round(this.cz * INV_PUDDLE_CELL) - PUDDLE_N / 2
+      i0 = Math.max(i0, firstX); i1 = Math.min(i1, firstX + PUDDLE_N - 1)
+      j0 = Math.max(j0, firstZ); j1 = Math.min(j1, firstZ + PUDDLE_N - 1)
+    }
     const txStart = (i0 + 0.5) * PUDDLE_CELL - x
     let tz = (j0 + 0.5) * PUDDLE_CELL - z
     let wrote = false
@@ -356,7 +388,9 @@ export class PuddleField {
       for (let i = i0; i <= i1; i++, tx += PUDDLE_CELL) {
         const tx2 = tx * tx
         if (tx2 >= remSq) continue
-        const v = (scale255 * PUDDLE_FALLOFF_LUT[((tx2 + tz2) * lutScale + 0.5) | 0] + 0.5) | 0
+        const rawIdx = ((tx2 + tz2) * lutScale + lutOffset) | 0
+        const index = rawIdx <= 0 ? 0 : rawIdx >= PUDDLE_LUT_STEPS ? PUDDLE_LUT_STEPS : rawIdx
+        const v = (scale255 * PUDDLE_FALLOFF_LUT[index] + 0.5) | 0
         if (v <= 0) continue
         const at = row + (i & PUDDLE_MASK)
         // The deepest shade wins: two plants side by side do not blacken the ground between them.
@@ -488,7 +522,7 @@ export class PuddleField {
   }
 
   /** How deep the shade is from now on: 0 switches every reader off. */
-  setDepth(depth: number): void { puddleU.value.x = depth }
+  setDepth(depth: number): void { puddleU.value.x = Number.isFinite(depth) && depth > 0 ? depth : 0 }
 
   /** The map's value at a world point, 0..1, nearest texel. For tests and the lab. */
   valueAt(x: number, z: number): number {
@@ -497,7 +531,7 @@ export class PuddleField {
     return this.data[j * PUDDLE_N + i] * (1 / 255)
   }
 
-  dispose(): void { this.texture.dispose() }
+  dispose(): void { deferTextureDispose(this.texture) }
 }
 
 /** How deep the shade on the ground is now: 0 while the preview is off or nothing grows. For tests and the lab. */
@@ -778,6 +812,14 @@ export function useAdaptiveRoughEnvironment(material: THREE.MeshStandardNodeMate
     const env = this.envNode ?? (builder as unknown as { environmentNode?: N }).environmentNode ?? null
     return env ? new AdaptiveRoughEnvironment(env, threshold) : null
   } as THREE.MeshStandardNodeMaterial['setupEnvironment']
+}
+
+/**
+ * The sky's irradiance at the normal and no reflection: for foliage whose normals are baked to
+ * face out of a crown, where a reflection turns every sky-facing spray grey (issue 762).
+ */
+export function usePlantIrradiance(material: THREE.MeshStandardNodeMaterial): void {
+  plantEnvironment(material, false)
 }
 
 /** Give a plant material pure matte diffuse lighting (MattePlantLighting) for mobile GPUs. */

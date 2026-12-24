@@ -1,5 +1,5 @@
 import { wingScan } from '../../../shared/previewParams'
-import { Fn, If, vec3 } from 'three/tsl'
+import { Fn, If, vec3, vec4 } from 'three/tsl'
 import { WingTipAnchors } from './wingTips'
 import { smoothBuggyWheel, distantBuggyBody, distantBuggyArm } from './buggyGeometry'
 import { markRideInterior } from '../effects/rideVisibility'
@@ -10,6 +10,7 @@ import {addStatorGlow,applyShowroom,markReducedShowroomDetail,setRole} from './s
 import { DynamicMeshBatch } from './dynamicBatch'
 import { createForceFieldState, forceField, hitForceFieldState, type ForceFieldState } from './forceField'
 import { graphicsLevel, levelNumber, resolvedQualityProfile } from '../../core/quality'
+import { retire } from '../../core/retire'
 import * as THREE from 'three/webgpu'
 import { buggyBody } from '../buggygen/body'
 import { buggyHeadlights, headlightScale, headlightsEnabled, headlightBrightness, headlightDrl } from '../effects/headlights'
@@ -22,7 +23,7 @@ import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { applyInlineRideFade } from '../effects/rideVisibility'
 import { positionWorld } from 'three/tsl'
 import { attribute, clamp, dot, float, length, min, normalView, positionViewDirection, sin, time, uniform, vec2 } from 'three/tsl'
-import {mergeStatic,mergedMaterial,mergedSurfaces,registerVehicleDetail,detailLevel} from './mergeStatic'
+import {isSharedGeometry,mergeStatic,mergedMaterial,mergedSurfaces,registerVehicleDetail,detailLevel} from './mergeStatic'
 import type { BuggySkin } from './BuggySkin'
 import { MotorSparks } from './motorSparks'
 import { motorSparkAmount } from './motorDrive'
@@ -131,7 +132,7 @@ function release(root: THREE.Object3D): void {
   const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>()
   root.traverse(o => {
     if (isMesh(o)) {
-      if (!sharedBuggyGeometries.has(o.geometry)) geometries.add(o.geometry)
+      if (!sharedBuggyGeometries.has(o.geometry) && !isSharedGeometry(o.geometry)) geometries.add(o.geometry)
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (!m.userData?.sharedWingMaterial) materials.add(m)
     }
   })
@@ -160,7 +161,7 @@ interface CachedWingTemplate {
 }
 
 interface CachedOutlineSeg {
-  ax: number; ay: number; dx: number; dy: number; nx: number; ny: number
+  ax: number; ay: number; dx: number; dy: number
 }
 
 interface CachedBuggyTemplate {
@@ -293,8 +294,7 @@ function getBuggyTemplate(bodySource: BuggyBodySource): CachedBuggyTemplate {
     const a = outline[i], b = outline[(i + 1) % outline.length]
     if (a.x < .05 && b.x < .05) continue
     const dx = b.x - a.x, dy = b.y - a.y
-    const invLenSq = 1 / Math.max(1e-6, dx * dx + dy * dy)
-    wingOutlineSegs.push({ ax: a.x, ay: a.y, dx, dy, nx: dx * invLenSq, ny: dy * invLenSq })
+    wingOutlineSegs.push({ ax: a.x, ay: a.y, dx, dy })
   }
   const wingInvSpan = 1 / Math.max(0.001, ...outline.map(point => point.x))
 
@@ -363,14 +363,46 @@ interface WingLookState {
 
 const DEFAULT_WING_LOOK: WingLookState = { accentColor: new THREE.Color(0x49e6ff), scanOpen: { value: 1 } }
 
-/** Pooled buggy wing material pairs keyed by `(contact, outlineKey)` so all buggies share 2 pipelines instead of 2 per buggy. */
-const sharedWingMaterialPool = new Map<string, { energy: THREE.MeshBasicNodeMaterial; tint: THREE.MeshBasicNodeMaterial }>()
+/** Pure point-to-segment squared distance helper shared across all wing outline edges (#151, #445). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const wingSegDistSq = Fn(([pv, seg]: [any, any]) => {
+  const ap = pv.sub(seg.xy)
+  const d = seg.zw
+  const t = clamp(dot(ap, d).div(dot(d, d).max(1e-6)), 0, 1)
+  const q = ap.sub(d.mul(t))
+  return dot(q, q)
+}).setLayout({
+  name: 'wingSegDistSq',
+  type: 'float',
+  inputs: [
+    { name: 'pv', type: 'vec2' },
+    { name: 'seg', type: 'vec4' },
+  ],
+})
 
-function getSharedWingMaterials(
-  outlineSegs: readonly { ax: number; ay: number; dx: number; dy: number; nx: number; ny: number }[],
+/** Pure smooth Hermite step helper shared across wing outline and scan-open transitions (#151, #445). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const wingHermite = Fn(([x, e0, invSpanArg]: [any, any, any]) => {
+  const t = clamp(x.sub(e0).mul(invSpanArg), 0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}).setLayout({
+  name: 'wingHermite',
+  type: 'float',
+  inputs: [
+    { name: 'x', type: 'float' },
+    { name: 'e0', type: 'float' },
+    { name: 'invSpanArg', type: 'float' },
+  ],
+})
+
+/** Pooled single-pass buggy wing material keyed by `(contact, outlineKey)` so all buggies share 1 pipeline instead of 2 per buggy. */
+const sharedWingMaterialPool = new Map<string, THREE.MeshBasicNodeMaterial>()
+
+function getSharedWingMaterial(
+  outlineSegs: readonly { ax: number; ay: number; dx: number; dy: number }[],
   invSpan: number,
   contact: boolean,
-): { energy: THREE.MeshBasicNodeMaterial; tint: THREE.MeshBasicNodeMaterial } {
+): THREE.MeshBasicNodeMaterial {
   const key = `${contact ? 1 : 0}:${invSpan.toFixed(4)}:${outlineSegs.map(s => `${s.ax.toFixed(3)},${s.ay.toFixed(3)},${s.dx.toFixed(3)},${s.dy.toFixed(3)}`).join(';')}`
   const existing = sharedWingMaterialPool.get(key)
   if (existing) return existing
@@ -379,23 +411,18 @@ function getSharedWingMaterials(
     (object?.userData?.wingLook as WingLookState | undefined) ?? DEFAULT_WING_LOOK
   const scanOpen = uniform(1).onObjectUpdate(({ object }) => readLook(object).scanOpen.value)
   const energyColor = uniform(DEFAULT_WING_LOOK.accentColor).onObjectUpdate(({ object }) => readLook(object).accentColor)
-  const hermite = (x: THREE.Node<'float'>, e0: number, invSpanArg: number): THREE.Node<'float'> => {
-    const t = clamp(e0 === 0 ? x.mul(invSpanArg) : x.sub(e0).mul(invSpanArg), 0, 1).toVar()
-    return t.mul(t).mul(float(3).sub(t.mul(2)))
-  }
+  const hermite = (x: THREE.Node<'float'>, e0: number, invSpanArg: number): THREE.Node<'float'> =>
+    wingHermite(x, float(e0), float(invSpanArg)) as unknown as THREE.Node<'float'>
   const invHermite = (x: THREE.Node<'float'>, e1: number, invSpanArg: number): THREE.Node<'float'> =>
     float(1).sub(hermite(x, e1, invSpanArg))
   const outlineRim = () => {
-    // Accumulate squared distance inside the loop; skip sqrt() and smoothstep() on wing interior (> 0.45 m from rim).
+    // Accumulate squared distance via shared pure `wingSegDistSq` helper; skip sqrt() and smoothstep() on wing interior (> 0.45 m from rim).
     const pv = p.toVar()
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let distSq: any = float(1e8)
     for (let i = 0; i < outlineSegs.length; i++) {
       const s = outlineSegs[i]
-      const ap = pv.sub(vec2(s.ax, s.ay))
-      const t = clamp(dot(ap, vec2(s.nx, s.ny)), 0, 1)
-      const d = ap.sub(vec2(s.dx, s.dy).mul(t))
-      distSq = min(distSq, dot(d, d))
+      distSq = min(distSq, wingSegDistSq(pv, vec4(s.ax, s.ay, s.dx, s.dy)))
     }
     const d2 = distSq.toVar()
     const out = vec2(0, 0).toVar() // (edge, rim)
@@ -410,9 +437,11 @@ function getSharedWingMaterials(
   }
   const field = forceField({ cell: WING_CELL, contact, perObject: true })
   const vWingFlowPhase = p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3)).toVarying('vWingFlowPhase')
+  // Single-pass wing evaluation: evaluates outlineRim, fresnel, flow, scanOpen, and waterHalfWeight
+  // once, returning (eg, hotOut, energyA, tintA) for unified premultiplied-alpha compositing (#151, #445).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const wingEnergyEval = Fn(([w, lat, ct]: [any, any, any]) => {
-    const out = vec3(0).toVar() // (energyGlow, scanHot, glowAlpha * w)
+  const wingEval = Fn(([w, lat, ct]: [any, any, any]) => {
+    const out = vec4(0).toVar() // (energyGlow, scanHot, energyAlpha, tintAlpha)
     If(w.greaterThan(0.001), () => {
       const er = outlineRim().toVar()
       const edge = er.x
@@ -422,9 +451,10 @@ function getSharedWingMaterials(
       const fb = sin(vWingFlowPhase).mul(.5).add(.5).toVar()
       const fb2 = fb.mul(fb).toVar()
       const flow = fb2.mul(fb2).mul(fb2).toVar()
-      const absb = field.absorb
+      const absb = field.absorb.toVar()
       const lattice = lat.mul(flow.mul(.55).add(absb.mul(2.5)).add(.12))
       const glow = edge.mul(1.2).add(rim.mul(2.2)).add(flow.mul(.3)).add(fresnel.mul(.9)).add(lattice).add(ct.mul(2.6)).add(absb.mul(1.6)).add(.02)
+      const ta = clamp(edge.mul(.45).add(rim.mul(.35)).add(flow.mul(.08)).add(fresnel.mul(.3)).add(ct.mul(.35)).add(absb.mul(.25)).add(.05), 0, .8)
       const cover = float(1).toVar()
       const hotOut = float(0).toVar()
       const afterOut = float(0).toVar()
@@ -452,62 +482,46 @@ function getSharedWingMaterials(
         })
       })
       const eg = glow.add(hotOut).add(afterOut).toVar()
+      const cw = cover.mul(w).toVar()
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const alpha: any = clamp(eg, 0, 1).mul(cover).mul(w)
-      out.assign(vec3(eg, hotOut, alpha))
-    })
-    return out
-  })
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const wingTintAlpha = Fn(([w, ct]: [any, any]) => {
-    const out = float(0).toVar()
-    If(w.greaterThan(0.001), () => {
-      const er = outlineRim().toVar()
-      const edge = er.x
-      const rim = er.y
-      const fg = field.grazing.toVar()
-      const fresnel = fg.mul(fg).mul(fg.sqrt())
-      const fb = sin(vWingFlowPhase).mul(.5).add(.5).toVar()
-      const fb2 = fb.mul(fb).toVar()
-      const flow = fb2.mul(fb2).mul(fb2)
-      const ta = clamp(edge.mul(.45).add(rim.mul(.35)).add(flow.mul(.08)).add(fresnel.mul(.3)).add(ct.mul(.35)).add(field.absorb.mul(.25)).add(.05), 0, .8)
-      const cover = float(1).toVar()
-      If(scanOpen.lessThan(0.999), () => {
-        const wobble = sin(p.y.mul(4).add(time.mul(3))).mul(.008)
-        const behind = scanOpen.mul(1.12).sub(.06).sub(p.x.mul(invSpan)).add(wobble)
-        cover.assign(hermite(behind, -.018, 1 / .036))
-      })
-      out.assign(ta.mul(cover).mul(w))
+      const energyA: any = clamp(eg, 0, 1).mul(cw)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const tintA: any = ta.mul(cw)
+      out.assign(vec4(eg, hotOut, energyA, tintA))
     })
     return out
   })
   const wingExp = hotExposureNode()
   const wingEnergyCol = energyColor.mul(wingExp).mul(float(1).add(luminousEnergyNode().mul(0.45)))
   const wingTintCol = energyColor.mul(.55).mul(wingExp)
-  const energy = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false })
-  energy.name = 'buggy-wing-energy'
-  energy.fog = false
-  energy.forceSinglePass = true
-  const res = wingEnergyEval(waterHalfWeight(positionWorld, 'auto'), field.lattice, field.contact).toVar()
-  energy.colorNode = wingEnergyCol.mul(res.x).add(wingExp.mul(res.y))
-  energy.opacityNode = res.z
-  fadeGlowWithWater(energy, 'additive')
-  applyInlineRideFade(energy, 'additive')
-  energy.userData.sharedWingMaterial = true
+  // Unified single-pass premultiplied blend: dst = (tintCol * tintA + energyCol * energyA) * 1 + dst * (1 - tintA),
+  // matching the former NormalBlending tint underlay + AdditiveBlending energy pass in one pipeline and draw.
+  // premultipliedAlpha stays false so Three.js does not premultiply colorNode by opacityNode a second time.
+  const wing = new THREE.MeshBasicNodeMaterial({
+    transparent: true,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    premultipliedAlpha: false,
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+  })
+  wing.name = 'buggy-wing-energy'
+  wing.fog = false
+  wing.forceSinglePass = true
+  const res = wingEval(waterHalfWeight(positionWorld, 'auto'), field.lattice, field.contact).toVar()
+  wing.colorNode = wingTintCol.mul(res.w).add(wingEnergyCol.mul(res.x).add(wingExp.mul(res.y)).mul(res.z))
+  wing.opacityNode = res.w
+  wing.userData.cloudedTransparency = true
+  fadeGlowWithWater(wing, 'premultiplied')
+  applyInlineRideFade(wing, 'premultiplied')
+  wing.userData.sharedWingMaterial = true
 
-  const tint = new THREE.MeshBasicNodeMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false })
-  tint.name = 'buggy-wing-tint'
-  tint.fog = false
-  tint.forceSinglePass = true
-  tint.colorNode = wingTintCol
-  tint.opacityNode = wingTintAlpha(waterHalfWeight(positionWorld, 'auto'), field.contact)
-  fadeGlowWithWater(tint, 'alpha')
-  applyInlineRideFade(tint, 'alpha')
-  tint.userData.sharedWingMaterial = true
-
-  const pair = { energy, tint }
-  sharedWingMaterialPool.set(key, pair)
-  return pair
+  sharedWingMaterialPool.set(key, wing)
+  return wing
 }
 
 /** Mira VhiclBuggy.cs 112-128: scale during deployment, then flex the original vertices. */
@@ -759,23 +773,16 @@ export class MiraBuggySkin implements BuggySkin {
     // Both flight wings deform by vertex position, so they share one cached outline and clone only
     // their deformable vertex buffers per buggy.
     const wingGroup = new THREE.Group()
-    const { energy, tint } = getSharedWingMaterials(template.wingOutlineSegs, template.wingInvSpan, levelNumber(graphicsLevel.value) >= 2)
+    const wingMat = getSharedWingMaterial(template.wingOutlineSegs, template.wingInvSpan, levelNumber(graphicsLevel.value) >= 2)
     for (const entry of template.wings) {
       const geom = entry.geometry.clone()
-      const o = new THREE.Mesh(geom, energy)
+      const o = new THREE.Mesh(geom, wingMat)
       o.castShadow = false; o.receiveShadow = false; o.renderOrder = 0
       o.userData.wingLook = this.wingLook; o.userData.forceFieldState = this.wingFieldState
-      const oBeyond = new THREE.Mesh(geom, energy)
+      const oBeyond = new THREE.Mesh(geom, wingMat)
       oBeyond.userData.wingLook = this.wingLook; oBeyond.userData.forceFieldState = this.wingFieldState
       this.detachWaterHalves.push(attachWaterHalf(o, oBeyond, 0, 6))
-      const under = new THREE.Mesh(geom, tint)
-      under.castShadow = false; under.receiveShadow = false; under.renderOrder = -1
-      under.userData.wingLook = this.wingLook; under.userData.forceFieldState = this.wingFieldState
-      o.add(under)
-      const underBeyond = new THREE.Mesh(geom, tint)
-      underBeyond.userData.wingLook = this.wingLook; underBeyond.userData.forceFieldState = this.wingFieldState
-      this.detachWaterHalves.push(attachWaterHalf(under, underBeyond, -1, 6))
-      this.coveredWingMeshes.push(o, oBeyond, under, underBeyond)
+      this.coveredWingMeshes.push(o, oBeyond)
       this.wings.push({mesh: o, base: entry.base})
       ;(geom.attributes.position as THREE.BufferAttribute).setUsage(THREE.StreamDrawUsage)
       ;(geom.attributes.normal as THREE.BufferAttribute | undefined)?.setUsage(THREE.StreamDrawUsage)
@@ -1261,6 +1268,8 @@ export class MiraBuggySkin implements BuggySkin {
     this.disposed = true
     this.unlistenLamps()
     this.detachDetail()
+    const dropped: THREE.Object3D[] = []
+    this.object.traverse(o => { if (o instanceof THREE.Mesh) dropped.push(o) })
     this.sparks?.dispose()
     for (const stator of this.stators) stator.dispose()
     this.detachShowroom()
@@ -1269,5 +1278,6 @@ export class MiraBuggySkin implements BuggySkin {
     for (const detach of this.detachWaterHalves) detach()
     this.detachWaterHalves.length = 0
     this.object.clear()
+    retire(this.object, ...dropped, ...this.coveredWingMeshes)
   }
 }

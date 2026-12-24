@@ -102,4 +102,48 @@ describe('installRenderPipelineCache', () => {
     expect(recovered).toBeDefined()
     expect(origAsync).toHaveBeenCalledTimes(2)
   })
+
+  it('clears caches and bypasses reuse after device.lost resolves, including late async completions', async () => {
+    let resolveLost!: (info: { reason: string }) => void
+    const lost = new Promise<{ reason: string }>(resolve => { resolveLost = resolve })
+    let resolveInFlight!: (pipe: object) => void
+    let bglN = 0, plN = 0, syncN = 0, asyncN = 0
+    const origBgl = vi.fn((desc: unknown) => ({ kind: 'bgl', id: ++bglN, desc }))
+    const origPl = vi.fn((desc: unknown) => ({ kind: 'pl', id: ++plN, desc }))
+    const origSync = vi.fn((desc: unknown) => ({ kind: 'pipe-sync', id: ++syncN, desc }))
+    const origAsync = vi.fn((desc: unknown) => {
+      const id = ++asyncN
+      if (id === 1) return new Promise<object>(resolve => { resolveInFlight = resolve })
+      return Promise.resolve({ kind: 'pipe-async', id, desc })
+    })
+    const device = { lost, createBindGroupLayout: origBgl, createPipelineLayout: origPl, createRenderPipeline: origSync, createRenderPipelineAsync: origAsync }
+    installRenderPipelineCache({ backend: { isWebGPUBackend: true, device } } as never)
+
+    const bglDesc = { entries: [{ binding: 0, visibility: 2, buffer: { type: 'uniform' } }] }
+    const bgl1 = device.createBindGroupLayout(bglDesc)
+    const plDesc = { bindGroupLayouts: [bgl1] }
+    const pl1 = device.createPipelineLayout(plDesc)
+    const vm = { kind: 'vm' }, fm = { kind: 'fm' }
+    const pipeDesc = { layout: pl1, vertex: { module: vm, entryPoint: 'main' }, fragment: { module: fm, entryPoint: 'main', targets: [{ format: 'rgba16float' }] } }
+    const sync1 = device.createRenderPipeline(pipeDesc)
+    const asyncDesc = { ...pipeDesc, primitive: { cullMode: 'front' } }
+    const inFlight = device.createRenderPipelineAsync(asyncDesc)
+
+    resolveLost({ reason: 'unknown' })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    // Late resolution from before loss must not re-populate the cache on a dead device.
+    resolveInFlight({ kind: 'stale-pipe' })
+    await inFlight
+
+    expect(device.createBindGroupLayout(bglDesc)).not.toBe(bgl1)
+    expect(device.createPipelineLayout(plDesc)).not.toBe(pl1)
+    expect(device.createRenderPipeline(pipeDesc)).not.toBe(sync1)
+    await device.createRenderPipelineAsync(asyncDesc)
+    expect(origBgl).toHaveBeenCalledTimes(2)
+    expect(origPl).toHaveBeenCalledTimes(2)
+    expect(origSync).toHaveBeenCalledTimes(2)
+    expect(origAsync).toHaveBeenCalledTimes(2)
+  })
 })

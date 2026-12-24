@@ -20,7 +20,9 @@ const out = 'tests/ui/artifacts/galaxy-crowd'
 await mkdir(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal', '--ignore-gpu-blocklist'] })
 const errors = [], report = []
-const ready = page => page.waitForFunction(() => window.mira?.game?.tick > 25 && document.querySelector('.lobby-panels')?.dataset.busy === 'false' && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
+// Pre-entry the lobby runs no world simulation (3a858055b), so game.tick stays 0: wait for the
+// galaxy's own renderer AND lobby.ready() (physics/world ready so deferEntry is cleared) (#745).
+const ready = page => page.waitForFunction(() => window.mira?.shell?.galaxy?.live && window.mira?.player && !window.mira.shell.deferEntry && document.querySelector('.lobby-panels')?.dataset.busy === 'false' && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
 // Milliseconds of GPU work per galaxy frame: draw synchronously and wait for the GPU each time.
 const timing = page => page.evaluate(() => {
   const g = window.mira.shell.galaxy, gl = g.gl, times = [], px = new Uint8Array(4)
@@ -36,7 +38,7 @@ try {
       page.on('pageerror', e => errors.push(`${view.name} ${count}: ${e.message}`)); page.on('console', m => { if (m.type() === 'error') errors.push(`${view.name} ${count}: ${m.text()}`) })
       await page.goto(`${base}?room=crowd-${view.name}-${count}-${Date.now()}${count === 'default' ? '' : `&worlds=${count}`}`, { waitUntil: 'load' }); await ready(page)
       await page.evaluate(() => { window.__pin = setInterval(() => window.mira.params.set('gfx.level', 2), 400) })
-      await page.waitForFunction(() => window.mira.shell.graphics.planetMaps >= window.mira.planets.PLANETS.length, null, { timeout: 60000 })
+      await page.waitForFunction(() => window.mira.shell.graphics.planetMaps >= window.mira.planets.lobbyOrbitPlanets().length, null, { timeout: 60000 })
       // Measured in the settled lobby: the opening over and a few frames drawn since.
       const drawn = await page.evaluate(() => window.mira.shell.galaxy.frames)
       await waitForState(page, 'the settled lobby (opening over, frames drawn)', drawn => !window.mira.shell.galaxy.opening && window.mira.shell.galaxy.frames > drawn + 3, drawn, 60)
@@ -57,12 +59,25 @@ try {
       row[`smallest${count}`] = Math.round(Math.min(...state.screen.map(s => s.r)))
       row[`ms${count}`] = (await timing(page)).median
       if (count === 'default') {
-        // A tap straight on the smallest world's disc is a drop into it: the smallest world,
-        // a moon a few pixels across on a phone, is still a working target.
-        const small = state.screen.filter(s => onScreen.has(s.id)).sort((a, b) => a.r - b.r)[0]
+        // A tap straight on the smallest unobstructed world's disc opens its card and begins a
+        // drop into it: even a moon a few pixels across on a phone is still a working target.
+        const small = await page.evaluate(() => {
+          const g = window.mira.shell.galaxy
+          g.clockHold = true
+          const visible = g.screen.filter(s => s.visible && s.x >= 0 && s.x <= innerWidth && s.y >= 0 && s.y <= innerHeight)
+          const sorted = [...visible].sort((a, b) => a.radius - b.radius)
+          const clear = s => document.elementFromPoint(s.x, s.y)?.classList.contains('galaxy-canvas') &&
+            visible.every(o => o.id === s.id || Math.hypot(o.x - s.x, o.y - s.y) > o.radius + 10) &&
+            (!g.sunScreen?.visible || Math.hypot(g.sunScreen.x - s.x, g.sunScreen.y - s.y) > g.sunScreen.radius + 10)
+          const pick = sorted.find(clear) ?? sorted[0]
+          return { id: pick.id, x: pick.x, y: pick.y, r: pick.radius }
+        })
         row.smallestWorld = `${small.id} ${Math.round(small.r)} px`
-        const now = await page.evaluate(id => window.mira.shell.galaxy.screen.find(s => s.id === id), small.id)
-        await page.mouse.click(now.x, now.y)
+        await page.mouse.click(small.x, small.y)
+        const enter = page.locator('.planet-card.is-pinned.is-shown .pc-enter')
+        await enter.waitFor({ state: 'visible', timeout: 5000 })
+        assert.equal(await page.evaluate(() => window.mira.shell.galaxy.pinnedWorld), small.id, `${view.name}: the tap on ${small.id} opened its card`)
+        await enter.click()
         await page.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 5000 })
         assert.equal(await page.evaluate(() => window.mira.shell.galaxy.flight !== undefined || window.mira.shell.galaxy.flightDone), true, `${view.name}: the tap on ${small.id} began a drop`)
       }
@@ -76,11 +91,12 @@ try {
     const page = await safari.newPage({ viewport: { width: 1024, height: 1366 }, deviceScaleFactor: 2 })
     page.on('pageerror', e => errors.push(`webkit: ${e.message}`))
     await page.goto(`${base}?room=crowd-webkit-${Date.now()}&worlds=10`, { waitUntil: 'load' })
-    await page.waitForFunction(() => window.mira?.shell?.graphics.planetMaps >= 9, null, { timeout: 120000 })
+    await page.waitForFunction(() => window.mira?.shell?.graphics.planetMaps >= window.mira.planets.lobbyOrbitPlanets().length, null, { timeout: 120000 })
     await page.evaluate(() => { window.__pin = setInterval(() => window.mira.params.set('gfx.level', 2), 400) })
     assert.equal(await page.evaluate(() => window.mira.shell.graphics.galaxyLive), true, 'webkit: the galaxy runs')
     await page.waitForTimeout(1500); await page.screenshot({ path: `${out}/webkit-ipad-10.png` })
     await page.locator('.galaxy-label[data-world="desert"]').dispatchEvent('click')
+    await page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
     await page.waitForFunction(() => window.mira.shell.galaxy.closeIndex >= 0, null, { timeout: 60000 })
     await page.waitForTimeout(1500); await page.screenshot({ path: `${out}/webkit-ipad-close.png` })
   } finally { await safari.close() }

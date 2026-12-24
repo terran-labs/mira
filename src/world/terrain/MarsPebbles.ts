@@ -27,6 +27,8 @@ import {
 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
+import { resolvedQualityProfile } from '../../core/quality'
+import { retire } from '../../core/retire'
 import { params } from '../../../shared/params'
 import {
   marsPebbleBudget, marsPebbleReach, marsPebbleShare, terrainMarsPebbleDensity, terrainMarsPebbleDust, terrainMarsPebbles,
@@ -139,6 +141,7 @@ export class MarsPebbles implements System {
   private camCj = NaN
   private dirty = true
   private clock = 0
+  private disposed = false
   private readonly unsubscribe: () => void
   /** Stones planted since the world was built, for tests and the capture. */
   planted = 0
@@ -185,7 +188,7 @@ export class MarsPebbles implements System {
   private createMaterial(): THREE.MeshStandardNodeMaterial {
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.85, metalness: 0 })
     mat.name = 'Mars pebbles'
-    mat.userData.leanFog = 'fx'
+    if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'fx'
     useRoughEnvironment(mat)
     const s0 = attribute('aStone0', 'vec4') as N, s1 = attribute('aStone1', 'vec4') as N
     const s2 = attribute('aStone2', 'vec4') as N, s3 = attribute('aStone3', 'vec4') as N
@@ -294,6 +297,7 @@ export class MarsPebbles implements System {
   }
 
   rebuild(): void {
+    if (this.disposed) return
     this.cells.clear()
     this.wanted = []
     this.planted = 0
@@ -438,7 +442,7 @@ export class MarsPebbles implements System {
 
   /** Behind the covered entry: plant everything within reach at once, so play opens with every stone in place. */
   prepareCoveredDraw(): void {
-    if (!this.field) return
+    if (this.disposed || !this.field || !Number.isFinite(this.camera.position.x + this.camera.position.z)) return
     this.plan()
     this.plantFor(Infinity)
     this.fill()
@@ -460,8 +464,11 @@ export class MarsPebbles implements System {
   }
 
   update(dt: number): void {
-    if (!this.field) return
-    this.clock += Math.max(0, Math.min(0.25, dt))
+    if (this.disposed || !this.field) return
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.25, dt) : 0
+    this.clock += safeDt
+    const p = this.camera.position
+    if (!Number.isFinite(p.x + p.z)) return
     const { ci, cj } = this.where()
     if (ci !== this.camCi || cj !== this.camCj) { this.plan(); this.dirty = true }
     if (this.wanted.length) this.plantFor(PLANT_BUDGET_MS)
@@ -470,10 +477,13 @@ export class MarsPebbles implements System {
   }
 
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     this.unsubscribe()
     this.cells.clear()
     this.near.dispose()
     this.far.dispose()
+    retire(this.near.mesh, this.far.mesh)
     this.nearShape.dispose()
     this.farShape.dispose()
     this.material.dispose()

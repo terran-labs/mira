@@ -26,6 +26,7 @@ import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { Cyber } from '../../src/vehicles/cyber/Cyber'
+import { armAirControl } from './harness'
 import {
   AIR_GYRO_GRACE, AIR_GYRO_SPOOL, AIR_ROLL_CLEARANCE_HI, AIR_ROLL_CLEARANCE_LO, AIR_ROLL_RECOVERY_BOOST, airborneGyro, createAirGyroState, stepAirGyroState,
 } from '../../src/vehicles/chassis/BrushDrivetrain'
@@ -385,6 +386,7 @@ describe('live vehicles cooperative air-roll (#555)', () => {
     midairInv.isLocal = false
     midairInv.body.setRotation(upsideDown, true)
     midairInv.body.setLinvel({ x: 0, y: 15, z: -10 }, true)
+    armAirControl(midairInv)
     midairInv.input.x = 1; midairInv.input.y = 1
     step(midairInv, 60)
     expect(midairInv.airSpool).toBeGreaterThan(0.8)

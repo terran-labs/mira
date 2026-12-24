@@ -34,6 +34,7 @@ const REGEN_SPEED = 0.5
 
 export function motorDrive(s: MotorDriveInput, out: MotorDrive = {effort: 0, regen: false}): MotorDrive {
   out.effort = 0; out.regen = false
+  if (!Number.isFinite(s.throttle + s.forwardSpeed + s.motorSpeed + s.topSpeed)) return out
   const y = s.throttle
   const absY = y < 0 ? -y : y
   if (s.brakes || s.wingsOpen || absY < DEADZONE) return out
@@ -60,8 +61,10 @@ export function motorDrive(s: MotorDriveInput, out: MotorDrive = {effort: 0, reg
 
 /** Quick to light, slower to fade, so the glow reads as heat rather than flicker. */
 export function smoothEffort(previous: number, target: number, dt: number): number {
-  const f = dt * (target > previous ? 14 : 4)
-  return previous + (target - previous) * (f < 1 ? f : 1)
+  const prev = Number.isFinite(previous) ? previous : 0
+  if (!Number.isFinite(target) || !(dt > 0 && Number.isFinite(dt))) return prev
+  const f = dt * (target > prev ? 14 : 4)
+  return prev + (target - prev) * (f < 1 ? f : 1)
 }
 
 /**
@@ -102,6 +105,7 @@ export interface MotorLoadInput {
  * local, bot or remote (throttle and brakes are networked, speed comes from the body).
  */
 export function motorLoad(s: MotorLoadInput): number {
+  if (!Number.isFinite(s.throttle + s.forwardSpeed + s.topSpeed)) return 0
   const y = s.throttle
   const absY = y < 0 ? -y : y
   if (s.brakes || s.wingsOpen || !s.grounded || s.afloat || absY < DEADZONE) return 0
@@ -118,7 +122,7 @@ export function motorLoad(s: MotorLoadInput): number {
  * flicker sparks on and off.
  */
 export function sparkLevel(load: number, threshold: number): number {
-  if (load <= threshold) return 0
+  if (!Number.isFinite(load + threshold) || load <= threshold) return 0
   const span = (1 - threshold) * .6
   const topRaw = threshold + (span > .05 ? span : .05)
   const top = topRaw < 1 ? topRaw : 1
@@ -130,6 +134,8 @@ export function sparkLevel(load: number, threshold: number): number {
 
 /** Sparks build within a tenth of a second and die over about a third. */
 export function smoothSparks(previous: number, target: number, dt: number): number {
-  const f = dt * (target > previous ? 14 : 3)
-  return previous + (target - previous) * (f < 1 ? f : 1)
+  const prev = Number.isFinite(previous) ? previous : 0
+  if (!Number.isFinite(target) || !(dt > 0 && Number.isFinite(dt))) return prev
+  const f = dt * (target > prev ? 14 : 3)
+  return prev + (target - prev) * (f < 1 ? f : 1)
 }

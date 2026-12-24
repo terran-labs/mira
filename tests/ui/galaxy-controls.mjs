@@ -7,8 +7,8 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
-  await page.goto(process.env.MIRA_URL ?? 'http://127.0.0.1:5193/')
-  await page.waitForFunction(() => window.mira?.shell?.galaxy?.live && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
+  await page.goto(`${process.env.MIRA_URL ?? 'http://127.0.0.1:5193/'}?intro=0&room=galaxy-controls-${Date.now()}`)
+  await page.waitForFunction(() => window.mira?.shell?.galaxy?.live && !window.mira.shell.galaxy.opening && window.mira?.player && !window.mira.shell.deferEntry && document.documentElement.dataset.boot === 'done', null, { timeout: 120000 })
   await page.evaluate(() => { window.__pin = setInterval(() => window.mira.params.set('gfx.level', 2), 400); window.mira.shell.galaxy.options.still = () => true })
   // Keys and sticks move an aim and the view springs after it over the next drawn frames:
   // read the view once its swing has come to rest, never in the same instant as the key.
@@ -43,7 +43,11 @@ try {
   await page.evaluate(() => { window.__pad.axes[0] = 0; window.mira.shell.showPanel('index') })
   await page.waitForTimeout(600)
   await page.evaluate(() => { window.__pad.buttons[0].pressed = true })
-  await page.waitForFunction(() => window.mira.shell.dropping, null, { timeout: 3000 })
+  const enter = page.locator('.planet-card.is-pinned.is-shown .pc-enter')
+  await enter.waitFor({ state: 'visible', timeout: 5000 })
+  await page.evaluate(() => { window.__pad.buttons[0].pressed = false })
+  await enter.click()
+  await page.waitForFunction(() => window.mira.shell.dropping, null, { timeout: 5000 })
   assert.deepEqual(errors, [])
   console.log('GALAXY CONTROLS OK')
 } finally { await browser.close() }

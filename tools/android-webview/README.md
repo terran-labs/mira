@@ -14,7 +14,23 @@ Install Node, JDK 21 and Android SDK platform 37. Set `ANDROID_HOME` to the SDK 
 
 Choose `prod`, `beta` or `all`. Without a version the script uses the nearest reachable version tag. The APKs appear under `tools/android-webview/build/apks/`. The example yields versionName 26.12.426 and versionCode 26120426.
 
+To build a self-contained Mira Beta debug APK carrying this checkout's web build (for benchmarking one exact commit without `adb reverse` or for offline play):
+
+    tools/android-webview/build.sh --bundled v26.12.2210
+
+`--bundled` runs `vite build` into `app/src/main/assets` (stripping `.map` files and cleaning up the temporary assets directory afterward) and builds with `-PmiraBundled=true`. `MainActivity.openBundledAsset` serves packaged GET requests under `https://beta.mira.cc/` so storage, workers, audio worklets and same-origin `wss://beta.mira.cc/ws` sockets work identically to the web, while live builds (`BUNDLED = false`) package zero assets and intercept nothing. Set `MIRA_ANDROID_APP_ID_SUFFIX=.dev` to install side by side with the signed `cc.mira.beta` app.
+
 Local release variants use the local debug certificate unless you export `MIRA_ANDROID_KEYSTORE_PATH` (absolute path), `MIRA_ANDROID_KEYSTORE_PASSWORD`, `MIRA_ANDROID_KEY_ALIAS` and `MIRA_ANDROID_KEY_PASSWORD`. Android requires the same certificate for an in-place upgrade. Replacing a debug installation with the distributed APK requires uninstalling it and loses its app data.
+
+## Debug benchmark APK
+
+Signed release APKs (`cc.mira.app` and `cc.mira.beta`) disable WebView debugging and block all cleartext traffic. To benchmark a controlled web build over `adb reverse` with `tools/device-bench.mjs --target android-webview` without replacing the signed player apps, install a side-by-side debug build using `miraAppIdSuffix`:
+
+    cd tools/android-webview
+    ./gradlew -PmiraVersion=26.12.2008 -PmiraVersionCode=26122008 -PmiraAppIdSuffix=.dev assembleBetaDebug
+    adb install -r app/build/outputs/apk/beta/debug/app-beta-debug.apk
+
+This installs `cc.mira.beta.dev` ("Mira Beta (Dev)"), enables `WebView.setWebContentsDebuggingEnabled(true)`, and merges `app/src/debug/res/xml/network_security_config.xml` to permit cleartext HTTP for `localhost` and `127.0.0.1` only while keeping every other host HTTPS-only. `tools/device-bench.mjs` selects `cc.mira.beta.dev` automatically when installed and verifies the loaded origin and exact build ID before recording frames.
 
 ## Release signing
 

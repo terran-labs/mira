@@ -36,3 +36,58 @@
 /* The full sheet keeps its width but never reaches above the readouts' centre line; it scrolls
    inside when the list is longer (the Foreman, 25 November 2026). */
 .mira-shell.exploration-ui .spawn-help.is-full { max-height: calc(100dvh - var(--readouts-mid, 50dvh) - 28px); overflow-y: auto; }
+
+/* Touch screens (#714): override .has-touch .spawn-help's single-line nowrap rule so every line
+   of the full controls sheet wraps cleanly inside the viewport, enable vertical touch scrolling
+   when the list exceeds the free band, and keep clear of the CONTROLS pill, thumb buttons, and
+   minimap in both right-handed and left-handed modes. Desktop (:not(.has-touch)) stays unchanged. */
+html .mira-shell.exploration-ui.has-touch .spawn-help.is-full {
+  --help-thumb-clearance: calc(
+    max(var(--thumb-margin), var(--safe-right))
+    + max(var(--thumb-pair-width), calc(var(--thumb-columns, 2) * var(--thumb-size) + (var(--thumb-columns, 2) - 1) * var(--thumb-gap)))
+    + 12px
+  );
+  transform: none; width: auto; max-width: none;
+  white-space: normal; overflow-wrap: break-word; overflow-x: hidden; overflow-y: auto;
+  overscroll-behavior: contain; pointer-events: auto; touch-action: pan-y;
+  padding: 10px 14px; line-height: 1.45;
+  bottom: var(--edge-touch-bottom);
+  max-height: calc(100dvh - max(var(--edge-top), var(--readouts-bottom, var(--readouts-mid, 40dvh))) - var(--edge-touch-bottom) - 12px);
+}
+html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .spawn-help.is-full {
+  --help-thumb-clearance: calc(
+    max(var(--thumb-margin), var(--safe-left))
+    + max(var(--thumb-pair-width), calc(var(--thumb-columns, 2) * var(--thumb-size) + (var(--thumb-columns, 2) - 1) * var(--thumb-gap)))
+    + 12px
+  );
+}
+@media (max-width: 700px) {
+  html .mira-shell.exploration-ui.has-touch .spawn-help.is-full {
+    left: var(--edge-left, 16px); right: var(--edge-right, 16px); top: auto;
+    bottom: calc(var(--thumb-top) + var(--thumb-above, 0px) + 12px);
+    max-height: calc(100dvh - max(var(--edge-top), var(--readouts-bottom, var(--readouts-mid, 40dvh))) - var(--thumb-top) - var(--thumb-above, 0px) - 24px);
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  html .mira-shell.exploration-ui.has-touch .spawn-help.is-full {
+    left: calc(var(--edge-left) + 96px * .885 + 14px);
+    right: var(--help-thumb-clearance);
+    top: auto;
+    bottom: var(--edge-touch-bottom);
+    max-height: calc(100dvh - max(var(--edge-top), var(--readouts-bottom, var(--readouts-mid, 38dvh))) - var(--edge-touch-bottom) - 12px);
+  }
+  html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .spawn-help.is-full {
+    left: var(--help-thumb-clearance);
+    right: calc(var(--edge-right) + 96px * .885 + 14px);
+  }
+}
+@media (min-width: 701px) and (min-height: 501px) {
+  html .mira-shell.exploration-ui.has-touch .spawn-help.is-full {
+    left: calc(var(--edge-left) + 160px * .885 + 14px); right: auto;
+    max-width: min(28em, calc(100vw - var(--edge-left) - 160px * .885 - 14px - var(--help-thumb-clearance)));
+  }
+  html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .spawn-help.is-full {
+    left: auto; right: calc(var(--edge-right) + 160px * .885 + 14px);
+    max-width: min(28em, calc(100vw - var(--edge-right) - 160px * .885 - 14px - var(--help-thumb-clearance)));
+  }
+}

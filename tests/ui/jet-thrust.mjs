@@ -38,7 +38,7 @@ try {
       await page.waitForTimeout(1500)
       const lines = await thrustLines(page)
       assert.equal(lines.length, 1, `${view.name}: one THRUST line in the active style`)
-      assert.match(lines[0], /^THRUST -?\d+%$/)
+      assert.match(lines[0], /^THRUST -?\d+%( · HOLD)?$/)
       console.log(view.name, lines[0])
     } else {
       assert.equal(await page.evaluate(() => mira.player.kind), 'buggy')

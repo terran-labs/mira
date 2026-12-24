@@ -37,8 +37,8 @@ export const SEAL_SAMPLES = 8
  * already under.
  */
 export function secondsToSubmerge(path: SealPath, terrain: SealTerrain, lookahead: number, samples = SEAL_SAMPLES): number {
-  if (!terrain.liquidHeightAt || !(lookahead > 0)) return Infinity
-  const n = Math.max(1, Math.floor(samples))
+  if (!terrain.liquidHeightAt || !(lookahead > 0) || !Number.isFinite(lookahead)) return Infinity
+  const n = Number.isFinite(samples) ? Math.max(1, Math.min(256, Math.floor(samples))) : SEAL_SAMPLES
   for (let k = 0; k <= n; k++) {
     const t = lookahead * k / n
     const x = path.x + path.vx * t, z = path.z + path.vz * t
@@ -60,5 +60,8 @@ export function secondsToSubmerge(path: SealPath, terrain: SealTerrain, lookahea
  */
 export function shouldSealAhead(timeToSubmerge: number, open: number, closeTime: number, margin = 0.25): boolean {
   if (!Number.isFinite(timeToSubmerge)) return false
-  return timeToSubmerge <= Math.max(0, open) * closeTime + margin
+  const safeOpen = Number.isFinite(open) ? Math.max(0, open) : 0
+  const safeClose = Number.isFinite(closeTime) ? Math.max(0, closeTime) : 0
+  const safeMargin = Number.isFinite(margin) ? Math.max(0, margin) : 0
+  return timeToSubmerge <= safeOpen * safeClose + safeMargin
 }

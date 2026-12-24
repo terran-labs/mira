@@ -4,7 +4,7 @@ import { Phase, phases, type FrameProfiler } from '../core/frameProfiler'
 import { longFrames } from '../core/longFrames'
 import { adaptiveTerrainDetail, autoTerrainDetail, params, terrainLodRadius } from '../../shared/params'
 import { clipmapSpacing, terrainClipmap } from '../../shared/previewParams'
-import { FRAME_CAP_CHOICES, frameCap, frameCapHz, presetFor, QUALITY, renderResolution, RENDER_RESOLUTION, topRatio, type QualitySource, type QualityState } from '../core/quality'
+import { effectiveFrameCapHz, FRAME_CAP_CHOICES, frameCap, frameCapHz, presetFor, QUALITY, renderResolution, RENDER_RESOLUTION, topRatio, type QualitySource, type QualityState } from '../core/quality'
 import type { PerformanceSnapshot, PerformanceSource } from '../core/performance'
 import type { Inspector } from './inspector/Inspector'
 import { SETTINGS_TITLE, type PropertyDef } from './inspector/model'
@@ -33,6 +33,7 @@ const SWITCH_GLYPH = qualityGlyph('M8 3.5v9m-4-4 4 4 4-4')
 
 /** The drawing buffer for a window of CSS size width by height at a pixel ratio, as the renderer sizes it. */
 export function renderSize(width: number, height: number, pixelRatio: number): [number, number] {
+  if (!Number.isFinite(width + height + pixelRatio) || width <= 0 || height <= 0 || pixelRatio <= 0) return [0, 0]
   return [Math.floor(width * pixelRatio), Math.floor(height * pixelRatio)]
 }
 
@@ -43,10 +44,10 @@ export function renderSize(width: number, height: number, pixelRatio: number): [
  */
 export function statusLines(s: { name: string; auto?: boolean; pinned?: boolean; easing?: string | null; pixelRatio?: number; post?: number; targetFps?: number }): [string, string] {
   const easing = s.easing === 'post' ? 'Post effects reduced automatically' : s.easing === 'resolution' ? 'Resolution reduced automatically' : s.easing === 'terrain' ? 'Terrain detail distance reduced automatically' : ''
-  const main = [s.name, s.auto === undefined ? '' : `Auto quality ${s.auto ? 'on' : 'off'}`, s.targetFps ? `aiming for ${formatInt(s.targetFps)} fps` : '', easing].filter(Boolean).join(' · ')
+  const main = [s.name, s.auto === undefined ? '' : `Auto quality ${s.auto ? 'on' : 'off'}`, s.targetFps && Number.isFinite(s.targetFps) && s.targetFps > 0 ? `aiming for ${formatInt(s.targetFps)} fps` : '', easing].filter(Boolean).join(' · ')
   const detail = [
     s.pixelRatio !== undefined ? `Pixel ratio ${number(s.pixelRatio, 2)}` : '',
-    s.post !== undefined ? `Post budget ${number(s.post * 100, 0)}%` : '',
+    s.post !== undefined ? (Number.isFinite(s.post) ? `Post budget ${number(s.post * 100, 0)}%` : 'Post budget Unavailable') : '',
     s.pinned === undefined ? '' : s.pinned ? 'Level pinned: Auto keeps it' : 'Level not pinned',
     s.easing ? '' : 'Full resolution and post budget',
   ].filter(Boolean).join(' · ')
@@ -129,6 +130,7 @@ export class PerformancePanel {
   }
   private panelObserver?: IntersectionObserver
   private panelInView = false
+  private syncingHiddenDiagnostics = false
   private blankCount: HTMLElement | null = null
 
   constructor(parent: HTMLElement, private readonly openRail: () => void, quality?: QualitySource, private readonly inspector?: Inspector, noticeStack?: HTMLElement, private readonly profiler?: FrameProfiler) {
@@ -181,10 +183,9 @@ export class PerformancePanel {
     this.reloadBtn = this.element.querySelector<HTMLButtonElement>('[data-performance=reload]')!
     this.copyStatusEl = this.element.querySelector<HTMLElement>('[data-performance=copy-status]')!
     this.copyTextEl = this.element.querySelector<HTMLTextAreaElement>('[data-performance=copy-text]')!
-    if (profiler && typeof IntersectionObserver !== 'undefined') {
+    if (typeof IntersectionObserver !== 'undefined') {
       this.panelObserver = new IntersectionObserver(([entry]) => {
-        this.panelInView = entry.isIntersecting
-        profiler.panel = this.panelInView && this.diagnostics.open
+        this.setPanelInView(entry.isIntersecting)
       })
       this.panelObserver.observe(this.element)
     }
@@ -256,7 +257,11 @@ export class PerformancePanel {
     this.resetAllBtn.addEventListener('click', () => this.quality?.clearOverrides(), { signal })
     // Diagnostics sample only while their fold is open. The fold is the player's: whatever they
     // set, the source is told, even before its first snapshot has arrived.
-    this.diagnostics.addEventListener('toggle', () => { if (this.profiler) this.profiler.panel = this.panelInView && this.diagnostics.open; if (this.diagnostics.open) this.renderBlankFrames(); if (this.diagnostics.open !== (this.snapshot?.visible ?? false)) this.source?.setDiagnosticsVisible(this.diagnostics.open) }, { signal })
+    this.diagnostics.addEventListener('toggle', () => {
+      if (this.profiler) this.profiler.panel = this.panelInView && this.diagnostics.open
+      if (this.diagnostics.open) { this.flushPending(); this.renderBlankFrames() }
+      if (this.diagnostics.open !== (this.snapshot?.visible ?? false)) this.source?.setDiagnosticsVisible(this.diagnostics.open)
+    }, { signal })
     this.recommendation.querySelector('[data-performance=ignore]')!.addEventListener('click', () => this.source?.ignoreRecommendation(), { signal })
     this.recLowerBtn.addEventListener('click', () => this.source?.lowerRecommendedTier(), { signal })
     this.recommendation.querySelector('[data-performance=bots]')!.addEventListener('click', () => this.source?.fewerRecommendedBots?.(), { signal })
@@ -323,7 +328,56 @@ export class PerformancePanel {
     }, { signal })
     if (quality) this.configureQuality(quality)
     inspector?.addCard(PerformancePanel.CARD, SETTINGS_TITLE, this.element, () => this.state ? `${this.state.name} · Auto ${this.state.auto ? 'on' : 'off'}${this.snapshot?.recommendation ? ' · Running slow' : ''}` : '',
-      { after: 'world', owns: () => this.owned(), fill: () => this.fill() })
+      { after: 'world', owns: () => this.owned(), fill: () => this.fill(), onOpen: () => this.flushPending() })
+  }
+
+  private qualityDirty = false
+  private snapshotDirty = false
+  private get cardVisible(): boolean {
+    // Search Mira can temporarily host these controls while Settings is detached.
+    if (!this.element.isConnected && (this.select.isConnected || this.capSelect.isConnected || this.resRow.isConnected)) return true
+    return this.inspector ? this.inspector.open && !this.element.hidden && this.element.isConnected : !this.element.hidden
+  }
+
+  /** Sync profiler and diagnostics visibility when the Settings card enters or leaves view. */
+  private setPanelInView(inView: boolean): void {
+    const wasInView = this.panelInView
+    this.panelInView = inView
+    if (this.profiler) this.profiler.panel = inView && this.diagnostics.open
+    if (inView) {
+      this.flushPending()
+      if (this.diagnostics.open && !(this.snapshot?.visible ?? false)) {
+        this.syncingHiddenDiagnostics = true
+        try { this.source?.setDiagnosticsVisible(true) }
+        finally { this.syncingHiddenDiagnostics = false }
+      }
+      return
+    }
+    if (wasInView && (this.diagnostics.open || this.snapshot?.visible)) {
+      // Closing or collapsing Settings while Diagnostics is open stops background sampling
+      // (quality diagnostics + GlassTiming GPU timestamp readbacks) and keeps F3 in sync.
+      this.syncingHiddenDiagnostics = true
+      try {
+        if (this.snapshot?.visible ?? true) this.source?.setDiagnosticsVisible(false)
+      } finally {
+        this.syncingHiddenDiagnostics = false
+      }
+    }
+  }
+
+  /** Flush any deferred quality/snapshot DOM updates once the panel becomes visible. */
+  flush(): void { this.flushPending() }
+
+  private flushPending(): void {
+    if (!this.cardVisible) return
+    if (this.qualityDirty && this.state) {
+      this.qualityDirty = false
+      this.renderQualityDom(this.state)
+    }
+    if (this.snapshotDirty && this.snapshot) {
+      this.snapshotDirty = false
+      this.renderSnapshotDom(this.snapshot)
+    }
   }
 
   /** Bind the level controls to the quality controller. Replaces any earlier binding. */
@@ -424,10 +478,17 @@ export class PerformancePanel {
       if (!shared) host.append(fold)
     }
     inspector.refreshResets()
+    this.flushPending()
   }
 
   private renderQuality(state: QualityState): void {
     this.state = state
+    if (!this.cardVisible) { this.qualityDirty = true; return }
+    this.qualityDirty = false
+    this.renderQualityDom(state)
+  }
+
+  private renderQualityDom(state: QualityState): void {
     const levels = this.quality?.qualityLevels ?? [], first = levels[0]?.index ?? 0, last = levels.at(-1)?.index ?? 0
     if (document.activeElement !== this.select) this.select.value = String(state.level)
     if (document.activeElement !== this.capSelect) this.capSelect.value = String(state.frameCap)
@@ -452,12 +513,13 @@ export class PerformancePanel {
   private renderResolution(preview?: number): void {
     const state = this.state
     if (!state || state.devicePixelRatio === undefined) return
-    const dpr = state.devicePixelRatio || 1
+    const dpr = Number.isFinite(state.devicePixelRatio) && state.devicePixelRatio > 0 ? state.devicePixelRatio : 1
     const range = this.resolutionRange
     if (preview === undefined && range.matches(':active')) return
     if (preview !== undefined) preview = renderResolution(preview) ?? RENDER_RESOLUTION.min
     const chosen = preview ?? state.resolution
-    const ratio = preview !== undefined ? Math.round(dpr * preview * 100) / 100 : state.pixelRatio
+    const rawRatio = preview !== undefined ? Math.round(dpr * preview * 100) / 100 : state.pixelRatio
+    const ratio = Number.isFinite(rawRatio) && rawRatio > 0 ? rawRatio : dpr
     const percent = Math.round((preview ?? ratio / dpr) * 100)
     // Auto can land below the manual minimum or between selectable steps. A native
     // range would otherwise clamp its thumb even while its output showed the live value.
@@ -521,88 +583,104 @@ export class PerformancePanel {
    * its link switch are one state; nothing here is saved.
    */
   private buildFieldSwitches(signal: AbortSignal): void {
-    const fold = this.element.querySelector<HTMLDetailsElement>('.performance-field-switches')!
-    const rows = fold.querySelector<HTMLElement>('.field-switch-rows')!
-    // Each group is a sub-heading and a block of rows (core/fieldSwitches.ts, SwitchGroup).
-    const blocks = new Map<string, HTMLElement>()
-    const blockOf = (group: string) => {
-      let block = blocks.get(group)
-      if (block) return block
-      block = document.createElement('div'); block.className = 'field-switch-block'; block.dataset.group = group
-      const heading = document.createElement('p'); heading.className = 'field-switch-group'; heading.textContent = group
-      block.append(heading); rows.append(block); blocks.set(group, block)
-      return block
-    }
-    const syncs: (() => void)[] = []
-    const choices = new Set<string>()
-    for (const f of FIELD_SWITCHES.filter(f => f.row)) {
-      const block = blockOf(f.group)
-      if (f.choice) {
-        // Entries that share a choice are one row: the level's own value, or one of theirs.
-        if (choices.has(f.choice)) continue
-        choices.add(f.choice)
-        const options = FIELD_SWITCHES.filter(g => g.choice === f.choice)
-        // Not a .wi-row: those are settings rows the inspector's search looks up by id.
-        const row = document.createElement('div'); row.className = 'field-switch-choice'; row.dataset.switch = f.name
-        const label = document.createElement('span'); label.className = 'field-switch-choice-label'; label.textContent = f.choice
-        const note = document.createElement('small'); note.className = 'field-switch-link'
-        note.textContent = `?${f.name}=${options.map(o => o.value).join('|')}${f.live ? '' : ' · applies after reload'}`
-        label.append(note)
-        const seg = document.createElement('div'); seg.className = 'wi-seg'; seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', f.choice)
-        const buttons = [{ key: null, text: 'Level' }, ...options.map(o => ({ key: o.key, text: o.label }))].map(({ key, text }) => {
-          const button = document.createElement('button'); button.type = 'button'; button.textContent = text
-          button.addEventListener('click', () => { if (key) setFieldSwitch(key, true); else for (const o of options) setFieldSwitch(o.key, false) }, { signal })
-          seg.append(button)
-          return { key, button }
-        })
-        row.append(label, seg); block.append(row)
-        syncs.push(() => { for (const { key, button } of buttons) { const on = key ? isOn(key) : options.every(o => !isOn(o.key)); button.classList.toggle('is-on', on); button.setAttribute('aria-pressed', String(on)) } })
-        continue
-      }
-      const box = createSwitch(f.label, { className: `field-switch${f.live ? '' : ' is-reload'}`, signal, checked: isOn(f.key), onChange: on => setFieldSwitch(f.key, on) })
-      box.element.dataset.switch = linkOf(f)
-      const note = document.createElement('small'); note.className = 'field-switch-link'
-      note.textContent = f.live ? `?${linkOf(f)}` : `?${linkOf(f)} · applies after reload`
-      box.element.querySelector('.s3-switch-text')!.append(note)
-      block.append(box.element)
-      syncs.push(() => box.set(isOn(f.key)))
-    }
-    // How shadows are drawn means nothing while they are off: that block shows only while sun
-    // shadows are on (the level, ?shadows=0 and the device gate decide; gfx.shadowQuality says).
-    const shadowBlock = blocks.get('Sun shadows')
-    const syncShadows = () => { if (shadowBlock) shadowBlock.hidden = !(Number(params.get('gfx.shadowQuality')?.value) > 0) }
-    signal.addEventListener('abort', params.onChange(id => { if (id === 'gfx.shadowQuality') syncShadows() }), { once: true })
-    syncShadows()
-    // Device gates: what a gate has turned off on this device, and its switch for the visit.
-    const gates = deviceGates().filter(g => g.gated())
-    if (gates.length) { const heading = document.createElement('p'); heading.className = 'field-switch-group'; heading.textContent = 'Device gates'; rows.append(heading) }
-    for (const gate of gates) {
-      const box = createSwitch(gate.label, { className: 'field-switch is-gate', signal, checked: gate.forced(), onChange: on => gate.force(on) })
-      box.element.dataset.gate = gate.id
-      const note = document.createElement('small'); note.className = 'field-switch-link'
-      box.element.querySelector('.s3-switch-text')!.append(note)
-      rows.append(box.element)
-      const show = () => { box.set(gate.forced()); note.textContent = gate.forced() ? 'forced on for this visit' : 'off on this device by its gate' }
-      show(); signal.addEventListener('abort', gate.watch(show), { once: true })
-    }
-    const reload = fold.querySelector<HTMLButtonElement>('[data-performance=reload-switches]')!
+    const fold = this.element.querySelector<HTMLDetailsElement>('.performance-field-switches')
+    if (!fold) return
     const count = fold.querySelector('summary small')!
-    const sync = () => {
-      for (const sync of syncs) sync()
-      reload.hidden = !pendingReload()
+    const syncCount = () => {
       const on = FIELD_SWITCHES.filter(f => isOn(f.key)).length
       count.textContent = on ? `${formatInt(on)} on` : 'none on'
     }
-    signal.addEventListener('abort', onFieldSwitches(sync), { once: true })
-    sync()
-    reload.addEventListener('click', () => reloadWithSwitches(), { signal })
-    fold.querySelector('[data-performance=copy-switch-link]')!.addEventListener('click', async () => {
-      const status = this.copyStatusEl
-      const field = this.copyTextEl
-      const link = linkWithSwitches()
-      try { await navigator.clipboard.writeText(link); field.hidden = true; status.textContent = 'Link copied.' }
-      catch { field.value = link; field.hidden = false; field.select(); status.textContent = 'Select and copy the link below.' }
-    }, { signal })
+    syncCount()
+    let built = false
+    let syncAll = syncCount
+    const buildRows = () => {
+      if (built) return
+      built = true
+      const rows = fold.querySelector<HTMLElement>('.field-switch-rows')!
+      // Each group is a sub-heading and a block of rows (core/fieldSwitches.ts, SwitchGroup).
+      const blocks = new Map<string, HTMLElement>()
+      const blockOf = (group: string) => {
+        let block = blocks.get(group)
+        if (block) return block
+        block = document.createElement('div'); block.className = 'field-switch-block'; block.dataset.group = group
+        const heading = document.createElement('p'); heading.className = 'field-switch-group'; heading.textContent = group
+        block.append(heading); rows.append(block); blocks.set(group, block)
+        return block
+      }
+      const syncs: (() => void)[] = []
+      const choices = new Set<string>()
+      for (const f of FIELD_SWITCHES.filter(f => f.row)) {
+        const block = blockOf(f.group)
+        if (f.choice) {
+          // Entries that share a choice are one row: the level's own value, or one of theirs.
+          if (choices.has(f.choice)) continue
+          choices.add(f.choice)
+          const options = FIELD_SWITCHES.filter(g => g.choice === f.choice)
+          // Not a .wi-row: those are settings rows the inspector's search looks up by id.
+          const row = document.createElement('div'); row.className = 'field-switch-choice'; row.dataset.switch = f.name
+          const label = document.createElement('span'); label.className = 'field-switch-choice-label'; label.textContent = f.choice
+          const note = document.createElement('small'); note.className = 'field-switch-link'
+          note.textContent = `?${f.name}=${options.map(o => o.value).join('|')}${f.live ? '' : ' · applies after reload'}`
+          label.append(note)
+          const seg = document.createElement('div'); seg.className = 'wi-seg'; seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', f.choice)
+          const buttons = [{ key: null, text: 'Level' }, ...options.map(o => ({ key: o.key, text: o.label }))].map(({ key, text }) => {
+            const button = document.createElement('button'); button.type = 'button'; button.textContent = text
+            button.addEventListener('click', () => { if (key) setFieldSwitch(key, true); else for (const o of options) setFieldSwitch(o.key, false) }, { signal })
+            seg.append(button)
+            return { key, button }
+          })
+          row.append(label, seg); block.append(row)
+          syncs.push(() => { for (const { key, button } of buttons) { const on = key ? isOn(key) : options.every(o => !isOn(o.key)); button.classList.toggle('is-on', on); button.setAttribute('aria-pressed', String(on)) } })
+          continue
+        }
+        const box = createSwitch(f.label, { className: `field-switch${f.live ? '' : ' is-reload'}`, signal, checked: isOn(f.key), onChange: on => setFieldSwitch(f.key, on) })
+        box.element.dataset.switch = linkOf(f)
+        const note = document.createElement('small'); note.className = 'field-switch-link'
+        note.textContent = f.live ? `?${linkOf(f)}` : `?${linkOf(f)} · applies after reload`
+        box.element.querySelector('.s3-switch-text')!.append(note)
+        block.append(box.element)
+        syncs.push(() => box.set(isOn(f.key)))
+      }
+      // How shadows are drawn means nothing while they are off: that block shows only while sun
+      // shadows are on (the level, ?shadows=0 and the device gate decide; gfx.shadowQuality says).
+      const shadowBlock = blocks.get('Sun shadows')
+      const syncShadows = () => { if (shadowBlock) shadowBlock.hidden = !(Number(params.get('gfx.shadowQuality')?.value) > 0) }
+      signal.addEventListener('abort', params.onChange(id => { if (id === 'gfx.shadowQuality') syncShadows() }), { once: true })
+      syncShadows()
+      // Device gates: what a gate has turned off on this device, and its switch for the visit.
+      const gates = deviceGates().filter(g => g.gated())
+      if (gates.length) { const heading = document.createElement('p'); heading.className = 'field-switch-group'; heading.textContent = 'Device gates'; rows.append(heading) }
+      for (const gate of gates) {
+        const box = createSwitch(gate.label, { className: 'field-switch is-gate', signal, checked: gate.forced(), onChange: on => gate.force(on) })
+        box.element.dataset.gate = gate.id
+        const note = document.createElement('small'); note.className = 'field-switch-link'
+        box.element.querySelector('.s3-switch-text')!.append(note)
+        rows.append(box.element)
+        const show = () => { box.set(gate.forced()); note.textContent = gate.forced() ? 'forced on for this visit' : 'off on this device by its gate' }
+        show(); signal.addEventListener('abort', gate.watch(show), { once: true })
+      }
+      const reload = fold.querySelector<HTMLButtonElement>('[data-performance=reload-switches]')!
+      syncAll = () => {
+        for (const sync of syncs) sync()
+        reload.hidden = !pendingReload()
+        syncCount()
+      }
+      syncAll()
+      reload.addEventListener('click', () => reloadWithSwitches(), { signal })
+      fold.querySelector('[data-performance=copy-switch-link]')!.addEventListener('click', async () => {
+        const status = this.copyStatusEl
+        const field = this.copyTextEl
+        const link = linkWithSwitches()
+        try { await navigator.clipboard.writeText(link); field.hidden = true; status.textContent = 'Link copied.' }
+        catch { field.value = link; field.hidden = false; field.select(); status.textContent = 'Select and copy the link below.' }
+      }, { signal })
+    }
+    signal.addEventListener('abort', onFieldSwitches(() => {
+      syncAll()
+      if (this.snapshot && this.cardVisible) this.renderSnapshotDom(this.snapshot)
+    }), { once: true })
+    if (fold.open) buildRows()
+    else fold.addEventListener('toggle', () => { if (fold.open) buildRows() }, { signal })
   }
 
   /** The running count beside "Record blank frames". */
@@ -616,14 +694,13 @@ export class PerformancePanel {
 
   private render(snapshot: PerformanceSnapshot): void {
     this.snapshot = snapshot
-    if (snapshot.visible) this.renderBlankFrames()
     // The fold follows the source only when the source's state changes (F3, ?diag=1). A snapshot
     // that merely repeats it must not undo the player: a fold opened by a click fires its toggle
     // event a task later, and a snapshot published in between still says "not visible", which
     // shut the fold under the player's pointer (blank-frames.mjs, under load, 23 November 2026).
-    if (snapshot.visible !== this.wasVisible && this.diagnostics.open !== snapshot.visible) this.diagnostics.open = snapshot.visible
+    if (!this.syncingHiddenDiagnostics && snapshot.visible !== this.wasVisible && this.diagnostics.open !== snapshot.visible) this.diagnostics.open = snapshot.visible
     // Diagnostics asked for from elsewhere (F3): bring the rail and this card up to show them.
-    if (snapshot.visible && !this.wasVisible) { this.openRail(); this.inspector?.revealCard(PerformancePanel.CARD) }
+    if (!this.syncingHiddenDiagnostics && snapshot.visible && !this.wasVisible) { this.openRail(); this.inspector?.revealCard(PerformancePanel.CARD) }
     this.wasVisible = snapshot.visible
     this.showRecommendation()
     const offer = snapshot.recommendation
@@ -641,6 +718,14 @@ export class PerformancePanel {
       setLiveText(this.recLowerSpan, bots && lower ? `${this.levelName(offer.targetLevel)}, same bots` : `Switch to ${this.levelName(offer.targetLevel)}`)
       setLiveText(this.recIgnoreSpan, `Keep ${this.levelName(offer.level)}`)
     }
+    // Defer all card-interior DOM updates while the Performance card is closed or hidden.
+    if (!this.cardVisible) { this.snapshotDirty = true; return }
+    this.snapshotDirty = false
+    this.renderSnapshotDom(snapshot)
+  }
+
+  private renderSnapshotDom(snapshot: PerformanceSnapshot): void {
+    if (snapshot.visible) this.renderBlankFrames()
     this.renderStatus()
     if (!snapshot.visible) return
     this.longFramesEl.textContent = longFrames.summary()
@@ -661,8 +746,10 @@ export class PerformancePanel {
     for (let i = 0; i < histLen; i++) {
       const point = allHistory[histStart + i]
       const x = i * xScale
-      const fy = 63 - Math.min(1, Math.max(0, point.frameMs * invCeiling)) * 61
-      points = i === 0 ? `${x},${fy}` : `${points} ${x},${fy}`
+      if (Number.isFinite(point.frameMs)) {
+        const fy = 63 - Math.min(1, Math.max(0, point.frameMs * invCeiling)) * 61
+        points = points.length === 0 ? `${x},${fy}` : `${points} ${x},${fy}`
+      }
       const val = typeof point.thermalHeadroom === 'number' && Number.isFinite(point.thermalHeadroom)
         ? point.thermalHeadroom / 1.2
         : typeof point.thermal === 'number' && Number.isFinite(point.thermal) ? point.thermal * 0.25 : -1
@@ -676,9 +763,10 @@ export class PerformancePanel {
     const hasThermal = thermalPts.length > 0
     this.chartEl.setAttribute('aria-label', `Frame time${hasThermal ? ' and thermal' : ''} history, ${formatInt(histLen)} eligible play samples, scale 0 to ${formatInt(Math.ceil(ceiling))} milliseconds`)
     this.historyEl.textContent = histLen ? `${formatInt(histLen)}/120 eligible play samples · 0 to ${formatInt(Math.ceil(ceiling))} ms${hasThermal ? ' · amber: thermal' : ''}` : 'Waiting for eligible play samples'
+    const cap = effectiveFrameCapHz()
     const rows: [string, string][] = [
       ['FPS / median frame', latest && latest.frameMs > 0 ? `${number(1000 / latest.frameMs, 0)} / ${number(latest.p50Ms)} ms` : 'Unavailable'],
-      ['Display refresh', snapshot.displayHz ? `${formatInt(snapshot.displayHz)} Hz${frameCapHz() > 0 ? ` (${formatInt(frameCapHz())} FPS cap)` : ''}` : 'Measuring'],
+      ['Display refresh', snapshot.displayHz ? `${formatInt(snapshot.displayHz)} Hz${cap > 0 ? ` (${formatInt(cap)} FPS cap)` : ''}` : 'Measuring'],
       // The host's thermal status (core/thermal.ts): the Android shell reports it, a browser cannot. Headroom 1.0 is where throttling starts.
       ['Thermal (host)', thermalText()],
       ['Frame / p90 / p95', latest ? `${number(latest.frameMs)} / ${number(latest.p90Ms)} / ${number(latest.p95Ms)} ms` : 'Unavailable'],
@@ -740,6 +828,7 @@ export class PerformancePanel {
   dispose(): void {
     this.panelObserver?.disconnect()
     if (this.profiler) this.profiler.panel = false
+    if (this.snapshot?.visible) this.source?.setDiagnosticsVisible(false)
     this.unsubscribe?.(); this.unsubscribe = undefined; this.source = undefined
     this.qualityUnsubscribe?.(); this.qualityUnsubscribe = undefined; this.quality = undefined
     this.recommendationSize?.disconnect(); this.abort.abort(); this.inspector?.removeCard(PerformancePanel.CARD); this.element.remove(); this.recommendation.remove()

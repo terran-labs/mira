@@ -1,4 +1,5 @@
 import { ThrottleLatch } from '../core/ThrottleLatch'
+import { retire } from '../core/retire'
 import { pickEnergyTint } from './effects/energyTint'
 import { markWatchedCurveTree } from '../world/curve'
 import { BodyState } from './bodyState'
@@ -7,8 +8,8 @@ import { REY_REST_HEIGHT } from './rey/params'
 import { VehicleMatrixWalk } from './matrixWalk'
 import { fxLuminousEnergy, monumentPhenomena, phenomenaDelay, phenomenaSelector } from '../../shared/previewParams'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
-import { sanctuaryVisit } from '../world/terrain/sanctuaryVisit'
-import { COCKPIT_BELOW_EYE, clearCockpit, muzzleLocal, setCockpit } from '../weapons/cockpit'
+import { clearMushroomTrip, sanctuaryVisit, stepMushroomTrip } from '../world/terrain/sanctuaryVisit'
+import { COCKPIT_BELOW_EYE, clearCockpit, muzzleLocal, setCockpit } from '../gear/cockpit'
 import {applyVehicleLiquid,createLiquidState,registerLiquidTerrain} from './lava'
 /**
  * Vehicle base class.
@@ -26,14 +27,16 @@ import { worldGravity } from '../../shared/params'
 import { DEFAULT_TRIM } from '../../shared/protocol'
 import * as THREE from 'three/webgpu'
 import { VehicleSurfaceResponse, vehicleWetBounce } from './wetBounce'
+import { localBox } from '../world/water/vehicleWaterFx'
 import type { Game, System } from '../core/Game'
 import { type InputState, emptyInput } from '../core/Input'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
+import type { AirGyroState } from './chassis/BrushDrivetrain'
 import { graphicsLevel, levelNumber } from '../core/quality'
 import { detailDistances, shadowFar, type VehicleDetail } from './skins/mergeStatic'
 import type { VehicleKind } from './index'
-import { ZORB_CHEAP_DISTANCE, ZORB_DEFAULT_CAM_OFFSET, ZorbBall, ZorbShield, zorbSpeed } from './zorb'
+import { ZORB_CHEAP_DISTANCE, ZORB_DEFAULT_CAM_OFFSET, ZorbBall, type ZorbShield, acquireZorbShield, releaseZorbShield, zorbSpeed } from './zorb'
 
 /** Everything needed to reproduce a vehicle on another client. Plain numbers for the wire. */
 /**
@@ -83,6 +86,11 @@ export interface WaterWheel {
   radius: number
   /** Tread width, metres. */
   width: number
+  /**
+   * For a track pod: how long its belt lies on the ground, metres, along the body (issue 708).
+   * Omitted for a tyre, whose contact is short.
+   */
+  length?: number
   /** The rim's speed, m/s, positive turning the way that drives the vehicle forward. */
   rimSpeed: number
 }
@@ -90,6 +98,20 @@ export function createWaterWheels(count: number): WaterWheel[] {
   return Array.from({ length: count }, () => ({ x: 0, y: 0, z: 0, radius: 0.5, width: 0.5, rimSpeed: 0 }))
 }
 const NO_WATER_WHEELS: readonly WaterWheel[] = []
+
+/**
+ * Generic surface-entry transition surge reported by a vehicle venting air or plunging into
+ * liquid (e.g. a cushion bleeding into a dive). Drives concentric wave rings and multi-stage
+ * surface splashes in WaterEffects / Spray without vehicle-kind branching (#498, #701).
+ */
+export interface LiquidTransitionFx {
+  /** 0..1 intensity of pressurized air/cushion venting onto the liquid surface. */
+  vent: number
+  /** 0..1 intensity of heavy hull plunge displacement while slicing beneath the surface. */
+  plunge: number
+  /** Monotonic counter incremented when a new surface transition starts. */
+  seq: number
+}
 
 export function createWheelEffects(count = 4): WheelEffect[] {
   return Array.from({ length: count }, () => ({
@@ -184,7 +206,42 @@ export abstract class Vehicle implements System {
    * (a hovercraft's) or a downwash (a jet's). Null for a vehicle that only touches it.
    */
   liquidAir(): 'cushion' | 'downwash' | null { return null }
-  readonly object = new THREE.Group()
+  /**
+   * Generic surface-entry transition surge (pressurized air vent and heavy hull plunge), written
+   * into `out` with zero allocations so liquid effects drive transition waves and splashes without
+   * branching on vehicle kind (#498, #701). Returns true while a transition is active.
+   */
+  liquidTransitionFx(_out: LiquidTransitionFx): boolean { return false }
+  private planRadius = 0
+  private planColliders = -1
+  /**
+   * The radius of a circle as big as the hull seen from above, metres: from the extents of its
+   * solid colliders in the body's frame, measured again only when the colliders change (issue 708).
+   * 0 for a body with no bounded collider.
+   */
+  hullPlanRadius(): number {
+    const body = this.body
+    if (!body) return 0
+    const n = body.numColliders()
+    if (n === this.planColliders) return this.planRadius
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+    for (let i = 0; i < n; i++) {
+      const col = body.collider(i)
+      if (col.isSensor()) continue
+      const box = localBox(col)
+      if (!box) continue
+      const t = col.translationWrtParent() ?? { x: 0, y: 0, z: 0 }
+      const cx = t.x + box.c.x, cz = t.z + box.c.z
+      x0 = Math.min(x0, cx - box.h.x); x1 = Math.max(x1, cx + box.h.x)
+      z0 = Math.min(z0, cz - box.h.z); z1 = Math.max(z1, cz + box.h.z)
+    }
+    const halfBeam = (x1 - x0) / 2, halfLength = (z1 - z0) / 2
+    this.planRadius = halfBeam > 0 && halfLength > 0 ? Math.sqrt(4 * halfBeam * halfLength / Math.PI) : 0
+    this.planColliders = n
+    return this.planRadius
+  }
+  /** The drawn vehicle. Water sorts its transparent parts each frame (WaterEffects, acrossSurface.ts), so it is marked as sorted (#736). */
+  readonly object = Object.assign(new THREE.Group(), { userData: { acrossWaterVehicle: true } })
   /**
    * Why the vehicle is hidden (VehicleHidden bits); it is drawn only while none applies. Each
    * owner sets and clears only its own reason, so an arrival's concealment and the round-world
@@ -243,6 +300,14 @@ export abstract class Vehicle implements System {
   config = 0
   /** Wheels (or tracks) touching the ground this step. For audio and effects. */
   wheelsGrounded = 0
+  /**
+   * The shared wheel gyro state (BrushDrivetrain) for a vehicle whose wheels turn it in the air
+   * by throttle, with its arming latch (#712); null for a vehicle without one. Bots read it to
+   * release and press again the way a driver must, and tests read its pitch output.
+   */
+  get airAttitude(): AirGyroState | null { return null }
+  /** Unloaded motor or wheel rim speed (m/s) for the airborne engine voice. */
+  get unloadedWheelSpeed(): number { return 0 }
   /** True while wings (or a flight mode) are deployed. For audio and effects. */
   wingsOpen = false
   /** Current visible wing tip in vehicle-local coordinates; writes into caller-owned storage.
@@ -323,7 +388,7 @@ export abstract class Vehicle implements System {
       slow = velocity.x * velocity.x + velocity.z * velocity.z < 9
     }
     sanctuaryVisit.step(dt, inside, slow, phenomenaDelay.value, phenomenaSelector.value)
-    const { effect, strength, elapsed } = sanctuaryVisit
+    const { effect, strength } = sanctuaryVisit
     if (effect === 0 || effect === 4) {
       if (!pos) pos = this.body.translation()
       if (!velocity) velocity = this.body.linvel()
@@ -339,11 +404,27 @@ export abstract class Vehicle implements System {
         this.body.addTorque(fv, true)
       }
     }
-    if (effect === 1) {
+  }
+
+  private stepTripEffects(dt: number, knownPos?: { x: number; y: number; z: number } | null) {
+    let paintStrength = 0
+    let paintHue = 0
+    if (this.isLocal && monumentPhenomena.value) {
+      this.stepSanctuary(dt, knownPos)
+      if (sanctuaryVisit.effect === 1 && sanctuaryVisit.strength > 0) {
+        paintStrength = sanctuaryVisit.strength
+        paintHue = (sanctuaryVisit.elapsed * 0.12) % 1
+      }
+    }
+    const trip = stepMushroomTrip(this.body.handle, dt, this.isLocal)
+    if (trip && trip.strength > paintStrength) {
+      paintStrength = trip.strength
+      paintHue = (trip.elapsed * 0.35) % 1
+    }
+    if (paintStrength > 0) {
       const { body, accent } = this.colors
-      const hue = (elapsed * 0.12) % 1
-      const bodyTint = this.sanctuaryColor.setHSL(hue, 0.84, 0.5).lerp(this.liveColors.body.set(body), 1 - strength).getHex()
-      const accentTint = this.sanctuaryColor.setHSL((hue + 0.3) % 1, 0.95, 0.65).lerp(this.liveColors.accent.set(accent), 1 - strength).getHex()
+      const bodyTint = this.sanctuaryColor.setHSL(paintHue, 0.84, 0.5).lerp(this.liveColors.body.set(body), 1 - paintStrength).getHex()
+      const accentTint = this.sanctuaryColor.setHSL((paintHue + 0.3) % 1, 0.95, 0.65).lerp(this.liveColors.accent.set(accent), 1 - paintStrength).getHex()
       this.setColors(bodyTint, accentTint)
       this.colors.body = body
       this.colors.accent = accent
@@ -382,7 +463,7 @@ export abstract class Vehicle implements System {
     this.state = new BodyState(this.body, game.world)
     this.matrixWalk = new VehicleMatrixWalk(this.object)
     registerLiquidTerrain(this.body,terrain,this.liquidState)
-    // Gear leaves from the middle of the cockpit (weapons/cockpit.ts): just below the driver's
+    // Gear leaves from the middle of the cockpit (gear/cockpit.ts): just below the driver's
     // eye, read when fired so a seat set later in a subclass counts. No seat: the prefab's 0.95 m.
     setCockpit(this.body.handle,out=>this.ridePosition?out.copy(this.ridePosition.position).setY(this.ridePosition.position.y-COCKPIT_BELOW_EYE):out.set(0,.95-COCKPIT_BELOW_EYE,0))
     this.object.userData.vehicleHeat=this.liquidState
@@ -396,8 +477,9 @@ export abstract class Vehicle implements System {
     // How the grass reads this vehicle (src/world/terrain/groundcover.ts): what it is and
     // how it touches the ground. A function, so a userData copy (JSON) leaves it out.
     // `wheels` is every wheel or pod the vehicle reports (getWaterWheels), so each presses its own patch (issue 533).
-    const touch:{kind:string,zorbRadius:number,grounded:number,wheels:readonly WaterWheel[]}={kind:'',zorbRadius:0,grounded:0,wheels:[]}
-    this.object.userData.vehicleTouch=()=>{touch.kind=this.kind;touch.zorbRadius=this.zorb.active?this.zorb.radius:0;touch.grounded=this.wheelsGrounded;touch.wheels=this.getWaterWheels();return touch}
+    // `hullRadius` sizes the wash of a vehicle with no wheels (a hovercraft's cushion, a jet's downwash) from its own hull (issue 708).
+    const touch:{kind:string,zorbRadius:number,grounded:number,wheels:readonly WaterWheel[],hullRadius:number}={kind:'',zorbRadius:0,grounded:0,wheels:[],hullRadius:0}
+    this.object.userData.vehicleTouch=()=>{touch.kind=this.kind;touch.zorbRadius=this.zorb.active?this.zorb.radius:0;touch.grounded=this.wheelsGrounded;touch.wheels=this.getWaterWheels();touch.hullRadius=this.hullPlanRadius();return touch}
     this.currPos.copy(position)
     this.prevPos.copy(position)
     this.currQuat.copy(q)
@@ -463,6 +545,7 @@ export abstract class Vehicle implements System {
   protected readonly stepRot = { x: 0, y: 0, z: 0, w: 1 }
 
   fixedUpdate(dt: number): void {
+    if (!Number.isFinite(dt) || !(dt > 0)) return
     // Ignore all new input while held, including rescue and mechanism toggles. The current
     // wing and zorb state stays intact; only the materialization system moves the body.
     if (this.object.userData.materializing === true) {
@@ -500,11 +583,20 @@ export abstract class Vehicle implements System {
         entryRot = safety.r
         entryVelocity = safety.v
         const canFlipNow = !this.zorbed
+          && this.game.time - this.lastFlipTime >= Vehicle.FLIP_COOLDOWN
           && safety.upY < Vehicle.FLIP_TILT
           && safety.speedSq < Vehicle.FLIP_MAX_SPEED * Vehicle.FLIP_MAX_SPEED
         this.flipReadyFor = canFlipNow ? this.flipReadyFor + dt : 0
       }
     }
+    // Take hook (issue 619, core/captureTake.ts): a capture records these controls, or a replay sets them.
+    this.game.captureTake?.input(this)
+    // Sanitize numeric axes so a non-finite remote/bot/gamepad input can never poison vehicle forces.
+    const inp = this.input
+    if (!Number.isFinite(inp.x)) inp.x = 0
+    if (!Number.isFinite(inp.y)) inp.y = 0
+    if (!Number.isFinite(inp.z)) inp.z = 0
+    if (!Number.isFinite(inp.w)) inp.w = 0
     this.body.resetForces(true)
     this.body.resetTorques(true)
     // Before the controller, so its guards see this step's ball. Messaging.js 67: no zorbing
@@ -534,33 +626,33 @@ export abstract class Vehicle implements System {
     // A zorb ball floats on liquid as a whole; the vehicle inside is shielded (zorb.ts float).
     if(this.zorbed){this.zorb.float(this.terrain,this.liquidState,dt,this.stepPos,this.stepRot,kinematic)}
     else applyVehicleLiquid(this.body,this.game.world,this.terrain,this.input,this.kind,this.liquidState,dt,this.wingsOpen,this.stepPos,kinematic,this.stepRot,this.bodyMass())
-    if (this.isLocal && monumentPhenomena.value) this.stepSanctuary(dt, this.stepPos)
-    else if (this.sanctuaryPainted) {
-      this.setColors(this.colors.body, this.colors.accent)
-      this.sanctuaryPainted = false
-    }
+    this.stepTripEffects(dt, this.stepPos)
     if(this.lavaDepth>0 && 'inLiquid' in this)(this as unknown as {inLiquid:boolean}).inLiquid=true
     // Last, so the controllers and the liquid pass are untouched and the force still reaches
     // the integrator. A force, never a velocity write: buggies integrate their own accelerations.
     const w=this.wind
-    const hasWind=w.x!==0||w.y!==0||w.z!==0
+    const hasWind=(w.x!==0||w.y!==0||w.z!==0)&&Number.isFinite(w.x+w.y+w.z)
     const hasWorldForce=!!this.terrain.worldForceAt
     if((hasWind||hasWorldForce)&&!kinematic){
       let mass=-1
       const fv=this.forceScratch
       if(hasWind){
         mass=this.bodyMass()
-        fv.x=w.x*mass;fv.y=w.y*mass;fv.z=w.z*mass
-        this.body.addForce(fv,true)
+        if(Number.isFinite(mass)&&mass>0){
+          fv.x=w.x*mass;fv.y=w.y*mass;fv.z=w.z*mass
+          this.body.addForce(fv,true)
+        }
       }
       if(hasWorldForce){
         const p=this.stepPos;const v=this.body.linvel()
         this.terrain.worldForceAt!(p.x,p.y,p.z,this.worldForce,v.x,v.z)
         const f=this.worldForce
-        if(f.x!==0||f.y!==0||f.z!==0){
+        if((f.x!==0||f.y!==0||f.z!==0)&&Number.isFinite(f.x+f.y+f.z)){
           if(mass<0)mass=this.bodyMass()
-          fv.x=f.x*mass;fv.y=f.y*mass;fv.z=f.z*mass
-          this.body.addForce(fv,true)
+          if(Number.isFinite(mass)&&mass>0){
+            fv.x=f.x*mass;fv.y=f.y*mass;fv.z=f.z*mass
+            this.body.addForce(fv,true)
+          }
         }
       }
     }
@@ -593,13 +685,23 @@ export abstract class Vehicle implements System {
   protected localSafety(): { t: { x: number; y: number; z: number }; r: { x: number; y: number; z: number; w: number }; v: { x: number; y: number; z: number }; speedSq: number; upY: number } | null {
     const b = this.body
     let t = b.translation()
+    if (!Number.isFinite(t.x + t.y + t.z)) {
+      const s = this.terrain.spawnPoint(this.spawnSlot)
+      this.teleport(s.position, s.heading)
+      reportRescue('nonfinite')
+      return null
+    }
     if (t.y < -300) {
       const v = b.linvel()
-      const len = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) || 1
+      const vx = Number.isFinite(v.x) ? v.x : 0
+      const vy = Number.isFinite(v.y) ? v.y : 0
+      const vz = Number.isFinite(v.z) ? v.z : 0
+      const lenSq = vx * vx + vy * vy + vz * vz
+      const len = Number.isFinite(lenSq) && lenSq > 1e-12 ? Math.sqrt(lenSq) : 1
       const s = this.terrain.spawnPoint(this.spawnSlot)
       this.teleport(s.position, s.heading)
       const fv = this.forceScratch
-      fv.x = v.x / len; fv.y = v.y / len; fv.z = v.z / len
+      fv.x = vx / len; fv.y = vy / len; fv.z = vz / len
       b.setLinvel(fv, true)
       reportRescue('fell')
       return null
@@ -607,7 +709,7 @@ export abstract class Vehicle implements System {
     const half = this.terrain.size * 0.5
     let ground = NaN
     if (Math.abs(t.x) < half && Math.abs(t.z) < half) {
-      ground = this.terrain.heightAt(t.x, t.z)
+      ground = this.groundUnder(t.x, t.y, t.z)
       if (t.y < ground - 0.5) {
         this.safetyRay.origin = t
         const below = this.game.world.castRay(
@@ -625,7 +727,13 @@ export abstract class Vehicle implements System {
     }
     let v = b.linvel()
     let speedSq = v.x * v.x + v.y * v.y + v.z * v.z
-    if (speedSq > 250000) {
+    if (!Number.isFinite(speedSq)) {
+      const sv = this.safetyOut.v
+      sv.x = 0; sv.y = 0; sv.z = 0
+      b.setLinvel(sv, true)
+      v = sv
+      speedSq = 0
+    } else if (speedSq > 250000) {
       const sv = this.safetyOut.v
       sv.x = v.x * 0.5; sv.y = v.y * 0.5; sv.z = v.z * 0.5
       b.setLinvel(sv, true)
@@ -679,7 +787,7 @@ export abstract class Vehicle implements System {
     }
     if (speedSq >= 9) { this.stuckSteps = 0; return false }
     const t = knownT ?? b.translation()
-    const ground = knownGround !== undefined && Number.isFinite(knownGround) ? knownGround : this.terrain.heightAt(t.x, t.z)
+    const ground = knownGround !== undefined && Number.isFinite(knownGround) ? knownGround : this.groundUnder(t.x, t.y, t.z)
     const stuck = t.y - ground < 3 && !this.inOrOverLiquid(t)
     this.stuckSteps = stuck ? this.stuckSteps + 1 : 0
     if (this.stuckSteps * FIXED_DT < Vehicle.STUCK_SECONDS) return false
@@ -764,10 +872,12 @@ export abstract class Vehicle implements System {
     const g = Math.max(2.5, Math.min(25, rawG))
     const gScale = Math.sqrt(g / 9.81)
     const tiltShare = Math.max(0.25, Math.min(1, (1 - upY) * 0.5))
+    const safeVy = Number.isFinite(v.y) ? v.y : 0
+    const safeWy = Number.isFinite(w.y) ? w.y : 0
     const targetUpSpeed = (4.2 + 1.5 * tiltShare) * gScale
-    const deltaUp = Math.max(1.2, targetUpSpeed - Math.max(0, v.y))
+    const deltaUp = Math.max(1.2, targetUpSpeed - Math.max(0, safeVy))
     const mass = b.mass()
-    if (mass > 0 && Number.isFinite(mass)) {
+    if (mass > 0 && Number.isFinite(mass) && Number.isFinite(t.x + t.y + t.z)) {
       // Pop off the ground with a gentle upward physics impulse (blast.ts pattern, never teleporting).
       FLIP_IMPULSE.x = 0
       FLIP_IMPULSE.y = mass * deltaUp
@@ -786,9 +896,11 @@ export abstract class Vehicle implements System {
     const effTime = damp > 1e-3 ? (1 - Math.exp(-damp * spinWindow)) / damp : spinWindow
     const omega = Math.max(1.3, Math.min(4.2, (tilt * 0.88) / Math.max(0.25, effTime)))
     FLIP_ANGVEL.x = ax * omega
-    FLIP_ANGVEL.y = w.y * 0.35
+    FLIP_ANGVEL.y = safeWy * 0.35
     FLIP_ANGVEL.z = az * omega
-    b.setAngvel(FLIP_ANGVEL, true)
+    if (Number.isFinite(FLIP_ANGVEL.x + FLIP_ANGVEL.y + FLIP_ANGVEL.z)) {
+      b.setAngvel(FLIP_ANGVEL, true)
+    }
   }
 
   /** Slower than this, in metres per second, a vehicle may be flipped upright on request. */
@@ -827,19 +939,27 @@ export abstract class Vehicle implements System {
     return true
   }
 
+  /** Subclass hook called inside `shiftBy` before `tileshift` fires to shift cached world positions. */
+  protected onShiftBy(_dx: number, _dz: number): void {}
+  /** Subclass hook called inside `teleportPose` to clear stale world-space contacts and velocity deltas. */
+  protected onTeleportPose(_linvel: THREE.Vector3): void {}
+
   /**
    * Move by a whole world tile across the seam of a wrapping world. Velocity and rotation
    * are kept and the drawn position moves with the body, so nothing is seen to jump.
    * Announces the move afterwards as a `tileshift` event on `object` (see TileShiftEvent).
    */
   shiftBy(dx: number, dz: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dz)) return
     const t = this.body.translation()
     const fv = this.forceScratch ?? SHIFT_SCRATCH
     fv.x = t.x + dx; fv.y = t.y; fv.z = t.z + dz
     this.body.setTranslation(fv, true)
     this.prevPos.x += dx; this.prevPos.z += dz
     this.currPos.x += dx; this.currPos.z += dz
+    if (this.swapStillPos) { this.swapStillPos.x += dx; this.swapStillPos.z += dz }
     this.object.position.x += dx; this.object.position.z += dz
+    this.onShiftBy?.(dx, dz)
     ;(this.object as THREE.Object3D<VehicleObjectEvents>).dispatchEvent({ type: 'tileshift', dx, dz })
   }
 
@@ -867,10 +987,24 @@ export abstract class Vehicle implements System {
    * centre met the surface, lifted just clear, and loses only the part of its velocity
    * that points into the ground, so it carries on along the surface.
    */
+  /**
+   * The ground a body at height `y` stands on at (x, z): the terrain's `supportBelow` where it has
+   * one (a tunnel's floor under a roof, #705 trial), else `heightAt` exactly as before.
+   */
+  groundUnder(x: number, y: number, z: number): number {
+    const terrain = this.terrain
+    return terrain.supportBelow ? terrain.supportBelow(x, y, z) : terrain.heightAt(x, z)
+  }
+
   private guardGround(to: { x: number; y: number; z: number }, kinematic: boolean): boolean {
     const b = this.body
     if (!Vehicle.groundGuard || kinematic) return false
+    if (!Number.isFinite(to.x + to.y + to.z)) return false
     const from = this.currPos, terrain = this.terrain
+    // The ground is the one under where the step began (#705): in a tunnel, its floor; on a hill,
+    // the hill. A step that sinks into the hill is caught whatever lies under it.
+    const ref = from.y + 0.25
+    const groundAt = (x: number, z: number) => this.groundUnder(x, ref, z)
     // Past the tile and its collider margin there is no ground to stand on: leave falling
     // off an unwrapped world to the respawn in `localSafety`.
     const reach = terrain.size * 0.5 + GUARD_EDGE
@@ -882,14 +1016,14 @@ export abstract class Vehicle implements System {
     let slices = 1
     let hit = 0
     if (distSq <= GUARD_SLICE * GUARD_SLICE) {
-      if (to.y - terrain.heightAt(to.x, to.z) >= -GUARD_DEPTH) return false
+      if (to.y - groundAt(to.x, to.z) >= -GUARD_DEPTH) return false
       hit = 1
     } else {
       slices = Math.ceil(Math.sqrt(distSq) / GUARD_SLICE)
       const invSlices = 1 / slices
       for (let i = 1; i <= slices; i++) {
         const k = i * invSlices
-        if (from.y + dy * k - terrain.heightAt(from.x + dx * k, from.z + dz * k) < -GUARD_DEPTH) { hit = i; break }
+        if (from.y + dy * k - groundAt(from.x + dx * k, from.z + dz * k) < -GUARD_DEPTH) { hit = i; break }
       }
       if (!hit) return false
     }
@@ -897,12 +1031,12 @@ export abstract class Vehicle implements System {
     let lo = (hit - 1) / slices, hi = hit / slices
     for (let i = 0; i < 6; i++) {
       const mid = (lo + hi) * 0.5
-      if (from.y + dy * mid - terrain.heightAt(from.x + dx * mid, from.z + dz * mid) < 0) hi = mid
+      if (from.y + dy * mid - groundAt(from.x + dx * mid, from.z + dz * mid) < 0) hi = mid
       else lo = mid
     }
     const x = from.x + dx * lo, z = from.z + dz * lo
     const fv = this.forceScratch
-    fv.x = x; fv.y = terrain.heightAt(x, z) + GUARD_LIFT; fv.z = z
+    fv.x = x; fv.y = groundAt(x, z) + GUARD_LIFT; fv.z = z
     b.setTranslation(fv, true)
     const n = terrain.normalAt(x, z, this.guardNormal), v = b.linvel()
     const into = v.x * n.x + v.y * n.y + v.z * n.z
@@ -929,8 +1063,12 @@ export abstract class Vehicle implements System {
     this.currQuat.set(r.x, r.y, r.z, r.w)
     if (this.isLocal) this.sampleSwapRest(kinematic)
     if (this.zorb.active) {
-      const v = kinematic ? this.zorbVelocity.subVectors(this.currPos, this.prevPos).divideScalar(dt) : this.zorbVelocity.copy(this.state.linvel())
-      this.zorb.observe(v, this.zorb.centre(this.zorbCentre, this.currPos, this.currQuat), this.game.world.gravity, dt, this.terrain)
+      const validDt = Number.isFinite(dt) && dt > 0
+      const safeDt = validDt ? dt : FIXED_DT
+      const v = kinematic
+        ? (validDt ? this.zorbVelocity.subVectors(this.currPos, this.prevPos).divideScalar(dt) : this.zorbVelocity.set(0, 0, 0))
+        : this.zorbVelocity.copy(this.state.linvel())
+      this.zorb.observe(v, this.zorb.centre(this.zorbCentre, this.currPos, this.currQuat), this.game.world.gravity, safeDt, this.terrain)
       this.zorb.capSpin(kinematic)
     }
   }
@@ -964,14 +1102,48 @@ export abstract class Vehicle implements System {
   private readonly zorbVelocity = new THREE.Vector3()
   private readonly zorbCentre = new THREE.Vector3()
 
+  private resetLiquidState(coolHeat: boolean): void {
+    const l = this.liquidState
+    l.lavaDepth = 0
+    l.skipping = 0
+    l.entrySpeed = 0
+    l.wasImmersed = false
+    l.wingWasOpen = this.wingsOpen
+    l.fastWingContact = false
+    l.wingLaunchSpeed = 0
+    l.wingLiftAvailable = false
+    l.wingLiftSpeed = 0
+    l.wingLiftSurface = -Infinity
+    l.stuck = false
+    l.hullWet = 0
+    l.hull.wet.fill(0)
+    l.hull.mean = 0
+    l.hull.axle = 0
+    l.hull.liquid = ''
+    l.skimT = 0
+    l.wheelSpeed = 0
+    if (coolHeat) {
+      l.heat = 0
+      l.heatHeight = -100
+    }
+  }
+
   /** Park a cached player body without releasing its shaders or stepping its controller. */
   setParked(parked: boolean): void {
-    if (parked) this.surfaceResponse.reset()
+    if (parked) {
+      this.surfaceResponse.reset()
+      this.resetLiquidState(true)
+      this.landedThisStep = false
+      this.landingImpact = 0
+      this.flipReadyFor = 0
+      this.stuckSteps = 0
+      this.lastFlipTime = -Infinity
+    }
     this.throttleGesture.reset()
     this.body.setEnabled(!parked)
     if (parked) this.object.removeFromParent()
     else this.game.scene.add(this.object)
-    if (this.zorbShield) this.zorbShield.mesh.visible = !parked
+    if (parked && this.zorbShield) { releaseZorbShield(this.zorbShield); this.zorbShield = null }
   }
 
   /**
@@ -982,6 +1154,16 @@ export abstract class Vehicle implements System {
     const p = this.prevPos, c = this.currPos
     if (alpha === 1 || (p.x === c.x && p.y === c.y && p.z === c.z)) return out.copy(c)
     return out.lerpVectors(p, c, alpha)
+  }
+
+  /**
+   * The vehicle's orientation as `update` draws it at blend `alpha`, written into `out`: between its
+   * last two physics steps, as drawnCentre is for its position (CameraPath, issue 535 / 619).
+   */
+  drawnQuaternion(alpha: number, out: THREE.Quaternion): THREE.Quaternion {
+    const pq = this.prevQuat, cq = this.currQuat
+    if (alpha === 1 || (pq.x === cq.x && pq.y === cq.y && pq.z === cq.z && pq.w === cq.w)) return out.copy(cq)
+    return out.slerpQuaternions(pq, cq, alpha)
   }
 
   /** The cockpit's middle as `update` draws it at blend `alpha`: where the tag beam's tail sits. */
@@ -995,7 +1177,7 @@ export abstract class Vehicle implements System {
   }
   /**
    * The foremost point of the body in its own frame (-Z forward, +Y up): where the bumper winch is
-   * (issue 452, weapons/nose.ts). Each vehicle gives its own; this is the fallback for a small body.
+   * (issue 452, gear/nose.ts). Each vehicle gives its own; this is the fallback for a small body.
    */
   noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.30, -1.90) }
   /** The nose tip as `update` draws it at blend `alpha`: where the Energy Grapple's cord is tied for static anchors. */
@@ -1059,15 +1241,17 @@ export abstract class Vehicle implements System {
   }
 
   update(dt: number, alpha: number): void {
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    const safeAlpha = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1
     const p = this.prevPos, c = this.currPos
-    if (alpha === 1 || (p.x === c.x && p.y === c.y && p.z === c.z)) this.object.position.copy(c)
-    else this.object.position.lerpVectors(p, c, alpha)
+    if (safeAlpha === 1 || (p.x === c.x && p.y === c.y && p.z === c.z)) this.object.position.copy(c)
+    else this.object.position.lerpVectors(p, c, safeAlpha)
     const pq = this.prevQuat, cq = this.currQuat
-    if (alpha === 1 || (pq.x === cq.x && pq.y === cq.y && pq.z === cq.z && pq.w === cq.w)) this.object.quaternion.copy(cq)
-    else this.object.quaternion.slerpQuaternions(pq, cq, alpha)
-    if (vehicleWetBounce.value > 0 && dt > 0) {
+    if (safeAlpha === 1 || (pq.x === cq.x && pq.y === cq.y && pq.z === cq.z && pq.w === cq.w)) this.object.quaternion.copy(cq)
+    else this.object.quaternion.slerpQuaternions(pq, cq, safeAlpha)
+    if (vehicleWetBounce.value > 0 && safeDt > 0) {
       if (!this.zorbed) this.sampleWetFootprint(this.surfaceResponse)
-      this.surfaceResponse.finish(dt)
+      this.surfaceResponse.finish(safeDt)
     } else if (vehicleWetBounce.value === 0 && (this.surfaceResponse.wetness || this.surfaceResponse.groundGain)) {
       this.surfaceResponse.reset()
     }
@@ -1088,7 +1272,7 @@ export abstract class Vehicle implements System {
       this.liveColors.accent.set(this.energyTint())
       this.applyColors()
     }
-    this.updateZorbShield(dt,distance)
+    this.updateZorbShield(safeDt,distance)
   }
 
   /** Distance-cull shadow casting on remote/bot vehicles without touching authored non-casters. */
@@ -1114,11 +1298,11 @@ export abstract class Vehicle implements System {
   private updateZorbShield(dt:number,distance:number):void {
     if(!this.zorbShield){
       if(!this.zorb.active)return
-      this.zorbShield=new ZorbShield(this.game.scene)
+      this.zorbShield=acquireZorbShield(this.game.scene)
     }
     const cheap=levelNumber(graphicsLevel.value)===0||(!this.isLocal&&distance>ZORB_CHEAP_DISTANCE)
     if(!this.zorbShield.update(dt,this.zorb,this.object,this.energyTint(),cheap)){
-      this.zorbShield.dispose();this.zorbShield=null
+      releaseZorbShield(this.zorbShield);this.zorbShield=null
     }
   }
 
@@ -1138,7 +1322,7 @@ export abstract class Vehicle implements System {
 
   heightAboveSurface(): number {
     const p = this.currPos
-    let surface = this.terrain.heightAt(p.x, p.z)
+    let surface = this.groundUnder(p.x, p.y, p.z)
     // The hovercraft's cushion and a zorb ball ride on liquid; everything else sinks to the bed.
     if ((this.kind === 'hovercraft' || this.zorb.active) && (!this.terrain.liquidKindAt || this.terrain.liquidKindAt(p.x, p.z))) {
       surface = Math.max(surface, this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity)
@@ -1168,29 +1352,35 @@ export abstract class Vehicle implements System {
     this.throttleGesture.reset()
     Object.assign(this.input, emptyInput())
     this.zorb.remove()
-    this.zorbShield?.dispose()
-    this.zorbShield = null
-    const l = this.liquidState
-    l.heat = 0; l.stuck = false; l.lavaDepth = 0; l.entrySpeed = 0; l.hullWet = 0
+    if (this.zorbShield) { releaseZorbShield(this.zorbShield); this.zorbShield = null }
+    this.resetLiquidState(true)
+    this.landedThisStep = false
+    this.landingImpact = 0
+    this.flipReadyFor = 0
     this.stuckSteps = 0
     this.lastFlipTime = -Infinity
   }
 
   /** Teleport, clearing motion and interpolation history. */
   teleport(position: THREE.Vector3, heading = 0): void {
+    if (!Number.isFinite(position.x + position.y + position.z)) return
     this.throttleGesture.reset()
     this.lastFlipTime = -Infinity
-    this.liquidState.wingLiftSurface=-Infinity
-    this.liquidState.wingLiftSpeed=0
-    this.liquidState.wingLiftAvailable=false
-    this.liquidState.wasImmersed=false
-    this.liquidState.wingWasOpen=this.wingsOpen
-    this.liquidState.fastWingContact=false
-    this.liquidState.wingLaunchSpeed=0
-    tmpQuat.setFromAxisAngle(UP_AXIS, heading)
+    this.landedThisStep = false
+    this.landingImpact = 0
+    this.flipReadyFor = 0
+    this.stuckSteps = 0
+    this.resetLiquidState(false)
+    tmpQuat.setFromAxisAngle(UP_AXIS, Number.isFinite(heading) ? heading : 0)
     this.snapPose(position, tmpQuat)
     this.body.setLinvel(ZERO_VEC, true)
     this.body.setAngvel(ZERO_VEC, true)
+    this.zorb.syncVelocity(this.zorbVelocity.set(0, 0, 0))
+  }
+
+  /** Minimum height of the vehicle centre above ground on flat surfaces (m). */
+  get bottomOffset(): number {
+    return this.zorb.active ? Math.max(0.9, this.zorb.radius + 0.1) : 0.9
   }
 
   /** Set the exact body and interpolation pose without changing its motion. */
@@ -1202,6 +1392,52 @@ export abstract class Vehicle implements System {
     this.prevPos.copy(position)
     this.currQuat.copy(rotation)
     this.prevQuat.copy(rotation)
+  }
+
+  /** Monotonic count incremented on each portal transit (`teleportPose`), used by Bungee to snap tethers cleanly. */
+  teleportSeq = 0
+
+  /**
+   * Momentum-preserving portal transit (#37): moves the body, resets the previous-step ground
+   * sweep anchor (`currPos`/`prevPos`) so short portals never trigger false underground rescue,
+   * clamps cleanly above local terrain height + `bottomOffset`, and applies transformed velocity.
+   */
+  teleportPose(
+    position: THREE.Vector3,
+    rotation: THREE.Quaternion,
+    linvel: THREE.Vector3,
+    angvel: THREE.Vector3,
+  ): void {
+    if (!Number.isFinite(position.x + position.y + position.z)) return
+    const qLenSq = rotation.x * rotation.x + rotation.y * rotation.y + rotation.z * rotation.z + rotation.w * rotation.w
+    const safeRot = Number.isFinite(qLenSq) && qLenSq > 1e-8 ? tmpQuat.copy(rotation).normalize() : tmpQuat.copy(this.currQuat)
+    const safePos = position.clone()
+    const half = this.terrain.size * 0.5
+    const wraps = (this.terrain.wrapSize ?? 0) > 0
+    if (wraps || (Math.abs(safePos.x) < half && Math.abs(safePos.z) < half)) {
+      // Honour #705 real-cut cavern floors & stacked crossings via groundUnder (supportBelow)
+      // so transiting into an underground cavern never snaps the vehicle onto the hill roof.
+      const ground = this.groundUnder(safePos.x, safePos.y + 1.5, safePos.z)
+      if (Number.isFinite(ground)) safePos.y = Math.max(safePos.y, ground + this.bottomOffset)
+    }
+    const safeLin = this.zorbVelocity.set(
+      Number.isFinite(linvel.x) ? linvel.x : 0,
+      Number.isFinite(linvel.y) ? linvel.y : 0,
+      Number.isFinite(linvel.z) ? linvel.z : 0,
+    )
+    const safeAngX = Number.isFinite(angvel.x) ? angvel.x : 0
+    const safeAngY = Number.isFinite(angvel.y) ? angvel.y : 0
+    const safeAngZ = Number.isFinite(angvel.z) ? angvel.z : 0
+    this.landedThisStep = false
+    this.landingImpact = 0
+    this.snapPose(safePos, safeRot)
+    this.object.position.copy(safePos)
+    this.object.quaternion.copy(safeRot)
+    this.body.setLinvel({ x: safeLin.x, y: safeLin.y, z: safeLin.z }, true)
+    this.body.setAngvel({ x: safeAngX, y: safeAngY, z: safeAngZ }, true)
+    this.zorb.syncVelocity(safeLin)
+    this.onTeleportPose?.(safeLin)
+    this.teleportSeq++
   }
 
   getState(): VehicleState {
@@ -1228,9 +1464,10 @@ export abstract class Vehicle implements System {
    */
   detach(): void {
     if (this.detached) return
+    clearMushroomTrip(this.body.handle)
+    this.sanctuaryPainted = false
     clearCockpit(this.body.handle)
-    this.zorbShield?.dispose()
-    this.zorbShield = null
+    if (this.zorbShield) { releaseZorbShield(this.zorbShield); this.zorbShield = null }
     this.zorb.remove()
     this.game.world.removeRigidBody(this.body)
     activeVehicles.delete(this)
@@ -1239,13 +1476,15 @@ export abstract class Vehicle implements System {
 
   dispose(): void {
     activeVehicles.delete(this)
+    clearMushroomTrip(this.body.handle)
+    this.sanctuaryPainted = false
     clearCockpit(this.body.handle)
-    this.zorbShield?.dispose()
-    this.zorbShield = null
+    if (this.zorbShield) { releaseZorbShield(this.zorbShield); this.zorbShield = null }
     this.zorb.remove()
     this.visualDetails.clear()
     this.visualDetailList.length = 0
     this.game.scene.remove(this.object)
+    retire(this.object)
     if (!this.detached) this.game.world.removeRigidBody(this.body)
     this.detached = true
   }

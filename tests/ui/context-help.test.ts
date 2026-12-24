@@ -22,6 +22,13 @@ describe('contextual help', () => {
       expect(ids(state)).toEqual(['vehicles'])
     }
   })
+  it('suppresses Switch vehicle while the Grapple cord is attached so V has one meaning (#735)', () => {
+    for (const touch of [false, true]) {
+      expect(ids({ kind: 'buggy', touch, nearPad: true, grappleAttached: false })).toEqual(['vehicles'])
+      expect(ids({ kind: 'buggy', touch, nearPad: true, grappleAttached: true })).toEqual([])
+      expect(ids({ kind: 'buggy', touch, nearPad: true, grappleAttached: true, locked: true })).toEqual(['unlock'])
+    }
+  })
   it.each([[false, false], [true, false], [true, true]])('names the next mode and flight controls for touch=%s intro=%s', (touch, jetIntro) => {
     const state = { ...base, touch, jetIntro, locked: !touch }
     const hover = helpEntries(state)
@@ -36,7 +43,7 @@ describe('contextual help', () => {
     expect(ids({ ...all, locked: true })).toEqual(['jet.throttle', 'jet.mode', 'liftoff', 'zorb', 'flip', 'unlock'])
     // Free, the column's own Flip row offers it; the keys come first.
     expect(ids(all)).toEqual(['jet.0', 'jet.1', 'jet.2', 'jet.3', 'liftoff', 'zorb'])
-    expect(helpEntries({ ...base, kind: 'buggy', sunk: 'zorb', locked: true })[0]).toMatchObject({ caps: ['X'], kind: 'prompt', action: 'zorb' })
+    expect(helpEntries({ ...base, kind: 'buggy', sunk: 'zorb', locked: true })[0]).toMatchObject({ caps: ['Z'], kind: 'prompt', action: 'zorb' })
     expect(helpEntries({ ...base, kind: 'buggy', sunk: 'wings', locked: true })[0].caps).toEqual(['Space'])
   })
   it('names thumb buttons on touch, from the first takeoff onward', () => {

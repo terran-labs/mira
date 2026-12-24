@@ -1,0 +1,840 @@
+/**
+ * Biome-agnostic spherical instanced 3D outcropping engine (#762).
+ *
+ * Any biome supplies an `OutcropRecipe` (archetype geometry builders, shared material/PBR
+ * pack binding, deterministic planet-wide placement) while this core engine owns:
+ *   - Lazy per-recipe geometry/material lifecycle (zero GPU/network work on non-matching
+ *     biomes or in the lobby).
+ *   - Full-planet wrapping (`nearestImage`) across the `[-size/2, size/2)` toroidal sphere.
+ *   - Zero-allocation spherical horizon culling (`overHorizon`) and curve-drop padded
+ *     frustum compaction (`mesh.count = visibleCount`), keeping strictly <= 4 draw calls,
+ *     1 mobile WebGPU pipeline (`leanFog = 'fx'`, uniform shadow flags), and bounded
+ *     triangles even with 150-180 planet-wide outcroppings.
+ *   - Streamed Rapier triangle mesh colliders strictly for ground-level `solid` outcroppings
+ *     and bot/Daydream obstacle entries (`obstacles()` -> `SolidObstacleGrid`).
+ */
+import * as THREE from 'three/webgpu'
+import RAPIER from '@dimforge/rapier3d-compat'
+import type { System } from '../../core/Game'
+import { effectiveFarObjectCap } from '../../core/captureLimits'
+import { resolvedQualityProfile } from '../../core/quality'
+import { retire } from '../../core/retire'
+import { nearestImage } from '../../../shared/wrap'
+import { horizonState, markStaticCurveTree, overHorizon } from '../curve'
+import { freezeMatrix } from '../staticMatrix'
+import type { TerrainStaticObstacle } from '../Terrain'
+import type { TerrainData } from './generate'
+import {
+  createHeroCliffMaterial, ensureHeroCliffKitLoaded, getLoadedHeroCliffKit,
+  onHeroCliffKitReady, registerHeroCliffRenderer,
+  type HeroCliffKitId, type HeroCliffMaterialBundle, type LoadedHeroCliffKit,
+} from './heroCliffKit'
+import type { HeightSampler } from './sampler'
+import { composeBands } from './alpineCliffs/bands'
+import { buildButtress } from './alpineCliffs/buttress'
+import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
+import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
+import { plantTalus } from './graniteBoulders/talus'
+import { CliffView } from './alpineCliffs/lod'
+import { createGranite } from './alpineCliffs/granite'
+
+export type OutcropArchetype = 0 | 1 | 2 | 3
+export const OUTCROP_ARCHETYPES = 4
+
+export interface TerrainOutcropping {
+  x: number
+  y: number
+  z: number
+  sx: number
+  sy: number
+  sz: number
+  yaw: number
+  pitch: number
+  roll: number
+  radius: number
+  archetype: OutcropArchetype
+  solid: boolean
+  footMinY: number
+  footMaxY: number
+  skirtBottomY: number
+  /** World height correction for the dip of an instanced granite shelf. */
+  dipCorrection?: number
+  /** Contact table offset and the fallback ground plane for this site. */
+  ground?: THREE.Vector4
+  /** Highest world Y of the outcrop crown, used for conservative spherical horizon culling. */
+  topY: number
+}
+
+export interface OutcropMaterialBundle {
+  material: THREE.MeshStandardNodeMaterial
+  /** Optional hook called on rebuild to refresh biome uniforms (e.g., snowLine, zoneTop). */
+  syncTerrain?(data: TerrainData): void
+  bakeContacts?(sampler: HeightSampler, items: TerrainOutcropping[], shell: THREE.BufferGeometry): void
+  /** Optional hook for binding a biome KTX2 PBR texture array. */
+  setPbrRockArray?(tex: THREE.Texture | null): void
+}
+
+export interface OutcropRecipe {
+  readonly id: string
+  readonly groupName: string
+  readonly meshPrefix: string
+  /** Optional lazy-loaded biome Hero Cliff Kit ID applied to sheer cliff archetypes (0 & 1). */
+  readonly heroCliffKitId?: HeroCliffKitId
+  matches(data: TerrainData): boolean
+  plant(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[]
+  buildGeometry(archetype: OutcropArchetype, mobile: boolean): THREE.BufferGeometry
+  createMaterial(): OutcropMaterialBundle
+}
+
+export interface OutcropStats {
+  total: number
+  visible: number
+  byArchetype: [number, number, number, number]
+  visibleByArchetype: [number, number, number, number]
+  solid: number
+  drawCalls: number
+  triangles: number
+  visibleTriangles: number
+  heroKitActive: boolean
+}
+
+const STREAM_ACTIVATE_R = 190
+const STREAM_PRUNE_R = 240
+const STREAM_STEP = 8
+const MOVER_ACTIVATE_R = 100
+const MOVER_PRUNE_R = 135
+const MOVER_POLL_TICKS = 15
+
+/** Close shadow-caster frustum bypass radius on desktop so side shadows never pop in/out. */
+const DESKTOP_SHADOW_KEEP_SQ = 220 * 220
+/** Default maximum horizontal draw distance (metres) when curved horizon does not clip sooner. */
+const DEFAULT_DRAW_DISTANCE = 1350
+/** Camera movement threshold (m) before re-compacting visible instances. */
+const CULL_MOVE_STEP = 6
+/** Camera forward-dot threshold (~5 deg turn) before re-compacting visible instances. */
+const CULL_TURN_DOT = 0.996
+
+/** Mobile visible triangle budget cap so high-detail LOD1 cliff walls stay strictly within Phone Medium budgets. */
+const MOBILE_VISIBLE_TRI_BUDGET = 13_800
+
+interface SolidOutcropSpec {
+  x: number
+  y: number
+  z: number
+  item: TerrainOutcropping | GraniteInstance
+  geometry: THREE.BufferGeometry
+  collider: RAPIER.Collider | null
+  wx: number
+  wz: number
+}
+
+interface RecipeAssets {
+  geometries: [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry]
+  matBundle: OutcropMaterialBundle
+}
+
+interface MobilePick {
+  index: number
+  batch: ArchetypeBatch
+  distance: number
+  selected: boolean
+}
+
+interface ArchetypeBatch {
+  archetype: OutcropArchetype
+  mesh: THREE.InstancedMesh
+  items: TerrainOutcropping[]
+  triPerInst: number
+  picks: MobilePick[]
+}
+
+const usesButtresses = (recipe: OutcropRecipe) => recipe.id === 'alpine-granite'
+
+export class TerrainOutcroppings implements System {
+  readonly group = new THREE.Group()
+  private readonly recipeAssets = new Map<string, RecipeAssets>()
+  private readonly heroMatCache = new Map<string, { tex: THREE.Texture; bundle: HeroCliffMaterialBundle }>()
+  private readonly stopHeroReady: () => void
+  private activeRecipe: OutcropRecipe | null = null
+  private batches: ArchetypeBatch[] = []
+  private readonly candidates: MobilePick[] = []
+  private talus?: ShoreBoulders
+  private cliffView: CliffView | null = null
+  private solidSpecs: SolidOutcropSpec[] = []
+  private solidObstaclesList: TerrainStaticObstacle[] = []
+  private size = 0
+  private drawDistance = DEFAULT_DRAW_DISTANCE
+  private lastCamX = NaN
+  private lastCamY = NaN
+  private lastCamZ = NaN
+  private lastFwdX = NaN
+  private lastFwdY = NaN
+  private lastFwdZ = NaN
+  private lastInvR = NaN
+  private lastEyeAngle = NaN
+  private lastProjectionX = NaN
+  private lastProjectionY = NaN
+  private cullDirty = true
+  private syncX = NaN
+  private syncZ = NaN
+  private moverSyncTick = 0
+  private lastMoverCount = 0
+  private moverCoords = new Float64Array(0)
+  private readonly syncPos = { x: 0, y: 0, z: 0 }
+  private readonly matScratch = new THREE.Matrix4()
+  private readonly quatScratch = new THREE.Quaternion()
+  private readonly eulerScratch = new THREE.Euler()
+  private readonly posScratch = new THREE.Vector3()
+  private readonly scaleScratch = new THREE.Vector3()
+  private readonly fwdScratch = new THREE.Vector3()
+  private readonly frustum = new THREE.Frustum()
+  private readonly projScreen = new THREE.Matrix4()
+  private readonly box = new THREE.Box3()
+  private lastActive = false
+  stats: OutcropStats = emptyStats()
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly world: RAPIER.World,
+    private readonly sampler: HeightSampler,
+    private readonly camera: THREE.Camera,
+    private readonly recipes: readonly OutcropRecipe[],
+    private readonly streamColliders = false,
+    renderer?: THREE.WebGPURenderer,
+  ) {
+    if (renderer) registerHeroCliffRenderer(renderer)
+    this.stopHeroReady = onHeroCliffKitReady((kitId, kit) => {
+      if (this.activeRecipe?.heroCliffKitId === kitId && !usesButtresses(this.activeRecipe) && this.batches.length > 0) {
+        this.applyHeroCliffKit(kit)
+      }
+    })
+    this.group.name = 'terrain-outcroppings'
+    freezeMatrix(this.group)
+    this.scene.add(this.group)
+    this.rebuild()
+  }
+
+  get active(): boolean {
+    return this.lastActive
+  }
+
+  get material(): THREE.MeshStandardNodeMaterial | null {
+    const recipe = this.activeRecipe ?? this.recipes[0]
+    return recipe ? this.ensureRecipeAssets(recipe).matBundle.material : null
+  }
+
+  /** Forward optional biome PBR array hook to the active (or first registered) recipe material. */
+  setPbrRockArray(tex: THREE.Texture | null): void {
+    const recipe = this.activeRecipe ?? this.recipes[0]
+    if (!recipe) return
+    this.ensureRecipeAssets(recipe).matBundle.setPbrRockArray?.(tex)
+  }
+
+  obstacles(): readonly TerrainStaticObstacle[] {
+    return this.solidObstaclesList
+  }
+
+  setDrawDistance(distance: number): void {
+    const next = Math.max(260, effectiveFarObjectCap(DEFAULT_DRAW_DISTANCE, distance))
+    if (next !== this.drawDistance) {
+      this.drawDistance = next
+      this.cullDirty = true
+    }
+  }
+
+  private ensureRecipeAssets(recipe: OutcropRecipe): RecipeAssets {
+    const mobile = resolvedQualityProfile() === 'mobile'
+    const key = usesButtresses(recipe) && mobile ? recipe.id + ':mobile' : recipe.id
+    let assets = this.recipeAssets.get(key)
+    if (!assets) {
+      assets = usesButtresses(recipe) ? {
+        geometries: [buildButtress(0), buildButtress(1), buildButtress(2), buildButtress(3)],
+        matBundle: createGranite(mobile),
+      } : {
+        geometries: [
+          recipe.buildGeometry(0, mobile),
+          recipe.buildGeometry(1, mobile),
+          recipe.buildGeometry(2, mobile),
+          recipe.buildGeometry(3, mobile),
+        ],
+        matBundle: recipe.createMaterial(),
+      }
+      this.recipeAssets.set(key, assets)
+    }
+    return assets
+  }
+
+  rebuild(): void {
+    this.clear()
+    const data = this.sampler.data
+    this.size = data.size
+    const recipe = this.recipes.find(r => r.matches(data)) ?? null
+    this.activeRecipe = recipe
+    if (!recipe) return
+
+    const anchors = recipe.plant(data, this.sampler)
+    const procedural = usesButtresses(recipe)
+    const items = procedural ? composeBands(this.sampler, anchors) : anchors
+    this.lastActive = items.length > 0
+    if (!items.length) return
+
+    this.group.name = recipe.groupName
+    const { geometries, matBundle } = this.ensureRecipeAssets(recipe)
+    matBundle.syncTerrain?.(data)
+    matBundle.bakeContacts?.(this.sampler, items, geometries[0])
+    if (procedural) this.cliffView = new CliffView()
+
+    const buckets: [TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[]] = [[], [], [], []]
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i]
+      buckets[it.archetype].push(it)
+      if (it.solid) {
+        this.addSolidCollider(it, procedural ? geometries[0] : geometries[it.archetype])
+        const obsRadius = it.archetype <= 1
+          ? Math.max(2.5, Math.min(it.sx, it.sz) * 0.56)
+          : it.radius * 0.88 + 0.6
+        this.solidObstaclesList.push({ x: it.x, z: it.z, radius: obsRadius, topY: it.topY })
+      }
+    }
+
+    if (procedural) {
+      const debris = plantTalus(data, this.sampler, items)
+      if (debris.length) {
+        this.talus ??= new ShoreBoulders(this.scene)
+        this.talus.group.name = 'granite-talus'
+        this.talus.rebuild(debris, data.size, this.sampler)
+        for (const stone of debris) {
+          if (!stone.solid) continue
+          this.addSolidCollider(stone, this.talus.colliderShape(stone.form))
+          this.solidObstaclesList.push({ x: stone.x, z: stone.z, radius: stone.radius, topY: stone.y + stone.sy })
+        }
+      }
+    }
+
+    const mobile = resolvedQualityProfile() === 'mobile'
+    let totalTris = 0
+    for (let arch = 0; arch < OUTCROP_ARCHETYPES; arch++) {
+      const list = buckets[arch]
+      if (!list.length && !procedural) continue
+      const geo = geometries[arch]
+      // Alpine retains the source buckets for diagnostics, but any visible
+      // site may be compacted into any of the four distance batches.
+      const mesh = new THREE.InstancedMesh(geo, matBundle.material, procedural ? items.length : list.length)
+      mesh.name = `${recipe.meshPrefix}-${arch}`
+      // Uniform shadow flags across all archetypes: strictly 1 WebGPU pipeline on mobile.
+      mesh.receiveShadow = true
+      mesh.castShadow = !mobile
+      for (let i = 0; !procedural && i < list.length; i++) {
+        const it = list[i]
+        this.writeInstanceMatrix(mesh, i, it, it.x, it.z)
+      }
+      mesh.count = procedural ? 0 : list.length
+      mesh.instanceMatrix.needsUpdate = true
+      // Compaction moves instances across the planet seam. The original aggregate
+      // sphere is stale there. update() already culls each wrapped placement.
+      mesh.frustumCulled = false
+      freezeMatrix(mesh)
+      this.group.add(mesh)
+      const triPerInst = Math.round((geo.index ? geo.index.count : geo.getAttribute('position').count) / 3)
+      totalTris += (procedural ? geometries[0].index!.count / 3 : triPerInst) * list.length
+      const batch: ArchetypeBatch = { archetype: arch as OutcropArchetype, mesh, items: list, triPerInst, picks: [] }
+      this.batches.push(batch)
+      for (let index = 0; index < list.length; index++) {
+        batch.picks.push({ index, batch, distance: 0, selected: false })
+      }
+    }
+
+    const byArchetype: [number, number, number, number] = [
+      buckets[0].length, buckets[1].length, buckets[2].length, buckets[3].length,
+    ]
+    this.stats = {
+      total: items.length,
+      visible: items.length,
+      byArchetype,
+      visibleByArchetype: [...byArchetype] as [number, number, number, number],
+      solid: this.solidSpecs.length,
+      drawCalls: this.batches.length,
+      triangles: totalTris,
+      visibleTriangles: totalTris,
+      heroKitActive: false,
+    }
+    this.cullDirty = true
+    markStaticCurveTree(this.group)
+    if (procedural) this.refreshVisibility()
+
+    // Other recipes can still opt into the legacy kit. A late decode must never
+    // replace a procedural surface after its matching collider has been created.
+    if (!procedural && recipe.heroCliffKitId) {
+      const loaded = getLoadedHeroCliffKit(recipe.heroCliffKitId)
+      if (loaded) this.applyHeroCliffKit(loaded)
+      else void ensureHeroCliffKitLoaded(recipe.heroCliffKitId)
+    }
+  }
+
+  /**
+   * Swap sheer-cliff archetypes (0 = Hero Face, 1 = Hero Wing) to the lazily loaded biome Hero
+   * Cliff Kit while keeping hillside archetypes (2 & 3) on Path A procedural geometry. Replaces
+   * the two InstancedMesh objects cleanly so WebGPU builds fresh attribute layouts with zero
+   * stale bindings.
+   */
+  applyHeroCliffKit(kit: LoadedHeroCliffKit): void {
+    const recipe = this.activeRecipe
+    if (!recipe || recipe.heroCliffKitId !== kit.id || !this.batches.length) return
+    this.cliffView = null
+
+    let cached = this.heroMatCache.get(kit.id)
+    if (!cached || cached.tex !== kit.mapsTexture) {
+      cached?.bundle.dispose()
+      cached = { tex: kit.mapsTexture, bundle: createHeroCliffMaterial(kit.id, kit.mapsTexture) }
+      this.heroMatCache.set(kit.id, cached)
+    }
+    cached.bundle.syncTerrain(this.sampler.data)
+
+    const mobile = resolvedQualityProfile() === 'mobile'
+    let totalTris = 0
+    for (let i = 0; i < this.batches.length; i++) {
+      const batch = this.batches[i]
+      if (batch.archetype === 0 || batch.archetype === 1) {
+        const nextGeo = batch.archetype === 0 ? kit.faceGeo : kit.wingGeo
+        const nextTris = batch.archetype === 0 ? kit.faceTris : kit.wingTris
+        const oldMesh = batch.mesh
+        const nextMesh = new THREE.InstancedMesh(nextGeo, cached.bundle.material, batch.items.length)
+        nextMesh.name = `${recipe.meshPrefix}-hero-${batch.archetype}`
+        nextMesh.userData.cliffMapLayer = batch.archetype === 0 ? 0 : 1
+        nextMesh.receiveShadow = true
+        nextMesh.castShadow = !mobile
+        for (let k = 0; k < batch.items.length; k++) {
+          const it = batch.items[k]
+          this.writeInstanceMatrix(nextMesh, k, it, it.x, it.z)
+        }
+        nextMesh.count = batch.items.length
+        nextMesh.instanceMatrix.needsUpdate = true
+        nextMesh.frustumCulled = false
+        freezeMatrix(nextMesh)
+        this.group.remove(oldMesh)
+        oldMesh.dispose()
+        retire(oldMesh)
+        this.group.add(nextMesh)
+        batch.mesh = nextMesh
+        batch.triPerInst = nextTris
+      }
+      // An explicit kit swap also pins the remaining shells to their own
+      // batch geometry instead of the normal distance-based detail tiers.
+      for (const s of this.solidSpecs) {
+        if (!('archetype' in s.item) || s.item.archetype !== batch.archetype) continue
+        s.geometry = batch.mesh.geometry
+        if (s.collider) s.collider.setShape(graniteCollider(graniteSurface(s.geometry, s.item)).shape)
+      }
+      totalTris += batch.triPerInst * batch.items.length
+    }
+    this.stats.triangles = totalTris
+    this.stats.heroKitActive = true
+    this.cullDirty = true
+    markStaticCurveTree(this.group)
+  }
+
+  private writeInstanceMatrix(mesh: THREE.InstancedMesh, i: number, it: TerrainOutcropping, wx: number, wz: number, morph = 0): void {
+    this.eulerScratch.set(it.pitch, it.yaw, it.roll, 'YXZ')
+    this.quatScratch.setFromEuler(this.eulerScratch)
+    this.matScratch.compose(
+      this.posScratch.set(wx, it.y, wz),
+      this.quatScratch,
+      this.scaleScratch.set(it.sx, it.sy, it.sz),
+    )
+    mesh.setMatrixAt(i, this.matScratch)
+    const tile = mesh.geometry.getAttribute('cliffTile')
+    if (tile) {
+      // The cliff shells are upright. Rotate and scale local morph offsets
+      // with the same yaw as the instance, independently of tile translation.
+      const m = this.matScratch.elements
+      tile.setXYZ(i, wx - it.x, wz - it.z, it.sy * morph)
+      const ground = it.ground!
+      mesh.geometry.getAttribute('cliffGround').setXYZW(i, ground.x, ground.y, ground.z, ground.w)
+      const dip = it.dipCorrection ?? 0
+      mesh.geometry.getAttribute('cliffDip').setXY(i, dip, dip * morph)
+      mesh.geometry.getAttribute('cliffMorph').setXYZW(i, m[0] * morph, m[8] * morph, m[2] * morph, m[10] * morph)
+    }
+  }
+
+  private makeColliderDesc(s: SolidOutcropSpec, tx: number, tz: number): RAPIER.ColliderDesc {
+    const it = s.item
+    this.eulerScratch.set(it.pitch, it.yaw, it.roll, 'YXZ')
+    return graniteCollider(graniteSurface(s.geometry, it))
+      .setRotation(this.quatScratch.setFromEuler(this.eulerScratch))
+      .setTranslation(tx, it.y, tz).setFriction(0.85).setRestitution(0.12)
+  }
+
+  private addSolidCollider(it: TerrainOutcropping | GraniteInstance, geometry: THREE.BufferGeometry): void {
+    const spec: SolidOutcropSpec = {
+      x: it.x, y: it.y, z: it.z, item: it, geometry,
+      collider: null, wx: NaN, wz: NaN,
+    }
+    if (this.streamColliders) {
+      this.solidSpecs.push(spec)
+      return
+    }
+    spec.collider = this.world.createCollider(this.makeColliderDesc(spec, it.x, it.z))
+    spec.wx = it.x
+    spec.wz = it.z
+    this.solidSpecs.push(spec)
+  }
+
+  syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+    if (!this.solidSpecs.length || !Number.isFinite(px + pz)) return
+    const size = this.size
+    const pos = this.syncPos
+
+    if (!this.streamColliders) {
+      if (Math.abs(px - this.syncX) < STREAM_STEP && Math.abs(pz - this.syncZ) < STREAM_STEP) return
+      this.syncX = px
+      this.syncZ = pz
+      for (let i = 0; i < this.solidSpecs.length; i++) {
+        const s = this.solidSpecs[i]
+        const wx = nearestImage(s.x, px, size)
+        const wz = nearestImage(s.z, pz, size)
+        if (wx === s.wx && wz === s.wz) continue
+        s.wx = wx
+        s.wz = wz
+        if (s.collider && s.collider.isValid()) {
+          pos.x = wx; pos.y = s.y; pos.z = wz
+          s.collider.setTranslation(pos)
+        }
+      }
+      return
+    }
+
+    const moved = !(Math.abs(px - this.syncX) < STREAM_STEP && Math.abs(pz - this.syncZ) < STREAM_STEP)
+    const moverCount = movers?.length ?? 0
+    if (!moved) {
+      if (moverCount === 0) {
+        if (this.lastMoverCount === 0) return
+        this.lastMoverCount = 0
+        this.moverSyncTick = 0
+      } else if (moverCount === this.lastMoverCount) {
+        if (++this.moverSyncTick < MOVER_POLL_TICKS) return
+        this.moverSyncTick = 0
+      } else {
+        this.lastMoverCount = moverCount
+        this.moverSyncTick = 0
+      }
+    } else {
+      this.syncX = px
+      this.syncZ = pz
+      this.moverSyncTick = 0
+      this.lastMoverCount = moverCount
+    }
+
+    let activeMovers = 0
+    if (movers && moverCount > 0) {
+      if (this.moverCoords.length < moverCount * 2) this.moverCoords = new Float64Array(moverCount * 2)
+      for (let i = 0; i < moverCount; i++) {
+        const m = movers[i]
+        if (!m.isValid()) continue
+        const t = m.translation()
+        this.moverCoords[activeMovers * 2] = t.x
+        this.moverCoords[activeMovers * 2 + 1] = t.z
+        activeMovers++
+      }
+    }
+
+    const actSq = STREAM_ACTIVATE_R * STREAM_ACTIVATE_R
+    const pruneSq = STREAM_PRUNE_R * STREAM_PRUNE_R
+    const mActSq = MOVER_ACTIVATE_R * MOVER_ACTIVATE_R
+    const mPruneSq = MOVER_PRUNE_R * MOVER_PRUNE_R
+
+    for (let i = 0; i < this.solidSpecs.length; i++) {
+      const s = this.solidSpecs[i]
+      const wx = nearestImage(s.x, px, size)
+      const wz = nearestImage(s.z, pz, size)
+      const pd2 = (wx - px) * (wx - px) + (wz - pz) * (wz - pz)
+      let tx = wx, tz = wz, keep = false
+
+      if (s.collider !== null) {
+        if (pd2 <= pruneSq) keep = true
+        else if (activeMovers > 0) {
+          for (let j = 0; j < activeMovers; j++) {
+            const mx = this.moverCoords[j * 2], mz = this.moverCoords[j * 2 + 1]
+            const mwx = nearestImage(s.x, mx, size), mwz = nearestImage(s.z, mz, size)
+            if ((mwx - mx) * (mwx - mx) + (mwz - mz) * (mwz - mz) <= mPruneSq) {
+              tx = mwx; tz = mwz; keep = true; break
+            }
+          }
+        }
+        if (!keep) {
+          if (s.collider.isValid()) this.world.removeCollider(s.collider, true)
+          s.collider = null; s.wx = NaN; s.wz = NaN
+        } else if (tx !== s.wx || tz !== s.wz) {
+          s.wx = tx; s.wz = tz
+          if (s.collider.isValid()) {
+            pos.x = tx; pos.y = s.y; pos.z = tz
+            s.collider.setTranslation(pos)
+          }
+        }
+      } else {
+        if (pd2 <= actSq) keep = true
+        else if (activeMovers > 0) {
+          for (let j = 0; j < activeMovers; j++) {
+            const mx = this.moverCoords[j * 2], mz = this.moverCoords[j * 2 + 1]
+            const mwx = nearestImage(s.x, mx, size), mwz = nearestImage(s.z, mz, size)
+            if ((mwx - mx) * (mwx - mx) + (mwz - mz) * (mwz - mz) <= mActSq) {
+              tx = mwx; tz = mwz; keep = true; break
+            }
+          }
+        }
+        if (keep) {
+          s.collider = this.world.createCollider(this.makeColliderDesc(s, tx, tz))
+          s.wx = tx; s.wz = tz
+        }
+      }
+    }
+  }
+
+  /** Force an immediate spherical horizon + frustum compaction on the next or current frame. */
+  refreshVisibility(): void {
+    this.cullDirty = true
+    this.update()
+  }
+
+  /**
+   * Spherical horizon + curve-drop frustum compaction: wraps each planet-wide outcropping to its
+   * nearest tile image, culls everything over the curved horizon or outside the padded view
+   * frustum, compacts visible matrices into slots 0..visibleCount-1, and updates `mesh.count`.
+   * Zero per-frame heap allocations; keeps <= 4 draw calls.
+   */
+  update(): void {
+    if (!this.batches.length || this.size <= 0) return
+    const cam = this.camera
+    const camX = cam.position.x
+    const camY = cam.position.y
+    const camZ = cam.position.z
+    this.talus?.update(camX, camZ)
+    const hs = horizonState()
+
+    cam.getWorldDirection(this.fwdScratch)
+    const fx = this.fwdScratch.x
+    const fy = this.fwdScratch.y
+    const fz = this.fwdScratch.z
+
+    const movedSq = (camX - this.lastCamX) ** 2 + (camY - this.lastCamY) ** 2 + (camZ - this.lastCamZ) ** 2
+    const turnDot = fx * this.lastFwdX + fy * this.lastFwdY + fz * this.lastFwdZ
+    const horizonChanged = hs.invR !== this.lastInvR || Math.abs(hs.eyeAngleMargin - this.lastEyeAngle) > 0.004
+    const projection = cam.projectionMatrix.elements
+    const resized = projection[0] !== this.lastProjectionX || projection[5] !== this.lastProjectionY
+    const cliffs = this.cliffView
+    const step = cliffs ? 0.35 : CULL_MOVE_STEP
+    if (!this.cullDirty && !resized && !horizonChanged && movedSq < step * step && turnDot >= CULL_TURN_DOT) {
+      return
+    }
+
+    this.cullDirty = false
+    this.lastCamX = camX
+    this.lastCamY = camY
+    this.lastCamZ = camZ
+    this.lastFwdX = fx
+    this.lastFwdY = fy
+    this.lastFwdZ = fz
+    this.lastInvR = hs.invR
+    this.lastEyeAngle = hs.eyeAngleMargin
+    this.lastProjectionX = projection[0]
+    this.lastProjectionY = projection[5]
+
+    // Build frustum when the camera has a real projection matrix (tests with bare cameras skip frustum safely).
+    const useFrustum = cam.projectionMatrix.elements[0] !== 0
+    if (useFrustum) {
+      this.projScreen.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
+      this.frustum.setFromProjectionMatrix(this.projScreen)
+    }
+
+    const size = this.size
+    const curved = hs.invR > 0
+    const inv2R = curved ? 0.5 / hs.R : 0
+    const mobile = resolvedQualityProfile() === 'mobile'
+    const maxDist = mobile ? Math.min(this.drawDistance, 1120) : this.drawDistance
+    const pad = 26
+    this.candidates.length = 0
+
+    let totalVis = 0
+    let totalVisTris = 0
+    let activeDraws = 0
+    const visByArch = this.stats.visibleByArchetype
+    visByArch.fill(0)
+    if (cliffs) cliffs.count = 0
+
+    for (let b = 0; b < this.batches.length; b++) {
+      const batch = this.batches[b]
+      const mesh = batch.mesh
+      const items = batch.items
+      const keepCloseShadows = mesh.castShadow
+      let vis = 0
+
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i]
+        const wx = nearestImage(it.x, camX, size)
+        const wz = nearestImage(it.z, camZ, size)
+        const dx = wx - camX
+        const dz = wz - camZ
+        const d2 = dx * dx + dz * dz
+        const limit = maxDist + it.radius
+        if (d2 > limit * limit) continue
+
+        // Exact conservative spherical horizon test: hides everything behind the curved planet.
+        if (curved && overHorizon(wx, wz, it.radius + 10, it.topY + 6)) continue
+
+        // Curve-drop padded frustum test (preserving close desktop shadow casters so side shadows never pop).
+        if (useFrustum && (!keepCloseShadows || d2 >= DESKTOP_SHADOW_KEEP_SQ)) {
+          const hdx = wx - hs.x
+          const hdz = wz - hs.z
+          const farCorner = Math.hypot(hdx, hdz) + it.radius
+          const drop = inv2R > 0 ? Math.min(hs.R, farCorner * farCorner * inv2R) : 0
+          // The camera can turn by almost five degrees before the next compact.
+          const rPad = it.radius + pad + Math.sqrt(d2) * 0.09
+          this.box.min.set(wx - rPad, it.skirtBottomY - drop - pad, wz - rPad)
+          this.box.max.set(wx + rPad, it.topY + pad, wz + rPad)
+          if (!this.frustum.intersectsBox(this.box)) continue
+        }
+
+        if (cliffs) {
+          cliffs.add(it, wx, wz, d2, camY)
+          visByArch[it.archetype]++
+        } else if (mobile) {
+          // Spend the shared budget by distance to the rock, across all four
+          // archetypes. Give the last frame's picks a small lead in a tie.
+          const pick = batch.picks[i]
+          pick.distance = Math.sqrt(d2) - it.radius - (pick.selected ? CULL_MOVE_STEP : 0)
+          this.candidates.push(pick)
+        } else {
+          this.writeInstanceMatrix(mesh, vis++, it, wx, wz)
+        }
+      }
+      mesh.count = vis
+    }
+
+    if (cliffs) {
+      const scale = mobile ? cliffs.scale(this.batches, MOBILE_VISIBLE_TRI_BUDGET) : 1
+      for (let i = 0; i < cliffs.count; i++) {
+        const lod = cliffs.lod(i, mobile, scale)
+        const { mesh } = this.batches[lod]
+        this.writeInstanceMatrix(mesh, mesh.count++, cliffs.sites[i], cliffs.x[i], cliffs.z[i],
+          cliffs.morph(i, lod, mobile, scale))
+      }
+    } else if (mobile) {
+      let remaining = MOBILE_VISIBLE_TRI_BUDGET
+      this.candidates.sort((a, b) => a.distance - b.distance)
+      for (const batch of this.batches) for (const pick of batch.picks) pick.selected = false
+      for (const pick of this.candidates) {
+        const cost = pick.batch.triPerInst
+        if (cost > remaining) continue
+        pick.selected = true
+        remaining -= cost
+      }
+    }
+
+    for (const batch of this.batches) {
+      const mesh = batch.mesh
+      // Preserve planting order in the buffer as the distance ranking changes.
+      if (!cliffs && mobile) for (const pick of batch.picks) {
+        if (!pick.selected) continue
+        const it = batch.items[pick.index]
+        this.writeInstanceMatrix(mesh, mesh.count++, it, nearestImage(it.x, camX, size), nearestImage(it.z, camZ, size))
+      }
+      const vis = mesh.count
+      mesh.visible = vis > 0
+      if (vis > 0) {
+        mesh.instanceMatrix.needsUpdate = true
+        const tile = mesh.geometry.getAttribute('cliffTile')
+        if (tile) tile.needsUpdate = true
+        const morph = mesh.geometry.getAttribute('cliffMorph')
+        if (morph) morph.needsUpdate = true
+        const ground = mesh.geometry.getAttribute('cliffGround')
+        if (ground) ground.needsUpdate = true
+        const dip = mesh.geometry.getAttribute('cliffDip')
+        if (dip) dip.needsUpdate = true
+        activeDraws++
+      }
+      if (!cliffs) visByArch[batch.archetype] = vis
+      totalVis += vis
+      totalVisTris += vis * batch.triPerInst
+    }
+
+    this.stats.visible = totalVis
+    this.stats.visibleByArchetype = visByArch
+    this.stats.visibleTriangles = totalVisTris
+    this.stats.drawCalls = activeDraws
+  }
+
+  /** One mesh per distinct material for covered shader precompile, including the shared talus material. */
+  *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (this.talus) for (const mesh of this.talus.precompileMeshes()) {
+      yield mesh
+      break
+    }
+    const seen = new Set<THREE.Material>()
+    for (let i = 0; i < this.batches.length; i++) {
+      const m = this.batches[i].mesh
+      const mat = m.material as THREE.Material
+      if (!seen.has(mat)) {
+        seen.add(mat)
+        yield m
+      }
+    }
+  }
+
+  precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    return this.precompileMeshes()
+  }
+
+  private clear(): void {
+    this.talus?.clear()
+    this.cliffView = null
+    for (let i = 0; i < this.solidSpecs.length; i++) {
+      const c = this.solidSpecs[i].collider
+      if (c && c.isValid()) this.world.removeCollider(c, true)
+    }
+    this.solidSpecs = []
+    this.solidObstaclesList = []
+    this.syncX = NaN
+    this.syncZ = NaN
+    this.moverSyncTick = 0
+    this.lastMoverCount = 0
+    for (let i = 0; i < this.batches.length; i++) {
+      this.group.remove(this.batches[i].mesh)
+      this.batches[i].mesh.dispose()
+      retire(this.batches[i].mesh)
+    }
+    this.batches = []
+    this.candidates.length = 0
+    this.activeRecipe = null
+    this.lastActive = false
+    this.cullDirty = true
+    this.stats = emptyStats()
+  }
+
+  dispose(): void {
+    this.stopHeroReady()
+    this.talus?.dispose()
+    this.talus = undefined
+    this.clear()
+    for (const assets of this.recipeAssets.values()) {
+      for (let i = 0; i < assets.geometries.length; i++) assets.geometries[i].dispose()
+      assets.matBundle.material.dispose()
+    }
+    this.recipeAssets.clear()
+    for (const cached of this.heroMatCache.values()) cached.bundle.dispose()
+    this.heroMatCache.clear()
+    this.group.parent?.remove(this.group)
+  }
+}
+
+function emptyStats(): OutcropStats {
+  return {
+    total: 0,
+    visible: 0,
+    byArchetype: [0, 0, 0, 0],
+    visibleByArchetype: [0, 0, 0, 0],
+    solid: 0,
+    drawCalls: 0,
+    triangles: 0,
+    visibleTriangles: 0,
+    heroKitActive: false,
+  }
+}

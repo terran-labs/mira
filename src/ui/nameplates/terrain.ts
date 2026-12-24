@@ -8,6 +8,7 @@ export function terrainOcclusion(world: RAPIER.World): (from: Point, to: Point) 
   return (from, to) => {
     const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z
     const lenSq = dx * dx + dy * dy + dz * dz
+    if (!Number.isFinite(lenSq)) return true
     if (lenSq < 0.01) return false
     const length = Math.sqrt(lenSq)
     const invLen = 1 / length

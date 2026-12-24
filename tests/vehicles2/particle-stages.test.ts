@@ -21,6 +21,7 @@ it('keeps a particle\'s motion out of the fragment shader under the world\'s fog
   applyCurve(batch.mesh.material)
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
+  Object.assign(renderer.backend, { renderer })
   renderer.hasFeature = () => false
   for (const Builder of [T.WGSLNodeBuilder]) {
     const b = new Builder(batch.mesh, renderer) as unknown as Built

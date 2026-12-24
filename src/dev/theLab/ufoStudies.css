@@ -1,0 +1,286 @@
+/* The observatory takes the full width of the Forge scroll area. */
+main:has(> #ufo-panel) {
+  padding: 0;
+  background: #0b121c;
+}
+#ufo-panel {
+  --ufo-ink: #f5f1e8;
+  --ufo-muted: #b6c4ce;
+  --ufo-light: #e9c8a5;
+  --ufo-rule: #a1bcc63d;
+  --ufo-gutter: clamp(18px, 5vw, 86px);
+  color: var(--ufo-ink);
+  color-scheme: dark;
+  background: #0b121c;
+}
+.ufo :focus-visible { outline-color: #e9c8a5 }
+.ufo a { color: var(--ufo-light); text-underline-offset: 4px }
+.ufo-hero, .ufo-stage { position: relative; isolation: isolate; overflow: hidden; background: #162534 }
+.ufo-hero {
+  height: clamp(500px, 84svh, 1050px);
+  border-bottom: 1px solid var(--ufo-rule);
+}
+.ufo-hero canvas, .ufo-stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: pan-y;
+  cursor: grab;
+}
+.ufo-hero canvas:active, .ufo-stage canvas:active { cursor: grabbing }
+.ufo-hero::after, .ufo-stage::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  background: linear-gradient(180deg, #0b121cee 0%, #0b121c00 28%, #0b121c00 70%, #0b121cf5 100%);
+  pointer-events: none;
+}
+.ufo-hero-head, .ufo-hero-foot {
+  position: absolute;
+  z-index: 2;
+  left: var(--ufo-gutter);
+  right: var(--ufo-gutter);
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 18px 32px;
+  pointer-events: none;
+}
+.ufo-hero-head { top: clamp(24px, 5.5vh, 72px) }
+.ufo-hero-foot { bottom: clamp(22px, 5.5vh, 55px) }
+.ufo-hero-head h2 {
+  margin: 0;
+  font: 400 clamp(46px, 7vw, 128px)/.93 Georgia, serif;
+  letter-spacing: -.062em;
+}
+.ufo-toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px clamp(12px, 2.2vw, 36px);
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--ufo-rule);
+  pointer-events: auto;
+}
+.ufo-toc a {
+  padding: 6px 0;
+  color: var(--ufo-ink);
+  font-size: .88rem;
+  text-decoration: none;
+}
+.ufo-toc a:hover { text-decoration: underline }
+.ufo-observed p {
+  margin: 0;
+  font: 400 clamp(30px, 4vw, 70px)/.98 Georgia, serif;
+  letter-spacing: -.045em;
+}
+.ufo-observed span, .ufo-stage-caption small {
+  color: var(--ufo-light);
+  font-variant-numeric: tabular-nums;
+}
+.ufo-observed span { display: block; min-height: 1.4em; margin-top: 7px }
+.ufo-hero-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 18px; pointer-events: auto }
+.ufo-hero-controls label {
+  display: grid;
+  gap: 3px;
+  color: var(--ufo-muted);
+  font-size: .73rem;
+}
+.ufo-hero-controls select { max-width: 100%; padding: 5px 9px; min-height: 42px }
+.ufo-view-controls { display: inline-flex; flex-wrap: wrap; gap: 5px; pointer-events: auto }
+.ufo-view-controls button, .ufo-open {
+  border: 1px solid var(--ufo-rule);
+  border-radius: var(--glass-control-radius, 24px);
+  background: var(--lab-glass);
+  color: var(--ufo-ink);
+  padding: 5px 12px;
+  min-height: 42px;
+  font: inherit;
+  font-size: .82rem;
+}
+.ufo-view-controls button[aria-pressed=true], .ufo-view-controls button:hover, .ufo-open:hover {
+  background: var(--ufo-light);
+  color: #192431;
+}
+.ufo .ufo-mist-settings {
+  max-width: 1760px;
+  margin: 0 auto;
+  padding: 5px var(--ufo-gutter);
+  border-top: 0;
+  border-bottom: 1px solid var(--ufo-rule);
+}
+.ufo-mist-settings #ufo-mist-title { scroll-margin-top: clamp(210px, 57svh, 540px) }
+.ufo .ufo-mist-settings[open] { padding-bottom: 20px }
+.ufo-gallery { max-width: 1760px; margin-inline: auto; padding: 0 var(--ufo-gutter) 72px }
+.ufo-section { padding-top: clamp(46px, 8vw, 118px); scroll-margin-top: 12px }
+.ufo-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px 24px;
+  padding-bottom: clamp(15px, 2.5vw, 33px);
+}
+.ufo-section-head h3 {
+  margin: 0;
+  font: 400 clamp(35px, 5.3vw, 79px)/.98 Georgia, serif;
+  letter-spacing: -.052em;
+}
+.ufo-intro { margin: 0; max-width: 47ch; color: var(--ufo-muted) }
+
+.ufo-board, .ufo-styles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: clamp(11px, 2vw, 30px) }
+.ufo-card { grid-column: span 2; min-width: 0; border-top: 1px solid var(--ufo-rule) }
+.ufo-card:nth-child(-n+4) { grid-column: span 3 }
+.ufo-tile { position: relative; aspect-ratio: 1.6; background: #142130; overflow: hidden }
+.ufo-tile canvas { display: block; width: 100%; height: 100%; opacity: 0; transition: opacity .33s ease-out }
+.ufo-tile canvas[data-drawn] { opacity: 1 }
+.ufo-card-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 12px;
+  align-items: start;
+  padding: 14px 0 17px;
+}
+.ufo-card-meta { display: contents }
+.ufo-basis { grid-column: 1; color: var(--ufo-light); font-size: .75rem; letter-spacing: .035em }
+.ufo-open { grid-column: 2; grid-row: 1 / span 2 }
+.ufo-card h4 {
+  grid-column: 1;
+  margin: 0;
+  font: 400 clamp(1.5rem, 2.65vw, 2.55rem)/1 Georgia, serif;
+  letter-spacing: -.04em;
+}
+.ufo-card p { grid-column: 1 / -1; margin: 4px 0 0; color: var(--ufo-muted); font-size: .85rem; max-width: 62ch }
+.ufo-card .ufo-sources { font-size: .78rem }
+.ufo-sources:empty { display: none }
+
+.ufo-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(225px, 290px); gap: clamp(14px, 2.5vw, 34px); align-items: start }
+.ufo-stage { height: clamp(380px, 65svh, 760px); border-bottom: 1px solid var(--ufo-rule) }
+.ufo-stage-caption, .ufo-stage-foot { position: absolute; z-index: 2; pointer-events: none; left: 16px; right: 16px }
+.ufo-stage-caption { top: 14px }
+.ufo-stage-caption h4 { margin: 1px 0 0; font: 400 clamp(24px, 3.5vw, 49px)/1 Georgia, serif; letter-spacing: -.04em }
+.ufo-stage-foot { bottom: 14px; display: flex; align-items: end; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px }
+.ufo-stage-foot p { margin: 0; color: var(--ufo-muted); font-size: .78rem }
+.ufo .ufo-dials {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+  color: var(--ufo-ink);
+}
+.ufo-classes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px }
+.bench .ufo-classes button { text-align: left; padding: 6px 8px; min-height: 35px; font-size: .78rem }
+.bench .ufo-classes button[aria-pressed=true] { background: var(--ufo-light); color: #192431; border-color: var(--ufo-light); font-weight: 600 }
+.ufo .ufo-dials fieldset { border-color: var(--ufo-rule) }
+.ufo .ufo-dials label { min-width: 0 }
+.ufo .ufo-dials input[type=range] { width: 100% }
+.ufo .seed-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end }
+.ufo-readout { margin: 10px 0 0; white-space: pre-wrap; font: .78rem/1.5 ui-monospace, monospace; color: var(--ufo-muted) }
+
+.ufo-style { grid-column: span 2; margin: 0; background: none; overflow: hidden; aspect-ratio: auto }
+.ufo-style .ufo-tile { aspect-ratio: 1.5 }
+.ufo-style .ufo-tile canvas { touch-action: auto; cursor: default }
+.ufo .ufo-style figcaption {
+  position: static;
+  display: grid;
+  gap: 3px;
+  padding: 9px 0 13px;
+  font-size: .79rem;
+  line-height: 1.4;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  color: var(--ufo-muted);
+}
+.ufo-style figcaption strong { font-size: .94rem; color: var(--ufo-ink) }
+
+.ufo-mounts { display: grid; gap: clamp(25px, 5vw, 72px) }
+.ufo-mount { padding-block: 14px 0; border-top: 1px solid var(--ufo-rule); min-width: 0 }
+.ufo-mount h4 { margin: 0 0 12px; font: 400 clamp(1.4rem, 2.4vw, 2.2rem)/1.1 Georgia, serif; letter-spacing: -.034em }
+.ufo .ufo-mist-dials, .ufo .ufo-params { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px 24px }
+.ufo-research { border-top: 1px solid var(--ufo-rule); padding-top: 10px }
+.ufo-research summary, .ufo-inspector summary { display: list-item; color: var(--ufo-light); background: none; border: 0; padding: 7px 0 }
+.ufo-research p { max-width: 72ch; color: var(--ufo-muted) }
+.ufo-research .ufo-params { padding-top: 18px }
+
+@media (max-width: 760px) {
+  .ufo-hero { height: clamp(450px, 79svh, 720px) }
+  .ufo-hero-head, .ufo-hero-foot { display: grid; justify-content: stretch; gap: 9px }
+  .ufo-hero-head h2 { font-size: clamp(44px, 11vw, 73px) }
+  .ufo-toc { width: max-content; max-width: 100%; row-gap: 0 }
+  .ufo-toc a { font-size: .8rem }
+  .ufo-hero-controls { align-items: end; gap: 8px }
+  .ufo-hero-controls label { width: 100% }
+  .ufo-hero-controls select { width: min(100%, 270px) }
+  .ufo-board, .ufo-styles { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .ufo-card, .ufo-card:nth-child(-n+4) { grid-column: 1 / -1 }
+  .ufo-style { grid-column: span 1 }
+  .ufo-split { grid-template-columns: 1fr }
+  .ufo-stage { height: clamp(320px, 56svh, 525px) }
+  .ufo .ufo-dials, .ufo .ufo-dials fieldset { grid-template-columns: 1fr }
+  .ufo-stage-foot { display: grid }
+  .ufo-mount { padding-top: 10px }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ufo-tile canvas { transition: none }
+}
+
+/* --------------------------------------------------------------------------------------
+   The motion, behaviour, tractor beam and sound studies (src/world/ufo/motion, src/audio/ufo).
+   Every class here starts with ufs- so nothing in a study can restyle the page, and nothing
+   on the page restyles a study. A study lays out by its card's width (container queries). */
+
+.ufs-study-host { container-type:inline-size }
+.ufs-study { display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,300px);gap:12px;align-items:start }
+.ufs-left { display:grid;gap:8px;min-width:0;align-content:start }
+.ufs-stage { position:relative;overflow:hidden;border-radius:16px;background:#d9cdb8;height:min(62svh,560px);min-height:300px }
+.ufs-stage > canvas:first-child { position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;opacity:0;transition:opacity .4s ease-out }
+.ufs-study.ready .ufs-stage > canvas:first-child { opacity:1 }
+.ufs-caption { margin:0;font-size:.86rem;line-height:1.4;min-height:2.8em;overflow-wrap:anywhere }
+.ufs-views { position:absolute;left:10px;bottom:10px;right:10px;display:flex;flex-wrap:wrap;gap:6px;width:max-content;max-width:calc(100% - 20px);padding:7px 9px;color:#fff7e9;background:var(--lab-glass,rgb(30 29 27 / .88));backdrop-filter:var(--glass-frost);border-radius:var(--halo-r,16px) }
+.ufs-views button,.ufs-bench button { min-height:32px;border:1px solid #85776388;color:inherit;background:#ffffff18;border-radius:7px;padding:4px 10px;font:inherit;font-size:.78rem;cursor:pointer }
+.ufs-views button[aria-pressed=true],.ufs-bench button[aria-pressed=true] { background:#f1dfbd;color:#241f19;border-color:#f1dfbd;font-weight:600 }
+.ufs-diagram { display:block;width:100%;max-width:560px;aspect-ratio:320/150;border-radius:10px }
+.ufs-status { position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#3c3329;font-size:.9rem }
+.ufs-bench { display:grid;gap:11px;padding:14px;color:#fff7e9;background:rgb(0 0 0 / .18);border-radius:12px;font-size:.84rem;min-width:0 }
+.ufs-bench fieldset { padding:10px 0 0;margin:0;border:0;border-top:1px solid #847864;display:grid;gap:7px;min-width:0 }
+.ufs-bench legend { font-size:.78rem;padding-right:8px;opacity:.85 }
+.ufs-bench .ufs-choices { display:flex;flex-wrap:wrap;gap:6px }
+.ufs-bench label.ufs-dial { display:grid;grid-template-columns:1fr auto;align-items:center;gap:2px 8px }
+.ufs-bench label.ufs-dial input { grid-column:1/-1;width:100%;margin:0 }
+.ufs-bench select,.ufs-bench input[type=number] { width:100%;min-width:0;min-height:32px;border:1px solid #85776388;color:inherit;background:#ffffff14;border-radius:7px;padding:4px 8px }
+.ufs-bench option { color:#29251e;background:#faf5e9 }
+.ufs-bench .ufs-check { display:flex;align-items:center;gap:6px;min-height:28px }
+.ufs-bench .ufs-note { margin:0;font-size:.78rem;line-height:1.4;opacity:.85 }
+.ufs-bench details summary { cursor:pointer;font-size:.8rem;min-height:28px }
+.ufs-notes { font-size:.8rem;line-height:1.45 }
+.ufs-notes h5 { margin:12px 0 4px;font-size:.84rem }
+.ufs-notes p,.ufs-notes ul { margin:4px 0 }
+.ufs-notes ul { padding-left:18px }
+.ufs-notes table { border-collapse:collapse;width:100%;font-size:.74rem;display:block;overflow-x:auto }
+.ufs-notes th,.ufs-notes td { border-bottom:1px solid #84786466;padding:3px 4px;text-align:left;vertical-align:top }
+.ufs-notes em.ufs-proposal { font-style:normal;font-size:.7rem;letter-spacing:.04em;text-transform:uppercase;color:#f1dfbd }
+.ufs-readout { margin:0;font-size:.8rem;line-height:1.4;font-variant-numeric:tabular-nums;overflow-wrap:anywhere }
+/* By the width of the card the study sits in, not the window: a half-width card on a wide
+   screen stacks just like a phone. */
+@container (max-width: 760px) {
+  .ufs-study { grid-template-columns:minmax(0,1fr) }
+  .ufs-stage { height:min(56svh,440px) }
+}
+@media (prefers-reduced-motion: reduce) { .ufs-stage > canvas:first-child { transition:none } }
+
+/* #630: a finish choice and the "See on a world" visit on each study card. */
+.ufo-finishes { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px }
+.ufo-finishes button {
+  font: inherit; font-size: 0.82em; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent); background: transparent; color: inherit;
+}
+.ufo-finishes button[aria-checked=true] { background: color-mix(in srgb, currentColor 14%, transparent); border-color: currentColor }
+.ufo-visit {
+  display: inline-block; margin: 6px 0 2px; padding: 6px 14px; border-radius: 999px; font-weight: 600;
+  text-decoration: none; color: inherit; border: 1px solid currentColor;
+}
+.ufo-visit:hover, .ufo-visit:focus-visible { background: color-mix(in srgb, currentColor 12%, transparent) }

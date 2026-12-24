@@ -193,13 +193,14 @@ export class GameHover {
   }
 
   /** The simulation supplies the target mode and normalized dive trim. */
-  setSubMode(active: boolean, trim: number, dt: number): void {
+  /** `planes`: the flight computer's stern plane deflection, radians (#716); the bow planes turn against it. */
+  setSubMode(active: boolean, planes: number, dt: number): void {
     if (!this.subLevels) return
     const target = active && hoverSubMode.value > 0 ? 1 : 0
     const elapsed = Number.isFinite(dt) ? Math.max(0, dt) : 0
     const step = elapsed / Math.max(.001, hoverSubMorphTime.value)
     const fold = target === 1 ? Math.min(1, this.subFold + step) : Math.max(0, this.subFold - step)
-    const pitch = Number.isFinite(trim) ? Math.max(-1, Math.min(1, trim)) : 0
+    const pitch = Number.isFinite(planes) ? Math.max(-1, Math.min(1, planes)) : 0
     const switched = this.showsSub(this.subFold) !== this.showsSub(fold)
     this.subFold = fold
     this.airDrive = 1 - stage(fold, .06, .42)
@@ -286,20 +287,26 @@ export class GameHover {
    * steering and the pads to their push. Only the visible level is touched.
    */
   update(steer: number, throttle: number, braking: boolean, running = true, dt = 0, ground = 2.5, push?: readonly number[], jumpFlare = 0, night = 1, fade?: number): void {
-    const step = Math.max(0, Math.min(dt, .1))
-    const eased = Math.max(0, Math.min(1, ease(this.thrust, running ? throttle : 0, hoverThrustEase.value, step)))
-    const yaw = ease(this.swing, steer * .35, hoverVectorEase.value, step)
-    this.exhaust(eased, running ? this.airDrive : 0, ground, running ? jumpFlare : 0)
+    const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, .1) : 0
+    const safeThrottle = Number.isFinite(throttle) ? throttle : 0
+    const safeSteer = Number.isFinite(steer) ? steer : 0
+    const safeGround = Number.isFinite(ground) ? ground : 2.5
+    const safeFlare = Number.isFinite(jumpFlare) && jumpFlare > 0 ? jumpFlare : 0
+    const eased = Math.max(0, Math.min(1, ease(this.thrust, running ? safeThrottle : 0, hoverThrustEase.value, step)))
+    const yaw = ease(this.swing, safeSteer * .35, hoverVectorEase.value, step)
+    this.exhaust(eased, running ? this.airDrive : 0, safeGround, running ? safeFlare : 0)
     this.plume.setVector(0, yaw, 0)
     const pads = this.pads
     const padResp = hoverPadResponse.value
-    const padSmooth = hoverPadSmoothing.value
-    const upScale = jumpFlare > .2 ? .25 : 1
-    const jumpBoost = 2.8 * jumpFlare
+    const padSmooth = Math.max(1e-3, hoverPadSmoothing.value)
+    const upScale = safeFlare > .2 ? .25 : 1
+    const jumpBoost = 2.8 * safeFlare
     let changed = this.padsDirty
     for (let i = 0; i < 4; i++) {
       // Effort beyond holding its share is scaled by the response; a pad carrying less dims, never below -0.7.
-      const p = (push?.[i] ?? 0) + jumpBoost, target = running ? Math.max(-.7, p > 0 ? p * padResp : p) : 0
+      const rawPush = push?.[i]
+      const p = (typeof rawPush === 'number' && Number.isFinite(rawPush) ? rawPush : 0) + jumpBoost
+      const target = running ? Math.max(-.7, p > 0 ? p * padResp : p) : 0
       if (step > 0 && target !== pads[i]) {
         let alpha: number
         if (target > pads[i]) {
@@ -324,7 +331,7 @@ export class GameHover {
       this.plume.setPortPush(pads[0], pads[1], pads[2], pads[3])
     }
     const h = this.subLevels && this.subFold > 0 && this.level < 2 ? this.subLevels[this.level] : this.levels[this.level]
-    if (this.level === 0) { h.setVector(yaw); h.fan?.update(dt * this.airDrive, eased, running) }
+    if (this.level === 0) { h.setVector(yaw); h.fan?.update(step * this.airDrive, eased, running) }
     if (running && this.subFold > 0) h.spinSub(step, eased)
     if (this.level < 2) { h.setThrottle(eased, running); h.setLights(running, braking, night, fade) }
   }

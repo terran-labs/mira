@@ -16,13 +16,14 @@ import { headlampOptics } from '../../shared/previewParams'
 import { buggyBody } from '../../src/vehicles/buggygen/body'
 import { buildParts } from '../../src/vehicles/buggygen/parts'
 import { LOWWING_SPEC } from '../../src/vehicles/hover/lowwing'
-import { NextJet } from '../../src/vehicles/jetgen/NextJet'
-import { SHIPPED_JET } from '../../src/vehicles/jetgen/shipped'
+import { GameJet } from '../../src/vehicles/jetgen/GameJet'
 import { jetScale } from '../../src/vehicles/jetgen/size'
+import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
+import { roleOf } from '../../src/vehicles/skins/showroom'
 import { REST_HEIGHT } from '../../src/vehicles/Vehicle'
-import { JET_POD_POSE, LAMP_POSES, lampAxis, lampPoseFor } from '../../src/vehicles/effects/lamps'
+import { JET_RIBBON_POSE, LAMP_POSES, lampAxis, lampPoseFor } from '../../src/vehicles/effects/lamps'
 import {
-  GLARE_ORDER, HEADLAMP_FITS, HeadlampBatch, glareFacing, headlampFitFor, headlampGeometry, headlampMounts, headlampPodGeometry,
+  GLARE_ORDER, HeadlampBatch, glareFacing, headlampFitFor, headlampGeometry, headlampMounts, headlampPodGeometry,
 } from '../../src/vehicles/effects/headlampOptics'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { orderFor } from '../../src/world/water/acrossSurface'
@@ -44,21 +45,21 @@ function nearest(geometries: readonly T.BufferGeometry[], at: T.Vector3): number
 }
 
 describe('headlamp optics are enabled by default', () => {
-  it('ships off, previews on, and is a world setting the room validates', () => {
+  it('is on by default and is a world setting the room validates', () => {
     expect(defaultForChannel(headlampOptics.def, 'production')).toBe(1)
     expect(defaultForChannel(headlampOptics.def, 'beta')).toBe(1)
     expect(headlampOptics.def.scope).toBe('world')
     expect(params.get(id)).toBe(headlampOptics)
   })
 
-  it('leaves every beam origin where it shipped while off, and moves only the jet\'s to its pods while on', () => {
+  it('leaves every beam origin where it shipped while off, and moves only the jet\'s to its ribbon windows while on', () => {
     params.set(id, 0)
     for (const kind of [...kinds, 'tank'] as const) {
       const pose = lampPoseFor(kind), shipped = LAMP_POSES[kind]
       expect([pose.x, pose.y, pose.z, pose.restHeight], kind).toEqual([shipped.x, shipped.y, shipped.z, shipped.restHeight])
     }
     params.set(id, 1)
-    expect(lampPoseFor('jet')).toBe(JET_POD_POSE)
+    expect(lampPoseFor('jet')).toBe(JET_RIBBON_POSE)
     for (const kind of ['buggy', 'hovercraft', 'tank'] as const) {
       const pose = lampPoseFor(kind), shipped = LAMP_POSES[kind]
       expect([pose.x, pose.y, pose.z], kind).toEqual([shipped.x, shipped.y, shipped.z])
@@ -83,6 +84,32 @@ describe('each lamp is seated on its body, at the origin of its beam', () => {
     expect(out.dot(lampAxis(pose, new T.Vector3()))).toBeGreaterThan(.5)
   })
 
+  it('buggy: keeps the paint continuous around both recessed lenses', () => {
+    const parts = buggyBody.build(0)
+    const paint = parts.find(p => p.role === 'paint')!.geometry
+    const { position, normal } = paint.attributes
+    const pose = lampPoseFor('buggy'), fit = headlampFitFor('buggy')!
+    for (const mount of headlampMounts('buggy', pose)!) {
+      // The paint pattern uses both local position and normal. A split at a shared
+      // corner makes the pattern jump even when the two pieces meet exactly.
+      const seen = new Map<string, T.Vector3>()
+      const local = mount.local.clone().invert()
+      for (let i = 0; i < position.count; i++) {
+        const point = new T.Vector3().fromBufferAttribute(position, i)
+        if (point.distanceTo(mount.at) > 2 * fit.rx) continue
+        const key = point.toArray().join(',')
+        const n = new T.Vector3().fromBufferAttribute(normal, i)
+        if (seen.has(key)) expect(n.dot(seen.get(key)!)).toBeCloseTo(1, 5)
+        seen.set(key, n)
+        // No paint may cover the centre of the glass.
+        point.applyMatrix4(local)
+        expect(Math.hypot(point.x, point.y)).toBeGreaterThan(1)
+      }
+      expect(seen.size).toBeGreaterThan(0)
+    }
+    for (const part of parts) part.geometry.dispose()
+  })
+
   it('buggy: on the duct lamp of the generated body', () => {
     const body = buggyBody.build(0).filter(p => p.part === 'body')
     const lamps = [...body, ...buildParts(0, body.map(p => p.geometry)).pieces].filter(p => p.role === 'lamp').map(p => p.geometry)
@@ -96,16 +123,38 @@ describe('each lamp is seated on its body, at the origin of its beam', () => {
     expect(nearest(band, right.at)).toBeLessThan(.06)
   })
 
-  it('jet: its pods touch the hull, and the beam aims from their height at rest', () => {
-    const jet = new NextJet(SHIPPED_JET, .6, { glow: false })
-    const hull: T.BufferGeometry[] = []
-    jet.object.traverse(o => { if ((o as T.Mesh).isMesh && o.parent === jet.object) hull.push((o as T.Mesh).geometry) })
-    const at = new T.Vector3(JET_POD_POSE.x, JET_POD_POSE.y, JET_POD_POSE.z)
-    // The pod is 0.09 m in radius: its lens centre within that of the hull seats it in the flank.
-    // The shipped point is 0.93 m from the hull, which is why the pods have their own.
-    expect(nearest(hull, at)).toBeLessThan(HEADLAMP_FITS.jet.rx * 1.3)
-    expect(nearest(hull, new T.Vector3(LAMP_POSES.jet.x, LAMP_POSES.jet.y, LAMP_POSES.jet.z))).toBeGreaterThan(.5)
-    expect(Math.abs(JET_POD_POSE.restHeight - (REST_HEIGHT.jet + JET_POD_POSE.y * jetScale()))).toBeLessThan(.03)
+  it('jet: each beam starts at a ribbon window inside the opaque booms', () => {
+    params.set(id, 1)
+    const jet = new GameJet()
+    try {
+      jet.setLevel(0)
+      jet.object.updateMatrixWorld(true)
+      const windows = jet.object.getObjectByName('Jet ribbon windows') as T.Mesh
+      const pose = lampPoseFor('jet')
+      const ray = new T.Raycaster()
+      for (const mount of headlampMounts('jet', pose, jetScale())!) {
+        ray.set(mount.at.clone().add(new T.Vector3(0, 0, -1)), new T.Vector3(0, 0, 1))
+        const hit = ray.intersectObject(windows, false)[0]
+        expect(hit.point.z).toBeCloseTo(mount.at.z, 4)
+        ray.ray.origin.x = Math.sign(mount.at.x) * 1.22 * jetScale()
+        expect(ray.intersectObject(windows, false)).toHaveLength(0)
+      }
+      expect(Math.abs(pose.restHeight - (REST_HEIGHT.jet + pose.y * jetScale()))).toBeLessThan(.03)
+      const packed = jet.near.object.children
+        .filter((child): child is T.Mesh<T.BufferGeometry, T.Material> => child instanceof T.Mesh && !Array.isArray(child.material))
+        .map(mesh => ({ mesh, sources: mergedSurfaces.get(mesh.material) ?? [] }))
+        .find(({ sources }) => sources.some(material => roleOf(material) === 'lamp'))!
+      const slot = packed.sources.findIndex(material => roleOf(material) === 'lamp')
+      expect(Array.from(packed.mesh.geometry.getAttribute('surfaceId').array)).toContain(slot)
+      const guide = packed.sources[slot]
+      expect(guide.emissive.getHex()).toBe(0)
+      jet.setHeadlampLevel(.5)
+      expect(guide.emissive.r).toBeGreaterThan(0)
+      jet.setHeadlampLevel(0)
+      expect(guide.emissive.getHex()).toBe(0)
+    } finally {
+      jet.dispose()
+    }
   })
 
   it('a kind without a fitted lamp has none', () => {
@@ -237,7 +286,7 @@ describe('what the batch writes each frame', () => {
     b.dispose()
   })
 
-  it('a jet writes its pods with its lamps', () => {
+  it('a jet with fitted ribbons writes only its lens glare', () => {
     params.set(id, 1)
     const batch = new HeadlampBatch(), camera = new T.PerspectiveCamera()
     camera.position.set(0, 1, -12); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true)
@@ -245,7 +294,7 @@ describe('what the batch writes each frame', () => {
     batch.setCount(2); batch.begin(camera)
     batch.write(new T.Matrix4(), headlampMounts('jet', pose, jetScale())!, lampAxis(pose, new T.Vector3()), 1, jetScale())
     batch.end()
-    expect(batch.drawn).toEqual({ lamps: 2, pods: 2, glares: 2 })
+    expect(batch.drawn).toEqual({ lamps: 0, pods: 0, glares: 2 })
     batch.dispose()
   })
 })

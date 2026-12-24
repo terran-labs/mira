@@ -12,7 +12,7 @@
  */
 import { readGamepads } from '../../shared/gamepad'
 import { params, worldSeed } from '../../shared/params'
-import { camMode } from '../core/ChaseCamera'
+import { CAMERA_MODE, camMode, normalizeCameraMode } from '../core/ChaseCamera'
 import type { Game, System } from '../core/Game'
 import { emptyInput } from '../core/Input'
 import type { Vehicle } from '../vehicles/Vehicle'
@@ -29,7 +29,7 @@ export const DAYDREAM_PERSONALITY: Personality = { boldness: 0.7, curiosity: 0.8
 
 const ALWAYS_EXIT_KEYS = new Set([
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-  'Space', 'ShiftRight', 'KeyR', 'KeyF', 'KeyX', 'KeyU', 'KeyL', 'Enter',
+  'Space', 'ShiftRight', 'KeyR', 'KeyF', 'KeyZ', 'KeyU', 'KeyL', 'Enter',
 ])
 const ROAM_CAMERA_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft'])
 const TOUCH_EXIT_SELECTOR = '.touch-actions button, .gear-selector, .gear-actions button, .gs-drum'
@@ -65,6 +65,7 @@ export class Daydream implements System {
   mind: Mind | null = null
   private pilot: Pilot | null
   private readonly auto = emptyInput()
+  private wroteAuto = false
   private touched = false
   private manual = false
   private specialBefore = false
@@ -90,7 +91,7 @@ export class Daydream implements System {
       window.addEventListener('keydown', (event: KeyboardEvent) => {
         const target = event.target
         if (typeof HTMLElement !== 'undefined' && target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return
-        const roam = Math.round(camMode.value) === 4
+        const roam = normalizeCameraMode(camMode.value) === CAMERA_MODE.roam
         if (isDaydreamExitKey(event.code, roam)) this.noteActivity()
         else if (!this.active) this.idleFor = 0
       }, { capture: true, passive: true, signal })
@@ -161,11 +162,12 @@ export class Daydream implements System {
   }
 
   update(dt: number): void {
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     const input = this.game.input
     const limit = daydreamSeconds.value
     const allowed = this.manual || limit > 0
     if (
-      input.suspended || !this.pilot || !allowed || this.player.detached
+      input.suspended || input.typing || !this.pilot || !allowed || this.player.detached
       || this.blocked?.() || (typeof document !== 'undefined' && document.hidden)
       || !this.player.body.isValid()
     ) {
@@ -187,7 +189,7 @@ export class Daydream implements System {
       if (this.active) this.release()
       return
     }
-    this.idleFor += dt
+    this.idleFor += safeDt
     if (!this.active && limit > 0 && this.idleFor >= limit) this.engage()
     // Every frame while daydreaming, so the text node is edited in place and only when the caption
     // changes: replacing it each frame re-checked the page's :has() rules (the pill is in body).
@@ -202,14 +204,17 @@ export class Daydream implements System {
 
   fixedUpdate(dt: number): void {
     if (!this.active || !this.mind) return
-    // Physics runs before update. A pause or gamepad input must win on this step too.
-    if (!(this.manual || daydreamSeconds.value > 0) || this.game.input.suspended || this.blocked?.() || (typeof document !== 'undefined' && document.hidden) || this.gamepadBusy()) { this.noteActivity(); return }
-    this.mind.step(dt, this.auto)
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    // Physics runs before update. A pause, chat typing, or gamepad input must win on this step too.
+    if (!(this.manual || daydreamSeconds.value > 0) || this.game.input.suspended || this.game.input.typing || this.blocked?.() || (typeof document !== 'undefined' && document.hidden) || !this.player.body.isValid() || this.gamepadBusy()) { this.noteActivity(); return }
+    this.mind.step(safeDt, this.auto)
     this.write(this.auto.x, this.auto.y, this.auto.z, this.auto.w, this.auto.brakes, this.auto.special)
   }
 
   private engage(): void {
     this.specialBefore = this.game.input.state.special
+    this.wroteAuto = false
+    Object.assign(this.auto, emptyInput())
     // A fresh mind each time, seeded so no two daydreams in a session take the same drive.
     const mind = new Mind(this.player, this.terrain, this.pilot!, {
       seed: `${worldSeed.value}:daydream:${this.engagements++}:${this.game.tick}`,
@@ -238,13 +243,15 @@ export class Daydream implements System {
     const auto = this.auto
     state.x = 0; state.y = 0; state.z = 0; state.w = 0
     state.brakes = false; state.special = this.specialBefore
-    if (external) {
+    if (external && this.wroteAuto) {
       if (external.x === auto.x) external.x = 0
       if (external.y === auto.y) external.y = 0
       if (external.z === auto.z) external.z = 0
       if (external.w === auto.w) external.w = 0
       if (external.brakes === auto.brakes) external.brakes = false
     }
+    this.wroteAuto = false
+    Object.assign(auto, emptyInput())
     this.pilot?.reset()
     if (this.pill) this.pill.hidden = true
     this.announce()
@@ -256,11 +263,18 @@ export class Daydream implements System {
    * steps of this frame already see it.
    */
   private write(x: number, y: number, z: number, w: number, brakes: boolean, special: boolean): void {
+    const sx = Number.isFinite(x) ? x : 0
+    const sy = Number.isFinite(y) ? y : 0
+    const sz = Number.isFinite(z) ? z : 0
+    const sw = Number.isFinite(w) ? w : 0
+    this.auto.x = sx; this.auto.y = sy; this.auto.z = sz; this.auto.w = sw
+    this.auto.brakes = brakes; this.auto.fire = false; this.auto.special = special
+    this.wroteAuto = true
     const { state, external } = this.game.input
-    state.x = x; state.y = y; state.z = z; state.w = w
+    state.x = sx; state.y = sy; state.z = sz; state.w = sw
     state.brakes = brakes; state.fire = false; state.special = special
     if (external) {
-      external.x = x; external.y = y; external.z = z; external.w = w
+      external.x = sx; external.y = sy; external.z = sz; external.w = sw
       external.brakes = brakes; external.fire = false
     }
   }
@@ -297,5 +311,7 @@ export class Daydream implements System {
   dispose(): void {
     if (this.active) this.release()
     this.abort?.abort(); this.unsubscribe?.(); this.pill?.remove()
+    this.pill = undefined
+    this.mind = null
   }
 }

@@ -111,7 +111,7 @@ export class TagStick {
 
   /** A touch went down on Tag. `zone` is the Cancel ring, in the same coordinates. */
   down(id: number, x: number, y: number, mode: TagMode, zone: Zone | null): boolean {
-    if (this.pointer !== null) return false
+    if (this.pointer !== null || !Number.isFinite(x + y)) return false
     this.pointer = id; this.mode = mode; this.dragged = false; this.heldFor = 0; this.overCancel = false; this.zone = zone
     this.origin.x = this.finger.x = x; this.origin.y = this.finger.y = y
     if (mode !== 'release') this.effects.fire(true)
@@ -119,7 +119,7 @@ export class TagStick {
   }
 
   move(id: number, x: number, y: number): void {
-    if (id !== this.pointer) return
+    if (id !== this.pointer || !Number.isFinite(x + y)) return
     this.finger.x = x; this.finger.y = y
     if (!this.dragged) {
       const dx = x - this.origin.x, dy = y - this.origin.y
@@ -138,9 +138,10 @@ export class TagStick {
   /** Once per rendered frame: turn the view by the stick's rate for `dt` seconds. */
   frame(dt: number): void {
     if (this.pointer === null) return
-    if (dt > 0) { this.heldFor += dt; this.aimCancel() }
+    const validDt = dt > 0 && Number.isFinite(dt)
+    if (validDt) { this.heldFor += dt; this.aimCancel() }
     const t = this.tuning()
-    if (!this.dragged || this.overCancel || !(dt > 0)) { this.effects.look(0, 0); return }
+    if (!this.dragged || this.overCancel || !validDt || !Number.isFinite(t.speed)) { this.effects.look(0, 0); return }
     aimRate(this.finger.x - this.origin.x, this.finger.y - this.origin.y, t.radius, t.curve, this.rate)
     const step = t.speed * Math.min(dt, 0.1)
     this.effects.look(this.rate.x * step, this.rate.y * step)
@@ -196,7 +197,7 @@ export class AimTouches {
 
   /** A free aiming-side touch went down. `zoomable` is whether the camera in use has a distance to pinch (chase or orbit). */
   down(id: number, x: number, y: number, zoomable: boolean): 'look' | 'pinch' | null {
-    if (this.pinchA !== null || this.points.has(id)) return null
+    if (this.pinchA !== null || this.points.has(id) || !Number.isFinite(x + y)) return null
     if (this.points.size === 1 && zoomable) {
       const entry = this.points.entries().next().value!
       const first = entry[0], p = entry[1]
@@ -214,6 +215,7 @@ export class AimTouches {
 
   /** Returns true when the move belongs to a look or pinch, so the caller can prevent its default. */
   move(id: number, x: number, y: number): boolean {
+    if (!Number.isFinite(x + y)) return false
     const p = this.points.get(id)
     if (!p) return false
     const lastX = p.x, lastY = p.y
@@ -225,7 +227,8 @@ export class AimTouches {
       const spread = Math.sqrt(dx * dx + dy * dy)
       const change = spread - this.spread
       this.spread = spread
-      if (change !== 0) this.effects.zoom(-change * this.pinchSpeed())
+      const speed = this.pinchSpeed()
+      if (change !== 0 && Number.isFinite(change * speed)) this.effects.zoom(-change * speed)
       return true
     }
     if (id === this.pending) {

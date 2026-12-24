@@ -15,7 +15,8 @@ let lastHalfSize = 0
  * point by point (which would shoot a ray backwards across the whole map at a seam).
  */
 export function wrappedOccluded(from: Point, to: Point, size: number, hit: (a: Point, b: Point) => boolean): boolean {
-  if (!(size > 0)) return hit(from, to)
+  if (!Number.isFinite(from.x + from.y + from.z + to.x + to.y + to.z)) return true
+  if (!(size > 0 && Number.isFinite(size))) return hit(from, to)
   if (size !== lastSize) {
     lastSize = size
     lastInvSize = 1 / size
@@ -34,6 +35,7 @@ export function wrappedOccluded(from: Point, to: Point, size: number, hit: (a: P
   const invSize = lastInvSize
   const tx0 = Math.floor(from.x * invSize + .5), tx1 = Math.floor(to.x * invSize + .5)
   const tz0 = Math.floor(from.z * invSize + .5), tz1 = Math.floor(to.z * invSize + .5)
+  if (Math.abs(tx1 - tx0) > 64 || Math.abs(tz1 - tz0) > 64) return true
   // Fast path: endpoints stay in the same tile (no seam crossing), zero allocations.
   if (tx0 === tx1 && tz0 === tz1) {
     if (tx0 === 0 && tz0 === 0) return hit(from, to)

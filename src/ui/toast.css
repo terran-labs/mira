@@ -33,6 +33,11 @@
   opacity: 1;
 }
 
+/* Desktop in play: sit below the centred world and heading line (.fh-top, y 34..46), matching shell.css. */
+.mira-shell.exploration-ui.is-playing:not(.has-touch, .has-match, .has-landmark-race) > .shell-toast.toast-stack {
+  top: max(72px, env(safe-area-inset-top));
+}
+
 .mira-shell > .shell-toast.toast-stack[hidden] {
   display: none;
 }
@@ -85,8 +90,26 @@
 }
 
 @media (orientation: portrait) {
-  .mira-shell.has-touch > .shell-toast.toast-stack {
+  /* Outrank .mira-shell.exploration-ui:is([data-glass], *) > .shell-toast.toast-stack so
+     portrait phone toasts sit cleanly below SPEED/ALT instead of colliding with the top bar (#714). */
+  html .mira-shell.exploration-ui.has-touch > .shell-toast.toast-stack {
     top: calc(var(--readouts-bottom, 290px) + 8px);
+    bottom: auto;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  /* Landscape phones: sit below the planet title (.fh-top) when exploring, and along the
+     bottom centre between the minimap and thumb controls while a match HUD holds the sky (#714). */
+  html .mira-shell.exploration-ui.has-touch > .shell-toast.toast-stack {
+    top: 56px;
+    bottom: auto;
+    max-width: min(290px, calc(100vw / 3 - 16px));
+  }
+  html .mira-shell.exploration-ui.has-touch.has-match > .shell-toast.toast-stack {
+    top: auto;
+    bottom: max(18px, env(safe-area-inset-bottom));
+    max-width: min(340px, calc(100vw - 400px));
   }
 }
 

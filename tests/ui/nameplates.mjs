@@ -24,8 +24,10 @@ async function open(browser, view, room, name) {
   const page = await browser.newPage(views[view])
   const errors = []; page.on('pageerror', e => errors.push(e.message))
   await page.goto(`${url}?autoplay=1&daydream=0&room=${room}${name ? `&name=${name}` : ''}`)
-  await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 180000 })
+  await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 180000 })
   await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
+  // Keep bots from being shed by the headless frame-rate pacer mid-check.
+  await page.evaluate(() => { window.mira.params.set('bots.keepCount', true) })
   return { page, errors }
 }
 /** Put a vehicle ahead of this page's player, to one side so the player's car does not hide it. */
@@ -145,18 +147,27 @@ for (const view of ['desktop', 'portrait', 'landscape']) {
     }
     await page.screenshot({ path: `${out}/stacked.png` })
     assert.match(more, /^\+[1-9]$/, 'stacked: no count on the front label of bots in a line')
-    // Then up in the air with wings open.
-    await page.evaluate(() => { const player = window.mira.player, p = player.body.translation(); player.teleport(player.object.position.clone().set(p.x, window.mira.terrain.heightAt(p.x, p.z) + 80, p.z), 0) })
+    // Then up in the air with wings open (well above volcanic ridges so terrain never blocks the ray).
+    await page.evaluate(() => {
+      window.mira.params.set('bots.canDrive', false)
+      const player = window.mira.player, p = player.body.translation()
+      player.teleport(player.object.position.clone().set(p.x, window.mira.terrain.heightAt(p.x, p.z) + 260, p.z), 0)
+    })
     await page.keyboard.press('Space') // wings open
     await page.waitForTimeout(2000)
     let seen = 0, tries = 0, id
     for (; tries < 8; tries++) {
       id = await page.evaluate(() => {
         const net = window.miraNet, cam = window.mira.game.camera, player = window.mira.player, tip = cam.position.clone()
-        if (!player.wingsOpen || !player.getWingTip(1, tip)) return null
+        if (!player.wingsOpen || !player.getWingTip(-1, tip)) return null
         player.object.updateMatrixWorld(); player.object.localToWorld(tip)
         const through = player.object.getWorldPosition(cam.position.clone()).lerp(tip, .6), dir = through.sub(cam.position).normalize()
-        const bot = net.tagList.find(t => t.bot); bot.vehicle.teleport(cam.position.clone().addScaledVector(dir, 30), 0)
+        const bot = net.tagList.find(t => t.bot)
+        const pos = cam.position.clone().addScaledVector(dir, 35)
+        bot.vehicle.teleport(pos, 0)
+        // Match the gliding player's velocity so the bot stays framed behind the wing through the 600 ms check.
+        const v = player.body.linvel()
+        bot.vehicle.body?.setLinvel?.({ x: v.x, y: v.y, z: v.z }, true)
         return bot.id
       })
       assert.ok(id, 'wings: the wings did not open')
@@ -211,8 +222,13 @@ for (const view of ['desktop', 'portrait', 'landscape']) {
       })
       // A step may be no larger than a 200 ms ease-out allows over that frame's own time (the
       // change here is from full to half, 0.5), plus a small margin: never a jump, at any frame rate.
+      // `record()` runs in its own rAF alongside Game.step(), so allow the preceding frame's interval
+      // when a slow render frame lands between two adjacent samples.
       const times = steps.map(s => s[0]); steps.splice(0, steps.length, ...steps.map(s => s[1]))
-      const excess = steps.slice(1).map((v, i) => Math.abs(v - steps[i]) - (.5 * (1 - Math.exp(-3 * (times[i + 1] - times[i]) / 200)) + .03))
+      const excess = steps.slice(1).map((v, i) => {
+        const span = Math.max(times[i + 1] - times[i], i > 0 ? times[i] - times[i - 1] : 0)
+        return Math.abs(v - steps[i]) - (.5 * (1 - Math.exp(-3 * span / 200)) + .03)
+      })
       const biggest = Math.max(...excess), largest = Math.max(...steps.slice(1).map((v, i) => Math.abs(v - steps[i])))
       const turns = steps.slice(2).filter((v, i) => (v - steps[i + 1]) * (steps[i + 1] - steps[i]) < -1e-6).length
       const lowest = Math.min(...steps.slice(5))
@@ -258,6 +274,8 @@ for (const view of ['desktop', 'portrait', 'landscape']) {
         const s = window.mira.terrain.spawnPoint(0)
         s.position.z += 14; s.position.y = window.mira.terrain.heightAt(s.position.x, s.position.z) + 1.5
         window.mira.player.teleport(s.position, 0)
+        window.mira.camera?.clearCinematicPose?.(0)
+        window.mira.camera?.snapBehind?.()
       })
       await b.page.waitForTimeout(1500)
       tag = await b.page.evaluate(() => {

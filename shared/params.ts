@@ -34,6 +34,8 @@ export interface ParamDef<T extends ParamValue = ParamValue> {
   step?: number
   /** Numeric settings backed by discrete resources. Snap presets and local edits alike. */
   choices?: readonly [number, ...number[]]
+  /** Optional legacy numeric aliases applied before clamping and choice snapping. */
+  aliases?: Readonly<Record<number, number>>
   /** Apply when the slider is released, not while dragging (e.g. terrain regeneration). */
   deferred?: boolean
   /** Synced and saved like any other, but no settings panel shows it: bookkeeping, not a knob. */
@@ -69,11 +71,38 @@ export function defaultForChannel<T extends ParamValue>(def: ParamDef<T>, _chann
 /** Retained for channel bootstrap callers; beta and production share identical defaults (#680). */
 export function applyChannelDefaults(_channel: Channel): void {}
 
+function isBinaryNumericToggle(def: ParamDef): boolean {
+  if (def.choices) return def.choices.length === 2 && def.choices.includes(0) && def.choices.includes(1)
+  if (def.min === undefined || def.max === undefined || def.step !== 1) return false
+  const lo = def.min < def.max ? def.min : def.max
+  const hi = def.min < def.max ? def.max : def.min
+  return lo === 0 && hi === 1
+}
+
 /** Clamp and coerce a raw value to what the definition allows. */
 export function sanitize(def: ParamDef, raw: unknown): ParamValue {
-  if (typeof def.default === 'boolean') return Boolean(raw)
-  let n = Number(raw)
+  if (typeof def.default === 'boolean') {
+    if (typeof raw === 'boolean') return raw
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw !== 0 : def.default
+    if (typeof raw === 'string') {
+      const s = raw.trim().toLowerCase()
+      if (s === 'true' || s === '1') return true
+      if (s === 'false' || s === '0' || s === '') return false
+      return def.default
+    }
+    return def.default
+  }
+  let n: number
+  if (typeof raw === 'number') n = raw
+  else if (typeof raw === 'boolean' && isBinaryNumericToggle(def)) n = raw ? 1 : 0
+  else if (typeof raw === 'string' && raw.trim() !== '') n = Number(raw)
+  else n = def.default as number
   if (!Number.isFinite(n)) n = def.default as number
+  if (def.id === 'world.seed' || def.id === 'world.nameSeed') n = Math.round(n)
+  if (def.aliases) {
+    const rounded = Math.round(n)
+    if (Object.prototype.hasOwnProperty.call(def.aliases, rounded)) n = def.aliases[rounded]
+  }
   const min = def.min, max = def.max
   if (min !== undefined && max !== undefined) {
     // Some original Mars Explorer sliders run high to low, so order the bounds first.
@@ -81,9 +110,16 @@ export function sanitize(def: ParamDef, raw: unknown): ParamValue {
     const hi = min < max ? max : min
     if (n < lo) n = lo
     else if (n > hi) n = hi
+  } else if (min !== undefined) {
+    if (n < min) n = min
+  } else if (max !== undefined) {
+    if (n > max) n = max
   }
-  if (def.choices) return def.choices.reduce((best, choice) => Math.abs(choice - n) < Math.abs(best - n) ? choice : best)
-  return n
+  if (def.choices) {
+    const snapped = def.choices.reduce((best, choice) => Math.abs(choice - n) < Math.abs(best - n) ? choice : best)
+    return snapped === 0 ? 0 : snapped
+  }
+  return n === 0 ? 0 : n
 }
 
 /** Declare a parameter. Safe to call again with the same id (hot reload): returns the existing one. */
@@ -110,7 +146,7 @@ export const voiceRange = defineParam<number>({
   default: 800, min: 100, max: 1600, step: 10,
 })
 export const sunPortal = defineParam({
-  id: 'lobby.sunPortal', label: 'The Forge', group: 'Graphics', lobbyGroup: 'Sun',
+  id: 'lobby.sunPortal', label: 'SolarForge', group: 'Graphics', lobbyGroup: 'Sun',
   scope: 'client', default: true,
 })
 
@@ -153,7 +189,15 @@ export const params = {
     const v = sanitize(p.def, raw)
     if (v === p.value) return false
     p.value = v
-    if (listeners.size > 0) for (const l of listeners) l(id, v, source)
+    if (listeners.size > 0) {
+      for (const l of listeners) {
+        try {
+          l(id, v, source)
+        } catch {
+          // Isolate a failing listener so remaining subscribers and applySnapshot batches finish cleanly.
+        }
+      }
+    }
     return true
   },
   onChange(listener: ParamListener): () => void {
@@ -172,7 +216,10 @@ export const params = {
     return out
   },
   applySnapshot(values: Record<string, unknown>, source: ParamSource = 'remote'): void {
-    for (const id in values) this.set(id, values[id], source)
+    if (!values || typeof values !== 'object') return
+    for (const id in values) {
+      if (Object.prototype.hasOwnProperty.call(values, id)) this.set(id, values[id], source)
+    }
   },
 }
 
@@ -265,10 +312,36 @@ export const surfaceCoverage = defineParam<number>({
   id: 'hud.surfaceCoverage', label: 'Tint', group: 'Interface', scope: 'client', default: 65, min: 0, max: 100, step: 1,
 })
 
-/** Airborne wheel-inertia pitch authority (rad/s²) under throttle or braking (#513). */
+/** Airborne wheel-inertia pitch authority (rad/s²) under throttle or braking (#513, #692). */
 export const buggyAirGyroPitch = defineParam({
   id: 'buggy.airGyroPitch', label: 'Airborne pitch authority', group: 'Buggy', scope: 'world',
   default: 4.8, min: 0, max: 15, step: 0.1,
+})
+/**
+ * Air attitude arming (#712), shared by every wheeled vehicle with throttle attitude control.
+ * Throttle, reverse or brake held unchanged since takeoff gives no air pitch; changing it with the
+ * wheels off the ground arms it and the gyro acts on that step, with no confirm wait (the owner,
+ * 17 December 2026). `airArmChange` is how far the throttle must move from its takeoff value to
+ * count as a change, at least (at its largest, 1, a press from neutral to full still counts; a key or a full press moves it 1 or 2; a held analog stick's drift stays
+ * under it), and `airArmLanding` how long a wheel must stay down before the flight is over and
+ * every input disarms (so a single scrape in the middle of a jump does not end it).
+ */
+export const vehicleAirArmChange = defineParam({
+  id: 'vehicle.airArmChange', label: 'Air control: throttle change to arm', group: 'Vehicle', scope: 'world',
+  default: 0.2, min: 0.02, max: 1, step: 0.01,
+})
+export const vehicleAirArmLanding = defineParam({
+  id: 'vehicle.airArmLanding', label: 'Air control: landing hold (s)', group: 'Vehicle', scope: 'world',
+  default: 0.1, min: 0, max: 0.5, step: 0.01,
+})
+/**
+ * Powered e-brake drift trial (#550): off by default (identical on beta and production per #680).
+ * Keeps the stock initial rear-lock breakaway, then eases sustained rear brake drag while keeping
+ * rear side grip loose so wheeled builds (especially 6x6 Leviathans) carry speed through wide arcs.
+ */
+export const vehicleEbrakeDriftTrial = defineParam<boolean>({
+  id: 'vehicle.ebrakeDriftTrial', label: 'Longer e-brake drift (trial)', group: 'Vehicle', scope: 'world',
+  default: false,
 })
 /** Airborne gyroscopic roll authority (rad/s²) from steered spinning wheels (#513). */
 export const buggyAirGyroRoll = defineParam({
@@ -293,6 +366,21 @@ export const buggyRoughGroundAssist = defineParam({
 export const buggyAirMaxSteer = defineParam({
   id: 'buggy.airMaxSteer', label: 'Airborne 4WS reach (deg)', group: 'Buggy', scope: 'world',
   default: 45, min: 15, max: 55, step: 1,
+})
+/** Baja shock main spring stiffness multiplier (1.0 default; #688). */
+export const buggySpringRate = defineParam({
+  id: 'buggy.springRate', label: 'Spring stiffness', group: 'Buggy', scope: 'world',
+  default: 1, min: 0.5, max: 1.8, step: 0.05,
+})
+/** Baja progressive hydraulic bump-stop velocity dissipation factor (#688). */
+export const buggyBumpDamp = defineParam({
+  id: 'buggy.bumpDamp', label: 'Hydraulic bump-stop damping', group: 'Buggy', scope: 'world',
+  default: 3.5, min: 0, max: 8, step: 0.25,
+})
+/** Baja suspension wheel travel at rest/low speed in metres (0.40 default; #688). */
+export const buggyTravel = defineParam({
+  id: 'buggy.travel', label: 'Suspension travel (m)', group: 'Buggy', scope: 'world',
+  default: 0.4, min: 0.25, max: 0.7, step: 0.02,
 })
 
 /** Maglev leveling stiffness (rad/s²) while Zorbed and grappled in the air (#515). */

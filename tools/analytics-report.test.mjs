@@ -119,3 +119,24 @@ test('campaigns join arrive and session_start on aid with sample weighting and h
   assert.match(text, /ep1\s+arrived 14, played 11 \(79%\)/)
   assert.match(text, /legacy-link\s+arrived 0, played 0 \(n\/a, 4 sessions\)/)
 })
+
+// Bug (#252): invite counts unweighted, omitted from queries, or dividing by zero on empty windows.
+test('invite rates compare sampled counts over the same window (#252)', () => {
+  assert.match(eventSql('invite', '24h', 'beta'), /blob1 = 'invite'.*blob2 = 'beta'/)
+  const report = format(summarize({
+    session_start: [{ si: 8 }],
+    invite: [
+      { kind: 'shown', si: 4 },
+      { kind: 'copied', si: 3 },
+      { kind: 'qr', si: 4 },
+      { kind: 'arrival', si: 2 },
+      { kind: 'play', si: 1 },
+    ],
+  }), 'today')
+  assert.match(report, /Invites shown: 4\. Links copied: 3\. QR codes shown: 4\./)
+  assert.match(report, /Room-link arrivals: 2\. Reached play: 1\./)
+  assert.match(report, /Invites per session: 0\.50/)
+  assert.match(report, /Arrivals per invite shown: 0\.50/)
+  assert.match(report, /Invited arrivals reaching play: 50\.00%/)
+  assert.match(format(summarize({}), 'today'), /Invites per session: n\/a/)
+})

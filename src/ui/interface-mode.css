@@ -11,3 +11,11 @@ body.is-bare-interface { cursor: none; }
   background: rgba(8, 10, 16, .62); color: #fff; font: 500 14px/1.3 system-ui, sans-serif; letter-spacing: .02em;
 }
 .interface-hint[hidden] { display: none; }
+/* ?capture=1 (core/flashSwitches.ts, tools/cinema.mjs): filming. Nothing on the page but the game's
+   canvas: every other element, wherever it is mounted (the shell, name tags, tooltips, the caption
+   pill, the frame HUD, the parameter panel, toasts, the boot veil), is hidden. Visibility, so no
+   layout moves; pseudo-elements inherit it. */
+html.is-capture body *:not(#game),
+html.is-capture body::before,
+html.is-capture body::after { visibility: hidden !important; }
+html.is-capture, html.is-capture body { cursor: none; }

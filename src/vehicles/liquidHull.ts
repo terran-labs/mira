@@ -186,9 +186,10 @@ export interface HullKnown {
  * either pair of wheels is clear), which is zero, with no force applied, when no column is wet.
  */
 export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: Terrain, liquid: 'lava' | 'water', p: HullProfile, s: HullState, input: HullInput, dt: number, known?: HullKnown): number {
-  if (known?.kinematic ?? body.isKinematic()) return 0
+  if (!(dt > 0 && Number.isFinite(dt)) || (known?.kinematic ?? body.isKinematic())) return 0
   if (s.liquid !== liquid) { s.wet.fill(0); s.liquid = liquid }
   const pos = known?.pos ?? body.translation(), r = known?.rot ?? body.rotation()
+  if (!Number.isFinite(pos.x + pos.y + pos.z + r.x + r.y + r.z + r.w)) return 0
   const rx = r.x, ry = r.y, rz = r.z, rw = r.w
   const rx2 = rx + rx, ry2 = ry + ry, rz2 = rz + rz
   const xx = rx * rx2, yy = ry * ry2, zz = rz * rz2
@@ -199,8 +200,11 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   fwd.set(-(xz + wy), -(yz - wx), -(1 - (xx + yy)))
   const c = body.localCom()
   const comX = c.x, comZ = c.z
-  const m = known?.mass ?? body.mass(), g = -world.gravity.y, share = m * 0.25
+  const m = known?.mass ?? body.mass(), g = -world.gravity.y
+  if (!(m > 0 && Number.isFinite(m)) || !Number.isFinite(g)) return 0
+  const share = m * 0.25
   const lin = known?.lin ?? body.linvel()
+  if (!Number.isFinite(lin.x + lin.y + lin.z)) return 0
   let angVel: { x: number; y: number; z: number } | null = null
   let wCom: { x: number; y: number; z: number } | null = null
   let ryPos = 0
@@ -214,11 +218,12 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     lastLagVal = 1 - Math.exp(-dt / (HULL_TUNING.lagBase + HULL_TUNING.lagScale * p.porpoise))
   }
   const lag = lastLagVal
-  const throttle = THREE.MathUtils.clamp(input.throttle, -1, 1)
+  const throttle = Number.isFinite(input.throttle) ? THREE.MathUtils.clamp(input.throttle, -1, 1) : 0
+  const wheelSpeed = Number.isFinite(input.wheelSpeed) ? input.wheelSpeed : 0
   // Gait: the wheels' own spin sets the rhythm, so it fades as they stop.
   const effort = Math.abs(throttle)
   // Churn: how much faster the wheels turn than the hull moves (paddle wheels, water).
-  const churn = p.paddleLift ? THREE.MathUtils.clamp((input.wheelSpeed - forward) / Math.max(0.5, p.paddleSpin ?? 10), 0, 1) * (throttle > 0 ? 1 : 0) : 0
+  const churn = p.paddleLift ? THREE.MathUtils.clamp((wheelSpeed - forward) / Math.max(0.5, p.paddleSpin ?? 10), 0, 1) * (throttle > 0 ? 1 : 0) : 0
   // The gait follows the wheels' own spin where they paddle, else the throttle.
   s.phase = (s.phase + 2 * Math.PI * p.gait * (p.paddleLift ? churn : effort) * dt) % (2 * Math.PI)
   // Compute gait trig only when paddling or paddle-wheel bob is active.
@@ -270,7 +275,7 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   const colBottom = HULL.bottom - 1.2 * extra, colHeight = HULL.height + 1.2 * extra
   const reach = wheel.radius === STANDARD_WHEEL.radius ? 1 : Math.sqrt(Math.max(0.5, wheel.radius * (1 / STANDARD_WHEEL.radius)))
   const rawSteer = input.steer ?? 0
-  const steer = rawSteer < -1 ? -1 : rawSteer > 1 ? 1 : rawSteer
+  const steer = Number.isFinite(rawSteer) ? (rawSteer < -1 ? -1 : rawSteer > 1 ? 1 : rawSteer) : 0
   const angle = STEER.angle * p.steer * steer
   const steerCos = angle === 0 ? 1 : Math.cos(angle), steerSin = angle === 0 ? 0 : Math.sin(angle)
   // Hoist loop-invariant hull drag, skim, tyre, and paddle constants outside the 4-corner loop.
@@ -474,13 +479,13 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   }
   const mean = total * 0.25
   s.mean = mean
-  if (hasForce) {
+  if (hasForce && Number.isFinite(netFx + netFy + netFz)) {
     forceScratch.x = netFx; forceScratch.y = netFy; forceScratch.z = netFz
     body.addForce(forceScratch, true)
   }
   if (total <= 0) {
     s.axle = 0
-    if (hasForce && (netTx !== 0 || netTy !== 0 || netTz !== 0)) {
+    if (hasForce && (netTx !== 0 || netTy !== 0 || netTz !== 0) && Number.isFinite(netTx + netTy + netTz)) {
       torqueScratch.x = netTx; torqueScratch.y = netTy; torqueScratch.z = netTz
       body.addTorque(torqueScratch, true)
     }
@@ -524,7 +529,7 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   torqueScratch.x = netTx + rtx - w.x * m * 1.2 * mean
   torqueScratch.y = netTy + rty - w.y * m * 0.3 * mean * Math.min(2, p.thickness)
   torqueScratch.z = netTz + rtz - w.z * m * 1.2 * mean
-  body.addTorque(torqueScratch, true)
+  if (Number.isFinite(torqueScratch.x + torqueScratch.y + torqueScratch.z)) body.addTorque(torqueScratch, true)
   return s.axle
 }
 
@@ -554,8 +559,9 @@ export const WING = { span: 2.6, back: 0.15, up: 0.15, chord: 1.2, control: 1.6,
 const normal = new THREE.Vector3()
 
 export function applyWings(body: RAPIER.RigidBody, world: RAPIER.World, terrain: Terrain, liquid: 'lava' | 'water', p: WingProfile, s: HullState, input: { x: number; y: number }, dt: number, known?: HullKnown): number {
-  if (known?.kinematic ?? body.isKinematic()) return 0
+  if (!(dt > 0 && Number.isFinite(dt)) || (known?.kinematic ?? body.isKinematic())) return 0
   const pos = known?.pos ?? body.translation(), r = known?.rot ?? body.rotation()
+  if (!Number.isFinite(pos.x + pos.y + pos.z + r.x + r.y + r.z + r.w)) return 0
   const rx = r.x, ry = r.y, rz = r.z, rw = r.w
   const rx2 = rx + rx, ry2 = ry + ry, rz2 = rz + rz
   const xx = rx * rx2, yy = ry * ry2, zz = rz * rz2
@@ -564,7 +570,10 @@ export function applyWings(body: RAPIER.RigidBody, world: RAPIER.World, terrain:
   side.set(1 - (yy + zz), xy + wz, xz - wy)
   normal.set(xy - wz, 1 - (xx + zz), yz + wx)
   fwd.set(-(xz + wy), -(yz - wx), -(1 - (xx + yy)))
-  const m = known?.mass ?? body.mass(), g = -world.gravity.y, halfM = m * 0.5, invDt = 1 / dt
+  const m = known?.mass ?? body.mass(), g = -world.gravity.y
+  if (!(m > 0 && Number.isFinite(m)) || !Number.isFinite(g)) return 0
+  const halfM = m * 0.5, invDt = 1 / dt
+  const inX = Number.isFinite(input.x) ? input.x : 0, inY = Number.isFinite(input.y) ? input.y : 0
   const wingBaseX = pos.x + normal.x * WING.up - fwd.x * WING.back
   const wingBaseY = pos.y + normal.y * WING.up - fwd.y * WING.back
   const wingBaseZ = pos.z + normal.z * WING.up - fwd.z * WING.back
@@ -603,7 +612,7 @@ export function applyWings(body: RAPIER.RigidBody, world: RAPIER.World, terrain:
     const vz = lin!.z + (angVel.x * dry - angVel.y * drx) - flow.z
     const speed = Math.sqrt(vx * vx + vy * vy + vz * vz)
     // Pilot: pitch tilts both plates, roll tilts them oppositely, as flaps do.
-    const tilt = THREE.MathUtils.clamp(-input.y * 0.35 + sgn * input.x * 0.35, -0.6, 0.6)
+    const tilt = THREE.MathUtils.clamp(-inY * 0.35 + sgn * inX * 0.35, -0.6, 0.6)
     // normal and fwd are orthonormal, so |normal + fwd * tilt| === sqrt(1 + tilt^2).
     let unx: number, uny: number, unz: number
     if (tilt === 0) {
@@ -644,12 +653,14 @@ export function applyWings(body: RAPIER.RigidBody, world: RAPIER.World, terrain:
     netTz += crx * fy - cry * fx
   }
   if (wet > 0) {
-    forceScratch.x = netFx; forceScratch.y = netFy; forceScratch.z = netFz
-    body.addForce(forceScratch, true)
+    if (Number.isFinite(netFx + netFy + netFz)) {
+      forceScratch.x = netFx; forceScratch.y = netFy; forceScratch.z = netFz
+      body.addForce(forceScratch, true)
+    }
     // The flaps also bite when barely moving: a little direct authority, so a slow rise can be steered.
-    if (input.x !== 0 || input.y !== 0) {
+    if (inX !== 0 || inY !== 0) {
       const scale = m * WING.control * wet * p.authority
-      const lx = -input.y, lz = -input.x
+      const lx = -inY, lz = -inX
       // Rotate (lx, 0, lz) by q using basis columns (side, normal, -fwd).
       torqueScratch.x = netTx + (side.x * lx - fwd.x * lz) * scale
       torqueScratch.y = netTy + (side.y * lx - fwd.y * lz) * scale
@@ -657,7 +668,7 @@ export function applyWings(body: RAPIER.RigidBody, world: RAPIER.World, terrain:
     } else {
       torqueScratch.x = netTx; torqueScratch.y = netTy; torqueScratch.z = netTz
     }
-    body.addTorque(torqueScratch, true)
+    if (Number.isFinite(torqueScratch.x + torqueScratch.y + torqueScratch.z)) body.addTorque(torqueScratch, true)
   }
   return wet
 }

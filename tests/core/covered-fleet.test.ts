@@ -6,7 +6,7 @@ import type { CoveredWarm, Game, System } from '../../src/core/Game'
 import { drawPlayerVehicleWarm } from '../../src/vehicles/PlayerVehicleWarm'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { warmZorbShields } from '../../src/vehicles/zorb'
-import { warmGear } from '../../src/weapons/warm'
+import { warmGear } from '../../src/gear/warm'
 
 it('submits independent actors, gear and shields together and retries only unconfirmed poses', async () => {
   const scene = new Scene(), camera = new PerspectiveCamera(), systems: System[] = []
@@ -52,7 +52,8 @@ it('submits independent actors, gear and shields together and retries only uncon
     expect(frames[0]).toContain(player)
     expect(frames[0]).toContain(bot)
     expect(frames[0].some(root => root instanceof Group)).toBe(true)
-    expect(frames[0].filter(root => root.userData.zorbShield).length).toBeGreaterThan(1)
+    // Shield and morph share one unified zorb-shield pipeline (#151, #445).
+    expect(frames[0].filter(root => root.userData.zorbShield).length).toBe(1)
     expect(frames[1]).toEqual([bot])
     expect(scene.children).toEqual([])
     expect(held.has('player')).toBe(true)

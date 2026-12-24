@@ -14,7 +14,7 @@
 
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { bannedWords, PLAYER_WORDS } from './lib/public-words.mjs'
-import { parseDigest, requireDaySummary } from './release-feed.mjs'
+import { parseDigest, readWeeklyVideos, requireDaySummary } from './release-feed.mjs'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -504,6 +504,7 @@ async function main(argv) {
         const legacyFixture = process.env.MIRA_RELEASE_NOTES_DIR && !existsSync(join(NOTES_ROOT, 'days'))
           && realpathSync(NOTES_ROOT) !== realpathSync(REPO_NOTES_ROOT)
         if (!legacyFixture) requireDaySummary(tag, NOTES_ROOT)
+        readWeeklyVideos(NOTES_ROOT)
         console.log(`Notes and player digest name ${tag}${legacyFixture ? '' : '; daily summary is ready'}`)
         return 0
       }

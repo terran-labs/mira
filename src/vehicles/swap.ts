@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { recordEntryWarmIssue } from '../core/diagnostics'
 import { longFrames } from '../core/longFrames'
 import type { CoveredWarm, Game } from '../core/Game'
+import { KEEP_SPECIAL_ON_EXIT } from '../core/Input'
 import { coverPose } from '../core/coveredFleet'
 import { prefetchAlternateTreadModules, warmAlternateTreads } from './treadWarm'
 import type { Terrain } from '../world/Terrain'
@@ -10,7 +11,6 @@ import { attachVehicleEffects } from './effects'
 import { HeadlightSpot } from './effects/headlightSpot'
 import { canonicalVehicleKind, createVehicle, isVehicleAvailable, isVehicleSelectable, type VehicleKind } from './index'
 import { resolveVehicleConfig } from './configs'
-import { CYBER_CONFIG, LEVIATHAN_REST_HEIGHT } from './cyber/params'
 import { OMEGA } from './omega/omegaBody'
 import { omegaBuild } from './omega/omegaChassis'
 import { POD_RADIUS } from './omega/omegaWheels'
@@ -20,8 +20,10 @@ import { drawPlayerVehicleWarm } from './PlayerVehicleWarm'
 import { Hovercraft } from './Hovercraft'
 import { hoverSubMode } from '../../shared/previewParams'
 import { MiraBuggy } from './MiraBuggy'
-import { Cyber } from './cyber/Cyber'
+import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
+import { Rey } from './rey/Rey'
+import { canTransfer, OmegaTransfer } from './rey/omegaTransfer'
 import { seabedFloor } from './effects/Materialize'
 
 export { seabedFloor }
@@ -74,7 +76,7 @@ function cacheKey(kind: VehicleKind, config = 0): string {
 
 function swapRestHeight(kind: string, config = 0): number {
   const key = canonicalVehicleKind(kind)
-  if (key === 'cyber' && config === CYBER_CONFIG.leviathan) return LEVIATHAN_REST_HEIGHT
+  if (key === 'cyber') return cyberBuildFor(config).baseRest
   if (key === 'omega') {
     const b = omegaBuild(config)
     const r = (b.gear === 'tracks' ? POD_RADIUS : OMEGA.wheelRadius) * b.tyre
@@ -83,7 +85,7 @@ function swapRestHeight(kind: string, config = 0): number {
   return REST_HEIGHT[key] ?? 0.7
 }
 
-export function swapPlacement(pose: SwapPose, kind: string, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidKindAt'>, config = 0): SwapPlacement {
+export function swapPlacement(pose: SwapPose, kind: string, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidKindAt' | 'supportBelow'>, config = 0): SwapPlacement {
   const t = pose.position, r = pose.rotation
   // Heading from the nose projected on the ground; from the roof when the nose points
   // straight up or down. The same rule as Vehicle.uprightRescue.
@@ -142,6 +144,13 @@ export function capturePlayerSwap(vehicle: Vehicle, world: Game['world'], held =
   return { position, rotation, linvel, angvel, atRest }
 }
 
+interface SwapPresentation {
+  /** The outgoing rig was already in an arrival hold when the player selected the new kind. */
+  wasHeld: boolean
+  isHeld(vehicle: Vehicle): boolean
+  permitted(): boolean
+}
+
 export interface VehicleSwapper {
   /**
    * Put the player in a `kind` vehicle (and optional `config`) where they are now. Returns the
@@ -149,7 +158,7 @@ export interface VehicleSwapper {
    * kind and configuration.
    */
   cached(kind: VehicleKind, config?: number): Vehicle | undefined
-  swap(kind: VehicleKind, config?: number, pose?: PlayerSwapPose): Vehicle
+  swap(kind: VehicleKind, config?: number, pose?: PlayerSwapPose, presentation?: SwapPresentation): Vehicle
   /** Release cached vehicles and effects. The active vehicle stays with the game. */
   dispose(): void
 }
@@ -171,8 +180,14 @@ export function createVehicleSwapper(
   const cache = new Map<string, Vehicle>([[cacheKey(slot.current.kind, slot.current.config), slot.current]])
   let detach = attachEffects(slot.current)
   let disposed = false
-  // Read live from isVehicleSelectable so non-admin cold entry skips admin-only trucks (Cyber, Rey)
-  // while authenticated creator sessions still warm them and remote admin craft render via isVehicleAvailable (#151).
+  let transfer: { look: OmegaTransfer; presentation: SwapPresentation } | null = null
+  const cancelTransfer = () => {
+    transfer?.look.cancel()
+    transfer = null
+  }
+  // Read live from isVehicleSelectable so cold entry warms Cyber and Omega for every player while the
+  // truck setting is enabled (#450), skips admin-only Rey for non-admins, and still warms it for
+  // authenticated creator sessions; a remote admin's Rey renders via isVehicleAvailable (#151).
   const entryWarmKinds = () => (['jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey', 'buggy'] as const).filter(isVehicleSelectable)
   const warmStats = { pending: true, current: null as string | null, get active() { return slot.current } }
   game.scene.userData.playerVehicleCache = warmStats
@@ -206,7 +221,7 @@ export function createVehicleSwapper(
       const vehicle = createVehicle(game, terrain, kind, player.object.position, 0, config)
       vehicle.setParked(true)
       vehicle.isLocal = true
-      vehicle.setColors(player.colors.body, player.colors.accent)
+      vehicle.setColors(player.colors.body, player.colors.accent, player.colors.trim)
       cache.set(key, vehicle)
       return vehicle
     } catch (error) {
@@ -271,18 +286,23 @@ export function createVehicleSwapper(
 
   const swapper: VehicleSwapper = {
     cached: (kind, config = 0) => cache.get(cacheKey(kind, config)),
-    swap(kind, config = 0, pose) {
+    swap(kind, config = 0, pose, presentation) {
       if (disposed) throw new Error('Vehicle swapper disposed')
       const previous = slot.current
       // Aliases and retired names all build the buggy: asking for one while driving it is no change.
       const baseKind = canonicalVehicleKind(kind)
+      const prevBaseKind = canonicalVehicleKind(previous.kind)
       const cfg = resolveVehicleConfig(baseKind, config)
       const key = cacheKey(kind, cfg)
-      if (baseKind === canonicalVehicleKind(previous.kind) && cfg === previous.config) return previous
+      if (baseKind === prevBaseKind && cfg === previous.config) return previous
+      cancelTransfer()
       const spanStart = longFrames.start()
       try {
         longFrames.event('vehicle.swap')
         pose ??= capturePlayerSwap(previous, game.world)
+        const transferPair = (previous instanceof Rey && baseKind === 'omega') || (previous instanceof Omega && baseKind === 'rey')
+        const animateTransfer = transferPair && presentation?.permitted()
+          && canTransfer(pose, previous, terrain, presentation.wasHeld)
         // The regular placement rule still supplies the floor and heading for the resting scan.
         const place = swapPlacement(pose, baseKind, terrain, cfg)
         const position = place.position
@@ -302,9 +322,17 @@ export function createVehicleSwapper(
         next.id = previous.id
         next.name = previous.name
         next.spawnSlot = previous.spawnSlot
-        next.setColors(previous.colors.body, previous.colors.accent)
+        next.setColors(previous.colors.body, previous.colors.accent, previous.colors.trim)
         next.wind.copy(previous.wind)
         Object.assign(next.input, previous.input)
+        if (baseKind !== prevBaseKind || (baseKind === 'cyber' && cfg !== 0)) {
+          // Vehicle-specific Space abilities (Hovercraft Sub, Buggy Wings, Jet Flight, Omega Roof,
+          // Cyber thrusters) must not bleed across different vehicle kinds on swap.
+          game.input.state.special = false
+          next.input.special = false
+          KEEP_SPECIAL_ON_EXIT.delete(game.input.state)
+          KEEP_SPECIAL_ON_EXIT.delete(next.input)
+        }
         if (previous.throttleLatchState !== null) {
           const axis = previous.kind === 'jet' ? 'z' : 'y'
           next.input[axis] = game.input.state[axis]
@@ -329,6 +357,14 @@ export function createVehicleSwapper(
           game.remove(previous, false)
           previous.setParked(true)
         }
+        if (animateTransfer && presentation) {
+          const look = previous instanceof Rey && next instanceof Omega && !previous.isHoverboarding && !previous.isGliding
+            ? OmegaTransfer.start(game.scene, previous, next, true, terrain)
+            : previous instanceof Omega && next instanceof Rey
+              ? OmegaTransfer.start(game.scene, next, previous, false, terrain)
+              : null
+          if (look) transfer = { look, presentation }
+        }
         return next
       } finally {
         longFrames.end('vehicle.swap', spanStart)
@@ -337,6 +373,7 @@ export function createVehicleSwapper(
     dispose() {
       if (disposed) return
       disposed = true
+      cancelTransfer()
       delete game.scene.userData.playerVehicleCache
       detach()
       for (const vehicle of cache.values()) if (vehicle !== slot.current) vehicle.dispose()
@@ -351,6 +388,12 @@ export function createVehicleSwapper(
   }
   game.add({
     warmInLobby: true,
+    update(dt) {
+      if (!transfer) return
+      const { look, presentation } = transfer
+      if (!presentation.permitted()) cancelTransfer()
+      else if (look.update(dt, slot.current, presentation.isHeld(look.active))) transfer = null
+    },
     drawEntrySubmarine(draw: (root: THREE.Object3D) => void) {
       const player = slot.current
       if (hoverSubMode.value && player instanceof Hovercraft) player.drawCoveredSub(() => draw(player.object), true)

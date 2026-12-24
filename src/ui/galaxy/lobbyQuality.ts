@@ -8,8 +8,10 @@
  * a closure returning this policy into `Galaxy`.
  */
 import { defineParam } from '../../../shared/params'
+import { RELIEF_OFF, type ReliefTier } from './planetRelief'
 
-const G = { group: 'Graphics' as const, scope: 'client' as const }
+const G = { group: 'Graphics' as const, scope: 'client' as const, hidden: true }
+const P = { group: 'Graphics' as const, scope: 'client' as const, lobbyGroup: 'Planets' as const }
 
 /** Highest lobby galaxy render scale on desktop (High and above). */
 export const lobbyRenderScaleMax = defineParam({
@@ -42,6 +44,20 @@ export const lobbyIdleFps = defineParam({
   default: 60, min: 10, max: 120, step: 5,
 })
 
+/** Real skylines and cloud tufts on the largest worlds at higher levels (#747, planetRelief.ts): 0 off, 1 on. */
+export const lobbyRelief = defineParam({
+  ...P, id: 'lobby.relief', label: 'Lobby planet skylines and cloud tufts (0 off, 1 on)',
+  default: 1, min: 0, max: 1, step: 1,
+})
+/**
+ * Strength of the skylines: the share of the largest displacement (4% of the drawn radius) a rugged world takes;
+ * flatter worlds take down to a third of it (planetRelief.ts reliefShare).
+ */
+export const lobbyReliefExaggeration = defineParam({
+  ...P, id: 'lobby.reliefExaggeration', label: 'Lobby planet relief strength',
+  default: 0.85, min: 0, max: 1, step: 0.01,
+})
+
 /** Registry IDs whose changes should trigger a lobby quality refresh. */
 export const LOBBY_QUALITY_PARAM_IDS: readonly string[] = [
   lobbyRenderScaleMax.def.id,
@@ -50,6 +66,8 @@ export const LOBBY_QUALITY_PARAM_IDS: readonly string[] = [
   lobbyThermal3Scale.def.id,
   lobbyCrispMaxDpr.def.id,
   lobbyIdleFps.def.id,
+  lobbyRelief.def.id,
+  lobbyReliefExaggeration.def.id,
 ]
 
 export interface LobbyQualityPolicy {
@@ -65,6 +83,24 @@ export interface LobbyQualityPolicy {
   readonly idleMs: number
   /** Whether the galaxy should hold completely still when settled. */
   readonly still: boolean
+  /** Planet skylines and cloud tufts (planetRelief.ts): how many worlds, how many steps, whether clouds. */
+  readonly relief: ReliefTier
+}
+
+/**
+ * The relief tier: High (3) and above on every device, two worlds and more steps on desktops at Very High (4)
+ * and above. Thermal status 2 keeps one world without clouds; 3 and above, or a still hold, turn it off.
+ */
+export function lobbyReliefTier(level: number, phone: boolean, thermal: number | null, thermalGuardOn: boolean): ReliefTier {
+  if (lobbyRelief.value < 0.5 || level < 3) return RELIEF_OFF
+  const hot = thermalGuardOn && thermal !== null && Number.isFinite(thermal) ? thermal : 0
+  if (hot >= 3) return RELIEF_OFF
+  // Steps are spent only on rays near the rim (planetRelief.ts RIM_COS): enough there that a peak is not stepped over.
+  let tier: ReliefTier = phone
+    ? { worlds: 1, steps: level >= 4 ? 14 : 12, refine: 3, clouds: true }
+    : level >= 4 ? { worlds: 2, steps: 16, refine: 4, clouds: true } : { worlds: 1, steps: 14, refine: 3, clouds: true }
+  if (hot >= 2) tier = { worlds: 1, steps: Math.max(8, tier.steps - 4), refine: 2, clouds: false }
+  return tier
 }
 
 /**
@@ -117,5 +153,6 @@ export function lobbyQualityPolicy(
     ladderFloor,
     idleMs: Math.round(1000 / (idleFps > 1 ? idleFps : 1)),
     still,
+    relief: still ? RELIEF_OFF : lobbyReliefTier(clampedLevel, phone, thermal, thermalGuardOn),
   }
 }

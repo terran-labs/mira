@@ -34,13 +34,14 @@ export function shoveFor(posA: Vec3, posB: Vec3, velA: Vec3, velB: Vec3): [numbe
   let nx = posB[0] - posA[0]
   let nz = posB[2] - posA[2]
   const dSq = nx * nx + nz * nz
-  if (dSq < 1e-6) return null
+  if (!(dSq >= 1e-6)) return null
   const invD = 1 / Math.sqrt(dSq)
   nx *= invD
   nz *= invD
   const closing = (velA[0] - velB[0]) * nx + (velA[2] - velB[2]) * nz
-  if (closing < MIN_CLOSING) return null
+  if (!(closing >= MIN_CLOSING)) return null
   const dv = Math.min(MAX_SHOVE, closing * SHOVE_SHARE)
+  if (!Number.isFinite(dv)) return null
   return [nx * dv, 0, nz * dv]
 }
 
@@ -82,8 +83,10 @@ export class ShoveQueue {
    * velocity now and `velBefore` what it was about FELT_WINDOW ago.
    */
   add(from: number, push: [number, number, number], now: number, delay: number, velNow: Vec3 = ZERO_VEC3, velBefore: Vec3 = velNow): void {
+    if (!Number.isFinite(now)) return
+    const safeDelay = Number.isFinite(delay) && delay > 0 ? delay : 0
     // One push per rammer at a time: a repeat while one waits replaces it.
-    const entry = { from, push, arrived: now, due: now + delay + SHOVE_MARGIN, velAtArrival: velNow, velBefore }
+    const entry = { from, push, arrived: now, due: now + safeDelay + SHOVE_MARGIN, velAtArrival: velNow, velBefore }
     const list = this.pending
     for (let i = 0; i < list.length; i++) {
       if (list[i].from === from) { list[i] = entry; return }
@@ -112,6 +115,7 @@ export class ShoveQueue {
       list.splice(i, 1)
       const px = p.push[0], py = p.push[1], pz = p.push[2]
       const len = Math.sqrt(px * px + py * py + pz * pz)
+      if (!Number.isFinite(len) || len < 1e-6) continue
       const invLen = 1 / len
       const nx = px * invLen, ny = py * invLen, nz = pz * invLen
       const lc = lastContact(p.from)
@@ -119,11 +123,24 @@ export class ShoveQueue {
       const ref = touchedBefore ? p.velBefore : p.velAtArrival
       const gained = (velNow[0] - ref[0]) * nx + (velNow[1] - ref[1]) * ny + (velNow[2] - ref[2]) * nz
       const rest = len - gained < len ? len - gained : len
-      if (rest < MIN_REMAINDER) continue
+      if (!Number.isFinite(rest) || rest < MIN_REMAINDER) continue
       if (!out) out = []
       out.push({ from: p.from, push: [nx * rest, ny * rest, nz * rest] })
     }
     return out ?? EMPTY_SHOVES
+  }
+
+  /** Drop any pending shove from a player who left. */
+  remove(from: number): void {
+    const list = this.pending
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i].from === from) list.splice(i, 1)
+    }
+  }
+
+  /** Drop all pending shoves (disconnect, room switch, terrain rebuild, vehicle swap). */
+  clear(): void {
+    this.pending.length = 0
   }
 
   get size(): number {

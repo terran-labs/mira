@@ -7,11 +7,15 @@
  * client says (parameter changes, shots, hits, rams) is validated against what the room
  * already knows before it changes shared state.
  */
+import { publicRoomAddress, type CreatedPublicWorld } from '../shared/publicRooms'
+import { foldPublicSearch, PUBLIC_SEARCH_LIMIT, publicPlayerQuery } from '../shared/publicSearch'
 import {
   type Common, type EventName, type Extra, type Geo, type SessionRecord, cleanDevice, cleanFacts, cleanSession, commonOf, endRows,
   NO_GEO, roomKind, sessionKind, sessionPaused, sessionSnapshot, startSession,
 } from './analytics'
+import { playerSearchHints } from './publicSearch'
 import { recipeIdForLook } from '../shared/recipes'
+import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { canonicalNameSeed, canonicalSeed, publicRecipeOf } from '../shared/publicWorldIdentity'
 import { planetById, recipeKeys, type PlanetRecipe } from '../src/world/planetRecipes'
 import { botManagement, canModerate, type Moderator, type RoomKind } from '../shared/moderation'
@@ -20,17 +24,20 @@ import { BANISH_MS, BanishList, isBanishChoice, type Banish } from './banish'
 import '../shared/previewParams'
 import '../shared/mapParams'
 import '../shared/omegaParams'
+import '../shared/whaleSharkParams'
 import '../src/vehicles/cyber/params'
 import '../src/vehicles/effects/materializeHoldParam'
 import '../src/vehicles/rey/params'
 import type { Channel } from '../shared/channel'
-import { defaultForChannel, type ParamDef, params as registry, sanitize } from '../shared/params'
+import { defaultForChannel, type ParamDef, params as registry, sanitize, worldGravity } from '../shared/params'
 import {
   BOT_TRAITS, CLOSE_EJECTED, type BanishChoice, type BotTraits,
   type ClientMessage,
   type GameState,
   type ParamWireValue,
   type PlayerInfo,
+  type PortalEntryWire,
+  type PortalWire,
   type ServerMessage,
   type ShotInfo,
   type CordWire,
@@ -47,7 +54,7 @@ import {
   MODE_TAG,
   MAX_NAME_LENGTH,
   RENAME_INTERVAL_MS,
-  MAX_PLAYER_ID, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES,
+  CLOSE_ROOM_UNAVAILABLE, MAX_PLAYER_ID, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES,
   PROTOCOL_VERSION,
   STATE_BYTES,
   type WireState,
@@ -74,17 +81,18 @@ import {
 // ids pass through with a basic type check instead.
 import { MIN_CLOSING, SHOVE_SHARE, cleanShove } from '../src/net/shove'
 import { wrapDistance } from '../shared/wrap'
-import { logError, logEvent, roomTag } from './log'
+import { logError, logEvent, roomTag, sha256Hex } from './log'
 import { KeyFailures, cleanKeyHash, cleanRole, isReservedName, keyMatches, parseReservedNames, stripBadgeLookalikes } from './creator'
-import { TERRAIN_PARAM_IDS } from '../src/world/terrain/settings'
+import { KIND_ALPINE, TERRAIN_PARAM_IDS } from '../src/world/terrain/settings'
 import { sunDayLength } from '../src/world/sky/dayParams'
-import { laserInterval, laserLifetime, laserSpeed, lasersAllowed } from '../src/weapons/params'
-import { bungeeAllowed, bungeeLength, bungeeSnap, bungeeVehicles } from '../src/weapons/bungee/params'
-import { bigRedAllowed, bigRedCooldown, bigRedSpeed } from '../src/weapons/bigRedParams'
-import { thunderFlareHeight, thunderFuseArm, thunderLife as thunderLifeParam } from '../src/weapons/thunderParams'
-import { burstPointPlausible, detonationEffect, fuseArmed, mayReport, thunderLife } from '../src/weapons/thunderRules'
-import { pesterAllowed, pesterCooldown, pesterLife, pesterMax, pesterRange } from '../src/weapons/pester/params'
-import { yoinkAllowed, yoinkCooldown, yoinkFling, yoinkHoldDistance, yoinkHoldTime, yoinkPunt, yoinkPuntRange, yoinkRange } from '../src/weapons/yoink/params'
+import { laserInterval, laserLifetime, laserSpeed, laserWaterRange, laserWaterSpeed, lasersAllowed, underwaterSeconds } from '../src/gear/params'
+import { bungeeAllowed, bungeeLength, bungeeSnap, bungeeVehicles } from '../src/gear/bungee/params'
+import { bigRedAllowed, bigRedCooldown, bigRedSpeed, bigRedWaterSpeed } from '../src/gear/bigRedParams'
+import { thunderFlareHeight, thunderFuseArm, thunderLife as thunderLifeParam } from '../src/gear/thunderParams'
+import { burstPointPlausible, detonationEffect, fuseArmed, mayReport, thunderLife } from '../src/gear/thunderRules'
+import { pesterAllowed, pesterCooldown, pesterLife, pesterMax, pesterRange } from '../src/gear/pester/params'
+import { portalAllowed } from '../src/gear/portal/params'
+import { yoinkAllowed, yoinkCooldown, yoinkFling, yoinkHoldDistance, yoinkHoldTime, yoinkPunt, yoinkPuntRange, yoinkRange } from '../src/gear/yoink/params'
 import {
   KNOCK_WINDOW, WIN_PAUSE, raceAuto, gameMode, kothKnockBonus, kothRespawnDelay, kothTargetScore, tagCooldown, tagRamReach,
   REJOIN_GRACE, gameRejoin,
@@ -93,6 +101,10 @@ import {
   BOT_CHAT_BURST, BOT_CHAT_REFILL_S, CHAT_BURST, CHAT_REFILL_S, ChatBucket, HOST_ONLY_PARAMS, botChatter, chatOn, cleanChatText, filterChat, filterName, nameFiltered,
 } from '../shared/chat'
 import { CHARGE_OFF, cleanChargeAim } from '../shared/chargeAim'
+import {
+  CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_STILL_SPEED,
+  creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
+} from '../shared/creatureEvents'
 import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
 import { RoomVoice } from './voice'
 import type { VoiceProvider } from './voiceProvider'
@@ -112,6 +124,7 @@ export interface Peer {
 
 export interface RoomOptions {
   channel?: Channel
+  createdWorld?: CreatedPublicWorld
   /** Milliseconds. Injected so tests can control time. */
   now?: () => number
   maxPlayers?: number
@@ -147,6 +160,7 @@ export interface RoomOptions {
 export interface RoomSnapshot {
   /** Defaults for the current world, even if a socket joins through a different hostname. */
   channel?: Channel
+  createdWorld?: CreatedPublicWorld
   /** Bots' personality overrides by bot id (onBotTraits). */
   botTraits?: Record<number, BotTraits>
   /** Bots' vehicle overrides by bot id (onBotKindChange). */
@@ -185,13 +199,22 @@ export interface RoomSnapshot {
    * places. `at` is server ms when the entry was written. `state` carries the last binary
    * vehicle state in base64 so newcomers still see parked players after eviction.
    */
-  roster?: { token: string; info: PlayerInfo; at: number; paused?: boolean; state?: string; session?: SessionRecord }[]
+  roster?: { token: string; info: PlayerInfo; at: number; paused?: boolean; state?: string; session?: SessionRecord; alpineRelief4?: true; terrainRevision?: number }[]
   race?: { state: RaceState | null; deadline: number; cooldownUntil: number; lastId: string }
 }
 
 interface Player {
+  alpineRelief4?: true
+  /**
+   * The highest terrain generation revision this client can build for its world's biome (hello.terrainRevision;
+   * 0 when absent). Only Alpine is versioned so far (terrain.alpineRevision, #762).
+   */
+  terrainRevision?: number
   /** The anonymous id the client sent (server/banish.ts identifies a banished person by it). */
   aid?: string
+  populationKey?: string
+  /** The page said it is under browser automation (navigator.webdriver): left out of the lobby's counts (#759). */
+  automated?: boolean
   /** The player's own choice to show their region and country (PlayerInfo.country, region). */
   shareLocation?: boolean
   /** Explicit local driving state, independent of hidden-tab heartbeats. */
@@ -230,6 +253,9 @@ interface Player {
   /** Server ms of this player's last relayed grab or fling, and of its last gust per target. */
   yoinkAt: number
   gusted: Map<number, number>
+  /** At most one active Portal Gun A/B pair per connected player (#37), bounded by room player count. */
+  portals: [PortalEntryWire | null, PortalEntryWire | null]
+  lastPortalAt: number
   /** The secret this player may rejoin with, when it sent a valid one. */
   token: string | null
   /** The page load that holds this place (hello `page`): its own reconnect takes it back at once. */
@@ -237,12 +263,12 @@ interface Player {
   /** Server ms until which a dropped player's place is held, or 0 while connected. */
   heldUntil: number
   lastFireAt: number
-  /** Server ms of the last Big Red (Weapons lane), rate limited on its own. */
+  /** Server ms of the last Big Red (Gear lane), rate limited on its own. */
   lastRedAt: number
   /** A Plasma Thunder charge the room has relayed and not yet seen end, and the server ms of its last relay. */
   charging?: boolean
   chargeAt?: number
-  /** Live Pesters (Weapons lane): shot id to server ms of launch. Capped at pester.max. */
+  /** Live Pesters (Gear lane): shot id to server ms of launch. Capped at pester.max. */
   pesters: Map<number, number>
   /** Who each live Pester chases. */
   pesterTargets: Map<number, number>
@@ -266,6 +292,7 @@ interface Player {
 }
 
 const ID_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/
+const FORBIDDEN_PARAM_IDS = new Set(['__proto__', 'constructor', 'prototype'])
 
 const MAX_STATES_PER_SECOND = 70
 const MAX_JSON_PER_SECOND = 40
@@ -368,11 +395,23 @@ const SHOVE_SPEED_MEMORY_MS = 500
  * defaults and the next player to join brings their world, as into an empty room.
  */
 export const IDLE_RESET_MS = 5 * 60_000
+/** The Alpine terrain revision (#762, shared/previewParams.ts alpineRevisionParam). */
+const REVISION_ID = 'terrain.alpineRevision'
+/** A non-negative integer revision, 0 for anything else. */
+function cleanRevision(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
+}
+/** The terrain revision a hello says its client can build (0 for clients from before the field). */
+export function terrainRevisionOf(msg: { terrainRevision?: unknown }): number {
+  return cleanRevision(msg.terrainRevision)
+}
 export const LEFT_RESET_MS = 15_000
 const ACTIVE_STATE_MS = 5000
 const JOIN_GRACE_MS = 10_000
 /** At most one malformed-message line per connection in this time, ms. */
 const MALFORMED_LOG_MS = 60_000
+/** At most one client-reported rescue error line per connection in this time, ms. */
+const RESCUED_LOG_MS = 10_000
 /** At most one hill capture line per room in this time, ms; later ones are counted into it. */
 const CAPTURE_LOG_MS = 30_000
 /** How often, at most, a busy room persists "still active" for the Durable Object. */
@@ -401,6 +440,8 @@ export class Room {
   readonly tag: string
   /** Server ms of the last malformed-message line, per connection. */
   private readonly malformedAt = new WeakMap<Peer, number>()
+  /** Server ms of the last client-reported rescue log line, per connection. */
+  private readonly rescuedAt = new WeakMap<Peer, { at: number; suppressed: number }>()
   /** Server ms of the last hill capture line, and captures since that were not logged. */
   private captureLoggedAt = -Infinity
   private capturesUnlogged = 0
@@ -421,6 +462,10 @@ export class Room {
   /** Connected peers that have not said hello yet, mapped to connection timestamp (ms). */
   private readonly pending = new Map<Peer, number>()
   private readonly players = new Map<Peer, Player>()
+  /** Players today digests by socket, from the Worker (setPlayersTodayKey). */
+  private readonly todayKeys = new WeakMap<Peer, string>()
+  /** Sockets whose page reported browser automation, kept across a wake. */
+  private readonly automatedPeers = new WeakSet<Peer>()
   private readonly voice: RoomVoice
   private readonly trackTask?: (p: Promise<unknown>) => void
   private readonly reportSender: ReportSender | null
@@ -428,6 +473,20 @@ export class Room {
   private readonly reportSenderBuckets = new Map<string, { bucket: ChatBucket; at: number }>()
   /** Vehicles the host simulates, by bot id. */
   private readonly bots = new Map<number, Player>()
+  /**
+   * Animal trips the room accepted (shared/creatureEvents.ts), by animal, until their end. A
+   * trip whose person left stops `blocking` new ones for its animal at once, but is still
+   * handed to newcomers until it ends, since every client present is still playing it.
+   */
+  private readonly creatures = new Map<number, { e: CreatureEvent; blocking: boolean }>()
+  /**
+   * Per animal, whose trip it last took and the room second until which that person may not
+   * claim it again (CREATURE_TRIP_LIMITS cooldown). One entry per real animal at most, since a
+   * record names only animals in CREATURE_PLAN_SHAPES; expired ones are swept at most once a
+   * second (`cooledAt`, room seconds) and read as absent until then.
+   */
+  private readonly cooldowns = new Map<number, { who: number; until: number }>()
+  private cooledAt = -Infinity
   private readonly values = new Map<string, ParamWireValue>()
   private unknownCount = 0
   private it = 0
@@ -455,7 +514,10 @@ export class Room {
   private activeLeft = false
   /** Reset for idleness: the next hello brings its world, as into an empty room. */
   private vacant = false
+  /** Once established, a vacant Alpine address still denotes the same world version. */
+  private establishedWorld = false
   private readonly publicPlanet: PlanetRecipe | undefined
+  private readonly createdWorld?: CreatedPublicWorld
   /** See RoomOptions.creatorKeySha256 and server/creator.ts. */
   private readonly creatorHash: string | null
   private readonly reserved: string[]
@@ -463,6 +525,7 @@ export class Room {
 
   constructor(name: string, opts: RoomOptions = {}) {
     this.name = name
+    this.createdWorld = opts.createdWorld
     this.publicPlanet = planetById(publicRecipeOf(name.split('#')[0]))
     this.tag = roomTag(name)
     this.worldChannel = opts.channel ?? 'production'
@@ -493,6 +556,7 @@ export class Room {
     // Bungee switched off: refreshes are refused from now on, so say the live cords are off
     // rather than leave them to each client's copy of the setting.
     if (!this.paramBool(bungeeAllowed.def)) for (const p of [...this.players.values(), ...this.bots.values()]) this.dropCord(p)
+    if (!this.paramBool(portalAllowed.def)) this.clearAllPortals(true)
     this.tickYoink(this.now())
     this.tickHeld(this.now())
     this.tickIdle(this.now())
@@ -524,12 +588,74 @@ export class Room {
    * A player who has not sent a state yet, or an older client that never flags a pause,
    * counts as active. A paused player keeps their seat: the cap counts `players.size`.
    */
-  presence() {
+  presence(includePopulation = false) {
     const value = (id: string) => this.values.get(id) ?? this.paramDefault(id)
     let active = 0
-    for (const p of this.players.values()) if (!p.heldUntil && !this.isPaused(p)) active++
+    const populationKeys = includePopulation ? new Set<string>() : undefined
+    const searchNames = includePopulation && publicRoomAddress(this.name) ? [] as string[] : undefined
+    const now = searchNames ? this.now() : 0
+    for (const [peer, p] of this.players) {
+      if (p.heldUntil || this.isPaused(p)) continue
+      active++
+      if (searchNames) {
+        const name = this.publicSearchName(p, now)
+        if (name) searchNames.push(foldPublicSearch(name))
+      }
+      // Automated pages are not players for the lobby's counts (#759), live or daily.
+      if (populationKeys && !p.info.bot && !p.automated && !this.automatedPeers.has(peer)) {
+        const today = this.todayKeys.get(peer)
+        if (today) p.populationKey = today
+        else if (!p.populationKey) {
+          const aid = p.aid ?? p.session?.facts.aid
+          const session = p.session
+            ? `${this.name}:${p.info.id}:${p.session.start}`
+            : `${this.name}:${p.info.id}:${p.joinedAt}`
+          p.populationKey = sha256Hex(aid ? `lobby-browser:${aid}` : `lobby-session:${session}`)
+        }
+        populationKeys.add(p.populationKey)
+      }
+    }
     return { players: this.playerCount - this.heldCount, active, held: this.heldCount,
-      recipeId: recipeIdForLook(value('terrain.look')), seed: value('world.seed') ?? null }
+      recipeId: recipeIdForLook(value('terrain.look')), seed: value('world.seed') ?? null,
+      ...(populationKeys ? { populationKeys: [...populationKeys].sort() } : {}),
+      ...(searchNames ? { searchPrefixes: this.publicSearchHints(searchNames) } : {}) }
+  }
+
+  private searchSnapshot: { names: string[]; hints: string[] } = { names: [], hints: [] }
+
+  private publicSearchHints(names: string[]): readonly string[] {
+    names.sort()
+    const previous = this.searchSnapshot
+    if (names.length === previous.names.length && names.every((name, i) => name === previous.names[i])) return previous.hints
+    const hints = [...new Set(names.flatMap(playerSearchHints))].sort()
+    this.searchSnapshot = { names, hints }
+    return hints
+  }
+
+  private publicSearchName(player: Player, now: number): string | null {
+    if (player.heldUntil || player.info.bot || !player.lastState || player.lastState.paused ||
+        now < player.lastStateAt || now - player.lastStateAt >= ACTIVE_STATE_MS) return null
+    const name = player.info.name
+    const folded = foldPublicSearch(name)
+    // The automatically assigned fallback embeds the room's numerical player ID.
+    return publicPlayerQuery(folded) && !/^player \d+(?: \d+)?$/u.test(folded) ? name : null
+  }
+
+  /** Inspect only this live room, and return only names that still match. */
+  matchPublicSearch(query: string): string[] {
+    if (!publicRoomAddress(this.name) || !publicPlayerQuery(query)) return []
+    const now = this.now()
+    const names = new Set<string>()
+    for (const player of this.players.values()) {
+      const name = this.publicSearchName(player, now)
+      if (name && foldPublicSearch(name).startsWith(query)) names.add(name)
+      if (names.size >= PUBLIC_SEARCH_LIMIT) break
+    }
+    return [...names]
+  }
+
+  get worldNameSeed(): number | boolean {
+    return this.values.get('world.nameSeed') ?? 0
   }
 
   get playerCount(): number {
@@ -560,7 +686,7 @@ export class Room {
     this.pending.set(peer, this.now())
   }
 
-  receive(peer: Peer, data: string | ArrayBuffer | Uint8Array): void {
+  receive(peer: Peer, data: string | ArrayBuffer | Uint8Array, requireOccupied = false): void {
     // Before the tick, which closes connections that have gone silent: this one just spoke.
     const heard = this.players.get(peer)
     if (heard) heard.lastHeardAt = this.now()
@@ -588,7 +714,7 @@ export class Room {
     }
     const player = this.players.get(peer)
     if (!player) {
-      if (msg.type === 'hello' && isPending) this.onHello(peer, msg)
+      if (msg.type === 'hello' && isPending) this.onHello(peer, msg, requireOccupied)
       else if (isPending) {
         this.pending.delete(peer)
         peer.close(4002, 'expected hello')
@@ -608,7 +734,7 @@ export class Room {
     if (!this.budget(player, 'json')) return
     switch (msg.type) {
       case 'ping':
-        if (typeof msg.t === 'number') this.sendTo(peer, { type: 'pong', t: msg.t, serverTime: this.now() / 1000 })
+        if (typeof msg.t === 'number' && Number.isFinite(msg.t)) this.sendTo(peer, { type: 'pong', t: msg.t, serverTime: this.now() / 1000 })
         break
       case 'race-ready':
         if (typeof msg.driving === 'boolean') {
@@ -670,7 +796,7 @@ export class Room {
         // tied to the sender counts; anything else is ignored quietly, and an owner on an older
         // build that never answers is not an error (its cord's stretch snap still applies).
         // Explore only: in the games a cord on you is part of the play (the hill's holder pulled
-        // off), and the counter there is the weapons' sever rule, not a free cut.
+        // off), and the counter there is the gear sever rule, not a free cut.
         const owner = typeof msg.from === 'number' ? this.byId(msg.from) : undefined
         if (this.mode !== MODE_EXPLORE || !owner || owner === player || !owner.cordOn || owner.cordTo !== player.info.id) break
         const host = owner.info.bot ? this.byId(this.host) : owner
@@ -696,6 +822,7 @@ export class Room {
         break
       case 'reset':
         // Same permission as moving a shared slider.
+        if (this.createdWorld && this.players.size > 1) break
         if (!this.locked || player.info.id === this.host) this.resetWorld('host', player.info.id)
         break
       case 'bot':
@@ -715,11 +842,18 @@ export class Room {
         if (actor) this.onYoink(peer, actor, msg.y)
         break
       }
+      case 'portal': {
+        this.onPortal(peer, player, msg.portal)
+        break
+      }
       case 'charge': {
         const actor = this.gearActor(player, msg.bot)
         if (actor) this.onCharge(peer, actor, msg.c)
         break
       }
+      case 'creature':
+        this.onCreature(player, msg.e)
+        break
       case 'voice-join':
         this.voice.join(peer, player, msg.listen)
         break
@@ -755,10 +889,25 @@ export class Room {
         if (this.koth.out[player.info.id]) logEvent('lava_freed', { room: this.tag, player: player.info.id })
         delete this.koth.out[player.info.id]
         break
-      case 'rescued':
+      case 'rescued': {
         // Always a bug: a vehicle left the world or its position stopped being a number.
-        console.error(JSON.stringify({ event: 'rescued', room: this.tag, player: player.info.id, cause: ['fell', 'outside', 'nonfinite', 'underground'].includes(msg.cause) ? msg.cause : 'other' }))
+        const now = this.now()
+        const rec = this.rescuedAt.get(peer)
+        if (rec && now - rec.at < RESCUED_LOG_MS) {
+          rec.suppressed++
+          break
+        }
+        const suppressed = rec?.suppressed ?? 0
+        this.rescuedAt.set(peer, { at: now, suppressed: 0 })
+        console.error(JSON.stringify({
+          event: 'rescued',
+          room: this.tag,
+          player: player.info.id,
+          cause: ['fell', 'outside', 'nonfinite', 'underground'].includes(msg.cause) ? msg.cause : 'other',
+          ...(suppressed > 0 ? { suppressed } : {}),
+        }))
         break
+      }
       default:
         if ((msg as { type: string }).type !== 'hello') this.malformed(peer, 'type', data.length)
     }
@@ -817,8 +966,10 @@ export class Room {
     // Its owner is not there to let go of it: a held place holds no cord and carries nobody.
     this.dropCord(player)
     this.endCarry(player)
+    this.clearPortals(player, true)
     // Nor is it there to be pulled or carried: its vehicle is frozen where it was last seen.
     this.releaseTiesTo(player.info.id)
+    this.releaseCreatures(player.info.id)
     if (player.info.id === this.host) this.clearBots()
     if (wasActive && !this.anyActive(this.now())) {
       this.activeLeft = true
@@ -909,30 +1060,51 @@ export class Room {
     if (player.info.id === this.host) this.cancelRace('Host disconnected')
     else this.withdrawRace(player.info.id)
     const wasActive = this.isActive(player, this.now())
+    this.dropCord(player)
     this.endCarry(player)
+    this.clearPortals(player, true)
     this.players.delete(peer)
     this.releaseTiesTo(player.info.id)
+    this.releaseCreatures(player.info.id)
     if (wasActive && !this.anyActive(this.now())) {
       this.activeLeft = true
       this.activeAt = this.now()
     }
     const id = player.info.id
     delete this.scores[id]
+    delete this.koth.out[id]
+    this.holdFrac.delete(id)
+    this.lastContact.delete(id)
+    for (const other of this.players.values()) {
+      other.shoved.delete(id)
+      other.gusted.delete(id)
+    }
+    if (this.players.size === 0) {
+      this.roomMuted.clear()
+      this.holdFrac.clear()
+      this.lastContact.clear()
+      this.koth.out = {}
+    }
     this.broadcast({ type: 'leave', id })
-    // Players are kept in join order, so the first remaining one has been here longest.
-    const next = this.players.values().next().value as Player | undefined
-    const nextId = next ? next.info.id : 0
+    const now = this.now()
     const hostLeft = this.host === id
+    // Players are kept in join order. Prefer the longest-present actively playing human over a
+    // held disconnected seat, paused tab, or lobby spectator so a locked room and its bots do not
+    // stall behind someone who is away.
+    const next = hostLeft ? this.nextHost(now) : undefined
+    const nextId = next ? next.info.id : 0
     if (hostLeft) {
       this.host = nextId
+      this.hostPausedSince = 0
       this.clearBots()
       if (!next) this.locked = false
     }
-    // "It" is a tag role: announce its move only in tag. A leaver who was host as well gets
-    // both announcements, so the room always hears who the new host is.
+    // "It" is a tag role: announce its move only in tag. Prefer an active remaining player over
+    // a held, paused, or lobby spectator so Tag does not hand "it" to someone away.
     const wasIt = this.it === id
-    if (wasIt) this.it = nextId
-    if (wasIt && this.mode === MODE_TAG) this.setIt(nextId, 'leave')
+    const nextIt = wasIt ? this.nextItHolder(now) : 0
+    if (wasIt) this.it = nextIt
+    if (wasIt && this.mode === MODE_TAG) this.setIt(nextIt, 'leave')
     if (hostLeft && next) this.broadcastGame('host', nextId, undefined, { from: id, reason: this.leaving ?? 'left' })
     else if (!wasIt || this.mode !== MODE_TAG) this.persist()
   }
@@ -944,6 +1116,7 @@ export class Room {
   snapshot(): RoomSnapshot {
     return {
       channel: this.worldChannel,
+      ...(this.createdWorld ? { createdWorld: this.createdWorld } : {}),
       params: Object.fromEntries(this.values), it: this.it, scores: { ...this.scores }, nextId: this.nextId,
       host: this.host, locked: this.locked, ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), zone: this.koth.zone, activeAt: this.activeAt, vacant: this.vacant, modes: 2, days: 2, tag: this.tag,
       ...(this.rejoinOn() ? { roster: this.roster() } : {}),
@@ -957,6 +1130,8 @@ export class Room {
       token: p.token!, info: { ...p.info }, at: p.heldUntil ? p.heldUntil - REJOIN_GRACE * 1000 : at, ...(this.isPaused(p) ? { paused: true } : {}),
       ...(p.lastState ? { state: toBase64(encodeStored(p)) } : {}),
       ...(p.session ? { session: sessionSnapshot(p.session, p.droppedAt ?? at) } : {}),
+      ...(p.alpineRelief4 ? { alpineRelief4: true as const } : {}),
+      ...(p.terrainRevision ? { terrainRevision: p.terrainRevision } : {}),
     }))
   }
 
@@ -976,6 +1151,21 @@ export class Room {
   /** Where a peer came from (the Worker's request.cf codes), before its hello. */
   setGeo(peer: Peer, geo: Geo): void {
     this.geo.set(peer, geo)
+  }
+
+  /**
+   * The Players today digest the Worker derived from this socket's browser cookie (#759), at
+   * connection and again after a wake. It is the player's population key whenever present, so the
+   * same browser is one player across reconnects, tabs and Mira's public hosts.
+   */
+  setPlayersTodayKey(peer: Peer, key: string | null | undefined, automated = false): void {
+    if (key) this.todayKeys.set(peer, key)
+    if (automated) this.automatedPeers.add(peer)
+  }
+
+  /** Whether the page on this socket reported browser automation, for its attachment (#759). */
+  automatedOf(peer: Peer): boolean {
+    return this.players.get(peer)?.automated === true || this.automatedPeers.has(peer)
   }
 
   private track(event: EventName, common: Common, extra?: Extra): void {
@@ -1031,29 +1221,64 @@ export class Room {
     return p?.lastState ? toBase64(encodeStored(p)) : undefined
   }
 
+  /** Client world-generation capabilities for hibernation recovery (adopt). */
+  capabilitiesOf(peer: Peer): { alpineRelief4?: true; terrainRevision?: number } {
+    const p = this.players.get(peer)
+    if (!p) return {}
+    return {
+      ...(p.alpineRelief4 ? { alpineRelief4: true as const } : {}),
+      ...(p.terrainRevision ? { terrainRevision: p.terrainRevision } : {}),
+    }
+  }
+
   restore(s: RoomSnapshot): void {
+    this.establishedWorld = true
     if (s.channel === 'beta' || s.channel === 'production') this.worldChannel = s.channel
     this.resetParamValues()
     // Bots' trait and vehicle overrides live in the room, so they outlast a host change and hibernation.
-    for (const [id, traits] of Object.entries(s.botTraits ?? {})) if (traits && typeof traits === 'object') this.botTraits.set(Number(id), traits)
+    for (const [id, traits] of Object.entries(s.botTraits ?? {})) {
+      const botId = Number(id)
+      if (Number.isInteger(botId) && isBotId(botId) && botId < BOT_ID_BASE + MAX_BOTS && traits && typeof traits === 'object') {
+        const cleaned = cleanTraits(traits)
+        if (Object.keys(cleaned).length) this.botTraits.set(botId, cleaned)
+      }
+    }
     for (const [id, rawKind] of Object.entries(s.botKinds ?? {})) {
       const botId = Number(id), kind = cleanBotKind(rawKind)
-      if (isBotId(botId) && botId < BOT_ID_BASE + MAX_BOTS && kind) this.botKindOverrides.set(botId, kind)
+      if (Number.isInteger(botId) && isBotId(botId) && botId < BOT_ID_BASE + MAX_BOTS && kind) this.botKindOverrides.set(botId, kind)
     }
-    for (const id in s.params) {
-      const v = this.validateParam(id, s.params[id])
-      if (v !== null) this.values.set(id, v)
+    if (s.params && typeof s.params === 'object') {
+      for (const id in s.params) {
+        if (Object.hasOwn(s.params, id)) this.storeParam(id, s.params[id])
+      }
     }
     // Older public rooms persisted the generic reset, sometimes with the default look omitted.
     // Preserve other saved worlds, including a host's deliberate edits.
-    if ((s.params['terrain.look'] ?? 0) === 0 && s.params['world.seed'] === 1 && s.params['world.nameSeed'] === 0) this.applyPublicPlanet()
+    if (s.params && typeof s.params === 'object' && (s.params['terrain.look'] ?? 0) === 0 && s.params['world.seed'] === 1 && s.params['world.nameSeed'] === 0) {
+      this.applyPublicPlanet()
+      const storedGravity = s.params[worldGravity.def.id]
+      // A generic reset used the registry default, even in a Moon room.
+      if (typeof storedGravity === 'number' && Number.isFinite(storedGravity) && storedGravity !== worldGravity.def.default) {
+        this.storeParam(worldGravity.def.id, storedGravity)
+      }
+    }
     // See RoomSnapshot.modes: an old room's Tag was the default, not a choice.
     if (s.modes !== 2 && this.values.get(gameMode.def.id) === MODE_TAG) this.values.set(gameMode.def.id, MODE_EXPLORE)
     // See RoomSnapshot.days: an old room's stopped clock was the default, not a choice.
     if (s.days !== 2 && this.values.get(sunDayLength.def.id) === 0) this.values.delete(sunDayLength.def.id)
-    this.it = s.it
-    this.scores = { ...s.scores }
-    this.nextId = Math.max(this.nextId, s.nextId)
+    this.it = typeof s.it === 'number' && Number.isInteger(s.it) && s.it >= 0 ? s.it : 0
+    this.scores = {}
+    if (s.scores && typeof s.scores === 'object') {
+      for (const [rawId, rawScore] of Object.entries(s.scores)) {
+        const scoreId = Number(rawId)
+        if (Number.isInteger(scoreId) && scoreId > 0 && typeof rawScore === 'number' && Number.isFinite(rawScore) && rawScore >= 0) {
+          this.scores[scoreId] = rawScore
+        }
+      }
+    }
+    if (typeof s.nextId === 'number' && Number.isInteger(s.nextId) && s.nextId >= 1 && s.nextId <= MAX_PLAYER_ID) {
+      this.nextId = Math.max(this.nextId, s.nextId)
+    }
     this.host = s.host ?? 0
     this.locked = Boolean(s.locked)
     this.mode = this.paramNumber(gameMode.def)
@@ -1083,6 +1308,8 @@ export class Room {
         })
         player.token = entry.token
         player.joinedAt = 0
+        if (entry.alpineRelief4 === true) player.alpineRelief4 = true
+        player.terrainRevision = cleanRevision(entry.terrainRevision)
         if (entry.paused === true) player.pausedBefore = true
         const restoredState = typeof entry.state === 'string' ? decodeStoredBase64(entry.state, entry.info.id) : null
         if (restoredState) {
@@ -1092,7 +1319,7 @@ export class Room {
         // Its session carries on if it rejoins; if not, it ends as of when the room last saved it.
         player.session = cleanSession(entry.session)
         if (player.session) sessionPaused(player.session, entry.at, true)
-        this.nextId = Math.max(this.nextId, entry.info.id + 1)
+        this.advanceNextId(entry.info.id)
         this.hold({ send() {}, close() {} }, player, entry.at + REJOIN_GRACE * 1000)
         player.droppedAt = entry.at
       }
@@ -1113,7 +1340,8 @@ export class Room {
 
   /** Re-attach a peer that was already joined before the process hibernated. No broadcast. */
   adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown,
-    wasInVoice = false, state?: string | null, channel = this.worldChannel, page?: string | null): void {
+    wasInVoice = false, state?: string | null, channel = this.worldChannel, page?: string | null,
+    caps?: { alpineRelief4?: boolean; terrainRevision?: number }): void {
     this.peerChannels.set(peer, channel)
     // After hibernation the room is restored from storage first, which holds a place for
     // everyone on its roster, and then the sockets that are still connected are adopted. A
@@ -1127,6 +1355,8 @@ export class Room {
       this.voice.restoreState(peer, held, wasInVoice)
       if (isToken(token)) held.token = token
       held.page = isToken(page) ? page : null
+      if (caps?.alpineRelief4) held.alpineRelief4 = true
+      if (caps?.terrainRevision !== undefined) held.terrainRevision = cleanRevision(caps.terrainRevision)
       if (paused !== undefined) held.pausedBefore = paused
       if (adoptedState && (!held.lastState || adoptedState.t >= held.lastState.t)) {
         held.lastState = adoptedState
@@ -1147,6 +1377,8 @@ export class Room {
     const player = this.newPlayer(full)
     // Not a new arrival: waking from hibernation must not make a parked room look active.
     player.joinedAt = 0
+    if (caps?.alpineRelief4) player.alpineRelief4 = true
+    if (caps?.terrainRevision !== undefined) player.terrainRevision = cleanRevision(caps.terrainRevision)
     this.voice.restoreState(peer, player, wasInVoice)
     player.token = isToken(token) ? token : null
     player.page = isToken(page) ? page : null
@@ -1158,7 +1390,7 @@ export class Room {
     // The session kept with the socket (a hibernation wake); none from an older attachment.
     player.session = cleanSession(session)
     this.players.set(peer, player)
-    this.nextId = Math.max(this.nextId, info.id + 1)
+    this.advanceNextId(info.id)
   }
 
   /** Player info for a peer, so a transport can store it alongside the socket. */
@@ -1170,12 +1402,55 @@ export class Room {
   // Messages
   // -------------------------------------------------------------------------------------
 
-  private onHello(peer: Peer, msg: Extract<ClientMessage, { type: 'hello' }>): void {
+  private onHello(peer: Peer, msg: Extract<ClientMessage, { type: 'hello' }>, requireOccupied: boolean): void {
     if (msg.v !== PROTOCOL_VERSION) {
       this.sendTo(peer, { type: 'error', message: `protocol ${msg.v} not supported, server speaks ${PROTOCOL_VERSION}` })
+      this.pending.delete(peer)
       peer.close(4000, 'protocol')
       return
     }
+    const bringsWorld = this.players.size === 0 || this.vacant
+    const alpinePublic = this.publicPlanet?.id === 'alpine'
+    const establishedAlpine = alpinePublic && this.establishedWorld
+    const reliefId = 'terrain.alpineRelief', sierraRelief = ALPINE_SIERRA_SETTINGS[reliefId]
+    const currentVersion = this.alpineVersion(id => this.values.get(id))
+    const currentSierra = currentVersion === sierraRelief
+    const proposal = msg.alpineCreation
+    const namedProposal = !this.publicPlanet && this.kind() !== 'public' && proposal && typeof proposal === 'object' ? proposal : null
+    const namedSierra = namedProposal && this.alpineVersion(id => this.validateParam(id, namedProposal[id])) === sierraRelief ? namedProposal : null
+    const incoming = namedSierra ?? (msg.params && typeof msg.params === 'object' ? msg.params : null)
+    const supplied = (id: string) => incoming && Object.hasOwn(incoming, id) ? this.validateParam(id, incoming[id]) : undefined
+    const requestedRelief = supplied(reliefId)
+    const freshSierra = alpinePublic && !this.establishedWorld
+      && (requestedRelief === undefined || requestedRelief === sierraRelief)
+      && (!this.createdWorld || typeof msg.claim === 'string')
+    const peerChannel = this.peerChannels.get(peer) ?? this.worldChannel
+    const freshChannel = bringsWorld && peerChannel !== this.worldChannel
+    const sparse = freshChannel || msg.sparseWorld === true
+    const alpine = establishedAlpine ? this.alpinePublicSettings() : null
+    const planet = this.publicPlanet
+    const wrongPlanet = planet && ([
+      ['terrain.look', planet.values['terrain.look']], ['world.seed', canonicalSeed(planet.id)],
+      ['world.nameSeed', canonicalNameSeed(planet.id)],
+    ] as const).some(([id, expected]) => {
+      const value = supplied(id)
+      return value !== undefined && value !== expected
+    })
+    const acceptsIncoming = (id: string) => {
+      const identity = id === 'world.seed' || id === 'world.nameSeed' || recipeKeys.has(id)
+      return !((this.createdWorld || freshSierra) && (identity || id === 'terrain.look'))
+        && !(alpine && Object.hasOwn(alpine, id)) && !(wrongPlanet && identity)
+    }
+    const proposedVersion = this.alpineVersion(id => {
+      if (freshSierra && Object.hasOwn(ALPINE_SIERRA_SETTINGS, id)) return ALPINE_SIERRA_SETTINGS[id]
+      if (alpine && Object.hasOwn(alpine, id)) return this.validateParam(id, alpine[id])
+      const value = acceptsIncoming(id) ? supplied(id) : undefined
+      return value ?? (sparse ? planet?.values[id] ?? this.paramDefault(id) : this.values.get(id))
+    })
+    // Idle rooms can still have parked players. A join reset would give an older
+    // client different ground, so welcome the visitor into the existing world.
+    const keepTerrain = (this.establishedWorld && (currentVersion > 0 || namedProposal !== null))
+      || (bringsWorld && proposedVersion === sierraRelief && !this.allPlayersSupportSierra())
     // A dropped player coming back for its held place: the same player carries on. So does
     // one whose hello beats the server's notice of its old connection closing (common on the
     // public address): that place is still "connected" but has gone quiet, and is taken over.
@@ -1186,14 +1461,41 @@ export class Room {
     const ban = this.banished.find(aid, token)
     if (ban) {
       this.sendTo(peer, { type: 'ejected', by: 0, banish: ban.choice ?? (ban.until === null ? 'permanent' : '24h'), seconds: ban.until === null ? null : Math.ceil((ban.until - this.now()) / 1000) })
+      this.pending.delete(peer)
       peer.close(CLOSE_EJECTED, 'ejected')
       return
     }
     const held = this.rejoinOn() ? this.heldFor(token) ?? this.quietFor(token, page) : undefined
+    if (!held && requireOccupied && this.players.size === this.heldCount) {
+      this.pending.delete(peer)
+      peer.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+      return
+    }
+    const wouldBringSierra = !held && bringsWorld && !keepTerrain && proposedVersion === sierraRelief
+    if (msg.alpineRelief4 !== true && (currentSierra || wouldBringSierra)) {
+      this.sendTo(peer, { type: 'error', message: 'protocol update required for Alpine relief 4' })
+      this.pending.delete(peer)
+      peer.close(4000, 'protocol')
+      return
+    }
+    // A world built at a later terrain revision than this client knows would give it different ground and
+    // scenery. A world this join creates afresh is stamped at the client's revision instead (stampRevision).
+    const clientRevision = terrainRevisionOf(msg)
+    const keepsStoredWorld = !(bringsWorld && !keepTerrain && (incoming || freshChannel || this.createdWorld || freshSierra))
+    if (keepsStoredWorld && clientRevision < this.storedRevision()) {
+      this.sendTo(peer, { type: 'error', message: 'protocol update required for this terrain revision' })
+      this.pending.delete(peer)
+      peer.close(4000, 'protocol')
+      return
+    }
     // Proved afresh on every hello, a rejoin included: a held place does not pass the role on.
     const role = this.roleFor(msg.creator)
     if (held) {
       const [key, player] = held
+      player.alpineRelief4 = msg.alpineRelief4 === true ? true : undefined
+      player.terrainRevision = clientRevision
+      if (aid && !player.populationKey) player.populationKey = sha256Hex(`lobby-browser:${aid}`)
+      player.automated = (msg as { auto?: unknown }).auto === 1
       this.pending.delete(peer)
       this.voice.leave(player)
       this.rekey(key, peer, player)
@@ -1235,6 +1537,7 @@ export class Room {
       this.track('room_full', { ...commonOfHello(msg, this.geo.get(peer) ?? NO_GEO), recipe: this.presence().recipeId ?? '', roomKind: roomKind(this.name) })
       // An overflow public room ("lobby#2" or "public-alpine#2") names itself, for a client's one retry (full=).
       this.sendTo(peer, { type: 'error', message: 'room is full', ...(this.name.includes('#') ? { room: this.name } : {}) })
+      this.pending.delete(peer)
       peer.close(4001, 'full')
       return
     }
@@ -1242,24 +1545,18 @@ export class Room {
 
     // The first player into an empty room brings the world, as the host did in the original.
     // So does the first into a room reset for idleness; parked players there are told.
-    const bringsWorld = this.players.size === 0 || this.vacant
-    const peerChannel = this.peerChannels.get(peer) ?? this.worldChannel
-    const freshChannel = bringsWorld && peerChannel !== this.worldChannel
-    const incoming = msg.params && typeof msg.params === 'object' ? msg.params : null
-    if (bringsWorld && (incoming || freshChannel)) {
+    if (bringsWorld && !keepTerrain && (incoming || freshChannel || this.createdWorld || freshSierra)) {
+      const prevValues = this.players.size > 0 ? new Map(this.values) : null
       this.worldChannel = peerChannel
-      if (freshChannel || msg.sparseWorld === true) {
+      if (sparse) {
+        // A created address retains the room's gravity when a first socket joins after restore.
+        const gravity = this.createdWorld ? this.values.get(worldGravity.def.id) : undefined
         this.resetParamValues()
         this.applyPublicPlanet()
+        if (gravity !== undefined) this.storeParam(worldGravity.def.id, gravity)
       }
-      const planet = this.publicPlanet
-      const wrongPlanet = planet && incoming && (
-        (incoming['terrain.look'] !== undefined && incoming['terrain.look'] !== planet.values['terrain.look'])
-        || (incoming['world.seed'] !== undefined && incoming['world.seed'] !== canonicalSeed(planet.id))
-        || (incoming['world.nameSeed'] !== undefined && incoming['world.nameSeed'] !== canonicalNameSeed(planet.id))
-      )
       for (const id in incoming ?? {}) {
-        if (wrongPlanet && (recipeKeys.has(id) || id === 'world.seed' || id === 'world.nameSeed')) continue
+        if (!incoming || !Object.hasOwn(incoming, id) || !acceptsIncoming(id)) continue
         if (id === voiceOn.def.id && this.players.size > 0) continue
         // Frozen protocol-2 clients send Tag as a default, not an explicit choice.
         // They can still choose Tag later through the existing param message.
@@ -1267,6 +1564,12 @@ export class Room {
         if (id === gameMode.def.id && msg.modes !== 2 && value === MODE_TAG) continue
         this.storeParam(id, value)
       }
+      if (alpine || freshSierra) {
+        const values = alpine ?? { ...ALPINE_SIERRA_SETTINGS, [sunDayLength.def.id]: this.paramDefault(sunDayLength.def.id) }
+        for (const [id, value] of Object.entries(values)) this.storeParam(id, value)
+      }
+      // A world created by this join is stamped no later than the creating client (and any parked players) can build.
+      if (!alpine) this.stampRevision(Math.min(clientRevision, this.lowestRevision()))
       const mode = this.paramNumber(gameMode.def)
       if (mode !== this.mode) {
         this.mode = mode
@@ -1274,14 +1577,15 @@ export class Room {
         logEvent('mode', { room: this.tag, mode, by: 0, via: 'join' })
       }
       this.vacant = false
-      if (this.players.size > 0) this.broadcast({ type: 'reset', reason: 'join', from: 0, params: Object.fromEntries(this.values), game: this.gameState() })
+      if (this.players.size > 0) this.broadcastReset('join', 0, prevValues)
     }
+    if (keepTerrain) this.vacant = false
+    this.establishedWorld = true
 
     const used = new Set([...this.players.values()].map((p) => p.info.slot))
     let slot = 0
     while (used.has(slot)) slot++
-    const id = this.nextId++
-    if (this.nextId > MAX_PLAYER_ID) this.nextId = 1
+    const id = this.allocatePlayerId()
     const info: PlayerInfo = {
       id, name: this.uniqueName(this.allowedName(cleanName(msg.name, id), id, role)), slot, score: 0,
       ...(role ? { role } : {}),
@@ -1296,7 +1600,10 @@ export class Room {
       ...(msg.shareLocation !== false ? locationOf(this.geo.get(peer)) : {}),
     }
     const player = this.newPlayer(info)
+    player.alpineRelief4 = msg.alpineRelief4 === true ? true : undefined
+    player.terrainRevision = clientRevision
     player.aid = aid
+    if ((msg as { auto?: unknown }).auto === 1) player.automated = true
     player.shareLocation = msg.shareLocation !== false
     // Two connections must never share a secret (a duplicated tab copies it): the second is
     // an ordinary new player with none.
@@ -1338,6 +1645,7 @@ export class Room {
     const welcome: Extract<ServerMessage, { type: 'welcome' }> = {
       type: 'welcome',
       v: PROTOCOL_VERSION,
+      ...(player.alpineRelief4 ? { alpineRelief4: true as const } : {}),
       id: player.info.id,
       slot: player.info.slot,
       room: this.name,
@@ -1348,6 +1656,9 @@ export class Room {
       race: this.raceView(),
       botRams: true,
       chargeAim: true,
+      creatures: this.liveCreatures(),
+      portalSync: true,
+      portals: this.livePortals(),
       roomKind: this.kind(),
       ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}),
       ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}),
@@ -1359,6 +1670,10 @@ export class Room {
     else {
       // Frozen clients discard a whole welcome above 8192 characters. Deliver the
       // local seat first, followed by the remaining state using messages they know.
+      // Only current clients read animals' trips, and they all take the large welcome.
+      const savedPortals = welcome.portals ?? []
+      delete welcome.creatures
+      delete welcome.portals
       const others = welcome.players.filter(p => p.id !== welcome.id)
       welcome.players = [player.info]
       const settings = welcome.params
@@ -1371,6 +1686,7 @@ export class Room {
       if (sendSettings) for (const [id, value] of Object.entries(settings)) this.sendTo(peer, { type: 'param', id, value, from: this.host })
       for (const p of others) this.sendTo(peer, { type: 'profile', player: p })
       if (sendRace) this.sendTo(peer, { type: 'race', race: race ?? null })
+      for (const e of savedPortals) this.sendTo(peer, { type: 'portal', from: e.from, portal: { slot: e.slot, p: e.p, n: e.n, up: e.up } })
     }
     // Show the newcomer where everyone already is, even players and bots standing still.
     for (const other of this.players.values()) {
@@ -1469,7 +1785,7 @@ export class Room {
 
   /** The host says which vehicle a bot is. Guests are told when it changes for a bot they see. */
   private onBotKind(sender: Player, id: unknown, kind: unknown): void {
-    if (sender.info.id !== this.host || typeof id !== 'number' || !isBotId(id) || id >= BOT_ID_BASE + MAX_BOTS) return
+    if (sender.info.id !== this.host || typeof id !== 'number' || !Number.isInteger(id) || !isBotId(id) || id >= BOT_ID_BASE + MAX_BOTS) return
     const clean = cleanKind(kind)
     if (!clean || clean === 'rey' || this.botKinds.get(id) === clean) return
     this.botKinds.set(id, clean)
@@ -1486,7 +1802,7 @@ export class Room {
    * makes it again, with a join). BOT_EXPIRY_MS stays the fallback for a host that vanishes.
    */
   private onBotLeave(sender: Player, id: unknown): void {
-    if (sender.info.id !== this.host || typeof id !== 'number' || !isBotId(id)) return
+    if (sender.info.id !== this.host || typeof id !== 'number' || !Number.isInteger(id) || !isBotId(id)) return
     const bot = this.bots.get(id)
     if (!bot) return
     this.removeBot(id, bot)
@@ -1509,6 +1825,7 @@ export class Room {
       if (now - bot.lastStateAt < BOT_EXPIRY_MS) continue
       this.removeBot(id, bot)
       this.botKinds.delete(id)
+      this.botBase.delete(id)
     }
   }
 
@@ -1516,6 +1833,7 @@ export class Room {
   private clearBots(): void {
     for (const [id, bot] of this.bots) this.removeBot(id, bot)
     this.botKinds.clear()
+    this.botBase.clear()
   }
 
   private removeBot(id: number, bot: Player): void {
@@ -1523,12 +1841,21 @@ export class Room {
     this.dropCord(bot)
     this.endCarry(bot)
     this.releaseTiesTo(id)
+    this.releaseCreatures(id)
     this.bots.delete(id)
     delete this.scores[id]
+    delete this.koth.out[id]
+    this.holdFrac.delete(id)
+    this.lastContact.delete(id)
+    for (const other of this.players.values()) {
+      other.shoved.delete(id)
+      other.gusted.delete(id)
+    }
     this.broadcast({ type: 'leave', id })
     if (this.it === id) {
-      const next = this.players.values().next().value as Player | undefined
-      this.setIt(next ? next.info.id : 0, 'leave')
+      const nextIt = this.nextItHolder(this.now())
+      if (this.mode === MODE_TAG) this.setIt(nextIt, 'leave')
+      else this.it = nextIt
     }
   }
 
@@ -1552,7 +1879,7 @@ export class Room {
     if (botId !== undefined) {
       // Only the host simulates bots, so only the host may speak for one, and only while
       // it is here and the room has bot chatter on. Refusals are silent: the host paces itself.
-      if (player.info.id !== this.host || player.heldUntil || typeof botId !== 'number' || !isBotId(botId)) return
+      if (player.info.id !== this.host || player.heldUntil || typeof botId !== 'number' || !Number.isInteger(botId) || !isBotId(botId)) return
       const bot = this.bots.get(botId)
       if (!bot || bot.info.muted || !this.paramBool(botChatter.def)) return
       const text = cleanChatText(raw)
@@ -1639,8 +1966,20 @@ export class Room {
 
   private onParam(player: Player, id: unknown, raw: unknown): void {
     if (typeof id !== 'string') return
-    const hostOnly = id === voiceOn.def.id || HOST_ONLY_PARAMS.has(id)
-    if ((this.locked || hostOnly) && player.info.id !== this.host) {
+    const hostOnly = id === voiceOn.def.id || HOST_ONLY_PARAMS.has(id) || Boolean(this.createdWorld && id === 'world.nameSeed')
+    const pinned = this.createdWorld && (id === 'world.seed' || id === 'terrain.look'
+      || (id === 'world.nameSeed' && (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1 || raw > 999999999)))
+    const changesVersion = id === 'terrain.kind' || id === 'terrain.alpineAscent' || id === 'terrain.alpineRelief'
+    const next = changesVersion ? this.validateParam(id, raw) : undefined
+    const prospective = changesVersion ? this.alpineVersion(key => key === id ? next : this.values.get(key)) : 0
+    // Even with Ascent off, a live Alpine relief edit is broadcast to everyone.
+    // Older sliders would clamp 4 to 3 and disagree with the saved room.
+    const sierra = ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
+    const writesSierra = id === 'terrain.alpineRelief' && next === sierra && this.values.get('terrain.kind') === KIND_ALPINE
+    // Nobody may raise the terrain revision past what every player here can build.
+    const revisionTooHigh = id === REVISION_ID && Number(this.validateParam(id, raw) ?? 0) > this.lowestRevision()
+    const incompatible = ((writesSierra || prospective === sierra) && !this.allPlayersSupportSierra()) || revisionTooHigh
+    if (pinned || incompatible || ((this.locked || hostOnly) && player.info.id !== this.host)) {
       // Snap the sender's slider back to the room's value.
       const current = this.values.get(id) ?? (hostOnly ? this.paramDefault(id) : undefined)
       const peer = this.peerOf(player)
@@ -1653,14 +1992,18 @@ export class Room {
     if (value !== previous && (TERRAIN_PARAM_IDS.has(id) || ['world.lavaAltitude', 'world.seaKind', 'world.gravity'].includes(id))) this.cancelRace('World changed')
     // A new terrain seed or shape moves the summit: drop any cached hill zone so re-entering
     // King of the Hill waits for the host's new zone instead of serving the old world's coordinates.
-    if (value !== previous && TERRAIN_PARAM_IDS.has(id) && this.koth.zone !== null) {
-      this.koth.zone = null
-      if (this.mode === MODE_KOTH) this.broadcastGame(undefined)
+    if (value !== previous && TERRAIN_PARAM_IDS.has(id)) {
+      this.clearAllPortals(true)
+      if (this.koth.zone !== null) {
+        this.koth.zone = null
+        if (this.mode === MODE_KOTH) this.broadcastGame(undefined)
+      }
     }
     // Everyone, including the sender, gets the stored value: if the server clamped it, the
     // sender's slider snaps to what the room actually uses.
     this.broadcast({ type: 'param', id, value, from: player.info.id })
     if (id === voiceOn.def.id && value === false) this.voice.disableAll()
+    if (id === portalAllowed.def.id && value === false) this.clearAllPortals(true)
     this.persist()
     if (id === raceAuto.def.id && value === false) this.cancelRace('Automatic races disabled')
     if (id === gameMode.def.id && value !== this.mode) {
@@ -1759,7 +2102,7 @@ export class Room {
       const st = p.lastState
       const fresh = now - p.lastStateAt <= (p.info.bot ? BOT_EXPIRY_MS : HILL_FRESH_MS)
       const counts = !p.info.bot || (st !== null && Math.hypot(...st.v) > BOT_CONTEST_SPEED)
-      if (!p.heldUntil && st && fresh && !st.paused && !k.out[p.info.id] && inZone(zone, st.p, this.wrapSize()) && counts) inside.push(p)
+      if (!p.heldUntil && p.info.play !== false && st && fresh && !st.paused && !k.out[p.info.id] && inZone(zone, st.p, this.wrapSize()) && counts) inside.push(p)
     }
     const holder = inside.length === 1 && !inside[0].info.bot ? inside[0].info.id : 0
     const contested = inside.length >= 2
@@ -1817,19 +2160,26 @@ export class Room {
     if (this.dist(shot.o, st.p) > 8 + speed * 0.5) return
     if (shot.boost < 0 || shot.boost > Math.max(5, speed * 1.5)) return
     // Never let a client claim a firing time far from now: projectiles are replayed from it.
-    shot.t = Math.min(now / 1000, Math.max(now / 1000 - 1, shot.t))
+    const t = Math.min(now / 1000, Math.max(now / 1000 - 1, shot.t))
     const len = Math.hypot(...shot.d)
-    shot.d = [shot.d[0] / len, shot.d[1] / len, shot.d[2] / len]
+    const cleanShot: ShotInfo = {
+      id: shot.id,
+      o: [shot.o[0], shot.o[1], shot.o[2]],
+      d: [shot.d[0] / len, shot.d[1] / len, shot.d[2] / len],
+      boost: shot.boost,
+      t,
+      ...(red ? { k: 'red' as const } : {}),
+    }
     if (red) player.lastRedAt = now
     else player.lastFireAt = now
-    player.shots.set(shot.id, now)
-    if (red) { player.reds.set(shot.id, shot.boost); if (player.reds.size > 64) player.reds.delete(player.reds.keys().next().value as number) }
+    player.shots.set(cleanShot.id, now)
+    if (red) { player.reds.set(cleanShot.id, cleanShot.boost); if (player.reds.size > 64) player.reds.delete(player.reds.keys().next().value as number) }
     if (player.shots.size > 64) player.shots.delete(player.shots.keys().next().value as number)
-    this.broadcast({ type: 'fire', from: player.info.id, shot }, peer)
+    this.broadcast({ type: 'fire', from: player.info.id, shot: cleanShot }, peer)
   }
 
   /**
-   * A Pester launch (Weapons lane): a shot of kind 'pester' chasing vehicle `to`. Its own
+   * A Pester launch (Gear lane): a shot of kind 'pester' chasing vehicle `to`. Its own
    * switch, its own rate, at most pester.max out per player, and a target that is in the room,
    * not the sender, and within range round the wrap. A catch is reported by the caught
    * player's own client as a hit, checked in onHit against the Pester's own lifetime.
@@ -1856,11 +2206,11 @@ export class Room {
     player.pesterTargets.set(shot.id, target.info.id)
     player.shots.set(shot.id, now)
     if (player.shots.size > 64) player.shots.delete(player.shots.keys().next().value as number)
-    this.broadcast({ type: 'fire', from: player.info.id, shot: { id: shot.id, o: shot.o, d: shot.d, boost: 0, t: shot.t, k: 'pester', to: target.info.id } }, peer)
+    this.broadcast({ type: 'fire', from: player.info.id, shot: { id: shot.id, o: [shot.o[0], shot.o[1], shot.o[2]], d: shot.d, boost: 0, t: shot.t, k: 'pester', to: target.info.id } }, peer)
   }
 
   /**
-   * A player's Bungee cord (Weapons lane). Checked and relayed; the room keeps no cord state,
+   * A player's Bungee cord (Gear lane). Checked and relayed; the room keeps no cord state,
    * since owners resend every two seconds while attached. A hook must leave from near the
    * sender, an anchor must be within the cord's reach, and a cord can tie only to a vehicle
    * that is in the room.
@@ -1897,7 +2247,7 @@ export class Room {
   }
 
   /**
-   * Yoink (Weapons lane): grab a vehicle and carry it, fling it, or shove it with a gust.
+   * Yoink (Gear lane): grab a vehicle and carry it, fling it, or shove it with a gust.
    *
    * The vehicle acted on is moved by its own client, on the word of the message relayed
    * here, so these checks are all that stand between a modified client and everyone else:
@@ -1951,6 +2301,9 @@ export class Room {
       player.carry = null
     } else {
       if (now - (player.gusted.get(y.to) ?? -Infinity) < recharge) return
+      if (player.gusted.size >= 32) {
+        for (const [k, at] of player.gusted) if (now - at >= recharge) player.gusted.delete(k)
+      }
       player.gusted.set(y.to, now)
     }
     player.yoinkAt = now
@@ -1960,7 +2313,7 @@ export class Room {
 
   /**
    * The sever rule (the owner's, 19 November 2026): hitting a player who is grappling you with
-   * another weapon severs their cord. `target` was just hit by `by` (a hit accepted here, or a
+   * other gear severs their cord. `target` was just hit by `by` (a hit accepted here, or a
    * Yoink grab or fling); if its cord is tied to `by`, drop it, telling everyone, its owner
    * included. Every client already obeys a cord 'off', old ones too. A hit from anyone else, and
    * a cord on the ground, are left alone. In every mode: in the games it is the only counter.
@@ -1975,6 +2328,57 @@ export class Room {
   }
 
   /** The room ends a carry: everyone, the carried vehicle's client above all, is told "drop". */
+  private livePortals(): PortalEntryWire[] {
+    if (!this.paramBool(portalAllowed.def)) return []
+    const out: PortalEntryWire[] = []
+    for (const p of this.players.values()) {
+      if (p.heldUntil) continue
+      if (p.portals[0]) out.push(p.portals[0])
+      if (p.portals[1]) out.push(p.portals[1])
+    }
+    return out
+  }
+
+  private clearPortals(player: Player, announce: boolean, except?: Peer): void {
+    if (!player.portals[0] && !player.portals[1]) return
+    player.portals[0] = null
+    player.portals[1] = null
+    if (announce) this.broadcast({ type: 'portal', from: player.info.id, portal: { slot: 'clear' } }, except)
+  }
+
+  private clearAllPortals(announce: boolean): void {
+    for (const p of this.players.values()) this.clearPortals(p, announce)
+  }
+
+  /** Validate and relay a player's Portal Gun update (#37); strictly 1 A/B pair per connected player. */
+  private onPortal(peer: Peer, player: Player, raw: PortalWire): void {
+    if (!raw || typeof raw !== 'object' || player.heldUntil) return
+    if (raw.slot === 'clear') {
+      this.clearPortals(player, true, peer)
+      return
+    }
+    if (!this.paramBool(portalAllowed.def)) return
+    if (raw.slot !== 0 && raw.slot !== 1) return
+    const now = this.now()
+    if (now - player.lastPortalAt < 150) return
+    const isVec = (v: unknown): v is [number, number, number] =>
+      Array.isArray(v) && v.length === 3 && Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2])
+    if (!isVec(raw.p) || !isVec(raw.n) || !isVec(raw.up)) return
+    if (Math.abs(raw.p[0]) > 60000 || Math.abs(raw.p[2]) > 60000 || raw.p[1] < -500 || raw.p[1] > 50000) return
+    const nLen = Math.hypot(raw.n[0], raw.n[1], raw.n[2])
+    const uLen = Math.hypot(raw.up[0], raw.up[1], raw.up[2])
+    if (!(nLen >= 0.5 && nLen <= 1.5) || !(uLen >= 0.5 && uLen <= 1.5)) return
+    const n: [number, number, number] = [raw.n[0] / nLen, raw.n[1] / nLen, raw.n[2] / nLen]
+    const up: [number, number, number] = [raw.up[0] / uLen, raw.up[1] / uLen, raw.up[2] / uLen]
+    // Reject degenerate collinear frames where cross(up, n) collapses to zero on receivers.
+    if (Math.abs(n[0] * up[0] + n[1] * up[1] + n[2] * up[2]) > 0.99) return
+    const p: [number, number, number] = [raw.p[0], raw.p[1], raw.p[2]]
+    const entry: PortalEntryWire = { from: player.info.id, slot: raw.slot, p, n, up }
+    player.portals[raw.slot] = entry
+    player.lastPortalAt = now
+    this.broadcast({ type: 'portal', from: player.info.id, portal: { slot: raw.slot, p, n, up } }, peer)
+  }
+
   private endCarry(holder: Player, except?: Peer): void {
     const carry = holder.carry
     if (!carry) return
@@ -2020,6 +2424,83 @@ export class Room {
     this.broadcast({ type: 'charge', from: player.info.id, c }, peer)
   }
 
+  /**
+   * An animal's trip (shared/creatureEvents.ts). Accepted only from the client of the person it
+   * concerns, or from the host for a bot it drives, while that person or bot is here, with a
+   * start near the room's clock and the animal free; then relayed to everyone, the sender
+   * included, which is the sender's signal to play it. Anything else is dropped without a word:
+   * a refused trip is simply never seen.
+   */
+  private onCreature(player: Player, raw: unknown): void {
+    const e = decodeCreatureEvent(raw)
+    if (!e || player.heldUntil) return
+    if (isBotId(e.who) ? player.info.id !== this.host || !this.bots.has(e.who) : e.who !== player.info.id) return
+    const now = this.now() / 1000
+    if (Math.abs(e.start - now) > CREATURE_EVENT_WINDOW || !creatureTripFits(e, now)) return
+    if (!this.creatureWithin(e)) return
+    for (const [key, live] of this.creatures) if (live.e.end <= now) this.creatures.delete(key)
+    if (now - this.cooledAt >= 1) {
+      this.cooledAt = now
+      for (const [key, held] of this.cooldowns) if (held.until <= now) this.cooldowns.delete(key)
+    }
+    const key = creatureKey(e)
+    if (this.creatures.get(key)?.blocking) return
+    // Every map here holds at most one entry per real animal. Bounds per person: a few trips
+    // at once, and no claiming the same animal again straight after its last trip for you.
+    let mine = 0
+    for (const live of this.creatures.values()) if (live.blocking && live.e.who === e.who) mine++
+    if (mine >= CREATURE_LIVE_PER_PERSON) return
+    const held = this.cooldowns.get(key)
+    if (held && held.who === e.who && held.until > now) return
+    this.creatures.set(key, { e, blocking: true })
+    this.cooldowns.set(key, { who: e.who, until: e.end + CREATURE_TRIP_LIMITS[e.kind].cooldown })
+    this.broadcast({ type: 'creature', e: encodeCreatureEvent(e) })
+  }
+
+  /**
+   * The person or bot a trip concerns is reporting now, from where a trip to this target could
+   * have started (CREATURE_TRIP_LIMITS reach); a visitor is waiting quietly, and a bot is never a
+   * visitor. This refuses claims whose target is far from the claimant.
+   *
+   * Known limit: position and speed are the claimant's own report, and the room compares the
+   * trip's target with the claimant, never with the animal, whose seat the room does not know.
+   * So a player anywhere can mark a deer busy by naming a target beside itself. Clients will not
+   * play such a trip (it does not rebuild from the animal's real seat), but the deer is blocked
+   * for synced trips for up to one trip length, and one player can keep the three deer from
+   * others a little over half the time (two colluders, all the time). Others then see no synced
+   * visits and still get their own unsynced step aside. The real defence is the bound: at most
+   * one entry per real animal, so no memory, CPU or relay growth and no lock-out of the room.
+   * Closing the rest needs the room to know animal seats.
+   */
+  private creatureWithin(e: CreatureEvent): boolean {
+    const actor = isBotId(e.who) ? this.bots.get(e.who) : this.byId(e.who)
+    const st = actor?.lastState
+    if (!actor || !st || st.paused || this.now() - actor.lastStateAt > RESPONDING_MS) return false
+    const limits = CREATURE_TRIP_LIMITS[e.kind]
+    // Self-reported, so held to the room's trusted speed: a huge one must not stretch the reach.
+    const speed = Math.min(TRUSTED_SPEED, Math.hypot(st.v[0], st.v[2]))
+    if (e.kind === CREATURE_VISIT && (isBotId(e.who) || speed > VISIT_STILL_SPEED)) return false
+    const size = this.wrapSize(), x = e.x / 4, z = e.z / 4
+    const gap = size > 0 ? wrapDistance(st.p[0], st.p[2], x, z, size) : Math.hypot(x - st.p[0], z - st.p[2])
+    return gap <= limits.reach + speed * limits.reachSeconds
+  }
+
+  /** Trips still playing, for a newcomer's welcome. */
+  private liveCreatures() {
+    const now = this.now() / 1000
+    const out = []
+    for (const [key, live] of this.creatures) {
+      if (live.e.end <= now) this.creatures.delete(key)
+      else out.push(encodeCreatureEvent(live.e))
+    }
+    return out
+  }
+
+  /** Person or bot `id` is gone: its animals are free for anyone else's trip at once. */
+  private releaseCreatures(id: number): void {
+    for (const live of this.creatures.values()) if (live.e.who === id) live.blocking = false
+  }
+
   /** Tell everyone a player's cord is gone: it stretched out of reach, or its owner dropped out. */
   private dropCord(player: Player, except?: Peer): void {
     if (!player.cordOn) return
@@ -2055,7 +2536,9 @@ export class Room {
     if (firedAt === undefined) return
     const now = this.now()
     const pester = shooter.pesters.has(shotId)
-    const lifetime = pester ? this.paramNumber(pesterLife.def) : laserLifetime(this.paramNumber(laserSpeed.def))
+    // A shot's life counts only its time above water; under water it drifts slowly (#733), so the
+    // longest it can spend there is added, or a fair slow hit under water would be refused.
+    const lifetime = pester ? this.paramNumber(pesterLife.def) : laserLifetime(this.paramNumber(laserSpeed.def)) + this.underwaterSeconds()
     if (now - firedAt > (lifetime + 1) * 1000) return
     // A Pester catches only the vehicle it was sent after.
     if (pester && shooter.pesterTargets.get(shotId) !== victim.info.id) return
@@ -2067,7 +2550,7 @@ export class Room {
   }
 
   /**
-   * A Plasma Thunder detonation (src/weapons/thunderRules.ts). One authority: the room takes the
+   * A Plasma Thunder detonation (src/gear/thunderRules.ts). One authority: the room takes the
    * first valid report for a shot and ignores the rest, as for hits. Contact counts as a hit
    * (tags in Tag, contact on the hill); a fuse is a knock (contact on the hill, never a tag);
    * an end catches nobody. Every client bursts where this says.
@@ -2085,7 +2568,7 @@ export class Room {
     const firedAt = shooter.shots.get(shotId)
     if (firedAt === undefined) return
     const now = this.now()
-    if (now - firedAt > (laserLifetime(this.paramNumber(laserSpeed.def)) + 1) * 1000) return
+    if (now - firedAt > (laserLifetime(this.paramNumber(laserSpeed.def)) + this.underwaterSeconds() + 1) * 1000) return
     let victim: Player | undefined
     if (cause !== 'end') {
       victim = typeof victimId === 'number' && victimId !== reporter.info.id ? this.bots.get(victimId) : reporter
@@ -2135,7 +2618,7 @@ export class Room {
   private onRam(reporter: Player, otherId: unknown, push?: unknown): void {
     if (typeof otherId !== 'number') return
     const other = this.byId(otherId)
-    if (!other || other === reporter) return
+    if (!other || other === reporter || reporter.heldUntil || other.heldUntil) return
     const now = this.now()
     const a = reporter.lastState
     const b = other.lastState
@@ -2174,6 +2657,7 @@ export class Room {
 
   /** Distance between two positions, the short way round on a wrapping world. */
   private dist(a: readonly number[], b: readonly number[]): number {
+    if (!isWorldVec3(a) || !isWorldVec3(b)) return Infinity
     const size = this.wrapSize()
     if (!(size > 0)) return dist(a, b)
     return Math.hypot(wrapDistance(a[0], a[2], b[0], b[2], size), a[1] - b[1])
@@ -2194,6 +2678,9 @@ export class Room {
     if (limit < MIN_CLOSING * SHOVE_SHARE) return null
     const len = Math.hypot(...clean)
     const k = len > limit ? limit / len : 1
+    if (reporter.shoved.size >= 32) {
+      for (const [id, at] of reporter.shoved) if (now - at >= SHOVE_REPEAT_MS) reporter.shoved.delete(id)
+    }
     reporter.shoved.set(other.info.id, now)
     return [clean[0] * k, clean[1] * k, clean[2] * k]
   }
@@ -2246,6 +2733,7 @@ export class Room {
    * stored: an emptied, hibernated or released room starts with nobody muted.
    */
   private readonly roomMuted = new Set<string>()
+  private static readonly MAX_ROOM_MUTED = 256
   private mutedKeys(p: Player): string[] {
     if (p.info.bot) return []
     return [...(p.aid ? [`a:${p.aid}`] : []), ...(p.token ? [`t:${p.token}`] : [])]
@@ -2256,7 +2744,19 @@ export class Room {
     if (!target || typeof muted !== 'boolean' || !canModerate(this.moderator(actor), this.moderator(target), this.kind()).ok) return
     if (Boolean(target.info.muted) === muted) return
     if (muted) target.info.muted = true; else delete target.info.muted
-    for (const key of this.mutedKeys(target)) if (muted) this.roomMuted.add(key); else this.roomMuted.delete(key)
+    for (const key of this.mutedKeys(target)) {
+      if (muted) {
+        this.roomMuted.delete(key)
+        this.roomMuted.add(key)
+        while (this.roomMuted.size > Room.MAX_ROOM_MUTED) {
+          const oldest = this.roomMuted.values().next().value
+          if (oldest !== undefined) this.roomMuted.delete(oldest)
+          else break
+        }
+      } else {
+        this.roomMuted.delete(key)
+      }
+    }
     this.noteCreator('mute', actor)
     this.voice.muteChanged(target)
     this.broadcast({ type: 'profile', player: target.info })
@@ -2275,6 +2775,7 @@ export class Room {
       const botId = target.info.id
       this.botTraits.delete(botId)
       this.botKindOverrides.delete(botId)
+      this.botBase.delete(botId)
       this.broadcastGame('eject', actor.info.id, botId)
       const gone = this.bots.get(botId)
       if (gone) { this.removeBot(botId, gone); this.botKinds.delete(botId) }
@@ -2285,10 +2786,10 @@ export class Room {
     }
     const choice = isBanishChoice(banish) ? banish : 'none'
     const ms = BANISH_MS[choice]
-    if (ms > 0) {
+    if (ms > 0 && (target.aid || target.token)) {
       const added = this.banished.add({ ...(target.aid ? { aid: target.aid } : {}), ...(target.token ? { token: target.token } : {}), name: target.info.name, until: ms === Infinity ? null : this.now() + ms, choice })
       if (added === 'full') { this.sendTo(peer, { type: 'banish-refused', reason: 'full' }); return }
-      this.saveBanishes()
+      if (added) this.saveBanishes()
     }
     const targetPeer = this.peerOf(target)
     this.broadcastGame('eject', actor.info.id, target.info.id)
@@ -2380,7 +2881,7 @@ export class Room {
   /** The host's own values for a bot's personality, as it announces the bot (each 0..1). */
   private readonly botBase = new Map<number, BotTraits>()
   private onBotBase(sender: Player, id: unknown, raw: unknown): void {
-    if (sender.info.id !== this.host || typeof id !== 'number' || !isBotId(id) || !raw || typeof raw !== 'object') return
+    if (sender.info.id !== this.host || typeof id !== 'number' || !Number.isInteger(id) || !isBotId(id) || id >= BOT_ID_BASE + MAX_BOTS || !raw || typeof raw !== 'object') return
     this.botBase.set(id, cleanTraits(raw))
     this.refreshBotTraits(id)
   }
@@ -2413,7 +2914,7 @@ export class Room {
   }
 
   private onBotKindChange(actor: Player, botId: unknown, rawKind: unknown): void {
-    const bot = typeof botId === 'number' && isBotId(botId) && botId < BOT_ID_BASE + MAX_BOTS ? this.bots.get(botId) : undefined
+    const bot = typeof botId === 'number' && Number.isInteger(botId) && isBotId(botId) && botId < BOT_ID_BASE + MAX_BOTS ? this.bots.get(botId) : undefined
     if (!bot || !botManagement(actor.info.id === this.host).ok) return
     const clean = cleanBotKind(rawKind)
     if (!clean) return
@@ -2450,7 +2951,7 @@ export class Room {
   }
 
   private validateParam(id: string, raw: unknown): ParamWireValue | null {
-    if (typeof id !== 'string' || !ID_PATTERN.test(id)) return null
+    if (typeof id !== 'string' || !ID_PATTERN.test(id) || FORBIDDEN_PARAM_IDS.has(id)) return null
     const known = registry.get(id)
     if (known) {
       if (known.def.scope !== 'world') return null
@@ -2465,6 +2966,11 @@ export class Room {
   private paramDefault(id: string): ParamWireValue | undefined {
     const def = registry.get(id)?.def
     return def && defaultForChannel(def, this.worldChannel)
+  }
+
+  /** The longest a shot can drift under water, seconds, from this room's world parameters (#733). */
+  private underwaterSeconds(): number {
+    return underwaterSeconds(this.paramNumber(laserWaterRange.def), this.paramNumber(laserWaterSpeed.def), this.paramNumber(bigRedWaterSpeed.def))
   }
 
   private paramNumber(def: ParamDef): number {
@@ -2483,7 +2989,7 @@ export class Room {
     // Joining counts as a tag so a newcomer cannot be tagged in their first seconds.
     const now = this.now()
     return {
-      info, lastState: null, lastStateAt: 0, lastHeardAt: now, fast: 0, fastAt: 0, shoved: new Map(), cordOn: false, cordTo: null, carry: null, yoinkAt: -Infinity, gusted: new Map(), token: null, page: null, heldUntil: 0, lastFireAt: -Infinity, lastRedAt: -Infinity, pesters: new Map(), pesterTargets: new Map(), lastPesterAt: -Infinity, shots: new Map(), reds: new Map(), lastTag: now,
+      info, lastState: null, lastStateAt: 0, lastHeardAt: now, fast: 0, fastAt: 0, shoved: new Map(), cordOn: false, cordTo: null, carry: null, yoinkAt: -Infinity, portals: [null, null], lastPortalAt: -Infinity, gusted: new Map(), token: null, page: null, heldUntil: 0, lastFireAt: -Infinity, lastRedAt: -Infinity, pesters: new Map(), pesterTargets: new Map(), lastPesterAt: -Infinity, shots: new Map(), reds: new Map(), lastTag: now,
       windowStart: now, stateCount: 0, jsonCount: 0, joinedAt: now, raceDriving: false, chat: null, voiceChannel: DEFAULT_VOICE_CHANNEL, voiceBudget: null,
     }
   }
@@ -2492,9 +2998,25 @@ export class Room {
   // Idle rooms
   // -------------------------------------------------------------------------------------
 
+  private nextHost(now: number): Player | undefined {
+    for (const p of this.players.values()) if (this.isActive(p, now)) return p
+    for (const p of this.players.values()) if (!p.heldUntil && p.info.play !== false) return p
+    for (const p of this.players.values()) if (!p.heldUntil) return p
+    return this.players.values().next().value as Player | undefined
+  }
+
+  private nextItHolder(now: number): number {
+    for (const p of this.players.values()) if (this.isActive(p, now)) return p.info.id
+    for (const p of this.players.values()) if (!p.heldUntil && p.info.play !== false) return p.info.id
+    const first = this.players.values().next().value as Player | undefined
+    return first ? first.info.id : 0
+  }
+
   private isActive(p: Player, now: number): boolean {
+    if (p.heldUntil || p.info.play === false) return false
+    if (p.lastState?.paused) return false
     if (now - p.joinedAt < JOIN_GRACE_MS) return true
-    return Boolean(p.lastState && !p.lastState.paused && now - p.lastStateAt < ACTIVE_STATE_MS)
+    return Boolean(p.lastState && now - p.lastStateAt < ACTIVE_STATE_MS)
   }
 
   private anyActive(now: number): boolean {
@@ -2580,8 +3102,21 @@ export class Room {
    */
   private tickHost(now: number): void {
     const host = this.host ? this.byId(this.host) : undefined
-    const st = host?.lastState
-    if (!host || !st || host.heldUntil || host.info.bot) { this.hostPausedSince = 0; return }
+    if (!host) {
+      this.hostPausedSince = 0
+      // Recover an orphaned host after hibernation/eviction when surviving players are present.
+      if (this.players.size === 0) return
+      const next = this.nextHost(now)
+      if (!next) return
+      const from = this.host
+      this.host = next.info.id
+      this.cancelRace('Host disconnected')
+      this.clearBots()
+      this.broadcastGame('host', next.info.id, undefined, { ...(from ? { from } : {}), reason: 'left' })
+      return
+    }
+    const st = host.lastState
+    if (!st || host.heldUntil || host.info.bot) { this.hostPausedSince = 0; return }
     // Paused: from the first paused state seen, so heartbeats arriving paused do not restart
     // the clock. Otherwise silence: from the last state, the connection's start, or this room
     // object's start (after a wake from hibernation nobody's last state is known yet).
@@ -2609,8 +3144,20 @@ export class Room {
 
   /** In tag, pass "it" on from a holder who has been away too long; see IT_ABSENT_MS. */
   private tickTag(now: number): void {
-    const holder = this.mode === MODE_TAG && this.it ? this.byId(this.it) : undefined
-    if (!holder || holder.info.bot || this.isActive(holder, now)) {
+    if (this.mode !== MODE_TAG) {
+      this.itAwaySince = 0
+      return
+    }
+    const holder = this.it ? this.byId(this.it) : undefined
+    if (!holder) {
+      this.itAwaySince = 0
+      // Recover an orphaned "it" role after hibernation/eviction when surviving players are present.
+      if (this.players.size === 0) return
+      const nextIt = this.nextItHolder(now)
+      if (nextIt) this.setIt(nextIt, 'leave')
+      return
+    }
+    if (holder.info.bot || this.isActive(holder, now)) {
       this.itAwaySince = 0
       return
     }
@@ -2635,7 +3182,7 @@ export class Room {
       if (now - this.activePersistedAt > ACTIVE_PERSIST_MS) this.persist()
       return
     }
-    if (this.vacant) return
+    if (this.vacant || this.createdWorld) return
     const limit = this.activeLeft ? LEFT_RESET_MS : IDLE_RESET_MS
     if (now - this.activeAt >= limit) this.resetWorld('idle', 0)
   }
@@ -2651,8 +3198,42 @@ export class Room {
     const recipe = this.publicPlanet
     if (!recipe) return
     for (const [id, value] of Object.entries(recipe.values)) this.storeParam(id, value)
-    this.storeParam('world.seed', canonicalSeed(recipe.id))
-    this.storeParam('world.nameSeed', canonicalNameSeed(recipe.id))
+    this.storeParam('world.seed', this.createdWorld?.seed ?? canonicalSeed(recipe.id))
+    this.storeParam('world.nameSeed', this.createdWorld?.nameSeed ?? canonicalNameSeed(recipe.id))
+  }
+
+  private alpinePublicSettings(): Record<string, unknown> {
+    return Object.fromEntries([...Object.keys(ALPINE_SIERRA_SETTINGS), sunDayLength.def.id].map(id => [id, this.values.get(id)]))
+  }
+
+  /** The terrain revision this room's world was created at (0 when never stamped). */
+  private storedRevision(): number {
+    return cleanRevision(this.values.get(REVISION_ID))
+  }
+
+  /** The highest terrain revision every player here can build. */
+  private lowestRevision(): number {
+    let lowest = Infinity
+    for (const player of this.players.values()) lowest = Math.min(lowest, player.terrainRevision ?? 0)
+    return lowest === Infinity ? cleanRevision(ALPINE_SIERRA_SETTINGS[REVISION_ID]) : lowest
+  }
+
+  /** Lower a freshly created world's revision to what its creator can build (never raise it). */
+  private stampRevision(clientRevision: number): void {
+    const stored = this.storedRevision()
+    if (stored > clientRevision) this.storeParam(REVISION_ID, clientRevision)
+  }
+
+  private allPlayersSupportSierra(): boolean {
+    for (const player of this.players.values()) if (player.alpineRelief4 !== true) return false
+    return true
+  }
+
+  private alpineVersion(value: (id: string) => unknown): number {
+    if (value('terrain.kind') !== KIND_ALPINE || value('terrain.alpineAscent') !== 1) return 0
+    const relief = value('terrain.alpineRelief')
+    return typeof relief === 'number' && (relief === 1 || relief === 2 || relief === 3
+      || relief === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']) ? relief : 0
   }
 
   private resetParamValues(): void {
@@ -2672,22 +3253,91 @@ export class Room {
   private resetWorld(reason: 'idle' | 'host', from: number): void {
     logEvent('world_reset', { room: this.tag, reason, by: from })
     this.cancelRace('World reset')
+    const prevValues = new Map(this.values)
     const keepHostParams = reason === 'host' && from !== this.host
       ? [...HOST_ONLY_PARAMS].flatMap((id) => {
           const value = this.values.get(id)
           return value === undefined ? [] : [[id, value] as const]
         })
       : []
+    const version = this.alpineVersion(id => this.values.get(id))
+    const terrain = version > 0 ? [...TERRAIN_PARAM_IDS, 'world.nameSeed'].flatMap(id => {
+      const value = this.values.get(id)
+      return value === undefined ? [] : [[id, value] as const]
+    }) : null
     this.setDefaults()
+    if (terrain) {
+      // Reset controls to the version's preset. Preserve generator inputs, seed and name so
+      // an idle or host reset cannot exchange the ground under a parked vehicle.
+      const alpine = planetById('alpine')!
+      for (const [id, value] of Object.entries(alpine.values)) this.storeParam(id, value)
+      if (version === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']) {
+        for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) this.storeParam(id, value)
+      }
+      for (const [id, value] of terrain) this.storeParam(id, value)
+    }
     for (const [id, value] of keepHostParams) this.storeParam(id, value)
     this.resetRound()
+    // A new world has other animals on other routes: no trip from the old one carries over.
+    this.creatures.clear()
+    this.clearAllPortals(false)
+    this.cooldowns.clear()
     this.koth.zone = null
     this.locked = false
     this.activeLeft = false
     this.vacant = reason === 'idle'
     if (reason === 'idle') this.activeAt = this.now()
-    this.broadcast({ type: 'reset', reason, from, params: Object.fromEntries(this.values), game: this.gameState() })
+    this.broadcastReset(reason, from, prevValues)
     this.persist()
+  }
+
+  /**
+   * Compact world parameters for a `reset` broadcast: includes values differing from their
+   * registered default, public-planet identity keys, and values that changed during this reset.
+   * Clients apply omitted world parameters back to defaults in `applyRoomWorld`, keeping reset
+   * frames well within MAX_JSON_BYTES (8192) even with hundreds of registered world settings.
+   */
+  private compactResetParams(prevValues?: ReadonlyMap<string, ParamWireValue> | null): Record<string, ParamWireValue> {
+    const out: Record<string, ParamWireValue> = {}
+    const planetKeys = this.publicPlanet?.values
+    for (const [id, value] of this.values) {
+      const def = registry.get(id)?.def
+      const differsFromDefault = !def || defaultForChannel(def, this.worldChannel) !== value
+      const changed = prevValues ? prevValues.get(id) !== value : false
+      const isPublicIdentity = Boolean(planetKeys && Object.hasOwn(planetKeys, id))
+      if (differsFromDefault || changed || isPublicIdentity) out[id] = value
+    }
+    return out
+  }
+
+  /**
+   * Broadcast a room reset guaranteed to fit within MAX_JSON_BYTES (8192) so clients never drop
+   * the message as oversized. Falls back to non-default-only params and finally an empty-params
+   * reset envelope plus individual `param` messages (matching `welcome`'s fallback).
+   */
+  private broadcastReset(reason: 'idle' | 'host' | 'join', from: number, prevValues?: ReadonlyMap<string, ParamWireValue> | null): void {
+    const game = this.gameState()
+    const compact = this.compactResetParams(prevValues)
+    const message: Extract<ServerMessage, { type: 'reset' }> = { type: 'reset', reason, from, params: compact, game }
+    if (JSON.stringify(message).length <= MAX_JSON_BYTES) {
+      this.broadcast(message)
+      return
+    }
+    const nonDefault: Record<string, ParamWireValue> = {}
+    for (const [id, value] of this.values) {
+      const def = registry.get(id)?.def
+      if (!def || defaultForChannel(def, this.worldChannel) !== value) nonDefault[id] = value
+    }
+    const sparseMsg: Extract<ServerMessage, { type: 'reset' }> = { type: 'reset', reason, from, params: nonDefault, game }
+    if (JSON.stringify(sparseMsg).length <= MAX_JSON_BYTES) {
+      this.broadcast(sparseMsg)
+      return
+    }
+    this.broadcast({ type: 'reset', reason, from, params: {}, game })
+    const paramFrom = from || this.host
+    for (const [id, value] of Object.entries(nonDefault)) {
+      this.broadcast({ type: 'param', id, value, from: paramFrom })
+    }
   }
 
   private raceActive(): boolean {
@@ -2821,6 +3471,30 @@ export class Room {
     return ++player.jsonCount <= MAX_JSON_PER_SECOND
   }
 
+  private advanceNextId(seenId: number): void {
+    if (!Number.isInteger(seenId) || seenId < 1 || seenId > MAX_PLAYER_ID) return
+    if (seenId >= MAX_PLAYER_ID) this.nextId = 1
+    else this.nextId = Math.max(this.nextId, seenId + 1)
+  }
+
+  /** Allocate a player id in 1..MAX_PLAYER_ID that is not in use by any connected or held player. */
+  private allocatePlayerId(): number {
+    let candidate = Number.isInteger(this.nextId) && this.nextId >= 1 && this.nextId <= MAX_PLAYER_ID ? this.nextId : 1
+    for (let tried = 0; tried < MAX_PLAYER_ID; tried++) {
+      let taken = false
+      for (const p of this.players.values()) {
+        if (p.info.id === candidate) { taken = true; break }
+      }
+      if (!taken) {
+        this.nextId = candidate >= MAX_PLAYER_ID ? 1 : candidate + 1
+        return candidate
+      }
+      candidate = candidate >= MAX_PLAYER_ID ? 1 : candidate + 1
+    }
+    this.nextId = candidate >= MAX_PLAYER_ID ? 1 : candidate + 1
+    return candidate
+  }
+
   private byId(id: number): Player | undefined {
     const bot = this.bots.get(id)
     if (bot) return bot
@@ -2933,6 +3607,11 @@ function dist(a: readonly number[], b: readonly number[]): number {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
 }
 
+const MAX_WORLD_COORD = 1e5
+function isWorldVec3(v: unknown): v is [number, number, number] {
+  return isVec3(v) && Math.abs(v[0]) <= MAX_WORLD_COORD && Math.abs(v[1]) <= MAX_WORLD_COORD && Math.abs(v[2]) <= MAX_WORLD_COORD
+}
+
 /** A well formed cord message, rebuilt from only the fields it should have; null otherwise. */
 function cleanCord(c: unknown): CordWire | null {
   if (!c || typeof c !== 'object') return null
@@ -2941,8 +3620,8 @@ function cleanCord(c: unknown): CordWire | null {
   const vec = (v: unknown): v is [number, number, number] => isVec3(v)
   if (o.s === 'off') return { s: 'off' }
   if (o.s === 'hook') {
-    if (!vec(o.o) || !vec(o.d) || !num(o.t) || Math.hypot(...o.d) > 2000) return null
-    return { s: 'hook', o: o.o, d: o.d, t: o.t }
+    if (!isWorldVec3(o.o) || !vec(o.d) || !num(o.t) || Math.hypot(...o.d) > 2000) return null
+    return { s: 'hook', o: [o.o[0], o.o[1], o.o[2]], d: [o.d[0], o.d[1], o.d[2]], t: o.t }
   }
   if (o.s === 'on' && num(o.r)) {
     if (num(o.to) && Number.isInteger(o.to)) {
@@ -2955,8 +3634,16 @@ function cleanCord(c: unknown): CordWire | null {
       }
     }
     // The surface normal is a direction: anything that is not about unit length is replaced.
-    const unit = vec(o.n) && Math.abs(Math.hypot(...o.n) - 1) < 0.05
-    if (vec(o.at)) return { s: 'on', at: o.at, n: unit ? (o.n as [number, number, number]) : [0, 1, 0], r: o.r }
+    const normal: [number, number, number] = vec(o.n) && Math.abs(Math.hypot(...o.n) - 1) < 0.05 ? [o.n[0], o.n[1], o.n[2]] : [0, 1, 0]
+    // A whale shark tie (#717): a small integer key and a hook point within a body length.
+    const shark = num(o.sh) && Number.isInteger(o.sh) && o.sh >= 0 && o.sh < 65536 && vec(o.sn) && o.sn.every(v => Math.abs(v) < 40)
+    if (isWorldVec3(o.at)) {
+      return {
+        s: 'on', at: [o.at[0], o.at[1], o.at[2]], n: normal,
+        ...(shark ? { sh: o.sh as number, sn: [(o.sn as [number, number, number])[0], (o.sn as [number, number, number])[1], (o.sn as [number, number, number])[2]] } : {}),
+        r: o.r,
+      }
+    }
   }
   return null
 }
@@ -2984,6 +3671,9 @@ function cleanRaceUpdate(raw: unknown): RaceUpdate | null {
   if (!d || typeof d.label !== 'string' || d.label.length < 1 || d.label.length > 80
     || ![d.x, d.y, d.z].every((n) => Number.isFinite(n) && Math.abs(n) <= 100000)
     || !Number.isFinite(d.radius) || d.radius < 1 || d.radius > 50) return null
+  const rawLabel = cleanChatText(d.label)
+  if (!rawLabel || rawLabel.length > 80) return null
+  const label = filterChat(rawLabel).slice(0, 80)
   if (!Array.isArray(r.participants) || r.participants.length < 1 || r.participants.length > MAX_ROOM_PLAYERS + MAX_BOTS) return null
   const ids = new Set<number>()
   const participants: RaceUpdate['participants'] = []
@@ -2993,9 +3683,14 @@ function cleanRaceUpdate(raw: unknown): RaceUpdate | null {
     participants.push({ id: p.id, name: '', status: p.status })
   }
   if (r.reason !== undefined && (typeof r.reason !== 'string' || r.reason.length > 120)) return null
+  let reason: string | undefined
+  if (r.reason !== undefined) {
+    const cleaned = cleanChatText(r.reason)
+    if (cleaned) reason = filterChat(cleaned).slice(0, 120)
+  }
   return { id: r.id, revision: r.revision, phase: r.phase, remainingMs: r.remainingMs,
-    destination: { label: d.label, x: d.x, y: d.y, z: d.z, radius: d.radius }, participants,
-    winnerId: r.winnerId, ...(r.reason === undefined ? {} : { reason: r.reason }) }
+    destination: { label, x: d.x, y: d.y, z: d.z, radius: d.radius }, participants,
+    winnerId: r.winnerId, ...(reason === undefined ? {} : { reason }) }
 }
 
 function isShot(s: unknown): s is ShotInfo {
@@ -3003,7 +3698,7 @@ function isShot(s: unknown): s is ShotInfo {
   const o = s as ShotInfo
   return (
     typeof o.id === 'number' && Number.isInteger(o.id) &&
-    isVec3(o.o) && isVec3(o.d) && Math.hypot(...o.d) > 0.5 && Math.hypot(...o.d) < 1.5 &&
+    isWorldVec3(o.o) && isVec3(o.d) && Math.hypot(...o.d) > 0.5 && Math.hypot(...o.d) < 1.5 &&
     typeof o.boost === 'number' && Number.isFinite(o.boost) &&
     typeof o.t === 'number' && Number.isFinite(o.t)
   )

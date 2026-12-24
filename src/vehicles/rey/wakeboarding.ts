@@ -28,10 +28,16 @@ export function sampleCraftWake(
   towX: number, towZ: number,
   towVx: number, towVz: number,
 ): WakeSample {
-  const towSpeedSq = towVx * towVx + towVz * towVz
-  if (towSpeedSq < 4.0) {
+  if (!Number.isFinite(reyX) || !Number.isFinite(reyZ) || !Number.isFinite(towX) || !Number.isFinite(towZ)
+    || !Number.isFinite(towVx) || !Number.isFinite(towVz)) {
     return { height: 0, rampBoost: 0, inWake: false, lateralOffset: 0 }
   }
+  const towSpeedSq = towVx * towVx + towVz * towVz
+  if (!(towSpeedSq >= 4.0) || !Number.isFinite(towSpeedSq)) {
+    return { height: 0, rampBoost: 0, inWake: false, lateralOffset: 0 }
+  }
+  const safeReyVx = Number.isFinite(reyVx) ? reyVx : 0
+  const safeReyVz = Number.isFinite(reyVz) ? reyVz : 0
   const towSpeed = Math.sqrt(towSpeedSq)
   const fx = towVx / towSpeed
   const fz = towVz / towSpeed
@@ -63,7 +69,7 @@ export function sampleCraftWake(
   const height = Math.max(0, (crestBell * 0.68 + trough) * asternFade * speedScale)
 
   // Cutting laterally across a wake crest generates upward ramp launch velocity for flips!
-  const reyLatVel = Math.abs(reyVx * rx + reyVz * rz)
+  const reyLatVel = Math.abs(safeReyVx * rx + safeReyVz * rz)
   const rampBoost = crestBell * asternFade * speedScale * Math.min(1.5, reyLatVel / 7.0)
 
   return {
@@ -99,9 +105,14 @@ export function computePrecipiceGlide(
   glideLift: number,
   maxSink: number,
 ): PrecipiceGlideOut {
-  const deliberate = glideHold || forwardInput > 0.2
+  if (!Number.isFinite(altitude) || !Number.isFinite(vy) || !Number.isFinite(gravity)
+    || !Number.isFinite(glideLift) || !Number.isFinite(maxSink)) {
+    return { gliding: false, liftAccel: 0, forwardAccel: 0, poseBlend: 0 }
+  }
+  const safeFwd = Number.isFinite(forwardInput) ? forwardInput : 0
+  const deliberate = glideHold || safeFwd > 0.2
   const minAlt = deliberate ? 4.5 : 7.5
-  if (!(glideLift > 0) || altitude < minAlt || vy > -1.2) {
+  if (!(glideLift > 0) || !(gravity > 0) || altitude < minAlt || vy > -1.2) {
     return { gliding: false, liftAccel: 0, forwardAccel: 0, poseBlend: 0 }
   }
   const altBlend = Math.min(1, (altitude - minAlt) / 3.5)
@@ -114,7 +125,7 @@ export function computePrecipiceGlide(
   const baseSupport = gravity * (deliberate ? 0.72 : 0.56) * glideLift
   const sinkClamp = excess * 3.8 * glideLift
   const liftAccel = Math.min(gravity * 1.35, (baseSupport + sinkClamp) * altBlend)
-  const forwardAccel = (deliberate ? 6.2 : 3.2) * Math.max(0.25, 0.5 + 0.5 * Math.max(0, forwardInput)) * altBlend * glideLift
+  const forwardAccel = (deliberate ? 6.2 : 3.2) * Math.max(0.25, 0.5 + 0.5 * Math.max(0, safeFwd)) * altBlend * glideLift
   const poseBlend = Math.min(1, altBlend * Math.min(1, (sinkSpeed - triggerSpeed) / 3.5))
   return { gliding: true, liftAccel, forwardAccel, poseBlend }
 }
@@ -141,8 +152,11 @@ export function computeMaglevLandingCushion(
   cushionGain: number,
   fromGlide = false,
 ): MaglevLandingOut {
+  if (!Number.isFinite(clearance) || !Number.isFinite(vy) || !Number.isFinite(gravity) || !Number.isFinite(cushionGain)) {
+    return { active: false, upwardAccel: 0, flare: 0 }
+  }
   const minFall = fromGlide ? 2.2 : 12.5
-  if (!(cushionGain > 0) || vy >= -minFall || clearance < 0) {
+  if (!(cushionGain > 0) || !(gravity > 0) || vy >= -minFall || clearance < 0) {
     return { active: false, upwardAccel: 0, flare: 0 }
   }
   const fallSpeed = -vy
@@ -182,10 +196,13 @@ export function computeWakeboardCarve(
 ): WakeboardCarveOut {
   const s = Math.max(-1, Math.min(1, Number.isFinite(steer) ? steer : 0))
   const spd = Math.max(0, Math.min(60, Number.isFinite(forwardSpeed) ? forwardSpeed : 0))
+  const lat = Number.isFinite(lateralSpeed) ? lateralSpeed : 0
+  const carve = Number.isFinite(carveGain) ? Math.max(0, carveGain) : 0
+  const damp = Number.isFinite(dampingGain) ? Math.max(0, dampingGain) : 0
   // Edge bite scales smoothly with speed so carving across a Hovercraft wake feels exhilarating.
-  const edgeAuthority = Math.min(1.6, 0.35 + spd * 0.065) * carveGain
-  const lateralAccel = s * 16.5 * edgeAuthority - lateralSpeed * (2.6 * dampingGain)
+  const edgeAuthority = Math.min(1.6, 0.35 + spd * 0.065) * carve
+  const lateralAccel = s * 16.5 * edgeAuthority - lat * (2.6 * damp)
   const bankRad = Math.max(-0.56, Math.min(0.56, s * 0.44 * Math.min(1.2, 0.45 + spd * 0.04)))
-  const yawRate = -s * (0.95 + Math.min(0.85, spd * 0.03)) * carveGain
+  const yawRate = -s * (0.95 + Math.min(0.85, spd * 0.03)) * carve + 0
   return { lateralAccel, bankRad, yawRate }
 }

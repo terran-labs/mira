@@ -7,7 +7,9 @@
  */
 import type { NavPoint, NavProfile, Navigator, Route } from '../pilot/types'
 import type { Terrain } from '../../world/Terrain'
+import { wrapDelta } from '../../../shared/wrap'
 import { type CavernPlacement, floorAt, toWorld } from '../../world/terrain/caves/cavernShape'
+import { isSeaCavern } from '../../world/terrain/caves/seaCaveLayout'
 import { EDGE_MARGIN, WET_CLEARANCE } from './grid'
 
 export type PoiKind = 'spawn' | 'summit' | 'road-end' | 'road-mid' | 'vent' | 'peak' | 'shore' | 'cavern'
@@ -116,6 +118,7 @@ export function pointsOfInterest(terrain: Terrain & { data?: { caverns?: readonl
     const spot = { x: 0, z: 0 }
     for (let i = 0; i < caverns.length; i++) {
       const c = caverns[i]
+      if (isSeaCavern(c)) continue
       toWorld(c, c.length, c.bend, spot)
       add(spot.x, spot.z, 'cavern', caverns.length > 1 ? `Hidden cavern ${i + 1}` : 'Hidden cavern', floorAt(c, c.length))
     }
@@ -246,6 +249,7 @@ export class ExplorationMap {
 
   /** Cell index of a position, or -1 outside the grid. */
   cellAt(x: number, z: number): number {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return -1
     const i = Math.floor((x + this.half) * this.invCell)
     const j = Math.floor((z + this.half) * this.invCell)
     return i < 0 || j < 0 || i >= this.n || j >= this.n ? -1 : j * this.n + i
@@ -297,12 +301,14 @@ export class ExplorationMap {
    * them with `random`, and routes to up to ROUTE_TRIES of them. Null when none was reached.
    */
   pickFrontier(from: NavPoint, profile: NavProfile, navigator: Navigator, random: () => number): Frontier | null {
+    if (!Number.isFinite(from.x) || !Number.isFinite(from.z)) return null
     const here = this.cellAt(from.x, from.z)
     const scored: { c: number; x: number; z: number; score: number }[] = []
     const q = this.cell * 0.25
     const preferredDist = PREFERRED_CELLS * this.cell
     const invSixCell = 1 / (6 * this.cell)
     const fx = from.x, fz = from.z
+    const wrap = this.terrain.wrapSize ?? 0
     for (let c = 0; c < this.land.length; c++) {
       if (!this.land[c] || c === here) continue
       const poiIdx = this.poiAt[c]
@@ -318,7 +324,8 @@ export class ExplorationMap {
         else if (navigator.passable(cx + q, cz + q, profile)) { x = cx + q; z = cz + q }
         else continue
       }
-      const dx = x - fx, dz = z - fz
+      const dx = wrap > 0 ? wrapDelta(fx, x, wrap) : x - fx
+      const dz = wrap > 0 ? wrapDelta(fz, z, wrap) : z - fz
       const d = Math.sqrt(dx * dx + dz * dz)
       const away = Math.abs(d - preferredDist) * invSixCell
       const score = (1 + this.visits[c]) * (1 + 3 * this.failures[c]) * (0.4 + away) * (poi ? 0.5 : 1)

@@ -13,8 +13,10 @@
  * the world, no texture.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, clamp, float, instanceIndex, uniform, uv, vec3 } from 'three/tsl'
+import { Fn, If, clamp, float, instanceIndex, select, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
+import { retire } from '../../core/retire'
+import { createSoftDepthTexture, softParticleDepthFactor } from '../../fx/softDepth'
 import { lavaBankEmbers } from '../../../shared/previewParams'
 import { applyCurve } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -47,6 +49,11 @@ const unit = (h: number, shift: number) => ((h >>> shift) & 1023) / 1023
  */
 export function emberSites(sources: BankSources, cameraX: number, cameraZ: number, reach: number, most: number, out: EmberSite[] = []): EmberSite[] {
   out.length = 0
+  if (
+    !Number.isFinite(cameraX) || !Number.isFinite(cameraZ)
+    || !Number.isFinite(reach) || !(reach > 0)
+    || !Number.isFinite(most) || most <= 0
+  ) return out
   const size = sources.worldSize, half = size * 0.5, invSize = size > 0 ? 1 / size : 0, reach2 = reach * reach
   const add = (x: number, y: number, z: number, key: number, lane: number) => {
     let dx = x - cameraX, dz = z - cameraZ
@@ -127,11 +134,12 @@ export function emberShareNow(): { embers: number; fumes: number } {
  * It rises fast and slows, sways a little, comes up to full light quickly and dies slowly.
  */
 export function emberAt(age: number, seed: number, out: { x: number; y: number; z: number; light: number }): void {
-  const a = age < 0 ? 0 : age > 1 ? 1 : age
+  const a = !Number.isFinite(age) ? 0 : age < 0 ? 0 : age > 1 ? 1 : age
+  const s = Number.isFinite(seed) ? seed : 0
   const a1 = 1 - a
-  out.y = (0.25 + 2.3 * (0.5 + 0.5 * seed)) * (1 - a1 * a1)
-  out.x = Math.sin(a * 5.1 + seed * 40) * 0.22 * a
-  out.z = Math.cos(a * 4.3 + seed * 23) * 0.22 * a
+  out.y = (0.25 + 2.3 * (0.5 + 0.5 * s)) * (1 - a1 * a1)
+  out.x = Math.sin(a * 5.1 + s * 40) * 0.22 * a
+  out.z = Math.cos(a * 4.3 + s * 23) * 0.22 * a
   const rise = a < 0.08 ? a * INV_EMBER_RISE : 1
   const fall = a > 0.35 ? 1 - (a - 0.35) * INV_EMBER_FALL : 1
   out.light = rise * fall * fall
@@ -156,8 +164,12 @@ export class LavaBankEmbers {
     const isFume = uniform(0).onObjectUpdate(({ object }) => (object?.userData.lavaFume ? 1 : 0))
     this.material.userData.lavaFumeUniform = isFume
     const vFumeSeed = float(instanceIndex).mul(7.31).toVarying('vFumeSeed')
-    this.material.opacityNode = Fn(() => {
-      const out = float(0).toVar()
+    const bankDepthTex = createSoftDepthTexture()
+    // Compute shape alpha (.x) and depth/near soft factor (.y) once; AdditiveBlending scales RGB
+    // via colorNode directly so shoreline fumes never clip hard against clinker rocks or terrain (#684).
+    const bankShaded = Fn(() => {
+      const alpha = float(0).toVar()
+      const soft = float(1).toVar()
       If(isFume.greaterThan(0.5), () => {
         const q = (uv() as N).sub(0.5).mul(2).toVar()
         // A wide low envelope, soft on every side, with drifting noise inside it: gas, not a disc.
@@ -182,7 +194,7 @@ export class LavaBankEmbers {
                 const tn = clamp(n.sub(0.25).mul(INV_FUME_N), 0, 1).toVar()
                 nf.assign(tn.mul(tn).mul(float(3).sub(tn.mul(2))))
               })
-              out.assign(envelope.mul(envelope).mul(nf))
+              alpha.assign(envelope.mul(envelope).mul(nf))
             })
           })
         })
@@ -199,11 +211,27 @@ export class LavaBankEmbers {
             core.assign(float(1).sub(tc.mul(tc).mul(float(3).sub(tc.mul(2)))))
           })
           const fade = float(1).sub(d).toVar()
-          out.assign(core.add(fade.mul(fade).mul(fade).mul(0.22)))
+          alpha.assign(core.add(fade.mul(fade).mul(fade).mul(0.22)))
         })
       })
-      return out
-    })()
+      If(alpha.greaterThan(0.001), () => {
+        soft.assign(softParticleDepthFactor(select(isFume.greaterThan(0.5), float(0.95), float(0.35)), {
+          depthTex: bankDepthTex,
+          nearFade: true,
+          nearStart: 0.45,
+          nearEnd: 1.6,
+          minRange: 0.3,
+          maxRange: 2.5,
+          scaleByFlameSoftness: true,
+        }))
+      })
+      return vec2(alpha, soft)
+    })().toVar()
+    // No instanceColor here: three 0.187's NodeMaterial.setupDiffuseColor already multiplies
+    // colorNode by the InstancedMesh's instanceColor once (#728). Reading it here too squared
+    // every ember and fume colour.
+    this.material.colorNode = vec3(bankShaded.y)
+    this.material.opacityNode = bankShaded.x
     applyCurve(this.material)
     this.embers.userData.lavaFume = false
     this.fumes.userData.lavaFume = true
@@ -230,7 +258,8 @@ export class LavaBankEmbers {
    * air's drift in metres a second.
    */
   update(dt: number, sources: BankSources, camera: THREE.Camera, dim: number, light: { x: number; y: number; z: number }, wind: { x: number; z: number }): void {
-    this.time += dt
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    this.time += safeDt
     this.fumeClock.value = this.time
     const style = bankStyleNow()
     let shareEmbers = 0, shareFumes = 0
@@ -248,6 +277,19 @@ export class LavaBankEmbers {
       return
     }
     const cx = camera.position.x, cz = camera.position.z
+    if (!Number.isFinite(cx) || !Number.isFinite(cz)) {
+      this.embers.count = 0
+      this.embers.visible = false
+      this.fumes.count = 0
+      this.fumes.visible = false
+      return
+    }
+    const safeDim = Number.isFinite(dim) ? Math.max(0, dim) : 0
+    const wx = Number.isFinite(wind.x) ? wind.x : 0
+    const wz = Number.isFinite(wind.z) ? wind.z : 0
+    const lx = Number.isFinite(light.x) ? light.x : 0
+    const ly = Number.isFinite(light.y) ? light.y : 0
+    const lz = Number.isFinite(light.z) ? light.z : 0
     const dcx = cx - this.sitedX, dcz = cz - this.sitedZ
     if (sources !== this.sitedFor || !(dcx * dcx + dcz * dcz < RESITE_SQ)) {
       emberSites(sources, cx, cz, EMBER_REACH, EMBER_MAX, this.sites)
@@ -268,7 +310,7 @@ export class LavaBankEmbers {
       emberAt(age, s.seed, at)
       if (at.light <= 0.01) continue
       const drift = age * period * 0.35
-      const x = s.x + at.x + wind.x * drift, y = s.y + 0.1 + at.y, z = s.z + at.z + wind.z * drift
+      const x = s.x + at.x + wx * drift, y = s.y + 0.1 + at.y, z = s.z + at.z + wz * drift
       // A pinpoint: a few centimetres, a little larger while it is brightest.
       const size = 0.07 + 0.05 * at.light
       const o = n * 16
@@ -278,7 +320,7 @@ export class LavaBankEmbers {
       em[o + 12] = x; em[o + 13] = y; em[o + 14] = z; em[o + 15] = 1
       // White-hot amber when young, ember red as it cools, with its own flicker.
       const flicker = 0.8 + 0.2 * Math.sin(this.time * (11 + 9 * s.seed) + s.rank * 50)
-      const gain = at.light * flicker * dim * 5.5, cool = age < 0.625 ? age * 1.6 : 1
+      const gain = at.light * flicker * safeDim * 5.5, cool = age < 0.625 ? age * 1.6 : 1
       if (ec) {
         const c3 = n * 3
         ec[c3] = gain; ec[c3 + 1] = gain * (0.62 - 0.4 * cool); ec[c3 + 2] = gain * (0.2 - 0.17 * cool)
@@ -302,7 +344,7 @@ export class LavaBankEmbers {
     const fumeCount = Math.min(sites.length, Math.round(FUME_MAX * shareFumes))
     const fm = this.fumes.instanceMatrix.array as Float32Array
     const fc = this.fumes.instanceColor?.array as Float32Array | undefined
-    const lx5 = light.x * 0.5, ly5 = light.y * 0.5, lz5 = light.z * 0.5
+    const lx5 = lx * 0.5, ly5 = ly * 0.5, lz5 = lz * 0.5
     let f = 0
     for (let i = 0; i < fumeCount; i++) {
       const s = sites[i]
@@ -313,14 +355,14 @@ export class LavaBankEmbers {
       if (fade <= 0.01) continue
       const drift = age * period * 0.5
       const width = 1.6 + 2.2 * age + s.seed, height = 0.7 + 1.3 * age
-      const x = s.x + wind.x * drift, y = s.y + 0.35 + 1.5 * age, z = s.z + wind.z * drift
+      const x = s.x + wx * drift, y = s.y + 0.35 + 1.5 * age, z = s.z + wz * drift
       const o = f * 16
       fm[o] = rx * width; fm[o + 1] = ry * width; fm[o + 2] = rz * width; fm[o + 3] = 0
       fm[o + 4] = ux * height; fm[o + 5] = uy * height; fm[o + 6] = uz * height; fm[o + 7] = 0
       fm[o + 8] = fx; fm[o + 9] = fy; fm[o + 10] = fz; fm[o + 11] = 0
       fm[o + 12] = x; fm[o + 13] = y; fm[o + 14] = z; fm[o + 15] = 1
       // Warm grey gas in the bank's own light, with the lava's glow under it while it is low.
-      const glow = a1 * 0.5 * dim, f5 = fade * 0.5
+      const glow = a1 * 0.5 * safeDim, f5 = fade * 0.5
       if (fc) {
         const c3 = f * 3
         fc[c3] = (lx5 + glow) * f5; fc[c3 + 1] = (ly5 + glow * 0.3) * f5; fc[c3 + 2] = (lz5 + glow * 0.06) * f5
@@ -346,6 +388,7 @@ export class LavaBankEmbers {
       unregisterAcrossWater(mesh)
       mesh.parent?.remove(mesh)
       mesh.dispose()
+      retire(mesh)
     }
     this.quad.dispose()
     this.material.dispose()

@@ -35,7 +35,7 @@ import type { DataTexture } from 'three/webgpu'
 type N = any // TSL node
 
 /** Share of direct sunlight the thickest cloud takes at full strength. The rest always arrives. */
-export const CLOUD_SHADOW_DARKEST = 0.62
+export const CLOUD_SHADOW_DARKEST = 0.68
 /**
  * Least sine of the sun's height the shadow is projected with. Below it the reach along the
  * ground stops growing (5.5 times the deck's height), so a low sun cannot throw a shadow from
@@ -55,7 +55,7 @@ const smooth = (e0: number, e1: number, x: number) => { const t = Math.min(1, Ma
 
 /** How much of the shadow a light at this height (sine of its elevation) keeps: 0 at and below the horizon. */
 export function cloudShadowFade(lightY: number): number {
-  return smooth(SHADOW_FADE_FROM, SHADOW_FADE_TO, lightY)
+  return Number.isFinite(lightY) ? smooth(SHADOW_FADE_FROM, SHADOW_FADE_TO, lightY) : 0
 }
 
 /**
@@ -96,6 +96,7 @@ export function cloudShadowStrength(s: CloudShadowState): number {
 
 /** Share of direct sunlight left where the shape noise reads `noise` (0 to 1) and the place needs `need`. */
 export function cloudShadowLight(noise: number, need: number, strength: number): number {
+  if (!Number.isFinite(noise) || !Number.isFinite(need) || !Number.isFinite(strength)) return 1
   return 1 - smooth(need - SHADOW_SOFT, need + SHADOW_SOFT, noise) * Math.max(0, Math.min(CLOUD_SHADOW_DARKEST, strength))
 }
 
@@ -110,9 +111,13 @@ export function cloudShadowPlace(
   map: WeatherMapData, x: number, y: number, z: number, light: { x: number; y: number; z: number },
   deckHeight: number, cover: number, planetCover: number, weather = 1, out = { x: 0, z: 0, need: 1 },
 ): { x: number; z: number; need: number } {
-  const rise = Math.max(0, deckHeight - y)
+  const safeX = Number.isFinite(x) ? x : 0
+  const safeY = Number.isFinite(y) ? y : 0
+  const safeZ = Number.isFinite(z) ? z : 0
+  const safeDeck = Number.isFinite(deckHeight) ? deckHeight : safeY
+  const rise = Math.max(0, safeDeck - safeY)
   cloudShadowReach(light, _reach)
-  out.x = x + _reach.x * rise; out.z = z + _reach.z * rise
+  out.x = safeX + _reach.x * rise; out.z = safeZ + _reach.z * rise
   sampleWeatherMap(map, out.x, out.z, _weather)
   out.need = coverNeed(localCover(cover, planetCover, _weather.coverage, _weather.lift, weather))
   return out
@@ -234,33 +239,63 @@ export interface CloudShadowFrame extends CloudShadowState {
   weatherTexture: DataTexture | null
 }
 
+/** Keep the shared weather texture binding on a live texture (never a disposed WeatherMap). */
+export function syncCloudShadowTexture(weatherTexture: DataTexture | null): void {
+  if (!weatherNode) return
+  const next = weatherTexture ?? neutralWeatherTexture()
+  if (weatherNode.value !== next) weatherNode.value = next
+}
+
+/** Zero cloud-shadow strength and release any world weather texture back to the neutral stand-in. */
+export function resetCloudShadow(): void {
+  u.strength.value = 0
+  syncCloudShadowTexture(null)
+}
+
+/** Currently bound weather map texture on the shared cloud-shadow node (for tests). */
+export function cloudShadowWeatherTexture(): DataTexture | null {
+  return (weatherNode?.value as DataTexture | null) ?? null
+}
+
 /** Per frame, from Environment: the numbers the shade reads. No allocation. */
 export function updateCloudShadow(f: CloudShadowFrame): void {
+  // Always keep the bound weather texture live even when strength is 0 (night, airless world,
+  // disabled shadows, or 128 -> 256 weatherMap swap) so WebGPU bind groups never reference a
+  // deferred-disposed DataTexture.
+  syncCloudShadowTexture(f.weatherTexture)
   const strength = cloudShadowStrength(f)
   u.strength.value = strength
   if (!(strength > 0)) return
   cloudShadowReach(f.light, _reach)
   ;(u.reach.value as Vector2).set(_reach.x, _reach.z)
-  const invWorld = 1 / Math.max(1, f.worldSize)
-  const tiles = atlasTiles(f.cells), tileScale = tiles * invWorld
-  u.deckHeight.value = f.base + f.thickness * SHADOW_DECK_SHARE
+  const safeWorldSize = Number.isFinite(f.worldSize) && f.worldSize > 0 ? f.worldSize : 2048
+  const safeCells = Number.isFinite(f.cells) && f.cells > 0 ? f.cells : 1
+  const safeBase = Number.isFinite(f.base) ? f.base : 400
+  const safeThickness = Number.isFinite(f.thickness) && f.thickness >= 0 ? f.thickness : 0
+  const safeDriftX = Number.isFinite(f.driftX) ? f.driftX : 0
+  const safeDriftZ = Number.isFinite(f.driftZ) ? f.driftZ : 0
+  const safeSpeed = Number.isFinite(f.speed) ? f.speed : 0
+  const safeCover = Number.isFinite(f.cover) ? Math.max(0, f.cover) : 0
+  const safePlanetCover = Number.isFinite(f.planetCover) ? Math.max(0, f.planetCover) : 0
+  const invWorld = 1 / Math.max(1, safeWorldSize)
+  const tiles = atlasTiles(safeCells), tileScale = tiles * invWorld
+  u.deckHeight.value = safeBase + safeThickness * SHADOW_DECK_SHARE
   u.invSize.value = invWorld
   u.tileScale.value = tileScale
-  const perCell = tiles / Math.max(1, f.cells)
-  ;(u.drift.value as Vector2).set(f.driftX * perCell, f.driftZ * perCell)
-  u.slice.value = f.thickness * SHADOW_DECK_SHARE * tileScale
-  u.speed.value = f.speed
-  uSpeedRate.value = f.speed * (300 * 0.004)
-  const weatherAmount = Math.max(0, Math.min(1, f.weatherAmount))
-  u.cover.value = f.cover
-  u.planetCover.value = f.planetCover
+  const perCell = tiles / Math.max(1, safeCells)
+  ;(u.drift.value as Vector2).set(safeDriftX * perCell, safeDriftZ * perCell)
+  u.slice.value = safeThickness * SHADOW_DECK_SHARE * tileScale
+  u.speed.value = safeSpeed
+  uSpeedRate.value = safeSpeed * (300 * 0.004)
+  const weatherAmount = Number.isFinite(f.weatherAmount) ? Math.max(0, Math.min(1, f.weatherAmount)) : 1
+  u.cover.value = safeCover
+  u.planetCover.value = safePlanetCover
   u.weather.value = weatherAmount
   ;(uShade.value as Vector3).set(
-    f.cover * (1 - 0.9 * weatherAmount),
-    f.cover * 1.8 * weatherAmount,
-    weatherAmount * LIFT_COVER * Math.min(f.planetCover, 1),
+    safeCover * (1 - 0.9 * weatherAmount),
+    safeCover * 1.8 * weatherAmount,
+    weatherAmount * LIFT_COVER * Math.min(safePlanetCover, 1),
   )
-  if (weatherNode) weatherNode.value = f.weatherTexture ?? neutralWeatherTexture()
   const atlas = bakedCloudAtlas()
   if (shapeNode && atlas && shapeNode.value !== atlas.shape) shapeNode.value = atlas.shape
 }

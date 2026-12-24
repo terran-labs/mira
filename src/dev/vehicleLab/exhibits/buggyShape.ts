@@ -6,6 +6,7 @@
  * Proof of concept for the in-game vehicle editor; R&D, not the game's buggy.
  */
 import * as THREE from 'three/webgpu'
+import { retire } from '../../../core/retire'
 import { previewMaterials, updateLamps } from '../materials'
 import { replaceViewUrl } from '../ui'
 import type { LabControl, LabExhibit } from '../types'
@@ -37,7 +38,9 @@ export const buggyShape: LabExhibit = {
       const t0 = performance.now()
       const parts = shapedBody(shape, detail)
       const ms = performance.now() - t0
-      for (const old of meshes) { old.geometry.dispose(); object.remove(old) }
+      const dropped = meshes
+      for (const old of dropped) { old.geometry.dispose(); object.remove(old) }
+      if (dropped.length) retire(...dropped)
       meshes = parts.map(p => { const mesh = new THREE.Mesh(p.geometry, byRole[p.role] ?? m.paint); mesh.castShadow = mesh.receiveShadow = true; object.add(mesh); return mesh })
       const triangles = parts.reduce((n, p) => n + p.geometry.getAttribute('position').count / 3, 0)
       const code = encodeShape(shape)
@@ -86,7 +89,12 @@ export const buggyShape: LabExhibit = {
       resetColors() { m.paint.color.set(BODY); m.accent.color.set(ACCENT) },
       update(_dt, state) { updateLamps(state, [m.headlight], [m.tail]) },
       controls,
-      dispose() { readout.remove(); for (const mesh of meshes) mesh.geometry.dispose(); Object.values(m).forEach(x => x.dispose()) },
+      dispose() {
+        readout.remove()
+        for (const mesh of meshes) { mesh.removeFromParent(); mesh.geometry.dispose() }
+        if (meshes.length) retire(...meshes)
+        Object.values(m).forEach(x => x.dispose())
+      },
     }
   },
 }

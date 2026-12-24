@@ -17,6 +17,15 @@
 import { SURFACE_KINDS, type SurfaceKind } from '../../world/terrain/surface'
 import { PALETTES, paletteFor } from '../../world/terrain/palettes'
 import { applyMarsDustGlow } from '../../world/terrain/marsRegolith'
+import {
+  BADLANDS_PROVINCE_COLORS,
+  KALRAITH_OBSIDIAN_COLORS,
+  LOOK_BADLANDS,
+  LOOK_KALRAITH,
+  badlandsProvinces,
+  kalraithObsidianZone,
+  type BadlandsProvinces,
+} from '../../world/terrain/regionalGeology'
 
 export type RGB = [number, number, number]
 
@@ -148,6 +157,114 @@ export function surfaceTone(look: number, kind: SurfaceKind, t: Tone, table: num
 const ratios = new Map<number, RGB>()
 const ratiosFast: (RGB | undefined)[] = new Array(512)
 const marsDustFast: (RGB | undefined)[] = new Array(256)
+
+// Precomputed linear regional-province base colours for zero-allocation per-wheel dust matching (#684).
+const KALRAITH_OBS_GROUND: Readonly<RGB> = hexMix(KALRAITH_OBSIDIAN_COLORS.groundDark, KALRAITH_OBSIDIAN_COLORS.groundLight, 0.5, [0, 0, 0])
+const KALRAITH_OBS_ROCK: Readonly<RGB> = hexMix(KALRAITH_OBSIDIAN_COLORS.rockDark, KALRAITH_OBSIDIAN_COLORS.rockLight, 0.5, [0, 0, 0])
+const BADLANDS_ALKALI: Readonly<RGB> = hexMix(BADLANDS_PROVINCE_COLORS.alkaliRim, BADLANDS_PROVINCE_COLORS.alkaliFlat, 0.6, [0, 0, 0])
+const BADLANDS_BASALT: Readonly<RGB> = hexMix(BADLANDS_PROVINCE_COLORS.basaltDark, BADLANDS_PROVINCE_COLORS.basaltLight, 0.55, [0, 0, 0])
+const BADLANDS_HOODOO: Readonly<RGB> = hexMix(BADLANDS_PROVINCE_COLORS.hoodooOchre, BADLANDS_PROVINCE_COLORS.hoodooCream, 0.45, [0, 0, 0])
+// Alpine rev 1 (Sierra lake lane, #762/#794) renders darker olive-emerald turf (#3a4a28..#46552f)
+// with brown duff (#4a3f2c) in the meadow and muted olive/lichen fell-field above the tree limit.
+const SIERRA_MEADOW: Readonly<RGB> = hexMix(0x3a4a28, 0x484f2d, 0.5, [0, 0, 0])
+const SIERRA_TUNDRA: Readonly<RGB> = hexMix(0x525435, 0x6a6b52, 0.5, [0, 0, 0])
+const badlandsScratch: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
+const shoreDustFast: (RGB | undefined)[] = new Array(32)
+const dustGroundScratch: RGB = [0, 0, 0]
+
+function shoreColour(look: number): Readonly<RGB> {
+  if (look >= 0 && look < 32) {
+    let hit = shoreDustFast[look]
+    if (!hit) {
+      const p = paletteFor(look)
+      hit = hexMix(p.shore, p.shore, 0, [0, 0, 0])
+      shoreDustFast[look] = hit
+    }
+    return hit
+  }
+  const p = paletteFor(look)
+  return hexMix(p.shore, p.shore, 0, [0, 0, 0])
+}
+
+/**
+ * Position-aware bare ground linear RGB for dust plumes (#684).
+ *
+ * Matches the actual terrain surface beneath the wheel:
+ *  - Kalraith (look 0): blends warm rusty Volfana soil with dark charcoal-violet Karaith obsidian glass.
+ *  - Badlands (look 6): blends painted terracotta, pale alkali salt flats, dark basalt benches, and golden hoodoos.
+ *  - Non-Desert coastal sand (Archipelago, Alpine, etc.): uses pure shore/beach sand rather than mixing with grass.
+ *  - All other looks and surfaces: uses the palette's exact surface ground colour.
+ */
+export function dustGroundColour(
+  look: number,
+  kind: SurfaceKind,
+  x: number,
+  z: number,
+  worldSize: number,
+  out: RGB,
+  alpineRev = 0,
+): RGB {
+  // Alpine rev 1 (#762/#794) draws dark emerald/olive meadow turf and olive-lichen alpine tundra
+  // rather than the brighter rev-0 palette average.
+  const base = look === ALPINE && alpineRev >= 1 && kind === 'grass'
+    ? SIERRA_MEADOW
+    : look === ALPINE && alpineRev >= 1 && kind === 'dust'
+      ? SIERRA_TUNDRA
+      : kind === 'sand' && look !== DESERT
+        ? shoreColour(look)
+        : groundColour(look, kind)
+  out[0] = base[0]; out[1] = base[1]; out[2] = base[2]
+
+  if (kind === 'snow' || kind === 'ice' || kind === 'road') return out
+
+  if (look === LOOK_KALRAITH) {
+    if (kind === 'glass') {
+      out[0] = KALRAITH_OBS_GROUND[0]; out[1] = KALRAITH_OBS_GROUND[1]; out[2] = KALRAITH_OBS_GROUND[2]
+      return out
+    }
+    const obs = worldSize > 0 ? kalraithObsidianZone(x, z, worldSize) : 0
+    if (obs > 0.001) {
+      const target = kind === 'rock' ? KALRAITH_OBS_ROCK : KALRAITH_OBS_GROUND
+      out[0] += (target[0] - out[0]) * obs
+      out[1] += (target[1] - out[1]) * obs
+      out[2] += (target[2] - out[2]) * obs
+    }
+    return out
+  }
+
+  if (look === LOOK_BADLANDS && worldSize > 0 && (kind === 'dust' || kind === 'rock' || kind === 'track' || kind === 'sand')) {
+    const prov = badlandsProvinces(x, z, worldSize, badlandsScratch)
+    out[0] = base[0] * prov.painted + BADLANDS_ALKALI[0] * prov.alkali + BADLANDS_BASALT[0] * prov.basalt + BADLANDS_HOODOO[0] * prov.hoodoo
+    out[1] = base[1] * prov.painted + BADLANDS_ALKALI[1] * prov.alkali + BADLANDS_BASALT[1] * prov.basalt + BADLANDS_HOODOO[1] * prov.hoodoo
+    out[2] = base[2] * prov.painted + BADLANDS_ALKALI[2] * prov.alkali + BADLANDS_BASALT[2] * prov.basalt + BADLANDS_HOODOO[2] * prov.hoodoo
+    return out
+  }
+
+  return out
+}
+
+/**
+ * Resolve final linear RGB dust tint at `(x, z)` from regional terrain albedo, surface tone,
+ * and optional Martian iron-oxide glow. Zero allocations.
+ */
+export function terrainDustColour(
+  look: number,
+  kind: SurfaceKind,
+  x: number,
+  z: number,
+  worldSize: number,
+  style: Tone,
+  marsReal: boolean,
+  out: RGB,
+  alpineRev = 0,
+): RGB {
+  dustGroundColour(look, kind, x, z, worldSize, dustGroundScratch, alpineRev)
+  tone(dustGroundScratch, style, out)
+  if (marsReal && (kind === 'dust' || kind === 'track' || kind === 'sand')) {
+    applyMarsDustGlow(out, out)
+  }
+  return out
+}
 
 /** Warm sunlit butterscotch iron-oxide dust colour on Mars (issue 486), cached with zero allocation. */
 export function marsDustTone(look: number, kind: SurfaceKind, t: Tone): Readonly<RGB> {

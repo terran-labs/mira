@@ -20,6 +20,7 @@ import { createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { TERRAIN_PARAM_IDS, currentTerrainSettings } from '../../src/world/terrain/settings'
 import { defaultPasses, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { SpringCaves } from '../../src/world/terrain/SpringCaves'
@@ -27,11 +28,16 @@ import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { createClipmap } from '../../src/world/terrain/clipmap'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { cavernPass, nearCavern } from '../../src/world/terrain/caves/cavernLayout'
-import { CAVERN_REACH, centreline, floorAt, planDistance, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { CAVERN_REACH, FLOOR_LIFT, centreline, chamberCentreS, floorAt, planDistance, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { buildSpringHood } from '../../src/world/terrain/caves/hoodVolume'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { surfaceNets } from '../../src/world/terrain/caves/surfaceNets'
+
+/** The cave level meshes precompileMeshes() yields, without the one-triangle crystal warm meshes (#724, #726). */
+function caveLevelMeshes(caverns: { precompileMeshes(): Iterable<THREE.Mesh> }): THREE.Mesh[] {
+  return [...caverns.precompileMeshes()].filter(m => m.name !== 'cave-finds-warm' && m.name !== 'cave-crystals-warm')
+}
 
 beforeAll(initPhysics)
 afterEach(() => { applyPlanet('volcanic', 1, { nameSeed: 0 }); params.set(terrainCaves.def.id, terrainCaves.def.default) })
@@ -43,7 +49,7 @@ function world(planet: string, seed: number, caves: number) {
   if (built.has(key)) return built.get(key)!
   applyPlanet(planet, seed, { nameSeed: 1 })
   params.set(terrainCaves.def.id, caves)
-  const data = generateTerrain(seed, currentTerrainSettings()); sealSeam(data)
+  const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   const out = { data, ground: new HeightSampler(data) }
   built.set(key, out)
   return out
@@ -81,34 +87,46 @@ describe('the setting', () => {
     }
   })
 
-  it('on, grassed worlds keep their ground: the prototype is for bare rock and sand', () => {
-    const off = world('alpine', 1, 0).data, on = world('alpine', 1, 1).data
-    expect(on.caverns).toEqual([])
-    expect(terrainChecksum(on)).toBe(terrainChecksum(off))
+  it('on, Moon gains regolith lava-tube burrows while Alpine gains multi-biome caverns and hillside burrows (#662, #705)', () => {
+    const moonOff = world('moon', 1, 0).data, moonOn = world('moon', 1, 1).data
+    expect(moonOff.caverns).toEqual([])
+    expect(moonOn.caverns!.length).toBeGreaterThanOrEqual(1)
+    expect(moonOn.caverns!.every(c => c.kind === 'burrow')).toBe(true)
+    const alpineOn = world('alpine', 1, 1).data
+    expect(alpineOn.caverns!.length).toBeGreaterThanOrEqual(4)
   })
 })
 
 describe('the portal cut', () => {
-  it('places one cavern, the same on every build of the world', () => {
+  it('places caverns deterministically, the same on every build of the world', () => {
     const { data } = world('volcanic', 3, 1)
-    expect(data.caverns).toHaveLength(1)
+    expect(data.caverns!.length).toBeGreaterThanOrEqual(1)
     const again = generateTerrain(3, data.settings); sealSeam(again)
     expect(terrainChecksum(again)).toBe(terrainChecksum(data))
-    const { ground: _a, ...first } = data.caverns![0], { ground: _b, ...second } = again.caverns![0]
-    expect(second).toEqual(first)
+    expect(again.caverns!.length).toBe(data.caverns!.length)
+    for (let i = 0; i < data.caverns!.length; i++) {
+      const { ground: _a, ...first } = data.caverns![i], { ground: _b, ...second } = again.caverns![i]
+      expect(second).toEqual(first)
+    }
   })
 
-  it('only lowers ground, only near the cavern, and never under a road', () => {
+  it('only lowers ground, only near a cavern, and never under a road', () => {
     const on = world('volcanic', 3, 1).data, off = world('volcanic', 3, 0).data
-    const c = on.caverns![0], local = { s: 0, t: 0 }
+    const caverns = on.caverns!, local = { s: 0, t: 0 }
     const n = on.resolution, half = on.size / 2
     let changed = 0
     for (let i = 0; i < on.heights.length; i++) {
       if (on.heights[i] === off.heights[i]) continue
       changed++
       expect(on.heights[i]).toBeLessThan(off.heights[i])
-      toLocal(c, -half + (i % n) * on.cell, -half + Math.floor(i / n) * on.cell, local)
-      expect(planDistance(c, local.s, local.t)).toBeLessThan(CAVERN_REACH)
+      const wx = -half + (i % n) * on.cell, wz = -half + Math.floor(i / n) * on.cell
+      let minDist = Infinity
+      for (const c of caverns) {
+        toLocal(c, wx, wz, local)
+        const d = planDistance(c, local.s, local.t)
+        if (d < minDist) minDist = d
+      }
+      expect(minDist).toBeLessThan(CAVERN_REACH)
       expect(on.roadDist[i]).toBeGreaterThan(20)
     }
     expect(changed).toBeGreaterThan(200)
@@ -117,10 +135,20 @@ describe('the portal cut', () => {
   it('leaves a level floor from the slope to the back of the chamber', () => {
     const { data, ground } = world('volcanic', 3, 1)
     const c = data.caverns![0], w = { x: 0, z: 0 }
-    for (let s = c.portal; s <= c.length + c.chamberLong - 3; s += 2) {
+    for (let s = c.portal; s <= chamberCentreS(c) + c.chamberLong - 3; s += 2) {
       for (const t of [-3, 0, 3]) {
         toWorld(c, s, centreline(c, s) + t, w)
         expect(Math.abs(ground.heightAt(w.x, w.z) - floorAt(c, s))).toBeLessThan(0.01)
+      }
+    }
+    if (c.descent) {
+      // Along a curved rear descent on the 4 m heightfield grid, triangle interpolation stays
+      // strictly under FLOOR_LIFT (6 cm) so the driven ground never pokes through the rock floor.
+      for (let s = c.descent.startS; s <= c.length; s += 2) {
+        for (const t of [-3, 0, 3]) {
+          toWorld(c, s, centreline(c, s) + t, w)
+          expect(Math.abs(ground.heightAt(w.x, w.z) - floorAt(c, s))).toBeLessThan(FLOOR_LIFT)
+        }
       }
     }
     // In front of the portal the ground is the slope it was, or lower: nothing to climb over.
@@ -239,7 +267,8 @@ describe('the cavern volume', () => {
         }
       }
       // And a roof over the chamber: rock above the driven floor at its centre.
-      toWorld(c, c.length, c.bend, w)
+      const cs = chamberCentreS(c)
+      toWorld(c, cs, centreline(c, cs), w)
       expect(blocked(w.x - c.centreX, ground.heightAt(w.x, w.z) + 4, ground.heightAt(w.x, w.z) + 60, w.z - c.centreZ)).toBe(true)
 
       // The hill's surface: over the pit it stands above the carved ground, and at its rim it is under it.
@@ -293,9 +322,11 @@ describe('rebuilds', () => {
     const springs = new SpringCaves(scene, physics, ground, undefined, look, rock)
     const count = () => ({ colliders: physics.colliders.len(), meshes: scene.children.reduce((sum, group) => sum + group.children.length, 0) })
     const first = count()
-    expect(first.colliders).toBe(before + 1 + (data.caves?.length ?? 0))
-    expect(caverns.stats).toMatchObject({ count: 1 })
-    expect([...caverns.precompileMeshes()]).toHaveLength(4)
+    const cavernCount = data.caverns?.length ?? 0
+    expect(cavernCount).toBeGreaterThanOrEqual(1)
+    expect(first.colliders).toBe(before + cavernCount + (data.caves?.length ?? 0))
+    expect(caverns.stats).toMatchObject({ count: cavernCount })
+    expect(caveLevelMeshes(caverns)).toHaveLength(cavernCount * 4)
     for (let i = 0; i < 3; i++) { caverns.rebuild(); springs.rebuild() }
     expect(count()).toEqual(first)
     caverns.dispose(); springs.dispose()
@@ -356,7 +387,7 @@ describe('the cavity fill', () => {
     const look = createTerrainMaterial(), rock = createCaveRock(look)
     const caverns = new Caverns(scene, physics, ground, undefined, look, rock)
     caverns.rebuild()
-    const meshes = [...caverns.precompileMeshes()]
+    const meshes = caveLevelMeshes(caverns)
     const was = caveMouthSky.value
     try {
       horizonSky.valid = true; horizonSky.toward = [1, 0.6, 0.3]; horizonSky.away = [0.2, 0.3, 0.6]; horizonSky.side = [0.5, 0.5, 0.5]
@@ -377,7 +408,7 @@ describe('the cavity fill', () => {
     const look = createTerrainMaterial(), rock = createCaveRock(look)
     const caverns = new Caverns(scene, physics, ground, undefined, look, rock)
     caverns.rebuild()
-    const meshes = [...caverns.precompileMeshes()]
+    const meshes = caveLevelMeshes(caverns)
     const was = caveBounce.value
     try {
       params.set(caveBounce.def.id, 0)

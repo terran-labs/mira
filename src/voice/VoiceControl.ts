@@ -48,6 +48,8 @@ export interface VoiceHost {
   overlay?: HTMLElement
   /** The sidebar covers play: the card has the same controls, so the chip steps aside. */
   panelsOpen?(): boolean
+  /** True while the player is typing in Chat or another text input. */
+  isTyping?(): boolean
 }
 
 const endText: Record<VoiceEndReason, string> = {
@@ -95,8 +97,7 @@ export class VoiceControl {
     if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
     if (event.code !== 'KeyM') return
     if (!this.live || !this.driving || this.host.switches.listenOnly) return
-    const target = event.target as HTMLElement | null
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return
+    if (this.host.isTyping?.() || isEditableElement(event.target) || isEditableElement(document.activeElement)) return
     event.preventDefault()
     this.toggleMute()
   }
@@ -197,6 +198,8 @@ export class VoiceControl {
       this.render()
       const enablePromise = session.enable()
       const unlockPromise = this.host.audio.unlock()
+      // Attach a noop rejection handler so an early return (mic denied or stopped) never leaks unhandledrejection.
+      void unlockPromise.catch(() => {})
       const ok = await enablePromise
       if (epoch !== this.epoch || !ok) return
       this.readout.afterCapture(session)
@@ -233,7 +236,11 @@ export class VoiceControl {
       case 'voice-ready':
         if (!this.session) return
         if (msg.enabled) this.members.add(msg.from)
-        else { this.members.delete(msg.from); this.remoteChannels.delete(msg.from) }
+        else {
+          this.members.delete(msg.from)
+          this.remoteChannels.delete(msg.from)
+          this.pendingStreams.delete(msg.from)
+        }
         this.render()
         return
       case 'voice-channel':
@@ -275,7 +282,7 @@ export class VoiceControl {
   }
 
   private sendMutes(): void {
-    if (!this.session) return
+    if (!this.live) return
     const ids = this.host.mutedIds().sort((a, b) => a - b)
     const key = ids.join(',')
     if (key === this.sentMutes) return
@@ -304,9 +311,10 @@ export class VoiceControl {
     const element = new Audio()
     let loading = false
     const position = () => {
-      const silent = loading || this.host.muted(id) || muted.value || masterVolume.value === 0
+      const rawVolume = Number.isFinite(masterVolume.value) ? masterVolume.value : 1
+      const silent = loading || this.host.muted(id) || muted.value || rawVolume <= 0
       if (element.muted !== silent) element.muted = silent
-      const volume = Math.min(1, Math.max(0, masterVolume.value))
+      const volume = Math.min(1, Math.max(0, rawVolume))
       if (element.volume !== volume) element.volume = volume
     }
     // The direct output bypasses Web Audio, so apply the hold before its first sample.
@@ -424,7 +432,7 @@ export class VoiceControl {
     const session = this.session
     this.session = undefined
     if (!notify && had && !this.message) this.message = endText.reset
-    if (session) session.dispose()
+    if (session) session.dispose(notify)
     if (had) this.readout.afterLeave()
     this.clear()
     this.render()
@@ -449,6 +457,12 @@ export class VoiceControl {
     this.chip.remove()
     this.host.unmountVoice?.()
   }
+}
+
+function isEditableElement(el: unknown): boolean {
+  if (!el || typeof el !== 'object') return false
+  const node = el as { tagName?: string; isContentEditable?: boolean }
+  return node.tagName === 'INPUT' || node.tagName === 'TEXTAREA' || node.tagName === 'SELECT' || Boolean(node.isContentEditable)
 }
 
 function setText(element: HTMLElement, text: string): void {

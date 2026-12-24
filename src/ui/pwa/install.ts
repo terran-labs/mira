@@ -277,6 +277,11 @@ export class PwaInstallController {
     this.abort = null
     this.initialized = false
     this.deferredPrompt = null
+    this.justInstalled = false
+    this.win = undefined
+    this.nav = undefined
+    this.cachedEnvKey = ''
+    this.cachedEnvInfo = null
     this.listeners.clear()
   }
 

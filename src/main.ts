@@ -9,7 +9,7 @@ import './core/clientDefaults'
 import { setLiveText } from './ui/liveText'
 import './core/legacyWindowNames'
 import { recipeIdForLook } from '../shared/recipes'
-import { installCrashReporting, installPerfReporting, reportCrash, reportEvent, setReportContext } from './net/analytics'
+import { installCrashReporting, installPerfReporting, recordRoomEntry, reportCrash, reportEvent, setReportContext } from './net/analytics'
 import { perfFacts } from './net/deviceFacts'
 import { levelNumber, qualityLevel } from './core/quality'
 import { physicsLoadEvents, setPhysicsRetryNotice } from './core/physicsWasm'
@@ -17,12 +17,17 @@ import { PhysicsGate } from './core/physicsGate'
 import { initPhysics } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
-import { applyStartWorld } from './core/startWorld'
+import { applyStartWorld, type PublicWorldPreset } from './core/startWorld'
 import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
-import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, randomSeed } from './world/planets'
+import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
+import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
-import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld } from './core/publicWorlds'
+import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
+import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, proposesNamedAlpine } from './core/publicWorlds'
+import { createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
+import { createPublicWorld, lookupPublicWorld, publicWorldClaim, PublicWorldError } from './net/publicWorlds'
+import { twinWorldCode } from './ui/galaxy/twinActions'
 import { parallelRoomName } from './net/parallel'
 import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine } from './ui/parallelUniverse'
 import { PageLifecycle } from './core/lifecycle'
@@ -30,26 +35,33 @@ import { PauseState, type PauseControl } from './core/pause'
 import { glassShaderSelected, liquidEligible, liquidSelected, restoreGlassMaterial, liquidQualityHint, setGlassForVisit } from './ui/glassMaterial'
 import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
+import { worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
 import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
 import { BotManager } from './bots/BotManager'
 import { resolveVehicleConfig } from './vehicles/configs'
 import { resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
-import { ChaseCamera } from './core/ChaseCamera'
+import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
 import { startFlashCounter } from './ui/flashCounter'
 import { fieldSwitchLine, setFieldSwitchHooks } from './core/fieldSwitches'
 import { diagnosticReport } from './core/diagnosticReport'
 import { refractionState } from './world/water/refraction'
+import { applyCaptureLimits, CAPTURE_4K_PRESET, captureLimitsState, restoreCaptureLimits } from './core/captureLimits'
 import { setCutoutSubject } from './world/water/vehicleCutout'
 import { depthEffectsState } from './core/midPassCopy'
 import { Game } from './core/Game'
 import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
-import { botColors, closePreconnectedSocket, preconnectRoom, startNetworking } from './net'
-import { BOT_ID_BASE } from '../shared/protocol'
+import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
+import { mountWhaleSharks } from './world/water/whaleSharks/mount'
+import { setVehicleDeflector, setWorldPeople, setWorldVehicles, type WorldPerson } from './world/people'
+import { setActiveShots } from './world/disturbance'
+import { setCreatureRoom } from './world/creatures/events'
+import type { TerrainData } from './world/terrain/generate'
+import { BOT_ID_BASE, DEFAULT_TRIM, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
 import { voiceSwitches } from './voice/switches'
 import { HostBanter } from './bots/banter/HostBanter'
@@ -58,7 +70,7 @@ import { LobbyAddress } from './ui/LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
 import { botIdentity, generateName } from './ui/data/names'
 import { attachGameShell, createLobby } from './ui/Shell'
-import { readVehicleChoice, saveVehicleChoice, tintFor, type VehicleChoice } from './ui/VehicleChoice'
+import { readVehicleChoice, tintFor } from './ui/VehicleChoice'
 import { type VehicleKind, createVehicle } from './vehicles'
 import { PlayerSlot } from './vehicles/PlayerSlot'
 import { capturePlayerSwap, createVehicleSwapper } from './vehicles/swap'
@@ -73,29 +85,75 @@ import { WaterEffects } from './world/water/WaterEffects'
 import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
 import { DustDevils } from './world/weather/dustDevils'
+import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
 import { setDayClock } from './world/sky/dayCycle'
 import { wrapHour } from './world/sky/skyMath'
 import { screenEdgesLine } from './ui/screenEdges'
 import { restoreHeadlightPreferences } from './vehicles/effects/headlights'
 import { sessionStore } from './core/safeStorage'
+import { takeUfoVisit } from './world/ufo/motion/opalVisitSwitch'
+import { phoneHome } from './world/ufo/phoneHome'
 
-import { consumeUpdateReload, openUpdatesWhenReady } from './ui/updates/updateReload'
+import { consumeLocalReloadView, consumeUpdateReload, openUpdatesWhenReady } from './ui/updates/updateReload'
+import { airVolumeStats } from './world/weather/airVolume'
 
 async function main(): Promise<void> {
-  const showUpdates = consumeUpdateReload()
   initializeFrozenResources(location.href)
   pwaInstall.init()
   restoreHeadlightPreferences()
   const canvas = document.getElementById('game') as HTMLCanvasElement
   const hud = document.getElementById('hud') as HTMLDivElement
   const query = new URLSearchParams(location.search)
+  // UFO Studies' "See on a world" (#630): a one-shot ?ufo= switch, taken out of this query and the
+  // address now, before anything captures the URL, so no reload, saved session or shared link
+  // carries it. Kept only for a deliberate playtest visit with an allowed shape and finish.
+  const ufoVisit = takeUfoVisit(query)
+  let ufoSession: ReturnType<typeof phoneHome.mount> | undefined
+  /** The visit's craft is here: automatic idle cruising waits, so a hands-off visitor still watches it. */
+  let ufoVisitHold = false
   // A link's world, else this tab's resumed session, else a fresh random planet. Automated
   // browsers (navigator.webdriver: the smoke tests, frame profiles and shot tools) keep the
   // old fixed seed 1, so their measurements compare from run to run.
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-  const { saved } = applyStartWorld(query, navigation?.type === 'reload' && !query.has('forge') ? sessionStore() : null, navigator.webdriver ? () => 1 : randomSeed)
+  const reloaded = navigation?.type === 'reload'
+  const showUpdates = consumeUpdateReload()
+  const localView = !showUpdates && import.meta.env.DEV ? consumeLocalReloadView(location.href, reloaded) : undefined
+  const room = exactPublicRoom(roomFromQuery(query)) ?? ''
+  const returnLobbyURL = () => {
+    const url = new URL(location.href)
+    for (const key of ['room', 'world', 'planet', 'seed', 'autoplay']) url.searchParams.delete(key)
+    return url
+  }
+  let publicWorld: PublicWorldPreset | undefined
+  // A creator's first hello admits the world. Its sealed seed pair is already in the play URL.
+  // Other exact links can be bare, stale, or edited. Ask the directory for the pinned pair.
+  if (createdPublicRoom(room) && !publicWorldClaim(room)) {
+    try {
+      publicWorld = await lookupPublicWorld(room)
+    } catch (error) {
+      const retired = error instanceof PublicWorldError && error.code === 'unavailable'
+      showStartFailure({
+        kind: 'failed',
+        text: retired ? 'This public world is no longer available.' : 'This public world could not be reached.',
+        steps: [],
+        reload: !retired,
+        details: '',
+      })
+      if (retired) {
+        const link = document.createElement('a')
+        link.href = returnLobbyURL().href
+        link.textContent = 'Return to the lobby'
+        document.getElementById('fatal')?.append(link)
+      }
+      return
+    }
+  }
+  const { saved, freshAlpineSelection } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
+    navigator.webdriver ? () => 1 : randomSeed, publicWorld, Boolean(publicWorldClaim(room)))
   // Keep the original entry/resume URL until all startup consumers have read it.
+  // Record an invite/room-link arrival before LobbyAddress cleans ?room=lobby from the bar (#252).
+  if (!reloaded) recordRoomEntry(location.search)
   const lobbyAddress = new LobbyAddress(location, history)
   // Launch analytics (src/net/analytics.ts): crashes and physics download health, bounded per
   // page, posted to our own server only.
@@ -152,7 +210,16 @@ async function main(): Promise<void> {
   const stopMaterial = restoreGlassMaterial(mode === 'inline' || mode === 'target', flashSwitches.uiFlat)
   const lobby = createLobby(game, physics, query.get('name'))
   const { shell, audio } = lobby
+  shell.hasWorldToResume = Boolean(saved)
+  const pause = new PauseState()
+  let forgeCovered = false
+  shell.onForgeCover = covered => {
+    forgeCovered = covered
+    if (covered) game.pause()
+    else if (!pause.paused && !document.hidden) game.resume(true)
+  }
   const forgeVisit = query.has('forge') && shell.openForgeLink(lobbyAddress)
+  shell.onNewWorldForMe = createNewWorldForMe({ roomURL: room => universes.roomURL(room), navigate: navigateToUniverse, claim: createPublicWorld })
   if (lobbyTwinsEnabled()) {
     shell.onPrivateTwin = (recipe, world) => navigateToUniverse(privateTwinURL(recipe, world, room => universes.roomURL(room)))
   }
@@ -164,15 +231,27 @@ async function main(): Promise<void> {
   let loading: Promise<void> | undefined
   const loadGlass = () => glass ? Promise.resolve() : (loading ??= import('./fx/post/GlassPost').then(({ GlassPost }) => {
     glass = new GlassPost(mode === 'target' ? 'target' : 'inline')
-    post?.attachGlass(glass)
-    shell.driveGlassFrame = glass.driveFrame
-    shell.refreshLobbyGlass()
+    // Respect a style toggle that turned glass off while the module chunk was loading.
+    if (driveGlassActive()) {
+      post?.attachGlass(glass)
+      shell.driveGlassFrame = glass.driveFrame
+      shell.refreshLobbyGlass()
+    } else {
+      glass.release(glassStyle.value === 0 ? liquidQualityHint : 'CSS material selected')
+    }
   }).finally(() => { loading = undefined }))
   if (liquidSelected()) {
     void loadGlass().catch(error => console.warn('Glass shader unavailable, using CSS', error))
   }
   const isWebGPU = () => Boolean((game.renderer?.backend as { device?: unknown } | undefined)?.device)
   const driveGlassActive = () => glassShaderSelected(isWebGPU())
+  // Shell.applyQualityBehindVeil only warms the post graph when liquidSelected() holds.
+  // Mobile WebGPU Flat glass also switches PostChain onto a gF|... glass graph on L1 -> L2
+  // and post-setting changes, so warm it behind the active veil before the veil lifts (#719, #771).
+  const warmFlatGlassIfNeeded = async () => {
+    if (!shell.playing || liquidSelected() || !driveGlassActive() || !post || post.selectedGlassPrepared) return
+    await game.prepareManualQuality(() => {}, shell.qualityCheckSignal ?? new AbortController().signal, () => {}, true)
+  }
   let postCheckQueued = false
   const materialChanged = params.onChange((id) => {
     if (id.startsWith('post.') && post && glass && shell.playing && driveGlassActive()) {
@@ -182,7 +261,7 @@ async function main(): Promise<void> {
         queueMicrotask(() => {
           postCheckQueued = false
           if (shell.playing && driveGlassActive() && !post!.selectedGlassPrepared && !shell.transitioning) {
-            shell.applyGlassMaterial(async () => {})
+            shell.applyGlassMaterial(warmFlatGlassIfNeeded)
           }
         })
       }
@@ -216,6 +295,7 @@ async function main(): Promise<void> {
       if (!driveGlassActive()) return
       shell.driveGlassFrame = glass!.driveFrame
       shell.refreshLobbyGlass()
+      await warmFlatGlassIfNeeded()
     })
   })
 
@@ -239,34 +319,36 @@ async function main(): Promise<void> {
       }
     }
 
+    // Overlap GlassPost dynamic import/evaluation with createTerrain and createEnvironment (#151).
+    const glassPromise = driveGlassActive()
+      ? loadGlass().catch(error => { console.warn('Glass shader unavailable, using CSS', error) })
+      : null
+
     terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
-    environment = game.add(createEnvironment(game, terrain, active => shell.setVisualResuming(active)), 'Environment and sky')
+    environment = game.add(createEnvironment(game, terrain, active => shell.setVisualResuming(active), { deferFogMap: true }), 'Environment and sky')
     game.add({ dispose: stopMaterial }, 'Interface material preference')
     post = new PostChain(game, environment)
-    if (driveGlassActive()) {
+    if (glassPromise) {
+      await glassPromise
+    } else if (driveGlassActive()) {
       try {
         await loadGlass()
-        if (glass && !post.glassPrepared) post.attachGlass(glass)
       } catch (error) { console.warn('Glass shader unavailable, using CSS', error) }
     }
+    if (driveGlassActive() && glass && !post.glassPrepared) post.attachGlass(glass)
     // ?post=off (core/flashSwitches.ts): the scene straight to the canvas, no post chain.
     game.setPostChain(flashSwitches.post === 'off' ? null : post)
 
     const spawn = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
-    // The vehicle comes from ?vehicle=..., else the choice saved by the lobby, else the Mira buggy.
-    const preferences = readVehicleChoice()
-    const choice = saved ? {
-      ...preferences, vehicleKind: saved.kind, bodyColor: saved.colors.body,
-      accentColor: saved.colors.accent, trimColor: saved.colors.trim,
-    } : preferences
-    if (saved) saveVehicleChoice(choice)
-    const kind = resolveInitialVehicleKind(query.get('vehicle'), choice.vehicleKind)
+    // An explicit vehicle wins, then a matching resume or the saved vehicle preference.
+    const choice = readVehicleChoice()
+    const kind = resolveInitialVehicleKind(query.get('vehicle'), saved?.kind ?? choice.vehicleKind)
     const initialConfig = resolveVehicleConfig(kind, choice.vehicleConfigs?.[kind] ?? 0)
     player = createVehicle(game, terrain, kind, spawn.position, spawn.heading, initialConfig)
     player.isLocal = true
-    const tint = saved ? { body: choice.bodyColor, accent: choice.accentColor, trim: saved.colors.trim } : tintFor(choice as VehicleChoice, kind)
+    const tint = tintFor(choice, player.kind)
     player.setColors?.(tint.body, tint.accent, tint.trim)
     game.add(player, 'Player vehicle')
     // Everything that follows the player reads it from this slot, so the vehicle can be changed
@@ -293,6 +375,8 @@ async function main(): Promise<void> {
     enteredWorld = createWorldEntry()
     terrain.onRegenerate?.(() => {
       const entered = enteredWorld()
+      // Any new heightfield invalidates a flight planned against the previous terrain.
+      if (ufoSession && shell.playing) ufoSession.cancel()
       if (entered) freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
       seatAfterRebuild(slot.current, terrain, entered, 0)
       // A room can move the player to another planet without opening the galaxy.
@@ -349,8 +433,9 @@ async function main(): Promise<void> {
     name: shell.playerName, room: shell.room || roomFromQuery(query),
   }))
   if (glass) shell.driveGlassFrame = glass.driveFrame
-  bots.daydream.setBlocker(() => shell.daydreamBlocked)
-  shell.onStartDaydream = () => bots.daydream.engageNow()
+  bots.daydream.setBlocker(() => shell.daydreamBlocked || ufoVisitHold)
+  // Starting Daydream on purpose always works: it ends the visit's hold on automatic cruising.
+  shell.onStartDaydream = () => { ufoSession?.waiveHold(); return bots.daydream.engageNow() }
   // The HUD bridge, hints and the engine voice follow the slot.
   slot.onChange(setPlayer)
   // Arrivals and resting switches hold briefly. A moving switch scans as it drives.
@@ -364,6 +449,44 @@ async function main(): Promise<void> {
   const offZorbPulse = onZorbPulse((_ball, centre) => audio.zorbPulse(centre))
   game.add({ dispose: offZorbPulse }, 'Zorb audio')
   let sessionNetwork: ReturnType<typeof startNetworking> | undefined
+  /** The room's clock for the beach crabs' walks and dances, once synced (#707). */
+  let crabRoomClock: (() => number) | undefined
+  // Procedural beach space crabs (#707): single-draw instanced wildlife with zero Rapier colliders
+  // that scuttle sideways, raise claws defensively, and burrow fast before vehicles or lasers arrive.
+  const crabVehiclePool: CrabVehicleThreat[] = []
+  const pushCrabVehicle = (out: CrabVehicleThreat[], v: Vehicle, fallbackVel?: readonly [number, number, number]) => {
+    const body = v.body
+    if (!body || !body.isValid()) return
+    const p = body.translation()
+    const lv = body.linvel()
+    const vx = fallbackVel ? fallbackVel[0] : lv.x
+    const vy = fallbackVel ? fallbackVel[1] : lv.y
+    const vz = fallbackVel ? fallbackVel[2] : lv.z
+    const idx = out.length
+    let entry = crabVehiclePool[idx]
+    if (!entry) {
+      entry = { x: p.x, y: p.y, z: p.z, vx, vy, vz }
+      crabVehiclePool[idx] = entry
+    } else {
+      entry.x = p.x; entry.y = p.y; entry.z = p.z
+      entry.vx = vx; entry.vy = vy; entry.vz = vz
+    }
+    out.push(entry)
+  }
+  game.add(new SpaceCrabs(game, terrain, {
+    fillVehicles: (out) => {
+      pushCrabVehicle(out, slot.current)
+      const bv = bots.vehicles
+      for (let i = 0; i < bv.length; i++) pushCrabVehicle(out, bv[i])
+      if (sessionNetwork) {
+        for (const remote of sessionNetwork.remotes.values()) {
+          pushCrabVehicle(out, remote.vehicle, remote.sample.v)
+        }
+      }
+    },
+    lasers: () => sessionNetwork?.lasers,
+    roomTime: () => crabRoomClock?.(),
+  }), 'Beach space crabs')
   const glassDiagnostics = () => {
     if (glassStyle.value !== 0) return 'Glass: off, 0 surfaces'
     if (!liquidEligible()) return 'Glass: ' + liquidQualityHint
@@ -411,7 +534,7 @@ async function main(): Promise<void> {
       document.documentElement.toggleAttribute('data-flash-backdrop', want)
     }
   }, 250)
-  game.add({ dispose: () => { clearInterval(backdrop); document.documentElement.removeAttribute('data-flash-backdrop') } }, 'Canvas backdrop')
+  game.add({ dispose: () => { clearInterval(backdrop); backdropStyle.remove(); document.documentElement.removeAttribute('data-flash-backdrop') } }, 'Canvas backdrop')
   game.add({ dispose: () => { stopCounter?.(); stopCounter = null } }, 'Blank frame counter')
   // The same switches, live from Performance, Diagnostics, Field switches (core/fieldSwitches.ts).
   setFieldSwitchHooks({
@@ -461,20 +584,21 @@ async function main(): Promise<void> {
   audio.setVehicles(() => bots.vehicles)
   // Two triggers, one state (src/core/pause.ts): the page being hidden, and the player's own
   // pause from the shell. The loop stops while either holds.
-  const pause = new PauseState()
-  pause.subscribe((paused, reason) => {
+  pause.subscribe((paused, reason, resumedFrom) => {
     if (paused) {
       game.pause()
       shell.setVisualResuming(false)
     } else {
-      environment?.resumeVisualClock()
-      game.resume()
+      const backgroundOnly = resumedFrom === 'hidden'
+      environment?.resumeVisualClock(!backgroundOnly)
+      if (!forgeCovered) game.resume(backgroundOnly)
     }
     glass?.setPausedDraw(reason === 'user' ? () => game.redrawPaused() : undefined)
   })
   const lifecycle = new PageLifecycle()
   lifecycle.onChange((state) => { if (state === 'hidden') pause.pause('hidden'); else pause.resume('hidden') })
   if (lifecycle.hidden) pause.pause('hidden')
+  game.add({ dispose: () => lifecycle.dispose() }, 'Page lifecycle')
   // The shell owns the Escape trigger, the overlay and the audio fade, all from this control.
   ;(shell as unknown as { setPauseControl?: (control: PauseControl) => void }).setPauseControl?.(pause)
   let netStatusLine = ''
@@ -498,9 +622,14 @@ async function main(): Promise<void> {
     const previous = slot.current
     try {
       if (swapper.cached(kind, config) === previous) return previous
-      const pose = capturePlayerSwap(previous, game.world, materialize.isHeld(previous))
+      const wasHeld = materialize.isHeld(previous)
+      const pose = capturePlayerSwap(previous, game.world, wasHeld)
       materialize.cancel(previous)
-      const next = swapper.swap(kind, config, pose)
+      const next = swapper.swap(kind, config, pose, {
+        wasHeld,
+        isHeld: vehicle => materialize.isHeld(vehicle),
+        permitted: () => normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride && !matchMedia('(prefers-reduced-motion: reduce)').matches,
+      })
       if (next !== previous) void materialize.begin(next, { swap: pose.atRest ? 'resting' : 'moving' })
       return next
     } catch (error) {
@@ -523,15 +652,35 @@ async function main(): Promise<void> {
     if (!joined && isDefaultRoom(asked) && shell.enteringSavedWorld) asked = parallelRoomName()
     // So does a link that names its world by seed with no room (a link shared before planets had
     // public worlds): it still shows the world it names.
-    if (!joined && isDefaultRoom(asked) && namesItsOwnWorld(query, worldSeed.value)) asked = parallelRoomName()
-    lobbyAddress.showPlay(joinedRoom ?? asked)
+    const seeded = !joined && isDefaultRoom(asked) && namesItsOwnWorld(query, worldSeed.value)
+    // Adding a parallel room turns a planet selection into a return link. Give it the
+    // actual version before a vehicle reload can reopen it, even on the canonical seed.
+    const newParallelAlpine = !joined && !saved && isDefaultRoom(asked) && !query.has('room') && !query.has('world')
+      && currentPlanet().id === 'alpine'
+      && ((seeded && freshAlpineSelection)
+        || (!query.has('planet') && !query.has('seed') && worldSeed.value !== canonicalSeed('alpine')))
+      && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
+    if (seeded || newParallelAlpine) asked = parallelRoomName()
+    const proposeAlpineCreation = !joined && !saved && !shell.enteringSavedWorld
+      && proposesNamedAlpine(asked, currentPlanet().id, freshAlpineSelection || shell.selectedFreshAlpine)
+    const playRoom = joinedRoom ?? asked
+    const created = createdPublicRoom(playRoom)
+    const claiming = created && !joined && Boolean(publicWorldClaim(playRoom))
+    const createdCode = created && !joined ? twinWorldCode(created.recipeId, worldSeed.value, worldNameSeed.value) : undefined
+    lobbyAddress.showPlay(playRoom, newParallelAlpine ? encodeWorld() : claiming && createdCode ? freshAlpineWorldCode(createdCode) : createdCode)
     if (joined) return
     const player = slot.current
+    const pendingResume = entry?.automatic ? saved : null
     // The lobby may have changed the vehicle after this one spawned. Rebuilding every system
     // that holds the player is riskier than a reload this close to the demo, so reload.
-    if (!query.has('vehicle') && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) {
+    // A pending automatic resume may still match once the room resolves its world.
+    if (!query.has('vehicle') && !pendingResume && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) {
       // The entry intent, not the cleaned bar: it may hold the world the player was invited to.
       const url = lobbyAddress.vehicleReloadURL(asked, currentPlanet().id)
+      if (proposeAlpineCreation) {
+        url.searchParams.set('planet', 'alpine')
+        url.searchParams.set('seed', String(worldSeed.value))
+      }
       // An explicit lobby vehicle change starts a new session.
       try { sessionStorage.removeItem(RESUME_KEY) } catch {}
       // ResumeSession saves on both unload signals. Clear after its older listeners,
@@ -547,31 +696,46 @@ async function main(): Promise<void> {
     joined = true
     // A public join goes to this planet's own public room, which starts as the planet's canonical
     // world (core/publicWorlds.ts); an occupied room's own world still replaces it on welcome.
-    const freshTime = !(entry?.automatic && saved) && !query.has('world') && !query.has('time') && !query.has('autoplay') ? entry?.timeOfDay : undefined
+    const sierraHour = currentPlanet().id === 'alpine' && ALPINE_SIERRA_SETTINGS['sun.timeOfDay'] !== undefined
+      && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
+    const freshTime = !(entry?.automatic && saved) && !claiming && !sierraHour
+      && !query.has('world') && !query.has('time') && !query.has('autoplay') ? entry?.timeOfDay : undefined
     const target = joinRoom(asked, currentPlanet().id)
     joinedRoom = target.room
     let appliedPreset = false
-    if (target.recipe) {
+    if (target.recipe && !createdPublicRoom(target.room)) {
       const seed = canonicalSeed(target.recipe), nameSeed = canonicalNameSeed(target.recipe)
       if (currentPlanet().id !== target.recipe || worldSeed.value !== seed || worldNameSeed.value !== nameSeed) {
         applyPlanet(target.recipe, seed, {
           nameSeed, source: 'preset',
+          resetWorld: !query.has('world'),
           ...(freshTime !== undefined ? { timeOfDay: freshTime } : {}),
         })
         appliedPreset = true
       }
+    }
+    // Only a fresh galaxy drop opts in. Old saves omit the original off value,
+    // and a room that is already occupied supplies its own terrain on welcome.
+    if (target.recipe && !created && !saved && !shell.enteringSavedWorld && !query.has('world')
+        && !query.has('world.spaceBases') && !worldArrivalCourt.value && !worldSpaceBases.value) {
+      params.set(worldSpaceBases.def.id, 2, 'preset')
     }
     if (!appliedPreset && freshTime !== undefined && Number.isFinite(freshTime)) {
       params.set('sun.timeOfDay', wrapHour(freshTime), 'preset')
     }
     const name = shell.playerName
     player.name = name
-    player.setColors?.(shell.bodyColor, shell.accentColor, shell.trimColor)
+    const tint = shell.entryTint()
+    player.setColors?.(tint.body, tint.accent, tint.trim)
     let chat: ChatCard | undefined
     const pendingVoice: { current: { body: HTMLElement; summary: () => string } | null } = { current: null }
     let notifyVoice: (() => void) | undefined
     const connection = startNetworking({
       game, terrain, player, audio, bots,
+      onPortalTransit: (exitRot) => {
+        camera.snapBehind(exitRot)
+        game.invalidatePostHistory()
+      },
       nameplates: {
         shell: shell.element,
         visible: () => shell.vehicleLabelsVisible,
@@ -591,13 +755,24 @@ async function main(): Promise<void> {
       onBanishes: list => shell.setBanishes(list.map(b => ({ id: b.ref, name: b.name, until: b.seconds === null ? null : Date.now() + b.seconds * 1000 })), ref => connection.unbanish(ref)),
       onBanishRefused: () => shell.showRoomNotice('The banish list is full. Lift a permanent banish to add another.', []),
       kind: player.kind,
-      colors: { body: shell.bodyColor, accent: shell.accentColor, trim: shell.trimColor },
+      colors: tint,
       name,
       room: target.room,
-      // A full room: on to a parallel universe (or, failing every room, the local play
-      // networking has already started). Any other status is shown as it is.
-      onJoinStatus: message => { if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, []) },
-      onWelcome: () => universes.onWelcome(),
+      proposeAlpineCreation,
+      // Only automatic requests can fall through to a parallel universe.
+      onJoinStatus: message => {
+        if (exactPublicRoom(joinedRoom ?? target.room)) {
+          const actions = [{ label: 'Return to the lobby', run: () => location.replace(returnLobbyURL().href) }]
+          shell.showRoomNotice(message === ROOM_FULL_STATUS ? 'That public world is full.' : message, actions)
+        } else if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, [])
+      },
+      onWelcome: () => {
+        if (joinedRoom && (proposeAlpineCreation || createdPublicRoom(joinedRoom)?.recipeId === 'alpine')) {
+          // Welcome carries the established room's version, even when an old invite omitted it.
+          lobbyAddress.showPlay(joinedRoom, encodeWorld())
+        }
+        universes.onWelcome()
+      },
       restoreArrivalPose: offline => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true,
       onFreshArrival: () => freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize }),
       // Room voice (src/voice): mounts into the Chat card's Voice tab for rooms that offer it,
@@ -645,7 +820,7 @@ async function main(): Promise<void> {
     shell.onRaceCancel = () => connection.cancelRace()
     // Every client reads the wind from the room's clock, so gusts agree between players.
     // Handed over by networking once that clock has synced (the sea gets it the same way).
-    connection.onRoomClock((now) => { setWeatherClock(now); setDayClock(now) })
+    connection.onRoomClock((now) => { setWeatherClock(now); setDayClock(now); crabRoomClock = now })
     // The room hears about a pause for either reason: the paused heartbeat (one message a
     // second) is the one thing that keeps running, so others see "paused", not a dropout.
     pause.subscribe((paused, reason) => connection.setPaused(paused, reason))
@@ -709,9 +884,12 @@ async function main(): Promise<void> {
     Object.assign(window, { miraChat: { net: connection, panel: chat, banter } })
     // Remote players and bots are audible, positioned in space.
     audio.setVehicles(() => connection.audibleVehicles())
+    const sessionSnapshot = pendingResume && pendingResume.colors.trim === undefined
+      ? { ...pendingResume, colors: { ...pendingResume.colors, trim: DEFAULT_TRIM } }
+      : pendingResume
     sessionResume = game.add(new ResumeSession({
       game, terrain, get player() { return slot.current }, get room() { return joinedRoom ?? target.room },
-      saved: entry?.automatic ? saved : null, network: connection,
+      saved: sessionSnapshot, network: connection,
       canSave: () => shell.playing && !shell.transitioning,
       entrySearch: lobbyAddress.playURL().search,
     }), 'Session resume')
@@ -719,17 +897,21 @@ async function main(): Promise<void> {
   let preparedArrival = false
   shell.onLeaveWorld = () => {
     try { sessionStorage.removeItem(RESUME_KEY) } catch {}
+    ufoSession?.cancel()
   }
   shell.onPrepareWorldArrival = () => {
     const first = !preparedArrival
     sessionNetwork?.finishArrivalPlacement()
     preparedArrival = true
-    if (first && sessionResume?.restoreOnEntry(true)) return
+    if (first && sessionResume?.restoreOnEntry(true)) {
+      shell.entryTint(saved?.colors)
+      return
+    }
     sessionResume?.retire()
     void materialize.begin(slot.current, worldEntryMaterializeOptions())
   }
   shell.onWorldArrival = (lead?: number) => materialize.revealArrival(slot.current, lead)
-  shell.onCancelWorldArrival = () => materialize.cancel(slot.current)
+  shell.onCancelWorldArrival = () => { materialize.cancel(slot.current); ufoSession?.cancel() }
   shell.onPlay = join
   shell.onPreconnect = (galaxyId: string) => {
     if (joined) return
@@ -744,28 +926,42 @@ async function main(): Promise<void> {
     preconnectRoom(target.room)
   }
   shell.onCancelPreconnect = () => { closePreconnectedSocket() }
-  shell.onSwitchPublicWorld = (recipe: string, timeOfDay?: number): boolean => {
-    if (!joined || !sessionNetwork || !isDefaultRoom(joinedRoom)) return false
-    const next = joinRoom(DEFAULT_ROOM, recipe)
+  shell.onSwitchPublicWorld = (recipe, timeOfDay, address, preset): boolean => {
+    if (!joined || !sessionNetwork || !joinedRoom || (!isDefaultRoom(joinedRoom) && !exactPublicRoom(joinedRoom))) return false
+    const next = joinRoom(address ?? DEFAULT_ROOM, recipe)
+    if (address && (next.recipe !== recipe || !exactPublicRoom(next.room))) return false
     if (next.room === joinedRoom && currentPlanet().id === recipe) return false
+    if (address && sessionNetwork.actualRoomName && publicRoomAddress(sessionNetwork.actualRoomName) === address) return false
+    const created = createdPublicRoom(next.room)
+    if (created && (!preset || created.recipeId !== recipe)) return false
+    const seed = preset?.seed ?? canonicalSeed(recipe)
+    const nameSeed = preset?.nameSeed ?? canonicalNameSeed(recipe)
+    ufoSession?.cancel()
     joinedRoom = next.room
-    lobbyAddress.showPlay(joinedRoom)
+    const claiming = Boolean(created && publicWorldClaim(next.room))
+    const createdCode = created ? twinWorldCode(created.recipeId, seed, nameSeed) : undefined
+    lobbyAddress.showPlay(joinedRoom, claiming && createdCode ? freshAlpineWorldCode(createdCode) : createdCode)
     sessionNetwork.switchRoom(next.room, () => {
-      applyPlanet(recipe, canonicalSeed(recipe), {
-        nameSeed: canonicalNameSeed(recipe), source: 'preset',
+      applyPlanet(recipe, seed, {
+        nameSeed, source: 'preset',
+        fresh: claiming,
+        resetWorld: true,
         ...(timeOfDay !== undefined ? { timeOfDay } : {}),
       })
+      if (!created && !worldArrivalCourt.value && !worldSpaceBases.value) params.set(worldSpaceBases.def.id, 2, 'preset')
     })
+    sessionResume?.resetForWorldSwitch(lobbyAddress.playURL().search)
     return true
   }
   // The Me settings' "Show my location" switch goes to the room joined now (join sets shareTo).
-  params.onChange((id, value) => { if (id === shareLocation.def.id) shareTo?.(value !== false) })
+  const offShareLocation = params.onChange((id, value) => { if (id === shareLocation.def.id) shareTo?.(value !== false) })
+  game.add({ dispose: offShareLocation }, 'Share location preference')
   // The in-play vehicle selector calls this; the shell takes it if it has the hook.
   ;(shell as unknown as { setVehicleSwap?: (swap: (kind: VehicleKind, config?: number) => Vehicle | null) => void }).setVehicleSwap?.(swapVehicle)
   // The world can be entered now: an entry asked for while it was being built is made here, at
   // the point where ?autoplay=1 has always started (its timing unchanged).
   lobby.ready()
-  if (!forgeVisit && (saved || query.has('autoplay')) && !shell.playing && !shell.transitioning) shell.play(false, true)
+  if (!forgeVisit && !localView && (saved || query.has('autoplay')) && !shell.playing && !shell.transitioning) shell.play(false, true)
 
   const panel = new ParamPanel()
   shell.setParamPanel(panel)
@@ -784,15 +980,149 @@ async function main(): Promise<void> {
 
   // Water effects follow their normal-entry defaults and explicit player controls.
   game.add(new WaterEffects(game, terrain, slot, bots), 'Water effects')
+  // Whale shark families in liquid water oceans (issue 717): the same for every player in a room.
+  const whaleSharks = mountWhaleSharks(game, {
+    data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
+    vehicle: out => { const p = slot.current.body.translation(); return out.set(p.x, p.y, p.z) },
+    selfId: () => net?.id ?? 0,
+    *others() {
+      if (!net) return
+      for (const [id, r] of net.remotes) { const p = r.vehicle.body.translation(); yield { id, x: p.x, y: p.y, z: p.z } }
+    },
+    towed: () => Boolean(net?.bungee.mine?.mover),
+  })
+  game.add(whaleSharks, 'Whale sharks')
+  // The people in the room, for anything on land that must treat every player alike (#762).
+  const landPeople: WorldPerson[] = []
+  setWorldPeople(() => {
+    landPeople.length = 0
+    const p = slot.current.body.translation()
+    landPeople.push({ id: net?.id ?? 0, x: p.x, y: p.y, z: p.z })
+    if (net) for (const [id, r] of net.remotes) {
+      if (isBotId(id)) continue
+      const q = r.vehicle.body.translation()
+      landPeople.push({ id, x: q.x, y: q.y, z: q.z })
+    }
+    return landPeople
+  })
+  // Every vehicle, bots included: an animal makes room for anything that passes close and fast,
+  // and planetary wildlife shields deflect fast oncoming vehicles in a comically bouncy way.
+  const landVehicles: WorldPerson[] = []
+  const vehicleRadiusOf = (v: { zorb?: { active?: boolean; radius?: number }; camOffset?: number }) =>
+    v.zorb?.active && v.zorb.radius ? v.zorb.radius : Math.max(1.25, Math.min(2.8, (v.camOffset ?? 3) * 0.5))
+  const pushVehicle = (idx: number, id: number, v: { body: { translation(): { x: number; y: number; z: number }; linvel(): { x: number; y: number; z: number } }; zorb?: { active?: boolean; radius?: number }; camOffset?: number }) => {
+    const p = v.body.translation(), vel = v.body.linvel()
+    const radius = vehicleRadiusOf(v)
+    const entry = landVehicles[idx]
+    if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z; entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z; entry.radius = radius }
+    else landVehicles[idx] = { id, x: p.x, y: p.y, z: p.z, vx: vel.x, vy: vel.y, vz: vel.z, radius }
+  }
+  setWorldVehicles(() => {
+    let n = 0
+    pushVehicle(n++, net?.id ?? 0, slot.current)
+    if (net) for (const [id, r] of net.remotes) pushVehicle(n++, id, r.vehicle)
+    // Bots this client drives are not among the remotes. A non-host drives none (its manager is
+    // remote and empty); the host's and an offline game's carry the ids the room knows them by.
+    bots.vehicles.forEach((bot, i) => pushVehicle(n++, BOT_ID_BASE + i, bot))
+    landVehicles.length = n
+    return landVehicles
+  })
+  // In a room, an animal's trip is proposed by whoever it concerns and played by all from the
+  // room's record (world/creatures/events.ts); with no room, each client decides as before.
+  setCreatureRoom({
+    active: () => Boolean(net?.creaturesAgreed),
+    speaksFor: id => Boolean(net?.speaksFor(id)),
+    send: e => net?.sendCreature(e),
+  })
+  const bounceVel = { x: 0, y: 0, z: 0 }
+  const bounceSpin = { x: 0, y: 0, z: 0 }
+  setVehicleDeflector((id, vx, vy, vz, wx, wy, wz) => {
+    if (!Number.isFinite(vx + vy + vz + wx + wy + wz)) return false
+    const v = id === (net?.id ?? 0) ? slot.current : isBotId(id) ? bots.vehicles[id - BOT_ID_BASE] : undefined
+    if (!v || v.body.isKinematic()) return false
+    const clampLin = (c: number) => Math.max(-32, Math.min(32, c))
+    const clampW = (w: number) => Math.max(-6, Math.min(6, w))
+    bounceVel.x = clampLin(vx); bounceVel.y = Math.max(-16, Math.min(16, vy)); bounceVel.z = clampLin(vz)
+    v.body.setLinvel(bounceVel, true)
+    const curW = v.body.angvel()
+    bounceSpin.x = clampW(curW.x + clampW(wx))
+    bounceSpin.y = clampW(curW.y + clampW(wy))
+    bounceSpin.z = clampW(curW.z + clampW(wz))
+    v.body.setAngvel(bounceSpin, true)
+    return true
+  })
+  setActiveShots(fn => net?.lasers?.forEachActiveShot(fn))
+  // Phone home and study links share one local visit slot. The slot is cheap to keep in Game;
+  // the flight and craft modules load only when a player asks to see one.
+  ufoSession = game.add(phoneHome.mount({
+    playable: () => shell.playing && !shell.transitioning,
+    hold: on => { ufoVisitHold = on },
+    async load(request) {
+      const { createOpalVisit } = await import('./world/ufo/motion/opalVisit')
+      if (request.signal.aborted) return
+      return createOpalVisit({
+        ...request, game, terrain,
+        player: () => slot.current?.object,
+        ready: () => shell.playing && !shell.transitioning && !materialize.isMaterializing(slot.current) && slot.current?.object.visible === true,
+      })
+    },
+  }), 'UFO visits')
+  if (ufoVisit) ufoSession.startLinked(ufoVisit)
 
   // Handles for debugging and automated checks.
   // The game does not run in a background tab: one controller, obeyed by the loop here. Audio
   // and the lobby follow the same controller from their own modules.
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics } })
+  const captureLimits = { apply: applyCaptureLimits, restore: restoreCaptureLimits, state: captureLimitsState, preset4k: CAPTURE_4K_PRESET }
+  // `capture` is the filming handle (?capture=1, tools/cinema.mjs, issue 535/619): begin, step
+  // one frame, read the canvas's pixels, end. Starts only off line or alone in its room (bots
+  // aside), and ends the moment anyone else arrives.
+  const othersInRoom = (): number => {
+    const net = sessionNetwork
+    if (!net) return 0
+    let others = 0
+    for (const p of net.players.values()) if (!p.bot && !isBotId(p.id) && p.id !== net.id) others++
+    return others
+  }
+  let takeModule: typeof import('./core/captureTake') | null = null
+  game.onCaptureEnded = () => { bots.choreo.release(); takeModule?.releaseTake() }
+  const takeSource = {
+    subjects: () => [{ key: 'player', vehicle: slot.current ?? null }, ...bots.vehicles.map((vehicle, i) => ({ key: `bot${i}`, vehicle }))],
+    clock: () => ({ time: game.time, tick: game.tick }),
+    brains: () => bots.brainList,
+  }
+  const othersReason = () => { const n = othersInRoom(); return n ? `${n === 1 ? 'someone else is' : `${n} others are`} in this room` : null }
+  const startReason = (): string | null => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return null
+    if (!sessionNetwork) return 'this page has not joined a world yet'
+    if (!sessionNetwork.connected) return 'the room has not answered yet; try again once connected'
+    return othersReason()
+  }
+  const capture = {
+    begin: async (options?: { epochMs?: number; seed?: string | number; openGate?: number | null }) => {
+      const refused = startReason()
+      if (refused) throw new Error(`Capture refused: ${refused}`)
+      return game.beginCapture({ ...options, guard: othersReason })
+    },
+    step: (dtMs: number, options?: Parameters<Game['stepFrame']>[1]) => game.stepFrame(dtMs, options),
+    frame: (format?: 'rgba' | 'rgb') => game.captureFrame(format),
+    matte: () => game.captureMatte(),
+    get lensView() { return game.captureLensView },
+    end: () => game.endCapture(),
+    get ended() { return game.captureEnded },
+    hideInCapture: (object: Parameters<Game['hideInCapture']>[0]) => game.hideInCapture(object),
+    take: async (options: Parameters<typeof import('./core/captureTake')['startTake']>[2]) => {
+      takeModule ??= await import('./core/captureTake')
+      return takeModule.startTake(game, takeSource, options)
+    },
+    takeSample: () => takeModule?.sampleTake(),
+    takeEnd: () => takeModule?.endTake() ?? null,
+  }
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.
   shell.setLobbyAddress(lobbyAddress)
+  if (localView && !forgeVisit) shell.restoreLocalReloadView(localView)
   game.start()
   if (showUpdates && !forgeVisit) openUpdatesWhenReady(shell)
 }

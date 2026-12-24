@@ -25,7 +25,7 @@ for (const mode of ['desktop', 'phone']) {
     // Daydream (the idle autopilot, 15 s by default) closes the panels; a slow phone emulation sits
     // idle that long between steps, and World closed under the test (twice in five runs).
     await page.evaluate(() => window.mira.params.set('daydream.seconds', 0, 'local'))
-    const rail = page.locator('.world-inspector')
+    const rail = page.locator('aside.world-inspector')
     if (await rail.isHidden()) {
       if (touch) {
         await page.locator('.inspector-toggle').tap()
@@ -37,16 +37,23 @@ for (const mode of ['desktop', 'phone']) {
     await rail.waitFor({ state: 'visible' })
     // Let the panels finish arriving first: a tap during a phone's opening motion lands on a
     // header that is still moving (the same wait as tests/ui/sidebar.mjs).
-    const settled = () => page.waitForFunction(() => !document.querySelector('.world-inspector')?.getAnimations({ subtree: true }).some(a => a.playState === 'running'), null, { timeout: 15000 })
+    const settled = () => page.waitForFunction(() => !document.querySelector('aside.world-inspector')?.getAnimations({ subtree: true }).some(a => a.playState === 'running'), null, { timeout: 15000 })
     await settled()
+    const press = async (loc) => {
+      await loc.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+      if (touch) await loc.tap()
+      else await loc.click()
+    }
     const card = page.locator('.wi-card[data-section=world]')
-    if (!(await card.evaluate((c) => c.classList.contains('is-open')))) await card.locator('.wi-head').click()
+    if (!(await card.evaluate((c) => c.classList.contains('is-open')))) await press(card.locator('.wi-head'))
     await page.waitForFunction(() => document.querySelector('.wi-card[data-section=world]')?.classList.contains('is-open'), null, { timeout: 10000 })
     await settled()
     const vehicles = card.locator('details.wi-group[data-group=Vehicles]')
-    if (!(await vehicles.evaluate((d) => d.open))) await vehicles.locator(':scope > summary').click()
+    if (!(await vehicles.evaluate((d) => d.open))) await press(vehicles.locator(':scope > summary'))
+    await page.waitForFunction(() => Boolean(document.querySelector('.wi-card[data-section=world] details.wi-group[data-group=Vehicles]')?.open), null, { timeout: 10000 })
     const fold = card.locator('details.wi-group[data-group=Buggy]')
-    if (!(await fold.evaluate((d) => d.open))) await fold.locator(':scope > summary').click()
+    if (!(await fold.evaluate((d) => d.open))) await press(fold.locator(':scope > summary'))
+    await page.waitForFunction(() => Boolean(document.querySelector('.wi-card[data-section=world] details.wi-group[data-group=Buggy]')?.open), null, { timeout: 10000 })
     const select = fold.locator('.wi-preset select')
     await select.waitFor({ state: 'visible' })
     assert.equal(await select.locator('option:checked').textContent(), 'Assisted', `${mode}: the default is Assisted`)

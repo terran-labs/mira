@@ -298,7 +298,7 @@ export class NaturalArches implements System {
       const geometry = buildArchGeometry(a, this.sampler)
       const mesh = new THREE.Mesh(geometry, this.material)
       mesh.castShadow = true
-      mesh.receiveShadow = true
+      mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
       mesh.name = 'natural-arch'
       mesh.userData.rigidCurveRoot = true
       mesh.rotation.y = a.yaw
@@ -397,7 +397,7 @@ export class NaturalArches implements System {
   /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`). */
   syncColliders(px: number, pz: number): void {
     this.syncEnabled()
-    if (!this.entries.length) return
+    if (!this.entries.length || !Number.isFinite(px + pz)) return
     if (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6) return
     this.syncX = px
     this.syncZ = pz

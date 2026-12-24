@@ -44,6 +44,27 @@ describe('showroom vehicle shading',()=>{
   expect(mergedSurfaces.get(merged.material as T.Material)).toEqual([paint,accent])
   expect(meshes.find(m=>m!==merged)!.material).toBe(glass)
  })
+ it('preserves vertex colors on a cloth and skin mesh without tinting a nearby plain part',()=>{
+  const root=new T.Group(),cloth=std('Linen'),plain=std('Trim')
+  cloth.vertexColors=true
+  const cape=new T.Mesh(box(),cloth),part=new T.Mesh(box(),plain)
+  cape.geometry.setAttribute('color',new T.Float32BufferAttribute(new Float32Array(cape.geometry.attributes.position.count*3).fill(1),3))
+  root.add(cape,part)
+  const dispose=applyShowroom(root,()=>{})
+  try {
+   for(const tier of [0,1,2,3,0]){
+    params.set(vehicleShading.def.id,tier)
+    expect(cape.material.vertexColors).toBe(true)
+    expect(part.material.vertexColors).toBe(false)
+   }
+  } finally {
+   dispose()
+   cape.geometry.dispose()
+   part.geometry.dispose()
+   cloth.dispose()
+   plain.dispose()
+  }
+ })
  it('swaps materials by tier, builds each tier once and decorates each tier once',()=>{
   params.set(paintCanopy.def.id,false)
   params.set(vehicleShading.def.id,0)

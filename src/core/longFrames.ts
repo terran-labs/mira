@@ -118,13 +118,15 @@ export class LongFrames {
 
   recordSpan(name: string, start: number, end: number) {
     if (!this.active) return
+    const duration = end - start
+    if (!Number.isFinite(duration)) return
     let id = this.ids.get(name)
     if (id === undefined) {
       if (this.labels.length >= this.current.ms.length) id = 0
       else { id = this.labels.length; this.labels.push(name); this.ids.set(name, id) }
     }
     const row = this.current
-    row.ms[id] += end - start
+    row.ms[id] += Math.max(0, duration)
     if (this.finishedCallback) this.coverOutsideCallback(start, end)
     row.counts[id]++
     if (id > this.maxTouchedLabel) this.maxTouchedLabel = id
@@ -143,10 +145,11 @@ export class LongFrames {
   /** Called before this callback does any work. Seal the preceding interval, including
    * input and network handlers that ran between the two callbacks. */
   begin(now: number, frame: number, backend: string, quality: number, vehicle: string) {
+    if (!Number.isFinite(now)) return
     const row = this.current
     this.lastIntervalForeground = this.active && row.focus === 'foreground'
     if (this.active) {
-      const intervalMs = now - row.startMs
+      const intervalMs = Math.max(0, now - row.startMs)
       row.intervalMs = intervalMs
       if (row.focus === 'foreground' && row.view === 'playing') {
         const at = this.played++ & PLAY_MASK
@@ -259,12 +262,13 @@ export class LongFrames {
 
   readHitchIntervals(after = 0) {
     const first = Math.max(0, this.played - PLAY_CAPACITY)
+    const cursor = Number.isFinite(after) ? Math.max(0, Math.trunc(after)) : 0
     const frames = []
-    for (let i = Math.max(first, Math.trunc(after)); i < this.played; i++) {
+    for (let i = Math.max(first, cursor); i < this.played; i++) {
       const at = i & PLAY_MASK
       frames.push({ sequence: i + 1, frame: this.playFrames[at], startMs: this.playStarts[at], intervalMs: this.playDurations[at] })
     }
-    return { cursor: this.played, lost: Math.max(0, first - after), frames }
+    return { cursor: this.played, lost: Math.max(0, first - cursor), frames }
   }
 
   private resourceReport(s: ReturnType<typeof context>) {
@@ -273,15 +277,21 @@ export class LongFrames {
       heapBytes: s.heapBytes, gpuQueueMs, gpuQueueFrame: s.probe?.frame ?? null }
   }
 
-  finish(now: number) { this.current.callbackMs = now - this.current.startMs; this.finishedCallback = true }
+  finish(now: number) {
+    if (!this.active || !Number.isFinite(now)) return
+    this.current.callbackMs = Math.max(0, now - this.current.startMs)
+    this.finishedCallback = true
+  }
   pause() { this.active = false; this.recentCount = 0; this.lastEvent = '' }
+  dispose() { this.pause(); this.evidence.dispose() }
 
   /** Allocate report objects only when a probe requests them. Poll by cursor on long runs. */
   read(after = 0) {
     this.evidence.flush()
     const first = Math.max(0, this.sequence - CAPACITY)
+    const cursor = Number.isFinite(after) ? Math.max(0, Math.trunc(after)) : 0
     const frames = []
-    for (let i = Math.max(first, Math.trunc(after)); i < this.sequence; i++) {
+    for (let i = Math.max(first, cursor); i < this.sequence; i++) {
       const s = this.ring[i & CAPACITY_MASK]
       const spans = []
       for (let j = 0; j < this.labels.length; j++) {
@@ -299,7 +309,7 @@ export class LongFrames {
           ...this.resourceReport(b), browserEntries: this.evidence.overlapping(b.startMs, b.startMs + b.intervalMs),
         })) })
     }
-    return { cursor: this.sequence, lost: Math.max(0, first - after), thresholdMs: THRESHOLD_MS, frames }
+    return { cursor: this.sequence, lost: Math.max(0, first - cursor), thresholdMs: THRESHOLD_MS, frames }
   }
 
   hitchReport() {

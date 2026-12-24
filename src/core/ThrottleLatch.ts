@@ -34,6 +34,7 @@ export class ThrottleLatch {
       return
     }
     if (edges) for (const edge of edges) {
+      if (!Number.isFinite(edge.at)) continue
       // Vehicles with dedicated Q/E actions (Cyber thrusters, Omega crab-walk) reserve Q/E exclusively;
       // ThrottleLatch still responds to R/F and gamepad controls on those vehicles.
       if (ownsQE && (edge.source === 'KeyE' || edge.source === 'KeyQ' || edge.source === 'touchUp' || edge.source === 'touchDown')) continue
@@ -45,6 +46,14 @@ export class ThrottleLatch {
       // A jet uses its left stick for pitch. RT/LT keep their normal y axis, but
       // two full trigger strokes also operate the shared throttle latch.
       if (jet && (edge.source === 'driveStick' || edge.source === 'touchDrive' || edge.source === 'driveKeys')) continue
+      if (edge.kind === 'release') {
+        // A short Jet touch press gets the full gap between taps. Long holds and releases
+        // after an already-latched pair leave the pending timestamp alone.
+        const held = edge.at - this.firstAt
+        if (jet && edge.source === this.firstSource && edge.direction === this.firstDirection &&
+          held >= 0 && held <= jetDoubleTap.value) this.firstAt = edge.at
+        continue
+      }
       if (edge.kind === 'cancel' || input.conflictingThrottle?.(jet, edge.source)) {
         this.reset()
       } else if (edge.kind === 'move') {

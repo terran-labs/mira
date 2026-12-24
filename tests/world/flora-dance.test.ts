@@ -12,11 +12,11 @@ import { GroundCover } from '../../src/world/terrain/groundcover'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
-import { Lasers } from '../../src/weapons/Lasers'
-import { Blast } from '../../src/weapons/blast'
-import { Bungee } from '../../src/weapons/bungee/Bungee'
-import { Yoink } from '../../src/weapons/yoink/Yoink'
-import { floraWakeStrength, floraWeaponForce, mushroomSpringUpgrade } from '../../shared/previewParams'
+import { Lasers } from '../../src/gear/Lasers'
+import { Blast } from '../../src/gear/blast'
+import { Bungee } from '../../src/gear/bungee/Bungee'
+import { Yoink } from '../../src/gear/yoink/Yoink'
+import { floraWakeStrength, floraGearForce, mushroomSpringUpgrade } from '../../shared/previewParams'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import type { Terrain } from '../../src/world/Terrain'
 
@@ -148,7 +148,7 @@ describe('Universal mushroom & land flora spring physics (#464)', () => {
     const world = bed.game.world
     const flora = new SpringFlora(world, 1024)
     const oldUpgrade = mushroomSpringUpgrade.value
-    const oldWeapon = floraWeaponForce.value
+    const oldGearForce = floraGearForce.value
     const buggy = bed.add(new MiraBuggy(bed.game, bed.terrain, new THREE.Vector3(0, 1.5, 10), 0))
     buggy.isLocal = false
 
@@ -164,7 +164,7 @@ describe('Universal mushroom & land flora spring physics (#464)', () => {
 
     try {
       mushroomSpringUpgrade.value = 1
-      floraWeaponForce.value = 1
+      floraGearForce.value = 1
       attachFloraToTerrain(bed.terrain, flora, () => {
         pulses++
         cover.pulse(0, -10, 14, 1.1)
@@ -236,7 +236,7 @@ describe('Universal mushroom & land flora spring physics (#464)', () => {
       lasers.dispose()
     } finally {
       mushroomSpringUpgrade.value = oldUpgrade
-      floraWeaponForce.value = oldWeapon
+      floraGearForce.value = oldGearForce
       cover.dispose()
       flora.dispose()
       buggy.dispose()

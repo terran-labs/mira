@@ -271,26 +271,58 @@ describe('SteeringRig', () => {
 
 describe('ThrusterPack', () => {
   const inertia = { x: 100, y: 120, z: 80 }
-  const step = (pack: ThrusterPack, input: Partial<{ x: number; y: number; w: number; space: boolean }>, grounded: boolean, dt = 1 / 60) =>
-    pack.step({ x: 0, y: 0, w: 0, space: false, ...input }, grounded, dt, 50, inertia)
+  const step = (pack: ThrusterPack, input: Partial<{ x: number; y: number; w: number; space: boolean; lift: boolean }>, grounded: boolean, dt = 1 / 60) =>
+    pack.step({ x: 0, y: 0, w: 0, space: false, lift: false, ...input }, grounded, dt, 50, inertia)
 
-  it('on the ground W and Space boost forward, Space alone pops up', () => {
-    const boost = step(new ThrusterPack(), { y: 1, space: true }, true)
+  it('on the ground W and Space boost forward, Space alone pops up and latches belly lift into the air until released (#778)', () => {
+    const boostPack = new ThrusterPack()
+    const boost = step(boostPack, { y: 1, space: true }, true)
     expect(boost.fz).toBeLessThan(0); expect(boost.fy).toBe(0)
-    const pop = step(new ThrusterPack(), { space: true }, true)
+    // Carrying held W + Space off a ramp stays rear forward boost in the air.
+    const rampAir = step(boostPack, { y: 0, space: true }, false)
+    expect(rampAir.fz).toBeLessThan(0); expect(rampAir.fy).toBe(0)
+
+    const popPack = new ThrusterPack()
+    const pop = step(popPack, { space: true }, true)
     expect(pop.fy).toBeGreaterThan(0); expect(pop.fz).toBe(0)
+    expect(popPack.isPopLatched).toBe(true)
+    // Holding Space from a standing pop into the air stays belly lift until Space is released.
+    const latchedAir = step(popPack, { space: true }, false)
+    expect(latchedAir.fy).toBeGreaterThan(0); expect(latchedAir.fz).toBe(0)
+    // Releasing Space clears the pop latch; pressing Space again in the air fires rear nose boost.
+    step(popPack, { space: false }, false)
+    expect(popPack.isPopLatched).toBe(false)
+    const airBoost = step(popPack, { space: true }, false)
+    expect(airBoost.fz).toBeLessThan(0); expect(airBoost.fy).toBe(0)
+
     const none = step(new ThrusterPack(), { y: 1 }, true)
     expect(none.firing).toBe(0)
   })
 
-  it('in the air Space lifts, W pitches down and S up, Q and E roll, A and D yaw with a roll into the turn', () => {
-    expect(step(new ThrusterPack(), { space: true }, false).fy).toBeGreaterThan(0)
+  it('in the air Space boosts along the nose, Shift lifts along belly +Y, W/S pitch, Q/E roll, A/D pure yaw with zero roll bleed (#778)', () => {
+    const airBoost = step(new ThrusterPack(), { space: true }, false)
+    expect(airBoost.fz).toBeLessThan(0); expect(airBoost.fy).toBe(0)
+    const airLift = step(new ThrusterPack(), { lift: true }, false)
+    expect(airLift.fy).toBeGreaterThan(0); expect(airLift.fz).toBe(0)
+    const airBoth = step(new ThrusterPack(), { space: true, lift: true }, false)
+    expect(airBoth.fz).toBeLessThan(0); expect(airBoth.fy).toBeGreaterThan(0)
     expect(step(new ThrusterPack(), { y: 1 }, false).tx).toBeLessThan(0)
     expect(step(new ThrusterPack(), { y: -1 }, false).tx).toBeGreaterThan(0)
     expect(step(new ThrusterPack(), { w: 1 }, false).tz).toBeLessThan(0)
     expect(step(new ThrusterPack(), { w: -1 }, false).tz).toBeGreaterThan(0)
     const right = step(new ThrusterPack(), { x: 1 }, false)
-    expect(right.ty).toBeLessThan(0); expect(right.tz).toBeLessThan(0)
+    expect(right.ty).toBeLessThan(0); expect(right.tz).toBe(0)
+  })
+
+  it('charges attitude RCS far less fuel than linear thrust so orienting never starves thrust (#778)', () => {
+    const linPack = new ThrusterPack(), attPack = new ThrusterPack()
+    step(linPack, { space: true }, false, 0.5)
+    step(attPack, { x: 1 }, false, 0.5)
+    const linBurn = DEFAULT_THRUSTERS.capacity - linPack.fuel
+    const attBurn = DEFAULT_THRUSTERS.capacity - attPack.fuel
+    expect(attBurn).toBeGreaterThan(0)
+    expect(attBurn / linBurn).toBeCloseTo(DEFAULT_THRUSTERS.attitudeCost, 6)
+    expect(attBurn).toBeLessThan(linBurn * 0.25)
   })
 
   it('drains while it fires, fires nothing empty, and refills only after a rest', () => {

@@ -1,7 +1,7 @@
-import { daylightToHeadlights } from './headlightDaylight'
+import { caveToHeadlights, daylightToHeadlights } from './headlightDaylight'
 import { updateShowroomLightUniforms } from '../vehicles/skins/showroomLights'
 import { RIDE_HULL_LAYER } from '../vehicles/effects/rideOverlayState'
-import { lightTwilightReadability } from '../../shared/previewParams'
+import { lightTwilightReadability, skyFillSaturation } from '../../shared/previewParams'
 /**
  * Seam: sky, sun, shadows and fog. Nothing is baked: everything follows one sun direction.
  *
@@ -17,12 +17,16 @@ import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
 import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, skyGradeHeight, starFrame, terminatorLive, terminatorSpread, duskLiftAtSun } from './sky/terminator'
-import { TerminatorSkyLight, TerminatorSunLight, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
+import { TerminatorSkyLight, TerminatorSunLight, caveFogFloorAt, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
+import { captureShadowFar, effectiveShadowFar } from '../core/captureLimits'
 import { flashSwitches } from '../core/flashSwitches'
+import { sunCascadesWithin } from '../core/textureBudget'
 import { params, sunNightSkyFill } from '../../shared/params'
 import type { Game, System } from '../core/Game'
 import type { Terrain } from './Terrain'
+import type { TerrainData } from './terrain/generate'
+import { usesGlacialDaylight } from './terrain/worldTraits'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
 import { registerNormalsOnlyPrePassSkip } from '../core/prePassSkip'
@@ -40,7 +44,8 @@ import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephe
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
 import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skyStarlightBrightness, skyStarlightNight, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
-import { NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, starlightAmbientFill, starlightKeyColor } from './sky/starlightNight'
+import { skyAccessHere, skyAccessLight } from './terrain/caves/skyAccessNodes'
+import { NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
 import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
@@ -50,12 +55,15 @@ import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, airglowTint, atmoLive, atmoSunPat
 import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut, writeAtmoSunLut } from './sky/atmoNodes'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
-import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudWeather } from '../fx/post/params'
-import { FLAT_CLOUD_FILL, cloudPalette, deckThickness, nightAmbientShare, strataFor, type CloudPalette, type CloudSky } from '../fx/post/cloudLook'
+import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudStarlight, postCloudWeather } from '../fx/post/params'
+import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, deckThickness, nightAmbientShare, sierraCloudSheets, strataFor, type CloudPalette, type CloudSky } from '../fx/post/cloudLook'
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyShaftCloudShade, skyShaftSkyFloor, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightSunrise, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
-import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize } from '../../shared/previewParams'
+import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize, terrainMarsRealism } from '../../shared/previewParams'
+import { marsRealismActive } from './terrain/marsRegolith'
 import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
-import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
+import { cloudShade, cloudShadowNoiseReady, resetCloudShadow, syncCloudShadowTexture, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
+import { disposeAirVolume } from './weather/airVolume'
+import { deferTextureDispose } from '../core/textureLifecycle'
 import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { createFogCloudBridge } from './weather/fogBridge'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
@@ -66,15 +74,16 @@ import { horizonHaze } from './weather/haze'
 import { curveFactor, lowestHeight, setWorldLowest } from './curve'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
-import { createWeatherMap, type WeatherMap } from './weather/weatherMap'
-import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, sunDogFrequency } from './weather/params'
-import { AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
+import { createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
+import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, storminess, sunDogFrequency } from './weather/params'
+import { AURORA_MIN_LEVEL, AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDogForceFloor, sunDogOccurrence } from './sky/sunDogOccurrence'
 import { sunDayEpoch } from './sky/dayParams'
 import { effectiveDayLength } from './sky/dayCycle'
 import { qualityLevel, resolvedQualityProfile } from '../core/quality'
 import { currentTemporalDitherOffset } from '../fx/post/aoFilter'
 import { worldSeed } from '../../shared/params'
+import { onCaptureClock } from '../core/clock'
 
 /** Share of an aurora's light that reaches the ground as sky light: about a third of the moon's. */
 const AURORA_SKYLIGHT = 0.032
@@ -92,7 +101,10 @@ const AURORA_PALETTES: readonly [readonly [number, number, number], readonly [nu
   [[0.34, 0.62, 1.00], [0.62, 0.40, 0.92]], // 9 ares: faint, cold blue to violet
 ]
 
-const LUNAR_STORM_PALETTE = [[0.35, 0.55, 0.83], [0.54, 0.38, 0.74]] as const
+/** True when sun shadow cascades should render and sample: requires user shadow quality > 0 and non-zero horizon fade (#808). */
+export function shouldRenderSunShadows(shadowsPrefEnabled: boolean, shadowIntensity: number): boolean {
+  return shadowsPrefEnabled && Number.isFinite(shadowIntensity) && shadowIntensity > 1e-4
+}
 
 /** Live sky settings. Offset is locally accumulated wind drift, not a shared room phase. */
 export interface CloudInputs {
@@ -105,6 +117,8 @@ export interface CloudInputs {
   readonly offset: { readonly x: number; readonly y: number }
   readonly atmosphere: number
   readonly worldSize: number
+  /** Desired main-view dome share when the quality tier draws a volume. */
+  readonly fairDomeShare?: number
   /** The planet's look (terrain.look), which chooses its cloud types (src/fx/post/cloudLook.ts). */
   readonly look?: number
   /** The sky's own numbers this frame, for the cloud strata's light. */
@@ -135,13 +149,13 @@ export interface Environment extends System {
   /** Direction toward whichever light supplies sunColor: sun by day, moon by night. */
   readonly lightDirection: THREE.Vector3
   readonly clouds: CloudInputs
-  /** Hide only the camera's flat cloud layer while a working volume replaces it. */
-  setVolumetricCloudsActive(active: boolean): void
+  /** Set the main camera's cloud blend independently of the reflection capture. */
+  setVolumetricCloudsActive(active: boolean, volumeShare?: number): void
   /** Linear sky colour at the horizon, averaged around the compass. Matches the fog. */
   readonly horizonColor: THREE.Color
   /** The hour on screen, 0 to 24: the room clock's hour (dayCycle.ts), eased across steps. */
   readonly hour: number
-  resumeVisualClock(): void
+  resumeVisualClock(catchUp: boolean): void
   /** The world's fog banks (src/world/weather/fogBanks.ts), for tools and for local haze. */
   readonly fogBanks: FogBanks
   /** The scene fog's layers (weather/fog.ts), for the pass that gives the sky the same banks (weather/unifiedFog.ts). */
@@ -216,6 +230,8 @@ type N = any // TSL node
 const QUALITY: Record<number, [number, number]> = { 1: [2, 1024], 2: [3, 2048], 3: [4, 2048] }
 /** Mobile/tablet shadow cascade budgets: keep 2 crisp cascades at 512 px on Medium/High for 4x less shadow depth bandwidth. */
 const MOBILE_QUALITY: Record<number, [number, number]> = { 1: [2, 512], 2: [2, 1024], 3: [3, 1024] }
+/** The cascade tables, read by the texture budget test (#772, core/textureBudget.ts). */
+export const SUN_SHADOW_LEVELS = { desktop: QUALITY, mobile: MOBILE_QUALITY } as const
 /**
  * Loop-rolled 5-tap Vogel disk PCF filter, bit-identical to Three.js r187's PCFShadowFilter.
  * Uses a compile-time VOGEL_RADII table (eliminating 5x sqrt() per pixel per cascade) and
@@ -476,7 +492,17 @@ function capRGB(c: RGB, max: number): RGB {
   return c
 }
 
-export function createEnvironment(game: Game, _terrain: Terrain, onVisualResuming?: (active: boolean) => void): Environment {
+export interface EnvironmentOptions {
+  /** Defer initial fog-bank CPU map build and fog-cloud bridge into `warmCpuDuringBatch()` (#151). */
+  deferFogMap?: boolean
+}
+
+export function createEnvironment(
+  game: Game,
+  _terrain: Terrain,
+  onVisualResuming?: (active: boolean) => void,
+  options?: EnvironmentOptions,
+): Environment {
   const scene = game.scene
   // Scratch for the night-side glow (#607): the brightest neighbour's colour, and the airglow's colour now.
   const shineColour: [number, number, number] = [0, 0, 0], airglowNow: [number, number, number] = [0, 0, 0]
@@ -495,19 +521,25 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     game.camera.updateProjectionMatrix()
   }
   const sky = new AlienSkyMesh()
+  // Manual Settings level picks pin the governor level while leaving gfx.auto true; diagnostic
+  // sweeps leave pinned=false and gfx.auto=true so Auto-drop latching still runs during sweeps (#408).
+  const qInit = game.quality?.getQualityState?.()
+  if (qInit) sky.setAutoDropAllowed(!qInit.pinned)
+  const unsubSkyQuality = game.quality?.subscribeQuality?.((state) => {
+    sky.setAutoDropAllowed(!state.pinned)
+  })
   // The box corners must stay inside the camera far plane (20 km).
   sky.scale.setScalar(10000)
   scene.add(sky)
   const unskipSkyPrePass = registerNormalsOnlyPrePassSkip(scene, sky)
   const reflections = new SkyEnvironmentMap(scene, game.renderer, sky)
 
-  // Whether the land's shadow is in the light graph (issue 357). It goes in the first time
-  // light.landShadow is on and stays: Low turns the setting off and Medium turns it on again, and
-  // making the sun's shadow node and the sky light anew at every crossing rebuilt every lit
-  // material (on WebGL 2 past the settings veil, 6 December 2026). Off, its strength is a uniform
-  // at 0 (terrainShade.ts published.amount) and the light is exactly as without it. A page that
-  // never has it on, production today, keeps the shipped graph.
-  let landEverOn = false
+  // Whether the land's shadow is in the light graph (issue 357). Keep it in the graph from
+  // startup whenever land shadows are enabled by default (#680, default 1 on beta and production):
+  // off (e.g. Mobile Medium), `landShadeHere` skips the texture fetch behind a uniform guard
+  // (`landAmount > 0.001 || landSky > 0.001`), so moving between Medium and High never rebuilds
+  // the Sun CSM + HemisphereLight or recompiles ~65 scene pipelines behind the veil (#762).
+  let landEverOn = Number(landShadow.def.default) > 0
   const landInGraph = () => (landEverOn ||= Number(landShadow.value) > 0)
   let cloudsEverOn = false
   const cloudsInGraph = () => (cloudsEverOn ||= Number(weatherCloudShadows.value) > 0)
@@ -521,12 +553,18 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   let csmAspect = 0
   let csmFov = 0
   let cascadeCount = 0
+  let shadowsPrefEnabled = false
+  let shadowsActive = false
   const buildLight = (quality: number) => {
     const enabled = quality > 0
+    shadowsPrefEnabled = enabled
+    shadowsActive = enabled
     const table = resolvedQualityProfile() === 'mobile' ? MOBILE_QUALITY : QUALITY
     const [levelCascades, levelSize] = table[Math.max(1, Math.round(quality))]
     // ?shadowCascades=1 and ?shadowMap= (core/flashSwitches.ts) override the level for the visit.
-    const cascades = flashSwitches.shadowCascades ?? levelCascades, size = flashSwitches.shadowMap ?? levelSize
+    // Within what the device grants per fragment shader (#772, core/textureBudget.ts): a device held
+    // to 16 draws Ultra with three cascades, as Cinematic, so the lit ground never exceeds its limit.
+    const cascades = flashSwitches.shadowCascades ?? sunCascadesWithin(levelCascades), size = flashSwitches.shadowMap ?? levelSize
     const setMap = (shadow: THREE.DirectionalLightShadow, active = true) => {
       const on = enabled && active
       shadow.autoUpdate = on
@@ -556,15 +594,16 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     // Three listens for disposal on this light to invalidate its old shadow node.
     if (csm) light.dispose()
     cascadeCount = cascades
+    const activeShadowFar = effectiveShadowFar(SHADOW_FAR)
     light.castShadow = true
     light.shadow.camera.near = 1
-    light.shadow.camera.far = 3000
+    light.shadow.camera.far = Math.max(3000, activeShadowFar + 1200)
     // Bias is in normalised depth over the 3 km shadow range, so this is about 6 cm.
     // CSM multiplies it by the cascade number, matching the coarser far texels.
     light.shadow.bias = -0.00002
     light.shadow.normalBias = 0.06
     csm = new QualitySunShadow(light, {
-      cascades, maxFar: SHADOW_FAR, lightMargin: 600, mode: 'custom',
+      cascades, maxFar: activeShadowFar, lightMargin: 600, mode: 'custom',
       // Practical split leaning hard toward logarithmic: a near cascade of about 20 m
       // gives centimetre texels around the vehicle, the last one reaches a kilometre.
       customSplitsCallback(n, near, far, breaks) {
@@ -656,10 +695,10 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     const airLitLocal = mix(float(1), shade, sunUpVal)
     return mix(airLitLocal, float(1), smoothstepNode(float(400), float(1800), distVal))
   }, { sunUpVal: 'float', distVal: 'float', nWorld: 'vec3', sDir: 'vec3', return: 'float' })
-  const airLitAt = (dist: N) => airLitHelper(sunUp as N, dist, normalWorld, fogSunDir as N)
+  const airLitAt = (dist: N, normal: N = normalWorld) => airLitHelper(sunUp as N, dist, normal, fogSunDir as N)
   const airLitFn = () => airLitAt(distCam)
   const side = fogSide as N
-  const evalFogColor = (viewDir: N, dist: N) => Fn(() => {
+  const evalFogColor = (viewDir: N, dist: N, normal: N = normalWorld) => Fn(() => {
     const out = side.toVar() as N
     const c = vec2(viewDir.x, viewDir.z).dot(fogSunXZ).toVar() as N
     // For c <= 0.05, c^fogLobe <= 0.05^4 = 6.25e-6; skip pow() and airLit (normalWorld dot + 2 smoothsteps).
@@ -672,13 +711,13 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       }).Else(() => {
         lobeW.assign(pow(c, fogLobe as N))
       })
-      out.addAssign((fogTowardDelta as N).mul(lobeW.mul(airLitAt(dist))))
+      out.addAssign((fogTowardDelta as N).mul(lobeW.mul(airLitAt(dist, normal))))
     }).ElseIf(c.lessThan(0), () => {
       out.addAssign((fogAwayDelta as N).mul(c.negate()))
     })
     return out
   })() as N
-  const evalFogBaseCol = (viewDir: N, dist: N) => Fn((_: unknown[], builder: N) => {
+  const evalFogBaseCol = (viewDir: N, dist: N, normal: N = normalWorld) => Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
       enableF16(builder)
       return fogBaseColF16({
@@ -686,14 +725,14 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
         midCol: sky.haze.mid, sideCol: side,
         sunXZ: fogSunXZ, lobe: fogLobe,
         towardDelta: fogTowardDelta, awayDelta: fogAwayDelta,
-        sunUpVal: sunUp, nWorld: normalWorld, sDir: fogSunDir,
+        sunUpVal: sunUp, nWorld: normal, sDir: fogSunDir,
       })
     }
     const out = vec3(0.0).toVar() as N
     If(viewDir.y.greaterThanEqual(0.35), () => {
       out.assign(sky.haze.mid)
     }).Else(() => {
-      const horiz = max(evalFogColor(viewDir, dist), vec3(0.0)).toVar() as N
+      const horiz = max(evalFogColor(viewDir, dist, normal), vec3(0.0)).toVar() as N
       If(viewDir.y.greaterThan(0.03), () => {
         out.assign(mix(horiz, sky.haze.mid, smoothstepNode(0.03, 0.35, viewDir.y)))
       }).Else(() => {
@@ -708,13 +747,17 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   // uniform fog density above.
   // The sun is read at render time, after the state below exists.
   // Fog banks (src/world/weather/fogMap.ts): built from the terrain and seed, rebuilt with it.
-  const banks = createFogBanks(_terrain)
+  const deferFogMap = Boolean(options?.deferFogMap)
+  const banks = createFogBanks(_terrain, deferFogMap ? { deferInitialBuild: true } : undefined)
   // Swept only when something asks (the volumetric fog, the land shadow), so it costs nothing where both are off.
   const terrainShade = createTerrainShade(_terrain)
   // The far air takes its own place's share of the sky's light (sky.orbitalTerminator): 1 with it off.
   // Downward/level ground views (view.y <= 0.03, ~85% of fragments) have blend == 0 and skip Hermite + sky.haze.mid mix.
   const fogBaseCol = evalFogBaseCol(view, distCam)
   const fogPlaceScale = fogScaleAt(positionWorld).toVar()
+  /** Night level now (#715): 1 by day, sky.starlightBrightness at full night. */
+  let nightLevelNow = 1
+  const bankNightSide = new THREE.Vector3()
   const haze = heightFog(
     fogBaseCol.mul(fogPlaceScale),
     fogDensityU,
@@ -722,12 +765,22 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       direction: () => lightDirection,
       color: () => sunColor,
       litFn: () => airLitFn(),
-      litAtDistFn: (dist) => airLitAt(dist),
-      baseColorFn: (dir, dist) => evalFogBaseCol(dir, dist),
+      litAtDistFn: (dist, normal) => airLitAt(dist, normal),
+      baseColorFn: (dir, dist, normal) => evalFogBaseCol(dir, dist, normal),
       sky: () => hemi.color,
+      sunElevation: () => sunDirection.y,
+      // A fog bank's night colour follows the night level (#715): the horizon's share scaled here, the
+      // night mist (fogLighting.scatter) already scaled in updateFogLighting.
+      nightAmbient: () => bankNightSide.set(
+        (fogState.side.x - fogLighting.scatter.x) * nightLevelNow + fogLighting.scatter.x,
+        (fogState.side.y - fogLighting.scatter.y) * nightLevelNow + fogLighting.scatter.y,
+        (fogState.side.z - fogLighting.scatter.z) * nightLevelNow + fogLighting.scatter.z,
+      ),
       place: fogPlaceScale,
       placeFn: (world) => fogScaleAt(world ?? positionWorld),
+      floorFn: (world) => caveFogFloorAt(world ?? positionWorld),
       fxColor: fogSide,
+      fxColorRead: () => fogState.side,
     },
     banks.input,
   )
@@ -746,6 +799,16 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   const avgSky: RGB = [0, 0, 0]
   const auroraResult = { style: 0, drawn: true }
   let adapted = Number.NaN
+  // A capture (core/clock.ts, issue 535) starts with the eye adapted to the scene as it is, and
+  // with cloud drift, aurora curtain clock and reflection cadence reset to zero on the capture's
+  // clock so two runs of a scene agree.
+  const stopCaptureExposure = onCaptureClock(on => {
+    if (!on) return
+    adapted = Number.NaN
+    sky.cloudOffset.value.set(0, 0)
+    curtainSeconds = 0
+    reflectionElapsed = 0
+  })
   const hc = horizonColors(sun, P.currentSkyParams())
   /** The planetary atmosphere's own horizon, for the fog and haze as the camera leaves the ground. */
   const hcAtmo = horizonColors(sun, P.currentSkyParams())
@@ -760,6 +823,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   const discShape: [number, number] = [0, 1]
   const cachedDuskTint: RGB = [0, 0, 0]
   const cachedSunPathCloudTint: RGB = [1, 1, 1]
+  const cachedStarFlat: RGB = [0, 0, 0]
   const cachedCloudPalette: CloudPalette = { lit: [1, 1, 1], shade: [1, 1, 1], shadeRatio: [1, 1, 1] }
   let marsSky = false
   let marsStarsByDay = 1
@@ -794,6 +858,8 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   let lastHzTintR = NaN, lastHzTintG = NaN, lastHzTintB = NaN
   let cachedHzNormR = 1, cachedHzNormG = 1, cachedHzNormB = 1
   let reflectionElapsed = 0
+  let snapReflections = false
+  let snapLandShadow = false
   const discoverReflections = () => {
     sky.discoverViewLut(game.renderer)
     reflections.discover()
@@ -802,7 +868,8 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     sky.updateViewLut(game.renderer)
     const elapsed = reflectionElapsed
     reflectionElapsed = 0
-    reflections.update(elapsed, P.shadowQuality.value)
+    reflections.update(elapsed, P.shadowQuality.value, snapReflections)
+    snapReflections = false
   }
 
   const applyUniforms = () => {
@@ -818,12 +885,16 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     sky.cloudNightGlow.value = nightClouds.value
   }
   applyUniforms()
-  const weatherMap = createWeatherMap(_terrain)
+  const weatherMap = createWeatherMap(
+    _terrain,
+    () => weatherMapTargetCells(postClouds.value, weatherCloudShadows.value, skyLimbShafts.value),
+  )
   // Fog and cloud read each other once, when either map is rebuilt (fogBridge.ts, post.cloudFogBridge).
   const fogCloudBridge = createFogCloudBridge(banks, weatherMap)
-  fogCloudBridge.update()
-  /** The post chain is drawing the volumetric clouds (and not the sky's flat layer). */
+  if (!deferFogMap) fogCloudBridge.update()
+  /** The post chain is drawing some volumetric cloud. */
   let volumetricClouds = false
+  let cloudVolumeShare = 1, fairDomeShare = 0
   const cloudShadowFrame: CloudShadowFrame = {
     setting: 0, lightY: 1, light: { x: 0, y: 1, z: 0 }, cover: 0, planetCover: 0, atmosphere: 0, matchesClouds: false,
     base: 300, thickness: 160, worldSize: 2048, cells: 17, driftX: 0, driftZ: 0, speed: 0, weatherAmount: 1, weatherTexture: null,
@@ -839,15 +910,30 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     offset: { get x() { return sky.cloudOffset.value.x }, get y() { return sky.cloudOffset.value.y } },
     get atmosphere() { return Math.max(0, Math.min(2.2, atmosphereValue())) },
     get worldSize() { return _terrain.size },
+    get fairDomeShare() { return fairDomeShare },
     get look() { if (!terrainLookParam) terrainLookParam = params.get('terrain.look'); return Math.round(Number(terrainLookParam?.value ?? 2)) },
     sky: cloudSky,
     weatherMap,
   }
 
+  // Rebind live shader texture nodes whenever weatherMap upgrades 128 -> 256 so neither
+  // cloudShadow nor atmoNodes can submit a deferred-disposed DataTexture.
+  const ensureWeatherResolution = (): boolean => {
+    if (!weatherMap.ensureResolution()) return false
+    syncCloudShadowTexture(weatherMap.texture)
+    if (atmoShade.strength > 0) setAtmoShadeMaps(terrainShade.map.value, weatherMap.texture)
+    else setAtmoShadeMaps(null, null)
+    return true
+  }
+
   // A paused capture can switch the cloud graph between simulation updates.
   const syncCloudShadow = () => {
+    ensureWeatherResolution()
     const f = cloudShadowFrame, look = clouds.look ?? 2, strata = strataFor(look, clouds.atmosphere)
-    f.setting = weatherCloudShadows.value
+    // Fair Alpine keeps its 3D volumetric deck at every altitude (#800): never suppress deck shadows.
+    const lowDeckShare = cloudVolumeShare
+    f.setting = weatherCloudShadows.value * lowDeckShare
+    if (atmoShade.strength > 0) atmoShade.cloud = Math.max(0, Math.min(1, P.cloudCoverage.value * 2.5)) * lowDeckShare
     f.lightY = lightDirection.y
     f.handover = skyStarlightNight.value > 0 && moonAmount(sunDirection.y) > 0 ? 0 : lightHandover(sunDirection.y)
     f.light.x = lightDirection.x; f.light.y = lightDirection.y; f.light.z = lightDirection.z
@@ -867,8 +953,20 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   }
 
   const unlisten = params.onChange((id, value) => {
+    if (id === postClouds.def.id || id === weatherCloudShadows.def.id || id === skyLimbShafts.def.id) {
+      ensureWeatherResolution()
+    }
     if (/^(sky|sun|weather)\./.test(id) || id === 'world.atmosphere') reflections.invalidate()
     if (id === P.shadowQuality.def.id) buildLight(value as number)
+    else if (id === captureShadowFar.def.id) {
+      if (csm) {
+        const nextFar = effectiveShadowFar(SHADOW_FAR)
+        csm.maxFar = nextFar
+        light.shadow.camera.far = Math.max(3000, nextFar + 1200)
+        csm.resetCadence()
+        if (csm.camera) csm.updateFrustums()
+      }
+    }
     else if (id === landShadow.def.id) { if (csm?.land !== landInGraph()) buildLight(P.shadowQuality.value); rebuildHemi() }
     else if (id === weatherCloudShadows.def.id) { if (csm?.clouds !== cloudsInGraph()) buildLight(P.shadowQuality.value) }
     else if (id === P.skyPresetPicker.def.id) {
@@ -920,8 +1018,9 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   let cachedSunXzX = 1, cachedSunXzZ = 0
   let lastExpCamAbove = NaN, lastExpHazeH = NaN, lastExpAerH = NaN
   let cachedHazeExp = 1, cachedAerExp = 1
-  let lastAuroraLook = -1, lastAuroraStorm = false
+  let lastAuroraLook = -1
   let lastIonoOn = true
+  const nightKeyDirScratch: Vec3 = [NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z]
   let sunKeysValid = false, lastTermK = NaN, lastTermWarmth = NaN, lastTermBx = NaN, lastTermBz = NaN
   let lastStarHour = NaN, lastStarLatDeg = NaN, lastStarAz = NaN
   let starFrameLatDeg = 0, starFrameAz = 0
@@ -937,7 +1036,9 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     poleHeading = Number.isFinite(poleHeading) ? turnToward(poleHeading, want, Math.min(1, dt * 0.05)) : want
     sky.aurora.pole.value.set(Math.cos(poleHeading), Math.sin(poleHeading))
   }
-  const update = (dt: number) => {
+  const update = (rawDt: number) => {
+    if (envDisposed) return
+    const dt = Number.isFinite(rawDt) && rawDt > 0 ? rawDt : 0
     // Clouds drift downwind (src/world/weather/clouds.ts).
     advanceCloudDrift(sky.cloudOffset.value, P.cloudSpeed.value, dt, _terrain)
     const roomNow = dayNow()
@@ -1023,7 +1124,18 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     // The world's lowest ground (issue 489), for the sky's ground and the horizon culling while
     // the camera is below height 0 (curve.viewFloor). Read from the world's own height grid,
     // once per grid; the curve takes it from the next frame's horizon on.
-    const worldData = (_terrain as Partial<{ data: { heights?: Float32Array; settings?: { dry?: number } } }>).data
+    const worldData = (_terrain as Terrain & { data?: Pick<TerrainData, 'heights' | 'settings'> }).data
+    cloudSky.glacialDaylight = clouds.atmosphere > 0 && worldData?.settings && usesGlacialDaylight(worldData)
+      ? smoothstep(0.06, 0.40, sun[1]) : 0
+    // Keep true 3D volumetric clouds active across all altitudes on fair Alpine (#800): never
+    // zero out the volumetric deck with glacialSheets or force the flat 2D sky dome back on.
+    // Flat dome tiers (Minimal/Low/Medium, !volumetricClouds) still use soft Sierra dome sheets.
+    cloudSky.glacialSheets = 0
+    fairDomeShare = 0
+    sky.cloudGlacialDaylight.value = cloudSky.glacialDaylight
+    sky.cloudGlacialSheets.value = volumetricClouds
+      ? 0
+      : sierraCloudSheets(cloudSky.glacialDaylight, clouds.coverage, clouds.density, storminess.value)
     const worldLowest = worldData?.heights ? lowestHeight(worldData.heights) : 0
     setWorldLowest(worldLowest)
     atmoLive.groundRadius = atmoLive.radius
@@ -1088,6 +1200,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     atmoShade.skyFloor = Math.max(0, Math.min(1, skyShaftSkyFloor.value))
     atmoShade.cloudMost = Math.max(0, Math.min(1, skyShaftCloudShade.value))
     if (shafts > 0) {
+      ensureWeatherResolution()
       terrainShade.refresh(sunDirection)
       setAtmoShadeMaps(terrainShade.map.value, weatherMap.texture)
       atmoShade.invSize = 1 / Math.max(1, _terrain.size)
@@ -1097,7 +1210,8 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       atmoShade.landTop = terrainShade.maxCeiling
       // No land shadow or cloud stands higher than this: steps above it are not asked.
       atmoShade.top = Math.max(atmoLive.cloudHeight, terrainShade.maxCeiling) + 60
-      atmoShade.cloud = Math.max(0, Math.min(1, P.cloudCoverage.value * 2.5))
+    } else {
+      setAtmoShadeMaps(null, null)
     }
     // The space sun: sharper the less air there is at the camera. With the planet's air off it is the shipped sun.
     atmoShade.crisp = planetary ? spaceSunCrisp(skySpaceSun.value, atmoLive.air) : 0
@@ -1133,7 +1247,12 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     sky.sunE.value = sunE(sun[1])
     sky.sunDirection.value.copy(sunDirection)
     const night = nightAmount(sun[1])
-    updateFogLighting(night)
+    // Night level (#715): sky.starlightBrightness scales the night's ambient on every surface family:
+    // the starlight key and fill (starlightNight.ts), the sky's own night term on the ground, the
+    // night mist and the fog banks' night colour, by the night's share. 1 by day, and with the
+    // legacy moonlight night (sky.starlightNight 0) nothing here changes.
+    nightLevelNow = skyStarlightNight.value > 0 ? 1 + (skyStarlightBrightness.value - 1) * night : 1
+    updateFogLighting(night, nightLevelNow)
     fogState.density = P.fogDensity.value * fogLighting.densityScale
     const moon = moonAmount(sun[1])
     const diffuse = diffuseSkyLevel(sun[1], sp)
@@ -1225,31 +1344,35 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     }
     const confluence = skyAuroraConfluence.value > 0
     sky.curtainClock.value = confluence ? (now * skyAuroraSpeed.value) % 3600 : -1
-    const lunarStorm = confluence && lookIdx === 7
-    if (lookIdx !== lastAuroraLook || lunarStorm !== lastAuroraStorm) {
+    if (lookIdx !== lastAuroraLook) {
       lastAuroraLook = lookIdx
-      lastAuroraStorm = lunarStorm
-      const [aurA, aurB] = lunarStorm ? LUNAR_STORM_PALETTE : AURORA_PALETTES[lookIdx] ?? AURORA_PALETTES[2]
+      const [aurA, aurB] = AURORA_PALETTES[lookIdx] ?? AURORA_PALETTES[2]
       sky.auroraColorA.value.set(aurA[0], aurA[1], aurA[2])
       sky.auroraColorB.value.set(aurB[0], aurB[1], aurB[2])
     }
     // The quiet treatments (sky/aurora.ts): which one, and how much of it is out now.
     const auroraNight = nightNumber(days)
+    const auroraAllowed = Math.round(qualityLevel.value) >= AURORA_MIN_LEVEL
     const aurora = auroraStyleFor(lookIdx, skyAuroraStyle.value, qualityLevel.value, worldSeed.value, auroraNight, auroraResult)
     sky.aurora.style.value = aurora.style
     // In the ionosphere's shell: with the planet's air on, and where this device's level draws it.
-    const ionoOn = planetary && skyIonosphereAurora.value > 0 && P.skyIonoLayers.value >= 1
+    // Minimal (0) and Low (1) omit all aurora consistently across cold entry and Auto drops (#408).
+    const ionoOn = auroraAllowed && planetary && skyIonosphereAurora.value > 0 && P.skyIonoLayers.value >= 1
     // The old curtains have no pole of their own; in the shell their sheets run across its bearing.
     if (!confluence && ionoOn && aurora.style === 0) turnPole(dt)
     const starlightOn = skyStarlightNight.value > 0
-    if (confluence) {
+    if (!auroraAllowed) {
+      auroraOut = 0
+      auroraLit = 0
+      sky.aurora.gate.value = 0
+    } else if (confluence) {
       const activity = skyAuroraActivity.value < 0
         ? spaceWeather(now, worldSeed.value, auroraFrequency.value) : skyAuroraActivity.value
       const polarLimit = Math.abs(P.sunTilt.value) / RAD_TO_DEG
       const latitude = polarLimit > 0 ? surfaceObserver.latitude / polarLimit : 0
       const gate = auroraConfluence(lookIdx, activity, latitude, sun[1], sky.cloudCoverage.value)
-      // A trace of charged-particle emission on the otherwise airless Moon.
-      sky.auroraStrength.value = lunarStorm ? 0.55 : P.skyAurora.value * airVis
+      // Airless worlds (airVis === 0, e.g. Moon) have no upper atmosphere for auroral curtains (#808).
+      sky.auroraStrength.value = P.skyAurora.value * airVis
       auroraLit = aurora.drawn ? gate * sky.auroraStrength.value : 0
       sky.aurora.gate.value = aurora.style === 0 ? gate : auroraLit
       const ah = skyAuroraHeight.value
@@ -1296,7 +1419,8 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       lastIonoOn = ionoOn
       writeIonoUniforms(sky.iono, iono, ionoOn)
     }
-    sky.meteorStrength.value = night * P.skyMeteors.value * (P.skyStars.value > 0 ? 1 : 0)
+    // Meteors require an atmosphere to ablate; airless vacuum worlds show zero shooting stars (#808).
+    sky.meteorStrength.value = night * P.skyMeteors.value * (P.skyStars.value > 0 ? 1 : 0) * smoothstep(0.08, 0.25, airVis)
     sky.syncShaderFeatures()
     sky.position.copy(game.camera.position)
 
@@ -1310,6 +1434,10 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       ? P.skyExposure.value * autoExposure(cachedNightSky, P.skyAutoExposure.value) * (1 + 5 * (1 - airVis) * P.sunStarlight.value)
       : 1
     lightDirection.copy(sunDirection).multiplyScalar(moon > 0 ? -1 : 1)
+    // The starlight key is sky light, darkened inside caves by their sky access; the sun is not (#715).
+    skyAccessLight.keyIsSky = starlightOn && moon > 0 ? 1 : 0
+    // How much of the night is in: the open ground's night minimum fades in with it (#715).
+    skyAccessLight.night = night
     if (moon <= 0) {
       if (!sunlightValid) {
         sanitizeRGB(sunlightColor(sun, sp, cachedSunlight), 1)
@@ -1319,9 +1447,10 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       sunColor.setRGB(cachedSunlight[0] * k, cachedSunlight[1] * k, cachedSunlight[2] * k, THREE.LinearSRGBColorSpace)
       light.position.copy(sunDirection).multiplyScalar(500)
     } else if (starlightOn) {
-      // Uniform shadowless starlight key from a fixed angle (NIGHT_SKY_DIR): zero moon lottery
-      // across planets while preserving crisp 3D relief on terrain, clouds and vehicles (#659).
-      lightDirection.set(NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z)
+      // Shadowless stylized night key at raking 19 deg elevation, cross-lit from sun.azimuth
+      // with a gentle nocturnal drift so ridges and cliffs sculpt cleanly on every world (#659, #808).
+      starlightKeyDirection(P.sunAzimuth.value, hour, nightKeyDirScratch)
+      lightDirection.set(nightKeyDirScratch[0], nightKeyDirScratch[1], nightKeyDirScratch[2])
       starlightKeyColor(moon, starBrightness, nightRefExp, sunNightSkyFill.value, starKeyScratch)
       sunColor.setRGB(starKeyScratch[0], starKeyScratch[1], starKeyScratch[2], THREE.LinearSRGBColorSpace)
       light.position.copy(lightDirection).multiplyScalar(500)
@@ -1388,7 +1517,8 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       // side takes a quarter of that. In the camera's own night it is the night's light in full.
       const nightScale = skyTerminatorNight.value * (0.25 + 0.75 * smoothstep(0.1, -0.2, sun[1]))
       if (starlightOn) {
-        nightDirScratch.set(NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z)
+        starlightKeyDirection(P.sunAzimuth.value, hour, nightKeyDirScratch)
+        nightDirScratch.set(nightKeyDirScratch[0], nightKeyDirScratch[1], nightKeyDirScratch[2])
         starlightKeyColor(1, starBrightness, nightRefExp, sunNightSkyFill.value, starKeyScratch)
         nightColorScratch.setRGB(starKeyScratch[0], starKeyScratch[1], starKeyScratch[2], THREE.LinearSRGBColorSpace)
       } else {
@@ -1495,13 +1625,36 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     const auroraSkylight = auroraLit * AURORA_SKYLIGHT, ga = sky.auroraColorA.value
     const glow = auroraSkylight * (1 + IONO_INSIDE_SKYLIGHT * ionoDepth)
     if (starlightOn) {
+      // Calibrate the shadowless starlight key to liveExposure during twilight/night so a bright
+      // pre-dawn or post-dusk horizon pulling exposure down never crushes 3D terrain relief (#696).
+      if (moon > 0) {
+        starlightKeyColor(moon, starBrightness, Math.max(liveExposure, 0.25), sunNightSkyFill.value, starKeyScratch)
+        sunColor.setRGB(starKeyScratch[0], starKeyScratch[1], starKeyScratch[2], THREE.LinearSRGBColorSpace)
+        light.color.copy(sunColor)
+        if (terminator) {
+          terminatorLive.camLight[0] = sunColor.r
+          terminatorLive.camLight[1] = sunColor.g
+          terminatorLive.camLight[2] = sunColor.b
+        }
+      }
       // Uniform twilight-to-starlight hemisphere fill (#659): catches the ground before the
       // -2.6 deg directional handover and eases smoothly into steady starry night.
       const directY = moon <= 0 ? Math.max(0, sunDirection.y) : NIGHT_SKY_DIR_Y
       directScratch[0] = sunColor.r; directScratch[1] = sunColor.g; directScratch[2] = sunColor.b
-      natHemiScratch[0] = z[0] * amb + m[0] * fill
-      natHemiScratch[1] = z[1] * amb + m[1] * fill
-      natHemiScratch[2] = z[2] * amb + m[2] * fill
+      // The sky's own light at night follows the night level too (#715); by day nightLevelNow is 1.
+      natHemiScratch[0] = (z[0] * amb + m[0] * fill) * nightLevelNow
+      natHemiScratch[1] = (z[1] * amb + m[1] * fill) * nightLevelNow
+      natHemiScratch[2] = (z[2] * amb + m[2] * fill) * nightLevelNow
+      // Shade's sky light keeps only part of the sky's colour by day (sky.fillSaturation, #762);
+      // ease back to full saturation into night so nocturnal indigo fill stays rich (#808).
+      const rawFillSat = skyFillSaturation.value
+      const fillSat = rawFillSat + (1 - rawFillSat) * night
+      if (fillSat < 1) {
+        const lum = luminance(natHemiScratch), keep = Math.max(0, fillSat), lean = 1 - keep
+        natHemiScratch[0] = lum * (1 + 0.04 * lean) + (natHemiScratch[0] - lum) * keep
+        natHemiScratch[1] = lum + (natHemiScratch[1] - lum) * keep
+        natHemiScratch[2] = lum * (1 - 0.06 * lean) + (natHemiScratch[2] - lum) * keep
+      }
       const naturalExposed = liveExposure * (luminance(directScratch) * directY + luminance(natHemiScratch))
       starlightAmbientFill(sun[1], airVis, starBrightness, liveExposure, naturalExposed, sunNightSkyFill.value, starAmbScratch)
       hemi.color.setRGB(
@@ -1510,10 +1663,11 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
         natHemiScratch[2] + starAmbScratch[2] + ga.z * glow,
         THREE.LinearSRGBColorSpace,
       )
+      const gt = starlightGroundTint(lookIdx)
       skyGround.setRGB(
-        m[0] * amb * 0.5 + starAmbScratch[0] * 0.30,
-        m[1] * amb * 0.5 + starAmbScratch[1] * 0.30,
-        m[2] * amb * 0.5 + starAmbScratch[2] * 0.30,
+        m[0] * amb * 0.5 * nightLevelNow + starAmbScratch[0] * STARLIGHT_GROUND_SHARE * gt[0],
+        m[1] * amb * 0.5 * nightLevelNow + starAmbScratch[1] * STARLIGHT_GROUND_SHARE * gt[1],
+        m[2] * amb * 0.5 * nightLevelNow + starAmbScratch[2] * STARLIGHT_GROUND_SHARE * gt[2],
         THREE.LinearSRGBColorSpace,
       )
     } else {
@@ -1529,13 +1683,21 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     }
     // Without air nothing lights a shadow: a floor of starlight, regolith bounce and the light
     // of a body in the sky keeps it very dark but never black (#510, light.airlessFloor).
-    addAirlessFloor(hemi.color, skyGround, airVis, sun[1], sunColor, moon, starlightOn ? 0 : (celestial ? brightest : 0))
+    // Under uniform starlight night (#808), hand off smoothly before twilight so Moon is never double-filled.
+    const airlessNightFade = starlightOn ? Math.max(moon, smoothstep(0.15, -0.045, sun[1])) : moon
+    addAirlessFloor(hemi.color, skyGround, airVis, sun[1], sunColor, airlessNightFade, starlightOn ? 0 : (celestial ? brightest : 0))
     // Warm bounce off the ground and the sky reflection strength (src/world/lightRig.ts);
-    // both at their defaults leave this exactly as before.
-    // light.position is unit sunDirection/lightDirection * 500, so its normalized y is direct.
-    applyBounce(hemi.groundColor, skyGround, sunColor, moon <= 0 ? sunDirection.y : lightDirection.y)
+    // both at their defaults leave this exactly as before. Damp night bounce under starlight
+    // so bright snow/ice does not overpower the deep indigo sky fill from below (#808).
+    applyBounce(hemi.groundColor, skyGround, sunColor, moon <= 0 ? sunDirection.y : lightDirection.y * (starlightOn ? STARLIGHT_GROUND_SHARE : 1))
     const twilightBoost = lightTwilightReadability.value
-    reflections.setGroundBounce(hemi.groundColor, twilightBoost > 0 ? IBL_GROUND_BOUNCE_GAIN * twilightBoost : 0)
+    const marsGroundReflect = marsRealismActive(Number(terrainLookParam?.value ?? 0), terrainMarsRealism.value) && sunDirection.y > 0.02
+      ? 0.85 * Math.min(1, sunDirection.y * 4.5)
+      : 0
+    const bounceGain = twilightBoost > 0
+      ? IBL_GROUND_BOUNCE_GAIN * twilightBoost * (1 + marsGroundReflect * 0.45)
+      : (marsGroundReflect > 0 ? IBL_GROUND_BOUNCE_GAIN * marsGroundReflect : 0)
+    reflections.setGroundBounce(hemi.groundColor, bounceGain, marsGroundReflect)
     updateShowroomLightUniforms(lightDirection, sunColor, hemi.color, Math.max(low, night))
     // Written only when the slider moves, so the underwater look can still set its own.
     if (lightSkyReflection.value !== reflectionSet) { reflectionSet = lightSkyReflection.value; scene.environmentIntensity = reflectionSet }
@@ -1606,11 +1768,16 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     fillNight[0] = night * (hemi.color.r + 0.5 * hemi.groundColor.r) * (1 / Math.PI)
     fillNight[1] = night * (hemi.color.g + 0.5 * hemi.groundColor.g) * (1 / Math.PI)
     fillNight[2] = night * (hemi.color.b + 0.5 * hemi.groundColor.b) * (1 / Math.PI)
-    // The flat layer takes the same fill, by the share of the sky's light a night cloud takes (cloudLook.ts).
+    // The flat layer takes the same fill plus gentle indirect starlight (#614), by the share of the sky's light a night cloud takes (cloudLook.ts).
     const flatShare = FLAT_CLOUD_FILL * nightAmbientShare(nightClouds.value)
-    ;(sky.cloudNightFill.value as THREE.Vector3).set(fillNight[0] * flatShare, fillNight[1] * flatShare, fillNight[2] * flatShare)
+    cloudStarlightFill(night, nightClouds.value * postCloudStarlight.value * airVis, 0, cachedStarFlat)
+    ;(sky.cloudNightFill.value as THREE.Vector3).set(
+      fillNight[0] * flatShare + cachedStarFlat[0] * FLAT_CLOUD_FILL,
+      fillNight[1] * flatShare + cachedStarFlat[1] * FLAT_CLOUD_FILL,
+      fillNight[2] * flatShare + cachedStarFlat[2] * FLAT_CLOUD_FILL,
+    )
     // Sync biome-accented cloud palette onto the dome's flat cloud layer and Martian wisps (#677).
-    cloudPalette(strataFor(lookIdx, air), night, cachedCloudPalette)
+    cloudPalette(strataFor(lookIdx, air), night, cachedCloudPalette, cloudSky.glacialDaylight)
     ;(sky.cloudLitTint.value as THREE.Vector3).set(cachedCloudPalette.lit[0], cachedCloudPalette.lit[1], cachedCloudPalette.lit[2])
     ;(sky.cloudShadeTint.value as THREE.Vector3).set(cachedCloudPalette.shade[0], cachedCloudPalette.shade[1], cachedCloudPalette.shade[2])
     cloudSky.aurora[0] = ga.x * auroraSkylight; cloudSky.aurora[1] = ga.y * auroraSkylight; cloudSky.aurora[2] = ga.z * auroraSkylight
@@ -1620,7 +1787,16 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     } else {
       cloudSky.sunPathTint = undefined
     }
-    scene.userData.headlightLevel = daylightToHeadlights(sun[1], sunColor, hemi.color, liveExposure, twilightBoost)
+    // What the night sky already shows open level ground, per unit albedo (#715): the open ground's night
+    // minimum fills only the shortfall from this, so ground the night already lights is left as it is.
+    skyAccessLight.groundLight = (0.2126 * hemi.color.r + 0.7152 * hemi.color.g + 0.0722 * hemi.color.b
+      + skyAccessLight.keyIsSky * NIGHT_SKY_DIR_Y * (0.2126 * sunColor.r + 0.7152 * sunColor.g + 0.0722 * sunColor.b)) / Math.PI
+    // Deep in a cave the lamps come on whatever the hour (#715): the sky access where the camera is.
+    const camPos = game.camera.position
+    scene.userData.headlightLevel = Math.max(
+      daylightToHeadlights(sun[1], sunColor, hemi.color, liveExposure, twilightBoost),
+      caveToHeadlights(skyAccessHere(camPos.x, camPos.y, camPos.z)),
+    )
     // Airless daylight leaves the space background black even under fixed ground exposure.
     sky.starFieldGain.value = starRadiance(P.skyStars.value, night, airVis, game.renderer.toneMappingExposure) * marsStarsByDay
     if (planetary) {
@@ -1769,8 +1945,11 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       hz.camAerialDensity.value = 0
       hz.uniformDensity.value = 0
     }
-    fogCloudBridge.update()
-    banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base)
+    if (!banks.pending || !game.coveredIdle) {
+      if (banks.pending) banks.ensureBuilt()
+      fogCloudBridge.update()
+      banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base)
+    }
 
     // Age the capture during simulation, even when the opaque lobby skips world draws.
     reflectionElapsed += dt
@@ -1798,7 +1977,8 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       }
     }
     // The land's shadow on surfaces follows the light that casts it; nothing is swept while it is off.
-    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? 0 : lightHandover(sun[1]))
+    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? 0 : lightHandover(sun[1]), snapLandShadow)
+    snapLandShadow = false
     const stabilize = lowSunShadow.value && moon <= 0
     const restoreBias = csm?.stabilizeSun && !stabilize
     if (csm) csm.stabilizeSun = stabilize
@@ -1809,11 +1989,31 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     const grazing = stabilize ? 1 - smoothstep(0, cachedSinShadowFloor, sun[1]) : 0
     const shadowRad = shadowSoftness.value
     const shadowInt = shadowStrength.value * horizonFade
+    const wantShadows = shouldRenderSunShadows(shadowsPrefEnabled, shadowInt)
     light.shadow.radius = shadowRad
     light.shadow.intensity = shadowInt
     if (csm) {
+      // Skip all CSM depth-pass renders and fragment PCF lookups at night when shadows are off
+      // (zero shader recompiles, #408, #808). Restores cleanly on sunrise via resetCadence().
+      if (wantShadows !== shadowsActive) {
+        shadowsActive = wantShadows
+        csm.enabled.value = wantShadows
+        light.shadow.autoUpdate = wantShadows
+        light.shadow.needsUpdate = wantShadows
+        if (wantShadows) {
+          csm.resetCadence()
+        } else {
+          for (let i = 0; i < csm.lights.length; i++) {
+            const sh = csm.lights[i].shadow
+            if (sh) {
+              sh.autoUpdate = false
+              sh.needsUpdate = false
+            }
+          }
+        }
+      }
       const lights = csm.lights
-      const needAdjust = (stabilize || restoreBias) && csmAspect !== 0
+      const needAdjust = shadowsActive && (stabilize || restoreBias) && csmAspect !== 0
       const baseFar = light.shadow.camera.far
       const adjustNow = needAdjust && (!lastCsmAdjusted || grazing !== lastCsmGrazing || baseFar !== lastCsmBaseFar || csmAspect !== lastCsmAspect)
       if (adjustNow) {
@@ -1844,6 +2044,8 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     }
   }
 
+  let envDisposed = false
+
   return {
     celestialBodies,
     get celestialLimb() { return atmoLive.on ? atmoLive.limb : 0 },
@@ -1854,29 +2056,60 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     sunColor,
     lightDirection,
     clouds,
-    setVolumetricCloudsActive(active) {
+    setVolumetricCloudsActive(active, volumeShare = Number(active)) {
       sky.cloudLayerVisible = !active
-      if (active === volumetricClouds) return
+      sky.cloudDomeBlend = 1 - volumeShare
+      sky.cloudGlacialSheets.value = active
+        ? 0
+        : sierraCloudSheets(cloudSky.glacialDaylight ?? 0, clouds.coverage, clouds.density, storminess.value)
+      const nextShare = active ? volumeShare : 1
+      if (active === volumetricClouds && nextShare === cloudVolumeShare) return
       volumetricClouds = active
+      cloudVolumeShare = nextShare
       syncCloudShadow()
     },
     horizonColor,
     get hour() { return hour },
-    resumeVisualClock: () => visualClock.resume(),
+    resumeVisualClock(catchUp) {
+      visualClock.resume(catchUp)
+      if (catchUp) return
+      adapted = Number.NaN
+      snapReflections = true
+      snapLandShadow = true
+      csm?.resetCadence()
+    },
     update,
+    async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+      if (envDisposed || !banks.pending) return
+      await banks.warmCpuDuringBatch(yieldFrame)
+      if (!envDisposed && banks.map) {
+        fogCloudBridge.update()
+        banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base)
+      }
+    },
     prepareClimb: () => { reflections.invalidate() },
     discoverCoveredHelpers: discoverReflections,
     prepareWorldDraw: prepareReflections,
     prepareWorldCapture: prepareReflections,
     dispose() {
+      envDisposed = true
+      stopCaptureExposure()
+      unsubSkyQuality?.()
       unskipSkyPrePass()
       unlisten()
       unbindDay()
+      // Detach shared shader texture nodes and air volume before disposing their backing textures.
+      disposeAirVolume(haze)
+      setAtmoShadeMaps(null, null)
+      atmoShade.strength = 0
+      atmoShade.crisp = 0
+      resetCloudShadow()
+      banks.dispose()
       terrainShade.dispose()
       weatherMap.dispose()
       reflections.dispose()
       if (groundFar !== undefined) setFar(groundFar)
-      sky.orbitMap.dispose()
+      deferTextureDispose(sky.orbitMap)
       atmoLive.on = 0
       atmoLive.local = 0
       atmoLive.daylightLift = 0
@@ -1884,11 +2117,14 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       atmoLive.sunPathPin = 0
       aerialLive.on = 0
       terminatorLive.on = 0
+      sunOpticsLive.on = 0
+      horizonSky.valid = false
       localSolarHour.value = Number.NaN
       delete scene.userData.headlightLevel
       scene.remove(sky, light, light.target, hemi)
       csm?.dispose()
       light.dispose()
+      hemi.dispose()
       sky.geometry.dispose()
       sky.disposeViewLut()
       ;(sky.material as THREE.Material).dispose()

@@ -46,18 +46,20 @@ const MULTI_SPACE = /\s+/g
 
 /** Clean arbitrary text into one bounded single-line plain-text string (no CR/LF/control chars). */
 export function cleanReportText(raw: unknown, maxLen: number): string {
-  if (typeof raw !== 'string' || maxLen <= 0) return ''
+  if (typeof raw !== 'string' || !Number.isFinite(maxLen) || maxLen <= 0) return ''
+  const limit = Math.floor(maxLen)
+  if (limit <= 0) return ''
   // Hard cap before regex work so a hostile payload cannot burn CPU.
-  const bounded = raw.length > maxLen * 8 ? raw.slice(0, maxLen * 8) : raw
+  const bounded = raw.length > limit * 8 ? raw.slice(0, limit * 8) : raw
   const single = bounded
     .replace(CONTROL_AND_LINE, ' ')
     .replace(INVISIBLE_FORMAT, '')
     .replace(MULTI_SPACE, ' ')
     .trim()
   if (!single) return ''
-  if (single.length <= maxLen) return single
+  if (single.length <= limit) return single
   const chars = Array.from(single)
-  return chars.length > maxLen ? chars.slice(0, maxLen).join('').trimEnd() : single
+  return chars.length > limit ? chars.slice(0, limit).join('').trimEnd() : single
 }
 
 export interface CleanedReportReason {

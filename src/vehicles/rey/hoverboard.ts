@@ -2,25 +2,26 @@
  * Rey's Snowboard-Style Glowing Energy Field Hoverboard (#459).
  *
  * Follows the owner's 8 December 2026 look specification strictly:
- *   "Hoverboard should use similar maglev-style glows as the hovercraft does, but it should be
+ *   'Hoverboard should use similar maglev-style glows as the hovercraft does, but it should be
  *   one continuous glow wave underneath the whole board rather than separate coils in different
  *   areas of the craft. You can keep it clean and simple: a glowing force field for the board
- *   with the maglev underneath. You don't need hard structures on the board."
+ *   with the maglev underneath. You don't need hard structures on the board.'
  *
  * Geometry:
  *   - Zero solid structural hardware boxes, zero bitmap textures.
  *   - Twin-tip snowboard-shaped glowing energy membrane with gently upturned nose & tail kicks.
  *   - Single unbroken travelling maglev wave ribbon flowing continuously along the entire
  *     underside of the board, flaring warmly when automatic maglev landing cushion activates.
- *   - Explicitly registered with `registerAcrossWater` (`WATER_RENDER_ORDER`) for clean
- *     underwater refraction and surface draw ordering.
+ *   - The membrane and the wave split per fragment at the local water surface.
  */
+import { REY_BOARD_LENGTH, REY_BOARD_WIDTH, boardDeckHeight, boardWidthAt } from './boardContact'
 import * as T from 'three/webgpu'
+import { retire } from '../../core/retire'
 import {
   abs, float, mix, pow, sin, smoothstep, uniform, uv, vec3,
 } from 'three/tsl'
-import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
+import { attachFollowingWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
 
 /** Build a smooth twin-tip snowboard deck BufferGeometry with gently kicked nose & tail. */
 function buildSnowboardFieldGeometry(length = 1.72, width = 0.48, segL = 24, segW = 8): T.BufferGeometry {
@@ -29,25 +30,14 @@ function buildSnowboardFieldGeometry(length = 1.72, width = 0.48, segL = 24, seg
   const uvs: number[] = []
   const indices: number[] = []
   const halfL = length * 0.5
-  const halfW = width * 0.5
-
   for (let i = 0; i <= segL; i++) {
     const v = i / segL // 0 = nose (-Z), 1 = tail (+Z)
-    const s = v * 2 - 1 // -1..+1 along board length
-    const absS = Math.abs(s)
-    // Classic twin-tip snowboard sidecut: subtle waist taper in center, smoothly rounded tips.
-    const tipRound = absS > 0.72 ? Math.sqrt(Math.max(0.02, 1 - Math.pow((absS - 0.72) / 0.28, 2))) : 1
-    const sidecut = 1 - 0.14 * Math.cos(s * Math.PI * 0.5)
-    const wHere = halfW * sidecut * tipRound
-    // Upturned snowboard nose & tail kick so the silhouette reads instantly.
-    const kick = absS > 0.68 ? Math.pow((absS - 0.68) / 0.32, 2) * 0.11 : 0
-    const z = s * halfL
-
+    const s = v * 2 - 1
+    const halfWidth = boardWidthAt(s, width)
     for (let j = 0; j <= segW; j++) {
-      const u = j / segW // 0..1 across width
-      const xNorm = u * 2 - 1
-      const camber = (1 - xNorm * xNorm) * 0.018
-      verts.push(xNorm * wHere, kick + camber, z)
+      const u = j / segW
+      const across = u * 2 - 1
+      verts.push(across * halfWidth, boardDeckHeight(s, across), s * halfL)
       uvs.push(u, v)
     }
   }
@@ -95,44 +85,71 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
   const tint = uniform(new T.Color(initialTint))
 
   const coord = uv()
-  // Distance from board center along width (0..1) and length (0..1) for crisp glowing perimeter rim.
-  const edgeX = abs(coord.x.sub(0.5)).mul(2.0)
-  const edgeY = abs(coord.y.sub(0.5)).mul(2.0)
-  const rim = smoothstep(float(0.68), float(0.98), edgeX.max(edgeY))
-  const carveEdge = smoothstep(float(0.52), float(0.96), coord.x).mul(carve.max(float(0)))
-    .add(smoothstep(float(0.52), float(0.96), float(1).sub(coord.x)).mul(carve.negate().max(float(0))))
+  // Use board-space distances so the short ends and long rails carry the same thin rim.
+  const across = coord.x.sub(0.5).mul(2)
+  const edgeX = abs(across)
+  const edgeY = abs(coord.y.sub(0.5)).mul(2)
+  const tipTaper = float(1).sub(smoothstep(float(0.72), float(1), edgeY).mul(0.8))
+  const sideDistance = float(1).sub(edgeX).mul(tipTaper).mul(REY_BOARD_WIDTH * 0.43)
+  const endDistance = float(1).sub(edgeY).mul(REY_BOARD_LENGTH * 0.5)
+  const rimDistance = sideDistance.min(endDistance)
+  // Keep a colored outline at grazing angles and filter the bright inner line separately.
+  const metresPerPixel = rimDistance.fwidth().max(0.0001)
+  const rimFootprint = metresPerPixel.mul(0.65)
+  const rimWidth = float(0.034).add(rimFootprint)
+  const rim = float(1).sub(smoothstep(float(0.005), rimWidth, rimDistance))
+  const rimCoverage = float(0.034).div(rimWidth).max(0.45)
+  const lineWidth = float(0.009).add(rimFootprint)
+  const line = float(1).sub(smoothstep(float(0.002), lineWidth, abs(rimDistance.sub(0.016))))
+    .mul(float(0.009).div(lineWidth))
+  // Keep a roughly one-pixel color band when the authored rim becomes subpixel.
+  // Bound it in board space so an edge-on deck does not fill with the rail color.
+  const undersampled = smoothstep(float(0.024), float(0.054), metresPerPixel)
+  const pixelBand = float(1).sub(smoothstep(metresPerPixel.mul(0.65), metresPerPixel.mul(1.4), rimDistance))
+  const edgeLimit = float(1).sub(smoothstep(float(0.048), float(0.095), rimDistance))
+  const rimFloor = pixelBand.mul(edgeLimit).mul(undersampled)
+  const carveSide = across.mul(carve).max(0)
+  const charge = speed.mul(0.035).min(1)
 
-  // Subtle flowing force-field shimmer lines across the translucent deck.
-  const fieldFlow = sin(coord.y.mul(24.0).sub(time.mul(float(5.5).add(speed.mul(0.28))))).mul(0.5).add(0.5)
-  const deckBody = float(0.26).add(fieldFlow.mul(0.16)).add(rim.mul(0.95)).add(carveEdge.mul(0.55))
-  const deckColor = mix(tint, vec3(0.95, 0.99, 1.0), rim.mul(0.65).add(cushion.mul(0.35)).clamp(0, 0.9))
-    .mul(float(1.5).add(cushion.mul(1.4)))
+  // Constant phase velocity keeps the stream continuous as speed and cushion change.
+  const fieldPhase = coord.y.mul(17).add(edgeX.mul(1.5)).sub(time.mul(5.5))
+  const fieldAA = float(1).sub(smoothstep(float(0.9), float(2.8), fieldPhase.fwidth()))
+  const fieldFlow = sin(fieldPhase).mul(fieldAA).mul(0.5).add(0.5)
+  const membrane = float(0.028).add(fieldFlow.mul(float(0.035).add(charge.mul(0.025))))
+  const edgeCover = rim.mul(rimCoverage).max(rimFloor.mul(0.82))
+    .mul(float(0.82).add(carveSide.mul(0.10)).add(cushion.mul(0.10)))
+  const fieldColor = tint.mul(float(0.62).sub(rim.mul(0.28)))
+  const lineColor = tint.mul(float(1.65).add(carveSide.mul(0.35)).add(cushion.mul(0.55)))
+  const deckColor = mix(mix(fieldColor, lineColor, line), tint.mul(0.88), rimFloor)
 
   const deckMaterial = new T.MeshBasicNodeMaterial()
   deckMaterial.name = 'rey-hoverboard-deck'
+  deckMaterial.userData.cloudedTransparency = true
   deckMaterial.colorNode = deckColor
-  deckMaterial.opacityNode = deckBody.mul(deploy).clamp(0, 0.94)
+  deckMaterial.opacityNode = membrane.add(edgeCover).mul(deploy).clamp(0, 0.94)
   deckMaterial.transparent = true
   deckMaterial.depthWrite = false
   deckMaterial.fog = false
-  deckMaterial.blending = T.AdditiveBlending
+  // Straight alpha lets the rim replace bright reflections. Water halves weight coverage once.
+  deckMaterial.blending = T.NormalBlending
   deckMaterial.side = T.DoubleSide
   deckMaterial.forceSinglePass = true
-  fadeGlowWithWater(deckMaterial, 'additive')
+  fadeGlowWithWater(deckMaterial, 'alpha')
+  weighWaterHalf(deckMaterial)
 
-  // Continuous unbroken travelling maglev glow wave underneath the entire board length.
-  const waveSpeed = float(7.5).add(speed.mul(0.45)).add(cushion.mul(9.0))
-  const wave1 = sin(coord.y.mul(14.0).sub(time.mul(waveSpeed))).mul(0.5).add(0.5)
-  const wave2 = sin(coord.y.mul(28.0).sub(time.mul(waveSpeed.mul(1.35)))).mul(0.5).add(0.5)
-  const centerFocus = pow(float(1).sub(edgeX).clamp(0, 1), float(0.65))
-  const endFade = smoothstep(float(0.0), float(0.12), coord.y).mul(smoothstep(float(1.0), float(0.88), coord.y))
-  const waveBand = wave1.mul(0.65).add(wave2.mul(0.35)).mul(0.65).add(0.35)
-  const maglevStrength = centerFocus.mul(endFade).mul(waveBand).mul(float(0.75).add(cushion.mul(1.1)))
-  const waveColor = mix(tint, vec3(0.82, 0.98, 1.0), wave1.mul(0.42).add(cushion.mul(0.45)).clamp(0, 0.9))
-    .mul(float(2.0).add(cushion.mul(2.2)))
+  // One soft underside ribbon. A positive floor keeps the wave joined between crests.
+  const wave = sin(coord.y.mul(8.5).add(edgeX.mul(0.9)).sub(time.mul(7.5))).mul(0.5).add(0.5)
+  const centerFocus = pow(float(1).sub(edgeX.mul(edgeX)).max(0), float(2))
+  const nearestEnd = coord.y.min(float(1).sub(coord.y))
+  const endFade = smoothstep(float(0), float(0.16), nearestEnd)
+  const waveBand = float(0.085).add(wave.mul(0.12)).add(charge.mul(0.035))
+  const maglevStrength = centerFocus.mul(endFade).mul(waveBand).mul(float(1).add(cushion.mul(1.1)))
+  const waveColor = mix(tint, vec3(0.82, 0.98, 1), cushion.mul(0.22))
+    .mul(float(1.1).add(cushion.mul(0.65)))
 
   const waveMaterial = new T.MeshBasicNodeMaterial()
   waveMaterial.name = 'rey-hoverboard-wave'
+  waveMaterial.userData.cloudedTransparency = true
   waveMaterial.colorNode = waveColor
   waveMaterial.opacityNode = maglevStrength.mul(deploy).clamp(0, 0.96)
   waveMaterial.transparent = true
@@ -142,6 +159,7 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
   waveMaterial.side = T.DoubleSide
   waveMaterial.forceSinglePass = true
   fadeGlowWithWater(waveMaterial, 'additive')
+  weighWaterHalf(waveMaterial)
 
   return { deckMaterial, waveMaterial, time, deploy, speed, cushion, carve, tint }
 }
@@ -155,6 +173,10 @@ export class EnergyHoverboard {
   readonly deckMesh: T.Mesh
   readonly waveMesh: T.Mesh
   readonly bundle: HoverboardShaderBundle
+  private readonly deckLevels: readonly T.BufferGeometry[]
+  private readonly detachDeckHalf: () => void
+  private readonly detachWaveHalf: () => void
+  private level: 0 | 1 | 2 = 0
   private deployAmount = 0
   private elapsed = 0
 
@@ -162,22 +184,43 @@ export class EnergyHoverboard {
     this.object.name = 'rey-hoverboard'
     this.bundle = createHoverboardMaterials(initialTint)
 
-    const deckGeom = buildSnowboardFieldGeometry(1.74, 0.48, 24, 8)
-    this.deckMesh = new T.Mesh(deckGeom, this.bundle.deckMaterial)
+    this.deckLevels = [
+      buildSnowboardFieldGeometry(REY_BOARD_LENGTH, REY_BOARD_WIDTH, 24, 8),
+      buildSnowboardFieldGeometry(REY_BOARD_LENGTH, REY_BOARD_WIDTH, 16, 4),
+    ]
+    this.deckMesh = new T.Mesh(this.deckLevels[0], this.bundle.deckMaterial)
     this.deckMesh.name = 'rey-hoverboard-deck'
     this.deckMesh.renderOrder = 2
 
-    // Continuous unbroken maglev wave layer floating softly just below the entire board length.
-    const waveGeom = buildSnowboardFieldGeometry(1.66, 0.56, 28, 6)
-    this.waveMesh = new T.Mesh(waveGeom, this.bundle.waveMaterial)
+    const waveGeometry = buildSnowboardFieldGeometry(1.66, 0.56, 28, 6)
+    this.waveMesh = new T.Mesh(waveGeometry, this.bundle.waveMaterial)
     this.waveMesh.name = 'rey-hoverboard-maglev-wave'
     this.waveMesh.position.y = -0.095
     this.waveMesh.renderOrder = 1
 
     this.object.add(this.deckMesh, this.waveMesh)
     this.object.visible = false
-    registerAcrossWater(this.deckMesh, 'auto')
-    registerAcrossWater(this.waveMesh, 'auto')
+    const deckReach = Math.max(...this.deckLevels.map(boardReach))
+    this.detachDeckHalf = attachFollowingWaterHalf(this.deckMesh, deckReach)
+    this.detachWaveHalf = attachFollowingWaterHalf(this.waveMesh, boardReach(waveGeometry))
+  }
+
+  get detail(): 0 | 1 | 2 {
+    return this.level
+  }
+
+  setDetail(level: 0 | 1 | 2): void {
+    if (level === this.level) return
+    this.level = level
+    // The character far tier supplies a combined rider and board silhouette.
+    this.deckMesh.visible = level !== 2
+    this.waveMesh.visible = level === 0
+    if (level !== 2) {
+      const geometry = this.deckLevels[level]
+      this.deckMesh.geometry = geometry
+      const farDeck = this.deckMesh.children.find(child => child.userData.waterFarHalf === true)
+      if (farDeck instanceof T.Mesh) farDeck.geometry = geometry
+    }
   }
 
   setTint(color: T.ColorRepresentation): void {
@@ -202,20 +245,25 @@ export class EnergyHoverboard {
     this.bundle.carve.value = Math.max(-1, Math.min(1, Number.isFinite(carve) ? carve : 0))
     this.bundle.cushion.value = Math.max(0, Math.min(1, Number.isFinite(cushion) ? cushion : 0))
 
-    // Scale gently as the energy field expands from under Rey's boots.
-    const s = 0.65 + 0.35 * this.deployAmount
-    this.object.scale.set(s, 1, s)
     // Maglev wave thickens slightly underneath during landing cushion flare.
     this.waveMesh.position.y = -0.095 - this.bundle.cushion.value * 0.08
     this.object.visible = this.deployAmount > 0.01
   }
 
   dispose(): void {
-    unregisterAcrossWater(this.deckMesh)
-    unregisterAcrossWater(this.waveMesh)
-    this.deckMesh.geometry.dispose()
+    this.detachDeckHalf()
+    this.detachWaveHalf()
+    this.object.removeFromParent()
+    for (const geometry of this.deckLevels) geometry.dispose()
     this.waveMesh.geometry.dispose()
     this.bundle.deckMaterial.dispose()
     this.bundle.waveMaterial.dispose()
+    retire(this.object)
   }
+}
+
+function boardReach(geometry: T.BufferGeometry): number {
+  geometry.computeBoundingSphere()
+  const { center, radius } = geometry.boundingSphere!
+  return center.length() + radius
 }

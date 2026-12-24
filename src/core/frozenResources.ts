@@ -57,7 +57,12 @@ let captured: ReturnType<typeof createFrozenResourceResolver> | undefined
 /** Call once before constructing vehicles or cleaning the address. */
 export function initializeFrozenResources(entryHref: string): void {
   if (captured) throw new Error('Frozen resource entry already captured')
-  captured = createFrozenResourceResolver(entryHref)
+  try {
+    captured = createFrozenResourceResolver(entryHref)
+  } catch {
+    // Malformed or conflicting ?v= selectors must not crash app boot; fall back to unpinned latest.
+    captured = createFrozenResourceResolver(new URL('/', entryHref).href)
+  }
 }
 
 export function frozenResourceURL(resource: string): string {

@@ -1,0 +1,107 @@
+import type { Camera, Mesh, Scene } from 'three/webgpu'
+import type { System } from '../../../core/Game'
+import type { RAPIER } from '../../../core/physics'
+import type { HeightSampler } from '../sampler'
+import { LOOK_MIRE } from '../SucculentGroves'
+import type { createGrove, Site, Water } from './grove'
+
+/** Only the lifecycle hook loads at boot. A world change invalidates a pending import
+ * before the new ground and its grottos become available in separate rebuild steps. */
+export class MireFlora implements System {
+  private ready = true
+  private revision = 0
+  private retryAt = 0
+  private grove?: ReturnType<typeof createGrove>
+  private loading?: Promise<void>
+
+  constructor(
+    private scene: Scene, private sampler: HeightSampler, private camera: Camera,
+    private entered: () => boolean, private grottos: () => readonly Site[],
+    private level: Water, private waves: Water, private sun: () => number,
+    private world?: RAPIER.World,
+  ) {}
+
+  get floraSprings() {
+    return this.grove?.floraSprings
+  }
+
+  springPlantCount() {
+    return this.grove?.springPlantCount ?? 0
+  }
+
+  colliderCount() {
+    return this.grove?.colliderCount() ?? 0
+  }
+
+  syncColliders(px: number, pz: number) {
+    this.grove?.syncColliders(px, pz)
+  }
+
+  stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
+    this.grove?.stepSprings(body, dt, extraBodies)
+  }
+
+  clear() {
+    this.revision++
+    this.ready = false
+    this.retryAt = 0
+    this.loading = undefined
+    this.grove?.dispose()
+    this.grove = undefined
+  }
+
+  rebuild() {
+    this.clear()
+    this.ready = true
+  }
+
+  private startLoad(): Promise<void> | undefined {
+    if (!this.ready || !this.entered()) return this.loading
+    if (performance.now() < this.retryAt) return this.loading
+    this.ready = false
+    if (Math.round(this.sampler.data.settings.look) !== LOOK_MIRE) return undefined
+    const revision = this.revision
+    const task = import('./grove').then(({ createGrove }) => {
+      if (revision !== this.revision) return
+      if (!this.entered()) { this.ready = true; return }
+      this.retryAt = 0
+      this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.waves, this.world)
+    }).catch(err => {
+      if (revision === this.revision) {
+        this.ready = true
+        this.retryAt = performance.now() + 5000
+      }
+      console.warn('Mire flora module failed to load; will retry later', err)
+    })
+    this.loading = task
+    void task.finally(() => { if (this.loading === task) this.loading = undefined })
+    return task
+  }
+
+  prepareCoveredDraw() {
+    this.startLoad()
+  }
+
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    const task = this.startLoad()
+    if (!task) return
+    await task
+    await yieldFrame('Mire flora')
+  }
+
+  *precompileMeshes(): Iterable<Mesh> {
+    if (!this.grove) return
+    yield* this.grove.precompileMeshes(this.camera)
+  }
+
+  precompileQualityMeshes(): Iterable<Mesh> {
+    return this.precompileMeshes()
+  }
+
+  update(dt: number) {
+    this.startLoad()
+    this.grove?.update(dt, this.camera.position, this.sun())
+  }
+
+  dispose() { this.clear() }
+}

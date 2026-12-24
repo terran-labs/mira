@@ -1,0 +1,138 @@
+[
+  {
+    "id": "field",
+    "title": "Reading the valley",
+    "lead": "Start at the waterline. A pine branch close enough to brush the camera, a strip of light on a far bank and a mile of pale rock tell you how big this place is. Lose any one of them and the valley shrinks.",
+    "sections": [
+      {
+        "title": "The trees we left out",
+        "paragraphs": [
+          "Alpine seed 373048 already has a treeless climb, a turnout and a spring in the cliff. Keep that drive as a control. Mira’s previous grove trial added six draw calls and roughly 55,000 triangles on the Mac. The trunk stopped an Omega, a lower branch bent, and twigs let it through. Close up, the crowns still looked like dark shelves.",
+          "Keep that contact hierarchy. Change the branching. Leave a gap where a limb broke, expose the leader and flatten the lowest boughs under their own weight. A tree by itself should carry green almost to the ground. In the middle of a stand, bare lower trunks should let you see the light on the road beyond."
+        ],
+        "links": [
+          {
+            "title": "Mira’s matched conifer frames",
+            "url": "https://github.com/terran-labs/mira/issues/572#issuecomment-7603309639"
+          },
+          {
+            "title": "The valley and lookout on beta",
+            "url": "https://github.com/terran-labs/mira/issues/572#issuecomment-7704496114"
+          }
+        ]
+      },
+      {
+        "title": "Why Sierra Water works",
+        "paragraphs": [
+          "Look left in Rehan’s inlet frame. A dark, ragged bough cuts across a pale cliff. The trees on the opposite bank lose contrast in the haze. On the right a boulder meets a mix of shrubs, straw, small stones and clear water. Each shore has a different silhouette. The reflection ties the banks to the lake.",
+          "Read the forest source alongside that frame. It builds stems and branches, lights a crown as a volume and trims the geometry around distant treetops to avoid shading empty corners. Many branches share one sheet of foliage images, called an atlas. Its terrain uses separate color and normal maps. The reference gives us good reasons to test those techniques independently.",
+          "On December 17, 2026, I measured the original files from Patch on the Mac. The small atlas is 542,260 bytes at 1024 × 1280. The full one is 1,744,478 bytes at 2048 × 2560. At 5 Mbit/s that is 0.87 or 2.79 seconds of payload alone. Decoded as RGBA8 with mipmaps they would occupy about 6.7 or 26.7 MiB before temporary copies. Neither belongs in Mira’s startup bundle."
+        ],
+        "links": [
+          {
+            "title": "Sierra Water by Rehan",
+            "url": "https://patch.gg/rehan/sierra-water"
+          },
+          {
+            "title": "Inlet frame",
+            "url": "https://patch.gg/api/v1/projects/rehan/sierra-water/repo/raw?path=shots%2Finlet.jpg"
+          },
+          {
+            "title": "Forest source",
+            "url": "https://patch.gg/rehan/sierra-water/files/src/forest.js"
+          },
+          {
+            "title": "Materials and credits",
+            "url": "https://patch.gg/rehan/sierra-water/files/CREDITS.md"
+          }
+        ]
+      },
+      {
+        "title": "Follow a crack down the cliff",
+        "paragraphs": [
+          "At the skyline, give one enormous dome a broken shoulder. Below it, curve slabs parallel to the face and split a few with steep joints. Carry a missing wedge downhill into an apron of fallen blocks. That trail of evidence makes the wall feel heavy. A uniform crack pattern across every surface makes it look tiled.",
+          "Let water follow the same joints. Darken the seep below a snow pocket and polish the lip above the lake. Change the grain only within reach of a wheel. The driveable ledge needs a matching collision surface. A streak of iron needs a color change.",
+          "Borrow the Sierra’s changes in vegetation with height. Try dense red fir in sheltered pockets, lodgepole pine beside an open meadow and wind-shaped trees that give way to bare rock. Use exposure and drainage to break the contour so the forest never ends in a ruler-straight line."
+        ],
+        "links": [
+          {
+            "title": "Yosemite rockfall and sheeting joints",
+            "url": "https://www.nps.gov/yose/learn/nature/rockfall.htm"
+          },
+          {
+            "title": "Yosemite vegetation zones",
+            "url": "https://www.nps.gov/yose/learn/nature/plants.htm"
+          }
+        ]
+      },
+      {
+        "title": "Study the same mountain at three speeds",
+        "paragraphs": [
+          "On foot, compare the way DoloTwin’s pass roads meet the hillside with a scramble off the pavement. At driving speed, follow a line through Steep or Riders Republic and watch when the next gap becomes visible. Put Mira’s tallest stands on the outside of bends where they frame the exit. Keep the inside clear enough to see another driver.",
+          "Then fly. Above the Wild builds its journey around the Swiss lakes and mountains seen from a bush plane. At altitude the most expensive close branch can disappear. The boundary between meadow, forest, talus and snow has to survive. Test the transition from a jet’s descent to a parked buggy without a sudden change in canopy color."
+        ],
+        "links": [
+          {
+            "title": "DoloTwin",
+            "url": "https://store.steampowered.com/app/4786500/DoloTwin/"
+          },
+          {
+            "title": "Steep",
+            "url": "https://www.ubisoft.com/en-us/games/steep"
+          },
+          {
+            "title": "Riders Republic",
+            "url": "https://www.ubisoft.com/en-us/game/riders-republic"
+          },
+          {
+            "title": "Above the Wild",
+            "url": "https://store.steampowered.com/app/4347820"
+          }
+        ]
+      },
+      {
+        "title": "What to borrow from browser worlds",
+        "paragraphs": [
+          "Florian Poprat’s Alpine Forest is a useful check on what code alone can do for bark and stone. Snowflow Resort couples a moving snow surface to a rideable mountain. Try tire marks that disappear into old snow on the shaded side of the pass. Its WebGPU requirement limits what we can carry over to Mira’s WebGL 2 path.",
+          "Patch’s Forests at Scale precomputes distant views of trees and culls unseen clusters. Its author reports a 10.6 MB download and a phone layout checked in desktop emulation. Borrow the idea of preparing distant views ahead of use. Treat the desktop numbers as a warning about the cost of the complete package."
+        ],
+        "links": [
+          {
+            "title": "3D Alpine Forest",
+            "url": "https://poprat.ch/en/experiments/3d-alpine-forest/"
+          },
+          {
+            "title": "Snowflow Resort source",
+            "url": "https://github.com/laubsauger/snowflow_resort"
+          },
+          {
+            "title": "Forests at Scale",
+            "url": "https://patch.gg/patch/forests"
+          }
+        ]
+      },
+      {
+        "title": "Spend detail where the player stops",
+        "paragraphs": [
+          "Unity’s Book of the Dead team concentrated scanned detail near the base of conifers. In Mira, try pronounced bark scales, root flares and fallen bark chips around the lookout. Compare that with the same effort spent on needles high overhead. Judge both from the driver’s seat.",
+          "Guerrilla’s placement system assembles whole habitats. Use one shelter field for saplings, moss, bird calls and animal cover. Use a single gust direction for grass tips, branch tips and lake ripples, with a slower response in the trunk. A shared cause can make a small number of moving parts convincing.",
+          "The real-time GPU tree research is the ambitious alternative. Prototype expansion of a compact branching description into near geometry. Compare the cold build time and peak memory with a reusable, instanced collection of branch shapes. A tiny description can still generate an absurd number of vertices."
+        ],
+        "links": [
+          {
+            "title": "Unity’s conifer breakdown",
+            "url": "https://unity.com/blog/industry/book-of-the-dead-photogrammetry-assets-trees-vfx"
+          },
+          {
+            "title": "Guerrilla’s placement system",
+            "url": "https://www.guerrilla-games.com/read/gpu-based-procedural-placement-in-horizon-zero-dawn"
+          },
+          {
+            "title": "Real-Time GPU Tree Generation",
+            "url": "https://gpuopen.com/download/Real-Time_GPU_Tree_Generation.pdf"
+          }
+        ]
+      }
+    ]
+  }
+]

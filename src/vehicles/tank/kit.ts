@@ -18,6 +18,7 @@
  */
 import * as T from 'three/webgpu'
 import { attribute, float, uniform, vec2, vec3 } from 'three/tsl'
+import { retire } from '../../core/retire'
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js'
 import { mergedSurfaces, standardEmission } from '../skins/mergeStatic'
 import { TRACK_LUGS, applyShowroom, setRole, wrapTrackScroll, type Decorate } from '../skins/showroom'
@@ -820,7 +821,11 @@ export class ExpeditionTank {
    * its belt has run in metres. Call `pose` once after setting all six.
    */
   setPod(index: number, lift: number, rock: number, scroll: number) {
-    this.lift[index] = Math.min(POD_TRAVEL.up, Math.max(-POD_TRAVEL.down, lift)); this.rock[index] = rock; this.scroll[index] = scroll
+    if (index < 0 || index >= 6) return
+    const safeLift = Number.isFinite(lift) ? Math.min(POD_TRAVEL.up, Math.max(-POD_TRAVEL.down, lift)) : 0
+    const safeRock = Number.isFinite(rock) ? rock : 0
+    const safeScroll = Number.isFinite(scroll) ? scroll : 0
+    this.lift[index] = safeLift; this.rock[index] = safeRock; this.scroll[index] = safeScroll
   }
 
   /** Write the pods' current positions to whichever level is showing. Allocates nothing. */
@@ -858,9 +863,11 @@ export class ExpeditionTank {
   }
   /** Tail lamps brighten under braking; `headlights` false turns headlamps off. */
   setLights(braking: boolean, headlights = true, night = 1, headLevel = night) {
-    const dark = Math.max(night, headLevel)
+    const safeNight = Number.isFinite(night) ? Math.max(0, Math.min(1, night)) : 1
+    const safeHead = Number.isFinite(headLevel) ? Math.max(0, Math.min(1, headLevel)) : safeNight
+    const dark = Math.max(safeNight, safeHead)
     this.mats.by.tail.emissive.setRGB(braking ? TAIL.brake : headlights ? TAIL.idle * (0.2 + 0.8 * dark) : 0, 0, 0)
-    const k = headlights ? headLevel : 0; this.mats.by.head.emissive.setRGB(2.447059 * k, 2.858824 * k, 3 * k)
+    const k = headlights ? safeHead : 0; this.mats.by.head.emissive.setRGB(2.447059 * k, 2.858824 * k, 3 * k)
   }
   setShadows(cast: boolean) {
     for (const b of this.built) b?.root.traverse(o => { if (o instanceof T.Mesh && o.material === this.mats.packed) o.castShadow = cast })
@@ -881,7 +888,11 @@ export class ExpeditionTank {
     this.object.removeFromParent()
     // Whatever the showroom left attached is released here, with the sources it was built from.
     const materials = new Set<T.Material>([this.mats.packed, this.mats.canopy, ...Object.values(this.mats.by)])
-    this.object.traverse(o => { if (o instanceof T.Mesh) for (const m of Array.isArray(o.material) ? o.material : [o.material]) materials.add(m) })
+    this.object.traverse(o => {
+      if (o instanceof T.Mesh) for (const m of Array.isArray(o.material) ? o.material : [o.material]) materials.add(m)
+      if (o instanceof T.InstancedMesh) o.dispose()
+    })
     materials.forEach(m => m.dispose()); this.geometries.forEach(g => g.dispose())
+    retire(this.object)
   }
 }

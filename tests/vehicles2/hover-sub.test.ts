@@ -2,12 +2,13 @@ import { afterEach, beforeAll, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
 import { hoverSubMode } from '../../shared/previewParams'
 import { params } from '../../shared/params'
-import { initPhysics } from '../../src/core/physics'
+import { swell } from '../../shared/hoverSubParams'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { Hovercraft } from '../../src/vehicles/Hovercraft'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
-afterEach(() => params.set(hoverSubMode.def.id, hoverSubMode.def.default))
+afterEach(() => { params.set(hoverSubMode.def.id, hoverSubMode.def.default); params.set(swell.def.id, swell.def.default) })
 
 function scene(position: Vector3) {
   const h = harness()
@@ -170,6 +171,8 @@ it('uses the legacy liquid path when a deployed craft touches lava', () => {
 
 it('holds depth when stationary and unpowered in still water', () => {
   params.set(hoverSubMode.def.id, 1)
+  // Still water: no rocking swell (#716).
+  params.set(swell.def.id, 0)
   const h = scene(new Vector3(5, 5, 0))
   try {
     h.step(h.v)
@@ -183,5 +186,70 @@ it('holds depth when stationary and unpowered in still water', () => {
     }
     expect(h.v.wingsOpen).toBe(true)
     expect(maxDepthChange).toBeLessThan(.05)
+  } finally { h.dispose() }
+})
+
+it('rises from rest on Space, stays in hover on the held input, and permits a fresh dive', () => {
+  params.set(hoverSubMode.def.id, 1)
+  params.set(swell.def.id, 0)
+  const h = scene(new Vector3(5, 5, 0))
+  try {
+    h.step(h.v)
+    h.v.input.special = true
+    h.step(h.v)
+    expect(h.v.wingsOpen).toBe(true)
+    h.v.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+    h.v.input.special = false
+    const initialY = h.v.body.translation().y
+    const jumpSeq = h.v.object.userData.hoverJumpSeq
+    h.step(h.v)
+    expect(h.v.wingsOpen).toBe(false)
+    expect(h.v.body.translation().y - initialY).toBeLessThan(FIXED_DT)
+    expect(h.v.body.linvel().y).toBeGreaterThan(0)
+    for (let i = 0; i < 240; i++) {
+      h.step(h.v)
+      expect(h.v.wingsOpen).toBe(false)
+    }
+    expect(h.v.body.translation().y).toBeGreaterThan(12)
+    expect(h.v.object.userData.hoverJumpSeq).toBe(jumpSeq)
+    h.v.input.special = true
+    h.step(h.v)
+    expect(h.v.wingsOpen).toBe(true)
+  } finally { h.dispose() }
+})
+
+it('lets a moving craft pitch and roll on return, and stays in hover under a solid roof', () => {
+  params.set(hoverSubMode.def.id, 1)
+  params.set(swell.def.id, 0)
+  const h = scene(new Vector3(30, 4, 0))
+  try {
+    const roof = h.world.createCollider(RAPIER.ColliderDesc.cuboid(20, .25, 30)
+      .setTranslation(30, 8.25, 0).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+    h.step(h.v)
+    h.v.input.special = true
+    h.step(h.v)
+    expect(h.v.wingsOpen).toBe(true)
+    h.v.body.setLinvel({ x: 0, y: 0, z: -4 }, true)
+    h.v.input.special = false
+    h.v.input.y = -.5
+    h.v.input.x = .5
+    h.step(h.v)
+    expect(h.v.body.linvel().z).toBeLessThan(-3)
+    h.step(h.v, 17)
+    const q = h.v.body.rotation()
+    expect(2 * (q.x * q.w - q.y * q.z)).toBeGreaterThan(.02)
+    expect(2 * (q.x * q.y + q.w * q.z)).toBeLessThan(-.02)
+
+    h.v.input.x = h.v.input.y = 0
+    for (let i = 0; i < 180; i++) {
+      h.step(h.v)
+      expect(h.v.wingsOpen).toBe(false)
+      expect(h.v.body.translation().y).toBeLessThan(8)
+    }
+    expect(h.v.body.translation().y).toBeGreaterThan(6)
+    h.world.removeCollider(roof, true)
+    h.step(h.v, 180)
+    expect(h.v.wingsOpen).toBe(false)
+    expect(h.v.body.translation().y).toBeGreaterThan(12)
   } finally { h.dispose() }
 })

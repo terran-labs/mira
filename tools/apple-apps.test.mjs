@@ -23,12 +23,26 @@ test('both configurations of each Apple channel launch its own site', () => {
   }
 })
 
-test('Apple workflow parses and packages both channels and all store platforms', () => {
+test('Apple workflow parses, packages both channels, attaches DMGs on release, and builds all store platforms', () => {
   const workflow = JSON.parse(execFileSync('ruby', ['-ryaml', '-rjson', '-e',
-    'puts JSON.generate(YAML.safe_load(STDIN.read).fetch("jobs"))'], {
+    'puts JSON.generate(YAML.safe_load(STDIN.read))'], {
     input: readFileSync(new URL('../.github/workflows/apple-apps.yml', import.meta.url)),
     encoding: 'utf8',
   }))
-  assert.deepEqual(workflow.dmg.strategy.matrix.scheme.sort(), ['Mira', 'Mira Beta'])
-  assert.deepEqual(workflow.upload.strategy.matrix.platform.sort(), ['iOS', 'macOS', 'visionOS'])
+  assert.deepEqual(workflow.jobs.dmg.strategy.matrix.scheme.sort(), ['Mira', 'Mira Beta'])
+  assert.deepEqual(workflow.jobs.upload.strategy.matrix.platform.sort(), ['iOS', 'macOS', 'visionOS'])
+  assert.equal(workflow.jobs.attach.needs, 'dmg')
+  assert.equal(workflow.jobs.attach.if, "github.event_name == 'release'")
+  assert.equal(workflow.jobs.attach.permissions.contents, 'write')
+  assert.ok(workflow.jobs.attach.steps.some(s => typeof s.run === 'string' && s.run.includes('gh release upload')))
+})
+
+test('Windows and Linux wrappers allow Cloudflare challenge and Access hosts like Apple MiraConfig', () => {
+  const win = readFileSync(new URL('../native/windows/src/main.rs', import.meta.url), 'utf8')
+  const linux = readFileSync(new URL('../native/linux/main.cjs', import.meta.url), 'utf8')
+  for (const [label, src] of [['windows', win], ['linux', linux]]) {
+    for (const host of ['challenges.cloudflare.com', 'static.cloudflareinsights.com', '.cloudflareaccess.com']) {
+      assert.ok(src.includes(host), `${label} wrapper should allow ${host}`)
+    }
+  }
 })

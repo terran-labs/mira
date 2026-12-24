@@ -13,12 +13,22 @@ try {
     const page = await browser.newPage({ viewport: { width, height }, hasTouch: phone, isMobile: phone })
     page.setDefaultTimeout(15000)
     await page.goto(base + '?autoplay=1&room=backdrop-' + Date.now())
-    await page.waitForFunction(() => window.mira?.shell.playing, null, { timeout: 180000 })
+    await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.dropping && !document.querySelector('.mira-shell')?.classList.contains('is-descending') && !document.querySelector('.mira-shell')?.hasAttribute('data-hud-reveal'), null, { timeout: 180000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 180000 })
     await page.evaluate(() => window.mira.params.set('daydream.seconds', 0, 'local'))
-    const rail = page.locator('.world-inspector')
+    const rail = page.locator('aside.world-inspector')
     const open = async () => {
-      if (!await rail.isVisible()) await page.locator('.inspector-toggle').click()
+      if (!await rail.isVisible()) {
+        const toggle = page.locator('.inspector-toggle')
+        // On phones, .inspector-toggle hides while panels are already open (aria-pressed="true").
+        await page.waitForFunction(() => {
+          const r = document.querySelector('aside.world-inspector')
+          const t = document.querySelector('.inspector-toggle')
+          const vis = el => !!el && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0
+          return vis(r) || vis(t)
+        })
+        if (!await rail.isVisible() && await toggle.isVisible()) await toggle.click()
+      }
       await rail.waitFor()
     }
     await open()

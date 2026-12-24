@@ -217,7 +217,7 @@ try {
         await page.waitForFunction(() => window.mira?.shell && document.documentElement.dataset.boot === 'done')
         await setMaterial(page, value, material)
         await page.waitForTimeout(350)
-        await cleanInk(page, '.mira-shell .galaxy-ui', '.lobby-gear')
+        await cleanInk(page, '.mira-shell .galaxy-ui', touch ? '.lobby-menu-button' : '.lobby-gear')
         await page.evaluate(() => mira.shell.updateNotice.show('26.11.9999'))
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
         if (material === 'liquid') {
@@ -226,7 +226,7 @@ try {
         await cleanInk(page, '.mira-shell .galaxy-ui', '.update-banner')
         const bannerParity = await page.evaluate(() => {
           const banner = document.querySelector('.update-banner')
-          const actions = [...banner.querySelectorAll('.update-reload, .update-whatsnew')]
+          const actions = [...banner.querySelectorAll('.update-banner-actions .liquid-glass')]
           const style = getComputedStyle(banner)
           const probe = document.createElement('div')
           probe.style.background = 'var(--interface-tint)'
@@ -242,7 +242,7 @@ try {
             tint,
           }
         })
-        assert.deepEqual(bannerParity.actionSurfaces, [null, null], 'update banner pill buttons do not claim shader glass')
+        assert.deepEqual(bannerParity.actionSurfaces, [null], 'the Reload pill does not claim shader glass')
         if (material === 'liquid') {
           assert.equal(bannerParity.bannerSurface, 'shader', 'update banner uses the Liquid shader in Liquid mode')
         } else {
@@ -253,9 +253,11 @@ try {
         await page.locator('.update-banner .update-dismiss').click()
         await page.locator('.update-banner').waitFor({ state: 'hidden' })
         await page.evaluate(() => { try { sessionStorage.removeItem('mira.update.dismissed') } catch {} })
+        if (touch && !(await page.locator('.lobby-gear').isVisible())) await page.locator('.lobby-menu-button').click()
         await page.locator('.lobby-gear').click()
         await cleanInk(page, '#lobby-settings', '#lobby-settings .lobby-settings-close')
         await page.locator('#lobby-settings .lobby-settings-close').click()
+        if (touch && !(await page.locator('.lobby-about').isVisible())) await page.locator('.lobby-menu-button').click()
         await page.locator('.lobby-about').click()
         await page.locator('.lobby-sheet[open] .welcome-ring-arrow').first().waitFor({ state: 'visible' })
         await cleanInk(page, '.lobby-sheet[open]', '.lobby-sheet[open] .welcome-ring-arrow')
@@ -279,6 +281,7 @@ try {
             }),
             aboutCurrent: about ? {
               surface: about.dataset.glassSurface ?? null,
+              visibility: getComputedStyle(about).visibility,
               shadow: getComputedStyle(about).boxShadow,
               bg: getComputedStyle(about).backgroundColor,
             } : null,
@@ -289,7 +292,10 @@ try {
         assert.ok(welcomeParity.arrows.every(a => a.surface === null && a.backdrop === 'none'), 'Welcome carousel arrows stay plain without shader surfaces or backdrop blur')
         if (!touch) {
           assert.ok(welcomeParity.aboutCurrent, 'desktop Welcome sheet marks its dock button .is-current')
-          if (material === 'liquid') assert.equal(welcomeParity.aboutCurrent.surface, 'shader', 'Liquid .is-current dock button stays shader-rendered')
+          // While a lobby sheet dialog is open, lobby-sheet.css hides .lobby-gear-dock and lobby.ts
+          // scopes shader faces strictly to dialog[open], releasing hidden dock surfaces.
+          assert.equal(welcomeParity.aboutCurrent.visibility, 'hidden', 'lobby dock hides while a lobby sheet dialog is open')
+          if (material === 'liquid') assert.equal(welcomeParity.aboutCurrent.surface, null, 'hidden dock button releases its shader surface behind open modal sheet')
           else {
             assert.notEqual(welcomeParity.aboutCurrent.shadow, 'none', 'Flat .is-current dock button shows its on ring')
             assert.notEqual(welcomeParity.aboutCurrent.bg, welcomeParity.tint, 'Flat .is-current dock button uses the on fill')

@@ -106,7 +106,7 @@ let activeTileSize = 2048
 
 export function setActiveSurfBreaks(breaks: readonly SurfBreak[], tileSize: number): void {
   activeBreaks = breaks
-  activeTileSize = tileSize > 0 ? tileSize : 2048
+  activeTileSize = Number.isFinite(tileSize) && tileSize > 0 ? tileSize : 2048
 }
 
 export function getActiveSurfBreaks(): { breaks: readonly SurfBreak[]; tileSize: number } {
@@ -121,11 +121,22 @@ export function surfBreaksActive(seaFrozen = false, seaIsLava = false): boolean 
     && waterSurfHeight.value > 0.05
 }
 
+function isValidBreak(b: SurfBreak | null | undefined): b is SurfBreak {
+  return Boolean(
+    b
+    && b.rx > 0 && b.rz > 0 && b.wavelength > 0
+    && Number.isFinite(
+      b.cx + b.cz + b.ux + b.uz + b.rx + b.rz + b.wavelength + b.phase0 + b.groupPhase0 + b.heightScale,
+    ),
+  )
+}
+
 export function surfMaxAmplitude(seaFrozen = false, seaIsLava = false): number {
   if (!surfBreaksActive(seaFrozen, seaIsLava)) return 0
   let maxScale = 0
   for (let i = 0; i < activeBreaks.length; i++) {
-    if (activeBreaks[i].heightScale > maxScale) maxScale = activeBreaks[i].heightScale
+    const b = activeBreaks[i]
+    if (isValidBreak(b) && b.heightScale > maxScale) maxScale = b.heightScale
   }
   return (waterSurfHeight.value / SURF_NORM_SPAN) * maxScale * SURF_MAX_CREST_FACTOR
 }
@@ -158,10 +169,10 @@ function sampleTerrainHeight(data: SurfTerrainInput, x: number, z: number): numb
   const wz = z >= -half && z < half ? z : z - size * Math.floor(z / size + 0.5)
   const gx = (wx + half) * invCell
   const gz = (wz + half) * invCell
-  const ix = gx >= 0 ? (gx > maxIdx ? maxIdx : gx | 0) : Math.floor(gx)
-  const iz = gz >= 0 ? (gz > maxIdx ? maxIdx : gz | 0) : Math.floor(gz)
-  const fx = gx - ix
-  const fz = gz - iz
+  const ix = gx <= 0 ? 0 : (gx > maxIdx ? maxIdx : gx | 0)
+  const iz = gz <= 0 ? 0 : (gz > maxIdx ? maxIdx : gz | 0)
+  const fx = gx <= 0 ? 0 : (gx >= maxIdx + 1 ? 1 : gx - ix)
+  const fz = gz <= 0 ? 0 : (gz >= maxIdx + 1 ? 1 : gz - iz)
   const i = iz * n + ix
   const h = data.heights
   const h10 = h[i + 1]
@@ -285,9 +296,14 @@ function finalizeBreak(seed: number, index: number, c: CandidateBreak): SurfBrea
  * Non-Archipelago and dry worlds receive an empty array.
  */
 export function placeSurfBreaks(data: SurfTerrainInput, sea = 0): SurfBreak[] {
-  if (!data || data.settings?.look !== ARCHIPELAGO_LOOK || data.settings?.dry) return []
+  if (!data || data.settings?.look !== ARCHIPELAGO_LOOK || data.settings?.dry || !Number.isFinite(sea)) return []
   const size = data.size
-  if (!(size >= 256) || data.resolution < 17) return []
+  if (
+    !Number.isFinite(size) || !(size >= 256)
+    || !Number.isInteger(data.resolution) || data.resolution < 17
+    || !Number.isFinite(data.cell) || !(data.cell > 0)
+    || !data.heights || data.heights.length < data.resolution * data.resolution
+  ) return []
   const seed = data.seed | 0
   const spawns = data.layout?.spawns ?? [{ x: 0, z: 0 }]
   const half = size * 0.5
@@ -392,16 +408,23 @@ export function evalSurfField(
   out.weight = 0
 
   const len = breaks.length
-  if (len === 0 || !(heightMeters > 0.05) || !(tileSize > 0)) return out
+  if (
+    len === 0
+    || !Number.isFinite(heightMeters) || !(heightMeters > 0.05)
+    || !Number.isFinite(tileSize) || !(tileSize > 0)
+    || !Number.isFinite(x) || !Number.isFinite(z)
+    || !Number.isFinite(t)
+  ) return out
   const shoal = surfShoal(depth)
   if (!(shoal > 0)) return out
 
-  const g = gravity > 0.05 ? gravity : 9.81
+  const g = Number.isFinite(gravity) && gravity > 0.05 ? gravity : 9.81
   const invTile = 1 / tileSize
   const baseAmp = heightMeters / SURF_NORM_SPAN
 
   for (let i = 0; i < len && i < MAX_SURF_BREAKS; i++) {
     const b = breaks[i]
+    if (!isValidBreak(b)) continue
     const dx = wrapDeltaExact(x - b.cx, tileSize, invTile)
     const dz = wrapDeltaExact(z - b.cz, tileSize, invTile)
     const along = dx * b.ux + dz * b.uz
@@ -481,20 +504,27 @@ export function evalSurfVertexHeight(
   cellStep: number,
 ): number {
   const len = breaks.length
-  if (len === 0 || !(heightMeters > 0.05) || !(tileSize > 0)) return 0
+  if (
+    len === 0
+    || !Number.isFinite(heightMeters) || !(heightMeters > 0.05)
+    || !Number.isFinite(tileSize) || !(tileSize > 0)
+    || !Number.isFinite(x) || !Number.isFinite(z)
+    || !Number.isFinite(t)
+  ) return 0
   const shoal = surfShoal(depth)
   if (!(shoal > 0)) return 0
 
-  const g = gravity > 0.05 ? gravity : 9.81
+  const g = Number.isFinite(gravity) && gravity > 0.05 ? gravity : 9.81
   const invTile = 1 / tileSize
   const baseAmp = (heightMeters / SURF_NORM_SPAN) * shoal
-  const safeCell = Math.max(1e-5, cellStep)
+  const safeCell = Number.isFinite(cellStep) ? Math.max(1e-5, cellStep) : 1e-5
   const c3 = safeCell * 3
   const invCell2 = 0.5 / safeCell
 
   let sum = 0
   for (let i = 0; i < len && i < MAX_SURF_BREAKS; i++) {
     const b = breaks[i]
+    if (!isValidBreak(b)) continue
     const dx = wrapDeltaExact(x - b.cx, tileSize, invTile)
     const dz = wrapDeltaExact(z - b.cz, tileSize, invTile)
     const along = dx * b.ux + dz * b.uz
@@ -547,9 +577,9 @@ export function packSurfUniformFrame(
   worldOut: Vec4Like,
   scale = 1,
 ): number {
-  const tile = activeTileSize > 0 ? activeTileSize : 2048
+  const tile = Number.isFinite(activeTileSize) && activeTileSize > 0 ? activeTileSize : 2048
   setVec4(worldOut, tile, 1 / tile, SURF_SHOAL_MIN, SURF_SHOAL_INV_SPAN)
-  if (!surfBreaksActive(seaFrozen, seaIsLava) || !(scale > 1e-4)) {
+  if (!surfBreaksActive(seaFrozen, seaIsLava) || !Number.isFinite(scale) || !(scale > 1e-4)) {
     for (let i = 0; i < MAX_SURF_BREAKS; i++) {
       setVec4(geomOut[i], 0, 0, 0, 0)
       setVec4(dirOut[i], 1, 0, 0, 1)
@@ -558,27 +588,29 @@ export function packSurfUniformFrame(
     return 0
   }
 
-  const g = gravity > 0.05 ? gravity : 9.81
+  const safeT = Number.isFinite(t) ? t : 0
+  const g = Number.isFinite(gravity) && gravity > 0.05 ? gravity : 9.81
   const baseAmp = (waterSurfHeight.value * scale) / SURF_NORM_SPAN
-  const count = Math.min(MAX_SURF_BREAKS, activeBreaks.length)
-  for (let i = 0; i < MAX_SURF_BREAKS; i++) {
-    if (i < count) {
-      const b = activeBreaks[i]
-      const k = TAU / b.wavelength
-      const omega = Math.sqrt(g * k)
-      const omegaGroup = omega * SURF_GROUP_OMEGA_RATIO
-      const phaseRaw = (b.phase0 - omega * t) % TAU
-      const phase = phaseRaw < 0 ? phaseRaw + TAU : phaseRaw
-      const gPhaseRaw = (b.groupPhase0 - omegaGroup * t) % TAU
-      const gPhase = gPhaseRaw < 0 ? gPhaseRaw + TAU : gPhaseRaw
-      setVec4(geomOut[i], b.cx, b.cz, 1 / (b.rx * b.rx), 1 / (b.rz * b.rz))
-      setVec4(dirOut[i], b.ux, b.uz, k, b.wavelength)
-      setVec4(phaseOut[i], phase, gPhase, baseAmp * b.heightScale, 0)
-    } else {
-      setVec4(geomOut[i], 0, 0, 0, 0)
-      setVec4(dirOut[i], 1, 0, 0, 1)
-      setVec4(phaseOut[i], 0, 0, 0, 0)
-    }
+  let packed = 0
+  for (let i = 0; i < activeBreaks.length && packed < MAX_SURF_BREAKS; i++) {
+    const b = activeBreaks[i]
+    if (!isValidBreak(b)) continue
+    const k = TAU / b.wavelength
+    const omega = Math.sqrt(g * k)
+    const omegaGroup = omega * SURF_GROUP_OMEGA_RATIO
+    const phaseRaw = (b.phase0 - omega * safeT) % TAU
+    const phase = phaseRaw < 0 ? phaseRaw + TAU : phaseRaw
+    const gPhaseRaw = (b.groupPhase0 - omegaGroup * safeT) % TAU
+    const gPhase = gPhaseRaw < 0 ? gPhaseRaw + TAU : gPhaseRaw
+    setVec4(geomOut[packed], b.cx, b.cz, 1 / (b.rx * b.rx), 1 / (b.rz * b.rz))
+    setVec4(dirOut[packed], b.ux, b.uz, k, b.wavelength)
+    setVec4(phaseOut[packed], phase, gPhase, baseAmp * b.heightScale, 0)
+    packed++
   }
-  return count
+  for (let i = packed; i < MAX_SURF_BREAKS; i++) {
+    setVec4(geomOut[i], 0, 0, 0, 0)
+    setVec4(dirOut[i], 1, 0, 0, 1)
+    setVec4(phaseOut[i], 0, 0, 0, 0)
+  }
+  return packed
 }

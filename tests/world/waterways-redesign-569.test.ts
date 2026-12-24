@@ -10,10 +10,10 @@ import { params } from '../../shared/params'
 import { terrainWaterwaysV2 } from '../../shared/previewParams'
 import { qualityProfile } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { buildSpringHood } from '../../src/world/terrain/caves/hoodVolume'
 import { riverSpeed } from '../../src/world/terrain/lava'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { springCavePoolSurfaceAt } from '../../src/world/terrain/springCaveLayout'
 import { apronGeometry } from '../../src/world/terrain/volcanics'
@@ -45,7 +45,7 @@ describe('first-principles waterways redesign (#569)', () => {
 
     applyPlanet('alpine', 373048)
     const prodSettings = { ...currentTerrainSettings(), waterwaysV2: 0 }
-    const prodData = generateTerrain(373048, prodSettings)
+    const prodData = sharedTerrain(373048, prodSettings)
     for (const c of prodData.caves ?? []) {
       expect(c.outletHalfWidth).toBeUndefined()
     }
@@ -67,8 +67,7 @@ describe('first-principles waterways redesign (#569)', () => {
     for (const [planet, seed] of worlds) {
       applyPlanet(planet, seed)
       const settings = { ...currentTerrainSettings(), waterwaysV2: 1 }
-      const data = generateTerrain(seed, settings)
-      sealSeam(data)
+      const data = sharedTerrain(seed, settings, { sealed: true })
       const sampler = new HeightSampler(data)
       const seaLevel = data.settings.dry ? -Infinity : 0
       const lines = drapedRivers(data.lava, sampler, seaLevel, true)
@@ -84,7 +83,7 @@ describe('first-principles waterways redesign (#569)', () => {
 
       // Pillar 3: No cramped <= 14 m terminal river box canyons on wet worlds.
       for (const p of data.lava.pools) {
-        if (p.hotSpring) continue
+        if (p.hotSpring || p.cascadeShelf) continue
         expect(p.radius, `${planet} ${seed} terminal lake radius`).toBeGreaterThanOrEqual(24)
       }
 
@@ -203,8 +202,7 @@ describe('first-principles waterways redesign (#569)', () => {
     for (const [planet, seed] of worlds) {
       applyPlanet(planet, seed)
       const settings = { ...currentTerrainSettings(), waterwaysV2: 1 }
-      const data = generateTerrain(seed, settings)
-      sealSeam(data)
+      const data = sharedTerrain(seed, settings, { sealed: true })
       const sampler = new HeightSampler(data)
       const caves = data.caves ?? []
 

@@ -134,7 +134,23 @@ export const postGIRadius = defineParam({ id: 'post.giRadius', label: 'Indirect 
 export const postClouds = defineParam({ id: 'post.clouds', label: 'Volumetric clouds', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.1, deferred: true })
 export const postCloudHighRes = defineParam({ id: 'post.cloudHighRes', label: 'Full resolution high clouds', group: g, scope: c, default: true, deferred: true })
 export const postCloudTemporal = defineParam({ id: 'post.cloudTemporal', label: 'Accumulate cloud history', group: g, scope: c, default: true, deferred: true })
+export const postCloudChromaClamp = defineParam({ id: 'post.cloudChromaClamp', label: 'Limit cloud color and brightness separately', group: g, scope: c, default: true, deferred: true })
+export const postCloudAdaptive = defineParam({ id: 'post.cloudAdaptive', label: 'Adapt cloud steps to the visible deck', group: g, scope: c, default: true, deferred: true })
+export const postCloudBeforeTaau = defineParam({ id: 'post.cloudBeforeTaau', label: 'Use depth-aware cloud and mist compositing', group: g, scope: c, default: true, deferred: true })
 export const postCloudTemporalBlend = defineParam({ id: 'post.cloudTemporalBlend', label: 'Cloud history weight', group: g, scope: c, default: 0.88, min: 0, max: 0.95, step: 0.02 })
+/** Issue 709: how far cloud history may stray from this frame's neighbourhood, in standard deviations of it. */
+export const postCloudClamp = defineParam({ id: 'post.cloudClamp', label: 'Cloud history clamp width', group: g, scope: c, default: 1, min: 0.5, max: 4, step: 0.25 })
+/** Issue 709: how far the march's start offset turns each frame (1 the golden ratio, 0 held still). */
+export const postCloudJitterTurn = defineParam({ id: 'post.cloudJitterTurn', label: 'Cloud march offset turn per frame', group: g, scope: c, default: 1, min: 0, max: 1, step: 1 })
+/** Issue 709: open sky keeps its cloud history while the camera turns (0 as before: a fast turn threw it away and showed the raw march). */
+export const postCloudSkyHistory = defineParam({ id: 'post.cloudSkyHistory', label: 'Cloud history kept over open sky while turning', group: g, scope: c, default: 1, min: 0, max: 1, step: 1 })
+/** Issue 709: where there is no cloud history yet (sky newly in view), show the neighbourhood's balanced mean instead of the raw march and its 2x2 stipple (0 raw, as before). */
+export const postCloudFreshSmooth = defineParam({ id: 'post.cloudFreshSmooth', label: 'Smooth cloud newly in view', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.25 })
+/** Issue 709: how much of far cloud's new sample is its balanced neighbourhood mean, which cancels the march's 2x2 phase pattern (0 the raw sample as before; near cloud already takes the mean). */
+export const postCloudFarSmooth = defineParam({ id: 'post.cloudFarSmooth', label: 'Smooth the march pattern in far cloud', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
+/** When Auto reduces effects, smooth the low resolution cloud pass over open sky (#709). */
+export const postCloudUpsample = defineParam({ id: 'post.cloudUpsample', label: 'Smooth reduced clouds', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
+export const postCloudDetailFootprint = defineParam({ id: 'post.cloudDetailFootprint', label: 'Fade fine detail in reduced clouds', group: g, scope: c, default: 0, min: 0, max: 2, step: 0.1 })
 export const postCloudScale = defineParam({ id: 'post.cloudScale', label: 'Cloud volume resolution scale', group: g, scope: c, default: 0.35, min: 0.25, max: 0.5, step: 0.05, deferred: true })
 export const postCloudSteps = defineParam({ id: 'post.cloudSteps', label: 'Cloud raymarch steps', group: g, scope: c, default: 16, min: 8, max: 32, step: 4, deferred: true })
 export const postCloudBase = defineParam({ id: 'post.cloudBase', label: 'Cloud base height (m)', group: g, scope: c, default: 300, min: 50, max: 1500, step: 10 })
@@ -154,7 +170,7 @@ export const postCloudBillow = defineParam({ id: 'post.cloudBillow', label: 'Cum
 export const postCloudMid = defineParam({ id: 'post.cloudMid', label: 'Mid-level cloud rows and lenses', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudMidHeight = defineParam({ id: 'post.cloudMidHeight', label: 'Mid-level cloud height (m)', group: g, scope: c, default: 570, min: 200, max: 2000, step: 10 })
 export const postCloudCirrus = defineParam({ id: 'post.cloudCirrus', label: 'High cirrus', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
-export const postCloudCirrusHeight = defineParam({ id: 'post.cloudCirrusHeight', label: 'High cirrus height (m)', group: g, scope: c, default: 680, min: 300, max: 3000, step: 10 })
+export const postCloudCirrusHeight = defineParam({ id: 'post.cloudCirrusHeight', label: 'High cirrus height (m)', group: g, scope: c, default: 740, min: 300, max: 3000, step: 10 })
 /**
  * Issue 646 (the owner, 12 December 2026: the streaky clouds "snap into being visible ... I think you
  * should just have them very, very gradually smoothly disappear as I climb an altitude and get closer
@@ -202,7 +218,8 @@ export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'C
  * cloudOutflow: the mid layer gathers in the lee of high ground and storms, the cirrus streams
  * off storm tops. 0 spreads both evenly round the planet.
  */
-export const postCloudBaseSpread = defineParam<number>({ id: 'post.cloudBaseSpread', label: 'Cloud heights follow the weather (preview)', group: g, scope: c, default: 0.65, min: 0, max: 1, step: 0.05 })
+export const postCloudBaseSpread = defineParam<number>({ id: 'post.cloudBaseSpread', label: 'Cloud heights follow the weather (preview)', group: g, scope: c, default: 0.95, min: 0, max: 1, step: 0.05 })
+export const postCloudStarlight = defineParam<number>({ id: 'post.cloudStarlight', label: 'Night-side cloud indirect starlight (0 off, 1 default, 2 bright)', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudBreakup = defineParam<number>({ id: 'post.cloudBreakup', label: 'Cloud pattern breakup from orbit (preview)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 /** Issue 438, stage 3 (world-scoped: it lays out the weather everyone in a room shares). */
 export { postCloudFogBridge } from '../../../shared/previewParams'
@@ -226,7 +243,7 @@ export const postDebug = defineParam({ id: 'post.debug', label: 'Debug view: 0 o
 export const postToneMap = defineParam<number>({ id: 'post.toneMap', label: 'Tone mapping: 0 ACES, 1 AgX, 2 Neutral', group: g, scope: c, default: 1, min: 0, max: 2, step: 1, deferred: true })
 
 
-export const postHeat = defineParam({ id: 'post.heat', label: 'Heat shimmer over lava', group: g, scope: c, default: 0.6, min: 0, max: 2, step: 0.05, deferred: true })
+export const postHeat = defineParam({ id: 'post.heat', label: 'Heat shimmer over lava', group: g, scope: c, default: 0, min: 0, max: 2, step: 0.05, deferred: true })
 
 /**
  * Underwater murk focus: water scatters light a little off its path, so what is seen through

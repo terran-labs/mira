@@ -8,6 +8,7 @@ export class AtmosphericMix {
   readonly gain: GainNode
   private lastGain = 1
   private lastCutoff: number
+  private disposed = false
 
   constructor(private readonly context: BaseAudioContext, output: AudioNode) {
     this.filter = context.createBiquadFilter()
@@ -20,6 +21,7 @@ export class AtmosphericMix {
   }
 
   update(density: number | undefined, now: number): void {
+    if (this.disposed || !Number.isFinite(now)) return
     const gain = density === undefined ? 1 : airGain(density)
     const nyquist = this.context.sampleRate / 2
     const cutoff = density === undefined ? nyquist : Math.min(nyquist, airCutoff(gain))
@@ -35,6 +37,8 @@ export class AtmosphericMix {
   }
 
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     this.filter.disconnect()
     this.gain.disconnect()
   }

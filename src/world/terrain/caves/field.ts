@@ -12,7 +12,7 @@ import { hash2 } from '../noise'
 /** Smooth maximum (a rounded union of two solids): `k` is the rounding width in metres. */
 export function smoothMax(a: number, b: number, k: number): number {
   const d = a - b
-  if (k <= 0) return d > 0 ? a : b
+  if (!Number.isFinite(k) || k <= 0) return d > 0 ? a : b
   if (d <= -k) return b
   if (d >= k) return a
   const h = 0.5 + (0.5 * d) / k
@@ -22,7 +22,7 @@ export function smoothMax(a: number, b: number, k: number): number {
 /** Smooth minimum (a rounded cut of one solid by another): `k` is the rounding width in metres. */
 export function smoothMin(a: number, b: number, k: number): number {
   const d = b - a
-  if (k <= 0) return d > 0 ? a : b
+  if (!Number.isFinite(k) || k <= 0) return d > 0 ? a : b
   if (d <= -k) return b
   if (d >= k) return a
   const h = 0.5 + (0.5 * d) / k
@@ -87,5 +87,5 @@ export function fbm3(x: number, y: number, z: number, seed: number, octaves: num
     x = x * 2 + 17.3; y = y * 2 - 9.1; z = z * 2 + 4.7
     amp *= 0.5
   }
-  return sum / norm
+  return norm > 0 ? sum / norm : 0
 }

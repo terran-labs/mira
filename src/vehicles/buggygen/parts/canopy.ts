@@ -80,10 +80,26 @@ export function buildCanopy(detail: 0 | 1 | 2, body?: Surface): { part: 'canopy'
   const dome = detail === 0 ? 14 : detail === 1 ? 8 : 6, rings = detail === 0 ? 15 : detail === 1 ? 9 : 5
   const m = new Mesh()
   const rayOrigin: [number, number, number] = [0, 0, 0]
+  // Pre-filter the body surface once to the canopy's deck footprint (with generous Catmull-Rom
+  // overshoot margin), so all downward seating rays skip ~85% of the body triangles cleanly.
+  let seatBody = body
+  if (body) {
+    let maxW = 0, minBase = Infinity, maxBase = -Infinity, minZ = Infinity, maxZ = -Infinity
+    for (let i = 0; i < CANOPY_STATIONS.length; i++) {
+      const s = CANOPY_STATIONS[i]
+      const z = tailZ(s[0])
+      if (s[1] > maxW) maxW = s[1]
+      if (s[2] < minBase) minBase = s[2]
+      if (s[2] > maxBase) maxBase = s[2]
+      if (z < minZ) minZ = z
+      if (z > maxZ) maxZ = z
+    }
+    seatBody = body.nearBox(-maxW - .1, minBase - .3, minZ - .05, maxW + .1, maxBase + .5, maxZ + .05)
+  }
   const seat = (x: number, z: number, base: number) => {
-    if (!body) return base
+    if (!seatBody) return base
     rayOrigin[0] = x; rayOrigin[1] = base + .4; rayOrigin[2] = z
-    const deck = body.ray(rayOrigin, DOWN_RAY, .6)?.point[1]
+    const deck = seatBody.ray(rayOrigin, DOWN_RAY, .6)?.point[1]
     return deck === undefined ? base : Math.min(base, deck - CANOPY_SINK)
   }
   const cosTable = new Float64Array(dome + 1)

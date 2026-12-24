@@ -56,7 +56,8 @@ export function initPhysics(): Promise<void> {
 }
 
 export function createWorld(gravityY: number): RAPIER.World {
-  const world = new RAPIER.World({ x: 0, y: -gravityY, z: 0 })
+  const g = Number.isFinite(gravityY) ? gravityY : 9.81
+  const world = new RAPIER.World({ x: 0, y: -g, z: 0 })
   world.timestep = FIXED_DT
   return world
 }

@@ -87,11 +87,13 @@ const FRAME = /^\/(?:assets\/[A-Za-z0-9._-]{1,80}\.js|src\/[A-Za-z0-9/._-]{1,160
 /** Frames joined by " < ": only those of our own bundle's shape; at most three. */
 export function cleanFrames(v: unknown): string {
   if (typeof v !== 'string') return ''
-  const parts = v.split(' < ')
+  const bounded = v.length > 2000 ? v.slice(0, 2000) : v
+  const parts = bounded.split(' < ')
   const out: string[] = []
   for (let i = 0; i < parts.length; i++) {
-    if (FRAME.test(parts[i])) {
-      out.push(parts[i])
+    const part = parts[i]
+    if (!part.includes('..') && FRAME.test(part)) {
+      out.push(part)
       if (out.length === 3) break
     }
   }

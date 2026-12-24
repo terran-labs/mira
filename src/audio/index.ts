@@ -1,12 +1,17 @@
-import { UnderwaterAmbience } from './UnderwaterAmbience'
+import { nearestImage } from '../../shared/wrap'
+import { UnderwaterAmbience, type UnderwaterAcousticExtras } from './UnderwaterAmbience'
+import { newWaterProperties } from '../world/water/waterProperties'
+import { CavernAcoustics, cavernAcousticsAt, cavernWindAttenuation, seaCaveEnclosureAt, thermalVentProximityAt, type CavernSample } from './CavernAcoustics'
 import { hoverJumpFeedback, underwaterAmbience } from '../../shared/previewParams'
 import { omegaSpeed } from '../../shared/omegaParams'
 import { holdGain } from './holdGain'
 import { kRate } from './kRate'
+import { clampAudioHz } from './nyquist'
 import { airGain, atmoAirDensityNow } from './atmoAcoustics'
 import { AtmosphericMix } from './AtmosphericMix'
 import { audioAtmosphericAcoustics, descentWarp } from './params'
 import { synthDescentWhoosh, type DescentWhoosh } from './DescentWhoosh'
+import { synthRoomArrival } from './RoomArrival'
 import { touchdownFall } from '../world/water/spraySim'
 import * as THREE from 'three/webgpu'
 import type { System } from '../core/Game'
@@ -45,11 +50,19 @@ const WHEELS_SPLASH_GAP=.06
 const EMERGE_UNDER=1.3,EMERGE_RISE=.3
 import { CONTACT_FLOOR, ContactLimiter, CrashWatcher, ScrapeVoice, contactStrength, createImpactCeiling, impactStrength, synthImpact, type ImpactKind } from './Impacts'
 const UI_CUES = new Set<Cue>(['click', 'capture', 'win', 'tag', 'tick', 'join', 'leave', 'contested', 'lost'])
+const TRANSIENT_LIMIT = 32
+const ACTION_TRANSIENT_LIMIT = TRANSIENT_LIMIT - 4
+const UI_TRANSIENT_LIMIT = TRANSIENT_LIMIT - 2
 import { synthMaterialize, synthMaterializeDrop, synthZorbPulse, type MaterializeVoice } from './VehicleCues'
 import type { SurfaceKind } from '../world/terrain/surface'
 import { synthHoverJump } from './VehicleCues'
-import { WorldAudio, lavaProximity, type AudioTerrain } from './WorldAudio'
+import {
+  WorldAudio, lavaProximity, sampleAlpineAscentAmbience,
+  type AlpineAscentAmbience, type AudioTerrain, type WorldAudioMix,
+} from './WorldAudio'
 import type { Vehicle } from '../vehicles/Vehicle'
+import type { Cyber } from '../vehicles/cyber/Cyber'
+import { airThrottleArmed } from '../vehicles/chassis/BrushDrivetrain'
 import { Score, biomeSoundscapes, lobbyStyle, scoreConvoy, scoreReportLine, scoreSeed, scoreTerrain, type MatchMood } from './score/Score'
 import { readSavedVariations, setSavedVariationIndex } from './score/soundscapes'
 import { applySubmerge } from './score/ScoreSynth'
@@ -76,7 +89,7 @@ const SPEECH_GAIN_TIME = 0.025
 
 /** Metres the camera sits below a real liquid surface; 0 above liquid, on dry ground, or on ice. */
 export function cameraSubmersion(position: Position, terrain?: Pick<AudioTerrain, 'liquidHeightAt' | 'liquidKindAt'>): number {
-  if (!terrain) return 0
+  if (!terrain || !finitePos(position)) return 0
   if (terrain.liquidKindAt && !terrain.liquidKindAt(position.x, position.z)) return 0
   const liquid = terrain.liquidHeightAt?.(position.x, position.z) ?? -Infinity
   return Number.isFinite(liquid) && liquid > position.y ? liquid - position.y : 0
@@ -108,19 +121,23 @@ export const AUDIO_FADE_FLOOR = 0.0001
 
 /** Schedule a smooth logarithmic (exponential) master gain fade-out without clicking (#543). */
 export function scheduleMasterFadeOut(gain: AudioParam, now: number, seconds: number): void {
+  if (!Number.isFinite(now)) return
   holdGain(gain, now)
-  if (seconds <= 0) {
+  const safeSeconds = Number.isFinite(seconds) && seconds > 0 ? seconds : 0
+  if (safeSeconds <= 0) {
     gain.setValueAtTime(0, now)
     return
   }
-  const tau = Math.max(0.02, seconds / AUDIO_FADE_TAU_DIVISOR)
+  const tau = Math.max(0.02, safeSeconds / AUDIO_FADE_TAU_DIVISOR)
   gain.setTargetAtTime(0, now, tau)
 }
 
 /** Schedule a smooth logarithmic (exponential) master gain fade-in back to `target` (#543). */
 export function scheduleMasterFadeIn(gain: AudioParam, now: number, target: number, seconds: number): void {
+  if (!Number.isFinite(now)) return
   const safeTarget = Number.isFinite(target) && target > 0 ? target : 0
-  if (seconds <= 0 || safeTarget <= 0) {
+  const safeSeconds = Number.isFinite(seconds) && seconds > 0 ? seconds : 0
+  if (safeSeconds <= 0 || safeTarget <= 0) {
     gain.cancelScheduledValues(now)
     gain.setValueAtTime(safeTarget, now)
     return
@@ -128,7 +145,7 @@ export function scheduleMasterFadeIn(gain: AudioParam, now: number, target: numb
   const current = Number.isFinite(gain.value) && gain.value > AUDIO_FADE_FLOOR ? gain.value : 0
   gain.cancelScheduledValues(now)
   gain.setValueAtTime(current, now)
-  const tau = Math.max(0.02, seconds / 4)
+  const tau = Math.max(0.02, safeSeconds / 4)
   gain.setTargetAtTime(safeTarget, now, tau)
 }
 /** One frame: the opening starts on the frame after the veil lifts, so its sound waits that long. */
@@ -149,14 +166,19 @@ export class GameAudio implements System {
   private readonly loadingListeners = new Set<(held: boolean) => void>()
   private worldOut?: GainNode
   private music?: GainNode
+  private labMusic?: GainNode
   private effects?: GainNode
+  private engineBus?: GainNode
   private engine?: Engine
+  private cavernAcoustics?: CavernAcoustics
   private cueBus?: GainNode
   private uiCueBus?: GainNode
   private vehicleImpactCeiling?: { input: AudioNode; retain: () => void; release: () => void; dispose: () => void }
   private worldBus?: GainNode
   private remoteBus?: GainNode
   private ambience?: UnderwaterAmbience
+  private readonly waterProps = newWaterProperties()
+  private marineAt = -Infinity
   private biomeAmbience?: BiomeAmbience
   private world?: WorldAudio
   private weatherWind?: WeatherWind
@@ -192,6 +214,8 @@ export class GameAudio implements System {
   /** Scrapes of the player against each vehicle it is touching, and when each was last fed. */
   private readonly scrapes = new Map<Vehicle, { voice: ScrapeVoice; panner: { node: AudioNode; dispose: () => void }; at: number }>()
   private nextSpatial = 0
+  private rollingSample?: Position & { surface?: SurfaceKind }
+  private stopRollingTerrainWatch?: () => void
   private lavaNear = 0
   private waterfallNear = 0
   private match: MatchMood | null = null
@@ -212,7 +236,8 @@ export class GameAudio implements System {
   readonly errors: string[] = []
   motion: MotionAudio = { speed: 0, throttle: 0, airborne: false }
   private remoteMotion?: MotionAudio
-  private worldExtras?: { waterfall: number; archDraft: number }
+  private worldExtras?: WorldAudioMix
+  private ascentAmbience?: AlpineAscentAmbience
   private heardScratch?: {
     playing: boolean; speed: number; throttle: number; airborne: boolean; clearance: number; altitude: number
     submerged: number; lava: number; convoy: ConvoyVoice[]; relief: number[] | undefined; wind: number; air?: number; biome?: RecipeId
@@ -253,6 +278,9 @@ export class GameAudio implements System {
     if (context && context.state !== 'running') void context.resume().catch(() => {})
     if (!this.context) void this.unlock().catch(error => this.errors.push(String(error)))
   }
+  private offPrepareState?: () => void
+  private offStartState?: () => void
+  private offResumeState?: () => void
   private backgrounded = false
   private bgTimer?: ReturnType<typeof setTimeout>
   private readonly onPageHide = () => {
@@ -261,6 +289,9 @@ export class GameAudio implements System {
   private fadeToBackground(): void {
     if (this.disposed || this.backgrounded) return
     this.backgrounded = true
+    this.offResumeState?.(); this.offResumeState = undefined
+    this.rollingSample = undefined
+    this.stopRoomArrival?.()
     this.score?.synth.setLevel(0, AUDIO_BG_FADE_OUT)
     clearTimeout(this.bgTimer)
     const context = this.context
@@ -289,16 +320,22 @@ export class GameAudio implements System {
       scheduleMasterFadeIn(this.master.gain, context.currentTime, target, AUDIO_BG_FADE_IN)
     }
     if (context.state === 'running') {
+      this.offResumeState?.(); this.offResumeState = undefined
       if (wasBackgrounded) rise()
       return
     }
+    this.waitRunning(context, rise)
+    void context.resume().catch(() => {})
+  }
+  private waitRunning(context: AudioContext, onRunning: () => void): void {
+    this.offResumeState?.()
     const ran = () => {
       if (context.state !== 'running') return
-      context.removeEventListener('statechange', ran)
-      rise()
+      this.offResumeState?.(); this.offResumeState = undefined
+      onRunning()
     }
+    this.offResumeState = () => context.removeEventListener('statechange', ran)
     context.addEventListener('statechange', ran)
-    void context.resume().catch(() => {})
   }
   private readonly onVisibility = () => {
     if (document.hidden) this.fadeToBackground()
@@ -334,7 +371,7 @@ export class GameAudio implements System {
    */
   unlock(): Promise<void> {
     if (this.disposed) return Promise.resolve()
-    if (this.context) return this.paused ? Promise.resolve() : this.context.resume()
+    if (this.context) return this.paused || this.silenced ? Promise.resolve() : this.context.resume()
     return this.unlocking ??= this.start().finally(() => { if (!this.context) this.unlocking = undefined })
   }
   private unlocking?: Promise<void>
@@ -357,7 +394,18 @@ export class GameAudio implements System {
     // Some browsers let a site play without a gesture (one the visitor uses often, an installed
     // app), and a context made after a gesture starts running. Do not assume it is blocked.
     // The state can turn to running a moment after creation, so watch it as well as reading it.
-    const allowed = () => { if (context.state === 'running' && !this.context && !this.disposed) void this.unlock().catch(error => this.errors.push(String(error))) }
+    const allowed = () => {
+      if (this.context || this.disposed) {
+        this.offPrepareState?.(); this.offPrepareState = undefined
+        return
+      }
+      if (context.state === 'running') {
+        this.offPrepareState?.(); this.offPrepareState = undefined
+        void this.unlock().catch(error => this.errors.push(String(error)))
+      }
+    }
+    this.offPrepareState?.()
+    this.offPrepareState = () => context.removeEventListener('statechange', allowed)
     context.addEventListener('statechange', allowed)
     allowed()
   }
@@ -370,10 +418,21 @@ export class GameAudio implements System {
     await (this.graph ??= this.buildGraph(context))
     // Wait for the clock to run. If this was not a gesture the browser accepts (a touch going
     // down, or no gesture yet), the next one resumes the context and this carries on.
-    if (context.state !== 'running') await new Promise<void>(resolve => {
-      const check = () => { if (context.state === 'running' || this.disposed) { context.removeEventListener('statechange', check); resolve() } }
+    if (context.state !== 'running' && !this.disposed) await new Promise<void>(resolve => {
+      let settled = false
+      const done = () => {
+        if (settled) return
+        settled = true
+        context.removeEventListener('statechange', check)
+        if (this.offStartState === done) this.offStartState = undefined
+        resolve()
+      }
+      const check = () => { if (context.state === 'running' || this.disposed) done() }
+      this.offStartState?.()
+      this.offStartState = done
       context.addEventListener('statechange', check)
     })
+    this.offPrepareState?.(); this.offPrepareState = undefined
     if (this.disposed) return
     this.context = context; this.pending = undefined
     this.syncMix()
@@ -382,37 +441,47 @@ export class GameAudio implements System {
     master.cancelScheduledValues(now); master.setValueAtTime(0, now)
     // Nothing to download, so the lobby has music from the first gesture.
     this.score?.setActive(true, Math.max(crossfade.value, ARRIVAL_SCORE_FADE))
-    const bang = this.bangPop
-    this.bangPop = undefined
-    if (bang !== undefined && !this.paused) {
-      // Begun by the tap that starts the Big Bang (src/ui/TapToBegin.ts): no fade. The score's
-      // swell starts with the opening's first frame and its drop lands on the pop. Scheduled
-      // early by the output's latency, so what is heard lines up with what is seen.
-      const latency = Math.min(0.1, Math.max(0, (context as { outputLatency?: number }).outputLatency || context.baseLatency || 0))
-      const start = now + Math.max(0.01, BANG_FRAME - latency)
-      master.setValueAtTime(muted.value ? 0 : masterVolume.value, start)
-      this.score?.synth.bang(start, start + bang)
-      this.bangAt = { context: start + latency, page: performance.now() + (start + latency - now) * 1000 }
-    } else if (!this.paused) master.linearRampToValueAtTime(muted.value ? 0 : masterVolume.value, now + ARRIVAL_FADE)
+    const bang = this.pendingBang
+    this.pendingBang = undefined
+    if (!(bang?.stillOpening() && this.beginIfRunning(bang.seconds, false)) && !this.paused) {
+      master.linearRampToValueAtTime(muted.value ? 0 : masterVolume.value, now + ARRIVAL_FADE)
+    }
     markSoundStarted()
   }
-  /** Seconds from the tap's opening to the pop, while a Big Bang start is asked for. */
-  private bangPop?: number
-  /** When the Big Bang's sound was scheduled to be heard, for checks: audio clock and page clock. */
+  private pendingBang?: { seconds: number; stillOpening: () => boolean }
+  /** When the Big Bang's sound was scheduled to be heard on the audio and page clocks. */
   bangAt?: { context: number; page: number }
-  /**
-   * Start sound for the lobby's Big Bang, from inside the gesture that begins it: the score
-   * arrives with a swell and lands its drop `popSeconds` later, on the opening's pop, instead
-   * of fading in. Resolves once the sound is scheduled, or at once if sound had already
-   * started (then nothing changes). Call it inside the gesture: Safari needs that to resume.
-   */
-  begin(popSeconds: number): Promise<void> {
-    if (this.disposed || this.context) return Promise.resolve()
-    this.bangPop = popSeconds
+
+  /** Arm the opening while the tap gate owns the veil. */
+  begin(popSeconds: number, stillOpening: () => boolean): Promise<void> {
+    if (this.disposed || this.bangAt || !stillOpening()) return Promise.resolve()
+    if (this.context) {
+      this.beginIfRunning(popSeconds)
+      return Promise.resolve()
+    }
+    this.pendingBang = { seconds: popSeconds, stillOpening }
     return this.unlock()
   }
+
+  /** Schedule at the reveal without queuing audio that could arrive after the opening. */
+  beginIfRunning(popSeconds: number, smoothScore = true): boolean {
+    const context = this.context, master = this.master?.gain, score = this.score
+    if (this.bangAt || this.disposed || this.paused || this.backgrounded || this.enabled || this.loadingHolds > 0 ||
+        this.silenced || this.musicSilenced || context?.state !== 'running' || !master || !score ||
+        !Number.isFinite(popSeconds) || popSeconds <= 0) return false
+    const now = context.currentTime
+    const latency = Math.min(0.1, Math.max(0, context.outputLatency || context.baseLatency || 0))
+    const start = now + Math.max(0.01, BANG_FRAME - latency)
+    // The lobby may already be fading in. Hold its current level and reach full gain
+    // by the first frame without a discontinuity in the speaker gain.
+    holdGain(master, now)
+    master.linearRampToValueAtTime(masterVolume.value, start)
+    score.synth.bang(start, start + popSeconds, smoothScore)
+    this.bangAt = { context: start + latency, page: performance.now() + (start + latency - now) * 1000 }
+    return true
+  }
   /** Forget a Big Bang start that did not happen in time: sound arriving later fades in as usual. */
-  cancelBegin(): void { this.bangPop = undefined }
+  cancelBegin(): void { this.pendingBang = undefined }
   /** The mix, in three steps with the page given a turn between them so no frame is held up. */
   private async buildGraph(context: AudioContext): Promise<void> {
     let mark = performance.now()
@@ -424,7 +493,7 @@ export class GameAudio implements System {
     const ceiling=context.createWaveShaper(),curve=new Float32Array(4097)
     for(let i=0;i<curve.length;i++){const x=i/(curve.length-1)*2-1,a=Math.abs(x);curve[i]=Math.sign(x)*(a<=.8?a:.8+.15*(1-Math.exp(-(a-.8)/.15)))}
     ceiling.curve=curve;ceiling.oversample=deviceClassSync()!=='desktop'?'none':'2x'
-    this.submerge = context.createBiquadFilter(); this.submerge.type = 'lowpass'; this.submerge.frequency.value = 20000
+    this.submerge = context.createBiquadFilter(); this.submerge.type = 'lowpass'; this.submerge.frequency.value = clampAudioHz(context, 20000, 1)
     kRate(this.submerge.frequency, this.submerge.Q) // glided on entering and leaving water; see kRate.ts
     this.meter = context.createAnalyser(); this.meter.fftSize = 2048; this.meterData = new Float32Array(this.meter.fftSize)
     // Silent until the arrival fade raises it (start). The graph may be built on a clock that is
@@ -433,7 +502,9 @@ export class GameAudio implements System {
     this.master.connect(limiter).connect(ceiling)
     this.connectLoadingOutput(context, ceiling, this.meter)
     this.worldOut = context.createGain(); this.worldOut.connect(this.submerge).connect(this.master)
-    this.music = context.createGain(); this.music.gain.value = musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT); this.music.connect(this.worldOut)
+    this.music = context.createGain(); this.music.gain.value = musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT)
+    this.labMusic = context.createGain(); this.labMusic.gain.value = this.labDucked ? 0 : 1
+    this.music.connect(this.labMusic).connect(this.worldOut)
     this.effects = context.createGain(); this.effects.connect(this.worldOut)
     this.airMix = new AtmosphericMix(context, this.worldOut)
     this.vehicleImpactCeiling = createImpactCeiling(context, this.effects)
@@ -446,7 +517,12 @@ export class GameAudio implements System {
     this.score.setMatch(this.match)
     this.unlockCost.score = lap()
     await breathe(); if (this.disposed || this.pending !== context) return
-    this.engine = new Engine(context, this.worldOut)
+    this.engineBus = context.createGain(); this.engineBus.connect(this.worldOut)
+    this.engine = new Engine(context, this.engineBus)
+    this.cavernAcoustics = new CavernAcoustics(context, this.worldOut, this.engine.noise)
+    this.engineBus.connect(this.cavernAcoustics.input)
+    this.effects.connect(this.cavernAcoustics.input)
+    this.remoteBus.connect(this.cavernAcoustics.input)
     this.world = new WorldAudio(context, this.worldBus, this.engine.noise)
     this.biomeAmbience = new BiomeAmbience(context, this.worldBus, this.engine.noise)
     this.weatherWind = new WeatherWind(context, this.worldOut)
@@ -462,15 +538,22 @@ export class GameAudio implements System {
     }
     this.ambience?.dispose(); this.ambience = undefined
     for (const voice of [...this.materializing.values()]) voice.stop()
-    for (const source of this.voices) source.stop()
+    for (const source of this.voices) { try { source.stop() } catch { /* already stopped */ } }
     for(const stop of [...this.cueStops])stop()
     this.scrapes.clear();this.contacts.reset()
     for(const voice of this.remote.values()){voice.engine.dispose(true);voice.panner.disconnect()}
     this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
+    this.cavernAcoustics?.dispose(); this.cavernAcoustics=undefined
     this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
-    for(const bus of [this.master,this.worldOut,this.music,this.effects,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
-    this.master=this.worldOut=this.music=this.effects=this.cueBus=this.uiCueBus=this.worldBus=this.remoteBus=undefined
+    for(const bus of [this.master,this.worldOut,this.music,this.labMusic,this.effects,this.engineBus,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
+    this.master=this.worldOut=this.music=this.labMusic=this.effects=this.engineBus=this.cueBus=this.uiCueBus=this.worldBus=this.remoteBus=undefined
+    if (this.acoustics) {
+      this.acoustics.cavernEnclosure = 0; this.acoustics.cavernScale = 0; this.acoustics.windAtten = 1
+      this.acoustics.reverbWet = 0; this.acoustics.ventProx = 0; this.acoustics.seaCaveEnclosure = 0
+    }
+    this.submergeDepth = 0
+    this.submergeAt = NaN
     this.lastSubmergeDepth = NaN
     this.airMix?.dispose(); this.airMix = undefined
     this.voices.clear()
@@ -478,7 +561,40 @@ export class GameAudio implements System {
   /** Resolves once the first unlock has built the mix. Nothing is downloaded or decoded. */
   async ready(): Promise<void> { await this.unlocking }
   /** The score plays in the lobby and in play alike; it hears which through `enabled`. */
-  setLobbyVisible(visible: boolean): void { if (visible && this.loadingHolds === 0) this.score?.resetDescent() }
+  setLobbyVisible(visible: boolean): void {
+    if (!visible) return
+    this.rollingSample = undefined
+    this.stopRoomArrival?.()
+    this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
+    if (this.loadingHolds === 0) this.score?.resetDescent()
+    this.clearWorldStateForLobby()
+  }
+  /** Unmuffle the master lowpass and silence world voices immediately on returning to the Lobby. */
+  private clearWorldStateForLobby(): void {
+    this.submergeDepth = 0
+    this.lavaNear = 0
+    this.waterfallNear = 0
+    this.nextSpatial = 0
+    if (this.ascentAmbience) this.ascentAmbience.active = false
+    const now = this.context?.currentTime
+    if (now === undefined) return
+    this.submergeAt = now
+    if (this.submerge && this.lastSubmergeDepth !== 0) {
+      this.lastSubmergeDepth = 0
+      applySubmerge(this.submerge, 0, now)
+    }
+    this.airMix?.update(undefined, now)
+    if (this.score?.mood) this.score.mood.depth = 0
+    if (!this.enabled) {
+      this.engine?.update(this.motion, false, now, 1)
+      if (this.remote) for (const voice of this.remote.values()) voice.engine.update(this.remoteMotion ?? this.motion, false, now)
+      this.world?.update(0, false, undefined, now)
+      this.biomeAmbience?.update('lobby', 0, 0, 0, false, 0, now)
+      this.weatherWind?.update(this.position, this.rotation, now, false, undefined, 0)
+      this.landmark?.update(landmarkResonance, this.position, this.rotation, false, now, 0, 1)
+      this.cavernAcoustics?.update(0, 0, 0, false, 0, now)
+    }
+  }
   private descentWhoosh?: DescentWhoosh
   /** Fade every speaker path, including the score's sustained oscillators, before world loading can block frames. */
   /**
@@ -489,6 +605,9 @@ export class GameAudio implements System {
    */
   holdLoadingAudio(options?: { descentSeconds?: number }): () => void {
     if (++this.loadingHolds === 1) {
+      this.rollingSample = undefined
+      this.score?.resetTravel?.()
+      this.stopRoomArrival?.()
       if (!this.warpLoadingOutput(options?.descentSeconds)) this.fadeLoadingOutput(0, .12)
       this.sweepScrapes(true)
       for (const listener of this.loadingListeners) listener(true)
@@ -517,14 +636,17 @@ export class GameAudio implements System {
   /** The dive's fade, if it can run: every ramp and stop scheduled now. False leaves the plain cut to the caller. */
   private warpLoadingOutput(seconds?: number): boolean {
     const output = this.loadingGain, context = this.context
-    if (!seconds || !(seconds > 0) || !descentWarp.value || !output || !context || this.disposed || this.paused || context.state !== 'running') return false
+    if (!seconds || !(seconds > 0) || !descentWarp.value || !output || !context || this.disposed || this.paused || this.silenced || context.state !== 'running') return false
     const now = output.context.currentTime, end = now + seconds
+    const fadeOutStart = Math.max(now, end - .2)
     holdGain(output.gain, now)
-    // Level (or still rising from an earlier release) until the last fifth of a second, then to exact zero.
-    output.gain.linearRampToValueAtTime(1, Math.max(now, end - .2))
+    // A deferred join can hand the flight a silent output. Bring it up under the start
+    // of the whoosh and hold it there until the existing end fade.
+    output.gain.linearRampToValueAtTime(1, Math.min(now + .12, fadeOutStart))
+    output.gain.setValueAtTime(1, fadeOutStart)
     output.gain.linearRampToValueAtTime(0, end)
     this.score?.beginDescent(seconds)
-    if (this.uiCueBus && cuesVolume.value > 0 && this.cueStops.size < 32) {
+    if (this.uiCueBus && cuesVolume.value > 0 && this.cueStops.size < TRANSIENT_LIMIT) {
       this.descentWhoosh?.stop()
       // White noise: the band sweeps to 2.4 kHz, where the engine's red noise has almost nothing.
       const whoosh = this.descentWhoosh = synthDescentWhoosh(context, this.uiCueBus, whiteBuffer(context), seconds, () => {
@@ -582,6 +704,10 @@ export class GameAudio implements System {
   pause(seconds = AUDIO_BG_FADE_OUT): void {
     if (this.paused || this.disposed) return
     this.paused = true
+    this.offResumeState?.(); this.offResumeState = undefined
+    this.rollingSample = undefined
+    this.score?.resetTravel?.()
+    this.stopRoomArrival?.()
     clearTimeout(this.bgTimer)
     clearTimeout(this.pauseTimer)
     const context = this.context
@@ -609,27 +735,33 @@ export class GameAudio implements System {
     const context = this.context
     if (!context || !this.master) return
     if (this.silenced) { this.hushed = true; return }
+    // Unmuting while paused leaves `hushed` from before the pause; clear it now so update() runs.
+    this.hushed = false
+    clearTimeout(this.hushTimer)
     const rise = () => {
       if (this.paused || this.backgrounded || this.disposed || !this.master) return
       const now = context.currentTime
       this.master.gain.cancelScheduledValues(now); this.master.gain.setValueAtTime(0, now)
       scheduleMasterFadeIn(this.master.gain, now, muted.value ? 0 : masterVolume.value, seconds)
     }
-    if (context.state === 'running') { rise(); return }
+    if (context.state === 'running') { this.offResumeState?.(); this.offResumeState = undefined; rise(); return }
     // Back from the background, iOS may refuse to restart the clock without a tap. The next tap
     // restarts it (onGesture), and the mix must rise then: it used to stay at the pause's silence
     // with the clock running, so the game was mute until the page was reloaded.
-    const ran = () => { if (context.state !== 'running') return; context.removeEventListener('statechange', ran); rise() }
-    context.addEventListener('statechange', ran)
+    this.waitRunning(context, rise)
     void context.resume().catch(() => {})
   }
   /** Stop the clock a moment after a mute (once the fade is done); start it on unmute. */
   private syncHush(): void {
     const context = this.context
-    if (!context || this.paused) return
+    if (!context) return
     clearTimeout(this.hushTimer)
+    if (this.paused) {
+      if (!this.silenced) this.hushed = false
+      return
+    }
     if (this.silenced) {
-      this.hushTimer = setTimeout(() => { if (this.silenced && !this.paused && !this.disposed) { this.hushed = true; void context.suspend() } }, 200)
+      this.hushTimer = setTimeout(() => { if (this.silenced && !this.paused && !this.disposed) { this.hushed = true; void context.suspend()?.catch(() => {}) } }, 200)
     } else if (this.hushed || context.state !== 'running') {
       this.hushed = false
       void context.resume().catch(() => {})
@@ -644,7 +776,7 @@ export class GameAudio implements System {
     if (!context || !this.music) return
     clearTimeout(this.scoreTimer)
     if (this.musicSilenced) {
-      if (this.score) this.scoreTimer = setTimeout(() => { if (this.musicSilenced && this.score) { this.score.dispose(); this.score = undefined } }, 400)
+      if (this.score) this.scoreTimer = setTimeout(() => { if (!this.disposed && this.musicSilenced && this.score) { this.score.dispose(); this.score = undefined } }, 400)
     } else if (!this.score) {
       this.score = new Score(context, this.music, scoreSeed.value || worldSeed.value)
       this.score.setMatch(this.match)
@@ -653,15 +785,23 @@ export class GameAudio implements System {
   }
   /** Whether the last mix was set for play or for the lobby. */
   private mixedFor = false
-  /** Duck parent lobby music while the Audio Solar Lab is auditioning inside The Forge. */
+  /** The portal owns a temporary envelope separate from the player's music and master settings. */
   setLabAudioDuck(ducked: boolean): void {
     if (this.labDucked === ducked) return
     this.labDucked = ducked
-    this.syncMix()
-    this.score?.synth.setLevel(ducked ? 0 : 1, ducked ? 0.2 : 0.5)
+    const node = this.labMusic
+    if (!node || this.disposed) return
+    const now = node.context.currentTime
+    holdGain(node.gain, now)
+    if (node.context.state !== 'running') {
+      node.gain.setValueAtTime(ducked ? 0 : 1, now)
+      return
+    }
+    node.gain.linearRampToValueAtTime(ducked ? 0 : 1, now + (ducked ? 0.32 : 0.45))
   }
   private syncMix(): void {
     if (!this.context) return
+    if (this.silenced || cuesVolume.value <= 0) this.stopRoomArrival?.()
     const now = this.context.currentTime
     // A pause or background fade owns the master gain until it ends; other buses follow their sliders.
     if (!this.paused && !this.backgrounded) {
@@ -669,7 +809,7 @@ export class GameAudio implements System {
       this.master!.gain.setTargetAtTime(muted.value ? 0 : masterVolume.value, now, 0.03)
     }
     holdGain(this.music!.gain, now)
-    this.music!.gain.setTargetAtTime((musicMuted.value || this.labDucked) ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
+    this.music!.gain.setTargetAtTime(musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
     this.mixedFor = this.enabled
     this.syncHush(); this.syncScore()
     this.effects!.gain.setTargetAtTime(effectsVolume.value, now, 0.03)
@@ -691,6 +831,7 @@ export class GameAudio implements System {
     const master = this.master
     if (!context || !master) return
     const listenerPosition = this.position
+    const getWorldSize = () => this.worldSize()
     const source = context.createMediaStreamSource(stream)
     // Chromium can leave a received track silent in Web Audio until a media element
     // consumes it (crbug.com/933677). The element stays muted in both channels.
@@ -730,10 +871,14 @@ export class GameAudio implements System {
 
         let level = voiceVolume.value * SPEECH_MAX_GAIN
         if (channel === 'spatial' && point) {
-          panner.positionX.value = point.x
+          if (!finitePos(point)) return
+          const size = getWorldSize()
+          const sx = size > 0 && Number.isFinite(listenerPosition.x) ? nearestImage(point.x, listenerPosition.x, size) : point.x
+          const sz = size > 0 && Number.isFinite(listenerPosition.z) ? nearestImage(point.z, listenerPosition.z, size) : point.z
+          panner.positionX.value = sx
           panner.positionY.value = point.y
-          panner.positionZ.value = point.z
-          const dx = point.x - listenerPosition.x, dy = point.y - listenerPosition.y, dz = point.z - listenerPosition.z
+          panner.positionZ.value = sz
+          const dx = sx - listenerPosition.x, dy = point.y - listenerPosition.y, dz = sz - listenerPosition.z
           const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
           const tail = 1 - unit((distance - SPEECH_NEAR_DISTANCE) / (voiceRange.value - SPEECH_NEAR_DISTANCE))
           // Smoothstep gives both the near plateau and the outer edge a gentle slope.
@@ -754,11 +899,19 @@ export class GameAudio implements System {
     }
   }
 
+  private worldSize(): number {
+    const size = this.terrain?.data?.size ?? this.terrain?.size ?? 0
+    return Number.isFinite(size) && size > 0 ? size : 0
+  }
+
   private output(position?: Position, bus: AudioNode = this.effects!): { node: AudioNode; dispose: () => void } {
-    if (!position) return { node: bus, dispose() {} }
+    if (!position || !finitePos(position)) return { node: bus, dispose() {} }
+    const size = this.worldSize()
+    const sx = size > 0 && Number.isFinite(this.position.x) ? nearestImage(position.x, this.position.x, size) : position.x
+    const sz = size > 0 && Number.isFinite(this.position.z) ? nearestImage(position.z, this.position.z, size) : position.z
     const panner = this.context!.createPanner()
     panner.panningModel = panningModel(); panner.distanceModel = 'inverse'; panner.refDistance = 8; panner.maxDistance = 600; panner.rolloffFactor = 1
-    panner.positionX.value = position.x; panner.positionY.value = position.y; panner.positionZ.value = position.z
+    panner.positionX.value = sx; panner.positionY.value = position.y; panner.positionZ.value = sz
     panner.connect(bus)
     return { node: panner, dispose: () => panner.disconnect() }
   }
@@ -767,16 +920,21 @@ export class GameAudio implements System {
    * `options.seconds` stretches the building swoosh to the length of the spawn hold.
    */
   play(sound: Sound, position?: Position, options?: CueOptions): void {
-    if (this.loadingHolds > 0 || this.context?.state !== 'running' || this.cueStops.size >= 32) return
+    if (this.loadingHolds > 0 || this.context?.state !== 'running' || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
     // A tag beam near the listener is what the score hears as a chase. A tag counts for more.
     if (this.enabled && sound !== 'materialize') {
       let near = 1
-      if (position) {
-        const dx = position.x - this.position.x, dy = position.y - this.position.y, dz = position.z - this.position.z
+      if (position && finitePos(position)) {
+        const size = this.worldSize()
+        const sx = size > 0 && Number.isFinite(this.position.x) ? nearestImage(position.x, this.position.x, size) : position.x
+        const sz = size > 0 && Number.isFinite(this.position.z) ? nearestImage(position.z, this.position.z, size) : position.z
+        const dx = sx - this.position.x, dy = position.y - this.position.y, dz = sz - this.position.z
         near = unit(1 - (Math.sqrt(dx * dx + dy * dy + dz * dz) - 40) * (1 / 360))
       }
       this.score?.combat((sound === 'laserHit' ? 0.3 : 0.14) * near)
     }
+    // Inverse panning clamps at maxDistance. Distance alone cannot prove silence.
+    if (position && effectsVolume.value <= 0 && this.effects?.gain.value === 0) return
     const output = this.output(position)
     // When the score plays a note for each tag beam, the beam ducks under it by about 9 dB:
     // the note carries the music, the beam still says where it came from. The tagged sound
@@ -789,12 +947,41 @@ export class GameAudio implements System {
   }
   /** Called by the actual hop event, including nearby remote and bot hops. */
   zorbPulse(position: Position): void {
-    if (this.disposed || this.paused || !this.enabled || this.context?.state !== 'running' || this.cueStops.size >= 32) return
+    if (this.disposed || this.paused || !this.enabled || this.context?.state !== 'running' || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
     const output = this.output(position)
     let stop: () => void
     stop = synthZorbPulse(this.context, output.node, () => { this.cueStops.delete(stop); output.dispose() })
     this.cueStops.add(stop)
   }
+  private stopRoomArrival?: () => void
+  private revealingRoomArrival = false
+  /** Play on an uncovered direct arrival. Keep the local materialization visual without its second sound. */
+  roomArrival(reveal: () => void): void {
+    this.startRoomArrival()
+    this.revealingRoomArrival = true
+    try { reveal() } catch (error) { this.stopRoomArrival?.(); throw error }
+    finally { this.revealingRoomArrival = false }
+  }
+
+  private startRoomArrival(): void {
+    const context = this.context, output = this.uiCueBus
+    if (!output || context?.state !== 'running' || !this.enabled || this.loadingHolds > 0 ||
+        this.disposed || this.paused || this.backgrounded || this.silenced || cuesVolume.value <= 0 || this.cueStops.size >= TRANSIENT_LIMIT) return
+    this.stopRoomArrival?.()
+    let stop: () => void
+    try {
+      stop = synthRoomArrival(context, output, whiteBuffer(context), () => {
+        this.cueStops.delete(stop)
+        this.stopRoomArrival = undefined
+      })
+    } catch (error) {
+      this.errors.push(String(error))
+      return
+    }
+    this.cueStops.add(stop)
+    this.stopRoomArrival = stop
+  }
+
   /** Follow the switch lifecycle; cancellation must not sound like a successful drop. */
   materialize(cue: 'materializeStart' | 'materializeRelease' | 'materializeCancel', position: Position, vehicle: object, holdSeconds?: number): void {
     const previous = this.materializing.get(vehicle)
@@ -802,7 +989,8 @@ export class GameAudio implements System {
     if (cue === 'materializeCancel') { previous?.stop(); return }
     if (cue === 'materializeRelease' && !expired) { previous?.release(); return }
     previous?.stop()
-    if (this.disposed || this.paused || !this.enabled || this.context?.state !== 'running' || this.cueStops.size >= 32) return
+    if (this.revealingRoomArrival && vehicle === this.local) return
+    if (this.disposed || this.paused || !this.enabled || this.context?.state !== 'running' || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
     const output = this.output(position)
     if (cue === 'materializeRelease') {
       const stop = synthMaterializeDrop(this.context, output.node, () => {
@@ -824,7 +1012,7 @@ export class GameAudio implements System {
    */
   impact(strength: number, position?: Position, kind: ImpactKind = 'vehicle', hull = this.local?.kind): void {
     if (kind === 'vehicle') { this.vehicleContact(undefined, strength, position); return }
-    if (!this.enabled || this.paused || this.local?.zorbed || this.context?.state !== 'running' || !Number.isFinite(strength) || strength <= 2 || this.cueStops.size >= 32) return
+    if (!this.enabled || this.paused || this.local?.zorbed || this.context?.state !== 'running' || !Number.isFinite(strength) || strength <= 2 || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
     const output = this.output(position)
     let stop: () => void
     stop = synthImpact(this.context, output.node, { kind, hull, strength: impactStrength(strength), seed: ++this.impactSeed }, () => {
@@ -840,7 +1028,7 @@ export class GameAudio implements System {
    */
   vehicleContact(other?: Vehicle, speed?: number, position?: Position): void {
     const me = this.local
-    if (!this.enabled || this.paused || me?.zorbed || this.context?.state !== 'running' || this.cueStops.size >= 32) return
+    if (!this.enabled || this.paused || me?.zorbed || this.context?.state !== 'running' || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
     let closing = speed ?? 0, at = position
     const pair = me && other && alive(me) && alive(other) ? this.pair(me, other) : null
     if (pair) { if (speed === undefined) closing = Math.max(pair.along, 0.4 * pair.total); at ??= pair.at }
@@ -866,7 +1054,7 @@ export class GameAudio implements System {
     const pair = this.pair(me, other), now = this.context.currentTime
     let scrape = this.scrapes.get(other)
     if (!scrape) {
-      if (pair.slide < 1 || this.scrapes.size >= 3 || this.cueStops.size >= 32) return
+      if (pair.slide < 1 || this.scrapes.size >= 3 || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
       const panner = this.output(pair.at)
       const stop = () => voice.stop()
       const voice = new ScrapeVoice(this.context, panner.node, me.kind, ++this.impactSeed, () => {
@@ -877,7 +1065,12 @@ export class GameAudio implements System {
     }
     scrape.at = now
     const node = scrape.panner.node as Partial<PannerNode>
-    if (node.positionX && node.positionY && node.positionZ) { node.positionX.value = pair.at.x; node.positionY.value = pair.at.y; node.positionZ.value = pair.at.z }
+    if (node.positionX && node.positionY && node.positionZ && finitePos(pair.at)) {
+      const size = this.worldSize()
+      const sx = size > 0 && Number.isFinite(this.position.x) ? nearestImage(pair.at.x, this.position.x, size) : pair.at.x
+      const sz = size > 0 && Number.isFinite(this.position.z) ? nearestImage(pair.at.z, this.position.z, size) : pair.at.z
+      node.positionX.value = sx; node.positionY.value = pair.at.y; node.positionZ.value = sz
+    }
     scrape.voice.update(pair.slide, unit(0.3 + Math.max(0, pair.along) / 3))
   }
   /** Release scrapes whose contact has ended (no `vehicleRub` for a few steps). */
@@ -890,13 +1083,15 @@ export class GameAudio implements System {
   /** Relative motion of the player and `other`: closing speed along the line between them, sliding speed across it, total, and the point between them. */
   private pair(me: Vehicle, other: Vehicle): { along: number; slide: number; total: number; at: Position } {
     const pa = me.body.translation(), pb = other.body.translation(), va = me.body.linvel(), vb = other.body.linvel()
-    const dx = pb.x - pa.x, dy = pb.y - pa.y, dz = pb.z - pa.z, dSq = dx * dx + dy * dy + dz * dz
+    const size = this.worldSize()
+    const bx = size > 0 && Number.isFinite(pb.x) && Number.isFinite(pa.x) ? nearestImage(pb.x, pa.x, size) : pb.x
+    const bz = size > 0 && Number.isFinite(pb.z) && Number.isFinite(pa.z) ? nearestImage(pb.z, pa.z, size) : pb.z
+    const dx = bx - pa.x, dy = pb.y - pa.y, dz = bz - pa.z, dSq = dx * dx + dy * dy + dz * dz
     const rx = va.x - vb.x, ry = va.y - vb.y, rz = va.z - vb.z, totalSq = rx * rx + ry * ry + rz * rz
     const total = Math.sqrt(totalSq)
     const along = dSq > 1e-6 ? (rx * dx + ry * dy + rz * dz) / Math.sqrt(dSq) : total
-    // Across a wrapping world's seam the copy may sit a world away: sound at the player then.
     const at = (this.pairAt ??= { x: 0, y: 0, z: 0 })
-    if (dSq < 144) { at.x = (pa.x + pb.x) * 0.5; at.y = (pa.y + pb.y) * 0.5; at.z = (pa.z + pb.z) * 0.5 }
+    if (dSq < 144) { at.x = (pa.x + bx) * 0.5; at.y = (pa.y + pb.y) * 0.5; at.z = (pa.z + bz) * 0.5 }
     else { at.x = pa.x; at.y = pa.y; at.z = pa.z }
     const out = (this.pairScratch ??= { along: 0, slide: 0, total: 0, at })
     out.along = along
@@ -906,11 +1101,24 @@ export class GameAudio implements System {
     return out
   }
   private groundImpact(position: Position): ImpactKind {
-    const surface = this.terrain?.surfaceAt?.(position.x, position.z) ?? 'rock'
+    // Inside a cave the floor is rock (terrain.groundAt, #724).
+    const surface = this.terrain?.groundAt?.(position.x, position.y, position.z) ?? this.terrain?.surfaceAt?.(position.x, position.z) ?? 'rock'
     return IMPACT_SURFACE[surface]
   }
   setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {
-    if (terrain !== this.terrain) { this.ambience?.dispose(); this.ambience = undefined }
+    if (terrain !== this.terrain) {
+      this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
+      this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0
+      if (this.ascentAmbience) this.ascentAmbience.active = false
+      this.stopRollingTerrainWatch?.()
+      this.stopRollingTerrainWatch = terrain.onRegenerate?.(() => {
+        this.rollingSample = undefined
+        this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0
+        if (this.ascentAmbience) this.ascentAmbience.active = false
+        this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
+      })
+    }
+    this.rollingSample = undefined
     this.local=vehicle;this.terrain=terrain;this.events.clear();this.crashes.reset()
   }
   setVehicles(source:()=>readonly Vehicle[]):void {this.vehicleSource=source}
@@ -928,18 +1136,20 @@ export class GameAudio implements System {
         if(v!==this.local&&!seen.has(v)&&alive(v)){seen.add(v);this.others.push(v)}
       }
       // Remote vehicles are already placed at their nearest image on a wrapping world.
-      senseConvoy(this.convoy,this.position,this.forward,this.up,this.others,this.readVehiclePos,this.convoyMemory,seconds)
+      senseConvoy(this.convoy,this.position,this.forward,this.up,this.others,this.readVehiclePos,this.convoyMemory,seconds,this.worldSize())
     }else if(this.convoy.length)this.convoy.length=0
     const local=this.local
     this.relief=this.enabled&&scoreTerrain.value&&local&&alive(local)&&this.terrain?senseRelief(this.reliefHeights,local.object.position,knownLocalVel ?? local.body.linvel(),this.readTerrainHeight):undefined
   }
   cue(cue:Cue,position?:Position,options?:CueOptions,remote=false):void {
-    if(this.context?.state!=='running'||this.cueStops.size>=16)return
+    const ui = !position && !remote && UI_CUES.has(cue)
+    const limit = ui ? (cue === 'tick' || cue === 'win' ? TRANSIENT_LIMIT : UI_TRANSIENT_LIMIT) : 16
+    if(this.context?.state!=='running'||this.cueStops.size>=limit)return
     if(cue==='tag')this.score?.combat(.5)
     else if(cue==='capture'||cue==='win')this.score?.accent(cue==='win'?1:.6)
     const external = audioAtmosphericAcoustics.value && position && (remote || AIR_CUES.has(cue)) && this.airMix
     const volume = external ? cuesVolume.value : 1
-    if (volume <= 0) return
+    if (volume <= 0 || (position && cuesVolume.value <= 0 && this.cueBus?.gain.value === 0)) return
     // Gear cues have several independently-shaped envelopes. Trim the completed one-shot,
     // rather than changing the splash's size or only one of a thunderclap's peaks.
     const trim = external ? this.context.createGain() : undefined
@@ -952,30 +1162,76 @@ export class GameAudio implements System {
   }
   /** The music line of Copy diagnostics. */
   get musicReportLine(): string { return scoreReportLine(this.score) }
-  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.biomeAmbience?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size}}
+  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.cavernAcoustics?.nodeCount??0)+(this.biomeAmbience?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size,acoustics:this.acoustics?{...this.acoustics}:{cavernEnclosure:0,cavernScale:0,windAtten:1,reverbWet:0,ventProx:0,seaCaveEnclosure:0}}}
   private localVel?: { x: number; y: number; z: number }
   private remoteVel?: { x: number; y: number; z: number }
+  private cavernSample?: CavernSample
+  private underwaterExtras?: UnderwaterAcousticExtras
+  /** Live cavern, tunnel, hydrothermal vent, and sea-cave acoustic telemetry (#662 + #694). */
+  readonly acoustics = {
+    cavernEnclosure: 0,
+    cavernScale: 0,
+    windAtten: 1,
+    reverbWet: 0,
+    ventProx: 0,
+    seaCaveEnclosure: 0,
+  }
   private eventsTicked = false
   private lastLisPx = NaN; private lastLisPy = NaN; private lastLisPz = NaN
   private lastLisFx = NaN; private lastLisFy = NaN; private lastLisFz = NaN
   private lastLisUx = NaN; private lastLisUy = NaN; private lastLisUz = NaN
   private lastCamQx = NaN; private lastCamQy = NaN; private lastCamQz = NaN; private lastCamQw = NaN
+  private submergeDepth = 0
+  private submergeAt = NaN
   private lastSubmergeDepth = NaN
   private airMix?: AtmosphericMix
-  private readVehicle(v:Vehicle, out:MotionAudio, saveLocalVel = false, saveRemoteVel = false):MotionAudio {
+  private readRollingSurface(contact: Position | undefined, refresh: boolean): SurfaceKind | undefined {
+    const terrain = this.terrain
+    if (!contact || !terrain?.surfaceAt) {
+      this.rollingSample = undefined
+      return
+    }
+    const previous = this.rollingSample
+    if (refresh) {
+      const { x, y, z } = contact
+      const wet = terrain.liquidKindAt?.(x, z) && (terrain.liquidHeightAt?.(x, z) ?? -Infinity) > y
+      // Heightfield colors do not describe a bridge deck or the surface inside a cave.
+      const ground = wet ? undefined : terrain.heightAt?.(x, z)
+      const inside = terrain.isInsideEnclosureAt ? terrain.isInsideEnclosureAt(x, y, z) : terrain.isInsideCavernAt?.(x, y, z)
+      if (ground === undefined || !(Math.abs(y - ground) <= .35) || inside) {
+        this.rollingSample = undefined
+      } else if (!previous || previous.x !== x || previous.y !== y || previous.z !== z) {
+        const sample = previous ?? (this.rollingSample = { x, y, z })
+        sample.x = x; sample.y = y; sample.z = z
+        sample.surface = terrain.surfaceAt(x, z)
+      }
+    }
+    return this.rollingSample?.surface
+  }
+
+  private readVehicle(v:Vehicle, out:MotionAudio, saveLocalVel = false, saveRemoteVel = false, refreshRolling = false):MotionAudio {
     const velocity=v.body.linvel(),p=v.object.position
     // Only hovercraft engines (ground effect roar) and an airborne local vehicle (score lift) read clearance.
     const needsClearance=v.kind==='hovercraft'||(saveLocalVel&&v.wheelsGrounded===0)
     const ground=needsClearance?(this.terrain?.heightAt(p.x,p.z)??p.y):p.y
     if (saveLocalVel) { const lv = (this.localVel ??= { x: 0, y: 0, z: 0 }); lv.x = velocity.x; lv.y = velocity.y; lv.z = velocity.z }
     else if (saveRemoteVel) { const rv = (this.remoteVel ??= { x: 0, y: 0, z: 0 }); rv.x = velocity.x; rv.y = velocity.y; rv.z = velocity.z }
-    let groundedCount=0,slip=0
+    let groundedCount=0,slip=0,contactCount=0
+    let rollingPoint: Position | undefined
     if(v.wheelsGrounded>0){
       const allWheels=v.getWheelEffects?.()
       if(allWheels){
+        contactCount=allWheels.length
         for(let i=0;i<allWheels.length;i++){
           const w=allWheels[i]
-          if(w.grounded){groundedCount++;if(w.slip>slip)slip=w.slip}
+          if (w.grounded) {
+            groundedCount++
+            if (w.slip > slip) slip = w.slip
+            if (saveLocalVel && !rollingPoint) {
+              const p = w.point
+              if (p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)) rollingPoint = p
+            }
+          }
         }
       }
     }
@@ -987,18 +1243,30 @@ export class GameAudio implements System {
       slide=Math.abs(velocity.x*rx+velocity.y*ry+velocity.z*rz)
     }
     // The ground colours the tyre scrub; it is looked up only while the body slides.
-    const surface=slide>SLIP_ALLOW?this.terrain?.surfaceAt?.(p.x,p.z):undefined
+    const surface=slide>SLIP_ALLOW?(this.terrain?.groundAt?.(p.x,p.y,p.z)??this.terrain?.surfaceAt?.(p.x,p.z)):undefined
     out.repulsorLoad=v.object.userData?.repulsorLoad
     out.repulsorBurst=v.object.userData?.repulsorBurst
     out.thrusterLoad=v.object.userData?.thrusterLoad ?? 0
     out.grounded=v.wheelsGrounded>0
+    const cyber = v.kind === 'cyber' ? v as Cyber : undefined
+    // With fuel left, Cyber uses thruster attitude control instead of the wheel gyro.
+    const thrusterControlled = cyber?.hasThrusters && cyber.thrusterFuel > 0
+    const airAttitude = v.wingsOpen || thrusterControlled ? null : v.airAttitude
+    // Network snapshots do not carry the owner's gyro spool or motor speed.
+    // Braking can still command the gyro without driving the unloaded motor voice.
+    out.airSpool = undefined
+    out.wheelSpeed = 0
+    if (!out.grounded && v.input.brakes && (airAttitude || thrusterControlled)) {
+      out.airSpool = 0
+    } else if (airAttitude && !v.zorb?.followsRemotePose) {
+      out.airSpool = out.grounded ? 0 : airAttitude.spool
+      if (!out.grounded) out.wheelSpeed = v.unloadedWheelSpeed
+    }
     if(v.kind==='omega'){
-      const om=v as { roofOpen?: number; crabLevel?: number; build?: { speed?: number }; unloadedWheelSpeed?: number; airSpool?: number }
+      const om=v as { roofOpen?: number; crabLevel?: number; build?: { speed?: number } }
       out.roofOpen=om.roofOpen ?? 0
       out.crab=om.crabLevel ?? v.input.w
       out.topSpeed=omegaSpeed.value*(om.build?.speed ?? 1)
-      out.wheelSpeed=v.input.brakes?0:(om.unloadedWheelSpeed ?? 0)
-      out.airSpool=v.input.brakes?0:(om.airSpool ?? 0)
       let sub=0
       if(this.terrain?.liquidKindAt?.(p.x,p.z)==='water'){
         const surf=this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity
@@ -1006,7 +1274,7 @@ export class GameAudio implements System {
       }
       out.submerged=sub
     }else{
-      out.roofOpen=0;out.crab=0;out.submerged=0;out.topSpeed=undefined;out.wheelSpeed=0;out.airSpool=0
+      out.roofOpen=0;out.crab=0;out.submerged=0;out.topSpeed=undefined
     }
     out.zorbed=v.zorbed
     out.kind=v.kind
@@ -1014,9 +1282,26 @@ export class GameAudio implements System {
     out.throttle=v.thrustMuted?0:v.kind==='jet'?(v.wingsOpen&&v.input.brakes?0:Math.max(0,v.input.z)):v.input.y
     out.airborne=v.wheelsGrounded===0
     out.wings=v.wingsOpen
+    out.airDrive = undefined
+    if (saveLocalVel && out.airborne && !v.input.brakes && !v.zorbed && !v.zorb?.followsRemotePose &&
+        (v.kind === 'buggy' || v.kind === 'buggy-syn3h') && airAttitude && Number.isFinite(airAttitude.airTime) && airAttitude.airTime > 0) {
+      // Match the gyro's pedal deadzone and direction latch, including a deliberate reverse.
+      const pedal = unit(Math.abs(out.throttle))
+      if (pedal > .05 && airThrottleArmed(airAttitude, out.throttle)) out.airDrive = pedal
+    }
     out.slip=slip
     out.slide=slide
     out.surface=surface
+    const liquid = v.liquidState
+    const immersed = ('inLiquid' in v && v.inLiquid === true) || (out.submerged ?? 0) > 0 ||
+      (liquid?.hullWet ?? 0) > 0 || (liquid?.hull?.mean ?? 0) > 0 || (liquid?.lavaDepth ?? 0) > 0 || (liquid?.skipping ?? 0) > 0
+    out.rollingContact = !immersed && contactCount > 0 ? groundedCount / contactCount : 0
+    out.rollingSurface = undefined
+    if (saveLocalVel) {
+      const canRoll = this.enabled && !this.paused && !this.backgrounded && !this.loadingHolds &&
+        !out.airborne && !out.zorbed && out.speed > 2 && out.rollingContact > 0 && slide <= SLIP_ALLOW
+      out.rollingSurface = this.readRollingSurface(canRoll ? rollingPoint : undefined, refreshRolling)
+    }
     out.altitude=Math.max(0,p.y)
     out.clearance=Math.max(0,p.y-ground)
     return out
@@ -1040,7 +1325,7 @@ export class GameAudio implements System {
         const other = v !== this.local && audioAtmosphericAcoustics.value ? this.remote.get(v) : undefined
         if (!other) this.impact(v.landingImpact,p,kind,v.kind)
         else if (this.context?.state === 'running' && !this.paused && Number.isFinite(v.landingImpact) &&
-                 v.landingImpact > 2 && effectsVolume.value > 0 && this.cueStops.size < 32) {
+                 v.landingImpact > 2 && effectsVolume.value > 0 && this.cueStops.size < ACTION_TRANSIENT_LIMIT) {
           const stop = synthImpact(this.context, other.panner, {
             kind, hull: v.kind, strength: impactStrength(v.landingImpact), seed: ++this.impactSeed,
           }, () => this.cueStops.delete(stop), { level: effectsVolume.value })
@@ -1090,7 +1375,7 @@ export class GameAudio implements System {
       const advanced = jump.sequence !== undefined && seq > jump.sequence
       jump.sequence = seq
       if (advanced && hoverJumpFeedback.value && this.enabled && !this.paused && !v.zorbed &&
-          this.context?.state === 'running' && effectsVolume.value > 0 && this.cueStops.size < 32 &&
+          this.context?.state === 'running' && effectsVolume.value > 0 && this.cueStops.size < ACTION_TRANSIENT_LIMIT &&
           now - (jump.lastJumpAt ?? -Infinity) >= .25) {
         const remote = this.remote.get(v)?.panner
         const air = v === this.local ? this.airMix?.filter : remote
@@ -1180,6 +1465,12 @@ export class GameAudio implements System {
     if (this.enabled) { this.update(); return }
     const now = this.context.currentTime
     if (this.enabled !== this.mixedFor) this.syncMix()
+    if (this.submerge && this.lastSubmergeDepth !== 0) {
+      this.submergeDepth = 0
+      this.submergeAt = now
+      this.lastSubmergeDepth = 0
+      applySubmerge(this.submerge, 0, now)
+    }
     const heard = this.heardScratch ?? (this.heardScratch = { playing: false, speed: 0, throttle: 0, airborne: false, clearance: 0, altitude: 0, submerged: 0, lava: 0, convoy: this.convoy, relief: undefined, wind: 0 })
     heard.playing = false; heard.speed = 0; heard.throttle = 0; heard.airborne = false
     heard.clearance = 0; heard.altitude = 0; heard.submerged = 0
@@ -1193,8 +1484,10 @@ export class GameAudio implements System {
     this.eventsTicked = false
     const now = this.context.currentTime
     if (this.enabled !== this.mixedFor) this.syncMix()
+    const spatialDue = now >= this.nextSpatial
     const localAlive = !!(this.local && alive(this.local))
-    if(localAlive){this.motion=this.readVehicle(this.local!,this.motion??(this.motion={speed:0,throttle:0,airborne:false}),true);if(runEvents)this.vehicleEvents(this.local!,true,now,this.localVel)}
+    if(localAlive){this.motion=this.readVehicle(this.local!,this.motion??(this.motion={speed:0,throttle:0,airborne:false}),true,false,spatialDue);if(runEvents)this.vehicleEvents(this.local!,true,now,this.localVel)}
+    else { this.rollingSample = undefined; this.motion.rollingSurface = undefined }
     // Skip matrixWorld.decompose() when the camera sits directly in the scene root.
     if (!this.camera.parent || this.camera.parent.type === 'Scene') {
       this.position.copy(this.camera.position)
@@ -1217,12 +1510,13 @@ export class GameAudio implements System {
       this.forward.set(-2 * (qx * qz + qw * qy), -2 * (qy * qz - qw * qx), -(1 - 2 * (qx * qx + qy * qy)))
       this.up.set(2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx))
     }
-    if(now>=this.nextSpatial){
+    if(spatialDue){
       this.nextSpatial=now+.2
       const nearest=(this.nearestScratch??=[]);nearest.length=0
       if(this.enabled){
         const seen=(this.nearestSeen??=new Set());seen.clear()
         const px=this.position.x,py=this.position.y,pz=this.position.z
+        const size=this.worldSize()
         const dists=this.nearestDist
         const vehicles=this.vehicleSource()
         // Phones and tablets run 2 nearest remote engines within 140 m instead of 4 within 350 m,
@@ -1233,9 +1527,12 @@ export class GameAudio implements System {
           const v=vehicles[i]
           if(v===this.local||seen.has(v)||!alive(v))continue
           seen.add(v)
-          const vp=v.object.position,dx=vp.x-px,dy=vp.y-py,dz=vp.z-pz
+          const vp=v.object.position
+          const vx=size>0&&Number.isFinite(vp.x)&&Number.isFinite(px)?nearestImage(vp.x,px,size):vp.x
+          const vz=size>0&&Number.isFinite(vp.z)&&Number.isFinite(pz)?nearestImage(vp.z,pz,size):vp.z
+          const dx=vx-px,dy=vp.y-py,dz=vz-pz
           const d2=dx*dx+dy*dy+dz*dz
-          if(d2>=maxDistSq)continue
+          if(!Number.isFinite(d2)||d2>=maxDistSq)continue
           let len=nearest.length
           if(len===maxRemote&&d2>=dists[maxRemote-1])continue
           let pos=len<maxRemote?len:maxRemote-1
@@ -1264,40 +1561,90 @@ export class GameAudio implements System {
       }
       this.lavaNear=this.terrain?lavaProximity(this.terrain,this.position):0
       this.waterfallNear=this.terrain?.waterfallProximity?.(this.position)??0
+      const ascent = this.ascentAmbience ??= { active: false, exposure: 0, shore: 0 }
+      sampleAlpineAscentAmbience(this.terrain, this.position, this.enabled ? submerged : 1, ascent)
     }
     // A bot or remote vehicle can be removed between the throttled nearest-list refreshes.
     // Reading a removed Rapier body corrupts the physics world, so drop its voice first.
     if (this.remote.size > 0) {
+      const size = this.worldSize()
       const remoteMotion=this.remoteMotion??(this.remoteMotion={speed:0,throttle:0,airborne:false})
       for(const [v,voice] of this.remote){
         if(!alive(v)){voice.engine.dispose();setTimeout(()=>voice.panner.disconnect(),80);this.remote.delete(v);this.events.delete(v);continue}
         if(this.enabled){
           const p=v.object.position
-          if(!(Math.abs(p.x-voice.px)<=1e-2&&Math.abs(p.y-voice.py)<=1e-2&&Math.abs(p.z-voice.pz)<=1e-2)){
-            voice.px=p.x;voice.py=p.y;voice.pz=p.z
-            voice.panner.positionX.value=p.x;voice.panner.positionY.value=p.y;voice.panner.positionZ.value=p.z
+          if(finitePos(p)){
+            const sx = size > 0 && Number.isFinite(this.position.x) ? nearestImage(p.x, this.position.x, size) : p.x
+            const sz = size > 0 && Number.isFinite(this.position.z) ? nearestImage(p.z, this.position.z, size) : p.z
+            if(!(Math.abs(sx-voice.px)<=1e-2&&Math.abs(p.y-voice.py)<=1e-2&&Math.abs(sz-voice.pz)<=1e-2)){
+              voice.px=sx;voice.py=p.y;voice.pz=sz
+              voice.panner.positionX.value=sx;voice.panner.positionY.value=p.y;voice.panner.positionZ.value=sz
+            }
           }
         }
         voice.engine.update(this.readVehicle(v,remoteMotion,false,runEvents),this.enabled,now);if(runEvents)this.vehicleEvents(v,true,now,this.remoteVel)
       }
     }
     const archDraft=this.enabled&&localAlive&&this.localVel?(this.terrain?.archDraftIntensity?.(this.local!.object.position,this.localVel)??0):0
-    const worldExtras=this.worldExtras??(this.worldExtras={waterfall:0,archDraft:0})
+    const worldExtras: WorldAudioMix = this.worldExtras ??= {}
     worldExtras.waterfall=this.waterfallNear;worldExtras.archDraft=archDraft
+    // A quick dive can start and end between spatial samples. Invalidate the old
+    // shore until we have sampled the listener's new position above water.
+    const ascent = this.ascentAmbience
+    if (ascent?.active && (!this.enabled || submerged > 0 || ascent.data !== this.terrain?.data)) {
+      ascent.active = false
+    }
+    worldExtras.ascent = ascent?.active ? ascent : undefined
     this.world!.update(this.lavaNear,this.enabled,worldExtras,now)
-    this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission)
+    this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission,this.worldSize())
     const m=this.motion
+    const cav = this.cavernSample ?? (this.cavernSample = { enclosure: 0, scale: 0, hasCrystals: 0 })
+    // A cave rings only with air in it: none in the Moon's lava tubes, less in thin air (#705 phase 4).
+    const caveAir = audioAtmosphericAcoustics.value ? airGain(atmoAirDensityNow(this.position.y)) : 1
+    if (this.enabled && submerged <= 0 && this.terrain && caveAir > 0) {
+      cavernAcousticsAt(this.terrain, this.position, cav)
+      cav.enclosure *= caveAir; cav.hasCrystals *= caveAir
+    } else { cav.enclosure = 0; cav.scale = 0; cav.hasCrystals = 0 }
+    const windAtten = cavernWindAttenuation(cav.enclosure)
+    const reverbWet = this.cavernAcoustics?.update(cav.enclosure, cav.scale, cav.hasCrystals, this.enabled && submerged <= 0, worldVolume.value, now) ?? 0
     // The reef is on the listener's side of the surface low-pass. Keep its crackle audible.
     const volume = underwaterAmbience.value * worldVolume.value
-    if (volume > 0 || this.ambience) {
+    let ventProx = 0
+    let seaCaveEnc = 0
+    if (submerged > 0 || volume > 0 || this.ambience) {
       const p = this.position
-      const kind = submerged > 0 && volume > 0 && (renderedMedium?.kind ?? this.terrain?.liquidKindAt?.(p.x, p.z))
-      const depth = kind === 'water' ? submerged : 0
-      if (depth > 0 && !this.ambience) this.ambience = new UnderwaterAmbience(this.context, this.master!, this.engine!.noise, worldSeed.value)
-      this.ambience?.update(depth, depth > 0 && depth < 15 && this.terrain ? p.y - this.terrain.heightAt(p.x, p.z) : 20, volume)
+      const kind = submerged > 0 && (renderedMedium?.kind ?? this.terrain?.liquidKindAt?.(p.x, p.z))
+      const waterDepth = kind === 'water' ? submerged : 0
+      if (waterDepth > 0 && this.terrain) {
+        ventProx = thermalVentProximityAt(this.terrain, p, waterDepth)
+        seaCaveEnc = seaCaveEnclosureAt(this.terrain, p, waterDepth)
+      }
+      if (volume > 0 || this.ambience) {
+        const depth = volume > 0 ? waterDepth : 0
+        if (depth > 0 && !this.ambience) this.ambience = new UnderwaterAmbience(this.context, this.master!, this.engine!.noise, worldSeed.value)
+        const extras = this.underwaterExtras ?? (this.underwaterExtras = { ventProximity: 0, seaCaveEnclosure: 0, marine: false })
+        extras.ventProximity = ventProx
+        extras.seaCaveEnclosure = seaCaveEnc
+        // Whales only in water that carries them (#563 water/waterProperties.ts): asked twice a second while
+        // under water, written into one reused object. Unknown or pending water carries none.
+        if (depth <= 0) extras.marine = false
+        else if (now - this.marineAt >= 0.5) {
+          this.marineAt = now
+          extras.marine = this.terrain?.waterPropertiesAt?.(p.x, p.z, this.waterProps)?.habitat.whales === true
+        }
+        this.ambience?.update(depth, depth > 0 && depth < 15 && this.terrain ? p.y - this.terrain.heightAt(p.x, p.z) : 20, volume, extras)
+      }
+    }
+    if (this.acoustics) {
+      this.acoustics.cavernEnclosure = cav.enclosure
+      this.acoustics.cavernScale = cav.scale
+      this.acoustics.windAtten = windAtten
+      this.acoustics.reverbWet = reverbWet
+      this.acoustics.ventProx = ventProx
+      this.acoustics.seaCaveEnclosure = seaCaveEnc
     }
     if(this.senseFrame++%10===0)this.sense(now,localAlive?this.localVel:undefined)
-    const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0,density)
+    const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0,density,cav.enclosure,worldExtras.ascent,this.worldSize())
     const biome = recipeIdForLook(params.get('terrain.look')?.value) ?? undefined
     const biomeBedGain = this.score?.soundscape?.ambienceGain ?? 0.7
     this.biomeAmbience?.update(this.enabled && biomeSoundscapes.value && biome ? biome : 'lobby', m.altitude ?? 0, submerged, wind, this.enabled && biomeSoundscapes.value, biomeBedGain, now)
@@ -1309,34 +1656,57 @@ export class GameAudio implements System {
     heard.air=transmission
     heard.biome=biome
     this.score?.update(heard,now)
-    const submergeDepth = this.score?.mood.depth ?? 0
+    let submergeDepth: number
+    if (this.score) {
+      submergeDepth = this.score.mood.depth
+      this.submergeDepth = submergeDepth
+      this.submergeAt = now
+    } else {
+      const dt = Number.isFinite(this.submergeAt) ? Math.max(0, Math.min(0.2, now - this.submergeAt)) : 0.05
+      this.submergeAt = now
+      const target = this.enabled ? unit(submerged * (1 / 0.6)) : 0
+      const prev = Number.isFinite(this.submergeDepth) ? this.submergeDepth : 0
+      this.submergeDepth = prev + (target - prev) * (1 - Math.exp(-dt / 0.25))
+      if (Math.abs(target - this.submergeDepth) < 1e-4) this.submergeDepth = target
+      submergeDepth = this.submergeDepth
+    }
     if (!(Math.abs(submergeDepth - this.lastSubmergeDepth) <= 1e-4)) {
       this.lastSubmergeDepth = submergeDepth
       applySubmerge(this.submerge!, submergeDepth, now)
     }
     const l = this.context.listener, p = this.position, f = this.forward, u = this.up
     if (l.positionX) {
-      if (!(Math.abs(p.x - this.lastLisPx) <= 1e-3 && Math.abs(p.y - this.lastLisPy) <= 1e-3 && Math.abs(p.z - this.lastLisPz) <= 1e-3)) {
+      if (finitePos(p) && !(Math.abs(p.x - this.lastLisPx) <= 1e-3 && Math.abs(p.y - this.lastLisPy) <= 1e-3 && Math.abs(p.z - this.lastLisPz) <= 1e-3)) {
         this.lastLisPx = p.x; this.lastLisPy = p.y; this.lastLisPz = p.z
         l.positionX.value = p.x; l.positionY.value = p.y; l.positionZ.value = p.z
       }
-      if (rotChanged && !(Math.abs(f.x - this.lastLisFx) <= 1e-4 && Math.abs(f.y - this.lastLisFy) <= 1e-4 && Math.abs(f.z - this.lastLisFz) <= 1e-4 &&
+      if (rotChanged && finitePos(f) && finitePos(u) && !(Math.abs(f.x - this.lastLisFx) <= 1e-4 && Math.abs(f.y - this.lastLisFy) <= 1e-4 && Math.abs(f.z - this.lastLisFz) <= 1e-4 &&
             Math.abs(u.x - this.lastLisUx) <= 1e-4 && Math.abs(u.y - this.lastLisUy) <= 1e-4 && Math.abs(u.z - this.lastLisUz) <= 1e-4)) {
         this.lastLisFx = f.x; this.lastLisFy = f.y; this.lastLisFz = f.z
         this.lastLisUx = u.x; this.lastLisUy = u.y; this.lastLisUz = u.z
         l.forwardX.value = f.x; l.forwardY.value = f.y; l.forwardZ.value = f.z
         l.upX.value = u.x; l.upY.value = u.y; l.upZ.value = u.z
       }
-    } else { l.setPosition(p.x,p.y,p.z); l.setOrientation(f.x,f.y,f.z,u.x,u.y,u.z) }
+    } else if (finitePos(p) && finitePos(f) && finitePos(u)) { l.setPosition(p.x,p.y,p.z); l.setOrientation(f.x,f.y,f.z,u.x,u.y,u.z) }
   }
   dispose(): void {
     this.loadingListeners.clear()
-    this.disposed = true; this.stopGestures(); this.unsubscribe(); document.removeEventListener('visibilitychange', this.onVisibility); if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.onPageHide)
+    this.stopRollingTerrainWatch?.(); this.stopRollingTerrainWatch = undefined
+    this.rollingSample = undefined
+    this.disposed = true
+    this.offPrepareState?.(); this.offPrepareState = undefined
+    this.offStartState?.(); this.offStartState = undefined
+    this.offResumeState?.(); this.offResumeState = undefined
+    this.stopGestures(); this.unsubscribe(); document.removeEventListener('visibilitychange', this.onVisibility); if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.onPageHide)
     cancelIdle(this.idle); clearTimeout(this.pauseTimer); clearTimeout(this.bgTimer); clearTimeout(this.hushTimer); clearTimeout(this.scoreTimer)
     this.dropGraph()
     this.local=undefined;this.terrain=undefined;this.vehicleSource=()=>[]
-    void this.context?.close(); void this.pending?.close(); this.pending = undefined
+    void this.context?.close()?.catch(() => {}); void this.pending?.close()?.catch(() => {}); this.pending = undefined
   }
+}
+
+function finitePos(p: Position): boolean {
+  return Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)
 }
 
 /** Idle time where the browser offers it (Safari does not), otherwise shortly after this task. */

@@ -46,24 +46,32 @@ export class VehicleSurfaceResponse implements VehicleWetBounceState {
 
   finish(dt: number) {
     const { position: p, quaternion: q } = this.owner
-    if (Number.isFinite(this.surface)) {
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    if (Number.isFinite(this.surface) && Number.isFinite(p.y)) {
       const height = this.surface - p.y
       // Only uninterrupted contact stays at full wetness. A new dip starts its own high-water mark.
       if (this.wetness < 1 || height > this.wetHeight) {
         // Inverse rotation of world up. This plane stays attached as the vehicle turns on land.
-        this.wetNormal.set(2 * (q.x * q.y + q.w * q.z), 1 - 2 * (q.x * q.x + q.z * q.z), 2 * (q.y * q.z - q.w * q.x))
+        if (Number.isFinite(q.x + q.y + q.z + q.w)) {
+          this.wetNormal.set(2 * (q.x * q.y + q.w * q.z), 1 - 2 * (q.x * q.x + q.z * q.z), 2 * (q.y * q.z - q.w * q.x))
+        }
         this.wetHeight = height
       }
       this.wetness = 1
     } else if (this.wetness > 0) {
-      this.wetness *= Math.exp(-dt * DRY_RATE)
-      if (this.wetness < .001) { this.wetness = 0; this.wetHeight = 0 }
+      this.wetness *= Math.exp(-safeDt * DRY_RATE)
+      if (!Number.isFinite(this.wetness) || this.wetness < .001) { this.wetness = 0; this.wetHeight = 0 }
+    } else if (!Number.isFinite(this.wetness)) {
+      this.wetness = 0; this.wetHeight = 0
     }
     this.surface = -Infinity
-    this.groundHeight = this.terrain.heightAt(p.x, p.z)
-    const clearance = Math.max(0, p.y - this.groundHeight)
+    if (!Number.isFinite(p.x + p.y + p.z)) { this.groundGain = 0; return }
+    const gh = this.terrain.heightAt(p.x, p.z)
+    if (!Number.isFinite(gh)) { this.groundGain = 0; return }
+    this.groundHeight = gh
+    const clearance = Math.max(0, p.y - gh)
     this.groundGain = Math.max(0, 1 - clearance / 8)
-    const kind = this.groundGain > 0 && this.terrain.surfaceAt?.(p.x, p.z)
+    const kind = this.groundGain > 0 && (this.terrain.groundAt?.(p.x, gh, p.z) ?? this.terrain.surfaceAt?.(p.x, p.z))
     if (!kind) { this.groundGain = 0; return }
     const rgb = groundColour(this.terrain.lookIndex?.() ?? 0, kind)
     this.groundColor.setRGB(rgb[0], rgb[1], rgb[2])

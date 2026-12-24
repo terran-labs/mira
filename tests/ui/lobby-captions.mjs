@@ -22,8 +22,13 @@ try {
     await page.goto(`${base}?glass=inline&gfx=3&room=lobby-captions-${name}-${Date.now()}`)
     await page.waitForFunction(() => document.documentElement.dataset.boot === 'done' && !window.mira?.shell?.galaxy?.opening && !document.documentElement.dataset.opening, null, { timeout: 180000 })
     await page.waitForTimeout(1500)
-    await page.waitForSelector('.lobby-gear[data-glass-surface="shader"]')
-    await page.waitForSelector('.lobby-about[data-glass-surface="shader"]')
+    const menuBtn = page.locator('.lobby-menu-button')
+    if (await menuBtn.isVisible()) {
+      await page.waitForSelector('.lobby-menu-button[data-glass-surface="shader"]')
+    } else {
+      await page.waitForSelector('.lobby-gear[data-glass-surface="shader"]')
+      await page.waitForSelector('.lobby-about[data-glass-surface="shader"]')
+    }
     // Captions that can be seen, and any that touch a control (2 px of slack for rounding).
     const touching = () => page.evaluate(() => {
       const controls = ['.lobby-gear-dock', '.lobby-version-dock .lobby-version', '#lobby-settings'].map(s => document.querySelector(s)).filter(Boolean)
@@ -33,7 +38,13 @@ try {
         .flatMap(l => controls.filter(c => hit(l.getBoundingClientRect(), c.r)).map(c => `${l.textContent.trim()} over ${c.what}`))
     })
     for (const open of [false, true]) {
-      if (open) { await page.locator('.lobby-gear-dock .lobby-gear').tap(); await page.locator('#lobby-settings').waitFor({ state: 'visible' }); await page.waitForTimeout(800) }
+      if (open) {
+        if (await menuBtn.isVisible() && await menuBtn.getAttribute('aria-expanded') === 'false') {
+          await menuBtn.tap()
+          await page.locator('.lobby-gear-dock .lobby-gear').waitFor({ state: 'visible' })
+        }
+        await page.locator('.lobby-gear-dock .lobby-gear').tap(); await page.locator('#lobby-settings').waitFor({ state: 'visible' }); await page.waitForTimeout(800)
+      }
       // The galaxy keeps turning slowly: sample for a few seconds.
       for (let i = 0; i < 12; i++) {
         assert.deepEqual(await touching(), [], `${name}, Settings ${open ? 'open' : 'closed'}: a caption touches a control`)

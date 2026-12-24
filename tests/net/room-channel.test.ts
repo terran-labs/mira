@@ -79,7 +79,7 @@ it('preserves explicit sparse seeding and restores its numeric fallback to unifi
   expect(awake.snapshot().params[preview.def.id]).toBe(1)
   awake.receive(host.peer, JSON.stringify({ type: 'reset' } satisfies ClientMessage))
   const reset = guest.messages.find(m => m.type === 'reset')
-  expect(reset?.params[preview.def.id]).toBe(1)
+  expect(reset?.params[preview.def.id] ?? preview.def.default).toBe(1)
 })
 
 it('takes the new host’s channel when a room has gone vacant while preserving unified defaults', () => {

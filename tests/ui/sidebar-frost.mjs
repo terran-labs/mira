@@ -14,12 +14,12 @@ for (const mode of ['desktop', 'phone']) {
   await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 120000 })
   await page.locator('.boot-veil').waitFor({ state: 'hidden' })
   await page.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-playing') && !document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 120000 })
-  const rail = page.locator('.world-inspector')
+  const rail = page.locator('aside.world-inspector')
   if (mode === 'phone' && !await rail.isVisible()) await page.locator('.inspector-toggle').tap()
   else if (await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
   await rail.waitFor({ state: 'visible' })
   await page.evaluate(async () => { (await import('/src/ui/quality/ladder.ts')).setQualityChoice('full'); mira.game.quality.setAuto(false); mira.game.quality.setLevel(3) })
-  await page.waitForFunction(() => Number(document.documentElement.dataset.gfx) > 0 && document.querySelector('.mira-shell').dataset.uiFrost === 'on')
+  await page.waitForFunction(() => Number(document.documentElement.dataset.gfx) > 0 && document.querySelector('.mira-shell').dataset.uiFrost === 'on' && !mira.game.isApplyingQuality && !document.querySelector('.quality-change-veil'), null, { timeout: 60000 })
   assert.equal(await page.evaluate(() => document.documentElement.dataset.glassMaterial), 'flat')
   // The foot is no longer a glass surface: it holds one button, which carries its own backing.
   const surfaces = '.wi-cards > [data-section]'
@@ -39,6 +39,7 @@ for (const mode of ['desktop', 'phone']) {
    const game = rail.locator('[data-section=game]'), options = game.locator('[data-id="game.mode"] .wi-seg button')
    await game.locator('.wi-head').scrollIntoViewIfNeeded()
    await page.screenshot({ path: `${out}/${mode}-${planet}-game.png` })
+   await options.first().evaluate(el => el.scrollIntoView({ block: 'center' }))
    const bounds = await options.evaluateAll(es => es.map(el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } }))
    const frost = await game.evaluate(el => { const s = getComputedStyle(el); return { background: s.backgroundColor, blur: s.backdropFilter || s.webkitBackdropFilter } })
    if (!baseline) {
@@ -60,7 +61,7 @@ for (const mode of ['desktop', 'phone']) {
     await page.evaluate(() => mira.shell.inspector.revealCard('game'))
     const me = rail.locator('[data-section=game]'); await me.locator('.wi-head').scrollIntoViewIfNeeded()
     assert.equal(await me.locator('h3').textContent(), 'Game')
-    assert.equal(await me.locator('.wi-swatch').count(), 2)
+    assert.equal(await me.locator('.wi-swatch').count(), 3)
     for (const swatch of await me.locator('.wi-swatch').all()) { const r = await swatch.boundingBox(); assert.ok(r.width >= 44 && r.height >= 44) }
     await page.screenshot({ path: `${out}/${mode}-${planet}-me.png` })
    }
@@ -88,7 +89,7 @@ for (const mode of ['desktop', 'phone']) {
     return {
      card: filter(card),
      cardButtons: [...shell.querySelectorAll('.wi-card button')].map(filter),
-     flatControls: [...document.querySelectorAll('.touch-controls .liquid-glass, .hud-navigation .liquid-glass, .rail-command > button, .rail-command > input')].map(filter),
+     flatControls: [...document.querySelectorAll('.touch-controls .liquid-glass, .hud-navigation .liquid-glass, aside.world-inspector .rail-command > button, aside.world-inspector .rail-command > input')].map(filter),
      shed: toggle(shell, 'data-ui-frost', 'off'),
      driveShed: toggle(root, 'data-drive-glass', 'shed'),
     }

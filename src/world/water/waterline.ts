@@ -275,6 +275,7 @@ export class Waterline {
       (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
     }
     const material = new T.MeshBasicNodeMaterial({ transparent: true, depthTest: false, depthWrite: false })
+    material.name = 'waterline-lens'
     material.fog = false
     // The capture camera can widen the projection after update() fits the sheet (#563).
     // Scale its vertices and the fitted liquid plane by the same render-time factor.
@@ -451,6 +452,8 @@ export class Waterline {
     this.mesh.name = 'waterline'
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 1000
+    // The lens film just in front of the camera: it draws the waterline itself, over everything (#736).
+    this.mesh.userData.waterSortExempt = 'lens film at the camera, drawn over the water by design'
     this.mesh.visible = false
     scene.add(this.mesh)
   }
@@ -461,7 +464,9 @@ export class Waterline {
    * colour as seen from inside.
    */
   update(camera: T.PerspectiveCamera, surface: number, kind: 'water' | 'lava' | null, tint: T.Color, dt: number, crossing = 1, slopeX = 0, slopeZ = 0, knownCover?: ReturnType<typeof lensCoverNow>): void {
-    this.crossing.value = Math.min(1, crossing * 1.6)
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
+    const safeCrossing = Number.isFinite(crossing) ? Math.max(0, crossing) : 0
+    this.crossing.value = Math.min(1, safeCrossing * 1.6)
     const height = Number.isFinite(surface) ? camera.position.y - surface : 10
     const under = height < 0
     if (under) {
@@ -472,7 +477,7 @@ export class Waterline {
       this.emergedFromWater = this.lastSubmergedKind === 'water'
     }
     this.wasUnder = under
-    if (this.surfaced < 99) this.surfaced = Math.min(99, this.surfaced + Math.max(0, dt))
+    if (this.surfaced < 99) this.surfaced = Math.min(99, this.surfaced + safeDt)
     const canDrip = !under && this.surfaced < 99
     const preview = canDrip && this.emergedFromWater && surfacingDrops.value > 0 && surfacingDetail.value > 0
     const gain = canDrip ? (preview ? Math.max(surfacingDetail.value, waterLensDrops.value) : waterLensDrops.value) : 0
@@ -492,7 +497,11 @@ export class Waterline {
       }
     }
     // Fast skip on dry-land frames far from any liquid surface when no lens droplets remain.
-    if (!dropsActive && !nearSea && !probe && (crossing <= 0.01 || !Number.isFinite(surface) || Math.abs(height) > Math.max(5, camera.near * 6))) {
+    if (!Number.isFinite(camera.position.x + camera.position.y + camera.position.z)) {
+      this.mesh.visible = false
+      return
+    }
+    if (!dropsActive && !nearSea && !probe && (safeCrossing <= 0.01 || !Number.isFinite(surface) || Math.abs(height) > Math.max(5, camera.near * 6))) {
       this.mesh.visible = false
       return
     }
@@ -511,9 +520,11 @@ export class Waterline {
     const e = camera.matrixWorld.elements
     this.rightAxis[0] = e[0]; this.rightAxis[1] = e[1]; this.rightAxis[2] = e[2]
     this.upAxis[0] = e[4]; this.upAxis[1] = e[5]; this.upAxis[2] = e[6]
-    waterlinePlane(height, this.forward, this.rightAxis, this.upAxis, d, halfW, halfH, slopeX, slopeZ, this.plane.value)
+    const safeSlopeX = Number.isFinite(slopeX) ? slopeX : 0
+    const safeSlopeZ = Number.isFinite(slopeZ) ? slopeZ : 0
+    waterlinePlane(height, this.forward, this.rightAxis, this.upAxis, d, halfW, halfH, safeSlopeX, safeSlopeZ, this.plane.value)
     const p = this.plane.value
-    const active = (p.x * p.x < (p.y * p.y + p.z * p.z) * 1.44 && crossing > 0.01) || dropsActive || nearSea
+    const active = (p.x * p.x < (p.y * p.y + p.z * p.z) * 1.44 && safeCrossing > 0.01) || dropsActive || nearSea
     this.mesh.visible = active
     if (!active) return
     if (kind) {
@@ -525,6 +536,20 @@ export class Waterline {
     this.dropGain.value = dropsActive ? gain : 0
     this.dripDur.value = dripSeconds
     this.invDripDur.value = 1 / dripSeconds
+  }
+
+  /** Clear lens-drip and crossing state on world switch so the next world starts dry. */
+  reset(): void {
+    this.wasUnder = false
+    this.emergedFromWater = false
+    this.lastSubmergedKind = null
+    this.surfaced = 99
+    this.crossing.value = 0
+    this.sinceUp.value = 99
+    this.dropGain.value = 0
+    this.previewFilm.value = 0
+    this.lava.value = 0
+    this.mesh.visible = false
   }
 
   dispose(): void {

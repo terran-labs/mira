@@ -28,7 +28,7 @@ export const fogDayDensity = defineParam<number>({
 })
 export const fogNightDensity = defineParam<number>({
   id: 'weather.fogNightDensity', label: 'Nighttime haze density', group: 'Weather', scope: 'world',
-  default: 1.65, min: 0, max: 3, step: 0.01,
+  default: 0.9, min: 0, max: 3, step: 0.01,
 })
 export const fogNightLight = defineParam<number>({
   id: 'weather.fogNightLight', label: 'Night mist radiance', group: 'Weather', scope: 'world',
@@ -36,15 +36,19 @@ export const fogNightLight = defineParam<number>({
 })
 export const fogNightBankShare = defineParam<number>({
   id: 'weather.fogNightBankShare', label: 'Night bank share of dawn peak', group: 'Weather', scope: 'world',
-  default: 0.95, min: 0, max: 1, step: 0.01,
+  default: 0.5, min: 0, max: 1, step: 0.01,
 })
 export const fogValleyFalloff = defineParam<number>({
   id: 'weather.fogValleyFalloff', label: 'Valley mist falloff (m)', group: 'Weather', scope: 'world',
   default: 28, min: 1, max: 80, step: 1,
 })
+export const weatherAlpineValleyMist = defineParam<number>({
+  id: 'weather.alpineValleyMist', label: 'Alpine valley mist strength', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 2, step: 0.05,
+})
 export const fogLavaCoast = defineParam<boolean>({
   id: 'weather.fogLavaCoast', label: 'Mist over lava coastlines', group: 'Weather', scope: 'world',
-  default: true,
+  default: false,
 })
 
 export const buggySkipCoastDrag = defineParam<number>({
@@ -180,7 +184,7 @@ export const lobbyCelestial = defineParam<number>({
  */
 export const lobbyResonantOrbits = defineParam<number>({
   id: 'lobby.resonantOrbits', label: 'Resonant orbits (preview)',
-  group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 1,
+  group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 1, hidden: true,
 })
 export const skyNeighbourWorlds = defineParam<number>({
   id: 'sky.neighbourWorlds', label: 'Neighbour planets and small moons in every sky (preview)',
@@ -463,6 +467,45 @@ export const alpineIceLine = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
+export const alpineValleyPilot = defineParam<number>({
+  id: 'terrain.alpineValleyPilot', label: 'Treeless Alpine valley and lookout on seed 373048',
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
+})
+
+export const alpineAscent = defineParam<number>({
+  id: 'terrain.alpineAscent', label: 'Alpine Ascent landscape',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+})
+
+/**
+ * The Alpine world revision (#762). Stamped at creation (shared/alpineSierra.ts), so a saved world keeps the
+ * revision it was made with and its ground, trees and collision stay as they were: 0 is every world made before
+ * this setting, 1 adds elevation zones (zoned forest) and the other collision-changing work gated with it.
+ * Test it with alpineRevision(settings) (src/world/terrain/settings.ts).
+ */
+export const alpineRevisionParam = defineParam<number>({
+  id: 'terrain.alpineRevision', label: 'Alpine world revision',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 2, step: 1,
+})
+
+/**
+ * Alpine geomorphology (#807). 1 reshapes a revision 2 Alpine world's mountains after the shape pass:
+ * the crag field is taken as uplift and carved by stream-power erosion into dendritic ridges, couloirs
+ * and arêtes, glaciated above the snowline into troughs and cirques, with scree aprons at the foot.
+ * Fresh Alpine worlds stamp this on. Missing values in old saves retain the original ground.
+ */
+export const alpineGeomorph = defineParam<number>({
+  id: 'terrain.alpineGeomorph', label: 'Alpine geomorphology (#807)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+})
+
+/** Saved vehicles rely on the original ground. 0 keeps the stock terrain,
+ * 1 and 2 retain the Ascent valleys, 3 the original Sierra and 4 its glacial basin. */
+export const alpineRelief = defineParam<number>({
+  id: 'terrain.alpineRelief', label: 'Sculpted Alpine valley',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 4, step: 1,
+})
+
 /**
  * Issue 289. Rivers, lava and water, lie in the ground under them and run into the lake, pool or
  * sea they reach without a seam. On: a lava river is draped onto its carved bed like a water river
@@ -585,7 +628,7 @@ export const floraWakeStrength = defineParam<number>({
   id: 'world.floraWakeStrength', label: 'Plant flyby wake sway', group: 'World', scope: 'world',
   default: 1, min: 0, max: 3, step: 0.05,
 })
-export const floraWeaponForce = defineParam<number>({
+export const floraGearForce = defineParam<number>({
   id: 'world.floraWeaponForce', label: 'Gear push on plants', group: 'World', scope: 'world',
   default: 1, min: 0, max: 3, step: 0.05,
 })
@@ -783,7 +826,7 @@ export const vegSeat = defineParam<number>({
  * Issue 304. Physical headlamps on every vehicle (src/vehicles/effects/headlampOptics.ts): a
  * chrome bezel and fluted reflector under a domed lens when off, a lit projector that the bloom
  * picks up and a soft glare at the lens when on. 0 is the lamp faces as shipped. A world setting:
- * how vehicles look to everyone, and with it on the jet's beam leaves its new lamp pods.
+ * how vehicles look to everyone, and with it on the Jet's beams leave its wing-root ribbon.
  */
 export const headlampOptics = defineParam<number>({
   id: 'light.headlampOptics', label: 'Chrome headlamps with lenses and glare',
@@ -881,7 +924,7 @@ export const hoverBrakeTurnBank = defineParam<number>({
  * Off, the lobby is as shipped. A client setting: it is a piece of interface.
  */
 export const lobbyPlanetCards = defineParam<boolean>({
-  id: 'lobby.planetCards', label: 'Planet cards in the lobby (preview)', group: 'Interface', scope: 'client',
+  id: 'lobby.planetCards', label: 'Planet cards in the lobby (preview)', group: 'Interface', lobbyGroup: 'Planets', scope: 'client',
   default: true,
 })
 
@@ -902,7 +945,7 @@ export const hoverSubMode = defineParam<number>({
 
 export const hoverSubMorphTime = defineParam<number>({
   id: 'hover.subMorphTime', label: 'Submarine transition time (s)', group: 'Hovercraft',
-  scope: 'world', default: 1.5, min: 0.1, max: 4, step: 0.05,
+  scope: 'world', default: 2.4, min: 0.1, max: 4, step: 0.05,
 })
 
 /**
@@ -984,10 +1027,16 @@ export const skyStarlightNight = defineParam<number>({
   id: 'sky.starlightNight', label: 'Uniform starlight night and smooth twilight (preview)', group: 'Sky', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,
 })
-/** Live starlight night ground brightness multiplier when sky.starlightNight is on (#659). */
+/**
+ * Night level (#659, #715): with sky.starlightNight on, scales the night's ambient on every surface
+ * family together: the starlight key and fill, the sky's own night light on the ground, the night
+ * mist and the fog banks' night colour. Emissives, headlights, lamps, lava, crystals, glowing life,
+ * aurora, stars and the sky itself are not on it. The owner chooses the level from frames (#715).
+ */
 export const skyStarlightBrightness = defineParam<number>({
-  id: 'sky.starlightBrightness', label: 'Starlight night brightness', group: 'Sky', scope: 'client',
-  default: 1, min: 0.2, max: 3, step: 0.05,
+  id: 'sky.starlightBrightness', label: 'Night level (starlight night brightness)', group: 'Sky', scope: 'client',
+  // The owner, 15 December 2026, on the night level card (#715): "0.25, moody".
+  default: 0.25, min: 0.05, max: 3, step: 0.01,
 })
 /** The share of the air's height at which sky.terminatorScale starts easing back to 1 (issue 640). */
 export const skyTerminatorScaleFrom = defineParam<number>({
@@ -1063,6 +1112,16 @@ export const lavaBankBounce = defineParam<number>({ id: 'lava.bankBounce', label
 export const lavaBankMargin = defineParam<number>({ id: 'lava.bankMargin', label: 'Lava banks: plant-free margin', group: 'Lava', scope: 'client', default: 1, min: 0, max: 2, step: 0.05, deferred: true })
 /** Cooled lobes and clinker along the banks: 0 none. The level's row in PRESET_TABLE scales it. */
 export const lavaBankRocks = defineParam<number>({ id: 'lava.bankRocks', label: 'Lava banks: levee lobes and clinker', group: 'Lava', scope: 'client', default: 1, min: 0, max: 1, step: 0.05, deferred: true })
+/**
+ * Alpine lake shore granite (issue 762): the share of cobbles, wading stones and small boulders
+ * that draw, 0..1. Solid boulders always draw. The level's row in PRESET_TABLE scales it.
+ */
+export const terrainSierraShoreStones = defineParam<number>({ id: 'terrain.sierraShoreStones', label: 'Alpine lake: shore boulders and cobbles', group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
+/**
+ * Alpine lake shore granite: metres from the camera within which a boulder uses its fine
+ * 320-triangle form; beyond, the 80-triangle form. The level's row in PRESET_TABLE sets it.
+ */
+export const terrainSierraShoreNear = defineParam<number>({ id: 'terrain.sierraShoreNear', label: 'Alpine lake: fine boulder reach (m)', group: 'Terrain', scope: 'client', default: 60, min: 0, max: 120, step: 5 })
 /** Embers and fumes along the banks: 0 none. The level's row in PRESET_TABLE scales it. */
 export const lavaBankEmbers = defineParam<number>({ id: 'lava.bankEmbers', label: 'Lava banks: embers and fumes', group: 'Lava', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
 
@@ -1092,6 +1151,17 @@ export const aerialScattering = defineParam<number>({
 export const aerialRayleigh = defineParam<number>({
   id: 'weather.aerialRayleigh', label: 'Aerial perspective: blue air', group: 'Weather', scope: 'world',
   default: 0.5, min: 0, max: 2, step: 0.05,
+})
+/**
+ * How much of the sky's colour its fill light keeps in the shade (#762). The sky light that
+ * reaches a face the sun misses was the zenith's own saturated blue, so shaded rock read cold
+ * blue-teal, worst on phones. Clear-day shade is cooler than sunlight but not saturated blue:
+ * below 1 the fill moves toward its own brightness, leaning a little warm. 1 is the light as it
+ * was; a world setting, so everyone in a room sees the same shade.
+ */
+export const skyFillSaturation = defineParam<number>({
+  id: 'sky.fillSaturation', label: 'Sky fill colour in shade', group: 'Sky', scope: 'world',
+  default: 1, min: 0, max: 1, step: 0.05,
 })
 /** Share of the sky's own Mie haze (dust, vapour) that stands between the camera and the land. */
 export const aerialMie = defineParam<number>({
@@ -1166,6 +1236,12 @@ export const terrainMacroNormalsAA = defineParam<number>({
  * sun behind them, and takes the bed's colour away red first with depth where the water draws the
  * bed itself. 0 is the shipped water, exactly. Each player's own: it changes only the picture.
  */
+/**
+ * Alpine lake (issue 762): fine ripple streaks in the lake's reflections at glancing angles, one
+ * more noise per near lake pixel on the desktop path only (surface.ts). 0 off, 1 on. The level's
+ * row in PRESET_TABLE sets it; the phone path (mobileSea.ts) never draws them.
+ */
+export const waterLakeStreaks = defineParam<number>({ id: 'water.lakeStreaks', label: 'Alpine lake: fine ripple streaks in reflections', group: 'Water', scope: 'client', default: 1, min: 0, max: 1, step: 1 })
 export const waterOpticalLook = defineParam<number>({
   id: 'water.opticalLook', label: 'Glowing backlit crests and colour lost with depth (preview)',
   group: 'Water', scope: 'client', default: 1, min: 0, max: 1, step: 1,
@@ -1288,12 +1364,12 @@ export const skyMarsDusk = defineParam<number>({
   id: 'sky.marsDusk', label: 'Mars: dusky brown dusk', group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 0.01,
 })
 /**
- * The high ice wisps: how much of the sky they veil. 0 by default (9 December 2026): in a browser
- * they read first as bright scratches, then as nothing, then as a milky band across the sun, so
- * they stay off until they are right. Raise it to see them.
+ * The high ice wisps: how much of the sky they veil. Delicate off-sun Martian water-ice cirrus
+ * (issue 493): excluded within 20 degrees of the sun, ~2% sparse sky coverage at 0.5, off at
+ * Minimal/Low via sky.marsWispsDrawn.
  */
 export const skyMarsCirrus = defineParam<number>({
-  id: 'sky.marsCirrus', label: 'Mars: high ice wisps', group: 'Sky', scope: 'world', default: 0, min: 0, max: 1, step: 0.01,
+  id: 'sky.marsCirrus', label: 'Mars: high ice wisps', group: 'Sky', scope: 'world', default: 0.5, min: 0, max: 1, step: 0.01,
 })
 /** How long and fine the wisps are drawn along the wind. */
 export const skyMarsCirrusStreak = defineParam<number>({
@@ -1331,8 +1407,8 @@ export const skyMarsCirrusScale = defineParam<number>({
  * World-scoped so host and guest share identical placements and terrain plinth grading.
  */
 export const worldSpaceBases = defineParam<number>({
-  id: 'world.spaceBases', label: 'Procedural sci-fi space bases and biosphere domes (preview)',
-  group: 'World', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+  id: 'world.spaceBases', label: 'Space bases (0 off, 1 overlooks, 2 planet arrival)',
+  group: 'World', scope: 'world', deferred: true, default: 0, min: 0, max: 2, step: 1,
 })
 
 /**

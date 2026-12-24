@@ -391,7 +391,7 @@ WebGL path.
 The same hints carry the wings: while a buggy sits in lava or water with its wings closed
 (`Vehicle.canLiftOut`), the card says "Space: wings to lift out", or "WINGS: lift out" on
 touch with that button pulsing; again every nine seconds, five times at most. Zorb mode
-(X) has a ZORB thumb button that calls `input.toggleZorb()` and a line in every controls
+(Z) has a ZORB thumb button that calls `input.toggleZorb()` and a line in every controls
 text. `jet-hint.mjs` checks the wings hint in the volcano's lava lake and the ZORB button.
 
 ## The galaxy lobby
@@ -496,7 +496,7 @@ reads a locked pointer), a click sends a tag beam, and right-click still switche
 and chase. Escape releases the cursor, which the browser does itself, so the first Escape
 releases and the next opens the menu; opening the menu any other way releases it too.
 Touch devices never capture. `tools/heavy.sh node tests/ui/cursor.mjs` checks all of it.
-Aiming a beam where the camera looks is the Weapons lane's.
+Aiming a beam where the camera looks is the Gear lane's.
 
 ## World inspector and focus display
 

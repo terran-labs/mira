@@ -248,4 +248,93 @@ describe('underwater audio follows camera submersion', () => {
       h.dispose()
     }
   })
+
+  it('disposes UnderwaterAmbience on Lobby return and on in-place terrain regeneration', () => {
+    const h = audioHarness({ liquidHeightAt: () => 0, liquidKindAt: () => 'water' })
+    const disposeAmb1 = vi.fn()
+    const disposeAmb2 = vi.fn()
+    let onRegen: (() => void) | undefined
+    const terrain = {
+      heightAt: () => -10,
+      liquidHeightAt: () => 0,
+      liquidKindAt: () => 'water' as const,
+      onRegenerate: (cb: () => void) => { onRegen = cb; return () => { onRegen = undefined } },
+    }
+    try {
+      h.audio.ambience = { dispose: disposeAmb1 }
+      h.audio.setLobbyVisible(true)
+      expect(disposeAmb1).toHaveBeenCalledOnce()
+      expect(h.audio.ambience).toBeUndefined()
+
+      h.audio.setPlayer(h.audio.local, terrain)
+      h.audio.ambience = { dispose: disposeAmb2 }
+      onRegen?.()
+      expect(disposeAmb2).toHaveBeenCalledOnce()
+      expect(h.audio.ambience).toBeUndefined()
+    } finally {
+      h.dispose()
+    }
+  })
+
+  it('still applies and clears underwater lowpass muffle when music is muted (score disposed)', () => {
+    const h = audioHarness({ liquidHeightAt: () => 0, liquidKindAt: () => 'water' })
+    try {
+      h.audio.score = undefined
+      h.audio.submergeDepth = 0
+      h.audio.submergeAt = NaN
+      // Submerge camera with music disposed: lowpass must engage smoothly.
+      h.camera.position.set(0, -1.5, 0)
+      h.stepFrames(20, 0.1)
+      expect(h.getFreq()).toBeLessThan(400)
+      expect(h.getQ()).toBeGreaterThan(3.7)
+
+      // Teleport straight to dry high ground: muffle must clear cleanly back to Nyquist.
+      h.camera.position.set(0, 12, 0)
+      h.stepFrames(25, 0.1)
+      expect(h.getFreq()).toBeGreaterThan(19000)
+      expect(h.getQ()).toBeLessThan(0.75)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  it('immediately unmuffles submerge filter, restores airMix, and silences world voices on Lobby return', () => {
+    const h = audioHarness({ liquidHeightAt: () => 0, liquidKindAt: () => 'water' })
+    const airUpdate = vi.fn()
+    const biomeUpdate = vi.fn()
+    const cavernUpdate = vi.fn()
+    const ambienceDispose = vi.fn()
+    h.audio.airMix = { update: airUpdate }
+    h.audio.biomeAmbience = { update: biomeUpdate }
+    h.audio.cavernAcoustics = { update: cavernUpdate }
+    h.audio.ambience = { update: vi.fn(), dispose: ambienceDispose }
+    try {
+      // Dunk underwater until fully muffled.
+      h.camera.position.set(0, -2, 0)
+      h.stepFrames(20, 0.1)
+      expect(h.getFreq()).toBeLessThan(400)
+
+      // Exit world to Lobby while submerged.
+      h.audio.enabled = false
+      h.audio.setLobbyVisible(true)
+      expect(h.getFreq()).toBe(20000)
+      expect(h.getQ()).toBeCloseTo(0.7)
+      expect(h.score.mood.depth).toBe(0)
+      expect(airUpdate).toHaveBeenLastCalledWith(undefined, expect.any(Number))
+      expect(h.audio.engine.update).toHaveBeenLastCalledWith(expect.anything(), false, expect.any(Number), 1)
+      expect(h.audio.world.update).toHaveBeenLastCalledWith(0, false, undefined, expect.any(Number))
+      expect(biomeUpdate).toHaveBeenLastCalledWith('lobby', 0, 0, 0, false, 0, expect.any(Number))
+      expect(cavernUpdate).toHaveBeenLastCalledWith(0, 0, 0, false, 0, expect.any(Number))
+      expect(h.windCalls.at(-1)).toBe(false)
+
+      // Even if lobbyUpdate runs directly after a muffled state without setLobbyVisible, it unmuffles too.
+      h.audio.mixedFor = false
+      h.audio.lastSubmergeDepth = 1
+      h.audio.lobbyUpdate()
+      expect(h.getFreq()).toBe(20000)
+      expect(h.getQ()).toBeCloseTo(0.7)
+    } finally {
+      h.dispose()
+    }
+  })
 })

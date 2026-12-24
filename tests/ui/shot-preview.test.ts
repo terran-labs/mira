@@ -7,7 +7,7 @@ it('reveals the frame for capture controls without showing the minimap until res
   try {
     const page = await browser.newPage({ reducedMotion: 'reduce' })
     const shell = readFileSync('src/ui/Shell.ts', 'utf8')
-    const captures = ['ultrashot', 'bugshot', 'shot']
+    const captures = ['bugshot', 'ultrashot', 'shot']
     const buttons = captures.map(name => {
       const tag = shell.match(new RegExp('<button[^>]*class="pause-' + name + ' [^>]*>'))![0]
       return tag + name + '</button>'

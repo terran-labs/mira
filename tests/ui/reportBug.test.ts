@@ -472,4 +472,26 @@ describe('report a bug', () => {
     expect(result).toEqual({ outcome: 'failed', file: null })
     expect(links).toHaveLength(0)
   })
+
+  it('moves focus to Post in Discord when pressing Enter in What happened even under a later window capture gate', async () => {
+    const captureListeners: Array<(e: Record<string, unknown>) => void> = []
+    const { parent } = mountReportTestEnv()
+    ;(window as unknown as { addEventListener: (type: string, fn: (e: Record<string, unknown>) => void, opts?: { capture?: boolean }) => void }).addEventListener =
+      (type, fn, opts) => { if (type === 'keydown' && opts?.capture) captureListeners.push(fn) }
+    const { sheet, controller } = await openReport(parent)
+    // Simulate Shell's later capture-phase listener calling stopImmediatePropagation()
+    captureListeners.push(e => { (e as { stopped?: boolean }).stopped = true })
+    const what = sheet.element.querySelector<HTMLElement>('.report-what')!
+    const discord = sheet.element.querySelector<HTMLElement>('.report-discord')!
+    const focusSpy = vi.spyOn(discord, 'focus')
+    let prevented = false
+    const event = { key: 'Enter', target: what, defaultPrevented: false, preventDefault() { prevented = true; this.defaultPrevented = true } }
+    for (const listener of captureListeners) {
+      listener(event)
+      if ((event as { stopped?: boolean }).stopped) break
+    }
+    expect(prevented).toBe(true)
+    expect(focusSpy).toHaveBeenCalledOnce()
+    controller.abort()
+  })
 })

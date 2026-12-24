@@ -13,7 +13,7 @@ const out = 'tests/ui/artifacts/polish'
 await mkdir(out, { recursive: true })
 
 const settled = page => page.waitForFunction(
-  () => !document.querySelector('.world-inspector')?.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect?.target?.classList?.contains('wi-card')),
+  () => !document.querySelector('aside.world-inspector')?.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect?.target?.classList?.contains('wi-card')),
   null,
   { timeout: 15000 }
 )
@@ -34,7 +34,7 @@ for (const mode of ['desktop', 'phone']) {
     await page.waitForFunction(() => document.querySelector('.mira-shell')?.classList.contains('is-playing') && !document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 120000 })
     await page.waitForTimeout(500)
 
-    const rail = page.locator('.world-inspector')
+    const rail = page.locator('aside.world-inspector')
     if (touch) {
       if (await rail.isHidden()) await page.locator('.inspector-toggle').tap()
       await rail.waitFor({ state: 'visible' })
@@ -182,7 +182,11 @@ for (const mode of ['desktop', 'phone']) {
       assert.ok(info.aria && info.aria.length > 0, `${mode}: ${label} has aria-label`)
       assert.ok(info.tip && info.tip.length > 0, `${mode}: ${label} has data-tip`)
       assert.equal(info.hasGlyph, true, `${mode}: ${label} has SVG glyph`)
-      assert.ok(info.width === 30 && info.height === 30, `${mode}: ${label} is 30x30 circular (${info.width}x${info.height})`)
+      const expectedSize = touch ? 44 : 30
+      assert.ok(
+        info.width === expectedSize && info.height === expectedSize,
+        `${mode}: ${label} is ${expectedSize}x${expectedSize} circular (${info.width}x${info.height})`,
+      )
     }
 
     const worldCard = rail.locator('.wi-card[data-section="world"]')
@@ -213,7 +217,7 @@ for (const mode of ['desktop', 'phone']) {
     const search = rail.locator('.rail-command > .wi-search')
     await search.fill('headlight')
     await search.blur()
-    await page.waitForFunction(() => document.querySelector('.world-inspector.is-searching .wi-search.is-active') !== null, null, { timeout: 5000 })
+    await page.waitForFunction(() => document.querySelector('aside.world-inspector.is-searching .wi-search.is-active') !== null, null, { timeout: 5000 })
     const activeStyle = await search.evaluate(el => {
       const s = getComputedStyle(el)
       return { anim: s.animationName, duration: s.animationDuration, outlineStyle: s.outlineStyle, outlineWidth: parseFloat(s.outlineWidth), outlineColor: s.outlineColor }

@@ -38,7 +38,16 @@ export function startupFiles(bundle) {
   const chunks = Object.values(bundle).filter(item => item.type === 'chunk')
   const byName = new Map(Object.values(bundle).map(item => [item.fileName, item]))
   // The entry and its static imports. Dynamic imports load later and are not counted.
-  const seen = new Set(), queue = chunks.filter(chunk => chunk.isEntry).map(chunk => chunk.fileName)
+  // Multi-page builds also emit Lab entries; only index.html defines the game's startup set.
+  const entries = chunks.filter(chunk => chunk.isEntry)
+  const rootEntries = entries.length > 1
+    ? entries.filter(chunk =>
+      chunk.facadeModuleId
+        ? /(?:^|\/)index\.html$/.test(chunk.facadeModuleId.replaceAll('\\', '/'))
+        : chunk.name === 'index',
+    )
+    : entries
+  const seen = new Set(), queue = rootEntries.map(chunk => chunk.fileName)
   if (queue.length !== 1) throw new Error(`Expected exactly 1 entry chunk for the startup set, found ${queue.length}`)
   while (queue.length) {
     const name = queue.shift()
@@ -93,6 +102,7 @@ export function bootBytes() {
       order: 'post',
       handler(_html, ctx) {
         if (!ctx.bundle) return
+        if (ctx.filename && !/(?:^|\/)index\.html$/.test(ctx.filename.replaceAll('\\', '/'))) return
         files = startupFiles(ctx.bundle)
         return [{ tag: 'script', children: bootSetScript(files), injectTo: 'head-prepend' }]
       },

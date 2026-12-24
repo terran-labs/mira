@@ -21,7 +21,16 @@ const RGB_RE = /^rgb\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\/\s*([\d.]+)\s*\)$/
 const GLASS_FROST_RE = /^blur\(([\d.]+)px\)\s+saturate\(([\d.]+)\)\s+brightness\(([\d.]+)\)$/
 const TRANSITION_PROP_RE = /^(transform|translate|scale|rotate|opacity|top|right|bottom|left|inset|width|height|margin|padding|border-radius|clip-path)/
 function parseRadius(s: string, half: number, sx: number): number {
-  return Math.min(half, s.endsWith('%') ? parseFloat(s) * half * 0.02 : parseFloat(s) * sx)
+  const raw = parseFloat(s)
+  if (!Number.isFinite(raw) || raw <= 0 || !Number.isFinite(half) || half <= 0) return 0
+  const scaled = s.endsWith('%') ? raw * half * 0.02 : raw * (Number.isFinite(sx) && sx > 0 ? sx : 1)
+  return Math.min(half, Math.max(0, scaled))
+}
+
+function readTransformScale(transform: string): number {
+  if (!transform || transform === 'none') return 1
+  const raw = new DOMMatrixReadOnly(transform).a
+  return Number.isFinite(raw) && raw > 1e-4 ? raw : 1
 }
 /** Buttons that swell when pressed (GlassPress): every thumb button, the gear's thumb buttons and
  * the touch Panels control (the owner, 22 November 2026: "we should make this a consistent
@@ -186,8 +195,7 @@ export class GlassButton {
     if (!this.zorbScaling || !this.pairZorb || !this.pairSlots) return
     const slot = this.pairSlots.value.x
     if (slot < 0) return
-    const transform = getComputedStyle(this.pairZorb).transform
-    const scale = transform === 'none' ? 1 : new DOMMatrixReadOnly(transform).a
+    const scale = readTransformScale(getComputedStyle(this.pairZorb).transform)
     const box = this.boxes.array[slot] as Vector4
     box.z = box.w = this.zorbDiameter * scale / 2
     this.zorbStrength = Math.max(0, Math.min(1, (1 - scale) / .03))
@@ -269,7 +277,9 @@ export class GlassButton {
     }
     this.lastBoundsMs = performance.now() - start
     longFrames.end('Glass DOM bounds', start)
-    this.viewport.value.set(c.width, c.height, 1, Number(this.clearMaterial))
+    const vw = Number.isFinite(c.width) && c.width > 0 ? c.width : 0
+    const vh = Number.isFinite(c.height) && c.height > 0 ? c.height : 0
+    this.viewport.value.set(vw, vh, 1, Number(this.clearMaterial))
     const boxes = this.boxes.array as Vector4[]
     for (let idx = 0; idx < boxes.length; idx++) boxes[idx].z = 0
     let zorbSlot = -1, brakeSlot = -1
@@ -299,7 +309,11 @@ export class GlassButton {
       let alpha = 1
       for (let el: Element | null = b; el; el = el.parentElement) {
         if (!visited.has(el)) { this.clock.follow(el, poseTime); visited.add(el) }
-        alpha *= Number(styleFor(el).opacity)
+        const opStr = styleFor(el).opacity
+        if (opStr !== '') {
+          const op = Number(opStr)
+          if (Number.isFinite(op)) alpha *= Math.max(0, Math.min(1, op))
+        }
       }
       const isCard = b.matches(card)
       let sx = 1, sy = 1
@@ -360,7 +374,7 @@ export class GlassButton {
       this.drawn.add(b)
       if (this.pairSlots && b.dataset.action === 'zorb') {
         this.pairZorb = b
-        const scale = style.transform === 'none' ? 1 : new DOMMatrixReadOnly(style.transform).a
+        const scale = readTransformScale(style.transform)
         this.zorbDiameter = rect.width / scale
         this.zorbStrength = reducedMotionMatches ? Number(b.matches(':active, .held')) : Math.max(0, Math.min(1, (1 - scale) / .03))
         zorbSlot = i
@@ -505,6 +519,7 @@ export class GlassButton {
     this.pairSlots?.value.set(-1, -1, 0, 0)
     this.pairBrake = this.pairZorb = undefined
     this.zorbScaling = false
+    this.pressed.clear()
     for (const press of this.presses.values()) press.clear()
     this.presses.clear()
     this.pressesSettled = true
@@ -516,5 +531,18 @@ export class GlassButton {
     this.present()
     this.dirty = true
   }
-  dispose(): void { this.hide(); this.events.abort(); this.resize.disconnect(); this.changes.disconnect(); this.membership.disconnect() }
+  dispose(): void {
+    this.hide()
+    this.events.abort()
+    this.resize.disconnect()
+    this.changes.disconnect()
+    this.membership.disconnect()
+    this.controls.length = 0
+    this.cardStack = null
+    this.rectScratch.length = 0
+    this.pressList.length = 0
+    this.pressCentres.length = 0
+    this.visitedScratch.clear()
+    this.stylesScratch.clear()
+  }
 }

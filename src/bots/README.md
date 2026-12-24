@@ -52,7 +52,7 @@ Every client may create a manager. Networking must set `manager.remote = true` o
 
 `bots.setTargets([player, ...remoteVehicles])` replaces available targets. Target mode 0 follows the explicit local player; mode 1 selects the nearest supplied vehicle, excluding itself. Add `...bots.vehicles` to that list if bots should chase each other. Refresh the list after joins, leaves or population changes. `game.remove(bots)` unregisters every brain and vehicle and removes their Rapier bodies.
 
-The controller writes `input.fire` in one-step pulses when the fire interval passes and the terrain ray is clear. Actual firing requires the weapon system. The placeholder vehicle has no weapon implementation.
+The controller writes `input.fire` in one-step pulses when the fire interval passes and the terrain ray is clear. Actual firing requires the gear system. The placeholder vehicle has no gear implementation.
 
 ## Pursuit controller
 

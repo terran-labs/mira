@@ -1,0 +1,221 @@
+{
+  "name": "take-ramp-jump",
+  "about": "Takes demo (issue 619): the W50 ramp jump (scene 17, archipelago 7): two buggies take the launch ramp side by side and land on the strip. Filmed once from the ramp side, which writes a take; replay it with take-ramp-jump-side.json (--replay) to film the same jump again from the far side. The jump is near timeline 6.4 s, film second 2.9.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false,
+      "bots.freeSpirit": 0
+    }
+  },
+  "timeOfDay": 6.107,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 6,
+  "preroll": 4,
+  "lead": 3.5,
+  "quality": 5,
+  "motionBlur": false,
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 924.7,
+          "z": 147.4,
+          "up": 5
+        },
+        "aim": [
+          0,
+          1,
+          0
+        ],
+        "fov": 40,
+        "ease": "in"
+      },
+      {
+        "t": 4.5,
+        "position": {
+          "x": 948.8,
+          "z": 200.2,
+          "up": 9
+        },
+        "aim": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "t": 6.4,
+        "position": {
+          "x": 951.3,
+          "z": 266.3,
+          "up": 8
+        }
+      },
+      {
+        "t": 7.6,
+        "position": {
+          "x": 957.9,
+          "z": 274.4,
+          "up": 1.6
+        },
+        "aim": [
+          0,
+          0.6,
+          0
+        ]
+      },
+      {
+        "t": 9.5,
+        "position": {
+          "x": 961.1,
+          "z": 279.6,
+          "up": 1.6
+        },
+        "aim": [
+          0,
+          0.6,
+          0
+        ],
+        "fov": 40
+      }
+    ]
+  },
+  "bots": {
+    "bots": 2,
+    "kinds": [
+      "buggy",
+      "buggy"
+    ],
+    "end": 11.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1
+        ],
+        "place": [
+          {
+            "at": [
+              925.3,
+              168.8
+            ],
+            "face": [
+              949.0,
+              226.1
+            ],
+            "speed": 13.3
+          },
+          {
+            "at": [
+              922.1,
+              168.0
+            ],
+            "face": [
+              946.6,
+              227.1
+            ],
+            "speed": 13.3
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 13.3,
+        "points": [
+          [
+            937.5,
+            198.4
+          ],
+          [
+            949.0,
+            226.1
+          ],
+          [
+            952.8,
+            235.3
+          ],
+          [
+            965.1,
+            264.9
+          ],
+          [
+            975.8,
+            290.8
+          ]
+        ]
+      },
+      {
+        "t": 5.2,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 40,
+        "points": [
+          [
+            965.1,
+            264.9
+          ],
+          [
+            979.6,
+            300.0
+          ]
+        ]
+      },
+      {
+        "t": 5.2,
+        "bot": 1,
+        "do": "waypoints",
+        "speed": 40,
+        "points": [
+          [
+            962.7,
+            265.9
+          ],
+          [
+            977.2,
+            301.0
+          ]
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 1,
+        "do": "waypoints",
+        "speed": 13.3,
+        "points": [
+          [
+            935.1,
+            199.4
+          ],
+          [
+            946.6,
+            227.1
+          ],
+          [
+            950.4,
+            236.3
+          ],
+          [
+            962.7,
+            265.9
+          ],
+          [
+            973.4,
+            291.8
+          ]
+        ]
+      }
+    ]
+  }
+}

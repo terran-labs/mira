@@ -22,8 +22,8 @@ export const buggyTraction = defineParam({
   default: 1, min: 0.1, max: 1.9, step: 0.01,
 })
 export const buggyShocks = defineParam({
-  id: 'buggy.shocks', label: 'Shocks', group: 'Buggy', scope: 'world',
-  default: 70, min: 20, max: 120, step: 1,
+  id: 'buggy.shocks', label: 'Compression damping', group: 'Buggy', scope: 'world',
+  default: 68, min: 20, max: 120, step: 1,
 })
 /** Defined and synced like the original, but its slider was commented out and nothing reads it. */
 export const buggySlip = defineParam({
@@ -77,6 +77,15 @@ export const buggyFlightModel = defineParam<number>({
 export const buggyFlightSlip = defineParam({
   id: 'buggy.flightSlip', label: 'Stall blending', group: 'Buggy', scope: 'world',
   default: true,
+})
+/**
+ * Aerodynamic nose-down stall recovery authority with wings deployed (#687). Scales the smooth,
+ * physics-simulated pitching moment that drops the nose into a recovery dive whenever forward
+ * airspeed falls below flying speed, then fades cleanly to 0 once locked-in flight resumes.
+ */
+export const buggyStallPitch = defineParam({
+  id: 'buggy.stallPitch', label: 'Stall nose-down recovery', group: 'Buggy', scope: 'world',
+  default: 1, min: 0, max: 2, step: 0.05,
 })
 /** "Powered loops": the nose speed boost also applies at full stick. */
 export const buggyFlightLooPower = defineParam({
@@ -153,27 +162,26 @@ export const buggyCoastDrag = defineParam({
  */
 export const buggyRideHeight = defineParam({
   id: 'buggy.rideHeight', label: 'Ride height at speed', group: 'Buggy', scope: 'world',
-  // 0.1 is the Mira value: little travel at speed, so hills and bumps throw the buggy into the
-  // air. The owner asked for that back on 14 November 2026; 0.25 soaks bumps up instead.
-  default: 0.1, min: 0.1, max: 0.4, step: 0.01,
+  // 0.16 m adds 60% more high-speed Baja wheel travel over classic Mira (0.10 m) while keeping CoM low
+  // and planted through 30 m/s off-camber corners (#688).
+  default: 0.16, min: 0.1, max: 0.4, step: 0.01,
 })
 /**
- * Next-gen progressive bump stop: extra spring and damping over the last 0.2 m before the body
- * would hit the ground, in multiples of the main spring at full compression. 0 turns it off.
+ * Next-gen progressive bump stop: extra spring stiffness over the last 0.2 m before the body
+ * would hit the ground, in multiples of the main spring at full compression. Paired with
+ * hydraulic bump-stop damping (`buggy.bumpDamp`) so hard drops dissipate instead of bouncing (#688).
  */
 export const buggyBumpStop = defineParam({
-  id: 'buggy.bumpStop', label: 'Bump stop', group: 'Buggy', scope: 'world',
-  // Soft enough to let a bump launch the buggy, firm enough to catch a landing.
-  default: 0.7, min: 0, max: 2.5, step: 0.05,
+  id: 'buggy.bumpStop', label: 'Bump stop stiffness', group: 'Buggy', scope: 'world',
+  default: 0.45, min: 0, max: 2.5, step: 0.05,
 })
 /**
- * Next-gen rebound damping, as a multiple of the compression damping set by Shocks. Higher
- * values stop the springs throwing the buggy upward after a bump; 1 is the Mira damper.
+ * Next-gen rebound damping, as a multiple of compression damping (`buggy.shocks`). Baja shocks
+ * run plush high-speed compression bypass and firm rebound (~2.4x) so drops plant cleanly instead of pogo-bouncing (#688).
  */
 export const buggyRebound = defineParam({
   id: 'buggy.rebound', label: 'Rebound damping', group: 'Buggy', scope: 'world',
-  // 1 lets the springs throw the buggy upward off a crest, as Mira did. 3 keeps it planted.
-  default: 1, min: 1, max: 4, step: 0.1,
+  default: 2.4, min: 1, max: 4, step: 0.1,
 })
 /**
  * Next-gen friction coefficient for a tyre travelling broadside at speed (slip angle past about
@@ -342,7 +350,7 @@ export const buggySelfRightSpin = defineParam({
   id: 'buggy.selfRightSpin', label: 'Self-right under spin (rad/s)', group: 'Buggy', scope: 'world',
   default: 1.41, min: 0, max: 10, step: 0.01,
 })
-export { buggyRoughGroundAssist } from '../../shared/params'
+export { buggyBumpDamp, buggyRoughGroundAssist, buggySpringRate, buggyTravel } from '../../shared/params'
 
 /**
  * Handling presets (the Handling dropdown in the Buggy settings). Each sets the same settings;

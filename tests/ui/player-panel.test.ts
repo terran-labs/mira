@@ -2,6 +2,7 @@
  * The Players card's row label, eject stops and moderation words. Each test names the bug it
  * catches; layout, focus and disabled controls are proved in a browser (tests/ui/player-panel.mjs).
  */
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { VEHICLE_KINDS } from '../../shared/protocol'
 import { countryName, labelLevel, placeName, rowLabels } from '../../src/ui/players/rowLabel'
@@ -77,4 +78,10 @@ it('a refused control always says why (a silent disabled button reads as broken)
     for (const control of ['mute', 'eject', 'traits', 'vehicle'] as const) expect(moderationWords(reason, control)).not.toBe('')
   }
   expect(moderationWords('public-world', 'mute')).toBe("Only Mira's creator can, in a public world.")
+})
+
+it('sizes bot vehicle buttons flexibly with compact glass-material padding so labels do not truncate', () => {
+  const css = readFileSync('src/ui/players/player-panel.css', 'utf8')
+  expect(css).toMatch(/\.pp-vehicles\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap/)
+  expect(css).toContain('html[data-glass-material] .mira-shell.exploration-ui .player-panel button.panel-action.pp-vehicle-btn:not([hidden])')
 })

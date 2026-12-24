@@ -5,6 +5,7 @@
  * shadow that does not lie under its cloud or jumps at the world's seam, and the cost landing
  * on a level that cannot afford it.
  */
+import { DataTexture, RGBAFormat, UnsignedByteType } from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { applyChannelDefaults, params } from '../../shared/params'
 import { weatherCloudShadows } from '../../shared/previewParams'
@@ -13,9 +14,10 @@ import { RECIPE_IDS } from '../../shared/recipes'
 import { coverNeed, localCover } from '../../src/fx/post/cloudLook'
 import {
   CLOUD_SHADOW_DARKEST, SHADOW_FADE_FROM, SHADOW_SUN_FLOOR, cloudShadowFade, cloudShadowLight, cloudShadowPlace,
-  cloudShade, cloudShadowReach, cloudShadowStrength, type CloudShadowState,
+  cloudShade, cloudShadowReach, cloudShadowStrength, cloudShadowUniforms, cloudShadowWeatherTexture, resetCloudShadow,
+  updateCloudShadow, type CloudShadowFrame, type CloudShadowState,
 } from '../../src/world/weather/cloudShadow'
-import { buildWeatherMap, sampleWeatherMap } from '../../src/world/weather/weatherMap'
+import { buildWeatherMap, neutralWeatherTexture, sampleWeatherMap } from '../../src/world/weather/weatherMap'
 
 const day: CloudShadowState = { setting: 1, lightY: 0.8, cover: 0.5, atmosphere: 1, matchesClouds: true }
 const sunAt = (y: number) => ({ x: Math.sqrt(1 - y * y), y, z: 0 })
@@ -103,6 +105,44 @@ describe('cloud shade in a shader', () => {
     // The water reads it inside two separate branches (its colour and its sun glint); a single
     // shared node would be declared in the first and out of reach in the second.
     expect(cloudShade()).not.toBe(cloudShade())
+  })
+
+  it('rebinds weather texture even when shadow strength drops to zero so disposed maps cannot dangle', () => {
+    cloudShade()
+    const oldTex = new DataTexture(new Uint8Array([64, 64, 64, 0]), 1, 1, RGBAFormat, UnsignedByteType)
+    const nextTex = new DataTexture(new Uint8Array([192, 192, 192, 0]), 1, 1, RGBAFormat, UnsignedByteType)
+    const frame: CloudShadowFrame = {
+      ...day,
+      light: { x: 0, y: 1, z: 0 },
+      base: 300,
+      thickness: 200,
+      worldSize: 2048,
+      cells: 24,
+      driftX: 0,
+      driftZ: 0,
+      speed: 1,
+      planetCover: 0.5,
+      weatherAmount: 1,
+      weatherTexture: oldTex,
+    }
+    try {
+      updateCloudShadow(frame)
+      expect(cloudShadowWeatherTexture()).toBe(oldTex)
+
+      // Switching to night / airless world / disabled shadows with a swapped texture must still rebind.
+      updateCloudShadow({ ...frame, setting: 0, lightY: -0.2, weatherTexture: nextTex })
+      expect(cloudShadowUniforms.strength.value).toBe(0)
+      expect(cloudShadowWeatherTexture()).toBe(nextTex)
+
+      // Teardown resets strength and releases the world texture back to the neutral stand-in.
+      resetCloudShadow()
+      expect(cloudShadowUniforms.strength.value).toBe(0)
+      expect(cloudShadowWeatherTexture()).toBe(neutralWeatherTexture())
+    } finally {
+      resetCloudShadow()
+      oldTex.dispose()
+      nextTex.dispose()
+    }
   })
 })
 

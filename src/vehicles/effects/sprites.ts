@@ -11,11 +11,12 @@
  * Colours are written in linear space, measured from the original images after the sRGB decode
  * the old loader applied, so the tints that callers pass keep their meaning.
  */
-import {Fn,If,cameraPosition,float,floor,fract,fwidth,inverseSqrt,max,mix,positionGeometry,positionView,positionWorld,renderGroup,sin,smoothstep,uniform,vec2,vec3,vec4} from 'three/tsl'
+import {Fn,If,cameraPosition,cos,float,floor,fract,fwidth,inverseSqrt,max,mix,positionGeometry,positionView,positionWorld,renderGroup,sin,smoothstep,uniform,vec2,vec3,vec4} from 'three/tsl'
 import { fastFractal3 } from './fastFractal'
 import {CustomBlending,OneFactor,OneMinusSrcAlphaFactor} from 'three/webgpu'
 import type * as T from 'three/webgpu'
 import {vehicleNightAmount} from '../skins/nightReadability'
+import {midPassCopyNode} from '../../core/midPassCopy'
 // Half-precision simplex where the GPU has shader-f16, MaterialX noise elsewhere (core/shaderF16.ts).
 import {fastNoise3} from '../../core/shaderF16'
 
@@ -62,23 +63,48 @@ export function markBreakup(tread: number, tint = 0): { rib: number; lug: number
 }
 
 /**
- * Soft, irregular dust puff. The old dust.png peaked at alpha .29 with a lumpy edge.
+ * Billowy, slowly rotating volumetric dust cloud (#684).
  *
- * Its colour channels were black, so every puff drew black whatever tint the caller passed
- * (brown for wheel dust, the sampled ground colour for hovercraft dust). This one is near white
- * with a little noise shading for volume, so the tint now shows. That is a deliberate fix.
+ * Uses two-scale procedural FBM (`fastFractal3` for f16/f32 parity) with gentle per-particle spin,
+ * age-driven wispy outer erosion, and a geometric lower-edge feather fallback when mid-pass depth
+ * copies are unavailable (WebKit/iOS/touch). Directional sun/hemisphere lighting and depth-aware
+ * soft intersections are applied in `ParticleBatch.ts`.
  */
-export const dustSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
-  const n = fastFractal3(vec3(p.mul(2.1).add(seed.mul(41)), age.mul(.7)), octaves, 2, .5).toVar()
-  const r = (pLen ?? p.length()).add(n.mul(.38)).toVar()
+export const dustSprite: Sprite = (p, seed, age, octaves, life, pLen) => {
+  const s2 = vec2(seed.x, seed.y).toVar()
+  const lifeU = (life ?? float(0.32)).clamp(0, 1).toVar()
+  const spinDir = s2.x.greaterThan(0.5).select(float(1), float(-1))
+  const ang = s2.y.mul(6.2831853).add(age.mul(0.22).mul(spinDir)).toVar()
+  const cs = cos(ang).toVar(), sn = sin(ang).toVar()
+  const rp = vec2(p.x.mul(cs).sub(p.y.mul(sn)), p.x.mul(sn).add(p.y.mul(cs))).toVar()
+  const c2 = rp.mul(1.55).add(s2.mul(37.3)).toVar()
+  const coarse = fastFractal3(vec3(c2.x, c2.y, age.mul(0.26)), octaves, 2, 0.5).toVar()
+  const f2 = rp.mul(3.2).add(s2.mul(71.7)).add(vec2(0, age.mul(-0.34))).toVar()
+  const fine = octaves > 1
+    ? fastFractal3(vec3(f2.x, f2.y, age.mul(0.46)), 1, 2, 0.5).toVar()
+    : coarse
+  const n = coarse.mul(0.68).add(fine.mul(0.32)).toVar()
+  const n01 = n.mul(0.5).add(0.5).clamp(0, 1).toVar()
+  const r = (pLen ?? p.length()).add(n.mul(0.44)).add(lifeU.mul(0.08)).toVar()
   const body = Fn(() => {
     const b = float(0).toVar()
     If(r.lessThan(0.95), () => {
-      If(r.greaterThan(0.12), () => { b.assign(invHermite(r, 0.12, 1 / 0.83)) }).Else(() => { b.assign(1) })
+      If(r.greaterThan(0.06), () => { b.assign(invHermite(r, 0.06, 1 / 0.89)) }).Else(() => { b.assign(1) })
     })
     return b
+  })().toVar()
+  const erodeLo = lifeU.mul(0.30).sub(0.14)
+  const wisp = smoothstep(erodeLo, erodeLo.add(0.68), n01.mul(body.mul(0.45).add(0.55))).toVar()
+  const bottomSoft = Fn(() => {
+    const bf = float(1).toVar()
+    If(midPassCopyNode.lessThan(0.5).and(p.y.lessThan(-0.15)), () => {
+      bf.assign(hermite(p.y, -0.98, 1 / 0.83))
+    })
+    return bf
   })()
-  return { rgb: vec3(n.mul(.3).add(.88)), alpha: body.mul(n.mul(.5).add(.8).clamp(.35, 1.15)).mul(.31) }
+  const puffAlpha = body.mul(mix(float(0.32), float(1.0), wisp)).mul(n01.mul(0.52).add(0.56)).mul(bottomSoft).mul(0.58)
+  const shade = n.mul(0.18).add(0.88).clamp(0.70, 1.04)
+  return { rgb: vec3(shade), alpha: puffAlpha }
 }
 
 /**

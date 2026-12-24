@@ -58,11 +58,15 @@ const TRIPLE_CONS = /([^aeiouy])\1\1/g
 const SEED_NUMERALS = ['', '', '', ' II', ' III', ' IV', ' V', ' VII', ' IX'] as const
 
 /**
- * Worlds that have a name of their own, by name seed. The public Mars world (issue 449, #485) is named, not rolled:
- * its seed is the one every public world of that recipe gets (shared/publicWorldIdentity.ts), so the lobby,
- * the HUD, the server and a shared link all say the same. A player's own world of that biome keeps a rolled name.
+ * Worlds that have a name of their own, by name seed. The public Mars world (issue 449, #485) and
+ * Kalraith (merged Volfana + Karaith volcanic world, #690) are named, not rolled: their seeds are
+ * the ones every public world of each recipe gets (shared/publicWorldIdentity.ts), so the lobby,
+ * the HUD, the server and a shared link all say the same. A player's own world keeps a rolled name.
  */
-const GIVEN_NAMES: ReadonlyMap<number, string> = new Map([[canonicalNameSeed('ares'), 'Mars']])
+const GIVEN_NAMES: ReadonlyMap<number, string> = new Map([
+  [canonicalNameSeed('ares'), 'Mars'],
+  [canonicalNameSeed('volcanic'), 'Kalraith'],
+])
 
 /**
  * A generated planet name for a name seed. Deterministic, pronounceable, from about
@@ -116,5 +120,7 @@ export function randomNameSeed(): number {
  * of its own stays; one still read from the old seed is pinned to it, so it does not change.
  */
 export function nameSeedKeptAcross(nameSeed: number, seed: number): number {
-  return nameSeed === 0 ? -seed : nameSeed
+  const ns = Number.isFinite(nameSeed) ? nameSeed : 0
+  const s = Number.isFinite(seed) ? seed : 0
+  return ns === 0 ? -s : ns
 }
