@@ -3,11 +3,11 @@
  *   1. Glowing magma/mineral throat embers recessed inside each chimney rim (`vent-embers`).
  *   2. Continuous rising translucent shimmering bubble plumes (`vent-bubbles`).
  *   3. Swaying bioluminescent giant hydrothermal tube-worm clusters rooted around each vent mound (`vent-tubeworms`).
- *   4. Orbiting bioluminescent deep-sea vent shrimp and lantern-minnows weaving through the warm plume (`vent-creatures`).
+ *   4. Vent shrimp grazing on mineral lips and lantern minnows schooling in the warm plume (`vent-creatures`).
  *
  * 100% procedural geometry and TSL node materials (zero baked meshes, zero bitmaps, zero extra passes).
  * Strictly open-ocean gated via the ThermalVent sites placed by `thermalVents.ts` (#689).
- * WGSL f16/f32 and GLSL clean, <= 6 vertex buffers per mesh, mobile shadow-free for steady 60 FPS.
+ * WGSL f16/f32 and GLSL clean, <= 8 vertex buffers per mesh, mobile shadow-free for steady 60 FPS.
  */
 import * as T from 'three/webgpu'
 import {
@@ -48,7 +48,7 @@ import { curveOntoSpring } from './mushroomBendNode'
 import { waterTime } from '../water/seaWaves'
 import { nightVisNode } from './bioGlow'
 import { ventWorm } from './ventShapes'
-import { chooseVentDetail, FIELD_CAPACITY, ventField, type FieldSite } from './ventField'
+import { chooseVentDetail, FIELD_CAPACITY, ventField, ventVisitors, type FieldSite } from './ventField'
 import type { TerrainMaterial } from './material'
 import { BED_ROUGHNESS, bedShareNode, blendU } from './vegBlend'
 import { hash2 } from './noise'
@@ -315,15 +315,15 @@ function buildVentEcosystemFromSelected(
       // Use the smoker's curved centreline and fluted radius at the feeding ledge.
       const yaw = site.height * 3
       const angle = school + (rank % 3 - 1) * .71 + Math.floor(rank / 3) * 2.22
-      const rib = 1 + .09 * Math.cos(7 * (Math.PI / 2 - angle + yaw) + height) +
-        .05 * Math.sin(3 * (Math.PI / 2 - angle + yaw) - 2 * height)
+      const rib = 1 + .09 * Math.cos(7 * (angle + yaw) + height) +
+        .05 * Math.sin(3 * (angle + yaw) - 2 * height)
       const bend = .22 * height * height
       creatures.push({
         cx: wx + (shrimp ? Math.cos(yaw) * bend : 0),
         cy: Math.min(sea - 1.42, site.y + (shrimp ? height * site.height :
           site.height + .45 + (rank % 3 - 1) * .37 + .14 * habit)),
-        cz: wz + (shrimp ? Math.sin(yaw) * bend : 0),
-        radius: shrimp ? (.49 + Math.max(0, .79 - height) * .74) * rib + scale * .367 :
+        cz: wz + (shrimp ? -Math.sin(yaw) * bend : 0),
+        radius: shrimp ? (.49 + Math.max(0, .79 - height) * .74) * rib + scale * .318 :
           2.25 + (rank % 3) * .49 + .19 * habit,
         bobAmp: shrimp ? .037 : .21 + .12 * habit,
         scale, speed: shrimp ? .5 + habit * .34 : dir * .37,
@@ -447,6 +447,7 @@ export class VentFauna {
   private readonly field: FieldSite[] = []
   private readonly worms = ventField(true)
   private readonly swimmers = ventField(false)
+  private readonly visitors = new Float32Array(FIELD_CAPACITY * 4)
   private readonly clock = uniform(0)
   private readonly wormGeom: T.InstancedBufferGeometry
   private readonly creatureGeom: T.InstancedBufferGeometry
@@ -477,6 +478,9 @@ export class VentFauna {
 
   constructor(scene: T.Scene, world?: RAPIER.World, look: TerrainMaterial | null = null) {
     const time = this.clock
+    // Keep fractional seconds on an epoch-sized server clock. Whole cycles across
+    // the window make shader motion continuous when the 256 second window wraps.
+    const wave = (rate: number) => time.mul(Math.round(rate * 256 / (2 * Math.PI)) * 2 * Math.PI / 256)
     this.world = world
     this.wormChainShape = tubeWormChainShape()
     this.wormChainSlotsU = (uniformArray(this.wormChainSlots, 'vec4') as N).setGroup(renderGroup)
@@ -506,8 +510,8 @@ export class VentFauna {
     const eDist = vec3(eOrig.x, eOrig.y, eOrig.z).sub(cameraPosition).length()
     const eFade = float(1.0).sub(smoothstep(uFadeRange.x, uFadeRange.y, eDist))
     const ePulse = float(0.76)
-      .add(sin(time.mul(2.1).add(ePh.x)).mul(0.24))
-      .add(sin(time.mul(5.3).add(ePh.x.mul(2.7))).mul(0.12))
+      .add(sin(wave(2.1).add(ePh.x)).mul(0.24))
+      .add(sin(wave(5.3).add(ePh.x.mul(2.7))).mul(0.12))
     const eScale = eOrig.w.mul(float(0.95).add(ePulse.mul(0.08))).mul(eFade)
     this.emberMat.positionNode = vec3(eOrig.x, eOrig.y, eOrig.z).add(positionLocal.mul(eScale))
     this.emberMat.colorNode = attribute('color', 'vec3').mul(ePulse.mul(ePh.y).mul(3.4).mul(eFade)).toVarying('vEmberCol')
@@ -544,7 +548,7 @@ export class VentFauna {
     this.bubbleMat.userData.leanFog = 'underwater'
     const bOrig = attribute('aBubbleOrigin', 'vec4') // x, y, z, riseHeight
     const bParam = attribute('aBubbleParam', 'vec4') // phase, speed, radius, wobbleAmp
-    const bLife = fract(time.mul(bParam.y).add(bParam.x)).toVar()
+    const bLife = fract(time.mul(bParam.y.mul(256).round().div(256)).add(bParam.x)).toVar()
     const bAscent = bLife.mul(bOrig.w)
     const bSwirlA = bLife.mul(8.5).add(bParam.x.mul(6.28318))
     const bSpread = float(0.28).add(bLife.mul(0.95))
@@ -558,7 +562,7 @@ export class VentFauna {
     const bFadeOut = float(1.0).sub(smoothstep(float(0.88), float(1.0), bLife))
     const bRad = bParam.z.mul(bGrow).mul(bFadeIn).mul(bFadeOut).mul(bEdgeFade)
     // Realistic oblate-bubble squish oscillation.
-    const bSquish = sin(time.mul(9.5).add(bParam.x.mul(17.0))).mul(0.11)
+    const bSquish = sin(wave(9.5).add(bParam.x.mul(17.0))).mul(0.11)
     const bLocal = vec3(
       positionLocal.x.mul(float(1.08).add(bSquish)),
       positionLocal.y.mul(float(0.86).sub(bSquish)),
@@ -618,8 +622,8 @@ export class VentFauna {
     })
     this.wormMat.name = 'vent-tubeworms'
     this.wormMat.userData.leanFog = 'underwater'
-    const wOrig = buffer(this.wormOrigin.array, 'vec4', MAX_WORMS).element(this.worms.index) // x, y, z, height
-    const wPose = buffer(this.wormPose.array, 'vec4', MAX_WORMS).element(this.worms.index) // yaw, leanX, leanZ, phase
+    const wOrig = buffer(this.wormOrigin.array, 'vec4' as const, MAX_WORMS).element(this.worms.index) // x, y, z, height
+    const wPose = buffer(this.wormPose.array, 'vec4' as const, MAX_WORMS).element(this.worms.index) // yaw, leanX, leanZ, phase
     const wPart = this.worms.part
     const wCy = cos(wPose.x).toVar()
     const wSy = sin(wPose.x).toVar()
@@ -652,9 +656,9 @@ export class VentFauna {
       })
       const swayKeep = float(1.0).sub(clamp(springBend.mul(0.65), float(0.0), float(0.75)))
       const wBend = wPart.x.mul(wPart.x)
-      const wSway = sin(time.mul(1.85).add(wPose.w)).mul(0.16).mul(swayKeep)
-      const wSwayZ = cos(time.mul(1.42).add(wPose.w.mul(1.3))).mul(0.11).mul(swayKeep)
-      const wShiver = sin(time.mul(5.2).add(wPose.w.mul(2.1)).add(wPart.z)).mul(wPart.y).mul(0.013).mul(wEdgeFade)
+      const wSway = sin(wave(1.85).add(wPose.w)).mul(0.16).mul(swayKeep)
+      const wSwayZ = cos(wave(1.42).add(wPose.w.mul(1.3))).mul(0.11).mul(swayKeep)
+      const wShiver = sin(wave(5.2).add(wPose.w.mul(2.1)).add(wPart.z)).mul(wPart.y).mul(0.013).mul(wEdgeFade)
       const wDx = wPose.y.mul(swayKeep).add(wSway).mul(wBend).mul(wH).add(wShiver)
       const wDz = wPose.z.mul(swayKeep).add(wSwayZ).mul(wBend).mul(wH)
       const outP = vec3(wOrig.x.add(localP.x).add(wDx), wOrig.y.add(localP.y), wOrig.z.add(localP.z).add(wDz))
@@ -675,7 +679,7 @@ export class VentFauna {
       return vec4(bed, h)
     })().toVarying('vVentBed')
     const share = bedShareNode(foot.w, .23)
-    const wGlowV = wPart.y.mul(float(.74).add(sin(time.mul(1.1).add(wPose.w)).mul(.22)))
+    const wGlowV = wPart.y.mul(float(.74).add(sin(wave(1.1).add(wPose.w)).mul(.22)))
       .mul(smoothstep(.2, 1.4, cameraPosition.sub(wOrig.xyz).length())).toVarying('vWormGlow')
     this.wormMat.colorNode = mix(wColV, foot.xyz, share)
     this.wormMat.roughnessNode = mix(float(.51), float(BED_ROUGHNESS), share)
@@ -691,7 +695,7 @@ export class VentFauna {
     scene.add(this.wormMesh)
     this.unskip.push(registerPrePassSkip(scene, this.wormMesh))
 
-    // ---- 4. Orbiting vent shrimp / hydrothermal lantern-minnows (`vent-creatures`, 6 vertex buffers) ----
+    // ---- 4. Grazing shrimp and schooling lantern minnows (`vent-creatures`) ----
     this.creatureGeom = this.swimmers.geometry
     this.critCenter = new T.InstancedBufferAttribute(new Float32Array(MAX_CREATURES * 4), 4)
     this.critOrbit = new T.InstancedBufferAttribute(new Float32Array(MAX_CREATURES * 4), 4)
@@ -712,9 +716,9 @@ export class VentFauna {
     this.creatureMat.name = 'vent-creatures'
     this.creatureMat.userData.leanFog = 'underwater'
     const { index, part, valid } = this.swimmers
-    const center = buffer(this.critCenter.array, 'vec4', MAX_CREATURES).element(index)
-    const orbit = buffer(this.critOrbit.array, 'vec4', MAX_CREATURES).element(index)
-    const traits = buffer(this.critTint.array, 'vec4', MAX_CREATURES).element(index)
+    const center = buffer(this.critCenter.array, 'vec4' as const, MAX_CREATURES).element(index)
+    const orbit = buffer(this.critOrbit.array, 'vec4' as const, MAX_CREATURES).element(index)
+    const traits = buffer(this.critTint.array, 'vec4' as const, MAX_CREATURES).element(index)
     const fish = part.x
     const phase = traits.y
     const local = attribute('position', 'vec3')
@@ -726,21 +730,24 @@ export class VentFauna {
     const tuck = smoothstep(.968, 1, sin(hopTime.add(.13)))
     const school = cycle.mul(15).mul(orbit.y.sign()).add(orbit.z)
       .add(sin(cycle.mul(9).add(traits.z)).mul(.33))
-    const angle = mix(orbit.z.add(sin(hopTime.mul(2)).mul(.037)).add(hop.mul(.28)), school, fish)
+    const angle = mix(orbit.z.add(sin(hopTime.mul(2)).mul(.037)).add(hop.mul(-.38)), school, fish)
     const radial = vec3(cos(angle), 0, sin(angle))
     const tangent = vec3(radial.z.negate(), 0, radial.x)
     const bob = sin(cycle.mul(31).add(phase)).mul(orbit.w)
     const distance = orbit.x.add(mix(hop.mul(.61), sin(cycle.mul(22).add(phase)).mul(.09), fish))
     const origin = center.xyz.add(radial.mul(distance)).add(vec3(0, bob.add(hop.mul(fish.oneMinus()).mul(.24)), 0))
-    const grazing = radial.negate().add(vec3(0, bob.mul(2.4).sub(.18).add(hop.mul(.43)), 0))
+    const grazing = radial.mul(-.65).add(tangent.mul(.76)).add(vec3(0, bob.mul(2.4).sub(.21).add(hop.mul(.43)), 0))
     const along = tangent.mul(orbit.y.sign())
     const lookAt = cameraPosition.sub(origin)
     const range = lookAt.length()
+    const visitor = buffer(this.visitors, 'vec4' as const, FIELD_CAPACITY).element(this.swimmers.vent)
+    const target = visitor.xyz.sub(origin)
+    const reach = target.length()
     const interest = smoothstep(.83, .97, sin(cycle.mul(18).add(phase)))
-      .mul(smoothstep(2, 7, range).oneMinus()).mul(fish)
-    const glance = lookAt.div(range.max(.1)).mul(interest.mul(.68))
+      .mul(smoothstep(2, 7, reach).oneMinus()).mul(fish).mul(visitor.w)
+    const glance = target.div(reach.max(.1)).mul(interest.mul(.68))
     const swimming = along.add(glance).add(vec3(0, bob.mul(.28), 0))
-    const forward = normalize(mix(grazing, swimming, fish))
+    const forward = normalize(mix(grazing, swimming, fish).add(vec3(.00001, 0, 0)))
     const horizontal = normalize(vec3(forward.z, 0, forward.x.negate()))
     const roll = fish.mul(sin(cycle.mul(9).add(traits.z)).mul(.14).add(orbit.y.mul(.28)))
     const right = horizontal.mul(cos(roll)).add(cross(forward, horizontal).mul(sin(roll)))
@@ -875,6 +882,7 @@ export class VentFauna {
   }
 
   private detail(eye: { x: number; y: number; z: number }, mobile: boolean, force = false): void {
+    ventVisitors(this.field, this.visitors)
     if (chooseVentDetail(this.field, eye, mobile) || force) {
       this.worms.select(this.field, mobile)
       this.swimmers.select(this.field, mobile)
@@ -1011,7 +1019,7 @@ export class VentFauna {
     }
     this.rebuildWormSprings(layout.worms, wCount, sampler.data.size)
 
-    // Upload orbiting vent creatures (intrinsic per-vent-creature scale, speed, direction, phase, species tint, figure-8 #704)
+    // Stable plan rows for both species. The field selects them by vent and ordinal (#704).
     const cCentArr = this.critCenter.array as Float32Array
     const cOrbArr = this.critOrbit.array as Float32Array
     const cTintArr = this.critTint.array as Float32Array

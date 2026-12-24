@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { attribute, buffer, float, instanceIndex, uint } from 'three/tsl'
+import { shoalTraffic } from '../water/fishLamp'
 import { lanternMinnow, ventShrimp, ventWorm, type VentDetail } from './ventShapes'
 
 export const FIELD_CAPACITY = 12
@@ -48,7 +49,7 @@ export function ventField(worms: boolean) {
 
   const slots = new Float32Array((2 * cap + 1) * 4)
   const part = attribute(name, 'vec4')
-  const row = buffer(slots, 'vec4', slots.length / 4).element(uint(part.w))
+  const row = buffer(slots, 'vec4' as const, slots.length / 4).element(uint(part.w))
   const offset = worms ? float(instanceIndex) : float(instanceIndex).mul(2).add(part.x)
   // A shallow shore can exclude an individual worm. Never read the next vent in its place.
   const index = uint(row.x.add(offset.min(row.y.sub(1).max(0))))
@@ -63,8 +64,10 @@ export function ventField(worms: boolean) {
     }
     let m = near ? cap - middle : 0
     let f = cap + 1 + (near ? 0 : cap - far)
-    for (const site of sites) {
+    for (let i = 0; i < sites.length; i++) {
+      const site = sites[i]
       const slot = site.detail === 0 ? cap : site.detail === 1 ? m++ : f++
+      slots[slot * 4 + 2] = i
       slots[slot * 4] = worms ? site.wormStart : site.swimmerStart
       slots[slot * 4 + 1] = worms ? site.wormCount : site.swimmerCount
     }
@@ -72,7 +75,7 @@ export function ventField(worms: boolean) {
     geometry.setDrawRange(first, middle * midSize + far * farSize + (near ? nearSize : 0))
     geometry.instanceCount = (worms ? 20 : 8) / (mobile ? 2 : 1)
   }
-  return { geometry, part, index, valid, select }
+  return { geometry, part, index, valid, select, vent: uint(row.z) }
 }
 
 export interface FieldSite {
@@ -103,4 +106,25 @@ export function chooseVentDetail(sites: FieldSite[], eye: { x: number; y: number
     site.detail = next
   }
   return changed
+}
+
+/** The school notices a vehicle, never a spectator camera. Resolve equal distances
+ * by world position so the local driver's place in the traffic list doesn't matter. */
+export function ventVisitors(sites: readonly FieldSite[], out: Float32Array) {
+  for (let i = 0; i < sites.length; i++) {
+    const site = sites[i]
+    let best = 12 * 12
+    const j = i * 4
+    out[j + 3] = 0
+    for (const v of shoalTraffic.vehicles) {
+      const d = (v.x - site.x) ** 2 + (v.y - site.y) ** 2 + (v.z - site.z) ** 2
+      if (d < best || (d === best && v.x < out[j])) {
+        best = d
+        out[j] = v.x
+        out[j+1] = v.y
+        out[j+2] = v.z
+        out[j+3] = 1
+      }
+    }
+  }
 }
