@@ -498,6 +498,16 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   and arrival effects. Later poses submit only the vehicles on that target. Pinning the
   level still permits this post change. Manual level changes use the settings veil
   (`src/core/Game.ts`, issue #408, 7 December 2026).
+- **An instanced mesh with more than 8 vertex buffers is drawn once under the cover, an empty
+  one too.** three (0.187.0, `Instance.js`, `canReferenceInstanceData`) shares one shader graph
+  between instanced meshes only while the geometry's attributes and the instance matrix fit in
+  8 vertex buffers. Past that it builds a graph for each mesh, for the picture and for each sun
+  cascade. The Alpine cliff shell has 9 with the instance matrix, so each of its four distance
+  batches has graphs of its own, and a batch with no instance is not drawn. Every such batch is
+  listed for the covered draw and given one piece when empty (`prepareCoveredDraw` in
+  `src/world/terrain/TerrainOutcroppings.ts`; held by `tests/world/outcrop-covered-1045.test.ts`).
+  Source: the production probe of v26.12.2400 on WebGPU, which saw the farthest batch build three
+  graphs at the vehicle switch (`#1045`, 24 December 2026).
 - Covered entry allows 15 seconds without progress. It prepares nearby player and bot
   vehicles and their equipment first, followed by the current world and its arrival effects.
   Distant vehicle models and alternate quality settings follow. The budget after nearby
