@@ -17,7 +17,7 @@
  * thin high veil at a low sun the disc's glow went dark. The shafts keep their transmittance for
  * their beams; the probe now uses these thresholds on every path.
  */
-import { Fn, If, clamp, exp, float, max, mix, smoothstep } from 'three/tsl'
+import { Fn, If, clamp, exp, float, max, min, mix, smoothstep } from 'three/tsl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -99,6 +99,43 @@ export function sierraCloudEdgeRadiance(light: N, diffuseSky: N, opacity: N, day
 const smooth = (e0: number, e1: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)))
   return t * t * (3 - 2 * t)
+}
+
+/** The glare a covered sun takes, before its reach: `seen` is the disc as the depth alone sees it, never through cloud (#792). */
+export const coveredSunGlare = (glare: N, seen: N, inAir: N): N => glare.mul(float(1).sub(seen)).mul(inAir)
+/**
+ * What a covered sun leaves of a sky pixel's light (#823). `glareKept` is what the lost glare leaves and
+ * `shadeKept` what the ridge's shade leaves. Both read the same covered sun, so the stronger one counts
+ * and they never multiply: together they stood a near black slab over a peak at dusk.
+ */
+export const coveredSunKept = (glareKept: N, shadeKept: N): N => min(glareKept, shadeKept)
+/** CPU mirror of coveredSunKept. */
+export const coveredSunKeptCpu = (glareKept: number, shadeKept: number): number => Math.min(glareKept, shadeKept)
+/** Share of the ridge's shade that counts with `seen` of the sun's disc in view: whole in plain view, `covered` (post.shaftShadeCovered) with none of it. */
+export function shaftShadeShareCpu(covered: number, seen: number): number {
+  const c = Math.min(1, Math.max(0, Number.isFinite(covered) ? covered : 1))
+  return c + (1 - c) * Math.min(1, Math.max(0, Number.isFinite(seen) ? seen : 0))
+}
+
+/**
+ * How far one frame moves the glare's and the shade's reading of the disc toward what the probe sees now: `ease` seconds
+ * to cover about two thirds of a change, the same at any frame rate. Slow to take hold (post.coveredSunEase),
+ * quick to let go (post.coveredSunRelease), so a sun that comes out has its glow (#495). 1, at once, on a
+ * `fresh` reading (a cut, or a probe that did not run last frame), so nothing eases in from an old view.
+ */
+export function coveredSunStep(dt: number, ease: number, fresh: boolean): number {
+  if (fresh || !(ease > 1e-3) || !Number.isFinite(dt)) return 1
+  return 1 - Math.exp(-Math.max(0, dt) / ease)
+}
+
+/**
+ * The eased reading of the disc: last frame's (`was`) moved toward this frame's (`now`) by `step.x` as the sun
+ * is covered and `step.y` as it comes out. A whole step, or a `was` that is not a number, takes `now` alone:
+ * mix would carry a NaN from one bad frame into every later one.
+ */
+export const easedDiscSeen = (was: N, now: N, step: N): N => {
+  const part = now.greaterThan(was).select(step.y, step.x)
+  return part.lessThan(1).and(was.greaterThanEqual(0)).select(mix(was, now, part), now)
 }
 
 /** CPU mirror of cloudSolarExcessTrans. */

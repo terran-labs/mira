@@ -152,6 +152,7 @@ export function whiteInkFace(rgb: N, distance: N, limit: N, tuning: RegularUnifo
 
 export interface RegularUniforms {
   inkResponse?: N
+  frost?: N // Share of blur, 0 to 1. At 0 the face reads only the sharp refracted scene.
   exposure?: (at: N) => N // Smoothed and current backdrop luminance
   face: N // Quadratic transfer, linear term, offset and saturation
   panel: N // Panel slope and offset
@@ -181,7 +182,11 @@ export function regularGlass(halfSize: N, distance: N, normal: N, screen: N, siz
     })
     const detail = (filtered ? filtered(at, float(1.15)) : sample(at)).toVar()
     const wide = vec3(0).toVar()
-    if (blurred) {
+    if (blurred && tuning?.frost) {
+      const frost = tuning.frost
+      wide.assign(detail)
+      If(frost.greaterThan(0.001), () => { wide.assign(mix(detail, blurred(screen), frost)) })
+    } else if (blurred) {
       wide.assign(blurred(screen))
     } else if (filtered) {
       // Four broad footprint samples approximate the second moment of the native

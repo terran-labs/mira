@@ -307,8 +307,8 @@ describe('client posts and the Worker', () => {
   // Bug: a forged geography header from a caller, or the header not reaching the room.
   it('the Worker sets the room\'s geography from request.cf and replaces any forged header', async () => {
     const reached: Request[] = []
-    const env = { ROOMS: { idFromName: () => ({}), get: () => ({ fetch: async (r: Request) => { reached.push(r); return new Response('room') } }) } }
-    const req = new Request('https://beta.mira.cc/ws?room=lobby', { headers: { Upgrade: 'websocket', [GEO_HEADER]: 'US,NA,production' } })
+    const env = { ASSETS: { fetch: async (r: Request) => new URL(r.url).pathname === '/build.json' ? Response.json({ version: 'v26.12.2302' }) : new Response('') }, ROOMS: { idFromName: () => ({}), get: () => ({ fetch: async (r: Request) => { reached.push(r); return new Response('room') } }) } }
+    const req = new Request('https://beta.mira.cc/ws?room=lobby&rel=26.12.2302', { headers: { Upgrade: 'websocket', [GEO_HEADER]: 'US,NA,production' } })
     Object.defineProperty(req, 'cf', { value: { country: 'NZ', continent: 'OC' } })
     await worker.fetch(req, env as never)
     expect(reached[0].headers.get(GEO_HEADER)).toBe('NZ,OC,beta,,')

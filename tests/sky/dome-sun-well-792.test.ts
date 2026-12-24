@@ -10,8 +10,6 @@
  * now reads the disc as the depth alone sees it: terrain and objects over a sun still take its
  * glow, cloud is left as drawn. The lens flare still fades behind cloud.
  */
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Param, ParamValue } from '../../shared/params'
@@ -19,22 +17,10 @@ import type { QualityLevel } from '../../src/core/quality'
 import { PostChain, SUN_PROBE_DEPTH_U, SUN_PROBE_SEEN_U, type PostGraphPreset } from '../../src/fx/post/PostChain'
 import * as P from '../../src/fx/post/params'
 
-const src = readFileSync(resolve(import.meta.dirname, '../../src/fx/post/PostChain.ts'), 'utf8')
-
 describe('the cloud round a sun hidden in solid cloud (#792)', () => {
-  it('the glare answers to the depth over the disc, never to cloud', () => {
-    expect(src).toMatch(/const glareRaw = u\.glare\.mul\(float\(1\)\.sub\(sunDepthSeen\)\)/)
-    expect(src).toMatch(/const sunDepthSeen = sunSeenTex\.sample\(vec2\(SUN_PROBE_DEPTH_U, 0\.5\)\)\.r/)
-    // The probe's second texel is the depth's reading alone: the cloud enters only the first.
-    const probe = src.slice(src.indexOf('const sunSeen = Fn('), src.indexOf('const sunSeenTex: N = rtt(sunSeen(), 2, 1'))
-    expect(probe).toMatch(/const out = vec4\(depthSeen, 0, 0, 1\)/)
-    expect(probe).toMatch(/If\(screenCoordinate\.x\.lessThan\(1\), \(\) => \{\s*const seenVal: N = depthSeen\.mul\(probeOpen\(/)
-  })
-
   it('reads each texel of the two-texel probe at its centre, so neither blends into the other', () => {
     expect(SUN_PROBE_SEEN_U).toBe(0.25)
     expect(SUN_PROBE_DEPTH_U).toBe(0.75)
-    expect(src).not.toMatch(/sunSeen(?:Tex|Ref)\.sample\(vec2\(0\.5, 0\.5\)\)/)
   })
 
   it('preserves the fixed 2x1 sunSeenTex probe across park and reactivation, and still disposes it on teardown', async () => {

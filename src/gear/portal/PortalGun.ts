@@ -11,6 +11,8 @@
  * can drive or fly smoothly through any linked pair with preserved momentum and orientation.
  */
 import * as THREE from 'three/webgpu'
+import { noseWorld, type Nosed } from '../nose'
+import { plasmaFx, type PlasmaFx } from '../plasma/PlasmaFx'
 import { uniform } from 'three/tsl'
 import { params } from '../../../shared/params'
 import type { PortalWire } from '../../../shared/protocol'
@@ -90,7 +92,7 @@ interface OwnerPair {
 const TERRAIN_RAY_GROUPS = groups(GROUP_PROJECTILE, GROUP_TERRAIN)
 const PORTAL_SPARK_SPEC: SparkSpec = {
   life: 0.65,
-  width: 0.14,
+  width: 0.3,
   drag: 3.4,
   gravity: 0.12,
   streak: 0.04,
@@ -98,6 +100,8 @@ const PORTAL_SPARK_SPEC: SparkSpec = {
   bounce: 0.35,
 }
 const SPARK_CAP = 128
+/** Seconds a portal takes to tear open. It carries a vehicle from its first frame, as it always has. */
+const OPEN_SECONDS = 0.38
 
 const _rayOrigin = { x: 0, y: 0, z: 0 }
 const _rayDir = { x: 0, y: 0, z: 1 }
@@ -127,6 +131,9 @@ export class PortalGun implements System {
   private readonly uTime = uniform(0)
   private readonly geometry: THREE.BufferGeometry
   private readonly sparks: SparkBatch
+  /** The thread thrown to the spot and the burst that tears it open (plasma/PlasmaFx.ts). */
+  private readonly plasma: PlasmaFx
+  private readonly releasePlasma: () => void
   private readonly warmRigA: PortalMaterialRig
   private readonly warmRigB: PortalMaterialRig
   private readonly warmMeshA: THREE.Mesh
@@ -161,8 +168,11 @@ export class PortalGun implements System {
     this.warmMeshB.renderOrder = 6
     this.warmMeshB.visible = false
     registerAcrossWater(this.warmMeshB, 'auto')
-    this.sparks = new SparkBatch(SPARK_CAP, 'portal sparks')
-    this.sparks.minWidth.value = 0.008
+    const plasma = plasmaFx(game)
+    this.plasma = plasma.look; this.releasePlasma = plasma.release
+    this.sparks = new SparkBatch(SPARK_CAP, 'portal sparks', false, true)
+    this.sparks.minWidth.value = 0.013
+    this.sparks.taper.value = 1
     this.root.add(this.warmMeshA, this.warmMeshB, this.sparks.mesh)
     this.game.scene.add(this.root)
 
@@ -471,8 +481,8 @@ export class PortalGun implements System {
       this.uTime.value += safeDt
       this.sparks.clock.value = this.game.time
       for (const pair of this.pairs.values()) {
-        if (pair.a) pair.a.age = Math.min(1, pair.a.age + safeDt / 0.22)
-        if (pair.b) pair.b.age = Math.min(1, pair.b.age + safeDt / 0.22)
+        if (pair.a) pair.a.age = Math.min(1, pair.a.age + safeDt / OPEN_SECONDS)
+        if (pair.b) pair.b.age = Math.min(1, pair.b.age + safeDt / OPEN_SECONDS)
       }
     }
     this.sparks.flush()
@@ -496,6 +506,7 @@ export class PortalGun implements System {
     this.warmMeshA.dispose()
     this.warmMeshB.dispose()
     this.sparks.dispose()
+    this.releasePlasma()
     this.geometry.dispose()
     this.warmRigA.material.dispose()
     this.warmRigB.material.dispose()
@@ -573,6 +584,8 @@ export class PortalGun implements System {
     const exitLocal = this.imagedPose(exit, _tmpPos.x, _tmpPos.z, size)
     this.burstSparks(entryLocal, entrySlot, 18)
     this.burstSparks(exitLocal, exitSlot, 24)
+    this.burstPlasma(entryLocal, entrySlot, 1.6, 2.6)
+    this.burstPlasma(exitLocal, exitSlot, 2, 3.4)
     emitDisturbance(exitLocal.p[0], exitLocal.p[1], exitLocal.p[2], 3.5, this.hooks.self(), DISTURBANCE_LASER)
     try { this.hooks.cue?.('portalTransit', _tmpPos) } catch { /* audio cue optional */ }
 
@@ -630,6 +643,9 @@ export class PortalGun implements System {
     const refZ = validVehicle ? vehicle.body.translation().z : pose.p[2]
     const imaged = this.imagedPose(pose, refX, refZ, this.hooks.wrapSize())
     this.burstSparks(imaged, slot, localEffect ? 20 : 12)
+    this.burstPlasma(imaged, slot, 0.6, 2.8)
+    // Your own is thrown: a thread from the nose to the spot. The portal itself never waits for it.
+    if (localEffect && validVehicle) this.throwThread(vehicle, imaged, slot)
     emitDisturbance(imaged.p[0], imaged.p[1], imaged.p[2], 2.2, owner, DISTURBANCE_LASER)
     if (localEffect) {
       try {
@@ -696,8 +712,10 @@ export class PortalGun implements System {
         _tmpMat.makeBasis(_tmpRight, _tmpUp, _tmpNormal)
         portal.mesh.quaternion.setFromRotationMatrix(_tmpMat)
         portal.mesh.position.set(imaged.p[0], imaged.p[1], imaged.p[2])
+        // The gas is there from the first frame; the shader opens the tear (portalMesh.ts).
         const s = 1 - Math.pow(1 - Math.max(0.02, Math.min(1, portal.age)), 3)
-        portal.mesh.scale.setScalar(s)
+        portal.mesh.scale.setScalar(0.35 + 0.65 * s)
+        portal.rig.uOpen.value = s
       }
     }
   }
@@ -771,6 +789,24 @@ export class PortalGun implements System {
       if (hit && hit.timeOfImpact < minDist) return false
     }
     return true
+  }
+
+  /** A ball of the portal's gas let go at its middle, drifting out of its face. */
+  private burstPlasma(pose: PortalPose, slot: 0 | 1, from: number, to: number): void {
+    const color = _tmpColor.copy(slot === 0 ? PORTAL_COLOR_A : PORTAL_COLOR_B).multiplyScalar(2.4)
+    this.plasma.burst({
+      at: _tmpSparkPos.set(pose.p[0] + pose.n[0] * 0.3, pose.p[1] + pose.n[1] * 0.3, pose.p[2] + pose.n[2] * 0.3),
+      drift: _tmpSparkVel.set(pose.n[0] * 3, pose.n[1] * 3, pose.n[2] * 3),
+      color, seconds: 0.6, from, to, strength: 0.7, light: 14, lightStrength: 1.3,
+    })
+  }
+
+  private throwThread(vehicle: PortalVehicle, pose: PortalPose, slot: 0 | 1): void {
+    const nosed = vehicle as PortalVehicle & Partial<Nosed>
+    const from = noseWorld({ body: vehicle.body as unknown as Nosed['body'], noseLocal: nosed.noseLocal ? (out) => nosed.noseLocal!(out) : undefined }, _tmpSparkPos)
+    const to = _tmpSparkVel.set(pose.p[0], pose.p[1], pose.p[2])
+    if (from.distanceToSquared(to) < 9) return
+    this.plasma.streak(from, to, _tmpColor.copy(slot === 0 ? PORTAL_COLOR_A : PORTAL_COLOR_B).multiplyScalar(2.4), 0.24, 0.42, 1)
   }
 
   private burstSparks(pose: PortalPose, slot: 0 | 1, count: number): void {

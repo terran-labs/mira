@@ -94,7 +94,7 @@ import { resetButton } from './resetControl'
 import { InterfaceVeil, INTERFACE_KEY, nextInterfaceMode, setInterfaceMode } from './interfaceMode'
 import { RESUME_KEY } from '../core/resume'
 import { qualityLevel } from './quality/ladder'
-import { uiFrostState } from './hudFrost'
+import { glassBlur, uiFrostState } from './hudFrost'
 import { Vector3 } from 'three/webgpu'
 import { LOBBY_ORBIT_HIDDEN, lobbyOrbitPlanets } from '../world/planets'
 import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam, thermalGuard, LEVELS, type QualityLevel } from '../core/quality'
@@ -5879,6 +5879,7 @@ export class Shell implements System {
   private lastQualityLevel = -1
   private lastGfxLevelVal: unknown = null
   private lastFrostLevel = -1
+  private lastGlassBlur: boolean | null = null
   private lastFrostPlaying = false
   private bootSettled = false
   private lastLobbySeed: number | null = null
@@ -5994,14 +5995,15 @@ export class Shell implements System {
     const qLevel = qualityLevel()
     const gfxVal = graphicsLevel.value
     const liveLevel = levelNumber(qualityParam.value)
-    if (qLevel !== this.lastQualityLevel || gfxVal !== this.lastGfxLevelVal || liveLevel !== this.lastFrostLevel || this.playing !== this.lastFrostPlaying) {
+    if (qLevel !== this.lastQualityLevel || gfxVal !== this.lastGfxLevelVal || liveLevel !== this.lastFrostLevel || glassBlur.value !== this.lastGlassBlur || this.playing !== this.lastFrostPlaying) {
       this.lastQualityLevel = qLevel
       this.lastGfxLevelVal = gfxVal
       this.lastFrostLevel = liveLevel
+      this.lastGlassBlur = glassBlur.value
       this.lastFrostPlaying = this.playing
       const gfxNum = qLevel >= 2 ? 0 : levelNumber(gfxVal)
-      // In play below High the glass drops its blur (#810, hudFrost.ts).
-      const frost = uiFrostState({ budgetFrost: qualityBudget().uiFrost, ladderStep: qLevel, level: liveLevel, playing: this.playing })
+      // In play below High the glass drops its blur (#810, hudFrost.ts). GlassPost reads the same setting.
+      const frost = uiFrostState({ budgetFrost: qualityBudget().uiFrost, ladderStep: qLevel, blurInPlay: glassBlur.value, playing: this.playing })
       if (this.lastUiFrost !== frost) { this.lastUiFrost = frost; this.element.dataset.uiFrost = frost }
       if (this.lastDocGfxNum !== gfxNum) { this.lastDocGfxNum = gfxNum; document.documentElement.dataset.gfx = String(gfxNum) }
     }

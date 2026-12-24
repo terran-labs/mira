@@ -21,7 +21,7 @@ import { wrapDelta } from '../../../../shared/wrap'
 import { SEA_LEVEL, type TerrainData, type TerrainPass, rimRadius } from '../generate'
 import { lavaSurfaceAt } from '../lava'
 import { subSeed } from '../noise'
-import { distanceToPolyline } from '../raster'
+import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
 import { KIND_VOLCANIC, isLandlocked, worldSeaCaves } from '../settings'
 import { isFreshwaterWorld } from '../worldTraits'
@@ -194,7 +194,7 @@ function clearOfWorldFeatures(data: TerrainData, x: number, z: number, sea: numb
     const b = r.bounds
     if (x >= b.minX - pad && x <= b.maxX + pad && z >= b.minZ - pad && z <= b.maxZ + pad) {
       const minR = r.cascade ? r.width * 0.5 + 50 : r.width * 0.5 + 38
-      if (distanceToPolyline(r.points, false, x, z) < minR) return false
+      if (distanceToPolylineCapped(r.points, false, x, z, minR) < minR) return false
     }
     if (r.source && !far(r.source.x, r.source.z, r.source.radius + 40)) return false
     if (r.pool && !far(r.pool.x, r.pool.z, r.pool.radius + 40)) return false

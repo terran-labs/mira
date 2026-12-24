@@ -10,14 +10,14 @@
  */
 import { type TerrainData, rimRadius } from '../generate'
 import { subSeed } from '../noise'
-import { distanceToPolyline } from '../raster'
+import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
 import { reachableMouthFloor } from './mouthApproach'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from '../settings'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
   CAVERN_REACH, type CavernKind, type CavernPlacement,
-  besideTurnRoom, centreline, deriveOpeningParams, floorAt, planDistance, toLocal, toWorld,
+  besideTurnRoom, centreline, deriveOpeningParams, floorAt, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
 } from './cavernShape'
 
 /** Minimum clearance from the caldera lava lake rim to any carved cavity or heightfield cell (m). */
@@ -203,7 +203,7 @@ function clearOfVolcanoHazards(
     const b = r.bounds
     if (x >= b.minX - pad && x <= b.maxX + pad && z >= b.minZ - pad && z <= b.maxZ + pad) {
       const minR = r.cascade ? r.width * 0.5 + 42 : r.width * 0.5 + 28
-      if (distanceToPolyline(r.points, false, x, z) < minR) return false
+      if (distanceToPolylineCapped(r.points, false, x, z, minR) < minR) return false
     }
     if (r.source && !far(r.source.x, r.source.z, r.source.radius + 32)) return false
     if (r.pool && !far(r.pool.x, r.pool.z, r.pool.radius + 32)) return false
@@ -241,12 +241,16 @@ function verifyCarveSafety(
 
   const minLakeSq = lakeClearR * lakeClearR
   const local = { s: 0, t: 0 }
-  for (let iz = iz0; iz <= iz1; iz++) {
+  // Nearly every cell of this square is far from the cavity; the boxes answer those (#840).
+  const near = planReachBoxes(c, CAVERN_REACH)
+  const [jx0, jz0, jx1, jz1] = planReachWindow(c, near, cell, half, ix0, iz0, ix1, iz1)
+  for (let iz = jz0; iz <= jz1; iz++) {
     const wz = -half + iz * cell
     const row = iz * n
-    for (let ix = ix0; ix <= ix1; ix++) {
+    for (let ix = jx0; ix <= jx1; ix++) {
       const wx = -half + ix * cell
       toLocal(c, wx, wz, local)
+      if (outsidePlanReach(near, local.s, local.t)) continue
       if (planDistance(c, local.s, local.t) >= CAVERN_REACH) continue
       if (data.roadDist[row + ix] < MIN_CARVED_ROAD_DIST) return false
       const ldx = wrapDelta(wx, lakeX, size), ldz = wrapDelta(wz, lakeZ, size)
@@ -264,7 +268,7 @@ function verifyCarveSafety(
       toWorld(c, ls, mid + off, w)
       for (let ri = 0; ri < data.roads.length; ri++) {
         const road = data.roads[ri]
-        if (distanceToPolyline(road.points, road.closed, w.x, w.z) < VOLCANO_ROAD_CLEARANCE) return false
+        if (distanceToPolylineCapped(road.points, road.closed, w.x, w.z, VOLCANO_ROAD_CLEARANCE) < VOLCANO_ROAD_CLEARANCE) return false
       }
     }
   }

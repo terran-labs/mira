@@ -28,6 +28,9 @@ import { RED_PUFF, waterCometLength, waterImpactMoteLife, waterImpactSize, water
 import { WaterComet, type WaterCometMesh } from './waterComet'
 import { warmGear } from './warm'
 import { ImpactPulses } from './pulse'
+import { plasmaFx, type PlasmaFx } from './plasma/PlasmaFx'
+import { NO_FLOOR } from './plasma/PlasmaVolumes'
+import { plasmaMuzzle, plasmaMuzzleRide, plasmaWidth } from './plasma/params'
 import { ImpactFx, viewHeight, type ImpactTerrain } from './impact/ImpactFx'
 import { CLIMB_SECONDS, Fireworks } from './fireworks/Fireworks'
 import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
@@ -82,6 +85,12 @@ export interface LaserHooks {
    * Used to place the firing glow on the vehicle.
    */
   centreOf?(playerId: number, alpha: number, out: THREE.Vector3): boolean
+  /** Writes the vehicle's middle and turn as drawn this frame; false if it is not here. For the bloom at its hull. */
+  poseOf?(playerId: number, alpha: number, at: THREE.Vector3, turn: THREE.Quaternion): boolean
+  /** Whether the camera is in that vehicle's own seat (Ride, or its scope). Not a distance: at speed the eye is metres behind the shot. */
+  seatedIn?(playerId: number): boolean
+  /** Writes the foremost point of a vehicle's drawn body, in the world; false if it is not here. */
+  noseOf?(playerId: number, out: THREE.Vector3): boolean
   /** The world's terrain, for impacts that look like what they struck (impact/ImpactFx.ts). */
   terrain?(): (ImpactTerrain & { liquidBodyAt?(x: number, z: number): LiquidBody | null }) | undefined
 }
@@ -94,7 +103,16 @@ interface Projectile {
   vel: THREE.Vector3
   age: number
   life: number
-  mesh: THREE.Group
+  /** Where the drawn plasma starts and ends this frame; `drawn` false while there is none. */
+  tail: THREE.Vector3
+  head: THREE.Vector3
+  drawn: boolean
+  /** Metres from the fired point to where the line of fire leaves the shooter's own hull (issue 825). */
+  exit: number
+  /** That place in the shooter's own frame, for a shot seen from its seat: the vehicle drives on after it. */
+  hull?: THREE.Vector3
+  /** Fired from the seat the camera is in: drawn slim and dim until it is well clear. */
+  ride: boolean
   /** Big Red: fat, slow, no drop, no bounce, catches vehicles within its width. */
   red: boolean
   origin: THREE.Vector3
@@ -154,17 +172,14 @@ const BLOOM_SECONDS = 0.9
 
 /** The longest a late shot is replayed; older ones are mostly gone anyway. */
 const MAX_CATCH_UP = 2
-/** Bright core length, and the tapering trail behind it (LaserAuto: width .5 to .2). */
+/** The front leads the shot by half of LENGTH; the plasma trails TRAIL behind it (LaserAuto). */
 const LENGTH = 4
 const TRAIL = 10
 /** A shot younger than this is fresh: it gets a muzzle flash. Replayed old shots do not. */
 const FRESH = 0.15
 
-/** The beam's colours at daytime exposure, linear RGB: core, additive halo, blended tint. */
-const CORE_RGB = [0.9, 4, 1.4] as const
+/** The soft glow a shot has under water, linear RGB (#733). */
 const HALO_RGB = [0.25, 1.6, 0.45] as const
-const TINT_RGB = [0.1, 0.75, 0.25] as const
-/** Big Red's colours, the same recipe in red. */
 /** Colours of an impact: the gear's own, bright (linear). */
 const TAG_IMPACT = new THREE.Color(0.9, 4, 1.4)
 const RED_IMPACT = new THREE.Color(4, 0.55, 0.35)
@@ -178,16 +193,29 @@ const RED_FALLBACK = new THREE.Color(0.9, 0.08, 0.05)
 const GOLD_FALLBACK = new THREE.Color(1, 0.75, 0.3)
 const TAG_SHOCK = new THREE.Color(0.9, 4, 1.4).multiplyScalar(0.85)
 const TAG_HIT_SHOCK = new THREE.Color(0.9, 4, 1.4).multiplyScalar(1.3)
-const RED_CORE_RGB = [4, 0.55, 0.35] as const
 const RED_HALO_RGB = [1.8, 0.18, 0.1] as const
-const RED_TINT_RGB = [0.8, 0.05, 0.03] as const
 /** Big Red's look: this much fatter, and a little longer. */
-const RED_SCALE = [3, 3, 1.6] as const
-/** Offsets around the centre line Big Red checks for vehicles, as fractions of its radius. */
+const RED_WIDE = 3, RED_LONG = 1.6
+/** The plasma in flight, linear RGB: deeper than an impact's, so the gas keeps its colour. */
+const TAG_PLASMA = new THREE.Color(0.32, 3.6, 0.95)
+const RED_PLASMA = new THREE.Color(4.2, 0.42, 0.2)
+/** Never thinner on screen than this share of its distance (about four pixels each side at 1080): a hairline flickers. */
+const THIN = 0.0042
+/** How far round a vehicle its own hull is looked for, metres. */
+const HULL_REACH = 9
 /**
- * Local z of the beam's front and its full length, metres, before the mesh's own scale: the
- * core is centred on the shot and the halo trails behind it.
+ * From the seat a shot off to one side is seen along its length, not end on: for each metre the
+ * vehicle has drifted off its line it starts this many metres further out, up to ASIDE_MOST.
  */
+const ASIDE = 5, ASIDE_MOST = 12
+/**
+ * Thunder flies no faster than a Jet or a Hovercraft can, so the real shot may never get ahead of the
+ * hull. From the seat it is then drawn leading by this many metres, reached over LEAD_SECONDS, or its
+ * driver would see no bolt at all. Anything slower is outrun sooner than the lead grows.
+ */
+const LEAD = 8, LEAD_SECONDS = 0.35
+/** Offsets around the centre line Big Red checks for vehicles, as fractions of its radius. */
+/** The plasma's front ahead of the simulated shot, and its full length behind that front, metres. */
 const FRONT = LENGTH / 2
 const SPAN = TRAIL
 /**
@@ -216,31 +244,11 @@ const INV_BEAM_DIST = 1 / (45 - 30)
 
 export class Lasers implements System {
   private readonly shots: Projectile[] = []
-  // Mira's LaserAuto look: plasma green. +Z is the direction of travel after rotateX.
-  private readonly coreGeo = new THREE.CylinderGeometry(0.08, 0.08, LENGTH, 6, 1).rotateX(Math.PI / 2)
-  /** Halo that tapers from 0.25 m at the head to 0.1 m at the tail, trailing behind. */
-  private readonly haloGeo = new THREE.CylinderGeometry(0.25, 0.1, TRAIL, 8, 1).rotateX(Math.PI / 2).translate(0, 0, -TRAIL / 2 + LENGTH / 2)
-  // Colours above 1 survive tone mapping as a hot, near white core: the glow without bloom.
-  private readonly coreMat = new THREE.MeshBasicMaterial({ name: 'gear beam core', color: new THREE.Color(...CORE_RGB) })
-  private readonly haloMat = new THREE.MeshBasicMaterial({
-    name: 'gear beam halo', color: new THREE.Color(...HALO_RGB), transparent: true, opacity: 0.5,
-    blending: THREE.AdditiveBlending, depthWrite: false,
-  })
-  // The wing material's recipe: additive light washes out to white over a sunlit desert, so a
-  // normally blended tint underneath keeps the green readable at noon.
-  private readonly tintMat = new THREE.MeshBasicMaterial({
-    name: 'gear beam tint', color: new THREE.Color(...TINT_RGB), transparent: true, opacity: 0.3, depthWrite: false,
-  })
-  private readonly redCoreMat = new THREE.MeshBasicMaterial({ name: 'gear red core', color: new THREE.Color(...RED_CORE_RGB) })
-  private readonly redHaloMat = new THREE.MeshBasicMaterial({
-    name: 'gear red halo', color: new THREE.Color(...RED_HALO_RGB), transparent: true, opacity: 0.55,
-    blending: THREE.AdditiveBlending, depthWrite: false,
-  })
-  private readonly redTintMat = new THREE.MeshBasicMaterial({
-    name: 'gear red tint', color: new THREE.Color(...RED_TINT_RGB), transparent: true, opacity: 0.35, depthWrite: false,
-  })
+  /** Every bolt, bloom and burst, and the light they throw (plasma/PlasmaFx.ts). */
+  private readonly plasma: PlasmaFx
+  private readonly releasePlasma: () => void
   /**
-   * The firing glow: a sphere bright at its middle and fading to nothing at its rim, so it
+   * The soft glow under water: a sphere bright at its middle and fading to nothing at its rim, so it
    * reads as light swelling out of the vehicle rather than a ball. Depth tested, so it shows
    * around the body and never through hills. Sized, not faded: the material is shared.
    */
@@ -291,6 +299,8 @@ export class Lasers implements System {
 
   constructor(private readonly game: Game, private readonly hooks: LaserHooks) {
     this.pulses = new ImpactPulses(game)
+    const plasma = plasmaFx(game)
+    this.plasma = plasma.look; this.releasePlasma = plasma.release
     this.fx = new ImpactFx(game, () => this.hooks.terrain?.())
     this.fireworks = new Fireworks(game)
     let effects: ReturnType<typeof createGearEffects> | null = null
@@ -302,8 +312,6 @@ export class Lasers implements System {
     }
     this.effects = effects
     this.unwarm = warmGear(game, [
-      [this.coreGeo, this.coreMat], [this.haloGeo, this.tintMat], [this.haloGeo, this.haloMat],
-      [this.coreGeo, this.redCoreMat], [this.haloGeo, this.redTintMat], [this.haloGeo, this.redHaloMat],
       [this.glowGeo, this.glowMat],
       [this.cometLook.geometry, this.cometLook.material],
     ])
@@ -366,7 +374,11 @@ export class Lasers implements System {
       age: 0,
       // The room checks hits against this same lifetime, so Big Red keeps it too.
       life: red ? thunderLife(laserLifetime(laserSpeed.value), thunderLifeParam.value) : laserLifetime(laserSpeed.value),
-      mesh: new THREE.Group(),
+      tail: new THREE.Vector3(...shot.o),
+      head: new THREE.Vector3(...shot.o),
+      drawn: false,
+      exit: 0,
+      ride: false,
       red,
       origin: new THREE.Vector3(...shot.o),
       tied: true,
@@ -381,31 +393,29 @@ export class Lasers implements System {
       wetStart: 0,
     }
     if (under) p.tied = false
-    p.mesh.userData.rigidCurveRoot = true
-    const body = age < FRESH ? this.hooks.bodyOf(shooter) : undefined
+    const shooterBody = this.hooks.bodyOf(shooter), body = age < FRESH ? shooterBody : undefined
+    // A shot learnt of late: the vehicle has moved on, but its shape has not. Measure from its cockpit now.
+    if (shooterBody && !body && !under) p.exit = this.hullExit(shooter, shooterBody, muzzleWorld(shooterBody, this.front), this.tmp.copy(vel).normalize())
     if (body) {
       const { x, y, z } = body.translation()
       p.launchPivot = new THREE.Vector3(x, y, z)
+      const way = this.tmp.copy(vel).normalize()
+      p.exit = under ? 0 : this.hullExit(shooter, body, p.origin, way)
     }
-    const tint = new THREE.Mesh(this.haloGeo, red ? this.redTintMat : this.tintMat)
-    tint.renderOrder = -1
-    p.mesh.add(new THREE.Mesh(this.coreGeo, red ? this.redCoreMat : this.coreMat), tint, new THREE.Mesh(this.haloGeo, red ? this.redHaloMat : this.haloMat))
-    if (red) p.mesh.scale.set(...RED_SCALE)
-    else p.mesh.scale.set(0.5, 0.5, 1)
+    p.ride = this.hooks.seatedIn?.(shooter) ?? false
+    if (p.ride && body && !under) {
+      const t = body.translation(), r = body.rotation()
+      p.hull = p.origin.clone().addScaledVector(this.tmp.copy(vel).normalize(), p.exit).sub(this.hullAt.set(t.x, t.y, t.z)).applyQuaternion(this.hullTurn.set(r.x, r.y, r.z, r.w).invert())
+    }
     if (age < FRESH && under) {
       // Under water, only a small soft swell of the vehicle's light: no sparks, no flash.
       if (this.hooks.centreOf) this.addGlow(shooter, red, waterMuzzle.value)
     } else if (age < FRESH) {
-      // The vehicle's own light swells as it fires. Without a vehicle to centre it on, the
-      // old sparks at the muzzle stand in.
-      if (this.hooks.centreOf) this.addGlow(shooter, red)
-      else this.effects?.muzzle(p.pos.clone(), new THREE.Vector3(...shot.d).normalize(), red)
-      this.fx.muzzle(p.pos, this.tmp.set(...shot.d).normalize(), red ? RED_IMPACT : TAG_IMPACT, red)
+      const way = this.tmp.copy(vel).normalize()
+      // Without a vehicle to leave, the old sparks at the muzzle stand in.
+      if (!body) this.effects?.muzzle(p.pos.clone(), way.clone(), red)
+      this.muzzle(p, way, body)
     }
-    p.mesh.position.copy(p.pos)
-    p.mesh.visible = false
-    registerAcrossWater(p.mesh, 'auto')
-    this.game.scene.add(p.mesh)
     if (this.shots.length >= 96) this.kill(0)
     this.shots.push(p)
     const safeAge = Number.isFinite(age) ? age : 0
@@ -415,6 +425,71 @@ export class Lasers implements System {
       catchUp -= FIXED_DT
     }
     p.prev.copy(p.pos)
+  }
+
+  private readonly hullAt = new THREE.Vector3()
+  private readonly hullTurn = new THREE.Quaternion()
+  /**
+   * How far along its line of fire a shot leaves the shooter's own vehicle, metres (issue 825).
+   * Shots start at the driver's eye (cockpit.ts), so anything drawn there is a flash inside the
+   * cabin. Found by looking back from outside at the body's own colliders, whichever it has, and
+   * never short of its drawn nose. Drawing only: the simulated shot still starts where it is fired.
+   */
+  private hullExit(shooter: number, body: RAPIER.RigidBody, origin: THREE.Vector3, dir: THREE.Vector3): number {
+    let exit = 0
+    const ray = this.ray
+    ray.origin.x = origin.x + dir.x * HULL_REACH; ray.origin.y = origin.y + dir.y * HULL_REACH; ray.origin.z = origin.z + dir.z * HULL_REACH
+    ray.dir.x = -dir.x; ray.dir.y = -dir.y; ray.dir.z = -dir.z
+    for (let i = 0, n = body.numColliders?.() ?? 0; i < n; i++) {
+      const collider = body.collider(i)
+      if (collider.isSensor()) continue
+      const toi = collider.castRay(ray, HULL_REACH, false)
+      if (toi >= 0) exit = Math.max(exit, HULL_REACH - toi)
+    }
+    // The drawn body reaches past its colliders at the nose. Only for a shot that passes near it.
+    if (this.hooks.noseOf?.(shooter, this.hullAt)) {
+      const nose = this.hullAt.sub(origin), along = nose.dot(dir)
+      if (along > 0 && nose.lengthSq() - along * along < 1.2 * 1.2) exit = Math.max(exit, along)
+    }
+    return Math.min(HULL_REACH, exit)
+  }
+
+  /**
+   * Metres along the shot's line to the hull it left, as drawn this frame. A fast vehicle drives on
+   * into the space its shot has just crossed, so from its own seat the plasma must start ahead of
+   * where the hull is now, or the driver's eye passes through the tail. A jet flies a little off its
+   * nose too, which puts the shot above the canopy: it starts further out, not across the glass.
+   */
+  private hullNow(p: Projectile, dir: THREE.Vector3): number {
+    if (!p.hull || !this.hooks.poseOf?.(p.shooter, this.alpha, this.hullAt, this.hullTurn)) return p.exit
+    const to = this.look.copy(p.hull).applyQuaternion(this.hullTurn).add(this.hullAt).sub(p.origin), along = to.dot(dir)
+    return Math.max(p.exit, along + Math.min(ASIDE_MOST, ASIDE * Math.sqrt(Math.max(0, to.lengthSq() - along * along))))
+  }
+
+  /**
+   * The bloom where a shot leaves the hull: a ball of its gas that bursts off the metal and tears
+   * away, riding with the vehicle so a fast one never drives into its own light. From the driver's
+   * seat it is a small faint breath of it, out beyond the glass.
+   */
+  private muzzle(p: Projectile, dir: THREE.Vector3, body?: RAPIER.RigidBody): void {
+    const red = p.red, k = p.ride ? plasmaMuzzleRide.value : 1
+    const at = p.origin.clone().addScaledVector(dir, p.exit + (red ? 0.35 : 0.12))
+    let follow: ((out: THREE.Vector3) => boolean) | undefined
+    if (body && this.hooks.poseOf) {
+      const t = body.translation(), r = body.rotation()
+      const local = at.clone().sub(this.hullAt.set(t.x, t.y, t.z)).applyQuaternion(this.hullTurn.set(r.x, r.y, r.z, r.w).invert())
+      follow = (out) => {
+        if (!this.hooks.poseOf!(p.shooter, this.alpha, this.hullAt, this.hullTurn)) return false
+        out.copy(local).applyQuaternion(this.hullTurn).add(this.hullAt)
+        return true
+      }
+    }
+    const size = p.ride ? 0.45 : 1
+    this.plasma.burst({
+      at, follow, color: red ? RED_PLASMA : TAG_PLASMA, seconds: red ? 0.42 : 0.2, strength: plasmaMuzzle.value * k * (red ? 1.3 : 1),
+      from: (red ? 0.45 : 0.14) * size, to: (red ? 1.9 : 0.62) * size, light: red ? 14 : 6, lightStrength: plasmaMuzzle.value * (p.ride ? 0.4 * plasmaMuzzleRide.value : 1) * (red ? 1.1 : 0.7),
+    })
+    if (!p.ride) this.fx.muzzle(at, dir, red ? RED_IMPACT : TAG_IMPACT, red, body?.linvel())
   }
 
   /** The server confirmed a hit: end that shot everywhere with one impact. */
@@ -434,13 +509,12 @@ export class Lasers implements System {
   shift(dx: number, dz: number): void {
     for (const p of this.shots) {
       p.origin.x += dx; p.origin.z += dz; p.pos.x += dx; p.pos.z += dz; p.prev.x += dx; p.prev.z += dz
-      p.mesh.position.x += dx; p.mesh.position.z += dz
       if (p.comet) { p.comet.position.x += dx; p.comet.position.z += dz }
       if (p.launchPivot) { p.launchPivot.x += dx; p.launchPivot.z += dz }
     }
     for (const w of this.waiting.values()) { w.at.x += dx; w.at.z += dz }
     for (const m of this.motes) { m.mesh.position.x += dx; m.mesh.position.z += dz }
-    this.pulses.shift(dx, dz); this.fx.shift(dx, dz); this.fireworks.shift(dx, dz)
+    this.pulses.shift(dx, dz); this.plasma.shift(dx, dz); this.fx.shift(dx, dz); this.fireworks.shift(dx, dz)
   }
 
   /** Remove every shot in flight and clear active impact/firework pools for a world change. */
@@ -449,6 +523,7 @@ export class Lasers implements System {
     while (this.glows.length) this.dropGlow(this.glows.length - 1)
     while (this.motes.length) this.dropMote(this.motes.length - 1)
     this.pulses.reset()
+    this.plasma.reset()
     this.fx.reset()
     this.fireworks.reset()
     this.waiting.clear()
@@ -470,6 +545,8 @@ export class Lasers implements System {
   *precompileMeshes(): Iterable<THREE.Mesh> { yield* this.fireworks.precompileMeshes() }
 
   private lastDim = Number.NaN
+  /** The blend between the last two physics steps this frame draws. */
+  private alpha = 1
   private rayShooter = -1
   private rayShooterHandle = -1
   private readonly rayFilter = (c: RAPIER.Collider): boolean => {
@@ -496,6 +573,7 @@ export class Lasers implements System {
   update(dt: number, alpha: number): void {
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
     const safeAlpha = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1
+    this.alpha = safeAlpha
     this.pulses.update(safeDt)
     this.fx.update(safeDt)
     this.fireworks.update(safeDt)
@@ -504,24 +582,19 @@ export class Lasers implements System {
     if (this.waiting.size) {
       for (const [key, w] of this.waiting) if (this.game.time > w.until) { this.waiting.delete(key); this.burst(w.shooter, w.shot, w.at, w.normal, 'end', false) }
     }
+    const drawing = this.plasma.begin(safeDt, this.shots.length)
+    for (let i = 0; i < this.shots.length; i++) this.place(this.shots[i], safeDt, safeAlpha)
+    if (drawing) this.plasma.end()
     // The sky raises the exposure at night, which would bleach these unlit HDR colours toward
     // white. Scale each from its own constant when a shot or glow is active; never from the
-    // current colour, which would compound.
+    // current colour, which would compound. The plasma does the same in its shader.
     if (this.shots.length === 0 && this.glows.length === 0) return
     const dim = hotExposureDim(this.game.renderer.toneMappingExposure)
     if (dim !== this.lastDim) {
       this.lastDim = dim
-      this.coreMat.color.setRGB(CORE_RGB[0] * dim, CORE_RGB[1] * dim, CORE_RGB[2] * dim)
-      this.haloMat.color.setRGB(HALO_RGB[0] * dim, HALO_RGB[1] * dim, HALO_RGB[2] * dim)
-      this.tintMat.color.setRGB(TINT_RGB[0] * dim, TINT_RGB[1] * dim, TINT_RGB[2] * dim)
-      this.redCoreMat.color.setRGB(RED_CORE_RGB[0] * dim, RED_CORE_RGB[1] * dim, RED_CORE_RGB[2] * dim)
-      this.redHaloMat.color.setRGB(RED_HALO_RGB[0] * dim, RED_HALO_RGB[1] * dim, RED_HALO_RGB[2] * dim)
-      this.redTintMat.color.setRGB(RED_TINT_RGB[0] * dim, RED_TINT_RGB[1] * dim, RED_TINT_RGB[2] * dim)
       this.glowColor.setRGB(HALO_RGB[0] * dim, HALO_RGB[1] * dim, HALO_RGB[2] * dim)
       this.redGlowColor.setRGB(RED_HALO_RGB[0] * dim, RED_HALO_RGB[1] * dim, RED_HALO_RGB[2] * dim)
     }
-    const shots = this.shots
-    for (let i = 0; i < shots.length; i++) this.place(shots[i], safeDt, safeAlpha)
     const camPos = this.game.camera?.position
     for (let i = this.glows.length - 1; i >= 0; i--) {
       const g = this.glows[i]
@@ -545,60 +618,72 @@ export class Lasers implements System {
   }
 
   /**
-   * Where a shot is drawn this frame. Free flying, the front of the beam is the interpolated
-   * shot plus half the core, and the beam is one span long behind it, along its velocity.
-   * Tied, the tail starts at the fired muzzle and the beam runs from there to the
-   * same front, so it grows out of the vehicle. It lets go once a full span is out.
+   * Where a shot is drawn this frame. Free flying, its front is the interpolated shot plus half
+   * the core, and it is one span long behind that, along its velocity. Tied, its tail starts where
+   * the line of fire leaves the shooter's hull and it runs from there to the same front, so it
+   * grows out of the vehicle and nothing is ever drawn inside. It lets go once a full span is out.
    */
   private place(p: Projectile, dt: number, alpha: number): void {
     if (p.under) { this.placeComet(p, dt, alpha); return }
     this.dropComet(p)
-    const mesh = p.mesh
-    mesh.visible = true
     p.shown = p.shown < 0 ? 0 : p.shown + dt
-    const sz = p.red ? RED_SCALE[2] : 1
-    const span = SPAN * sz
+    const long = p.red ? RED_LONG : 1
+    const span = SPAN * long
     const at = this.tmp.lerpVectors(p.prev, p.pos, alpha)
     const dir = this.axis.copy(p.vel)
     if (dir.lengthSq() < 1e-12) dir.set(0, 0, 1)
     dir.normalize()
-    const front = this.front.copy(at).addScaledVector(dir, FRONT * sz)
-    let len = span
-    if (!p.red) mesh.scale.x = mesh.scale.y = 0.5
+    const front = this.front.copy(at).addScaledVector(dir, FRONT * long)
+    let len = span, clear = span
     if (p.tied) {
       const out = Math.max(0, this.look.subVectors(front, p.origin).dot(dir))
-      const cockpitView = this.game.camera && p.origin.distanceToSquared(this.game.camera.position) < 0.2025
-      if (cockpitView && !p.red) mesh.scale.x = mesh.scale.y = 0.1
+      const ahead = out - this.hullNow(p, dir)
+      clear = p.ride ? Math.max(ahead, LEAD * THREE.MathUtils.smoothstep(p.shown, 0, LEAD_SECONDS)) : ahead
+      if (clear > ahead) front.addScaledVector(dir, clear - ahead)
       if (p.shown <= HOLD) p.reach = Math.max(p.reach, out)
       const allowed = Math.max(span, p.reach - RETRACT * Math.max(0, p.shown - HOLD))
-      len = Math.max(1e-3, Math.min(allowed, cockpitView ? out - 0.25 : out))
-      if (out > span && allowed <= span) p.tied = false
+      len = Math.min(allowed, clear)
+      if (clear > span && allowed <= span) p.tied = false
     }
-    // Quenched under water or lava, the bolt thins away over its last few metres.
-    if (p.red && p.quench >= 0) { const f = Math.max(0.05, 1 - p.quench / QUENCH_LENGTH); mesh.scale.x = RED_SCALE[0] * f; mesh.scale.y = RED_SCALE[1] * f }
-    // Scale the beam along its length; the front stays put.
-    const k = len / SPAN
-    mesh.scale.z = k
-    mesh.position.copy(front).addScaledVector(dir, -FRONT * k)
+    p.drawn = len > 1e-3
+    if (!p.drawn) return
+    p.head.copy(front)
+    p.tail.copy(front).addScaledVector(dir, -len)
     // While leaving the muzzle, the visible beam shares the shooter's rigid frame.
     // Ease it onto its own spherical path over the next beam length.
     if (p.launchPivot) {
       const weight = 1 - THREE.MathUtils.smoothstep(at.distanceTo(p.origin), span, 2 * span)
-      if (weight > 0) mesh.position.lerp(curveAttachment(p.launchPivot, this.look.copy(mesh.position)), weight)
-      else p.launchPivot = undefined
+      if (weight > 0) {
+        p.head.lerp(curveAttachment(p.launchPivot, this.look.copy(p.head)), weight)
+        p.tail.lerp(curveAttachment(p.launchPivot, this.look.copy(p.tail)), weight)
+      } else p.launchPivot = undefined
     }
-    mesh.lookAt(this.look.copy(mesh.position).add(dir))
+    const camera = this.game.camera
+    const distance = camera ? camera.position.distanceTo(p.head) : 0
+    let radius = plasmaWidth.value * (p.red ? RED_WIDE : 1), strength = p.red ? 1.25 : 1
+    if (p.ride) {
+      // From the seat it was fired in it is seen from straight behind, all its length in one spot:
+      // it comes up out of nothing past the bonnet instead of lighting the glass.
+      const away = THREE.MathUtils.smoothstep(clear, 1, 16)
+      radius *= 0.45 + 0.55 * away; strength *= 0.12 + 1.05 * away
+    }
+    radius = Math.max(radius, distance * THIN)
+    // Quenched under water or lava, the bolt thins away over its last few metres.
+    if (p.red && p.quench >= 0) radius *= Math.max(0.05, 1 - p.quench / QUENCH_LENGTH)
+    const color = p.red ? RED_PLASMA : TAG_PLASMA
+    this.plasma.bolt(p.tail, p.head, radius, color, strength, (p.id * 0.618) % 1, p.shown, NO_FLOOR)
+    // Its light comes up as it leaves: a bolt that lit the ground beside you at full strength would
+    // be the same flash by another road. From your own seat that is as good as no light in flight:
+    // `clear` stops at the bolt's own length once it lets go, so Tag's lights nothing and Thunder's
+    // about a sixth. What it hits is lit in full. The owner chose the look with this in it.
+    const out = p.ride ? THREE.MathUtils.smoothstep(clear, 10, 34) : 0.3 + 0.7 * THREE.MathUtils.smoothstep(clear, 1, 10)
+    this.plasma.lights.add(this.look.copy(p.head).addScaledVector(dir, -Math.min(len, 4)), p.head, p.red ? 15 : 7, color, (p.red ? 1.1 : 0.7) * out)
   }
 
   /** Where the drawn beam starts and ends this frame, for checks. Null while it is hidden. */
   drawnSpan(shooter: number, shot: number): { tail: THREE.Vector3; head: THREE.Vector3 } | null {
     const p = this.shots.find((s) => s.shooter === shooter && s.id === shot)
-    if (!p || !p.mesh.visible) return null
-    p.mesh.updateMatrixWorld()
-    return {
-      tail: new THREE.Vector3(0, 0, FRONT - SPAN).applyMatrix4(p.mesh.matrixWorld),
-      head: new THREE.Vector3(0, 0, FRONT).applyMatrix4(p.mesh.matrixWorld),
-    }
+    return p?.drawn ? { tail: p.tail.clone(), head: p.head.clone() } : null
   }
 
   private addGlow(shooter: number, red: boolean, scale = 1): void {
@@ -633,10 +718,9 @@ export class Lasers implements System {
     this.effects?.dispose()
     this.pulses.dispose()
     this.fx.dispose()
+    this.releasePlasma()
     this.fireworks.dispose()
     this.unwarm()
-    this.coreGeo.dispose(); this.haloGeo.dispose()
-    for (const m of [this.coreMat, this.haloMat, this.tintMat, this.redCoreMat, this.redHaloMat, this.redTintMat]) m.dispose()
   }
 
   private step(p: Projectile, dt: number): void {
@@ -1167,7 +1251,7 @@ export class Lasers implements System {
 
   /** Draw the continuous comet instead of the air beam. */
   private placeComet(p: Projectile, dt: number, alpha: number): void {
-    p.mesh.visible = false
+    p.drawn = false
     if (!p.comet) {
       p.comet = this.cometLook.createMesh()
       registerAcrossWater(p.comet, 'below')
@@ -1262,9 +1346,6 @@ export class Lasers implements System {
     if (i < 0) return
     const shot = this.shots[i]
     this.dropComet(shot)
-    unregisterAcrossWater(shot.mesh)
-    this.game.scene.remove(shot.mesh)
-    retire(shot.mesh)
     this.shots.splice(i, 1)
   }
 }
