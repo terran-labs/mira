@@ -149,7 +149,7 @@ function summarySheet(rows: { label: string; shapes: Shape[]; note: string }[]):
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" font-family="Helvetica, Arial, sans-serif">` +
     `<rect width="100%" height="100%" fill="${PAPER}"/>` +
     `<text x="12" y="26" font-size="20" font-weight="bold" fill="${INK}">Summit roads by biome: ${rows[0]?.shapes.length ?? 0} seeds each, overlaid in the mountain's own frame</text>` +
-    `<text x="12" y="46" font-size="13" fill="${INK}">Arrival pad at the bottom, summit at the dot, circle is the mountain's radius. Each line is one world, mirrored to one hand.</text>${body}</svg>`
+    `<text x="12" y="46" font-size="13" fill="${INK}">Arrival pad at the bottom, crater at the dot, circle is the mountain's radius. Each line is one world, mirrored to one hand.</text>${body}</svg>`
 }
 
 async function main() {
@@ -186,10 +186,10 @@ async function main() {
       'length (m)': `${Math.round(Math.min(...shapes.map(s => s.lengthM)))} to ${Math.round(Math.max(...shapes.map(s => s.lengthM)))}`,
     }
     table.push(row)
-    const note = `${row.hairpins} hairpins on every seed, lines within ${row['worst offset (radii)']} radii of the average`
+    const note = `${row.hairpins} hairpins and ${row.legs} legs on all ${shapes.length} seeds`
     summary.push({ label: planet.label, shapes, note })
     if (out) {
-      const caption = `${row.hairpins} hairpins on every seed. Left: each world as the map shows it, north up, one scale; grey circle is the mountain. Right: the same ${shapes.length} lines laid over each other.`
+      const caption = `${row.hairpins} hairpins on every seed. Left: each world as the map shows it, north up, one scale; grey circle is the mountain, the dot its crater. Right: the same ${shapes.length} lines laid over each other.`
       await sharp(Buffer.from(biomeSheet(planet.label, shapes, caption))).png().toFile(join(out, `summit-roads-${planet.id}.png`))
     }
   }
