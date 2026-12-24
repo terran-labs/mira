@@ -288,10 +288,67 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
   // No snow drifts in under the roof either: there the pool is bare dark ice, glossy enough to
   // carry the mouth's light, where the drifted shore snow read as a grey paper disc.
   const open = mix(mix(iceSurface.xyz, cloudy, margin.x), packed, margin.y)
-  const sheltered = iceSurface.xyz.mul(vec3(0.2, 0.3, 0.4))
-  material.colorNode = mix(open, sheltered, roofShade)
+  // The sea's cracks are tens of metres apart (its finest scale turns once in about six metres),
+  // so a spring's pool ten metres across seldom holds one and was a blank sheet from inside (#819,
+  // Ice 7). Under the roof the ice is clear and dark, and what shows is on it and in it: pale
+  // fractures a few metres apart with hairline crazing between them, the same fracture planes
+  // going down into the ice (drawn where the eye's ray meets them deeper, so they lean away and
+  // slide as the eye moves), older veils deeper still, and the mouth's daylight mirrored along
+  // the floor. All of it inside the roof's shade: the open sea and lakes run none of it.
+  const underRoof = (Fn(() => {
+    const out = vec4(0).toVar()
+    If(roofShade.greaterThan(0.001), () => {
+      const ray = positionWorld.sub(cameraPosition).toVar()
+      const range = ray.length().max(0.01).toVar()
+      const sink = ray.y.abs().max(range.mul(0.22)).toVar()
+      // Metres across the ice the eye's ray travels for each metre it sinks, bent toward the vertical.
+      const lean = ray.xz.div(sink).mul(0.7).toVar()
+      // A pixel's reach along the ice at this range and angle (m). A line thinner than it is
+      // widened to it and dimmed, so nothing shimmers down the tunnel.
+      const pixel = range.mul(range).div(sink).mul(0.0016).toVar()
+      const fracture = (q: THREE.Node<'vec2'>, scale: number, salt: number, width: number): THREE.Node<'float'> => {
+        const a = fastNoise3(vec3(q.x.mul(scale), float(salt), q.y.mul(scale)))
+        const d = abs(a.add(fastNoise3(vec3(q.x.mul(scale * 4.3), float(salt + 1), q.y.mul(scale * 4.3))).mul(0.2)))
+        const w = pixel.mul(scale * 1.5).max(width).toVar()
+        return float(1).sub(smoothstep(0, w, d)).mul(float(width).div(w).sqrt())
+      }
+      const top = fracture(p, 0.42, 21.3, 0.022).toVar()
+      const sunk = fracture(p.add(lean.mul(0.16)), 0.42, 21.3, 0.03).mul(0.55).toVar()
+      const craze = float(0).toVar()
+      if (!mobile) {
+        sunk.assign(sunk.max(fracture(p.add(lean.mul(0.38)), 0.42, 21.3, 0.04).mul(0.3)))
+        If(range.lessThan(14), () => {
+          craze.assign(fracture(p, 1.7, 33.1, 0.03).mul(float(1).sub(smoothstep(6, 14, range))))
+        })
+      }
+      const deep = fracture(p.add(lean.mul(0.7)), 0.3, 27.9, 0.07).toVar()
+      const tone = fastNoise3(vec3(p.x.mul(0.27), float(41.7), p.y.mul(0.27))).toVar()
+      // The mouth's light: the eye's ray mirrored off the flat ice and followed to the mouth's
+      // plane. It shows where that lands inside the opening, strongest at a glancing angle.
+      const glint = float(0).toVar()
+      const delta = positionLocal.xz.sub(outlet.xy)
+      const heading = ray.xz.div(range)
+      const toMouth = dot(heading, outlet.zw).negate().toVar()
+      If(toMouth.greaterThan(0.05), () => {
+        const reach = dot(delta, outlet.zw).sub(bounds.w).max(0).div(toMouth).toVar()
+        const up = ray.y.abs().div(range).toVar()
+        const side = dot(delta, vec2(outlet.w.negate(), outlet.z))
+          .add(dot(heading, vec2(outlet.w.negate(), outlet.z)).mul(reach)).add(tone.mul(0.8)).abs()
+        const fresnel = float(1).sub(up).pow(5).mul(0.98).add(0.02)
+        glint.assign(fresnel.mul(float(1).sub(smoothstep(1.5, 4.5, side))).mul(float(1).sub(smoothstep(2, 5, up.mul(reach)))))
+      })
+      const body = iceSurface.xyz.mul(vec3(0.09, 0.16, 0.25)).mul(tone.mul(0.3).add(0.9))
+      const veils = vec3(0.62, 0.8, 0.9).mul(top.mul(0.55).add(craze.mul(0.22)))
+        .add(vec3(0.3, 0.5, 0.66).mul(sunk.mul(0.6)))
+        .add(vec3(0.12, 0.26, 0.4).mul(deep.mul(0.45)))
+      const light = vec3(0.75, 0.9, 1.05).mul(glint.mul(1.6)).mul(float(1).sub(top.mul(0.6)))
+      out.assign(vec4(body.add(veils).add(light), iceSurface.w.mul(0.6).add(top.mul(0.3))))
+    })
+    return out
+  })() as THREE.Node<'vec4'>).toVar()
+  material.colorNode = mix(open, underRoof.xyz, roofShade)
   // Polished blue ice is smooth and catches the sun; ridges and cracks are rough.
-  material.roughnessNode = mix(mix(iceSurface.w, mix(0.43, SHORE_ROUGHNESS, margin.y), burial), iceSurface.w.mul(0.6), roofShade)
+  material.roughnessNode = mix(mix(iceSurface.w, mix(0.43, SHORE_ROUGHNESS, margin.y), burial), underRoof.w, roofShade)
   // Sea ice glows pale where the sun skims it (issue 430). Nothing with terrain.subsurfaceLook off.
   useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true)
   return material

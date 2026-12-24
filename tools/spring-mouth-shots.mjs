@@ -144,6 +144,69 @@ try {
       await page.screenshot({ path: resolve(out, file), timeout: 30_000 })
       frames.push({ file, type, seed, size, name: shot.name, hour, label: shot.label })
       console.log('captured', file, shot.label)
+      // PROBE=alpine:near1 reads what the cave's two terrain-material meshes feed that material along
+      // a row and a column of this frame's pixels (PROBE_ROW, PROBE_COL; default 600 and 160): which
+      // mesh is in front, its insetFrame there (normal, share of the atlas, own occlusion), its height
+      // over the terrain, and what the atlas itself holds at that spot. A seam between two meshes on
+      // one material is a difference in these numbers.
+      if ((process.env.PROBE ?? '').split(',').some(m => m === shot.name || m === `${type}:${shot.name}`)) {
+        const rows = await page.evaluate(({ index, row, col }) => {
+          const { game, terrain } = mira, cam = game.camera, V = cam.position.constructor
+          const entry = terrain.caverns.entries.filter(e => e.placement.kind === 'spring-outlet')[index]
+          const level = entry?.near ?? entry?.far
+          if (!level) return ['no cavern level built']
+          const meshes = [level.ground, ...level.rock.children].filter(m => m.isMesh && m.geometry.getAttribute('insetFrame'))
+          const field = terrain.clip?.field, atlas = field?.atlas.image, cell = terrain.data.cell
+          const atlasAt = (x, z) => {
+            if (!atlas?.data) return null
+            const n = atlas.width, ix = ((Math.round(x / cell + n / 2) % n) + n) % n, iz = ((Math.round(z / cell + n / 2) % n) + n) % n
+            const k = (iz * n + ix) * 4, w = atlas.data[k + 3], bits = w % (1024 * 1024)
+            const ox = (bits % 1024) * 2 / 1023 - 1, oz = Math.floor(bits / 1024) * 2 / 1023 - 1, oy = Math.max(0, 1 - Math.abs(ox) - Math.abs(oz)), l = Math.hypot(ox, oy, oz)
+            return { h: +atlas.data[k].toFixed(2), g: +atlas.data[k + 1].toFixed(3), b: +atlas.data[k + 2].toFixed(3), n: [ox / l, oy / l, oz / l].map(v => +v.toFixed(3)), sink: Math.floor(w / 2 ** 22) }
+          }
+          const hit = (px, py) => {
+            const o = cam.position, d = new V(px / innerWidth * 2 - 1, 1 - py / innerHeight * 2, 0.5).unproject(cam).sub(o).normalize()
+            let best = null
+            for (const m of meshes) {
+              const g = m.geometry, P = g.getAttribute('position').array, F = g.getAttribute('insetFrame').array, I = g.getIndex().array
+              const ox = o.x - m.position.x, oy = o.y - m.position.y, oz = o.z - m.position.z
+              for (let t = 0; t < I.length; t += 3) {
+                const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3
+                const e1x = P[b] - P[a], e1y = P[b + 1] - P[a + 1], e1z = P[b + 2] - P[a + 2], e2x = P[c] - P[a], e2y = P[c + 1] - P[a + 1], e2z = P[c + 2] - P[a + 2]
+                const hx = d.y * e2z - d.z * e2y, hy = d.z * e2x - d.x * e2z, hz = d.x * e2y - d.y * e2x, det = e1x * hx + e1y * hy + e1z * hz
+                if (Math.abs(det) < 1e-9) continue
+                const sx = ox - P[a], sy = oy - P[a + 1], sz = oz - P[a + 2], u = (sx * hx + sy * hy + sz * hz) / det
+                if (u < 0 || u > 1) continue
+                const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x, v = (d.x * qx + d.y * qy + d.z * qz) / det
+                if (v < 0 || u + v > 1) continue
+                const dist = (e2x * qx + e2y * qy + e2z * qz) / det
+                if (dist < 0.05 || best && dist >= best.dist) continue
+                const f = i => F[I[t] * 4 + i] * (1 - u - v) + F[I[t + 1] * 4 + i] * u + F[I[t + 2] * 4 + i] * v
+                // The share and the occlusion are packed per vertex: take each corner apart, as the shader does not.
+                const packed = [0, 1, 2].map(j => F[I[t + j] * 4 + 3]), wt = [1 - u - v, u, v]
+                const share = packed.reduce((sum, w, j) => sum + (w - 2 * Math.floor(w / 2)) * wt[j], 0)
+                const own = packed.reduce((sum, w, j) => sum + Math.floor(w / 2) / 255 * wt[j], 0)
+                best = { dist, mesh: m.name, x: o.x + d.x * dist, y: o.y + d.y * dist, z: o.z + d.z * dist, n: [f(0), f(1), f(2)], share, own, mixedW: f(3) }
+              }
+            }
+            return best
+          }
+          const out = [`meshes ${meshes.map(m => `${m.name} ${m.geometry.getIndex().count / 3} tris`).join(', ')}; atlas ${atlas?.width}; cell ${cell}`]
+          const pixels = []
+          for (let x = 40; x <= 600; x += 40) pixels.push([x, row])
+          for (let y = col === 0 ? 1e9 : 300; y <= 520; y += 20) pixels.push([col, y])
+          for (const [px, py] of pixels) {
+            const h = hit(px, py)
+            if (!h) { out.push(`px ${px},${py} | no inset mesh (the clipmap or sky)`); continue }
+            const l = Math.hypot(...h.n), over = h.y - terrain.heightAt(h.x, h.z), a = atlasAt(h.x, h.z)
+            // What the shader computes from the interpolated w: its share and occlusion code.
+            const code = Math.floor(h.mixedW / 2), shaderShare = Math.min(1, Math.max(0, h.mixedW - code * 2))
+            out.push(`px ${px},${py} | ${h.mesh} | at ${h.x.toFixed(1)},${h.y.toFixed(1)},${h.z.toFixed(1)} | over terrain ${over.toFixed(2)} m | normal ${h.n.map(v => (v / l).toFixed(3)).join(',')} | share ${h.share.toFixed(2)} own ao ${h.own.toFixed(2)} | shader reads share ${shaderShare.toFixed(2)} ao ${(code / 255).toFixed(2)} | atlas ${JSON.stringify(a)}`)
+          }
+          return out
+        }, { index: Number(shot.name.match(/\d+$/)?.[0] ?? 0), row: Number(process.env.PROBE_ROW ?? 600), col: Number(process.env.PROBE_COL ?? 160) })
+        for (const line of rows) console.log('probe', `${tag}-${shot.name}`, line)
+      }
       // DIAG=1: the same view with one kind of mesh hidden at a time, to tell which mesh draws what.
       if (process.env.DIAG === '1' && shot.name.startsWith('mouth')) {
         // Every water and ice material in the scene is hidden by itself as well, by name.
