@@ -289,42 +289,72 @@ describe('galaxy layout', () => {
     }
   })
 
-  it('turns a selected world only when a nearer globe covers it, including a moon behind its planet', () => {
-    // Bug caught: the selected world hidden behind another globe (or the Moon behind Alpine) with
-    // the view left as it was, or a clear selection turned for no reason.
+  it('turns a selected world only when a nearer globe covers it or something crowds it, and never past its budget', () => {
+    // Bug caught: the selected world hidden behind another globe (or a moon behind its planet) with
+    // the view left as it was, or a world standing clear turned for no reason. The rule also turns
+    // a world that another globe or the Sun crowds without covering, so "clear" here is a world
+    // with at least its own radius of empty sky all round. Read from the live list at every
+    // heading, so it holds for whatever worlds the lobby shows (#1073), not one recorded moment.
     const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
     const base = orbitLayout(bodies, 0, false, 'lobby-display')
     const pose = { yaw: 0.4, pitch: 0.16, distance: 16 }
     const viewport = { width: 1440, height: 900, frame: [0.5, 0.5, 1] as const }
     const view = poseView({ ...pose, reach: pose.distance, target: [0, 0, 0] }, 0.62)
-    const index = (id: string) => bodies.findIndex(body => body.id === id)
     const towardEye = (p: readonly number[], share: number) => p.map((v, a) => v + (view.eye[a] - v) * share) as [number, number, number]
-    const covered = (places: OrbitPlace[], i: number, yaw: number) => {
+    const drawn = (places: OrbitPlace[], yaw: number) => {
       const v = poseView({ ...pose, yaw, reach: pose.distance, target: [0, 0, 0] }, 0.62)
-      const { project } = overviewProjection(v, viewport)
-      const discs = places.map(place => project(place.position, place.radius))
+      const { project, sun } = overviewProjection(v, viewport)
+      return { discs: places.map(place => project(place.position, place.radius)), sun }
+    }
+    const covered = (places: OrbitPlace[], i: number, yaw: number) => {
+      const { discs } = drawn(places, yaw)
       return discs.some((d, k) => k !== i && d.visible && d.depth < discs[i].depth && Math.hypot(d.x - discs[i].x, d.y - discs[i].y) < d.radius + discs[i].radius)
     }
+    const standsClear = (places: OrbitPlace[], i: number, yaw: number) => {
+      const { discs, sun } = drawn(places, yaw), own = discs[i]
+      if (!own.visible) return false
+      const room = Math.max(16, own.radius)
+      if (Math.hypot(own.x - sun.x, own.y - sun.y) - own.radius - sun.radius < room) return false
+      return discs.every((d, k) => {
+        if (k === i || !d.visible) return true
+        const gap = Math.hypot(d.x - own.x, d.y - own.y) - d.radius - own.radius
+        // A moon and its planet always sit close: only the nearer one overlapping covers the other.
+        const pair = places[k].parent === i || places[i].parent === k
+        return pair ? gap >= 0 || d.depth >= own.depth : gap >= room
+      })
+    }
     const yawMax = 0.6
-    // Clear: every globe where the orbits put it, Desert selected, nothing in front of it here.
-    const desert = index('desert')
-    if (!covered(base, desert, pose.yaw)) expect(selectedWorldPose(base, desert, pose, yawMax, viewport).yaw).toBe(pose.yaw)
-    // Blocked: Glacial moved onto Tropic's line of sight, nearer the eye.
-    const tropic = index('archipelago'), glacial = index('ice')
-    const blocked = base.map((place, k) => k === glacial ? { ...place, position: towardEye(base[tropic].position, 0.25) } : place)
-    expect(covered(blocked, tropic, pose.yaw)).toBe(true)
-    const turned = selectedWorldPose(blocked, tropic, pose, yawMax, viewport)
+    let leftAlone = 0
+    for (let i = 0; i < bodies.length; i++) for (let k = 0; k < 16; k++) {
+      const yaw = k * Math.PI / 8
+      const chosen = selectedWorldPose(base, i, { ...pose, yaw }, yawMax, viewport)
+      expect(Math.abs(chosen.yaw - yaw)).toBeLessThanOrEqual(yawMax + 1e-9)
+      expect(chosen.pitch).toBe(pose.pitch)
+      if (standsClear(base, i, yaw)) { leftAlone++; expect(chosen.yaw, `${bodies[i].id} at heading ${yaw.toFixed(2)}`).toBe(yaw) }
+    }
+    expect(leftAlone).toBeGreaterThan(0)
+    // Blocked: one world moved onto another's line of sight, nearer the eye. The two outermost
+    // worlds without a moon, which stand farthest from the Sun and from a companion.
+    const alone = base.map((place, k) => k).filter(k => base[k].parent === undefined && !base.some(place => place.parent === k))
+      .sort((x, y) => base[y].orbit - base[x].orbit)
+    const [hidden, blocker] = alone
+    const blocked = base.map((place, k) => k === blocker ? { ...place, position: towardEye(base[hidden].position, 0.25) } : place)
+    expect(covered(blocked, hidden, pose.yaw)).toBe(true)
+    const turned = selectedWorldPose(blocked, hidden, pose, yawMax, viewport)
     expect(turned.yaw).not.toBe(pose.yaw)
     expect(Math.abs(turned.yaw - pose.yaw)).toBeLessThanOrEqual(yawMax + 1e-9)
-    expect(covered(blocked, tropic, turned.yaw)).toBe(false)
+    expect(covered(blocked, hidden, turned.yaw)).toBe(false)
     expect(turned.pitch).toBe(pose.pitch)
-    // The Moon behind Alpine is blocked; in front of it, it is not.
-    const moon = index('moon'), alpine = index('alpine')
-    const behind = base.map((place, k) => k === alpine ? { ...place, position: towardEye(base[moon].position, 0.2) } : place)
-    expect(covered(behind, moon, pose.yaw)).toBe(true)
-    expect(selectedWorldPose(behind, moon, pose, yawMax, viewport).yaw).not.toBe(pose.yaw)
-    const inFront = base.map((place, k) => k === moon ? { ...place, position: towardEye(base[alpine].position, 0.2) } : place)
-    if (!covered(inFront, moon, pose.yaw)) expect(selectedWorldPose(inFront, moon, pose, yawMax, viewport).yaw).toBe(pose.yaw)
+    // A moon behind its planet is blocked; in front of it and clear of everything else, it is not.
+    for (const [moon, place] of base.entries()) {
+      if (place.parent === undefined) continue
+      const planet = place.parent
+      const behind = base.map((other, k) => k === planet ? { ...other, position: towardEye(base[moon].position, 0.2) } : other)
+      expect(covered(behind, moon, pose.yaw)).toBe(true)
+      expect(selectedWorldPose(behind, moon, pose, yawMax, viewport).yaw).not.toBe(pose.yaw)
+      const inFront = base.map((other, k) => k === moon ? { ...other, position: towardEye(base[planet].position, 0.2) } : other)
+      if (standsClear(inFront, moon, pose.yaw)) expect(selectedWorldPose(inFront, moon, pose, yawMax, viewport).yaw).toBe(pose.yaw)
+    }
   })
 
   it('preserves projected hits on the first retuned frame and keeps globe centers on the drawn ellipses', () => {
@@ -812,13 +842,15 @@ describe('galaxy layout', () => {
         const lanes = liveRecipes.map((recipe, i) => ({ recipe, place: places[i] }))
           .filter(({ place }) => place.parent === undefined)
           .sort((a, b) => a.place.orbit - b.place.orbit)
-        expect(lanes.map(({ recipe }) => [recipe.id, recipe.label])).toEqual([
-          ['volcanic', 'Fire'], ['desert', 'Desert'], ['swamp', 'Mire'],
-          ['archipelago', 'Tropic'], ['alpine', 'Alpine'], ['ice', 'Glacial'],
-        ])
-        const moon = liveRecipes.findIndex(r => r.id === 'moon')
-        expect(liveRecipes[moon].label).toBe('Moon')
-        expect(places[moon].parent).toBe(liveRecipes.findIndex(r => r.id === 'alpine'))
+        // Every world the lobby offers has a lane of its own or circles one that does, whatever
+        // the list holds today (#1073: no pinned roster, so a world returned to it is covered).
+        expect(lanes.length).toBeGreaterThan(0)
+        for (const [k, lane] of lanes.entries()) if (k) expect(lane.place.orbit).toBeGreaterThan(lanes[k - 1].place.orbit)
+        for (const [i, recipe] of liveRecipes.entries()) {
+          const parent = recipe.body?.parent
+          if (parent === undefined) expect(places[i].parent, recipe.id).toBeUndefined()
+          else expect(places[i].parent, recipe.id).toBe(liveRecipes.findIndex(r => r.id === parent))
+        }
       }
     } finally {
       params.set('lobby.resonantOrbits', original)
@@ -863,31 +895,38 @@ describe('galaxy layout', () => {
   // that no two globes ever meet in space, with a public twin either side of a world, at every
   // limit of the ring settings. The lap test above holds the same on screen at every heading.
   it('never lets two globes meet in the drawn lobby at any limit of the ring settings (#1073)', () => {
-    const anchors = lobbyOrbitPlanets().map(recipe => ({ id: recipe.id, recipe: recipe.id, label: recipe.label, land: 0, sea: 0, glow: false, seed: 1 }))
-    const ringed = anchors.filter(anchor => anchor.id !== 'moon')
-    const twin = (anchor: typeof anchors[number], phase: number) => bodyOf({ ...anchor, id: `public-${anchor.id}#${phase > 0 ? 2 : 3}`, roomPhase: phase })
+    // The worlds the lobby shows today, and the same list with each world it hides returned in
+    // turn: a world coming back to the lobby is a roster this has already held, with no count or
+    // lane list written here.
+    const live = lobbyOrbitPlanets()
+    const rosters = [live, ...PLANETS.filter(recipe => !live.includes(recipe)).map(returned => PLANETS.filter(recipe => live.includes(recipe) || recipe === returned))]
     const settings = [ringInnerRadius, ringGap, ringTaper, ringMoonRoom, ringTilt]
     const originals = settings.map(setting => setting.value)
     try {
-      for (let corner = 0; corner < 1 << settings.length; corner++) {
-        settings.forEach((setting, k) => params.set(setting.def.id, corner >> k & 1 ? setting.def.max! : setting.def.min!))
-        for (const [k, anchor] of ringed.entries()) {
-          // This world's two twins, and one each on the worlds either side of it in the roster.
-          const before = ringed[(k + ringed.length - 1) % ringed.length], after = ringed[(k + 1) % ringed.length]
-          const bodies = [...anchors.map(bodyOf), twin(anchor, 72), twin(anchor, -72), twin(before, -72), twin(after, 72)]
-          const paths = orbitalPaths(bodies, false, 'lobby-display')
-          const rings = paths.filter(path => path.path).sort((a, b) => a.orbit - b.orbit)
-          expect(rings[0].orbit * (1 - rings[0].path!.eccentricity)).toBeGreaterThanOrEqual(ringInnerRadius.value - 1e-9)
-          for (const [i, ring] of rings.entries()) if (i) expect(ring.orbit).toBeGreaterThan(rings[i - 1].orbit)
-          // The lap is 150 s and the Moon's month 18 s: 450 s brings every arrangement round.
-          for (let time = 0; time < 450; time += 1.5) {
-            const at = paths.map(path => path.positionAt(time))
-            for (let a = 0; a < at.length; a++) {
-              for (let b = 0; b < a; b++) {
-                if (paths[a].parent === b || paths[b].parent === a) continue
-                const apart = Math.hypot(at[a][0] - at[b][0], at[a][1] - at[b][1], at[a][2] - at[b][2])
-                if (apart <= paths[a].radius + paths[b].radius) {
-                  throw new Error(`${bodies[a].id} and ${bodies[b].id} meet at ${time} s (${apart.toFixed(3)} apart) with settings ${settings.map(setting => `${setting.def.id}=${setting.value}`).join(', ')}`)
+      for (const roster of rosters) {
+        const anchors = roster.map(recipe => ({ id: recipe.id, recipe: recipe.id, label: recipe.label, land: 0, sea: 0, glow: false, seed: 1 }))
+        const ringed = anchors.filter((anchor, k) => roster[k].body?.parent === undefined)
+        const twin = (anchor: typeof anchors[number], phase: number) => bodyOf({ ...anchor, id: `public-${anchor.id}#${phase > 0 ? 2 : 3}`, roomPhase: phase })
+        for (let corner = 0; corner < 1 << settings.length; corner++) {
+          settings.forEach((setting, k) => params.set(setting.def.id, corner >> k & 1 ? setting.def.max! : setting.def.min!))
+          for (const [k, anchor] of ringed.entries()) {
+            // This world's two twins, and one each on the worlds either side of it in the roster.
+            const before = ringed[(k + ringed.length - 1) % ringed.length], after = ringed[(k + 1) % ringed.length]
+            const bodies = [...anchors.map(bodyOf), twin(anchor, 72), twin(anchor, -72), twin(before, -72), twin(after, 72)]
+            const paths = orbitalPaths(bodies, false, 'lobby-display')
+            const rings = paths.filter(path => path.path).sort((a, b) => a.orbit - b.orbit)
+            expect(rings[0].orbit * (1 - rings[0].path!.eccentricity)).toBeGreaterThanOrEqual(ringInnerRadius.value - 1e-9)
+            for (const [i, ring] of rings.entries()) if (i) expect(ring.orbit).toBeGreaterThan(rings[i - 1].orbit)
+            // The lap is 150 s and the Moon's month 18 s: 450 s brings every arrangement round.
+            for (let time = 0; time < 450; time += 1.5) {
+              const at = paths.map(path => path.positionAt(time))
+              for (let a = 0; a < at.length; a++) {
+                for (let b = 0; b < a; b++) {
+                  if (paths[a].parent === b || paths[b].parent === a) continue
+                  const apart = Math.hypot(at[a][0] - at[b][0], at[a][1] - at[b][1], at[a][2] - at[b][2])
+                  if (apart <= paths[a].radius + paths[b].radius) {
+                    throw new Error(`${bodies[a].id} and ${bodies[b].id} meet at ${time} s (${apart.toFixed(3)} apart) with settings ${settings.map(setting => `${setting.def.id}=${setting.value}`).join(', ')}`)
+                  }
                 }
               }
             }
@@ -1001,13 +1040,19 @@ describe('galaxy layout', () => {
   })
 
   it('never calls a pose clear when the selected world is not drawn', () => {
+    // A sliver of a view, a tenth as wide as it is tall, so most worlds are off it for most of the
+    // lap. Whichever world and moment, a selected world that is not drawn is never called clear.
     const bodies = followBodies()
-    const tiny = chooseFollowHeading({
-      bodies, index: bodies.findIndex(body => body.id === 'ice'), clock: 1797490444.424, pose: { yaw: 0.6, pitch: 0.16, distance: 16.263 },
-      yawMax: 0.35, pitchMax: 0.16, width: 40, height: 40, framing: [0.5, 0.5, 1], compression: 1, squeezeWidth: undefined, landscape: false,
-    })
-    expect(tiny.rule).toBe('least-bad')
-    expect(tiny.hard).toBeLessThan(0)
+    let unseen = 0
+    for (const [index, body] of bodies.entries()) for (let k = 0; k < 4; k++) {
+      const sliver = chooseFollowHeading({
+        bodies, index, clock: 1797490444.424 + k * LOBBY_ORBIT_PERIOD / 4, pose: { yaw: 0.6, pitch: 0.16, distance: 16.263 },
+        yawMax: 0.35, pitchMax: 0.16, width: 40, height: 400, framing: [0.5, 0.5, 1], compression: 1, squeezeWidth: undefined, landscape: false,
+      })
+      if (!sliver.selectedShown) { unseen++; expect(sliver.rule, body.id).toBe('least-bad'); expect(sliver.hard, body.id).toBeLessThan(0) }
+      else if (sliver.rule !== 'least-bad') expect(sliver.hard, body.id).toBeGreaterThanOrEqual(0)
+    }
+    expect(unseen).toBeGreaterThan(0)
   })
 
   it('keeps a clear desktop selection and spreads the search over frames', () => {
@@ -1219,12 +1264,20 @@ describe('galaxy layout', () => {
   // #747 (7800476195): a settled automatic choice kept across a rotation was judged in the other layout. One
   // re-check on the orientation change: the pose is kept while it is still clear, else chosen again from the
   // tap's own budget; nothing after manual control.
+  // The tests below are about a pose that settled clear, so the rig starts from a tap whose lap
+  // can be cleared: the recorded one first, then other worlds and moments of the live list. The
+  // rings and the roster are tuned (#1073), and one recorded moment need not stay clearable.
   const settleRig = (ms = 1000 / 60) => {
-    const rig = followRig(tropicTap)
-    rig.g['pointers'].clear()
-    for (let t = 0; t < 40_000 && (rig.g['followPending'] || rig.g['returnTo']); t += ms) rig.frame(ms)
-    for (let i = 0; i < 30; i++) rig.frame(ms)
-    return rig
+    const taps = [tropicTap, ...followBodies().flatMap(body => [0, 1, 2].map(k => ({ ...tropicTap, id: body.id, clock: tropicTap.clock + k * LOBBY_ORBIT_PERIOD / 3 })))]
+    for (const tap of taps) {
+      const rig = followRig(tap)
+      rig.g['pointers'].clear()
+      for (let t = 0; t < 40_000 && (rig.g['followPending'] || rig.g['returnTo']); t += ms) rig.frame(ms)
+      for (let i = 0; i < 30; i++) rig.frame(ms)
+      const choice = rig.g['followChoice'] as { hard: number } | null
+      if (choice && choice.hard >= 0) return rig
+    }
+    throw new Error('no world of the live list settles clear at any of the moments tried')
   }
   const rotate = (rig: ReturnType<typeof settleRig>, cardTop: number) => {
     Object.assign(rig.g, { options: { ...rig.g['options'], bannerDrawnTop: () => cardTop } })
