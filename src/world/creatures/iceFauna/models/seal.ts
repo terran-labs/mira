@@ -31,11 +31,13 @@ const dapple: Paint = p => {
   p.y += .033*fold
   const broad = Math.cos(9.3*x + 1.7*Math.sin(5.1*y + 2*z)) * Math.sin(12*z + 4*y + 1.3*Math.sin(5*x))
   const fine = Math.cos(20*x + 7*z + 1) * Math.sin(14*y - 19*z)
-  const cloud = .57*broad + .43*fine
+  const cloud = .76*broad + .24*fine
   const belly = smooth(-y,.045,.31)
   const coat = mix(grey,slate,smooth(y,-.04,.25))
-  const marks = smooth(cloud,.06,.72)*(1-smooth(x,.63,.96))
-  return mix(coat,silver,belly + marks*.54).multiplyScalar(1-.39*fold)
+  const marks = smooth(cloud,-.23,.84)*(1-smooth(x,.63,.96))
+  const cheek = smooth(x,.77,1.14)*(1-smooth(y,.004,.18))
+  const orbit = Math.exp(-(((x-1.024)/.068)**2 + ((y-.085)/.055)**2))
+  return mix(coat,silver,belly + marks*.35 + cheek*.71).multiplyScalar(1-.44*fold-.34*orbit)
 }
 
 /** Each cross section bends as a whole. Keep its outline and the shares at its centre,
@@ -132,15 +134,17 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
   skin.oval([1.177,.057,0],[.032,.035,.057],velvet,0,9)
   const glass = new Sculpt(ctx,eyes,'Wet eyes',true)
   for (const s of sides) {
-    skin.oval([1.125,.005,s*.057],[.069,.06,.069],0xcdd1ca,0,10)
+    skin.oval([1.124,.008,s*.045],[.073,.061,.077],0xb8bfb9,0,10)
     skin.oval([1.201,.069,s*.022],[.008,.016,.01],0x090e17,.32,6,'only')
     // A dark shallow dome sunk into the cheek. The catchlight follows the lid through a blink.
     glass.loft([[-.015,-.003,s*.151,.034],[0,0,s*.168,.042],[.009,.002,s*.179,.031],
       [.014,.003,s*.185,.006]],0x09121f,{axis:[0,1,0],rings:13,steps:2})
     glass.oval([.021,.016,s*.179],[.007,.007,.005],0xbfe5ff,0,6)
-    skin.loft([[1.025,-.015,s*.156,.003],[1.074,-.033,s*.134,.006],
-      [1.12,-.045,s*.111,.006],[1.17,-.044,s*.061,.005],[1.183,-.042,0,.003]],
+    skin.loft([[1.033,-.009,s*.155,.002],[1.074,-.031,s*.127,.005],
+      [1.12,-.046,s*.103,.006],[1.17,-.049,s*.061,.005],[1.184,-.047,0,.004]],
     velvet,{rings:5,steps:2,near:true})
+    skin.loft([[.968,.091,s*.18,.003],[1.003,.121,s*.177,.008],[1.029,.13,s*.16,.009],
+      [1.053,.119,s*.148,.007],[1.068,.096,s*.144,.002]],grey,{rings:5,steps:2,near:'only'})
     for (let i=-1;i<=1;i++) {
       skin.tube([[1.14,.004+i*.019,s*.117,.0026],[1.179,-.004+i*.025,s*.17,.0019],
         [1.166,-.03+i*.036,s*.241,.0006]],silver,5,2)
@@ -149,7 +153,7 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
   glass.finish()
   skin.over(fixed(root,jaw)).loft([[.945,-.046,0,.069,.122],[1.021,-.07,0,.061,.136],
     [1.103,-.073,0,.042,.112],[1.169,-.056,0,.014,.056]],
-  (_,top) => mix(silver,lip,smooth(top,.48,.86)),{rings:14,steps:3,grain:.08})
+  (_,top) => mix(mix(grey,silver,.56),lip,smooth(top,.48,.86)),{rings:14,steps:3,grain:.08})
   skin.finish()
 
   return { root, model: {
@@ -162,10 +166,12 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
       const plant = smooth(u,0,.3)*(1-smooth(u,SEAL_THROW[0],.7))
       const reach = smooth(u,.5,.7)*(1-smooth(u,SEAL_THROW[1],1))
       const gather = smooth(u,.15,SEAL_THROW[0])*(1-smooth(u,.75,1))
-      const down = hump*(.27*plant-.093*reach), tuck = hump*.55*gather
+      const down = hump*(.27*plant-.093*reach), tuck = hump*.38*gather
       chest.position.set(0,0,0)
       chest.rotation.z = .16*arch - down
       back.spread(.45*bend+.27*beat,-.68*arch+tuck+down)
+      // Uncurl the last joint onto the ice so the haunch takes the weight before the fans.
+      rump.rotation.z -= .74*tuck
       const scratch = smooth(p.foreR,.32,.86)*Math.sin(p.scratch)
       glance.spread(-.71*signed(p.headYaw),.35*arch+.83*down-.65*signed(p.headPitch)
         + .054*scratch + .016*Math.sin(t*1.4),.44*signed(p.headRoll)-.12*scratch)
@@ -175,14 +181,14 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
       if (root.parent) up.applyQuaternion(inverse.copy(root.parent.quaternion).invert())
       up.applyQuaternion(inverse.copy(root.quaternion).invert())
       for (const {s,fore,wrist,hind} of fins) {
-        const lift = unit(s < 0 ? p.foreL : p.foreR)
+        const fold = 1-smooth(s*up.z,-.79,-.025)
+        const lift = unit(s < 0 ? p.foreL : p.foreR)*(1-fold)
         const rub = s > 0 ? scratch : 0
-        const fold = 1-smooth(s*up.z,-.85,-.12)
         // Fold the low flipper against the ribs on a roll. The free wrist rubs under the chin.
         fore.position.z = s*(.343-.08*fold)
-        fore.rotation.set(-s*.31*lift,s*(1.92*lift-.31*fold),-.51*lift-.13*rub,'YXZ')
-        wrist.rotation.set(-s*.37*lift,s*(1.14*lift+.24*rub),-.26*rub)
-        hind.rotation.set(.26*s*beat,.45*beat+.13*bend,-.29*arch-1.33*tuck)
+        fore.rotation.set(-s*.09*lift,s*(2.74*lift-.28*fold),-.45*lift-.09*rub,'YXZ')
+        wrist.rotation.set(-s*.09*lift,s*(.85*lift+.08*rub),-.19*rub)
+        hind.rotation.set(.26*s*beat,.45*beat+.13*bend,-.29*arch-1.14*tuck)
       }
       const lift = -STAND-lowest(up)
       chest.position.copy(up).multiplyScalar(lift)
