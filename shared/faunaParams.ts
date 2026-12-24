@@ -110,3 +110,8 @@ export const goatHeed = defineParam<number>({
 export const goatsDrawn = defineParam<number>({
   ...C, id: 'fauna.goatsDrawn', label: 'Mountain goats drawn per band', default: GOATS_PER_BAND, min: 0, max: GOATS_PER_BAND, step: 1,
 })
+
+/** Nose to tail fork. Younger whales take their proportions from the adult. */
+export const tropicWhaleLength = defineParam<number>({
+  ...W, id: 'water.tropicWhaleLength', label: 'Tropic whale adult length (m)', default: 28, min: 16, max: 44, step: 0.5,
+})
