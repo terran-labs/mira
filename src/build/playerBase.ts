@@ -21,8 +21,10 @@ import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import { defineParam } from '../../shared/params'
 
 /**
- * Level decks that overlap become one floor with one outer rim (#542). Off gives each deck its
- * own whole top and rim, as build mode first drew them. The same on beta and production.
+ * Level decks that overlap are drawn as one floor with one outer rim (#542). Off draws each deck
+ * with its own whole top and rim, as build mode first did. It is a player's own setting and
+ * changes only the picture: the collider is the fused floor either way, so a host and a guest
+ * with different settings drive the same surface. The same on beta and production.
  */
 export const buildFuse = defineParam({
   id: 'build.fuse', label: 'Overlapping decks join into one floor', group: 'Build', scope: 'client', default: true,
@@ -662,7 +664,8 @@ export class PlacementCache {
           seed: origin.id, palette, primitives,
           footprintRadius: reach,
           scaleVehiclePose: { x: 0, y: 0, z: 0, yaw: 0 },
-          ...(fuse ? { fuseDecks: true } : {}),
+          // The collider is always the fused floor; the setting only chooses what is drawn.
+          fuseDecks: true, fuseDrawn: fuse,
         }
         return {
           x: ox, y: oy, z: oz, yaw: oyaw, archetype: 'geodesic-overpass', look: world.look, seed: origin.id,

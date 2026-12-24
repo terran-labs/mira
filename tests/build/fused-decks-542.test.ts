@@ -5,6 +5,8 @@
  *  - no corner of the fused floor rests against the middle of another triangle's side;
  *  - the glowing rim never runs across a neighbour's floor;
  *  - fusing changes no rail: every open edge keeps the rail it had, none appears inside;
+ *  - the collider is the same with the player's setting on or off, so a host and a guest who
+ *    draw it differently drive the same surface;
  *  - a deck with no neighbour, and every base the world generates, is meshed exactly as before.
  */
 import { afterEach, describe, expect, it } from 'vitest'
@@ -77,11 +79,26 @@ describe('fused decks (#542)', () => {
     expect(overlap).toBeGreaterThan(50)
   })
 
-  it('finds the doubled floor when fusing is off, so the check above can fail', () => {
+  it('finds the doubled drawn floor when the setting is off, so the check above can fail', () => {
     const built = pair(false)
-    const solid = floorTriangles(built.collider.vertices, built.collider.indices)
-    const doubled = [...floorPoints()].filter(([x, z, both]) => both && solid.filter(t => covers(t, x, z)).length === 2)
+    const drawn = floorTriangles(built.meshes.deck.positions, built.meshes.deck.indices)
+    const doubled = [...floorPoints()].filter(([x, z, both]) => both && drawn.filter(t => covers(t, x, z)).length === 2)
     expect(doubled.length).toBeGreaterThan(50)
+  })
+
+  it('gives every player the same collider, whatever their own setting draws', () => {
+    // build.fuse is a player's own setting: a guest may have it off while the host has it on.
+    for (const pieces of [
+      [piece(1, 'terrace', 0, 0), piece(2, 'terrace', APART, 0)],
+      [piece(1, 'plaza', 0, 0), piece(2, 'plaza', 30, 4)],
+      [piece(1, 'terrace', 0, 0), piece(2, 'terrace', APART, 0), piece(3, 'terrace', APART / 2, 12)],
+    ]) {
+      const off = build(false, ...pieces).collider, on = build(true, ...pieces).collider
+      expect(Array.from(off.vertices)).toEqual(Array.from(on.vertices))
+      expect(Array.from(off.indices)).toEqual(Array.from(on.indices))
+      expect(Array.from(off.guards?.vertices ?? [])).toEqual(Array.from(on.guards?.vertices ?? []))
+      expect(Array.from(off.guards?.indices ?? [])).toEqual(Array.from(on.guards?.indices ?? []))
+    }
   })
 
   it('leaves no corner resting on the middle of another floor triangle', () => {
