@@ -1,14 +1,14 @@
 /**
  * What grows and lies on the ground makes room for a piece the player builds there (#542).
  *
- * The bug this catches: only trees did. A plaza set down in a swamp had a giant mushroom's solid stem
- * standing through its floor, and a boulder came up through a landing pad.
+ * The bug this catches: only trees did. A giant plant's solid stem went on standing through the floor
+ * of a plaza set down on it, and a boulder came up through a landing pad.
  */
 import { describe, expect, it } from 'vitest'
 import { PLANETS } from '../../src/world/planets'
-import { makesRoom, pieceGap } from '../../src/world/terrain/madeGround'
+import { makesRoom } from '../../src/world/terrain/madeGround'
 import { changedGround } from '../../src/world/terrain/groundTiles'
-import type { KeepOut } from '../../src/world/terrain/scatter'
+import { pieceGap, type KeepOut } from '../../src/world/terrain/scatter'
 import { key, planted, world, type Spot } from './planted'
 
 /** Whole wrecks stand, fish swim and crabs walk: none of them is planted. */

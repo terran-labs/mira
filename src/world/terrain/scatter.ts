@@ -41,7 +41,6 @@ import { nearCavern } from './caves/cavernLayout'
 import { hash2 } from './noise'
 import { HeightSampler } from './sampler'
 import { PAD_VEGETATION_CLEAR } from './roadConstants'
-import { pieceGap } from './madeGround'
 
 export const SCATTER = { trees: 0, flora: 1, clear: 2 } as const
 export type ScatterKind = (typeof SCATTER)[keyof typeof SCATTER]
@@ -147,6 +146,15 @@ export function treeInsideKeepOut(data: Pick<TerrainData, 'trees' | 'size'>, k: 
 /** The pass that keeps the world's own trees off built pieces. */
 export function keepOffPass(keepOut: readonly KeepOut[]): TerrainPass {
   return { name: 'keep-off-pieces', run: data => { data.built = keepOut; keepOffPieces(data, keepOut) } }
+}
+
+/** Distance from (x, z) to the centre line of the ground a player's piece covers, on the wrapping world. */
+export function pieceGap(k: KeepOut, x: number, z: number, size: number): number {
+  const ax = wrapCoord(x - k.x, size), az = wrapCoord(z - k.z, size)
+  const bx = wrapCoord(k.x2 - k.x, size), bz = wrapCoord(k.z2 - k.z, size)
+  const len2 = bx * bx + bz * bz
+  const t = len2 > 0 ? Math.max(0, Math.min(1, (ax * bx + az * bz) / len2)) : 0
+  return Math.hypot(ax - bx * t, az - bz * t)
 }
 
 /** Name where the current world's scatter stamps come from. Read at every generation. */

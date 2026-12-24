@@ -9,13 +9,12 @@
  * it touches and nothing else, and everybody who opens the world finds the same plants, whatever
  * order the strokes were made in.
  */
-import { wrapCoord } from '../../../shared/wrap'
 import { seaLevel } from '../seaLevel'
 import { waterSeaFrozen } from '../water/params'
 import { forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
 import { HeightSampler } from './sampler'
-import type { KeepOut } from './scatter'
+import { pieceGap, type KeepOut } from './scatter'
 import { worldSeaKind } from './settings'
 
 /** The liquid's surface at rest at (x, z), in the world given: the one standing, or the one it was made as. */
@@ -44,15 +43,6 @@ export function laidOnce<T>(now: HeightSampler, name: string, lay: () => T): T {
   const key = `${name}|${seaLevel()}|${worldSeaKind.value}|${waterSeaFrozen.value}`
   if (!kept.has(key)) kept.set(key, lay())
   return kept.get(key) as T
-}
-
-/** Distance from (x, z) to the centre line of the ground a player's piece covers, on the wrapping world. */
-export function pieceGap(k: KeepOut, x: number, z: number, size: number): number {
-  const ax = wrapCoord(x - k.x, size), az = wrapCoord(z - k.z, size)
-  const bx = wrapCoord(k.x2 - k.x, size), bz = wrapCoord(k.z2 - k.z, size)
-  const len2 = bx * bx + bz * bz
-  const t = len2 > 0 ? Math.max(0, Math.min(1, (ax * bx + az * bz) / len2)) : 0
-  return Math.hypot(ax - bx * t, az - bz * t)
 }
 
 type Spot = { x: number; z: number }
@@ -163,8 +153,8 @@ export const asLaid = <R>(rocks: readonly R[]): readonly R[] => (origins.get(roc
 /**
  * Rocks laid on the made world, as shaped ground now holds them. One rides up only where all of its
  * ground rose, and sinks once more than `bury` metres of its foot would show, so none ever hangs over
- * a hole. One a new road runs into, or a piece as wide as it stands on, is gone. `name`: which rocks. `road`: metres it keeps from
- * the middle of a road.
+ * a hole. One a new road runs into, or a piece as wide as itself stands on, is gone. `name`: which
+ * rocks. `road`: metres it keeps from the middle of a road.
  */
 export function settled<R extends Rock>(now: HeightSampler, name: string, laid: R[], road: number, bury: (rock: R, foot: number) => number = () => 0): R[] {
   const made = madeGround(now)
