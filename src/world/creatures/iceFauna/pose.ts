@@ -173,7 +173,8 @@ export function penguinAt(file: PenguinFile, m: number, world: IceWorld, t: numb
     const hy = huddleSpot(file, m, t, spotA)
     body.x = spotA.x + (sx - spotA.x) * into; body.z = spotA.z + (sz - spotA.z) * into; ground()
     body.yaw = turnTo(hy + 0.35 * Math.sin(t * 0.37 + member.phase) * (1 - into), sy, into)
-    body.pitch = slopePitch(world, body.x, body.z, at.hx, at.hz) * tip * (1 - pop)
+    // huddleSpot has reused at for the uphill path. Follow the bird through the turn onto the slide.
+    body.pitch = slopePitch(world, body.x, body.z, Math.cos(body.yaw), -Math.sin(body.yaw)) * tip * (1 - pop)
     pose.prone = tip * (1 - pop)
     const pushing = 1 - Math.min(1, dist / Math.max(1, stopAt))
     pose.kick = (file.slope ? 0.4 : 1) * pose.prone * pushing
