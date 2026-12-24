@@ -34,7 +34,8 @@ const offered = PLANETS.filter(p => !LOBBY_ORBIT_HIDDEN.has(p.id)).map(p => p.id
 describe('world arch clearing (#993)', () => {
   it.each(offered)('%s: no plant and no reserved-ground scenery in the footprint or the corridor', recipe => {
     const seed = canonicalSeed(recipe)
-    applyPlanet(recipe, seed, { source: 'preset' })
+    // A public Alpine world is created with the Sierra settings (its forest, its lakes, no sea): `fresh`.
+    applyPlanet(recipe, seed, { source: 'preset', fresh: true })
     snapSeaLevel()
     const data = sharedTerrain(seed, currentTerrainSettings())
     const sea = { level: worldLavaAltitude.value as number, frozen: params.get('world.seaFrozen')?.value === true }
@@ -52,6 +53,8 @@ describe('world arch clearing (#993)', () => {
     for (let i = 0; i + TREE_STRIDE <= trees.length; i += TREE_STRIDE) {
       if (inArchClearing(site, wrapCoord(trees[i] - px, data.size), wrapCoord(trees[i + 2] - pz, data.size))) inside++
     }
+    // Alpine is the forested world: if its forest is missing, this test is looking at the wrong world.
+    if (recipe === 'alpine') expect(data.trees.length / TREE_STRIDE).toBeGreaterThan(1000)
     expect(inside).toBe(0)
     expect(trees.length / TREE_STRIDE).toBe(outsideBefore)
     if (cleared?.slots) expect(cleared.slots.length).toBe(trees.length / TREE_STRIDE)
