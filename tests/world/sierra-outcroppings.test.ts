@@ -32,7 +32,6 @@ import { SIERRA_SMALL_GROUPS } from '../../src/world/creatures/worldFauna/specie
 import {
   ALPINE_OUTCROP_RECIPE, DEFAULT_OUTCROP_RECIPES, OUTCROP_SKIRT_LOCAL_Y, plantAlpineOutcroppings,
 } from '../../src/world/terrain/outcropRecipes'
-import { HERO_CLIFF_SKIRT_LOCAL_Y } from '../../src/world/terrain/heroCliffKit'
 import { TerrainOutcroppings } from '../../src/world/terrain/TerrainOutcroppings'
 import { buildSolidObstacleGrid } from '../../src/world/terrain/solidObstacleGrid'
 import { currentTerrainSettings, type TerrainSettings } from '../../src/world/terrain/settings'
@@ -138,7 +137,7 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
           expect(h).toBeGreaterThanOrEqual(2.0)
           if (h < minGround) minGround = h
         }
-        const skirtLocalY = it.archetype <= 1 ? HERO_CLIFF_SKIRT_LOCAL_Y : OUTCROP_SKIRT_LOCAL_Y
+        const skirtLocalY = OUTCROP_SKIRT_LOCAL_Y
         const skirtBottom = it.y + skirtLocalY * it.sy
         expect(skirtBottom, `floating skirt at (${it.x.toFixed(0)}, ${it.z.toFixed(0)})`).toBeLessThanOrEqual(minGround - 1.8)
 
@@ -299,7 +298,7 @@ describe('Sierra spherical full-planet granite outcroppings (#762)', () => {
         }
       }
       // Deeply grounded skirt on every rev-2 outcropping.
-      const skirtLocalY = it.archetype <= 1 ? HERO_CLIFF_SKIRT_LOCAL_Y : OUTCROP_SKIRT_LOCAL_Y
+      const skirtLocalY = OUTCROP_SKIRT_LOCAL_Y
       expect(it.y + skirtLocalY * it.sy).toBeLessThanOrEqual(it.footMinY - 1.8)
     }
     for (let q = 0; q < 4; q++) expect(quadrants[q], `seed ${seed} quadrant ${q}`).toBeGreaterThanOrEqual(10)
