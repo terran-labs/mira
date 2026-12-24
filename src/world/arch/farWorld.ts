@@ -1,0 +1,365 @@
+/**
+ * World arch (#993): a coarse true copy of the world on the other side of the arch.
+ *
+ * The far view draws another world as it really is. This file makes the data for that picture
+ * from the same generator the world itself is built with (`generateTerrain` through
+ * `settingsForRecipe`, as the lobby's globes are in `planetMap.ts`): the same heights at about
+ * 129 samples a side, the ground's colour from the world's own palette, its sea (water, lava,
+ * ice or none) and level, and its sky, sun and air from the scattering model the sky is drawn
+ * with (`sky/skyMath.ts`).
+ *
+ * Pure: no three.js, no DOM. It runs in `farWorld.worker.ts` off the main thread, and as a
+ * generator (`farWorldSteps`) that yields between the terrain passes and between bands of rows
+ * where there is no worker. Every array in the result is transferable.
+ */
+import { planetById, PLANETS, type PlanetRecipe } from '../planetRecipes'
+import { settingsForRecipe } from '../planetMap'
+import { generateTerrain, passesForWorld, type TerrainData, type TerrainPass } from '../terrain/generate'
+import { TREE_STRIDE } from '../terrain/forest'
+import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../terrain/glacialFields'
+import { paletteFor, SEA_ICE } from '../terrain/palettes'
+import {
+  BADLANDS_PROVINCE_COLORS, KALRAITH_OBSIDIAN_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
+  badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces,
+} from '../terrain/regionalGeology'
+import { KIND_VOLCANIC } from '../terrain/settings'
+import { SKY_PRESETS } from '../sky/presets'
+import { horizonColors, luminance, skyRadiance, sunDirection, sunlightColor, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
+import type { ArchDestination } from './contract'
+
+/** Samples a side of the copy. The generator's lattice is fixed in metres, so this is the same ground, coarser. */
+export const FAR_WORLD_CELLS = 129
+/** Depth of sea, metres, that the depth map's byte range covers. */
+export const FAR_DEPTH_SPAN = 48
+/** Sky table: azimuth steps round the horizon (the first is toward +x) and elevation rows. */
+export const FAR_SKY_AZ = 48
+export const FAR_SKY_EL = 14
+
+export type FarLiquidKind = 'water' | 'lava' | 'ice' | 'none'
+
+export interface FarWorld {
+  recipe: string
+  seed: number
+  /** Side of the wrapping tile in metres, samples a side, and metres between samples. */
+  size: number
+  resolution: number
+  cell: number
+  /** Row major, z rows, as TerrainData: heights[iz * resolution + ix] at (-size/2 + ix*cell, -size/2 + iz*cell). */
+  heights: Float32Array
+  /**
+   * Ground colour per sample, unlit, sRGB bytes. Alpha is dryness: 255 ground, 0 a lake, river or
+   * pool (drawn glossy, or glowing where the world's inland liquid is lava).
+   */
+  colors: Uint8Array
+  /** Depth of the sea over each sample, 0 at or above the shore to 255 at FAR_DEPTH_SPAN metres. */
+  depth: Uint8Array
+  lowest: number
+  highest: number
+  /** The sea. `level` is metres; `kind` is 'none' on a world with no sea. Colours are sRGB hex. */
+  liquid: { kind: FarLiquidKind; level: number; deep: number; shallow: number }
+  /** Lakes and rivers are lava on a volcanic world. */
+  inlandLava: boolean
+  /** Cliff strata (desert, badlands, Mars): the two rock colours, sRGB hex, and whether to band them. */
+  rock: { dark: number; light: number; banded: boolean }
+  snow: { colour: number; line: number }
+  sky: {
+    /** Unit vector toward the sun, world axes (y up, -z north). */
+    sun: Vec3
+    /** Direct sunlight, linear, about 1 for a high sun in clear air. */
+    sunlight: RGB
+    /**
+     * Sky radiance, linear, scaled so the mean horizon is about 1: FAR_SKY_EL rows from the
+     * horizon to the zenith (elevation = (row / (rows - 1))^2 * 90 degrees), FAR_SKY_AZ columns.
+     */
+    dome: Float32Array
+    /** The same scale: zenith, and the horizon toward and away from the sun and to its side. */
+    zenith: RGB
+    toward: RGB
+    away: RGB
+    side: RGB
+    /** 0 a black airless sky, 1 full daylight: how far stars are hidden. */
+    day: number
+    /** Cloud cover, 0 to 1, from the recipe's weather. */
+    clouds: number
+  }
+  /** Haze per metre from the recipe's weather and air density. */
+  air: { density: number }
+  /** Milliseconds each stage took, for the report. */
+  timings: Record<string, number>
+}
+
+type Rgb3 = [number, number, number]
+const rgb = (hex: number): Rgb3 => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255]
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
+const smooth = (a: number, b: number, v: number) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t) }
+function mixInto(out: Rgb3, c: Rgb3, t: number): void {
+  out[0] += (c[0] - out[0]) * t; out[1] += (c[1] - out[1]) * t; out[2] += (c[2] - out[2]) * t
+}
+
+const TREE = rgb(0x1d3a1a)
+const LAVA_HOT = rgb(0xff7a1a)
+const GLACIER = rgb(0xb8d3d7)
+
+const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+
+/** The recipe a destination names, or the first if it names none we know. */
+export function farRecipe(dest: ArchDestination): PlanetRecipe {
+  return planetById(dest.recipe) ?? PLANETS[0]
+}
+
+function num(recipe: PlanetRecipe, id: string, fallback: number): number {
+  const v = recipe.values[id]
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback
+}
+
+/** The recipe's scattering parameters. A value it does not set is the registry default, the Mars day preset. */
+export function farSkyParams(recipe: PlanetRecipe): SkyParams {
+  const d = SKY_PRESETS['Mars day']
+  return {
+    rayleighColor: [num(recipe, 'sky.rayleighR', d['sky.rayleighR']), num(recipe, 'sky.rayleighG', d['sky.rayleighG']), num(recipe, 'sky.rayleighB', d['sky.rayleighB'])],
+    rayleigh: num(recipe, 'sky.rayleigh', d['sky.rayleigh']),
+    turbidity: num(recipe, 'sky.turbidity', d['sky.turbidity']),
+    mieCoefficient: num(recipe, 'sky.mieCoefficient', d['sky.mieCoefficient']),
+    mieDirectionalG: num(recipe, 'sky.mieDirectionalG', d['sky.mieDirectionalG']),
+    nightBrightness: num(recipe, 'sky.nightBrightness', 1),
+    atmosphere: Math.max(0, num(recipe, 'world.atmosphere', 1)),
+    blueSunset: num(recipe, 'sky.blueSunset', 0),
+  }
+}
+
+/** The elevation, radians, of a sky table row. Rows crowd the horizon, where the colour changes fastest. */
+export function farSkyElevation(row: number): number {
+  const t = row / (FAR_SKY_EL - 1)
+  return t * t * Math.PI / 2
+}
+
+/**
+ * The sky, sun and air of a recipe at an hour of its day (`hour` absent: the hour the recipe opens
+ * at). Cheap (under a millisecond): call it again to follow the destination's clock.
+ */
+export function farSky(recipe: PlanetRecipe, hour?: number): { sky: FarWorld['sky']; air: FarWorld['air'] } {
+  const p = farSkyParams(recipe)
+  const sun = sunDirection(hour ?? num(recipe, 'sun.timeOfDay', 16.5), num(recipe, 'sun.tilt', 30), num(recipe, 'sun.azimuth', 0), [0, 0, 0])
+  const h = horizonColors(sun, p)
+  const meanLum = Math.max(luminance(h.mean), luminance(h.zenith) * 0.8)
+  const airless = !(p.atmosphere! > 0.01) || meanLum < 1e-7
+  // One scale for the whole sky: its mean horizon becomes about 1, the far view's own exposure.
+  const k = airless ? 0 : 1 / meanLum
+  const sunlight = sunlightColor(sun, p, [0, 0, 0])
+  // Daylight left: the scale above would lift a dusk sky to noon, so it follows the sun's own light down.
+  const day = airless ? 0 : clamp01(0.18 + luminance(sunlight) * 1.4)
+  const dome = new Float32Array(FAR_SKY_AZ * FAR_SKY_EL * 3)
+  const dir: Vec3 = [0, 0, 0], c: RGB = [0, 0, 0]
+  for (let j = 0; j < FAR_SKY_EL; j++) {
+    const el = Math.max(farSkyElevation(j), 0.02), ce = Math.cos(el)
+    dir[1] = Math.sin(el)
+    for (let i = 0; i < FAR_SKY_AZ; i++) {
+      const az = (i / FAR_SKY_AZ) * Math.PI * 2
+      dir[0] = Math.cos(az) * ce; dir[2] = Math.sin(az) * ce
+      skyRadiance(dir, sun, p, c)
+      const o = (j * FAR_SKY_AZ + i) * 3
+      for (let ch = 0; ch < 3; ch++) {
+        const v = c[ch] * k * day
+        dome[o + ch] = Number.isFinite(v) ? Math.min(Math.max(v, 0), 64) : 0
+      }
+    }
+  }
+  const scaled = (v: RGB): RGB => [finite(v[0] * k * day), finite(v[1] * k * day), finite(v[2] * k * day)]
+  return {
+    sky: {
+      sun: [sun[0], sun[1], sun[2]], sunlight: [finite(sunlight[0]), finite(sunlight[1]), finite(sunlight[2])], dome,
+      zenith: scaled(h.zenith), toward: scaled(h.toward), away: scaled(h.away), side: scaled(h.side),
+      day, clouds: airless ? 0 : clamp01(num(recipe, 'weather.cloudCoverage', 0.15)),
+    },
+    air: { density: Math.max(0, num(recipe, 'weather.fogDensity', 0.0002)) * Math.max(0, num(recipe, 'world.atmosphere', 1)) },
+  }
+}
+const finite = (v: number): number => (Number.isFinite(v) ? Math.min(Math.max(v, 0), 64) : 0)
+
+/** Mark cells of a grid within `radius` metres of a point, wrapping, with a soft edge. */
+function stamp(grid: Float32Array, n: number, size: number, x: number, z: number, radius: number): void {
+  const cell = size / (n - 1), half = size / 2, last = n - 1
+  const r = Math.ceil(radius / cell) + 2
+  const cx = Math.round((x + half) / cell), cz = Math.round((z + half) / cell)
+  for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+    const px = -half + (cx + dx) * cell - x, pz = -half + (cz + dz) * cell - z
+    const v = clamp01(0.5 + (radius - Math.sqrt(px * px + pz * pz)) / (2 * cell))
+    if (v <= 0) continue
+    const ix = (((cx + dx) % last) + last) % last, iz = (((cz + dz) % last) + last) % last
+    const i = iz * n + ix
+    if (v > grid[i]) grid[i] = v
+  }
+}
+
+/**
+ * The far world in steps. Each `next()` does one terrain pass or one band of rows and yields a
+ * label, so a caller with no worker can spend a frame's spare milliseconds on it; the last returns
+ * the world. `hour` sets the destination's time of day (absent: the hour its recipe opens at).
+ */
+export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution = FAR_WORLD_CELLS): Generator<string, FarWorld, void> {
+  const timings: Record<string, number> = {}
+  let t = now()
+  const recipe = farRecipe(dest)
+  const settings = settingsForRecipe(recipe)
+  // generateTerrain runs its passes in one call. To yield between them, give it one pass that only
+  // notes the settings the passes are meant to see, then run the world's own passes here.
+  let generationDry = settings.dry
+  const note: TerrainPass = { name: 'note', run: d => { generationDry = d.settings.dry } }
+  const data: TerrainData = generateTerrain(dest.seed, settings, { resolution, passes: [note] })
+  data.settings.dry = generationDry
+  timings.layout = now() - t
+  yield 'layout'
+  for (const pass of passesForWorld(data)) {
+    t = now()
+    pass.run(data)
+    timings[pass.name] = now() - t
+    yield pass.name
+  }
+  data.settings.dry = settings.dry
+
+  t = now()
+  const n = data.resolution, size = data.size, half = size / 2, cell = data.cell, H = data.heights, last = n - 1
+  const look = settings.look
+  const pal = paletteFor(look)
+  const glacial = recipe.id === 'ice' && look === LOOK_GLACIAL ? glacialFieldPhases(dest.seed) : null
+  const groundPal = glacial ? paletteFor(7) : pal
+  const lavaSea = recipe.values['world.seaKind'] === 0
+  const frozen = !lavaSea && recipe.values['world.seaFrozen'] === true
+  const dry = settings.dry > 0
+  const seaLevel = num(recipe, 'world.lavaAltitude', 0)
+  const inlandLava = settings.kind === KIND_VOLCANIC
+  const snowLine = settings.snowLine < 2 ? data.layout.summitHeight * settings.snowLine : Infinity
+  const isAlpine = look === 2
+  const alpineBroaden = isAlpine && settings.snowLine < 1
+  const effSnow = alpineBroaden ? snowLine * 0.62 : snowLine
+  const banded = look === 1 || look === 6 || look === 9
+  const C = {
+    gd: rgb(groundPal.groundDark), gl: rgb(groundPal.groundLight), rd: rgb(groundPal.rockDark), rl: rgb(groundPal.rockLight),
+    ba: rgb(groundPal.darkRockA), bb: rgb(groundPal.darkRockB), shore: rgb(lavaSea ? 0x241715 : pal.shore), snow: rgb(pal.snow),
+    road: rgb(pal.roadLight), deep: rgb(pal.seaDeep), shallow: rgb(pal.seaShallow),
+    obsDark: rgb(KALRAITH_OBSIDIAN_COLORS.groundDark), obsLight: rgb(KALRAITH_OBSIDIAN_COLORS.groundLight),
+    alkali: rgb(BADLANDS_PROVINCE_COLORS.alkaliFlat), basalt: rgb(BADLANDS_PROVINCE_COLORS.basaltDark), hoodoo: rgb(BADLANDS_PROVINCE_COLORS.hoodooOchre),
+  }
+  // Lakes, pools and rivers as a mask, and trees as a density, on the copy's own grid.
+  const wet = new Float32Array(n * n), trees = new Float32Array(n * n)
+  const { lake, rivers, pools } = data.lava
+  if (lake) stamp(wet, n, size, lake.x, lake.z, lake.radius)
+  for (const p of pools) stamp(wet, n, size, p.x, p.z, p.radius)
+  for (const r of rivers) for (const p of r.points) stamp(wet, n, size, p.x, p.z, Math.max(r.width * 0.5, cell * 0.6))
+  const tr = data.trees
+  for (let i = 0; i + TREE_STRIDE - 1 < tr.length; i += TREE_STRIDE) {
+    const ix = Math.round((tr[i] + half) / cell), iz = Math.round((tr[i + 2] + half) / cell)
+    if (ix >= 0 && iz >= 0 && ix < n && iz < n) trees[iz * n + ix] = Math.min(1, trees[iz * n + ix] + 0.34)
+  }
+  timings.masks = now() - t
+  yield 'masks'
+
+  t = now()
+  const colors = new Uint8Array(n * n * 4), depth = new Uint8Array(n * n)
+  const col: Rgb3 = [0, 0, 0], rock: Rgb3 = [0, 0, 0]
+  const prov: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
+  let lowest = Infinity, highest = -Infinity
+  const inv2Cell = 0.5 / cell
+  for (let iz = 0; iz < n; iz++) {
+    const zr = (iz % last) * n, zm = ((iz - 1 + last) % last) * n, zp = ((iz + 1) % last) * n
+    const wz = -half + iz * cell
+    for (let ix = 0; ix < n; ix++) {
+      const i = iz * n + ix, x0 = ix % last, xm = (ix - 1 + last) % last, xp = (ix + 1) % last
+      const h = H[i]
+      if (h < lowest) lowest = h
+      if (h > highest) highest = h
+      const gx = (H[zr + xp] - H[zr + xm]) * inv2Cell, gz = (H[zp + x0] - H[zm + x0]) * inv2Cell
+      const slope = 1 - 1 / Math.sqrt(gx * gx + gz * gz + 1)
+      const wx = -half + ix * cell
+      // A cheap stable variation, so flats are not one flat colour before the shader adds its grain.
+      const v = 0.5 + 0.5 * Math.sin(wx * 0.011 + Math.sin(wz * 0.007) * 2.1) * Math.cos(wz * 0.013 + Math.sin(wx * 0.005) * 1.7)
+      col[0] = C.gd[0]; col[1] = C.gd[1]; col[2] = C.gd[2]
+      mixInto(col, C.gl, smooth(0.15, 0.85, v))
+      const cliff = smooth(0.1, 0.34, slope)
+      rock[0] = C.rd[0] + (C.rl[0] - C.rd[0]) * v; rock[1] = C.rd[1] + (C.rl[1] - C.rd[1]) * v; rock[2] = C.rd[2] + (C.rl[2] - C.rd[2]) * v
+      mixInto(col, rock, cliff * 0.75)
+      const vol = data.volcanic[i]
+      if (vol > 0) {
+        rock[0] = C.ba[0] + (C.bb[0] - C.ba[0]) * v; rock[1] = C.ba[1] + (C.bb[1] - C.ba[1]) * v; rock[2] = C.ba[2] + (C.bb[2] - C.ba[2]) * v
+        mixInto(col, rock, clamp01(vol * (0.45 + smooth(0.03, 0.2, slope) * 0.35)))
+      }
+      if (look === LOOK_KALRAITH) {
+        const obs = kalraithObsidianZone(wx, wz, size)
+        if (obs > 0.01) {
+          rock[0] = C.obsDark[0] + (C.obsLight[0] - C.obsDark[0]) * v; rock[1] = C.obsDark[1] + (C.obsLight[1] - C.obsDark[1]) * v; rock[2] = C.obsDark[2] + (C.obsLight[2] - C.obsDark[2]) * v
+          mixInto(col, rock, obs * 0.92)
+        }
+      } else if (look === LOOK_BADLANDS) {
+        badlandsProvinces(wx, wz, size, prov)
+        if (prov.alkali > 0.02) mixInto(col, C.alkali, prov.alkali * (1 - cliff * 0.8) * 0.82)
+        if (prov.basalt > 0.02) mixInto(col, C.basalt, clamp01(prov.basalt * (0.3 + 0.65 * Math.max(cliff, vol))))
+        if (prov.hoodoo > 0.02) mixInto(col, C.hoodoo, clamp01(prov.hoodoo * (0.35 + 0.55 * cliff)))
+      }
+      if (glacial) mixInto(col, GLACIER, sampleGlacialField(wx, wz, size, glacial) * 0.9)
+      if (!dry) mixInto(col, C.shore, smooth(8, 2, h - seaLevel) * 0.9)
+      if (trees[i] > 0) mixInto(col, TREE, clamp01(trees[i] * 1.4) * 0.75)
+      if (!glacial && h + v * 40 > effSnow) {
+        const amt = smooth(effSnow, effSnow + (alpineBroaden ? 36 : 50), h + v * 40) * smooth(alpineBroaden ? 0.62 : 0.5, 0.2, slope)
+        mixInto(col, C.snow, alpineBroaden ? clamp01(amt * 1.15) : amt)
+      }
+      const road = data.roadDist[i]
+      if (road < cell) mixInto(col, C.road, smooth(cell, cell * 0.25, road) * 0.5)
+      let dryness = 1
+      const w = wet[i]
+      if (w > 0.3) {
+        const tWet = smooth(0.3, 0.6, w)
+        mixInto(col, inlandLava ? LAVA_HOT : frozen ? rgb(SEA_ICE.floe) : C.shallow, tWet * (inlandLava ? 1 : 0.8))
+        dryness = 1 - tWet
+      }
+      const o = i * 4
+      colors[o] = col[0] + 0.5; colors[o + 1] = col[1] + 0.5; colors[o + 2] = col[2] + 0.5; colors[o + 3] = dryness * 255 + 0.5
+      depth[i] = dry ? 0 : clamp01((seaLevel - h) / FAR_DEPTH_SPAN) * 255 + 0.5
+    }
+    if (iz % 32 === 31) yield 'colour'
+  }
+  timings.colour = now() - t
+
+  t = now()
+  const { sky, air } = farSky(recipe, hour)
+  timings.sky = now() - t
+  const kind: FarLiquidKind = dry ? 'none' : lavaSea ? 'lava' : frozen ? 'ice' : 'water'
+  return {
+    recipe: recipe.id, seed: dest.seed | 0, size, resolution: n, cell, heights: H, colors, depth,
+    lowest: Number.isFinite(lowest) ? lowest : 0, highest: Number.isFinite(highest) ? highest : 0,
+    liquid: {
+      kind, level: seaLevel,
+      deep: lavaSea ? 0x2a0703 : frozen ? SEA_ICE.old : pal.seaDeep,
+      shallow: lavaSea ? 0xff7a1a : frozen ? SEA_ICE.floe : pal.seaShallow,
+    },
+    inlandLava,
+    rock: { dark: groundPal.rockDark, light: groundPal.rockLight, banded },
+    snow: { colour: pal.snow, line: Number.isFinite(effSnow) ? effSnow : 1e9 },
+    sky, air, timings,
+  }
+}
+
+/** The far world in one call: a worker's whole job, and a test's. */
+export function buildFarWorld(dest: ArchDestination, hour?: number, resolution = FAR_WORLD_CELLS): FarWorld {
+  const steps = farWorldSteps(dest, hour, resolution)
+  for (;;) {
+    const r = steps.next()
+    if (r.done) return r.value
+  }
+}
+
+/** The buffers to hand over with a far world posted from a worker. */
+export function farWorldTransfers(w: FarWorld): ArrayBuffer[] {
+  return [w.heights.buffer as ArrayBuffer, w.colors.buffer as ArrayBuffer, w.depth.buffer as ArrayBuffer, w.sky.dome.buffer as ArrayBuffer]
+}
+
+/** Ground height at world (x, z), bilinear on the coarse grid, wrapping. */
+export function farHeightAt(w: FarWorld, x: number, z: number): number {
+  const n = w.resolution, last = n - 1
+  let gx = ((x + w.size / 2) / w.cell) % last, gz = ((z + w.size / 2) / w.cell) % last
+  if (gx < 0) gx += last
+  if (gz < 0) gz += last
+  const ix = Math.min(Math.floor(gx), last - 1), iz = Math.min(Math.floor(gz), last - 1), fx = gx - ix, fz = gz - iz
+  const i = iz * n + ix, H = w.heights
+  const a = H[i] + (H[i + 1] - H[i]) * fx, b = H[i + n] + (H[i + n + 1] - H[i + n]) * fx
+  return a + (b - a) * fz
+}
