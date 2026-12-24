@@ -159,7 +159,7 @@ export class ImpactFx {
       const lifted = this.b.copy(at).addScaledVector(n, size * 0.32)
       const drift = this.v.copy(n).multiplyScalar(size * 1.6)
       this.plasma.burst({ at: lifted, drift, color, seconds: thunder ? 0.85 : 0.5, from: size * 0.3, to: size * (thunder ? 1.7 : 1.25), strength: 0.85 * near, floor,
-        light: (thunder ? 18 : 8) * Math.sqrt(far), lightStrength: impactLight.value * (thunder ? 2 : 1.3) * near })
+        light: impactLightRadius.value * (thunder ? 6 : 8 / 3) * Math.sqrt(far), lightStrength: impactLight.value * (thunder ? 2 : 1.3) * near })
       this.plasma.burst({ at: lifted, color, seconds: thunder ? 0.2 : 0.13, from: size * 0.22, to: size * 0.62, strength: 1.9 * near, floor })
       if (onVehicle) this.glint(lifted, scale * near, thunder, this.c4.copy(color).multiplyScalar(near), view * near)
     }

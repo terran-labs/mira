@@ -14,7 +14,8 @@ import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, cameraPosition, cross, dFdx, dFdy, dot, float, max, normalize, positionWorld, smoothstep, uniform, varying, vec3 } from 'three/tsl'
 import type { Game } from '../../core/Game'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
-import { createSoftDepthTexture } from '../../fx/softDepth'
+import { createSoftDepthTexture, softParticlesActiveNow } from '../../fx/softDepth'
+import { keepVelocity } from '../../fx/post/keepVelocity'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { WATER_RENDER_ORDER } from '../../world/terrain/volcanics'
 import { warmGear } from '../warm'
@@ -54,8 +55,8 @@ export class PlasmaLights {
     this.unwarm = warmGear(game, [], undefined, () => [this.mesh!])
   }
 
-  /** Whether these light the world now; when not, the impacts' ground discs do it all. */
-  get active(): boolean { return this.mesh !== null && plasmaLight.value > 0 && plasmaLightDetail.value > 0 }
+  /** Whether these light the world now; when not, the impacts' ground discs do it all. They read the depth soft particles read, so they go with those. */
+  get active(): boolean { return this.mesh !== null && softParticlesActiveNow() && plasmaLight.value > 0 && plasmaLightDetail.value > 0 }
 
   begin(): void {
     this.count = 0
@@ -101,6 +102,8 @@ function lightMaterial(): THREE.MeshBasicNodeMaterial {
   m.blendSrc = THREE.DstColorFactor; m.blendDst = THREE.OneFactor
   m.blendSrcAlpha = THREE.ZeroFactor; m.blendDstAlpha = THREE.OneFactor
   m.fog = false
+  // It is light on a surface, not a thing that moves: the ground under it keeps its own history.
+  keepVelocity(m)
   const tailR: N = attribute('lightTail', 'vec4'), head: N = attribute('lightHead', 'vec4')
   m.positionNode = boundSegment(tailR.xyz, head.xyz, tailR.w)
   const vTail: N = varying(tailR), vHead: N = varying(head.xyz), vTint: N = varying(attribute('lightTint', 'vec4'))

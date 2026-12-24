@@ -87,6 +87,8 @@ export interface LaserHooks {
   centreOf?(playerId: number, alpha: number, out: THREE.Vector3): boolean
   /** Writes the vehicle's middle and turn as drawn this frame; false if it is not here. For the bloom at its hull. */
   poseOf?(playerId: number, alpha: number, at: THREE.Vector3, turn: THREE.Quaternion): boolean
+  /** Whether the camera is in that vehicle's own seat (Ride, or its scope). Not a distance: at speed the eye is metres behind the shot. */
+  seatedIn?(playerId: number): boolean
   /** Writes the foremost point of a vehicle's drawn body, in the world; false if it is not here. */
   noseOf?(playerId: number, out: THREE.Vector3): boolean
   /** The world's terrain, for impacts that look like what they struck (impact/ImpactFx.ts). */
@@ -107,6 +109,8 @@ interface Projectile {
   drawn: boolean
   /** Metres from the fired point to where the line of fire leaves the shooter's own hull (issue 825). */
   exit: number
+  /** That place in the shooter's own frame, for a shot seen from its seat: the vehicle drives on after it. */
+  hull?: THREE.Vector3
   /** Fired from the seat the camera is in: drawn slim and dim until it is well clear. */
   ride: boolean
   /** Big Red: fat, slow, no drop, no bounce, catches vehicles within its width. */
@@ -199,8 +203,8 @@ const RED_PLASMA = new THREE.Color(4.2, 0.42, 0.2)
 const THIN = 0.0042
 /** How far round a vehicle its own hull is looked for, metres. */
 const HULL_REACH = 9
-/** The camera this near the fired point is in the driver's seat (a frame's travel at speed allowed for). */
-const SEAT = 1.3
+/** A vehicle this far off a shot's line has turned away from it, metres: its hull no longer hides any of it. */
+const ASIDE = 3
 /** Offsets around the centre line Big Red checks for vehicles, as fractions of its radius. */
 /** The plasma's front ahead of the simulated shot, and its full length behind that front, metres. */
 const FRONT = LENGTH / 2
@@ -380,15 +384,20 @@ export class Lasers implements System {
       wetStart: 0,
     }
     if (under) p.tied = false
-    const body = age < FRESH ? this.hooks.bodyOf(shooter) : undefined
+    const shooterBody = this.hooks.bodyOf(shooter), body = age < FRESH ? shooterBody : undefined
+    // A shot learnt of late: the vehicle has moved on, but its shape has not. Measure from its cockpit now.
+    if (shooterBody && !body && !under) p.exit = this.hullExit(shooter, shooterBody, muzzleWorld(shooterBody, this.front), this.tmp.copy(vel).normalize())
     if (body) {
       const { x, y, z } = body.translation()
       p.launchPivot = new THREE.Vector3(x, y, z)
       const way = this.tmp.copy(vel).normalize()
       p.exit = under ? 0 : this.hullExit(shooter, body, p.origin, way)
     }
-    const camera = this.game.camera
-    p.ride = Boolean(camera) && p.origin.distanceToSquared(camera.position) < SEAT * SEAT
+    p.ride = this.hooks.seatedIn?.(shooter) ?? false
+    if (p.ride && body && !under) {
+      const t = body.translation(), r = body.rotation()
+      p.hull = p.origin.clone().addScaledVector(this.tmp.copy(vel).normalize(), p.exit).sub(this.hullAt.set(t.x, t.y, t.z)).applyQuaternion(this.hullTurn.set(r.x, r.y, r.z, r.w).invert())
+    }
     if (age < FRESH && under) {
       // Under water, only a small soft swell of the vehicle's light: no sparks, no flash.
       if (this.hooks.centreOf) this.addGlow(shooter, red, waterMuzzle.value)
@@ -434,6 +443,17 @@ export class Lasers implements System {
       if (along > 0 && nose.lengthSq() - along * along < 1.2 * 1.2) exit = Math.max(exit, along)
     }
     return Math.min(HULL_REACH, exit)
+  }
+
+  /**
+   * Metres along the shot's line to the hull it left, as drawn this frame. A fast vehicle drives on
+   * into the space its shot has just crossed, so from its own seat the plasma must start ahead of
+   * where the hull is now, or the driver's eye passes through the tail.
+   */
+  private hullNow(p: Projectile, dir: THREE.Vector3): number {
+    if (!p.hull || !this.hooks.poseOf?.(p.shooter, this.alpha, this.hullAt, this.hullTurn)) return p.exit
+    const to = this.look.copy(p.hull).applyQuaternion(this.hullTurn).add(this.hullAt).sub(p.origin), along = to.dot(dir)
+    return to.lengthSq() - along * along < ASIDE * ASIDE ? Math.max(p.exit, along) : p.exit
   }
 
   /**
@@ -607,7 +627,7 @@ export class Lasers implements System {
     let len = span, clear = span
     if (p.tied) {
       const out = Math.max(0, this.look.subVectors(front, p.origin).dot(dir))
-      clear = out - p.exit
+      clear = out - this.hullNow(p, dir)
       if (p.shown <= HOLD) p.reach = Math.max(p.reach, out)
       const allowed = Math.max(span, p.reach - RETRACT * Math.max(0, p.shown - HOLD))
       len = Math.min(allowed, clear)
@@ -641,7 +661,9 @@ export class Lasers implements System {
     const color = p.red ? RED_PLASMA : TAG_PLASMA
     this.plasma.bolt(p.tail, p.head, radius, color, strength, (p.id * 0.618) % 1, p.shown, NO_FLOOR)
     // Its light comes up as it leaves: a bolt that lit the ground beside you at full strength would
-    // be the same flash by another road. From your own seat it waits until the shot is well away.
+    // be the same flash by another road. From your own seat that is as good as no light in flight:
+    // `clear` stops at the bolt's own length once it lets go, so Tag's lights nothing and Thunder's
+    // about a sixth. What it hits is lit in full. The owner chose the look with this in it.
     const out = p.ride ? THREE.MathUtils.smoothstep(clear, 10, 34) : 0.3 + 0.7 * THREE.MathUtils.smoothstep(clear, 1, 10)
     this.plasma.lights.add(this.look.copy(p.head).addScaledVector(dir, -Math.min(len, 4)), p.head, p.red ? 15 : 7, color, (p.red ? 1.1 : 0.7) * out)
   }

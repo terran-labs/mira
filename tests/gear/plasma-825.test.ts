@@ -8,11 +8,15 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { FIXED_DT, RAPIER, createWorld, initPhysics } from '../../src/core/physics'
+import { params } from '../../shared/params'
+import { clearCockpit, setCockpit } from '../../src/gear/cockpit'
 import { Lasers } from '../../src/gear/Lasers'
 import type { PlasmaFx } from '../../src/gear/plasma/PlasmaFx'
 import { PlasmaLights } from '../../src/gear/plasma/PlasmaLights'
 import { PLASMA_CAPACITY, PlasmaVolumes } from '../../src/gear/plasma/PlasmaVolumes'
-import { clearOfEye } from '../../src/vehicles/zorb'
+import { softParticles } from '../../src/fx/softDepth'
+import { installKeepVelocity, keepVelocity } from '../../src/fx/post/keepVelocity'
+import { clearOfEye, morphLightSeen, zorbCloseRide } from '../../src/vehicles/zorb'
 import { validateShaderMesh } from '../lib/shaderScope'
 
 beforeAll(initPhysics)
@@ -62,6 +66,90 @@ describe('gear plasma (#825)', () => {
     }
   }
 
+  // The review of 8c4df162f: at speed the camera is metres behind a shot fired from its own seat,
+  // which was then taken for someone else's, and the flash was back; and the driver caught up with the tail.
+  for (const fps of [30, 60]) {
+    for (const speed of [0, 45, 110, 200]) {
+      for (const red of [false, true]) {
+        it(`knows a ${red ? 'Thunder' : 'Tag'} shot from its own seat at ${speed} m/s and ${fps} fps, and draws none of it in the cabin`, () => {
+          vi.stubGlobal('window', { performance })
+          vi.stubGlobal('document', { pointerLockElement: null })
+          const world = createWorld(0), game = bare(world), nose = 5
+          const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 1, 0).setGravityScale(0))
+          world.createCollider(RAPIER.ColliderDesc.cuboid(0.9, 0.7, 2), body)
+          world.step()
+          let was = 0, is = 0
+          const lasers = new Lasers(game, {
+            bodyOf: () => body, judgedId: () => null, isVehicleBody: () => false, onHit: () => {}, seatedIn: () => true,
+            centreOf: (_id, _alpha, out) => { out.set(0, 1, 0); return true },
+            poseOf: (_id, alpha, at, turn) => { at.set(0, 1, was + (is - was) * alpha); turn.identity(); return true },
+            noseOf: (_id, out) => { out.set(0, 1, is - nose); return true },
+          })
+          const { plasma, fx } = lasers as unknown as { plasma: PlasmaFx; fx: { muzzle(...a: unknown[]): void } }
+          const sparks = vi.spyOn(fx, 'muzzle')
+          const tails = plasma.volumes.mesh.geometry.getAttribute('plasmaTail') as THREE.InterleavedBufferAttribute
+          try {
+            let acc = 0, id = 0
+            for (let f = 0; f < fps; f++) {
+              acc += 1 / fps
+              while (acc >= FIXED_DT) {
+                acc -= FIXED_DT; was = is; is -= speed * FIXED_DT
+                body.setTranslation({ x: 0, y: 1, z: is }, true)
+                if (id < 4 && f % 5 === 0) lasers.spawn(1, { id: ++id, o: [0, 1, is], d: [0, 0, -1], boost: 0, t: 0, ...(red ? { k: 'red' as const } : {}) })
+                lasers.fixedUpdate(FIXED_DT)
+              }
+              const alpha = acc / FIXED_DT, bonnet = was + (is - was) * alpha - nose
+              lasers.update(1 / fps, alpha)
+              for (let i = 0; i < plasma.volumes.drawn; i++) expect(tails.getZ(i)).toBeLessThanOrEqual(bonnet + 1e-3)
+              game.camera.position.set(0, 1, was + (is - was) * alpha)
+            }
+            expect(id).toBe(4)
+            expect(sparks).not.toHaveBeenCalled()
+          } finally { lasers.dispose(); world.free() }
+        })
+      }
+    }
+  }
+
+  it('draws a shot learnt of late from the hull it left, not from its driver\'s eye', () => {
+    vi.stubGlobal('window', { performance })
+    vi.stubGlobal('document', { pointerLockElement: null })
+    const world = createWorld(0), game = bare(world)
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 1, 0).setGravityScale(0))
+    world.createCollider(RAPIER.ColliderDesc.cuboid(0.9, 0.7, 3), body)
+    world.step()
+    setCockpit(body.handle, (out) => out.set(0, 0, 0))
+    const lasers = new Lasers(game, { bodyOf: () => body, judgedId: () => null, isVehicleBody: () => false, onHit: () => {}, noseOf: (_id, out) => { out.set(0, 1, -4); return true } })
+    try {
+      lasers.spawn(1, { id: 1, o: [0, 1, 0], d: [0, 0, -1], boost: 0, t: 0 }, 0.3)
+      lasers.update(FIXED_DT, 1)
+      expect(-lasers.drawnSpan(1, 1)!.tail.z).toBeGreaterThanOrEqual(4 - 1e-3)
+    } finally { lasers.dispose(); clearCockpit(body.handle); world.free() }
+  })
+
+  it('leaves the lighting of an impact to its ground disc when soft particles are off', () => {
+    const lights = new PlasmaLights(bare()), was = softParticles.value
+    try {
+      expect(lights.active).toBe(true)
+      params.set(softParticles.def.id, 0)
+      expect(lights.active).toBe(false)
+    } finally { params.set(softParticles.def.id, was); lights.dispose() }
+  })
+
+  it('blends the velocity of a material that keeps it, and of no other', () => {
+    const own = new THREE.BlendMode(THREE.NoBlending), light = new THREE.MeshBasicNodeMaterial(), rock = new THREE.MeshBasicNodeMaterial()
+    keepVelocity(light)
+    for (const before of [undefined, own]) {
+      const pass = { has: (name: string) => name === 'velocity', blendModes: { velocity: before } as Record<string, THREE.BlendMode | undefined> }
+      const seen: unknown[] = []
+      const utils = { createRenderPipeline: () => { seen.push(pass.blendModes.velocity?.blending) } } as unknown as Parameters<typeof installKeepVelocity>[0]
+      installKeepVelocity(utils); installKeepVelocity(utils)
+      for (const material of [rock, light, rock]) utils.createRenderPipeline({ material, context: { mrt: pass } }, null)
+      expect(seen).toEqual([before?.blending, THREE.MaterialBlending, before?.blending])
+      expect(pass.blendModes.velocity).toBe(before)
+    }
+  })
+
   it('builds its shaders', () => {
     const game = bare()
     const volumes = new PlasmaVolumes(game), lights = new PlasmaLights(game)
@@ -85,6 +173,15 @@ describe('gear plasma (#825)', () => {
     // A close is held down from inside, and unchanged for anyone watching from outside.
     expect(seen(3, 0.8, 0.35)).toBeCloseTo(0.35, 6)
     expect(seen(3, 12, 0.35)).toBe(1)
+    const vehicle = new THREE.Object3D()
+    shell.userData.zorbShield = { closing: true, seatRise: 0.5, owner: vehicle }
+    camera.position.set(0, 12, 0); camera.updateMatrixWorld()
+    expect(morphLightSeen(shell, camera)).toBe(1)
+    // The driver's own eye keeps the slower rise once the shrinking shell has passed it.
+    camera.userData.seat = vehicle
+    expect(morphLightSeen(shell, camera)).toBe(0.5)
+    camera.position.set(0, 0.8, 0); camera.updateMatrixWorld()
+    expect(morphLightSeen(shell, camera)).toBeCloseTo(0.5 * zorbCloseRide.value, 6)
   })
 
   it('drops a volume with a bad number and never overruns its pool', () => {

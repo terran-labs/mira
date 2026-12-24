@@ -1323,6 +1323,10 @@ export interface ShieldData {
   morphLight?: number
   /** Closing now: from inside, its light is held to `zorb.closeRide`. */
   closing?: boolean
+  /** Share of its light that has come up for the driver so far: a close rises more slowly from the seat. */
+  seatRise?: number
+  /** The vehicle it is round, to tell the driver's own eye from anyone else's. */
+  owner?: THREE.Object3D | null
   /** Its look, a `zorb.morph` value 1 to 3, and `zorb.morphDetail`. */
   morphStyle?: number
   morphDetail?: number
@@ -1365,7 +1369,7 @@ const MORPH_PETALS = 6
 const PETAL_LAG = 0.3
 /** Seconds the morph's light takes to fade to about a third once the shell is whole. */
 const MORPH_AFTERGLOW = 0.16
-/** Closing, the morph's light climbs at this rate, per second. */
+/** Closing, the morph's light climbs at this rate from inside, per second; from outside at 40, as it opens. */
 const MORPH_CLOSE_RISE = 12
 /** The plasma shield stays dark until the morph has unfolded this much, then comes up at MORPH_SHIELD_RISE per second. */
 const MORPH_SHIELD_HOLD = 0.6
@@ -1387,13 +1391,18 @@ const _eye = new THREE.Vector3(), _centre = new THREE.Vector3()
  * The unfolding shell sweeps past the driver's own eye as the ball opens and closes. Share of its
  * light to draw, 0 to 1: none as it passes the camera, all of it from 1.6 m off. A closing shell
  * lights every cell round the driver at once, so from inside it is held to `inside` of that (#825).
- * A camera well outside the ball always gets 1.
+ * A camera well outside the ball gets 1, or `outside` when it is the driver's own, passed by the shell.
  */
-export function clearOfEye(object: THREE.Object3D | null | undefined, camera: THREE.Camera | null | undefined, inside = 1): number {
+export function clearOfEye(object: THREE.Object3D | null | undefined, camera: THREE.Camera | null | undefined, inside = 1, outside = 1): number {
   if (!object || !camera) return 1
   const radius = Math.hypot(object.matrixWorld.elements[0], object.matrixWorld.elements[1], object.matrixWorld.elements[2])
   const gap = _eye.setFromMatrixPosition(camera.matrixWorld).distanceTo(_centre.setFromMatrixPosition(object.matrixWorld)) - radius
-  return Number.isFinite(gap) ? THREE.MathUtils.smoothstep(Math.abs(gap), 0.1, 1.6) * (gap < 0 ? inside : 1) : 1
+  return Number.isFinite(gap) ? THREE.MathUtils.smoothstep(Math.abs(gap), 0.1, 1.6) * (gap < 0 ? inside : outside) : 1
+}
+/** How much of the morph's light this camera is shown: all of it, but for the driver as the ball closes. */
+export function morphLightSeen(object: THREE.Object3D | null | undefined, camera: THREE.Camera | null | undefined): number {
+  const d = shieldData(object), rise = d?.seatRise ?? 1
+  return clearOfEye(object, camera, d?.closing ? zorbCloseRide.value * rise : 1, d?.owner && camera?.userData.seat === d.owner ? rise : 1)
 }
 
 /**
@@ -1425,7 +1434,7 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
   const tetherDir = uniform(new THREE.Vector3(0, 1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.tetherDir)
   const isCheap = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.cheap ?? 0)
   const fold = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.fold ?? 0)
-  const light = uniform(0).onObjectUpdate(({ object, camera }) => (shieldData(object)?.morphLight ?? 0) * clearOfEye(object, camera, shieldData(object)?.closing ? zorbCloseRide.value : 1))
+  const light = uniform(0).onObjectUpdate(({ object, camera }) => (shieldData(object)?.morphLight ?? 0) * morphLightSeen(object, camera))
   const style = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphStyle ?? 1)
   const detail = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphDetail ?? 1)
   // Shared per-vertex noise varying on the 64x32 unit sphere:
@@ -1848,6 +1857,10 @@ export class ZorbShield implements ShieldData {
   /** The fast morph being drawn, its time fraction at this frame, and the fold it started from. */
   private morphDir: -1 | 0 | 1 = 0
   get closing(): boolean { return this.morphDir < 0 }
+  /** The same envelope as the driver sees it: slower to come up on a close. */
+  private seatLight = 0
+  get seatRise(): number { return this.light > 1e-6 ? Math.min(1, this.seatLight / this.light) : 1 }
+  get owner(): THREE.Object3D | null { return this.lastCurveOwner }
   private morphStartRadius = 0
   private morphS = 0
   private foldFrom = 0
@@ -1945,8 +1958,9 @@ export class ZorbShield implements ShieldData {
       const s4 = this.morphS * this.morphS * this.morphS * this.morphS
       const flash = Math.max(0, zorbLockFlash.value)
       const target = this.springy && ball.morphDir > 0 ? LOCK_LIGHT_START + (1 - LOCK_LIGHT_START + flash) * s4 : 1
-      // Closing starts from a dark lattice all round the driver, so it comes up over several frames, not in one (#825).
-      this.light += (target - this.light) * Math.min(1, dt * (ball.morphDir > 0 ? 40 : MORPH_CLOSE_RISE))
+      this.light += (target - this.light) * Math.min(1, dt * 40)
+      // Closing starts from a dark lattice all round the driver, so from the seat it comes up over several frames, not in one (#825).
+      this.seatLight += (target - this.seatLight) * Math.min(1, dt * (ball.morphDir > 0 ? 40 : MORPH_CLOSE_RISE))
       radius = ball.morphRadius(this.morphS)
     } else {
       // The springy field locks: the shield flares and the shell springs a little past its size
@@ -1966,6 +1980,7 @@ export class ZorbShield implements ShieldData {
       } else {
         this.light = 0
       }
+      this.seatLight = this.light
     }
     // Opening fast, the plasma waits for the morph to cover most of the ball, then comes up
     // under its afterglow; closing fast, it clears in a fraction of the morph's time.
@@ -2045,6 +2060,7 @@ export class ZorbShield implements ShieldData {
     this.morphStyle = 1
     this.morphDetail = 1
     this.light = 0
+    this.seatLight = 0
     this.morphDir = 0
     this.morphStartRadius = 0
     this.morphS = 0

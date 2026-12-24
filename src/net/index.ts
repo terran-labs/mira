@@ -610,6 +610,7 @@ export class NetClient implements System {
         v.drawnCentre(alpha, at); v.drawnQuaternion(alpha, turn)
         return true
       },
+      seatedIn: (id) => { const seat = game.camera.userData.seat; return Boolean(seat) && seat === this.vehicleOf(id)?.object },
       noseOf: (id, out) => {
         const v = this.vehicleOf(id)
         if (!v) return false
