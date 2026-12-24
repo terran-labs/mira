@@ -118,6 +118,7 @@ for (const mode of ['beta', 'staging']) {
         const script = [
           'fail() { echo "$*" >&2; exit 1; }; cleanup() { :; }; STUB="$MIRA_RELEASE_STUB"',
           section(release, 'staging_build_id() {', 'PREV_CURRENT='),
+          section(release, 'machine() {', '\n\n'),
           section(release, 'DEPLOYED=""\nSTAGING_DEPLOYED=', '# Wait for an HTTP server'),
           section(release, '  # --- Staging ----', '  if [ -n "$PROMOTE" ] || [ -n "${MIRA_DIRECT_RELEASE:-}" ]; then'),
           'exit 99',

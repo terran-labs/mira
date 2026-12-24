@@ -401,8 +401,8 @@ def hold_phase():
 
     The hold file names the release's PID on its first line and, from tools/ship.sh and
     release.sh, its phase on the second: 'gate' while it waits for the load to fall before
-    starting, 'running' once release.sh runs, 'quiet' while it deploys and measures the live game
-    in a browser (set_phase). A hold without a phase (an older writer) is ''.
+    starting, 'running' while release.sh can share, 'quiet' while it runs a beta's unit suite, deploys
+    or measures the live game in a browser (set_phase). A hold without a phase (an older writer) is ''.
     It holds only while that process lives, so a crashed release cannot block anyone, and
     never once it is three hours old, so a dead PID recycled by some long-lived process cannot
     either. The release's own jobs set MIRA_HEAVY_RELEASE and are never held."""
@@ -542,8 +542,9 @@ def env_slots(name, default):
 #              waited over 20 minutes at load 16 to 27 while jobs kept starting);
 #   running  1: past the gate, one builder job beside it keeps work moving without taking the
 #              load near the release's own limits (the 17 November reason for sharing);
-#   quiet    0: the release is measuring the live game in a browser, and a capture beside it took
-#              the smoke test to 1.29 fps (#832). The fast lane keeps its running share: typechecks
+#   quiet    0: the release is running a beta's unit suite, where a 5 s test timed out at 60 s
+#              beside other jobs, or measuring the live game in a browser, and a capture beside it
+#              took the smoke test to 1.29 fps (#832). The fast lane keeps its running share: typechecks
 #              and named unit tests draw nothing, and builders are not paused during a deploy;
 #   ''       0: a hold without a phase, from a wrapper that does not say, is a full hold.
 # A job already running is never stopped; only new ones wait.
