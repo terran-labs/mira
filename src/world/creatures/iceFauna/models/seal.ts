@@ -2,10 +2,14 @@ import { Group, Vector3, MathUtils } from 'three/webgpu'
 import { Sculpt, joint, sides, color, mix, smooth, type Paint } from '../../worldFauna/sculpt'
 import { section } from './spine'
 import { look, signed, unit } from './face'
-import type { IceBuilder, SealPose } from './types'
+import { SEAL_THROW, type IceBuilder, type SealPose } from './types'
 
 const slate = color(0x374655), grey = color(0x81909d), silver = color(0xe5e0d4)
 const colorLip = color(0x693f4a), velvet = color(0x273541)
+
+// The hitch, in radians at full `hump`: how far the chest tips down to plant, how far it lifts as
+// it is thrown forward, and how far the hindquarters are drawn down under the humped back.
+const HUMP_PLANT = .3, HUMP_REACH = .08, HUMP_GATHER = .65
 
 function dapple(offset: number, lift = 0): Paint {
   return p => {
@@ -40,6 +44,28 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
     [.66,.07,.255,.268],[.795,.07,.21,.212],[.917,.07,.228,.23],
     [1.002,.07,.187,.201],[1.073,.061,.129,.169],[1.139,.052,.086,.123],[1.193,.062,.044,.061],
   ]
+  // The underside of each ring in the side view, by the part that carries it, relative to that
+  // part's joint. With the joints' pitches these give the lowest point of the animal.
+  const under = (first: number, last: number, x: number, y: number) =>
+    profile.slice(first,last+1).map(([px,py,h]) => [px-x,py-y,h])
+  const keel = { hips: under(0,6,-.44,0), chest: under(6,12,0,0), head: under(12,17,.795,.07) }
+  /** Height of the lowest point of chest, hindquarters and head, from the chest joint, for the three pitches. */
+  function lowest(chestPitch: number, hipPitch: number, headPitch: number) {
+    const sc = Math.sin(chestPitch), cc = Math.cos(chestPitch)
+    let low = Infinity
+    const take = (rings: number[][], pitch: number, jx: number, jy: number) => {
+      const s = Math.sin(pitch), c = Math.cos(pitch)
+      for (const [x,y,r] of rings) {
+        // A ring's lowest point is its centre less its radius times the cosine of its whole tilt.
+        const px = jx + x*c - y*s, py = jy + x*s + y*c
+        low = Math.min(low, px*sc + py*cc - r*Math.abs(Math.cos(chestPitch+pitch)))
+      }
+    }
+    take(keel.chest,0,0,0)
+    take(keel.hips,hipPitch,-.44,0)
+    take(keel.head,headPitch,.795,.07)
+    return low
+  }
   const trunk = new Sculpt(ctx,chest,'Silver dapple')
   trunk.loft(section(profile,6,12,0),dapple(0),skin)
   trunk.finish()
@@ -89,15 +115,31 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
     pose(p) {
       const beat = unit(p.stroke)*Math.sin(p.strokePhase)
       const arch = unit(p.arch), bend = signed(p.bend)
-      chest.rotation.z = .18*arch
-      hips.rotation.set(0,.45*bend+.23*beat,-.67*arch)
-      look(head,eyes,p,.59,.32*arch)
+      // One hump, front to back: the chest tips down and plants; the hindquarters are drawn
+      // down and under while it holds; then the chest lifts and is thrown forward over them and
+      // everything lies flat again. Each part is zero at both ends of the turn.
+      const hump = unit(p.hump), u = ((p.humpPhase/(2*Math.PI))%1+1)%1
+      const plant = smooth(u,0,.3)*(1-smooth(u,SEAL_THROW[0],.7))
+      const reach = smooth(u,.5,.7)*(1-smooth(u,SEAL_THROW[1],1))
+      const gather = smooth(u,.15,SEAL_THROW[0])*(1-smooth(u,.75,1))
+      const down = hump*(HUMP_PLANT*plant-HUMP_REACH*reach), tuck = hump*HUMP_GATHER*gather
+      chest.rotation.z = .18*arch - down
+      hips.rotation.set(0,.45*bend+.23*beat,-.67*arch + tuck + down)
+      // The head stays about level while the chest tips under it.
+      look(head,eyes,p,.59,.32*arch + .85*down)
+      // Stand on whatever is lowest. A hump turns the chest and the hindquarters about joints on
+      // the animal's centre line, which without this would bury one end or float the whole seal;
+      // the lounging poses are left exactly where they were.
+      chest.position.y = hump
+        ? lowest(.18*arch,-.67*arch,head.rotation.z-.85*down) - lowest(chest.rotation.z,hips.rotation.z,head.rotation.z)
+        : 0
       jaw.rotation.z = -.54*unit(p.yawn)
       for (const {s,fore,hind} of fins) {
         const lift = unit(s < 0 ? p.foreL : p.foreR)
         const wave = MathUtils.smoothstep(lift,.3,1)*Math.sin(p.scratch)
         fore.rotation.set(-s*(.53*lift+.15*wave),s*(.97*lift+.17*wave),-.6*lift)
-        hind.rotation.set(.26*s*beat,.45*beat+.13*bend,-.27*arch)
+        // Drawn under, the hind flippers trail flat on the ice together.
+        hind.rotation.set(.26*s*beat,.45*beat+.13*bend,-.27*arch-.8*tuck)
       }
     },
   } }
