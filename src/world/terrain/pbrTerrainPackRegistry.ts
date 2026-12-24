@@ -159,13 +159,13 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
   },
   mars: {
     id: 'mars',
-    layers: ['weathered-rock-face', 'red-gravel', 'dried-mud', 'pebbled-dust'],
+    layers: ['weathered-rock-face', 'broken-scree', 'dried-mud', 'pebbled-dust'],
     world: { look: 9 },
     ground: {
       kind: 'layered',
       look: {
-        // Rust rock and gravel, a dried shore and pebbled dust.
-        mean: [[0.406, 0.344, 0.276], [0.081, 0.051, 0.032], [0.642, 0.411, 0.229], [0.133, 0.046, 0.024]],
+        // Rust rock and scree, a dried shore and pebbled dust.
+        mean: [[0.406, 0.344, 0.276], [0.201, 0.176, 0.138], [0.642, 0.411, 0.229], [0.133, 0.046, 0.024]],
         colour: [[0.2, 0.085, 0.04], [0.16, 0.07, 0.035], [0.2, 0.09, 0.045], [0.36, 0.13, 0.045]],
         // The generated strata, craters and wind ripples stay: the photographs are the grain on them.
         share: [0, 0.2, 0.2, 0],
@@ -184,13 +184,13 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
   },
   volcanic: {
     id: 'volcanic',
-    layers: ['pitted-basalt', 'scoria', 'crusted-rock', 'ash-crust'],
+    layers: ['weathered-basalt', 'broken-scree', 'crusted-rock', 'ash-crust'],
     world: { look: 0 },
     ground: {
       kind: 'layered',
       look: {
-        // Basalt, scoria, a scorched shore and rust ash.
-        mean: [[0.178, 0.094, 0.055], [0.081, 0.051, 0.032], [0.282, 0.212, 0.134], [0.389, 0.312, 0.164]],
+        // Basalt, scree, a scorched shore and rust ash.
+        mean: [[0.406, 0.344, 0.276], [0.201, 0.176, 0.138], [0.282, 0.212, 0.134], [0.389, 0.312, 0.164]],
         colour: [[0.07, 0.035, 0.024], [0.075, 0.035, 0.022], [0.045, 0.03, 0.025], [0.26, 0.06, 0.02]],
         // The generated ash, paving stones and beds stay: the photographs are the grain on them.
         share: [0, 0.2, 0.2, 0],
