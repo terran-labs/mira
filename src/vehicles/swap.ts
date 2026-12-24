@@ -25,7 +25,7 @@ import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
 import { canTransfer, OmegaTransfer } from './rey/omegaTransfer'
 import { seabedFloor } from './effects/Materialize'
-import { settled, unseenBodiesPending, unseenBodiesSettled } from './unseenBody'
+import { unseenBodiesPending, unseenBodiesSettled } from './unseenBody'
 
 export { seabedFloor }
 
@@ -309,7 +309,10 @@ export function createVehicleSwapper(
       const cfg = resolveVehicleConfig(canonicalVehicleKind(kind), config)
       const vehicle = ensureParkedVehicle(kind, cfg)
       if (!vehicle || vehicle === slot.current || !vehicle.mountsUnseen || vehicle.bodyReady || bodyWaited.has(vehicle)) return null
-      return settled(vehicle.waitForCoveredBody()).then(() => { bodyWaited.add(vehicle) })
+      // No time limit here, unlike an arrival: the player keeps the truck they have until the new
+      // one is whole. A failed load settles at once and the switch goes ahead with the stand-in.
+      const done = () => { bodyWaited.add(vehicle) }
+      return vehicle.waitForCoveredBody().then(done, done)
     },
     swap(kind, config = 0, pose, presentation) {
       if (disposed) throw new Error('Vehicle swapper disposed')
