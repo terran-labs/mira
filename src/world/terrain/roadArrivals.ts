@@ -93,6 +93,19 @@ export interface RoadSummit {
   /** A bench: the height of the cut face behind it and the depth of fill at its outer edge, metres. */
   face?: number
   fill?: number
+  /**
+   * A lay-by: how high the ground stands over the place at the hill side edge of the road's flat,
+   * metres. That wall is the climb's own cutting, not the place's, and is not held to the cut
+   * limit; it is recorded because a driver arriving sees it all the same.
+   */
+  wall?: number
+  /**
+   * A bench or lay-by: the step left where its grading runs out, metres, on the fill side and the
+   * cut side. On ground steeper than a bank or a face lies, the bank or face never meets the
+   * mountain, and the grading stops at its reach with this much between it and the ground beyond.
+   */
+  stepFill?: number
+  stepCut?: number
   /** The cut and fill it takes to level, metres: highest less lowest natural ground under the disc. */
   relief: number
   /** The widest unbroken share of the circumference from which the ground falls away, 0 to 1. */
@@ -220,11 +233,15 @@ const SUMMIT_BEARINGS = 24
  * lower than a bank falling at BENCH_BANK from it: ground already between the two is left alone,
  * so the faces run out into the mountain where they meet it and nothing is cut to a slot.
  */
+/** How far beyond its verge a bench's faces and banks are graded, metres (a cell more in practice). */
+function benchRunOut(): number {
+  return Math.max(BENCH_FACE / BENCH_BATTER, BENCH_FILL / (BENCH_BANK - 0.6))
+}
 function gradeBench(data: TerrainData, t: RoadTurnout): void {
   const { heights, roadDist, resolution: n, cell: c } = data
   const half = data.size / 2
   const verge = t.radius + BENCH_VERGE
-  const reach = verge + Math.max(BENCH_FACE / BENCH_BATTER, BENCH_FILL / (BENCH_BANK - 0.6)) + c
+  const reach = verge + benchRunOut() + c
   const i0 = Math.max(0, Math.floor((t.x - reach + half) / c)), i1 = Math.min(n - 1, Math.ceil((t.x + reach + half) / c))
   const j0 = Math.max(0, Math.floor((t.z - reach + half) / c)), j1 = Math.min(n - 1, Math.ceil((t.z + reach + half) / c))
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
@@ -478,7 +495,7 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
   const after = (k: number, metres: number) => { let j = k; while (j < top && along[j] - along[k] < metres) j++; return j }
   /** Whether a disc and whatever is cut round it stay off the crater: never breach a lip. */
   const offLip = (x: number, z: number, footprint: number) => Math.sqrt(sq(x - v.x) + sq(z - v.z)) - footprint >= v.calderaRadius + 2
-  interface Bench { x: number; y: number; z: number; face: number; fill: number; view: number; lip: number; at: number; from: number; back: number; hairpin: boolean; layby?: boolean; why?: string }
+  interface Bench { x: number; y: number; z: number; face: number; fill: number; view: number; lip: number; at: number; from: number; back: number; hairpin: boolean; layby?: boolean; wall?: number; why?: string }
   const over = (c: Bench) => Math.max(0, c.fill - BENCH_FILL) + Math.max(0, c.face - BENCH_FACE) + (c.why === LIP ? 100 : 0) + (c.why === 'no view' || c.why === 'on the climb' ? 50 : 0)
   let least: Bench | null = null
   const tried: NonNullable<RoadSummit['tried']> = []
@@ -595,6 +612,9 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
     if (nx * (here.x - v.x) + nz * (here.z - v.z) < 0) { nx = -nx; nz = -nz }
     const x = here.x + nx * LAYBY_OFF, z = here.z + nz * LAYBY_OFF
     const full = radius + BENCH_VERGE
+    // The climb's own cutting beside the place: the ground at the hill side edge of its flat.
+    let wall = 0
+    for (let i = from; i <= k; i++) wall = Math.max(wall, heightAt(road[i].x - nx * ROAD_FLAT_HALF, road[i].z - nz * ROAD_FLAT_HALF) - level)
     let fill = 0, face = 0
     for (let ox = -full; ox <= full; ox += 2.8) for (let oz = -full; oz <= full; oz += 2.8) {
       if (ox * ox + oz * oz > full * full) continue
@@ -607,7 +627,7 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
       if (y - level > face) face = y - level
     }
     const spot: Bench = {
-      x, y: level, z, face, fill, view: readDisc(heightAt, x, z, radius, 1, level).view, at: k, from, back: along[top] - along[k], hairpin: false, layby: true,
+      x, y: level, z, face, fill, view: readDisc(heightAt, x, z, radius, 1, level).view, at: k, from, back: along[top] - along[k], hairpin: false, layby: true, wall,
       lip: Math.sqrt(sq(x - v.x) + sq(z - v.z)) - full - v.calderaRadius,
     }
     let clear = true
@@ -676,10 +696,27 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
   // A lay-by: the place on the road itself, from the landing down, its centre within SHOULDER_BACK.
   for (let k = top; !bench && k >= 2 && along[top] - along[k] <= SHOULDER_BACK - radius; k = before(k, 7)) bench = tryOn(k)
   const spot = (bench ?? least)!
+  // Where the grading of a place runs out: what stands between its bank or face and the ground
+  // beyond, read on 24 bearings a cell past the reach.
+  let stepFill = 0, stepCut = 0
+  if (bench) {
+    const out = benchRunOut() + data.cell, far = radius + BENCH_VERGE + out
+    const C15 = 0.9659258262890683, S15 = 0.25881904510252074
+    let bx = 1, bz = 0
+    for (let d = 0; d < SUMMIT_BEARINGS; d++) {
+      const y = heightAt(bench.x + bx * far, bench.z + bz * far)
+      stepFill = Math.max(stepFill, bench.y - out * BENCH_BANK - y)
+      stepCut = Math.max(stepCut, y - (bench.y + out * BENCH_BATTER))
+      const rx = bx * C15 - bz * S15
+      bz = bx * S15 + bz * C15
+      bx = rx
+    }
+  }
   data.roadSummit = {
     x: spot.x, y: spot.y, z: spot.z, radius, relief: spot.face + spot.fill, view: spot.view,
     where: !bench ? 'classic' : spot.layby ? 'layby' : spot.hairpin ? 'hairpin' : spot.at === top ? 'bench' : 'shoulder',
     cut: 0, face: spot.face, fill: spot.fill, back: spot.back, tried, ...(spot.why ? { refused: spot.why } : {}),
+    ...(spot.wall !== undefined ? { wall: spot.wall } : {}), ...(bench ? { stepFill, stepCut } : {}),
   }
   if (bench) {
     ;(data.roadTurnouts ??= []).push({ x: bench.x, y: bench.y, z: bench.z, radius, bench: true })
