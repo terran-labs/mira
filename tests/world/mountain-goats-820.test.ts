@@ -408,6 +408,29 @@ it('stand still at the edge of a drop for a vehicle that would clear them, whoev
   }
 })
 
+it('carried clear of one vehicle, are not carried over a drop for a second that would miss them, and come down beside one that parks', () => {
+  // A slope they can be held over and not set down on, with a cliff beyond it.
+  const { radius } = MOUNTAIN_GOAT, cliff = 3, height = (z: number) => z > cliff ? -20 : .8 * z
+  const drive = (second: boolean, parks: boolean) => {
+    const ride = newBubbleRide(), pose = newCreaturePose(4)
+    let furthest = 0, lifted = false
+    for (let k = 0; k < 30 / FRAME; k++) {
+      const t = k * FRAME, x = 9 * (t - 2), stop = parks && x > 0
+      Object.assign(pose, { x: 0, z: 0 })
+      const vehicles = [{ id: 7, x: stop ? 0 : x, y: 0, z: -.4, vx: stop ? 0 : 9, vz: 0, hull: 2 }]
+      if (second) vehicles.push({ id: 8, x: 9 * (t - 2.6), y: 0, z: .1, vx: 9, vz: 0, hull: 2 })
+      stepBubbleRide(ride, pose, { radius, scale: 1, ahead: 2.4, pace: 1, least: .5, field: true }, vehicles, FRAME, (a, b) => b - a, (_, dz) => height(dz))
+      lifted ||= ride.lift > 0
+      furthest = Math.max(furthest, ride.z)
+    }
+    return { furthest, lifted, lift: ride.lift }
+  }
+  const two = drive(true, false), parked = drive(false, true)
+  expect(two.lifted && parked.lifted, 'picked up at all').toBe(true)
+  expect(two.furthest, `metres out, with the drop at ${cliff}`).toBeLessThan(cliff)
+  expect(parked.lift, 'still in the air beside a parked vehicle').toBe(0)
+})
+
 it('on a ledge no wider than the vehicle go up the hill, and never set a hoof over the drop', () => {
   // The vehicle keeps to the middle of three metres of ledge, with rock above it and nothing below.
   const { radius } = MOUNTAIN_GOAT, edge = -1.5, height = (z: number) => z < edge ? -20 : z > 1.5 ? 1.2 * (z - 1.5) : 0

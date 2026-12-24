@@ -99,6 +99,8 @@ const FEEL = .35, EDGE = .65
 /** The same, on ground a bubble may set it down on, off its own place: a slope of .72, as for a bound (plan.ts). Set down across
  * anything steeper, its belly meets the rock. */
 const SETTLES = .5
+/** The longest it waits in the air for that, seconds: beside a vehicle that has parked, it comes down where it is. */
+const ALOFT = 10
 /** How far a hoof of unit scale may be left behind before its body waits for it to turn any further, metres. */
 const TRAIL = .16
 /** The furthest it is taken from its place, metres, where there is a choice. */
@@ -179,7 +181,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     let side = across && mine ? ride.side : near
     // It looks at the footing once, as it sets off. Looking again at every step, on broken ground, it would dither.
     if (across && !begun && poor(side)) {
-      // With nowhere to stand on either side, on a ledge no wider than the vehicle, it goes up the hill and not out over the drop.
+      // With nowhere to stand on either side, on a ledge no wider than the vehicle, it goes up the hill, poor as that is, and not out over the drop.
       const here = to(side), there = to(-side)
       if (!poor(-side) || rise(there.x, there.z) > rise(here.x, here.z) + .5) side = -side
     }
@@ -190,8 +192,8 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     // Carried only when that would leave it in the way of the vehicle itself: never just to make room for another goat.
     const slow = speed < CREEP, short = flank - side * beside - (slow ? BRUSH : SNUG), nowhere = poorFooting(tx, tz)
     late = goat.field && moving && short > 0 && ((!slow || time < LAST) && short > 1.1 * brisk * time || nowhere)
-    // One the vehicle would clear as it is stays where it stands sooner than step onto ground that will not hold it.
-    if (nowhere && short <= 0 && !ride.carried) { tx = ride.x; tz = ride.z }
+    // One the vehicle would clear as it is stays where it is, on its feet or in its bubble, sooner than go over ground that will not hold it.
+    if (nowhere && short <= 0) { tx = ride.x; tz = ride.z }
     top = slow ? GENTLY : OUT
     ride.id = v.id; ride.side = side; ride.hx = hx; ride.hz = hz
   }
@@ -204,7 +206,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   // on, there and back, and until it is down. Its own place it chose for itself.
   ride.idle = late ? 0 : ride.idle + dt
   const away = Math.hypot(ride.x, ride.z) > .3
-  ride.carried = late || (ride.carried && (ride.idle < HOLD || ride.y > floor(ride.x, ride.z) + .05 || (away && spread(ride.x, ride.z) > SETTLES)))
+  ride.carried = late || (ride.carried && (ride.idle < HOLD || ride.y > floor(ride.x, ride.z) + .05 || (away && ride.idle < ALOFT && spread(ride.x, ride.z) > SETTLES)))
     || (goat.field && away && poorFooting(ride.x, ride.z))
   const wasUp = ride.lift > 0, wasX = ride.x, wasZ = ride.z, gx = tx - wasX, gz = tz - wasZ, gap = Math.hypot(gx, gz)
   const reach = (!pushed ? BACK * goat.pace * Math.sqrt(goat.scale) : ride.carried ? Math.min(top, Math.max(pace, 1.5 * gap / Math.max(.12, soonest))) : going) * dt
