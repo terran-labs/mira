@@ -11,6 +11,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { createWorld, initPhysics } from '../../src/core/physics'
+import { archWorldSea, archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
+import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
 import type { ArchSite } from '../../src/world/arch/contract'
 import { worldArch } from '../../src/world/arch/params'
 import { LOBBY_ORBIT_HIDDEN, PLANETS } from '../../src/world/planetRecipes'
@@ -27,7 +29,7 @@ import { sharedTerrain } from './sharedTerrain'
 type Ground = Pick<ProceduralTerrain, 'worldArchSite'> & {
   data: TerrainData; prepared: Map<string, unknown>
   settleGround(): void; rebuildSteps(token: number): Generator<unknown>
-  reseatWorldArch(): void; regenerate(): void
+  reseatWorldArch(): void; regenerate(): void; offerWorldArch: ProceduralTerrain['offerWorldArch']
 }
 
 const previous = params.snapshot('world')
@@ -74,6 +76,42 @@ describe('world arch ground (#993)', () => {
     page.rebuildSteps(0).next()
     expect(page.prepared.size).toBe(0)
     expect(page.worldArchSite()).toEqual(first)
+
+    // And takes the place the far view's worker found, which is that same one: the far view's own
+    // steps to it, by the settings and the sea that world's recipe names.
+    const there = { recipe, seed }
+    const found = archSite(archGroundOf(asPlayed(fresh()), archWorldSea(there)), recipe, seed)
+    expect(found).toEqual(first)
+    page.offerWorldArch(recipe, seed, archWorldSettings(there), archWorldSea(there), found)
+    page.rebuildSteps(0).next()
+    expect(page.worldArchSite()).toBe(found)
+  }, 60_000)
+
+  /**
+   * The place found for a world as its recipe has it is not the place in a room whose host has moved
+   * the sea or the ground. Taken there, two players in one room would drive at two arches.
+   */
+  it('ice: a place found for the recipe is not taken in a room with another sea or another ground', () => {
+    const seed = canonicalSeed('ice'), there = { recipe: 'ice', seed }
+    applyPlanet('ice', seed, { source: 'preset', fresh: true })
+    params.set('world.spaceBases', 2, 'preset')
+    params.set(worldArch.def.id, true, 'preset')
+    snapSeaLevel()
+    let made = seed
+    const fresh = () => structuredClone(sharedTerrain(made, currentTerrainSettings(), { sealed: true }))
+    const page = ground(seed, fresh), wrong = { pose: { p: [1, 2, 3], n: [0, 0, 1], up: [0, 1, 0] }, groundY: 0, wet: false } as ArchSite
+    const taken = () => { page.rebuildSteps(0).next(); return page.worldArchSite() === wrong }
+    page.offerWorldArch('ice', seed, archWorldSettings(there), archWorldSea(there), wrong)
+    expect(taken()).toBe(true)
+
+    const level = worldLavaAltitude.value as number, frozen = params.get('world.seaFrozen')!.value
+    for (const [id, value, back] of [[worldLavaAltitude.def.id, level + 6, level], ['world.seaFrozen', !frozen, frozen], ['world.spaceBases', 1, 2]] as const) {
+      params.set(id, value, 'preset'); snapSeaLevel()
+      expect(taken(), id).toBe(false)
+      params.set(id, back, 'preset'); snapSeaLevel()
+    }
+    made = page.seed = seed + 1
+    expect(taken(), 'another seed').toBe(false)
   }, 60_000)
 
   /**

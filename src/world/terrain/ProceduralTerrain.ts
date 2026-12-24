@@ -2067,12 +2067,29 @@ export class ProceduralTerrain implements Terrain {
     return { level: worldLavaAltitude.value as number, frozen: seaFrozen() && (worldSeaKind.value as number) === 1 }
   }
 
+  /** The place an arch was found on a world ahead of its rebuild, under everything the search reads. */
+  private worldArchFound?: { key: string; site: ArchSite }
+  private static worldArchKey(recipe: string, seed: number, settings: TerrainSettings, sea: ArchSea): string {
+    return `${recipe}:${sea.level}:${sea.frozen}:${ProceduralTerrain.key(seed, settings)}`
+  }
+  /**
+   * Hand over the place the far view's worker found for the arch of a world about to be entered, so
+   * the rebuild need not search again in the step that swaps the ground (up to 0.2 s, on Ice). It is
+   * used only for that very world: with any other setting or sea the rebuild searches for itself.
+   */
+  offerWorldArch(recipe: string, seed: number, settings: TerrainSettings, sea: ArchSea, site: ArchSite): void {
+    this.worldArchFound = { key: ProceduralTerrain.worldArchKey(recipe, seed, settings, sea), site }
+  }
+
   /**
    * Where the arch belongs on this ground. A pure function of the generated ground, the recipe, the
    * seed and the room's sea setting, so every client finds the same site.
    */
   private findWorldArch(sea: ArchSea): ArchSite {
     const recipe = recipeIdForLook(Math.round(this.data.settings.look)) ?? 'volcanic'
+    const found = this.worldArchFound
+    // A trial of other cave openings changes the ground under the same settings.
+    if (found && !realHoleTrial() && found.key === ProceduralTerrain.worldArchKey(recipe, this.data.seed, this.data.settings, sea)) return found.site
     // Always from the forest as generated: a client that cleared its trees for the arch and one
     // that has not must score the same ground, or they could disagree after the sea moves.
     const data = this.worldArchTrees && this.worldArchTrees !== this.data.trees ? { ...this.data, trees: this.worldArchTrees } : this.data

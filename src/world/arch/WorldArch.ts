@@ -127,7 +127,6 @@ export class WorldArch implements System {
   private farSun: readonly [number, number, number] | null = null
   private farSunSite: ArchSite | null = null
   private sunLook = 0
-  private readonly farSites = new Map<string, ArchSite>()
   private readonly unsubscribe: (() => void)[] = []
   private disposed = false
 
@@ -188,20 +187,18 @@ export class WorldArch implements System {
     }
   }
 
-  /**
-   * Where the far world's arch truly stands, when it is known: the far view looks out from
-   * there. Without it the far view looks out from the site its own coarse copy of that world
-   * finds (FarView), which may be some metres off the true one.
-   */
-  setFarSite(destination: ArchDestination, site: ArchSite): void {
-    this.farSites.set(`${destination.recipe}:${destination.seed}`, site)
-    const shown = this.destination()
-    if (shown && shown.recipe === destination.recipe && shown.seed === destination.seed && !this.filling && !this.handingBack) this.showDestination()
-  }
-
   /** The far pose the picture is drawn from now (null until the far world is ready). The crossing records how far the true arrival is from it. */
   pictureSite(): PortalPose | null {
-    return this.view?.farSite?.pose ?? null
+    return this.farSite()?.pose ?? null
+  }
+
+  /**
+   * Where the far view's worker found the shown world's arch, by that world's own settings (null
+   * until it has). A world shown again before it is back has the view's stand-in, at the origin.
+   */
+  farSite(): ArchSite | null {
+    const site = this.view?.farSite ?? null
+    return site?.pose.p.some(v => v !== 0) ? site : null
   }
 
   /**
@@ -539,8 +536,8 @@ export class WorldArch implements System {
   /** Give the far view the world shown now. Cheap: it generates nothing until a player is near and looking. */
   private showDestination(): void {
     const destination = this.destination()
-    // No pose handed in: the far view looks out from the site its coarse copy of that world finds.
-    if (destination && this.view) this.view.setDestination(destination, this.farSites.get(`${destination.recipe}:${destination.seed}`) ?? null)
+    // No pose handed in: the far view looks out from the site its own copy of that world finds.
+    if (destination && this.view) this.view.setDestination(destination)
   }
 
   private poseMatrix(pose: PortalPose, out: THREE.Matrix4): THREE.Matrix4 {
@@ -570,6 +567,5 @@ export class WorldArch implements System {
     this.material?.material.dispose()
     this.material = null
     this.destinations = []
-    this.farSites.clear()
   }
 }
