@@ -10,7 +10,7 @@ commit and its files, runs the same nexus-capture.sh Nexus uses, sends the log a
 end with `returned`. Nexus is reached by the SSH alias `nexus` (NEXUS_SSH) that this Mac already has: no key,
 password or host key is added. Everything stays in the home folder: ~/mira, ~/mira-runner, ~/mira-nm, ~/mira-out.
 Whoever measures time on this Mac does `touch ~/mira-lent/timing` first and removes it afterwards: meanwhile nothing
-starts. If this script dies, Nexus takes its jobs back after ten minutes without a word. SIGTERM hands them back at once.
+starts. Nothing starts while the Mac runs on its battery either: somebody has it with them. If this script dies, Nexus takes its jobs back after ten minutes without a word. SIGTERM hands them back at once.
 """
 import json, os, re, shlex, shutil, signal, subprocess, sys, time
 from pathlib import Path
@@ -53,6 +53,14 @@ def idle(top):
     """The lower of the two looks, in percent. The first sample of top is since boot."""
     seen = [float(v) for v in re.findall(r'CPU usage:.*?([\d.]+)% idle', top.stdout.read())][1:]
     return min(seen) if seen else 0.0
+
+
+def on_battery():
+    """True while this Mac runs on its battery. A Mac that cannot say counts as plugged in."""
+    try:
+        return "'Battery Power'" in subprocess.run(['pmset', '-g', 'batt'], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def prepare(job):
@@ -150,9 +158,10 @@ def main(host, hours):
         if ending and not live and not unsent:
             break
         timing = (PLACE / 'timing').exists() and time.time() - (PLACE / 'timing').stat().st_mtime < TIMING_S
-        may = not ending and not timing and len(live) < len(IDLE) and time.time() > empty and not unsent
-        if timing or ending:
-            words = f"{len(live)} running, {'nothing starts beside a timing run' if timing else 'it takes no more'}"
+        battery = on_battery()
+        may = not ending and not timing and not battery and len(live) < len(IDLE) and time.time() > empty and not unsent
+        if ending or timing or battery:
+            words = f"{len(live)} running, {'it takes no more' if ending else 'nothing starts beside a timing run' if timing else 'nothing starts on battery power'}"
         if top is None and may:
             top = look()
         elif top is not None and top.poll() is not None:

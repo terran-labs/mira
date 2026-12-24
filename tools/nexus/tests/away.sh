@@ -10,7 +10,8 @@ unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT NEXUS_QUEUE_JOB
 export NEXUS_FAST_SLOTS=0 NEXUS_LOAD_FOR_TEST=5 NEXUS_SILENT_S=12 NEXUS_AWAY_LOOK_S=1 NEXUS_AWAY_EMPTY_S=1 PATH="$B:$PATH"
 printf '#!/bin/bash\nwhile [ "$1" = -o ]; do shift 2; done; shift\n[ ! -e "%s/cut" ] || exit 255\ncd "%s" && HOME="%s" exec bash -c "$*"\n' "$B" "$N" "$N" > "$B/ssh"
 printf '#!/bin/bash\nfor i in 1 2 3; do echo "CPU usage: 1.0%% user, 1.0%% sys, $(cat "%s/idle")%% idle"; done; sleep 0.3\n' "$B" > "$B/top"
-printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 %%s 1 1 1\\n" "$(cat "%s/cores")"\n' "$B" > "$B/iostat"; chmod +x "$B"/*
+printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 %%s 1 1 1\\n" "$(cat "%s/cores")"\n' "$B" > "$B/iostat"
+printf '#!/bin/bash\necho "Now drawing from \x27$(cat "%s/power")\x27"\n' "$B" > "$B/pmset"; echo 'AC Power' > "$B/power"; chmod +x "$B"/*
 mkdir -p "$N/mira-runner" "$N/mira-queue/waiting" "$N/scripts" "$M/mira-runner"; cp "$NEW" "$N/mira-runner/nexus-queue.py"
 # The stand-in capture proves it had the commit and the file, and writes a picture.
 cat > "$M/mira-runner/nexus-capture.sh" <<'SH'
@@ -34,7 +35,8 @@ echo 5 > "$B/cores"; echo 20 > "$B/idle"
 HOME="$N" python3 -I "$NEW" work --hours 0.05 --memory 40 > "$N/work.log" 2>&1 & W=$!
 HOME="$M" python3 -I "$HERE/nexus-away.py" m5 --hours 1 > "$M/away.log" 2>&1 & AWAY=$!
 sleep 4; Q list > "$N/list-busy.txt"; touch "$M/mira-lent/timing"; echo 95 > "$B/idle"; sleep 3; ls "$N/mira-queue/running" > "$N/running-busy.txt"
-echo 20 > "$B/idle"; rm "$M/mira-lent/timing"; Q away add 900 > /dev/null; sleep 1.5
+echo 'Battery Power' > "$B/power"; rm "$M/mira-lent/timing"; sleep 4; ls "$N/mira-queue/running" > "$N/running-battery.txt"; Q list > "$N/list-battery.txt"
+echo 20 > "$B/idle"; sleep 2; echo 'AC Power' > "$B/power"; Q away add 900 > /dev/null; sleep 1.5
 echo 45 > "$B/idle"; until_ '[ "$(has running "$A")" = 1 ]'; sleep 1.5; Q list > "$N/list-one.txt"; wc -l < "$M/started" > "$N/started-one.txt"
 # The other Mac gets busy and the cores here clear: the worker starts the rest and leaves 900-two for the other Mac.
 echo 20 > "$B/idle"; echo 90 > "$B/cores"; until_ '[ "$(has done "$O")" = 1 ]'; sleep 3; has waiting "$A2" > "$N/left.txt"
@@ -58,6 +60,7 @@ name = {j['name']: j for j in done.values()}
 away, work = read(m / 'away.log'), read(n / 'work.log')
 checks = {
     'nothing goes while the other Mac is busy or measures time, and list says why': read(n / 'running-busy.txt').strip() == '' and 'M5: 0 running, 20 percent idle, the next one starts at 40' in read(n / 'list-busy.txt'),
+    'nothing goes while the other Mac runs on its battery': read(n / 'running-battery.txt').strip() == '' and 'nothing starts on battery power' in read(n / 'list-battery.txt'),
     'an issue on the away list goes first, though another waits longer': name['905-other']['added'] < done[a]['added'] and '900-one started' in away and '905-other' not in away,
     'one capture at a time from 40 percent idle': read(n / 'started-one.txt').strip() == '1' and re.search(rf'running  {re.escape(a)} .*on the M5', read(n / 'list-one.txt')) is not None,
     'a second one beside it from 60 percent': t1 in read(n / 'running-two.txt') and t2 in read(n / 'running-two.txt'),
