@@ -95,6 +95,9 @@ describe('creatures-sky', () => {
   it('mounts the sky beside the valley animals on an Alpine world and nothing elsewhere', () => {
     const { terrain } = skyWorld(1, 1)
     expect(hasCast(terrain)).toBe(true)
-    expect(CAST.filter(family => family.matches(terrain)).map(family => family.id)).toEqual(['alpine-valley-fauna', 'alpine-sky'])
+    // Other families share an Alpine world, so name the two this test is about, not the whole list.
+    const mounted = CAST.filter(family => family.matches(terrain)).map(family => family.id)
+    expect(mounted).toContain('alpine-valley-fauna')
+    expect(mounted).toContain('alpine-sky')
   })
 })
