@@ -9,6 +9,10 @@
 # A job is stopped after MIRA_HEAVY_TIMEOUT_S seconds (default 1800; 0 for none): its own process
 # group only, with the slot freed and a line in heavy.log in the slot folder.
 #
+# A job that has used next to no processor time for MIRA_HEAVY_IDLE_S seconds (default 300), such as a
+# server nobody is asking anything, is called idle in status and in heavy.log. It is left alone, and
+# a release does not wait for it before it deploys.
+#
 # A fast lane (MIRA_HEAVY_FAST_SLOTS, default 2) handles browser-free typecheck and unit
 # runs (tsc, npm run typecheck, vitest with its test files named, npm run test:tools,
 # node --test, python3 *.test.py) without queuing behind the main browser/build slots
