@@ -34,7 +34,7 @@ import {
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { FLAT_CLOUD_MOON, SIERRA_CLOUD_FILL } from '../../fx/post/cloudLook'
 import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudSolarExcessTrans, sierraCloudEdgeRadiance } from '../../fx/post/sunGlare'
-import { createPaintedDeck, domePaintedDeck, paintedDeckBuilt, paintedDeckLook, setDomePaintedDeck } from './paintedDeck'
+import { createPaintedDeck, domePaintedDeck, paintedDeckBuilt, paintedDeckLook, paintedDeckShared, setDomePaintedDeck } from './paintedDeck'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
 import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
 import { cloudSpeed, skyIonoLayers, skyPaintedDeck, skyUnderwaterSun, skyViewLut } from './skyParams'
@@ -2418,8 +2418,11 @@ export class AlienSkyMesh extends Mesh {
         includeLegacyIceHalo,
         leanMilkyWay: leanMobile,
         // Not a latch: the selector is changed only behind the settings veil, where a rebuild is covered.
-        // SLOT(954, slice A): slice A's sharedWeather() joins these flags (bit 22) when the deck calls sharedTurn.
         paintedLook: paintedDeckLook(),
+        // The painted deck's churn on the room's clock or the page's (sharedTurn, weatherStateNodes.ts): another
+        // shader, so another key. It follows sharedWeather(), which moves only behind the settings veil, and these
+        // flags are read again every frame. It changes nothing the builder is handed: the deck reads it as it builds.
+        paintedShared: paintedDeckShared(),
       }
     }
     const skyFlagKey = (f: ReturnType<typeof wantSkyFlags>) =>
@@ -2438,6 +2441,7 @@ export class AlienSkyMesh extends Mesh {
       | (f.includeLegacyIceHalo ? (1 << 18) : 0)
       | (f.leanMilkyWay ? (1 << 19) : 0)
       | (f.paintedLook << 20)
+      | (f.paintedShared ? (1 << 22) : 0)
     const getSkyColorNode = (f: ReturnType<typeof wantSkyFlags>) => {
       const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)

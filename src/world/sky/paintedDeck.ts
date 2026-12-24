@@ -58,7 +58,8 @@ import {
 } from '../../fx/post/params'
 import { curveFactor } from '../curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted } from '../weather/haze'
-import { nightClouds } from '../weather/params'
+import { nightClouds, sharedWeather } from '../weather/params'
+import { sharedTurn, sharedTurnKey } from '../weather/weatherStateNodes'
 import { neutralWeatherTexture } from '../weather/weatherMap'
 import { skyPaintedDeck, skyPaintedDeckSoftness } from './skyParams'
 import { drawnSunHeight, placeLight, terminatorOn } from './terminatorNodes'
@@ -450,12 +451,15 @@ export function paintedDeckLook(): 0 | 1 | 2 | 3 {
   return Math.max(0, Math.min(3, Math.round(skyPaintedDeck.value))) as 0 | 1 | 2 | 3
 }
 /**
- * The post chain's build key fragment: empty at 0, so the shipped graph's key is unchanged.
- * SLOT(954, slice A): sharedTurn is a build-time choice too. When this deck calls it, add slice A's
- * sharedTurnKey() here, and sharedWeather() to the dome's build flags (AlienSkyMesh wantSkyFlags, bit 22).
- * Never key on weatherShared.value itself.
+ * The post chain's build key fragment: empty at 0, so the shipped graph's key is unchanged. The deck's churn
+ * is on the room's clock or the page's by how its graph was built (sharedTurn), so a painted graph's key says
+ * which, by slice A's sharedTurnKey(). Never by weatherShared.value itself, which moves before the veil is up.
  */
-export function paintedDeckKey(): string { const look = paintedDeckLook(); return look ? `|pd${look}` : '' }
+export function paintedDeckKey(): string { const look = paintedDeckLook(); return look ? `|pd${look}${sharedTurnKey()}` : '' }
+/** Whether painted graphs built now put the churn on the room's clock: the dome's build flag (bit 22). False at look 0, which calls no sharedTurn of the deck's. */
+export function paintedDeckShared(): boolean { return paintedDeckLook() > 0 && sharedWeather() }
+/** The look and the clock together as one number, for the post chain to compare a kept graph by. */
+export function paintedDeckBuildId(): number { return paintedDeckLook() + (paintedDeckShared() ? 4 : 0) }
 
 let domeDeck: PaintedDeck | null = null
 /** The sky's painted deck, for skyCloudField. One sky at a time, as the cloud shadows have one set of uniforms. */
@@ -535,7 +539,11 @@ export function createPaintedDeck(): PaintedDeck {
   const fromGround = live(() => Math.max(0, postCloudFromGround.value)), fromSpace = live(() => Math.max(0, postCloudFromSpace.value))
   const limbRing = live(() => clamp01(postCloudLimbRing.value))
   const softness = live(() => Math.max(0, Math.min(0.3, skyPaintedDeckSoftness.value)))
-  const evShape: N = time.mul(speed).mul(300 * 0.004)
+  // How far the billows have turned over. In a graph built with weather.shared on it is the room's turn, so two
+  // players in one room see the same churn; built with it off, sharedTurn hands back this very product of the
+  // page's own time and the shader is the one it was. The room's turn wraps every 250, and 250 x 0.004 is one
+  // whole tile of a shape noise that repeats up and down as well (cloudAtlas.ts), so the wrap shows nothing.
+  const evShape: N = sharedTurn(time.mul(speed).mul(300 * 0.004), 0.004)
   const OCTAVE_WEIGHTS = vec3(0.625, 0.25, 0.125)
 
   /** TODO(954, merge): slice A's weather node replaces this read. coverage, kind, moisture, lift at a place (fractions of the world tile). */
