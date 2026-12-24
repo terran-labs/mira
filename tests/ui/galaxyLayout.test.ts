@@ -1177,22 +1177,34 @@ describe('galaxy layout', () => {
     let now = 0
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 0.5))
     try {
-      const startSearch = (rig: ReturnType<typeof followRig>) => {
+      // A search can be cancelled only while it is in flight, so the tap is one whose choice takes
+      // more than a frame: the recorded one first, then other worlds, moments and headings of the
+      // live list. The rings are tuned (#1073): at one recorded moment the first pose tried may
+      // already be clear, and the choice is then made within the frame it begins in.
+      const taps = [tropicTap, ...followBodies().flatMap(body => [0, 1, 2, 3, 4, 5].flatMap(k => [0, 1, 2, 3].map(h => (
+        { ...tropicTap, id: body.id, clock: tropicTap.clock + k * LOBBY_ORBIT_PERIOD / 6, yaw: tropicTap.yaw + h * Math.PI / 2 }))))]
+      const begin = (tap: typeof tropicTap) => {
+        const rig = followRig(tap)
         rig.g['pointers'].clear()
-        for (let i = 0; i < 600 && !rig.g['followSearch']; i++) rig.frame(1000 / 60)
+        for (let i = 0; i < 600 && !rig.g['followSearch'] && rig.g['followPending']; i++) rig.frame(1000 / 60)
+        return rig
+      }
+      const flightTap = taps.find(tap => begin(tap).g['followSearch'])
+      if (!flightTap) throw new Error('no tap of the live list leaves a heading search in flight after a frame')
+      const startSearch = (rig: ReturnType<typeof followRig>) => {
         expect(rig.g['followSearch'], 'the search has begun').not.toBeNull()
         expect(rig.g['followPending'], 'the choice is still under way').toBe(true)
         expect(rig.g['followChoice'], 'no choice yet').toBeNull()
       }
       // A jump of the orbit clock (a held clock let go, a long hidden tab) inside one frame.
-      const jumped = followRig(tropicTap)
+      const jumped = begin(flightTap)
       startSearch(jumped)
       jumped.g['orbitClock'] += 30
       for (let i = 0; i < 600; i++) jumped.frame(1000 / 60)
       expect(jumped.g['followPending']).toBe(false)
       expect(jumped.g['followChoice']).toBeNull()
       // The player's own control: no choice after it, however long the card stays open.
-      const manual = followRig(tropicTap)
+      const manual = begin(flightTap)
       startSearch(manual)
       manual.g['cancelFollowSearch']()
       for (let i = 0; i < 600; i++) manual.frame(1000 / 60)
