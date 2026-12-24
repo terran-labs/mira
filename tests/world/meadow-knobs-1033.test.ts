@@ -25,9 +25,9 @@ import type { TerrainOutcropping } from '../../src/world/terrain/TerrainOutcropp
 const SEED = 853714
 /**
  * Every piece's place, size and solidity on this seed before #1033 (release/beta-3533, 335246f37),
- * as printed there by the same digest. Measured, not typed: see the pull request.
+ * as printed there by the same digest on 24 December 2026 and matched on this branch.
  */
-const BASE_DIGEST: string | null = null
+const BASE_DIGEST = '115:31b81e62'
 
 const digest = (pieces: readonly TerrainOutcropping[]): string => {
   let h = 0x811c9dc5
@@ -59,8 +59,7 @@ afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 describe('Meadow outcrops (#1033)', () => {
   it('leaves every outcrop of an older world where it was', () => {
     expect(old.some(p => p.variant)).toBe(false)
-    console.log(`meadow-knobs-1033 digest seed ${SEED}: ${digest(old)}`)
-    if (BASE_DIGEST !== null) expect(digest(old)).toBe(BASE_DIGEST)
+    expect(digest(old)).toBe(BASE_DIGEST)
     // A world saved before the setting existed carries no value for it.
     const unset = new HeightSampler({ ...data, settings: { ...data.settings, meadowKnobs: undefined } })
     expect(composeBands(unset, plantAlpineOutcroppings(unset.data, unset)).map(place)).toEqual(old.map(place))

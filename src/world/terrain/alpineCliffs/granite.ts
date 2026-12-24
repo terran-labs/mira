@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import {
   attribute, cameraViewMatrix, color, float, mix, normalFlat, normalView, normalWorldGeometry, positionLocal,
-  positionWorld, renderGroup, smoothstep, step, uniform, vec3, vec4,
+  positionWorld, renderGroup, select, smoothstep, uniform, vec3, vec4,
 } from 'three/tsl'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { terrainCavityAO } from '../../../../shared/previewParams'
@@ -36,8 +36,9 @@ export function createGranite(mobile: boolean): OutcropMaterialBundle {
   // outcrop (#1033), so a rock lower than a wall's lap is not shaded as ground all over.
   const dip = attribute('cliffDip', 'vec3')
   const lap = dip.z
-  // 1 on a meadow outcrop, 0 on a wall. Everything below that is new is multiplied by it.
-  const meadow = step(lap, float(9.5))
+  // True on a meadow outcrop. A wall takes the other side of each select below, which is the
+  // expression it had before #1033 with its constant 10, so no wall's look can move.
+  const meadow = lap.lessThan(9.5)
   const m = attribute('cliffMorph', 'vec4')
   material.positionNode = positionLocal.add(vec3(
     m.x.mul(delta.x).add(m.y.mul(delta.z)),
@@ -47,7 +48,7 @@ export function createGranite(mobile: boolean): OutcropMaterialBundle {
   const p = positionWorld.sub(vec3(offset.x, 0, offset.y)).toVar()
   const { sample, bake } = contactTable(p)
   const height = p.y.sub(sample.x)
-  const wall = smoothstep(0, lap, height).toVar()
+  const wall = select(meadow, smoothstep(0, lap, height), smoothstep(0, 10, height)).toVar()
   const ground = vec3(sample.y.negate(), 1, sample.z.negate()).normalize()
   const groundView = cameraViewMatrix.mul(vec4(ground, 0)).xyz
   const face = mix(normalView, normalFlat, 0.32).normalize()
@@ -57,13 +58,14 @@ export function createGranite(mobile: boolean): OutcropMaterialBundle {
   // A meadow outcrop has stood in the weather: greyer and darker than a fresh wall, lichen on its
   // back, and soil and turf lapping its foot along a broken edge. No wall takes any of it.
   const dress = (rock: GroundNode, f: { macro: GroundNode; fault: GroundNode; grain: GroundNode }): GroundNode => {
-    const weathered = mix(rock, rock.mul(vec3(0.6, 0.62, 0.65)), tone.mul(meadow))
-    const lichen = smoothstep(0.5, 0.88, up).mul(smoothstep(-0.25, 0.45, f.fault.add(f.macro.mul(0.6)))).mul(meadow)
+    const weathered = mix(rock, rock.mul(vec3(0.6, 0.62, 0.65)), tone)
+    const lichen = smoothstep(0.5, 0.88, up).mul(smoothstep(-0.25, 0.45, f.fault.add(f.macro.mul(0.6))))
     const aged = weathered.mul(float(1).sub(lichen.mul(0.3)))
     const edge = height.div(lap).add(f.fault.mul(0.38)).add(f.grain.mul(0.22))
-    const soil = float(1).sub(smoothstep(0.05, 0.95, edge)).mul(meadow)
+    const soil = float(1).sub(smoothstep(0.05, 0.95, edge))
     const turf = soil.mul(smoothstep(0.4, 0.8, up))
-    return mix(mix(aged, color(0x4a4032), soil.mul(0.85)), color(0x3b4729), turf.mul(0.65))
+    const dressed = mix(mix(aged, color(0x4a4032), soil.mul(0.85)), color(0x3b4729), turf.mul(0.65))
+    return select(meadow, dressed, rock)
   }
   const surface = graniteSurfaceNodes(shadeAt(positionWorld), up, n, summit, line, snowOn, mobile, float(1), mix(float(1), cavity, wall), dress)
   const cavityOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => Number(terrainCavityAO.value > 0.5))
