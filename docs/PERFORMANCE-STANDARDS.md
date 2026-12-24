@@ -386,6 +386,12 @@ Owner's decision, 4 December 2026: an object has a number of discrete levels of 
 the game switches between them per object by proximity and graphics level. Do not make one
 mesh and thin it by graphics level. Other vehicles use the detail distance in section 3.
 
+**Creatures (owner approved, 24 December 2026, `#1065`; not yet enforced by a test).** An ordinary
+creature has at most 12,000 triangles near on desktop and 5,000 near on a phone, 3,000 in the middle
+version and 1,300 far. Some animals in the game are over this today and come inside it when each is
+rebuilt. A creature the owner names as a hero may have up to 35,000 near, inside a scene budget
+(`#1012`).
+
 **Terrain rings.** In the beta clipmap, High-res distance controls the half-width of the
 central grid around the camera. Its displayed reach is the ring radius times the selected
 finest cell spacing. The grid snaps to the terrain physics lattice and blends into the next

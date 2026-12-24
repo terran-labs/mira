@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest'
 import { liftedPiece, type WirePiece } from '../../shared/buildState'
 import { BUILD_RAMP_TAN, STOREY, type BuildPiece } from '../../src/build/playerBase'
-import { MOVED, brushwork, reseated, reseatedToo, seatHeight, takeSeats } from '../../src/build/seating'
+import { MOVED, brushwork, carriedBy, reseated, reseatedToo, seatHeight, takeSeats } from '../../src/build/seating'
 
 type Ground = (x: number, z: number) => number
 let id = 0
@@ -63,6 +63,17 @@ describe('a base on ground that has moved', () => {
     expect(new Set(moved.slice(0, 6).map((p, i) => Math.round((p.y - base[i].y) * 100)))).toEqual(new Set([800]))
     // The ramp still meets the deck and its foot is still on the ground, which did not move there.
     expect([moved[6].y, moved[6].y2! - base[6].y2!]).toEqual([30, 8])
+  })
+
+  it('takes whoever is on it with it, and nobody it only passes over', () => {
+    // Six metres higher from the foot of the ramp eastward, so its foot stays and its head goes up.
+    const base = village(), ground: Ground = x => x > -60 ? 36 : 30
+    const moved = reseated(base, takeSeats(base, null, '', flat), ground), by = (x: number, y: number) => carriedBy({ x, y, z: 0 }, moved, 0)
+    expect(by(3, 31.2), 'on the pad').toBe(6)
+    expect(by(50, 30.25 + STOREY + 0.9), 'halfway over the bridge').toBe(6)
+    expect(by(50, 30.9), 'on the ground under the bridge').toBe(0)
+    expect(by(-41.25, 30 + STOREY / 2 + 1), 'halfway up the ramp').toBeCloseTo(3, 1)
+    expect(by(300, 31), 'nowhere near').toBe(0)
   })
 
   it('does not make a ramp too steep to drive to keep its foot down', () => {

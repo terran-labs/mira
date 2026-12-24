@@ -70,18 +70,23 @@ function planted(data: TerrainData): Named {
   }
 }
 
-/** One free spot of each kind the world has: inland, on a shore and on the deep sea bed. */
-function spots(d: TerrainData): Spot[] {
+/** Where to dig: free ground inland, on a shore and on the deep sea bed, then one thing of every kind the world has. */
+function spots(d: TerrainData, all: Named): Spot[] {
   const half = d.size / 2, n = d.resolution, held = structureHold(d), out: Spot[] = []
+  const near = (a: Spot, x: number, z: number, r: number) => Math.hypot(wrapDelta(x, a.x, d.size), wrapDelta(z, a.z, d.size)) < r
+  const free = (x: number, z: number) => holdAt(d, held, x, z) === 0 && !d.lava.pools.some(p => near(p, x, z, p.radius + 60))
   for (const [low, high] of [[4, 200], [-1.5, 1.5], [-60, -14]]) {
     search: for (let j = 9; j < n - 8; j += 5) for (let i = 9; i < n - 8; i += 5) {
       const x = -half + i * d.cell, z = -half + j * d.cell, y = d.heights[j * n + i]
-      if (y < low || y > high || d.roadDist[j * n + i] < 40 || holdAt(d, held, x, z) > 0) continue
-      if (d.lava.pools.some(p => Math.hypot(wrapDelta(x, p.x, d.size), wrapDelta(z, p.z, d.size)) < p.radius + 60)) continue
-      if (out.some(o => Math.hypot(wrapDelta(x, o.x, d.size), wrapDelta(z, o.z, d.size)) < 300)) continue
+      if (y < low || y > high || d.roadDist[j * n + i] < 40 || !free(x, z) || out.some(o => near(o, x, z, 300))) continue
       out.push({ x, z })
       break search
     }
+  }
+  // The first of each kind: losing it is what deals every later one afresh where one run of numbers places them all.
+  for (const list of Object.values(all)) {
+    const first = list.find(o => free(o.x, o.z))
+    if (first && !out.some(o => near(o, first.x, first.z, 30))) out.push({ x: first.x, z: first.z })
   }
   return out
 }
@@ -107,7 +112,7 @@ describe.each(PLANETS.map(p => p.id))('a stroke on %s', id => {
   it('moves nothing planted beyond its reach, and leaves nothing hanging over the hole', () => {
     const settings = settingsForRecipe(PLANETS.find(p => p.id === id)!)
     const world = (sculpt?: SculptStamp[]) => { const d = generateTerrain(11, settings, sculpt ? { sculpt, made: true } : {}); sealSeam(d); if (d.made) sealSeam(d.made); return d }
-    const plain = world(), before = planted(plain), at = spots(plain)
+    const plain = world(), before = planted(plain), at = spots(plain, before)
     expect(at.length, 'free ground to shape').toBeGreaterThan(0)
     const moved: string[] = [], hanging: string[] = [], sits = gaps(plain, before, () => true)
     for (const spot of at) {
@@ -130,5 +135,5 @@ describe.each(PLANETS.map(p => p.id))('a stroke on %s', id => {
     console.info(`${id}: ${Object.entries(before).filter(([, v]) => v.length).map(([k, v]) => `${k} ${v.length}`).join(', ')}`)
     expect(moved).toEqual([])
     expect(hanging).toEqual([])
-  }, 90_000)
+  }, 120_000)
 })

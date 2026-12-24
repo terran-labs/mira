@@ -1027,7 +1027,11 @@ export class NetClient implements System {
     this.onDisconnect(false)
     this.players.clear()
     this.unsentWorld.clear()
+    // A closing page writes its saved spot after this (core/resume.ts), and what it saves is only
+    // brought back for a host: who was host stays readable until then (lastKnownHost, #1071).
+    const host = resetMode ? 0 : this.game.host
     this.resetLocalMatchState(resetMode)
+    this.game.host = host
   }
 
   returnToWorld(spawn = false): void {

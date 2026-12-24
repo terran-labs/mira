@@ -43,7 +43,7 @@ import { pathsInPlay } from './build/pathStore'
 import { groundIsHeld } from './world/terrain/heldGround'
 import { pondRefusal, setSculptSource } from './world/terrain/sculpt'
 import { roomBuild } from './build/roomBuild'
-import { Vector3 } from 'three/webgpu'
+import { Quaternion, Vector3 } from 'three/webgpu'
 import { scatterKindsFor, setScatterKeepOutSource, setScatterSource, treeInsideKeepOut } from './world/terrain/scatter'
 import { hasGroundFlora } from './world/terrain/flora'
 import { currentTerrainSettings } from './world/terrain/settings'
@@ -158,6 +158,7 @@ async function main(): Promise<void> {
   let ufoVisitHold = false
   /** True while the player is in build mode (#542). Their vehicle is parked: idle cruising must not drive it off. */
   let isBuilding = () => false
+  let cameBackToBuild = (_at: { x: number; y: number; z: number }) => {}
   // A link's world, else this tab's resumed session, else a fresh random planet. Automated
   // browsers (navigator.webdriver: the smoke tests, frame profiles and shot tools) keep the
   // old fixed seed 1, so their measurements compare from run to run.
@@ -955,6 +956,7 @@ async function main(): Promise<void> {
       saved: sessionSnapshot, network: connection,
       canSave: () => shell.playing && !shell.transitioning,
       cameraMode: () => cameraBeforeBuild,
+      onRestored: at => cameBackToBuild(at),
       entrySearch: lobbyAddress.playURL().search,
     }), 'Session resume')
   }
@@ -1279,6 +1281,10 @@ async function main(): Promise<void> {
       const vehicle = slot.current
       vehicle.teleport(new Vector3(x, y + vehicle.restHeight(), z), headingOf(vehicle.body.rotation()))
     },
+    carryTo: y => {
+      const vehicle = slot.current, at = vehicle.body.translation(), turn = vehicle.body.rotation()
+      vehicle.snapPose(new Vector3(at.x, y, at.z), new Quaternion(turn.x, turn.y, turn.z, turn.w))
+    },
     others: otherVehicles,
     // This browser's own, or the copies of the host's.
     bots: () => [...bots.vehicles.map(vehicleAt), ...[...(sessionNetwork?.remotes.values() ?? [])].filter(r => r.info.bot || isBotId(r.info.id)).map(r => vehicleAt(r.vehicle))],
@@ -1313,6 +1319,7 @@ async function main(): Promise<void> {
   })
   shell.worldInUse = () => build.isActive
   isBuilding = () => build.isActive
+  cameBackToBuild = at => build.cameBack(at)
   // Lift me out (#542): offered while the ground a player shaped leaves no way to drive out (build/wayOut.ts).
   let groundChanges = 0
   let passage: ReturnType<NonNullable<typeof terrain.builtPassage>> = null
