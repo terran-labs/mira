@@ -56,6 +56,12 @@ export class RemotePlayer {
    */
   groundAt: ((x: number, z: number, y?: number) => number) | null = null
   /**
+   * Where the ice has taken a vehicle that stood still on a floating slab since room time `t`
+   * (#1019, Terrain.iceSince), or null when it stood on none. A paused player speaks once a second
+   * and the slab under them moves every step: without this they hop along behind it.
+   */
+  iceSince: ((p: [number, number, number], q: [number, number, number, number], t: number, height: number) => { p: [number, number, number]; q: [number, number, number, number] } | null) | null = null
+  /**
    * The least height above the ground this vehicle's own snapshots have shown, metres: its
    * ride height at its most compressed, learned from the sender, which is never underground.
    * It differs by vehicle (a buggy on its wheels, a hovercraft on its cushion, a zorb ball)
@@ -130,7 +136,10 @@ export class RemotePlayer {
 
     const body = this.vehicle.body
     const at = body.translation()
-    let px = s.p[0], py = s.p[1], pz = s.p[2]
+    let px = s.p[0], py = s.p[1], pz = s.p[2], q = s.q
+    const heard = s.paused && this.iceSince ? this.buffer.newest : undefined
+    const ride = heard?.paused ? this.iceSince!(heard.p, heard.q, heard.t, this.vehicle.restHeight()) : null
+    if (ride) { [px, py, pz] = ride.p; q = ride.q }
     let cx = at.x, cy = at.y, cz = at.z
     this.jumped = false
     if (this.wrapSize > 0) {
@@ -166,7 +175,7 @@ export class RemotePlayer {
     const snap = teleported || ex * ex + ey * ey + ez * ez > SNAP_DISTANCE_SQ
     if (snap) {
       scratchPos.x = px; scratchPos.y = py; scratchPos.z = pz
-      scratchRot.x = s.q[0]; scratchRot.y = s.q[1]; scratchRot.z = s.q[2]; scratchRot.w = s.q[3]
+      scratchRot.x = q[0]; scratchRot.y = q[1]; scratchRot.z = q[2]; scratchRot.w = q[3]
       this.snapTo(scratchPos, scratchRot)
       if (!this.physical) {
         body.setNextKinematicTranslation(scratchPos)
@@ -182,7 +191,7 @@ export class RemotePlayer {
 
     if (!this.physical) {
       scratchPos.x = px; scratchPos.y = py; scratchPos.z = pz
-      scratchRot.x = s.q[0]; scratchRot.y = s.q[1]; scratchRot.z = s.q[2]; scratchRot.w = s.q[3]
+      scratchRot.x = q[0]; scratchRot.y = q[1]; scratchRot.z = q[2]; scratchRot.w = q[3]
       body.setNextKinematicTranslation(scratchPos)
       body.setNextKinematicRotation(scratchRot)
       return
@@ -190,7 +199,7 @@ export class RemotePlayer {
     scratchPos.x = cx + ex * blend; scratchPos.y = cy + ey * blend; scratchPos.z = cz + ez * blend
     body.setTranslation(scratchPos, true)
     const r = body.rotation()
-    this.q.set(r.x, r.y, r.z, r.w).slerp(this.qt.set(s.q[0], s.q[1], s.q[2], s.q[3]), blend)
+    this.q.set(r.x, r.y, r.z, r.w).slerp(this.qt.set(q[0], q[1], q[2], q[3]), blend)
     body.setRotation(this.q, true)
     scratchVec.x = s.v[0]; scratchVec.y = s.v[1]; scratchVec.z = s.v[2]
     body.setLinvel(scratchVec, true)

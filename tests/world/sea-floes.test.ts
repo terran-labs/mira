@@ -8,7 +8,9 @@
  * finite; a slab drawn at one lean and collided at another.
  */
 import { describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
 import { FLOE_CLEAR, FLOE_FREEBOARD, FLOE_MAX_SPEED, MAX_FLOES, floePoseAt, floeSwellAt, planFloes, type FloePlan, type FloePose, type FloeSite } from '../../src/world/terrain/floes/plan'
+import { fromIce, isIcePlace, newIceFrame, toIce, type IcePose } from '../../src/world/terrain/floes/place'
 import { FLOE_SHAPES, floeArea, floeInside, floeOutline } from '../../src/world/terrain/floes/shape'
 import {
   FLOE_STATE, MAX_SLOPE, addFloeLoad, floeAtRest, floeMiddleY, floeRide, floeRotation, floeSprings, floeTopAt, newFloeLoad, clearFloeLoad, overFloe, stepFloe, type FloeTuning,
@@ -224,6 +226,27 @@ describe('the tilt', () => {
       floeRide(state, 0, floeSwellAt(p, 0, t, seaFloeSwell.def.max!, { x: 0, z: 0 }), ride)
       expect(Math.hypot(ride[1], ride[2])).toBeLessThanOrEqual(MAX_SLOPE + 1e-9)
     }
+  })
+
+  it('a pose taken off a slab and put back on it elsewhere keeps its spot, heading and speed over the ice, across the world\'s seam too', () => {
+    // The bugs: a player back from a pause facing the wrong way on the ice, flung at a drifting slab's speed, or a world away.
+    const lie = (x: number, y: number, z: number, yaw: number, leanBy: number, vx: number) => {
+      const f = newIceFrame()
+      f.p.set(x, y, z); f.pNext.set(x + vx * f.h, y, z)
+      f.q.setFromEuler(new THREE.Euler(leanBy, yaw, -leanBy)); f.qNext.copy(f.q)
+      return f
+    }
+    const from = lie(SIZE / 2 - 3, SEA, 40, 0.4, 0.1, 0.3), to = lie(-SIZE / 2 + 9, SEA + 1, 60, -1.1, -0.05, -0.2)
+    // Standing 10 m along +x of the slab's middle, over the seam, and still against the ice.
+    const pose: IcePose = { p: [-SIZE / 2 + 7, SEA + 1, 44], q: [0, 0, 0, 1], v: [0.3, 0, 0], w: [0, 0.2, 0] }
+    const place = toIce(from, SIZE, [1, 2], pose)
+    expect(Math.hypot(...place.p)).toBeCloseTo(Math.hypot(10, 1, 4), 6)
+    expect(Math.hypot(...place.v)).toBeLessThan(1e-6)
+    const there = fromIce(to, place), again = toIce(to, SIZE, [1, 2], there)
+    expect(there.v[0]).toBeCloseTo(-0.2, 6)
+    for (const key of ['p', 'q', 'v', 'w'] as const) for (let k = 0; k < place[key].length; k++) expect(again[key][k]).toBeCloseTo(place[key][k], 6)
+    expect(isIcePlace(JSON.parse(JSON.stringify(place)))).toBe(true)
+    for (const bad of [null, {}, { ...place, p: [0, null, 0] }, { ...place, q: [0, 0, 0, 0] }, { ...place, home: [1] }, { ...place, p: [1e9, 0, 0] }]) expect(isIcePlace(bad)).toBe(false)
   })
 
   it('the top is the freeboard above the sea when level', () => {

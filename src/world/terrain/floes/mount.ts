@@ -31,6 +31,8 @@ export interface FloeGameHooks {
   data(): TerrainData | null
   /** Every vehicle in the world, and whether this client runs its physics. */
   riders(): Iterable<FloeRider>
+  /** See FloeHooks.carried. */
+  carried?(vehicle: FloeRider['vehicle'], dx: number, dz: number): void
 }
 
 let active: Floes | null = null
@@ -135,6 +137,7 @@ export function mountFloes(game: Game, hooks: FloeGameHooks): System & { floes: 
     revision: refresh,
     roomTime: () => waterTime(),
     riders: () => hooks.riders(),
+    carried: (vehicle, dx, dz) => { hooks.carried?.(vehicle, dx, dz) },
     view: (out: THREE.Vector3) => out.copy(game.camera.position),
   }, game.world)
   active = floes

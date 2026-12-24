@@ -977,6 +977,27 @@ export abstract class Vehicle implements System {
     ;(this.object as THREE.Object3D<VehicleObjectEvents>).dispatchEvent({ type: 'tileshift', dx, dz })
   }
 
+  /**
+   * Move with the ground this vehicle rests on, which went on without it while its game stood still
+   * (an ice slab, #1019: Floes.ts `carry`). The drawn pose, the effects and cached world positions go
+   * along, so to the driver nothing has moved against the ice.
+   */
+  carryPose(p: readonly [number, number, number], q: readonly [number, number, number, number], v: readonly [number, number, number], w: readonly [number, number, number]): void {
+    if (![...p, ...q, ...v, ...w].every(Number.isFinite)) return
+    const from = this.body.translation(), was = this.body.rotation()
+    this.shiftBy(p[0] - from.x, p[2] - from.z)
+    const dy = p[1] - from.y
+    this.body.setTranslation({ x: p[0], y: p[1], z: p[2] }, true)
+    this.prevPos.y += dy; this.currPos.y += dy; this.object.position.y += dy
+    this.swapStillSteps = 0
+    const turn = tmpQuat.set(was.x, was.y, was.z, was.w).invert().premultiply(CARRY_QUAT.set(q[0], q[1], q[2], q[3]))
+    this.prevQuat.premultiply(turn); this.currQuat.premultiply(turn); this.object.quaternion.premultiply(turn)
+    this.body.setRotation(CARRY_QUAT, true)
+    this.body.setLinvel({ x: v[0], y: v[1], z: v[2] }, true)
+    this.body.setAngvel({ x: w[0], y: w[1], z: w[2] }, true)
+    this.zorb.syncVelocity(this.zorbVelocity.set(v[0], v[1], v[2]))
+  }
+
   /** Off only in tests, to show what happens without the guard. */
   static groundGuard = true
   /** Times the ground guard had to put this vehicle back on the surface. For tests and telemetry. */

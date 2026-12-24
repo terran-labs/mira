@@ -20,6 +20,9 @@ import { BoundsGuard } from '../../src/modes/Tag'
 import { BotBrain } from '../../src/bots/BotBrain'
 import { reseatPosition } from '../../src/core/worldEntry'
 import { harness } from './harness'
+import { RADIUS, SEA, TOP, driftingFloe, reach, scene } from './floe-scene'
+import { FIXED_DT } from '../../src/core/physics'
+import { emptyFloePlan, floePoseAt } from '../../src/world/terrain/floes/plan'
 import { jetLiquidFloat } from '../../shared/jetLiquidParams'
 import { seaLeadShelf } from '../../shared/seaLeadParams'
 import { createGridCollider } from '../../src/world/terrain/collider'
@@ -213,6 +216,61 @@ describe('nets that may move a player are for broken states only', () => {
     brain.recover()
     expect(writes).toEqual([])
   })
+})
+
+describe('an ice slab that drifted on while a player was away (#1019)', () => {
+  const turn = (a: number): number => Math.abs(Math.atan2(Math.sin(a), Math.cos(a)))
+
+  // The bug: the slab's body put in its new place in one step, under a vehicle left at its old one.
+  it.each(KINDS)('%s resting on it: after a pause of 1 second, 1 minute and 1 hour its place on the ice is unchanged to a centimetre', kind => {
+    const s = scene(kind, new THREE.Vector3(0, TOP + 5, 0), RADIUS, driftingFloe(RADIUS)), a = s.floes.arrival()!
+    s.v.teleport(new THREE.Vector3(a.x + 4, s.floes.topAt(a.x + 4, a.z) + s.v.restHeight(), a.z), a.heading)
+    Object.assign(s.input.state, { brakes: true })
+    s.step(Math.round(5 / FIXED_DT))
+    for (const seconds of [1, 60, 3600]) {
+      const from = s.place(), speed = s.v.body.linvel()
+      s.wait(seconds); s.step()
+      const to = s.place(), slab = s.floes.view(), clock = floePoseAt(s.plan, 0, s.time(), { x: 0, z: 0, yaw: 0 })
+      expect(Math.hypot(to.x - from.x, to.z - from.z)).toBeLessThan(0.01)
+      expect(turn(to.heading - from.heading)).toBeLessThan(0.01)
+      // Not thrown: a parked vehicle is still parked. And the slab is where every other player has it.
+      expect(Math.hypot(s.v.body.linvel().x, s.v.body.linvel().z)).toBeLessThan(Math.hypot(speed.x, speed.z) + 0.5)
+      expect(Math.hypot(slab.x[0] - clock.x, slab.z[0] - clock.z)).toBeLessThan(0.01)
+      s.step(Math.round(1 / FIXED_DT))
+      expect(s.v.body.translation().y).toBeGreaterThan(SEA)
+    }
+  }, 60_000)
+
+  it.each([
+    ['in the water beside it', () => reach(driftingFloe(RADIUS)) + 5, SEA + 0.2],
+    ['on ground far from it', () => 300, 0.7],
+    ['in the air above it', () => 0, TOP + 4],
+  ] as const)('is no rescue: a vehicle %s is not moved', (_where, away, y) => {
+    for (const kind of ['buggy', 'hovercraft'] as const) {
+      const s = scene(kind, new THREE.Vector3(0, TOP + 40, 0), RADIUS, driftingFloe(RADIUS)), f = s.floes.view()
+      s.v.teleport(new THREE.Vector3(f.x[0] + away(), y, f.z[0]), 0)
+      s.step(2)
+      const carried: unknown[] = [], real = s.v.carryPose.bind(s.v)
+      s.v.carryPose = (...pose) => { carried.push(pose); real(...pose) }
+      const from = s.v.body.translation()
+      s.wait(60); s.step()
+      const to = s.v.body.translation()
+      expect(carried).toEqual([])
+      expect(Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z)).toBeLessThan(0.5)
+    }
+  }, 60_000)
+
+  it.each([['gone', () => emptyFloePlan(4096, SEA)], ['another one, planned afresh in the same water', () => ({ ...driftingFloe(RADIUS), homeX: Float64Array.of(6) })]] as const)('its slab %s: the vehicle stays where it is and physics takes over', (_what, next) => {
+    const s = scene('buggy', new THREE.Vector3(0, TOP + 5, 0), RADIUS, driftingFloe(RADIUS)), a = s.floes.arrival()!
+    s.v.teleport(new THREE.Vector3(a.x, a.y + s.v.restHeight(), a.z), a.heading)
+    s.step(Math.round(3 / FIXED_DT))
+    const place = s.floes.placeOf(s.v)!, from = s.v.body.translation()
+    s.wait(60); s.replan(next()); s.step()
+    const to = s.v.body.translation()
+    expect(Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z)).toBeLessThan(0.5)
+    // Nor does a pose saved on the old slab find a home on the new one.
+    expect(s.floes.poseOfPlace(place)).toBeNull()
+  }, 60_000)
 })
 
 describe('every vehicle leaves an open lead in sea ice under its own power (#892)', () => {

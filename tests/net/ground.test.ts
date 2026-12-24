@@ -41,6 +41,22 @@ const step = (o: ReturnType<typeof remote>, t: number, local = far) => {
   return o.body.translation()
 }
 
+// The bug: a paused player parked on a drifting ice slab (#1019) speaks once a second and is placed at that spot until the next word, so it hops along behind the ice.
+it('a paused player goes where the ice takes them between two words, and nobody else is touched', () => {
+  const o = remote(null)
+  o.r.iceSince = (p, _q, t, height) => { expect(height).toBe(0.7); return { p: [p[0] + 0.3 * (now - t), p[1], p[2]], q: [0, 1, 0, 0] } }
+  Object.assign(o.r.vehicle, { restHeight: () => 0.7 })
+  let now = 5.5
+  o.r.push(at(5, 10, 2), 5, 20)
+  expect(step(o, now).x).toBeCloseTo(10, 3)
+  o.r.push({ ...at(6, 10, 2), paused: true }, 6, 20)
+  for (now = 6.5; now < 9; now += 0.5) expect(step(o, now).x).toBeCloseTo(10 + 0.3 * (now - 6), 3)
+  expect(o.body.rotation().y).toBeCloseTo(1, 3)
+  // On no slab, they stay where they said.
+  o.r.iceSince = () => null
+  expect(step(o, now).x).toBeCloseTo(10, 3)
+})
+
 it('preserves the sender’s descent velocity while a nearby replica closes its Zorb', () => {
   const style = params.get('zorb.morph')!.value
   const { game, terrain, world, step } = harness()

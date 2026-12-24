@@ -33,6 +33,7 @@ import { LeadKeeper } from './leadKeeper'
 import { LEAD_WATER_EPS, NO_SEA_LEVEL, leadEdgeAt, leadWallTiles, shelfGeometry, iceTopAt, type LeadPlan } from './seaLeads'
 import { activeFloeView, activeFloes } from './floes/mount'
 import type { FloeView } from './floes/Floes'
+import type { IcePlace, IcePose, Quat, Vec3 } from './floes/place'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
@@ -115,7 +116,7 @@ import { hasGlacialBasin } from './worldTraits'
 import { forestOccupancy } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { Volcanics } from './volcanics'
-import { activeVehicles } from '../../vehicles/Vehicle'
+import { activeVehicles, type Vehicle } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
 import { caveBounce, caveMouthSky } from './caves/caveBounce'
 import { type Enclosure, buildEnclosureGridSteps, enclosureFrame, worldEnclosures } from './caves/skyAccess'
@@ -1569,6 +1570,9 @@ export class ProceduralTerrain implements Terrain {
   /** The ice floes adrift in that open water (#1019), for maps; null with none (Terrain.seaFloes). */
   seaFloes(): FloeView | null { return this.iceTop > -Infinity ? activeFloeView() : null }
   floeTopAt(x: number, z: number): number { return this.iceTop > -Infinity ? activeFloes()?.topAt(x, z) ?? -Infinity : -Infinity }
+  icePlace(vehicle: Vehicle): IcePlace | null { return this.iceTop > -Infinity ? activeFloes()?.placeOf(vehicle) ?? null : null }
+  icePose(place: IcePlace, room = false): IcePose | null { return this.iceTop > -Infinity ? activeFloes()?.poseOfPlace(place, room) ?? null : null }
+  iceSince(p: Vec3, q: Quat, t: number, height: number): IcePose | null { return this.iceTop > -Infinity ? activeFloes()?.poseSince(p, q, t, height) ?? null : null }
   /** Frozen sea top height, or -Infinity when the sea is not frozen. */
   get iceSurfaceLevel(): number { return this.iceTop }
 

@@ -61,6 +61,27 @@ describe('resume validation', () => {
     session.update(2); expect(teleport).toHaveBeenCalledTimes(1); expect(writes).toHaveLength(1)
     session.dispose()
   })
+  // The bug: a player who reloads while parked on a drifting ice slab (#1019) resumes in open water, where the slab used to be.
+  it('resumes on the same spot of the ice slab it was saved on, and as saved when that slab is not there', () => {
+    vi.stubGlobal('window',new EventTarget()); vi.stubGlobal('document',new EventTarget())
+    const ice = { home: [100, 200] as [number, number], p: [1, 0.7, 2] as [number, number, number], q: [0, 0, 0, 1] as [number, number, number, number], v: [0, 0, 0] as [number, number, number], w: [0, 0, 0] as [number, number, number] }
+    const there = { p: [40, 12, 5], q: [0, 1, 0, 0], v: [0.2, 0, 0], w: [0, 0, 0] }
+    for (const [pose, wanted] of [[there, there.p], [null, saved().p]] as const) {
+      const s = { ...saved(), ice }, writes: string[] = [], teleport = vi.fn()
+      expect(parseResume(JSON.stringify(s))).toEqual(s)
+      const player = { kind: 'buggy', colors: s.colors, teleport, body: { setRotation: vi.fn(), setLinvel: vi.fn(), setAngvel: vi.fn() }, postPhysics: vi.fn(), input: { special: false }, setColors: vi.fn(), getState: () => ({ p: s.p, q: s.q, v: s.v, w: s.w }) }
+      const icePose = vi.fn(() => pose)
+      const session = new ResumeSession({ game: { input: { state: { special: false } } }, player, terrain: { size: 100, heightAt: () => 10, icePose, icePlace: () => ice }, room: 'lobby', saved: s, storage: { setItem: (_k: string, v: string) => writes.push(v) }, toast: vi.fn() } as never)
+      session.update(2)
+      expect(icePose).toHaveBeenCalledWith(ice)
+      expect(teleport.mock.calls[0][0].toArray()).toEqual(wanted)
+      expect(JSON.parse(writes[0]).ice).toEqual(ice)
+      session.dispose()
+    }
+    // A broken place costs the place, never the visit.
+    const broken = parseResume(JSON.stringify({ ...saved(), ice: { ...ice, q: [0, 0, 0, 0] } }))
+    expect(broken?.p).toEqual(saved().p); expect(broken?.ice).toBeUndefined()
+  })
   it('keeps the entry seed when periodic and lifecycle saves run in the clean lobby', () => {
     const windowEvents = new EventTarget(), documentEvents = new EventTarget()
     vi.stubGlobal('window', windowEvents); vi.stubGlobal('document', documentEvents)

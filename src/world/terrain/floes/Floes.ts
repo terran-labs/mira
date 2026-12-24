@@ -19,8 +19,9 @@
  *    its tab is hidden or a frame is late, and leaps when a room is joined. Moving a body to match in
  *    one step would sweep the slab out from under whoever stands on it. So the floes keep a clock of
  *    their own that counts physics steps and leans gently toward the room's; and after a real gap a
- *    floe with a body glides from where it was to where it should be, slowly enough that ice friction
- *    carries a vehicle along (`carry`). A floe with nobody near it is simply put in its place.
+ *    vehicle that was resting on a floe comes with it, to the same spot on the ice (`carry`, place.ts).
+ *    A floe with a vehicle near it and nobody on it glides to its place instead, so it never lands on
+ *    a swimmer at speed; one with nobody near is simply put there.
  *  - Drawing. Three discrete builds per outline (geometry.ts), instanced, chosen per floe by
  *    distance and the graphics level's two distances. Opaque, so the real water surface covers the
  *    low rim of a leaning floe by depth alone and the water's draw order is untouched.
@@ -37,6 +38,7 @@ import { overHorizon } from '../../curve'
 import { SEA_ICE_FRICTION } from '../seaIce'
 import { FLOE_LODS, buildFloeGeometry, floeHullPoints } from './geometry'
 import { floeMaterial } from './material'
+import { fromIce, newIceFrame, toIce, type IceFrame, type IcePlace, type IcePose, type Quat, type Vec3 } from './place'
 import { MAX_FLOES, emptyFloePlan, floePoseAt, floeSwellAt, type FloePlan, type FloePose } from './plan'
 import { FLOE_SHAPES } from './shape'
 import {
@@ -56,7 +58,7 @@ const CONTACT_REACH = 0.4
 const CUSHION_REACH = 1.6, DOWNWASH_REACH = 6
 
 /** A room clock this far from the floes' own, seconds, is a gap (a pause, a room joined); less is leaned into. */
-const CLOCK_GAP = 0.75
+const CLOCK_GAP = 0.5
 /** The share of the difference between the two clocks taken up each step. */
 const CLOCK_LEAN = 0.1
 /** The hardest a floe is pushed while it glides after a gap, m/s²: half of what sea ice's friction holds. */
@@ -92,6 +94,8 @@ export interface FloeHooks {
   roomTime(): number
   /** Every vehicle in the world: the player's, other players', bots. */
   riders(): Iterable<FloeRider>
+  /** A vehicle was brought along with its slab over a gap, this far: its camera goes too. */
+  carried?(vehicle: Vehicle, dx: number, dz: number): void
   /** The camera, for levels of detail. */
   view(out: THREE.Vector3): THREE.Vector3
 }
@@ -119,6 +123,9 @@ const _q = { x: 0, y: 0, z: 0, w: 1 }
 const _v = new THREE.Vector3()
 const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _quat = new THREE.Quaternion()
 const _translation = { x: 0, y: 0, z: 0 }
+/** Where one vehicle presses, world x, y, z in a row (findFeet), and a load nobody reads. */
+const _feet: number[] = [], _noLoad = newFloeLoad()
+const _frame = newIceFrame()
 
 export class Floes {
   readonly meshes: THREE.InstancedMesh[] = []
@@ -131,6 +138,8 @@ export class Floes {
   /** The room's clock when the last step ran, and that step's length: what a frame between steps is drawn from. */
   private heard = 0
   private stride = 0
+  /** The plan was made afresh since the last step: whatever slab a vehicle stood on is gone. */
+  private replanned = false
   private glide = new Float64Array(0)
   authority: FloeAuthority = ALL_MINE
   private plan: FloePlan = emptyFloePlan()
@@ -178,7 +187,9 @@ export class Floes {
     const rev = this.hooks.revision()
     if (rev === this.seen) return
     this.seen = rev
-    this.plan = this.hooks.plan()
+    const plan = this.hooks.plan()
+    if (plan !== this.plan) this.replanned = true
+    this.plan = plan
     this.tuning = this.hooks.tuning()
     this.springs = floeSprings(this.plan, this.tuning)
     this.state = new Float64Array(this.plan.count * FLOE_STATE)
@@ -207,29 +218,47 @@ export class Floes {
   }
 
   /** Where floe `i` is at time `t`: its place on the clock, plus what is left of a glide. */
-  private poseAt(i: number, t: number, out: FloePose): FloePose {
+  private poseAt(i: number, t: number, out: FloePose, glide = true): FloePose {
     floePoseAt(this.plan, i, t, out)
-    const left = this.gliding(i, t), g = i * GLIDE
+    const left = glide ? this.gliding(i, t) : 0, g = i * GLIDE
     if (left > 0) { out.x += this.glide[g] * left; out.z += this.glide[g + 1] * left; out.yaw += this.glide[g + 2] * left }
     return out
   }
 
-  private swellAt(i: number, t: number, out: { x: number; z: number }): { x: number; z: number } {
+  private swellAt(i: number, t: number, out: { x: number; z: number }, glide = true): { x: number; z: number } {
     floeSwellAt(this.plan, i, t, seaFloeSwell.value, out)
-    const left = this.gliding(i, t), g = i * GLIDE
+    const left = glide ? this.gliding(i, t) : 0, g = i * GLIDE
     if (left > 0) { out.x += this.glide[g + 3] * left; out.z += this.glide[g + 4] * left }
     return out
   }
 
   /** How floe `i` lies at time `t`, swell and all. */
-  private rideAt(i: number, t: number): Float64Array { return floeRide(this.state, i, this.swellAt(i, t, _swell), this.ride) }
+  private rideAt(i: number, t: number, glide = true): Float64Array { return floeRide(this.state, i, this.swellAt(i, t, _swell, glide), this.ride) }
 
-  /** The clock went from `from` to `to` without the steps between: every floe with a body glides, the rest are in place. */
+  /**
+   * The clock went from `from` to `to` without the steps between.
+   *
+   * A vehicle resting on a floe goes with it, in this one step: the same spot on the ice, the same
+   * heading on it, the same speed over it. Nothing else may be moved here. It is not a rescue: a
+   * vehicle in the water, on the shore or in the air is left alone, and if the slab it stood on is no
+   * longer in the plan it stays where it is and physics takes over (AGENTS.md, "nothing but physics
+   * moves a player for where they drove"; tests/vehicles2/no-reset.test.ts).
+   */
   private carry(from: number, to: number): void {
     const plan = this.plan
+    // Who rests where is read before anything moves.
+    const along: { vehicle: Vehicle; floe: number; place: IcePlace }[] = []
+    if (!this.replanned) for (const rider of this.hooks.riders()) {
+      const floe = rider.simulated ? this.restingOn(rider.vehicle) : -1
+      if (floe >= 0) along.push({ vehicle: rider.vehicle, floe, place: this.placeIn(floe, from, rider.vehicle.getState()) })
+    }
     for (let i = 0; i < plan.count; i++) {
-      const g = i * GLIDE
-      if (!this.slotOf(i)) { this.glide.fill(0, g, g + GLIDE); continue }
+      const g = i * GLIDE, slot = this.slotOf(i)
+      if (!slot || along.some(a => a.floe === i)) {
+        this.glide.fill(0, g, g + GLIDE)
+        if (slot) this.seat(slot, to)
+        continue
+      }
       this.poseAt(i, from, _was); this.swellAt(i, from, _swellWas)
       floePoseAt(plan, i, to, _pose); floeSwellAt(plan, i, to, seaFloeSwell.value, _swell)
       const x = _was.x - _pose.x, z = _was.z - _pose.z, yaw = _was.yaw - _pose.yaw, sx = _swellWas.x - _swell.x, sz = _swellWas.z - _swell.z
@@ -238,6 +267,83 @@ export class Floes {
       this.glide[g] = x; this.glide[g + 1] = z; this.glide[g + 2] = yaw; this.glide[g + 3] = sx; this.glide[g + 4] = sz
       this.glide[g + 5] = to; this.glide[g + 6] = Math.sqrt(6 * far / GLIDE_ACCEL)
     }
+    for (const a of along) {
+      const at = a.vehicle.body.translation(), pose = fromIce(this.frameAt(a.floe, to), a.place)
+      const dx = wrapDelta(pose.p[0] - at.x, plan.size), dz = wrapDelta(pose.p[2] - at.z, plan.size)
+      a.vehicle.carryPose([at.x + dx, pose.p[1], at.z + dz], pose.q, pose.v, pose.w)
+      this.hooks.carried?.(a.vehicle, dx, dz)
+    }
+  }
+
+  /** The floe whose top this vehicle rests on as things stand, or -1: its middle over the slab, and a foot on the ice. */
+  private restingOn(vehicle: Vehicle): number {
+    const p = vehicle.body.translation(), t = this.now()
+    if (!Number.isFinite(p.x + p.y + p.z)) return -1
+    _feet.length = 0
+    for (let i = 0; i < this.plan.count; i++) {
+      if (!this.inReach(i, p.x, p.z)) continue
+      this.poseAt(i, t, _pose)
+      if (!overFloe(this.plan, i, _pose, p.x, p.z)) continue
+      if (_feet.length === 0) this.findFeet(vehicle)
+      const ride = this.rideAt(i, t)
+      // The reach of plain contact for everyone: a craft on its cushion hangs its underside at the ice, one in flight does not.
+      for (let f = 0; f < _feet.length; f += 3) if (addFloeLoad(_noLoad, this.plan, ride, i, _pose, _feet[f], _feet[f + 1], _feet[f + 2], 1, CONTACT_REACH)) return i
+    }
+    return -1
+  }
+
+  /** Floe `i` at time `t`, and a step later. The returned frame is reused. */
+  private frameAt(i: number, t: number, glide = true): IceFrame {
+    this.poseOf(i, t, _frame.p, _frame.q, glide)
+    this.poseOf(i, t + _frame.h, _frame.pNext, _frame.qNext, glide)
+    return _frame
+  }
+
+  private placeIn(i: number, t: number, pose: { p: number[]; q: number[]; v: number[]; w: number[] }): IcePlace {
+    return toIce(this.frameAt(i, t), this.plan.size, [this.plan.homeX[i], this.plan.homeZ[i]], pose as IcePose)
+  }
+
+  /** Where on a floe this vehicle rests, or null when it rests on none: a spot that outlasts a pause or a reload (place.ts). */
+  placeOf(vehicle: Vehicle): IcePlace | null {
+    this.sync()
+    const i = this.restingOn(vehicle)
+    return i < 0 ? null : this.placeIn(i, this.now(), vehicle.getState())
+  }
+
+  /**
+   * Where a place on the ice is now, or null when its slab is not in this world's plan. `room`: by
+   * the room's clock rather than this game's own, which stands still while the game is paused.
+   */
+  poseOfPlace(place: IcePlace, room = false): IcePose | null {
+    this.sync()
+    const plan = this.plan
+    for (let i = 0; i < plan.count; i++) {
+      if (Math.abs(wrapDelta(plan.homeX[i] - place.home[0], plan.size)) > 0.5 || Math.abs(wrapDelta(plan.homeZ[i] - place.home[1], plan.size)) > 0.5) continue
+      const pose = fromIce(this.frameAt(i, room ? this.hooks.roomTime() : this.now(), !room), place)
+      // On the world's own tile: a slab at the seam reaches past it.
+      pose.p[0] = wrapDelta(pose.p[0], plan.size); pose.p[2] = wrapDelta(pose.p[2], plan.size)
+      return pose
+    }
+    return null
+  }
+
+  /**
+   * Another player's vehicle, heard at room time `t` in this pose and standing still since: where the
+   * ice has taken it by now. Null when it was on no floe. `height`: its middle's above its feet.
+   */
+  poseSince(p: Vec3, q: Quat, t: number, height: number): IcePose | null {
+    this.sync()
+    for (let i = 0; i < this.plan.count; i++) {
+      if (!this.inReach(i, p[0], p[2])) continue
+      this.poseAt(i, t, _pose)
+      if (!overFloe(this.plan, i, _pose, p[0], p[2])) continue
+      if (Math.abs(p[1] - height - floeTopAt(this.plan, this.rideAt(i, t), i, _pose, p[0], p[2])) > CONTACT_REACH * 2) continue
+      // Still on the ice: the pose it was heard in, and no speed over the slab.
+      const place = this.placeIn(i, t, { p, q, v: [0, 0, 0], w: [0, 0, 0] })
+      place.v = [0, 0, 0]
+      return fromIce(this.frameAt(i, this.now()), place)
+    }
+    return null
   }
 
   /** The minimap's view: positions and headings as this client shows them now. The same object every call. */
@@ -258,6 +364,7 @@ export class Floes {
     const room = this.hooks.roomTime()
     let t = this.now()
     if (Math.abs(room - t) > CLOCK_GAP) { this.carry(t, room); t = room } else t += (room - t) * CLOCK_LEAN
+    this.replanned = false
     this.clock = t + dt; this.heard = room; this.stride = dt
     if (n === 0) return
     for (let i = 0; i < n; i++) clearFloeLoad(this.loads[i])
@@ -290,46 +397,51 @@ export class Floes {
     const plan = this.plan, size = plan.size
     // Nothing far above or below the sea's surface can be standing on a floe.
     if (p.y > plan.sea + DOWNWASH_REACH + 6 || p.y < plan.sea - 6) return
-    let wheels: ReturnType<Vehicle['getWaterWheels']> | null = null
+    let air: ReturnType<Vehicle['liquidAir']> = null
+    _feet.length = 0
     for (let i = 0; i < plan.count; i++) {
-      // The home and the wander bound it; the exact place is only worked out for floes in reach.
-      const reach = plan.radius[i] + plan.amp[i] + 8
-      const hx = wrapDelta(p.x - plan.homeX[i], size), hz = wrapDelta(p.z - plan.homeZ[i], size)
-      if (hx * hx + hz * hz > reach * reach) continue
+      if (!this.inReach(i, p.x, p.z)) continue
       this.poseAt(i, t, _pose)
       const ride = this.rideAt(i, t)
       // What it presses with: heavier leans a floe further, though not in proportion (tilt.ts floeLoadMass).
       const mass = floeLoadMass(vehicle.mass, this.tuning)
       if (!(mass > 0) || !Number.isFinite(mass)) return
-      const g = this.gravity
-      const r = body.rotation(), lin = body.linvel()
-      wheels ??= vehicle.getWaterWheels()
+      if (_feet.length === 0) air = this.findFeet(vehicle)
+      const lin = body.linvel()
       const key = riderIndex * MAX_FLOES + i
-      const arriving = !this.touching.has(key)
-      const sink = -lin.y
+      const arriving = !this.touching.has(key) && air === null
+      const reachUp = air === 'cushion' ? CUSHION_REACH : air === 'downwash' ? DOWNWASH_REACH : CONTACT_REACH
+      const feet = _feet.length / 3, share = mass * this.gravity / feet, part = mass / feet
       let on = false
-      if (wheels.length > 0) {
-        const share = mass * g / wheels.length, part = mass / wheels.length
-        for (let w = 0; w < wheels.length; w++) {
-          const wheel = wheels[w]
-          _v.set(wheel.x, wheel.y - wheel.radius, wheel.z).applyQuaternion(r as unknown as THREE.Quaternion)
-          if (addFloeLoad(this.loads[i], plan, ride, i, _pose, p.x + _v.x, p.y + _v.y, p.z + _v.z, share, CONTACT_REACH, arriving, part, sink)) on = true
-        }
-      } else {
-        // No wheels: the four corners of the hull's underside. Air under it presses from above the ice.
-        const air = vehicle.liquidAir()
-        const reachUp = air === 'cushion' ? CUSHION_REACH : air === 'downwash' ? DOWNWASH_REACH : CONTACT_REACH
-        const rest = vehicle.restHeight(), half = Math.max(0.8, vehicle.hullPlanRadius() * 0.6)
-        for (let c = 0; c < 4; c++) {
-          _v.set(c & 1 ? half : -half, -rest, c & 2 ? half * 1.4 : -half * 1.4).applyQuaternion(r as unknown as THREE.Quaternion)
-          const x = p.x + _v.x, y = p.y + _v.y, z = p.z + _v.z
-          // A downwash presses less the higher the craft hangs; a cushion or a hull, its whole share.
-          const fade = air === 'downwash' ? Math.max(0, 1 - Math.max(0, y - floeTopAt(plan, ride, i, _pose, x, z)) / DOWNWASH_REACH) : 1
-          if (addFloeLoad(this.loads[i], plan, ride, i, _pose, x, y, z, mass * g * 0.25 * fade, reachUp, arriving && air === null, mass * 0.25, sink)) on = true
-        }
+      for (let f = 0; f < _feet.length; f += 3) {
+        const x = _feet[f], y = _feet[f + 1], z = _feet[f + 2]
+        // A downwash presses less the higher the craft hangs; a wheel, a cushion or a hull, its whole share.
+        const fade = air === 'downwash' ? Math.max(0, 1 - Math.max(0, y - floeTopAt(plan, ride, i, _pose, x, z)) / DOWNWASH_REACH) : 1
+        if (addFloeLoad(this.loads[i], plan, ride, i, _pose, x, y, z, share * fade, reachUp, arriving, part, -lin.y)) on = true
       }
       if (on) { this.touchingNow.add(key); if (simulated) this.own[i] = 1 }
     }
+  }
+
+  /** Whether (x, z) can be over floe `i` anywhere on its wander, with room for a vehicle's length. */
+  private inReach(i: number, x: number, z: number): boolean {
+    const plan = this.plan, reach = plan.radius[i] + plan.amp[i] + 8
+    const hx = wrapDelta(x - plan.homeX[i], plan.size), hz = wrapDelta(z - plan.homeZ[i], plan.size)
+    return hx * hx + hz * hz <= reach * reach
+  }
+
+  /** Where a vehicle presses, into `_feet`: each wheel's lowest point, or the four corners of its hull's underside. Returns what holds it up if that is air. */
+  private findFeet(vehicle: Vehicle): ReturnType<Vehicle['liquidAir']> {
+    const p = vehicle.body.translation(), r = vehicle.body.rotation(), wheels = vehicle.getWaterWheels()
+    const rest = wheels.length > 0 ? 0 : vehicle.restHeight(), half = wheels.length > 0 ? 0 : Math.max(0.8, vehicle.hullPlanRadius() * 0.6)
+    _feet.length = 0
+    for (let f = 0; f < (wheels.length || 4); f++) {
+      if (wheels.length > 0) _v.set(wheels[f].x, wheels[f].y - wheels[f].radius, wheels[f].z)
+      else _v.set(f & 1 ? half : -half, -rest, f & 2 ? half * 1.4 : -half * 1.4)
+      _v.applyQuaternion(r as unknown as THREE.Quaternion)
+      _feet.push(p.x + _v.x, p.y + _v.y, p.z + _v.z)
+    }
+    return wheels.length > 0 ? null : vehicle.liquidAir()
   }
 
   private get gravity(): number { const g = this.world ? -this.world.gravity.y : 9.81; return g > 0 && Number.isFinite(g) ? g : 9.81 }
@@ -369,9 +481,7 @@ export class Floes {
       )
       slot.floe = i
       // A new body starts where its floe is: no sweep from wherever the slot last was.
-      this.poseOf(i, next, _translation, _q)
-      slot.body.setTranslation(_translation, false)
-      slot.body.setRotation(_q, false)
+      this.seat(slot, next)
     }
     for (const s of this.slots) {
       if (s.floe < 0) continue
@@ -386,12 +496,19 @@ export class Floes {
   }
 
   /** Floe `i` at time `t`: the middle of its top, and its rotation. */
-  private poseOf(i: number, t: number, at: { x: number; y: number; z: number }, q: { x: number; y: number; z: number; w: number }): void {
-    this.poseAt(i, t, _pose)
+  private poseOf(i: number, t: number, at: { x: number; y: number; z: number }, q: { x: number; y: number; z: number; w: number }, glide = true): void {
+    this.poseAt(i, t, _pose, glide)
     at.x = _pose.x; at.z = _pose.z
-    const ride = this.rideAt(i, t)
+    const ride = this.rideAt(i, t, glide)
     at.y = floeMiddleY(this.plan, ride, i)
     floeRotation(ride, i, _pose.yaw, q)
+  }
+
+  /** Put a floe's body straight where the floe is at time `t`, with no sweep between. */
+  private seat(slot: Slot, t: number): void {
+    this.poseOf(slot.floe, t, _translation, _q)
+    slot.body.setTranslation(_translation, false)
+    slot.body.setRotation(_q, false)
   }
 
   private slotOf(i: number): Slot | undefined { for (const s of this.slots) if (s.floe === i) return s; return undefined }

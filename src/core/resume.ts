@@ -8,6 +8,7 @@ import type { VehicleKind } from '../vehicles'
 import type { Terrain } from '../world/Terrain'
 import { currentHour } from '../world/sky/dayCycle'
 import { normalizeCameraMode } from './cameraModes'
+import { isIcePlace, type IcePlace } from '../world/terrain/floes/place'
 
 export const RESUME_KEY = 'mira.resume.v1'
 export const RESUME_MAX_AGE = 10 * 60 * 1000
@@ -19,6 +20,8 @@ export interface ResumeSnapshot {
   world: Record<string, ParamValue>
   kind: VehicleKind; colors: { body: string; accent: string; trim?: string }
   p: number[]; q: number[]; v: number[]; w: number[]
+  /** Where on a drifting ice slab the vehicle rested (#1019): by the time it is back, `p` may be open water. */
+  ice?: IcePlace
   wingsOpen: boolean; special: boolean; zorbed?: boolean; cameraMode: number; timeOfDay: number
 }
 import { canonicalRoom, isDefaultRoom, roomFromQuery } from './roomAddress'
@@ -43,6 +46,7 @@ export function parseResume(raw: string | null, room?: string, seed?: number, no
     // The trim (issue 529) is optional: a snapshot from before it, or a malformed one, keeps gloss black.
     if (s.colors.trim !== undefined && !color(s.colors.trim)) delete s.colors.trim
     if (!vector(s.p, 3, 1e6) || !vector(s.q, 4, 1) || Math.abs(Math.sqrt(s.q[0] * s.q[0] + s.q[1] * s.q[1] + s.q[2] * s.q[2] + s.q[3] * s.q[3]) - 1) > 0.01 || !vector(s.v, 3, 500) || !vector(s.w, 3, 100)) return null
+    if (s.ice !== undefined && !isIcePlace(s.ice)) delete s.ice
     if (typeof s.wasHost !== 'boolean' || typeof s.wingsOpen !== 'boolean' || typeof s.special !== 'boolean') return null
     if (s.zorbed !== undefined && typeof s.zorbed !== 'boolean') return null
     if (!finite(s.cameraMode) || s.cameraMode < 0 || s.cameraMode > 4 || !finite(s.timeOfDay) || s.timeOfDay < 0 || s.timeOfDay > 24) return null
@@ -121,6 +125,10 @@ export function safeResumePosition(saved: ResumeSnapshot, terrain: Pick<Terrain,
   const ground = terrain.supportBelow ? terrain.supportBelow(x, y, z) : terrain.heightAt(x, z)
   return Number.isFinite(ground) && y >= ground + 0.2 && y <= ground + 10000
 }
+/** The pose to resume in: where the slab it rested on has taken it, if that slab is in this world, else the pose as saved. */
+export function resumePose(saved: ResumeSnapshot, terrain: Pick<Terrain, 'icePose'>): Pick<ResumeSnapshot, 'p' | 'q' | 'v' | 'w'> {
+  return (saved.ice && terrain.icePose?.(saved.ice)) || saved
+}
 interface ResumeNetwork { connected: boolean; isHost: boolean; lastKnownHost?: boolean; setProfile?(profile: { colors: { body: string; accent: string; trim?: string } }): void }
 interface ResumeOptions {
   game: Game; terrain: Terrain; player: Vehicle; room: string; saved: ResumeSnapshot | null
@@ -160,7 +168,7 @@ export class ResumeSession implements System {
   canRestore(): boolean {
     const o = this.options
     const saved = o.saved
-    return !this.settled && resumesHere(saved, this.currentRoom(), o.player.kind) && safeResumePosition(saved, o.terrain)
+    return !this.settled && resumesHere(saved, this.currentRoom(), o.player.kind) && safeResumePosition({ ...saved, ...resumePose(saved, o.terrain) }, o.terrain)
   }
   private snapshotInitialWorld(): void {
     const o = this.options
@@ -181,11 +189,12 @@ export class ResumeSession implements System {
     this.snapshotInitialWorld()
     const s = o.saved
     if (s && restore) {
-      o.player.teleport(new Vector3(...s.p))
-      const q = new Quaternion(...s.q).normalize()
+      const at = resumePose(s, o.terrain)
+      o.player.teleport(new Vector3(...at.p))
+      const q = new Quaternion(...at.q).normalize()
       o.player.body.setRotation(q, true)
-      o.player.body.setLinvel(new Vector3(...s.v), true)
-      o.player.body.setAngvel(new Vector3(...s.w), true)
+      o.player.body.setLinvel(new Vector3(...at.v), true)
+      o.player.body.setAngvel(new Vector3(...at.w), true)
       // Reset both interpolation endpoints to the restored pose.
       o.player.postPhysics(0); o.player.postPhysics(0)
       o.game.input.state.special = s.special
@@ -248,7 +257,7 @@ export class ResumeSession implements System {
       version: 1, savedAt: Date.now(), room: this.currentRoom(), seed: worldSeed.value,
       entrySeed,
       wasHost: !o.network || (o.network.lastKnownHost ?? o.network.isHost), world: this.world,
-      kind: o.player.kind, colors: o.player.colors, p: state.p, q: state.q, v: state.v, w: state.w,
+      kind: o.player.kind, colors: o.player.colors, p: state.p, q: state.q, v: state.v, w: state.w, ice: o.terrain.icePlace?.(o.player) ?? undefined,
       wingsOpen: o.player.wingsOpen, special: o.game.input.state.special, zorbed: Boolean(o.player.zorbed),
       cameraMode: normalizeCameraMode(Number((this.cameraModeParam ?? params.get('camera.mode'))?.value ?? 0)), timeOfDay: currentHour(),
     }

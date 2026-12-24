@@ -1,0 +1,88 @@
+/**
+ * A sea with ice floes in it and one vehicle, on the real physics engine, stepped as the game steps
+ * them (#1019). Shared by floe-ride.test.ts and no-reset.test.ts.
+ */
+import * as THREE from 'three/webgpu'
+import { FIXED_DT } from '../../src/core/physics'
+import { Input } from '../../src/core/Input'
+import { seaFloeDamping, seaFloeGiant, seaFloeMassShare, seaFloePeriod, seaFloeRefMass, seaFloeTipAtRim, seaFloeTipSmall } from '../../shared/seaFloeParams'
+import { createVehicle, type VehicleKind } from '../../src/vehicles'
+import type { Vehicle } from '../../src/vehicles/Vehicle'
+import { Floes } from '../../src/world/terrain/floes/Floes'
+import { FLOE_FREEBOARD, type FloePlan } from '../../src/world/terrain/floes/plan'
+import { overFloe } from '../../src/world/terrain/floes/tilt'
+import { harness } from './harness'
+
+/** The sea stands 12 m over a flat bed; the floe's top is half a metre above it. */
+export const SEA = 12, TOP = SEA + FLOE_FREEBOARD
+export const RADIUS = 30
+
+/** One floe at the origin that does not wander or turn, so a test measures the tilt alone. */
+export function oneFloe(radius = RADIUS): FloePlan {
+  const f = (v: number) => Float32Array.of(v)
+  return { count: 1, size: 4096, sea: SEA, homeX: Float64Array.of(0), homeZ: Float64Array.of(0), radius: f(radius), shape: Uint8Array.of(0),
+    amp: f(0), rate: f(0), phaseA: f(0), phaseB: f(0), yaw: f(0), swing: f(0), swingRate: f(0), swingPhase: f(0) }
+}
+
+/** Every write of the vehicle's position that physics did not make. */
+export function watchWrites(v: Vehicle): string[] {
+  const writes: string[] = []
+  const set = v.body.setTranslation.bind(v.body)
+  v.body.setTranslation = (p, wake) => { writes.push(new Error().stack?.split('\n')[2]?.trim() ?? 'setTranslation'); set(p, wake) }
+  const teleport = v.teleport.bind(v)
+  v.teleport = (p, h) => { writes.push(`teleport ${new Error().stack?.split('\n')[2]?.trim()}`); teleport(p, h) }
+  return writes
+}
+
+/** A sea with one floe in it and one vehicle, stepped as the game steps them: floes, then physics. */
+export function scene(kind: VehicleKind, at: THREE.Vector3, radius = RADIUS, plan: FloePlan = oneFloe(radius), start = 0) {
+  const h = harness()
+  h.terrain.liquidHeightAt = () => SEA
+  h.terrain.liquidKindAt = () => 'water'
+  const input = new Input(new EventTarget() as unknown as Window)
+  ;(h.game as unknown as { input: Input }).input = input
+  const v = createVehicle(h.game, h.terrain, kind, at)
+  v.isLocal = true
+  const riders = [{ vehicle: v, simulated: true }]
+  let t = start, current = plan, revision = 1
+  const floes = new Floes(h.game.scene, {
+    plan: () => current,
+    tuning: () => ({ tipGiant: seaFloeTipAtRim.value, tipSmall: seaFloeTipSmall.value, refMass: seaFloeRefMass.value, period: seaFloePeriod.value,
+      damping: seaFloeDamping.value, giantRadius: seaFloeGiant.value / 2, gravity: 9.81, massShare: seaFloeMassShare.value }),
+    revision: () => revision, roomTime: () => t, riders: () => riders, view: out => out.set(0, 30, 0),
+  }, h.world)
+  // As ProceduralTerrain does: a wheel on the floe is on ice, with the floe's grip.
+  h.terrain.groundAt = (x: number, y: number, z: number) => floes.under(x, y, z) ? 'ice' : 'rock'
+  h.terrain.gripScaleAt = (x: number, y: number, z: number) => floes.gripOn(x, y, z) || 1
+  const step = (n = 1): void => {
+    for (let i = 0; i < n; i++) {
+      v.fixedUpdate(FIXED_DT)
+      floes.fixedUpdate(FIXED_DT)
+      h.world.step()
+      v.postPhysics(FIXED_DT)
+      t += FIXED_DT
+    }
+  }
+  /** The room's clock runs on with no step taken here: a paused game, a hidden tab, a room joined. */
+  const wait = (seconds: number): void => { t += seconds }
+  /** The world's slabs are planned afresh. */
+  const replan = (next: FloePlan): void => { current = next; revision++ }
+  /** Where the vehicle, or a point given, is on the slab, metres in the slab's own frame, whichever way that has drifted and turned. */
+  const place = (at?: [number, number, number]): { x: number; z: number; heading: number } => {
+    const f = floes.view(), i = plan.count - 1, p = at ? { x: at[0], z: at[2] } : v.body.translation(), c = Math.cos(f.heading[i]), n = Math.sin(f.heading[i])
+    const dx = p.x - f.x[i], dz = p.z - f.z[i]
+    const nose = new THREE.Vector3(0, 0, -1).applyQuaternion(v.body.rotation() as unknown as THREE.Quaternion)
+    return { x: dx * c + dz * n, z: -dx * n + dz * c, heading: Math.atan2(nose.z, nose.x) - f.heading[i] }
+  }
+  const onFloe = (): boolean => { const p = v.body.translation(); return overFloe(plan, plan.count - 1, { x: 0, z: 0, yaw: 0 }, p.x, p.z) && p.y > TOP - 1.5 }
+  return { h, v, input, floes, plan, step, wait, replan, place, time: () => t, onFloe }
+}
+/** How far the floe's outline reaches along +x, metres. */
+export function reach(plan: FloePlan): number { let x = 0; while (overFloe(plan, 0, { x: 0, z: 0, yaw: 0 }, x + 0.25, 0)) x += 0.25; return x }
+export const leanDeg = (floes: Floes): number => Math.atan(Math.hypot(floes.state[1], floes.state[2])) * 180 / Math.PI
+
+/** A floe that wanders and turns as the planner's do, at the planner's own limits. */
+export function driftingFloe(radius: number): FloePlan {
+  const f = (v: number) => Float32Array.of(v)
+  return { ...oneFloe(radius), amp: f(12), rate: f(2 * Math.PI / 600), phaseA: f(1), phaseB: f(2), swing: f(0.5), swingRate: f(2 * Math.PI / 800), swingPhase: f(3) }
+}

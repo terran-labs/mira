@@ -1020,6 +1020,8 @@ async function main(): Promise<void> {
       floeRiders.length = n
       return floeRiders
     },
+    // Brought along with a slab after a pause: the view goes with the player.
+    carried: (vehicle, dx, dz) => { if (vehicle === slot.current) camera.shift(dx, dz) },
   })
   // In a room one client simulates each loaded floe and the rest follow it (src/net/floeSync.ts); alone, this one does.
   iceFloes.floes.authority = {
