@@ -126,15 +126,17 @@ export function buildFernGeometry(near: boolean): THREE.BufferGeometry {
         const across = unit(cross(lifted, fr.n))
         const upper = unit(cross(across, lifted))
         const root = add(fr.p, side, s * 0.03)
-        const belly = add(add(root, lifted, reach * 0.52), upper, reach * 0.07)
+        // A lance leaflet, widest near its base and blunt at the end: the midrib runs four fifths of the way
+        // out before the short tip, so the outline never draws out into a long needle point.
+        const belly = add(add(root, lifted, reach * 0.8), upper, reach * 0.06)
         // The point hangs: gravity, not the leaf's own frame, pulls it down.
-        const tip = add(add(add(root, lifted, reach), upper, -reach * 0.05), [0, -1, 0], reach * 0.2)
+        const tip = add(add(add(root, lifted, reach), upper, -reach * 0.02), [0, -1, 0], reach * 0.1)
         for (const h of [-1, 1]) {
           const fold = unit(add(upper, across, -h * 0.42))
           const m0 = vertex(root, 0.12 + 0.3 * u)
           const m1 = vertex(belly, 0.4 + 0.3 * u)
-          const e0 = vertex(add(add(add(root, lifted, reach * 0.1), across, h * width * 0.55), upper, width * 0.23), 0.6 + 0.3 * u)
-          const e1 = vertex(add(add(belly, across, h * width), upper, width * 0.42), 0.82 + 0.18 * u)
+          const e0 = vertex(add(add(add(root, lifted, reach * 0.2), across, h * width), upper, width * 0.42), 0.6 + 0.3 * u)
+          const e1 = vertex(add(add(belly, across, h * width * 0.62), upper, width * 0.26), 0.82 + 0.18 * u)
           const pt = vertex(tip, 1)
           tri(m0, e0, e1, fold); tri(m0, e1, m1, fold); tri(m1, e1, pt, fold)
         }
