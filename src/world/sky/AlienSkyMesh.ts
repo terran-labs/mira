@@ -1956,16 +1956,21 @@ export class AlienSkyMesh extends Mesh {
         // noise clouds, composited as the post chain composites the volume, so both levels show one sky.
         // A build flag, not a shader test: at 0 this block is not in the graph and the one below is as shipped.
         if (includePaintedDeck) If((this.paintedDeck.mode as N).greaterThan(0.5).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
-          const painted = (this.paintedDeck.node(direction, cameraPosition, this.haze as never) as N).mul(this.cloudVisibility).toVar()
-          If(painted.a.greaterThan(0.0005), () => {
+          // The deck at its own opacity. Every look term below reads this, never the faded share: a solid cloud
+          // at a tenth of its share during a level's cross-fade is still a solid cloud, not a thin edge.
+          const deck = (this.paintedDeck.node(direction, cameraPosition, this.haze as never) as N).toVar()
+          If(deck.a.greaterThan(0.0005), () => {
             // Thin Alpine edges take the sky behind them (PostChain's backdrop composite, issue 800).
             const daylight = this.cloudGlacialDaylight as N
-            If(daylight.greaterThan(0.001).and(painted.a.lessThan(0.60)).and(direction.y.greaterThan(0.015)).and(cosTheta.lessThan(0.9975)), () => {
+            If(daylight.greaterThan(0.001).and(deck.a.lessThan(0.60)).and(direction.y.greaterThan(0.015)).and(cosTheta.lessThan(0.9975)), () => {
               If(max(texColor.r, max(texColor.g, texColor.b)).lessThanEqual(CLOUD_SUN_TRIGGER_LO), () => {
-                painted.rgb.assign(sierraCloudEdgeRadiance(painted.rgb, texColor.mul(painted.a), painted.a, daylight))
+                deck.rgb.assign(sierraCloudEdgeRadiance(deck.rgb, texColor.mul(deck.a), deck.a, daylight))
               })
             })
-            texColor.assign(cloudCompositeHdr(texColor, painted))
+            // The dome's share (cloudLayerVisible, cloudDomeBlend) scales the finished blend alone: a plain fade
+            // between the sky without the cloud and the sky with it. The composite itself reads the deck's own
+            // opacity (its hold on the sun's excess is not linear in it).
+            texColor.assign(mix(texColor, cloudCompositeHdr(texColor, deck), this.cloudVisibility))
           })
         })
         else If(coverage.greaterThan(0.0).and(this.cloudVisibility.greaterThan(0)), () => {
@@ -2413,7 +2418,7 @@ export class AlienSkyMesh extends Mesh {
         includeLegacyIceHalo,
         leanMilkyWay: leanMobile,
         // Not a latch: the selector is changed only behind the settings veil, where a rebuild is covered.
-        // SLOT(954, slice A): `weatherShared.value > 0` joins these flags (bit 22) when the deck calls sharedTurn.
+        // SLOT(954, slice A): slice A's sharedWeather() joins these flags (bit 22) when the deck calls sharedTurn.
         paintedLook: paintedDeckLook(),
       }
     }

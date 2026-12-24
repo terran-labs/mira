@@ -443,8 +443,9 @@ export function paintedDeckLook(): 0 | 1 | 2 | 3 {
 }
 /**
  * The post chain's build key fragment: empty at 0, so the shipped graph's key is unchanged.
- * SLOT(954, slice A): sharedTurn is a build-time choice too. When this deck calls it, add
- * `weatherShared.value > 0` here and to the dome's build flags (AlienSkyMesh wantSkyFlags, bit 22).
+ * SLOT(954, slice A): sharedTurn is a build-time choice too. When this deck calls it, add slice A's
+ * sharedTurnKey() here, and sharedWeather() to the dome's build flags (AlienSkyMesh wantSkyFlags, bit 22).
+ * Never key on weatherShared.value itself.
  */
 export function paintedDeckKey(): string { const look = paintedDeckLook(); return look ? `|pd${look}` : '' }
 
