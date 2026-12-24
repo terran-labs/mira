@@ -67,6 +67,11 @@ type N = any // TSL node
  */
 const UW_STRIP = new Set((typeof location !== 'undefined' ? new URLSearchParams(location.search).get('uwStrip') ?? '' : '').split(',').filter(Boolean))
 export const stripped = (piece: string): boolean => UW_STRIP.has(piece)
+/** MEASUREMENT ONLY (#1106): lets the shader text dump choose the pieces without a page link. */
+export function setStripForMeasure(pieces: readonly string[]): void {
+  UW_STRIP.clear()
+  for (const piece of pieces) UW_STRIP.add(piece)
+}
 
 export const waterUnderwater = defineParam<boolean>({ id: 'water.underwater', label: 'Underwater camera', group: 'Water', scope: 'client', default: true })
 /** How much light there is under water. 1 ships; the floor with depth holds at any setting. */
