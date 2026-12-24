@@ -1153,10 +1153,8 @@ async function main(): Promise<void> {
   }
   // Build mode (#542): pieces a player sets down in this world, saved in this browser per world.
   const firstSeen = new WeakMap<object, number>()
-  const otherVehicles = () => {
-    const at = (v: { object: { position: { x: number; y: number; z: number } } }) => ({ x: v.object.position.x, y: v.object.position.y, z: v.object.position.z })
-    return [...bots.vehicles.map(at), ...[...(sessionNetwork?.remotes.values() ?? [])].map(r => at(r.vehicle))]
-  }
+  const vehicleAt = (v: { object: { position: { x: number; y: number; z: number } } }) => ({ x: v.object.position.x, y: v.object.position.y, z: v.object.position.z })
+  const otherVehicles = () => [...bots.vehicles.map(vehicleAt), ...[...(sessionNetwork?.remotes.values() ?? [])].map(r => vehicleAt(r.vehicle))]
   const build = new BuildMode({
     canvas: game.canvas,
     camera: game.camera,
@@ -1197,6 +1195,8 @@ async function main(): Promise<void> {
       vehicle.teleport(new Vector3(x, y + vehicle.restHeight(), z), headingOf(vehicle.body.rotation()))
     },
     others: otherVehicles,
+    // This browser's own, or the copies of the host's.
+    bots: () => [...bots.vehicles.map(vehicleAt), ...[...(sessionNetwork?.remotes.values() ?? [])].filter(r => r.info.bot || isBotId(r.info.id)).map(r => vehicleAt(r.vehicle))],
     players: () => [...(sessionNetwork?.remotes.values() ?? [])].filter(r => !r.info.bot && !isBotId(r.info.id)).map(r => ({ x: r.vehicle.object.position.x, z: r.vehicle.object.position.z })),
     enterFreeCamera: () => {
       cameraBeforeBuild = camMode.value

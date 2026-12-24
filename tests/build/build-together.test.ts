@@ -53,7 +53,7 @@ function player(name: string, token: string, store = new Map<string, string>(), 
   const mine = { store, frames: [] as (() => void)[] }
   const on = <T>(run: () => T): T => { const was = page; page = mine; try { return run() } finally { page = was } }
   const copy = new RoomBuild()
-  const me = { key: KEY, vehicle: { x: 900, y: 31, z: 900 }, reshaped: 0, standing: 0 }
+  const me = { key: KEY, vehicle: { x: 900, y: 31, z: 900 }, bots: [] as { x: number; y: number; z: number }[], reshaped: 0, standing: 0 }
   let net: ReturnType<typeof joinRoom> | null = null
   const rebuilt: (() => void)[] = []
   const host: BuildHost = {
@@ -61,7 +61,7 @@ function player(name: string, token: string, store = new Map<string, string>(), 
     heightAt: () => 30, liquidHeightAt: () => -Infinity, look: () => 0, worldKey: () => me.key, playing: () => true, touch: () => false,
     setPlayerBases: placements => { me.standing = placements.length }, setPreview: () => {}, movePreview: () => {},
     onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, enterFreeCamera: () => {}, leaveFreeCamera: () => {},
-    solo: () => !net, reshape: () => { me.reshaped++ }, vehicle: () => me.vehicle, worldSize: () => 4096,
+    solo: () => !net, reshape: () => { me.reshaped++ }, vehicle: () => me.vehicle, others: () => me.bots, bots: () => me.bots, worldSize: () => 4096,
   }
   const mode = on(() => new BuildMode(host)), dock = mode as unknown as Dock
   const join = () => { net = joinRoom(room, name, true, token, copy, token.slice(0, 1).repeat(32)) }
@@ -259,6 +259,23 @@ describe('a guest\'s own dock', () => {
     expect(sam.me.standing).toBe(1)
     sam.me.vehicle = { x: 500, y: 31, z: 0 }; play(200, host, sam)
     expect(sam.me.standing).toBe(2)
+  })
+
+  // One bot wandering over the place kept a whole cleared village from coming back.
+  for (const online of [true, false]) it(`brings a cleared base back under Undo though a bot stands on part of it, and that part once it has left, ${online ? 'in a room' : 'alone'}`, () => {
+    const host = player('Host', HOST, undefined, online)
+    play(100, host); host.build(0); host.build(300); play(1000, host)
+    host.clear(); play(1000, host)
+    expect([host.xs(), host.me.standing]).toEqual([[], 0])
+    host.me.bots = [{ x: 302, y: 31, z: 0 }]
+    host.undo(); play(1000, host)
+    expect(host.xs().sort()).toEqual([0, 300])
+    expect(host.me.standing).toBe(1)
+    host.me.bots = [{ x: 600, y: 31, z: 0 }]; play(200, host)
+    expect(host.me.standing).toBe(2)
+    // What stands stays, whoever drives over it.
+    host.me.bots = [{ x: 0, y: 31, z: 0 }]; host.build(600, 200); play(500, host)
+    expect(host.me.standing).toBe(3)
   })
 })
 

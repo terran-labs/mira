@@ -498,12 +498,12 @@ describe('a piece built where a guest is driving', () => {
     const at = (id: number, x: number) => parseSave({ v: 1, pieces: [{ id, k: 'plaza', x, y: 30, z: 0, r: 0, s: 1, g: 1 }] }).pieces[0]
     const old = at(1, 0), fresh = at(2, 300)
     const guest = { x: 302, y: 31, z: 1 }
-    expect([...piecesToHold([old], [old, fresh], guest, 2048, flat)]).toEqual([2])
+    expect([...piecesToHold([old], [old, fresh], [guest], 2048, flat)]).toEqual([2])
     // Driven clear: it comes in with the next look. Parked on what already stands: nothing changes.
-    expect(piecesToHold([old], [old, fresh], { ...guest, x: 400 }, 2048, flat).size).toBe(0)
+    expect(piecesToHold([old], [old, fresh], [{ ...guest, x: 400 }], 2048, flat).size).toBe(0)
     // Pieces come from the room as new objects each time.
-    expect(piecesToHold([{ ...old }], [{ ...old }], { x: 1, y: 31, z: 1 }, 2048, flat).size).toBe(0)
-    expect(piecesToHold([], [fresh], null, 2048, flat).size).toBe(0)
+    expect(piecesToHold([{ ...old }], [{ ...old }], [{ x: 1, y: 31, z: 1 }], 2048, flat).size).toBe(0)
+    expect(piecesToHold([], [fresh], [], 2048, flat).size).toBe(0)
   })
 })
 

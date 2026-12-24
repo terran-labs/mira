@@ -43,7 +43,7 @@ import { BUILD_HALVES, buildClearance, buildEveryone, buildGuestBrush, buildType
 import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
 import { groundUnder, levelUnder, type Spot } from './cursorRay'
 import { copyCurveState } from '../world/curve'
-import { blockedByVehicle, clearArrival, returningBlocked, piecesToHold } from './vehicleGuard'
+import { blockedByVehicle, clearArrival, piecesToHold } from './vehicleGuard'
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
 import './build-mode.css'
 import {
@@ -93,7 +93,9 @@ export interface BuildHost {
   worldSize?(): number
   /** Where every other vehicle this client knows of is (other drivers in the room, bots), for the same guard. */
   others?(): { x: number; y: number; z: number }[]
-  /** The same without the bots: the vehicles the room keeps a guest's work clear of (shared/buildState.ts guestRefusal). */
+  /** The bots alone: nobody's own game keeps a piece off them, so this one does. */
+  bots?(): { x: number; y: number; z: number }[]
+  /** The other drivers without the bots: the vehicles the room keeps a guest's work clear of (shared/buildState.ts guestRefusal). */
   players?(): { x: number; z: number }[]
   /** True while someone has just joined the room and this client has not yet heard where they are. */
   arriving?(): boolean
@@ -258,7 +260,7 @@ export class BuildMode {
   private settled = ''
   /** What others in the room have changed since `takeUp` last ran. */
   private readonly theirs = new Set<BuildHalf>()
-  /** The pieces last given to the world, so one arriving on this player's vehicle can wait. Null: nothing waits. */
+  /** The pieces last given to the world, so one coming in where a vehicle stands can wait. Null: nothing waits. */
   private placed: readonly BuildPiece[] | null = null
   /** True when the piece in hand cannot be built because the player's vehicle is under it. */
   private parkedUnder = false
@@ -268,8 +270,10 @@ export class BuildMode {
   private rule: string | null = null
   /** The welcome (RoomBuild.epoch) whose whole build has been taken up. */
   private arrivedFor = 0
-  /** Pieces of the save kept out of the world because a vehicle stands where they go (waitForVehicles). */
-  private held = new Set<number>()
+  /** Pieces of the build kept out of the world because a vehicle stands where they go (waiting). */
+  private held: ReadonlySet<number> = new Set()
+  /** The waiting pieces the dock has spoken of. */
+  private toldHeld: ReadonlySet<number> = this.held
   /** A line the dock shows in place of the tool's hint for a moment: why something was refused. */
   private notice: { text: string; until: number } | null = null
   /** The redo steps the last remember() discarded, handed back if that step turns out empty. */
@@ -540,10 +544,7 @@ export class BuildMode {
       this.shown = true
       this.canEdit = room!.mayEdit && (ready || (builder && room!.heldWorld !== key))
     } else {
-      // Coming back when the last guest leaves, a piece waits while a vehicle stands where it goes.
-      if (solo && !this.shown && !switched) this.waitForVehicles()
       this.shown = this.canEdit = solo
-      if (!solo) this.held.clear()
     }
     this.settled = stamp()
     if (!this.canEdit) { this.stroke = null; this.spanStart = null }
@@ -580,7 +581,7 @@ export class BuildMode {
   /** Set the pieces in hand in the world. */
   private apply(arrive?: BaseArrivalCue): void {
     this.changes++
-    if (this.live) this.held = this.placed ? piecesToHold(this.placed, this.now.p, this.host.vehicle?.(), this.size, (x, z) => this.host.heightAt(x, z)) : new Set()
+    this.held = this.waiting()
     const standing = this.standing()
     this.host.setPlayerBases(this.shown ? this.cache.placements({ v: 1, n: 0, pieces: standing }, this.world()) : [], arrive)
     this.placed = this.shown ? standing : []
@@ -638,23 +639,6 @@ export class BuildMode {
     this.notice = { text, until: performance.now() + 4500 }
   }
 
-  /**
-   * Undo or redo would bring back a piece where a vehicle now stands. The step is refused and kept,
-   * and the dock says why: the piece is not dropped, and the vehicle is not trapped or thrown.
-   */
-  private refused(state: Build, verb: 'undo' | 'redo'): boolean {
-    if (this.host.arriving?.() && state.p.some(p => !this.now.p.includes(p))) {
-      this.refuse(`Someone is just arriving. Try ${verb} again in a moment.`)
-      this.lastHint = ''
-      return true
-    }
-    const back = returningBlocked(this.now.p, state.p, this.drivers(), this.size, (x, z) => this.host.heightAt(x, z))
-    if (!back) return false
-    this.refuse(`Your vehicle is where the ${pieceKind(back.k)?.name.toLowerCase() ?? 'piece'} would come back. Drive it clear, then ${verb} again.`)
-    this.lastHint = ''
-    return true
-  }
-
   private restore(state: Build): void {
     const before = this.now.p
     this.paths.close()
@@ -674,7 +658,11 @@ export class BuildMode {
     if (this.live) this.catchUp()
     const [from, to] = verb === 'undo' ? [this.history, this.undone] : [this.undone, this.history]
     const next = from[from.length - 1]
-    if (!next || this.refused(next, verb)) return
+    if (!next) return
+    if (this.host.arriving?.() && next.p.some(p => !this.now.p.includes(p))) {
+      this.refuse(`Someone is just arriving. Try ${verb} again in a moment.`)
+      return
+    }
     from.pop()
     to.push(this.now)
     this.restore(next)
@@ -921,26 +909,28 @@ export class BuildMode {
   }
 
   /**
-   * Pieces coming back into the world on their own (the solo gate lifting) wait while a vehicle
-   * stands where they go, and arrive once it has driven clear. They stay in the save throughout.
+   * The pieces that wait: new to this player's world, with their own vehicle or a bot standing where
+   * they go. One arriving from the room, one undo brings back, and the whole build when the last guest
+   * of a room without builds leaves all wait like this, and come in once the vehicle has driven
+   * clear. In a room everybody's own game keeps pieces off them, so nobody waits for another player.
    */
-  private waitForVehicles(): void {
-    this.held = new Set(this.now.p.filter(p => this.blockedByVehicle(p)).map(p => p.id))
+  private waiting(): ReadonlySet<number> {
+    if (!this.shown || !this.placed) return new Set()
+    const own = this.host.vehicle?.()
+    return piecesToHold(this.placed, this.now.p, [...(own ? [own] : []), ...(this.host.bots?.() ?? [])], this.size, (x, z) => this.host.heightAt(x, z))
   }
 
-  /** Let waiting pieces in as their ground clears: of this player's vehicle in a room, of everyone's alone. Returns true when any arrived. */
-  private releaseHeld(): boolean {
-    let arrived = false
+  /** Lets waiting pieces in as their ground clears, and says in the dock what they wait for. */
+  private watchHeld(): void {
+    if (!this.held.size) return
+    const now = this.waiting()
+    if ([...this.held].some(id => !now.has(id))) this.apply()
+    if (!this.held.size || !this.active) return
     const own = this.host.vehicle?.()
-    const blocked = (piece: BuildPiece) => this.live
-      ? !!own && blockedByVehicle(piece, [own], this.size, (x, z) => this.host.heightAt(x, z))
-      : this.blockedByVehicle(piece)
-    for (const piece of this.now.p) {
-      if (this.held.has(piece.id) && !blocked(piece)) { this.held.delete(piece.id); arrived = true }
-    }
-    // A piece removed from the save meanwhile no longer waits.
-    for (const id of [...this.held]) if (!this.now.p.some(p => p.id === id)) this.held.delete(id)
-    return arrived
+    if (own && this.now.p.some(p => this.held.has(p.id) && blockedByVehicle(p, [own], this.size, (x, z) => this.host.heightAt(x, z)))) {
+      this.refuse('Some pieces are waiting for your vehicle to drive clear of where they stand.')
+    } else if (this.held !== this.toldHeld) this.refuse('A bot is where some pieces go. They appear once it has driven off.')
+    this.toldHeld = this.held
   }
 
   private proposeAt(hit: Hit | null): BuildPiece | null {
@@ -1007,10 +997,7 @@ export class BuildMode {
     const offer = playing && (!this.live || this.host.room!.mayEdit)
     if (offer !== this.offered) { this.offered = offer; document.documentElement.classList.toggle('mira-can-build', offer) }
     this.takeUp()
-    if (this.held.size) {
-      if (this.releaseHeld()) this.apply()
-      if (this.held.size && this.active) this.refuse('Some pieces are waiting for your vehicle to drive clear of where they stand.')
-    }
+    this.watchHeld()
     this.runCourse(playing)
     this.setViewOnly(!this.canEdit)
     if (!this.active) return
