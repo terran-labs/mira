@@ -2,18 +2,16 @@ import * as THREE from 'three/webgpu'
 import { hash2, lerp } from './noise'
 import type { OutcropArchetype } from './TerrainOutcroppings'
 
-/** Units are column radii. Local +Z faces downhill. */
-export const BASALT_BASE = -5
+/** Dimensions are in column radii. +Z runs downhill. */
+export const BASALT_BASE = -7
 export const BASALT_GRADE = 0.65
-export const MAX_SITES = 21
+export const MAX_SITES = 10
 export const DRUMS = [
-  { x: -3.48, z: 2.41, yaw: 0.38, length: 1.56, radius: 0.59 },
-  { x: -1.32, z: 2.88, yaw: -0.43, length: 2.17, radius: 0.79 },
-  { x: 2.35, z: 2.54, yaw: 0.84, length: 1.35, radius: 0.64 },
+  { x: -3.1, z: 3.19, yaw: 0.27, length: 2.33, radius: 0.74 },
+  { x: -1.98, z: 3.98, yaw: 1.24, length: 0.93, radius: 0.61 },
 ]
 
 type Point = { x: number; z: number }
-type Cell = { centre: Point; rim: Point[]; low: number; high: number; broken: boolean }
 const noise = (i: number, j: number) => hash2(i, j, 884) / 0x80000000 - 1
 
 /** Intersect a cell with the centre's side of a perpendicular bisector.
@@ -35,142 +33,212 @@ function clip(rim: Point[], centre: Point, other: Point): Point[] {
   return out
 }
 
-/** A ring of unextruded neighbours closes the outside cells. */
-export function coolingCells(): Cell[] {
-  const lattice: Point[][] = []
-  for (let row = -1; row <= 3; row++) {
-    const strip: Point[] = []
-    for (let i = -2; i < 8; i++) {
-      strip.push({
-        x: (i - 2.5 + row / 2) * Math.sqrt(3) + noise(row, i) * 0.17,
-        z: 1 - 1.5 * row + noise(row + 19, i) * 0.16,
-      })
+/** Leave a complete ring of neighbours outside the flow. Each interior
+ * edge then belongs to two cells, and each corner to at most three. */
+export function coolingCells() {
+  const widths = [10, 11, 12, 11, 10]
+  const field: Point[] = []
+  const rows = widths.map(() => [] as Point[])
+  for (let row = -1; row <= widths.length; row++) {
+    const width = widths[row] ?? 11
+    for (let i = -2; i < width + 2; i++) {
+      const x = (i - (width - 1) / 2) * Math.sqrt(3) + noise(row, i) * 0.22
+      const p = { x, z: 2.52 - row * 1.5 + noise(row + 19, i) * 0.17 + 0.015 * x * x }
+      field.push(p)
+      if (rows[row] && i >= 0 && i < width) rows[row].push(p)
     }
-    lattice.push(strip)
   }
-  // Pinch the front between two cooling centres. The short diagonal of
-  // this diamond flips, taking one side off each neighbouring hexagon.
-  lattice[0][5] = { x: -0.05, z: 1.81 }
-  lattice[2][4] = { x: 0.04, z: 0.17 }
-  lattice[1][4] = { x: -1.03, z: 1.04 }
-  lattice[1][5] = { x: 1.04, z: 0.96 }
-  const field = lattice.flat()
-  // The short stump in the apron reaches past the three rows. Complete
-  // its outside edge so the two oblique bisectors cannot meet in a spike.
-  field.push({ x: -0.89, z: 3.25 }, { x: 0.81, z: 3.34 })
-  // Heights above the local bed for two cooling fronts. The highest step
-  // changes sides, and the rear joint disappears into the hill at the low end.
-  const fronts = [
-    [[-0.08, 1.14], [0.92, 2.38], [0.64, 3.82], [1.76, 1.13], [1.32, 1.85], [0.69, -0.21]],
-    [[0.77, 3.28], [1.68, 5.48], [2.25, 7.29], [4.08, 3.87], [1.21, 1.74]],
-    [[-0.38, 2.61], [0.65, 5.9], [2.19, 3.8], [0.17, -0.34]],
-  ]
-  function cell(centre: Point, low: number, high: number, broken: boolean) {
-    let rim = [{ x: -10, z: -10 }, { x: 10, z: -10 }, { x: 10, z: 10 }, { x: -10, z: 10 }]
+  // Flip one cooling junction. Two of its cells lose a side and two gain one.
+  Object.assign(rows[1][5], { x: -0.04, z: 0.37 })
+  Object.assign(rows[3][5], { x: 0.04, z: -1.31 })
+  Object.assign(rows[2][5], { x: -1.04, z: -0.44 })
+  Object.assign(rows[2][6], { x: 1.04, z: -0.51 })
+  return rows.flatMap((strip, row) => strip.map((centre, i) => {
+    let rim = [{ x: -18, z: -12 }, { x: 18, z: -12 }, { x: 18, z: 12 }, { x: -18, z: 12 }]
     for (const p of field) if (p !== centre) rim = clip(rim, centre, p)
-    return { centre, rim, low, high, broken }
-  }
-  const cells = fronts.flatMap((heights, row) => heights.map(([low, high], i) =>
-    cell(lattice[row + 1][i + 2], low, high, row === 2 || (row === 1 && i === 2))))
-  cells.push(cell(lattice[0][5], 0.43, 1.18, false))
-  return cells
+    // Ground-level pavement, low steps, a tall face, shattered entablature,
+    // then a buried return. One flank always dives under the flow.
+    const x = centre.x
+    const end = Math.min(1, Math.max(0, (x + 9.4) / 5), Math.max(0, (10.8 - x) / 3))
+    const crown = [0.31, 1.14, 4.36, 5.74, 0.68][row]
+    const relief = [0.19, 0.58, 1.51, 1.37, 0.79][row] * noise(row + 8, i)
+    const step = end * (crown + relief) - 1.7 * (1 - end)
+    const height = step - BASALT_GRADE * centre.z
+    return { centre, rim, height }
+  }))
 }
 
+interface Junction extends Point {
+  id: number
+  levels: number[]
+  vertices: Map<number, number>
+}
+interface Edge {
+  a: Junction
+  b: Junction
+  left: number
+  right: number
+}
+
+/** Emit each cap once. Along a shared edge only the step above the lower
+ * cap is exposed. At triple junctions split the tallest face at the third
+ * height as well, so the visual mesh and Rapier have no T junctions. */
 export function basaltColumns(lod: OutcropArchetype): THREE.BufferGeometry {
   const vertices: number[] = [], indices: number[] = [], tones: number[] = []
-  const point = new THREE.Vector3()
-  const rotation = new THREE.Euler(0, 0, 0, 'YXZ')
-  const cells = coolingCells()
-  const samples = lod < 2 ? [0.032, 0.968] : [0]
+  const corners = new Map<string, Junction>(), edges = new Map<string, Edge>()
+  function vertex(x: number, y: number, z: number, lift: number, tone: number, stain = 0) {
+    vertices.push(x, y, z)
+    tones.push(tone, lift, stain)
+    return vertices.length / 3 - 1
+  }
 
-  function column(cell: Cell, id: number, drum?: typeof DRUMS[number]) {
-    const { centre, rim, low, high, broken } = cell
-    const first = vertices.length / 3
-    const count = rim.length * samples.length
-    const bed = -BASALT_GRADE * centre.z
-    const length = drum?.length ?? 0
-    const value = 0.97 + noise(id, 71) * 0.19
-    const tilt = drum ? -Math.PI / 2 + Math.atan(BASALT_GRADE * Math.sin(drum.yaw)) : 0
-    rotation.set(0, drum?.yaw ?? 0, tilt, 'YXZ')
-    function vertex(u: number, y: number, w: number, lift: number, tone: number, stain: number) {
-      point.set(u, y, w).applyEuler(rotation)
-      vertices.push(centre.x + point.x, point.y + bed + (drum ? 0.21 : 0), centre.z + point.z)
-      // The second component is the vertical displacement per metre of dip.
-      // Both the shader and Rapier read it, including at the fracture steps.
-      tones.push(value * tone, lift, stain)
+  // Seeded dip interpolates between a low shelf and a tall arc. At a
+  // junction every meeting face has the same displacement. Its derivative
+  // in height is positive, so neighbouring tops never exchange order.
+  function liftAt(x: number, h: number, z: number) {
+    const above = h + BASALT_GRADE * z
+    // Pin the low pavement to the toe while changing the crest's curvature.
+    const arc = 0.52 + 0.31 * Math.cos(x * 0.69)
+    return Math.max(0, above - 0.75) * arc +
+      Math.min(1, Math.max(0, (above - 1) / 3)) * (1.67 - 0.14 * x)
+  }
+  function corner(p: Point, height: number) {
+    const key = p.x.toFixed(6) + '/' + p.z.toFixed(6)
+    let c = corners.get(key)
+    if (!c) {
+      c = { ...p, id: corners.size, levels: [], vertices: new Map() }
+      corners.set(key, c)
     }
+    c.levels.push(height)
+    return c
+  }
 
-    // A closed, shallow socket at each break. The exposed ledge leans
-    // slightly on the shattered back row, but the long joint faces stay put.
-    function ring(f: number, dy: number, scale: number, tone: number, stain = 0) {
-      const base = vertices.length / 3
-      for (let i = 0; i < rim.length; i++) {
-        const a = rim[i], b = rim[(i + 1) % rim.length]
-        for (const t of samples) {
-          const u = lerp(a.x, b.x, t) - centre.x, w = lerp(a.z, b.z, t) - centre.z
-          // Follow the same chipped corner on both sides of its narrow bevel.
-          // Keep the three rings of a joint registered, even on a short stump.
-          const corner = t < 0.5 ? i : (i + 1) % rim.length
-          const split = noise(id, corner + 41)
-          const chip = Math.max(0, noise(id, corner + 51)) ** 2
-          const cut = (u * noise(id, 34) + w * noise(id, 35)) * (broken ? 0.29 : 0.105)
-            + f * (0.11 * split - chip * 0.15)
-          const breakage = f === 1 ? 0.21 * chip : 0
-          const socket = dy === 0 && f > 0 && f < 1 ? 0.019 * split : 0
-          const r = scale - breakage + socket
-          const h = drum ? (f - 0.5) * length : lerp(-0.92, low, f)
-          // The shortest profile limits bevel thickness so a buried stub
-          // cannot invert its last cross joint when the other profile rises.
-          const thickness = drum ? 1 : Math.min(1, 0.92 + Math.min(low, high))
-          const y = f < 0 ? BASALT_BASE - bed : h + dy * thickness + cut
-          const offset = broken ? Math.max(0, f - 0.64) * 0.85 * noise(id, 37) : 0
-          vertex(u * r + offset, y, w * r, f < 0 ? 0 : f * (high - low),
-            tone * (1 + split * 0.097 - breakage * 0.8), stain)
+  // Register all shared heights before deciding where the exposed joints run.
+  const caps = coolingCells().map(({ centre, rim, height }) => {
+    const ring = rim.map(p => corner(p, height))
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], b = ring[(i + 1) % ring.length]
+      const key = Math.min(a.id, b.id) + '/' + Math.max(a.id, b.id)
+      const edge = edges.get(key)
+      if (edge) edge.right = height
+      else edges.set(key, { a, b, left: height, right: BASALT_BASE })
+    }
+    return { centre, ring, height }
+  })
+  for (const p of corners.values()) p.levels.sort((a, b) => a - b)
+
+  function at(p: Junction, h: number, notch = 0, stain = 0) {
+    const prev = p.vertices.get(h)
+    if (prev !== undefined) return prev
+    const root = h === BASALT_BASE
+    const shift = root ? 0 : noise(p.id, 12) * 0.116
+    const exposure = Math.max(0, Math.min(1, (h + p.z * BASALT_GRADE + 0.8) / 1.8))
+    const tone = (0.31 + 0.56 * exposure) * (1 - 0.67 * notch)
+    const i = vertex(p.x + notch * noise(p.id, 19) * 0.035, h + shift,
+      p.z - notch * 0.048, liftAt(p.x, h, p.z), tone, stain)
+    p.vertices.set(h, i)
+    return i
+  }
+
+  for (const [id, cap] of caps.entries()) {
+    const { centre, ring, height } = cap
+    const outer = ring.map(p => at(p, height))
+    const tone = 1 + noise(id, 73) * 0.15
+    const cut = lod < 2 ? ring.map(p => {
+      const t = 0.875 + noise(id, p.id) * 0.078
+      const x = lerp(centre.x, p.x, t), z = lerp(centre.z, p.z, t)
+      const chip = noise(p.id, 12) * 0.116 + 0.076 + noise(id, p.id + 19) * 0.056
+      return vertex(x, height + chip, z, liftAt(x, height, z), tone)
+    }) : outer
+    if (lod === 3) {
+      for (let i = 1; i + 1 < outer.length; i++) indices.push(outer[0], outer[i + 1], outer[i])
+      continue
+    }
+    const centreIndex = vertex(centre.x, height + 0.082, centre.z, liftAt(centre.x, height, centre.z), tone)
+    for (let i = 0; i < ring.length; i++) {
+      const j = (i + 1) % ring.length
+      if (cut !== outer) indices.push(outer[i], cut[i], outer[j], outer[j], cut[i], cut[j])
+      indices.push(centreIndex, cut[j], cut[i])
+    }
+  }
+  function chain(p: Junction, low: number, high: number) {
+    const path = [{ index: at(p, low), h: low }]
+    let from = low
+    for (const h of p.levels) {
+      if (h <= low || h > high) continue
+      // Hide cross joints under the bed. Cut actual grooves at close range.
+      const start = Math.max(from, -p.z * BASALT_GRADE - 0.18)
+      if (lod < 2 && h - start > 0.84) {
+        const count = h - start > 2.2 ? 2 : 1
+        for (let i = 1; i <= count; i++) {
+          const y = lerp(start, h, i / (count + 1) + noise(p.id, i) * 0.055)
+          if (lod === 0) path.push({ index: at(p, y - 0.053, 0, 1), h: y - 0.053 })
+          path.push({ index: at(p, y, lod === 0 ? 1 : 0.38), h: y })
+          if (lod === 0) path.push({ index: at(p, y + 0.046), h: y + 0.046 })
         }
       }
-      if (base === first) return
-      for (let i = 0; i < count; i++) {
-        const a = base + i, b = base + (i + 1) % count
-        indices.push(a - count, a, b - count, b - count, a, b)
-      }
+      path.push({ index: at(p, h), h })
+      from = h
     }
+    return path
+  }
 
-    if (drum) {
-      ring(0, 0, 0.87, 0.72)
-      if (lod < 2) ring(0, 0.083, 1, 0.82)
-    } else {
-      ring(-1, 0, 1, 0.18)
-      if (lod < 3) ring(0, 0, 1, 0.34)
-      if (lod < 2) {
-        for (const f of [0.32 + noise(id, 81) * 0.14, 0.68 + noise(id, 82) * 0.115]) {
-          const depth = 0.044 + noise(id, f < 0.5 ? 91 : 92) * 0.021
-          if (lod === 0) ring(f, -depth, 1, 0.92, 1)
-          ring(f, 0, lod === 0 ? 1 - depth : 0.97, lod === 0 ? 0.4 : 0.81)
-          ring(f, depth, 1, 0.96)
-        }
-      }
-    }
-    if (lod < 3) ring(1, -0.086, 1, 0.99)
-    if (lod === 0) ring(1, -0.022, 0.956, 1.18)
-    ring(1, 0, lod === 3 ? 1 : 0.843, 1)
-    const top = vertices.length / 3 - count
-    const centreIndex = vertices.length / 3
-    vertex(0, drum ? -length / 2 : BASALT_BASE - bed, 0, 0, 0.45, 0)
-    vertex(0, drum ? length / 2 : low, 0, high - low, 1, 0)
-    for (let i = 0; i < count; i++) {
-      const next = (i + 1) % count
-      indices.push(centreIndex, first + i, first + next, centreIndex + 1, top + next, top + i)
+  const border = new Map<Junction, Junction>()
+  for (const { a, b, left, right } of edges.values()) {
+    if (right === BASALT_BASE) border.set(a, b)
+    if (left === right) continue
+    const low = Math.min(left, right), high = Math.max(left, right)
+    const u = chain(left > right ? a : b, low, high)
+    const v = chain(left > right ? b : a, low, high)
+    let i = 0, j = 0
+    while (i + 1 < u.length || j + 1 < v.length) {
+      const start = u[i].index, end = v[j].index
+      if (j + 1 === v.length || (i + 1 < u.length && u[i + 1].h <= v[j + 1].h)) {
+        indices.push(start, u[++i].index, end)
+      } else indices.push(start, v[++j].index, end)
     }
   }
 
-  cells.forEach((cell, i) => column(cell, i))
-  DRUMS.forEach((drum, i) => {
-    const rim = Array.from({ length: 6 }, (_, j) => ({
-      x: drum.x + drum.radius * Math.cos(j * Math.PI / 3),
-      z: drum.z + drum.radius * Math.sin(j * Math.PI / 3),
-    }))
-    column({ centre: drum, rim, low: 0, high: 0, broken: false }, cells.length + i, drum)
-  })
+  // Only the outside skirt reaches the underside, even on a concave front.
+  const perimeter = [border.keys().next().value!]
+  while (perimeter.length < border.size) perimeter.push(border.get(perimeter[perimeter.length - 1])!)
+  const floor = perimeter.map(p => at(p, BASALT_BASE))
+  const plan = perimeter.map(p => new THREE.Vector2(p.x, p.z))
+  for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(plan, [])) {
+    indices.push(floor[a], floor[b], floor[c])
+  }
+
+  // Two broken pieces of one shaft caught together at the downhill toe.
+  for (const [id, d] of DRUMS.entries()) {
+    const tilt = -Math.PI / 2 + Math.atan(BASALT_GRADE * Math.sin(d.yaw))
+    const euler = new THREE.Euler(0, d.yaw, tilt, 'YXZ')
+    function drumPoint(u: number, v: number, w: number, tone: number) {
+      const p = new THREE.Vector3(u, v, w).applyEuler(euler)
+      return vertex(d.x + p.x, p.y - BASALT_GRADE * d.z + 0.12, d.z + p.z, 0, tone)
+    }
+    const first = vertices.length / 3
+    const rings = lod < 2 ? [-0.5, -0.43, 0.43, 0.5] : [-0.5, 0.5]
+    for (const f of rings) {
+      const base = vertices.length / 3
+      for (let i = 0; i < 6; i++) {
+        const a = i * Math.PI / 3
+        const r = d.radius * (Math.abs(f) === 0.5 && lod < 2 ? 0.85 : 1)
+        drumPoint(r * Math.cos(a), f * d.length + 0.22 * noise(id + 2, i), r * Math.sin(a), 0.78)
+      }
+      if (base === first) continue
+      for (let i = 0; i < 6; i++) {
+        const a = base + i, b = base + (i + 1) % 6
+        indices.push(a - 6, a, b - 6, b - 6, a, b)
+      }
+    }
+    const top = vertices.length / 3 - 6
+    const bottomCap = drumPoint(0, -d.length / 2, 0, 0.91)
+    const topCap = drumPoint(0, d.length / 2, 0, 0.91)
+    for (let i = 0; i < 6; i++) {
+      const j = (i + 1) % 6
+      indices.push(bottomCap, first + i, first + j, topCap, top + j, top + i)
+    }
+  }
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
   geometry.setAttribute('cliffCavity', new THREE.Float32BufferAttribute(tones, 3))

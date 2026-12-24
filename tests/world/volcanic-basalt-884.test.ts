@@ -5,7 +5,7 @@ import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { qualityProfile } from '../../src/core/quality'
 import { updateCurve } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
-import { coolingCells, MAX_SITES } from '../../src/world/terrain/basaltColumns'
+import { BASALT_BASE, coolingCells, MAX_SITES } from '../../src/world/terrain/basaltColumns'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -29,6 +29,16 @@ it('packs the cooling front along shared edges, including its irregular flank', 
   }
   const key = (p: { x: number; z: number }) => [p.x.toFixed(5), p.z.toFixed(5)].join(',')
   const edges = cells.map(({ rim }) => rim.map((p, i) => [key(p), key(rim[(i + 1) % rim.length])]))
+  // Carry only the outer wall to the floor. Interior walls waste the
+  // phone budget and create duplicate collision surfaces at shared steps.
+  const directed = new Set(edges.flat().map(([a, b]) => a + '/' + b))
+  const border = edges.flat().filter(([a, b]) => !directed.has(b + '/' + a))
+  const mesh = basalt.buildGeometry(0, true)
+  const p = mesh.getAttribute('position')
+  const floor = []
+  for (let i = 0; i < p.count; i++) if (p.getY(i) === BASALT_BASE) floor.push(i)
+  expect(floor.length).toBe(border.length)
+  mesh.dispose()
   for (const cell of edges) {
     const neighbours = edges.filter(other => other !== cell && other.some(([x, y]) =>
       cell.some(([a, b]) => a === y && b === x)))
