@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { frontPatch } from './sculptGeometry'
+import type { ReySkeleton } from './skeleton'
 
 export interface EyePose {
   blink: number
@@ -21,6 +22,7 @@ export class ReyEyes {
   private gaze = 0
   private elevation = 0
   private depth = 1
+  private joints!: ReySkeleton['eyes']
 
   constructor(private readonly face: Face, private readonly sides: number, private readonly offset: () => number) {
     this.lidSides = sides * 2
@@ -53,6 +55,27 @@ export class ReyEyes {
     this.spans[this.spans.length - 1].end = this.offset()
   }
 
+  /** A sliding lid has no travel at its corners. Measure the influence from
+   * the sculpted closed edge, then bind that edge back to the open socket. */
+  bind(geometry: T.BufferGeometry, rig: ReySkeleton): void {
+    const { position: p, skinIndex, skinWeight } = geometry.attributes
+    this.joints = rig.eyes
+    const start = this.spans[0].start, end = this.spans[1].end
+    this.neutral = new Float32Array(p.array.subarray(start * 3, end * 3))
+    for (const [side, eye] of this.spans.entries()) {
+      const { iris, upper, lower } = this.joints[side]
+      for (let i = eye.start + this.lidSides; i < eye.iris - this.sides; i++) {
+        const y = p.getY(eye.start + (i - eye.start) % this.lidSides)
+        const travel = p.getY(i) - y
+        const weight = Math.min(1, Math.abs(travel) / (travel < 0 ? .053 : .035))
+        skinIndex.setY(i, rig.skeleton.bones.indexOf(travel < 0 ? upper : lower))
+        skinWeight.setXY(i, 1 - weight, weight)
+        p.setY(i, y)
+      }
+      for (let i = eye.iris; i < eye.end; i++) skinIndex.setX(i, rig.skeleton.bones.indexOf(iris))
+    }
+  }
+
   update(geometry: T.BufferGeometry, pose: EyePose | undefined, depth: number): void {
     const blink = pose && Number.isFinite(pose.blink) ? T.MathUtils.clamp(pose.blink, 0, 1) : 0
     const gaze = pose && Number.isFinite(pose.gaze) ? T.MathUtils.clamp(pose.gaze, -1, 1) : 0
@@ -60,10 +83,15 @@ export class ReyEyes {
     if (blink === this.blink && gaze === this.gaze && elevation === this.elevation && depth === this.depth) return
     const p = geometry.attributes.position
     const first = this.spans[0].start
-    const end = this.spans[1].end
-    this.neutral ??= new Float32Array(p.array.subarray(first * 3, end * 3))
     const rest = this.neutral
-    for (const eye of this.spans) {
+    for (const [side, eye] of this.spans.entries()) {
+      const { upper, lower, iris } = this.joints[side]
+      upper.position.y = .308 - blink * .053
+      lower.position.y = .220 + blink * .035
+      iris.position.x = (side ? .083 : -.083) + .008 * gaze
+      iris.position.y = .264 + .004 * elevation
+      // The bones own X and Y. Only the depth correction for the curved
+      // cornea remains, evaluated on this small span of the head buffer.
       if (blink !== this.blink || depth !== this.depth) {
         for (let i = eye.start + this.lidSides; i < eye.iris - this.sides; i++) {
           const k = (i - first) * 3
@@ -73,7 +101,7 @@ export class ReyEyes {
           const lift = this.face(x, rest[k + 1]) - rest[k + 2]
           // Roll forward over the cornea as the upper lid descends.
           const z = this.face(x, y) - T.MathUtils.lerp(.004, lift, Math.min(1, blink * 8))
-          p.setXYZ(i, x, y, z * depth)
+          p.setZ(i, z * depth)
         }
       }
       if (gaze !== this.gaze || elevation !== this.elevation || depth !== this.depth) {
@@ -81,7 +109,7 @@ export class ReyEyes {
           const k = (i - first) * 3
           const x = rest[k] + .008 * gaze, y = rest[k + 1] + .004 * elevation
           const z = rest[k + 2] + this.face(x, y) - this.face(rest[k], rest[k + 1])
-          p.setXYZ(i, x, y, z * depth)
+          p.setZ(i, z * depth)
         }
       }
     }

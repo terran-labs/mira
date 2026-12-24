@@ -322,6 +322,7 @@ export function buildSculpt(joints: ReySkeleton, level: SculptLevel): ReySculpt 
     headMesh.boundingSphere = new T.Sphere(new T.Vector3(0, .16, 0), .42)
     useShadowRange(headMesh, headShadow)
     headMesh.name = 'rey-sculpt-head'
+    eyes?.bind(headMesh.geometry, joints)
     eyes?.update(headMesh.geometry, undefined, 1)
     headMesh.castShadow = true
     headMesh.receiveShadow = true

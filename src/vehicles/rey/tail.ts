@@ -4,9 +4,27 @@ import { reyTailResponse } from './params'
 
 const links = 5
 const { clamp } = T.MathUtils
-const rest = new T.CubicBezierCurve3(new T.Vector3(0, -.043, .115), new T.Vector3(0, -.27, .174),
+const rest = new T.CubicBezierCurve3(new T.Vector3(0, -.012, .058), new T.Vector3(0, -.27, .233),
   new T.Vector3(0, -.612, .285), new T.Vector3(0, -.565, .455))
 const bind = Array.from({ length: links + 1 }, (_, i) => rest.getPoint(i / links))
+
+/** The bind surface is the same for every rider. Only bone transforms change. */
+export function tailSurface(rings: number, sides: number): T.Vector3[] {
+  const surface: T.Vector3[] = []
+  const across = new T.Vector3(1, 0, 0)
+  for (let i = 0; i < rings; i++) {
+    const t = i / rings
+    const center = rest.getPoint(t)
+    const up = rest.getTangent(t).cross(across)
+    const radius = .065 * (1 - t) ** 1.18
+    for (let j = 0; j < sides; j++) {
+      const a = j * 2 * Math.PI / sides
+      surface.push(center.clone().addScaledVector(across, radius * Math.cos(a)).addScaledVector(up, .89 * radius * Math.sin(a)))
+    }
+  }
+  surface.push(rest.getPoint(1))
+  return surface
+}
 
 /** Exact critical damping for a constant target over one render interval. */
 class Spring {
@@ -50,7 +68,8 @@ export class ReyTail {
       bone.name = 'rey-tail-' + i
       bone.position.copy(bind[i])
       if (i) bone.position.sub(bind[i - 1])
-      ;(this.bones[i - 1] ?? pelvis).add(bone)
+      const parent = this.bones[i - 1] ?? pelvis
+      parent.add(bone)
       this.bones.push(bone)
       this.skin[i].makeTranslation(0, pelvis.position.y, 0)
     }
@@ -76,7 +95,7 @@ export class ReyTail {
         frequency, dt, reset)
       // Gravity draws the end down at rest. Lift it clear of the deck and
       // trail it behind a gliding body. A landing briefly presses it down.
-      const pitch = .086 - board * .17 - glide * .22 - fall * .10 + clamp(p.crouch || 0, 0, 1) * .08
+      const pitch = .042 - board * .17 - glide * .22 - fall * .10 + clamp(p.crouch || 0, 0, 1) * .08
       const lift = this.lift[i].follow(climbing ? 0 : pitch * (.65 + u), frequency, dt, reset)
       bone.rotation.set(lift, sway * u, sway * (1 - u) + (i === 0 ? deflection : 0))
       bone.updateMatrix()
@@ -87,7 +106,14 @@ export class ReyTail {
           const clearance = .006 + .065 * (1 - (i + 1) / links) ** 1.18
           const rise = this.floor.point.y + clearance - this.point.y
           if (rise > 0 && Number.isFinite(rise)) {
-            this.point.y += rise
+            // Rotate along the link's sphere, keeping its length. Simply
+            // lifting the target then normalizing drives a low tip back under.
+            const start = this.direction.copy(bone.position).applyMatrix4(this.world)
+            const length = this.delta.length()
+            const y = Math.min(length, this.point.y + rise - start.y)
+            this.point.sub(start).setY(0).setLength(Math.sqrt(Math.max(0, length * length - y * y)))
+            this.point.y = y
+            this.point.add(start)
             this.point.applyMatrix4(this.inverse.copy(this.world).invert()).sub(bone.position)
             this.direction.copy(this.delta).applyQuaternion(bone.quaternion).normalize()
             if (this.point.lengthSq() > 1e-8) {

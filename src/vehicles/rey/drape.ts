@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { retire } from '../../core/retire'
 import type { ReyPoseInput, ReyRig } from './ReyRig'
+import { tailSurface } from './tail'
 
 const LINEN = '#eee0c8'
 const SKIN = '#f2982c'
@@ -45,6 +46,7 @@ const CAPE_FOLDS = DETAIL.map(({ width, shoulder, drop }) => {
   return { depth, shade, hemRise, waveSin, waveCos }
 })
 const bounded = (value: number, lo: number, hi: number) => clamp(Number.isFinite(value) ? value : 0, lo, hi)
+const TAILS = DETAIL.map(({ rings, sides }) => tailSurface(rings, sides))
 const cubic = (a: number, b: number, c: number, d: number, t: number) => {
   const s = 1 - t
   return s * s * (s * a + 3 * t * b) + t * t * (3 * s * c + t * d)
@@ -68,9 +70,7 @@ export class ReyDrape {
   private readonly gravity = new T.Vector3()
   private readonly orientation = new T.Quaternion()
   private readonly point = new T.Vector3()
-  private readonly tangent = new T.Vector3()
-  private readonly cross = new T.Vector3()
-  private readonly up = new T.Vector3()
+  private readonly restTail: T.Vector3[]
   private phase = 0
   private lift = 0
   private drift = 0
@@ -79,6 +79,7 @@ export class ReyDrape {
 
   constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso' | 'chest' | 'back' | 'tail'>, level: 0 | 1) {
     this.detail = DETAIL[level]
+    this.restTail = TAILS[level]
     this.capeFolds = CAPE_FOLDS[level]
     const { width, shoulder, drop, rings, sides } = this.detail
     this.tailStart = (width + 1) * (shoulder + drop + 1)
@@ -278,33 +279,14 @@ export class ReyDrape {
 
   private writeTail(): void {
     const { rings, sides } = this.detail
-    const tipY = -.565, tipZ = .455, rootY = -.043
-    // Per-ring perpendicular frame keeps a round cross-section through turns.
-    for (let ring = 0; ring < rings; ring++) {
-      const t = ring / rings
-      const s = 1 - t
-      const frame = this.rig.tail.frame(t, this.tailMatrix)
-      const y = cubic(rootY, -0.27, tipY - 0.047, tipY, t)
-      const z = cubic(0.115, 0.174, tipZ - 0.17, tipZ, t)
-      this.tangent.set(
-        0,
-        -0.227 * s * s + 2 * s * t * (tipY + 0.223) + 0.047 * t * t,
-        0.059 * s * s + 2 * s * t * (tipZ - 0.344) + 0.17 * t * t,
-      ).normalize()
-      this.cross.set(1, 0, 0).addScaledVector(this.tangent, -this.tangent.x).normalize()
-      this.up.crossVectors(this.tangent, this.cross)
-      const radius = 0.065 * (1 - t) ** 1.18
-      for (let side = 0; side < sides; side++) {
-        const a = side * Math.PI * 2 / sides
-        const across = radius * Math.cos(a)
-        const above = 0.89 * radius * Math.sin(a)
-        this.write(this.tailStart + ring * sides + side, frame,
-          this.cross.x * across + this.up.x * above,
-          y + this.cross.y * across + this.up.y * above,
-          z + this.cross.z * across + this.up.z * above)
+    for (let ring = 0; ring <= rings; ring++) {
+      const frame = this.rig.tail.frame(ring / rings, this.tailMatrix)
+      const end = Math.min((ring + 1) * sides, this.restTail.length)
+      for (let i = ring * sides; i < end; i++) {
+        const { x, y, z } = this.restTail[i]
+        this.write(this.tailStart + i, frame, x, y, z)
       }
     }
-    this.write(this.position.count - 1, this.rig.tail.frame(1, this.tailMatrix), 0, tipY, tipZ)
   }
 
   private write(index: number, matrix: T.Matrix4, x: number, y: number, z: number): void {

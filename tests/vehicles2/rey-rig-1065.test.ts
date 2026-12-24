@@ -26,6 +26,8 @@ it.each([0, 1, 2] as const)('keeps the skin attached with valid weights at detai
   rig.setDetail(level)
   rig.update({ ...pose, attention: new T.Vector3(4, 2, 1), reset: true })
   rig.object.updateMatrixWorld(true)
+  // Include the cloth and tail, which have their own draw at the two closer distances.
+  expect(rig.triangles).toBeLessThanOrEqual([8000, 1750, 500][level])
   const mixed = new Set<T.Bone>()
   const v = new T.Vector3()
   rig.object.traverseVisible(mesh => {

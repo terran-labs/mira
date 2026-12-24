@@ -176,7 +176,7 @@ describe('Rey sculpt', () => {
     const sculpt = buildSculpt(joints, 0)
     const depth = reyFaceDepth.value
     try {
-      const head = joints.head.getObjectByName('rey-sculpt-head') as T.Mesh<T.BufferGeometry, T.Material>
+      const head = joints.head.getObjectByName('rey-sculpt-head') as T.SkinnedMesh<T.BufferGeometry, T.Material>
       const { position: p, surfaceId } = head.geometry.attributes
       sculpt.setColors('#f2e5cf', '#ef7719')
       const palette = mergedSurfaces.get(head.material)!
@@ -205,12 +205,14 @@ describe('Rey sculpt', () => {
         params.set(reyFaceDepth.def.id, scale)
         sculpt.update()
         const rest = p.array.slice()
+        const vertex = new T.Vector3()
         let furthest = 0, slide = 0, lid = 0
         for (let b = 0; b <= 10; b++) for (let g = -10; g <= 10; g++) {
           sculpt.update(0, { blink: b / 10, gaze: g / 10 })
+          joints.object.updateMatrixWorld(true)
           for (let i = 0; i < p.count; i++) {
-            const x = p.getX(i), y = p.getY(i), z = p.getZ(i)
-            if (x === rest[i * 3] && y === rest[i * 3 + 1] && z === rest[i * 3 + 2]) continue
+            const { x, y, z } = head.getVertexPosition(i, vertex)
+            if (Math.abs(x - rest[i * 3]) + Math.abs(y - rest[i * 3 + 1]) + Math.abs(z - rest[i * 3 + 2]) < 1e-7) continue
             if (!Number.isFinite(x + y + z)) throw new Error('Non-finite eye vertex')
             slide = Math.max(slide, Math.abs(x - rest[i * 3]))
             lid = Math.max(lid, Math.abs(y - rest[i * 3 + 1]))

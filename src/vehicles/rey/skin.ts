@@ -48,7 +48,7 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
   const rows: Section[] = [[-.05, .184, .122], [.002, .155, .106], chest[2], chest[3], chest[4],
     [.312, .201, .145, .006], chest[5], chest[6], chest[7], [.472, .103, .088, .005],
     [.501, .076, .074, .006]]
-  let rowsLoop: number[] = [], bottom: number[] = [], middle: number[] = [], top: number[] = []
+  let lower: number[] = [], bottom: number[] = [], upper: number[] = [], top: number[] = []
   const hole = near ? 2 : 1
   for (const [row, [y, rx, rz, z = 0]] of rows.entries()) {
     if ((!near && [6, 7, 9].includes(row)) || (far && [0, 2, 4].includes(row))) continue
@@ -63,8 +63,8 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
       return vertex(rx * c, y, z + rz * s, w, y < 0 || far ? 'suit' : 'shell')
     })
     if (row === 5) bottom = next
-    if (row === 6) rowsLoop = next
-    if (row === 7) middle = next
+    if (row === 6) lower = next
+    if (row === 7) upper = next
     if (row === 8) top = next
     join(prev, next, row > 5 && row <= 8 ? hole : 0)
     prev = next
@@ -96,24 +96,26 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
     // toward the back on the right and toward the front on the left.
     const socket = [at(top, 0)]
     for (let j = 1; j <= hole; j++) socket.push(at(top, j))
-    if (near) socket.push(at(middle, hole), at(rowsLoop, hole))
+    if (near) socket.push(at(upper, hole), at(lower, hole))
     for (let j = hole; j >= -hole; j--) socket.push(at(bottom, j))
-    if (near) socket.push(at(rowsLoop, -hole), at(middle, -hole))
+    if (near) socket.push(at(lower, -hole), at(upper, -hole))
     for (let j = 1 - hole; j < 0; j++) socket.push(at(top, j))
     const sleeve: Section[] = [[-.558, .021, .017, -.005], [-.54, .041, .024, -.003],
       [-.52, .044, .026, -.003], [-.496, .033, .027], [-.48, .034, .031], [-.413, .039, .04],
       [-.339, .046, .045, -.004], [-.297, .044, .044], [-.277, .043, .043], [-.26, .042, .043],
       [-.241, .041, .042], [-.22, .041, .042], [-.198, .041, .043, -.004],
-      [-.103, .054, .052, -.004], [-.065, .063, .064], [-.032, .066, .067], [.006, .062, .059]]
+      [-.103, .054, .052, -.004], [-.065, .063, .064], [-.032, .066, .067], [-.006, .065, .066],
+      [.008, .056, .059], [.016, .046, .050]]
     let sleeveLoop: number[] = []
     for (const [i, [y, rx, rz, z = 0]] of sleeve.entries()) {
-      if (!near && !(far ? [0, 5, 9, 14] : [0, 2, 4, 6, 9, 12, 14, 16]).includes(i)) continue
+      if (!near && !(far ? [0, 3, 5, 9, 14] : [0, 2, 4, 6, 9, 12, 14, 16, 18]).includes(i)) continue
       const w: Weights = y < -.41 ? pair(arm.wrist, arm.elbow, smoothstep(y, -.527, -.452))
         : limbWeights(y, arm.elbow, arm.shoulder, arm.clavicle, -.26, .05)
       const next = ring(limb, (c, s) => {
         const slope = smoothstep(y, -.08, .01)
-        return vertex(side * (.23 + rx * c - slope * .008), y + .38 + slope * c * .044,
-          side * rz * s + z + .005, w, far ? 'suit' : i < 4 ? 'skin' : 'shell')
+        const round = smoothstep(y, -.021, .016)
+        return vertex(side * (.23 + rx * c - round * .026), y + .38 + slope * c * .044,
+          side * rz * s + z + .005, w, i < 3 ? 'skin' : far ? 'suit' : 'shell')
       })
       if (i) join(sleeveLoop, next)
       else for (let j = 1; j < limb - 1; j++) indices.push(next[0], next[j], next[j + 1])
@@ -125,7 +127,10 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
   const twins = new Map<number, number>()
   for (let i = 0; i < indices.length; i += 3) {
     const [a, b, c] = [indices[i], indices[i + 1], indices[i + 2]]
-    const surface = surfaces[b] === surfaces[c] ? surfaces[b] : surfaces[a]
+    // Give both triangles of each panel the same finish. Majority voting
+    // creates a sawtooth along every diagonal across a material change.
+    const surface = surfaces[a] === 'skin' || surfaces[b] === 'skin' || surfaces[c] === 'skin' ? 'skin'
+      : surfaces[a] === 'suit' || surfaces[b] === 'suit' || surfaces[c] === 'suit' ? 'suit' : 'shell'
     for (let j = i; j < i + 3; j++) {
       const k = indices[j]
       if (surfaces[k] === surface) continue

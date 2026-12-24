@@ -39,7 +39,11 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
     : level === 1 ? chest.filter((_, i) => i !== 1 && i !== 4 && i !== 8)
       : [chest[0], chest[2], chest[5], chest[7], chest[9]]
 
-  if (level === 2) return
+  if (level === 2) {
+    add('amber', frontPatch([0, .345], [[.05, .05, .008], [0, 0, .008]],
+      (x, y) => frontOf(profile, x, y), 6, Math.PI / 6))
+    return
+  }
 
   const start = level === 0 ? 16 : 8
   // Ring includes the inward return at the top, where the gecko neck enters.
@@ -74,16 +78,16 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
     [.041, .475], [.055, .484], [.09, .487]], .0045, collarFront))
   panel([[-.052, .249], [0, .260], [.052, .249], [.078, .218], [.064, .179],
     [.032, .150], [0, .142], [-.032, .150], [-.064, .179], [-.078, .218]], .010, .88)
-  if (level === 1) return
   for (const side of [-1, 1]) {
     const wing: [number, number][] = [[.055, .443], [.087, .452], [.123, .445], [.158, .429],
       [.180, .409], [.191, .392], [.175, .378], [.146, .377], [.101, .387], [.064, .401]]
     const mirrored = (points: [number, number][]) => side === 1 ? points
       : points.map(([x, y]): [number, number] => [-x, y]).reverse()
-    panel(mirrored(wing), .008)
+    if (level === 0) panel(mirrored(wing), .008)
     const breast: [number, number][] = [[.054, .373], [.111, .377], [.155, .368], [.178, .344],
       [.167, .302], [.149, .268], [.112, .246], [.078, .263], [.046, .288], [.055, .318]]
     const { face, edge } = panel(mirrored(breast), .010, .90)
+    if (level === 1) continue
     panel(mirrored([[.077, .224], [.113, .240], [.144, .247], [.143, .211], [.127, .174],
       [.101, .146], [.074, .140], [.070, .159], [.084, .201]]), .008, .89)
     const line = (color: Surface, points: readonly (readonly [number, number])[], width: number,
@@ -150,7 +154,13 @@ function shadeSkin(add: AddForm, profile: readonly Section[], near: boolean): vo
 
 export function headForms(add: AddForm, level: SculptLevel, offset: () => number): ReyEyes | undefined {
   if (level === 2) {
-    add('skin', loft([skull[1], skull[2], skull[4], skull[7], skull[11], skull[13], skull[16]], 8))
+    const profile = [skull[1], skull[2], skull[4], skull[7], skull[11], skull[13], skull[16]]
+    add('skin', loft(profile, 8))
+    for (const side of [-1, 1]) {
+      const center = [side * .083, .264] as const
+      const face = (x: number, y: number) => frontOf(profile, x, y)
+      add('irisRim', frontPatch(center, [[.036, .042, .006], [0, 0, .008]], face, 6))
+    }
     return
   }
   const dense = skull.flatMap((section, i) => i < 6 || i > 11 ? [section] : [

@@ -38,6 +38,11 @@ export class ReySkeleton {
   readonly nape = joint(this.neck, 'nape', 0, .048)
   readonly head = joint(this.nape, 'head', 0, .026)
   readonly jaw = joint(this.head, 'jaw', 0, .18, .018)
+  readonly eyes = [-1, 1].map(side => ({
+    iris: joint(this.head, 'iris', side * .083, .264, -.10),
+    upper: joint(this.head, 'upper-lid', side * .083, .308, -.08),
+    lower: joint(this.head, 'lower-lid', side * .083, .220, -.11),
+  }))
   readonly leftLeg = leg(this.pelvis, -1)
   readonly rightLeg = leg(this.pelvis, 1)
   readonly leftArm = arm(this.chest, -1)
