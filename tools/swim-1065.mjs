@@ -1,6 +1,8 @@
 // Film the real pod on Archipelago, stepping the room clock by one frame at a
 // time. Run with tools/heavy.sh node tools/swim-1065.mjs <output folder>.
 // Use --stills for the lagoon sheets, --portraits for the whales and grazers.
+// --all-stills collects both sets on one browser job. Add --both to
+// check the turtle coat in WebGL 2 as well as WebGPU.
 import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -9,6 +11,8 @@ import { CHROME_ARGS, openWorld, stageFor } from './creature-stage.mjs'
 
 const out = resolve(process.argv[2]), fps = 30
 const sizes = { desktop: [1280,720], phone: [390,844] }
+const both = process.argv.includes('--both')
+if (both) sizes.webgl = sizes.desktop
 process.env.MIRA_NO_ROOM_SERVER = '1'
 const { createServer } = await import('vite')
 const server = await createServer({ root: process.cwd(), server: { port: 0, host: '127.0.0.1', watch: null }, logLevel: 'warn' })
@@ -17,14 +21,45 @@ const base = `http://beta.localhost:${server.httpServer.address().port}/`
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: CHROME_ARGS })
 setTimeout(() => { console.error('Capture timed out'); process.exit(3) }, 17*60*1000).unref()
 
+// A later page can load a second instance of a module if Vite gives it a
+// timestamp. Ask the copy that mounted the family, including its clock.
+async function openStage(options,dir) {
+  const urls = new Map()
+  const page = await openWorld({
+    async newPage(config) {
+      const p = await browser.newPage(config)
+      p.on('request', req => {
+        const url = new URL(req.url())
+        if (url.pathname.startsWith('/src/world/')) urls.set(url.pathname,url.href)
+      })
+      return p
+    },
+  },options)
+  await stageFor(page,dir)
+  await page.evaluate(async urls=>{
+    const S = window.__stage
+    S.module = path=>import(urls[path] ?? path)
+    S.day = await S.module('/src/world/sky/dayCycle.ts')
+    S.mounted = async (path,name)=>{
+      const active = (await S.module(path))[name]
+      for (let i=0;i<90;i++) {
+        const family = active()
+        if (family) return family
+        await S.frame()
+      }
+      throw Error(name+' has no family at '+(urls[path] ?? path))
+    }
+  },Object.fromEntries(urls))
+  return page
+}
+
 // Use the actual desert pair and Glacial pod. The beluga has no habitat.
 // For that study alone, substitute the lab model in the frozen lighting.
 async function portraits(name,width,height,planet) {
   const dir = join(out,name), ice = planet === 'ice', phone = name === 'phone'
   await mkdir(dir,{ recursive:true })
-  const page = await openWorld(browser,{ base,planet,seed:373048,gfx:3,width,height })
+  const page = await openStage({ base,planet,seed:373048,gfx:3,width,height },dir)
   try {
-    await stageFor(page,dir)
     const focus = await page.evaluate(async ice => {
       const S = window.__stage, m = window.mira
       const frame = async () => { await S.frame(); await S.frame() }
@@ -34,8 +69,7 @@ async function portraits(name,width,height,planet) {
       let at, width = 'default'
       const start = 259200
       if (ice) {
-        const { activeIceFauna } = await import('/src/world/creatures/iceFauna/index.ts')
-        const family = activeIceFauna()
+        const family = await S.mounted('/src/world/creatures/iceFauna/index.ts','activeIceFauna')
         async function crossing() {
           for (let i=0;i<30;i++) {
             const t = start+i*27
@@ -53,9 +87,9 @@ async function portraits(name,width,height,planet) {
           at = await crossing()
         }
       } else {
-        const { activeSeaFamily } = await import('/src/world/creatures/seaFauna/family.ts')
+        const family = await S.mounted('/src/world/creatures/seaFauna/family.ts','activeSeaFamily')
         const { newSwimPose,podPose } = await import('/src/world/creatures/swim/pose.ts')
-        const { grazers,sea } = activeSeaFamily().plan()
+        const { grazers,sea } = family.plan()
         for (let i=0;i<grazers.path.period;i++) {
           const t = start+i, p = podPose(grazers,sea,0,t,newSwimPose())
           if (p.rest || p.breath || p.y>sea.sea-1 || p.y-S.ground(p.x,p.z)<1) continue
@@ -132,20 +166,28 @@ async function portraits(name,width,height,planet) {
 
 try {
   for (const [name,[width,height]] of Object.entries(sizes)) {
-    if (process.argv.includes('--portraits')) {
+    const all = process.argv.includes('--all-stills')
+    if (name !== 'webgl' && (process.argv.includes('--portraits') || all)) {
       await portraits(name,width,height,'ice')
       await portraits(name,width,height,'desert')
-      continue
+      if (!all) continue
     }
     const dir = join(out,name)
     await mkdir(dir,{ recursive: true })
-    const page = await openWorld(browser,{ base,planet:'archipelago',seed:373048,gfx:3,width,height })
-    await stageFor(page,dir)
+    const gl = name === 'webgl'
+    const page = await openStage({ base,planet:'archipelago',seed:373048,gfx:3,width,height,query:gl?'&webgl=1':'' },dir)
+    const backend = await page.evaluate(()=>{
+      const b = window.mira.game.renderer.backend
+      return b.device ? 'WebGPU' : b.gl instanceof WebGL2RenderingContext ? 'WebGL2' : 'unknown'
+    })
+    console.log(name,backend)
+    if (both && backend !== (gl?'WebGL2':'WebGPU')) throw Error('Unexpected backend '+backend+' on '+name)
     await page.waitForFunction(()=>window.__stage.find('Spinner dolphin 0')?.name,null,{timeout:20000})
     const shots = await page.evaluate(async phone => {
-      const { activeTropicSea } = await import('/src/world/creatures/seaFauna/index.ts')
+      const S = window.__stage
+      const family = await S.mounted('/src/world/creatures/seaFauna/index.ts','activeTropicSea')
       const { newSwimPose, podPose } = await import('/src/world/creatures/swim/pose.ts')
-      const S = window.__stage, family = activeTropicSea(), { dolphins: pod, sea, turtles } = family.plan()
+      const { dolphins: pod, sea, turtles } = family.plan()
       const at = (m,t,turtle = false) => podPose(turtle ? turtles[m] : pod,sea,turtle ? 0 : m,t,newSwimPose())
       const period = pod.path.period, start = Math.ceil(259200/period + 1)*period
       const events = pod.events.filter(e => e.kind === 'leap').map(e => {
@@ -216,15 +258,15 @@ try {
         const id = (turtle ? 'Green sea turtle ' : 'Spinner dolphin ')+shot.m
         const level = Math.min(index,2), o = S.find(id)
         Object.defineProperty(o.userData,'level',{get:()=>index<3?level:0,set(){},configurable:true})
-        const distance = phone ? 3.6 : 2.12
+        const distance = phone ? (turtle ? 2.8 : 3.9) : (turtle ? 1.69 : 2.12)
         const side = [.12,turtle ? .65 : 0,distance]
-        const offset = [side,side,side,[distance, .15, .03],[-distance,.18,.06],[.05,1.6,.08],
+        const offset = [side,side,side,[distance, .15, .03],[-distance,.18,.06],[.05,turtle?1.7:2.65,.08],
           [distance*.44,.15,distance*.84],side,side,[1,1,phone?11:8]][index]
         const hour = index===7?18:index===8?0:12
         S.view = { subject:id,offset,aim:0,fov:phone?72:41,side:'water' }
         S.place()
         update(seconds+=.001)
-        await S.setHour(hour)
+        if (!index || index>=7) await S.setHour(hour)
         for (let i=0;i<4;i++) await S.frame()
         const draw = S.find(id+', '+['near','middle','far'][o.userData.level]+' coat')
         if (!draw?.visible) throw Error('Missing '+id+' at '+index)
@@ -239,7 +281,7 @@ try {
     let n=0
     const encode = (pattern,args) => execFileSync('ffmpeg',['-v','error','-y','-framerate',String(fps),'-i',join(dir,pattern),...args],{timeout:60000})
     for (const shot of shots) {
-      if (process.argv.includes('--stills')) continue
+      if (all || both || process.argv.includes('--stills')) continue
       const trace=[]
       for (let i=-fps; i<shot.frames; i++) {
         const state=await page.evaluate(([shot,i,fps])=>window.__stage.swim(shot,(i-(shot.kind==='leap'?23:shot.frames/2))/fps,i===-fps,1/fps),[shot,i,fps])
@@ -254,15 +296,15 @@ try {
       encode('%04d.jpg',['-c:v','libx264','-crf','16','-pix_fmt','yuv420p','-movflags','+faststart',join(out,name+'.mp4')])
       encode('%04d.jpg',['-vf',`select='not(mod(n,12))',scale=${name==='phone'?125:320}:-1,tile=${name==='phone'?'9x3':'3x9'}`,'-frames:v','1',join(out,name+'.jpg')])
     }
-    for (const shot of [shots[0],shots[3]]) {
+    for (const shot of gl ? [shots[3]] : [shots[0],shots[3]]) {
       const stats=[]
       await page.evaluate(shot=>window.__stage.swim(shot,0,true,1/30),shot)
-      for (let i=0;i<10;i++) {
+      for (let i=0;i<(gl?6:10);i++) {
         stats.push(await page.evaluate(([shot,i])=>window.__stage.still(shot,i),[shot,i]))
         await page.screenshot({ path:join(dir,shot.kind+i+'.jpg'),type:'jpeg',quality:95 })
       }
       console.log(name,shot.kind,JSON.stringify(stats.slice(0,3)))
-      encode(shot.kind+'%d.jpg',['-vf',`scale=${name==='phone'?210:534}:-1,tile=${name==='phone'?'5x2':'2x5'}`,'-frames:v','1',join(out,name+'-'+shot.kind+'.jpg')])
+      encode(shot.kind+'%d.jpg',['-vf',`scale=${name==='phone'?210:534}:-1,tile=${gl?'2x3':name==='phone'?'5x2':'2x5'}`,'-frames:v','1',join(out,name+'-'+shot.kind+'.jpg')])
     }
     await page.close()
     if (page.faults.length) throw Error(page.faults.join('\\n'))
