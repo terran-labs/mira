@@ -13,7 +13,7 @@ import type { Node } from 'three/webgpu'
 import { batchCurvePivot } from '../../curve'
 import { LEAF_TINT, SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
 import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
-import { barkUV } from './coniferAtlasPaint'
+import { barkUV, rootSoilUV } from './coniferAtlasPaint'
 import { ditherThreshold } from './coniferImpostor'
 
 /** Bump strength for bark relief (three's bumpMap scale on the atlas's green channel). */
@@ -92,6 +92,16 @@ function closeRedwoodBark(atlas: THREE.Texture) {
       const patch = shade.mul(groove).mul(smoothstep(0.11, 0.21, fibre.b))
       const bark = mix(colour.rgb, rope.rgb, float(0.38)).mul(light).add(vec3(0.12, 0.14, 0.1).mul(patch))
       colour.rgb.assign(mix(bark, colour.rgb, smoothstep(4, 25, d2)))
+    }).ElseIf(st.x.greaterThan(0.75).and(st.y.lessThan(y)).and(d2.lessThan(100)), () => {
+      // Project the soil on the torn face. The log axis is local X.
+      const [a, b] = rootSoilUV(0, 0)
+      const [c, d] = rootSoilUV(1, 1)
+      const plane = positionGeometry.zy.add(positionGeometry.x.mul(vec2(0.31, -0.46)))
+      const coarse = plane.mul(3.7).fract().mul(vec2(c - a, d - b)).add(vec2(a, b))
+      const fine = plane.mul(16).fract().mul(vec2(c - a, d - b)).add(vec2(a, b))
+      const grit = texture(atlas, coarse).level(float(0)).r.add(texture(atlas, fine).level(float(0)).r)
+      const contrast = grit.sub(0.26).mul(3.7).clamp(-0.72, 0.88)
+      colour.rgb.mulAssign(contrast.mul(float(1).sub(smoothstep(36, 100, d2))).add(1))
     })
     return colour
   })()

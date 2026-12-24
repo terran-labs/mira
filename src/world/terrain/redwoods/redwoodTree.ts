@@ -246,7 +246,7 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
         const shoot = norm(add(radial(a + turn), v3(0, 1, 0), random()))
         // The card fades near the lens. Give it a short woody rachis
         // that stays attached to the side of the stub through that fade.
-        limb(out, crown, [bud, add(bud, shoot, 0.48)], 0.026, 0.008, 'redwood')
+        limb(out, crown, [bud, add(bud, shoot, 0.3)], 0.017, 0.005, 'redwood')
         leafCard(out, { center: root, radius: v3(2, 2, 2) }, 'pine', bud,
           shoot, 1.2, 0.44, turn, 0.13, 0.92)
       }

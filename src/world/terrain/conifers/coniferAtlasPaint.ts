@@ -234,8 +234,8 @@ function drawRedwoodBark(c: Canvas, tile: Rect): void {
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     if (x < 16 * c.res && y < 16 * c.res) {
       const i = (tile.y * c.res + y) * c.W + tile.x * c.res + x
-      const grit = 0.63 + 0.56 * pperlin(x * 0.62, y * 0.62, 1050, 16, 16)
-      c.r[i] = 0.11 * grit; c.g[i] = 0.064 * grit; c.b[i] = 0.034 * grit; c.a[i] = 1
+      const grit = 0.9 + 0.72 * pperlin((x / c.res - 2) * 0.5, (y / c.res - 2) * 0.5, 1050, 6, 6)
+      c.r[i] = 0.43 * grit; c.g[i] = 0.31 * grit; c.b[i] = 0.22 * grit; c.a[i] = 1
       continue
     }
     const u = ((x + 0.5) / c.res - REDWOOD_GUTTER) / (tile.w - 2 * REDWOOD_GUTTER)

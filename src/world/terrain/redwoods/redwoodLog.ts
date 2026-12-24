@@ -39,7 +39,7 @@ function root(out: MeshOut, path: Vec[], radii: number[], sides: number) {
       if (i) out.quad(k - sides, next - sides, next, k)
     }
   }
-  if (sides === 4) {
+  if (sides >= 4) {
     const end = start + last * sides
     const axis = norm(sub(path[last], path[last - 1]))
     const point = out.vertex(fit(add(path[last], axis, 0.065)), axis, 1.3, [1, 1, 0.8], barkUV('redwood', 0.4, 1), 0)
@@ -49,8 +49,8 @@ function root(out: MeshOut, path: Vec[], radii: number[], sides: number) {
 
 // A partly buried stone or clod, anchored to a high point on the torn face.
 function clod(out: MeshOut, p: Vec, a: number, r: number, sides = 6) {
-  const tint = [1.1, 1.61, 2.25] as const
-  const tip = out.vertex(fit(add(p, v3(-r, 0, 0))), v3(-1, 0, 0), 0.78, tint, rootSoilUV(0.5, 0.5), 0)
+  const tint = [1, 1.85, 2.86] as const
+  const tip = out.vertex(fit(add(p, v3(-r, 0, 0))), v3(-1, 0, 0), 1.15, tint, rootSoilUV(0.5, 0.5), 0)
   for (let j = 0; j < sides; j++) {
     const angle = a + tau * j / sides
     const n = norm(v3(-0.4, Math.cos(angle), 0.7 * Math.sin(angle)))
@@ -72,11 +72,11 @@ export function redwoodLog(seed: number, level: ConiferLevel, look: RedwoodLook 
   const sections = Array.from({ length: sides }, (_, j) => {
     const a = phase + j * tau / sides
     const rib = Math.cos(j * Math.PI / 2)
-    const radius = 1.54 + 0.2 * rib + 0.64 * (random() - 0.5)
+    const radius = 1.64 + 0.17 * rib + 0.62 * (random() - 0.5)
     const split = 7.48 + random() * (j % 2 ? 1.2 : 0.35)
     return [
       radial(-8.93 - random() * 0.35, a + 0.09, 0.45 + random() * 0.37),
-      fit(radial(-8.23 - random() * 0.54, a - 0.08, radius * (0.62 + 0.22 * random()))),
+      fit(radial(-8.27 - random() * 0.59, a - 0.08, radius * (0.62 + 0.22 * random()))),
       radial(-7.25 - random() * 0.68, a, radius),
       radial(-6.26, a + 0.08, 1.4 + 0.16 * rib),
       // This ring lies in both solids, so the faces between rings fit too.
@@ -88,7 +88,7 @@ export function redwoodLog(seed: number, level: ConiferLevel, look: RedwoodLook 
   })
   if (base) {
     // Split at the lip so the bark never interpolates into the soil.
-    const earth = out.vertex(radial(-9.34, phase, 0.16), v3(-1, 0, 0), 0.87, [1, 1, 1], rootSoilUV(0.5, 0.5), 0)
+    const earth = out.vertex(radial(-9.34, phase, 0.16), v3(-1, 0, 0), 0.87, [1, 1, 1], rootSoilUV(0.5 + 0.035 * Math.sin(phase), 0.5 + 0.035 * Math.cos(phase)), 0)
     const heart = out.vertex(radial(7.36, phase, 0.19), v3(1, 0, 0), 0.52, [1, 0.78, 0.58], barkUV('pine', 0.5, 0.5), 0)
     const at = (j: number, i: number) => sections[(j + sides) % sides][i]
     const grain = [0, 0, 0.4, 0.6, 1, 0, 1]
@@ -104,9 +104,9 @@ export function redwoodLog(seed: number, level: ConiferLevel, look: RedwoodLook 
           const n = norm(cross(around, along))
           let k: number
           if (from === 0) {
-            const normal = norm(v3(-1, p.y - plate.y, p.z))
-            const shade = 0.57 + (-p.x - 8) * 0.22 + 0.15 * Math.cos(9 * a)
-            const uv = rootSoilUV(0.5 + 0.46 * Math.cos(a * 9), 0.5 + 0.46 * Math.sin(5 * a + i * 2))
+            const normal = norm(add(v3(-1, p.y - plate.y, p.z), n, 0.27))
+            const shade = 0.46 + (-p.x - 8) * 0.24 + 0.14 * Math.cos(9 * a + i)
+            const uv = rootSoilUV(0.5 + 0.22 * p.z, 0.5 + 0.22 * (p.y - plate.y))
             k = out.vertex(p, normal, shade, [1, 1, 1], uv, 0)
           } else if (from === 6) {
             const uv = barkUV('pine', 0.5 + 0.37 * p.z, 0.5 + 0.37 * (p.y - plate.y))
@@ -128,21 +128,21 @@ export function redwoodLog(seed: number, level: ConiferLevel, look: RedwoodLook 
     const a = phase + i * tau / 7
     const turn = (i % 2 ? 1 : -1) * (0.12 + random() * 0.48)
     const short = i === 1 || i === 3 || i === 6
-    const height = 1.65 + 0.47 * random()
-    const width = short ? 0.38 : 0.23 + random() * 0.16
-    const heel = radial(-5.97, a + 0.08, 1.05)
-    const shoulder = radial(-6.93, a, height * 0.85)
-    const rim = radial(-7.65, a + turn * 0.17, height)
-    const bend = radial(-8.37, a + turn * 0.48, height * 0.91)
-    const end = radial(-8.72 - random() * 0.56, a + turn, 0.61 + random() * 1.11)
-    const snap = radial(-7.72 - random() * 0.64, a + turn * 0.34, height + random() * 0.27)
+    const height = 1.66 + 0.31 * random()
+    const width = short ? 0.38 : 0.28 + random() * 0.18
+    const heel = radial(-6.09, a + 0.08, 1.11)
+    const shoulder = radial(-7.07, a, height * 0.86)
+    const rim = radial(-7.88, a + turn * 0.17, height)
+    const bend = radial(-8.64, a + turn * 0.48, height * 0.81)
+    const end = radial(-9.14 - random() * 0.38, a + turn, 0.42 + random() * 0.74)
+    const snap = radial(-7.64 - random() * 0.66, a + turn * 0.34, height + random() * 0.27)
     const fork = radial(-7.65 - random() * 0.68, a - turn * 0.37, height + 0.16)
     const broken = radial(-7.14 - random() * 1.47, a - turn * 1.21, 2.35)
     const forked = i !== 1 && i !== 6
     if (base) {
-      if (short) root(out, [heel, shoulder, rim, snap], [width, 0.29, 0.21, 0.14], 4)
-      else root(out, [heel, shoulder, rim, bend, end], [width, width * 0.9, 0.22, 0.15, 0.052], 4)
-      if (forked) root(out, [rim, fork, broken], [0.13, 0.086, 0.013], 3)
+      if (short) root(out, [heel, shoulder, snap], [width, 0.31, 0.14], 4)
+      else root(out, [heel, shoulder, rim, bend, end], [width, width * 0.9, 0.25, 0.17, 0.057], 5)
+      if (forked) root(out, [short ? snap : rim, fork, broken], [0.13, 0.086, 0], 3)
     }
     // The fine roots fall under their own weight from different points
     // along a fork. Draw the same random numbers for each layer.
@@ -155,9 +155,9 @@ export function redwoodLog(seed: number, level: ConiferLevel, look: RedwoodLook 
       if (detail) root(out, [start, mid, tip], [0.053, 0.025, 0], 3)
     }
   }
-  if (base) clod(out, sections[1][1], 0, 0.26, 8)
+  if (base) clod(out, sections[1][1], 0, 0.26, 7)
   if (detail) for (let i = 0; i < 10; i++) {
-    clod(out, sections[i * 11 % sides][i % 2], i * 2.4, 0.09 + 0.1 * Math.sin(i) ** 2)
+    clod(out, sections[i * 11 % sides][i % 2], i * 2.4, 0.12 + 0.12 * Math.sin(i) ** 2)
   }
   return out.build()
 }
