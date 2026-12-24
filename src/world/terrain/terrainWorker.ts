@@ -5,7 +5,7 @@
  * main thread's. One request at a time, answered with the arrays transferred.
  */
 import type { SculptStamp } from './sculpt'
-import type { ScatterStamp } from './scatter'
+import type { KeepOut, ScatterStamp } from './scatter'
 import '../../core/clientDefaults'
 import type { ParamValue } from '../../../shared/params'
 import { paintPlanetMap } from '../planetMap'
@@ -30,7 +30,7 @@ interface PlanetMapRequest {
 }
 
 /** `rtinLevels`: also build the far RTIN chunks at these levels from the new heights (#762). */
-interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; sculpt?: SculptStamp[]; scatter?: ScatterStamp[] }
+interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; sculpt?: SculptStamp[]; scatter?: ScatterStamp[]; scatterKeepOut?: KeepOut[] }
 const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 scope.onmessage = event => {
   if (!event.data) return
@@ -58,10 +58,10 @@ scope.onmessage = event => {
     }
     return
   }
-  const { key, seed, settings, rtinLevels, sculpt, scatter } = event.data
+  const { key, seed, settings, rtinLevels, sculpt, scatter, scatterKeepOut } = event.data
   try {
     const start = performance.now()
-    const data = generateTerrain(seed, settings, { ...(sculpt?.length ? { sculpt } : {}), ...(scatter?.length ? { scatter } : {}) })
+    const data = generateTerrain(seed, settings, { ...(sculpt?.length ? { sculpt } : {}), ...(scatter?.length ? { scatter, ...(scatterKeepOut?.length ? { scatterKeepOut } : {}) } : {}) })
     const seam = sealSeam(data)
     const holeState = applyRealHoleOpenings(data)
     const realHoles = holeState ? serializeRealHoleState(holeState) : null

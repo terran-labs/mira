@@ -39,10 +39,10 @@ import { buildModeEnabled } from '../shared/previewParams'
 import { BuildMode } from './build/BuildMode'
 import { landInPlay } from './build/landStore'
 import { setSculptSource } from './world/terrain/sculpt'
-import { scatterKindsFor, setScatterSource } from './world/terrain/scatter'
+import { scatterKindsFor, setScatterKeepOutSource, setScatterSource } from './world/terrain/scatter'
 import { hasGroundFlora } from './world/terrain/flora'
 import { currentTerrainSettings } from './world/terrain/settings'
-import { scatterInPlay } from './build/scatterStore'
+import { keepOutFor, scatterInPlay } from './build/scatterStore'
 import { worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
 import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
@@ -50,7 +50,7 @@ import { BotManager } from './bots/BotManager'
 import { resolveVehicleConfig } from './vehicles/configs'
 import { resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
-import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
+import { CAMERA_MODE, camMode, camSensitivity, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
 import { startFlashCounter } from './ui/flashCounter'
@@ -338,6 +338,7 @@ async function main(): Promise<void> {
     // Ground the player shaped by hand in this world is part of its generation (#542).
     setSculptSource(() => landInPlay(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
     setScatterSource(() => scatterInPlay(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
+    setScatterKeepOutSource(() => keepOutFor(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`))
     terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
@@ -1151,11 +1152,25 @@ async function main(): Promise<void> {
     reshape: () => terrain.reshape?.(),
     scatterKinds: () => scatterKindsFor((terrain as { data?: { trees: Float32Array } }).data ?? { trees: new Float32Array(0) }, hasGroundFlora(currentTerrainSettings().look)),
     solo: () => roomHumans() === 0,
+    vehicle: () => { const p = slot.current.object.position; return { x: p.x, y: p.y, z: p.z } },
     enterFreeCamera: () => {
       cameraBeforeBuild = camMode.value
       if (typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock?.()
       game.input.mouseFire = false
       params.set(camMode.def.id, CAMERA_MODE.roam)
+      // Start above and behind the vehicle looking down at the ground around it: from the driving
+      // view the cursor reaches only the horizon and whatever is built lands on the camera.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (cameraBeforeBuild === null || normalizeCameraMode(camMode.value) !== CAMERA_MODE.roam) return
+        const eye = game.camera.position, at = slot.current.object.position
+        let dx = eye.x - at.x, dz = eye.z - at.z
+        const away = Math.hypot(dx, dz)
+        if (away < 0.5) { dx = 0; dz = 1 } else { dx /= away; dz /= away }
+        const x = at.x + dx * 46, z = at.z + dz * 46
+        eye.set(x, Math.max(at.y + 30, terrain.heightAt(x, z) + 14), z)
+        // 0.55 rad down, in the pointer travel the camera's own look handler takes.
+        camera.look(0, 0.55 / (camSensitivity.value * Math.PI / 180 * 0.1))
+      }))
     },
     leaveFreeCamera: () => {
       if (cameraBeforeBuild !== null && normalizeCameraMode(camMode.value) === CAMERA_MODE.roam) params.set(camMode.def.id, cameraBeforeBuild)

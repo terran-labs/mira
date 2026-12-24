@@ -28,7 +28,7 @@
  *   x, z  world metres; r  radius, MIN_BRUSH..MAX_BRUSH m; d  density 0..1; s  integer stroke seed
  * at most MAX_SCATTER stamps, read through parseScatter, which drops anything malformed.
  */
-import { wrapDelta } from '../../../shared/wrap'
+import { wrapCoord } from '../../../shared/wrap'
 import type { TerrainData, TerrainPass } from './generate'
 import { SPAWN_BLEND_RADIUS } from './generate'
 import { MAX_BRUSH, MIN_BRUSH } from './sculpt'
@@ -67,8 +67,37 @@ const POOL_CLEAR = 4
 const RIVER_CLEAR = 4
 /** Slot ids for painted trees start here (data.treeOriginalSlots), clear of every generated slot. */
 const PAINTED_SLOT = 20000
+/** Painted trees keep this far beyond the edge of a piece the player built, m. */
+const KEEP_OUT_CLEAR = 3
 
 let source: (() => readonly ScatterStamp[]) | null = null
+
+/**
+ * Ground a painted tree must keep off that the terrain does not hold: the pieces the player built
+ * (playerBase.ts pieceFootprint), as capsules from (x, z) to (x2, z2) of radius r. They are an
+ * input to the scatter pass only and never stored on the terrain data.
+ */
+export interface KeepOut { readonly x: number; readonly z: number; readonly x2: number; readonly z2: number; readonly r: number }
+let keepOutSource: (() => readonly KeepOut[]) | null = null
+export function setScatterKeepOutSource(read: (() => readonly KeepOut[]) | null): void { keepOutSource = read }
+export function currentKeepOut(): readonly KeepOut[] {
+  try { return keepOutSource?.() ?? [] } catch { return [] }
+}
+/** Part of the cache key, only where painted trees exist: pieces move nothing else. */
+export function keepOutKey(stamps: readonly ScatterStamp[], keepOut: readonly KeepOut[]): string {
+  if (!keepOut.length || !stamps.some(s => s.k === SCATTER.trees)) return ''
+  let h = 2166136261
+  for (const k of keepOut) for (const v of [k.x, k.z, k.x2, k.z2, k.r]) { h ^= Math.round(v * 10) | 0; h = Math.imul(h, 16777619) }
+  return `k${keepOut.length}.${(h >>> 0).toString(36)}`
+}
+/** Distance from (x, z) to a keep-out's centre line, on the wrapping world. */
+function keepOutGap(k: KeepOut, x: number, z: number, size: number): number {
+  const ax = wrapCoord(x - k.x, size), az = wrapCoord(z - k.z, size)
+  const bx = wrapCoord(k.x2 - k.x, size), bz = wrapCoord(k.z2 - k.z, size)
+  const len2 = bx * bx + bz * bz
+  const t = len2 > 0 ? Math.max(0, Math.min(1, (ax * bx + az * bz) / len2)) : 0
+  return Math.hypot(ax - bx * t, az - bz * t)
+}
 
 /** Name where the current world's scatter stamps come from. Read at every generation. */
 export function setScatterSource(read: (() => readonly ScatterStamp[]) | null): void { source = read }
@@ -126,7 +155,7 @@ function speciesNear(plants: readonly number[][], x: number, z: number, size: nu
   for (const p of plants) {
     if (!paintable(p[4])) continue
     add(all, p[4], p[3])
-    if (Math.hypot(wrapDelta(p[0] - x, size), wrapDelta(p[2] - z, size)) < reach) add(near, p[4], p[3])
+    if (Math.hypot(wrapCoord(p[0] - x, size), wrapCoord(p[2] - z, size)) < reach) add(near, p[4], p[3])
   }
   const pool = near.size ? near : all
   return [...pool].sort((a, b) => a[0] - b[0]).map(([species, e]) => ({ species, scale: e.scale / e.n, weight: e.n }))
@@ -147,7 +176,7 @@ export function scatterKindsFor(data: Pick<TerrainData, 'trees'>, hasGroundFlora
  * Apply the tree and clear stamps to `data.trees`, in order. Flora stamps are kept on the data
  * for the ground cover (data.scatter). Nothing is written when no stamp changes a tree.
  */
-export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[]): void {
+export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[], keepOut: readonly KeepOut[] = []): void {
   data.scatter = stamps.filter(s => s.k !== SCATTER.trees)
   if (!stamps.some(s => s.k !== SCATTER.flora)) return
   const { size, cell, resolution } = data
@@ -172,11 +201,12 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[])
     if (!(data.roadDist[i] >= ROAD_CLEARANCE)) return false
     if (data.volcanic[i] > 0.75) return false
     if (nearSea(sampler, x, z, 3)) return false
-    for (const p of data.layout.spawns) if (Math.hypot(wrapDelta(x - p.x, size), wrapDelta(z - p.z, size)) < padClear) return false
-    for (const p of data.lava.pools) if (Math.hypot(wrapDelta(x - p.x, size), wrapDelta(z - p.z, size)) < p.radius + POOL_CLEAR + trunk) return false
-    if (lake && Math.hypot(wrapDelta(x - lake.x, size), wrapDelta(z - lake.z, size)) < lake.radius + POOL_CLEAR + trunk) return false
-    for (const c of caves) if (Math.hypot(wrapDelta(x - c.x, size), wrapDelta(z - c.z, size)) < c.r) return false
+    for (const p of data.layout.spawns) if (Math.hypot(wrapCoord(x - p.x, size), wrapCoord(z - p.z, size)) < padClear) return false
+    for (const p of data.lava.pools) if (Math.hypot(wrapCoord(x - p.x, size), wrapCoord(z - p.z, size)) < p.radius + POOL_CLEAR + trunk) return false
+    if (lake && Math.hypot(wrapCoord(x - lake.x, size), wrapCoord(z - lake.z, size)) < lake.radius + POOL_CLEAR + trunk) return false
+    for (const c of caves) if (Math.hypot(wrapCoord(x - c.x, size), wrapCoord(z - c.z, size)) < c.r) return false
     if (nearCavern(data, x, z, CAVERN_CLEAR)) return false
+    for (const k of keepOut) if (keepOutGap(k, x, z, size) < k.r + trunk + KEEP_OUT_CLEAR) return false
     if (riverEdgeDistance(data, x, z, RIVER_CLEAR + 2) < RIVER_CLEAR) return false
     return !occupancy.overlaps(x, z, trunk, SceneryCatalog.tree.clearance)
   }
@@ -186,7 +216,7 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[])
       const before = plants.length
       for (let i = plants.length - 1; i >= 0; i--) {
         const p = plants[i]
-        if (Math.hypot(wrapDelta(p[0] - stamp.x, size), wrapDelta(p[2] - stamp.z, size)) < stamp.r) plants.splice(i, 1)
+        if (Math.hypot(wrapCoord(p[0] - stamp.x, size), wrapCoord(p[2] - stamp.z, size)) < stamp.r) plants.splice(i, 1)
       }
       if (plants.length !== before) changed = true
       continue
@@ -197,7 +227,7 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[])
     if (!total) continue
     // Existing trunks, so a painted tree never stands in another.
     const trunks = new SceneryOccupancy(size)
-    for (const p of plants) if (Math.hypot(wrapDelta(p[0] - stamp.x, size), wrapDelta(p[2] - stamp.z, size)) < stamp.r + PAINT_SPACING * 2) {
+    for (const p of plants) if (Math.hypot(wrapCoord(p[0] - stamp.x, size), wrapCoord(p[2] - stamp.z, size)) < stamp.r + PAINT_SPACING * 2) {
       trunks.register({ x: p[0], z: p[2], radius: p[3] * SceneryCatalog.tree.radius, clearance: 0, category: 'tree' })
     }
     const g0x = Math.floor((stamp.x - stamp.r + half) / PAINT_SPACING), g1x = Math.ceil((stamp.x + stamp.r + half) / PAINT_SPACING)
@@ -209,7 +239,7 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[])
       // A soft edge: fewer near the rim of the brush.
       let x = -half + (gx + 0.15 + 0.7 * unit(h)) * PAINT_SPACING
       let z = -half + (gz + 0.15 + 0.7 * unit(h >>> 10)) * PAINT_SPACING
-      const dist = Math.hypot(wrapDelta(x - stamp.x, size), wrapDelta(z - stamp.z, size))
+      const dist = Math.hypot(wrapCoord(x - stamp.x, size), wrapCoord(z - stamp.z, size))
       if (dist > stamp.r || unit(hash2(gx, gz, stamp.s + 1)) > 1 - (dist / stamp.r) ** 4) continue
       x = ((x + half) % size + size) % size - half
       z = ((z + half) % size + size) % size - half
@@ -238,8 +268,8 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[])
 export function hasScatter(stamps: readonly ScatterStamp[] | undefined): boolean { return !!stamps?.length }
 
 /** The pass: runs straight after the forest, once every generated plant is placed. */
-export function scatterPass(stamps: readonly ScatterStamp[]): TerrainPass {
-  return { name: 'scatter', run: data => applyScatter(data, stamps) }
+export function scatterPass(stamps: readonly ScatterStamp[], keepOut: readonly KeepOut[] = []): TerrainPass {
+  return { name: 'scatter', run: data => applyScatter(data, stamps, keepOut) }
 }
 
 /**
@@ -285,7 +315,7 @@ export function floraAt(stamps: readonly ScatterStamp[] | undefined, size: numbe
   // In order: the last stamp over a point decides whether it is cleared; flora stamps add up.
   let density = 0
   for (const s of list) {
-    if (Math.hypot(wrapDelta(x - s.x, size), wrapDelta(z - s.z, size)) >= s.r) continue
+    if (Math.hypot(wrapCoord(x - s.x, size), wrapCoord(z - s.z, size)) >= s.r) continue
     if (s.k === SCATTER.clear) { out.clear = true; density = 0 } else if (s.k === SCATTER.flora) { out.clear = false; density = Math.min(1, density + s.d) }
   }
   out.extra = Math.round(density * FLORA_TRIES)

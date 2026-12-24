@@ -10,16 +10,18 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { generateTerrain, terrainChecksum, type TerrainData } from '../../src/world/terrain/generate'
-import { defaultTerrainSettings } from '../../src/world/terrain/settings'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { MIN_PLANT_HEIGHT, ROAD_CLEARANCE, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
 import { FLORA_TRIES, MAX_SCATTER, SCATTER, floraAt, parseScatter, scatterKey, scatterKindsFor, type ScatterStamp } from '../../src/world/terrain/scatter'
 import { hasGroundFlora } from '../../src/world/terrain/flora'
-import { wrapDelta } from '../../shared/wrap'
+import { wrapCoord } from '../../shared/wrap'
 
-const SEED = 7
-const settings = () => defaultTerrainSettings()
-const plain = generateTerrain(SEED, settings())
+// A world with trees (the setup clipmap-collider-fast-wave45c uses), at a small grid for speed.
+const SEED = 4
+const settings = () => ({ ...currentTerrainSettings(), treeCover: 0.5 })
+const OPTS = { resolution: 129 }
+const plain = generateTerrain(SEED, settings(), OPTS)
 
 /** A dry, road-free patch of ground the plain world grows trees on: the first tree well clear of roads. */
 function treeSite(d: TerrainData): { x: number; z: number } {
@@ -27,16 +29,16 @@ function treeSite(d: TerrainData): { x: number; z: number } {
   for (let i = 0; i < d.trees.length; i += TREE_STRIDE) {
     const x = d.trees[i], z = d.trees[i + 2]
     const gi = Math.round((z + half) / d.cell) * d.resolution + Math.round((x + half) / d.cell)
-    if (d.roadDist[gi] > 120 && d.trees[i + 1] > 20) return { x, z }
+    if (d.roadDist[gi] > 60 && d.trees[i + 1] > MIN_PLANT_HEIGHT + 5) return { x, z }
   }
   throw new Error('no tree site on the test world')
 }
 const slotOf = (d: TerrainData, i: number) => d.treeOriginalSlots?.[i] ?? i
-const near = (d: TerrainData, ax: number, az: number, bx: number, bz: number) => Math.hypot(wrapDelta(ax - bx, d.size), wrapDelta(az - bz, d.size))
+const near = (d: TerrainData, ax: number, az: number, bx: number, bz: number) => Math.hypot(wrapCoord(ax - bx, d.size), wrapCoord(az - bz, d.size))
 
 describe('painted plants', () => {
   it('leaves a world with no scatter exactly as its seed makes it', () => {
-    const none = generateTerrain(SEED, settings(), { scatter: [] })
+    const none = generateTerrain(SEED, settings(), { ...OPTS, scatter: [] })
     expect(terrainChecksum(none)).toBe(terrainChecksum(plain))
     expect(Array.from(none.trees)).toEqual(Array.from(plain.trees))
     expect(none.treeOriginalSlots ? Array.from(none.treeOriginalSlots) : null).toEqual(plain.treeOriginalSlots ? Array.from(plain.treeOriginalSlots) : null)
@@ -50,8 +52,8 @@ describe('painted plants', () => {
       { k: SCATTER.clear, x: site.x, z: site.z, r: 70, d: 1, s: 1 },
       { k: SCATTER.trees, x: site.x, z: site.z, r: 70, d: 1, s: 12345 },
     ]
-    const painted = generateTerrain(SEED, settings(), { scatter: stamps })
-    const again = generateTerrain(SEED, settings(), { scatter: stamps })
+    const painted = generateTerrain(SEED, settings(), { ...OPTS, scatter: stamps })
+    const again = generateTerrain(SEED, settings(), { ...OPTS, scatter: stamps })
     expect(Array.from(again.trees)).toEqual(Array.from(painted.trees))
     // The ground is untouched: only plants change.
     expect(terrainChecksum(painted)).toBe(terrainChecksum(plain))
@@ -86,9 +88,28 @@ describe('painted plants', () => {
     }
   })
 
+  it('keeps painted trees off the pieces the player built', () => {
+    const site = treeSite(plain)
+    const piece = { x: site.x, z: site.z, x2: site.x + 30, z2: site.z, r: 12 }
+    const painted = generateTerrain(SEED, settings(), {
+      ...OPTS, scatterKeepOut: [piece],
+      scatter: [{ k: SCATTER.clear, x: site.x, z: site.z, r: 70, d: 1, s: 1 }, { k: SCATTER.trees, x: site.x, z: site.z, r: 70, d: 1, s: 777 }],
+    })
+    let fresh = 0
+    for (let i = 0, j = 0; i < painted.trees.length; i += TREE_STRIDE, j++) {
+      if (slotOf(painted, j) < 20000) continue
+      fresh++
+      const x = painted.trees[i], z = painted.trees[i + 2]
+      const t = Math.max(0, Math.min(1, wrapCoord(x - piece.x, painted.size) / 30))
+      const gap = Math.hypot(wrapCoord(x - piece.x, painted.size) - 30 * t, wrapCoord(z - piece.z, painted.size))
+      expect(gap).toBeGreaterThan(piece.r)
+    }
+    expect(fresh).toBeGreaterThan(0)
+  })
+
   it('clears every tree under the brush and leaves the others, and their looks, as they were', () => {
     const site = treeSite(plain)
-    const cleared = generateTerrain(SEED, settings(), { scatter: [{ k: SCATTER.clear, x: site.x, z: site.z, r: 50, d: 1, s: 3 }] })
+    const cleared = generateTerrain(SEED, settings(), { ...OPTS, scatter: [{ k: SCATTER.clear, x: site.x, z: site.z, r: 50, d: 1, s: 3 }] })
     const kept = new Map<string, number>()
     for (let i = 0, j = 0; i < cleared.trees.length; i += TREE_STRIDE, j++) {
       expect(near(cleared, cleared.trees[i], cleared.trees[i + 2], site.x, site.z)).toBeGreaterThanOrEqual(50)

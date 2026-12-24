@@ -23,7 +23,7 @@
  * the determinism rules this file must follow.
  */
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
-import { scatterPass, type ScatterStamp } from './scatter'
+import { scatterPass, type KeepOut, type ScatterStamp } from './scatter'
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestPass } from './forest'
@@ -385,6 +385,8 @@ export interface GenerateOptions {
   sculpt?: readonly SculptStamp[]
   /** Plants the player painted by hand, applied straight after the forest (scatter.ts). */
   scatter?: readonly ScatterStamp[]
+  /** Ground painted trees keep off that the terrain does not hold: the player's built pieces (scatter.ts). */
+  scatterKeepOut?: readonly KeepOut[]
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1594,7 +1596,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     // After the forest, once every generated plant stands; else last.
     const forest = passes.indexOf(forestPass)
     const at = forest >= 0 ? forest + 1 : passes.length
-    passes = [...passes.slice(0, at), scatterPass(options.scatter), ...passes.slice(at)]
+    passes = [...passes.slice(0, at), scatterPass(options.scatter, options.scatterKeepOut ?? []), ...passes.slice(at)]
   }
   for (const pass of passes) {
     t = now()
