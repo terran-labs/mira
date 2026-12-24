@@ -533,7 +533,9 @@ describe('the ground picture and the marks are one sheet (#1005)', () => {
       ;(globalThis as unknown as { window: unknown }).window = { devicePixelRatio: 1 }
       const world = 600, n = 160
       const minimap = new Minimap({ size: world, heightAt: () => 0 } as unknown as Terrain, makeEl('div') as unknown as HTMLElement)
-      const picture = canvases[0]!, marks = canvases.find(c => c.className === 'shell-minimap-marks')!
+      // The picture's canvas is made just before the marks' canvas.
+      const marksAt = canvases.findIndex(c => c.className === 'shell-minimap-marks')
+      const picture = canvases[marksAt - 1]!, marks = canvases[marksAt]!
       const self = { x: 100.3, z: -40.7, heading: 0, color: '#1768b4', self: true }
       minimap.setSelf(self); minimap.setView(0); minimap.update(1000)
       expect(picture.blit[0]).toBeCloseTo(mapScroll(100.3, world, n), 9)
