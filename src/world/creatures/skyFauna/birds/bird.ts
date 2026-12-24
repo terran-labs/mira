@@ -30,8 +30,8 @@ function face(ctx: Coat, head: Group, root: Group, plum: Plumage) {
     for (const side of sides) {
       s.oval([base+.022,.012,side*.027],[.006,.0025,.003],0x2d2022,.12,4)
       if (plum.boots) {
-        s.tube([[eyeX-.007,-.012,side*.055,.001],[eyeX+.006,-.014,side*.05,.003],
-          [base+.013,-.012,side*.031,.004]],plum.cere,5,1)
+        s.tube([[eyeX-.009,-.009,side*.052,.001],[eyeX+.005,-.012,side*.048,.0026],
+          [base+.011,-.012,side*.034,.004]],plum.cere,5,1)
       }
     }
   }, true)
@@ -78,7 +78,7 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
     weigh(p, amount, shares) {
       const i = p.z < 0 ? 0 : 1
       if (Math.abs(p.z) > .104) wings[i].hold.weigh(p, amount, shares)
-      else if (p.y < -.108) legs[i].hold.weigh(p, amount, shares)
+      else if (p.y < -.115 && (p.x < 0 || p.y < -.14)) legs[i].hold.weigh(p, amount, shares)
       else back.weigh(p, amount, shares)
     },
   }
@@ -86,17 +86,19 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
   const local = V(0,0)
   part(ctx,body,'Flight plumage',hide,(s,tier) => {
     const rows = [
-      [-.267,.008,0,.024,.038],[-.2,.005,0,.056,.07],[-.119,0,0,.08,.086],
+      [-.253,.012,0,.013,.031],[-.2,.005,0,.055,.069],[-.119,0,0,.085,.088],
       [-.058,-.004,0,.097,.096],[.005,-.004,0,.103,.1],[.071,0,0,.105,.099],
-      [.125,.009,0,.089,.085],[.157,.018,0,.076,.072],[x-.056,.027,0,.067,.061],
-      [x-.034,.041,0,.066,.063],[x-.008,.048,0,.064,.062],[x+.022,.05,0,.061,.057],
-      [x+.049,.046,0,.055,.048],[x+.069,.039,0,.031,.026],[x+.08,.033,0,.012,.013],
+      [.125,.006,0,.099,.092],[.157,.016,0,.078,.077],[x-.056,.027,0,.067,.061],
+      [x-.034,.041,0,.061,.061],[x-.008,.047,0,.059,.059],[x+.022,.049,0,.057,.056],
+      [x+.049,.045,0,.051,.049],[x+.069,.039,0,.031,.026],[x+.08,.033,0,.012,.013],
     ]
     const selected = tier === 2 ? [0,3,5,7,10,13] : tier ? [0,1,2,3,4,5,6,7,8,10,11,12,13] : rows.map((_,i) => i)
     s.loft(selected.map(i => rows[i]), (v,h,f,t) => {
       const throat = smooth(v.x,.105,.181), crown = smooth(v.x,x-.073,x-.016)
       const down = (1-smooth(h,-.87,-.12))*throat*(1-crown)
       v.y -= plum.throat*down
+      // Round the keel without moving the sockets or their seams.
+      v.y -= .017*(1-smooth(h,-.82,-.16))*smooth(v.x,-.09,.08)*(1-smooth(v.x,.084,.168))
       const breast = plum.breast(v,h,f,t)
       const nape = plum.nape(local.set(v.x-.135,v.y-.017,v.z),h,f,smooth(v.x,.124,x))
       const cheek = plum.face(local.set(v.x-x,v.y-.043,v.z),h,f,t)
@@ -106,9 +108,9 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
       // The pointed gold hackles end at staggered heights over the mantle.
       for (let i = -4; i <= 4; i++) {
         const a = i*.33, h = Math.cos(a), f = Math.sin(a)
-        const start = .095 + .012*Math.cos(i*4) + .024*Math.abs(f)
+        const start = .095 + .022*Math.cos(i*4) + .024*Math.abs(f)
         s.loft([[start,.008+.102*h,.096*f,.001,.002],
-          [.159,.021+.078*h,.074*f,.006,.017],
+          [.159,.021+.076*h,.074*f,.004,.014],
           [x-.025,.042+.061*h,.059*f,.002,.009]],
         (p,top,edge,u) => plum.nape(p,h,f,.28+.64*u).multiplyScalar(1-.27*Math.abs(edge)),
         { rings: 4, steps: 1, axis: [0,-f,h] })

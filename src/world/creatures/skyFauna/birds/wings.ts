@@ -10,8 +10,8 @@ const elbowAt = .235, wristAt = .52
 const quill = color(0x190f18)
 
 /** The bones carry the leading edge. The secondaries lie across the fold,
- * overlapping the inner primaries. Let that strip take less of the wrist's
- * turn as the hand sweeps back. Both sides of the wing use the same field. */
+ * overlapping the inner primaries. Give each section one set of weights
+ * across the whole chord so the hand cannot shear through its own fan. */
 export function wing(body: Group, side: number, plum: Plumage) {
   const reach = plum.span / (2 * plum.length) - shoulder
   const span = side * reach
@@ -21,16 +21,15 @@ export function wing(body: Group, side: number, plum: Plumage) {
   // The feather beds turn edge-on to the breast. Their projected chord
   // narrows as the feathers slide over one another, independently of the joints.
   const coverts = joint(arm, 'Scapulars')
-  const inner = joint(elbow, 'Folded wings')
+  const inner = joint(elbow, 'Secondaries')
   const hand = joint(wrist, 'Primaries')
   const socket: Socket = { at: V(.024, .035, side * .085), way: V(0, .28, side), along: .104, across: .017 }
   const hold: Hold = {
     root: body.parent!, bones: [coverts, inner, hand],
     weigh(p, amount, shares) {
       const u = (side * p.z - shoulder) / reach
-      const aft = 1 - smooth(p.x, -.16, -.06)
       const forearm = smooth(u, .035, .3)
-      const fingers = smooth(u, .38, .68) * (1 - .7 * aft)
+      const fingers = smooth(u, .36, .72)
       shares.set(coverts, amount * (1 - forearm))
       shares.set(inner, amount * forearm * (1 - fingers))
       shares.set(hand, amount * forearm * fingers)
@@ -41,26 +40,26 @@ export function wing(body: Group, side: number, plum: Plumage) {
     const open = (p.spread + (1-p.spread)*flare) * (1 - p.tuck), shut = 1 - open
     const bend = open * p.flex, stroke = open * p.flap
     const brake = Math.max(flare, p.legs * (1 - p.grip)) * open
-    const lift = p.dihedral * open + .82 * stroke + .55 * brake
+    const lift = p.dihedral * open + .82 * stroke + .39 * brake
     const pack = smooth(shut, 0, 1)
     const back = 1.34 * pack + .49 * bend + .12 * brake
-    const forward = 1.64 * pack - .45 * bend - .31 * brake
+    const forward = 1.64 * pack - .45 * bend - .21 * brake
     const sweep = 1.86 * pack + .76 * bend - .09 * brake
     const length = 1 + pack * (.61 / reach - 1)
-    arm.position.set(.15 * pack, height - .005 * pack, side * (shoulder + .014 * pack))
+    arm.position.set(.15 * pack, height - .005 * pack, side * (shoulder - .013 * pack))
     arm.rotation.set(-side * lift, -side * back, 0, 'XYZ')
     elbow.position.z = span * elbowAt * length
     elbow.rotation.set(side * (.14 * stroke - .19 * pack * (1-p.level)), side * (back - forward), 0, 'YXZ')
     wrist.position.z = span * (wristAt - elbowAt) * length
-    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .37 * brake), side * (forward - sweep), 0, 'YXZ')
+    wrist.rotation.set(side * (.29 * stroke - .08 * open * ripple + .2 * brake), side * (forward - sweep), 0, 'YXZ')
     // Turn the leading edge down. A positive twist exposes the underside
     // when the wing is shut and points the trailing feathers at the breast.
     const twist = -1.36 * pack
     coverts.rotation.z = twist
     inner.rotation.z = twist + .08 * stroke
-    hand.rotation.z = twist + .18 * stroke + .43 * brake
-    coverts.scale.set(1 - .57 * pack, .9 + .1 * open, length)
-    inner.scale.set(1 - .76 * pack, 1 - .44 * pack, length)
+    hand.rotation.z = twist + .18 * stroke + .19 * brake
+    coverts.scale.set(1 - .43 * pack, .9 + .1 * open, length)
+    inner.scale.set(1 - .6 * pack, 1 - .4 * pack, length)
     hand.scale.set(1 - .88 * pack - .2 * bend, 1 - .78 * pack, length)
   }
 
@@ -68,7 +67,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
     const { outline, split, tips } = plum
     const axis: [number, number, number] = [-side, 0, 0]
     const stations = [.035, elbowAt, wristAt, split]
-    const cuts = tier === 2 ? [1, 1, 1] : tier ? [2, 3, 3] : [5, 6, 7]
+    const cuts = tier === 2 ? [1, 1, 1] : tier ? [2, 3, 3] : [5, 6, 6]
     const rows: number[][] = [], centers: number[] = []
     for (let i = 0; i < 3; i++) {
       const [a,b] = outline[i], [c,d] = outline[i+1]
@@ -119,7 +118,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
       const w = .032*reach
       s.loft([[x-.021,height,z-side*.021,.002,w*.32], [x-.01,height,z-side*.018,.006,w],
         [x+.044,height+.004,z,.019,w], [x+.114,height+.008,z+side*.012,.022,w*.72]],
-      (_,top,edge,f) => mix(plum.vane(t,top,1-f), quill, .37*Math.abs(edge)), { rings: 5, steps: 1 })
+      (_,top,edge,f) => mix(plum.vane(t,top,1-f), quill, .37*Math.abs(edge)), { rings: 4, steps: 1 })
     }
   }
   return { hold, socket, draw, move }

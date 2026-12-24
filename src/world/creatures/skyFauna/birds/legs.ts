@@ -32,9 +32,9 @@ export function leg(ctx: Coat, body: Group, side: number, plum: Plumage) {
   function draw(s: Sculpt, tier: Tier) {
     const ankle = goal.at.y, { x,y } = hock
     const rows = [
-      [-.043,-.119,z,.035,.032], [x+.009,y+.024,z,.031,.026],
-      [x,y,z,.031,.026], [x*.78,y-.019,z,plum.boots ? .029 : .016,plum.boots ? .026 : .014],
-      [x*.42,ankle+.049,z,plum.boots ? .024 : .012,plum.boots ? .022 : .011], [0,ankle,z,plum.boots ? .018 : .011,plum.boots ? .017 : .012],
+      [-.043,-.119,z,.042,.036], [x+.009,y+.024,z,.043,.035],
+      [x,y,z,plum.boots ? .044 : .03,.032], [x*.78,y-.019,z,plum.boots ? .041 : .016,plum.boots ? .034 : .014],
+      [x*.42,ankle+.049,z,plum.boots ? .035 : .012,plum.boots ? .032 : .011], [0,ankle,z,plum.boots ? .025 : .011,plum.boots ? .024 : .012],
     ]
     s.limb(socket, tier === 2 ? [rows[1],rows[5]] : rows, (v,h,f,u) => {
       const sock = plum.boots ? 0 : smooth(u, .31, .57)
