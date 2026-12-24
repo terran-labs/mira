@@ -4,33 +4,45 @@
  *
  * "Accepted" used to live in chat, and on 24 December 2026 three accepted changes (#943, #933, #920)
  * had missed three or four betas because nothing compared a train with the list. Each accepted branch
- * is now one git ref on origin, refs/accepted/<branch>, at the exact tip that was reviewed. Git refuses
- * a tip it does not have, only someone who can push can write one, and reading the list needs no
- * GitHub call. The issue stays the record people read: `accept` prints the line to put on it.
+ * is now one git ref on origin, refs/accepted/<branch>, at the exact tip that was reviewed. Only someone
+ * who can push can write one, and reading the list needs no GitHub call. The issue stays the record
+ * people read: `accept` and `withdraw` print the line to put on it.
  *
  *   node tools/accepted.mjs list                      every accepted branch and its tip
  *   node tools/accepted.mjs accept <branch> [<tip>]   the coordinator: accept a branch at its tip on origin
+ *   node tools/accepted.mjs withdraw <branch> "<why>" it is accepted no longer: dropped, or shipped under another name
  *   node tools/accepted.mjs check [<rev>]             tools/ship.sh: does this train (HEAD) carry them all?
  *
- * `accept` refuses a branch when a Nexus job on it, or on a commit it contains, reported a pass while a
- * test in it failed, with no later pass on record: the lost work ledger's page keeps that list.
+ * `accept` takes only commits that are on the branch on origin: it publishes nothing. It first reads the
+ * Nexus queue (tools/nexus-collector.mjs) and refuses a branch when a job on it, or on a commit inside
+ * it, reported a pass while a test in it failed and nothing inside the tip proves otherwise. When Nexus
+ * cannot be read it refuses too; --unchecked "<why>" accepts without that check and says so.
  *
- * `check` exits 0 when it does, 1 when an accepted tip is missing, 2 when the list could not be read.
- * To leave a branch behind on purpose, say so in a commit on the train, and the next train asks again:
+ * `check` exits 0 when the train carries everything, 1 when an accepted tip is missing or was taken back
+ * by a revert, 2 when the list could not be read. To leave a branch behind on purpose, say so in an
+ * EMPTY commit on the train, and the next train asks again:
  *   git commit --allow-empty -m "Leave the test audit for the next train" -m "Left-behind: fix/933-test-audit (waits for #1050)"
- * Only commits made on the train itself count, not those a merge brings: a parked work branch says what
- * is left of it with the same trailer on its tip (ops/PROTOCOL.md, tools/lost-work-ledger.mjs).
+ * A parked work branch says what is left of it with the same trailer on its tip (ops/PROTOCOL.md,
+ * tools/lost-work-ledger.mjs). Merged or picked onto a train, that must not excuse it, so only empty
+ * commits made on the train itself count.
  * A branch rebased or changed on the way into the train has a new tip: accept that one.
  */
 import { execFileSync } from 'node:child_process'
 import { readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { issueOf } from './unshipped-report.mjs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { readHidden } from './lib/hidden-failures.mjs'
+import { ledgerFolder } from './lib/lost-work.mjs'
+import { issueOf, resolveLiveBeta } from './unshipped-report.mjs'
 import { previousBetaCommit } from './ship-dry.mjs'
 
 const PREFIX = 'refs/accepted/'
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+const COLLECTOR = fileURLToPath(new URL('./nexus-collector.mjs', import.meta.url))
+// A connection that hangs must not hang a release.
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20, timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+const yes = (cwd, ...args) => { try { git(cwd, ...args); return true } catch { return false } }
+const inside = (cwd, sha, target) => yes(cwd, 'merge-base', '--is-ancestor', sha, target)
+const firstLine = (error) => String(error.stderr || error.message).trim().split('\n')[0]
 
 /** Accepted branches from the text of `git ls-remote origin 'refs/accepted/*'`. */
 export const parseAccepted = (text) => text.split('\n').filter((l) => l.includes(`\t${PREFIX}`)).map((line) => {
@@ -38,41 +50,98 @@ export const parseAccepted = (text) => text.split('\n').filter((l) => l.includes
   const branch = ref.trim().slice(PREFIX.length)
   return { branch, sha, issue: issueOf(branch) }
 })
-export const readAccepted = (cwd) => parseAccepted(git(cwd, 'ls-remote', 'origin', `${PREFIX}*`))
+export const readAccepted = (cwd, branch = '*') => parseAccepted(git(cwd, 'ls-remote', 'origin', `${PREFIX}${branch}`))
 
 /** Whether `target` holds `sha`: as an ancestor, or commit by commit as the same patch. A commit this checkout lacks is not held. */
 export function carries(cwd, target, sha) {
-  try { git(cwd, 'merge-base', '--is-ancestor', sha, target); return true } catch { /* not an ancestor, or not here */ }
-  try { return !git(cwd, 'cherry', target, sha).split('\n').some((l) => l.startsWith('+')) } catch { return false }
+  if (inside(cwd, sha, target)) return true
+  try {
+    // A merge in the branch may hold work of its own, and git cherry does not look at merges.
+    if (git(cwd, 'rev-list', '--merges', '--max-count=1', `${target}..${sha}`)) return false
+    return !git(cwd, 'cherry', target, sha).split('\n').some((l) => l.startsWith('+'))
+  } catch { return false }
 }
 
 /** Branches named by a `Left-behind: <branch> (<why>)` trailer in a git log text of trailer values. A name without a reason does not count. */
 export const parseLeftBehind = (text) => new Map(text.split('\n').map((l) => /^\s*(\S+)\s+\((.+)\)\s*$/.exec(l)).filter(Boolean).map((m) => [m[1], m[2]]))
 
-/** Compare a train with the list. @returns { missing, left, carried } */
+/** Commits since `previous` that a later commit takes back by git's own words. A revert that was itself reverted takes nothing back. */
+function takenBack(cwd, previous, rev) {
+  const undone = new Set()
+  for (const entry of git(cwd, 'log', '--format=%x00%H%n%B', `${previous}..${rev}`).split('\0').filter(Boolean)) {
+    if (undone.has(entry.slice(0, 40))) continue
+    for (const m of entry.matchAll(/This reverts commit ([0-9a-f]{40})/g)) undone.add(m[1])
+  }
+  return [...undone]
+}
+
+/** Compare a train with the list. @returns { missing, left, carried }. Throws when it cannot tell where the last beta ended. */
 export function checkTrain(cwd, rev, accepted = readAccepted(cwd)) {
-  let previous = null
-  try { previous = previousBetaCommit(readFileSync(join(cwd, 'release-notes/betas.tsv'), 'utf8')) } catch { /* the whole history is read */ }
-  const left = parseLeftBehind(git(cwd, 'log', '--first-parent', '--no-merges', '--format=%(trailers:key=Left-behind,valueonly)', previous ? `${previous}..${rev}` : rev))
+  const previous = previousBetaCommit(readFileSync(join(cwd, 'release-notes/betas.tsv'), 'utf8'))
+  if (!previous) throw new Error('release-notes/betas.tsv names no earlier beta')
+  const left = new Map()
+  for (const entry of git(cwd, 'log', '--first-parent', '--no-merges', '--format=%x00%T %P%n%(trailers:key=Left-behind,valueonly)', `${previous}..${rev}`).split('\0').filter(Boolean)) {
+    const [head, ...lines] = entry.split('\n'), [tree, parent] = head.split(' ')
+    const named = parseLeftBehind(lines.join('\n'))
+    if (named.size && git(cwd, 'rev-parse', `${parent}^{tree}`) === tree) for (const [branch, why] of named) if (!left.has(branch)) left.set(branch, why)
+  }
+  const undone = takenBack(cwd, previous, rev)
+  // Taken back: a commit of the branch, or the merge that brought it.
+  const reverted = (sha) => undone.find((c) => (inside(cwd, c, sha) && !inside(cwd, c, previous)) || (inside(cwd, sha, c) && !inside(cwd, sha, `${c}^1`)))
   const out = { missing: [], left: [], carried: [] }
   for (const a of accepted) {
-    if (carries(cwd, rev, a.sha)) out.carried.push(a)
-    else if (left.has(a.branch)) out.left.push({ ...a, why: left.get(a.branch) })
-    else out.missing.push(a)
+    const held = carries(cwd, rev, a.sha), back = held && undone.length ? reverted(a.sha) : null
+    if (left.has(a.branch) && (!held || back)) out.left.push({ ...a, why: left.get(a.branch) })
+    else if (held && !back) out.carried.push(a)
+    else out.missing.push({ ...a, back })
   }
   return out
 }
 
-/**
- * The hidden failures (tools/lib/ledger-judge.mjs) on this branch or inside `sha`, by the ledger's last
- * page: { at, rows }, or null when this machine has no page. A branch that has moved on since still counts:
- * nothing on record says its new tip passes.
- */
-export function hiddenIn(cwd, sha, branch) {
-  let page
-  try { page = JSON.parse(readFileSync(join(dirname(git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir')), '.runtime/ledger/ledger.json'), 'utf8')) } catch { return null }
-  const inside = (commit) => { try { git(cwd, 'merge-base', '--is-ancestor', commit, sha); return true } catch { return false } }
-  return { at: page.at, rows: page.rows.filter((r) => r.reasons.some((x) => x.kind === 'hidden-failure') && (r.branch === branch || inside(r.sha))) }
+/** Hidden test failures that speak against accepting `sha` on `branch`: { mine, beta }. Throws when Nexus cannot be read. */
+function hiddenIn(cwd, sha, branch) {
+  const folder = ledgerFolder(dirname(git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir')))
+  execFileSync(process.execPath, [COLLECTOR, '--out', join(folder, 'nexus-collector.json')], { cwd, encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'ignore', 'pipe'] })
+  const { rows, readAt, graph } = readHidden(cwd, folder, { within: sha })
+  if (!readAt || Date.now() - readAt > 600_000) throw new Error('the record of Nexus jobs is not a new one')
+  const issue = issueOf(branch), open = rows.filter((r) => r.verdict === 'open')
+  let live = null
+  try { live = resolveLiveBeta((cmd, args) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }))?.commit } catch { /* then nothing is excused */ }
+  // A failure on the beta itself is every branch's starting point, and no reason to hold one of them back.
+  const beta = open.filter((r) => r.branch !== branch && live && graph.contains(sha, r.tip) && inside(cwd, r.tip, live))
+  // A branch that has moved on still counts, and so does a job whose branch nobody can name any more, by its issue.
+  const mine = open.filter((r) => !beta.includes(r) && (r.branch === branch || graph.contains(sha, r.tip) || (!r.branch && issue && r.issue === issue)))
+  return { mine, beta }
+}
+
+function accept(cwd, name, tip, unchecked) {
+  const branch = name.replace(/^(?:origin|refs\/heads)\//, ''), refuse = (text) => { console.error(`accepted: ${text}\nNothing was accepted.`); return 1 }
+  const [onOrigin] = git(cwd, 'ls-remote', 'origin', `refs/heads/${branch}`).split('\t')
+  if (!onOrigin) return refuse(`there is no branch ${branch} on origin.`)
+  if (!yes(cwd, 'cat-file', '-e', `${onOrigin}^{commit}`)) git(cwd, '-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'fetch', '--quiet', 'origin', `refs/heads/${branch}`)
+  const sha = tip ? git(cwd, 'rev-parse', '--verify', `${tip}^{commit}`) : onOrigin
+  if (!inside(cwd, sha, onOrigin)) return refuse(`${sha.slice(0, 9)} is not on ${branch} on origin, which is at ${onOrigin.slice(0, 9)}. Push it and have it reviewed there.`)
+  let said = `Not checked for hidden test failures: ${unchecked}`
+  if (!unchecked) {
+    let hidden
+    try { hidden = hiddenIn(cwd, sha, branch) } catch (error) { return refuse(`could not check Nexus for hidden test failures (${firstLine(error)}). Try again, or accept without the check: --unchecked "<why>"`) }
+    for (const r of hidden.beta) console.log(`Not held against this branch, it is on the beta already: ${r.job} on ${r.tip.slice(0, 9)}, ${r.text}`)
+    if (hidden.mine.length) {
+      for (const r of hidden.mine) console.error(`accepted: Nexus job ${r.job} on ${r.tip?.slice(0, 9)}${r.branch ? ` (${r.branch})` : ''} reported a pass, a test failed, and no pass inside ${sha.slice(0, 9)} covers it: ${r.files.join(', ') || r.text}`)
+      return refuse(`run ${hidden.mine.length > 1 ? 'them' : 'it'} again on the branch, or say why it was no fault:\n${hidden.mine.map((r) => `  node tools/lost-work-ledger.mjs --answer ${r.job} "no fault ..."`).join('\n')}`)
+    }
+    said = 'No hidden test failure in it, by the Nexus queue just now.'
+  }
+  const before = readAccepted(cwd, branch)[0]
+  git(cwd, 'push', 'origin', `+${sha}:${PREFIX}${branch}`)
+  if (readAccepted(cwd, branch)[0]?.sha !== sha) { console.error(`accepted: origin does not list ${branch} at ${sha}. Check it with: node tools/accepted.mjs list`); return 1 }
+  const issue = issueOf(branch)
+  console.log(`ACCEPTED ${branch} at ${sha}${onOrigin === sha ? '' : ` (the branch itself is at ${onOrigin.slice(0, 9)})`}`)
+  if (before && before.sha !== sha) console.log(`It replaces ${before.sha.slice(0, 9)}, accepted before.`)
+  console.log(said)
+  console.log(`For ${issue ? `issue #${issue}` : 'its issue'}, one line:\nAccepted: \`${sha.slice(0, 9)}\` on \`${branch}\`, for the next beta.${unchecked ? ` ${said}.` : ''}`)
+  if (issue) console.log(`And its label: gh issue edit ${issue} --add-label ready-to-merge --remove-label built-unshipped`)
+  return 0
 }
 
 function main([command, ...args]) {
@@ -84,39 +153,31 @@ function main([command, ...args]) {
     return 0
   }
   if (command === 'accept' && args[0]) {
-    const branch = args[0].replace(/^(?:origin|refs\/heads)\//, '')
-    const [onOrigin] = git(cwd, 'ls-remote', 'origin', `refs/heads/${branch}`).split('\t')
-    if (!onOrigin) { console.error(`accepted: there is no branch ${branch} on origin. Nothing was accepted.`); return 1 }
-    const sha = args[1] ? git(cwd, 'rev-parse', '--verify', `${args[1]}^{commit}`) : onOrigin
-    const hidden = hiddenIn(cwd, sha, branch)
-    if (hidden?.rows.length) {
-      for (const r of hidden.rows) console.error(`accepted: ${r.tip} on ${r.branch}. ${r.reasons[0].text} ${r.notes[0]}`)
-      console.error(`Nothing was accepted. Get a pass of those files on the branch, or say why it was no fault, then run the ledger again:\n${hidden.rows.map((r) => `  node tools/lost-work-ledger.mjs --answer ${r.key.replace('hidden:', '')} "no fault ..."`).join('\n')}`)
-      return 1
-    }
-    console.log(hidden ? `No hidden test failure on it, by the ledger's page of ${hidden.at}.` : 'Not checked for hidden test failures: there is no ledger page on this machine.')
-    git(cwd, 'push', 'origin', `+${sha}:${PREFIX}${branch}`)
-    const now = parseAccepted(git(cwd, 'ls-remote', 'origin', `${PREFIX}${branch}`))[0]
-    if (now?.sha !== sha) { console.error(`accepted: origin does not list ${branch} at ${sha}. Check it with: node tools/accepted.mjs list`); return 1 }
-    const issue = issueOf(branch)
-    console.log(`ACCEPTED ${branch} at ${sha}${onOrigin === sha ? '' : ` (the branch itself is at ${onOrigin.slice(0, 9)})`}`)
-    console.log(`For ${issue ? `issue #${issue}` : 'its issue'}, one line:\nAccepted: \`${sha.slice(0, 9)}\` on \`${branch}\`, for the next beta.`)
-    if (issue) console.log(`And its label: gh issue edit ${issue} --add-label ready-to-merge --remove-label built-unshipped`)
+    const i = args.indexOf('--unchecked'), unchecked = i < 0 ? null : args[i + 1]
+    if (i > 0 && !unchecked) { console.error('accepted: --unchecked needs its reason.'); return 2 }
+    return accept(cwd, args[0], i === 1 ? null : args[1], unchecked)
+  }
+  if (command === 'withdraw' && args[0] && args[1]) {
+    const branch = args[0].replace(/^(?:origin|refs\/heads)\//, ''), [was] = readAccepted(cwd, branch)
+    if (!was) { console.error(`accepted: ${branch} is not on the list.`); return 1 }
+    git(cwd, 'push', 'origin', '--delete', `${PREFIX}${branch}`)
+    console.log(`WITHDRAWN ${branch}, which was accepted at ${was.sha}\nFor ${was.issue ? `issue #${was.issue}` : 'its issue'}, one line:\nWithdrawn: \`${was.sha.slice(0, 9)}\` on \`${branch}\` (${args[1]}).`)
     return 0
   }
   if (command === 'check') {
     const rev = args[0] ?? 'HEAD'
-    let result
-    try { result = checkTrain(cwd, rev) } catch (error) {
-      console.error(`TRAIN CHECK: could not read the accepted list (${String(error.stderr || error.message).trim().split('\n')[0]}). Nothing was compared.`)
+    let accepted, result
+    try { accepted = readAccepted(cwd); result = accepted.length ? checkTrain(cwd, rev, accepted) : null } catch (error) {
+      console.error(`TRAIN CHECK: could not read the accepted list or where the last beta ended (${firstLine(error)}). Nothing was compared.`)
       return 2
     }
+    if (!result) { console.log('TRAIN CHECK: NOTHING COMPARED. The accepted list on origin is empty, so nobody has accepted anything for this train.'); return 0 }
     for (const a of result.left) console.log(`TRAIN CHECK: left behind by name: ${a.branch} at ${a.sha.slice(0, 9)} (${a.why})`)
-    for (const a of result.missing) console.log(`TRAIN CHECK: MISSING ${a.branch} at ${a.sha.slice(0, 9)}${a.issue ? ` (#${a.issue})` : ''}. Merge it, or commit to the train: Left-behind: ${a.branch} (why)`)
+    for (const a of result.missing) console.log(`TRAIN CHECK: MISSING ${a.branch} at ${a.sha.slice(0, 9)}${a.issue ? ` (#${a.issue})` : ''}${a.back ? `: merged, and taken back by the revert of ${a.back.slice(0, 9)}` : ''}. Merge it, or make an empty commit on the train: git commit --allow-empty -m "Leave it behind" -m "Left-behind: ${a.branch} (why)"`)
     console.log(`TRAIN CHECK: ${result.missing.length ? 'STOP' : 'OK'}, ${result.carried.length} accepted in the train, ${result.left.length} left behind by name, ${result.missing.length} missing`)
     return result.missing.length ? 1 : 0
   }
-  console.error('usage: node tools/accepted.mjs list | accept <branch> [<tip>] | check [<rev>]')
+  console.error('usage: node tools/accepted.mjs list | accept <branch> [<tip>] [--unchecked "<why>"] | withdraw <branch> "<why>" | check [<rev>]')
   return 2
 }
 

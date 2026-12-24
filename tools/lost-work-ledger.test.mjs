@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { asksFrom, judgeAsks, parseAnswer, quotedOn, standingOf } from './lib/ledger-asks.mjs'
-import { hiddenFailures, issuesIn, judge, labelsFor, nudgesFor, triage } from './lib/ledger-judge.mjs'
+import { hiddenFailures } from './lib/hidden-failures.mjs'
+import { issuesIn, judge, labelsFor, nudgesFor, parkedLines, triage } from './lib/ledger-judge.mjs'
 import { page } from './lib/ledger-page.mjs'
 import { threadsFrom, worktreesFrom } from './lost-work-ledger.mjs'
 
@@ -56,6 +57,21 @@ test('parked: labelled later, or a branch whose tip says what is left; built-uns
   assert.equal(only({ branches: [branch({ labels: [], state: 'OPEN, NO STATE LABEL', tracked: false, left: 'review' })] }).level, 'red')
 })
 
+// The coordinator, 24 December 2026: one line on the issue parks one branch at one tip, for two weeks at most.
+test('parked: a line on the issue, by somebody who can write here, for that tip only; and rescue copies of closed issues', () => {
+  const said = (body, association = 'OWNER') => parkedLines([{ body, by: 'freed', at: NOW - H, association }])
+  const [line] = said('(AI Generated)\n\nTwo branches:\n- Parked: `aaaaaaaaa` on `fix/11-thing` (kept: the work is on beta (another branch))\nand so on')
+  assert.deepEqual([line.tip, line.branch, line.why], ['aaaaaaaaa', 'fix/11-thing', 'kept: the work is on beta (another branch)'])
+  assert.deepEqual([said('Parked: `aaaaaaaaa` on `fix/11-thing`'), said('Parked: `aaaaaaaaa` on `fix/11-thing` (x)', 'NONE'), said('It was Parked: `aaaaaaaaa` on `fix/11-thing` (x)')], [[], [], []])
+  const closed = { labels: [], state: 'ISSUE CLOSED, BRANCH UNMERGED', tracked: false }
+  for (const over of [closed, {}]) assert.equal(only({ branches: [branch({ ...over, parked: line })] }).level, 'parked')
+  assert.match(only({ branches: [branch({ parked: line })] }).notes[0], /^freed wrote that on the issue /)
+  assert.deepEqual([only({ branches: [branch({ parked: { ...line, at: NOW - 15 * 24 * H } })] })].map((r) => [r.level, /more than 14 days ago/.test(r.reasons[0].text)]), [['watch', true]])
+  assert.equal(only({ branches: [branch({ ...closed, branch: 'origin/rescue/11-attempt' })] }).level, 'parked')
+  assert.equal(only({ branches: [branch({ ...closed })] }).level, 'red')
+  assert.equal(only({ branches: [branch({ branch: 'origin/rescue/11-attempt', labels: [], state: 'OPEN, NO STATE LABEL', tracked: false })] }).level, 'red')
+})
+
 test('triage gathers red rows under the thread that last held them, with what it would take to wake it', () => {
   const { rows } = judge(record({ branches: [branch(), branch({ branch: 'origin/fix/11-b' }), branch({ branch: 'origin/fix/12-c', issue: 12 })], threads: [thread()], accounts: { acct: [{ scope: 'weekly', percent: 100, at: NOW }] } }))
   const [first, last] = triage(rows)
@@ -64,20 +80,20 @@ test('triage gathers red rows under the thread that last held them, with what it
 })
 
 test("the owner's requests: one row each, answered by an issue that moves, a recorded answer, or red after an hour", () => {
-  const said = (n, text, at = NOW - 5 * H) => ({ key: `4d899dad:${n}`, at, text, thread: 'Factory', threadId: 'builder-1' })
+  const said = (n, text, at = NOW - 5 * H) => ({ key: `abcd1234:${n}`, at, text, thread: 'Factory', threadId: 'builder-1' })
   const pads = 'The lily pads should smoothly move around when vehicles get close to them.'
   const { asks, skipped } = asksFrom([said(1, pads), said(2, pads), said(3, 'From the M5 coordinator thread, for your information only.'), said(4, 'I just switched you to another account, please continue now.'), said(5, 'Yes.'),
     said(6, 'Horns should stay on for as long as the key is pressed.'), said(7, 'Please disable it on all layers below high.'), said(8, 'What is the status of the arch right now?'), said(9, 'Make the snow deeper on the north side please.', NOW - H / 2)])
   assert.deepEqual([asks.length, asks[0].also.length, skipped], [5, 1, { relayed: 1, housekeeping: 1, short: 1 }])
   const quoted = quotedOn(asks, [{ number: 1051, text: `He said:\n> The lily pads should smoothly move around when vehicles get close to them!` }, { number: 1039, text: '"horns should stay on for as long as the key is pressed"' }])
-  assert.deepEqual(quoted, { '4d899dad:1': [1051], '4d899dad:6': [1039] })
+  assert.deepEqual(quoted, { 'abcd1234:1': [1051], 'abcd1234:6': [1039] })
   const issues = new Map([[1051, { state: 'OPEN', labels: [] }], [1039, { state: 'CLOSED', labels: [] }]])
   const verdict = judge(record({ threads: [thread({ last: NOW - H })] }))
   const level = (answers = {}) => Object.fromEntries(judgeAsks({ asks, quoted, answers, threads: [thread({ last: NOW - H })], now: NOW, standing: standingOf(issues, verdict.rows, verdict.attention) }).map((r) => [r.key.split(':')[1], r.level]))
   // On an issue nobody works on is not an answer (#1051 had no builder); shipped is.
   assert.deepEqual(level(), { 1: 'red', 6: 'done', 7: 'red', 8: 'watch', 9: 'watch' })
-  assert.equal(level({ '4d899dad:7': 'not work: superseded' })[7], 'done')
-  assert.equal(level({ '4d899dad:7': '#1039' })[7], 'done')
+  assert.equal(level({ 'abcd1234:7': 'not work: superseded' })[7], 'done')
+  assert.equal(level({ 'abcd1234:7': '#1039' })[7], 'done')
   assert.equal(parseAnswer('maybe later'), null)
 })
 
@@ -97,7 +113,8 @@ test('red: an accepted tip that is not on the newest beta, and one whose tip was
   assert.match(only({ branches: [branch({ sha: 'b'.repeat(40), tip: 'bbbbbbbbb' })], accepted: [accepted()] }).notes[0], /moved since you accepted it/)
   const unnamed = only({ branches: [b] })
   assert.deepEqual([unnamed.level, ...kinds(unnamed)], ['red', 'accepted-unnamed'])
-  assert.equal(unnamed.next, `git push origin ${'a'.repeat(40)}:refs/accepted/fix/11-thing`)
+  // Bug: the page printed a git push here, which went past accept and its check for hidden failures.
+  assert.equal(unnamed.next, `node tools/accepted.mjs accept fix/11-thing ${'a'.repeat(40)}`)
 })
 
 // Bug: 18 threads waited for a stand-down to be lifted, and nothing said its time had passed.
@@ -115,6 +132,11 @@ test('red: work on one disk only, until it is an hour old at most or copied', ()
   assert.equal(only({ worktrees: [tree({ unpushed: 0, files: 3, newestEdit: NOW - 3 * H })] }).level, 'red')
   assert.equal(only({ worktrees: [tree({ newestCommit: NOW - H / 2 })] }).level, 'watch')
   assert.equal(only({ worktrees: [tree({ backedUp: 'pushed to rescue/11' })] }).level, 'done')
+  // The repository is public: a push is printed only when the rescue has looked at that very commit and found nothing against it.
+  const next = (over) => only({ worktrees: [tree(over)] }).next
+  assert.equal(next({ push: 'ready', pushCommand: 'git push origin ccc:refs/heads/fix/11-thing' }), 'git push origin ccc:refs/heads/fix/11-thing')
+  assert.equal(next({ push: 'held', heldBecause: 'it adds a file named like a secret', pushCommand: 'git push origin ccc:refs/heads/fix/11-thing' }), 'Not to be pushed as it is: it adds a file named like a secret.')
+  for (const branch of ['main', 'release/beta-3539', 'fix/11-thing']) assert.doesNotMatch(next({ branch }), /git .*push/)
 })
 
 test('the local rescue file is believed only while it is fresh, and an edit after the copy is not backed up', () => {
@@ -142,26 +164,29 @@ test('red: a job that reported a pass while a test failed, until a later pass of
   const FILE = 'tests/world/arrive-in-daylight-1004.test.ts'
   const failed = { job: '1224-093409-run-3c2d797ad', issue: 1004, branch: null, tip: 'c'.repeat(40), state: 'failed', rc: 0, endedAt: NOW - 8 * H, name: '1004-tests', text: 'rc=0, but tests failed', tests: ['tests/world'], failedTests: [FILE], passedTests: [], meantToFail: null }
   const pass = (over) => ({ ...failed, job: 'later', state: 'passed', endedAt: NOW - H, tip: 'd'.repeat(40), failedTests: [], passedTests: ['tests/a.test.ts', FILE], ...over })
-  const verdict = (jobs, more = {}) => hiddenFailures(jobs, { holds: () => true, ...more })[0].verdict
+  const verdict = (jobs, more = {}) => hiddenFailures(jobs, { proves: () => true, ...more })[0].verdict
   assert.equal(verdict([failed]), 'open')
   assert.equal(verdict([failed, pass()]), 'passed')
   assert.equal(verdict([failed, pass({ passedTests: ['*'] })]), 'passed')
   // None of these is a pass of that work: another file, a run before it, one that only names the file, one that failed too, a record without the field.
   for (const over of [{ passedTests: ['tests/a.test.ts'] }, { endedAt: NOW - 9 * H }, { tests: [FILE], passedTests: [] }, { state: 'failed' }, { passedTests: undefined }]) assert.equal(verdict([failed, pass(over)]), 'open', JSON.stringify(over))
-  assert.equal(verdict([failed, pass()], { holds: () => false }), 'open')
-  // Nobody knows which files failed: only a pass of everything will do.
+  assert.equal(verdict([failed, pass()], { proves: () => false }), 'open')
+  // Nobody knows which files failed, as when the log was cut: every file the command names must pass, or everything.
   assert.equal(verdict([{ ...failed, failedTests: [] }, pass()]), 'open')
+  assert.equal(verdict([{ ...failed, failedTests: [], tests: [FILE, 'tests/b.test.ts'] }, pass()]), 'open')
+  assert.equal(verdict([{ ...failed, failedTests: [], tests: [FILE] }, pass()]), 'passed')
   assert.equal(verdict([{ ...failed, failedTests: [] }, pass({ passedTests: ['*'] })]), 'passed')
   const meant = { ...failed, meantToFail: 'should fail' }
   assert.equal(verdict([meant]), 'meant')
   assert.equal(verdict([meant], { settled: { [failed.job]: 'real: it failed for another reason' } }), 'open')
   assert.equal(verdict([failed], { settled: { [failed.job]: 'proof of the old code' } }), 'settled')
-  assert.deepEqual(hiddenFailures([{ ...failed, rc: 1 }], { holds: () => true }), [])
-  // The queue did not record the branch: the tip names it. A thread working on it does not make it green.
-  const { rows, stopped } = judge(record({ hidden: hiddenFailures([failed], { holds: () => true }), threads: [thread({ title: '#1004 x', status: 'running' })], branches: [branch({ branch: 'origin/feat/1004-daylight', sha: failed.tip, tip: 'ccccccccc', issue: 1004 })] }))
+  assert.deepEqual(hiddenFailures([{ ...failed, rc: 1 }], { proves: () => true }), [])
+  // A thread working on it does not make it green, and words that may excuse it are shown, not believed.
+  const { rows, stopped } = judge(record({ hidden: hiddenFailures([{ ...failed, branch: 'feat/1004-daylight', mayBeMeant: 'without the fix' }], { proves: () => true }), threads: [thread({ title: '#1004 x', status: 'running' })], branches: [branch({ branch: 'origin/feat/1004-daylight', sha: failed.tip, tip: 'ccccccccc', issue: 1004 })] }))
   const row = rows.find((r) => r.key.startsWith('hidden:'))
   assert.deepEqual([row.level, ...kinds(row), row.branch, stopped], ['red', 'hidden-failure', 'feat/1004-daylight', true])
   assert.match(row.reasons[0].text, /^Reported pass, test failed, no later pass: tests\/world\/arrive/)
+  assert.match(row.notes.join(' '), /may have been meant to fail: "without the fix"/)
 })
 
 test('lost work stops new work after two hours, and a run that could not see never says go', () => {
@@ -170,6 +195,8 @@ test('lost work stops new work after two hours, and a run that could not see nev
   assert.equal(verdict({ branches: [branch({ at: NOW - H })], threads: [thread({ last: NOW - H })] }).headline, 'New work may start')
   assert.equal(verdict({ branches: [branch()], threads: [thread()] }).headline, 'New work is stopped: 1 row red for more than two hours')
   assert.equal(verdict({ branches: [branch({ labels: ['built-unshipped', 'later'] })] }).stopped, false)
+  assert.equal(verdict({ treesAt: NOW - H, nexusAt: NOW - H }).headline, 'New work may start')
+  assert.equal(verdict({ treesAt: NOW - 7 * H, nexusAt: null }).headline, 'New work may start, but this page has no recent reading of the worktrees or the Nexus jobs')
   const blind = verdict({ threads: null, branches: [branch()], problems: [{ source: 'the threads', blind: true, text: 'x' }] })
   assert.equal(blind.headline, 'New work is stopped: this run could not read the threads')
   assert.match(blind.rows[0].reasons[0].text, /Wake unknown/)
@@ -202,20 +229,6 @@ test('the morning that started this: #1008 and #1030 are red', () => {
     [thread({ id: 'x', title: '#1008', last: null }), thread({ id: 'y', title: '#1030', status: 'closed', last: null })])
   assert.deepEqual([row(1008).level, ...kinds(row(1008))], ['red', 'nobody'])
   assert.deepEqual([row(1030).level, ...kinds(row(1030))], ['red', 'no-state', 'nobody'])
-})
-
-const SAVED = process.env.MIRA_LEDGER_RECORD ?? '/tmp/lost-work-audit'
-test('the same, from the whole saved record', { skip: existsSync(join(SAVED, 'remote-rows.json')) ? false : 'the private record is only on the Mac that saved it' }, () => {
-  const read = (name) => JSON.parse(readFileSync(join(SAVED, name), 'utf8'))
-  const labels = new Map(read('issues.json').map((i) => [i.number, i.labels.map((l) => l.name)]))
-  const branches = read('remote-rows.json').filter((r) => r.st === 'UNSHIPPED').map((r) => {
-    const own = labels.get(r.issue) ?? [], state = own.filter((l) => ['ready-to-merge', 'built-unshipped', 'needs-owner', 'later'].includes(l))
-    return branch({ branch: `origin/${r.branch}`, sha: r.tip, tip: r.tip, at: r.date * 1000, issue: r.issue, title: r.title, labels: own, state: state.join(',') || 'OPEN, NO STATE LABEL', tracked: state.length > 0, ahead: r.ahead })
-  })
-  const threads = read('threads.json').map((t) => thread({ id: t.id, title: t.name, status: t.status, last: null }))
-  const { rows, stopped } = judge(record({ branches, threads }))
-  for (const n of [1008, 1030]) assert.equal(rows.find((r) => r.issue === n)?.level, 'red', `#${n}`)
-  assert.equal(stopped, true)
 })
 
 test('the page asks the network for nothing, escapes what it quotes, and opens with the answer', () => {
@@ -294,7 +307,7 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
   }))
 
   test('a run that does not read the worktrees remembers them, and a hidden failure is remembered until somebody answers it', inFolder(async ({ git, ledger, data, out, old }) => {
-    await ledger()
+    assert.equal((await ledger()).status, 0)
     // A run that does not read the worktrees keeps what the last one found, until it has been pushed.
     const disk = () => data().rows.filter((r) => r.key.startsWith('disk:')).map((r) => r.reasons[0].text), checked = data().treesAt
     assert.equal((await ledger('--no-walk')).status, 0)
@@ -303,16 +316,27 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     assert.deepEqual(disk(), ['On this disk only: 1 changed file not committed.'])
 
     // A hidden failure outlives the two days the queue's record goes back, and goes when somebody says what it was.
-    const job = { job: '1224-093409-run-3c2d797ad', issue: 12, branch: 'fix/12-nobody', tip: git('rev-parse', 'fix/12-nobody'), state: 'failed', rc: 0, endedAt: old, text: 'rc=0, but tests failed', tests: ['tests/world'], failedTests: [], passedTests: [], meantToFail: null }
-    const collected = (...rows) => writeFileSync(join(out, 'nexus-collector.json'), JSON.stringify({ version: 1, at: new Date().toISOString(), goodAt: new Date().toISOString(), ok: true, problem: null, rows }))
+    const job = { job: '1224-093409-run-3c2d797ad', issue: 12, branch: null, tip: git('rev-parse', 'origin/fix/12-nobody'), state: 'failed', rc: 0, endedAt: old, text: 'rc=0, but tests failed', tests: ['tests/world'], failedTests: [], passedTests: [], meantToFail: null }
+    const collected = (...rows) => writeFileSync(join(out, 'nexus-collector.json'), JSON.stringify({ version: 1, fields: 3, at: new Date().toISOString(), goodAt: new Date().toISOString(), ok: true, problem: null, rows }))
     const hidden = async () => { await ledger('--no-walk'); return data().rows.filter((r) => r.key.startsWith('hidden:')).length }
     collected(job); assert.equal(await hidden(), 1)
-    collected(); assert.equal(await hidden(), 1)
+    // The queue did not say which branch: the tip does. When the fix has been folded in and the branch has moved, the page still knows.
+    const named = () => data().rows.find((r) => r.key.startsWith('hidden:')).branch, amended = git('commit-tree', `${job.tip}^{tree}`, '-p', git('rev-parse', `${job.tip}^`), '-m', 'the fix, folded in')
+    assert.equal(named(), 'fix/12-nobody')
+    git('push', '-q', '--force', 'origin', `${amended}:refs/heads/fix/12-nobody`)
+    assert.equal(await hidden(), 1); assert.equal(named(), 'fix/12-nobody')
+    collected(); assert.equal(await hidden(), 1); assert.equal(named(), 'fix/12-nobody')
     // A pass of everything clears it on a commit that contains the failing one, and on no other.
     const pass = (tip) => ({ ...job, job: '1224-120000-run-aaaaaaaaa', tip, state: 'passed', endedAt: new Date().toISOString(), passedTests: ['*'] })
     collected(job, pass(git('rev-parse', 'main'))); assert.equal(await hidden(), 1)
     collected(job, pass(git('commit-tree', `${job.tip}^{tree}`, '-p', job.tip, '-m', 'more'))); assert.equal(await hidden(), 0)
-    collected(job); assert.equal(await hidden(), 1)
+    // A later pass on the same branch speaks for it after the fix was folded in. One on the commit below it does not.
+    const below = git('commit-tree', `${job.tip}^{tree}`, '-p', 'main', '-m', 'below'), above = git('commit-tree', `${job.tip}^{tree}`, '-p', below, '-m', 'above')
+    collected(job, pass(amended)); assert.equal(await hidden(), 0)
+    collected({ ...job, tip: above }, { ...pass(below), branch: 'fix/12-nobody' }); assert.equal(await hidden(), 1)
+    // A record in an older form, or one that cannot be read, excuses nothing and is said to be missing.
+    writeFileSync(join(out, 'nexus-collector.json'), JSON.stringify({ version: 1, fields: 2, goodAt: new Date().toISOString(), ok: true, rows: [pass(job.tip)] })); assert.equal(await hidden(), 1)
+    assert.equal(data().nexusAt, null)
     assert.equal((await ledger('--answer', job.job, 'whatever')).status, 2)
     assert.equal((await ledger('--answer', job.job, 'no fault: a check of the older base')).status, 0)
     assert.equal(await hidden(), 0)

@@ -17,6 +17,8 @@ export const DEFAULTS = Object.freeze({
   coordinatorIssues: 12, // so does one whose open checklist names more issues than this
   jobsMs: 15 * MINUTE, // how long a result may wait to be read
   treesMs: 6 * HOUR, // a worktree check older than this is shown in red (the coordinator, 24 December 2026)
+  nexusMs: 2 * HOUR, // the same for the Nexus jobs, which each turn of the job reads
+  parkedMs: 14 * 24 * HOUR, // a line on the issue parks a branch this long, then it is asked about again (the coordinator)
 })
 
 /** Issue numbers written as #123 in a text. */
@@ -96,28 +98,17 @@ export function traceOf(branch, record, options = DEFAULTS) {
 }
 
 /**
- * Nexus jobs that ended as passed (rc 0) although a test in them failed: 132 of them in the two days to
- * 24 December 2026. Each comes back as 'meant' (its own words say so), 'passed' (a later pass covers every
- * failed file), 'settled' (somebody wrote down what it was) or 'open'. What a job proves is `passedTests`,
- * which the collector takes from its log. Its name and its command prove nothing: a run may skip most of
- * a file it names, and matching on names cleared a failure that was still there. A failure whose files
- * are not known needs a later pass of everything.
- * @param settled what somebody recorded, by job. "real ..." overrules words that called it deliberate
- * @param holds (commit, later) whether `later` contains `commit`
+ * Branches parked by a line in an issue comment: Parked: `<tip>` on `<branch>` (what is left, or why it is
+ * kept). Only from people who can write to the repository: it is public, and a stranger's comment must not
+ * hide a row. @param comments { body, by, at, association }
  */
-export function hiddenFailures(jobs, { settled = {}, holds }) {
-  const covers = (passed, files) => passed.includes('*') || (files.length > 0 && files.every((f) => passed.includes(f)))
-  const passes = jobs.filter((j) => j.state === 'passed' && j.passedTests?.length)
-  return jobs.filter((j) => j.state === 'failed' && j.rc === 0).map((j) => {
-    const files = j.failedTests ?? [], said = settled[j.job]
-    if (said && !/^real\b/.test(said)) return { ...j, files, verdict: 'settled' }
-    if (j.meantToFail && !said) return { ...j, files, verdict: 'meant' }
-    return { ...j, files, verdict: passes.some((p) => p.endedAt > j.endedAt && covers(p.passedTests, files) && holds(j.tip, p.tip)) ? 'passed' : 'open' }
-  })
+export function parkedLines(comments) {
+  return comments.filter((c) => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.association)).flatMap((c) =>
+    [...c.body.matchAll(/^\s*(?:[-*]\s+)?Parked:\s*`?([0-9a-f]{7,40})`?\s+on\s+`?([^\s`]+)`?\s+\((.+)\)\.?\s*$/gm)].map((m) => ({ tip: m[1], branch: m[2], why: m[3], by: c.by, at: c.at })))
 }
 
 /**
- * @param record { now, beta: {version, at, train}, branches, accepted, worktrees, threads, accounts, jobs, hidden }
+ * @param record { now, beta: {version, at, train}, branches, accepted, worktrees, threads, accounts, jobs, hidden, treesAt, nexusAt }
  *   A part that could not be read is null, and is named in `record.problems` as { source, text }.
  * @returns { headline, stopped, stoppers, rows, counts, attention }; attention(issue) says who is on an issue
  */
@@ -164,13 +155,13 @@ export function judge(record, overrides = {}) {
     const branch = record.branches?.find((b) => b.branch === `origin/${a.branch}`)
     const row = { key: `accepted:${a.branch}`, issue: a.issue, title: branch?.title ?? '', branch: a.branch, tip: a.sha.slice(0, 9), at: branch?.at ?? null }
     if (branch && branch.sha !== a.sha) row.notes = [`The branch has moved since you accepted it: it is at ${branch.tip}, you accepted ${row.tip}.`]
-    if (a.onBeta) add({ ...row, level: 'done', reasons: [{ kind: 'accepted', text: `Accepted, and on ${beta.version}.` }], next: `git push origin --delete refs/accepted/${a.branch}` })
+    if (a.onBeta) add({ ...row, level: 'done', reasons: [{ kind: 'accepted', text: `Accepted, and on ${beta.version}.` }], next: `node tools/accepted.mjs withdraw ${a.branch} "on ${beta.version}"` })
     else if (a.inTrain) add({ ...row, level: 'ok', reasons: [{ kind: 'accepted', text: `Accepted, and in ${beta.train} for the next beta.` }] })
     else {
       // Accepted after the newest beta left is not a missed train. The ref has no date, so this goes by
       // when the ledger first saw it, or by a tip newer than the beta; without either, it is missed.
       const after = beta?.at && Math.max(a.seenAt ?? 0, branch?.sha === a.sha ? branch.at : 0) > beta.at
-      add({ ...row, level: after ? 'watch' : 'red', since: beta?.at ?? null, reasons: [{ kind: 'accepted-left', text: after ? 'Accepted since the newest beta. It rides the next one.' : `Accepted, and not on the newest beta${beta ? `, ${beta.version}` : ''}.` }], next: `Merge ${row.tip} into the next train, or leave it behind by name: Left-behind: ${a.branch} (why)` })
+      add({ ...row, level: after ? 'watch' : 'red', since: beta?.at ?? null, reasons: [{ kind: 'accepted-left', text: after ? 'Accepted since the newest beta. It rides the next one.' : `Accepted, and not on the newest beta${beta ? `, ${beta.version}` : ''}.` }], next: `Merge ${row.tip} into the next train, leave it behind by name in an empty commit there, or: node tools/accepted.mjs withdraw ${a.branch} "why"` })
     }
   }
 
@@ -185,20 +176,27 @@ export function judge(record, overrides = {}) {
     if (record.accepted?.some((a) => a.branch === name)) continue // judged above
     if (name.startsWith('preview/')) { add({ ...row, issue: null, level: 'parked', reasons: [{ kind: 'preview', text: 'A preview build. Its parts are judged on their own branches.' }] }); continue }
     const on = attention({ issue: b.issue, path: b.path, branch: name }, b.at)
+    const parkLine = `Parked: \`${b.tip}\` on \`${name}\` (what is left)`
     row.who = on.who
     const jobs = (record.jobs ?? []).filter((j) => j.branch === name && j.state !== 'replaced').sort((x, y) => (y.endedAt ?? now) - (x.endedAt ?? now))
     row.notes = [b.issue !== null && b.named === false && 'The issue never names this branch or its tip.', jobs[0] && `Nexus: job ${jobs[0].job} ${jobs[0].state}${jobs[0].endedAt ? ` ${age(now - jobs[0].endedAt)} ago` : ''}${jobs.length > 1 ? `, and ${jobs.length - 1} more` : ''}.`].filter(Boolean)
-    if (!b.tracked) {
+    // One branch at one tip, on an open or closed issue: a new commit ends it, and so does time.
+    if (b.parked) {
+      const old = now - b.parked.at > options.parkedMs
+      add({ ...row, level: old ? 'watch' : 'parked', reasons: [{ kind: 'parked', text: `Parked on purpose${old ? ', more than 14 days ago. Is that still right?' : '.'} ${b.parked.why}` }], notes: [`${b.parked.by ?? 'Somebody'} wrote that on the issue ${when(b.parked.at)}.`], next: old ? 'Ship it, drop it, or write the line again in a new comment.' : '' })
+    } else if (name.startsWith('rescue/') && b.state === 'ISSUE CLOSED, BRANCH UNMERGED') {
+      add({ ...row, level: 'parked', reasons: [{ kind: 'kept', text: 'A rescue copy of work on a closed issue, kept on purpose.' }] })
+    } else if (!b.tracked) {
       const text = { 'OPEN, NO STATE LABEL': 'Commits, and no state label on the issue.', 'NO ISSUE IN NAME': 'Commits, and no issue number in the branch name.', 'ISSUE NOT FOUND': 'Commits, and the issue it names does not exist.', 'ISSUE CLOSED, BRANCH UNMERGED': 'The issue is closed, and these commits are not on the beta.' }[b.state] ?? `Commits, and no state (${b.state}).`
       add({ ...row, level: 'red', since: b.at, reasons: [{ kind: 'no-state', text }, ...(on.level === 'red' ? [{ kind: 'nobody', text: on.why }] : [])], notes: [...row.notes, ...(on.level === 'red' ? [] : [on.why])], next: b.state === 'OPEN, NO STATE LABEL' ? `gh issue edit ${b.issue} --add-label built-unshipped` : 'Say on an issue what this is, or drop the branch.' })
     } else if (b.labels.includes('ready-to-merge')) {
       if (acceptedIssues.has(b.issue)) add({ ...row, level: 'watch', reasons: [{ kind: 'accepted-other', text: 'Another branch of this issue is the accepted one.' }] })
-      else add({ ...row, level: 'red', since: b.at, reasons: [{ kind: 'accepted-unnamed', text: 'Accepted, tip not named.' }], next: `git push origin ${b.sha}:refs/accepted/${name}` })
+      else add({ ...row, level: 'red', since: b.at, reasons: [{ kind: 'accepted-unnamed', text: 'Accepted, tip not named.' }], next: `node tools/accepted.mjs accept ${name} ${b.sha}` })
     } else if (b.labels.includes('needs-owner')) add({ ...row, level: 'owner', reasons: [{ kind: 'owner', text: 'Waits on the owner.' }], notes: [...row.notes, on.why] })
     else if (b.labels.includes('later')) add({ ...row, level: 'parked', reasons: [{ kind: 'parked', text: 'Parked on purpose: labelled later.' }] })
     // built-unshipped alone does not say parked: somebody has to have written down what is left.
     else if (b.left && on.level !== 'ok') add({ ...row, level: 'parked', reasons: [{ kind: 'parked', text: `Parked on purpose. Left: ${b.left}.` }] })
-    else if (on.level === 'red') add({ ...row, level: 'red', since: on.since, reasons: [{ kind: 'nobody', text: on.why }], next: on.who.length ? `Wake or reassign ${on.who[0].id.slice(0, 8)}, or park it: say what is left in a Left-behind trailer on its tip.` : 'Give it a builder, or park it: say what is left in a Left-behind trailer on its tip.' })
+    else if (on.level === 'red') add({ ...row, level: 'red', since: on.since, reasons: [{ kind: 'nobody', text: on.why }], next: on.who.length ? `Wake or reassign ${on.who[0].id.slice(0, 8)}, or park it with a line on the issue: ${parkLine}` : `Give it a builder, or park it with a line on the issue: ${parkLine}` })
     else add({ ...row, level: on.level, since: on.since, reasons: [{ kind: 'worked', text: on.why }] })
   }
 
@@ -221,7 +219,9 @@ export function judge(record, overrides = {}) {
     add({ key: `disk:${w.path}`, issue: w.issue, title: w.title ?? '', branch: w.branch, tip: w.head?.slice(0, 9) ?? null, at, path: w.path, who: known ? ownersOf({ issue: w.issue, path: w.path }, threads, options).map(describe) : [], level, since: at,
       notes: w.skipped?.length ? [`Never copied, and nothing else will save them: ${w.skipped.slice(0, 12).join(', ')}${w.skipped.length > 12 ? ` and ${w.skipped.length - 12} more` : ''}.`] : [],
       reasons: [{ kind: 'one-disk', text: w.backedUp ? `${what}, copied: ${w.backedUp}.` : `On this disk only: ${what}.` }],
-      next: w.unpushed && w.branch ? `git -C ${w.path} push origin HEAD:refs/heads/${w.branch}` : `Commit and push from ${w.path}, or drop it.` })
+      // A push is only ever the rescue's own, of a commit it has looked through: this repository is public.
+      next: w.unpushed && w.push === 'ready' && w.pushCommand ? w.pushCommand : w.unpushed && w.push === 'held' ? `Not to be pushed as it is: ${w.heldBecause}.`
+        : w.unpushed ? `node tools/local-rescue.mjs --only ${w.branch ?? w.path}` : `Commit and push from ${w.path}, or drop it.` })
   }
 
   // A result nobody has looked at: the job ended, and its thread has neither worked since nor will.
@@ -234,11 +234,11 @@ export function judge(record, overrides = {}) {
   }
 
   for (const h of (record.hidden ?? []).filter((x) => x.verdict === 'open')) {
-    const on = record.branches?.find((b) => (h.branch ? b.branch === `origin/${h.branch}` : b.sha === h.tip))
-    const branch = h.branch ?? on?.branch.replace(/^origin\//, '') ?? null, tip = h.tip?.slice(0, 9) ?? null, issue = h.issue ?? on?.issue ?? null
-    add({ key: `hidden:${h.job}`, issue, title: on?.title ?? '', branch, tip, sha: h.tip, at: h.endedAt, since: h.endedAt, level: 'red', who: attention({ issue, branch }, h.endedAt).who,
-      reasons: [{ kind: 'hidden-failure', text: `Reported pass, test failed, no later pass${h.files.length ? `: ${h.files.join(', ')}` : ''}.` }],
+    const { branch, issue } = h, on = record.branches?.find((b) => b.branch === `origin/${branch}`), tip = h.tip?.slice(0, 9) ?? null
+    add({ key: `hidden:${h.job}`, issue, title: on?.title ?? record.branches?.find((b) => issue && b.issue === issue)?.title ?? '', branch, tip, at: h.endedAt, since: h.endedAt, level: 'red', who: attention({ issue, branch }, h.endedAt).who,
+      reasons: [{ kind: 'hidden-failure', text: `Reported pass, test failed, no later pass${h.files.length ? `: ${h.files.join(', ')}` : h.failedFiles ? `: ${h.failedFiles} files, their names cut off` : ''}.` }],
       notes: [`Nexus job ${h.job}${h.name ? ` (${h.name})` : ''}: ${h.text}`, on && on.sha !== h.tip && `The branch has moved on to ${on.tip}, and no pass of these files is on record there.`,
+        h.mayBeMeant && `It may have been meant to fail: "${h.mayBeMeant}". That is for a person to say.`,
         h.tests === null && 'It ran a script, which may have tested another commit than its own.'].filter(Boolean),
       next: `Run ${h.files.length > 1 ? 'them' : 'it'} again on the branch's tip. If it was no fault: node tools/lost-work-ledger.mjs --answer ${h.job} "proof ..."` })
   }
@@ -249,10 +249,12 @@ export function judge(record, overrides = {}) {
   const stoppers = red.filter((r) => r.since && now - r.since > options.stopMs)
   const blind = (record.problems ?? []).filter((p) => p.blind)
   const counts = Object.fromEntries(Object.keys(order).map((level) => [level, rows.filter((r) => r.level === level).length]))
-  // A run that could not see is never a green light.
+  // A run that could not see is never a green light, and an old reading takes the shine off one.
+  const late = (at, limit) => at !== undefined && (at === null || now - at > limit)
+  const unseen = [late(record.treesAt, options.treesMs) && 'the worktrees', late(record.nexusAt, options.nexusMs) && 'the Nexus jobs'].filter(Boolean)
   const headline = blind.length ? `New work is stopped: this run could not read ${blind.map((p) => p.source).join(' or ')}`
     : stoppers.length ? `New work is stopped: ${stoppers.length} row${stoppers.length > 1 ? 's' : ''} red for more than two hours`
-      : 'New work may start'
+      : unseen.length ? `New work may start, but this page has no recent reading of ${unseen.join(' or ')}` : 'New work may start'
   return { headline, stopped: blind.length > 0 || stoppers.length > 0, stoppers: stoppers.map((r) => r.key), rows, counts, attention: (issue) => attention({ issue }, null) }
 }
 

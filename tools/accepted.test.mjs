@@ -22,23 +22,32 @@ const runs = (cmd, args, options) => new Promise((done) => execFile(cmd, args, o
 function fakeTrain(dir) {
   const repo = join(dir, 'repo'), origin = join(dir, 'origin.git'), bin = join(dir, 'bin'), out = join(dir, 'out')
   for (const d of [join(repo, 'tools/lib'), join(repo, 'release-notes'), bin, out]) mkdirSync(d, { recursive: true })
-  for (const f of ['ship.sh', 'accepted.mjs', 'unshipped-report.mjs', 'ship-dry.mjs', 'lib/legacy-env.sh']) copyFileSync(join(HERE, f), join(repo, 'tools', f))
+  for (const f of ['ship.sh', 'accepted.mjs', 'unshipped-report.mjs', 'ship-dry.mjs', 'release.sh', 'cloudflare-token.sh', 'smoke-run.sh', 'lib/legacy-env.sh', 'lib/hidden-failures.mjs', 'lib/lost-work.mjs']) copyFileSync(join(HERE, f), join(repo, 'tools', f))
   writeFileSync(join(repo, 'tools/release-notes.mjs'), "console.log(process.argv[2] === 'next' ? 'v26.12.2404' : 'notes ok')\n")
   writeFileSync(join(repo, 'tools/heavy.py'), '')
+  // Stands in for the read of the Nexus queue: it writes the jobs it is given, or fails as when Nexus is away.
+  writeFileSync(join(repo, 'tools/nexus-collector.mjs'), `import { readFileSync, writeFileSync } from 'node:fs'
+const at = new Date().toISOString(), jobs = JSON.parse(readFileSync(${JSON.stringify(join(dir, 'jobs.json'))}, 'utf8'))
+if (!jobs) { console.error('Nexus could not be read: no answer'); process.exit(1) }
+writeFileSync(process.argv[3], JSON.stringify({ version: 1, fields: 3, at, goodAt: at, ok: true, rows: jobs }))
+`)
+  const nexus = (jobs) => writeFileSync(join(dir, 'jobs.json'), JSON.stringify(jobs))
+  nexus([])
   writeFileSync(join(repo, 'tools/fake-release.sh'), '#!/bin/sh\necho "$*" >> "$MIRA_SHIP_OUT/released"\n', { mode: 0o755 })
   writeFileSync(join(bin, 'sysctl'), '#!/bin/sh\necho "{ 1.0 1.0 1.0 }"\n', { mode: 0o755 })
   const env = { ...process.env, PATH: bin + delimiter + process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
     MIRA_SHIP_GAP_S: '0', MIRA_GATE_HOLD_S: '0', MIRA_GATE_POLL_S: '1', MIRA_GATE_TIMEOUT_S: '20', MIRA_SHIP_DRY: '0', MIRA_SHIP_RELEASE: 'tools/fake-release.sh', MIRA_SHIP_OUT: out, MIRA_SHIP_STABLE: join(dir, 'stable'), MIRA_HEAVY_ROOT: join(dir, 'heavy') }
+  mkdirSync(join(repo, '.runtime')); writeFileSync(join(repo, '.runtime/.gitignore'), '*\n')
   const git = (...args) => execFileSync('git', args, { cwd: repo, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
   const commit = (file, ...more) => { writeFileSync(join(repo, file), file); git('add', '-A'); git('commit', '-qm', file, ...more); return git('rev-parse', 'HEAD') }
   git('init', '-q', '-b', 'train'); git('init', '-q', '--bare', origin); git('remote', 'add', 'origin', origin)
-  const beta = commit('game')
+  const beta = commit('game'); git('push', '-q', 'origin', 'HEAD:refs/heads/main')
   writeFileSync(join(repo, 'release-notes/betas.tsv'), `v26.12.2403\ttag\t${beta}\t2026-12-24 11:00 PST\n`); commit('record')
   for (const name of ['fix/943-mist', 'fix/933-audit']) { git('checkout', '-q', '-b', name, beta); commit(name.replace('/', '-')); git('push', '-q', 'origin', name) }
   git('checkout', '-q', 'train')
   const accepted = (...args) => runs(process.execPath, ['tools/accepted.mjs', ...args], { cwd: repo, env, encoding: 'utf8' })
   const ship = async (mode = '--beta') => { const r = await runs('sh', ['tools/ship.sh', '9', 'note', ...(mode ? [mode] : [])], { cwd: repo, env, encoding: 'utf8' }); return { text: r.stdout + r.stderr, done: readFileSync(join(out, 'mira-ship-9.done'), 'utf8').trim(), released: existsSync(join(out, 'released')) } }
-  return { dir, repo, beta, git, commit, accepted, ship }
+  return { dir, repo, env, beta, git, commit, accepted, ship, nexus }
 }
 const inFolder = (work) => async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'mira-train-')))
@@ -46,7 +55,9 @@ const inFolder = (work) => async () => {
 }
 
 describe('the real tools on a small train', { concurrency: true }, () => {
-  test('a beta train stops when it leaves accepted work behind, and goes when it carries it or says so', inFolder(async ({ dir, repo, beta, git, commit, accepted, ship }) => {
+  test('a beta train stops when it leaves accepted work behind, and goes when it carries it or says so', inFolder(async ({ dir, repo, env, beta, git, commit, accepted, ship }) => {
+    // An empty list is not a train that carries everything.
+    assert.match((await accepted('check')).stdout, /NOTHING COMPARED/)
     const said = await accepted('accept', 'fix/943-mist')
     assert.equal(said.status, 0, said.stderr)
     assert.match(said.stdout, /For issue #943, one line:\nAccepted: `[0-9a-f]{9}` on `fix\/943-mist`/)
@@ -58,12 +69,26 @@ describe('the real tools on a small train', { concurrency: true }, () => {
     assert.match(stopped.text, /TRAIN CHECK: STOP, 0 accepted in the train, 0 left behind by name, 2 missing/)
     assert.equal(stopped.done, 'the train leaves accepted work behind; nothing released (see TRAIN CHECK above)')
     assert.equal(stopped.released, false)
+    // Nor does a beta started without ship.sh. (No wrangler and no token here: it could deploy nothing.)
+    git('tag', 'm-9')
+    const byHand = await runs('sh', ['tools/release.sh', '9', 'note', '--beta'], { cwd: repo, env: { ...env, MIRA_RELEASE_SLOT: '1', MIRA_CLOUDFLARE_TOKEN_FILE: join(dir, 'none'), CLOUDFLARE_API_TOKEN: '' }, encoding: 'utf8' })
+    assert.equal(byHand.status, 1)
+    assert.match(byHand.stderr, /RELEASE FAILED: the train leaves accepted work behind/, byHand.stdout + byHand.stderr)
 
     // A parked work branch says what is left with the same trailer. Merged in, it must not excuse itself.
     git('checkout', '-q', '-b', 'fix/12-parked', beta); commit('parked', '-m', 'Left-behind: fix/933-audit (frames)')
     git('checkout', '-q', 'train'); git('merge', '-q', '--no-ff', '-m', 'Merge parked', 'fix/12-parked')
+    // Nor when it is picked onto the train: only an empty commit made there speaks for the train.
+    git('checkout', '-q', '-b', 'fix/14-picked', beta); commit('picked', '-m', 'Left-behind: fix/933-audit (frames)'); git('checkout', '-q', 'train'); git('cherry-pick', 'fix/14-picked')
     git('merge', '-q', '--no-ff', '-m', 'Merge 943', 'fix/943-mist')
     assert.match((await ship()).text, /STOP, 1 accepted in the train, 0 left behind by name, 1 missing/)
+
+    // Merged and then taken back is not carried, until the revert is itself reverted.
+    git('revert', '--no-edit', '-m', '1', 'HEAD')
+    const back = (await accepted('check')).stdout
+    assert.match(back, /MISSING fix\/943-mist .*taken back by the revert/)
+    git('revert', '--no-edit', 'HEAD')
+    assert.match((await accepted('check')).stdout, /STOP, 1 accepted in the train, 0 left behind by name, 1 missing/)
 
     git('commit', '-q', '--allow-empty', '-m', 'Leave the audit', '-m', 'Left-behind: fix/933-audit (waits for #1050)')
     const gone = await ship()
@@ -74,26 +99,54 @@ describe('the real tools on a small train', { concurrency: true }, () => {
     // The next train starts at the next beta, and is asked again.
     writeFileSync(join(repo, 'release-notes/betas.tsv'), `v26.12.2404\ttag\t${git('rev-parse', 'HEAD')}\t2026-12-24 12:00 PST\n`); commit('record-2')
     assert.match((await ship()).text, /STOP, 1 accepted in the train, 0 left behind by name, 1 missing/)
+    // Withdrawn work asks nothing of a train.
+    const withdrawn = await accepted('withdraw', 'fix/933-audit', 'superseded by #1050')
+    assert.match(withdrawn.stdout, /For issue #933, one line:\nWithdrawn: `[0-9a-f]{9}` on `fix\/933-audit` \(superseded by #1050\)\./)
+    assert.match((await accepted('check')).stdout, /OK, 1 accepted in the train, 0 left behind by name, 0 missing/)
+    assert.equal((await accepted('withdraw', 'fix/933-audit', 'again')).status, 1)
+    // Where the last beta ended must be known, or old trailers would excuse branches.
+    git('update-index', '-q', '--refresh'); writeFileSync(join(repo, 'release-notes/betas.tsv'), '')
+    assert.equal((await accepted('check')).status, 2)
+    git('checkout', '-q', '--', 'release-notes/betas.tsv')
     // A list that cannot be read is not an empty list.
     git('remote', 'set-url', 'origin', join(dir, 'gone.git'))
     assert.equal((await ship()).done, 'the accepted list could not be read; nothing released (see TRAIN CHECK above)')
   }))
 
   // Bug: #1004's job said passed while a test in it failed. Neither its branch nor one that contains it is accepted by accident.
-  test('a branch with a hidden test failure is not accepted', inFolder(async ({ repo, beta, git, commit, accepted }) => {
-    git('checkout', '-q', '-b', 'feat/1004-daylight', beta); const failed = commit('daylight'); git('checkout', '-q', '-b', 'feat/1002-sliders'); commit('sliders')
-    git('checkout', '-q', '-b', 'fix/7-other', beta); commit('other'); git('push', '-q', 'origin', 'feat/1004-daylight', 'feat/1002-sliders', 'fix/7-other'); git('checkout', '-q', 'train')
-    mkdirSync(join(repo, '.runtime/ledger'), { recursive: true }); writeFileSync(join(repo, '.git/info/exclude'), '.runtime\n')
-    const pageOf = (...rows) => writeFileSync(join(repo, '.runtime/ledger/ledger.json'), JSON.stringify({ at: '2026-12-24T20:00:00Z', rows }))
-    pageOf({ key: 'hidden:1224-093409-run-3c2d797ad', branch: 'feat/1004-daylight', tip: failed.slice(0, 9), sha: failed, reasons: [{ kind: 'hidden-failure', text: 'Reported pass, test failed, no later pass.' }], notes: ['Nexus job.'] })
-    for (const name of ['feat/1004-daylight', 'feat/1002-sliders']) {
-      const refused = await accepted('accept', name)
-      assert.equal(refused.status, 1)
-      assert.match(refused.stderr, /Reported pass, test failed[\s\S]*Nothing was accepted[\s\S]*--answer 1224-093409-run-3c2d797ad/)
-    }
-    assert.match((await accepted('list')).stdout, /^0 accepted\.$/m)
-    assert.equal((await accepted('accept', 'fix/7-other')).status, 0)
-    pageOf()
+  test('a branch with a hidden test failure is not accepted, nor one Nexus cannot speak for, nor a commit origin does not have', inFolder(async ({ beta, git, commit, accepted, nexus }) => {
+    git('checkout', '-q', '-b', 'feat/1004-daylight', beta); const failed = commit('daylight'), fixed = commit('fixed'); git('checkout', '-q', '-b', 'feat/1002-sliders', failed); commit('sliders')
+    git('checkout', '-q', '-b', 'fix/7-other', beta); const other = commit('other')
+    git('push', '-q', 'origin', 'feat/1004-daylight', 'feat/1002-sliders', 'fix/7-other')
+    const FILE = 'tests/sky/daylight.test.ts', minutes = (n) => new Date(Date.now() - n * 60_000).toISOString()
+    const job = { job: '1224-093409-run-3c2d797ad', issue: 1004, branch: null, tip: failed, state: 'failed', rc: 0, endedAt: minutes(60), text: 'rc=0, but tests failed', tests: [FILE], failedTests: [FILE], passedTests: [], meantToFail: null }
+    const pass = (tip, more) => ({ ...job, job: 'later', tip, state: 'passed', endedAt: minutes(5), failedTests: [], passedTests: [FILE], ...more })
+    const refused = async (...args) => { const r = await accepted('accept', ...args); assert.equal(r.status, 1, r.stdout); return r.stderr }
+    nexus([job])
+    for (const name of ['feat/1004-daylight', 'feat/1002-sliders']) assert.match(await refused(name), /reported a pass, a test failed[\s\S]*--answer 1224-093409-run-3c2d797ad[\s\S]*Nothing was accepted/)
+    // The pass must be inside what is accepted: the fixed tip has it, the older commit and the branch cut before the fix do not.
+    nexus([job, pass(fixed)])
+    await refused('feat/1002-sliders'); await refused('feat/1004-daylight', failed)
     assert.equal((await accepted('accept', 'feat/1004-daylight')).status, 0)
+    // The branch was rebased and nobody recorded its name: the issue number still ties the failure to it.
+    git('checkout', '-q', 'feat/1004-daylight'); git('reset', '-q', '--hard', beta); const again = commit('daylight-again'); git('push', '-q', '--force', 'origin', 'feat/1004-daylight', `${beta}:refs/heads/feat/1002-sliders`)
+    nexus([job]); await refused('feat/1004-daylight')
+    nexus([job, pass(again, { branch: 'feat/1004-daylight' })]); await refused('feat/1004-daylight')
+    nexus([{ ...job, branch: 'feat/1004-daylight' }, pass(again)])
+    assert.match((await accepted('accept', 'feat/1004-daylight')).stdout, /It replaces [0-9a-f]{9}, accepted before/)
+    // A failure on the beta itself is where every branch starts.
+    git('push', '-q', 'origin', 'train:refs/heads/release/beta-3540')
+    nexus([{ ...job, tip: beta, issue: null }])
+    const clean = await accepted('accept', 'fix/7-other')
+    assert.deepEqual([clean.status, /on the beta already/.test(clean.stdout)], [0, true], clean.stderr)
+    // Nexus is away: no answer is not a clean one, and going without it is said out loud.
+    nexus(null)
+    assert.match(await refused('fix/7-other'), /could not check Nexus/)
+    assert.match((await accepted('accept', 'fix/7-other', '--unchecked', 'Nexus is down')).stdout, /for the next beta\. Not checked for hidden test failures: Nexus is down\./)
+    nexus([])
+    // Bug: a local commit nobody reviewed could be named, and the push would have published it.
+    git('checkout', '-q', 'fix/7-other'); const local = commit('not-pushed')
+    assert.match(await refused('fix/7-other', local), /is not on fix\/7-other on origin/)
+    assert.equal((await accepted('accept', 'fix/7-other', other)).status, 0)
   }))
 })

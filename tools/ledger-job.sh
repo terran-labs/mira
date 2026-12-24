@@ -3,17 +3,21 @@
 # 24 December 2026: "One small job on the Mac, outside Vorteo"). launchd starts it, so it goes on when
 # every agent is out of allowance or Vorteo restarts.
 #
-#   tools/ledger-job.sh run [--label] [--nudge]                 one turn: what launchd runs every ten minutes
-#   tools/ledger-job.sh plist [--label] [--nudge]               print the launchd file, install nothing
-#   tools/ledger-job.sh install <commit> [--label] [--nudge]    copy the tools at <commit>, write the file, load it
-#   tools/ledger-job.sh uninstall                               unload it and remove its file and its copy
+#   tools/ledger-job.sh run [--label]                 one turn: what launchd runs every ten minutes
+#   tools/ledger-job.sh plist [--label]               print the launchd file, install nothing
+#   tools/ledger-job.sh install <commit> [--label]    copy the tools at <commit>, write the file, load it
+#   tools/ledger-job.sh uninstall                     unload it and remove its file and its copy
 #
 # This Mac's interface must never go unresponsive (the owner). Everything runs at nice 19 with background
-# disk priority, and each tool is ended after fifteen minutes. The page is rebuilt once an hour whatever
-# the load: about 22 seconds of processor time on 24 December 2026. Reading the worktrees costs more than
-# all the rest together, so that waits for a one minute load of 12 or less (the coordinator, the same
-# day). A turn looks for that every ten minutes, and the page says how old the last check is, in red past
-# six hours. Two turns never run at once: a lock file holds the process id.
+# disk priority. The page is rebuilt once an hour whatever the load: 36 seconds of processor time on
+# 24 December 2026, spread over six minutes at a load of 40. Reading the worktrees costs more than all
+# the rest together, so that waits for a one minute load of 12 or less (the coordinator, the same day).
+# A turn looks for that every ten minutes, and the page says how old the last reading is, in red past six
+# hours. Two turns never run at once: a lock file holds the process id. A turn that fails is not tried
+# again for an hour, and a step that takes over fifteen minutes is ended with everything it started.
+#
+# It never sends messages to threads: the ledger's --nudge cannot tell a thread that was paused in words
+# from one that was forgotten, so it is for a person to run.
 #
 # launchd runs a copy of the tools as they were at <commit>, kept beside the page: a branch changing
 # here never changes what this Mac runs by itself. Install again to move to a newer commit.
@@ -23,10 +27,9 @@ set -u
 LABEL=cc.mira.lost-work-ledger
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-FILES="tools/ledger-job.sh tools/lost-work-ledger.mjs tools/accepted.mjs tools/unshipped-report.mjs tools/ship-dry.mjs tools/lib/ledger-judge.mjs tools/lib/ledger-page.mjs tools/lib/ledger-asks.mjs"
-# The two sibling tools (#1063), copied when <commit> has them. Run plainly, each only reads and writes
-# its own record beside the page: nothing is pushed or copied off this Mac by this job.
-SIBLINGS="tools/nexus-collector.mjs tools/local-rescue.mjs tools/lib/lost-work.mjs tools/lib/nexus-read-queue.py"
+# The collector and the rescue, run as they are here, only read and write their own record beside the page:
+# nothing is pushed or copied off this Mac by this job.
+FILES="tools/ledger-job.sh tools/lost-work-ledger.mjs tools/nexus-collector.mjs tools/local-rescue.mjs tools/accepted.mjs tools/unshipped-report.mjs tools/ship-dry.mjs tools/lib/ledger-judge.mjs tools/lib/ledger-page.mjs tools/lib/ledger-asks.mjs tools/lib/hidden-failures.mjs tools/lib/lost-work.mjs tools/lib/nexus-read-queue.py"
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
 fail() { echo "ledger-job: $*" >&2; exit 1; }
 
@@ -41,7 +44,7 @@ JOB="$DIR/job"
 COMMAND="${1:-}"
 [ $# -eq 0 ] || shift
 if [ "$COMMAND" = install ]; then COMMIT="${1:-}"; [ $# -eq 0 ] || shift; fi
-for flag in "$@"; do case "$flag" in --label|--nudge) ;; *) fail "unknown option $flag" ;; esac; done
+for flag in "$@"; do case "$flag" in --label) ;; *) fail "unknown option $flag" ;; esac; done
 
 plist() {
   extra=""
@@ -74,20 +77,37 @@ plist() {
 PLIST
 }
 
-# One tool, at the lowest priority and never for longer than the limit.
+# One step at the lowest priority, in a process group of its own. At the limit, or when this turn is told
+# to stop, that group is ended: the step and whatever it started, and nothing else.
 # shellcheck disable=SC2016 # perl's own variables
-low() { nice -n 19 /usr/bin/perl -e 'alarm shift; exec @ARGV or die "cannot run $ARGV[0]\n"' "${MIRA_LEDGER_LIMIT_S:-900}" "$@"; }
+STEP='
+  my $limit = shift; my $late = 0;
+  my $pid = fork; die "cannot fork\n" unless defined $pid;
+  if (!$pid) { setpgrp(0, 0); exec @ARGV or die "cannot run $ARGV[0]\n" }
+  setpgrp($pid, $pid);
+  $SIG{ALRM} = sub { $late = 1; kill "TERM", -$pid };
+  $SIG{TERM} = $SIG{INT} = sub { $late = 1; kill "TERM", -$pid };
+  alarm $limit;
+  while (waitpid($pid, 0) < 0 && $!{EINTR}) {}
+  my $rc = $? & 127 ? 128 + ($? & 127) : $? >> 8;
+  if ($late) { sleep 2; kill "KILL", -$pid; $rc = 142 }
+  exit $rc;
+'
+# Waited for in the background, because sh acts on a signal only between commands it waits for this way.
+step=""
+low() { nice -n 19 /usr/bin/perl -e "$STEP" "${MIRA_LEDGER_LIMIT_S:-900}" "$@" & step=$!; wait "$step"; }
 
 # Whether a file is missing or 55 minutes old.
 due() { [ ! -f "$1" ] || [ $(( $(date +%s) - $(stat -f %m "$1") )) -ge "${MIRA_LEDGER_EVERY_S:-3300}" ]; }
+quiet() { load="$(sysctl -n vm.loadavg | awk '{print $2}')"; awk "BEGIN{exit !($load <= ${MIRA_LEDGER_MAX_LOAD:-12})}"; }
 
 run() {
   mkdir -p "$DIR" && chmod 700 "$DIR" || exit 1
-  tried="$DIR/worktrees.tried" # touched when a check starts, so one that fails is not repeated every ten minutes
-  load="$(sysctl -n vm.loadavg | awk '{print $2}')"
+  # Touched when an attempt starts, so one that fails is not repeated every ten minutes.
+  paged="$DIR/page.tried"; read_trees="$DIR/worktrees.tried"
   trees=no
-  if due "$tried" && ! awk "BEGIN{exit !($load > ${MIRA_LEDGER_MAX_LOAD:-12})}"; then trees=yes; fi
-  if [ $trees = no ] && ! due "$DIR/ledger.json"; then exit 0; fi
+  if quiet && due "$read_trees"; then trees=yes; fi
+  if [ $trees = no ] && ! due "$paged"; then exit 0; fi
   lock="$DIR/job.pid"
   holder="$(cat "$lock" 2>/dev/null || true)"
   # Only a living ledger job holds the lock: a process id left by a crash may since be anybody's.
@@ -97,23 +117,24 @@ run() {
   esac
   (set -C; echo "$$" > "$lock") 2>/dev/null || { say "SKIPPED: another turn just started"; exit 0; }
   trap 'rm -f "$lock"' EXIT
-  trap 'exit 143' INT TERM
+  # launchd is stopping this turn: end the step it is on, by the id kept above, then go.
+  trap '[ -z "$step" ] || { kill "$step" 2>/dev/null; wait "$step"; }; say "STOPPED"; exit 143' INT TERM
   # Keep the log short; launchd appends to it.
   if [ -f "$DIR/job.log" ] && [ "$(wc -l < "$DIR/job.log")" -gt 400 ]; then tail -200 "$DIR/job.log" > "$DIR/job.log.draft" && cat "$DIR/job.log.draft" > "$DIR/job.log"; rm -f "$DIR/job.log.draft"; fi
-  say "START load $load, worktrees: $trees"
+  say "START load $load"
+  touch "$paged"
   cd "$ROOT" || exit 1
-  low git fetch --quiet origin || say "could not fetch; the page says what is missing"
-  [ ! -f "$HERE/nexus-collector.mjs" ] || low node "$HERE/nexus-collector.mjs" --out "$DIR/nexus-collector.json" >/dev/null || say "the Nexus collector failed; the page says how old its record is"
-  # The rescue's check serves the ledger too. Without that tool the ledger reads the worktrees itself.
+  # No automatic maintenance: in a repository with over a thousand worktrees it would be the heaviest step.
+  low git -c maintenance.auto=false -c gc.auto=0 fetch --quiet origin || say "could not fetch; the page says what is missing"
+  low node "$HERE/nexus-collector.mjs" --out "$DIR/nexus-collector.json" >/dev/null || say "the Nexus collector failed; the page says how old its record is"
+  # Asked again: those two may have taken many minutes.
+  if [ $trees = yes ] && ! quiet; then say "worktrees not read: load $load"; trees=no; fi
   if [ $trees = yes ]; then
-    touch "$tried"
-    if [ -f "$HERE/local-rescue.mjs" ]; then
-      low node "$HERE/local-rescue.mjs" --quick --counts --out "$DIR/local-rescue.json" >/dev/null || say "the local rescue failed; the page says how old its record is"
-      trees=no
-    fi
+    touch "$read_trees"
+    say "reading worktrees, load $load"
+    low node "$HERE/local-rescue.mjs" --quick --counts --out "$DIR/local-rescue.json" >/dev/null || say "the local rescue failed; the page says how old its record is"
   fi
-  [ $trees = yes ] || set -- "$@" --no-walk
-  low node "$HERE/lost-work-ledger.mjs" --out "$DIR" "$@"; rc=$?
+  low node "$HERE/lost-work-ledger.mjs" --out "$DIR" --no-walk "$@"; rc=$?
   say "END rc=$rc"
   exit "$rc"
 }
@@ -124,19 +145,26 @@ case "$COMMAND" in
   install)
     COMMIT="$(git -C "$ROOT" rev-parse --verify --quiet "${COMMIT:-}^{commit}")" || fail "install needs the commit to run, for example origin/release/beta-3538"
     mkdir -p "$DIR" "$(dirname "$PLIST")" && chmod 700 "$DIR" || exit 1
-    for f in $SIBLINGS; do git -C "$ROOT" cat-file -e "$COMMIT:$f" 2>/dev/null && FILES="$FILES $f"; done
-    rm -rf "$JOB" && mkdir -p "$JOB" || exit 1
+    # Beside the copy in use, looked over, and only then put in its place.
+    rm -rf "$JOB.new" && mkdir -p "$JOB.new" || exit 1
     # shellcheck disable=SC2086 # FILES is a list
-    git -C "$ROOT" archive "$COMMIT" $FILES | tar -x -C "$JOB" || fail "that commit does not have the ledger's tools"
-    echo "$COMMIT" > "$JOB/COMMIT"
-    plist "$@" > "$PLIST"
+    git -C "$ROOT" archive -o "$JOB.new/tools.tar" "$COMMIT" $FILES || { rm -rf "$JOB.new"; fail "that commit does not have the ledger's tools"; }
+    tar -x -C "$JOB.new" -f "$JOB.new/tools.tar" || fail "could not unpack the tools"
+    rm "$JOB.new/tools.tar"
+    for f in $FILES; do [ -s "$JOB.new/$f" ] || fail "$f is missing from the copy in $JOB.new"; done
+    echo "$COMMIT" > "$JOB.new/COMMIT"
     launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+    # Unloading returns before it is done, and loading again too early fails.
+    tries=0; while launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 && [ $tries -lt 20 ]; do sleep 1; tries=$((tries + 1)); done
+    rm -rf "$JOB"
+    mv "$JOB.new" "$JOB" || fail "could not put the new copy in place"
+    plist "$@" > "$PLIST"
     launchctl bootstrap "gui/$(id -u)" "$PLIST" || fail "launchctl would not load $PLIST"
     echo "Installed $LABEL from $COMMIT. Log: $DIR/job.log. Remove it with: tools/ledger-job.sh uninstall" ;;
   uninstall)
     launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || echo "It was not loaded."
     rm -f "$PLIST"
-    rm -rf "$JOB"
+    rm -rf "$JOB" "$JOB.new"
     echo "Removed $LABEL. The last page stays in $DIR." ;;
-  *) echo 'usage: tools/ledger-job.sh run | plist | install <commit> | uninstall   [--label] [--nudge]' >&2; exit 2 ;;
+  *) echo 'usage: tools/ledger-job.sh run | plist | install <commit> | uninstall   [--label]' >&2; exit 2 ;;
 esac

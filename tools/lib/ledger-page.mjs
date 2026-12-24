@@ -8,7 +8,7 @@ const SECTIONS = [
   ['watch', 'Watch', 'Not lost yet.'],
   ['owner', 'Waiting on the owner', ''],
   ['ok', 'In hand', 'Somebody is working, or something is due to wake them.'],
-  ['parked', 'Parked on purpose', 'Labelled later, or the branch says what is left.'],
+  ['parked', 'Parked on purpose', 'Labelled later, or somebody wrote down what is left or why it is kept.'],
   ['done', 'Shipped, copied or on the next train', 'Only tidying is left.'],
 ]
 
@@ -46,6 +46,7 @@ export function page(data) {
   const asks = data.asks ?? [], unanswered = asks.filter((a) => a.level === 'red')
   const askFold = (title, rows, open) => (rows.length ? `<details${open ? ' open' : ''}><summary>${title} <span class="n">${rows.length}</span></summary>${rows.map(ask).join('\n')}</details>` : '')
   const trees = data.treesAt ? `Worktrees last checked ${when(data.treesAt)}, ${age(now - data.treesAt)} before this page was built.` : 'Worktrees have never been checked: work on this disk only is not on this page.'
+  const jobs = data.nexusAt ? `Nexus jobs last read ${when(data.nexusAt)}.` : 'The Nexus jobs have not been read in a form this page can use: a pass that hid a failure is not on it.'
   const hidden = data.hidden && Object.values(data.hidden).reduce((a, b) => a + b, 0)
   const spent = Object.entries(data.accounts ?? {}).flatMap(([account, scopes]) => scopes.filter((s) => s.percent >= 85 && now - s.at < 7_200_000).map((s) => `${account.replace(/-account-(\w{8})[\w-]*/, ' $1')} ${s.scope.replaceAll('_', ' ')} ${Math.round(s.percent)}%`))
   return `<!doctype html>
@@ -67,16 +68,17 @@ summary{cursor:pointer;font-weight:600;padding:12px 0;font-size:1.05rem}.n{color
 <h1 class="${data.stopped ? 'no' : 'yes'}">${esc(data.headline)}</h1>
 <p class="dim">Built ${esc(when(now))} Pacific in ${data.seconds} seconds.${data.beta ? ` Newest beta: ${esc(data.beta.version)}.` : ''}</p>
 <p id="trees" class="${data.treesAt && now - data.treesAt <= DEFAULTS.treesMs ? 'dim' : 'problem'}">${esc(trees)}</p>
+${data.nexusAt === undefined ? '' : `<p class="${data.nexusAt && now - data.nexusAt <= DEFAULTS.nexusMs ? 'dim' : 'problem'}">${esc(jobs)}</p>`}
 ${unanswered.length ? `<p>${unanswered.length} of his requests have no answer or nobody on them: see the end of this page.</p>` : ''}
 ${data.problems.map((p) => `<p class="problem">${esc(p.text)}</p>`).join('\n')}
 ${data.actions.length ? `<h2>Done by this run</h2><ul>${data.actions.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
-${fold('Red for more than two hours', 'These stop new work. Give each one a builder, ship it, park it (label its issue later, or write what is left in a Left-behind trailer on its tip), or drop it.', red.filter((r) => stops.has(r.key)), true)}
+${fold('Red for more than two hours', 'These stop new work. Give each one a builder, ship it, park it (label its issue later, or write on the issue: Parked: `<tip>` on `<branch>` (what is left)), or drop it.', red.filter((r) => stops.has(r.key)), true)}
 ${fold('Red, more recent', '', red.filter((r) => !stops.has(r.key)), true)}
 ${SECTIONS.map(([level, title, note]) => fold(title, note, of(level))).join('\n')}
 ${data.meant?.length ? `<details><summary>Nexus failures taken as deliberate <span class="n">${data.meant.length}</span></summary><p class="dim">Each job said so in the words quoted here. If one was a real failure: node tools/lost-work-ledger.mjs --answer 1224-093409-run-3c2d797ad "real ..."</p><ul>${data.meant.map((j) => `<li>${j.issue ? `#${j.issue} ` : ''}${esc(j.job)} <span class="dim">${esc(j.words)}</span></li>`).join('')}</ul></details>` : ''}
 ${data.asks ? `<h2 id="asks">What the owner asked for, last seven days</h2>
 <p>${asks.length - unanswered.length} of ${asks.length} are on an issue that is moving, shipped or answered. ${unanswered.length} are not.</p>
-${unanswered.length ? `<p class="dim">Record an answer with: node tools/lost-work-ledger.mjs --answer 4d899dad:1041 "#1012" (or "card ...", "answered ...", "not work ...").</p>` : ''}
+${unanswered.length ? `<p class="dim">Record an answer with: node tools/lost-work-ledger.mjs --answer 1a2b3c4d:12 "#1012" (or "card ...", "answered ...", "not work ...").</p>` : ''}
 ${askFold('Red', unanswered, true)}${askFold('Not settled', asks.filter((a) => a.level === 'watch' || a.level === 'owner'))}${askFold('In hand', asks.filter((a) => a.level === 'ok' || a.level === 'parked'))}${askFold('Done', asks.filter((a) => a.level === 'done'))}
 <p class="dim">Not listed: ${data.skipped.relayed} messages from other agents, ${data.skipped.housekeeping} about accounts, ${data.skipped.short} under six words or with no words. "On an issue" means eight of his words in a row are quoted there.</p>` : ''}
 <h2>What this run looked at</h2>

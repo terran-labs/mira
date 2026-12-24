@@ -214,6 +214,11 @@ echo "Version: $CALVER"
 # the player digest name $CALVER (on 22 November a renamed file still said the day before), and
 # every required section is there. release-notes.mjs check names the fix when they do not.
 node tools/release-notes.mjs check "$CALVER" || fail "the release notes are not for $CALVER (see above); nothing was built"
+# tools/ship.sh asks this before it waits for the machine. Asked again here, a beta started by hand, or a
+# train that changed during the wait, cannot leave accepted work behind either (tools/accepted.mjs, #1063).
+if [ -n "$BETA" ] && [ -z "$RESUME" ]; then
+  node tools/accepted.mjs check || fail "the train leaves accepted work behind, or the accepted list could not be read (see TRAIN CHECK above); nothing was built"
+fi
 # The living documents (docs/living-docs.json) carry tables generated from the code; a release
 # does not go out while one says the old thing. Plain node, under a second, names the fix.
 node tools/living-docs.mjs check || fail "a living document is out of step with the code (see above): run node tools/living-docs.mjs sync and commit; nothing was built"

@@ -32,7 +32,7 @@
  * when GitHub has branches this checkout has not seen. The page quotes private things (thread names):
  * the folder is readable by its owner alone and ignores itself in git.
  */
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -41,7 +41,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { carries, parseLeftBehind, readAccepted } from './accepted.mjs'
 import { asksFrom, judgeAsks, parseAnswer, quotedOn, standingOf } from './lib/ledger-asks.mjs'
-import { age, DEFAULTS, hiddenFailures, issuesIn, judge, labelsFor, nudgesFor, triage, when } from './lib/ledger-judge.mjs'
+import { readHidden, rememberHidden } from './lib/hidden-failures.mjs'
+import { age, DEFAULTS, issuesIn, judge, labelsFor, nudgesFor, parkedLines, triage, when } from './lib/ledger-judge.mjs'
 import { page } from './lib/ledger-page.mjs'
 import { issueOf, parseLatestBetaRow, resolveLiveBeta } from './unshipped-report.mjs'
 
@@ -107,8 +108,21 @@ export function worktreesFrom(rescue, now, limit = 2 * 3_600_000) {
   return rescue.rows.map((r) => {
     const edited = time(r.newestEdit), pushed = !r.unpushed || Boolean(r.pushedTo), copied = !(r.files || r.untracked) || (r.copiedAt && (!edited || edited <= time(r.copiedAt)))
     return { path: r.path ?? `(no worktree) ${r.branch}`, branch: r.branch, head: r.head, unpushed: r.unpushed, newestCommit: time(r.lastCommitAt ?? r.newestEdit), files: r.files, untracked: r.untracked ?? 0, newestEdit: edited,
-      skipped: Object.values(r.skipped ?? {}).filter(Array.isArray).flat(),
+      push: r.push, heldBecause: r.heldBecause, pushCommand: r.pushCommand, skipped: Object.values(r.skipped ?? {}).filter(Array.isArray).flat(),
       backedUp: pushed && copied ? [r.pushedTo && `pushed to ${r.pushedTo}`, (r.files || r.untracked) && `copied ${when(time(r.copiedAt))}`].filter(Boolean).join(', ') : null }
+  })
+}
+
+/** `git log <args> | git patch-id --stable`, each with its own time limit: ending a shell leaves its two gits running. */
+function patchIds(cwd, args) {
+  return new Promise((done, fail) => {
+    const limit = { cwd, timeout: 600_000 }, log = spawn('git', ['log', '--no-merges', '--no-ext-diff', '--no-textconv', '--format=commit %H', '-p', ...args], { ...limit, stdio: ['ignore', 'pipe', 'ignore'] })
+    const ids = spawn('git', ['patch-id', '--stable'], { ...limit, stdio: [log.stdout, 'pipe', 'ignore'] })
+    let text = ''
+    log.stdout.destroy() // patch-id holds its own end: this process must not keep the pipe open
+    log.on('error', fail); ids.on('error', fail)
+    ids.stdout.setEncoding('utf8').on('data', (d) => { text += d })
+    ids.on('close', (code) => (code ? fail(new Error('git patch-id did not finish')) : done(text)))
   })
 }
 
@@ -130,7 +144,7 @@ async function walkWorktrees(root, common, always) {
   const heads = [...new Set(recent.map((t) => t.head))]
   const loose = new Map((await git(root, 'log', '--format=%H %ct %P', ...heads, '--not', '--remotes=origin')).trim().split('\n').filter(Boolean)
     .map((l) => { const [commit, at, ...from] = l.split(' '); return [commit, { at: Number(at) * 1000, from }] }))
-  for (const line of gitSync('/bin/sh', ['-c', 'git log --no-merges --no-ext-diff --no-textconv --format="commit %H" -p "$@" --not --remotes=origin | git patch-id --stable', 'sh', ...heads], root).trim().split('\n').filter(Boolean)) {
+  for (const line of (await patchIds(root, [...heads, '--not', '--remotes=origin'])).trim().split('\n').filter(Boolean)) {
     const [patch, commit] = line.split(' ')
     if (loose.has(commit)) loose.get(commit).patch = patch
   }
@@ -148,41 +162,15 @@ async function walkWorktrees(root, common, always) {
   return { from: 'walk', at: Date.now(), rows: rows.filter(Boolean), looked: recent.length, total: trees.length }
 }
 
-/**
- * Whether commit `b` contains commit `a`, for commits among `tips`: (a, b) => boolean. The graph is read
- * once, down to where main is, because asking git about each pair took minutes. A commit this checkout
- * lacks, or one already on main, is contained by nothing but itself.
- */
-export function containment(root, tips) {
-  const ask = (args, input) => execFileSync('git', args, { cwd: root, input, encoding: 'utf8', maxBuffer: 256 << 20, stdio: ['pipe', 'pipe', 'ignore'] })
-  const unique = [...new Set(tips.filter(Boolean))]
-  const here = unique.length ? ask(['cat-file', '--batch-check=%(objectname) %(objecttype)'], unique.join('\n')).split('\n').filter((l) => l.endsWith(' commit')).map((l) => l.split(' ')[0]) : []
-  const children = new Map()
-  if (here.length) for (const line of ask(['rev-list', '--parents', '--stdin'], [...here, '--not', 'origin/main'].join('\n')).split('\n')) {
-    const [commit, ...parents] = line.split(' ')
-    for (const p of parents) children.has(p) ? children.get(p).push(commit) : children.set(p, [commit])
-  }
-  const above = new Map()
-  return (a, b) => {
-    if (a === b) return true
-    if (!above.has(a)) {
-      const seen = new Set(), queue = [a]
-      while (queue.length) for (const c of children.get(queue.pop()) ?? []) if (!seen.has(c)) { seen.add(c); queue.push(c) }
-      above.set(a, seen)
-    }
-    return above.get(a).has(b)
-  }
-}
-
-/** Which of these issues name one of their branches or its tip, from their text on GitHub. */
+/** Each issue's text on GitHub, and its comments with who wrote them: number => { text, comments }. */
 async function issueText(root, numbers) {
   const [owner, name] = await repoOf(root)
   const text = new Map(), batches = []
   for (let i = 0; i < numbers.length; i += 40) batches.push(numbers.slice(i, i + 40))
   await pool(batches, async (batch) => {
-    const query = `{repository(owner:"${owner}",name:"${name}"){${batch.map((n) => `i${n}:issue(number:${n}){body comments(last:100){nodes{body}}}`).join(' ')}}}`
+    const query = `{repository(owner:"${owner}",name:"${name}"){${batch.map((n) => `i${n}:issue(number:${n}){body comments(last:100){nodes{body createdAt authorAssociation author{login}}}}`).join(' ')}}}`
     const { data } = JSON.parse(await run('gh', ['api', 'graphql', '-f', `query=${query}`], { cwd: root }))
-    for (const n of batch) { const i = data.repository[`i${n}`]; if (i) text.set(n, [i.body, ...i.comments.nodes.map((c) => c.body)].join('\n')) }
+    for (const n of batch) { const i = data.repository[`i${n}`]; if (i) text.set(n, { text: [i.body, ...i.comments.nodes.map((c) => c.body)].join('\n'), comments: i.comments.nodes.map((c) => ({ body: c.body, by: c.author?.login ?? null, at: time(c.createdAt), association: c.authorAssociation })) }) }
   }, 3)
   return text
 }
@@ -213,7 +201,7 @@ function ownerMessages(state, agents, now) {
 }
 
 /** Read everything at once. A part that fails is null and is named in `problems`; `blind` ones stop new work. */
-async function readRecord({ root, common, out, state, memory, answers, noWalk }) {
+async function readRecord({ root, common, out, state, memory, noWalk }) {
   const now = Date.now(), problems = []
   const part = async (source, blind, work) => { try { return await work() } catch (error) { problems.push({ source, blind, text: why(error) }); return null } }
   const json = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null } }
@@ -224,7 +212,7 @@ async function readRecord({ root, common, out, state, memory, answers, noWalk })
   const agents = (await part('the threads', true, async () => folder('agents'))) ?? []
   const threads = part('the threads', true, async () => threadsFrom({ list: JSON.parse(await paseo(state, 'ls', '-a', '--json')), records: agents, schedules: folder('schedules'), watches: json(join(state, 'finish-subscriptions.json')) ?? [],
     journals: new Map(agents.filter((a) => inRepo(a.cwd) && !a.archivedAt).map((a) => { try { return [a.id, readFileSync(join(state, 'agent-journals', `${a.id}.json`), 'utf8')] } catch { return [a.id, ''] } })), inRepo }))
-  const patchFile = join(out, 'patches.txt')
+  const patchFile = join(out, `patches.${process.pid}.txt`)
   const branches = part('the branches', true, async () => {
     const rows = JSON.parse(await run(process.execPath, [join(HERE, 'unshipped-report.mjs'), '--json', `--patches=${patchFile}`], { cwd: root }))
     if (!rows.some((r) => r.labels.length)) throw new Error('GitHub gave no issue labels')
@@ -270,10 +258,9 @@ async function readRecord({ root, common, out, state, memory, answers, noWalk })
   }
   const jobsFresh = collector?.version === 1 && now - time(collector.goodAt ?? collector.at) < 2 * 3_600_000
   record.jobs = jobsFresh ? collector.rows.map((j) => ({ ...j, endedAt: time(j.endedAt) })) : []
-  // The queue's record goes back 48 hours. A failure nobody has answered is remembered for longer.
-  const seen = new Set(record.jobs.map((j) => j.job))
-  const jobs = [...record.jobs, ...(memory.hidden ?? []).filter((j) => !seen.has(j.job))]
-  record.hidden = (await part('the Nexus jobs', false, async () => hiddenFailures(jobs, { settled: answers, holds: containment(root, jobs.map((j) => j.tip)) }))) ?? memory.hidden ?? []
+  const hidden = await part('the Nexus jobs that hid a failure', false, async () => readHidden(root, out))
+  record.hidden = hidden?.rows ?? null
+  record.nexusAt = hidden?.readAt ?? null
 
   const list = await accepted
   record.accepted = list?.map((a) => ({ ...a, seenAt: memory.accepted?.[a.branch]?.sha === a.sha ? memory.accepted[a.branch].seenAt : null,
@@ -282,7 +269,12 @@ async function readRecord({ root, common, out, state, memory, answers, noWalk })
   const unshipped = (record.branches ?? []).filter((b) => !b.beta && !b.next && b.issue && b.state !== 'ISSUE NOT FOUND')
   const titles = new Map((record.branches ?? []).map((b) => [b.issue, b.title]))
   const text = await part('the issue text', false, () => issueText(root, [...new Set(unshipped.map((b) => b.issue))]))
-  for (const b of unshipped) { const t = text?.get(b.issue); if (t !== undefined) b.named = t.includes(b.branch.replace(/^origin\//, '')) || t.includes(b.sha.slice(0, 7)) }
+  for (const b of unshipped) {
+    const found = text?.get(b.issue), name = b.branch.replace(/^origin\//, '')
+    if (!found) continue
+    b.named = found.text.includes(name) || found.text.includes(b.sha.slice(0, 7))
+    b.parked = parkedLines(found.comments).filter((l) => l.branch === name && b.sha.startsWith(l.tip)).sort((x, y) => y.at - x.at)[0] ?? null
+  }
 
   // A check that failed is named in `problems`, and the last one stands, with its age.
   const found = (await walked) ?? { from: 'memory', at: memory.treesAt ?? null, rows: memory.worktrees ?? [] }
@@ -307,6 +299,9 @@ async function readRecord({ root, common, out, state, memory, answers, noWalk })
   return record
 }
 
+/** A reader sees the old file or the new one, and two runs at once do not share a draft. */
+const writeWhole = (file, text) => { writeFileSync(`${file}.${process.pid}.draft`, text, { mode: 0o600 }); renameSync(`${file}.${process.pid}.draft`, file) }
+
 const gitSync = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20, timeout: 300_000, stdio: ['ignore', 'pipe', 'ignore'] })
 
 const nudgeText = ({ row, who }) => `From the lost work ledger (tools/lost-work-ledger.mjs), one message for this tip. ${row.issue ? `#${row.issue}, ` : ''}branch ${row.branch} at ${row.tip} is on no beta. You stopped ${when(who.last)} and nothing on record will wake you. Carry on from what is pushed, or reply with what blocks you and who can lift it. If you are waiting for a job, set yourself a heartbeat that reads its result. Label the issue built-unshipped if it is not.`
@@ -318,6 +313,7 @@ async function main(argv) {
   const common = gitSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], process.cwd()).trim()
   const root = dirname(common)
   const out = value('--out') ?? join(root, '.runtime/ledger')
+  if (existsSync(join(out, '.git'))) { console.error(`${out} is a checkout. Give the page a folder of its own.`); return 2 }
   const state = value('--host-state') ?? process.env.PASEO_HOME ?? join(homedir(), '.local/share/vorteo-host/state/host')
   mkdirSync(out, { recursive: true, mode: 0o700 })
   chmodSync(out, 0o700)
@@ -330,8 +326,7 @@ async function main(argv) {
     const key = value('--answer'), text = argv[argv.indexOf('--answer') + 2]
     const good = /^[0-9a-f]{8}:\d+$/.test(key ?? '') ? parseAnswer(text) : /^\d{4}-\d{6}-[a-z]+-[0-9a-f]{9}(~\d+)?$/.test(key ?? '') && /^(proof|passed|dropped|no fault|real)[\s:]+\S/.test(text ?? '')
     if (!good) { console.error('usage: --answer <key from the page> "#1051" | "card ..." | "answered ..." | "not work ..."\n       --answer <Nexus job> "proof ..." | "passed ..." | "dropped ..." | "no fault ..." | "real ..."'); return 2 }
-    writeFileSync(`${answersFile}.draft`, JSON.stringify({ ...answers, [key]: text }, null, 1), { mode: 0o600 })
-    renameSync(`${answersFile}.draft`, answersFile)
+    writeWhole(answersFile, JSON.stringify({ ...answers, [key]: text }, null, 1))
     console.log(`Recorded for ${key}: ${text}`)
     return 0
   }
@@ -347,7 +342,8 @@ async function main(argv) {
   let memory = {}
   try { memory = JSON.parse(readFileSync(dataFile, 'utf8')) } catch { /* the first run here */ }
 
-  const record = await readRecord({ root, common, out, state, memory: { ...memory.memory, worktrees: memory.worktrees, treesAt: memory.treesAt }, answers, noWalk: flag('--no-walk') })
+  const record = await readRecord({ root, common, out, state, memory: { ...memory.memory, worktrees: memory.worktrees, treesAt: memory.treesAt }, noWalk: flag('--no-walk') })
+  if (record.hidden) rememberHidden(out, record.hidden)
   const verdict = judge(record)
   const asks = record.asked && judgeAsks({ ...record.asked, answers, threads: record.threads, now: record.now, standing: standingOf(record.asked.issues, verdict.rows, verdict.attention) })
   const actions = []
@@ -369,12 +365,9 @@ async function main(argv) {
   const accepted = Object.fromEntries((record.accepted ?? []).map((a) => [a.branch, { sha: a.sha, seenAt: a.seenAt ?? (memory.memory?.accepted ? record.now : null) }]))
   const hidden = (record.hidden ?? []).reduce((n, h) => ({ ...n, [h.verdict]: (n[h.verdict] ?? 0) + 1 }), {})
   const data = { version: 1, at: new Date(record.now).toISOString(), seconds: Math.round((Date.now() - started) / 1000), headline: verdict.headline, stopped: verdict.stopped, stoppers: verdict.stoppers, counts: verdict.counts,
-    problems: record.problems, actions, beta: record.beta, looked: record.looked, treesAt: record.treesAt, hidden, meant: (record.hidden ?? []).filter((h) => h.verdict === 'meant').map((h) => ({ job: h.job, issue: h.issue, words: String(h.meantToFail).slice(0, 200) })), accounts: record.accounts, rows: verdict.rows, triage: triage(verdict.rows), asks, skipped: record.asked?.skipped, worktrees: record.worktrees,
-    memory: { nudged, accepted, hidden: (record.hidden ?? []).filter((h) => h.verdict === 'open').map(({ tail, ...h }) => h), asks: record.asked ? { quoted: record.asked.quoted, issues: [...record.asked.issues], readAt: record.asked.readAt } : memory.memory?.asks } }
-  for (const [file, text] of [[dataFile, JSON.stringify(data, null, 1)], [join(out, 'ledger.html'), page(data)]]) {
-    writeFileSync(`${file}.draft`, text, { mode: 0o600 })
-    renameSync(`${file}.draft`, file)
-  }
+    problems: record.problems, actions, beta: record.beta, looked: record.looked, treesAt: record.treesAt, nexusAt: record.nexusAt, hidden, meant: (record.hidden ?? []).filter((h) => h.verdict === 'meant').map((h) => ({ job: h.job, issue: h.issue, words: String(h.meantToFail).slice(0, 200) })), accounts: record.accounts, rows: verdict.rows, triage: triage(verdict.rows), asks, skipped: record.asked?.skipped, worktrees: record.worktrees,
+    memory: { nudged, accepted, asks: record.asked ? { quoted: record.asked.quoted, issues: [...record.asked.issues], readAt: record.asked.readAt } : memory.memory?.asks } }
+  for (const [file, text] of [[dataFile, JSON.stringify(data, null, 1)], [join(out, 'ledger.html'), page(data)]]) writeWhole(file, text)
   console.log(verdict.headline)
   for (const p of record.problems) console.log(`Could not see everything: ${p.source}: ${p.text}`)
   for (const a of actions) console.log(a)
