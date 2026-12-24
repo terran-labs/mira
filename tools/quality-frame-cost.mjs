@@ -98,9 +98,19 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
           await page.evaluate((l) => window.mira.game.quality.setLevel(l), level)
           await page.waitForFunction((l) => window.mira.game.quality.governor.level === l && !document.querySelector('.quality-change-veil'), level, { timeout: 90000 })
           // The level's preset has just been applied: put the compared settings back on top of it.
-          await page.evaluate((extraParams) => {
+          await page.evaluate(async (extraParams) => {
             for (const [id, value] of Object.entries(extraParams)) window.mira.params.set(id, value)
+            // A setting that rebuilds shaders raises the settings veil a moment after it is set.
+            for (let i = 0; i < 3; i++) await new Promise((resolve) => requestAnimationFrame(resolve))
           }, extraParams)
+          // Such a setting (sky.paintedDeck, issue 954) is prepared behind the veil: measure only once it is down.
+          await page.waitForFunction(() => {
+            const { game } = window.mira
+            return !document.querySelector('.quality-change-veil') && !game.applyingQuality && !game.holdDraws
+          }, null, { timeout: 90000 })
+          const applied = await page.evaluate((extraParams) => Object.entries(extraParams)
+            .filter(([id, value]) => window.mira.params.get(id).value !== value).map(([id, value]) => `${id} is ${window.mira.params.get(id).value}, wanted ${value}`), extraParams)
+          if (applied.length) console.error(backend, 'level', level, 'settings not in effect as asked (clamped or snapped?):', applied.join('; '))
           await page.evaluate(placeActors)
           const block = await page.evaluate(async (watch) => {
             const { game, bots } = window.mira
