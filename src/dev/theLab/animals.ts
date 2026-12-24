@@ -101,8 +101,9 @@ function told(family: IceFaunaHandle, run: (t: number) => void, who: string, cyc
   }
 }
 
-/** Somebody to be watched: the family is brought to each moment and `says` what it sees there. `speed` is over the ground, metres a second. */
-function seen({ run, root, camera }: Mounted, cycle: number, says: (speed: number, at: THREE.Vector3) => string | Partial<Doing>, whole?: number): Life {
+/** Somebody to be watched: the family is brought to each moment and `says` what it sees there. `speed` is over the ground, metres a second,
+ * and the camera watches from `above`, metres. */
+function seen({ run, root, camera }: Mounted, cycle: number, says: (speed: number, at: THREE.Vector3) => string | Partial<Doing>, whole?: number, above = 3): Life {
   const now = new THREE.Vector3(), before = new THREE.Vector3()
   let last = NaN
   return {
@@ -112,7 +113,7 @@ function seen({ run, root, camera }: Mounted, cycle: number, says: (speed: numbe
       before.copy(now); root.getWorldPosition(now)
       // Some keep still, or stay at home, until the camera is near enough to draw them.
       if (camera.position.distanceTo(now) > 8) {
-        camera.position.copy(now).y += 3
+        camera.position.copy(now).y += above
         camera.updateMatrixWorld()
         run(t + .001); root.getWorldPosition(now)
       }
@@ -231,6 +232,20 @@ const bed = (id: string, name: string, world: string, family: string, body: stri
     return { does: up ? moving === 'Walking' ? 'Up for a gulp of air' : moving : speed > .03 ? moving : still, afoot: !up }
   }),
 })
+/** The Alpine lake's own. What they are about shows in how high they lie, metres over its surface (`up`), and how far they have rolled. */
+const lake = (id: string, name: string, body: string, cycle: number, says: (up: number, roll: number, speed: number) => string | Partial<Doing>, whole?: number): Animal => ({
+  id, name, world: 'alpine', family: 'alpine-valley-fauna', body, lives: 'water', apart: 2.8,
+  life(family) {
+    const { waterY } = alpine(family.cast).freshwater!, pose = family.root.children.find(each => each.name.endsWith(' pose'))!
+    // From high enough that one coming up from a dive does not find the camera there.
+    return seen(family, cycle, (speed, at) => {
+      const doing = says(at.y - waterY, pose.rotation.x, speed)
+      return typeof doing === 'string' ? doing : { ...doing, level: doing.level === undefined ? undefined : waterY }
+    }, whole, 6)
+  },
+})
+const otter = (up: number, roll: number) => up > -.15 && Math.cos(roll) < -.95 ? { does: 'Floating on its back', level: 0 } : up > -.35 ? '' : Math.cos(roll) < .6 ? 'Rolling over' : 'Swimming'
+const turtle = (up: number, _roll: number, speed: number) => up > 0 && speed < .05 ? { does: 'Basking', afoot: true } : up < -.3 ? 'Swimming' : ''
 
 export const ANIMALS: readonly Animal[] = [
   goat('goat-billy', 'Mountain goat, billy', 'Mountain goat billy', 3),
@@ -313,6 +328,12 @@ export const ANIMALS: readonly Animal[] = [
   small('cottontail-young', 'Cottontail, young', 'Young cottontail', 0, 1),
   small('chipmunk', 'Chipmunk', 'Chipmunk', 1, 0),
   small('beaver', 'Beaver', 'Beaver on the bank', 2, 0),
+  lake('beaver-swimming', 'Beaver, swimming', 'Swimming beaver', 240, (_up, _roll, speed) => ({ does: speed > .1 ? 'Swimming' : 'Floating', level: 0 })),
+  lake('river-otter', 'River otter', 'River otter', 88, otter),
+  lake('river-otter-young', 'River otter, young', 'Young river otter', 88, otter),
+  lake('painted-turtle', 'Painted turtle', 'Painted pond turtle', 104, turtle),
+  lake('painted-turtle-small', 'Painted turtle, the smaller', 'Pond turtle', 104, turtle),
+  lake('loon', 'Common loon', 'Common loon', 76, up => up > -.12 ? { does: 'Floating', level: 0 } : up < -1 ? 'Diving' : '', 38),
 ]
 
 export const exhibits: Exhibit[] = ANIMALS.map(animal => ({
