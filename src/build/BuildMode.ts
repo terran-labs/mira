@@ -1111,7 +1111,7 @@ export class BuildMode {
    * as entering another planet is, and not the game moving a player for where they drove (AGENTS.md,
    * "nothing but physics moves a player for where they drove": "Only entering a different world
    * starts at a spawn pad"). So at the moment of arriving, and only then:
-   *  - whoever parked on, in or under a piece the ground has moved goes up or down with it, whichever
+   *  - whoever parked on or in a piece the ground has moved goes up or down with it, whichever
    *    of the two is put back first;
    *  - a vehicle found in the solid parts of what is built arrives on the deck above it or on the
    *    nearest clear ground. One inside a hangar or a dome, under a terrace or on a deck is somewhere

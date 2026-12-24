@@ -173,10 +173,10 @@ export function reseatedToo(gone: readonly BuildPiece[], standing: readonly Buil
 }
 
 /**
- * How far up or down what a vehicle was on, in or under has gone: `moved` is each piece as it was with
- * what it is now. Nought where none of them covers this place.
+ * How far up or down what a vehicle was on or in has gone: `moved` is each piece as it was with what it
+ * is now. A bridge over the vehicle's head carries nobody. Nought where nothing did.
  */
-export function carriedBy(at: { x: number; z: number }, moved: ReadonlyMap<BuildPiece, BuildPiece>, size: number): number {
+export function carriedBy(at: { x: number; y: number; z: number }, moved: ReadonlyMap<BuildPiece, BuildPiece>, size: number): number {
   const by: number[] = []
   for (const [was, is] of moved) {
     const f = pieceFootprint(was)
@@ -184,8 +184,8 @@ export function carriedBy(at: { x: number; z: number }, moved: ReadonlyMap<Build
     const ax = wrapDelta(f.x, at.x, size), az = wrapDelta(f.z, at.z, size), bx = wrapDelta(f.x, f.x2, size), bz = wrapDelta(f.z, f.z2, size)
     const long = bx * bx + bz * bz, t = long > 0 ? Math.max(0, Math.min(1, (ax * bx + az * bz) / long)) : 0
     if (Math.hypot(ax - bx * t, az - bz * t) > f.r) continue
-    const near = is.y - was.y
-    by.push(was.y2 === undefined ? near : near + (is.y2! - was.y2 - near) * t)
+    const level = (p: BuildPiece) => p.y + ((p.y2 ?? p.y) - p.y) * t
+    if (at.y >= level(was)) by.push(level(is) - level(was))
   }
   return by.length ? Math.max(...by) : 0
 }
