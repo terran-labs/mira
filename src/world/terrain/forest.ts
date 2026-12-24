@@ -49,7 +49,7 @@ import { sierraBasinFrame } from './glacialBasinFrame'
 import { sierraBankThicketSites } from './glacialShore'
 import {
   ASPEN_CROWN_RADIUS, CLONES_MOST, CLONE_LEAST_STEMS, FOREST_RADIUS, GROVES_MOST, GROVE_LEAST_TREES, GROVE_SPREAD,
-  FIR_PULL_MOST, PAD_GROVE_LEAST_TREES, PARKS_MOST, PARK_LEAST_PINES, PARK_MOST_PINES, PINE_CROWN_RADIUS, PINE_GAP, REDWOOD_CROWN_RADIUS,
+  FIR_PULL_MOST, FOREST_LEAST_TREES, PAD_GROVE_LEAST_TREES, PARKS_MOST, PARK_LEAST_PINES, PARK_MOST_PINES, PINE_CROWN_RADIUS, PINE_GAP, REDWOOD_CROWN_RADIUS,
   REDWOOD_FLARE_RADIUS, REDWOOD_TRUNK_GAP, REDWOOD_YOUNG_CROWN_RADIUS, REDWOOD_YOUNG_FOOT_RADIUS, STUMP_GAP, STUMP_RADIUS,
   aspenCandidates, forestKindWeights, forestKindsOf, newKindWeights, pineCandidates, redwoodCandidates,
   type KindPatch, type PlannedTree,
@@ -608,16 +608,19 @@ export const forestPass: TerrainPass = {
       plan(true)
       const count = () => { for (const g of kinds.groves) g.trees = 0; for (const tree of stood) kinds.groves[tree.site].trees = (kinds.groves[tree.site].trees ?? 0) + 1 }
       count()
-      // The pad's grove is never a handful: young trees fill it to its least where giants are few.
-      const padGrove = kinds.groves.find(g => g.pad)
-      if (padGrove && (padGrove.trees ?? 0) < PAD_GROVE_LEAST_TREES) {
-        let need = PAD_GROVE_LEAST_TREES - (padGrove.trees ?? 0)
-        for (const tree of redwoodCandidates(kinds, 'fill', padGrove).singles) {
+      // The pad's grove is never a handful and the forest is never a grove: young trees fill each to
+      // its least where the giants are few, as far as the ground has room.
+      const fillTo = (g: KindPatch | undefined, least: number) => {
+        if (!g || (g.trees ?? 0) >= least) return
+        let need = least - (g.trees ?? 0)
+        for (const tree of redwoodCandidates(kinds, 'fill', g).singles) {
           if (need <= 0) break
-          if (place(tree)) { if (kinds.groves[stood[stood.length - 1].site] === padGrove) need--; }
+          if (place(tree) && kinds.groves[stood[stood.length - 1].site] === g) need--
         }
         count()
       }
+      fillTo(kinds.groves.find(g => g.pad), PAD_GROVE_LEAST_TREES)
+      fillTo(kinds.groves.find(g => g.forest), FOREST_LEAST_TREES)
       kinds.stumps = stumps.slice()
       for (const tree of stood) {
         // The wood's own trees stand off the foot.

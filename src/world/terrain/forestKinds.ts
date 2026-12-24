@@ -54,6 +54,8 @@ export const GROVES_MOST = 3
 export const FOREST_RADIUS = 165
 /** The pad's grove holds at least this many redwoods, young ones filling in where giants are few. */
 export const PAD_GROVE_LEAST_TREES = 40
+/** The least redwoods in the world's forest, where the ground has room for them. */
+export const FOREST_LEAST_TREES = 110
 /** An old stump at a ring's heart, and the clear ground between it and any trunk: a buggy passes. */
 export const STUMP_RADIUS = 2.5
 /** The most the fir and hemlock wood thickens, on a high north face. */
