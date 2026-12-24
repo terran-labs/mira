@@ -16,9 +16,9 @@
   width: 18px; height: 18px; flex: none;
   fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
 }
-.mira-build-chip button, .mira-build-dock button, .mira-build-chip {
-  font: inherit; color: inherit; margin: 0; cursor: pointer; outline: none;
-}
+.mira-build-dock button { font: inherit; color: inherit; }
+/* The chip is itself a button: inheriting here took the page's monospace, where its key O read as a zero. */
+.mira-build-dock button, .mira-build-chip { margin: 0; cursor: pointer; outline: none; }
 .mira-build-dock button:focus-visible, .mira-build-chip:focus-visible { outline: 2px solid var(--mb-lit); outline-offset: 2px; }
 
 /* The chip: bottom centre, clear of the minimap and the panel. Shown only in play. */
