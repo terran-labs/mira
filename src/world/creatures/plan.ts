@@ -105,6 +105,8 @@ export interface GroupSpec {
   stops: number
   /** Whether one stop is the shore. */
   drinks: boolean
+  /** What it does at its stops, home's first and the rest drawn from them all. Mostly grazing when absent. */
+  activities?: readonly CreatureActivity[]
   /** Seconds at a stop, shortest and longest. */
   linger: readonly [number, number]
   /** Grid cell, metres. */
@@ -728,7 +730,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
 
   // Stops: home first, then seeded picks a walk apart. The shore stop is the reachable
   // ground nearest open water, visited in the middle of the round.
-  const stops: { cell: number; activity: CreatureActivity }[] = [{ cell: home, activity: 'graze' }]
+  const stops: { cell: number; activity: CreatureActivity }[] = [{ cell: home, activity: spec.activities?.[0] ?? 'graze' }]
   let shoreStop = -1
   if (spec.drinks) {
     let near = Infinity
@@ -737,7 +739,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       if (g.shore[k] < spec.home.radius && d < near) { near = d; shoreStop = k }
     }
   }
-  const activities: CreatureActivity[] = ['graze', 'look', 'graze', 'rest']
+  const activities = spec.activities ?? ['graze', 'look', 'graze', 'rest'] as const
   const minGap = Math.min(spec.reach * .45, 6 * widest)
   for (let s = 0; s < spec.stops; s++) {
     const at = stops[stops.length - 1].cell

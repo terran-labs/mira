@@ -173,7 +173,11 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     soonest = time
     const across = Math.abs(beside) < .15 * wide || to(-near).push <= pace * time
     let side = across && mine ? ride.side : near
-    if (across && poor(side) && !poor(-side)) side = -side
+    if (across && poor(side)) {
+      // With nowhere to stand on either side, on a ledge no wider than the vehicle, it goes up the hill and not out over the drop.
+      const here = to(side), there = to(-side)
+      if (!poor(-side) || rise(there.x, there.z) > rise(here.x, here.z) + .5) side = -side
+    }
     const spot = to(side)
     tx = spot.x; tz = spot.z; moving = !stopped
     // On foot, in good time and no faster than that takes; at its briskest walk when an easy one would be late.

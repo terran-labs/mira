@@ -1,6 +1,6 @@
 /**
- * Mountain goats (#820). What a player would see as a bug: a goat floating, sunk in the rock or
- * stretched off its hooves on a steep slope, one that jumps from place to place, a band standing in
+ * Mountain goats (#820). What a player would see as a bug: a herd grazing in a valley meadow, a goat
+ * floating, sunk in the rock or stretched off its hooves on a steep slope, one that jumps from place to place, a band standing in
  * a lake or on a road, two players seeing the same goat in different places, goats that vanish
  * as you drive over the edge of the map, or a goat that bolts from a vehicle, stands in its way,
  * shoves it off a ledge or flashes at one parked beside it.
@@ -22,10 +22,11 @@ import { applyBubbleRide, newBubbleRide, stepBubbleRide, turnRate, type Heading 
 import { visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
 import { setVehicleDeflector, setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import { createWorldFauna } from '../../src/world/creatures/worldFauna'
-import { GOAT_SPACING, MOUNTAIN_GOAT, planGoats, type GoatLedge } from '../../src/world/creatures/worldFauna/goatHabitat'
+import { GOAT_LOWEST, GOAT_SPACING, MOUNTAIN_GOAT, planGoats, type GoatLedge } from '../../src/world/creatures/worldFauna/goatHabitat'
 import { applyPlanet } from '../../src/world/planets'
 import { onZorbPulse } from '../../src/vehicles/zorb'
 import { setDayClock } from '../../src/world/sky/dayCycle'
+import { ZONE_BANDS } from '../../src/world/terrain/elevationZones'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
@@ -42,8 +43,8 @@ function world(seed: number) {
   return { data, sampler, ground: (x: number, z: number) => sampler.heightAt(x, z), clear: (x: number, z: number, r: number) => !trees.overlaps(x, z, r) }
 }
 
-// The owner's own hillside, one with several carved shelves, and another.
-const SEEDS = [894493, 2024, 4242]
+// The owner's own hillside, one with several carved shelves, and the one where the owner met a herd in a meadow.
+const SEEDS = [894493, 2024, 349433]
 const worlds = new Map<number, ReturnType<typeof world>>()
 beforeAll(() => { for (const seed of SEEDS) worlds.set(seed, world(seed)) }, 120_000)
 afterEach(() => {
@@ -148,8 +149,8 @@ function drivenPast(plan: CreaturePlan, g: number, m: number, ground: CreatureGr
 }
 
 describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
-  it('live on steep ground, dry, off the roads, and never two bands in sight at once', () => {
-    const { data, sampler, clear } = worlds.get(seed)!
+  it('live high on the mountain, never in a valley, and never two bands in sight at once', () => {
+    const { data, sampler, ground, clear } = worlds.get(seed)!
     const { homes, plan, sight } = planGoats(data, sampler, TUNING, clear)
     expect(homes.length, 'somebody lives here').toBeGreaterThan(0)
     expect(plan.groups.length).toBe(homes.length)
@@ -160,6 +161,13 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
       expect(band.members.length).toBe(shape[g])
       for (const m of band.members) expect(m.spec.scale).toBeLessThanOrEqual(CREATURE_SCALE_MAX)
     }
+    const { summitHeight } = data.layout, high = ZONE_BANDS.treeLimit * summitHeight
+    // Wherever a round takes anybody, not only where it stops.
+    for (const [g, band] of plan.groups.entries()) for (const [m, member] of band.members.entries()) for (const leg of member.legs) {
+      const { x, z, n } = leg.path
+      for (let i = 0; i < n; i++) if (ground(x[i], z[i]) < GOAT_LOWEST * summitHeight - 1) throw Error(`Band ${g} member ${m} is down at ${ground(x[i], z[i]).toFixed(1)} m`)
+    }
+    expect(homes.filter(home => ground(home.x, home.z) > high).length, 'bands above the trees').toBeGreaterThanOrEqual(homes.length / 2)
     for (let a = 0; a < homes.length; a++) for (let b = 0; b < a; b++) {
       const apart = wrapDistance(homes[a].x, homes[a].z, homes[b].x, homes[b].z, data.size)
       expect(apart).toBeGreaterThanOrEqual(GOAT_SPACING)
@@ -390,14 +398,17 @@ it('do not crowd together as they step aside', () => {
   expect(closest, 'metres between neighbours').toBeGreaterThan(1.2 * radius)
 })
 
-it('choose a granite shelf over any slope, once a world has them', () => {
-  const { data, sampler, clear } = worlds.get(SEEDS[0])!
+it('choose a granite shelf over any bench as high, and leave one in the valley empty', () => {
+  const { data, sampler, clear } = worlds.get(SEEDS[0])!, { summitHeight } = data.layout
   const plain = planGoats(data, sampler, TUNING, clear)
-  // A shelf where the last band lives by choice of slope alone: it becomes the first pick.
-  const at = plain.homes[plain.homes.length - 1]
-  const shelf: GoatLedge = { x: at.x, z: at.z, length: 40, path: new Float32Array([at.x, at.z, sampler.heightAt(at.x, at.z), 8]), approachStart: 1 }
-  const shelved = planGoats({ ...data, graniteShelves: [shelf] } as TerrainData, sampler, TUNING, clear)
-  expect(shelved.homes[0]).toMatchObject({ x: at.x, z: at.z })
+  const shelfAt = (x: number, z: number): GoatLedge => ({ x, z, length: 40, path: new Float32Array([x, z, sampler.heightAt(x, z), 8]), approachStart: 1 })
+  const shelved = (...graniteShelves: GoatLedge[]) => planGoats({ ...data, graniteShelves } as TerrainData, sampler, TUNING, clear)
+  const at = plain.homes.filter(home => sampler.heightAt(home.x, home.z) > ZONE_BANDS.treeLimit * summitHeight).at(-1)!
+  expect(shelved(shelfAt(at.x, at.z)).homes[0]).toMatchObject({ x: at.x, z: at.z })
+  // Level, open and far below: as good a shelf as any, but for where it is.
+  const pad = data.layout.spawns[0], low = shelfAt(pad.x + 80, pad.z)
+  expect(sampler.heightAt(low.x, low.z)).toBeLessThan(GOAT_LOWEST * summitHeight)
+  expect(shelved(low).homes.some(home => home.x === low.x && home.z === low.z)).toBe(false)
 })
 
 it('one set of bodies stands in for the nearest band, on its ground, across the edge of the map', () => {

@@ -6,10 +6,12 @@
  * that a player meets one band at a time. Each band's round comes from the shared planner
  * (`creatures/plan.ts`) and the room clock, so every player sees the same goat on the same ledge.
  *
- * Granite shelves are the home they want: a world that has them (`TerrainData.graniteShelves`)
- * gives its bands to shelves first, and their stops to the shelf floors. Any band left over, and
- * every band in a world without shelves, lives on steep open hillside, where a road runs below if
- * it can, and stops where the slope eases.
+ * They live high (owner, 24 December 2026: "The whole point of mountain goats is that they scurry
+ * around way up on the mountains"). Height comes first: ground above the tree limit, then the
+ * highest there is, and never below a fifth of the way up, so a world short of high ground has
+ * fewer bands and none in a valley. At one height a drivable granite shelf
+ * (`TerrainData.graniteShelves`) or bench (`benchPatches`) beats one only a goat can get to, and
+ * either beats a natural bench in the rock. A band walks its ledge in single file, and stands or lies at the outer edge.
  *
  * They never show fear (owner, 18 December 2026). They scurry because they like to, and walk off a
  * vehicle's line in their own time.
@@ -19,8 +21,9 @@
  */
 import { GOATS_PER_BAND, GOAT_BANDS_MAX } from '../../../../shared/creatureEvents'
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
-import { planCreatures, type CreatureGroup, type CreaturePlan, type CreatureWorld, type GaitSpec, type GroupSpec, type SpeciesSpec } from '../plan'
+import { planCreatures, type CreatureActivity, type CreatureGroup, type CreaturePlan, type CreatureWorld, type GaitSpec, type GroupSpec, type SpeciesSpec } from '../plan'
 import { freshwaterLakesOf } from '../../terrain/forestLayout'
+import { ZONE_BANDS } from '../../terrain/elevationZones'
 import type { TerrainData } from '../../terrain/generate'
 import { hash2, subSeed } from '../../terrain/noise'
 import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
@@ -64,6 +67,11 @@ export const GOAT_MEMBERS: GroupSpec['members'] = [
   { species: MOUNTAIN_GOAT, scale: 1, lag: 3.8, side: 2.2 },
 ]
 
+/** On a ledge nobody stands beside anybody: each stops behind the one it followed. */
+const IN_FILE: GroupSpec['members'] = GOAT_MEMBERS.map(member => ({ ...member, side: 0 }))
+/** On the heights they mostly stand and look out, or lie up. There is a tuft to crop here and there. */
+const ON_ROCK: readonly CreatureActivity[] = ['look', 'rest', 'look', 'graze', 'rest', 'look']
+
 /**
  * The steepest ground a goat walks, rise over run: about 41 degrees. Straight up anything steeper,
  * a bound reaches so far down the hill for its hind feet that the belly meets the rock.
@@ -71,8 +79,10 @@ export const GOAT_MEMBERS: GroupSpec['members'] = [
 export const GOAT_MAX_SLOPE = .86
 /** Least distance between two bands' homes, metres. Shelves are cut near one another, and most should have goats. */
 export const GOAT_SPACING = 300
-/** A band with only a hillside to live on keeps this many times further from the others. */
-const HILLSIDE_SPACING = 1.4
+/** A band with only a natural bench to live on keeps this many times further from the others. */
+const BENCH_SPACING = 1.4
+/** The lowest ground a goat ever sets foot on, as a share of the summit's height. */
+export const GOAT_LOWEST = .2
 /** The widest a band's home is, metres from its middle. */
 const GOAT_HOME_MAX = 44
 /** Homes keep this far from an arrival pad, metres. */
@@ -96,6 +106,24 @@ export function goatLedgesOf(data: TerrainData): readonly GoatLedge[] {
   return (data as TerrainData & { graniteShelves?: readonly GoatLedge[] }).graniteShelves ?? []
 }
 
+/** The narrow ledges on the steep rock (#928): too high for any vehicle, and just wide enough for a band. */
+export function highLedgesOf(data: TerrainData): readonly GoatLedge[] {
+  return (data as TerrainData & { goatLedges?: readonly GoatLedge[] }).goatLedges ?? []
+}
+
+/** A level tread among the cliffs, as a world with benched mountains lists them (#820): a spot near its widest point. */
+export interface GoatBench {
+  readonly x: number
+  readonly z: number
+  /** Its width where it is narrowest, metres. */
+  readonly minWidth: number
+  /** Whether a vehicle can get up to it. */
+  readonly drivable: boolean
+}
+export function goatBenchesOf(data: TerrainData): readonly GoatBench[] {
+  return (data as TerrainData & { benchPatches?: readonly GoatBench[] }).benchPatches ?? []
+}
+
 export interface GoatTuning {
   /** Bands wanted, share of longer moves made at a bound, and a scale on how long they stand. */
   bands: number
@@ -116,7 +144,9 @@ export interface GoatBands {
   sight: readonly number[]
 }
 
-interface Spot { x: number; z: number; score: number; order: number; ledge?: GoatLedge }
+/** Eight ways round a point. */
+const ROUND = [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]] as const
+interface Spot { x: number; z: number; score: number; order: number; ledge?: GoatLedge; narrow: boolean }
 type Clear = (x: number, z: number, radius: number) => boolean
 
 const clamp01 = (x: number) => x < 0 ? 0 : x > 1 ? 1 : x
@@ -128,10 +158,7 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
   if (!(wanted > 0)) return { plan: { groups }, homes, sight: [] }
   const { size } = data, half = size / 2, seed = subSeed(data.seed, 8201)
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
-  const slope = (x: number, z: number, e: number) => {
-    const gx = (ground(x + e, z) - ground(x - e, z)) / (2 * e), gz = (ground(x, z + e) - ground(x, z - e)) / (2 * e)
-    return Math.sqrt(gx * gx + gz * gz)
-  }
+  const { summitHeight } = data.layout, lowest = Math.max(2.2, GOAT_LOWEST * summitHeight)
   const roadAt = (x: number, z: number) => {
     const i = Math.round((wrapCoord(x, size) + half) / data.cell), j = Math.round((wrapCoord(z, size) + half) / data.cell)
     return data.roadDist[j * data.resolution + i]
@@ -163,16 +190,21 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
       water: Number.NEGATIVE_INFINITY,
       clear(x, z, r) {
         const h = ground(x, z)
-        if (!(h > 2.2) || roadAt(x, z) < ROAD_FLAT_HALF + r) return false
+        if (!(h > lowest) || roadAt(x, z) < ROAD_FLAT_HALF + r) return false
         for (const b of near) if (within(x, z, b, b.r + r)) return false
         for (const l of wet) if (h < l.elevation + 1 && within(x, z, l, l.radius + 4 + r)) return false
         return clear?.(x, z, r) ?? true
       },
-      // How poor a perch this is: nothing beats a shelf, then its trail, then an easing of the slope.
+      // How poor a perch this is. Nothing beats the edge of a ledge with the valley under it, then the rest of
+      // its floor, then its trail, then anywhere that stands out from the slope.
       cover(x, z) {
-        let poor = Math.min(1, Math.max(.35, .6 + .9 * (slope(x, z, 2) - slope(x, z, 12))))
+        const h = ground(x, z)
+        let least = h, sum = 0
+        for (const [dx, dz] of ROUND) { const y = ground(x + 5 * dx, z + 5 * dz); least = Math.min(least, y); sum += y }
+        const edge = clamp01((h - least) / 4), proud = clamp01((h - sum / ROUND.length) / 2)
+        let poor = 1 - .35 * edge - .3 * proud
         for (const { path, approachStart } of shelves) for (let k = 0; k < path.length; k += 8) {
-          if (within(x, z, { x: path[k], z: path[k + 1] }, path[k + 3])) poor = Math.min(poor, k / 4 < approachStart ? 0 : .25)
+          if (within(x, z, { x: path[k], z: path[k + 1] }, path[k + 3])) poor = Math.min(poor, k / 4 < approachStart ? .3 - .3 * edge : .4)
         }
         return poor
       },
@@ -180,44 +212,54 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
   }
 
   const spots: Spot[] = []
-  const ledges = goatLedgesOf(data)
+  const shelves = goatLedgesOf(data), high = highLedgesOf(data), ledges = [...shelves, ...high]
   const luck = (k: number, stream: number) => hash2(k, stream, seed) / 4294967296
-  const add = (x: number, z: number, score: number, ledge?: GoatLedge) => { spots.push({ x, z, score, order: spots.length, ledge }) }
-  // Any shelf comes before any slope.
-  for (let k = 0; k < ledges.length; k++) add(ledges[k].x, ledges[k].z, 10 + luck(k, 1), ledges[k])
-  const across = Math.max(1, Math.round(size / 32)), step = size / across
-  for (let j = 0; j < across; j++) for (let i = 0; i < across; i++) {
-    const k = j * across + i
-    const x = -half + (i + .25 + .5 * luck(k, 2)) * step, z = -half + (j + .25 + .5 * luck(k, 3)) * step
-    const lie = slope(x, z, 12)
-    if (lie < .38 || lie > .95 || ground(x, z) < 4) continue
-    // Mostly walkable, mostly steep, over a patch the size of a band's round.
-    let walkable = 0, steep = 0
-    for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) {
-      const px = x + a * 9, pz = z + b * 9, s = slope(px, pz, 3)
-      if (s <= GOAT_MAX_SLOPE && (clear?.(px, pz, 1.5) ?? true)) walkable++
-      if (s > .38) steep++
+  const limit = ZONE_BANDS.treeLimit * summitHeight
+  const add = (x: number, z: number, bonus: number, ledge?: GoatLedge, narrow = Boolean(ledge)) => {
+    const h = ground(x, z)
+    if (!(h > lowest)) return
+    // Height decides, up to the tree limit. Of two as high, the one somebody on a road below can look up and see.
+    const seen = clamp01(1 - (roadAt(x, z) - 40) / 160)
+    spots.push({ x, z, score: 10 * Math.min(1, h / limit) + bonus + seen, order: spots.length, ledge, narrow })
+  }
+  for (let k = 0; k < shelves.length; k++) add(shelves[k].x, shelves[k].z, 3 + .5 * luck(k, 1), shelves[k])
+  for (let k = 0; k < high.length; k++) add(high[k].x, high[k].z, 2 + .5 * luck(k, 5), high[k])
+  const benches = goatBenchesOf(data)
+  for (let k = 0; k < benches.length; k++) add(benches[k].x, benches[k].z, (benches[k].drivable ? 3 : 2) + .5 * luck(k, 6), undefined, benches[k].minWidth < 14)
+  // Benches the mountain has of its own, read off the height grid: the best of each patch of eight cells by
+  // eight, asked only for room enough for a band, not for a hillside a goat could walk all over.
+  const n = data.resolution, { heights, cell } = data, wide = 8
+  const rise = (k: number) => {
+    const dx = heights[k + 1] - heights[k - 1], dz = heights[k + n] - heights[k - n]
+    return Math.sqrt(dx * dx + dz * dz) / (2 * cell)
+  }
+  for (let j = 3; j + wide + 3 <= n; j += wide) for (let i = 3; i + wide + 3 <= n; i += wide) {
+    if (!(heights[(j + 4) * n + i + 4] > .8 * lowest)) continue
+    let best = 0, at = -1
+    for (let b = 0; b < wide; b += 2) for (let a = 0; a < wide; a += 2) {
+      const k = (j + b) * n + i + a
+      if (!(heights[k] > lowest) || rise(k) > .5) continue
+      let room = 0
+      for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) if (rise(k + v * n + u) <= GOAT_MAX_SLOPE) room++
+      if (room > best) { best = room; at = k }
     }
-    if (walkable < 15 || steep < 13) continue
-    // Above a road, where somebody will look up and see them.
-    const road = roadAt(x, z)
-    add(x, z, walkable / 25 + .8 * steep / 25 + (road > 24 && road < 62 ? .5 : 0) + .5 * luck(k, 4))
+    if (best >= 9) add((at % n) * cell - half, Math.floor(at / n) * cell - half, best / 25 + .5 * luck(at, 4))
   }
   spots.sort((a, b) => b.score - a.score || a.order - b.order)
 
-  // Best first, each a proper distance from the last. A hill that will not hold a round (cut up by
+  // Best first, each a proper distance from the last. A bench that will not hold a round (cut up by
   // cliffs, or grown over) is passed by; a bounded number of tries keeps loading quick.
   let tries = 0
   for (const spot of spots) {
-    if (groups.length >= wanted || tries >= 3 * wanted) break
-    if (homes.some(home => within(spot.x, spot.z, home, GOAT_SPACING * (spot.ledge ? 1 : HILLSIDE_SPACING)))) continue
+    if (groups.length >= wanted || tries >= 5 * wanted) break
+    if (homes.some(home => within(spot.x, spot.z, home, GOAT_SPACING * (spot.ledge ? 1 : BENCH_SPACING)))) continue
     // A shelf may run right up to a cavern's rim: the walkable ground leaves the cavern out.
     if (built.some(b => within(spot.x, spot.z, b, b.r + (spot.ledge ? 2 : 20)))) continue
     tries++
     const home = { x: spot.x, z: spot.z, radius: spot.ledge ? Math.min(GOAT_HOME_MAX, Math.max(32, spot.ledge.length / 2 + 14)) : 34 }
     const spec: GroupSpec = {
-      id: 40 + groups.length, home, members: GOAT_MEMBERS,
-      stops: 6, drinks: false,
+      id: 40 + groups.length, home, members: spot.narrow ? IN_FILE : GOAT_MEMBERS,
+      stops: 6, drinks: false, activities: ON_ROCK,
       linger: [7 * tuning.linger, 17 * tuning.linger],
       cell: .75, reach: 26, maxSlope: GOAT_MAX_SLOPE, sparse: 1.6, contour: 2.2, hurry: clamp01(tuning.scurry),
     }
