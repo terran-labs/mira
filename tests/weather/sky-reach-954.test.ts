@@ -7,16 +7,17 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params, worldLavaAltitude } from '../../shared/params'
+import { drain } from '../../src/core/sliced'
 import { curveRadius } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
 import type { TerrainOutcropping } from '../../src/world/terrain/TerrainOutcroppings'
 import { CONTACT_STRIDE, buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
 import { bakeContactShade, bakeContacts } from '../../src/world/terrain/alpineCliffs/contact'
-import { AO_LEAST, CAVITY_RADII, cachedCavity, cachedShade, unpackCavity } from '../../src/world/terrain/cavity'
+import { AO_LEAST, CAVITY_RADII, cachedCavity, cachedShade, shadeWithSky, unpackCavity } from '../../src/world/terrain/cavity'
 import { ClipmapField, packClipmap } from '../../src/world/terrain/clipmapField'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { SKY_NEAR_CELLS, finishWideSky, lightMap, lightMapFloor, lightMapOpen, mixShade, skyBend, warmWideSky, wideSky, withWideSkyAt } from '../../src/world/weather/skyReach'
+import { SKY_NEAR_CELLS, finishWideSky, lightMap, lightMapFloor, lightMapOpen, mixShade, skyBend, skySteps, takeSkySettings, wideSky, withWideSkyAt } from '../../src/world/weather/skyReach'
 import { sharedTerrain } from '../world/sharedTerrain'
 
 const SIZE = 2048, CELL = 4, ROW = SIZE / CELL + 1
@@ -31,11 +32,14 @@ const away = (x: number, at: number) => { const d = Math.abs(x - at) % SIZE; ret
 const bytes = (v: Float32Array) => Buffer.from(v.buffer, v.byteOffset, v.byteLength)
 const same = (a: Float32Array, b: Float32Array) => bytes(a).equals(bytes(b))
 const least = (v: Float32Array) => v.reduce((a, b) => Math.min(a, b), Infinity)
-const on = () => params.set(lightMap.def.id, 1)
+/** A setting, taken as a new world or the settings veil takes it. */
+const put = (id: string, v: number) => { params.set(id, v); takeSkySettings() }
+const on = () => put(lightMap.def.id, 1)
 /** The share of its sky the far land leaves a place, down to the 0.35 floor. */
-const sky = (land: ReturnType<typeof world>, x: number, z: number) => withWideSkyAt(1, land, x, z)
+const sky = (land: ReturnType<typeof world>, x: number, z: number) => { finishWideSky(land); return withWideSkyAt(1, land, x, z) }
 afterEach(() => {
   for (const p of [lightMap, lightMapFloor, lightMapOpen, worldLavaAltitude]) params.set(p.def.id, p.def.default)
+  takeSkySettings()
   applyPlanet('volcanic', 1, { source: 'preset' })
 })
 
@@ -80,14 +84,13 @@ describe('the sky a place sees past the land beyond 48 m', () => {
     expect(skyBend(2048, 0)).toBe(0)
   })
 
-  it('gives the same answer in slices under the entry cover', async () => {
+  it('gives the same answer in slices, with another land worked out between them', () => {
     on()
     const land = (x: number, z: number) => 80 * Math.sin(x / 130) * Math.cos(z / 170)
     const whole = world(land), sliced = world(land)
-    finishWideSky(whole)
-    let frames = 0
-    await warmWideSky(sliced, async () => { frames++ }, () => true, 0)
-    expect(frames).toBeGreaterThan(1)
+    let slices = 0
+    for (const _ of skySteps(sliced)) if (++slices === 3) finishWideSky(whole)
+    expect(slices).toBeGreaterThan(3)
     expect(wideSky(sliced)).toEqual(wideSky(whole))
   })
 
@@ -98,7 +101,7 @@ describe('the sky a place sees past the land beyond 48 m', () => {
     const places = Array.from({ length: 400 }, (_, i) => [(i % 20) * 100 - 1000, Math.floor(i / 20) * 100 - 1000])
     const middling = () => places.map(([x, z]) => sky(land, x, z)).sort((a, b) => a - b)[200]
     const before = middling(), deep = sky(land, 500, 0)
-    params.set(lightMapOpen.def.id, 1)
+    put(lightMapOpen.def.id, 1)
     expect(before).toBeLessThan(0.97)
     expect(middling()).toBeGreaterThan(0.97)
     expect(sky(land, 500, 0)).toBeLessThan(0.9)
@@ -119,16 +122,29 @@ describe('in the shade the ground reads', () => {
     expect(cachedShade(fresh, true)).not.toBe(cachedCavity(fresh))
   })
 
+  it('stays as it is while a slider moves, and changes all at once when the settings are taken', () => {
+    on()
+    const land = valley(), drawn = cachedShade(land, true), pit = shadeWithSky(0.8, land, 0, 0)
+    params.set(lightMapFloor.def.id, 0.8)
+    params.set(worldLavaAltitude.def.id, 40)
+    params.set(lightMap.def.id, 0)
+    expect(cachedShade(land, true)).toBe(drawn)
+    expect(shadeWithSky(0.8, land, 0, 0)).toBe(pit)
+    takeSkySettings()
+    expect(cachedShade(land, true)).toBe(cachedCavity(land))
+    expect(shadeWithSky(0.8, land, 0, 0)).toBe(0.8)
+  })
+
   it('only ever darkens, never past the darkest hollow, and leaves the crevices alone, wherever the floor is set', () => {
     on()
     const land = valley(), before = cachedCavity(land)
     for (const floor of [0.35, 0.6, 0.9]) {
-      params.set(lightMapFloor.def.id, floor)
+      put(lightMapFloor.def.id, floor)
       const after = cachedShade(land, true)
       expect(after.cavity).toBe(before.cavity)
       expect(after.ao.every((v, i) => v <= before.ao[i] && v >= AO_LEAST - 1e-6)).toBe(true)
     }
-    params.set(lightMapFloor.def.id, 0.35)
+    put(lightMapFloor.def.id, 0.35)
     const middle = (before.n / 2) * before.n + before.n / 2
     expect(cachedShade(land).ao[middle]).toBeLessThan(before.ao[middle] - 0.1)
   })
@@ -144,7 +160,7 @@ describe('in the shade the ground reads', () => {
   it('follows the sea when it rises over a gorge floor', () => {
     on()
     const land = valley(), dry = cachedShade(land, true).ao, middle = (ROW - 1) / 2 * (ROW - 1) + (ROW - 1) / 2
-    params.set(worldLavaAltitude.def.id, 60)
+    put(worldLavaAltitude.def.id, 60)
     expect(cachedShade(land, true).ao[middle]).toBeGreaterThan(dry[middle] + 0.05)
   })
 
@@ -161,7 +177,8 @@ describe('in the shade the ground reads', () => {
     bakeContacts(sampler, cliff, shell, table)
 
     on()
-    field.setCavity(true)
+    drain(field.relight(data))
+    expect(same(drawn(), packClipmap(data, true))).toBe(true)
     let darker = 0
     for (let i = 0; i < shipped.length; i += 4) {
       // Heights, road distance, normals and flags: the same bits. In the shared channel, the same lava mask and crevice.
@@ -178,8 +195,10 @@ describe('in the shade the ground reads', () => {
     bakeContacts(sampler, cliff, shell, built)
     expect(table).toEqual(built)
 
-    params.set(lightMap.def.id, 0)
-    field.setCavity(true)
+    put(lightMap.def.id, 0)
+    // Dropped half way, as a second switch does, it has changed nothing and the next one still lands.
+    field.relight(data).next()
+    drain(field.relight(data))
     expect(same(drawn(), shipped)).toBe(true)
     field.atlas.dispose(); shell.dispose()
   }, 60_000)

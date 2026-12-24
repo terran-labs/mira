@@ -163,7 +163,7 @@ export class TerrainOutcroppings implements System {
   /** The talus as drawn, collided and listed for bots: one array feeds all three (#821). */
   talusStones: readonly GraniteInstance[] = []
   private cliffView: CliffView | null = null
-  /** What the cliffs' feet took from the land's baked shade, so they follow it when it changes. */
+  /** What the cliffs' feet took from the land's baked shade, for `relight`. */
   private contacts: { data: HeightSampler['data']; items: readonly TerrainOutcropping[]; shell: THREE.BufferGeometry; bundle: OutcropMaterialBundle; shade: CavityField } | null = null
   private solidSpecs: SolidOutcropSpec[] = []
   private solidObstaclesList: TerrainStaticObstacle[] = []
@@ -264,6 +264,16 @@ export class TerrainOutcroppings implements System {
       this.recipeAssets.set(key, assets)
     }
     return assets
+  }
+
+  /** The land's baked shade has changed (weather/skyReach.ts): the cliffs' feet carry a copy, which would show as a seam. */
+  relight(): void {
+    const c = this.contacts
+    if (!c || c.data !== this.sampler.data) return
+    const shade = cachedShade(c.data)
+    if (shade === c.shade) return
+    c.shade = shade
+    c.bundle.bakeContactShade!(this.sampler, c.items, c.shell)
   }
 
   rebuild(): void {
@@ -608,16 +618,6 @@ export class TerrainOutcroppings implements System {
    */
   update(): void {
     if (!this.batches.length || this.size <= 0) return
-    // The ground's baked shade changes with weather.lightMap (weather/skyReach.ts). A cliff's foot carries a copy,
-    // and one left behind would show as a seam where rock meets ground. A new world's heights arrive frames before its
-    // cliffs do: nothing is baked for them here.
-    if (this.contacts && this.contacts.data === this.sampler.data) {
-      const shade = cachedShade(this.contacts.data)
-      if (shade !== this.contacts.shade) {
-        this.contacts.shade = shade
-        this.contacts.bundle.bakeContactShade!(this.sampler, this.contacts.items, this.contacts.shell)
-      }
-    }
     const cam = this.camera
     const camX = cam.position.x
     const camY = cam.position.y

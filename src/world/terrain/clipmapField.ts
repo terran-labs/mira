@@ -5,7 +5,6 @@ import { nearWeldedRock } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
-import { warmWideSky, wideSkyOn } from '../weather/skyReach'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
 import { curveInverseRadius, limbEaseUniform } from '../curve'
 import { AO_LEAST, CAVITY_UNPACK, type CavityField, cachedShade, packCavity } from './cavity'
@@ -379,9 +378,30 @@ export class ClipmapField {
     if (!this._cavityPending || this.disposed) return
     const rev = this.revision
     if (yieldFrame) await yieldFrame('Baking terrain cavity')
-    if (yieldFrame && this.data && wideSkyOn()) await warmWideSky(this.data, yieldFrame, () => !this.disposed && this._cavityPending && this.revision === rev)
     if (this.disposed || !this._cavityPending || this.revision !== rev) return
     this.applyCavityInPlace()
+  }
+
+  /**
+   * Pack the shade of `data` again if it is no longer the one in the atlas (weather/skyReach.ts): 64 rows a step to one
+   * side, then into the atlas all at once, so the job can be dropped at any step. A texture upload, never a shader build.
+   */
+  *relight(data: TerrainData): Generator<void> {
+    const rev = this.revision
+    if (this.disposed || this.data !== data || !this.shade) return
+    const shade = cachedShade(data, true), { n } = shade
+    if (shade === this.shade) return
+    const packed = new Float32Array(n * n)
+    for (let z = 0, o = 0; z < n; z++) {
+      for (let x = 0; x < n; x++, o++) packed[o] = packCavity(data.volcanic[z * data.resolution + x], shade.ao[o], shade.cavity[o])
+      if (z % 64 === 63) yield
+    }
+    // Packed whole meanwhile, for another reason: that took the same settings.
+    if (this.disposed || this.revision !== rev) return
+    const rgba = this.atlas.image.data as Float32Array
+    for (let o = 0; o < packed.length; o++) rgba[4 * o + 1] = packed[o]
+    this.shade = shade
+    this.atlas.needsUpdate = true
   }
 
   /**
@@ -404,11 +424,7 @@ export class ClipmapField {
       if (this.data) this.update(this.data)
       return
     }
-    if (this.cavity.value > 0.5 && !this._cavityPending) {
-      // The wider sky's settings (weather/skyReach.ts) have moved: the atlas is packed again, as for this one.
-      if (this.data && this.shade && cachedShade(this.data, true) !== this.shade) this.update(this.data)
-      return
-    }
+    if (this.cavity.value > 0.5 && !this._cavityPending) return
     if (this.data) {
       this.applyCavityInPlace()
       return

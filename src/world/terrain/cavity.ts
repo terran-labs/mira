@@ -21,7 +21,7 @@
  *
  * Plain numbers: no renderer.
  */
-import { finishWideSky, wideSkyOn, withWideSky, withWideSkyAt } from '../weather/skyReach'
+import { finishWideSky, mixSteps, skySteps, wideSkyOn, withWideSky, withWideSkyAt } from '../weather/skyReach'
 import type { TerrainData } from './generate'
 
 /** The darkest the baked occlusion goes. */
@@ -131,7 +131,19 @@ export function cachedShade(data: Pick<TerrainData, 'resolution' | 'heights' | '
   if (now && wideSkyOn()) finishWideSky(data)
   return withWideSky(cachedCavity(data), data, AO_LEAST, CAVITY_LEVELS)
 }
-/** The same for one place that keeps its own copy of the bake: `ao` is that copy at world (x, z). `ao` itself with weather.lightMap 0. */
+/** Get `cachedShade` ready for this land a little a step, for a change in play. Nothing to do with weather.lightMap 0. */
+export function* shadeSteps(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): Generator<void> {
+  if (!wideSkyOn()) return
+  yield* skySteps(data)
+  yield* mixSteps(cachedCavity(data), data, AO_LEAST, CAVITY_LEVELS)
+}
+/**
+ * The same for one place that keeps its own copy of the bake: `ao` is that copy at world (x, z). It is `ao` itself with
+ * weather.lightMap 0, and it never works the wider sky out: that is done with the world, before anything that would
+ * call this is built. A switch in play leaves a copy behind until it is baked again, which ProceduralTerrain.ts
+ * `landLight` is the place for. The answer is not rounded to a stored level, so it can differ from the ground beside it
+ * by one, about 2 percent.
+ */
 export function shadeWithSky(ao: number, data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>, x: number, z: number): number {
   return withWideSkyAt(ao, data, x, z)
 }

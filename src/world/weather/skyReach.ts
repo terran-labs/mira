@@ -28,7 +28,7 @@ import type { TerrainData } from '../terrain/generate'
 
 /**
  * 0 is the shipped land, exactly. Each player's own: it changes only the picture. In the Weather group with every other
- * weather.* setting. A switch packs the land's atlas again in the open, as terrain.cavityAO does; nothing is compiled.
+ * weather.* setting. A switch is taken behind the settings veil (terrain/ProceduralTerrain.ts): see `takeSkySettings`.
  */
 export const lightMap = defineParam<number>({
   id: 'weather.lightMap', label: 'Gorges and valleys lose sky light (preview)', group: 'Weather', scope: 'client',
@@ -54,8 +54,23 @@ export const SKY_WAYS = 16
 
 export type SkyLand = Pick<TerrainData, 'resolution' | 'heights' | 'cell'>
 
+/**
+ * The settings in force: what the land is shaded with, the sea level and the planet's roundness among them. Everything
+ * here reads these and never the sliders, so the ground, the cliffs and whatever else keeps a copy always agree.
+ * They move only through `takeSkySettings`: when a world is built, and behind the veil of a settings change. A sea that
+ * rises or falls in play leaves the shade as it was until the next of those.
+ */
+interface SkySettings { map: number; floor: number; open: number; sea: number; curve: number }
+const chosen = (): SkySettings => ({
+  map: lightMap.value, floor: lightMapFloor.value, open: lightMapOpen.value,
+  sea: Number(worldLavaAltitude.value) || 0, curve: Number(params.get('world.curve')?.value ?? 0),
+})
+let taken: SkySettings | null = null
+const inForce = (): SkySettings => taken ??= chosen()
+export function takeSkySettings(): void { taken = chosen() }
+
 /** Half the inverse of the planet's drawn radius (curve.ts curveRadius), 0 on a flat world. */
-export function skyBend(size: number, curve = Number(params.get('world.curve')?.value ?? 0)): number {
+export function skyBend(size: number, curve: number): number {
   return size > 0 && Number.isFinite(size) && curve > 0 && Number.isFinite(curve) ? curve * Math.sqrt(Math.PI) / size : 0
 }
 
@@ -124,22 +139,22 @@ export function sweepSkyWay(ground: Float32Array, n: number, size: number, near:
 }
 
 interface WideSky { size: number; near: number; bend: number; sea: number; ground: Float32Array | null; share: Float32Array; done: number; ordinary: number }
-/** One per height array, like cavity.ts's own cache, made again when the sea or the planet's roundness has moved. */
+/** One per height array, like cavity.ts's own cache, made again for another sea level or roundness. */
 const WIDE = new WeakMap<object, WideSky>()
 
 /** Whether the ground takes the wider sky at all. */
-export const wideSkyOn = (): boolean => lightMap.value > 0.5
+export const wideSkyOn = (): boolean => inForce().map > 0.5
 
-/** This land's wider sky as far as it is worked out, or undefined with none for the sea and the roundness of now. */
+/** This land's wider sky as far as it is worked out, or undefined with none for the settings in force. */
 function begunAlready(data: SkyLand): WideSky | undefined {
   const wide = WIDE.get(data.heights)
-  return wide && wide.sea === (Number(worldLavaAltitude.value) || 0) && wide.bend === skyBend(wide.size) ? wide : undefined
+  return wide && wide.sea === inForce().sea && wide.bend === skyBend(wide.size, inForce().curve) ? wide : undefined
 }
 function begun(data: SkyLand): WideSky {
   let wide = begunAlready(data)
   if (!wide) {
-    const size = (data.resolution - 1) * data.cell
-    wide = { size, near: SKY_NEAR_CELLS * data.cell, bend: skyBend(size), sea: Number(worldLavaAltitude.value) || 0, ground: skyGround(data), share: new Float32Array(SKY_CELLS * SKY_CELLS), done: 0, ordinary: 1 }
+    const size = (data.resolution - 1) * data.cell, { sea, curve } = inForce()
+    wide = { size, near: SKY_NEAR_CELLS * data.cell, bend: skyBend(size, curve), sea, ground: skyGround(data), share: new Float32Array(SKY_CELLS * SKY_CELLS), done: 0, ordinary: 1 }
     WIDE.set(data.heights, wide)
   }
   return wide
@@ -161,21 +176,15 @@ export function ordinaryShare(share: Float32Array, ground: Float32Array, sea: nu
   return Math.max(0.05, at / steps)
 }
 
-/** Work the wider sky out now, all of it, unless it is known already. */
-export function finishWideSky(data: SkyLand): void {
+/** Work this land's wider sky out, one direction a step. Nothing to do with the setting off, or when it is known already. */
+export function* skySteps(data: SkyLand): Generator<void> {
+  if (!wideSkyOn()) return
   const wide = begun(data)
-  while (wide.done < SKY_WAYS) sweepNext(wide)
+  while (wide.done < SKY_WAYS) { sweepNext(wide); yield }
 }
-/** The same under the entry cover, giving a frame back whenever `budgetMs` has gone, for as long as it is `wanted`. */
-export async function warmWideSky(data: SkyLand, yieldFrame: (label: string) => Promise<void>, wanted: () => boolean = () => true, budgetMs = 8): Promise<void> {
-  const wide = begun(data)
-  let from = performance.now()
-  while (wide.done < SKY_WAYS && wanted()) {
-    sweepNext(wide)
-    if (wide.done === SKY_WAYS || performance.now() - from < budgetMs) continue
-    await yieldFrame('Baking the wider sky')
-    from = performance.now()
-  }
+/** All of it at once. */
+export function finishWideSky(data: SkyLand): void {
+  for (const _ of skySteps(data)) { /* each step does its own work */ }
 }
 /** The share of the sky each of SKY_CELLS x SKY_CELLS cells keeps, or null until it is worked out. */
 export function wideSky(data: SkyLand): Float32Array | null {
@@ -202,41 +211,52 @@ export function mixShade(near: number, wide: number, floor: number): number {
   return least + (near - least) * (Math.max(wide, least) - least) / (1 - least)
 }
 /** A wider share as the settings want it: against the whole sky, or against the world's ordinary ground. */
-const against = (share: number, ordinary: number): number => Math.min(1, share / (1 + (ordinary - 1) * lightMapOpen.value))
+const against = (share: number, ordinary: number, open: number): number => Math.min(1, share / (1 + (ordinary - 1) * open))
 
 /** Half of one stored step either way, in a fixed pattern that is even over any few cells (the R2 sequence). */
 const pattern = (i: number, j: number): number => { const v = i * 0.7548776662466927 + j * 0.5698402909980532; return v - Math.floor(v) - 0.5 }
 
 const MIXED = new WeakMap<CavityField, { field: CavityField; share: Float32Array; floor: number; open: number }>()
+/** The kept copy of a bake with `share` in it, if it was made with the settings in force. */
+function mixedAlready(bake: CavityField, share: Float32Array): CavityField | undefined {
+  const known = MIXED.get(bake)
+  return known && known.share === share && known.floor === inForce().floor && known.open === inForce().open ? known.field : undefined
+}
 /**
  * The land's baked shade with the wider sky in it, for every cell of the bake. The bake's own field, untouched, with the
  * setting off or until the wider sky is worked out; otherwise one kept copy, made again when a setting has moved.
+ */
+export function withWideSky(bake: CavityField, data: SkyLand, least: number, levels: number): CavityField {
+  for (const _ of mixSteps(bake, data, least, levels)) { /* each step does its own work */ }
+  const share = wideSkyOn() ? wideSky(data) : null
+  return (share && mixedAlready(bake, share)) ?? bake
+}
+/**
+ * Make that copy, 64 rows a step. Nothing to do when it is kept already or there is no wider sky to put in.
  *
  * The atlas holds the shade in `levels` steps from `least` to 1, about 2 percent of the sky's light each. Over a long
  * smooth slope those would draw faint terraces up to 40 m wide, so the pattern is added first and breaks them up. It is
  * never stronger than what the far land has taken: it fades in from nothing, with no edge, and ground that keeps its
  * whole wide sky is stored exactly as it ships.
  */
-export function withWideSky(bake: CavityField, data: SkyLand, least: number, levels: number): CavityField {
+export function* mixSteps(bake: CavityField, data: SkyLand, least: number, levels: number): Generator<void> {
   const share = wideSkyOn() ? wideSky(data) : null
-  if (!share) return bake
-  const floor = lightMapFloor.value, open = lightMapOpen.value, known = MIXED.get(bake)
-  if (known && known.share === share && known.floor === floor && known.open === open) return known.field
-  const { n } = bake, ao = new Float32Array(n * n), ordinary = WIDE.get(data.heights)!.ordinary, per = SKY_CELLS / n
+  if (!share || mixedAlready(bake, share)) return
+  const { floor, open } = inForce(), { n } = bake, ao = new Float32Array(n * n), ordinary = WIDE.get(data.heights)!.ordinary, per = SKY_CELLS / n
   const step = (1 - least) / (levels - 1) * 0.98
-  for (let j = 0, o = 0; j < n; j++) for (let i = 0; i < n; i++, o++) {
-    const near = bake.ao[o], mixed = mixShade(near, against(readSky(share, i * per, j * per), ordinary), floor)
-    ao[o] = Math.max(least, mixed + pattern(i, j) * Math.min(step, near - mixed))
+  for (let j = 0, o = 0; j < n; j++) {
+    if (j && j % 64 === 0) yield
+    for (let i = 0; i < n; i++, o++) {
+      const near = bake.ao[o], mixed = mixShade(near, against(readSky(share, i * per, j * per), ordinary, open), floor)
+      ao[o] = Math.max(least, mixed + pattern(i, j) * Math.min(step, near - mixed))
+    }
   }
-  const field = { ...bake, ao }
-  MIXED.set(bake, { field, share, floor, open })
-  return field
+  MIXED.set(bake, { field: { ...bake, ao }, share, floor, open })
 }
-/** The same for one place that carries its own copy of the bake (cavity.ts shadeWithSky). Works the wider sky out if it must. */
+/** The same for one place that carries its own copy of the bake (cavity.ts shadeWithSky). Never works the wider sky out. */
 export function withWideSkyAt(near: number, data: SkyLand, x: number, z: number): number {
-  const size = (data.resolution - 1) * data.cell
-  if (!wideSkyOn() || !Number.isFinite(x + z) || !(size > 0)) return near
-  finishWideSky(data)
-  const share = readSky(wideSky(data)!, (x / size + 0.5) * SKY_CELLS, (z / size + 0.5) * SKY_CELLS)
-  return mixShade(near, against(share, WIDE.get(data.heights)!.ordinary), lightMapFloor.value)
+  const share = wideSkyOn() ? wideSky(data) : null
+  if (!share || !Number.isFinite(x + z)) return near
+  const size = (data.resolution - 1) * data.cell, wide = readSky(share, (x / size + 0.5) * SKY_CELLS, (z / size + 0.5) * SKY_CELLS)
+  return mixShade(near, against(wide, WIDE.get(data.heights)!.ordinary, inForce().open), inForce().floor)
 }
