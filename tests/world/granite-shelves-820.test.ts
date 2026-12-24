@@ -33,6 +33,7 @@ import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { plantTalus } from '../../src/world/terrain/graniteBoulders/talus'
 import { alpineRoadClearance } from '../../src/world/terrain/alpineLandform'
 import { ROAD_ENVELOPE, SHELVES } from '../../src/world/terrain/alpineGeo/shelves'
+import { ALPINE_SHELVES_LINK_VERSION, LINK_VERSION_KEY } from '../../shared/worldLinkVersion'
 
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
@@ -104,7 +105,7 @@ describe('granite shelves (#820)', () => {
     applyPlanet('alpine', 894493, { nameSeed: 0, fresh: true })
     // A fresh world's link carries the link version (#827), not the setting itself.
     const link = encodeWorld()
-    expect(link).toMatch(/(?:~|,)v=1(?:,|$)/)
+    expect(link).toMatch(new RegExp(`(?:~|,)${LINK_VERSION_KEY}=${ALPINE_SHELVES_LINK_VERSION}(?:,|$)`))
     expect(link).not.toContain('terrain.alpineShelves=')
     applyWorldLink(link)
     expect(currentTerrainSettings().alpineShelves).toBe(1)
