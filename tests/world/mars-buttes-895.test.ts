@@ -9,9 +9,10 @@ import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { qualityProfile } from '../../src/core/quality'
 import { updateCurve } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { generateTerrain, SPAWN_BLEND_RADIUS } from '../../src/world/terrain/generate'
 import { MARS_OUTCROP_RECIPE as mars } from '../../src/world/terrain/marsButtes'
 import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
+import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { TerrainOutcroppings } from '../../src/world/terrain/TerrainOutcroppings'
@@ -33,10 +34,27 @@ it('keeps solid rock closed and inside the avoidance footprint at all four level
     const ms = performance.now() - start
     if (ms > worstMs) { worstMs = ms; slowest = seed }
     console.log('Mars plant', seed, sites.length, ms.toFixed(2), 'ms, load', loadavg()[0].toFixed(2))
-    const checked = new Set<number>()
-    for (const site of sites) {
-      if (checked.has(site.archetype)) continue
-      checked.add(site.archetype)
+    // A client's collision mesh cannot depend on which other sites were
+    // visited first. Rebuild in the opposite order with a fresh sampler.
+    const replaySampler = new HeightSampler(data)
+    expect(mars.plant(data, replaySampler)).toEqual(sites)
+    const replay = sites.map(site => mars.buildSite!(site, replaySampler, 0))
+    const printed = new Set<number>()
+    for (const site of sites.slice().reverse()) {
+      const { x, z, radius: reach } = site
+      for (const pad of data.layout.spawns) {
+        expect(Math.hypot(wrapDelta(x, pad.x, data.size), wrapDelta(z, pad.z, data.size))).toBeGreaterThan(reach + SPAWN_BLEND_RADIUS)
+      }
+      for (const dx of [-data.size, 0, data.size]) for (const dz of [-data.size, 0, data.size]) {
+        for (const road of data.roads) {
+          const limit = reach + road.width / 2
+          expect(distanceToPolylineCapped(road.points, road.closed, x + dx, z + dz, limit)).toBeGreaterThanOrEqual(limit)
+        }
+        for (const river of data.lava.rivers) {
+          const limit = reach + river.width
+          expect(distanceToPolylineCapped(river.points, false, x + dx, z + dz, limit)).toBeGreaterThanOrEqual(limit)
+        }
+      }
       for (const lod of [0, 1, 2, 3] as const) {
         const geo = mars.buildSite!(site, sampler, lod)
         const p = geo.getAttribute('position'), idx = geo.index!.array
@@ -50,10 +68,19 @@ it('keeps solid rock closed and inside the avoidance footprint at all four level
         }
         expect(radius).toBeLessThanOrEqual(site.radius)
         expect(edges.size).toBe(0)
-        const flat = rockFlatness(p, idx, [site.sx, site.sy, site.sz])
-        console.log('Mars kind, level, triangles, largest patch', site.archetype, lod, flat.triangles, flat.seen)
+        if (lod === 0) {
+          const first = replay.pop()!
+          expect(Buffer.from(first.getAttribute('position').array.buffer).equals(Buffer.from(p.array.buffer))).toBe(true)
+          expect(Buffer.from(first.index!.array.buffer).equals(Buffer.from(idx.buffer))).toBe(true)
+          first.dispose()
+        }
+        if (!printed.has(site.archetype)) {
+          const flat = rockFlatness(p, idx, [site.sx, site.sy, site.sz])
+          console.log('Mars kind, level, triangles, largest patch', site.archetype, lod, flat.triangles, flat.seen)
+        }
         geo.dispose()
       }
+      printed.add(site.archetype)
     }
   }
   console.log('Slowest Mars planting', slowest, worstMs.toFixed(2), 'ms')

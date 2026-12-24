@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, color, float, max, min, mix, mx_noise_float, sin, normalView, normalWorldGeometry, positionView,
+  Fn, If, attribute, cameraPosition, color, float, max, mix, mx_noise_float, sin, normalView, normalWorldGeometry, positionView,
   positionWorld, smoothstep, vec3, vec4,
 } from 'three/tsl'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
@@ -48,12 +48,20 @@ function plant(data: TerrainData, sampler: HeightSampler) {
     if (occupied.overlaps(x, z, radius, 10) || data.layout.spawns.some(p => near(p, 65))
         || sites.some(p => near(p, p.radius + (yardang ? 6 : 9))) || data.caves?.some(p => near(p, p.clearRadius + 10))
         || nearCavern(data, x, z, radius + 12)) return
+    // A foot on the map seam can reach a channel in the adjacent tile.
+    const intersects = (points: Parameters<typeof distanceToPolylineCapped>[0], closed: boolean, limit: number) => {
+      const hit = (u: number, v: number) => distanceToPolylineCapped(points, closed, u, v, limit) < limit
+      if (hit(x, z)) return true
+      const nearX = Math.abs(x) + limit > size / 2, nearZ = Math.abs(z) + limit > size / 2
+      const u = x - Math.sign(x) * size, v = z - Math.sign(z) * size
+      return (nearX && hit(u, z)) || (nearZ && hit(x, v)) || (nearX && nearZ && hit(u, v))
+    }
     if ((data.lava.lake && near(data.lava.lake, data.lava.lake.radius + 6))
         || data.lava.pools.some(p => near(p, p.radius + 6))
-        || data.lava.rivers.some(r => distanceToPolylineCapped(r.points, false, x, z, radius + r.width + 6) < radius + r.width + 6)
+        || data.lava.rivers.some(r => intersects(r.points, false, radius + r.width + 6))
         || data.roads.some(r => {
           const limit = radius + Math.max(ROAD_SHOULDER, r.width / 2) + 6
-          return distanceToPolylineCapped(r.points, r.closed, x, z, limit) < limit
+          return intersects(r.points, r.closed, limit)
         })) return
 
     // Survey the ground under both the standing wall and its apron. Reject
@@ -164,23 +172,8 @@ function createMaterial(mobile: boolean) {
   const worldFoot = max(p.dFdx().length(), p.dFdy().length()).toVar()
   const resolved = (frequency: number) => float(1).sub(smoothstep(0.25, 0.75, worldFoot.mul(frequency)))
   const inputs = { p, pN, big, mid, fine, ms, worldFoot, resolved, jointedMesh: true }
-  const sand = float(1).sub(bed.y).mul(float(1).sub(smoothstep(0.22, 0.92, bed.z))).toVar()
+  const sand = float(1).sub(bed.y).mul(float(1).sub(smoothstep(0.18, 0.84, bed.z))).toVar()
   const drift = Fn(() => marsTalusSignal(sand, dist, inputs))().toVar()
-  // Two bedding-plane joint sets cut through the table. Keep the direction
-  // coherent across neighbouring blocks and filter each groove in metres.
-  const cap = Fn(() => {
-    const joint = float(0).toVar()
-    If(bed.w.greaterThan(0.01).and(dist.lessThan(180)), () => {
-      const fracture = min(
-        sin(pN.x.mul(0.44).add(pN.z.mul(0.26)).add(mid.mul(0.36))).abs(),
-        sin(pN.x.mul(-0.18).add(pN.z.mul(0.32)).sub(mid.mul(0.24))).abs(),
-      )
-      const width = float(0.045).add(worldFoot.mul(0.56))
-      joint.assign(float(1).sub(smoothstep(0, width, fracture)).mul(resolved(0.54))
-        .mul(bed.w).mul(float(1).sub(smoothstep(80, 180, dist))))
-    })
-    return joint
-  })().toVar()
   const stone = Fn(() => {
     const soil = mix(color(pal.groundDark), color(pal.groundLight),
       smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25))))
@@ -196,7 +189,7 @@ function createMaterial(mobile: boolean) {
     const dust = smoothstep(0.06, 0.64, mid.negate().add(fine.mul(0.39))).mul(normalWorldGeometry.y.max(0))
     const ironstone = mix(rock.mul(0.56), lag, float(0.37).add(mid.mul(0.28)))
     out.assign(mix(out, mix(ironstone, soil, dust.mul(0.74)), bed.w.mul(0.78)))
-    return out.mul(bed.x).mul(float(1).sub(cap.mul(0.48)))
+    return out.mul(bed.x)
   })()
   material.colorNode = skipInNormalsPrePass(stone, vec3(0.5))
   material.emissiveNode = skipInNormalsPrePass(outdoorMinimum(normalView).floor, vec3(0))
@@ -210,7 +203,7 @@ function createMaterial(mobile: boolean) {
     const trough = float(1).sub(wave.mul(wave))
     const line = trough.mul(trough).mul(resolved(0.65)).mul(cliff)
       .mul(float(1).sub(smoothstep(50, 160, dist)))
-    return fine.mul(0.035).add(drift.x.mul(2.35)).sub(line.mul(0.045)).sub(cap.mul(0.055))
+    return fine.mul(0.035).add(drift.x.mul(2.35)).sub(line.mul(0.045))
   })()
   const dx = positionView.dFdx(), dy = positionView.dFdy()
   const a = dy.cross(normalView), b = normalView.cross(dx)
