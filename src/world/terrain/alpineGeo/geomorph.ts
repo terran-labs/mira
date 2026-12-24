@@ -151,6 +151,8 @@ export const GEOMORPH = {
   trough: 0,
   troughGrade: 1.6,
   troughGaps: 0.4,
+  /** How much further in the grass runs at a gap, as a share of the massif's width. */
+  gapReach: 0.4,
   footShare: 0.3,
   footRise: 0.2,
   wallShare: 0.2,
@@ -1240,7 +1242,15 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         // The alp. A massif this world has room for is a few hundred metres from edge to crest, and
         // 12 degrees over 250 m is 53 m: a shoulder higher than its width allows can only be ringed
         // by a wall. So the alp's height is what its own width lets a Buggy climb.
-        let t3 = T.alpShare * (1 + 0.3 * wide)
+        // Where the range's edge is walled and where it is a gap. In a gap the grass runs far up
+        // into the massif, a side valley's ramp between the rock on either hand: that is the way a
+        // Buggy gets onto the shelves, and with the rock this far out there is no other.
+        let walled = 0
+        if (T.trough > 0) {
+          const gap = pperlin(xN * 6, zN * 6, pSeed + 11, 6, 6) + 0.35 * pperlin(xN * 17, zN * 17, pSeed + 12, 17, 17)
+          walled = smoothstep(T.troughGaps - 0.5, T.troughGaps - 0.32, gap)
+        }
+        let t3 = T.alpShare * (1 + 0.3 * wide) + T.gapReach * (1 - walled) * (T.trough > 0 ? 1 : 0)
         if (t3 > 0.85) t3 = 0.85
         let alp = T.alpGrade * t3 * wHere
         if (alp > T.alpMax) alp = T.alpMax
@@ -1258,8 +1268,6 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         // offset of the valley's edge, and where the gaps are the plain ramp above stands.
         let wallRock = 0
         if (T.trough > 0) {
-          const gap = pperlin(xN * 6, zN * 6, pSeed + 11, 6, 6) + 0.35 * pperlin(xN * 17, zN * 17, pSeed + 12, 17, 17)
-          const walled = smoothstep(T.troughGaps - 0.5, T.troughGaps - 0.32, gap)
           if (walled > 0) {
             const bay = pperlin(xN * 19, zN * 19, pSeed + 13, 19, 19)
             // Buttresses 50 m or so apart stand forward and taller than the bays between them, so
