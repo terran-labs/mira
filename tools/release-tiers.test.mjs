@@ -169,6 +169,7 @@ test('describeAutoProbe names what each Auto step built, and never reads a run w
   assert.match(describeAutoProbe(run([quiet, { ...edge, built: [] }]), 0), /^Auto in play on a phone, report only: 2 steps, nothing built in view, no cover\n {2}Longest/)
   assert.match(describeAutoProbe(run([quiet]), 0), /LOOK AT THIS: Auto never changed the level/)
   assert.match(describeAutoProbe(run([edge], { ...start, pinned: true }), 0), /Auto never changed the level/)
+  assert.match(describeAutoProbe(run([quiet, edge], { ...start, webgpu: false }), 0), /LOOK AT THIS: the run fell back to WebGL 2/)
   assert.match(describeAutoProbe('GL ERROR PROBE: clean', 1), /did not finish \(exit 1\)/)
 })
 

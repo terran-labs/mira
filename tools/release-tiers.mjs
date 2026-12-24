@@ -235,8 +235,9 @@ export function describeAutoProbe(output, exitCode) {
   const clean = stripAnsi(output), found = /^auto steps (\{.*\})\s*$/m.exec(clean)
   if (!found || !/^AUTO PASS: finished$/m.test(clean)) return `Auto in play on a phone, report only: did not finish (exit ${exitCode})`
   const { start, steps } = JSON.parse(found[1])
+  if (!start.webgpu) return 'Auto in play on a phone, report only: LOOK AT THIS: the run fell back to WebGL 2, so it says nothing about WebGPU'
   const crossed = steps.some((s) => s.to !== s.from)
-  if (!start.auto || start.pinned || !start.webgpu || !crossed) return 'Auto in play on a phone, report only: LOOK AT THIS: Auto never changed the level, so this proves nothing'
+  if (!start.auto || start.pinned || !crossed) return 'Auto in play on a phone, report only: LOOK AT THIS: Auto never changed the level, so this proves nothing'
   const name = (s) => {
     const heat = s.act.includes('hot') ? `${s.act}: ` : ''
     return heat + (s.from === s.to ? `${s.kind} ${s.act} inside ${LEVEL_NAMES[s.to]}` : `${LEVEL_NAMES[s.from]} to ${LEVEL_NAMES[s.to]}`)
