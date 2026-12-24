@@ -259,6 +259,8 @@ export function settlePose(member: CreatureMember, ground: CreatureGround, out: 
   }
   foreX = foreN > 0 ? foreX * scale / foreN : 0
   hindX = hindN > 0 ? hindX * scale / hindN : 0
+  // A biped balances between its chest and its tail root, not between two pairs of legs.
+  if (species.trunk) { foreX = species.trunk.fore * scale; hindX = species.trunk.aft * scale }
   half = Math.max(.02, 1.6 * scale * half / count)
   const mid = (foreX + hindX) * .5
   const fore = ground(out.x + foreX * out.hx, out.z + foreX * out.hz)
