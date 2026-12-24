@@ -148,6 +148,8 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
        [ Grapple ] [ TAG  ] [ WINGS ]   [ Grapple ] [ THR + ] [ TAG  ] [ MODE  ]
        [ Grapple ] [ ZORB ] [ BRAKE ]   [ Grapple ] [ THR - ] [ ZORB ] [ BRAKE ]
 
+   Rey has the jet's four columns with WAVE in THR +'s slot and nothing under it (#914).
+
    The Grapple's LET GO (top) and LET OUT (bottom) show only while a cord is attached. The
    hovercraft has no WINGS; its slot stays empty so TAG is in the same place on every vehicle.
    The left-handed grid is the mirror image. TouchControls sets --thumb-columns (2, or 3 on the
@@ -176,6 +178,8 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
 
 .touch-controls .touch-actions { grid-template-rows: repeat(2, var(--thumb-size)); grid-template-areas: "fire special" "zorb brakes"; }
 .touch-controls[data-trim] .touch-actions { grid-template-areas: "throttleUp fire special" "throttleDown zorb brakes"; }
+/* Rey's WAVE (#914) takes the top slot of the inner column; the slot under it stays empty. */
+.touch-controls[data-wave] .touch-actions { grid-template-areas: "wave fire special" ". zorb brakes"; }
 /* Keep single-word gear verbs on one line; let two-word labels (PORTAL A / PORTAL B) wrap cleanly onto two centred lines. */
 .touch-controls .touch-actions .liquid-glass.glass-round.touch-fire {
   grid-area: fire; font-size: 11px; letter-spacing: .06em; white-space: nowrap; overflow-wrap: normal;
@@ -198,6 +202,7 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
 .touch-controls .touch-actions [data-action="brakes"] { grid-area: brakes; }
 /* Flip upright stands in BRAKE's slot while it can act (TouchControls.setFlipReady). */
 .touch-controls .touch-actions [data-action="flip"] { grid-area: brakes; }
+.touch-controls .touch-actions [data-action="wave"] { grid-area: wave; }
 .touch-controls .touch-actions [data-action="throttleUp"] { grid-area: throttleUp; }
 .touch-controls .touch-actions [data-action="throttleDown"] { grid-area: throttleDown; }
 /* The held setting stays visible on the native button over either glass surface. */

@@ -72,7 +72,7 @@ export function touchHelp(kind: VehicleKind, hoverSub = false, config?: number):
     return 'Left thumb: drive and steer. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).'
   }
   if (kind === 'omega') return 'Left thumb: drive and steer. CRAB L / CRAB R: diagonal crab steer. ROOF: take off or put back the 4-panel roof. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).'
-  if (kind === 'rey') return 'Left thumb: walk, run, or carve on your hoverboard. BOARD: toggle energy hoverboard. BRAKE: jump, ollie, or glide off cliffs. Grapple a Hovercraft to wakeboard. ZORB: ride in a ball (HOP bounces it).'
+  if (kind === 'rey') return 'Left thumb: walk, run, or carve on your hoverboard. BOARD: toggle energy hoverboard. BRAKE: jump, ollie, or glide off cliffs. WAVE: say hello. Grapple a Hovercraft to wakeboard. ZORB: ride in a ball (HOP bounces it).'
   return kind === 'jet' ? 'Hold THR + to lift off, THR − to come down. Left thumb: pitch and bank. MODE: hover or flight. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).' : kind === 'hovercraft' ? 'Left thumb: thrust, reverse and turn. HOP: maglev jump. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).' : 'Left thumb: drive and steer. WINGS: deploy wings. BRAKE: slow down. TAG: use your gear (Plasma Tag to start). ZORB: ride in a ball (HOP bounces it).'
 }
 /**

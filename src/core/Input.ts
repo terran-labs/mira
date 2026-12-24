@@ -88,6 +88,8 @@ class ThrottleAxis {
 
 /** How long a wave request waits for a rider to take it, in milliseconds: a few frames, no more (#889). */
 export const WAVE_REQUEST_MS = 400
+/** The standard gamepad button that asks for a wave: X on an Xbox pad, Square on a PlayStation one (#914). */
+export const PAD_WAVE_BUTTON = 2
 
 export class Input {
   readonly state: InputState = emptyInput()
@@ -463,8 +465,14 @@ export class Input {
       const specialDown = Boolean(pad.buttons[3]?.pressed)
       if (specialDown && !this.padSpecialWasDown) this.pressSpecial()
       this.padSpecialWasDown = specialDown
+      // X (Square) waves, the N key (#914). Nothing else reads button 2 in play: only the lobby's
+      // menus do, and they run while input is suspended. A rider that cannot wave drops the request.
+      const waveDown = Boolean(pad.buttons[PAD_WAVE_BUTTON]?.pressed)
+      if (waveDown && !this.padWaveWasDown) this.requestWave()
+      this.padWaveWasDown = waveDown
     } else {
       this.padSpecialWasDown = false
+      this.padWaveWasDown = false
     }
     const ext = this.external
     if (ext.x !== undefined && Number.isFinite(ext.x)) s.x = Math.max(-1, Math.min(1, s.x + ext.x))
@@ -518,7 +526,7 @@ export class Input {
   }
   private flipRequested = false
 
-  /** Ask for a wave (the N key, or the accessory row): a rider that can wave takes it next step (#889). */
+  /** Ask for a wave (the N key, the accessory row, touch WAVE or gamepad X): a rider that can wave takes it next step (#889, #914). */
   requestWave(now = performance.now()): void {
     this.waveRequested = true
     this.waveRequestedAt = now
@@ -572,4 +580,5 @@ export class Input {
   private mouseRollRight = false
   private brakeWasDown = false
   private padSpecialWasDown = false
+  private padWaveWasDown = false
 }
