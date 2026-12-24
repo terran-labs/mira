@@ -344,7 +344,7 @@ fn grottoGillTermF16(outIn: f32, wavyIn: f32) -> f32 {
 export class Grottos implements System {
   private readonly group = new THREE.Group()
   private readonly material = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.66, metalness: 0.02 })
-  private readonly source = uniform(new THREE.Vector4(0, 0, 0, 0))
+  private readonly lanterns = [uniform(new THREE.Vector4(0, 0, 0, 0)), uniform(new THREE.Vector4(0, 0, 0, 0))]
   private tended: readonly GrottoPlant[] = []
 
   /** Keep the two working caps even when a screen thins the young. */
@@ -353,8 +353,8 @@ export class Grottos implements System {
     this.lastUpdX = NaN
   }
 
-  lantern(x: number, y: number, z: number, strength: number): void {
-    this.source.value.set(x, y, z, strength)
+  lantern(x: number, y: number, z: number, strength: number, index = 0): void {
+    this.lanterns[index].value.set(x, y, z, strength)
   }
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
   private readonly profiles = new Map<number, GrottoContactProfile>()
@@ -574,15 +574,17 @@ export class Grottos implements System {
       })
       return res
     })().toVarying('vGrottoEmber')
-    // One pool of borrowed light, evaluated on the actual bent vertices.
+    // Borrowed light, evaluated on the actual bent vertices.
     // No light list or new material per mushroom.
-    const source = this.source
+    const lanterns = this.lanterns
     const borrowed = Fn(() => {
       const glow = float(0).toVar()
-      If(source.w.greaterThan(0), () => {
-        const delta = positionWorld.sub(source.xyz)
-        const facing = smoothstep(-.15, .85, normalWorld.y)
-        glow.assign(smoothstep(.25, 3.75, delta.dot(delta)).oneMinus().mul(facing).mul(source.w).mul(nightVisNode))
+      If(lanterns[0].w.greaterThan(0), () => {
+        for (const source of lanterns) {
+          const delta = positionWorld.sub(source.xyz)
+          glow.addAssign(smoothstep(.25, 3.75, delta.dot(delta)).oneMinus().mul(source.w))
+        }
+        glow.mulAssign(smoothstep(-.15, .85, normalWorld.y).mul(nightVisNode))
       })
       return glow
     })().toVarying('vWaftLight')

@@ -6,7 +6,7 @@ const resolution = {
   near:   { shell: 56, rows: 29, inner: 32, arm: 14, along: 35, eye: 16, finger: 8 },
   phone:  { shell: 32, rows: 20, inner: 20, arm: 10, along: 22, eye: 10, finger: 6 },
   middle: { shell: 24, rows: 15, inner: 16, arm: 8, along: 16, eye: 8, finger: 5 },
-  far:    { shell: 14, rows: 9, inner: 12, arm: 5, along: 9, eye: 6, finger: 3 },
+  far:    { shell: 16, rows: 9, inner: 12, arm: 5, along: 9, eye: 6, finger: 3 },
 }
 const { PI, sin, cos, exp } = Math
 const tau = PI * 2
@@ -177,8 +177,12 @@ export function waftShape(rig: WaftRig, detail: Detail) {
     [.439, .061], [.612, -.012], [.766, -.047], [.803, .036], [.635, .29], [.555, .58],
     [.505, .82], [.445, 1.06], [.31, 1.3], [.145, 1.4], [.216, 1.5], [.172, 1.52],
   ].map(([r, y]) => new V(r, y, 0)), false, 'catmullrom', .42)
+  // Keep a row on the widest part of the roll even in the far mesh.
+  // It is the part that meets the other gardener.
+  const hemRow = Math.round(d.rows * 3 / 11)
   for (let j = 1; j <= d.rows; j++) {
-    const t = j / d.rows, section = profile.getPoint(t)
+    const t = j <= hemRow ? 3 / 11 * j / hemRow : (3 + 8 * (j - hemRow) / (d.rows - hemRow)) / 11
+    const section = profile.getPoint(t)
     const lip = 1 - smooth(t, .22, .44), top = smooth(t, .78, 1)
     const row = ring(d.shell, a => {
       const rib = .5 + .5 * cos(7 * a + .36 * sin(3 * a + t * 4) - .52 * t)

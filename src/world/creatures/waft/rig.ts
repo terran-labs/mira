@@ -29,6 +29,8 @@ export interface Task {
   /** Local time since the last descent began, and its duration in seconds. */
   descent?: number
   duration?: number
+  listen?: number
+  greeting?: number
 }
 
 export function createRig(seed: number) {
@@ -79,13 +81,13 @@ export function createRig(seed: number) {
   // Replay the short turn from its start. A jump in the stand's clock has
   // exactly the same effect as watching that moment arrive in real time.
   function pose(t: number, task: Task) {
-    const { tending, cap } = task
+    const { tending, cap, listen = 0, greeting = 0 } = task
     const time = t * (.63 + .04 * cos(phase)) + phase
     const breathe = sin(time)
-    const bow = .065 + tending * .24
+    const bow = .065 + tending * .24 - .27 * listen + .11 * greeting
     gaze.eyes = gaze.head = gaze.neck = gaze.chest = 0
     followGaze(gaze, task.look, .57, task.turn)
-    face.rotation.set(.61 * bow + .022 * sin(time), gaze.head * .59, .025 * sin(time * .6))
+    face.rotation.set(.61 * bow + .022 * sin(time), gaze.head * .59, .025 * sin(time * .6) + .19 * listen - .07 * greeting)
     pod.rotation.set(.54 * bow + .041 * sin(time - .65), gaze.neck * .24, .021 * sin(time - .8))
     pod.scale.set(1 + breathe * .032, 1 - breathe * .018, 1 + breathe * .032)
     crown.rotation.set(.47 * bow + .074 * sin(time - 1.2), gaze.chest * .15, .06 * cos(time - 1.4))
@@ -100,7 +102,7 @@ export function createRig(seed: number) {
       const lift = 4 * u * (1 - u)
       const drift = .044 * sin(time - lag * 2) + .023 * sin(1.37 * time - i)
       const bank = gaze.head * tangent.z * .14
-      joint.quaternion.setFromAxisAngle(tangent, drift + .155 * lift + bank)
+      joint.quaternion.setFromAxisAngle(tangent, (drift + .155 * lift + bank) * (1 - greeting))
     })
     const blink = MathUtils.smoothstep(cos(t * .79 + phase), .994, 1)
     eyes.forEach((eye, i) => {
@@ -120,7 +122,7 @@ export function createRig(seed: number) {
       // same rest curve, so seeking in either direction never snaps a joint.
       const restX = side * (.16 + .035 * sin(time * .82))
       const restY = -.44 + .052 * cos(time + side)
-      const restZ = .56 + side * .095 + .031 * sin(time * .76)
+      const restZ = .56 + side * .095 + .031 * sin(time * .76) - .11 * greeting
       if (tending > 0) {
         const brush = side > 0 ? .105 * sin(time * 1.64) : .024 * cos(time)
         reach.copy(cap)

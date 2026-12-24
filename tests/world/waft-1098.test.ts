@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { PerspectiveCamera, Raycaster, Scene, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { createWaftStudy } from '../../src/world/creatures/waft'
+import { createBody } from '../../src/world/creatures/waft/body'
 import { planGarden } from '../../src/world/creatures/waft/route'
 import { createGardener } from '../../src/world/creatures/waft/garden'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
@@ -43,20 +44,59 @@ it('follows the same two caps for a late joiner and gives room without missing a
   expect(seen.size).toBe(2)
 })
 
+it('meets at the hems, then exchanges caps without the bells passing through one another', () => {
+  const route = planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2)!
+  const start = -route.group.phase
+  const meet = start + route.meeting
+  const before = route.pairAt(start + 10, [], 1024).map(p => p.position.clone())
+  const after = route.pairAt(start + 10 + route.group.cycle / 2, [], 1024)
+  for (const [i, p] of after.entries()) {
+    expect(p.tending).toBe(1)
+    expect(Math.hypot(p.position.x - before[1 - i].x, p.position.z - before[1 - i].z)).toBeLessThan(.001)
+  }
+  for (let t = start; t < start + route.group.cycle; t += .1) {
+    const [a, b] = route.pairAt(t, [], 1024)
+    // The two faces must never overlap, even as the hems brush.
+    expect(a.position.distanceTo(b.position)).toBeGreaterThan(1.2)
+  }
+  const poses = route.pairAt(meet, [], 1024)
+  const towards = poses[1].position.clone().sub(poses[0].position).normalize()
+  const up = new Vector3(0, 1, 0)
+  for (const detail of ['near', 'phone', 'middle', 'far'] as const) {
+    const rims = poses.map((pose, i) => {
+      const body = createBody(i ? 42 ^ 0x71ad : 42, [detail])
+      const mesh = body.mantle
+      body.rig.pose(meet, pose)
+      body.root.updateMatrixWorld(true)
+      const p = new Vector3(), edge = new Vector3()
+      let extent = -Infinity
+      const positions = mesh.geometry.attributes.position
+      for (let j = 0; j < positions.count; j++) {
+        mesh.applyBoneTransform(j, p.fromBufferAttribute(positions, j)).applyAxisAngle(up, pose.yaw)
+        const distance = p.dot(towards) * (i ? -1 : 1)
+        if (distance > extent) { edge.copy(p); extent = distance }
+      }
+      body.dispose()
+      return edge.add(pose.position)
+    })
+    expect(rims[0].distanceTo(rims[1])).toBeLessThan(.04)
+  }
+})
+
 it('holds the pose and light through a pause, then removes the gardener with the world', () => {
   const scene = new Scene(), game = { scene, camera: new PerspectiveCamera(), isPaused: false, add() {}, remove() {} }
-  const light = new Vector3()
+  const lights = [new Vector3(), new Vector3()]
   const ctx = { data: { seed: 42, size: 1024, settings: { look: LOOK_MIRE } },
     game, sampler: { heightAt: () => .2 }, liquidHeightAt: () => -.2,
-    garden: { layout: () => sites, tend() {}, lantern(x: number, y: number, z: number) { light.set(x, y, z) } },
+    garden: { layout: () => sites, tend() {}, lantern(x: number, y: number, z: number, _strength: number, index: number) { lights[index].set(x, y, z) } },
   } as unknown as WorldFaunaContext
   const resident = createGardener(ctx)
-  const body = scene.getObjectByName('Waft')!
-  const saved = body.position.clone()
+  const bodies = ['Waft', 'Waft companion'].map(name => scene.getObjectByName(name)!)
+  const saved = bodies.map(body => body.position.clone())
   game.isPaused = true
   resident.update(220)
-  expect(body.position).toEqual(saved)
-  expect(light).toEqual(saved)
+  expect(bodies.map(body => body.position)).toEqual(saved)
+  expect(lights).toEqual(saved)
   resident.dispose()
   expect(scene.children).toHaveLength(0)
 })

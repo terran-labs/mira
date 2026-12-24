@@ -10,11 +10,12 @@ export const AMBER = vec3(1, .465, .14)
 
 /** One skeleton and two surfaces. Switching distance changes only the two
  * geometry references. A stand only needs its selected distance. */
-export function createBody(seed: number, levels: readonly Detail[], stand = false) {
+export function createBody(seed: number, levels: readonly Detail[], stand = false,
+  shared?: readonly ReturnType<typeof waftShape>[]) {
   const rig = createRig(seed)
   const { root, skeleton } = rig
   root.name = 'Waft'
-  const shapes = levels.map(detail => waftShape(rig, detail))
+  const shapes = shared ?? levels.map(detail => waftShape(rig, detail))
   const dusk = uniform(0), pulse = uniform(0)
   const light = AMBER.mul(pulse).mul((stand ? dusk : nightVisNode).mul(.76).add(.028))
   const flesh = new MeshStandardNodeMaterial({ vertexColors: true, metalness: 0, roughness: .51 })
@@ -68,9 +69,9 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
     root.removeFromParent()
     unregisterAcrossWater(mantle)
     skeleton.dispose()
-    for (const shape of shapes) { shape.inner.dispose(); shape.mantle.dispose() }
+    if (!shared) for (const shape of shapes) { shape.inner.dispose(); shape.mantle.dispose() }
     flesh.dispose()
     tissue.dispose()
   }
-  return { root, rig, inner, mantle, light, task, pose, dispose }
+  return { root, rig, inner, mantle, shapes, light, task, pose, dispose }
 }

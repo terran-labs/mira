@@ -10,6 +10,7 @@ import type { Detail } from './shape'
 const moments = [
   { id: 'rest', label: 'Resting', at: 1, lasts: 4 },
   { id: 'tend', label: 'Brushing the cap', at: 8, lasts: 9 },
+  { id: 'listen', label: 'Listening to a drip', at: 18, lasts: 3 },
   { id: 'notice', label: 'Looking up', at: 21, lasts: 4 },
 ] as const
 
@@ -49,6 +50,7 @@ export function createWaftStudy(seed: number, detail: Detail) {
     const toward = visitor ? Math.atan2(visitor.x - body.position.x, visitor.z) : .51
     task.descent = t - 4
     task.duration = 5
+    task.listen = MathUtils.smoothstep(t, 17, 19.5) * (1 - MathUtils.smoothstep(t, 20, 22))
     task.tending = work
     task.look = toward * watch + .085 * Math.sin(seconds * .72)
     task.turn = 1.3

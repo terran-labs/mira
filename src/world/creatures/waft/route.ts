@@ -80,29 +80,40 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
   // Limit the usual step to an arc around the work so the hands can stay on it.
   const far = asideTarget(group, 0, seat, a.x - hz, a.z + hx)!
   const arc = Math.min(1.72, .56 * hypot(far[0] - a.x, far[1] - a.z))
-  const position = new Vector3(), cap = new Vector3()
-  const result = { position, cap, dome: domes[0].grid, yaw: 0, tending: 0, look: 0, turn: 0, descent: 0 }
+  const pairPose = domes.map(dome => ({
+    position: new Vector3(), cap: new Vector3(), dome: dome.grid, yaw: 0, tending: 0,
+    look: 0, turn: 0, descent: 0, listen: 0, greeting: 0,
+  }))
   const kind = grottoSpeciesFor(site.species, look)
   const neighbours = site.plants.filter(p => !plants.includes(p)).map(p => ({
     p, top: p.y + p.scale * kind.tall * GROTTO_HEIGHT,
     radius: GROTTO_BUILD[site.style].cap * p.scale * kind.girth * 1.22,
   }))
 
-  function at(t: number, visitors: readonly WorldPerson[], size: number) {
+  function sample(index: number, seconds: number, visitors: readonly WorldPerson[], size: number) {
+    const result = pairPose[index], { position, cap } = result
+    const t = seconds + index * interval
     const clock = euclideanModulo(t + group.phase, group.cycle)
     const stop = clock < interval ? 0 : 1, elapsed = clock - interval * stop
     const step = creatureStep(group, 0, undefined, t, seat)
     let u = 0
     if (step) {
       const distance = legDistance(step.leg, step.into)
-      seatOnPath(step.leg.path, distance, seat)
-      u = distance / length
+      // Slow to a shared pause, then pass left hem to left hem. Both
+      // traverse the same leg, half a round apart, so nobody has to
+      // remember whether the other has arrived.
+      const offset = distance / length - .5
+      u = .5 + offset * smoothstep(Math.abs(offset), .035, .24)
+      seatOnPath(step.leg.path, length * u, seat)
     }
     const tending = smoothstep(elapsed, 0, 4) * (1 - smoothstep(elapsed, linger - 4, linger))
     const summit = lerp(caps[stop].y, caps[1 - stop].y, u)
+    const sign = stop ? -1 : 1
+    const cross = 1 - smoothstep(Math.abs(u - .5), .1, .5)
+    const greeting = 1 - smoothstep(Math.abs(u - .5), 0, .14)
     let back = .72 + .28 * sin(Math.PI * u)
     const x = seat.x - back * hx, z = seat.z - back * hz
-    let aside = 0, withdraw = 0, total = 0
+    let aside = 0, withdraw = 0, total = 0, attention = 0
     for (const v of visitors) {
       const dx = wrapDelta(x, v.x, size), dz = wrapDelta(z, v.z, size)
       const distance = hypot(dx, dz), gap = distance - (v.hull ?? v.radius ?? 1.5)
@@ -117,12 +128,19 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
       const side = lateral + 1.2 * (1 - smoothstep(hypot(lateral, front), 0, 2.8))
       aside += weight * MathUtils.clamp(1.6 * atan2(side, .8 + front), -arc, arc)
       withdraw += weight * smoothstep(front, 0, 2)
+      attention += weight * MathUtils.clamp(lateral / Math.max(1, distance), -1, 1)
       total += weight
     }
-    const yaw = atan2(hx, hz) + aside / Math.max(1, total)
+    const shift = aside / Math.max(1, total)
+    const heading = atan2(hx, hz)
+    const yaw = heading + shift * (1 - cross) + sign * cross * Math.PI / 2
     withdraw /= Math.max(1, total)
     back += .14 * withdraw
-    const px = seat.x - back * sin(yaw), pz = seat.z - back * cos(yaw)
+    // While passing, let the pair give way together. The separation
+    // follows the rolled edge at the widest point of the petal.
+    const lane = sign * .841 * cross
+    const px = seat.x - back * sin(heading + shift) - lane * hx
+    const pz = seat.z - back * cos(heading + shift) - lane * hz
     const wet = water(px, pz)
     let floor = Math.max(ground(px, pz), Number.isFinite(wet) ? wet : -Infinity) + REST_HEIGHT
     for (const { p, top, radius } of neighbours) {
@@ -136,9 +154,28 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     result.yaw = yaw
     result.tending = tending
     result.descent = elapsed
-    result.turn = Math.min(1.4, Math.max(0, elapsed - linger + 4))
-    result.look = (stop ? -1 : 1) * .45 * (1 - smoothstep(u, .3, 1))
-    return result
+    result.listen = smoothstep(elapsed, linger - 4, linger - 1) * (1 - smoothstep(elapsed, linger, linger + 2))
+    result.greeting = greeting
+    result.turn = 1.3
+    result.look = lerp(sign * .31 * result.listen, -.54, cross) + .36 * attention / Math.max(total, 1)
   }
-  return { site, plants, caps, group, at }
+
+  function pairAt(t: number, visitors: readonly WorldPerson[], size: number) {
+    sample(0, t, visitors, size)
+    sample(1, t, visitors, size)
+    const [first, second] = pairPose
+    // A sloping floor may lift one gardener. Match the higher rim.
+    const high = Math.max(first.position.y, second.position.y)
+    for (const pose of pairPose) {
+      const lift = (high - pose.position.y) * pose.greeting
+      pose.position.y += lift
+      pose.cap.y -= lift
+    }
+    return pairPose
+  }
+
+  function at(t: number, visitors: readonly WorldPerson[], size: number) {
+    return pairAt(t, visitors, size)[0]
+  }
+  return { site, plants, caps, group, at, pairAt, meeting: linger + legs[0].move / 2 }
 }
