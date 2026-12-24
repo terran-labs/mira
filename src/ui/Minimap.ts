@@ -192,8 +192,9 @@ const REDRAW_TURN = .05
 const TURN_REDRAW_MS = 50
 /**
  * How far (device pixels) the map may scroll under the player before both layers are redrawn.
- * A quarter pixel is below what an eye can follow, so the scroll is smooth at any speed and a
- * parked vehicle costs no redraw (#1005: the map had redrawn ten times a second whatever the speed).
+ * A quarter pixel is below what an eye can follow, so the scroll is smooth at any speed. This adds
+ * redraws while the player moves; the ten a second in update(), which keep other vehicles' marks
+ * and fading flares current, still run when parked (#1005: that timer had been the only clock).
  */
 const MOVE_REDRAW_PX = .25
 

@@ -1,8 +1,8 @@
 import { clampAudioHz } from './nyquist'
 import { splashVolume } from './params'
 export type GearCue = 'yoinkGrab' | 'yoinkFling' | 'yoinkGust' | 'bigRedCharge' | 'bigRedReady' | 'bigRedFizzle' | 'pesterLaunch' | 'pesterCatch' | 'thunderFire' | 'thunderBurst' | 'thunderCrackle'
-export type Cue = 'capture'|'contested'|'lost'|'win'|'tick'|'tag'|'join'|'leave'|'click'|'deploy'|'retract'|'lava'|'splash'|'emerge'|'bungeeLaunch'|'bungeeAttach'|'bungeeRelease'|'portalPlace'|'portalTransit'|'beam'|'tagged'|'materialize'|GearCue
-const notes:Record<Exclude<Cue,'beam'|'tagged'|'materialize'|'emerge'|'splash'|GearCue>,readonly number[]>={capture:[330,440,660],contested:[220,233,220],lost:[330,220],win:[262,330,392,523],tick:[660],tag:[520,260,780],join:[392,523],leave:[392,294],click:[880],deploy:[110,440],retract:[440,110],lava:[150,64,58,205],bungeeLaunch:[196,392,587],bungeeAttach:[147,98,196],bungeeRelease:[392,294,147],portalPlace:[294,440,659],portalTransit:[220,587,880,440]}
+export type Cue = 'capture'|'contested'|'lost'|'win'|'tick'|'tag'|'join'|'leave'|'click'|'deploy'|'retract'|'lava'|'splash'|'emerge'|'bungeeLaunch'|'bungeeAttach'|'bungeeRelease'|'portalPlace'|'portalTransit'|'beam'|'tagged'|'materialize'|'horn'|'hooves'|'loon'|GearCue
+const notes:Record<Exclude<Cue,'beam'|'tagged'|'materialize'|'emerge'|'splash'|'horn'|'hooves'|'loon'|GearCue>,readonly number[]>={capture:[330,440,660],contested:[220,233,220],lost:[330,220],win:[262,330,392,523],tick:[660],tag:[520,260,780],join:[392,523],leave:[392,294],click:[880],deploy:[110,440],retract:[440,110],lava:[150,64,58,205],bungeeLaunch:[196,392,587],bungeeAttach:[147,98,196],bungeeRelease:[392,294,147],portalPlace:[294,440,659],portalTransit:[220,587,880,440]}
 const TAGGED_FREQS = [587, 880, 1175] as const
 const HUM_DETUNES = [-9, 9] as const
 const CHIME_NOTES: readonly (readonly [number, number])[] = [[784, .09], [1176, .05]]
@@ -27,6 +27,10 @@ export interface CueOptions {
    * the spawn hold and the crackle and rise stretch to fill it (0.4 to 8 s).
    */
   seconds?: number
+  /** Horn only: the pitch of its lower note in Hz, the root of the chord the music is on. */
+  hz?: number
+  /** Horn only: its upper note over its lower, HORN_MAJOR or HORN_MINOR to match the chord. */
+  ratio?: number
 }
 /** A bounded one-shot graph. The returned cleanup also supports immediate shutdown. */
 export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise:AudioBuffer,onEnd:()=>void=()=>{},options:CueOptions={}):()=>void {
@@ -34,6 +38,9 @@ export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise
   if(cue==='beam'||cue==='tagged'||cue==='materialize')return voiced(context,output,cue,noise,onEnd,options)
   if(cue==='emerge')return emerge(context,output,noise,onEnd,options)
   if(cue==='splash')return splash(context,output,noise,onEnd,options)
+  if(cue==='horn')return horn(context,output,onEnd,options)
+  if(cue==='hooves')return hooves(context,output,noise,onEnd,options)
+  if(cue==='loon')return loon(context,output,noise,onEnd,options)
   const now=context.currentTime,sequence=notes[cue],step=cue==='win'?.18:cue==='lava'?.16:cue==='click'?.025:cue==='tick'?.045:.09
   const nodes:AudioNode[]=[],sources:AudioScheduledSourceNode[]=[]
   const gain=context.createGain();gain.gain.value=0;gain.connect(output);nodes.push(gain)
@@ -48,6 +55,145 @@ export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise
   let ended=false
   const clean=()=>{if(ended)return;ended=true;disconnectNodes(nodes);onEnd()}
   o.onended=clean
+  return ()=>{stopSources(sources);clean()}
+}
+
+/** The horn's pitch with no music playing: G above middle C. */
+export const HORN_HZ = 392
+/** The horn lasts this long, in seconds. */
+export const HORN_SECONDS = .25
+/** The horn's upper note over its lower: a major third, or a minor one on a minor chord. */
+export const HORN_MAJOR = 1.25, HORN_MINOR = 1.2
+/**
+ * The horn (#847): a compact two-tone horn, both notes at once, the given pitch and the third
+ * above it. Pitched from the chord the music is on and given that chord's own third, it lands
+ * in key. The first version played the two notes in turn; by ear (23 December 2026) that read
+ * as a reward jingle and nagged by the twentieth press, and a fifth sounded hollow. Two saws
+ * through a lowpass that opens and closes once; a highpass keeps it out of the motor's range.
+ */
+function horn(context:BaseAudioContext,output:AudioNode,onEnd:()=>void,options:CueOptions):()=>void {
+  const now=context.currentTime,nodes:AudioNode[]=[],sources:AudioScheduledSourceNode[]=[]
+  const root=clampAudioHz(context,Number.isFinite(options.hz)&&options.hz!>0?options.hz!:HORN_HZ,1)
+  const ratio=Number.isFinite(options.ratio)&&options.ratio!>1&&options.ratio!<2?options.ratio!:HORN_MAJOR
+  const level=safeLevel(options.level),end=now+HORN_SECONDS
+  const gain=context.createGain(),tone=context.createBiquadFilter(),body=context.createBiquadFilter()
+  body.type='highpass';body.frequency.value=210;body.Q.value=0
+  tone.type='lowpass';tone.Q.value=-1
+  tone.frequency.setValueAtTime(820,now);tone.frequency.exponentialRampToValueAtTime(1480,now+.025);tone.frequency.exponentialRampToValueAtTime(1190,now+.115);tone.frequency.exponentialRampToValueAtTime(680,now+.225)
+  gain.gain.setValueAtTime(0,now);gain.gain.linearRampToValueAtTime(.091*level+1e-4,now+.012);gain.gain.linearRampToValueAtTime(.078*level+1e-4,now+.04)
+  gain.gain.linearRampToValueAtTime(.071*level+1e-4,now+.148);gain.gain.linearRampToValueAtTime(.048*level+1e-4,now+.172);gain.gain.exponentialRampToValueAtTime(.0001,now+.242)
+  tone.connect(body).connect(gain).connect(output);nodes.push(tone,body,gain)
+  let last:OscillatorNode|undefined
+  for(const [pitch,weight] of [[root,1],[clampAudioHz(context,root*ratio,1),.69]] as const) {
+    const o=context.createOscillator(),g=context.createGain();o.type='sawtooth';g.gain.value=weight
+    // A horn's pitch sags a little as it starts and as it lets go.
+    o.frequency.setValueAtTime(pitch*.975,now);o.frequency.exponentialRampToValueAtTime(pitch,now+.018);o.frequency.exponentialRampToValueAtTime(pitch*.998,now+.142);o.frequency.exponentialRampToValueAtTime(pitch*.981,now+.21)
+    o.connect(g).connect(tone);o.start(now);o.stop(end+.02);nodes.push(o,g);sources.push(o);last=o
+  }
+  let ended=false
+  const clean=()=>{if(ended)return;ended=true;disconnectNodes(nodes);onEnd()}
+  last!.onended=clean
+  return ()=>{stopSources(sources);clean()}
+}
+
+/** When each of a deer's steps lands, in seconds: a walk, uneven as a walk is. */
+export const HOOF_STEPS = [0, .226, .554, .743, 1.085] as const
+const HOOF_WEIGHTS = [.82, .52, .94, .6, .7] as const
+/** Seconds from a hoof touching to its weight settling: the second, softer part of each step. */
+const HOOF_SETTLE = [.031, .012, .022, .039, .017] as const
+const HOOF_SOIL_HZ = [265, 330, 263, 300, 295] as const
+/** Each group starts this much further into the noise, so no two are the same grain. */
+let hoofGroup = 0
+/** One soft contact on a gain: up to `peak` in `attack` seconds from `at`, then away with time constant `decay`. */
+function touch(gain:AudioParam,at:number,peak:number,attack:number,decay:number):void {
+  gain.setValueAtTime(0,at);gain.linearRampToValueAtTime(peak,at+attack);gain.setTargetAtTime(0,at+attack,decay)
+}
+/**
+ * A deer steps off at a walk (#849): five light footfalls on soil. Each is a soft thud of the
+ * ground, a little grit as the hoof lands and again as the weight settles, and a faint knock.
+ * The first version was five even thuds through one filter and sounded like a small drum
+ * (by ear, 23 December 2026); it also vanished on a phone, which the grit now carries.
+ */
+function hooves(context:BaseAudioContext,output:AudioNode,noise:AudioBuffer,onEnd:()=>void,options:CueOptions):()=>void {
+  const now=context.currentTime,nodes:AudioNode[]=[],sources:AudioScheduledSourceNode[]=[]
+  const level=safeLevel(options.level),end=now+HOOF_STEPS[HOOF_STEPS.length-1]+.185
+  const keep=<T extends AudioNode>(node:T):T=>{nodes.push(node);return node}
+  const out=keep(context.createGain());out.gain.value=level;out.connect(output)
+  // Each step's own weight, closed again before the next so a tail never smears two steps together.
+  const step=keep(context.createGain());step.gain.value=0;step.connect(out)
+  const n=keep(context.createBufferSource());n.buffer=noise;n.loop=true;sources.push(n)
+  const soil=keep(context.createBiquadFilter());soil.type='bandpass';soil.Q.value=.76;soil.frequency.value=HOOF_SOIL_HZ[0]
+  const grit=keep(context.createBiquadFilter());grit.type='bandpass';grit.Q.value=.72;grit.frequency.value=clampAudioHz(context,1470,1)
+  const gritTop=keep(context.createBiquadFilter());gritTop.type='highpass';gritTop.Q.value=-3;gritTop.frequency.value=880
+  n.connect(soil);n.connect(grit).connect(gritTop)
+  const tap=(from:AudioNode)=>{const g=keep(context.createGain());g.gain.value=0;from.connect(g).connect(step);return g.gain}
+  const soilLand=tap(soil),soilSettle=tap(soil),gritLand=tap(gritTop),gritSettle=tap(gritTop)
+  const knock=keep(context.createOscillator());knock.type='sine';knock.frequency.value=108;sources.push(knock)
+  const knockLand=tap(knock)
+  for(let i=0;i<HOOF_STEPS.length;i++) {
+    const t=now+HOOF_STEPS[i],settle=t+HOOF_SETTLE[i]
+    step.gain.setValueAtTime(HOOF_WEIGHTS[i],t);step.gain.setValueAtTime(HOOF_WEIGHTS[i],t+.141);step.gain.linearRampToValueAtTime(0,t+.165)
+    soil.frequency.setValueAtTime(HOOF_SOIL_HZ[i],t)
+    touch(soilLand,t,.34,.007,.021);touch(soilSettle,settle,.108,.012,.03)
+    touch(gritLand,t,.16,.003,.009);touch(gritSettle,settle,.21,.004,.012)
+    touch(gritLand,settle+.016,.17,.008,.027);touch(gritSettle,settle+.046,.07,.004,.012)
+    touch(knockLand,t,.046,.005,.009)
+  }
+  const offset=(hoofGroup++*.277)%Math.max(.3,noise.duration-.01)
+  n.start(now,offset);n.stop(end);knock.start(now);knock.stop(end)
+  let ended=false
+  const clean=()=>{if(ended)return;ended=true;disconnectNodes(nodes);onEnd()}
+  knock.onended=clean
+  return ()=>{stopSources(sources);clean()}
+}
+
+/** The loon's wail lasts this long, in seconds. */
+export const LOON_SECONDS = 2.32
+/** The wail's pitch, as seconds and Hz: a low start, a catch and a break up to the held note, an uneven fall. */
+const LOON_PITCH = [0,525, .066,572, .19,592, .32,601, .37,619, .441,698, .475,819, .52,852, .606,840, .79,844, 1.03,836, 1.24,840, 1.52,833, 1.73,828, 1.88,818, 2.1,760, 2.27,691] as const
+const LOON_GAIN = [0,0, .075,.087, .23,.153, .34,.129, .413,.087, .522,.255, .64,.321, .84,.295, 1.07,.263, 1.29,.268, 1.56,.21, 1.74,.139, 1.9,.052, 2.08,.012, 2.26,0] as const
+const LOON_SECOND = [0,.12, .34,.08, .46,.15, .65,.048, 1.67,.034, 2.22,.02] as const
+/** Successive calls differ a little in pitch and pace, as a bird's do. */
+const LOON_TUNE = [1, .978, 1.013, .991] as const, LOON_PACE = [1, 1.032, .983, 1.015] as const
+/**
+ * And in how long the held note lasts: everything after LOON_BREAK is this much as long. With
+ * only pitch and pace varied, four calls in a row held the same clean note for the same second
+ * (by ear, 23 December 2026).
+ */
+const LOON_HOLD = [1, .75, 1, .88] as const, LOON_BREAK = .65
+let loonCall = 0
+/**
+ * A loon's wail across the lake (#849): a low note that catches, breaks upward, holds and
+ * falls away unevenly, with a breath of air in it. The first version slid evenly up a fifth
+ * and held dead steady, which read as a theremin (by ear, 23 December 2026). It is meant to
+ * be heard from far off, so it is loud at the bird and the distance does the rest.
+ */
+function loon(context:BaseAudioContext,output:AudioNode,noise:AudioBuffer,onEnd:()=>void,options:CueOptions):()=>void {
+  const now=context.currentTime,nodes:AudioNode[]=[],sources:AudioScheduledSourceNode[]=[]
+  const call=loonCall++%4,tune=LOON_TUNE[call],pace=1/LOON_PACE[call],hold=LOON_HOLD[call]
+  /** A moment of the written call, as seconds from the start of this one. */
+  const at=(t:number):number=>(t<=LOON_BREAK?t:LOON_BREAK+(t-LOON_BREAK)*hold)*pace
+  const level=safeLevel(options.level),end=now+at(LOON_SECONDS)
+  const keep=<T extends AudioNode>(node:T):T=>{nodes.push(node);return node}
+  const out=keep(context.createGain());out.gain.value=0;out.connect(output)
+  out.gain.setValueAtTime(0,now)
+  for(let i=2;i<LOON_GAIN.length;i+=2)out.gain.linearRampToValueAtTime(LOON_GAIN[i+1]*level,now+at(LOON_GAIN[i]))
+  let last:OscillatorNode|undefined
+  for(const harmonic of [1,2]) {
+    const o=keep(context.createOscillator()),g=keep(context.createGain());o.type='sine'
+    const hz=(f:number)=>clampAudioHz(context,f*tune*harmonic,1)
+    o.frequency.setValueAtTime(hz(LOON_PITCH[1]),now)
+    for(let i=2;i<LOON_PITCH.length;i+=2)o.frequency.exponentialRampToValueAtTime(hz(LOON_PITCH[i+1]),now+at(LOON_PITCH[i]))
+    if(harmonic===1)g.gain.value=1
+    else {g.gain.setValueAtTime(LOON_SECOND[1],now);for(let i=2;i<LOON_SECOND.length;i+=2)g.gain.linearRampToValueAtTime(LOON_SECOND[i+1],now+at(LOON_SECOND[i]))}
+    o.connect(g).connect(out);o.start(now);o.stop(end+.02);sources.push(o);last=o
+  }
+  const air=keep(context.createBufferSource()),band=keep(context.createBiquadFilter()),breath=keep(context.createGain())
+  air.buffer=noise;air.loop=true;band.type='bandpass';band.frequency.value=clampAudioHz(context,905*tune,1);band.Q.value=3;breath.gain.value=.146
+  air.connect(band).connect(breath).connect(out);air.start(now,(call*.213)%Math.max(.3,noise.duration-.01));air.stop(end+.02);sources.push(air)
+  let ended=false
+  const clean=()=>{if(ended)return;ended=true;disconnectNodes(nodes);onEnd()}
+  last!.onended=clean
   return ()=>{stopSources(sources);clean()}
 }
 
