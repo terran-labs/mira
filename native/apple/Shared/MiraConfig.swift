@@ -21,6 +21,29 @@ enum MiraConfig {
         return url
     }()
 
+    /// The page an incoming link should open, or nil when the link is not for this app.
+    ///
+    /// Two kinds arrive: an invitation on the web (https://mira.cc/?room=...), which iOS hands
+    /// over once the site vouches for the app (Associated Domains), and the app's own scheme
+    /// (mira://?room=...), which needs nothing from the site. Either way only the query is
+    /// taken, and it is put on this app's own start page: the production app never opens the
+    /// beta site, and no link can send the web view anywhere else.
+    static func page(for link: URL) -> URL? {
+        guard let parts = URLComponents(url: link, resolvingAgainstBaseURL: false),
+              let scheme = parts.scheme?.lowercased() else { return nil }
+        if scheme == "https" {
+            guard parts.host?.lowercased() == startURL.host, ["", "/"].contains(parts.path) else { return nil }
+        } else if scheme != urlScheme {
+            return nil
+        }
+        var page = URLComponents(url: startURL, resolvingAgainstBaseURL: false)
+        page?.percentEncodedQuery = parts.percentEncodedQuery
+        return page?.url
+    }
+
+    /// "mira" for Mira, "mirabeta" for Mira Beta, so both can be installed side by side.
+    static let urlScheme = (Bundle.main.object(forInfoDictionaryKey: "MiraURLScheme") as? String ?? "mira").lowercased()
+
     static var displayName: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Mira"
     }

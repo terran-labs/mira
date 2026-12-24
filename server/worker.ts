@@ -115,6 +115,12 @@ interface Env {
   /** Comma-separated names only the creator may take (server/creator.ts); empty is fine. */
   CREATOR_RESERVED_NAMES?: string
   /**
+   * The Apple Developer Team ID (ten characters; an identifier, not a secret). Set, the site
+   * vouches for Mira's Apple apps so an invitation opens the app (appleAppSites); unset, it
+   * says nothing and links open in the browser as before.
+   */
+  APPLE_TEAM_ID?: string
+  /**
    * Public room overflow, deploy-time master switch (wrangler.toml [vars]). Anything but
    * "runtime" means the assignment code never runs: every public arrival goes to its base room
    * and the registry is not asked. With "runtime", the registry's runtime flag decides
@@ -215,6 +221,23 @@ function rejectOpenRedirect(res: Response, origin: string): Response {
   return res
 }
 
+/**
+ * Invitations that open the app (#299). iOS asks a site which apps may open its links, at this
+ * fixed address, and only then hands a tapped https://mira.cc/?room=... to Mira's app (the
+ * entitlement in native/apple/MiraPhone.entitlements names the site; this names the app).
+ * Each host vouches for its own app, as each app opens only its own host: mira.cc for
+ * cc.mira.app, a beta host for cc.mira.beta. Only the root page is claimed, with any query (a
+ * room, a planet, a world, a pinned version), so policy pages and files stay in the browser.
+ * Apple fetches it through its own CDN, without redirects, and wants JSON.
+ */
+const APPLE_APP_SITES = '/.well-known/apple-app-site-association'
+function appleAppSites(team: string | undefined, beta: boolean): Response {
+  if (!team || !/^[A-Z0-9]{10}$/.test(team)) return withSecurityHeaders(new Response(null, { status: 404 }))
+  const app = `${team}.${beta ? 'cc.mira.beta' : 'cc.mira.app'}`
+  const body = { applinks: { details: [{ appIDs: [app], components: [{ '/': '/', comment: 'The game and its invitations' }] }] } }
+  return withSecurityHeaders(new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600' } }))
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url)
@@ -227,6 +250,7 @@ export default {
     // Production hosts get exactly what route() answers. Beta hosts (shared/channel.ts) are never
     // indexed and share themselves, not production (forBeta).
     const beta = channelOf(url.hostname) === 'beta'
+    if (url.pathname === APPLE_APP_SITES) return appleAppSites(env.APPLE_TEAM_ID, beta)
     if (url.pathname === '/robots.txt') {
       const rules = beta ? 'Disallow: /' : 'Allow: /\nSitemap: https://mira.cc/sitemap.xml'
       return withSecurityHeaders(new Response(`User-agent: *\n${rules}\n`, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' } }))

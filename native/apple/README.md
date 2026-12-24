@@ -4,6 +4,20 @@ Open `Mira.xcodeproj` in Xcode and select a scheme and destination. Mira (`cc.mi
 
 On Vision Pro the app opens in a standard spatial window with a requested size of 1440 × 900 points. The system controls presentation and refresh. Curvature and sustained 90 Hz gameplay have not been verified on a headset.
 
+## What the app adds to the game
+
+The app loads the live game, so every release reaches it at once. What makes it an app is in `Shared/MiraHost.swift`, which implements `window.MiraNative`, the same contract the Android host speaks (`src/core/thermal.ts`, `src/ui/screenshot.ts`):
+
+- **Heat and power.** The device's thermal state and Low Power Mode reach the quality governor, which holds or lowers picture quality before the device throttles. Apple's states map to the game's scale as fair 1, serious 3, critical 4. The mapping was chosen by reasoning and has not been tuned on a phone.
+- **Screenshots** save to Photos with add-only access, copy to the pasteboard, and on the Mac save where the player chooses.
+- **One microphone prompt.** The system asks once; the app answers WebKit's second prompt for the game's own page only.
+- **Full screen on iPhone.** The home indicator hides, system edge gestures need a second swipe, and the screen stays awake during play.
+- **Recovery.** When iOS ends the page's process to reclaim memory, the app reloads once and the game resumes the saved pose.
+- **Invitations.** `mira://?room=...` (`mirabeta://` for the beta app) opens that room. A tapped `https://mira.cc/?room=...` does the same once the site vouches for the app: set the Worker variable `APPLE_TEAM_ID` to the Developer Program Team ID and the site serves `/.well-known/apple-app-site-association` (`server/worker.ts`). Without it, links open in the browser as before.
+- **Measuring.** The beta app can be inspected from Safari on a Mac (Develop menu) with the phone on USB. Production cannot.
+
+None of this has run on a physical iPhone yet. Store copy, privacy answers and review notes are drafted in `store/`.
+
 ## macOS disk images
 
 From the repository root, run `native/apple/scripts/build-macos-dmg.sh "Mira Beta"` or use `Mira` for production. The script writes the app and universal disk image to `native/apple/build/`. Set `APPLE_OUTPUT_DIR` to choose another directory. A local build uses ad hoc signing by default.

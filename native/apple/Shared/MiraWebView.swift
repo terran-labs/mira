@@ -12,16 +12,18 @@ typealias PlatformWebView = UIViewRepresentable
 struct MiraWebView: PlatformWebView {
     /// The scene is frontmost. On its return the host re-sends heat and power readings.
     var active = true
+    /// A page an invitation asked for (MiraConfig.page). Each new value is loaded once.
+    var link: URL?
     let onFailure: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onFailure: onFailure) }
 
     #if os(macOS)
     func makeNSView(context: Context) -> WKWebView { makeWebView(context.coordinator) }
-    func updateNSView(_ webView: WKWebView, context: Context) { context.coordinator.setActive(active) }
+    func updateNSView(_ webView: WKWebView, context: Context) { context.coordinator.update(webView, active: active, link: link) }
     #else
     func makeUIView(context: Context) -> WKWebView { makeWebView(context.coordinator) }
-    func updateUIView(_ webView: WKWebView, context: Context) { context.coordinator.setActive(active) }
+    func updateUIView(_ webView: WKWebView, context: Context) { context.coordinator.update(webView, active: active, link: link) }
     #endif
 
     private func makeWebView(_ coordinator: Coordinator) -> WKWebView {
@@ -59,7 +61,8 @@ struct MiraWebView: PlatformWebView {
         webView.scrollView.isScrollEnabled = false
         #endif
         webView.underPageBackgroundColor = background
-        webView.load(URLRequest(url: MiraConfig.startURL))
+        // A cold start from an invitation goes straight to its room, with no stop at the lobby.
+        coordinator.begin(webView, at: link ?? MiraConfig.startURL)
         return webView
     }
 
@@ -71,9 +74,21 @@ struct MiraWebView: PlatformWebView {
         private var lastTermination = Date.distantPast
         init(onFailure: @escaping () -> Void) { self.onFailure = onFailure }
 
-        func setActive(_ value: Bool) {
+        private var opened: URL?
+
+        func begin(_ webView: WKWebView, at url: URL) {
+            if url != MiraConfig.startURL { opened = url }
+            webView.load(URLRequest(url: url))
+        }
+
+        func update(_ webView: WKWebView, active value: Bool, link: URL?) {
             if value && !active { host.pushState() }
             active = value
+            // An invitation tapped while the app is open, or the one that launched it.
+            if let link, link != opened, link != webView.url {
+                opened = link
+                webView.load(URLRequest(url: link))
+            }
         }
 
         /// The player answers the system's microphone prompt once. Without this WebKit asks a

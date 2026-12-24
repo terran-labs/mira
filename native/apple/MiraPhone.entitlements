@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+    <!-- A mira.cc invitation opens the app once the site lists it in
+         /.well-known/apple-app-site-association (server/worker.ts). -->
+    <key>com.apple.developer.associated-domains</key>
+    <array><string>applinks:$(MIRA_HOST)</string></array>
+</dict></plist>
