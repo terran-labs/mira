@@ -154,6 +154,16 @@ describe('Rey sculpt', () => {
       }
       const center = rim.getCenter(new T.Vector3()), radius = rim.getSize(new T.Vector3()).multiplyScalar(.5)
       expect(radius.x * radius.y).toBeGreaterThan(0)
+      // The white and both lids once ended at exactly the same depth. Sample the
+      // actual boundary vertices on both eyes, where bright pinholes appeared.
+      const edge: number[] = []
+      for (let i = 0; i < p.count; i++) {
+        if (surfaceId.getX(i) !== white) continue
+        const u = (Math.abs(p.getX(i)) - center.x) / radius.x, v = (p.getY(i) - center.y) / radius.y
+        if (u * u + v * v >= 1 - 1e-5) edge.push(i)
+      }
+      for (const side of [-1, 1]) expect(edge.some(i => side * p.getX(i) > 0)).toBe(true)
+      const probe = new T.Raycaster(new T.Vector3(), new T.Vector3(0, 0, 1))
       for (const scale of [reyFaceDepth.def.min!, depth, reyFaceDepth.def.max!]) {
         params.set(reyFaceDepth.def.id, scale)
         sculpt.update()
@@ -168,6 +178,13 @@ describe('Rey sculpt', () => {
             slide = Math.max(slide, Math.abs(x - rest[i * 3]))
             lid = Math.max(lid, Math.abs(y - rest[i * 3 + 1]))
             furthest = Math.max(furthest, ((Math.abs(x) - center.x) / radius.x) ** 2 + ((y - center.y) / radius.y) ** 2)
+          }
+          if (g === 0) for (const i of edge) {
+            probe.ray.origin.set(p.getX(i), p.getY(i), -1)
+            const hit = probe.intersectObject(head, false)[0]
+            if (!hit || surfaceId.getX(hit.face!.a) !== skin || hit.point.z >= p.getZ(i) - 1e-6) {
+              throw new Error(`Uncovered sclera at vertex ${i}, blink ${b / 10}, face depth ${scale}`)
+            }
           }
           if ((b === 0 || b === 10) && g % 10 === 0) for (const side of [-1, 1]) {
             const ray = new T.Raycaster(new T.Vector3(side * center.x + radius.x * .05, center.y, -1), new T.Vector3(0, 0, 1))

@@ -174,22 +174,25 @@ export function headForms(add: AddForm, level: SculptLevel, offset: () => number
     const center = [side * .083, .264] as const
     const eyeBand = (rings: readonly (readonly [number, number, number])[]) =>
       frontPatch(center, rings, face, sides)
-    // Contiguous bands share the face curvature. A shallow roll of skin wraps the sclera.
-    const lid = eyeBand([[.050, .053, 0], [.047, .050, .007], [.042, .044, .004]])
+    // The moving lid starts under the roll of skin. Recess the white below both
+    // layers so no sample on the socket seam can show through during a blink.
+    const rimSides = eyes?.lidSides ?? sides
+    const lid = frontPatch(center, [[.050, .053, 0], [.047, .050, .007],
+      eyes ? [.040, .042, .005] : [.042, .044, .004]], face, rimSides)
     if (near) {
       const normals = lid.getAttribute('normal')
       const n = new T.Vector3()
       // Tip the upper inner lip away from overhead light while leaving the outline intact.
-      for (let i = 2 * sides; i < 3 * sides; i++) {
+      for (let i = 2 * rimSides; i < 3 * rimSides; i++) {
         n.fromBufferAttribute(normals, i)
-        n.y -= .28 * Math.max(0, Math.sin((i % sides) * 2 * Math.PI / sides))
+        n.y -= .28 * Math.max(0, Math.sin((i % rimSides) * 2 * Math.PI / rimSides))
         n.normalize()
         normals.setXYZ(i, n.x, n.y, n.z)
       }
     }
     add('skin', lid)
     if (eyes) add('skin', eyes.lids(center))
-    add('sclera', eyeBand([[.042, .044, .004], [.030, .035, .0055]]))
+    add('sclera', eyeBand([[.042, .044, eyes ? .0025 : .004], [.030, .035, .0055]]))
     add('irisRim', eyeBand([[.030, .035, .0055], [.027, .032, .006]]))
     const irisShade = (i: number): Surface =>
       i < sides || Math.sin((i % sides) * 2 * Math.PI / sides) > .70 ? 'irisRim' : 'iris'

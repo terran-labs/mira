@@ -12,24 +12,28 @@ type Eye = { start: number; iris: number; end: number }
 /** The near head is a rigid, packed draw. Animate only its two eye spans, using
  * the same curved surface as the rest of the face. No per-frame mesh rebuild. */
 export class ReyEyes {
+  // Only the lid and its seat need the finer arc. Keep the iris bands coarse.
+  readonly lidSides: number
   private readonly spans: Eye[] = []
   private neutral!: Float32Array
   private blink = -1
   private gaze = 0
   private depth = 1
 
-  constructor(private readonly face: Face, private readonly sides: number, private readonly offset: () => number) {}
+  constructor(private readonly face: Face, private readonly sides: number, private readonly offset: () => number) {
+    this.lidSides = sides * 2
+  }
 
   /** Opposite halves of each ring form the two lids. Sculpt the closed pose
    * first so even the disappearing fold has good normals when it reopens. */
   lids(center: readonly [number, number]): T.BufferGeometry {
     const rows = [0, .33, .66, .94, 1]
     const lift = [.004, .011, .013, .013, .010]
-    const g = frontPatch(center, rows.map((_, i) => [.042, .044, lift[i]] as const), this.face, this.sides)
+    const g = frontPatch(center, rows.map((_, i) => [.042, .044, lift[i]] as const), this.face, this.lidSides)
     const p = g.attributes.position
-    for (let i = this.sides; i < p.count; i++) {
-      const j = i % this.sides
-      const row = Math.floor(i / this.sides)
+    for (let i = this.lidSides; i < p.count; i++) {
+      const j = i % this.lidSides
+      const row = Math.floor(i / this.lidSides)
       const x = p.getX(j), y = p.getY(j)
       const height = (y - center[1]) / .044
       const seam = center[1] - .009 * height * height
@@ -58,9 +62,9 @@ export class ReyEyes {
     const rest = this.neutral
     for (const eye of this.spans) {
       if (blink !== this.blink || depth !== this.depth) {
-        for (let i = eye.start + this.sides; i < eye.iris - this.sides; i++) {
+        for (let i = eye.start + this.lidSides; i < eye.iris - this.sides; i++) {
           const k = (i - first) * 3
-          const edge = (eye.start - first + (i - eye.start) % this.sides) * 3
+          const edge = (eye.start - first + (i - eye.start) % this.lidSides) * 3
           const x = rest[k]
           const y = T.MathUtils.lerp(rest[edge + 1], rest[k + 1], blink)
           const lift = this.face(x, rest[k + 1]) - rest[k + 2]
