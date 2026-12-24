@@ -21,3 +21,15 @@ it('shares the sun-facing response across both tinted limbs and leaves Moon airl
   expect(galaxy).toMatch(/if \(airOf\.w > 0\.0\) \{[^}]+world \+= airOf\.rgb [^;]+airGlow\(facing, airOf\.w\);/)
   expect(lobbyLook('moon').airDepth).toBe(0)
 })
+
+// #1057: a night fill ramped on its own against the sun angle, and cut off just past the shadow
+// line, was brighter than the first sunlight there and drew a light ring along the line with a
+// dark ring beside it. The fill may fade only by the sun's own curve.
+it('fades the night fill by the sunlight curve, with no ramp of its own along the shadow line', () => {
+  const light = galaxy.match(/float facing = dot\(shadeN, light\)[\s\S]*?world \+= nightBase[^\n]*\n/)?.[0] ?? ''
+  expect(light).toMatch(/vec3 fill = [^;]*\* \(1\.0 - day\);/)
+  expect(light).toMatch(/world \+= nightBase \* \(0\.025 \+ 0\.15 \* nightLift\) \* fill;/)
+  // Sunlight is the only term in the block shaped by the sun angle.
+  const ramps = [...light.matchAll(/(?:smoothstep|hermite|invHermite)\([^)]*facing/g)]
+  expect(ramps).toEqual([])
+})
