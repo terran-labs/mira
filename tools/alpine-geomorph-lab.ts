@@ -174,6 +174,14 @@ for (const view of flags.filter(f => f.startsWith('--view='))) {
   await panorama(`${name}-seed${seed}-${tag}.png`, { x, y: Math.max(y, height(x, z) + 2.2), z }, dx, dz, pitch, 70)
 }
 const pad = data.layout.spawns[0]
+// What the player sees on arrival (#1009): four looks from the pad at a driver's eye height. A range
+// that only reads from the air is not one the player has.
+if (flags.includes('--pad')) {
+  console.log(`pad: ${pad.x.toFixed(1)},${pad.z.toFixed(1)} ground ${height(pad.x, pad.z).toFixed(1)}`)
+  for (const [name, dx, dz] of [['n', 0, -1], ['e', 1, 0], ['s', 0, 1], ['w', -1, 0]] as const) {
+    await panorama(`pad-${name}-seed${seed}-${tag}.png`, { x: pad.x, y: height(pad.x, pad.z) + 3, z: pad.z }, dx, dz, 0.1, 70)
+  }
+}
 
 // Shape measurements over mountain ground (above 120 m).
 let count = 0, steep35 = 0, steep50 = 0, crestCurv = 0, crestCells = 0, sumSlope = 0
