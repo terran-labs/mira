@@ -29,6 +29,7 @@ step tests 1200 npx vitest run \
   tests/world/arch-landmark.test.ts \
   tests/world/arch-crossing.test.ts \
   tests/world/arch-far-view.test.ts \
+  tests/world/arch-mesh.test.ts \
   tests/ui/minimap-symbolism-557.test.ts \
   tests/ui/minimap-persistence-729.test.ts \
   tests/ui/wording.test.ts \
