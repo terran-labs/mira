@@ -804,13 +804,30 @@ export function planReachWindow(
 
 /**
  * The span of `t` the boxes cover on the line `s`, as `[lo, hi]`; `lo > hi` when none reaches it (#840).
- * A point on that line outside the span is outside every box.
+ * A point on that line outside the span is outside every box. Given the cavern and the reach the
+ * boxes were made for, the bore's own box (the first) is replaced by the bore on that line exactly:
+ * its centreline there, give or take its half width and the reach, as planDistance measures it.
  */
-export function planReachSpan(boxes: readonly number[], s: number, out: [number, number]): [number, number] {
+export function planReachSpan(
+  boxes: readonly number[], s: number, out: [number, number], c?: CavernPlacement, reach = 0,
+): [number, number] {
   out[0] = Infinity
   out[1] = -Infinity
   if (!planReachFilter) { out[0] = -Infinity; out[1] = Infinity; return out }
-  for (let i = 0; i < boxes.length; i += 4) {
+  let first = 0
+  if (c) {
+    first = 4
+    const endS = tunnelEndS(c)
+    const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
+    const mid = centreline(c, sc), h = tunnelHalfAt(c, sc) + reach + PLAN_REACH_PAD
+    // Past the bore's end it is a disc round that end; a value that is not a number keeps everything.
+    if (!(Math.abs(s - sc) > h)) {
+      const lo = mid - h, hi = mid + h
+      out[0] = lo === lo ? lo : -Infinity
+      out[1] = hi === hi ? hi : Infinity
+    }
+  }
+  for (let i = first; i < boxes.length; i += 4) {
     if (s < boxes[i] || s > boxes[i + 2]) continue
     // A bound that is not a number widens the span to everything.
     const lo = boxes[i + 1], hi = boxes[i + 3]

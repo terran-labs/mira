@@ -83,18 +83,20 @@ describe('cave search reach boxes (#840)', () => {
 
   it('no point outside the boxes is within reach of the plan, on real and stretched caverns', () => {
     let skipped = 0, tested = 0
-    const span: [number, number] = [0, 0]
+    const span: [number, number] = [0, 0], row: [number, number] = [0, 0]
     for (const planet of WORLDS) for (const real of on.get(planet)!.caverns!) for (const c of [real, ...stretched(real)]) {
       for (const reach of [3, CAVERN_REACH]) {
         const boxes = planReachBoxes(c, reach)
         for (let s = -260; s <= 460; s += 3.1) {
           planReachSpan(boxes, s, span)
+          planReachSpan(boxes, s, row, c, reach)
           for (let t = -360; t <= 360; t += 3.3) {
             tested++
             const outside = outsidePlanReach(boxes, s, t)
-            // The per-row span must never rule out a point the boxes keep.
+            // The per-row span of the boxes must never rule out a point the boxes keep.
             if (!outside && (t < span[0] || t > span[1])) throw new Error(`span drops a kept point at s ${s}, t ${t} (${planet}, reach ${reach})`)
-            if (!outside) continue
+            // The span with the bore measured exactly rules out more, and must still be right.
+            if (!outside && !(t < row[0] || t > row[1])) continue
             skipped++
             const d = planDistance(c, s, t)
             if (!(d >= reach)) throw new Error(`skipped a point ${d.toFixed(3)} m from the plan at s ${s}, t ${t} (${planet}, reach ${reach})`)

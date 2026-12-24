@@ -620,7 +620,7 @@ export function extendCavernDescent(
             const near = planReachBoxes(c, 3)
             const span: [number, number] = [0, 0]
             for (let ls = originalEnd; ls <= endSOf(pocket) + pocket.pocketRadius + 4 && covered; ls += 2) {
-              planReachSpan(near, ls, span)
+              planReachSpan(near, ls, span, c, 3)
               if (span[0] > span[1]) continue
               for (let lt = original.bend - reachT; lt <= original.bend + reachT; lt += 2) {
                 if (lt < span[0] || lt > span[1]) continue
