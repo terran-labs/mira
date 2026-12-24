@@ -24,7 +24,9 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
   const lips = joint(head,'lips',tusk ? .749 : .779,-.123)
   const nose = joint(lips,'nose',.016)
   const vent = joint(head,'blowhole',.073,tusk ? .367 : .34)
-  const smile = (x: number) => -.42 + .31*smooth(x,1.47,1.77)
+  // Follow the changing depth of the cheek, lifting the corner under the eye.
+  const smile = (x: number) => -.42 + (tusk ? .135 : .057)*(1-smooth(x,1.33,1.505))
+    + .31*smooth(x,1.47,1.77)
   const coat: Paint = (p,top) => {
     const { x,y,z } = p
     const patch = Math.cos(11*x + 1.6*Math.sin(16*z))*Math.sin(15*y + 13*z)
@@ -82,7 +84,26 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
   }
   const glass = new Sculpt(ctx,eyes,'Whale eyes',true,fixed(root,eyes))
   for (const s of sides) glass.oval([0,0,s*(tusk ? .322 : .313)],[.034,.026,.018],0x192533,0,10)
-  glass.finish()
+  // The eye sits flush with the slope of each cheek. A soft outer ring and
+  // a low upper lid leave the polished centre to reflect the sky.
+  glass.finish(false,g=>{
+    const { position,normal,color } = g.attributes
+    for (let i=0;i<position.count;i++) {
+      const x = position.getX(i), y = position.getY(i), z = position.getZ(i)
+      const s = Math.sign(z), slope = tusk ? .10 : .22
+      const lid = smooth(Math.hypot(x/.034,y/.026),.67,1)
+      const shade = mix(slate,tusk ? blue : cream,.18 + .34*smooth(y,.001,.024))
+      const amount = .78*lid
+      color.setXYZ(i,
+        color.getX(i)*(1-amount) + shade.r*amount,
+        color.getY(i)*(1-amount) + shade.g*amount,
+        color.getZ(i)*(1-amount) + shade.b*amount)
+      position.setZ(i,z + s*(-.21*x + slope*y))
+      const nz = normal.getZ(i)*s
+      normal.setXY(i,normal.getX(i)+.21*nz,normal.getY(i)-slope*nz)
+    }
+    g.normalizeNormals()
+  })
   const ring = new Sculpt(ctx,lips,'Bubble lips',false,fixed(root,lips))
   ring.oval([0,0,0],[.018,.052,.069],rim,0,9)
   ring.oval([.009,0,0],[.012,.037,.05],mouth,0,8)

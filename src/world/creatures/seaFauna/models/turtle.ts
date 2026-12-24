@@ -109,7 +109,7 @@ function turtleDetail(material: Coat['palette']['fur']) {
     })
     return result
   })()
-  material.colorNode = materialColor.mul(vec4(detail.rgb,1))
+  material.colorNode = materialColor.rgb.mul(detail.rgb)
   // Surface gradient of the low scute lip, in metres. Only its slopes
   // need the cross products. This keeps highlights tied to the real light.
   material.normalNode = Fn(()=>{

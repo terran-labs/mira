@@ -292,7 +292,9 @@ export function narwhalAt(pod: NarwhalPod, m: number, plan: LeadPlan, world: Ice
   const member = pod.members[m]
   const u = wrap(t + pod.offset, pod.period)
   const L = pod.length
-  pose.headYaw = 0; pose.headPitch = 0; pose.headRoll = 0; pose.blink = 0
+  pose.headYaw = 0; pose.headPitch = 0; pose.headRoll = 0
+  const blink = wrap(t + member.breathPhase, member.breathEvery * .47)
+  pose.blink = ease(blink / .12) * ease((.38 - blink) / .22)
   pose.bend = 0; pose.arch = 0; pose.flipperL = 0.2; pose.flipperR = 0.2; pose.melon = 0; pose.purse = 0; pose.blowhole = 0
   body.roll = 0
   // Loop distance: out to the far end, a rest there, then on round the loop and home.
@@ -327,7 +329,7 @@ export function narwhalAt(pod: NarwhalPod, m: number, plan: LeadPlan, world: Ice
     const k = Math.sin(clamp01(b / 7) * Math.PI)
     y = pod.sea - cruise + (cruise - 0.6) * k
     pitch = k * BREATH_PITCH * (1 - 2 * ease((b - 3.5) / 2.5))
-    pose.blowhole = b > 2.5 && b < 4.5 ? 1 : 0
+    pose.blowhole = ease((b - 2.42) / .16) * ease((4.58 - b) / .16)
     pose.arch = 0.25 * k
     if (k > 0.3 && resting === 0) body.act = 'breathe'
   }
