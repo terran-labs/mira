@@ -155,16 +155,17 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
   const torso = joint(trunk, 'Goat torso', 0, -hipHeight)
   const body = new Sculpt(ctx, torso, 'Mountain goat')
   // The barrel closes to a point behind, so its dark underside would gather there as a stain on the rump.
-  const barrel: Paint = (p, h, f, t) => coatPaint(p, h + Math.max(0, .15 - h) * (1 - smooth(t, .2, .42)), f, t)
+  // Barrel and skirt turn pale together toward the tail, or the one would end in a line on the other.
+  const under = (p: THREE.Vector3, h: number) => coatPaint(p, h + Math.max(0, .15 - h) * (1 - smooth(p.x, -.45, -.18)), 0, 0)
   body.loft([[-.535, .752, 0, .05, .055], [-.475, .748, 0, .176, .155], [-.35, .738, 0, .238, .198],
     [-.19, .728, 0, .247, .206], [-.02, .73, 0, .259, .21], [.14, .745 + hump * .4, 0, .281 + hump * .6, .212],
     [.262, .77 + hump * .5, 0, .294 + hump * .7, .198], [.372, .775 + hump * .3, 0, .25 + hump * .4, .165],
     [.455, .772, 0, .158, .116], [.482, .765, 0, .055, .06]],
-  barrel, { rings: 24, steps: 3, coat: shag })
+  under, { rings: 24, steps: 3, coat: shag })
   // The skirt: wool that hangs below the barrel and hides where the legs begin.
   // Its widest part is inside the barrel, or it would stand out as a ledge and catch the sky.
   body.loft([[-.42, .62, 0, .012, .04], [-.27, .555, 0, .1, .115], [0, .545, 0, .11, .125], [.22, .55, 0, .11, .115],
-    [.35, .6, 0, .06, .08], [.42, .67, 0, .012, .03]], p => coatPaint(p, -.75, 0, 0), { rings: 13, steps: 2, coat: shag * 1.25 })
+    [.35, .6, 0, .06, .08], [.42, .67, 0, .012, .03]], p => under(p, -.75), { rings: 13, steps: 2, coat: shag * 1.25 })
   body.finish(true)
   const tail = joint(torso, 'Tail', -.5, .845)
   const flag = new Sculpt(ctx, tail, 'Stub tail')
