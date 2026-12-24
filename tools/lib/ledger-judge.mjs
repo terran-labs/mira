@@ -36,6 +36,9 @@ export function age(ms) {
 }
 
 const rowsOf = (b) => `${b.push + b.backup} row${b.push + b.backup > 1 ? 's' : ''}`
+/** What a row for work on this disk goes by. A stash entry's number changes with the next one, so a commit that only a stash or a tag holds goes by itself. */
+export const diskKey = (w) => `disk:${w.ref ? w.head : w.path}`
+
 /** What was on one disk only before the rule started, and until when it does not count. */
 export const backlogText = (b) => `Not counted until ${when(b.until)}: ${rowsOf(b)} on one disk only from before the start. With commits, waiting for a push or a decision to drop them: ${b.push}. Files only, waiting for the backup: ${b.backup}.`
 
@@ -235,7 +238,7 @@ export function judge(record, overrides = {}) {
     // Copied to Nexus is not decided: a bundle of commits, or old work that was only copied, stays on the list.
     const safe = !w.skipped?.length && (w.backedUp || (w.bundled && (w.copied || !(w.files || w.untracked))))
     const level = w.old ? 'older' : w.backedUp ? (w.skipped?.length ? 'watch' : 'done') : (at && now - at < options.freshMs) || !(w.unpushed || w.files) ? 'watch' : 'red'
-    add({ key: `disk:${w.path}`, backlog: level === 'red' ? before(`disk:${w.path}`, w, at) : null, issue: w.issue, title: w.title ?? '', branch: w.branch, tip: w.head?.slice(0, 9) ?? null, at, path: w.path, who: known ? ownersOf({ issue: w.issue, path: w.path }, threads, options).map(describe) : [], level, since: at,
+    add({ key: diskKey(w), backlog: level === 'red' ? before(diskKey(w), w, at) : null, issue: w.issue, title: w.title ?? '', branch: w.branch, tip: w.head?.slice(0, 9) ?? null, at, path: w.path, who: known ? ownersOf({ issue: w.issue, path: w.path }, threads, options).map(describe) : [], level, since: at,
       notes: [w.bundleHeld && `Its commits are in no bundle, so they are on this disk only until somebody looks: ${w.bundleHeld}.`, w.skipped?.length && `Never copied, and nothing else will save them: ${w.skipped.slice(0, 12).join(', ')}${w.skipped.length > 12 ? ` and ${w.skipped.length - 12} more` : ''}.`,
         // Git was told these are not work, so they hold no row open. They are named, because nobody else will.
         w.ignored?.all > 0 && `Ignored by git, so not copied: ${w.ignored.some.join(', ')}${w.ignored.all > w.ignored.some.length ? ` and ${w.ignored.all - w.ignored.some.length} more` : ''}.`].filter(Boolean),

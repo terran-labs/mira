@@ -26,7 +26,7 @@ test('a turn reads the worktrees only on a quiet Mac, waits an hour after any at
     const works = 'case "$*" in *--no-walk*) walk=" --no-walk" ;; *) walk= ;; esac; echo "node $(basename "$1")$walk $([ "$(ps -o nice= -p $$)" -ge 19 ] && echo low || echo HIGH)" >> "$FAKE_LOG"'
     fake('node', works)
     fake('launchctl', 'echo "launchctl $1" >> "$FAKE_LOG"; [ "$1" != print ]')
-    const env = { ...process.env, HOME: home, PATH: bin + delimiter + process.env.PATH, FAKE_LOG: log, FAKE_LOAD_FILE: join(dir, 'load'), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' }
+    const env = { ...process.env, HOME: home, PATH: bin + delimiter + process.env.PATH, FAKE_LOG: log, FAKE_LOAD_FILE: join(dir, 'load'), MIRA_HEAVY_ROOT: dir, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' }
     const git = (...args) => execFileSync('git', args, { cwd: repo, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
     git('init', '-q', '-b', 'main'); git('add', 'tools'); git('commit', '-qm', 'tools')
     const job = (args, more = {}) => spawnSync('sh', [join(repo, 'tools/ledger-job.sh'), ...args], { cwd: repo, env: { ...env, ...more }, encoding: 'utf8' })
@@ -40,6 +40,11 @@ test('a turn reads the worktrees only on a quiet Mac, waits an hour after any at
     assert.deepEqual(calls(), [])
     // A lock left by a crash, its number since given to some other process, holds nothing up.
     writeFileSync(join(out, 'job.pid'), `${process.pid}\n`)
+    // A turn would keep a release waiting at its gate, so none starts. A release that is gone, or a file it left hours ago, holds nothing.
+    const hold = join(dir, 'hold'), gate = (pid) => writeFileSync(hold, `${pid}\ngate\n`)
+    gate(process.pid); assert.match(job(['run'], { FAKE_LOAD: '12.5' }).stdout, /WAITS: a release holds this Mac\n$/)
+    assert.deepEqual([calls(), existsSync(join(out, 'page.tried'))], [[], false])
+    utimesSync(hold, Date.now() / 1000 - 4 * 3600, Date.now() / 1000 - 4 * 3600)
     // On a busy Mac the page is still rebuilt, without reading the worktrees.
     assert.match(job(['run'], { FAKE_LOAD: '12.5' }).stdout, /START load 12.5[\s\S]*END rc=0/)
     assert.deepEqual(calls(), [collect, ledger])
@@ -58,6 +63,11 @@ test('a turn reads the worktrees only on a quiet Mac, waits an hour after any at
     assert.match(job(['run']).stdout, /START load 3[\s\S]*worktrees not read: load 40\n.*END rc=0, the page is not due\n$/)
     assert.equal(calls().length, 6)
     fake('sysctl', 'echo "{ ${FAKE_LOAD:-3.0} 1.0 1.0 }"')
+    // A release that begins during a turn: the step that runs ends, the next does not start, and the page is due again.
+    old('page.tried'); utimesSync(join(out, 'worktrees.tried'), new Date(), new Date()); fake('node', `${works}\nprintf '${process.pid}\\ngate\\n' > ${hold}`)
+    assert.match(job(['run']).stdout, /WAITS: a release holds this Mac\n$/)
+    assert.deepEqual([calls().slice(6), existsSync(join(out, 'page.tried')), existsSync(join(out, 'job.pid'))], [[collect], false, false])
+    rmSync(hold); writeFileSync(join(out, 'page.tried'), '')
 
     // Bug: a step that hangs was ended, and the git and gh it had started went on. And a failed turn came back every ten minutes.
     old('page.tried'); utimesSync(join(out, 'worktrees.tried'), new Date(), new Date()); fake('node', `sleep 30 & echo $! > ${grandchild}; wait`)

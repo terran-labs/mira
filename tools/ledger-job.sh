@@ -12,9 +12,11 @@
 # disk priority. The page is rebuilt once an hour whatever the load: 36 seconds of processor time on
 # 24 December 2026, spread over six minutes at a load of 40. Reading the worktrees costs more than all
 # the rest together, so that waits for a one minute load of 12 or less (the coordinator, the same day). A
-# turn with both, not the first one in a new folder: 105 seconds of processor time in 115, one core's worth,
-# with 450 git processes, at most four at once.
-# A turn looks for that every ten minutes, and the page says how old the last reading is, in red past six
+# turn with both, not the first one in a new folder: 137 seconds of processor time in 189, less than one core's
+# worth, with 500 git processes, at most four at once.
+# While a release holds this Mac or waits at its gate, no turn and no further step of one starts: a gate counts
+# two minutes of a low load, and a turn would keep it waiting. The next look is ten minutes later.
+# A turn looks for a quiet moment every ten minutes, and the page says how old the last reading is, in red past six
 # hours. Two turns never run at once: a lock file holds the process id. A turn that fails is not tried
 # again for an hour, and a step that takes over fifteen minutes is ended with everything it started.
 #
@@ -28,7 +30,7 @@
 # launchd runs a copy of the tools as they were at <commit>, kept beside the page: a branch changing
 # here never changes what this Mac runs by itself. Install again to move to a newer commit.
 #
-# For tests: MIRA_LEDGER_DIR, MIRA_LEDGER_MAX_LOAD (12), MIRA_LEDGER_EVERY_S (3300), MIRA_LEDGER_LIMIT_S (900).
+# For tests: MIRA_HEAVY_ROOT, MIRA_LEDGER_DIR, MIRA_LEDGER_MAX_LOAD (12), MIRA_LEDGER_EVERY_S (3300), MIRA_LEDGER_LIMIT_S (900).
 set -u
 LABEL=cc.mira.lost-work-ledger
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -108,6 +110,15 @@ low() { nice -n 19 /usr/bin/perl -e "$STEP" "${MIRA_LEDGER_LIMIT_S:-900}" "$@" &
 due() { [ ! -f "$1" ] || [ $(( $(date +%s) - $(stat -f %m "$1") )) -ge "${MIRA_LEDGER_EVERY_S:-3300}" ]; }
 quiet() { load="$(sysctl -n vm.loadavg | awk '{print $2}')"; awk "BEGIN{exit !($load <= ${MIRA_LEDGER_MAX_LOAD:-12})}"; }
 
+# Whether a release holds this Mac, by the rules of hold_phase in tools/heavy.py: the file names its process, and
+# neither a process that is gone nor a file over three hours old holds anything.
+release_holds() {
+  hold="${MIRA_HEAVY_ROOT:-/tmp/syn3h-heavy-v2}/hold"
+  [ -f "$hold" ] && [ $(( $(date +%s) - $(stat -f %m "$hold") )) -lt 10800 ] && ps -p "$(awk '{print $1; exit}' "$hold")" >/dev/null 2>&1
+}
+# What this turn did not finish is due again at once, so the page is not an hour late for a release of ten minutes.
+yield() { if release_holds; then say "WAITS: a release holds this Mac"; rm -f "$paged"; exit 0; fi; }
+
 run() {
   mkdir -p "$DIR" && chmod 700 "$DIR" || exit 1
   # Touched when an attempt starts, so one that fails is not repeated every ten minutes.
@@ -116,6 +127,7 @@ run() {
   if quiet && due "$read_trees"; then trees=yes; fi
   if due "$paged"; then page=yes; fi
   if [ $trees = no ] && [ $page = no ]; then exit 0; fi
+  yield
   lock="$DIR/job.pid"
   holder="$(cat "$lock" 2>/dev/null || true)"
   # Only a living ledger job holds the lock: a process id left by a crash may since be anybody's.
@@ -141,11 +153,13 @@ run() {
     # This turn was only for them. A load that swings around the limit must not rebuild the page every ten minutes.
     if [ $page = no ]; then say "END rc=0, the page is not due"; exit 0; fi
   fi
+  yield
   if [ $trees = yes ]; then
     touch "$read_trees"
     say "reading worktrees, load $load"
     low node "$HERE/local-rescue.mjs" --quick --counts --out "$DIR/local-rescue.json" >/dev/null || say "the local rescue failed; the page says how old its record is"
   fi
+  yield
   low node "$HERE/lost-work-ledger.mjs" --out "$DIR" --no-walk "$@"; rc=$?
   say "END rc=$rc"
   exit "$rc"

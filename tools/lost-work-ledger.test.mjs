@@ -158,6 +158,11 @@ test('the local rescue file is believed only while it is fresh, and an edit afte
   const ready = { unpushed: 1, push: 'ready', heldBecause: null }, tree = { ...both.rows[0], unpushed: 1, push: 'held', heldBecause: 'no branch checked out' }
   const one = worktreesFrom({ ...both, rows: [tree, { ...kept('a'.repeat(40)), ...ready }, { ...kept('a'.repeat(40)), branch: 'tmp/x', push: 'held' }, kept('b'.repeat(40))] }, NOW)
   assert.deepEqual(one.map((w) => w.path), [tree.path, '(no worktree) keep/11-thing'])
+  // Commits that only a stash or a tag holds: each its own row, by its commit, because the next stash moves every number up.
+  const only_ = (ref, head) => ({ ...kept(head), branch: null, ref, unpushed: 1, files: 0, lastCommitAt: iso(NOW - 3 * H) })
+  const loose = worktreesFrom({ ...both, rows: [only_('stash@{0}', 'd'.repeat(40)), only_('refs/tags/cinema/x', 'e'.repeat(40))] }, NOW)
+  assert.deepEqual(loose.map((w) => w.path), ['(no worktree) stash@{0}', '(no worktree) refs/tags/cinema/x'])
+  assert.deepEqual(judge(record({ worktrees: loose })).rows.map((r) => r.key).sort(), [`disk:${'d'.repeat(40)}`, `disk:${'e'.repeat(40)}`])
   // Bug: the worktree's row said "held, no branch checked out" of a branch that was ready to push.
   assert.deepEqual([one[0].branch, one[0].push, one[0].heldBecause], ['keep/11-thing', 'ready', null])
 })
@@ -396,10 +401,10 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     const sides = ['mine', 'theirs'].map((text) => git('commit-tree', tree(text), '-p', 'main', '-m', text)), merged = (text) => git('commit-tree', tree(text), '-p', sides[0], '-p', sides[1], '-m', 'merge')
     git('push', '-q', 'origin', `${sides[0]}:refs/heads/fix/17-mine`, `${sides[1]}:refs/heads/fix/17-theirs`)
     const kept = (branch, head) => ({ ...copy, branch, head })
-    const rows = [copy, kept('keep/17-resolved', merged('both')), kept('keep/17-clean', merged('mine')), row('/wt/scraps', 200, { files: 0, untracked: 4 }), row('/wt/a', 160), row('/wt/old', 200), row('/wt/copied', 30, { copiedAt: ago(1) }), row('/wt/b', 30, { head: 'b'.repeat(40) }), { ...row(null, 30, { head: 'b'.repeat(40) }), branch: 'keep/14-kept' }]
+    const rows = [copy, kept('keep/17-resolved', merged('both')), kept('keep/17-clean', merged('mine')), row('/wt/scraps', 200, { files: 0, untracked: 4 }), { ...copy, path: '/wt/copy', lastCommitAt: ago(200), untracked: 3, newestEdit: ago(200) }, row('/wt/a', 160), row('/wt/old', 200), row('/wt/copied', 30, { copiedAt: ago(1) }), row('/wt/b', 30, { head: 'b'.repeat(40) }), { ...row(null, 30, { head: 'b'.repeat(40) }), branch: 'keep/14-kept' }]
     rescued(...rows); await ledger('--no-walk')
     const disk = () => data().rows.filter((r) => r.key.startsWith('disk:') && r.level === 'red').map((r) => `${r.path} ${r.issue} ${r.backlog}`).sort()
-    assert.deepEqual([disk(), data().older], [['(no worktree) keep/17-resolved 17 null', '/wt/a null null', '/wt/b 14 null'], { all: 1, safe: 0, scraps: { trees: 1, files: 4 } }])
+    assert.deepEqual([disk(), data().older], [['(no worktree) keep/17-resolved 17 null', '/wt/a null null', '/wt/b 14 null'], { all: 1, safe: 0, scraps: { trees: 2, files: 7 } }]) // the new files beside commits that turn out to be copies, too
     assert.match(data().problems.map((p) => p.text).join(), /could not be read, so work in them is not on this page: \/wt\/shut \(index file corrupt\)/)
     assert.match((await ledger('--start')).stdout, /^The rule starts now. 3 rows on one disk only do not count until /)
     const first = read(); assert.deepEqual(Object.keys(first.rows).sort(), ['disk:(no worktree) keep/17-resolved', 'disk:/wt/a', 'disk:/wt/b'])
@@ -408,7 +413,7 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     const run = await ledger('--no-walk', '--gate')
     assert.equal(run.status, 0, run.stdout); assert.match(run.stdout, /^New work may start, but .*3 rows from before the start do not count until .*\nNot counted until /)
     // Two days on, the oldest is past a week. It is still there, and now it counts.
-    writeFileSync(file, JSON.stringify({ ...first, at: ago(49), until: ago(1), page: ago(49) })); rescued(row('/wt/a', 209), row('/wt/old', 249), ...rows.slice(6)); await ledger('--no-walk')
+    writeFileSync(file, JSON.stringify({ ...first, at: ago(49), until: ago(1), page: ago(49) })); rescued(row('/wt/a', 209), row('/wt/old', 249), ...rows.slice(7)); await ledger('--no-walk')
     assert.deepEqual([disk(), data().older, data().stoppers.filter((k) => k.startsWith('disk:')).length], [['/wt/a null null', '/wt/b 14 null'], { all: 1, safe: 0, scraps: null }, 2])
     // Bug: a branch deleted on GitHub was still remembered here, and the commits only it had looked pushed.
     execFileSync('git', ['update-ref', '-d', 'refs/heads/fix/12-nobody'], { cwd: join(dir, 'origin.git') }); await ledger('--no-walk')

@@ -45,7 +45,7 @@ import { promisify } from 'node:util'
 import { carries, parseLeftBehind, readAccepted } from './accepted.mjs'
 import { asksFrom, judgeAsks, parseAnswer, quotedOn, standingOf } from './lib/ledger-asks.mjs'
 import { readHidden, rememberHidden } from './lib/hidden-failures.mjs'
-import { age, backlogText, DEFAULTS, issuesIn, judge, labelsFor, nudgesFor, olderText, parkedLines, triage, when } from './lib/ledger-judge.mjs'
+import { age, backlogText, DEFAULTS, diskKey, issuesIn, judge, labelsFor, nudgesFor, olderText, parkedLines, triage, when } from './lib/ledger-judge.mjs'
 import { page } from './lib/ledger-page.mjs'
 import { issueOf, parseLatestBetaRow, resolveLiveBeta } from './unshipped-report.mjs'
 
@@ -114,11 +114,11 @@ export function worktreesFrom(rescue, now, limit = 2 * 3_600_000) {
   // A local branch at the commit a worktree is on is the same work, so the two have one row, the worktree's. One
   // with no branch checked out knows neither its name nor whether it may be pushed: that comes from the branch.
   const shown = new Set(rescue.rows.filter((r) => r.path).map((r) => r.head)), named = new Map()
-  for (const r of rescue.rows) if (!r.path && (r.push === 'ready' || !named.has(r.head))) named.set(r.head, { branch: r.branch, push: r.push, heldBecause: r.heldBecause })
+  for (const r of rescue.rows) if (!r.path && r.branch && (r.push === 'ready' || !named.has(r.head))) named.set(r.head, { branch: r.branch, push: r.push, heldBecause: r.heldBecause })
   return rescue.rows.filter((r) => r.path || !shown.has(r.head)).map((own) => {
     const r = own.branch ? own : { ...own, ...named.get(own.head) }
     const edited = time(r.newestEdit), copied = (r.files || r.untracked) && r.copiedAt && (!edited || edited <= time(r.copiedAt)) ? `copied ${when(time(r.copiedAt))}` : null
-    return { path: r.path ?? `(no worktree) ${r.branch}`, branch: r.branch, head: r.head, unpushed: r.unpushed, newestCommit: time(r.lastCommitAt ?? r.newestEdit), files: r.files, untracked: r.untracked ?? 0, newestEdit: edited,
+    return { path: r.path ?? `(no worktree) ${r.branch ?? r.ref}`, branch: r.branch, ref: r.ref ?? null, head: r.head, unpushed: r.unpushed, newestCommit: time(r.lastCommitAt ?? r.newestEdit), files: r.files, untracked: r.untracked ?? 0, newestEdit: edited,
       push: r.push, heldBecause: r.heldBecause, skipped: Object.entries(r.skipped ?? {}).filter(([kind, list]) => kind !== 'ignored' && Array.isArray(list)).flatMap(([, list]) => list),
       ignored: { some: (r.skipped?.ignored ?? []).slice(0, 5), all: r.skipped?.ignored?.length ?? 0 },
       pushedTo: r.pushedTo, copied, bundleHeld: r.bundleHeld, bundled: r.unpushed && r.bundledAt ? `commits bundled ${when(time(r.bundledAt))}` : null, backedUp: backedUp({ ...r, copied }) }
@@ -336,14 +336,15 @@ async function readRecord({ root, common, out, state, memory, start, noWalk }) {
     onGitHub = new Set(readFileSync(patchFile, 'utf8').split('\n')); rmSync(patchFile)
     for (const tree of (await run('git', ['log', '--format=tree %T', '--remotes=origin'], { cwd: root })).split('\n')) onGitHub.add(tree)
   } catch { /* every local commit counts */ }
-  // New files alone hold no row, but in a worktree nobody has touched for a week nobody else will count them.
-  const scraps = found.rows.filter((w) => w.old && !w.unpushed && !w.files && w.untracked && !w.copied)
-  record.scraps = scraps.length ? { trees: scraps.length, files: scraps.reduce((n, w) => n + w.untracked, 0) } : null
-  record.worktrees = found.rows.map(({ patches, ...w }) => {
+  const all = found.rows.map(({ patches, ...w }) => {
     const issue = (w.branch && issueOf(w.branch)) || (w.path.startsWith('/') ? issueOf(`x/${w.path.split('/').at(-1)}`) : null)
     const left = { ...w, unpushed: patches ? patches.filter((p) => !onGitHub.has(p)).length : w.unpushed }
     return { ...left, backedUp: backedUp(left), issue, title: titles.get(issue) ?? '' }
-  }).filter((w) => w.unpushed || w.files || (w.untracked && !w.old))
+  })
+  // New files alone hold no row, but in a worktree nobody has touched for a week nobody else will count them.
+  const scrap = (w) => w.old && !w.unpushed && !w.files && w.untracked > 0, scraps = all.filter((w) => scrap(w) && !w.copied)
+  record.scraps = scraps.length ? { trees: scraps.length, files: scraps.reduce((n, w) => n + w.untracked, 0) } : null
+  record.worktrees = all.filter((w) => (w.unpushed || w.files || w.untracked) && !scrap(w))
   const byBranch = new Map((record.worktrees ?? []).filter((w) => w.branch && !w.old).map((w) => [w.branch, w.path]))
   for (const b of record.branches ?? []) b.path = byBranch.get(b.branch.replace(/^origin\//, ''))
   record.asked = await asked
@@ -397,7 +398,7 @@ async function main(argv) {
     // A run that walked the worktrees itself does not know the branches without one.
     if (!last.treesAt || last.looked?.from !== 'rescue') { console.error('The last page does not show everything that is on this disk only, so nobody can say what was there before. Run: tools/ledger-job.sh run'); return 1 }
     const at = Date.now(), red = new Set(last.rows.filter((r) => r.level === 'red').map((r) => r.key))
-    const rows = Object.fromEntries(last.worktrees.filter((w) => red.has(`disk:${w.path}`)).map((w) => [`disk:${w.path}`, { head: w.head }]))
+    const rows = Object.fromEntries(last.worktrees.filter((w) => red.has(diskKey(w))).map((w) => [diskKey(w), { head: w.head }]))
     writeWhole(startFile, JSON.stringify({ version: 1, at: new Date(at).toISOString(), until: new Date(at + DEFAULTS.backlogMs).toISOString(), page: last.at, rows }, null, 1))
     console.log(`The rule starts now. ${Object.keys(rows).length} rows on one disk only do not count until ${when(at + DEFAULTS.backlogMs)}. They are from the page of ${when(time(last.at))}, which read the worktrees ${when(last.treesAt)}.`)
     return 0

@@ -91,7 +91,7 @@ ${askFold('Red', unanswered, true)}${askFold('Not settled', asks.filter((a) => a
 ${hidden ? ` Nexus called ${hidden} jobs passed although a test or a check in them failed: ${esc([['open', 'still red'], ['passed', 'passed later'], ['meant', 'meant to fail'], ['settled', 'settled by hand']].filter(([k]) => data.hidden[k]).map(([k, words]) => `${data.hidden[k]} ${words}`).join(', '))}.` : ''}
 ${spent.length ? ` Accounts at 85 percent or more: ${esc(spent.join('; '))}.` : ''} A pause written only as a sentence cannot be read: it shows as nothing due to wake the thread.</p>
 </main><script>
-var m=Math.round((Date.now()-${now})/60000);if(m>120){var o=document.getElementById('old');o.style.display='block';o.textContent='This page is '+(m<2880?Math.round(m/60)+' hours':Math.round(m/1440)+' days')+' old. The run that rebuilds it has stopped.'}
+var m=Math.round((Date.now()-${now})/60000);if(m>120){var o=document.getElementById('old');o.style.display='block';o.textContent='This page is '+(m<2880?Math.round(m/60)+' hours':Math.round(m/1440)+' days')+' old. The run that rebuilds it waits for a release to end, or has stopped.'}
 var t=${data.treesAt ?? 0};if(t&&Date.now()-t>${DEFAULTS.treesMs})document.getElementById('trees').className='problem'
 </script></body></html>
 `
