@@ -70,12 +70,19 @@ export function scene(kind: VehicleKind, at: THREE.Vector3, radius = RADIUS, pla
   const wait = (seconds: number): void => { t += seconds }
   /** The world's slabs are planned afresh. */
   const replan = (next: FloePlan): void => { current = next; revision++ }
-  /** Where the vehicle, or a point given, is on the slab, metres in the slab's own frame, whichever way that has drifted and turned. */
+  /**
+   * Where the vehicle, or a point given, is on the slab, metres in the slab's own frame, whichever way
+   * that has drifted, turned and leaned. The lean is read from three heights of its top: left out, a
+   * hull a metre up is 2 cm from its spot for every degree the slab leans.
+   */
   const place = (at?: [number, number, number]): { x: number; z: number; heading: number } => {
-    const f = floes.view(), i = plan.count - 1, p = at ? { x: at[0], z: at[2] } : v.body.translation(), c = Math.cos(f.heading[i]), n = Math.sin(f.heading[i])
-    const dx = p.x - f.x[i], dz = p.z - f.z[i]
-    const nose = new THREE.Vector3(0, 0, -1).applyQuaternion(v.body.rotation() as unknown as THREE.Quaternion)
-    return { x: dx * c + dz * n, z: -dx * n + dz * c, heading: Math.atan2(nose.z, nose.x) - f.heading[i] }
+    const f = floes.view(), i = plan.count - 1, cx = f.x[i], cz = f.z[i], top = floes.topAt(cx, cz)
+    const normal = new THREE.Vector3(top - floes.topAt(cx + 1, cz), 1, top - floes.topAt(cx, cz + 1)).normalize()
+    const level = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal).invert(), up = new THREE.Vector3(0, 1, 0)
+    const b = v.body.translation(), p = at ? new THREE.Vector3(...at) : new THREE.Vector3(b.x, b.y, b.z)
+    p.sub(new THREE.Vector3(cx, top, cz)).applyQuaternion(level).applyAxisAngle(up, f.heading[i])
+    const nose = new THREE.Vector3(0, 0, -1).applyQuaternion(v.body.rotation() as unknown as THREE.Quaternion).applyQuaternion(level).applyAxisAngle(up, f.heading[i])
+    return { x: p.x, z: p.z, heading: Math.atan2(nose.z, nose.x) }
   }
   const onFloe = (): boolean => { const p = v.body.translation(); return overFloe(plan, plan.count - 1, { x: 0, z: 0, yaw: 0 }, p.x, p.z) && p.y > TOP - 1.5 }
   return { h, v, input, floes, plan, step, wait, replan, place, time: () => t, onFloe }
