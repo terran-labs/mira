@@ -34,7 +34,8 @@ const isScenery = (c: RAPIER.Collider): boolean => c.parent() === null || (c.col
 export class UnseenSolids {
   /** True while the picture covers the screen. After it, what sleeps is woken by `wake`. */
   hiding = true
-  private readonly asleep: RAPIER.Collider[] = []
+  /** What sleeps, and whether its own system has it on. */
+  private readonly asleep = new Map<RAPIER.Collider, boolean>()
   /** What stops each cave's mouths, and where its middle is. */
   private readonly stops: { hill: RAPIER.Collider; x: number; z: number; size: number }[] = []
   private plants: ReadonlySet<string> | null = null
@@ -106,24 +107,31 @@ export class UnseenSolids {
    */
   wake(at: RAPIER.Vector | null, radius: number, built = true): boolean {
     if (this.hiding) return false
-    let left = 0
-    for (const c of this.asleep) {
-      // Its system has replaced it meanwhile, as all of the old world's are.
-      if (!c.isValid()) continue
-      if (at && this.holds(c, at, radius)) this.asleep[left++] = c
-      else c.setEnabled(true)
+    for (const [c, on] of this.asleep) {
+      // One no longer valid its system has replaced meanwhile, as all of the old world's are.
+      if (c.isValid()) {
+        if (on && at && this.holds(c, at, radius)) continue
+        delete (c as { setEnabled?: unknown }).setEnabled
+        c.setEnabled(on)
+      }
+      this.asleep.delete(c)
     }
-    this.asleep.length = left
-    if (left > 0 || !built || (at && this.stops.some(({ hill }) => this.holds(hill, at, radius + OFF_MOUTH)))) return false
+    if (this.asleep.size > 0 || !built || (at && this.stops.some(({ hill }) => this.holds(hill, at, radius + OFF_MOUTH)))) return false
     this.openMouths()
     return true
   }
 
-  /** One its own system has switched off is left to that system. */
+  /**
+   * A room's setting can switch a whole system off or on while it sleeps, the natural arches for one, and
+   * the system then switches its solids. What it asks for is kept until they wake: those switched off
+   * must not turn solid then, with nothing drawn there, nor those switched on before they are seen.
+   */
   private put(c: RAPIER.Collider): void {
-    if (!isScenery(c) || !c.isEnabled()) return
+    if (!isScenery(c) || this.asleep.has(c)) return
+    this.asleep.set(c, c.isEnabled())
     c.setEnabled(false)
-    this.asleep.push(c)
+    // Over the collider's own method, which it has back when it wakes.
+    c.setEnabled = on => { this.asleep.set(c, on) }
   }
 
   private holds(c: RAPIER.Collider, at: RAPIER.Vector, radius: number): boolean {

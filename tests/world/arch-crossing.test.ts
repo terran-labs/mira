@@ -7,9 +7,10 @@
  * left held when the far world cannot be reached, a vehicle moved when it did not cross, one let go
  * into a page still frozen on the new world's shaders or on ground a friend's room is about to change,
  * a picture left over the screen of a world that is gone, a rock that stops a driver before it is seen
- * or turns solid round them, a footing seen through the ground it is sunk in, daylight in the opening
- * and night behind it, a vehicle left inside the stone when the ground under it is rebuilt, one drawn in
- * the wrong order ever after, and a group of friends sent to different rooms. Nothing here pins a tuned number.
+ * or turns solid round them, one nobody can see where a room switched its arches off, a footing seen
+ * through the ground it is sunk in, daylight in the opening and night behind it, a vehicle left inside the
+ * stone when the ground under it is rebuilt, one drawn in the wrong order ever after, and a group of
+ * friends sent to different rooms. Nothing here pins a tuned number.
  */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
@@ -39,9 +40,12 @@ import { params } from '../../shared/params'
 import { RECIPE_IDS } from '../../shared/recipes'
 import { applyPlanet } from '../../src/world/planets'
 import { sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { worldArches } from '../../src/world/terrain/archLayout'
 import { adoptRealHoleState } from '../../src/world/terrain/caves/realHoles'
 import { createTerrainColliders } from '../../src/world/terrain/collider'
 import type { TerrainData } from '../../src/world/terrain/generate'
+import { NaturalArches } from '../../src/world/terrain/NaturalArches'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { AcrossSurface } from '../../src/world/water/acrossSurface'
 import { attachWaterHalf } from '../../src/world/water/sideOfSurface'
@@ -763,6 +767,44 @@ describe('what the picture over the screen does not show', () => {
     expect(left.isEnabled()).toBe(false)
     unseen.hiding = false
     expect(unseen.wake(null, 0) && left.isEnabled()).toBe(true)
+  })
+
+  /** A private room's answer may come late, and a friend in it may change a setting at any time: neither rebuilds the ground. */
+  it('leaves no solid arch where the room has switched the arches off, nor one before it is seen where it switched them on', async () => {
+    await initPhysics()
+    const world = createWorld(0), unseen = new UnseenSolids(world), before = worldArches.value
+    const data = {
+      resolution: 9, cell: 32, size: 256, heights: new Float32Array(81), volcanic: new Float32Array(81),
+      arches: [{ x: 0, y: 0, z: 0, yaw: 0, halfSpan: 10, archHeight: 14, pierRadius: 3, crownThick: 3, footLeftY: 0, footRightY: 0, roadSpanning: false, ice: false, seed: 42 }],
+    } as TerrainData
+    const solid = () => { let n = 0; world.colliders.forEach(c => { if (c.isEnabled()) n++ }); return n }
+    params.set(worldArches.def.id, true)
+    const arches = new NaturalArches(new THREE.Scene(), world, new HeightSampler(data)), all = solid()
+    const change = (on: boolean) => { params.set(worldArches.def.id, on); arches.update() }
+    try {
+      expect(all).toBeGreaterThan(0)
+      unseen.sleepAll()
+      unseen.during(() => arches.rebuild())
+      change(false)
+      unseen.hiding = false
+      expect(unseen.wake(null, 0)).toBe(true)
+      expect(solid()).toBe(0)
+      // Awake, they follow the setting as ever.
+      change(true)
+      expect(solid()).toBe(all)
+      change(false)
+
+      unseen.hiding = true
+      unseen.sleepAll()
+      change(true)
+      expect(solid()).toBe(0)
+      unseen.hiding = false
+      expect(unseen.wake(null, 0)).toBe(true)
+      expect(solid()).toBe(all)
+    } finally {
+      params.set(worldArches.def.id, before)
+      arches.dispose()
+    }
   })
 
   it('lets nobody go before the far deck can carry them', async () => {
