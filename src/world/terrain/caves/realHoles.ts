@@ -90,6 +90,7 @@ export function realHoleTransfers(serialized: SerializedRealHoleState): Transfer
       skin.insetCells.cells.buffer,
       skin.changedMask.buffer,
     )
+    if (skin.cluster) out.push(skin.cluster.cells.buffer)
   }
   return out
 }
@@ -234,8 +235,18 @@ export interface HoleSkin {
   ringCells: number
   /** 1 where a cell of `insetCells` is a changed cell: the cave's mesh draws it and ends on its outer edges. */
   changedMask: Uint8Array
-  /** Other real-opening caves, by index in data.caverns, whose openings reach cells this one draws, or the reverse. */
+  /**
+   * The other real-opening caves, by index in data.caverns, joined to this one through cells their
+   * openings share, directly or through a third: one cluster, cut out of one rock.
+   */
   partners: number[]
+  /** This cave's index in data.caverns. */
+  index: number
+  /**
+   * With partners: the cluster's changed cells over their common box. 1 where this cave's mesh draws
+   * the cell, 2 where a partner's does. Without partners it is absent and `changedMask` says it all.
+   */
+  cluster?: InsetCells
   /** The loop: grid vertex index pairs of every edge this skin's cells share with unowned terrain. */
   loopEdges: Uint32Array
   /** Bounding cell mask for terrainInsets.ts (insetHoleCells / insetSinkLevels / RTIN / mesh fallback). */
@@ -274,7 +285,7 @@ function assembleSkinForCells(
       positions: new Float32Array(0), normals: new Float32Array(0), indices: new Uint32Array(0),
       boundaryVertices: new Uint8Array(0), changedCells: 0, ringCells: 0, loopEdges: new Uint32Array(0),
       insetCells: { ix0: 0, iz0: 0, cellsX: 0, cellsZ: 0, cells: new Uint8Array(0) },
-      changedMask: new Uint8Array(0), partners: [],
+      changedMask: new Uint8Array(0), partners: [], index: -1,
     }
   }
 
@@ -359,7 +370,7 @@ function assembleSkinForCells(
     positions: Float32Array.from(pos), normals: Float32Array.from(nor), indices: Uint32Array.from(idx),
     boundaryVertices: Uint8Array.from(bnd), changedCells, ringCells, loopEdges: Uint32Array.from(loop),
     insetCells: { ix0, iz0, cellsX, cellsZ, cells: boxCells },
-    changedMask, partners: [],
+    changedMask, partners: [], index: -1,
   }
 }
 
@@ -554,13 +565,48 @@ export function applyRealHoleOpenings(data: TerrainData): RealHoleState | null {
       continue
     }
     const skin = assembleSkinForCells(data, globalChanged, globalRing1, owned, idx => owner[idx] === ci, bx0, bz0, bx1, bz1)
-    skin.partners = [...(partnerSets.get(ci) ?? [])].sort((p, q) => p - q)
+    skin.index = ci
     if (skin.insetCells.cellsX === 0) {
       data.caverns[ci].realHole = undefined
       continue
     }
     activeCaverns.push(ci)
     skins.set(ci, skin)
+  }
+  // Clusters: caves joined through shared cells, however many links apart, mesh one combined rock
+  // and divide its surface between them, so each must know every cell any of them draws.
+  const clusterOf = new Map<number, number[]>()
+  for (const ci of activeCaverns) {
+    if (clusterOf.has(ci)) continue
+    const members: number[] = [], queue = [ci]
+    const seen = new Set<number>([ci])
+    while (queue.length) {
+      const a = queue.pop()!
+      if (skins.has(a)) members.push(a)
+      for (const b of partnerSets.get(a) ?? []) if (!seen.has(b)) { seen.add(b); queue.push(b) }
+    }
+    members.sort((p, q) => p - q)
+    for (const m of members) clusterOf.set(m, members)
+  }
+  for (const ci of activeCaverns) {
+    const members = clusterOf.get(ci)!
+    if (members.length < 2) continue
+    const skin = skins.get(ci)!
+    skin.partners = members.filter(m => m !== ci)
+    let cx0 = cells, cz0 = cells, cx1 = -1, cz1 = -1
+    for (const m of members) {
+      const box = skins.get(m)!.insetCells
+      cx0 = Math.min(cx0, box.ix0); cz0 = Math.min(cz0, box.iz0)
+      cx1 = Math.max(cx1, box.ix0 + box.cellsX - 1); cz1 = Math.max(cz1, box.iz0 + box.cellsZ - 1)
+    }
+    const cellsX = cx1 - cx0 + 1, cellsZ = cz1 - cz0 + 1
+    const mask = new Uint8Array(cellsX * cellsZ)
+    for (let iz = cz0; iz <= cz1; iz++) for (let ix = cx0; ix <= cx1; ix++) {
+      const idx = iz * cells + ix
+      if (!globalChanged[idx]) continue
+      mask[(iz - cz0) * cellsX + (ix - cx0)] = owner[idx] === ci ? 1 : members.includes(owner[idx]) ? 2 : 0
+    }
+    skin.cluster = { ix0: cx0, iz0: cz0, cellsX, cellsZ, cells: mask }
   }
   if (activeCaverns.length === 0) return null
   const state: RealHoleState = { owned, caverns: activeCaverns, skins }
@@ -600,8 +646,13 @@ export interface RealHoleZone {
   yMin: number; yMax: number
   /** True where whole-grid cell (ix, iz) is one this cave's mesh draws. */
   changed(ix: number, iz: number): boolean
-  /** The other real-opening caves whose field this cave's mesh includes. */
+  /** Who draws whole-grid cell (ix, iz): 0 the terrain, 1 this cave's mesh, 2 a partner's. */
+  drawnBy(ix: number, iz: number): 0 | 1 | 2
+  /** The other real-opening caves whose field this cave's mesh includes, and their indices in data.caverns. */
   partners: CavernPlacement[]
+  partnerIndices: number[]
+  /** This cave's index in data.caverns. */
+  index: number
 }
 
 /** The cells a real-opening cave's own mesh draws, or null where it is not one. */
@@ -628,8 +679,16 @@ export function realHoleZoneFor(data: TerrainData, c: CavernPlacement): RealHole
     const i = ix - bx, j = iz - bz
     return i >= 0 && j >= 0 && i < cellsX && j < cellsZ && mask[j * cellsX + i] === 1
   }
-  const partners = skin.partners.map(i => data.caverns![i]).filter(Boolean)
-  return { ix0, iz0, ix1, iz1, yMin, yMax, changed, partners }
+  const group = skin.cluster
+  const drawnBy = (ix: number, iz: number): 0 | 1 | 2 => {
+    if (!group) return changed(ix, iz) ? 1 : 0
+    const i = ix - group.ix0, j = iz - group.iz0
+    if (i < 0 || j < 0 || i >= group.cellsX || j >= group.cellsZ) return 0
+    return group.cells[j * group.cellsX + i] as 0 | 1 | 2
+  }
+  const partnerIndices = skin.partners.filter(i => data.caverns![i])
+  const partners = partnerIndices.map(i => data.caverns![i])
+  return { ix0, iz0, ix1, iz1, yMin, yMax, changed, drawnBy, partners, partnerIndices, index: skin.index }
 }
 
 /** What `supportBelow` found: the ground's height and where it came from. */

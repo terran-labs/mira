@@ -434,6 +434,14 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
   const local = { s: 0, t: 0 }, partnerLocal = { s: 0, t: 0 }
   const partners = zone ? zone.partners : []
   let partnerColumn: Float32Array = new Float32Array(0)
+  /**
+   * With partners, per vertex: the cave of the cluster whose own rock the vertex lies on (its index in
+   * data.caverns), and the voxel's place on the world's lattice. The caves of a cluster mesh the same
+   * rock on the same lattice, so each makes the same triangles and they must agree who keeps which.
+   */
+  let ownerV: Int32Array = new Int32Array(0)
+  let keyX: Int32Array = new Int32Array(0), keyY: Int32Array = new Int32Array(0), keyZ: Int32Array = new Int32Array(0)
+  const partnerSample: RockSample = { value: 0, skin: 0 }
   /** Sample (gx, gz) of the lattice: sets `world` and `local`. */
   const place = (gx: number, gz: number): void => {
     if (worldFrame) {
@@ -450,7 +458,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
     const onX = lx - ix * LATTICE === 0, onZ = lz - iz * LATTICE === 0
     let any = false, all = true
     for (let dz = onZ ? -1 : 0; dz <= 0; dz++) for (let dx = onX ? -1 : 0; dx <= 0; dx++) {
-      if (zone!.changed(ix + dx, iz + dz)) any = true
+      // A partner's cells count: every cave of a cluster puts a shared vertex in the same place.
+      if (zone!.drawnBy(ix + dx, iz + dz) !== 0) any = true
       else all = false
     }
     return all ? 2 : any ? 1 : 0
@@ -621,6 +630,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // The hill must cross the lattice in every cell of the zone, or that cell would have no ground.
           if (zone!.yMin - 2 * vox < y0) y0 = zone!.yMin - 2 * vox
           if (zone!.yMax + 2 * vox > yTop) yTop = zone!.yMax + 2 * vox
+          // Heights too on a lattice every cave shares, so partners sample the same points.
+          y0 = Math.floor(y0 / vox) * vox
           nx = cubesX + 1
           ny = Math.ceil((yTop - y0) / vox) + 1
           nz = cubesZ + 1
@@ -697,6 +708,10 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           for (let i = 0; i < count; i++) canon[i] = i
           edgeKey = new Float64Array(count).fill(-1)
           seated.clear()
+          if (partners.length) {
+            ownerV = new Int32Array(count).fill(zone!.index)
+            keyX = new Int32Array(count); keyY = new Int32Array(count); keyZ = new Int32Array(count)
+          }
         }
         vCursor = 0
         stage = 3
@@ -720,6 +735,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             const cellIdx = net.cells![v]
             const ci = cellIdx % cxN, rest = (cellIdx - ci) / cxN
             const cj = rest % cyN, ck = (rest - cj) / cyN
+            if (partners.length) { keyX[v] = gx0L + ci * vL; keyY[v] = Math.round(y0 / vox) + cj; keyZ[v] = gz0L + ck * vL }
             // The hill crosses this voxel: one of its four upright edges goes from rock below to air
             // above at the height of the ground there (a roof goes the other way, and the cave's
             // floor is elsewhere). On a face steeper than one voxel per voxel no upright edge changes
@@ -784,7 +800,23 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           const ground = fieldGround(s, t, original)
           // Deep underground interior vertices (`ground - y > 4.5`) always have `cavity - hill < 0.4`
           // so `rockField(...).skin` is identically 0; skip full SDF evaluation on ~90% of vertices.
-          const hillSkin = ground - y > 4.5 ? 0 : rockField(c, s, t, y, ground, sample).skin
+          let hillSkin = ground - y > 4.5 ? 0 : rockField(c, s, t, y, ground, sample).skin
+          if (partners.length) {
+            // Whose rock is this: the cave whose own field is lowest here (the first of them on a tie),
+            // and the skin is the hill's only where it is the hill's for every cave of the cluster.
+            let best = rockField(c, s, t, y, ground, sample).value, bestIndex = zone!.index
+            for (let pi = 0; pi < partners.length; pi++) {
+              const o = partners[pi], oi = zone!.partnerIndices[pi]
+              toLocal(o, world.x, world.z, partnerLocal)
+              if (planDistance(o, partnerLocal.s, partnerLocal.t) > fastSkipPlan) continue
+              rockField(o, partnerLocal.s, partnerLocal.t, y, ground, partnerSample)
+              if (ground - y <= 4.5 && partnerSample.skin < hillSkin) hillSkin = partnerSample.skin
+              if (partnerSample.value < best - 1e-9 || (Math.abs(partnerSample.value - best) <= 1e-9 && oi < bestIndex)) {
+                best = Math.min(best, partnerSample.value); bestIndex = oi
+              }
+            }
+            ownerV[v] = bestIndex
+          }
           const distIn = c.through && c.exitPortal !== undefined
             ? Math.min(s - c.portal, c.exitPortal - s)
             : s - c.portal
@@ -986,14 +1018,23 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             // One skin: the hill inside the zone, the lip, the tunnel. Hill triangles outside the zone
             // are the terrain's to draw. Vertices seated on one lattice point are one vertex, and a
             // triangle that collapses to a line with them is gone.
-            if (hillV[a] && hillV[b] && hillV[d]) {
-              if (!(closureV[a] && closureV[b] && closureV[d])) continue
-              // Three points on the zone's edge can still be the corner of a cell the terrain kept
-              // (between two cells it gave up): the triangle is the zone's only if its middle is.
-              if (closureV[a] < 2 && closureV[b] < 2 && closureV[d] < 2) {
-                const mx = (vPos[a * 3] + vPos[b * 3] + vPos[d * 3]) / 3 + c.centreX
-                const mz = (vPos[a * 3 + 2] + vPos[b * 3 + 2] + vPos[d * 3 + 2]) / 3 + c.centreZ
-                if (!zone!.changed(Math.floor((mx + half) / cell), Math.floor((mz + half) / cell))) continue
+            // Who draws the cell under the triangle's middle draws the triangle: this cave, a partner,
+            // or (the hill's own surface over a cell nobody opened) the terrain.
+            const mx = (vPos[a * 3] + vPos[b * 3] + vPos[d * 3]) / 3 + c.centreX
+            const mz = (vPos[a * 3 + 2] + vPos[b * 3 + 2] + vPos[d * 3 + 2]) / 3 + c.centreZ
+            const by = zone!.drawnBy(Math.floor((mx + half) / cell), Math.floor((mz + half) / cell))
+            if (by === 2) continue
+            if (by === 0) {
+              if (hillV[a] && hillV[b] && hillV[d]) continue
+              if (partners.length) {
+                // Under ground nobody opened, the cave whose rock it is keeps it: decided by the
+                // triangle's first cave vertex on the world's lattice, which every partner agrees on.
+                let pick = -1
+                for (const q of [a, b, d]) {
+                  if (hillV[q]) continue
+                  if (pick < 0 || keyX[q] < keyX[pick] || (keyX[q] === keyX[pick] && (keyZ[q] < keyZ[pick] || (keyZ[q] === keyZ[pick] && keyY[q] < keyY[pick])))) pick = q
+                }
+                if (pick >= 0 && ownerV[pick] !== zone!.index) continue
               }
             }
             a = canon[a]; b = canon[b]; d = canon[d]

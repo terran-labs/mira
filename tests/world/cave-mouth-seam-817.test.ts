@@ -230,7 +230,9 @@ function walkMouth(data: TerrainData, soup: Soup, m: Mouth): Fault[] {
           if (!hit.front) {
             const behind = soup.cast(ex, ey, ez, ux, uy, uz, hit.t + LAP, hit.t + 1e-3)
             if (!behind || !behind.front) {
-              faults.push({ kind: 'see-through', x: ex + ux * hit.t, y: ey + uy * hit.t, z: ez + uz * hit.t, what: `back of ${hit.tag}` })
+              const hx = ex + ux * hit.t, hy = ey + uy * hit.t, hz = ez + uz * hit.t
+              const over = hy - terrainSurfaceAt(data, hx, hz)
+              faults.push({ kind: 'see-through', x: hx, y: hy, z: hz, what: `back of ${hit.tag} ${over > 0.3 ? 'over' : over < -0.3 ? 'under' : 'at'} the ground${behind ? ', another back behind it' : ', nothing close behind it'}` })
             }
           }
           continue
@@ -288,6 +290,12 @@ describe('a hole in the ground at a cave mouth (#817)', () => {
       const holes = insetHoleCells(data)
       const lines: string[] = []
       let faultCount = 0, seamFaults = 0
+      // Caves that share cells divide one seam between them: their edges are laid together, in the
+      // world's frame, and an edge two of them leave open is closed by the pair.
+      const clusters = new Map<string, { ground: Map<string, number>; cave: Map<string, number> }>()
+      const toggle = (into: Map<string, number>, from: Map<string, number>) => {
+        for (const k of from.keys()) { if (into.has(k)) into.delete(k); else into.set(k, 1) }
+      }
       for (const c of data.caverns ?? []) {
         const kind = kindOf(c)
         kindsSeen.add(kind)
@@ -320,6 +328,18 @@ describe('a hole in the ground at a cave mouth (#817)', () => {
             const skin = realHoleSkinFor(data, c)!
             for (const collider of [false, true]) {
               if (collider && voxel === 2) continue
+              if (skin.partners.length) {
+                const id = `${Math.min(skin.index, ...skin.partners)} ${voxel} m ${collider ? 'collider' : 'drawn'}`
+                let group = clusters.get(id)
+                if (!group) clusters.set(id, group = { ground: new Map(), cave: new Map() })
+                toggle(group.ground, collider
+                  ? openEdges(skin.positions, skin.indices, 0, 0, 1e-3, i => skin.boundaryVertices[i] === 1)
+                  : openEdges(volume.ground.positions, volume.ground.indices, c.centreX, c.centreZ, 1e-3, i => skin.boundaryVertices[i] === 1))
+                toggle(group.cave, collider
+                  ? openEdges(volume.collider.vertices, volume.collider.indices, c.centreX, c.centreZ, 1e-3)
+                  : openEdges(volume.rock.positions, volume.rock.indices, c.centreX, c.centreZ, 1e-3))
+                continue
+              }
               // The ground's outer loop is the join with the terrain's own grid, not with the cave.
               // Drawn, both meshes are kept in the cave's own frame and must agree to the bit. The two
               // colliders are kept in different frames (the terrain's chunks, the cave's centre), so
@@ -347,6 +367,18 @@ describe('a hole in the ground at a cave mouth (#817)', () => {
               }
             }
           }
+        }
+      }
+      for (const [id, group] of clusters) {
+        const onlyGround = [...group.ground.keys()].filter(k => !group.cave.has(k))
+        const onlyCave = [...group.cave.keys()].filter(k => !group.ground.has(k))
+        if (!onlyGround.length && !onlyCave.length) continue
+        seamFaults += onlyGround.length + onlyCave.length
+        lines.push(`${planet} ${seed} caves sharing cells, from cave ${id}: ${onlyGround.length + onlyCave.length} seam edges not shared `
+          + `(ground only ${onlyGround.length}, cave only ${onlyCave.length}; keys are world millimetres)`)
+        if (REPORT) {
+          for (const k of onlyGround.slice(0, 8)) lines.push(`    ground only ${k}`)
+          for (const k of onlyCave.slice(0, 12)) lines.push(`    cave only ${k}`)
         }
       }
       if (lines.length) console.log(lines.join('\n'))
