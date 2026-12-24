@@ -31,6 +31,7 @@ echo "$OK"; echo "$OTHER"; echo "$BAD"
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; FAILED=1; fi; }
 FAILED=0
 ok "the result is written where the release instructions say" '[ -f "$R" ] && grep -q "NEXUS SUITE RESULT $R" "$H/out.txt"'
+ok "the result names the whole vitest log" 'grep -q "\"vitestLog\": \"$L-vitest.log\"" "$R"'
 ok "a pass for the exact commit is accepted, with its counts" '[[ "$OK" == "ACCEPTED typecheck=0 errors; unit-suite=files 300/300, tests 896/900, 4 skipped; tool-tests=node 437/437, python 2/2 " ]]'
 ok "the same result is refused for another commit" '[[ "$OTHER" == REFUSED*"it is for commit"* ]]'
 ok "a failed suite is refused" '[[ "$BAD" == REFUSED*"its verdict is FAIL"*"2 failed tests"* ]]'

@@ -77,7 +77,7 @@ def main(argv):
         return 2
     commit, verdict, t, v, o, log, wall = argv
     path = write('suite', commit, wall, {
-        'kind': 'nexus-suite', 'verdict': verdict,
+        'kind': 'nexus-suite', 'verdict': verdict, 'vitestLog': f'{log}-vitest.log',  # whole, for the weekly test report (#1103)
         'checks': {
             'typecheck': {'exit': int(t), 'output': kept(f'{log}-typecheck.log')},
             'unit-suite': {'exit': int(v), 'output': kept(f'{log}-vitest.log')},
