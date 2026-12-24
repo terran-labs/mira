@@ -156,7 +156,8 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   const smooth: Coat = { mobile, batch: smoothBatch, palette: skin, random }
   const furred: Coat = { mobile, batch: furBatch, palette: fur, random }
   const make = <P>(build: (c: Coat, s: number) => { model: IceModel<P>; root: THREE.Group }, scale: number, name: string, pose: P, coat: Coat = smooth): Animal<P> => {
-    const { model, root } = build(coat, scale)
+    // Penguins, seals and the pod are one shape each, at several sizes; a fox's fur is its own.
+    const { model, root } = coat === smooth ? smoothBatch.alike(build, () => build(coat, scale)) : build(coat, scale)
     const holder = new THREE.Group()
     holder.name = name
     holder.visible = false

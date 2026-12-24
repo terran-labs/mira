@@ -161,6 +161,8 @@ export class Sculpt {
   private b = this.builds[0]
   private readonly batch?: FaunaBatch
   private readonly glossy: boolean
+  /** Another animal of this shape is already sculpted, and its meshes will be worn (`FaunaBatch.alike`). */
+  private readonly worn: boolean
 
   constructor(ctx: Coat, private readonly parent: THREE.Group, private readonly name: string, glossy = false) {
     this.random = ctx.random
@@ -169,6 +171,7 @@ export class Sculpt {
     this.gain = glossy ? 1 : 1.34
     this.batch = ctx.batch
     this.glossy = glossy
+    this.worn = ctx.batch?.worn ?? false
   }
 
   private vertex(p: THREE.Vector3, shade: THREE.Color, u: number, v: number) {
@@ -179,6 +182,7 @@ export class Sculpt {
 
   // Section entries are [x, y, z, height radius, width radius]. Local +X is forward.
   loft(points: number[][], paint: THREE.ColorRepresentation | Paint, options: LoftOptions = {}) {
+    if (this.worn) return
     this.loftAt(0, points, paint, options)
     if (this.batch) { this.loftAt(1, points, paint, options); this.loftAt(2, points, paint, options) }
     this.b = this.builds[0]

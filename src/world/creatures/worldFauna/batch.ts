@@ -28,6 +28,15 @@ interface Part {
   /** The scale the animation gave it, kept while the part is hidden by shrinking to nothing. */
   scale: THREE.Vector3
   hidden: boolean
+  /** The shape it shares with other animals, when it was built with `alike`. */
+  mould?: Mould
+}
+
+/** One shape several animals wear: its parts as first sculpted, and its meshes once merged. */
+interface Mould {
+  parts: Part['levels'][]
+  meshes: (THREE.BufferGeometry | undefined)[]
+  sculpted: boolean
 }
 
 interface Animal {
@@ -129,6 +138,9 @@ function shownMatrixWorld(this: THREE.Object3D, force?: boolean): void {
 export class FaunaBatch {
   private readonly parts: Part[] = []
   private readonly animals: Animal[] = []
+  private readonly moulds = new Map<object, Mould>()
+  private mould: Mould | undefined
+  private next = 0
   /** The group given to `build`, unturned and unscaled: an animal's place in the world is its own place plus this one's. */
   private top: THREE.Object3D | undefined
   /** One tiny copy per material, drawn only under the loading cover. */
@@ -141,8 +153,33 @@ export class FaunaBatch {
   readonly triangles = [0, 0, 0]
 
   add(anchor: THREE.Object3D, glossy: boolean, levels: (THREE.BufferGeometry | undefined)[]): void {
-    this.parts.push({ anchor, glossy, levels, root: anchor, scale: new THREE.Vector3(1, 1, 1), hidden: false })
+    const mould = this.mould
+    if (mould?.sculpted) levels = mould.parts[this.next++]
+    else mould?.parts.push(levels)
+    this.parts.push({ anchor, glossy, levels, root: anchor, scale: new THREE.Vector3(1, 1, 1), hidden: false, mould })
   }
+
+  /**
+   * Build one of several animals of a single shape. The first is sculpted; the others get their own joints
+   * and wear its meshes, so a colony costs one animal's sculpting and one animal's memory. `shape` names it:
+   * the builder itself will do.
+   *
+   * Only for a builder that makes the same animal every time: nothing taken from the random stream (tufts of
+   * fur are), and any difference in size on the root's scale.
+   */
+  alike<T>(shape: object, build: () => T): T {
+    let mould = this.moulds.get(shape)
+    if (!mould) this.moulds.set(shape, mould = { parts: [], meshes: [], sculpted: false })
+    this.mould = mould
+    this.next = 0
+    const animal = build()
+    mould.sculpted = true
+    this.mould = undefined
+    return animal
+  }
+
+  /** The animal being built wears a shape already sculpted: a `Sculpt` need only make its joints. */
+  get worn(): boolean { return this.mould?.sculpted ?? false }
 
   /**
    * Call once every animal is built. `top` holds the animals and sits unmoved at the world origin.
@@ -172,8 +209,11 @@ export class FaunaBatch {
       while (bones.length < maxBones) bones.push(root as unknown as THREE.Bone)
       const skeleton = new THREE.Skeleton(bones, bones.map(() => IDENTITY.clone()))
       const animal: Animal = { root, parts, meshes: [] }
+      const mould = parts[0].mould
       for (const level of [0, 1, 2]) for (const glossy of [false, true]) {
-        const geometry = merge(parts, glossy, level)
+        const slot = animal.meshes.length
+        const geometry = mould?.meshes[slot] ?? merge(parts, glossy, level)
+        if (mould) mould.meshes[slot] = geometry
         if (!geometry) { animal.meshes.push(undefined); continue }
         this.triangles[level] += geometry.index!.count / 3
         const mesh = new THREE.SkinnedMesh(geometry, glossy ? gloss : fur)
@@ -271,7 +311,6 @@ export class FaunaBatch {
     if (!nearMeshes.length) return undefined
 
     const invRoot = new THREE.Matrix4()
-    const boneMat = new THREE.Matrix4()
     const pt = new THREE.Vector3()
     const poseList = poses && poses.length ? poses : [() => {}]
     const samples: number[] = []
@@ -295,9 +334,7 @@ export class FaunaBatch {
         const pos = mesh.geometry.attributes.position as THREE.BufferAttribute
         const skin = mesh.geometry.attributes.skinIndex as THREE.BufferAttribute
         for (let i = 0; i < pos.count; i++) {
-          const b = skin.getX(i)
-          boneMat.copy(b < boneCount ? boneMats[b] : IDENTITY)
-          pt.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(boneMat)
+          pt.fromBufferAttribute(pos, i).applyMatrix4(boneMats[skin.getX(i)] ?? IDENTITY)
           const wx = pt.x * sx, wy = pt.y * sy, wz = pt.z * sz
           samples.push(wx, wy, wz)
           if (wx < minX) minX = wx; if (wx > maxX) maxX = wx
@@ -315,6 +352,16 @@ export class FaunaBatch {
     const hz = Math.max(0.08, Math.abs(minZ), Math.abs(maxZ))
     // Iterative per-axis expansion toward the tightest enclosing ellipsoid so diagonal corners
     // (such as buck antlers) expand the tightest axis instead of over-inflating height.
+    // The axes only ever grow, so a vertex inside the first ellipsoid is inside every later one: only the
+    // few outside it are asked again.
+    const all = samples.length
+    let outside = 0
+    for (let i = 0; i < all; i += 3) {
+      const dx = samples[i] - offsetX, dy = samples[i + 1] - offsetY, dz = samples[i + 2]
+      if ((dx / hx) ** 2 + (dy / hy) ** 2 + (dz / hz) ** 2 <= .999) continue
+      samples[outside++] = samples[i]; samples[outside++] = samples[i + 1]; samples[outside++] = samples[i + 2]
+    }
+    samples.length = outside
     let rx = hx, ry = hy, rz = hz
     for (let iter = 0; iter < 32; iter++) {
       const invRx = 1 / rx, invRy = 1 / ry, invRz = 1 / rz
