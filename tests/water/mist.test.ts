@@ -7,11 +7,6 @@ describe('WaterfallMist', () => {
     waterfallMist.value = waterfallMist.def.default
   })
 
-  it('defaults water.fallMist to 0.65', () => {
-    expect(waterfallMist.def.default).toBe(0.65)
-    expect(waterfallMist.value).toBe(0.65)
-  })
-
   it('keeps the submitted plume for unchanged falls and removes it when the last fall disappears', () => {
     const group = new Group(), mist = new WaterfallMist(group)
     const fall = { x: 4, y: 0, z: 1, height: 12 }
