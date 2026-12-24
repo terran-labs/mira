@@ -127,6 +127,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `fauna.detail` | 0 | 0 | 0 | 1 | 1 | 1 |
 | `water.mireNightGlow` | 0 | 0 | default | default | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
+| `water.riverStones` | 1 | 2 | default | default | default | default |
 | `sky.limbShafts` | 0 | 0 | 0 | default | default | default |
 | `post.clouds` | 0 | 0 | 0 | default | default | default |
 | `weather.cloudShadows` | 0 | 0 | 0 | default | default | default |
@@ -171,6 +172,8 @@ Vehicle spray and splashes (`src/world/water/spraySim.ts`, `spray.ts`, `vehicleW
 Underwater focus is enabled from High upward. Both blur passes sleep on dry frames (issue #332, 5 December 2026).
 
 Sea, river and still water keep distinct material builder cache keys so each surface gets its own mode and wave bindings (#638, 11 December 2026). The correction adds no draw pass. The matched WebGPU check on the release Mac reported one water shader module and pipeline before and after. Reference phone cost was not measured.
+
+River beds (`src/world/water/riverBed.ts`, `#816`, 23 December 2026) lay stones over the ground within 52 m of the camera wherever a river runs. Computers and phones at Cinematic and Ultra work each stone out for each pixel, in the sizes `water.riverStones` allows. Phones up to High read one 512 x 512 texture of all three sizes instead, drawn in code when the ground material is built. On a Pixel 11 Pro at Medium (Chrome 158, WebGPU, canvas 369 x 717, thermal status 1, GPU medians of three 4 s readings, 23 December 2026) a frame at the owner's bend took 18.28 ms and one close to the bank 16.45 ms, against 17.83 and 15.93 for v26.12.2313 in the same session. Working the stones out for each pixel cost that phone 1.7 to 1.9 ms. Desktop frame cost is unmeasured.
 
 The mobile water tier uses a lighter surface path for open sea, rivers and still inland water (#445 and #151, 13 December 2026). The mobile underwater path retains capillary ripples. Underwater vegetation and reefs cull by view and distance on mobile (#445, 13 December 2026).
 
@@ -230,7 +233,7 @@ Lava banks (`lava.bankStyle`, issue #401, 6 December 2026; graduated to default 
 
 Its frame cost has not been measured on the reference phone or on an idle desktop.
 
-Alpine lake ground cover (#762, 19 December 2026; `src/world/terrain/groundcover.ts`, `src/world/terrain/elevationUndergrowth.ts`). On the glacial Alpine lake world only, the cover adds a short sward near the camera, bank sward, waterline fern and sedge drifts, ferns, shrubs and cushions, litter, and above the meadow heath and sedge turf, cushions, dwarf willow and stones by height zone. It adds no texture and no pass. All of it is instanced in the existing cover draws, and every world's cover fits one merged draw (`MAX_COVER_ROWS`, held by `tests/world/sierra-undergrowth.test.ts`; the lake world uses all 32 shapes). Three rows of the preset table place it by level: `cover.undergrowth` (none at Minimal and Low; phone Medium 0.42), `cover.tundra` (the high turf, cushions and willow; phone Medium 0.4) and `cover.lakeThin` (where cover starts to thin with distance; 0.5 of reach elsewhere). Drawn cover instances on seed 373048 at phone Medium (`gfx=2`, 19 December 2026, headless Chrome on the Apple M2 Max, `cover.stats()`): 1,087 at the launch pad, 667 at a bank pose and 1,337 at a tree-limit pose with `cover.tundra` at 0.6, and 982 there at 0.4 (after the integration merge, `eaf8e9469`). With phone Medium's undergrowth at 0.42 and its waterline drifts kept to the first 1.3 m above the water (19 December 2026, settled): 1,076 at the launch pad, 657 at the bank pose and 883 at the tree-limit pose. On a Pixel 11 Pro at phone Medium, turning all ground cover off (`cover.density` 0) saved 1.90 ms a frame (14.22 to 12.32 ms, the Alpine lead, 19 December 2026). The cost of this cover alone has not been measured on the reference phone.
+Alpine lake ground cover (#762, 19 December 2026; `src/world/terrain/groundcover.ts`, `src/world/terrain/elevationUndergrowth.ts`). On the glacial Alpine lake world only, the cover adds a short sward near the camera, bank sward, waterline fern and sedge drifts, ferns, shrubs and cushions, litter, and above the meadow heath and sedge turf, cushions, dwarf willow and stones by height zone. It adds no texture and no pass. All of it is instanced in the existing cover draws, and every world's cover fits one merged draw (`MAX_COVER_ROWS`, held by `tests/world/sierra-undergrowth.test.ts`; the lake world uses all 32 shapes). Three rows of the preset table place it by level: `cover.undergrowth` (none at Minimal and Low; phone Medium 0.42), `cover.tundra` (the high turf, cushions and willow; phone Medium 0.4) and `cover.lakeThin` (where cover starts to thin with distance; 0.5 of reach elsewhere). Drawn cover instances on seed 373048 at phone Medium (`gfx=2`, 19 December 2026, headless Chrome on the Apple M2 Max, `cover.stats()`): 1,087 at the launch pad, 667 at a bank pose and 1,337 at a tree-limit pose with `cover.tundra` at 0.6, and 982 there at 0.4 (after the integration merge, `eaf8e9469`). With phone Medium's undergrowth at 0.42 and its waterline drifts kept to the first 1.3 m above the water (19 December 2026, settled): 1,076 at the launch pad, 657 at the bank pose and 883 at the tree-limit pose. On a Pixel 11 Pro at phone Medium, turning all ground cover off (`cover.density` 0) saved 1.90 ms a frame (14.22 to 12.32 ms, the Alpine lead, 19 December 2026). The cost of this cover alone has not been measured on the reference phone. Those counts are unreliable, too high as well as too low: two layers shared one fern shape and one count, so the bank's ferns were often missing and were read with the waterline's number (#1007, fixed 24 December 2026). Counted again on that day at phone Medium (`webgl=1`, a phone page in headless Chrome on the Apple M2 Max, settled): 1,644 at the launch pad of seed 373048, 132 of them the bank's ferns and shrubs, and 1,108 at a lakeside view of seed 894493 (eye -181, 25.5, -730). The bank and tree-limit poses above were not recorded, so they were not counted again. The 1,644 cannot be compared with the 1,076: the count itself changed on 19 December (`183acca82`, taken from where the camera is), and the Alpine land and its undergrowth were reshaped after it. At High, that lakeside view on a phone page draws 268 undergrowth plants where it drew 128; on the WebGL 2 path, which never drew the bank's ferns, a view into the wood on the same seed draws 466 where it drew 215. A 200 frame desktop drive over the meadow at High (seed 349433) averaged 1,230,618 triangles a frame against 1,229,007 on v26.12.2313. No frame time was measured for it.
 
 Alpine lake shore granite (issue #762, 18 December 2026; reshaped as weathered granite by #821, 23 December 2026; `src/world/terrain/ShoreBoulders.ts`, planted by `shoreBoulderLayout.ts`, shapes from `graniteBoulders/weathered.ts`) is on the glacial basin only. Boulders, stones in the shallows and cobble aprons share the glacial erratics' lit material, instanced in blocks of 96 m: a boulder draws 500 triangles near, 180 at mid range and 80 beyond it to the rock draw distance; a cobble draws 80 near, 20 out to 90 m and nothing beyond. Both reaches scale with a stone's size: a boulder 2.5 m in radius or more takes the full `terrain.sierraShoreNear` (60 m at High and above, 0 at phone Minimal, 20 m at phone Medium) and mid reach of 50 m plus 1.5 times it, a smaller one a share of them in proportion to its radius, never under 35 percent; a cobble's near reach of 28 m scales the same way against 0.45 m. Solid boulders, which carry colliders, draw their near level within at least 12 m whatever the setting, so a player touching one sees the surface they collide with. Only near boulders cast a shadow. Which stones draw is an instance count (`terrain.sierraShoreStones`, a PRESET_TABLE row) over stones sorted by rank, so a stone a level leaves out costs nothing and a level change builds nothing; solid boulders and each islet's heart stone draw at every level. Budgets set by the lane on 19 December 2026, at the worst of four lake cameras (the opening view, two bank points and an islet) on the seeded basin: phone Minimal 12k, phone Medium 30k, phone High 45k, desktop High 70k, desktop Ultra 100k triangles of shore stone. Counted offline on seeds 894493 and 373048 (23 December 2026, revision 2, the four-camera rig, before and after #821): phone Minimal 3.4k before, 4.8k after; phone Medium 4.3k, 5.8k; phone High 4.8k, 7.2k; desktop High and Ultra 5.9k, 11.4k. The Alpine talus fans (`graniteBoulders/talus.ts`, drawn by `TerrainOutcroppings.ts`) use the same shapes, with stones whose core lies inside a cliff removed after planting (#821); at the worst camera standing in a fan they count 16.0k before and 20.7k after at phone Minimal, 19.9k and 27.2k at phone Medium, 23.9k and 33.0k at phone High and 28.6k and 44.2k at desktop High, most of the rise being solid blocks held at their near level within 12 m. Draws are unchanged: a block draws up to one mesh per boulder form and level present. Its frame cost has not been measured.
 
@@ -517,10 +520,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   Laboratory Tracks selection generates the shared mechanical pod on demand (#621). Earlier authored
   GLBs are archived in `tools/models/`. The runtime asset gate accepts only the model files listed
   next, and `tests/vehicles2/retired-kinds.test.ts` keeps model files out of `public/`.
-- **Model files shipping now, under owner review (24 December 2026).** The v26.12.2400 build carries
-  nine GLB files, 575.7 KiB in all. This records what ships. It is not a standing rule: on
-  24 December 2026 the owner said "It feels wrong to bundle GLBs inside the game" and asked for a
-  proposal. None is in the startup files. The game requests the shared Omega file and one body
+- **Model files: Omega's five, and no others (owner, 24 December 2026, "Keep Omega, tighten the
+  rule", #1025).** The build carries five GLB files, 476.1 KiB in all. None is in the startup files.
+  A new one needs the owner's approval naming it. The game requests the shared Omega file and one body
   when it builds an Omega (`src/vehicles/omega/stockBase.ts`). Entry preparation covers the standard
   body. The Behemoth and Leviathan bodies are fetched and mounted the first time one appears in play,
   outside that preparation, and what the mount costs is unmeasured (#1025).
@@ -532,15 +534,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   | `assets/vehicles/omega-leviathan.glb` | 87.2 KiB | #783 |
   | `assets/vehicles/omega-behemoth.glb` | 86.9 KiB | #783 |
   | `assets/vehicles/omega-tracks.glb` | 86.3 KiB | #783 |
-  | `assets/terrain/cliffs/alpine-cliff-face.glb` | 41.4 KiB | #762 |
-  | `assets/terrain/cliffs/alpine-cliff-wing.glb` | 29.6 KiB | #762 |
-  | `assets/terrain/cliffs/alpine-cliff-face-lod1.glb` | 16.3 KiB | #762 |
-  | `assets/terrain/cliffs/alpine-cliff-wing-lod1.glb` | 12.4 KiB | #762 |
 
-  The owner approved Omega's five files on 19 December 2026 (#783). The four cliff files ship
-  without a recorded approval of their own, and nothing can request them: Alpine cliffs are generated
-  (#807), and that recipe never loads the kit (`src/world/terrain/TerrainOutcroppings.ts`). With their
-  texture, `alpine-cliff-maps.ktx2`, 617,811 bytes of the build are unreachable. #957 removes them.
+  The owner approved them on 19 December 2026 (#783). Alpine cliffs are generated (#807). Their unused
+  model kit, four GLBs and a texture, 617,811 bytes, no longer ships (#957).
 
   With `vehicles.newTrucks` enabled, guests can select Cyber and Omega and see them in shared rooms.
   Rey is not open to every player yet.
@@ -609,7 +605,7 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   order when split.
 - **Few binary assets in ordinary play.** Today's exceptions are Omega's five model files in
   section 6 and two Alpine texture packs (#762), 1.26 MiB for desktops and 477 KiB for phones. The
-  cliff models and their 504 KiB texture also ship but are never requested (section 6). The About images load only after a deliberate About entry.
+  About images load only after a deliberate About entry.
 
 No byte or first-frame budget is set beyond these. `tools/startup-profile.mjs` measures where
 the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling):
@@ -690,14 +686,28 @@ Enforced today, so a change need not re-prove it:
   regardless).
 - `tools/living-docs.mjs check`, in `tools/release.sh`: the tables in section 3 match the code.
 - `tools/build-size-check.mjs`, in `tools/release.sh` and `npm run test:tools` (settled owner
-  rule, 8 December 2026, `#476`): enforces zero video/gif binaries in deployed `dist/`, total
-  deployed `dist/` (excluding `.map` and `v/`) `<= 23.5 MiB` raw and `<= 10.5 MiB` gzip
-  (raised from 21.0 and 8.2 on 20 December 2026 for the terrain texture packs and their
-  decoder, `f05390542`, #762),
-  no GLB beyond the vehicle and cliff files in section 6 (`<= 250 KiB` a vehicle file and
-  `<= 1.2 MiB` together, `<= 100 KiB` a cliff file), `<= 320 KiB` for the generated share card, and `<= 250 KiB` for any
-  other deployed image. Welcome/About stills stay lightweight WebP files loaded only after
-  deliberate entry, and external reference meshes stay outside git in `/tmp/`.
+  rule, 8 December 2026, `#476`): enforces the limits in the table below. `LIMITS` in that file
+  is the one place the numbers live, and the table is copied from it. The two totals were raised
+  from 21.0 MiB raw and 8.2 MiB gzip on 20 December 2026 for the terrain texture packs and their
+  decoder (`f05390542`, #762). Welcome/About stills stay lightweight WebP files loaded only
+  after deliberate entry, and external reference meshes stay outside git in `/tmp/`.
+
+<!-- generated:buildSize (from LIMITS in tools/build-size-check.mjs; do not edit, run: node tools/living-docs.mjs sync) -->
+| In deployed `dist/` (excluding `.map` and frozen `v/`) | Limit | In `tools/build-size-check.mjs` |
+|---|---|---|
+| Everything deployed, raw | `<= 23.5 MiB` | `LIMITS.maxTotalRawBytes` |
+| Everything deployed, gzip | `<= 10.5 MiB` | `LIMITS.maxTotalGzipBytes` |
+| Video and animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) | `0` | `VIDEO_RE` |
+| Any other GLB, or one that is uncompressed, Draco or textured | `0` | `inspectVehicleGlb` |
+| A model file that no deployed script names, or that an HTML page names | `0` | `MODEL_LOADERS`, #1025 |
+| The generated share card | `<= 320 KiB` | `LIMITS.maxShareCardBytes` |
+| Any other image | `<= 250 KiB` | `LIMITS.maxImageBytes` |
+| One vehicle GLB under `assets/vehicles/` | `<= 250 KiB` | `LIMITS.maxVehicleGlbBytes` |
+| All vehicle GLBs together | `<= 1.2 MiB` | `LIMITS.maxTotalVehicleGlbBytes` |
+| One mobile (512 px) terrain KTX2 pack | `<= 600 KiB` | `LIMITS.maxTerrainKtx2MobileBytes` |
+| One desktop (1024 px) terrain KTX2 pack | `<= 1.5 MiB` | `LIMITS.maxTerrainKtx2DesktopBytes` |
+| All terrain KTX2 packs together | `<= 2.5 MiB` | `LIMITS.maxTotalTerrainKtx2Bytes` |
+<!-- /generated:buildSize -->
 
 Done, for a change that adds, moves or removes cost (each from a rule above or in `AGENTS.md`):
 
