@@ -401,10 +401,12 @@ describe('the card in the lobby', () => {
     vi.stubGlobal('document', { createElement: dom.createElement })
     const shownLog: (string | undefined)[] = []
     const rectLog: ({ x: number; y: number; width: number; height: number } | undefined)[] = []
+    let pinnedName: string | undefined
     const state = { enabled: true, descending: false, now: 0 }
     const card = new PlanetTooltip(dom.host, {
       enabled: () => state.enabled,
       recipeOf: id => id.split('~')[0],
+      pinnedNameOf: () => pinnedName,
       onShown: id => shownLog.push(id),
       onCardRect: rect => rectLog.push(rect),
       descending: () => state.descending,
@@ -414,6 +416,7 @@ describe('the card in the lobby', () => {
     })
     const nameEl = card.element.querySelector('.pc-name')!
     const glyphEl = card.element.querySelector('.biome-heading-glyph')!
+    const typeEl = card.element.querySelector('.pc-type')!
     const dualPlaces = [
       { id: 'desert', x: 260, y: 400, radius: 30, visible: true },
       { id: 'desert~2', x: 560, y: 400, radius: 30, visible: true },
@@ -440,6 +443,18 @@ describe('the card in the lobby', () => {
     card.point('moon'); card.layout(dualPlaces)
     expect(nameEl.textContent).toBe('Moon')
     expect(glyphEl.innerHTML).toBe(biomeGlyph('moon'))
+
+    // A card pinned for one named world carries that name as the small line; a hover never does.
+    expect(typeEl.textContent).toBe('')
+    pinnedName = 'Moririon Prime'
+    card.point(undefined); card.layout(dualPlaces)
+    card.point('desert'); card.layout(dualPlaces)
+    expect(nameEl.textContent).toBe('Desert')
+    expect(typeEl.textContent).toBe('Moririon Prime')
+    pinnedName = undefined
+    card.point(undefined); card.layout(dualPlaces)
+    card.point('desert'); card.layout(dualPlaces)
+    expect(typeEl.textContent).toBe('')
 
     // Leaving or disabling clears onShown cleanly so the floating lobby label returns.
     card.point(undefined); card.layout(dualPlaces)
