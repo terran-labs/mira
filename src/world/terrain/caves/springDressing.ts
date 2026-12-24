@@ -179,18 +179,16 @@ export function dressSpring(c: CavernPlacement, sampler: HeightSampler, volume: 
     }
   }
 
-  const rim = springBrow(data, c, near, far)
-  addBlocks(volume.collider, distant, blocks, rim?.collision)
   const line = ice ? -1e6 : terrainSnowHeight(data)
   const material = graniteMaterial(true, () => line)
-  let owners = 0
+  const rim = springBrow(data, c, volume.rock, near, far, material)
+  addBlocks(volume.collider, distant, blocks, rim?.collision)
+  near.geometry.addEventListener('dispose', () => material.dispose())
   function batch(parent: Mesh, name: string, geo: BufferGeometry, list: Stone[]) {
     if (!list.length) {
       geo.dispose()
       return 0
     }
-    owners++
-    geo.addEventListener('dispose', () => { if (--owners === 0) material.dispose() })
     const mesh = new InstancedMesh(geo, material, list.length)
     mesh.name = 'spring-dressing-' + name
     const planes = new InstancedBufferAttribute(new Float32Array(list.length * 4), 4)
@@ -207,10 +205,8 @@ export function dressSpring(c: CavernPlacement, sampler: HeightSampler, volume: 
     parent.add(mesh)
     return geo.getIndex()!.count / 3 * list.length
   }
-  const totals = {
+  return {
     near: (rim?.near ?? 0) + batch(near, 'fall', large, blocks) + batch(near, 'talus', chips, talus) + batch(near, 'cobbles', round, gravel),
     far: (rim?.far ?? 0) + batch(far, 'fall-far', distant, blocks),
   }
-  if (!owners) material.dispose()
-  return totals
 }

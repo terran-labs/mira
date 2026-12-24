@@ -1,5 +1,7 @@
-import { BufferAttribute, BufferGeometry, type Mesh } from 'three/webgpu'
+import { BufferAttribute, BufferGeometry, Color, InstancedMesh, type Material, type Mesh } from 'three/webgpu'
+import { paletteFor } from '../palettes'
 import type { TerrainData } from '../generate'
+import type { CavernRockMesh } from './cavernVolume'
 import { rng, smoothstep } from '../noise'
 import { centreline, CLEAR_LANE_HALF, CLEAR_LANE_TOP, floorAt, toWorld, type CavernPlacement } from './cavernShape'
 import { surfaceField, terrainSurfaceAt } from './realHoles'
@@ -9,7 +11,7 @@ interface Lip { s: number; t: number; y: number }
 // Find daylight inside the cut, then trace the actual edge of the hole on the hillside.
 // In plan the head and sides of the trench form one curve. Sampling an ellipse at the
 // nominal portal instead leaves daylight between the rock and the sloping ground.
-function surveyRim(data: TerrainData, c: CavernPlacement) {
+function surveyRim(data: TerrainData, c: CavernPlacement, rock: CavernRockMesh) {
   const world = { x: 0, z: 0 }
   const sample = { value: 0, skin: 0 }
   function open(s: number, t: number) {
@@ -38,6 +40,18 @@ function surveyRim(data: TerrainData, c: CavernPlacement) {
     const { x, z } = toWorld(c, s, t, world)
     lip.push({ s, t, y: terrainSurfaceAt(data, x, z) })
   }
+  // The triangulated underside rounds off below the zero contour. Seat the brow
+  // over that edge too, including on a shallow hillside where the two diverge.
+  const p = rock.positions, n = rock.normals
+  for (let i = 0; i < p.length; i += 3) {
+    if (n[i + 1] > -0.42 || p[i + 1] < c.y + CLEAR_LANE_TOP + 0.6) continue
+    const x = p[i] + c.centreX - c.x, z = p[i + 2] + c.centreZ - c.z
+    const s = x * c.dirX + z * c.dirZ, t = z * c.dirX - x * c.dirZ
+    if (s > c.portal + 5) continue
+    for (const v of lip) {
+      if (Math.abs(t - v.t) < 0.78 && s >= v.s - 0.45 && s <= v.s + 3.6) v.y = Math.min(v.y, p[i + 1])
+    }
+  }
   return lip
 }
 
@@ -46,37 +60,52 @@ function surveyRim(data: TerrainData, c: CavernPlacement) {
 function bedrock(data: TerrainData, c: CavernPlacement, lip: Lip[], near: boolean) {
   const survey = c.springSurvey!
   const random = rng(c.seed ^ 0x105819)
-  const runs = 4 + Math.round(survey.jointing * 2)
-  const sides = near ? 12 : 8, segments = near ? 9 : 5
+  // Measure arc length in metres. A wide but shallow slot gets more joints,
+  // never one long face stretched across the opening.
+  const distance = [0]
+  for (let i = 1; i < lip.length; i++) {
+    const a = lip[i - 1], b = lip[i]
+    distance.push(distance[i - 1] + Math.hypot(a.s - b.s, a.t - b.t, a.y - b.y))
+  }
+  const length = distance[80]
+  const extent = Math.min(37.6, length)
+  const runs = Math.min(8, Math.max(4, Math.ceil(extent / 4.7) + Math.round(survey.jointing)))
+  const sides = near ? 10 : 8, segments = near ? 8 : 4
   const positions: number[] = [], indices: number[] = []
   const edge: number[] = []
   for (let i = 0; i <= runs; i++) {
-    edge.push(i === 0 ? 0 : i === runs ? 80 : (i + random() * 0.58 - 0.29) * 80 / runs)
+    const offset = i === 0 || i === runs ? 0 : (random() - 0.5) * Math.min(0.94, 4.8 - extent / runs)
+    edge.push((length - extent) / 2 + i * extent / runs + offset)
   }
   const world = { x: 0, z: 0 }
   const rounded = (x: number) => Math.sign(x) * Math.pow(Math.abs(x), 0.57)
   for (let k = 0; k < runs; k++) {
     const first = positions.length / 3
-    const thickness = 1.78 + random() * 0.97
-    const projection = 0.77 + random() * 0.66
+    const thickness = 1.86 + random() * 0.63
+    const projection = 0.5 + random() * 0.83
     const dip = survey.across + (random() - 0.5) * 0.32
     const seed = random() * 10
     for (let i = 0; i <= segments; i++) {
       const u = i / segments
-      const at = Math.max(0, Math.min(80, edge[k] - 2 + u * (edge[k + 1] - edge[k] + 4)))
-      const p = lip[Math.round(at)]
+      const d = Math.max(0, Math.min(length, edge[k] - 0.6 + u * (edge[k + 1] - edge[k] + 1.2)))
+      let m = 0
+      while (m < 79 && distance[m + 1] < d) m++
+      const f = (d - distance[m]) / Math.max(1e-6, distance[m + 1] - distance[m])
+      const at = m + f
+      const a = lip[m], b = lip[m + 1]
+      const p = { s: a.s + (b.s - a.s) * f, t: a.t + (b.t - a.t) * f, y: a.y + (b.y - a.y) * f }
       const angle = (at - 40) * Math.PI / 80
       const side = Math.sin(angle), crown = Math.cos(angle)
-      const seam = 0.72 + 0.28 * smoothstep(0, 0.21, Math.min(u, 1 - u))
+      const seam = 0.77 + 0.23 * smoothstep(0, 0.21, Math.min(u, 1 - u))
       for (let j = 0; j < sides; j++) {
         const theta = 2 * Math.PI * j / sides
         const ripple = Math.sin(3 * theta + seed + u * 6) * 0.06 + Math.sin(seed - u * 11) * 0.06
         const back = rounded(Math.cos(theta)) * seam
         const outer = rounded(Math.sin(theta)) * seam
         const s = p.s + (1 + back) * 1.53 - projection * (1 - back) * 0.5 + ripple
-        const radius = (0.4 + outer * 0.6) * thickness + dip * (u - 0.5) + ripple
+        const radius = (outer * 0.53 - 0.035) * thickness + dip * (u - 0.5) + ripple
         let t = p.t + side * radius
-        let y = p.y + crown * radius + survey.along * (s - p.s)
+        let y = p.y + crown * radius + survey.along * (s - p.s) - 0.22
         const { x, z } = toWorld(c, s, t, world)
         const hill = terrainSurfaceAt(data, x, z)
         y -= smoothstep(0.19, 0.87, back) * Math.max(0, y - hill + 0.52)
@@ -127,7 +156,7 @@ function joinRock(parent: Mesh, shape: BufferGeometry) {
   normals.set(normal.array, old * 3)
   for (let i = old; i < count; i++) {
     const exposure = smoothstep(-0.68, 0.52, normals[i * 3 + 1])
-    cavern[4 * i] = 0.09 + exposure * 0.88
+    cavern[4 * i] = 0.05 + exposure * 0.94
     cavern[4 * i + 1] = 0.48 + exposure * 0.45
     fill[i] = (1 - exposure) * 0.48
     mouth[i] = 1 - exposure
@@ -146,12 +175,47 @@ function joinRock(parent: Mesh, shape: BufferGeometry) {
   source.computeBoundingSphere()
 }
 
-export function springBrow(data: TerrainData, c: CavernPlacement, near: Mesh, far: Mesh) {
-  const lip = surveyRim(data, c)
+// Only sun-facing tops join the terrain batch up close. The exposed stone uses the
+// same mineral grain and joints as fallen blocks, tinted by this world's rock palette.
+function exposeFaces(data: TerrainData, parent: Mesh, shape: BufferGeometry, material: Material) {
+  const normal = shape.getAttribute('normal')
+  const cap: number[] = [], sides: number[] = []
+  for (let i = 0; i < shape.index!.count; i += 3) {
+    const a = shape.index!.getX(i), b = shape.index!.getX(i + 1), d = shape.index!.getX(i + 2)
+    const up = (normal.getY(a) + normal.getY(b) + normal.getY(d)) / 3
+    const list = up > 0.71 ? cap : sides
+    list.push(a, b, d)
+  }
+  shape.setIndex(cap)
+  joinRock(parent, shape)
+  shape.setIndex(sides)
+  const pos = shape.getAttribute('position')
+  const ao = new Float32Array(pos.count), joints = new Float32Array(pos.count * 4)
+  const water = new Float32Array(pos.count).fill(-1e6), planes = new Float32Array(pos.count * 4)
+  for (let i = 0; i < pos.count; i++) {
+    const up = normal.getY(i), x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+    ao[i] = 0.43 + 0.51 * smoothstep(-0.95, 0.64, up)
+    joints.set([x * 0.37 + z * 0.21, y * 0.5, 1 - up * up, 0.8 + 0.14 * Math.sin(x * 4.8 + z)], i * 4)
+    planes.set([0, 1, 0, 0.16 - y], i * 4)
+  }
+  shape.setAttribute('aStoneAo', new BufferAttribute(ao, 1))
+  shape.setAttribute('aStoneJoint', new BufferAttribute(joints, 4))
+  shape.setAttribute('aStoneGround', new BufferAttribute(planes, 4))
+  shape.setAttribute('aStoneWaterY', new BufferAttribute(water, 1))
+  const face = new InstancedMesh(shape, material, 1)
+  face.name = 'spring-dressing-rim'
+  const palette = paletteFor(data.settings.look)
+  face.setColorAt(0, new Color(palette.rockLight).lerp(new Color(0xffffff), 0.29))
+  face.receiveShadow = true
+  parent.add(face)
+}
+
+export function springBrow(data: TerrainData, c: CavernPlacement, rock: CavernRockMesh, near: Mesh, far: Mesh, material: Material) {
+  const lip = surveyRim(data, c, rock)
   if (!lip.length) return
   const close = bedrock(data, c, lip, true), distant = bedrock(data, c, lip, false)
-  joinRock(near, close)
+  const triangles = close.index!.count / 3
+  exposeFaces(data, near, close, material)
   joinRock(far, distant)
-  close.dispose()
-  return { near: close.index!.count / 3, far: distant.index!.count / 3, collision: distant }
+  return { near: triangles, far: distant.index!.count / 3, collision: distant }
 }
