@@ -28,7 +28,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
+      # v3 asks sdkmanager for the `tools` package, which Google no longer serves (#1111). v4 asks for
+      # platform-tools only. Pinned to a commit: this job signs the app, and the action is a third party's.
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       - run: sdkmanager "platforms;android-37" "build-tools;37.0.0"
       - name: Build signed APKs
         env:
