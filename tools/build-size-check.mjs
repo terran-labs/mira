@@ -5,15 +5,22 @@
  * Inspects a built `dist/` folder (excluding source maps `.map`, `.assetsignore`, and frozen
  * `v/` archive metadata), prints a concise category breakdown table, and exits 1 if:
  *   1. Any video/animated-gif binary (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) ships in `dist/`.
- *   2. Total deployed size exceeds MAX_TOTAL_RAW_BYTES or MAX_TOTAL_GZIP_BYTES.
+ *   2. Total deployed size exceeds `maxTotalRawBytes` or `maxTotalGzipBytes`.
  *   3. Any stray, uncompressed, Draco, or textured GLB ships, any compressed vehicle GLB
- *      under `assets/vehicles/` exceeds `maxVehicleGlbBytes` (250 KiB), or all vehicle GLBs
- *      together exceed `maxTotalVehicleGlbBytes` (1.2 MiB).
+ *      under `assets/vehicles/` exceeds `maxVehicleGlbBytes`, or all vehicle GLBs together
+ *      exceed `maxTotalVehicleGlbBytes`.
  *   4. Any stray, unhashed, or malformed `.ktx2` ships, any mobile (<= 512 px) terrain KTX2
- *      pack exceeds `maxTerrainKtx2MobileBytes` (600 KiB), any desktop (<= 1024 px) terrain
- *      KTX2 pack exceeds `maxTerrainKtx2DesktopBytes` (1.5 MiB), or all terrain KTX2 packs
- *      together exceed `maxTotalTerrainKtx2Bytes` (2.5 MiB).
- *   5. Any share card exceeds MAX_SHARE_CARD_BYTES or any other image exceeds MAX_IMAGE_BYTES.
+ *      pack exceeds `maxTerrainKtx2MobileBytes`, any desktop (<= 1024 px) terrain KTX2 pack
+ *      exceeds `maxTerrainKtx2DesktopBytes`, or all terrain KTX2 packs together exceed
+ *      `maxTotalTerrainKtx2Bytes`.
+ *   5. Any share card exceeds `maxShareCardBytes` or any other image exceeds `maxImageBytes`.
+ *   6. A model file ships that no deployed script names, or an HTML page names one (#1025):
+ *      every model file must be reachable by a player, and the first download requests none.
+ *
+ * LIMITS below is the one place the numbers live. `limitsTable()` prints them, and
+ * `node tools/living-docs.mjs sync` copies that table into docs/PERFORMANCE-STANDARDS.md.
+ * AGENTS.md and the area agent files state them by hand; tools/build-size-check.test.mjs fails
+ * when one of those differs from LIMITS. Change a number here, then run sync and that test.
  *
  * Usage:
  *   node tools/build-size-check.mjs [distDir]
@@ -23,8 +30,7 @@ import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import {
-  GLB, TERRAIN_BASIS, TERRAIN_CLIFF_GLB, TERRAIN_CLIFF_KTX2, TERRAIN_KTX2, VEHICLE_GLB,
-  inspectTerrainCliffKtx2, inspectTerrainKtx2, inspectVehicleGlb,
+  GLB, TERRAIN_BASIS, TERRAIN_KTX2, VEHICLE_GLB, inspectTerrainKtx2, inspectVehicleGlb,
 } from './check-shipped-assets.mjs'
 
 const KiB = 1024
@@ -36,7 +42,8 @@ export const KTX2_RE = /\.ktx2$/i
 export const SHARE_CARD_RE = /^brand\/share-[0-9a-f]{8}\.png$/
 
 export const LIMITS = {
-  // Base 21.0 MiB raw / 8.2 MiB gzip (#476) + 2.5 MiB raw / 2.3 MiB gzip terrain KTX2 & Basis transcoder headroom (#762).
+  // Base 21.0 MiB raw / 8.2 MiB gzip (#476) + 2.5 MiB raw / 2.3 MiB gzip terrain KTX2 & Basis transcoder headroom
+  // (#762, raised in f05390542 on 20 December 2026). Whether to tighten them again is the owner's question on #1000.
   maxTotalRawBytes: Math.round(23.5 * MiB),
   maxTotalGzipBytes: Math.round(10.5 * MiB),
   maxShareCardBytes: 320 * KiB,
@@ -46,9 +53,55 @@ export const LIMITS = {
   maxTerrainKtx2MobileBytes: 600 * KiB,
   maxTerrainKtx2DesktopBytes: Math.round(1.5 * MiB),
   maxTotalTerrainKtx2Bytes: Math.round(2.5 * MiB),
-  maxTerrainCliffGlbBytes: 100 * KiB,
-  maxTerrainCliffKtx2Bytes: 600 * KiB,
-  maxTotalTerrainCliffKitBytes: 750 * KiB,
+}
+
+/**
+ * The source files allowed to request a model file, each approved by the owner by name (#1025,
+ * 24 December 2026: "Keep Omega, tighten the rule"). Adding a file here needs his approval naming
+ * the model it loads. tools/build-size-check.test.mjs fails when any other file under src/ imports one.
+ */
+export const MODEL_LOADERS = [
+  'src/vehicles/omega/stockBase.ts', // Omega, #783, 19 December 2026
+]
+
+/** What each limit covers, in the order the documents list them. A limit with no entry here fails limitsTable(). */
+const LIMIT_LABELS = {
+  maxTotalRawBytes: 'Everything deployed, raw',
+  maxTotalGzipBytes: 'Everything deployed, gzip',
+  maxShareCardBytes: 'The generated share card',
+  maxImageBytes: 'Any other image',
+  maxVehicleGlbBytes: 'One vehicle GLB under `assets/vehicles/`',
+  maxTotalVehicleGlbBytes: 'All vehicle GLBs together',
+  maxTerrainKtx2MobileBytes: 'One mobile (512 px) terrain KTX2 pack',
+  maxTerrainKtx2DesktopBytes: 'One desktop (1024 px) terrain KTX2 pack',
+  maxTotalTerrainKtx2Bytes: 'All terrain KTX2 packs together',
+}
+
+/** A size the way the documents state it: `23.5 MiB`, `250 KiB`. */
+export function statedSize(bytes) {
+  return bytes >= MiB ? `${+(bytes / MiB).toFixed(2)} MiB` : `${+(bytes / KiB).toFixed(1)} KiB`
+}
+
+/**
+ * Every limit this gate enforces, as the table the performance standard carries. The two rows of
+ * zero are rules without a number in LIMITS: no video or animation binary, and no GLB that is not
+ * a checked vehicle mesh.
+ */
+export function limitsTable(limits = LIMITS) {
+  const videos = /\(([^)]*)\)/.exec(VIDEO_RE.source)[1].split('|').map(ext => `\`.${ext}\``).join(', ')
+  const sizes = Object.keys(limits).map(key => {
+    if (!LIMIT_LABELS[key]) throw new Error(`LIMITS.${key} has no entry in LIMIT_LABELS, so the documents would not state it`)
+    return `| ${LIMIT_LABELS[key]} | \`<= ${statedSize(limits[key])}\` | \`LIMITS.${key}\` |`
+  })
+  return [
+    '| In deployed `dist/` (excluding `.map` and frozen `v/`) | Limit | In `tools/build-size-check.mjs` |',
+    '|---|---|---|',
+    ...sizes.slice(0, 2),
+    `| Video and animation binaries (${videos}) | \`0\` | \`VIDEO_RE\` |`,
+    '| Any other GLB, or one that is uncompressed, Draco or textured | `0` | `inspectVehicleGlb` |',
+    '| A model file that no deployed script names, or that an HTML page names | `0` | `MODEL_LOADERS`, #1025 |',
+    ...sizes.slice(2),
+  ].join('\n')
 }
 
 function walk(dir, out = []) {
@@ -62,7 +115,7 @@ function walk(dir, out = []) {
 
 function categoryOf(rel) {
   if (VIDEO_RE.test(rel)) return 'video'
-  if (KTX2_RE.test(rel) || TERRAIN_BASIS.test(rel) || TERRAIN_CLIFF_GLB.test(rel)) return 'terrain'
+  if (KTX2_RE.test(rel) || TERRAIN_BASIS.test(rel)) return 'terrain'
   if (rel.endsWith('.wasm')) return 'wasm'
   if (GLB.test(rel)) return 'glb'
   if (rel.startsWith('assets/lab/') || rel.startsWith('lab/')) return 'lab'
@@ -102,7 +155,9 @@ export function checkBuildSize(distDir, limits = LIMITS) {
   let totalGzip = 0
   let totalVehicleGlbRaw = 0
   let totalTerrainKtx2Raw = 0
-  let totalTerrainCliffKitRaw = 0
+  const models = [] // every model file the placement rules allow
+  const scripts = [] // the text of every deployed script
+  const pages = [] // [path, text] of every deployed HTML page
 
   for (const full of walk(distDir)) {
     const rel = relative(distDir, full).split(sep).join('/')
@@ -120,18 +175,14 @@ export function checkBuildSize(distDir, limits = LIMITS) {
     categories[cat].raw += raw
     categories[cat].gzip += gzip
 
+    if (/\.(js|mjs)$/i.test(rel)) scripts.push(buf.toString('latin1'))
+    else if (/\.html?$/i.test(rel)) pages.push([rel, buf.toString('latin1')])
+    if (VEHICLE_GLB.test(rel)) models.push(rel)
+
     if (VIDEO_RE.test(rel)) {
       violations.push(`forbidden video/animation binary in dist/: ${rel} (${fmtBytes(raw)})`)
     } else if (GLB.test(rel)) {
-      if (TERRAIN_CLIFF_GLB.test(rel)) {
-        totalTerrainCliffKitRaw += raw
-        for (const problem of inspectVehicleGlb(buf)) {
-          violations.push(`invalid terrain cliff GLB in dist/: ${rel} (${problem})`)
-        }
-        if (raw > limits.maxTerrainCliffGlbBytes) {
-          violations.push(`terrain cliff GLB exceeds ${fmtBytes(limits.maxTerrainCliffGlbBytes)} ceiling: ${rel} (${fmtBytes(raw)})`)
-        }
-      } else if (!VEHICLE_GLB.test(rel)) {
+      if (!VEHICLE_GLB.test(rel)) {
         violations.push(`forbidden GLB in dist/: ${rel} (${fmtBytes(raw)})`)
       } else {
         totalVehicleGlbRaw += raw
@@ -143,15 +194,7 @@ export function checkBuildSize(distDir, limits = LIMITS) {
         }
       }
     } else if (KTX2_RE.test(rel)) {
-      if (TERRAIN_CLIFF_KTX2.test(rel)) {
-        totalTerrainCliffKitRaw += raw
-        for (const problem of inspectTerrainCliffKtx2(buf)) {
-          violations.push(`invalid terrain cliff KTX2 in dist/: ${rel} (${problem})`)
-        }
-        if (raw > limits.maxTerrainCliffKtx2Bytes) {
-          violations.push(`terrain cliff KTX2 exceeds ${fmtBytes(limits.maxTerrainCliffKtx2Bytes)} ceiling: ${rel} (${fmtBytes(raw)})`)
-        }
-      } else if (!TERRAIN_KTX2.test(rel)) {
+      if (!TERRAIN_KTX2.test(rel)) {
         violations.push(`forbidden KTX2 in dist/: ${rel} (${fmtBytes(raw)})`)
       } else {
         totalTerrainKtx2Raw += raw
@@ -175,14 +218,25 @@ export function checkBuildSize(distDir, limits = LIMITS) {
     }
   }
 
+  // #1025: every model file must be reachable by a player, and the first download requests none.
+  // A file is reachable when a deployed script names it; Vite writes the hashed name into the
+  // chunk of whichever loader imports it. A page that names one would fetch it before play.
+  for (const rel of models) {
+    const name = rel.slice(rel.lastIndexOf('/') + 1)
+    if (!scripts.some(text => text.includes(name))) {
+      violations.push(`model file nothing requests in dist/: ${rel} (no deployed script names it; remove it or load it)`)
+    }
+  }
+  for (const [rel, text] of pages) {
+    const named = /[\w./-]*\.glb\b/i.exec(text)
+    if (named) violations.push(`${rel} names a model file (${named[0]}); the first download must request none`)
+  }
+
   if (totalVehicleGlbRaw > limits.maxTotalVehicleGlbBytes) {
     violations.push(`total vehicle GLBs ${fmtBytes(totalVehicleGlbRaw)} exceeds ceiling ${fmtBytes(limits.maxTotalVehicleGlbBytes)}`)
   }
   if (totalTerrainKtx2Raw > limits.maxTotalTerrainKtx2Bytes) {
     violations.push(`total terrain KTX2 packs ${fmtBytes(totalTerrainKtx2Raw)} exceeds ceiling ${fmtBytes(limits.maxTotalTerrainKtx2Bytes)}`)
-  }
-  if (totalTerrainCliffKitRaw > limits.maxTotalTerrainCliffKitBytes) {
-    violations.push(`total terrain cliff kit assets ${fmtBytes(totalTerrainCliffKitRaw)} exceeds ceiling ${fmtBytes(limits.maxTotalTerrainCliffKitBytes)}`)
   }
   if (totalRaw > limits.maxTotalRawBytes) {
     violations.push(`total deployed raw size ${fmtBytes(totalRaw)} exceeds ceiling ${fmtBytes(limits.maxTotalRawBytes)}`)
