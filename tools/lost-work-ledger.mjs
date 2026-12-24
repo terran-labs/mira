@@ -42,7 +42,7 @@
  */
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -309,8 +309,9 @@ async function readRecord({ root, out, state, memory, start }) {
   const rescued = worktreesFrom(rescue), found = (rescued ?? []).map((w) => ({ ...w, closed: w.closed || shut(w.path), old: !listed(w) }))
   record.treesAt = rescued && time(rescue.goodAt)
   record.firstAt = memory.firstAt ?? now // where a page that has never read them counts from
-  // The rescue's marks fit a list with as many places. After a change nothing is opened until it has read everything again.
-  const told = rescue?.closed, marked = Boolean(places && told?.places === places.length)
+  // The rescue's marks fit the list it read. After any change nothing is opened until it has read everything again. The
+  // number alone does not show one place put for another, and a file moved into place keeps its mtime, but not its ctime.
+  const told = rescue?.closed, marked = Boolean(places && told?.places === places.length && statSync(join(out, 'local-rescue-skip.txt')).ctimeMs < record.treesAt)
   if (rescued && places && !marked) problems.push({ source: 'the closed places', text: 'No commit on this disk was compared with GitHub: the worktrees have not been read since the list of closed places was made or changed.' })
   record.shut = places?.length || told?.places ? { places: places?.length ?? told.places, ...(marked && { commits: told.commits, files: told.files, copies: told.copies ?? 0 }) } : null
   // The rescue counts commits, and some may have been pushed since: read them again here.

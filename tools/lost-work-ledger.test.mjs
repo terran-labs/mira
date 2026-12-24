@@ -473,10 +473,12 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     assert.doesNotMatch(html(), /secret-/)
     assert.equal((await ledger('--start')).status, 0)
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(out, 'start.json'), 'utf8')).rows), [`disk:${plain}`])
-    // One more place, which the record's marks know nothing about. Until the rescue has read again nothing is opened, so the copy counts as lost.
-    writeFileSync(list, [...places, plain].join('\n')); await ledger()
+    // One place put for another: as many as before, and the record's marks know nothing about the new one. Until the rescue has read again
+    // nothing is opened, so the copy counts as lost.
+    writeFileSync(list, [places[0], plain].join('\n')); await ledger()
     assert.deepEqual(disk().filter((r) => r.level === 'red').map((r) => r.path), ['(no worktree) keep/16-copy'])
-    assert.match(line(), /3 closed places\. What is in them has not been counted/); assert.match(html(), /have not been read since the list of closed places was made or changed/)
+    assert.match(line(), /2 closed places\. What is in them has not been counted/); assert.match(html(), /have not been read since the list of closed places was made or changed/)
+    assert.doesNotMatch(html(), /secret-/)
     // Without the list, or with a place that is gone from the disk, the same. The page does not say which.
     for (const text of [null, join(dir, 'secret-gone')]) {
       text ? writeFileSync(list, text) : rmSync(list); await ledger()
