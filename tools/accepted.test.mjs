@@ -159,6 +159,7 @@ describe('the real tools on a small train', { concurrency: true }, () => {
     const job = { job: '1224-093409-run-3c2d797ad', issue: 1004, branch: null, tip: failed, state: 'failed', rc: 0, endedAt: minutes(60), text: 'rc=0, but tests failed', tests: [FILE], failedTests: [FILE], passedTests: [], meantToFail: null }
     const pass = (tip, more) => ({ ...job, job: 'later', tip, state: 'passed', endedAt: minutes(5), failedTests: [], passedTests: [FILE], ...more })
     const refused = async (...args) => { const r = await accepted('accept', ...args); assert.equal(r.status, 1, r.stdout); return r.stderr }
+    nexus([{ ...job, mayBeMeant: 'without the fix' }]); await refused('feat/1004-daylight') // words that may excuse it do not
     nexus([job])
     for (const name of ['feat/1004-daylight', 'feat/1002-sliders']) assert.match(await refused(name), /reported a pass, a test failed[\s\S]*--answer 1224-093409-run-3c2d797ad[\s\S]*Nothing was accepted/)
     // The pass must be inside what is accepted: the fixed tip has it, the older commit and the branch cut before the fix do not.

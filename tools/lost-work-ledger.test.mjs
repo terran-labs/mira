@@ -149,6 +149,9 @@ test('the local rescue file is believed only while it is fresh, and an edit afte
   // A copy leaves some files out, by name. Those exist nowhere else, so the row is not finished.
   const partly = only({ worktrees: worktreesFrom(file({}, { skipped: { secretLike: ['notes.key'], buildOutput: 3 } }), NOW).map((w) => ({ ...w, issue: 11 })) })
   assert.deepEqual([partly.level, partly.notes[0]], ['watch', 'Never copied, and nothing else will save them: notes.key.'])
+  // What git ignores is named, a few and a count, and holds no row open.
+  const ignores = only({ worktrees: worktreesFrom(file({}, { skipped: { ignored: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], secretLike: [] } }), NOW).map((w) => ({ ...w, issue: 11 })) })
+  assert.deepEqual([ignores.level, ignores.notes], ['done', ['Ignored by git, so not copied: a, b, c, d, e and 2 more.']])
   assert.equal(worktreesFrom(null, NOW), null)
   // Bug: a branch made to keep a worktree's commit listed the same work twice. One without a worktree still counts.
   const both = file({}, { head: 'a'.repeat(40) }), kept = (head) => ({ ...both.rows[0], path: null, branch: 'keep/11-thing', head })
@@ -189,12 +192,17 @@ test('red: a job that reported a pass while a test failed, until a later pass of
   assert.deepEqual([verdict([check, pass({ passedTests: ['*'] })]), verdict([{ ...check, meantToFail: 'WANT_FAIL=1' }]), verdict([check], { settled: { [failed.job]: 'passed: seen in the browser' } })], ['open', 'open', 'settled'])
   assert.match(judge(record({ hidden: hiddenFailures([check], { proves: () => true }) })).rows[0].reasons[0].text, /a check failed, and nobody has said it is fixed: FAIL the lobby opened black/)
   assert.deepEqual([[FILE], ['typecheck'], ['*']].map((passedTests) => verdict([{ ...failed, failedTests: ['typecheck'] }, pass({ passedTests })])), ['open', 'passed', 'passed'])
-  // A thread working on it does not make it green, and words that may excuse it are shown, not believed.
-  const { rows, stopped } = judge(record({ hidden: hiddenFailures([{ ...failed, branch: 'feat/1004-daylight', mayBeMeant: 'without the fix' }], { proves: () => true }), threads: [thread({ title: '#1004 x', status: 'running' })], branches: [branch({ branch: 'origin/feat/1004-daylight', sha: failed.tip, tip: 'ccccccccc', issue: 1004 })] }))
-  const row = rows.find((r) => r.key.startsWith('hidden:'))
+  // A thread working on it does not make it green.
+  const shown = (jobs, more = {}) => judge(record({ hidden: hiddenFailures(jobs, { proves: () => true, ...more }), threads: [thread({ title: '#1004 x', status: 'running' })], branches: [branch({ branch: 'origin/feat/1004-daylight', sha: failed.tip, tip: 'ccccccccc', issue: 1004 })] }))
+  const here = { ...failed, branch: 'feat/1004-daylight' }, { rows, stopped } = shown([here]), row = rows.find((r) => r.key.startsWith('hidden:'))
   assert.deepEqual([row.level, ...kinds(row), row.branch, stopped], ['red', 'hidden-failure', 'feat/1004-daylight', true])
   assert.match(row.reasons[0].text, /^Reported pass, test failed, no later pass: tests\/world\/arrive/)
-  assert.match(row.notes.join(' '), /may have been meant to fail: "without the fix"/)
+  // Words that may excuse it are shown and stop nobody (the coordinator, 24 December), but they settle nothing: it is still open.
+  const perhaps = { ...here, mayBeMeant: 'without the fix' }, amber = shown([perhaps]), said = shown([perhaps], { settled: { [failed.job]: 'real: the fix does not work' } })
+  assert.deepEqual([amber.stopped, said.stopped, verdict([perhaps]), verdict([{ ...perhaps, failedChecks: ['FAIL black'] }])], [false, true, 'open', 'open'])
+  const unsure = amber.rows.find((r) => r.key.startsWith('hidden:'))
+  assert.deepEqual([unsure.level, unsure.reasons[0].text], ['watch', `Unmarked failure, may be deliberate: ${FILE}.`])
+  assert.match(unsure.notes.join(' '), /may have been meant to fail: "without the fix"/)
 })
 
 test('lost work stops new work after two hours, and a run that could not see never says go', () => {

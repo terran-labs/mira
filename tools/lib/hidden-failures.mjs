@@ -35,7 +35,8 @@ export function hiddenFailures(jobs, { settled = {}, proves }) {
     // Every pass that proves it, not only the first: `accept` asks later which of them is inside one tip.
     const by = check ? [] : passes.filter((p) => p.endedAt > j.endedAt && covers(p.passedTests, files) && proves(j, p)).map((p) => p.job)
     const verdict = said && !/^real\b/.test(said) ? 'settled' : j.meantToFail && !said && !check ? 'meant' : by.length ? 'passed' : 'open'
-    return { ...j, files, by, verdict }
+    // Words that may excuse it, and nobody's answer yet. The page shows it in amber; it is still open, and `accept` refuses it.
+    return { ...j, files, by, verdict, maybe: verdict === 'open' && !said && !check && Boolean(j.mayBeMeant) }
   })
 }
 
@@ -121,7 +122,7 @@ function worthKeeping(jobs, rows, graph) {
     passes.set(job, { job, tip, issue, state, endedAt, passedTests })
     if (h.branch && !graph.contains(tip, h.tip)) branches[job] = h.branch
   }
-  return { version: 1, branches, rows: kept.map(({ tail, files, by, verdict, ...h }) => h), passes: [...passes.values()] }
+  return { version: 1, branches, rows: kept.map(({ tail, files, by, verdict, maybe, ...h }) => h), passes: [...passes.values()] }
 }
 
 /** Written whole beside the page, by the page alone: `accept` only reads it. */

@@ -218,7 +218,9 @@ export function judge(record, overrides = {}) {
     // New files alone are as often scratch as work, so they are shown and do not go red by themselves.
     const level = w.backedUp ? (w.skipped?.length ? 'watch' : 'done') : (at && now - at < options.freshMs) || !(w.unpushed || w.files) ? 'watch' : 'red'
     add({ key: `disk:${w.path}`, issue: w.issue, title: w.title ?? '', branch: w.branch, tip: w.head?.slice(0, 9) ?? null, at, path: w.path, who: known ? ownersOf({ issue: w.issue, path: w.path }, threads, options).map(describe) : [], level, since: at,
-      notes: w.skipped?.length ? [`Never copied, and nothing else will save them: ${w.skipped.slice(0, 12).join(', ')}${w.skipped.length > 12 ? ` and ${w.skipped.length - 12} more` : ''}.`] : [],
+      notes: [w.skipped?.length && `Never copied, and nothing else will save them: ${w.skipped.slice(0, 12).join(', ')}${w.skipped.length > 12 ? ` and ${w.skipped.length - 12} more` : ''}.`,
+        // Git was told these are not work, so they hold no row open. They are named, because nobody else will.
+        w.ignored?.all > 0 && `Ignored by git, so not copied: ${w.ignored.some.join(', ')}${w.ignored.all > w.ignored.some.length ? ` and ${w.ignored.all - w.ignored.some.length} more` : ''}.`].filter(Boolean),
       reasons: [{ kind: 'one-disk', text: w.backedUp ? `${what}, copied: ${w.backedUp}.` : `On this disk only: ${what}.` }],
       // A push is only ever the rescue's own, of a commit it has looked through: this repository is public.
       next: w.unpushed && w.push === 'ready' && w.pushCommand ? w.pushCommand : w.unpushed && w.push === 'held' ? `Not to be pushed as it is: ${w.heldBecause}.`
@@ -236,12 +238,12 @@ export function judge(record, overrides = {}) {
 
   for (const h of (record.hidden ?? []).filter((x) => x.verdict === 'open')) {
     const { branch, issue } = h, on = record.branches?.find((b) => b.branch === `origin/${branch}`), tip = h.tip?.slice(0, 9) ?? null
-    add({ key: `hidden:${h.job}`, issue, title: on?.title ?? record.branches?.find((b) => issue && b.issue === issue)?.title ?? '', branch, tip, at: h.endedAt, since: h.endedAt, level: 'red', who: attention({ issue, branch }, h.endedAt).who,
-      reasons: [{ kind: 'hidden-failure', text: h.failedChecks?.length ? `Reported pass, a check failed, and nobody has said it is fixed: ${h.failedChecks.join('; ')}.` : `Reported pass, test failed, no later pass${h.files.length ? `: ${h.files.join(', ')}` : h.failedFiles ? `: ${h.failedFiles} files, their names cut off` : ''}.` }],
+    add({ key: `hidden:${h.job}`, issue, title: on?.title ?? record.branches?.find((b) => issue && b.issue === issue)?.title ?? '', branch, tip, at: h.endedAt, since: h.endedAt, level: h.maybe ? 'watch' : 'red', who: attention({ issue, branch }, h.endedAt).who,
+      reasons: [{ kind: 'hidden-failure', text: h.maybe ? `Unmarked failure, may be deliberate${h.files.length ? `: ${h.files.join(', ')}` : ''}.` : h.failedChecks?.length ? `Reported pass, a check failed, and nobody has said it is fixed: ${h.failedChecks.join('; ')}.` : `Reported pass, test failed, no later pass${h.files.length ? `: ${h.files.join(', ')}` : h.failedFiles ? `: ${h.failedFiles} files, their names cut off` : ''}.` }],
       notes: [`Nexus job ${h.job}${h.name ? ` (${h.name})` : ''}: ${h.text}`, on && on.sha !== h.tip && `The branch has moved on to ${on.tip}, and no pass of these files is on record there.`,
-        h.mayBeMeant && `It may have been meant to fail: "${h.mayBeMeant}". That is for a person to say.`,
+        h.mayBeMeant && `It may have been meant to fail: "${h.mayBeMeant}". That is for a person to say, and until then the branch cannot be accepted. A job that marks its proof is never asked about: put "; echo WANT_FAIL=$?" right after the test that must fail.`,
         h.tests === null && 'It ran a script, which may have tested another commit than its own.'].filter(Boolean),
-      next: `Run ${h.files.length > 1 ? 'them' : 'it'} again on the branch's tip. ${h.failedChecks?.length ? `No test run can clear this one. When it has passed, or if it was no fault: node tools/lost-work-ledger.mjs --answer ${h.job} "passed ..."` : `If it was no fault: node tools/lost-work-ledger.mjs --answer ${h.job} "proof ..."`}` })
+      next: `Run ${h.files.length > 1 ? 'them' : 'it'} again on the branch's tip. ${h.failedChecks?.length ? `No test run can clear this one. When it has passed, or if it was no fault: node tools/lost-work-ledger.mjs --answer ${h.job} "passed ..."` : `If it was no fault: node tools/lost-work-ledger.mjs --answer ${h.job} "proof ..."${h.maybe ? ', and if it was one: "real ..."' : ''}`}` })
   }
 
   const order = { red: 0, watch: 1, owner: 2, ok: 3, parked: 4, done: 5 }
