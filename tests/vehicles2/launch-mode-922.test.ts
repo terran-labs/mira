@@ -166,6 +166,15 @@ describe('launch mode: the gesture (chassis/LaunchControl.ts)', () => {
     stepLaunch(s, input({ throttle: 1 }), dt)
     offset += s.trembleStep(2)
     expect(Math.abs(offset)).toBeLessThan(1e-12)
+    // A Zorb, a rescue or a hidden stretch drops the state between two drawn frames: the next one drawn still
+    // takes off what the last one put on.
+    s.reset()
+    tap(s); run(s, 0.3, input({ brakes: true, throttle: 1 }))
+    offset += s.trembleStep(0.1)
+    expect(Math.abs(offset)).toBeGreaterThan(1e-9)
+    s.reset()
+    offset += s.trembleStep(9)
+    expect(Math.abs(offset)).toBeLessThan(1e-12)
   })
 
   it('stays finite whatever it is given', () => {
