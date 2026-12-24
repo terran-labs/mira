@@ -180,6 +180,8 @@ export interface SkyShade {
   readonly highestU: N
   /** The shadow's top in mist over a point of the flat world now (mistShadeTop); `flat` is the ground map's there. One texture read. */
   ceiling(world: N, flat: N): N
+  /** The height of the land, or the sea over it, under a point of the flat world. One texture read. */
+  land(world: N): N
   /** Set by lit mist each frame it is drawn, so the shade is kept up where the sky does not read it. Cleared by Environment. */
   wanted: boolean
   /** Times worked out so far, and what it has cost on the main thread. */
@@ -230,6 +232,7 @@ export function createSkyShade(terrain: { readonly size: number }, land: Pick<Te
     }
   }
   const map = texture(tex) as N
+  const cellAt = (world: N): N => map.sample(world.xz.mul(invSizeU).add(0.5)).level(float(0))
   const invSizeU = uniform(1 / 2048).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(1, terrain.size)) as N
   const blendU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => blend) as N
   const highestU = uniform(NO_SHADE).setGroup(renderGroup).onRenderUpdate(() => Math.max(before, latest)) as N
@@ -248,8 +251,9 @@ export function createSkyShade(terrain: { readonly size: number }, land: Pick<Te
     work,
     highestU,
     wanted: false,
+    land: (world: N): N => cellAt(world).b,
     ceiling(world: N, flat: N): N {
-      const cell = map.sample(world.xz.mul(invSizeU).add(0.5)).level(float(0)).toVar() as N
+      const cell = cellAt(world).toVar() as N
       return max(mix(cell.r, cell.g, blendU), min(flat, cell.b.add(MIST_GROUND)))
     },
     refresh(sun, camX, camZ, immediate = false) {

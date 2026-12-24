@@ -1,13 +1,15 @@
 import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector2, Vector3, Vector4, type DirectionalLight, type Texture } from 'three/webgpu'
-import { Fn, If, clamp, dot, float, floor, inverseSqrt, ivec2, max, smoothstep, step, texture, uniform, vec2, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, dot, float, inverseSqrt, max, smoothstep, texture, uniform, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { fogDensity } from '../../world/sky/skyParams'
 import { aerialHeightNow, fogLighting } from '../../world/weather/fog'
 import { atmoLive } from '../../world/sky/planetaryAtmo'
 import { shaftLook } from '../../world/weather/shaftLooks'
+import { MIST_GROUND } from '../../world/weather/skyShade'
 import type { SunSource } from './PostChain'
 import { postVolumetricFogAmbient, postVolumetricFogAnisotropy, postVolumetricFogDensity, postVolumetricFogDistance, postVolumetricFogHeight, postVolumetricFogShafts, postVolumetricFogShade } from './params'
+import { cascadeAxis, cascadeLight, overLand } from './cascadeLight'
 import { FROXEL_FAR } from './froxelGrid'
 import { FOG_CASCADE_SLOTS, FOG_HAZE_GLOW, TERRAIN_SHADE_SOFT, fogSunShaftShare, usableCascades } from './volumetricFog'
 
@@ -71,7 +73,7 @@ export class FroxelSun {
     this.slots = Array.from({ length: FOG_CASCADE_SLOTS }, () => {
       const fallback = new DepthTexture(1, 1)
       fallback.compareFunction = inputs.reversedDepth ? GreaterEqualCompare : LessEqualCompare
-      return { fallback, map: texture(fallback) as N, matrix: uniform(new Matrix4()), bias: uniform(0), size: uniform(new Vector2(1, 1)) }
+      return { fallback, map: texture(fallback) as N, matrix: uniform(new Matrix4()), bias: uniform(0), size: uniform(new Vector2(1, 1)), axis: uniform(new Vector4(0, 1, 0, 0)) }
     })
   }
 
@@ -117,6 +119,7 @@ export class FroxelSun {
       if (cascade) {
         slot.matrix.value.copy(cascade.matrix)
         slot.bias.value = cascade.bias
+        cascadeAxis(cascade.matrix, this.inputs.reversedDepth, slot.axis.value)
         const img = (map as Texture & { image?: { width?: number; height?: number } }).image
         slot.size.value.set(Math.max(1, img?.width ?? 1), Math.max(1, img?.height ?? 1))
       } else {
@@ -131,7 +134,6 @@ export class FroxelSun {
       if (useF16) enableF16(builder)
       const isWebGPU = Boolean(builder?.renderer?.backend?.isWebGPUBackend && typeof builder?.enableDirective === 'function')
       const hasCompare = builder?.renderer?.hasCompatibility?.('depthTextureCompare') !== false
-      const useDirectLoad = isWebGPU && !hasCompare
       // Haze and banks already colour the scene. Only directional illumination is added to them.
       const radiance = this.sky.mul(extra).add(this.carrierSky.mul(carrier)).toVar()
       If(dot(this.sunlight, this.sunlight).greaterThan(0).and(extra.add(carrier).greaterThan(1e-7)), () => {
@@ -152,25 +154,10 @@ export class FroxelSun {
           }
         }
         If(visibility.greaterThan(0.001), () => {
-          const found = float(0).toVar()
-          const world4 = vec4(world, 1).toVar()
-          this.slots.forEach((slot, i) => {
-            If(found.lessThan(0.5).and(this.count.greaterThan(i + 0.5)), () => {
-              const c = slot.matrix.mul(world4).xyz.toVar()
-              If(c.x.greaterThan(0.01).and(c.x.lessThan(0.99)).and(c.y.greaterThan(0.01)).and(c.y.lessThan(0.99)).and(c.z.greaterThan(0)).and(c.z.lessThan(1)), () => {
-                const z = this.inputs.reversedDepth ? c.z.sub(slot.bias) : c.z.add(slot.bias)
-                if (useDirectLoad) {
-                  const sz = slot.size
-                  const texel = clamp(floor(vec2(c.x, c.y.oneMinus()).mul(sz) as N) as N, vec2(0), sz.sub(1) as N) as N
-                  const sampled = slot.map.load(ivec2(texel)).r
-                  visibility.mulAssign(this.inputs.reversedDepth ? step(sampled, z) : step(z, sampled))
-                } else {
-                  visibility.mulAssign(slot.map.sample(vec2(c.x, c.y.oneMinus())).compare(z))
-                }
-                found.assign(1)
-              })
-            })
-          })
+          visibility.mulAssign(cascadeLight(world, this.slots, this.count, {
+            reversedDepth: this.inputs.reversedDepth, webgpu: isWebGPU, hasCompare,
+            land: air ? () => overLand(world.y.sub(air.land(world)), MIST_GROUND) : undefined,
+          }))
           if (this.inputs.cloudVisibility) visibility.mulAssign(this.inputs.cloudVisibility(world))
         })
         const cosVal = dot(ray, this.direction)

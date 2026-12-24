@@ -42,10 +42,10 @@
  * are no shafts to cut, so the sun's share is left out and only the sky-lit mist remains. With
  * the lens in water or lava the pass is neither drawn nor read.
  */
-import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector2, Vector3, type DirectionalLight, type Node, type Texture } from 'three/webgpu'
+import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector2, Vector3, Vector4, type DirectionalLight, type Node, type Texture } from 'three/webgpu'
 import {
-  Fn, If, Loop, acos, clamp, dot, exp, float, floor, getViewPosition, inverseSqrt, ivec2, max, min, renderGroup, rtt, screenCoordinate,
-  select, smoothstep, step as tslStep, texture, uniform, uniformArray, uv, vec2, vec3, vec4, wgslFn,
+  Fn, If, Loop, acos, dot, exp, float, floor, getViewPosition, inverseSqrt, max, min, renderGroup, rtt, screenCoordinate,
+  select, smoothstep, texture, uniform, uniformArray, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
@@ -57,6 +57,8 @@ import { atmosphereValue } from '../../world/weather/params'
 import { hazeNow } from '../../world/weather/fog'
 import { fogValleyFalloff } from '../../../shared/previewParams'
 import { shaftLook } from '../../world/weather/shaftLooks'
+import { MIST_GROUND } from '../../world/weather/skyShade'
+import { cascadeAxis, cascadeLight, overLand } from './cascadeLight'
 import type { SunSource } from './PostChain'
 import {
   postVolumetricFog, postVolumetricFogAmbient, postVolumetricFogAnisotropy, postVolumetricFogDensity,
@@ -114,8 +116,6 @@ export const FOG_GLOW_MOST = 24
 export const TERRAIN_SHADE_SOFT = 5
 /** How fast a low resolution sample loses weight as its distance departs from the pixel's (per unit of relative difference). */
 export const FOG_EDGE_SHARPNESS = 40
-/** Shadow map texels from a cascade's edge inside which the next cascade is used instead. */
-const CASCADE_EDGE = 0.01
 
 /** March steps and resolution scale the graph is built with, from the resolved settings. 0 steps is off. */
 export function volumetricFogSpec(on: number, steps: number, scale: number): { steps: number; scale: number } {
@@ -327,7 +327,7 @@ export function volumetricFog(
     const standIn = new DepthTexture(1, 1)
     standIn.name = 'Fog shadow stand-in'
     standIn.compareFunction = inputs.reversedDepth ? GreaterEqualCompare : LessEqualCompare
-    return { standIn, map: texture(standIn) as N, matrix: new Matrix4(), bias: 0, size: new Vector2(1, 1) }
+    return { standIn, map: texture(standIn) as N, matrix: new Matrix4(), bias: 0, size: new Vector2(1, 1), axis: new Vector4(0, 1, 0, 0) }
   })
   let cascadeCount = 0
   let syncedRender = -1
@@ -360,6 +360,7 @@ export function volumetricFog(
       if (cascade) {
         slot.matrix.copy(cascade.matrix)
         slot.bias = cascade.bias
+        cascadeAxis(cascade.matrix, inputs.reversedDepth, slot.axis)
         const img = (map as Texture & { image?: { width?: number; height?: number } }).image
         slot.size.set(Math.max(1, img?.width ?? 1), Math.max(1, img?.height ?? 1))
       } else {
@@ -406,9 +407,10 @@ export function volumetricFog(
   const synced = <T,>(initial: T, read: () => T): N =>
     (uniform(initial as never) as N).setGroup(renderGroup).onRenderUpdate((frame: { renderId?: number }) => { sync(frame); return read() })
   const count = synced(0, () => cascadeCount)
-  const matrices = slots.map(slot => synced(slot.matrix, () => slot.matrix))
-  const biases = slots.map(slot => synced(0, () => slot.bias))
-  const sizes = slots.map(slot => synced(slot.size, () => slot.size))
+  const cascadeSlots = slots.map(slot => ({
+    map: slot.map, matrix: synced(slot.matrix, () => slot.matrix), bias: synced(0, () => slot.bias),
+    size: synced(slot.size, () => slot.size), axis: synced(slot.axis, () => slot.axis),
+  }))
 
   // A look scales the sliders (weather/shaftLooks.ts): all uniforms, so a change of look builds nothing.
   const density = synced(0, () => paramsState.density)
@@ -461,7 +463,6 @@ export function volumetricFog(
     if (useF16) enableF16(builder)
     const isWebGPU = Boolean(builder?.renderer?.backend?.isWebGPUBackend && typeof builder?.enableDirective === 'function')
     const hasCompare = builder?.renderer?.hasCompatibility?.('depthTextureCompare') !== false
-    const useDirectLoad = isWebGPU && !hasCompare
     const out = vec4(0, 0, 0, 0).toVar()
     const canShade = count.greaterThan(0.5).and(lightUp.greaterThan(0)).toVar()
     If(density.greaterThan(1e-7).or(hazeDensity.greaterThan(1e-7).and(canShade)).and(inputs.amount.greaterThan(0.001)), () => {
@@ -577,29 +578,10 @@ export function volumetricFog(
           }
           // Skip all 4 shadow-cascade matrix transforms and texture compares when terrain shade is already 0.
           If(lit.greaterThan(0.001), () => {
-            const found = float(0).toVar()
-            const world4 = vec4(world, 1).toVar()
-            for (let i = 0; i < FOG_CASCADE_SLOTS; i++) {
-              If(found.lessThan(0.5).and(count.greaterThan(i + 0.5)), () => {
-                const c = matrices[i].mul(world4).xyz.toVar()
-                const inside = c.x.greaterThan(CASCADE_EDGE).and(c.x.lessThan(1 - CASCADE_EDGE))
-                  .and(c.y.greaterThan(CASCADE_EDGE)).and(c.y.lessThan(1 - CASCADE_EDGE))
-                  .and(c.z.greaterThan(0)).and(c.z.lessThan(1))
-                If(inside, () => {
-                  // The same lookup three's ShadowNode makes: y flipped, bias toward the light.
-                  const z = inputs.reversedDepth ? c.z.sub(biases[i]) : c.z.add(biases[i])
-                  if (useDirectLoad) {
-                    const sz = sizes[i]
-                    const texel = clamp(floor(vec2(c.x, c.y.oneMinus()).mul(sz) as N) as N, vec2(0), sz.sub(1) as N) as N
-                    const sampled = slots[i].map.load(ivec2(texel)).r
-                    lit.mulAssign(inputs.reversedDepth ? tslStep(sampled, z) : tslStep(z, sampled))
-                  } else {
-                    lit.mulAssign(slots[i].map.sample(vec2(c.x, c.y.oneMinus())).compare(z))
-                  }
-                  found.assign(1)
-                })
-              })
-            }
+            lit.mulAssign(cascadeLight(world, cascadeSlots, count, {
+              reversedDepth: inputs.reversedDepth, webgpu: isWebGPU, hasCompare,
+              land: air ? () => overLand(world.y.sub(air.land(world)), MIST_GROUND) : undefined,
+            }))
           })
         })
         const alpha = float(0).toVar()
