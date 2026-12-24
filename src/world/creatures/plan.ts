@@ -26,6 +26,7 @@
  *    distance along the path: a planted foot is one fixed world point until it lifts.
  */
 import { hash2, subSeed } from '../terrain/noise'
+import { drinkingPlaces, type DrinkingPlace } from './deerShore'
 
 /** Everything a ground animal does. There is no fear state because none exists. */
 export const CREATURE_ACTIVITIES = ['graze', 'look', 'rest', 'drink'] as const
@@ -126,6 +127,8 @@ export interface GroupSpec {
   stops: number
   /** Whether one stop is the shore. */
   drinks: boolean
+  /** At the shore each member needs dry footing and water under its muzzle. */
+  shallows?: boolean
   /** What it does at its stops, home's first and the rest drawn from them all. Mostly grazing when absent. */
   activities?: readonly CreatureActivity[]
   /** The steepest ground anybody stops on, rise over run across a body's length. They may walk over steeper. */
@@ -460,7 +463,7 @@ function route(g: Grid, from: number, to: number, need: number, taut: boolean, {
  * smoothed line would leave ground with `need` metres of clearance.
  */
 function pursue(g: Grid, points: number[], sx: number, sz: number, hx: number, hz: number,
-  turn: number, look: number, ds: number, need: number, shy = 0): CreaturePath | undefined {
+  turn: number, look: number, ds: number, need: number, shy = 0, bank?: DrinkingPlace): CreaturePath | undefined {
   const count = points.length / 2
   const startX = hx, startZ = hz
   const cum = [0]
@@ -478,7 +481,7 @@ function pursue(g: Grid, points: number[], sx: number, sz: number, hx: number, h
     return [points[2 * seg] + (points[2 * seg + 2] - points[2 * seg]) * t,
       points[2 * seg + 1] + (points[2 * seg + 3] - points[2 * seg + 1]) * t]
   }
-  const xs = [sx], zs = [sz]
+  const xs = bank ? [bank.x, sx] : [sx], zs = bank ? [bank.z, sz] : [sz]
   let x = sx, z = sz, q = 0
   const limit = Math.ceil((3 * total + 12 * turn + 4) / ds)
   for (let step = 0; step < limit; step++) {
@@ -746,6 +749,97 @@ function even(world: CreatureWorld, spec: GroupSpec, path: CreaturePath, half: n
     if (Math.abs(fore - hind) > 2 * (bounds ? BOUND_SLOPE : WALK_SLOPE) * body) return false
   }
   return true
+}
+
+/** Leave room for earlier walkers. A score of 1000 means even the best departure overlaps. */
+function spaceWalkers(built: CreatureMember[], s: number): boolean {
+  let clear = true
+  for (let m = 0; m < built.length; m++) {
+    const leg = built[m].legs[s]
+    // Set off after the usual pause, or later still if that would put this animal
+    // inside one that has already been given its start.
+    let wait = built[m].spec.lag
+    if (m) {
+      const options: number[] = []
+      for (let k = 0; k < 36; k++) options.push(wait + .8 * k)
+      // Failing all of those, it waits until everyone ahead has arrived and is standing.
+      let arrived = 0
+      for (let j = 0; j < m; j++) arrived = Math.max(arrived, built[j].legs[s].start + built[j].legs[s].pre + built[j].legs[s].move + built[j].legs[s].post)
+      const mTurnSpan = leg.turn ? leg.turn.pre + leg.turn.move + leg.turn.post + .2 : 0
+      options.push(arrived + 1, arrived + 3, arrived + mTurnSpan + 1, arrived + mTurnSpan + 3)
+      let bestWait = wait, bestScore = Infinity
+      for (const option of options) {
+        const sVal = crowds(built, s, m, option, bestScore)
+        if (sVal < bestScore) { bestScore = sVal; bestWait = option; if (sVal === 0) break }
+      }
+      if (bestScore >= 1000) clear = false
+      wait = bestWait
+    }
+    leg.start = wait
+  }
+  return clear
+}
+
+/**
+ * Walk inland from a drinking place, starting with the straight stretch already
+ * checked hoof by hoof. Reverse that line for an arrival so it ends facing the lake.
+ * The grid itself stays dry for all other walks, including visits.
+ */
+function bankLeg(world: CreatureWorld, spec: GroupSpec, g: Grid, seat: DrinkingPlace,
+  member: MemberSpec, old: CreatureLeg, arriving: boolean): CreatureLeg | undefined {
+  const { species, scale } = member, need = species.radius * scale + .1
+  const x = seat.x - seat.approach * seat.hx, z = seat.z - seat.approach * seat.hz
+  const end = arriving ? 0 : old.path.n - 1
+  const from = cellAt(g, x, z), to = cellAt(g, old.path.x[end], old.path.z[end])
+  if (from < 0 || to < 0 || g.clearance[from] < need) return
+  const found = search(g, from, need, to)
+  const ds = old.path.ds
+  for (const tight of [1, .5, .35]) {
+    const points = route(g, from, to, need, tight === 1, found)
+    if (!points || points.length < 4) return
+    points[0] = x; points[1] = z
+    points[points.length - 2] = old.path.x[end]; points[points.length - 1] = old.path.z[end]
+    const turn = species.turnRadius * scale * tight
+    const path = pursue(g, points, x, z, -seat.hx, -seat.hz, turn, 1.5 * turn, ds, need, 0, seat)
+    if (!path || !even(world, spec, path, species.radius * scale * .3)) continue
+    if (arriving) {
+      path.x.reverse(); path.z.reverse(); path.hx.reverse(); path.hz.reverse()
+      for (let i = 0; i < path.n; i++) { path.hx[i] *= -1; path.hz[i] *= -1 }
+      path.ahead = old.path.ahead
+    }
+    return legOn(path, old.gait, scale, old.speed, old.to)
+  }
+}
+
+/** Try only the walks either side of the water. Do not redraw any other stop or consume a new seed. */
+function seatAtWater(world: CreatureWorld, spec: GroupSpec, g: Grid, built: CreatureMember[], stops: CreatureStop[]): void {
+  const s = stops.findIndex(stop => stop.activity === 'drink')
+  if (s < 0) return
+  const n = stops.length, before = (s + n - 1) % n
+  for (const row of drinkingPlaces(world, spec, g, built, before)) {
+    const trial: CreatureMember[] = []
+    for (const [m, member] of built.entries()) {
+      const legs = member.legs.slice()
+      const arrival = bankLeg(world, spec, g, row[m], member.spec, legs[before], true)
+      const leaving = bankLeg(world, spec, g, row[m], member.spec, legs[s], false)
+      if (!arrival || !leaving) break
+      legs[before] = arrival; legs[s] = leaving
+      // A changed arrival heading changes the turn at the following stop too.
+      for (const i of [before, s, (s + 1) % n]) {
+        const a = legs[(i + n - 1) % n].path, b = legs[i].path, k = a.n - 1
+        legs[i] = { ...legs[i], turn: turnOnSpot(member.spec, a.x[k], a.z[k], a.hx[k], a.hz[k], b.hx[0], b.hz[0], i) }
+      }
+      trial.push({ ...member, legs })
+    }
+    if (trial.length !== built.length) continue
+    if (!spaceWalkers(trial, before) || !spaceWalkers(trial, s)) continue
+    for (const [i, member] of trial.entries()) built[i].legs = member.legs
+    stops[s].x = row[0].x; stops[s].z = row[0].z
+    return
+  }
+  // The old stop was a safe place to feed. No water, no drinking step.
+  stops[s].activity = 'graze'
+  for (const member of built) delete member.legs[before].path.ahead
 }
 
 function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
@@ -1055,41 +1149,22 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       if (!m) for (let s = 0; s < stops.length; s++) mirrors.push(1)
     }
     if (failed < 0) {
+      group.stops = stops.map(stop => ({ x: cellX(g, stop.cell), z: cellZ(g, stop.cell), activity: stop.activity }))
+      if (spec.shallows) seatAtWater(world, spec, g, built, group.stops)
       // The shared timetable: linger, then a window long enough for the slowest member.
       let t = 0
       for (let s = 0; s < stops.length; s++) {
         t += spec.linger[0] + (spec.linger[1] - spec.linger[0]) * unit(s, 71, seed)
-          + (stops[s].activity === 'rest' ? spec.linger[1] * .5 : 0)
+          + (group.stops[s].activity === 'rest' ? spec.linger[1] * .5 : 0)
         // Room in the stop for whoever has to turn round before leaving it.
         let turning = 0
         for (const member of built) { const turn = member.legs[s].turn; if (turn) turning = Math.max(turning, turn.pre + turn.move + turn.post) }
         t += turning
+        spaceWalkers(built, s)
         let window = 0
-        for (let m = 0; m < built.length; m++) {
-          const leg = built[m].legs[s]
-          // Set off after the usual pause, or later still if that would put this animal
-          // inside one that has already been given its start.
-          let wait = members[m].lag
-          if (m) {
-            const options: number[] = []
-            for (let k = 0; k < 36; k++) options.push(wait + .8 * k)
-            // Failing all of those, it waits until everyone ahead has arrived and is standing.
-            let arrived = 0
-            for (let j = 0; j < m; j++) arrived = Math.max(arrived, built[j].legs[s].start + built[j].legs[s].pre + built[j].legs[s].move + built[j].legs[s].post)
-            const mTurnSpan = leg.turn ? leg.turn.pre + leg.turn.move + leg.turn.post + .2 : 0
-            options.push(arrived + 1, arrived + 3, arrived + mTurnSpan + 1, arrived + mTurnSpan + 3)
-            let bestWait = wait, bestScore = Infinity
-            for (const option of options) {
-              const sVal = crowds(built, s, m, option, bestScore)
-              if (sVal < bestScore) { bestScore = sVal; bestWait = option; if (sVal === 0) break }
-            }
-            wait = bestWait
-          }
-          leg.start = wait
-          window = Math.max(window, wait + leg.pre + leg.move + leg.post)
-        }
         for (const member of built) {
           const leg = member.legs[s]
+          window = Math.max(window, leg.start + leg.pre + leg.move + leg.post)
           leg.start += t
           if (leg.turn) leg.turn.start = leg.start - (leg.turn.pre + leg.turn.move + leg.turn.post) - .1
         }
@@ -1099,7 +1174,6 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       group.grid = g
       group.phase = unit(spec.id, 91, seed) * t
       group.members = built
-      group.stops = stops.map(stop => ({ x: cellX(g, stop.cell), z: cellZ(g, stop.cell), activity: stop.activity }))
       return group
     }
     // A stop somebody could not reach leaves the itinerary, and the round is planned again.
