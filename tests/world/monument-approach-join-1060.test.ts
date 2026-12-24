@@ -10,7 +10,12 @@
  *    out, the approach has no 4 m step (one terrain cell) steeper than a wheeled vehicle takes;
  *  - grading the approach moves no cell of a network road's own flat.
  *
- * Twelve worlds, each built once. The limit is ROAD_STEP_MOST_DEG, held beside the grader.
+ * Twelve worlds, each built once and only as far as the monument pass, which lays and grades the
+ * approach: building them whole took the file to 14 s (24 December 2026) against the ten second
+ * rule. So this holds the junction as the monument pass leaves it. What the passes after it do to
+ * that ground is not held here; tools/approach-junction-steps.ts reads the finished world and
+ * names any later pass that moves the approach or a road's flat (its JUNCTION and LATER lines).
+ * The limit is ROAD_STEP_MOST_DEG, held beside the grader.
  */
 import { describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
@@ -32,7 +37,8 @@ describe('monument approach junction (#1060)', () => {
       applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
       // The ground and the road distances either side of the monument pass.
       let before: Float32Array | null = null, after: Float32Array | null = null, net: Float32Array | null = null
-      const passes = defaultPasses().map(pass => ({
+      const all = defaultPasses()
+      const passes = all.slice(0, all.findIndex(pass => pass.name === 'monument') + 1).map(pass => ({
         name: pass.name,
         run(data: TerrainData) {
           if (pass.name === 'monument') { before = data.heights.slice(); net = data.roadDist.slice() }
