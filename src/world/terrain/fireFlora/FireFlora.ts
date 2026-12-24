@@ -35,7 +35,7 @@ const TREE = 6.3
 const view = { detail: 1, small: false }
 export const FIRE_LOD = registerLodKind({
   id: 'fire.flora', levels, transition: 'dither', shadow: 'none',
-  reaches: () => [(view.small ? 16 : 48) * view.detail, (view.small ? 42 : 115) * view.detail],
+  reaches: () => [(view.small ? 14 : 45) * view.detail, (view.small ? 40 : 105) * view.detail],
 })
 
 export interface FireFloraRecord {
