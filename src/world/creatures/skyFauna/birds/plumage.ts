@@ -15,6 +15,10 @@ export interface Plumage {
   cere: number
   leg: number
   throat: number
+  /** Extra reach of the neck beyond the shoulders in flight. */
+  neck: number
+  /** Tail pivot to central feather tip. */
+  train: number
   breast: Paint
   nape: Paint
   face: Paint
@@ -27,7 +31,8 @@ export interface Plumage {
   tips: [number, number, number][]
   fan: number
   wedge: number
-  fingers: boolean
+  /** Span station where separate fingers emerge, or 1 for a continuous point. */
+  split: number
 }
 
 /** Sculpt's automatic distance filter uses absolute radii. A bird needs to
