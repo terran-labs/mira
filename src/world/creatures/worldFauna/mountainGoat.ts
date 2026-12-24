@@ -121,7 +121,7 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
 
 /** The same weights on both sides of a socket. The blade and upper arm
  * carry the flank above the opening, fading towards spine and belly. */
-function goatSkin(root: THREE.Group, b: GoatSkeleton, legs: readonly LegSpec[], back: Hold) {
+function goatSkin(root: THREE.Group, b: GoatSkeleton, legs: readonly LegSpec[], back: Hold, fade: number) {
   const down = V(0, -1)
   const limbs = legs.map(({ hipX, hipY, hipZ, footX, ankle }, i) => {
     const { upper, lower, cannon, foot, blade } = b.limbs[i]
@@ -147,7 +147,7 @@ function goatSkin(root: THREE.Group, b: GoatSkeleton, legs: readonly LegSpec[], 
       // limb's own rings below the shared rim follow a leg all the way in.
       const limb = own ?? limbs.find(l => p.x * l.hipX > 0 && p.z * l.side > 0)
       if (!limb) return back.weigh(p, amount, shares)
-      const inner = smooth(Math.abs(p.z), .009, .152)
+      const inner = smooth(Math.abs(p.z), .009, fade)
       const around = 1 - smooth(Math.abs(p.x - limb.hipX), .076, .245)
       const flank = inner * around
       const share = own ? 1 - smooth(p.y, .362, .54) * (1 - flank) : flank
@@ -215,8 +215,6 @@ function goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuil
     { bone: upper, at: V(.537, y + .082), way: V(1, .64), soft: .132 },
     { bone: head, at: V(.586, y + .125), way: V(1, .19), soft: .084 },
   ])
-  const skin = goatSkin(root, b, legs, back)
-  const body = new Sculpt(ctx, root, 'Mountain goat', false, skin.body)
   const skull = [
     [-.038, .004, .114, .102], [.022, -.012, .11, .087], [.077, -.045, .09, .076],
     [.122, -.084, .071, .059], [.167, -.128, .056, .048], [.199, -.158, .049, .047],
@@ -242,6 +240,12 @@ function goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuil
     return [x, y + .052 * lift, z, height * (1 - .21 * lift), width * (1 - .115 * lift)]
   }) : barrel
   sections.push(...skull)
+  // Give the first interval out from the belly less than half the pull,
+  // even where the phone loft has only fourteen points round the barrel.
+  const rings = 20, count = ctx.mobile ? Math.round(.7 * rings) : rings
+  const spacing = Math.max(...barrel.map(row => row[4])) * Math.sin(2 * Math.PI / count)
+  const skin = goatSkin(root, b, legs, back, Math.max(.152, 2 * spacing))
+  const body = new Sculpt(ctx, root, 'Mountain goat', false, skin.body)
   const sockets = legs.map(({ hipX, hipZ, fore }) => {
     const side = Math.sign(hipZ)
     return { at: V(hipX + (fore ? -.018 : .018), kid ? .705 : .633, (kid ? .133 : .15) * side),
@@ -257,7 +261,7 @@ function goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuil
     const ridge = mix(wool, ivory, smooth(h, .1, .91))
     const crease = Math.exp(-(((p.x + .17 - h * .088) / .069) ** 2)) * (1 - smooth(h, .1, .8))
     return mix(mix(mix(ridge, oat, under + .17 * crease), umber, .62 * under * under), face, smooth(t, .49, .7))
-  }, { rings: 20, steps: 2, fixedUp: [0, 1, 0], sockets })
+  }, { rings, steps: 2, fixedUp: [0, 1, 0], sockets })
   legs.forEach((spec, i) => goatLeg(ctx, root, spec, b.limbs[i], body.over(skin.legs[i]), sockets[i], kid))
   body.finish(true, comb(ctx, 'back', shag, kid))
   const flag = new Sculpt(ctx, tail, 'Stub tail', false, strand(root, pelvis, [
