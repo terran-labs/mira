@@ -283,28 +283,28 @@ describe('world link versions (#827)', () => {
     const { linkVersionValues, parseLinkVersion, currentLinkVersion } = await import('../../shared/worldLinkVersion')
     const rows = [
       { version: 1, id: 'terrain.alpineShelves', value: 1, legacy: 0, recipes: ['alpine'], sierra: true },
-      { version: 2, id: 'terrain.springRevision', value: 1, legacy: 0 },
+      { version: 2, id: 'terrain.sampleSetting', value: 1, legacy: 0 },
     ]
     expect(currentLinkVersion(rows)).toBe(2)
-    expect(linkVersionValues('alpine', true, 0, rows)).toEqual({ 'terrain.alpineShelves': 0, 'terrain.springRevision': 0 })
-    expect(linkVersionValues('alpine', true, 1, rows)).toEqual({ 'terrain.alpineShelves': 1, 'terrain.springRevision': 0 })
-    expect(linkVersionValues('alpine', true, 2, rows)).toEqual({ 'terrain.alpineShelves': 1, 'terrain.springRevision': 1 })
+    expect(linkVersionValues('alpine', true, 0, rows)).toEqual({ 'terrain.alpineShelves': 0, 'terrain.sampleSetting': 0 })
+    expect(linkVersionValues('alpine', true, 1, rows)).toEqual({ 'terrain.alpineShelves': 1, 'terrain.sampleSetting': 0 })
+    expect(linkVersionValues('alpine', true, 2, rows)).toEqual({ 'terrain.alpineShelves': 1, 'terrain.sampleSetting': 1 })
     // A row for the Sierra preset leaves classic Alpine and other biomes alone; an all-biome row reaches them.
-    expect(linkVersionValues('alpine', false, 2, rows)).toEqual({ 'terrain.springRevision': 1 })
-    expect(linkVersionValues('ice', true, 0, rows)).toEqual({ 'terrain.springRevision': 0 })
+    expect(linkVersionValues('alpine', false, 2, rows)).toEqual({ 'terrain.sampleSetting': 1 })
+    expect(linkVersionValues('ice', true, 0, rows)).toEqual({ 'terrain.sampleSetting': 0 })
     for (const raw of ['', 'x', '-1', '1.5', '1e9']) expect(parseLinkVersion(raw), raw).toBe(0)
     // The version written: only versions where an applicable row changes. An old Ice world matches
     // versions 0 and 1 alike (the Alpine row does not reach it) and writes no marker.
     const { matchingLinkVersion } = await import('../../shared/worldLinkVersion')
-    const old = (id: string) => ({ 'terrain.alpineShelves': 0, 'terrain.springRevision': 0 } as Record<string, number>)[id]
-    const fresh = (id: string) => ({ 'terrain.alpineShelves': 1, 'terrain.springRevision': 1 } as Record<string, number>)[id]
+    const old = (id: string) => ({ 'terrain.alpineShelves': 0, 'terrain.sampleSetting': 0 } as Record<string, number>)[id]
+    const fresh = (id: string) => ({ 'terrain.alpineShelves': 1, 'terrain.sampleSetting': 1 } as Record<string, number>)[id]
     expect(matchingLinkVersion('ice', false, old, rows)).toBe(0)
     expect(matchingLinkVersion('ice', false, fresh, rows)).toBe(2)
     expect(matchingLinkVersion('alpine', true, old, rows)).toBe(0)
     expect(matchingLinkVersion('alpine', true, (id: string) => id === 'terrain.alpineShelves' ? 1 : 0, rows)).toBe(1)
     expect(matchingLinkVersion('alpine', true, fresh, rows)).toBe(2)
     // Shelves on by hand on an old world matches no version: the link names it outright.
-    expect(matchingLinkVersion('alpine', true, (id: string) => id === 'terrain.springRevision' ? 1 : 0, rows)).toBe(null)
+    expect(matchingLinkVersion('alpine', true, (id: string) => id === 'terrain.sampleSetting' ? 1 : 0, rows)).toBe(null)
     expect(parseLinkVersion('3')).toBe(3)
   })
 

@@ -238,9 +238,9 @@ function connectSpring(data: TerrainData, river: LavaRiver, cave?: SpringCavePla
 export const springCavesPass: TerrainPass = {
   name: 'springCaves',
   run(data: TerrainData): void {
-    // From revision 1 a river has no spring to cut: it was planned from its hill's own hollow
-    // (headwater.ts). What follows is the ground older worlds were made with.
-    if (data.settings.dry > 0 || data.lava.rivers.length === 0 || (data.settings.springRevision === 1 && data.settings.waterwaysV2)) {
+    // A river has no spring to cut: it was planned from its hill's own hollow (springCaves.ts,
+    // headwater.ts, #819). What follows is only for a world with its redesigned waterways turned off.
+    if (data.settings.dry > 0 || data.lava.rivers.length === 0 || data.settings.waterwaysV2) {
       data.caves = []
       return
     }

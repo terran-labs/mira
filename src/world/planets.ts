@@ -9,7 +9,6 @@
  *
  * The server consumes the recipe data separately from client slider registration.
  */
-import { springRevisionParam } from '../../shared/previewParams'
 import { recipeIdForLook } from '../../shared/recipes'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { LINK_VERSION_KEY, currentLinkVersion, linkRowsFor, linkVersionValues, matchingLinkVersion, parseLinkVersion } from '../../shared/worldLinkVersion'
@@ -71,7 +70,6 @@ export function applyPlanet(
   // A newly rolled world gets a name of its own. A given seed (a link, a saved session)
   // keeps the name that seed has always given, unless the caller names it.
   const nameSeed = options.nameSeed ?? (seed === undefined ? randomNameSeed() : 0)
-  const rolled = seed === undefined
   const resolvedSeed = seed !== undefined && Number.isFinite(seed) ? Math.min(999999, Math.max(1, Math.round(seed))) : randomSeed()
   seed = resolvedSeed
   const recipe = planetById(id) ?? PLANETS[0]
@@ -101,7 +99,6 @@ export function applyPlanet(
     }
   }
   Object.assign(values, recipe.values)
-  values[springRevisionParam.def.id] = options.fresh || rolled ? 1 : 0
   const sierra = options.fresh && recipe.id === 'alpine'
   if (sierra) Object.assign(values, freshAlpineSettings())
   if ((!sierra || ALPINE_SIERRA_SETTINGS['sun.timeOfDay'] === undefined)

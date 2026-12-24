@@ -682,14 +682,27 @@ export function supportBelowAt(data: TerrainData, x: number, y: number, z: numbe
       // The highest floor at or under `y`; a point just inside the rock is lifted to the floor over it.
       const under = Math.min(y + tol, h - 0.05)
       // Under a low roof the point itself may be the only air there is.
-      const first = solvedRockAt(c.solved, wx, under, wz) < 0 ? 0 : -tol
-      for (let lift = first; lift <= 3; lift += 0.5) {
-        if (under + lift > h - 0.05 || !(solvedRockAt(c.solved, wx, under + lift, wz) < 0)) continue
-        const floor = solvedFloorAt(c.solved, wx, wz, under + lift)
-        if (floor === undefined) break
-        if (lift <= 0) { if (floor > best) { best = floor; kind = 'cave' } }
-        else if (floor < nearestCaveFloor) nearestCaveFloor = floor
-        break
+      const here = solvedRockAt(c.solved, wx, under, wz), first = here < 0 ? 0 : -tol
+      let ax = wx, az = wz
+      for (let beside = 0; beside < 2; beside++) {
+        let found = false
+        for (let lift = first; lift <= 3; lift += 0.5) {
+          if (under + lift > h - 0.05 || !(solvedRockAt(c.solved, ax, under + lift, az) < 0)) continue
+          const floor = solvedFloorAt(c.solved, ax, az, under + lift)
+          if (floor === undefined) break
+          found = true
+          if (lift <= 0) { if (floor > best) { best = floor; kind = 'cave' } }
+          else if (floor < nearestCaveFloor) nearestCaveFloor = floor
+          break
+        }
+        // A corner pressed into a wall stands on the floor beside it: step out of the rock the short way.
+        if (found || !(here >= 0 && here < CAVITY_WALL_ROCK_TOL)) break
+        const gx = solvedRockAt(c.solved, wx + 0.5, under, wz) - solvedRockAt(c.solved, wx - 0.5, under, wz)
+        const gz = solvedRockAt(c.solved, wx, under, wz + 0.5) - solvedRockAt(c.solved, wx, under, wz - 0.5)
+        const g = Math.sqrt(gx * gx + gz * gz)
+        if (!(g > 0.05)) break
+        ax = wx - gx / g * (here + 0.4)
+        az = wz - gz / g * (here + 0.4)
       }
       // A few centimetres the weather scuffed off the hill are not an opening.
       if (surfaceField(data, c, wx, wz) < 0 && solvedRockAt(c.solved, wx, h - 0.5, wz) < 0) opened = true

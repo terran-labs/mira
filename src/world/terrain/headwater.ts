@@ -121,14 +121,12 @@ export function leadHeadwaters(
   data: TerrainData, plans: { pts: Point2[]; overflow?: boolean; headwater?: number }[], roadClear: number, step: number, grow: number,
   /** Rivers that already have their spring. */
   sprung: ReadonlySet<unknown> = new Set(),
-  /** Metres to the nearest thing already standing where the stream may not go. */
-  taken: (x: number, z: number) => number = () => Infinity,
 ): void {
   const lake = data.lava.lake
   for (const plan of plans) {
     if (plan.overflow || plan.pts.length < 6 || sprung.has(plan)) continue
     const open = (i: number, x: number, z: number): boolean => {
-      if (data.roadDist[i] < roadClear || taken(x, z) < 14) return false
+      if (data.roadDist[i] < roadClear) return false
       if (lake && Math.hypot(x - lake.x, z - lake.z) < lake.radius + 24) return false
       for (const s of data.layout.spawns) if (Math.hypot(x - s.x, z - s.z) < SPAWN_BLEND_RADIUS + 34) return false
       for (const other of plans) if (other !== plan) for (const p of other.pts) if (Math.hypot(x - p.x, z - p.z) < 34) return false

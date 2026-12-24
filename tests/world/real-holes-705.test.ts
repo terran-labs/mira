@@ -510,7 +510,8 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
       const data = generateTerrain(seed, currentTerrainSettings())
       applyRealHoleOpenings(data)
       for (const c of data.caverns ?? []) {
-        if (!c.realHole) continue
+        // A spring's solved cave has no one floor height to compare with: spring-caves-819.test.ts holds its walls.
+        if (!c.realHole || c.solved) continue
         const endS = tunnelEndS(c) + (c.chamberLong ?? 0) + 6
         for (let s = c.portal + 4; s <= endS; s += 3) {
           const floor = floorAt(c, s) + FLOOR_LIFT

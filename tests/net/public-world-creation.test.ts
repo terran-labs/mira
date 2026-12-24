@@ -50,21 +50,6 @@ function fixture() {
 }
 
 describe('player-created public worlds', () => {
-  it('keeps spring cuts on reset', () => {
-    // Which builds may share a room is settled by same-release rooms (#836), not by a field per feature.
-    const room = new Room('p-abcdefghijklmnopqrstuv')
-    const host = peer(), guest = peer()
-    room.connect(host)
-    room.receive(host, JSON.stringify({ ...JSON.parse(hello('Host')), params: { 'terrain.springRevision': 1, 'world.seed': 11 } }))
-    expect(room.snapshot().params['terrain.springRevision']).toBe(1)
-    room.receive(host, JSON.stringify({ type: 'reset' }))
-    expect(room.snapshot().params['terrain.springRevision']).toBe(1)
-    room.connect(guest)
-    room.receive(guest, hello('Guest'))
-    expect(guest.sent.some(m => m.type === 'welcome')).toBe(true)
-    expect(room.snapshot().params['terrain.springRevision']).toBe(1)
-  })
-
   it('accepts stale relief on non-Alpine terrain but blocks live edits that would activate Sierra around an older guest', () => {
     const room = new Room('p-abcdefghijklmnopqrstuv'), driver = peer()
     const { alpineRelief4: _capability, ...old } = JSON.parse(hello('Frozen driver'))

@@ -538,12 +538,6 @@ export const riverSeating = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
-/** World creation stamp. Old links and sparse saves retain their original headwater cuts. */
-export const springRevisionParam = defineParam<number>({
-  id: 'terrain.springRevision', label: 'Spring generation revision',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
-})
-
 /**
  * Issue 569. First-principles waterways redesign: dual-bank river containment with tucked edges
  * (zero open-air water slabs), enlarged vaulted spring caverns encircling a calm central spring

@@ -11,7 +11,6 @@
  * So the fresh seed only matters when this tab is first in.
  */
 import { params, worldGravity, worldNameSeed, worldSeed } from '../../shared/params'
-import { springRevisionParam } from '../../shared/previewParams'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { applyPlanet, applyWorldLink, currentPlanet, freshAlpineSettings, LOBBY_ORBIT_HIDDEN, randomSeed } from '../world/planets'
 import { linkSeed, prepareResume, type ResumeSnapshot } from './resume'
@@ -128,11 +127,6 @@ export function applyStartWorld(
     && (linkedRelief === undefined || linkedRelief === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief'])
   const freshAlpineSelection = !saved && (ordinaryAlpine || namedAlpine)
   if (freshAlpineSelection || (!saved && newClaim)) params.applySnapshot(freshAlpineSettings(), 'preset')
-  // A revision belongs to the world, never to the previous tab or preview.
-  const springId = springRevisionParam.def.id
-  const creating = !saved && (claimingPublicWorld || (!shared && (source === 'fresh' || query.has('planet'))))
-  const revision = linkedPreviewValues?.[springId] ?? (creating ? 1 : !shared && saved?.wasHost ? saved.world[springId] : 0)
-  params.set(springId, revision === 1 ? 1 : 0, 'preset')
   // Public recipe selection happens after prepareResume. Restore gravity only when this
   // is still the host's saved world. A room welcome remains authoritative over the preview.
   const gravityId = worldGravity.def.id

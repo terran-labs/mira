@@ -2,6 +2,12 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 24 December (9:52 PST): a saved world opens on the improved terrain (`#819`)
+
+**Decided** by the owner, asked whether saved worlds should get the new spring caves: "Yes, replace the huts everywhere. Note: You weren't supposed to remove the spring caves. You were supposed to make them look completely unique and gorgeous. We have already talked about this. In cases where we're improving the terrain with things that are just better in every way, like this, saving a world should take you to that world with the improved terrain. If you want to play things exactly as they were, that's what the previous version system is for. Please ensure you're not doing a bunch of extra work to save old worlds in new versions of the game when players can instead just play the old version of the game."
+
+**What it changes.** Better terrain applies to every world, saved, shared or new, with no setting that keeps the old ground and no row in `shared/worldLinkVersion.ts`. An old save or link must still open, on whole ground, with its player on the surface. A row there is only for a real choice between two worlds. The spring caves' own setting and the code that laid new springs in an old world are gone.
+
 ## Sunday 20 December (14:40 PST): never hold back beta deploys for active players (`#761`)
 
 **Decided** by the owner as a standing order: "NEVER hold back a beta because a player is in it."

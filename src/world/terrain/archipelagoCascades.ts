@@ -47,12 +47,7 @@ export const archipelagoCascadesPass: TerrainPass = {
     const best = courses.reduce<typeof courses[number] | undefined>((chosen, course) =>
       !chosen || course.shelves.length > chosen.shelves.length ? course : chosen, undefined)
     if (!best || best.shelves.length < 2) return
-    cutCascade(data, best.river, best.shelves)
-  },
-}
-
-/** Cut a river's stepped falls and shelf pools into the ground, and widen it to suit. */
-export function cutCascade(data: TerrainData, river: LavaRiver, shelves: readonly { point: number; pool: LavaPool }[]): void {
+    const { river, shelves } = best
     river.cascade = true
     river.width *= 1.65
 
@@ -294,4 +289,5 @@ export function cutCascade(data: TerrainData, river: LavaRiver, shelves: readonl
     }
 
     river.drops = findDrops(points)
+  },
 }

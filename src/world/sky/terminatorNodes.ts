@@ -16,7 +16,7 @@
  */
 import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, type Matrix4, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
 import {
-  Fn, If, abs, acos, cameraViewMatrix, normalize, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, positionViewDirection, positionWorld, renderGroup, select, sin,
+  Fn, If, abs, acos, cameraPosition, cameraViewMatrix, normalize, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, positionViewDirection, positionWorld, renderGroup, select, sin,
   smoothstep, sqrt, uniform, uniformArray, vec2, vec3, vec4, length,
 } from 'three/tsl'
 import { MOON_RISE } from './skyMath'
@@ -589,6 +589,9 @@ export class TerminatorSkyLight extends HemisphereLight {
 export const CAVE_LIGHT_HUE = [1.04, 1, 0.94] as const
 /** What ground in a hill's shadow sends back up of the sky light it still gets: its mean albedo. */
 const SHADED_GROUND = 0.28
+/** The share of its sky light a cave keeps when looked into from the open, 34 m off and more. */
+const CAVE_FROM_AFAR = 0.3
+
 class TerminatorSkyLightNode extends HemisphereLightNode {
   static get type() { return 'TerminatorSkyLightNode' }
   private readonly dirVal = new Vector3(0, 1, 0)
@@ -612,6 +615,7 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     const self = this as unknown as { colorNode: N; groundColorNode: N }, sky = self.colorNode, country = self.groundColorNode
     caveAccessHere(builder, litWorld(builder))
     const cave = accessByBuilder.get(builder)
+    let unlit: N | null = null
     if (cave?.own && cave.threshold && !(builder.material as { userData?: { caveRock?: boolean } }).userData?.caveRock) {
       const deep = cave.own.mul(smoothstep(3, 12, cave.threshold)).mul(0.9)
       // The light from below is sunlit country's, green as its meadows. Before a cave the ground is stone, earth
@@ -626,6 +630,10 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
       const offStone = (light: N): N => mix(light, stony(light), deep)
       self.colorNode = offStone(sky)
       self.groundColorNode = offStone(below)
+      // Eyes used to the day see little past a cave's door, and get used to its dark as they come up to it. A
+      // cave in its hill's shadow was lighter within than its own brow, and read as a stain on the hill.
+      const eye = cameraPosition.sub(litWorld(builder))
+      unlit = mix(1, CAVE_FROM_AFAR, cave.own.mul(smoothstep(1, 8, cave.threshold)).mul(smoothstep(12 * 12, 34 * 34, eye.dot(eye))))
     }
     ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
     self.colorNode = sky
@@ -633,7 +641,10 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     const occlusion = (builder.context as { ambientOcclusion?: N }).ambientOcclusion
     // The place's share of the sky light, and inside a cave its sky access (#715): both are on the
     // occlusion, which three multiplies into the sky light and the sky reflection alike.
-    if (occlusion) occlusion.mulAssign(getSharedTerminator(builder, litWorld(builder)).terms.w.mul(caveAccessHere(builder, litWorld(builder))))
+    if (occlusion) {
+      const share = getSharedTerminator(builder, litWorld(builder)).terms.w.mul(caveAccessHere(builder, litWorld(builder)))
+      occlusion.mulAssign(unlit ? share.mul(unlit) : share)
+    }
     return undefined as never
   }
 }

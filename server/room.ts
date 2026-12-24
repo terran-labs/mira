@@ -395,7 +395,6 @@ const SHOVE_SPEED_MEMORY_MS = 500
  * defaults and the next player to join brings their world, as into an empty room.
  */
 export const IDLE_RESET_MS = 5 * 60_000
-const SPRING_REVISION = 'terrain.springRevision'
 /** The Alpine terrain revision (#762, shared/previewParams.ts alpineRevisionParam). */
 const REVISION_ID = 'terrain.alpineRevision'
 /** A non-negative integer revision, 0 for anything else. */
@@ -1482,10 +1481,7 @@ export class Room {
     // A world built at a later terrain revision than this client knows would give it different ground and
     // scenery. A world this join creates afresh is stamped at the client's revision instead (stampRevision).
     const clientRevision = terrainRevisionOf(msg)
-    const storedSpring = cleanRevision(this.values.get(SPRING_REVISION))
     const keepsStoredWorld = !(bringsWorld && !keepTerrain && (incoming || freshChannel || this.createdWorld || freshSierra))
-    // Restored worlds keep their spring cuts even if the first visitor offers a different recipe.
-    const wantedSpring = this.establishedWorld || keepsStoredWorld ? storedSpring : cleanRevision(supplied(SPRING_REVISION))
     if (keepsStoredWorld && clientRevision < this.storedRevision()) {
       this.sendTo(peer, { type: 'error', message: 'protocol update required for this terrain revision' })
       this.pending.delete(peer)
@@ -1574,7 +1570,6 @@ export class Room {
       }
       // A world created by this join is stamped no later than the creating client (and any parked players) can build.
       if (!alpine) this.stampRevision(Math.min(clientRevision, this.lowestRevision()))
-      this.storeParam(SPRING_REVISION, wantedSpring)
       const mode = this.paramNumber(gameMode.def)
       if (mode !== this.mode) {
         this.mode = mode
@@ -3266,13 +3261,11 @@ export class Room {
         })
       : []
     const version = this.alpineVersion(id => this.values.get(id))
-    const springRevision = this.values.get(SPRING_REVISION)
     const terrain = version > 0 ? [...TERRAIN_PARAM_IDS, 'world.nameSeed'].flatMap(id => {
       const value = this.values.get(id)
       return value === undefined ? [] : [[id, value] as const]
     }) : null
     this.setDefaults()
-    this.storeParam(SPRING_REVISION, springRevision)
     if (terrain) {
       // Reset controls to the version's preset. Preserve generator inputs, seed and name so
       // an idle or host reset cannot exchange the ground under a parked vehicle.

@@ -6,7 +6,7 @@
  *  - two players in one world given different caves;
  *  - a pool nobody can drive to;
  *  - ground that drops a vehicle through the hill over a cave, or through the cave's floor;
- *  - a saved world opened again with its roads, buildings or other caves moved, or a spring with no cave;
+ *  - a corner pressed into a cave's wall answered with the hill far above it, which throws the vehicle there;
  *  - a shelf in the pool that is neither drawn as rock nor known to the game, which wedged a truck;
  *  - a pool the phone's water draws as dry ground;
  *  - the open face of a cliff beside a cave drawn black, as if it were under the cave's roof;
@@ -18,7 +18,7 @@ import { terrainCaves } from '../../shared/previewParams'
 import '../../src/core/quality'
 import { MAP_RESOLUTION } from '../../src/world/planetMap'
 import { applyPlanet } from '../../src/world/planets'
-import { type TerrainData, SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain, passesForWorld } from '../../src/world/terrain/generate'
+import { type TerrainData, SPAWN_BLEND_RADIUS, generateTerrain, passesForWorld } from '../../src/world/terrain/generate'
 import type { CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { applyRealHoleOpenings, supportBelowAt } from '../../src/world/terrain/caves/realHoles'
@@ -160,6 +160,30 @@ describe('spring caves in real worlds (#819)', () => {
     }
   })
 
+  it('keeps a corner pressed into a wall on the floor beside it', () => {
+    let pressed = 0
+    for (const { name, data, caves } of worlds) {
+      applyRealHoleOpenings(data)
+      const ground = new HeightSampler(data)
+      for (const [i, c] of caves.entries()) {
+        const S = c.solved, y = S.water + 0.6
+        for (let z = S.z + 1; z < S.z + S.nz - 2; z += 0.7) for (let x = S.x + 1; x < S.x + S.nx - 2; x += 0.7) {
+          const hill = ground.heightAt(x, z), rock = solvedRockAt(S, x, y, z)
+          if (hill < y + 4 || !(rock >= 0 && rock < 0.5)) continue
+          // Only a wall: rock that has the cave's air within a metre at the same height.
+          let open = false
+          for (let a = 0; a < 8; a++) if (solvedRockAt(S, x + Math.cos(a * Math.PI / 4), y, z + Math.sin(a * Math.PI / 4)) < -0.2) open = true
+          if (!open) continue
+          pressed++
+          const at = supportBelowAt(data, x, y, z, hill), label = `${name}, cave ${i}, ${x.toFixed(1)}, ${z.toFixed(1)}`
+          expect(at.kind, label).toBe('cave')
+          expect(at.y, label).toBeLessThan(y + 3.5)
+        }
+      }
+    }
+    expect(pressed).toBeGreaterThan(100)
+  })
+
   it('collides with the rock the cave is made of, and nothing else in its pool', () => {
     for (const { name, data, caves } of worlds) {
       const ground = new HeightSampler(data)
@@ -209,39 +233,9 @@ describe('spring caves in real worlds (#819)', () => {
     expect(Math.max(...lake.getAttribute('edge').array), 'a lake is not taken for one').toBeLessThan(POOL_EDGE_LEAST)
   })
 
-  it('gives an older world new springs and moves nothing else', () => {
-    for (const [planet, seed] of [['alpine', 373048], ['archipelago', 751482]] as const) {
-      applyPlanet(planet, seed, { fresh: true, nameSeed: 1 })
-      const settings = { ...currentTerrainSettings(), springRevision: 0 }
-      // The old hollows had bitten into the edge of a road or two: there the road's own ground comes back.
-      let paved = new Float32Array(0)
-      const was = generateTerrain(seed, settings, { passes: defaultPasses().map(p => ({ ...p, run: (d: TerrainData) => { p.run(d); if (p.name === 'roads') paved = d.heights.slice() } })) })
-      const now = generateTerrain(seed, settings)
-      const { cell, resolution: n } = was, half = was.size / 2, name = `${planet} ${seed}`
-      const springs = (d: TerrainData) => d.lava.rivers.filter(r => !r.overflow).map(r => r.points[0])
-      const others = (d: TerrainData) => (d.caverns ?? []).filter(c => c.kind !== 'spring-outlet').map(c => [c.x, c.y, c.z])
-      expect(now.caverns!.filter(c => c.solved).length, name).toBeGreaterThan(0)
-      expect(now.caves, name).toEqual([])
-      expect(now.lava.rivers.every(r => r.overflow || r.headwater), name).toBe(true)
-      expect(others(now), name).toEqual(others(was))
-      expect(now.architectures, name).toEqual(was.architectures)
-      expect(now.spaceBases, name).toEqual(was.spaceBases)
-      const heads = [...springs(was), ...springs(now)]
-      for (let i = 0; i < was.heights.length; i++) {
-        const by = Math.abs(now.heights[i] - was.heights[i]), x = i % n * cell - half, z = Math.floor(i / n) * cell - half
-        if (by < 0.5) continue
-        if (was.roadDist[i] <= ROAD_FLAT_HALF) expect(Math.abs(now.heights[i] - paved[i]), `${name}, road at ${x}, ${z}`).toBeLessThan(0.5)
-        for (const s of was.layout.spawns) expect(Math.hypot(x - s.x, z - s.z), `${name}, pad`).toBeGreaterThan(SPAWN_BLEND_RADIUS)
-        expect(Math.min(...heads.map(h => Math.hypot(h.x - x, h.z - z))), `${name}, ground at ${x}, ${z}`).toBeLessThan(200)
-      }
-    }
-  })
-
   it('solves no cave for a planet\'s small map', () => {
     applyPlanet('volcanic', 1, { fresh: true, nameSeed: 1 })
-    for (const springRevision of [0, 1]) {
-      const map = generateTerrain(1, { ...currentTerrainSettings(), springRevision }, { resolution: MAP_RESOLUTION })
-      expect((map.caverns ?? []).filter(c => c.solved), `revision ${springRevision}`).toEqual([])
-    }
+    const map = generateTerrain(1, currentTerrainSettings(), { resolution: MAP_RESOLUTION })
+    expect((map.caverns ?? []).filter(c => c.solved)).toEqual([])
   })
 })
