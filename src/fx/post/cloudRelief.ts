@@ -5,7 +5,7 @@
  *   0  the deck as it was: the same shader, not the new one with its terms at zero
  *   1  a solid body with a lit side and a dark side (post.cloudBody, post.cloudSelfShadow)
  *   2  and billows: round heads and lumps, with a silver edge against the sun (cloudBillows.ts)
- *   3  the same with deeper creases and finer lumps
+ *   3  the same with knobs of 16 m on the heads, where a level takes OUTLINE_STEPS march steps or more; it then takes KNOB_STEPS
  *
  * The owner, 23 December 2026, shown three looks tuned from the settings there were: "None is enough: build
  * real billow detail into the shapes". The deck read as flat for three reasons, none of them noise:
@@ -28,6 +28,9 @@
  * model of the march over Alpine (#954, 24 December 2026) outlines with billows crawled 6 to 72 percent more at 12
  * and 16 steps as the view turned, and at 24 steps 5 to 7 percent less with shape 2. There the eye keeps the plain outline and
  * the sun's taps and the folds take the billows, so the same heads are drawn in light alone.
+ *
+ * Close up, shape 2's heads are smooth and read as cotton wool. Shape 3's knobs are what a finer march can still draw
+ * steadily: more steps, and no texture read that shape 2 does not make near an edge too.
  */
 
 /** What post.cloudShape asks for, as a whole step. Only the deck cut from baked noise (cloud look 2) has shapes. */
@@ -56,6 +59,14 @@ export function solidShare(density: number): number {
 export const CREASE_CUT = 0.6
 /** From this many march steps the eye sees the billows in a cloud's outline; under it in light and folds alone. */
 export const OUTLINE_STEPS = 24
+/**
+ * The steps a march takes for the knobs of post.cloudShape 3, where it would take OUTLINE_STEPS or more without them. In
+ * the model of the march (#954), knobs of 16 m crawl up to 45 percent more than the plain cloud at 24 steps. At 32 they
+ * are 1 to 23 percent steadier than the plain cloud is at 24. A level under OUTLINE_STEPS keeps its steps and has no knobs.
+ */
+export const KNOB_STEPS = 32
+/** The march steps for a level's own `steps` and a post.cloudShape. */
+export const stepsForShape = (steps: number, shape: number): number => shape === 3 && steps >= OUTLINE_STEPS ? Math.max(steps, KNOB_STEPS) : steps
 /**
  * How fast each cell size (120, 60 and 30 m) goes flat as a pixel of the march outgrows it, per unit of blur, which
  * is 0 up to a pixel 4 m across and 0.2 at 16 m: gone by pixels of 16, 8 and 6 m. Heads fade as the 60 m cells and

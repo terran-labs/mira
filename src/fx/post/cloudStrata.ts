@@ -58,10 +58,10 @@ import {
 } from './params'
 import {
   BASE_DARK, BLEED_LESS, CELL_FADE, CREASE_CUT, CREASE_FADE, CREASE_FROM, CREASE_TO, FILL_LESS, FOLD_FLAT, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
-  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, NEAR_LEAST, NEAR_MOST, NEAR_TAP, OUTLINE_STEPS, OVER_LESS, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SOLID_FROM, SOLID_TO, STEP_FADE, SUN_TAPS,
+  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, NEAR_LEAST, NEAR_MOST, NEAR_TAP, KNOB_STEPS, OUTLINE_STEPS, OVER_LESS, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SOLID_FROM, SOLID_TO, STEP_FADE, SUN_TAPS,
   type Arithmetic, cloudShapeStep, solidShare,
 } from './cloudRelief'
-import { BILLOWS, BODY_LOW, BODY_SPAN, billowBlend, cloudBillows } from './cloudBillows'
+import { BILLOWS, BODY_LOW, BODY_SPAN, KNOBS, billowBlend, cloudBillows, knobMean, knobbed } from './cloudBillows'
 import { DENSITY_FOOT, DENSITY_RISE, cloudBodyDensity } from './cloudMedium'
 
 type N = any
@@ -416,6 +416,8 @@ export function cloudVolumeStrata(
   const relief = shapeStep >= 1, billowy = shapeStep === 2 || shapeStep === 3 ? shapeStep : null
   /** Whether the eye's outline takes the billows, or only the light does (OUTLINE_STEPS). */
   const outlined = billowy !== null && marchSteps >= OUTLINE_STEPS
+  /** Whether the outline takes shape 3's knobs too (KNOB_STEPS). */
+  const knobby = billowy === 3 && marchSteps >= KNOB_STEPS
   const live = (read: () => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate(read)
 
   // Everything a frame's light and layout need, worked out once a render and read by the
@@ -805,8 +807,9 @@ export function cloudVolumeStrata(
   // Baked on the first look 2 graph, behind the entry cover or the settings veil; never in look 1.
   const atlas = atlasLook ? cloudAtlas() : null
   // Shapes with billows read their own volume in its place: the plain cloud, its heads, its lumps and its creases.
-  const shapeNode: N = atlas ? texture3D(billowy ? cloudBillows(billowy) : atlas.shape) : null
+  const shapeNode: N = atlas ? texture3D(billowy ? cloudBillows() : atlas.shape) : null
   const detailNode: N = atlas ? texture3D(atlas.detail) : null
+  const knobAverage = knobby && atlas ? knobMean(atlas.detail.image.data as Uint8Array) : 0
 
   /**
    * Look 2's low deck: density and height in the deck, as sampleDensityLattice returns them.
@@ -873,13 +876,23 @@ export function cloudVolumeStrata(
         const shape = shapeNode.sample(place).level(float(0)).toVar()
         // What the cloud is, creased by its cells: worked out below from the shape noise, or read whole with billows.
         let billowBody: N = null
+        const nearWisps: N = knobby && !coarse ? vec3(0).toVar() : null
         if (billowy) {
           // Heads and lumps go flat as a pixel or a step outgrows them: for the eye and the sun taps alike.
           const keep: N = vec2(1).sub(clamp(cellBlur.mul(vec2(CELL_FADE[1], CELL_FADE[2])), 0, 1)).toVar()
           const bodies: N = shape.rgb.mul(BODY_SPAN).add(BODY_LOW).toVar()
           const share: N = coarse ? keep.mul(billowLight).toVar() : outlined ? keep.mul(billowOutline).toVar() : null
-          billowBody = share ? billowBlend<N>(NODES, bodies.x, bodies.y, bodies.z, share.x, share.y, BILLOWS[billowy].back).toVar() : bodies.x
+          billowBody = share ? billowBlend<N>(NODES, bodies.x, bodies.y, bodies.z, share.x, share.y, BILLOWS.back).toVar() : bodies.x
           if (fold) fold.assign(mix(float(FOLD_FLAT), smoothstep(CREASE_FROM, CREASE_TO, shape.a), dot(keep, vec2(...CREASE_FADE))))
+          if (knobby && !coarse) {
+            // Read here, where a knob can still reach the edge, and used again below for the wisps.
+            If(billowBody.greaterThan(need.sub(KNOBS.move * (1 - knobAverage))), () => {
+              nearWisps.assign(detailNode.sample(place.mul(DETAIL_TILES).add(vec3(0, evDetail, 0))).level(float(0)).rgb)
+              const whole = float(1).sub(clamp(cellBlur.mul(KNOBS.fade), 0, 1)).toVar(), cell = nearWisps.y.sub(knobAverage).toVar()
+              billowBody.assign(knobbed<N>(NODES, billowBody, cell, whole.mul(share.y)))
+              fold.assign(clamp(fold.sub(clamp(cell.mul(1 / 0.3), -1, 1).mul(whole).mul(KNOBS.fold)), 0, 1))
+            })
+          }
         } else if (fold) {
           // Each cell size flattened as a pixel or a step outgrows it. The shade fades to the average fold's, not to the
           // fold of an average cell, which is far darker.
@@ -899,7 +912,7 @@ export function cloudVolumeStrata(
               const detailWeight = detailAmount.mul(float(1).sub(clamp(blur.mul(5), 0, 1))).toVar()
               const kept = dense.toVar()
               If(detailWeight.greaterThan(0.001), () => {
-                const wisps = detailNode.sample(place.mul(DETAIL_TILES).add(vec3(0, evDetail, 0))).level(float(0)).rgb
+                const wisps = nearWisps ?? detailNode.sample(place.mul(DETAIL_TILES).add(vec3(0, evDetail, 0))).level(float(0)).rgb
                 kept.assign(cloudAtlasDetailF16({ wisps, denseIn: dense, hbIn: hb, detailWeightIn: detailWeight }))
               })
               result.assign(kept.mul(deckDensity).mul(hb.min(1).mul(DENSITY_RISE).add(DENSITY_FOOT)))
@@ -918,8 +931,8 @@ export function cloudVolumeStrata(
                 const detailWeight = detailAmount.mul(float(1).sub(clamp(blur.mul(5), 0, 1))).toVar()
                 const kept = dense.toVar()
                 If(detailWeight.greaterThan(0.001), () => {
-                  const wisps = detailNode.sample(place.mul(DETAIL_TILES).add(vec3(0, evDetail, 0))).level(float(0))
-                  const fine = dot(wisps.rgb, OCTAVE_WEIGHTS)
+                  const wisps = nearWisps ?? detailNode.sample(place.mul(DETAIL_TILES).add(vec3(0, evDetail, 0))).level(float(0))
+                  const fine = dot(nearWisps ?? wisps.rgb, OCTAVE_WEIGHTS)
                   // Curls at the base, round billows above: the detail turns over with height.
                   const eaten = mix(fine, float(1).sub(fine), clamp(hb.mul(4), 0, 1)).mul(detailWeight).toVar()
                   // Eats most where the cloud is thin (its edge) and leaves the core whole.

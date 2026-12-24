@@ -77,7 +77,7 @@ import { getNormalsOnlyPrePassSkip, getPrePassSkip } from '../../core/prePassSki
 import { cloudVolume, sampleCompositeCloud } from './clouds'
 import { CloudTemporal } from './cloudTemporal'
 import { filterCloudVolume } from './cloudStrata'
-import { cloudShapeStep } from './cloudRelief'
+import { cloudShapeStep, stepsForShape } from './cloudRelief'
 import { sampleCompositeFog, volumetricFog, volumetricFogAmount, volumetricFogSpec } from './volumetricFog'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
 import { atmoLive } from '../../world/sky/planetaryAtmo'
@@ -1403,7 +1403,6 @@ export class PostChain {
     const baseCloudScale = cloudsOn ? (cloudsKept ? 0.25 : Math.max(0.25, Math.min(0.5, Math.round(Number(vPostCloudScale) * 20) / 20))) : 0.5
     const cloudScale = cloudsOn && !cloudsKept && !preset ? effectiveCloudScale(baseCloudScale) : baseCloudScale
     const aoScale = !preset && (aoOn || giOn) ? effectiveAoScale() : 0.5
-    const cloudSteps = cloudsOn ? (cloudsKept ? 12 : Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4))) : 24
     const cloudLook = cloudsOn && vPostCloudLook > 0 ? (vPostCloudLook >= 2 ? 2 : 1) : 0
     const cloudHighRes = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudHighRes, preset) : P.postCloudHighRes.value)
     const cloudTemporal = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudTemporal, preset) : P.postCloudTemporal.value)
@@ -1411,6 +1410,7 @@ export class PostChain {
     const cloudChromaClamp = cloudTemporal && postValue(P.postCloudChromaClamp, preset)
     const cloudLightTaps = cloudLook && vPostCloudLightTaps < 2.5 ? 2 : 3
     const cloudShape = cloudShapeStep(postValue(P.postCloudShape, preset), cloudLook)
+    const cloudSteps = cloudsOn ? (cloudsKept ? 12 : stepsForShape(Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4)), cloudShape)) : 24
     const cloudClock = cloudLook === 2 ? sharedTurnKey() : ''
     // The froxel volume (issue 403): the level gives the slices (PRESET_TABLE: 0 below Cinematic); post.froxelFog is the preview switch.
     const vFroxelFog = preset ? postValue(P.postFroxelFog, preset) : P.postFroxelFog.value

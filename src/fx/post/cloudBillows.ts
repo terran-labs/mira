@@ -18,6 +18,9 @@
  * The ground's cloud shadow and the painted decks go on reading the plain cloud. Nothing is downloaded: the volume is
  * a pure function of the shape noise, baked when the first graph that has billows is built, behind the entry cover or
  * the settings veil, and kept for the life of the page.
+ *
+ * Shape 3 adds knobs of about 16 m to the outline (`knobbed`). They are too fine for this volume, whose voxels are 8 m,
+ * and come from the detail noise, which the march reads near cloud anyway.
  */
 import { Data3DTexture, LinearFilter, RGBAFormat, RepeatWrapping, UnsignedByteType } from 'three/webgpu'
 import { SHAPE_SIZE, cloudAtlas } from './cloudAtlas'
@@ -30,11 +33,15 @@ interface Balls { cells: number; radius: number; steep: number; lift: number }
  * cloud gets. back: what half faded billows lose of thin cloud and are given back (billowBlend).
  */
 export interface Billows { heads: Balls; lumps: Balls; sink: number; more: number; back: number }
-/** By post.cloudShape: 2 is round heads, 3 has deeper creases and finer lumps. */
-export const BILLOWS: Readonly<Record<2 | 3, Billows>> = {
-  2: { heads: { cells: 8, radius: 0.72, steep: 0.5, lift: 0.4 }, lumps: { cells: 16, radius: 0.72, steep: 0.2, lift: 0.4 }, sink: 0.05, more: 1.03, back: 0.06 },
-  3: { heads: { cells: 8, radius: 0.68, steep: 0.42, lift: 0.4 }, lumps: { cells: 16, radius: 0.72, steep: 0.26, lift: 0.4 }, sink: 0.12, more: 1.03, back: 0.07 },
+export const BILLOWS: Readonly<Billows> = {
+  heads: { cells: 8, radius: 0.72, steep: 0.5, lift: 0.4 }, lumps: { cells: 16, radius: 0.72, steep: 0.2, lift: 0.4 }, sink: 0.05, more: 1.03, back: 0.06,
 }
+/**
+ * The knobs of post.cloudShape 3. move: how far the whole range of the detail noise's 16 m cells moves the cloud's
+ * edge, in the noise's units; less: what is taken off to keep thin cloud's volume; fold: how dark the hollows between them get;
+ * fade: how fast they go flat as a pixel outgrows them, as CELL_FADE and twice as fast as lumps, which are twice their size.
+ */
+export const KNOBS = { move: 0.2, less: 0.003, fold: 0.6, fade: 60 } as const
 /** How far new cloud may stand from old, in voxels of 8 m. */
 export const REACH = 2
 /** The bytes of R, G and B run from BODY_LOW over BODY_SPAN. A place under 0.2 is never cloud, whatever the cover. */
@@ -174,21 +181,31 @@ export function billowBlend<T>(m: Arithmetic<T>, plain: T, heads: T, lumps: T, k
   return m.add(m.mul(m.sub(mixed, m.of(0.5)), m.add(m.of(1), m.mul(m.add(half(k1), m.mul(half(k2), m.of(0.5))), m.of(back)))), m.of(0.5))
 }
 
-const baked: { 2: Data3DTexture | null; 3: Data3DTexture | null } = { 2: null, 3: null }
-/** The billows for a post.cloudShape of 2 or 3, made on first call and shared by every cloud graph after it. */
-export function cloudBillows(shape: 2 | 3): Data3DTexture {
-  const had = baked[shape]
-  if (had) return had
+/** The average of the detail noise's 16 m cells, 0 to 1: knobs give as much as they take. */
+export function knobMean(detail: Uint8Array): number {
+  let sum = 0
+  for (let o = 1; o < detail.length; o += 4) sum += detail[o]
+  return sum / (detail.length / 4 * 255)
+}
+/** The cloud with `share` of its knobs in: `cell` is the detail noise's 16 m cell less its average. For the march's nodes and for numbers. */
+export function knobbed<T>(m: Arithmetic<T>, body: T, cell: T, share: T): T {
+  return m.add(body, m.mul(m.sub(m.mul(cell, m.of(KNOBS.move)), m.of(KNOBS.less)), share))
+}
+
+let baked: Data3DTexture | null = null
+/** The billows for post.cloudShape 2 and 3, made on first call and shared by every cloud graph after it. */
+export function cloudBillows(): Data3DTexture {
+  if (baked) return baked
   cloudAtlas()
-  const from = performance.now(), t = new Data3DTexture(bakeCloudBillows(cloudAtlas().shape.image.data as Uint8Array, BILLOWS[shape]), SHAPE_SIZE, SHAPE_SIZE, SHAPE_SIZE)
+  const from = performance.now(), t = new Data3DTexture(bakeCloudBillows(cloudAtlas().shape.image.data as Uint8Array, BILLOWS), SHAPE_SIZE, SHAPE_SIZE, SHAPE_SIZE)
   t.format = RGBAFormat; t.type = UnsignedByteType
   t.wrapS = t.wrapT = t.wrapR = RepeatWrapping
   t.minFilter = t.magFilter = LinearFilter
   t.generateMipmaps = false
   t.unpackAlignment = 1
-  t.name = `Cloud billows ${shape}`
+  t.name = 'Cloud billows'
   t.needsUpdate = true
   // A User Timing entry beside the noise's own, so a trace and the tools can read its cost.
   try { performance.measure('cloud-billow-bake', { start: from, duration: performance.now() - from }) } catch { /* an engine without User Timing */ }
-  return baked[shape] = t
+  return baked = t
 }
