@@ -73,12 +73,19 @@ function clearOf(a: Pick<Walk, 'into' | 'radius'>, b: Walk, delay: number) {
 function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: string) => void) {
   const grid = campGrid(group, site)
   if (!grid || group.members.some(m => !m.legs.length)) return
-  const camp = group.stops.length, routes: Walk[] = []
+  const camp = group.stops.length, routes = new Array<Walk>(group.members.length)
   const starts = group.members.map(m => end(m.legs.find(leg => leg.to === site.stop)!.path))
   const sizes = group.members.map(m => m.spec.scale * m.spec.species.radius)
   const trial = { ...group, grid: { ...grid, clearance: grid.clearance.slice() } }
+  // Fill both sides of the circle from the back. In family order the first
+  // adolescent sat down in the narrow aisle the younger child still needed.
+  // Keep the seats and the room indices fixed, only change who goes first.
+  const { hearth, approach } = site
+  const depth = site.seats.map(s => (s.x - hearth.x)*approach.x + (s.z - hearth.z)*approach.z)
+  const order = starts.map((_, i) => i).sort((a, b) => depth[a] - depth[b] || a - b)
   let duration = 0
-  for (const [i, member] of group.members.entries()) {
+  for (const i of order) {
+    const member = group.members[i]
     const { spec } = member, { species, scale } = spec
     const from = starts[i], seat = site.seats[i]
     // Those ahead in the file may already be sitting. Those behind it may
@@ -92,7 +99,7 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
     trial.grid.clearance.set(grid.clearance)
     for (let j = 0; j < starts.length; j++) {
       if (i === j) continue
-      const other = i < j ? starts[j] : site.seats[j]
+      const other = routes[j] ? site.seats[j] : starts[j]
       const cx = (other.x - x0) / cell - .5, cz = (other.z - z0) / cell - .5
       const r = (sizes[i] + sizes[j] + 1.5) / cell
       for (let z = Math.ceil(cz-r); z <= cz+r; z++) for (let x = Math.ceil(cx-r); x <= cx+r; x++) {
@@ -102,6 +109,17 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
         trial.grid.clearance[k] = free < sizes[i] ? 0 : Math.min(trial.grid.clearance[k], free)
       }
     }
+    // A walker starting on the other side crosses in the open space in
+    // front of the fire, never behind the teacher's back.
+    const sideOfSeat = (seat.x - hearth.x)*approach.z - (seat.z - hearth.z)*approach.x
+    const cx = (hearth.x - x0) / cell - .5, cz = (hearth.z - z0) / cell - .5
+    const r = Math.ceil(5.6 / cell)
+    for (let z = Math.ceil(cz-r); z <= cz+r; z++) for (let x = Math.ceil(cx-r); x <= cx+r; x++) {
+      if (x < 0 || x >= n || z < 0 || z >= n) continue
+      const u = (x-cx)*cell, v = (z-cz)*cell
+      if (u*u+v*v < 5.6*5.6 && u*approach.x + v*approach.z < 1.6 &&
+        (u*approach.z - v*approach.x)*sideOfSeat < 0) trial.grid.clearance[z*n+x] = 0
+    }
     const dx = seat.x - from.x, dz = seat.z - from.z, d = Math.sqrt(dx*dx + dz*dz)
     // A family standing in a knot can leave a narrow gap between two
     // neighbours. In that case timing below supplies the missing space.
@@ -110,6 +128,7 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
     // Face the seat first. If the first step would enter a reserved cell,
     // turn in place before walking out of the group to either side.
     let walk: Walk | undefined, foundPath = false
+    const blockedBy = report && new Set<number>()
     for (const ground of [trial, { ...group, grid }]) {
       for (const side of [0, 1, -1, .5, -.5]) {
         const across = Math.sin(side * Math.PI / 2), along = Math.cos(side * Math.PI / 2)
@@ -124,7 +143,11 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
         const candidate = { into, radius: sizes[i] }
         let delay = spec.lag
         const latest = Math.max(delay, duration + 2)
-        while (delay <= latest && !routes.every(other => clearOf(candidate, other, delay))) delay += .8
+        while (delay <= latest && !routes.every((other, j) => {
+          if (clearOf(candidate, other, delay)) return true
+          blockedBy?.add(j)
+          return false
+        })) delay += .8
         if (delay > latest) continue
         into.start = delay
         walk = { ...candidate, back: legOn(reverse(path), gait, scale, speed, site.stop) }
@@ -134,7 +157,8 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
     }
     grid.clearance[first] = initial
     if (!walk) {
-      report?.(`Walker ${i} found no ${foundPath ? 'clear departure' : 'walkable path'} from ${from.x},${from.z} to ${seat.x},${seat.z}`)
+      const cause = foundPath ? 'clear departure past ' + Array.from(blockedBy ?? []).join(', ') : 'walkable path'
+      report?.(`Walker ${i} found no ${cause} from ${from.x},${from.z} to ${seat.x},${seat.z}`)
       return
     }
     const { into, back } = walk, { path } = into
@@ -144,7 +168,7 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
     walk.face = turnOnSpot(spec, seat.x, seat.z, arrive.hx, arrive.hz, seat.hx, seat.hz, camp)
     walk.home = turnOnSpot(spec, from.x, from.z, leave.hx, leave.hz, from.hx, from.hz, site.stop)
     duration = Math.max(duration, into.start + into.move)
-    routes.push(walk)
+    routes[i] = walk
   }
   // Mirror the instant of the first and last moving footfall. Turning and
   // planting both feet can take different amounts of time at the two ends.

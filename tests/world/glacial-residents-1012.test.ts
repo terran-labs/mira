@@ -3,6 +3,9 @@ import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { ASIDE_NEAR, ASIDE_SPEED, ASIDE_WALK, ASIDE_WALK_PER_SCALE, BEAR_GROUPS, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_SCALE_MAX, YETI_WALKERS } from '../../shared/creatureEvents'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { roomSeconds } from '../../src/core/clock'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { createYetiSpeechCue, yetiSpeechAt } from '../../src/world/yetiCamp/language/timing'
 import { wrapDelta } from '../../shared/wrap'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { reachable, surveyResidents, type ResidentSurvey } from '../../src/world/creatures/glacialFauna/habitat'
@@ -168,6 +171,42 @@ describe('Glacial residents (#1012)', () => {
       sunTimeOfDay.value = hour
       syncCamp()
       residents.dispose()
+    }
+  })
+
+  it('keeps the speaker and the visible mouth together at the parked vehicle, even on a paused redraw', () => {
+    const { gathering, campRest, yeti } = plans
+    if (!gathering || !campRest || !yeti) throw Error('The Glacial family has no route to camp')
+    const { seed, phase, parking, hearth } = gathering
+    const { group } = yeti
+    let clock = group.cycle + (campRest.arrive + campRest.leave) / 2 - group.phase
+    const turn = createYetiSpeechCue()
+    clock += yetiSpeechAt(seed, clock + phase, turn).untilCall + .14
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(parking.x, hearth.y + 2, parking.z)
+    const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    let family: ReturnType<typeof createGlacialResidents> | undefined
+    setDayClock(() => clock)
+    try {
+      family = createGlacialResidents({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+        data, sampler, liquidHeightAt: () => 0 })
+      const mouth = new THREE.Vector3()
+      const speaker = family.speech
+      expect(speaker).toEqual(yetiSpeechAt(seed, clock + phase, turn))
+      expect(speaker!.voiceOpen).toBeGreaterThan(0)
+      expect(family.mouth(speaker!.speaker, mouth)).toBe(true)
+      const seat = gathering.seats[speaker!.speaker]
+      expect(apart(mouth.x, mouth.z, seat.x, seat.z)).toBeLessThan(1.5)
+      const frozen = mouth.clone(), time = family.shownSeconds
+      game.isPaused = true
+      clock += 10
+      family.update(1)
+      expect(family.shownSeconds).toBe(time)
+      expect(family.mouth(speaker!.speaker, mouth)).toBe(true)
+      expect(mouth.distanceTo(frozen)).toBeLessThan(1e-5)
+    } finally {
+      family?.dispose()
+      setDayClock(roomSeconds)
     }
   })
 
