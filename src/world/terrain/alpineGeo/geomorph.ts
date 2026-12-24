@@ -302,7 +302,11 @@ export const GLACIATED = {
   crag: 1,
   cragFrom: 0.3,
   massLevel: 0.5,
-  homePeak: 180,
+  // Measured from the pad of seed 349433 over the round planet: at 180 m and 1.1 radians rock over
+  // the trees on 22 of 72 bearings; at 200 and 1.3, 28 (the ground that ships: 28), the south and
+  // west both faces 190 m tall within 400 m.
+  homePeak: 200,
+  homeSpread: 1.3,
   homeWall: 360,
   peakSteep: 0.7,
   faceTalus: 1.3,
