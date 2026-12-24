@@ -1,8 +1,8 @@
 #!/bin/sh
 # Ship a production release the way the Orchestrator does: wait out the gap after the last
-# release, prove it with a dry run, wait at the load gate, then run tools/release.sh. Holds the
-# machine for heavy jobs throughout (tools/heavy.py), by phase:
-#   gate     from the gate wait until release.sh starts: no other heavy job starts at all,
+# release, wait at the load gate, prove it with a dry run, wait at the gate again, then run
+# tools/release.sh. Holds the machine for heavy jobs throughout (tools/heavy.py), by phase:
+#   gate     from each gate wait until release.sh starts: no other heavy job starts at all,
 #            because extra load is what keeps a release waiting at its gate;
 #   running  written by release.sh itself: one other heavy job may share a slot beside it;
 #   quiet    also release.sh, from each deploy to the end of its checks: no other heavy job.
@@ -79,8 +79,27 @@ if [ "$GAP" -gt 0 ] && [ -f "$LAST" ]; then
   echo "GAP OK: $GAP s after the last recorded release"
 fi
 
-# The dry run (a release.sh run of its own: it holds the machine 'running' while it lasts).
+# The gate: hold the machine fully ('gate') and wait for the load to stay low.
+gate() {
+  python3 tools/heavy.py hold gate "$$" || finish "another release holds the machine; nothing released"
+  start=$(date +%s); since=0
+  while :; do
+    load=$(sysctl -n vm.loadavg | awk '{print $2}'); now=$(date +%s)
+    if awk "BEGIN{exit !($load < $LIMIT)}"; then
+      [ "$since" -eq 0 ] && since=$now
+      if [ $((now - since)) -ge "$HOLD_S" ]; then echo "GATE PASSED load=$load at $(date '+%H:%M:%S')"; break; fi
+    else
+      since=0; echo "GATE WAIT load=$load at $(date '+%H:%M:%S')"
+    fi
+    [ $((now - start)) -lt "$TIMEOUT" ] || finish "gate timeout after $TIMEOUT s; nothing released"
+    sleep "$POLL"
+  done
+}
+
+# The dry run (a release.sh run of its own: it holds the machine 'running' while it lasts). Behind the gate
+# too: its two-player smoke once met a machine busy with other work and failed a good build (#920).
 if [ "${MIRA_SHIP_DRY:-1}" != 0 ]; then
+  gate
   PREV="$(readlink "$STABLE/current" 2>/dev/null || true)"
   "$RELEASE" "$N" "$NOTE" --dry-run > "$OUT-dry.log" 2>&1; rc=$?; echo "$rc" > "$OUT-dry.rc"
   # A dry run repoints the stable channel at its own copy; put it back.
@@ -89,20 +108,8 @@ if [ "${MIRA_SHIP_DRY:-1}" != 0 ]; then
   [ "$rc" -eq 0 ] || finish "dry run failed rc=$rc"
 fi
 
-# The gate: hold the machine fully ('gate') and wait for the load to stay low.
-python3 tools/heavy.py hold gate "$$" || finish "another release holds the machine; nothing released"
-start=$(date +%s); since=0
-while :; do
-  load=$(sysctl -n vm.loadavg | awk '{print $2}'); now=$(date +%s)
-  if awk "BEGIN{exit !($load < $LIMIT)}"; then
-    [ "$since" -eq 0 ] && since=$now
-    if [ $((now - since)) -ge "$HOLD_S" ]; then echo "GATE PASSED load=$load at $(date '+%H:%M:%S')"; break; fi
-  else
-    since=0; echo "GATE WAIT load=$load at $(date '+%H:%M:%S')"
-  fi
-  [ $((now - start)) -lt "$TIMEOUT" ] || finish "gate timeout after $TIMEOUT s; nothing released"
-  sleep "$POLL"
-done
+# Again after the dry run, which loads the machine itself.
+gate
 
 # The release takes the hold over ('running') as it starts; ours stays until then.
 echo "START $(date '+%H:%M:%S') load $(sysctl -n vm.loadavg)"
