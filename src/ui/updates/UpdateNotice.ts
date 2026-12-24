@@ -52,8 +52,9 @@ export class UpdateNotice {
     this.banner.querySelector('.update-reload')!.addEventListener('click', update, { signal })
     this.banner.querySelector('.update-dismiss')!.addEventListener('click', () => this.dismiss(), { signal })
     this.chip.type = 'button'; this.chip.className = 'rail-update liquid-glass'; this.chip.hidden = true
-    this.chip.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="m10 4 2.2 6.2L18 13l-5.8 2.3L10 22l-2.3-6.7L2 13l5.7-2.8Z M19 2l1 3 3 1-3 1-1 3-1-3-3-1 3-1Z"/></svg> <span>Reload to update</span> <span class="rail-update-version"></span>'
+    this.chip.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="m10 4 2.2 6.2L18 13l-5.8 2.3L10 22l-2.3-6.7L2 13l5.7-2.8Z M19 2l1 3 3 1-3 1-1 3-1-3-3-1 3-1Z"/></svg> <span class="rail-update-label">Reload to update</span> <span class="rail-update-version"></span>'
     this.chipVersionEl = this.chip.querySelector<HTMLElement>('.rail-update-version')!
+    this.chipLabelEl = this.chip.querySelector<HTMLElement>('.rail-update-label')!
     this.chip.addEventListener('click', update, { signal })
     watchForUpdates(version => { void this.show(version) }, signal)
     window.addEventListener('mira:new-build', () => { if (!this.version) void this.show('') }, { signal })
@@ -76,6 +77,14 @@ export class UpdateNotice {
   /** The version this page is pinned to with ?v=, once it has been seated apart (#902). */
   private pinned: string | null = null
   private readonly reloadEl: HTMLElement
+  private readonly chipLabelEl: HTMLElement
+  /** In a world, what being seated apart costs and what to do about it, as the notice and the side panel's row say it. */
+  static readonly APART_PLAY = 'A new Mira is out. Reload to play with everyone on it.'
+  /** The same on a page a reload would not update. */
+  static readonly APART_PLAY_PINNED = 'This page is pinned to an older Mira. Open the new one to play with everyone on it.'
+  /** The side panel's row once seated apart: the consequence, not only that an update exists. */
+  static readonly APART_CHIP = 'Reload to play with everyone'
+  static readonly APART_CHIP_PINNED = 'Open the new Mira to play with everyone'
   /** What playing on an older build costs, in the place of the release's summary. */
   static readonly APART = 'Players on the new version are in other rooms.'
   /** The same, for a page that a reload would not update: it names the release to open. */
@@ -92,6 +101,8 @@ export class UpdateNotice {
     this.labelEl.textContent = this.pinned ? 'This page is pinned to ' : version ? 'Update available · ' : 'New build available'
     this.versionEl.textContent = this.pinned ? `v${this.pinned}` : versionText
     this.chipVersionEl.textContent = versionText
+    const chipLabel = !this.apart ? 'Reload to update' : this.pinned ? UpdateNotice.APART_CHIP_PINNED : UpdateNotice.APART_CHIP
+    if (this.chipLabelEl.textContent !== chipLabel) this.chipLabelEl.textContent = chipLabel
     this.summaryEl.textContent = this.apart ? apartText(version, this.pinned) : ''
     const action = this.pinned ? `Open ${versionText}` : 'Reload'
     if (this.reloadEl.textContent !== action) this.reloadEl.textContent = action

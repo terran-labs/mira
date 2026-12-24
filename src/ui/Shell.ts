@@ -370,6 +370,9 @@ export interface CinematicCamera {
   livePhotoPan?(dx: number, dy: number): boolean
   livePhotoDolly?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
 }
+/** The release whose in-world apart notice the player closed, for this tab's session (#902). */
+const APART_DISMISSED = 'mira.apart.dismissed'
+
 export class Shell implements System {
   readonly element = document.createElement('div')
   onPlay?: (entry?: { timeOfDay?: number; automatic?: boolean }) => void
@@ -3472,26 +3475,47 @@ export class Shell implements System {
   private apartSaid = false
   /**
    * In a world the update banner is not shown, so a player who followed an invitation on an
-   * older build would wait in an empty room with no word why (#902). Said once per page, as a
-   * toast that fades: it covers nothing for long and moves nothing. Its button is the one tap
-   * back to the friend: a reload resumes this room on the current release.
+   * older build would wait in an empty room with no word why (#902). Said once per page, in one
+   * place: the side panel's own row when the panel is open and the row in view, otherwise a
+   * toast that fades, with the one tap back to the friend and the shared X. The toast is laid
+   * over the view by the toast stack, so nothing on screen moves when it appears, and it only
+   * fades. Dismissed stays dismissed for that release, for the rest of the session.
    */
   private sayApart(): void {
     if (!this.apartFrom || this.apartSaid || !this.toastStack) return
     this.apartSaid = true
     this.showApart()
   }
+  private apartDismissed(current: string): boolean {
+    try { return sessionStorage.getItem(APART_DISMISSED) === current } catch { return false }
+  }
+  /** The side panel's update row is on screen and can be seen: then it is the notice. */
+  private updateRowSeen(): boolean {
+    const chip = this.updateNotice.chip
+    if (chip.hidden || !chip.isConnected) return false
+    const r = chip.getBoundingClientRect()
+    if (!(r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight)) return false
+    return chip.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true
+  }
   private showApart(): void {
     const apart = this.apartFrom
-    if (!apart || !this.toastStack) return
+    if (!apart || !this.toastStack || this.apartDismissed(apart.current) || this.updateRowSeen()) return
     const held = document.pointerLockElement === this.game.canvas
-    const text = (apart.pinned ? `Pinned to v${apart.pinned}. ` : '') + UpdateNotice.apartPinned(apart.current)
-      + (held ? ' Press Esc for the button.' : '')
+    const said = (apart.pinned ? UpdateNotice.APART_PLAY_PINNED : UpdateNotice.APART_PLAY) + (held ? ' Press Esc for the button.' : '')
+    const words = document.createElement('span'); words.className = 'toast-apart-text'
+    const version = document.createElement('span'); version.className = 'toast-apart-version'; version.textContent = `v${apart.current}`
+    words.append(said + ' ', version)
     const button = document.createElement('button')
     button.type = 'button'; button.className = 'toast-action'
-    button.textContent = apart.pinned ? `Open v${apart.current}` : 'Reload'
+    button.textContent = apart.pinned ? 'Open' : 'Reload'
     button.addEventListener('click', () => this.rejoinCurrent())
-    this.toastStack.show(text, { key: 'apart', durationMs: 14_000, nodes: [document.createTextNode(text + ' '), button] })
+    const close = document.createElement('button')
+    close.type = 'button'; close.className = 'card-close toast-close'; close.setAttribute('aria-label', 'Dismiss'); close.innerHTML = CARD_CLOSE
+    close.addEventListener('click', () => {
+      try { sessionStorage.setItem(APART_DISMISSED, apart.current) } catch { /* Hidden for this page only. */ }
+      this.toastStack?.dismissKey('apart')
+    })
+    this.toastStack.show(said, { key: 'apart', durationMs: 14_000, nodes: [words, button, close] })
   }
   /** The apart notice's button, in the lobby and in a world: the same room on the release being served. */
   private rejoinCurrent(): void {

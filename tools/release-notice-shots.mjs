@@ -48,22 +48,34 @@ try {
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
     await page.waitForTimeout(2000)
     await noDevTools(page)
+    // The pair shows that nothing already on screen moves when the notice appears.
+    await page.screenshot({ path: `${out}/notice-play-${size.name}-before.png` })
+    const placed = () => page.evaluate(() => [...document.querySelectorAll('.focus-hud .fh-read, .gear-selector, .shell-minimap, .touch-controls button')].map(el => { const r = el.getBoundingClientRect(); return `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}` }).join(' '))
+    const before = await placed()
     await apart(page)
-    // In a world the notice is a toast that fades, with the one tap back to the room (#902).
-    await page.waitForSelector('.toast-stack .toast-action', { timeout: 10000 })
+    // In a world the notice is said in one place (#902): the side panel's own row when the panel is
+    // open and the row in view, otherwise a toast that fades, with the one tap back to the room.
+    await page.waitForFunction(() => document.querySelector('.toast-stack .toast-action') || /play with everyone/.test(document.querySelector('.rail-update-label')?.textContent ?? ''), null, { timeout: 10000 })
     await page.waitForTimeout(600)
-    const said = await page.locator('.toast-stack').innerText()
-    console.log(`${size.name} in play: ${JSON.stringify(said)}`)
-    if (!/other rooms/.test(said) || !/Reload/.test(said)) { failed = true; console.log(`${size.name}: the world was not told`) }
-    // The words can be in the page and still be cut off: the button must be whole and on top.
-    const tappable = await page.evaluate(() => {
-      const button = document.querySelector('.toast-stack .toast-action'), line = button?.closest('.toast-line')
-      if (!button || !line) return false
-      const b = button.getBoundingClientRect(), l = line.getBoundingClientRect()
-      const inside = b.width > 0 && b.left >= l.left && b.right <= l.right && b.top >= l.top && b.bottom <= l.bottom && b.right <= innerWidth && b.bottom <= innerHeight
-      return inside && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === button
+    const toast = await page.locator('.toast-stack .toast-action').count() > 0
+    const row = await page.evaluate(() => { const c = document.querySelector('.rail-update'); if (!c || c.hidden) return ''; const r = c.getBoundingClientRect(); return r.width > 0 && r.right > 0 && r.left < innerWidth && r.top < innerHeight && c.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ? c.textContent.trim() : '' })
+    const said = toast ? await page.locator('.toast-stack').innerText() : row
+    console.log(`${size.name} in play, ${toast ? 'toast' : 'side panel row'}: ${JSON.stringify(said)}`)
+    if (!/play with everyone/.test(said) || !/Reload/.test(said)) { failed = true; console.log(`${size.name}: the world was not told`) }
+    if (toast && row) { failed = true; console.log(`${size.name}: the notice is on screen twice`) }
+    if (await placed() !== before) { failed = true; console.log(`${size.name}: something on screen moved when the notice appeared`) }
+    // The words can be in the page and still be cut off: both buttons must be whole and on top.
+    const tappable = !toast || await page.evaluate(() => {
+      const line = document.querySelector('.toast-stack .toast-line[data-toast-key="apart"]')
+      const whole = button => {
+        if (!button || !line) return false
+        const b = button.getBoundingClientRect(), l = line.getBoundingClientRect()
+        const inside = b.width > 0 && b.left >= l.left && b.right <= l.right && b.top >= l.top && b.bottom <= l.bottom && b.right <= innerWidth && b.bottom <= innerHeight
+        return inside && button.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2))
+      }
+      return whole(line?.querySelector('.toast-action')) && whole(line?.querySelector('.toast-close'))
     })
-    if (!tappable) { failed = true; console.log(`${size.name}: the button in the world is cut off or covered`) }
+    if (!tappable) { failed = true; console.log(`${size.name}: a button in the world's notice is cut off or covered`) }
     await page.screenshot({ path: `${out}/notice-play-${size.name}.png` })
     await context.close()
   }

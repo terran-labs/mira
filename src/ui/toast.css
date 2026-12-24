@@ -119,16 +119,19 @@
   }
 }
 
-/* A toast's one action (#902): the only part of the stack that takes a tap. Named with the
-   shell so it outranks the shell's large default button (shell.css), which made it taller than
-   the words beside it and laid it over them on a phone. */
+/* The apart notice (#902): the one toast a player must be able to read whole and act on. One
+   compact row: the words, the one action, the shared bare X. Selectors name the shell so they
+   outrank its large default button (shell.css) and the phone rule that clips a toast to one line. */
+.toast-stack .toast-line[data-toast-key="apart"] { white-space: normal; text-align: left; padding: 5px 4px 5px 14px; }
+.toast-stack .toast-line[data-toast-key="apart"] .toast-content { display: flex; align-items: center; gap: 8px; overflow: visible; }
+.toast-stack .toast-apart-text { flex: 1 1 auto; min-width: 0; }
+.toast-stack .toast-apart-version { font-size: .82em; opacity: .62; white-space: nowrap; }
 .mira-shell .toast-stack button.toast-action {
   pointer-events: auto;
-  display: inline-block;
-  vertical-align: baseline;
+  flex: none;
   min-height: 0;
-  margin: 3px 0 2px 6px;
-  padding: 3px 12px;
+  margin: 0;
+  padding: 5px 14px;
   border: 1px solid rgb(255 255 255 / .55);
   border-radius: 999px;
   background: rgb(255 255 255 / .1);
@@ -138,12 +141,20 @@
   cursor: pointer;
 }
 .mira-shell .toast-stack button.toast-action:is(:hover, :focus-visible) { background: rgb(255 255 255 / .2); }
-/* On a phone the button is a thumb's target on its own line. */
-.mira-shell.has-touch .toast-stack button.toast-action { display: block; margin: 6px auto 3px; padding: 8px 20px; }
+html .mira-shell.exploration-ui .toast-stack button.card-close.toast-close { --card-close-size: 34px; pointer-events: auto; }
+html .mira-shell.exploration-ui .toast-stack button.card-close.toast-close svg { width: 14px; height: 14px; }
 
-/* The apart notice (#902) is the one toast a player must be able to read whole and tap: phones
-   show toasts on one clipped line, one at a time, so here it wraps, and stays while later toasts wait. */
-.toast-stack .toast-line[data-toast-key="apart"] { white-space: normal; }
-.toast-stack .toast-line[data-toast-key="apart"] .toast-content { display: block; overflow: visible; }
+/* On a phone toasts show one at a time: this one stays while later ones wait, or a "joined"
+   message would hide the only word the player gets. */
 .mira-shell.has-touch > .shell-toast.toast-stack .toast-line.toast-line[data-toast-key="apart"] { display: block; }
 .mira-shell.has-touch > .shell-toast.toast-stack:has(.toast-line[data-toast-key="apart"]) .toast-line:not([data-toast-key="apart"]) { display: none; }
+
+@media (orientation: portrait) {
+  /* Portrait phones: the free band under the tool list and above the speed and altitude readouts,
+     never the middle of the view, which is the road ahead (the coordinator's review, 23 December
+     2026). A match's panel owns that band, so a match keeps the ordinary toast place. */
+  html .mira-shell.exploration-ui.has-touch.is-playing:not(.has-match, .has-landmark-race) > .shell-toast.toast-stack:has(.toast-line[data-toast-key="apart"]) {
+    top: calc(var(--gear-bottom, 118px) + 8px);
+    bottom: auto;
+  }
+}
