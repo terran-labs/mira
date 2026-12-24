@@ -32,7 +32,7 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CreatureMember } from '../plan'
 import { creaturePose, newCreaturePose, settlePose, standPose, type CreatureGround, type CreaturePose } from '../pose'
-import { applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
+import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
   type CreatureShieldState, type ShieldActor,
@@ -43,7 +43,7 @@ import { joint, materials, randomStream, scenery } from '../worldFauna/sculpt'
 import type { WorldFaunaContext, WorldFaunaHandle, WorldFaunaRecipe } from '../worldFauna'
 import { BEAR_FAMILIES } from './bearFamily'
 import { iceOrLand } from './habitat'
-import { polarBear, type BearLook } from './polarBear'
+import { bearLookAtRest, polarBear, type BearLook } from './polarBear'
 import { planResidents, Residents, type Resident, type ResidentPlans } from './residents'
 import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
 import { YETI_FAMILY, YETI_RIDER, type YetiAge } from './yetiSpecies'
@@ -183,7 +183,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     made.one = one
     const built = polarBear({ ...coat, random: randomStream(seed ^ info.salt) }, made.root, info.kind, bearVariant, one.member.spec.species.legs, trunkHeight(one.member))
     made.rig = built.rig
-    made.bear = { ...built, kind: info.kind, look: { feed: 0, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0, sit: 0, roll: 0, fish: 0, slide: 0 } }
+    made.bear = { ...built, kind: info.kind, look: bearLookAtRest() }
   }
   // The hole each bear group fishes at: still dark water in a ring of slush, smaller than a wheel.
   const holeMaterial = scenery(new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: .18, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }), mobile)
@@ -336,9 +336,11 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     if (one.visiting >= 0) { const person = people.find(p => p.id === one.visitor); if (person) look.turn = turnTo(b, person.x, person.z) }
     const cruise = one.member.spec.species.walk.speed * one.member.spec.scale
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
-    bear.posture(pose, one.member, look)
+    bear.posture(pose, one.member, look, t, one.ground, hole)
     applyCreaturePose(b.rig, one.member, pose)
     bear.animate(t, look)
+    applyCreatureLegs(b.rig, one.member, pose)
+    bear.paws(pose, one.member)
   }
 
   /** The smallest: on its carrier's shoulders while the family walks, set down beside it at each place. */
@@ -550,8 +552,17 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       }
     } else if (b.bear) {
       const bear = b.bear
-      for (const set of [{}, { alert: 1, turn: .64 }, { alert: 1, turn: -.64 }, { sit: 1 }, { feed: 1 }] as Partial<BearLook>[]) {
-        samples.push(() => { stand(); const v = { ...bear.look, ...set }; bear.posture(one.pose, one.member, v); applyCreaturePose(b.rig, one.member, one.pose); bear.animate(0, v) })
+      for (const set of [{}, { alert: 1, turn: 2.1 }, { alert: 1, turn: -2.1 }, { sit: 1 }, { feed: 1 },
+        { rest: 1 }, { roll: .5 }, { roll: 1 }, { slide: 1 }, { inspect: 1 }] as Partial<BearLook>[]) {
+        samples.push(() => {
+          stand()
+          const v = { ...bearLookAtRest(), ...set }
+          bear.posture(one.pose, one.member, v, 0, flat)
+          applyCreaturePose(b.rig, one.member, one.pose)
+          bear.animate(0, v)
+          applyCreatureLegs(b.rig, one.member, one.pose)
+          bear.paws(one.pose, one.member)
+        })
       }
     }
     const fitted = batch.fitEllipsoid(b.root, samples)

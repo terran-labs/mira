@@ -1,0 +1,100 @@
+import * as THREE from 'three/webgpu'
+import { describe, expect, it } from 'vitest'
+import { BEAR_FAMILIES, type BearMember } from '../../src/world/creatures/glacialFauna/bearFamily'
+import { bearLookAtRest, polarBear, type BearLook } from '../../src/world/creatures/glacialFauna/polarBear'
+import { newCreaturePose, settlePose, standPose, type CreatureGround } from '../../src/world/creatures/pose'
+import { applyCreatureLegs, applyCreaturePose, trunkHeight } from '../../src/world/creatures/rig'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { joint, materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
+
+function build(info: BearMember, mobile = false, variant = 0) {
+  const top = new THREE.Group(), root = joint(top, info.name), palette = materials(mobile), batch = new FaunaBatch()
+  const member = { spec: info.spec, seed: info.salt, legs: [], x: 0, z: 0, hx: 1, hz: 0 }
+  root.scale.setScalar(member.spec.scale)
+  const bear = polarBear({ mobile, batch, palette, random: randomStream(member.seed) }, root,
+    info.kind, variant, member.spec.species.legs, trunkHeight(member))
+  batch.build(top, palette.fur, palette.polished, false)
+  const meshes = (top.children as THREE.SkinnedMesh[]).filter(m => m.isSkinnedMesh && m.name.startsWith(info.name + ','))
+  const pose = newCreaturePose(4)
+  function run(set: Partial<BearLook>, t: number, ground: CreatureGround = () => 0, hole?: { x: number; z: number }) {
+    standPose(member, member, ground, pose)
+    settlePose(member, ground, pose)
+    const look = { ...bearLookAtRest(), ...set }
+    bear.posture(pose, member, look, t, ground, hole)
+    applyCreaturePose(bear.rig, member, pose)
+    bear.animate(t, look)
+    applyCreatureLegs(bear.rig, member, pose)
+    bear.paws(pose, member)
+    top.updateMatrixWorld(true)
+    return bear.rig.legs.map(l => l.foot.getWorldPosition(new THREE.Vector3()))
+  }
+  return { bear, meshes, run, pose, batch, dispose: () => { batch.dispose(); palette.dispose() } }
+}
+
+describe('Glacial polar bears', () => {
+  it('keeps four valid bone slots per vertex, with blends through spine, neck and limb roots at every distance', () => {
+    for (const mobile of [false, true]) for (const info of BEAR_FAMILIES.flat()) {
+      const { meshes, batch, dispose } = build(info, mobile)
+      expect(meshes.length).toBeGreaterThan(0)
+      const bones = meshes[0].skeleton.bones
+      expect(bones.length).toBeLessThanOrEqual(32)
+      console.info(info.name, mobile ? 'mobile' : 'desktop', batch.triangles, bones.length, meshes.map(m => m.geometry.attributes.position.count))
+      for (const mesh of meshes) {
+        const { skinWeight: w, skinIndex: slot } = mesh.geometry.attributes
+        const blended = new Set<string>()
+        for (let i = 0; i < w.count; i++) {
+          let sum = 0
+          for (let k = 0; k < 4; k++) {
+            const bone = bones[slot.getComponent(i, k)], share = w.getComponent(i, k)
+            if (!bone || !(share >= 0 && share <= 1)) throw new Error('Invalid joint in ' + mesh.name)
+            sum += share
+            if (share > .01 && share < .99) blended.add(bone.name)
+          }
+          if (!(Math.abs(sum - 1) < 1e-5)) throw new Error('Unbound skin in ' + mesh.name)
+        }
+        if (mesh.name.endsWith('coat')) for (const bone of bones) {
+          if (/Pelvis|Loin|Chest|[Nn]eck|Poll|blade|thigh|upper arm/.test(bone.name)) {
+            expect(blended.has(bone.name), mesh.name + ' ' + bone.name).toBe(true)
+          }
+        }
+      }
+      dispose()
+    }
+  })
+
+  it('keeps weight over fixed supports while reaching, sniffing and sitting across a slope', () => {
+    const slope = (x: number, z: number) => .12 * x + .17 * z
+    for (const info of BEAR_FAMILIES[0]) {
+      const { run, dispose } = build(info)
+      const start = run({}, 0, slope)
+      for (let k = 0; k <= 10; k++) {
+        const amount = k / 10
+        for (const v of [{ feed: amount }, { alert: 1, turn: 2 * amount }, { pace: 1, stride: amount }, { sit: amount }]) {
+          const paws = run(v, amount, slope)
+          for (let i = 0; i < (v.sit ? 2 : 4); i++) expect(paws[i].distanceTo(start[i])).toBeLessThan(1e-5)
+        }
+      }
+      dispose()
+    }
+  })
+
+  it('keeps skin finite through deep folds and puts a fishing paw in the same place after seeking', () => {
+    const { run, meshes, dispose } = build(BEAR_FAMILIES[0][0])
+    const hole = { x: 1.5, z: 0 }, at = new THREE.Vector3()
+    const seek = () => run({ fish: 1 }, 7.3, undefined, hole)[0]
+    const first = seek()
+    for (const pose of [{ feed: 1 }, { roll: .5 }, { roll: 1 }, { slide: 1 }, { sit: 1 }, { play: 1 }, { inspect: 1 }]) {
+      run(pose, 13)
+      for (const mesh of meshes) {
+        const place = skinPlacer(mesh, new THREE.Matrix4())
+        for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
+          if (!Number.isFinite(place(i, at).lengthSq())) throw new Error('Non-finite vertex in ' + mesh.name)
+        }
+      }
+    }
+    expect(seek().distanceTo(first)).toBeLessThan(1e-6)
+    expect(run({ fish: 1 }, 5)[0].distanceTo(run({ rest: 1 }, 5)[0])).toBeLessThan(1e-6)
+    dispose()
+  })
+})
