@@ -314,7 +314,8 @@ export interface WorldFaunaRecipe {
 export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, glacialContacts = false,
   clear?: (x: number, z: number, radius: number) => boolean, frame: FaunaFrame = identityFaunaFrame(),
   cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize = 0,
-  goatCountry?: (tuning: GoatTuning) => GoatBands): WorldFaunaHandle {
+  goatCountry?: (tuning: GoatTuning) => GoatBands,
+  bare?: WorldFaunaContext['bare'], grassy?: WorldFaunaContext['grassy']): WorldFaunaHandle {
   const { scene, camera } = game
   const land = ground
   /** The ground as a mouth finds it. While a shield is being fitted that is level, wherever in the world the body is. */
@@ -466,7 +467,10 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   let loonSlot = Number.NaN
   const lane = swimHome(land, frame, lakeWaterY)
   const ripples: THREE.Mesh[] = []
-  const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat)
+  const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat, bare && grassy ? {
+    seed, bare, grassy,
+    clear: (x,z,r) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
+  } : undefined)
   const surface: Ground = (x, z) => {
     const y = water?.(x, z)
     return y !== undefined && Number.isFinite(y) && y > lakeWaterY - 2 ? y : lakeWaterY
@@ -541,7 +545,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       const aPose = newAquaticPose()
       const look: FreshwaterLook = { pace: 0.7, submerged: 1, rest: 0, play: 0, curiosity: 0, turn: 0 }
       const guestScratch: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 }
-      const animate: Pose = (t, curiosity, turn, _seconds, _depth, curPeople) => {
+      const animate: Pose = (_t, curiosity, turn, _seconds, _depth, curPeople) => {
         let guest: CuriousUnderwaterGuest | undefined
         if (curPeople) {
           let best = 14
@@ -565,7 +569,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         look.play = aPose.play
         look.curiosity = Math.max(curiosity, guest ? 0.85 : 0)
         look.turn = turn
-        drive(t, look)
+        drive(shown + phaseOffset, look)
         return aPose.submerged
       }
       actors.push({
@@ -1613,6 +1617,7 @@ export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
       ctx.lakeHabitat,
       ctx.data.size,
       tuning => planGoats(ctx.data, ctx.sampler, tuning, ctx.clear),
+      ctx.bare, ctx.grassy,
     )
   },
 }

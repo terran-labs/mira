@@ -199,6 +199,13 @@ export function riverOtter(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
       elbow.rotation.x = s * (front ? .67 * rest : -.22 * swim)
       wrist.rotation.z = front ? -.49 * swim + (.28 + .17 * kick) * rest : -.16 * kick * swim
       wrist.rotation.x = s * (front ? .25 * rest : .31 * Math.cos(phase + s) * swim)
+      // Reach just before settling. Once braced, the paws stay on the bank
+      // while the throat rises independently in front of the shoulders.
+      if (front && s > 0) {
+        const reach = bank * look.play
+        elbow.rotation.z += .45 * reach
+        wrist.rotation.z += .22 * reach
+      }
     }
   }
 }
