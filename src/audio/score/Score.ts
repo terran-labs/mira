@@ -601,8 +601,8 @@ export class Score {
     if (this.nextTime < now - 0.05) { this.nextTime = now + 0.06; this.stalls++ }
     const duration = 15 / Math.max(20, Number.isFinite(this.bpm) ? this.bpm : 88)
     while (this.nextTime < now + LOOKAHEAD) {
-      this.onStep?.(this.nextTime, duration, this.composer.stepInBar)
       const step = this.composer.step(m)
+      this.onStep?.(this.nextTime, duration, this.composer.stepInBar)
       // One tag beam per sixteenth, each a chord tone higher than the last: rapid beams become a rising run.
       let tag: number | undefined
       if (this.tagHead < this.tags.length) {
