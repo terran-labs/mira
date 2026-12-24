@@ -63,7 +63,7 @@ import {
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { liveGrade } from '../../world/terrain/caves/skyAccessParams'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
-import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudHdrBackgroundScale, coveredSunKept, coveredSunStep, shaftShadeShareCpu, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
+import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudHdrBackgroundScale, coveredSunGlare, coveredSunKept, coveredSunStep, easedDiscSeen, shaftShadeShareCpu, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
 import { PreparedGTAONode } from './PreparedGTAONode'
 import { BilateralAONode, bilateralAoSample, heatShimmerFactor, setTemporalDitherActive, submergedAoFactor, temporalDitherOffset } from './aoFilter'
@@ -651,8 +651,8 @@ export class PostChain {
     invShaftReach: uniform(1 / 0.05),
     /** Share of the ridge's shade with the sun's disc covered (x), and what plain view of it adds (y) (#823). */
     shadeSeen: uniform(new THREE.Vector2(1, 0)),
-    /** How far this frame moves the eased reading of the disc (sunGlare.ts coveredSunStep). */
-    seenStep: uniform(1),
+    /** How far this frame moves the eased reading of the disc: x as it is covered, y as it comes out (sunGlare.ts coveredSunStep). */
+    seenStep: uniform(new THREE.Vector2(1, 1)),
     /** Swing at a fully edged path (post.gapShafts times post.gapContrast). */
     gapGain: uniform(1),
     /** Share of the forward glow the rays carry at this sun height (skyMath.rayGlowShare). */
@@ -1218,7 +1218,8 @@ export class PostChain {
     updateFocusPass(built.maskTex, warmShafts || (sunLit && (reworkShaftsActive || debugView === 3) ? 1 : 0))
     updateFocusPass(built.sunSeenTex, warmShafts || (sunLit && (reworkShaftsActive || u.glare.value > 0 || u.flare.value > 0 || debugView === 3) ? 1 : 0))
     const seenRuns = built.sunSeenTex?.autoUpdate ? built : null
-    u.seenStep.value = coveredSunStep(this.frameDt, P.postCoveredSunEase.value, this.covered || this.viewCut || this.seenGraph !== seenRuns)
+    const fresh = this.covered || this.viewCut || this.seenGraph !== seenRuns
+    ;(u.seenStep.value as THREE.Vector2).set(coveredSunStep(this.frameDt, P.postCoveredSunEase.value, fresh), coveredSunStep(this.frameDt, P.postCoveredSunRelease.value, fresh))
     this.seenGraph = this.covered ? null : seenRuns
     updateFocusPass(built.raysTex, warmShafts || (sunLit && reworkShaftsActive ? 1 : 0))
     updateFocusPass(built.raysFirstTex, warmShafts || (sunLit && reworkShaftsActive ? 1 : 0))
@@ -3075,7 +3076,7 @@ export class PostChain {
         }).Else(() => {
           // The depth's reading eased over time (g), for the glare and the ridge's shade: they reach far
           // round the sun, and a cliff crossing the disc in a few frames stepped the whole sky (#823).
-          out.y.assign(mix(texture(seenHistory.texture).sample(vec2(SUN_PROBE_DEPTH_U, 0.5)).level(float(0)).g, depthSeen, u.seenStep))
+          out.y.assign(easedDiscSeen(texture(seenHistory.texture).sample(vec2(SUN_PROBE_DEPTH_U, 0.5)).level(float(0)).g, depthSeen, u.seenStep))
         })
         return out
       })
@@ -3084,6 +3085,8 @@ export class PostChain {
       sunSeenRef = sunSeenTex
       const drawProbe = sunSeenTex.updateBefore.bind(sunSeenTex)
       let ready = false
+      // Released with its graph: a later draw makes it again rather than copying into a texture that is gone.
+      seenHistory.addEventListener('dispose', () => { ready = false })
       sunSeenTex.updateBefore = (frame: N) => {
         const due = sunSeenTex.autoUpdate || sunSeenTex.textureNeedsUpdate
         if (!ready) { frame.renderer.initRenderTarget(seenHistory); ready = true }
@@ -3242,7 +3245,7 @@ export class PostChain {
             If(inAir.greaterThan(0.001), () => {
               const at = ctx.p
               const discSeen = sunDepthSeen.toVar()
-              const glareRaw = u.glare.mul(float(1).sub(discSeen)).mul(inAir).toVar()
+              const glareRaw = coveredSunGlare(u.glare, discSeen, inAir).toVar()
               const glareActive = glareRaw.greaterThan(0.0005).toVar()
               let cosSun: N = null
               let reworkInCone: N = null

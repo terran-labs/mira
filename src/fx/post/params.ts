@@ -124,7 +124,8 @@ export const postShaftShadeCovered = defineParam({ id: 'post.shaftShadeCovered',
  * A cliff edge crosses the disc in a few frames, and both reach far round the sun, so followed at once
  * they stepped the whole sky's light (#823).
  */
-export const postCoveredSunEase = defineParam({ id: 'post.coveredSunEase', label: 'Sun glare and shade: time to follow a covered sun (s)', group: g, scope: c, default: 0.5, min: 0, max: 3, step: 0.05 })
+export const postCoveredSunEase = defineParam({ id: 'post.coveredSunEase', label: 'Sun glare and shade: time to take hold as the sun is covered (s)', group: g, scope: c, default: 0.5, min: 0, max: 3, step: 0.05 })
+export const postCoveredSunRelease = defineParam({ id: 'post.coveredSunRelease', label: 'Sun glare and shade: time to let go as the sun comes out (s)', group: g, scope: c, default: 0.15, min: 0, max: 3, step: 0.05 })
 export const postLowSun = defineParam({ id: 'post.lowSun', label: 'Extra shafts at low sun', group: g, scope: c, default: 0.6, min: 0, max: 3, step: 0.05 })
 /**
  * The sun's glare: share of the light round the sun that is the lens's own glare from the sun's
