@@ -16,10 +16,19 @@ import { SCULPT, pondCoversPad } from '../../src/world/terrain/sculpt'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
 import { treeInsideKeepOut, type KeepOut } from '../../src/world/terrain/scatter'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { wrapDelta } from '../../shared/wrap'
 
 const SEED = 4
-const settings = () => settingsForRecipe(PLANETS.find(p => p.id === 'alpine')!)
+/** The Alpine world a player gets today: many lakes, each with its lakeside grove, and trees. */
+const settings = () => {
+  const s = settingsForRecipe(PLANETS.find(p => p.id === 'alpine')!)
+  for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) {
+    const key = id.replace(/^terrain\./, '') as keyof typeof s
+    if (id.startsWith('terrain.') && key in s) s[key] = value
+  }
+  return s
+}
 const OPTS = { resolution: 257 }
 const plain = generateTerrain(SEED, settings(), OPTS)
 const far = (d: TerrainData, ax: number, az: number, bx: number, bz: number) => Math.hypot(wrapDelta(ax, bx, d.size), wrapDelta(az, bz, d.size))
