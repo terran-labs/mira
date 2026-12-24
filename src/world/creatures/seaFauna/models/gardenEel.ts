@@ -1,13 +1,15 @@
 import * as THREE from 'three/webgpu'
 import { schoolEye } from './schoolEye'
 
+// A body as thick as a thumb and a head half as wide again with a large eye each side: at the
+// first size the colony read as grass stems, not animals (frames 07j and 07k, e2fe67d50).
 // A single closed tube. v is the fraction exposed above the burrow, independent
 // of how many rings survive. The school can bow from the base without a skeleton.
 export function gardenEelGeometry(level: 0 | 1 | 2) {
   const stations = [
-    [.002,.01,0], [.053,.012,0], [.11,.012,0], [.16,.012,0], [.21,.012,.001],
-    [.26,.012,.003], [.304,.012,.005], [.343,.013,.008], [.357,.015,.014],
-    [.371,.019,.022], [.385,.021,.032], [.396,.014,.043],
+    [.002,.016,0], [.053,.02,0], [.11,.02,0], [.16,.02,0], [.21,.02,.001],
+    [.26,.02,.003], [.3,.02,.005], [.335,.022,.009], [.352,.027,.017],
+    [.37,.033,.028], [.386,.031,.041], [.398,.019,.053],
   ]
   const rows = [[0,1,3,5,6,8,9,10,11], [0,5,8,10,11], [0,7,10]][level]
   const count = [8,5,4][level]
@@ -39,9 +41,10 @@ export function gardenEelGeometry(level: 0 | 1 | 2) {
     }
   }
   const last = positions.length/3-count
-  for (const eye of eyes) schoolEye(positions,colors,uv,indices,eye,.008,level===0)
+  for (const eye of eyes) schoolEye(positions,colors,uv,indices,eye,.014,level===0)
   const tip = positions.length/3
-  vertex(.054,.4,0,.5,0xffdf91)
+  // The crown stays at the full height: `v` is 0 at the sand and exactly 1 here, which is what the bend reads.
+  vertex(.066,.4,0,.5,0xffdf91)
   for (let i = 0; i < count; i++) indices.push(tip,last+i,last+(i+1)%count)
   const mesh = new THREE.BufferGeometry()
   mesh.setAttribute('position',new THREE.Float32BufferAttribute(positions,3))

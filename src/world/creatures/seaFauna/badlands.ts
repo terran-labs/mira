@@ -10,7 +10,7 @@
  * Real behaviour used: the nautilus's daily climb and descent, and its rocking jet.
  */
 import * as THREE from 'three/webgpu'
-import { currentHour } from '../../sky/dayCycle'
+import { hourWhere } from '../../sky/hourWhere'
 import type { TerrainData } from '../../terrain/generate'
 import type { School } from '../swim/plan'
 import { newSwimPose, nightShare, schoolCentreAt, schoolFishPose, type SwimPose } from '../swim/pose'
@@ -78,11 +78,11 @@ function build(stage: SeaStage, plan: BadlandsSeaPlan): SeaCast<BadlandsSeaPlan>
     },
     update(frame: SeaFrame, p: BadlandsSeaPlan): void {
       const sea = p.sea, reach = frame.view.reach
-      const hour = currentHour(frame.t)
       let n = 0
       for (const school of p.drifters.schools) {
         schoolCentreAt(school, frame.t, centre)
         const cx = nearX(frame, centre.x), cz = nearZ(frame, centre.z)
+        const hour = hourWhere(centre.x, frame.view.size, frame.t)
         const cy = drifterHeight(school, sea.sea, 0, hour)
         const d2 = fromEye2(frame, cx, cy, cz)
         const shown = d2 < (DRIFTER_FAR * reach) ** 2

@@ -1928,9 +1928,38 @@ export class QualityController implements QualitySource {
   /** Covers cold graphics settings behind the transition veil; defaults to immediate execution. */
   preparePostChange: (label: string, apply: () => void, rollbackShading?: () => void) => void = (_label, apply) => apply()
 
+  /** Counts the player's level choices, so a late fallback never replaces a newer one. */
+  private levelChoices = 0
+  /** The change that puts a level back, known by itself: one the shell drops leaves nothing set. */
+  private levelReturn: (() => void) | null = null
+  /**
+   * Remember the level a covered change is about to replace. The returned function puts it back with
+   * its pin and the player's own settings, and says whether there was a level to put back: nothing
+   * automatic may change the level a player chose, pin Auto or clear their settings (#931).
+   * `change` is what is about to be applied.
+   */
+  holdLevel(change: () => void): () => boolean {
+    // It is itself such a return: if that runs out of time too, it ends there.
+    if (change === this.levelReturn) return () => false
+    const { level, levelPinned } = this.governor, overrides = { ...this.overrides }, choices = this.levelChoices
+    return () => {
+      if (this.disposed || this.governor.level === level || this.levelChoices !== choices) return false
+      this.manualChange(level, this.levelReturn = () => {
+        if (this.disposed || this.levelChoices !== choices) return
+        this.governor.reset(level, 'manual')
+        this.governor.levelPinned = levelPinned
+        this.overrides = { ...overrides }
+        this.lastReason = 'manual'
+        this.reapply = true
+        this.apply('governor', true) // not 'player', which clears the settings just put back
+      })
+      return true
+    }
+  }
   /** The player chooses a level: its whole preset applies and every override is cleared. */
   setLevel(level: number) {
     if (this.disposed) return
+    this.levelChoices++
     const target = levelNumber(level)
     this.manualChange(target, () => {
       if (this.disposed) return

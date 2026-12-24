@@ -12,6 +12,7 @@ import {
   failureExcerpt,
   formatSummary,
   parseBrowserChecks,
+  describeUltraProbe,
   parseGlErrorProbe,
   parseNetSmoke,
   parsePublicCheck,
@@ -137,6 +138,18 @@ test('parseGlErrorProbe requires both webgl and webgpu clean lines and marker', 
   assert.equal(parseGlErrorProbe(missingWebGpu, 0).ok, false)
   assert.equal(parseGlErrorProbe(clean.replace('webgl: built in play 0 {}', 'webgl: built in play 1 {"play":["p"]}'), 0).ok, false)
   assert.equal(parseGlErrorProbe(clean.replace('webgl: GL errors by phase {}', 'webgl: GL errors by phase {\n "play: err": {}\n}'), 0).ok, false)
+})
+
+test('describeUltraProbe names what Ultra built, and never reads an unfinished run as clean', () => {
+  const run = (built) => `webgpu: GL errors by phase {}\nwebgpu: built in play ${built}\nwebgpu: page errors 0 []`
+  assert.equal(describeUltraProbe(run('0 {}'), 0), 'Ultra, report only: 0 built in play')
+  assert.equal(
+    describeUltraProbe(run('3 {"effects dropped":["graph a","pipeline a"],"effects back":["graph b"]}'), 1),
+    'Ultra, report only: LOOK AT THIS: 3 built in play (effects dropped 2, effects back 1)',
+  )
+  assert.match(describeUltraProbe('webgpu: 26 s dwell, 0 native builds []', 1), /did not finish \(exit 1\)/)
+  assert.match(describeUltraProbe(run('0 {}'), 1), /LOOK AT THIS: 0 built in play, but the probe failed/)
+  assert.match(describeUltraProbe(`webgpu: effects dropped did not happen (post effects are full, expected base)\n${run('0 {}')}`, 1), /LOOK AT THIS: effects dropped did not happen/)
 })
 
 test('parseQualityFrameCost requires 6 WebGPU + 6 WebGL 2 rows with finite metrics and rejects partial tables', () => {

@@ -31,6 +31,12 @@ export interface PenguinPose extends IceHeadPose {
   display: number
 }
 
+/**
+ * The part of one hump, as fractions of its turn, in which the chest is thrown forward with the
+ * weight on the hips. The seal's body advances only then (`sealAt`); the model's wave is timed to it.
+ */
+export const SEAL_THROW: readonly [number, number] = [.45, .8]
+
 export interface SealPose extends IceHeadPose {
   /** Body bend in the horizontal plane, + curving the tail to the right (a lazy side-curl or a swim beat). */
   bend: number
@@ -39,6 +45,14 @@ export interface SealPose extends IceHeadPose {
   stroke: number
   /** Whole-body arch, + head and tail lifted ("banana" pose while lounging). */
   arch: number
+  /**
+   * 0 .. 1 the hitch across the ice, one hump for each turn of `humpPhase` (radians). The chest
+   * goes down and plants, the back humps as the hips are drawn up under it, the weight rocks onto
+   * the hips and the chest is thrown forward and lands. The hump travels front to back. The model
+   * raises itself by what the joints need, so chest or hips stay on the ice throughout.
+   */
+  hump: number
+  humpPhase: number
   /** Fore flippers: 0 along the body .. 1 lifted out (a lazy scratch or a wave). Left and right apart. */
   foreL: number
   foreR: number

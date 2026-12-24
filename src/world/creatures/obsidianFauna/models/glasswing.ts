@@ -5,6 +5,9 @@ import type { GlasswingBuilder, GlasswingPose } from './types'
 
 const { lerp } = THREE.MathUtils
 const wine = color(0xe0409a), pink = color(0xff65b2)
+// A dusty rose on the film. Both ends stay above the coat's .45 linear
+// chroma threshold, with less contrast than the crest and iris.
+const rose = color(0xcd69a0), blush = color(0xd279ad)
 const shadow = color(0x342e3c), dusk = color(0x3a3440), pearl = color(0x5a5262)
 const down = color(0x68636a), ink = color(0x201d29)
 
@@ -18,27 +21,30 @@ function sail(s: Sculpt, panel: number, side: number, d: number, variant: number
   const length = span[panel+1]-span[panel]
   const outer = panel === 2
   const veins = d === 2 ? 1 : d ? (outer ? 2 : 1) : (outer ? 4 : 3)
-  const rings = d === 2 ? 8 : 8*veins+4
-  const sections = d === 2 ? 2 : d ? (outer ? 4 : 3) : (outer ? 8 : 5)
+  const rings = 8*veins+4
+  const sections = d === 2 ? (outer ? 2 : 1) : d ? (outer ? 4 : 3) : (outer ? 8 : 5)
   const start = panel ? -.013 : 0, end = length + (outer ? 0 : .013)
   const rows = Array.from({length:sections+1}, (_,i) => [0,0,side*lerp(start,end,i/sections),.006,.2])
   const edge = (t:number) => lerp(spar[panel],spar[panel+1],t) + (outer ? .065 : .01)*Math.sin(Math.PI*t)
-  // Place paired colour samples on either side of each vein. The samples
-  // converge at the wrist, keeping a fine line even on a very broad chord.
+  // Bracket each pair of coloured vertices with two close neutral samples.
+  // Interpolation then ends at the vein instead of tinting the whole lane.
+  const halfWidth = [.024, .03, .036][d]
   s.loft(rows, (p,h,f) => {
     const t = THREE.MathUtils.clamp(side*p.z/length,0,1)
     const index = Math.round((.5+Math.asin(THREE.MathUtils.clamp(f*side,-1,1))/Math.PI)*rings/2)
-    const lane = Math.floor((index-1)/4), k = (index-1)%4
     const front = edge(t)
     const arc = Math.sin(t*Math.PI)
     const back = lerp(hem[panel],hem[panel+1],t) + .037*arc - .009*Math.sin(4*Math.PI*t)
     let u = index/(rings/2)
-    const vein = d === 2 ? index === 2 : lane < veins && (k === 1 || k === 2)
-    if (d < 2 && index > 0 && index < rings/2) {
+    let vein = index === 0
+    if (index === 1) u = .014
+    else if (index > 1 && index < rings/2) {
+      const lane = Math.floor((index-2)/4), k = (index-2)%4
+      vein = k === 1 || k === 2
       const fan = panel === 1 ? 1-t : outer ? t : .8
       const centre = (lane+.5)/veins
-      const offset = k === 0 ? -.22 : k === 3 ? .22 : k === 1 ? -.048 : .048
-      u = lane === veins ? .97 : .027 + (.58+.34*fan)*(centre+offset/veins)
+      const offset = (k < 2 ? -1 : 1)*halfWidth*(vein ? .25 : 1)
+      u = .027 + (.58+.34*fan)*(centre+offset/veins)
     }
     p.x = lerp(front,back,u)
     // Give the film two skins and a convex section. The ends of the arch
@@ -46,7 +52,7 @@ function sail(s: Sculpt, panel: number, side: number, d: number, variant: number
     p.y = (h >= 0 ? 1 : -1)*(.004+.003*Math.sin(u*Math.PI)) +
       (back-front)*-.115*Math.sin(u*Math.PI)*arc
     if (index === 0 || index === rings/2) p.y = 0
-    if (!index || vein) return mix(wine,pink,.23+.21*Math.cos(variant+4*t+u))
+    if (vein) return mix(rose,blush,.5+.45*Math.cos(variant+4*t+u))
     return mix(dusk,pearl,.14+.78*u+.08*Math.sin(7*t+variant))
   }, {rings,steps:1,axis:[-side,0,0]})
   if (d === 2) return
@@ -54,7 +60,7 @@ function sail(s: Sculpt, panel: number, side: number, d: number, variant: number
     const t = i/sections
     return [edge(t)-.004,0,r[2],lerp([.026,.021,.016][panel],[.021,.016,.004][panel],t)]
   })
-  s.loft(bone, (p,h,f,t) => f*side < -.29 ? wine : mix(shadow,down,h*.48+.35),
+  s.loft(bone, (p,h,f) => f*side < -.82 ? rose : mix(shadow,down,h*.48+.35),
     {rings:d ? 5 : 8,steps:1,axis:[-side,0,0]})
   if (panel === 1 && !d) for (let i = -1; i <= 1; i++) {
     const z = side*length
@@ -171,7 +177,7 @@ export const glasswing: GlasswingBuilder = (ctx,root,variant) => {
         [8,5,4][d],d ? 1 : 2)
     })
     sculptPart(ctx,foot,'Gripping toes',(s,d) => {
-      if (d) s.tube([[.015,0,0,.019],[-.087,.01,0,.011]],pearl,4,1)
+      if (d) s.tube([[.015,0,0,.019],[-.087,.01,0,.011]],mix(ink,down,.6),4,1)
       else for (let i = -1; i <= 1; i++) {
         s.loft([[.017,0,i*.006,.012],[-.03,-.007,i*.014,.011],[-.069,.004,i*.021,.008],
           [-.093+.01*Math.abs(i),.019,i*.023,.004]],(p,h,f,t) => mix(ink,down,t),{rings:6,steps:1})

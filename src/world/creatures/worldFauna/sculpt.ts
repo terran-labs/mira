@@ -16,11 +16,15 @@ export interface Coat {
 }
 interface LoftOptions {
   rings?: number
+  /** Sides at the near level only, where a large round part shows its outline; the other levels keep `rings`. */
+  nearRings?: number
   steps?: number
   coat?: number
   grain?: number
   axis?: [number, number, number]
   direction?: number
+  /** Left out at the far level: too small to see from there. */
+  near?: boolean
 }
 
 export function scenery<T extends THREE.Material>(material: T, mobile: boolean): T {
@@ -180,14 +184,14 @@ export class Sculpt {
     this.b = this.builds[0]
   }
 
-  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1 }: LoftOptions) {
+  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, nearRings = rings, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1, near = false }: LoftOptions) {
     const mid = level === 1, far = level === 2
     this.b = this.builds[level]
     // From a distance whiskers, lashes and toes are below a pixel: leave them out.
     const widest = Math.max(...points.map(p => Math.max(p[3], p[4] ?? p[3])))
-    if ((far && widest < .011) || (mid && widest < .0035)) return
+    if ((far && (near || widest < .011)) || (mid && widest < .0035)) return
     const count = far ? Math.max(4, Math.round(rings * .34)) : mid ? Math.max(5, Math.round(rings * .6))
-      : this.mobile ? Math.max(5, Math.round(rings * .7)) : rings
+      : this.mobile ? Math.max(5, Math.round(nearRings * .7)) : nearRings
     const subdivisions = far ? 1 : mid ? Math.max(1, Math.floor(steps * .5)) : this.mobile ? Math.max(1, Math.floor(steps * .68)) : steps
     const coat = level ? 0 : fur
     let profile = points.map(([x,y,z,h,w=h]) => [x,y,z,h,w])
@@ -276,7 +280,7 @@ export class Sculpt {
     }
   }
 
-  oval(at: number[], radii: number[], shade: THREE.ColorRepresentation, tilt = 0, detail = 10) {
+  oval(at: number[], radii: number[], shade: THREE.ColorRepresentation, tilt = 0, detail = 10, near = false) {
     const [x,y,z] = at, [length,h,w] = radii
     const rows = []
     const slices = Math.max(4, Math.round(detail * (this.mobile ? .45 : .65)))
@@ -285,7 +289,7 @@ export class Sculpt {
       const dx = -Math.cos(a) * length
       rows.push([x+dx*Math.cos(tilt), y+dx*Math.sin(tilt), z, h*Math.sin(a), w*Math.sin(a)])
     }
-    this.loft(rows, shade, { steps:1, rings:detail })
+    this.loft(rows, shade, { steps:1, rings:detail, near })
   }
 
   tube(points: number[][], shade: THREE.ColorRepresentation | Paint, rings = 7, steps = 2) {

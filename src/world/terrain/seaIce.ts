@@ -9,14 +9,15 @@
  * Inland Alpine ice uses the same material and friction with its own clipped surfaces.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, attribute, cameraPosition, color, dot, float, mix, positionLocal, positionWorld, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, floor, min, mix, positionLocal, positionWorld, select, smoothstep, uint, uniform, uniformArray, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { params } from '../../../shared/params'
 import { longFrames } from '../../core/longFrames'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
-import { COLLIDER_MARGIN } from './collider'
+import { COLLIDER_MARGIN, createGridCollider } from './collider'
 import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
+import { NO_SEA_LEVEL, RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
 import { clipmapNodes } from '../water/clipmap'
 import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { SHORE_REACH, SHORE_ROUGHNESS, SHORE_SNOW } from './iceShore'
@@ -41,11 +42,18 @@ export function seaFrozen(): boolean {
  * The ice sheet's collider: a slab with its top at `level`, covering the same window as the
  * terrain's heightfield centred at (centreX, centreZ). Where the ground rises above the sea
  * the heightfield is on top; where it lies below, the ice is.
+ *
+ * With open leads (`iceTops`, seaLeads.ts, #892) the ice is instead a heightfield of those heights
+ * on the terrain's own grid and window: the sea level on solid ice, shelving down at each lead's
+ * edge and below the bed where the water is open, so a vehicle floats in the lead and drives out up
+ * the shelf.
  */
-export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, centreX: number, centreZ: number, level: number): RAPIER.Collider {
+export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, centreX: number, centreZ: number, level: number,
+  iceTops?: Float32Array): RAPIER.Collider {
   const spanStart = longFrames.start()
   try {
     longFrames.event('terrain.collider.ice')
+    if (iceTops) return createGridCollider(world, data, iceTops, centreX, centreZ, SEA_ICE_FRICTION)
     const cx = Number.isFinite(centreX) ? centreX : 0
     const cz = Number.isFinite(centreZ) ? centreZ : 0
     const y = Number.isFinite(level) ? level : 0
@@ -61,6 +69,303 @@ export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, cen
   }
 }
 
+/**
+ * Carry the ice collider to `level` while the sea glides, instead of cutting it again. `plannedAt` is the
+ * level its height field was made for, or null for the flat slab.
+ */
+export function raiseSeaIceCollider(ice: RAPIER.Collider, level: number, plannedAt: number | null): void {
+  const at = ice.translation()
+  ice.setTranslation({ x: at.x, y: plannedAt === null ? level - SLAB : level - plannedAt, z: at.z })
+}
+
+/**
+ * Open leads (#892) for the ice's look: the capsules nearest the camera, already shifted to the
+ * image of the wrapping tile nearest it, as uniforms. No texture: the ice reads no texture at all
+ * (#813, tests/water/frozen-shore-813.test.ts). The edge distance is evaluated exactly per
+ * fragment over at most LEAD_SLOTS capsules, so the rim is smooth at any distance.
+ *
+ * LEAD_SLOTS holds every capsule a world plans at the default shape (leads, pools, great leads and
+ * floe basins, about 80), so at the defaults nothing is ever left out and nothing pops. Turned up past that, the farthest leads
+ * drop out whole: each kept lead carries a weight that falls from 1 to 0 over the last FADE_BAND metres before
+ * the range of the farthest one kept, so a lead fades away into plain ice at range instead of
+ * vanishing when the set changes.
+ */
+export const LEAD_SLOTS = 96
+/** Metres over which a lead at the edge of the kept set fades into plain ice. */
+const FADE_BAND = 150
+/** Beyond this signed distance a lead adds nothing to the look (the rim's widest band). */
+const LOOK_REACH = 8
+/**
+ * Every lead slot in one uniform array, so the lead water and the ice bind one buffer for them, not
+ * four (WebGPU allows 12 uniform buffers per stage, and the sea surface already uses most of them).
+ * Four blocks of LEAD_SLOTS vec4s at fixed offsets, read the same way by `leadEdge` and
+ * `seaLeadEdgeFromSlots`:
+ *  - LEAD_ENDS + capsule: its two end points (ax, az, bx, bz);
+ *  - LEAD_RADII + capsule: its radius in x;
+ *  - LEAD_SHAPES + shape: bounding circle centre and radius, and its fade weight;
+ *  - LEAD_RANGES + shape: its capsule range (start, end).
+ * After them, LEAD_CELLS + row: the tile in NEAR_CELLS by NEAR_CELLS squares, one bit each, set where any lead's
+ * look can reach. A fragment in a clear square, which is nearly all the ice, reads one vec4 and is done.
+ */
+const LEAD_ENDS = 0, LEAD_RADII = LEAD_SLOTS, LEAD_SHAPES = 2 * LEAD_SLOTS, LEAD_RANGES = 3 * LEAD_SLOTS, LEAD_CELLS = 4 * LEAD_SLOTS
+/** 64 squares a side: a row is 64 bits, 16 to a component, which a 32 bit float holds exactly. */
+const NEAR_CELLS = 64
+const leadData = uniformArray(Array.from({ length: LEAD_CELLS + NEAR_CELLS }, () => new THREE.Vector4()), 'vec4')
+const leadSlot = (at: THREE.Node<'int'>, block: number): THREE.Node<'vec4'> => leadData.element(at.add(block)) as unknown as THREE.Node<'vec4'>
+const leadShapeCount = uniform(0, 'int')
+const leadShelf = uniform(10)
+/** The sea level the leads cut, metres: below it is the shelf mesh, which the hole never removes. */
+const leadSea = uniform(NO_SEA_LEVEL)
+/** The ragged edge (seaLeads.ts RAGGED_OCTAVES): the three octave seeds and the scale; and each octave's cells across the tile, and the tile. */
+const leadRagged = uniform(new THREE.Vector4(0, 0, 0, 0))
+const leadRaggedCells = uniform(new THREE.Vector4(1, 1, 1, 2048))
+interface ShapeSlot { d: number; s: number; ox: number; oz: number; cx: number; cz: number; r: number }
+const slotScratch: ShapeSlot[] = []
+const byDistance = (a: ShapeSlot, b: ShapeSlot): number => a.d - b.d
+
+const nearRows = new Uint16Array(NEAR_CELLS * 4)
+let nearCaps: Float64Array | null = null, nearReach = NaN, nearSize = NaN
+/** Mark the squares any capsule's look can reach, for every lead of the plan (kept or not). Once per plan. */
+function markNearCells(caps: Float64Array, size: number, reachOut: number): void {
+  if (caps === nearCaps && reachOut === nearReach && size === nearSize) return
+  nearCaps = caps; nearReach = reachOut; nearSize = size
+  nearRows.fill(0)
+  const cell = size / NEAR_CELLS, half = size / 2
+  // A square counts when its middle is within the reach plus half its diagonal, and a little for rounding.
+  const pad = reachOut + cell * Math.SQRT1_2 + 0.5
+  for (let k = 0; k + 4 < caps.length; k += 5) {
+    const ax = caps[k], az = caps[k + 1], abx = caps[k + 2] - ax, abz = caps[k + 3] - az, r = caps[k + 4] + pad
+    const inv = 1 / Math.max(1e-6, abx * abx + abz * abz)
+    const x0 = Math.floor((Math.min(ax, ax + abx) - r + half) / cell), x1 = Math.floor((Math.max(ax, ax + abx) + r + half) / cell)
+    const z0 = Math.floor((Math.min(az, az + abz) - r + half) / cell), z1 = Math.floor((Math.max(az, az + abz) + r + half) / cell)
+    for (let j = z0; j <= z1; j++) {
+      for (let i = x0; i <= x1; i++) {
+        const px = (i + 0.5) * cell - half - ax, pz = (j + 0.5) * cell - half - az
+        const t = Math.min(1, Math.max(0, (px * abx + pz * abz) * inv))
+        if ((px - abx * t) ** 2 + (pz - abz * t) ** 2 > r * r) continue
+        const wi = ((i % NEAR_CELLS) + NEAR_CELLS) % NEAR_CELLS, wj = ((j % NEAR_CELLS) + NEAR_CELLS) % NEAR_CELLS
+        nearRows[wj * 4 + (wi >> 4)] |= 1 << (wi & 15)
+      }
+    }
+  }
+  const data = leadData.array as THREE.Vector4[]
+  for (let j = 0; j < NEAR_CELLS; j++) data[LEAD_CELLS + j].set(nearRows[j * 4], nearRows[j * 4 + 1], nearRows[j * 4 + 2], nearRows[j * 4 + 3])
+}
+
+/**
+ * Point the ice's lead uniforms at the leads nearest (camX, camZ), whole shapes at a time, up to
+ * LEAD_SLOTS capsules: call once a frame (one pass over the plan's shapes, no allocation once warm).
+ * An empty plan shows none. `sea` is always finite: the shelf's cut and the walls compare heights with it.
+ */
+export function updateSeaLeadSlots(caps: Float64Array, shapes: Int32Array, shelf: number, size: number, camX: number, camZ: number, sea = NO_SEA_LEVEL,
+  rag?: Pick<LeadPlan, 'ragged' | 'raggedSeeds' | 'raggedCells'>): void {
+  const n = Math.max(0, shapes.length - 1)
+  const ragged = rag ? rag.ragged : 0
+  // A lead's look reaches LOOK_REACH past its edge, and the ragged edge can push the edge out further.
+  const reachOut = LOOK_REACH + RAGGED_AMP * ragged
+  if (rag) leadRagged.value.set(rag.raggedSeeds[0], rag.raggedSeeds[1], rag.raggedSeeds[2], ragged)
+  else leadRagged.value.set(0, 0, 0, 0)
+  const tile = size > 0 ? size : 2048
+  if (rag) leadRaggedCells.value.set(rag.raggedCells[0], rag.raggedCells[1], rag.raggedCells[2], tile)
+  else leadRaggedCells.value.set(1, 1, 1, tile)
+  markNearCells(caps, tile, reachOut)
+  while (slotScratch.length < n) slotScratch.push({ d: 0, s: 0, ox: 0, oz: 0, cx: 0, cz: 0, r: 0 })
+  for (let s = 0; s < n; s++) {
+    // Bounding circle of the shape: centre of its capsules' end points, radius to the farthest edge.
+    let sx = 0, sz = 0
+    const a = shapes[s], b = shapes[s + 1]
+    for (let c = a; c < b; c++) { sx += caps[c * 5] + caps[c * 5 + 2]; sz += caps[c * 5 + 1] + caps[c * 5 + 3] }
+    const cx = sx / (2 * (b - a)), cz = sz / (2 * (b - a))
+    let r = 0
+    for (let c = a; c < b; c++) {
+      const k = c * 5
+      r = Math.max(r, Math.hypot(caps[k] - cx, caps[k + 1] - cz) + caps[k + 4], Math.hypot(caps[k + 2] - cx, caps[k + 3] - cz) + caps[k + 4])
+    }
+    const ox = size > 0 ? size * Math.round((camX - cx) / size) : 0, oz = size > 0 ? size * Math.round((camZ - cz) / size) : 0
+    const e = slotScratch[s]
+    e.d = Math.max(0, Math.hypot(cx + ox - camX, cz + oz - camZ) - r); e.s = s; e.ox = ox; e.oz = oz; e.cx = cx; e.cz = cz; e.r = r
+  }
+  const live = slotScratch.length === n ? slotScratch : slotScratch.slice(0, n)
+  live.sort(byDistance)
+  // Whole shapes while capsule slots last; the first shape left out sets the range the kept ones fade by.
+  let used = 0, kept = 0
+  while (kept < n && used + (shapes[live[kept].s + 1] - shapes[live[kept].s]) <= LEAD_SLOTS) { used += shapes[live[kept].s + 1] - shapes[live[kept].s]; kept++ }
+  const reach = kept < n ? live[kept].d : Infinity
+  const data = leadData.array as THREE.Vector4[]
+  let slot = 0
+  for (let i = 0; i < kept; i++) {
+    const e = live[i], a = shapes[e.s], b = shapes[e.s + 1]
+    const f = reach === Infinity ? 1 : Math.min(1, Math.max(0, (reach - e.d) / FADE_BAND))
+    data[LEAD_SHAPES + i].set(e.cx + e.ox, e.cz + e.oz, e.r + reachOut, f * f * (3 - 2 * f))
+    data[LEAD_RANGES + i].set(slot, slot + b - a, 0, 0)
+    for (let c = a; c < b; c++, slot++) {
+      const k = c * 5
+      data[LEAD_ENDS + slot].set(caps[k] + e.ox, caps[k + 1] + e.oz, caps[k + 2] + e.ox, caps[k + 3] + e.oz)
+      data[LEAD_RADII + slot].set(caps[k + 4], 0, 0, 0)
+    }
+  }
+  leadShapeCount.value = kept
+  leadSea.value = Number.isFinite(sea) ? sea : NO_SEA_LEVEL
+  leadShelf.value = shelf > 0 ? shelf : 10
+}
+
+// The ragged edge's integer hash needs u32 operators the TSL typings do not carry.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+/** The ragged edge's lattice value, the u32 twin of seaLeads.ts raggedHash. */
+const raggedHashNode = (i: N, j: N, s: N): N => {
+  const h0 = i.mul(uint(0x27d4eb2d)).bitXor(j.mul(uint(0x165667b1))).bitXor(s).toVar()
+  const h1 = h0.bitXor(h0.shiftRight(uint(15))).mul(uint(0x2c1b3c6d)).toVar()
+  const h2 = h1.bitXor(h1.shiftRight(uint(12))).mul(uint(0x297a2d39)).toVar()
+  const h3 = h2.bitXor(h2.shiftRight(uint(15)))
+  return float(h3.shiftRight(uint(8))).mul(2 / 16777216).sub(1)
+}
+
+/** The ragged edge's wobble at world point p, metres before its scale: seaLeads.ts raggedNoise, step for step. */
+const raggedNode = (p: N): N => {
+  const size = leadRaggedCells.w
+  // Onto the tile, as leadEdgeAt wraps its point.
+  const w = p.sub(floor(p.add(size.mul(0.5)).div(size)).mul(size)).toVar()
+  const cells: N[] = [leadRaggedCells.x, leadRaggedCells.y, leadRaggedCells.z]
+  const seeds: N[] = [leadRagged.x, leadRagged.y, leadRagged.z]
+  let sum: N = float(0)
+  for (let k = 0; k < RAGGED_OCTAVES.length; k++) {
+    const n = cells[k], ni = n.toInt(), s = seeds[k].toUint()
+    const g = w.add(size.mul(0.5)).div(size.div(n)).toVar()
+    const f0: N = floor(g).toVar()
+    const u: N = g.sub(f0).toVar()
+    const sm = u.mul(u).mul(float(3).sub(u.mul(2))).toVar()
+    const i0 = f0.x.toInt().mod(ni).toVar(), j0 = f0.y.toInt().mod(ni).toVar()
+    const i1 = i0.add(1).mod(ni).toUint(), j1 = j0.add(1).mod(ni).toUint()
+    const a = raggedHashNode(i0.toUint(), j0.toUint(), s), b = raggedHashNode(i1, j0.toUint(), s)
+    const c = raggedHashNode(i0.toUint(), j1, s), d = raggedHashNode(i1, j1, s)
+    const top = mix(a, b, sm.x), bottom = mix(c, d, sm.x)
+    sum = sum.add(mix(top, bottom, sm.y).mul(RAGGED_OCTAVES[k][0]))
+  }
+  return sum
+}
+
+/**
+ * Signed distance to the nearest lead's outer shelf edge, metres (+ on the ice; LOOK_REACH with none
+ * near), ragged edge included. A fragment in a square no lead reaches (LEAD_CELLS) stops after one read.
+ * In a marked square, one squared-distance test per lead rejects every lead whose rim cannot reach it (the
+ * reject circles are grown by the ragged edge's reach). The ragged edge's wobble is worked
+ * once, after the nearest capsule is found, and only for a fragment near enough a rim to need it.
+ */
+const leadEdge = Fn(([p]: [N]) => {
+  const reachOut = float(LOOK_REACH).add(leadRagged.w.mul(RAGGED_AMP)).toVar()
+  const out = float(LOOK_REACH).toVar()
+  const size = leadRaggedCells.w
+  const on = p.div(size).add(0.5).toVar()
+  const at = on.sub(floor(on)).mul(NEAR_CELLS).toVar()
+  // One number at a time: toInt of a pair keeps only its x.
+  const column = at.x.toInt().min(NEAR_CELLS - 1).toVar(), line = at.y.toInt().min(NEAR_CELLS - 1)
+  const row = leadSlot(line, LEAD_CELLS).toVar()
+  const word = select(column.lessThan(32), select(column.lessThan(16), row.x, row.y), select(column.lessThan(48), row.z, row.w))
+  If(word.toUint().shiftRight(column.toUint().bitAnd(uint(15))).bitAnd(uint(1)).equal(uint(1)), () => {
+  const bestRaw = reachOut.toVar()
+  const bestW = float(1).toVar()
+  // Named counters (#775): nested TSL loops otherwise both declare `i` and the inner one corrupts the outer.
+  Loop({ start: 0, end: leadShapeCount, type: 'int', condition: '<', name: 'leadShape' } as never, (inputs: unknown) => {
+    const { leadShape } = inputs as { leadShape: THREE.Node<'int'> }
+    const shape = leadSlot(leadShape, LEAD_SHAPES)
+    const off = p.sub(shape.xy)
+    If(dot(off, off).lessThan(shape.z.mul(shape.z)), () => {
+      const range = leadSlot(leadShape, LEAD_RANGES)
+      Loop({ start: range.x.toInt(), end: range.y.toInt(), type: 'int', condition: '<', name: 'leadCap' } as never, (inputs: unknown) => {
+        const c = (inputs as { leadCap: THREE.Node<'int'> }).leadCap
+        const e = leadSlot(c, LEAD_ENDS)
+        const a = e.xy, ab = e.zw.sub(a)
+        const ap = p.sub(a)
+        const t = dot(ap, ab).div(dot(ab, ab).max(1e-6)).clamp(0, 1)
+        const d = ap.sub(ab.mul(t)).length().sub(leadSlot(c, LEAD_RADII).x)
+        If(d.lessThan(bestRaw), () => { bestRaw.assign(d); bestW.assign(shape.w) })
+      })
+    })
+  })
+  // A lead fading out at the edge of the kept set reads as plain ice by its weight (shape.w).
+  If(bestRaw.lessThan(reachOut), () => {
+    const edge = bestRaw.add(raggedNode(p).mul(leadRagged.w))
+    out.assign(min(float(LOOK_REACH), mix(float(LOOK_REACH), edge, bestW)))
+  })
+  })
+  return out
+})
+
+/**
+ * The same edge distance the ice and the lead water draw with, worked on the CPU from the uniforms
+ * as they stand (the same reject, slots, ragged edge and arithmetic as `leadEdge`): for tests, which
+ * hold that what is drawn open is what the physics calls water.
+ */
+export function seaLeadEdgeFromSlots(x: number, z: number): number {
+  const rag = leadRagged.value, rc = leadRaggedCells.value
+  const reachOut = LOOK_REACH + rag.w * RAGGED_AMP
+  const data = leadData.array as THREE.Vector4[]
+  const ox = x / rc.w + 0.5, oz = z / rc.w + 0.5
+  const i = Math.min(NEAR_CELLS - 1, Math.floor((ox - Math.floor(ox)) * NEAR_CELLS)), j = Math.min(NEAR_CELLS - 1, Math.floor((oz - Math.floor(oz)) * NEAR_CELLS))
+  if (!((data[LEAD_CELLS + j].getComponent(i >> 4) >> (i & 15)) & 1)) return LOOK_REACH
+  let bestRaw = reachOut, bestW = 1
+  for (let i = 0; i < (leadShapeCount.value as number); i++) {
+    const sh = data[LEAD_SHAPES + i], range = data[LEAD_RANGES + i]
+    if (!((x - sh.x) ** 2 + (z - sh.y) ** 2 < sh.z * sh.z)) continue
+    for (let c = range.x; c < range.y; c++) {
+      const e = data[LEAD_ENDS + c], abx = e.z - e.x, abz = e.w - e.y, apx = x - e.x, apz = z - e.y
+      const t = Math.min(1, Math.max(0, (apx * abx + apz * abz) / Math.max(1e-6, abx * abx + abz * abz)))
+      const d = Math.hypot(apx - abx * t, apz - abz * t) - data[LEAD_RADII + c].x
+      if (d < bestRaw) { bestRaw = d; bestW = sh.w }
+    }
+  }
+  if (!(bestRaw < reachOut)) return LOOK_REACH
+  const size = rc.w
+  const wx = x - Math.floor((x + size / 2) / size) * size, wz = z - Math.floor((z + size / 2) / size) * size
+  const edge = bestRaw + rag.w * raggedNoise(wx, wz, size, [rc.x, rc.y, rc.z], [rag.x, rag.y, rag.z])
+  return Math.min(LOOK_REACH, LOOK_REACH + (edge - LOOK_REACH) * bestW)
+}
+
+/** True where a lead's water is open (inside its outer edge): the mask the lead's sea draw uses (volcanics.ts). */
+export const seaLeadOpen = Fn(([p]: [THREE.Node<'vec2'>]) => leadEdge(p).lessThan(0))
+
+let leadsPresent = false
+let leadEdgeCpu: (x: number, z: number) => number = () => Infinity
+/**
+ * Set by the terrain when it plans the leads: whether this world's frozen sea has any (the second
+ * sea draw and the shelf exist only then) and the exact signed edge distance (seaLeads.ts leadEdgeAt).
+ */
+export function setSeaLeads(present: boolean, edgeAt: (x: number, z: number) => number,
+  shelf: LeadShelf | null, plan: LeadPlan | null = null, walls: readonly WallTile[] = []): void {
+  leadsPresent = present; leadEdgeCpu = edgeAt; leadShelfMesh = shelf; leadRevision++
+  currentPlan = present ? plan : null
+  leadWalls = present ? walls : []
+}
+let leadWalls: readonly WallTile[] = []
+/** The ice walls at the leads' edges, in tiles (seaLeads.ts leadWallTiles): none without leads. */
+export function seaLeadWalls(): readonly WallTile[] { return leadsPresent ? leadWalls : [] }
+
+/**
+ * The lead wall's material (#892): blue ice in the face, deepening under the sea, paling to a snow
+ * lip at the top. One material for every wall tile, built with the sea's covered preparation.
+ */
+export function createLeadWallMaterial(): THREE.MeshStandardNodeMaterial {
+  const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.3, metalness: 0, side: THREE.DoubleSide })
+  material.name = 'sea-lead-wall'
+  const h = positionWorld.y.sub(leadSea)
+  const face = mix(color(0x1f5c86), color(SEA_ICE.scour), smoothstep(-0.6, 0.05, h))
+  material.colorNode = mix(face, color(SEA_ICE.floe).mul(1.08), smoothstep(0.12, 0.24, h))
+  material.roughnessNode = mix(float(0.18), float(0.6), smoothstep(0.12, 0.24, h))
+  return material
+}
+let currentPlan: LeadPlan | null = null
+/** The current world's lead plan (seaLeads.ts), or null: for the animals that live in and beside the leads. */
+export function currentSeaLeads(): LeadPlan | null { return currentPlan }
+let leadShelfMesh: LeadShelf | null = null
+let leadRevision = 0
+/** The submerged shelf's mesh data (seaLeads.ts shelfGeometry), or null. */
+export function seaLeadShelf(): LeadShelf | null { return leadsPresent ? leadShelfMesh : null }
+/** Bumped whenever the leads are planned again, so the sea knows to rebuild its lead water and shelf. */
+export function seaLeadRevision(): number { return leadRevision }
+export function seaLeadsPresent(): boolean { return leadsPresent }
+/** Signed edge distance to the nearest lead, metres (+ on the ice; Infinity with none). */
+export function seaLeadEdgeAt(x: number, z: number): number { return leadsPresent ? leadEdgeCpu(x, z) : Infinity }
 
 /**
  * The ice sheet's look, from the driver's seat to the horizon. All generated from world
@@ -98,10 +403,15 @@ fn seaIceBlendF16(floeMixIn: f32, scourIn: f32, ridgeIn: f32, cracksIn: f32, gra
 }
 `)
 
-export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE.MeshStandardNodeMaterial {
+/**
+ * `leads: false` makes ice that is never cut by the open leads: a floe floating in one (#1019) is
+ * the same ice, drawn whole. It is its own pipeline; prepare it under the loading cover.
+ */
+export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boolean } = {}): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.4, metalness: 0 })
   material.name = 'sea-ice'
-  material.customProgramCacheKey = () => 'sea-ice'
+  const cut = options.leads !== false
+  material.customProgramCacheKey = () => cut ? 'sea-ice' : 'sea-ice-whole'
   // Uniform-branch clipmap vs plain mesh geometry so the sea-ice horizon apron and clipmap rings
   // share one vertex/fragment program and WebGPU pipeline instead of compiling two ~39 KB copies.
   const isClipmap = uniform(options.clipmap ? 1 : 0)
@@ -256,10 +566,36 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
   })() as THREE.Node<'vec4'>).toVar()
   const cloudy = vec3(0.58, 0.72, 0.83).add(margin.z.mul(0.17))
   const packed = vec3(...SHORE_SNOW).add(margin.z.mul(0.105))
-  material.colorNode = mix(mix(iceSurface.xyz, cloudy, margin.x), packed, margin.y)
-  // Polished blue ice is smooth and catches the sun; ridges and cracks are rough.
-  material.roughnessNode = mix(iceSurface.w, mix(0.43, SHORE_ROUGHNESS, margin.y), burial)
-  // Sea ice glows pale where the sun skims it (issue 430). Nothing with terrain.subsurfaceLook off.
-  useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true)
+  const iceColour = mix(mix(iceSurface.xyz, cloudy, margin.x), packed, margin.y)
+  const iceRough = mix(iceSurface.w, mix(0.43, SHORE_ROUGHNESS, margin.y), burial)
+  // Open leads (#892). The signed distance to a lead's outer edge, metres (+ on the ice), from the
+  // same capsules the collider and the water use. Where it is negative the sheet has a real hole:
+  // the ice is not drawn and the real sea surface (a second, masked sea draw, volcanics.ts) shows
+  // there, with the shelf beneath it as its own mesh of this material below the sea level (the
+  // collider's ramp, seaLeads.ts shelfGeometry). On the ice: a thin dark wet line at the edge and a
+  // few metres of brash and snow along the lip, broken up by the ice's own grain.
+  if (!cut) {
+    // Whole ice (a floe): no hole, no rim, no shelf; the ice's own look only.
+    material.colorNode = iceColour
+    material.roughnessNode = iceRough
+    useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true)
+    return material
+  }
+  const sdRaw = leadEdge(positionWorld.xz).toVar()
+  const shelf = positionWorld.y.lessThan(leadSea.sub(0.05))
+  material.maskNode = sdRaw.greaterThanEqual(0).or(shelf)
+  const sd = sdRaw.add(grain.mul(18)).max(0).toVar()
+  const wetLine = float(1).sub(smoothstep(0.1, 0.9, sd))
+  const lip = smoothstep(0.4, 1.4, sd).mul(float(1).sub(smoothstep(2.5, 6, sd)))
+  const onIce = mix(mix(iceColour, vec3(...SHORE_SNOW).mul(1.04), lip.mul(0.75)), vec3(0.3, 0.38, 0.44), wetLine.mul(0.8))
+  // The submerged shelf: rotten ice, pale blue-green near the surface, going dark as it drops away.
+  const drop = leadSea.sub(positionWorld.y).max(0).toVar()
+  const sunkCol = mix(vec3(0.5, 0.72, 0.78), vec3(0.06, 0.16, 0.22), smoothstep(0, 2.6, drop))
+  const under = select(shelf, float(1), float(0)).toVar()
+  material.colorNode = mix(onIce, sunkCol, under)
+  // Polished blue ice is smooth and catches the sun; ridges and cracks are rough; wet shelf ice is smooth.
+  material.roughnessNode = mix(mix(iceRough, float(0.62), lip.mul(0.6)), float(0.3), under)
+  // Sea ice glows pale where the sun skims it (issue 430); the sunk shelf hardly. Nothing with terrain.subsurfaceLook off.
+  useSubsurfaceLighting(material, float(ICE_SHARE).mul(float(1).sub(under.mul(0.8))), SNOW_TINT, true)
   return material
 }

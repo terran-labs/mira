@@ -3,6 +3,13 @@ import { joint, sides, Sculpt, type Coat } from '../../worldFauna/sculpt'
 
 export type Tier = 0 | 1 | 2
 
+/**
+ * The loft grain for these coats. The fur's strokes are sized for an animal a metre long; on
+ * one a third of that they came out as long as a leg is thick and read as wood grain. Three
+ * times finer puts the same number of strokes across a fennec as across a large animal.
+ */
+export const FINE = 3
+
 /** Keep a single bone for the three explicitly sampled surfaces. */
 export function sculpt(ctx: Coat, parent: T.Group, name: string, draw: (s: Sculpt, tier: Tier) => void,
   glossy = false, levels = 3) {
@@ -38,9 +45,11 @@ export function eyes(ctx: Coat, head: T.Group, x: number, y: number, z: number, 
   const pair = sculpt(ctx, head, 'eyes', (s, tier) => {
     for (const side of sides) {
       if (tier === 2) {
-        // Keep a dark eye spot on the blink joint inside the distant coat draw.
-        s.loft([[-r,0,side*z,r*.24],[0,0,side*z,r*1.35],[r,0,side*z,r*.24]],
-          0x160e12,{rings:3,steps:1})
+        // Keep a dark eye spot on the blink joint inside the distant coat draw: a low cone
+        // pointing out of the head, so where it leaves the coat it is a round dot. Three sides
+        // along the head made it a triangle. Six sides, one span: the same twelve triangles.
+        s.loft([[0,0,side*(z-r*.3),r*1.25],[0,0,side*(z+r*.9),r*.1]],
+          0x160e12,{rings:6,steps:1})
         continue
       }
       s.oval([0, 0, side*z], [r, r*1.09, r], 0x291b18, 0, tier ? 5 : 10)

@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import { planDwellers, planPod, planSchools, type DwellerOptions, type PodOptions, type SchoolOptions, type SwimSea } from '../../src/world/creatures/swim/plan'
 import { dwellerPose, newSwimPose, partAround, podCentreAt, podPassAt, podPose, schoolFishPose, SURFACE_CLEAR, TURN_WAVE } from '../../src/world/creatures/swim/pose'
-import { BowRide, BOW_RIDE, Visit, VISIT, crowding } from '../../src/world/creatures/swim/behave'
+import { BowRide, BOW_RIDE, Facing, Visit, VISIT, crowding, lookBearing } from '../../src/world/creatures/swim/behave'
 import type { WorldPerson } from '../../src/world/people'
 
 const SIZE = 2048
@@ -264,7 +264,7 @@ describe('swim core: behaviour toward people', () => {
     const ride = new BowRide(9)
     for (let i = 0; i < 300; i++) ride.update(0, sea, 0, 0, [boat(1, 20, 0, 6, 0)])
     expect(ride.weight).toBe(0)
-    const visit = new Visit(9)
+    const visit = new Visit(9, 0.5)
     for (let i = 0; i < 300; i++) visit.update(0, sea, 0, 0, [boat(1, 10, 0, 0, 0, 8)])
     expect(visit.weight).toBe(0)
   })
@@ -272,22 +272,71 @@ describe('swim core: behaviour toward people', () => {
   it('a patient visitor gets a slow close pass that keeps its distance; an impatient one gets none', () => {
     const sea = bowl(1)
     const guest = boat(3, 10, 5, 0, 0, 6)
-    const visit = new Visit(11)
+    const visit = new Visit(11, 0.5)
     for (let i = 0; i < 300; i++) visit.update(0.1, sea, 0, 0, [guest])
     expect(visit.guest).toBe(3)
     expect(visit.weight).toBe(1)
     const pose = newSwimPose()
     for (let t = 0; t < VISIT.lap; t += 1.3) {
       pose.x = 0; pose.y = 4; pose.z = 0
-      visit.apply(pose, sea, t, 0.5)
+      visit.apply(pose, sea, t)
       const d = Math.hypot(pose.x - guest.x, pose.z - guest.z)
       expect(d).toBeGreaterThan(guest.radius! + VISIT.standOff)
       expect(d).toBeLessThan(guest.radius! + VISIT.standOff + 1.5)
       expect(pose.y).toBeLessThan(sea.sea)
     }
-    const hurried = new Visit(11)
+    const hurried = new Visit(11, 0.5)
     for (let i = 0; i < 300; i++) hurried.update(0.1, sea, 0, 0, [boat(3, 10, 5, 5, 0, 6)])
     expect(hurried.weight).toBe(0)
+  })
+
+  // A circle that crossed a shoal used to throw the animal back to its planned path in one frame
+  // and onto the circle in another: 21 m in a frame for a turtle 18 m from a guest by a beach.
+  it('a visit near a shelving shore never moves the animal faster than a brisk swim', () => {
+    // The bed rises to the east: 2 m deep at x = 0, dry from x = 5.7.
+    const sea: SwimSea = { seed: 1, size: SIZE, sea: 0, oceanDepthAt: x => Math.max(0, 2 - 0.35 * x), sites: [] }
+    const dt = 1 / 60, brisk = 6 * dt
+    // One guest parked where the circle would cross the beach, one drifting in toward it from deep water.
+    for (const drift of [0, 0.3]) {
+      const visit = new Visit(1234, 0.6), guest = boat(1, drift ? -8 : 0, 0, drift, 0, 2)
+      guest.y = -0.5
+      const pose = newSwimPose()
+      let was: number[] | undefined, most = 0
+      for (let i = 0; i < 60 * 60; i++) {
+        guest.x += drift * dt
+        pose.x = -12 + (drift ? -8 : 0); pose.y = -1.5; pose.z = 0
+        visit.update(dt, sea, pose.x, pose.z, [guest])
+        visit.apply(pose, sea, i * dt)
+        if (was) expect(Math.hypot(pose.x - was[0], pose.y - was[1], pose.z - was[2])).toBeLessThan(brisk)
+        was = [pose.x, pose.y, pose.z]
+        most = Math.max(most, visit.weight)
+      }
+      // Parked on the shelf it is never visited; drifting in from the deep it is, until the room runs out.
+      if (drift) { expect(most).toBeGreaterThan(0.5); expect(visit.weight).toBe(0) } else expect(most).toBe(0)
+    }
+  })
+
+  // A dolphin standing up to look faced the nearest hull, worked out afresh each frame: a second
+  // hull coming nearer than the first spun it round in one frame.
+  it('a standing dolphin turns to a nearer hull at a brisk roll, never in one frame', () => {
+    const dt = 1 / 60, rate = 2.2, facing = new Facing()
+    const parked = boat(1, 30, 0, 0, 0), passing = boat(2, -70, 8, 12, 0)
+    let was = NaN, snap = 0, wanted = NaN
+    for (let i = 0; i < 600; i++) {
+      passing.x += passing.vx! * dt
+      const bearing = lookBearing(0, 0, SIZE, [parked, passing], 80, 0, 50)
+      // What it is asked to face does jump when the passing hull becomes the nearer.
+      if (!Number.isNaN(wanted)) snap = Math.max(snap, Math.abs(Math.atan2(Math.sin(bearing - wanted), Math.cos(bearing - wanted))))
+      wanted = bearing
+      const now = facing.toward(bearing, rate, dt)
+      if (!Number.isNaN(was)) expect(Math.abs(now - was)).toBeLessThanOrEqual(rate * dt + 1e-9)
+      was = now
+    }
+    expect(snap).toBeGreaterThan(1)
+    // No time, no turn; and after a reset the next look starts on its target.
+    expect(facing.toward(was + 1, rate, 0)).toBe(was)
+    facing.reset()
+    expect(facing.toward(0.5, rate, dt)).toBe(0.5)
   })
 
   it('crowding rises as a body closes in and is nothing far away', () => {
