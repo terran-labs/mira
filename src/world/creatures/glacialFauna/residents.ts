@@ -23,7 +23,8 @@ import type { TerrainData } from '../../terrain/generate'
 import type { HeightSampler } from '../../terrain/sampler'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
 import { bearHomes, fishingHole, iceOrLand, surveyResidents, yetiHome, type ResidentHome } from './habitat'
-import { gatheringAt, type YetiGathering } from './yetiLife'
+import { campRound } from './yetiRound'
+import { atFire, gatheringAt, type YetiGathering } from './yetiLife'
 import { yetiGroup } from './yetiSpecies'
 
 export interface ResidentPlans {
@@ -31,6 +32,9 @@ export interface ResidentPlans {
   yeti?: ResidentHome
   /** The camp, chosen once for the whole cast and the family. */
   gathering?: YetiGathering
+  /** Whole-family rest in the group clock, including a stopped evening. */
+  campRest?: { arrive: number; leave: number }
+  syncCamp?: () => void
   bears: (ResidentHome | undefined)[]
   /** One plan per room record key. A group with no home is present and empty, so indices hold. */
   yetiPlan: CreaturePlan
@@ -50,8 +54,9 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
   const world = survey.worldAt(false)
   if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
   const gathering = gatheringAt(data.seed, yeti, world, data)
+  const round = yeti && gathering && campRound(yeti, gathering, data.size)
   return {
-    yeti, bears, gathering,
+    yeti, bears, gathering: round && gathering, campRest: round?.rest, syncCamp: round?.sync,
     yetiPlan: { groups: [yeti?.group ?? nobody(yetiGroup({ x: 0, z: 0 }, linger))] },
     bearPlan: { groups: bears.map((home, g) => home?.group ?? nobody(bearGroup(g, { x: 0, z: 0 }, linger))) },
     holes: bears.map(home => home && fishingHole(sampler, home.group)),
@@ -143,6 +148,12 @@ export class Residents {
   advance(one: Resident, shown: number, now: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[], frozen = false): void {
     const { plan, planKey, group, index, pose, ground } = one
     one.activity = creaturePose(plan, group, index, shown, ground, pose)
+    const byFire = one.kind === 'yeti' && atFire(this.plans.gathering, index, pose.x, pose.z)
+    if (byFire && !one.member.legs.length) {
+      pose.since = pose.until = 60
+      pose.rest = 1
+      pose.graze = pose.look = 0
+    }
     one.visiting = -1; one.play = 0
     if (!frozen) followCreatureTrip(plan, planKey, group, index, shown, one)
     const agreeing = creatureRoom(), herd = plan.groups[group], standing = this.standing
@@ -150,7 +161,9 @@ export class Residents {
       one.visiting = visitPose(herd, one.trip, shown, ground, pose)
       if (one.visiting >= 0) one.play = visitPlay(one.trip, shown)
       if (!frozen && shown >= one.trip.end) { one.tripEnd = one.trip.end; one.trip = undefined }
-    } else if (!frozen && one.curious && one.free && !pose.moving && pose.since > 2 && shown > (one.settled ?? 0)) {
+    // A child learning the sign stays by the elder when a visitor parks
+    // across the fire. It can still visit on the daytime round.
+    } else if (!byFire && !frozen && one.curious && one.free && !pose.moving && pose.since > 2 && shown > (one.settled ?? 0)) {
       const spare = creatureStanding(plan, group, index, shown, standing) - 3
       let guest: WorldPerson | undefined, best = VISIT_FAR
       if (spare > 9) for (const person of people) {

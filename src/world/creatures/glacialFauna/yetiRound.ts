@@ -1,0 +1,227 @@
+/** One day on Glacial. Add a walk from a stop on the original round to the
+ * family's seats. Walk the same tracks in reverse to leave in the morning.
+ * Both walks are ordinary plan legs so a room can rebuild a visitor's trip. */
+import { sunSpatialScale } from '../../../../shared/params'
+import { sunDayEpoch, sunNightShare } from '../../sky/dayParams'
+import { sunTimeOfDay } from '../../sky/skyParams'
+import { cyclePhaseFromSolarHour, effectiveDayLength } from '../../sky/dayCycle'
+import { hourWhere } from '../../sky/hourWhere'
+import { legDistance, legOn, sideTrip, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreaturePath } from '../plan'
+import { pathSeat } from '../pose'
+import type { ResidentHome } from './habitat'
+import type { YetiGathering } from './yetiLife'
+
+const span = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
+const end = (path: CreaturePath) => pathSeat(path, true, { x: 0, z: 0, hx: 1, hz: 0 })
+const reverse = (path: CreaturePath): CreaturePath => ({
+  n: path.n, ds: path.ds, length: path.length, u: new Float64Array(path.n),
+  x: path.x.slice().reverse(), z: path.z.slice().reverse(),
+  hx: path.hx.slice().reverse().map(v => -v), hz: path.hz.slice().reverse().map(v => -v),
+})
+
+/** Keep a clear disc around the fire and the parking spot, and enter between
+ * the sleds. Keep the same exclusions for subsequent visits and steps aside. */
+function campGrid(group: CreatureGroup, site: YetiGathering) {
+  if (!group.grid) return
+  const { n, x0, z0, cell } = group.grid
+  const clearance = group.grid.clearance.slice()
+  const { hearth, approach, parking } = site
+  const px = parking.x - hearth.x, pz = parking.z - hearth.z
+  // A route can graze a cell corner. Reserve that diagonal plus a body's
+  // radius so even the outside shoulder clears the parked vehicle.
+  const margin = Math.max(...group.members.map(m => m.spec.scale * m.spec.species.radius)) + cell * Math.SQRT1_2
+  for (let k = 0; k < clearance.length; k++) {
+    const x = x0 + (k % n + .5) * cell - hearth.x
+    const z = z0 + (Math.floor(k / n) + .5) * cell - hearth.z
+    const d = x*x + z*z
+    if (d > 18 * 18) continue
+    const along = x * approach.x + z * approach.z, across = x * approach.z - z * approach.x
+    // The visitor sign is the frontmost object, at 4.25 m along the approach.
+    // Allow room to walk around the car before turning into the opening.
+    const objects = d > 4.7 ** 2 && d < 10.5 ** 2 && along < 6 && (along < 0 || Math.abs(across) > 3.3)
+    if (objects || d < (1.6 + margin) ** 2 || (x - px) ** 2 + (z - pz) ** 2 < (3.3 + margin) ** 2) clearance[k] = 0
+  }
+  return { ...group.grid, clearance }
+}
+
+interface Walk {
+  into: CreatureLeg
+  face?: CreatureLeg
+  back: CreatureLeg
+  home?: CreatureLeg
+  radius: number
+}
+
+/** Compare centres throughout both walks including the time spent waiting
+ * for another walker. A disc includes the reach of a turn in either direction. */
+function clearOf(a: Pick<Walk, 'into' | 'radius'>, b: Walk, delay: number) {
+  const x = a.into, y = b.into, p = x.path, q = y.path
+  const finish = Math.max(delay + x.move, y.start + y.move)
+  const reach = (a.radius + b.radius) * .93 + .08
+  for (let t = 0; t <= finish; t += .1) {
+    const i = Math.min(p.n - 1, Math.round(legDistance(x, t - delay) / p.ds))
+    const j = Math.min(q.n - 1, Math.round(legDistance(y, t - y.start) / q.ds))
+    const dx = p.x[i] - q.x[j], dz = p.z[i] - q.z[j]
+    if (dx*dx + dz*dz < reach*reach) return false
+  }
+  return true
+}
+
+function walks(group: CreatureGroup, site: YetiGathering) {
+  const grid = campGrid(group, site)
+  if (!grid || group.members.some(m => !m.legs.length)) return
+  const camp = group.stops.length, routes: Walk[] = []
+  const starts = group.members.map(m => end(m.legs.find(leg => leg.to === site.stop)!.path))
+  const sizes = group.members.map(m => m.spec.scale * m.spec.species.radius)
+  const trial = { ...group, grid: { ...grid, clearance: grid.clearance.slice() } }
+  let duration = 0
+  for (const [i, member] of group.members.entries()) {
+    const { spec } = member, { species, scale } = spec
+    const from = starts[i], seat = site.seats[i]
+    // Those ahead in the file may already be sitting. Those behind it may
+    // not yet have moved. Only reserve their cells in the planning copy.
+    trial.grid.clearance.set(grid.clearance)
+    const { n, x0, z0, cell } = grid
+    for (let j = 0; j < starts.length; j++) {
+      if (i === j) continue
+      const other = i < j ? starts[j] : site.seats[j]
+      const cx = (other.x - x0) / cell - .5, cz = (other.z - z0) / cell - .5
+      const r = (sizes[i] + sizes[j] + .2) / cell
+      for (let z = Math.ceil(cz-r); z <= cz+r; z++) for (let x = Math.ceil(cx-r); x <= cx+r; x++) {
+        if ((x-cx)**2 + (z-cz)**2 < r*r && x >= 0 && x < n && z >= 0 && z < n)
+          trial.grid.clearance[z*n+x] = 0
+      }
+    }
+    const dx = seat.x - from.x, dz = seat.z - from.z, d = Math.sqrt(dx*dx + dz*dz)
+    // A family standing in a knot can leave a narrow gap between two
+    // neighbours. In that case timing below supplies the missing space.
+    const gait = scale < .8 ? species.fast : species.walk
+    const speed = Math.min(.84, gait.speed * scale)
+    // Face the seat first. If the first step would enter a reserved cell,
+    // turn in place before walking out of the group to either side.
+    let walk: Walk | undefined
+    for (const ground of [trial, { ...group, grid }]) {
+      for (const side of [0, 1, -1]) {
+        const hx = (side ? -side * dz : dx) / d, hz = (side ? side * dx : dz) / d
+        const path = sideTrip(ground, i, from.x, from.z, hx, hz, seat.x, seat.z)
+        if (!path) continue
+        const into = legOn(path, gait, scale, speed, camp)
+        const candidate = { into, radius: sizes[i] }
+        let delay = spec.lag
+        const latest = Math.max(delay, duration + 2)
+        while (delay <= latest && !routes.every(other => clearOf(candidate, other, delay))) delay += .8
+        if (delay > latest) continue
+        into.start = delay
+        walk = { ...candidate, back: legOn(reverse(path), gait, scale, speed, site.stop) }
+        break
+      }
+      if (walk) break
+    }
+    if (!walk) return
+    const { into, back } = walk, { path } = into
+    const arrive = end(path), leave = end(back.path)
+    into.turn = turnOnSpot(spec, from.x, from.z, from.hx, from.hz, path.hx[0], path.hz[0], camp)
+    back.turn = turnOnSpot(spec, seat.x, seat.z, seat.hx, seat.hz, back.path.hx[0], back.path.hz[0], site.stop)
+    walk.face = turnOnSpot(spec, seat.x, seat.z, arrive.hx, arrive.hz, seat.hx, seat.hz, camp)
+    walk.home = turnOnSpot(spec, from.x, from.z, leave.hx, leave.hz, from.hx, from.hz, site.stop)
+    duration = Math.max(duration, into.start + into.move)
+    routes.push(walk)
+  }
+  // Mirror the instant of the first and last moving footfall. Turning and
+  // planting both feet can take different amounts of time at the two ends.
+  const pad = 6
+  for (const { into, face, back, home } of routes) {
+    back.start = pad + duration - (into.start + into.move) - back.pre
+    into.start += pad - into.pre
+    for (const leg of [into, back]) if (leg.turn) leg.turn.start = leg.start - span(leg.turn) - .1
+    if (face) face.start = into.start + span(into) + .1
+    if (home) home.start = back.start + span(back) + .1
+  }
+  return { routes, duration: duration + 2 * pad, grid }
+}
+
+function shifted(leg: CreatureLeg, offset: number): CreatureLeg {
+  return { ...leg, start: offset + leg.start, turn: leg.turn && shifted(leg.turn, offset) }
+}
+
+/** The whole family is seated from arrive to leave, in group cycle seconds.
+ * A frozen evening holds them at the hearth. A frozen day keeps the old round. */
+export function campRound(home: ResidentHome, site: YetiGathering, size: number) {
+  const { group } = home
+  const planned = walks(group, site)
+  if (!planned) return
+  const { routes, duration, grid } = planned
+  const original = group.members.map(m => ({ ...m }))
+  const slots = group.stops.map((_, i) => {
+    const s = (i + site.stop) % group.stops.length
+    const legs = original.map(m => m.legs[s])
+    const begin = Math.min(...legs.map(l => (l.turn ?? l).start))
+    const finish = Math.max(...legs.map(l => l.start + span(l)))
+    return { legs, begin, span: finish - begin }
+  })
+  const cycle = group.cycle, phase = group.phase
+  const minimum = slots.reduce((sum, slot) => sum + slot.span + 3, 0)
+  group.grid = grid
+  group.stops.push({ x: site.hearth.x, z: site.hearth.z, activity: 'rest' })
+  const rest = { arrive: 0, leave: 0 }
+  let lastDay = NaN, start = NaN, epoch = NaN, night = NaN, spatial = NaN
+  function sync() {
+    const day = effectiveDayLength()
+    if (lastDay === day && start === sunTimeOfDay.value && epoch === sunDayEpoch.value &&
+      night === sunNightShare.value && spatial === sunSpatialScale.value) return
+    lastDay = day
+    start = sunTimeOfDay.value
+    epoch = sunDayEpoch.value
+    night = sunNightShare.value
+    spatial = sunSpatialScale.value
+    // At the day clock's anchor we know the solar hour and can read the
+    // family's longitude offset, including when the world clock is stopped.
+    const local = hourWhere(home.x, size, epoch)
+    const dawn = cyclePhaseFromSolarHour(6.75 - (local - start))
+    const dusk = cyclePhaseFromSolarHour(17 - (local - start))
+    const daylight = ((dusk - dawn + 1) % 1) * day
+    const available = daylight - 2 * duration
+    if (!day && local >= 7 && local < 17) {
+      group.cycle = cycle
+      group.phase = phase
+      rest.arrive = rest.leave = 0
+      group.members.forEach((m, i) => Object.assign(m, original[i]))
+      return
+    }
+    group.cycle = day || cycle
+    group.phase = day ? ((cyclePhaseFromSolarHour(start) - dawn + 2) * day - epoch % day) % day : 0
+    rest.arrive = daylight
+    rest.leave = group.cycle
+    // No running to keep up with an artificially short day.
+    if (available < 8) {
+      rest.arrive = 0
+      group.members.forEach((m, i) => {
+        const { x, z, hx, hz } = site.seats[i]
+        Object.assign(m, { x, z, hx, hz, legs: [] })
+      })
+      return
+    }
+    group.members.forEach((member, i) => {
+      const { back, home: turnHome, into, face } = routes[i]
+      const legs = [back]
+      if (turnHome) legs.push(turnHome)
+      if (available >= minimum) {
+        // Each travel window keeps all ten original starts and speeds. Spread
+        // surplus daylight across stops, repeating the round on longer days.
+        const laps = Math.max(1, Math.floor(available / cycle))
+        const wait = (available / laps - minimum) / slots.length
+        let time = duration
+        for (let round = 0; round < laps; round++) for (const slot of slots) {
+          time += wait + 3
+          legs.push(shifted(slot.legs[i], time - slot.begin))
+          time += slot.span
+        }
+      }
+      legs.push(shifted(into, daylight - duration))
+      if (face) legs.push(shifted(face, daylight - duration))
+      member.legs = legs
+    })
+  }
+  sync()
+  return { rest, sync }
+}

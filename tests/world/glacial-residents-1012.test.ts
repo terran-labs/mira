@@ -10,6 +10,8 @@ import { planResidents, Residents, type Resident, type ResidentPlans } from '../
 import { bodiesOverlap } from '../../src/world/creatures/plan'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import type { WorldPerson } from '../../src/world/people'
+import { hourWhere } from '../../src/world/sky/hourWhere'
+import { sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
@@ -100,6 +102,66 @@ describe('Glacial residents (#1012)', () => {
         })
       }
     } finally { handle.dispose() }
+  })
+
+  it('walks to the fire before dusk, keeps the parking space clear and sits together overnight', () => {
+    const { gathering, campRest: rest, yetiPlan: plan, yeti } = plans
+    if (!gathering || !rest || !yeti) throw Error('The Glacial family has no route to camp')
+    const { hearth, parking: parked, seats } = gathering, group = plan.groups[0]
+    const ground = (x: number, z: number) => sampler.heightAt(x, z)
+    const time = group.cycle + (rest.arrive + rest.leave) / 2 - group.phase
+    const residents = new Residents(plans, sampler, data.size)
+    const buggy = { ...parked, y: ground(parked.x, parked.z), id: 8 }
+    residents.watch([buggy], time - 15, STEP)
+    const hour = hourWhere(yeti.x, data.size, time)
+    expect(hour >= 17 || hour <= 7).toBe(true)
+    let gap = Infinity, fire = Infinity
+    for (const one of residents.yeti) {
+      const { index, member, pose } = one, seat = seats[index]
+      const radius = member.spec.scale * member.spec.species.radius
+      for (const leg of member.legs) for (let i = 0; i < leg.path.n; i++) {
+        const x = leg.path.x[i], z = leg.path.z[i]
+        gap = Math.min(gap, apart(x, z, parked.x, parked.z) - radius)
+        fire = Math.min(fire, apart(x, z, hearth.x, hearth.z) - radius)
+      }
+      residents.advance(one, time, time, [buggy], [buggy])
+      expect(one.trip).toBeUndefined()
+      expect(pose.moving).toBe(false)
+      expect(apart(pose.x, pose.z, seat.x, seat.z)).toBeLessThan(.01)
+      expect(pose.hx * seat.hx + pose.hz * seat.hz).toBeGreaterThan(.99)
+      expect(member.legs.some(l => !l.still)).toBe(true)
+    }
+    console.info('Glacial family rest', { seed: data.seed, hour, time, cycle: group.cycle, phase: group.phase, rest, gap, fire })
+    expect(gap).toBeGreaterThanOrEqual(3.3)
+    expect(fire).toBeGreaterThanOrEqual(1.6)
+    residents.dispose()
+  })
+
+  it('holds the family at the fire on a stopped evening and resumes the round in daylight', () => {
+    const { gathering, yeti, syncCamp } = plans
+    if (!yeti || !gathering || !syncCamp) throw Error('The Glacial family has no route to camp')
+    const day = sunDayLength.value, hour = sunTimeOfDay.value
+    const residents = new Residents(plans, sampler, data.size)
+    try {
+      sunDayLength.value = 0
+      const shift = hourWhere(yeti.x, data.size, BASE) - hour
+      sunTimeOfDay.value = (19 - shift + 24) % 24
+      syncCamp()
+      for (const t of [BASE, BASE + 813]) for (const one of residents.yeti) {
+        residents.advance(one, t, t, [], [])
+        const seat = gathering.seats[one.index]
+        expect(apart(one.pose.x, one.pose.z, seat.x, seat.z)).toBeLessThan(.01)
+        expect(one.pose.rest).toBe(1)
+      }
+      sunTimeOfDay.value = (12 - shift + 24) % 24
+      syncCamp()
+      for (const one of residents.yeti) expect(one.member.legs.some(l => !l.still)).toBe(true)
+    } finally {
+      sunDayLength.value = day
+      sunTimeOfDay.value = hour
+      syncCamp()
+      residents.dispose()
+    }
   })
 
   it('plans the same residents twice', () => {
@@ -205,9 +267,10 @@ describe('Glacial residents (#1012)', () => {
     for (const home of [plans.yeti, ...plans.bears]) {
       if (!home) continue
       const lead = home.group.members[0]
-      const leadPace = Math.max(...lead.legs.map(leg => leg.speed))
+      // A turn's path length counts heading samples, not metres walked.
+      const leadPace = Math.max(...lead.legs.filter(l => !l.still).map(leg => leg.speed))
       for (const member of home.group.members) {
-        for (const leg of member.legs) expect(leg.speed).toBeLessThanOrEqual(leadPace * 1.25 + .05)
+        for (const leg of member.legs) if (!leg.still) expect(leg.speed).toBeLessThanOrEqual(leadPace * 1.25 + .05)
       }
     }
   })

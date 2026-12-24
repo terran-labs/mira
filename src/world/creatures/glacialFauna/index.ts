@@ -437,6 +437,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     // A small preference for the current pair stops flicker at equal distances.
     let nearest: Body | undefined, second: Body | undefined
     let firstD = Infinity, secondD = Infinity
+    if (!frozen && offset[0].near) plans.syncCamp?.()
     if (offset[0].near) for (const b of bodies) {
       if (!b.yeti || !b.one) continue
       b.pose = b.one.pose
