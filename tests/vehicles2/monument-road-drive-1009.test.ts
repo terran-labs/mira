@@ -22,12 +22,21 @@
  *  - it reaches the end of the stretch (a vehicle that stops is one that makes no two metres in
  *    eight seconds, or takes over three times the stretch's time at its pace);
  *  - it never stands on its side or its roof;
- *  - no wheel leaves the ground for longer than AIR_WALKING at walking pace: there is no ledge;
- *    and for no longer than AIR_NORMAL at a normal speed: the road throws nobody into the air.
+ *  - it does not leave the ground: no spell with no wheel down outlasts a wheel hop, the time
+ *    the Buggy takes to fall its own ride height under the world's gravity (roadDrive.ts). The
+ *    limit is worked out from the vehicle and the registry's gravity, not picked.
  * The paces are shares of the Buggy's top speed off the registry (roadDrive.ts), so retuning the
- * Buggy moves them. The two air times are what "leaving the ground" means here, not tuning: a
- * suspension that chatters for a tenth of a second has not left the ground, and a vehicle that
- * flies for half a second has.
+ * Buggy moves them. The driver always pushes (roadDrive.ts): it is given up as stopped only
+ * after full throttle made no ground.
+ *
+ * Every world is driven at walking pace, where a step or a ledge stops a vehicle. A normal speed,
+ * where a crest throws one, is driven on the first NORMAL_WORLDS seeds of each ground; the whole
+ * road at that speed on every world is the tool's.
+ *
+ * Seconds: this file is over the ten second line (17 s on Nexus at load 47 to 49, 24 December
+ * 2026, before the driver was mended). The reason is the 24 worlds built as far as the monument
+ * pass, about 0.4 s each on that run by the slot test's rows, which no other file can share; the
+ * condition it serves names all twelve worlds of each ground.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import { params, worldGravity } from '../../shared/params'
@@ -45,13 +54,14 @@ const GROUNDS: readonly [name: string, set: readonly [string, number][]][] = [
   ['alpine', []],
   ['alpine, glaciated range', [['terrain.alpineGeomorph', 2]]],
 ]
-/** Seconds with no wheel on the ground that count as leaving it. */
-const AIR_WALKING = 0.2
-const AIR_NORMAL = 0.5
+/** Seeds of each ground also driven at a normal speed. */
+const NORMAL_WORLDS = 3
 
 describe('a Buggy drives the monument road (#1009)', () => {
   for (const [ground, set] of GROUNDS) for (const seed of SEEDS) {
-    it(`${ground} seed ${seed}: onto the road and up its steepest stretch, walking and at a normal speed`, () => {
+    const paces = (): [string, number][] => SEEDS.indexOf(seed) < NORMAL_WORLDS
+      ? [['walking pace', walkingPace()], ['a normal speed', normalPace()]] : [['walking pace', walkingPace()]]
+    it(`${ground} seed ${seed}: onto the road and up its steepest stretch`, () => {
       applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
       for (const [id, value] of set) params.set(id, value)
       const all = defaultPasses()
@@ -74,12 +84,12 @@ describe('a Buggy drives the monument road (#1009)', () => {
       const faults: string[] = []
       for (const [name, line] of stretches) {
         if (line.length < 4) continue
-        for (const [pace, speed, air] of [['walking pace', walkingPace(), AIR_WALKING], ['a normal speed', normalPace(), AIR_NORMAL]] as const) {
+        for (const [pace, speed] of paces()) {
           const d: Drive = driveLine(data, sampler, line, speed, gravity)
           const where = `${name} at ${pace} (${speed.toFixed(1)} m/s)`
           if (d.flipped) faults.push(`${where}: flipped ${d.along.toFixed(0)} m along at x ${d.x.toFixed(0)} z ${d.z.toFixed(0)}`)
           else if (!d.reached) faults.push(`${where}: stopped ${d.along.toFixed(0)} m of ${d.length.toFixed(0)} m along at x ${d.x.toFixed(0)} z ${d.z.toFixed(0)}, ${d.why}`)
-          if (d.air > air) faults.push(`${where}: no wheel on the ground for ${d.air.toFixed(2)} s from ${d.airAlong.toFixed(0)} m along`)
+          if (d.air > d.hop) faults.push(`${where}: no wheel on the ground for ${d.air.toFixed(2)} s from ${d.airAlong.toFixed(0)} m along (a wheel hop is ${d.hop.toFixed(2)} s)`)
         }
       }
       expect(faults, faults.join('\n')).toEqual([])

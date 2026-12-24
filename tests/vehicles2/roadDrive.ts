@@ -6,8 +6,17 @@
  * and suspension run on the real terrain collider, as in cave-drive-through-705.test.ts.
  *
  * The driver is a test driver, not a player: pure pursuit of the line, a speed it holds below,
- * and a slower speed into a bend. Its paces are shares of the Buggy's top speed on the flat, which
- * comes off the registry (buggy.speed), so retuning the Buggy moves them with it.
+ * and a slower speed into a bend, never slower than walking pace. Its paces are shares of the
+ * Buggy's top speed on the flat, which comes off the registry (buggy.speed), so retuning the
+ * Buggy moves them with it.
+ *
+ * It always pushes. Its throttle is the shortfall in speed plus a share that keeps rising for as
+ * long as the vehicle is under the speed it is holding, up to all the throttle there is, and
+ * falls again while it is over. So a drive is given up as stopped only after the vehicle has had
+ * full throttle and still made no ground: that is the road's doing, not the driver's. (The first
+ * driver asked for throttle in proportion to the shortfall alone. At walking pace that is a
+ * fraction of the throttle a small rise needs, and it sat on the flat beside the pad on twelve
+ * worlds of twelve while covering the same roads at six times the speed, 24 December 2026.)
  */
 import * as THREE from 'three/webgpu'
 import { Input } from '../../src/core/Input'
@@ -25,6 +34,8 @@ export const NORMAL_SHARE = 0.12
 export const buggyTop = (): number => BUGGY_TOP_PER_SPEED * buggySpeed.value
 export const walkingPace = (): number => WALK_SHARE * buggyTop()
 export const normalPace = (): number => NORMAL_SHARE * buggyTop()
+/** How fast the driver's standing share of throttle rises, per second, for each m/s it is short of its speed. */
+const PUSH_RATE = 1
 
 export interface Point { x: number; z: number }
 
@@ -41,6 +52,12 @@ export interface Drive {
   /** Its longest spell with no wheel on the ground, seconds, and how far along that began. */
   air: number
   airAlong: number
+  /**
+   * A wheel hop, seconds: how long the vehicle takes to fall its own ride height under the
+   * world's gravity. No wheel down for longer than this and the body, not the suspension, has
+   * left the ground.
+   */
+  hop: number
   /** The furthest its body strayed from the line, metres. */
   off: number
   /** Where it was at the end, and why the drive ended if it did not reach the line's end. */
@@ -96,9 +113,11 @@ export function driveLine(data: TerrainData, ground: HeightSampler, line: readon
   const bearing = (a: Point, b: Point) => Math.atan2(b.x - a.x, b.z - a.z)
   const turn = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)))
 
-  const out: Drive = { reached: false, flipped: false, along: 0, length, seconds: 0, air: 0, airAlong: 0, off: 0, x: first.x, z: first.z, why: '' }
+  const hop = Math.sqrt(2 * Math.max(0.05, v.restHeight()) / Math.max(0.1, gravity))
+  const out: Drive = { reached: false, flipped: false, along: 0, length, seconds: 0, air: 0, airAlong: 0, hop, off: 0, x: first.x, z: first.z, why: '' }
   const limit = Math.round((3 * length / pace + 10) * 50)
-  let index = 0, airSteps = 0, airFrom = 0, markAlong = 0, markStep = 0
+  const slowest = Math.min(pace, walkingPace())
+  let index = 0, airSteps = 0, airFrom = 0, markAlong = 0, markStep = 0, push = 0
   for (let step = 0; step < limit; step++) {
     const p = v.body.translation(), q = v.body.rotation(), vel = v.body.linvel()
     // The nearest point of the line, looking only a little ahead of the last one (so the next leg
@@ -128,8 +147,11 @@ export function driveLine(data: TerrainData, ground: HeightSampler, line: readon
     // Slower into a bend: by how far the line turns over the next stretch.
     const here = pointAt(out.along, index), soon = pointAt(out.along + 4, index)
     const far = pointAt(out.along + look + 12, index), farther = pointAt(out.along + look + 16, index)
-    const hold = pace * Math.max(0.35, 1 - turn(bearing(here, soon), bearing(far, farther)) / 1.5)
-    input.state.y = Math.max(0, Math.min(1, (hold - speed) / Math.max(1, hold * 0.5)))
+    const hold = Math.max(slowest, pace * Math.max(0.35, 1 - turn(bearing(here, soon), bearing(far, farther)) / 1.5))
+    // The pace holder: the shortfall, plus a share that rises while it is short and falls while it is over.
+    const short = hold - speed
+    push = Math.max(0, Math.min(1, push + short * PUSH_RATE / 50))
+    input.state.y = Math.max(0, Math.min(1, short / Math.max(1, hold * 0.5) + push))
     input.state.brakes = speed > hold * 1.3 + 0.5
     input.state.x = Math.max(-1, Math.min(1, -err * 2.5))
     h.step(v)
