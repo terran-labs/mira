@@ -145,7 +145,7 @@ async function film({ scene, cam, orbit, start, fps, seconds, epoch, hour, sink,
   const V = g.camera.position.constructor
   g.captureHidesMarkers = false
   s.params.set('camera.mode', cam === 'ride' ? 1 : 0)
-  s.params.set('gear.gatewayGun', scene.gear === 'portal')
+  s.params.set('gear.portalGun', scene.gear === 'portal')
   net.gear.select(scene.gear)
   await s.capture.begin({ epochMs: epoch, seed: 'mira-825' })
   s.params.set('sun.timeOfDay', hour)

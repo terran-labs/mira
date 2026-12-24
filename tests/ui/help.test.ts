@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { gearHelp, gearTouchHelp, offeredGearHelp, inlineParts, quickHelp, touchHelp, vehicleHelp } from '../../src/ui/VehicleHelp'
 import { params } from '../../shared/params'
+import { setCreatorSession } from '../../src/vehicles/available'
 import { sanitizeVehicleChoice } from '../../src/ui/VehicleChoice'
 
 afterEach(() => { vi.unstubAllGlobals() })
@@ -48,12 +49,17 @@ describe('vehicle controls', () => {
     expect(quickHelp('cyber').join(' ')).not.toContain('boost')
   })
 
-  it('teaches portal controls only to a player whose gear has them (#1038)', () => {
+  it('teaches portal controls only to a player whose gear has them (#1075)', () => {
     const teaches = (lines: readonly string[]) => offeredGearHelp(lines).some(line => line.startsWith('Portals:'))
-    expect([teaches(gearHelp), teaches(gearTouchHelp)]).toEqual([false, false])
-    expect(offeredGearHelp(gearHelp)).toHaveLength(gearHelp.length - 1)
-    params.set('gear.gatewayGun', true)
-    try { expect([teaches(gearHelp), teaches(gearTouchHelp)]).toEqual([true, true]) } finally { params.set('gear.gatewayGun', false) }
+    setCreatorSession(false)
+    try {
+      expect([teaches(gearHelp), teaches(gearTouchHelp)]).toEqual([false, false])
+      expect(offeredGearHelp(gearHelp)).toHaveLength(gearHelp.length - 1)
+      setCreatorSession(true)
+      expect([teaches(gearHelp), teaches(gearTouchHelp)]).toEqual([true, true])
+      params.set('gear.portalGun', false)
+      expect([teaches(gearHelp), teaches(gearTouchHelp)]).toEqual([false, false])
+    } finally { params.set('gear.portalGun', true); setCreatorSession(null) }
   })
 
   it('includes Portal controls in desktop and touch gear help without false inline keycaps', () => {

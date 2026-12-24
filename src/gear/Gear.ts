@@ -5,8 +5,8 @@
  * Keys 1 to 9 pick directly (no key cycles: the owner's call, 17 November 2026); a gamepad's
  * D-pad left and right step back and forward. Only gear
  * the host allows is on the rack, so with the Grapple off the rack holds just Plasma Tag and
- * nothing changes for anyone. The portal pair also needs the player's own setting, off by
- * default (`gear.gatewayGun`, #1038); no key, button or step reaches it otherwise. The HUD chip and touch button belong to the UX lane: they read
+ * nothing changes for anyone. The portal gun is on the rack only for a player who is offered it
+ * (portal/access.ts, #1075); no key, button or step reaches it otherwise. The HUD chip and touch button belong to the UX lane: they read
  * `current`, `label` and `list()` and call `select` or `next`.
  *
  * Key hints and touch buttons read `controls()` (see GearControls) and never reach into the
@@ -25,7 +25,8 @@ import { bungeeAllowed } from './bungee/params'
 import { yoinkAllowed } from './yoink/params'
 import { bigRedAllowed } from './bigRedParams'
 import { pesterAllowed } from './pester/params'
-import { gatewayGunOffered, portalAllowed } from './portal/params'
+import { onPortalGunOffered, portalGunOffered } from './portal/access'
+import { portalAllowed } from './portal/params'
 import { displayUnits, distanceText } from '../ui/units'
 import { lasersAllowed } from './params'
 
@@ -98,8 +99,8 @@ export interface GearSystems {
 const NO_ACTIONS: readonly GearAction[] = Object.freeze([])
 
 const ORDER: GearId[] = ['beam', 'red', 'pester', 'bungee', 'yoink', 'portal']
-/** The room allows portals and this player has asked for the tool that opens them (#1038). */
-const portalOffered = { get value() { return portalAllowed.value && gatewayGunOffered.value } }
+/** The room allows portals and this player is offered the tool that opens them (#1075). */
+const portalOffered = { get value() { return portalGunOffered() } }
 const ALLOWED_PARAMS = [lasersAllowed, bigRedAllowed, pesterAllowed, bungeeAllowed, yoinkAllowed, portalOffered] as const
 const ALLOWED: Record<GearId, { value: boolean }> = { beam: lasersAllowed, bungee: bungeeAllowed, yoink: yoinkAllowed, red: bigRedAllowed, pester: pesterAllowed, portal: portalOffered }
 const DIGIT_RE = /^Digit([1-9])$/
@@ -119,6 +120,7 @@ export class GearRack implements System {
   private readonly target: Window
   private readonly onKeyDown: (e: KeyboardEvent) => void
   private readonly unparam: () => void
+  private readonly unoffered: () => void
   private disposed = false
 
   constructor(private readonly game: Game, target: Window = window) {
@@ -141,9 +143,9 @@ export class GearRack implements System {
         id === lasersAllowed.def.id || id === bigRedAllowed.def.id
         || id === pesterAllowed.def.id || id === bungeeAllowed.def.id
         || id === yoinkAllowed.def.id || id === portalAllowed.def.id
-        || id === gatewayGunOffered.def.id
       ) this.notifyIfChanged()
     })
+    this.unoffered = onPortalGunOffered(() => this.notifyIfChanged())
   }
 
   private listMask = -1
@@ -368,6 +370,7 @@ export class GearRack implements System {
     this.disposed = true
     this.target.removeEventListener?.('keydown', this.onKeyDown)
     this.unparam()
+    this.unoffered()
     this.listeners.clear()
     this.systems = null
     this.actions = {}

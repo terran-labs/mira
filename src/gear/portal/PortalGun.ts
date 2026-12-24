@@ -26,7 +26,8 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/ac
 import { aimFrom } from '../aim'
 import { SparkBatch, type SparkSpec } from '../impact/SparkBatch'
 import { warmGear } from '../warm'
-import { gatewayGunOffered, portalAllowed, portalRange, portalReach } from './params'
+import { portalGunInGear } from './access'
+import { portalAllowed, portalRange, portalReach } from './params'
 import {
   PORTAL_GROUND_NORMAL_Y,
   PORTAL_MIN_SEPARATION,
@@ -197,7 +198,7 @@ export class PortalGun implements System {
       if (id === portalAllowed.def.id && !portalAllowed.value) this.clearAll()
       // Putting the tool away closes this player's own pair for everyone: they would have no way
       // left to close it (#1038). Other players' pairs stay.
-      if (id === gatewayGunOffered.def.id && !gatewayGunOffered.value) this.clearOwn()
+      if (id === portalGunInGear.def.id && !portalGunInGear.value) this.clearOwn()
     })
 
     const unsubClear = game.input?.onClear?.(() => { this.fireWas = false })

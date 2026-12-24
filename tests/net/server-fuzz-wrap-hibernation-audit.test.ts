@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import { Room, type Peer } from '../../server/room'
@@ -77,8 +78,10 @@ describe('server hostile WebSocket frame fuzzing & bounds', () => {
 
   it('drops non-finite JSON 1e309 ping timestamps and collinear portal frames while accepting valid ones', () => {
     let clock = 200_000
-    const room = new Room('fuzz-ping-portal', { now: () => clock })
-    const a = join(room, 'Alice')
+    // A key made here for this run: Alice may place portals.
+    const key = randomBytes(24).toString('base64url')
+    const room = new Room('fuzz-ping-portal', { now: () => clock, creatorKeySha256: createHash('sha256').update(key).digest('hex') })
+    const a = join(room, 'Alice', { creator: key })
     const b = join(room, 'Bob')
     a.peer.texts.length = 0
     b.peer.texts.length = 0

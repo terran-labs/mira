@@ -2417,7 +2417,8 @@ export class Room {
     if (Math.abs(n[0] * up[0] + n[1] * up[1] + n[2] * up[2]) > 0.99) return
     const p: [number, number, number] = [raw.p[0], raw.p[1], raw.p[2]]
     const now = this.now()
-    if (now - player.lastPortalAt < 150 || !this.portalInReach(player, p, now)) {
+    // Not open to every player yet (#1075), and answered like one placed out of reach.
+    if (player.info.role !== 'creator' || now - player.lastPortalAt < 150 || !this.portalInReach(player, p, now)) {
       // The owner's client opened it as it was placed. Tell it, or it stays open for them alone.
       const held = player.portals[raw.slot]
       this.sendTo(peer, { type: 'portal-refused', slot: raw.slot, p, held: held && { p: held.p, n: held.n, up: held.up } })

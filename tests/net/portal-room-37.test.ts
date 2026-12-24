@@ -6,6 +6,7 @@
  *  - Late joiners receive active portals on `welcome`.
  *  - Disconnect, `portal.allowed = false`, and terrain seed changes auto-clear portals cleanly.
  */
+import { createHash, randomBytes } from 'node:crypto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import { PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
@@ -29,10 +30,14 @@ let clock = 0
 let room: Room
 
 /** Join, and be somewhere: a portal is taken only within its owner's reach (portal-reach-1038.test.ts). */
+/** A key made here for this run, and the hash a room is set up with: these players may place portals. */
+const KEY = randomBytes(24).toString('base64url')
+const HASH = createHash('sha256').update(KEY).digest('hex')
+
 function join(name: string): { peer: FakePeer; id: number } {
   const peer = new FakePeer()
   room.connect(peer)
-  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, largeWelcome: true, name, params: {} }))
+  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, largeWelcome: true, name, params: {}, creator: KEY }))
   room.receive(peer, encodeState({ id: 0, t: clock / 1000, p: [0, 5, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input: emptyInputLike() }))
   return { peer, id: peer.last('welcome')!.id }
 }
@@ -41,7 +46,7 @@ const send = (peer: Peer, msg: object) => room.receive(peer, JSON.stringify(msg)
 
 beforeEach(() => {
   clock = 200_000
-  room = new Room('portal-test', { now: () => clock })
+  room = new Room('portal-test', { now: () => clock, creatorKeySha256: HASH })
 })
 
 describe('shared-room Portal Gun server validation & sync (#37)', () => {

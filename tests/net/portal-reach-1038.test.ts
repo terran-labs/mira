@@ -5,6 +5,7 @@
  * owner is fast, or stands beside the world's edge; and a refused portal left open on its owner's
  * screen alone, carrying them where nobody else sees a way.
  */
+import { createHash, randomBytes } from 'node:crypto'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { Room, type Peer } from '../../server/room'
@@ -38,13 +39,17 @@ const TOP_SPEED = 100
 /** Milliseconds between states at the slowest rate a client sends them. */
 const SLOWEST_SEND_MS = 200
 
+/** A key made here for this run, and the hash a room is set up with: these players may place portals. */
+const KEY = randomBytes(24).toString('base64url')
+const HASH = createHash('sha256').update(KEY).digest('hex')
+
 let clock = 0
 let room: Room
 
-function join(name: string): { peer: FakePeer; id: number } {
+function join(name: string, offered = true): { peer: FakePeer; id: number } {
   const peer = new FakePeer()
   room.connect(peer)
-  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, largeWelcome: true, name, params: {} }))
+  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, largeWelcome: true, name, params: {}, ...(offered ? { creator: KEY } : {}) }))
   return { peer, id: peer.all('welcome')[0].id }
 }
 const at = (peer: Peer, p: Vec, v: Vec = [0, 0, 0]) =>
@@ -54,10 +59,23 @@ const place = (peer: Peer, slot: 0 | 1, p: Vec) =>
 
 beforeEach(() => {
   clock = 200_000
-  room = new Room('portal-reach', { now: () => clock })
+  room = new Room('portal-reach', { now: () => clock, creatorKeySha256: HASH })
 })
 
 describe('where the room lets a portal be placed', () => {
+  it('takes none from a player the portal gun is not open to yet, and tells them, so no portal stands on their screen alone (#1075)', () => {
+    const a = join('Alice', false), b = join('Bob')
+    at(a.peer, [0, 5, 0])
+    place(a.peer, 0, [0, 5 + PORTAL_GROUND_LIFT, -20])
+    expect(b.peer.all('portal')).toEqual([])
+    expect(a.peer.all('portal-refused')).toHaveLength(1)
+    expect(join('Cara').peer.all('welcome')[0].portals ?? []).toEqual([])
+    // The same placement from a player it is open to is taken.
+    at(b.peer, [0, 5, 0])
+    place(b.peer, 0, [0, 5 + PORTAL_GROUND_LIFT, -20])
+    expect(a.peer.all('portal')).toHaveLength(1)
+  })
+
   it('takes one at full reach from a player at top speed whose last state is as old as it gets', () => {
     const a = join('Alice'), b = join('Bob')
     at(a.peer, [0, 5, 0], [0, 0, -TOP_SPEED])

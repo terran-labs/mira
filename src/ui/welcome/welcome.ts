@@ -4,8 +4,7 @@ import { NEWSLETTER_URL } from '../newsletter'
 import { ACCORDION_ARROW } from '../accordionArrow'
 import { frozenResourceURL } from '../../core/frozenResources'
 import { GEAR_DESCRIPTIONS, GEAR_LABELS } from '../../gear/Gear'
-import { gatewayGunOffered } from '../../gear/portal/params'
-import { params } from '../../../shared/params'
+import { onPortalGunOffered, portalGunOffered } from '../../gear/portal/access'
 import { VEHICLE_GLYPHS } from '../VehicleChoice'
 import { WELCOME_SHOTS } from './shots.generated'
 import { ringHtml, wireRing, type RingShot } from './ring'
@@ -215,14 +214,15 @@ export function mountWelcome(body: HTMLElement, options: WelcomeOptions = {}): W
     requestAnimationFrame(openAnchor)
   }
   window.addEventListener('hashchange', () => { if (body.getClientRects().length) reveal() }, { signal: options.signal })
-  // The portal pair is in the guide only while the player's own setting has it in the rack (#1038).
+  // The portal gun is in the guide only while it is on this player's rack (#1075).
   const syncGear = () => {
-    body.querySelector<HTMLElement>('[data-gear="portal"]')!.style.display = gatewayGunOffered.value ? '' : 'none'
-    body.querySelector('[data-gear-count]')!.textContent = gatewayGunOffered.value ? 'Six' : 'Five'
+    const offered = portalGunOffered()
+    body.querySelector<HTMLElement>('[data-gear="portal"]')!.style.display = offered ? '' : 'none'
+    body.querySelector('[data-gear-count]')!.textContent = offered ? 'Six' : 'Five'
   }
   syncGear()
-  const unparam = params.onChange(id => { if (id === gatewayGunOffered.def.id) syncGear() })
-  options.signal?.addEventListener('abort', unparam, { once: true })
+  const unoffered = onPortalGunOffered(syncGear)
+  options.signal?.addEventListener('abort', unoffered, { once: true })
   const ring = wireRing(body.querySelector<HTMLElement>('.welcome-ring')!, RING_SHOTS, options.signal)
   return { opened: () => { loadShots(body); ring.measure(); reveal() } }
 }

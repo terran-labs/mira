@@ -170,7 +170,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'world.crabGlow': 'How brightly the beach crabs glow after dark: their eyes and a seam round the shell. 0 turns their light off.',
   'world.crabCatchlight': 'A small bright highlight in each beach crab eye, as a wet eye catches the light, so they look alive by day. 0 leaves the eyes plain dark glass.',
   'portal.allowed': 'Allows players in this world to open a linked pair of amber and cyan portals on terrain or cliffs and drive or fly straight through.',
-  'gear.gatewayGun': 'Adds portals to your gear, so you can open a linked pair of your own. Turning this off closes the pair you have open. You can still drive through any pair another player opens.',
+  'gear.portalGun': 'Keeps the portal gun in your gear, so you can open a linked pair of your own. Turning this off closes the pair you have open. You can still drive through any pair another player opens.',
   'portal.range': 'Maximum distance in metres at which a portal can be placed onto terrain or rock surfaces.',
   'world.crabBurrowMark': 'How dark the mark is that a beach crab leaves in the sand when it burrows. 0 leaves no mark.',
   'terrain.alpineValleyPilot': 'Opens the treeless Alpine foothill-to-summit valley, mica-lit granite faces, and raised bedrock lookout turnout on Alpine seed 373048.',

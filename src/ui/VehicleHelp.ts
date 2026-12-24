@@ -1,6 +1,6 @@
 import type { VehicleKind } from '../vehicles'
 import { hoverStrafeThrust } from '../../shared/previewParams'
-import { gatewayGunOffered } from '../gear/portal/params'
+import { portalGunOffered } from '../gear/portal/access'
 import { keycap, shortcut } from './keycap'
 
 function hoverDriveHelp(): string {
@@ -63,9 +63,10 @@ export const gearTouchHelp = [
   'Portals: tap PORTAL A / PORTAL B to place linked amber and cyan doorways, and tap Close pair to clear them.',
   'Pinch with two fingers on the right to bring the camera in or out.',
 ]
-/** The gear lines for the gear this player has: portals only with their own setting on (#1038). */
+/** The gear lines for the gear this player has: portals only while the portal gun is on their rack (#1075). */
 export function offeredGearHelp(lines: readonly string[]): string[] {
-  return lines.filter(line => gatewayGunOffered.value || !line.startsWith('Portals:'))
+  const offered = portalGunOffered()
+  return lines.filter(line => offered || !line.startsWith('Portals:'))
 }
 /** Chat, on a keyboard: the left column's Chat row opens the same. */
 export const chatHelp = 'Y: Chat · Enter: send · Esc: close'

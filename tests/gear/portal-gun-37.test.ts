@@ -16,11 +16,13 @@ import { initPhysics, RAPIER } from '../../src/core/physics'
 import { onRescue } from '../../src/core/rescueLog'
 import { params } from '../../shared/params'
 import { GEAR_LABELS, GearRack } from '../../src/gear/Gear'
-import { gatewayGunOffered, portalAllowed, portalRange } from '../../src/gear/portal/params'
+import { portalGunInGear } from '../../src/gear/portal/access'
+import { portalAllowed, portalRange } from '../../src/gear/portal/params'
+import { setCreatorSession } from '../../src/vehicles/available'
 import { PORTAL_GROUND_LIFT, computePortalPlacement } from '../../src/gear/portal/portalMath'
 import { buildPortalGeometry, createPortalMaterial } from '../../src/gear/portal/portalMesh'
 import { PortalGun, type PortalVehicle } from '../../src/gear/portal/PortalGun'
-import { persistGatewayGun } from '../../src/gear/portal/preference'
+import { persistPortalGun } from '../../src/gear/portal/preference'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import type { Terrain } from '../../src/world/Terrain'
 import { GROUP_ALL, GROUP_TERRAIN, groups } from '../../src/core/physics'
@@ -81,7 +83,8 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
   afterEach(() => {
     params.set(portalAllowed.def.id, savedAllowed)
     params.set(portalRange.def.id, savedRange)
-    params.set(gatewayGunOffered.def.id, false)
+    params.set(portalGunInGear.def.id, true)
+    setCreatorSession(null)
   })
 
   it('carries a real Buggy through a short (<25 m) pair exactly, puts it back when it backs out and leaves it alone when parked, with zero reportRescue(underground), tileshift and pause-freeze safety', async () => {
@@ -261,7 +264,7 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
     const fakeGame = { input: { state: { fire: false }, external: { fire: false }, suspended: false } } as unknown as Game
     const fakeWindow = { addEventListener() {}, removeEventListener() {} } as unknown as Window
     const rack = new GearRack(fakeGame, fakeWindow)
-    params.set(gatewayGunOffered.def.id, true)
+    setCreatorSession(true)
     expect(rack.list()).toContain('portal')
     rack.select('portal')
     expect(rack.current).toBe('portal')
@@ -314,9 +317,10 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
     expect(rack.current).not.toBe('portal')
   })
 
-  it('is off by default for this player only: no rack place, digit, step or key, while another player\'s pair still carries them (#1038)', async () => {
+  it('is on the rack only for a player who is offered it, by default for them, while any standing pair still carries everyone (#1075)', async () => {
     await initPhysics()
-    expect(gatewayGunOffered.def).toMatchObject({ scope: 'client', default: false })
+    expect(portalGunInGear.def).toMatchObject({ scope: 'client', default: true })
+    expect('betaDefault' in portalGunInGear.def).toBe(false)
     const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
     const winEvents = new EventTarget()
     vi.stubGlobal('window', winEvents)
@@ -336,6 +340,9 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
     })
     const press = (code: string) => winEvents.dispatchEvent(Object.assign(new Event('keydown'), { code, repeat: false }))
     try {
+      // Not offered: no rack place, digit, step or key reaches it, and its setting is hidden.
+      setCreatorSession(false)
+      expect(portalGunInGear.def.hidden).toBe(true)
       expect(rack.list()).toEqual(['beam', 'red', 'pester', 'bungee', 'yoink'])
       for (let i = 0; i < 6; i++) { rack.next(); expect(rack.current).not.toBe('portal') }
       press('Digit5')
@@ -357,11 +364,16 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
       gun.postPhysics(1 / 60)
       expect(transits).toBe(1)
 
-      // Putting the tool away closes this player's own pair, for the room too, and nobody else's.
-      params.set(gatewayGunOffered.def.id, true)
+      // Offered: on the rack with no setting to find. Putting the tool away closes this player's
+      // own pair, for the room too, and nobody else's.
+      setCreatorSession(true)
+      expect(portalGunInGear.def.hidden).toBe(false)
       expect(rack.list()).toContain('portal')
+      rack.select('portal')
+      expect(rack.current).toBe('portal')
       expect(gun.placeLocalPose(0, { p: [80, 2.6, 0], n: [0, 0, 1], up: [0, 1, 0] })).toBe(true)
-      params.set(gatewayGunOffered.def.id, false)
+      params.set(portalGunInGear.def.id, false)
+      expect(rack.list()).not.toContain('portal')
       expect(rack.current).toBe('beam')
       expect(gun.getPair(1)).toEqual({ a: null, b: null })
       expect(gun.activeCount).toBe(2)
@@ -376,17 +388,17 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
     const kept = new Map<string, string>()
     vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v) } })
     try {
-      let stop = persistGatewayGun()
-      expect(gatewayGunOffered.value).toBe(false)
-      params.set(gatewayGunOffered.def.id, true)
+      let stop = persistPortalGun()
+      expect(portalGunInGear.value).toBe(true)
+      params.set(portalGunInGear.def.id, false)
       stop()
-      params.set(gatewayGunOffered.def.id, false)
-      stop = persistGatewayGun()
-      expect(gatewayGunOffered.value).toBe(true)
+      params.set(portalGunInGear.def.id, true)
+      stop = persistPortalGun()
+      expect(portalGunInGear.value).toBe(false)
       stop()
       vi.stubGlobal('localStorage', { getItem() { throw new Error('blocked') }, setItem() { throw new Error('blocked') } })
-      stop = persistGatewayGun()
-      expect(() => params.set(gatewayGunOffered.def.id, false)).not.toThrow()
+      stop = persistPortalGun()
+      expect(() => params.set(portalGunInGear.def.id, true)).not.toThrow()
       stop()
     } finally { vi.unstubAllGlobals() }
   })
@@ -569,7 +581,7 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
       carryPose: vi.fn(),
     }
 
-    params.set(gatewayGunOffered.def.id, true)
+    setCreatorSession(true)
     const rack = new GearRack(game, winEvents as unknown as Window)
     rack.select('portal')
     const gun = new PortalGun(game, {
