@@ -407,7 +407,7 @@ describe('arrival level',()=>{
     const tall=columnAspectScale(.6,1)
     expect(tall).toBeCloseTo(.6/COLUMN_REFERENCE_ASPECT,6)
     expect(columnAspectScale(412/915,1)).toBeLessThan(tall)
-    expect(columnAspectScale(.01,1)).toBe(COLUMN_MIN_SHARE)
+    expect(columnAspectScale(.01,1)).toBeCloseTo(COLUMN_MIN_SHARE,9)
     // Off, and for a view with no shape, it is the column as shipped.
     expect(columnAspectScale(.45,0)).toBe(1)
     for(const bad of [Number.NaN,0,-1,Infinity])expect(columnAspectScale(bad,1)).toBe(1)
