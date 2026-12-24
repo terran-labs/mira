@@ -343,17 +343,27 @@ let leadWalls: readonly WallTile[] = []
 /** The ice walls at the leads' edges, in tiles (seaLeads.ts leadWallTiles): none without leads. */
 export function seaLeadWalls(): readonly WallTile[] { return leadsPresent ? leadWalls : [] }
 
+/** Set on a mesh of the submerged shelf, so the lead edge's material draws it as the shelf and not as a wall. */
+export const LEAD_SHELF_MESH = 'leadShelf'
+
 /**
- * The lead wall's material (#892): blue ice in the face, deepening under the sea, paling to a snow
- * lip at the top. One material for every wall tile, built with the sea's covered preparation.
+ * The ice at a lead's edge (#892): the wall and, beneath the water, the shelf that slopes away from it.
+ *  - wall: blue ice in the face, deepening under the sea, paling to a snow lip at the top;
+ *  - shelf: rotten ice, pale blue-green near the surface, going dark as it drops away.
+ * One material for both, so a phone compiles one shader for them (#1019). The shelf used to wear the ice sheet's
+ * whole look under a mask, which cost it two seconds. Built with the sea's covered preparation.
  */
-export function createLeadWallMaterial(): THREE.MeshStandardNodeMaterial {
+export function createLeadEdgeMaterial(): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.3, metalness: 0, side: THREE.DoubleSide })
-  material.name = 'sea-lead-wall'
+  material.name = 'sea-lead-edge'
+  const shelf = uniform(0).onObjectUpdate(({ object }) => object?.userData[LEAD_SHELF_MESH] ? 1 : 0)
   const h = positionWorld.y.sub(leadSea)
   const face = mix(color(0x1f5c86), color(SEA_ICE.scour), smoothstep(-0.6, 0.05, h))
-  material.colorNode = mix(face, color(SEA_ICE.floe).mul(1.08), smoothstep(0.12, 0.24, h))
-  material.roughnessNode = mix(float(0.18), float(0.6), smoothstep(0.12, 0.24, h))
+  const snow = smoothstep(0.12, 0.24, h)
+  const wall = mix(face, color(SEA_ICE.floe).mul(1.08), snow)
+  const sunk = mix(vec3(0.5, 0.72, 0.78), vec3(0.06, 0.16, 0.22), smoothstep(0, 2.6, h.negate()))
+  material.colorNode = mix(wall, sunk, shelf)
+  material.roughnessNode = mix(mix(float(0.18), float(0.6), snow), float(0.3), shelf)
   return material
 }
 let currentPlan: LeadPlan | null = null
@@ -412,6 +422,8 @@ fn seaIceBlendF16(floeMixIn: f32, scourIn: f32, ridgeIn: f32, cracksIn: f32, gra
 export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boolean } = {}): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.4, metalness: 0 })
   material.name = 'sea-ice'
+  // The sheet floats on the sea and river ice lies above it: no light through water ever falls on either.
+  material.userData.neverSubmerged = true
   const cut = options.leads !== false
   material.customProgramCacheKey = () => cut ? 'sea-ice' : 'sea-ice-whole'
   // Uniform-branch clipmap vs plain mesh geometry so the sea-ice horizon apron and clipmap rings
@@ -573,9 +585,9 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
   // Open leads (#892). The signed distance to a lead's outer edge, metres (+ on the ice), from the
   // same capsules the collider and the water use. Where it is negative the sheet has a real hole:
   // the ice is not drawn and the real sea surface (a second, masked sea draw, volcanics.ts) shows
-  // there, with the shelf beneath it as its own mesh of this material below the sea level (the
-  // collider's ramp, seaLeads.ts shelfGeometry). On the ice: a thin dark wet line at the edge and a
-  // few metres of brash and snow along the lip, broken up by the ice's own grain.
+  // there, with the shelf and the wall as meshes of their own (createLeadEdgeMaterial). On the ice:
+  // a thin dark wet line at the edge and a few metres of brash and snow along the lip, broken up by
+  // the ice's own grain.
   if (!cut) {
     // Whole ice (a floe): no hole, no rim, no shelf; the ice's own look only.
     material.colorNode = iceColour
@@ -584,20 +596,14 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
     return material
   }
   const sdRaw = leadEdge(positionWorld.xz).toVar()
-  const shelf = positionWorld.y.lessThan(leadSea.sub(0.05))
-  material.maskNode = sdRaw.greaterThanEqual(0).or(shelf)
+  material.maskNode = sdRaw.greaterThanEqual(0)
   const sd = sdRaw.add(grain.mul(18)).max(0).toVar()
   const wetLine = float(1).sub(smoothstep(0.1, 0.9, sd))
   const lip = smoothstep(0.4, 1.4, sd).mul(float(1).sub(smoothstep(2.5, 6, sd)))
-  const onIce = mix(mix(iceColour, vec3(...SHORE_SNOW).mul(1.04), lip.mul(0.75)), vec3(0.3, 0.38, 0.44), wetLine.mul(0.8))
-  // The submerged shelf: rotten ice, pale blue-green near the surface, going dark as it drops away.
-  const drop = leadSea.sub(positionWorld.y).max(0).toVar()
-  const sunkCol = mix(vec3(0.5, 0.72, 0.78), vec3(0.06, 0.16, 0.22), smoothstep(0, 2.6, drop))
-  const under = select(shelf, float(1), float(0)).toVar()
-  material.colorNode = mix(onIce, sunkCol, under)
-  // Polished blue ice is smooth and catches the sun; ridges and cracks are rough; wet shelf ice is smooth.
-  material.roughnessNode = mix(mix(iceRough, float(0.62), lip.mul(0.6)), float(0.3), under)
-  // Sea ice glows pale where the sun skims it (issue 430); the sunk shelf hardly. Nothing with terrain.subsurfaceLook off.
-  useSubsurfaceLighting(material, float(ICE_SHARE).mul(float(1).sub(under.mul(0.8))), SNOW_TINT, true)
+  material.colorNode = mix(mix(iceColour, vec3(...SHORE_SNOW).mul(1.04), lip.mul(0.75)), vec3(0.3, 0.38, 0.44), wetLine.mul(0.8))
+  // Polished blue ice is smooth and catches the sun; ridges and cracks are rough.
+  material.roughnessNode = mix(iceRough, float(0.62), lip.mul(0.6))
+  // Sea ice glows pale where the sun skims it (issue 430). Nothing with terrain.subsurfaceLook off.
+  useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true)
   return material
 }

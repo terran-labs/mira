@@ -591,7 +591,10 @@ export class Underwater {
       // onto upward-facing beds with subtle warm-gold and aqua dispersion.
       const below = causticLevel.sub(p.y).toVar()
       const lit = vec3(output.rgb).toVar()
-      const receivesBedLight = !waterSurfaceMaterials.has(mat)
+      // A material that says it never lies under the water (sea ice) carries no caustics and no water column
+      // over it: both are nothing there, and a phone would still spend its loading time compiling them (#1019).
+      const neverSubmerged = mat.userData.neverSubmerged === true
+      const receivesBedLight = !neverSubmerged && !waterSurfaceMaterials.has(mat)
         && !mat.isSpriteNodeMaterial && !mat.isMeshBasicNodeMaterial && !mat.isPointsNodeMaterial
         && mat.blending !== T.AdditiveBlending
       if (includeWater && receivesBedLight) {
@@ -673,7 +676,7 @@ export class Underwater {
       // Guard column absorption so dry-land pixels above sea level skip inverseSqrt() and vec3 exp().
       // Reuse positionView distSq (identical to world-space camera-to-pixel distance squared).
       const seen = vec3(lit).toVar()
-      if (includeWater) If(waterSceneCopy.lessThan(0.5).and(below.greaterThan(0.001)).and(here.lessThan(0.999)).and(outsideCockpit(p, float(0)).greaterThan(0.5)), () => {
+      if (includeWater && !neverSubmerged) If(waterSceneCopy.lessThan(0.5).and(below.greaterThan(0.001)).and(here.lessThan(0.999)).and(outsideCockpit(p, float(0)).greaterThan(0.5)), () => {
         const absSightY = p.y.sub(cameraPosition.y).abs().mul(inverseSqrt(max(distSq, 1e-10)))
         const column = below.mul(float(1.9).sub(absSightY.mul(0.6)))
         const absorb = exp(column.mul(columnAbsorbRate))

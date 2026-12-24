@@ -35,9 +35,9 @@ import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurfa
 import { setWaterSplitBed } from '../water/sideOfSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
-import { createLeadWallMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadOpen, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, SEA_ICE_FRICTION } from './seaIce'
+import { LEAD_SHELF_MESH, createLeadEdgeMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadOpen, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, SEA_ICE_FRICTION } from './seaIce'
 import { openWaterInSight, WALL_LIP_MAX, WALL_RANGE, wallTileImage, type ShelfTile, type WallTile } from './seaLeads'
-import { bakeIceShore, iceShoreAttribute } from './iceShore'
+import { bakeIceShore } from './iceShore'
 import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine, tuckStreamIce } from './alpineIce'
 import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -436,7 +436,8 @@ interface PendingWaterRiver {
 /** Keep frozen reaches on the same surveyed mesh and collider. Only
  * river ice needs the bank fade, never the ocean or still lake material. */
 function frozenRiverMaterial(): THREE.MeshStandardNodeMaterial {
-  const ice = createSeaIceMaterial()
+  // No lead opens in a river, so its ice carries none of the code that cuts them.
+  const ice = createSeaIceMaterial({ leads: false })
   ice.customProgramCacheKey = () => 'frozen-river'
   ice.transparent = true
   ice.depthWrite = false
@@ -574,14 +575,14 @@ export class Volcanics implements System {
   /**
    * Open leads in a frozen sea (#892): the real sea surface, drawn only inside the leads (a second
    * clipmap on its own water material, masked by the same lead edges the ice is cut by), and the
-   * submerged shelf as a mesh of the ice material. Neither exists on a world without leads.
+   * submerged shelf and the walls as meshes of the lead edge's material. Neither exists on a world without leads.
    */
   private leadWater?: ReturnType<typeof createWaterSurface>
   private leadClip: Clipmap | null = null
   private leadShelf: { mesh: THREE.Mesh; tile: ShelfTile }[] = []
   /** The ice walls at the leads' edges, one mesh per tile, and their shared material (#892). */
   private leadWalls: { mesh: THREE.Mesh; tile: WallTile; radius: number }[] = []
-  private leadWallMaterial: THREE.MeshStandardNodeMaterial | null = null
+  private leadEdgeMaterial: THREE.MeshStandardNodeMaterial | null = null
   private readonly wallImage = { ox: 0, oz: 0 }
   private leadRev = -1
   /** Lake, pools and rivers, with their canonical centres, culling bounds, and whether their uvs are world metres. */
@@ -1550,6 +1551,7 @@ export class Volcanics implements System {
     markStaticCurveTree(this.leadClip.group)
     this.group.add(this.leadClip.group)
     this.placedSeaLevel = NaN // place both clipmaps on the next frame
+    const edge = this.leadEdgeMaterial ??= createLeadEdgeMaterial()
     const shelf = seaLeadShelf()
     if (shelf) {
       // One set of points for every tile, with normals from the whole surface so no joint shows.
@@ -1557,16 +1559,16 @@ export class Volcanics implements System {
       whole.setAttribute('position', new THREE.BufferAttribute(shelf.positions, 3))
       whole.setIndex(new THREE.BufferAttribute(shelf.indices, 1))
       whole.computeVertexNormals()
-      const shore = iceShoreAttribute(shelf.positions.length / 3), top = currentSeaLeads()?.sea ?? seaLevel()
+      const top = currentSeaLeads()?.sea ?? seaLevel()
       for (const tile of shelf.tiles) {
         const g = new THREE.BufferGeometry()
         g.setAttribute('position', whole.getAttribute('position'))
         g.setAttribute('normal', whole.getAttribute('normal'))
-        g.setAttribute('iceShore', shore)
         g.setIndex(new THREE.BufferAttribute(shelf.indices.slice(tile.start, tile.start + tile.count), 1))
         g.boundingSphere = new THREE.Sphere(new THREE.Vector3(tile.cx, (top + tile.bottom) / 2, tile.cz), Math.hypot(tile.radius, (top - tile.bottom) / 2))
-        const mesh = new THREE.Mesh(g, this.seaIce)
+        const mesh = new THREE.Mesh(g, edge)
         mesh.name = 'Sea lead shelf'
+        mesh.userData[LEAD_SHELF_MESH] = true
         mesh.receiveShadow = true
         mesh.visible = false
         markStaticCurveTree(mesh)
@@ -1576,14 +1578,13 @@ export class Volcanics implements System {
     }
     const walls = seaLeadWalls()
     if (walls.length) {
-      this.leadWallMaterial ??= createLeadWallMaterial()
       for (const t of walls) {
         const g = new THREE.BufferGeometry()
         g.setAttribute('position', new THREE.BufferAttribute(t.positions, 3))
         g.setAttribute('normal', new THREE.BufferAttribute(t.normals, 3))
         g.setIndex(new THREE.BufferAttribute(t.indices, 1))
         g.computeBoundingSphere()
-        const mesh = new THREE.Mesh(g, this.leadWallMaterial)
+        const mesh = new THREE.Mesh(g, edge)
         mesh.name = 'Sea lead wall'
         mesh.receiveShadow = true
         mesh.visible = false
@@ -1947,7 +1948,7 @@ export class Volcanics implements System {
     this.calmLake?.material.dispose()
     this.riverIce.dispose()
     this.seaIce.dispose()
-    this.leadWallMaterial?.dispose()
+    this.leadEdgeMaterial?.dispose()
     this.seaIceClip.dispose()
     this.leadWater?.material.dispose()
   }
