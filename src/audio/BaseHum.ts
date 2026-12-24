@@ -9,7 +9,7 @@
  *
  * Graph, built once when the audio unlocks and driven only by AudioParam targets afterwards:
  *
- *   2 saws a third of a hertz apart + a quiet fifth -> lowpass -> ring (peaking) -> body -+
+ *   2 saws a ninth of a hertz apart + a quiet fifth -> lowpass -> ring (peaking) -> body -+
  *   noise loop -> bandpass (ventilation) -> vent ----------------------------------------+-> pan -> output
  *   slow sine -> depth -> body.gain  (the machinery never sits perfectly still)
  *
@@ -23,11 +23,20 @@ import { baseHumVolume } from './params'
 
 /** The drone's pitch (Hz): A1, with most of what a phone plays coming from its saw overtones. */
 const DRONE_HZ = 55
-/** Level of the drone on the world bus inside a base at volume 1. */
-const BASE = 0.05
+/**
+ * Level of the drone on the world bus inside a base at volume 1. Tuned by ear on 23 December
+ * 2026 over a minute standing under a dome: the first version (0.05, half as loud again under
+ * a dome, a sharp resonance and an 8% slow swell) read as a second motor revving every few
+ * seconds. This one is about 6 dB quieter indoors and holds steady, like a fan.
+ */
+const BASE = 0.043
+/** How much louder the drone is under a dome. */
+const DOME_LIFT = 0.12
 /** Level of the ventilation against the drone, in the open and under a dome. */
-const VENT_OPEN = 0.16
-const VENT_DOME = 0.5
+const VENT_OPEN = 0.25
+const VENT_DOME = 0.47
+/** The slow swell's depth, as a share of the drone. */
+const WOBBLE = 0.018
 
 export interface BaseHumMix {
   /** The drone's gain. */
@@ -55,10 +64,10 @@ export function baseHumMix(
   if (!enabled || !(near > 0) || !(volume > 0)) { out.gain = 0; out.cutoff = 180; out.vent = 0; out.ring = 0; out.pan = 0; return out }
   // Loudness opens faster than distance closes: faint for most of the approach, present at the gate.
   const open = near * near
-  out.gain = BASE * volume * open * (1 + 0.5 * dome)
-  out.cutoff = 180 + 260 * near + 520 * dome
+  out.gain = BASE * volume * open * (1 + DOME_LIFT * dome)
+  out.cutoff = 180 + 300 * near + 185 * dome
   out.vent = out.gain * (VENT_OPEN + (VENT_DOME - VENT_OPEN) * dome)
-  out.ring = 9 * dome
+  out.ring = 2.2 * dome
   const dx = s.x - lx, dz = s.z - lz, d = Math.sqrt(dx * dx + dz * dz)
   const side = d > 1e-3 ? (dx * right.x + dz * right.z) / d : 0
   out.pan = Number.isFinite(side) ? Math.max(-0.5, Math.min(0.5, 0.5 * side * (1 - near))) : 0
@@ -92,19 +101,20 @@ export class BaseHumVoice {
       o.connect(g).connect(to); this.sources.push(o)
     }
     this.filter = own(context.createBiquadFilter()); this.filter.type = 'lowpass'; this.filter.Q.value = 0.7; this.filter.frequency.value = 180
-    this.ring = own(context.createBiquadFilter()); this.ring.type = 'peaking'; this.ring.frequency.value = DRONE_HZ * 4; this.ring.Q.value = 5; this.ring.gain.value = 0
+    this.ring = own(context.createBiquadFilter()); this.ring.type = 'peaking'; this.ring.frequency.value = DRONE_HZ * 4; this.ring.Q.value = 2; this.ring.gain.value = 0
     this.body = own(context.createGain()); this.body.gain.value = 0
     this.vent = own(context.createGain()); this.vent.gain.value = 0
     this.pan = own(context.createStereoPanner())
-    osc('sawtooth', DRONE_HZ - 0.17, 0.42, this.filter)
-    osc('sawtooth', DRONE_HZ + 0.17, 0.42, this.filter)
-    osc('sine', DRONE_HZ * 3, 0.1, this.filter)
+    // One saw carries the drone; a much quieter one a ninth of a hertz off keeps it from sitting dead still.
+    osc('sawtooth', DRONE_HZ, 0.49, this.filter)
+    osc('sawtooth', DRONE_HZ + 0.11, 0.055, this.filter)
+    osc('sine', DRONE_HZ * 3, 0.048, this.filter)
     const wobble = own(context.createGain()); wobble.gain.value = 0
     this.wobble = wobble
     const slow = own(context.createOscillator()); slow.type = 'sine'; slow.frequency.value = 0.23
     slow.connect(wobble).connect(this.body.gain); this.sources.push(slow)
     const air = own(context.createBufferSource()); air.buffer = noise; air.loop = true
-    const band = own(context.createBiquadFilter()); band.type = 'bandpass'; band.frequency.value = 640; band.Q.value = 0.9
+    const band = own(context.createBiquadFilter()); band.type = 'bandpass'; band.frequency.value = 710; band.Q.value = 0.85
     air.connect(band).connect(this.vent); this.sources.push(air)
     this.filter.connect(this.ring).connect(this.body).connect(this.pan)
     this.vent.connect(this.pan)
@@ -132,7 +142,7 @@ export class BaseHumVoice {
     const mix = baseHumMix(s, position.x, position.z, this.right, enabled, level, this.last)
     if (mix.gain !== this.lastGain) {
       this.body.gain.setTargetAtTime(mix.gain, now, 0.35)
-      this.wobble.gain.setTargetAtTime(mix.gain * 0.08, now, 0.35)
+      this.wobble.gain.setTargetAtTime(mix.gain * WOBBLE, now, 0.35)
       this.lastGain = mix.gain
     }
     if (mix.vent !== this.lastVent) { this.vent.gain.setTargetAtTime(mix.vent, now, 0.35); this.lastVent = mix.vent }
