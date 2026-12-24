@@ -4,6 +4,8 @@ import { params } from '../../shared/params'
 import { applyPlanet } from '../../src/world/planets'
 import { ArchipelagoFerns, buildFernGeometry, FERN_LOD, fernSites } from '../../src/world/terrain/ArchipelagoFerns'
 import { generateTerrain } from '../../src/world/terrain/generate'
+import { CROWN_RADIUS } from '../../src/world/terrain/cascadeFronds'
+import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
@@ -97,7 +99,11 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
 
       const sites = fernSites(ground).flat()
       expect(sites.length, `seed ${seed} fern count`).toBeGreaterThan(0)
-      for (const p of sites) {
+      // A new clump must never grow through a fern on the neighbouring shelf.
+      for (const [i, p] of sites.entries()) {
+        for (const q of sites.slice(0, i)) {
+          expect(Math.hypot(p.x - q.x, p.z - q.z)).toBeGreaterThanOrEqual(CROWN_RADIUS * (p.scale + q.scale))
+        }
         expect(p.y).toBeGreaterThan(lavaSurfaceAt(data.lava, p.x, p.z, 0))
         expect(distanceToPolyline(river.points, false, p.x, p.z)).toBeGreaterThanOrEqual(river.width * 0.5 + 2.1)
       }
@@ -110,6 +116,10 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     expect(middle.index!.count).toBeLessThan(near.index!.count)
     expect(far.index!.count).toBeLessThan(middle.index!.count)
     for (const geo of [near, middle, far]) {
+      const pos = geo.getAttribute('position')
+      let reach = 0
+      for (let i = 0; i < pos.count; i++) reach = Math.max(reach, Math.hypot(pos.getX(i), pos.getY(i), pos.getZ(i)))
+      expect(reach, 'the planted space must contain the whole fern even when it leans').toBeLessThanOrEqual(CROWN_RADIUS)
       expect(Object.keys(geo.attributes).length + 2).toBeLessThanOrEqual(8)
       expect(Array.from(geo.getAttribute('position').array).every(Number.isFinite)).toBe(true)
       expect(Array.from(geo.getAttribute('normal').array).every(Number.isFinite)).toBe(true)
@@ -183,13 +193,14 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera()
 
+    const look = createTerrainMaterial()
     const fallMat = createFallMaterial()
     const fallGeo = new THREE.PlaneGeometry(4, 8)
     const fallMesh = new THREE.Mesh(fallGeo, fallMat)
 
     for (const [profile, profileNum] of [['desktop', 2], ['mobile', 1]] as const) {
       params.set(qualityProfile.def.id, profileNum)
-      const ferns = new ArchipelagoFerns(scene, ground, camera)
+      const ferns = new ArchipelagoFerns(scene, ground, camera, undefined, look)
       const fernMesh = [...ferns.precompileMeshes()][0]
       expect(fernMesh).toBeDefined()
 
@@ -207,5 +218,6 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     }
     fallGeo.dispose()
     fallMat.dispose()
+    look.dispose()
   })
 })

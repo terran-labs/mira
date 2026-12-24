@@ -621,7 +621,7 @@ export class ProceduralTerrain implements Terrain {
       () => game.renderer?.domElement?.height ?? 900, () => this.terrainWorker()), 'Far terrain')
     // Sky access in every cavern (#715): built with the world, under the entry cover.
     this.buildSkyAccess()
-    this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera, game.world), 'Cascade ferns')
+    this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera, game.world, this.look), 'Cascade ferns')
     this.tropicFlora = game.add(new TropicFlora(game.scene, this.sampler, game.camera, () => game.renderer, game.world), 'Tropic flora')
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,

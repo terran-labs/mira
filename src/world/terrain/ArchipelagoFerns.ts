@@ -1,9 +1,9 @@
 import * as THREE from 'three/webgpu'
-import { attribute } from 'three/tsl'
+import { attribute, diffuseColor, float, Fn, If, mix, modelPosition, positionGeometry, positionLocal, smoothstep, vec4 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
-import { nearestImage } from '../../../shared/wrap'
+import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { lodDitherKeep } from '../lod/lodFadeNode'
 import { LodSlots, lodWholeShape } from '../lod/lodInstances'
@@ -11,15 +11,17 @@ import { lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '..
 import { freezeMatrix } from '../staticMatrix'
 import { ARCHIPELAGO_LOOK } from './archipelagoCascades'
 import { composeTiltedMatrix } from './astraFloraPhysics'
-import { buildFernGeometry, FERN_LEVELS } from './cascadeFronds'
+import { bankProbes, buildFernGeometry, CROWN_RADIUS, FERN_LEVELS } from './cascadeFronds'
 import { nearEnclosurePlan } from './caves/enclosurePlan'
+import { forestOccupancy } from './forest'
 import { lavaSurfaceAt } from './lava'
+import type { TerrainMaterial } from './material'
 import { rng, subSeed } from './noise'
 import { PlantShadowReach, PlantShadows, plantShadowMask } from './plantShadows'
 import { distanceToPolyline } from './raster'
 import type { HeightSampler } from './sampler'
 import { sampleGrid } from './surface'
-import { useAdaptiveRoughEnvironment } from './vegBlend'
+import { blendU, rootMixNode, useAdaptiveRoughEnvironment, usePlantLighting } from './vegBlend'
 import type { RAPIER } from '../../core/physics'
 import { scenerySpringPhysics } from '../../../shared/previewParams'
 import { SpringFlora } from './springFlora'
@@ -43,6 +45,31 @@ export function fernColor(p: FernSite) {
   return new THREE.Color(.078 + .036 * warmth, .226 + .05 * warmth, .081 - .024 * warmth)
 }
 
+/** Read the bank only at the foot. Three applies the vertex and plant colours first,
+ * then the same soil and roughness as the grass take over at the root. */
+function fernSurface(material: THREE.MeshStandardNodeMaterial, look?: TerrainMaterial) {
+  const length = positionGeometry.length()
+  usePlantLighting(material, smoothstep(.2, 1.1, length).toVarying())
+  if (!look) return
+  const soil = Fn(() => {
+    const sample = vec4(0, 0, 0, .9).toVar()
+    If(length.lessThan(.42), () => {
+      const surface = look.groundSurface(positionLocal.add(modelPosition), float(1), float(0),
+        { alpine: false, snow: false, lava: false })
+      sample.assign(vec4(surface.col, surface.roughness))
+    })
+    return sample
+  })().toVarying()
+  const own = rootMixNode(smoothstep(.055, .29, length.toVarying()))
+  const blade = mix(float(1), own, blendU.x)
+  const tint = material.setupDiffuseColor
+  material.setupDiffuseColor = function (builder) {
+    tint.call(this, builder)
+    diffuseColor.rgb.assign(mix(soil.rgb, diffuseColor.rgb, blade))
+  }
+  material.roughnessNode = mix(soil.w, float(material.roughness), blade)
+}
+
 /**
  * Compute deterministic giant fern grove stands flanking Archipelago cascade shelf banks.
  * Keeps every fern dry above shelf/river water, clear of roads and drivable corridors, and
@@ -54,6 +81,9 @@ export function fernSites(ground: HeightSampler): FernSite[][] {
   const river = data.lava.rivers.find(r => r.cascade)
   if (!river) return []
   const next = rng(subSeed(data.seed, 572))
+  const trees = forestOccupancy(data)
+  const planted: FernSite[] = []
+  const up = new THREE.Vector3(0, 1, 0), normal = new THREE.Vector3(), probe = new THREE.Vector3()
   const channelClear = river.width * 0.5 + 2.2
   return data.lava.pools.filter(p => p.cascadeShelf).map(pool => {
     const near = [...river.points].sort((a, b) => Math.hypot(a.x - pool.x, a.z - pool.z) - Math.hypot(b.x - pool.x, b.z - pool.z))[0]
@@ -61,7 +91,7 @@ export function fernSites(ground: HeightSampler): FernSite[][] {
     const a = river.points[Math.max(0, i - 1)], b = river.points[Math.min(river.points.length - 1, i + 1)]
     const angle = Math.atan2(b.z - a.z, b.x - a.x)
     const sites: FernSite[] = []
-    for (let n = 0; n < 56 && sites.length < 14; n++) {
+    for (let n = 0; n < 168 && sites.length < 14; n++) {
       const side = n % 2 ? -1 : 1
       const az = angle + side * (Math.PI / 2 + (next() - 0.5) * 1.35)
       const radius = pool.radius * (0.96 + next() * 0.58)
@@ -70,13 +100,28 @@ export function fernSites(ground: HeightSampler): FernSite[][] {
       const water = lavaSurfaceAt(data.lava, x, z, 0)
       if (y < Math.max(pool.surface + 0.22, water + 0.22) || y > pool.surface + 6.5) continue
       if (distanceToPolyline(river.points, false, x, z) < channelClear) continue
-      if (sampleGrid(data, data.roadDist, x, z) < 18 || sites.some(q => Math.hypot(q.x - x, q.z - z) < 3.4)) continue
+      if (sampleGrid(data, data.roadDist, x, z) < 18 || trees.overlaps(x, z, CROWN_RADIUS * scale)) continue
+      // A pool can share a bank with the next one. Reserve the whole arch across both pools.
+      if (planted.some(q => Math.hypot(wrapDelta(q.x, x, data.size), wrapDelta(q.z, z, data.size)) <
+        CROWN_RADIUS * (scale + q.scale))) continue
       // Never in a cave's mouth or lane (#705), nor under a spring hood's vault (#724).
       if (nearEnclosurePlan(data, x, z, 6, y)) continue
       const yaw = next() * Math.PI * 2
       const height = scale * (.93 + .07 * Math.cos(yaw * 3 + scale))
-      const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(Math.cos(yaw), 0, Math.sin(yaw)), .08)
-      sites.push({ x, y, z, scale, yaw, height, tilt })
+      // Lean away from the stone rim. The ground normal points out of the bank.
+      // Even on level soil each plant has its own tilt, height and bearing.
+      ground.normalAt(x, z, normal)
+      normal.set(normal.x * .63 + .065 * Math.sin(yaw), 0, normal.z * .63 + .065 * Math.cos(yaw))
+      normal.clampLength(0, .16).add(up).normalize()
+      const tilt = new THREE.Quaternion().setFromUnitVectors(up, normal)
+      const site = { x, y, z, scale, yaw, height, tilt }
+      const pose = fernPose(site)
+      if (bankProbes.some(tip => {
+        probe.copy(tip).applyMatrix4(pose)
+        return probe.y < ground.heightAt(probe.x, probe.z) + .08
+      })) continue
+      sites.push(site)
+      planted.push(site)
     }
     return sites
   }).filter(sites => sites.length > 0)
@@ -121,7 +166,7 @@ export class ArchipelagoFerns implements System {
   private partList: PartingPlant[] = []
   private readonly stopParting = addPartingPlants(() => this.partList)
 
-  constructor(private readonly scene: THREE.Scene, private readonly ground: HeightSampler, private readonly camera: THREE.Camera, private readonly world?: RAPIER.World) {
+  constructor(private readonly scene: THREE.Scene, private readonly ground: HeightSampler, private readonly camera: THREE.Camera, private readonly world?: RAPIER.World, private readonly look?: TerrainMaterial) {
     this.group.name = 'archipelago-ferns'
     freezeMatrix(this.group)
     scene.add(this.group)
@@ -168,6 +213,7 @@ export class ArchipelagoFerns implements System {
       this.material.name = 'archipelago-ferns'
       if (mobile) this.material.userData.leanFog = 'fx'
       useAdaptiveRoughEnvironment(this.material, 0.78)
+      fernSurface(this.material, this.look)
       // Fronds are laid down under a hull, as grass is, instead of standing in its bodywork (issue 710).
       this.material.positionNode = landPartingPosition('press')
       Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })

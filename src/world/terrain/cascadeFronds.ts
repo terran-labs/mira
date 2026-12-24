@@ -21,6 +21,30 @@ function crown() {
 }
 const fronds = crown()
 
+function axis(f: typeof fronds[number], t: number) {
+  const a = f.angle + f.sweep * t
+  if (f.turns) {
+    // Turn the last half of the stalk in a tightening spiral with an upright tangent.
+    const rise = Math.min(1, t * 2), w = Math.max(0, t * 2 - 1)
+    const angle = Math.PI * 2 * f.turns * w, radius = .157 - .119 * w
+    const r = (f.turns < 1 ? .36 : .16) * rise * (2 - rise) + .157 - radius * Math.cos(angle)
+    const y = (f.height - (f.turns < 1 ? .145 : .29)) * rise + radius * Math.sin(angle)
+    return new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r)
+  }
+  const r = f.reach * t * (.72 + .28 * t)
+  const y = f.height * Math.sin(t * f.arc) - .065 * Math.max(0, (t - .84) / .16) ** 2
+  return new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r)
+}
+
+/** A ball around the planted foot contains every frond even after the crown leans.
+ * The five hanging tips and the blades beside them are the parts nearest the bank. */
+export const CROWN_RADIUS = 2.4
+export const bankProbes = fronds.filter(f => !f.young).flatMap(f => {
+  const blade = axis(f, .86)
+  const side = new THREE.Vector3(-Math.sin(f.angle), 0, Math.cos(f.angle))
+  return [axis(f, 1), axis(f, .96), blade.clone().addScaledVector(side, .28), blade.addScaledVector(side, -.28)]
+})
+
 /** All levels share the stem curve, leaflet positions and tips. Each blade is a strip
  * sewn across the vein. The close mesh spends its extra vertices along the two edges. */
 export function buildFernGeometry(detail: FernLevel | boolean): THREE.BufferGeometry {
@@ -34,20 +58,7 @@ export function buildFernGeometry(detail: FernLevel | boolean): THREE.BufferGeom
   }
   for (const f of fronds) {
     const steps = f.turns ? (level === 'near' ? 16 : 10) : level === 'near' ? f.pairs : level === 'middle' ? 8 : 5
-    function spine(t: number) {
-      const a = f.angle + f.sweep * t
-      if (f.turns) {
-        // Turn the last half of the stalk in a tightening spiral with an upright tangent.
-        const rise = Math.min(1, t * 2), w = Math.max(0, t * 2 - 1)
-        const angle = Math.PI * 2 * f.turns * w, radius = .157 - .119 * w
-        const r = (f.turns < 1 ? .36 : .16) * rise * (2 - rise) + .157 - radius * Math.cos(angle)
-        const y = (f.height - (f.turns < 1 ? .145 : .29)) * rise + radius * Math.sin(angle)
-        return new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r)
-      }
-      const r = f.reach * t * (.72 + .28 * t)
-      const y = f.height * Math.sin(t * f.arc) - .065 * Math.max(0, (t - .84) / .16) ** 2
-      return new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r)
-    }
+    const spine = (t: number) => axis(f, t)
     function frame(t: number) {
       const along = spine(t + .001).sub(spine(t - .001)).normalize()
       const a = f.angle + f.sweep * t
