@@ -378,6 +378,12 @@ Owner's decision, 4 December 2026: an object has a number of discrete levels of 
 the game switches between them per object by proximity and graphics level. Do not make one
 mesh and thin it by graphics level. Other vehicles use the detail distance in section 3.
 
+**Creatures (owner approved, 24 December 2026, `#1065`; not yet enforced by a test).** An ordinary
+creature has at most 12,000 triangles near on desktop and 5,000 near on a phone, 3,000 in the middle
+version and 1,300 far. Some animals in the game are over this today and come inside it when each is
+rebuilt. A creature the owner names as a hero may have up to 35,000 near, inside a scene budget
+(`#1012`).
+
 **Terrain rings.** In the beta clipmap, High-res distance controls the half-width of the
 central grid around the camera. Its displayed reach is the ring radius times the selected
 finest cell spacing. The grid snaps to the terrain physics lattice and blends into the next
@@ -515,6 +521,16 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   and arrival effects. Later poses submit only the vehicles on that target. Pinning the
   level still permits this post change. Manual level changes use the settings veil
   (`src/core/Game.ts`, issue #408, 7 December 2026).
+- **An instanced mesh with more than 8 vertex buffers is drawn once under the cover, an empty
+  one too.** three (0.187.0, `Instance.js`, `canReferenceInstanceData`) shares one shader graph
+  between instanced meshes only while the geometry's attributes and the instance matrix fit in
+  8 vertex buffers. Past that it builds a graph for each mesh, for the picture and for each sun
+  cascade. The Alpine cliff shell has 9 with the instance matrix, so each of its four distance
+  batches has graphs of its own, and a batch with no instance is not drawn. Every such batch is
+  listed for the covered draw and given one piece when empty (`prepareCoveredDraw` in
+  `src/world/terrain/TerrainOutcroppings.ts`; held by `tests/world/outcrop-covered-1045.test.ts`).
+  Source: the production probe of v26.12.2400 on WebGPU, which saw the farthest batch build three
+  graphs at the vehicle switch (`#1045`, 24 December 2026).
 - Covered entry allows 15 seconds without progress. It prepares nearby player and bot
   vehicles and their equipment first, followed by the current world and its arrival effects.
   Distant vehicle models and alternate quality settings follow. The budget after nearby
@@ -522,6 +538,11 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   The game checks the deadline when the driver returns. WebGL finishes the RTT, TAAU
   resolve, GTAO, SSS and SSGI links before a target change can delete their programs
   (`src/core/Game.ts`, `src/core/coveredPipelines.ts`).
+- **An entry in the dark prepares shadows too (24 December 2026, `#1046`).** The game draws no sun
+  shadow maps while the sun is down (`#808`). Every draw made only to prepare shaders (the covered
+  entry, a quality change behind its veil, a climb) draws them anyway at zero strength, so no
+  caster's shadow shader is left to build in play when the light returns (`Game.preparingDraws`,
+  `src/world/Environment.ts`, held by `tests/sky/night-lighting-pacing-808.test.ts`).
 - **Planet selection (owner, 6 December 2026, issue #406).** The galaxy camera has the
   screen through its flight to the selected planet. Keep the game canvas hidden and its
   loop throttled during that flight. Apply the destination world, join its room and warm its
@@ -536,8 +557,14 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   rule", #1025).** The build carries five GLB files, 476.1 KiB in all. None is in the startup files.
   A new one needs the owner's approval naming it. The game requests the shared Omega file and one body
   when it builds an Omega (`src/vehicles/omega/stockBase.ts`). Entry preparation covers the standard
-  body. The Behemoth and Leviathan bodies are fetched and mounted the first time one appears in play,
-  outside that preparation, and what the mount costs is unmeasured (#1025).
+  body and the body of every truck already in the room, waiting up to 8 seconds
+  (`src/vehicles/unseenBody.ts`). A Behemoth or Leviathan first met later is fetched in play, and its
+  body mounts only while the truck cannot be seen (`Vehicle.whenUnseen`,
+  `tests/vehicles2/unseen-body-mount-1025.test.ts`): the player keeps the truck they have until the new
+  one is whole, and another player's truck is out of the scene until its body is ready.
+  Measured on a Pixel 11 Pro in Chrome, Alpine, Medium with Auto, 24 December 2026: around the player's
+  own first switch the longest frame was 50 to 63 ms, against 39 to 49 ms when the body mounted in view,
+  and no shader or pipeline was built (`b35fa2175` against `f68fc3fda`, results on #1025).
 
   | File, before its content hash | Size | Source |
   |---|---:|---|

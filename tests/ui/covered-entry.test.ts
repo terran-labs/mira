@@ -349,6 +349,26 @@ it('opens play after preparation stalls and prevents a late system from drawing'
   expect(startupReportLines().join('\n')).toMatch(/Entry warm-up timed out/)
 })
 
+// Environment draws the sun's shadow maps in the dark for exactly these draws (night-lighting-pacing-808.test.ts).
+it.each(['finishes', 'stalls'] as const)('says every covered draw only prepares, and stops saying so when the entry %s (#1046)', async (end) => {
+  const preparing: boolean[] = []
+  const { shell, render, entering } = entry([{
+    prepareWorldDraw: () => { preparing.push(!!shell.game.preparingDraws) },
+    warmCovered(warm: CoveredWarm) {
+      warm.draw()
+      return end === 'stalls' ? new Promise<void>(() => {}) : Promise.resolve()
+    },
+  }], async () => {})
+  expect(!!shell.game.preparingDraws).toBe(false)
+  await vi.advanceTimersByTimeAsync(16_000)
+  await entering
+  expect(render).toHaveBeenCalled()
+  expect(preparing.length).toBeGreaterThan(0)
+  expect(preparing).not.toContain(false)
+  expect(!!shell.game.preparingDraws).toBe(false)
+  if (end === 'stalls') expect(startupReportLines().join('\n')).toMatch(/Entry warm-up timed out/)
+})
+
 it('draws distant waterfall mist through the main camera chain before a pinned entry can time out', async () => {
   let mist: WaterfallMist
   const { shell, entering } = entry([{
