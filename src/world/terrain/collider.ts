@@ -12,6 +12,7 @@
  * game moves it back into the tile; the margin is the same surface `heightAt` reports there.
  */
 import { longFrames } from '../../core/longFrames'
+import { markGround } from '../../core/restoredOverlap'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { realHoleState } from './caves/realHoles'
 import type { TerrainData } from './generate'
@@ -260,7 +261,7 @@ function createChunkCollider(
     .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
     .setFriction(1)
     .setTranslation(tx, 0, tz)
-  return world.createCollider(desc)
+  return markGround(world.createCollider(desc))
 }
 
 function tileKey(tileX: number, tileZ: number): number {
