@@ -27,9 +27,10 @@ with accept counts as 30 minutes older than it is, so it goes ahead without ever
 longer than that. A job's issue is the number in its name, or in its branch. A cost run keeps its place in
 that order like any other job. When its turn comes the worker starts nothing else, lets what is running finish,
 runs it alone and then goes on with the queue. It is cut off and put back when release work arrives. Its result
-ends with the load before and after, and says UNMEASURED when either was above the number of cores. When its turn
-comes, our jobs have finished and the box is still that busy with other people's work, it stands aside for ten
-minutes and the queue runs on, because the number would not be a measurement.
+ends with the load before and after, and says UNMEASURED when either was above the number of cores. It takes its
+turn only while the one-minute load is at or below the number of cores. Otherwise it stands aside, the line moves
+on, and it is tried again each time a later job ends. After an hour of standing aside it ends with the UNMEASURED
+line, so that whoever waits for it is woken and can decide.
 How many run at once is worked out before each start from what other people are using: see room().
 One file per job moves through ~/mira-queue/waiting, running and done. The result of job X is
 ~/mira-queue/results/X.txt (the last lines) and X.tgz (everything it kept, for one transfer to the host)."""
@@ -53,7 +54,8 @@ BESIDE_FILM = 2  # captures beside a film
 KEEP_FREE = 4  # idle cores we leave alone
 RUNS_PAST_HELD = 2  # so many at once may pass a bigger job that waits for room, or they would keep it waiting
 KEEP_FREE_RUN = 1  # beside a `run`: typechecks and named tests are small and somebody waits for each
-ASIDE_S = float(os.environ.get('NEXUS_ASIDE_S', 600))  # how long a cost run stands aside from a box too busy to measure on
+ASIDE_RETRY_S = float(os.environ.get('NEXUS_ASIDE_RETRY_S', 60))  # a cost run that stood aside is tried again this often, as well as whenever a job ends
+ASIDE_LIMIT_S = float(os.environ.get('NEXUS_ASIDE_LIMIT_S', 3600))  # after standing aside this long it ends as UNMEASURED, so its owner is woken
 HEAD_START_S = 1800  # how much later than another job an accepted one may come and still go first
 # Longer than the scripts' own limits, which stop the work itself; this one also covers a wait for a slot.
 LIMIT_S = {'suite': 2 * 3600, 'capture': 2 * 3600, 'film': 3 * 3600, 'cost': 3 * 3600, 'rest': 2 * 3600, 'run': 2 * 3600}
@@ -183,15 +185,18 @@ def show():
     for j in jobs(RUNNING):
         print(f"running  {j['id']}  {j.get('name', '')}  {(time.time() - j['started']) / 60:.0f} min" if 'started' in j else f"running  {j['id']}")
     for i, j in enumerate(order, 1):
-        print(f"waiting  {j['id']}  {i}. {rank(j, accept)[1]}{', alone' if j['type'] == 'cost' else ''}{', aside until ' + time.strftime('%H:%M', time.localtime(j['aside'])) if j.get('aside', 0) > time.time() else ''}  {j.get('name', '') or j.get('branch') or ''}")
+        print(f"waiting  {j['id']}  {i}. {rank(j, accept)[1]}{', alone' if j['type'] == 'cost' else ''}{', aside since ' + time.strftime('%H:%M', time.localtime(j['aside_since'])) if j.get('aside_since') else ''}  {j.get('name', '') or j.get('branch') or ''}")
     left = {k: sum(j['type'] == k for j in order) for k in MOST}
     minutes = max([left[k] * MINUTES[k] / MOST[k] for k in ('suite', 'capture', 'film', 'run', 'rest')]) + left['cost'] * MINUTES['cost'] if order else 0
     print(f"{len(order)} waiting ({', '.join(f'{n} {k}' for k, n in left.items() if n)}), about {minutes:.0f} minutes if other people leave us the room")
 
 
 def load_now():
-    """The one-minute load. NEXUS_LOAD_FOR_TEST stands in for it in the queue's own tests."""
-    return float(os.environ.get('NEXUS_LOAD_FOR_TEST') or os.getloadavg()[0])
+    """The one-minute load. In the queue's own tests NEXUS_LOAD_FOR_TEST stands in for it: a number, or a file that holds one."""
+    given = os.environ.get('NEXUS_LOAD_FOR_TEST')
+    if not given:
+        return os.getloadavg()[0]
+    return float(Path(given).read_text() if os.path.isfile(given) else given)
 
 
 def load_note(job, text):
@@ -320,6 +325,7 @@ def work(hours, memory):
     lock.flush()
     drain = ROOT / f'drain-{os.getpid()}'
     stopping, lost, looked = [], {}, 0
+    aside, ended = {}, 0  # cost runs that stood aside, and how many of our jobs have ended
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda sig, _f: stopping.append(sig))
     until, live, box = time.time() + hours * 3600, {}, Box()
@@ -339,6 +345,7 @@ def work(hours, memory):
                     job['load_after'] = load_now()  # within two seconds of its end
                 finish(job, log, 'time limit' if late else child.returncode)
                 del live[jid]
+                ended += 1
         ending = time.time() > until or drain.exists()
         if ending and lock:
             lock.close()  # the next worker may start while this one finishes its jobs
@@ -378,24 +385,36 @@ def work(hours, memory):
                     # involved, so it holds other work back for its own length and no longer. nexus-alone.py then closes
                     # the lanes, and a suite that had started but not yet taken its slot would be shut out until the
                     # measurement ends, which is why nothing of ours may be running when it starts.
-                    if job.get('aside', 0) > time.time():
-                        continue  # it stood aside from a busy box; the queue runs meanwhile
+                    jid = job['id']
+                    if jid in aside and aside[jid][0] == ended and time.time() < aside[jid][1]:
+                        continue  # it stood aside, and no job of ours has ended since
                     if ahead:
+                        continue
+                    # A frame cost taken above the core count is not a measurement, so it does not take the box for
+                    # one: twelve minutes of a thirty deep line for a line that says UNMEASURED. It is asked here, at
+                    # its turn, before the queue is held for it, and again at the moment it would start.
+                    load = load_now()
+                    if load > os.cpu_count():
+                        since = job.setdefault('aside_since', time.time())
+                        try:
+                            if time.time() - since > ASIDE_LIMIT_S:
+                                os.rename(WAITING / f'{jid}.json', RUNNING / f'{jid}.json')
+                                job['unmeasured'] = True
+                                finish(job, None, 'unmeasured', f'NEXUS COST LOAD it stood aside for {ASIDE_LIMIT_S / 60:.0f} minutes and the load stayed above the {os.cpu_count()} cores (now {load:.0f}): UNMEASURED')
+                                continue
+                            if (WAITING / f'{jid}.json').exists():
+                                put(WAITING / f'{jid}.json', job)
+                        except FileNotFoundError:
+                            continue  # dropped a moment ago
+                        if jid not in aside:
+                            print(f"[queue {time.strftime('%H:%M:%S')}] {jid} stands aside: load {load:.0f} on {os.cpu_count()} cores, so it would not be a measurement", flush=True)
+                        # Tried again when a job this worker started ends, and every ASIDE_RETRY_S besides, which covers
+                        # an empty line and jobs that another worker is finishing.
+                        aside[jid] = (ended, time.time() + ASIDE_RETRY_S)
                         continue
                     if kinds:
                         break
-                    # Our jobs have finished. If the box is still too busy, the result would only say UNMEASURED after
-                    # holding the queue for its whole length, so it waits its ten minutes beside the queue instead of
-                    # in front of it. Both must hold: the one-minute load still carries the jobs of ours that have
-                    # just ended, and the idle cores say whether anybody is using the box now.
-                    load = load_now()
-                    if load > os.cpu_count() and box.idle < KEEP_FREE:
-                        job['aside'] = time.time() + ASIDE_S
-                        if (WAITING / f"{job['id']}.json").exists():
-                            put(WAITING / f"{job['id']}.json", job)
-                        print(f"[queue {time.strftime('%H:%M:%S')}] {job['id']} stands aside until {time.strftime('%H:%M:%S', time.localtime(job['aside']))}: "
-                              f"load {load:.0f} on {os.cpu_count()} cores with {box.idle:.0f} idle, so it would not be a measurement", flush=True)
-                        continue
+                    aside.pop(jid, None)
                 else:
                     fits = room(kind, kinds, fresh, box, memory)
                     if fits == 'full' and rank(job, accept)[0][0] == 0 and kinds.count(kind) < MOST[kind]:
@@ -411,6 +430,7 @@ def work(hours, memory):
                     os.rename(WAITING / f"{job['id']}.json", RUNNING / f"{job['id']}.json")
                 except FileNotFoundError:
                     continue  # dropped a moment ago
+                job.pop('aside_since', None)
                 job.update(started=time.time(), worker=os.getpid())
                 put(RUNNING / f"{job['id']}.json", job)
                 log = RESULTS / f"{job['id']}.log"

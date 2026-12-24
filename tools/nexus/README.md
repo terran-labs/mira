@@ -50,6 +50,13 @@ A cost run's result ends with the one-minute load before and after it:
 It says UNMEASURED when either load was above the number of cores, or when the run never had the
 machine to itself. An unmeasured cost run is not evidence of anything: run it again.
 
+A cost run takes its turn only while the one-minute load is at or below the number of cores.
+Above it, the run stands aside and the line moves on; `list` shows `aside since HH:MM`. It is
+tried again each time a later job ends. After an hour of standing aside it ends with the
+UNMEASURED line and `rc=unmeasured`, so whoever waits for it is woken and can decide. The
+reason: on 24 December 2026 a cost run held 29 waiting jobs for twelve minutes at a load of 59
+on 32 cores, for a number that could only be reported as unmeasured.
+
 `quiet off` still works and removes a window left by an older version. `quiet HH:MM HH:MM` is
 refused.
 
@@ -59,7 +66,7 @@ Change it here, in `tools/nexus/`, never on Nexus alone. The tests run the queue
 home folder with stand-in scripts and touch nothing real. On Nexus, from a checkout of the commit:
 
     bash tools/nexus/tests/turn.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends TURN TEST PASS 9/9
-    bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 5/5
+    bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 7/7
     bash tools/nexus/tests/all.sh   "$PWD/tools/nexus/nexus-queue.py"   # prints no Error or Traceback line
 
 Then ship the commit to Nexus (`nexus-ship.sh` on the host, `nexus-fetch.sh` there) and install it:
@@ -67,4 +74,12 @@ Then ship the commit to Nexus (`nexus-ship.sh` on the host, `nexus-fetch.sh` the
     bash ~/mira-runner/install-runner.sh <commit>
 
 A running worker keeps the code it started with: `drain`, then start a new `work`.
-`heavy.py` here is the Nexus variant of the trunk's `tools/heavy.py`, which runs the release Mac.
+
+## Two heavy.py files, on purpose
+
+`tools/nexus/heavy.py` and the trunk's `tools/heavy.py` share a history and must not be merged into
+one by accident. The trunk's file runs the release Mac: it is 746 lines and carries what that
+machine needs and Nexus does not, such as the release hold and the idle-job report added for
+#918. The file here is the 514 line copy installed on Nexus on 23 December 2026, where slots come
+from `nexus-lanes.sh` and `nexus-alone.py` holds them for a cost run. 254 lines differ between
+them. Change the Nexus file only for Nexus, and test it there.

@@ -17,7 +17,7 @@ echo "== the order"
 J run-old run 50 y; J cost-calm cost 40 1.0; J run-a run 30 y; J run-b run 20 y; J suite-c suite 10 y; J cost-busy cost 5 99.0
 Q list | grep -v '^done'
 echo "== the worker"
-Q work --hours 0.03 --memory 40 | tee "$H/work.log" | cut -c1-90
+NEXUS_LOAD_FOR_TEST=5 Q work --hours 0.03 --memory 40 | tee "$H/work.log" | cut -c1-90
 echo "== the cost results"
 tail -3 "$H/mira-queue/results/cost-calm.txt" "$H/mira-queue/results/cost-busy.txt"
 echo "== checks"
@@ -35,8 +35,7 @@ checks = {
     'the newer jobs waited for it and then ran': all(at[j, 'started'] > at['cost-calm', 'ended'] for j in ('run-a', 'run-b', 'suite-c')),
     'the second cost run waited for the jobs before it': all(at[j, 'ended'] < at['cost-busy', 'started'] for j in ('run-a', 'run-b', 'suite-c')),
     'the second cost run ran alone': at['cost-busy', 'ended'] == at['cost-busy', 'started'] + 1,
-    # The load after is the real one of this box, so the verdict is checked against it.
-    'a calm cost run is judged by the real load after it': done['cost-calm']['load_before'] == 1.0 and done['cost-calm'].get('unmeasured') is (done['cost-calm']['load_after'] > os.cpu_count()),
+    'a calm cost run is a measurement': done['cost-calm']['load_before'] == 1.0 and done['cost-calm']['load_after'] == 5.0 and done['cost-calm'].get('unmeasured') is False,
     'a cost run at load 99 is unmeasured': done['cost-busy'].get('unmeasured') is True,
 }
 for name, ok in checks.items():
