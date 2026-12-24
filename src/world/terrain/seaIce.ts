@@ -225,7 +225,9 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
       })
       g.assign(at(0.9, 1.3).mul(0.035).mul(n))
     })
-    return vec2(c.mul(smoothstep(0, 2, distance).max(roofShade)), g)
+    // Under a spring's roof the sea's wandering blue cracks are left out: on the dark ice there
+    // they showed as black rivers behind the white fractures drawn for it below.
+    return vec2(c.mul(smoothstep(0, 2, distance)).mul(float(1).sub(roofShade)), g)
   })().toVar()
   const grain = cracksAndGrain.y
   const shore = attribute('iceShore', 'vec2')
@@ -312,56 +314,74 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
       const pixel = range.mul(range).div(sink).mul(0.0016).toVar()
       const tone = fastNoise3(vec3(p.x.mul(0.27), float(41.7), p.y.mul(0.27))).toVar()
       const sway = fastNoise3(vec3(p.x.mul(0.16), float(17.3), p.y.mul(0.16))).toVar()
-      // One family of parallel cracks: lines `spacing` metres apart across the heading `angle`,
-      // swayed a little. `off` is the signed distance to the nearest (m), `id` which line that
-      // is, `strip` which gap between two lines the point is in and `along` how far across it.
-      const family = (angle: number, spacing: number, bend: THREE.Node<'float'>) => {
-        const normal = vec2(Math.cos(angle), Math.sin(angle))
-        const u = dot(p, normal).div(spacing).add(bend).toVar()
-        const id = u.add(0.5).floor().toVar(), strip = u.floor().toVar()
-        return { normal, id, strip, along: u.sub(strip), off: u.sub(id).mul(spacing).toVar() }
-      }
+      // Measured from the spring's outlet, so line numbers stay small enough to hash exactly.
+      const delta = positionLocal.xz.sub(outlet.xy).toVar()
       const chance = (a: THREE.Node<'float'>, b: THREE.Node<'float'>, salt: number): THREE.Node<'float'> =>
         a.mul(127.1).add(b.mul(311.7)).add(salt).sin().mul(43758.5453).fract()
-      const line = (off: THREE.Node<'float'>, width: number): THREE.Node<'float'> => {
+      // One family of cracks: lines about `spacing` metres apart across the heading `angle`,
+      // swayed a little. Each line has its own place in its lane and its own slight slant, so no
+      // two run parallel and the gaps are uneven (evenly spaced they read as a map's graticule).
+      // `off` is the signed distance to the nearest (m), `id` which line that is, `strip` which
+      // gap between two lines the point is in and `along` how far past the line behind it (lanes).
+      const family = (angle: number, spacing: number, bend: THREE.Node<'float'>, salt: number) => {
+        const normal = vec2(Math.cos(angle), Math.sin(angle))
+        const u = dot(delta, normal).div(spacing).add(bend).toVar()
+        const v = dot(delta, vec2(-Math.sin(angle), Math.cos(angle))).div(spacing).toVar()
+        const id = u.add(0.5).floor().toVar()
+        const turn = chance(id, float(salt), 7.9).toVar()
+        // Straight runs a few metres long with a slight kink between them, each line's own.
+        const kink = v.mul(0.9).add(turn.mul(7)).fract().sub(0.5).abs().sub(0.25).mul(0.22)
+        // Held inside its lane, so the nearest line is always this one and none cross.
+        const shift = chance(id, float(salt), 3.3).sub(0.5).mul(0.5)
+          .add(turn.sub(0.5).mul(0.16).mul(v)).add(kink).clamp(-0.38, 0.38)
+        const s = u.sub(id).sub(shift).toVar()
+        const behind = s.lessThan(0).toFloat().toVar()
+        return { normal, id, strip: id.sub(behind).toVar(), along: s.add(behind), off: s.mul(spacing).toVar() }
+      }
+      const line = (off: THREE.Node<'float'>, width: THREE.Node<'float'> | number): THREE.Node<'float'> => {
         const w = pixel.mul(1.5).max(width).toVar()
         return float(1).sub(smoothstep(0, w, off.abs())).mul(float(width).div(w).pow(0.4))
       }
-      // The old fractures run unbroken. A younger one exists only between two of them, so it
-      // ends on them; a branch leaves an old one and dies before the next.
-      const old = family(0.35, 3.1, sway.mul(0.3))
-      const young = family(1.62, 3.9, tone.mul(0.28))
-      const branch = family(-0.62, 1.7, sway.mul(0.22))
-      const youngHere = chance(young.id, old.strip, 1.7).greaterThan(0.42).toFloat().toVar()
-      const branchHere = chance(branch.id, old.strip, 9.2).greaterThan(0.66).toFloat()
-        .mul(float(1).sub(smoothstep(0.08, 0.62, old.along))).toVar()
-      const top = line(old.off, 0.022).mul(tone.mul(0.25).add(0.75))
-        .max(line(young.off, 0.018).mul(youngHere).mul(0.85))
-        .max(line(branch.off, 0.012).mul(branchHere).mul(0.6)).toVar()
-      // A crack is a sheet going 0.45 m down. The eye's ray through this point of the surface
+      // The old fractures run unbroken, some hairlines and some a thumb wide. A younger one
+      // exists only between two of them, so it ends on them; branches leave an old one about a
+      // metre apart and die before the next, so the ice at the driver's feet is never bare.
+      const old = family(0.35, 3.1, sway.mul(0.18), 1)
+      const young = family(1.62, 3.9, tone.mul(0.2), 2)
+      const branch = family(-0.62, 1.0, sway.mul(0.2), 3)
+      // Fewer than half the young ones exist: every lane filled read as a lattice.
+      const youngHere = chance(young.id, old.strip, 1.7).greaterThan(0.6).toFloat().toVar()
+      // Branches are for the ice near the eye and fade with range, so none appears at once.
+      const branchHere = chance(branch.id, old.strip, 9.2).greaterThan(0.5).toFloat()
+        .mul(float(1).sub(smoothstep(0.1, 0.85, old.along)))
+        .mul(float(1).sub(smoothstep(5, 9, range))).toVar()
+      // Three widths of old fracture: a hairline, a finger and a thumb.
+      const oldWidth = chance(old.id, float(1), 5.1).mul(3).floor().mul(0.012).add(0.01).toVar()
+      const top = line(old.off, oldWidth).mul(tone.mul(0.25).add(0.75))
+        .max(line(young.off, 0.016).mul(youngHere).mul(0.85))
+        .max(line(branch.off, 0.009).mul(branchHere).mul(0.7)).toVar()
+      // A crack is a sheet going 0.9 m down. The eye's ray through this point of the surface
       // meets it at the depth where the ray has crossed the distance to the crack: brightest just
       // under the line, gone at the sheet's foot. One divide a family and no second lookup, so a
       // phone draws it too; seen along a crack the sheet is edge on and narrows to the line.
       const sheet = (f: { normal: THREE.Node<'vec2'>; off: THREE.Node<'float'> }): THREE.Node<'float'> => {
         const across = dot(lean, f.normal).toVar()
         const depth = f.off.negate().mul(across.sign()).div(across.abs().max(0.02)).toVar()
-        return depth.greaterThan(0).toFloat().mul(float(1).sub(smoothstep(0, 0.45, depth)).pow2())
+        return depth.greaterThan(0).toFloat().mul(float(1).sub(smoothstep(0, 0.9, depth)))
       }
       const sheets = sheet(old).max(sheet(young).mul(youngHere).mul(0.8)).toVar()
       const bubbles = float(0).toVar()
       if (!mobile) {
         // Bubbles are a centimetre or two across, in clusters, a hand's depth down.
-        If(range.lessThan(7), () => {
+        If(range.lessThan(9), () => {
           const q = p.add(lean.mul(0.07))
-          const cluster = smoothstep(0.3, 0.6, fastNoise3(vec3(q.x.mul(0.6), float(63.1), q.y.mul(0.6))))
-          const dots = smoothstep(0.5, 0.62, fastNoise3(vec3(q.x.mul(38), float(77.7), q.y.mul(38))))
-          bubbles.assign(cluster.mul(dots).mul(float(1).sub(smoothstep(3.5, 7, range))))
+          const cluster = smoothstep(0.05, 0.4, fastNoise3(vec3(q.x.mul(0.6), float(63.1), q.y.mul(0.6))))
+          const dots = smoothstep(0.42, 0.55, fastNoise3(vec3(q.x.mul(24), float(77.7), q.y.mul(24))))
+          bubbles.assign(cluster.mul(dots).mul(float(1).sub(smoothstep(5, 9, range))))
         })
       }
       // The mouth's light: the eye's ray mirrored off the flat ice and followed to the mouth's
       // plane. It shows where that lands inside the opening, strongest at a glancing angle.
       const glint = float(0).toVar()
-      const delta = positionLocal.xz.sub(outlet.xy)
       const heading = ray.xz.div(range)
       const toMouth = dot(heading, outlet.zw).negate().toVar()
       If(toMouth.greaterThan(0.05), () => {
@@ -374,8 +394,8 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
       })
       const body = iceSurface.xyz.mul(vec3(0.05, 0.1, 0.17)).mul(tone.mul(0.3).add(0.9))
       const veils = vec3(0.62, 0.8, 0.92).mul(top.mul(0.8))
-        .add(vec3(0.3, 0.5, 0.66).mul(sheets.mul(0.42)))
-        .add(vec3(0.5, 0.66, 0.8).mul(bubbles.mul(0.28)))
+        .add(vec3(0.3, 0.5, 0.66).mul(sheets.mul(0.6)))
+        .add(vec3(0.5, 0.66, 0.8).mul(bubbles.mul(0.45)))
       const light = vec3(0.6, 0.76, 0.92).mul(glint.mul(0.55)).mul(float(1).sub(top.mul(0.6)))
       out.assign(vec4(body.add(veils).add(light), iceSurface.w.mul(0.6).add(top.mul(0.3))))
     })

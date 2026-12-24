@@ -95,6 +95,9 @@ try {
         // changes its pattern from frame to frame, a real edge only shifts.
         if (i === 0) for (let k = 1; k <= 4; k++) shots.push({ name: `strip${k}`, label: `mouth 0, eye ${k * 0.4} m aside`, eye: at(c.portal - 30, 6, 5 + k * 0.4), aim: at(c.portal + 2, 4), player: at(-60, 90, 30) })
         if (i === 0) shots.push({ name: `inside${i}`, label: 'looking out', eye: at(c.length - 2, 2.4), aim: at(c.portal - 4, 2.2), player: at(-60, 90, 30) })
+        // Standing in the mouth and looking down at the floor inside: what a driver sees of a pool
+        // on the way in, which the far mouth frame shows as a sliver.
+        if (i === 0) shots.push({ name: `pool${i}`, label: 'from the mouth, looking down at the floor', eye: at(c.portal + 1, 2.8), aim: at(c.portal + 9, 0), player: at(-60, 90, 30) })
         // OPEN=1: the roof lifted off (the hill and the cave's rock hidden for the frame) and the floor
         // seen from above the tunnel, for what lies on a pool no pose under the roof shows whole.
         if (open && i === 0) shots.push({ name: `open${i}`, label: 'roof hidden, from above', open: true, eye: at((c.portal + c.length) / 2 + 9, 13), aim: at((c.portal + c.length) / 2 - 3, 0), player: at(-60, 90, 30) })
@@ -123,7 +126,7 @@ try {
       }
       // No eye under the hill: a camera inside the ground films the back of it.
       for (const shot of shots) {
-        if (shot.name.startsWith('inside') || shot.open) continue
+        if (shot.name.startsWith('inside') || shot.name.startsWith('pool') || shot.open) continue
         const floor = terrain.heightAt(shot.eye[0], shot.eye[2]) + 1.8
         if (shot.eye[1] < floor) { shot.label += `, eye raised ${(floor - shot.eye[1]).toFixed(1)} m`; shot.eye[1] = floor }
       }
@@ -227,15 +230,73 @@ try {
           }
           const eye = new V().setFromMatrixPosition(cam.matrixWorld), fwd = new V(); cam.getWorldDirection(fwd)
           const out = [`eye ${eye.toArray().map(v => v.toFixed(1))} (position ${cam.position.toArray().map(v => v.toFixed(1))}) forward ${fwd.toArray().map(v => v.toFixed(2))}`, `meshes ${meshes.map(m => `${m.name} ${m.geometry.getIndex().count / 3} tris`).join(', ')}; atlas ${atlas?.width}; cell ${cell}`]
+          // What the TERRAIN material's own branch of the cave sky access sees (skyAccessNodes.ts,
+          // the sampleNative branch): each grid's passage weight and crown where the point is inside
+          // its plan, the atlas's height there (the carved floor under a hill skin), and the access
+          // that follows. skyAccessHere above is the other branch, the one every other material takes.
+          const nativeAt = (x, z) => {
+            if (!atlas?.data) return NaN
+            const n = atlas.width, ax = x / cell + n / 2, az = z / cell + n / 2, ix = Math.floor(ax), iz = Math.floor(az), fx = ax - ix, fz = az - iz
+            const r = (i, j) => atlas.data[((((iz + j) % n) + n) % n * n + (((ix + i) % n) + n) % n) * 4]
+            return fx + fz <= 1 ? r(0, 0) * (1 - fx - fz) + r(1, 0) * fx + r(0, 1) * fz : r(1, 1) * (fx + fz - 1) + r(1, 0) * (1 - fz) + r(0, 1) * (1 - fx)
+          }
+          let grids = [], gridNote = ''
+          try {
+            const acc = await import('/src/world/terrain/caves/skyAccess.ts'), P = await import('/src/world/terrain/caves/skyAccessParams.ts')
+            grids = acc.buildAccessGrids(terrain.data).map(g => ({ g, P }))
+          } catch (e) { gridNote = ` | grids unread: ${String(e).slice(0, 120)}` }
+          const terrainAccess = (x, y, z) => {
+            const native = nativeAt(x, z), parts = []
+            for (const [k, { g, P }] of grids.entries()) {
+              const dx = x - g.x, dz = z - g.z, fi = (dx * g.dirX + dz * g.dirZ - g.s0) / P.ACCESS_CELL, fj = (-dx * g.dirZ + dz * g.dirX - g.t0) / P.ACCESS_CELL
+              if (fi < 0 || fj < 0 || fi > g.ns - 1 || fj > g.nt - 1) continue
+              const passage = g.terrain ? P.sampleGrid(g, g.terrain.passage, fi, fj) : 1
+              const roof = g.baseY + (g.terrain ? P.sampleGrid(g, g.terrain.crown, fi, fj) / Math.max(passage, 0.5) : P.sampleGrid(g, g.roof, fi, fj) - P.ROOF_SKIN)
+              const d = P.gridDistanceAt(g, x, y, z, native)
+              const access = P.skyAccess(d, Math.max(P.caveFalloff.value, 1e-3), Math.min(1, Math.max(0, P.caveFloor.value)))
+              parts.push(`grid ${k} cell ${fi.toFixed(2)},${fj.toFixed(2)} passage ${passage.toFixed(3)} roof ${roof.toFixed(2)} (point ${(y - roof).toFixed(2)}, native ${(native - roof).toFixed(2)} from it) distance ${d.toFixed(2)} access ${access.toFixed(3)}`)
+            }
+            return `terrain branch: native ${native.toFixed(2)}; ${parts.join('; ') || 'in no grid'}${gridNote}`
+          }
           const pixels = []
           for (let x = 40; x <= 720; x += 40) pixels.push([x, row])
           for (let y = col === 0 ? 1e9 : 300; y <= 520; y += 10) pixels.push([col, y])
+          let seam = null, last = null
           for (const [px, py] of pixels) {
             const h = hit(px, py)
             if (!h) { out.push(`px ${px},${py} | no inset mesh (the clipmap or sky)`); continue }
+            // The first pixel of the row where the outer rock replaces the ground skin: the seam.
+            if (py === row && !seam && last?.mesh !== h.mesh && /outer/.test(h.mesh)) seam = h
+            if (py === row) last = h
             const l = Math.hypot(...h.n), over = h.y - terrain.heightAt(h.x, h.z), a = atlasAt(h.x, h.z)
-            out.push(`px ${px},${py} | ${h.mesh} | at ${h.x.toFixed(1)},${h.y.toFixed(1)},${h.z.toFixed(1)} | over terrain ${over.toFixed(2)} m | normal ${h.n.map(v => (v / l).toFixed(3)).join(',')} | share ${h.share.toFixed(2)} own ao ${h.own.toFixed(2)} | sky access ${sky.skyAccessHere ? sky.skyAccessHere(h.x, h.y, h.z).toFixed(3) : sky.error ?? 'unread'} (slots ${sky.skyAccessSlotsInUse?.()}) | atlas ${JSON.stringify(a)}`)
+            out.push(`px ${px},${py} | ${h.mesh} | at ${h.x.toFixed(2)},${h.y.toFixed(2)},${h.z.toFixed(2)} | over terrain ${over.toFixed(2)} m | normal ${h.n.map(v => (v / l).toFixed(3)).join(',')} | share ${h.share.toFixed(2)} own ao ${h.own.toFixed(2)} | sky access ${sky.skyAccessHere ? sky.skyAccessHere(h.x, h.y, h.z).toFixed(3) : sky.error ?? 'unread'} (slots ${sky.skyAccessSlotsInUse?.()}) | ${terrainAccess(h.x, h.y, h.z)} | atlas ${JSON.stringify(a)}`)
           }
+          // The outer rock's vertices within 2 m of that seam point, for why it lies under the hill
+          // there. The mesh keeps none of what placed a vertex, so these are worked out again from
+          // its FINAL place: the hill before the cave was cut (the placement's own patch), the field's
+          // hill share there with the ground taken as that hill (the builder smooths the ground
+          // first, so this is close, not exact), the tuck that share implies (cavernVolume.ts: 0.14 m
+          // times smoothstep(0.62, 0.98, share), along the hill's normal), and the atlas's sink level
+          // under the vertex (0: the clipmap keeps the cell; more: it is holed and the skin draws it).
+          if (seam) try {
+            const S = await import('/src/world/terrain/caves/cavernShape.ts'), c = entry.placement, half = terrain.data.size / 2
+            const rock = meshes.find(m => m.name === seam.mesh), place = rock.parent?.isMesh ? rock.parent.position : rock.position
+            const Pn = rock.geometry.getAttribute('position').array, local = { s: 0, t: 0 }, sample = { value: 0, skin: 0 }, near = []
+            const step = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k) }
+            for (let i = 0; i < Pn.length; i += 3) {
+              const x = Pn[i] + place.x, y = Pn[i + 1] + place.y, z = Pn[i + 2] + place.z, d = Math.hypot(x - seam.x, y - seam.y, z - seam.z)
+              if (d < 2) near.push({ x, y, z, d })
+            }
+            near.sort((a, b) => a.d - b.d)
+            out.push(`seam at ${seam.x.toFixed(2)},${seam.y.toFixed(2)},${seam.z.toFixed(2)}: ${near.length} outer rock vertices within 2 m (nearest 30 listed); realHole ${c.realHole}`)
+            for (const v of near.slice(0, 30)) {
+              S.toLocal(c, v.x, v.z, local)
+              const original = S.samplePatch(c.ground, c.ground.heights, cell, half, v.x, v.z, true)
+              const skin = S.rockField(c, local.s, local.t, v.y, original, sample).skin
+              out.push(`rock vertex ${v.d.toFixed(2)} m off | at ${v.x.toFixed(2)},${v.y.toFixed(2)},${v.z.toFixed(2)} | s ${local.s.toFixed(2)} t ${local.t.toFixed(2)} | hill before the cut ${original.toFixed(2)}, vertex ${(original - v.y).toFixed(2)} m under it | hill share ${skin.toFixed(3)} | implied tuck ${(skin > 0.62 ? 0.14 * step(0.62, 0.98, skin) : 0).toFixed(3)} m | drawn terrain ${terrain.heightAt(v.x, v.z).toFixed(2)} | atlas sink ${atlasAt(v.x, v.z)?.sink} cell ${atlasAt(v.x, v.z)?.cell}`)
+            }
+          } catch (e) { out.push(`seam vertices unread: ${String(e.stack || e).slice(0, 300)}`) }
+          else out.push('no seam on the probe row: no pixel where the outer rock follows the ground skin')
           return out
         }, { index: Number(shot.name.match(/\d+$/)?.[0] ?? 0), row: Number(process.env.PROBE_ROW ?? 600), col: Number(process.env.PROBE_COL ?? 160) })
         for (const line of rows) console.log('probe', `${tag}-${shot.name}`, line)
