@@ -13,10 +13,10 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { createGridCollider, createTerrainCollider } from '../../src/world/terrain/collider'
 import {
-  LEAD_KIND, LEAD_LAND_CLEAR, LEAD_MIN_DEPTH, LEAD_SITE_CLEAR, LEAD_WATER_EPS, SHELF_BED_CLEAR, SHELF_UNDER_BED, leadOpenAt, iceTopAt, iceTopGrid, leadEdgeAt, nearestLead, planLeads, shelfGeometry,
+  LEAD_KIND, LEAD_LAND_CLEAR, LEAD_MIN_DEPTH, LEAD_SITE_CLEAR, LEAD_WATER_EPS, RAGGED_AMP, SHELF_BED_CLEAR, SHELF_UNDER_BED, leadOpenAt, leadRawEdgeAt, raggedHash, raggedNoise, iceTopAt, iceTopGrid, leadEdgeAt, nearestLead, planLeads, shelfGeometry,
   type LeadOptions, type LeadPlan, type LeadPoint,
 } from '../../src/world/terrain/seaLeads'
-import { seaFloeBasinSize, seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadGreatLength, seaLeadGreatWidth, seaLeadLength, seaLeadPools, seaLeadShelf, seaLeadWidth } from '../../shared/seaLeadParams'
+import { seaFloeBasinSize, seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadGreatLength, seaLeadGreatWidth, seaLeadLength, seaLeadPools, seaLeadRagged, seaLeadShelf, seaLeadWidth } from '../../shared/seaLeadParams'
 import { seaLeadEdgeFromSlots, updateSeaLeadSlots } from '../../src/world/terrain/seaIce'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -24,7 +24,7 @@ const SEEDS = [373048, 1, 4242, 90210]
 const options = (): LeadOptions => ({
   leads: seaLeadCount.value, pools: seaLeadPools.value, width: seaLeadWidth.value, length: seaLeadLength.value, shelf: seaLeadShelf.value,
   great: seaLeadGreatCount.value, greatLength: seaLeadGreatLength.value, greatWidth: seaLeadGreatWidth.value,
-  basins: seaFloeBasins.value, basinSize: seaFloeBasinSize.value,
+  basins: seaFloeBasins.value, basinSize: seaFloeBasinSize.value, ragged: seaLeadRagged.value,
 })
 
 beforeAll(initPhysics)
@@ -157,7 +157,7 @@ describe('the cast can find a lead cheaply', () => {
     const got = nearestLead(plan, (ax + bx) / 2 + 3, (az + bz) / 2, 200, out)
     expect(got).not.toBeNull()
     expect(Math.hypot(out.hx, out.hz)).toBeCloseTo(1, 6)
-    expect(out.edge).toBeCloseTo(leadEdgeAt(plan, (ax + bx) / 2 + 3, (az + bz) / 2), 6)
+    expect(out.edge).toBeCloseTo(leadRawEdgeAt(plan, (ax + bx) / 2 + 3, (az + bz) / 2), 6)
   })
 })
 
@@ -171,7 +171,7 @@ describe('what is drawn open is what the physics calls water', () => {
       const [ax, az, bx, bz, r] = Array.from(plan.caps.subarray(c * 5, c * 5 + 5))
       const mx = (ax + bx) / 2, mz = (az + bz) / 2
       // The look's uniforms as the camera standing at this lead would set them.
-      updateSeaLeadSlots(plan.caps, plan.shapes, plan.shelf, data.size, mx, mz, sea)
+      updateSeaLeadSlots(plan.caps, plan.shapes, plan.shelf, data.size, mx, mz, sea, plan)
       for (let k = -30; k <= 30; k++) {
         const x = mx + k * (r + 8) / 30, z = mz + (k % 4) * 1.3
         const edge = leadEdgeAt(plan, x, z)
@@ -213,8 +213,64 @@ describe('what is drawn open is what the physics calls water', () => {
     const { data, sea } = glacial(373048)
     const plan = planLeads(data, sea, { ...options(), leads: 0, pools: 0 })
     expect(plan.count).toBe(0)
-    updateSeaLeadSlots(plan.caps, plan.shapes, plan.shelf, data.size, 0, 0, sea)
+    updateSeaLeadSlots(plan.caps, plan.shapes, plan.shelf, data.size, 0, 0, sea, plan)
     expect(seaLeadEdgeFromSlots(0, 0)).toBeGreaterThan(0)
     expect(shelfGeometry(data, plan, iceTopGrid(data, plan))).toBeNull()
+  })
+})
+
+describe('the ragged edge (#892)', () => {
+  it('hashes exactly as the shader does in unsigned 32-bit arithmetic', () => {
+    // The shader's u32 multiply and shifts, written with BigInt modulo 2^32.
+    const M = 0xffffffffn
+    const mul = (a: bigint, b: bigint) => (a * b) & M
+    const ref = (i: number, j: number, s: number): number => {
+      let h = mul(BigInt(i), 0x27d4eb2dn) ^ mul(BigInt(j), 0x165667b1n) ^ BigInt(s)
+      h = mul(h ^ (h >> 15n), 0x2c1b3c6dn)
+      h = mul(h ^ (h >> 12n), 0x297a2d39n)
+      h ^= h >> 15n
+      return Number(h >> 8n) * (2 / 16777216) - 1
+    }
+    for (let k = 0; k < 2000; k++) {
+      const i = (k * 7919) % 760, j = (k * 104729) % 760, s = (k * 2654435761) % 16777216
+      expect(raggedHash(i, j, s)).toBe(ref(i, j, s))
+    }
+  })
+
+  it('wraps with the world: no seam at the tile edge, and the same edge at x and x plus the tile', () => {
+    const { data, sea } = glacial(373048)
+    const plan = planLeads(data, sea, options())
+    const size = data.size, half = size / 2
+    for (let k = 0; k < 200; k++) {
+      const z = -half + (k + 0.37) * size / 200
+      // Across the seam the noise is continuous.
+      expect(Math.abs(raggedNoise(half - 1e-7, z, size, plan.raggedCells, plan.raggedSeeds) - raggedNoise(-half, z, size, plan.raggedCells, plan.raggedSeeds))).toBeLessThan(1e-4)
+      expect(Math.abs(raggedNoise(z, half - 1e-7, size, plan.raggedCells, plan.raggedSeeds) - raggedNoise(z, -half, size, plan.raggedCells, plan.raggedSeeds))).toBeLessThan(1e-4)
+    }
+    for (let c = 0; c < plan.count; c += 3) {
+      const x = plan.caps[c * 5] + 1.7, z = plan.caps[c * 5 + 1] - 2.3
+      const e = leadEdgeAt(plan, x, z)
+      expect(leadEdgeAt(plan, x + size, z)).toBeCloseTo(e, 6)
+      expect(leadEdgeAt(plan, x, z - size)).toBeCloseTo(e, 6)
+    }
+  })
+
+  it('moves the edge by no more than its amplitude, and by metres where it counts', () => {
+    const { data, sea } = glacial(4242)
+    const plan = planLeads(data, sea, options())
+    let most = 0
+    for (let c = 0; c < plan.count; c++) for (let k = 0; k < 12; k++) {
+      const x = plan.caps[c * 5] + (k - 6) * 3.1, z = plan.caps[c * 5 + 1] + (k % 5) * 2.9
+      const raw = leadRawEdgeAt(plan, x, z)
+      if (raw > 14) continue
+      const moved = Math.abs(leadEdgeAt(plan, x, z) - raw)
+      expect(moved).toBeLessThanOrEqual(RAGGED_AMP * plan.ragged + 1e-9)
+      most = Math.max(most, moved)
+    }
+    expect(most).toBeGreaterThan(1.5)
+    // A clean cut when turned off.
+    const clean = planLeads(data, sea, { ...options(), ragged: 0 })
+    const [ax, az] = clean.caps
+    expect(leadEdgeAt(clean, ax + 3, az)).toBe(leadRawEdgeAt(clean, ax + 3, az))
   })
 })

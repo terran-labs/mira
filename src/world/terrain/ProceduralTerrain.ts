@@ -30,7 +30,7 @@ import { createTerrainColliders, recenterTerrainColliders } from './collider'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
 import { createSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
 import { LEAD_WATER_EPS, emptyLeadPlan, leadEdgeAt, shelfGeometry, iceTopAt, iceTopGrid, planLeads, type LeadPlan } from './seaLeads'
-import { seaFloeBasinSize, seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadGreatLength, seaLeadGreatWidth, seaLeadLength, seaLeadPools, seaLeadShelf, seaLeadWidth } from '../../../shared/seaLeadParams'
+import { seaFloeBasinSize, seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadGreatLength, seaLeadGreatWidth, seaLeadLength, seaLeadPools, seaLeadRagged, seaLeadShelf, seaLeadWidth } from '../../../shared/seaLeadParams'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
@@ -525,7 +525,7 @@ export class ProceduralTerrain implements Terrain {
         // bent too. The sky is left alone. Nothing is touched while the curve is 0.
         updateCurve(game.camera.position, this.size)
         // The open leads nearest the camera, for the ice's look (#892).
-        updateSeaLeadSlots(this.leadPlan.caps, this.leadPlan.shapes, this.leadPlan.shelf, this.data.size, game.camera.position.x, game.camera.position.z, this.leadPlan.sea)
+        updateSeaLeadSlots(this.leadPlan.caps, this.leadPlan.shapes, this.leadPlan.shelf, this.data.size, game.camera.position.x, game.camera.position.z, this.leadPlan.sea, this.leadPlan)
         // The caverns nearest the camera, for the shaders' sky access (#715).
         followSkyAccess(game.camera.position.x, game.camera.position.z)
         // After the curve: level of detail also hides chunks that are over the horizon.
@@ -874,13 +874,13 @@ export class ProceduralTerrain implements Terrain {
   private leadKey = ''
   /** What the leads were planned for: compared number by number each physics step, so nothing is built unless one changed. */
   /** What the leads were planned for: compared number by number each physics step, so nothing is built unless one changed. */
-  private readonly leadFor = { frozen: false, seed: NaN, version: NaN, sea: NaN, opts: new Float64Array(10).fill(NaN) }
-  private readonly leadOpts = new Float64Array(10)
+  private readonly leadFor = { frozen: false, seed: NaN, version: NaN, sea: NaN, opts: new Float64Array(11).fill(NaN) }
+  private readonly leadOpts = new Float64Array(11)
   /** Plan the leads again only when the world, the sea level or their shape changes (it runs every physics step). */
   private syncLeads(frozen: boolean, sea: number): void {
     const f = this.leadFor, v = this.leadOpts
     v[0] = seaLeadCount.value; v[1] = seaLeadPools.value; v[2] = seaLeadWidth.value; v[3] = seaLeadLength.value; v[4] = seaLeadShelf.value
-    v[5] = seaLeadGreatCount.value; v[6] = seaLeadGreatLength.value; v[7] = seaLeadGreatWidth.value; v[8] = seaFloeBasins.value; v[9] = seaFloeBasinSize.value
+    v[5] = seaLeadGreatCount.value; v[6] = seaLeadGreatLength.value; v[7] = seaLeadGreatWidth.value; v[8] = seaFloeBasins.value; v[9] = seaFloeBasinSize.value; v[10] = seaLeadRagged.value
     let same = f.frozen === frozen
     if (same && frozen) {
       same = f.seed === this.data.seed && f.version === this.version && f.sea === sea
@@ -891,7 +891,7 @@ export class ProceduralTerrain implements Terrain {
     // A string of the same inputs, only for the map's bake key; built here on change, never per step.
     this.leadKey = frozen ? `${this.data.seed}|${this.version}|${sea}|${Array.from(v).join('|')}` : ''
     const shelf = v[4]
-    const o = { leads: v[0], pools: v[1], width: v[2], length: v[3], shelf, great: v[5], greatLength: v[6], greatWidth: v[7], basins: v[8], basinSize: v[9] }
+    const o = { leads: v[0], pools: v[1], width: v[2], length: v[3], shelf, great: v[5], greatLength: v[6], greatWidth: v[7], basins: v[8], basinSize: v[9], ragged: v[10] }
     this.leadPlan = frozen ? planLeads(this.data, sea, o) : emptyLeadPlan(this.data.size, sea, shelf)
     this.iceTops = this.leadPlan.count ? iceTopGrid(this.data, this.leadPlan) : null
     const plan = this.leadPlan, tops = this.iceTops
