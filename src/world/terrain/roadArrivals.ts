@@ -1,0 +1,418 @@
+/**
+ * Approach roads that arrive (#1009).
+ *
+ * The outer roads used to run from seven fixed points on the spawn ring inward to the foot ring.
+ * Those points were spawn pads until 3 December 2026. Since then nothing stands there, the ground
+ * is no longer levelled or kept clear, and the planner still pinned each road's outer end to the
+ * old pad height: a trench into whatever high ground the point fell on, stopping dead. The owner,
+ * 24 December 2026: "roads that lead into dead-end box canyons on several worlds".
+ *
+ * Here a road is planned from the ground. From the foot ring, in each of the seven directions, a
+ * least-cost search over an 8 m lattice of the finished shape finds what a graded road can reach,
+ * and the road is laid only if it arrives somewhere. In order:
+ *
+ *   coast      the sea's edge, on a world with a sea
+ *   join       the neighbouring approach, well out from the foot ring, so the two make a loop
+ *   viewpoint  open ground that stands above its surroundings, finished with a level turnout
+ *              (recorded in data.roadTurnouts)
+ *
+ * A direction with none of these gets no road. Where a join with the neighbouring direction exists
+ * only on ground too steep to grade, the crossing's high point is recorded in data.roadSaddles for
+ * a later pass that eases passes.
+ *
+ * A road's height follows the ground under it. The search refuses a step steeper than a road may
+ * be and charges for side slope, so the line contours where it must.
+ *
+ * Integer and IEEE arithmetic only (no trigonometry), like the rest of the planner: the room
+ * server and every client must lay the same roads.
+ */
+import { FOOT_RING, SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
+import { smoothstep } from './noise'
+import { sq } from './raster'
+import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
+import { footRadius, profile, smoothPlan, type Road, type RoadPoint } from './roads'
+import type { HeightSampler } from './sampler'
+import { hasMarsOceans, isLandlocked } from './settings'
+
+/** A crossing between two approach directions that exists but is too steep to grade. */
+export interface RoadSaddle {
+  /** The crossing's highest point. */
+  x: number
+  y: number
+  z: number
+  /** Where the crossing leaves the foot ring, and where it reaches the neighbouring direction. */
+  from: { x: number; z: number }
+  to: { x: number; z: number }
+  /** The steepest step along it, rise over run. */
+  grade: number
+}
+
+/** A level turning place at the end of a road that arrives at a viewpoint. */
+export interface RoadTurnout {
+  x: number
+  y: number
+  z: number
+  radius: number
+}
+
+declare module './generate' {
+  interface TerrainData {
+    /** Viewpoint turnouts at road ends (roadArrivals.ts). */
+    roadTurnouts?: RoadTurnout[]
+    /** Crossings too steep for a road, for a pass that eases them (roadArrivals.ts). */
+    roadSaddles?: RoadSaddle[]
+  }
+}
+
+/** Lattice spacing, metres. */
+const LS = 8
+/** The steepest step the search takes: under the cap, to leave the profile room to smooth. */
+const SEARCH_GRADE = 0.17
+/** Side slope beyond which a bench would leave a wall beside the road. */
+const SEARCH_CROSS = 0.55
+/** The loosened limits used only to find a saddle worth easing. */
+const SADDLE_GRADE = 0.5
+const SADDLE_CROSS = 1.2
+/** A road keeps this far from the main climb and from other approaches, except where it joins. */
+const ROAD_CLEAR = 44
+/** The furthest a road's surface may sit from the natural ground: no trench, no causeway. */
+const MAX_EARTHWORK = 9
+const TURNOUT_RADIUS = 16
+const DI = [1, -1, 0, 0, 1, 1, -1, -1]
+const DJ = [0, 0, 1, -1, 1, -1, 1, -1]
+const DLEN = [LS, LS, LS, LS, LS * Math.SQRT2, LS * Math.SQRT2, LS * Math.SQRT2, LS * Math.SQRT2]
+/** cos of 23, 37 and 60 degrees: how far off its direction a road may end, search, and seek a saddle. */
+const DOT_END = 0.92
+const DOT_SEARCH = 0.8
+const DOT_SADDLE = 0.5
+
+export function roadArrivalsOn(data: TerrainData): boolean {
+  return (data.settings as { roadArrivals?: number }).roadArrivals === 1
+}
+
+/** Level the turnouts and paint them. Call after flattenRoads. */
+export function gradeTurnouts(data: TerrainData): void {
+  const { heights, roadDist, resolution: n, cell: c } = data
+  const half = data.size / 2
+  for (const t of data.roadTurnouts ?? []) {
+    const reach = t.radius + ROAD_SHOULDER
+    const i0 = Math.max(0, Math.floor((t.x - reach + half) / c)), i1 = Math.min(n - 1, Math.ceil((t.x + reach + half) / c))
+    const j0 = Math.max(0, Math.floor((t.z - reach + half) / c)), j1 = Math.min(n - 1, Math.ceil((t.z + reach + half) / c))
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const d = Math.sqrt(sq(i * c - half - t.x) + sq(j * c - half - t.z))
+      if (d >= reach) continue
+      const k = j * n + i
+      heights[k] += (t.y - heights[k]) * (d <= t.radius ? 1 : smoothstep(reach, t.radius, d))
+      // The paint reads distance to a centreline: give the disc one that reaches its edge.
+      const asRoad = Math.max(0, d - (t.radius - ROAD_FLAT_HALF))
+      if (asRoad < roadDist[k]) roadDist[k] = asRoad
+    }
+  }
+}
+
+/**
+ * Plan the outer roads. Returns one entry per route anchor (entry 0, the arrival pad's own road,
+ * is always null): the road laid in that direction, or null where none arrives.
+ * `keepOut` marks ground no road may enter (the outflow).
+ */
+export function arrivingApproaches(
+  data: TerrainData, s: HeightSampler, foot: Road, main: Road, keepOut: (x: number, z: number) => boolean,
+): (Road | null)[] {
+  const L = data.layout, v = L.volcano, half = data.size / 2
+  const wet = data.settings.dry === 0
+  const sea = wet && !isLandlocked(data.settings) && !hasMarsOceans(data.settings)
+  const anchors = L.routeAnchors
+  const n = Math.floor(data.size / LS), N = n * n
+  const X = (i: number) => -half + i * LS
+
+  // The lattice: height, gradient, direction from the mountain, and where no road may go.
+  const H = new Float32Array(N), GX = new Float32Array(N), GZ = new Float32Array(N)
+  const UX = new Float32Array(N), UZ = new Float32Array(N), RR = new Float32Array(N)
+  const blocked = new Uint8Array(N)
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) H[j * n + i] = s.heightAt(X(i), X(j))
+  const maxFootR = v.radius * (1 + v.gentleStretch) * (FOOT_RING + 0.12) + 14
+  const pad = L.spawns[0]
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = j * n + i, x = X(i), z = X(j)
+    const rx = x - v.x, rz = z - v.z, r = Math.sqrt(rx * rx + rz * rz) || 1
+    UX[k] = rx / r; UZ[k] = rz / r; RR[k] = r
+    if (i === 0 || j === 0 || i === n - 1 || j === n - 1) { blocked[k] = 1; continue }
+    GX[k] = (H[k + 1] - H[k - 1]) / (2 * LS)
+    GZ[k] = (H[k + n] - H[k - n]) / (2 * LS)
+    if (Math.abs(x) > half - 50 || Math.abs(z) > half - 50) blocked[k] = 1
+    else if (wet && H[k] < 2.6) blocked[k] = 1
+    else if (pad && sq(x - pad.x) + sq(z - pad.z) < sq(SPAWN_BLEND_RADIUS + 18)) blocked[k] = 1
+    else if (r < maxFootR + 18 && r < footRadius(data, rx / r, rz / r) + 18) blocked[k] = 1
+    else if (keepOut(x, z)) blocked[k] = 1
+  }
+  /** Write `value` into `into` at every node within `radius` of the polyline's points. */
+  const mark = (points: readonly RoadPoint[], radius: number, into: Uint8Array, value: number) => {
+    const reach = Math.ceil(radius / LS)
+    for (const p of points) {
+      const ci = Math.round((p.x + half) / LS), cj = Math.round((p.z + half) / LS)
+      for (let j = Math.max(0, cj - reach); j <= Math.min(n - 1, cj + reach); j++) {
+        for (let i = Math.max(0, ci - reach); i <= Math.min(n - 1, ci + reach); i++) {
+          if (sq(X(i) - p.x) + sq(X(j) - p.z) <= radius * radius) into[j * n + i] = value
+        }
+      }
+    }
+  }
+  mark(main.points, ROAD_CLEAR, blocked, 1)
+  /** 1 + anchor index of the approach road a node lies on, and of the one it lies beside. */
+  const onRoad = new Uint8Array(N), nearRoad = new Uint8Array(N)
+
+  // One search at a time: its cost and way back for every node it settled.
+  const dist = new Float64Array(N), prev = new Int32Array(N)
+  const heapKey = new Float64Array(N * 4), heapNode = new Int32Array(N * 4)
+  let heapSize = 0
+  const less = (a: number, b: number) => heapKey[a] < heapKey[b] || (heapKey[a] === heapKey[b] && heapNode[a] < heapNode[b])
+  const swap = (a: number, b: number) => {
+    const key = heapKey[a], node = heapNode[a]
+    heapKey[a] = heapKey[b]; heapNode[a] = heapNode[b]; heapKey[b] = key; heapNode[b] = node
+  }
+  const push = (key: number, node: number) => {
+    if (heapSize >= heapKey.length) return
+    let a = heapSize++
+    heapKey[a] = key; heapNode[a] = node
+    while (a > 0) { const p = (a - 1) >> 1; if (!less(a, p)) break; swap(a, p); a = p }
+  }
+  const pop = (): number => {
+    const node = heapNode[0]
+    heapSize--
+    if (heapSize > 0) {
+      heapKey[0] = heapKey[heapSize]; heapNode[0] = heapNode[heapSize]
+      let a = 0
+      for (;;) {
+        const l = 2 * a + 1, r = l + 1
+        let m = a
+        if (l < heapSize && less(l, m)) m = l
+        if (r < heapSize && less(r, m)) m = r
+        if (m === a) break
+        swap(a, m); a = m
+      }
+    }
+    return node
+  }
+
+  interface Start { vertex: RoadPoint; node: number }
+  const starts: (Start | null)[] = anchors.map((a, index) => {
+    if (index === 0) return null
+    const fr = footRadius(data, a.dirX, a.dirZ)
+    const ix = v.x + a.dirX * fr, iz = v.z + a.dirZ * fr
+    let vertex: RoadPoint | null = null, best = sq(40)
+    for (const p of foot.points) {
+      const d = sq(p.x - ix) + sq(p.z - iz)
+      if (d < best) { best = d; vertex = p }
+    }
+    // The foot ring is open at the outflow: no road leaves it there.
+    if (!vertex) return null
+    const ox = vertex.x + a.dirX * 26, oz = vertex.z + a.dirZ * 26
+    const ci = Math.round((ox + half) / LS), cj = Math.round((oz + half) / LS)
+    let node = -1
+    best = Infinity
+    for (let j = cj - 2; j <= cj + 2; j++) for (let i = ci - 2; i <= ci + 2; i++) {
+      if (i < 1 || j < 1 || i >= n - 1 || j >= n - 1 || blocked[j * n + i]) continue
+      const d = sq(X(i) - ox) + sq(X(j) - oz)
+      if (d < best) { best = d; node = j * n + i }
+    }
+    return node < 0 ? null : { vertex, node }
+  })
+
+  /**
+   * Settle every node a road can reach from `index`'s start, within `minDot` of its direction
+   * (a lower `minDot` lets the search look into the neighbouring directions).
+   */
+  const search = (index: number, gradeLimit: number, crossLimit: number, minDot: number) => {
+    const a = anchors[index], start = starts[index]!
+    dist.fill(Infinity)
+    heapSize = 0
+    dist[start.node] = 0
+    prev[start.node] = -1
+    push(0, start.node)
+    while (heapSize > 0) {
+      const key = heapKey[0], k = pop()
+      if (key > dist[k]) continue
+      const i = k % n, j = (k - i) / n
+      for (let d = 0; d < 8; d++) {
+        const q = (j + DJ[d]) * n + i + DI[d]
+        if (blocked[q]) continue
+        if (UX[q] * a.dirX + UZ[q] * a.dirZ < minDot && sq(X(i + DI[d]) - start.vertex.x) + sq(X(j + DJ[d]) - start.vertex.z) > sq(60)) continue
+        const len = DLEN[d]
+        const grade = Math.abs(H[q] - H[k]) / len
+        if (grade > gradeLimit) continue
+        // Slope across the direction of travel, from the ground's gradient at both ends.
+        const ex = DI[d] * LS / len, ez = DJ[d] * LS / len
+        const cross = (Math.abs(GZ[k] * ex - GX[k] * ez) + Math.abs(GZ[q] * ex - GX[q] * ez)) / 2
+        if (cross > crossLimit) continue
+        // Beside another approach costs more, so roads do not run in pairs.
+        const crowd = nearRoad[q] && !onRoad[q] ? 3 : 1
+        const cost = dist[k] + len * crowd * (1 + 8 * (grade > 0.07 ? grade - 0.07 : 0) + 2.5 * cross)
+        if (cost < dist[q]) { dist[q] = cost; prev[q] = k; push(cost, q) }
+      }
+    }
+  }
+
+  /** The road from the node `end` back to the foot ring, outer end first, or null if it is not sound. */
+  const lay = (index: number, end: number, arrives: NonNullable<Road['arrives']>, endPoint?: RoadPoint): Road | null => {
+    const start = starts[index]!
+    const line: { x: number; z: number }[] = endPoint ? [endPoint] : []
+    for (let k = end; k >= 0; k = prev[k]) line.push({ x: X(k % n), z: X((k - (k % n)) / n) })
+    line.push(start.vertex)
+    // Resample at the planner's spacing.
+    const points: RoadPoint[] = [{ x: line[0].x, y: 0, z: line[0].z }]
+    let carry = 0
+    for (let t = 1; t < line.length; t++) {
+      const p = line[t - 1], q = line[t]
+      const len = Math.sqrt(sq(q.x - p.x) + sq(q.z - p.z))
+      if (len < 1e-6) continue
+      let at = 4 - carry
+      for (; at <= len; at += 4) points.push({ x: p.x + (q.x - p.x) * at / len, y: 0, z: p.z + (q.z - p.z) * at / len })
+      carry = len - (at - 4)
+    }
+    const last = points[points.length - 1]
+    if (sq(last.x - start.vertex.x) + sq(last.z - start.vertex.z) > 1) points.push({ x: start.vertex.x, y: 0, z: start.vertex.z })
+    else { last.x = start.vertex.x; last.z = start.vertex.z }
+    if (points.length < 30) return null
+    // The lattice turns in 45 degree steps: round them off, then take the ground's height.
+    smoothPlan(points, s, false, 10)
+    profile(points, false, endPoint ? endPoint.y : undefined, start.vertex.y)
+    for (let t = 0; t < points.length; t++) {
+      const p = points[t]
+      if (wet && p.y < 2.2) return null
+      if (Math.abs(p.y - s.heightAt(p.x, p.z)) > MAX_EARTHWORK) return null
+      if (t > 0) {
+        const q = points[t - 1]
+        const run = Math.sqrt(sq(p.x - q.x) + sq(p.z - q.z))
+        if (run < 1e-4 || Math.abs(p.y - q.y) > (MAX_GRADE + 1e-4) * run) return null
+      }
+    }
+    return { kind: 'plain', closed: false, width: ROAD_WIDTH, points, fords: [], arrives }
+  }
+
+  const roads: (Road | null)[] = anchors.map(() => null)
+  const accept = (index: number, road: Road) => {
+    roads[index] = road
+    mark(road.points, ROAD_CLEAR, nearRoad, index + 1)
+    mark(road.points, LS * 0.75, onRoad, index + 1)
+  }
+  /** The best few nodes by `score` (higher is better) among those the search settled. */
+  const best = (score: (k: number) => number, count = 3): number[] => {
+    const picks: { k: number; value: number }[] = []
+    for (let k = 0; k < N; k++) {
+      if (dist[k] === Infinity) continue
+      const value = score(k)
+      if (!(value > -Infinity)) continue
+      if (picks.length === count && value <= picks[count - 1].value) continue
+      // Keep picks apart, so a second try is a different place.
+      const near = picks.findIndex(p => sq((p.k % n) - (k % n)) + sq(Math.floor(p.k / n) - Math.floor(k / n)) < sq(12))
+      if (near >= 0) { if (value > picks[near].value) picks[near] = { k, value }; else continue }
+      else picks.push({ k, value })
+      picks.sort((p, q) => q.value - p.value || p.k - q.k)
+      if (picks.length > count) picks.length = count
+    }
+    return picks.map(p => p.k)
+  }
+  const outward = (index: number, k: number) => UX[k] * anchors[index].dirX + UZ[k] * anchors[index].dirZ >= DOT_END
+  const beyondFoot = (k: number, by: number) => RR[k] > footRadius(data, UX[k], UZ[k]) + by
+
+  const toCoast = (index: number): Road | null => {
+    search(index, SEARCH_GRADE, SEARCH_CROSS, DOT_SEARCH)
+    const picks = best(k => {
+      if (H[k] < 2.8 || H[k] > 7 || !outward(index, k) || !beyondFoot(k, 90)) return -Infinity
+      const i = k % n, j = (k - i) / n
+      if (i < 3 || j < 3 || i >= n - 3 || j >= n - 3) return -Infinity
+      // The sea within two lattice steps.
+      let water = false
+      for (let d = 0; d < 8 && !water; d++) water = H[(j + 2 * DJ[d]) * n + i + 2 * DI[d]] < 0.5
+      return water ? -dist[k] : -Infinity
+    })
+    for (const k of picks) { const road = lay(index, k, 'coast'); if (road) return road }
+    return null
+  }
+
+  const toNeighbour = (index: number): Road | null => {
+    const count = anchors.length
+    const sides = [index === count - 1 ? 1 : index + 1, index === 1 ? count - 1 : index - 1].filter(o => roads[o])
+    if (!sides.length) return null
+    search(index, SEARCH_GRADE, SEARCH_CROSS, DOT_SADDLE)
+    for (const other of sides) {
+      const points = roads[other]!.points
+      // Join the outer half of the neighbour: a loop, not a second way onto the foot ring.
+      let pick = -1, pickAt = -1, cost = Infinity
+      for (let t = 2; t < points.length * 0.55; t++) {
+        const k = Math.round((points[t].z + half) / LS) * n + Math.round((points[t].x + half) / LS)
+        if (dist[k] < cost && dist[k] > 160) { cost = dist[k]; pick = k; pickAt = t }
+      }
+      if (pick < 0) continue
+      const road = lay(index, pick, 'join', points[pickAt])
+      if (road) return road
+    }
+    return null
+  }
+
+  const toViewpoint = (index: number): Road | null => {
+    search(index, SEARCH_GRADE, SEARCH_CROSS, DOT_SEARCH)
+    const picks = best(k => {
+      if (!outward(index, k) || !beyondFoot(k, 140) || nearRoad[k]) return -Infinity
+      const i = k % n, j = (k - i) / n
+      if (i < 16 || j < 16 || i >= n - 16 || j >= n - 16) return -Infinity
+      if (Math.sqrt(GX[k] * GX[k] + GZ[k] * GZ[k]) > 0.12) return -Infinity
+      // It stands over the ground 120 m off, and nothing 40 m off stands over it.
+      let around = 0, hemmed = 0
+      for (let d = 0; d < 8; d++) {
+        const far = d < 4 ? 15 : 11, close = d < 4 ? 5 : 4
+        around += H[(j + far * DJ[d]) * n + i + far * DI[d]]
+        if (H[(j + close * DJ[d]) * n + i + close * DI[d]] > H[k] + 4) hemmed++
+      }
+      const prominence = H[k] - around / 8
+      if (prominence < 5 || hemmed > 2) return -Infinity
+      return prominence * 4 - dist[k] * 0.02
+    })
+    for (const k of picks) {
+      const road = lay(index, k, 'viewpoint')
+      if (!road) continue
+      const end = road.points[0]
+      ;(data.roadTurnouts ??= []).push({ x: end.x, y: end.y, z: end.z, radius: TURNOUT_RADIUS })
+      return road
+    }
+    return null
+  }
+
+  /** A direction left without a road: note the crossing to its neighbour if only steepness refused it. */
+  const noteSaddle = (index: number) => {
+    const count = anchors.length
+    const sides = [index === count - 1 ? 1 : index + 1, index === 1 ? count - 1 : index - 1].filter(o => starts[o])
+    if (!sides.length) return
+    search(index, SADDLE_GRADE, SADDLE_CROSS, DOT_SADDLE)
+    for (const other of sides) {
+      let end = -1, cost = Infinity
+      for (let k = 0; k < N; k++) {
+        if (dist[k] >= cost || UX[k] * anchors[other].dirX + UZ[k] * anchors[other].dirZ < 0.97 || !beyondFoot(k, 140)) continue
+        cost = dist[k]; end = k
+      }
+      if (end < 0) continue
+      let top = end, grade = 0
+      for (let k = end; prev[k] >= 0; k = prev[k]) {
+        const p = prev[k]
+        const run = Math.sqrt(sq(X(k % n) - X(p % n)) + sq(X(Math.floor(k / n)) - X(Math.floor(p / n))))
+        grade = Math.max(grade, Math.abs(H[k] - H[p]) / run)
+        if (H[k] > H[top]) top = k
+      }
+      if (grade <= SEARCH_GRADE) continue
+      const from = starts[index]!.vertex
+      ;(data.roadSaddles ??= []).push({
+        x: X(top % n), y: H[top], z: X(Math.floor(top / n)), grade,
+        from: { x: from.x, z: from.z }, to: { x: X(end % n), z: X(Math.floor(end / n)) },
+      })
+    }
+  }
+
+  const open = () => anchors.map((_, index) => index).filter(index => index > 0 && starts[index] && !roads[index])
+  if (sea) for (const index of open()) { const road = toCoast(index); if (road) accept(index, road) }
+  for (const index of open()) { const road = toNeighbour(index); if (road) accept(index, road) }
+  for (const index of open()) { const road = toViewpoint(index); if (road) accept(index, road) }
+  // A viewpoint road laid just now may be the neighbour another direction was waiting for.
+  for (const index of open()) { const road = toNeighbour(index); if (road) accept(index, road) }
+  for (const index of open()) noteSaddle(index)
+  return roads
+}

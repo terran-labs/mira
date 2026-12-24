@@ -30,6 +30,7 @@ import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
 import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from './raster'
 import { HeightSampler } from './sampler'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
+import { arrivingApproaches, gradeTurnouts, roadArrivalsOn } from './roadArrivals'
 // Preserve existing callers while keeping eager dimension reads outside the pass cycle.
 export { FORD_DEPTH, ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 
@@ -58,6 +59,8 @@ export interface Road {
   points: RoadPoint[]
   /** Fords along this road, filled by the lava pass when `terrain.fords` is on. Usually empty. */
   fords: RoadFord[]
+  /** What an outer road's far end arrives at (roadArrivals.ts, #1009). Absent on every other road. */
+  arrives?: 'coast' | 'join' | 'viewpoint'
 }
 
 /** Grade the volcano road is planned at, leaving room under the cap to smooth bumps. */
@@ -83,7 +86,7 @@ export function rimRoadRadius(data: TerrainData): number {
 }
 
 /** Gently smooth horizontal bends while keeping endpoints fixed, then resample terrain height. */
-function smoothPlan(pts: RoadPoint[], s: HeightSampler, closed: boolean, passes = 2): void {
+export function smoothPlan(pts: RoadPoint[], s: HeightSampler, closed: boolean, passes = 2): void {
   const n = pts.length
   if (n < 3) return
   const nx = new Float64Array(n)
@@ -109,7 +112,7 @@ function smoothPlan(pts: RoadPoint[], s: HeightSampler, closed: boolean, passes 
 }
 
 /** Smooth the sampled heights along a road with multi-pass tent filtering and curvature rounding under MAX_GRADE. */
-function profile(pts: RoadPoint[], closed: boolean, startY?: number, endY?: number): void {
+export function profile(pts: RoadPoint[], closed: boolean, startY?: number, endY?: number): void {
   const n = pts.length
   if (n < 2) return
   const y = new Float64Array(n)
@@ -311,7 +314,7 @@ function volcanoRoad(data: TerrainData, s: HeightSampler, rim: Road, switchbacks
 }
 
 /** Radius of the foot ring road in the direction of unit vector (ux, uz). */
-function footRadius(data: TerrainData, ux: number, uz: number): number {
+export function footRadius(data: TerrainData, ux: number, uz: number): number {
   const v = data.layout.volcano
   let g = ux * v.gentleX + uz * v.gentleZ
   g = g > 0 ? g * g : 0
@@ -504,7 +507,7 @@ function rayWithin2D(px: number, pz: number, dx: number, dz: number, dist: numbe
  * between adjacent spawn corridors while keeping the central foot/caldera, spawn pads,
  * tile seams, and river spillway clear. Uses integer/IEEE arithmetic only.
  */
-function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: readonly Road[], main: Road): Road[] {
+function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: readonly Road[], main: Road, laid?: readonly (Road | null)[]): Road[] {
   const sset = data.settings
   if (sset.hillRoads <= 0) return []
   const L = data.layout
@@ -524,6 +527,12 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
   }
   if (mainTrunk.length >= 14) trunks[0] = mainTrunk
   for (let i = 1; i < L.routeAnchors.length; i++) {
+    // Roads that arrive (#1009) do not start at their anchor: they are handed over by direction.
+    if (laid) {
+      const road = laid[i]
+      if (road && road.points.length >= 14) trunks[i] = road.points
+      continue
+    }
     const pad = L.routeAnchors[i]
     let bestD = Infinity
     let match: Road | null = null
@@ -1383,8 +1392,11 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   const foot = arc ? { ...arc, kind: 'plain' as const } : ring
   alignCrossing(main, foot)
   const outsideOutlet = (road: Road) => road.points.every(p => rayDist2D(p.x - v.x, p.z - v.z, sx, sz) >= clearance)
-  const approaches = approachRoads(data, s, foot).filter(outsideOutlet)
-  const hills = hillRoads(data, s, foot, approaches, main).filter(outsideOutlet)
+  const laid = roadArrivalsOn(data)
+    ? arrivingApproaches(data, s, foot, main, (x, z) => rayDist2D(x - v.x, z - v.z, sx, sz) < clearance)
+    : undefined
+  const approaches = laid ? laid.filter((road): road is Road => !!road) : approachRoads(data, s, foot).filter(outsideOutlet)
+  const hills = hillRoads(data, s, foot, approaches, main, laid).filter(outsideOutlet)
   return [main, rim, foot, ...approaches, ...hills]
 }
 
@@ -1477,6 +1489,7 @@ export const roadsPass: TerrainPass = {
       data.roads = massifRoads(data, s, style)
       gradeMassifBanks(data)
       flattenRoads(data, data.roads)
+      gradeTurnouts(data)
       return
     }
     const rimFull = rimRoad(data, s)
@@ -1497,9 +1510,15 @@ export const roadsPass: TerrainPass = {
     }
     const foot = footRoad(data, s)
     alignCrossing(main, foot)
-    const approaches = approachRoads(data, s, foot)
-    const hills = hillRoads(data, s, foot, approaches, main)
+    const spill = data.layout.spillway
+    const v = data.layout.volcano
+    const laid = roadArrivalsOn(data)
+      ? arrivingApproaches(data, s, foot, main, (x, z) => !!spill && rayWithin2D(x - v.x, z - v.z, spill.dirX, spill.dirZ, 48))
+      : undefined
+    const approaches = laid ? laid.filter((road): road is Road => !!road) : approachRoads(data, s, foot)
+    const hills = hillRoads(data, s, foot, approaches, main, laid)
     data.roads = [main, rim, foot, ...approaches, ...hills]
     flattenRoads(data, data.roads)
+    gradeTurnouts(data)
   },
 }

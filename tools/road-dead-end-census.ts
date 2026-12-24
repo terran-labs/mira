@@ -32,6 +32,11 @@
  *   npx tsx tools/road-dead-end-census.ts --seeds 4,7,42        other seeds
  *   npx tsx tools/road-dead-end-census.ts --ends                also list every unjoined end
  *   npx tsx tools/road-dead-end-census.ts --json                one JSON object per world
+ *   npx tsx tools/road-dead-end-census.ts --arrive              with the roads that arrive
+ *                                                               (terrain.roadArrivals 1)
+ *
+ * With --arrive it also prints, per kind, how many of the seven outer roads were laid and what
+ * each arrives at, and the saddles recorded where a join was too steep.
  */
 import { params } from '../shared/params'
 import { applyPlanet, PLANETS } from '../src/world/planets'
@@ -51,6 +56,7 @@ const round = (v: number) => Math.round(v)
 function origin(e: RoadEnd): string {
   if (e.kind === 'ramp') return e.which === 'end' ? 'apron' : 'apron base'
   if (e.kind === 'rim') return 'summit spur'
+  if (e.arrives) return 'approach'
   if (e.kind === 'plain' && e.length > 1000) return 'foot arc'
   // An approach is pinned to the old pad level at its outer end.
   if (e.kind === 'plain' && e.which === 'start' && Math.abs(e.y - SPAWN_LEVEL) < 0.05) return 'approach'
@@ -65,6 +71,7 @@ interface KindRow { kind: string; worlds: number; roads: number; openEnds: numbe
 const table: KindRow[] = []
 const worst: string[] = []
 const origins: Record<string, string | number>[] = []
+const arrivals = new Map<string, { kind: string; worlds: number; laid: number; coast: number; join: number; viewpoint: number; fewest: number; saddles: number; buildMs: number }>()
 
 for (const kind of kinds) {
   const row: KindRow = { kind, worlds: 0, roads: 0, openEnds: 0, joined: 0, atPlace: 0, openGround: 0, deadEnds: 0, walled: 0, worldsWithDeadEnd: 0, worldsWithWalled: 0, drowned: 0 }
@@ -72,8 +79,19 @@ for (const kind of kinds) {
   const byOrigin = new Map<string, { ends: number; place: number; dead: number; walled: number }>()
   for (const seed of seeds) {
     applyPlanet(kind, seed, { nameSeed: 0, fresh: true })
-    const settings = currentTerrainSettings()
+    const settings = { ...currentTerrainSettings(), ...(flag('--arrive') && { roadArrivals: 1 }) }
     const data = generateTerrain(seed, settings)
+    if (flag('--arrive')) {
+      const laid = data.roads.filter(r => r.arrives)
+      const a = arrivals.get(kind) ?? { kind, worlds: 0, laid: 0, coast: 0, join: 0, viewpoint: 0, fewest: 99, saddles: 0, buildMs: 0 }
+      a.worlds++
+      a.laid += laid.length
+      for (const r of laid) a[r.arrives!]++
+      a.fewest = Math.min(a.fewest, laid.length)
+      a.saddles += data.roadSaddles?.length ?? 0
+      a.buildMs += data.timings.roads ?? 0
+      arrivals.set(kind, a)
+    }
     const level = params.get('world.lavaAltitude')?.value
     // A dry world keeps its sea setting; a drained one has it sunk below the sea floor.
     const sea = typeof level === 'number' ? level : null
@@ -124,5 +142,9 @@ if (!flag('--json')) {
   console.log(`\nSeeds: ${seeds.join(', ')}`)
   console.table(table)
   console.table(origins)
+  if (arrivals.size) {
+    console.log('Outer roads laid, of seven directions a world (buildMs is the roads pass, summed over the worlds):')
+    console.table([...arrivals.values()].map(a => ({ ...a, perWorld: +(a.laid / a.worlds).toFixed(1), buildMs: Math.round(a.buildMs) })))
+  }
   for (const line of worst) console.log(line)
 }

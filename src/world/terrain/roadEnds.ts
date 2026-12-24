@@ -12,8 +12,10 @@
  *                 centreline more than OWN_LOOP metres back along the road (a loop).
  *  - destination: the end lies at a named place: the arrival pad, the summit rim, a lake, pool
  *                 or sea shore, a monument, a base (architecture or space base), a cave mouth,
- *                 or an Alpine viewpoint with a turnaround. A bare route anchor is a coordinate,
- *                 not a place, and does not count.
+ *                 a viewpoint with a turnout (roadArrivals.ts) or an Alpine one with a
+ *                 turnaround. A bare route anchor is a coordinate, not a place, and does not
+ *                 count. An end whose pocket runs down to liquid is at a shore too: ground shut
+ *                 in by water is a beach or a spit, not a canyon.
  *  - pocket:      the ground a Buggy can reach from the end without retreating is small. The
  *                 flood starts on the tread at the end and may not cross a barrier drawn across
  *                 the road BARRIER_BACK metres behind the end (BARRIER_HALF to each side), so it
@@ -33,6 +35,7 @@
 import { rimRadius, SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
 import { ROAD_FLAT_HALF } from './roadConstants'
 import type { Road } from './roads'
+import './roadArrivals'
 
 export const CLIMB_DEG = 14
 const CLIMB = Math.tan(CLIMB_DEG * Math.PI / 180)
@@ -59,6 +62,7 @@ export interface RoadEnd {
   road: number
   kind: Road['kind']
   surface?: Road['surface']
+  arrives?: Road['arrives']
   which: 'start' | 'end'
   x: number
   y: number
@@ -108,6 +112,7 @@ function places(data: TerrainData): Place[] {
   for (const b of data.spaceBases ?? []) out.push({ name: `base:${b.archetype}`, x: b.x, z: b.z, radius: Math.max(b.footprintRadius, b.plinthRadius) })
   for (const c of data.caves ?? []) out.push({ name: 'cave', x: c.x, z: c.z, radius: 10 })
   for (const c of data.caverns ?? []) out.push({ name: 'cave', x: c.x, z: c.z, radius: 10 })
+  for (const t of data.roadTurnouts ?? []) out.push({ name: 'viewpoint', x: t.x, z: t.z, radius: t.radius })
   const ascent = data.alpineAscent
   if (ascent) {
     out.push({ name: 'viewpoint', x: ascent.crest.x, z: ascent.crest.z, radius: ascent.crest.turnRadius })
@@ -220,6 +225,7 @@ export function roadEnds(data: TerrainData, seaLevel: number | null): RoadEnd[] 
 
       // Flood the ground ahead of the barrier from the tread at the end.
       const startReach = Math.ceil(ROAD_FLAT_HALF / c)
+      let reachedLiquid = false
       const flood = (climb: number): number => {
         stamp++
         let qa = 0, qb = 0
@@ -236,13 +242,15 @@ export function roadEnds(data: TerrainData, seaLevel: number | null): RoadEnd[] 
             const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii
             if (seen[r] === stamp) continue
             if (Math.abs(at(ii, jj) - y) / (c * Math.hypot(di, dj)) > climb) continue
-            if (slopeAt(ii, jj) > climb || depthAt(ii, jj) > WADE || barred(ii, jj)) continue
+            if (slopeAt(ii, jj) > climb || barred(ii, jj)) continue
+            if (depthAt(ii, jj) > WADE) { reachedLiquid = true; continue }
             seen[r] = stamp; queue[qb++] = r
           }
         }
         return Math.min(FLOOD_CAP, qb * c * c)
       }
       const area = flood(CLIMB)
+      if (!destination && reachedLiquid && area < POCKET_AREA) destination = 'shore'
       // The steeper flood can only reach more, so it is needed only where the first one closed.
       const areaSteep = area < POCKET_AREA ? flood(STEEP) : area
 
@@ -259,7 +267,7 @@ export function roadEnds(data: TerrainData, seaLevel: number | null): RoadEnd[] 
       const pocket = area < POCKET_AREA
       const deadEnd = !joins && !destination && pocket
       out.push({
-        road: ri, kind: road.kind, ...(road.surface && { surface: road.surface }), which,
+        road: ri, kind: road.kind, ...(road.surface && { surface: road.surface }), ...(road.arrives && { arrives: road.arrives }), which,
         x: e.x, y: e.y, z: e.z, length, joins, destination, drowned, area, areaSteep, wall, pocket,
         deadEnd, walled: deadEnd && areaSteep < POCKET_AREA,
       })
