@@ -35,7 +35,7 @@ describe('goat trails', () => {
       const bands = planGoats(data, sampler, TUNING, (x, z, r) => !trees.overlaps(x, z, r))
       expect(bands.plan.groups.length, 'this world has goats').toBeGreaterThan(0)
       const ground = (x: number, z: number) => sampler.heightAt(x, z)
-      const lines = goatTrailLines(bands, goatLedgesOf(data), ground, data.size, { half: goatTrailWidth.def.default })
+      const lines = goatTrailLines(bands, goatLedgesOf(data), ground, data.size, { half: goatTrailWidth.def.default, trees: data.trees })
       const map = new TrailMap(lines, data.size)
       expect(map.empty).toBe(false)
       // Every leader's step is on a fully worn tread.
@@ -55,6 +55,18 @@ describe('goat trails', () => {
         expect(map.wearAt(x, z), `${x}, ${z}`).toBe(0)
       }
       expect(checked).toBeGreaterThan(50)
+      // A trail goes round a trunk: no tread passes over one (the phone frame of 23 December showed a
+      // conifer standing in the middle of a trail).
+      const t = data.trees
+      let through = 0
+      for (const line of lines) for (let i = 0; i < line.pts.length; i += 2) {
+        const x = line.pts[i], z = line.pts[i + 1]
+        for (let k = 0; k < t.length; k += 5) {
+          const dx = wrapDelta(x, t[k], data.size), dz = wrapDelta(z, t[k + 2], data.size)
+          if (Math.abs(dx) < 3 && Math.abs(dz) < 3 && Math.hypot(dx, dz) < t[k + 3] * 0.4 + line.half) through++
+        }
+      }
+      expect(through, 'trail points over a trunk').toBe(0)
       // A look only: building the trails leaves the ground the colliders use untouched.
       expect(data.heights).toEqual(heights)
       console.log(`seed ${seed}: ${bands.plan.groups.length} bands, ${lines.length} lines, ${lines.reduce((n, l) => n + l.pts.length / 2, 0)} points`)

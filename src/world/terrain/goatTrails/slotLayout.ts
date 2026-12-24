@@ -21,6 +21,10 @@ import type { TrailLine } from './lines'
 
 /** The widest a slot opens, metres: below the width a wheel can drop into. */
 export const SLOT_MAX_WIDTH = 0.3
+/** The narrowest slot opening, metres: narrower reads as a hairline from a driver's eye. */
+const SLOT_MIN_WIDTH = 0.2
+/** Share of each joint's stretches that open into a slot. */
+const SLOT_SHARE = 0.28
 /** Side of a chunk, metres. */
 export const SLOT_CHUNK = 64
 /** Joint spacing in each set, metres, and the length of the stretch each slot may occupy. */
@@ -75,14 +79,16 @@ export function slotsInChunk(w: SlotWorld, cx: number, cz: number): TrailLine[] 
       // Joints are not evenly spaced: each line sits a little off its place in the set.
       const offset = (j + 0.35 * (unit(hash2(j, k, s)) - 0.5)) * gap
       for (let t = t0; t <= t1; t++) {
-        if (unit(hash2(j * 7919 + t, k + 11, s)) > 0.5) continue
-        const len = 2 + unit(hash2(t, j, s + k)) * 7
+        // Few and open rather than many hairlines (coordinator review, 23 December 2026): about one
+        // stretch in four along a joint carries a slot.
+        if (unit(hash2(j * 7919 + t, k + 11, s)) > SLOT_SHARE) continue
+        const len = 3 + unit(hash2(t, j, s + k)) * 7
         const start = t * STRETCH + unit(hash2(t + 3, j - 5, s)) * (STRETCH - len)
         const shift = (unit(hash2(t - 7, j + 2, s)) - 0.5) * 0.8 // en echelon
         const mid = start + len / 2
         const mx = dir.x * mid + nx * (offset + shift), mz = dir.z * mid + nz * (offset + shift)
         if (mx < x0 || mx >= x1 || mz < z0 || mz >= z1) continue
-        const half = (0.12 + unit(hash2(j, t, s + 9)) * (SLOT_MAX_WIDTH - 0.12)) / 2
+        const half = (SLOT_MIN_WIDTH + unit(hash2(j, t, s + 9)) * (SLOT_MAX_WIDTH - SLOT_MIN_WIDTH)) / 2
         // Keep the runs of the slot that lie on bare rock.
         let run: number[] = []
         const flush = () => {

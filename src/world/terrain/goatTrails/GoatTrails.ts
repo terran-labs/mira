@@ -28,9 +28,14 @@ const P = { group: 'Terrain', scope: 'client' as const }
 export const goatTrailStrength = defineParam<number>({
   ...P, id: 'terrain.goatTrails', label: 'Goat trails', default: 1, min: 0, max: 1, step: 0.05,
 })
-/** Half width of a trail's tread, metres. The followers' braids are narrower. */
+/**
+ * Half width of a trail's tread, metres. A goat trail is a boot's width, 0.3 to 0.5 m across, a
+ * single thread that splits into two or three thin parallel threads where the band's followers walk
+ * beside the nanny (coordinator review of the first frames, 23 December 2026: 0.9 m read as a road).
+ * The followers' threads are narrower.
+ */
 export const goatTrailWidth = defineParam<number>({
-  ...P, id: 'terrain.goatTrailWidth', label: 'Goat trail half width (m)', default: 0.45, min: 0.2, max: 1.2, step: 0.05,
+  ...P, id: 'terrain.goatTrailWidth', label: 'Goat trail half width (m)', default: 0.2, min: 0.1, max: 0.6, step: 0.025,
 })
 /** Trails fade out between these distances from the camera, metres. */
 export const goatTrailReach = defineParam<number>({
@@ -76,21 +81,24 @@ export class GoatTrails {
     const p: N = positionWorld
     const coarse: N = fastNoise3(p.mul(0.55)).toVar()
     const fine: N = fastNoise3(p.mul(3.1)).toVar()
-    const grit: N = fastNoise3(p.mul(9.5)).toVar()
+    // Grass-blade scale (about 5 cm): the worn edge frays into the turf instead of a painted line.
+    const blade: N = fastNoise3(p.mul(21)).toVar()
+    const pebble: N = fastNoise3(p.mul(12.5)).toVar()
     // The tread's edge wanders and breaks into the grass; the core is packed hardest.
-    const edge: N = t.z.add(coarse.mul(0.16)).add(fine.mul(0.07))
+    const edge: N = t.z.add(fine.mul(0.05)).add(blade.mul(0.05))
     const across: N = t.x.abs()
-    const tread: N = float(1).sub(smoothstep(edge.sub(0.12), edge.add(TRAIL_EDGE), across)).toVar()
+    const tread: N = float(1).sub(smoothstep(edge.sub(0.06), edge.add(TRAIL_EDGE), across)).toVar()
     const core: N = float(1).sub(smoothstep(t.z.mul(0.2), t.z.mul(0.9), across))
     const toEye: N = p.sub(cameraPosition).length()
     const near: N = float(1).sub(smoothstep(this.reach.mul(0.7), this.reach, toEye))
     const wear: N = t.y.min(1)
     m.opacityNode = tread.mul(wear.mul(0.8).add(0.12).min(0.92)).mul(this.strength).mul(near)
       .mul(smoothstep(-0.55, -0.2, fine.add(wear.mul(0.6))))
-    const soil: N = mix(this.soilDark, this.soilLight, coarse.mul(0.5).add(0.5).add(core.mul(0.25)).clamp(0, 1))
-    // Loose granite scree along the edges and in patches, sparse on the packed line.
-    const stones: N = smoothstep(0.35, 0.6, grit.add(fine.mul(0.4)).add(float(1).sub(core).mul(0.25)))
-    m.colorNode = mix(soil, this.scree, stones.mul(0.55))
+    // Bare earth, varying only slowly along the thread: no repeating pattern at the tread's scale.
+    const soil: N = mix(this.soilDark, this.soilLight, coarse.mul(0.35).add(0.45).add(core.mul(0.15)).clamp(0, 1))
+    // A few loose stones, small and sparse, most where the tread meets the turf.
+    const stones: N = smoothstep(0.62, 0.74, pebble.add(fine.mul(0.12)).add(float(1).sub(core).mul(0.08)))
+    m.colorNode = mix(soil, this.scree, stones.mul(0.7))
     m.roughnessNode = float(0.96).sub(stones.mul(0.08))
     m.metalnessNode = float(0)
     return m
@@ -126,7 +134,7 @@ export class GoatTrails {
     this.scree.value.setHex(palette.rockLight)
     if (!this.bands || !(goatTrailStrength.value > 0)) return
     const ground = (x: number, z: number) => this.sampler.heightAt(x, z)
-    const lines = goatTrailLines(this.bands, trailLedges(data), ground, data.size, { half: goatTrailWidth.value })
+    const lines = goatTrailLines(this.bands, trailLedges(data), ground, data.size, { half: goatTrailWidth.value, trees: data.trees })
     if (!lines.length) return
     this.map = new TrailMap(lines, data.size)
     const byChunk = new Map<string, TrailLine[]>()
@@ -177,8 +185,9 @@ export class GoatTrails {
 const scratch = new T.Vector3()
 
 /** One zero-area, fully transparent triangle with the ribbon's attributes: a pipeline warmer. */
-export function warmMesh(material: T.Material): T.Mesh {
+export function warmMesh(material: T.Material, withSide = false): T.Mesh {
   const g = new T.BufferGeometry()
+  if (withSide) g.setAttribute('side', new T.Float32BufferAttribute([1, 0, 1, 0, 1, 0], 2))
   g.setAttribute('position', new T.Float32BufferAttribute([0, -1e4, 0, 0, -1e4, 0, 0, -1e4, 0], 3))
   g.setAttribute('normal', new T.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3))
   g.setAttribute('trail', new T.Float32BufferAttribute([0, 0, 0.1, 0, 0, 0.1, 0, 0, 0.1], 3))
@@ -192,8 +201,10 @@ export function warmMesh(material: T.Material): T.Mesh {
  * Three vertices across each line point (edge, middle, edge), each on the collider's surface.
  * `margin` is how far past a line's half width the ribbon reaches for its soft edge.
  */
-export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: number) => number, margin = TRAIL_EDGE + 0.2, lift = LIFT): T.BufferGeometry {
-  const pos: number[] = [], nrm: number[] = [], trail: number[] = [], index: number[] = []
+export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: number) => number, margin = TRAIL_EDGE + 0.2, lift = LIFT,
+  /** Also store each vertex's across direction (x, z), for materials that shade the two sides apart. */
+  withSide = false): T.BufferGeometry {
+  const pos: number[] = [], nrm: number[] = [], trail: number[] = [], index: number[] = [], side: number[] = []
   const e = 0.75
   for (const line of lines) {
     const p = line.pts, count = p.length / 2, reach = line.half + margin
@@ -212,6 +223,7 @@ export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: numbe
         // Ends taper so a line that stops does not end in a square cut.
         const end = Math.min(1, Math.min(i, count - 1 - i) / 3 + 0.25)
         trail.push(reach * s, line.wear * end, line.half)
+        if (withSide) side.push(-tz, tx)
       }
       if (i) {
         const o = base + (i - 1) * 3
@@ -223,6 +235,7 @@ export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: numbe
   g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
   g.setAttribute('normal', new T.Float32BufferAttribute(nrm, 3))
   g.setAttribute('trail', new T.Float32BufferAttribute(trail, 3))
+  if (withSide) g.setAttribute('side', new T.Float32BufferAttribute(side, 2))
   g.setIndex(index)
   g.computeBoundingSphere()
   return g
