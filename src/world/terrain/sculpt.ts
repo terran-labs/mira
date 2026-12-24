@@ -11,10 +11,17 @@
  *
  * The stamps travel with the request to the terrain worker, so a shaped world still generates
  * off the main thread.
+ *
+ * A pond stamp ("have water flow around the terrain according to gravity") is not a height
+ * change but a pour: the liquid stands in the hollow under the brush, its surface just under
+ * the lowest point of the brush's rim, so it never stands higher than the ground that holds it.
+ * It becomes one of the world's pools, exactly as an inland lake does (inlandLakes.ts), so the
+ * surface, the swimming, the wakes and the maps already know it. On a lava planet it is lava.
  */
 import type { TerrainData, TerrainPass } from './generate'
+import { carveLake } from './inlandLakes'
 
-export const SCULPT = { raise: 0, carve: 1, level: 2, smooth: 3 } as const
+export const SCULPT = { raise: 0, carve: 1, level: 2, smooth: 3, pond: 4 } as const
 export type SculptKind = (typeof SCULPT)[keyof typeof SCULPT]
 
 export interface SculptStamp {
@@ -24,13 +31,18 @@ export interface SculptStamp {
   readonly z: number
   /** Brush radius, m. */
   readonly r: number
-  /** Raise and carve: metres at the centre. Level: the height to level to. Smooth: strength 0..1. */
+  /** Raise and carve: metres at the centre. Level: the height to level to. Smooth: strength 0..1. Pond: unused. */
   readonly a: number
 }
 
 export const MAX_STAMPS = 1500
 export const MIN_BRUSH = 8
 export const MAX_BRUSH = 160
+/** Ponds a world keeps, and the narrowest one, m. Each is a water body the world draws. */
+export const MAX_PONDS = 24
+export const MIN_POND = 18
+/** A pond keeps this far from a road's centre line, m, so no road is drowned or undercut. */
+const POND_ROAD_CLEAR = 10
 /** Hand shaping never lifts or digs the ground past this many metres from where the planet put it. */
 const MAX_CHANGE = 220
 
@@ -64,7 +76,7 @@ export function parseSculpt(raw: unknown): SculptStamp[] {
     if (out.length >= MAX_STAMPS) break
     if (!item || typeof item !== 'object') continue
     const { t, x, z, r, a } = item as Record<string, unknown>
-    if (t !== 0 && t !== 1 && t !== 2 && t !== 3) continue
+    if (t !== 0 && t !== 1 && t !== 2 && t !== 3 && t !== 4) continue
     if (![x, z, r, a].every(v => typeof v === 'number' && Number.isFinite(v))) continue
     out.push({
       t, x: x as number, z: z as number,
@@ -94,13 +106,21 @@ export function applySculpt(data: TerrainData, stamps: readonly SculptStamp[]): 
   const half = size / 2
   const original = new Float32Array(heights)
   const wrap = (i: number): number => ((i % m) + m) % m
+  let before: Float32Array | null = null
   for (const s of stamps) {
+    if (s.t === SCULPT.pond) continue
     const cx = (s.x + half) / cell, cz = (s.z + half) / cell
     const reach = Math.ceil(s.r / cell)
     const x0 = Math.floor(cx) - reach, x1 = Math.ceil(cx) + reach
     const z0 = Math.floor(cz) - reach, z1 = Math.ceil(cz) + reach
-    // Smoothing reads the ground as it was before this stamp.
-    const before = s.t === SCULPT.smooth ? new Float32Array(heights) : null
+    if (s.t === SCULPT.smooth) {
+      // Smoothing reads the ground as it was before this stamp: copy the cells it will read.
+      before ??= new Float32Array(heights.length)
+      for (let iz = z0 - 1; iz <= z1 + 1; iz++) {
+        const row = wrap(iz) * n
+        for (let ix = x0 - 1; ix <= x1 + 1; ix++) before[row + wrap(ix)] = heights[row + wrap(ix)]
+      }
+    }
     for (let iz = z0; iz <= z1; iz++) {
       const row = wrap(iz) * n
       for (let ix = x0; ix <= x1; ix++) {
@@ -111,7 +131,7 @@ export function applySculpt(data: TerrainData, stamps: readonly SculptStamp[]): 
         if (s.t === SCULPT.raise) h += s.a * w
         else if (s.t === SCULPT.carve) h -= s.a * w
         else if (s.t === SCULPT.level) h += (s.a - h) * Math.min(1, w * 1.6)
-        else if (before) {
+        else if (s.t === SCULPT.smooth && before) {
           const l = before[row + wrap(ix - 1)], r = before[row + wrap(ix + 1)]
           const u = before[wrap(iz - 1) * n + wrap(ix)], d = before[wrap(iz + 1) * n + wrap(ix)]
           h += ((l + r + u + d) * 0.25 - h) * Math.min(1, w * Math.max(0, Math.min(1, s.a)))
@@ -126,6 +146,64 @@ export function applySculpt(data: TerrainData, stamps: readonly SculptStamp[]): 
     heights[i * n + m] = heights[i * n]
     heights[m * n + i] = heights[i]
   }
+}
+
+/**
+ * Pour the ponds: for each pond stamp, find the level the hollow under it can hold, deepen the
+ * hollow's bed a little so there is always water to see, and add it to the world's pools.
+ * A dry planet has nothing to pour. A pond that would reach a road is left out.
+ */
+export function applyPonds(data: TerrainData, stamps: readonly SculptStamp[]): void {
+  if (data.settings.dry > 0) return
+  const { resolution: n, cell, heights, size } = data
+  const m = n - 1
+  const half = size / 2
+  const wrap = (i: number): number => ((i % m) + m) % m
+  const cellAt = (x: number, z: number): number => wrap(Math.round((z + half) / cell)) * n + wrap(Math.round((x + half) / cell))
+  let made = 0
+  for (const s of stamps) {
+    if (s.t !== SCULPT.pond) continue
+    if (made >= MAX_PONDS) break
+    const radius = Math.max(MIN_POND, s.r)
+    // The level the ground can hold: just under the lowest point of the rim.
+    let rim = Infinity
+    for (let k = 0; k < 48; k++) {
+      const a = (k / 48) * Math.PI * 2
+      rim = Math.min(rim, heights[cellAt(s.x + Math.cos(a) * radius, s.z + Math.sin(a) * radius)])
+    }
+    if (!Number.isFinite(rim)) continue
+    const reach = Math.ceil(radius / cell)
+    const ci = Math.round((s.x + half) / cell), cj = Math.round((s.z + half) / cell)
+    let road = false
+    for (let dj = -reach; dj <= reach && !road; dj++) {
+      for (let di = -reach; di <= reach; di++) {
+        if (Math.hypot(di, dj) * cell > radius) continue
+        if (data.roadDist[wrap(cj + dj) * n + wrap(ci + di)] < POND_ROAD_CLEAR) { road = true; break }
+      }
+    }
+    if (road) continue
+    const surface = rim - 0.5
+    const depth = Math.max(3, Math.min(14, radius * 0.15))
+    carveLake(data, { x: s.x, z: s.z, radius, surface, depth, primary: false, keepAbove: 5 }, data.seed)
+    // A brush on a hilltop holds nothing: only a hollow with ground under the surface is a pond.
+    if (heights[cellAt(s.x, s.z)] > surface - 0.5) {
+      let wet = false
+      for (let k = 0; k < 16 && !wet; k++) {
+        const a = (k / 16) * Math.PI * 2
+        wet = heights[cellAt(s.x + Math.cos(a) * radius * 0.4, s.z + Math.sin(a) * radius * 0.4)] < surface - 0.5
+      }
+      if (!wet) continue
+    }
+    data.lava.pools.push({ x: s.x, z: s.z, radius, surface })
+    made++
+  }
+}
+
+export function hasPonds(stamps: readonly SculptStamp[]): boolean { return stamps.some(s => s.t === SCULPT.pond) }
+
+/** The pour: runs once the world's own lakes and pools exist, before anything grows or is built. */
+export function pondPass(stamps: readonly SculptStamp[]): TerrainPass {
+  return { name: 'ponds', run: data => applyPonds(data, stamps) }
 }
 
 /** The pass: runs straight after the planet's own shape, before anything is placed on it. */
