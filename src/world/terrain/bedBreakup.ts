@@ -287,109 +287,139 @@ export const dipSlope = (degrees: number): number => Math.tan((Number.isFinite(d
 const B = BED_BREAK
 const hashOf = (cell: any, seed: any): any => fract(sin(cell.mul(12.9898).add(seed)).mul(43758.5453))
 const zigOf = (x: any): any => fract(x).sub(0.5).abs().mul(4).sub(1)
-const blockNodes = (pos: any, seed: any) => {
-  const across = pos.z.mul(B.strikeX).sub(pos.x.mul(B.strikeZ)).toVar(), phase = pos.y.mul(B.wanderK).sub(across.mul(B.wanderX)).add(1.7).toVar()
+const acrossOf = (pos: any): any => pos.z.mul(B.strikeX).sub(pos.x.mul(B.strikeZ))
+const phaseOf = (pos: any, across: any): any => pos.y.mul(B.wanderK).sub(across.mul(B.wanderX)).add(1.7)
+const upOf = (pos: any, across: any, pick: any): any => across.mul(0.6).add(pos.y).mul(pick.mul(B.jogOwn).add(B.jogSlow))
+
+/**
+ * `blockAt` in the shader, once a pixel for every term that reads the fault blocks: vec4(the block's cell, how far into
+ * it, how far past its fault, that fault's own number). `pos` is scaled so that a block is one cell of `BED_BREAK.cell`.
+ */
+export const bedBlockFn = Fn(([pos, seed]: [any, any]) => {
+  const across = acrossOf(pos).toVar()
   const w = pos.x.mul(B.strikeX).add(pos.z.mul(B.strikeZ))
     .add(sin(across.mul(B.bendK).add(0.9)).mul(B.bend)).add(sin(across.mul(B.bendK2).add(2.3)).mul(B.bend2)).add(pos.y.mul(B.lean))
-    .add(sin(phase).mul(B.wander)).div(B.cell).toVar()
-  const cell = floor(w).toVar()
-  const into = w.sub(cell).toVar()
-  const pick = fract(sin(cell.mul(78.233).add(seed.mul(1.7))).mul(24634.6345)).toVar(), up = across.mul(0.6).add(pos.y).mul(pick.mul(B.jogOwn).add(B.jogSlow)).toVar()
-  const sharp = smoothstep(B.sharpFrom, B.sharpTo, sin(across.mul(B.sharpK).add(pos.y.mul(B.sharpUpK)).add(pick.mul(40))).mul(0.5).add(0.5)).toVar()
+    .add(sin(phaseOf(pos, across)).mul(B.wander)).div(B.cell).toVar()
+  const cell = floor(w).toVar(), into = w.sub(cell).toVar()
+  const pick = fract(sin(cell.mul(78.233).add(seed.mul(1.7))).mul(24634.6345)).toVar(), up = upOf(pos, across, pick).toVar()
   const fault = pick.mul(B.faultSpan).add(B.faultLo)
-    .add(zigOf(up.mul(B.jogK).add(pick.mul(7))).mul(B.jog / B.cell)).add(zigOf(up.mul(B.jogFineK).add(pick.mul(13))).mul(B.jogFine / B.cell)).toVar()
-  return { across, cell, into, sharp, fault, phase, up, pick }
-}
+    .add(zigOf(up.mul(B.jogK).add(pick.mul(7))).mul(B.jog / B.cell)).add(zigOf(up.mul(B.jogFineK).add(pick.mul(13))).mul(B.jogFine / B.cell))
+  return vec4(cell, into, into.sub(fault), pick)
+}, { pos: 'vec3', seed: 'float', return: 'vec4' })
 
-/** `bedJoint` in the shader: how dark a joint is, 0 to 1. */
-export const bedJointFn = Fn(([pos, style, foot, block]: [any, any, any, any]) => {
-  const k = blockNodes(pos.mul(float(B.cell).div(block)), style.w)
-  const h = hashOf(k.cell, style.w).toVar()
+/** `bedJoint` in the shader: how dark a joint is, 0 to 1. `block` is `bedBlockFn`'s, `size` the block's, metres. */
+export const bedJointFn = Fn(([block, pos, style, foot, size]: [any, any, any, any, any]) => {
+  const h = hashOf(block.x, style.w).toVar(), across = acrossOf(pos.mul(float(B.cell).div(size)))
   const soft = max(foot.mul(1.5), float(0.05)).add(B.jointWidth).toVar()
-  const line = (at: any): any => float(1).sub(smoothstep(float(B.jointWidth), soft, k.into.sub(at).mul(block).abs()))
+  const line = (past: any): any => float(1).sub(smoothstep(float(B.jointWidth), soft, past.mul(size).abs()))
   const up = (phase: any): any => smoothstep(-0.2, 0.5, sin(pos.y.mul(B.jointUpK).add(phase)))
-  const main = line(k.fault.add(B.jointOff).add(fract(h.mul(37.3)).mul(B.jointSpan))).mul(up(h.mul(11)))
-  const second = line(k.fault.sub(B.jointOff).sub(fract(h.mul(53.9)).mul(B.jointSpan))).mul(up(h.mul(17).add(2)))
-    .mul(smoothstep(0, 0.6, sin(k.across.mul(B.jointAlongK).add(h.mul(29))))).mul(smoothstep(B.secondFrom, B.secondFrom + 0.01, h))
+  const main = line(block.z.sub(B.jointOff).sub(fract(h.mul(37.3)).mul(B.jointSpan))).mul(up(h.mul(11)))
+  const second = line(block.z.add(B.jointOff).add(fract(h.mul(53.9)).mul(B.jointSpan))).mul(up(h.mul(17).add(2)))
+    .mul(smoothstep(0, 0.6, sin(across.mul(B.jointAlongK).add(h.mul(29))))).mul(smoothstep(B.secondFrom, B.secondFrom + 0.01, h))
   return min(max(main, second).mul(style.z), float(1)).mul(float(1).sub(smoothstep(JOINT_PIXELS.dark, JOINT_PIXELS.gone, foot)))
-}, { pos: 'vec3', style: 'vec4', foot: 'float', block: 'float', return: 'float' })
+}, { block: 'vec4', pos: 'vec3', style: 'vec4', foot: 'float', size: 'float', return: 'float' })
 
 const massiveShareOf = (pack: any, pos: any, seed: any): any =>
   hashOf(pack, seed).mul(B.massHash).add(B.massLo)
     .add(sin(pos.x.mul(B.massKx).add(pack.mul(2.3))).add(sin(pos.z.mul(B.massKz).add(pack.mul(3.1)))).mul(B.massWave))
 
-/** `packBeds` in the shader: vec2(the packed bed coordinate, that bed's thickness in nominal beds). */
-export const packBedsFn = Fn(([level, pos, seed]: [any, any, any]) => {
+/** The massive bed's share of the package that holds an uneven level, for a reader whose beds are not the ones `bedMoveFn` counted (Alpine's sheeted granite). */
+export const bedShareFn = Fn(([level, pos, seed]: [any, any, any]) => massiveShareOf(floor(level.div(B.pack)), pos, seed),
+  { level: 'float', pos: 'vec3', seed: 'float', return: 'float' })
+
+/** `packBeds` in the shader, given the package's massive `share`: vec2(the packed bed coordinate, that bed's thickness in nominal beds). */
+export const packBedsFn = Fn(([level, share]: [any, any]) => {
   const pack = floor(level.div(B.pack)).toVar()
   const t = level.div(B.pack).sub(pack).toVar()
-  const m = massiveShareOf(pack, pos, seed).toVar()
-  const inMass = t.lessThan(m)
-  const within = select(inMass, t.div(m), min(t.sub(m).div(float(1).sub(m)).mul(B.thin), float(B.thin - 0.001)).add(1))
-  return vec2(pack.mul(B.thin + 1).add(within), select(inMass, m.mul(B.pack), float(1).sub(m).mul(B.pack / B.thin)))
-}, { level: 'float', pos: 'vec3', seed: 'float', return: 'vec2' })
+  const inMass = t.lessThan(share), rest = float(1).sub(share).toVar()
+  const within = select(inMass, t.div(share), min(t.sub(share).div(rest).mul(B.thin), float(B.thin - 0.001)).add(1))
+  return vec2(pack.mul(B.thin + 1).add(within), select(inMass, share.mul(B.pack), rest.mul(B.pack / B.thin)))
+}, { level: 'float', share: 'float', return: 'vec2' })
+
+/** `partingOpen` in the shader, before the planet's own share: how open the parting nearest a packed coordinate is. */
+export const partingOpenFn = Fn(([coord, pos, grain]: [any, any, any]) => {
+  const line = floor(coord.add(0.5)).toVar()
+  return smoothstep(B.openLo, B.openHi, sin(pos.x.mul(B.openKx).add(line.mul(2.4)))
+    .add(sin(pos.z.mul(B.openKz).add(line.mul(4.1)))).add(grain.mul(B.openGrain)))
+}, { coord: 'float', pos: 'vec3', grain: 'float', return: 'float' })
 
 /**
- * The bed at a packed coordinate: vec4(package index, 1 in the massive bed, its thickness in nominal
- * beds, how open the nearest parting is). The one line other rock (columnar basalt, #884) reads.
+ * The bed at a packed coordinate: vec4(package index, 1 in the massive bed, its thickness in nominal beds, how open the
+ * nearest parting is). `share` is the package's massive share and `open` the parting's, both already worked out.
  */
-export const bedStateFn = Fn(([coord, pos, seed, seam, grain]: [any, any, any, any, any]) => {
-  const id = floor(coord).toVar(), line = floor(coord.add(0.5)).toVar()
-  const pack: any = floor(id.add(0.5).div(B.thin + 1)).toVar()
-  const m = massiveShareOf(pack, pos, seed).toVar()
+export const bedStateFn = Fn(([coord, share, open]: [any, any, any]) => {
+  const id = floor(coord).toVar(), pack: any = floor(id.add(0.5).div(B.thin + 1)).toVar()
   const massive: any = select(id.sub(pack.mul(B.thin + 1)).lessThan(0.5), float(1), float(0)).toVar()
-  const open: any = smoothstep(B.openLo, B.openHi, sin(pos.x.mul(B.openKx).add(line.mul(2.4)))
-    .add(sin(pos.z.mul(B.openKz).add(line.mul(4.1)))).add(grain.mul(B.openGrain))).mul(seam)
-  const thin: any = float(1).sub(m).mul(B.pack / B.thin).toVar()
-  return vec4(pack, massive, thin.add(m.mul(B.pack).sub(thin).mul(massive)), open)
-}, { coord: 'float', pos: 'vec3', seed: 'float', seam: 'float', grain: 'float', return: 'vec4' })
+  const thin: any = float(1).sub(share).mul(B.pack / B.thin).toVar()
+  return vec4(pack, massive, thin.add(share.mul(B.pack).sub(thin).mul(massive)), open)
+}, { coord: 'float', share: 'float', open: 'float', return: 'vec4' })
 
 /**
- * `bedMove` and `bedWide` in the shader, once per pixel for every term that reads the beds: vec4(metres to add to the
- * height, how deep into a fault's crack the point is, the rock's tone from afar, metres it stands proud).
- * `rock` is vec3(bed thickness, fault block size, the pixel's span), `wave` vec3(the beds' warp, the slow noise, the middle
- * noise), `normal` the ground's own.
+ * `bedMove` in the shader, once a pixel for every term that reads the beds: vec4(metres to add to the height, how deep into
+ * a fault's crack the point is, its level counted in uneven beds, the massive bed's share of the package there).
+ * `block` is `bedBlockFn`'s, `rock` vec3(bed thickness, fault block size, the pixel's span), `wave` vec3(the beds' warp,
+ * the slow noise, the middle noise), `normal` the ground's own.
  */
-export const bedRockFn = Fn(([pos, style, rock, wave, normal]: [any, any, any, any, any]) => {
-  const k = blockNodes(pos.mul(float(B.cell).div(rock.y)).toVar(), style.w)
-  const side = (h: any, into: any): any =>
-    h.mul(2).sub(1).mul(style.y).mul(float(1).add(fract(h.mul(91.7)).mul(2).sub(1).mul(B.tilt).mul(into)))
-  const s0: any = side(hashOf(k.cell, style.w).toVar(), k.into).toVar(), s1: any = side(hashOf(k.cell.add(1), style.w).toVar(), k.into.sub(1)).toVar()
-  const off: any = k.into.sub(k.fault).toVar(), over = (ramp: number): any => smoothstep(-ramp / 2, ramp / 2, off)
-  const climb: any = cos(k.phase).mul(B.wander * B.wanderK).add(B.lean).toVar()
-  const through: any = normal.x.mul(B.strikeX).add(normal.z.mul(B.strikeZ)).add(normal.y.mul(climb)).toVar()
-  const cut: any = sqrt(max(climb.mul(climb).add(1).sub(through.mul(through)), float(0))).toVar()
-  const sharp: any = k.sharp.mul(smoothstep(B.grazeFrom, B.grazeTo, cut)).toVar()
-  const shift: any = mix(s0, s1, mix(over(B.rampFold), over(B.rampSharp), sharp)).add(pos.x.mul(B.dipX).add(pos.z.mul(B.dipZ)).mul(style.x)).toVar()
-  const crack: any = float(0).toVar(), whole: any = float(1).toVar(), torn: any = s1.sub(s0).abs().mul(sharp).toVar(), aside: any = off.abs().mul(rock.y).toVar()
-  // Few points are near a crack, so the rest skip it.
-  If(torn.greaterThan(B.crackFrom).and(rock.z.lessThan(FAULT_CRACK.seenGone)).and(aside.lessThan(max(rock.z, float(B.crack)).mul(1.5))), () => {
-    const open: any = smoothstep(B.crackFrom, B.crackTo, torn).toVar()
-    const pinch: any = zigOf(k.up.mul(B.crackPinchK).add(k.pick.mul(3))).mul(0.5).add(0.5).mul(1 - B.crackPinch).add(B.crackPinch)
-    const rim: any = max(max(pinch.mul(open).mul(B.crack), rock.z), float(0.02)).toVar()
-    crack.assign(smoothstep(0, 0.15, open).mul(float(1).sub(smoothstep(FAULT_CRACK.seenFrom, FAULT_CRACK.seenGone, rock.z))).mul(float(1).sub(smoothstep(rim.mul(0.2), rim, aside.div(max(cut, float(0.2)))))))
-    whole.assign(float(1).sub(smoothstep(FAULT_CRACK.bedsTo, FAULT_CRACK.bedsGone, crack)))
+export const bedMoveFn = Fn(([block, pos, style, rock, wave, normal]: [any, any, any, any, any, any]) => {
+  const side = (cell: any, into: any): any => {
+    const h: any = hashOf(cell, style.w).toVar()
+    return h.mul(2).sub(1).mul(style.y).mul(float(1).add(fract(h.mul(91.7)).mul(2).sub(1).mul(B.tilt).mul(into)))
+  }
+  const into: any = block.y, off: any = block.z, crack: any = float(0).toVar()
+  // Past its fault a cell belongs to the next block. Half a fold away from one, that block alone says how the beds lie,
+  // so only the points nearer than that work out the other side, how sharp the fault is and its crack.
+  const past: any = select(off.greaterThan(0), float(1), float(0)).toVar()
+  const thrown: any = side(block.x.add(past), into.sub(past)).toVar()
+  If(off.abs().lessThan(B.rampFold / 2), () => {
+    const other: any = side(block.x.add(1).sub(past), into.sub(1).add(past)).toVar()
+    const s0: any = mix(thrown, other, past).toVar(), s1: any = mix(other, thrown, past).toVar(), over = (ramp: number): any => smoothstep(-ramp / 2, ramp / 2, off)
+    const at: any = pos.mul(float(B.cell).div(rock.y)).toVar(), across: any = acrossOf(at).toVar()
+    const climb: any = cos(phaseOf(at, across)).mul(B.wander * B.wanderK).add(B.lean).toVar()
+    const through: any = normal.x.mul(B.strikeX).add(normal.z.mul(B.strikeZ)).add(normal.y.mul(climb)).toVar()
+    const cut: any = sqrt(max(climb.mul(climb).add(1).sub(through.mul(through)), float(0))).toVar()
+    const sharp: any = smoothstep(B.sharpFrom, B.sharpTo, sin(across.mul(B.sharpK).add(at.y.mul(B.sharpUpK)).add(block.w.mul(40))).mul(0.5).add(0.5))
+      .mul(smoothstep(B.grazeFrom, B.grazeTo, cut)).toVar()
+    thrown.assign(mix(s0, s1, mix(over(B.rampFold), over(B.rampSharp), sharp)))
+    const torn: any = s1.sub(s0).abs().mul(sharp).toVar(), aside: any = off.abs().mul(rock.y).toVar()
+    // Few points are near a crack, so the rest skip it.
+    If(torn.greaterThan(B.crackFrom).and(rock.z.lessThan(FAULT_CRACK.seenGone)).and(aside.lessThan(max(rock.z, float(B.crack)).mul(1.5))), () => {
+      const open: any = smoothstep(B.crackFrom, B.crackTo, torn).toVar()
+      const pinch: any = zigOf(upOf(at, across, block.w).mul(B.crackPinchK).add(block.w.mul(3))).mul(0.5).add(0.5).mul(1 - B.crackPinch).add(B.crackPinch)
+      const rim: any = max(max(pinch.mul(open).mul(B.crack), rock.z), float(0.02)).toVar()
+      crack.assign(smoothstep(0, 0.15, open).mul(float(1).sub(smoothstep(FAULT_CRACK.seenFrom, FAULT_CRACK.seenGone, rock.z))).mul(float(1).sub(smoothstep(rim.mul(0.2), rim, aside.div(max(cut, float(0.2)))))))
+    })
   })
+  const shift: any = thrown.add(pos.x.mul(B.dipX).add(pos.z.mul(B.dipZ)).mul(style.x)).toVar()
+  const even: any = pos.y.add(shift).add(wave.x).add(wave.y.mul(BED_WAVE.big)).add(wave.z.mul(BED_WAVE.mid)).div(rock.x).toVar()
+  const level: any = even.add(sin(even.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).toVar()
+  return vec4(shift, crack, level, massiveShareOf(floor(level.div(B.pack)), pos, style.w))
+}, { block: 'vec4', pos: 'vec3', style: 'vec4', rock: 'vec3', wave: 'vec3', normal: 'vec3', return: 'vec4' })
 
-  const b0: any = pos.y.add(shift).add(wave.x).add(wave.y.mul(BED_WAVE.big)).add(wave.z.mul(BED_WAVE.mid)).div(rock.x).toVar()
-  const level: any = b0.add(sin(b0.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).div(B.pack).toVar()
-  const pack: any = floor(level).toVar(), t: any = level.sub(pack).toVar()
-  const m: any = massiveShareOf(pack, pos, style.w).toVar()
+/** `bedWide` in the shader: vec2(the rock's tone from afar, metres it stands proud). `bed` is `bedMoveFn`'s; `rock` and `wave` as there. */
+export const bedWideFn = Fn(([bed, pos, seed, rock, wave]: [any, any, any, any, any]) => {
+  const out: any = vec2(0.5, 0).toVar(), m: any = bed.w
+  const level: any = bed.z.div(B.pack).toVar(), pack: any = floor(level).toVar(), t: any = level.sub(pack).toVar()
   const mass: any = select(t.lessThan(m), float(1), float(0)).toVar()
   const unit: any = pack.mul(2).add(1).sub(mass).toVar()
-  const c: any = select(t.lessThan(m), t.div(m), t.sub(m).div(float(1).sub(m))).mul(2).sub(1).abs().toVar()
-  const thick: any = select(t.lessThan(m), m, float(1).sub(m)).mul(rock.x).mul(B.pack).toVar()
-  const along: any = sin(pos.x.mul(B.lensKx).add(unit.mul(2.1)).add(wave.y.mul(B.lensBig)))
-    .add(sin(pos.z.mul(B.lensKz).add(unit.mul(3.7)).add(wave.z.mul(B.lensMid)))).add(wave.z.mul(B.lensGrain))
-  const lens: any = smoothstep(B.strongLo, B.strongHi, hashOf(unit, style.w.add(5))).mul(smoothstep(B.lensLo, B.lensHi, along))
-    .mul(whole).toVar()
-  const px: any = rock.z.div(thick).toVar(), soft: any = min(px.mul(2), float(0.5)).toVar(), reach: any = lens.mul(0.6).toVar()
-  const body: any = lens.mul(float(1).sub(smoothstep(reach.add(0.25).sub(soft), reach.add(0.45).add(soft), c))).mul(float(1).sub(smoothstep(0.2, 0.5, px)))
-  const tone: any = mass.mul(B.massTone + B.runTone).sub(B.runTone).mul(body).add(0.5)
-  const nose: any = mass.mul(1 + B.runNose).sub(B.runNose).mul(lens).mul(float(1).sub(c.mul(c))).mul(thick).mul(B.noseShare).mul(float(1).sub(smoothstep(0.1, 0.25, px)))
-  return vec4(shift, crack, tone, nose)
-}, { pos: 'vec3', style: 'vec4', rock: 'vec3', wave: 'vec3', normal: 'vec3', return: 'vec4' })
+  const thick: any = select(t.lessThan(m), m, float(1).sub(m)).mul(rock.x).mul(B.pack).toVar(), px: any = rock.z.div(thick).toVar()
+  const strong: any = smoothstep(B.strongLo, B.strongHi, hashOf(unit, seed.add(5)))
+    .mul(float(1).sub(smoothstep(FAULT_CRACK.bedsTo, FAULT_CRACK.bedsGone, bed.y))).toVar()
+  // Few beds are strong, and none is seen thinner than two pixels: the rest are plain rock.
+  If(strong.greaterThan(0).and(px.lessThan(0.5)), () => {
+    const c: any = select(t.lessThan(m), t.div(m), t.sub(m).div(float(1).sub(m))).mul(2).sub(1).abs().toVar()
+    const along: any = sin(pos.x.mul(B.lensKx).add(unit.mul(2.1)).add(wave.y.mul(B.lensBig)))
+      .add(sin(pos.z.mul(B.lensKz).add(unit.mul(3.7)).add(wave.z.mul(B.lensMid)))).add(wave.z.mul(B.lensGrain))
+    const lens: any = strong.mul(smoothstep(B.lensLo, B.lensHi, along)).toVar()
+    const soft: any = min(px.mul(2), float(0.5)).toVar(), reach: any = lens.mul(0.6).toVar()
+    const body: any = lens.mul(float(1).sub(smoothstep(reach.add(0.25).sub(soft), reach.add(0.45).add(soft), c))).mul(float(1).sub(smoothstep(0.2, 0.5, px)))
+    const tone: any = mass.mul(B.massTone + B.runTone).sub(B.runTone).mul(body).add(0.5)
+    const nose: any = mass.mul(1 + B.runNose).sub(B.runNose).mul(lens).mul(float(1).sub(c.mul(c))).mul(thick).mul(B.noseShare).mul(float(1).sub(smoothstep(0.1, 0.25, px)))
+    out.assign(vec2(tone, nose))
+  })
+  return out
+}, { bed: 'vec4', pos: 'vec3', seed: 'float', rock: 'vec3', wave: 'vec3', return: 'vec2' })
 
-/** `rockBlocks` in the shader, in `bedRockFn`'s order: vec4(0, how dark the crack is, the block's tone, metres it stands proud). `rock` is vec3(seed, block size, the pixel's span). */
+/** `rockBlocks` in the shader: vec4(0, how dark the crack is, the block's tone, metres it stands proud). `rock` is vec3(seed, block size, the pixel's span). */
 export const rockBlocksFn = Fn(([pos, rock, wave]: [any, any, any]) => {
   const R = ROCK_BLOCKS, seed = rock.x, block = rock.y, foot = rock.z
   const at: any = pos.add(vec3(wave.z, wave.y.sub(wave.z.mul(0.6)), 0).mul(R.wander)).toVar()
