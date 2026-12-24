@@ -1784,7 +1784,7 @@ export class GameAudio implements System {
       cav.enclosure *= caveAir; cav.hasCrystals *= caveAir
     } else { cav.enclosure = 0; cav.scale = 0; cav.hasCrystals = 0 }
     const windAtten = cavernWindAttenuation(cav.enclosure)
-    const reverbWet = this.cavernAcoustics?.update(cav.enclosure, cav.scale, cav.hasCrystals, this.enabled && submerged <= 0, worldVolume.value, now) ?? 0
+    const reverbWet = this.cavernAcoustics?.update(cav.enclosure, cav.scale, cav.hasCrystals, this.enabled && submerged <= 0, worldVolume.value, now, cav) ?? 0
     // The reef is on the listener's side of the surface low-pass. Keep its crackle audible.
     const volume = underwaterAmbience.value * worldVolume.value
     let ventProx = 0
