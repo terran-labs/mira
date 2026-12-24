@@ -196,7 +196,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // The split edge must reach full ground albedo, roughness and relief together.
   // The cave's own rock shows only from just inside the threshold (mouthRockShare): the cut face
   // outside the brow is the hill's surface, so the look never changes along the edge of a mesh (#817).
-  const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0)).mul(float(1).sub(floorSoil)).mul(mouthRockShare(threshold, caveMouth))).toVar()
+  const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0)).mul(float(1).sub(floorSoil)).mul(mouthRockShare(threshold, caveMouth) as ReturnType<typeof float>)).toVar()
   const exteriorStoneFade = inside
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
