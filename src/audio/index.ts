@@ -55,8 +55,10 @@ export function convoyHorn(voice: number, rootHz: number, minor: boolean, into: 
   else { into.hz = rootHz; into.ratio = third }
   return into
 }
-/** A bot tune's notes against a single horn: a run of them is heard as louder than one. */
+/** The notes a bot tune's players sound together, each against a single horn: a chord is heard as louder than one. */
 const TUNE_LEVEL = .8
+/** Its notes by one bot alone, 3 dB over that: by ear, in the running game, a motor revving close by swallowed them. */
+const TUNE_SOLO_LEVEL = 1.13
 /** Metres past which a bot tune's horn is too faint to be worth making. */
 const TUNE_REACH = 250
 /** Metres above the surface at which a vehicle's bottom counts as going in (issue 498). */
@@ -1383,7 +1385,7 @@ export class GameAudio implements System {
     if (!(away < TUNE_REACH)) return
     const first = alone ? this.tunes.first?.() : undefined
     o.hz = this.tuneHz(degree); o.ratio = this.tuneHz(upper) / o.hz
-    o.delay = time - this.context!.currentTime; o.seconds = seconds; o.level = hornLevel.value * TUNE_LEVEL * (first && finitePos(first) ? replyLift(this.distanceTo(first), away) : 1)
+    o.delay = time - this.context!.currentTime; o.seconds = seconds; o.level = hornLevel.value * (alone ? TUNE_SOLO_LEVEL : TUNE_LEVEL) * (first && finitePos(first) ? replyLift(this.distanceTo(first), away) : 1)
     this.cue('horn', at, o, true)
   }
   /** Metres from the listener to the nearest image of `at`. */
