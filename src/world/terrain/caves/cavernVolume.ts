@@ -692,11 +692,13 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // read as a grey apron three times the mouth's width, harshest on snow (#819, found by
           // hiding one mesh at a time on Ice 7 and Alpine 894493). Walls, undersides and the damp
           // margin of the stream stay rock.
+          let trench = 0
           if (c.springSurvey && real && skin < 0.98 && nY > 0.38 && s < c.portal + 2) {
             // Rock within a stride of where the hillside lay has no roof either, whatever the cut
             // does at that exact spot: without this the shallow end of the trench kept shards of
             // cave rock between the islands of ground the cut leaves standing (Ice 7 frames).
             const sky = Math.max(smoothstep(0.05, -0.4, surfaceField(data, c, world.x, world.z)), smoothstep(1.4, 0.3, original - y))
+            trench = sky
             if (sky > 0) {
               const bank = Math.abs(t - centreline(c, s))
               const damp = smoothstep(3.1, 0.5, y - floorY) * smoothstep(3.4, 1.6, bank)
@@ -705,6 +707,10 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           }
           vSkin[v] = skin
           vAo[v] = aoBefore(world.x, world.z)
+          // The trench is a hollow the terrain's baked shading never saw: darken its floor with depth
+          // below the old hillside, most under the brow, so the mouth sits in shade instead of
+          // reading as a hole torn in a lit sheet.
+          if (trench > 0) vAo[v] *= 1 - 0.5 * trench * smoothstep(0.4, 4.5, original - y) * smoothstep(-6, c.portal - 2, s)
           // A cavern darkens over its first 16 m past the portal; a shallow shelter over most of its roof,
           // and further, so a 10 m overhang reads as a shadowed recess from across a lake (#762).
           const depth = c.shelter ? smoothstep(-2, Math.max(4, (c.length - c.portal) * 0.6), distIn) : smoothstep(-3, 16, distIn)
@@ -906,8 +912,6 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           const skinVol = new Float32Array(vCount)
           const skinAo = new Float32Array(vCount)
           const skinRoad = new Float32Array(vCount).fill(ROAD_DIST_CAP)
-          const cover = c.springSurvey ? new Float32Array(vCount).fill(1) : undefined
-          const bank = { s: 0, t: 0 }
           if (skin && vCount > 0) {
             for (let i = 0; i < vCount; i++) {
               const i3 = i * 3
@@ -924,22 +928,6 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               skinNor[i3 + 2] = skin.normals[i3 + 2]
               skinVol[i] = samplePatch(g, g.volcanic, cell, half, wx, wz, false)
               skinAo[i] = aoBefore(wx, wz)
-              if (cover && !skin.boundaryVertices[i]) {
-                toLocal(c, wx, wz, bank)
-                const { s, t } = bank
-                const height = wy - floorAt(c, s)
-                if (s > -6 && s < c.portal + 2 && height > -3 && height < 6.1) {
-                  // Measure distance to the cut, excluding the original
-                  // hillside from the field. Only the lip itself is bare:
-                  // turf, snow and scree run up to within a stride of it.
-                  // A scar several metres wide read as a collar stamped
-                  // around every mouth, darkest on snow (#819).
-                  const d = rockField(c, s, t, wy, wy + 8, sample).value
-                  const stripped = smoothstep(0.9, 0.25, d) * smoothstep(-3, -0.3, height)
-                    * smoothstep(6.1, 4.55, height) * smoothstep(-6, -2, s)
-                  cover[i] = 1 - stripped
-                }
-              }
             }
           }
           const realGround: CavernGroundMesh = {
@@ -947,7 +935,6 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             normals: skinNor,
             volcanic: skinVol,
             road: skinRoad,
-            cover,
             ao: skinAo,
             indices: skin ? skin.indices.slice() : new Uint32Array(0),
           }
