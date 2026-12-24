@@ -79,6 +79,7 @@ import { createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weat
 import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, storminess, sunDogFrequency } from './weather/params'
 import { AURORA_MIN_LEVEL, AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDogForceFloor, sunDogOccurrence } from './sky/sunDogOccurrence'
+import { updateSeaGlow } from './water/seaGlow'
 import { sunDayEpoch } from './sky/dayParams'
 import { effectiveDayLength } from './sky/dayCycle'
 import { qualityLevel, resolvedQualityProfile } from '../core/quality'
@@ -1307,6 +1308,8 @@ export function createEnvironment(
     const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value * INV_24 : 0
     const sunDogDays = dayLength > 0 ? days : P.sunTimeOfDay.value * INV_24
     const sunDogGate = sunDogOccurrence(lookIdx, worldSeed.value, sunDogDays, sun[1], sunDogFrequency.value)
+    // Glowing wake (#958): tonight's gate and plankton patches, from the same seed, look and room clock.
+    updateSeaGlow(lookIdx, worldSeed.value, sunDogDays, sun[1])
     const optics = sky.optics.value
     if (skyAtmoOptics.value > 0 && airVis > 0) {
       const halo = iceHaloWeight(sun[1])

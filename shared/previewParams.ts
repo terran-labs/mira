@@ -399,6 +399,36 @@ export const sunDogFrequency = defineParam<number>({
   group: 'Weather', scope: 'world', default: 0.5, min: 0, max: 1, step: 0.01,
 })
 
+/**
+ * Glowing wake (#958): how often a living salt sea lights up blue-green where it is disturbed
+ * (src/world/water/seaGlowOccurrence.ts). 0 never, 0.5 each world's natural rarity, 1 every
+ * night. World scoped, so a room shares its nights. Off until the owner signs the look off.
+ */
+export const seaGlowFrequency = defineParam<number>({
+  id: 'weather.seaGlowFrequency', label: 'Glowing sea rarity (0 off, 0.5 natural, 1 every night)',
+  group: 'Weather', scope: 'world', default: 0, min: 0, max: 1, step: 0.01,
+})
+
+/**
+ * Glowing wake (#958): how bright this player's sea glows on a glow night, 0 to 1. The level may
+ * hold it down (PRESET_TABLE); the term is always in the sea shaders behind one uniform, so
+ * changing it builds nothing.
+ */
+export const waterSeaGlow = defineParam<number>({
+  id: 'water.seaGlow', label: 'Glowing sea brightness', group: 'Water', scope: 'client',
+  default: 1, min: 0, max: 1, step: 0.05,
+})
+
+/**
+ * Glowing wake (#958), the three previews the owner chooses between (docs/ART-STYLE.md section 7):
+ * 0 smooth light, 1 fine points of light up close, 2 a pale core in the brightest water. A
+ * uniform, so switching builds nothing. Goes away once one is chosen.
+ */
+export const waterSeaGlowLook = defineParam<number>({
+  id: 'water.seaGlowLook', label: 'Glowing sea look (0 smooth, 1 points, 2 pale core)', group: 'Water', scope: 'client',
+  default: 0, min: 0, max: 2, step: 1,
+})
+
 export const wingScan = defineParam<number>({
   id: 'buggy.wingScan', label: 'Horizontal wing lattice scan',
   group: 'Buggy', scope: 'world', default: 1, min: 0, max: 1, step: 1,

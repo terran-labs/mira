@@ -180,11 +180,16 @@ export class Ripples {
     return compute(worldXZ).toVar()
   }
   private lift = uniform(waterRippleLift.value).setGroup(renderGroup).onRenderUpdate(()=>waterRippleLift.value)
-  /** Surface slope (dx, dz) directly, sharing one 4-smoothstep window edge instead of 4x4 + normalize + div. */
+  /**
+   * Surface slope (dx, dz) directly, sharing one 4-smoothstep window edge instead of 4x4 + normalize + div.
+   * xy is the slope the light takes, thinned behind a hull by water.wakeLook. zw is the whole
+   * gradient from the same four taps, hull forcing included, whatever the wake look: the energy
+   * the glowing wake reads (seaGlow.ts, #958).
+   */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   rippleSlope(worldXZ:any):any {
     const compute=Fn(([xz]:[any])=>{
-      const s=vec2(0,0).toVar()
+      const s=vec4(0,0,0,0).toVar()
       // Uniform guard skips tile wrap and bounds math on every sea pixel when ripples are asleep.
       If(this.active.greaterThan(.5),()=>{
         const delta=xz.sub(this.center).toVar()
@@ -208,7 +213,7 @@ export class Ripples {
           const dX=sR.sub(sL).toVar(), dZ=sU.sub(sD).toVar()
           const gradR=vec2(dX.x,dZ.x), gradB=vec2(dX.y,dZ.y)
           const grad=this.wakeSheen.equal(1).select(gradR,gradB.add(gradR.sub(gradB).mul(this.wakeSheen)))
-          s.assign(grad.mul(scale))
+          s.assign(vec4(grad,gradR).mul(scale))
         })
       })
       return s

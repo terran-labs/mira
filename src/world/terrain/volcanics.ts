@@ -32,6 +32,7 @@ import { LavaBankEmbers } from './LavaBankEmbers'
 import { applyCurve, horizonState, markStaticCurveTree, overHorizon } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { setWaterSplitBed } from '../water/sideOfSurface'
+import { setSeaGlowWorld } from '../water/seaGlow'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { createSeaIceMaterial, seaFrozen, SEA_ICE_FRICTION } from './seaIce'
@@ -940,6 +941,7 @@ export class Volcanics implements System {
     // The shore's crowns over the water bed, on every world; a surface that does not read them has no setter.
     this.newSea.setCanopy?.(data)
     setWaterSplitBed(this.bed)
+    setSeaGlowWorld(data)
     this.ambient.setBed(this.bed)
     // Every surface shows the shared field for its body (liquidWaves.ts): what floats and what is
     // drawn are the same surface. Lava has one field everywhere.

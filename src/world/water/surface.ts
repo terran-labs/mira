@@ -26,6 +26,7 @@ import {
 } from 'three/tsl'
 import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
 import { rippleField } from './ripples'
+import { seaGlowLight } from './seaGlow'
 import { worldGravity } from '../../../shared/params'
 import {
   MAX_SURF_BREAKS, SURF_CELL_FADE_MAX, SURF_CELL_FADE_MIN, SURF_GROUP_K_RATIO, SURF_HARMONIC_ALPHA,
@@ -1446,11 +1447,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   // The simulated ripples round the camera (water.ripples): vehicle wakes and splashes. Zero
   // outside their window and while they are off. Seen in the lighting, on still water too.
   // On a river only where it has settled into still water, as that water shows them.
-  {
-    const ripple = rippleField.rippleSlope(p.xz)
-    sx = sx.add(ripple.x.mul(detailShare))
-    sz = sz.add(ripple.y.mul(detailShare))
-  }
+  const ripple = rippleField.rippleSlope(p.xz)
+  sx = sx.add(ripple.x.mul(detailShare))
+  sz = sz.add(ripple.y.mul(detailShare))
 
   // Lit as the slope says, flipped when seen from below. Share one normalized wave normal across
   // shading, underside Snell window, sun-path glint, and specular anti-aliasing.
@@ -1920,7 +1919,11 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       return model
     } as typeof material.setupLightingModel
   }
-  material.emissiveNode = select(faceDirection.greaterThan(0), aboveLight.mul(caveSkyAccess(positionWorld)), below)
+  // Glowing wake (#958, seaGlow.ts): the sea's own light where it is stirred, on a glow night. Added
+  // outside the cave's sky shade because no sky sends it, and from below too, where no foam is drawn
+  // (foam is 0 on the underside), so only the ripples light the ceiling. One compare when the gate is 0.
+  const seaGlow = Fn(() => seaGlowLight({ xz: p.xz, slope: ripple.zw, foam, sea: waterModeU.x, dist }))().toVar()
+  material.emissiveNode = select(faceDirection.greaterThan(0), aboveLight.mul(caveSkyAccess(positionWorld)), below).add(seaGlow)
   // The captured hull and sky already took the water column's extinction. Only the
   // interface contributes here; beyond the critical angle none of the captured sky transmits.
   // The underside only exists for a camera in the water; from above it would be the far sea

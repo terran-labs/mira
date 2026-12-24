@@ -14,6 +14,7 @@ import {
 } from 'three/tsl'
 import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
 import { rippleField } from './ripples'
+import { seaGlowLight } from './seaGlow'
 import { worldGravity } from '../../../shared/params'
 import {
   MAX_SURF_BREAKS, SURF_CELL_FADE_MAX, SURF_CELL_FADE_MIN, SURF_GROUP_K_RATIO, SURF_HARMONIC_ALPHA,
@@ -749,7 +750,9 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         // Deep inside roofed sea-grottos and caves the water cannot see the open sky (#715, #724).
         // Slot 0 tracks the cavern nearest the camera and skips on a single uniform branch outside caves.
         const skyOpen = caveSkyAccess(p, 1).toConst()
-        const rgb = diffuse.add(envSpec.mul(fresnel)).add(glint).add(aerationLight(foam, current, liquidDaylightNode)).mul(skyOpen)
+        // Glowing wake (#958, seaGlow.ts): the sea's own light, so outside the cave's sky shade.
+        const seaGlow = seaGlowLight({ xz: p.xz, slope: ripple.zw, foam, sea: waterModeU.x, dist })
+        const rgb = diffuse.add(envSpec.mul(fresnel)).add(glint).add(aerationLight(foam, current, liquidDaylightNode)).mul(skyOpen).add(seaGlow)
         const foamOp = foam.mul(0.9).toConst()
         const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, viewDir) : grazingHere
         const waterOp = callWaterOpacity(float(0), foamOp, path, extinction, opticalGrazing)
@@ -768,7 +771,9 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         critCos: underTirCos, minEdge: underMinEdge, pixelCos: footprint.mul(invDist).add(rip.z),
         sunDir, sunCol: sunLightCol, shallow: shallowColour, deep: deepColour, dayLight: liquidDaylightNode,
       }) as N).toConst()
-      out.assign(vec4(under.rgb, mix(float(1), underWindowOpacity, under.w).mul(inWaterSurface)))
+      // From below only the ripples light the ceiling: no foam is drawn on the underside.
+      const seaGlowUnder = seaGlowLight({ xz: p.xz, slope: ripple.zw, foam: null, sea: waterModeU.x, dist })
+      out.assign(vec4(under.rgb.add(seaGlowUnder), mix(float(1), underWindowOpacity, under.w).mul(inWaterSurface)))
     })
     return out
   })().toVar('mobileSeaResult')
