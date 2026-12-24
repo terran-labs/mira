@@ -4,7 +4,7 @@
  * worlds), C: Joint gullies (new worlds)"); the joint slots are drawn only (goatTrails/JointSlots.ts),
  * these two change the ground.
  *
- * A cleft runs on from the end of a shelf's floor, turned into the hill: a floor 12 m wide that climbs
+ * A cleft runs on from the end of a shelf's floor, turned into the hill: a floor 14 m wide that climbs
  * gently into the rock while the hill rises on both sides, steep granite walls about 5 to 24 m high (no deeper than a shelf's own cut),
  * and a round bowl at its end wide enough to turn in. A vehicle that drives in drives out the way it
  * came.
@@ -14,7 +14,7 @@
  * anywhere and driven along.
  *
  * The safety rule for both (#820): nothing between 0.35 m and 10 m wide anywhere a wheel can reach.
- * A cleft's floor is 12 m wide and a gully's trough is about 13 m wide at half its depth; both are cut
+ * A cleft's floor is 14 m wide (at least 10 m of it level on the 4 m grid) and a gully's trough is about 13 m wide at half its depth; both are cut
  * into the 4 m heightfield, so the collider is exactly the rock that is drawn.
  *
  * They keep clear of what the shelves keep clear of: roads and their shoulders, pads, rivers and
@@ -44,8 +44,8 @@ export interface FissureResult {
 export const FISSURES = {
   /** Share of shelves that get a cleft. */
   cleftShare: 1,
-  /** Floor half width (m): 12 m of level floor. */
-  cleftHalf: 6,
+  /** Floor half width (m): 14 m of level floor, so at least 10 m of it lies flat on the 4 m grid. */
+  cleftHalf: 7,
   /** Radius of the turning bowl at the cleft's end (m). */
   cleftBowl: 9,
   /** Floor climb into the hill, rise over run: well under the Buggy's tested 0.249. */

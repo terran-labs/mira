@@ -144,12 +144,14 @@ describe('every vehicle leaves a granite cleft and gully under its own power (#8
       // From here on, nothing but physics may move it.
       const writes = watchWrites(v)
       const seconds = (Math.abs(to - at) * 2) / PACE * 2.5 + 30
+      const s0 = v.body.translation(), from = { x: s0.x, y: s0.y, z: s0.z }
       const out = kind === 'jet' ? flyOut(h, v, input, site, seconds) : follow(h, v, input, site.fissure.path, at, to, seconds)
       const p = v.body.translation()
+      const where = `from (${from.x.toFixed(0)}, ${from.y.toFixed(0)}, ${from.z.toFixed(0)}) to (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}), up ${upY(v).toFixed(2)}`
       h.world.free()
       expect(writes, 'nothing but physics moved it').toEqual([])
       expect([p.x, p.y, p.z].every(Number.isFinite)).toBe(true)
-      expect(out, `${kind} left the ${which} on seed ${site.seed}`).toBe(true)
+      expect(out, `${kind} left the ${which} on seed ${site.seed}: ${where}`).toBe(true)
     }, 180_000)
   }
 })

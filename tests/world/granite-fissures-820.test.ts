@@ -32,36 +32,35 @@ beforeAll(() => {
 }, 240_000)
 
 /**
- * Width (m) at half depth of the trough a wheel meets: on the profile of the carved ground across the
- * line, the span around the bottom lying below halfway from the bottom to the lower of its two rims.
- * Undefined where the trough is shallower than 0.35 m.
+ * The widths that matter for a wheel, every 4 m along a fissure, sampled 0.5 m apart on the
+ * collider's surface (HeightSampler matches its triangles). A gully: how wide its cut is at half
+ * its depth (what the gully adds to the hillside, whose own dips are not its doing). A cleft: how
+ * wide its level floor is, the ground within 0.5 m of the floor's height either side of the line.
  */
-function troughWidth(prof: number[], step: number): number | undefined {
-  const mid = Math.floor(prof.length / 2), near = Math.round(8 / step)
-  let b = mid
-  for (let i = mid - near; i <= mid + near; i++) if (prof[i] < prof[b]) b = i
-  let left = -Infinity, right = -Infinity
-  for (let i = 0; i < b; i++) left = Math.max(left, prof[i])
-  for (let i = b + 1; i < prof.length; i++) right = Math.max(right, prof[i])
-  const depth = Math.min(left, right) - prof[b]
-  if (!(depth >= 0.35)) return undefined
-  const cut = prof[b] + depth / 2
-  let i0 = b, i1 = b
-  while (i0 > 0 && prof[i0 - 1] <= cut) i0--
-  while (i1 < prof.length - 1 && prof[i1 + 1] <= cut) i1++
-  return (i1 - i0) * step
-}
-
-/** The trough's width at half depth across a fissure, every 4 m along it, on the collider's surface. */
-function widths(on: TerrainData, f: GraniteFissure): number[] {
-  const sn = new HeightSampler(on), p = f.path, out: number[] = []
+function widths(off: TerrainData, on: TerrainData, f: GraniteFissure, kind: 'clefts' | 'gullies'): number[] {
+  const so = new HeightSampler(off), sn = new HeightSampler(on), p = f.path, out: number[] = []
+  const STEP = 0.5, R = 40
   for (let s = 1; s < p.length / 4 - 1; s += 2) {
     const tx = p[4 * s + 4] - p[4 * s - 4], tz = p[4 * s + 5] - p[4 * s - 3], tl = Math.hypot(tx, tz)
-    const nx = -tz / tl, nz = tx / tl
-    const prof: number[] = []
-    for (let o = -40; o <= 40; o += 0.5) prof.push(sn.heightAt(p[4 * s] + nx * o, p[4 * s + 1] + nz * o))
-    const w = troughWidth(prof, 0.5)
-    if (w !== undefined) out.push(w)
+    const nx = -tz / tl, nz = tx / tl, cx = p[4 * s], cz = p[4 * s + 1]
+    const at = (o: number) => sn.heightAt(cx + nx * o, cz + nz * o)
+    if (kind === 'clefts') {
+      const floor = p[4 * s + 2]
+      if (Math.abs(at(0) - floor) > 0.5) continue
+      let a = 0, b = 0
+      while (a > -R && Math.abs(at(a - STEP) - floor) <= 0.5) a -= STEP
+      while (b < R && Math.abs(at(b + STEP) - floor) <= 0.5) b += STEP
+      out.push(b - a)
+    } else {
+      const cut = (o: number) => so.heightAt(cx + nx * o, cz + nz * o) - at(o)
+      const d = cut(0)
+      // Where the carve tapers to nothing at a gully's ends there is no trough to fall into.
+      if (d < 0.35) continue
+      let a = 0, b = 0
+      while (a > -R && cut(a - STEP) >= d / 2) a -= STEP
+      while (b < R && cut(b + STEP) >= d / 2) b += STEP
+      out.push(b - a)
+    }
   }
   return out
 }
@@ -83,10 +82,10 @@ describe('granite fissures (#820)', () => {
 
   for (const seed of SEEDS) {
     it(`no trough a wheel can reach is between 0.35 m and 10 m wide, seed ${seed}`, () => {
-      const { on } = worlds.get(seed)!
+      const { off, on } = worlds.get(seed)!
       const narrow: string[] = []
       for (const kind of ['clefts', 'gullies'] as const) on.graniteFissures?.[kind].forEach((f, i) => {
-        for (const w of widths(on, f)) if (w < 10) narrow.push(`${kind} ${i}: ${w} m`)
+        for (const w of widths(off, on, f, kind)) if (w < 10) narrow.push(`${kind} ${i}: ${w} m`)
       })
       expect(narrow).toEqual([])
     })

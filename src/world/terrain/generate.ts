@@ -42,7 +42,7 @@ import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
-import { alpineGeomorphPass, graniteShelvesPass } from './alpineGeo/pass'
+import { alpineGeomorphPass, graniteShelvesPass, graniteFissuresPass } from './alpineGeo/pass'
 import type { GraniteShelf } from './alpineGeo/shelves'
 import type { GraniteFissure } from './alpineGeo/fissures'
 import { type Road, roadsPass } from './roads'
@@ -1530,7 +1530,7 @@ export const shapePass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, alpineGeomorphPass, roadsPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, graniteShelvesPass, forestPass]
+  return [shapePass, alpineGeomorphPass, roadsPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, graniteShelvesPass, graniteFissuresPass, forestPass]
 }
 
 /**
