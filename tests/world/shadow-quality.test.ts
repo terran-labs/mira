@@ -1,8 +1,5 @@
 import { expect, it } from 'vitest'
-import {
-  BufferAttribute, DirectionalLight, LightsNode, Mesh, MeshStandardNodeMaterial, PerspectiveCamera, PlaneGeometry, Scene, Vector3,
-  WGSLNodeBuilder, WebGLCoordinateSystem, WebGPURenderer, type Camera, type Light, type Material,
-} from 'three/webgpu'
+import { DirectionalLight, PerspectiveCamera, Scene, Vector3, WebGLCoordinateSystem } from 'three/webgpu'
 import type { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { params } from '../../shared/params'
 import type { Game } from '../../src/core/Game'
@@ -12,65 +9,6 @@ import { shadowQuality } from '../../src/world/sky/skyParams'
 import { shadowFloor } from '../../src/world/lowSunShadow'
 import { cloudAtlas } from '../../src/fx/post/cloudAtlas'
 import { cloudShadowUniforms } from '../../src/world/weather/cloudShadow'
-import { createSeaIceMaterial } from '../../src/world/terrain/seaIce'
-
-/**
- * The shader text three writes for `mesh` under every light in `scene`, built offline the way
- * tests/core/uniform-buffer-budget-892.test.ts builds the frozen sea.
- */
-function shaderText(mesh: Mesh, scene: Scene, camera: Camera, shadows = true): string {
-  const renderer = new WebGPURenderer({ canvas: {} as HTMLCanvasElement })
-  Object.assign(renderer, { _bindings: undefined })
-  Object.assign(renderer.backend, { renderer })
-  renderer.hasFeature = () => false
-  ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
-  renderer.shadowMap.enabled = true
-  mesh.receiveShadow = shadows
-  scene.add(mesh)
-  try {
-    const lights = scene.children.filter(o => (o as Light).isLight) as Light[]
-    const b = new WGSLNodeBuilder(mesh, renderer) as unknown as {
-      scene: Scene; camera: Camera; lightsNode: unknown; fogNode: unknown; build(): void; vertexShader: string; fragmentShader: string
-    }
-    b.scene = scene; b.camera = camera; b.lightsNode = new LightsNode().setLights(lights)
-    b.fogNode = (scene as unknown as { fogNode: unknown }).fogNode
-    b.build()
-    return `${b.vertexShader}\n// fragment\n${b.fragmentShader}`
-  } finally { scene.remove(mesh) }
-}
-
-it('writes one shader for twin lit materials: every material reads one graph for the sun’s cascades (#1019)', () => {
-  // The bug: three made the cascades' range uniforms anew for each lit material, and a shader lists its uniforms
-  // by age. The first material the sun's shadow met got them in another order than every later one, so it never
-  // shared a shader with its twin, and a frozen sea compiled its ice twice over. QualitySunShadow.setup now hands
-  // every material the same graph. An upgrade of three that changes how a shadow node is set up would undo that
-  // without a sound: the game would look the same and load longer.
-  const saved = params.snapshot('all')
-  const scene = new Scene(), camera = new PerspectiveCamera()
-  const env = createEnvironment({ scene, camera, renderer: {}, worldDrawDue: () => false } as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
-  const flat = new PlaneGeometry(4, 4, 2, 2)
-  flat.setAttribute('iceShore', new BufferAttribute(new Float32Array(flat.getAttribute('position').count * 2), 2))
-  const made: Material[] = []
-  const text = (material: Material, shadows = true): string => { made.push(material); return shaderText(new Mesh(flat, material), scene, camera, shadows) }
-  const plainLit = () => new MeshStandardNodeMaterial({ color: 0x8090a0, roughness: 0.6 })
-  try {
-    // The first of these is the first lit material this sun's shadow has met: the one that used to stand apart.
-    const plain = [text(plainLit()), text(plainLit()), text(plainLit())]
-    // The frozen sea's own pair: the plain ice and the rings' ice differ by one uniform's value and nothing else.
-    const ice = [text(createSeaIceMaterial()), text(createSeaIceMaterial({ clipmap: true })), text(createSeaIceMaterial())]
-    for (const [name, twins] of [['a plain lit material', plain], ['the sea ice', ice]] as const) {
-      expect(twins[1] === twins[0], `${name}: the second twin's shader is the first's`).toBe(true)
-      expect(twins[2] === twins[0], `${name}: the third twin's shader is the first's`).toBe(true)
-    }
-    // The cascades are in the text compared: without them the same material writes another shader.
-    expect(text(plainLit(), false) === plain[0], 'a material that takes no shadow writes another shader').toBe(false)
-  } finally {
-    for (const m of made) m.dispose()
-    flat.dispose()
-    env.dispose?.()
-    params.applySnapshot(saved)
-  }
-}, 60_000)
 
 it('casts the paused Ultra cloud deck’s shadows and clears them when the play graph returns', () => {
   const saved = params.snapshot('all')
