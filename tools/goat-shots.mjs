@@ -139,7 +139,7 @@ const install = async ([band, seconds]) => {
       const reach = Math.max(...path.map(p => Math.hypot(p.x - all.x, p.z - all.z)))
       const a = path[0], b = path[path.length - 4], across = Math.atan2(b.z - a.z, b.x - a.x) + Math.PI / 2
       const eye = camera(all, (reach * 1.1 + 5) * wide, 1.6, across)
-      cue(t, lead); look(eye, all, 50)
+      cue(t, lead); look(eye, all, phone ? 50 : 36)
       return { t, bounding: best, reach: round(reach), dist: round(eye.distanceTo(all)), eye: spot(eye), at: spot(all) }
     }
     if (name === 'creep' || name === 'weave') {
@@ -175,7 +175,7 @@ const install = async ([band, seconds]) => {
       const [ax, az] = onLine(d - 2), [bx, bz] = onLine(d + 2)
       const eye = camera(all, 12 * wide, 3, Math.atan2(bz - az, bx - ax) + .75)
       // Two seconds under way before the first recorded frame, at which it is some seventeen metres off.
-      cue(t + 1, lead); look(eye, all, 55)
+      cue(t + 1, lead); look(eye, all, phone ? 55 : 42)
       window.goatDrive = () => {
         const [x, z] = onLine(from), [nx, nz] = onLine(from + 2), dx = (nx - x) / 2, dz = (nz - z) / 2
         s.player.teleport({ x, y: land(x, z) + .8, z }, Math.atan2(-dx, -dz))
