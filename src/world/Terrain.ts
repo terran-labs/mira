@@ -17,6 +17,8 @@ import type { SpringCavePlacement } from './terrain/springCaveLayout'
 import type { CavernKind, CavernPlacement } from './terrain/caves/cavernShape'
 import type { MapSurface } from './terrain/mapColours'
 import type { SurfaceKind } from './terrain/surface'
+import type { SculptStamp } from './terrain/sculpt'
+import type { PlayerPaths } from './terrain/playerPaths'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
 import type { LiquidBody } from './water/liquidWaves'
@@ -233,6 +235,8 @@ export interface Terrain {
   builtPassage?(): Passage | null
   setBasePreview?(placement: SpaceBasePlacement | null): void
   moveBasePreview?(x: number, y: number, z: number, yaw: number): void
+  /** Whether the ground now standing is this world's, at its settings now, with exactly this hand shaping and these paths (#542). */
+  madeWith?(sculpt: readonly SculptStamp[], paths: PlayerPaths): boolean
   /** Regenerate the ground in place after the player shaped it by hand (sculpt.ts). */
   reshape?(): void
   /**

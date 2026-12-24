@@ -572,8 +572,14 @@ function openRails(primitives: ArchPrimitive[]): ArchPrimitive[] {
   })
 }
 
-/** Which pieces belong together. Returns, for each piece index, the index of its island's root. */
-function islands(pieces: readonly BuildPiece[]): number[] {
+/** Which pieces stand together: an island, and every other its bridges reach. For each piece, the index of the first of them. */
+export const standingTogether = (pieces: readonly BuildPiece[]): number[] => islands(pieces, true)
+
+/**
+ * Which pieces belong together. Returns, for each piece index, the index of its island's root.
+ * `bridged`: islands a ramp or bridge joins count as one, where otherwise it belongs to the one it lands on.
+ */
+function islands(pieces: readonly BuildPiece[], bridged = false): number[] {
   const parent = pieces.map((_, i) => i)
   const find = (i: number): number => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i }
   const join = (a: number, b: number) => { a = find(a); b = find(b); if (a !== b) parent[Math.max(a, b)] = Math.min(a, b) }
@@ -592,7 +598,7 @@ function islands(pieces: readonly BuildPiece[]): number[] {
       const low = (a.y2 ?? a.y) >= a.y ? [a.x, a.y, a.z] : [a.x2!, a.y2!, a.z2!]
       for (const end of [high, low]) {
         const j = pieces.findIndex((_, k) => k !== i && onTop(end[0], end[1], end[2], k, 3))
-        if (j >= 0) { join(i, j); break }
+        if (j >= 0) { join(i, j); if (!bridged) break }
       }
       continue
     }

@@ -59,7 +59,7 @@ it('holds the brakes and hears no drive while the build camera flies, and lets t
     const s = input.poll()
     expect([s.x, s.y, s.z, s.w, s.fire, s.brakes]).toEqual([0, 0, 0, 0, false, true])
   }
-  key('keyup', 'KeyW')
+  key('keyup', 'KeyW'); input.sampleTouchDrive(0)
   input.brakesLocked = false
   const s = input.poll()
   expect([s.y, s.brakes]).toEqual([0, false])

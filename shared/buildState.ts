@@ -257,6 +257,16 @@ export function buildText(half: BuildHalf, item: unknown): string {
   return JSON.stringify(rest)
 }
 
+/** A piece set higher or lower where it stands: its number, its height, and for a ramp or bridge its far end's. */
+export type WireLift = readonly [n: number, y: number, y2?: number]
+
+/** A piece at the heights a lift gives it, or undefined when that is not a piece that passes: too steep a ramp, or a height for an end it has not got. */
+export function liftedPiece(piece: WirePiece, lift: readonly unknown[]): WirePiece | undefined {
+  if (lift.length !== (piece.x2 === undefined ? 2 : 3)) return undefined
+  const lifted = cleanBuildItem('p', { ...piece, y: lift[1], ...(lift.length === 3 ? { y2: lift[2] } : {}) }) as WirePiece | undefined
+  return lifted && { ...lifted, id: piece.id }
+}
+
 /** An item as the room holds it. `n`: its number, rising with every item the room accepts. `a`: its author's place in the authors table. */
 export interface BuildRow { n: number; a: number; d: unknown }
 
@@ -275,7 +285,7 @@ export function cleanBuildRows(half: BuildHalf, raw: { d: readonly unknown[]; ns
   return out
 }
 
-/** The most an edit may carry: items added, numbers taken away, and characters in all, far under what any message may be. */
+/** The most an edit may carry: items added, numbers taken away (or pieces lifted), and characters in all, far under what any message may be. */
 export const BUILD_EDIT_ADDS = 64
 export const BUILD_EDIT_DROPS = 128
 export const BUILD_EDIT_CHARS = 2048

@@ -1175,6 +1175,7 @@ async function main(): Promise<void> {
     movePreview: (x, y, z, yaw) => terrain.moveBasePreview?.(x, y, z, yaw),
     onWorldRebuilt: listener => terrain.onRegenerate?.(listener) ?? (() => {}),
     reshape: () => terrain.reshape?.(),
+    groundMadeWith: (stamps, paths) => terrain.madeWith?.(stamps, paths) ?? true,
     scatterKinds: () => scatterKindsFor((terrain as { data?: { trees: Float32Array } }).data ?? { trees: new Float32Array(0) }, hasGroundFlora(currentTerrainSettings().look)),
     solo: () => roomHumans() === 0,
     // Both read the world as it stands (scatter.ts, sculpt.ts); no answer before there is one.

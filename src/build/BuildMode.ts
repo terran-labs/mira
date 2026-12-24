@@ -53,6 +53,7 @@ import { copyCurveState } from '../world/curve'
 import { createSwitch, type Switch } from '../ui/inspector/switch'
 import { blockedByVehicle, clearArrival, piecesToHold } from './vehicleGuard'
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
+import { brushwork, keepSeats, readSeats, reseated, seatHeight, takeSeats, withoutSeats, type Seats } from './seating'
 import './build-mode.css'
 import {
   MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, buildFuse, clampScale, parseSave, pieceCenter, pieceFootprint, pieceKind, pieceRadius, pieceTops,
@@ -105,6 +106,8 @@ export interface BuildHost {
   room?: RoomBuild
   /** Regenerate the ground after the player shaped it. Absent where the ground cannot be reshaped. */
   reshape?(): void
+  /** Whether the ground now standing is this world's, made with exactly this shaping and these paths. Absent: it always is. */
+  groundMadeWith?(stamps: readonly SculptStamp[], paths: PlayerPaths): boolean
   /** The scatter brushes this world offers (scatter.ts scatterKindsFor). Absent: none. */
   scatterKinds?(): readonly ScatterKind[]
   /** Where the player's vehicle is, so nothing is built on top of it. */
@@ -295,6 +298,10 @@ export class BuildMode {
   private keeps = true
   private live = false
   private settled = ''
+  /** How far above the ground this player's world has its pieces standing (seating.ts). Null until first asked for. */
+  private seats: Seats | null = null
+  /** Pieces the ground has moved since the card last said so. */
+  private reseatedCount = 0
   /** What others in the room have changed since `takeUp` last ran. */
   private readonly theirs = new Set<BuildHalf>()
   /** The pieces last given to the world, so one coming in where a vehicle stands can wait. Null: nothing waits. */
@@ -465,6 +472,10 @@ export class BuildMode {
       }
     }
     if (half === 'r') this.paths.follow(this.now.r)
+    if (half === 'p' && this.now.p !== was) {
+      const before = new Set(was as readonly BuildItem[])
+      this.noteSeats(this.now.p.filter(p => !before.has(p)))
+    }
     return this.now[half] !== was
   }
 
@@ -483,6 +494,8 @@ export class BuildMode {
       const was = new Set(itemsOf(half, this.now)), is = new Set(itemsOf(half, { ...this.now, [half]: now }))
       const came = [...is].filter(item => !was.has(item)), gone = new Set([...was].filter(item => !is.has(item)))
       for (const item of came) { const maker = this.host.room!.maker(item); if (maker) this.makers.set(item, maker.name) }
+      // A friend's, set down just now: not what a room hands over on arriving, whose clearances are known.
+      if (half === 'p' && this.keeps && this.arrivedFor === this.host.room!.epoch) this.fresh.push(...came as BuildPiece[])
       this.now = { ...this.now, [half]: now }
       this.theirs.add(half)
       if (came.length || gone.size) this.rewrite(half, came, gone)
@@ -496,11 +509,16 @@ export class BuildMode {
   private rewrite(half: BuildHalf, came: readonly BuildItem[], gone: ReadonlySet<BuildItem>): void {
     // Most steps share their lists, so each list is done once.
     const done = new Map<unknown, Build>()
+    // A piece the ground has moved is the same piece at another height: it keeps its place, and is new to no step.
+    const idOf = (item: BuildItem) => half === 'p' ? (item as BuildPiece).id : -1
+    const had = new Set([...gone].map(idOf)), now = new Map(came.filter(item => had.has(idOf(item))).map(item => [idOf(item), item]))
+    const added = half === 'p' ? came.filter(item => !had.has(idOf(item))) : came
     const step = (build: Build): Build => {
       let made = done.get(build[half])
       if (!made) {
         const items = itemsOf(half, build)
-        made = withItems(build, half, [...items.filter(item => !gone.has(item)), ...came.filter(item => !items.includes(item))])
+        const left = items.flatMap(item => { const it = gone.has(item) ? half === 'p' && now.get(idOf(item)) : item; return it ? [it] : [] })
+        made = withItems(build, half, [...left, ...added.filter(item => !left.includes(item))])
         done.set(build[half], made)
       }
       return { ...build, [half]: made[half] }
@@ -533,13 +551,20 @@ export class BuildMode {
   /**
    * They come back to a room that holds the world's build. The room's is the one, but anything of
    * their own that only this browser has (the last edits before a reload, or work done meanwhile
-   * alone) goes to it too. Nothing is ever taken away by this.
+   * alone) goes to it too. Nothing is ever taken away by this. A piece the room has at another
+   * height is there: the ground has moved under one of the two (settle).
    */
   private bringMissing(): void {
     const room = this.host.room!, own = this.saved()
     for (const half of BUILD_HALVES) {
       const there = itemsOf(half, { ...NOTHING, [half]: this.inRoom(half) }), texts = new Set(there.map(item => itemText(half, item)))
-      const missing = itemsOf(half, own).filter(item => !this.makers.has(item) && !texts.has(itemText(half, item)))
+      let missing = itemsOf(half, own).filter(item => !this.makers.has(item) && !texts.has(itemText(half, item)))
+      if (half === 'p' && missing.length) {
+        const flat = (item: BuildItem) => { const p = item as BuildPiece; return itemText('p', { ...p, y: 0, ...(p.x2 === undefined ? {} : { y2: 0 }) }) }
+        const mine = new Set(itemsOf(half, own).map(item => itemText(half, item))), other = new Map<string, number>()
+        for (const item of there) if (!mine.has(itemText(half, item))) other.set(flat(item), (other.get(flat(item)) ?? 0) + 1)
+        missing = missing.filter(item => { const at = flat(item), left = other.get(at) ?? 0; other.set(at, left - 1); return left <= 0 })
+      }
       if (missing.length) room.push(half, this.key, [...there, ...missing] as never, there as never)
     }
   }
@@ -573,6 +598,8 @@ export class BuildMode {
       this.placed = null
       this.theirs.clear()
       this.keeps = !live
+      this.seats = null
+      this.fresh = []
       this.paths.close()
       this.now = !live || room!.isBuilder ? this.saved() : NOTHING
       this.paths.follow(this.now.r)
@@ -580,11 +607,13 @@ export class BuildMode {
     let first = false, arrived = false
     if (live) {
       const builder = room!.isBuilder
-      if (builder && room!.heldWorld !== key) { this.bring(); this.keeps = true; this.arrivedFor = room!.epoch }
+      const bringing = builder && room!.heldWorld !== key
+      if (bringing) { this.bring(); this.keeps = true; this.arrivedFor = room!.epoch }
       // Until every part has come, a build already on show stays as it is: no deck goes from under a vehicle.
       const ready = room!.ready(key)
       if (ready && builder && !this.keeps) { this.bringMissing(); this.keeps = true }
       if (ready || room!.heldWorld !== key) this.catchUp()
+      if (bringing) this.fresh = []
       if (ready && this.arrivedFor !== room!.epoch) {
         this.arrivedFor = room!.epoch
         first = true
@@ -596,14 +625,66 @@ export class BuildMode {
     } else {
       this.shown = this.canEdit = solo
     }
+    const lifted = (!live || room!.ready(key)) && this.settle(force || switched || first || wasShown !== this.shown)
+    // Brought up as the player comes back to the world: they are found a clear place in it, as on joining a room.
+    if (lifted && !this.placed) arrived = true
     this.settled = stamp()
     if (!this.canEdit) { this.stroke = null; this.spanStart = null }
-    if (force || switched || first || wasShown !== this.shown || this.theirs.has('p')) this.apply()
+    if (force || switched || first || wasShown !== this.shown || lifted || this.theirs.has('p')) this.apply()
     else this.renderState()
     // After the pieces are in the world: where the player may stand is asked of their colliders.
     if (arrived) this.arriveClear()
     if (!live || room!.heldWorld !== key || room!.ready(key)) this.askReshape(!live || switched || first)
     this.theirs.clear()
+  }
+
+  /** Pieces friends have set down since the clearances were last taken. */
+  private fresh: BuildPiece[] = []
+
+  /** True when what stands is this player's own world, on the ground that was made for it: only then do clearances mean anything. */
+  private get grounded(): boolean {
+    return this.keeps && this.shown && this.canEdit && (this.host.groundMadeWith?.(this.now.s, this.now.r) ?? true)
+  }
+
+  /**
+   * Pieces set down by hand stand where the player put them, so their clearance is measured now, and
+   * once the ground has caught up with their brush if it has not.
+   */
+  private noteSeats(placed: readonly BuildPiece[]): void {
+    if (!this.keeps) return
+    const was = this.seats ??= readSeats(this.key)
+    if (was && placed.length) this.seats = withoutSeats(was, placed)
+    if (!this.grounded) return
+    const ground = brushwork(this.now.s, this.now.r)
+    this.seats = takeSeats(this.now.p, this.seats?.ground === ground ? this.seats : null, ground, (x, z) => this.surface(x, z))
+    keepSeats(this.key, this.seats)
+  }
+
+  /**
+   * Bring what is built up or down to ground that has moved since it was built on (seating.ts): a new
+   * version of the game made this world's hills better, or somebody moved its sliders. Ground the
+   * player's own brush moved is left as they shaped it, and so is what stands on it. In a room the
+   * game of whoever started the world does this for everybody. True when anything moved.
+   */
+  private settle(ground: boolean): boolean {
+    const placed = this.fresh
+    if ((!ground && !placed.length && this.seats) || !this.grounded) return false
+    this.fresh = []
+    const seats = this.seats ??= readSeats(this.key)
+    const moved = ground && seats?.ground === brushwork(this.now.s, this.now.r) ? reseated(this.now.p, seats, (x, z) => this.surface(x, z)) : null
+    if (moved?.size) {
+      for (const [was, is] of moved) { const maker = this.makers.get(was); if (maker) this.makers.set(is, maker) }
+      if (this.live) this.host.room!.lift(this.key, moved)
+      const lift = (build: Build): Build => ({ ...build, p: build.p.map(p => moved.get(p) ?? p) })
+      this.history = this.history.map(lift)
+      this.undone = this.undone.map(lift)
+      this.redoBefore = this.redoBefore.map(lift)
+      this.now = this.live ? { ...this.now, p: this.inRoom('p') } : lift(this.now)
+      this.reseatedCount = moved.size
+      this.keep(['p'])
+    }
+    this.noteSeats(placed)
+    return !!moved?.size
   }
 
   /** What the world was last asked to be made with (reshapeAsk.ts). */
@@ -862,20 +943,8 @@ export class BuildMode {
   /** The side of the wrapping world, or 0 where it does not wrap (shared/wrap.ts treats 0 as no wrap). */
   private get size(): number { return this.host.worldSize?.() ?? 0 }
 
-  /** Height that seats a footprint on the ground without burying its uphill edge. */
-  private seat(x: number, z: number, radius: number, whole: boolean): number {
-    const heights = [this.surface(x, z)]
-    const rings = whole ? [0.4, 0.8] : [0.7]
-    for (const f of rings) {
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2
-        heights.push(this.surface(x + Math.cos(a) * radius * f, z + Math.sin(a) * radius * f))
-      }
-    }
-    heights.sort((a, b) => a - b)
-    // A whole base sits at its site's upper ground, as the world's own do, not on its highest rock.
-    return whole ? heights[Math.floor(heights.length * 0.7)] : heights[heights.length - 1]
-  }
+  /** Height that seats a footprint on the ground (seating.ts). */
+  private seat(x: number, z: number, radius: number, whole: boolean): number { return seatHeight(x, z, radius, whole, (px, pz) => this.surface(px, pz)) }
 
   private snap(v: number): number { return this.grid ? Math.round(v / 2) * 2 : v }
 
@@ -1067,7 +1136,13 @@ export class BuildMode {
     this.watchHeld()
     const opened = playing && offer && this.host.cardOpen()
     if (!opened) this.leave()
-    else if (!this.opened) { this.opened = true; this.renderPlants(); this.renderState() }
+    else if (!this.opened) {
+      this.opened = true
+      this.renderPlants()
+      if (this.reseatedCount) this.refuse(`The ground here has changed since you built. ${this.reseatedCount === 1 ? 'One piece' : `${this.reseatedCount} pieces`} moved up or down to stand on it.`)
+      this.reseatedCount = 0
+      this.renderState()
+    }
     // The player went to another camera by its own key: that is the build camera off.
     if (this.flying && !this.host.buildCameraHolds()) this.fly(false)
     this.runCourse(playing)

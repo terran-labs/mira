@@ -43,6 +43,18 @@ beforeEach(() => {
 })
 afterEach(() => { vi.useRealTimers(); params.set(buildEveryone.def.id, false, 'remote') })
 
+it('only whoever started the world moves what stands in it, and a refused move changes nothing', () => {
+  const host = join('Host'), sam = join('Sam')
+  open(host); add(host, pad(0)); settle(host, sam); add(sam, pad(100)); settle(host, sam)
+  const lift = (who: Client, lift: unknown) => { say(who, { type: 'build-edit', h: 'p', w: KEY, q: 9000 + Math.floor(clock), add: [], drop: [], lift }); settle(host, sam) }
+  const ys = (who: Client) => who.copy.pieces(KEY)!.map(p => p.y)
+  lift(sam, [[2, 90]])
+  for (const bad of [[[1, 'high']], [[1]], [7], 'up', [[1, 50], [2, 1e9]]]) lift(host, bad)
+  for (const who of [host, sam, join('Late')]) expect(ys(who)).toEqual([40, 40])
+  lift(host, [[1, 44], [2, 45.5], [99, 60]])
+  for (const who of [host, sam, join('Later')]) expect(ys(who)).toEqual([44, 45.5])
+})
+
 describe('two people building at once', () => {
   it('leaves everybody with one build in one order, each edit that crossed another among them', () => {
     const host = join('Host'), sam = join('Sam'), ann = join('Ann')

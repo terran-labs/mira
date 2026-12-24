@@ -51,18 +51,20 @@ const PAD = PIECE_KINDS.find(k => k.id === 'pad')!, GATE = PIECE_KINDS.find(k =>
 interface Fold { grid: El }
 interface Dock { toolButtons: Record<string, El>; hint: El; summary: string; shelves: Map<string, Fold>; everyone: { element: El; checked: boolean }; tool: string; kind: unknown; brushRadius: number; choose(k: unknown): void; chooseBrush(b: unknown): void; pick: () => unknown; stroke: unknown }
 
-function player(name: string, token: string, store = new Map<string, string>(), online = true) {
+function player(name: string, token: string, store = new Map<string, string>(), online = true, ground = 30) {
   const mine = { store, frames: [] as (() => void)[] }
   const on = <T>(run: () => T): T => { const was = page; page = mine; try { return run() } finally { page = was } }
   const copy = new RoomBuild()
   const me = { key: KEY, vehicle: { x: 900, y: 31, z: 900 }, bots: [] as { x: number; y: number; z: number }[], reshaped: 0, standing: 0,
     /** The Build card in the side panel, whether it is open, and whether its camera flies. */
-    card: false, open: false, flying: false, holds: true }
+    card: false, open: false, flying: false, holds: true,
+    /** How high the ground is, for this player's version of the game, and whether it has caught up with their brush. */
+    ground, made: true }
   let net: ReturnType<typeof joinRoom> | null = null
   const rebuilt: (() => void)[] = []
   const host: BuildHost = {
     canvas: new El() as never, camera: new THREE.PerspectiveCamera(), room: copy,
-    heightAt: () => 30, liquidHeightAt: () => -Infinity, look: () => 0, worldKey: () => me.key, playing: () => true, touch: () => false,
+    heightAt: () => me.ground, groundMadeWith: () => me.made, liquidHeightAt: () => -Infinity, look: () => 0, worldKey: () => me.key, playing: () => true, touch: () => false,
     setPlayerBases: placements => { me.standing = placements.length }, setPreview: () => {}, movePreview: () => {},
     onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, 
     card: body => { me.card = body !== null; if (!body) me.open = false }, cardOpen: () => me.open,
@@ -353,6 +355,71 @@ describe('somebody else\'s ground', () => {
     sam.brush(620, 500, road); play(1500, host, sam)
     const lines = [[0, 0, 50, 0, 100, 0], [500, 500, 560, 500, 620, 500]]
     for (const who of [host, sam]) expect(who.copy.paths(KEY)!.r.slice().sort((a, b) => a[0] - b[0])).toEqual(lines)
+  })
+})
+
+describe('ground that has moved since it was built on', () => {
+  const ys = (who: Player) => who.mode.pieces.map(p => p.y)
+  const gates = (who: Player) => (who.mode as unknown as { gates: { x: number; y: number }[] }).gates.map(g => [g.x, g.y])
+  /** Everybody's world is remade with its ground at this height, and their games are told. */
+  const remake = (ground: number, ...who: Player[]) => { for (const w of who) { w.me.ground = ground; w.on(() => { for (const run of w.rebuilt) run() }) } }
+
+  it('takes everybody\'s work with it, in its order and under its makers\' names', () => {
+    const host = player('Host', HOST), sam = player('Sam', SAM)
+    open(host); play(500, host, sam)
+    host.build(0, 0, GATE); play(800, host, sam); sam.build(100, 0, GATE); play(800, host, sam); host.build(200, 0, GATE); play(1500, host, sam)
+    remake(42, host, sam); play(1500, host, sam)
+    for (const who of [host, sam]) expect(gates(who)).toEqual([[0, 42], [100, 42], [200, 42]])
+    expect(host.copy.maker(host.mode.pieces[1])?.name).toBe('Sam')
+    // Sam's is still Sam's to take back, and it comes back at the height it has now.
+    sam.undo(); play(1000, host, sam)
+    expect(host.xs()).toEqual([0, 200])
+    sam.redo(); play(1000, host, sam)
+    expect(ys(host)).toEqual([42, 42, 42])
+    play(3000, host, sam)
+    expect(kept(host).pieces.map((p: { y: number }) => p.y)).toEqual([42, 42, 42])
+    // Somebody who joins now is given it as it stands.
+    const ann = player('Ann', ANN); play(500, ann)
+    expect(ys(ann)).toEqual([42, 42, 42])
+  })
+
+  it('is met once when its builder comes back in a new version, alone or to a room still holding it as it was', () => {
+    const host = player('Host', HOST), sam = player('Sam', SAM)
+    host.build(0); host.build(100); play(4000, host, sam)
+    host.leave(); play(500, sam)
+    const alone = player('Host', HOST, host.store, false, 36)
+    play(200, alone)
+    expect(ys(alone)).toEqual([36, 36])
+    // Their page starts by itself, on the new ground, and then finds the room with everything where it was.
+    remake(36, sam)
+    const back = player('Host', HOST, host.store, true, 36)
+    play(3000, back, sam)
+    for (const who of [back, sam]) { expect(who.xs()).toEqual([0, 100]); expect(ys(who)).toEqual([36, 36]) }
+  })
+
+  it('is left alone when it was the player\'s own brush, or the ground is still being made', () => {
+    const me = player('Me', HOST, undefined, false)
+    play(100, me); me.build(0); play(500, me)
+    me.brush(30, 0); me.me.made = false
+    remake(50, me); play(100, me)
+    expect(ys(me)).toEqual([30])
+    me.me.made = true
+    remake(50, me); play(100, me)
+    expect(ys(me)).toEqual([30])
+    // That is where it stands now, so from here on it goes with the ground again.
+    remake(55, me); play(100, me)
+    expect(ys(me)).toEqual([35])
+  })
+
+  it('does not bring a floor up through whoever is on it', () => {
+    const me = player('Me', HOST, undefined, false)
+    play(100, me); me.build(0); me.build(300); play(500, me)
+    me.me.vehicle = { x: 300, y: 31, z: 0 }
+    remake(40, me); play(100, me)
+    expect(ys(me)).toEqual([40, 40])
+    expect(me.me.standing).toBe(1)
+    me.me.vehicle = { x: 600, y: 41, z: 0 }; play(200, me)
+    expect(me.me.standing).toBe(2)
   })
 })
 

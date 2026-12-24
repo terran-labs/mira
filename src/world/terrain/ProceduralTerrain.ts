@@ -83,9 +83,9 @@ import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrai
 import { rimRoadRadius } from './roads'
 import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
 import { HeightSampler, sealSeam } from './sampler'
-import { currentSculpt, sculptKey } from './sculpt'
+import { currentSculpt, sculptKey, type SculptStamp } from './sculpt'
 import { currentKeepOut, currentScatter, keepOutKey, scatterKey } from './scatter'
-import { currentPaths, hasPaths, pathsKey, pathTuning } from './playerPaths'
+import { currentPaths, hasPaths, pathsKey, pathTuning, type PlayerPaths } from './playerPaths'
 import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSettings, isLandlocked, terrainRoadStyle, worldSeaKind } from './settings'
 
 /** A landlocked world's sea, metres: under any ground or carve. */
@@ -738,6 +738,7 @@ export class ProceduralTerrain implements Terrain {
       longFrames.event('terrain.generate')
       const t = performance.now()
       this.builtKey = ProceduralTerrain.key(this.seed, currentTerrainSettings())
+      this.standing = ProceduralTerrain.groundKey(this.seed, currentTerrainSettings())
       const data = generateTerrain(this.seed, currentTerrainSettings(), { sculpt: currentSculpt(), ...(hasPaths(currentPaths()) ? { paths: currentPaths(), pathTuning: pathTuning() } : {}), scatter: currentScatter(), scatterKeepOut: currentKeepOut() })
       configureWorldWater(data.size, this.seed)
       this.syncSurfBreaks(data)
@@ -1112,8 +1113,17 @@ export class ProceduralTerrain implements Terrain {
   }
   /** A world is its seed, its settings, any ground the player shaped by hand (sculpt.ts), any roads and rivers they laid (playerPaths.ts) and any plants they painted (scatter.ts). */
   private static key(seed: number, settings: TerrainSettings): string {
-    const paths = pathsKey(currentPaths())
-    return `${seed | 0}:${JSON.stringify(settings)}:${sculptKey(currentSculpt())}${paths ? `:${paths}` : ''}${scatterKey(currentScatter())}${keepOutKey(currentKeepOut())}`
+    return `${ProceduralTerrain.groundKey(seed, settings)}${scatterKey(currentScatter())}${keepOutKey(currentKeepOut())}`
+  }
+  /** The part of it that decides the heights: not the plants. */
+  private static groundKey(seed: number, settings: TerrainSettings, sculpt = currentSculpt(), laid = currentPaths()): string {
+    const paths = pathsKey(laid)
+    return `${seed | 0}:${JSON.stringify(settings)}:${sculptKey(sculpt)}${paths ? `:${paths}` : ''}`
+  }
+  /** What the ground now standing was made with. */
+  private standing = ''
+  madeWith(sculpt: readonly SculptStamp[], paths: PlayerPaths): boolean {
+    return this.standing === ProceduralTerrain.groundKey(this.seed, currentTerrainSettings(), sculpt, paths)
   }
 
   /**
@@ -1252,7 +1262,7 @@ export class ProceduralTerrain implements Terrain {
     let mark = performance.now()
     const stage = (name: string) => { const now = performance.now(); try { performance.measure(`mira:terrain ${name}`, { start: mark, end: now }) } catch { /* Older engines. */ } mark = now }
     const settings = currentTerrainSettings()
-    let key = ProceduralTerrain.key(this.seed, settings)
+    let key = ProceduralTerrain.key(this.seed, settings), ground = ProceduralTerrain.groundKey(this.seed, settings)
     this.builtKey = key
     if (token !== 0 && !this.prepared.has(key)) {
       // The worker makes one world at a time, so one is asked of it at a time (#542): brush strokes
@@ -1261,6 +1271,7 @@ export class ProceduralTerrain implements Terrain {
         yield this.preparing.values().next().value!
         if (superseded()) return
         this.builtKey = key = ProceduralTerrain.key(this.seed, settings)
+        ground = ProceduralTerrain.groundKey(this.seed, settings)
       }
       yield this.prepare(this.seed, settings)
       if (superseded()) return
@@ -1285,6 +1296,7 @@ export class ProceduralTerrain implements Terrain {
         longFrames.event('terrain.worker.adopt')
         this.prepared.delete(key)
         this.data = ready.data
+        this.standing = ground
         configureWorldWater(ready.data.size, this.seed)
         this.syncSurfBreaks(ready.data)
         this.lastSeamCorrection = ready.seam

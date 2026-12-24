@@ -8,8 +8,8 @@
  */
 import {
   BUILD_EDIT_ADDS, BUILD_EDIT_DROPS, BUILD_GUESTS_PART, BUILD_HALVES, BUILD_LIMITS, MAX_BUILD_AUTHORS,
-  buildTypes, cleanBuildItem, cleanBuildKey, cleanBuildRows, guestLimit, guestRefusal,
-  type BuildHalf, type BuildRefusal, type BuildRow, type BuildType, type GuestRules, type WirePiece,
+  buildTypes, cleanBuildItem, cleanBuildKey, cleanBuildRows, guestLimit, guestRefusal, liftedPiece,
+  type BuildHalf, type BuildRefusal, type BuildRow, type BuildType, type GuestRules, type WireLift, type WirePiece,
 } from '../shared/buildState'
 
 /** Somebody with work in the build. The key tells them again and never leaves the room; it is empty for a friend whose work whoever started the world brought back from an earlier visit. */
@@ -26,7 +26,7 @@ const CROWD_KEY = 'crowd'
 const RESERVE = 256
 
 export interface EditBy { key: string; name: string; builder: boolean }
-export interface EditDone { n: number; a: number; add: unknown[]; drop: number[] }
+export interface EditDone { n: number; a: number; add: unknown[]; drop: number[]; lift: WireLift[] }
 /** What the room knows that the book does not: where people are, and the settings. */
 export interface EditRules extends Omit<GuestRules, 'others'> { sharePercent: number }
 
@@ -82,12 +82,27 @@ export class BuildBook {
     return { n, who: places }
   }
 
-  /** Add and take away. All of it or nothing: the reason comes back instead. */
-  edit(half: BuildHalf, by: EditBy, rawAdd: unknown, rawDrop: unknown, rules: EditRules): EditDone | BuildRefusal {
-    if (!Array.isArray(rawAdd) || !Array.isArray(rawDrop) || rawAdd.length > BUILD_EDIT_ADDS || rawDrop.length > BUILD_EDIT_DROPS) return 'size'
+  /**
+   * Add, take away, and lift. All of it or nothing: the reason comes back instead. A lifted piece
+   * keeps its number, its place in the order and its maker, so a course is still run gate by gate
+   * and a friend's work is still theirs.
+   */
+  edit(half: BuildHalf, by: EditBy, rawAdd: unknown, rawDrop: unknown, rules: EditRules, rawLift: unknown = []): EditDone | BuildRefusal {
+    if (!Array.isArray(rawAdd) || !Array.isArray(rawDrop) || !Array.isArray(rawLift)
+      || rawAdd.length > BUILD_EDIT_ADDS || rawDrop.length > BUILD_EDIT_DROPS || rawLift.length > BUILD_EDIT_DROPS) return 'size'
+    if (rawLift.length && !by.builder) return 'owner'
+    if (rawLift.length && (half !== 'p' || !rawLift.every(l => Array.isArray(l)))) return 'size'
     const add = rawAdd.map(item => cleanBuildItem(half, item))
     if (add.includes(undefined) || !rawDrop.every(n => Number.isInteger(n) && n > 0)) return 'size'
     const rows = this.rows[half]
+    // One that has gone meanwhile needs no lifting.
+    const lifted = new Map<number, WirePiece>()
+    for (const lift of rawLift as unknown[][]) {
+      const row = rows.find(r => r.n === lift[0])
+      const piece = row && liftedPiece(row.d as WirePiece, lift)
+      if (row && !piece) return 'size'
+      if (piece) lifted.set(row!.n, piece)
+    }
     const known = by.builder ? 0 : this.placeOf(by.key)
     // A number already gone is what its sender wanted. Somebody else's item is not theirs to take.
     const wanted = new Set(rawDrop as number[])
@@ -102,12 +117,13 @@ export class BuildBook {
       }
     }
     const a = by.builder ? 0 : add.length ? this.place(by) : known
-    if (add.length || drop.length) this.rev[half]++
-    if (drop.length) this.rows[half] = rows.filter(r => !wanted.has(r.n))
+    if (add.length || drop.length || lifted.size) this.rev[half]++
+    if (drop.length || lifted.size) this.rows[half] = rows.filter(r => !wanted.has(r.n)).map(r => lifted.has(r.n) ? { ...r, d: lifted.get(r.n) } : r)
     const n = this.next
     const made = add.map(d => this.number(half, d, a))
     this.rows[half].push(...made)
-    return { n, a, add: made.map(r => r.d), drop: drop.map(r => r.n) }
+    const lift = [...lifted].filter(([at]) => !wanted.has(at)).map(([at, p]): WireLift => p.y2 === undefined ? [at, p.y] : [at, p.y, p.y2])
+    return { n, a, add: made.map(r => r.d), drop: drop.map(r => r.n), lift }
   }
 
   private number(half: BuildHalf, d: unknown, a: number): BuildRow {

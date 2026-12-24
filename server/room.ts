@@ -2207,10 +2207,10 @@ export class Room {
     const done = book.edit(half, by, msg.add, msg.drop, {
       vehicles, clearance: this.paramNumber(buildClearance.def), brush: this.paramNumber(buildGuestBrush.def),
       sharePercent: this.paramNumber(buildGuestShare.def), size: this.wrapSize(),
-    })
+    }, msg.lift)
     if (typeof done === 'string') { this.refuseBuild(peer, half, msg.q, done); return }
     if (book.reserve(0)) this.onBuildStore?.(BUILD_META_KEY, this.buildMeta(book))
-    const changed = done.add.length > 0 || done.drop.length > 0
+    const changed = done.add.length > 0 || done.drop.length > 0 || done.lift.length > 0
     if (changed) this.buildChanged(half)
     // An edit that changed nothing (what it took away was already gone) is answered, not announced.
     this.sendBuildEdit(half, done, player.info.id, msg.q, done.a > 0 ? book.authors[done.a].name : undefined, changed ? undefined : peer)
@@ -2222,7 +2222,7 @@ export class Room {
 
   private sendBuildEdit(h: BuildHalf, done: EditDone, from: number, q: number, name?: string, only?: Peer): void {
     const w = this.build!.w
-    for (const [to, p] of this.players) if (this.buildCapable.get(p) && (!only || to === only)) this.sendTo(to, { type: 'build-edit', h, w, n: done.n, a: done.a, from, q, add: done.add, drop: done.drop, ...(name ? { name } : {}) })
+    for (const [to, p] of this.players) if (this.buildCapable.get(p) && (!only || to === only)) this.sendTo(to, { type: 'build-edit', h, w, n: done.n, a: done.a, from, q, add: done.add, drop: done.drop, ...(done.lift.length ? { lift: done.lift } : {}), ...(name ? { name } : {}) })
   }
 
   /**
