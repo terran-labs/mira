@@ -1393,8 +1393,9 @@ export class BuildMode {
     head.append(title, this.count, this.hint, t.everyone, done)
 
     t.erase = this.button('Remove', 'Remove pieces (X)', () => { this.tool = this.tool === 'erase' ? 'place' : 'erase'; this.renderState() }, 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v6M14 11v6')
-    t.left = this.button('Turn left', 'Turn left (Shift R, or the wheel)', () => this.turnBy(-1), 'M9 5L4 9l5 4M4 9h10a6 6 0 0 1 0 12h-3')
-    t.right = this.button('Turn right', 'Turn right (R, or the wheel)', () => this.turnBy(1), 'M15 5l5 4-5 4M20 9H10a6 6 0 0 0 0 12h3')
+    // The piece is in the drawing: Undo and Redo stand close by with curved arrows of their own.
+    t.left = this.button('Turn left', 'Turn left (Shift R, or the wheel)', () => this.turnBy(-1), 'M8 12h8v8H8zM19.5 10.5A8 8 0 0 0 5 8M4.5 3.5V8H9')
+    t.right = this.button('Turn right', 'Turn right (R, or the wheel)', () => this.turnBy(1), 'M8 12h8v8H8zM4.5 10.5A8 8 0 0 1 19 8M19.5 3.5V8H15')
     t.smaller = this.button('Smaller', 'Smaller ( [ )', () => this.sizeBy(-1), 'M5 12h14')
     t.size = this.button('100%', 'Size', () => { if (this.tool !== 'land') this.scale = 1; this.renderState() })
     t.size.classList.add('mb-read')
