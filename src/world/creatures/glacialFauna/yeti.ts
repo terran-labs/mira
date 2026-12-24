@@ -18,7 +18,9 @@ import type { Coat, Paint } from '../worldFauna/sculpt'
 import type { CreatureMember, LegSpec } from '../plan'
 import type { CreaturePose } from '../pose'
 import type { CreatureRig, LegJoints } from '../rig'
-import { Sculpt, joint, sides, color, mix, smooth } from '../worldFauna/sculpt'
+import { joint, sides, color, mix, smooth } from '../worldFauna/sculpt'
+import type { Sculpt } from '../worldFauna/sculpt'
+import { Lean } from './lean'
 import type { YetiAge } from './yetiSpecies'
 
 export const YETI_LOOK_COUNT = 3
@@ -109,20 +111,23 @@ export interface Yeti {
 // A lock starts under the coat, swells out of it, then curls back towards the
 // next layer. The small fringe is for close views. The curve survives without it.
 function lock(part: Sculpt, rows: number[][], look: Palette, across: [number, number, number] = [0, 0, 1]) {
-  part.loft(rows, (p, h, f, t) => {
-    const ridge = mix(look.fur, look.pale, .35 * (1 - f * f))
-    return mix(ridge, look.under, .5 * (1 - smooth(t, .08, .52)) + .4 * f * f + .26 * t * t)
-  }, { rings: 7, steps: 2, axis: across, grain: 1.6, coat: .023, direction: 1 })
+  // Rounder than it is wide by half again at most, and close to the coat's own colour: as thin
+  // pale plates these read as armour, not hair. The longer fringe breaks the outline.
+  const full = rows.map(([x, y, z, d, w]) => [x, y, z, Math.max(d, w * .5), w])
+  part.loft(full, (p, h, f, t) => {
+    const ridge = mix(look.fur, look.pale, .16 * (1 - f * f))
+    return mix(ridge, look.under, .3 * (1 - smooth(t, .08, .52)) + .22 * f * f + .16 * t * t)
+  }, { rings: 10, steps: 2, axis: across, grain: 1.6, coat: .05, direction: 1 })
 }
 
 function yetiHead(ctx: Coat, neck: THREE.Group, look: Palette, build: Build) {
   const head = joint(neck, 'Skull', .09 + .04 * build.stoop, .14)
   head.scale.setScalar(build.head)
-  const skull = new Sculpt(ctx, head, 'Crown and ruff')
-  const face = new Sculpt(ctx, head, 'Bare face')
-  const wet = new Sculpt(ctx, head, 'Nose', true)
+  const skull = new Lean(ctx, head, 'Crown and ruff')
+  const face = new Lean(ctx, head, 'Bare face')
+  const wet = new Lean(ctx, head, 'Nose', true)
   const lids = joint(head, 'Eyelids', .315, .008)
-  const glass = new Sculpt(ctx, lids, 'Eyes', true)
+  const glass = new Lean(ctx, lids, 'Eyes', true)
   const r = look.ruff
   // High at the back, widest at the cheeks and tucked in under the chin.
   const frost = mix(look.fur, look.pale, .45 + .5 * build.grey)
@@ -200,20 +205,20 @@ function yetiLeg(ctx: Coat, root: THREE.Group, spec: LegSpec, look: Palette, bui
   // Carry one gradient across overlapping parts, including the heel.
   const leg = (start: number): Paint => (p, h, f) =>
     mix(coatPaint(p, h, f, 0), look.under, .21 + .35 * smooth(start - p.y, 0, u + l + c))
-  const thigh = new Sculpt(ctx, upper, 'Thigh coat')
+  const thigh = new Lean(ctx, upper, 'Thigh coat')
   thigh.loft([[0, .16, 0, .2 * g, .2 * g], [0, .02, 0, .26 * g, .24 * g], [0, -u * .5, 0, .22 * g, .2 * g], [0, -u, 0, .17, .16], [0, -u - .05, 0, .1, .1]],
     leg(0), { rings: 16, steps: 2, coat: shag, direction: 1 })
   thigh.finish(true)
   // Long hair down the shin, falling over the foot like a boot.
-  const shin = new Sculpt(ctx, lower, 'Shin coat')
+  const shin = new Lean(ctx, lower, 'Shin coat')
   shin.loft([[0, .06, 0, .15, .15], [0, -l * .3, 0, .17, .16], [0, -l * .7, 0, .16, .15], [0, -l, 0, .15, .145], [0, -l - .04, 0, .09, .09]],
     leg(u), { rings: 14, steps: 2, coat: shag * 1.15, direction: 1 })
   shin.finish(true)
-  const heel = new Sculpt(ctx, cannon, 'Heel coat')
+  const heel = new Lean(ctx, cannon, 'Heel coat')
   heel.loft([[0, .04, 0, .11, .11], [0, -c * .5, 0, .13, .125], [0, -c, 0, .12, .12], [0, -c - .03, 0, .07, .07]], leg(u + l), { rings: 12, steps: 2, coat: shag, direction: 1 })
   heel.finish(true)
   // A broad, flat foot, furred on top and bare underneath, with five round toes.
-  const sole = new Sculpt(ctx, foot, 'Broad foot')
+  const sole = new Lean(ctx, foot, 'Broad foot')
   sole.loft([[-.14, .06, 0, .05, .08], [-.07, .08, 0, .085, .12], [.08, .075, 0, .075, .15], [.22, .055, 0, .052, .15], [.3, .04, 0, .03, .11]],
     (p, h) => mix(look.skin, coatPaint(p, 0, 0, 0), smooth(h, -.5, .1)), { rings: 14, steps: 2, coat: shag * .5, direction: -1 })
   for (let toe = 0; toe < 5; toe++) {
@@ -235,7 +240,7 @@ function yetiArm(ctx: Coat, torso: THREE.Group, side: number, y: number, look: P
     const outer = mix(look.pale, look.fur, smooth(t, -.1, .26))
     return mix(outer, look.under, .52 * smooth(-side * f, -.15, .94) + .37 * smooth(t, .32, 1))
   }
-  const upper = new Sculpt(ctx, shoulder, 'Upper arm coat')
+  const upper = new Lean(ctx, shoulder, 'Upper arm coat')
   upper.loft([[0, .19, 0, .1 * g, .078 * g], [0, .104, 0, .237 * g, .196 * g],
     [0, -.07, 0, .296 * g, .262 * g], [0, -u * .49, 0, .244 * g, .221 * g],
     [0, -u, 0, .178, .164], [0, -u - .082, 0, .132, .117]],
@@ -247,7 +252,7 @@ function yetiArm(ctx: Coat, torso: THREE.Group, side: number, y: number, look: P
     look, [1, 0, -s * side])
   }
   upper.finish(true)
-  const fore = new Sculpt(ctx, elbow, 'Forearm coat')
+  const fore = new Lean(ctx, elbow, 'Forearm coat')
   fore.loft([[0, .11, 0, .124, .11], [0, 0, 0, .182, .176], [0, -l * .34, 0, .223, .21],
     [0, -l * .69, 0, .206, .182], [0, -l, 0, .163, .147], [0, -l - .068, 0, .106, .093]],
   arm(u), { rings: 16, steps: 2, coat: build.shag * 1.25, direction: 1 })
@@ -255,7 +260,7 @@ function yetiArm(ctx: Coat, torso: THREE.Group, side: number, y: number, look: P
     [-.055, -l * .72, side * .201, .054, .098], [.007, -l * 1.03, side * .165, .005, .01]], look, [1, 0, 0])
   fore.finish(true)
 
-  const hand = new Sculpt(ctx, wrist, 'Hand')
+  const hand = new Lean(ctx, wrist, 'Hand')
   hand.loft([[0, .04, 0, .106, .12], [.01, -.087, 0, .091, .146], [.023, -.18, 0, .071, .133], [.028, -.236, 0, .038, .095]],
     (p, h, f, t) => mix(look.under, look.skin, smooth(t, .05, .51)), { rings: 12, steps: 2 })
   // Relaxed fingers fold back into the palm, the little finger first.
@@ -291,7 +296,7 @@ export function yeti(ctx: Coat, root: THREE.Group, age: YetiAge | 'baby', varian
   // Between the rig's tilt and the body: this is what sways, leans and hops.
   const sway = joint(trunk, 'Yeti sway')
   const torso = joint(sway, 'Yeti torso', 0, -hipHeight)
-  const body = new Sculpt(ctx, torso, 'Yeti body')
+  const body = new Lean(ctx, torso, 'Yeti body')
   // Broad across the shoulder blades, narrower at the waist. On the youngest
   // the belly still sticks out further than the chest.
   const belly = .44 + .14 * (build.head - 1)

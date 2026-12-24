@@ -21,6 +21,15 @@ interface LoftOptions {
   grain?: number
   axis?: [number, number, number]
   direction?: number
+  /**
+   * Long hair: locks of this length, metres, hung over the part, and how many to a square metre
+   * of its skin. A lock is a tapered ribbon that leaves the coat, falls and curls back to it,
+   * dark at the root and light at the tip, shaded as part of the body under it. Counted by area,
+   * so the same coat comes out whatever the rings and steps of the skin under it. Fewer locks
+   * are made wider, to cover the same skin. Off by default.
+   */
+  shag?: number
+  shagDensity?: number
 }
 
 export function scenery<T extends THREE.Material>(material: T, mobile: boolean): T {
@@ -145,7 +154,12 @@ const sShade = new THREE.Color()
 
 // A batch is one rigid part. Each loft uses a moving elliptical section with
 // parallel transport, so a shoulder can flow into a foreleg without twisting.
+/** Locks to a square metre at which they are drawn at their modelled width. */
+const SHAG_FULL = 300
+
 export class Sculpt {
+  /** Locks of long hair laid so far, for the triangle report (`tools/glacial-residents-triangles.ts`). Five triangles each. */
+  static locks = 0
   readonly random: () => number
   readonly mobile: boolean
   private readonly material: THREE.MeshStandardNodeMaterial
@@ -180,7 +194,7 @@ export class Sculpt {
     this.b = this.builds[0]
   }
 
-  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1 }: LoftOptions) {
+  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1, shag = 0, shagDensity = 300 }: LoftOptions) {
     const mid = level === 1, far = level === 2
     this.b = this.builds[level]
     // From a distance whiskers, lashes and toes are below a pixel: leave them out.
@@ -270,6 +284,7 @@ export class Sculpt {
         }
       }
     }
+    if (shag && !level) this.shag(centers, rows, shadeAt, shag, shagDensity * (this.mobile ? .35 : 1), axis, direction)
     const last = this.b.positions.length / 3 - count - 1
     for (let i = 1; i < count - 1; i++) {
       this.b.indices.push(first, first+i+1, first+i, last, last+i, last+i+1)
@@ -290,6 +305,57 @@ export class Sculpt {
 
   tube(points: number[][], shade: THREE.ColorRepresentation | Paint, rings = 7, steps = 2) {
     this.loft(points, shade, { rings, steps })
+  }
+
+  // Locks are laid after the skin so its rings stay contiguous. Each falls the way hair does:
+  // down, where the surface lets it, and along the part where the surface faces the sky or the ground.
+  private shag(centers: THREE.Vector3[], rows: number[][], shadeAt: Paint, length: number, density: number, axis: LoftOptions['axis'], direction: number) {
+    const n = new V(), flow = new V(), across = new V(), root = new V(), p = new V(), shade = new THREE.Color()
+    if (axis) sSide.set(axis[0], axis[1], axis[2]); else sSide.set(0, 0, 1)
+    for (let i = 1; i < rows.length - 1; i++) {
+      const center = centers[i], prev = centers[i - 1], next = centers[i + 1]
+      sTangent.subVectors(next, prev).normalize()
+      if (Math.abs(sSide.dot(sTangent)) > .995) sSide.set(0, 1, 0)
+      sUp.crossVectors(sSide, sTangent).normalize()
+      sSide.crossVectors(sTangent, sUp).normalize()
+      const rh = Math.max(.00005, rows[i][3]), rw = Math.max(.00005, rows[i][4])
+      const span = next.distanceTo(prev) * .5, along = i / (rows.length - 1)
+      // This row's band of skin, and the locks it is owed; the fraction left over is a chance of one more.
+      const owed = density * Math.PI * (rh + rw) * span
+      const perRow = Math.floor(owed) + (this.random() < owed % 1 ? 1 : 0)
+      const broad = Math.min(2.2, Math.sqrt(SHAG_FULL / density))
+      // A part thinner than its hair is long would vanish inside it: shorten the hair there.
+      const reach = Math.min(length, 2.4 * Math.min(rh, rw) + .25 * length)
+      for (let k = 0; k < perRow; k++) {
+        const t = this.random() * tau, top = Math.cos(t), flank = Math.sin(t)
+        n.copy(sUp).multiplyScalar(top / rh).addScaledVector(sSide, flank / rw).normalize()
+        flow.set(0, -1, 0).addScaledVector(n, n.y)
+        const steep = flow.length()
+        flow.addScaledVector(sTangent, direction * (1.15 - steep) * .8).addScaledVector(n, -flow.dot(n))
+        if (flow.lengthSq() < 1e-6) continue
+        flow.normalize()
+        across.crossVectors(n, flow).normalize()
+        const l = reach * (.55 + this.random() * .8), w = l * (.15 + .1 * this.random()) * broad, curl = (this.random() - .5) * .5 * l
+        root.copy(center).addScaledVector(sUp, top * rh).addScaledVector(sSide, flank * rw).addScaledVector(sTangent, (this.random() - .5) * 2 * span)
+        shade.copy(shadeAt(root, top, flank, along))
+        const tone = .9 + this.random() * .22
+        const idx = this.b.positions.length / 3
+        // Root sunk in the coat and shaded by the locks above it; tip lifted a little and lit.
+        const station = (f: number, lift: number, half: number, light: number, side: number) => {
+          p.copy(root).addScaledVector(flow, f * l).addScaledVector(n, lift * l).addScaledVector(across, side * half + curl * f * f)
+          sShade.copy(shade).multiplyScalar(light * tone)
+          this.vertex(p, sShade, .2 + f * .3, .3)
+        }
+        station(-.06, -.1, w, .66, -1); station(-.06, -.1, w, .66, 1)
+        station(.4, .2, w * .9, .92, -1); station(.4, .2, w * .9, .92, 1)
+        station(.8, .17, w * .5, 1.08, -1); station(.8, .17, w * .5, 1.08, 1)
+        station(1.05, .05, 0, 1.14, 0)
+        this.b.indices.push(idx, idx + 2, idx + 1, idx + 1, idx + 2, idx + 3, idx + 2, idx + 4, idx + 3, idx + 3, idx + 4, idx + 5, idx + 4, idx + 6, idx + 5)
+        const normal = n.clone()
+        this.b.fringe.push([idx, normal], [idx + 3, normal], [idx + 4, normal])
+        Sculpt.locks++
+      }
+    }
   }
 
   private geometry(build: Build): THREE.BufferGeometry {

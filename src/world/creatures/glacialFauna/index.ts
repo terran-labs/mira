@@ -19,7 +19,7 @@ import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { params, worldSeed } from '../../../../shared/params'
-import { bearLook, faunaRange, faunaShield, faunaShieldBounce, residentLinger, residentMid, residentNear, residentsOn, yetiLook } from '../../../../shared/faunaParams'
+import { bearLook, faunaRange, faunaShield, faunaShieldBounce, residentDetail, residentLinger, residentMid, residentNear, residentsOn, yetiLook } from '../../../../shared/faunaParams'
 import { nearestImage } from '../../../../shared/wrap'
 import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
@@ -133,7 +133,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   freezeMatrix(group)
   const palette = materials(mobile)
   const batch = new FaunaBatch()
-  const coat = { mobile, palette, batch, random: randomStream(seed ^ 0x1012a) }
+  const coat = { mobile, palette, batch, random: randomStream(seed ^ 0x1012a), detail: residentDetail.value }
   const poses = randomStream(seed ^ 0x1012b)
   const shade = shadeGeometry()
   const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({

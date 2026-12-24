@@ -20,7 +20,8 @@ import * as THREE from 'three/webgpu'
 import type { CreatureMember, LegSpec } from '../plan'
 import { REACH, creatureHip, legReach, type CreaturePose } from '../pose'
 import type { CreatureRig, LegJoints } from '../rig'
-import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint } from '../worldFauna/sculpt'
+import { color, joint, mix, sides, smooth, type Coat, type Paint, type Sculpt } from '../worldFauna/sculpt'
+import { Lean } from './lean'
 
 export type BearKind = 'mother' | 'cub' | 'lone'
 
@@ -137,13 +138,13 @@ function dimsOf(legs: readonly LegSpec[], hipHeight: number, girth: number): Dim
 function bearHead(ctx: Coat, neck: THREE.Group, at: readonly [number, number], b: Build) {
   const head = joint(neck, 'Poll', at[0], at[1])
   head.scale.setScalar(b.head)
-  const face = new Sculpt(ctx, head, 'Face and crown')
+  const face = new Lean(ctx, head, 'Face and crown')
   const jaw = joint(head, 'Jaw hinge', .05, -.075)
-  const chin = new Sculpt(ctx, jaw, 'Lower jaw')
-  const wet = new Sculpt(ctx, head, 'Nose', true)
+  const chin = new Lean(ctx, jaw, 'Lower jaw')
+  const wet = new Lean(ctx, head, 'Nose', true)
   const ex = .12, ey = .04
   const eyes = joint(head, 'Eyelids', ex, ey, 0)
-  const glass = new Sculpt(ctx, eyes, 'Eyes', true)
+  const glass = new Lean(ctx, eyes, 'Eyes', true)
   // Everything ahead of the eyes, drawn in and filled out by how short the muzzle is.
   const { muzzle } = b, blunt = 1 + .35 * (1 - muzzle)
   const snout = (points: number[][]) => points.map(([x, y, z, h, w = h]) => {
@@ -184,7 +185,7 @@ function bearHead(ctx: Coat, neck: THREE.Group, at: readonly [number, number], b
     // Small, round and furred, low on the side of the crown.
     const e = b.ear
     const pivot = joint(head, 'Ear', -.035, .115, s * .11)
-    const ear = new Sculpt(ctx, pivot, 'Round ear')
+    const ear = new Lean(ctx, pivot, 'Round ear')
     ear.loft([[0, -.015, 0, .02 * e, .032 * e], [-.004 * e, .022 * e, s * .008 * e, .024 * e, .048 * e],
       [-.008 * e, .052 * e, s * .016 * e, .021 * e, .045 * e], [-.011 * e, .073 * e, s * .021 * e, .012 * e, .027 * e],
       [-.012 * e, .082 * e, s * .023 * e, .001, .002]],
@@ -214,7 +215,7 @@ function bearLeg(ctx: Coat, root: THREE.Group, spec: LegSpec, d: Dims, b: Build)
   const cuff: Paint = (p, h, f, t) => mix(mix(b.coat, b.shade, .4 + .2 * t), b.deep, .6 * inner(f))
   const upper = joint(root, front ? 'Shoulder' : 'Haunch'), lower = joint(root, front ? 'Forearm' : 'Shin')
   const cannon = joint(root, front ? 'Wrist' : 'Heel'), foot = joint(root, 'Paw')
-  const muscle = new Sculpt(ctx, upper, front ? 'Shoulder coat' : 'Haunch coat')
+  const muscle = new Lean(ctx, upper, front ? 'Shoulder coat' : 'Haunch coat')
   muscle.loft(front
     ? [[0, .14 * k, 0, .16 * k, .1 * k], [.01, .03 * k, 0, .215 * k, .15 * k], [.005, -u * .5, 0, .19 * k, .14 * k],
       [0, -u, 0, .14 * k, .118 * k], [0, -u - .05 * k, 0, .08 * k, .07 * k]]
@@ -222,7 +223,7 @@ function bearLeg(ctx: Coat, root: THREE.Group, spec: LegSpec, d: Dims, b: Build)
       [0, -u, 0, .15 * k, .122 * k], [0, -u - .05 * k, 0, .085 * k, .075 * k]],
   sleeve, { rings: 14, steps: 2, coat: .05 * b.shag * d.ky, direction: 1 })
   muscle.finish(true)
-  const shank = new Sculpt(ctx, lower, front ? 'Forearm coat' : 'Shin coat')
+  const shank = new Lean(ctx, lower, front ? 'Forearm coat' : 'Shin coat')
   shank.loft(front
     ? [[0, .05 * k, 0, .115 * k, .1 * k], [0, -.03 * k, 0, .14 * k, .12 * k], [0, -l * .45, 0, .128 * k, .11 * k],
       [0, -l * .85, 0, .11 * k, .1 * k], [0, -l, 0, .105 * k, .1 * k], [0, -l - .03 * k, 0, .07 * k, .065 * k]]
@@ -230,7 +231,7 @@ function bearLeg(ctx: Coat, root: THREE.Group, spec: LegSpec, d: Dims, b: Build)
       [-.005, -l * .85, 0, .106 * k, .096 * k], [0, -l, 0, .1 * k, .096 * k], [0, -l - .03 * k, 0, .065 * k, .065 * k]],
   sleeve, { rings: 14, steps: 2, coat: .06 * b.shag * d.ky, direction: 1 })
   shank.finish(true)
-  const wrist = new Sculpt(ctx, cannon, front ? 'Wrist coat' : 'Heel coat')
+  const wrist = new Lean(ctx, cannon, front ? 'Wrist coat' : 'Heel coat')
   wrist.loft([[0, .04 * k, 0, .098 * k, .095 * k], [0, -.02 * k, 0, .105 * k, .1 * k], [0, -c * .6, 0, .104 * k, .104 * k],
     [0, -c, 0, .1 * k, .106 * k], [0, -c - .03 * k, 0, .06 * k, .07 * k]],
   cuff, { rings: 12, steps: 2, coat: .04 * b.shag * d.ky, direction: 1 })
@@ -240,7 +241,7 @@ function bearLeg(ctx: Coat, root: THREE.Group, spec: LegSpec, d: Dims, b: Build)
   const toeIn = front ? (b.cub ? .3 : .22) : .05, ca = Math.cos(toeIn), sa = Math.sin(toeIn)
   const turned = (points: number[][]) => points.map(([x, y, z, h, w = h]) =>
     [(x * ca + s * z * sa) * pk, y * pk, (-s * x * sa + z * ca) * pk, h * pk, w * pk])
-  const paw = new Sculpt(ctx, foot, front ? 'Fore paw' : 'Hind paw')
+  const paw = new Lean(ctx, foot, front ? 'Fore paw' : 'Hind paw')
   paw.loft([[-.01 * pk, a + .04 * k, 0, .092 * k, .092 * k], [-.005 * pk, a - .01 * pk, 0, .1 * pk, .1 * pk],
     [.012 * pk, .055 * pk, 0, .085 * pk, .115 * pk]], cuff, { rings: 12, steps: 2 })
   paw.loft(turned(front
@@ -303,7 +304,7 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
     const flank = mix(back, b.shade, .85 * (1 - smooth(h, -.9, .15)) + stain)
     return mix(flank, b.deep, .55 * (1 - smooth(h, -1, -.6)))
   }
-  const body = new Sculpt(ctx, torso, 'Polar bear')
+  const body = new Lean(ctx, torso, 'Polar bear')
   // Rump high and round, a long level barrel, and a deep chest that narrows to the neck.
   body.loft([ring(-1.1, .87, .05, .06), ring(-1.02, .89, .27, .25), ring(-.84, .9, .4, .36),
     ring(-.58, .88, .43, .39), ring(-.28, .86, .43, .4), ring(.02, .86, .42, .39), ring(.3, .88, .41, .37),
@@ -316,7 +317,7 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
   p => coatPaint(p, -.8, 0, 0), { rings: 14, steps: 2, coat: .075 * b.shag * ky })
   const bodyNode = body.finish(true)
   const tail = joint(torso, 'Tail', X(-1.06), .93 * ky)
-  const stub = new Sculpt(ctx, tail, 'Stub tail')
+  const stub = new Lean(ctx, tail, 'Stub tail')
   stub.loft([[.04 * ky, .02 * ky, 0, .05 * ky], [-.03 * ky, -.01 * ky, 0, .06 * ky], [-.075 * ky, -.07 * ky, 0, .045 * ky],
     [-.085 * ky, -.125 * ky, 0, .006]], (p, h, f, t) => mix(b.coat, b.shade, .3 + .3 * t), { rings: 10, steps: 2, coat: .035 * b.shag * ky, direction: 1 })
   stub.finish(true)
@@ -327,7 +328,7 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
   const neck = joint(torso, 'Withers', neckAt[0], neckAt[1])
   const nl = b.neck * ky, ng = b.neckGirth * ky
   const collar = (x: number, y: number, h: number, w: number) => [x < 0 ? x * ky : x * nl, y * ky, 0, h * ng, w * ng]
-  const mane = new Sculpt(ctx, neck, 'Neck and throat')
+  const mane = new Lean(ctx, neck, 'Neck and throat')
   mane.loft([collar(-.2, -.1, .27, .24), collar(-.04, -.05, .275, .245), collar(.1, -.03, .24, .215),
     collar(.22, -.025, .205, .19), collar(.31, -.02, .18, .17), collar(.37, -.02, .155, .15)],
   (p, h) => mix(coatPaint(p, h, 0, 0), b.shade, .2 * (1 - smooth(h, -.8, .1))), { rings: 22, steps: 4, coat: .05 * b.shag * ky })

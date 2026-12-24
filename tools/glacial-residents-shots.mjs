@@ -3,11 +3,12 @@
  * vehicle's distance, at desktop and phone size, and runs of frames for a clip. A capture, not a
  * check.
  *
- *   tools/heavy.sh node tools/glacial-residents-shots.mjs /tmp/out [--takes='[...]'] [--frames=1] [--every=2]
+ *   tools/heavy.sh node tools/glacial-residents-shots.mjs /tmp/out [--takes='[...]' | --takes-file=takes.json] [--frames=1] [--every=2]
  *
  * A take is { size: desktop|phone, level, hour, subject: 'yeti'|'bears'|'lone', look: 0|1|2,
- * shot: 'close'|'drive'|'wide'|'portrait' (of `member`, default the leader), tag, frames, every, params, at } (`at`: seconds added to the room
- * clock, to film another part of their day). The camera stands still on the side of the animals
+ * shot: 'close'|'drive'|'wide'|'portrait' (of `member`, default the leader), tag, frames, every, params, at, seed, track, until } (`at`: seconds added to the room
+ * clock, to film another part of their day; `until: 'walking'` runs the clock on until most of them walk;
+ * `track` moves the camera with them). The camera stands still on the side of the animals
  * with the clearest view, `close` a few metres off at a standing person's eye, `drive` at a
  * driver's eye from where a passing vehicle would be, `wide` far enough to hold the whole file.
  * The page's clock advances 1/60 s per drawn frame, and the first recorded frame comes after a
@@ -15,6 +16,7 @@
  * report.json: where every filmed animal is, how fast it is going and whether it is walking.
  * The interface is hidden in every frame.
  */
+import { readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 
@@ -25,15 +27,19 @@ const EVERY = Number(flag('every') ?? 2)
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 const VIEW = { desktop: { width: 1280, height: 720 }, phone: { width: 390, height: 844 } }
 const looks = [0, 1, 2], sizes = ['desktop', 'phone'], shots = ['close', 'drive']
-const takes = JSON.parse(flag('takes') ?? 'null') ?? ['yeti', 'bears'].flatMap(subject =>
+const takes = (flag('takes-file') ? JSON.parse(readFileSync(flag('takes-file'), 'utf8')) : null) ?? JSON.parse(flag('takes') ?? 'null') ?? ['yeti', 'bears'].flatMap(subject =>
   looks.flatMap(look => sizes.flatMap(size => shots.map(shot => ({ size, level: 4, hour: 12, subject, look, shot })))))
 setTimeout(() => { console.log('glacial-residents-shots: deadline reached, giving up'); process.exit(2) }, 50 * 60 * 1000).unref()
 await mkdir(out, { recursive: true })
 
-const { createServer } = await import('vite')
-const server = await createServer({ server: { port: 0, host: '127.0.0.1', strictPort: false, allowedHosts: ['beta.localhost'] }, logLevel: 'warn' })
-await server.listen()
-const base = `http://beta.localhost:${server.httpServer.address().port}/`
+// On Nexus the queue has a server up already and says where (NEXUS_URL): never start a second one there.
+let server = null, base = process.env.NEXUS_URL
+if (!base) {
+  const { createServer } = await import('vite')
+  server = await createServer({ server: { port: 0, host: '127.0.0.1', strictPort: false, allowedHosts: ['beta.localhost'] }, logLevel: 'warn' })
+  await server.listen()
+  base = `http://beta.localhost:${server.httpServer.address().port}/`
+}
 
 /** Before the page's scripts: a 60 fps virtual clock and a hook after each drawn frame. */
 const initHook = () => {
@@ -85,7 +91,7 @@ const install = () => {
    * Stand the camera on the side of the animals with the clearest view of all of them: of sixteen
    * bearings, the one whose sight lines clear the ground by most. Returns what it chose.
    */
-  window.frameCast = (subject, shot, member) => {
+  window.frameCast = (subject, shot, member, track = false) => {
     let cast = window.cast(subject)
     if (!cast.length) return null
     // A portrait is of one of them: `member`, or the leader.
@@ -98,7 +104,9 @@ const install = () => {
     for (const one of cast) spread = Math.max(spread, Math.hypot(one.pose.x - cx, one.pose.z - cz))
     const scale = cast[0].member.spec.scale
     const tall = (subject === 'yeti' ? 2.1 : 1.3) * (shot === 'portrait' ? scale : 1)
-    const dist = shot === 'portrait' ? 3.4 * Math.max(.5, scale) + (subject === 'yeti' ? 0 : 1.2)
+    // A tall narrow screen sees less to either side: stand further back for it.
+    const narrow = innerWidth < innerHeight ? 1.5 : 1
+    const dist = shot === 'portrait' ? (3.4 * Math.max(.5, scale) + (subject === 'yeti' ? 0 : 1.2)) * narrow
       : shot === 'close' ? Math.max(5.5, spread * 1.5 + 3.5) : shot === 'drive' ? Math.max(24, spread * 2 + 16) : Math.max(40, spread * 3 + 24)
     const up = shot === 'portrait' ? tall * .8 : shot === 'close' ? 1.5 : 1.8
     // Which way they face, taken together: the camera would rather see faces than backs.
@@ -107,7 +115,9 @@ const install = () => {
     const facing = Math.hypot(fx, fz) / cast.length
     let best = null
     for (let k = 0; k < 16; k++) {
-      const a = k * Math.PI / 8, ex = cx + Math.cos(a) * dist, ez = cz + Math.sin(a) * dist, ey = h(ex, ez) + up
+      const a = k * Math.PI / 8, ex = cx + Math.cos(a) * dist, ez = cz + Math.sin(a) * dist
+      // At the subject's own eye level where the ground allows: a camera on a rise looks down on a child.
+      const ey = shot === 'portrait' ? Math.max(h(ex, ez) + .35, h(cx, cz) + up) : h(ex, ez) + up
       // The least height by which a sight line to any of them clears the ground on the way.
       let clear = Infinity
       for (const one of cast) {
@@ -119,12 +129,24 @@ const install = () => {
       }
       // Three quarters from the front is best; a view that does not clear the ground is worth nothing.
       const front = facing > .2 ? (Math.cos(a) * fx + Math.sin(a) * fz) / (facing * cast.length) : 0
-      const score = (clear > .3 ? 1 : -4) + Math.min(clear, 1.2) * .4 + (1 - Math.abs(front - .8)) * 1.2
+      // Land behind them, not the open sea ice and its sky (the Glacial sky has a known fault there).
+      const beyond = h(cx - Math.cos(a) * 70, cz - Math.sin(a) * 70) - h(cx, cz)
+      const backdrop = Math.min(1, Math.max(0, beyond / 8))
+      const score = (clear > .3 ? 1 : -4) + Math.min(clear, 1.2) * .4 + (1 - Math.abs(front - .8)) * 1.2 + backdrop * .9
       if (!best || score > best.score) best = { score, clear, front, eye: [ex, ey, ez], bearing: a }
     }
     const at = [cx, h(cx, cz) + tall * (shot === 'portrait' ? .72 : .55), cz]
     const eye = new V(...best.eye), look = new V(...at), fov = shot === 'drive' || shot === 'wide' ? 38 : shot === 'portrait' ? 36 : 50
-    window.__afterFrame = () => s.camera.setCinematicPose(eye, look, fov)
+    if (shot === 'portrait' || track) {
+      // Keep the camera's place beside its subjects as they walk: it travels with the middle of them.
+      const mid = () => { let x = 0, z = 0; for (const one of cast) { x += one.pose.x; z += one.pose.z } return [x / cast.length, z / cast.length] }
+      const [x0, z0] = mid(), e0 = eye.clone(), l0 = look.clone()
+      window.__afterFrame = () => {
+        const [x, z] = mid(), dx = x - x0, dz = z - z0
+        eye.set(e0.x + dx, e0.y, e0.z + dz); look.set(l0.x + dx, l0.y, l0.z + dz)
+        s.camera.setCinematicPose(eye, look, fov)
+      }
+    } else window.__afterFrame = () => s.camera.setCinematicPose(eye, look, fov)
     s.camera.setCinematicPose(eye, look, fov)
     return { count: cast.length, centre: [cx, cz], spread, dist, clear: best.clear, front: best.front, eye: best.eye, at }
   }
@@ -164,7 +186,7 @@ try {
     page.on('pageerror', e => errors.push(e.message))
     page.on('console', m => { if (m.type() === 'error' && !/WebSocket connection to .* failed/.test(m.text())) errors.push(m.text()) })
     await page.addInitScript(initHook)
-    await page.goto(`${base}?planet=ice&autoplay=1&vehicle=buggy&daydream=0&room=res-${Date.now().toString(36)}`)
+    await page.goto(`${base}?planet=ice&seed=${take.seed ?? 526290}&autoplay=1&vehicle=buggy&daydream=0&room=res-${Date.now().toString(36)}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
     const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
     if (profile !== (phone ? 'mobile' : 'desktop')) {
@@ -189,11 +211,19 @@ try {
       params.set('fauna.yetiLook', take.look); params.set('fauna.bearLook', take.look)
       for (const [id, v] of Object.entries(take.params ?? {})) params.set(id, v)
       window.hideUi()
+      // The look is applied when a slider is released, which a script never does: build the animals again with it.
+      window.mira.terrain.refreshFauna()
     }, take)
     // The look is a world setting: the residents are rebuilt with it, behind the veil.
     await ticks(page, 60); await veil(page)
     await page.waitForFunction(() => window.residents()?.all.length > 0, null, { timeout: 60000 }).catch(() => {})
-    let framing = await page.evaluate(([subject, shot, member]) => window.frameCast(subject, shot, member), [take.subject, take.shot, take.member ?? null])
+    // A take of them walking waits for the walk: the clock runs until most of them are under way.
+    if (take.until === 'walking') for (let i = 0; i < 900; i++) {
+      const cast = await page.evaluate(subject => window.castNow(subject), take.subject)
+      if (cast.length && cast.filter(one => one.moving && one.speed > .2).length >= cast.length * .7) break
+      await ticks(page, 30)
+    }
+    let framing = await page.evaluate(([subject, shot, member, track]) => window.frameCast(subject, shot, member, track), [take.subject, take.shot, take.member ?? null, Boolean(take.track)])
     if (!framing) {
       report.push({ name, take, framing: null, errors })
       console.log(JSON.stringify({ name, error: 'no residents to film', errors }))
@@ -203,10 +233,10 @@ try {
     }
     // Three seconds of the world running with the camera in place, then aim again at where they are now.
     await ticks(page, 180)
-    framing = await page.evaluate(([subject, shot, member]) => window.frameCast(subject, shot, member), [take.subject, take.shot, take.member ?? null])
+    framing = await page.evaluate(([subject, shot, member, track]) => window.frameCast(subject, shot, member, track), [take.subject, take.shot, take.member ?? null, Boolean(take.track)])
     // The camera eases to its pose. Wait until it has stopped, or say that it never did.
     let drift = Infinity
-    for (let i = 0; i < 90 && drift > 1e-4; i++) { await ticks(page, 10); drift = await page.evaluate(() => window.cameraDrift()) }
+    for (let i = 0; i < (take.shot === 'portrait' || take.track ? 15 : 90) && drift > 1e-4; i++) { await ticks(page, 10); drift = await page.evaluate(() => window.cameraDrift()) }
     framing.cameraDrift = drift
     await ticks(page, 30)
     await page.evaluate(subject => window.castNow(subject), take.subject)
@@ -230,7 +260,7 @@ try {
   }
 } finally {
   await browser.close()
-  await server.close()
+  await server?.close()
 }
 console.log(`glacial-residents-shots: ${report.length} takes in ${out}`)
 process.exit(0)
