@@ -438,6 +438,19 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       const c = carvedFloor[k]
       if (c === c && Math.abs(c - floor) > 1) return fail('crossed')
       const ux = level ? s.ux : gr.x / gr.s, uz = level ? s.uz : gr.z / gr.s
+      // Joined a piece beside the tread: the ground at its inner edge is the piece, level with the floor, so the
+      // tread opens sideways onto it. Met head on instead, the floor overshot the alp's lip and the cut square to
+      // the heading left a trench and a kerb between them (the test massif's alp, every climb undone).
+      if (along > 24 && floor - y0 >= 3) {
+        const ix = x + ux * (w - T.lip), iz = z + uz * (w - T.lip), ki = cellOf(ix, iz)
+        if (piece[ki] >= 0 && !reach[ki] && Math.abs(height(ix, iz) - floor) < 1 && gradient(ix, iz).s < T.minFace * 0.5) {
+          let nx = -pz, nz = px
+          if (nx * ux + nz * uz < 0) { nx = -nx; nz = -nz }
+          pts.push(x, z, floor, w / 2); shape.push(nx, nz, w / 2, w / 2, 0)
+          return { pts, shape, end: 'join' }
+        }
+        gradient(x, z) // gr is the shared result: restore it for the checks below
+      }
       // Inner edge cut depth: the tread lies inward of the contour but for its lip.
       if (height(x + ux * (w - T.lip), z + uz * (w - T.lip)) - floor > T.maxCut) return fail('deepCut')
       // The floor in the air: more than maxFill over the ground at the line (the trace lost its contour). Ground
