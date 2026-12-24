@@ -422,6 +422,9 @@ const SCENE_BOTTOM_SAMPLES = 96
  * air gives (the owner, 24 December 2026, #1057: "Make it look more like a photorealistic shadow
  * line and less like some kind of atmospheric ripple"). At 1 a world with Earth's air has a band
  * about 8 degrees either side of the line and an airless one under 1 degree. 0 is a hard line.
+ * An airless world is also lit as dust is, not as a matt ball: Lommel-Seeliger's law, scaled to
+ * meet Lambert's under the sun, keeps the lit face bright until the sun is low and then drops
+ * fast, as the Moon's own shadow line does. Air up to a quarter of Earth's blends the two.
  *
  * What he saw: the night side's fill (lobby.nightSide) was ramped on its own against the sun
  * angle and cut off just past the shadow line, with a bump added on the line. It was brighter
@@ -2382,11 +2385,13 @@ void main() {
       cloud *= 1.0 - deckFade;
     }
     // Light: one curve from day to night (#1057, see lobby.twilight). Twilight is as wide as the air is deep.
-    float facing = dot(shadeN, light), soft = 0.06 * min(airOf.w, 1.5);
-    float band = (airOf.w > 0.0 ? 0.04 + 0.1 * min(airOf.w, 1.5) : 0.015) * uTwilight + 1e-4;
+    float facing = dot(shadeN, light), soft = 0.06 * min(airOf.w, 1.5), airShare = min(airOf.w * 4.0, 1.0);
+    float band = mix(0.015, 0.04 + 0.1 * min(airOf.w, 1.5), airShare) * uTwilight + 1e-4;
     float sunUp = (facing + soft) / (1.0 + soft);
     float day = sunUp >= band ? sunUp : (sunUp <= -band ? 0.0 : (sunUp + band) * (sunUp + band) / (4.0 * band));
-    if (airOf.w > 0.0) day = pow(day, 0.85);
+    // Airless dust holds its brightness until the sun is low, then falls fast: a crisp line (Lommel-Seeliger).
+    float seen = max(dot(normal, -ray), 0.2), lit85 = pow(day, 0.85);
+    day = airShare < 1.0 ? mix(day * (1.0 + seen) / (day + seen), lit85, airShare) : lit85;
     day *= 1.0 - tuftShadow;
     // The night side's fill (lobby.nightSide) fades only by that curve, never by a ramp of its own.
     vec3 fill = vec3(0.72, 0.82, 1.0) * uNight * (0.3 + 0.7 * clamp(dot(normal, -ray), 0.0, 1.0)) * (1.0 - day);
