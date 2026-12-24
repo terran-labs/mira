@@ -102,6 +102,8 @@ export interface FissureOptions {
 
 /** How far behind its mouth a cleft's cut begins (m). */
 const MOUTH_BACK = 8
+/** Share of a gully's full depth where its treeless floor and bank end (floor about 0.6, plus 1 m of bank). */
+const GULLY_FLOOR = 0.45
 const wrap = (d: number, size: number) => d - size * Math.round(d / size)
 const unit = (h: number) => h / 4294967296
 const smooth = (t: number) => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t)
@@ -361,6 +363,13 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
     for (let s = 0; s < count; s++) {
       path[4 * s] = pts[2 * s]; path[4 * s + 1] = pts[2 * s + 1]
       path[4 * s + 2] = ground(pts[2 * s], pts[2 * s + 1]); path[4 * s + 3] = F.gullyHalf
+    }
+    // The floor and a metre of bank keep no trees or rocks: a gully floor is scoured rock and gravel,
+    // and a gully under canopy is invisible to a player (coordinator, 23 December 2026). The floor is
+    // where the trough is at least GULLY_FLOOR of its depth; 1 m of bank beyond takes it to about 0.45.
+    for (const k of c.cells) {
+      const i = k % n, j = (k - i) / n
+      if (depthAt(i * cell - half, j * cell - half) >= GULLY_FLOOR * F.gullyDepth) clear[k] = 1
     }
     gullies.push({ path })
     tally('gully.made')
