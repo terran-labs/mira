@@ -132,15 +132,15 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
   },
   mire: {
     id: 'mire',
-    layers: ['mossy-rock', 'cracked-crust', 'wet-mud', 'mossy-turf'],
+    layers: ['weathered-rock', 'cracked-crust', 'wet-mud', 'mossy-turf'],
     world: { look: 8 },
     ground: {
       kind: 'layered',
       look: {
-        // Lichened rock, a drying crust, dark glossy mud at the water and mossy turf. The Mire's shaded
+        // Weathered rock, a drying crust, dark glossy mud at the water and mossy turf. The Mire's shaded
         // light is about twice as green as it is red, so both muds are browner here than they look.
-        mean: [[0.166, 0.159, 0.101], [0.245, 0.204, 0.149], [0.092, 0.071, 0.045], [0.299, 0.254, 0.121]],
-        colour: [[0.17, 0.15, 0.07], [0.45, 0.257, 0.155], [0.142, 0.092, 0.058], [0.1, 0.095, 0.03]],
+        mean: [[0.406, 0.344, 0.276], [0.245, 0.204, 0.149], [0.092, 0.071, 0.045], [0.299, 0.254, 0.121]],
+        colour: [[0.17, 0.15, 0.07], [0.24, 0.115, 0.065], [0.142, 0.092, 0.058], [0.1, 0.095, 0.03]],
         share: [0, 0.7, 0.7, 0],
         hue: [0.05, 1, 1, 1],
         relief: [1.4, 1.5, 1.4, 1.2],
