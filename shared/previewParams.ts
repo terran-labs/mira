@@ -598,7 +598,7 @@ export const planetRouteStyles = defineParam<number>({
  */
 export const roadArrivals = defineParam<number>({
   id: 'terrain.roadArrivals', label: 'Outer roads: 0 classic, 1 roads that arrive',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
 export const alpineRoadLook = defineParam<number>({
