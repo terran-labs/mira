@@ -101,6 +101,8 @@ export interface CraftOptions {
   readonly scale?: number
   /** Defaults to 'obsidian-mirror'. */
   readonly style?: CraftStyleId
+  /** Opal hull family. Zero keeps the original seeded shape. */
+  readonly opalHull?: number
   /** Defaults to 0. */
   readonly lod?: CraftLod
 }

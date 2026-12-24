@@ -1,7 +1,6 @@
 /**
- * UFO Studies settings on the parameter registry (#630). Lab only for now: nothing in the
- * game imports this module, so these settings appear wherever the lab lists parameters and
- * nowhere else. Each is mirrored into a TSL uniform, so moving a slider builds nothing.
+ * Craft lights and finishes use uniforms. The hull family applies when building
+ * an Opal encounter or study, before its envelope and its anchors are measured.
  */
 import { defineParam, params } from '../../../../shared/params'
 import { uniform } from 'three/tsl'
@@ -10,6 +9,13 @@ function live(id: string, label: string, value: number, min: number, max: number
   const param = defineParam<number>({ id, label, group: 'UFO Studies', scope: 'client', default: value, min, max, step })
   return { param, uniform: uniform(param.value) }
 }
+
+export const opalHull = defineParam<number>({
+  id: 'ufo.opalHull', label: 'Opal hull (next build)', scope: 'client', group: 'UFO Studies',
+  default: 0, min: 0, max: 3, step: 1, choices: [0, 1, 2, 3],
+})
+const study = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('study1065')
+if (study && /^[0-3]$/.test(study)) opalHull.value = Number(study)
 
 export const ufoParams = {
   glowIntensity: live('ufo.glowIntensity', 'Craft light brightness', 2.2, 0, 6, 0.05),

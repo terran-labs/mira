@@ -153,23 +153,36 @@ export const cigar: ClassBuilder = (m, rng, form, _scale, d) => {
 
 // Sweep an airfoil from port to starboard. The thick chine carries the
 // highlights across the leading edge. A saddle rolls into the spine above.
-export const triangle: ClassBuilder = (m, rng, form, _scale, d) => {
+// Each family uses the same section for the hull, the rim and the sockets.
+// Keep a flat landing under each iris even on the raised tips of the second family.
+export const triangle: ClassBuilder = (m, rng, form, _scale, d, family = 0) => {
   const delta = form === 'black-triangle'
   const bow = form === 'boomerang'
-  const sweep = .75 + .07 * rng()
-  const depth = .056 + .019 * rng()
+  const mantle = family === 1, spire = family === 2, lyre = family === 3
+  const sweep = (.75 + .07 * rng()) * (mantle ? .76 : spire ? 1.09 : 1)
+  const depth = (.056 + .019 * rng()) * (mantle ? 1.24 : spire ? 1.48 : lyre ? .91 : 1)
   const n = [96, 42, 16][d.level]
   const lightColour: V3 = rng() < .5 ? [1, .75, .42] : [.62, .88, 1]
   const deck = (z: number, u: number, h: number): V3 => {
     const v = Math.abs(z)
     const edge = (Math.sqrt(v * v + .0025) - .05) / .95125
-    const x = .49 - sweep * (bow ? edge * edge : edge)
-    const tail = delta ? -.38 + .115 * (1 - edge) ** 2 - .037 * Math.cos(5 * z * PI) * (1 - v)
-      : x - (.35 - .24 * edge) * (bow ? .78 : 1)
+    const arc = bow ? edge * edge : edge
+    const leading = mantle ? arc * (.56 + .44 * edge)
+      : spire ? .64 * edge + .36 * arc : lyre ? arc + .085 * Math.sin(2 * PI * edge) : arc
+    const x = .49 - sweep * leading
+    const stock = -.38 + .115 * (1 - edge) ** 2 - .037 * Math.cos(5 * z * PI) * (1 - v)
+    const trailing = mantle ? -.29 + .18 * edge ** 2 - .075 * Math.sin(PI * edge) ** 2
+      : spire ? -.52 + .105 * Math.sin(PI * edge) ** 2
+      : lyre ? -.39 + .29 * (1 - edge) ** 3 - .07 * Math.sin(PI * edge) ** 2 : stock
+    const chord = mantle ? .42 - .28 * edge : spire ? .30 - .21 * edge
+      : lyre ? .162 + .13 * Math.sin(PI * edge) ** 2 - .062 * edge : (.35 - .24 * edge) * (bow ? .78 : 1)
+    const tail = delta ? (family ? Math.min(x - .055, trailing) : stock) : x - chord
     const tip = Math.sqrt(Math.max(0, 1 - v ** 12))
-    const spine = h > 0 ? h * (.48 + .52 * Math.exp(-16 * z * z)) : h
+    const keel = lyre ? .46 + .68 * Math.exp(-52 * (v - .38) ** 2)
+      : .48 + .52 * Math.exp(-(spire ? 38 : mantle ? 8 : 16) * z * z)
+    const lift = family ? (spire ? 1.25 : mantle ? -.4 : .91) * Math.max(0, (v - .74) / .26) ** 2 : .48 * v ** 4
     return [x + (tail - x) * (u * tip + (1 - tip) * .4),
-      depth * (spine * tip + .48 * v ** 4), z * .5]
+      depth * ((h > 0 ? h * keel : h) * tip + lift), z * .5]
   }
   // In section the first vertex faces forward. Negative Y first keeps
   // the winding outward for an increasing Z station.
@@ -183,6 +196,26 @@ export const triangle: ClassBuilder = (m, rng, form, _scale, d) => {
     const size = delta ? (v === 0 ? .054 : .046) : .024
     iris(m, d, x, y, z, size)
     lights.push(lamp([x, y - .12 * size, z], lightColour, size * .24, .5 + v * .6))
+    if (family) {
+      // A second luminous line peeks through narrow breaks in the trailing rim.
+      // Follow the very same section stations at middle distance.
+      rail('trim', .06, .94, .99, .09, .0026)
+      if (d.level === 0) {
+        for (let j = 0; j < 6; j++) {
+          const v = .1 + .127 * j
+          rail('glow', v, v + .093, 1, -.08, .0016)
+        }
+        // A scalloped reveal runs over the thickest part of each shoulder.
+        // Interpolate on the section between its two actual crown vertices.
+        for (const start of [.05, .37, .69]) {
+          const path = steps(22, t => {
+            const f = Math.sin(PI * t) ** 2
+            return deck(side * (start + t * .29), .34 + .22 * f, 1 - .32 * f)
+          })
+          filament(m, 'trim', path, .0021)
+        }
+      }
+    }
     if (d.level === 0) {
       // Concentric sockets and a break in each quarter of the dial make
       // the underside readable even when the halo faces the observer.
@@ -241,12 +274,16 @@ function stone(m: CraftMeshes, role: PartRole, vertices: V3[], faces: number[][]
 
 // The face of each sloping sail is split at its centre. The long opening
 // exposes a second, differently oriented crystal inside the hollow pyramid.
-export const pyramid: ClassBuilder = (m, rng, form, _scale, d) => {
+export const pyramid: ClassBuilder = (m, rng, form, _scale, d, family = 0) => {
   const sides = form === 'tetrahedron' ? 3 : 4
   const double = form === 'bipyramid'
   const tall = form === 'stepped'
+  const mantle = family === 1, spire = family === 2, lyre = family === 3
   const height = (.64 + .16 * rng()) * (double ? .72 : tall ? 1.23 : 1)
-  const slit = .024 + rng() * .024
+    * (mantle ? .66 : spire ? 1.34 : lyre ? .91 : 1)
+  const slit = (.024 + rng() * .024) * (mantle ? 1.6 : spire ? .64 : lyre ? 2.6 : 1)
+  const crown = lyre ? .74 : mantle ? .86 : .96
+  const throat = lyre ? .16 : mantle ? .075 : .009
   const angle = PI / sides
   const base = .5 * Math.cos(angle), half = .5 * Math.sin(angle)
   const lightColour = rng() > .45 ? amber : ice
@@ -258,7 +295,7 @@ export const pyramid: ClassBuilder = (m, rng, form, _scale, d) => {
   }
   if (!double || d.level !== 2) core(base * .73, height * .47, double ? 0 : height * .17, 'trim')
   core(base * .51, height * .54, double ? 0 : height * .17, 'glow')
-  const ridge = tall ? .14 : .06
+  const ridge = lyre ? .19 : spire ? .021 : tall ? .14 : .06
   for (let i = 0; i < sides; i++) {
     const a = i * TAU / sides, c = Math.cos(a), s = Math.sin(a)
     const face = (u: number, y: number, inset = 0): V3 => {
@@ -269,7 +306,7 @@ export const pyramid: ClassBuilder = (m, rng, form, _scale, d) => {
       for (const sign of double ? [1, -1] : [1]) {
         const front = [face(side * .968, sign * .012), face(side * (slit + ridge), sign * .012)]
         if (d.level !== 2) front.push(face(side * slit, sign * .32))
-        front.push(face(side * .009, sign * .96))
+        front.push(face(side * throat, sign * crown))
         // Scale towards the vertical axis so the back stays planar and the
         // stone thins at the apex. The gap at the foot admits light from below.
         const n = front.length, back = front.map(([x, y, z]): V3 => [.80 * x, y, .80 * z])
@@ -280,27 +317,37 @@ export const pyramid: ClassBuilder = (m, rng, form, _scale, d) => {
         })
         stone(m, 'hull', [...front, ...back], [ids, ids.map(j => j + n), ...edges], .037)
         if (d.level !== 2) {
-          const line = (y: number) => side * (slit + (.009 - slit) * (y - .32) / .64)
+          const line = (y: number) => side * (slit + (throat - slit) * (y - .32) / (crown - .32))
           filament(m, 'glow', steps(5, t => {
-            const y = .32 + .57 * t
+            const y = .32 + (crown - .39) * t
             return face(line(y) - side * .004, sign * y, .005)
           }), .0028, 4)
           if (d.level === 0) {
             // A line of thin metal reveals follows the rake of each sail.
             for (const f of [.13, .16, .62]) {
               filament(m, 'trim', steps(8, t => {
-                const y = .04 + .78 * t
-                return face(side * (.96 - y) * (1 - f) + line(y) * f, sign * y)
+                const y = .04 + (crown - .18) * t
+                const edge = .968 + (throat - .968) * (y - .012) / (crown - .012)
+                return face(side * (family ? edge : .96 - y) * (1 - f) + line(y) * f, sign * y)
               }), .0018)
             }
             for (let j = 0; j < 14; j++) {
-              const u = .28 + j * .043
+              const u = family ? slit + ridge + .03 + j * (.87 - slit - ridge) / 14 : .28 + j * .043
               filament(m, j % 5 === 0 ? 'glow' : 'trim', steps(4, t =>
                 face(side * (u + t * .023), sign * .038)), .0021, 4)
             }
           }
         }
       }
+    }
+    if (family && d.level !== 2) {
+      // The thin inner frame is visible edge on through the open light well.
+      const path = steps(d.level ? 6 : 22, t => {
+        const a = t * PI
+        return face((slit + .012) * Math.cos(a), .32 + (crown - .35) * Math.sin(a), .037)
+      })
+      filament(m, 'trim', path, .008, 6)
+      if (!d.level) filament(m, 'glow', path.map(([x, y, z]): V3 => [x + .008 * c, y, z + .008 * s]), .002)
     }
     lights.push(lamp(face(0, .33, .012), lightColour, .021, i / sides))
   }
