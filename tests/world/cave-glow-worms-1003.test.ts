@@ -48,10 +48,16 @@ describe('cave glow worms (#1003)', () => {
         toLocal(c, x, z, local)
         // Past the portal: a light in the mouth is one in daylight and a draught.
         expect(local.s - c.portal, 'a glow worm sits well inside the portal').toBeGreaterThan(5)
-        const ground = cavernRoofAt(data, c, x, z)
-        // Air just below it and rock just above: it hangs from a roof that is there.
-        expect(rockField(c, local.s, local.t, y - 0.6, ground, sample).value, 'air under a glow worm').toBeLessThan(0)
-        expect(rockField(c, local.s, local.t, y + 0.6, ground, sample).value, 'rock over a glow worm').toBeGreaterThan(0)
+        // Air a step out along the rock's normal and rock a step back: it hangs from a roof that is there.
+        const nx = colony.normals[i * 3], ny = colony.normals[i * 3 + 1], nz = colony.normals[i * 3 + 2]
+        const probe = (d: number): number => {
+          const px = x + nx * d, pz = z + nz * d
+          toLocal(c, px, pz, local)
+          return rockField(c, local.s, local.t, y + ny * d, cavernRoofAt(data, c, px, pz), sample).value
+        }
+        expect(probe(0.4), 'air under a glow worm').toBeLessThan(0)
+        expect(probe(-0.4), 'rock behind a glow worm').toBeGreaterThan(0)
+        toLocal(c, x, z, local)
         const sc = local.s < -c.apron ? -c.apron : local.s > endS ? endS : local.s
         expect(y - floorAt(c, sc), 'a glow worm is overhead, out of the lane').toBeGreaterThan(2)
         expect(colony.normals[i * 3 + 1], 'a glow worm hangs from a roof or an overhang').toBeLessThan(0)
