@@ -1172,6 +1172,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         feed, alert: Math.max(.75*pose.look,curiosity),
         turn: curiosity > .02 ? toward : scan, rest: pose.rest,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
+        drink: Math.min(feed,pose.drink), waterY: lakeWaterY, gait: pose.gait, since: pose.since, until: pose.until,
       })
       applyCreatureLegs(deer.rig,member,pose)
     } }
