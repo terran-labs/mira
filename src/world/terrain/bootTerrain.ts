@@ -14,9 +14,13 @@
  * compile, so silence means slow far more often than dead. A boot request that times out falls
  * back alone and the worker stays for every later world; only an error event, which proves it
  * cannot run, gives it up. Its late answer comes back under a key no other request listens for.
+ *
+ * Only the ground is asked for, never the far chunks. Their level comes from the graphics level,
+ * whose preset reaches the registry during game.init (QualityController.initialize, after the
+ * adapter probe), later than this request. Chunks asked for here would be built at the registry's
+ * default, the finest and dearest level, and thrown away on every device that plays below it. The
+ * far terrain asks for them itself once the level is known, as it did before this change.
  */
-import { levelsDownTo } from './rtin/rtinMesh'
-import { rtinFinest, rtinOn } from './rtin/rtinParams'
 import { type TerrainSettings, currentTerrainSettings } from './settings'
 import { type TerrainResult, WORKER_TIMEOUT_MS, requestTerrain } from './terrainWorkerClient'
 
@@ -25,8 +29,6 @@ export function terrainKey(seed: number, settings: TerrainSettings): string { re
 
 export interface BootTerrain {
   key: string
-  /** The far chunk level the result's RTIN build was asked for. */
-  rtinFinest: number
   /** The worker, to keep for later worlds; null only once an error event has shown it cannot run. */
   worker: Worker | null
   /** The world, or null when the terrain must generate it itself. Never rejects. */
@@ -39,7 +41,8 @@ export type BootGround = Omit<BootTerrain, 'result'> & { result: TerrainResult |
 /**
  * The boot request's key on the wire. A boot request that timed out may still be answered much
  * later; under the world's own key that answer could be taken by a later request for the same
- * world, with far chunks built for another level. Nothing else ever listens for this one.
+ * world, which asked for far chunks and would get a world without them. Nothing else ever
+ * listens for this one.
  */
 const bootWireKey = (key: string) => `boot:${key}`
 
@@ -49,9 +52,8 @@ export function startBootTerrain(seed: number, timeoutMs = WORKER_TIMEOUT_MS): B
   let worker: Worker
   try { worker = new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' }) } catch { return null }
   const settings = currentTerrainSettings()
-  const finest = Number(rtinFinest.value) || 1
-  const boot: BootTerrain = { key: terrainKey(seed, settings), rtinFinest: finest, worker, result: Promise.resolve(null) }
-  boot.result = requestTerrain(worker, bootWireKey(boot.key), seed, settings, timeoutMs, rtinOn.value > 0.5 ? levelsDownTo(finest) : undefined).then(result => {
+  const boot: BootTerrain = { key: terrainKey(seed, settings), worker, result: Promise.resolve(null) }
+  boot.result = requestTerrain(worker, bootWireKey(boot.key), seed, settings, timeoutMs).then(result => {
     if ('data' in result) return result
     if ('broken' in result) {
       if (result.dead === 'error') {
@@ -72,5 +74,5 @@ export function startBootTerrain(seed: number, timeoutMs = WORKER_TIMEOUT_MS): B
 export async function settleBootTerrain(boot: BootTerrain | null): Promise<BootGround | undefined> {
   if (!boot) return undefined
   const result = await boot.result
-  return { key: boot.key, rtinFinest: boot.rtinFinest, worker: boot.worker, result }
+  return { key: boot.key, worker: boot.worker, result }
 }

@@ -111,6 +111,13 @@ describe('the first world from the terrain worker (#866)', () => {
     expect(terrain.terrainWorker()).toBeNull()
   })
 
+  it('asks for the ground only: no far chunks at a level the graphics level has not set yet', () => {
+    arrange()
+    startBootTerrain(7, 50)
+    // Chunks built at the registry's default level would be thrown away on every device below it.
+    expect(FakeWorker.made[0].posted[0]).not.toHaveProperty('rtinLevels')
+  })
+
   it('a worker that cannot run is given up at boot, as before', async () => {
     arrange()
     const boot = startBootTerrain(7, 50)!
@@ -125,8 +132,8 @@ describe('the first world from the terrain worker (#866)', () => {
   it('a late boot answer is not taken by a later request for the same world', async () => {
     arrange()
     const { worker, ground } = await bootThatTimesOut(7, 50)
-    // The boot job goes over the wire under a key of its own: its far chunks were built for the
-    // level known at boot, which a later request for the same world may not share.
+    // The boot job goes over the wire under a key of its own: it carries no far chunks, which a
+    // later request for the same world asks for.
     expect(worker.posted[0].key).not.toBe(ground.key)
     const later = requestTerrain(worker, ground.key, 7, settings(), 50)
     const late = world(worker.posted[0].key), own = world(ground.key)

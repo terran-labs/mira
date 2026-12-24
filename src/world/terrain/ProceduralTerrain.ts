@@ -391,11 +391,11 @@ export class ProceduralTerrain implements Terrain {
     // that only timed out leaves it in place. It is null only after an error event (bootTerrain.ts).
     if (boot) this.worker = boot.worker
     const ready = boot?.result && boot.key === ProceduralTerrain.key(seed, currentTerrainSettings()) ? boot.result : null
-    let bootRtin: { build: RtinBuild; finest: number } | null = null
     if (ready) {
       this.data = ready.data
-      const rtin = this.adoptWorkerGround(ready)
-      if (rtin) bootRtin = { build: rtin, finest: boot!.rtinFinest }
+      // The ground only: a boot request carries no far chunks (bootTerrain.ts), so the far terrain
+      // asks for them on its first rebuild, at the level the graphics level has set by then.
+      this.adoptWorkerGround(ready)
     } else {
       this.data = this.generate()
       applyRealHoleOpenings(this.data)
@@ -635,7 +635,6 @@ export class ProceduralTerrain implements Terrain {
     this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
       () => this.clip?.look.material ?? null, () => this.clip?.field.farReach.value ?? 0,
       () => game.renderer?.domElement?.height ?? 900, () => this.terrainWorker()), 'Far terrain')
-    if (bootRtin) this.rtin.offer(bootRtin.build, bootRtin.finest, this.data)
     // Sky access in every cavern (#715): built with the world, under the entry cover.
     this.buildSkyAccess()
     this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera, game.world), 'Cascade ferns')
