@@ -921,8 +921,6 @@ export function createEnvironment(
     sky: cloudSky,
     weatherMap,
   }
-  // One weather (#954): what stands over any place at any time, for whatever draws it or answers to it.
-  const weatherNow = createWorldWeather({ terrain: _terrain, clouds, weatherMap, fog: banks })
 
   // Rebind live shader texture nodes whenever weatherMap upgrades 128 -> 256 so neither
   // cloudShadow nor atmoNodes can submit a deferred-disposed DataTexture.
@@ -995,6 +993,9 @@ export function createEnvironment(
   let poleSide = 0, poleHeading = Number.NaN
   let terrainLookParam = params.get('terrain.look')
   let snowLineParam = params.get('terrain.snowLine')
+  // One weather (#954): what stands over any place at any time, for whatever draws it or answers to it.
+  // Made here and not beside `clouds`: it reads clouds.look at once, which needs terrainLookParam above.
+  const weatherNow = createWorldWeather({ terrain: _terrain, clouds, weatherMap, fog: banks })
   // The live air for the physical sun, filled each frame (sunOptics.ts).
   const sunAirInput: SunAirInput = { air: 0, rayleigh: 1, turbidity: 0, mieCoefficient: 0, mieG: 0.8, blueSunset: 0, fogDensity: 0, cloudCoverage: 0, sunY: 1, ice: 0, tint: [1, 1, 1] }
   let lastShadowFloor = Number.NaN, cachedSinShadowFloor = 0

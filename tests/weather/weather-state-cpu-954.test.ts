@@ -6,7 +6,8 @@
  */
 import { expect, it, vi } from 'vitest'
 
-const refuse = (name: string) => () => { throw new Error(`weatherState.ts loaded ${name}`) }
+// Mocks are lifted over everything else in the file, so what they call has to be too.
+const { refuse } = vi.hoisted(() => ({ refuse: (name: string) => () => { throw new Error(`weatherState.ts loaded ${name}`) } }))
 vi.mock('three', refuse('three'))
 vi.mock('three/webgpu', refuse('three/webgpu'))
 vi.mock('three/tsl', refuse('three/tsl'))

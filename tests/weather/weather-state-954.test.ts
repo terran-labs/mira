@@ -9,6 +9,7 @@
  *  - `version` says the weather jumped, and nothing else does: a history is dropped for that alone.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { params } from '../../shared/params'
 import { columnSpan } from '../../src/fx/post/cloudColumns'
 import { MOIST_TOP, localCover } from '../../src/fx/post/cloudLook'
 import { postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudDepth, postCloudFogBridge, postCloudWeather } from '../../src/fx/post/params'
@@ -47,6 +48,13 @@ function frameFor(seed: number, look: number, heading = 0.7): WeatherFrame {
 
 /** Whether two maps hold the same bytes. */
 const same = (a: ArrayBufferView, b: ArrayBufferView) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(Buffer.from(b.buffer, b.byteOffset, b.byteLength))
+/** Change a setting as the game does. Writing its value tells nobody, and no build starts. */
+const set = (p: { def: { id: string } }, value: number) => params.set(p.def.id, value)
+/** Go on until it is done, and say how often it was not. What never starts or never ends fails here instead of hanging the run. */
+function until(done: () => boolean): number {
+  for (let i = 0; i < 20000; i++) if (done()) return i
+  throw new Error('still not done after 20,000 goes')
+}
 
 function world() {
   let cells = WEATHER_MAP_COARSE_CELLS, regenerate = () => {}
@@ -135,7 +143,7 @@ describe('cloud drift', () => {
   it('leaves a shader built with weather.shared off exactly as it was', () => {
     const today = { today: true }
     expect(sharedTurn(today, 0.004)).toBe(today)
-    weatherShared.value = 1
+    set(weatherShared, 1)
     expect(sharedTurn(today, 0.004)).not.toBe(today)
   })
 
@@ -194,13 +202,16 @@ describe('the map at run time', () => {
   })
 
   it('keeps the old map whole until a change in play is ready, and then the texture is what the CPU reads', () => {
-    weatherShared.value = 1
+    set(weatherShared, 1)
     const wm = createWeatherMap({ size: SIZE, heightAt: hills.heightAt, onRegenerate: () => () => {} })
     const before = wm.map.data.slice(), version = wm.version
-    weatherWindTerrain.value = 1
+    set(weatherWindTerrain, 1)
     expect(wm.building).toBe(true)
-    let frames = 0
-    while (!wm.step(0)) { expect(Buffer.from(wm.map.data).equals(Buffer.from(before))).toBe(true); expect(wm.version).toBe(version); frames++ }
+    const frames = until(() => {
+      if (wm.step(0)) return true
+      expect(same(wm.map.data, before)).toBe(true); expect(wm.version).toBe(version)
+      return false
+    })
     expect(frames).toBeGreaterThan(20)
     expect(wm.version).toBe(version + 1)
     expect(Buffer.from(wm.map.data).equals(Buffer.from(before))).toBe(false)
@@ -210,30 +221,34 @@ describe('the map at run time', () => {
   })
 
   it('stops after its share of a frame, even where the browser\'s timer stands still, and does nothing while held', () => {
-    weatherShared.value = 1
+    set(weatherShared, 1)
     const w = world(), before = w.wm.map.data.slice()
-    weatherWindTerrain.value = 1
+    set(weatherWindTerrain, 1)
     vi.spyOn(performance, 'now').mockReturnValue(5)
     for (let i = 0; i < 100; i++) expect(w.state.update(undefined, true)).toBe(false)
-    let frames = 0
-    while (!w.state.update()) { expect(same(w.wm.map.data, before)).toBe(true); frames++ }
+    const frames = until(() => {
+      if (w.state.update()) return true
+      expect(same(w.wm.map.data, before)).toBe(true)
+      return false
+    })
     expect(frames).toBeGreaterThan(3)
     w.wm.dispose()
   })
 
   it('lays the fog out again under a turned wind a slice at a time, and both maps end as a world entered that way has them', () => {
-    postCloudFogBridge.value = 1
+    set(postCloudFogBridge, 1)
     const land = { size: SIZE, heightAt: hills.heightAt, liquidKindAt: () => null, onRegenerate: () => () => {} } as unknown as Terrain
     const enter = () => { const banks = createFogBanks(land), wm = createWeatherMap(land), bridge = createFogCloudBridge(banks, wm); bridge.update(); return { banks, wm, bridge, leave() { banks.dispose(); wm.dispose() } } }
     const played = enter(), fog = played.banks.map!, before = fog.data.slice()
-    weatherWindTerrain.value = 1
-    let frames = 0
-    while (played.banks.step(0)) {
+    set(weatherWindTerrain, 1)
+    const frames = until(() => {
+      if (!played.banks.step(0)) return true
       if (played.banks.map === fog) expect(same(fog.data, before)).toBe(true)
-      played.bridge.update(); frames++
-    }
+      played.bridge.update()
+      return false
+    })
     expect(frames).toBeGreaterThan(20)
-    while (!played.wm.step(0)) played.bridge.update()
+    until(() => { played.bridge.update(); return played.wm.step(0) })
     played.bridge.update()
     const entered = enter()
     expect(same(played.banks.map!.data, entered.banks.map!.data)).toBe(true)
@@ -243,22 +258,22 @@ describe('the map at run time', () => {
   })
 
   it('comes out of a build in play with the fog\'s share in it, once, as a world entered that way has it', () => {
-    weatherShared.value = 1; postCloudFogBridge.value = 1
+    set(weatherShared, 1); set(postCloudFogBridge, 1)
     const land = { size: SIZE, heightAt: hills.heightAt, onRegenerate: () => () => {} }
     const banks = (): { map: FogMap; refreshMap(): void } => ({ map: buildFogMap(hills, 0, 7, 64), refreshMap() {} })
     const played = createWeatherMap(land), fog = banks(), bridge = createFogCloudBridge(fog, played)
     bridge.update()
-    weatherWindTerrain.value = 1
-    while (!played.step(0)) bridge.update()
+    set(weatherWindTerrain, 1)
+    until(() => { bridge.update(); return played.step(0) })
     bridge.update(); bridge.update()
     const entered = createWeatherMap(land), otherFog = { ...banks(), map: { ...fog.map, data: fog.map.data.slice() } }
     const unfed = entered.map.data.slice()
     createFogCloudBridge(otherFog, entered).update()
     expect(Buffer.from(entered.map.data).equals(Buffer.from(unfed))).toBe(false)
     expect(Buffer.from(played.map.data).equals(Buffer.from(entered.map.data))).toBe(true)
-    expect(Array.from(fog.map.data)).toEqual(Array.from(otherFog.map.data))
+    expect(same(fog.map.data, otherFog.map.data)).toBe(true)
     // And it can still be taken back.
-    postCloudFogBridge.value = 0; bridge.update()
+    set(postCloudFogBridge, 0); bridge.update()
     expect(Buffer.from(played.map.data).equals(Buffer.from(unfed))).toBe(true)
     played.dispose(); entered.dispose()
   })
@@ -293,15 +308,15 @@ describe('the version a history is keyed to', () => {
     // Another world that also wants another size of map is still another world.
     once(() => { w.grow(); w.regenerate() })
     expect(w.wm.map.cells).toBe(256)
-    once(() => { weatherOrographic.value = 0.5 })
-    once(() => { weatherShared.value = 1 })
+    once(() => { set(weatherOrographic, 0.5) })
+    once(() => { set(weatherShared, 1) })
     once(() => { w.law.seed = 8 })
     once(() => { w.law.storminess = 0.9 })
     w.wm.dispose()
   })
 
   it('moves once when the clock is set right or a page comes back, and not for a frame, however slow', () => {
-    weatherShared.value = 1
+    set(weatherShared, 1)
     const w = world(); w.state.update()
     let version = w.state.version
     for (const s of [1 / 120, 1 / 30, 0.2]) { w.tick(s); w.state.update() }
