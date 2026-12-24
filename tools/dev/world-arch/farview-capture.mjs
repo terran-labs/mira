@@ -152,6 +152,7 @@ try {
           const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
           const bench = await page.evaluate(() => ({ profile: window.farViewBench.profile, tier: window.farViewBench.tier }))
           if (profile !== 'mobile' || bench.profile !== 'mobile' || bench.tier !== 0) throw new Error(`not a phone page: profile ${profile}, bench ${JSON.stringify(bench)}`)
+          console.log(`PHONE ${shot.name}: quality profile ${profile}, tier ${bench.tier} from the level's own row`)
         }
         await page.screenshot({ path: file })
         Object.assign(row, await page.evaluate(() => window.farViewBench), { ok: true })
@@ -188,44 +189,51 @@ try {
 }
 process.exit(results.failures.length ? 1 : 0)
 
-/** The far view of each destination at each tier, over the whole screen, and the game's own frame from the same eye. */
+/** Sum of the channel differences of two band colours: how unlike two parts of a frame are. */
+const unlike = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2])
+
+/** A comparison frame must have ground in its lower part: a frame of sky alone compares nothing. */
+function hasGround(bands, what) {
+  if (unlike(bands.ground, bands.highSky) < 36) throw new Error(`${what}: the lower part of the frame is the colour of its sky (${bands.ground} against ${bands.highSky}); the eye is not looking at ground`)
+}
+
+/**
+ * For each destination: the far view's eye (1.6 m above the far sill, level, facing out along the
+ * far arch's heading), the game's own frame of that world from that eye, the game's sun and
+ * exposure there, then the far view over the whole screen at each tier under that same sun.
+ */
 async function comparison(base) {
   const origin = new URL(base).origin
   const ctx = await browser.newContext({ viewport: SIZES[0] })
   for (const [recipe, seed] of WORLDS) {
     const near = recipe === 'alpine' ? 'near=desert&nearSeed=7' : 'near=alpine&nearSeed=4'
+    const pose = `${near}&far=${recipe}&farSeed=${seed}&dist=0.3&side=0&sill=1.6&fill=1`
     const row = { recipe, seed, tiers: {}, game: null }
-    let eye = null
-    for (const [tier, label] of TIERS) {
+    let eye = null, sun = null
+    // The eye, from the bench: where the far view looks out from.
+    {
       const page = await ctx.newPage()
-      const file = path.join(out, `compare-${recipe}-${label}.png`)
       try {
-        await page.goto(`${base}?${near}&far=${recipe}&farSeed=${seed}&tier=${tier}&dist=1&side=0&fill=1`, { timeout: 60000 })
+        await page.goto(`${base}?${pose}&tier=0`, { timeout: 60000 })
         await page.waitForFunction(() => window.farViewBench?.settled === true, null, { timeout: 90000 })
-        await page.screenshot({ path: file })
         const bench = await page.evaluate(() => window.farViewBench)
         eye = { eye: bench.farEye, look: bench.farLook, hour: bench.farHour, fov: bench.fov }
-        row.tiers[label] = { file, exposure: bench.farExposure, bands: await readFrame(ctx, file, 'bands'), errors: bench.errors }
-        console.log(`FRAME compare-${recipe}-${label}`)
-      } catch (e) {
-        row.tiers[label] = { error: String(e) }
-        results.failures.push(`compare-${recipe}-${label}: ${e}`)
-        console.log(`FAILED compare-${recipe}-${label}`)
-      }
+        row.eye = eye
+        row.horizon = bench.horizon
+      } catch (e) { results.failures.push(`compare-${recipe}-eye: ${e}`); console.log(`FAILED compare-${recipe}-eye`) }
       await page.close()
     }
-    // The game itself, in that world, its camera at the same eye at the same hour.
+    // The game itself, in that world, its camera at that eye.
     if (eye) {
       const page = await ctx.newPage()
       const file = path.join(out, `compare-${recipe}-game.png`)
       const errors = []
       page.on('pageerror', e => errors.push(e.message))
       try {
-        await page.goto(`${origin}/?autoplay=1&vehicle=buggy&planet=${recipe}&seed=${seed}&room=fv${Date.now().toString(36)}&daydream=0`, { timeout: 60000 })
+        await page.goto(`${origin}/?autoplay=1&vehicle=buggy&planet=${recipe}&seed=${seed}&room=fv${recipe}${Date.now().toString(36)}&daydream=0`, { timeout: 60000 })
         await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira.shell.playing, null, { timeout: 240000 })
-        const placed = await page.evaluate(({ eye, look, hour, fov }) => {
+        const placed = await page.evaluate(({ eye, look, fov }) => {
           const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor
-          s.params.set('sun.timeOfDay', hour)
           // The far view's ground is a coarse copy: where the true ground stands higher, the camera rides 1.6 m over it.
           const ground = t.heightAt(eye[0], eye[2])
           const y = Math.max(eye[1], ground + 1.6)
@@ -234,32 +242,66 @@ async function comparison(base) {
           s.player.teleport({ x: bx, y: t.heightAt(bx, bz) + 3, z: bz }, 0)
           s.camera.setCinematicPose(new V(eye[0], y, eye[2]), new V(eye[0] + look[0] * 100, y + look[1] * 100, eye[2] + look[2] * 100), fov)
           // Only the game's own picture: no interface in the frame.
-          const canvas = s.game.renderer.domElement
-          canvas.setAttribute('data-farview-keep', '')
           const style = document.createElement('style')
-          style.textContent = '* { visibility: hidden !important } [data-farview-keep] { visibility: visible !important }'
+          style.textContent = '*:not(html):not(body):not(canvas) { visibility: hidden !important } canvas { visibility: visible !important }'
           document.head.append(style)
-          return { ground, y, lifted: y - eye[1] }
+          return { ground, y, lifted: y - eye[1], relief: s.params.get('terrain.alpineRelief')?.value ?? null, revision: s.params.get('terrain.alpineRevision')?.value ?? null }
         }, eye)
         await page.waitForFunction(() => { const s = window.mira, c = s.camera.cinematic, cam = s.game.camera; return !c || (Math.hypot(cam.position.x - c.position.x, cam.position.z - c.position.z) < 0.05 && c.look.distanceTo(c.target) < 0.1) }, null, { timeout: 60000, polling: 250 }).catch(() => {})
         // The ground's detail arrives round the new place, and the eye's adaptation settles.
         await page.waitForTimeout(8000)
+        const state = await page.evaluate(() => {
+          const s = window.mira
+          let d = null
+          s.game.scene.traverse((o) => { if (!d && o.isDirectionalLight) { o.updateMatrixWorld(); o.target.updateMatrixWorld(); d = o.getWorldPosition(o.position.clone()).sub(o.target.getWorldPosition(o.position.clone())).normalize() } })
+          const cam = s.game.camera, f = cam.getWorldDirection(cam.position.clone())
+          const pick = id => s.params.get(id)?.value ?? null
+          return {
+            exposure: s.game.renderer.toneMappingExposure, light: d ? [d.x, d.y, d.z] : null, camera: [cam.position.x, cam.position.y, cam.position.z], forward: [f.x, f.y, f.z],
+            settings: Object.fromEntries(['sun.timeOfDay', 'sun.tilt', 'sun.azimuth', 'sun.intensity', 'sun.ambient', 'sky.exposure', 'sky.autoExposure', 'sky.turbidity', 'sky.rayleigh', 'sky.mieCoefficient', 'sky.planetaryAtmo', 'sky.atmoHeight', 'sky.atmoDensity', 'world.atmosphere', 'weather.fogDensity', 'weather.hazeDensity', 'weather.cloudCoverage', 'terrain.planetSize'].map(id => [id, pick(id)])),
+          }
+        })
+        if (Math.abs(state.forward[1]) > 0.08) throw new Error(`the game camera is not level: forward ${state.forward.map(v => v.toFixed(3))}`)
         await page.screenshot({ path: file })
-        const exposure = await page.evaluate(() => window.mira.game.renderer.toneMappingExposure)
-        row.game = { file, exposure, placed, bands: await readFrame(ctx, file, 'bands'), errors: errors.slice(0, 10) }
+        const bands = await readFrame(ctx, file, 'bands')
+        row.game = { file, exposure: state.exposure, placed, state, bands, errors: errors.slice(0, 10) }
+        // By day the scene's directional light is the sun. (At night it is the moon or the starlight key: then the far view keeps its hour.)
+        if (state.light && state.light[1] > 0.02) sun = state.light
+        hasGround(bands, `compare-${recipe}-game`)
         console.log(`FRAME compare-${recipe}-game`)
       } catch (e) {
-        row.game = { error: String(e), errors: errors.slice(0, 10) }
+        row.game = { ...(row.game ?? {}), error: String(e), errors: errors.slice(0, 10) }
         try { await page.screenshot({ path: file.replace('.png', '-FAILED.png') }) } catch { /* nothing to show */ }
         results.failures.push(`compare-${recipe}-game: ${e}`)
         console.log(`FAILED compare-${recipe}-game`)
       }
       await page.close()
     }
-    // One line a reader can take in: exposure and band colours, the game's beside each tier's.
+    for (const [tier, label] of TIERS) {
+      const page = await ctx.newPage()
+      const file = path.join(out, `compare-${recipe}-${label}.png`)
+      try {
+        await page.goto(`${base}?${pose}&tier=${tier}${sun ? `&sun=${sun.map(v => v.toFixed(5)).join(',')}` : ''}`, { timeout: 60000 })
+        await page.waitForFunction(() => window.farViewBench?.settled === true, null, { timeout: 90000 })
+        await page.screenshot({ path: file })
+        const bench = await page.evaluate(() => window.farViewBench)
+        const bands = await readFrame(ctx, file, 'bands')
+        row.tiers[label] = { file, exposure: bench.farExposure, bands, sunFromGame: !!sun, errors: bench.errors }
+        hasGround(bands, `compare-${recipe}-${label}`)
+        console.log(`FRAME compare-${recipe}-${label}`)
+      } catch (e) {
+        row.tiers[label] = { ...(row.tiers[label] ?? {}), error: String(e) }
+        results.failures.push(`compare-${recipe}-${label}: ${e}`)
+        console.log(`FAILED compare-${recipe}-${label}`)
+      }
+      await page.close()
+    }
+    // Lines a reader can take in: exposure and band colours, the game's beside each tier's, and the horizon's numbers.
     const show = v => (v?.bands ? `exposure ${Number(v.exposure).toFixed(3)} high sky ${v.bands.highSky} low sky ${v.bands.lowSky} ground ${v.bands.ground}` : 'no frame')
-    console.log(`COMPARE ${recipe} game: ${show(row.game)}`)
+    console.log(`COMPARE ${recipe} game: ${show(row.game)}${sun ? ` sun ${sun.map(v => v.toFixed(2))}` : ' sun not read'}${row.game?.placed ? ` camera lifted ${row.game.placed.lifted.toFixed(1)} m` : ''}`)
     for (const [, label] of TIERS) console.log(`COMPARE ${recipe} ${label}: ${show(row.tiers[label])}`)
+    const hz = row.horizon
+    if (hz) console.log(`HORIZON ${recipe}: level line at row ${hz.levelRow.toFixed(3)} of the frame for both worlds; near eye ${hz.nearEyeAboveSill.toFixed(2)} m above its sill, far eye ${Number(hz.farEyeAboveSill).toFixed(2)} m above its sill, ${Number.isFinite(hz.farEyeAboveSea) ? `${hz.farEyeAboveSea.toFixed(1)} m above its sea; the game's round planet would put that sea's edge ${hz.gameSeaDipDegrees.toFixed(1)} degrees under level, the far view draws it at level` : 'no sea'}`)
     results.comparison.push(row)
   }
   await ctx.close()

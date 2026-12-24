@@ -10,6 +10,7 @@
  *   &tier=0|1|2   force a tier; without it the tier is the quality level's own for this device's profile
  *   &change=archipelago:3   after the first world is ready, change destination (to capture the swap)
  *   &hold=1   never generate the ground: the sky-and-haze view shown before it arrives
+ *   &sill=1.6   the eye that far above the sill, level along the axis   &sun=x,y,z   the far world's sun direction
  *   &marker=1   a magenta post in the far world, left of centre, to prove the picture is neither mirrored nor upturned
  *   &noworker=1   generate in slices on the main thread   &drive=1   walk the eye in and out
  *
@@ -25,7 +26,7 @@ import { buildFarWorld, farHeightAt, farRecipe, type FarWorld } from './farWorld
 
 const q = new URLSearchParams(location.search)
 const num = (k: string, d: number) => { const v = Number(q.get(k)); return q.has(k) && Number.isFinite(v) ? v : d }
-const bench = { profile: '', level: -1, tier: -1, ready: false, settled: false, stats: {} as Record<string, unknown>, ms: {} as Record<string, number>, errors: [] as string[], targetBytes: 0, farEye: [0, 0, 0], farLook: [0, 0, -1], farExposure: 0, nearExposure: 0, farHour: 0, fov: 0, far: { recipe: '', seed: 0 } }
+const bench = { profile: '', level: -1, tier: -1, ready: false, settled: false, stats: {} as Record<string, unknown>, ms: {} as Record<string, number>, errors: [] as string[], targetBytes: 0, farEye: [0, 0, 0], farLook: [0, 0, -1], farExposure: 0, nearExposure: 0, farHour: 0, fov: 0, far: { recipe: '', seed: 0 }, horizon: { levelRow: 0, nearEyeAboveSill: 0, farEyeAboveSill: 0, farEyeAboveSea: 0, gameSeaDipDegrees: 0 } }
 ;(window as unknown as { farViewBench: typeof bench }).farViewBench = bench
 addEventListener('error', e => bench.errors.push(String(e.message)))
 addEventListener('unhandledrejection', e => bench.errors.push(String(e.reason)))
@@ -57,10 +58,10 @@ await renderer.init()
 const nearDest = { recipe: q.get('near') ?? 'alpine', seed: num('nearSeed', 4) }
 const farDest = { recipe: q.get('far') ?? 'desert', seed: num('farSeed', 7) }
 let t = performance.now()
-const near = buildFarWorld(nearDest)
+const near = buildFarWorld(nearDest, undefined, undefined, [0, 0])
 bench.ms.nearWorld = performance.now() - t
 t = performance.now()
-const farCopy = buildFarWorld(farDest)
+const farCopy = buildFarWorld(farDest, undefined, undefined, [0, 0])
 bench.ms.farWorldMainThread = performance.now() - t
 Object.assign(bench.ms, Object.fromEntries(Object.entries(farCopy.timings).map(([k, v]) => ['far.' + k, v])))
 
@@ -132,12 +133,28 @@ bench.targetBytes = view.targetBytes
 
 const camera = new THREE.PerspectiveCamera(num('fov', 62), innerWidth / innerHeight, 0.3, 30000)
 const dist = num('dist', 38), side = num('side', 5), eye = num('eye', 2.6)
+// ?sill=1.6 stands the eye that far above the opening's sill and looks level along the arch's axis:
+// the far eye then stands as far above the far sill, with the same pitch, and both worlds' level
+// lines fall on one screen row.
+const sillY = p[1] - ARCH_OPENING_HEIGHT / 2
 const place = (d: number) => {
-  camera.position.set(p[0] + n[0] * d + right.x * side, nearSite.groundY + eye, p[2] + n[2] * d + right.z * side)
-  camera.lookAt(p[0] + right.x * side * 0.3, p[1] - 1.2, p[2] + right.z * side * 0.3)
+  if (q.has('sill')) {
+    const y = sillY + num('sill', 1.6)
+    camera.position.set(p[0] + n[0] * d + right.x * side, y, p[2] + n[2] * d + right.z * side)
+    camera.lookAt(camera.position.x - n[0] * 100, y, camera.position.z - n[2] * 100)
+  } else {
+    camera.position.set(p[0] + n[0] * d + right.x * side, nearSite.groundY + eye, p[2] + n[2] * d + right.z * side)
+    camera.lookAt(p[0] + right.x * side * 0.3, p[1] - 1.2, p[2] + right.z * side * 0.3)
+  }
   camera.updateMatrixWorld()
 }
 place(dist)
+// ?sun=x,y,z hands the far view the far world's sun direction, as the game reported it.
+{
+  const sunAt = (q.get('sun') ?? '').split(',').map(Number)
+  if (sunAt.length === 3 && sunAt.every(Number.isFinite)) view.setSun([sunAt[0], sunAt[1], sunAt[2]])
+}
+const level = new THREE.Vector3()
 view.fill = num('fill', 0)
 view.dissolve = num('dissolve', 0)
 
@@ -155,6 +172,20 @@ renderer.setAnimationLoop(() => {
   bench.stats = { ...view.stats, worstFrameScriptMs: worst }
   bench.ready = view.ready
   bench.farEye = view.farEye.toArray(); bench.farLook = view.farLook.toArray()
+  {
+    // Where the level line falls on the screen (0 top, 1 bottom), and how high each eye stands.
+    const site = view.farSite
+    level.copy(camera.position).add(camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize().multiplyScalar(1000)).project(camera)
+    const sea = farCopy.liquid.kind === 'none' ? null : farCopy.liquid.level
+    const above = site ? view.farEye.y - (site.pose.p[1] - ARCH_OPENING_HEIGHT / 2) : NaN
+    const radius = farCopy.size / (2 * Math.sqrt(Math.PI))
+    const overSea = sea === null ? NaN : view.farEye.y - sea
+    bench.horizon = {
+      levelRow: (1 - level.y) / 2, nearEyeAboveSill: camera.position.y - sillY, farEyeAboveSill: above, farEyeAboveSea: overSea,
+      // What the far view does not draw: on the game's round planet a sea that far below the eye has its edge this many degrees under level.
+      gameSeaDipDegrees: overSea > 0 ? Math.acos(radius / (radius + overSea)) * 180 / Math.PI : 0,
+    }
+  }
   bench.farExposure = view.farExposure; bench.nearExposure = renderer.toneMappingExposure; bench.fov = camera.fov
   if (view.ready && !readyAt) readyAt = now
   if (readyAt && change && !changed && now - readyAt > 2500) {

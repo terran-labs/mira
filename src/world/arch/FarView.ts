@@ -61,6 +61,11 @@ const FILL_PAD = 0.03
 /** The least the eye may be from the far arch's plane, metres: closer, the window's frustum opens flat. */
 const MIN_EYE = 0.25
 const FAR_PLANE = 60000
+/**
+ * Samples a pixel of the low rate and live pictures. Without them a shallow skyline (a dune's
+ * crest) drawn at 512 px and shown about twice that size on screen is a staircase of flat treads.
+ */
+const PLANE_SAMPLES = 4
 /** Milliseconds of generation a frame may spend where there is no worker. */
 const SLICE_MS = 3
 const W = ARCH_OPENING_WIDTH, H = ARCH_OPENING_HEIGHT
@@ -164,6 +169,7 @@ export class FarView {
   private releasing = 0
   private releaseSeconds = 0.6
   private hour: number | undefined
+  private sun: [number, number, number] | null = null
   /** What is on show: the destination key whose sky and ground are loaded. */
   private skyKey = ''
   private worldKey = ''
@@ -183,6 +189,11 @@ export class FarView {
   // Shared uniforms. Far scene.
   private readonly uSun: N = uniform(new THREE.Vector3(0.3, 0.6, 0.2))
   private readonly uSunlight: N = uniform(new THREE.Vector3(1, 1, 1))
+  private readonly uFogToward: N = uniform(new THREE.Vector3(1, 1, 1))
+  private readonly uFogAway: N = uniform(new THREE.Vector3(1, 1, 1))
+  private readonly uFogSide: N = uniform(new THREE.Vector3(1, 1, 1))
+  /** The sun's bearing on the ground, unit length. */
+  private readonly uSunFlat: N = uniform(new THREE.Vector3(1, 0, 0))
   private readonly uFillSky: N = uniform(new THREE.Vector3(0.2, 0.3, 0.6))
   private readonly uFillGround: N = uniform(new THREE.Vector3(0.1, 0.1, 0.1))
   /** The far world's own exposure: what the game's tone mapping exposure would be standing there. */
@@ -335,6 +346,19 @@ export class FarView {
   /** Give the true far pose once it is known (or null to go back to the coarse copy's own). */
   setFarSite(site: ArchSite | null): void {
     if (this.dest) this.setDestination(this.dest, site, this.hour)
+  }
+
+  /**
+   * Toward the destination's sun, as its own clock and the far arch's place on its globe give it
+   * (null: the hour handed to `setDestination`, or the hour the recipe opens at). The game's sun
+   * moves with both, so the caller that knows the destination room's clock should hand this in.
+   * Call when the sun has moved enough to see: it refills the sky table and redraws the picture.
+   */
+  setSun(sun: readonly [number, number, number] | null): void {
+    this.sun = sun ? [sun[0], sun[1], sun[2]] : null
+    if (!this.dest || this.skyKey === '') return
+    this.applySky(this.skyNow())
+    this.paintDirty = true
   }
 
   /** The tier in use and the bytes of GPU memory its picture takes. */
@@ -612,7 +636,7 @@ export class FarView {
       this.dim = toward(this.dim, 0.1, 5)
       if (this.dim <= 0.1) {
         // The destination's sky and horizon: instant, no terrain needed.
-        this.applySky(farSky(farRecipe(this.dest!), this.hour))
+        this.applySky(this.skyNow())
         this.ground.visible = this.fine.visible = false
         this.farFloor = -Infinity
         this.haze = 1
@@ -638,6 +662,11 @@ export class FarView {
     }
   }
 
+  /** The destination's sky for the sun handed in, or for its hour. */
+  private skyNow(): ReturnType<typeof farSky> {
+    return farSky(farRecipe(this.dest!), { hour: this.hour, sun: this.sun ?? undefined })
+  }
+
   private applySky(s: ReturnType<typeof farSky>): void {
     const { sky, air } = s
     const out = this.skyTex.image.data as Uint16Array
@@ -648,6 +677,9 @@ export class FarView {
     this.skyTex.needsUpdate = true
     this.uSun.value.fromArray(sky.sun)
     this.uSunlight.value.fromArray(sky.sunlight)
+    this.uFogToward.value.fromArray(sky.fog.toward); this.uFogAway.value.fromArray(sky.fog.away); this.uFogSide.value.fromArray(sky.fog.side)
+    const flat = Math.hypot(sky.sun[0], sky.sun[2])
+    if (flat > 1e-5) this.uSunFlat.value.set(sky.sun[0] / flat, 0, sky.sun[2] / flat)
     this.uFillSky.value.fromArray(sky.fillSky)
     this.uFillGround.value.fromArray(sky.fillGround)
     this.farExposure = sky.exposure
@@ -675,7 +707,7 @@ export class FarView {
     const n = world.resolution, dn = FAR_WORLD_CELLS - 1, depth = this.depthTex.image.data as Uint8Array
     if (n === FAR_WORLD_CELLS) for (let z = 0; z < dn; z++) depth.set(world.depth.subarray(z * n, z * n + dn), z * dn)
     this.depthTex.needsUpdate = true
-    this.applySky({ sky: world.sky, air: world.air })
+    this.applySky(this.skyNow())
     const kind = world.liquid.kind
     this.uKind.value.set(kind === 'water' ? 1 : 0, kind === 'lava' ? 1 : 0, kind === 'ice' ? 1 : 0, kind === 'none' ? 1 : 0)
     this.uDeep.value.setHex(world.liquid.deep); this.uShallow.value.setHex(world.liquid.shallow)
@@ -738,7 +770,7 @@ export class FarView {
       this.cubeCam = new THREE.CubeCamera(0.5, FAR_PLANE, this.cube)
     } else {
       const w = FAR_PLANE_WIDTH[this.tier], h = Math.round(w * HH / WW)
-      this.plane = new THREE.RenderTarget(w, h, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, depthBuffer: true, samples: 0 })
+      this.plane = new THREE.RenderTarget(w, h, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, depthBuffer: true, samples: PLANE_SAMPLES })
       this.plane.texture.minFilter = this.plane.texture.magFilter = THREE.LinearFilter
     }
     this.material = this.openingMaterial()
@@ -766,7 +798,11 @@ export class FarView {
     const flat = normalize(vec3(sight.x, 0, sight.z).add(vec3(1e-4, 0, 0)))
     const thick = dist.mul(this.uAir)
     const f = max(max(float(1).sub(exp(thick.mul(thick).negate())), edge), this.uHaze)
-    return mix(rgb, this.skyAt(flat), f)
+    // The fog's colour as the game gives it: the horizon to the sun's side, leaning to the horizon
+    // away from the sun or, in a lobe round its bearing, toward it. Each capped as the game caps it.
+    const bearing = dot(flat, this.uSunFlat)
+    const fog = mix(mix(this.uFogSide, this.uFogAway, max(bearing.negate(), 0)), this.uFogToward, pow(max(bearing, 0), 4))
+    return mix(rgb, fog, f)
   }
 
   /** Light in the far world's units, exposed as that world exposes it and packed for the picture. */
@@ -819,12 +855,17 @@ export class FarView {
       const g1 = fastNoise3(world.mul(0.045)), g2 = fastNoise3(world.mul(0.31).add(7.3)), g3 = fastNoise3(world.mul(0.31).add(31.7))
       // And at the scale of a boulder field or a dune's ripple, which a 16 m sample cannot hold.
       const g4 = fastNoise3(world.mul(0.11).add(13.1)), g5 = fastNoise3(world.mul(0.11).add(57.9))
-      const albedo = pow(tint.rgb, vec3(2.2)).mul(float(1).add(g1.mul(0.3).add(g2.mul(0.16)).mul(this.uDetail))).toVar()
+      // Close to the doorway the ground needs grain at the scale of a hand and a boot, or it reads as a smear.
+      const close = smoothstep(140, 16, length(world.sub(cameraPosition)))
+      const grain = fastNoise3(world.mul(1.9)).mul(0.13).add(fastNoise3(world.mul(6.7).add(3.1)).mul(0.09)).mul(close)
+      const albedo = pow(tint.rgb, vec3(2.2)).mul(float(1).add(g1.mul(0.12).add(g2.mul(0.14)).add(grain).mul(this.uDetail))).toVar()
       const slope = float(1).sub(base.y)
-      const strata = sin(world.y.mul(0.42).add(g1.mul(3))).mul(0.5).add(0.5)
-      albedo.assign(mix(albedo, mix(this.uRockDark, this.uRockLight, strata), smoothstep(0.16, 0.5, slope).mul(this.uBanded).mul(0.65).mul(clamp(this.uDetail, 0, 1))))
-      // Steep ground shows its rock on every world, by the slope of the shape actually drawn.
-      albedo.assign(mix(albedo, mix(this.uRockDark, this.uRockLight, g1.mul(0.5).add(0.5)), smoothstep(0.3, 0.6, slope).mul(float(1).sub(this.uBanded)).mul(0.5)))
+      // Cliffs are the game's own rock (terrain/material.ts): the palette's two rock colours, mixed
+      // by strata that follow height and by the rock's grain. The coarse shape's slopes are gentler
+      // than the real ground's, so rock begins at a gentler slope here.
+      const strata = sin(world.y.mul(0.3).add(g1.mul(7)).add(g4.mul(2.5))).mul(0.5).add(0.5)
+      const rock = mix(this.uRockDark, this.uRockLight, clamp(strata.mul(0.22).add(g4.mul(0.45)).add(0.35), 0, 1))
+      albedo.assign(mix(albedo, rock, smoothstep(0.1, 0.34, slope)))
       const n = normalize(base.add(vec3(g2, 0, g3).mul(float(0.45).mul(this.uDetail))).add(vec3(g4, 0, g5).mul(float(0.55).mul(this.uDetail))))
       // Lit as the game lights its ground: the sun's light by the angle it strikes at, and the
       // sky's hemisphere fill, both over pi for a matt surface. No strength of its own to tune.
