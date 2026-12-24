@@ -136,6 +136,8 @@ export const camHorizonSmoothing = number('horizonSmoothing', 'Horizon smoothing
 export const camSensitivity = number('sensitivity', 'Mouse rotation multiplier', 4, 0.1, 10)
 export const camScope = number('scope', 'Scope magnification', 3.25, 1.5, 5, 0.25)
 export const camRoamSpeed = number('roamSpeed', 'Roam speed', 2, 0.25, 25)
+/** Roam speed at full deflection of a touch stick (build mode on a phone, #542), m/s. */
+export const camRoamTouchSpeed = number('roamTouchSpeed', 'Roam speed with a touch stick (m/s)', 18, 2, 60, 1)
 export const camRideHeight = number('rideHeight', 'Fallback ride height', 0.95, 0, 5)
 /** Seconds to ease from a director shot into the chase view when the player takes the controls back. */
 export const DIRECTOR_HANDBACK_SECONDS = 1.2
@@ -897,6 +899,8 @@ export class ChaseCamera implements System {
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ')
   private readonly direction = new THREE.Vector3()
   private readonly keys = new Set<string>()
+  /** A touch stick moving the roam camera: x right, y forward, each -1 to 1 (roamMove). */
+  private readonly roamStick = { x: 0, y: 0 }
   private readonly unbind: (() => void)[] = []
   /** Smoothed copies: the car's height without its suspension bounce, its velocity without the bumps. */
   private pivotY = NaN
@@ -1006,7 +1010,7 @@ export class ChaseCamera implements System {
     }) as EventListener, { capture: true })
     listen(window, 'keyup', ((event: KeyboardEvent) => { this.keys.delete(event.code); if (event.code === 'KeyF') this.scopeHeld = false }) as EventListener)
     const clearCameraInputs = () => {
-      this.keys.clear(); this.scopeHeld = false; this.dragging = false
+      this.keys.clear(); this.scopeHeld = false; this.dragging = false; this.roamStick.x = this.roamStick.y = 0
       if (typeof document !== 'undefined' && document.pointerLockElement === game.canvas) document.exitPointerLock?.()
     }
     listen(window, 'blur', clearCameraInputs)
@@ -1100,6 +1104,15 @@ export class ChaseCamera implements System {
     this.lastTeleportVehicle = vehicle
     this.lastTeleportSeq = vehicle?.teleportSeq ?? 0
     if (this.target) this.previousPosition.copy(this.target.position)
+  }
+
+  /**
+   * Move the roam camera from a touch stick (build mode on a phone, #542): `x` right, `y` forward,
+   * each -1 to 1, held until changed; 0, 0 stops it. Only the roam camera reads it.
+   */
+  roamMove(x: number, y: number): void {
+    this.roamStick.x = Number.isFinite(x) ? Math.max(-1, Math.min(1, x)) : 0
+    this.roamStick.y = Number.isFinite(y) ? Math.max(-1, Math.min(1, y)) : 0
   }
 
   /** Turn the view by pointer travel in CSS px, at the mouse sensitivity; auto-follow resumes after camera.autoDelay. */
@@ -1920,6 +1933,15 @@ export class ChaseCamera implements System {
       const rz = -(Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS')))
       this.direction.set(rx, ry, rz).applyQuaternion(this.rotation)
       this.desired.copy(camera.position).addScaledVector(this.direction, dt * camRoamSpeed.value * (this.keys.has('ShiftLeft') ? 10 : 1))
+      // A thumb on a touch stick glides over the ground: level, along the view's heading, so a
+      // camera looking down does not dive into the ground when pushed forward.
+      const sx = this.roamStick.x, sy = this.roamStick.y
+      if (sx || sy) {
+        const yaw = this.euler.setFromQuaternion(this.rotation, 'YXZ').y
+        const c = Math.cos(yaw), s = Math.sin(yaw), step = dt * camRoamTouchSpeed.value
+        this.desired.x += (sx * c - sy * s) * step
+        this.desired.z += (-sx * s - sy * c) * step
+      }
       // A roaming camera stays on the player's copy of a wrapping world, as a cinematic pose does
       // (writeCinematicPose, issue 637): every other vehicle is kept at its image nearest the player,
       // so a camera roamed more than half a tile away would look at a copy without them. Past half a

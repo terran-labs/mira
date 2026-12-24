@@ -1158,6 +1158,9 @@ async function main(): Promise<void> {
     vehicle: () => { const p = slot.current.object.position; return { x: p.x, y: p.y, z: p.z } },
     enterFreeCamera: () => {
       cameraBeforeBuild = camMode.value
+      // On a phone the drive stick flies this camera over the ground and the vehicle stays
+      // parked: it takes no drive input until build mode closes (TouchControls.steerElsewhere).
+      if (matchMedia('(pointer: coarse)').matches) shell.touch.steerElsewhere((x, y) => camera.roamMove(x, y))
       if (typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock?.()
       game.input.mouseFire = false
       params.set(camMode.def.id, CAMERA_MODE.roam)
@@ -1176,6 +1179,8 @@ async function main(): Promise<void> {
       }))
     },
     leaveFreeCamera: () => {
+      shell.touch.steerElsewhere(null)
+      camera.roamMove(0, 0)
       if (cameraBeforeBuild !== null && normalizeCameraMode(camMode.value) === CAMERA_MODE.roam) params.set(camMode.def.id, cameraBeforeBuild)
       cameraBeforeBuild = null
     },

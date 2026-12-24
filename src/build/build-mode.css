@@ -167,3 +167,18 @@ html.mira-building canvas { cursor: crosshair; }
   font-size: 13px; font-variant-numeric: tabular-nums; letter-spacing: .06em; white-space: pre; pointer-events: none;
 }
 .mira-course[hidden] { display: none; }
+
+/* On a phone the build dock takes the screen's edge (#542): the thumb buttons that drive, tag
+   and flip, and the side menu with its tab, step out of its way while building, in place (an
+   opacity fade, nothing moves), and come back when it closes. The drive stick stays: it moves
+   the build camera. */
+html.mira-building .touch-controls .touch-actions,
+html.mira-building .mira-shell.exploration-ui.has-touch .world-inspector,
+html.mira-building .mira-shell.exploration-ui.has-touch .hud-navigation {
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s ease-out, visibility 0s linear .12s;
+}
+@media (prefers-reduced-motion: reduce) {
+  html.mira-building .touch-controls .touch-actions,
+  html.mira-building .mira-shell.exploration-ui.has-touch .world-inspector,
+  html.mira-building .mira-shell.exploration-ui.has-touch .hud-navigation { transition: none; }
+}

@@ -58,7 +58,7 @@ export interface BuildHost {
   setPreview(placement: SpaceBasePlacement | null): void
   movePreview(x: number, y: number, z: number, yaw: number): void
   onWorldRebuilt(listener: () => void): () => void
-  /** Desktop only: free the cursor and fly the camera while building; restore on leaving. */
+  /** Free the cursor and fly the camera while building (on touch the drive stick flies it); restore on leaving. */
   enterFreeCamera(): void
   leaveFreeCamera(): void
   /** False while anyone else is in the room: nothing built or shaped is shown or collided then. */
@@ -331,7 +331,9 @@ export class BuildMode {
     this.loadWorld()
     this.active = true
     this.pointer = null
-    if (!this.host.touch()) this.host.enterFreeCamera()
+    // The overview camera on touch too: from the driving view the vehicle fills the middle of the
+    // screen and the vehicle guard refuses almost every tap.
+    this.host.enterFreeCamera()
     document.documentElement.classList.add('mira-building')
     this.dock.hidden = false
     this.chip.classList.add('is-on')
@@ -347,7 +349,7 @@ export class BuildMode {
     this.candidate = null
     this.shownShape = ''
     this.host.setPreview(null)
-    if (!this.host.touch()) this.host.leaveFreeCamera()
+    this.host.leaveFreeCamera()
     document.documentElement.classList.remove('mira-building')
     this.dock.hidden = true
     this.chip.classList.remove('is-on')
