@@ -41,7 +41,7 @@ test('build output and the pictures under .runtime are left out; tracked and ord
   assert.equal(sort('.env.local'), 'secretLike')
   // Bug: 500 MB of build output under other names went along.
   for (const path of ['dist-build1/assets/a.js', '.vite-glass-cache/deps/b.js', '.runtime/7/web/index.js.map']) assert.equal(sort(path), 'buildOutput', path)
-  for (const path of ['tests/build/new.test.ts', 'src/cache/tiles.ts', 'src/distant-roof.ts']) assert.equal(sort(path), 'keep', path)
+  for (const path of ['tests/build/new.test.ts', 'src/cache/tiles.ts', 'src/distant-roof.ts', 'src/world/dist-fade.ts', 'tools/dist-size.mjs', 'src/dist.ts']) assert.equal(sort(path), 'keep', path)
 })
 
 // Bug: a search passes over a binary, so a token in one was saved without a word (the reviewer, 24 December 2026).
@@ -352,6 +352,11 @@ test('backup copies uncommitted files, leaves secrets unread, and sends only wha
   // Bug: another user of Nexus could read it.
   assert.equal(execFileSync('find', [join(nexus, 'mira-rescue'), '(', '-perm', '-040', '-o', '-perm', '-004', '-o', '-perm', '-010', '-o', '-perm', '-001', ')'], { encoding: 'utf8' }), '')
 
+  // Bug: the next list opens no file, so it called the ones held back "not copied yet" and forgot why.
+  const listed = tool().record.rows[0]
+  assert.deepEqual([listed.skipped.secretLike.sort(), listed.skipped.sealed, listed.stillToCopy], [['.env', 'note.md', 'wide.txt'], ['data.zip'], 0])
+  assert.ok(listed.copiedAt)
+
   // Bug: every run copied everything again, until the disk on Nexus was full.
   tool('--backup')
   assert.equal(tars().length, 1)
@@ -368,8 +373,11 @@ test('backup copies uncommitted files, leaves secrets unread, and sends only wha
   assert.equal(damaged.record.ok, false)
 
   writeFileSync(join(at, 'bin', 'ssh'), ssh)
+  // Bug: the newest manifest no longer named the tar with a file's last good copy.
+  write('src/new file.ts', `now ${FAKE_TOKEN}\n`)
   assert.equal(tool('--backup').record.ok, true)
   assert.equal(tars().length, 2)
+  assert.equal(JSON.parse(readFileSync(join(nexus, 'mira-rescue', `${tars()[1]}.json`), 'utf8')).files['src/new file.ts'].in, tars()[0])
   assert.deepEqual(inside(tars()[1]), ['src/a.ts'])
 })
 
@@ -536,4 +544,13 @@ test('a backup of the commits alone sends no file, and leaves the record as it w
   assert.equal(tool('--backup', '--files').status, 0)
   assert.equal(existsSync(`${alone}.no`), false)
   assert.deepEqual([sent().filter((f) => f.endsWith('.bundle')).length, sent().filter((f) => f.endsWith('.tgz')).length], [1, 1])
+  assert.equal(tool('--backup', '--commits', '--files').status, 2) // each leaves the other out, so nothing was saved
+  // Bug: a release began while a backup was still reading 1,700 worktrees, and it read on.
+  git('worktree', 'add', '-q', '--detach', join(at, 'second'))
+  const last = tool().record
+  mkdirSync(join(at, 'heavy'), { recursive: true })
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *" status "*) printf '%s\\ngate\\n' ${process.pid} > "${join(at, 'heavy', 'hold')}" ;; esac\nexec "${real}" "$@"\n`)
+  const stopped = tool('--backup')
+  assert.deepEqual([stopped.status, stopped.record], [1, last])
+  assert.match(stopped.stderr, /everything is left to do\. The backup stopped while it was still looking, because a release holds this Mac/)
 })

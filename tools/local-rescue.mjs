@@ -68,8 +68,8 @@ const MEDIA = new Set(('.png .jpg .jpeg .webp .gif .avif .heic .tif .tiff .bmp .
 const DATA = new Set(('.ply .dae .3ds .usd .usda .usdc .abc .step .stp .iges .igs .x3d .wrl .vox .max .ma .mb .c4d .lwo .skp '
   + '.bin .pdf .sqlite .sqlite3 .db .wasm .ttf .otf .woff .woff2 .dds .tga .basis .ktx').split(' '))
 const BUILD = new Set(['node_modules', 'dist', '.wrangler', '__pycache__', '.DS_Store', '.vite', 'coverage', 'playwright-report', 'test-results', 'DerivedData'])
-/** Build output or a cache, by the name of a folder on the way or of a source map: dist-build1/, .vite-glass-cache/, index.js.map. */
-const isJunk = (path) => /\.(js|mjs|css)\.map$/.test(path) || path.split('/').some((part) => BUILD.has(part) || /^dist[-_.]|^\.[\w.-]*cache$/i.test(part))
+/** Build output or a cache: a source map, a name in BUILD, or a folder like dist-build1/ or .vite-glass-cache/. A file may be called dist-fade.ts. */
+const isJunk = (path) => /\.(js|mjs|css)\.map$/.test(path) || path.split('/').some((part, i, all) => BUILD.has(part) || (i < all.length - 1 && /^dist[-_.]|^\.[\w.-]*cache$/i.test(part)))
 
 const SECRET_FILE = /^\.env|\.env(\.|$)|^\.dev\.vars|^creator-links|^\.(netrc|npmrc|pypirc|pgpass|htpasswd|git-credentials|dockercfg)$|^service[-_]?account.*\.json$|^id_(rsa|dsa|ecdsa|ed25519)|^authkey_|\.(pem|key|p8|p12|pfx|jks|keystore|kdbx|mobileprovision|cer|crt|asc|gpg)$/i
 const SECRET_WORD = new Set(['secret', 'secrets', 'credential', 'credentials', 'token', 'tokens', 'password', 'passwords', 'passwd', 'passphrase', 'apikey', 'apikeys', 'keychain'])
@@ -356,11 +356,14 @@ async function otherRefs(main) {
   return new Map([...entries.map((at, i) => [`stash@{${i}}`, at]), ...refs.filter(([ref]) => ref !== 'refs/stash')])
 }
 
-/** The uncommitted files of one worktree, sorted into what the backup keeps and what it leaves out. */
-async function readFiles(path, worktrees) {
+/**
+ * The uncommitted files of one worktree, sorted into what the backup keeps and what it leaves out. A list
+ * opens none of them, so it takes from `leftOut` what the last backup held back after a look inside.
+ */
+async function readFiles(path, worktrees, leftOut = {}) {
   const status = parseStatus(await git(path, ['-c', 'core.preloadIndex=false', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--ignored=matching']))
   // What git ignores is not copied, only named. A folder that is ignored whole is one name.
-  const files = [], skipped = { ignored: status.ignored.filter((p) => !p.startsWith('.runtime/ledger/') && !isJunk(p.replace(/\/$/, ''))), secretLike: [], sealed: [], tooLarge: [], otherRepositories: [], unreadable: [], evidence: 0, buildOutput: 0 }
+  const files = [], skipped = { ignored: status.ignored.filter((p) => !p.startsWith('.runtime/ledger/') && !isJunk(p)), secretLike: [], sealed: [], tooLarge: [], otherRepositories: [], unreadable: [], evidence: 0, buildOutput: status.ignored.filter(isJunk).length }
   let newest = 0
   for (const [list, known] of [[status.changed, true], [status.untracked, false]]) {
     for (const name of list) {
@@ -371,7 +374,7 @@ async function readFiles(path, worktrees) {
       let s
       try { s = lstatSync(join(path, name)) } catch { continue } // gone since git looked
       const file = { path: name, size: s.size, mtime: Math.floor(s.mtimeMs), known, link: s.isSymbolicLink() }
-      const kind = sortFile(file)
+      const before = leftOut[name], kind = before?.size === file.size && before.mtime === file.mtime ? before.why : sortFile(file)
       if (kind === 'keep') files.push(file)
       else if (Array.isArray(skipped[kind])) skipped[kind].push(name)
       else skipped[kind]++
@@ -416,16 +419,18 @@ async function survey(main, only, index, save) {
   // Kept as it goes, so a run that is stopped does not leave the next one to read everything again.
   const held = new Set(index.held.filter((p) => paths.has(p + '/'))), keep = () => { index.held = [...held]; save() }
   await pool(wanted, async (w) => {
+    const why = BACKUP ? await mustStop() : null
+    if (why) throw new Stopped(why)
     const startedAt = Date.now() // before the files are read, so an edit made meanwhile counts as newer than the copy
     try {
-      const own = await readFiles(w.path, paths)
+      const own = await readFiles(w.path, paths, BACKUP ? {} : index.leftOut[w.path]) // a backup looks inside again
       read.set(w.path, { startedAt, ...own })
       index.readAt[w.path] = startedAt
       held[own.changed.length || own.untracked.length || own.deleted.length ? 'add' : 'delete'](w.path)
       if (read.size % 25 === 0) keep()
     } catch (e) { if (existsSync(join(w.path, '.git'))) unreadable.push({ path: w.path, why: e.message.slice(0, 300) }) } // else a builder removed it just now
   })
-  for (const p of Object.keys(index.readAt)) if (!paths.has(p + '/')) delete index.readAt[p]
+  for (const p of Object.keys(index.readAt)) if (!paths.has(p + '/')) { delete index.readAt[p]; delete index.leftOut[p] }
   keep()
   // Without origin's word this list rests on what this Mac remembers, so it is not a good one.
   if (!origin) problems.push('origin could not be asked which branches it has and which were deleted there, so every branch is held')
@@ -488,7 +493,7 @@ async function survey(main, only, index, save) {
       skipped: own?.skipped ?? null, own,
     })
   }
-  return { rows, problems, notWorktrees, unreadable, total: worktrees.length, read: read.size, origin, looked: reach, unseen, lasting: [...remote].filter(([r, tip]) => /^(main|release\/.+)$/.test(r) && onOrigin.has(tip)).map(([, tip]) => tip) }
+  return { rows, problems, notWorktrees, unreadable, total: worktrees.length, read: read.size, origin, looked: reach, unseen, lasting: [...origin?.tips ?? []].filter(([r, tip]) => /^(main|release\/.+)$/.test(r) && onOrigin.has(tip)).map(([, tip]) => tip) }
 }
 
 /** Pushes the ready rows. `origin` is what the survey saw there, `looked` the commits it looked at, by branch. */
@@ -537,6 +542,9 @@ function sendTar(cwd, names, remote) {
 
 /** What a row is called: its worktree, its branch, or the stash entry, tag or other ref that holds it. */
 const named = (row) => row.path ?? row.branch ?? row.ref
+
+/** A backup that had to end while it was still looking. The list is not good or bad then, only not made. */
+class Stopped extends Error {}
 
 let holdFile = null
 /** Why a backup may not go on now, or null: a release has this Mac, or it is too busy. */
@@ -613,14 +621,16 @@ async function saveCommits({ rows, origin }, main, index, save, archives, told) 
 async function saveFiles({ rows, lasting }, main, index, save, archives, told) {
   const todo = rows.filter((r) => r.path && r.own && (r.own.files.length || r.own.deleted.length))
   if (!todo.length) return
-  const there = new Set((await git(main, ['rev-list', '--objects', '--filter=object:type=blob', '--no-object-names', '--stdin'], { input: lasting.map((t) => `${t}\n`).join('') })).split('\n').filter(Boolean)), published = new Set(there)
+  const blobs = lasting.length ? await git(main, ['rev-list', '--objects', '--filter=object:type=blob', '--no-object-names', '--stdin'], { input: lasting.map((t) => `${t}\n`).join('') }) : ''
+  const published = new Set(blobs.split('\n').filter(Boolean)), there = new Set(published)
   for (const a of archives) there.add(a)
   for (const [i, row] of todo.entries()) {
     const stop = await mustStop()
     if (stop) { told.leftOut.push(`the files of ${todo.length - i} of ${todo.length} worktrees left to do. The backup stopped, because ${stop}`); break }
     const { deleted, skipped, startedAt } = row.own, known = index.copies[row.path]?.files ?? {}, name = folderFor(row.path, main), when = new Date(startedAt)
     const archive = `${when.toLocaleDateString('sv')}/${name}/${when.toLocaleTimeString('sv').replaceAll(':', '')}.tgz`, scratch = mkdtempSync(join(tmpdir(), 'mira-files-'))
-    const due = dueFiles(row.own.files, known, there), late = new Set(due), take = [], holds = Object.fromEntries(row.own.files.filter((f) => !late.has(f)).map((f) => [f.path, known[f.path]]))
+    // An older copy stays in the manifest until a newer one is held.
+    const due = dueFiles(row.own.files, known, there), take = [], out = {}, holds = Object.fromEntries(row.own.files.filter(({ path }) => known[path] && there.has(known[path].blob ?? known[path].in)).map(({ path }) => [path, known[path]]))
     let bytes = 0, left = 0, news = String(deleted) !== String(index.copies[row.path]?.deleted ?? '')
     try {
       for (const f of due) {
@@ -631,7 +641,12 @@ async function saveFiles({ rows, lasting }, main, index, save, archives, told) {
             const text = readFileSync(from), blob = createHash('sha1').update(`blob ${text.length}\0`).update(text).digest('hex')
             if (published.has(blob)) { holds[f.path] = { size: f.size, mtime: f.mtime, blob }; news = true; continue }
             const said = searched(f.path, text.toString('latin1'))
-            if (said) { skipped[said === 'secret' ? 'secretLike' : 'sealed'].push(f.path); continue }
+            if (said) {
+              const why = said === 'secret' ? 'secretLike' : 'sealed'
+              skipped[why].push(f.path)
+              out[f.path] = { size: f.size, mtime: f.mtime, why }
+              continue
+            }
             mkdirSync(dirname(to), { recursive: true })
             writeFileSync(to, text, { mode: lstatSync(from).mode & 0o700 })
             utimesSync(to, f.mtime / 1000, f.mtime / 1000)
@@ -641,6 +656,7 @@ async function saveFiles({ rows, lasting }, main, index, save, archives, told) {
         take.push(f)
         holds[f.path] = { size: f.size, mtime: f.mtime, in: archive }
       }
+      index.leftOut[row.path] = out
       for (const [why, paths] of [['look like secrets', skipped.secretLike], ['are packed or binary and cannot be searched for secrets', skipped.sealed], ['are over 50 MB', skipped.tooLarge], ['could not be read', skipped.unreadable]]) {
         if (paths.length) told.leftOut.push(`${paths.length} files in ${row.path} that ${why}: ${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more, all named in the record` : ''}`)
       }
@@ -667,9 +683,8 @@ async function backup(found, main, index, save, told) {
   if (there.code) return told.problems.push(`Nexus could not be reached, so nothing was copied: ${there.err.split('\n').at(-1)}`)
   const [folder, ...paths] = there.out.split('\n').filter(Boolean), archives = new Set(paths.map((l) => l.replace(/^mira-rescue\//, '')))
   if (!/^drwx------[ @.]/.test(folder)) return told.problems.push(`nothing was copied, because others could read the folder on Nexus: ${folder}`) // a plus sign there is one more rule about who may
-  const both = !process.argv.includes('--commits') && !process.argv.includes('--files')
-  for (const [flag, what, work] of [['--commits', 'commits', saveCommits], ['--files', 'files', saveFiles]]) {
-    if (both || process.argv.includes(flag)) try { await work(found, main, index, save, archives, told) } catch (e) { told.problems.push(`the ${what} were not all saved: ${e.message}`) }
+  for (const [other, what, work] of [['--files', 'commits', saveCommits], ['--commits', 'files', saveFiles]]) {
+    if (!process.argv.includes(other)) try { await work(found, main, index, save, archives, told) } catch (e) { told.problems.push(`the ${what} were not all saved: ${e.message}`) }
   }
 }
 
@@ -679,9 +694,10 @@ async function main() {
   const flag = (f) => process.argv.includes(f), main = await mainCheckout(), folder = ledgerFolder(main), only = option('--only')
   const file = option('--out') ?? join(folder, 'local-rescue.json'), previous = readRecord(file), at = new Date().toISOString()
   // What this tool remembers between runs: when it read each worktree, which held something, and what Nexus has.
-  const indexFile = file.replace(/(\.json)?$/, '-index.json'), index = { readAt: {}, held: [], copies: {}, bundles: {}, ...readRecord(indexFile) }
+  const indexFile = file.replace(/(\.json)?$/, '-index.json'), index = { readAt: {}, held: [], copies: {}, bundles: {}, leftOut: {}, ...readRecord(indexFile) }
   const save = () => writeWhole(indexFile, index), busy = busyWith(`${indexFile}.lock`)
   if (busy) { console.error(`another run, process ${busy}, is at work on this record, so this one did nothing`); process.exitCode = 75; return }
+  if (flag('--commits') && flag('--files')) { console.error('--commits and --files each leave the other out: give one, or neither for both'); process.exitCode = 2; return }
   // Nothing is above what is not a number, so such a limit would never stop it.
   if (Number.isNaN(Number(option('--load', BUSY)))) { console.error(`--load takes a number, not ${option('--load')}`); process.exitCode = 2; return }
   // Before it reads anything: the look itself is work for this Mac too.
@@ -689,6 +705,7 @@ async function main() {
   if (stop) { console.error(`NOT SAVED  everything is left to do. The backup did not start, because ${stop}`); process.exitCode = 1; return }
   let found
   try { found = await survey(main, only, index, save) } catch (e) {
+    if (e instanceof Stopped) { console.error(`NOT SAVED  everything is left to do. The backup stopped while it was still looking, because ${e.message}`); process.exitCode = 1; return }
     // Say so and keep what is known: no record at all reads as nothing to rescue.
     if (!flag('--commits')) writeWhole(file, { version: 1, source: 'local-rescue', goodAt: null, rows: [], ...previous, at, ok: false, problem: e.message })
     console.error(`PROBLEM  ${e.message}`)
