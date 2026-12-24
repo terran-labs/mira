@@ -21,7 +21,7 @@ export function yetiCoats<T extends Walker>(family: T[], carrier?: T) {
   const selected: T[] = []
   const candidates = family.map(body => ({
     body, cost: body === carrier ? 2 : 1, distance: 0, previous: 0, score: 0,
-    visible: false, held: false, eligible: false,
+    visible: false, held: false, eligible: false, centre: 0,
   }))
   let lastSlots = 0, lastRange = 0
 
@@ -40,6 +40,7 @@ export function yetiCoats<T extends Walker>(family: T[], carrier?: T) {
       local.applyQuaternion(inverse)
       const x = Math.atan2(Math.abs(local.x), -local.z), y = Math.atan2(Math.abs(local.y), -local.z)
       const visible = x <= halfX && y <= halfY
+      c.centre = Math.max(x / halfX, y / halfY)
       c.held = visible && c.visible
       c.visible = visible
       const eligible = near2 > 0 && c.distance <= near2 && local.z < 0 && x <= halfX + margin && y <= halfY + margin
@@ -55,7 +56,11 @@ export function yetiCoats<T extends Walker>(family: T[], carrier?: T) {
       else if (!rank && c.held) c.score = full ? -1 : Infinity
       else {
         c.previous = c.distance
-        c.score = c.distance * (full ? preference : 1)
+        // Prefer the centre for similarly distant walkers. Any visible
+        // candidate beats one waiting beyond the edge of the frame.
+        const edge = Math.min(1, c.centre)
+        c.score = c.distance * (1 + edge * edge) * (full ? preference : 1)
+        if (!c.visible) c.score += 2 * near2
       }
     }
     candidates.sort((a, b) => a.score === b.score ? 0 : a.score - b.score)

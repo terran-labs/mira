@@ -114,7 +114,7 @@ describe('Glacial residents (#1012)', () => {
     expect(two).toBe(2)
     const at = new THREE.Vector3()
     let previous = new Set(pick(camera, origin, 100, two))
-    expect([...previous]).toEqual(people.slice(0, 2))
+    expect(previous).toEqual(new Set(people.slice(0, 2)))
     for (let step = 1; step <= 360; step++) {
       camera.rotation.y = THREE.MathUtils.degToRad(Math.min(step, 360 - step))
       camera.updateMatrixWorld()
@@ -125,10 +125,19 @@ describe('Glacial residents (#1012)', () => {
         at.set(x, camera.position.y, z).project(camera)
         if (at.z < 1 && Math.abs(at.x) < 1) expect(now.includes(person)).toBe(previous.has(person))
       }
-      if (step === 180) expect([...now]).toEqual(people.slice(2))
+      if (step === 180) expect(new Set(now)).toEqual(new Set(people.slice(2)))
       previous = new Set(now)
     }
-    expect([...previous]).toEqual(people.slice(0, 2))
+    expect(previous).toEqual(new Set(people.slice(0, 2)))
+  })
+
+  it('gives the centre priority over an equally close walker at the edge and a nearer one off screen', () => {
+    const camera = new THREE.PerspectiveCamera(60, 1)
+    camera.position.y = 1.15
+    const walkers = [[2, -2], [3, -6], [0, -Math.sqrt(45)]].map(([x, z]) =>
+      ({ pose: { x, y: 0, z }, member: { spec: { scale: 1 } } }))
+    const pick = yetiCoats(walkers)
+    expect(pick(camera, { x: 0, z: 0 }, 100, 2)).toEqual([walkers[2], walkers[1]])
   })
 
   it('reserves two places for the carrier and gives them up together when the budget falls', () => {
