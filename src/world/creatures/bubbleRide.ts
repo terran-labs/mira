@@ -1,7 +1,7 @@
 /**
  * What becomes of a goat that is still in the way when a vehicle is nearly on it (#820). It never hurries
- * off and never pushes a vehicle. With a second or so in hand it steps aside on its own feet, a few quick
- * steps, and walks back when the vehicle has gone. With no time for that its protective field (shield.ts)
+ * off and never pushes a vehicle. With a second or two in hand it gives way as a goat on a trail does, a
+ * few plain steps and no more, and wanders back when the vehicle has gone. With no time for that its protective field (shield.ts)
  * lifts it a hand's breadth and carries it off the vehicle's flank, sets it down there, and it walks back.
  *
  * It is a picture, not a plan: each client works it out from the vehicles it sees, as it does the field's
@@ -35,11 +35,11 @@ export interface Rider { x: number; y: number; z: number; radius: number; scale:
 export interface Rammer { id: number; x: number; y: number; z: number; vx: number; vz: number; hull: number }
 
 /** Seconds before the vehicle arrives that the goat begins to step aside, and the furthest off it can be, metres. */
-const AHEAD = 1.3, FURTHEST = 12
+const AHEAD = 2, FURTHEST = 12
 /** How fast a goat of unit scale steps sideways, and walks back afterwards, metres a second. */
-const PACE = 2.2, BACK = .9
+const PACE = 1.4, BACK = .7
 /** Seconds a hoof is off the ground in a step at unit scale, shorter on shorter legs, and how high it goes, metres. */
-const STEP = .14, RISE = .1
+const STEP = .18, RISE = .1
 /** The fastest a bubble goes, metres a second. */
 const OUT = 9
 /** How high it floats, metres, and how fast it comes down into a drop it is carried over, metres a second. */

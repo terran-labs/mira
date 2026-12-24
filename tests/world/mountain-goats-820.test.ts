@@ -288,7 +288,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
               [{ id: 7, x, y: out.y, z, vx: hx * speed, vz: hz * speed, hull: 2 }], dt, (a, b) => b - a, (dx, dz) => ground(from.x + dx, from.z + dz) - from.y)
             if (off) applyBubbleRide(ride, member, ground, out)
             seen.x = out.x; seen.z = out.z
-            out.speed += 2.25 * Math.sqrt(scale)
+            out.speed += 1.42 * Math.sqrt(scale)
             lifted ||= ride.lift > 0
             for (let i = 0; off && i < UNDER.length; i++) {
               creatureHip(out, belly, i, hip)

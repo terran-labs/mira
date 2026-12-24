@@ -161,6 +161,8 @@ interface Deer extends Watcher, Shielded, CreatureTripState {
   landed?: number
   /** How far down its head is, eased, for one that may be asked to move in the middle of a mouthful. */
   feed?: number
+  /** 0 to 1: how far a goat making way has turned its mind from whoever is near. */
+  aloof?: number
 }
 // In family order: the doe leads, her fawn follows, the buck brings up the rear.
 const DEER = [['Mule deer doe','doe',0x5eb82], ['Spotted fawn','fawn',0x31de4], ['Mule deer buck','buck',0xd5089]] as const
@@ -815,7 +817,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   /** Forget what a goat was doing: its body is about to be another band's. */
   const release = (goat: Deer) => {
     forgetTrips(goat)
-    goat.quietSince = goat.visit = goat.ride = goat.landed = undefined
+    goat.quietSince = goat.visit = goat.ride = goat.landed = goat.aloof = undefined
     goat.feed = undefined
     goat.touching?.clear()
     goat.shieldState = createCreatureShieldState()
@@ -1051,7 +1053,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         deer.visitor = undefined
         break
       }
-      // One still in the way takes a few quick steps, or is carried clear in its bubble when there is no
+      // One still in the way takes a few steps, or is carried clear in its bubble when there is no
       // time for them, and then shakes its head once it is down.
       let dodging = false
       if (of.sidesteps && faunaShield.value > 0) {
@@ -1118,12 +1120,18 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
           }
         }
       }
+      // Giving way is nothing to look up for: it does not watch what it made room for.
+      if (of.sidesteps) {
+        const aloof = deer.aloof ?? 0
+        deer.aloof = aloof+((dodging ? 1 : 0)-aloof)*Math.min(1,dt*3)
+        curiosity *= 1-deer.aloof
+      }
       const direction = Math.atan2(-dxW(pose.z,lookZ),dxW(pose.x,lookX))-pose.yaw
       const toward = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
       const scan = .55*Math.sin(shown*.37+phase)
       const cruise = member.spec.species.walk.speed*member.spec.scale
-      let feed = dodging ? 0 : Math.max(pose.graze,pose.drink)
-      if (of.sidesteps) feed = deer.feed = deer.feed === undefined ? feed : deer.feed+(feed-deer.feed)*Math.min(1,dt*(dodging ? 6 : 2.5))
+      let feed = dodging && deer.ride!.carried ? 0 : Math.max(pose.graze,pose.drink)
+      if (of.sidesteps) feed = deer.feed = deer.feed === undefined ? feed : deer.feed+(feed-deer.feed)*Math.min(1,dt*2.5)
       const down = deer.landed === undefined ? 1.4 : Math.min(1.4,simTime-deer.landed), shaking = Math.max(0,Math.sin(Math.PI*down/1.4))
       deer.animate(shown%3600+phase,{
         feed: feed*(1-shaking), alert: Math.max(.75*pose.look,curiosity,shaking),
