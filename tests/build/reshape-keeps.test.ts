@@ -9,8 +9,9 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { RAPIER, initPhysics } from '../../src/core/physics'
+import { snapSeaLevel } from '../../src/world/seaLevel'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
-import { applyPlanet } from '../../src/world/planets'
+import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { LakeFloorScenery } from '../../src/world/terrain/LakeFloorScenery'
 import { MarsRocks } from '../../src/world/terrain/MarsRocks'
 import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
@@ -52,11 +53,18 @@ function standing(scene: THREE.Scene, physics: RAPIER.World): string[] {
     const count = m.isInstancedMesh ? m.count : -1
     out.push(`mesh ${m.name} ${digest(m.geometry.getAttribute('position').array)} ${digest(m.matrixWorld.elements)} ${count} ${count > 0 ? digest(m.instanceMatrix.array.subarray(0, count * 16)) : ''}`)
   })
+  return [...out, ...bodies(physics).keys()].sort()
+}
+/** Every solid thing as text, with its handle. */
+function bodies(physics: RAPIER.World): Map<string, number> {
+  const out = new Map<string, number>()
   physics.forEachCollider(c => {
-    const p = c.translation(), r = c.rotation()
-    out.push(`solid ${c.shapeType()} ${digest([p.x, p.y, p.z, r.x, r.y, r.z, r.w])} ${digest(c.vertices?.() ?? [])}`)
+    const p = c.translation(), r = c.rotation(), as = `solid ${c.shapeType()} ${digest([p.x, p.y, p.z, r.x, r.y, r.z, r.w])} ${digest(c.vertices?.() ?? [])}`
+    let nth = 0
+    while (out.has(`${as} ${nth}`)) nth++
+    out.set(`${as} ${nth}`, c.handle)
   })
-  return out.sort()
+  return out
 }
 
 interface Remade { rebuild(changed?: GroundTiles | null): unknown; dispose(): void }
@@ -83,11 +91,16 @@ const SYSTEMS: Record<string, Make> = {
 
 beforeAll(async () => { await initPhysics() })
 
-describe.each(['alpine', 'mars'])('a stroke on %s', planet => {
+// Ids as planets.ts has them: an unknown one falls back to the first planet without a word.
+describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
   let old: TerrainData
   const strokes: [string, SculptStamp[]][] = []
   beforeAll(() => {
-    applyPlanet(planet, SEED)
+    expect(PLANETS.some(p => p.id === planet)).toBe(true)
+    // Fresh: the world a player starting one today gets, with its forest.
+    applyPlanet(planet, SEED, { fresh: true })
+    // At rest: a sea still gliding to the new world's level is higher in whichever world is looked at last.
+    snapSeaLevel()
     old = world()
     const ground = new HeightSampler(old), cliffs = new TerrainOutcroppings(new THREE.Scene(), new RAPIER.World({ x: 0, y: -9.81, z: 0 }), ground, camera, DEFAULT_OUTCROP_RECIPES)
     cliffs.rebuild()
@@ -113,8 +126,7 @@ describe.each(['alpine', 'mars'])('a stroke on %s', planet => {
         return { scene, physics, ground, system, done: () => { system.dispose(); physics.free() } }
       }
       const shaped = build(old), fresh = build(next)
-      const solids = (): string => { const out: number[] = []; shaped.physics.forEachCollider(c => out.push(c.handle)); return out.join() }
-      const stood = solids()
+      const stood = bodies(shaped.physics)
       // What a stroke throws away waits to be freed until its replacement has drawn (core/retire.ts): freed
       // at once, the program it shares goes too, and the renderer builds it again while somebody is playing.
       const freed: string[] = []
@@ -123,7 +135,10 @@ describe.each(['alpine', 'mars'])('a stroke on %s', planet => {
       shaped.system.rebuild(changed)
       expect(freed, `${name} frees nothing during a stroke`).toEqual([])
       // A vehicle parked on a deck or against a rock must not feel a stroke made somewhere else.
-      if (which === 0) expect(solids() === stood, `${name} keeps its bodies`).toBe(true)
+      if (which === 0) {
+        const stands = bodies(shaped.physics), remade = [...stood].filter(([as, handle]) => stands.has(as) && stands.get(as) !== handle)
+        expect(remade, `${name} keeps its bodies`).toEqual([])
+      }
       expect(standing(shaped.scene, shaped.physics), `${name}, ${strokes[which][0]}`).toEqual(standing(fresh.scene, fresh.physics))
       shaped.done(); fresh.done()
     }
@@ -139,14 +154,16 @@ describe.each(['alpine', 'mars'])('a stroke on %s', planet => {
     if (before.length > 1) expect(after.filter(c => before.includes(c)).length).toBeGreaterThan(before.length - 12)
     shaped.step(); fresh.step()
     const stamp = strokes[0][1][0]
+    let holes = 0
     for (let i = 0; i < 1500; i++) {
       // Every third ray falls in the stroke itself.
       const near = i % 3 === 0, a = i * 2.399963, r = near ? Math.sqrt(i / 1500) * 24 : Math.sqrt(i / 1500) * 1000
       const ray = new RAPIER.Ray({ x: (near ? stamp.x : 0) + Math.cos(a) * r, y: 900, z: (near ? stamp.z : 0) + Math.sin(a) * r }, { x: 0, y: -1, z: 0 })
       const one = shaped.castRay(ray, 2000, true)?.timeOfImpact, two = fresh.castRay(ray, 2000, true)?.timeOfImpact
-      expect(two).toBeDefined()
-      expect(one).toBeCloseTo(two!, 4)
+      // A cave mouth is a hole in the ground, and is one in both worlds.
+      if (two === undefined) { holes++; expect(one).toBeUndefined() } else expect(one).toBeCloseTo(two, 4)
     }
+    expect(holes).toBeLessThan(15)
     shaped.free(); fresh.free()
   })
 })
