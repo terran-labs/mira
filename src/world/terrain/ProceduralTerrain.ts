@@ -1449,7 +1449,7 @@ export class ProceduralTerrain implements Terrain {
     mark = performance.now()
     const coverStart = longFrames.start()
     try {
-      this.cover.rebuild()
+      this.cover.rebuild(reshaping)
     } finally {
       longFrames.end('terrain.rebuild.cover', coverStart)
     }

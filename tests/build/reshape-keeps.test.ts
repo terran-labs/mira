@@ -26,6 +26,7 @@ import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { SpringCaves } from '../../src/world/terrain/SpringCaves'
+import { Trees } from '../../src/world/terrain/trees'
 import { Volcanics } from '../../src/world/terrain/volcanics'
 
 const SEED = 373048
@@ -63,6 +64,7 @@ type Make = (scene: THREE.Scene, physics: RAPIER.World, ground: HeightSampler) =
 const camera = new THREE.PerspectiveCamera()
 const SYSTEMS: Record<string, Make> = {
   bases: (s, w, g) => new SpaceBaseSystem(s, w, g, camera),
+  trees: (s, w, g) => new Trees(s, g, camera, w),
   cliffs: (s, w, g) => new TerrainOutcroppings(s, w, g, camera, DEFAULT_OUTCROP_RECIPES),
   rocks: (s, w, g) => new MarsRocks(s, w, g, camera),
   'lake floor': (s, w, g) => { const floor = new LakeFloorScenery(s, w, g, camera); return { rebuild: changed => floor.rebuild(undefined, changed), dispose: () => floor.dispose() } },
@@ -113,8 +115,13 @@ describe.each(['alpine', 'mars'])('a stroke on %s', planet => {
       const shaped = build(old), fresh = build(next)
       const solids = (): string => { const out: number[] = []; shaped.physics.forEachCollider(c => out.push(c.handle)); return out.join() }
       const stood = solids()
+      // What a stroke throws away waits to be freed until its replacement has drawn (core/retire.ts): freed
+      // at once, the program it shares goes too, and the renderer builds it again while somebody is playing.
+      const freed: string[] = []
+      shaped.scene.traverse(o => { if ((o as THREE.Mesh).isMesh) (o as unknown as THREE.EventDispatcher<{ dispose: object }>).addEventListener('dispose', () => freed.push(o.name)) })
       shaped.ground.data = next
       shaped.system.rebuild(changed)
+      expect(freed, `${name} frees nothing during a stroke`).toEqual([])
       // A vehicle parked on a deck or against a rock must not feel a stroke made somewhere else.
       if (which === 0) expect(solids() === stood, `${name} keeps its bodies`).toBe(true)
       expect(standing(shaped.scene, shaped.physics), `${name}, ${strokes[which][0]}`).toEqual(standing(fresh.scene, fresh.physics))
