@@ -264,6 +264,8 @@ export const monumentPass: TerrainPass = {
       z: number
       baseScore: number
       tieBreak: number
+      /** The relief round it, as the score's drama term reads it, metres. */
+      relief: number
     }
 
     const needsApproach = data.settings.planetRouteStyles && PLANET_ROAD_SURFACES[kind]?.monument
@@ -292,6 +294,7 @@ export const monumentPass: TerrainPass = {
     /** Where that site stood in the placer's order, and the site itself once it is refused a road. */
     let straightTier = -1, straightRank = 0
     let refused = null as { x: number; z: number } | null
+    const probe = MONUMENT_ROAD_PROBE.rule
     const note: MonumentRoadNote = { road: -1, passed: 0, why: {}, mouth: 0, tier: -1, rank: 0, first: false, tries: [] }
     type Tier = (typeof tiers)[number]
     const pickFrom = (list: readonly [number, number][], tier: Tier): MonumentPlacement | null => {
@@ -335,12 +338,13 @@ export const monumentPass: TerrainPass = {
 
         const remote = smoothstep(520, 950, padMin) * 1.8 + smoothstep(700, 1350, d0) * 1.2
         const elev = smoothstep(8, 36, y) * (1 - 0.35 * smoothstep(140, 260, y))
-        const drama = smoothstep(8, 55, macroRelief(s, cx, cz, y))
+        const relief = macroRelief(s, cx, cz, y)
+        const drama = smoothstep(8, 55, relief)
         const outer = cx * cx + cz * cz > outerR2 ? 0.55 : 0
         const flat = (n.y - tier.minNy) / Math.max(0.05, 1 - tier.minNy)
         const baseScore = remote + drama * 1.1 + elev * 0.75 + outer + flat * 0.9
         if (baseScore > maxBase) maxBase = baseScore
-        passing.push({ ci, x: cx, y, z: cz, baseScore, tieBreak: unit(hash2(ci, data.seed, 809)) })
+        passing.push({ ci, x: cx, y, z: cz, baseScore, tieBreak: unit(hash2(ci, data.seed, 809)), relief })
       }
       if (passing.length === 0) return null
       let picked: ScoredCandidate | null = null
@@ -352,11 +356,13 @@ export const monumentPass: TerrainPass = {
         // Honour the usual seeded ordering within the preferred band. If the
         // first site is offshore, try the next dry, reachable clearing.
         // A routed road's sites are tried best first outside the band (see `routed` above).
-        // (placerOrder is a tool's probe, off in every build: monumentRoad.ts.)
+        // (The probe is a tool's, '' in every build: monumentRoad.ts.)
         const byRoad = routed && !straight
-        const bestFirst = byRoad && !MONUMENT_ROAD_PROBE.placerOrder
+        const bestFirst = byRoad && probe !== 'placer'
+        const byRelief = byRoad && (probe === 'band by relief' || probe === 'relief first')
         const ranked = passing.sort((a, b) =>
           Number(b.baseScore >= maxBase - 0.75) - Number(a.baseScore >= maxBase - 0.75) ||
+          (byRelief && a.baseScore >= maxBase - 0.75 ? b.relief - a.relief : 0) ||
           (bestFirst && a.baseScore < maxBase - 0.75 ? b.baseScore - a.baseScore : 0) ||
           b.tieBreak - a.tieBreak)
         picked = null
@@ -427,7 +433,7 @@ export const monumentPass: TerrainPass = {
     let best: MonumentPlacement | null = null
     if (!routed) best = place()
     else {
-      if (!MONUMENT_ROAD_PROBE.placerOrder) {
+      if (probe !== 'placer' && probe !== 'relief first') {
         // The site a straight approach would be cut to, tried before every other.
         const original = { scale, radius, monHeight }
         straight = true
