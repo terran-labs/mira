@@ -324,17 +324,17 @@ describe('the card in the lobby', () => {
     const volcanic = planetCardById('volcanic')!
     const desert = planetCardById('desert')!
     const alphaOf = (css: string) => Number(css.match(/\/\s*([0-9.]+)\)$/)?.[1] ?? NaN)
-    const leftVolcanic = tailBorderColor('left', 150, box, volcanic.swatch[0], volcanic.swatch[1])
-    const rightVolcanic = tailBorderColor('right', 150, box, volcanic.swatch[0], volcanic.swatch[1])
-    const leftDesert = tailBorderColor('left', 150, box, desert.swatch[0], desert.swatch[1])
+    const leftVolcanic = tailBorderColor('left', 150, box, volcanic.swatch[0], volcanic.accent)
+    const rightVolcanic = tailBorderColor('right', 150, box, volcanic.swatch[0], volcanic.accent)
+    const leftDesert = tailBorderColor('left', 150, box, desert.swatch[0], desert.accent)
     expect(alphaOf(leftVolcanic)).toBeGreaterThan(0.20)
     expect(alphaOf(leftVolcanic)).toBeLessThan(0.42)
     expect(alphaOf(rightVolcanic)).toBeGreaterThan(0.14)
     expect(alphaOf(rightVolcanic)).toBeLessThan(0.28)
     expect(leftVolcanic).not.toBe(leftDesert)
-    expect(alphaOf(tailBorderColor('top', 0, box, volcanic.swatch[0], volcanic.swatch[1]))).toBeCloseTo(1, 3)
-    expect(alphaOf(tailBorderColor('bottom', box.width, box, volcanic.swatch[0], volcanic.swatch[1]))).toBeCloseTo(1, 3)
-    expect(tailBorderColor('left', NaN, { width: NaN, height: NaN }, volcanic.swatch[0], volcanic.swatch[1])).toMatch(/^rgb\(\d+ \d+ \d+ \/ [01]\.\d{3}\)$/)
+    expect(alphaOf(tailBorderColor('top', 0, box, volcanic.swatch[0], volcanic.accent))).toBeCloseTo(1, 3)
+    expect(alphaOf(tailBorderColor('bottom', box.width, box, volcanic.swatch[0], volcanic.accent))).toBeCloseTo(1, 3)
+    expect(tailBorderColor('left', NaN, { width: NaN, height: NaN }, volcanic.swatch[0], volcanic.accent)).toMatch(/^rgb\(\d+ \d+ \d+ \/ [01]\.\d{3}\)$/)
 
     // Both tooltip stylesheets use calm opacity fades with zero snow-crash noise or scan-line overlays.
     expect(CARD_DISSOLVE_IN_MS).toBeLessThanOrEqual(220)
@@ -396,6 +396,16 @@ describe('the card in the lobby', () => {
 
   // The owner, 24 December 2026 (#1031): "It's wrong that you're showing the planet names here. You
   // should instead show the biome type with the custom icon for it."
+  it('gives every biome an accent with a real hue, so no heading reads as uncoloured (#1031)', () => {
+    for (const planet of PLANETS) {
+      const card = planetCardById(planet.id)
+      if (!card) continue
+      const r = (card.accent >> 16) & 255, g = (card.accent >> 8) & 255, b = card.accent & 255
+      // A grey has equal channels: Glacial's sea colour (0x6a6a6e) spread 4 and read as no colour at all.
+      expect(Math.max(r, g, b) - Math.min(r, g, b), planet.id).toBeGreaterThanOrEqual(24)
+    }
+  })
+
   it('heads the card with the biome type and its icon, never a planet name, and reports the shown world (#469, #1031)', () => {
     const dom = fakeDom()
     vi.stubGlobal('document', { createElement: dom.createElement })
