@@ -148,7 +148,8 @@ describe('the Omega\'s builds', () => {
     const y0 = v.body.translation().y
     params.set(omegaTireScale.def.id, 1.4)
     h.step(v, 300)
-    expect(v.body.translation().y).toBeGreaterThan(y0 + 0.05)
+    // The six-wheeler holds the setting to what its tandem tyres allow (#925), so it rises less.
+    expect(v.body.translation().y).toBeGreaterThan(y0 + 0.02)
     expect(v.wheelsGrounded).toBe(v.wheelCount)
     expect(up()).toBeGreaterThan(0.97)
   })
