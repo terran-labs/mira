@@ -22,6 +22,12 @@ afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 // seeds, 60 buried colliders). The fix filters after planting, so it must never move a stone.
 // Since #1033 a meadow outcrop is a knob with its own shell and its own scree: talus is planted
 // below walls only, and both kinds of stone stay out of the rock of both kinds of outcrop.
+// What a player would hit if this failed: a boulder half swallowed by a cliff or a knob, with a
+// collider buried in the rock; a stone drawn that a vehicle drives through; or a collider with no
+// stone drawn, which is an invisible wall on open ground. The collider count is there for the
+// last of those: every stone collider must belong to a stone that is drawn, and no more.
+
+interface Drawer { stats: { boulders: number; cobbles: number } }
 
 /** Brute-force parity against the cliff shell, independent of the grid in outsideCliffs. */
 function insideAny(p: THREE.Vector3, walls: readonly THREE.Matrix4[], shell: THREE.BufferGeometry, reach: number, size: number) {
@@ -100,7 +106,7 @@ it.each([894493, 373048, 4, 7, 12345])('plants no talus inside a cliff and moves
     }
 
     // Drawn, collided and listed for bots: the same stones.
-    const internal = cliffs as unknown as { solidSpecs: { item: object }[]; talus?: { stats: { boulders: number; cobbles: number } } }
+    const internal = cliffs as unknown as { solidSpecs: { item: object }[]; talus?: Drawer; knobScree?: Drawer }
     const solid = kept.filter(s => s.solid), screeSolid = scree.filter(s => s.solid)
     const stoneSpecs = internal.solidSpecs.filter(spec => 'kind' in spec.item)
     expect(stoneSpecs.length).toBe(solid.length + screeSolid.length)
@@ -110,8 +116,9 @@ it.each([894493, 373048, 4, 7, 12345])('plants no talus inside a cliff and moves
     const keptAt = new Set(kept.map(s => `${s.x},${s.z}`))
     const dropped = raw.filter(s => !keptAt.has(`${s.x},${s.z}`))
     for (const s of dropped) if (s.solid) expect(obstacles.some(o => o.x === s.x && o.z === s.z && o.radius === s.radius)).toBe(false)
-    const drawn = internal.talus ? internal.talus.stats.boulders + internal.talus.stats.cobbles : 0
-    expect(drawn).toBe(kept.length)
+    const drawnBy = (d?: Drawer) => d ? d.stats.boulders + d.stats.cobbles : 0
+    expect(drawnBy(internal.talus)).toBe(kept.length)
+    expect(drawnBy(internal.knobScree)).toBe(scree.length)
 
     console.log(`Talus seed ${seed}: planted ${raw.length}, kept ${kept.length}, dropped ${dropped.length} (${dropped.filter(s => s.solid).length} solid), knob scree ${scree.length} (${screeSolid.length} solid); plant ${(t1 - t0).toFixed(1)} ms, filter ${(t2 - t1).toFixed(1)} ms`)
   } finally {

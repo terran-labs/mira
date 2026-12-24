@@ -132,7 +132,9 @@ const helpers = () => {
     anchors.forEach((a, index) => {
       if (a.archetype < 2) return
       const piece = drawn.find(p => p.x === a.x && p.z === a.z)
-      if (piece) list.push({ index, x: a.x, z: a.z, archetype: a.archetype, sx: piece.sx, sy: piece.sy, sz: piece.sz, y: piece.y, top: piece.topY, knob: piece.variant ?? 0 })
+      // The pose is planned from the anchor's own widths, which no change to the seat moves, so a
+      // before and an after of one outcrop are taken from the same spot. What was drawn is reported beside it.
+      if (piece) list.push({ index, x: a.x, z: a.z, archetype: a.archetype, sx: a.sx, sz: a.sz, drawn: { sx: piece.sx, sy: piece.sy, sz: piece.sz, y: piece.y, top: piece.topY }, knob: piece.variant ?? 0 })
     })
     return { total: drawn.length, anchors: anchors.length, list }
   }
@@ -190,8 +192,17 @@ const helpers = () => {
   }
 }
 
-/** Two outcrops a seed is judged by: the first two anchors in planting order that stand 250 m apart and away from the owner's rock. */
+/** On the owner's seed, the two outcrops the standing rule changed most: the low slab on a moderate slope and the widest one on the gentlest site. */
+const FRAMED = { 853714: [[851.9, -643.0], [-558.8, 846.9]] }
+/** Two outcrops a seed is judged by: the ones named above, else the first two anchors in planting order that stand 250 m apart. */
 const pick = (list, seed) => {
+  if (FRAMED[seed]) {
+    return FRAMED[seed].map(([x, z]) => {
+      const site = list.find(s => Math.hypot(s.x - x, s.z - z) < 2)
+      if (!site) throw new Error(`seed ${seed} has no meadow outcrop at ${x}, ${z}`)
+      return site
+    })
+  }
   const chosen = []
   for (const site of list) {
     if (seed === OWNER.seed && Math.hypot(site.x - OWNER.rock[0], site.z - OWNER.rock[1]) < 250) continue
