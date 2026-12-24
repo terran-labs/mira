@@ -7,7 +7,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { settingsForRecipe } from '../../src/world/planetMap'
-import { planetById } from '../../src/world/planetRecipes'
+import { params, worldLavaAltitude } from '../../shared/params'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import '../../src/world/water/params'
 import { presetCell } from '../../src/core/quality'
 import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, FAR_VIEW_PAINTED } from '../../src/world/arch/contract'
 import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarMesh, buildFarOpening, farOpeningTop, farSheetTop } from '../../src/world/arch/farMesh'
@@ -52,7 +57,7 @@ describe('world arch far world', () => {
   it('is the destination\'s own ground: the same heights the world is built from', () => {
     const dest = { recipe: 'alpine', seed: 4 }
     const w = buildFarWorld(dest)
-    const real = generateTerrain(dest.seed, settingsForRecipe(planetById(dest.recipe)!), { resolution: FAR_WORLD_CELLS })
+    const real = generateTerrain(dest.seed, settingsForRecipe(farRecipe(dest)), { resolution: FAR_WORLD_CELLS })
     expect(w.size).toBe(real.size)
     let worst = 0
     for (let i = 0; i < real.heights.length; i++) worst = Math.max(worst, Math.abs(real.heights[i] - w.heights[i]))
@@ -90,23 +95,27 @@ describe('world arch far world', () => {
 
   it('looks out from the world\'s own arch site, above its sea', () => {
     const lines: string[] = []
+    const previous = params.snapshot('world')
     for (const recipe of DESTINATIONS) {
-      const dest = { recipe, seed: 7 }
+      const dest = { recipe, seed: canonicalSeed(recipe) }
       const w = buildFarWorld(dest)
       const [x, y, z] = w.site.pose.p
       expect(allFinite([x, y, z, ...w.site.pose.n, w.site.groundY])).toBe(true)
       // A viewpoint under the far sea would fill the opening with its underside. (Where the coarse ground
       // stands above the true site, FarView lifts the viewpoint clear of it.)
       if (w.liquid.kind !== 'none') expect(y).toBeGreaterThan(w.liquid.level)
-      // For the report, not asserted: how far the far view's site lands from the one the world itself finds.
-      const r = planetById(recipe)!
-      const full = generateTerrain(dest.seed, settingsForRecipe(r))
-      const real = archSite(archGroundOf(full, { level: Number(r.values['world.lavaAltitude'] ?? 0), frozen: r.values['world.seaKind'] !== 0 && r.values['world.seaFrozen'] === true }), recipe, dest.seed)
+      // For the report, not asserted: how far the far view's site lands from the one the game finds
+      // in a fresh public world of this kind, taken the game's own way, through the settings registry.
+      applyPlanet(recipe, dest.seed, { source: 'preset', fresh: true })
+      snapSeaLevel()
+      const full = generateTerrain(dest.seed, currentTerrainSettings())
+      const real = archSite(archGroundOf(full, { level: worldLavaAltitude.value as number, frozen: params.get('world.seaFrozen')?.value === true }), recipe, dest.seed)
       const dx = wrapCoord(real.pose.p[0] - x, w.size), dz = wrapCoord(real.pose.p[2] - z, w.size)
       const turn = Math.acos(Math.max(-1, Math.min(1, real.pose.n[0] * w.site.pose.n[0] + real.pose.n[2] * w.site.pose.n[2]))) * 180 / Math.PI
       lines.push(`${recipe} ${Math.hypot(dx, dz).toFixed(1)} m, ${(real.pose.p[1] - y).toFixed(1)} m up, turned ${turn.toFixed(0)} deg`)
     }
-    console.log('FAR-SITE far view against the world\'s own site, seed 7: ' + lines.join('; '))
+    params.applySnapshot(previous, 'preset'); snapSeaLevel()
+    console.log('FAR-SITE far view against the game\'s own site, public seeds: ' + lines.join('; '))
   }, 120_000)
 
   it('falls back to a known world for a recipe it does not know, instead of an empty opening', () => {

@@ -12,6 +12,8 @@
  * generator (`farWorldSteps`) that yields between the terrain passes and between bands of rows
  * where there is no worker. Every array in the result is transferable.
  */
+import { ALPINE_SIERRA_SETTINGS } from '../../../shared/alpineSierra'
+import { currentLinkVersion, linkVersionValues } from '../../../shared/worldLinkVersion'
 import { planetById, PLANETS, type PlanetRecipe } from '../planetRecipes'
 import { settingsForRecipe } from '../planetMap'
 import { generateTerrain, passesForWorld, shapeHeight, type TerrainData, type TerrainPass } from '../terrain/generate'
@@ -136,9 +138,20 @@ const GLACIER = rgb(0xb8d3d7)
 
 const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 
-/** The recipe a destination names, or the first if it names none we know. */
+/**
+ * The recipe a destination names (the first if it names none we know), as a public world of it is
+ * made today: the plain recipe is only the baseline that old links open. A new world also takes
+ * what `applyPlanet` stamps on a fresh one, which is Alpine's Sierra settings (its forest, its
+ * lakes and no sea, its own hour, exposure and air) and any versioned world setting
+ * (`shared/worldLinkVersion.ts`, none today). Alpine is the only world with such a stamp.
+ * A destination room that someone has reshaped is not known here: this is the canonical world.
+ */
 export function farRecipe(dest: ArchDestination): PlanetRecipe {
-  return planetById(dest.recipe) ?? PLANETS[0]
+  const recipe = planetById(dest.recipe) ?? PLANETS[0]
+  const sierra = recipe.id === 'alpine'
+  const stamped = linkVersionValues(recipe.id, sierra, currentLinkVersion())
+  if (!sierra && Object.keys(stamped).length === 0) return recipe
+  return { ...recipe, values: { ...recipe.values, ...(sierra ? ALPINE_SIERRA_SETTINGS : {}), ...stamped } }
 }
 
 function num(recipe: PlanetRecipe, id: string, fallback: number): number {
