@@ -323,6 +323,7 @@ export class FarView {
   /** What is on show: the destination key whose sky and ground are loaded. */
   private skyKey = ''
   private worldKey = ''
+  private plants: Float32Array | null = null
   private pendingWorld: { key: string; world: FarWorld; mesh: FarMesh; fine: FarMesh; deck: FarDeck; rows: [FarRows, FarRows] } | null = null
   private phase: Phase = 'idle'
   private dim = 0
@@ -642,6 +643,13 @@ export class FarView {
    * pose is the site's own; the view looks out of the face `archExitPose` gives for the side last set.
    */
   get farSite(): ArchSite | null { return this.given ?? (this.ready ? this.site : this.pendingWorld?.world.site ?? null) }
+
+  /**
+   * Where each plant in the picture stands in its world, x and z in turn, exactly as that world's own
+   * generator has it; null while no ground is in the picture. Always of the world the picture is of,
+   * so all through a crossing, until `isReleasing` is false, of the one being entered.
+   */
+  get farPlants(): Float32Array | null { return this.plants }
 
   /** True for the meshes that show the picture: the opening and the held view's two. Their pipelines must never be waited for in play. */
   owns(object: object): boolean { return object === this.apertureMesh || object === this.heldMesh || object === this.wipeMesh }
@@ -1104,6 +1112,7 @@ export class FarView {
         this.haze = 1
         this.skyKey = key
         this.worldKey = ''
+        this.plants = null
         this.phase = 'wait'
       }
     } else if (this.phase === 'wait') {
@@ -1252,6 +1261,7 @@ export class FarView {
     this.standing.geometry = standingGeometry(world.standing)
     this.stats.standingTriangles = world.standing.indices.length / 3
     this.stats.baseTriangles = world.standing.baseTriangles
+    this.plants = world.plants
     // The depth map drops the copy's last row and column, which repeat its first.
     const n = world.resolution, dn = FAR_WORLD_CELLS - 1, depth = this.depthTex.image.data as Uint8Array
     if (n === FAR_WORLD_CELLS) for (let z = 0; z < dn; z++) depth.set(world.depth.subarray(z * n, z * n + dn), z * dn)

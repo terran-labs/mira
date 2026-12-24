@@ -13,6 +13,7 @@ import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import '../../shared/previewParams'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
+import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { presetCell } from '../../src/core/quality'
@@ -144,6 +145,13 @@ describe('world arch far world', () => {
     let worst = 0
     for (let z = 0; z < w.resolution; z++) for (let x = 0; x < w.resolution; x++) worst = Math.max(worst, Math.abs(real.heights[z * every * real.resolution + x * every] - w.heights[z * w.resolution + x]))
     expect(worst).toBe(0)
+    // Every plant in the picture is one of that world's own, to the last bit: a driver would hit one that was not there.
+    const planted = new Set<string>(), shown = new Set<string>()
+    for (let i = 0; i < real.trees.length; i += TREE_STRIDE) planted.add(`${real.trees[i]},${real.trees[i + 2]}`)
+    for (let i = 0; i < w.plants.length; i += 2) shown.add(`${w.plants[i]},${w.plants[i + 1]}`)
+    expect(shown.size).toBeGreaterThan(0)
+    expect(shown.size).toBe(w.plants.length / 2)
+    expect([...shown].filter(at => !planted.has(at))).toEqual([])
     // And the mesh stands on it: the vertex nearest the centre is the copy's own sample there.
     const mesh = buildFarMesh(w, 200, 96)
     const mid = (FAR_MESH_SIDE * FAR_MESH_SIDE - 1) / 2

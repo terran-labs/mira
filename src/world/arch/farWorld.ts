@@ -160,6 +160,8 @@ export interface FarWorld {
   fine: FarFine
   /** What stands on this world, about the far arch: its space bases and its trees. */
   standing: FarStanding
+  /** Where each plant in `standing` stands, x and z in turn, exactly as that world's own generator has it. A plant that is not here is not in the picture. */
+  plants: Float32Array
   /** Milliseconds each stage took, for the report. */
   timings: Record<string, number>
 }
@@ -484,7 +486,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   const bases = things.triangles
   // The ground as it is drawn: where the ring gives way to the copy it may lie lower than the real one, and a tree goes down with it.
   const drawn = (x: number, z: number): number => (Math.max(Math.abs(wrapDelta(fine.cx, x, full.size)), Math.abs(wrapDelta(fine.cz, z, full.size))) < reach - FAR_FINE_EASE ? farHeightAt(ground, x, z) : farHeightAt(data, x, z))
-  addFarPlants(things, full, site, farPlanetRadius(recipe), drawn)
+  const plants = addFarPlants(things, full, site, farPlanetRadius(recipe), drawn)
   const standing = things.finish(bases)
   timings.standing = now() - t
   yield 'standing'
@@ -631,7 +633,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
     // A mineral that lies along the shore instead (accentShore) is not on the cliffs.
     rock: { dark: groundPal.rockDark, light: groundPal.rockLight, basaltDark: groundPal.darkRockA, basaltLight: groundPal.darkRockB, accent: groundPal.accentShore > 0 ? 0 : groundPal.accent },
     snow: { colour: pal.snow, line: Number.isFinite(effSnow) ? effSnow : 1e9 },
-    site, fine, standing, sky, timings,
+    site, fine, standing, plants, sky, timings,
   }
 }
 
@@ -643,7 +645,7 @@ export function buildFarWorld(dest: ArchDestination, hour?: number, resolution =
 /** The buffers to hand over with a far world posted from a worker. */
 export function farWorldTransfers(w: FarWorld): ArrayBuffer[] {
   const { positions, normals, colors, indices } = w.standing
-  return [w.heights, w.colors, w.rocks, w.depth, w.sky.dome, w.fine.heights, w.fine.colors, w.fine.rocks, positions, normals, colors, indices].map(a => a.buffer as ArrayBuffer)
+  return [w.heights, w.colors, w.rocks, w.depth, w.plants, w.sky.dome, w.fine.heights, w.fine.colors, w.fine.rocks, positions, normals, colors, indices].map(a => a.buffer as ArrayBuffer)
 }
 
 const wrapTo = (i: number, side: number): number => ((i % side) + side) % side
