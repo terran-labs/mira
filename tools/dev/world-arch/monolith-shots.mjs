@@ -9,16 +9,18 @@
  * so the game's own `world.arch` setting stays off), takes the frames and stops the server by the
  * process id it started. The whole job gives up after 55 minutes.
  *
- * The site is the world's own arch site (`terrain.worldArchSite()`), in its own pose; `own`, or a
- * world that reports none, falls back to a level place found here and turned so the front takes
- * the sun. Every camera is worked out from the look's height, the lens and the screen's shape:
+ * The site is the world's own arch site in its own pose: the script sets `world.arch` in the
+ * page, waits for `terrain.worldArchSite()`, hides the game's own arch and stands each look in
+ * its place. `own` instead finds a level place here and turns its front to the sun. A world that
+ * fails prints FAILED and the job goes on to the next, exiting 3 at the end. Every camera is worked out from the look's height, the lens and the screen's shape:
  *   wide      the whole monument with sky over it, eye at driver height
  *   approach  from 150 m down the approach
  *   far       from 650 m through a long lens: the far level of detail
  *   sign      the glyph row and plate, from the forecourt
  *   foot      where a pier meets the deck and the ground
  *   ledge     under the highest run-off edge, for streaks
- * A camera that would have ground between it and the monument is raised until it sees it. The
+ * The far and approach eyes are found by testing sight lines over the ground (a far take with
+ * none is skipped, not saved); a near camera with ground in the way is raised until it sees. The
  * hour `auto` is the afternoon hour at which the sun stands about ten degrees up.
  *
  * A take FAILS (its file is named -FAILED and the job exits 3) when the monument's bounds do not
@@ -173,6 +175,10 @@ const stand = ({ look, worldLook, name }) => {
   const origin = { x: site.x, y: site.y + H / 2, z: site.z, scale: 1 }
   for (const spec of built.colliders) window.archColliders.push(s.game.world.createCollider(window.archMonuments.monumentColliderDesc(spec, origin, yaw).desc))
   window.archBuilt = built
+  // The game's own arch stands at the same site: it is asked for the same look (so its colliders
+  // agree) and hidden, and this one is the one in the frames.
+  try { s.params.set('arch.look', look) } catch { /* not registered on this tip */ }
+  s.game.scene.traverse(o => { if (o.name === 'world-arch' && o !== built.group) o.visible = false })
   window.archWorld = world
   window.archYaw = yaw
   window.archImage = { x: 0, z: 0 }
@@ -183,7 +189,7 @@ const stand = ({ look, worldLook, name }) => {
   // How far the ground falls away under the deck: what the plinth has to make up.
   let low = 0
   for (const [lx, lz] of [[-16, 15], [16, 15], [-16, -7], [16, -7], [0, 15], [0, -7]]) low = Math.min(low, ground(lx, lz))
-  return { site, yaw, buildMs, triangles: built.triangles, top: built.top, terraces: built.terraces, colliders: built.colliders.length, frontLit, deckAboveLowestGround: +(-low).toFixed(1) }
+  return { site, yaw, buildMs, triangles: built.triangles, top: built.top, height: +(built.top + H / 2).toFixed(1), terraces: built.terraces, colliders: built.colliders.length, frontLit, deckAboveLowestGround: +(-low).toFixed(1) }
 }
 
 /** Runs in the page: aim the camera for a shot and choose the detail level for its distance. */
@@ -204,26 +210,47 @@ const aim = ({ shot, look }) => {
     foot: { cam: [-17, 1.5, 11], at: [-9.5, 1.2, 2.5], fov: 46 },
     ledge: { cam: [-13, ledgeY - 1, 15], at: [-5, ledgeY - 1.5, 2], fov: 46 },
   }[shot]
-  const c = window.archWorld(spec.cam[0], spec.cam[2]), t = window.archWorld(spec.at[0], spec.at[2])
   const surface = (x, z) => Math.max(s.terrain.heightAt(x, z), s.terrain.liquidHeightAt?.(x, z) ?? -Infinity)
-  const targetY = site.y + spec.at[1]
-  // Driver's eye height, and for the wide frame never below the deck, so the buggy on it is not hidden by its edge.
-  let y = spec.cam[1] === 'eye' ? Math.max(surface(c.x, c.z) + 1.6, shot === 'wide' ? site.y + 1.6 : -Infinity) : Math.max(surface(c.x, c.z) + 1.2, site.y + spec.cam[1])
-  // Raise the camera until no ground stands between it and what it looks at.
-  let raised = 0
-  for (; raised < 240; raised += 3) {
-    let clear = true
-    for (let k = 1; k < 40 && clear; k++) {
-      const f = k / 40 * 0.92
-      if (surface(c.x + (t.x - c.x) * f, c.z + (t.z - c.z) * f) > y + raised + (targetY - y - raised) * f - 1) clear = false
+  // Whether the ground leaves a straight line clear from an eye to a point.
+  const sight = (cx, cy, cz, tx, ty, tz) => {
+    for (let k = 1; k < 60; k++) {
+      const f = (k / 60) * 0.97
+      if (surface(cx + (tx - cx) * f, cz + (tz - cz) * f) > cy + (ty - cy) * f - 0.5) return false
     }
-    if (clear) break
+    return true
   }
-  y += raised
+  // The first eye, 1.6 m above the ground, that sees the monument from foot to top: distances
+  // in order, and at each the bearings in order (degrees off the approach line, front half).
+  const search = (distances, bearings) => {
+    for (const d of distances) for (const bearing of bearings) {
+      const r = bearing * Math.PI / 180, p = window.archWorld(Math.sin(r) * d, Math.cos(r) * d)
+      const ey = surface(p.x, p.z) + 1.6
+      if (sight(p.x, ey, p.z, site.x, site.y + 3, site.z) && sight(p.x, ey, p.z, site.x, site.y + Ht, site.z)) return { x: p.x, y: ey, z: p.z, bearing, d }
+    }
+    return null
+  }
+  const sweep = step => { const out = [0]; for (let a = step; a <= 80; a += step) out.push(-a, a); return out }
+  let c, y, t = window.archWorld(spec.at[0], spec.at[2]), raised = 0, bearing = null
+  const targetY = site.y + spec.at[1]
+  const found = shot === 'far' ? search([650, 600, 550, 500, 450, 400], sweep(10))
+    : shot === 'approach' ? search([150], [-5, 5, 0, -12, 12, -20, 20, -30, 30]) : null
+  // No clear sight line: no frame. A raised camera is not a sight line (the first far takes were the inside of a cliff).
+  if (shot === 'far' && !found) return { skip: true }
+  if (found) {
+    c = { x: found.x, z: found.z }; y = found.y; bearing = found.bearing
+    t = { x: site.x, z: site.z }
+  } else {
+    c = window.archWorld(spec.cam[0], spec.cam[2])
+    // Driver's eye height, and for the wide frame never below the deck, so the buggy on it is not hidden by its edge.
+    y = spec.cam[1] === 'eye' ? Math.max(surface(c.x, c.z) + 1.6, shot === 'wide' ? site.y + 1.6 : -Infinity) : Math.max(surface(c.x, c.z) + 1.2, site.y + spec.cam[1])
+    // A near camera is raised until no ground stands between it and what it looks at.
+    for (; raised < 60; raised += 2) if (sight(c.x, y + raised, c.z, t.x, targetY, t.z)) break
+    y += raised
+  }
   s.camera.setCinematicPose(new V(c.x, y, c.z), new V(t.x, targetY, t.z), spec.fov)
   const distance = Math.hypot(c.x - site.x, c.z - site.z)
   for (let i = 0; i < 3; i++) built.selectLod(distance)
-  return { wanted: [c.x, y, c.z].map(v => +v.toFixed(1)), raised, distance: +distance.toFixed(1), fov: spec.fov }
+  return { wanted: [c.x, y, c.z].map(v => +v.toFixed(1)), raised, bearing, distance: +distance.toFixed(1), fov: spec.fov }
 }
 
 /**
@@ -244,6 +271,7 @@ const check = async () => {
       built.group.updateMatrixWorld(true)
     }
   }
+  s.game.scene.traverse(o => { if (o.name === 'world-arch' && o !== built.group) o.visible = false })
   const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
   await frame()
   cam.updateMatrixWorld(true)
@@ -292,6 +320,7 @@ try {
         viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.scale,
         ...(sizeName === 'phone' ? { isMobile: true, hasTouch: true, userAgent: PHONE_AGENT } : {}),
       })
+      try {
       const errors = []
       page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
       page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
@@ -315,6 +344,28 @@ try {
           device[name] = (...args) => { window.gpuBuilt[key]++; return original(...args) }
         }
       })
+      // Let the page finish its own first builds, so what follows is counted apart from them.
+      await ticks(page, 240)
+      if (siteArg !== 'own') {
+        // The address sets no registry value: the arch is turned on in the page, as the room's only
+        // player, and the world then reports its site (as tools/dev/world-arch/first-drive.mjs does).
+        const on = await page.evaluate(() => {
+          const m = window.mira
+          window.archOnBefore = { ...window.gpuBuilt }
+          let error = null
+          try { m.params.set('world.arch', true) } catch (e) { error = String(e) }
+          return { arch: m.params.get?.('world.arch')?.value ?? null, error }
+        })
+        try {
+          await page.waitForFunction(() => window.mira.terrain.ready !== false && !!window.mira.terrain.worldArchSite?.(), null, { timeout: 120000 })
+        } catch {
+          throw new Error(`no arch site 120 s after world.arch was set: ${JSON.stringify(on)}`)
+        }
+        await ticks(page, 180)
+        const cost = await page.evaluate(() => ({ modules: window.gpuBuilt.modules - window.archOnBefore.modules, pipelines: window.gpuBuilt.pipelines - window.archOnBefore.pipelines }))
+        // What the game built while its own arch and the cleared ground first appeared, in view and uncovered.
+        console.log(`ARCH-ON ${planet} ${sizeName} world.arch=${on.arch} pipelines=${cost.pipelines} modules=${cost.modules}`)
+      }
       const site = await page.evaluate(chooseSite, { wet: planet === 'archipelago', own: siteArg === 'own' })
       console.log(`SITE ${planet}:${seed} ${sizeName} ${JSON.stringify(site)}`)
       for (const [label, wantedHour] of HOURS) {
@@ -339,19 +390,20 @@ try {
           const rest = await page.evaluate(() => { const v = window.mira.player.velocity ?? window.mira.player.body?.linvel?.(); return v ? Math.hypot(v.x, v.y, v.z) : null })
           for (const shot of SHOTS[label] ?? ['wide', 'sign']) {
             const aimed = await page.evaluate(aim, { shot, look })
+            if (aimed.skip) { console.log(`SKIP ${planet} ${sizeName} ${label} ${LOOK_NAMES[look]} ${shot}: no eye from 400 to 650 m in the front half sees the monument from foot to top`); continue }
             await ticks(page, 40)
             // Once for the wrap image, once more after the arch may have moved.
             await page.evaluate(check)
             await ticks(page, 50)
             const seen = await page.evaluate(check)
             // The wide frame must also hold the buggy, standing level on the deck.
-            const buggyOk = shot !== 'wide' || (seen.buggyInFrame === true && seen.buggyUp > 0.97 && seen.buggyAboveFoot > 0.2)
+            const buggyOk = shot !== 'wide' || (seen.buggyInFrame === true && seen.buggyUp > 0.97 && seen.buggyAboveFoot > 0.2 && seen.buggyAboveFoot < 1.3)
             const ok = seen.draws > 0 && (!FRAMED.has(shot) || seen.inside) && buggyOk
             const file = `${out}/${planet}-${sizeName}-${label}-${LOOK_NAMES[look]}-${shot}${ok ? '' : '-FAILED'}.png`
             await page.screenshot({ path: file })
             if (!ok) failed++
             report.push({ file, planet, seed, size: sizeName, label, hour, look, shot, ok, ...aimed, ...seen })
-            console.log(`SHOT ${file} ok=${ok} inside=${seen.inside} draws=${seen.draws} level=${seen.level} distance=${aimed.distance} raised=${aimed.raised} wanted=${aimed.wanted.join(',')} camera=${seen.camera.join(',')} image=${seen.image.x},${seen.image.z} reach=${seen.reach.join(',')} buggyInFrame=${seen.buggyInFrame} buggyUp=${seen.buggyUp} buggyAboveFoot=${seen.buggyAboveFoot}`)
+            console.log(`SHOT ${file} ok=${ok} inside=${seen.inside} draws=${seen.draws} level=${seen.level} distance=${aimed.distance} raised=${aimed.raised} bearing=${aimed.bearing} wanted=${aimed.wanted.join(',')} camera=${seen.camera.join(',')} image=${seen.image.x},${seen.image.z} reach=${seen.reach.join(',')} buggyInFrame=${seen.buggyInFrame} buggyUp=${seen.buggyUp} buggyAboveFoot=${seen.buggyAboveFoot}`)
           }
           // What the cheap switches build, from the forecourt.
           await page.evaluate(aim, { shot: 'sign', look })
@@ -368,11 +420,17 @@ try {
           const after = await page.evaluate(() => ({ ...window.gpuBuilt }))
           const row = { planet, seed, size: sizeName, label, hour, look: LOOK_NAMES[look], ...placed, buggySpeedAtFirstFrame: rest, ...stats, buildModules: after.modules - before.modules, buildPipelines: after.pipelines - before.pipelines, counted: after.counted, errors: errors.splice(0) }
           report.push(row)
-          console.log(`RESULT ${planet} ${sizeName} ${label} ${LOOK_NAMES[look]} triangles=${placed.triangles.join('/')} buildMs=${placed.buildMs} colliders=${placed.colliders} top=${placed.top.toFixed(1)} frontLit=${placed.frontLit} deckAboveLowestGround=${placed.deckAboveLowestGround} terraces=${placed.terraces} switchPipelines=${stats.switchPipelines} switchModules=${stats.switchModules} buildPipelines=${row.buildPipelines} buggySpeed=${rest} errors=${row.errors.length}`)
+          console.log(`RESULT ${planet} ${sizeName} ${label} ${LOOK_NAMES[look]} triangles=${placed.triangles.join('/')} buildMs=${placed.buildMs} colliders=${placed.colliders} topAboveOpeningCentre=${placed.top.toFixed(1)} heightAboveDeck=${placed.height} frontLit=${placed.frontLit} deckAboveLowestGround=${placed.deckAboveLowestGround} terraces=${placed.terraces} switchPipelines=${stats.switchPipelines} switchModules=${stats.switchModules} buildPipelines=${row.buildPipelines} buggySpeed=${rest} errors=${row.errors.length}`)
           for (const e of row.errors) console.log(`  ${e.slice(0, 300)}`)
         }
       }
-      await page.close()
+      } catch (e) {
+        // One world failing does not end the job: say so, go on, exit 3 at the end.
+        failed++
+        console.log(`FAILED ${planet} ${sizeName} ${String(e?.message ?? e).split('\n')[0].slice(0, 400)}`)
+      } finally {
+        await page.close().catch(() => {})
+      }
     }
   }
 } finally {
