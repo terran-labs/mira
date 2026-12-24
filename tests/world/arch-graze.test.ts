@@ -1,8 +1,9 @@
 /**
- * World arch (#993): a driver who clips the foot of the ring at speed.
+ * World arch (#993): real vehicles at the ring, clipping its foot at speed and driving through it.
  *
  * A player would hit each of these as a bug: a vehicle jammed against the ring with no way off it,
- * one carried to another world for hitting the stone, and one that drove through and was not taken.
+ * one carried to another world for hitting the stone, one that drove through and was not taken, and
+ * one that drops onto the far deck as it arrives.
  * Real vehicles on their own wheels run at the real stone. How far they are thrown is not pinned.
  */
 import { beforeAll, expect, it } from 'vitest'
@@ -12,6 +13,7 @@ import { initPhysics, RAPIER } from '../../src/core/physics'
 import { createVehicle, type VehicleKind } from '../../src/vehicles'
 import { archReach, checkArchCrossing } from '../../src/world/arch/archCrossing'
 import { buildArchShape } from '../../src/world/arch/archShapes'
+import { ArchTransit } from '../../src/world/arch/archTransit'
 import { ARCH_OPENING_HEIGHT, archRingGap, ARCH_SILL_HALF_WIDTH, type PortalPose } from '../../src/world/arch/contract'
 import { monumentColliderDesc } from '../../src/world/terrain/MonumentSystem'
 import { harness } from '../vehicles2/harness'
@@ -81,3 +83,48 @@ it.each([0, 1, 2] as const)('glances off the foot of the ring, goes through or s
   }
   expect(faults, faults.join('\n')).toEqual([])
 }, 30_000)
+
+it.each([['buggy', 'Buggy'], ['tank', 'Tank']] as const)('drives out of the far ring at the height it drove in at (%s)', kind => {
+  // The game's own clearance is more than these two ride at. Set down by it, they dropped 21 cm.
+  const h = harness(9.81, false)
+  const farTurn = 2.1, farDeck = 7
+  const far: PortalPose = { p: [300, farDeck + ARCH_OPENING_HEIGHT / 2, -120], n: [Math.sin(farTurn), 0, Math.cos(farTurn)], up: [0, 1, 0] }
+  for (const [site, turn] of [[ARCH, 0], [far, farTurn]] as const) {
+    h.world.createCollider(RAPIER.ColliderDesc.cuboid(16.5, 0.5, 40).setTranslation(site.p[0], site.p[1] - ARCH_OPENING_HEIGHT / 2 - 0.5, site.p[2])
+      .setRotation({ x: 0, y: Math.sin(turn / 2), z: 0, w: Math.cos(turn / 2) }))
+  }
+  const terrain = h.terrain as unknown as Record<string, unknown>
+  // The far ground comes to just under its deck, where the game's clearance over it would lift them too.
+  terrain.heightAt = (x: number) => (x > 150 ? farDeck - 0.1 : -DROP)
+  terrain.liquidHeightAt = () => -Infinity
+  terrain.liquidKindAt = () => null
+  const input = new Input(new EventTarget() as unknown as Window)
+  const game = h.game as unknown as { input: Input; time: number }
+  game.input = input; game.time = 0
+  const v = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(2, 1.6, 12), 0, 0, false)
+  v.isLocal = true
+  h.step(v, 60)
+  v.body.setLinvel({ x: 0, y: 0, z: -8 }, true)
+  let now = 0
+  const transit = new ArchTransit({
+    now: () => now, vehicle: () => v, nearArch: () => ARCH, destination: () => ({ recipe: 'ice', seed: 7 }), open: () => true, begin: () => true,
+    groundReady: () => true, roomReady: () => true, arrivalSite: () => ({ pose: far, heightAt: (x, z) => h.terrain.heightAt(x, z) }), seatAtPad: () => {},
+    heldBodyType: RAPIER.RigidBodyType.KinematicPositionBased,
+  })
+  let left = NaN, least = Infinity, most = -Infinity
+  for (let i = 0, after = 0; i < 300 && after < 40; i++) {
+    const over = v.body.translation().y
+    h.step(v); game.time += 0.02; now += 20
+    if (transit.arriving && v.body.translation().x < 150) transit.onGround()
+    transit.postPhysics()
+    if (transit.arriving && Number.isNaN(left)) left = over
+    if (transit.lastHold) {
+      after++
+      least = Math.min(least, v.body.translation().y - farDeck); most = Math.max(most, v.body.translation().y - farDeck)
+    }
+  }
+  expect(transit.lastHold?.how).toBe('arch')
+  expect(least).toBeGreaterThan(left - 0.02)
+  expect(most).toBeLessThan(left + 0.02)
+  h.world.free()
+})

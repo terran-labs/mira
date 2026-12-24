@@ -224,7 +224,10 @@ export class WorldArch implements System {
       if (destination && this.view) this.view.prepare()
       this.hold?.stop()
       const onScreen = (object: object) => this.view?.owns(object as THREE.Object3D) === true || this.onVehicle(object as THREE.Object3D)
-      this.hold = new HoldPipelines(this.game.renderer.backend as unknown as HoldBackend, this.game.scene, onScreen)
+      // What waits for its shader is left out of the picture meanwhile. That is only unseen behind the
+      // far view: with nothing over the screen it would be a black frame, so then nothing waits.
+      const covered = () => this.view?.apertureMesh.visible === true
+      this.hold = new HoldPipelines(this.game.renderer.backend as unknown as HoldBackend, this.game.scene, object => !(covered() || this.hold?.hasArrived) || onScreen(object))
       this.stage = new HeldScene(this.game.scene, object => onScreen(object) || object instanceof AlienSkyMesh)
       this.over?.restore()
       this.over = new DrawnOver(ARCH_SHEET_ORDER)

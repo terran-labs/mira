@@ -70,22 +70,29 @@ export function watchHeights() {
 
 /**
  * Runs in the page: time the room switch, every setting it changes and every draw. A setting's
- * time includes all that listens to it, and any setting set from there. Returns what it could reach.
+ * time includes all that listens to it, and any setting set from there. Each draw also notes how
+ * much of the world was switched on as it began, whether the driver's ground was still to come, and
+ * how many draw calls it made: that is how a hold that hides nothing would be noticed. Returns what
+ * it could reach.
  */
 export function watchWork() {
   const probe = window.__archProbe, net = window.miraNet ?? window.miraChat?.net, reached = []
   if (!probe || probe.work) return reached
   probe.work = []
+  const calls = () => window.mira.game.renderer?.info?.render?.drawCalls ?? 0
   const wrap = (on, name, kind, label) => {
     const was = on?.[name]
     if (typeof was !== 'function') return
     reached.push(name)
     on[name] = function (...args) {
-      const at = probe.now()
+      const at = probe.now(), draw = kind === 'draw', things = draw ? window.mira.game.scene?.children ?? [] : []
+      const seen = draw ? { on: things.filter(o => o.visible).length, of: things.length, waiting: window.mira.worldArch?.awaitingGround === true, calls: calls() } : null
       try { return was.apply(this, args) } finally {
         const ms = probe.now() - at
+        // The count may start again within the draw.
+        if (seen) { const after = calls(); seen.calls = after >= seen.calls ? after - seen.calls : after }
         // Settings are set all the time in play; only the slow ones say anything.
-        if (kind !== 'setting' || ms > 1) probe.work.push({ kind, label: label?.(args) ?? name, at, ms })
+        if (kind !== 'setting' || ms > 1) probe.work.push({ kind, label: label?.(args) ?? name, at, ms, ...seen })
         if (probe.work.length > 20000) probe.work.splice(0, 10000)
       }
     }
@@ -166,6 +173,14 @@ export function describeParts(name, parts, length) {
   const switched = slowest('switch', 1)[0], settings = slowest('setting', 8), draws = slowest('draw', 4)
   if (switched) lines.push(`${name} room switch: ${ms(switched.ms)} in the page${settings.length ? `; slowest settings: ${settings.map(w => `${w.label} ${ms(w.ms)}`).join(', ')}` : ''}`)
   if (draws.length) lines.push(`${name} draws, in the page: ${draws.map(w => `${ms(w.ms)} at ${ms(w.at)}`).join(', ')}`)
+  const seen = (parts.work ?? []).filter(w => w.kind === 'draw' && w.of > 0), before = seen.filter(w => w.waiting), after = seen.filter(w => !w.waiting)
+  const said = list => `${list.length} draws with ${Math.min(...list.map(w => w.on))} to ${Math.max(...list.map(w => w.on))} of ${Math.max(...list.map(w => w.of))} things in the scene on, at most ${Math.max(...list.map(w => w.calls))} draw calls`
+  if (before.length) {
+    // Behind the far view only it, the sky, the vehicle and what holds a light are drawn. As much on as in the full world: nothing was hidden.
+    const most = Math.max(...before.map(w => w.on)), full = after.length ? Math.max(...after.map(w => w.on)) : Math.max(...before.map(w => w.of))
+    lines.push(`${name} drawn before the new ground: ${said(before)}${most >= full * 0.8 ? '. THE OLD WORLD WAS NOT HIDDEN' : ''}`)
+  }
+  if (before.length && after.length) lines.push(`${name} drawn after it: ${said(after)}`)
   const kinds = new Map()
   for (const p of parts.pipelines) { const key = `${family(p.label)}${p.kind.startsWith('sync') ? ' (in the frame)' : ''}`; kinds.set(key, (kinds.get(key) ?? 0) + 1) }
   if (kinds.size) lines.push(`${name} pipelines by name: ${[...kinds].sort((a, b) => b[1] - a[1]).slice(0, 24).map(([k, n]) => `${k} ${n}`).join(', ')}`)

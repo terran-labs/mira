@@ -81,6 +81,9 @@ export class HoldPipelines {
   /** Control returned: from here only what has never been drawn waits for its pipeline. */
   arrive(): void { this.arrived = true }
 
+  /** True from `arrive` on: the world itself is on show, and only what was never in it can be left out. */
+  get hasArrived(): boolean { return this.arrived }
+
   /** Everything is made in the frame again. What is still being built goes on by itself. */
   stop(): void {
     if (!this.active) return
