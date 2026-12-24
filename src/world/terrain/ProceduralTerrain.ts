@@ -92,6 +92,7 @@ import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
 import { createStarBlooms } from './starBloom/StarBlooms'
 import { MireFlora } from './mireFlora/MireFlora'
+import { BadlandsFlora } from './badlandsFlora/BadlandsFlora'
 import { BiomeFloraSystem } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
 import { TerrainOutcroppings } from './TerrainOutcroppings'
@@ -340,6 +341,7 @@ export class ProceduralTerrain implements Terrain {
   // Undefined until the first world update after planting, null when no blooms grow.
   private starBlooms?: ReturnType<typeof createStarBlooms>
   private readonly mireFlora: MireFlora
+  private readonly badlandsFlora: BadlandsFlora
   /** The bodies whose hulls part the land's foliage this step (issue 710). */
   private readonly partBodies: RAPIER.RigidBody[] = []
   /** Reusable multi-tier procedural biome flora system (active on Desert, #802). */
@@ -630,6 +632,7 @@ export class ProceduralTerrain implements Terrain {
         const body = this.liquidBodyAt(x, z)
         return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
       }, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
+    this.badlandsFlora = game.add(new BadlandsFlora(game.scene, this.sampler, game.camera, isFloraActive, () => this.grottos.layout(), game.world, () => game.renderer?.coordinateSystem), 'Badlands flora')
     this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
@@ -817,6 +820,7 @@ export class ProceduralTerrain implements Terrain {
     this.grottos.syncColliders(px, pz, otherBodies)
     this.tropicFlora.syncColliders(px, pz)
     this.mireFlora.syncColliders(px, pz)
+    this.badlandsFlora.syncColliders(px, pz)
     this.biomeFlora.syncColliders(px, pz)
     this.fireFlora?.syncColliders(px, pz)
     this.glacialFlora.syncColliders(px, pz)
@@ -1256,6 +1260,7 @@ export class ProceduralTerrain implements Terrain {
     // Another world, or this one at another size: its patterns start where its positions say.
     if (!old || old.seed !== this.data.seed || old.size !== this.data.size) resetSeamShift()
     this.mireFlora?.clear()
+    this.badlandsFlora?.clear()
     this.sampler.data = this.data
     this.starBlooms?.dispose()
     this.starBlooms = null
@@ -1373,6 +1378,7 @@ export class ProceduralTerrain implements Terrain {
       this.tropicFlora.rebuild()
       this.grottos.rebuild()
       this.mireFlora.rebuild()
+      this.badlandsFlora.rebuild()
       this.starBlooms = undefined
       this.biomeFlora.rebuild()
       this.marsRocks.rebuild()
@@ -2463,6 +2469,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.tropicFlora)
     this.game.remove(this.grottos)
     this.game.remove(this.mireFlora)
+    this.game.remove(this.badlandsFlora)
     this.game.remove(this.biomeFlora)
     this.game.remove(this.marsRocks)
     this.game.remove(this.lakeFloor)
