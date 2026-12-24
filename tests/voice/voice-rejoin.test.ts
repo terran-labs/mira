@@ -15,7 +15,7 @@ let nextEnable: string = 'live'
 class FakeSession {
   state: FakeState = { status: 'off', muted: false, speaking: false }
   disposed = false
-  constructor(readonly options: { onState(state: FakeState): void }) { made.push(this) }
+  constructor(readonly options: { muted?: boolean; onState(state: FakeState): void }) { made.push(this); if (options.muted) this.state = { ...this.state, muted: true } }
   set(patch: Partial<FakeState>) { this.state = { ...this.state, ...patch }; this.options.onState(this.state) }
   async enable() {
     if (nextEnable === 'live') { this.set({ status: 'live' }); return true }
@@ -23,7 +23,7 @@ class FakeSession {
     return false
   }
   dispose() { this.disposed = true }
-  setMuted() {}
+  setMuted(muted: boolean) { this.set({ muted }) }
   readonly level = 0
   readonly inputId = undefined
   inputs() { return Promise.resolve([]) }
@@ -37,7 +37,8 @@ class FakeSession {
 vi.mock('../../src/voice/VoiceSession', () => ({ VoiceSession: FakeSession }))
 
 let now = 0
-beforeEach(() => { made.length = 0; nextEnable = 'live'; now = 1_000; vi.spyOn(performance, 'now').mockImplementation(() => now) })
+const sent: { type: string; channel?: string }[] = []
+beforeEach(() => { made.length = 0; sent.length = 0; nextEnable = 'live'; now = 1_000; vi.spyOn(performance, 'now').mockImplementation(() => now) })
 afterEach(() => { params.set(voiceOn.def.id, true); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 async function control() {
@@ -55,17 +56,18 @@ async function control() {
     switches: { elementVoice: false, listenOnly: false, echoCancellation: true, relayOnly: false },
     name: id => `P${id}`, otherHumans: () => 1,
     audio: { voiceContext: {} as AudioContext, unlock: async () => {}, attachSpeech: () => undefined },
-    send: () => {}, position: () => undefined,
+    send: (message: { type: string }) => { sent.push(message) }, position: () => undefined,
     muted: () => false, mutedIds: () => [], setMuted: () => {}, onMuteChange: () => () => {},
     isHost: () => false,
   })
+  const mute = () => (vc as unknown as { mic: { onclick(): void } }).mic.onclick()
   const tap = () => (vc as unknown as { join: { onclick(): void } }).join.onclick()
   /** Let start()'s awaits settle. */
   const settle = async () => { for (let i = 0; i < 6; i++) await Promise.resolve() }
   /** One frame in the world, `ms` later. */
   const frame = async (driving = true, ms = 16) => { now += ms; vc.update(driving); await settle() }
   const live = () => made.filter(s => !s.disposed && s.state.status === 'live').length
-  return { vc, tap, settle, frame, live }
+  return { vc, tap, mute, settle, frame, live }
 }
 
 /** Into the room and the world, voice turned on by the player. */
@@ -172,6 +174,66 @@ describe('voice comes back by itself', () => {
     for (let i = 0; i < 10; i++) await frame(true, 30_000)
     expect(made.length).toBe(tries)
     expect(live()).toBe(0)
+    vc.dispose()
+  })
+
+  // A return must never open a microphone the player had muted: before #853's fix each return made
+  // a fresh, unmuted session, so a muted player went live again without touching anything.
+  it('comes back muted after a drop when the player had muted', async () => {
+    const { vc, mute, frame, live } = await turnedOn()
+    mute()
+    expect(made[0].state.muted).toBe(true)
+    vc.detach(); vc.attach('alpha')
+    await frame(true, 5_000)
+    expect(live()).toBe(1)
+    expect(made.at(-1)).not.toBe(made[0])
+    expect(made.at(-1)!.options.muted).toBe(true) // muted from the session's first moment, not after
+    expect(made.at(-1)!.state.muted).toBe(true)
+    vc.dispose()
+  })
+
+  it('comes back muted after leaving the world and returning', async () => {
+    const { vc, mute, frame, live } = await turnedOn()
+    mute()
+    await frame(false)
+    await frame(true, 5_000)
+    expect(live()).toBe(1)
+    expect(made.at(-1)!.options.muted).toBe(true)
+    expect(made.at(-1)!.state.muted).toBe(true)
+    vc.dispose()
+  })
+
+  it('comes back unmuted when the player had unmuted again', async () => {
+    const { vc, mute, frame } = await turnedOn()
+    mute(); mute()
+    vc.detach(); vc.attach('alpha')
+    await frame(true, 5_000)
+    expect(made.at(-1)!.state.muted).toBe(false)
+    vc.dispose()
+  })
+
+  it('asks for the channel the player was on when it comes back', async () => {
+    const { vc, frame, live } = await turnedOn()
+    vc.setSelf(7)
+    vc.receive({ type: 'voice-channel', from: 7, channel: 'global' })
+    sent.length = 0
+    vc.detach(); vc.attach('alpha')
+    await frame(true, 5_000)
+    expect(live()).toBe(1)
+    expect(sent.filter(m => m.type === 'voice-channel')).toEqual([{ type: 'voice-channel', channel: 'global' }])
+    vc.dispose()
+  })
+
+  it('starts afresh, unmuted and on the default channel, when the player turns voice off and on again', async () => {
+    const { vc, tap, mute, settle } = await turnedOn()
+    vc.setSelf(7)
+    vc.receive({ type: 'voice-channel', from: 7, channel: 'global' })
+    mute()
+    tap(); await settle() // off
+    sent.length = 0
+    tap(); await settle() // on again, by the player's own hand
+    expect(made.at(-1)!.options.muted).toBe(false)
+    expect(sent.filter(m => m.type === 'voice-channel')).toEqual([])
     vc.dispose()
   })
 })
