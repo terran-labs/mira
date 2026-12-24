@@ -22,7 +22,7 @@ import { buggyCornerDownforce } from '../../shared/previewParams'
 import { seaLevel } from '../world/seaLevel'
 import { atmosphereValue } from '../world/weather/params'
 import type { Game } from '../core/Game'
-import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, WHEEL_GROUND, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import {
   buggyBumpStop, buggyCG, buggyCoastDrag, buggyDownforce, buggyFin, buggyFinAir, buggyFlightAgility, buggyFlightDrag, buggyFlightLooPower, buggyFlightModel, buggyFlightSlip, buggyFrontBrakeBias, buggyGrip,
@@ -583,7 +583,7 @@ function moveToward(v: number, target: number, step: number): number {
 
 const UP = new THREE.Vector3(0, 1, 0)
 /** Wheel rays hit TerrainMask 257 only (Vhicl 21: layers Default and 8): never vehicles. */
-const RAY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
+const RAY_GROUPS = WHEEL_GROUND
 
 /**
  * One wheel of a wheeled vehicle's layout (issue 450). The suspension, tyres, steering, drive

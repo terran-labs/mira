@@ -40,7 +40,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../core/Game'
-import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, WHEEL_GROUND, groups } from '../../core/physics'
 import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
 import { ContactNormalSmoother, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
@@ -166,7 +166,7 @@ const ARCH_MARGIN = 0.002
 /** Seconds the roof takes to come off or go back. */
 const ROOF_TIME = 1.4
 /** Wheel rays hit terrain only: never another vehicle. Front track climb rays hit terrain and vehicles. */
-const RAY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
+const RAY_GROUPS = WHEEL_GROUND
 const CLIMB_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN | GROUP_VEHICLE)
 /** A pod's two rays stand this far either side of its hub, at size 1 (matched to 1.65 m chamfer-a pods). */
 const POD_REACH = 0.52

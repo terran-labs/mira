@@ -13,7 +13,7 @@
  *    and sealed biosphere dome exterior.
  */
 import * as THREE from 'three/webgpu'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, GROUP_WHEEL, RAPIER, groups } from '../../core/physics'
 import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
 import { ribbonEdges, ribbonNormals } from './roadRibbon'
@@ -2258,18 +2258,29 @@ const WALL_NORMAL_Y = Math.SQRT1_2
 /** The other solids of a base, moved and removed with its road surface. */
 const companions = new WeakMap<RAPIER.Collider, readonly RAPIER.Collider[]>()
 
-/** A base's faces by how a vehicle meets them, over the same vertices: driven on, a thin wall, or part of a solid piece. */
+/**
+ * A base's faces by how a vehicle meets them, over the same vertices: driven on, a thin wall, or part of a solid piece.
+ * The flat top of a solid piece is driven on as well: a kerb, a step or a roof is ground to a wheel.
+ */
 export function splitCollider({ vertices, indices, solids = [] }: ColliderMeshData): { road: Uint32Array; walls: Uint32Array; solids: Float32Array[] } {
-  const road: number[] = [], walls: number[] = []
-  let piece = 0
+  const road: number[] = [], walls: number[] = [], height = (at: number) => vertices[indices[at] * 3 + 1]
+  let piece = 0, middle = 0
   for (let i = 0; i < indices.length; i += 3) {
     while (piece < solids.length && i >= solids[piece][1]) piece++
-    if (piece < solids.length && i >= solids[piece][0]) { i = solids[piece][1] - 3; continue }
+    const solid = piece < solids.length && i >= solids[piece][0]
+    if (solid && i === solids[piece][0]) {
+      const [start, end] = solids[piece]
+      let low = Infinity, high = -Infinity
+      for (let k = start; k < end; k++) { low = Math.min(low, height(k)); high = Math.max(high, height(k)) }
+      middle = (low + high) / 2
+    }
     const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3
     const ux = vertices[b] - vertices[a], uy = vertices[b + 1] - vertices[a + 1], uz = vertices[b + 2] - vertices[a + 2]
     const vx = vertices[c] - vertices[a], vy = vertices[c + 1] - vertices[a + 1], vz = vertices[c + 2] - vertices[a + 2]
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
-    const list = Math.abs(ny) < WALL_NORMAL_Y * Math.hypot(nx, ny, nz) ? walls : road
+    const steep = Math.abs(ny) < WALL_NORMAL_Y * Math.hypot(nx, ny, nz)
+    if (solid && (steep || (height(i) + height(i + 1) + height(i + 2)) / 3 <= middle)) continue
+    const list = steep ? walls : road
     list.push(indices[i], indices[i + 1], indices[i + 2])
   }
   return {
@@ -2281,10 +2292,10 @@ export function splitCollider({ vertices, indices, solids = [] }: ColliderMeshDa
 
 /**
  * Attach a base's solids: the road surface, whose handle stands for the base, then its walls, columns and rails.
- * Two things used to hold a vehicle that slid along a rail into a tower (#1115). Walls had the road's grip, so a
- * truck in the corner was held harder the harder it pulled; everything but the road is now as slippery as a rail.
- * And towers were hollow shells, so a corner of the truck went through and was pushed from both sides; columns,
- * tower bases and arches are now convex solids.
+ * Three things used to hold a vehicle that slid along a rail into a tower (#1115), and each is gone here.
+ * Towers were hollow shells, so a corner of the truck went through and was pushed from both sides: columns, tower
+ * bases and arches are convex solids. A truck tipped against a wall had its wheels on it, and stood there: nothing
+ * but the road and flat tops is ground to a wheel. Walls had the road's grip: they are as slippery as a rail.
  */
 export function attachSpaceBaseCollider(
   world: RAPIER.World,
@@ -2299,7 +2310,7 @@ export function attachSpaceBaseCollider(
   const mesh = (vertices: Float32Array, indices: Uint32Array) =>
     place(RAPIER.ColliderDesc.trimesh(vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
   const slippery = (desc: RAPIER.ColliderDesc, group: number) => world.createCollider(desc
-    .setCollisionGroups(groups(group, GROUP_ALL))
+    .setCollisionGroups(groups(group, GROUP_ALL & ~GROUP_WHEEL))
     .setFriction(0.08)
     .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Multiply)
     .setRestitution(0)

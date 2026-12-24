@@ -11,7 +11,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../core/Game'
-import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, WHEEL_GROUND, groups } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
 import { headlightLevel } from '../../world/headlightDaylight'
@@ -335,7 +335,7 @@ const THRUST_ATTITUDE_COST = 0.15
 const THRUST_RATE_DAMP = 2.2
 const THRUST_SAS_DAMP = 2.0
 
-const RAY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
+const RAY_GROUPS = WHEEL_GROUND
 const CLIMB_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN | GROUP_VEHICLE)
 const CLIMB_REACH = 1.15
 const CLIMB_SLOT = 7
