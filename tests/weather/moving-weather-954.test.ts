@@ -6,6 +6,7 @@
  *  - What the graphics card draws is what the CPU says stands there, on both backends.
  *  - The systems travel and the land's own cloud does not: a cap never leaves its peak.
  *  - No cloud is ever cut off by the bound on its columns.
+ *  - A storm may bring cloud of its own, and never fog.
  *  - Ground wets after the rain comes and dries after it has gone, and it is the rain that fell there.
  *  - Turned off, the weather is the weather it was, to the byte, and there is no pass.
  */
@@ -22,7 +23,7 @@ import { postCloudFogBridge } from '../../src/fx/post/params'
 import { createFogCloudBridge } from '../../src/world/weather/fogBridge'
 import { type FogMap, buildFogMap } from '../../src/world/weather/fogMap'
 import { type ColumnTable, KEY_METRES, type MovingWeather, SOAK_KEYS, type WeatherTrack, movingSteps } from '../../src/world/weather/movingWeather'
-import { adoptSystemSpeed, weatherCapCloud, weatherOrographic, weatherSystemSpeed } from '../../src/world/weather/params'
+import { adoptSystemSpeed, weatherCapCloud, weatherOrographic, weatherStormCloud, weatherSystemSpeed } from '../../src/world/weather/params'
 import { runSteps } from '../../src/world/weather/steps'
 import { SYNOPTIC, placeSystems, sampleSystems } from '../../src/world/weather/synoptic'
 import { createWeatherMap, weatherLayerSteps } from '../../src/world/weather/weatherMap'
@@ -43,12 +44,12 @@ function until(done: () => boolean): number {
   throw new Error('still not done after 20,000 goes')
 }
 
-afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherCapCloud, weatherSystemSpeed, weatherSynoptic, weatherOrographic, postCloudFogBridge]) p.value = p.def.default; adoptSystemSpeed() })
+afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherCapCloud, weatherStormCloud, weatherSystemSpeed, weatherSynoptic, weatherOrographic, postCloudFogBridge]) p.value = p.def.default; adoptSystemSpeed() })
 
 const CELLS = 128, LOOKS = SYNOPTIC.map((_, look) => look)
 const layersOf = (look: number) => runSteps(weatherLayerSteps(hills, 7, look, 0, CELLS, true, 1, 0.7))
 /** Moving weather by itself, joined at `t`. Look 6 is storm cells, 3 a great spiral, 0 fronts and a volcano's plume. */
-function join(t: number, look = 6, speed = 4, ground: Pick<WeatherTrack, 'wetting' | 'drying' | 'rule'> = { wetting: 45, drying: 240, rule: null }): { m: MovingWeather; copy: Uint8Array } {
+function join(t: number, look = 6, speed = 4, ground: Omit<WeatherTrack, 'speed' | 'heading'> = { wetting: 45, drying: 240, rule: null, storm: 0 }): { m: MovingWeather; copy: Uint8Array } {
   const layers = layersOf(look), copy = new Uint8Array(CELLS * CELLS * 4)
   const m = runSteps(movingSteps(layers, runSteps(layers.fields!()), { speed, heading: 0.7, ...ground }, null, () => t))
   m.copy(copy)
@@ -82,15 +83,15 @@ describe('travelling systems', () => {
       sqrt: v => f(Math.sqrt(v)), sin: v => f(Math.sin(v)), cos: v => f(Math.cos(v)), exp: v => f(Math.exp(v)),
       bearing: (x, z) => f(Math.atan2(z, x)), wrap: v => f(v - Math.round(v)),
     }
-    for (const look of [0, 2, 3, 6]) {
-      const fields = runSteps(layersOf(look).fields!()), slots = slotsOf(fields.systems), carry = { x: 0.618, z: 0.273 }, cpu = new Uint8Array(4)
+    for (const look of [0, 2, 3, 6]) for (const storm of [0, 0.7]) {
+      const fields = { ...runSteps(layersOf(look).fields!()), storm }, slots = slotsOf(fields.systems), carry = { x: 0.618, z: 0.273 }, cpu = new Uint8Array(4)
       const { landA: a, landB: b, plume: p } = fields, share = (v: number) => f(v / 255)
       for (let c = 0; c < CELLS * CELLS; c += 7) {
         const ix = c % CELLS, iz = Math.floor(c / CELLS), o = c * 4
         const t = mixWeather(CARD, {
           between: share(a[o]), field: share(a[o + 1]), up: share(a[o + 2]), windward: share(a[o + 3]),
           shadow: share(b[o]), kind: share(b[o + 1]), moisture: share(b[o + 2]), feed: share(b[o + 3]), plumeCover: share(p[o]), plumeTower: share(p[o + 1]),
-        }, systemsAt(CARD, slots, f(f((ix + 0.5) / CELLS) - f(carry.x)), f(f((iz + 0.5) / CELLS) - f(carry.z))), f(fields.strength))
+        }, systemsAt(CARD, slots, f(f((ix + 0.5) / CELLS) - f(carry.x)), f(f((iz + 0.5) / CELLS) - f(carry.z))), f(fields.strength), f(storm))
         mixCell(fields, ix, iz, carry, cpu, 0)
         ;[t.coverage, t.kind, t.moisture, t.lift].forEach((v, k) => expect(Math.abs(Math.round(v * 255) - cpu[k]), `look ${look}, cell ${ix} ${iz}, channel ${k}`).toBeLessThanOrEqual(1))
       }
@@ -162,11 +163,12 @@ describe('travelling systems', () => {
     // Tall cloud over ground from bone dry to sodden, where a top rises and falls again with the moisture.
     const wet = 32, row = (of: (x: number, z: number) => [number, number, number, number]) => Uint8Array.from({ length: wet * wet * 4 }, (_, i) => of((i >> 2) % wet, Math.floor((i >> 2) / wet))[i & 3])
     const made: WeatherFields = {
-      cells: wet, landA: row((_, z) => [128, 128, z * 4, 0]), landB: row(x => [0, 230, x * 8, 0]), plume: new Uint8Array(wet * wet * 4), strength: 0,
+      cells: wet, landA: row((_, z) => [128, 128, z * 4, 0]), landB: row(x => [0, 230, x * 8, 0]), plume: new Uint8Array(wet * wet * 4), strength: 0, storm: 0,
       systems: { ...placeSystems(7, 6), plume: null },
     }
     const all: [string, WeatherFields][] = LOOKS.map(look => [`look ${look}`, runSteps(layersOf(look).fields!())])
-    for (const [name, fields] of [...all, ['tall and wet', made] as [string, WeatherFields]]) {
+    all.push(['tall and wet', made])
+    for (const [name, fields] of [...all, ...all.filter((_, i) => i % 3 === 0).map(([name, f]): [string, WeatherFields] => [`${name}, stormy`, { ...f, storm: 1 }])]) {
       const table = runSteps(columnSteps(fields)), sliders = [[1, 1], [0.95, 1], [0.4, 0.6]] as const, bounds = sliders.map(([spread, weather]) => slab(table, spread, weather))
       for (let i = 0; i < 10; i++) {
         const shown = sky(fields, { x: (i * 0.381) % 1, z: (i * 0.727) % 1 })
@@ -249,7 +251,7 @@ describe('travelling systems', () => {
     const span = KEY_METRES * SOAK_KEYS / 4, t = Math.ceil(T0 / span) * span
     let fell = 0
     for (const look of [2, 6]) {
-      const { m } = join(t, look, 4, { wetting: 0.01, drying: 0.01, rule }), n = m.soak.cells
+      const { m } = join(t, look, 4, { wetting: 0.01, drying: 0.01, rule, storm: 1 }), n = m.soak.cells
       for (let i = 0; i < n * n; i += 7) {
         const ix = i % n, iz = (i - ix) / n, place = (c: number) => ((c * 2 + 1.5) / CELLS - 0.5) * SIZE
         const rain = weatherColumn(m.sampleAt(place(ix), place(iz), t, { coverage: 0, kind: 0, moisture: 0, lift: 0 }), deck).rain
@@ -379,6 +381,23 @@ describe('the map in play while they travel', () => {
     }
     expect(a.wm.moving).toBe(null)
     a.wm.dispose()
+  })
+
+  it('brings a storm\'s own cloud with it when that is on, and no fog', () => {
+    room.now = T0; set(weatherSynoptic, 1); set(postCloudFogBridge, 1); set(weatherSystemSpeed, 4); set(weatherCapCloud, 0.3)
+    const a = enter(), lifts = (w: Entered) => w.wm.map.data.filter((_, i) => i % 4 === 3), land = lifts(a), mist = a.fog.map.data.slice(), { layout } = a.wm
+    set(weatherStormCloud, 1)
+    const b = enter(), stormy = lifts(b)
+    expect(same(b.fog.map.data, mist), 'the mist').toBe(true)
+    expect(stormy.every((v, i) => v >= land[i])).toBe(true)
+    expect(Math.max(...stormy.map((v, i) => v - land[i]))).toBeGreaterThan(100)
+    // Turned on in play it is laid out a slice at a time, is other weather once, and is what a newcomer sees.
+    a.settle(); a.play(1)
+    expect(a.wm.layout).toBe(layout + 1)
+    for (let i = 0; i < 4; i++) a.frame(0)
+    const c = enter()
+    expectSame(a, c)
+    for (const w of [a, b, c]) w.wm.dispose()
   })
 
   it('takes up and gives back the fog\'s share as it goes, and is the still weather again when turned off', () => {

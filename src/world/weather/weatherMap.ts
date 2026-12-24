@@ -10,7 +10,8 @@
  *                 round the planet's own mix (cloudLook.ts CLOUD_STRATA)
  *   B  moisture   how much higher the tops reach here
  *   A  lift       how far the land under and upwind stands above the sea, as a share of the
- *                 world's highest ground: cap cloud on peaks, calderas and mesas
+ *                 world's highest ground: cap cloud on peaks, calderas and mesas. Travelling storms
+ *                 may have some of their own (weather.stormCloud)
  *
  * Cloud moves through the map on the wind (the volume's noise drifts; the map does not), as
  * cloud forms on a peak and dissolves beyond it. Generated on the CPU when the terrain is built, in a few
@@ -25,7 +26,7 @@ import type { Terrain } from '../Terrain'
 import { seaLevel } from '../seaLevel'
 import { weatherSynoptic } from '../../../shared/previewParams'
 import { cloudCoverage } from '../sky/skyParams'
-import { atmosphereValue, sharedWeather, systemSpeed, weatherCapCloud, weatherDrying, weatherOrographic, weatherWetting, weatherWindTerrain } from './params'
+import { atmosphereValue, sharedWeather, systemSpeed, weatherCapCloud, weatherDrying, weatherOrographic, weatherStormCloud, weatherWetting, weatherWindTerrain } from './params'
 import { type SynopticSystems, placeSystems, sampleSystems } from './synoptic'
 import { WIND_PARAM_IDS, prevailingWindBaseHeading, weatherTime } from './wind'
 import { type MovingWeather, SOAK_CELLS, type WeatherTrack, movingSteps } from './movingWeather'
@@ -536,7 +537,7 @@ export function* weatherLayerSteps(ground: WeatherGround, seed: number, look: nu
       }
       if (z % SLICE_ROWS === SLICE_ROWS - 1) yield
     }
-    return made = { cells: n, landA, landB, plume, strength: all.plume?.strength ?? 0, systems: { ...all, plume: null } }
+    return made = { cells: n, landA, landB, plume, strength: all.plume?.strength ?? 0, storm: 0, systems: { ...all, plume: null } }
   }
   return { cells: n, size, compose, fields: systems && (() => fieldSteps(systems)) }
 }
@@ -609,7 +610,10 @@ export function createWeatherMap(
   }
   /** Where the systems go, or null when they stand still or there are none. */
   const track = (): WeatherTrack | null => speed > 0 && weatherSynoptic.value > 0
-    ? { speed, heading: prevailingWindBaseHeading(), wetting: weatherWetting.value, drying: weatherDrying.value, rule: rainRule() } : null
+    ? {
+        speed, heading: prevailingWindBaseHeading(), wetting: weatherWetting.value, drying: weatherDrying.value,
+        rule: rainRule(), storm: weatherCapCloud.value > 0 ? weatherStormCloud.value : 0,
+      } : null
   /** `whole` is a build done at once: the bridge gives weather that stands still its share of the fog afterwards, as it always did. */
   function* work(targetCells: number, whole: boolean, known?: WeatherLayers): Generator<void, Built> {
     const layers = known ?? (yield* begin(targetCells)), { size, fields } = layers, way = track()
@@ -685,12 +689,12 @@ export function createWeatherMap(
     if (stepped && version > 0) job = { steps: work(targetCells, false), cells: targetCells, ms: 0, resize: resize && (!job || job.resize) }
     else build(targetCells, resize)
   }
-  /** The same moving weather over the same land, laid out again: with other fog, other ground, or mist of another time. */
-  const again = () => {
+  /** The same moving weather over the same land, laid out again: with other fog, other ground, or mist of another time. `other`: its cloud is another as well. */
+  const again = (other = false) => {
     if (!moving || disposed) return
     // A build already waiting has yet to look at the clock and the fog, or starts over to.
-    if (job) change(job.cells, job.resize, true)
-    else job = { steps: work(cells, false, moving.layers), cells, ms: 0, resize: true }
+    if (job) change(job.cells, job.resize && !other, true)
+    else job = { steps: work(cells, false, moving.layers), cells, ms: 0, resize: !other }
   }
   const move = (now: number, hold = false) => {
     carried = false
@@ -725,7 +729,9 @@ export function createWeatherMap(
     if (id === weatherSynoptic.def.id || id === weatherOrographic.def.id) change()
     else if (id === weatherWindTerrain.def.id) change(resolveCells(), false, true)
     else if (id === WIND_PARAM_IDS.direction && (weatherWindTerrain.value > 0 || speed > 0)) change(resolveCells(), false, true)
-    else if (id === weatherWetting.def.id || id === weatherDrying.def.id || id === weatherCapCloud.def.id) again()
+    else if (id === weatherWetting.def.id || id === weatherDrying.def.id) again()
+    else if (id === weatherCapCloud.def.id) again(weatherStormCloud.value > 0)
+    else if (id === weatherStormCloud.def.id && weatherCapCloud.value > 0) again(true)
     // The planet's cover and air are only in the ground's memory where its rain answers to the cover over the place.
     else if (weatherCapCloud.value > 0 && (id === cloudCoverage.def.id || id === 'world.atmosphere')) again()
   })

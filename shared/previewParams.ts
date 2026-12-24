@@ -1248,6 +1248,14 @@ export const weatherCapCloud = defineParam<number>({
   id: 'weather.capCloud', label: 'Cap cloud on high ground (cover, preview)', group: 'Weather', scope: 'world',
   default: 0, min: 0, max: 0.6, step: 0.05,
 })
+/**
+ * Storm cloud (#954): while weather systems travel, how much of such a cap a low, a front or a storm cell carries with it, so
+ * that its passing is seen and it rains under it on low ground too. Read only with weather.capCloud and weather.systemSpeed over 0.
+ */
+export const weatherStormCloud = defineParam<number>({
+  id: 'weather.stormCloud', label: 'Passing storms bring cloud (share of a cap, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 1, step: 0.05,
+})
 
 /**
  * Wet shores (issue 429, src/world/terrain/surfaceLook.ts). 1 darkens and glosses the sand and

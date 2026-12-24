@@ -29,8 +29,8 @@
  *              `weather.orographic`, `weather.windTerrain`, `weather.systemSpeed`, or the wind's direction
  *              with either of the last two on; a terrain built again; fog banks laid out again; air coming or
  *              going; cloud scale; with `weather.shared` on, that setting itself, cloud speed, storminess,
- *              wind direction, and a step of the clock (JUMP_CELLS); and with systems travelling, a clock
- *              that left them seconds behind. Drop or cross-fade a history on this and nothing else.
+ *              wind direction, and a step of the clock (JUMP_CELLS); and with systems travelling, `weather.stormCloud`
+ *              and a clock that left them seconds behind. Drop or cross-fade a history on this and nothing else.
  *   revision   the cloud map's bytes changed: any of the map changes above, fog feeding cloud, and the same map
  *              at another size. Upload or work out again what was made from them. NEVER clear a history on it.
  *              While systems travel the sky is not in those bytes: its texture is drawn on the graphics card and
@@ -45,6 +45,7 @@
  *
  * SYSTEMS TRAVEL with `weather.systemSpeed` over 0 (movingWeather.ts): lows, highs, fronts and storm cells go
  * downwind as a closed form of the clock, and cap cloud, windward banks and rain shadows stay on their land.
+ * With `weather.stormCloud` they have lift of their own, and so cloud and rain like a cap's, wherever they are.
  *
  * WHERE IT RAINS. Out of the map's heavy, heaped, moist cloud, as far as the planet's own cover lets any fall: on a
  * fair planet, next to nothing. With `weather.capCloud` over 0 the land's lift counts as such cloud too, and what

@@ -23,7 +23,7 @@
  */
 import { SLICE_ROWS, type Tally, workFor } from './steps'
 import type { WeatherFeeder, WeatherLayers } from './weatherMap'
-import { type Carry, type ColumnTable, type WeatherFields, carriedTo, columnSteps, mixCell } from './weatherMix'
+import { type Carry, type ColumnTable, type WeatherFields, carriedTo, columnSteps, landLift, mixCell } from './weatherMix'
 import type { WeatherMapData, WeatherSample } from './weatherSample'
 import { type RainRule, mapRain } from './weatherState'
 
@@ -55,6 +55,8 @@ export interface WeatherTrack {
   wetting: number; drying: number
   /** What the rain answers to where that is the cover over the place (weather.capCloud). Null, and the planet's say is put in by whoever reads the soak. */
   rule: RainRule | null
+  /** How much of a cap the systems carry with them (weather.stormCloud), 0 to 1. */
+  storm: number
 }
 
 interface Key { data: Uint8Array; mist: Float32Array | null }
@@ -116,19 +118,27 @@ export function* movingSteps(layers: WeatherLayers, own: WeatherFields, track: W
   const span = KEY_METRES / track.speed, soakSpan = span * SOAK_KEYS
   const back = Math.min(SOAK_MOST, Math.max(2, Math.ceil(LOOK_BACK * track.drying / soakSpan)))
   const wets = 1 - Math.exp(-soakSpan / track.wetting), dries = 1 - Math.exp(-soakSpan / track.drying)
-  const fields = feeder ? yield* fedSteps(own, size, feeder) : own, columns = yield* columnSteps(fields)
+  const fields: WeatherFields = { ...(feeder ? yield* fedSteps(own, size, feeder) : own), storm: track.storm }, columns = yield* columnSteps(fields)
   const carry = { x: 0, z: 0 }, there = { x: 0, z: 0 }, one = new Uint8Array(4)
   const carryTo = (metres: number, out: Carry) => carriedTo(metres, track.heading, size, n, out)
 
+  /** The lift of the key being made, while the mist is made with the land's alone. */
+  const lifts = feeder && track.storm > 0 ? new Uint8Array(n * n) : null
   /** The mist of one key, and the sky it was made of, into the arrays of a `spare` one nobody reads any more. */
   function* keySteps(key: number, spare?: Key): Generator<void, Key> {
     const data = spare?.data ?? new Uint8Array(n * n * 4), at = carryTo(key * KEY_METRES, { x: 0, z: 0 })
     for (let z = 0, o = 0; z < n; z++) {
-      for (let x = 0; x < n; x++, o += 4) mixCell(fields, x, z, at, data, o, false)
+      for (let x = 0; x < n; x++, o += 4) {
+        mixCell(fields, x, z, at, data, o, false)
+        // Cloud against a flank drags mist up it. A storm over flat land has no flank, and would lie in fog wherever it went.
+        if (lifts) { lifts[o >> 2] = data[o + 3]; data[o + 3] = landLift(fields, o) }
+      }
       if (z % SLICE_ROWS === SLICE_ROWS - 1) yield
     }
     // The mist reads the weather before the fog has its share in it, and puts that in after.
-    return { data, mist: feeder ? yield* feeder.map({ data, cells: n, size }) : null }
+    const mist = feeder ? yield* feeder.map({ data, cells: n, size }) : null
+    if (lifts) for (let c = 0; c < lifts.length; c++) data[c * 4 + 3] = lifts[c]
+    return { data, mist }
   }
 
   // The ground's memory of rain.

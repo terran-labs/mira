@@ -51,10 +51,15 @@ const moistureUnder = <T>(m: Arithmetic<T>, l: LandHere<T>, tower: T): T => m.mi
     m.add(m.add(times(m, l.moisture, 0.45), times(m, tower, 0.45)), m.add(times(m, l.up, 0.42), times(m, l.windward, 0.40))),
     m.max(m.of(0.12), m.sub(m.of(1), times(m, l.shadow, 0.72)))),
   times(m, l.feed, FEED_MOISTURE)))
-const liftOf = <T>(m: Arithmetic<T>, l: LandHere<T>): T => m.min(m.of(1), m.add(l.up, times(m, l.windward, 0.55)))
+/** The land's lift, and `storm` of a whole one more. */
+const liftOf = <T>(m: Arithmetic<T>, l: LandHere<T>, storm: T): T => m.min(m.of(1), m.add(m.add(l.up, times(m, l.windward, 0.55)), storm))
 
-/** The weather of a place, into `out`. `plume` is how strong the world's plume is, 0 with none. */
-export function mixWeather<T>(m: Arithmetic<T>, l: LandHere<T>, s: SystemsHere<T>, plume: T, out = {} as Texel<T>): Texel<T> {
+/**
+ * The weather of a place, into `out`. `plume` is how strong the world's plume is, 0 with none. `storm` is how much lift the
+ * middle of a system has of its own, as if it carried high ground along (weather.stormCloud): everything that makes
+ * cloud, shadow or rain of the land's lift makes it of that too. A plume has none, for it stays where it is.
+ */
+export function mixWeather<T>(m: Arithmetic<T>, l: LandHere<T>, s: SystemsHere<T>, plume: T, storm: T, out = {} as Texel<T>): Texel<T> {
   const one = m.of(1), cover = m.max(s.cover, l.plumeCover), tower = m.max(s.tower, l.plumeTower)
   const inSystem = m.mul(cover, plus(m, times(m, l.field, 0.6), 0.7)), open = m.sub(one, s.clear)
   // Lee valleys dry out, but not under a plume.
@@ -67,7 +72,7 @@ export function mixWeather<T>(m: Arithmetic<T>, l: LandHere<T>, s: SystemsHere<T
   out.coverage = m.min(one, m.add(m.mul(laid, m.max(open, times(m, l.up, 0.4))), times(m, l.feed, FEED_COVER)))
   out.kind = kindUnder(m, l, cover, tower)
   out.moisture = moistureUnder(m, l, tower)
-  out.lift = liftOf(m, l)
+  out.lift = liftOf(m, l, m.mul(m.mul(storm, s.cover), m.sub(one, times(m, s.clear, 0.6))))
   return out
 }
 
@@ -135,6 +140,8 @@ export interface WeatherFields {
   plume: Uint8Array
   /** How strong the plume is, 0 with none. */
   strength: number
+  /** How much lift the systems have of their own, 0 with none (mixWeather). */
+  storm: number
   /** The systems where the seed put them, without the plume. */
   systems: SynopticSystems
 }
@@ -168,9 +175,12 @@ function landOf(f: WeatherFields, o: number, fed: boolean): LandHere<number> {
 export function mixCell(f: WeatherFields, ix: number, iz: number, carry: Carry, out: Uint8Array, o: number, fed = true): void {
   const n = f.cells
   sampleSystems(f.systems, (ix + 0.5) / n, (iz + 0.5) / n, _systems, carry.x, carry.z)
-  const t = mixWeather(NUMBERS, landOf(f, (iz * n + ix) * 4, fed), _systems, f.strength, _texel)
+  const t = mixWeather(NUMBERS, landOf(f, (iz * n + ix) * 4, fed), _systems, f.strength, f.storm, _texel)
   out[o] = Math.round(255 * t.coverage); out[o + 1] = Math.round(255 * t.kind); out[o + 2] = Math.round(255 * t.moisture); out[o + 3] = Math.round(255 * t.lift)
 }
+
+/** The lift of the cell at `o` that is the land's alone, a byte. */
+export const landLift = (f: WeatherFields, o: number): number => Math.round(255 * liftOf(NUMBERS, landOf(f, o, false), 0))
 
 /**
  * Which columns of cloud a sky can hold, for whoever has to bound them (cloudStrata.ts): the least and most
@@ -188,27 +198,27 @@ const TABLE_SLICE = 256, TOWER_PARTS = 8
  * under their cover. So for each part of the way from no towers to the tallest anywhere, the least and most kind
  * go in with the most moisture, where a base is lowest, and the most kind with the least as well: a top is
  * highest somewhere between those two. What a top can gain between the marks is far inside EXTREME_MARGIN
- * (cloudColumns.ts).
+ * (cloudColumns.ts). The lift goes in from the land's alone to that with the middle of a storm over it.
  */
 export function* columnSteps(f: WeatherFields): Generator<void, ColumnTable> {
   const least = new Uint8Array(65536).fill(255), most = new Uint8Array(65536)
   // The thickest and the tallest a system gets (systemsAt): a low's core and a storm cell are both in full, a front is not.
   const { lows, cells, fronts } = f.systems, heaps = lows.length + cells.length > 0
   const cover = heaps || fronts.length > 0 ? 1 : 0, tower = heaps ? 1 : fronts.length > 0 ? 0.7 : 0
-  const mark = (kind: number, moisture: number, lift: number) => {
+  const mark = (kind: number, moisture: number, low: number, high: number) => {
     const pair = kind << 8 | moisture
-    if (lift < least[pair]) least[pair] = lift
-    if (lift > most[pair]) most[pair] = lift
+    if (low < least[pair]) least[pair] = low
+    if (high > most[pair]) most[pair] = high
   }
   const floor = (v: number) => Math.floor(255 * v), ceil = (v: number) => Math.min(255, Math.ceil(255 * v))
   for (let o = 0; o < f.landA.length; o += 4) {
-    const l = landOf(f, o, true), lift = Math.round(255 * liftOf(NUMBERS, l))
+    const l = landOf(f, o, true), low = Math.round(255 * liftOf(NUMBERS, l, 0)), high = Math.round(255 * liftOf(NUMBERS, l, f.storm * cover))
     const deepest = Math.max(l.plumeCover, cover), tallest = Math.max(l.plumeTower, tower)
     let sheet = floor(kindUnder(NUMBERS, l, deepest, l.plumeTower)), dry = floor(moistureUnder(NUMBERS, l, l.plumeTower))
     for (let i = 1; i <= TOWER_PARTS; i++) {
       const t = l.plumeTower + (tallest - l.plumeTower) * i / TOWER_PARTS
       const heaped = ceil(kindUnder(NUMBERS, l, l.plumeCover, t)), moisture = moistureUnder(NUMBERS, l, t), wet = ceil(moisture)
-      mark(sheet, wet, lift); mark(heaped, wet, lift); mark(heaped, dry, lift)
+      mark(sheet, wet, low, high); mark(heaped, wet, low, high); mark(heaped, dry, low, high)
       sheet = floor(kindUnder(NUMBERS, l, deepest, t)); dry = floor(moisture)
     }
     if ((o >> 2) % TABLE_SLICE === TABLE_SLICE - 1) yield

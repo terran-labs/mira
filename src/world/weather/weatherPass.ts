@@ -77,7 +77,7 @@ export function createWeatherPass(cells: number): WeatherPass {
   let target = output(cells), weather: Pick<MovingWeather, 'fields' | 'carry'> | null = null
   let drawnX = NaN, drawnZ = NaN, discovered = false, disposed = false
   const maps = LAND.map(name => { const node: N = texture(input(new Uint8Array(4), 1, `Weather ${name}`)); return node })
-  const carry = new Vector2(), carryU: N = uniform(carry), plumeU: N = uniform(0), systems = slotUniforms()
+  const carry = new Vector2(), carryU: N = uniform(carry), plumeU: N = uniform(0), stormU: N = uniform(0), systems = slotUniforms()
 
   const material = new NodeMaterial()
   material.name = 'Weather map, travelling'
@@ -92,7 +92,7 @@ export function createWeatherPass(cells: number): WeatherPass {
       between: a.x, field: a.y, up: a.z, windward: a.w,
       shadow: b.x, kind: b.y, moisture: b.z, feed: b.w,
       plumeCover: plume.x, plumeTower: plume.y,
-    }, systemsAt<N>(NODES, systems.nodes, there.x, there.y), plumeU)
+    }, systemsAt<N>(NODES, systems.nodes, there.x, there.y), plumeU, stormU)
     return vec4(t.coverage, t.kind, t.moisture, t.lift)
   })()
   const quad = new QuadMesh(material)
@@ -121,7 +121,7 @@ export function createWeatherPass(cells: number): WeatherPass {
       weather = next
       // Drawn again at the next draw, whatever the carry.
       drawnX = drawnZ = NaN
-      plumeU.value = fields.strength
+      plumeU.value = fields.strength; stormU.value = fields.storm
       systems.set(slotsOf(fields.systems))
       if (target.width !== n) { deferTextureDispose(target); target = output(n) }
       maps.forEach((node, i) => {
