@@ -42,7 +42,7 @@ import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtI
 import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { HeightSampler } from './sampler'
-import { KIND_VOLCANIC, isLandlocked, worldSeaKind } from './settings'
+import { KIND_VOLCANIC, hasMarsOceans, isLandlocked, worldSeaKind } from './settings'
 import { seabedDome } from '../water/dryPocket'
 import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
 import { isSpringOutlet } from './caves/cavernShape'
@@ -1305,7 +1305,9 @@ export class Volcanics implements System {
       const falls = fallsFromRivers(drawn).filter(fall => fall.y < iceLine)
       if (level >= 3) falls.push(...cascadeSpraySources(drawn, iceLine))
       this.hasFalls = falls.length > 0
-      this.mist.set(falls, data.size, level, worldGravity.value)
+      // Where nobody can pour a river (pathBrushes.ts) there is no mist to be ready for.
+      if (falls.length || !(data.settings.dry > 0 || hasMarsOceans(data.settings))) this.mist.set(falls, data.size, level, worldGravity.value)
+      else this.mist.clear()
       if (defer && (pendingStills.length > 0 || pendingRivers.length > 0)) {
         this.pendingInland = {
           revision: this.warmRevision,

@@ -12,7 +12,7 @@ describe('WaterfallMist', () => {
     expect(waterfallMist.value).toBe(0.65)
   })
 
-  it('keeps the submitted plume for unchanged falls and removes it when the last fall disappears', () => {
+  it('keeps the submitted plume for unchanged falls and shows nothing once the last fall disappears', () => {
     const group = new Group(), mist = new WaterfallMist(group)
     const fall = { x: 4, y: 0, z: 1, height: 12 }
     mist.set([fall], 2048)
@@ -23,7 +23,27 @@ describe('WaterfallMist', () => {
     expect(group.children[0]).toBe(plume)
     expect(plume.material).toBe(material)
     mist.set([], 2048)
+    mist.update(0.1, 4, 1)
+    expect(group.children.filter(child => child.visible)).toHaveLength(0)
+    mist.clear()
     expect(group.children).toHaveLength(0)
+  })
+
+  // Found building the first river of a world (#542): its waterfall built a shader in view.
+  it('a world without falls has the mist of its first one ready, and never shows it', () => {
+    const group = new Group(), mist = new WaterfallMist(group)
+    mist.set([], 2048)
+    let drawn = 0
+    mist.drawCovered(mesh => { drawn++; expect(mesh.visible).toBe(true) })
+    expect(drawn).toBe(1)
+    mist.update(0.1, 0, 0)
+    expect(mist.coveredMesh!.visible).toBe(false)
+    const attributes = Object.keys(mist.coveredMesh!.geometry.attributes)
+    mist.set([{ x: 4, y: 0, z: 1, height: 12 }], 2048)
+    mist.update(0.1, 0, 0)
+    expect(mist.coveredMesh!.visible).toBe(true)
+    // The same inputs, so the same shader serves both.
+    expect(Object.keys(mist.coveredMesh!.geometry.attributes)).toEqual(attributes)
   })
 
   it('preserves mistOrigin plunge coordinates, spreads mistOffset laterally, and bends with planet curvature', () => {

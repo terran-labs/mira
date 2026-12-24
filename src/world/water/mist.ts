@@ -141,6 +141,8 @@ function createMistLighting(): { sunDir: N; sunRad: N; skyRad: N; groundRad: N }
 export class WaterfallMist {
   private mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial> | null = null
   private falls: readonly Fall[] = []
+  /** No falls yet: the mesh is only there for the covered entry to build its shaders with. */
+  private idle = false
   private level = -1
   private gravity = 0
   private readonly clock = uniform(0)
@@ -169,11 +171,15 @@ export class WaterfallMist {
     }
   }
 
-  /** Replace the falls. `tileSize` is the world's wrap width. */
+  /**
+   * Replace the falls. `tileSize` is the world's wrap width. A world without any keeps one hidden
+   * puff: a river a player pours in build mode (#542) can fall at any moment, and the mist must not
+   * build its shaders while they watch.
+   */
   set(falls: readonly Fall[], tileSize: number, level = 3, gravity = 9.81): void {
     this.tile.value = tileSize
     this.invTile.value = tileSize > 0 ? 1 / tileSize : 0
-    if (this.level === level && this.gravity === gravity && falls.length === this.falls.length && falls.every((fall, i) => {
+    if (this.mesh && this.level === level && this.gravity === gravity && falls.length === this.falls.length && falls.every((fall, i) => {
       const old = this.falls[i]
       return fall.x === old.x
         && fall.y === old.y
@@ -203,8 +209,9 @@ export class WaterfallMist {
       const drops = Math.min(share - puffs - veil, [0, 0, 0, 28, 54, 84][tier])
       return { puffs, veil, count: puffs + veil + drops }
     })
-    const totalCount = batches.reduce((sum, b) => sum + b.count, 0)
-    if (!totalCount) return
+    const planned = batches.reduce((sum, b) => sum + b.count, 0)
+    this.idle = !planned
+    const totalCount = planned || 1
     const motion = detailed ? new Float32Array(totalCount * 3) : null
     const origins = new Float32Array(totalCount * 3)
     const offsets = new Float32Array(totalCount * 3)
@@ -486,7 +493,7 @@ export class WaterfallMist {
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 2
     this.mesh.name = 'waterfall-mist'
-    this.mesh.visible = waterfallMist.value > 0
+    this.mesh.visible = !this.idle && waterfallMist.value > 0
     registerAcrossWater(this.mesh, 'above')
     this.parent.add(this.mesh)
   }
@@ -497,7 +504,7 @@ export class WaterfallMist {
     if (Number.isFinite(dt) && dt > 0) this.clock.value += dt
     if (!this.mesh || !Number.isFinite(cameraX + cameraY + cameraZ)) return
     const str = waterfallMist.value
-    let show = str > 0
+    let show = str > 0 && !this.idle
     if (show && this.falls.length > 0 && this.tile.value > 0) {
       const tile = this.tile.value
       const halfTile = tile * 0.5
