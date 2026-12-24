@@ -2,6 +2,14 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Wednesday 23 December: a private room never resets its world under a connected person (`#965`)
+
+**Decided** by the owner, on the question "Should a room ever reset its world while a person is still connected to it, paused or in another tab?": "Never in private rooms"
+
+**Why.** A player alone in a private world who paused with Escape, or left the tab in the background, for five minutes came back to the default world with their vehicle on its arrival pad. That breaks the standing rule that only entering a different world starts at a spawn pad.
+
+**What it changes.** In a private room (anything that is not a planet's public room) the idle reset does not run while any person is connected, paused and background tabs included. The idle limit counts from when the last of them disconnects, so the reset that clears a stale world for the next visitor still happens once the room is empty. A held place is not a connection. Public rooms keep the idle reset they had. Not asked and unchanged: an active solo player whose connection drops for more than 15 seconds still loses the room's world. Held by "Room idle reset" in `tests/net/room.test.ts`.
+
 ## Sunday 20 December (14:40 PST): never hold back beta deploys for active players (`#761`)
 
 **Decided** by the owner as a standing order: "NEVER hold back a beta because a player is in it."
