@@ -5,8 +5,9 @@
  */
 import * as THREE from 'three/webgpu'
 import { tropicWhaleLength } from '../../../../../shared/faunaParams'
-import { color, mix, randomStream, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
+import { color, joint, mix, randomStream, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
 import { strokePhase, swimArm, swimBody, swimSpine, swimWave, type Fin } from '../swimBody'
+import { blinkWeight, contour, eye, latitude, skin } from './tropicWhaleSkin'
 import { whaleFace } from './tropicWhaleFace'
 
 const ADULT = 28, CROWN = 9.83
@@ -14,66 +15,7 @@ const ADULT = 28, CROWN = 9.83
 // aligned so the eye and jaw travel with the cheek, even at full rise.
 const NECK = [0, .15, .215, .24, .23, .165]
 const slate = color(0x233e56), blue = color(0x52798a), ivory = color(0xf4e3c5)
-const lip = color(0x24212b), pearl = color(0xb8c9c7)
-const { PI, abs, cos, exp } = Math
-const { lerp } = THREE.MathUtils
-
-function mouth(x: number) {
-  return -.76 + .115 * (1 - smooth(x, 9.3, 14)) + .101 * (1 - smooth(x, 9.26, 9.99))
-}
-
-// Keep a pair of samples close to either side of the lip. Their spacing is
-// in metres over the cheek and shrinks with the last few rings at the nose.
-function latitude(angle: number, around: number, x: number, y: number, height: number) {
-  if (x < 8.3 || around < 20) return angle
-  const sign = angle > PI ? -1 : 1
-  const step = 2 * PI / around
-  const theta = sign > 0 ? angle : 2 * PI - angle
-  const centre = Math.round(.285 * around)
-  const delta = Math.round(theta / step) - centre
-  const jaw = Math.acos(THREE.MathUtils.clamp((mouth(x) - y) / height, -.8, .8))
-  const span = delta < 0 ? jaw : PI - jaw
-  const count = delta < 0 ? centre : around / 2 - centre
-  const edge = Math.min(.053 / height, span / count)
-  const distance = delta === 0 ? 0 : lerp(edge, span, (abs(delta) - 1) / (count - 1))
-  return sign * lerp(theta, jaw + Math.sign(delta) * distance, smooth(x, 8.3, 9.23))
-}
-
-// Fluted throat. The folds spread as the throat broadens, turn gently
-// outwards over the chest and disappear before the leading edge of each hand.
-function pleat(x: number, top: number) {
-  if (top > -.54 || x < 1 || x > 13.65) return 0
-  const fade = smooth(x, 1, 6.8) * (1 - smooth(x, 12.4, 13.65)) * smooth(-top, .54, .88)
-  const angle = Math.acos(-top)
-  return fade * (.5 + .5 * cos(angle * (21 + 2.4 * smooth(x, 4, 11)))) ** 2
-}
-
-function contour(p: THREE.Vector3, top: number, side: number, level: number) {
-  // A rounded dorsal knuckle, continuous with the low ridge behind it.
-  const ridge = (p.x + 6.24) / 1.04
-  if (top > 0) p.y += .51 * top ** 17 * exp(-ridge * ridge)
-  const fold = .041 * pleat(p.x, top)
-  p.y -= top * fold
-  p.z -= side * fold
-  if (level !== 0) return
-  const crease = smooth(p.x, 9.14, 9.54) * (1 - smooth(abs(p.y - mouth(p.x)), 0, .071))
-  p.z *= 1 - .012 * crease
-}
-
-function skin(seed: number): Paint {
-  const scar = 2.8 + 2.7 * seed
-  return (p, top, side) => {
-    const chine = mix(blue, slate, smooth(top, -.27, .84))
-    const throat = smooth(p.x, 5, 12)
-    const coat = mix(ivory, chine, smooth(top, -.69 + .27 * throat, -.34 + .25 * throat))
-    coat.multiplyScalar(1 - .13 * pleat(p.x, top))
-    const seam = abs(p.y - mouth(p.x))
-    const smile = smooth(p.x, 9.16, 9.51) * (1 - smooth(seam, .008, .058))
-    const trace = abs(p.x - scar - top * 1.4 + .14 * cos(top * 5))
-    if (side > 0) coat.lerp(pearl, .42 * (1 - smooth(trace, 0, .29)) * smooth(top, .13, .35) * (1 - smooth(top, .52, .78)))
-    return coat.lerp(lip, .94 * smile)
-  }
-}
+const { PI, cos } = Math
 
 const blade: Paint = (_, top) => mix(ivory, slate, smooth(top, -.84, .07))
 
@@ -103,6 +45,19 @@ function sections(brow: number): Parameters<typeof swimBody>[2] {
     [13.42, -.634, .98, 1.19], [13.73, -.683, .764, .836], [13.94, -.748, .394, .401],
     [14, -.76, .047, .077],
   ]
+  // More sections at the canthi and mouth corner, without adding rows
+  // to the rest of the animal or changing the openings of its fins.
+  const cheek = rows.findIndex(row => row[0] === CROWN)
+  function insert(at: number, samples: number[]) {
+    const [x, y, h, w] = rows[at - 1], [end, v, a, b] = rows[at]
+    const extra: typeof rows = samples.map(u => {
+      const t = (u - x) / (end - x)
+      return [u, y + (v - y) * t, h + (a - h) * t, w + (b - w) * t]
+    })
+    rows.splice(at, 0, ...extra)
+  }
+  insert(cheek + 1, [9.889, 9.98, 10.16])
+  insert(cheek, [9.13, 9.257, 9.335, 9.406, 9.465, 9.525, 9.583, 9.64, 9.698, 9.755, 9.798])
   // Vary the arch of the forehead without lifting the jaw with it.
   for (const row of rows) {
     const lift = brow * smooth(row[0], 7.34, 10.2) * (1 - smooth(row[0], 10.58, 13.38))
@@ -130,7 +85,7 @@ export function buildTropicWhale(ctx: Coat, seed = 1089) {
     return {
       from: 17, to: 21, angle: s * 1.94, spread: .252, arm, tip, paint: blade,
       sections: [
-        [5.67, -1.012, s * 2.9, 1.68, .746], [5.54, -1.214, s * 3.37, 1.52, .553],
+        [5.67, -1.012, s * 2.9, 1.68, .674], [5.54, -1.265, s * 3.532, 1.52, .476],
         [5.13, -1.585, s * 3.98, 1.419, .429], [4.48, -2.065, s * 4.72, 1.492, .381],
         [3.55, -2.606, s * 5.54, 1.56, .319], [2.4, -3.106, s * 6.31, 1.36, .244],
         [1.65, -3.403, s * 6.77, 1.14, .191], [.91, -3.786, s * 7.19, 1.195, .207],
@@ -155,13 +110,14 @@ export function buildTropicWhale(ctx: Coat, seed = 1089) {
   }
   // The coat's UV channels stay free for future markings.
   const profile = sections(brow)
+  const blink = joint(body.spine[0], 'Lids', eye.x - body.stations[0], eye.y)
   swimBody(ctx, body, profile, skin(random()), [...hands.map(pectoral), ...flukes.map(fluke)], {
-    latitude, contour,
-    detail: [ctx.mobile ? [44, 2, 16] : [60, 3, 20], [28, 1, 9], [12, 1, 5]],
+    latitude, contour, flex: { bone: blink, weight: blinkWeight },
+    detail: [ctx.mobile ? [52, 2, 16] : [60, 3, 20], [28, 1, 9], [12, 1, 5]],
   })
 
   const forehead = profile.find(row => row[0] === CROWN)!
-  const look = whaleFace(ctx, root, body.spine[0], body.stations[0], forehead, offset)
+  const look = whaleFace(ctx, root, body.spine[0], body.stations[0], forehead, offset, blink)
 
   return {
     root, length,
