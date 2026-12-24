@@ -479,6 +479,12 @@ function buggyAmongGoats() {
       // Too far off for the kid to come and look at.
       camera.position.set(seat.x, ground(seat.x, seat.z) + 12, seat.z + 30)
     },
+    /** The same, but to a time this goat is about to set off. */
+    leaving(m: number, skip: number) {
+      clock += skip
+      for (let left = -1; left < 3 || left > 3.6; clock += .5) left = creatureStanding(plan, 0, m, clock + .5, seat)
+      camera.position.set(seat.x, ground(seat.x, seat.z) + 12, seat.z + 30)
+    },
   }
 }
 
@@ -507,23 +513,23 @@ it('all make way for a Buggy creeping through the band, and never move it', () =
   } finally { fauna.dispose() }
 }, 60_000)
 
-it('still make way once the room has put its clock back', () => {
-  const { fauna, buggy, seat, names, goat, drive, settle } = buggyAmongGoats()
-  // On their own feet, as above.
-  faunaShield.value = 0
+it('still wait for a vehicle to pass before setting off, once the room has put its clock back', () => {
+  const { fauna, buggy, seat, names, goat, drive, settle, leaving } = buggyAmongGoats()
   try {
-    // They look out for a vehicle now, and then it is a good while earlier.
-    settle(0, 2000)
-    for (let i = 0; i < 40; i++) drive(seat.x + 14, seat.z, 0, 0)
     for (const [m, name] of names.entries()) {
-      settle(m, -400)
+      // They look out for a vehicle now, and then it is a good while earlier.
+      settle(m, 2000)
+      for (let i = 0; i < 40; i++) drive(seat.x + 14, seat.z, 0, 0)
+      leaving(m, -400)
       const { x, z } = seat
-      let nearest = Infinity
-      for (let gone = 0; gone < 19; gone += .075) {
-        drive(x - 16 + gone, z, 1.5, 0)
-        nearest = Math.min(nearest, Math.hypot(goat(name).position.x - buggy.x, goat(name).position.z - buggy.z))
+      let strayed = 0
+      // Past its side, far enough off that it need not make room, as its round would have it leave.
+      for (let gone = 0; gone < 14; gone += .075) {
+        drive(x - 7 + gone, z + 4, 1.5, 0)
+        strayed = Math.max(strayed, Math.hypot(goat(name).position.x - x, goat(name).position.z - z))
       }
-      expect(nearest, `${name} is out of the way`).toBeGreaterThan(1.5)
+      expect(Math.hypot(buggy.x - x, buggy.z - z), 'still near').toBeLessThan(NEAR)
+      expect(strayed, `${name}, metres it went with the Buggy beside it`).toBeLessThan(.3)
     }
   } finally { fauna.dispose() }
 }, 60_000)
