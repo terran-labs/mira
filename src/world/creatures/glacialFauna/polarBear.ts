@@ -470,7 +470,7 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
   const at = V(), normal = V(), ahead = V(), pole = V(), target = V(), toe = V()
   const groundTurn = new THREE.Quaternion(), lean = new THREE.Quaternion()
   const bladeTravel = legs.map(() => 0)
-  let dip = 0, reachX = 0, reachZ = 0, inspect = 0
+  let wriggle = 0, dip = 0, reachX = 0, reachZ = 0, inspect = 0
   const belly = (cub ? .674 - .402 * b.girth : .822 - .428 * b.girth)
 
   function posture(pose: CreaturePose, member: CreatureMember, look: BearLook, t = 0, ground: CreatureGround = flat, hole?: Hole) {
@@ -511,6 +511,7 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
     const lying = w.rest + w.fish + w.slide
     const bounce = (cub ? .1 : .031) * play * Math.max(0, Math.sin(t * 3.4 + quirk)) ** 4
     const breath = near ? Math.sin(t * (cub ? 2.22 : 1.36) + .42 * Math.sin(t * .54) + quirk) : 0
+    wriggle = 2.7 * t + quirk
     const roll = Math.PI * w.roll
     const settle = smooth(w.roll, 0, .36)
     const step = far ? 0 : pace * Math.sin(cycle - .4)
@@ -522,12 +523,14 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
     const yaw = follow('head', .1)
 
     // Lower the body, not its root. The shadow and feet stay in the terrain frame.
-    trunk.position.y = hipHeight - belly * lying - (cub ? .374 : .452) * w.sit
-      - settle * (hipHeight - (cub ? .335 : .39) * b.girth)
-    trunk.rotation.x += roll
+    const seated = hipHeight - belly * lying - (cub ? .374 : .452) * w.sit
+    const tuck = 1 - smooth(w.roll, .3, .5)
+    const support = ((cub ? .306 : .348) + (.019 + .1 * tuck) * Math.sin(roll)) * b.girth
+    trunk.position.y = THREE.MathUtils.lerp(seated, support, settle)
+    if (roll) trunk.rotateX(roll)
     pelvis.position.copy(seat)
     pelvis.position.z += -.034 * step - .055 * inspect - .061 * w.fish * dip
-    pelvis.rotation.set(.04 * step, -.04 * step, .43 * w.sit - .04 * sniff)
+    pelvis.rotation.set(.04 * step - .105 * Math.sin(roll), -.04 * step, .43 * w.sit - .04 * sniff)
     loin.rotation.set(-.039 * step + .08 * settle * Math.sin(t * 2.1), .045 * step,
       .085 * w.sit - .083 * sniff + .011 * pace * Math.sin(2 * cycle))
     chest.position.copy(breast)
@@ -599,7 +602,10 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
       }
       pole.set(fore ? -1 : 1, 0, 0)
       if (weight) {
-        const phase = smooth(weight, .03 + .085 * (i % 2), .85 + .085 * (i % 2))
+        // Unload the high paws first. By the time the shoulder lands they
+        // must travel with it or the standing targets pull them through the ribs.
+        const carry = smooth(w.roll, side > 0 ? .065 : .025, side > 0 ? .33 : .285)
+        const phase = Math.max(carry, smooth(weight, .03 + .085 * (i % 2), .85 + .085 * (i % 2)))
         const probe = i === 0 ? dip * w.fish : 0
         const reach = cub ? .43 : .52
         // Step the heels out before folding. With heels tucked under its hips the
@@ -620,9 +626,14 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
         }
         if (w.roll) {
           placeOf(limb.upper, root, point)
-          const rise = smooth(w.roll, 0, .29)
-          target.lerp(point.add(ahead.set(fore ? .07 : .25, -.55, side * .15).applyQuaternion(trunk.quaternion)), rise)
-          groundTurn.slerp(trunk.quaternion, rise)
+          const onSide = Math.sin(Math.PI * w.roll)
+          const stretch = (cub ? .62 : .754) + .046 * Math.sin(wriggle + i * 2.1) * w.roll
+          ahead.set(fore ? .13 : .19, -stretch, side * (.112 - .081 * onSide)).applyQuaternion(trunk.quaternion)
+          point.add(ahead)
+          point.y = Math.max(point.y, height(point.x, point.z) + .155 * onSide)
+          target.lerp(point, smooth(w.roll, 0, .18))
+          groundTurn.slerp(trunk.quaternion, smooth(w.roll, 0, .2))
+          groundTurn.multiply(lean.setFromAxisAngle(ahead.set(0, 0, 1), .28 * w.roll))
           pole.applyQuaternion(trunk.quaternion)
         }
         at.lerp(target, phase)
