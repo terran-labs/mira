@@ -106,6 +106,7 @@ export class ReyFootGait {
   pivotTurn = 0
   private pivotFoot?: ReyGaitFoot
   private pivotProgress = 0
+  private readonly landing = contact()
   private readonly startFacing = new Vector3()
   private readonly startNormal = new Vector3()
 
@@ -259,15 +260,26 @@ export class ReyFootGait {
 
     // A fast spin must exchange support before the planted knee twists too far.
     const t = Math.min(1, this.pivotProgress + Math.max(dt / reyPivotTime.value, Math.abs(yaw) / .48))
-    this.pivotProgress = t
-    const hit = this.sample(foot, root, rotation, 0, probe)
+    // Keep the last reachable patch at the edge of a slab. A missed probe
+    // writes a fallback plane, which cannot carry weight. If the patch itself
+    // vanished, return to the takeoff contact instead.
+    const last = this.landing.point
+    if (this.pivotProgress === 0 || this.sample(foot, root, rotation, 0, probe)
+      || this.sampleAt(last.x, last.z, root.y, probe)) {
+      last.copy(this.terrain.point)
+      this.landing.normal.copy(this.terrain.normal)
+    } else {
+      last.copy(foot.takeoff)
+      this.landing.normal.copy(this.startNormal)
+    }
     const u = smooth(t)
+    this.pivotProgress = t
     foot.phase = t
-    foot.sole.point.lerpVectors(foot.takeoff, this.terrain.point, u)
-    foot.sole.normal.lerpVectors(this.startNormal, this.terrain.normal, u).normalize()
+    foot.sole.point.lerpVectors(foot.takeoff, last, u)
+    foot.sole.normal.lerpVectors(this.startNormal, this.landing.normal, u).normalize()
     foot.facing.lerpVectors(this.startFacing, this.forward, u).normalize()
     foot.sole.point.y += reyGaitLift.value * .58 * Math.sin(Math.PI * t)
-    if (t === 1 && hit) {
+    if (t === 1) {
       foot.resetTakeoff()
       foot.planted = true
       this.land(foot)
@@ -284,9 +296,11 @@ export class ReyFootGait {
 
     // The first swing begins at its idle sole and joins the same distance-driven swing as toe-off.
     swing.phase = 0.5
+    // A pivot can already have lifted this boot. Carry its pending contact
+    // even while the new walk phase is inside nominal double support.
+    swing.swung = !swing.planted && swing.swung
     swing.beginSwing(true)
-    // Re-phased here: a flag left from before the re-phase would count a boot that has not swung.
-    swing.swung = false; support.swung = false
+    support.swung = false
     const neutral = this.soleOffset(swing, rotation).add(root)
     swing.takeoffRear = -neutral.sub(swing.sole.point).dot(this.direction)
     swing.takeoffFront = span * 0.5

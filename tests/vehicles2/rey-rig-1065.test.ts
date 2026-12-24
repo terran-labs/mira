@@ -148,6 +148,59 @@ it('takes a nudge through the hips without lifting or rotating a boot', () => {
   ankles.forEach((ankle, i) => expect(ankle.getWorldQuaternion(new T.Quaternion()).angleTo(rest[i])).toBeLessThan(1e-5))
 })
 
+it.each([-1, 1])('inherits the lifted boot when walking out of a pivot in direction %i', sign => {
+  const gait = new ReyFootGait()
+  const root = new T.Vector3(0, REY_REST_HEIGHT, 0), rotation = new T.Quaternion()
+  gait.update(pose.dt, 0, root, rotation, slope, 0, 0)
+  const angle = sign * T.MathUtils.degToRad(reyPivotAngle.value + 1)
+  const swing = sign > 0 ? gait.left : gait.right
+  const support = sign > 0 ? gait.right : gait.left
+  const planted = support.sole.point.clone()
+  for (let i = 1; i <= 10; i++) {
+    rotation.setFromAxisAngle(new T.Vector3(0, 1, 0), angle * i / 10)
+    gait.update(pose.dt, 0, root, rotation, slope, 0, 0)
+  }
+  const lifted = swing.sole.point.clone()
+  expect(lifted.y).toBeGreaterThan(.19 * lifted.x - .12 * lifted.z)
+  const step = new T.Vector3(0, 0, -pose.dt).applyQuaternion(rotation)
+  for (let frame = 0; frame < 90 && !gait.footfalls; frame++) {
+    root.add(step)
+    root.y = REY_REST_HEIGHT + .19 * root.x - .12 * root.z
+    gait.update(pose.dt, 1, root, rotation, slope, 1, 0)
+    if (!frame) {
+      expect(swing.sole.point.distanceTo(lifted)).toBeLessThan(1e-6)
+      expect(swing.swung).toBe(true)
+    }
+    expect(support.planted).toBe(true)
+    expect(support.sole.point.distanceTo(planted)).toBeLessThan(1e-6)
+  }
+  expect(swing.planted).toBe(true)
+  expect(gait.footfalls).toBe(1)
+  expect(gait.footfall.side).toBe(swing.side)
+})
+
+it('returns a pivot boot to the takeoff patch when its landing disappears', () => {
+  const gait = new ReyFootGait()
+  const root = new T.Vector3(0, REY_REST_HEIGHT, 0), rotation = new T.Quaternion()
+  gait.update(pose.dt, 0, root, rotation, slope, 0, 0)
+  const start = gait.left.sole.point.clone(), fixed = gait.right.sole.point.clone()
+  const rim: ReyTerrainProbe = (x, z, y, hit) => z <= start.z && slope(x, z, y, hit)
+  const angle = T.MathUtils.degToRad(reyPivotAngle.value + 1)
+  for (let i = 1; i <= 10; i++) {
+    rotation.setFromAxisAngle(new T.Vector3(0, 1, 0), angle * i / 10)
+    gait.update(pose.dt, 0, root, rotation, slope, 0, 0)
+  }
+  expect(gait.left.planted).toBe(false)
+  for (let i = 0; i < 90; i++) {
+    gait.update(pose.dt, 0, root, rotation, rim, 0, 0)
+    expect(gait.right.sole.point.distanceTo(fixed)).toBeLessThan(1e-6)
+    if (gait.left.planted) break
+  }
+  expect(gait.left.planted).toBe(true)
+  expect(gait.left.sole.point.distanceTo(start)).toBeLessThan(1e-6)
+  expect(gait.footfalls).toBe(1)
+})
+
 it.each([[-1, 30, 6], [1, 60, 1]] as const)(
   'keeps support and records each landing once in a half turn (%i, %i Hz, %i s)', (sign, hz, seconds) => {
     const rig = fixture()
