@@ -1,0 +1,73 @@
+#!/bin/bash
+# direct.sh <nexus-queue.py>: a runner script called by hand is refused and prints the `add` line to use; the
+# same script started by the queue runs; and a cost run treats a live job that took a lane slot beside the
+# queue as a job ahead of it. In a throwaway home folder.
+NEW="$1"; SRC="$(cd "$(dirname "$1")" && pwd)"; H="$(mktemp -d)"; REAL_HOME="$HOME"
+export HOME="$H" PATH="$H/bin:$PATH" NEXUS_LOAD_FOR_TEST=5; unset NEXUS_QUEUE_JOB NEXUS_INNER NEXUS_NESTED
+mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting" "$H/mira-locks/suite" "$H/mira-locks/run" "$H/elsewhere"
+printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/bin/iostat"; chmod +x "$H/bin/iostat"
+git init -q "$H/mira"; git -C "$H/mira" -c user.name=t -c user.email=t@t commit -q --allow-empty -m a; A=$(git -C "$H/mira" rev-parse HEAD)
+
+# Part one: the real scripts, called by hand.
+cp "$SRC"/nexus-*.sh "$SRC"/heavy.py "$SRC"/legacy_env.py "$H/mira-runner/"
+R="$H/mira-runner"
+try() { local name="$1"; shift; "$@" > "$H/$name.out" 2>&1; echo "$?" > "$H/$name.rc"; }
+try suite bash "$R/nexus-suite.sh" "$A"
+try run bash "$R/nexus-run.sh" "$A" check -- 'npm run test:tools'
+try capture bash "$R/nexus-capture.sh" "$A" shots -- 'node tools/x.mjs'
+try cost bash "$R/nexus-cost.sh" "$A" "$A" noise
+try build bash "$R/nexus-build.sh" "$A"
+try heavy env MIRA_HEAVY_ROOT="$H/mira-locks/suite" python3 -I "$R/heavy.py" true
+try status env MIRA_HEAVY_ROOT="$H/mira-locks/suite" python3 -I "$R/heavy.py" status
+try marked env NEXUS_QUEUE_JOB=test MIRA_HEAVY_ROOT="$H/mira-locks/suite" python3 -I "$R/heavy.py" true
+try elsewhere env MIRA_HEAVY_ROOT="$H/elsewhere" python3 -I "$R/heavy.py" true
+for n in suite run capture cost build heavy; do echo "== $n rc=$(cat "$H/$n.rc")"; grep -E 'refused|add' "$H/$n.out" | cut -c1-200; done
+
+# Part two: the queue, with stand-in scripts. A live job waits for a suite slot beside the queue; cost-1 is
+# first in line and must not start until that job is gone.
+for s in suite capture run rest; do printf '#!/bin/bash\necho "mark=${NEXUS_QUEUE_JOB:-none}"; sleep 2; echo "NEXUS CAPTURE DONE x rc=0 wall=2s"\n' > "$R/nexus-$s.sh"; done
+printf '#!/bin/bash\necho "[alone 00:00:00] nothing else of ours is running, load 5.0"; sleep 2; echo "NEXUS COST rc=0 out=/none"\n' > "$R/nexus-cost.sh"
+N=$(date +%s)
+J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"$2\",\"branch\":\"b\",\"issues\":[],\"name\":\"$1\",\"args\":[\"x\",\"y\"],\"added\":$((N - $3 * 60))}" > "$H/mira-queue/waiting/$1.json"; }
+Q() { python3 -I "$NEW" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
+sleep 9 & OUT=$!
+echo "$OUT $N.000 bash by-hand.sh" > "$H/mira-locks/suite/waiting-$OUT"
+echo "999999 $N.000 bash long-gone.sh" > "$H/mira-locks/suite/waiting-999999"
+J cost-1 cost 40; J run-a run 30
+Q work --hours 0.008 --memory 40 | tee "$H/work.log" | cut -c1-170
+wait
+echo "== checks"
+python3 -I - "$H" <<'PY'
+import json, re, sys
+from pathlib import Path
+h = Path(sys.argv[1])
+rc = lambda n: (h / f'{n}.rc').read_text().strip()
+out = lambda n: (h / f'{n}.out').read_text()
+log = (h / 'work.log').read_text()
+events = re.findall(r'\] (\S+) (?:\S+ )?(started|ended|waits for a job)', log)
+at = {}
+for i, e in enumerate(events):
+    at.setdefault(e, i)
+done = {p.stem: json.loads(p.read_text()) for p in (h / 'mira-queue/done').glob('*.json')}
+ran = (h / 'mira-queue/results/run-a.log').read_text() if (h / 'mira-queue/results/run-a.log').exists() else ''
+checks = {
+    'a suite by hand is refused with its add line': rc('suite') == '2' and 'nexus-queue.py add suite ' in out('suite'),
+    'a run by hand is refused with its add line': rc('run') == '2' and re.search(r"add run \w+ check -- npm\\ run\\ test:tools", out('run')) is not None,
+    'a capture by hand is refused with its add line': rc('capture') == '2' and 'nexus-queue.py add capture ' in out('capture'),
+    'a cost run by hand is refused with its add line': rc('cost') == '2' and 'nexus-queue.py add cost ' in out('cost'),
+    'a build by hand is refused and told to go in a run': rc('build') == '2' and 'nexus-queue.py add run ' in out('build'),
+    'heavy.py by hand is refused for a lane slot': rc('heavy') not in ('0', '') and 'nexus-queue.py add' in out('heavy'),
+    'heavy.py status still answers': rc('status') == '0',
+    'heavy.py runs for a job the queue marked': rc('marked') == '0',
+    'heavy.py outside the lane folders is untouched': rc('elsewhere') == '0',
+    'the queue marks what it starts': 'mark=run-a' in ran,
+    'the cost run waited for the job beside the queue': at.get(('cost-1', 'waits for a job')) is not None and 'by-hand.sh' in log,
+    'a dead waiter is not counted': 'long-gone.sh' not in log,
+    'the line moved on while it waited': at.get(('run-a', 'started'), 99) < at.get(('cost-1', 'started'), -1),
+    'the cost run started once that job was gone and measured': done.get('cost-1', {}).get('rc') == 0,
+}
+for name, ok in checks.items():
+    print('ok  ' if ok else 'FAIL', name)
+print('DIRECT TEST', 'PASS' if all(checks.values()) else 'FAIL', f'{sum(checks.values())}/{len(checks)}')
+PY
+export HOME="$REAL_HOME"

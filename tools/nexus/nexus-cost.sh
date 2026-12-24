@@ -6,6 +6,7 @@
 set -u
 [ $# -ge 2 ] || { sed -n 2,6p "$0"; exit 2; }
 R="$HOME/mira-runner"
+. "$R/nexus-lanes.sh"; queue_only cost "$@"
 A="$("$R/nexus-build.sh" "$1" | tail -1)" || exit 1
 B="$("$R/nexus-build.sh" "$2" | tail -1)" || exit 1
 [ -d "$A/dist" ] && [ -d "$B/dist" ] || { echo "no build: $A $B"; exit 1; }

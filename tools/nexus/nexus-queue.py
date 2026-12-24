@@ -40,6 +40,7 @@ from pathlib import Path
 HOME = Path.home()
 ROOT, RUNNER = HOME / 'mira-queue', HOME / 'mira-runner'
 WAITING, RUNNING, DONE, RESULTS = (ROOT / n for n in ('waiting', 'running', 'done', 'results'))
+LOCKS = HOME / 'mira-locks'  # the lane slots heavy.py hands out, one folder a lane
 SCRIPT = {'suite': 'nexus-suite.sh', 'capture': 'nexus-capture.sh', 'film': 'nexus-capture.sh', 'cost': 'nexus-cost.sh', 'rest': 'nexus-rest.sh', 'run': 'nexus-run.sh'}
 # A suite takes 5 cores with the 4 test workers it uses when fewer than 8 are idle; it takes 8 workers only when they are.
 # The most of each kind at once, what one takes at its busiest, and how long one usually runs.
@@ -197,6 +198,26 @@ def load_now():
     if not given:
         return os.getloadavg()[0]
     return float(Path(given).read_text() if os.path.isfile(given) else given)
+
+
+def outside():
+    """Lane slots held or waited for by a live job that no queue job started, as 'lane pid command' lines.
+
+    The scripts refuse a direct call, so this finds one only if somebody set the queue's mark by hand or an older
+    script is still running. A cost run treats each as a job ahead of it: nexus-alone.py would wait for it with the
+    whole queue held, and its measurement would be taken beside it."""
+    ours = {j.get('pid') for j in jobs(RUNNING)}
+    found = []
+    for path in sorted(LOCKS.glob('*/slot-*.owner')) + sorted(LOCKS.glob('*/waiting-*')):
+        try:
+            words = path.read_text().split()
+            pid = int(words[0])
+            if pid in ours or os.getpgid(pid) in ours:
+                continue
+        except (OSError, ValueError, IndexError):
+            continue  # no such process any more, or a file being written
+        found.append(f"{path.parent.name} {pid} {' '.join(words[2:])[:120]}")
+    return found
 
 
 def load_note(job, text):
@@ -386,10 +407,18 @@ def work(hours, memory):
                     # the lanes, and a suite that had started but not yet taken its slot would be shut out until the
                     # measurement ends, which is why nothing of ours may be running when it starts.
                     jid = job['id']
-                    if jid in aside and aside[jid][0] == ended and time.time() < aside[jid][1]:
+                    if isinstance(aside.get(jid), tuple) and aside[jid][0] == ended and time.time() < aside[jid][1]:
                         continue  # it stood aside, and no job of ours has ended since
                     if ahead:
                         continue
+                    beside = outside()
+                    if beside:
+                        if aside.get(jid) != 'outside':
+                            print(f"[queue {time.strftime('%H:%M:%S')}] {jid} waits for a job that did not come through the queue: {'; '.join(beside)}", flush=True)
+                        aside[jid] = 'outside'
+                        continue
+                    if aside.get(jid) == 'outside':
+                        del aside[jid]
                     # A frame cost taken above the core count is not a measurement, so it does not take the box for
                     # one: twelve minutes of a thirty deep line for a line that says UNMEASURED. It is asked here, at
                     # its turn, before the queue is held for it, and again at the moment it would start.
@@ -436,7 +465,7 @@ def work(hours, memory):
                 log = RESULTS / f"{job['id']}.log"
                 with open(log, 'w') as out:
                     child = subprocess.Popen(['bash', str(RUNNER / SCRIPT[kind]), *job['args']], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
-                                             env={**os.environ, 'MIRA_HEAVY_PRIORITY': '1' if rank(job, accept)[0][0] == 0 else '0'})  # first in line for a slot too
+                                             env={**os.environ, 'NEXUS_QUEUE_JOB': job['id'], 'MIRA_HEAVY_PRIORITY': '1' if rank(job, accept)[0][0] == 0 else '0'})  # first in line for a slot too
                 job['pid'] = child.pid
                 put(RUNNING / f"{job['id']}.json", job)
                 live[job['id']] = (job, child, log, time.time())

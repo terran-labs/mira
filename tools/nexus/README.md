@@ -60,6 +60,19 @@ on 32 cores, for a number that could only be reported as unmeasured.
 `quiet off` still works and removes a window left by an older version. `quiet HH:MM HH:MM` is
 refused.
 
+## Every job goes through the queue
+
+Call `nexus-queue.py add`, never a script. `nexus-suite.sh`, `nexus-run.sh`, `nexus-capture.sh`,
+`nexus-cost.sh`, `nexus-build.sh` and `heavy.py` (for a lane slot) refuse a call that the queue did not
+start, exit 2 and print the `add` line to use instead. The queue marks what it starts with
+`NEXUS_QUEUE_JOB`, and a script called inside a queued job (a build inside a capture, say) inherits the
+mark and runs. A build on its own goes in as `add run <commit> <name> -- '~/mira-runner/nexus-build.sh <commit>'`.
+
+Why: on 24 December 2026 a job started by hand held a lane slot the queue had not counted. A frame cost
+run waited ten minutes for it with the whole line held behind, then measured at load 68 and was thrown
+away. A cost run also looks at the lane slots before it takes its turn and treats any live job there
+that the queue did not start as a job ahead of it; the line moves on meanwhile.
+
 ## Changing the runner
 
 Change it here, in `tools/nexus/`, never on Nexus alone. The tests run the queue in a throwaway
@@ -67,6 +80,7 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
 
     bash tools/nexus/tests/turn.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends TURN TEST PASS 9/9
     bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 7/7
+    bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 14/14
     bash tools/nexus/tests/all.sh   "$PWD/tools/nexus/nexus-queue.py"   # prints no Error or Traceback line
 
 Then ship the commit to Nexus (`nexus-ship.sh` on the host, `nexus-fetch.sh` there) and install it:

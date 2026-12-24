@@ -164,6 +164,12 @@ if sys.argv[1:] == ['status']:
     os.environ.pop('MIRA_HEAVY_RELEASE', None)  # report the hold as other jobs see it
 if slots < 1 or fast_slots < 1 or not sys.argv[1:]:
     sys.exit('heavy: a positive slot count and a command are required')
+# A lane slot on Nexus is taken only by a job the queue started (it sets NEXUS_QUEUE_JOB, and what such a job
+# calls inherits it). A job beside the queue is one the queue cannot count, see queue_only in nexus-lanes.sh.
+if sys.argv[1:] != ['status'] and not os.environ.get('NEXUS_QUEUE_JOB') and (Path.home() / 'mira-locks').resolve() in root.resolve().parents:
+    sys.exit('refused: heavy.py was called directly for a Nexus lane slot. Every job on Nexus goes through the queue:\n'
+             "  python3 ~/mira-runner/nexus-queue.py add run <commit> <name> -- '<command>'   (or add suite, capture, cost)\n"
+             'then: python3 ~/mira-runner/nexus-queue.py wait <the id it prints>')
 
 
 def unwrap_env(argv):

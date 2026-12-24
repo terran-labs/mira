@@ -13,6 +13,7 @@ set -u
 [ $# -ge 4 ] || { sed -n 2,14p "$0"; exit 2; }
 if [ -z "${NEXUS_INNER:-}" ]; then
   . "$HOME/mira-runner/nexus-lanes.sh"
+  queue_only capture "$@"
   exec env NEXUS_INNER=1 MIRA_HEAVY_ROOT="$HOME/mira-locks/${NEXUS_LANE:-browser}" MIRA_HEAVY_SLOTS="${NEXUS_SLOTS:-$BROWSER_SLOTS}" MIRA_HEAVY_LANE=heavy \
     MIRA_HEAVY_TIMEOUT_S="${NEXUS_TIMEOUT_S:-2700}" python3 "$HOME/mira-runner/heavy.py" bash "$0" "$@"
 fi

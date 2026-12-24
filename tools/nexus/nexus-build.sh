@@ -8,6 +8,7 @@ DEST="$HOME/mira-builds/${SHA:0:9}"
 [ ! -f "$DEST/dist/build.json" ] || { echo "$DEST"; exit 0; }
 if [ -z "${NEXUS_INNER:-}${NEXUS_NESTED:-}" ]; then
   . "$HOME/mira-runner/nexus-lanes.sh"
+  queue_only run "$1" "build-${SHA:0:9}" -- "~/mira-runner/nexus-build.sh $1"
   exec env NEXUS_INNER=1 MIRA_HEAVY_ROOT="$HOME/mira-locks/suite" MIRA_HEAVY_SLOTS="$SUITE_SLOTS" MIRA_HEAVY_LANE=heavy \
     MIRA_HEAVY_TIMEOUT_S=1500 python3 "$HOME/mira-runner/heavy.py" bash "$0" "$@"
 fi
