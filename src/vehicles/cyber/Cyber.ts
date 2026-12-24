@@ -11,7 +11,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../core/Game'
-import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, WHEEL_GROUND, groups } from '../../core/physics'
+import { RAPIER, WALL_CLIMB, WHEEL_GROUND } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
 import { headlightLevel } from '../../world/headlightDaylight'
@@ -336,7 +336,6 @@ const THRUST_RATE_DAMP = 2.2
 const THRUST_SAS_DAMP = 2.0
 
 const RAY_GROUPS = WHEEL_GROUND
-const CLIMB_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN | GROUP_VEHICLE)
 const CLIMB_REACH = 1.15
 const CLIMB_SLOT = 7
 const UP_AXIS = new THREE.Vector3(0, 1, 0)
@@ -1139,7 +1138,7 @@ export class Cyber extends Vehicle {
         ORIGIN.y = p.y + r10 * lx + r11 * probeY + r12 * frontZ
         ORIGIN.z = p.z + r20 * lx + r21 * probeY + r22 * frontZ
         FWD.x = climbDirX; FWD.y = climbDirY; FWD.z = climbDirZ
-        const wall = this.rays.cast(this.game.world, ORIGIN, FWD, CLIMB_REACH, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CLIMB_GROUPS, b, CLIMB_SLOT)
+        const wall = this.rays.cast(this.game.world, ORIGIN, FWD, CLIMB_REACH, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WALL_CLIMB, b, CLIMB_SLOT)
         if (!wall || wall.normal.y > 0.85) continue
         const bite = rawThrottle * (1 - (wall.timeOfImpact / CLIMB_REACH) * 0.35)
         const liftF = m * G0 * 0.95 * bite

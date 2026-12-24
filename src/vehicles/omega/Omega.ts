@@ -40,7 +40,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../core/Game'
-import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, WHEEL_GROUND, groups } from '../../core/physics'
+import { RAPIER, WALL_CLIMB, WHEEL_GROUND } from '../../core/physics'
 import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
 import { ContactNormalSmoother, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
@@ -167,7 +167,6 @@ const ARCH_MARGIN = 0.002
 const ROOF_TIME = 1.4
 /** Wheel rays hit terrain only: never another vehicle. Front track climb rays hit terrain and vehicles. */
 const RAY_GROUPS = WHEEL_GROUND
-const CLIMB_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN | GROUP_VEHICLE)
 /** A pod's two rays stand this far either side of its hub, at size 1 (matched to 1.65 m chamfer-a pods). */
 const POD_REACH = 0.52
 /** Forward reach (m) of the protruding front track pods when climbing vertical walls or vehicles. */
@@ -1068,7 +1067,7 @@ export class Omega extends Vehicle {
         const side = this.wheels[i].side
         const lx = side * hubX
         ORIGIN.set(p.x + r00 * lx + r01 * probeY + r02 * frontZ, p.y + r10 * lx + r11 * probeY + r12 * frontZ, p.z + r20 * lx + r21 * probeY + r22 * frontZ)
-        const wall = this.rays.cast(this.game.world, ORIGIN, FWD.set(climbDirX, climbDirY, climbDirZ), CLIMB_REACH, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CLIMB_GROUPS, b, CLIMB_SLOT)
+        const wall = this.rays.cast(this.game.world, ORIGIN, FWD.set(climbDirX, climbDirY, climbDirZ), CLIMB_REACH, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WALL_CLIMB, b, CLIMB_SLOT)
         if (!wall || wall.normal.y > 0.85) continue
         // Bite into the obstacle face: lift upward along the wall while pressing gently forward to maintain contact.
         const bite = throttle * (1 - wall.timeOfImpact / CLIMB_REACH * 0.35)

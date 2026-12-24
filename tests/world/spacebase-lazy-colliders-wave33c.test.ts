@@ -29,7 +29,7 @@ function collidersAt(world: RAPIER.World, x: number, y: number, z: number): RAPI
 
 /** Which groups the base's solids belong to. It has one road surface and any number of walls and columns. */
 function membershipsAt(world: RAPIER.World, x: number, y: number, z: number): number[] {
-  return [...new Set(collidersAt(world, x, y, z).map(collider => collider.collisionGroups()))].sort()
+  return [...new Set(collidersAt(world, x, y, z).map(collider => collider.collisionGroups() >>> 16))].sort()
 }
 
 function expectLoadedWrap(
@@ -50,7 +50,7 @@ function expectLoadedWrap(
     { x: wx + gx, y: y + corner(1), z: wz + gz }, { x: 0, y: 0, z: 0, w: 1 },
     probe, undefined, groups(GROUP_ALL, GROUP_BASE_GUARD),
   )?.handle
-  const guardHandle = collidersAt(world, x, y, z).find(c => c.collisionGroups() === groups(GROUP_BASE_GUARD, GROUP_ALL))!.handle
+  const guardHandle = collidersAt(world, x, y, z).find(c => c.collisionGroups() >>> 16 === GROUP_BASE_GUARD)!.handle
   for (const [wx, wz] of [[x + size, z], [x, z - size]]) {
     system.syncColliders(wx, wz)
     world.step()
@@ -68,7 +68,7 @@ function expectLoadedWrap(
 }
 
 function expectedLayers(guards: boolean): number[] {
-  return [groups(GROUP_TERRAIN, GROUP_ALL), ...(guards ? [groups(GROUP_BASE_GUARD, GROUP_ALL)] : [])].sort()
+  return [GROUP_TERRAIN, ...(guards ? [GROUP_BASE_GUARD] : [])].sort()
 }
 
 describe('SpaceBaseSystem lazy distant LOD1/LOD2 & mover-aware collider streaming (#151)', () => {
