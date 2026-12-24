@@ -127,6 +127,8 @@ export function fitFeaturedSite(
   }
   const expand = (base: SpaceBasePlan, groundY: (x: number, z: number) => number) =>
     fitSpaceBaseDistrict(base, design, groundY)
+  const expandStepped = (base: SpaceBasePlan, groundY: (x: number, z: number) => number) =>
+    fitSpaceBaseDistrict(base, design, groundY, true)
   const seat = (core: SpaceBasePlan, placed: NonNullable<ReturnType<typeof planDistrictSite>>, yaw: number) => {
     const { cx: x, cz: z, y } = placed.grade
     applySiteGrade(data, placed.grade)
@@ -142,6 +144,8 @@ export function fitFeaturedSite(
     return found && seat(found.core, found.placed, found.yaw)
   }
   let compact: Parameters<typeof seat> | undefined
+  /** Poses that take the base but no level district. */
+  const slopes: { core: SpaceBasePlan; x: number; z: number; y: number; yaw: number; plinth: number }[] = []
   let shelves = 0
   for (const { x, z, grade } of positions()) {
     if (compact && shelves >= 16) break
@@ -162,11 +166,19 @@ export function fitFeaturedSite(
       if (placed && (!available || placed.grade.lanes.length)) return seat(core, placed, yaw)
       // A narrow island may fit the observatory and all of its entrances
       // without the outer district. Keep those roads on the same grade checks.
+      if (available) slopes.push({ core, x, z, y, yaw, plinth })
       if (available && !compact) {
         const site = planDistrictSite(sampler, core, base => base, x, z, y, yaw, plinth, clear, true)
         if (site?.grade.lanes.length) compact = [core, site, yaw]
       }
     }
   }
-  return compact ? seat(...compact) : null
+  if (!compact) return null
+  // Hilly planets have no shelf wide enough for a district at one level (#542). Before settling for
+  // the base alone, try the same poses with roads that step down the slope.
+  for (const { core, x, z, y, yaw, plinth } of slopes) {
+    const placed = planDistrictSite(sampler, core, expandStepped, x, z, y, yaw, plinth, clear, true)
+    if (placed?.grade.lanes.length) return seat(core, placed, yaw)
+  }
+  return seat(...compact)
 }
