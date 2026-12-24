@@ -42,7 +42,6 @@ import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { usesGlacialBasinPasses } from '../../src/world/terrain/worldTraits'
 import { camDistance, camFov, camHeight, camOffset, camZoomFar } from '../../src/core/ChaseCamera'
-import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -591,7 +590,12 @@ describe('in the worlds the table names', () => {
   let pod: { plan: PodPlan; sea: SwimSea } | undefined
   beforeAll(() => {
     const world = (planet: string, seed: number) => {
-      const data = sharedTerrain(seed, settingsForRecipe(planetById(planet)!))
+      // As the game makes it: the planet applied to the registry. A setting its recipe leaves alone has the registry's
+      // default there and the generator's in `settingsForRecipe`, and on Alpine those are two worlds: this test once put
+      // the deer of 373048 at 27, -10 on a bank, where the game has them at 494, -677 by their lake (#1065, 24 December 2026).
+      applyPlanet(planet, seed)
+      snapSeaLevel()
+      const data = sharedTerrain(seed, currentTerrainSettings())
       const sampler = new HeightSampler(data), trees = forestOccupancy(data), up = { x: 0, y: 1, z: 0 }
       const clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r)
       // The sampler's ground alone: the game's liquid answers are the terrain's, and the plain above holds the water rules.
