@@ -59,6 +59,13 @@ const gardens: Partial<Record<RecipeId, Garden>> = {
     bays: 4, twist: 0.34,
     profile: t => [1 - 0.89 * t ** 2, 0.04 + 1.42 * t, 0.11 + 0.32 * t ** 3],
   },
+  ares: {
+    name: 'Dust Devil Vanes',
+    palette: { shell: '#e9dccb', deck: '#c9b8a4', trim: '#5a2f24', accent: '#c2603a', glow: '#8fd4ff', glass: '#7fd0d8' },
+    bays: 8, twist: 1.55,
+    // Narrow blades wind up to a point well above the glass, as a dust devil does.
+    profile: (t, s, i) => [1 - 0.66 * t ** 1.6, 0.04 + t * (2.18 + 0.22 * (i % 2)) - 0.08 * Math.abs(s) * t, 0.36 - 0.27 * t],
+  },
   swamp: {
     name: 'Lantern Fen',
     palette: { shell: '#37696b', deck: '#a6bdb6', trim: '#202d40', accent: '#b093cc', glow: '#4bffce', glass: '#65d7b7' },

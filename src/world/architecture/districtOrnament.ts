@@ -154,6 +154,7 @@ export function addDistrictLandmark(
       })
       break
     }
+    case 'ares-railhead':
     case 'arrival-court':
     case 'geodesic-overpass': {
       const radius = range(next, 8.1, 10.2)

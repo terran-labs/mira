@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { generateBaseArchetype, generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
 import { withSpaceBaseDistrict } from '../../src/world/architecture/districtLayout'
-import { BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS, MAX_DRIVABLE_RAMP_TAN, type DeckSpec, type RampSpec, type SkybridgeSpec } from '../../src/world/architecture/grammar'
+import { ARES_BASE_IDS, BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS, MAX_DRIVABLE_RAMP_TAN, type DeckSpec, type RampSpec, type SkybridgeSpec } from '../../src/world/architecture/grammar'
 import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { anchorRampPointsToTerrain } from '../../src/world/architecture/rampGrounding'
 import { resolveDeckLandings, resolveRoads } from '../../src/world/architecture/roadLanding'
@@ -198,6 +198,10 @@ it.skipIf(process.env.BASE_LANDING_WIDTH_AUDIT !== '1')('reports elevated landin
   const ground = () => 0
   const ids = [...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS, 'arrival-court',
     'shard-crown',
+  const ids = [
+    ...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS,
+    ...ARES_BASE_IDS,
+    'arrival-court',
   ] as const
   for (const id of ids) {
     const base = id === 'arrival-court' ? buildArrivalCourtPlan(2, seed, ground) : generateWorldSpaceBase(id, 1, seed)

@@ -16,7 +16,7 @@ import { initPhysics, RAPIER, GROUP_ALL, GROUP_TERRAIN, groups } from '../../src
 import type { VehicleKind } from '../../src/vehicles'
 import { LEVIATHAN_CHASSIS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { LEVIATHAN_DRAWING_GROUND, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
-import { BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS, LEVIATHAN_ENVELOPE, MAX_DRIVABLE_RAMP_SLOPE_DEG, type DeckSpec, type SpaceBasePlan } from '../../src/world/architecture/grammar'
+import { ARES_BASE_IDS, BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS, LEVIATHAN_ENVELOPE, MAX_DRIVABLE_RAMP_SLOPE_DEG, type DeckSpec, type SpaceBasePlan } from '../../src/world/architecture/grammar'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
 import { withSpaceBaseDistrict } from '../../src/world/architecture/districtLayout'
@@ -63,6 +63,10 @@ function designs(): { id: string; plan: SpaceBasePlan; districtStart?: number; d
     for (const id of [...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS, 'tropic-harbour', 'arrival-court'] as const) {
     for (const id of [...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS, 'arrival-court',
       'shard-crown',
+    for (const id of [
+      ...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS,
+      ...ARES_BASE_IDS,
+      'arrival-court',
     ] as const) {
       const ground = () => 0
       const plan = id === 'arrival-court' ? buildArrivalCourtPlan(2, seed, ground) : generateWorldSpaceBase(id, 1, seed)

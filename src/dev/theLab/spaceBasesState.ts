@@ -92,6 +92,11 @@ export const SPACE_BASE_DESIGNS: readonly SpaceBaseDesignOption[] = [
     group: 'Sci-Fi Station',
     defaultBiome: 'volcanic',
     summary: 'Nine leaning blades of black glass round a ring gallery, a lookout bridge, and a conservatory heart.',
+    id: 'ares-railhead',
+    label: 'Ares Railhead',
+    group: 'Sci-Fi Station',
+    defaultBiome: 'ares',
+    summary: 'One long causeway climbing through launch hoops to a railed lookout, with a mast and a greenhouse.',
   },
 ] as const
 

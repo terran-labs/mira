@@ -26,6 +26,7 @@ const SHAPES: Record<Exclude<DistrictStyle, 'tropic-harbour'>, DistrictShape> = 
   'oasis-colonnade-bridge': { form: 'crescent', reach: 57, spread: 24, lift: 5, satellites: [-1, 1] },
   'star-pavilion-biosphere': { form: 'fold', reach: 53, spread: 28, lift: 6.2, satellites: [1] },
   'shard-crown': { form: 'crescent', reach: 44, spread: 33, lift: 6.4, satellites: [1] },
+  'ares-railhead': { form: 'crescent', reach: 44, spread: 33, lift: 6.4, satellites: [1] },
 }
 
 const HALF_WIDTH = 5.8
