@@ -224,7 +224,8 @@ export class ReyMotion {
     // and draw the hips back over the deck rather than hinging at the feet.
     const load = blend * Math.min(1, speed / 10 + Math.abs(carve) * 0.75)
     const boardLean = blend * 0.14 + load * 0.18
-    rig.pelvis.position.y = -0.047 - blend * 0.16 - load * 0.065 - crouch * 0.095
+    const braking = this.gait.compression * (1 - blend)
+    rig.pelvis.position.y = -0.047 - blend * 0.16 - load * 0.065 - crouch * 0.095 - braking * .072
       - this.strideWeight * (1 - blend) * (.117 - (.021 + .031 * run) * Math.sin(phase - .24) ** 2)
     rig.pelvis.position.x = -carve * .16 + support * reyWeightShift.value * .01
     rig.pelvis.position.z = boardLean * 0.21 + blend * 0.04 * Math.max(-1, Math.min(1, -verticalSpeed / 5))
@@ -253,7 +254,7 @@ export class ReyMotion {
     this.breath = (this.breath + dt * (1.85 + this.effort * 2.4)) % (2 * Math.PI)
     const inhale = Math.sin(this.breath) * (.009 + this.effort * .014)
     const turn = this.chestYaw * .24 + swing * .19 - stanceYaw * (p.towed ? 1 : .31)
-    const bow = -crouch * .115 - run * this.strideWeight * .075
+    const bow = -crouch * .115 - run * this.strideWeight * .075 - braking * .10
     rig.torso.rotation.set(bow * .32, turn * .24, -support * .024)
     rig.back.rotation.set(bow * .43 + inhale * .36, turn * .36, -support * .036)
     rig.chest.rotation.set(bow * .25 + inhale, turn * .40, -support * .022)
@@ -364,7 +365,7 @@ export class ReyMotion {
   }
 
   private lowerToContact(rig: ReyMotionRig, leg: Leg, foot: ReyGaitFoot, openingSupport: boolean): void {
-    if (!foot.planted && foot.takeoffPhase === undefined) return
+    if (!foot.planted && foot.takeoffPhase === undefined && this.gait.placing !== foot) return
     this.up.copy(foot.sole.normal).applyQuaternion(this.inverseRoot)
     this.forward.copy(foot.facing).applyQuaternion(this.inverseRoot)
     this.forward.addScaledVector(this.up, -this.forward.dot(this.up)).normalize()

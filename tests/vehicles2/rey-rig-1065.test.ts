@@ -118,6 +118,46 @@ it('changes gait on a real touchdown while a planted boot stays fixed on a turni
   expect(supports).toBeGreaterThan(0)
 })
 
+it.each(['walk', 'run', 'flight'] as const)('finishes a %s on the slope with one footprint per touchdown', mode => {
+  const rig = fixture()
+  const speed = reyRunAt.value * (mode === 'walk' ? .4 : 1.6)
+  const boots = [rig.leftLeg.ankle, rig.rightLeg.ankle]
+  const sole = (boot: T.Bone) => boot.localToWorld(new T.Vector3(0, -.109, -.039))
+  const contact = (p: T.Vector3) => Math.abs(p.y - (.19 * p.x - .12 * p.z)) < 1e-5
+  const heading = (bone: T.Bone) => new T.Vector3(0, 0, -1)
+    .applyQuaternion(bone.getWorldQuaternion(new T.Quaternion())).setY(0).normalize()
+  // Cut speed at single support or in flight. Use the visible pose, not a
+  // particular point in the gait cycle, to choose the interruption.
+  for (let i = 0; i < 120; i++) {
+    const root = rig.object.position
+    root.z -= speed * pose.dt
+    root.y = REY_REST_HEIGHT - .12 * root.z
+    rig.update({ ...pose, reset: !i, speed, forwardSpeed: speed })
+    const pts = boots.map(sole)
+    if (rig.footfalls && pts.filter(contact).length === (mode === 'flight' ? 0 : 1)
+      && pts.some(p => p.y - (.19 * p.x - .12 * p.z) > .04)) break
+  }
+  const before = boots.map(sole)
+  expect(before.filter(contact)).toHaveLength(mode === 'flight' ? 0 : 1)
+  const firstCount = rig.footfalls
+  const landings: number[] = []
+  for (let frame = 0; frame < 120; frame++) {
+    rig.update(pose)
+    boots.forEach((boot, i) => {
+      const p = sole(boot)
+      if (contact(before[i]) && contact(p)) expect(p.distanceTo(before[i])).toBeLessThan(1e-5)
+      if (!contact(before[i]) && contact(p)) landings.push(i)
+      expect(heading(boot).dot(heading(rig.pelvis))).toBeGreaterThan(0)
+      before[i].copy(p)
+    })
+    expect(rig.footfalls - firstCount).toBe(landings.length)
+  }
+  expect(before.every(contact)).toBe(true)
+  expect(landings.length).toBeGreaterThan(0)
+  expect(new Set(landings).size).toBe(landings.length)
+  if (mode === 'flight') expect(landings).toHaveLength(2)
+})
+
 it('holds a world target as both neck joints follow, without dragging either sole', () => {
   const rig = fixture()
   rig.update({ ...pose, reset: true })

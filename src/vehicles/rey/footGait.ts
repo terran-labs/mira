@@ -1,5 +1,5 @@
 import { Quaternion, Vector3 } from 'three/webgpu'
-import { REY_REST_HEIGHT, reyGaitLift, reyGaitStep, reyPivotAngle, reyPivotTime, reyWalkSpeed, reyRunAt } from './params'
+import { REY_REST_HEIGHT, reyBrakeReach, reyGaitLift, reyGaitStep, reyGatherTime, reyPivotAngle, reyPivotTime, reyWalkSpeed, reyRunAt } from './params'
 
 export interface ReyGroundContact {
   readonly point: Vector3
@@ -104,13 +104,19 @@ export class ReyFootGait {
   /** Signed load toward the planted hip and anticipation from the drawn heading. */
   pivotLoad = 0
   pivotTurn = 0
-  private pivotFoot?: ReyGaitFoot
-  private pivotProgress = 0
+  private placingFoot?: ReyGaitFoot
+  private placement = 0
+  private stepKind: 'pivot' | 'brake' | 'gather' = 'pivot'
+  private gather?: ReyGaitFoot
+  private recentRun = 0
+  private reach = 0
+  compression = 0
   private readonly landing = contact()
   private readonly startFacing = new Vector3()
   private readonly startNormal = new Vector3()
 
   get handingOffUphill(): boolean { return this.uphillSwing !== undefined }
+  get placing(): ReyGaitFoot | undefined { return this.placingFoot }
 
   reset(): void {
     this.ready = false
@@ -118,7 +124,9 @@ export class ReyFootGait {
     this.moving = false
     this.running = false
     this.runBlend = this.pace = 0
-    this.pivotFoot = undefined
+    this.placingFoot = undefined
+    this.gather = undefined
+    this.compression = this.recentRun = 0
     this.pivotTurn = this.pivotLoad = 0
     this.uphillSwing = undefined
     this.uphillCarry = 0
@@ -232,58 +240,110 @@ export class ReyFootGait {
     return keepLeft ? this.left : this.right
   }
 
+  /** Once translation ends, displacement can no longer drive the swing.
+   * Keep the world contact under the other hip and finish from the drawn pose. */
+  private place(foot: ReyGaitFoot, kind: 'pivot' | 'brake' | 'gather', along: number,
+    root: Vector3, rotation: Quaternion, probe?: ReyTerrainProbe): boolean {
+    if (!this.sample(foot, root, rotation, along, probe)) {
+      if (!along || !this.sample(foot, root, rotation, 0, probe)) return false
+      along = 0
+    }
+    this.stepKind = kind
+    this.reach = along
+    this.placingFoot = foot
+    this.placement = 0
+    this.startFacing.copy(foot.facing)
+    this.startNormal.copy(foot.sole.normal)
+    foot.takeoff.copy(foot.sole.point)
+    foot.planted = false
+    foot.swung = true
+    return true
+  }
+
+  private stop(root: Vector3, rotation: Quaternion, probe?: ReyTerrainProbe): void {
+    this.left.stance = this.right.stance = false
+    this.left.resetTakeoff()
+    this.right.resetTakeoff()
+    // A run can end in flight. Land the forward boot first in that case.
+    const bothUp = !this.left.planted && !this.right.planted
+    const leftAhead = this.offset.subVectors(this.left.sole.point, this.right.sole.point).dot(this.direction) >= 0
+    const support = bothUp ? (leftAhead ? this.right : this.left) : this.leadingPlant()
+    const free = support === this.left ? this.right : this.left
+    if (free.planted && this.recentRun < .1) {
+      // Double support already caught a quiet walk.
+      this.gather = free
+      return
+    }
+    const reach = reyBrakeReach.value * (.20 + .80 * this.recentRun) / (1 + Math.abs(this.climbGrade(support)))
+    if (this.place(free, 'brake', reach, root, rotation, probe)) this.gather = support
+  }
+
   /** Use actual heading on both local and interpolated riders. A held nudge
    * builds twist against the soles even when every single frame is tiny. */
-  private pivot(dt: number, yaw: number, root: Vector3, rotation: Quaternion, probe?: ReyTerrainProbe): void {
+  private atRest(dt: number, yaw: number, root: Vector3, rotation: Quaternion, probe?: ReyTerrainProbe): void {
     const turn = dt > 0 ? Math.max(-1, Math.min(1, yaw / (dt * 2.4))) : 0
     this.pivotTurn += (turn - this.pivotTurn) * (1 - Math.exp(-16 * dt))
-    if (!this.pivotFoot && this.left.planted && this.right.planted) {
+    if (!this.placingFoot && this.gather) {
+      const foot = this.gather
+      this.gather = undefined
+      // Leave a boot already under the hip alone. A cosmetic shuffle would
+      // create a second print without taking any weight.
+      const neutral = this.soleOffset(foot, rotation).add(root)
+      if (!foot.planted || neutral.setY(foot.sole.point.y).distanceToSquared(foot.sole.point) > .035 ** 2) {
+        this.place(foot, 'gather', 0, root, rotation, probe)
+      }
+    }
+    if (!this.placingFoot && this.left.planted && this.right.planted) {
       const l = yawBetween(this.left.facing, this.forward)
       const r = yawBetween(this.right.facing, this.forward)
       // Open the inside leg first. The trailing leg then has the most twist.
       const foot = Math.abs(l) === Math.abs(r) ? (l > 0 ? this.left : this.right)
         : Math.abs(l) > Math.abs(r) ? this.left : this.right
-      if (Math.max(Math.abs(l), Math.abs(r)) > reyPivotAngle.value * Math.PI / 180
-        && this.sample(foot, root, rotation, 0, probe)) {
-        this.pivotFoot = foot
-        this.pivotProgress = 0
-        this.startFacing.copy(foot.facing)
-        this.startNormal.copy(foot.sole.normal)
-        foot.beginSwing()
-        foot.swung = true
+      if (Math.max(Math.abs(l), Math.abs(r)) > reyPivotAngle.value * Math.PI / 180) {
+        this.place(foot, 'pivot', 0, root, rotation, probe)
       }
     }
-    const foot = this.pivotFoot
+    const foot = this.placingFoot
     const load = foot ? -foot.side : .42 * this.pivotTurn
     this.pivotLoad += (load - this.pivotLoad) * (1 - Math.exp(-22 * dt))
     if (!foot) return
 
     // A fast spin must exchange support before the planted knee twists too far.
-    const t = Math.min(1, this.pivotProgress + Math.max(dt / reyPivotTime.value, Math.abs(yaw) / .48))
+    const brake = this.stepKind === 'brake'
+    const duration = this.stepKind === 'pivot' ? reyPivotTime.value
+      : reyGatherTime.value * (brake ? .72 - .22 * this.recentRun : 1)
+    const t = Math.min(1, this.placement + Math.max(dt / duration, Math.abs(yaw) / .48))
+    if (brake) this.compression = (.3 + .7 * this.recentRun) * smooth(t)
     // Keep the last reachable patch at the edge of a slab. A missed probe
     // writes a fallback plane, which cannot carry weight. If the patch itself
     // vanished, return to the takeoff contact instead.
     const last = this.landing.point
-    if (this.pivotProgress === 0 || this.sample(foot, root, rotation, 0, probe)
+    if (this.placement === 0 || this.sample(foot, root, rotation, this.reach, probe)
       || this.sampleAt(last.x, last.z, root.y, probe)) {
       last.copy(this.terrain.point)
       this.landing.normal.copy(this.terrain.normal)
-    } else {
+    } else if (this.stepKind === 'pivot') {
       last.copy(foot.takeoff)
       this.landing.normal.copy(this.startNormal)
+    } else {
+      // An interrupted stride may have started in air. Never count that
+      // airborne position as a landing if the entire ledge is gone.
+      this.placingFoot = this.gather = undefined
+      return
     }
     const u = smooth(t)
-    this.pivotProgress = t
+    this.placement = t
     foot.phase = t
     foot.sole.point.lerpVectors(foot.takeoff, last, u)
     foot.sole.normal.lerpVectors(this.startNormal, this.landing.normal, u).normalize()
     foot.facing.lerpVectors(this.startFacing, this.forward, u).normalize()
-    foot.sole.point.y += reyGaitLift.value * .58 * Math.sin(Math.PI * t)
+    const clearance = brake && foot.takeoff.y > last.y + .04 ? .12 : .58
+    foot.sole.point.y += reyGaitLift.value * clearance * Math.sin(Math.PI * t)
     if (t === 1) {
       foot.resetTakeoff()
       foot.planted = true
       this.land(foot)
-      this.pivotFoot = undefined
+      this.placingFoot = undefined
     }
   }
 
@@ -498,19 +558,26 @@ export class ReyFootGait {
     }
     this.runBlend += (Number(this.running) - this.runBlend) * (1 - Math.exp(-12 * dt))
 
+    this.compression *= Math.exp(-12 * dt)
     if (speed < 0.22 && (reseat || translation <= dt * 0.22)) {
+      if (this.moving) this.stop(root, rotation, probe)
       this.moving = false
       this.uphillSwing = undefined
       this.uphillCarry = 0
-      if (!this.pivotFoot) {
+      if (!this.placingFoot && !this.gather) {
         this.settle(this.left, root, rotation, dt, reseat, probe)
         this.settle(this.right, root, rotation, dt, reseat, probe)
       }
-      this.pivot(dt, yaw, root, rotation, probe)
-      if (this.left.planted && this.right.planted) this.running = false
+      this.atRest(dt, yaw, root, rotation, probe)
+      if (this.left.planted && this.right.planted) {
+        this.running = false
+        this.recentRun = 0
+      }
       return
     }
-    this.pivotFoot = undefined
+    this.placingFoot = this.gather = undefined
+    // Deceleration can cross the walk threshold before the final contact.
+    this.recentRun = this.running ? 1 : this.recentRun * Math.exp(-2.4 * dt)
     this.pivotLoad *= Math.exp(-16 * dt)
     this.pivotTurn *= Math.exp(-16 * dt)
     // Reach depends on actual travel even before the first touchdown. Using
