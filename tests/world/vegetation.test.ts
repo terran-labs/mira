@@ -3,7 +3,7 @@ import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { describe, expect, it } from 'vitest'
 import { FLORA, type Ground, type Plant, setTint } from '../../src/world/terrain/flora'
-import { COVER_LEVELS, GroundCover, coverPresetRows, MAX_PLANT_HEIGHT, flowAt, hueMatrix, plantTop } from '../../src/world/terrain/groundcover'
+import { COVER_LEVELS, GroundCover, coverNightLife, coverPresetRows, MAX_PLANT_HEIGHT, flowAt, hueMatrix, plantTop } from '../../src/world/terrain/groundcover'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { PAD_DECK_RADIUS, PAD_SURFACE_RADIUS, PAD_VEGETATION_CLEAR } from '../../src/world/terrain/roadConstants'
@@ -400,22 +400,28 @@ describe('vegetation', () => {
     })
 
     it('builds night life only where the level and the room allow it', () => {
-      const c = coverAt(start.x, start.z, 2)
-      const all = c.cover.stats().drawn.length
-      expect(all).toBe(FLORA[1].layers(100).length)
-      c.cover.setBudget({ ...COVER_LEVELS[4], nightlife: 0 })
-      expect(c.cover.stats().drawn.length).toBe(FLORA[1].layers(100).filter((l) => !l.motes).length)
+      const layers = FLORA[1].layers(100), before = coverNightLife.value
+      try {
+        coverNightLife.value = 0
+        const camera = new THREE.PerspectiveCamera()
+        camera.position.set(start.x, 0, start.z)
+        const cover = new GroundCover(new THREE.Scene(), sampler, camera)
+        expect(cover.stats().drawn.length).toBe(layers.filter((l) => !l.motes).length)
+        cover.setBudget(COVER_LEVELS[4])
+        expect(cover.stats().drawn.length).toBe(layers.length)
+        cover.dispose()
+      } finally { coverNightLife.value = before }
     })
 
     it('grows a thinner, nearer cover on phones and nothing at the safe level', () => {
       const total = (level: number) => {
         const c = coverAt(start.x, start.z, level)
         const stats = c.cover.stats()
-        return { grass: stats.drawn[0], all: stats.drawn.reduce((x, y) => x + y, 0), layers: stats.drawn.length }
+        return { grass: stats.drawn[0], all: stats.drawn.reduce((x, y) => x + y, 0) }
       }
       const desktop = total(2), phone = total(1), safe = total(0)
       expect(COVER_LEVELS[0].density).toBe(0)
-      expect(safe.layers).toBe(0)
+      expect(safe.all).toBe(0)
       expect(phone.all).toBeGreaterThan(0)
       // Half the grass over about a third of the area: between a tenth and a third of the desktop's.
       expect(phone.grass).toBeGreaterThan(desktop.grass * 0.08)
