@@ -44,7 +44,7 @@ import { leadDepthAt, narwhalAt, nextNarwhalMeeting, planNarwhals, type NarwhalP
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
-import { MEET_SWIMMER, type Whereabouts } from '../meet'
+import { MEET_SMALL, MEET_SWIMMER, type Whereabouts } from '../meet'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from './plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
@@ -490,7 +490,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       if (!Number.isFinite(body.x) || !Number.isFinite(body.y) || !Number.isFinite(body.z)) return undefined
       // rotation.y turns local +X onto the heading, as for every animal here.
       const at = { x: body.x, y: body.y, z: body.z }
-      if (animal !== 'narwhal') return { ...at, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw) }
+      if (animal !== 'narwhal') return { ...at, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw), ...(animal === 'seal' ? {} : { keep: MEET_SMALL }) }
       // The place is already one in the future, so it is not asked for again ten seconds on.
       return { ...at, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw), afloat: true, keep: MEET_SWIMMER, later: at, note }
     },

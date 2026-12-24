@@ -116,14 +116,34 @@ async function main(): Promise<void> {
   const linkStart = readLinkStart(query)
   // An animal of the water is met from a vehicle that floats, unless the link names its own.
   if (linkStart.afloat && !query.has('vehicle')) query.set('vehicle', MEET_BOAT)
+  // The line the camera is given once the vehicle has come to rest at a link's start: the one the
+  // start was chosen for, with the animal left of the middle. The chase camera follows the way a
+  // vehicle travels, so a buggy that slid a metre as it landed left the view side on and the deer
+  // out of the picture. Once, within a few seconds, and never for a vehicle that is driven off.
+  let linkLook: { heading: number; waited: number; still: number } | undefined
   const arrivalStart = () => {
     const net = hostControls()
-    return linkStart.take({
+    const start = linkStart.take({
       terrain, kind: slot.current.kind,
       // The visitor who opens the room, or plays alone, sets its hour, as the sky card's slider would.
       opens: (!net || net.connected === false || net.isHost) && canEditWorld(),
       setHour: hour => params.set('sun.timeOfDay', hour),
     })
+    if (start) linkLook = { heading: start.heading, waited: 0, still: 0 }
+    return start
+  }
+  const LINK_LOOK_WITHIN = 8, LINK_LOOK_STILL = .4, LINK_LOOK_SPEED = .5
+  const turnLinkCamera = (dt: number) => {
+    const look = linkLook
+    if (!look || !Number.isFinite(dt)) return
+    const v = slot.current.body.linvel()
+    look.waited += dt
+    look.still = Math.hypot(v.x, v.y, v.z) < LINK_LOOK_SPEED ? look.still + dt : 0
+    if (look.still >= LINK_LOOK_STILL) {
+      linkLook = undefined
+      camera.snapAlong(look.heading)
+      game.invalidatePostHistory()
+    } else if (look.waited > LINK_LOOK_WITHIN) linkLook = undefined
   }
   // UFO Studies' "See on a world" (#630): a one-shot ?ufo= switch, taken out of this query and the
   // address now, before anything captures the URL, so no reload, saved session or shared link
@@ -414,6 +434,7 @@ async function main(): Promise<void> {
 
     camera = game.add(new ChaseCamera(game, terrain), 'Chase camera')
     camera.setVehicle(player)
+    game.add({ update: turnLinkCamera }, 'Link start camera')
     slot.onChange((next) => camera.setVehicle(next))
     // A wrapping world carries the player, the camera and the bots across its seam.
     ;(terrain as { followSeam?: (f: unknown) => void }).followSeam?.({ get player() { return slot.current }, camera, others: () => bots.vehicles })

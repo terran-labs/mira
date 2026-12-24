@@ -1102,6 +1102,14 @@ export class ChaseCamera implements System {
     if (this.target) this.previousPosition.copy(this.target.position)
   }
 
+  /**
+   * Snap the view to look along a heading (radians about +Y, 0 facing -Z, as a spawn heading),
+   * whichever way the target has come to face: for a start chosen for what is in front of it (#1065).
+   */
+  snapAlong(heading: number): void {
+    if (Number.isFinite(heading)) this.snapBehind(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), heading))
+  }
+
   /** Turn the view by pointer travel in CSS px, at the mouse sensitivity; auto-follow resumes after camera.autoDelay. */
   look(dx: number, dy: number): void {
     if (this.game.input.suspended || this.game.input.typing || !Number.isFinite(dx) || !Number.isFinite(dy)) return
