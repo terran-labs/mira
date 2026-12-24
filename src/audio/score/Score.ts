@@ -46,6 +46,12 @@ const tune = (id: string, label: string, value: number, min: number, max: number
 /** How strongly play drives the score. 0 keeps it ambient, 2 makes a slow roll feel like a chase. */
 export const scoreEnergy = tune('energy', 'Score intensity', 1, 0, 2)
 export const scoreTempo = tune('tempo', 'Tempo scale', 1, 0.6, 1.4)
+/**
+ * Small-speaker harmonics (#842): overtones of the kick and bass in the band a phone speaker can
+ * play, so the beat is heard without headphones. 0 is off and costs nothing. Off by default until
+ * the owner has judged a matched before and after.
+ */
+export const scoreSmallSpeaker = tune('smallSpeaker', 'Beat on small speakers', 0, 0, 1)
 export const scoreReverb = tune('reverb', 'Hall size', 0.9, 0, 1.5)
 /**
  * The lobby's mix: open, warm solar radiance by default (Solar Drift) rather than dark cavern resonance.
@@ -575,6 +581,7 @@ export class Score {
       arc.lobby = ls
     } else arc.lobby = undefined
     this.synth.setLevels(level, m.depth, this.setting(scoreReverb), arc, now)
+    this.synth.setSmallSpeaker(this.setting(scoreSmallSpeaker), now)
     if (!this.active) return
     // After a stall (a hidden tab, a long frame) start again from now; never play catch-up.
     if (this.nextTime < now - 0.05) { this.nextTime = now + 0.06; this.stalls++ }

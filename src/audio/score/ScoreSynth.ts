@@ -55,6 +55,20 @@ const DEFAULT_ARC: Arc = { tension: 0, release: 0 }
 const SUBMERGE_LN = Math.log(320 / 20000)
 const LN2 = Math.LN2
 
+/**
+ * Small-speaker harmonics (#842): a lopsided soft clip, so a low sine comes out with even and odd
+ * overtones. It passes through zero at zero, so silence in is silence out and the nodes can sleep.
+ */
+const overtoneCurve = (() => {
+  const curve = new Float32Array(1025), bias = 0.45, rest = Math.tanh(bias)
+  for (let i = 0; i < curve.length; i++) curve[i] = Math.tanh((i / 512 - 1) * 3 + bias) - rest
+  return curve
+})()
+/** The band a phone speaker can move and the ear reads as the pitch of a note below it, Hz. */
+export const SMALL_SPEAKER_BAND = [350, 1400] as const
+/** Level of each shaped copy at amount 1, beside its instrument. Starting values; the owner has not judged them yet. */
+const SMALL_SPEAKER_KICK = 0.5, SMALL_SPEAKER_BASS = 0.6
+
 const tanhCurve = (() => {
   const curve = new Float32Array(1025)
   for (let i = 0; i < curve.length; i++) curve[i] = Math.tanh((i / 512 - 1) * 2.5)
@@ -202,6 +216,9 @@ export class ScoreSynth {
   private readonly bassBus: GainNode
   private readonly drumBus: GainNode
   private readonly kick: OscillatorNode
+  /** Small-speaker harmonics: each shaped copy and where it plugs in, connected only while the amount is above zero. */
+  private readonly smallTaps: (readonly [GainNode, AudioNode])[] = []
+  private smallAmount = 0
   private readonly kickVca: GainNode
   private readonly hatVca: GainNode
   private readonly snareVca: GainNode
@@ -423,6 +440,19 @@ export class ScoreSynth {
     const hatFilter = filter('highpass', 7500); this.hatVca = gain(0, this.drumBus); noise.connect(hatFilter).connect(this.hatVca)
     const snareFilter = filter('bandpass', 600, 0.8); this.snareVca = gain(0, this.drumBus, snareWet); noise.connect(snareFilter).connect(this.snareVca)
     this.snareBody = osc('sine', 90); this.snareBodyVca = gain(0, this.drumBus, snareWet); this.snareBody.connect(this.snareBodyVca)
+    // Small speakers (#842). The kick is one falling sine and the bass rests under 200 Hz, so a
+    // phone speaker, which moves almost nothing below about 350 Hz, plays neither. A shaped copy
+    // of each, kept to the band such a speaker does play, lets the ear supply the missing pitch.
+    // Each copy joins its instrument's own bus, so it sleeps and ducks with it, and is left
+    // unplugged at amount 0: the score is then exactly what it was.
+    const overtones = (from: AudioNode, to: AudioNode, drive: number) => {
+      const shaper = own(c.createWaveShaper()); shaper.curve = overtoneCurve; shaper.oversample = '2x'
+      const low = filter('highpass', SMALL_SPEAKER_BAND[0]), high = filter('lowpass', SMALL_SPEAKER_BAND[1]), level = gain(0)
+      from.connect(gain(drive, shaper)); shaper.connect(low).connect(high).connect(level)
+      this.smallTaps.push([level, to])
+    }
+    overtones(this.kickVca, this.drumBus, 2.2)
+    overtones(this.bassVca, this.bassBus, 3)
 
     // Wind in the void: a band of noise that wanders, almost all of it in the hall.
     this.airBus = gain(0)
@@ -1147,6 +1177,21 @@ export class ScoreSynth {
     this.impact(pop); this.braam(pop, 0.7)
   }
 
+  /**
+   * How much of the small-speaker harmonics to mix in, 0 to 1 (#842). 0 unplugs them. The kick's
+   * copy is set a little under the bass's: its attack already clicks.
+   */
+  setSmallSpeaker(amount: number, now: number): void {
+    const next = Number.isFinite(amount) ? Math.max(0, Math.min(1, amount)) : 0
+    if (next === this.smallAmount || this.disposed) return
+    const was = this.smallAmount; this.smallAmount = next
+    for (let i = 0; i < this.smallTaps.length; i++) {
+      const [level, to] = this.smallTaps[i]
+      if (was === 0) level.connect(to)
+      level.gain.setTargetAtTime(next * (i === 0 ? SMALL_SPEAKER_KICK : SMALL_SPEAKER_BASS), now, 0.05)
+      if (next === 0) { level.gain.cancelScheduledValues(now); level.gain.value = 0; try { level.disconnect(to) } catch { /* already unplugged */ } }
+    }
+  }
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
