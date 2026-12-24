@@ -455,6 +455,26 @@ it('on a ledge no wider than the vehicle go up the hill, and never set a hoof ov
   }
 })
 
+it('keep to the side they chose on broken ground, with a driver steering after them, and are never driven through', () => {
+  // Bumps a pace or two across, on a tilt: whichever side it looks at, the footing changes as it goes.
+  for (const scale of [1, .55]) for (const start of [-.6, -.2, .2, .6]) for (const wave of [1.2, 2, 3]) for (const rough of [.2, .35, .5]) for (const tilt of [0, .3, .6]) {
+    const land = (x: number, z: number) => rough * Math.sin(2 * Math.PI * x / wave + .7) * Math.sin(2 * Math.PI * z / wave) + tilt * z
+    const ride = newBubbleRide(), pose = newCreaturePose(4), speed = 1.6
+    let x = -9, z = start, heading = 0, wheel: Heading | undefined, through = Infinity
+    for (let k = 0; k < 14 / FRAME; k++) {
+      const gx = ride.x - x, gz = ride.z - z, c = Math.cos(heading), s = Math.sin(heading)
+      if (Math.hypot(gx, gz) > 2.5 && gx * c + gz * s > 0) heading += Math.max(-1.2, Math.min(1.2, Math.atan2(c * gz - s * gx, c * gx + s * gz) / .2)) * FRAME
+      const hx = Math.cos(heading), hz = Math.sin(heading)
+      x += hx * speed * FRAME; z += hz * speed * FRAME
+      wheel = turnRate(wheel, hx * speed, hz * speed, FRAME)
+      stepBubbleRide(ride, pose, { radius: MOUNTAIN_GOAT.radius * scale, scale, ahead: 2.4, pace: 1, least: .5, field: true },
+        [{ id: 7, x, y: 0, z, vx: hx * speed, vz: hz * speed, turn: wheel.turn, hull: 2 }], FRAME, (a, b) => b - a, (dx, dz) => land(dx, dz) - land(0, 0))
+      if (Math.abs((ride.x - x) * hx + (ride.z - z) * hz) < 1.8) through = Math.min(through, Math.abs(hx * (ride.z - z) - hz * (ride.x - x)))
+    }
+    expect(through, `metres off its line, a goat of ${scale} from ${start}, bumps ${rough} m high and ${wave} m long on a tilt of ${tilt}`).toBeGreaterThan(1.1)
+  }
+})
+
 it('do not crowd together as they step aside', () => {
   // Three abreast, the vehicle's line through the first: all to one side, and still abreast.
   const radius = MOUNTAIN_GOAT.radius, places = [.2, 1.5, 2.6], rides = places.map(newBubbleRide), poses = places.map(() => newCreaturePose(4))
