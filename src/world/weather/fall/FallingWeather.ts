@@ -297,7 +297,7 @@ export class FallingWeather implements System {
         const q: N = abs(local.sub(offset.xyz)).sub(box.xyz.sub(offset.w)).toVar()
         const d = length(max(q, vec3(0))).add(min(max(q.x, max(q.y, q.z)), 0)).sub(offset.w)
         keep.assign(smoothstep(0, 0.1, d))
-        const out = abs(local.xz.sub(seat.xz)).toVar()
+        const out: N = abs(local.xz.sub(seat.xz)).toVar()
         const down = seat.y.sub(local.y).div(max(max(out.x.mul(NOSE_SIDE), out.y), 0.01))
         keep.mulAssign(float(1).sub(smoothstep(NOSE[0], NOSE[1], down).mul(seat.w)))
       })
@@ -353,7 +353,7 @@ export class FallingWeather implements System {
     // Where it is: its home in the box, carried by the air, wrapped into the box ahead of the lens.
     const moved = seat.xyz.mul(box).add(vec3(u.carried.x, u.carried.y.mul(kind.z).negate(), u.carried.z))
     const wander = vec3(sin(time.mul(u.form.w).add(seat.w.mul(43))) as N, 0, sin(time.mul(u.form.w).mul(0.83).add(seat.w.mul(71))) as N).mul(u.form.z)
-    const within = fract(moved.sub(cameraPosition).div(box).sub(u.ahead)).sub(0.5).toVar()
+    const within: N = fract(moved.sub(cameraPosition).div(box).sub(u.ahead)).sub(0.5).toVar()
     const local = within.add(u.ahead).mul(box).add(wander).toVar()
     const away = max(length(local), 0.001).toVar()
     const at = cameraPosition.add(local).toVar()
@@ -361,13 +361,15 @@ export class FallingWeather implements System {
     // How much of it shows: gone before the box's edge and at the lens, and only its share of a light fall.
     const show = Fn(() => {
       const out = float(0).toVar()
-      const side = abs(within).toVar()
+      const side: N = abs(within).toVar()
       const edge = smoothstep(LENS_CLEAR[0], LENS_CLEAR[1], away).mul(float(1).sub(smoothstep(0.4, 0.5, max(side.x, max(side.y, side.z))))).toVar()
+      // A streak shows while any of it can be over the water; the pixel ends it at the surface. Asked ahead of the branch:
+      // three writes what it first meets in a branch out again outside it, and that would read the water twice.
+      const dry = step01(water, at.y.add(STREAK_MOST / 2)).toVar()
       If(edge.greaterThan(0.001), () => {
         const amount = this.amountAt(at, step).mul(1.12).toVar()
         const ranked = smoothstep(kind.x, kind.x.add(0.12), amount)
-        // A streak shows while any of it can be over the water; the pixel ends it at the surface.
-        out.assign(edge.mul(ranked).mul(step01(water, at.y.add(STREAK_MOST / 2))).mul(step01(at.y, u.between.y)))
+        out.assign(edge.mul(ranked).mul(dry).mul(step01(at.y, u.between.y)))
       })
       return out
     })().toVar()
@@ -397,8 +399,7 @@ export class FallingWeather implements System {
     // there, and its own height over the water.
     const there = vec4(this.dry.inverse.mul(vec4(spot, 1)).xyz, spot.y.sub(water)).toVarying('vFallThere') as N
     const solid = show.mul(u.fall.z).mul(own.div(wide)).mul(wide.div(wide.add(run)).sqrt().sqrt())
-    // `show` stays out of the Fn: three writes a Fn's inputs out again, and that would read the water twice.
-    const shine = Fn(() => {
+    const shine: N = Fn(() => {
       const light = this.lit(toLens.negate()).toVar()
       const rgb = u.colour.mul(light).mul(turned.mul(0.5).add(0.5)).toVar()
       const more = float(1).toVar()
