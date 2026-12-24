@@ -19,7 +19,9 @@ import { sharedTerrain } from './sharedTerrain'
 
 const SEEDS = [373048, 1, 4242, 90210]
 /** A clock time at `u` seconds into the pod's round. */
-const wrapTo = (pod: { offset: number; period: number }, u: number) => ((u - pod.offset) % pod.period + pod.period) % pod.period
+const BASE = 1_800_000_000
+/** The room clock time near BASE at which the pod is `u` seconds into its round (narwhalAt wraps t + offset by the period). */
+const clockAt = (pod: { offset: number; period: number }, u: number) => BASE - (((BASE + pod.offset) % pod.period) + pod.period) % pod.period + u
 /** Body centre to tusk tip and to the fluke notch at scale 1, metres (the model's half extents). */
 const TUSK = 3.8, TAIL = 2.1
 
@@ -87,7 +89,7 @@ describe('the narwhal pod lives in water that fits it', () => {
     const pod = planNarwhals(world, leads, data.cell)
     if (!pod) return
     // The middle of the greeting: 23 s into the rest (it eases in from 10 s and out by 36 s).
-    const t = 1_800_000_000 + wrapTo(pod, pod.out + 23)
+    const t = clockAt(pod, pod.out + 23)
     const bodies = pod.members.map((_, m) => { const b = newBody(), p = newWhalePose(); narwhalAt(pod, m, leads, world, data.cell, t, b, p); return b })
     expect(bodies[0].act).toBe('tusk')
     expect(bodies[1].act).toBe('tusk')

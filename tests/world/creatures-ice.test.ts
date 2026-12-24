@@ -140,11 +140,11 @@ describe('the mounted family', () => {
       const held = snapshot()
       for (let i = 0; i < 20; i++) { seconds += 0.1; now += 0.1; fauna.update(seconds) }
       expect(snapshot()).toEqual(held)
-      // Budgets for the whole family at each level: 27 slope penguins and 16 lead penguins, 4 seals, 2 foxes at most, by the contract's per-animal budgets.
-      const [near, middle, far] = fauna.triangles()
-      expect(near).toBeLessThanOrEqual(43 * 2500 + 4 * 8000 + 2 * 6000)
-      expect(middle).toBeLessThanOrEqual(43 * 1000 + 4 * 3500 + 2 * 2500)
-      expect(far).toBeLessThanOrEqual(43 * 300 + 4 * 1200 + 2 * 400)
+      // Budgets for the whole family at each level, from each model's own limit (creatures-model-ice):
+      // 43 penguins (27 on the slopes at most, 2 lead files of 8), 4 narwhals, 4 seals, 2 foxes.
+      const PENGUIN = [2500, 1000, 300], NARWHAL = [9000, 4000, 1200], SEAL = [8000, 3500, 1200], FOX = [6000, 2500, 400]
+      const levels = fauna.triangles()
+      for (let l = 0; l < 3; l++) expect(levels[l], `level ${l}`).toBeLessThanOrEqual(43 * PENGUIN[l] + 4 * NARWHAL[l] + 4 * SEAL[l] + 2 * FOX[l])
     } finally { fauna.dispose() }
     expect(wildlifeSourceCount()).toBe(before)
     expect(scene.children.filter(o => o.name === 'Glacial fauna').length).toBe(0)
