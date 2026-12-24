@@ -4002,10 +4002,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextAscent = nextAlpine && ascent
       const nextGranitic = ascent && relief === 4
       // World entry names the world's ground pack; every other pack leaves graphics memory (#926).
-      worldPack = terrainPbrPackFor({ look, ascent, relief })
+      const ownPack = terrainPbrPackFor({ look, ascent, relief })
       // The lava field is an array texture too, read by every lava world and always by Kalraith's look.
-      if ((nextLava || Math.round(look) === LOOK_KALRAITH) && !lavaPackFits()) worldPack = null
-      setResidentTerrainPbrPack(worldPack)
+      const noRoom = (nextLava || Math.round(look) === LOOK_KALRAITH) && !lavaPackFits()
+      worldPack = noRoom ? null : ownPack
+      setResidentTerrainPbrPack(worldPack, noRoom ? ownPack : null)
       const nextLayered = layeredPackOf(worldPack)
       const nextSierra = nextGranitic || (ascent && relief === 3)
       const nextRouteLook = hasRoutePalette

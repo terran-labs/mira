@@ -18,6 +18,7 @@ import { params } from '../../shared/params'
 import '../../src/world/terrain/settings'
 import { flashSwitches } from '../../src/core/flashSwitches'
 import { presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
+import { groundReportLine } from '../../src/core/groundReport'
 import { GROUND_SAMPLED_TEXTURES, GROUND_TEXTURES_BESIDE_CASCADES, LAVA_PACK_TEXTURES_BESIDE_CASCADES, LIVE_ONLY_TEXTURES, noteGrantedSampledTextures } from '../../src/core/textureBudget'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { createTerrainMaterial, type GroundNode } from '../../src/world/terrain/material'
@@ -50,8 +51,8 @@ const LAYERED_WORLDS: Readonly<Record<LayeredWorld, readonly [number, boolean, b
   desert: [1, false, false, 20000],
 }
 
-function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, world: 'alpine' | LayeredWorld = 'alpine', shadeFirst = false) {
-  noteGrantedSampledTextures({ backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage: GROUND_SAMPLED_TEXTURES } } } })
+function buildAlpineGroundWgsl(prof: 1 | 2, level: QualityLevel, pbr: 0 | 1, world: 'alpine' | LayeredWorld = 'alpine', shadeFirst = false, granted = GROUND_SAMPLED_TEXTURES) {
+  noteGrantedSampledTextures({ backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage: granted } } } })
   params.set(qualityProfile.def.id, prof)
   params.set(qualityLevel.def.id, level)
   for (const [id, v] of Object.entries(presetFor(level))) params.set(id, v)
@@ -171,6 +172,19 @@ describe('biome KTX2 PBR terrain packs (#762)', () => {
         expect(pbr.totalTex, `${world}: total sampled textures`).toBeLessThanOrEqual(GROUND_SAMPLED_TEXTURES)
       }
     }
+  })
+
+  it('leaves a lava world its generated ground on a device with no texture to spare, and says so (#926)', () => {
+    // The bug this catches: Volcanic at Ultra asks for one texture too many and no ground is drawn at all.
+    for (const granted of [16, 17]) {
+      const generated = buildAlpineGroundWgsl(2, 5, 0, 'volcanic', false, granted), pack = buildAlpineGroundWgsl(2, 5, 1, 'volcanic', false, granted)
+      expect(pack.arrays, `granted ${granted}: no pack bound`).toBe(generated.arrays)
+      expect(pack.totalTex, `granted ${granted}: fits`).toBeLessThanOrEqual(granted)
+      expect(groundReportLine()).toContain(`this device granted ${granted}`)
+    }
+    buildAlpineGroundWgsl(2, 5, 1, 'volcanic')
+    expect(groundReportLine()).toContain('volcanic photographs')
+    expect(groundReportLine()).toContain(`${GROUND_SAMPLED_TEXTURES} textures per shader granted`)
   })
 
   it('keeps the pack in the ground colour when the grass shade is installed after the world (#926)', () => {

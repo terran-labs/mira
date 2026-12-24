@@ -222,7 +222,13 @@ try {
     }
     const packStats = await page.evaluate(() => window.__miraPbrRocksStats ?? null)
     if (off && packRequests.length) throw new Error(`generated ground requested ${packRequests[0].path}`)
-    const row = { size, mode: mode.name, profile, backend: await page.evaluate(() => window.mira.game.backend), packStats, packRequests }
+    // What this browser's adapter offers and what the game was granted, for the texture budget (#772).
+    const textures = await page.evaluate(async () => ({
+      granted: (await import('/src/core/textureBudget.ts')).grantedSampledTextures(),
+      adapter: (await navigator.gpu?.requestAdapter({ featureLevel: 'compatibility' }))?.limits.maxSampledTexturesPerShaderStage ?? null,
+      ground: await import('/src/core/groundReport.ts').then(m => m.groundReportLine(), () => null),
+    }))
+    const row = { size, mode: mode.name, profile, backend: await page.evaluate(() => window.mira.game.backend), textures, packStats, packRequests }
     report.loads.push(row)
     console.log(`GROUND LOAD ${size} ${mode.name}: ${JSON.stringify(row)}`)
     await context.close()

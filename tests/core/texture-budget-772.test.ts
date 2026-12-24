@@ -114,6 +114,10 @@ describe('ground sampled textures (#772)', () => {
     expect(sampledTexturesToRequest(48)).toBe(GROUND_SAMPLED_TEXTURES)
     expect(sampledTexturesToRequest(GROUND_SAMPLED_TEXTURES)).toBe(GROUND_SAMPLED_TEXTURES)
     expect(sampledTexturesToRequest(BASELINE_SAMPLED_TEXTURES + 1)).toBe(BASELINE_SAMPLED_TEXTURES + 1)
+    // Asking for more than an adapter reports fails device creation, so no reported limit may be exceeded (#926).
+    for (let reported = 1; reported <= 64; reported++) expect(sampledTexturesToRequest(reported) ?? 0, `adapter reports ${reported}`).toBeLessThanOrEqual(reported)
+    // A lava world lays its ground pack only on a grant of everything it needs: 16 and 17 are too few.
+    expect([16, 17, 18].map(limit => lavaPackFits(limit))).toEqual([false, false, true])
     expect(sampledTexturesToRequest(BASELINE_SAMPLED_TEXTURES)).toBeUndefined()
     expect(sampledTexturesToRequest(undefined)).toBeUndefined()
     expect(sampledTexturesToRequest(48, true)).toBeUndefined()
@@ -131,7 +135,7 @@ describe('ground sampled textures (#772)', () => {
   })
 
   it('fits every ground variant on every level within what the device grants: 16, asked for, or more', () => {
-    for (const limit of [BASELINE_SAMPLED_TEXTURES, GROUND_SAMPLED_TEXTURES, 48]) {
+    for (const limit of [BASELINE_SAMPLED_TEXTURES, BASELINE_SAMPLED_TEXTURES + 1, GROUND_SAMPLED_TEXTURES, 48]) {
       grant(limit)
       for (const prof of [2, 1] as const) for (const level of [1, 2, 3, 4, 5] as QualityLevel[]) {
         const profile = prof === 2 ? 'desktop' : 'mobile'
@@ -150,5 +154,5 @@ describe('ground sampled textures (#772)', () => {
         }
       }
     }
-  }, 180_000) // About 20 s on a quiet machine: one real lit-scene shader build per variant (3 grants, 10 level and profile pairs, 10 looks, 2 ground kinds).
+  }, 180_000) // About 20 s on a quiet machine: one real lit-scene shader build per variant (4 grants, 10 level and profile pairs, 10 looks, 2 ground kinds).
 })

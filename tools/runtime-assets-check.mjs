@@ -90,6 +90,9 @@ export function classify(mime = '', path = '') {
   return m ? 'other' : 'unknown'
 }
 
+/** A world whose ground pack the session must see arrive (src/world/terrain/pbrTerrainPackRegistry.ts). */
+const GROUND_PACK_WORLD = { world: 'archipelago', pack: 'tropic' }
+
 /** The allowlist entry that accepts this record, or null. */
 export function allowed(record) {
   return ALLOWLIST.find((a) => a.kind === record.kind && (!a.type || a.type === record.type) && a.pattern.test(record.path ?? '')) ?? null
@@ -502,6 +505,19 @@ async function main() {
           return { faces, used }
         })
         return `${fonts.faces.filter((f) => f.status === 'loaded').length} faces loaded`
+      })
+      // The world this session drops into may have no ground pack, and a run that saw none proves nothing about them (#926).
+      await step('enter a world with a ground pack', async () => {
+        await page.waitForFunction(() => { const s = window.mira.shell; return !s.dropping && s.galaxy?.live && !s.galaxy.opening }, null, { timeout: 60000 })
+        await evaluate(id => { window.mira.shell.tapWorld(id) }, GROUND_PACK_WORLD.world)
+        await page.waitForFunction(id => window.mira.shell.playing && !window.mira.shell.dropping && window.mira.planets.currentPlanet().id === id, GROUND_PACK_WORLD.world, { timeout: 120000 })
+        await page.waitForFunction(id => { const s = window.__miraPbrRocksStats; return s?.packId === id && (s.ready || s.failed) }, GROUND_PACK_WORLD.pack, { timeout: 60000 }).catch(() => {})
+        const loaded = await evaluate(id => { const s = window.__miraPbrRocksStats; return s?.packId === id && s.ready }, GROUND_PACK_WORLD.pack)
+        await Promise.all(pending)
+        const seen = network.filter(r => r.path.startsWith(`/assets/terrain/${GROUND_PACK_WORLD.pack}-`) && r.path.endsWith('.ktx2') && r.status === 200)
+        if (!seen.length) throw new Error(`${GROUND_PACK_WORLD.world} never requested its ${GROUND_PACK_WORLD.pack} ground pack`)
+        if (!loaded) throw new Error(`the ${GROUND_PACK_WORLD.pack} ground pack was requested and did not load`)
+        return `${seen[0].path}, ${seen[0].bytes} bytes`
       })
       await page.waitForTimeout(500)
       await Promise.all(pending)

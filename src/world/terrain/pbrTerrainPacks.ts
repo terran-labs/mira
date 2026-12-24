@@ -7,6 +7,8 @@ import { defineParam, params } from '../../../shared/params'
 import { onFieldSwitches } from '../../core/fieldSwitches'
 import { flashSwitches } from '../../core/flashSwitches'
 import { resolvedQualityProfile } from '../../core/quality'
+import { setGroundReport } from '../../core/groundReport'
+import { GROUND_SAMPLED_TEXTURES, grantedSampledTextures } from '../../core/textureBudget'
 import type { GroundNode } from './material'
 import { shadeAt } from './seamShift'
 import { rockSnowColour, rockSnowCover } from './alpineRockSnow'
@@ -202,12 +204,30 @@ export function onTerrainPbrStateChange(listener: () => void): () => void {
  * World entry (#926): `packId` is the entered world's ground pack, or null for a world that has
  * none. Every other pack leaves graphics memory, and the world's own pack is fetched when it is
  * enabled. Called by the ground material on every world it is given (material.ts setLook).
+ * `withheld` is a pack the world owns and this device has no texture to spare for; it is only reported.
  */
-export function setResidentTerrainPbrPack(packId: TerrainPbrPackId | null): void {
+export function setResidentTerrainPbrPack(packId: TerrainPbrPackId | null, withheld: TerrainPbrPackId | null = null): void {
+  entered = { packId, withheld }
   residency.enter(packId)
   for (const queued of [...pendingPackIds]) if (queued !== packId) pendingPackIds.delete(queued)
   if (packId && pbrRocksActive(packId)) void ensureTerrainPbrPackLoaded(packId)
 }
+
+let entered: { packId: TerrainPbrPackId | null; withheld: TerrainPbrPackId | null } | null = null
+
+/** Which ground the entered world is wearing and why, for the copied Diagnostics report. */
+setGroundReport(() => {
+  const granted = `${grantedSampledTextures()} textures per shader granted`
+  if (!entered) return 'no world built yet'
+  const { packId, withheld } = entered
+  if (withheld) return `generated; the ${withheld} photographs need ${GROUND_SAMPLED_TEXTURES} textures per shader and this device granted ${grantedSampledTextures()}, so they were not downloaded`
+  if (!packId) return `generated; this world has no photographs; ${granted}`
+  const { stats } = runtimeFor(packId)
+  if (flashSwitches.pbrRocks0 || terrainPbrRocks.value <= 0.5) return `generated; the ${packId} photographs are switched off; ${granted}`
+  if (runtimeFor(packId).failed) return `generated; the ${packId} photographs failed to load (${stats?.error ?? 'no reason given'}); ${granted}`
+  if (!stats?.ready) return `generated until the ${packId} photographs arrive; ${granted}`
+  return `${packId} photographs, ${stats.tier} file, ${(stats.wireBytes / 1024).toFixed(0)} KiB; ${granted}`
+})
 
 /** The pack the entered world holds in graphics memory, or null. */
 export function residentTerrainPbrPack(): TerrainPbrPackId | null {
