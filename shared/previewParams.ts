@@ -211,6 +211,15 @@ export const skyShaftSkyFloor = defineParam<number>({
   group: 'Sky', scope: 'client', default: 0.38, min: 0, max: 1, step: 0.01,
 })
 /**
+ * sky.shaftSkyFloorLow: the same share with the sun low, where one mountain's shadow fills the whole dusk
+ * sky (#823). At 0.38 that sky kept about a third of its light; at 0.75 it keeps about two thirds and the
+ * shadow still reads as a soft wedge. The day's value takes over as the sun climbs (atmoNodes.ts shaftSkyFloorAt).
+ */
+export const skyShaftSkyFloorLow = defineParam<number>({
+  id: 'sky.shaftSkyFloorLow', label: 'Sky light kept inside those shadows at a low sun',
+  group: 'Sky', scope: 'client', default: 0.75, min: 0, max: 1, step: 0.01,
+})
+/**
  * sky.shaftCloudShade: the most of the sun a cloud takes from the air in its shadow (#556). Production 0.7
  * is the shafts as shipped; the beta's 0.45, ported with the sky floor, keeps the sky behind cloud from
  * going grey. A client setting: it is a look.
@@ -1230,6 +1239,37 @@ export const terrainSubsurfaceLook = defineParam<number>({
 export const terrainCliffGeology = defineParam<number>({
   id: 'terrain.cliffGeology', label: 'Cliff geology: beds, partings and ledges (preview)',
   group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 1,
+})
+/**
+ * Bed breakup (issue 898, src/world/terrain/bedBreakup.ts): the rock's beds stop running level
+ * from one end of a cliff to the other. Fault blocks drop and tilt them, the stack dips, and
+ * joints cut the near beds. 0 is the shipped ground, exactly: the breakup is compiled out.
+ * A change of the switch builds the ground's surface once; the three multipliers are one uniform.
+ */
+export const terrainBedBreakup = defineParam<number>({
+  id: 'terrain.bedBreakup', label: 'Rock beds: fault blocks, dip and joints (preview)',
+  group: 'Terrain', scope: 'client', default: 0, min: 0, max: 1, step: 1,
+})
+export const terrainBedDip = defineParam<number>({
+  id: 'terrain.bedDip', label: 'Rock beds: dip, times the planet\'s own',
+  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 3, step: 0.05,
+})
+export const terrainBedThrow = defineParam<number>({
+  id: 'terrain.bedThrow', label: 'Rock beds: fault throw, times the planet\'s own',
+  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 3, step: 0.05,
+})
+export const terrainBedJoints = defineParam<number>({
+  id: 'terrain.bedJoints', label: 'Rock beds: joint darkness, times the planet\'s own',
+  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
+})
+/**
+ * Columnar basalt (issue 884, src/world/terrain/basaltFlow.ts): on Fire, the massive bed of each package stands in
+ * cooling columns. It reads the broken beds, so it draws only while terrain.bedBreakup is on. 0 is the shipped
+ * ground, exactly: it is compiled out. A change builds the ground's surface once.
+ */
+export const terrainBasaltColumns = defineParam<number>({
+  id: 'terrain.basaltColumns', label: 'Volcanic rock: basalt columns in thick beds, needs broken beds (preview)',
+  group: 'Terrain', scope: 'client', default: 0, min: 0, max: 1, step: 1,
 })
 export const terrainMacroNormalsAA = defineParam<number>({
   id: 'terrain.macroNormalsAA', label: 'Far rock relief and steady highlights (preview)',
