@@ -2,7 +2,7 @@ import { MathUtils, Quaternion, type Group } from 'three/webgpu'
 import { placeOf } from '../../chain'
 import { fixed, strand } from '../../worldFauna/skin'
 import { Sculpt, joint, color, mix, sides, smooth, type Coat, type Socket } from '../../worldFauna/sculpt'
-import { limb, point, unit } from './limb'
+import { limb, point, settle, unit } from './limb'
 import type { HeronModel } from './types'
 
 const slate = color(0x69859a), silver = color(0xb2c4cb), ink = color(0x1e3145)
@@ -21,7 +21,7 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
   const tail = joint(body,'tail',-.221,.026)
   const legs = heronPads.map((pad,i) => {
     const s = sides[i], hip = point(-.022,-.073,pad.z)
-    const leg = limb(root,body,s<0?'left leg':'right leg',hip,pad,
+    const leg = limb(root,body,s<0 ? 'left leg' : 'right leg',hip,pad,
       {upper:.256,lower:.25,ankle:.01,fore:true},point(-1))
     const hock = point()
     placeOf(leg.lower,root,hock)
@@ -29,12 +29,13 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
     return {...leg,hip,hock,socket,s}
   })
   const wings = sides.map(s=>{
-    const name = s<0?'L':'R'
+    const name = s<0 ? 'L' : 'R'
     const arm = joint(body,'shoulder'+name,.068,.035,.098*s)
+    const coverts = joint(arm,'shoulder coverts '+name)
     const elbow = joint(arm,'elbow'+name,0,0,.211*s)
     const hand = joint(elbow,'wrist'+name,0,0,.222*s)
     const socket: Socket = {at:point(.029,.036,.121*s),way:point(0,.25,s),along:.135,across:.055}
-    return {arm,elbow,hand,s,socket}
+    return {arm,coverts,elbow,hand,s,socket}
   })
   // The curves return over the breast. Transfer by height up the neck
   // and then by distance along the nape so the entire skull faces together.
@@ -52,8 +53,8 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
     [.215,.412,0,.049,.045],[.25,.414,0,.041,.039],[.277,.411,0,.021,.021],
     [.297,.418,0,.011,.014],[.466,.412,0,.0015,.001],
   ],(p,h,f,t)=>{
-    if(t>.86) return mix(gold,tan,smooth(h,.23,.94))
-    if(t>.72) {
+    if (t>.86) return mix(gold,tan,smooth(h,.23,.94))
+    if (t>.72) {
       const stripe = smooth(h,.23,.41)*(1-smooth(h,.63,.84))
       return mix(snow,ink,stripe*smooth(p.x,.146,.185))
     }
@@ -61,10 +62,10 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
     const streak = smooth(-h,.44,.93)*smooth(Math.cos(f*16),.18,.93)
     const throat = mix(mix(tan,snow,smooth(-h,-.55,.77)),ink,streak*(.48+.28*Math.cos(63*p.y)))
     return mix(mix(silver,slate,smooth(h,-.7,.69)),throat,bib)
-  },{rings:12,nearRings:17,steps:3,grain:.32,sockets:[...legs,...wings].map(l=>l.socket)})
+  },{rings:12,nearRings:16,steps:3,grain:.32,sockets:[...legs,...wings].map(l=>l.socket)})
 
   const down = point(0,-1)
-  for(const {upper,lower,foot,hock,pad,socket} of legs) {
+  for (const {upper,lower,foot,hock,pad,socket} of legs) {
     const z = pad.z
     coat.over(strand(root,upper,[
       {bone:lower,at:hock,way:down,soft:.029},
@@ -83,34 +84,35 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
         [pad.x+x,-.566,z+spread,.002]],reed,5,2)
     }
   }
-  for(const {arm,hand,s,socket} of wings) {
+  for (const {coverts,hand,s,socket} of wings) {
     const along = point(0,0,s)
-    coat.over(strand(root,arm,[{bone:hand,at:point(0,0,.421*s),way:along,soft:.186}]))
+    coat.over(strand(root,coverts,[{bone:hand,at:point(0,0,.421*s),way:along,soft:.186}]))
     const axis: [number,number,number] = [-s,0,0]
     coat.limb(socket,[
       [.028,.033,.146*s,.043,.121],[.016,.027,.23*s,.042,.146],
       [.011,.021,.32*s,.035,.151],[.018,.024,.428*s,.027,.149],
       [.034,.032,.531*s,.022,.13],[.023,.029,.621*s,.018,.128],
-      [-.006,.021,.73*s,.014,.109],[-.048,.023,.821*s,.008,.05],[-.055,.029,.847*s,.003,.017],
+      [-.006,.021,.73*s,.014,.109],[-.048,.023,.821*s,.008,.05],[-.045,.035,.925*s,.003,.029],
     ],(p,h,f,t)=>{
-      const blue = mix(slate,silver,.23+.27*h+.065*Math.cos(142*p.z))
-      return mix(blue,ink,.83*smooth(-p.x,.019,.102)+.16*t)
+      const scallop = Math.cos(110*Math.abs(p.z)+24*p.x)
+      const blue = mix(slate,silver,.23+.27*h+.12*scallop)
+      return mix(blue,ink,.57*smooth(-p.x,.019,.153)+.14*t+.07*scallop)
     },{axis,rings:10,nearRings:15,steps:3,grain:.27})
     coat.over(fixed(root,hand))
     for (let j=0;j<7;j++) {
-      const x = .127-.036*j, reach = .952-.005*(j-2)**2
+      const x = .127-.036*j, reach = .952-.008*(j-2)**2
       coat.loft([[x,.031,.647*s,.006,.021],[x-.031,.032,.797*s,.006,.02],
-        [x-.07-.008*j,.054,reach*s,.002,.01]],mix(ink,slate,.27-.03*j),
-      {axis,rings:6,steps:2,near:j!==2,grain:.2})
+        [x-.07-.008*j,.046,reach*s,.002,.012]],mix(ink,slate,.27-.03*j),
+      {axis,rings:6,steps:2,near:true,grain:.2})
     }
   }
   coat.over(fixed(root,tail))
   coat.loft([[-.386,.004,0,.006,.054],[-.326,.019,0,.019,.092],[-.196,.03,0,.043,.08]],
     (_p,h,f)=>mix(ink,slate,.19+.24*h+.17*Math.cos(14*f)),{rings:8,steps:3,grain:.18})
   coat.over(fixed(root,body))
-  for(const s of sides) for(let i=0;i<3;i++) {
+  for (const s of sides) for(let i=0;i<2;i++) {
     coat.tube([[.19,.034,s*(.014+.019*i),.005],[.217,-.046,s*(.019+.019*i),.008],
-      [.148-.011*i,-.144+i*.015,s*(.024+.022*i),.001]],i===2?slate:snow,6,2)
+      [.148-.011*i,-.144+i*.015,s*(.024+.022*i),.001]],i===1 ? slate : snow,6,2)
   }
   coat.finish()
 
@@ -119,8 +121,8 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
   for (const s of sides) {
     mask.tube([[.009,.029,.033*s,.007],[-.077,.036,.024*s,.006],
       [-.158,.011,.016*s,.001]],ink,7,3)
-    eyes.oval([.02,.009,.041*s],[.011,.01,.006],gold,0,9)
-    eyes.oval([.021,.01,.046*s],[.005,.005,.002],0x16212b,0,7)
+    eyes.oval([.02,.009,.041*s],[.011,.01,.006],gold,0,8,true)
+    eyes.oval([.021,.01,.046*s],[.005,.005,.002],0x16212b,0,7,'only')
     eyes.oval([.023,.012,.048*s],[.0016,.0016,.001],snow,0,5)
   }
   mask.finish()
@@ -156,7 +158,7 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
       jaw.rotation.z = -.17*unit(p.beak)
       tail.rotation.set(p.tailTwist,0,p.tailPitch)
       tail.scale.z = .64+.36*unit(p.tail)
-      for (const [i,{s,goal,pad,solve}] of legs.entries()) {
+      for (const [i,{s,goal,pad}] of legs.entries()) {
         const lift = smooth(s*rest,.18,1)
         const print = p.prints?.[i]
         const arc = Math.max(0,s*Math.cos(p.stride))*watch
@@ -171,20 +173,22 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
         goal.at.lerp(at.set(-.515,-.134,s*.057),1-extend)
         goal.turn.multiply(angles.setFromAxisAngle(sideways,
           -.46*(print?.lift??arc)-1.64*lift-2.74*(1-extend)-.16*unit(p.grip)))
-        solve()
       }
-      for(const {arm,elbow,hand,s} of wings) {
+      settle(body,legs)
+      for (const {arm,coverts,elbow,hand,s} of wings) {
         const beat = MathUtils.clamp(p.flap,-1,1)*spread
         const flex = unit(p.flex)*spread
-        const sweep = 1.45*fold+.28*flex
+        const sweep = 1.481*fold+.28*flex
+        arm.position.set(.068-.026*fold,.035+.005*fold,s*(.098-.011*fold))
         arm.rotation.set(-s*(spread*p.dihedral+.74*beat),-s*sweep,0,'YXZ')
-        elbow.rotation.set(-s*.29*beat,s*(2.92*fold+.61*flex),0,'YXZ')
-        hand.rotation.set(s*.55*beat,-s*(3.04*fold+.47*flex),0,'YXZ')
+        elbow.rotation.set(-s*.29*beat,s*(2.96*fold+.61*flex),0,'YXZ')
+        hand.rotation.set(s*.55*beat,-s*(3.03*fold+.47*flex),0,'YXZ')
         // Turn the broad vanes onto the flank around the long axis of each
         // section, leaving the elbow's actual pivot where the arm took it.
-        arm.rotateZ(1.34*fold)
-        elbow.quaternion.premultiply(angles.setFromAxisAngle(sideways,-1.34*fold))
-        hand.rotateZ(1.34*fold)
+        coverts.rotation.z = 1.41*fold
+        coverts.scale.x = 1-.27*fold
+        hand.rotateZ(1.48*fold)
+        hand.scale.set(1-.68*fold,1,1-.06*fold)
       }
     },
   }

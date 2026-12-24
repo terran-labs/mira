@@ -185,8 +185,8 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
       for (let j=0;j<prints.length;j++) {
         const pad = heronPads[j]
         prints[j].at.copy(pad)
-        prints[j].at.y -= .004
-        prints[j].turn.setFromEuler(shiftEuler.set(.16*Math.sign(pad.z),0,-.036))
+        prints[j].at.y -= .006
+        prints[j].turn.setFromEuler(shiftEuler.set(.165*Math.sign(pad.z),0,-.077))
         prints[j].lift = 0
       }
     } else {

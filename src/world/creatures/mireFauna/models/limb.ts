@@ -1,4 +1,5 @@
 import { Quaternion, Vector3, type Group } from 'three/webgpu'
+import { placeOf } from '../../chain'
 import { solveLimb, type LimbSpec } from '../../rig'
 import { joint, smooth } from '../../worldFauna/sculpt'
 
@@ -14,8 +15,25 @@ export function limb(root: Group, parent: Group, name: string, hip: Vector3, pad
   const chain = {upper,lower,foot}
   const goal = {at:pad.clone(),turn:new Quaternion(),pole}
   const solve = () => solveLimb(chain,root,spec,goal)
+  const reach = spec.upper + spec.lower - .0001
+  const origin = point(), ankle = point()
+  function drop() {
+    placeOf(upper,root,origin)
+    ankle.set(0,spec.ankle??0,0).applyQuaternion(goal.turn).add(goal.at)
+    const horizontal = (origin.x-ankle.x)**2+(origin.z-ankle.z)**2
+    return Math.max(0,origin.y-ankle.y-Math.sqrt(Math.max(0,reach*reach-horizontal)))
+  }
   solve()
-  return {upper,lower,foot,goal,solve,pad}
+  return {upper,lower,foot,goal,solve,pad,drop}
+}
+
+/** On a slope lower the body once for the farthest print. Solving each
+ * leg at full stretch on its own would leave the downhill foot in the air. */
+export function settle(body: Group, legs: ReturnType<typeof limb>[]) {
+  let lower = 0
+  for (const leg of legs) lower = Math.max(lower,leg.drop())
+  body.position.y -= lower
+  for (const leg of legs) leg.solve()
 }
 
 export interface Print { at: Vector3; turn: Quaternion; lift: number }

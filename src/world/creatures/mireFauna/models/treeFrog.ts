@@ -18,15 +18,15 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
   const lids = joint(head,'lower lids',.008,.002)
   const throat = joint(head,'throat',.007,-.006)
   const legs = [true,false].flatMap(fore=>sides.map(s=>{
-    const hip = point(fore?.009:-.018,-.002,s*.011)
-    const pad = point(fore?.018:-.023,-.017,s*(fore?.022:.026))
-    const pole = point(fore?-1:1,.09,s*(fore?.74:.48))
-    const leg = limb(root,body,(fore?'arm':'leg')+(s<0?' L':' R'),hip,pad,
-      {fore,upper:fore?.016:.024,lower:fore?.018:.027},pole)
+    const hip = point(fore ? .011 : -.019,-.002,s*.011)
+    const pad = point(fore ? .021 : -.024,-.017,s*(fore ? .022 : .028))
+    const pole = point(fore ? -.55 : 1,.07,s*(fore ? 1 : .95))
+    const leg = limb(root,body,(fore ? 'arm' : 'leg')+(s<0 ? ' L' : ' R'),hip,pad,
+      {fore,upper:fore ? .015 : .024,lower:fore ? .019 : .027},pole)
     const knee = point()
     placeOf(leg.lower,root,knee)
     const socket: Socket = {at:point(hip.x,-.004,s*.013).multiplyScalar(100),
-      way:point(0,-.57,s),along:fore?.54:.72,across:fore?.47:.63}
+      way:point(0,-.57,s),along:fore ? .54 : .72,across:fore ? .47 : .63}
     return {...leg,fore,s,knee,hip,socket}
   }))
 
@@ -64,7 +64,7 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
     }
     const station = (p: typeof hip, q: typeof hip, t: number, radius: number) =>
       [...p.clone().lerp(q,t).multiplyScalar(100).toArray(),radius]
-    const r = fore?.425:.64
+    const r = fore ? .425 : .64
     skin.over(hold)
     skin.limb(socket,[
       station(hip,knee,.36,r),station(hip,knee,.62,r*1.03),
@@ -79,10 +79,10 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
     const x = 100*pad.x, z = 100*pad.z
     skin.loft([[x-.24,-1.67,z,.115,.16],[x+.16,-1.7,z,.17,.41],[x+.44,-1.73,z,.087,.33]],
       lime,{rings:7,steps:2,near:true})
-    const digits = fore?4:5
+    const digits = fore ? 4 : 5
     for (let j=0;j<digits;j++) {
-      const a = (j/(digits-1)-.5)*2.14+(fore?.19:-.17)
-      const len = (fore?1.27:1.54)-.15*Math.abs(a)
+      const a = (j/(digits-1)-.5)*2.14+(fore ? .19 : -.17)
+      const len = (fore ? 1.27 : 1.54)-.15*Math.abs(a)
       const dx = len*Math.cos(a), dz = s*len*Math.sin(a)
       skin.loft([[x+.13,-1.68,z+dz*.14,.104],[x+dx*.59,-1.59,z+dz*.61,.088],
         [x+dx,-1.80,z+dz,.071]],(_p,h,f,t)=>mix(lime,honey,.92*t),{rings:5,steps:1,near:'only'})
@@ -97,16 +97,16 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
   for (const s of sides) {
     mask.oval([.007,.006,.012*s],[.0094,.0096,.0084],fern,0,10)
     mask.oval([.018,.004,.005*s],[.0011,.0007,.001],moss,0,6)
-    mask.tube([[.011,-.002,.018*s,.0006],[.018,-.001,.012*s,.0004],
+    mask.tube([[.011,-.002,.0189*s,.00041],[.018,-.001,.0132*s,.00039],
       [.022,0,0,.0002]],moss,5)
     gaze.loft([[.002,.009,.016*s,.001],[.005,.009,.016*s,.0057,.0054],
       [.009,.009,.016*s,.0069,.0064],[.013,.009,.016*s,.0056,.0052],[.016,.009,.016*s,.001]],
     (_p,h,f)=>mix(honey,cream,.14+.36*h+.085*Math.cos(16*f)),{rings:11,steps:2})
-    gaze.oval([.01,.009,.0202*s],[.0058,.0025,.003],black,0,9)
-    gaze.oval([.012,.011,.0226*s],[.0011,.0011,.0007],0xfffbe4,0,5)
+    gaze.oval([.01,.009,.0194*s],[.0054,.0026,.00365],black,0,9)
+    gaze.oval([.012,.011,.0224*s],[.00087,.00087,.00044],0xfffbe4,0,5)
     // The translucent-looking rim rises from below, leaving the iris round.
     mask.over(fixed(root,lids))
-    mask.oval([.009,-.0005,.016*s],[.0079,.0036,.00765],lime,0,10)
+    mask.oval([.009,.002,.0148*s],[.0078,.00165,.0077],fern,0,10)
     mask.over(skull)
   }
   mask.finish()
@@ -134,16 +134,16 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
         -.09*cling-MathUtils.clamp(p.headPitch,-.41,.41)+.16*voice-.13*arch,'YZX')
       head.position.y = .004+.004*voice
       const blink = unit(p.blink)
-      lids.position.y = .002+.0074*blink
-      lids.scale.y = 1+1.68*blink
+      lids.position.y = .002+.0069*blink
+      lids.scale.set(1,1+4.22*blink,1+.08*blink)
       throat.scale.setScalar(.42+.056*breath+.58*voice)
       for (const {fore,s,goal,pad,solve} of legs) {
         // The hands peel first and reach the new leaf ahead of the feet.
-        const flight = smooth(phase,fore?0:.07,fore?.26:.38)*(1-smooth(phase,fore?.54:.68,fore?.87:1))
-        reach.set(fore?.039:-.066,fore?.004:-.012,s*(fore?.019:.018))
+        const flight = smooth(phase,fore ? 0 : .07,fore ? .26 : .38)*(1-smooth(phase,fore ? .54 : .68,fore ? .87 : 1))
+        reach.set(fore ? .039 : -.066,fore ? .004 : -.012,s*(fore ? .019 : .018))
         goal.at.copy(pad).lerp(reach,flight)
-        goal.turn.setFromAxisAngle(up,-s*(fore?.17:-.13)*cling)
-        goal.turn.multiply(turn.setFromAxisAngle(side,(fore?-.19:-2.54)*flight))
+        goal.turn.setFromAxisAngle(up,-s*(fore ? .17 : -.13)*cling)
+        goal.turn.multiply(turn.setFromAxisAngle(side,(fore ? -.19 : -2.89)*flight))
         solve()
       }
     },

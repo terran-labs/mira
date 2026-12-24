@@ -3,7 +3,7 @@ import { Chain } from '../../chain'
 import { groom } from '../../worldFauna/groom'
 import { fixed, strand, type Hold } from '../../worldFauna/skin'
 import { Sculpt, color, joint, mix, randomStream, sides, smooth, type Socket } from '../../worldFauna/sculpt'
-import { limb, point, unit } from './limb'
+import { limb, point, settle, unit } from './limb'
 import type { CapybaraModel, MireBuilder } from './types'
 
 const straw = color(0xaa7749), flax = color(0xebc186), umber = color(0x674332)
@@ -25,14 +25,14 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
   const head = joint(base,'head',.137,.073)
   const nose = joint(head,'nose',.296,.078)
   const eyes = joint(head,'eyes',.106,.093)
-  const ears = sides.map(s => joint(head,s<0?'left ear':'right ear',-.02,.139,s*.119))
+  const ears = sides.map(s => joint(head,s<0 ? 'left ear' : 'right ear',-.02,.139,s*.119))
   const neck = new Chain([base],head,[.64],[1])
   const legs = capyPads.map((pad,i) => {
     const fore = i<2, s = Math.sign(pad.z), x = fore ? .242 : -.3
-    const leg = limb(root,fore ? chest : pelvis,(fore?'fore':'hind')+(s<0?' L':' R'),
-      point(x-(fore?.153:-.29),-.037,pad.z),pad,
-      {fore,upper:.184,lower:.191,ankle:.032},point(fore?-1:1,0,s*.07))
-    const socket: Socket = {at:point(x,-.146,s*.155),way:point(0,-1,s*.66),along:fore?.114:.136,across:.116}
+    const leg = limb(root,fore ? chest : pelvis,(fore ? 'fore' : 'hind')+(s<0 ? ' L' : ' R'),
+      point(x-(fore ? .153 : -.29),-.037,pad.z),pad,
+      {fore,upper:.184,lower:.191,ankle:.032},point(fore ? -1 : 1,0,s*.07))
+    const socket: Socket = {at:point(x,-.146,s*.155),way:point(0,-1,s*.66),along:fore ? .114 : .136,across:.116}
     return {...leg,s,fore,x,socket}
   })
 
@@ -74,25 +74,25 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
   },{rings:17,nearRings:24,steps:2,grain:2.7,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
 
   for (const {upper,lower,foot,fore,s,pad,x,socket} of legs) {
-    const k = fore?1:1.16, e = x+(fore?-.031:.042), z = pad.z
+    const k = fore ? 1 : 1.16, e = x+(fore ? -.031 : .042), z = pad.z
     const down = point(0,-1)
     hair.over(strand(root,upper,[
       {bone:lower,at:point(e,-.207),way:down,soft:.086},
       {bone:foot,at:point(pad.x,-.367),way:down,soft:.032},
     ]))
     hair.limb(socket,[
-      [x,-.145,z,.117*k,.081],[e*.5+x*.5,-.178,z,.101*k,.076],
-      [e,-.219,z,.077*k,.066],[e,-.257,z,.061,.053],
+      [x,-.148,z,.108*k,.074],[e*.5+x*.5,-.182,z,.096*k,.07],
+      [e,-.214,z,.081*k,.065],[e,-.246,z,.066,.056],
       [e*.65+pad.x*.35,-.295,z,.049,.048],[pad.x,-.349,z,.034,.035],
       [pad.x,-.375,z,.037,.038],[pad.x+.02,-.395,z,.052,.041],
       [pad.x+.029,-.409,z,.045,.035],
     ],(p,h,f,t)=>{
-      p.y += (.062*s*f-.051)*(1-smooth(t,0,.69))
+      p.y += (.056*s*f-.053)*Math.max(0,1-t/.69)
       return mix(coat,coffee,.16+.69*smooth(t,.33,.93))
     },{rings:9,nearRings:12,steps:2,fixedUp:[1,0,0],grain:2})
     hair.over(fixed(root,foot))
     // Spread a continuous tawny web behind the darker ends of the toes.
-    const digits = fore?4:3
+    const digits = fore ? 4 : 3
     hair.loft([[pad.x+.017,-.389,z,.009,.037],[pad.x+.062,-.399,z,.008,.013*digits],
       [pad.x+.082,-.403,z,.004,.012*digits]],umber,{rings:8,steps:1,near:true})
     for (let i=0;i<digits;i++) {
@@ -192,7 +192,7 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
       for (const [i,l] of legs.entries()) {
         const {goal,pad,fore,s} = l
         const print = p.prints?.[i]
-        const stroke = p.stride+(s<0?Math.PI:0)+(fore?1.64:0)+.6*Math.sin(2.2*t+phase)*swim
+        const stroke = p.stride+(s<0 ? Math.PI : 0)+(fore ? 1.64 : 0)+.6*Math.sin(2.2*t+phase)*swim
         goal.at.copy(print?.at??pad)
         goal.turn.identity()
         if (print) goal.turn.copy(print.turn)
@@ -200,7 +200,7 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
           goal.at.x += .092*walk*Math.cos(stroke)
           goal.at.y += .063*walk*Math.max(0,Math.sin(stroke))
         }
-        goal.at.x += (fore?.045:-.042)*loaf
+        goal.at.x += (fore ? .045 : -.042)*loaf
         goal.at.lerp(sweep.set(pad.x-.148+.104*Math.cos(stroke),-.229+.056*Math.sin(stroke),s*.164),swim)
         goal.turn.multiply(turn.setFromAxisAngle(across,-.58*swim-.25*(print?.lift??0)))
         if (resting) {
@@ -208,8 +208,8 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
           goal.at.y -= .144*resting
           goal.turn.slerp(pelvis.quaternion,resting)
         }
-        l.solve()
       }
+      settle(pelvis,legs)
     },
   }}
 }
