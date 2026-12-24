@@ -44,7 +44,8 @@ type Skin = (x: number, y: number, z: number, top: number) => THREE.Color
 // angular seam uses the same vertices. Analytic radial normals keep a crease
 // from appearing where the sleeve meets a cap or a neighbouring bone.
 function sleeve(n: number, k: number, level: number, mobile: boolean, paint: Skin) {
-  const count = [mobile ? 10 : 12, 8, 4][level]
+  // The three outer links are thin: ten sides close up, which pays for the mantle's rounder outline.
+  const count = [mobile || n >= 2 ? 10 : 12, 8, 4][level]
   const steps = [4, 2, 1][level]
   const r = radii[n], end = radii[n+1]
   const positions: number[] = [], normals: number[] = [], colors: number[] = [], indices: number[] = []
@@ -127,7 +128,9 @@ export function octopusSkin(ctx: Coat, j: OctopusJoints, coat: 0 | 1) {
   mantle.loft([
     [-.22,.059,0,.009],[-.207,.059,0,.052,.052],[-.169,.057,0,.092,.093],[-.11,.05,0,.111,.108],
     [-.055,.033,0,.102,.099],[-.015,.014,0,.079,.08],[.017,0,0,.059,.059],[.042,-.003,0,.012],
-  ], (p, top) => spots(p.x-.03,p.y+.03,p.z,top), { ...skin, rings: 22 })
+  // The mantle is the largest round thing on the animal: close up, 22 sides showed as a polygon
+  // over its top (frame 07h, e2fe67d50). 32 sides at the near level only.
+  ], (p, top) => spots(p.x-.03,p.y+.03,p.z,top), { ...skin, rings: 22, nearRings: 32 })
   head.loft([
     [-.09,.018,0,.019],[-.059,.008,0,.06,.068],[-.01,0,0,.068,.088],
     [.038,-.002,0,.075,.095],[.079,-.012,0,.055,.073],[.099,-.019,0,.015,.031],

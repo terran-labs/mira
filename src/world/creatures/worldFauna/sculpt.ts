@@ -16,6 +16,8 @@ export interface Coat {
 }
 interface LoftOptions {
   rings?: number
+  /** Sides at the near level only, where a large round part shows its outline; the other levels keep `rings`. */
+  nearRings?: number
   steps?: number
   coat?: number
   grain?: number
@@ -180,14 +182,14 @@ export class Sculpt {
     this.b = this.builds[0]
   }
 
-  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1 }: LoftOptions) {
+  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, nearRings = rings, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1 }: LoftOptions) {
     const mid = level === 1, far = level === 2
     this.b = this.builds[level]
     // From a distance whiskers, lashes and toes are below a pixel: leave them out.
     const widest = Math.max(...points.map(p => Math.max(p[3], p[4] ?? p[3])))
     if ((far && widest < .011) || (mid && widest < .0035)) return
     const count = far ? Math.max(4, Math.round(rings * .34)) : mid ? Math.max(5, Math.round(rings * .6))
-      : this.mobile ? Math.max(5, Math.round(rings * .7)) : rings
+      : this.mobile ? Math.max(5, Math.round(nearRings * .7)) : nearRings
     const subdivisions = far ? 1 : mid ? Math.max(1, Math.floor(steps * .5)) : this.mobile ? Math.max(1, Math.floor(steps * .68)) : steps
     const coat = level ? 0 : fur
     let profile = points.map(([x,y,z,h,w=h]) => [x,y,z,h,w])

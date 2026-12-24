@@ -107,7 +107,9 @@ export const REST_CLEAR = 0.3
 /** How far a member drifts from its place in the pod, metres each way. */
 export const MEMBER_DRIFT = 0.25
 /** How far a leaping member drops back under water, then runs ahead through the air, metres. */
-export const LEAP_RUN = 1.2
+export /** A spy-hopping animal's middle above the surface line, metres. */
+const SPYHOP_RISE = 0.1
+const LEAP_RUN = 1.2
 /** Steepest a leaping body points, radians: a spinner's leap is a low arc. */
 export const LEAP_PITCH = 0.8
 /** Seconds over which a member's heading passes to the plan's before a rest, and back after it. */
@@ -265,7 +267,9 @@ function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): 
       const r = smooth(u / 0.25) * smooth((1 - u) / 0.25)
       // It keeps its place in the pod as it stands: the pod only idles along while it mills, and
       // one that stopped dead would have the swimmers behind it in its own lane swim through it.
-      y += (sea.sea - 0.25 - y) * r
+      // Its middle comes just clear of the surface, so most of the animal stands above the line:
+      // what stays below is bent by the water into a wriggle (frame 05, e2fe67d50).
+      y += (sea.sea + SPYHOP_RISE - y) * r
       upright = r
       breath = 0
       mood = 'spyhop'

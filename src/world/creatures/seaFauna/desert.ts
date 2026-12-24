@@ -40,6 +40,14 @@ const GRAZER_HALF = 1.3
 const GRAZER_FIELD = { radius: 0.9, rx: 1.45, ry: 0.5, rz: 0.5 } as const
 /** How far off the bed a ray glides, and how deep it lies when buried (a share of its thickness). */
 export const RAY_HOVER = 0.55
+/**
+ * How far below the sand a buried ray's middle lies, metres at scale 1. Its back is 0.074 thick
+ * there and its eyes stand at 0.071: at this depth the sand closes over the disc and the wings
+ * and leaves the eyes and the spiracles behind them showing, which is how a ray hides.
+ */
+export const RAY_BURIED = 0.07
+/** Half the span over which a lying ray reads the slope of the bed, metres at scale 1. */
+const RAY_LIE_SPAN = 0.35
 /** People or hulls inside the first distance make a ray lift off; outside the second it lies still. */
 const RAY_NEAR_COMPANY = 3, RAY_FAR_COMPANY = 7
 
@@ -99,8 +107,9 @@ export function poseGrazer(root: THREE.Object3D, j: SandGrazerJoints, pose: Swim
  * A sand ray for one frame. `lift` is 0 buried and 1 gliding. A wave runs along each wing from
  * front to back; settling, the wings shimmy quickly as it works itself under the sand.
  */
-export function poseRay(root: THREE.Object3D, j: SandRayJoints, pose: SwimPose, d: Dweller, t: number, x: number, z: number, lift: number): void {
-  placeRoot(root, pose, x, z, pose.pitch * 0.6 * lift, pose.roll * 0.8 * lift)
+export function poseRay(root: THREE.Object3D, j: SandRayJoints, pose: SwimPose, d: Dweller, t: number, x: number, z: number, lift: number, liePitch = 0, lieRoll = 0): void {
+  // Buried, it lies along the slope of the bed (`liePitch`, `lieRoll`); gliding, it flies its own attitude.
+  placeRoot(root, pose, x, z, pose.pitch * 0.6 * lift + liePitch * (1 - lift), pose.roll * 0.8 * lift + lieRoll * (1 - lift))
   root.scale.setScalar(d.scale)
   const w = t * (1.6 + 1.2 * Math.min(1, pose.speed / 0.7)) + (d.seed & 1023)
   // Half way down, it shimmies: a quick small flutter that dies away as it lies still.
@@ -148,8 +157,23 @@ export function createSandRays(stage: SeaStage, count: number): SeaTroupe<Dwelle
         // With company at its hollow it rises a little and hangs there until it has room.
         const lift = Math.max(pose.away, smooth(r.up))
         const depth = sea.oceanDepthAt(pose.x, pose.z)
-        if (depth > 0) pose.y = Math.min(sea.sea - 0.2, sea.sea - depth + 0.03 + RAY_HOVER * lift)
-        poseRay(r.root, r.joints, pose, d, frame.t, r.x, r.z, lift)
+        // Lying still it is under a skin of sand, not on top of it (desert frame 07, e2fe67d50).
+        if (depth > 0) pose.y = Math.min(sea.sea - 0.2, sea.sea - depth + RAY_HOVER * lift - RAY_BURIED * d.scale * (1 - lift))
+        // The slope of the sand under it, fore and aft and side to side, so no edge of the disc stands proud.
+        let liePitch = 0, lieRoll = 0
+        if (lift < 1 && depth > 0) {
+          const span = RAY_LIE_SPAN * d.scale
+          const fx = Math.cos(pose.yaw), fz = -Math.sin(pose.yaw)
+          const fore = sea.oceanDepthAt(pose.x + fx * span, pose.z + fz * span), aft = sea.oceanDepthAt(pose.x - fx * span, pose.z - fz * span)
+          // The right side is +Z in the animal's frame: (-fz, fx) in the world's.
+          const right = sea.oceanDepthAt(pose.x - fz * span, pose.z + fx * span), left = sea.oceanDepthAt(pose.x + fz * span, pose.z - fx * span)
+          if (fore > 0 && aft > 0 && right > 0 && left > 0) {
+            // Shallower water ahead is higher ground ahead: nose up. Deeper to the right: right side down.
+            liePitch = Math.atan2(aft - fore, 2 * span)
+            lieRoll = Math.atan2(right - left, 2 * span)
+          }
+        }
+        poseRay(r.root, r.joints, pose, d, frame.t, r.x, r.z, lift, liePitch, lieRoll)
       }
     },
     visit(visit): void {
@@ -166,7 +190,7 @@ export function createSilverSchools(stage: SeaStage, plan: SchoolPlan): SeaTroup
     levels: [silverFishGeometry(0), silverFishGeometry(1), silverFishGeometry(2)],
     length: SILVER_FISH_LENGTH,
   }
-  let schools = new ReefSchools(stage.group, [plan], [model], material)
+  let schools = new ReefSchools(stage.group, [plan], [model], material, ['Silver school'])
   let of = plan
   return {
     hide(): void { schools.update(0, { x: 0, y: 0, z: 0, size: stage.data.size, reach: 0 }, []) },
@@ -174,7 +198,7 @@ export function createSilverSchools(stage: SeaStage, plan: SchoolPlan): SeaTroup
       if (p !== of) {
         // A new sea: the schools' numbers may differ, so their draws are rebuilt (the material is kept).
         schools.dispose()
-        schools = new ReefSchools(stage.group, [p], [model], material)
+        schools = new ReefSchools(stage.group, [p], [model], material, ['Silver school'])
         of = p
       }
       schools.update(frame.t, frame.view, frame.bodies)

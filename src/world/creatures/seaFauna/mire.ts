@@ -114,7 +114,7 @@ function build(stage: SeaStage, plan: MireSeaPlan): SeaCast<MireSeaPlan> {
   const fryMaterial = createReefFishMaterial(mobile, 'glowing-fry')
   const near = fryGeometry(0), far = fryGeometry(1)
   const model: ReefFishModel = { levels: [near, far, far], length: FRY_LENGTH }
-  let fry = new ReefSchools(group, [plan.fry], [model], fryMaterial)
+  let fry = new ReefSchools(group, [plan.fry], [model], fryMaterial, ['Mire fry'])
   let fryOf = plan
 
   return {
@@ -126,7 +126,7 @@ function build(stage: SeaStage, plan: MireSeaPlan): SeaCast<MireSeaPlan> {
     update(frame: SeaFrame, p: MireSeaPlan): void {
       if (p !== fryOf) {
         fry.dispose()
-        fry = new ReefSchools(group, [p.fry], [model], fryMaterial)
+        fry = new ReefSchools(group, [p.fry], [model], fryMaterial, ['Mire fry'])
         fryOf = p
       }
       const sea = p.sea, reach = frame.view.reach

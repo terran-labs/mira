@@ -74,6 +74,8 @@ const DOLPHIN_LENGTH = 1.9
 /** Most dolphins drawn at the near level at once, and how much closer one already near counts as (squared distance). */
 const NEAR_DOLPHINS = 3, NEAR_KEEP = 0.72
 /** A spinner's half width and weight, for the splash it makes crossing the surface. */
+/** A spy-hopping dolphin shows its side to a hull within this many metres, and turns its belly this far from it, radians. */
+const SPYHOP_NOTICE = 80, SPYHOP_TURN = 1.9
 const DOLPHIN_BEAM = 0.2, DOLPHIN_MASS = 75
 /** Distances a turtle is drawn near, middle, and at all; and its shell's half length. */
 export const TURTLE_NEAR = 10
@@ -340,7 +342,21 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
         const carry = pass ? (pass.from === m ? 1 - smoothStep((pass.u - 0.4) / 0.2) : pass.to === m ? smoothStep((pass.u - 0.4) / 0.2) : 0) : 0
         // A glance at whoever is being visited, by the one doing the visiting.
         const glance = m === 0 ? 0.3 * visit.weight : 0
-        poseDolphin(d.root, d.joints, pose, member, shown, d.x, d.z, { carry, glance })
+        // Standing up to look, it turns side on and a little past to the nearest hull (or the eye,
+        // with none about), so its eye, beak and grey cape are what is seen and not a white belly.
+        let face = 0
+        if (pose.upright > 0) {
+          let tx = eye.x - d.x, tz = eye.z - d.z, best = Infinity
+          for (const v of vehicles) {
+            const vx = v.x - pose.x - Math.round((v.x - pose.x) / size) * size, vz = v.z - pose.z - Math.round((v.z - pose.z) / size) * size
+            const r2 = vx * vx + vz * vz
+            if (r2 < best && r2 < SPYHOP_NOTICE * SPYHOP_NOTICE) { best = r2; tx = vx; tz = vz }
+          }
+          // The bearing to it in the sense of `rotation.y`, and the belly turned well away from it.
+          face = Math.atan2(-tz, tx) + SPYHOP_TURN - pose.yaw
+          face -= Math.round(face / (2 * Math.PI)) * 2 * Math.PI
+        }
+        poseDolphin(d.root, d.joints, pose, member, shown, d.x, d.z, { carry, glance, face })
       }
       // At most `NEAR_DOLPHINS` of the pod are drawn at the near level at once, the nearest ones;
       // the rest of a close pod are at the middle level, which is one draw and a third of the
