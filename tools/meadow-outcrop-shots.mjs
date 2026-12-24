@@ -132,21 +132,42 @@ const helpers = () => {
     return { eye: [e.x, e.y, e.z].map(v => +v.toFixed(1)), target: target.map(v => +v.toFixed(1)) }
   }
   /** A pose looking at an outcrop from `range` metres off its downhill edge, a little to one side, with the Buggy beside the eye. */
-  window.planOutcrop = (site, range) => {
-    const t = s.terrain, d = 6
+  window.planOutcrop = async (site, range) => {
+    const { TREE_STRIDE } = await import('/src/world/terrain/forest.ts')
+    const t = s.terrain, d = 6, trees = t.data.trees
     const gx = (t.heightAt(site.x + d, site.z) - t.heightAt(site.x - d, site.z)) / (2 * d)
     const gz = (t.heightAt(site.x, site.z + d) - t.heightAt(site.x, site.z - d)) / (2 * d)
     const g = Math.hypot(gx, gz) || 1
-    // Downhill, turned 35 degrees so the face and one flank both show.
-    const a = Math.atan2(-gx / g, -gz / g) + 0.61
+    const downhill = Math.atan2(-gx / g, -gz / g)
     const reach = Math.max(site.sx, site.sz) + range
-    const ex = site.x + Math.sin(a) * reach, ez = site.z + Math.cos(a) * reach
     const rockY = t.heightAt(site.x, site.z)
-    // The Buggy stands ahead of the eye and to its right, nose on the rock, so its lamps light the face.
-    const fx = (site.x - ex) / reach, fz = (site.z - ez) / reach
-    const ahead = Math.min(6, range * 0.4)
-    const buggy = [ex + fx * ahead - fz * 3.2, ez + fz * ahead + fx * 3.2]
-    return { eye: [ex, t.heightAt(ex, ez) + 1.8, ez], target: [site.x, rockY + 1.5, site.z], buggy, rock: [site.x, site.z], fov: 58 }
+    /** Trees that stand within 4 m of the eye or the Buggy, or within 2.5 m of the sight line. */
+    const blocked = (ex, ez, buggy) => {
+      let n = 0
+      const lx = site.x - ex, lz = site.z - ez, l2 = lx * lx + lz * lz
+      for (let i = 0; i < trees.length; i += TREE_STRIDE) {
+        const x = trees[i], z = trees[i + 2]
+        if (Math.abs(x - ex) > reach + 8 || Math.abs(z - ez) > reach + 8) continue
+        const along = Math.max(0, Math.min(0.85, ((x - ex) * lx + (z - ez) * lz) / l2))
+        if (Math.hypot(x - ex, z - ez) < 4 || Math.hypot(x - buggy[0], z - buggy[1]) < 4
+          || Math.hypot(x - ex - lx * along, z - ez - lz * along) < 2.5) n++
+      }
+      return n
+    }
+    // Downhill, turned 35 degrees so the face and one flank both show; other turns when a tree is in the way.
+    let best = null
+    for (const turn of [0.61, -0.61, 0.25, -0.25, 1, -1, 0]) {
+      const a = downhill + turn
+      const ex = site.x + Math.sin(a) * reach, ez = site.z + Math.cos(a) * reach
+      // The Buggy stands ahead of the eye and to its right, nose on the rock, so its lamps light the face.
+      const fx = (site.x - ex) / reach, fz = (site.z - ez) / reach
+      const ahead = Math.min(6, range * 0.4)
+      const buggy = [ex + fx * ahead - fz * 3.2, ez + fz * ahead + fx * 3.2]
+      const count = blocked(ex, ez, buggy)
+      if (!best || count < best.trees) best = { eye: [ex, t.heightAt(ex, ez) + 1.8, ez], target: [site.x, rockY + 1.5, site.z], buggy, rock: [site.x, site.z], fov: 58, turn, trees: count }
+      if (count === 0) break
+    }
+    return best
   }
 }
 
@@ -229,10 +250,14 @@ try {
         }
         const file = `${name}-seed${seed}-${size}-h${hour}.png`
         await page.screenshot({ path: `${out}/${file}` })
-        const state = await page.evaluate(() => {
-          const s = window.mira, v = s.player.body.linvel(), p = s.player.object.position
-          return { level: s.game.quality.governor.level, speed: +Math.hypot(v.x, v.y, v.z).toFixed(3), buggy: [p.x, p.y, p.z].map(n => +n.toFixed(1)) }
-        })
+        const state = await page.evaluate(p => {
+          const s = window.mira, v = s.player.body.linvel(), at = s.player.object.position
+          // How far the Buggy's nose is from pointing at the rock, in degrees: a large angle means it slid or was knocked round.
+          const q = s.player.object.quaternion, nose = at.clone().set(0, 0, -1).applyQuaternion(q)
+          const tx = p.rock[0] - at.x, tz = p.rock[1] - at.z, tl = Math.hypot(tx, tz) || 1
+          const off = Math.acos(Math.max(-1, Math.min(1, (nose.x * tx + nose.z * tz) / (tl * (Math.hypot(nose.x, nose.z) || 1))))) * 180 / Math.PI
+          return { level: s.game.quality.governor.level, speed: +Math.hypot(v.x, v.y, v.z).toFixed(3), buggy: [at.x, at.y, at.z].map(n => +n.toFixed(1)), noseOffRock: +off.toFixed(0) }
+        }, p)
         const row = { file, seed, size, hour, localHour: local, sunY: +sunY.toFixed(3), profile, settings, pose, site: site ?? null, ...state, errors: errors.splice(0) }
         report.push(row)
         console.log(JSON.stringify(row))
