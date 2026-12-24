@@ -18,7 +18,7 @@ export function deerSkeleton(root: THREE.Group, legs: readonly LegSpec[], height
   const jaw = joint(head, 'Mandible', .03, -.05)
   const lids = joint(head, 'Eyelids', .067, -.005)
   const gaze = joint(head, 'Gaze', .067, -.005)
-  const ears = sides.map(s => joint(head, s < 0 ? 'Left ear' : 'Right ear', -.056, .049, s * .055))
+  const ears = sides.map(s => joint(head, s < 0 ? 'Left ear' : 'Right ear', -.078, .05, s * .063))
   const tail = joint(pelvis, 'Tail', -.14, .08)
   const tip = joint(tail, 'Tail tip', -.05, -.08)
   const limbs = legs.map(spec => {
@@ -49,7 +49,8 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
   const { pelvis, loin, chest, base, middle, upper, head, jaw, lids, gaze, ears, tail, tip, limbs } = b
   const neck = new Chain([base, middle, upper], head, [1.64, .94, .85], [.69, .21, .10])
   const flag = new Chain([tail, tip], new THREE.Group(), [.88, .67], [.61, .39])
-  const give = { joint: chest, rest: chest.position.clone(), most: .095 }
+  const standing = chest.position.clone()
+  const give = { joint: chest, rest: standing.clone(), most: .115 }
   const where = new THREE.Vector3(), parent = new THREE.Quaternion(), wanted = new THREE.Quaternion()
   const angles = new THREE.Euler()
   const fawn = kind === 'fawn', buck = kind === 'buck'
@@ -89,11 +90,17 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
 
     // The poll turns back against the neck as the muzzle nears the ground.
     // Keep the base seated between the blades. Only the chest can yield.
+    // Settle between the planted forefeet and lean into the bite. Keeping
+    // this separate from any extra reach lets the shared solver handle banks.
+    give.rest.copy(standing)
+    give.rest.x += .023 * dip
+    give.rest.y -= .044 * dip
+    chest.position.copy(give.rest)
     neck.spread(.61 * lookAt(.17), (carry - .2 * b.trunk.rotation.z) * (1 - dip) - 2.03 * dip)
     placeOf(chest, root, where, parent)
     const chew = offset + t * (fawn ? 8.4 : 6.15) + .43 * Math.sin(1.43 * t)
     angles.set(.185 * play * Math.sin(t * 2.3), lookAt(.075) + .057 * dip * Math.sin(t * 1.49),
-      (.42 * carry - .036) * (1 - dip) - dip * (fawn ? .96 : .88), 'YZX')
+      (.42 * carry - .036) * (1 - dip) - dip * (fawn ? .78 : .71), 'YZX')
     wanted.setFromEuler(angles).premultiply(parent.invert())
     level = (look.drink ?? 0) > 0 && Number.isFinite(look.waterY) ? look.waterY! : -Infinity
     const amount = smooth(dip, .59, 1)
@@ -117,14 +124,14 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
     // dark lower margin travelling over the eye to meet the lower rim.
     const close = blink + (1 - blink) * .16 * rest
     lids.scale.y = 1 + 2.2 * close
-    lids.position.y = -.005 - .026 * (lids.scale.y - 1)
+    lids.position.y = -.005 - .03 * (lids.scale.y - 1)
     gaze.rotation.set(0, .032 * lookAt(0), near ? -.32 * angles.z : 0)
     for (const [i, ear] of ears.entries()) {
       const listen = Math.max(0, Math.sin(.86 * t + 2.9 * i + offset)) ** 8
       const flick = Math.max(0, Math.cos(1.82 * t + 2.7 * i + .45 * Math.sin(t))) ** 34
       const s = sides[i]
-      ear.rotation.set(near ? s * (.34 * flick - .18 * alert + .22 * rest) : 0,
-        near ? s * (.2 * alert - .56 * listen - (.29 * dip + .47 * listening) * i + .35 * play * (1 - i)) + .25 * lookAt(.25) : 0, 0)
+      ear.rotation.set(near ? s * (.29 * flick - .19 * alert + .21 * rest) : 0,
+        near ? s * (.2 * alert - .42 * listen - (.21 * dip + .43 * listening) * i + .35 * play * (1 - i)) + .25 * lookAt(.25) : 0, 0)
       limitTurn(ear.quaternion, .82)
     }
     flag.trail(t, .105, (time, out) => {

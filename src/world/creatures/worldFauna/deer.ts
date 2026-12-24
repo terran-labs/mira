@@ -154,8 +154,8 @@ export interface DeerLook {
 
 /** A deer built to be driven by `creatures/rig.ts`. `root` is posed by the rig, never frozen. */
 export function muleDeer(ctx: Coat, root: THREE.Group, kind: string, legs: readonly LegSpec[], hipHeight: number, land: (x: number, z: number) => number) {
-  if (kind !== 'fawn') return buildDeer(ctx, root, kind, legs, hipHeight, land)
   const buck = kind === 'buck', fawn = kind === 'fawn'
+  if (!fawn) return buildDeer(ctx, root, kind, legs, hipHeight, land)
   const coat = color(buck ? 0x836950 : fawn ? 0xb37143 : 0x997555)
   const trunk = joint(root,'Deer trunk',0,hipHeight)
   const torso = joint(trunk,'Deer torso',0,-hipHeight)

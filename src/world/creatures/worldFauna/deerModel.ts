@@ -39,7 +39,7 @@ function pelt(back: Hold, legs: readonly LegSpec[], limbs: DeerSkeleton['limbs']
       const breadth = 1 - smooth(Math.abs(x-p.x), .04, .302)
       const side = smooth(Math.abs(p.z), 0, .126)
       const flank = side * breadth * (1 - smooth(p.y, .63, fore ? 1.058 : 1.034))
-      const leg = (1 - smooth(p.y, .52, .786)) * smooth(Math.abs(p.z), 0, .066)
+      const leg = (1 - smooth(p.y, .52, .786)) * smooth(Math.abs(p.z), 0, .085)
       const share = leg + (1-leg)*flank
       if (share < 1) back.weigh(p,amount*(1-share),shares)
       if (share > 0) holds[i].weigh(p,amount*share,shares)
@@ -64,18 +64,20 @@ function deerLeg(ctx: Coat, body: Sculpt, socket: Socket, root: THREE.Group, spe
     [elbow.x + .24*dx,e-.008,.85*z,.083*k,.064],
     [elbow.x + .24*dx,e-.046,.87*z,.074*k,.057],
     [elbow.x + .36*dx,e-.094,.9*z,.062*k,.049],
-    [elbow.x + .72*dx,w+.081,.94*z,.04*k,.034],
-    [wrist.x,w+.025,wrist.z,.033*k,.028],
-    [wrist.x,w,wrist.z,.036*k,.031],
-    [wrist.x,w-.028,wrist.z,.029,.025],
-    [x,.19,z,.019,.018], [x,.105,z,.021,.019], [x-.003,.077,z,.027,.024],
-    [x,ankle,z,.026,.024], [x+.009,.039,z,.022,.019],
+    [elbow.x + .72*dx,w+.081,.94*z,.039*k,.031],
+    [wrist.x - .008,w+.03,wrist.z,.035*k,.029],
+    [wrist.x + (fore ? .005 : -.012),w,wrist.z,.041*k,.034],
+    [wrist.x,w-.031,wrist.z,.031,.026],
+    [x-.004,.19,z,.023,.017], [x-.005,.108,z,.021,.018], [x-.006,.077,z,.028,.024],
+    [x,ankle,z,.026,.024], [x+.007,.033,z,.022,.02],
   ], (p,h,f) => {
     const inside = smooth(-Math.sign(z)*f, .1, .96)
     // The outside rises onto the haunch. The inside meets the lower rim
     // beneath the belly instead of doubling back through it.
     p.y += (.049 - .134*inside) * smooth(p.y, e-.061, e+.117)
-    const sock = mix(ash, dark, .34 + .27*h)
+    const tendon = smooth(-h,.11,.75) * smooth(p.y,.091,.14) * (1-smooth(p.y,w-.073,w))
+    p.x -= .006*tendon
+    const sock = mix(ash, dark, .24 + .24*h + .45*tendon)
     return mix(mix(coat, cream, .56*inside), sock, 1-smooth(p.y, .09, .58))
   }, { rings: 9, nearRings: 12, steps: 2, fixedUp: [1,0,0] })
 
@@ -108,27 +110,29 @@ function hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly LegS
   })
   const trunk = [
     [-.553,.864,0,.04,.044],[-.533,.871,0,.111,.108],[-.481,.865,0,.161,.147],
-    [-.386,.851,0,.203,.184],[-.298,.846,0,.194,.178],[-.191,.85,0,.173,.153],
-    [-.095,.836,0,.187,.159],[.025,.822,0,.211,.182],[.137,.813,0,.232,.194],
-    [.224,.824,0,.239,.191],[.285,.849,0,.252,.182],[.337,.889,0,.266,.164],
-    [.382,.94,0,.276,.149],[.422,1.001,0,.272,.135],[.462,1.071,0,.25,.118],
-    [.503,1.155,0,.207,.098],[.545,1.232,0,.158,.087],[.583,1.291,0,.128,.081],
+    [-.386,.851,0,.203,.184],[-.298,.857,0,.182,.173],[-.191,.862,0,.156,.146],
+    [-.095,.837,0,.181,.161],[.025,.814,0,.222,.186],[.137,.809,0,.259,.201],
+    [.224,.822,0,.28,.202],[.285,.839,0,.277,.192],[.337,.862,0,.26,.185],
+    [.382,.915,0,.266,.168],[.422,.989,0,.271,.153],[.462,1.071,0,.251,.136],
+    [.503,1.155,0,.207,.112],[.545,1.232,0,.158,.094],[.583,1.291,0,.128,.09],
   ].map(([x,y,z,h,w]) => {
     // A narrower brisket and a long, fine throat leave the doe's lower jaw
     // clear of her neck, even with the muzzle folded down to the grass.
     const throat = smooth(x,.24,.49) * (1 - smooth(x,.52,.624))
     const rib = 1 - smooth(x,.20,.46)
-    const depth = buck ? 1 : 1 - .19*throat - .056*rib
-    const width = buck ? 1 : 1 - .16*throat - .068*rib
+    const depth = buck ? 1 : 1 - .22*throat - .105*rib
+    const width = buck ? 1 : 1 - .215*throat - .093*rib
     return [x,y + h*(1-depth)*.56,z,h*bulk*depth,w*bulk*width]
   })
   const skull = [
-    [-.046,-.018,.119,.094], [.001,.002,.112,.101], [.047,-.005,.1,.098],
-    [.083,-.025,.089,.088],[.124,-.05,.073,.07],[.17,-.077,.057,.053],
-    [.215,-.095,.049,.046],[.253,-.105,.04,.039],[.275,-.115,.018,.022],
+    [-.046,-.022,.126,.104], [.001,-.014,.139,.112], [.047,-.018,.128,.108],
+    [.083,-.032,.111,.097],[.124,-.058,.085,.079],[.17,-.077,.063,.062],
+    [.215,-.087,.051,.054],[.253,-.094,.044,.052],[.275,-.111,.026,.039],
   ].map(([x,y,h,w]) => [pollX+x,pollY+y,0,h,w])
   body.loft([...trunk,...skull], (p,h,f) => {
-    const x = p.x, eye = ((x-.733)/.058)**2 + ((p.y-1.345)/.039)**2
+    const x = p.x, eye = ((x-.733)/.064)**2 + ((p.y-1.345)/.044)**2
+    const browArch = (1-smooth(eye,.2,1.2)) * smooth(p.y,1.34,1.369)
+    p.z += Math.sign(p.z)*.009*browArch
     const ridge = smooth(h,.31,1)
     const chestnut = mix(coat,chocolate,(.16+(buck ? .38 : .21)*smooth(x,.17,.53))*ridge)
     const rump = (1-smooth(x,-.505,-.37)) * (1-smooth(h,.28,.89))
@@ -174,38 +178,36 @@ function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color, 
   const lower = new Sculpt(ctx, head, 'Jaw', false, strand(root,head,[
     { bone: jaw, at: V(.748,1.261), way: V(.46,-1), soft: .081 },
   ]))
-  lower.loft([[.017,-.061,0,.031,.05],[.076,-.095,0,.037,.057],[.16,-.135,0,.029,.043],
-    [.228,-.149,0,.019,.037],[.266,-.14,0,.011,.026]],
-  (p,h,f,t) => mix(cream,dark,smooth(t,.73,1)*.78), { rings: 10, steps: 2 })
-  snout.loft([[.228,-.102,0,.018,.038],[.25,-.104,0,.026,.045],
-    [.27,-.112,0,.024,.042],[.281,-.12,0,.013,.032],[.284,-.127,0,.005,.019]],
-  (p,h) => mix(black,ash,.19*(1+h)), {rings: 10, steps: 1})
+  lower.loft([[.015,-.09,0,.042,.058],[.077,-.11,0,.045,.069],[.154,-.117,0,.035,.056],
+    [.225,-.132,0,.023,.046],[.264,-.138,0,.013,.03]],
+  (p,h,f,t) => mix(mix(cream,chocolate,.35*(1-h)),dark,smooth(t,.53,.96)*smooth(h,-.3,.32)),
+  { rings: 10, steps: 2, fixedUp:[0,1,0] })
+  snout.loft([[.221,-.097,0,.025,.044],[.246,-.092,0,.036,.057],
+    [.269,-.098,0,.036,.056],[.282,-.104,0,.026,.047],[.287,-.111,0,.014,.034]],
+  (p,h) => mix(black,ash,.12*(1+h)), {rings: 10, steps: 1, fixedUp:[0,1,0]})
   const eyes = new Sculpt(ctx, gaze, 'Cinnamon eyes', true, fixed(root,gaze))
   const eyelids = new Sculpt(ctx, lids, 'Upper lids', false, fixed(root,lids))
   for (const [i,s] of sides.entries()) {
     if (rack) forkedAntler(rack,s,.955+.09*ctx.random())
-    snout.tube([[.245,-.113,s*.042,.001],[.26,-.103,s*.044,.006],
-      [.274,-.106,s*.039,.005],[.28,-.115,s*.032,.001]],black,5,1)
-    lower.tube([[.179,-.125,s*.044,.001],[.222,-.134,s*.043,.0027],
-      [.259,-.137,s*.032,.002],[.272,-.135,s*.011,.001]],dark,5,1)
-    // One dark, convex surface. The iris catches the sun and the lid sweeps
-    // over the cornea without ever shrinking the eyeball.
-    eyes.loft([[-.028,0,s*.092,.004,.004],[-.013,.002,s*.094,.015,.012],
-      [.004,.001,s*.093,.017,.014],[.018,-.002,s*.09,.013,.011],[.028,-.006,s*.084,.002,.003]],
-    (p,h) => mix(black,chocolate,.92*smooth(Math.abs(p.y),.003,.011)),{rings:10,steps:2})
-    eyelids.loft([[-.032,.017,s*.094,.005,.005],[-.015,.018,s*.103,.008,.009],
-      [.004,.018,s*.104,.008,.009],[.019,.017,s*.098,.008,.009],[.032,.015,s*.086,.005,.006]],
+    snout.tube([[.241,-.097,s*.056,.002],[.255,-.084,s*.057,.008],
+      [.273,-.085,s*.052,.007],[.282,-.098,s*.046,.002]],black,5,1)
+    // The dark margin is painted onto the moving lid. Its top stays under the brow.
+    eyes.loft([[-.035,0,s*.103,.003,.003],[-.018,.001,s*.105,.019,.014],
+      [.004,0,s*.103,.021,.016],[.022,-.003,s*.098,.017,.013],[.035,-.006,s*.09,.002,.003]],
+    (p,h) => mix(black,chocolate,.97*smooth(Math.abs(p.y),.004,.014)),{rings:10,steps:2})
+    eyelids.loft([[-.037,.018,s*.103,.005,.006],[-.018,.021,s*.116,.009,.011],
+      [.004,.021,s*.115,.009,.011],[.022,.019,s*.109,.009,.01],[.036,.016,s*.094,.005,.006]],
     (p,h) => mix(dark,coat,smooth(h,-1,-.43)), {rings:6,steps:1,near:true,fixedUp:[0,1,0]})
     const pivot = ears[i]
     const ear = new Sculpt(ctx,pivot,'Listening ear',false,strand(root, head, [
-      { bone: pivot, at: V(.60,1.414,s*.072), way: V(-.22,.9,s), soft: .11 },
+      { bone: pivot, at: V(.588,1.417,s*.091), way: V(-.36,.66,s), soft: .11 },
     ]))
-    ear.loft([[0,0,0,.016,.015],[-.018,.043,s*.042,.024,.031],
-      [-.038,.096,s*.092,.032,.054],[-.049,.148,s*.148,.029,.056],
-      [-.045,.187,s*.184,.016,.034],[-.032,.217,s*.203,.002,.003]],
+    ear.loft([[0,0,0,.021,.022],[-.035,.033,s*.052,.029,.039],
+      [-.069,.068,s*.119,.038,.067],[-.096,.104,s*.188,.037,.066],
+      [-.111,.13,s*.241,.021,.043],[-.12,.147,s*.278,.003,.005]],
     (p,h,f,t) => {
       const cup = smooth(s*h,.22,1) * smooth(t,0,.36) * (1-smooth(t,.7,1))
-      p.x -= .042 * cup * cup
+      p.x -= .052 * cup * cup
       const edge = mix(coat,dark,smooth(t,.57,.99))
       return mix(edge,mix(ivory,color(0xb18172),.67*cup),smooth(s*h,.08,.46)*(1-smooth(t,.75,.99)))
     }, { rings: 11, nearRings: 16, steps: 3, axis: [0,1,0] })
