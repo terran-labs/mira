@@ -105,9 +105,6 @@ export interface GoatTuning {
   pace: number
 }
 
-/** Longest a goat stands off a vehicle's line, seconds: a Buggy at a crawl has gone by. */
-const GOAT_STANDS_ASIDE = 13
-
 export interface GoatBands {
   plan: CreaturePlan
   /** Each planned band's home, in the plan's group order. */
@@ -226,7 +223,7 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
     }
     const [band] = planCreatures(worldAt(home, ledges), [spec]).groups
     if (band.stops.length < 3 || band.members.length !== GOATS_PER_BAND) continue
-    band.aside = { pace: tuning.pace, rest: GOAT_STANDS_ASIDE }
+    band.aside = { pace: tuning.pace }
     groups.push(band)
     homes.push(home)
   }
