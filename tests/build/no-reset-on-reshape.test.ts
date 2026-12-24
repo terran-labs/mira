@@ -11,7 +11,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { settleAfterReshape } from '../../src/core/worldEntry'
 import { parseSave, pieceRadius, type BuildPiece } from '../../src/build/playerBase'
-import { VEHICLE_MARGIN, blockedByVehicle, returningBlocked, solidReach } from '../../src/build/vehicleGuard'
+import { VEHICLE_MARGIN, blockedByVehicle, piecesToHold, solidReach } from '../../src/build/vehicleGuard'
 
 /** A vehicle whose every change of pose or motion is recorded. */
 function vehicle(y: number, rest = 0.9) {
@@ -99,12 +99,12 @@ describe('no solid appears around a vehicle', () => {
   const inside = [{ x: 102, y: 30.9, z: 101 }]
   const away = [{ x: 400, y: 30.9, z: 400 }]
 
-  it('refuses the undo of a removed dome while the vehicle stands where it was, and allows it once clear', () => {
+  it('keeps a dome that undo brings back out of the world while the vehicle stands where it goes', () => {
     // Now: the dome is gone. Undo would bring it back.
-    expect(returningBlocked([], [dome], inside, 0, flat)).toBe(dome)
-    expect(returningBlocked([], [dome], away, 0, flat)).toBeNull()
-    // A piece already standing is never refused: the vehicle may be parked on its own pad.
-    expect(returningBlocked([dome], [dome], inside, 0, flat)).toBeNull()
+    expect([...piecesToHold([], [dome], inside, 0, flat)]).toEqual([dome.id])
+    expect(piecesToHold([], [dome], away, 0, flat).size).toBe(0)
+    // A piece already standing never waits: the vehicle may be parked on its own pad.
+    expect(piecesToHold([dome], [dome], inside, 0, flat).size).toBe(0)
   })
 
   it('counts a ramp or bridge along its whole length', () => {

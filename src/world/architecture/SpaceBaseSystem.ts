@@ -22,6 +22,7 @@ import type { RAPIER } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { horizonState, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
+import { sameValue, type GroundTiles } from '../terrain/groundTiles'
 import type { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf, SPAWN_CLEARANCE } from '../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -114,7 +115,9 @@ const reducedMotion = (): boolean =>
   typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
 interface BaseEntry {
-  readonly placement: SpaceBasePlacement
+  placement: SpaceBasePlacement
+  /** Every reading of the ground its shape was made from: x, z and the height found there, one after another. */
+  readonly footing: number[]
   readonly isArrival: boolean
   /** Built by a player in build mode (#542). Replaced on its own, without touching the world's bases. */
   readonly player: boolean
@@ -331,6 +334,13 @@ export class SpaceBaseSystem implements System {
     return out
   }
 
+  /** The colliders of everything built here that a vehicle can touch now: the planet's own bases and the player's. */
+  builtColliders(): RAPIER.Collider[] {
+    const out: RAPIER.Collider[] = []
+    for (const e of this.entries) if (e.collider) out.push(e.collider)
+    return out
+  }
+
   setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void {
     this.playerBases = placements
     const keep = new Set(placements)
@@ -523,7 +533,13 @@ export class SpaceBaseSystem implements System {
     if (entry.butterflyMesh) entry.butterflyMesh.visible = lod <= 1
   }
 
-  rebuild(): void {
+  /**
+   * Build this world's bases. `changed` is where a reshape moved the ground (null: another world, so
+   * everything): a base with the same plan whose ramps and footings find the ground where it was keeps its
+   * meshes and its collider, so a vehicle parked on its deck never feels a stroke made beside it (#542).
+   */
+  rebuild(changed: GroundTiles | null = null): void {
+    const old = changed ? this.entries.splice(0) : []
     this.clear()
     const secondary = this.sampler.data.spaceBases ?? []
     const arrival = this.arrivalPlacement()
@@ -533,29 +549,59 @@ export class SpaceBaseSystem implements System {
     const look = this.sampler.data.settings.look
     this.glassTint.value.set(paletteForLook(look).glass)
     if (placements.length === 0 && this.playerBases.length === 0) {
+      for (const entry of old) this.disposeEntry(entry)
       this.group.visible = false
       return
     }
     this.group.visible = true
 
-    for (let i = 0; i < placements.length; i++) this.buildEntry(placements[i], i, placements[i] === arrival, false)
-    this.playerBases.forEach((p, i) => this.buildEntry(p, i, false, true))
+    const stood: (BaseEntry | undefined)[] = []
+    const stand = (p: SpaceBasePlacement, isArrival: boolean, player: boolean): BaseEntry | undefined => {
+      const at = old.findIndex(e => e.player === player && e.isArrival === isArrival && this.stands(e, p))
+      return at < 0 ? undefined : old.splice(at, 1)[0]
+    }
+    if (changed) {
+      for (const p of placements) stood.push(stand(p, p === arrival, false))
+      for (const p of this.playerBases) stood.push(stand(p, false, true))
+    }
+    // Whatever moved goes before its replacement comes, so two colliders never share a place.
+    for (const entry of old) this.disposeEntry(entry)
+    const put = (p: SpaceBasePlacement, i: number, isArrival: boolean, player: boolean, kept?: BaseEntry): void => {
+      if (!kept) { this.buildEntry(p, i, isArrival, player); return }
+      kept.placement = p
+      this.entries.push(kept)
+    }
+    placements.forEach((p, i) => put(p, i, p === arrival, false, stood[i]))
+    this.playerBases.forEach((p, i) => put(p, i, false, true, stood[placements.length + i]))
+    this.resetPlacementCache()
     markStaticCurveTree(this.group)
     this.place()
   }
 
+  /** True when what stands for `entry` is what `p` would build now: the same plan, and the ground where it was read. */
+  private stands(entry: BaseEntry, p: SpaceBasePlacement): boolean {
+    if (entry.placement !== p && !sameValue(entry.placement, p)) return false
+    const f = entry.footing
+    for (let i = 0; i < f.length; i += 3) if (this.sampler.heightAt(f[i], f[i + 1]) !== f[i + 2]) return false
+    return true
+  }
+
   private buildEntry(p: SpaceBasePlacement, i: number, isArrival: boolean, player: boolean): void {
-    const source = p.plan ?? (isArrival ? this.arrivalPlan(p) : generateWorldSpaceBase(p.archetype, p.look, p.seed))
+    const footing: number[] = []
+    const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
+    const ground = (lx: number, lz: number): number => {
+      const wx = p.x + lx * cosY + lz * sinY
+      const wz = p.z - lx * sinY + lz * cosY
+      const h = this.sampler.heightAt(wx, wz)
+      footing.push(wx, wz, h)
+      return h - p.y
+    }
+    const source = p.plan ?? (isArrival ? buildArrivalCourtPlan(p.look, p.seed, ground) : generateWorldSpaceBase(p.archetype, p.look, p.seed))
     const { plan, detail } = p.featured ? gardenDesign(p.featured.biome, source) : { plan: source, detail: undefined }
     if (i === 0 && !player) this.glassTint.value.set(plan.palette.glass)
     // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
-    // Arrival Court (#567) already computes its own wheel-track aprons inside arrivalPlan().
-    const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
-    const localGroundY = isArrival ? undefined : (lx: number, lz: number): number => {
-      const wx = p.x + lx * cosY + lz * sinY
-      const wz = p.z - lx * sinY + lz * cosY
-      return this.sampler.heightAt(wx, wz) - p.y
-    }
+    // Arrival Court (#567) already computes its own wheel-track aprons in its plan.
+    const localGroundY = isArrival ? undefined : ground
     const deferDistant = this.streamColliders && !isArrival && !player
     const root = new THREE.Group()
     root.name = isArrival ? 'arrival-court' : player ? `player-base-${i}` : `space-base-${p.archetype}-${i}`
@@ -695,6 +741,7 @@ export class SpaceBaseSystem implements System {
 
     this.entries.push({
       placement: p,
+      footing,
       isArrival,
       player,
       root,
@@ -726,13 +773,6 @@ export class SpaceBaseSystem implements System {
       archetype: 'geodesic-overpass', look: settings.look, seed,
       footprintRadius: ARRIVAL_COURT_RADIUS, plinthRadius: 0,
     }
-  }
-
-  private arrivalPlan(p: SpaceBasePlacement) {
-    const cos = Math.cos(p.yaw), sin = Math.sin(p.yaw)
-    return buildArrivalCourtPlan(p.look, p.seed, (x, z) =>
-      this.sampler.heightAt(p.x + x * cos + z * sin, p.z - x * sin + z * cos) - p.y,
-    )
   }
 
   /** Shift and stream Rapier colliders around the player and movers (`keepSeam()`). */

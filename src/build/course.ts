@@ -18,9 +18,9 @@ const GATE_HEIGHT = 14
 
 export interface Gate { readonly x: number; readonly y: number; readonly z: number; readonly r: number; readonly half: number }
 
-/** The course of a save: its gates in the order they were placed. */
+/** The course of a world's pieces: its gates in the order they were placed, which is the order they are held in. */
 export function gatesOf(pieces: readonly BuildPiece[]): Gate[] {
-  return pieces.filter(p => p.k === GATE_KIND).sort((a, b) => a.id - b.id)
+  return pieces.filter(p => p.k === GATE_KIND)
     .map(p => ({ x: p.x, y: p.y, z: p.z, r: p.r, half: GATE_HALF_SPAN * p.s }))
 }
 

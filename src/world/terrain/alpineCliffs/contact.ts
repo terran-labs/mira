@@ -7,11 +7,15 @@ import type { TerrainOutcropping } from '../TerrainOutcroppings'
 import { MAX_PIECES } from './bands'
 import { CONTACT_STRIDE } from './buttress'
 
+/** Sites baked in one step of a brush stroke: a phone does about one a millisecond. */
+const REBAKE_STEP = 8
+
 /** Bake the terrain under the unmorphed shell. A coarse vertex shares its
  * fine sample. Store height, not blend weight, so a tall triangle crossing
- * the ground still reaches full terrain shading exactly at the cut. */
+ * the ground still reaches full terrain shading exactly at the cut. The first
+ * site is written at `target`'s place `first`, and the rest follow it. */
 export function bakeContacts(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry,
-  target: Float32Array): void {
+  target: Float32Array, first = 0): void {
   const { data } = sampler
   const field = cachedCavity(data)
   const ao = { ...field, cavity: field.ao }
@@ -21,7 +25,7 @@ export function bakeContacts(sampler: HeightSampler, sites: TerrainOutcropping[]
   for (let i = 0; i < sites.length; i++) {
     const it = sites[i]
     const c = Math.cos(it.yaw), s = Math.sin(it.yaw)
-    const start = i * CONTACT_STRIDE
+    const start = (first + i) * CONTACT_STRIDE
     // WebGL has no storage buffers. Keep a local tangent plane as a fallback.
     const gx = (h(it.x + d, it.z) - h(it.x - d, it.z)) / (2 * d)
     const gz = (h(it.x, it.z + d) - h(it.x, it.z - d)) / (2 * d)
@@ -53,7 +57,31 @@ export function contactTable(p: GroundNode) {
     sample,
     bake(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry) {
       bakeContacts(sampler, sites, shell, buffer.array as Float32Array)
+      // Named as a range: a stroke before the cliffs next draw adds its own, and both are owed.
+      buffer.addUpdateRange(0, buffer.array.length)
       buffer.needsUpdate = true
+    },
+    /**
+     * After a brush stroke (#542): a site that has its ground keeps it, and its place in the table. The
+     * others are baked a few a step to one side, then all written at once, so a stroke that overtakes this
+     * one finds the table as it was.
+     */
+    *rebake(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry): Generator<undefined> {
+      const owed = sites.filter(it => !it.ground), row = CONTACT_STRIDE * 4
+      const baked = new Float32Array(owed.length * row)
+      for (let i = 0; i < owed.length; i++) {
+        if (i && i % REBAKE_STEP === 0) yield
+        bakeContacts(sampler, [owed[i]], shell, baked, i)
+      }
+      const taken = new Set(sites.filter(it => !owed.includes(it)).map(it => it.ground!.x / CONTACT_STRIDE))
+      let place = 0
+      for (let i = 0; i < owed.length; i++) {
+        while (taken.has(place)) place++
+        buffer.array.set(baked.subarray(i * row, (i + 1) * row), place * row)
+        buffer.addUpdateRange(place * row, row)
+        owed[i].ground!.x = place++ * CONTACT_STRIDE
+      }
+      if (owed.length) buffer.needsUpdate = true
     },
   }
 }

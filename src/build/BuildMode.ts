@@ -6,7 +6,7 @@
  * their own worlds", taking "particular inspiration from Fortnite-style custom ingame modeling".
  *
  * How it plays:
- *  - Desktop: N opens it. The camera becomes the roam camera (W A S D, Q, E), the cursor is free,
+ *  - Desktop: O opens it. The camera becomes the roam camera (W A S D, Q, E), the cursor is free,
  *    and the chosen piece follows the cursor as it will be built. Click places it and keeps the
  *    piece in hand. The wheel turns it, right drag looks around.
  *  - Touch: the Build chip opens it. Driving and looking stay as they are. A tap sets the piece
@@ -14,41 +14,44 @@
  *  - A piece pointed at a deck or roof stands on it. A piece pointed at the ground seats itself
  *    on a foundation, on water too.
  *
- * What is built is saved in this browser, per world, and loads with the world. It is not sent to
- * other players: a base is local to the browser that built it until rooms carry them.
+ * What is built is kept in this browser, per world, and loads with the world. In a room that carries
+ * builds everyone sees one build, the room's (roomBuild.ts): whoever started the world builds in it,
+ * and everyone else too while they have opened it ("Everyone can build"). Their browser keeps all of
+ * it, friends' work and names included. A friend's keeps nothing of somebody else's world.
  *
  * Nothing here draws. The preview and the finished pieces go through the world's base system
  * (SpaceBaseSystem.setPreview, setPlayerBases) with its own materials.
  */
 import * as THREE from 'three/webgpu'
 import { isEditableTarget } from '../core/Input'
-import { params } from '../../shared/params'
+import { defineParam, params } from '../../shared/params'
 import { ARCH_PALETTES } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import type { BaseArrivalCue } from '../world/architecture/SpaceBaseSystem'
 import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, MIN_POND, POND_NEAR, SCULPT, pondSearch, searchPond, sculptKey, type PondRefusal, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
 import { landFor, saveLand } from './landStore'
+import { keepMakers, readMakers } from './makerStore'
 import { scatterFor, saveScatter } from './scatterStore'
 import { scatterBrushesFor, scatterStamp, strokeSeed, type ScatterBrush } from './scatterBrush'
 import { MAX_SCATTER, SCATTER, scatterKey, type ScatterKind, type ScatterStamp } from '../world/terrain/scatter'
 import { PATH_BRUSHES, PathEditor, courseKey, coursePreview, pathHint, worldPoursNothing, type PathBrushKind } from './pathBrushes'
 import { NO_PATHS, pathsKey, type PlayerPaths } from '../world/terrain/playerPaths'
 import { CourseRun, courseTime, gatesOf, type Gate } from './course'
-import { pathsFor } from './pathStore'
-import type { RoomBuild } from './roomBuild'
-import { cleanBuildPieces } from '../../shared/buildState'
+import { pathsFor, savePaths } from './pathStore'
+import { itemText, pathItems, wireOf, type BuildItem, type Refused, type RoomBuild } from './roomBuild'
+import { BUILD_HALVES, buildClearance, buildEveryone, buildGuestBrush, buildTypes, guestRefusal, type BuildHalf, type BuildRefusal, type BuildType } from '../../shared/buildState'
 import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
 import { groundUnder, levelUnder, type Spot } from './cursorRay'
 import { copyCurveState } from '../world/curve'
-import { blockedByVehicle, clearArrival, returningBlocked, piecesToHold } from './vehicleGuard'
+import { blockedByVehicle, clearArrival, piecesToHold } from './vehicleGuard'
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
 import './build-mode.css'
 import { setDryPockets } from '../world/water/dryPocket'
 import { waterWaveHeight } from '../world/water/params'
 import {
-  EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, buildFuse, clampScale, parseSave, pieceCenter, pieceFootprint, pieceKind, pieceRadius, pieceTops,
+  MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, buildFuse, clampScale, parseSave, pieceCenter, pieceFootprint, pieceKind, pieceRadius, pieceTops,
   previewPlan, serializeSave, spanAllowed, SEABED, seabedDepthNeeded, seabedDome, seabedPockets,
-  type BuildPiece, type BuildSave, type BuildWorld, type FinishId, type PieceGroup, type PieceKind,
+  type BuildPiece, type BuildWorld, type FinishId, type PieceGroup, type PieceKind,
 } from './playerBase'
 
 export interface BuildHost {
@@ -81,7 +84,7 @@ export interface BuildHost {
   solo(): boolean
   /**
    * The room's copy of the build (roomBuild.ts). While it is live, everyone in the room sees the
-   * room's build and only its host changes it. Absent or not live (an older room server), nothing
+   * room's build, and only those it says may change it. Absent or not live (an older room server), nothing
    * built or shaped is shown or collided while anyone else is in the room.
    */
   room?: RoomBuild
@@ -95,6 +98,10 @@ export interface BuildHost {
   worldSize?(): number
   /** Where every other vehicle this client knows of is (other drivers in the room, bots), for the same guard. */
   others?(): { x: number; y: number; z: number }[]
+  /** The bots alone: nobody's own game keeps a piece off them, so this one does. */
+  bots?(): { x: number; y: number; z: number }[]
+  /** The other drivers without the bots: the vehicles the room keeps a guest's work clear of (shared/buildState.ts guestRefusal). */
+  players?(): { x: number; z: number }[]
   /** True while someone has just joined the room and this client has not yet heard where they are. */
   arriving?(): boolean
   /** Put the player's vehicle at rest on the floor at (x, y, z): only for arriving in a room (arriveClear). */
@@ -119,10 +126,12 @@ export interface BuildHost {
 /** Opens and closes build mode. No other part of the game may use it (build-key.test.ts). */
 export const BUILD_KEY = 'KeyO'
 const STORE = 'mira.build.v1:'
-/** In sessionStorage: the world whose room was last sent this player's own save. */
-const SENT_OWN = 'mira.build.sentOwn'
-const NO_LAND: readonly SculptStamp[] = []
-const NO_SCATTER: readonly ScatterStamp[] = []
+/** The least time between two remakings of the world for ground other players shape, painted or paved, s: each costs this device a stretch of slower frames. */
+const othersGround = defineParam<number>({
+  id: 'build.othersGround', label: 'Seconds between other players\' changes to the ground', group: 'Build', scope: 'client', default: 3, min: 0.5, max: 30, step: 0.5,
+})
+/** Other players' work is kept in this browser once it has been quiet for this long, ms. */
+const KEEP_THEIRS_MS = 2000
 const REACH = 700
 const TURN = Math.PI / 12
 const HISTORY = 60
@@ -146,7 +155,19 @@ const LAND = 'Land'
 const BUILD_KEYS: ReadonlySet<string> = new Set(['KeyR', 'BracketRight', 'BracketLeft', 'Period', 'Comma', 'KeyX', 'KeyG', 'Enter'])
 type DockGroup = PieceGroup | typeof LAND
 
-interface State { readonly save: BuildSave; readonly land: readonly SculptStamp[]; readonly paths: PlayerPaths; readonly scatter?: readonly ScatterStamp[] }
+/** A world's build in its four parts (shared/buildState.ts). Never changed in place, so the parts tell what changed by being other lists. */
+interface Build { readonly p: readonly BuildPiece[]; readonly s: readonly SculptStamp[]; readonly c: readonly ScatterStamp[]; readonly r: PlayerPaths }
+const NOTHING: Build = { p: [], s: [], c: [], r: NO_PATHS }
+const itemsOf = (half: BuildHalf, build: Build): readonly BuildItem[] => half === 'r' ? pathItems(build.r) : build[half]
+const withItems = (build: Build, half: BuildHalf, items: readonly BuildItem[]): Build => ({
+  ...build, [half]: half === 'r' ? { v: 1, r: items.filter(l => (l as number[]).length > 2), s: items.filter(l => (l as number[]).length === 2) } : items,
+})
+const holds = (build: Build): boolean => BUILD_HALVES.some(half => itemsOf(half, build).length > 0)
+const sameBuild = (a: Build, b: Build): boolean => BUILD_HALVES.every(half => {
+  if (a[half] === b[half]) return true
+  const was = new Set(itemsOf(half, a)), is = itemsOf(half, b)
+  return was.size === is.length && is.every(item => was.has(item))
+})
 
 interface Hit {
   x: number; y: number; z: number
@@ -177,15 +198,27 @@ const POND_REFUSED: Record<PondRefusal, string> = {
   full: 'This world has all the ponds it can hold. Undo or clear some.',
 }
 
+/** Why the room took something back (or build mode never sent it), in the dock's words. */
+const REFUSED: Partial<Record<BuildRefusal, string>> = {
+  closed: 'Only the player who started this world builds here now.',
+  size: 'That is larger than this world lets a guest build.',
+  owner: 'Another player\'s work stands there. Build beside it.',
+  near: 'Another player is right there. Leave them some room.',
+  budget: 'This world holds no more of that. Undo or clear some.',
+}
+const TYPE_NAMES: Record<BuildType, string> = { piece: 'pieces', stroke: 'strokes of shaped ground', pond: 'ponds', plant: 'strokes of plants', road: 'roads', river: 'rivers' }
+
 export class BuildMode {
-  private save: BuildSave = EMPTY_SAVE
-  private land: readonly SculptStamp[] = []
-  private readonly paths = new PathEditor()
-  private undone: State[] = []
-  private history: State[] = []
+  /** The build in hand: the room's while one is live, else the player's own. Changed by `put` alone. */
+  private now: Build = NOTHING
+  /** The number the next piece built outside a room gets. In a room RoomBuild numbers them. */
+  private nextId = 1
+  /** Whose an item is, by name, when it is not this player's own. */
+  private makers = new WeakMap<object, string>()
+  private readonly paths = new PathEditor(paths => { this.put('r', paths) })
+  private undone: Build[] = []
+  private history: Build[] = []
   private brush: Brush | ScatterBrush = BRUSHES[0]
-  /** Plants painted by hand in this world (#542, scatter.ts). */
-  private scatter: readonly ScatterStamp[] = []
   private scatterSeed = 0
   /** The smallest a pond is poured (MIN_POND). At 30 m hardly any ground in view of an arrival base was
    * clear enough for one, so a player's first strokes there were refused. The wheel and + widen it. */
@@ -193,6 +226,10 @@ export class BuildMode {
   private brushStrength = 4
   private stroke: { x: number; z: number; level: number } | null = null
   private reshapeTimer: ReturnType<typeof setTimeout> | undefined
+  /** When the waiting remake is due, and when the world was last remade for a change to its ground. */
+  private reshapeDue = 0
+  private reshapedAt = -Infinity
+  private keepTimer: ReturnType<typeof setTimeout> | undefined
   private readonly cache = new PlacementCache()
   private key = ''
   private active = false
@@ -204,7 +241,8 @@ export class BuildMode {
   private lift = 0
   private grid = true
   private finish: FinishId | undefined
-  private seed = 1
+  /** What the next piece's own variety is drawn from: the same on every screen, whatever number the piece gets there. */
+  private seed = strokeSeed()
   private spanStart: SpanEnd | null = null
 
   private pointer: { x: number; y: number } | null = null
@@ -221,23 +259,30 @@ export class BuildMode {
   /** Whether what is built and shaped is in the world at all, and whether this player may change it. */
   private shown = true
   private canEdit = true
-  /** True while the build in hand is the player's own save, so changes to it are stored here. */
-  private storeOk = true
+  /** True while the build in hand is the player's own world, so it is kept in this browser. */
+  private keeps = true
   private live = false
   private settled = ''
-  private sentVersion = -1
+  /** What others in the room have changed since `takeUp` last ran. */
+  private readonly theirs = new Set<BuildHalf>()
+  /** The pieces last given to the world, so one coming in where a vehicle stands can wait. Null: nothing waits. */
+  private placed: readonly BuildPiece[] | null = null
   /** True when the piece in hand cannot be built because the player's vehicle is under it. */
   private parkedUnder = false
   /** True when the piece in hand waits for a player who has just joined to say where they are. */
   private awaitingGuest = false
-  /** The room join (RoomBuild.joined) this player's arrival has been checked for. */
+  /** Why the brush or piece in hand cannot go where the cursor is, for a guest (guestRule). */
+  private rule: string | null = null
+  /** The welcome (RoomBuild.epoch) whose whole build has been taken up. */
   private arrivedFor = 0
-  /** Pieces of the save kept out of the world because a vehicle stands where they go (waitForVehicles). */
-  private held = new Set<number>()
+  /** Pieces of the build kept out of the world because a vehicle stands where they go (waiting). */
+  private held: ReadonlySet<number> = new Set()
+  /** The waiting pieces the dock has spoken of. */
+  private toldHeld: ReadonlySet<number> = this.held
   /** A line the dock shows in place of the tool's hint for a moment: why something was refused. */
   private notice: { text: string; until: number } | null = null
   /** The redo steps the last remember() discarded, handed back if that step turns out empty. */
-  private redoBefore: State[] = []
+  private redoBefore: Build[] = []
   private readonly ray = new THREE.Raycaster()
   private readonly ndc = new THREE.Vector2()
   private readonly bend = new THREE.Vector3()
@@ -261,7 +306,7 @@ export class BuildMode {
 
   constructor(private readonly host: BuildHost) {
     this.buildDom()
-    this.paths.onChange = paths => { if (this.live && this.canEdit) this.send(room => room.push('r', this.key, paths)) }
+    if (host.room) host.room.onRefused = refused => this.takenBack(refused)
     const { signal } = this.abort
     const capture = { capture: true, signal }
     window.addEventListener('keydown', e => this.onKey(e), capture)
@@ -270,29 +315,44 @@ export class BuildMode {
     window.addEventListener('pointerup', e => this.onPointerUp(e), capture)
     window.addEventListener('pointercancel', () => { this.looking = false; this.tap = null; if (this.stroke) this.dropEmptyStep(); this.stroke = null }, capture)
     window.addEventListener('wheel', e => this.onWheel(e), { capture: true, passive: false, signal })
-    const off = host.onWorldRebuilt(() => { this.shownShape = ''; this.pondGround = ''; this.loadWorld(true) })
+    const off = host.onWorldRebuilt(() => { this.shownShape = ''; this.pondGround = ''; this.takeUp(true) })
     signal.addEventListener('abort', off, { once: true })
     // Turning the seabed dome on or off shows or withdraws domes already built, and their air.
     const offSeabed = params.onChange(id => {
       if (id !== seabedDome.def.id) return
       if (!seabedDome.value && this.kind.seabed) this.kind = PIECE_KINDS[0]
-      this.apply(false)
+      this.apply()
       if (this.active) this.renderShelf()
     })
     signal.addEventListener('abort', offSeabed, { once: true })
     // Turning deck fusing on or off rebuilds what stands, so the setting shows at once.
-    const offFuse = params.onChange(id => { if (id === buildFuse.def.id) this.apply(false) })
+    const offFuse = params.onChange(id => { if (id === buildFuse.def.id) this.apply() })
     signal.addEventListener('abort', offFuse, { once: true })
-    this.loadWorld(true)
+    window.addEventListener('pagehide', () => this.keepTheirs(), { signal })
+    this.takeUp(true)
     this.tick()
   }
 
   get isActive(): boolean { return this.active }
-  /** The current save, for checks and for sharing later. */
-  get pieces(): readonly BuildPiece[] { return this.save.pieces }
+  /** The pieces in hand, for checks and for sharing later. */
+  get pieces(): readonly BuildPiece[] { return this.now.p }
+  /** Counts every change to what stands or is shaped here (wayOut.ts). */
+  changes = 0
+  /** Whether anything built or shaped in the world now showing comes within `reach` metres of a point. */
+  touches(x: number, z: number, reach: number): boolean {
+    if (!this.shown) return false
+    const near = (px: number, pz: number, r: number) => Math.hypot(wrapDelta(x, px, this.size), wrapDelta(z, pz, this.size)) < reach + r
+    return this.now.s.some(s => near(s.x, s.z, s.r)) || this.now.p.some(p => { const c = pieceCenter(p); return near(c.x, c.z, pieceRadius(p)) })
+  }
+  /** Whether a player shaped the ground at a point of the world now showing. */
+  shapedAt(x: number, z: number): boolean {
+    return this.shown && this.now.s.some(s => Math.hypot(wrapDelta(x, s.x, this.size), wrapDelta(z, s.z, this.size)) < s.r)
+  }
 
   dispose(): void {
     this.close()
+    this.keepTheirs()
+    if (this.host.room) this.host.room.onRefused = null
     clearTimeout(this.reshapeTimer)
     this.abort.abort()
     setDryPockets([])
@@ -309,118 +369,205 @@ export class BuildMode {
     return { look: this.host.look(), ground: (x, z) => this.host.heightAt(x, z) }
   }
 
-  /** Take up the build of the world now showing. `force` re-applies it after the world rebuilt. */
-  private loadWorld(force = false): void {
-    if (force) this.settled = ''
-    this.takeUp()
-  }
-
-  private loadOwn(): void {
+  /** This player's own build of a world, as this browser keeps it, friends' work in it and their names. */
+  private saved(): Build {
     let raw: unknown = null
     try { raw = JSON.parse(localStorage.getItem(STORE + this.key) ?? 'null') } catch { raw = null }
-    this.save = parseSave(raw)
-    this.land = landFor(this.key)
-    this.scatter = scatterFor(this.key)
-    this.paths.load(this.key)
-    this.storeOk = true
+    const save = parseSave(raw)
+    this.nextId = save.n
+    const build: Build = { p: save.pieces, s: landFor(this.key), c: scatterFor(this.key), r: pathsFor(this.key) }
+    readMakers(this.key, this.parts(build), this.makers)
+    return build
   }
 
-  /** True when the build in hand could be stored without losing a different build of the player's. */
-  private sameAsOwn(): boolean {
-    let raw: unknown = null
-    try { raw = JSON.parse(localStorage.getItem(STORE + this.key) ?? 'null') } catch { raw = null }
-    const own = parseSave(raw), land = landFor(this.key)
-    const text = (pieces: readonly BuildPiece[]) => JSON.stringify(cleanBuildPieces(pieces))
-    const scatter = scatterFor(this.key), paths = pathsFor(this.key)
-    return (!own.pieces.length || text(own.pieces) === text(this.save.pieces))
-      && (!land.length || sculptKey(land) === sculptKey(this.land))
-      && (!scatter.length || scatterKey(scatter) === scatterKey(this.scatter))
-      && (!(paths.r.length || paths.s.length) || pathsKey(paths) === pathsKey(this.paths.paths))
+  private parts(build: Build) { return { p: build.p, s: build.s, c: build.c, r: pathItems(build.r) } }
+
+  /** Keep the build in hand in this browser, if it is the player's own world: one part of it, or all. */
+  private keep(halves: readonly BuildHalf[] = BUILD_HALVES): void {
+    if (!this.keeps) return
+    const { p, s, c, r } = this.now
+    if (halves.includes('s')) saveLand(this.key, s)
+    if (halves.includes('c')) saveScatter(this.key, c)
+    if (halves.includes('r')) savePaths(this.key, r)
+    if (halves.includes('p')) {
+      try {
+        if (p.length) localStorage.setItem(STORE + this.key, serializeSave({ v: 1, n: this.nextId, pieces: p }))
+        else localStorage.removeItem(STORE + this.key)
+      } catch { /* A full or forbidden store loses the save, never the session. */ }
+    }
+    keepMakers(this.key, this.parts(this.now), this.makers)
+  }
+
+  /** What others built is kept a moment after they stop, not at every stroke. This keeps it now, when it is still waiting. */
+  private keepTheirs(): void {
+    if (this.keepTimer === undefined) return
+    clearTimeout(this.keepTimer)
+    this.keepTimer = undefined
+    this.keep()
+  }
+
+  /**
+   * Change one part of the build. Every change comes through here. In a room the change goes to the
+   * room and what comes back is the room's list, with everybody else's work in it. Outside one, it is
+   * the player's own. False when nothing came of it: it was the same already, or is not theirs to change.
+   */
+  private put<H extends BuildHalf>(half: H, next: Build[H]): boolean {
+    const was = this.now[half]
+    if (this.canEdit && next !== was) {
+      if (this.live) {
+        const room = this.host.room!
+        // Others' changes first, into what can be undone as well, so none of them is taken for this one.
+        this.catchUp()
+        room.push(half, this.key, next as never, was as never)
+        this.now = { ...this.now, [half]: this.inRoom(half) }
+        this.keep([half])
+      } else {
+        this.now = { ...this.now, [half]: next }
+        this.keep([half])
+        // The paths as a reload reads them back, so the world is made with exactly those.
+        if (half === 'r') this.now = { ...this.now, r: pathsFor(this.key) }
+      }
+    }
+    if (half === 'r') this.paths.follow(this.now.r)
+    return this.now[half] !== was
+  }
+
+  /** The room's list for one part of this world: the same object for as long as nothing in it changes. */
+  private inRoom<H extends BuildHalf>(half: H): Build[H] {
+    const room = this.host.room!, key = this.key
+    const list = half === 'p' ? room.pieces(key) : half === 's' ? room.land(key) : half === 'c' ? room.scatter(key) : room.paths(key)
+    return (list ?? NOTHING[half]) as Build[H]
+  }
+
+  /** Take in what others changed in the room since its lists were last read here. */
+  private catchUp(): void {
+    for (const half of BUILD_HALVES) {
+      const now = this.inRoom(half)
+      if (now === this.now[half]) continue
+      const was = new Set(itemsOf(half, this.now)), is = new Set(itemsOf(half, { ...this.now, [half]: now }))
+      const came = [...is].filter(item => !was.has(item)), gone = new Set([...was].filter(item => !is.has(item)))
+      for (const item of came) { const maker = this.host.room!.maker(item); if (maker) this.makers.set(item, maker.name) }
+      this.now = { ...this.now, [half]: now }
+      this.theirs.add(half)
+      if (came.length || gone.size) this.rewrite(half, came, gone)
+    }
+    if (!this.theirs.size) return
+    this.paths.follow(this.now.r)
+    if (this.keeps && this.keepTimer === undefined) this.keepTimer = setTimeout(() => this.keepTheirs(), KEEP_THEIRS_MS)
+  }
+
+  /** What others did stays done through this player's undo and redo: it goes into every step of both. */
+  private rewrite(half: BuildHalf, came: readonly BuildItem[], gone: ReadonlySet<BuildItem>): void {
+    // Most steps share their lists, so each list is done once.
+    const done = new Map<unknown, Build>()
+    const step = (build: Build): Build => {
+      let made = done.get(build[half])
+      if (!made) {
+        const items = itemsOf(half, build)
+        made = withItems(build, half, [...items.filter(item => !gone.has(item)), ...came.filter(item => !items.includes(item))])
+        done.set(build[half], made)
+      }
+      return { ...build, [half]: made[half] }
+    }
+    this.history = this.history.map(step)
+    this.undone = this.undone.map(step)
+    this.redoBefore = this.redoBefore.map(step)
+  }
+
+  /** The room would not take something made here. It is gone again from the build, and from what can be undone. */
+  private takenBack({ half, why }: Refused): void {
+    this.refuse(REFUSED[why] ?? 'That could not be built. Try again.')
+    this.catchUp()
+    while (this.history.length && sameBuild(this.history[this.history.length - 1], this.now)) this.history.pop()
+    if (half !== 'p') this.reshapeSoon()
+    this.renderState()
+  }
+
+  /**
+   * Whoever started the world comes to a room that holds nothing for it yet: what this browser keeps
+   * of it becomes the room's, with friends' work under their names. An empty one is begun as well
+   * once everybody may build, or they would have nothing to build in.
+   */
+  private bring(): void {
+    const room = this.host.room!, own = this.saved()
+    if (holds(own)) for (const half of BUILD_HALVES) room.offer(half, this.key, itemsOf(half, own), item => this.makers.get(item))
+    else if (buildEveryone.value) room.push('p', this.key, [], [])
+  }
+
+  /**
+   * They come back to a room that holds the world's build. The room's is the one, but anything of
+   * their own that only this browser has (the last edits before a reload, or work done meanwhile
+   * alone) goes to it too. Nothing is ever taken away by this.
+   */
+  private bringMissing(): void {
+    const room = this.host.room!, own = this.saved()
+    for (const half of BUILD_HALVES) {
+      const there = itemsOf(half, { ...NOTHING, [half]: this.inRoom(half) }), texts = new Set(there.map(item => itemText(half, item)))
+      const missing = itemsOf(half, own).filter(item => !this.makers.has(item) && !texts.has(itemText(half, item)))
+      if (missing.length) room.push(half, this.key, [...there, ...missing] as never, there as never)
+    }
   }
 
   /**
    * Work out where this world's build comes from and take it up, whenever that could have changed:
-   * another world, joining or leaving a room, the room's build arriving, its builder coming or going, company.
-   *  - A room that carries builds holding this world's: that is the build, for everyone. Only whoever
-   *    started the world changes it.
-   *  - Such a room holding nothing for this world: that player's own save becomes the room's.
-   *    A guest sees the world as its seed makes it.
-   *  - No such room: the player's own save, alone only.
+   * another world, joining or leaving a room, the room's build changing, its builder coming or going,
+   * building opened or closed, company. `force`: the world was remade, so everything is set in it again.
+   *  - A room that carries builds: the room's, for everyone. While it holds nothing for this world,
+   *    whoever started the world brings theirs, and anybody else sees the world as its seed makes it.
+   *  - No such room: the player's own, alone only.
    */
-  private takeUp(): void {
+  private takeUp(force = false): void {
     const room = this.host.room
     const live = room?.live === true
     const key = this.host.worldKey()
     const solo = this.host.solo()
-    const mayEdit = live ? room!.mayEdit : solo
-    const stamp = () => `${key}|${live ? `${room!.epoch}.${room!.version}` : ''}|${mayEdit}|${solo}`
-    if (stamp() === this.settled) return
-    let arrived = false
-    const standing = this.shown ? this.shownSave().pieces : []
+    const stamp = () => `${key}|${live ? `${room!.epoch}.${room!.version}.${room!.isBuilder}.${room!.mayEdit}.${buildEveryone.value}` : solo}`
+    if (!force && stamp() === this.settled) return
     const switched = key !== this.key || live !== this.live
-    // Our own send coming round: the edit that made it has already asked for what it needs.
-    const own = live && !switched && room!.heldWorld === key && room!.version === this.sentVersion
+    const wasShown = this.shown
     if (switched) {
+      // What friends built in the world being left, before its lists are gone.
+      this.keepTheirs()
       this.key = key
       this.live = live
       this.history = []
       this.undone = []
       this.spanStart = null
       this.stroke = null
-      this.loadOwn()
+      this.placed = null
+      this.theirs.clear()
+      this.keeps = !live
+      this.paths.close()
+      this.now = !live || room!.isBuilder ? this.saved() : NOTHING
+      this.paths.follow(this.now.r)
     }
-    if (live && room!.heldWorld === key) {
-      if (room!.version !== this.sentVersion) {
-        // Not our own send coming back: someone else's build, or ours from before a reconnect.
-        this.save = parseSave({ v: 1, pieces: room!.pieces(key) ?? [] })
-        this.land = room!.land(key) ?? NO_LAND
-        this.scatter = room!.scatter(key) ?? NO_SCATTER
-        this.paths.show(key, room!.paths(key) ?? NO_PATHS, false)
-        this.storeOk = this.paths.store = this.sameAsOwn()
-        if (!mayEdit) { this.history = []; this.undone = [] }
-        // A host who reloaded the page inside the gap between two sends: the room's copy is theirs,
-        // less their last edits. Their own save here has everything, so it goes back to the room.
-        if (mayEdit && room!.ready(key) && room!.joined === room!.epoch && room!.lastBy === room!.me && this.sentOwn(key)) {
-          this.loadOwn()
-          this.sendAll()
-        }
-      }
-      this.shown = true
-      // Not before both halves are here: an edit sends a whole half, and must not send a blank one.
-      this.canEdit = mayEdit && room!.ready(key)
-      // Once, when a guest's join has brought the whole build: see arriveClear.
-      if (!mayEdit && room!.ready(key) && room!.joined === room!.epoch && this.arrivedFor !== room!.epoch) {
+    let first = false, arrived = false
+    if (live) {
+      const builder = room!.isBuilder
+      if (builder && room!.heldWorld !== key) { this.bring(); this.keeps = true; this.arrivedFor = room!.epoch }
+      // Until every part has come, a build already on show stays as it is: no deck goes from under a vehicle.
+      const ready = room!.ready(key)
+      if (ready && builder && !this.keeps) { this.bringMissing(); this.keeps = true }
+      if (ready || room!.heldWorld !== key) this.catchUp()
+      if (ready && this.arrivedFor !== room!.epoch) {
         this.arrivedFor = room!.epoch
-        arrived = true
+        first = true
+        // Joining, and not coming back after a dropped connection: nothing waits, the player is brought clear instead (arriveClear).
+        if (room!.joined === room!.epoch) { this.placed = null; arrived = this.now.p.some(p => this.makers.has(p)) }
       }
-    } else if (live && mayEdit) {
-      if (!this.storeOk) this.loadOwn()
-      if (this.save.pieces.length || this.land.length || this.scatter.length || this.paths.any) this.sendAll()
-      this.shown = this.canEdit = true
-    } else if (live) {
-      this.save = EMPTY_SAVE
-      this.land = NO_LAND
-      this.scatter = NO_SCATTER
-      this.paths.show(key, NO_PATHS, false)
-      this.storeOk = false
       this.shown = true
-      this.canEdit = false
+      this.canEdit = room!.mayEdit && (ready || (builder && room!.heldWorld !== key))
     } else {
-      if (!this.storeOk) this.loadOwn()
-      // Coming back when the last guest leaves, a piece waits while a vehicle stands where it goes.
-      if (solo && !this.shown && key === this.key) this.waitForVehicles()
       this.shown = this.canEdit = solo
     }
-    // A guest already driving here: what the host has just built waits for them to be clear of it.
-    // One who is only now joining is brought to clear ground instead (arriveClear).
-    if (live && !mayEdit && !switched && !arrived) this.held = piecesToHold(standing, this.save.pieces, this.host.vehicle?.(), this.size, (x, z) => this.host.heightAt(x, z))
-    else if (!this.shown || live) this.held.clear()
     this.settled = stamp()
     if (!this.canEdit) { this.stroke = null; this.spanStart = null }
-    this.apply(false)
-    // After the pieces are in the world: where the guest may stand is asked of their colliders.
+    if (force || switched || first || wasShown !== this.shown || this.theirs.has('p')) this.apply()
+    else this.renderState()
+    // After the pieces are in the world: where the player may stand is asked of their colliders.
     if (arrived) this.arriveClear()
-    this.askReshape(!live || switched, own)
+    if (!live || room!.heldWorld !== key || room!.ready(key)) this.askReshape(!live || switched || first)
+    this.theirs.clear()
   }
 
   /** What the world was last asked to be made with (reshapeAsk.ts). */
@@ -430,63 +577,41 @@ export class BuildMode {
    * Ask the world to regenerate, when the build now in play calls for it: see reshapeAsk.ts for
    * the rule. In a room that carries builds a piece set down in an open meadow asks for nothing.
    */
-  private askReshape(force: boolean, own = false): void {
-    const ground = `${this.shown}|${sculptKey(this.land)}|${pathsKey(this.paths.paths)}|${scatterKey(this.scatter)}`
+  private askReshape(force: boolean): void {
+    const ground = `${this.shown}|${sculptKey(this.now.s)}|${pathsKey(this.now.r)}|${scatterKey(this.now.c)}`
     const treeIn = this.host.treeIn
-    const { ask, made } = reshapeAsk(this.madeWith, ground, this.shown ? this.shownSave().pieces : [], treeIn && (f => treeIn(f)), force, own)
+    // The player's own strokes have already asked, after the brush's pause (reshapeSoon).
+    const { ask, made } = reshapeAsk(this.madeWith, ground, this.shown ? this.standing() : [], treeIn && (f => treeIn(f)), force, !this.theirs.size)
     this.madeWith = made
-    if (ask === 'now') this.host.reshape?.()
+    if (force) this.host.reshape?.()
     else if (ask === 'soon') this.reshapeSoon()
+    // Somebody else's: soon after a quiet spell, and no more often than `othersGround` while they go on.
+    else if (ask === 'now') {
+      const now = performance.now(), due = Math.max(now + 350, this.reshapedAt + othersGround.value * 1000)
+      if (this.reshapeTimer === undefined || this.reshapeDue > due) this.reshapeSoon(due - now)
+    }
   }
 
-  private apply(store = true, arrive?: BaseArrivalCue): void {
-    const standing = this.shownSave()
-    this.host.setPlayerBases(this.shown ? this.cache.placements(standing, this.world()) : [], arrive)
+  /** Set the pieces in hand in the world. */
+  private apply(arrive?: BaseArrivalCue): void {
+    this.changes++
+    this.held = this.waiting()
+    const standing = this.standing()
+    this.host.setPlayerBases(this.shown ? this.cache.placements({ v: 1, n: 0, pieces: standing }, this.world()) : [], arrive)
     // Air in every seabed dome that is drawn, in the same step as its glass (dryPocket.ts).
-    setDryPockets(this.shown && seabedDome.value ? seabedPockets(standing) : [], this.host.worldSize?.() ?? 0)
-    this.gates = this.shown ? gatesOf(standing.pieces) : []
+    setDryPockets(this.shown && seabedDome.value ? seabedPockets(standing) : [], this.size)
+    this.placed = this.shown ? standing : []
+    this.gates = this.shown ? gatesOf(standing) : []
     this.course.reset()
     this.course.best = this.bestTime()
-    if (store && this.live && this.canEdit) this.send(room => room.push('p', this.key, this.save.pieces))
-    if (store && this.storeOk) {
-      try {
-        if (this.save.pieces.length) localStorage.setItem(STORE + this.key, serializeSave(this.save))
-        else localStorage.removeItem(STORE + this.key)
-      } catch { /* A full or forbidden store loses the save, never the session. */ }
-    }
     this.renderState()
   }
 
-  /** Send a half to the room, and know the room's next change as our own. */
-  private send(push: (room: RoomBuild) => void): void {
-    const room = this.host.room
-    if (!room) return
-    push(room)
-    this.sentVersion = room.version
-    // Remembered for this tab, through a reload: what the room was sent is the player's own save.
-    try { if (this.storeOk) sessionStorage.setItem(SENT_OWN, this.key); else sessionStorage.removeItem(SENT_OWN) } catch { /* Then a reload takes the room's. */ }
-  }
-
-  /** The whole build, the ground first. */
-  private sendAll(): void {
-    this.send(room => {
-      room.push('s', this.key, this.land)
-      room.push('r', this.key, this.paths.paths)
-      room.push('c', this.key, this.scatter)
-      room.push('p', this.key, this.save.pieces)
-    })
-  }
-
-  /** True when the last build this tab sent for the world was the player's own save. */
-  private sentOwn(key: string): boolean {
-    try { return sessionStorage.getItem(SENT_OWN) === key } catch { return false }
-  }
-
-  private commit(next: BuildSave, arrive?: BaseArrivalCue): void {
+  private commit(next: readonly BuildPiece[], arrive?: BaseArrivalCue): void {
     this.remember()
-    const before = this.save.pieces
-    this.save = next
-    this.apply(true, arrive)
+    const before = this.now.p
+    if (!this.put('p', next)) { this.dropEmptyStep(); return }
+    this.apply(arrive)
     this.keepTreesOff(before)
   }
 
@@ -499,15 +624,15 @@ export class BuildMode {
    *    in an open meadow regenerates nothing. A piece taken away asks for nothing either: the
    *    trees it kept off come back at the next generation.
    * In company outside a room that carries builds, nothing is asked for: there no build is in
-   * play. In a room that carries builds this is decided in one place for host and guests alike,
-   * as the change comes round (askReshape).
+   * play. In a room that carries builds this is decided in one place, by one rule, whoever built it
+   * (askReshape).
    */
   private keepTreesOff(before: readonly BuildPiece[]): void {
-    if (this.live) return
-    if (this.scatter.some(stamp => stamp.k === SCATTER.trees)) { this.setScatter(this.scatter); return }
+    if (this.live) { this.askReshape(false); return }
+    if (this.now.c.some(stamp => stamp.k === SCATTER.trees)) { this.reshapeSoon(); return }
     const treeIn = this.host.treeIn
     if (!treeIn || !this.host.solo()) return
-    for (const piece of this.save.pieces) {
+    for (const piece of this.now.p) {
       if (before.includes(piece)) continue
       const footprint = pieceFootprint(piece)
       if (footprint && treeIn(footprint)) { this.reshapeSoon(); return }
@@ -515,105 +640,89 @@ export class BuildMode {
   }
 
   private remember(): void {
-    this.history.push({ save: this.save, land: this.land, paths: this.paths.paths, scatter: this.scatter })
+    this.history.push(this.now)
     if (this.history.length > HISTORY) this.history.shift()
     this.redoBefore = this.undone
     this.undone = []
   }
 
-  /** The save as it stands in the world: without the pieces waiting for a vehicle to drive clear. */
-  private shownSave(): BuildSave {
-    return this.held.size ? { ...this.save, pieces: this.save.pieces.filter(p => !this.held.has(p.id)) } : this.save
+  /** The pieces as they stand in the world: without those waiting for a vehicle to drive clear. */
+  private standing(): readonly BuildPiece[] {
+    return this.held.size ? this.now.p.filter(p => !this.held.has(p.id)) : this.now.p
   }
 
   private refuse(text: string): void {
     this.notice = { text, until: performance.now() + 4500 }
   }
 
-  /**
-   * Undo or redo would bring back a piece where a vehicle now stands. The step is refused and kept,
-   * and the dock says why: the piece is not dropped, and the vehicle is not trapped or thrown.
-   */
-  private refused(state: State, verb: 'undo' | 'redo'): boolean {
-    if (this.host.arriving?.() && state.save.pieces.some(p => !this.save.pieces.includes(p))) {
-      this.refuse(`Someone is just arriving. Try ${verb} again in a moment.`)
-      this.lastHint = ''
-      return true
-    }
-    const back = returningBlocked(this.save.pieces, state.save.pieces, this.drivers(), this.size, (x, z) => this.host.heightAt(x, z))
-    if (!back) return false
-    this.refuse(`Your vehicle is where the ${pieceKind(back.k)?.name.toLowerCase() ?? 'piece'} would come back. Drive it clear, then ${verb} again.`)
-    this.lastHint = ''
-    return true
-  }
-
-  private restore(state: State): void {
-    const before = this.save.pieces
-    this.save = state.save
-    if (state.land !== this.land) this.setLand(state.land, 0)
+  private restore(state: Build): void {
+    const before = this.now.p
     this.paths.close()
-    if (this.paths.set(state.paths)) this.reshapeSoon(0)
-    if (state.scatter && state.scatter !== this.scatter) this.setScatter(state.scatter, 0)
+    const ground = [this.put('s', state.s), this.put('r', state.r), this.put('c', state.c)].includes(true)
+    if (ground) this.reshapeSoon(0)
+    if (!this.put('p', state.p)) { this.renderState(); return }
     this.apply()
-    if (before !== this.save.pieces) this.keepTreesOff(before)
+    this.keepTreesOff(before)
   }
 
-  undo(): void {
-    const previous = this.canEdit ? this.history[this.history.length - 1] : undefined
-    if (!previous || this.refused(previous, 'undo')) return
-    this.history.pop()
-    this.undone.push({ save: this.save, land: this.land, paths: this.paths.paths, scatter: this.scatter })
-    this.restore(previous)
-  }
+  undo(): void { this.step('undo') }
+  redo(): void { this.step('redo') }
 
-  redo(): void {
-    const next = this.canEdit ? this.undone[this.undone.length - 1] : undefined
-    if (!next || this.refused(next, 'redo')) return
-    this.undone.pop()
-    this.history.push({ save: this.save, land: this.land, paths: this.paths.paths, scatter: this.scatter })
+  private step(verb: 'undo' | 'redo'): void {
+    if (!this.canEdit) return
+    // What others did goes into the steps before one is taken.
+    if (this.live) this.catchUp()
+    const [from, to] = verb === 'undo' ? [this.history, this.undone] : [this.undone, this.history]
+    const next = from[from.length - 1]
+    if (!next) return
+    if (this.host.arriving?.() && next.p.some(p => !this.now.p.includes(p))) {
+      this.refuse(`Someone is just arriving. Try ${verb} again in a moment.`)
+      return
+    }
+    from.pop()
+    to.push(this.now)
     this.restore(next)
-  }
-
-  /** Keep the shaped ground and regenerate the world to it, after a short pause in the stroke. */
-  private setLand(stamps: readonly SculptStamp[], delay = 350): void {
-    this.land = stamps
-    if (this.storeOk) saveLand(this.key, stamps)
-    if (this.live && this.canEdit) this.send(room => room.push('s', this.key, stamps))
-    this.reshapeSoon(delay)
   }
 
   private reshapeSoon(delay = 350): void {
     clearTimeout(this.reshapeTimer)
-    this.reshapeTimer = setTimeout(() => this.host.reshape?.(), delay)
+    this.reshapeDue = performance.now() + delay
+    this.reshapeTimer = setTimeout(() => {
+      this.reshapeTimer = undefined
+      this.reshapedAt = performance.now()
+      this.host.reshape?.()
+    }, delay)
   }
 
-  /** Keep the painted plants and regenerate the world to them, as setLand does for the ground. */
-  private setScatter(stamps: readonly ScatterStamp[], delay = 350): void {
-    this.scatter = stamps
-    if (this.storeOk) saveScatter(this.key, stamps)
-    if (this.live && this.canEdit) this.send(room => room.push('c', this.key, stamps))
-    this.reshapeSoon(delay)
-  }
-
-  /** A press that changed nothing (the first point of a road) leaves no step to undo. */
+  /** A press that changed nothing (the first point of a road, a piece the room would not have) leaves no step to undo. */
   private dropEmptyStep(): void {
     const top = this.history[this.history.length - 1]
-    if (top && top.save === this.save && top.land === this.land && top.paths === this.paths.paths && top.scatter === this.scatter) {
+    if (top && sameBuild(top, this.now)) {
       this.history.pop()
       // Nothing was done, so nothing that could be redone is lost.
       this.undone = this.redoBefore
     }
   }
 
-  clearAll(): void {
-    if (!this.canEdit || (!this.save.pieces.length && !this.land.length && !this.paths.any && !this.scatter.length)) return
+  /** Whose work stands here that this player may clear, and how much of it: null is their own, and comes first. */
+  private clearable(): Map<string | null, number> {
+    const count = new Map<string | null, number>()
+    if (!this.canEdit) return count
+    for (const half of BUILD_HALVES) for (const item of itemsOf(half, this.now)) {
+      const who = this.makers.get(item) ?? null
+      if (who === null || !this.guest) count.set(who, (count.get(who) ?? 0) + 1)
+    }
+    return new Map([...count].sort(([a], [b]) => a === null ? -1 : b === null ? 1 : a.localeCompare(b)))
+  }
+
+  /** Take away everything one person built and shaped here: `who` by name, null for this player. */
+  clear(who: string | null = null): void {
+    if (!this.clearable().has(who)) return
     this.remember()
-    this.save = { v: 1, n: this.save.n, pieces: [] }
-    if (this.land.length) this.setLand([], 0)
-    if (this.scatter.length) this.setScatter([], 0)
-    this.paths.close()
-    if (this.paths.set({ v: 1, r: [], s: [] })) this.reshapeSoon(0)
-    this.apply()
+    const left = (half: BuildHalf) => withItems(NOTHING, half, itemsOf(half, this.now).filter(item => (this.makers.get(item) ?? null) !== who))
+    this.restore({ p: left('p').p, s: left('s').s, c: left('c').c, r: left('r').r })
+    this.dropEmptyStep()
+    this.renderState()
   }
 
   // -------------------------------------------------------------------------------------------
@@ -621,7 +730,7 @@ export class BuildMode {
 
   open(): void {
     if (this.active || !this.host.playing()) return
-    this.loadWorld()
+    this.takeUp()
     this.active = true
     this.pointer = null
     // The overview camera on touch too: from the driving view the vehicle fills the middle of the
@@ -629,6 +738,8 @@ export class BuildMode {
     this.host.enterFreeCamera()
     document.documentElement.classList.add('mira-building')
     this.dock.hidden = false
+    this.clearing = false
+    this.armed = null
     this.chip.classList.add('is-on')
     this.renderShelf()
     this.renderState()
@@ -680,7 +791,7 @@ export class BuildMode {
     let best: Hit | null = null
     let bestT = ground
     if (!groundOnly) {
-      for (const piece of this.save.pieces) {
+      for (const piece of this.now.p) {
         for (const top of pieceTops(piece)) {
           const t = levelUnder(ray, bend, top.y, spot)
           if (t >= bestT) continue
@@ -757,11 +868,48 @@ export class BuildMode {
     // it could be set down around them (the guard below can only count vehicles it knows of).
     this.awaitingGuest = !!piece && this.host.arriving?.() === true
     this.parkedUnder = !!piece && !this.awaitingGuest && this.blockedByVehicle(piece)
-    return this.parkedUnder || this.awaitingGuest ? null : piece
+    if (this.parkedUnder || this.awaitingGuest) return null
+    this.rule = piece && this.guestRule('p', piece)
+    return this.rule ? null : piece
   }
 
+  /** True for a player building in a world somebody else started. */
+  private get guest(): boolean { return this.live && !this.host.room!.isBuilder }
+
   /**
-   * Arriving in a room whose host has built where this player's saved pose is. The world they
+   * Why a guest may not add this here, in the dock's words, or null. The room asks the same of
+   * everything it is sent (shared/buildState.ts guestRefusal, and its limits), so this only says it sooner.
+   * `more`: false when it carries on something already counted, as the next stretch of a road does.
+   */
+  private guestRule(half: BuildHalf, item: BuildItem, more = true): string | null {
+    if (!this.guest) return null
+    const room = this.host.room!, wire = wireOf(half, item)
+    if (wire === undefined) return null
+    for (const type of more ? buildTypes(half, wire) : []) {
+      const { used, most } = room.allowance(type)
+      if (used >= most) return used ? `You have built all the ${TYPE_NAMES[type]} a guest may have here. Undo or remove some.` : `This world has all the ${TYPE_NAMES[type]} guests may build.`
+    }
+    const why = guestRefusal(half, wire, {
+      vehicles: this.host.players?.() ?? [], clearance: buildClearance.value, brush: buildGuestBrush.value, size: this.size,
+      others: half === 'p' || half === 'c' ? [] : this.now.p.filter(p => this.makers.has(p)),
+    })
+    return why && REFUSED[why]!
+  }
+
+  /** The same for the brush in hand at a point. */
+  private brushRule(x: number, z: number): string | null {
+    if (this.brush.path === 'road') return this.guestRule('r', [x, z, x, z], !this.paths.drawing)
+    if (this.brush.path) return this.guestRule('r', [x, z])
+    if ('scatter' in this.brush) return this.guestRule('c', scatterStamp(this.brush.scatter, x, z, this.brushWidth, 0, [], this.size))
+    return this.guestRule('s', { t: this.brush.kind, x, z, r: this.brushWidth, a: 0 })
+  }
+
+  /** The brush's width: a guest's may be held to less than the one last chosen. */
+  private get brushWidth(): number { return Math.min(this.brushRadius, this.widest) }
+  private get widest(): number { return this.guest ? Math.max(MIN_BRUSH, buildGuestBrush.value) : MAX_BRUSH }
+
+  /**
+   * Arriving in a room where somebody has built where this player's saved pose is. The world they
    * come into is not the one they left: a wall may stand where they parked. That is an arrival
    * into a different world, as entering another planet is, and not the game moving a player for
    * where they drove (AGENTS.md, "nothing but physics moves a player for where they drove": "Only
@@ -769,22 +917,21 @@ export class BuildMode {
    * then, a vehicle found in the solid parts of what is built arrives on the deck above it or on
    * the nearest clear ground. A vehicle inside a hangar or a dome, under a terrace or on a deck is
    * somewhere a vehicle can be, and stays. Never on a reconnect, and never for anything built
-   * after they arrived: the host's guard keeps new solids off every vehicle it knows of.
+   * after they arrived: that waits for them to be clear of it (apply).
    */
   private arriveClear(): void {
     const v = this.host.vehicle?.()
     const solidAt = this.host.solidAt
     if (!v || !solidAt || !this.host.arriveAt) return
-    const to = clearArrival(v, this.host.vehicleRest?.() ?? 0, this.save.pieces, this.size,
+    const to = clearArrival(v, this.host.vehicleRest?.() ?? 0, this.now.p, this.size,
       (x, z) => this.host.heightAt(x, z), (x, y, z) => solidAt(x, y, z))
     if (to) this.host.arriveAt(to.x, to.y, to.z)
   }
 
   /**
    * Every vehicle a solid must not appear around: the player's own and every other this client
-   * knows of (the room's other drivers and the bots). In a room only its builder builds, so this is
-   * the one place the guard runs for everyone: a guest's client shows what the host built as it
-   * arrives and holds nothing back, or host and guest would drive on different worlds.
+   * knows of (the room's other drivers and the bots). Others are where they were a moment ago, so
+   * each player's own game has the last word for their own vehicle (apply, piecesToHold).
    */
   private drivers(): { x: number; y: number; z: number }[] {
     const v = this.host.vehicle?.()
@@ -797,32 +944,34 @@ export class BuildMode {
   }
 
   /**
-   * Pieces coming back into the world on their own (the solo gate lifting) wait while a vehicle
-   * stands where they go, and arrive once it has driven clear. They stay in the save throughout.
+   * The pieces that wait: new to this player's world, with their own vehicle or a bot standing where
+   * they go. One arriving from the room, one undo brings back, and the whole build when the last guest
+   * of a room without builds leaves all wait like this, and come in once the vehicle has driven
+   * clear. In a room everybody's own game keeps pieces off them, so nobody waits for another player.
    */
-  private waitForVehicles(): void {
-    this.held = new Set(this.save.pieces.filter(p => this.blockedByVehicle(p)).map(p => p.id))
+  private waiting(): ReadonlySet<number> {
+    if (!this.shown || !this.placed) return new Set()
+    const own = this.host.vehicle?.()
+    return piecesToHold(this.placed, this.now.p, [...(own ? [own] : []), ...(this.host.bots?.() ?? [])], this.size, (x, z) => this.host.heightAt(x, z))
   }
 
-  /** Let waiting pieces in as their ground clears: of this player's vehicle in a room, of everyone's alone. Returns true when any arrived. */
-  private releaseHeld(): boolean {
-    let arrived = false
+  /** Lets waiting pieces in as their ground clears, and says in the dock what they wait for. */
+  private watchHeld(): void {
+    if (!this.held.size) return
+    const now = this.waiting()
+    if ([...this.held].some(id => !now.has(id))) this.apply()
+    if (!this.held.size || !this.active) return
     const own = this.host.vehicle?.()
-    const blocked = (piece: BuildPiece) => this.live
-      ? !!own && blockedByVehicle(piece, [own], this.size, (x, z) => this.host.heightAt(x, z))
-      : this.blockedByVehicle(piece)
-    for (const piece of this.save.pieces) {
-      if (this.held.has(piece.id) && !blocked(piece)) { this.held.delete(piece.id); arrived = true }
-    }
-    // A piece removed from the save meanwhile no longer waits.
-    for (const id of [...this.held]) if (!this.save.pieces.some(p => p.id === id)) this.held.delete(id)
-    return arrived
+    if (own && this.now.p.some(p => this.held.has(p.id) && blockedByVehicle(p, [own], this.size, (x, z) => this.host.heightAt(x, z)))) {
+      this.refuse('Some pieces are waiting for your vehicle to drive clear of where they stand.')
+    } else if (this.held !== this.toldHeld) this.refuse('A bot is where some pieces go. They appear once it has driven off.')
+    this.toldHeld = this.held
   }
 
   private proposeAt(hit: Hit | null): BuildPiece | null {
     if (!hit) return null
     const kind = this.kind
-    const base = { id: this.save.n, k: kind.id, r: this.yaw, s: kind.fixedSize ? 1 : this.scale, ...(this.finish ? { c: this.finish } : {}) }
+    const base = { id: this.nextId, k: kind.id, r: this.yaw, s: kind.fixedSize ? 1 : this.scale, seed: this.seed, ...(this.finish ? { c: this.finish } : {}) }
     if (kind.form === 'span') {
       if (!this.spanStart) return null
       // The far end's image nearest the start, so a ramp near the tile's edge is not a world long.
@@ -834,7 +983,7 @@ export class BuildMode {
     }
     if (kind.form === 'base') {
       const x = this.snap(hit.x), z = this.snap(hit.z)
-      return { ...base, x, z, y: this.seat(x, z, kind.radius, true) + this.lift, g: 1, seed: this.seed }
+      return { ...base, x, z, y: this.seat(x, z, kind.radius, true) + this.lift, g: 1 }
     }
     if (kind.seabed) {
       const x = this.snap(hit.x), z = this.snap(hit.z)
@@ -850,7 +999,7 @@ export class BuildMode {
     const radius = kind.radius * base.s
     let y = this.seat(x, z, radius, false)
     // Level with a neighbouring ground piece when close to its height, so floors meet flush.
-    for (const other of this.save.pieces) {
+    for (const other of this.now.p) {
       if (!other.g || pieceKind(other.k)?.form) continue
       if (Math.hypot(other.x - x, other.z - z) < pieceRadius(other) + radius + 1 && Math.abs(other.y - y) < 2.5) { y = other.y - this.lift; break }
     }
@@ -861,7 +1010,7 @@ export class BuildMode {
     if (!hit) return null
     let best: BuildPiece | null = null
     let bestD = Infinity
-    for (const piece of this.save.pieces) {
+    for (const piece of this.now.p) {
       const c = pieceCenter(piece)
       const d = Math.hypot(wrapDelta(c.x, hit.x, this.size), wrapDelta(c.z, hit.z, this.size))
       const r = pieceRadius(piece)
@@ -871,18 +1020,24 @@ export class BuildMode {
     return best
   }
 
+  /** The piece, if it is this player's to take away. For a guest that is only their own: `rule` then says whose it is. */
+  private mayRemove(piece: BuildPiece | null): BuildPiece | null {
+    const maker = piece && this.guest ? this.makers.get(piece) : undefined
+    this.rule = maker ? `${maker} built this. Only they, or whoever started this world, can take it away.` : null
+    return maker ? null : piece
+  }
+
   // -------------------------------------------------------------------------------------------
   // The preview, every frame
 
   private tick = (): void => {
     this.frame = requestAnimationFrame(this.tick)
     const playing = this.host.playing()
-    if (playing !== this.offered) { this.offered = playing; document.documentElement.classList.toggle('mira-can-build', playing) }
+    // No Build button for a guest who may not build here. Its key still says who may.
+    const offer = playing && (!this.live || this.host.room!.mayEdit)
+    if (offer !== this.offered) { this.offered = offer; document.documentElement.classList.toggle('mira-can-build', offer) }
     this.takeUp()
-    if (this.held.size) {
-      if (this.releaseHeld()) this.apply(false)
-      if (this.held.size && this.active) this.refuse('Some pieces are waiting for your vehicle to drive clear of where they stand.')
-    }
+    this.watchHeld()
     this.runCourse(playing)
     this.setViewOnly(!this.canEdit)
     if (!this.active) return
@@ -895,18 +1050,20 @@ export class BuildMode {
       return
     }
     const hit = this.pick(this.tool === 'land')
+    this.rule = null
     if (this.tool === 'land') {
       this.target = null
       this.candidate = null
+      if (hit && this.guest) this.rule = this.brushRule(hit.x, hit.z)
       this.showBrush(hit)
       if (this.stroke && hit) this.paint(hit)
     } else if (this.tool === 'erase') {
-      this.target = this.pieceUnder(hit)
+      this.target = this.mayRemove(this.pieceUnder(hit))
       this.candidate = null
       this.showPreview(null)
     } else {
       this.target = null
-      this.candidate = this.save.pieces.length < MAX_PIECES ? this.propose(hit) : null
+      this.candidate = this.now.p.length < MAX_PIECES ? this.propose(hit) : null
       this.showPreview(this.candidate)
     }
     this.renderHint(hit)
@@ -990,24 +1147,25 @@ export class BuildMode {
     }
     const hit = this.pick()
     if (this.tool === 'erase') {
-      const target = this.pieceUnder(hit)
-      if (target) this.commit({ ...this.save, pieces: this.save.pieces.filter(p => p !== target) })
+      const target = this.mayRemove(this.pieceUnder(hit))
+      if (target) this.commit(this.now.p.filter(p => p !== target))
       return
     }
     if (this.kind.form === 'span' && !this.spanStart) {
       if (hit) this.spanStart = this.spanEnd(hit)
       return
     }
-    const piece = this.save.pieces.length < MAX_PIECES ? this.propose(hit) : null
+    const piece = this.now.p.length < MAX_PIECES ? this.propose(hit) : null
     if (!piece) return
     this.spanStart = null
     this.shownShape = ''
     this.host.setPreview(null)
     // Only this path names an arrival: a load, undo, redo, erase or rebuild shows pieces as built.
     const arrive = { ...pieceCenter(piece), y: Math.min(piece.y, piece.y2 ?? piece.y), radius: pieceRadius(piece) }
-    this.commit({ v: 1, n: this.save.n + 1, pieces: [...this.save.pieces, piece] }, arrive)
-    // The next whole base is a different one, so a row of them is not a row of copies.
-    if (this.kind.form === 'base') this.seed = (this.seed * 1664525 + 1013904223) >>> 0
+    this.nextId++
+    this.commit([...this.now.p, piece], arrive)
+    // The next one is a different one, so a row of them is not a row of copies.
+    this.seed = (this.seed * 1664525 + 1013904223) >>> 0
   }
 
   private showBrush(cursor: Hit | null): void {
@@ -1018,7 +1176,7 @@ export class BuildMode {
     }
     // The brush is drawn as a thin lit ring, built from the same parts as a deck. A river brush
     // also shows the course the water would take from here (pathBrushes.ts coursePreview).
-    const r = this.brush.path ? 6 : this.brushRadius
+    const r = this.brush.path ? 6 : this.brushWidth
     const course = this.brush.path === 'river' && !worldPoursNothing()
     const shape = course ? courseKey(hit.x, hit.z) : `brush|${r}`
     if (shape !== this.shownShape) {
@@ -1046,7 +1204,7 @@ export class BuildMode {
   private pondAim(hit: Hit | null, now = false): { at: Hit | null; no: PondRefusal | null; moved: boolean } {
     const refusal = this.host.pondRefusal
     if (!hit || !refusal || this.brush.path || this.sculptKind !== SCULPT.pond) return { at: hit, no: null, moved: false }
-    const ground = `${this.brushRadius},${this.land.length}`
+    const ground = `${this.brushWidth},${this.now.s.length}`
     if (now || ground !== this.pondGround) { this.pondGround = ground; this.pondKey = ''; this.pondLast = null }
     // One search for each two metres of ground the pointer crosses.
     const key = `${Math.round(hit.x / 2)},${Math.round(hit.z / 2)}`
@@ -1054,7 +1212,7 @@ export class BuildMode {
     const s = this.pond
     if (!s.done) {
       const until = performance.now() + POND_FRAME_MS
-      searchPond(s, (x, z) => refusal(x, z, this.brushRadius), () => now || performance.now() < until)
+      searchPond(s, (x, z) => refusal(x, z, this.brushWidth), () => now || performance.now() < until)
       if (s.done && !s.no) this.pondLast = { x: s.x, z: s.z }
     }
     if (s.done && !s.no && s.x === s.from.x && s.z === s.from.z) return { at: hit, no: null, moved: false }
@@ -1073,7 +1231,8 @@ export class BuildMode {
     if (pond.no) { this.renderState(); return }
     const hit = pond.at ?? at
     // A full world takes no stroke, so it leaves no empty step to undo.
-    if (!this.brush.path && ('scatter' in this.brush ? this.scatter.length >= MAX_SCATTER : this.land.length >= MAX_STAMPS)) return
+    if (!this.brush.path && ('scatter' in this.brush ? this.now.c.length >= MAX_SCATTER : this.now.s.length >= MAX_STAMPS)) return
+    if (!this.mayBrush(hit)) return
     this.remember()
     if (this.brush.path) {
       if (this.paths.press(this.brush.path, hit.x, hit.z)) this.reshapeSoon()
@@ -1086,29 +1245,36 @@ export class BuildMode {
     this.paint(hit)
   }
 
+  /** Whether the room would take the brush in hand here, for a guest; the dock says why not. */
+  private mayBrush(at: Hit): boolean {
+    this.rule = this.guest ? this.brushRule(at.x, at.z) : null
+    return !this.rule
+  }
+
   /** Lay a stamp where the brush is, once it has moved far enough from the last one. */
   private paint(hit: Hit): void {
     const stroke = this.stroke
+    if (stroke && !this.mayBrush(hit)) return
     if (stroke && this.brush.path) {
       if (this.paths.drag(this.brush.path, hit.x, hit.z)) { this.reshapeSoon(); this.renderState() }
       return
     }
     if (!stroke) return
-    if (Math.hypot(hit.x - stroke.x, hit.z - stroke.z) < this.brushRadius * 0.45) return
+    if (Math.hypot(hit.x - stroke.x, hit.z - stroke.z) < this.brushWidth * 0.45) return
     const brush = this.brush
     if ('scatter' in brush) {
-      if (this.scatter.length >= MAX_SCATTER) return
+      if (this.now.c.length >= MAX_SCATTER) return
       stroke.x = hit.x; stroke.z = hit.z
-      this.setScatter([...this.scatter, scatterStamp(brush.scatter, hit.x, hit.z, this.brushRadius, this.scatterSeed, this.drivers(), this.size)])
+      if (this.put('c', [...this.now.c, scatterStamp(brush.scatter, hit.x, hit.z, this.brushWidth, this.scatterSeed, this.drivers(), this.size)])) this.reshapeSoon()
       this.renderState()
       return
     }
-    if (this.land.length >= MAX_STAMPS) return
+    if (this.now.s.length >= MAX_STAMPS) return
     stroke.x = hit.x
     stroke.z = hit.z
     const t = brush.kind
     const a = t === SCULPT.level ? stroke.level : t === SCULPT.smooth ? 0.8 : t === SCULPT.pond ? 0 : this.brushStrength
-    this.setLand([...this.land, { t, x: hit.x, z: hit.z, r: this.brushRadius, a }])
+    if (this.put('s', [...this.now.s, { t, x: hit.x, z: hit.z, r: this.brushWidth, a }])) this.reshapeSoon()
     // A pond is poured once per press, not smeared along a drag.
     if (t === SCULPT.pond) this.stroke = null
     this.renderState()
@@ -1140,7 +1306,7 @@ export class BuildMode {
 
   private turnBy(steps: number): void { this.yaw = Math.round((this.yaw + steps * TURN) / TURN) * TURN }
   private sizeBy(steps: number): void {
-    if (this.tool === 'land') this.brushRadius = Math.round(Math.max(MIN_BRUSH, Math.min(MAX_BRUSH, this.brushRadius * (steps > 0 ? 1.25 : 0.8))))
+    if (this.tool === 'land') this.brushRadius = Math.round(Math.max(MIN_BRUSH, Math.min(this.widest, this.brushWidth * (steps > 0 ? 1.25 : 0.8))))
     else this.scale = clampScale(Math.round((this.scale + steps * 0.1) * 10) / 10)
     this.renderState()
   }
@@ -1256,11 +1422,16 @@ export class BuildMode {
 
     const head = el('div', 'mb-head')
     const title = el('div', 'mb-title', 'Build')
-    const done = this.button('Done', 'Leave build mode (T or Esc)', () => this.close())
+    const done = this.button('Done', `Leave build mode (${BUILD_KEY.slice(3)} or Esc)`, () => this.close())
     done.classList.add('mb-done')
-    head.append(title, this.count, this.hint, done)
-
     const t = this.toolButtons
+    // Only for whoever started the world, and only where others can come (renderState). Off until they say so.
+    t.everyone = this.button('Everyone can build', 'Let everyone in this world build in it. What they build stays when you turn this off, and you can remove any of it.',
+      () => { params.set(buildEveryone.def.id, !buildEveryone.value); this.renderState() })
+    t.everyone.classList.add('mb-everyone')
+    t.everyone.setAttribute('role', 'switch')
+    head.append(title, this.count, this.hint, t.everyone, done)
+
     t.erase = this.button('Remove', 'Remove pieces (X)', () => { this.tool = this.tool === 'erase' ? 'place' : 'erase'; this.renderState() }, 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v6M14 11v6')
     t.left = this.button('Turn left', 'Turn left (Shift R, or the wheel)', () => this.turnBy(-1), 'M9 5L4 9l5 4M4 9h10a6 6 0 0 1 0 12h-3')
     t.right = this.button('Turn right', 'Turn right (R, or the wheel)', () => this.turnBy(1), 'M15 5l5 4-5 4M20 9H10a6 6 0 0 0 0 12h3')
@@ -1276,12 +1447,10 @@ export class BuildMode {
     t.shuffle = this.button('Shuffle', 'A different version of this base', () => { this.seed = (this.seed * 1664525 + 1013904223) >>> 0; this.shownShape = '' }, 'M4 7h3l10 10h3M4 17h3l3-3M14 10l3-3h3M18 4l3 3-3 3M18 14l3 3-3 3')
     t.undo = this.button('Undo', 'Undo (Ctrl Z)', () => this.undo(), 'M8 6L3 10l5 4M3 10h11a6 6 0 0 1 0 12h-2')
     t.redo = this.button('Redo', 'Redo (Ctrl Shift Z)', () => this.redo(), 'M16 6l5 4-5 4M21 10H10a6 6 0 0 0 0 12h2')
-    let armed = 0
     t.clear = this.button('Clear', 'Remove everything you built and shaped in this world', () => {
-      if (performance.now() - armed < 4000) { armed = 0; t.clear.textContent = 'Clear'; this.clearAll(); return }
-      armed = performance.now()
-      t.clear.textContent = 'Clear all?'
-      setTimeout(() => { if (armed) { armed = 0; t.clear.textContent = 'Clear' } }, 4000)
+      // Where friends have built, whose work is chosen on the shelf.
+      if ([...this.clearable().keys()].some(who => who !== null)) { this.clearing = !this.clearing; this.armed = null; this.renderShelf(); this.renderState() }
+      else this.clearTwice(null)
     })
     this.tools.append(t.erase, el('i'), t.left, t.right, el('i'), t.smaller, t.size, t.bigger, el('i'), t.lower, t.lift, t.raise, el('i'), t.grid, t.shuffle, el('i'), t.undo, t.redo, t.clear)
 
@@ -1303,7 +1472,7 @@ export class BuildMode {
       const tab = el('button', 'mb-tab', group)
       tab.type = 'button'
       tab.dataset.group = group
-      tab.addEventListener('click', e => { e.stopPropagation(); this.group = group; this.renderShelf(); tab.blur() })
+      tab.addEventListener('click', e => { e.stopPropagation(); this.group = group; this.clearing = false; this.renderShelf(); this.renderState(); tab.blur() })
       this.tabs.append(tab)
     }
 
@@ -1337,8 +1506,36 @@ export class BuildMode {
     for (const part of [this.tabs, this.shelf, this.tools, this.finishRow, this.primary]) part.inert = on
   }
 
+  /** True while the shelf shows whose work can be cleared, in place of what can be built. */
+  private clearing = false
+  /** What a second press would clear, for a few seconds after the first. */
+  private armed: { who: string | null; until: number } | null = null
+
+  /** Clearing takes two presses: the first only asks. */
+  private clearTwice(who: string | null): void {
+    const sure = this.armed?.who === who && performance.now() < this.armed.until
+    this.armed = sure ? null : { who, until: performance.now() + 4000 }
+    if (sure) this.clear(who)
+    else setTimeout(() => { if (this.armed && performance.now() >= this.armed.until) { this.armed = null; this.renderState() } }, 4050)
+    this.renderState()
+  }
+
+  private renderClearing(): void {
+    this.shelf.replaceChildren(...[...this.clearable()].map(([who, count]) => {
+      const card = el('button', 'mb-card'), sure = this.armed?.who === who
+      card.type = 'button'
+      card.classList.toggle('is-on', sure)
+      card.innerHTML = icon('M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13')
+      card.append(el('span', 'mb-name', `${who ?? 'Yours'} (${count})${sure ? '?' : ''}`),
+        el('span', 'mb-blurb', sure ? 'Press again to remove all of it. Undo brings it back.' : `Everything ${who ?? 'you'} built and shaped here.`))
+      card.addEventListener('click', e => { e.stopPropagation(); this.clearTwice(who) })
+      return card
+    }))
+  }
+
   private renderShelf(): void {
-    for (const tab of this.tabs.children) tab.classList.toggle('is-on', (tab as HTMLElement).dataset.group === this.group)
+    for (const tab of this.tabs.children) tab.classList.toggle('is-on', !this.clearing && (tab as HTMLElement).dataset.group === this.group)
+    if (this.clearing) { this.renderClearing(); return }
     if (this.group === LAND) {
       this.shelf.replaceChildren(...[...BRUSHES, ...scatterBrushesFor(this.host.scatterKinds?.())].map(brush => {
         const card = el('button', 'mb-card')
@@ -1364,14 +1561,16 @@ export class BuildMode {
 
   private renderState(): void {
     const t = this.toolButtons
-    if (!t.erase) return
+    if (!t.clear) return
+    t.everyone.hidden = !this.live || !this.host.room!.isBuilder
+    t.everyone.setAttribute('aria-checked', String(buildEveryone.value))
     const placing = this.tool === 'place'
     const shaping = this.tool === 'land'
     const sized = (shaping && !this.brush.path) || (placing && !this.kind.fixedSize && !this.kind.form)
     const lifted = shaping ? this.sculptKind === SCULPT.raise || this.sculptKind === SCULPT.carve : placing && this.kind.form !== 'span'
     t.erase.classList.toggle('is-on', this.tool === 'erase')
     t.grid.classList.toggle('is-on', this.grid)
-    t.size.textContent = shaping ? `${this.brushRadius} m` : `${Math.round(this.scale * 100)}%`
+    t.size.textContent = shaping ? `${this.brushWidth} m` : `${Math.round(this.scale * 100)}%`
     t.size.title = shaping ? 'Brush width' : 'Size'
     t.lift.textContent = shaping ? `${this.brushStrength} m` : `${this.lift > 0 ? '+' : ''}${this.lift} m`
     t.lift.title = shaping ? 'Brush strength' : 'Height above the ground'
@@ -1381,14 +1580,21 @@ export class BuildMode {
     t.shuffle.hidden = !placing || this.kind.form !== 'base'
     t.undo.disabled = !this.history.length
     t.redo.disabled = !this.undone.length
-    t.clear.disabled = !this.save.pieces.length && !this.land.length && !this.paths.any && !this.scatter.length
+    const clearable = this.clearable()
+    if (this.clearing && ![...clearable.keys()].some(who => who !== null)) { this.clearing = false; this.renderShelf() }
+    t.clear.disabled = !clearable.size
+    t.clear.classList.toggle('is-on', this.clearing)
+    t.clear.textContent = !this.clearing && this.armed ? 'Clear all?' : 'Clear'
     for (const b of this.finishRow.children) b.classList.toggle('is-on', ((b as HTMLElement).dataset.finish || undefined) === this.finish)
-    for (const card of this.shelf.children) {
+    if (this.clearing) this.renderClearing()
+    else for (const card of this.shelf.children) {
       const name = card.querySelector('.mb-name')?.textContent
       card.classList.toggle('is-on', (placing && name === this.kind.name) || (shaping && name === this.brush.name))
     }
-    this.count.textContent = `${this.save.pieces.length} of ${MAX_PIECES}`
-    this.chip.classList.toggle('has-pieces', this.save.pieces.length > 0)
+    // A guest's count is their own: how much of the world is still theirs to fill.
+    const { used, most } = this.guest && this.canEdit ? this.host.room!.allowance('piece') : { used: this.now.p.length, most: MAX_PIECES }
+    this.count.textContent = `${used} of ${most}`
+    this.chip.classList.toggle('has-pieces', this.now.p.length > 0)
   }
 
   private lastHint = ''
@@ -1398,20 +1604,25 @@ export class BuildMode {
     let action = 'Place'
     let can = false
     if (!this.canEdit) {
+      const room = this.host.room
       text = !this.live ? 'Building is for solo worlds for now. Your base comes back when you have this world to yourself.'
-        : this.host.room?.mayEdit ? 'Fetching what is built in this world.'
-          : this.host.room?.builderHere ? 'Only the player who started this world builds here. What they build and shape, you see and drive on.'
+        : room!.mayEdit && room!.heldWorld !== this.key ? 'Nothing can be built here until the player who started this world is back.'
+        : room!.mayEdit ? 'Fetching what is built in this world.'
+          : room!.builderHere ? 'Only the player who started this world builds here. What they build and shape, you see and drive on.'
             : 'The player who started this world is away, and only they build here. What they built stays. To build your own, start a new world.'
+    } else if (this.rule) {
+      text = this.rule
+      action = this.tool === 'land' ? 'Shape' : this.tool === 'erase' ? 'Remove' : 'Place'
     } else if (this.tool === 'land' && this.brush.path) {
       action = 'Shape'
-      const hint = pathHint(this.brush.path, this.paths.paths, this.paths.drawing, touch)
+      const hint = pathHint(this.brush.path, this.now.r, this.paths.drawing, touch)
       text = hint.text
       can = !!hit && hint.can
     } else if (this.tool === 'land') {
       action = 'Shape'
       const { no: dry, moved } = this.pondAim(hit)
-      can = !!hit && this.land.length < MAX_STAMPS && !dry
-      text = this.land.length >= MAX_STAMPS ? 'This world has all the shaping it can hold. Undo or clear some.'
+      can = !!hit && this.now.s.length < MAX_STAMPS && !dry
+      text = this.now.s.length >= MAX_STAMPS ? 'This world has all the shaping it can hold. Undo or clear some.'
         : dry ? POND_REFUSED[dry]
         : moved ? `No room for a pond right there. The ring marks the nearest ground that will hold one: ${touch ? 'press Shape' : 'click'} to pour it.`
         : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap open ground, then press Shape.' : 'Click open ground.'} The pond digs its own basin.`
@@ -1420,8 +1631,9 @@ export class BuildMode {
     } else if (this.tool === 'erase') {
       action = 'Remove'
       can = !!this.target
-      text = this.target ? `${touch ? 'Press Remove' : 'Click'} to remove the ${pieceKind(this.target.k)?.name.toLowerCase()}.` : `${touch ? 'Tap' : 'Point at'} a piece to remove it.`
-    } else if (this.save.pieces.length >= MAX_PIECES) {
+      const maker = this.target && this.makers.get(this.target)
+      text = this.target ? `${touch ? 'Press Remove' : 'Click'} to remove the ${pieceKind(this.target.k)?.name.toLowerCase()}${maker ? ` ${maker} built` : ''}.` : `${touch ? 'Tap' : 'Point at'} a piece to remove it.`
+    } else if (this.now.p.length >= MAX_PIECES) {
       text = 'This world is full. Remove a piece to build another.'
     } else if (this.kind.form === 'span' && !this.spanStart) {
       action = 'Set start'

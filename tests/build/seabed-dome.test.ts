@@ -48,7 +48,7 @@ function seabedWorld() {
   const built = buildSpaceBaseGeometry(placement.plan!, 1, true, () => 0)
   const h = harness()
   attachSpaceBaseCollider(h.world, built, { x: placement.x, y: placement.y, z: placement.z }, placement.yaw)
-  setDryPockets(seabedPockets(DOME), 0)
+  setDryPockets(seabedPockets(DOME.pieces), 0)
   const terrain = h.terrain as unknown as Record<string, unknown>
   const surface = (x: number, z: number, y?: number) => {
     if (y !== undefined && DRY_POCKETS.count) { const s = pocketSurface(x, y, z); if (s === s) return s }
@@ -74,10 +74,10 @@ function watchWrites(v: Vehicle): string[] {
 }
 
 describe('the air pocket answers only a query that asks from inside it', () => {
-  const pocket = () => seabedPockets(DOME)[0]
+  const pocket = () => seabedPockets(DOME.pieces)[0]
 
   it('reads the moonpool level inside the glass and in the well, the open sea everywhere else', () => {
-    setDryPockets(seabedPockets(DOME), 0)
+    setDryPockets(seabedPockets(DOME.pieces), 0)
     const p = pocket()
     expect(pocketSurface(13, FLOOR + 1.5, 0)).toBe(p.waterY)
     expect(pocketSurface(0, FLOOR + SEABED.domeR - 1, 0)).toBe(p.waterY)

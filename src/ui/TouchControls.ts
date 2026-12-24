@@ -775,22 +775,27 @@ export class TouchControls {
       this.syncBrakesLabel()
     }
   }
-  private flipReady = false
+  private flipReady: 'flip' | 'lift' | null = null
   private lastHighlight: string | null | undefined = undefined
   /**
    * Offer Flip upright: while the vehicle lies on its side or roof, nearly still
    * (Vehicle.canFlip), FLIP takes BRAKE's place in the thumb grid, where the thumb rests and
    * where braking does nothing for a vehicle that is not moving. The grid keeps its shape.
+   * Lift me out (Vehicle.canLift, #542) is the same button under another name.
    */
-  setFlipReady(ready: boolean): void {
+  setFlipReady(ready: 'flip' | 'lift' | null): void {
     if (ready === this.flipReady || !this.available) return
     this.flipReady = ready
     if (this.flipButton) {
       this.flipButton.hidden = !ready
+      if (ready) {
+        this.flipButton.textContent = ready === 'lift' ? 'LIFT' : 'FLIP'
+        this.flipButton.setAttribute('aria-label', ready === 'lift' ? 'Lift me out' : 'Flip upright')
+      }
       if (!ready) this.buttonReleasers?.get(this.flipButton)?.()
     }
     if (this.brakesButton) {
-      this.brakesButton.hidden = ready
+      this.brakesButton.hidden = ready !== null
       if (ready) this.buttonReleasers?.get(this.brakesButton)?.()
     }
   }

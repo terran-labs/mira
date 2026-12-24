@@ -27,6 +27,7 @@ import { retire } from '../../../core/retire'
 import { horizonState, markStaticCurveTree } from '../../curve'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainMaterial } from '../material'
+import { sameValue, type GroundTiles } from '../groundTiles'
 import type { HeightSampler } from '../sampler'
 import { smoothstep } from '../noise'
 import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
@@ -70,6 +71,8 @@ export const NON_URGENT_SLICE_BUDGET_MS = 3.5
  * finish upgrading to 1 m detail promptly without stalling a 60 fps frame (#408, #805).
  */
 export const URGENT_UPGRADE_SLICE_BUDGET_MS = 8.0
+/** How far beside its patch of ground a cavern's shading looks (m). */
+const PATCH_BESIDE = 24
 /** Ticks between mover checks while the player is stationary and an unbuilt cavern remains. */
 const MOVER_POLL_TICKS = 15
 const _colPos = { x: 0, y: 0, z: 0 }
@@ -109,6 +112,7 @@ interface CavernEntry {
   wonders: CavernWondersObject | null
   unregisterWondersSkip: (() => void) | null
   collider: RAPIER.Collider | null
+  farTris: number
   nearTris: number
   colliderTris: number
   lastUsedTick: number
@@ -486,39 +490,31 @@ export class Caverns implements System {
   private clear(): void {
     this.warmRevision++
     this.pendingFar.length = 0
+    this.redo = []
+    this.redoing = null
     if (this.pendingBuild) {
       this.disposePrepared(this.pendingBuild.prepared)
       this.pendingBuild = null
     }
     this.hasDeferredNear = false
     this.nonUrgentRanThisFrame = false
-    for (const entry of this.entries) {
-      if (entry.near) {
-        this.group.remove(entry.near.ground, entry.near.rock)
-        entry.near.ground.geometry.dispose()
-        entry.near.rock.geometry.dispose()
-        entry.near.rock.children.forEach(disposeChild)
-        retire(entry.near.ground, entry.near.rock)
-      }
-      if (entry.wonders) {
-        entry.unregisterWondersSkip?.()
-        entry.unregisterWondersSkip = null
-        this.group.remove(entry.wonders)
-        entry.wonders.dispose()
-        retire(entry.wonders)
-        entry.wonders = null
-      }
-      this.group.remove(entry.far.ground, entry.far.rock)
-      entry.far.ground.geometry.dispose()
-      entry.far.rock.geometry.dispose()
-      entry.far.rock.children.forEach(disposeChild)
-      retire(entry.far.ground, entry.far.rock)
-      if (entry.collider && entry.collider.isValid()) this.world.removeCollider(entry.collider, true)
-    }
+    for (const entry of this.entries) this.removeEntry(entry)
     if (this.findWarm?.parent === this.group) this.group.remove(this.findWarm)
     this.entries.length = 0
     this.hasVolcanoChamber = false
     this.placedInvR = NaN
+  }
+
+  /** Take one cavern out of the world, both levels, its finds and its collider. */
+  private removeEntry(entry: CavernEntry): void {
+    this.evictNear(entry)
+    this.group.remove(entry.far.ground, entry.far.rock)
+    entry.far.ground.geometry.dispose()
+    entry.far.rock.geometry.dispose()
+    entry.far.rock.children.forEach(disposeChild)
+    retire(entry.far.ground, entry.far.rock)
+    this.stats.far -= entry.farTris
+    this.stats.count--
   }
 
   /** Procedural interior wonders currently built for nearby caverns (#805, diagnostics and tests). */
@@ -910,12 +906,11 @@ export class Caverns implements System {
     if (markCurve) markStaticCurveTree(this.group)
   }
 
-  private buildFarEntry(c: CavernPlacement): CavernEntry {
-    const data = this.sampler.data
-    const farVol = buildCavernVolume(data, c, 2)
+  private buildFarEntry(c: CavernPlacement, farVol = buildCavernVolume(this.sampler.data, c, 2)): CavernEntry {
     this.stats.ms += farVol.ms
     const far = this.buildLevelMeshes(farVol, c, 2, c.centreX, c.centreZ, true, Boolean(c.outletPilot), isSubmergedCavern(c))
-    this.stats.far += (farVol.ground.indices.length + farVol.rock.indices.length) / 3
+    const farTris = (farVol.ground.indices.length + farVol.rock.indices.length) / 3
+    this.stats.far += farTris
     const top = far.ground.geometry.boundingBox!.max.y
     const lodD = LOD_DISTANCE + c.clearRadius
     const nearBuildD = lodD + 40
@@ -928,6 +923,7 @@ export class Caverns implements System {
       wonders: null,
       unregisterWondersSkip: null,
       collider: null,
+      farTris,
       nearTris: 0,
       colliderTris: 0,
       lastUsedTick: 0,
@@ -955,6 +951,11 @@ export class Caverns implements System {
       const next = this.pendingFar.shift()
       if (next) this.buildFarEntry(next)
     }
+    this.seatEntries()
+  }
+
+  /** Place new entries, and give the ones beside a vehicle their colliders now. */
+  private seatEntries(): void {
     markStaticCurveTree(this.group)
     this.placedInvR = NaN
     this.place()
@@ -978,18 +979,16 @@ export class Caverns implements System {
       this.buildFarEntry(next)
     }
     if (rev !== this.warmRevision) return
-    markStaticCurveTree(this.group)
-    this.placedInvR = NaN
-    this.place()
-    if (Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)) {
-      const px = this.lastSyncX, pz = this.lastSyncZ
-      this.lastSyncX = NaN
-      this.lastSyncZ = NaN
-      this.syncColliders(px, pz)
-    }
+    this.seatEntries()
   }
 
-  rebuild(): void {
+  /**
+   * Make the caverns of the world as it now is. `changed`: the ground that moved since they were last
+   * made, where only a stroke of a brush did (#542): a cavern on other ground stays as it stands, and
+   * one whose ground moved stays until its successor has been made, a few milliseconds a frame.
+   */
+  rebuild(changed: GroundTiles | null = null): void {
+    if (changed && this.keepUnchanged(changed)) return
     this.clear()
     const data = this.sampler.data
     const stats: CavernStats = { count: 0, near: 0, far: 0, collider: 0, ms: 0 }
@@ -1028,6 +1027,56 @@ export class Caverns implements System {
     this.lastMoverCount = 0
     markStaticCurveTree(this.group)
     this.place()
+  }
+
+  /** Caverns to make again since a stroke moved their ground, with what stands there until then. */
+  private redo: { entry: CavernEntry | null; placement: CavernPlacement }[] = []
+  private redoing: { entry: CavernEntry | null; placement: CavernPlacement; stepper: CavernVolumeStepper } | null = null
+
+  /** True while a cavern whose ground moved is still being made again. */
+  get remaking(): boolean { return this.redoing !== null || this.redo.length > 0 }
+
+  /** False: make all of them. */
+  private keepUnchanged(changed: GroundTiles): boolean {
+    if (this.pendingFar.length || !this.sawUpdate) return false
+    const data = this.sampler.data, half = data.size / 2, cell = data.cell
+    const waiting = new Set([...this.redo, ...(this.redoing ? [this.redoing] : [])].map(r => r.entry))
+    const old = new Set(this.entries), redo: typeof this.redo = []
+    for (const c of data.caverns ?? []) {
+      const entry = [...old].find(e => e.placement.centreX === c.centreX && e.placement.centreZ === c.centreZ) ?? null
+      if (entry) old.delete(entry)
+      const g = c.ground, x = g.ix0 * cell - half, z = g.iz0 * cell - half
+      const still = entry && !waiting.has(entry) && sameValue(entry.placement, c, true)
+        && !changed.touchesBox(x - PATCH_BESIDE, z - PATCH_BESIDE, x + g.nx * cell + PATCH_BESIDE, z + g.nz * cell + PATCH_BESIDE)
+      if (!still) redo.push({ entry, placement: c })
+    }
+    for (const entry of old) { this.entries.splice(this.entries.indexOf(entry), 1); this.removeEntry(entry) }
+    this.redo = redo
+    this.redoing = null
+    this.hasVolcanoChamber = (data.caverns ?? []).some(c => isVolcanoChamber(c) || (c.volcanicGlow ?? 0) > 0)
+    return true
+  }
+
+  /** The next few milliseconds of the caverns to make again; each takes the old one's place on the frame it is done. */
+  private stepRedo(): void {
+    if (!this.redoing) {
+      const next = this.redo.shift()
+      if (!next) return
+      this.redoing = { ...next, stepper: createCavernVolumeStepper(this.sampler.data, next.placement, 2) }
+    }
+    const volume = this.redoing.stepper.step(NON_URGENT_SLICE_BUDGET_MS)
+    if (!volume) return
+    const { entry, placement } = this.redoing
+    this.redoing = null
+    const made = this.buildFarEntry(placement, volume)
+    const at = entry ? this.entries.indexOf(entry) : -1
+    if (entry && at >= 0) {
+      this.entries.pop()
+      this.entries[at] = made
+      made.sun = entry.sun
+      this.removeEntry(entry)
+    }
+    this.seatEntries()
   }
 
   private lastSyncX = NaN
@@ -1422,6 +1471,7 @@ export class Caverns implements System {
     this.sawUpdate = true
     this.nonUrgentRanThisFrame = false
     if (this.pendingFar.length > 0) this.flushPendingFar()
+    this.stepRedo()
     if (Number.isFinite(dt) && dt > 0 && this.hasVolcanoChamber && !(this.sampler.data.caves?.length)) {
       this.caveRock.clock.value += dt
     }

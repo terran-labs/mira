@@ -9,12 +9,12 @@
  *  - the room's list of kinds and finishes is the game's (the room cannot import the mesh code).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BUILD_META_KEY, BUILD_STORE_KEYS, buildHalfKey, type Peer, Room } from '../../server/room'
-import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
+import { BUILD_META_KEY, BUILD_STORE_KEYS, buildHalfKey, Room } from '../../server/room'
+import { MAX_NAME_LENGTH } from '../../shared/protocol'
 import { REJOIN_GRACE } from '../../src/modes/params'
 import {
-  BUILD_FINISHES, BUILD_KINDS, BUILD_SENDS_PER_10S, MAX_BUILD_PARKED, MAX_BUILD_PIECES, MAX_BUILD_PONDS, MAX_BUILD_RIVERS, MAX_BUILD_ROAD_POINTS, MAX_BUILD_ROADS,
-  MAX_BUILD_SCATTER, MAX_BUILD_STAMPS, buildParts, cleanBuildPaths, cleanBuildPieces, cleanBuildScatter, cleanBuildStamps,
+  BUILD_FINISHES, BUILD_KINDS, BUILD_SENDS_PER_10S, MAX_BUILD_AUTHORS, MAX_BUILD_PARKED, MAX_BUILD_PIECES, MAX_BUILD_PONDS, MAX_BUILD_RIVERS, MAX_BUILD_ROAD_POINTS, MAX_BUILD_ROADS,
+  MAX_BUILD_SCATTER, MAX_BUILD_STAMPS, buildParts, cleanBuildPaths, cleanBuildPieces, cleanBuildScatter, cleanBuildStamps, type BuildHalf,
 } from '../../shared/buildState'
 import { MAX_PIECES, PIECE_KINDS, PlacementCache, parseSave, pieceTops, serializeSave } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
@@ -22,45 +22,14 @@ import { clearArrival, piecesToHold } from '../../src/build/vehicleGuard'
 import { ARCH_PALETTES } from '../../src/world/architecture/grammar'
 import { MAX_RIVERS, MAX_ROADS, MAX_ROAD_POINTS, parsePaths, type PlayerPaths } from '../../src/world/terrain/playerPaths'
 import { MAX_PARKED, MAX_SCATTER, SCATTER, parseScatter, scatterKey, type ScatterStamp } from '../../src/world/terrain/scatter'
+import { joinRoom } from './joinRoom'
 import { MAX_BRUSH, MAX_PONDS, MAX_STAMPS, MIN_BRUSH, SCULPT, parseSculpt, sculptKey, type SculptStamp } from '../../src/world/terrain/sculpt'
-
-class FakePeer implements Peer {
-  json: ServerMessage[] = []
-  send(data: string | Uint8Array): void {
-    if (typeof data === 'string') this.json.push(JSON.parse(data))
-  }
-  close(): void {}
-  of<T extends ServerMessage['type']>(type: T): Extract<ServerMessage, { type: T }>[] {
-    return this.json.filter(m => m.type === type) as never
-  }
-}
 
 const KEY = 'mira:7:3'
 let clock = 0
 let room: Room
 
-/** A client in the room: its socket, and its copy of the room's build fed by what the room sends. */
-function join(name: string, reads = true, resume = '', copy = new RoomBuild(), aid = '') {
-  const peer = new FakePeer()
-  room.connect(peer)
-  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, params: {}, ...(reads ? { buildSync: 1 } : {}), ...(resume ? { resume } : {}), ...(aid ? { aid } : {}) }))
-  const welcome = peer.of('welcome')[0]
-  let builder = welcome.game.builder ?? 0
-  let lies = false
-  let read = 0
-  const pump = () => {
-    for (; read < peer.json.length; read++) {
-      const msg = peer.json[read]
-      if (msg.type === 'welcome') {
-        copy.onWelcome(msg.buildSync === true, msg.buildWorld, { send: m => room.receive(peer, JSON.stringify(m)), builder: () => lies ? msg.id : builder, me: () => msg.id })
-      } else if (msg.type === 'build') copy.onPart(msg)
-      else if (msg.type === 'game') builder = msg.game.builder ?? 0
-    }
-  }
-  pump()
-  return { peer, copy, pump, welcome, /** A client that ignores what the room says about who builds. */
-    lie: () => { lies = true } }
-}
+const join = (name: string, reads = true, resume = '', copy = new RoomBuild(), aid = '') => joinRoom(room, name, reads, resume, copy, aid)
 
 const pieces = (count: number) => Array.from({ length: count }, (_, i) => ({ id: i + 1, k: i % 2 ? 'dome' : 'pad', x: i * 3.25, y: 40, z: -i, r: 0.5, s: 1, g: 1 as const }))
 const plants = (count: number): ScatterStamp[] => parseScatter(Array.from({ length: count }, (_, i) => ({ k: i % 3, x: i * 2.5, z: -i - 1, r: 30, d: 0.5, s: 1000 + i })))
@@ -124,12 +93,12 @@ describe('a room carries its host\'s build', () => {
     const guest = join('Guest')
     host.copy.push('p', KEY, pieces(2))
     guest.pump()
-    const before = guest.peer.of('build').length
     // A guest's client that believes it may edit: the room is what refuses.
     guest.lie()
     guest.copy.push('p', KEY, pieces(9))
+    expect(guest.copy.pieces(KEY)!.length).toBe(9)
     guest.pump()
-    expect(guest.peer.of('build').length).toBeGreaterThan(before)
+    expect(guest.peer.of('build-no').map(m => m.why)).toEqual(['closed'])
     expect(guest.copy.pieces(KEY)!.length).toBe(2)
     expect(join('Late').copy.pieces(KEY)!.length).toBe(2)
   })
@@ -215,7 +184,6 @@ describe('a room carries its host\'s build', () => {
       { id: 1, k: 'pad', x: 0, y: 0, z: 0 },
       { id: 2, k: 'cannon', x: 0, y: 0, z: 0 },
       { id: 3, k: 'pad', x: 1e9, y: 0, z: 0 },
-      { id: 1, k: 'dome', x: 5, y: 0, z: 0 },
       { id: 4, k: 'span', x: 0, y: 0, z: 0 },
       { id: 5, k: '__proto__', x: 0, y: 0, z: 0 },
       null, 7, 'pad', [1, 2, 3],
@@ -227,7 +195,7 @@ describe('a room carries its host\'s build', () => {
     room.receive(host.peer, JSON.stringify({ type: 'build', h: 'x', w: KEY, q: 4, i: 0, n: 1, d: pieces(3) }))
     room.receive(host.peer, JSON.stringify({ type: 'build', h: 'p', w: KEY, q: 5, i: 0, n: 500, d: pieces(3) }))
     const seen = join('Guest').copy
-    expect(seen.pieces(KEY)!.map(p => p.id)).toEqual([1])
+    expect(seen.pieces(KEY)!.map(p => p.k)).toEqual(['pad'])
     expect(seen.land(KEY)).toEqual([{ t: 0, x: 1, z: 2, r: 160, a: 3 }])
 
     expect(cleanBuildPieces(pieces(MAX_BUILD_PIECES + 50)).length).toBe(MAX_BUILD_PIECES)
@@ -270,7 +238,7 @@ describe('a room carries its host\'s build', () => {
     expect(guest.copy.paths(KEY)).toEqual(back.copy.paths(KEY))
   })
 
-  it('takes the room\'s after a dropped connection where someone else built meanwhile', () => {
+  it('does not double what the room already has when only its answer was lost', () => {
     const copy = new RoomBuild()
     const sent: unknown[] = []
     const link = { send: (m: unknown) => { sent.push(m) }, builder: () => 1, me: () => 1 }
@@ -278,7 +246,8 @@ describe('a room carries its host\'s build', () => {
     copy.push('p', KEY, pieces(3))
     copy.onWelcome(true, KEY, link)
     sent.length = 0
-    copy.onPart({ h: 'p', w: KEY, rev: 9, from: 2, i: 0, n: 1, d: pieces(7) })
+    copy.onAuthors({ w: KEY, you: 0, lost: [0, 0], list: [{ a: 0, name: 'Host' }, { a: 1, name: 'Friend' }] })
+    copy.onPart({ h: 'p', w: KEY, rev: 9, i: 0, n: 1, d: pieces(7), ns: [1, 2, 3, 4, 5, 6, 7], as: [0, 0, 0, 1, 1, 1, 1] })
     expect(copy.pieces(KEY)!.length).toBe(7)
     expect(sent).toEqual([])
   })
@@ -320,7 +289,7 @@ describe('a room carries its host\'s build', () => {
   it('fits every part of a full world under the room\'s message limit', () => {
     const full = Array.from({ length: MAX_BUILD_PIECES }, (_, i) => ({
       id: 1e9 - i, k: 'span', x: -8191.99, y: -5999.99, z: -8191.99, r: -999.9999, s: 1.799, g: 0,
-      x2: -8191.99, y2: -5999.99, z2: -8191.99, g2: 0, seed: 0xffffffff, c: 'volcanic',
+      x2: -8100.01, y2: -5999.99, z2: -8100.01, g2: 0, seed: 0xffffffff, c: 'volcanic',
     }))
     const wide = Array.from({ length: MAX_BUILD_STAMPS }, () => [3, -8191.9, -8191.9, 159.9, -1999.9])
     const thick = Array.from({ length: MAX_BUILD_SCATTER }, () => [0, -8191.9, -8191.9, 159.9, 0.5, 2147483646, -8191.9, -8191.9, -8191.9, -8191.9])
@@ -328,7 +297,10 @@ describe('a room carries its host\'s build', () => {
     for (const [half, list] of [['p', cleanBuildPieces(full)], ['s', cleanBuildStamps(wide)], ['c', cleanBuildScatter(thick)], ['r', cleanBuildPaths(long)]] as const) {
       expect(list.length).toBeGreaterThan(0)
       for (const d of buildParts<unknown>(half, list)) {
-        expect(JSON.stringify({ type: 'build', h: half, w: 'w'.repeat(96), rev: 1e9, from: 1e9, i: 99, n: 99, d }).length).toBeLessThan(8192)
+        const all = d.map(() => 1e6), as = d.map(() => 63), envelope = { type: 'build', h: half, w: 'w'.repeat(96), i: 99, n: 99, d }
+        expect(JSON.stringify({ ...envelope, rev: 1e9, ns: all, as }).length).toBeLessThan(8192)
+        // The one a client sends, with the most friends a build remembers named in its last part.
+        expect(JSON.stringify({ ...envelope, q: 1e9, as, who: Array.from({ length: MAX_BUILD_AUTHORS - 1 }, () => 'n'.repeat(MAX_NAME_LENGTH)) }).length, half).toBeLessThan(8192)
       }
     }
   })
@@ -339,6 +311,8 @@ function storage() {
   const kept: Record<string, unknown> = {}
   return { kept, store: (key: string, value: unknown | null) => { if (value === null) delete kept[key]; else kept[key] = JSON.parse(JSON.stringify(value)) } }
 }
+/** How many items of a half are in storage. */
+const stored = (disk: { kept: Record<string, unknown> }, half: BuildHalf) => (disk.kept[buildHalfKey(half)] as { d: unknown[] }).d.length
 const OWNER = 'owner-token-0123456789abcdef', GUEST = 'guest-token-0123456789abcdef'
 
 /**
@@ -375,7 +349,10 @@ describe('a room keeps its build while it sleeps', () => {
     const back = join('Owner', true, OWNER)
     expect(back.copy.mayEdit).toBe(true)
     back.copy.push('p', KEY, pieces(3))
-    expect((disk.kept[buildHalfKey('p')] as unknown[]).length).toBe(3)
+    // Stored once nobody has built for a moment.
+    clock += 2500
+    room.tick()
+    expect(stored(disk, 'p')).toBe(3)
     expect(join('Later').copy.land(KEY)!.length).toBe(400)
   })
 
@@ -390,10 +367,10 @@ describe('a room keeps its build while it sleeps', () => {
     owner.copy.push('p', KEY, pieces(MAX_PIECES))
     clock += 3000
     owner.copy.push('r', KEY, parsePaths({ v: 1, r: Array.from({ length: MAX_ROADS }, (_, r) => Array.from({ length: MAX_ROAD_POINTS * 2 }, (_, i) => r * 100.125 + i * 9.5)), s: Array.from({ length: MAX_RIVERS }, (_, i) => [i * 50.5, -i * 70.25]) }))
-    expect((disk.kept[buildHalfKey('s')] as unknown[]).length).toBe(MAX_STAMPS)
-    expect((disk.kept[buildHalfKey('c')] as unknown[]).length).toBe(MAX_SCATTER)
-    expect((disk.kept[buildHalfKey('p')] as unknown[]).length).toBe(MAX_PIECES)
-    expect((disk.kept[buildHalfKey('r')] as unknown[]).length).toBe(MAX_ROADS + MAX_RIVERS)
+    expect(stored(disk, 's')).toBe(MAX_STAMPS)
+    expect(stored(disk, 'c')).toBe(MAX_SCATTER)
+    expect(stored(disk, 'p')).toBe(MAX_PIECES)
+    expect(stored(disk, 'r')).toBe(MAX_ROADS + MAX_RIVERS)
     // The smallest limit any Durable Object storage has for one value, well under the room's own.
     for (const key of BUILD_STORE_KEYS) expect(JSON.stringify(disk.kept[key]).length, key).toBeLessThan(128 * 1024)
   })
@@ -505,8 +482,9 @@ describe('joining a room that has been built in', () => {
     // Welcomed again to the room still holding this world: nothing vanishes, and it is no join.
     guest.copy.onWelcome(true, KEY, { send: () => {}, builder: () => 1, me: () => 2 })
     expect(guest.copy.pieces(KEY)!.length).toBe(3)
-    expect(guest.copy.ready(KEY)).toBe(true)
     expect(guest.copy.joined).not.toBe(guest.copy.epoch)
+    // Not one to change until the room has said again what it holds.
+    expect(guest.copy.ready(KEY)).toBe(false)
     // Welcomed to a room holding nothing, or another world: the old build goes.
     guest.copy.onWelcome(true, undefined, { send: () => {}, builder: () => 1, me: () => 2 })
     expect(guest.copy.pieces(KEY)).toBeNull()
@@ -520,12 +498,12 @@ describe('a piece built where a guest is driving', () => {
     const at = (id: number, x: number) => parseSave({ v: 1, pieces: [{ id, k: 'plaza', x, y: 30, z: 0, r: 0, s: 1, g: 1 }] }).pieces[0]
     const old = at(1, 0), fresh = at(2, 300)
     const guest = { x: 302, y: 31, z: 1 }
-    expect([...piecesToHold([old], [old, fresh], guest, 2048, flat)]).toEqual([2])
+    expect([...piecesToHold([old], [old, fresh], [guest], 2048, flat)]).toEqual([2])
     // Driven clear: it comes in with the next look. Parked on what already stands: nothing changes.
-    expect(piecesToHold([old], [old, fresh], { ...guest, x: 400 }, 2048, flat).size).toBe(0)
+    expect(piecesToHold([old], [old, fresh], [{ ...guest, x: 400 }], 2048, flat).size).toBe(0)
     // Pieces come from the room as new objects each time.
-    expect(piecesToHold([{ ...old }], [{ ...old }], { x: 1, y: 31, z: 1 }, 2048, flat).size).toBe(0)
-    expect(piecesToHold([], [fresh], null, 2048, flat).size).toBe(0)
+    expect(piecesToHold([{ ...old }], [{ ...old }], [{ x: 1, y: 31, z: 1 }], 2048, flat).size).toBe(0)
+    expect(piecesToHold([], [fresh], [], 2048, flat).size).toBe(0)
   })
 })
 

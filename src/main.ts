@@ -37,6 +37,7 @@ import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { buildModeEnabled } from '../shared/previewParams'
 import { BuildMode } from './build/BuildMode'
+import { WAY_CELL, WAY_REACH, WayOut, climbOf } from './build/wayOut'
 import { landInPlay } from './build/landStore'
 import { pathsInPlay } from './build/pathStore'
 import { groundIsHeld } from './world/terrain/heldGround'
@@ -1166,6 +1167,8 @@ async function main(): Promise<void> {
   }
   // Build mode (#542): pieces a player sets down in this world, saved in this browser per world.
   const firstSeen = new WeakMap<object, number>()
+  const vehicleAt = (v: { object: { position: { x: number; y: number; z: number } } }) => ({ x: v.object.position.x, y: v.object.position.y, z: v.object.position.z })
+  const otherVehicles = () => [...bots.vehicles.map(vehicleAt), ...[...(sessionNetwork?.remotes.values() ?? [])].map(r => vehicleAt(r.vehicle))]
   const build = new BuildMode({
     canvas: game.canvas,
     camera: game.camera,
@@ -1207,10 +1210,10 @@ async function main(): Promise<void> {
       const vehicle = slot.current
       vehicle.teleport(new Vector3(x, y + vehicle.restHeight(), z), headingOf(vehicle.body.rotation()))
     },
-    others: () => {
-      const at = (v: { object: { position: { x: number; y: number; z: number } } }) => ({ x: v.object.position.x, y: v.object.position.y, z: v.object.position.z })
-      return [...bots.vehicles.map(at), ...[...(sessionNetwork?.remotes.values() ?? [])].map(r => at(r.vehicle))]
-    },
+    others: otherVehicles,
+    // This browser's own, or the copies of the host's.
+    bots: () => [...bots.vehicles.map(vehicleAt), ...[...(sessionNetwork?.remotes.values() ?? [])].filter(r => r.info.bot || isBotId(r.info.id)).map(r => vehicleAt(r.vehicle))],
+    players: () => [...(sessionNetwork?.remotes.values() ?? [])].filter(r => !r.info.bot && !isBotId(r.info.id)).map(r => ({ x: r.vehicle.object.position.x, z: r.vehicle.object.position.z })),
     enterFreeCamera: () => {
       cameraBeforeBuild = camMode.value
       // On a phone the drive stick flies this camera over the ground and the vehicle stays
@@ -1244,6 +1247,30 @@ async function main(): Promise<void> {
       cameraBeforeBuild = null
     },
   })
+  // Lift me out (#542): offered while the ground a player shaped leaves no way to drive out (build/wayOut.ts).
+  let groundChanges = 0
+  let passage: ReturnType<NonNullable<typeof terrain.builtPassage>> = null
+  const offGround = terrain.onRegenerate?.(() => { groundChanges++ })
+  const surfaceAt = (x: number, z: number) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity)
+  const wayOut = new WayOut({
+    vehicle: () => {
+      const v = slot.current
+      if (build.isActive || v.zorbed || v.lifting || v.object.userData.autopilot || v.object.userData.materializing === true) return null
+      const p = v.object.position, s = v.body.linvel()
+      return { x: p.x, y: p.y - v.restHeight(), z: p.z, speed: Math.hypot(s.x, s.y, s.z), climb: climbOf(v.kind) }
+    },
+    version: () => groundChanges + build.changes,
+    touched: (x, z) => build.touches(x, z, WAY_REACH),
+    ground: () => {
+      passage = terrain.builtPassage?.() ?? null
+      return { origin: (terrain.wrapSize ?? 0) / -2 % WAY_CELL, ground: surfaceAt, shaped: (x, z) => build.shapedAt(x, z), ...passage }
+    },
+    // Dry ground with nothing built over it, and nobody there.
+    clear: (x, z) => surfaceAt(x, z) === terrain.heightAt(x, z)
+      && !((passage?.floor(x, z, terrain.heightAt(x, z) + 40) ?? -Infinity) > -Infinity)
+      && !otherVehicles().some(o => Math.hypot(o.x - x, o.z - z) < 8),
+  })
+  game.add({ update: (dt: number) => { wayOut.update(dt); slot.current.liftTo = wayOut.pocket }, dispose: () => offGround?.() }, 'Way out')
   Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, build, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room

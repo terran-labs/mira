@@ -130,6 +130,7 @@ import { hasCreatorAccess, setCreatorSession } from '../vehicles/available'
 import { effectiveMapLayers, LANDMARK_DEFAULT_COLORS, shouldShowLandmark, type LandmarkKind, type MapLayerVisibility } from '../../shared/mapParams'
 import { grappleGroundHeight } from '../gear/bungee/drape'
 import { roomBuild } from '../build/roomBuild'
+import { BUILDER_PARAMS, buildEveryone } from '../../shared/buildState'
 
 /** The slice of GameAudio (src/audio) networking uses. */
 export interface NetAudio {
@@ -2947,6 +2948,10 @@ export class NetClient implements System {
       case 'build':
         roomBuild.onPart(msg)
         break
+      case 'build-authors': roomBuild.onAuthors(msg); break
+      case 'build-edit': roomBuild.onEdit(msg); break
+      case 'build-ok': roomBuild.onOk(msg); break
+      case 'build-no': roomBuild.onNo(msg); break
       case 'welcome': {
         const sierraWelcome = msg.params['terrain.kind'] === KIND_ALPINE && msg.params['terrain.alpineAscent'] === 1
           && msg.params['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
@@ -3085,9 +3090,12 @@ export class NetClient implements System {
         break
       case 'param':
         longFrames.event('network.param')
+        if (msg.id === buildEveryone.def.id && msg.value !== buildEveryone.value && msg.from !== this.id && msg.from !== 0) {
+          this.event(msg.value ? `${this.nameOf(msg.from)} opened building to everyone` : `${this.nameOf(msg.from)} closed building to others`)
+        }
         params.set(msg.id, msg.value, 'remote')
         if (msg.id.startsWith('map.')) this.mapTimer = 0
-        if (msg.from === 0) this.event(`Shared sliders are locked by the host`)
+        if (msg.from === 0) this.event(BUILDER_PARAMS.has(msg.id) ? 'Only the player who started this world can change who builds in it' : `Shared sliders are locked by the host`)
         break
       case 'fire':
         if (this.players.has(msg.from)) {

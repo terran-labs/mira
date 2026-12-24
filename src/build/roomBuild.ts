@@ -1,95 +1,146 @@
 /**
  * The room's copy of a world's build (#542): the pieces, shaped ground, painted plants, roads and
- * rivers everyone in the room sees. The room server holds one build per world and replays it to
- * whoever joins (server/room.ts, shared/buildState.ts); this is the client's end of that.
+ * rivers everyone in the room sees, and who made each. The room server holds one build per world and
+ * numbers everything it accepts (server/buildBook.ts, shared/buildState.ts); this is the client's end.
  *
- * Each half (pieces, stamps, plants, paths) is sent whole and replaces the room's half outright,
- * so when two sends cross the last one the room finishes reading wins. Only whoever started the
- * world may send, so in practice that happens only when they have it open in two tabs.
+ * Several people may build at once. Each half (pieces, stamps, plants, paths) is a list of rows in
+ * the room's number order, so everybody makes the same world, with what this player has made and the
+ * room has not yet numbered at the end. A change made here shows at once and goes to the room as a
+ * small edit; the room's answer gives it its number, or takes it back with a reason.
+ *
+ * One send at a time for each half: what is done while it is out goes with the next. So nothing here
+ * has to untangle two of this player's own sends, and a slow connection sends fewer, larger edits.
  *
  * Nothing here touches local storage: what a guest receives is shown, never saved over their own
  * builds.
  */
 import {
-  BUILD_HALVES, BuildAssembler, buildParts, cleanBuildHalf, cleanBuildKey, cleanBuildPaths, cleanBuildPieces, cleanBuildScatter,
-  cleanBuildStamps, isBuildHalf,
-  type BuildHalf, type WirePath, type WirePiece, type WireScatter, type WireStamp,
+  BUILD_EDIT_ADDS, BUILD_EDIT_CHARS, BUILD_EDIT_DROPS, BUILD_GUESTS_PART, BUILD_HALVES, BUILD_LIMITS, BuildAssembler, buildEveryone, buildGuestShare,
+  buildParts, buildText, buildTypes, cleanBuildItem, cleanBuildKey, cleanBuildRows, guestLimit, isBuildHalf,
+  type BuildHalf, type BuildRefusal, type BuildType, type WirePath, type WirePiece, type WireScatter, type WireStamp,
 } from '../../shared/buildState'
+import type { ClientMessage, ServerMessage } from '../../shared/protocol'
 import type { PlayerPaths } from '../world/terrain/playerPaths'
 import type { ScatterStamp } from '../world/terrain/scatter'
 import type { SculptStamp } from '../world/terrain/sculpt'
 
+type BuildSend = Extract<ClientMessage, { type: 'build' | 'build-edit' }>
+type FromRoom<T extends ServerMessage['type']> = Omit<Extract<ServerMessage, { type: T }>, 'type'>
+
 export interface BuildLink {
-  send(msg: { type: 'build'; h: BuildHalf; w: string; q: number; i: number; n: number; d: unknown[] }): void
-  /** The id of whoever builds in this world: the player who started it, or 0 while they are away or this page is cut off. */
+  send(msg: BuildSend): void
+  /** The id of whoever started this world, or 0 while they are away or this page is cut off. */
   builder(): number
   /** This player's id in the room. It stays the same through a dropped connection. */
   me(): number
 }
 
-/**
- * The least time between two sends of the same half; the newest waits and goes out after it.
- * Every half at this pace stays under the room's limit (BUILD_SENDS_PER_10S).
- */
-const SEND_GAP_MS = 2500
+/** The least time between two sends of the same half, under what the room allows (BUILD_EDIT_RATE), ms. */
+export const SEND_GAP_MS = 350
+/** How long after "too soon" to try again, and how long to wait for an answer before sending the same again, ms. */
+const RATE_WAIT_MS = 1500
+const ANSWER_MS = 8000
+/** More new items than this go as a whole half, where the room will take one. */
+const WHOLE_ABOVE = BUILD_EDIT_ADDS
 
-/** What the room holds, in the shapes the game uses. Null: that half has not arrived. */
-interface Held {
-  p: readonly WirePiece[] | null
-  s: readonly SculptStamp[] | null
-  c: readonly ScatterStamp[] | null
-  r: PlayerPaths | null
+/** An item in the shape the game uses: a piece, a stamp, a stamp of plants, or a road or river as its flat points. */
+export type BuildItem = WirePiece | SculptStamp | ScatterStamp | number[]
+interface Row {
+  /** The room's number, or 0 until it has one. */
+  n: number
+  /** The author's place in the room's table. */
+  a: number
+  /** Whoever made it on an earlier visit, on the way back to the room by name (offer). */
+  by?: string
+  /** Made on this page: this player's even when a room that restarted has forgotten who they are. */
+  own?: true
+  item: BuildItem
+  wire: unknown
+  text: string
 }
-const NOTHING = (): Held => ({ p: null, s: null, c: null, r: null })
-const EMPTY = (): Held => ({ p: [], s: [], c: [], r: { v: 1, r: [], s: [] } })
+interface Sent { q: number; msg: BuildSend[]; adds: Row[]; drops: Row[]; whole: boolean; at: number }
+interface Half {
+  rows: Row[]
+  /** False until the room's copy of this half has arrived. */
+  here: boolean
+  /** Rows taken away here that the room still has. */
+  drops: Set<Row>
+  sent: Sent | null
+  /** The earliest the next send may go. */
+  next: number
+  timer: ReturnType<typeof setTimeout> | undefined
+  /** The room said a whole half will not do: somebody else has work in it. */
+  edits: boolean
+  /** What build mode and the terrain are handed, and the items it was made from: the same list for as long as those are the same. */
+  list: unknown
+  items: BuildItem[]
+  /** True when the rows may no longer be what `items` says. */
+  stale: boolean
+}
+const newHalf = (here: boolean): Half => ({ rows: [], here, drops: new Set(), sent: null, next: 0, timer: undefined, edits: false, list: null, items: [], stale: true })
 const perHalf = <T>(make: () => T): Record<BuildHalf, T> => ({ p: make(), s: make(), c: make(), r: make() })
 
-const landOf = (wire: readonly WireStamp[]): SculptStamp[] => wire.map(([t, x, z, r, a]) => ({ t, x, z, r, a }) as SculptStamp)
-const scatterOf = (wire: readonly WireScatter[]): ScatterStamp[] => wire.map(([k, x, z, r, d, s, ...v]) => ({ k, x, z, r, d, s, ...(v.length ? { v } : {}) }) as ScatterStamp)
-const pathsOf = (wire: readonly WirePath[]): PlayerPaths => ({
-  v: 1, r: wire.filter(line => line.length > 2), s: wire.filter(line => line.length === 2) as [number, number][],
+function itemOf(half: BuildHalf, wire: unknown, id: number): BuildItem {
+  if (half === 'p') return { ...(wire as WirePiece), id }
+  if (half === 's') { const [t, x, z, r, a] = wire as WireStamp; return { t, x, z, r, a } as SculptStamp }
+  if (half === 'c') { const [k, x, z, r, d, s, ...v] = wire as WireScatter; return { k, x, z, r, d, s, ...(v.length ? { v } : {}) } as ScatterStamp }
+  return wire as WirePath
+}
+/** An item as the room holds it, or undefined when it does not pass (shared/buildState.ts cleanBuildItem). */
+export function wireOf(half: BuildHalf, item: BuildItem): unknown {
+  if (half === 's') { const s = item as SculptStamp; return cleanBuildItem(half, [s.t, s.x, s.z, s.r, s.a]) }
+  if (half === 'c') { const s = item as ScatterStamp; return cleanBuildItem(half, [s.k, s.x, s.z, s.r, s.d, s.s, ...(s.v ?? [])]) }
+  return cleanBuildItem(half, item)
+}
+/** What tells an item from another, on any screen. */
+export function itemText(half: BuildHalf, item: BuildItem): string {
+  const wire = wireOf(half, item)
+  return wire === undefined ? '' : buildText(half, wire)
+}
+/** Roads and river sources as one list, and back. */
+export const pathItems = (paths: PlayerPaths): number[][] => [...paths.r, ...paths.s] as number[][]
+const pathsOf = (lines: readonly number[][]): PlayerPaths => ({
+  v: 1, r: lines.filter(line => line.length > 2), s: lines.filter(line => line.length === 2) as unknown as [number, number][],
 })
 
-type HalfItems = readonly WirePiece[] | readonly SculptStamp[] | readonly ScatterStamp[] | PlayerPaths
-function wireOf(half: BuildHalf, items: HalfItems): unknown[] {
-  if (half === 'p') return cleanBuildPieces(items)
-  if (half === 's') return cleanBuildStamps((items as readonly SculptStamp[]).map(s => [s.t, s.x, s.z, s.r, s.a]))
-  if (half === 'c') return cleanBuildScatter((items as readonly ScatterStamp[]).map(s => [s.k, s.x, s.z, s.r, s.d, s.s, ...(s.v ?? [])]))
-  const paths = items as PlayerPaths
-  return cleanBuildPaths([...paths.r, ...paths.s])
-}
+export interface Refused { half: BuildHalf; why: BuildRefusal; items: BuildItem[] }
 
 export class RoomBuild {
   private link: BuildLink | null = null
   private world: string | null = null
-  private held: Held = NOTHING()
+  private halves = perHalf(() => newHalf(false))
   private inbox = perHalf(() => new BuildAssembler())
+  private authors = new Map<number, { name: string; past: boolean }>()
+  /** This player's place among the authors, or -1. */
+  private mineA = -1
+  private lost: readonly [number, number] = [0, 0]
+  /** The room holds a build for this world: until it does, only a whole half starts one. */
+  private begun = false
   private seq = 0
-  private sentAt = perHalf(() => -Infinity)
-  private waiting: Partial<Record<BuildHalf, { key: string; d: unknown[] }>> = {}
-  private timers: Partial<Record<BuildHalf, ReturnType<typeof setTimeout>>> = {}
-  /** Halves whose newest content was made here. */
-  private mine = new Set<BuildHalf>()
-  /**
-   * Halves to settle after a reconnect. The builder's last edits may have been waiting out the gap, or
-   * on the wire, when the connection dropped, so the room's replay is not the newest: where this
-   * player was the last to set it, it is sent theirs again instead of being taken.
-   */
-  private reclaim = new Set<BuildHalf>()
-  /** The player who last set the room's build, once this connection has heard or made any of it. */
-  lastBy: number | null = null
+  private nextId = 1
+  /** The row an item was last in. An item made here keeps its row's text and id for good, so undo brings back the very same one. */
+  private rowBy = new WeakMap<object, Row>()
+  /** Numbers this player took away, in case the room lost that in a restart. */
+  private readonly dropped = new Set<number>()
+  /** Told when the room refuses something made here. What was refused is already gone from the lists. */
+  onRefused: ((refused: Refused) => void) | null = null
+
   /** This player's id in the room, or null outside one. */
   get me(): number | null { return this.link?.me() ?? null }
   /** Changes whenever what the room holds, or whether it is live, changes. */
   version = 0
   /** Counts welcomes, so a caller can tell a fresh connection from the one it already greeted. */
   epoch = 0
+  /** The epoch of the last welcome that brought a build this client was not already showing: a join, not a reconnect. */
+  joined = 0
 
   /** True while connected to a room that carries builds. */
   get live(): boolean { return this.link !== null }
-  /** True when this player may change the room's build: the room is live and they started its world. */
-  get mayEdit(): boolean { return this.link !== null && this.link.me() !== 0 && this.link.builder() === this.link.me() }
-  /** False while whoever builds in this world is not in the room, so nobody can. */
+  /** True when this player started the world: they may change all of it, and say who else may build. */
+  get isBuilder(): boolean { return this.link !== null && this.link.me() !== 0 && this.link.builder() === this.link.me() }
+  /** True when this player may build here: they started the world, or it is open to everyone. */
+  get mayEdit(): boolean { return this.link !== null && this.link.me() !== 0 && (this.isBuilder || buildEveryone.value) }
+  /** False while whoever started this world is not in the room. */
   get builderHere(): boolean { return this.link !== null && this.link.builder() !== 0 }
   /** The world the room holds a build for, if any. */
   get heldWorld(): string | null { return this.world }
@@ -98,20 +149,23 @@ export class RoomBuild {
   onWelcome(sync: boolean, world: unknown, link: BuildLink): void {
     const next = sync ? cleanBuildKey(world) : null
     // Welcomed back to the room still holding the same world's build (a reconnect): what is held
-    // stays on show until the room's halves replace it, so no deck vanishes from under a vehicle.
-    const kept = next !== null && next === this.world ? this.held : null
-    const mine = kept ? this.mine : new Set<BuildHalf>()
-    this.clear()
+    // stays on show until the room's halves replace it, so no deck vanishes from under a vehicle,
+    // and what had not reached the room goes to it then (take).
+    const kept = next !== null && next === this.world ? this.halves : null
+    if (kept) {
+      this.quiet()
+      this.inbox = perHalf(() => new BuildAssembler())
+    } else {
+      this.clear()
+      this.joined = this.epoch + 1
+    }
     this.link = sync ? link : null
     this.world = next
-    if (kept) { this.held = kept; this.mine = mine; this.reclaim = new Set(mine) }
-    else this.joined = this.epoch + 1
+    this.begun = next !== null
+    if (kept) for (const half of BUILD_HALVES) kept[half].here = false
     this.epoch++
     this.version++
   }
-
-  /** The epoch of the last welcome that brought a build this client was not already showing: a join, not a reconnect. */
-  joined = 0
 
   onClose(): void {
     if (!this.link && !this.world) return
@@ -122,7 +176,7 @@ export class RoomBuild {
   /**
    * The room's world was reset, and its build dropped with it (server/room.ts resetWorld), often with
    * the world's key unchanged. The copy here goes too: a guest would otherwise stand on a base no
-   * later joiner sees. Whoever builds here still has theirs, and offers it to the room as on a join.
+   * later joiner sees. Whoever started the world still has theirs, and offers it to the room as on a join.
    */
   onReset(): void {
     const link = this.link
@@ -132,103 +186,359 @@ export class RoomBuild {
     this.version++
   }
 
+  private quiet(): void {
+    for (const half of BUILD_HALVES) { clearTimeout(this.halves[half].timer); this.halves[half].timer = undefined }
+  }
   private clear(): void {
+    this.quiet()
     this.link = null
     this.world = null
-    this.held = NOTHING()
+    this.begun = false
+    this.halves = perHalf(() => newHalf(false))
     this.inbox = perHalf(() => new BuildAssembler())
-    this.waiting = {}
-    for (const half of BUILD_HALVES) clearTimeout(this.timers[half])
-    this.timers = {}
-    this.sentAt = perHalf(() => -Infinity)
-    this.mine = new Set()
-    this.reclaim = new Set()
-    this.lastBy = null
+    this.authors.clear()
+    this.mineA = -1
+    this.lost = [0, 0]
+    this.dropped.clear()
   }
 
-  private take(half: BuildHalf, clean: unknown[]): void {
-    if (half === 'p') this.held.p = clean as WirePiece[]
-    else if (half === 's') this.held.s = landOf(clean as WireStamp[])
-    else if (half === 'c') this.held.c = scatterOf(clean as WireScatter[])
-    else this.held.r = pathsOf(clean as WirePath[])
+  // -------------------------------------------------------------------------------------------
+  // What the room says
+
+  onAuthors(msg: FromRoom<'build-authors'>): void {
+    if (!this.link || !Array.isArray(msg.list)) return
+    this.authors = new Map(msg.list.map(({ a, name, past }) => [a, { name: String(name), past: past === true }]))
+    this.mineA = typeof msg.you === 'number' ? msg.you : -1
+    this.lost = Array.isArray(msg.lost) && msg.lost.length === 2 ? [Number(msg.lost[0]) || 0, Number(msg.lost[1]) || 0] : [0, 0]
+    this.version++
   }
 
-  /** One part of a half from the room. */
-  onPart(msg: { h?: unknown; w?: unknown; rev?: unknown; from?: unknown; i?: unknown; n?: unknown; d?: unknown }): void {
+  /** One part of a half from the room: everything it holds, on joining, or a half replaced at once. */
+  onPart(msg: { h?: unknown; w?: unknown; rev?: unknown; i?: unknown; n?: unknown; d?: unknown; ns?: unknown; as?: unknown }): void {
     if (!this.link) return
     const half = isBuildHalf(msg.h) ? msg.h : null
     const w = cleanBuildKey(msg.w)
     if (!half || !w || typeof msg.rev !== 'number') return
-    const raw = this.inbox[half].add(half, w, msg.rev, msg.i as number, msg.n as number, msg.d)
+    const raw = this.inbox[half].add(half, w, msg.rev, { i: msg.i as number, n: msg.n as number, d: msg.d, ns: msg.ns, as: msg.as })
     if (!raw) return
-    const clean = cleanBuildHalf(half, raw)
-    this.lastBy = typeof msg.from === 'number' ? msg.from : null
-    if (this.reclaim.delete(half) && w === this.world && this.mayEdit && this.lastBy === this.link.me()) {
-      const ours = this.wire(half)
-      if (JSON.stringify(ours) !== JSON.stringify(clean)) this.queue(half, w, ours)
-      return
-    }
-    this.mine.delete(half)
     // A half for another world: the room began that world's build with every half empty.
-    if (w !== this.world) { this.world = w; this.held = EMPTY() }
-    this.take(half, clean)
-    this.version++
+    if (w !== this.world) this.begin(w, true)
+    this.begun = true
+    this.take(half, cleanBuildRows(half, raw))
   }
+
+  private begin(w: string, begun: boolean): void {
+    this.quiet()
+    this.world = w
+    this.begun = begun
+    this.halves = perHalf(() => newHalf(true))
+    this.dropped.clear()
+  }
+
+  /** The room's whole half in place of the one held. Items already here stay the objects they are, so nothing is built again for them. */
+  private take(half: BuildHalf, rows: readonly { n: number; a: number; d: unknown }[]): void {
+    const h = this.halves[half]
+    const byNumber = new Map(h.rows.filter(r => r.n).map(r => [r.n, r]))
+    const gone = new Map([...h.drops].map(r => [r.n, r]))
+    const texts = rows.map(r => buildText(half, r.d))
+    // Sent and not answered before the connection dropped: it may be among these, under a number not heard of here.
+    const out = h.sent ? h.sent.adds.filter(r => !r.n) : [], whole = h.sent?.whole === true
+    const spare = new Map<string, Row[]>()
+    for (const r of h.rows) if (r.n && !rows.some(x => x.n === r.n)) { const same = spare.get(r.text); if (same) same.push(r); else spare.set(r.text, [r]) }
+    const claimed = new Set<Row>()
+    const next: Row[] = [], drops = new Set<Row>()
+    rows.forEach(({ n, a, d }, i) => {
+      const text = texts[i]
+      const old = byNumber.get(n) ?? (whole || a === this.mineA ? out.find(r => r.text === text && !claimed.has(r)) : undefined) ?? spare.get(text)?.shift()
+      const row = old ?? this.row(half, n, a, d, text)
+      row.n = n; row.a = a; row.by = undefined
+      claimed.add(row)
+      const taken = gone.has(n) || h.drops.has(row) || (this.dropped.has(n) && this.wasLost(n))
+      if (taken) drops.add(row); else next.push(row)
+    })
+    for (const r of h.rows) {
+      if (claimed.has(r)) continue
+      // Not here: taken away by somebody, unless it never got a number, or got one the room lost in a restart.
+      if (r.n && !((r.own || r.a === this.mineA) && this.wasLost(r.n))) continue
+      r.n = 0
+      next.push(r)
+    }
+    h.rows = next
+    h.drops = drops
+    h.sent = null
+    h.here = true
+    h.stale = true
+    this.version++
+    this.pump(half)
+  }
+  /** A row for an item in the room's words. `made`: the item itself, when it is one this page already holds. */
+  private row(half: BuildHalf, n: number, a: number, wire: unknown, text: string, made?: BuildItem, by?: string): Row {
+    const item = made ?? itemOf(half, wire, this.nextId++)
+    const row: Row = { n, a, ...(by === undefined ? {} : { by }), item, wire, text }
+    this.rowBy.set(item, row)
+    return row
+  }
+  private wasLost(n: number): boolean { return n >= this.lost[0] && n < this.lost[1] }
+
+  /** An edit the room took, this player's own or somebody else's. */
+  onEdit(msg: FromRoom<'build-edit'>): void {
+    const half = this.link && isBuildHalf(msg.h) ? msg.h : null
+    if (!half || msg.w !== this.world || !Array.isArray(msg.add) || !Array.isArray(msg.drop)) return
+    const h = this.halves[half]
+    if (msg.a > 0 && msg.name) this.authors.set(msg.a, { name: msg.name, past: false })
+    const sent = h.sent && !h.sent.whole && msg.from === this.link!.me() && msg.q === h.sent.q ? h.sent : null
+    if (msg.drop.length) {
+      const gone = new Set(msg.drop)
+      h.rows = h.rows.filter(r => !r.n || !gone.has(r.n))
+      for (const r of h.drops) if (gone.has(r.n)) h.drops.delete(r)
+    }
+    if (sent) {
+      if (sent.adds.length) this.mineA = msg.a
+      sent.adds.forEach((row, i) => { row.n = msg.n + i; row.a = msg.a })
+      for (const row of sent.drops) { h.drops.delete(row); this.dropped.add(row.n) }
+      this.answered(half)
+    } else if (msg.add.length) {
+      const rows = msg.add.map((d, i) => this.row(half, msg.n + i, msg.a, d, buildText(half, d)))
+      const at = h.rows.findIndex(r => !r.n)
+      h.rows.splice(at < 0 ? h.rows.length : at, 0, ...rows)
+    }
+    h.stale = true
+    this.version++
+    this.pump(half)
+  }
+
+  /** A whole half taken: every row it carried has its number. */
+  onOk(msg: FromRoom<'build-ok'>): void {
+    const half = this.link && isBuildHalf(msg.h) ? msg.h : null
+    const h = half && this.halves[half]
+    if (!half || !h?.sent?.whole || h.sent.q !== msg.q || msg.w !== this.world) return
+    this.begun = true
+    this.mineA = 0
+    const names = this.friends(h.sent.adds)
+    h.sent.adds.forEach((row, i) => {
+      row.n = msg.n + i
+      row.a = row.by === undefined ? 0 : msg.who[names.indexOf(row.by)] ?? 0
+      if (row.by !== undefined) this.authors.set(row.a, { name: row.by, past: true })
+      row.by = undefined
+    })
+    for (const row of h.sent.drops) h.drops.delete(row)
+    this.answered(half)
+    this.version++
+    this.pump(half)
+  }
+
+  /** The room refused a send. */
+  onNo(msg: FromRoom<'build-no'>): void {
+    const half = this.link && isBuildHalf(msg.h) ? msg.h : null
+    const h = half && this.halves[half]
+    if (!half || !h?.sent || h.sent.q !== msg.q) return
+    const { adds, drops, whole } = h.sent
+    this.answered(half)
+    if (msg.why === 'rate') { h.next = Date.now() + RATE_WAIT_MS; this.pump(half); return }
+    // Somebody else has work in this half by now, so the same changes go as edits.
+    if (whole && msg.why === 'owner') { h.edits = true; this.pump(half); return }
+    const refused = whole ? adds.filter(r => !r.n) : adds
+    h.rows = h.rows.filter(r => !refused.includes(r))
+    for (const row of drops) if (h.drops.delete(row)) h.rows.push(row)
+    // Numbered first and in order, then what waits: a row the room kept goes back to its own place.
+    h.rows = [...h.rows.filter(r => r.n).sort((a, b) => a.n - b.n), ...h.rows.filter(r => !r.n)]
+    h.stale = true
+    this.version++
+    if (refused.length || drops.length) this.onRefused?.({ half, why: msg.why, items: refused.map(r => r.item) })
+    this.pump(half)
+  }
+
+  private answered(half: BuildHalf): void { this.halves[half].sent = null }
+
+  // -------------------------------------------------------------------------------------------
+  // What is held
 
   /** True when the room holds this world's build and every half of it has arrived. */
-  ready(key: string): boolean {
-    return this.world === key && this.held.p !== null && this.held.s !== null && this.held.c !== null && this.held.r !== null
+  ready(key: string): boolean { return this.world === key && BUILD_HALVES.every(half => this.halves[half].here) }
+
+  private list<T>(half: BuildHalf, key: string, of: (items: BuildItem[]) => T): T | null {
+    if (this.world !== key) return null
+    const h = this.halves[half]
+    if (!h.here && !h.rows.length) return null
+    if (h.stale) {
+      const items = h.rows.map(r => r.item)
+      if (h.list === null || items.length !== h.items.length || items.some((item, i) => item !== h.items[i])) { h.items = items; h.list = of(items) }
+      h.stale = false
+    }
+    return h.list as T
   }
   /** The room's pieces for this world, or null when it holds none for it. */
-  pieces(key: string): readonly WirePiece[] | null { return this.world === key ? this.held.p : null }
+  pieces(key: string): readonly WirePiece[] | null { return this.list('p', key, items => items as WirePiece[]) }
   /** The room's shaped ground for this world, or null when it holds none for it. */
-  land(key: string): readonly SculptStamp[] | null { return this.world === key ? this.held.s : null }
+  land(key: string): readonly SculptStamp[] | null { return this.list('s', key, items => items as SculptStamp[]) }
   /** The room's painted plants for this world, or null when it holds none for it. */
-  scatter(key: string): readonly ScatterStamp[] | null { return this.world === key ? this.held.c : null }
+  scatter(key: string): readonly ScatterStamp[] | null { return this.list('c', key, items => items as ScatterStamp[]) }
   /** The room's roads and rivers for this world, or null when it holds none for it. */
-  paths(key: string): PlayerPaths | null { return this.world === key ? this.held.r : null }
+  paths(key: string): PlayerPaths | null { return this.list('r', key, items => pathsOf(items as number[][])) }
 
-  /** Set one half of the room's build for a world. Ignored unless this player may edit. */
-  push(half: 'p', key: string, pieces: readonly WirePiece[]): void
-  push(half: 's', key: string, stamps: readonly SculptStamp[]): void
-  push(half: 'c', key: string, stamps: readonly ScatterStamp[]): void
-  push(half: 'r', key: string, paths: PlayerPaths): void
-  push(half: BuildHalf, key: string, items: HalfItems): void {
-    if (!this.mayEdit || !cleanBuildKey(key)) return
-    if (key !== this.world) { this.world = key; this.held = EMPTY() }
-    const d = wireOf(half, items)
-    // Held as the room will hold it, so host and guests generate the same world.
-    this.take(half, d)
+  /** Whoever made an item: null when it is this player's own. Unknown items are the player's own, made this moment. */
+  maker(item: BuildItem): { name: string; builder: boolean } | null {
+    const row = this.rowBy.get(item)
+    if (!row || (!row.n && row.by === undefined) || (row.n && row.a === this.mineA)) return null
+    return row.by !== undefined ? { name: row.by, builder: false } : { name: this.authors.get(row.a)?.name || 'Someone', builder: row.a === 0 }
+  }
+
+  /** How many of a type this player has standing, and how many they may. */
+  allowance(type: BuildType): { used: number; most: number } {
+    let used = 0, all = 0, guests = 0
+    const half: BuildHalf = type === 'piece' ? 'p' : type === 'plant' ? 'c' : type === 'road' || type === 'river' ? 'r' : 's'
+    for (const r of this.halves[half].rows) {
+      if (!buildTypes(half, r.wire).includes(type)) continue
+      all++
+      const own = r.n ? r.a === this.mineA : r.by === undefined
+      if (own) used++
+      if (r.a !== 0 && !this.authors.get(r.a)?.past || (!r.n && !this.isBuilder)) guests++
+    }
+    const world = BUILD_LIMITS[type]
+    if (this.isBuilder) return { used: all, most: world }
+    const most = Math.min(guestLimit(type, buildGuestShare.value), used + Math.max(0, Math.min(world - all, Math.floor(world * BUILD_GUESTS_PART) - guests)))
+    return { used, most }
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // What this player does
+
+  /**
+   * Change one half from `before` to `next`, two lists as build mode held them: what is new is added,
+   * what is missing is taken away. What others did meanwhile is in neither and is not touched.
+   * Ignored unless this player may build. Read the lists again after: they come back as the room will
+   * hold them, in its order, with somebody else's item still there if this player may not take it.
+   */
+  push(half: 'p', key: string, next: readonly WirePiece[], before?: readonly WirePiece[]): void
+  push(half: 's', key: string, next: readonly SculptStamp[], before?: readonly SculptStamp[]): void
+  push(half: 'c', key: string, next: readonly ScatterStamp[], before?: readonly ScatterStamp[]): void
+  push(half: 'r', key: string, next: PlayerPaths | readonly number[][], before?: PlayerPaths | readonly number[][]): void
+  push(half: BuildHalf, key: string, next: never, before: never): void
+  push(half: BuildHalf, key: string, next: readonly BuildItem[] | PlayerPaths, before?: readonly BuildItem[] | PlayerPaths): void {
+    if (!this.ensure(key)) return
+    const list = (v: readonly BuildItem[] | PlayerPaths | undefined): readonly BuildItem[] => !v ? [] : Array.isArray(v) ? v as readonly BuildItem[] : pathItems(v as PlayerPaths)
+    this.change(half, list(next), before === undefined ? this.halves[half].rows.map(r => r.item) : list(before))
+  }
+
+  /**
+   * Bring this player's own saved world to the room: `items` as saved, and who made the ones that are
+   * not theirs. Only what differs is sent. `before` is as for push.
+   */
+  offer(half: BuildHalf, key: string, items: readonly BuildItem[], by: (item: BuildItem) => string | undefined): void {
+    if (!this.isBuilder || !this.ensure(key)) return
+    // Friends' work already in the room stays: only what this player made is brought into line with their save.
+    const h = this.halves[half]
+    const theirs = h.rows.filter(r => r.a !== 0 && r.n)
+    const have = new Set(theirs.map(r => r.text))
+    this.change(half, [...theirs.map(r => r.item), ...items.filter(item => !have.has(itemText(half, item)))], h.rows.map(r => r.item), by)
+  }
+
+  private ensure(key: string): boolean {
+    if (!this.mayEdit || !cleanBuildKey(key)) return false
+    if (key !== this.world) {
+      if (!this.isBuilder) return false
+      this.begin(key, false)
+    }
+    return true
+  }
+
+  private change(half: BuildHalf, next: readonly BuildItem[], before: readonly BuildItem[], by?: (item: BuildItem) => string | undefined): void {
+    const h = this.halves[half]
+    const kept = new Set(next)
+    const text = new Map<BuildItem, string>()
+    const textOf = (item: BuildItem) => { let t = text.get(item); if (t === undefined) text.set(item, t = itemText(half, item)); return t }
+    // What is in both, as the same object or as an equal one (paths are copied on their way here).
+    const left = before.filter(item => !kept.has(item))
+    const had = new Set(before)
+    const fresh: BuildItem[] = []
+    for (const item of next) {
+      if (had.has(item)) continue
+      const same = left.findIndex(old => textOf(old) === textOf(item))
+      if (same >= 0) left.splice(same, 1); else fresh.push(item)
+    }
+    for (const item of left) {
+      const own = this.rowBy.get(item)
+      const row = (own && h.rows.includes(own) ? own : undefined) ?? h.rows.find(r => r.text === textOf(item) && this.mayTake(r))
+      if (!row || !this.mayTake(row)) continue
+      h.rows.splice(h.rows.indexOf(row), 1)
+      if (row.n || h.sent?.adds.includes(row)) h.drops.add(row)
+    }
+    for (const item of fresh) {
+      const wire = wireOf(half, item)
+      if (wire === undefined) continue
+      const row = this.row(half, 0, this.mineA, wire, buildText(half, wire), this.rowBy.has(item) ? item : undefined, by?.(item))
+      if (row.by === undefined) row.own = true
+      h.rows.push(row)
+    }
+    h.stale = true
     this.version++
-    this.mine.add(half)
-    this.lastBy = this.me
-    this.queue(half, key, d)
+    this.pump(half)
   }
+  private mayTake(row: Row): boolean { return this.isBuilder || !row.n || row.a === this.mineA }
 
-  /** What is held of a half, as it goes on the wire. */
-  private wire(half: BuildHalf): unknown[] {
-    const { p, s, c, r } = this.held
-    return wireOf(half, (half === 'p' ? p : half === 's' ? s : half === 'c' ? c : r) ?? (half === 'r' ? { v: 1, r: [], s: [] } : []))
-  }
+  /** The names in the rows of friends from an earlier visit, once each. */
+  private friends(rows: readonly Row[]): string[] { return [...new Set(rows.flatMap(r => r.by === undefined ? [] : [r.by]))] }
 
-  /** Send a half now, or when its gap since the last send is over; the newest replaces what waits. */
-  private queue(half: BuildHalf, key: string, d: unknown[]): void {
-    this.waiting[half] = { key, d }
-    const wait = this.sentAt[half] + SEND_GAP_MS - Date.now()
-    if (wait <= 0) this.flush(half)
-    else if (this.timers[half] === undefined) this.timers[half] = setTimeout(() => this.flush(half), wait)
-  }
-
-  private flush(half: BuildHalf): void {
-    clearTimeout(this.timers[half])
-    this.timers[half] = undefined
-    const next = this.waiting[half]
-    this.waiting[half] = undefined
-    if (!next || !this.link || !this.mayEdit) return
-    this.sentAt[half] = Date.now()
+  /** Send what this half still owes the room, now or when its gap is over. One send at a time. */
+  private pump(half: BuildHalf): void {
+    const h = this.halves[half]
+    clearTimeout(h.timer)
+    h.timer = undefined
+    if (!this.link || !this.world || !this.mayEdit || !h.here) return
+    const now = Date.now()
+    const again = (ms: number) => { h.timer = setTimeout(() => this.pump(half), ms) }
+    if (h.sent) {
+      const wait = h.sent.at + ANSWER_MS - now
+      // The same again, word for word: the room answers it once, whichever arrived.
+      if (wait <= 0) { h.sent.at = now; for (const m of h.sent.msg) this.link.send(m) }
+      again(Math.max(wait, 0) || ANSWER_MS)
+      return
+    }
+    const adds = h.rows.filter(r => !r.n)
+    const drops = [...h.drops].filter(r => r.n)
+    if (!adds.length && !drops.length && this.begun) return
+    if (h.next > now) { again(h.next - now); return }
+    h.next = now + SEND_GAP_MS
     const q = ++this.seq
-    const parts = buildParts(half, next.d)
-    parts.forEach((d, i) => this.link!.send({ type: 'build', h: half, w: next.key, q, i, n: parts.length, d }))
+    const whole = this.isBuilder && !h.edits && (!this.begun || adds.length > WHOLE_ABOVE || adds.some(r => r.by !== undefined)) && !this.others(half)
+    if (whole) this.sendWhole(half, q, now)
+    else if (this.begun) this.sendEdit(half, q, now, adds, drops)
+    if (h.sent) again(ANSWER_MS)
+  }
+
+  /** True when somebody who can still build here, other than whoever started the world, has work in this half. */
+  private others(half: BuildHalf): boolean { return this.halves[half].rows.some(r => r.n && r.a > 0 && !this.authors.get(r.a)?.past) }
+
+  private sendWhole(half: BuildHalf, q: number, now: number): void {
+    const h = this.halves[half], rows = [...h.rows]
+    const names = new Map(this.friends(rows).map((name, i) => [name, i + 1]))
+    // Friends of an earlier visit already numbered by this room keep their names too.
+    for (const r of rows) if (r.n && r.a > 0) { r.by = this.authors.get(r.a)?.name ?? ''; if (!names.has(r.by)) names.set(r.by, names.size + 1) }
+    const who = [...names.keys()]
+    let at = 0
+    const parts = buildParts(half, rows.map(r => r.wire))
+    const msg = parts.map((d, i): BuildSend => {
+      const as = rows.slice(at, at += d.length).map(r => r.by === undefined ? 0 : names.get(r.by)!)
+      return { type: 'build', h: half, w: this.world!, q, i, n: parts.length, d, ...(who.length ? { as, ...(i === parts.length - 1 ? { who } : {}) } : {}) }
+    })
+    h.sent = { q, msg, adds: rows, drops: [...h.drops], whole: true, at: now }
+    for (const m of msg) this.link!.send(m)
+  }
+
+  private sendEdit(half: BuildHalf, q: number, now: number, adds: readonly Row[], drops: readonly Row[]): void {
+    const h = this.halves[half]
+    const drop = drops.slice(0, BUILD_EDIT_DROPS)
+    const envelope = JSON.stringify({ type: 'build-edit', h: half, w: this.world!, q, add: [], drop: drop.map(r => r.n) }).length
+    let chars = envelope
+    const add: Row[] = []
+    for (const r of adds) {
+      chars += JSON.stringify(r.wire).length + 1
+      if (add.length >= BUILD_EDIT_ADDS || chars > BUILD_EDIT_CHARS) break
+      add.push(r)
+    }
+    const msg: BuildSend = { type: 'build-edit', h: half, w: this.world!, q, add: add.map(r => r.wire), drop: drop.map(r => r.n) }
+    h.sent = { q, msg: [msg], adds: add, drops: drop, whole: false, at: now }
+    this.link!.send(msg)
   }
 }
 

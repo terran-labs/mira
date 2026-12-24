@@ -71,10 +71,32 @@ describe('the room object keeps a build through its sleep', () => {
     const welcome = late.json.find(m => m.type === 'welcome') as Extract<ServerMessage, { type: 'welcome' }>
     expect(welcome.buildWorld).toBe(KEY)
     const got = Object.fromEntries(late.builds().map(m => [m.h, m.d]))
-    expect(got.p).toEqual(PIECES)
+    // The room's own numbers name the pieces, and go on from where they were.
+    expect(got.p).toEqual(PIECES.map((p, i) => ({ ...p, id: late.builds().find(m => m.h === 'p')!.ns[i] })))
     expect(got.s).toEqual(STAMPS)
     expect(got.c).toEqual([])
     expect(got.r).toEqual([])
+  })
+
+  it('goes on sending what is built to players who were there before it slept', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const store = new Map<string, unknown>()
+    const builder = new FakeSocket({ room: 'on-542', at: 1 }), guest = new FakeSocket({ room: 'on-542', at: 2 })
+    const sockets = [builder, guest]
+    const first = roomObject(sockets, store)
+    await settle()
+    first.webSocketMessage(builder as never, hello('Builder', true))
+    first.webSocketMessage(guest as never, hello('Guest', true))
+    first.webSocketMessage(builder as never, half('p', 1, PIECES))
+    await settle()
+    const woken = roomObject(sockets, store)
+    await settle()
+    guest.json.length = 0
+    woken.webSocketMessage(builder as never, JSON.stringify({ type: 'build-edit', h: 'p', w: KEY, q: 2, add: [{ ...PIECES[0], x: 90 }], drop: [] }))
+    woken.webSocketMessage(builder as never, half('s', 3, STAMPS))
+    await settle()
+    expect(guest.json.filter(m => m.type === 'build-edit').length).toBe(1)
+    expect(guest.builds().map(m => m.d)).toEqual([STAMPS])
   })
 
   it('leaves nothing of the build in storage once the room has emptied', async () => {

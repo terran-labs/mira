@@ -70,31 +70,18 @@ export function blockedByVehicle(
 }
 
 /**
- * The first piece that a change of the save from `now` to `then` would bring into the world around
- * a vehicle, or null when the change is safe. Pieces already standing are never counted: a vehicle
- * may be parked on its own pad.
- */
-export function returningBlocked(
-  now: readonly BuildPiece[], then: readonly BuildPiece[], drivers: readonly Driver[], size: number,
-  groundAt: (x: number, z: number) => number,
-): BuildPiece | null {
-  if (!drivers.length) return null
-  return then.find(p => !now.includes(p) && blockedByVehicle(p, drivers, size, groundAt)) ?? null
-}
-
-/**
- * The ids of a room's pieces to keep out of this player's world for now, because their own vehicle
- * stands where one would appear. The builder's game refuses to build on a vehicle it can see, but it
- * sees where a moving guest was a moment ago, so the guest's own game has the last word for them.
+ * The ids of the pieces to keep out of this player's world for now, because one of `drivers` stands
+ * where one would appear. The builder's game refuses to build on a vehicle it can see, but it sees
+ * where a moving guest was a moment ago, so the guest's own game has the last word for them.
  * `standing` is what is in the world already: none of that is ever taken away.
  */
 export function piecesToHold(
-  standing: readonly BuildPiece[], next: readonly BuildPiece[], own: Driver | null | undefined, size: number,
+  standing: readonly BuildPiece[], next: readonly BuildPiece[], drivers: readonly Driver[], size: number,
   groundAt: (x: number, z: number) => number,
 ): Set<number> {
-  if (!own) return new Set()
+  if (!drivers.length) return new Set()
   const there = new Set(standing.map(mark))
-  return new Set(next.filter(p => !there.has(mark(p)) && blockedByVehicle(p, [own], size, groundAt)).map(p => p.id))
+  return new Set(next.filter(p => !there.has(mark(p)) && blockedByVehicle(p, drivers, size, groundAt)).map(p => p.id))
 }
 
 /**

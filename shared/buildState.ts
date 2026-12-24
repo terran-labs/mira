@@ -8,8 +8,17 @@
  * ground: `p` pieces (the objects `serializeSave` writes), `s` sculpt stamps (`[t, x, z, r, a]`),
  * `c` painted plants (`[k, x, z, r, d, s, ...v]`, scatter.ts) and `r` roads and river sources
  * (playerPaths.ts: a road is its flat `[x0, z0, x1, z1, ...]`, a river source is `[x, z]`, told
- * apart by length). Each half is sent whole, in parts small enough for the ordinary message budget.
+ * apart by length).
+ *
+ * The room numbers every item as it accepts it and keeps who made it, so several people can build
+ * at once: a change is a small edit (`build-edit`: items to add, numbers to take away), everybody
+ * holds the items in number order, and so everybody makes the same world. A whole half (`build`,
+ * in parts small enough for the ordinary message budget) starts a world's build or replaces much
+ * of it, and brings a joiner everything.
  */
+import { defineParam } from './params'
+import { wrapDelta } from './wrap'
+
 export const MAX_BUILD_PIECES = 240
 export const MAX_BUILD_STAMPS = 1500
 /** Poured ponds among the stamps (sculpt.ts, MAX_PONDS): the terrain makes no more than this many. */
@@ -18,9 +27,9 @@ export const MAX_BUILD_SCATTER = 600
 export const MAX_BUILD_ROADS = 16
 export const MAX_BUILD_ROAD_POINTS = 64
 export const MAX_BUILD_RIVERS = 12
-export const BUILD_PIECES_PER_PART = 40
+export const BUILD_PIECES_PER_PART = 34
 export const BUILD_STAMPS_PER_PART = 150
-export const BUILD_SCATTER_PER_PART = 100
+export const BUILD_SCATTER_PER_PART = 80
 /** Vehicles one stamp of trees may say it keeps off (scatter.ts MAX_PARKED). */
 export const MAX_BUILD_PARKED = 2
 /** Roads and river sources to a part: a full road is 128 numbers. */
@@ -52,6 +61,10 @@ const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinit
 const within = (v: unknown, limit: number): v is number => num(v) && Math.abs(v) <= limit
 /** Rounded, and never minus zero: JSON writes that as 0, and both ends must hold the same value. */
 const round = (v: number, places: number): number => { const f = 10 ** places; return Math.round(v * f) / f + 0 }
+/** The shortest and the longest a ramp or bridge may be, m, and a little more than the steepest build mode lays (playerBase.ts BUILD_RAMP_TAN). */
+export const BUILD_SPAN_LEAST = 8
+export const BUILD_SPAN_MOST = 220
+const SPAN_STEEPEST = 0.5
 /** Farther than any world reaches from its centre, and higher than any ground or deck. */
 const FAR = 8192
 const HIGH = 6000
@@ -74,7 +87,12 @@ export function cleanBuildPieces(raw: unknown): WirePiece[] {
     if (!form || !num(p.id) || !Number.isInteger(p.id) || p.id < 1 || p.id > 1e9 || seen.has(p.id)) continue
     if (!within(p.x, FAR) || !within(p.y, HIGH) || !within(p.z, FAR)) continue
     const span = form === 'span'
-    if (span && !(within(p.x2, FAR) && within(p.y2, HIGH) && within(p.z2, FAR))) continue
+    if (span) {
+      if (!within(p.x2, FAR) || !within(p.y2, HIGH) || !within(p.z2, FAR)) continue
+      // To the centimetre the ends are rounded to: one laid at the very limit still passes.
+      const run = Math.hypot(p.x2 - p.x, p.z2 - p.z)
+      if (run < BUILD_SPAN_LEAST - 0.02 || run > BUILD_SPAN_MOST + 0.02 || Math.abs(p.y2 - p.y) > run * SPAN_STEEPEST) continue
+    }
     seen.add(p.id)
     out.push({
       id: p.id, k: p.k as string, x: round(p.x, 2), y: round(p.y, 2), z: round(p.z, 2),
@@ -158,22 +176,194 @@ export function buildParts<T>(half: BuildHalf, items: readonly T[]): T[][] {
   return parts.length ? parts : [[]]
 }
 
+/** One part of a whole half: its items, with the room's number and the author of each where it says them. */
+export interface BuildPart { i: number; n: number; d: unknown; ns?: unknown; as?: unknown }
+
 /** Collects the parts of one send. A part out of order, or of another send, starts over. */
 export class BuildAssembler {
   private q = -1
   private half: BuildHalf = 'p'
   private key = ''
-  private parts: unknown[][] = []
+  private parts: { d: unknown[]; ns: unknown[]; as: unknown[] }[] = []
 
   /** Returns the whole raw list once its last part has arrived. */
-  add(half: BuildHalf, key: string, q: number, i: number, n: number, d: unknown): unknown[] | null {
+  add(half: BuildHalf, key: string, q: number, part: BuildPart): { d: unknown[]; ns: unknown[]; as: unknown[] } | null {
+    const { i, n, d } = part
     if (!Array.isArray(d) || d.length > buildPartSize(half) || !Number.isInteger(i) || !Number.isInteger(n)
       || n < 1 || n > buildMaxParts(half) || i < 0 || i >= n) { this.q = -1; return null }
     if (i === 0) { this.q = q; this.half = half; this.key = key; this.parts = [] }
     else if (q !== this.q || half !== this.half || key !== this.key || i !== this.parts.length) { this.q = -1; return null }
-    this.parts.push(d)
+    // Beside every item or not at all: a short list would give the rest the wrong maker.
+    const beside = (raw: unknown): unknown[] => Array.isArray(raw) && raw.length === d.length ? raw : d.map(() => undefined)
+    this.parts.push({ d, ns: beside(part.ns), as: beside(part.as) })
     if (i < n - 1) return null
     this.q = -1
-    return this.parts.flat()
+    return { d: this.parts.flatMap(p => p.d), ns: this.parts.flatMap(p => p.ns), as: this.parts.flatMap(p => p.as) }
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Building together
+
+/** What a limit counts. A pond is a stroke as well, and counts as both. */
+export type BuildType = 'piece' | 'stroke' | 'pond' | 'plant' | 'road' | 'river'
+export const BUILD_LIMITS: Readonly<Record<BuildType, number>> = {
+  piece: MAX_BUILD_PIECES, stroke: MAX_BUILD_STAMPS, pond: MAX_BUILD_PONDS, plant: MAX_BUILD_SCATTER, road: MAX_BUILD_ROADS, river: MAX_BUILD_RIVERS,
+}
+/** The part of each limit guests may use between them, so whoever started the world can always build. */
+export const BUILD_GUESTS_PART = 0.75
+
+/**
+ * Whether everyone in the world may build in it, or only whoever started it (the owner, 24 December
+ * 2026: "By default, only the host may build, but I want the host to be able to turn on building for
+ * all players in any world they are the host of"). The room takes these four from whoever started
+ * the world and from nobody else, host seat or not.
+ */
+export const buildEveryone = defineParam<boolean>({
+  id: 'build.everyone', label: 'Everyone can build', group: 'Build', scope: 'world', default: false,
+})
+export const buildGuestShare = defineParam<number>({
+  id: 'build.guestShare', label: 'Each guest\'s share of what a world holds (%)', group: 'Build', scope: 'world', default: 17, min: 1, max: 75, step: 1,
+})
+export const buildGuestBrush = defineParam<number>({
+  id: 'build.guestBrush', label: 'Widest brush a guest may use (m)', group: 'Build', scope: 'world', default: 60, min: 8, max: 160, step: 1,
+})
+export const buildClearance = defineParam<number>({
+  id: 'build.clearance', label: 'Room guests leave around other vehicles (m)', group: 'Build', scope: 'world', default: 15, min: 0, max: 60, step: 1,
+})
+export const BUILDER_PARAMS: ReadonlySet<string> = new Set([buildEveryone.def.id, buildGuestShare.def.id, buildGuestBrush.def.id, buildClearance.def.id])
+
+/** How many of a type one guest may have standing. */
+export const guestLimit = (type: BuildType, sharePercent: number): number => Math.max(1, Math.floor(BUILD_LIMITS[type] * sharePercent / 100))
+
+/** The types an item counts as. */
+export function buildTypes(half: BuildHalf, item: unknown): readonly BuildType[] {
+  if (half === 'p') return ['piece']
+  if (half === 'c') return ['plant']
+  if (half === 'r') return [(item as WirePath).length > 2 ? 'road' : 'river']
+  return (item as WireStamp)[0] === 4 ? ['stroke', 'pond'] : ['stroke']
+}
+
+/** One checked item from untrusted JSON, or undefined. A piece's own id means nothing here: the room's number names it. */
+export function cleanBuildItem(half: BuildHalf, raw: unknown): unknown {
+  const item = half === 'p' && raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw, id: 1 } : raw
+  return cleanBuildHalf(half, [item])[0]
+}
+
+/** The same for the same item on every screen, whatever number it has. */
+export function buildText(half: BuildHalf, item: unknown): string {
+  if (half !== 'p') return JSON.stringify(item)
+  const { id: _, ...rest } = item as WirePiece
+  return JSON.stringify(rest)
+}
+
+/** An item as the room holds it. `n`: its number, rising with every item the room accepts. `a`: its author's place in the authors table. */
+export interface BuildRow { n: number; a: number; d: unknown }
+
+/** A whole half as rows: items that do not pass, and any past what a world may hold, are dropped. */
+export function cleanBuildRows(half: BuildHalf, raw: { d: readonly unknown[]; ns: readonly unknown[]; as: readonly unknown[] }): BuildRow[] {
+  const out: BuildRow[] = [], count: Partial<Record<BuildType, number>> = {}
+  const whole = (v: unknown): number => typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0
+  raw.d.forEach((item, i) => {
+    const d = cleanBuildItem(half, item)
+    if (d === undefined) return
+    const types = buildTypes(half, d)
+    if (types.some(t => (count[t] ?? 0) >= BUILD_LIMITS[t])) return
+    for (const t of types) count[t] = (count[t] ?? 0) + 1
+    out.push({ n: whole(raw.ns[i]), a: whole(raw.as[i]), d })
+  })
+  return out
+}
+
+/** The most an edit may carry: items added, numbers taken away, and characters in all, far under what any message may be. */
+export const BUILD_EDIT_ADDS = 64
+export const BUILD_EDIT_DROPS = 128
+export const BUILD_EDIT_CHARS = 2048
+/** Edits a second and at once, for a guest and for whoever started the world. */
+export const BUILD_EDIT_RATE = { guest: { perSecond: 4, burst: 12 }, builder: { perSecond: 10, burst: 40 } } as const
+/** People a build remembers as its makers, whoever started the world among them. */
+export const MAX_BUILD_AUTHORS = 64
+
+/**
+ * Why the room refused an edit. All of it is refused or none, so sender and room never hold different parts of it.
+ * `closed`: this player may not build here. `world`: the room holds another world's build. `size`: too
+ * much, too wide a brush, or an item that does not pass. `rate`: too soon. `owner`: somebody else's
+ * item, or ground under one. `near`: on somebody's vehicle. `budget`: no room left for it.
+ */
+export type BuildRefusal = 'closed' | 'world' | 'size' | 'rate' | 'owner' | 'near' | 'budget'
+
+/** How far each piece reaches from its middle at its usual size, m, as the library says (held by the test). */
+export const BUILD_REACH: Readonly<Record<string, number>> = {
+  pad: 14, plaza: 26, terrace: 13, ring: 21, dome: 16, garden: 14, hangar: 22, seabed: 18, onion: 15, spire: 6, minaret: 5, arch: 10, ogee: 10,
+  pool: 9, rosette: 6, ramp: 17, spiral: 23, gate: 9, kicker: 15, landing: 21,
+  'base-overpass': 74, 'base-skydeck': 101, 'base-hangar': 90, 'base-atrium': 81, 'base-citadel': 80, 'base-colonnade': 80, 'base-star': 80,
+}
+/** Half the width of a ramp or bridge, and of the ground a laid road is graded over, m. */
+export const BUILD_SPAN_HALF = 4.8
+const ROAD_HALF = 8
+
+interface Disc { x: number; z: number; r: number }
+/** The ground an item covers, as discs: one, or a row of them along a ramp or a road. */
+function discsOf(half: BuildHalf, item: unknown): Disc[] {
+  const along = (x: number, z: number, x2: number, z2: number, r: number, into: Disc[]) => {
+    const steps = Math.min(64, Math.max(1, Math.ceil(Math.hypot(x2 - x, z2 - z) / r)))
+    for (let i = 0; i <= steps; i++) into.push({ x: x + (x2 - x) * i / steps, z: z + (z2 - z) * i / steps, r })
+    return into
+  }
+  if (half === 'p') {
+    const p = item as WirePiece
+    if (p.x2 !== undefined && p.z2 !== undefined) return along(p.x, p.z, p.x2, p.z2, BUILD_SPAN_HALF, [])
+    return [{ x: p.x, z: p.z, r: (BUILD_REACH[p.k] ?? 0) * p.s }]
+  }
+  if (half === 'r') {
+    const line = item as WirePath, out: Disc[] = []
+    if (line.length === 2) return [{ x: line[0], z: line[1], r: ROAD_HALF }]
+    for (let i = 0; i + 3 < line.length; i += 2) along(line[i], line[i + 1], line[i + 2], line[i + 3], ROAD_HALF, out)
+    return out
+  }
+  const [, x, z, r] = item as WireStamp
+  return [{ x, z, r }]
+}
+
+/** The least distance between the ground two items cover, m, below nought where they overlap. `size`: the side of the wrapping world. */
+export function buildGap(half: BuildHalf, item: unknown, otherHalf: BuildHalf, other: unknown, size: number): number {
+  let least = Infinity
+  const others = discsOf(otherHalf, other)
+  for (const a of discsOf(half, item)) for (const b of others) least = Math.min(least, Math.hypot(wrapDelta(a.x, b.x, size), wrapDelta(a.z, b.z, size)) - a.r - b.r)
+  return least
+}
+
+/** The least distance from the ground an item covers to a point, m, below nought inside it. */
+export function buildDistance(half: BuildHalf, item: unknown, x: number, z: number, size: number): number {
+  let least = Infinity
+  for (const a of discsOf(half, item)) least = Math.min(least, Math.hypot(wrapDelta(a.x, x, size), wrapDelta(a.z, z, size)) - a.r)
+  return least
+}
+
+/** The rules a guest's item is held to, and what they need to know. The guest's own game asks first, so the room rarely has to refuse. */
+export interface GuestRules {
+  /** Where everyone else's vehicle is. */
+  vehicles: readonly { x: number; z: number }[]
+  clearance: number
+  brush: number
+  size: number
+  /** Every piece that is not this guest's. */
+  others: readonly unknown[]
+}
+
+/**
+ * Why a guest's item may not go where it is, or null.
+ *  - A piece keeps clear of other people's vehicles. Shaped ground only has to leave the ground they
+ *    are on alone: a hill beside a parked vehicle moves nobody.
+ *  - Nobody reshapes, floods or paves the ground under what somebody else built.
+ */
+export function guestRefusal(half: BuildHalf, item: unknown, rules: GuestRules): 'size' | 'near' | 'owner' | null {
+  if (half === 's' || half === 'c') if ((item as WireStamp)[3] > rules.brush) return 'size'
+  // Everything build mode makes is inside the world's tile (a ramp by its first end).
+  if (rules.size > 0 && discsOf(half, item).slice(0, 1).some(d => Math.max(Math.abs(d.x), Math.abs(d.z)) > rules.size / 2 + 0.1)) return 'size'
+  if (half === 'c') return null
+  const clear = half === 'p' ? rules.clearance : 0
+  if (rules.vehicles.some(v => buildDistance(half, item, v.x, v.z, rules.size) < clear)) return 'near'
+  if (half !== 'p' && rules.others.some(p => buildGap(half, item, 'p', p, rules.size) < 0)) return 'owner'
+  return null
 }

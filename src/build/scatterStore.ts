@@ -45,7 +45,7 @@ const NO_SCATTER: readonly ScatterStamp[] = []
 export function keepOutFor(key: string, othersInRoom = 0, room?: RoomSide & { pieces(key: string): readonly unknown[] | null }): readonly KeepOut[] {
   if (!room?.live && !buildAllowed(othersInRoom)) return []
   let raw: unknown = null
-  if (room?.live && (room.heldWorld === key || !room.mayEdit)) raw = { v: 1, pieces: room.pieces(key) ?? [] }
+  if (room?.live && (room.heldWorld === key || !room.isBuilder)) raw = { v: 1, pieces: room.pieces(key) ?? [] }
   else try { raw = JSON.parse(localStorage.getItem(BUILD_STORE + key) ?? 'null') } catch { raw = null }
   const out: KeepOut[] = []
   for (const piece of parseSave(raw).pieces) { const f = pieceFootprint(piece); if (f && f.r > 0) out.push(f) }

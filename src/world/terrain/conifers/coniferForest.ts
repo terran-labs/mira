@@ -514,7 +514,8 @@ export class ConiferForest {
 
   dispose(): void {
     for (const list of [this.hero, this.mid, this.midShadow, this.warm]) {
-      for (const mesh of list) mesh.dispose()
+      // Out of the scene with the group below; freed once the next forest has drawn with the same programs.
+      retire(...list)
       list.length = 0
     }
     this.cells.clear()
