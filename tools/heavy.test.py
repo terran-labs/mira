@@ -312,8 +312,9 @@ runpy.run_path({script!r}, run_name='__main__')
         self.assertEqual(forced_heavy.wait(timeout=LIMIT), 0)
 
     def test_a_full_suite_takes_a_heavy_slot(self):
-        # #832: a bare `npx vitest run` took a fast slot, so two full suites ran at once.
-        env = {**self.env, 'MIRA_HEAVY_SLOTS': '1'}
+        # #832: a bare `npx vitest run` took a fast slot, so two full suites ran at once. A full suite is
+        # refused on this machine since #1050; one that names why it needs the machine still takes the heavy slot.
+        env = {**self.env, 'MIRA_HEAVY_SLOTS': '1', 'MIRA_HEAVY_NEEDS_MAC': 'shader-probe'}
         bin_dir = self.root / 'bin'; bin_dir.mkdir()
         for tool in ('vitest', 'npx', 'npm'):
             (bin_dir / tool).write_text('#!/bin/sh\nexit 0\n'); (bin_dir / tool).chmod(0o755)
@@ -330,6 +331,46 @@ runpy.run_path({script!r}, run_name='__main__')
         holder.terminate()
         for command, job in suites:
             self.assertEqual(job.wait(timeout=LIMIT), 0, command)
+
+    def test_what_nexus_runs_is_refused_here_with_the_line_to_queue_it(self):
+        # #1050: suites, builds and captures on the Host made the owner's answers take 10 to 30 seconds.
+        bin_dir = self.root / 'bin'; bin_dir.mkdir()
+        for tool in ('vitest', 'npx', 'npm', 'vite', 'node'):
+            (bin_dir / tool).write_text('#!/bin/sh\necho ran-$0\n'); (bin_dir / tool).chmod(0o755)
+        capture = self.root / 'shots.mjs'; capture.write_text("import { chromium } from 'playwright-core'\n")
+        report = self.root / 'report.mjs'; report.write_text("console.log('no browser')\n")
+        env = {**self.env, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'}
+        run = lambda command, **extra: subprocess.run(['sh', str(SCRIPT), *command], env={**env, **extra}, capture_output=True, text=True, timeout=LIMIT)
+        for command, line in (
+                (['npx', 'vitest', 'run'], 'nexus-queue.py add suite '),
+                (['npm', 'test'], 'nexus-queue.py add suite '),
+                (['env', 'CI=1', 'vitest', 'run', 'tests/'], 'nexus-queue.py add suite '),
+                (['npm', 'run', 'build'], 'nexus-queue.py add run '),
+                (['npx', 'vite', 'build'], 'nexus-queue.py add run '),
+                (['node', str(capture), '--out', '/tmp/x'], 'nexus-queue.py add capture ')):
+            out = run(command)
+            self.assertEqual(out.returncode, 2, f'{command}: {out.stdout}{out.stderr}')
+            self.assertIn('refused', out.stderr, command)
+            self.assertIn(line, out.stderr, command)
+            self.assertNotIn('ran-', out.stdout, command)
+        self.assertIn(f"-- 'node {capture} --out /tmp/x'", run(['node', str(capture), '--out', '/tmp/x']).stderr)
+        # What may run here still does: named tests, a typecheck, a script that opens no browser.
+        for command in (['npx', 'vitest', 'run', 'tests/net/wire.test.ts'], ['npm', 'run', 'typecheck'], ['node', str(report)]):
+            out = run(command)
+            self.assertEqual(out.returncode, 0, f'{command}: {out.stderr}')
+            self.assertIn('ran-', out.stdout, command)
+        # Work that needs this machine names itself, and a release's own checks are let through.
+        self.assertEqual(run(['node', str(capture)], MIRA_HEAVY_NEEDS_MAC='shader-probe').returncode, 0)
+        self.assertIn('MIRA_HEAVY_NEEDS_MAC=shader-probe', (self.slots / 'heavy.log').read_text())
+        self.assertEqual(run(['node', str(capture)], MIRA_HEAVY_RELEASE='1').returncode, 0)
+        unnamed = run(['node', str(capture)], MIRA_HEAVY_NEEDS_MAC='1')
+        self.assertEqual(unnamed.returncode, 2)
+        self.assertIn("MIRA_HEAVY_NEEDS_MAC='1' is not one of them", unnamed.stderr)
+
+    def test_one_heavy_and_one_fast_slot_by_default(self):
+        env = {k: v for k, v in self.env.items() if k != 'MIRA_HEAVY_SLOTS'}
+        out = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=LIMIT)
+        self.assertIn('heavy: 1 slots, 1 fast slots', out.stdout)
 
     def test_fast_lane_limits_concurrency_orders_priority_and_respects_gate_hold(self):
         env = {**self.env, 'MIRA_HEAVY_SLOTS': '1', 'MIRA_HEAVY_FAST_SLOTS': '1'}

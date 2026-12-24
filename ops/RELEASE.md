@@ -11,7 +11,7 @@ words again, for that version.
 
 ## Checks by stage
 
-Agreed with the owner on 26 November 2026, after measuring that browser checks and the three
+Agreed with the owner on 26 November 2026, after measuring that browser checks and the
 shared heavy slots, not the unit suite, were what made releases slow.
 
 - **Branch:** typecheck, the unit tests for what changed, frames reviewed.
@@ -21,6 +21,22 @@ shared heavy slots, not the unit suite, were what made releases slow.
   `node tools/browser-checks.mjs`), the nothing-built-in-play probe (and a report of the same probe at Ultra, about two minutes), the GL error probe on WebGL 2, the per-frame
   cost probe, the latency smoke, the runtime assets check and the reconnect check. Run once,
   on the exact beta build.
+
+**The beta's typecheck, unit suite and tool tests run on Nexus, not on the release Mac** (`#1050`,
+the owner, 24 December 2026: "This box needs to be responsive at all times."). Before `--beta`, the
+operator queues the suite on Nexus for the exact commit to be frozen and pulls its result back:
+
+    python3 ~/mira-runner/nexus-queue.py add suite <commit>        # on Nexus, after shipping the commit there
+    python3 ~/mira-runner/nexus-queue.py wait <the id it prints>
+    # then copy ~/mira-queue/suites/suite-<commit>.json from Nexus to ../Syn3h-stable/nexus-suites/
+    # on the Mac, or name the pulled file in MIRA_NEXUS_SUITE_RESULT
+
+`tools/release.sh --beta` reads that file, checks that it names the commit and tree it is about to
+freeze, counts the results again from the log lines it carries, and **stops before freezing when
+there is no pass for that exact commit**. A commit added after the suite ran needs a new suite.
+`MIRA_BETA_SUITE_ON_MAC=<reason>` runs the suite on the Mac instead; use it only when Nexus is
+down and the coordinator has said so. The build, the deploy, the public address checks and the
+rollback stay on the Mac.
 
 A long production-tier job sets its own heavy time limit, and its report counts result lines.
 `tools/release-tiers.mjs` runs these tiers directly, refuses short heavy timeouts on

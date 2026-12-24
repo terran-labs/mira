@@ -72,6 +72,51 @@ export function resolveTierTimeout(tier, env = process.env, { allowShortTimeout 
   return { ok: true, timeoutS, source: 'env' }
 }
 
+// --- The beta suite runs on Nexus (#1050) ---------------------------------------------------
+// The owner, 24 December 2026: "Can't you run the beta releases Unit Suite on the Nexus? Why are you
+// allowing these things to overload this box here? This box needs to be responsive at all times."
+// The release Mac is also the Host he talks to, and a six worker suite on it made his answers take 10
+// to 30 seconds to register. So a beta does not run typecheck, the unit suite or the tool tests here.
+// It reads the result Nexus wrote for the exact commit (tools/nexus/nexus-result.py) and fails closed
+// without one.
+
+/** Where a Nexus suite result is looked for when no path is given: beside the frozen copies. */
+export function nexusSuiteResultPath(commit, repoDir = REPO_ROOT) {
+  return resolve(repoDir, '..', 'Syn3h-stable', 'nexus-suites', `suite-${commit}.json`)
+}
+
+/** The commands that produce a result, for the message a release prints when it has none. */
+export function nexusSuiteHowTo(commit, path) {
+  return [
+    `  on Nexus:   python3 ~/mira-runner/nexus-queue.py add suite ${commit}`,
+    '              python3 ~/mira-runner/nexus-queue.py wait <the id it prints>',
+    `  then pull:  ~/mira-queue/suites/suite-${commit}.json from Nexus (node_transfer) to`,
+    `              ${path}`,
+    '  or name the pulled file: MIRA_NEXUS_SUITE_RESULT=<file>',
+  ].join('\n')
+}
+
+/**
+ * Check a Nexus suite result against the commit a release is about to freeze. The counts are read
+ * again from the log lines the result carries, with the same parsers a run on this machine used, so a
+ * result that only says PASS is not enough.
+ */
+export function checkNexusSuite(result, { commit, tree }) {
+  const problems = []
+  if (!result || result.kind !== 'nexus-suite') return { passed: false, checks: [], problems: ['not a Nexus suite result'] }
+  if (result.commit !== commit) problems.push(`it is for commit ${String(result.commit).slice(0, 12)}, not ${commit.slice(0, 12)}`)
+  if (result.tree !== tree) problems.push(`its tree ${String(result.tree).slice(0, 12)} is not this commit's ${tree.slice(0, 12)}`)
+  if (result.verdict !== 'PASS') problems.push(`its verdict is ${result.verdict}`)
+  const parsers = { typecheck: parseTypecheck, 'unit-suite': parseVitest, 'tool-tests': parseToolTests }
+  const checks = REQUIRED_BETA_CHECKS.map((name) => {
+    const got = result.checks?.[name]
+    if (!got || !Number.isInteger(got.exit)) return { name, ok: false, counted: 'missing', reason: 'the result has no such check' }
+    return { name, ...parsers[name](String(got.output ?? ''), got.exit) }
+  })
+  for (const c of checks) if (!c.ok) problems.push(`${c.name}: ${c.reason}`)
+  return { passed: problems.length === 0, checks, problems }
+}
+
 /** Parse tsc typecheck output and exit status. */
 export function parseTypecheck(output, exitCode) {
   if (exitCode !== 0) {
@@ -487,6 +532,11 @@ function readBrowserCore(repoDir) {
   return list
 }
 
+function gitHeadTree(repoDir = REPO_ROOT) {
+  const r = spawnSync('git', ['-C', repoDir, 'rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' })
+  return r.status === 0 ? r.stdout.trim() : ''
+}
+
 function gitHeadCommit(repoDir = REPO_ROOT) {
   const r = spawnSync('git', ['-C', repoDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' })
   return r.status === 0 ? r.stdout.trim() : ''
@@ -666,9 +716,42 @@ async function runBetaTier(opts) {
       ...(releaseWorkers ? { VITEST_MAX_WORKERS: releaseWorkers, VITEST_MAX_THREADS: releaseWorkers, VITEST_MAX_FORKS: releaseWorkers } : {}),
     },
   }
-  let ok = await runStep('typecheck', 'npm', ['run', 'typecheck'], parseTypecheck, cleanTierEnv)
-  if (ok || keepGoing) ok = (await runStep('unit-suite', 'npx', ['vitest', 'run'], parseVitest, cleanTierEnv)) && ok
-  if (ok || keepGoing) ok = (await runStep('tool-tests', 'npm', ['run', 'test:tools'], parseToolTests, cleanTierEnv)) && ok
+  let ok
+  let nexus = ''
+  const onMac = (process.env.MIRA_BETA_SUITE_ON_MAC || '').trim()
+  if (onMac) {
+    // The one way left to run the suite here: Nexus is down and the owner or the coordinator said to go on.
+    console.log(`WARNING: MIRA_BETA_SUITE_ON_MAC="${onMac}": running the beta suite on this machine, which the owner asked us not to do (#1050).`)
+    ok = await runStep('typecheck', 'npm', ['run', 'typecheck'], parseTypecheck, cleanTierEnv)
+    if (ok || keepGoing) ok = (await runStep('unit-suite', 'npx', ['vitest', 'run'], parseVitest, cleanTierEnv)) && ok
+    if (ok || keepGoing) ok = (await runStep('tool-tests', 'npm', ['run', 'test:tools'], parseToolTests, cleanTierEnv)) && ok
+  } else {
+    const commit = gitHeadCommit()
+    const tree = gitHeadTree()
+    const path = opts.nexusResult || process.env.MIRA_NEXUS_SUITE_RESULT || nexusSuiteResultPath(commit)
+    let result = null
+    try { result = JSON.parse(readFileSync(path, 'utf8')) } catch { /* reported below */ }
+    if (!commit || !tree || !result) {
+      console.error(`NO NEXUS SUITE RESULT for ${commit || 'this commit'} at ${path}.\nA beta does not run its unit suite on this machine (#1050). Get a pass for this exact commit:\n${nexusSuiteHowTo(commit, path)}`)
+      return 1
+    }
+    const checked = checkNexusSuite(result, { commit, tree })
+    for (const c of checked.checks) {
+      checks.push(c)
+      console.log(`   ${c.ok ? 'PASS' : 'FAIL'} ${c.name}: ${c.counted}${c.reason ? ` (${c.reason})` : ''}  [Nexus]`)
+    }
+    if (!checked.passed) {
+      console.error(`THE NEXUS SUITE RESULT at ${path} is not a pass for ${commit}:\n  ${checked.problems.join('\n  ')}\nFix it and run the suite again:\n${nexusSuiteHowTo(commit, path)}`)
+      if (!checks.length) return 1
+    }
+    ok = checked.passed
+    nexus = `Nexus suite of ${commit.slice(0, 9)}, finished ${result.finished ?? '?'}, ${result.wallS ?? '?'} s, load ${Number(result.load ?? 0).toFixed(0)} on ${result.cores ?? '?'} cores, job ${result.queueJob || '?'}`
+    console.log(`-- ${nexus}`)
+    if (!ok && !keepGoing) {
+      console.log('\n' + formatSummary({ tier: 'beta', timeoutS: timeout.timeoutS, passed: false, checks }))
+      return 1
+    }
+  }
 
   for (let i = 0; i < opts.extra.length && (ok || keepGoing); i++) {
     const extraCmd = opts.extra[i]
@@ -683,7 +766,7 @@ async function runBetaTier(opts) {
     })) && ok
   }
 
-  const report = { tier: 'beta', timeoutS: timeout.timeoutS, passed: checks.every((c) => c.ok), checks }
+  const report = { tier: 'beta', timeoutS: timeout.timeoutS, passed: Boolean(ok) && checks.every((c) => c.ok), checks }
   console.log('\n' + formatSummary(report))
   return report.passed ? 0 : 1
 }
@@ -858,6 +941,7 @@ function parseArgs(argv) {
     frozen: '',
     fingerprint: '',
     receipt: '',
+    nexusResult: '',
     switchLevels: '3',
     positional: [],
   }
@@ -870,6 +954,7 @@ function parseArgs(argv) {
     else if (a === '--frozen') opts.frozen = argv[++i] ?? ''
     else if (a === '--fingerprint') opts.fingerprint = argv[++i] ?? ''
     else if (a === '--receipt') opts.receipt = argv[++i] ?? ''
+    else if (a === '--nexus-result') opts.nexusResult = argv[++i] ?? ''
     else if (a === '--switch-levels') opts.switchLevels = argv[++i] ?? '3'
     else if (a === '--extra') opts.extra.push(argv[++i] ?? '')
     else if (a === '--only') opts.only.push(...(argv[++i] ?? '').split(',').map((s) => s.trim()).filter(Boolean))

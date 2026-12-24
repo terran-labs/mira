@@ -31,6 +31,16 @@ A commit must be on Nexus before a job names it: `~/mira-runner/nexus-fetch.sh <
 A job's result is `~/mira-queue/results/<id>.txt`, and `<id>.tgz` holds everything it kept.
 Queue your own job and let `wait <id>` tell you when it ends. Nobody names a slot for you.
 
+## A suite's result, for a release
+
+Every `add suite <commit>` ends by writing `~/mira-queue/suites/suite-<commit>.json` (`nexus-result.py`):
+the commit and its tree, PASS or FAIL, and the summary lines of the typecheck, the unit suite and the
+tool tests. A beta release on the Mac does not run its unit suite there (#1050, the owner, 24 December
+2026: "This box needs to be responsive at all times."). Its operator pulls this file back and
+`tools/release.sh --beta` accepts it only for the exact commit it is about to freeze, counting the
+results again from the lines in the file (`ops/RELEASE.md`). An older result for the same commit is kept
+beside the new one with its time in the name.
+
 ## The word beside a waiting job
 
 `list` prints one word for where a job stands. None of them is a hold: every job runs when its turn comes.

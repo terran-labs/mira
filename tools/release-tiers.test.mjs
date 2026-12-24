@@ -25,6 +25,8 @@ import {
   parseVitest,
   resolveTierTimeout,
   validateProductionReceipt,
+  checkNexusSuite,
+  nexusSuiteHowTo,
 } from './release-tiers.mjs'
 
 test('failureExcerpt keeps every Vitest failure name and the output tail', () => {
@@ -261,8 +263,9 @@ test('release.sh wires beta tier before Freeze, beta live summary before BETA OK
   assert.ok(at('run_tier production') > at('need_secrets wrangler.toml syn3h')) // rename-keep
   assert.ok(at('run_tier production') < at('# --- Deploy'))
   assert.ok(at('# --- Deploy') < at('\n  DEPLOYED=1\n'))
-  // The unit suite gets the machine to itself, and the function it calls is defined by then.
-  assert.match(release, /\nif \[ -n "\$BETA" \] && \[ -z "\$RESUME" \]; then\n(?: {2}#.*\n)* {2}machine quiet\n/)
+  // The unit suite runs on Nexus (#1050). The machine goes quiet only when something does run here, and
+  // the function it calls is defined by then.
+  assert.match(release, /\nif \[ -n "\$BETA" \] && \[ -z "\$RESUME" \]; then\n(?: {2}#.*\n)* {2}if \[ -n "\$\{MIRA_BETA_EXTRA_CHECKS:-\}\$\{MIRA_BETA_SUITE_ON_MAC:-\}" \]; then machine quiet; else machine running; fi\n/)
   assert.ok(at('machine() {') > 0 && at('machine() {') < at('run_tier beta'))
   // Production is checked in a browser too, so the machine goes quiet before its deploy (#832).
   assert.match(release, /\n {2}machine quiet\n {2}echo "Deploying from the frozen copy/)
@@ -331,3 +334,76 @@ test('serveStable serves a snapshot even when snapshot node_modules is a danglin
   }
 })
 
+
+// The bug these catch (#1050): a beta freezes a commit whose unit suite did not pass, because the suite
+// now runs on Nexus and the release only reads its result. A result for another commit, a failed one, or
+// one that says PASS without the counts must never be accepted.
+const nexusResult = (over = {}) => ({
+  kind: 'nexus-suite', version: 1, commit: 'a'.repeat(40), tree: 'b'.repeat(40), verdict: 'PASS',
+  checks: {
+    typecheck: { exit: 0, output: '> mira@0.0.1 typecheck\n> tsc --noEmit\n' },
+    'unit-suite': { exit: 0, output: ' Test Files  812 passed (812)\n      Tests  9120 passed | 4 skipped (9124)\n   Duration  402.11s\n' },
+    'tool-tests': { exit: 0, output: 'ℹ tests 437\nℹ pass 437\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nRan 31 tests in 13.9s\n\nOK\nRan 2 tests in 0.001s\n\nOK (skipped=1)\n' },
+  },
+  finished: '2026-12-24T10:20:00-0800', wallS: 500, load: 30, cores: 32, queueJob: '1224-101500-suite-aaaaaaaaa',
+  ...over,
+})
+const HEAD = { commit: 'a'.repeat(40), tree: 'b'.repeat(40) }
+
+test('checkNexusSuite accepts a pass for the exact commit and counts it from the result lines', () => {
+  const r = checkNexusSuite(nexusResult(), HEAD)
+  assert.equal(r.passed, true, r.problems.join('; '))
+  assert.deepEqual(r.checks.map((c) => [c.name, c.ok]), [['typecheck', true], ['unit-suite', true], ['tool-tests', true]])
+  assert.equal(r.checks[1].counted, 'files 812/812, tests 9120/9124, 4 skipped')
+  assert.equal(r.checks[2].counted, 'node 437/437, python 2/2')
+})
+
+test('checkNexusSuite refuses a result for another commit or another tree', () => {
+  assert.equal(checkNexusSuite(nexusResult(), { ...HEAD, commit: 'c'.repeat(40) }).passed, false)
+  assert.equal(checkNexusSuite(nexusResult(), { ...HEAD, tree: 'd'.repeat(40) }).passed, false)
+  assert.match(checkNexusSuite(nexusResult(), { ...HEAD, commit: 'c'.repeat(40) }).problems[0], /it is for commit aaaaaaaaaaaa, not cccccccccccc/)
+})
+
+test('checkNexusSuite refuses a failed suite, a missing check and a PASS without its counts', () => {
+  const failed = nexusResult({ verdict: 'FAIL' })
+  failed.checks['unit-suite'] = { exit: 1, output: ' Test Files  1 failed | 811 passed (812)\n      Tests  2 failed | 9118 passed | 4 skipped (9124)\n' }
+  const f = checkNexusSuite(failed, HEAD)
+  assert.equal(f.passed, false)
+  assert.match(f.problems.join('; '), /its verdict is FAIL/)
+  assert.match(f.problems.join('; '), /unit-suite: .*2 failed tests/)
+
+  const bare = nexusResult()
+  bare.checks['unit-suite'] = { exit: 0, output: '' }
+  assert.match(checkNexusSuite(bare, HEAD).problems.join('; '), /unit-suite: Vitest summary missing/)
+
+  const short = nexusResult()
+  delete short.checks['tool-tests']
+  assert.match(checkNexusSuite(short, HEAD).problems.join('; '), /tool-tests: the result has no such check/)
+
+  assert.equal(checkNexusSuite(null, HEAD).passed, false)
+  assert.equal(checkNexusSuite({ kind: 'something-else' }, HEAD).passed, false)
+})
+
+test('a beta with no Nexus result fails closed and prints the lines to get one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mira-nexus-result-'))
+  try {
+    const run = (env, ...args) => spawnSync(process.execPath, [new URL('./release-tiers.mjs', import.meta.url).pathname, 'beta', ...args], {
+      encoding: 'utf8', env: { ...process.env, MIRA_BETA_SUITE_ON_MAC: '', MIRA_NEXUS_SUITE_RESULT: '', ...env },
+    })
+    const none = run({}, '--nexus-result', join(dir, 'absent.json'))
+    assert.equal(none.status, 1)
+    assert.match(none.stderr, /NO NEXUS SUITE RESULT/)
+    assert.match(none.stderr, /nexus-queue\.py add suite [0-9a-f]{40}/)
+    assert.doesNotMatch(none.stdout, /-- typecheck: npm run typecheck/) // nothing was run here
+
+    const wrong = join(dir, 'wrong.json')
+    writeFileSync(wrong, JSON.stringify(nexusResult()))
+    const other = run({}, '--nexus-result', wrong)
+    assert.equal(other.status, 1)
+    assert.match(other.stderr, /is not a pass for [0-9a-f]{40}/)
+    assert.match(other.stdout, /TIER SUMMARY \(beta\): FAIL/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+  assert.match(nexusSuiteHowTo('f'.repeat(40), '/x/suite.json'), /add suite f{40}/)
+})

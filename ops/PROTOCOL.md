@@ -66,17 +66,22 @@ Operating rules:
 
 ## 4. Machine sizing and shared heavy queue (`tools/heavy.sh`)
 
-The release Mac has 12 cores (8 performance, 4 efficiency) and 3 heavy slots. Oversubscription destroys frame-cost measurements, film capture FPS, and test timeouts.
+The release Mac has 12 cores (8 performance, 4 efficiency). It is also the Host: it runs the Vorteo server the owner talks to. **It stays responsive at all times** (`#1050`). The owner, 24 December 2026: "Can't you run the beta releases Unit Suite on the Nexus? Why are you allowing these things to overload this box here? This box needs to be responsive at all times." That morning its one-minute load sat between 36 and 59 for most of an hour, his answers took 10 to 30 seconds to register, and the preview broker timed out on a build that was ready.
 
-- **Check load before dispatching.** Run `uptime` and `/Users/vtn/dev/Syn3h/tools/heavy.sh status` before adding heavy workers. When 1-minute load exceeds 12, add no worker that will run suites, builds, or browsers until it drops.
-- **At most 3 heavy-job builders at once** (matching the 3 heavy slots). Assign additional workers non-heavy tasks (code reading, diagnosis, issue editing, diff/frame review) and state the class in the assignment.
+- **Suites, builds and browser captures run on Nexus, never on the Mac.** Queue them with `nexus-queue.py add` (table below). `tools/heavy.sh` on the Mac refuses a full unit suite, a build and a script that opens a browser, and prints the exact `add` line to use.
+- **The Mac keeps only what cannot run elsewhere, one at a time:** a release's deploy, public address checks and rollback; serving a build to the Pixel; a production shader probe that needs its GPU; a preview server the owner asked for. Such a job names itself: `MIRA_HEAVY_NEEDS_MAC=pixel|shader-probe|owner-preview`. Ask the coordinator first.
+- **One heavy slot and one fast slot.** The fast slot takes a typecheck or unit tests that name their files. There were three and two until 24 December 2026.
+- **A release does not run its unit suite on the Mac.** Its typecheck, unit suite and tool tests run on Nexus on the exact commit, and the release reads the result back (`ops/RELEASE.md`, "Checks by stage").
+- **Keep your own shell light here too:** no polling loops, no repeated `git fetch` or status reads. Let a Nexus job's exit wake you.
+
+- **Check load before dispatching.** Run `uptime` once before waking a worker. When the Mac's 1-minute load exceeds 12, wake nobody: each live thread costs the Host processor time even when its jobs are on Nexus.
 - **One full suite at a time across the lane.** Builders run typecheck and affected tests while iterating, and the full suite once on the handoff tip.
 - **Owner deadlines and quiet measurements come first.** Hold other heavy jobs when the owner is waiting on a release or film cut, letting nearly finished jobs complete before clearing. Take frame-cost measurements only when load is below 12; otherwise report them as unmeasured. Give quiet-machine estimates and note queue contention explicitly.
-- **Always invoke the trunk path `/Users/vtn/dev/Syn3h/tools/heavy.sh`** (never a worktree copy) so timeouts, cleanup, and priority lanes stay consistent:
+- **For what does run on the Mac, always invoke the trunk path `/Users/vtn/dev/Syn3h/tools/heavy.sh`** (never a worktree copy) so the refusal, timeouts, cleanup, and priority lanes stay consistent:
   - Start any local server, run the check, and stop the server inside one job with time limits on every wait.
   - `MIRA_HEAVY_PRIORITY=1` is reserved for release-path jobs and owner-requested weekly video renders (either from the coordinator or weekly video thread, per request only, never default; release jobs still outrank film renders).
   - Default timeout is 30 minutes. Long production-tier suites or 30-cell performance matrices must raise `MIRA_HEAVY_TIMEOUT_S` (for example `3600` or `7200`).
-  - A Vitest run that names no test files, and `npm test`, take a heavy slot. Name the files to use a fast one.
+  - A Vitest run that names no test files, and `npm test`, are the full suite: refused here, queued on Nexus with `add suite <commit>`. Name the files to use the fast slot.
   - From a release's deploy to the end of its live checks no other heavy job starts. Typechecks and named unit tests keep going.
   - Report counts from actual result lines, never totals.
 
@@ -86,7 +91,7 @@ Set down on 24 December 2026 from one night's lessons, at the owner's direction:
 
 | Machine | Cores | How work gets on it | What it is for |
 |---|---|---|---|
-| Release Mac | 12 | Trunk `tools/heavy.sh`: three heavy slots, two fast slots, and the release hold | Releases, and whatever must run beside the repository checkout |
+| Release Mac | 12 | Trunk `tools/heavy.sh`: one heavy slot, one fast slot, and the release hold | The Host. A release's deploy and public checks, the Pixel, the owner's previews, a production shader probe. Nothing else |
 | Nexus | 32 | `python3 ~/mira-runner/nexus-queue.py` (commands below) | Suites, typechecks, named tests, captures, films and frame cost runs |
 | M5 | 18 | No queue. Start one job directly, after reading its load | Overflow for suites, typechecks and builds, and the single managed preview |
 

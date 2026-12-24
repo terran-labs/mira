@@ -11,8 +11,13 @@ import uuid
 
 root = Path(os.environ.get('MIRA_HEAVY_ROOT', '/tmp/syn3h-heavy-v2'))
 root.mkdir(parents=True, exist_ok=True)
-slots = int(os.environ.get('MIRA_HEAVY_SLOTS', '3'))
-fast_slots = int(os.environ.get('MIRA_HEAVY_FAST_SLOTS', '2'))
+# One heavy slot and one fast slot (#1050). This machine is also the Host the owner talks to: on
+# 24 December 2026 three heavy and two fast slots, a release's own suite and thirty live threads held
+# its load between 36 and 59 on 12 cores, and his answers took 10 to 30 seconds to register. His words:
+# "This box needs to be responsive at all times." Suites, builds and captures go to Nexus (see
+# nexus_line below); what is left here runs one at a time.
+slots = int(os.environ.get('MIRA_HEAVY_SLOTS', '1'))
+fast_slots = int(os.environ.get('MIRA_HEAVY_FAST_SLOTS', '1'))
 hold = root / 'hold'
 HOLD_MAX_AGE = 3 * 3600
 log = root / 'heavy.log'
@@ -383,6 +388,95 @@ def classify_lane(argv):
     return 'heavy'
 
 
+# Work that does need this machine names itself in MIRA_HEAVY_NEEDS_MAC and is not refused below.
+NEEDS_MAC = {
+    'pixel': "serving a build to the USB-connected Pixel",
+    'shader-probe': "a production shader probe that needs this machine's GPU",
+    'owner-preview': "a preview server the owner asked for",
+}
+BROWSER_WORDS = ('playwright', 'puppeteer')
+
+
+def _script_opens_a_browser(args):
+    """True when the first script file among the arguments drives a browser: it imports Playwright or
+    Puppeteer. Read from the file itself, so a new capture tool is caught without a list to keep."""
+    for tok in args:
+        if tok.startswith('-') or not tok.endswith(('.mjs', '.js', '.cjs', '.ts', '.mts')):
+            continue
+        try:
+            text = Path(tok).read_text(errors='replace')[:400_000]
+        except OSError:
+            return False
+        return any(word in text for word in BROWSER_WORDS)
+    return False
+
+
+def nexus_kind(argv):
+    """'suite', 'build' or 'capture' for a job that must run on Nexus, else None. A full Vitest suite
+    (whatever names the heavy lane gives it), a Vite build, or a script that opens a browser."""
+    args = unwrap_env(argv)
+    if not args:
+        return None
+    cmd, rest = os.path.basename(args[0]), args[1:]
+    if cmd in ('npx', 'pnpx'):
+        i = _next_arg(rest, 0, ('-p', '--package', '--prefix', '-C', '--cache'), stop_flags=('-c', '--call'))
+        if i < 0:
+            return None
+        cmd, rest = os.path.basename(rest[i]), rest[i + 1:]
+    if cmd == 'vitest':
+        return 'suite' if vitest_lane(rest) == 'heavy' and rest[:1] != ['bench'] else None
+    if cmd == 'vite':
+        return 'build' if rest[:1] == ['build'] else None
+    if cmd == 'playwright':
+        return 'capture'
+    if cmd == 'npm':
+        i = _next_arg(rest, 0, ('--prefix', '-C', '--cache', '--workspace', '-w'))
+        if i < 0:
+            return None
+        if rest[i] in ('test', 't', 'tst'):
+            return 'suite'
+        if rest[i] in ('run', 'run-script'):
+            j = _next_arg(rest, i + 1, ('--prefix', '-C'))
+            return 'build' if j >= 0 and rest[j] == 'build' else None
+        return None
+    if cmd in ('node', 'tsx'):
+        return 'capture' if _script_opens_a_browser(rest) else None
+    return None
+
+
+def nexus_line(kind, argv):
+    """The exact line that queues this job on Nexus instead."""
+    import shlex
+    head = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip() or '<commit>'
+    queue = 'python3 ~/mira-runner/nexus-queue.py add'
+    if kind == 'suite':
+        return f'{queue} suite {head}'
+    if kind == 'build':
+        return f"{queue} run {head} build-{head[:9]} -- '~/mira-runner/nexus-build.sh {head}'"
+    return f'{queue} capture {head} <name> -- {shlex.quote(shlex.join(unwrap_env(argv)))}'
+
+
+def refuse_what_nexus_runs(argv):
+    """Exit 2 with the Nexus line for a suite, a build or a browser capture, unless the caller is a release
+    (its deploy checks need this machine) or names why the job needs this machine."""
+    kind = nexus_kind(argv)
+    if kind is None or os.environ.get('MIRA_HEAVY_RELEASE'):
+        return
+    why = os.environ.get('MIRA_HEAVY_NEEDS_MAC', '').strip()
+    if why in NEEDS_MAC:
+        with log.open('a') as out:
+            out.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} pid {os.getpid()} runs a {kind} here, MIRA_HEAVY_NEEDS_MAC={why}: {' '.join(argv)[:200]}\n")
+        return
+    what = {'suite': 'a full unit suite', 'build': 'a build', 'capture': 'a browser capture'}[kind]
+    names = ', '.join(f'{name} ({text})' for name, text in NEEDS_MAC.items())
+    print(f"heavy: refused: {what} does not run on this machine. It is the Host the owner talks to and must stay "
+             f"responsive (#1050).\nQueue it on Nexus, after shipping the commit there (tools/nexus/nexus-ship.sh):\n  {nexus_line(kind, argv)}\n"
+             f"  python3 ~/mira-runner/nexus-queue.py wait <the id it prints>\n"
+             f"If it truly needs this machine, say which of these it is with MIRA_HEAVY_NEEDS_MAC=<name>: {names}."
+             + (f"\n(MIRA_HEAVY_NEEDS_MAC={why!r} is not one of them.)" if why else ''), file=sys.stderr)
+    sys.exit(2)
+
+
 def select_lane(argv):
     lane_env = os.environ.get('MIRA_HEAVY_LANE', '').strip().lower()
     if lane_env:
@@ -571,6 +665,7 @@ if len(sys.argv) == 4 and sys.argv[1] == 'hold' and sys.argv[2] in ('gate', 'run
     take_hold(sys.argv[2], int(sys.argv[3]))
     sys.exit(0)
 
+refuse_what_nexus_runs(sys.argv[1:])
 lane = select_lane(sys.argv[1:])
 if lane == 'fast':
     lane_prefix = 'fast'

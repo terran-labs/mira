@@ -2,6 +2,12 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 24 December (about 9:55 AM PST): the Mac stays responsive; suites, builds and captures run on Nexus (`#1050`)
+
+**Decided** by the owner, after his answers to question cards took 10 to 30 seconds to register and a preview he had asked for could not start: "Can't you run the beta releases Unit Suite on the Nexus? Why are you allowing these things to overload this box here? This box needs to be responsive at all times." And: "Now that the Nexus is available, you should revisit your logic about what you run where. It's been taking me more than 10, sometimes even 30 seconds, for every single question I answer to register here. This is unacceptable. You need to keep yourself responsive at all times."
+**Why.** The release Mac is also the Host that runs the Vorteo server. That morning its one-minute load sat between 36 and 59 on 12 cores for most of an hour: lane jobs in three heavy and two fast slots, a beta release running its own unit suite with six workers, and about 30 live threads.
+**What it changes.** Nothing heavy runs on the Mac: no suite, build, browser capture, film or batch, through `tools/heavy.sh` or beside it. They go to Nexus with `nexus-queue.py add`. `tools/heavy.sh` has one heavy slot and one fast slot and refuses a full suite, a build and a browser capture with the line that queues it on Nexus; work that needs the Mac (the Pixel, a production shader probe, the owner's preview) names itself with `MIRA_HEAVY_NEEDS_MAC`. `tools/release.sh --beta` no longer runs the unit suite: it reads the result Nexus wrote for the exact commit and stops without one (`ops/RELEASE.md`). Replaces "at most three heavy builders on the Mac" in `ops/PROTOCOL.md` section 4.
+
 ## Thursday 24 December (about 4:25 AM PST): helpers default to Claude, Astra for 3D modeling
 
 **Decided** by the owner, lifting a one-night rule that kept helpers on the connected Claude accounts only: "Rule is over. You've made excellent progress tonight. Allow any thread to delegate to Astra if it is doing 3D modeling or any other tasks that Astra is really good at. In my experience, Pico seems to be better than Astra at everything other than 3D modeling specifically."
