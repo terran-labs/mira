@@ -188,7 +188,8 @@ describe('the Jet under the float rule (beta, issue 632) is moved by nothing but
 })
 
 describe('nets that may move a player are for broken states only', () => {
-  it('a same-world rebuild re-seats the player where it is, on the ground or the liquid, whichever is higher', () => {
+  // What a same-world rebuild does to the player is held by rebuild-keeps-pose-945.test.ts.
+  it('a standing place is at the same x and z, on the ground or the liquid, whichever is higher', () => {
     const terrain = { heightAt: () => 4, liquidHeightAt: () => 9 }
     const p = reseatPosition({ x: 120, z: -40 }, terrain)
     expect([p.x, p.z]).toEqual([120, -40])

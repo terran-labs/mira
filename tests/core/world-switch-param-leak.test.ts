@@ -180,17 +180,22 @@ describe('ResumeSession.resetForWorldSwitch', () => {
 })
 
 describe('worldEntry rebuild vs different-world invariants', () => {
-  it('starts a different world at the spawn pad with fresh vehicle state, and re-seats in place on same-world rebuild', () => {
+  it('starts a different world at the spawn pad with fresh vehicle state, and leaves the vehicle alone on same-world rebuild', () => {
     applyPlanet('alpine', 100, { nameSeed: 10, source: 'preset', resetWorld: true })
     const entered = createWorldEntry()
     expect(entered()).toBe(false)
 
-    // Same-world rebuild keeps current XZ and re-seats above liquid/ground.
+    // Same-world rebuild: the vehicle is clear of the ground (under water here), so nothing
+    // moves it, not even up to the liquid's surface (#945).
     const teleport = vi.fn()
+    const liftBy = vi.fn()
     const vehicle = {
-      body: { translation: () => ({ x: 45, y: 12, z: -30 }), rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }) },
+      body: { translation: () => ({ x: 45, y: 12, z: -30 }), rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }), wakeUp: vi.fn() },
       restHeight: () => 1.0,
+      bottomOffset: 0.9,
+      zorb: { active: false },
       teleport,
+      liftBy,
       resetForWorld: vi.fn(),
     }
     const terrain = {
@@ -199,8 +204,8 @@ describe('worldEntry rebuild vs different-world invariants', () => {
       spawnPoint: () => ({ position: new Vector3(0, 20, 0), heading: 0.5 }),
     }
     seatAfterRebuild(vehicle as never, terrain as never, false, 0)
-    expect(teleport).toHaveBeenCalledTimes(1)
-    expect(teleport.mock.calls[0][0].toArray()).toEqual([45, 15, -30])
+    expect(teleport).not.toHaveBeenCalled()
+    expect(liftBy).not.toHaveBeenCalled()
 
     // Entering a different planet flags entered=true, resets vehicle, and seats on spawn pad.
     applyPlanet('volcanic', 200, { nameSeed: 20, source: 'preset', resetWorld: true })
@@ -210,7 +215,7 @@ describe('worldEntry rebuild vs different-world invariants', () => {
     expect(releaseAll).toHaveBeenCalledWith(true)
     expect(vehicle.resetForWorld).toHaveBeenCalledTimes(1)
     seatAfterRebuild(vehicle as never, terrain as never, true, 0)
-    expect(teleport).toHaveBeenCalledTimes(2)
-    expect(teleport.mock.calls[1][0].toArray()).toEqual([0, 15, 0])
+    expect(teleport).toHaveBeenCalledTimes(1)
+    expect(teleport.mock.calls[0][0].toArray()).toEqual([0, 15, 0])
   })
 })

@@ -6,9 +6,9 @@
  *
  * The terrain rebuilds for both. Entering a world (a planet picked in the galaxy, or the room
  * moving everyone to another planet) gives the player a fresh vehicle. A rebuild of the same
- * world (a host dragging sea level or planet size, a seed nudged, a quality change, the
- * terrain worker finishing) only re-seats the vehicle on the new ground, keeping its modes:
- * the player has not gone anywhere.
+ * world (anyone in the room dragging planet size or another terrain setting, a seed nudged)
+ * leaves the vehicle as it is, raised only where the new ground would bury it: the player has
+ * not gone anywhere. A graphics quality change never rebuilds the terrain.
  *
  * A world is its planet (the look recipe) and its name. The name comes from `world.nameSeed`,
  * which every newly rolled or galaxy world carries; a world with name seed 0 is named by its
@@ -58,11 +58,10 @@ export function freshVehicle(
 }
 
 /**
- * Where a vehicle goes when the same world is rebuilt under it (a slider, a quality change,
- * the terrain worker finishing): straight up or down at the same x and z, onto the ground or
- * the liquid's surface, whichever is higher, at the spawn clearance, keeping its heading. Never
- * to a spawn pad: the player has not gone anywhere (the owner's rule of 18 November 2026,
- * see AGENTS.md). A sea-level glide is not a rebuild and moves nobody.
+ * A standing place at (x, z): on the ground or the liquid's surface, whichever is higher, at
+ * the given clearance. For arriving in a different world (`seatAfterRebuild`) and for placing
+ * things on a world. A same-world rebuild does not use it for the player any more (#945): it
+ * leaves the vehicle where it is, see `reseatLift`.
  */
 export function reseatPosition(at: { x: number; y?: number; z: number }, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow'>, clearance = SPAWN_CLEARANCE): THREE.Vector3 {
   const x = Number.isFinite(at.x) ? at.x : 0
@@ -88,9 +87,41 @@ export function headingOf(r: { x: number; y: number; z: number; w: number }): nu
   return Number.isFinite(heading) ? heading : 0
 }
 
+/** How far under its resting height a vehicle's origin may sit before a rebuild lifts it, in metres: a suspension's squat. */
+const RESEAT_SQUAT = 0.15
+/** The least share of its resting height a vehicle lying on its side or roof needs under its origin. */
+const RESEAT_TILTED_SHARE = 0.35
+
 /**
- * Put the player's vehicle on a rebuilt terrain: a different world starts at the designated
- * materialization pad, the same world re-seats it in place (`reseatPosition`).
+ * How far a same-world rebuild must raise a vehicle so the new ground does not bury it, in
+ * metres; 0 when it is clear of the ground, which is every vehicle in flight, on a deck or
+ * bridge, floating, sunk on a bed, or standing on ground that did not rise (#945). The ground
+ * is the one beneath the vehicle's own height, so in a cavern it is the floor and not the hill
+ * above. Liquid never counts: a vehicle the new world leaves under water floats up by physics.
+ */
+export function reseatLift(
+  at: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number; w: number },
+  terrain: Pick<Terrain, 'heightAt' | 'supportBelow'>, restHeight: number,
+): number {
+  if (!Number.isFinite(at.x + at.y + at.z) || !Number.isFinite(restHeight)) return 0
+  const ground = terrain.supportBelow ? terrain.supportBelow(at.x, at.y, at.z) : terrain.heightAt(at.x, at.z)
+  if (!Number.isFinite(ground)) return 0
+  // Upright it needs its whole resting height; on its side or roof, less (its up axis's height).
+  const upY = 1 - 2 * (rotation.x * rotation.x + rotation.z * rotation.z)
+  const share = Number.isFinite(upY) ? Math.min(1, Math.max(RESEAT_TILTED_SHARE, upY)) : 1
+  const stand = ground + Math.max(0, restHeight) * share
+  return at.y < stand - RESEAT_SQUAT ? stand - at.y : 0
+}
+
+/**
+ * The player's vehicle after a terrain rebuild. A different world starts at the designated
+ * materialization pad, level and at rest. The same world rebuilt (a terrain slider or seed,
+ * the player's own or another player's in the room, a preset, the room's world on a
+ * reconnect) leaves the vehicle exactly as it is: pose, velocity and modes. Only a vehicle
+ * the new ground would bury is raised, straight up, just far enough to stand on it
+ * (`reseatLift`), still keeping its rotation and velocity. Anything else is the game moving a
+ * player who has not gone anywhere (the owner's rule of 18 November 2026, AGENTS.md; #945: a
+ * jet at 200 m was parked on the ground by another player's slider).
  */
 export function seatAfterRebuild(vehicle: Vehicle, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow' | 'spawnPoint' | 'materializationPoint'>, entered: boolean, slot: number): void {
   if (entered) {
@@ -98,6 +129,7 @@ export function seatAfterRebuild(vehicle: Vehicle, terrain: Pick<Terrain, 'heigh
     vehicle.teleport(reseatPosition(s.position, terrain, vehicle.restHeight()), s.heading)
     return
   }
+  // Still the old re-seat in this commit, so the new tests show the fault (#945); the next commit fixes it.
   const t = vehicle.body.translation()
   vehicle.teleport(reseatPosition(t, terrain, vehicle.restHeight()), headingOf(vehicle.body.rotation()))
 }
