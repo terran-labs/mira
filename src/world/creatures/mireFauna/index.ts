@@ -50,7 +50,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
   const skin = frogSkin(mobile)
   const frogBatch = new FaunaBatch()
   const frogCoat = { ...coat, batch:frogBatch, palette:skin }
-  const frogs = plan.frogs.flatMap(plant => [0,1,2].map(i => frog(frogCoat,plant,i)))
+  const frogs = plan.frogs.flatMap(plant => [0,1,2].map(i => frogBatch.alike(frog,() => frog(frogCoat,plant,i))))
   const animals = [...family,...birds,...frogs]
   const roots = animals.map(a => a.root)
   top.add(...roots)
