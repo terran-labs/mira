@@ -50,8 +50,12 @@ export interface CavernSample {
   high?: number
   long?: number
 }
-/** The share of the generic cave reverb kept, and the level of the shape echoes, while the experiment is on. */
-const SHAPE_GENERIC = 0.65, SHAPE_LEVEL = 0.7
+/**
+ * The share of the generic cave reverb kept, and the level of the shape echoes, while the
+ * experiment is on. First built at 0.65 and 0.7: by ear (23 December 2026) a motor blip in a 60 m
+ * tunnel came back as an almost cartoonish falling echo, too literal for repeated driving.
+ */
+const SHAPE_GENERIC = 0.8, SHAPE_LEVEL = 0.48
 
 /** Hydrothermal vent audible envelope (m): 0 beyond VENT_FAR, peaks at 1 inside VENT_PEAK. */
 export const THERMAL_VENT_FAR = 65

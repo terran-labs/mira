@@ -97,7 +97,7 @@ export class CaveShapeEcho {
   /** `input` is the cave reverb's filtered send; `left` and `right` are its wet stereo pair. */
   constructor(private readonly context: BaseAudioContext, input: AudioNode, left: AudioNode, right: AudioNode) {
     const own = <T extends AudioNode>(node: T): T => { this.nodes.push(node); return node }
-    const bank = (flip: boolean): Bank => {
+    const bank = (): Bank => {
       const level = own(context.createGain()); level.gain.value = 0
       input.connect(level)
       const delays = [0, 1, 2].map(() => own(context.createDelay(SHAPE_DELAY_MAX + 0.05))) as [DelayNode, DelayNode, DelayNode]
@@ -107,19 +107,20 @@ export class CaveShapeEcho {
         level.connect(delays[i]).connect(damps[i])
         damps[i].connect(feedback[i]).connect(delays[i])
       }
-      // The walls are to either side: one bank leads left, the other right, so a crossfade keeps the image.
+      // The walls are to either side. Both banks lead on the same side, so coming back into the
+      // same tunnel sounds the same whichever bank is live (by ear, 23 December 2026: with the
+      // banks mirrored, the first and last tunnel of one drive leaned left by 1.6 and 3.7 dB).
       const side = own(context.createGain()); side.gain.value = 0.8
       const centre = own(context.createGain()); centre.gain.value = 0.55
-      damps[0].connect(side).connect(flip ? right : left)
+      damps[0].connect(side).connect(left)
       damps[1].connect(centre); damps[2].connect(centre)
       centre.connect(left); centre.connect(right)
-      // The far wall of the width path answers on the other side a half trip later: its own feedback
-      // already returns it; a quieter copy across keeps the flutter from sitting in one ear.
+      // A quieter copy of the same return on the other side keeps the flutter from sitting in one ear.
       const across = own(context.createGain()); across.gain.value = 0.35
-      damps[0].connect(across).connect(flip ? left : right)
+      damps[0].connect(across).connect(right)
       return { level, delays, damps, feedback, shape: { wide: 0, high: 0, long: 0 } }
     }
-    this.banks = [bank(false), bank(true)]
+    this.banks = [bank(), bank()]
   }
 
   get nodeCount(): number { return this.disposed ? 0 : this.nodes.length }
