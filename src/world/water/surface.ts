@@ -22,7 +22,7 @@
 import * as THREE from 'three/webgpu'
 import {
   abs, array, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, cameraWorldMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, floor, pow, inverseSqrt, Loop, mat3, max, min, mix, modelWorldMatrix,
-  Fn, If, normalize, positionGeometry, positionView, positionLocal, positionWorld, sin, smoothstep, step, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4, renderGroup, wgslFn,
+  Fn, If, normalize, positionGeometry, positionView, positionLocal, positionWorld, property, sin, smoothstep, step, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4, renderGroup, wgslFn,
 } from 'three/tsl'
 import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
 import { rippleField } from './ripples'
@@ -47,10 +47,10 @@ import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, seaUnderAtLensVar, useLensSeaVertex, waterlineProbe } from './drawnSurface'
-import { refractThrough, refractionOn, sceneCopyNodes, waterSceneCopy } from './refraction'
+import { REFRACT_DEPTH, refractThrough, refractionOn, sceneCopyNodes, waterSceneCopy } from './refraction'
 import { traceReflection, waterSsr } from './ssr'
 import { capillarySlope, waterCapillary } from './capillary'
-import { bedLight, waterCaustics } from './caustics'
+import { bedLight, riverCaustics, riverCausticScale, waterCaustics } from './caustics'
 import { directWaterDistance } from './directOptics'
 import { type Steps, finishSteps } from '../../core/steps'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
@@ -65,7 +65,7 @@ import { fogLayersOf } from '../weather/fog'
 import { airTo, applyAir } from '../weather/atmosphere'
 import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
-import { enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
+import { compact, enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
 import { resolvedQualityProfile } from '../../core/quality'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 import { aerationLight, riverFlow } from './riverFlow'
@@ -589,7 +589,7 @@ const callChopSlot = (along: N, across: N, k: N, cOff: N, sOff: N, phase: N, slo
   return chopSlotFn(along, across, k, cOff, sOff, phase, slope, keep, warp)
 })()
 
-const swellSlotF16 = wgslFn(`
+const swellSlotF16 = wgslFn(compact(`
 fn swellSlotF16(
   px : f32, pz : f32, u : vec4<f32>, wMeta : vec4<f32>, sw : vec2<f32>,
   shadeDistFade : f32, fpGone : f32, invFpSpan : f32,
@@ -624,7 +624,7 @@ fn swellSlotF16(
   }
   return vec4<f32>(f32(sxW), f32(szW), f32(csW), f32(dl));
 }
-`)
+`))
 
 const waterSunPathCoreF16 = wgslFn(`
 fn waterSunPathCoreF16(
@@ -1239,7 +1239,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     }
     // No steepening with distance: the old far-field boost (up to 2.6 times) printed the
     // swell's interference lattice to the horizon. The far sea reads by its sheen instead.
-    const calmSwell = select(churn.lessThan(-0.5), float(0.08), float(1))
+    // Nor does wind raise a swell on a running stream: its slopes banded the water with the hillside (#816).
+    const calmSwell = select(churn.lessThan(-0.5), float(0.08), mix(float(1), settle, waterModeU.y))
     sx = sx.mul(shoalHere).mul(calmSwell)
     sz = sz.mul(shoalHere).mul(calmSwell)
     crest = crest.mul(calmSwell)
@@ -1422,6 +1423,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     const out = vec4(0, 0, 0, windDetail.w).toVar()
     If(uIsRiver, () => {
       const rxR = float(0).toVar(), rzR = float(0).toVar()
+      const chopX = float(0).toVar(), chopZ = float(0).toVar(), keep = float(0).toVar()
       const active = float(1).sub(settle).mul(near)
       If(active.greaterThan(0.001), () => {
         // A spatially varying speed multiplied by clock time shears the UVs without limit.
@@ -1429,13 +1431,23 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
         const q = vec3(riverUv.x.mul(0.6), along.mul(0.35), drift).toVar()
         rxR.assign(waterNoise3DFn(q))
         rzR.assign(waterNoise3DFn(q.add(vec3(17.3, 5.1, 0))))
+        // Broad swells alone mirror the bank and the sky as smooth blots, like oil. A stream over
+        // stones is mostly short chop, so the broad swell stays low and carries it.
+        keep.assign(resolved(0.55))
+        If(keep.greaterThan(0.01), () => {
+          const chop = vec3(riverUv.x.mul(2.7), riverUv.y.sub(time.mul(2.2)).mul(1.9), drift.mul(2.6).add(4)).toVar()
+          chopX.assign(waterNoise3DFn(chop).mul(keep))
+          chopZ.assign(waterNoise3DFn(chop.add(vec3(31.7, 11.9, 0))).mul(keep))
+        })
       })
       const rippleGain = float(0.18).add(steep.min(1.2).mul(0.38)).mul(float(1).sub(settle)).toVar()
       const sMag = rippleGain.mul(near).toVar()
-      const wKeep = resolved(2.5).toVar()
-      out.x.assign(rxR.mul(sMag).mul(wKeep))
-      out.y.assign(rzR.mul(sMag).mul(wKeep))
-      out.z.assign(sMag.mul(sMag).mul(0.5).mul(float(1).sub(wKeep.mul(wKeep))))
+      // Far off, where the chop is too fine to draw, it blurs the mirror instead, and the swell
+      // left over calms: alone it would flip whole patches between sky and hillside.
+      const wKeep = resolved(2.5).mul(keep.mul(0.55).add(0.45)).toVar()
+      out.x.assign(rxR.mul(0.5).mul(wKeep).add(chopX.mul(0.8)).mul(sMag))
+      out.y.assign(rzR.mul(0.5).mul(wKeep).add(chopZ.mul(0.8)).mul(sMag))
+      out.z.assign(sMag.mul(sMag).mul(0.5).mul(float(2).sub(wKeep.mul(wKeep)).sub(keep.mul(keep))))
       out.w.assign(mix(rxR, windDetail.w, settle))
     })
     return out
@@ -1458,7 +1470,13 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   sx = sx.toVar()
   sz = sz.toVar()
   const slopeSq = sx.mul(sx).add(sz.mul(sz)).toVar()
-  const upNormal = vec3(sx.negate(), 1, sz.negate()).mul(inverseSqrt(slopeSq.add(1))).toVar()
+  const toEye = toCam.mul(invDist)
+  const current = waterModeU.y.mul(float(1).sub(settle)).mul(smoothstep(0.08, 0.58, steep)).toVar()
+  // A fall leans, but its ripples take the water as level: seen from below it would face away, a
+  // whole mirror that every ripple flips on or off. Turn it to the eye by as much as it is steep.
+  // Alpine water keeps its level normal: its own Fresnel already hides a facet tilted past the eye.
+  const facing = vec3(sx.negate(), 1, sz.negate()).mul(inverseSqrt(slopeSq.add(1)))
+  const upNormal = (canopyBed ? facing : mix(facing, toEye, waterModeU.y.mul(settle.oneMinus()).mul(steep.min(0.6)).mul(faceDirection.max(0)))).toVar()
 
   // Colour from above: shallows to deep by depth, lifted a little on the crests.
   const crestN = crest.mul(invAmpTotal).add(crestFar).mul(shoalHere).add(surfFrag.z.mul(1.15)).toVar()
@@ -1469,7 +1487,6 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   const clearLook = alpineAscentLake ? clearLakeOptics : null
   const calm = canopyBed ? calmLakeOptics : null
   const lakeGust = calm ? calm.gustAt(p.xz).toVar() : float(0)
-  const toEye = toCam.mul(invDist)
   // Fine ripple streaks (#762): the reference's reflections break into thin horizontal streaks at
   // glancing angles. Crests about 1.5 m apart across the wind, their phase bent by one slow noise so
   // they never read as rulings; foreshortening at a low sight line stretches them along the view
@@ -1502,8 +1519,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   // Sea (x 1): less as its wind rises; river (y 1): 0.6; still water: whole. A calm lake builds its own.
   const calmness = calm ? float(1)
     : mix(mix(float(1), float(0.6), waterModeU.y), float(1).sub(smoothstep(0.35, 0.85, seaWindStrength)).max(0.2), waterModeU.x)
+  // Running water keeps only a trace: whole, their long even crests ruled the stream in stripes of sky and bank (#816).
   const capillary = select(faceDirection.greaterThan(0),
-    capillarySlope(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaNoiseTime, footprint, calmness, capillaryGain.mul(detailShare)),
+    capillarySlope(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaNoiseTime, footprint, calmness, capillaryGain.mul(mix(float(1), max(settle, 0.12), waterModeU.y))),
     vec2(0)).toVar()
   const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, reflectionRipples.add(capillary)) : upNormal
   const skySlope = (lakeRipples ? upNormal.xz.sub(reflectionRipples.mul(upNormal.y)) : upNormal.xz).sub(capillary.mul(upNormal.y))
@@ -1567,7 +1585,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   const shoreFoamState = Fn(() => {
     const outClear = float(1).toVar()
     const outFoam = float(0).toVar()
-    const outRiverFade = float(1).toVar()
+    const outRiverFade = float(1).toVar(), outMargin = float(1).toVar()
     const isSea = uIsSea
     const isSeaF = waterModeU.x
     const isRiverF = waterModeU.y
@@ -1634,9 +1652,10 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       outFoam.assign(mix(sFoam, sFoam.mul(settle), isRiverF))
     })
     If(uIsRiver, () => {
-      const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverSlope.w, settle, whole).toVar()
+      const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverSlope.w, settle, whole, calm ? 0.4 : 1.4).toVar()
       outFoam.assign(max(outFoam, flow.x))
       outRiverFade.assign(flow.y.mul(thin))
+      outMargin.assign(flow.z.mul(thin))
     })
     // On Sierra V4, the combined amount is a coverage fraction for the optical terms.
     // Keep full breaking whitewater on flowing rivers (settle = 0) and ease to the calm
@@ -1645,16 +1664,17 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       const foamKeep = select(uIsRiver, mix(float(1), float(calmLakeOptics.foamKeep), settle), float(calmLakeOptics.foamKeep))
       If(glacialGravel.greaterThan(0.5), () => { outFoam.assign(outFoam.clamp(0, 1).mul(foamKeep)) })
     }
-    return vec3(outClear, outFoam, outRiverFade)
+    return vec4(outClear, outFoam, outRiverFade, outMargin)
   })().toVar()
   const shoreClear = shoreFoamState.x
   const foam: Sum = shoreFoamState.y
   const riverFade: THREE.Node<'float'> = shoreFoamState.z
+  // A running stream, 0 at sea, in a lake and where a river has settled into one.
+  const running: THREE.Node<'float'> = waterModeU.y.mul(settle.oneMinus())
   const negInvClarity1 = uniform(-CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
     .setGroup(renderGroup)
     .onRenderUpdate(() => -CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
   const extinction = clearLook ? negInvClarity1.mul((calm ?? clearLook).extinction) : negInvClarity1
-  const current = waterModeU.y.mul(float(1).sub(settle)).mul(smoothstep(0.08, 0.58, steep))
   const foamOpacity = foam.mul(0.9)
   const surfaceOpacity = Fn(() => {
     // Plain blending reads along the straight screen ray. Its bed estimate uses the local
@@ -1865,7 +1885,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     const land = calm.landscape(p, ray, xz => {
       const packed = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).rg
       return packed.add(vec2(bedFrame.z, 0))
-    }, sunDir, sunLightCol, false, glacialGravel, grazingHere.sub(toEye.y), ray.y)
+    }, sunDir, sunLightCol, false, glacialGravel, grazingHere.sub(toEye.y), ray.y,
+      running.mul(resolved(0.55).oneMinus().mul(0.1).add(0.03)))
     // Replace the masked sky reflection with the light returned by the valley.
     // The reflected component is independent of the water column's extinction.
     const strength = uniform(waterReflection.value).setGroup(renderGroup).onRenderUpdate(() => waterReflection.value)
@@ -1884,6 +1905,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       }
     }()
   }
+  // What the surface mirrors, kept apart from the water's body for the composite below.
+  const mirrored = property('vec3', 'waterMirrored') as N
   // Screen-space reflections (ssr.ts, #762): where the reflected ray, bent by the ripples, passes
   // behind something drawn above the water, the water mirrors that pixel of the frame copy
   // instead of the sky (or a calm lake's traced shore). Compiled only beside the refraction
@@ -1895,13 +1918,20 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     const copies = sceneCopyNodes()
     const baseModel = material.setupLightingModel
     material.setupLightingModel = function withScreenReflections(this: unknown, builder: THREE.NodeBuilder) {
-      const model = (baseModel as (this: unknown, b: THREE.NodeBuilder) => THREE.LightingModel).call(this, builder) as THREE.LightingModel & { indirect(b: THREE.NodeBuilder): void }
-      const inner = model.indirect.bind(model)
+      const model = (baseModel as (this: unknown, b: THREE.NodeBuilder) => THREE.LightingModel).call(this, builder) as THREE.LightingModel & { indirect(b: THREE.NodeBuilder): void; finish(b: THREE.NodeBuilder): void }
+      const inner = model.indirect.bind(model), finish = model.finish.bind(model)
+      model.finish = (b: THREE.NodeBuilder) => {
+        finish(b)
+        // The render's lightsNode is absent from three's TS declarations (see wetSurface.ts).
+        if (refractInGraph) mirrored.assign((b as unknown as { lightsNode: { totalSpecularNode: N } }).lightsNode.totalSpecularNode)
+      }
       model.indirect = (b: THREE.NodeBuilder) => {
         inner(b)
         if (!refractInGraph) return
         const { indirectSpecular } = (b.context as { reflectedLight: { indirectSpecular: N } }).reflectedLight
-        If(faceDirection.greaterThan(0).and(waterSceneCopy.greaterThan(0.5)).and(ssrOn.greaterThan(0.5)), () => {
+        // Off Alpine a stream mirrors only the sky: broken water shows no single object, and each ripple
+        // that found the hillside instead cut a hard dark hole in the shine.
+        If(faceDirection.greaterThan(0).and(waterSceneCopy.greaterThan(0.5)).and(ssrOn.greaterThan(0.5)).and(calm ? running.greaterThan(-1) : running.lessThan(0.5)), () => {
           const cosine = reflectNormal.dot(toEye).clamp(0, 1).toVar()
           const rayWorld = reflectNormal.mul(cosine.mul(2)).sub(toEye).normalize().toVar()
           If(rayWorld.y.greaterThan(0.002), () => {
@@ -1967,6 +1997,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
         const slick = wLo.mul(farBreak.min(1)).mul(seaWindStrength).mul(patchiness).mul(SLICK_ROUGHNESS)
         out.assign(filteredRoughness(float(0.05).add(foam.mul(0.6)).add(abs(rx).mul(0.03)).add(slick).max(0.02), lost.add(kernel)))
       }
+      // The chop too fine to draw blurs what a stream mirrors.
+      if (!calm) out.assign(out.max(running.mul(0.4)))
       if (glacialGravel) If(glacialGravel.greaterThan(0.5), () => { out.assign(mix(out.min(calmLakeOptics.roughnessCeiling(lakeGust)), out.max(0.22), current)) })
     })
     return out
@@ -1994,19 +2026,60 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     return out
   })
   const causticGain = uniform(waterCaustics.value).setGroup(renderGroup).onRenderUpdate(() => Number(waterCaustics.value))
+  const streamGain = uniform(riverCaustics.value).setGroup(renderGroup).onRenderUpdate(() => riverCaustics.value)
+  const streamFrequency = uniform(riverCausticScale.value).setGroup(renderGroup).onRenderUpdate(() => riverCausticScale.value)
+  // A fall is a thin sheet, however long the sight line down it: its lip is not deep water.
+  const sheet = (distance: N): N => calm ? distance : distance.min(mix(float(1e4), float(0.5), current))
   refractThrough(material, { x: sx.add(undersideRipple.x), z: sz.add(undersideRipple.y) }, depth, {
-    opacity: distance => callWaterOpacity(float(0), foamOpacity, distance, extinction, opticalGrazing),
-    absorb: distance => absorbExtra(distance),
+    opacity: distance => callWaterOpacity(float(0), foamOpacity, sheet(distance), extinction, opticalGrazing),
+    absorb: distance => absorbExtra(sheet(distance)),
     coverage: max(shoreClear, foamOpacity).mul(riverFade).mul(inAirSurface),
     // Keep the bed's shore coverage over a hull just under the surface.
     // Receiver distance still drives the light transmitted through it.
     coverageAt: distance => max(max(shoreClear, hermite(distance, 0, invShoreFade)), foamOpacity)
-      .mul(riverFade).mul(inAirSurface)
+      .mul(inAirSurface)
+      // A stream is all there within a few centimetres of its edge: clear water shows its stones
+      // because it is clear, not because it is missing. Its foam still thins out over the shallows.
       // The depth receiver is the rendered rock, including coarse terrain and outcrops.
-      .mul(mix(float(1), smoothstep(0.015, 0.48, distance), waterModeU.y.mul(float(1).sub(settle)))),
+      .mul(mix(riverFade, mix(shoreFoamState.w, riverFade, foam.clamp(0, 1).max(current)).mul(smoothstep(0.004, calm ? 0.07 : 0.4, distance)), running)),
+    // A shallow stream bends its stones by the water it has, not by the sea's three metres.
+    bendOver: mix(float(REFRACT_DEPTH), float(2), running),
+    // Where it meets the stones its edge curls up and catches the sky: a thin line, broken by the ripples.
+    sheen: (opacity, under) => {
+      const lip = fpGone.mul(0.25).max(0.012)
+      const curl = float(1).sub(smoothstep(0, lip, under.sub(lip).abs())).mul(smoothstep(-0.3, 0.4, riverSlope.w))
+      // Off Alpine the mirror is rough, which would spread the sun's glint into pale petals: keep it under the sky's.
+      return mirrored.add(glint).min(calm ? 1.5 : 0.16).mul(opacity.oneMinus()).add(vec3(0.06, 0.07, 0.075).mul(curl).mul(liquidDaylightNode)).mul(running)
+    },
     // Caustics on the shallow bed and the bank's contact shade (caustics.ts, #762).
-    bedLight: (point, bedDepth) => bedLight(point, bedDepth, seaNoiseTime, sunDir.y, liquidDaylightNode,
-      smoothstep(0.005, 0.06, slopeSq.sqrt()), causticGain),
+    bedLight: (point, bedDepth, receiver) => {
+      const ripple = smoothstep(0.005, 0.06, slopeSq.sqrt())
+      // A sloping bank seen through the ribbon can be above the water at
+      // the refracted pixel. Measure the receiver, not the spline centre.
+      const stream = running.toVar()
+      const submerged = p.y.sub(point.y).min(bedDepth).max(0).toVar()
+      // Past the stones the ground is drawn as meadow (riverBed.ts). Under a stream it is still
+      // gravel, so take the green out of whatever turf shows through, and leave rock and snow alone.
+      // Grey granite silt is Alpine's; elsewhere it is olive mud, which sits in a green world.
+      const silt = calm ? vec3(1.16, 0.98, 0.74) : vec3(0.93, 0.89, 0.5)
+      const luma = receiver.dot(vec3(0.2126, 0.7152, 0.0722)).toVar()
+      const turf = receiver.g.sub(receiver.r.max(receiver.b)).div(receiver.g.max(0.001)).mul(3.5).clamp(0, 1)
+      receiver.assign(mix(receiver, silt.mul(luma), turf.mul(stream).mul(smoothstep(0.02, 0.3, submerged))))
+      const fade = smoothstep(0.01, 0.42, submerged).mul(smoothstep(0.12, 0.78, foam.max(churn)).oneMinus())
+      // The opaque receiver already carries local shadows from trees and
+      // overhangs. Reuse that light alongside the cave, terrain and cloud terms.
+      const shade = smoothstep(0.012, 0.095, luma)
+      // Keep the sea and river on one pipeline, skipping the inland tests at sea.
+      const sun = float(1).toVar()
+      If(uIsRiver, () => {
+        sun.assign(smoothstep(0.18, 0.86, caveSkyAccess(p)).mul(landLit).mul(waterCloudLit).mul(shade))
+      })
+      // The middle of the channel cools a little with depth, as river water does.
+      receiver.mulAssign(mix(vec3(1), vec3(0.7, 0.84, 0.84), smoothstep(0.05, 1.3, submerged).mul(stream)))
+      const gain = causticGain.mul(sun).mul(mix(float(1), streamGain.mul(fade), stream))
+      return bedLight(point, mix(bedDepth, submerged, stream), seaNoiseTime, sunDir.y, liquidDaylightNode,
+        ripple, gain, stream, mix(float(1), streamFrequency, stream))
+    },
   }, () => refractInGraph)
   // The waterline check (drawnSurface.ts waterlineProbe): mode 2 marks the sea's fragments at
   // the near plane, the drawn edge of the water on the lens, as opaque green below bloom
@@ -2183,6 +2256,74 @@ function tuckRiverEdge(
 }
 
 /**
+ * On the inside of a bend tighter than the river is wide, a line of vertices at one offset from the
+ * centre runs backwards and loops over itself. Every quad in the loop lies on water already drawn, and
+ * transparent water drawn three times is a pale triangle with straight edges (#816).
+ * Trim the loop where the line crosses itself: its vertices all move to the crossing, which is as
+ * far from both arms of the bend, where physics changes from one stretch to the next.
+ * Returns, for each vertex, the row whose height and pattern it takes; the row itself off a loop.
+ */
+function trimRiverLoops(
+  path: readonly { x: number; z: number; dx: number; dz: number }[], cols: number, reach: number,
+  xs: Float64Array, zs: Float64Array,
+): Int32Array {
+  const n = path.length, rows = new Int32Array(n * cols)
+  for (let i = 0; i < n; i++) rows.fill(i, i * cols, (i + 1) * cols)
+  for (let c = 0; c < cols; c++) {
+    const at = (i: number) => i * cols + c
+    const backwards = (i: number) => (xs[at(i + 1)] - xs[at(i)]) * (path[i + 1].x - path[i].x)
+      + (zs[at(i + 1)] - zs[at(i)]) * (path[i + 1].z - path[i].z) < -1e-9
+    for (let i = 0; i < n - 1; i++) {
+      if (!backwards(i)) continue
+      let end = i + 1
+      // One loop may turn at several joints: take in every backward step within its reach.
+      for (let k = end, run = 0; k < n - 1 && run < reach; k++) {
+        run += Math.hypot(path[k + 1].x - path[k].x, path[k + 1].z - path[k].z)
+        if (backwards(k)) { end = k + 1; run = 0 }
+      }
+      let first = i
+      for (let run = 0; first > 0 && run < reach; first--) run += Math.hypot(path[first].x - path[first - 1].x, path[first].z - path[first - 1].z)
+      let last = end
+      for (let run = 0; last < n - 1 && run < reach; last++) run += Math.hypot(path[last + 1].x - path[last].x, path[last + 1].z - path[last].z)
+      let trimmed = false
+      // The outermost crossing of the line before the loop with the line after it. It must close round
+      // this very step: a loop further on is met in its turn.
+      search: for (let a = first; a <= i; a++) {
+        const ax = xs[at(a)], az = zs[at(a)], ux = xs[at(a + 1)] - ax, uz = zs[at(a + 1)] - az
+        for (let b = last - 1; b > i && b > a + 1; b--) {
+          const bx = xs[at(b)], bz = zs[at(b)], vx = xs[at(b + 1)] - bx, vz = zs[at(b + 1)] - bz
+          const cross = ux * vz - uz * vx
+          if (Math.abs(cross) < 1e-12) continue
+          const s = ((bx - ax) * vz - (bz - az) * vx) / cross, t = ((bx - ax) * uz - (bz - az) * ux) / cross
+          if (s < 0 || s > 1 || t < 0 || t > 1) continue
+          const x = ax + ux * s, z = az + uz * s
+          let row = a + 1, best = Infinity
+          for (let k = a + 1; k <= b; k++) {
+            const d = (path[k].x - x) ** 2 + (path[k].z - z) ** 2
+            if (d < best) { best = d; row = k }
+          }
+          for (let k = a + 1; k <= b; k++) { xs[at(k)] = x; zs[at(k)] = z; rows[at(k)] = row }
+          // Go on from the crossing: the next joint of a long curve may have a loop of its own.
+          i = Math.max(i, b - 1)
+          trimmed = true
+          break search
+        }
+      }
+      if (trimmed) continue
+      // It backs up without crossing itself, where the river widens round a joint: hold it still
+      // until it runs forward again.
+      const x = xs[at(i)], z = zs[at(i)], row = rows[at(i)]
+      let k = i + 1
+      for (; k < n && (xs[at(k)] - x) * (path[k].x - path[i].x) + (zs[at(k)] - z) * (path[k].z - path[i].z) < 0; k++) {
+        xs[at(k)] = x; zs[at(k)] = z; rows[at(k)] = row
+      }
+      i = Math.max(i, k - 2)
+    }
+  }
+  return rows
+}
+
+/**
  * A ribbon at the river's true surface (`points[].y`), carrying for the water material: uv
  * (across in metres, along in metres), `groundHeight` (the bed under each vertex),
  * `flowSpeed` (m/s from Manning's formula, as the physics uses) and `slope` (fall over run).
@@ -2255,6 +2396,8 @@ export function* riverSurfaceSteps(
   const path: {
     x: number; y: number; z: number; slope: number; dx: number; dz: number; blend: number; fade: number
     leftHalf: number; rightHalf: number
+    /** At a joint, how much longer its bisector is than the river is wide; 0 between joints. */
+    mitre: number
   }[] = []
   const unit = (i: number) => {
     const a = points[i], b = points[i + 1], ux = b.x - a.x, uz = b.z - a.z, l = Math.sqrt(ux * ux + uz * uz)
@@ -2269,8 +2412,11 @@ export function* riverSurfaceSteps(
     const slope = run > 0 ? Math.max(0, a.y - b.y) / run : 0
     const here = unit(i)
     if (!here) continue
-    let jx = here[0], jz = here[1]
-    if (before) { const nx = before[0] + here[0], nz = before[1] + here[1], l = Math.sqrt(nx * nx + nz * nz); if (l > 1e-6) { jx = nx / l; jz = nz / l } }
+    let jx = here[0], jz = here[1], mitre = 1
+    if (before) {
+      const nx = before[0] + here[0], nz = before[1] + here[1], l = Math.sqrt(nx * nx + nz * nz); if (l > 1e-6) { jx = nx / l; jz = nz / l }
+      mitre = Math.min(2, 2 / Math.max(l, 1e-6))
+    }
     const la = hwSrc ? hwSrc[i].left : inner
     const lb = hwSrc ? hwSrc[i + 1].left : inner
     const ra = hwSrc ? hwSrc[i].right : inner
@@ -2281,7 +2427,7 @@ export function* riverSurfaceSteps(
       path.push({
         x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, slope, dx: k === 0 ? jx : here[0], dz: k === 0 ? jz : here[1],
         blend: (a.blend ?? 0) + ((b.blend ?? 0) - (a.blend ?? 0)) * t, fade: (a.fade ?? 1) + ((b.fade ?? 1) - (a.fade ?? 1)) * t,
-        leftHalf: la + (lb - la) * t, rightHalf: ra + (rb - ra) * t,
+        leftHalf: la + (lb - la) * t, rightHalf: ra + (rb - ra) * t, mitre: k === 0 ? mitre : 0,
       })
     }
     before = here
@@ -2291,7 +2437,7 @@ export function* riverSurfaceSteps(
   path.push({
     x: last.x, y: last.y, z: last.z, slope: path.length ? path[path.length - 1].slope : 0,
     dx: before?.[0] ?? 1, dz: before?.[1] ?? 0, blend: last.blend ?? 0, fade: last.fade ?? 1,
-    leftHalf: lastHw ? lastHw.left : inner, rightHalf: lastHw ? lastHw.right : inner,
+    leftHalf: lastHw ? lastHw.left : inner, rightHalf: lastHw ? lastHw.right : inner, mitre: 1,
   })
 
   // Where the river breaks: the change of slope along it, over about RIVER_CHURN_RUN metres either
@@ -2303,6 +2449,7 @@ export function* riverSurfaceSteps(
   for (let i = 0; i < pathLen; i++) slopePrefix[i + 1] = slopePrefix[i] + path[i].slope
   const churns = new Float32Array(pathLen)
   const invChurnSpan = 1 / 0.3
+  let drop = 0, air = 0, airRun = 1
   for (let i = 0; i < pathLen; i++) {
     const a1 = i < pathLen ? i : pathLen
     const b1 = i + reach < pathLen ? i + reach : pathLen
@@ -2313,7 +2460,19 @@ export function* riverSurfaceSteps(
     const n0 = b0 - a0
     const m0 = n0 > 0 ? (slopePrefix[b0] - slopePrefix[a0]) / n0 : 0
     const c = (Math.abs(m1 - m0) - 0.06) * invChurnSpan
-    churns[i] = c <= 0 ? 0 : c >= 1 ? 1 : c
+    if (banks) {
+      // Air builds up during the descent. At a convex lip the water is
+      // still clear. A concave change of slope hits the bed and froths.
+      const fall = i ? path[i - 1].y - path[i].y : 0
+      drop = i && path[i - 1].slope > 0.26 ? drop + Math.max(0, fall) : 0
+      const plunge = m0 > m1 ? Math.max(0, Math.min(1, c)) : 0
+      // Below the foot the froth drifts on and thins: further from a higher fall.
+      if (i) air *= Math.exp(-Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z) / airRun)
+      if (drop / 6 > air) { air = Math.min(0.95, drop / 6); airRun = Math.min(5, Math.max(1.5, drop * 0.4)) }
+      churns[i] = Math.max(plunge, Math.min(0.72, drop / 14), drop ? 0 : air)
+    } else {
+      churns[i] = c <= 0 ? 0 : c >= 1 ? 1 : c
+    }
   }
 
   const vertCount = pathLen * cols
@@ -2327,53 +2486,67 @@ export function* riverSurfaceSteps(
   const confluence = new Float32Array(vertCount * 2)
   const triCount = pathLen > 1 ? (pathLen - 1) * (cols - 1) * 6 : 0
   const index = vertCount > 65535 ? new Uint32Array(triCount) : new Uint16Array(triCount)
-  let distance = 0, vi = 0, ii = 0
+  let vi = 0, ii = 0
   const invWidth = 1 / width
+  // What each cross section carries, whichever vertices take it.
+  const distances = new Float64Array(pathLen), rowSlope = new Float64Array(pathLen)
+  const rowSpeed = new Float64Array(pathLen), rowChurn = new Float64Array(pathLen)
+  const xs = new Float64Array(vertCount), zs = new Float64Array(vertCount)
+  /** The offset of column `ci` where the river has the half widths of `p`, negative on the left. */
+  const offsetAt = (p: { leftHalf: number; rightHalf: number }, ci: number): number => {
+    if (!bankTucked) return across[ci]
+    if (ci === 0) return -(p.leftHalf + skirtW)
+    if (ci === cols - 1) return p.rightHalf + skirtW
+    const frac = innerFracs[ci - 1]
+    return frac < 0 ? frac * p.leftHalf : frac * p.rightHalf
+  }
   for (let i = 0; i < pathLen; i++) {
     if (i % SECTIONS_PER_STEP === 0) yield
     const p = path[i]
-    const prev = path[i > 0 ? i - 1 : 0]
-    const next = path[i + 1 < pathLen ? i + 1 : pathLen - 1]
-    const dx = p.dx
-    const dz = p.dz
-    const len = Math.sqrt(dx * dx + dz * dz) || 1
     if (i) {
-      const pdx = p.x - prev.x, pdz = p.z - prev.z
-      if (options.alongSurface) { const pdy = p.y - prev.y; distance += Math.sqrt(pdx * pdx + pdy * pdy + pdz * pdz) }
-      else distance += Math.sqrt(pdx * pdx + pdz * pdz)
+      const prev = path[i - 1], pdx = p.x - prev.x, pdy = options.alongSurface ? p.y - prev.y : 0, pdz = p.z - prev.z
+      distances[i] = distances[i - 1] + Math.sqrt(pdx * pdx + pdy * pdy + pdz * pdz)
     }
     // Smooth the slope over neighbours so white water does not flicker segment to segment.
-    const slope = (prev.slope + p.slope * 2 + next.slope) * 0.25
+    const slope = (path[i > 0 ? i - 1 : 0].slope + p.slope * 2 + path[i + 1 < pathLen ? i + 1 : pathLen - 1].slope) * 0.25
     // Let the flow texture and foam settle over the final channel width at the pool.
     const mdx = p.x - last.x, mdz = p.z - last.z
     const mouthBlend = Math.min(1, Math.sqrt(mdx * mdx + mdz * mdz) * invWidth)
-    const invLen = 1 / len, sideX = -dz * invLen, sideZ = dx * invLen
-    const colSpeed = speedAt(slope) * mouthBlend
-    const colChurn = churns[i] * mouthBlend
-    const seatFn = options.seat
-    const floorY = options.minY ?? -Infinity
+    rowSlope[i] = slope
     // A centre sample keeps bank heights from making the entire channel look like foam.
+    rowSpeed[i] = speedAt(slope) * mouthBlend
+    rowChurn[i] = churns[i] * mouthBlend
+    const invLen = 1 / (Math.sqrt(p.dx * p.dx + p.dz * p.dz) || 1), sideX = -p.dz * invLen, sideZ = p.dx * invLen
     for (let ci = 0; ci < cols; ci++) {
-      let offset: number
-      let isSkirt: boolean
-      if (bankTucked) {
-        if (ci === 0) {
-          offset = -(p.leftHalf + skirtW)
-          isSkirt = true
-        } else if (ci === cols - 1) {
-          offset = p.rightHalf + skirtW
-          isSkirt = true
-        } else {
-          const frac = innerFracs[ci - 1]
-          offset = frac < 0 ? frac * p.leftHalf : frac * p.rightHalf
-          isSkirt = false
-        }
-      } else {
-        offset = across[ci]
-        isSkirt = Math.abs(offset) > inner + 1e-6
-      }
-      const x = Math.fround(p.x + sideX * offset)
-      const z = Math.fround(p.z + sideZ * offset)
+      const offset = offsetAt(p, ci) * (banks ? p.mitre : 1)
+      xs[i * cols + ci] = p.x + sideX * offset
+      zs[i * cols + ci] = p.z + sideZ * offset
+    }
+  }
+  // Water fans between its joints: each column runs straight from one mitred joint to the next, as
+  // physics reads the height between them (lava.ts riverStripAt), and no section reaches past a joint.
+  if (banks) for (let a = 0; a < pathLen - 1;) {
+    let b = a + 1
+    while (!path[b].mitre) b++
+    for (let i = a + 1; i < b; i++) for (let ci = 0, t = (i - a) / (b - a); ci < cols; ci++) {
+      xs[i * cols + ci] = xs[a * cols + ci] * (1 - t) + xs[b * cols + ci] * t
+      zs[i * cols + ci] = zs[a * cols + ci] * (1 - t) + zs[b * cols + ci] * t
+    }
+    a = b
+  }
+  const from = banks ? trimRiverLoops(path, cols, width, xs, zs) : null
+  const seatFn = options.seat
+  const floorY = options.minY ?? -Infinity
+  for (let i = 0; i < pathLen; i++) {
+    const prev = path[i > 0 ? i - 1 : 0]
+    for (let ci = 0; ci < cols; ci++) {
+      const row = from ? from[vi] : i
+      const p = path[row]
+      const slope = rowSlope[row]
+      const offset = offsetAt(p, ci)
+      const isSkirt = bankTucked ? ci === 0 || ci === cols - 1 : Math.abs(offset) > inner + 1e-6
+      const x = Math.fround(xs[vi])
+      const z = Math.fround(zs[vi])
       const g = ground.heightAt(x, z)
       const absOff = Math.abs(offset)
       const seatY = seatFn ? seatFn(x, z) : -Infinity
@@ -2438,7 +2611,7 @@ export function* riverSurfaceSteps(
       positions[v3 + 1] = vy
       positions[v3 + 2] = z
       uvs[v2] = offset
-      uvs[v2 + 1] = distance
+      uvs[v2 + 1] = distances[row]
       if (banks && isSkirt && onLand && i > 0) {
         const prior = v3 - cols * 3
         if (!seatFn || seatFn(positions[prior], positions[prior + 2]) < prev.y - 0.15) {
@@ -2446,9 +2619,9 @@ export function* riverSurfaceSteps(
         }
       }
       bed[vi] = g
-      speed[vi] = colSpeed
+      speed[vi] = rowSpeed[row]
       slopes[vi] = slope
-      churn[vi] = colChurn
+      churn[vi] = rowChurn[row]
       edge[vi] = edgeVal
       confluence[v2] = p.blend
       confluence[v2 + 1] = p.fade
@@ -2550,7 +2723,14 @@ export function* stillSurfaceSteps(ground: { heightAt(x: number, z: number): num
   geometry.setAttribute('flowSpeed', new THREE.BufferAttribute(new Float32Array(vertCount), 1))
   geometry.setAttribute('slope', new THREE.BufferAttribute(new Float32Array(vertCount), 1))
   const churn = new Float32Array(vertCount)
-  if (calm) churn.fill(-1)
+  if (calm) {
+    churn.fill(-1)
+    // A sheltered pool overlaps the stream. The outer ring can cross a
+    // sloping bed before contact, so carry its radial clearance to the shader.
+    for (let i = 0; i < vertCount; i++) {
+      edge[i] = Math.max(0, radius - Math.hypot(uvs[2 * i] - x, uvs[2 * i + 1] - z))
+    }
+  }
   geometry.setAttribute('churn', new THREE.BufferAttribute(churn, 1))
   geometry.setAttribute('edge', new THREE.BufferAttribute(edge, 1))
   geometry.setIndex(index)
