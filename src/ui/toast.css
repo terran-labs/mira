@@ -119,20 +119,27 @@
   }
 }
 
-/* A toast's one action (#902): the only part of the stack that takes a tap. */
-.toast-stack .toast-action {
+/* A toast's one action (#902): the only part of the stack that takes a tap. Named with the
+   shell so it outranks the shell's large default button (shell.css), which made it taller than
+   the words beside it and laid it over them on a phone. */
+.mira-shell .toast-stack button.toast-action {
   pointer-events: auto;
-  margin: 0 0 0 4px;
+  display: inline-block;
+  vertical-align: baseline;
+  min-height: 0;
+  margin: 3px 0 2px 6px;
   padding: 3px 12px;
   border: 1px solid rgb(255 255 255 / .55);
   border-radius: 999px;
   background: rgb(255 255 255 / .1);
+  box-shadow: none;
   color: #fff;
-  font: inherit;
+  font: 600 1em/1.3 system-ui, sans-serif;
   cursor: pointer;
 }
-.toast-stack .toast-action:is(:hover, :focus-visible) { background: rgb(255 255 255 / .2); }
-
+.mira-shell .toast-stack button.toast-action:is(:hover, :focus-visible) { background: rgb(255 255 255 / .2); }
+/* On a phone the button is a thumb's target on its own line. */
+.mira-shell.has-touch .toast-stack button.toast-action { display: block; margin: 6px auto 3px; padding: 8px 20px; }
 
 /* The apart notice (#902) is the one toast a player must be able to read whole and tap: phones
    show toasts on one clipped line, one at a time, so here it wraps, and stays while later toasts wait. */
