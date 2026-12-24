@@ -21,6 +21,8 @@ const SIZES = [
   { name: 'phone-wide', viewport: { width: 844, height: 390 }, touch: true },
 ]
 const CURRENT = '26.12.2310'
+// The development server adds a "Lobby studies" button that players never get; keep it out of the frames.
+const noDevTools = page => page.addStyleTag({ content: '.mira-logo-study-area { display: none !important }' })
 const apart = page => page.evaluate(current => window.dispatchEvent(new CustomEvent('mira:off-release', { detail: { current } })), CURRENT)
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
@@ -34,6 +36,7 @@ try {
     await page.goto(base)
     await page.waitForFunction(() => Boolean(window.mira?.shell), null, { timeout: 120000 })
     await page.waitForTimeout(2500)
+    await noDevTools(page)
     await apart(page)
     await page.waitForSelector('.update-banner:not([hidden])', { timeout: 10000 })
     const words = await page.locator('.update-banner-summary').textContent()
@@ -44,6 +47,7 @@ try {
     await page.goto(`${base}?autoplay=1&world=archipelago.8526&gfx=2&room=notice-836-${size.name}-${Date.now()}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
     await page.waitForTimeout(2000)
+    await noDevTools(page)
     await apart(page)
     await page.keyboard.press('Escape')
     await page.waitForTimeout(1500)

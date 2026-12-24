@@ -50,6 +50,12 @@ export const CLOSE_BUSY = 4005
 export const CLOSE_EJECTED = 4006
 /** An exact public destination emptied or its address could not be resolved. */
 export const CLOSE_ROOM_UNAVAILABLE = 4007
+/**
+ * The room turned this socket away over its release (#836): the Worker that routed it was a
+ * build behind or ahead of the room. No client handles it specially, old or new: the ordinary
+ * reconnect reaches a Worker that agrees with the room.
+ */
+export const CLOSE_RELEASE = 4008
 /** How long an eject keeps someone out of that one world (server/banish.ts). */
 export type BanishChoice = 'none' | '5m' | '30m' | '24h' | 'permanent'
 

@@ -536,15 +536,18 @@ export const PUBLIC_ROOM_HEADER = 'x-mira-public-room'
  * name and that release, so it meets players on its release and nobody else. "@" and "." cannot
  * occur in a room name (server/util.ts, roomName), so these never collide with a player's room or the registry.
  *
- * Clients on the current release, and builds from before this rule that send no release, keep
- * the plain name: the room's stored world follows the current release across deployments. An
- * off-release room starts empty and seeds its world from its first arrival, as any new room.
+ * Clients on the current release keep the plain name: the room's stored world follows the
+ * current release across deployments. A build from before this rule sends no release; it is on
+ * some older release, so it is seated under UNNAMED_RELEASE with the others like it, never with
+ * the current release. An off-release room starts empty and seeds its world from its first arrival, as any new room.
  * Public overflow is not offered there; the release's base room is its only public room.
  *
  * The Worker tells the room object in RELEASE_HEADER ("<theirs> <current>"), which it strips
  * from every incoming request, and the object tells the client the current release.
  */
 export const RELEASE_HEADER = 'x-mira-release'
+/** The release a client is taken to be on when it names none. No real release has this number. */
+export const UNNAMED_RELEASE = '0.0.0'
 export function releaseRoomId(name: string, release: string): string { return `${name}@${release}` }
 /** A seat handed out is held for its arrival this long, ms. */
 export const RESERVE_MS = 10_000

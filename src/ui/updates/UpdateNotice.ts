@@ -60,7 +60,7 @@ export class UpdateNotice {
   /** True once the server has said this build plays apart from the current release. */
   private apart = false
   /** What playing on an older build costs, in the place of the release's summary. */
-  static readonly APART = 'Players on the new version are in other rooms. Reload to join them.'
+  static readonly APART = 'Players on the new version are in other rooms.'
 
   /** Show the notice for `version`. Public so a check can drive it without a live site. */
   async show(version: string): Promise<void> {
@@ -74,6 +74,7 @@ export class UpdateNotice {
     this.versionEl.textContent = versionText
     this.chipVersionEl.textContent = versionText
     this.summaryEl.textContent = this.apart ? UpdateNotice.APART : ''
+    this.banner.setAttribute('data-apart', String(this.apart))
     this.chip.hidden = false
     this.banner.hidden = false; this.place()
     if (!version) return

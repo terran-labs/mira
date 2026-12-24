@@ -85,19 +85,24 @@ try {
   const dov = await join('friends', 'Dov', OLDER)
   const eve = await join('friends', 'Eve', null)
 
-  await sees(ada, ['Ada', 'Ben', 'Eve'], 'current release players share the room, with a build that names no release')
-  await sees(ben, ['Ada', 'Ben', 'Eve'], 'the second current player sees the same room')
+  await sees(ada, ['Ada', 'Ben'], 'current release players share the room')
+  await sees(ben, ['Ada', 'Ben'], 'the second current player sees the same room')
+  await sees(eve, ['Eve'], 'a build that names no release is seated apart from both')
   await sees(cyd, ['Cyd', 'Dov'], 'older release players share a room of their own')
   await sees(dov, ['Cyd', 'Dov'], 'the second older player sees the same room')
 
-  assert.equal(ada.told, null); assert.equal(ben.told, null); assert.equal(eve.told, null)
+  assert.equal(ada.told, null); assert.equal(ben.told, null); assert.equal(eve.told, CURRENT)
   console.log('PASS a current player is told nothing')
   assert.equal(cyd.told, CURRENT); assert.equal(dov.told, CURRENT)
   console.log('PASS an older player is told which release everyone else is on')
 
   const status = await (await fetch(`${origin}/status`)).json()
-  assert.deepEqual(status, { rooms: 2, players: 5 })
-  console.log('PASS both rooms are counted, as two rooms and five players')
+  assert.deepEqual(status, { rooms: 3, players: 5 })
+  console.log('PASS every room is counted, as three rooms and five players')
+  // The room object judges each seat by its own release, read from its own assets. If that read
+  // did not work inside a room object on the real runtime, the judge would be asleep.
+  assert.ok(logs.includes(`"judged":"${CURRENT}"`), 'a room object read its own release')
+  console.log('PASS room objects read their own release and judged each seat')
   console.log('RELEASE ROOMS OK')
 } catch (error) { console.error(logs.slice(-4000)); throw error }
 finally { for (const ws of sockets) ws.terminate(); await stop(); await rm(work, { recursive: true, force: true }) }
