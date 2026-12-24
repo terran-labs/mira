@@ -72,7 +72,7 @@ import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
 import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
-import { voiceVolume, voiceRange, voiceDuck } from '../../shared/params'
+import { voiceVolume, voiceRange, voiceDuck, voiceDuckAttack, voiceDuckRelease } from '../../shared/params'
 import { VehicleLiquidFx, type LiquidFxSink } from '../world/water/vehicleWaterFx'
 import type { VoiceChannel } from '../../shared/voice'
 import { cameraMediumFor, waterUnderwater } from '../world/water/underwater'
@@ -86,12 +86,12 @@ export interface Position { x: number; y: number; z: number }
 const SPEECH_NEAR_DISTANCE = 40
 const SPEECH_MAX_GAIN = 2
 const SPEECH_GAIN_TIME = 0.025
-// The dip under heard speech (#854, audio.voiceDuck): depth at the slider's top, and how fast the
-// game steps back and returns. A quick attack keeps the first word clear; the slow release stops
-// the mix pumping between sentences.
+// The dip under heard speech (#854, audio.voiceDuck): depth at the slider's top. How fast the game
+// steps back and returns is on the registry (audio.voiceDuckAttack, audio.voiceDuckRelease): a
+// quick attack keeps the first word clear; the slow release stops the mix pumping between sentences.
 const DUCK_MAX_DB = 12
-const DUCK_ATTACK = 0.05
-const DUCK_RELEASE = 0.45
+/** A registry time in milliseconds as a setTargetAtTime constant in seconds, never zero or non-finite. */
+const duckSeconds = (ms: number, fallback: number) => Math.max(0.005, (Number.isFinite(ms) ? ms : fallback) / 1000)
 /** Below this applied gain a voice counts as unheard for who-is-talking marks (about 36 dB under full). */
 const SPEECH_AUDIBLE_GAIN = 0.03
 
@@ -829,7 +829,7 @@ export class GameAudio implements System {
     this.speechPresence = next
     const context = this.context
     if (!context || this.disposed) return
-    const now = context.currentTime, time = rising ? DUCK_ATTACK : DUCK_RELEASE, duck = this.duck()
+    const now = context.currentTime, time = rising ? duckSeconds(voiceDuckAttack.value, voiceDuckAttack.def.default) : duckSeconds(voiceDuckRelease.value, voiceDuckRelease.def.default), duck = this.duck()
     holdGain(this.music!.gain, now)
     this.music!.gain.setTargetAtTime(this.musicLevel() * duck, now, time)
     this.effects!.gain.setTargetAtTime(effectsVolume.value * duck, now, time)

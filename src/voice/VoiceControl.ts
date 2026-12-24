@@ -12,7 +12,7 @@
  */
 import './voice.css'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
-import { params } from '../../shared/params'
+import { params, voiceDuckHold } from '../../shared/params'
 import { DEFAULT_VOICE_CHANNEL, voiceOn, type VoiceChannel, type VoiceEndReason } from '../../shared/voice'
 import type { GameAudio, Position } from '../audio'
 import { VoiceSession, type VoiceServerMessage } from './VoiceSession'
@@ -70,12 +70,11 @@ const SPEAKING_POLL_MS = 80
 const SPEAKING_LEVEL = 0.02 * 0.02
 /** A speaker stays marked this long after the last loud read, so pauses between words do not flicker. */
 const SPEAKING_HOLD_MS = 350
-/**
- * The dip under speech (#854) holds longer than the mark: at 350 ms the motor surged back in the
- * gaps between phrases ("Okay ... take the next left"), which a listening pass heard as pumping.
- * 600 ms covers those gaps and still lets the game breathe after a sentence ends.
- */
-export const DIP_HOLD_MS = 600
+// The dip under speech (#854) holds longer than the mark, on its own timer (audio.voiceDuckHold):
+// at the mark's 350 ms the motor surged back in the gaps between phrases ("Okay ... take the next
+// left"), which a listening pass heard as pumping. The default covers those gaps and still lets
+// the game breathe after a sentence ends.
+const dipHoldMs = () => (Number.isFinite(voiceDuckHold.value) ? Math.max(0, voiceDuckHold.value) : voiceDuckHold.def.default)
 
 // Coming back by itself (#853). Once the player has turned voice on, a dropped socket, a failed
 // connection or a spell outside the world no longer ends that choice: voice starts again through
@@ -114,7 +113,7 @@ export class VoiceControl {
   /** Players this listener can hear speaking right now. */
   private readonly talking = new Set<number>()
   private readonly lastSpeech = new Map<number, number>()
-  /** Until when each heard speaker keeps the game dipped (DIP_HOLD_MS past their last loud read). */
+  /** Until when each heard speaker keeps the game dipped (audio.voiceDuckHold past their last loud read). */
   private readonly dipUntil = new Map<number, number>()
   private nextLevels = 0
   /** Roster rows by player, so a speaking mark toggles a class without rebuilding the list. */
@@ -380,7 +379,7 @@ export class VoiceControl {
     this.nextLevels = now + SPEAKING_POLL_MS
     for (const [id, speaker] of this.speakers) {
       const loud = !this.host.muted(id) && speaker.level() >= SPEAKING_LEVEL
-      if (loud) { this.lastSpeech.set(id, now); this.dipUntil.set(id, now + DIP_HOLD_MS) }
+      if (loud) { this.lastSpeech.set(id, now); this.dipUntil.set(id, now + dipHoldMs()) }
       const on = loud || (this.talking.has(id) && !this.host.muted(id) && now - (this.lastSpeech.get(id) ?? -Infinity) < SPEAKING_HOLD_MS)
       if (on !== this.talking.has(id)) this.setTalking(id, on)
     }

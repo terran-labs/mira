@@ -4,7 +4,11 @@
  * The level threshold and hold time are tuning and are not pinned here.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { VoiceControl, DIP_HOLD_MS } from '../../src/voice/VoiceControl'
+import { VoiceControl } from '../../src/voice/VoiceControl'
+import { voiceDuckHold } from '../../shared/params'
+
+/** The dip's hold as tuned now, so retuning it moves these reads with it. */
+const DIP_HOLD_MS = voiceDuckHold.def.default
 
 afterEach(() => vi.unstubAllGlobals())
 
