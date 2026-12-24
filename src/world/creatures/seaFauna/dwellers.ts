@@ -56,6 +56,8 @@ const CROWD_EASE = 2.2
 const EEL_DOWN = 2.2, EEL_UP = 6.5
 /** Radius of a colony, metres, and an eel's height out of the sand. */
 const COLONY_RADIUS = 3.6, EEL_HEIGHT = 0.4
+/** How much further an eel bows over its burrow when something is close, as a share of its height. */
+const EEL_STOOP = 0.5
 
 /** The pufferfish's circle: spokes, rim and hub radii (metres), seconds a spoke takes. */
 const SPOKES = 22
@@ -447,13 +449,17 @@ export class ReefDwellers {
         const y = sea.sea - depth
         const phase = TAU * eel.phase
         // Feeding, an eel sways and reaches up and down a little on its own time.
-        const out = eelExposure(x, y, z, bodies) * (0.84 + 0.16 * Math.sin(t * 0.6 + phase))
-        const yaw = current + 0.3 * Math.sin(t * 0.45 + phase * 3)
+        const up = eelExposure(x, y, z, bodies)
+        const out = up * (0.84 + 0.16 * Math.sin(t * 0.6 + phase))
+        // Every head into the one current, with only a little looking about: a colony reads as
+        // animals when they all face the same way.
+        const yaw = current + 0.1 * Math.sin(t * 0.45 + phase * 3)
         const k = level.count++ * 4
         // The mouth of the burrow sits just under the sand so no foot of the body shows floating.
         at[k] = x; at[k + 1] = y - 0.03; at[k + 2] = z; at[k + 3] = eel.scale
         ps[k] = Math.cos(yaw); ps[k + 1] = -Math.sin(yaw)
-        ps[k + 2] = 0.28 + 0.2 * Math.sin(t * 0.8 + phase * 5)
+        // It stoops as something comes by, bowing low over its burrow before it slides down into it.
+        ps[k + 2] = 0.28 + 0.2 * Math.sin(t * 0.8 + phase * 5) + EEL_STOOP * (1 - up)
         ps[k + 3] = 0.04 + 0.96 * out
       }
     }
