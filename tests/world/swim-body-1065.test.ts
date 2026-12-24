@@ -1,7 +1,10 @@
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { dolphinJoints, dolphinSkin } from '../../src/world/creatures/seaFauna/models/dolphin'
-import { poseDolphin } from '../../src/world/creatures/seaFauna/rigs'
+import { sandGrazerJoints, sandGrazerSkin, turtleJoints, turtleSkin } from '../../src/world/creatures/seaFauna/models'
+import { poseGrazer } from '../../src/world/creatures/seaFauna/desert'
+import { buildBeluga, buildNarwhal } from '../../src/world/creatures/iceFauna/models'
+import { poseDolphin, poseTurtle } from '../../src/world/creatures/seaFauna/rigs'
 import { newSwimPose, podPose } from '../../src/world/creatures/swim/pose'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
@@ -38,17 +41,45 @@ it('a small speed change never flips a stroke late in the room clock', () => {
   expect(tail(late, 3)).toEqual(before)
 })
 
-it.each([true,false])('holds every vertex through turns, spy-hops and leaps (mobile %s)', mobile => {
-  const top = new THREE.Group(), root = new THREE.Group(), batch = new FaunaBatch()
-  const j = dolphinJoints(root), palette = materials(mobile)
+it.each(['spinner','turtle','grazer','beluga','narwhal'])('keeps the %s finite and still while paused at each distance', animal => {
+  for (const mobile of [false,true]) checkPose(animal,mobile)
+})
+
+function checkPose(animal: string, mobile: boolean) {
+  const top = new THREE.Group(), batch = new FaunaBatch()
+  let root = new THREE.Group()
+  const palette = materials(mobile)
+  const coat = { batch, palette, mobile, random:randomStream(1) }
+  const pose = newSwimPose()
+  let move: (t: number, glance: number) => void
+  if (animal === 'spinner') {
+    const j = dolphinJoints(root)
+    dolphinSkin(coat,j)
+    move = (t,glance) => poseDolphin(root,j,pose,member,t,0,0,{ carry:.5, glance, face:1 })
+  } else if (animal === 'turtle') {
+    const j = turtleJoints(root)
+    turtleSkin(coat,j)
+    move = (t,glance) => poseTurtle(root,j,pose,member,t,0,0,{ glance })
+  } else if (animal === 'grazer') {
+    const j = sandGrazerJoints(root,.55)
+    sandGrazerSkin(coat,j)
+    move = t => poseGrazer(root,j,pose,member,t,0,0,true)
+  } else {
+    const build = animal === 'narwhal' ? buildNarwhal : buildBeluga
+    const whale = build(coat)
+    root = whale.root
+    move = (t,glance) => whale.model.pose({
+      headYaw:glance,headPitch:glance,headRoll:pose.roll,blink:pose.breath,
+      strokePhase:t*2,stroke:1-pose.rest,bend:pose.roll,arch:pose.upright,
+      flipperL:pose.breath,flipperR:1-pose.breath,melon:pose.roll,purse:pose.rest,blowhole:pose.breath,
+    },t)
+  }
   top.add(root)
-  dolphinSkin({ batch, palette, mobile, random:randomStream(1) },j)
   batch.build(top,palette.fur,palette.polished,!mobile)
   const draws = top.children.filter((o): o is THREE.SkinnedMesh =>
     o instanceof THREE.SkinnedMesh && o.name !== 'Wildlife warm-up')
   expect(draws.length).toBeGreaterThan(0)
   const p = new THREE.Vector3(), identity = new THREE.Matrix4()
-  const pose = newSwimPose()
   pose.speed = 4
   for (let i = 0; i < 32; i++) {
     const t = late + i/16, angle = i * Math.PI/8
@@ -57,11 +88,12 @@ it.each([true,false])('holds every vertex through turns, spy-hops and leaps (mob
     pose.air = i < 16 ? 0 : Math.sin(angle/2)**2
     pose.spin = 6*angle
     pose.upright = i < 16 ? Math.sin(angle/2)**2 : 0
+    pose.rest = Math.max(0,-Math.sin(angle))
     const glance = .3*Math.sin(angle)
     const draw = () => {
-      poseDolphin(root,j,pose,member,t,0,0,{ carry:.5, glance, face:1 })
+      move(t,glance)
       top.updateMatrixWorld(true)
-      return j.spine.concat(j.left.arm,j.left.tip,j.right.arm,j.right.tip).flatMap(b=>b.matrixWorld.toArray())
+      return draws[0].skeleton.bones.flatMap(b=>b.matrixWorld.toArray())
     }
     const first = draw()
     expect(draw()).toEqual(first)
@@ -75,7 +107,7 @@ it.each([true,false])('holds every vertex through turns, spy-hops and leaps (mob
   }
   batch.dispose()
   palette.dispose()
-})
+}
 
 it('a leap splashes on exit and re-entry, never during a paused redraw', () => {
   const seed = 373048

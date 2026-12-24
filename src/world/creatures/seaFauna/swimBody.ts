@@ -115,6 +115,8 @@ function section(rows: number[][], at: number) {
 
 type Detail = [around: number, steps: number, spans: number]
 interface SwimOptions {
+  /** Tilt cross sections to follow a curved centreline, e.g. the grazer's lower lip. */
+  pitch?: (x: number, y: number) => number
   flank?: (x: number) => number
   detail?: [Detail, Detail, Detail]
   /** Local movement within the continuous surface, such as a beluga's melon. */
@@ -184,7 +186,8 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
         angle = fin.angle + b*Math.sqrt(1-a*a*.5)*spread
       }
       const top = Math.cos(angle), side = Math.sin(angle)
-      p.set(x,y + h*top,w*side)
+      const pitch = options.pitch?.(x,y) ?? 0
+      p.set(x - Math.sin(pitch)*h*top,y + Math.cos(pitch)*h*top,w*side)
       return ids[k] = point(p.x,p.y,p.z,paint(p,top,side,i/count))
     }
     const holes = fins.map(fin => {
