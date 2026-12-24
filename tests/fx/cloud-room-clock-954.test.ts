@@ -11,7 +11,7 @@ import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 const share = (on: number) => { params.set(weatherShared.def.id, on); adoptSharedWeather() }
 afterEach(() => share(weatherShared.def.default as number))
 
-/** The march's shader as it is sent to the GPU. Three's running numbers in names are counted from the first. */
+/** The march's shader as it is sent to the GPU. Three's running numbers in names (these count up over the whole page) are counted from the first. */
 function march(look: 1 | 2, Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder): string {
   const camera = { projInv: uniform(new THREE.Matrix4()), camWorld: uniform(new THREE.Matrix4()), camPos: uniform(new THREE.Vector3(0, 374, 0)) }
   const source = {
@@ -24,7 +24,7 @@ function march(look: 1 | 2, Builder: typeof THREE.WGSLNodeBuilder | typeof THREE
   try {
     const { vertex, fragment } = buildStages(new THREE.Mesh(plane, material), Builder), seen = new Map<string, string>()
     expect(shaderScopeErrors(vertex, fragment, Builder === THREE.GLSLNodeBuilder ? 'glsl' : 'wgsl')).toEqual([])
-    return fragment.replace(/\b([A-Za-z]\w*?_)(\d+)\b/g, (whole, stem) => { if (!seen.has(whole)) seen.set(whole, `${stem}#${seen.size}`); return seen.get(whole)! })
+    return fragment.replace(/\b([A-Za-z]\w*?_|fn)(\d+)\b/g, (whole, stem) => { if (!seen.has(whole)) seen.set(whole, `${stem}#${seen.size}`); return seen.get(whole)! })
   } finally { material.dispose(); plane.dispose(); volume.dispose?.() }
 }
 
