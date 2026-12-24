@@ -2371,7 +2371,9 @@ void main() {
       // ("patch" is a reserved word in GLSL ES 3.00.)
       float blotch = fbm(g * 3.4 + uKind[found].w + 4.0);
       float lum = dot(surface, vec3(0.3, 0.59, 0.11));
-      vec3 rock = mix(vec3(0.10, 0.095, 0.09), vec3(0.46, 0.43, 0.40), clamp(lum * 1.25 + (blotch - 0.5) * 0.25, 0.0, 1.0));
+      // Pale and warm enough to read as raw stone against a dark world's finished colours: the
+      // first frames on the M5 showed a black ball, because a dim world made dim rock.
+      vec3 rock = mix(vec3(0.30, 0.26, 0.22), vec3(0.66, 0.60, 0.53), clamp(lum * 1.25 + (blotch - 0.5) * 0.55, 0.0, 1.0));
       float flood = smoothstep(0.16, 0.40, made);
       float alive = smoothstep(0.0, 0.14, made - 0.40 - blotch * 0.42);
       // Dry sea beds sit darker than the land until the water comes.
