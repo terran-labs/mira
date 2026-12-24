@@ -114,26 +114,28 @@ export function dressWindRock(mat: THREE.MeshStandardNodeMaterial): void {
   const lee = (normalWorld as N).x.mul(MARS_WIND[0]).add((normalWorld as N).z.mul(MARS_WIND[1])).toVar()
   const ragged = flute.sub(0.5).mul(0.5).add(broad.sub(0.5).mul(0.5)).add(grain.sub(0.5).mul(0.22)).toVar()
 
-  const basalt = mix(color(0x2c1f18), color(0x654c3b), broad.mul(0.42).add(flute.mul(0.26)).add(grain.mul(0.32)))
+  const basalt = mix(color(0x46291a), color(0x7a5238), broad.mul(0.42).add(flute.mul(0.26)).add(grain.mul(0.32)))
   const banded = mix(basalt, color(MARS_COLORS.hematiteBed), smoothstep(0.52, 0.88, strata).mul(0.3))
   // Pits and the troughs of the flutes see less sky.
   const stone = banded.mul(float(1).sub(pit.mul(0.45))).mul(smoothstep(0.1, 0.62, flute).mul(0.3).add(0.7))
 
   // Dust lies on anything level enough to hold it and stops short where the wind cuts.
-  const settle = up.sub(wear.x.mul(0.62)).add(ragged.mul(0.55)).toVar()
-  const dust = smoothstep(0.34, 0.47, settle).mul(ice.mul(-0.72).add(1)).toVar()
+  const settle = up.sub(wear.x.mul(0.62)).add(lee.mul(0.14)).add(ragged.mul(0.55)).toVar()
+  const dust = smoothstep(0.35, 0.5, settle).mul(ice.mul(-0.72).add(1)).toVar()
   const rust = mix(color(0x8a4526), color(MARS_COLORS.dustMantle), broad.mul(0.5).add(grain.mul(0.3)))
   const drift = float(1).sub(smoothstep(0, 0.07, clear.sub(max(lee.add(0.15), 0).mul(0.34)).sub(ragged.mul(0.2)).add(0.05)))
     .mul(smoothstep(-0.1, 0.3, lee)).toVar()
 
   const top = smoothstep(0.62, 0.8, settle.add(broad.sub(0.5).mul(0.4))).mul(0.85)
-  const foot = float(1).sub(smoothstep(0, 0.09, clear.sub(max(lee, 0).mul(0.3)).sub(ragged.mul(0.3)).sub(0.03)))
+  // Rime banks against the foot in the lee, and only on faces it can lie on: steep stone stays bare.
+  const foot = float(1).sub(smoothstep(0, 0.09, clear.sub(max(lee, 0).mul(0.17)).sub(ragged.mul(0.24)).sub(0.02)))
+    .mul(smoothstep(0.38, 0.66, up.add(ragged.mul(0.3))))
   const rime = max(top, foot).mul(smoothstep(0.25, 0.6, ice)).toVar()
 
   // Dark where stone meets ground, least where a drift fills the corner.
   const contact = exp(clear.mul(-5.5)).mul(0.62).mul(float(1).sub(smoothstep(-0.1, 0.6, lee).mul(0.45)))
   const bare = mix(stone, rust, dust.mul(0.9)).mul(float(1).sub(contact))
-  const sanded = mix(bare, color(0x91492a), drift.mul(float(1).sub(ice)))
+  const sanded = mix(bare, color(0x8a431d), drift.mul(float(1).sub(ice)))
   const col = mix(sanded, mix(color(0xb9aeb0), color(0xe2dad6), broad.mul(0.5).add(grain.mul(0.5))), rime)
 
   // Scoured crests take a little polish; nothing here is wet.
@@ -160,6 +162,10 @@ export function dressWindRock(mat: THREE.MeshStandardNodeMaterial): void {
   })()
 
   mat.colorNode = skipInNormalsPrePass(col, vec3(0.5))
+  // Low and undercut faces look at the ground, not the sky. Without this the blue sky light swamps
+  // stone this dark.
+  const open = smoothstep(-0.25, 0.6, up).mul(0.6).add(0.4).mul(float(1).sub(contact.mul(0.5)))
+  mat.aoNode = skipInNormalsPrePass(open, float(1))
   mat.roughnessNode = skipInNormalsPrePass(matte.clamp(0.5, 0.96), float(1))
   mat.normalNode = bumped as N
 }
