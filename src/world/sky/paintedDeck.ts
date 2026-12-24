@@ -36,7 +36,6 @@ import {
   Fn, If, Loop, abs, acos, clamp, dot, exp, float, int, inverseSqrt, length, max, min, mix, pow, renderGroup,
   select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
-import { params } from '../../../shared/params'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { bakedCloudAtlas, blankCloudVolume, cloudAtlas } from '../../fx/post/cloudAtlas'
 import {
@@ -405,12 +404,22 @@ export interface PaintedDeck {
    * alike wherever the deck is painted.
    */
   opacity(direction: N, origin: N): N
-  /** Bake the shape noise if a look is chosen and it is not baked yet. Called when the sky is made and when the selector changes. */
+  /** Bake the shape noise if it is not baked yet. The deck's graph calls it when a shader that paints the deck is built, never while drawing. */
   prepare(): void
   dispose(): void
   /** The main camera's place, kept from the dome's own draw, for a pass whose camera is not the player's. */
   readonly eye: N
 }
+
+/**
+ * Whether graphs built now paint the deck. Read in JavaScript when the dome's material and the post
+ * chain's graph are built, never tested in a shader: at 0 neither graph holds any of the deck's nodes,
+ * textures or functions, and both are exactly the shipped ones. A change of sky.paintedDeck rebuilds
+ * both behind the settings veil (core/quality.ts).
+ */
+export function paintedDeckBuilt(): boolean { return Math.round(skyPaintedDeck.value) > 0 }
+/** The post chain's build key fragment: empty at 0, so the shipped graph's key is unchanged. */
+export function paintedDeckKey(): string { return paintedDeckBuilt() ? '|pd' : '' }
 
 let domeDeck: PaintedDeck | null = null
 /** The sky's painted deck, for skyCloudField. One sky at a time, as the cloud shadows have one set of uniforms. */
@@ -429,12 +438,10 @@ export function createPaintedDeck(): PaintedDeck {
   const weatherNode: N = texture(neutralWeatherTexture())
   const shapeNode: N = texture3D(blankCloudVolume())
   const deck: PaintedDeck = { source: null, mode: null, node: null as never, opacity: null as never, eye: null, prepare: null as never, dispose: null as never }
-  deck.prepare = () => {
-    if (Math.round(skyPaintedDeck.value) > 0) shapeNode.value = cloudAtlas().shape
-  }
-  const unlisten = params.onChange(id => { if (id === skyPaintedDeck.def.id) deck.prepare() })
-  deck.dispose = () => { unlisten() }
-  deck.prepare()
+  // Called from the graph's own build (below), which runs only when a material that paints the deck is
+  // compiled: during the covered entry preparation, or behind the settings veil when the selector changes.
+  deck.prepare = () => { shapeNode.value = cloudAtlas().shape }
+  deck.dispose = () => {}
 
   const refresh = (frame?: Frame): typeof s => {
     const id = frame?.renderId
@@ -505,6 +512,7 @@ export function createPaintedDeck(): PaintedDeck {
   }
 
   const build = (direction: N, origin: N, haze: HazeNodes | undefined, lit: boolean): N => Fn((_: unknown[], builder: N) => {
+    deck.prepare()
     const useF16 = useShaderF16(builder)
     if (useF16) enableF16(builder)
     const out = vec4(0, 0, 0, 0).toVar()

@@ -34,10 +34,10 @@ import {
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { FLAT_CLOUD_MOON, SIERRA_CLOUD_FILL } from '../../fx/post/cloudLook'
 import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudSolarExcessTrans, sierraCloudEdgeRadiance } from '../../fx/post/sunGlare'
-import { createPaintedDeck, domePaintedDeck, setDomePaintedDeck } from './paintedDeck'
+import { createPaintedDeck, domePaintedDeck, paintedDeckBuilt, setDomePaintedDeck } from './paintedDeck'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
 import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
-import { cloudSpeed, skyIonoLayers, skyUnderwaterSun, skyViewLut } from './skyParams'
+import { cloudSpeed, skyIonoLayers, skyPaintedDeck, skyUnderwaterSun, skyViewLut } from './skyParams'
 import { seaNoiseTime } from '../water/seaDetail'
 import { params } from '../../../shared/params'
 import { autoQuality, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
@@ -410,21 +410,24 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
   const threshold = float(1.0).toVar() as N
   const mask = float(0.0).toVar() as N
   const opacity = float(0.0).toVar() as N
-  // With the painted deck on (sky.paintedDeck, issue 954) the deck is this field: one definition for the
-  // clouds the dome paints and for the sun shaft mask and glare that read them, so the sun is covered or
-  // clear alike. The dome's own noise below is then not evaluated at all.
-  const painted = domePaintedDeck()
-  const ownField = painted ? (painted.mode as N).lessThan(0.5) : null
+  // With the painted deck on (sky.paintedDeck above 0, issue 954) the deck is this field: one definition
+  // for the clouds the dome paints and for the sun shaft mask and glare that read them, so the sun is
+  // covered or clear alike. Chosen here in JavaScript, when the graph is built: at 0 nothing of the deck
+  // is in the shader, and with a look chosen the dome's own noise is not in it either. Every graph that
+  // calls this is rebuilt behind the settings veil when the selector changes (the dome's by its build
+  // flags, the post chain's by paintedDeckKey in its build key).
+  const painted = paintedDeckBuilt() ? domePaintedDeck() : null
   if (painted) {
     If((painted.mode as N).greaterThan(0.5).and(c.coverage.greaterThan(0.0)), () => {
       const cover = painted.opacity(direction, c.origin ?? painted.eye).toVar()
       opacity.assign(cover)
       mask.assign(cover)
     })
+    return { noise: cloudNoise, threshold, mask, fade, opacity }
   }
   // Evaluate coarse 1-octave region first; skip FBM and Beer-Lambert exp on clear patches
   // where threshold == 1.0 (depth = max(0, cloudNoise - 1) == 0) or below the horizon.
-  If(ownField ? ownField.and(c.coverage.greaterThan(0.0)).and(fade.greaterThan(0.001)) : c.coverage.greaterThan(0.0).and(fade.greaterThan(0.001)), () => {
+  If(c.coverage.greaterThan(0.0).and(fade.greaterThan(0.001)), () => {
     const toward = select(atmoOn, shell.dir, direction).toVar() as N
     const cloudUV = (c.scaleOverElev
       ? toward.xz.mul(c.scaleOverElev.div(max(toward.y, 1e-4)))
@@ -1450,6 +1453,7 @@ export class AlienSkyMesh extends Mesh {
       includeIceHalo: boolean,
       includeLegacyIceHalo: boolean,
       leanMilkyWay: boolean,
+      includePaintedDeck: boolean,
     ) => Fn(() => {
       const hasLavaMedia = (skyLiquidMode & 1) !== 0
       const hasWaterMedia = (skyLiquidMode & 2) !== 0
@@ -1949,8 +1953,8 @@ export class AlienSkyMesh extends Mesh {
         // Skip shell ray-sphere math on every sky pixel when volumetric clouds replace the dome layer.
         // The painted deck (sky.paintedDeck above 0, issue 954): the march's own deck in place of the dome's
         // noise clouds, composited as the post chain composites the volume, so both levels show one sky.
-        const paintedMode = this.paintedDeck.mode as N
-        If(paintedMode.greaterThan(0.5).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
+        // A build flag, not a shader test: at 0 this block is not in the graph and the one below is as shipped.
+        if (includePaintedDeck) If((this.paintedDeck.mode as N).greaterThan(0.5).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
           const painted = (this.paintedDeck.node(direction, cameraPosition, this.haze as never) as N).mul(this.cloudVisibility).toVar()
           If(painted.a.greaterThan(0.0005), () => {
             // Thin Alpine edges take the sky behind them (PostChain's backdrop composite, issue 800).
@@ -1963,7 +1967,7 @@ export class AlienSkyMesh extends Mesh {
             texColor.assign(cloudCompositeHdr(texColor, painted))
           })
         })
-        If(paintedMode.lessThan(0.5).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
+        else If(coverage.greaterThan(0.0).and(this.cloudVisibility.greaterThan(0)), () => {
           // The layer's shell round the planet (atmoNodes.cloudShellNode): in view wherever the ray meets it.
           const shell = cloudShellNode(direction)
           If(select(atmoOn, shell.fade, direction.y).greaterThan(0.0), () => {
@@ -2407,6 +2411,8 @@ export class AlienSkyMesh extends Mesh {
         includeIceHalo,
         includeLegacyIceHalo,
         leanMilkyWay: leanMobile,
+        // Not a latch: the selector is changed only behind the settings veil, where a rebuild is covered.
+        includePaintedDeck: paintedDeckBuilt(),
       }
     }
     const skyFlagKey = (f: ReturnType<typeof wantSkyFlags>) =>
@@ -2424,6 +2430,7 @@ export class AlienSkyMesh extends Mesh {
       | (f.includeIceHalo ? (1 << 17) : 0)
       | (f.includeLegacyIceHalo ? (1 << 18) : 0)
       | (f.leanMilkyWay ? (1 << 19) : 0)
+      | (f.includePaintedDeck ? (1 << 20) : 0)
     const getSkyColorNode = (f: ReturnType<typeof wantSkyFlags>) => {
       const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)
@@ -2432,7 +2439,7 @@ export class AlienSkyMesh extends Mesh {
           f.sunLookMode, f.includeIono, f.domeAuroraMask, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut,
           f.includePreethamFallback, f.includeLegacyStars, f.includeTexturedPlanets,
           f.milkyWayLookMode, f.skyLiquidMode,
-          f.includeIceHalo, f.includeLegacyIceHalo, f.leanMilkyWay,
+          f.includeIceHalo, f.includeLegacyIceHalo, f.leanMilkyWay, f.includePaintedDeck,
         )
         skyColorCache.set(key, cached)
       }
@@ -2496,6 +2503,7 @@ export class AlienSkyMesh extends Mesh {
         || id === 'sky.sunHalo'
         || id === 'terrain.snowLine'
         || id === 'post.clouds'
+        || id === skyPaintedDeck.def.id
       ) syncSkyTier()
     })
     const origDispose = material.dispose.bind(material)
