@@ -47,7 +47,7 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
     const stripe = smooth(h,-.33,-.18)*(1-smooth(h,-.16,.08))*(1-cheek)
     const green = mix(fern,lime,.17+.64*smooth(h,-.19,.92)+.08*Math.sin(6*p.x+4*p.z))
     return mix(mix(green,moss,.76*stripe),cream,.92*pale)
-  },{rings:15,nearRings:20,steps:3,grain:.02,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
+  },{rings:15,nearRings:24,steps:3,grain:.02,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
 
   for (const {fore,s,hip,knee,pad,upper,lower,foot,socket} of legs) {
     // In a folded leg two points on the thigh and shin can sit almost on
@@ -74,7 +74,7 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
     ],(p,h,f,t)=>{
       along = t
       return mix(mix(fern,lime,.42+.34*h),honey,.54*smooth(t,.74,1))
-    },{rings:8,nearRings:10,steps:2,axis:[0,1,0],grain:.02})
+    },{rings:8,nearRings:fore ? 11 : 14,steps:2,axis:[0,1,0],grain:.02})
     skin.over(fixed(root,foot))
     const x = 100*pad.x, z = 100*pad.z
     skin.loft([[x-.24,-1.67,z,.115,.16],[x+.16,-1.7,z,.17,.41],[x+.44,-1.73,z,.087,.33]],
@@ -87,23 +87,42 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
       skin.loft([[x+.13,-1.68,z+dz*.14,.104],[x+dx*.59,-1.59,z+dz*.61,.088],
         [x+dx,-1.80,z+dz,.071]],(_p,h,f,t)=>mix(lime,honey,.92*t),{rings:5,steps:1,near:'only'})
       skin.loft([[x+dx-.203,-1.78,z+dz,.044],[x+dx,-1.793,z+dz,.103,.193],
-        [x+dx+.206,-1.796,z+dz,.03]],honey,{rings:6,steps:2,near:'only'})
+        [x+dx+.206,-1.796,z+dz,.03]],honey,{rings:6,steps:1,near:'only'})
     }
+  }
+  skin.over(trunk)
+  for (const s of sides) {
+    skin.loft([[-2.15,-.26,1.05*s,.025],[-1.64,-.32,1.31*s,.059],
+      [-.91,-.27,1.51*s,.066],[.1,-.17,1.55*s,.063],[.95,0,1.63*s,.036]],
+    cream,{rings:5,steps:2,near:true})
   }
   skin.finish()
   const skull = fixed(root,head)
   const mask = new Sculpt(ctx,head,'Gold rim',false,skull)
   const gaze = new Sculpt(ctx,head,'Sunlit eyes',true,skull)
   for (const s of sides) {
-    mask.oval([.007,.006,.012*s],[.0094,.0096,.0084],fern,0,10)
+    mask.oval([.007,.006,.012*s],[.0094,.0096,.0084],fern,0,12)
     mask.oval([.018,.004,.005*s],[.0011,.0007,.001],moss,0,6)
-    mask.tube([[.011,-.002,.0189*s,.00041],[.018,-.001,.0132*s,.00039],
-      [.0212,.00022,.0072*s,.00034],[.02243,.00046,0,.00032]],moss,5)
-    gaze.loft([[.002,.009,.016*s,.001],[.005,.009,.016*s,.0057,.0054],
-      [.009,.009,.016*s,.0069,.0064],[.013,.009,.016*s,.0056,.0052],[.016,.009,.016*s,.001]],
-    (_p,h,f)=>mix(honey,cream,.14+.36*h+.085*Math.cos(16*f)),{rings:11,steps:2})
-    gaze.oval([.01,.009,.01987*s],[.0052,.0026,.0038],black,0,9)
-    gaze.oval([.012,.011,.02291*s],[.0008,.0008,.00041],0xfffbe4,0,5)
+    const lip = [[.011,-.002,.0187*s,.00031],[.018,-.001,.0133*s,.00032],
+      [.02153,.00019,.0072*s,.00033],[.02246,.00041,.0039*s,.00031],[.02249,.00046,0,.00031]]
+    mask.tube(lip,moss,5)
+    mask.tube(lip.map(([x,y,z,r])=>[x-.00011,y-.00051,z,r*1.32]),cream,5,1)
+    // Concentric rings turn from a round cornea into a horizontal pupil.
+    // The dark fibres cross between rings, inside the wet rim of the iris.
+    const iris = [
+      [13,4.6,4.9],[15.5,6.6,6.9],[17.1,6.94,7.12],[18.3,6.81,7.03],
+      [19.2,6.43,6.79],[20.1,5.82,6.39],[20.9,5.06,6.01],[21.52,4.18,5.63],
+      [21.96,3.23,5.25],[22.17,2.65,5.01],[22.28,2.28,4.88],[22.83,1.71,3.79],[23.06,.19,.39],
+    ]
+    gaze.loft(iris.map(([z,h,w])=>[.009+(z-17)*.00018,.009,z*s*.001,h*.001,w*.001]),
+    (_p,h,f,t)=>{
+      if (t>.79) return black
+      const a = Math.atan2(f,h)
+      const net = Math.abs(Math.sin(9*a+17*t)*Math.cos(6*a-13*t))
+      const gleam = mix(honey,cream,.23+.24*h+.14*Math.cos(13*a))
+      return mix(gleam,black,t<.24 ? .82 : .56*smooth(net,.43,.85))
+    },{axis:[-s,0,0],rings:9,nearRings:24,steps:1,near:true})
+    gaze.oval([.012,.011,.02277*s],[.0008,.0008,.00054],0xfffbe4,0,5)
     // The translucent-looking rim rises from below, leaving the iris round.
     mask.over(fixed(root,lids))
     mask.oval([.009,.002,.0148*s],[.0078,.00165,.0077],fern,0,10)
@@ -128,8 +147,8 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
       const cling = unit(p.cling)*(1-arch)
       const voice = unit(p.call)*(1-arch)
       const breath = Math.sin(4.3*t+.39*Math.sin(t))
-      body.position.y = -.0036*crouch+.00043*breath+.0017*voice
-      body.rotation.z = .31*Math.sin(2*Math.PI*phase)+.096*cling+.16*voice
+      body.position.set(-.007*crouch,-.0064*crouch+.00043*breath+.0017*voice,0)
+      body.rotation.z = .31*Math.sin(2*Math.PI*phase)+.096*cling+.16*voice+.125*crouch
       head.rotation.set(0,-MathUtils.clamp(p.headYaw,-.44,.44),
         -.09*cling-MathUtils.clamp(p.headPitch,-.41,.41)+.16*voice-.13*arch,'YZX')
       head.position.y = .004+.004*voice
@@ -137,7 +156,7 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
       lids.position.y = .002+.0069*blink
       lids.scale.set(1,1+4.22*blink,1+.168*blink)
       throat.scale.setScalar(.42+.056*breath+.58*voice)
-      for (const {fore,s,goal,pad,solve} of legs) {
+      for (const {fore,s,goal,pad,foot,solve} of legs) {
         // The hands peel first and reach the new leaf ahead of the feet.
         const flight = smooth(phase,fore ? 0 : .07,fore ? .26 : .38)*(1-smooth(phase,fore ? .54 : .68,fore ? .87 : 1))
         reach.set(fore ? .039 : -.066,fore ? .004 : -.012,s*(fore ? .019 : .018))
@@ -145,6 +164,7 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
         goal.turn.setFromAxisAngle(up,-s*(fore ? .17 : -.13)*cling)
         goal.turn.multiply(turn.setFromAxisAngle(side,(fore ? -.19 : -2.89)*flight))
         solve()
+        foot.scale.z = 1+(fore ? .31 : .21)*crouch
       }
     },
   }}

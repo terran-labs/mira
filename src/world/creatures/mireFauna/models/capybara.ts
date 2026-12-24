@@ -57,8 +57,8 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
   const coat = mix(straw,umber,.22*ctx.random())
   const hair = new Sculpt(ctx,root,'Russet guard coat',false,pelt)
   hair.loft([
-    [-.549,-.071,0,.036,.049],[-.53,-.04,0,.106,.131],[-.472,-.009,0,.187,.19],
-    [-.384,.023,0,.239,.22],[-.288,.019,0,.25,.239],[-.202,.006,0,.246,.245],
+    [-.549,-.071,0,.036,.049],[-.53,-.04,0,.106,.131],[-.472,.002,0,.205,.201],
+    [-.384,.038,0,.254,.228],[-.288,.027,0,.265,.243],[-.202,.008,0,.251,.245],
     [-.105,.004,0,.245,.243],[.005,.003,0,.238,.238],[.113,.009,0,.226,.219],
     [.217,.024,0,.215,.204],[.297,.056,0,.194,.181],[.359,.085,0,.178,.162],
     [.421,.111,0,.17,.161],[.493,.12,0,.164,.158],[.553,.112,0,.152,.15],
@@ -68,26 +68,29 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
     const face = smooth(p.x,.517,.682)
     p.z *= 1+.31*face*(1-Math.abs(f))
     p.y += .027*h*(1-Math.abs(h))*face
+    p.y -= .026*smooth(-h,.06,.94)*(1-smooth(Math.abs(p.x),.13,.41))
     const cheek = smooth(p.x,.334,.534)*(1-face)*smooth(-h,.13,.84)
     const gold = mix(coat,flax,.43*cheek+.26*smooth(-h,.31,.87))
     return mix(mix(gold,umber,.39*smooth(h,.08,.94)+.053*Math.sin(92*p.x+57*p.z)),coffee,.91*smooth(p.x,.483,.665))
   },{rings:17,nearRings:24,steps:2,grain:2.7,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
 
   for (const {upper,lower,foot,fore,s,pad,x,socket} of legs) {
-    const k = fore ? 1 : 1.16, e = x+(fore ? -.031 : .042), z = pad.z
+    const k = fore ? 1 : 1.14, e = x+(fore ? -.022 : .03), z = pad.z
     const down = point(0,-1)
     hair.over(strand(root,upper,[
-      {bone:lower,at:point(e,-.207),way:down,soft:.086},
+      {bone:lower,at:point(e,-.234),way:down,soft:.143},
       {bone:foot,at:point(pad.x,-.367),way:down,soft:.032},
     ]))
     hair.limb(socket,[
-      [x,-.148,z,.108*k,.074],[e*.5+x*.5,-.182,z,.096*k,.07],
-      [e,-.214,z,.081*k,.065],[e,-.246,z,.066,.056],
+      [x,-.12,z,.105*k,.073],[e*.5+x*.5,-.166,z,.098*k,.072],
+      [e,-.212,z,.08*k,.066],[e,-.253,z,.066,.058],
       [e*.65+pad.x*.35,-.295,z,.049,.048],[pad.x,-.349,z,.034,.035],
       [pad.x,-.375,z,.037,.038],[pad.x+.02,-.395,z,.052,.041],
       [pad.x+.029,-.409,z,.045,.035],
     ],(p,h,f,t)=>{
-      p.y += (.056*s*f-.053)*Math.max(0,1-t/.69)
+      // The inside starts beneath the belly and descends all the way to the paw.
+      const inside = .5-.5*s*f
+      p.y += inside*Math.min(0,-.257-.148*t-p.y)
       return mix(coat,coffee,.16+.69*smooth(t,.33,.93))
     },{rings:9,nearRings:12,steps:2,fixedUp:[1,0,0],grain:2})
     hair.over(fixed(root,foot))
@@ -103,22 +106,26 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
     }
   }
   hair.finish(false,groom({...ctx,random:bristles},{
-    hairs:[2560,436,145,0],length:.04,root:.62,tip:1.42,
-    thick(p) { return smooth(p.y,-.32,-.087)*(1-smooth(p.x,.355,.61)) },
+    hairs:[2850,514,135,0],length:.031,root:1.02,tip:1.21,
+    thick(p) { return smooth(p.y,-.37,-.289)*(1-smooth(p.x,.355,.61))*(1+1.8*smooth(-p.y,.096,.265)) },
     lie(p,n,random,along,hair) {
       const side = Math.tanh(20*p.z)
       const crest = smooth(p.y,.084,.23)
       // A narrow part over the spine opens into russet streaks on the flanks.
-      along.set(-.88,-.68+.55*crest,.56*side*crest+.24*(random()-.5))
+      const cuff = smooth(-p.y,.085,.26)
+      along.set(-.74+.68*cuff,-.72+.53*crest,.56*side*crest+.15*(random()-.5))
       along.addScaledVector(n,-along.dot(n)).normalize()
-      hair.shade.x *= 1.24
-      hair.shade.z *= .87
-      hair.spread = .82
-      return (.026+.029*random())*(1-.56*smooth(p.x,.29,.58))
+      hair.shade.x *= 1.065
+      hair.spread = .75
+      hair.lift = .73
+      const ruff = smooth(Math.abs(p.x),.124,.284)*(1-smooth(p.x,.341,.55))
+      return (.021+.012*random())*(.85+.49*ruff+.25*cuff)
     },
     under(p,uv,n,shade) {
       const crest = smooth(p.y,.14,.22)*(1-smooth(p.x,.351,.512))
-      shade.multiplyScalar(.91-.26*crest*(1-smooth(Math.abs(p.z),0,.045)))
+      const wave = Math.sin(46*p.x-24*p.y+30*Math.abs(p.z))
+      uv.set(-1.42*p.y-.56*p.x+.013*wave,3.65*(p.x-.34*p.y+.4*Math.abs(p.z)))
+      shade.multiplyScalar(.94+.046*wave-.16*crest*(1-smooth(Math.abs(p.z),0,.045)))
       shade.z *= 1+.17*crest
     },
   }))
@@ -174,11 +181,12 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
       const breath = Math.sin(1.74*t+phase+.27*Math.sin(.46*t+phase))
       const sway = walk*Math.sin(p.stride)
       const rock = .008*walk*Math.cos(p.stride*2-.42)
-      pelvis.position.set(-.29,-.145*loaf-.144*resting+rock,.012*sway)
+      const sink = .038*(1-loaf)*(1-swim)*(1-resting)*(1-.53*walk)
+      pelvis.position.set(-.29,-sink-.145*loaf-.144*resting+rock,.012*sway)
       pelvis.rotation.set(1.57*roll+.052*sway,-.038*sway,.009*walk*Math.cos(p.stride))
       loin.position.y = .004*breath-.009*unit(p.passenger)
       loin.rotation.set(-.058*sway,.033*sway,.011*walk*Math.sin(p.stride*2))
-      chest.rotation.set(-.039*sway,.037*sway,.013*breath-.019*loaf)
+      chest.rotation.set(-.039*sway,.037*sway,.013*breath-.019*loaf-.48*sink)
       const doze = loaf*unit(p.doze)
       const pitch = MathUtils.clamp(p.headPitch,-.4,.45)*(1-swim)*(1-doze)
       const yaw = MathUtils.clamp(p.headYaw,-.68,.68)

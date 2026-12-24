@@ -54,6 +54,8 @@ export type BirdBuilder = (ctx: Coat, root: THREE.Group) => BirdModel
 // also be built without the flight recipe mounted.
 export interface HeronPose extends BirdPose {
   prints?: readonly Print[]
+  balance?: number
+  dip?: number
   stretch?: number
   step?: number
   restLeg?: number

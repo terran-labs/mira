@@ -102,7 +102,7 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
     for (let j=0;j<7;j++) {
       const x = .127-.036*j, reach = .952-.008*(j-2)**2
       coat.loft([[x,.031,.647*s,.006,.021],[x-.031,.032,.797*s,.006,.02],
-        [x-.07-.008*j,.046,reach*s,.002,.012]],mix(ink,slate,.27-.03*j),
+        [x-.07-.008*j,.046,reach*s,.001,.006]],mix(ink,slate,.27-.03*j),
       {axis,rings:6,steps:1,near:j%2 ? 'only' : true,grain:.2})
     }
   }
@@ -114,9 +114,9 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
   // when the arm opens, leaving the darker flight feathers visible below.
   for (const s of sides) {
     coat.loft([[-.277,.004,.111*s,.01,.007],[-.202,.026,.129*s,.048,.026],
-      [-.099,.032,.135*s,.076,.038],[-.004,.031,.113*s,.079,.041],
+      [-.099,.024,.133*s,.087,.041],[-.004,.031,.121*s,.08,.041],
       [.084,.036,.092*s,.046,.027],[.13,.037,.059*s,.016,.011]],
-    (p,h)=>mix(slate,silver,.23+.23*h+.08*Math.cos(112*p.y-17*p.x)),
+    (p,h)=>mix(slate,silver,.21+.18*h+.085*Math.cos(84*p.y-17*p.x)),
     {rings:8,steps:2,grain:.25,near:true,fixedUp:[0,1,0]})
   }
   for (const s of sides) for (let i=0;i<2;i++) {
@@ -144,7 +144,8 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
   return {
     span:1.905,length:1.12,perch:perch.clone(),beakTip,
     pose(p,t) {
-      const spread = unit(p.spread)*(1-unit(p.tuck)), fold = 1-spread
+      const open = unit(p.spread)*(1-unit(p.tuck))
+      const balance = p.balance??0, dip = unit(p.dip)
       const fly = unit(p.level), extend = unit(p.legs)
       const rest = MathUtils.clamp(p.restLeg??0,-1,1)*extend
       const shake = unit(p.shake)*Math.sin(28*t)
@@ -155,14 +156,15 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
       const a = .54*stretch-.59*fly-lean+.012*breath
       const b = -.64*stretch+.75*fly-.81*lean
       const c = .61*stretch-.63*fly-.45*lean
-      body.position.set(0,.003*breath-.007*Math.abs(rest),-.044*rest)
-      body.rotation.x = .061*shake-.023*rest
+      body.position.set(0,.003*breath-.009-.007*Math.abs(rest)-.018*balance*balance-.021*dip,
+        -.044*rest-.021*balance)
+      body.rotation.x = .061*shake-.023*rest-.105*balance+.076*dip
       body.scale.set(1,1+.044*fluff,1+.068*fluff)
       chest.rotation.set(0,.13*yaw,a,'YZX')
       bend.rotation.set(0,.31*yaw,b-a,'YZX')
       nape.rotation.z = c-b
       placeOf(nape,root,at,counter)
-      head.rotation.set(.08*watch,yaw,-p.headPitch-.22*watch,'YZX')
+      head.rotation.set(.08*watch+.008*balance,yaw,-p.headPitch-.22*watch,'YZX')
       head.quaternion.premultiply(counter.invert())
       jaw.rotation.z = -.17*unit(p.beak)
       tail.rotation.set(p.tailTwist,0,p.tailPitch)
@@ -185,7 +187,9 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
       }
       settle(body,legs)
       for (const {arm,coverts,elbow,hand,s} of wings) {
-        const beat = MathUtils.clamp(p.flap,-1,1)*spread
+        const brace = s>0 ? dip : 0
+        const spread = open+.47*brace, fold = 1-spread
+        const beat = MathUtils.clamp(p.flap,-1,1)*open+.39*brace
         const flex = unit(p.flex)*spread
         const sweep = 1.481*fold+.28*flex
         arm.position.set(.068-.026*fold,.035+.005*fold,s*(.098-.011*fold))
@@ -197,7 +201,7 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
         coverts.rotation.z = 1.41*fold
         coverts.scale.x = 1-.27*fold
         hand.rotateZ(1.48*fold)
-        hand.scale.set(1-.68*fold,1,1-.06*fold)
+        hand.scale.set(1-.68*fold,1,1+.122*fold)
       }
     },
   }

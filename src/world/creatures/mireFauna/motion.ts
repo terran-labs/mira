@@ -144,7 +144,7 @@ export function capybara(ctx: Coat, plan: MirePlan, i: number) {
     p.blink = blink(frame.now+i*2)
     model.pose(p,frame.now)
   }
-  return {root,pose,model}
+  return {root,pose,model,stance:p}
 }
 
 export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typeof capybara>) {
@@ -198,6 +198,10 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
         plant(frame,angle,rise(t,a,b),turn?2:4,x,z,turn)
       } else plant(frame,angle,0,1,0,0,0)
     }
+    const {stride,gait,float} = host.stance
+    const riding = rise(visit,.985,1)
+    p.balance = riding*gait*(1-float)*Math.sin(stride-.32)
+    p.dip = riding*rise(float,.08,.57)*(1-rise(float,.6,.99))
     p.level = p.spread = rise(flight,0,.72)
     p.legs = 1-p.level
     p.flap = Math.sin(t*tau*1.12)
