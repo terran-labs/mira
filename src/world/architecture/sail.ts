@@ -29,9 +29,11 @@ export function emitSail(m: Parameters<BaseDetail>[0], s: SailSpec, lod: SpaceBa
     Array.from({ length: cols + 1 }, (_, j) => cloth(i / rows, j / cols)))
   // Normals come from the surface itself, so a coarse level is lit like the fine one.
   const normals = grid.map((row, i) => row.map((_, j): Point => {
-    const t = i / rows, u = j / cols, e = 0.004
-    const a = cloth(Math.max(0, t - e), u), b = cloth(Math.min(1 - e, t + e), u)
-    const c = cloth(t, Math.max(e, u - e)), d = cloth(t, Math.min(1, u + e))
+    const e = 0.004
+    // Step in from every edge, so the two samples each way never land on the same spot.
+    const inside = (v: number) => Math.min(1 - 2 * e, Math.max(2 * e, v))
+    const t = inside(i / rows), u = inside(j / cols)
+    const a = cloth(t - e, u), b = cloth(t + e, u), c = cloth(t, u - e), d = cloth(t, u + e)
     const p = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], q = [d[0] - c[0], d[1] - c[1], d[2] - c[2]]
     const n: Point = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]]
     const l = Math.hypot(...n) || 1

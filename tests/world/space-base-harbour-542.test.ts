@@ -50,6 +50,8 @@ describe('Trade Wind Harbour', () => {
       if (sail.kind !== 'sail') throw Error('Missing sail')
       for (let i = 0; i < positions.length; i += 3) {
         if (positions[i + 1] < sail.y + sail.foot) continue
+        // A zero normal draws the cloth beside the mast as a flat dark strip.
+        expect(Math.hypot(normals[i], normals[i + 1], normals[i + 2])).toBeCloseTo(1, 3)
         const key = [0, 1, 2].map(k => positions[i + k].toFixed(3)).join()
         const set = seen.get(key) ?? new Set()
         set.add([0, 1, 2].map(k => Math.abs(normals[i + k]).toFixed(3)).join())
