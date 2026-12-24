@@ -180,6 +180,16 @@ export const GEOMORPH = {
   troughGapCells: 6,
   troughGapFine: 0.35,
   /**
+   * A way up beside every arrival pad, by construction. The gap noise knows nothing of where a
+   * player starts: measured over 13 seeds with roads shut, 3 reached nothing off the valley floor
+   * because no gap happened to open onto the pad's own meadow. So the nearest stretch of range edge
+   * to each pad that has at least padGate metres of massif behind it (0: no gates) is opened as a
+   * side valley padGateWidth metres to either side of its line, looked for within padGateReach.
+   */
+  padGate: 0,
+  padGateWidth: 55,
+  padGateReach: 600,
+  /**
    * The grade of a ramp through the trough wall (tangent), 0 for the alp's own. The alp climbs at
    * alpGrade, 14 degrees, which is the most a Buggy stands on: drawn at that, smoothed and settled,
    * a ramp came out over the limit as often as under it, and on seed 894493 the only way up from
@@ -274,6 +284,8 @@ export const GLACIATED = {
   troughGapCells: 2,
   troughGapFine: 0.1,
   rampGrade: 0.17,
+  // And one side valley beside every pad, whatever the noise did (see padGate).
+  padGate: 250,
   arete: 0.3,
   trough: 70,
   troughLedge: 8,
@@ -1298,6 +1310,39 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const headSite = new Uint8Array(fineCount)
     const pSeed = subSeed(options.seed, 1009)
     const gapCells = Math.max(1, Math.round(T.troughGapCells))
+    // Each gate is a line from the range's edge straight in: from the pad, the nearest point of a
+    // set lies along the set's own normal, so the line runs square to the wall.
+    const gates: { x: number; z: number; ux: number; uz: number; length: number }[] = []
+    if (T.trough > 0 && T.padGate > 0) {
+      const reach = Math.ceil(T.padGateReach / fineCell)
+      for (const pad of options.pads) {
+        const pi = Math.round((pad.x + size / 2) / fineCell), pj = Math.round((pad.z + size / 2) / fineCell)
+        let best = -1, bestD = Infinity, bestI = 0, bestJ = 0
+        // Failing a massif that wide, the widest one in reach.
+        let widest = -1, widestW = 0, widestI = 0, widestJ = 0
+        for (let dj = -reach; dj <= reach; dj++) {
+          const row = wrapIndex(pj + dj, fineN) * fineN
+          for (let di = -reach; di <= reach; di++) {
+            const k = row + wrapIndex(pi + di, fineN)
+            // The edge: massif cells a cell or two in from open ground.
+            if (!(dist[k] > 0) || dist[k] > 2.5 * fineCell) continue
+            const d = di * di + dj * dj
+            if (d > reach * reach) continue
+            const here = width[k] > crest[k] ? width[k] : crest[k]
+            if (here >= T.padGate) { if (d < bestD) { bestD = d; best = k; bestI = di; bestJ = dj } }
+            else if (here > widestW) { widestW = here; widest = k; widestI = di; widestJ = dj }
+          }
+        }
+        if (best < 0) { best = widest; bestI = widestI; bestJ = widestJ }
+        if (best < 0) continue
+        const away = Math.hypot(bestI, bestJ) || 1
+        const w = width[best] > crest[best] ? width[best] : crest[best]
+        gates.push({
+          x: (pi + bestI) * fineCell - size / 2, z: (pj + bestJ) * fineCell - size / 2,
+          ux: bestI / away, uz: bestJ / away, length: 0.85 * w,
+        })
+      }
+    }
     for (let j = 0; j < fineN; j++) {
       const zN = (j * fineCell) / size
       for (let i = 0; i < fineN; i++) {
@@ -1329,6 +1374,14 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           // so a massif keeps its face from the valley and a Buggy still finds a way up every
           // couple of hundred metres.
           walled = T.troughRamp > 0 ? smoothstep(T.troughRamp, T.troughRamp + T.troughEdge, gap < 0 ? -gap : gap) : smoothstep(T.troughGaps - 0.5, T.troughGaps - 0.32, gap)
+          for (const g of gates) {
+            let dx = i * fineCell - size / 2 - g.x, dz = j * fineCell - size / 2 - g.z
+            dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size)
+            const run = clamp(dx * g.ux + dz * g.uz, -24, g.length)
+            const off = Math.hypot(dx - run * g.ux, dz - run * g.uz)
+            const shut = smoothstep(T.padGateWidth, T.padGateWidth + 40, off)
+            if (shut < walled) walled = shut
+          }
         }
         let t3 = T.alpShare * (1 + 0.3 * wide) + T.gapReach * (1 - walled) * (T.trough > 0 ? 1 : 0)
         if (t3 > 0.85) t3 = 0.85
