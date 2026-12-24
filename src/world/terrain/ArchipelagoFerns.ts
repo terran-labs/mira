@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { attribute, diffuseColor, float, Fn, If, mix, modelPosition, positionGeometry, positionLocal, smoothstep, vec4 } from 'three/tsl'
+import { attribute, diffuseColor, float, Fn, If, mix, modelPosition, positionGeometry, positionLocal, positionPrevious, sin, smoothstep, vec3, vec4 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
@@ -15,7 +15,8 @@ import { bankProbes, buildFernGeometry, CROWN_RADIUS, FERN_LEVELS } from './casc
 import { nearEnclosurePlan } from './caves/enclosurePlan'
 import { forestOccupancy } from './forest'
 import { lavaSurfaceAt } from './lava'
-import type { TerrainMaterial } from './material'
+import { gustPhase, windAmp, windDir } from './grassWind'
+import type { GroundNode, TerrainMaterial } from './material'
 import { rng, subSeed } from './noise'
 import { PlantShadowReach, PlantShadows, plantShadowMask } from './plantShadows'
 import { distanceToPolyline } from './raster'
@@ -43,6 +44,24 @@ export function fernPose(p: FernSite, x = 0, z = 0) {
 export function fernColor(p: FernSite) {
   const warmth = .5 + .5 * Math.sin(p.yaw + p.scale)
   return new THREE.Color(.078 + .036 * warmth, .226 + .05 * warmth, .081 - .024 * warmth)
+}
+
+/** Use the bare frond's reach so the curl barely moves and the arch leads the
+ * hanging tip, at every level. A vehicle holding a blade down takes precedence. */
+function fernPosition() {
+  const pressed = landPartingPosition('press')
+  return Fn((_: unknown[], builder: GroundNode) => {
+    const p = pressed.toVar()
+    const tip = smoothstep(.34, 2.12, positionGeometry.xz.length()).toVar()
+    const flex = tip.mul(.96).add(smoothstep(.12, .96, positionGeometry.y).mul(.04))
+    const free = float(1).sub(smoothstep(0, .05, positionLocal.y.sub(p.y)))
+    const along = p.add(modelPosition).xz.dot(windDir)
+    const gust = sin(along.mul(.08).sub(gustPhase).add(tip.mul(.72))).mul(.65).add(.35)
+    const sway = windDir.mul(gust.mul(windAmp).mul(.14).mul(flex).mul(free)).toVar()
+    const delta = vec3(sway.x, 0, sway.y)
+    if (builder.needsPreviousData()) positionPrevious.addAssign(delta)
+    return p.add(delta)
+  })()
 }
 
 /** Read the bank only at the foot. Three applies the vertex and plant colours first,
@@ -219,7 +238,7 @@ export class ArchipelagoFerns implements System {
       useAdaptiveRoughEnvironment(this.material, 0.78)
       fernSurface(this.material, this.look)
       // Fronds are laid down under a hull, as grass is, instead of standing in its bodywork (issue 710).
-      this.material.positionNode = landPartingPosition('press')
+      this.material.positionNode = fernPosition()
       Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
       this.material.maskShadowNode = plantShadowMask(FERN_SHADOWS)
       this.masked = solidMask(mobile)

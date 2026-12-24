@@ -55,6 +55,7 @@ import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
 import { KIND_VOLCANIC } from './settings'
 import { RIVER_WIDEN, waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
+import { gustPhase, windAmp, windDir } from './grassWind'
 import { hash2, phash2, pperlin, smoothstep, subSeed } from './noise'
 import { ZONE_WIND, zoneTop } from './elevationZones'
 import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneWindScour } from './elevationZonesShader'
@@ -519,15 +520,6 @@ const hermite = (x: GroundNode, e0: number | GroundNode, invSpan: number | Groun
 }
 const invHermite = (x: GroundNode, e1: number | GroundNode, invSpan: number | GroundNode): THREE.Node<'float'> =>
   float(1).sub(hermite(x, e1, invSpan))
-
-/**
- * The wind the grass leans in: the room's prevailing wind from the weather (its heading,
- * and its strength as 0.35 in a calm to 1.6 in a gale), so gusts cross a meadow the way
- * the clouds and the sea are going. `gustPhase` advances faster in a stronger wind.
- */
-const windDir = uniform(new THREE.Vector2(0.86, 0.51)).setGroup(renderGroup)
-const windAmp = uniform(1).setGroup(renderGroup)
-const gustPhase = uniform(0).setGroup(renderGroup)
 
 /** Turns plant colours round the colour wheel (terrain.floraHue). */
 const hueTurn = uniform(new THREE.Matrix3()).setGroup(renderGroup)
