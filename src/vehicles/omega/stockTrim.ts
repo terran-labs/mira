@@ -1,6 +1,7 @@
 // Authored fixed roof and configuration-specific running gear from blender/omega_class_a.py.
 // All stations are in its forward-positive, Z-up frame.
 import { Vector3 } from 'three/webgpu'
+import { foldedRail } from '../skins/rail'
 import { TRACK_POD_HALF_WIDTH, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 import { OMEGA_BUILDS, omegaSpareCollider } from './omegaChassis'
 import { StockParts, type Point } from './stockGeometry'
@@ -552,7 +553,44 @@ function runningGear(parts: StockParts, spec: OmegaShapeSpec) {
   parts.box('silver', [2 * bellyWidth, 2.07 - rear - 0.34, 0.028], [0, (2.07 + rear + 0.34) / 2, -0.605], 0.008)
 }
 
+const cargoStudy = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('study1065') : null
+const cargoProfiles = {
+  1: { bays: 1, rise: .093, thickness: .024, metal: 'silver', flutes: 1 },
+  2: { bays: 3, rise: 0, thickness: .072, metal: 'matte', flutes: 3 },
+  3: { bays: 2, rise: -.115, thickness: .038, metal: 'accent', flutes: 2 },
+}
+
+/** Echo the stamped vents in the rear post along the tandem wheel opening.
+ * Use the body crease below the glass, clear of both the rear door and liftgate. */
+function cargoTrim(parts: StockParts, spec: OmegaShapeSpec, side: number) {
+  if (cargoStudy !== '1' && cargoStudy !== '2' && cargoStudy !== '3') return
+  const profile = cargoProfiles[cargoStudy]
+  const from = spec.axles[1] + .29, to = spec.axles[2] - .42
+  const station = (t: number) => {
+    const along = mix(from, to, t), height = .313 + (t - .5) * profile.rise
+    const x = spec.xPlan(along) + quarterBulge(along) - dIn(height)
+    return { x, along, height, depth: .043, halfHeight: profile.thickness }
+  }
+  for (let i = 0; i < profile.bays; i++) {
+    const a = station((i + .018) / profile.bays), b = station((i + .982) / profile.bays)
+    parts.rings(profile.metal, foldedRail(side, a, b, .18), 26)
+    if (profile.bays > 1) {
+      const edge = (s: typeof a) => ({ ...s, x: s.x + .036, depth: .011, halfHeight: .009 })
+      parts.rings('silver', foldedRail(side, edge(station((i + .15) / profile.bays)),
+        edge(station((i + .85) / profile.bays))), 28)
+    }
+  }
+  for (let i = 0; i < profile.flutes; i++) {
+    const vent = (along: number, height: number) => ({
+      x: glassX(height) + .012, along, height, depth: .021, halfHeight: .016,
+    })
+    const z = .59 + .052 * i
+    parts.rings(profile.metal, foldedRail(side, vent(-1.039, z), vent(-1.319 + i * .039, z + profile.rise * .26)), 24)
+  }
+}
+
 function cargoSail(parts: StockParts, spec: OmegaShapeSpec, side: number) {
+  if (spec.build === 3) cargoTrim(parts, spec, side)
   // The forward edge clears the rear door's drop glass. The aft edge pulls
   // forward into the roof, leaving a broad foot that rolls into the quarter.
   const frontRoofY = -0.983, rearRoofY = -1.243
