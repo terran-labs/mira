@@ -24,7 +24,6 @@ class NoticeElement extends EventTarget {
   innerHTML = ''
   textContent = ''
   hidden = false
-  classList = { toggle() { return false } }
   setAttribute() {}
   private children = new Map<string, NoticeElement>()
   querySelector(selector: string): NoticeElement {
