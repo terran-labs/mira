@@ -96,6 +96,7 @@ BESIDE_FILM = 2  # captures beside a film
 FAST_SLOTS = int(os.environ.get('NEXUS_FAST_SLOTS') or 1)
 FAST_ASKS_S = 900
 FAST_LIMIT_S = float(os.environ.get('NEXUS_FAST_LIMIT_S') or 300)
+DAY_S = 24 * 3600
 KEEPS_PLACE_S = 2 * 3600  # how long the place of a job skipped as stale waits for the same job on a newer commit
 # How many jobs of one issue may wait in the ordinary line, checked at `add` (#1066). One thread alone: 8. An issue that
 # several threads work on (the --by ids of its jobs, running ones too) counts per thread instead: 4 each and 24 in all,
@@ -151,6 +152,19 @@ def jobs(folder):
         except FileNotFoundError:
             pass  # it moved on while we were looking
     return sorted(found, key=lambda j: j['added'])
+
+
+def ended(seconds):
+    """The jobs that ended in the last so many seconds, oldest in the line first. By when they ended and not the last few
+    hundred by when they were added: on 24 December 2026 two jobs that had waited four hours were not among those (#1038)."""
+    since, found = time.time() - seconds, []
+    for p in DONE.glob('*.json'):
+        try:
+            if p.stat().st_mtime >= since:  # a record is written when its job ends, so the others need not be read
+                found.append(json.loads(p.read_text()))
+        except FileNotFoundError:
+            pass
+    return sorted((j for j in found if j.get('finished', 0) >= since), key=lambda j: j['added'])
 
 
 def git(*args):
@@ -261,8 +275,8 @@ def add(kind, args, by=None, base=False, here=False, away=False):
             print(f"replaces the older waiting {old['id']}", file=sys.stderr)
     # A job skipped as stale gives its place to the same job on a newer commit, once. Otherwise a builder who pushes
     # more often than the line is long would start at the back every time and never see a picture.
-    for old in jobs(DONE)[-400:]:
-        if old.get('rc') == 'stale' and not old.get('kept') and time.time() - old['finished'] < KEEPS_PLACE_S and old['type'] == kind and lane(old) == lane(job) \
+    for old in ended(KEEPS_PLACE_S):
+        if old.get('rc') == 'stale' and not old.get('kept') and old['type'] == kind and lane(old) == lane(job) \
                 and VERSION.sub('', old.get('name') or '') == VERSION.sub('', job['name']):
             job['added'] = min(job['added'], old['added'])
             put(DONE / f"{old['id']}.json", {**old, 'kept': jid})
@@ -389,7 +403,7 @@ def outdated(job):
     if job.get('first') or job.get('next'):
         return ''
     tips = nexus_tips()
-    found = verdict(job, tips, set(tips.values()), jobs(WAITING) + jobs(RUNNING) + jobs(DONE)[-400:])
+    found = verdict(job, tips, set(tips.values()), jobs(WAITING) + jobs(RUNNING) + ended(DAY_S))
     return found[1] if found and found[0] == 'stale' else ''
 
 
@@ -457,7 +471,7 @@ def lend(host, kind):
     """Hand the first capture or short run that may go to the worker on another Mac and print it as JSON, or nothing."""
     beat(host)
     its = note_of(host).get('lane') if note_of(host).get('lane') in issues_away() else None
-    here = {lane(j) for j in jobs(RUNNING) + jobs(DONE)[-400:] if j.get('type') == 'capture' and not j.get('host') and 'started' in j and time.time() - j.get('finished', time.time()) < SAME_PLACE_S}
+    here = {lane(j) for j in jobs(RUNNING) + ended(SAME_PLACE_S) if j.get('type') == 'capture' and not j.get('host') and 'started' in j}
     can = [j for j in in_order()[0] if may_be_lent(j, kind)]
     wanted = {'#' + i for i in listed('away')}  # the coordinator's list of issues that go there first
     free = [j for j in can if lane(j) not in here | issues_away()]
@@ -552,7 +566,7 @@ def stale(tips_file):
         tip_of = nexus_tips()
         source = 'the branches Nexus has, which are as fresh as the last bundle'
     tips = set(tip_of.values())
-    waiting, later = jobs(WAITING), jobs(WAITING) + jobs(RUNNING) + jobs(DONE)[-400:]
+    waiting, later = jobs(WAITING), jobs(WAITING) + jobs(RUNNING) + ended(DAY_S)
     rows = [(v[0], j, v[1]) for j, v in ((j, verdict(j, tip_of, tips, later)) for j in waiting) if v]
     groups = {}
     for j in waiting:
