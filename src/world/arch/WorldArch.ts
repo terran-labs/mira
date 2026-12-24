@@ -40,7 +40,7 @@ import { archDesignation } from './archGlyphs'
 import { type ArchMaterial, createArchMaterial } from './archMaterial'
 import { type BuiltArch, buildArch } from './archMesh'
 import { seatOnStone } from './archStanding'
-import { ARCH_OPENING_HEIGHT, type ArchDestination, archFacePose, type ArchLook, type ArchSite, type ArchStepPlate, type PortalPose } from './contract'
+import { ARCH_OPENING_HEIGHT, type ArchDestination, archExitPose, archFacePose, type ArchLook, type ArchSite, type ArchStepPlate, type PortalPose } from './contract'
 import { DrawnOver } from './drawnOver'
 import { HeldScene } from './heldScene'
 import { type HoldBackend, HoldPipelines } from './holdPipelines'
@@ -116,6 +116,8 @@ export class WorldArch implements System {
   private filling = false
   /** The far view is dissolving into the real world after a crossing: its opening stays locked to the camera. */
   private handingBack = false
+  /** The plane a vehicle has come out of with its camera still behind it: until that is out too, the opening is empty. */
+  private emerging: PortalPose | null = null
   /** The opening's frame in the camera's own space, taken at the crossing, so the view stays put on screen. */
   private readonly lock = new THREE.Matrix4()
   /** The far world's pipelines, while the vehicle is held and for a little after. */
@@ -233,7 +235,7 @@ export class WorldArch implements System {
       const onScreen = (object: object) => this.view?.owns(object as THREE.Object3D) === true || this.onVehicle(object as THREE.Object3D)
       // What waits for its shader is left out of the picture meanwhile. That is only unseen behind the
       // far view: with nothing over the screen it would be a black frame, so then nothing waits.
-      const covered = () => this.view?.apertureMesh.visible === true
+      const covered = () => this.covers
       this.hold = new HoldPipelines(this.game.renderer.backend as unknown as HoldBackend, this.game.scene, object => !(covered() || this.hold?.hasArrived) || onScreen(object))
       this.stage = new HeldScene(this.game.scene, object => onScreen(object) || object instanceof AlienSkyMesh)
       this.over?.restore()
@@ -245,6 +247,7 @@ export class WorldArch implements System {
     this.stage = null
     this.filling = false
     this.awaitingGround = false
+    this.emerging = this.site ? archExitPose(this.site.pose, front) : null
     // The full-screen picture dissolves into the real far world; `update` ends the hand-back.
     if (this.view) {
       this.view.release(RELEASE_SECONDS)
@@ -257,6 +260,9 @@ export class WorldArch implements System {
     this.over?.restore()
     this.over = null
   }
+
+  /** True while a vehicle is held and the far view truly covers the screen: the picture is whole from one side to the other. */
+  get covers(): boolean { return this.filling && this.view?.apertureMesh.visible === true }
 
   /** False while the held vehicle's new world still has graphics pipelines to build. */
   get farDrawn(): boolean { return this.hold?.built ?? true }
@@ -342,10 +348,24 @@ export class WorldArch implements System {
     }
     // Out of range or out of view the far view returns at once and draws nothing.
     this.lookFrom(camera)
-    if (this.face) {
+    if (this.face && !this.vehicleBeyond(camera)) {
       view.update(camera, this.face, step)
       if (view.apertureMesh.visible) this.followSun(step)
     } else view.apertureMesh.visible = false
+  }
+
+  /**
+   * True from an arrival until the camera is out of the arch as well. It trails its vehicle, so it
+   * is still behind the opening, and a picture of another world there would hide the vehicle.
+   */
+  private vehicleBeyond(camera: THREE.Camera): boolean {
+    const out = this.emerging
+    if (!out) return false
+    const past = (at: { x: number; y: number; z: number }): number => (at.x - out.p[0]) * out.n[0] + (at.y - out.p[1]) * out.n[1] + (at.z - out.p[2]) * out.n[2]
+    const vehicle = this.options.vehicle?.()
+    if (vehicle && past(vehicle.object.position) > 0 && past(camera.getWorldPosition(this.v)) < 0) return true
+    this.emerging = null
+    return false
   }
 
   /** Metres ahead of the camera to just past the far side of the driver's vehicle, or 0 when there is none. */

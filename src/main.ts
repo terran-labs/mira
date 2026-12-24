@@ -1081,9 +1081,13 @@ async function main(): Promise<void> {
       terrain.stagedBudgetMs = undefined
       archStagedBefore = undefined
     },
-    onArrive: rotation => {
-      camera.snapBehind(rotation)
-      game.invalidatePostHistory()
+    // The camera stands with the held vehicle and goes through the same turn, so it has nothing to catch up on.
+    holdCamera: on => camera.hold(on),
+    onCarry: (turn, exit) => {
+      camera.carry(turn, exit)
+      // Behind the far view the next frame is the last one again, in the new world's coordinates. With none over the screen it is a cut.
+      if (worldArchSystem.covers) game.carryPostHistory(turn)
+      else game.invalidatePostHistory()
     },
     heldBodyType: RAPIER.RigidBodyType.KinematicPositionBased,
   })

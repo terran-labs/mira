@@ -44,6 +44,12 @@ try {
   browser = process.env.NEXUS_CDP ? await chromium.connectOverCDP(process.env.NEXUS_CDP) : await chromium.launch({ ...(chromePath ? { executablePath: chromePath } : { channel: 'chrome' }), headless: true, args: ['--enable-unsafe-webgpu', '--enable-webgpu-developer-features', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] })
   const page = await (await browser.newContext({ viewport: { width: 1920, height: 1080 } })).newPage(), errors = new Set()
   page.on('pageerror', e => errors.add(e.message))
+  // A finished build's own server forbids showing the game inside another page, which is how this page runs it.
+  await page.route(url => url.pathname === '/', async route => {
+    const response = await route.fetch(), headers = { ...response.headers() }
+    delete headers['x-frame-options']
+    await route.fulfill({ response, headers })
+  })
   await page.exposeFunction('takeStill', async name => { await sleep(1500); await page.screenshot({ path: path.join(out, `${name}.png`) }) })
   await page.goto(`${base}/tools/dev/world-arch/farview-cost.html?${options}`, { timeout: 60000 })
   let told = 0
