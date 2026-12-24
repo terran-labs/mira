@@ -1,0 +1,316 @@
+/**
+ * Tropic lagoon cast (issue #863): the family, mounted.
+ *
+ * `TROPIC_SEA_FAMILY` is what the cast list mounts on a Tropic world: spinner dolphins and
+ * green sea turtles and three reef schools, planned on the swim core (`world.ts`) and drawn
+ * here. The octopus, the garden eels and the pufferfish join it next.
+ *
+ * Draws: the dolphins and turtles are one skinned draw each (two within a few metres, for wet eyes) through
+ * the batch the land animals use, with its two shared materials. The schools are one
+ * instanced draw per species at each detail level in view, on one material. Everything is
+ * added to the scene at creation, empty or hidden, so the loading cover builds it.
+ *
+ * Time: every pose is read at `shown`, a clock that follows the room's (`dayNow()`) and stops
+ * with the game. While the game is paused or an Ultra Shot is capturing, nothing here moves
+ * (#796).
+ *
+ * People: a pod slides onto the bow of a hull going steadily along the surface and peels away
+ * again; one dolphin, and any turtle, makes a slow close pass round someone who has stopped and
+ * waited;
+ * schools part round a hull and close behind it. No animal here has a way to show fear: the
+ * only things a person can cause are an approach and a look.
+ */
+import * as THREE from 'three/webgpu'
+import { worldLavaAltitude } from '../../../../shared/params'
+import { faunaRange } from '../../../../shared/faunaParams'
+import { resolvedQualityProfile } from '../../../core/quality'
+import type { Game } from '../../../core/Game'
+import { worldPeople, worldVehicles } from '../../people'
+import { dayNow } from '../../sky/dayCycle'
+import type { TerrainData } from '../../terrain/generate'
+import { seaFrozen } from '../../terrain/seaIce'
+import { worldSeaKind } from '../../terrain/settings'
+import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { BowRide, Visit } from '../swim/behave'
+import { newSwimPose, podCentreAt, podPassAt, podPose, type SwimBody, type SwimPose } from '../swim/pose'
+import { FaunaBatch } from '../worldFauna/batch'
+import { Sculpt, color, materials, mix, randomStream, type Coat } from '../worldFauna/sculpt'
+import { REEF_FISH_LENGTH, dolphinJoints, dolphinSkin, reefFishGeometry, turtleJoints, turtleSkin, type DolphinJoints, type TurtleJoints } from './models'
+import { STRAND_HOLD, poseDolphin, poseTurtle } from './rigs'
+import { ReefSchools, createReefFishMaterial, type ReefFishModel } from './schools'
+import { DOLPHIN_POD, TURTLES, isTropicSea, planTropicSea, type TropicSeaPlan } from './world'
+
+/** What the cast list hands a family (the Alpine family's context has the same fields). */
+export interface SeaFaunaContext {
+  data: TerrainData
+  game: Game
+}
+
+export interface SeaFaunaHandle {
+  update(seconds: number): void
+  dispose(): void
+  /** The lagoon's plan as it stands, for tools, the lab and tests. */
+  plan(): TropicSeaPlan
+  /** Triangles in the skinned animals at the near, middle and far levels, and per fish per level. */
+  triangles(): { animals: readonly number[]; fish: number[][] }
+}
+
+/** Distances (metres, before fauna.range) a dolphin is drawn near, middle, and at all. */
+export const DOLPHIN_NEAR = 14
+export const DOLPHIN_MID = 46
+export const DOLPHIN_FAR = 230
+/** A dolphin's length, for the room other things keep round it. */
+const DOLPHIN_LENGTH = 1.9
+/** Distances a turtle is drawn near, middle, and at all; and its shell's half length. */
+export const TURTLE_NEAR = 10
+export const TURTLE_MID = 34
+export const TURTLE_FAR = 170
+const TURTLE_HALF = 0.55
+const SEAWEED = color(0x4f7a2c), SEAWEED_TIP = color(0x9fb648)
+
+interface Dolphin {
+  root: THREE.Group
+  joints: DolphinJoints
+  pose: SwimPose
+  /** Where it was last drawn (the image nearest the camera). */
+  x: number
+  z: number
+}
+
+interface Turtle {
+  root: THREE.Group
+  joints: TurtleJoints
+  pose: SwimPose
+  visit: Visit
+  x: number
+  z: number
+}
+
+export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
+  const { game, data } = ctx
+  const { scene, camera } = game
+  const mobile = resolvedQualityProfile() === 'mobile'
+  const group = new THREE.Group()
+  group.name = 'Tropic sea fauna'
+  scene.add(group)
+
+  // The plan follows the settled sea: a rising sea replans once, not every frame.
+  let plan!: TropicSeaPlan
+  let key = ''
+  const current = (): TropicSeaPlan => {
+    const s = { sea: worldLavaAltitude.value, seaKind: worldSeaKind.value, frozen: seaFrozen() }
+    const k = `${s.sea}|${s.seaKind}|${s.frozen}`
+    if (k !== key) { key = k; plan = planTropicSea(data, s) }
+    return plan
+  }
+  current()
+
+  const palette = materials(mobile)
+  const batch = new FaunaBatch()
+  const coat: Coat = { mobile, batch, palette, random: randomStream(data.seed ^ 0x863) }
+  // The pod's size is the plan's whatever the sea, so the draw is built once.
+  const dolphins: Dolphin[] = []
+  for (let m = 0; m < DOLPHIN_POD.members; m++) {
+    const root = new THREE.Group()
+    root.name = `Spinner dolphin ${m}`
+    root.visible = false
+    group.add(root)
+    const joints = dolphinJoints(root, plan.dolphins.members[m]?.scale ?? 1)
+    dolphinSkin(coat, joints)
+    dolphins.push({ root, joints, pose: newSwimPose(), x: 0, z: 0 })
+  }
+  const turtles: Turtle[] = []
+  for (let i = 0; i < TURTLES; i++) {
+    const root = new THREE.Group()
+    root.name = `Green sea turtle ${i}`
+    root.visible = false
+    group.add(root)
+    const joints = turtleJoints(root, plan.turtles[i]?.members[0]?.scale ?? 1)
+    turtleSkin(coat, joints)
+    turtles.push({ root, joints, pose: newSwimPose(), visit: new Visit(data.seed ^ (0x3863 + i)), x: 0, z: 0 })
+  }
+  // The strand of seaweed the pod hands round: one soft ribbon, its own small animal in the batch.
+  const strand = new THREE.Group()
+  strand.name = 'Seaweed strand'
+  strand.visible = false
+  group.add(strand)
+  const ribbon = new Sculpt(coat, strand, 'Seaweed ribbon')
+  ribbon.tube([
+    [0.02, 0, 0, 0.012], [-0.1, -0.03, 0.01, 0.022], [-0.26, -0.07, -0.015, 0.026],
+    [-0.44, -0.1, 0.02, 0.022], [-0.6, -0.12, -0.01, 0.014], [-0.72, -0.13, 0.005, 0.005],
+  ], (_p, _top, _side, along) => mix(SEAWEED, SEAWEED_TIP, along), 6, 2)
+  ribbon.finish()
+  batch.build(group, palette.fur, palette.polished, !mobile)
+
+  const fishMaterial = createReefFishMaterial(mobile)
+  const models: ReefFishModel[] = ([0, 1, 2] as const).map(s => ({
+    levels: [reefFishGeometry(s, 0), reefFishGeometry(s, 1), reefFishGeometry(s, 2)],
+    length: REEF_FISH_LENGTH[s],
+  }))
+  let schools = new ReefSchools(group, plan.schools, models, fishMaterial)
+  let schoolsOf = plan
+
+  const ride = new BowRide(data.seed ^ 0x1863)
+  const visit = new Visit(data.seed ^ 0x2863)
+  const centre = { x: 0, z: 0 }
+  const bodies: SwimBody[] = []
+  const view = { x: 0, y: 0, z: 0, size: data.size, reach: 1 }
+  const eye = new THREE.Vector3()
+  let shown = Number.NaN
+  let last = Number.NaN
+
+  const hideAll = (): void => {
+    for (const d of dolphins) d.root.visible = false
+    for (const turtle of turtles) turtle.root.visible = false
+    strand.visible = false
+    schools.update(0, { ...view, reach: 0 }, bodies)
+    batch.sync()
+  }
+
+  const update = (seconds: number): void => {
+    const p = current()
+    if (p !== schoolsOf) {
+      // A new sea: the schools' numbers may differ, so their draws are rebuilt (under the cover
+      // of the sea's own change; the material and its pipeline are kept).
+      schools.dispose()
+      schools = new ReefSchools(group, p.schools, models, fishMaterial)
+      schoolsOf = p
+    }
+    camera.getWorldPosition(eye)
+    if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+    const initialized = Number.isFinite(shown)
+    const rawDt = seconds - last
+    const paused = Boolean(game.isPaused)
+    // Pause and Ultra Shot redraws come with no time passing: hold every pose (#796).
+    const frozen = initialized && (paused || !(rawDt > 0))
+    const dt = frozen ? 0 : Number.isFinite(rawDt) ? rawDt : 0
+    if (!frozen) {
+      last = seconds
+      const room = dayNow()
+      // Follow the room's clock; after a long gap take it at once, otherwise close on it gently
+      // so a resumed game does not jump its animals forward (matches the land animals).
+      if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < 0.6)) shown = room
+      else shown += dt * (1 + Math.max(-0.5, Math.min(0.5, (room - shown - dt) * 0.5)))
+    }
+    const reach = faunaRange.value
+    view.x = eye.x; view.y = eye.y; view.z = eye.z; view.reach = reach
+    if (!(reach > 0)) { hideAll(); return }
+    const sea = p.sea, size = data.size
+    const vehicles = worldVehicles()
+    bodies.length = 0
+    for (const v of vehicles) bodies.push({ x: v.x, y: v.y, z: v.z, radius: v.radius ?? 2 })
+
+    const pod = p.dolphins
+    if (pod.members.length) {
+      podCentreAt(pod, shown, centre)
+      ride.update(dt, sea, centre.x, centre.z, vehicles)
+      const first = podPose(pod, sea, 0, shown, dolphins[0].pose)
+      visit.update(dt, sea, first.x, first.z, worldPeople(), first.air > 0 || first.upright > 0 || ride.weight > 0)
+      const pass = podPassAt(pod, shown)
+      for (let m = 0; m < dolphins.length; m++) {
+        const d = dolphins[m], member = pod.members[m]
+        if (!member) { d.root.visible = false; continue }
+        const pose = m === 0 ? first : podPose(pod, sea, m, shown, d.pose)
+        ride.apply(pose, sea, m, pod.members.length)
+        if (m === 0) visit.apply(pose, sea, shown, DOLPHIN_LENGTH * 0.5)
+        // The image nearest the camera across the world's seam.
+        d.x = pose.x + Math.round((eye.x - pose.x) / size) * size
+        d.z = pose.z + Math.round((eye.z - pose.z) / size) * size
+        const dx = d.x - eye.x, dy = pose.y - eye.y, dz = d.z - eye.z
+        const d2 = dx * dx + dy * dy + dz * dz
+        d.root.visible = d2 < (DOLPHIN_FAR * reach) ** 2
+        if (!d.root.visible) continue
+        d.root.userData.level = d2 > (DOLPHIN_MID * reach) ** 2 ? 2 : d2 > (DOLPHIN_NEAR * reach) ** 2 ? 1 : 0
+        const carry = pass ? (pass.from === m ? 1 - smoothStep((pass.u - 0.4) / 0.2) : pass.to === m ? smoothStep((pass.u - 0.4) / 0.2) : 0) : 0
+        // A glance at whoever is being visited, by the one doing the visiting.
+        const glance = m === 0 ? 0.3 * visit.weight : 0
+        poseDolphin(d.root, d.joints, pose, member, shown, d.x, d.z, { carry, glance })
+      }
+      // The strand rides under its holder's flipper and crosses to the next in the middle of the hand-over.
+      const from = pass ? dolphins[pass.from] : undefined, to = pass ? dolphins[pass.to] : undefined
+      strand.visible = Boolean(pass && from?.root.visible && to?.root.visible)
+      if (pass && from && to && strand.visible) {
+        const u = smoothStep((pass.u - 0.4) / 0.2)
+        holdPoint(from, hold0); holdPoint(to, hold1)
+        strand.position.set(hold0.x + (hold1.x - hold0.x) * u, hold0.y + (hold1.y - hold0.y) * u, hold0.z + (hold1.z - hold0.z) * u)
+        const yaw0 = from.pose.yaw, turn = Math.atan2(Math.sin(to.pose.yaw - yaw0), Math.cos(to.pose.yaw - yaw0))
+        strand.rotation.set(0, yaw0 + turn * u, 0.25 * Math.sin(shown * 1.3))
+        // Picked up small and let go small: it never pops into a flipper.
+        strand.scale.setScalar(Math.max(0.001, smoothStep(pass.u / 0.12) * smoothStep((1 - pass.u) / 0.12)))
+        strand.userData.level = Math.max(from.root.userData.level ?? 0, to.root.userData.level ?? 0)
+      }
+    } else {
+      for (const d of dolphins) d.root.visible = false
+      strand.visible = false
+    }
+    const people = worldPeople()
+    for (let i = 0; i < turtles.length; i++) {
+      const turtle = turtles[i], round = p.turtles[i], member = round?.members[0]
+      if (!round || !member) { turtle.root.visible = false; continue }
+      const pose = podPose(round, sea, 0, shown, turtle.pose)
+      turtle.visit.update(dt, sea, pose.x, pose.z, people, pose.breath > 0)
+      turtle.visit.apply(pose, sea, shown, TURTLE_HALF)
+      turtle.x = pose.x + Math.round((eye.x - pose.x) / size) * size
+      turtle.z = pose.z + Math.round((eye.z - pose.z) / size) * size
+      const dx = turtle.x - eye.x, dy = pose.y - eye.y, dz = turtle.z - eye.z
+      const d2 = dx * dx + dy * dy + dz * dz
+      turtle.root.visible = d2 < (TURTLE_FAR * reach) ** 2
+      if (!turtle.root.visible) continue
+      turtle.root.userData.level = d2 > (TURTLE_MID * reach) ** 2 ? 2 : d2 > (TURTLE_NEAR * reach) ** 2 ? 1 : 0
+      poseTurtle(turtle.root, turtle.joints, pose, member, shown, turtle.x, turtle.z, { glance: 0.5 * turtle.visit.weight })
+    }
+    schools.update(shown, view, bodies)
+    batch.sync()
+  }
+
+  // Bots and gear keep clear of each dolphin where it was last drawn.
+  const unregisterWildlife = registerWildlifeSource(visitAnimal => {
+    if (!(faunaRange.value > 0)) return
+    for (const d of dolphins) {
+      if (d.root.visible) visitAnimal(d.x, d.pose.y, d.z, DOLPHIN_LENGTH * 0.5, 4, 'spinner-dolphins', 'spinner dolphins', true)
+    }
+    for (const turtle of turtles) {
+      if (turtle.root.visible) visitAnimal(turtle.x, turtle.pose.y, turtle.z, TURTLE_HALF, 3.4, 'green-turtles', 'a green sea turtle', true)
+    }
+  })
+
+  const handle: SeaFaunaHandle = {
+    update,
+    plan: current,
+    triangles: () => ({ animals: batch.triangles, fish: schools.triangles() }),
+    dispose(): void {
+      if (active === handle) active = null
+      unregisterWildlife()
+      schools.dispose()
+      for (const model of models) for (const g of model.levels) g.dispose()
+      fishMaterial.dispose()
+      batch.dispose()
+      palette.dispose()
+      scene.remove(group)
+    },
+  }
+  active = handle
+  return handle
+}
+
+let active: SeaFaunaHandle | null = null
+/** The lagoon family of the world in play, or null: for tools and capture scripts, which read its plan. */
+export function activeTropicSea(): SeaFaunaHandle | null { return active }
+
+const hold0 = { x: 0, y: 0, z: 0 }, hold1 = { x: 0, y: 0, z: 0 }
+const smoothStep = (u: number): number => { const c = u < 0 ? 0 : u > 1 ? 1 : u; return c * c * (3 - 2 * c) }
+
+/** The world point a dolphin holds the strand at: under its left flipper, turned by its heading. */
+function holdPoint(d: Dolphin, out: { x: number; y: number; z: number }): void {
+  const s = d.root.scale.x, hx = d.pose.hx, hz = d.pose.hz
+  out.x = d.x + (hx * STRAND_HOLD.x - hz * STRAND_HOLD.z) * s
+  out.y = d.pose.y + STRAND_HOLD.y * s
+  out.z = d.z + (hz * STRAND_HOLD.x + hx * STRAND_HOLD.z) * s
+}
+
+/** The Tropic lagoon's family, for the cast list (`creatures/cast.ts`). */
+export const TROPIC_SEA_FAMILY = {
+  id: 'tropic-sea',
+  matches: (data: Pick<TerrainData, 'settings'>): boolean => isTropicSea(data),
+  create: (ctx: SeaFaunaContext): SeaFaunaHandle => createTropicSeaFauna(ctx),
+} as const

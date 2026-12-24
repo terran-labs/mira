@@ -1,0 +1,185 @@
+/**
+ * Tropic lagoon cast (#863): what must stay true on real worlds.
+ *
+ * Bugs these catch: a dolphin, turtle or fish inside the ground or out of the water when no
+ * leap or breath is planned; a cast planned on a lava, frozen, dry, barren or freshwater sea;
+ * two players seeing the pod in different places; animals moving while the game is paused;
+ * a family left registered after its world is gone; a model over its triangle budget.
+ */
+import { afterEach, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import type { Game } from '../../src/core/Game'
+import { applyPlanet } from '../../src/world/planets'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
+import { seaFrozen } from '../../src/world/terrain/seaIce'
+import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
+import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { newSwimPose, podCentreAt, podPose, schoolFishPose, SURFACE_CLEAR } from '../../src/world/creatures/swim/pose'
+import { TROPIC_SEA_FAMILY, createTropicSeaFauna } from '../../src/world/creatures/seaFauna'
+import { DOLPHIN_POD, isTropicSea, planTropicSea, type TropicSeaPlan } from '../../src/world/creatures/seaFauna/world'
+import { sharedTerrain } from './sharedTerrain'
+
+const SEEDS = [373048, 1, 4242, 90210]
+
+function worldFor(planet: string, seed: number) {
+  applyPlanet(planet, seed)
+  snapSeaLevel()
+  const data = sharedTerrain(seed, currentTerrainSettings())
+  return { data, sea: { sea: seaLevel(), seaKind: worldSeaKind.value, frozen: seaFrozen() } }
+}
+
+const plans = new Map<number, TropicSeaPlan>()
+function lagoon(seed: number): TropicSeaPlan {
+  let plan = plans.get(seed)
+  if (!plan) {
+    const { data, sea } = worldFor('archipelago', seed)
+    plans.set(seed, (plan = planTropicSea(data, sea)))
+  }
+  return plan
+}
+
+afterEach(() => {
+  applyPlanet('volcanic', 1)
+  snapSeaLevel()
+})
+
+describe('the lagoon cast lives only in a liquid salt sea', () => {
+  it.each(SEEDS)('archipelago seed %i has a pod, turtles and all three schools', seed => {
+    const plan = lagoon(seed)
+    expect(plan.dolphins.members.length).toBe(DOLPHIN_POD.members)
+    expect(plan.dolphins.stops.length).toBeGreaterThan(1)
+    expect(plan.turtles.length).toBeGreaterThan(0)
+    for (const species of plan.schools) expect(species.schools.length).toBeGreaterThan(0)
+  })
+
+  it.each(['volcanic', 'obsidian', 'ice', 'moon', 'ares'] as const)('%s plans nothing', planet => {
+    const { data, sea } = worldFor(planet, 373048)
+    const plan = planTropicSea(data, sea)
+    expect(plan.dolphins.members.length).toBe(0)
+    expect(plan.turtles.length).toBe(0)
+    for (const species of plan.schools) expect(species.schools.length).toBe(0)
+    expect(isTropicSea(data)).toBe(false)
+    expect(TROPIC_SEA_FAMILY.matches(data)).toBe(false)
+  })
+})
+
+describe('everything stays in the water it was given', () => {
+  it.each(SEEDS)('seed %i: dolphins and turtles are finite, over open sea, above the bed, below the surface except a planned leap or look', seed => {
+    const plan = lagoon(seed), sea = plan.sea
+    const pose = newSwimPose()
+    for (const pod of [plan.dolphins, ...plan.turtles]) {
+      for (let m = 0; m < pod.members.length; m++) {
+        for (let t = 0; t < pod.path.period; t += 2.7) {
+          podPose(pod, sea, m, 86400 + t, pose)
+          for (const v of [pose.x, pose.y, pose.z, pose.yaw, pose.pitch, pose.roll, pose.speed, pose.spin]) expect(Number.isFinite(v)).toBe(true)
+          const depth = sea.oceanDepthAt(pose.x, pose.z)
+          expect(depth).toBeGreaterThan(0)
+          expect(pose.y).toBeGreaterThanOrEqual(sea.sea - depth)
+          if (pose.air > 0 || pose.upright > 0) expect(pose.y).toBeLessThan(sea.sea + 4)
+          else expect(pose.y).toBeLessThanOrEqual(sea.sea - SURFACE_CLEAR + 1e-9)
+        }
+      }
+    }
+  })
+
+  it.each(SEEDS)('seed %i: every fish of every school is over open sea, above the bed and under the surface', seed => {
+    const plan = lagoon(seed), sea = plan.sea
+    const pose = newSwimPose()
+    for (const species of plan.schools) for (const school of species.schools) {
+      for (let t = 0; t < school.path.period; t += 9.3) {
+        for (let f = 0; f < school.fish.length; f++) {
+          schoolFishPose(school, sea.sea, f, 86400 + t, pose)
+          expect(Number.isFinite(pose.x + pose.y + pose.z + pose.yaw + pose.pitch)).toBe(true)
+          const depth = sea.oceanDepthAt(pose.x, pose.z)
+          expect(depth).toBeGreaterThan(0)
+          expect(pose.y).toBeGreaterThan(sea.sea - depth)
+          expect(pose.y).toBeLessThan(sea.sea)
+        }
+      }
+    }
+  })
+
+  it('two clients that plan the same world see the same pod and the same fish', () => {
+    const a = worldFor('archipelago', 4242), b = worldFor('archipelago', 4242)
+    const pa = planTropicSea(a.data, a.sea), pb = planTropicSea(b.data, b.sea)
+    const x = newSwimPose(), y = newSwimPose()
+    for (let t = 100; t < 5000; t += 331) {
+      for (let m = 0; m < pa.dolphins.members.length; m++) expect(podPose(pa.dolphins, pa.sea, m, t, x)).toEqual(podPose(pb.dolphins, pb.sea, m, t, y))
+      pa.turtles.forEach((round, i) => expect(podPose(round, pa.sea, 0, t, x)).toEqual(podPose(pb.turtles[i], pb.sea, 0, t, y)))
+      pa.schools.forEach((species, s) => species.schools.forEach((school, k) => {
+        expect(schoolFishPose(school, pa.sea.sea, 3, t, x)).toEqual(schoolFishPose(pb.schools[s].schools[k], pb.sea.sea, 3, t, y))
+      }))
+    }
+  })
+})
+
+describe('the family in a game', () => {
+  function mount(seed: number) {
+    const { data } = worldFor('archipelago', seed)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera()
+    const game = { scene, camera, isPaused: false }
+    const family = createTropicSeaFauna({ data, game: game as unknown as Game })
+    return { data, scene, camera, game, family }
+  }
+  const places = (scene: THREE.Scene): number[] => {
+    const out: number[] = []
+    scene.traverse(node => {
+      if (/^(Spinner dolphin|Green sea turtle)/.test(node.name)) out.push(node.position.x, node.position.y, node.position.z, node.rotation.x, node.rotation.y, node.rotation.z)
+      if (/^(chest|tail1|fluke|foreL|neck)$/.test(node.name)) out.push(node.rotation.x, node.rotation.y, node.rotation.z)
+    })
+    return out
+  }
+
+  it('draws its animals near the camera, holds every pose while paused, and leaves nothing behind', () => {
+    const before = wildlifeSourceCount()
+    const { scene, camera, game, family } = mount(373048)
+    expect(wildlifeSourceCount()).toBe(before + 1)
+    const plan = family.plan()
+    // A room clock the test holds, and the camera over the pod's middle at that second.
+    let room = 500000
+    setDayClock(() => room)
+    const c = { x: 0, z: 0 }
+    podCentreAt(plan.dolphins, room, c)
+    camera.position.set(c.x, plan.sea.sea + 2, c.z)
+    camera.updateMatrixWorld(true)
+    family.update(10)
+    room += 0.05
+    family.update(10.05)
+    const moving = places(scene)
+    expect(moving.length).toBeGreaterThan(0)
+    for (const v of moving) expect(Number.isFinite(v)).toBe(true)
+    expect(moving.some(v => v !== 0)).toBe(true)
+    room += 0.05
+    family.update(10.1)
+    expect(places(scene)).not.toEqual(moving)
+    // Paused: time is asked for again and again, later and later, and nothing moves.
+    const held = places(scene)
+    game.isPaused = true
+    room += 0.05; family.update(10.15)
+    room += 2; family.update(12)
+    room += 18; family.update(30)
+    expect(places(scene)).toEqual(held)
+    game.isPaused = false
+    setDayClock(() => Date.now() / 1000)
+    family.dispose()
+    expect(wildlifeSourceCount()).toBe(before)
+    expect(scene.children.length).toBe(0)
+  })
+
+  it('keeps every model inside its triangle budget at each level', () => {
+    const { family } = mount(1)
+    const { animals, fish } = family.triangles()
+    // Seven dolphins, four turtles and the strand share the batch: the sum of their contract budgets.
+    expect(animals[0]).toBeLessThanOrEqual(7 * 9000 + 4 * 8000 + 400)
+    expect(animals[1]).toBeLessThanOrEqual(7 * 4000 + 4 * 3500 + 400)
+    expect(animals[2]).toBeLessThanOrEqual(7 * 1200 + 4 * 900 + 400)
+    for (const levels of fish) {
+      expect(levels[0]).toBeLessThanOrEqual(300)
+      expect(levels[1]).toBeLessThanOrEqual(120)
+      expect(levels[2]).toBeLessThanOrEqual(40)
+    }
+    family.dispose()
+  })
+})

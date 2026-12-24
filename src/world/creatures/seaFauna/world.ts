@@ -1,0 +1,81 @@
+/**
+ * Tropic lagoon cast (issue #863): who lives in the lagoon, planned on the swim core.
+ *
+ * The seas already hold whale sharks, jellies, mantas, generic mid-water shoals, vent life
+ * and reef growth. This cast adds residents with a character of their own:
+ * - a pod of spinner dolphins that travels between the lagoon's reefs, wrecks, kelp groves
+ *   and cave mouths, surfaces in partner groups, leaps and spins, stands up to look round,
+ *   and hands a strand of seaweed from one to the next while it idles;
+ * - green sea turtles, each on a slow round of its own, coming up for a bout of breaths;
+ * - three schools that can be told apart at a glance by shape, colour and habit, all kept
+ *   close over the bed, below the band the existing mid-water shoals use.
+ *
+ * Every plan is a pure function of the generated world and its settled sea, so every client
+ * agrees. The sea view is the one the whale sharks plan over (`whaleSharkWorldOf`): liquid
+ * salt water only, never lava, ice, a dry world, a barren sea or an inland lake.
+ */
+import type { TerrainData } from '../../terrain/generate'
+import { RECIPE_IDS } from '../../../../shared/recipes'
+import { whaleSharkWorldOf, type WhaleSharkSea } from '../../water/whaleSharks/world'
+import {
+  planPod, planSchools, type PodOptions, type PodPlan, type SchoolOptions, type SchoolPlan, type SwimSea,
+} from '../swim/plan'
+
+/** terrain.look of the Tropic world (shared/recipes.ts calls it 'archipelago'). */
+export const TROPIC_LOOK = RECIPE_IDS.indexOf('archipelago')
+
+/** Spinner dolphins: a quick, close pod. A breath every twenty-odd seconds, as small dolphins take under way. */
+export const DOLPHIN_POD: PodOptions = {
+  stream: 1, members: 7, minDepth: 6, cruise: 4.2, mill: 1.2, stops: 4,
+  breathEvery: 24, breathFor: 2.4, cruiseDepth: 2.4, leaps: 1.5, spyHops: 0.5,
+}
+
+/** How many turtles a lagoon holds. Each is a pod of one on its own round. */
+export const TURTLES = 4
+/**
+ * Green sea turtles: slow glides and long dives. A real active dive runs about three minutes
+ * and ends in a bout of several breaths; the dive is kept to two and a half minutes so a
+ * player who waits sees one come up, and the bout is long enough for three lifts of the head.
+ */
+export const TURTLE_ROUND: PodOptions = {
+  stream: 10, members: 1, minDepth: 5, cruise: 0.9, mill: 0.32, stops: 3,
+  breathEvery: 150, breathFor: 10, cruiseDepth: 4.5, leaps: 0, spyHops: 0,
+}
+
+/** The three reef schools, in the modeller's species order (models/reefFish.ts). */
+export const REEF_SCHOOLS: readonly SchoolOptions[] = [
+  // Yellow disc fish: a broad, unhurried school that grazes along the reef.
+  { stream: 0, schools: 3, fish: 36, minDepth: 5, above: 1.3, radius: 12, speed: 0.7, long: 2.4, wide: 1.8, tall: 0.9, prefer: ['reef', 'kelp'] },
+  // Small blue-green fish: a dense cloud that hangs over one coral head and hardly leaves it.
+  { stream: 1, schools: 4, fish: 56, minDepth: 4, above: 0.8, radius: 6, speed: 0.45, long: 1.4, wide: 1.2, tall: 0.8, prefer: ['reef', 'sunken'] },
+  // Tall white and yellow fish: a handful together, ranging further, as butterflyfish keep to pairs and small parties.
+  { stream: 2, schools: 5, fish: 8, minDepth: 5, above: 1.0, radius: 16, speed: 0.6, long: 1.2, wide: 0.7, tall: 0.5, prefer: ['sunken', 'cave', 'reef'] },
+]
+
+export interface TropicSeaPlan {
+  sea: SwimSea
+  dolphins: PodPlan
+  turtles: PodPlan[]
+  schools: SchoolPlan[]
+}
+
+/** True for a world whose sea this cast belongs in. The sea itself is checked by the plan. */
+export function isTropicSea(data: Pick<TerrainData, 'settings'>): boolean {
+  return Math.round(data.settings.look) === TROPIC_LOOK
+}
+
+/** Everything in the lagoon, planned. Every list is empty when the sea is not liquid salt water. */
+export function planTropicSea(data: TerrainData, s: WhaleSharkSea): TropicSeaPlan {
+  const sea = whaleSharkWorldOf(data, s)
+  const turtles: PodPlan[] = []
+  for (let i = 0; i < TURTLES; i++) {
+    const plan = planPod(sea, { ...TURTLE_ROUND, stream: TURTLE_ROUND.stream + i })
+    if (plan.members.length) turtles.push(plan)
+  }
+  return {
+    sea,
+    dolphins: planPod(sea, DOLPHIN_POD),
+    turtles,
+    schools: REEF_SCHOOLS.map(o => planSchools(sea, o)),
+  }
+}
