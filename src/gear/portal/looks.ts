@@ -7,7 +7,8 @@
  *    seen through the opening the picture is whole from one side to the other.
  *  - seat: the view eases into the driver's seat on the way in and back out on the far side
  *    (ChaseCamera.approach).
- *  - warp: a brief blur along the line of travel over the moment of the crossing.
+ *  - warp: a brief blur along the line of travel over the moment of the crossing: a surge of the
+ *    frame's own motion blur (PostChain.surge), so there is none where the level has no motion blur.
  *  - plain: nothing laid over it.
  */
 import { defineParam } from '../../../shared/params'
@@ -27,6 +28,22 @@ export const portalViewSize = defineParam<number>({
   min: 0,
   max: 1024,
   step: 64,
+  get hidden() { return !hasCreatorAccess() },
+})
+
+/** Seconds before a crossing that the time warp begins to come up. */
+export const PORTAL_WARP_LEAD = 0.4
+
+export const portalWarpBlur = defineParam<number>({
+  id: 'portal.warpBlur',
+  label: 'Time warp blur at a crossing',
+  group: 'Portals',
+  scope: 'client',
+  default: 1,
+  min: 0,
+  max: 2,
+  step: 0.1,
+  get hidden() { return !hasCreatorAccess() },
 })
 
 export const PORTAL_LOOK = { through: 0, seat: 1, warp: 2, plain: 3 } as const

@@ -43,7 +43,7 @@ import { resolveVehicleConfig } from './vehicles/configs'
 import { resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
-import { PORTAL_LOOK, portalCrossingLook } from './gear/portal/looks'
+import { PORTAL_LOOK, PORTAL_WARP_LEAD, portalCrossingLook, portalWarpBlur } from './gear/portal/looks'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
 import { startFlashCounter } from './ui/flashCounter'
@@ -740,10 +740,20 @@ async function main(): Promise<void> {
       game, terrain, player, audio, bots,
       onPortalTransit: (turn, exit) => {
         camera.carry(turn, exit)
-        // The surroundings change in this frame, so last frame's picture is no history for them.
-        game.invalidatePostHistory()
+        if (portalCrossingLook.value === PORTAL_LOOK.warp) {
+          // The cut is taken inside the blur: the camera's travel carries on through it.
+          game.carryPostHistory(turn, false)
+          game.surgePost(portalWarpBlur.value)
+        } else {
+          // The surroundings change in this frame, so last frame's picture is no history for them.
+          game.invalidatePostHistory()
+        }
       },
-      onPortalApproach: seconds => camera.approach(portalCrossingLook.value === PORTAL_LOOK.seat ? seconds : null),
+      onPortalApproach: seconds => {
+        const look = portalCrossingLook.value
+        camera.approach(look === PORTAL_LOOK.seat ? seconds : null)
+        if (look === PORTAL_LOOK.warp && seconds !== null) game.surgePost(portalWarpBlur.value * (1 - seconds / PORTAL_WARP_LEAD))
+      },
       nameplates: {
         shell: shell.element,
         visible: () => shell.vehicleLabelsVisible,

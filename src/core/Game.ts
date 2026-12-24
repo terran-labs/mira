@@ -746,12 +746,18 @@ export class Game {
    * Keep temporal post-processing history across a crossing that carried the camera by one rigid
    * turn while the picture stayed whole (a portal or Farcaster arch whose far side already filled
    * the view, #1075, #993). Call it after the camera has been carried. When the picture is not
-   * continuous across the crossing, call `invalidatePostHistory` instead.
+   * continuous across the crossing, call `invalidatePostHistory` instead, or pass `picture`
+   * false to keep only the camera's travel, so motion blur carries on through the cut.
    */
-  carryPostHistory(turn: THREE.Matrix4): void {
+  carryPostHistory(turn: THREE.Matrix4, picture = true): void {
     const chain = this.postChain
-    if (chain?.carryHistory) chain.carryHistory(turn)
+    if (chain?.carryHistory) chain.carryHistory(turn, picture)
     else chain?.invalidateHistory?.()
+  }
+
+  /** A surge of the frame's motion blur, 0 to 2, asked for again while wanted (PostChain.surge). */
+  surgePost(amount: number): void {
+    this.postChain?.surge?.(amount)
   }
 
   async ultrashot(): Promise<HTMLCanvasElement | null> {
@@ -2700,7 +2706,8 @@ export class Game {
     readonly drawnPostTier?: PostTier
     readonly vehicleWarmContext?: object | null
     invalidateHistory?(): void
-    carryHistory?(turn: THREE.Matrix4): void
+    carryHistory?(turn: THREE.Matrix4, picture?: boolean): void
+    surge?(amount: number): void
     restartHistory?(): void
     drawCoveredVehicle?(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): boolean
     withoutGlass?<T>(draw: () => T): T

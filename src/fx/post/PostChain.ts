@@ -114,6 +114,15 @@ import { RideHullOverlayPass, buildRideOverlayLayerNode, compositeRideOverlayLay
 import { rideOverlayState } from '../../vehicles/effects/rideOverlayState'
 import * as P from './params'
 
+/** The longest streak of motion blur, as a share of the screen. */
+const MOTION_MAX = 0.04
+/** A full surge (PostChain.surge) opens the shutter this many times wider and lets a streak run this many times longer. */
+const SURGE_SHUTTER = 5
+const SURGE_STREAK = 3.5
+/** Seconds a surge takes to come up, and to die away. */
+const SURGE_RISE = 0.12
+const SURGE_FALL = 0.45
+
 type N = any // TSL node
 
 const hermite = (x: N, e0: number | N, invSpan: number | N): THREE.Node<'float'> => {
@@ -729,7 +738,7 @@ export class PostChain {
     /** 1 while Ultra SSGI/AO applies to scenePass; 0 skips background GI/AO bleed during Ride hull isolation (#782). */
     giActive: uniform(1),
     motionNear: uniform(14),
-    motionMax: uniform(0.04),
+    motionMax: uniform(MOTION_MAX),
   }
   private readonly prevView = new THREE.Matrix4()
   private readonly prevProj = new THREE.Matrix4()
@@ -1847,17 +1856,38 @@ export class PostChain {
    * before the next draw, and only when the picture is continuous. When it is not, the crossing
    * is a cut: `invalidateHistory`.
    */
-  carryHistory(turn: THREE.Matrix4): void {
+  carryHistory(turn: THREE.Matrix4, picture = true): void {
     if (!this.hasPrev) return
     const back = this.carryBack.copy(turn).invert()
     const height = this.prevPos.y
     this.prevView.multiply(back)
     this.prevPos.applyMatrix4(turn)
     this.prevOrientation.premultiply(this.carrySpin.setFromRotationMatrix(turn))
-    this.built?.temporalNode?.carryHistory?.(back)
-    this.built?.froxelFog?.carryHistory(back)
+    if (picture) {
+      this.built?.temporalNode?.carryHistory?.(back)
+      this.built?.froxelFog?.carryHistory(back)
+    } else if (this.built) {
+      // A cut, taken in motion: the camera's own travel carries on for the motion blur, and the
+      // pictures gathered over earlier frames are of somewhere else.
+      this.resetHistory(this.built)
+    }
     this.sharedVelocity.carry(turn, height)
   }
+
+  /**
+   * A surge of motion blur (#1075, the time warp over a portal crossing). `amount`, 0 to 2, is
+   * asked for again while it is wanted; a tenth of a second after the last asking it dies away by
+   * itself. It lengthens the shutter and the longest streak of the motion blur the frame already
+   * has: no pass, target or pipeline of its own, and nothing where the level has no motion blur.
+   */
+  surge(amount: number): void {
+    if (!(amount > 0)) return
+    this.surgeAsked = Math.min(2, amount)
+    this.surgeUntil = performance.now() + 100
+  }
+  private surgeAsked = 0
+  private surgeUntil = 0
+  private surgeNow = 0
   private readonly carryBack = new THREE.Matrix4()
   private readonly carrySpin = new THREE.Quaternion()
 
@@ -2005,7 +2035,10 @@ export class PostChain {
       .multiply(this.prevView)
       .multiply(camera.matrixWorld)
     // Shutter as a share of one 60 Hz frame, so the look does not change with frame rate.
-    u.motionAmount.value = (jumped || stillNoMrt) ? 0 : blur * Math.min(2, (1 / 60) / Math.max(1e-3, dt))
+    const asked = now < this.surgeUntil ? this.surgeAsked : 0, pace = Math.min(0.1, Math.max(0, dt))
+    this.surgeNow += Math.max(-pace / SURGE_FALL, Math.min(pace / SURGE_RISE, asked - this.surgeNow))
+    u.motionAmount.value = (jumped || stillNoMrt) ? 0 : blur * Math.min(2, (1 / 60) / Math.max(1e-3, dt)) * (1 + SURGE_SHUTTER * this.surgeNow)
+    u.motionMax.value = MOTION_MAX * (1 + SURGE_STREAK * this.surgeNow)
     u.motionNear.value = P.postMotionNear.value
     this.prevView.copy(camera.matrixWorldInverse)
     this.prevProj.copy(camera.projectionMatrix)
