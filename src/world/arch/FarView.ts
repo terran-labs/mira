@@ -32,7 +32,9 @@
  * clears out of that haze when it arrives. A change of destination dims to the frame's light,
  * swaps and returns. The opening is never blank.
  *
- * Cost out of range or out of view: nothing. No generation, no render pass, no draw.
+ * Cost out of range or out of view: no generation, no render pass, no draw. A new destination's sky,
+ * light and haze are worked out there, a step a frame for about fifteen frames, to be whole before
+ * the opening is looked at; the first of them all under the cover (`warm`).
  * Invariants: no binary assets, no material or pipeline built in view (`warm` and
  * `precompileMeshes` are for the covered preparation), one draw for the opening (two while it is
  * held over the whole screen), five in the
@@ -66,7 +68,7 @@ import {
   FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED,
   type ArchDestination, type ArchSite, type FarViewTier, type PortalPose,
 } from './contract'
-import { FAR_AIR_DIST, FAR_AIR_HEIGHT, FAR_AIR_REACH, FAR_AIR_TOP, FAR_AIR_TURN, emptyFarAir, farAir, fillFarAir, hazeFarSky } from './farAir'
+import { FAR_AIR_DIST, FAR_AIR_HEIGHT, FAR_AIR_REACH, FAR_AIR_TOP, FAR_AIR_TURN, emptyFarAir, emptyFarDay, farDaySteps, type FarDay } from './farAir'
 import { FAR_GRADE_SIDE, copyGrade, frameGrade, frameTone, gradeCube, noGrade, sameGrade, worldGrade } from './farGrade'
 import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
 import {
@@ -74,7 +76,7 @@ import {
 } from './farLayers'
 import { drawnAt, farEyeOverSill, farLines, horizonFall, type FarLines } from './farSight'
 import { emptyFarStanding, FAR_SURFACE, type FarStanding } from './farStanding'
-import { FAR_DEPTH_SPAN, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps, type FarWorld } from './farWorld'
+import { FAR_DEPTH_SPAN, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, farPlanetRadius, farRecipe, farStarFrame, farWorldSteps, type FarWorld } from './farWorld'
 import type { FarWorldRequest, FarWorldResponse } from './farWorld.worker'
 import {
   FAR_LOW_RATE_INTERVAL, FAR_PAINT_GROW, FAR_PAINT_ROWS, FAR_PICTURE_SAMPLES, FAR_PLANE_SAMPLES, FAR_PLANE_WIDTH, archFarAir, archFarPaint, archFarDetail, archFarExposure, archFarRange, farViewTargetBytes, farViewTier,
@@ -201,6 +203,8 @@ export interface FarViewOptions {
 }
 
 type Phase = 'idle' | 'swap' | 'wait' | 'dip' | 'show'
+/** All that a far world's sky, light and haze follow from. */
+interface DayFor { dest: ArchDestination; site: ArchSite; sun: [number, number, number] | null; hour: number | undefined; plain: boolean; strength: number }
 
 export class FarView {
   /** Fills the opening and shows the far view. Add it to the scene; FarView places it from the pose given to `update`. */
@@ -328,6 +332,14 @@ export class FarView {
   private requestId = 0
   private worker: Worker | null = null
   private steps: { key: string; gen: Generator<string, FarWorld, void> } | null = null
+  /** The next sky, light and haze: what they are for, their steps, where those are written, and the whole of it once it waits to be shown (`stepDay`). */
+  private dayFor: DayFor | null = null
+  private daySteps: Generator<void, FarDay, void> | null = null
+  private readonly dayTables = emptyFarDay()
+  private day: FarDay | null = null
+  private dayShown: DayFor | null = null
+  /** The sun the stars were last turned to since the last `setSun`: later than the one in a day still on its way. */
+  private starSun: readonly [number, number, number] | null = null
   private paintDirty = true
   private sinceRender = Infinity
   /** Which face of the near arch the driver is on, and which one the picture on show was made for. */
@@ -625,11 +637,11 @@ export class FarView {
   get ready(): boolean { return this.dest !== null && this.worldKey === keyOf(this.dest, this.given) }
 
   /**
-   * The far arch's site: the one handed in, or the one found on that world's own ground once the
-   * far world is ready (null before that). Its pose is the site's own; the view looks out of the
-   * face `archExitPose` gives for the side last set.
+   * The far arch's site: the one handed in, or the one found on that world's own ground as soon as
+   * that has arrived (null before that), so that its sun can be handed in before it is shown. Its
+   * pose is the site's own; the view looks out of the face `archExitPose` gives for the side last set.
    */
-  get farSite(): ArchSite | null { return this.given ?? (this.ready ? this.site : null) }
+  get farSite(): ArchSite | null { return this.given ?? (this.ready ? this.site : this.pendingWorld?.world.site ?? null) }
 
   /** True for the meshes that show the picture: the opening and the held view's two. Their pipelines must never be waited for in play. */
   owns(object: object): boolean { return object === this.apertureMesh || object === this.heldMesh || object === this.wipeMesh }
@@ -666,15 +678,15 @@ export class FarView {
    * Toward the destination's sun, as its own clock and the far arch's place on its globe give it
    * (null: the hour handed to `setDestination`, or the hour the recipe opens at). The game's sun
    * moves with both, so the caller that knows the destination room's clock should hand this in.
-   * Call when the sun has moved enough to see: it refills the sky table and redraws the picture.
+   * Call when the sun has moved enough to see. The sky, light and haze for it are worked out a step
+   * a frame, from the start again if it is called before they are whole, and change together on
+   * one later frame, the picture with them.
    *
    * The arch calls it as the far day moves on while the opening is in view (WorldArch `followSun`).
    */
   setSun(sun: readonly [number, number, number] | null): void {
     this.sun = sun ? [sun[0], sun[1], sun[2]] : null
-    if (!this.dest || this.skyKey === '') return
-    this.applySky(this.skyNow())
-    this.paintDirty = true
+    this.starSun = null
   }
 
   /**
@@ -683,6 +695,7 @@ export class FarView {
    */
   turnStars(sun: readonly [number, number, number]): void {
     if (!this.dest || this.skyKey === '') return
+    this.starSun = sun
     const f = farStarFrame(farRecipe(this.dest), sun, this.sunPlace ?? undefined)
     this.starFrame.set(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8])
   }
@@ -708,9 +721,13 @@ export class FarView {
     this.hour = hour
     this.pendingWorld = null
     this.steps = null
+    this.starSun = null
     // Back to the world still on show before the other one was swapped in: it only has to brighten again.
     const key = keyOf(dest, given), back = this.skyKey !== '' && this.worldKey === key && this.skyKey === key + '@' + (hour ?? '')
-    if (back) { this.requested = this.skyKey; this.requestId++ } // an answer still on its way is for the other one
+    if (back) {
+      this.requested = this.skyKey; this.requestId++ // an answer still on its way is for the other one
+      if (this.dayShown) { this.dayFor = this.dayShown = { ...this.dayShown, dest: this.dest }; this.daySteps = this.day = null }
+    }
     this.phase = back ? 'show' : 'swap'
     if (this.wanted) this.request()
   }
@@ -733,6 +750,7 @@ export class FarView {
     if (want !== this.tier) { this.tier = want; this.buildTier() }
     if (!this.dest) { mesh.visible = false; return }
     this.site ??= this.given ?? STAND_IN
+    this.stepDay()
 
     const near = orthonormalPortalFrame(nearArchPose.n, nearArchPose.up)
     const p = nearArchPose.p
@@ -948,10 +966,12 @@ export class FarView {
 
   /**
    * Covered preparation: draws the far scene once into this tier's picture, so its pipelines exist
-   * before a player can see the arch. Call during world entry and behind the settings veil.
+   * before a player can see the arch, and works out the whole of a sky still on its way. Call during
+   * world entry and behind the settings veil.
    */
   warm(): void {
     if (this.disposed) return
+    if (this.dest) do this.stepDay(); while (this.daySteps)
     const ground = this.ground.visible
     this.showGround(true)
     try {
@@ -983,7 +1003,7 @@ export class FarView {
     this.apertureMesh.removeFromParent()
     this.worker?.terminate()
     this.worker = null
-    this.steps = null
+    this.steps = this.daySteps = null
     this.plane?.dispose(); this.layers?.dispose(); this.puffs.dispose()
     ;(this.copy.material as THREE.Material).dispose(); (this.puffsDraw.material as THREE.Material).dispose()
     this.endPrePassSkip?.()
@@ -1067,31 +1087,33 @@ export class FarView {
     const toward = (v: number, target: number, rate: number) => (v < target ? Math.min(target, v + rate * step) : Math.max(target, v - rate * step))
     const key = keyOf(this.dest!, this.given) + '@' + (this.hour ?? '')
     const arrived = this.pendingWorld !== null && this.pendingWorld.key === key
+    // The day for the place shown next is worked out: it waits, or is on show already.
+    const whole = this.daySteps === null && this.dayFor?.site === this.nextSite()
+    // For the place on show already: its sun has moved on.
+    if (whole && !arrived && this.phase !== 'swap') this.showDay()
     if (this.phase === 'swap') {
       this.dim = toward(this.dim, 0.1, 5)
-      if (this.dim <= 0.1) {
+      if (this.dim <= 0.1 && whole) {
         // The destination's sky and horizon: instant, no terrain needed. Until the coarse copy brings
         // its own site, only that shows, and any upright pose will do for it. The world that was on
         // show keeps its own to the last.
         this.site = this.given ?? STAND_IN
-        this.sunPlace = this.given ? [this.given.pose.p[0], this.given.pose.p[2]] : null
-        this.applySky(this.skyNow())
+        this.showDay()
         this.showGround(false)
         this.rows = [FAR_ROWS_LEVEL, FAR_ROWS_LEVEL]
         this.haze = 1
         this.skyKey = key
         this.worldKey = ''
-        this.paintDirty = true
         this.phase = 'wait'
       }
     } else if (this.phase === 'wait') {
       this.dim = toward(this.dim, 0.5, 2)
       // A painted picture cannot clear gradually, and a view that takes its pose from the arriving world turns as it loads: both dim first.
-      if (arrived) this.phase = this.tier === FAR_VIEW_PAINTED || !this.given ? 'dip' : 'show'
-      if (arrived && this.phase === 'show') this.load()
+      if (arrived && (this.tier === FAR_VIEW_PAINTED || !this.given)) this.phase = 'dip'
+      else if (arrived && whole) { this.load(); this.phase = 'show' }
     } else if (this.phase === 'dip') {
       this.dim = toward(this.dim, 0.1, 4)
-      if (this.dim <= 0.1) { this.load(); if (this.tier === FAR_VIEW_PAINTED) this.haze = 0; this.phase = 'show' }
+      if (this.dim <= 0.1 && whole) { this.load(); if (this.tier === FAR_VIEW_PAINTED) this.haze = 0; this.phase = 'show' }
     } else if (this.phase === 'show') {
       this.dim = toward(this.dim, 1, 2.2)
       const before = this.haze
@@ -1101,9 +1123,28 @@ export class FarView {
     }
   }
 
-  /** The destination's sky for the sun handed in, or for its hour. */
-  private skyNow(): ReturnType<typeof farSky> {
-    return farSky(farRecipe(this.dest!), { hour: this.hour, sun: this.sun ?? undefined, place: this.sunPlace ?? undefined, plain: this.plain() })
+  /** The far arch's place in the world shown next: the stand-in's while one world gives way to another, the arriving ground's own from the moment it has come. */
+  private nextSite(): ArchSite {
+    if (this.phase === 'swap') return this.given ?? STAND_IN
+    return this.given ?? this.pendingWorld?.world.site ?? this.site ?? STAND_IN
+  }
+
+  /**
+   * One step toward the next sky, light and haze. If the destination, its place, its sun or a setting
+   * they follow has changed since the first step, they are begun again: what was done is for another day.
+   */
+  private stepDay(): void {
+    const dest = this.dest!, site = this.nextSite(), { sun, hour } = this, plain = this.plain(), strength = archFarAir.value, was = this.dayFor
+    if (!was || was.dest !== dest || was.site !== site || was.sun !== sun || was.hour !== hour || was.plain !== plain || was.strength !== strength) {
+      this.dayFor = { dest, site, sun, hour, plain, strength }
+      this.day = null
+      const [x, y, z] = site.pose.p
+      this.daySteps = farDaySteps(farRecipe(dest), {
+        hour, sun: sun ?? undefined, place: site === STAND_IN ? undefined : [x, z], plain, eye: y - H / 2 + FAR_PICTURE_EYE, strength,
+      }, this.dayTables)
+    }
+    const step = this.daySteps?.next()
+    if (step?.done) { this.day = step.value; this.daySteps = null }
   }
 
   /** True where the frame gets no colour grade: a bare scene, or a quality level without the post chain. */
@@ -1133,16 +1174,17 @@ export class FarView {
     this.gradeTex.needsUpdate = true
   }
 
-  private applySky(s: ReturnType<typeof farSky>): void {
-    const { sky } = s
-    if (this.dest && this.site) {
-      const recipe = farRecipe(this.dest), sea = Number(recipe.values['world.lavaAltitude'] ?? 0)
-      const air = farAir(recipe, sky, this.site.pose.p[1] - H / 2 + FAR_PICTURE_EYE, sea, archFarAir.value)
-      hazeFarSky(air, sky.dome, sky.stars.clear)
-      fillFarAir(air, this.air)
-      this.airTex.through.needsUpdate = this.airTex.shade.needsUpdate = this.airTex.glow.needsUpdate = true
-      this.uAirAt.value.set(sea, THREE.MathUtils.smoothstep(sky.sun[1], -0.05, 0.02))
-    }
+  /** Show the day that waits, if one does, all of it at once: sky, light and haze, and the picture made anew by them. */
+  private showDay(): void {
+    const day = this.day, shown = this.dayFor
+    if (!day || !shown) return
+    this.day = null
+    this.dayShown = shown
+    const { sky, air, sea } = day, [x, , z] = shown.site.pose.p
+    this.sunPlace = shown.site === STAND_IN ? null : [x, z]
+    this.air.through.set(air.through); this.air.shade.set(air.shade); this.air.glow.set(air.glow)
+    this.airTex.through.needsUpdate = this.airTex.shade.needsUpdate = this.airTex.glow.needsUpdate = true
+    this.uAirAt.value.set(sea, THREE.MathUtils.smoothstep(sky.sun[1], -0.05, 0.02))
     const out = this.skyTex.image.data as Uint16Array
     for (let i = 0, n = FAR_SKY_AZ * FAR_SKY_EL; i < n; i++) {
       out[i * 4] = THREE.DataUtils.toHalfFloat(sky.dome[i * 3]); out[i * 4 + 1] = THREE.DataUtils.toHalfFloat(sky.dome[i * 3 + 1])
@@ -1154,9 +1196,9 @@ export class FarView {
     this.uKey.value.fromArray(light.key); this.uSunlight.value.fromArray(light.keyLight); this.uSunUp.value = light.sunUp
     this.uLeast.value.set(...light.least, light.given)
     this.uFogToward.value.fromArray(sky.fog.toward); this.uFogAway.value.fromArray(sky.fog.away); this.uFogSide.value.fromArray(sky.fog.side)
-    const recipe = this.dest ? farRecipe(this.dest) : null
-    this.farRadius = recipe ? farPlanetRadius(recipe) : Infinity
-    this.gradeKind = Number(recipe?.values['terrain.kind'] ?? 0); this.gradeLook = Number(recipe?.values['terrain.look'] ?? -1)
+    const recipe = farRecipe(shown.dest)
+    this.farRadius = farPlanetRadius(recipe)
+    this.gradeKind = Number(recipe.values['terrain.kind'] ?? 0); this.gradeLook = Number(recipe.values['terrain.look'] ?? -1)
     const round = Number.isFinite(this.farRadius) && this.farRadius > 0
     this.uRadius.value = round ? this.farRadius : 1e9
     this.uInvR.value = round ? 1 / this.farRadius : 0
@@ -1170,13 +1212,15 @@ export class FarView {
     this.uCloudLight.value.fromArray(light.cloud.light); this.uCloudSky.value.fromArray(light.cloud.sky)
     const { stars } = sky, f = stars.frame
     this.starFrame.set(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8])
+    if (this.starSun) this.turnStars(this.starSun)
     this.uStars.value.set(stars.gain, stars.radius, stars.twinkle, stars.clarity)
     this.uStarLook.value.set(stars.size, stars.milkyWay, stars.boost)
     // The game's own lamps (SpaceBaseSystem.ts `setDaylight`, meshBuilder.ts' glow): full daylight from a sun a fifth up.
     this.uLamps.value = 1.05 * (1.45 - 0.83 * Math.min(1, Math.max(0, sky.sun[1] * 5)))
+    this.paintDirty = true
   }
 
-  /** Put the arrived world's ground and sea into the far scene. */
+  /** Put the arrived world's ground and sea into the far scene, under the day worked out for it. */
   private load(): void {
     const arrived = this.pendingWorld
     if (!arrived) return
@@ -1208,10 +1252,9 @@ export class FarView {
     const n = world.resolution, dn = FAR_WORLD_CELLS - 1, depth = this.depthTex.image.data as Uint8Array
     if (n === FAR_WORLD_CELLS) for (let z = 0; z < dn; z++) depth.set(world.depth.subarray(z * n, z * n + dn), z * dn)
     this.depthTex.needsUpdate = true
-    // Its place first: the sun is found there, and the haze for an eye at that height.
+    // With the day found for that place: its sun there, and the haze for an eye at its height.
     this.site = this.given ?? world.site
-    this.sunPlace = [this.site.pose.p[0], this.site.pose.p[2]]
-    this.applySky(this.skyNow())
+    this.showDay()
     const kind = world.liquid.kind
     this.uKind.value.set(kind === 'water' ? 1 : 0, kind === 'lava' ? 1 : 0, kind === 'ice' ? 1 : 0, kind === 'none' ? 1 : 0)
     this.uDeep.value.setHex(world.liquid.deep); this.uShallow.value.setHex(world.liquid.shallow)
