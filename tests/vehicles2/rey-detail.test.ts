@@ -95,7 +95,8 @@ describe('Rey’s detail selection', () => {
         camera.position.z = distance
         rey.update(1 / 60, 1)
         expect(rey.rig.detail).toBe(level)
-        const start = planted ??= sole()
+        const start = planted ?? sole()
+        planted = start
         sole().forEach((p, side) => {
           expect(p.distanceTo(start[side])).toBeLessThan(1e-5)
           expect(p.y).toBeCloseTo(slope * p.x, 5)
@@ -109,7 +110,7 @@ describe('Rey’s detail selection', () => {
       const speed = 11
       for (let i = 1; i <= 36; i++) {
         const x = i * speed / 60
-        rey.body.setTranslation({ x, y: REY_REST_HEIGHT + slope * x, z: 0 }, true)
+        rey.snapPose(new Vector3(x, REY_REST_HEIGHT + slope * x, 0), rey.object.quaternion)
         rey.body.setLinvel({ x: speed, y: speed * slope, z: 0 }, true)
         rey.update(1 / 60, 1)
       }
