@@ -889,7 +889,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     return gx * gx + gz * gz <= L.slopeSq
   }
 
-  const unsubscribe = terrain.onRegenerate?.(() => allocate())
+  const unsubscribe = terrain.onRegenerate?.(() => { allocate(); void terrain.whenReady?.().then(allocate) }) // again once the rocks stand (#993)
   // The wet cells are cached; a sea that has glided to a new level makes them stale.
   const unsubscribeSea = onSeaSettled(() => allocate())
 
