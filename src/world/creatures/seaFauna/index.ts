@@ -299,6 +299,8 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
         // The image nearest the camera across the world's seam.
         d.x = pose.x + Math.round((eye.x - pose.x) / size) * size
         d.z = pose.z + Math.round((eye.z - pose.z) / size) * size
+        // Placed even when out of range, so anything that follows it (a camera, a mark) can find it.
+        d.root.position.set(d.x, pose.y, d.z); d.root.rotation.y = pose.yaw
         const dx = d.x - eye.x, dy = pose.y - eye.y, dz = d.z - eye.z
         const d2 = dx * dx + dy * dy + dz * dz
         d.root.visible = d2 < (DOLPHIN_FAR * reach) ** 2
@@ -336,6 +338,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       turtle.visit.apply(pose, sea, shown, TURTLE_HALF)
       turtle.x = pose.x + Math.round((eye.x - pose.x) / size) * size
       turtle.z = pose.z + Math.round((eye.z - pose.z) / size) * size
+      turtle.root.position.set(turtle.x, pose.y, turtle.z); turtle.root.rotation.y = pose.yaw
       const dx = turtle.x - eye.x, dy = pose.y - eye.y, dz = turtle.z - eye.z
       const d2 = dx * dx + dy * dy + dz * dz
       turtle.root.visible = d2 < (TURTLE_FAR * reach) ** 2

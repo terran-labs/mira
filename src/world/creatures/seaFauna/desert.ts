@@ -135,6 +135,8 @@ export function createSandRays(stage: SeaStage, count: number): SeaTroupe<Dwelle
         if (!d) { r.root.visible = false; continue }
         const pose = dwellerPose(d, sea, RAY_HOVER, frame.t, r.pose)
         r.x = nearX(frame, pose.x); r.z = nearZ(frame, pose.z)
+        // Placed even when out of range, so anything that follows it can find it.
+        r.root.position.set(r.x, pose.y, r.z); r.root.rotation.y = pose.yaw
         const d2 = fromEye2(frame, r.x, pose.y, r.z)
         r.root.visible = d2 < (RAY_FAR * reach) ** 2
         if (!r.root.visible) { r.up = 0; continue }
@@ -214,6 +216,7 @@ function build(stage: SeaStage, plan: DesertSeaPlan): SeaCast<DesertSeaPlan> {
         if (!member) { g.root.visible = false; fields.release(g); continue }
         const pose = podPose(p.grazers, sea, m, frame.t, g.pose)
         g.x = nearX(frame, pose.x); g.z = nearZ(frame, pose.z)
+        g.root.position.set(g.x, pose.y, g.z); g.root.rotation.y = pose.yaw
         const d2 = fromEye2(frame, g.x, pose.y, g.z)
         g.root.visible = d2 < (GRAZER_FAR * reach) ** 2
         if (!g.root.visible) { fields.release(g); continue }
@@ -222,7 +225,7 @@ function build(stage: SeaStage, plan: DesertSeaPlan): SeaCast<DesertSeaPlan> {
         if (m === 0) fields.sync(g, GRAZER_FIELD, g.x, pose.y, g.z, pose.yaw, frame, d2 > 55 * 55)
         poseGrazer(g.root, g.joints, pose, member, frame.t, g.x, g.z, m === 1)
       }
-      rays.update(frame, p.rays, sea)
+      rays.update(frame, p.rays, p.bed)
       silver.update(frame, p.silver, sea)
     },
     visit(visit): void {

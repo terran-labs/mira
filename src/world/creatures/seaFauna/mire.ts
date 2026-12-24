@@ -133,12 +133,13 @@ function build(stage: SeaStage, plan: MireSeaPlan): SeaCast<MireSeaPlan> {
       for (let i = 0; i < walkers.length; i++) {
         const w = walkers[i], d = p.walkers.dwellers[i]
         if (!d) { w.root.visible = false; continue }
-        const pose = dwellerPose(d, sea, WALKER_HOVER, frame.t, w.pose)
+        const pose = dwellerPose(d, p.bed, WALKER_HOVER, frame.t, w.pose)
         const gulp = gulpAt(d.seed, frame.t, WALKER_GULP.every, WALKER_GULP.up, WALKER_GULP.down)
         const rise = gulp.share, sinking = gulp.sinking
         // Up for air: straight up from where it stands, nose to the surface, and back down.
         pose.y += (sea.sea - SURFACE_CLEAR - 0.02 - pose.y) * rise
         w.x = nearX(frame, pose.x); w.z = nearZ(frame, pose.z)
+        w.root.position.set(w.x, pose.y, w.z); w.root.rotation.y = pose.yaw
         const d2 = fromEye2(frame, w.x, pose.y, w.z)
         w.root.visible = d2 < (WALKER_FAR * reach) ** 2
         if (!w.root.visible) continue
@@ -152,7 +153,7 @@ function build(stage: SeaStage, plan: MireSeaPlan): SeaCast<MireSeaPlan> {
         const gx = nearX(frame, g.x), gz = nearZ(frame, g.z)
         const d2 = fromEye2(frame, gx, sea.sea, gz)
         body.root.visible = d2 < (HOPPER_FAR * reach) ** 2
-        if (!body.root.visible) continue
+        if (!body.root.visible) { body.root.position.set(gx, sea.sea, gz); continue }
         const pose = hopperPose(h, sea.sea, frame.t, body.pose)
         body.x = nearX(frame, pose.x); body.z = nearZ(frame, pose.z)
         body.root.userData.level = levelAt(frame, d2, HOPPER_NEAR, HOPPER_MID)

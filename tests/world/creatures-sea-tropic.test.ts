@@ -108,8 +108,13 @@ describe('everything stays in the water it was given', () => {
         expect(pose.speed).toBeLessThan(0.1)
       }
       if (Number.isFinite(px)) {
-        expect(Math.hypot(pose.x - px, pose.y - py, pose.z - pz)).toBeLessThan(1)
-        expect(pose.hx * hx + pose.hz * hz).toBeGreaterThan(0.8)
+        // What moved, should it ever move too far: which axis, how settled, and the bed under each end.
+        const why = `t=${(t - from).toFixed(2)}s after the rest began (it lasts ${(to - from).toFixed(0)}s) rest=${pose.rest.toFixed(3)} breath=${pose.breath.toFixed(3)} mood=${pose.mood}`
+          + ` dx=${(pose.x - px).toFixed(3)} dy=${(pose.y - py).toFixed(3)} dz=${(pose.z - pz).toFixed(3)}`
+          + ` bed here=${(sea.sea - depth).toFixed(2)} bed before=${(sea.sea - sea.oceanDepthAt(px, pz)).toFixed(2)} ground here=${(sea.sea - plan.bed.oceanDepthAt(pose.x, pose.z)).toFixed(2)}`
+          + ` y=${pose.y.toFixed(2)} heading=(${pose.hx.toFixed(2)},${pose.hz.toFixed(2)}) was (${hx.toFixed(2)},${hz.toFixed(2)})`
+        expect(Math.hypot(pose.x - px, pose.y - py, pose.z - pz), why).toBeLessThan(1)
+        expect(pose.hx * hx + pose.hz * hz, why).toBeGreaterThan(0.8)
       }
       px = pose.x; py = pose.y; pz = pose.z; hx = pose.hx; hz = pose.hz
     }
@@ -134,7 +139,7 @@ describe('everything stays in the water it was given', () => {
   })
 
   it.each(SEEDS)('seed %i: the octopus, the eels and the pufferfish live on the bed of the open sea', seed => {
-    const plan = lagoon(seed), sea = plan.sea
+    const plan = lagoon(seed), sea = plan.bed
     expect(plan.octopuses.dwellers.length).toBeGreaterThan(0)
     expect(plan.eels.dwellers.length).toBeGreaterThan(0)
     expect(plan.puffers.dwellers.length).toBeGreaterThan(0)

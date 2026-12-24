@@ -17,6 +17,7 @@
 import type { TerrainData } from '../../terrain/generate'
 import { RECIPE_IDS } from '../../../../shared/recipes'
 import { whaleSharkWorldOf, type WhaleSharkSea } from '../../water/whaleSharks/world'
+import { clearSand, seaBedOf } from './bed'
 import {
   planDwellers, planPod, planSchools,
   type DwellerOptions, type DwellerPlan, type PodOptions, type PodPlan, type SchoolOptions, type SchoolPlan, type SwimSea,
@@ -48,11 +49,11 @@ export const TURTLE_ROUND: PodOptions = {
 /** The three reef schools, in the modeller's species order (models/reefFish.ts). */
 export const REEF_SCHOOLS: readonly SchoolOptions[] = [
   // Yellow disc fish: a broad, unhurried school that grazes along the reef.
-  { stream: 0, schools: 3, fish: 36, minDepth: 5, above: 1.3, radius: 12, speed: 0.7, long: 2.4, wide: 1.8, tall: 0.9, prefer: ['reef', 'kelp'] },
+  { stream: 0, schools: 3, fish: 36, minDepth: 5, maxDepth: 15, above: 1.3, radius: 12, speed: 0.7, long: 2.4, wide: 1.8, tall: 0.9, prefer: ['reef', 'kelp'] },
   // Small blue-green fish: a dense cloud that hangs over one coral head and hardly leaves it.
-  { stream: 1, schools: 4, fish: 56, minDepth: 4, above: 0.8, radius: 6, speed: 0.45, long: 1.4, wide: 1.2, tall: 0.8, prefer: ['reef', 'sunken'] },
+  { stream: 1, schools: 4, fish: 56, minDepth: 4, maxDepth: 13, above: 0.8, radius: 6, speed: 0.45, long: 1.4, wide: 1.2, tall: 0.8, prefer: ['reef', 'sunken'] },
   // Tall white and yellow fish: a handful together, ranging further, as butterflyfish keep to pairs and small parties.
-  { stream: 2, schools: 5, fish: 8, minDepth: 5, above: 1.0, radius: 16, speed: 0.6, long: 1.2, wide: 0.7, tall: 0.5, prefer: ['sunken', 'cave', 'reef'] },
+  { stream: 2, schools: 5, fish: 8, minDepth: 5, maxDepth: 16, above: 1.0, radius: 16, speed: 0.6, long: 1.2, wide: 0.7, tall: 0.5, prefer: ['sunken', 'cave', 'reef'] },
 ]
 
 /**
@@ -74,6 +75,8 @@ export const PUFFER_NESTS: DwellerOptions = {
 
 export interface TropicSeaPlan {
   sea: SwimSea
+  /** The same sea measured to the ground itself, for the animals that live on it. */
+  bed: SwimSea
   dolphins: PodPlan
   turtles: PodPlan[]
   schools: SchoolPlan[]
@@ -90,18 +93,20 @@ export function isTropicSea(data: Pick<TerrainData, 'settings'>): boolean {
 /** Everything in the lagoon, planned. Every list is empty when the sea is not liquid salt water. */
 export function planTropicSea(data: TerrainData, s: WhaleSharkSea): TropicSeaPlan {
   const sea = whaleSharkWorldOf(data, s)
+  const floor = seaBedOf(data, sea)
   const turtles: PodPlan[] = []
   for (let i = 0; i < TURTLES; i++) {
-    const plan = planPod(sea, { ...TURTLE_ROUND, stream: TURTLE_ROUND.stream + i })
+    const plan = planPod(sea, { ...TURTLE_ROUND, stream: TURTLE_ROUND.stream + i }, floor.open)
     if (plan.members.length) turtles.push(plan)
   }
   return {
     sea,
+    bed: floor.bed,
     dolphins: planPod(sea, DOLPHIN_POD),
     turtles,
     schools: REEF_SCHOOLS.map(o => planSchools(sea, o)),
-    octopuses: planDwellers(sea, OCTOPUS_DENS),
-    eels: planDwellers(sea, EEL_FIELDS),
-    puffers: planDwellers(sea, PUFFER_NESTS),
+    octopuses: planDwellers(floor.bed, OCTOPUS_DENS, clearSand(floor, 0.3)),
+    eels: planDwellers(floor.bed, EEL_FIELDS, clearSand(floor, 0.25)),
+    puffers: planDwellers(floor.bed, PUFFER_NESTS, clearSand(floor, 0.1)),
   }
 }

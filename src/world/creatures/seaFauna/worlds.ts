@@ -12,6 +12,7 @@
 import type { TerrainData } from '../../terrain/generate'
 import { RECIPE_IDS } from '../../../../shared/recipes'
 import { whaleSharkWorldOf, type WhaleSharkSea } from '../../water/whaleSharks/world'
+import { clearSand, seaBedOf } from './bed'
 import {
   planDwellers, planHoppers, planPod, planSchools,
   type DwellerOptions, type DwellerPlan, type HopperOptions, type HopperPlan, type PodOptions, type PodPlan,
@@ -60,7 +61,7 @@ export const MUD_HOPPERS: HopperOptions = {
 }
 /** Glowing fry: small slow clouds low in shallow water. */
 export const GLOW_FRY: SchoolOptions = {
-  stream: 42, schools: 6, fish: 70, minDepth: 2, above: 0.5, radius: 4, speed: 0.22, long: 1.1, wide: 0.9, tall: 0.5, prefer: ['kelp', 'sunken', 'reef'],
+  stream: 42, schools: 6, fish: 70, minDepth: 2, maxDepth: 6, above: 0.5, radius: 4, speed: 0.22, long: 1.1, wide: 0.9, tall: 0.5, prefer: ['kelp', 'sunken', 'reef'],
 }
 
 /**
@@ -73,27 +74,28 @@ export const SHELL_DRIFTERS: SchoolOptions = {
 /** Water kept over a drifter at night, metres. */
 export const DRIFTER_UNDER = 1.6
 
-export interface DesertSeaPlan { sea: SwimSea; grazers: PodPlan; rays: DwellerPlan; silver: SchoolPlan }
-export interface MireSeaPlan { sea: SwimSea; walkers: DwellerPlan; hoppers: HopperPlan; fry: SchoolPlan }
-export interface BadlandsSeaPlan { sea: SwimSea; drifters: SchoolPlan; rays: DwellerPlan; silver: SchoolPlan }
+export interface DesertSeaPlan { sea: SwimSea; bed: SwimSea; grazers: PodPlan; rays: DwellerPlan; silver: SchoolPlan }
+export interface MireSeaPlan { sea: SwimSea; bed: SwimSea; walkers: DwellerPlan; hoppers: HopperPlan; fry: SchoolPlan }
+export interface BadlandsSeaPlan { sea: SwimSea; bed: SwimSea; drifters: SchoolPlan; rays: DwellerPlan; silver: SchoolPlan }
 
 export function planDesertSea(data: TerrainData, s: WhaleSharkSea): DesertSeaPlan {
-  const sea = whaleSharkWorldOf(data, s)
-  return { sea, grazers: planPod(sea, SAND_GRAZERS), rays: planDwellers(sea, SAND_RAYS), silver: planSchools(sea, SILVER_SCHOOLS) }
+  const sea = whaleSharkWorldOf(data, s), floor = seaBedOf(data, sea)
+  return { sea, bed: floor.bed, grazers: planPod(sea, SAND_GRAZERS, floor.open), rays: planDwellers(floor.bed, SAND_RAYS, clearSand(floor, 0.2)), silver: planSchools(sea, SILVER_SCHOOLS) }
 }
 
 export function planMireSea(data: TerrainData, s: WhaleSharkSea): MireSeaPlan {
-  const sea = whaleSharkWorldOf(data, s)
-  return { sea, walkers: planDwellers(sea, MIRE_WALKERS), hoppers: planHoppers(sea, MUD_HOPPERS), fry: planSchools(sea, GLOW_FRY) }
+  const sea = whaleSharkWorldOf(data, s), floor = seaBedOf(data, sea)
+  return { sea, bed: floor.bed, walkers: planDwellers(floor.bed, MIRE_WALKERS, clearSand(floor, 0.35)), hoppers: planHoppers(sea, MUD_HOPPERS), fry: planSchools(sea, GLOW_FRY) }
 }
 
 export function planBadlandsSea(data: TerrainData, s: WhaleSharkSea): BadlandsSeaPlan {
-  const sea = whaleSharkWorldOf(data, s)
+  const sea = whaleSharkWorldOf(data, s), floor = seaBedOf(data, sea)
   // The same rays and silver fish as the Desert, on streams of their own so the two worlds differ.
   return {
     sea,
+    bed: floor.bed,
     drifters: planSchools(sea, SHELL_DRIFTERS),
-    rays: planDwellers(sea, { ...SAND_RAYS, stream: 51, count: 2 }),
+    rays: planDwellers(floor.bed, { ...SAND_RAYS, stream: 51, count: 2 }, clearSand(floor, 0.2)),
     silver: planSchools(sea, { ...SILVER_SCHOOLS, stream: 52, schools: 2 }),
   }
 }

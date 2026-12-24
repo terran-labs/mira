@@ -100,7 +100,7 @@ describe('the Desert sea', () => {
       if (pose.mood === 'resting') grazing++
     }
     expect(grazing).toBeGreaterThan(0)
-    dwellersStayOnTheBed(plan.rays, sea, 0.5)
+    dwellersStayOnTheBed(plan.rays, plan.bed, 0.5)
     schoolsStayInTheWater(plan.silver, sea)
     // The same world planned twice is the same plan.
     const again = planDesertSea(data, s)
@@ -117,7 +117,7 @@ describe('the Mire sea', () => {
     expect(plan.walkers.dwellers.length).toBeGreaterThan(0)
     expect(plan.hoppers.groups.length).toBeGreaterThan(0)
     expect(plan.fry.schools.length).toBeGreaterThan(0)
-    dwellersStayOnTheBed(plan.walkers, sea, 0.04)
+    dwellersStayOnTheBed(plan.walkers, plan.bed, 0.04)
     schoolsStayInTheWater(plan.fry, sea)
     const pose = newSwimPose(), twin = newSwimPose()
     const again = planMireSea(data, s)
@@ -166,7 +166,7 @@ describe('the Badlands sea', () => {
     expect(plan.drifters.schools.length).toBeGreaterThan(0)
     schoolsStayInTheWater(plan.drifters, sea)
     schoolsStayInTheWater(plan.silver, sea)
-    dwellersStayOnTheBed(plan.rays, sea, 0.5)
+    dwellersStayOnTheBed(plan.rays, plan.bed, 0.5)
     expect(nightShare(12)).toBe(0)
     expect(nightShare(0)).toBe(1)
     expect(nightShare(23.5)).toBe(1)

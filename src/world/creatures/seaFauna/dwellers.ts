@@ -222,7 +222,8 @@ interface Puffer {
 export interface DwellerView { x: number; y: number; z: number; size: number; reach: number }
 
 export interface DwellerPlans {
-  sea: SwimSea
+  /** The sea measured to the ground itself (seaFauna/bed.ts). */
+  bed: SwimSea
   octopuses: DwellerPlan
   eels: DwellerPlan
   puffers: DwellerPlan
@@ -355,7 +356,7 @@ export class ReefDwellers {
    * an octopus counts as company.
    */
   update(t: number, dt: number, plans: DwellerPlans, view: DwellerView, bodies: readonly SwimBody[], crowd: readonly WorldPerson[]): void {
-    const { sea } = plans, size = view.size, reach = view.reach
+    const sea = plans.bed, size = view.size, reach = view.reach
     const wrapX = (x: number): number => x + Math.round((view.x - x) / size) * size
     const wrapZ = (z: number): number => z + Math.round((view.z - z) / size) * size
     const far2 = (x: number, y: number, z: number): number => (x - view.x) ** 2 + (y - view.y) ** 2 + (z - view.z) ** 2
@@ -365,6 +366,7 @@ export class ReefDwellers {
       if (!d || !(reach > 0)) { o.root.visible = o.den.visible = false; continue }
       const denX = wrapX(d.x), denZ = wrapZ(d.z)
       const d2 = far2(denX, d.y, denZ)
+      if (!(d2 < (OCTOPUS_FAR * reach) ** 2)) o.root.position.set(denX, d.y, denZ)
       o.root.visible = o.den.visible = d2 < (OCTOPUS_FAR * reach) ** 2
       if (!o.root.visible) { o.shy = 0; continue }
       const level = d2 > (OCTOPUS_MID * reach) ** 2 ? 2 : d2 > (OCTOPUS_NEAR * reach) ** 2 ? 1 : 0
@@ -382,7 +384,7 @@ export class ReefDwellers {
       const depth = sea.oceanDepthAt(pose.x, pose.z)
       const floor = depth > 0 ? sea.sea - depth : d.y
       const away = pose.away * (1 - home)
-      pose.y = floor + 0.1 + OCTOPUS_HOVER * away
+      pose.y = floor + 0.085 + OCTOPUS_HOVER * away
       // At home it looks out of the den's open side; it turns to its own heading as it leaves.
       const own = smooth(away * 2.5), denYaw = o.den.rotation.y
       const hx = Math.cos(denYaw) + (pose.hx - Math.cos(denYaw)) * own, hz = -Math.sin(denYaw) + (pose.hz + Math.sin(denYaw)) * own
@@ -397,6 +399,7 @@ export class ReefDwellers {
       if (!d || !(reach > 0)) { f.root.visible = f.nest.visible = false; continue }
       const nx = wrapX(d.x), nz = wrapZ(d.z)
       const d2 = far2(nx, d.y, nz)
+      if (!(d2 < (PUFFER_FAR * reach) ** 2)) f.root.position.set(nx, d.y, nz)
       f.root.visible = f.nest.visible = d2 < (PUFFER_FAR * reach) ** 2
       if (!f.root.visible) continue
       f.root.userData.level = f.nest.userData.level = d2 > (PUFFER_MID * reach) ** 2 ? 2 : d2 > (PUFFER_NEAR * reach) ** 2 ? 1 : 0
@@ -508,16 +511,35 @@ export function poseOctopus(root: THREE.Object3D, joints: OctopusJoints, pose: S
   const slot = Math.floor(t / 13), inSlot = (t - slot * 13) / 5
   const lifted = Math.floor(draw(d.seed, slot, 77) * 8)
   const lift = tuck * (inSlot < 1 ? Math.sin(Math.PI * inSlot) ** 2 : 0)
-  const arms = joints as unknown as Record<string, THREE.Object3D>
+  const arms = joints as unknown as Record<string, THREE.Object3D | undefined>
+  const open = 1 - tuck
   for (let k = 0; k < 8; k++) {
     const theta = (k + 0.5) * Math.PI / 4
     const phase = t * stride + k * 0.8 + d.seed
-    const open = 1 - tuck
     const up = k === lifted ? lift : 0
-    const a = arms[`arm${k}a`], b = arms[`arm${k}b`], c = arms[`arm${k}c`]
-    // Each joint follows the one before it by a beat: the wave runs outward.
-    a.rotation.set(0, -theta + 0.1 * open * Math.sin(phase * 0.7), -0.22 + 0.1 * open * Math.sin(phase) - 0.4 * tuck + 1.0 * up)
-    b.rotation.set(0, 0.18 * open * Math.sin(phase * 0.7 - 0.9), 0.2 + 0.2 * open * Math.sin(phase - 0.9) - 1.3 * tuck + 0.9 * up + 0.35 * up * Math.sin(t * 3))
-    c.rotation.set(0, 0.26 * open * Math.sin(phase * 0.7 - 1.8), 0.04 + 0.3 * open * Math.sin(phase - 1.8) - 1.3 * tuck + 0.8 * up + 0.5 * up * Math.sin(t * 3 - 0.9))
+    // Neighbouring arms curl opposite ways, so the eight lie like a rosette, not like spokes.
+    const side = k % 2 ? 1 : -1
+    let n = 0
+    while (n < ARM_PARTS.length && arms[`arm${k}${ARM_PARTS[n]}`]) n++
+    // However many parts an arm has, it makes the same whole curl: a loose S on the sand when
+    // out, a flat coil beside the body when folded into the den.
+    const curl = side * (1.2 * open + 3.6 * tuck) / Math.max(1, n - 1)
+    for (let i = 0; i < n; i++) {
+      const part = arms[`arm${k}${ARM_PARTS[i]}`]!
+      const along = n > 1 ? i / (n - 1) : 0
+      // Each part follows the one before it by a beat: the wave runs from base to tip.
+      const lag = 1.8 * along
+      const sway = (0.08 + 0.18 * along) * open * Math.sin(phase * 0.7 - lag)
+      const ripple = (0.06 + 0.2 * along) * open * Math.sin(phase - lag)
+      if (i === 0) part.rotation.set(0, -theta + sway, -0.1 + ripple * 0.6 - 0.08 * tuck + 1.0 * up)
+      else {
+        // The tip turns up a little off the sand; a lifted arm unrolls upward and waves.
+        const tip = i === n - 1 ? 0.22 * open : 0.06
+        part.rotation.set(0, curl + sway, tip + ripple + up * (1.7 / (n - 1) + 0.4 * Math.sin(t * 3 - lag)))
+      }
+    }
   }
 }
+
+/** Names of an arm's parts from base to tip; the model may have any leading run of them. */
+const ARM_PARTS = ['a', 'b', 'c', 'd', 'e'] as const

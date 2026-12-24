@@ -215,7 +215,7 @@ export function emptyPod(sea: Pick<SwimSea, 'seed' | 'size' | 'sea'>, options: P
 }
 
 /** Plan a pod's circuit, members and events. Empty when the sea has no safe water for it. */
-export function planPod(sea: SwimSea, options: PodOptions): PodPlan {
+export function planPod(sea: SwimSea, options: PodOptions, restOk?: (x: number, z: number) => boolean): PodPlan {
   const seed = subSeed(sea.seed, 8630 + options.stream)
   const grid = buildWhaleSharkGrid(sea, options.minDepth)
   const empty = (): PodPlan => ({ ...emptyPod(sea, options), grid })
@@ -259,14 +259,20 @@ export function planPod(sea: SwimSea, options: PodOptions): PodPlan {
     const r = grid.cell * (0.28 + 0.14 * draw(seed, k, 5))
     const turn = draw(seed, k, 6) < 0.5 ? 1 : -1
     const first = Math.floor(draw(seed, k, 7) * 8)
+    // Where on the round it settles: half way if the bed there is clear, else the nearest corner that is.
+    let restAt = -1
+    for (const v of [4, 3, 5, 2, 6, 1, 7]) {
+      const [cx, cz] = OCT[(((first + turn * v) % 8) + 8) % 8]
+      if (!restOk || restOk(here[0] + cx * r, here[1] + cz * r)) { restAt = v; break }
+    }
     for (let v = 0; v <= 8; v++) {
       const [cx, cz] = OCT[(((first + turn * v) % 8) + 8) % 8]
       points.push(here[0] + ox + cx * r, here[1] + oz + cz * r)
       speeds.push(v < 8 ? options.mill : options.cruise)
       milling.push(v < 8 ? 1 : 0)
       resting.push(0); waits.push(0)
-      if (restFor > 0 && v === 4) {
-        // Half way round, settle: the same point again, with the rest as the wait between the two.
+      if (restFor > 0 && v === restAt) {
+        // Settle: the same point again, with the rest as the wait between the two.
         resting[resting.length - 1] = 1; waits[waits.length - 1] = restFor
         speeds[speeds.length - 1] = options.mill
         points.push(here[0] + ox + cx * r, here[1] + oz + cz * r)
@@ -348,6 +354,8 @@ export interface SchoolOptions {
   /** Water the home must have over the bed, metres, and the band above the bed it swims in. */
   minDepth: number
   above: number
+  /** Deepest water a school's home may stand in, metres; none when absent. */
+  maxDepth?: number
   /** Loop radius and swimming speed. */
   radius: number
   speed: number
@@ -400,7 +408,7 @@ export function planSchools(sea: SwimSea, options: SchoolOptions): SchoolPlan {
       .sort((a, b) => hash2(a[1], 41, seed) - hash2(b[1], 41, seed) || a[1] - b[1])
     for (const [s] of of) homes.push([s.x, s.z])
   }
-  for (let i = 0; i < 96; i++) homes.push([(draw(seed, i, 42) - 0.5) * sea.size, (draw(seed, i, 43) - 0.5) * sea.size])
+  for (let i = 0; i < 400; i++) homes.push([(draw(seed, i, 42) - 0.5) * sea.size, (draw(seed, i, 43) - 0.5) * sea.size])
 
   const need = options.minDepth + options.tall
   const taken: [number, number][] = []
@@ -412,7 +420,7 @@ export function planSchools(sea: SwimSea, options: SchoolOptions): SchoolPlan {
       for (let o = 0; o < 8 && !found; o++) {
         const [cx, cz] = OCT[(o + (sseed & 7)) % 8]
         const x = homes[h][0] + cx * ring * options.radius * 1.5, z = homes[h][1] + cz * ring * options.radius * 1.5
-        if (ringDepth(sea, x, z, options.radius + options.wide) >= need) { hx = x; hz = z; found = true }
+        if (ringDepth(sea, x, z, options.radius + options.wide) >= need && !(sea.oceanDepthAt(x, z) > (options.maxDepth ?? Infinity))) { hx = x; hz = z; found = true }
         if (!ring) break
       }
     }
@@ -500,7 +508,7 @@ export interface DwellerPlan {
 }
 
 /** Plan dens and their outings. */
-export function planDwellers(sea: SwimSea, options: DwellerOptions): DwellerPlan {
+export function planDwellers(sea: SwimSea, options: DwellerOptions, ok?: (x: number, z: number, den: boolean) => boolean): DwellerPlan {
   const seed = subSeed(sea.seed, 8650 + options.stream)
   const plan: DwellerPlan = { seed, size: sea.size, sea: sea.sea, options, dwellers: [] }
   if (!(options.count > 0)) return plan
@@ -511,7 +519,8 @@ export function planDwellers(sea: SwimSea, options: DwellerOptions): DwellerPlan
       // Beside the place, not on it: its own footprint counts as bed far above the sand.
       for (let o = 0; o < 8; o++) {
         const [cx, cz] = OCT[(o + (hash2(i, 61, seed) & 7)) % 8]
-        spots.push([s.x + cx * (10 + 14 * draw(seed, i * 8 + o, 62)), s.z + cz * (10 + 14 * draw(seed, i * 8 + o, 62))])
+        const far = 12 + 30 * draw(seed, i * 8 + o, 62)
+        spots.push([s.x + cx * far, s.z + cz * far])
       }
     })
   }
@@ -520,6 +529,7 @@ export function planDwellers(sea: SwimSea, options: DwellerOptions): DwellerPlan
     const [x, z] = spots[i]
     const d = sea.oceanDepthAt(x, z)
     if (!(d >= options.minDepth && d <= options.maxDepth)) continue
+    if (ok && !ok(x, z, true)) continue
     let close = false
     for (const o of plan.dwellers) {
       const dx = wrapCoord(x - o.x, sea.size), dz = wrapCoord(z - o.z, sea.size)
@@ -530,16 +540,16 @@ export function planDwellers(sea: SwimSea, options: DwellerOptions): DwellerPlan
     // The outing: a lopsided loop of five points to one side of the den, all over water as deep.
     const [ax, az] = OCT[dseed & 7]
     const points: number[] = [x, z], speeds: number[] = [options.speed]
-    let ok = true
-    for (let v = 0; v < 4 && ok; v++) {
+    let fine = true
+    for (let v = 0; v < 4 && fine; v++) {
       const [cx, cz] = OCT[((dseed & 7) + v * 2 + 7) % 8]
       const r = options.range * (0.35 + 0.3 * draw(dseed, v, 66))
       const px = x + ax * options.range * 0.5 + cx * r, pz = z + az * options.range * 0.5 + cz * r
-      if (!(sea.oceanDepthAt(px, pz) >= options.minDepth)) ok = false
+      if (!(sea.oceanDepthAt(px, pz) >= options.minDepth) || (ok && !ok(px, pz, false))) fine = false
       points.push(px, pz)
       speeds.push(options.speed * (0.7 + 0.5 * draw(dseed, v, 67)))
     }
-    if (!ok) continue
+    if (!fine) continue
     const path = closedPath(points, speeds)
     // An outing must leave time at home in every round.
     if (!(path.period < options.cycle * 0.7)) continue

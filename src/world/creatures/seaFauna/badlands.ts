@@ -91,6 +91,7 @@ function build(stage: SeaStage, plan: BadlandsSeaPlan): SeaCast<BadlandsSeaPlan>
           const d = drifters[n++]
           if (!d) break
           d.root.visible = shown
+          if (!shown) d.root.position.set(cx, cy, cz)
           if (!shown) continue
           const fish = school.fish[f]
           const pose = schoolFishPose(school, sea.sea, f, frame.t, d.pose)
@@ -105,7 +106,7 @@ function build(stage: SeaStage, plan: BadlandsSeaPlan): SeaCast<BadlandsSeaPlan>
         }
       }
       for (; n < drifters.length; n++) drifters[n].root.visible = false
-      rays.update(frame, p.rays, sea)
+      rays.update(frame, p.rays, p.bed)
       silver.update(frame, p.silver, sea)
     },
     visit(visit): void {
