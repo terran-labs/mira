@@ -34,6 +34,7 @@ import { dayNow } from '../../sky/dayCycle'
 import type { TerrainData } from '../../terrain/generate'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
+import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { createCreatureShieldState, createShieldBounce, stepCreatureShield, type CreatureShieldState, type ShieldActor } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
@@ -341,6 +342,26 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     }
   })
 
+  // The pod on the minimap: one mark a dolphin, grouped, so the map draws a pod as one icon.
+  // Out of the camera's range the marks follow the plan, which is where the pod is.
+  const markPose = newSwimPose()
+  const mark: WildlifeMark = { x: 0, z: 0, heading: 0, kind: 'dolphin', groupId: 0x863 }
+  const unregisterMarks = registerWildlifeMarkSource(emit => {
+    if (!(faunaRange.value > 0)) return
+    const p = current()
+    if (!(p.dolphins.path.period > 0)) return
+    const t = Number.isFinite(shown) ? shown : dayNow()
+    for (let m = 0; m < dolphins.length && m < p.dolphins.members.length; m++) {
+      const d = dolphins[m]
+      if (d.root.visible) { mark.x = d.x; mark.z = d.z; mark.heading = d.pose.yaw }
+      else {
+        podPose(p.dolphins, p.sea, m, t, markPose)
+        mark.x = markPose.x; mark.z = markPose.z; mark.heading = markPose.yaw
+      }
+      emit(mark)
+    }
+  })
+
   const handle: SeaFaunaHandle = {
     update,
     plan: current,
@@ -349,6 +370,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       if (active === handle) active = null
       disposed = true
       unregisterWildlife()
+      unregisterMarks()
       for (const d of dolphins) { d.field?.dispose(); d.field = undefined }
       for (const turtle of turtles) { turtle.field?.dispose(); turtle.field = undefined }
       for (const field of fieldPool) field.dispose()

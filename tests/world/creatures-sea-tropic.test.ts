@@ -15,6 +15,7 @@ import { seaFrozen } from '../../src/world/terrain/seaIce'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { forEachWildlifeMark, wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { newSwimPose, podCentreAt, podPose, schoolFishPose, SURFACE_CLEAR } from '../../src/world/creatures/swim/pose'
 import { TROPIC_SEA_FAMILY, createTropicSeaFauna } from '../../src/world/creatures/seaFauna'
@@ -85,6 +86,35 @@ describe('everything stays in the water it was given', () => {
     }
   })
 
+  it.each(SEEDS)('seed %i: a turtle settles on the bed for its rest and lifts off again without a jump or a snap of the head', seed => {
+    const plan = lagoon(seed), sea = plan.sea
+    const pod = plan.turtles[0]
+    const v = pod.resting.indexOf(1)
+    expect(v).toBeGreaterThan(0)
+    const from = pod.path.at[v], to = pod.path.at[v + 1]
+    const pose = newSwimPose()
+    let settled = 0, px = NaN, py = NaN, pz = NaN, hx = NaN, hz = NaN
+    for (let t = from - 15; t <= to + 15; t += 0.25) {
+      podPose(pod, sea, 0, pod.path.period * 3 + t, pose)
+      const depth = sea.oceanDepthAt(pose.x, pose.z)
+      expect(depth).toBeGreaterThan(0)
+      expect(pose.y).toBeGreaterThanOrEqual(sea.sea - depth)
+      if (pose.rest > 0.99) {
+        settled++
+        expect(pose.mood).toBe('resting')
+        expect(pose.breath).toBe(0)
+        expect(pose.y - (sea.sea - depth)).toBeLessThan(0.45)
+        expect(pose.speed).toBeLessThan(0.1)
+      }
+      if (Number.isFinite(px)) {
+        expect(Math.hypot(pose.x - px, pose.y - py, pose.z - pz)).toBeLessThan(1)
+        expect(pose.hx * hx + pose.hz * hz).toBeGreaterThan(0.8)
+      }
+      px = pose.x; py = pose.y; pz = pose.z; hx = pose.hx; hz = pose.hz
+    }
+    expect(settled).toBeGreaterThan(100)
+  })
+
   it.each(SEEDS)('seed %i: every fish of every school is over open sea, above the bed and under the surface', seed => {
     const plan = lagoon(seed), sea = plan.sea
     const pose = newSwimPose()
@@ -138,6 +168,7 @@ describe('the family in a game', () => {
     const before = wildlifeSourceCount()
     const { scene, camera, game, family } = mount(373048)
     expect(wildlifeSourceCount()).toBe(before + 1)
+    const marksBefore = wildlifeMarkSourceCount()
     const plan = family.plan()
     // A room clock the test holds, and the camera over the pod's middle at that second.
     let room = 500000
@@ -150,6 +181,10 @@ describe('the family in a game', () => {
     room += 0.05
     family.update(10.05)
     const moving = places(scene)
+    // The whole pod is on the minimap, each mark a finite place in one group.
+    let marks = 0
+    forEachWildlifeMark(m => { if (m.kind === 'dolphin' && Number.isFinite(m.x + m.z + (m.heading ?? 0))) marks++ })
+    expect(marks).toBe(DOLPHIN_POD.members)
     expect(moving.length).toBeGreaterThan(0)
     for (const v of moving) expect(Number.isFinite(v)).toBe(true)
     expect(moving.some(v => v !== 0)).toBe(true)
@@ -167,6 +202,7 @@ describe('the family in a game', () => {
     setDayClock(() => Date.now() / 1000)
     family.dispose()
     expect(wildlifeSourceCount()).toBe(before)
+    expect(wildlifeMarkSourceCount()).toBe(marksBefore - 1)
     expect(scene.children.length).toBe(0)
   })
 

@@ -97,7 +97,7 @@ export function podPassAt(plan: PodPlan, t: number): { from: number; to: number;
 interface Spot { x: number; y: number; z: number; hx: number; hz: number; breath: number; air: number; spin: number; upright: number; rest: number; mood: SwimMood }
 
 /** Seconds an animal takes to sink onto the bed for a rest, and to lift off it. */
-export const REST_EASE = 9
+export const REST_EASE = 14
 /** How far above the bed a resting body's centre lies. */
 export const REST_CLEAR = 0.3
 const centre = { x: 0, z: 0 }, ahead = { x: 0, z: 0 }, held = { x: 0, z: 0 }
