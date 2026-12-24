@@ -14,10 +14,11 @@ import { LIFE_HIDDEN, LifeBudget, setWorldLifeBudget, type LifeBudgetLimits } fr
 import { ALPINE_FAUNA_RECIPE } from '../../src/world/creatures/worldFauna'
 import { SUN_SHADOW_LEVELS } from '../../src/world/Environment'
 import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { generateTerrain } from '../../src/world/terrain/generate'
-import { HeightSampler } from '../../src/world/terrain/sampler'
-import { currentTerrainSettings, defaultTerrainSettings } from '../../src/world/terrain/settings'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { SpaceCrabs } from '../../src/world/terrain/SpaceCrabs'
 
 afterEach(() => {
@@ -26,6 +27,7 @@ afterEach(() => {
   params.set(lifeBudgetTriangles.def.id, lifeBudgetTriangles.def.default)
   params.set(lifeBudgetDraws.def.id, lifeBudgetDraws.def.default)
   setWorldLifeBudget(undefined)
+  applyPlanet('volcanic', 1, { nameSeed: 0 })
 })
 
 /** A seeded stream, so a failing scene can be drawn again. */
@@ -236,8 +238,12 @@ describe('the beach crabs under the shared life budget', () => {
   function crabRun(budget: LifeBudget | undefined, on: boolean): number[][] {
     params.set(lifeBudgetOn.def.id, on)
     setWorldLifeBudget(budget)
-    const settings = { ...defaultTerrainSettings(), kind: 0, look: 3, seaKind: 1, dry: 0 }
-    const data = generateTerrain(7, settings), sampler = new HeightSampler(data)
+    // The archipelago the crabs' own test uses (space-crabs-707): more than twenty-four crabs.
+    applyPlanet('archipelago', 7, { nameSeed: 1 })
+    snapSeaLevel()
+    const data = generateTerrain(7, currentTerrainSettings())
+    sealSeam(data)
+    const sampler = new HeightSampler(data)
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
     let clock = 120
     const crabs = new SpaceCrabs(
@@ -251,8 +257,9 @@ describe('the beach crabs under the shared life budget', () => {
     )
     const out: number[][] = []
     try {
+      expect(crabs.crabs.length, 'the world has crabs').toBeGreaterThan(0)
       const first = crabs.crabs[0]
-      if (first) camera.position.set(first.x + 5, first.y + 2, first.z + 5)
+      camera.position.set(first.x + 5, first.y + 2, first.z + 5)
       for (let frame = 0; frame < 20; frame++) {
         clock += 0.05
         crabs.update(0.05)
@@ -272,6 +279,8 @@ describe('the beach crabs under the shared life budget', () => {
 
   it('draws exactly as before with the setting off, and with it on while the asks fit', () => {
     const before = crabRun(undefined, false)
+    // Count, then four numbers per crab, for the near draw and then the far one: a crab is drawn.
+    for (const row of before) expect(row.length, 'at least one crab is drawn in every frame').toBeGreaterThan(2)
     expect(crabRun(new LifeBudget(), false)).toEqual(before)
     params.set(lifeBudgetTriangles.def.id, lifeBudgetTriangles.def.max!)
     expect(crabRun(new LifeBudget(), true)).toEqual(before)
