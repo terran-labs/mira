@@ -1,3 +1,5 @@
+import { left } from '../../core/rp'
+import { createMobileSeaSurface as oldSeaSurface } from './mobileSeaOld'
 /**
  * One water surface for the sea, the lake, the pools, the rivers and their waterfalls.
  *
@@ -732,7 +734,7 @@ fn waterRoughnessF16(
  */
 export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, calmLake = false): WaterSurface {
   if (resolvedQualityProfile() === 'mobile') {
-    return createMobileSeaSurface(mode, {
+    return (left('sea') ? oldSeaSurface as unknown as typeof createMobileSeaSurface : createMobileSeaSurface)(mode, {
       hermite, invHermite, waterPath, sightPath, callWaterOpacity, waterNoise3DFn,
       callChopSlot, swellSlotF16, waterBodyLiftedF16,
       chopLostBase, configureWaterBlending, filteredRoughness,

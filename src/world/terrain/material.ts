@@ -1,3 +1,4 @@
+import { left } from '../../core/rp'
 /**
  * Terrain shading in TSL: zero binary assets, everything from world position, the vertex normal,
  * a per-vertex volcanic mask, and a rolling high-resolution procedural RoadField DataTexture.
@@ -2939,7 +2940,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         out.assign(mix(out, glacial.iceColour, glacial.ice))
         if (shadeCover) out.assign(shadeCover(p, out))
       }
-      if (!biomeLava) {
+      if (!biomeLava && !left('nobed')) {
         shadeRiverBed(p, out, {
           distance: camDist, normal: surfaceNormal, sun: sunDir, daylight: sunDaylight,
           pixel: pDx.dot(pDx).mul(pDy.dot(pDy)).sqrt().sqrt(), lean: isLeanMobile,

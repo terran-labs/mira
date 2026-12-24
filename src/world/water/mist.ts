@@ -1,3 +1,4 @@
+import { left } from '../../core/rp'
 /**
  * Procedural lit mist at the foot of every waterfall: one instanced quad batch, one draw,
  * animated and shaded on the GPU. Each fall is wrapped to its image nearest the camera and
@@ -190,7 +191,7 @@ export class WaterfallMist {
     const tier = Math.min(5, Math.max(0, Math.round(level)))
     const detailed = tier >= 3
     const cap = [48, 80, 144, 1600, 3200, 4800][tier]
-    const sources = detailed ? falls : falls.filter(f => !f.chute)
+    const sources = left('mist') ? [] : detailed ? falls : falls.filter(f => !f.chute)
     this.falls = sources.map(fall => ({ ...fall }))
     // Divide the budget between sites before packing, so the last river
     // still gets spray on worlds with many cascades.
