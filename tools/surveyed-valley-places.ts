@@ -26,23 +26,41 @@
  *    where it stood on ground that changed height is said so and does not fail the verdict: the
  *    arrival point is expected to, since it now has a turnout.
  *
- * A report, not a check.
+ * The world built is the Alpine planet's own recipe on this seed, as the ascent and pilot tests
+ * build it (tests/world/alpine-ascent.test.ts, alpine-valley-pilot.test.ts): the survey is fitted
+ * to that ground. (As first written this built the bare default settings that
+ * tests/world/alpine-saved-versions.test.ts pins, a different landscape on which the survey finds
+ * no approach in either build, so every verdict it printed on 24 December 2026 was void.)
+ *
+ * A report, not a check, but it exits 1 where it cannot see what it reports on: the surveyed
+ * valley not active, or the route not found on the classic build.
  *
  *   npx tsx tools/surveyed-valley-places.ts                 all six states
  *   npx tsx tools/surveyed-valley-places.ts --relief 1      one relief
  */
-import { params } from '../shared/params'
+import { PLANETS } from '../src/world/planets'
 import { alpineAscentActive, ALPINE_VALLEY_START, alpineValleyActive, alpineValleyRoute } from '../src/world/terrain/alpineValley'
 import { alpineTurnout } from '../src/world/terrain/alpineTurnout'
 import { generateTerrain, type TerrainData } from '../src/world/terrain/generate'
 import { POCKET_AREA, roadEnds } from '../src/world/terrain/roadEnds'
 import { HeightSampler } from '../src/world/terrain/sampler'
-import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../src/world/terrain/settings'
+import { defaultTerrainSettings, type TerrainSettings } from '../src/world/terrain/settings'
 
 const SEED = 373048
-// The liquid level the classifier wades to, as the census reads it.
-const level = params.get('world.lavaAltitude')?.value
+const alpine = PLANETS.find(planet => planet.id === 'alpine')!
+// The liquid level the classifier wades to: the recipe's.
+const level = alpine.values['world.lavaAltitude']
 const sea = typeof level === 'number' ? level : null
+/** The recipe's terrain settings over the defaults (as planetMap.ts settingsForRecipe, which draws). */
+function recipeSettings(): TerrainSettings {
+  const settings = defaultTerrainSettings()
+  for (const [id, value] of Object.entries(alpine.values)) {
+    if (!id.startsWith('terrain.')) continue
+    const key = id.slice('terrain.'.length) as keyof TerrainSettings
+    if (key in settings && typeof value === 'number') (settings as unknown as Record<string, number>)[key] = value
+  }
+  return settings
+}
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1] }
 const reliefs = arg('--relief') !== undefined ? [Number(arg('--relief'))] : [0, 1, 2]
 const at = (p: { x: number; z: number; y?: number } | null | undefined) => p ? `x ${p.x.toFixed(2)} z ${p.z.toFixed(2)}${p.y !== undefined ? ` y ${p.y.toFixed(2)}` : ''}` : 'none'
@@ -50,8 +68,9 @@ const at = (p: { x: number; z: number; y?: number } | null | undefined) => p ? `
 interface Place { name: string; x: number; z: number; y?: number }
 
 function build(relief: number, ascent: number, roadArrivals: number): TerrainData {
-  // The settings the saved ground is pinned on (tests/world/alpine-saved-versions.test.ts).
-  return generateTerrain(SEED, { ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: ascent, alpineRelief: relief, roadArrivals })
+  // The ascent as its test builds it; the pilot alone as its own test does.
+  const state = ascent ? { alpineAscent: 1 } : { alpineAscent: 0, alpineGranite: 1, alpineValleyPilot: 1 }
+  return generateTerrain(SEED, { ...recipeSettings(), ...state, alpineRelief: relief, roadArrivals })
 }
 
 function places(data: TerrainData): { places: Place[]; route: { x: number; y: number; z: number }[]; found: boolean } {
@@ -78,12 +97,27 @@ function places(data: TerrainData): { places: Place[]; route: { x: number; y: nu
   return { places: out, route, found: route.length >= 2 }
 }
 
+/** The road that passes nearest a place: what may have graded the ground there. */
+function beside(data: TerrainData, p: { x: number; z: number }): string {
+  let best = Infinity, index = -1
+  data.roads.forEach((road, i) => { for (const q of road.points) { const d = Math.hypot(q.x - p.x, q.z - p.z); if (d < best) { best = d; index = i } } })
+  const turnout = (data.roadTurnouts ?? []).map(t => Math.hypot(t.x - p.x, t.z - p.z) - t.radius).sort((one, two) => one - two)[0]
+  if (index < 0) return 'none'
+  const road = data.roads[index]
+  return `road ${index} (${road.kind}${road.arrives ? ', arrives "' + road.arrives + '"' : ''}) ${best.toFixed(1)} m off${turnout !== undefined && turnout < 30 ? `, a turnout's edge ${turnout.toFixed(1)} m off` : ''}`
+}
+
 for (const relief of reliefs) for (const ascent of [1, 0]) {
   const state = `relief ${relief}, ${ascent ? 'ascent on' : 'pilot alone'}`
   const classic = build(relief, ascent, 0), arrive = build(relief, ascent, 1)
-  if (!alpineValleyActive(classic)) { console.log(`${state}: the surveyed valley is not active with these settings`); continue }
+  if (!alpineValleyActive(classic)) { console.log(`${state}: TOOL FAULT, the surveyed valley is not active with these settings`); process.exitCode = 1; continue }
   const a = places(classic), b = places(arrive)
   console.log(`\n=== ${state} ===`)
+  if (!a.found) {
+    console.log(`VERDICT ${state}: TOOL FAULT, the survey's route is not found on the classic build, so this is not the surveyed valley and nothing below would mean anything`)
+    process.exitCode = 1
+    continue
+  }
   console.log(`survey direction: route anchor ${arrive.layout.surveyAnchor ?? 0} (0 means none was found, and the world is planned like any other)`)
   let moved = 0, missing = 0, lifted = 0
   for (const p of a.places) {
@@ -92,7 +126,7 @@ for (const relief of reliefs) for (const ascent of [1, 0]) {
     const d = Math.hypot(p.x - q.x, p.z - q.z), dy = Math.abs((p.y ?? 0) - (q.y ?? 0))
     if (d > 0.01) moved++
     else if (dy > 0.01) lifted++
-    console.log(`PLACES ${p.name}: classic ${at(p)}; arrive ${at(q)}; moved ${d.toFixed(3)} m, height ${dy.toFixed(3)} m${d > 0.01 ? ' MOVED' : dy > 0.01 ? ' GROUND CHANGED' : ''}`)
+    console.log(`PLACES ${p.name}: classic ${at(p)}; arrive ${at(q)}; moved ${d.toFixed(3)} m, height ${dy.toFixed(3)} m${d > 0.01 ? ' MOVED' : dy > 0.01 ? ` GROUND CHANGED; nearest road there, classic ${beside(classic, p)}; arrive ${beside(arrive, p)}` : ''}`)
   }
   for (const q of b.places) if (!a.places.some(p => p.name === q.name)) console.log(`PLACES ${q.name}: classic none; arrive ${at(q)} NEW`)
   console.log(`PLACES route: classic ${a.route.length} points, ${a.found ? 'found' : 'NOT FOUND'}; arrive ${b.route.length} points, ${b.found ? 'found' : 'NOT FOUND'}`)
@@ -109,22 +143,25 @@ for (const relief of reliefs) for (const ascent of [1, 0]) {
 
   // The roads with arrive: the survey's approach and what its outer end reads.
   const ends = roadEnds(arrive, sea)
-  const index = arrive.roads.findIndex(road => road.kind === 'plain' && road.arrives === 'viewpoint'
-    && Math.hypot(road.points[0].x - ALPINE_VALLEY_START.x, road.points[0].z - ALPINE_VALLEY_START.z) < 6)
-  if (index < 0) console.log('ROADS the survey\'s approach: NOT LAID (no outer road ends at the arrival point)')
-  else {
+  const off = (road: TerrainData['roads'][number]) => Math.hypot(road.points[0].x - ALPINE_VALLEY_START.x, road.points[0].z - ALPINE_VALLEY_START.z)
+  const index = arrive.roads.findIndex(road => road.kind === 'plain' && road.arrives === 'viewpoint' && off(road) < 6)
+  if (index < 0) {
+    // Which it is: no direction was found for the survey, or its classic road was not kept.
+    const nearest = arrive.roads.filter(road => road.kind === 'plain' && !road.closed).sort((one, two) => off(one) - off(two))[0]
+    console.log(`ROADS the survey's approach: NOT LAID (survey direction ${arrive.layout.surveyAnchor ?? 0}; the outer road whose far end is nearest the arrival point ends ${nearest ? off(nearest).toFixed(1) + ' m from it, arrives "' + (nearest.arrives ?? 'unmarked') + '"' : 'nowhere: there is none'})`)
+  } else {
     const road = arrive.roads[index], end = ends.find(e => e.road === index && e.which === 'start')
-    console.log(`ROADS the survey's approach: road ${index}, ${(road.points.length - 1) * 4} m, outer end ${at(road.points[0])}` + (end
+    console.log(`ROADS the survey's approach: laid, ends at the arrival point (${off(road).toFixed(2)} m from it): road ${index}, ${(road.points.length - 1) * 4} m, outer end ${at(road.points[0])}` + (end
       ? `; that end: ${end.destination ? 'at ' + end.destination : 'at no named place'}, reach ${(end.area / 10000).toFixed(2)} ha at 14 degrees and ${(end.areaSteep / 10000).toFixed(2)} ha at 30, ground 40 to 80 m off stands ${end.wall.toFixed(1)} m over it: ${end.area >= POCKET_AREA ? 'OPEN' : end.areaSteep >= POCKET_AREA ? 'A POCKET THAT OPENS AT 30 DEGREES' : 'SHUT IN AT 30 DEGREES'}`
       : '; the classifier has no reading for that end'))
   }
   for (const [name, world] of [['classic', classic], ['arrive', arrive]] as const) {
     const all = name === 'arrive' ? ends : roadEnds(world, sea)
     const walled = all.filter(e => e.walled)
-    console.log(`ROADS ${name}: ${world.roads.length} roads, walled ends ${walled.length}${walled.length ? ': ' + walled.map(e => `road ${e.road} ${e.which} at x ${Math.round(e.x)} z ${Math.round(e.z)} (${e.wall.toFixed(1)} m)`).join('; ') : ''}; shut in though named ${all.filter(e => e.shut && !e.walled).map(e => `road ${e.road} ${e.which} ${e.destination ?? ''}`.trim()).join('; ') || 'none'}`)
+    console.log(`ROADS ${name}: ${world.roads.length} roads, walled ends ${walled.length}${walled.length ? ': ' + walled.map(e => `road ${e.road}${world.roads[e.road]?.kind === 'rim' ? ' (the summit spur, kept as surveyed)' : ''} ${e.which} at x ${Math.round(e.x)} z ${Math.round(e.z)} (${e.wall.toFixed(1)} m)`).join('; ') : ''}; shut in though named ${all.filter(e => e.shut && !e.walled).map(e => `road ${e.road} ${e.which} ${e.destination ?? ''}`.trim()).join('; ') || 'none'}`)
   }
   const refusals = (arrive.roadRefusals ?? []).map(r => `direction ${r.index}: ${r.why}`)
   console.log(`ROADS arrive, directions without a road: ${refusals.join('; ') || 'none'}`)
-  const stands = a.found && b.found && moved === 0 && missing === 0
-  console.log(`VERDICT ${state}: ${stands ? `the survey stands: its route is found and no place moved${lifted ? `; the ground's height changed by over a centimetre at ${lifted} of them (the lines above say which)` : ''}` : `THE SURVEY MOVED: route ${b.found ? 'found' : 'not found'}, ${moved} places moved, ${missing} missing`}`)
+  const stands = a.found && b.found && moved === 0 && missing === 0 && index >= 0
+  console.log(`VERDICT ${state}: ${stands ? `the survey stands: its route is found and no place moved${lifted ? `; the ground's height changed by over a centimetre at ${lifted} of them (the lines above say which)` : ''}` : `THE SURVEY MOVED: route ${b.found ? 'found' : 'not found'}, approach ${index >= 0 ? 'laid' : 'not laid'}, ${moved} places moved, ${missing} missing`}`)
 }
