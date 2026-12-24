@@ -266,7 +266,10 @@ try {
         }
         track.last = { x: p.x, y: p.y, z: p.z, speed, now }
         track.speed = Math.max(track.speed, speed)
-        if (sky && place) track.hours.push([now, sky.currentHour(), place.value])
+        // The hour overhead is the planet's hour plus the camera's longitude (Environment.ts). Driving moves
+        // the longitude, so it is taken off: what is left moves only if the sky itself does.
+        const turned = window.mira.game.camera.position.x * 24 / window.mira.terrain.size
+        if (sky && place) track.hours.push([now, sky.currentHour(), place.value - turned, place.value])
       }, 100)
     }, !built && !allAway)
     await sleep(2000)
@@ -333,21 +336,20 @@ try {
     const shared = await state()
     // At its fastest the vehicle covers speed x 0.1 s between samples; a slow frame can double that.
     const track = await page.evaluate(() => window.__track1008)
-    // The planet's hour runs on the room clock. The hour overhead also moves as the vehicle drives
-    // round the small planet, so a sky that changes is only wrong if one of them leaps.
-    const fastest = column => track.hours.slice(1).reduce((most, sample, i) => {
-      const d = Math.abs(sample[column] - track.hours[i][column])
-      return Math.max(most, Math.min(d, 24 - d) / Math.max(0.05, (sample[0] - track.hours[i][0]) / 1000))
+    // The most an hour changed between two samples, round the clock.
+    const most = column => track.hours.slice(1).reduce((far, sample, i) => {
+      const d = Math.abs(sample[column] - track.hours[i][column]) % 24
+      return Math.max(far, Math.min(d, 24 - d))
     }, 0)
     const [first, last] = [track.hours[0], track.hours.at(-1)]
     record(`${view.name}: the room returning makes the world public`, shared.connected === true && Boolean(shared.room?.startsWith(`public-${biome}#`)), `${shared.room} after ${((Date.now() - returned) / 1000).toFixed(1)} s`)
     record(`${view.name}: no reload`, shared.marker === 'same page' && shared.origin === alone.origin)
     record(`${view.name}: same world`, shared.seed === alone.seed && shared.nameSeed === alone.nameSeed, `seed ${alone.seed} then ${shared.seed}`)
     record(`${view.name}: the vehicle was not moved`, track.excess < 1.5, `at most ${track.excess.toFixed(2)} m beyond its speed, up to ${track.speed.toFixed(1)} m/s`)
-    // A day runs 24 hours in minutes; a jump is hours between two samples.
-    if (!built && !allAway) for (const [column, label] of [[1, "the planet's hour"], [2, 'the hour overhead']]) {
-      const rate = fastest(column)
-      record(`${view.name}: ${label} did not jump`, track.hours.length > 10 && rate < 1, `${first?.[column].toFixed(2)} to ${last?.[column].toFixed(2)} in ${((last?.[0] - first?.[0]) / 1000).toFixed(1)} s, fastest ${rate.toFixed(3)} hours a second`)
+    // A day runs 24 hours in minutes, so a tenth of a second is thousandths of an hour; a jump is hours.
+    if (!built && !allAway) for (const [column, label] of [[1, "the planet's hour"], [2, 'the sky overhead']]) {
+      const step = most(column)
+      record(`${view.name}: ${label} did not jump`, track.hours.length > 10 && step < 0.5, `${first?.[column === 2 ? 3 : 1].toFixed(2)} to ${last?.[column === 2 ? 3 : 1].toFixed(2)} in ${((last?.[0] - first?.[0]) / 1000).toFixed(1)} s, at most ${step.toFixed(3)} hours between two samples${column === 2 ? ' beyond what driving round the planet turns' : ''}`)
     }
     record(`${view.name}: the address names the public room`, decodeURIComponent(shared.search).includes(`room=public-${biome}`), shared.search)
     record(`${view.name}: the line shown when shared`, /public/i.test(shared.notice), JSON.stringify(shared.notice))

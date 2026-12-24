@@ -21,7 +21,9 @@ vi.mock('../../src/vehicles/cyber/cyberPieces', async original => {
 })
 vi.mock('../../src/vehicles/omega/stockBase', async original => {
   const real = await original<typeof import('../../src/vehicles/omega/stockBase')>()
-  return { ...real, loadOmegaShape: async (build: number) => { fetched('omega'); return real.loadOmegaShape(build) } }
+  // The generated shape: the model files have no address here, and three's loader never answers a second
+  // request for an address that threw.
+  return { ...real, loadOmegaShape: async () => { fetched('omega'); return [real.stockOmegaBase(), null] } }
 })
 vi.mock('../../src/world/terrain/pbrTerrainPackLoad', () => ({
   fetchAndTranscodeTerrainPack: async () => {
