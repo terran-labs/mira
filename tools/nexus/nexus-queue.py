@@ -87,6 +87,9 @@ GIB = {'suite': 3.5, 'capture': 4.6, 'film': 4.6, 'run': 1.5, 'fast': 1.5, 'rest
 # 5 cost runs): medians 5.7, 1.7, 0.4, 1.3, 2.9 and 8.9 minutes, rounded up. The table before it said 10, 2.5,
 # 1.5, 6, 4 and 12: for the line of 10:20 that day `list` would say 187 minutes with it and 130 with this one.
 MINUTES = {'suite': 6, 'capture': 2, 'film': 2, 'run': 1, 'rest': 3, 'cost': 9}
+# The most a job may ask for with --limit. Without a ceiling a slip for milliseconds would hold a slot for days, since
+# nothing ends a running job before its limit. More than an hour goes to another Mac only when it was added for one.
+ASKS_MOST_S, LENT_ASKS_S = 3 * 3600, 3600
 AWAY_TRIES = 3  # a capture for another Mac alone that came back undone so often ends, and its result says so
 BESIDE_FILM = 2  # captures beside a film
 # The fast lane (#1066): short `run` jobs, typechecks and a few test files, start outside the core gate and beside
@@ -312,6 +315,10 @@ def add(kind, args, by=None, base=False, here=False, away=False):
         sys.exit(f'{name!r} cannot be a name, so nothing was added: it becomes a folder, so letters, digits, dots, dashes and underscores only, a letter or digit first, and no link to somewhere else')
     if kind == 'suite' and len(args) != 1:
         sys.exit('a suite takes the commit and nothing else')
+    options = args[:args.index('--')] if '--' in args else args
+    for limit in [b for a, b in zip(options, options[1:]) if a == '--limit']:
+        if not re.fullmatch(r'\d+(\.\d+)?', limit) or not 0 < float(limit) <= ASKS_MOST_S:
+            sys.exit(f'--limit {limit} cannot be, so nothing was added: it is in seconds, and {ASKS_MOST_S} (three hours) is the most')
     for script in [b for a, b in zip(args, args[1:]) if a == '--with' and b.endswith(('.mjs', '.js', '.cjs'))]:
         node = next(iter(sorted((HOME / 'toolchains').glob('node-*/bin/node'))), None)
         bad = node and subprocess.run([str(node), '--check', script], capture_output=True, text=True)
@@ -333,7 +340,10 @@ def add(kind, args, by=None, base=False, here=False, away=False):
         if old.get('type') != kind or not old.get('name', '') == job['name']:
             continue
         if old['args'] == args:
-            print(f"the same job is waiting already: {old['id']}", file=sys.stderr)
+            more = {word: True for word, on in (('here', here), ('away', away)) if on and not old.get(word)}
+            if more:  # where it may be made is news about the same job
+                put(WAITING / f"{old['id']}.json", {**{k: v for k, v in old.items() if k not in ('here', 'away')}, **more})
+            print(f"the same job is waiting already: {old['id']}{', from now on with --' + next(iter(more)) if more else ''}", file=sys.stderr)
             return print(old['id'])
         if kind in ('capture', 'film', 'run', 'suite') and job['branch'] and old.get('branch') == job['branch']:
             job.update({k: old[k] for k in ('added', 'first', 'next') if k in old})  # it keeps the older one's place
@@ -523,6 +533,8 @@ def may_be_lent(job, kind='capture'):
     with nothing sent along that is in no commit (nexus_short.py). Nothing that measures time goes."""
     if job['type'] != kind or job.get('here') or not is_folder_name(job['args'][1]) or NOT_LENT.search(f"{job.get('name', '')} {job['args'][-1]}"):
         return False
+    if asks(job) > LENT_ASKS_S and not job.get('away'):
+        return False
     if kind == 'run':
         return may_be_fast(job) and not {'--with', '--server'} & set(job['args']) and bool(nexus_short.commands(job['args'][-1]))
     return kind == 'capture' and not any(ONLY_HERE.search(t) for t in texts_of(job))
@@ -585,6 +597,10 @@ def returned(jid, rc, host=None, started=None):
             sys.exit(f'{jid} was not lent')
     else:
         beat(host)  # first, so that nobody takes the job for lost from here on
+        # One at a time. When the connection breaks while a result is being put in place, the other Mac hears nothing
+        # and sends it all again: that second one waits here, and then finds the job is not its own any more.
+        turn = open(ROOT / 'returned.lock', 'a')
+        fcntl.flock(turn, fcntl.LOCK_EX)
         job, back = is_lent(jid, host, started), BACK / f'{jid}-{started}'
         if job is None:
             shutil.rmtree(back, ignore_errors=True)
@@ -594,6 +610,10 @@ def returned(jid, rc, host=None, started=None):
         return come_back(job, 'came back undone')
     if job['type'] == 'run' and rc != '0':
         return come_back({**job, **({'slow': True} if rc == 'slow' else {})}, f'was still going after {FAST_LIMIT_S:.0f} s there, so it came back' if rc == 'slow' else f'did not pass there (rc={rc}), so it came back')
+    # Under a name that no upload writes to, or a second one could put half a picture under the hands of this copy.
+    came, back = back, back.with_name(back.name + '.taken')
+    shutil.rmtree(back, ignore_errors=True)  # left by one that was cut off here
+    os.rename(came, back)
     log = RESULTS / f'{jid}.log'
     text = (back / 'log.txt').read_text(errors='replace')
     if (back / 'pictures').is_dir():

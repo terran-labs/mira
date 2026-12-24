@@ -136,7 +136,7 @@ take 9 seconds in the middle case and 25 in the slowest tenth (148 captures, 24 
 
     add capture <commit> 954-storm --limit 1800 -- 'node tools/a.mjs && node tools/b.mjs'
 
-`--limit` is the time the command has, 900 s without it. The command can read it as `MIRA_HEAVY_TIMEOUT_S`, and the moment
+`--limit` is the time the command has, in seconds: 900 without it, and 10800 (three hours) at most. The command can read it as `MIRA_HEAVY_TIMEOUT_S`, and the moment
 it will be stopped, in epoch seconds, as `MIRA_HEAVY_DEADLINE`. Setting up the worktree does not count. A stopped job starts from zero, so ask for enough.
 
 ## The gate: when no new job starts

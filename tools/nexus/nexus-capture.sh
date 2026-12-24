@@ -43,8 +43,12 @@ trap finish EXIT; trap 'exit 143' TERM INT
 START=$SECONDS
 make_tree "$COMMIT"
 for f in ${WITH[@]+"${WITH[@]}"}; do cp "$f" "$WT/tools/" || die "could not copy $f"; done
-# tools/browser-checks.mjs starts a server for each file: ours, for the same reason (it watches no files).
-[ ! -f "$WT/tools/browser-checks.mjs" ] || sed -i '' "s#'node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', env.port, '--strictPort'#process.env.HOME + '/mira-runner/nexus-serve.mjs', env.port#" "$WT/tools/browser-checks.mjs"
+# tools/browser-checks.mjs starts a server for each file: ours, for the same reason (it watches no files). Since #1103
+# it and the checks take two settings for that and for where their pictures go, because the release's production tier
+# accepts no result from a checkout with changed files. A commit from before that still gets the two edits.
+export MIRA_BROWSER_CHECKS_SERVER="$RUNNER/nexus-serve.mjs" MIRA_CHECK_OUT="$HOME/mira-out/$NAME"
+SETTINGS=1; grep -q MIRA_BROWSER_CHECKS_SERVER "$WT/tools/browser-checks.mjs" 2>/dev/null || SETTINGS=0
+[ "$SETTINGS" = 1 ] || [ ! -f "$WT/tools/browser-checks.mjs" ] || sed -i '' "s#'node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', env.port, '--strictPort'#process.env.HOME + '/mira-runner/nexus-serve.mjs', env.port#" "$WT/tools/browser-checks.mjs"
 # NEXUS_NESTED: a nexus-build.sh in the command runs here and now. Waiting for a suite slot would hold this one idle.
 # The time it has is told to the command, under the name heavy.py uses: the release's production tier refuses to start
 # under too short a limit (tools/release-tiers.mjs), and could not see this one on 24 December 2026. A tier that reads the
@@ -57,7 +61,7 @@ print(a.getsockname()[1], b.getsockname()[1])')
 export NEXUS_PORT MIRA_ROOM_PORT NEXUS_URL="http://127.0.0.1:$NEXUS_PORT/"
 # The browser checks keep logs and pictures in /tmp by default, outside our home folder.
 export MIRA_BROWSER_CHECKS_LOGS="$NEXUS_OUT/checks"
-[ ! -d "$WT/tests/ui" ] || grep -l "'/tmp/" "$WT"/tests/ui/*.mjs | while read -r f; do sed -i '' "s#'/tmp/#'$NEXUS_OUT/#g" "$f"; done
+[ "$SETTINGS" = 1 ] || [ ! -d "$WT/tests/ui" ] || grep -l "'/tmp/" "$WT"/tests/ui/*.mjs | while read -r f; do sed -i '' "s#'/tmp/#'$NEXUS_OUT/#g" "$f"; done
 if [ "$SERVER" != none ]; then
   bash -c "$SERVER" >"$NEXUS_OUT/server.log" 2>&1 & SERVER_PID=$!
   end=$((SECONDS + 300))

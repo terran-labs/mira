@@ -457,6 +457,16 @@ runpy.run_path({script!r}, run_name='__main__')
         for command in (['npx', 'vitest', 'run', 'test'], ['npx', 'vitest', 'run', '.test.ts'], ['sh', '-c', 'exec sh "$0" npx vitest run tests/*.test.ts', str(SCRIPT)]):
             self.assertIn('a full unit suite', run(command).stderr, command)
         self.assertEqual(run(['npx', 'vitest', 'run', 'tests/t1.test.ts', 'tests/net']).returncode, 0)
+        # A pattern behind a `cd` was looked up in the folder the command was given in, found nothing there and was
+        # refused as a full suite. One that matches no file anywhere runs no test, and Vitest says so.
+        (tree / 'tests/net').mkdir(); (tree / 'tests/net/wire.test.ts').write_text('')
+        for pattern, code in (('tests/net/*.test.ts', 0), ('tests/nowhere/*.test.ts', 0), ('tests/*.test.ts', 2), ('tests/*/none*/*.test.ts', 0), ('tests/*/*/*.test.ts', 2)):
+            out = run(['bash', '-c', f'cd {tree} && npx vitest run {pattern}'], cwd=self.root)
+            self.assertEqual(out.returncode, code, f'{pattern}: {out.stderr}')
+        # Safari's engine crashes on Nexus, so the line it prints sends such a capture to the M5.
+        (tree / 'tools/ipad.mjs').write_text("import { webkit } from 'playwright-core'\n")
+        self.assertIn('nexus-queue.py add --away capture ', run(['node', 'tools/ipad.mjs']).stderr)
+        self.assertNotIn('--away', run(['node', 'tools/shots.mjs']).stderr)
 
     def test_a_check_on_another_node_is_refused_with_the_way_to_get_the_right_one(self):
         # The bug: a login shell found Node 26 and a plain one 24, so two builders could see two results (#1050).
@@ -520,6 +530,7 @@ runpy.run_path({script!r}, run_name='__main__')
                 out = run(command)
                 self.assertEqual((out.returncode, out.stdout), (0, f'rollback.sh ran with {line.partition(" ")[2]}\n'), f'{command}: {out.stderr}')
         holder.terminate(); preview.terminate(); holder.wait(timeout=LIMIT); preview.wait(timeout=LIMIT)
+        self.assertEqual((self.slots / 'heavy.log').read_text().count('a rollback, past every rule'), 4 * len(lines), 'each one that came this way leaves a line')
         self.assertEqual(run(f'sh {SCRIPT} tools/domain.sh check').returncode, 0, 'a check of the live address runs here too')
         self.assertEqual(run(f'sh {SCRIPT} tools/other.sh').returncode, 2, 'any other script that opens a browser is refused')
 

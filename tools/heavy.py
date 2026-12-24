@@ -345,16 +345,23 @@ VITEST_SWITCHES = {'--', '--run', '--silent', '--coverage', '--globals', '--dom'
 MOST_NAMED = 100  # test files one run may name; a pattern the shell filled in can name all of them
 
 
-def vitest_lane(args):
+def vitest_lane(args, at=Path('.')):
     """'fast' only when the run names its tests: with no file filter, or the whole tests folder,
     `vitest run` is the full suite, and two of those once shared the machine (#832). A filter matches any
-    part of a path, so one that every test file's path holds, such as `test` or `.test.ts`, names nothing."""
+    part of a path, so one that every test file's path holds, such as `test` or `.test.ts`, names nothing. A pattern
+    is filled in from the folder the run starts in, `at`. One that matches nothing there counts as the name in it:
+    Vitest then runs no file and says so."""
+    def names(tok):
+        found = glob.glob(str(at / tok)) if '*' in tok else [tok]
+        said = [part for part in tok.replace('*', '').split('/') if part not in 'tests' and part not in '.test.ts']
+        return [os.path.basename(os.path.normpath(n)) for n in found] or said[:1] or ['tests']
+
     named = []
     i = 1 if args[:1] and args[0] in ('run', 'watch', 'dev', 'related', 'bench', 'list') else 0
     while i < len(args):
         tok = args[i]
         if not tok.startswith('-'):
-            named += [os.path.basename(os.path.normpath(n)) for n in (glob.glob(tok) if '*' in tok else [tok])]
+            named += names(tok)
         elif '=' not in tok and tok not in VITEST_SWITCHES and not tok.startswith('--no-'):
             i += 1
         i += 1
@@ -660,7 +667,7 @@ def nexus_jobs(argv, at=Path('.'), seen=None, depth=0):
             yield {'test': 'suite', 'build': 'build'}[name], args, at
         return
     if cmd == 'vitest':
-        if vitest_lane(rest) == 'heavy' and rest[:1] != ['bench']:
+        if vitest_lane(rest, at) == 'heavy' and rest[:1] != ['bench']:
             yield 'suite', args, at
         return
     if cmd == 'vite':
@@ -699,7 +706,10 @@ def nexus_line(kind, argv, at):
         return f"{queue} run {head} build-{head[:9]} -- '~/mira-runner/nexus-build.sh {head}'"
     if kind == 'cave':
         return f"{queue} run {head} cave-drive-report --limit 1200 -- 'bash \"$HOME/mira-runner/nexus-cave.sh\"'"
-    return f'{queue} capture {head} <name> -- {shlex.quote(shlex.join(argv))}'
+    # WebKit crashes on Nexus, so what opens Safari's engine goes to the M5.
+    scripts = [at / a for a in argv if a.endswith(('.mjs', '.js')) and (at / a).is_file()]
+    away = any(re.search(r'webkit|safari', f.name + f.read_text(errors='replace')[:400_000], re.I) for f in scripts)
+    return f"{queue}{' --away' if away else ''} capture {head} <name> -- {shlex.quote(shlex.join(argv))}"
 
 
 def note(line):
@@ -960,6 +970,10 @@ if len(sys.argv) == 4 and sys.argv[1] == 'hold' and sys.argv[2] in ('gate', 'run
     sys.exit(0)
 
 if is_rollback(sys.argv[1:]):  # production is broken: no refusal, no slot, no hold and no other wait
+    try:  # whatever else the command runs goes past the same rules, so it leaves a trace
+        note(f"a rollback, past every rule, by agent {os.environ.get('PASEO_AGENT_ID') or 'unknown'}: {' '.join(sys.argv[1:])[:200]}")
+    except OSError:
+        pass
     os.execvp(sys.argv[1], sys.argv[1:])
 refuse_what_nexus_runs(sys.argv[1:])
 refuse_another_node(sys.argv[1:])

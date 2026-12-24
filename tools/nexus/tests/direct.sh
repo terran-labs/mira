@@ -38,6 +38,8 @@ for n in suite run capture cost build heavy; do echo "== $n rc=$(cat "$H/$n.rc")
 # first in line and must not start until that job is gone.
 for s in suite capture run rest; do printf '#!/bin/bash\necho "mark=${NEXUS_QUEUE_JOB:-none}"; sleep 2; echo "NEXUS CAPTURE DONE x rc=0 wall=2s"\n' > "$R/nexus-$s.sh"; done
 printf '#!/bin/bash\necho "[alone 00:00:00] nothing else of ours is running, load 5.0"; sleep 2; echo "NEXUS COST rc=0 out=/none"\n' > "$R/nexus-cost.sh"
+# What --limit may ask for: seconds, up to three hours. And a commit that has the two settings of #1103 is not edited.
+for l in 900000 0 -5 90m nan 10801 10800; do Q0=$(python3 -I "$NEW" add run "$A" limit-$l --limit $l -- true 2>&1); echo "$l $? $(grep -c 'three hours' <<<"$Q0")"; done > "$H/limits.txt"; rm -f "$H"/mira-queue/waiting/*
 N=$(date +%s)
 J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"$2\",\"branch\":\"b\",\"issues\":[],\"name\":\"$1\",\"args\":[\"x\",\"y\"],\"added\":$((N - $3 * 60))}" > "$H/mira-queue/waiting/$1.json"; }
 Q() { python3 -I "$NEW" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
@@ -68,6 +70,8 @@ with contextlib.redirect_stdout(io.StringIO()):
     spec.loader.exec_module(q)
 ends = [q.most({'type': 'capture', 'args': ['c', 'n', *limit, '--', 'x --limit 99999']}) for limit in ((), ('--limit', '1800'), ('--limit', '7200'), ('--limit', '10800'))]
 checks = {
+    '--limit is refused above three hours, and when it is no number of seconds': (h / 'limits.txt').read_text().split('\n')[:-1] == ['900000 1 1', '0 1 1', '-5 1 1', '90m 1 1', 'nan 1 1', '10801 1 1', '10800 0 0'],
+    'more than an hour goes to another Mac only when it was added for one': [q.may_be_lent({'type': 'capture', 'args': ['c', 'n', '--limit', l, '--', 'node tools/x.mjs'], **more}) for l, more in (('3600', {}), ('3601', {}), ('5400', {'away': True}))] == [True, False, True],
     'and the queue ends it later than that, never before': ends == [7200, 7200, 8400, 12000] and q.most({'type': 'suite', 'args': ['c']}) == 7200,
     'and is told when it will be stopped, by its own limit or by an earlier one around it': [abs(int(got) - want) <= 2 for got, want in zip((h / 'deadline.txt').read_text().split(), (900, 900, 60))] == [True] * 3,
     'a job may take as long as its --limit asks and 15 minutes more, and never less than 45 minutes': (h / 'whole.txt').read_text().split() == ['whole=2700', 'whole=2700', 'whole=8100', 'whole=4500', 'whole=60'],
