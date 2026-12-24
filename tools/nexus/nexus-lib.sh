@@ -9,6 +9,7 @@ export FFMPEG="$HOME/toolchains/ffmpeg/bin/ffmpeg"
 # its slot for 17 minutes. Our jobs run at low priority, so other people's work goes first either way.
 FREE="$(iostat -n 0 -c 2 -w 5 | awk -v n="$(sysctl -n hw.ncpu)" 'END { printf "%d", $3 / 100 * n }')"
 WORKERS=4; [ "$FREE" -lt 8 ] || WORKERS=8
+[ -z "${NEXUS_FAST:-}" ] || WORKERS=4  # the fast lane starts beside a busy box, so it never takes more
 export VITEST_MAX_WORKERS=$WORKERS VITEST_MAX_THREADS=$WORKERS VITEST_MAX_FORKS=$WORKERS
 ulimit -n 10240
 TREES="$HOME/mira-wt.noindex" # a name Spotlight leaves alone

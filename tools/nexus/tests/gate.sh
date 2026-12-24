@@ -4,6 +4,7 @@
 # rest and goes first when the line moves, and `list` says which limit holds it. In a throwaway home folder
 # with stand-in scripts; the busy cores come from a stand-in iostat that reads the idle percentage from a file.
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
+export NEXUS_FAST_SLOTS=0  # the fast lane has its own test
 export HOME="$H" PATH="$H/bin:$PATH"; mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 %%s 1 1 1\\n" "$(cat "%s/idle")"\n' "$H" > "$H/bin/iostat"; chmod +x "$H/bin/iostat"

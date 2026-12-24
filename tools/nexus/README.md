@@ -88,6 +88,21 @@ worked, and 63 of the 100 ready threads were other people's. A gate on the load 
 every lane behind a number we do not make. Every job's result still carries the load, so a frame cost
 taken above the core count reads UNMEASURED as before. Held by `tests/gate.sh`.
 
+## The fast lane: short runs do not wait for the cores
+
+A `run` that asks for 900 s or less (`--limit`, and 900 is what it gets without one) may start while the gate
+holds the line for busy cores, one at a time, in its order in the line. It waits only for the load to be at
+or below 64 and for no frame cost run to have its turn. `list` ends with a line on the lane: how many run in
+it, how many wait for it and how long the oldest has waited.
+
+The lane holds each run to 300 s. One that is still going then is stopped and goes back to its place in the
+ordinary line, with the limit it asked for, and does not enter again. Its test runs use four workers, so a
+run in the lane takes about two cores. Give a long simulation `--limit 1500` and it never enters.
+
+Why: in the 12 hours to 11:23 on 24 December 2026, 700 runs took a median of 26 seconds, and in the last of
+those hours half of them had waited over 18 minutes behind captures. Of the 578 that asked for 900 s or less
+none took over 300. Held by `tests/fast.sh` (#1066).
+
 ## No quiet times
 
 There are no clock-based quiet windows, here or on any machine. On 24 December 2026 a window
@@ -139,6 +154,7 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 7/7
     bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 14/14
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 12/12
+    bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 10/10
     bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3
     bash tools/nexus/tests/strays.sh "$PWD/tools/nexus/nexus-queue.py"  # ends STRAYS TEST PASS
     bash tools/nexus/tests/result.sh "$PWD/tools/nexus/nexus-queue.py"  # ends RESULT TEST PASS

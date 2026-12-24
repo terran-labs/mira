@@ -37,7 +37,10 @@ line, so that whoever waits for it is woken and can decide.
 How many run at once is worked out before each start from what other people are using: see room().
 No new job starts while more than three quarters of the cores are busy, or while the one-minute load is above twice
 the number of cores, whoever is using them. What is running finishes, a release waits like the rest, and `list`
-ends with a line that says which of the two holds the line and since when.
+ends with a line that says which of the two holds the line and since when. The fast lane is the exception: a `run`
+that asks for 900 s or less (--limit, default 900) may start while the cores are busy, as long as the load is at or
+below its limit and no cost run is waiting for the box. There it is held to 300 s, and one that needs longer goes
+back to its place in the line.
 One file per job moves through ~/mira-queue/waiting, running and done. The result of job X is
 ~/mira-queue/results/X.txt (the last lines) and X.tgz (everything it kept, for one transfer to the host)."""
 import fcntl, json, os, re, signal, subprocess, sys, tarfile, time
@@ -57,13 +60,22 @@ SCRIPT = {'suite': 'nexus-suite.sh', 'capture': 'nexus-capture.sh', 'film': 'nex
 # frames a second, four at 47 to 57 with pictures no further apart than two single captures are. At six the game
 # starts to lower its own quality, which would change what a capture shows. Four already fill the GPU.
 MOST = {'suite': 1, 'capture': 4, 'film': 1, 'run': 4, 'rest': 1, 'cost': 1}
-CORES = {'suite': 5, 'capture': 2, 'film': 3, 'run': 2, 'rest': 3, 'cost': 2}
-GIB = {'suite': 3.5, 'capture': 4.6, 'film': 4.6, 'run': 1.5, 'rest': 4, 'cost': 3.5}
+CORES = {'suite': 5, 'capture': 2, 'film': 3, 'run': 2, 'fast': 2, 'rest': 3, 'cost': 2}
+GIB = {'suite': 3.5, 'capture': 4.6, 'film': 4.6, 'run': 1.5, 'fast': 1.5, 'rest': 4, 'cost': 3.5}
 # Measured over the 12 hours to 10:22 on 24 December 2026 (69 suites, 389 captures, 621 runs, 10 films, 11 rests,
 # 5 cost runs): medians 5.7, 1.7, 0.4, 1.3, 2.9 and 8.9 minutes, rounded up. The table before it said 10, 2.5,
 # 1.5, 6, 4 and 12: for the line of 10:20 that day `list` would say 187 minutes with it and 130 with this one.
 MINUTES = {'suite': 6, 'capture': 2, 'film': 2, 'run': 1, 'rest': 3, 'cost': 9}
 BESIDE_FILM = 2  # captures beside a film
+# The fast lane (#1066): short `run` jobs, typechecks and a few test files, start outside the core gate and beside
+# the line, so nobody waits 18 minutes behind captures for 26 seconds of work. In the 12 hours to 11:23 on
+# 24 December 2026, 700 runs took a median 26 s and nine in ten 71 s; of those that asked for FAST_ASKS_S or less
+# none took over 300 s, so that is who may enter. The lane holds each to FAST_LIMIT_S itself: one that is still
+# going then goes back to its place in the ordinary line, with its own limit, and does not enter again.
+# It keeps to the load limit below, gives way to a frame cost run, and its test runs use four workers.
+FAST_SLOTS = int(os.environ.get('NEXUS_FAST_SLOTS') or 1)
+FAST_ASKS_S = 900
+FAST_LIMIT_S = float(os.environ.get('NEXUS_FAST_LIMIT_S') or 300)
 KEEP_FREE = 4  # idle cores we leave alone
 RUNS_PAST_HELD = 2  # so many at once may pass a bigger job that waits for room, or they would keep it waiting
 KEEP_FREE_RUN = 1  # beside a `run`: typechecks and named tests are small and somebody waits for each
@@ -190,6 +202,8 @@ def add(kind, args):
             print(f"replaces the older waiting {old['id']}", file=sys.stderr)
     if kind == 'cost' and args[2] == 'pending':
         args[2] = jid
+    if kind == 'run' and not may_be_fast(job):
+        print(f'this run asks for {asks(job):.0f} s, so it waits in the ordinary line. With --limit {FAST_ASKS_S} or less it could take the fast lane', file=sys.stderr)
     put(WAITING / f'{jid}.json', job)
     print(jid)
 
@@ -206,16 +220,18 @@ def show():
     for j in jobs(DONE)[-40:]:
         print(f"done     {j['id']}  rc={j.get('rc')}  {last_line(j)}")
     for j in jobs(RUNNING):
-        print(f"running  {j['id']}  {j.get('name', '')}  {(time.time() - j['started']) / 60:.0f} min" if 'started' in j else f"running  {j['id']}")
+        print(f"running  {j['id']}  {j.get('name', '')}  {(time.time() - j['started']) / 60:.0f} min{', fast lane' if j.get('fast') else ''}" if 'started' in j else f"running  {j['id']}")
     for i, j in enumerate(order, 1):
         print(f"waiting  {j['id']}  {i}. {rank(j, accept)[1]}{', alone' if j['type'] == 'cost' else ''}{', aside since ' + time.strftime('%H:%M', time.localtime(j['aside_since'])) if j.get('aside_since') else ''}  {j.get('name', '') or j.get('branch') or ''}")
     left = {k: sum(j['type'] == k for j in order) for k in MOST}
     minutes = max([left[k] * MINUTES[k] / MOST[k] for k in ('suite', 'capture', 'film', 'run', 'rest')]) + left['cost'] * MINUTES['cost'] if order else 0
     print(f"{len(order)} waiting ({', '.join(f'{n} {k}' for k, n in left.items() if n)}), about {minutes:.0f} minutes if other people leave us the room")
+    short = [j for j in order if may_be_fast(j)]
+    print(f"fast lane: {sum(bool(j.get('fast')) for j in jobs(RUNNING))} of {FAST_SLOTS} running, {len(short)} waiting" + (f", the oldest for {(time.time() - min(j['added'] for j in short)) / 60:.0f} minutes" if short else '') + '. It does not wait for the cores, only for the load')
     try:
         gate = json.loads(GATE.read_text())
         if time.time() - gate['seen'] < 60:  # an older one was left by a worker that is gone
-            print(f"held since {time.strftime('%H:%M', time.localtime(gate['since']))}: {gate['why']}. No new job starts until that clears; what is running finishes")
+            print(f"held since {time.strftime('%H:%M', time.localtime(gate['since']))}: {gate['why']}. No new job starts until that clears, except in the fast lane; what is running finishes")
     except (OSError, ValueError, KeyError):
         pass
 
@@ -381,6 +397,24 @@ class Box:
             self.gpu = sum(max(0, v - before[1].get(p, 0)) for p, v in self.last[1].items()) / 1e7 / (self.last[0] - before[0])
 
 
+def asks(job):
+    """The limit in seconds a run asks for: its --limit, else the 900 of nexus-capture.sh."""
+    options = job['args'][:job['args'].index('--')] if '--' in job['args'] else job['args']
+    try:
+        return float(options[options.index('--limit') + 1])
+    except (ValueError, IndexError):
+        return 900.0
+
+
+def may_be_fast(job):
+    return job['type'] == 'run' and not job.get('slow') and asks(job) <= FAST_ASKS_S
+
+
+def slot_kind(job):
+    """What a running job counts as: one in the fast lane takes none of the ordinary runs' places."""
+    return 'fast' if job.get('fast') else job['type']
+
+
 def holds(box):
     """What holds every new job back now: which of the two limits ('cores', 'load', 'cores+load' or ''), and the
     words for the log and for `list`."""
@@ -462,6 +496,31 @@ def work(hours, memory):
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda sig, _f: stopping.append(sig))
     until, live, box = time.time() + hours * 3600, {}, Box()
+
+    def start(job, accept, kinds, fresh, fast=False):
+        """Move a waiting job to running and start its script. False when it was dropped a moment ago."""
+        jid = job['id']
+        try:
+            os.rename(WAITING / f'{jid}.json', RUNNING / f'{jid}.json')
+        except FileNotFoundError:
+            return False
+        job.pop('aside_since', None)
+        job.update(started=time.time(), worker=os.getpid(), **({'fast': True} if fast else {}))
+        put(RUNNING / f'{jid}.json', job)
+        log = RESULTS / f'{jid}.log'
+        env = {**os.environ, 'NEXUS_QUEUE_JOB': jid, 'MIRA_HEAVY_PRIORITY': '1' if rank(job, accept)[0][0] == 0 else '0'}  # first in line for a slot too
+        if fast:
+            env['NEXUS_FAST'] = '1'  # four test workers, however idle the box is (nexus-lib.sh)
+        with open(log, 'w') as out:
+            child = subprocess.Popen(['bash', str(RUNNER / SCRIPT[job['type']]), *job['args']], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, env=env)
+        job['pid'] = child.pid
+        put(RUNNING / f'{jid}.json', job)
+        live[jid] = (job, child, log, time.time())
+        kinds.append(slot_kind(job))
+        fresh.append(slot_kind(job))
+        print(f"[queue {time.strftime('%H:%M:%S')}] {jid} {job.get('name', '')} started{' in the fast lane' if fast else ''}, pid {child.pid}, beside {len(kinds) - 1}, {box.idle:.0f} cores idle, other people use {box.gpu:.0f}% of the GPU, load {load_now():.0f}, waited {(job['started'] - job['added']) / 60:.0f} min", flush=True)
+        return True
+
     print(f'[queue {time.strftime("%H:%M:%S")}] worker {os.getpid()} until {time.strftime("%H:%M", time.localtime(until))}, {memory} GiB', flush=True)
     while True:
         for jid, (job, child, log, began) in list(live.items()):
@@ -473,6 +532,19 @@ def work(hours, memory):
                 except subprocess.TimeoutExpired:
                     os.killpg(child.pid, signal.SIGKILL)
                     child.wait()
+            if job.get('fast') and child.poll() is None and time.time() - began > FAST_LIMIT_S:
+                # Longer than the lane allows: it gives up the slot and runs from the start in its place in the line.
+                os.killpg(child.pid, signal.SIGTERM)
+                try:
+                    child.wait(timeout=40)
+                except subprocess.TimeoutExpired:
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.wait()
+                del live[jid]
+                put(WAITING / f'{jid}.json', {**{k: v for k, v in job.items() if k not in ('worker', 'pid', 'started', 'fast')}, 'slow': True})
+                (RUNNING / f'{jid}.json').unlink(missing_ok=True)
+                print(f"[queue {time.strftime('%H:%M:%S')}] {jid} was still going after {FAST_LIMIT_S:.0f} s in the fast lane and waits again in the ordinary line", flush=True)
+                continue
             if child.poll() is not None:
                 if job['type'] == 'cost' and not late and not stopping:
                     job['load_after'] = load_now()  # within two seconds of its end
@@ -491,7 +563,7 @@ def work(hours, memory):
         if not ending:
             box.look()
             now = [j for j in jobs(RUNNING) if 'type' in j]  # another worker's too, while it finishes
-            kinds, fresh = [j['type'] for j in now], [j['type'] for j in now if time.time() - j.get('started', 0) < 25]
+            kinds, fresh = [slot_kind(j) for j in now], [slot_kind(j) for j in now if time.time() - j.get('started', 0) < 25]
             started, held = 0, False
             order, accept = in_order()
             release = [j for j in order if rank(j, accept)[0][0] == 0]
@@ -508,6 +580,7 @@ def work(hours, memory):
                     (RUNNING / f'{jid}.json').unlink(missing_ok=True)
                     kinds.remove('cost')
                     print(f"[queue {time.strftime('%H:%M:%S')}] {jid} was cut off for {release[0]['id']} and waits again", flush=True)
+            line, cost_next = order, False
             by, why = holds(box)
             if why:
                 if not gate or gate['by'] != by:  # once for each hold, and again when what holds it changes
@@ -569,6 +642,7 @@ def work(hours, memory):
                         aside[jid] = (ended, time.time() + ASIDE_RETRY_S)
                         continue
                     if kinds:
+                        cost_next = True
                         break
                     aside.pop(jid, None)
                 else:
@@ -582,26 +656,19 @@ def work(hours, memory):
                     if fits != 'yes':
                         ahead = True
                         continue
-                try:
-                    os.rename(WAITING / f"{job['id']}.json", RUNNING / f"{job['id']}.json")
-                except FileNotFoundError:
+                if not start(job, accept, kinds, fresh):
                     continue  # dropped a moment ago
-                job.pop('aside_since', None)
-                job.update(started=time.time(), worker=os.getpid())
-                put(RUNNING / f"{job['id']}.json", job)
-                log = RESULTS / f"{job['id']}.log"
-                with open(log, 'w') as out:
-                    child = subprocess.Popen(['bash', str(RUNNER / SCRIPT[kind]), *job['args']], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
-                                             env={**os.environ, 'NEXUS_QUEUE_JOB': job['id'], 'MIRA_HEAVY_PRIORITY': '1' if rank(job, accept)[0][0] == 0 else '0'})  # first in line for a slot too
-                job['pid'] = child.pid
-                put(RUNNING / f"{job['id']}.json", job)
-                live[job['id']] = (job, child, log, time.time())
-                kinds.append(kind)
-                fresh.append(kind)
                 started += 1
-                print(f"[queue {time.strftime('%H:%M:%S')}] {job['id']} {job.get('name', '')} started, pid {child.pid}, beside {len(kinds) - 1}, {box.idle:.0f} cores idle, other people use {box.gpu:.0f}% of the GPU, load {os.getloadavg()[0]:.0f}", flush=True)
                 if kind == 'cost':
                     break
+            # The fast lane, after the ordinary line had its turn. `line` is the whole line: `order` is empty while the
+            # gate holds. Nothing starts here while a cost run runs or waits for the box to empty.
+            if not cost_next and 'cost' not in kinds and load_now() <= LOAD_LIMIT:
+                for job in line:
+                    if kinds.count('fast') >= FAST_SLOTS or sum(GIB[k] for k in kinds) + GIB['fast'] > memory:
+                        break
+                    if may_be_fast(job):
+                        start(job, accept, kinds, fresh, fast=True)
         time.sleep(2)
     drain.unlink(missing_ok=True)
     if gate:
