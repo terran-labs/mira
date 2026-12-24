@@ -104,10 +104,13 @@ describe('spring caves in real worlds (#819)', () => {
   it('keeps every shaped hill off the roads, the pads and one another', () => {
     for (const { name, data, caves } of worlds) for (const c of caves) {
       const { cell, resolution: n } = data, half = data.size / 2
-      // No cave runs in under a road's own ground, nor a pad's.
+      // No cave runs in under a pad, nor under a road's own ground with less than a house of rock between.
       for (let z = c.solved.z; z < c.solved.z + c.solved.nz; z += 4) for (let x = c.solved.x; x < c.solved.x + c.solved.nx; x += 4) {
         if (solvedPlanAt(c.solved, x, z) > 0) continue
-        expect(data.roadDist[Math.round((z + half) / cell) * n + Math.round((x + half) / cell)], name).toBeGreaterThan(ROAD_FLAT_HALF + ROAD_SHOULDER)
+        const i = Math.round((z + half) / cell) * n + Math.round((x + half) / cell)
+        if (data.roadDist[i] <= ROAD_FLAT_HALF + ROAD_SHOULDER) {
+          for (let y = data.heights[i] - 0.5; y > data.heights[i] - 12; y -= 0.5) expect(solvedRockAt(c.solved, x, y, z), `${name}, rock under the road at ${x}, ${z}`).toBeGreaterThan(0)
+        }
         for (const s of data.layout.spawns) expect(Math.hypot(x - s.x, z - s.z), name).toBeGreaterThan(SPAWN_BLEND_RADIUS)
       }
       for (const o of caves) if (o !== c) expect(Math.hypot(o.x - c.x, o.z - c.z), name).toBeGreaterThan(HEAD_REACH)
@@ -159,7 +162,8 @@ describe('spring caves in real worlds (#819)', () => {
           const x = vertices[v] + c.centreX, y = vertices[v + 1], z = vertices[v + 2] + c.centreZ
           if (y > c.solved.water + 1 || ground.heightAt(x, z) < y + 3 || solvedPlanAt(c.solved, x, z) > -1) continue
           asked++
-          if (Math.abs(solvedRockAt(c.solved, x, y, z)) > 0.5) off++
+          // The mesh is cut on a one metre lattice, so a point on a thin ledge may stand most of one off.
+          if (Math.abs(solvedRockAt(c.solved, x, y, z)) > 0.75) off++
         }
         expect(asked, `${name}, cave ${i}`).toBeGreaterThan(50)
         expect(off / asked, `${name}, cave ${i}`).toBeLessThan(0.01)

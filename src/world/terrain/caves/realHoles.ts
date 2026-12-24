@@ -691,7 +691,8 @@ export function supportBelowAt(data: TerrainData, x: number, y: number, z: numbe
         else if (floor < nearestCaveFloor) nearestCaveFloor = floor
         break
       }
-      if (surfaceField(data, c, wx, wz) < 0) opened = true
+      // A few centimetres the weather scuffed off the hill are not an opening.
+      if (surfaceField(data, c, wx, wz) < 0 && solvedRockAt(c.solved, wx, h - 0.5, wz) < 0) opened = true
       continue
     }
     const floor = floorAt(c, supportLocal.s) + FLOOR_LIFT

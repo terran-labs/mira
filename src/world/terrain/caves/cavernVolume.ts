@@ -84,6 +84,8 @@ const VOLUME_MARGIN = 9
 const BREACH_REACH = 7
 /** Meshed skin under a grid cell of the same surface sits this far below it, out of its way. */
 const UNDERLAP = 0.08
+/** Metres in from a solved cave's door where its walls begin to turn from the hill's rock to the cave's, and are all cave. */
+const DOOR_FROM = 0.5, DOOR_TO = 11
 
 /**
  * Exact local `#428` cavity AO (`cavity.ts`) over a cavern's uncarved hill patch using a 2D prefix
@@ -792,17 +794,27 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           const ground = fieldGround(s, t, original)
           // Deep underground interior vertices (`ground - y > 4.5`) always have `cavity - hill < 0.4`
           // so `rockField(...).skin` is identically 0; skip full SDF evaluation on ~90% of vertices.
-          const hillSkin = ground - y > 4.5 ? 0 : rockField(c, s, t, y, ground, sample).skin
+          let hillSkin: number, below = Infinity
+          if (c.solved) {
+            // How far under the hill a point is, square to its slope: straight down, a cliff's own face
+            // reads as metres deep and takes the cave's stone in patches (#819).
+            terrainNormalAt(data, world.x, world.z, nScratch, 0)
+            below = Math.abs(ground - y) * nScratch[1]
+            hillSkin = smoothstep(0.4, 2.2, solvedRockAt(c.solved, world.x, y, world.z) - below)
+          } else hillSkin = ground - y > 4.5 ? 0 : rockField(c, s, t, y, ground, sample).skin
           const distIn = c.through && c.exitPortal !== undefined
             ? Math.min(s - c.portal, c.exitPortal - s)
             : s - c.portal
-          let skin = hillSkin
+          // The doorway of a solved cave is the hill's own rock, beds and all, and gives way to the
+          // cave's stone only in the dark inside: no outline where one stops and the other starts.
+          // Rock the weather has only scuffed is the hill's too, wherever it lies.
+          let skin = c.solved ? Math.max(hillSkin, 1 - smoothstep(DOOR_FROM, DOOR_TO, distIn), 1 - smoothstep(0.6, 3, below)) : hillSkin
           let onFloor = false, underFloor = false
           const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
           const floorY = floorAt(c, sc)
           if (hillSkin < 0.5) {
             // A solved cave has a floor wherever there is air to stand up in, at whatever level.
-            const nearFloor = c.solved ? solvedRockAt(c.solved, world.x, y + 0.8, world.z) < -0.35 : y < floorY + 0.3 && y > floorY - 0.3
+            const nearFloor = c.solved ? below > 1 && solvedRockAt(c.solved, world.x, y + 0.8, world.z) < -0.35 : y < floorY + 0.3 && y > floorY - 0.3
             const belowFloor = y < floorY - 0.45
             if (nearFloor || belowFloor) {
               const pd = planDistance(c, s, t)
@@ -813,7 +825,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
                   // On real-hole caverns (#705), keep roofed interior floors cave rock while smoothly
                   // handing sunlit exterior apron floor right at the ground transition over to terrain
                   // shading (capped below 0.999 so floor triangles stay watertight).
-                  skin = real
+                  skin = c.solved ? 0.95 * Math.max(1 - smoothstep(-2, 4, distIn), 1 - smoothstep(1, 3, below)) : real
                     ? 0.95 * (1 - smoothstep(0.2, 0.85, Math.abs(y - original))) * smoothstep(1.5, -2.5, distIn)
                     : 0
                 }
@@ -893,8 +905,13 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             if (onHill > 0) {
               if (ramp > 0) { vx += (latX - vx) * ramp; vz += (latZ - vz) * ramp }
               const surface = terrainSurfaceAt(data, vx, vz) + HOLE_SKIN_LIFT
-              y += (surface - y) * onHill
               terrainNormalAt(data, vx, vz, nScratch, 0)
+              if (c.solved) {
+                // Square to the slope: moved straight up a cliff, points a few centimetres apart land
+                // metres apart and out of order, and the folded triangles leave slits in the hill.
+                const by = (surface - y) * nScratch[1] * onHill
+                vx += nScratch[0] * by; y += nScratch[1] * by; vz += nScratch[2] * by
+              } else y += (surface - y) * onHill
               nX += (nScratch[0] - nX) * onHill; nY += (nScratch[1] - nY) * onHill; nZ += (nScratch[2] - nZ) * onHill
               const invL = 1 / (Math.sqrt(nX * nX + nY * nY + nZ * nZ) || 1)
               nX *= invL; nY *= invL; nZ *= invL
