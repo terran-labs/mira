@@ -22,8 +22,10 @@ export function ventField(worms: boolean) {
   const geometry = new T.InstancedBufferGeometry()
   const positions: number[] = [], normals: number[] = [], colours: number[] = [], parts: number[] = []
   const indices: number[] = []
+  const firstShapeSize: number[] = []
   function tier(detail: VentDetail, start: number, count: number) {
     const shapes = worms ? [ventWorm(detail)] : [ventShrimp(detail), lanternMinnow(detail)]
+    firstShapeSize[detail] = shapes[0].index!.count
     const first = indices.length
     for (let slot = start; slot < start + count; slot++) {
       for (const shape of shapes) {
@@ -83,7 +85,16 @@ export function ventField(worms: boolean) {
     geometry.setDrawRange(first, middle * midSize + far * farSize + (near ? nearSize : 0))
     geometry.instanceCount = (worms ? 20 : 8) / (mobile ? 2 : 1)
   }
-  return { geometry, part, index, valid, select, vent: uint(row.z) }
+  /** Show just one animal from a single real vent slot in the solar laboratory. */
+  function isolate(detail: VentDetail, minnow: boolean) {
+    select([{ x: 0, y: 0, z: 0, detail, wormStart: 0, wormCount: 1, swimmerStart: 0, swimmerCount: 2 }], false)
+    geometry.instanceCount = 1
+    const { start, count } = geometry.drawRange
+    const split = firstShapeSize[detail]
+    if (minnow) geometry.setDrawRange(start + split, count - split)
+    else geometry.setDrawRange(start, split)
+  }
+  return { geometry, part, index, valid, select, isolate, vent: uint(row.z) }
 }
 
 export interface FieldSite {
@@ -95,6 +106,7 @@ export interface FieldSite {
   swimmerStart: number
   swimmerCount: number
   detail: VentDetail
+  enteredAt?: number
 }
 
 /** Measure to the middle of the chimney, including height when approaching from above. */
@@ -116,23 +128,32 @@ export function chooseVentDetail(sites: FieldSite[], eye: { x: number; y: number
   return changed
 }
 
-/** The school notices a vehicle, never a spectator camera. Resolve equal distances
- * by world position so the local driver's place in the traffic list doesn't matter. */
-export function ventVisitors(sites: readonly FieldSite[], out: Float32Array) {
+/** One short pause in feeding on approach. Remain out beside a parked vehicle
+ * and wait until it has moved clear before the next approach can trigger it.
+ * Lane w is zero for no visitor and 1 + the retraction fraction otherwise. */
+export function ventVisitors(sites: readonly FieldSite[], out: Float32Array, seconds: number,
+  vehicles: readonly { x: number; y: number; z: number }[] = shoalTraffic.vehicles) {
   for (let i = 0; i < sites.length; i++) {
     const site = sites[i]
     let best = 12 * 12
     const j = i * 4
-    out[j + 3] = 0
-    for (const v of shoalTraffic.vehicles) {
+    let nearest: { x: number; y: number; z: number } | undefined
+    for (const v of vehicles) {
       const d = (v.x - site.x) ** 2 + (v.y - site.y) ** 2 + (v.z - site.z) ** 2
-      if (d < best || (d === best && v.x < out[j])) {
+      if (d < best || (d === best && nearest && (v.x < nearest.x ||
+          (v.x === nearest.x && (v.y < nearest.y || (v.y === nearest.y && v.z < nearest.z)))))) {
         best = d
-        out[j] = v.x
-        out[j+1] = v.y
-        out[j+2] = v.z
-        out[j+3] = 1
+        nearest = v
       }
     }
+    if (best > 8 * 8) site.enteredAt = undefined
+    if (!nearest) { out[j + 3] = 0; continue }
+    if (best < 6 * 6) site.enteredAt ??= seconds
+    const t = seconds - (site.enteredAt ?? -Infinity)
+    const fold = T.MathUtils.smoothstep(t, 0, .36) * (1 - T.MathUtils.smoothstep(t, .72, 2.65))
+    out[j] = nearest.x
+    out[j+1] = nearest.y
+    out[j+2] = nearest.z
+    out[j+3] = 1 + fold
   }
 }
