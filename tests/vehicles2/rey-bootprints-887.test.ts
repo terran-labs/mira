@@ -12,7 +12,7 @@ import type { Game, System } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 
-function world() {
+function world(surface = 'snow') {
   const systems: System[] = []
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera()
@@ -27,7 +27,7 @@ function world() {
     size: 1000, renderCellSize: 4,
     heightAt: () => 0,
     normalAt: (_x: number, _z: number, out: T.Vector3) => out.set(0, 1, 0),
-    surfaceAt: () => 'snow',
+    surfaceAt: () => surface,
     spawnPoint: () => ({ position: new T.Vector3(0, 2, 0), heading: 0 }),
     dispose() {},
   } as unknown as Terrain
@@ -72,6 +72,16 @@ describe('a walker leaves a print for each boot that comes down (#887)', () => {
       step()
       expect(marks()).toBe(one * 2)
     } finally { detach() }
+  })
+
+  it.each(['sand', 'snow', 'mud'])('prints on soft ground: %s', (surface) => {
+    const { frame, step, marks, detach } = world(surface)
+    try { frame(); step(); expect(marks()).toBeGreaterThan(0) } finally { detach() }
+  })
+
+  it.each(['grass', 'rock', 'road'])('leaves nothing on ground that takes no print: %s', (surface) => {
+    const { frame, step, marks, detach } = world(surface)
+    try { frame(); step(); step(); expect(marks()).toBe(0) } finally { detach() }
   })
 
   it('lays none when the player has turned bootprints or all marks off', () => {

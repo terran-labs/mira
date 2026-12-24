@@ -143,9 +143,19 @@ const TANK_TRACK_X=1.05,TANK_MARK_WIDTH=.8
  * sole's width, and the run distance written at heel and toe so each end fades out softly
  * (the mark shader eases a mark in over MARK_END_FADE metres of run).
  */
-const BOOT_HEEL=.13,BOOT_TOE=.17,BOOT_WIDTH=.13,BOOT_END_RUN=.18
-/** A boot presses harder than a rolling tyre: where a print sits between a style's rolling and sliding strength. */
-const BOOT_PRESS=.35
+const BOOT_HEEL=.16,BOOT_TOE=.2,BOOT_WIDTH=.2,BOOT_END_RUN=.55
+/**
+ * A boot presses its whole weight into one small patch: a print is laid at a style's sliding
+ * strength, its strongest. The first frames (23 December 2026) showed nothing at all at 0.35 of
+ * the way there with the ends faded to a twentieth: a 13 cm smudge under the ball of the foot.
+ */
+const BOOT_PRESS=1
+/**
+ * Ground soft enough to take a print (#887). A boot leaves one on these, and on any ground wet
+ * from a shore; grass springs back and rock, road, ice and glass take nothing. A surface rule,
+ * not an opacity: a print either reads or is not laid.
+ */
+const BOOT_SOFT:ReadonlySet<string>=new Set(['sand','snow','mud','dust','regolith','track'])
 const bootHeel=new T.Vector3(),bootToe=new T.Vector3(),bootAlong=new T.Vector3()
 const bootJoin={widthA:0}
 /** Quads kept per wheel for fading a mark's live leading/trailing end: enough to exceed MARK_END_FADE cleanly. */
@@ -1028,6 +1038,7 @@ class VehicleEffects {
     const kind=(terrain.groundAt?.(wp.x,wp.y,wp.z)??terrain.surfaceAt?.(wp.x,wp.z)??'dust') as SurfaceKind
     const style=terrain.surfaceAt?treadStyleFor(look,kind,marsRealismActive(look,terrainMarsRealism.value),tyreMarkPressedSnow.value>0):DEFAULT_TREAD
     const laid=wheelMark(style,kind,liquid-y,BOOT_PRESS,wheelLaid)
+    if(!BOOT_SOFT.has(kind)&&!laid.wet)return
     const c=markRatio(look,kind,style,markVariant(style))
     markColor.setRGB(markChannel(c[0],laid),markChannel(c[1],laid),markChannel(c[2],laid))
     const alpha=laid.alpha*press,life=laid.life*tyreMarkLife.value
