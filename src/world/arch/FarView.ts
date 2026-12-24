@@ -1051,7 +1051,7 @@ export class FarView {
 
   private applySky(s: ReturnType<typeof farSky>): void {
     const { sky } = s
-    if (this.dest) {
+    if (this.dest && this.site) {
       const recipe = farRecipe(this.dest), sea = Number(recipe.values['world.lavaAltitude'] ?? 0)
       const air = farAir(recipe, sky, this.site.pose.p[1] - H / 2 + FAR_PICTURE_EYE, sea, archFarAir.value)
       hazeFarSky(air, sky.dome, sky.stars.clear)
