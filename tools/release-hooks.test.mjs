@@ -110,6 +110,8 @@ for (const mode of ['beta', 'staging']) {
         mkdirSync(cwd)
         mkdirSync(join(dest, 'dist'), { recursive: true })
         writeFileSync(join(dest, 'dist/index.html'), '<title>Game</title>')
+        mkdirSync(join(cwd, 'tools'))
+        writeFileSync(join(cwd, 'tools/heavy.py'), 'import sys\nprint("HOLD", *sys.argv[1:])\n')
         symlinkSync('candidate', join(stable, 'current'))
         const script = [
           'fail() { echo "$*" >&2; exit 1; }; cleanup() { :; }; STUB="$MIRA_RELEASE_STUB"',
@@ -120,14 +122,15 @@ for (const mode of ['beta', 'staging']) {
         ].join('\n')
         const result = spawnSync('/bin/sh', ['-eu', '-c', script], {
           cwd, encoding: 'utf8', timeout: 10000,
-          env: { PATH: process.env.PATH, MIRA_RELEASE_STUB: '1', MIRA_RELEASE_FORCE_FAIL: failure,
+          env: { PATH: process.env.PATH, MIRA_RELEASE_SLOT: '1', MIRA_RELEASE_STUB: '1', MIRA_RELEASE_FORCE_FAIL: failure,
             BETA: mode === 'beta' ? '1' : '', STAGE_ONLY: mode === 'staging' ? '1' : '',
             PROMOTE: '', RESUME: '', DEST: dest, ID: 'candidate', PREV_CURRENT: 'previous',
             MILESTONE: 'test', COMMIT: 'test', CALVER: 'test', NOTE: 'test' },
         })
         const output = result.stdout + result.stderr
         assert.equal(result.status, failure ? 1 : 0, output)
-        assert.match(output, /STUB: .*wrangler deploy --config wrangler.staging.toml/)
+        // Quiet before the deploy: a builder's capture once shared the machine with the smoke (#832).
+        assert.match(result.stdout, /HOLD phase quiet[\s\S]*STUB: .*wrangler deploy --config wrangler.staging.toml/)
         if (failure) assert.match(output, /STUB: rollback staging syn3h-staging to stub-staging-version/)
         else assert.doesNotMatch(output, /rollback staging/)
         assert.doesNotMatch(output, /tools\/rollback\.sh|wrangler deploy --tag|returning production/)
