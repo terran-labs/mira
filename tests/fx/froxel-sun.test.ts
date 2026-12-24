@@ -6,6 +6,7 @@ import { froxelGrid } from '../../src/fx/post/froxelGrid'
 import { FroxelSun, froxelTurnCut, weatherExtinctionSlope, type FroxelSunInputs } from '../../src/fx/post/froxelSun'
 import { cloudShade } from '../../src/world/weather/cloudShadow'
 import { henyeyGreenstein, FOG_HAZE_GLOW, fogSunShaftShare } from '../../src/fx/post/volumetricFog'
+import type { SkyShade } from '../../src/world/weather/skyShade'
 import type { TerrainShade } from '../../src/world/weather/terrainShade'
 
 function sunlight(): FroxelSunInputs {
@@ -35,7 +36,8 @@ it('retains registered history on translation and rejects it across fast camera 
 
 it('matches fogSunShaftShare across night, twilight and daylight while preserving night mist and vacuum suppression', () => {
   const inputs = sunlight(), refresh = vi.fn(), moon = new Vector3(0.5, 0.8, 0)
-  inputs.source = { ...inputs.source, lightDirection: moon, terrainShade: { refresh } as unknown as TerrainShade }
+  const skyShade = { wanted: false } as unknown as SkyShade
+  inputs.source = { ...inputs.source, lightDirection: moon, terrainShade: { refresh } as unknown as TerrainShade, skyShade }
   const model = new FroxelSun(inputs)
   try {
     // Deep night (#603): directional shafts drop to exact 0 even when lightDirection is high
@@ -49,6 +51,7 @@ it('matches fogSunShaftShare across night, twilight and daylight while preservin
       expect(model['sky'].value.length()).toBeGreaterThan(0)
     }
     expect(refresh).not.toHaveBeenCalled()
+    expect(skyShade.wanted).toBe(false)
 
     // Twilight (-0.1): smooth non-zero shaft share refreshes terrain visibility.
     inputs.source.sunDirection.y = -0.1
@@ -58,6 +61,7 @@ it('matches fogSunShaftShare across night, twilight and daylight while preservin
     expect(twilightShare).toBeLessThan(1)
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(refresh).toHaveBeenCalledWith(moon)
+    expect(skyShade.wanted).toBe(true)
     const twilightLen = model['sunlight'].value.length()
     expect(twilightLen).toBeGreaterThan(0)
 
@@ -115,7 +119,8 @@ it.each([['WGSL', WGSLNodeBuilder], ['GLSL', GLSLNodeBuilder]] as const)(
     renderer.hasFeature = () => false
     renderer.hasCompatibility = () => false
     const camera = new PerspectiveCamera(), inputs = sunlight()
-    inputs.source = { ...inputs.source, terrainShade: { ceiling: () => float(5) } as unknown as TerrainShade }
+    const air = vi.fn(() => float(5))
+    inputs.source = { ...inputs.source, terrainShade: { ceiling: () => float(5) } as unknown as TerrainShade, skyShade: { ceiling: air } as unknown as SkyShade }
     const fog = new FroxelFogNode(froxelGrid(48)!, camera, undefined, inputs)
     const shaders = (['injectMaterial', 'gatherMaterial'] as const).map(key => {
       const builder = new Builder(new QuadMesh(fog[key]), renderer) as unknown as {
@@ -128,6 +133,7 @@ it.each([['WGSL', WGSLNodeBuilder], ['GLSL', GLSLNodeBuilder]] as const)(
     try {
       const shadow = lang === 'WGSL' ? /:\s*texture_depth_2d/ : /uniform\s+(?:highp\s+)?sampler2DShadow/
       const clouds = lang === 'WGSL' ? /:\s*texture_3d/ : /uniform\s+(?:highp\s+)?sampler3D/
+      expect(air).toHaveBeenCalled() // the mist takes its land shade from the drawn sky's map (#890)
       expect(shaders[0]).toMatch(shadow)
       expect(shaders[0]).toMatch(clouds)
       expect(shaders[1]).not.toMatch(shadow)

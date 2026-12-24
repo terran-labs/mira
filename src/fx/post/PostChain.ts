@@ -95,6 +95,7 @@ import { hasFreshFroxelLamps, setFroxelLampsActive, setFroxelVolumeEnabled } fro
 import { froxelGrid } from './froxelGrid'
 import { REFERENCE_HEIGHT, evalPostWaterSurface, lensCoverNow, meniscusProfile, postWaterMedium, screenMedium, waterMeniscusBlur, waterMeniscusWidth } from '../../world/water/drawnSurface'
 import type { CloudInputs } from '../../world/Environment'
+import type { SkyShade } from '../../world/weather/skyShade'
 import type { TerrainShade } from '../../world/weather/terrainShade'
 import type { FogBanksInput, FogLayers } from '../../world/weather/fog'
 import { motionBlurred } from './motion'
@@ -386,6 +387,8 @@ export interface SunSource {
   readonly horizonColor?: THREE.Color
   /** The land's own shadow over the world, for the volumetric fog's shafts past ridges. */
   readonly terrainShade?: TerrainShade
+  /** The land's shadow in the air, on the sphere as drawn. With it, mist is dark only where land stands before the sun (#890). */
+  readonly skyShade?: SkyShade
   /** The world's fog banks, whose mist the volumetric fog shades. */
   readonly fogBanks?: { readonly input: FogBanksInput }
   /** The scene fog's layers, so the sky's pixels take the same fog banks as the land's (weather/unifiedFog.ts). */

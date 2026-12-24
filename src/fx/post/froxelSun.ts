@@ -1,5 +1,5 @@
 import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector2, Vector3, Vector4, type DirectionalLight, type Texture } from 'three/webgpu'
-import { Fn, If, clamp, dot, float, floor, inverseSqrt, ivec2, smoothstep, step, texture, uniform, vec2, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, clamp, dot, float, floor, inverseSqrt, ivec2, max, smoothstep, step, texture, uniform, vec2, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { fogDensity } from '../../world/sky/skyParams'
@@ -104,7 +104,10 @@ export class FroxelSun {
     this.weatherSlope.value = weatherExtinctionSlope(fogDensity.value * fogLighting.densityScale * air)
     this.weatherInvHeight.value = atmoLive.on > 0 ? 1 / aerialHeightNow() : 0
     const casts = air > 0 && strength > 0 && this.sunlight.value.lengthSq() > 0
-    if (casts) source.terrainShade?.refresh(dir)
+    if (casts) {
+      source.terrainShade?.refresh(dir)
+      if (source.skyShade) source.skyShade.wanted = true
+    }
     usableCascades(this.inputs.light(), casts && this.inputs.shadowsEnabled(), this.cascades)
     this.count.value = this.cascades.length
     this.slots.forEach((slot, i) => {
@@ -133,16 +136,18 @@ export class FroxelSun {
       const radiance = this.sky.mul(extra).add(this.carrierSky.mul(carrier)).toVar()
       If(dot(this.sunlight, this.sunlight).greaterThan(0).and(extra.add(carrier).greaterThan(1e-7)), () => {
         const visibility = float(1).toVar()
-        const shade = this.inputs.source.terrainShade
+        const shade = this.inputs.source.terrainShade, air = this.inputs.source.skyShade
         if (shade) {
+          // The ground's shadow map only holds on the ground; over it the mist takes the drawn sky's (#890).
+          const topHere = () => { const flat = shade.ceiling(world).toVar(); return air ? air.ceiling(world, flat) : flat }
           const soft = slabDepth.mul(0.3).max(TERRAIN_SHADE_SOFT).toVar()
           if (shade.maxCeilingU) {
-            If(world.y.lessThan(shade.maxCeilingU.add(soft)), () => {
-              const top = shade.ceiling(world).toVar()
+            If(world.y.lessThan((air ? max(shade.maxCeilingU, air.highestU) : shade.maxCeilingU).add(soft)), () => {
+              const top = topHere().toVar()
               visibility.assign(smoothstep(top.sub(soft), top.add(soft), world.y))
             })
           } else {
-            const top = shade.ceiling(world).toVar()
+            const top = topHere().toVar()
             visibility.assign(smoothstep(top.sub(soft), top.add(soft), world.y))
           }
         }

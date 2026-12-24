@@ -349,7 +349,10 @@ export function volumetricFog(
     cascadeCount = cascades.length
     // The land's shadow follows the light the fog is lit by; swept only while the sun's share shows.
     const toLight = source.lightDirection ?? source.sunDirection
-    if (cascadeCount > 0 && toLight.y > 0) source.terrainShade?.refresh(toLight)
+    if (cascadeCount > 0 && toLight.y > 0) {
+      source.terrainShade?.refresh(toLight)
+      if (source.skyShade) source.skyShade.wanted = true
+    }
     for (let i = 0; i < FOG_CASCADE_SLOTS; i++) {
       const slot = slots[i], cascade = cascades[i]
       const map = cascade?.map?.depthTexture ?? slot.standIn
@@ -452,7 +455,7 @@ export function volumetricFog(
     return third(x.add(y)).mul(3).add(third(x.add(y.mul(2)))).add(0.5).mul(1 / 9)
   }
 
-  const shade = source.terrainShade
+  const shade = source.terrainShade, air = source.skyShade
   const volume = (at?: N, surfaceView?: N): N => Fn((_: unknown[], builder: N) => {
     const useF16 = useShaderF16(builder)
     if (useF16) enableF16(builder)
@@ -557,7 +560,9 @@ export function volumetricFog(
             // The shadow's top now, between the last two sweeps: the shafts move with the ground's shadow (terrainShade.ts).
             // The step's height is drawn, the shadow's top the flat land's: lower the top as the outline
             // ease draws that land (#607, curve.ts), at this step's angle round the planet.
-            const ceiling = limbEasedHeight(shade.ceiling(world), stepAngle).toVar()
+            // The ground's shadow map only holds on the ground; over it the mist takes the drawn sky's (#890).
+            const flat = shade.ceiling(world).toVar()
+            const ceiling = limbEasedHeight(air ? air.ceiling(world, flat) : flat, stepAngle).toVar()
             const soft = max(float(TERRAIN_SHADE_SOFT), step.mul(FOG_SHADE_STEP_SOFT)).toVar()
             const yRel = world.y.sub(ceiling).toVar()
             // Most march steps lie completely above the ridge shadow (lit stays 1) or deep below it (lit = 0).
