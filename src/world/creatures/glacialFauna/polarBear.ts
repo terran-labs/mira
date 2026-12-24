@@ -84,7 +84,7 @@ function buildOf(kind: BearKind, variant: number): Build {
     // A cub is round in the belly, short in the neck and muzzle, and large in the head, ears and
     // paws. A lone bear is a big male: thicker through the neck and chest.
     girth: look.girth * (lone ? 1.035 : 1),
-    neck: look.neck * (cub ? .73 : 1),
+    neck: look.neck * (cub ? .73 : 1.18),
     neckGirth: look.neckGirth * (cub ? 1.05 : lone ? 1.07 : 1),
     head: look.head * (cub ? 1.16 : lone ? 1.03 : 1),
     muzzle: look.muzzle * (cub ? .66 : 1),
@@ -112,11 +112,11 @@ const position = (bone: THREE.Object3D, root: THREE.Group) => {
 // From the rump to the brisket. Each station gives x, lower outline, upper outline and half beam.
 // The short low belly and almost uninterrupted round back of the young are their own profile.
 const adultBody = [
-  [-.99, .83, .96, .055], [-.96, .70, 1.08, .159], [-.89, .59, 1.19, .24],
-  [-.78, .54, 1.273, .307], [-.65, .504, 1.31, .347], [-.53, .487, 1.309, .354],
-  [-.41, .475, 1.28, .341], [-.29, .458, 1.245, .321], [-.17, .437, 1.226, .324],
-  [-.02, .407, 1.232, .347], [.14, .394, 1.25, .362], [.26, .395, 1.267, .36],
-  [.37, .413, 1.28, .349], [.47, .445, 1.284, .332], [.555, .49, 1.264, .303],
+  [-.99, .79, .92, .055], [-.96, .68, 1.034, .159], [-.89, .58, 1.141, .24],
+  [-.78, .525, 1.222, .307], [-.65, .49, 1.265, .347], [-.53, .474, 1.276, .354],
+  [-.41, .455, 1.269, .348], [-.29, .43, 1.257, .338], [-.17, .411, 1.251, .337],
+  [-.02, .394, 1.249, .351], [.14, .394, 1.251, .362], [.26, .4, 1.255, .36],
+  [.37, .417, 1.258, .351], [.47, .445, 1.257, .338], [.555, .49, 1.248, .313],
 ]
 const cubBody = [
   [-.88, .69, .80, .054], [-.85, .56, .92, .159], [-.79, .464, 1.002, .234],
@@ -138,7 +138,8 @@ function outline(b: Build, poll: THREE.Vector3) {
   for (const [t, dy, h, w] of [[.17, -.017, .337, .275], [.39, .001, .298, .247],
     [.61, .01, .256, .219], [.82, .01, .213, .192]]) {
     const r = THREE.MathUtils.lerp(neckGirth * (cub ? .83 : 1), head, t * t)
-    body.push([last + (poll.x - last) * t, poll.y + dy, 0, h * r + .018 * (ruff - 1), w * r])
+    const slope = cub ? 0 : .053 * (1 - t) ** 2
+    body.push([last + (poll.x - last) * t, poll.y + dy - slope, 0, h * r + .018 * (ruff - 1), w * r])
   }
   for (const [x, y, h, w] of [[-.019, .002, .179, .181], [.026, -.004, .176, .183],
     [.078, -.01, .17, .172], [.117, -.016, .157, .153], [.15, -.02, .138, .127],
@@ -150,46 +151,62 @@ function outline(b: Build, poll: THREE.Vector3) {
   return body
 }
 
-function growLeg(body: Sculpt, root: THREE.Group, b: Build, back: Hold, limb: BearSkeleton['limbs'][number],
+// Use one weight field across the open flank and the top of each leg. Even
+// the uppermost leg ring still belongs partly to the belly and shoulder.
+function bearSkin(root: THREE.Group, spine: Hold, limbs: BearSkeleton['limbs'], legs: readonly LegSpec[]) {
+  const down = V(0, -1)
+  const supports = limbs.map(({ blade, upper, lower, cannon, foot }, i) => {
+    const { hipX, hipY, footX, ankle, fore } = legs[i]
+    const elbow = position(lower, root), wrist = position(cannon, root)
+    const hold = strand(root, spine, [
+      ...(blade ? [{ bone: blade, at: V(hipX, hipY + .08), way: down, soft: .22 }] : []),
+      { bone: upper, at: V(hipX, hipY - .068), way: down, soft: .21 },
+      { bone: lower, at: elbow, way: down, soft: .17 },
+      { bone: cannon, at: wrist, way: down, soft: .096 },
+      { bone: foot, at: V(footX, ankle + .021), way: down, soft: .069 },
+    ])
+    return { hold, elbow, wrist, foot, x: hipX + (fore ? -.112 : .092) }
+  })
+  const bones = [...new Set(supports.flatMap(l => l.hold.bones))]
+  const skinAt = (own?: typeof supports[number]): Hold => ({
+    root, bones,
+    weigh(p, amount, shares) {
+      const leg = own ?? supports[(p.x > 0 ? 0 : 2) + (p.z > 0 ? 0 : 1)]
+      const side = smooth(Math.abs(p.z), .035, .23)
+      const flank = side * (1 - smooth(Math.abs(p.x - leg.x), .052, .445))
+      // The belly stays with the spine. The leg takes the full load below the bend.
+      const share = own ? 1 - (1 - flank) * smooth(p.y - leg.elbow.y, -.165, .027) : flank
+      spine.weigh(p, amount * (1 - share), shares)
+      leg.hold.weigh(p, amount * share, shares)
+    },
+  })
+  return { back: skinAt(), legs: supports.map(l => ({ ...l, skin: skinAt(l) })) }
+}
+
+function growLeg(body: Sculpt, root: THREE.Group, b: Build, limb: ReturnType<typeof bearSkin>['legs'][number],
   spec: LegSpec, socket: Socket) {
-  const { upper, lower, cannon, foot, blade } = limb
-  const { fore, footX: x, footZ: z, hipY, hipX, ankle } = spec
-  const elbow = position(lower, root), wrist = position(cannon, root)
-  const side = Math.sign(z), down = V(0, -1)
-  const leg = strand(root, back, [
-    ...(blade ? [{ bone: blade, at: V(hipX, hipY + .08), way: down, soft: .22 }] : []),
-    { bone: upper, at: V(hipX, hipY - .068), way: down, soft: .21 },
-    { bone: lower, at: elbow, way: down, soft: .17 },
-    { bone: cannon, at: wrist, way: down, soft: .096 },
-    { bone: foot, at: V(x, ankle + .021), way: down, soft: .069 },
-  ])
+  const { elbow, wrist, foot } = limb
+  const { fore, footX: x, footZ: z, ankle } = spec
+  const side = Math.sign(z)
   // Leave the flank down and out, keeping the sections level through the elbow. The lower
   // part of this same loft flares out into a long heel and a low, flat, weight-bearing pad.
-  const dx = elbow.x - x, reach = hipY - elbow.y, low = elbow.y - wrist.y
+  const dx = elbow.x - x, low = elbow.y - wrist.y
   const thick = b.leg * (fore ? 1 : 1.065)
   const paw = b.paw, wide = paw * (b.cub && fore ? 1.12 : 1)
   const rear = fore ? .107 : .159, toe = .194 * paw
   const row = (offset: number, y: number, a: number, w: number, outside = 1) =>
-    [x + dx * offset, y, z * outside, a * thick, w * thick]
+    [x + dx * offset, y - (b.cub ? .066 * smooth(y, wrist.y, elbow.y) : 0), z * outside, a * thick, w * thick]
   const pad = (y: number, heel: number, front: number, width: number) =>
     [x + .5 * (front - heel), y, z, .5 * (front + heel), wide * width]
-  // At the haunch the first ring leaves the socket below the rim. Starting
-  // it up inside the rump turns its top inward as the knee swings forward.
-  const socketRings = fore ? [
-    row(.43, elbow.y + reach * .35, .219, .146, .83),
-    row(.53, elbow.y + reach * .22, .213, .145, .92),
-    row(.60, elbow.y + reach * .10, .198, .14, .975),
-    row(.65, elbow.y, .178, .134), row(.64, elbow.y - .13 * low, .155, .127),
-  ] : [
-    row(.47, elbow.y + reach * .13, .177, .139, 1.02),
-    row(.54, elbow.y + reach * .06, .174, .138, 1.03),
-    row(.6, elbow.y, .17, .135, 1.03),
-    row(.62, elbow.y - .085 * low, .16, .13, 1.025),
-    row(.61, elbow.y - .17 * low, .15, .124, 1.015),
-  ]
-  body.over(leg).limb(socket, [
-    ...socketRings,
-    row(.55, elbow.y - .28 * low, .137, .117), row(.41, elbow.y - .46 * low, .124, .111),
+  // Start just below the rim. A ring buried in the shoulder turns inward
+  // when the elbow travels back, leaving a pleat under the moving blade.
+  body.over(limb.skin).limb(socket, [
+    row(.45, elbow.y - low * .05, .159, .134, .9),
+    row(.49, elbow.y - low * .093, .158, .133, .933),
+    row(.53, elbow.y - low * .136, .156, .131, .96),
+    row(.56, elbow.y - low * .18, .152, .127, .98),
+    row(.57, elbow.y - low * .23, .145, .121, .994),
+    row(.55, elbow.y - .3 * low, .137, .117), row(.41, elbow.y - .46 * low, .124, .111),
     row(.27, elbow.y - .65 * low, .111, .104), row(.13, elbow.y - .82 * low, .102, .098),
     row(.05, wrist.y + .031, .096, .095), row(.01, wrist.y, .092, .092),
     row(.015, wrist.y - .038, .09, .091), row(.02, ankle + .064, .093, .093),
@@ -198,7 +215,8 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, back: Hold, limb: Be
     pad(.004, rear * .78 * paw, toe * .92, .094),
   ], (p, h, f, t) => {
     const light = .39 + .39 * f * side + .15 * h
-    return mix(mix(b.shade, b.coat, light + .22), b.deep, .38 * (1 - light) + .62 * smooth(t, .84, 1))
+    const fur = mix(mix(b.shade, b.coat, light + .22), b.deep, .38 * (1 - light) + .32 * smooth(t, .84, 1))
+    return mix(skin, fur, smooth(p.y, .014, .033))
   }, { rings: 10, nearRings: 12, steps: 2, fixedUp: [1, 0, 0] })
 
   // Five rounded toes break the fore edge. Only the tips of the claws are hard.
@@ -209,7 +227,7 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, back: Hold, limb: Be
       [tip - .044 * paw, .046, center, .045, .032 * wide],
       [tip - .014 * paw, .035, center, .03, .023 * wide],
       [tip, .029, center, .012, .009 * wide]],
-    (p, h) => mix(b.deep, b.coat, .78 * smooth(h, -.82, .75)), { rings: 6, steps: 1, near: true })
+    (p, h) => mix(skin, mix(b.deep, b.coat, .78 * smooth(h, -.82, .75)), smooth(p.y, .006, .02)), { rings: 6, steps: 1, near: true })
   }
   body.over(fixed(root, foot))
   for (let i = -2; i <= 2; i++) {
@@ -219,44 +237,99 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, back: Hold, limb: Be
   }
 }
 
+// The socket follows a grid of body rings. Round its stair steps into the arm
+// before growing hair. The two copies of a rim point must move together.
+function softenRoots(surface: THREE.BufferGeometry, cub: boolean) {
+  const { position, normal } = surface.attributes
+  const index = surface.index!.array
+  const id = new Int32Array(position.count).fill(-1), same = new Map<number, number>()
+  const softness = new Float32Array(position.count)
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i)
+    const height = y + (cub ? .14 : 0)
+    const dx = Math.abs(Math.abs(x) - (cub ? .415 : .505))
+    if (height < .36 || height > .98 || dx > .36) continue
+    // Match split rims to a tenth of a millimetre, including the wrap of each ring.
+    const key = (Math.round(x * 1e4) * 2e4 + Math.round(y * 1e4)) * 2e4 + Math.round(z * 1e4)
+    if (!same.has(key)) same.set(key, i)
+    id[i] = same.get(key)!
+    softness[i] = (1 - smooth(dx, .22, .36)) * (1 - smooth(Math.abs(height - .66), .15, .3))
+  }
+  const sums = new Float32Array(3 * position.count), count = new Uint16Array(position.count)
+  // Average across both sides, retaining a strip of full volume above and below.
+  for (const attr of [position, position, position, normal, normal]) {
+    sums.fill(0)
+    count.fill(0)
+    for (let k = 0; k < index.length; k++) {
+      const i = id[index[k]], j = index[k % 3 === 2 ? k - 2 : k + 1]
+      if (i < 0) continue
+      sums[i * 3] += attr.getX(j)
+      sums[i * 3 + 1] += attr.getY(j)
+      sums[i * 3 + 2] += attr.getZ(j)
+      count[i]++
+    }
+    const next = V(), before = V()
+    for (let k = 0; k < id.length; k++) {
+      const i = id[k]
+      if (i < 0 || count[i] === 0) continue
+      next.fromArray(sums, i * 3).divideScalar(count[i])
+      before.fromBufferAttribute(attr as THREE.BufferAttribute, k).lerp(next, .68 * softness[k])
+      if (attr === normal) before.normalize()
+      attr.setXYZ(k, before.x, before.y, before.z)
+    }
+  }
+}
+
 // One grain field in the bind pose. The graft duplicates rim points for the
 // limb, so use their positions on both sides of it, including over the belly.
 // Close spacing lets the shared fur map filter to soft ivory at walking distance.
 function bearCoat(ctx: Coat, b: Build, poll: THREE.Vector3) {
-  const length = .041 * b.shag
   const brisket = b.cub ? .55 : .68
+  const length = .079 * b.shag
   return groom(ctx, {
-    hairs: [2080, 336, 0, 0], length, root: .91, tip: 1.14,
-    under(p, uv) {
+    hairs: [2032, 336, 0, 0], length, root: .96, tip: 1.31,
+    under(p, uv, _normal, shade, level) {
       const { x, y } = p, z = Math.abs(p.z)
       const cheek = Math.max(0, x - poll.x + .09), paw = Math.max(0, .28 - y)
       const flank = Math.max(0, y - .36)
-      const curl = .016 * Math.sin(16 * x + 24 * y + 9 * z) + .007 * Math.sin(37 * y - 31 * z)
-      // The grain runs back over the shoulder, turns down along the thigh,
-      // then shortens over the paws and the bridge of the nose.
-      const down = -6 * y - 4 * x + 4.2 * z + 11 * paw - 13 * cheek
-      const across = x - .22 * y - .95 * flank * flank + .49 * z + curl
-      uv.set(down + 3 * curl, 11 * across)
+      const curl = Math.sin(16 * x + 24 * y + 9 * z)
+      const wave = Math.sin(51 * x - 22 * y + 27 * z + 2 * curl)
+      const tuft = Math.sin(119 * x - 43 * y + 54 * z + 2.4 * wave)
+      // Let the undercoat show between the locks. Keep fine, low contrast
+      // strokes over the face and shorten them again over the paws.
+      const down = -3.2 * y - 2.3 * x + 2.5 * z + 12 * paw - 14 * cheek
+      const across = x - .31 * y - .89 * flank * flank + .49 * z + .019 * curl + .009 * wave
+      uv.set(down + .06 * wave, 6.2 * across + .028 * tuft)
+      const fur = smooth(y, .11, .29) * (1 - smooth(x, poll.x - .19, poll.x + .01))
+      shade.multiplyScalar(1 + (level ? .046 : .13) * fur * (.64 * wave + .36 * tuft))
     },
     thick(p, n) {
-      const bare = smooth(p.x, poll.x - .09, poll.x + .085)
-      const edge = .28 + .86 * Math.abs(n.y) + .58 * Math.abs(n.x)
-      return smooth(p.y, .11, .26) * (1 - bare) * (ctx.mobile ? edge * edge : edge)
+      const mask = smooth(p.y, .14, .3) * (1 - smooth(p.x, poll.x - .12, poll.x + .06))
+      const edge = .35 + .89 * Math.abs(n.y) + .76 * Math.abs(n.x)
+      return mask * (ctx.mobile ? edge * edge : edge)
     },
     lie(p, n, random, along, hair) {
-      // The longest hairs break the contour behind the legs and under the belly.
-      const head = smooth(p.x, poll.x - .24, poll.x + .055)
-      const ruff = smooth(p.x, brisket - .25, brisket) * (1 - head)
-      const lower = 1 - smooth(p.y, brisket - .21, brisket + .16)
+      const crown = smooth(n.y, .36, .92)
+      const head = smooth(p.x, poll.x - .22, poll.x + .035)
+      const ruff = smooth(p.x, brisket - .23, brisket) * (1 - head)
+      const lower = 1 - smooth(p.y, brisket - .18, brisket + .12)
+      const fore = smooth(p.x, .12, .32)
       const trailing = lower * smooth(-n.x, .09, .82)
+      const belly = smooth(-n.y, .27, .92)
       const wave = Math.sin(31 * p.x + 19 * p.y + 7 * Math.sin(11 * p.z))
-      along.set(-.92 + .47 * lower + .12 * wave, -.67 - .55 * lower + .19 * wave,
-        .32 * Math.max(0, n.y) * n.z + .23 * (random() - .5))
+      along.set(-.71 - .27 * crown + .41 * lower + .18 * wave + .21 * (random() - .5),
+        -.96 - .27 * lower, .42 * crown * n.z + .23 * (random() - .5))
       along.addScaledVector(n, -along.dot(n)).normalize()
-      hair.flare = .16 * Math.abs(n.y)
-      hair.spread = .78
-      return length * (1 + .38 * lower + .42 * trailing + .22 * b.ruff * ruff)
-        * (1 - .78 * head) * (.69 + .12 * wave + .45 * random())
+      // Broad roots overlap. A few longer tips stand clear of the rump,
+      // trailing elbows and belly while the muzzle and toes stay close.
+      hair.spread = ctx.mobile ? 1.34 : 1.72
+      hair.flare = .14 + .21 * crown + .14 * belly + .1 * trailing
+      hair.lift = 1.06
+      hair.shade.z *= 1.04
+      const fall = 1 + lower * (.21 + .32 * fore) + .25 * trailing + .26 * belly + .26 * b.ruff * ruff
+      const short = smooth(p.y, .13, .285) * (1 - .83 * head)
+      const variation = random()
+      return Math.min(.093 + .021 * variation, length * fall * (.68 + .11 * wave + .43 * variation)) * short
     },
   })
 }
@@ -273,28 +346,12 @@ function bearBody(ctx: Coat, root: THREE.Group, bones: BearSkeleton, b: Build, l
     { bone: upper, at: position(upper, root).add(V(-.014)), way: forward, soft: .165 },
     { bone: head, at: poll.clone().add(V(-.022)), way: V(1, -.08), soft: .119 },
   ])
-  // The shoulder and thigh start on the flank itself. Share the same weights on both
-  // lips of the opening, including the top where the blade slides under the ruff.
-  const back: Hold = {
-    root, bones: [...spine.bones, ...limbs.flatMap(l => l.blade ? [l.blade, l.upper] : [l.upper])],
-    weigh(p, amount, shares) {
-      const i = (p.x > 0 ? 0 : 2) + (p.z > 0 ? 0 : 1)
-      const { hipX, hipY, fore } = legs[i], { blade, upper } = limbs[i]
-      const side = smooth(Math.abs(p.z), .034, .23)
-      const dx = p.x - hipX + (fore ? .094 : -.065)
-      const strength = side * (1 - smooth(Math.abs(dx), .09, .36)) *
-        (1 - smooth(p.y - hipY, -.065, fore ? .36 : .29))
-      const arm = blade ? 1 - smooth(p.y - hipY, -.265, .038) : 1
-      if (blade) shares.set(blade, amount * strength * (1 - arm))
-      shares.set(upper, amount * strength * arm)
-      spine.weigh(p, amount * (1 - strength), shares)
-    },
-  }
-  const body = new Sculpt(ctx, root, 'Polar bear', false, back)
-  const sockets = legs.map(({ hipX, hipY, hipZ, fore }) => {
+  const hide = bearSkin(root, spine, limbs, legs)
+  const body = new Sculpt(ctx, root, 'Polar bear', false, hide.back)
+  const sockets = legs.map(({ hipY, hipZ, fore }, i) => {
     const s = Math.sign(hipZ)
-    return { at: V(hipX + (fore ? -.083 : .076), hipY - (b.cub ? .251 : .283), s * .238),
-      way: V(0, -.77, .64 * s), along: (fore ? .252 : .27) * b.leg, across: .22 * b.leg }
+    return { at: V(hide.legs[i].x, hipY - (b.cub ? .298 : .283), s * .238),
+      way: V(0, -.77, .64 * s), along: (fore ? .238 : .234) * b.leg, across: .205 * b.leg }
   })
   body.loft(outline(b, poll), (p, h, f) => {
     const x = (p.x - poll.x) / b.head, y = (p.y - poll.y) / b.head
@@ -306,8 +363,12 @@ function bearBody(ctx: Coat, root: THREE.Group, bones: BearSkeleton, b: Build, l
     const mask = mix(flank, muzzleSkin, (.18 + b.mask) * smooth(x, .166, bridge(.328, b)))
     return mix(mask, umber, .8 * (1 - smooth(orbit, .2, 1.52)) * smooth(Math.abs(f), .66, .95))
   }, { rings: 20, nearRings: 24, steps: 2, fixedUp: [0, 1, 0], sockets })
-  legs.forEach((spec, i) => growLeg(body, root, b, back, limbs[i], spec, sockets[i]))
-  body.finish(true, bearCoat(ctx, b, poll))
+  legs.forEach((spec, i) => growLeg(body, root, b, hide.legs[i], spec, sockets[i]))
+  const comb = bearCoat(ctx, b, poll)
+  body.finish(true, (surface, level) => {
+    softenRoots(surface, b.cub)
+    comb(surface, level)
+  })
 
   const flag = new Sculpt(ctx, tail, 'Tail', false, strand(root, pelvis, [
     { bone: tail, at: position(tail, root), way: V(-1, -.2), soft: .071 },
@@ -409,7 +470,7 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
   const at = V(), normal = V(), ahead = V(), pole = V(), target = V(), toe = V()
   const groundTurn = new THREE.Quaternion(), lean = new THREE.Quaternion()
   const bladeTravel = legs.map(() => 0)
-  let dip = 0, reachX = 0, reachZ = 0, inspect = 0
+  let wriggle = 0, dip = 0, reachX = 0, reachZ = 0, inspect = 0
   const belly = (cub ? .674 - .402 * b.girth : .822 - .428 * b.girth)
 
   function posture(pose: CreaturePose, member: CreatureMember, look: BearLook, t = 0, ground: CreatureGround = flat, hole?: Hole) {
@@ -450,6 +511,7 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
     const lying = w.rest + w.fish + w.slide
     const bounce = (cub ? .1 : .031) * play * Math.max(0, Math.sin(t * 3.4 + quirk)) ** 4
     const breath = near ? Math.sin(t * (cub ? 2.22 : 1.36) + .42 * Math.sin(t * .54) + quirk) : 0
+    wriggle = 2.7 * t + quirk
     const roll = Math.PI * w.roll
     const settle = smooth(w.roll, 0, .36)
     const step = far ? 0 : pace * Math.sin(cycle - .4)
@@ -461,12 +523,14 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
     const yaw = follow('head', .1)
 
     // Lower the body, not its root. The shadow and feet stay in the terrain frame.
-    trunk.position.y = hipHeight - belly * lying - (cub ? .374 : .452) * w.sit
-      - settle * (hipHeight - (cub ? .335 : .39) * b.girth)
-    trunk.rotation.x += roll
+    const seated = hipHeight - belly * lying - (cub ? .374 : .452) * w.sit
+    const tuck = 1 - smooth(w.roll, .3, .5)
+    const support = ((cub ? .306 : .348) + (.019 + .1 * tuck) * Math.sin(roll)) * b.girth
+    trunk.position.y = THREE.MathUtils.lerp(seated, support, settle)
+    if (roll) trunk.rotateX(roll)
     pelvis.position.copy(seat)
     pelvis.position.z += -.034 * step - .055 * inspect - .061 * w.fish * dip
-    pelvis.rotation.set(.04 * step, -.04 * step, .43 * w.sit - .04 * sniff)
+    pelvis.rotation.set(.04 * step - .105 * Math.sin(roll), -.04 * step, .43 * w.sit - .04 * sniff)
     loin.rotation.set(-.039 * step + .08 * settle * Math.sin(t * 2.1), .045 * step,
       .085 * w.sit - .083 * sniff + .011 * pace * Math.sin(2 * cycle))
     chest.position.copy(breast)
@@ -538,7 +602,10 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
       }
       pole.set(fore ? -1 : 1, 0, 0)
       if (weight) {
-        const phase = smooth(weight, .03 + .085 * (i % 2), .85 + .085 * (i % 2))
+        // Unload the high paws first. By the time the shoulder lands they
+        // must travel with it or the standing targets pull them through the ribs.
+        const carry = smooth(w.roll, side > 0 ? .065 : .025, side > 0 ? .33 : .285)
+        const phase = Math.max(carry, smooth(weight, .03 + .085 * (i % 2), .85 + .085 * (i % 2)))
         const probe = i === 0 ? dip * w.fish : 0
         const reach = cub ? .43 : .52
         // Step the heels out before folding. With heels tucked under its hips the
@@ -559,9 +626,14 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
         }
         if (w.roll) {
           placeOf(limb.upper, root, point)
-          const rise = smooth(w.roll, 0, .29)
-          target.lerp(point.add(ahead.set(fore ? .07 : .25, -.55, side * .15).applyQuaternion(trunk.quaternion)), rise)
-          groundTurn.slerp(trunk.quaternion, rise)
+          const onSide = Math.sin(Math.PI * w.roll)
+          const stretch = (cub ? .62 : .754) + .046 * Math.sin(wriggle + i * 2.1) * w.roll
+          ahead.set(fore ? .13 : .19, -stretch, side * (.112 - .081 * onSide)).applyQuaternion(trunk.quaternion)
+          point.add(ahead)
+          point.y = Math.max(point.y, height(point.x, point.z) + .155 * onSide)
+          target.lerp(point, smooth(w.roll, 0, .18))
+          groundTurn.slerp(trunk.quaternion, smooth(w.roll, 0, .2))
+          groundTurn.multiply(lean.setFromAxisAngle(ahead.set(0, 0, 1), .28 * w.roll))
           pole.applyQuaternion(trunk.quaternion)
         }
         at.lerp(target, phase)

@@ -187,6 +187,9 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   for (const one of residents.bears) {
     const info = BEAR_FAMILIES[one.group][one.index], made = body(info.name, one.member, 1 + one.group, .7, 1.25)
     made.one = one
+    // A patch five centimetres above the ice tints the whole far heel blue.
+    // Keep the shade under the cream fur, at the level of the black pads.
+    made.shade.position.y = .01
     const built = polarBear({ ...coat, random: randomStream(seed ^ info.salt) }, made.root, info.kind, bearVariant, one.member.spec.species.legs, trunkHeight(one.member))
     made.rig = built.rig
     const solidIce = (x: number, z: number) => land(x, z) < SEA_LEVEL && ctx.liquidHeightAt(x, z) === -Infinity

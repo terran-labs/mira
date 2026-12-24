@@ -188,6 +188,33 @@ describe('Glacial polar bears', () => {
     }
   })
 
+  it('carries the paws clear of the belly from flank to back on a slope', () => {
+    const slope = (x: number, z: number) => .17 * z - .068 * x
+    for (const [adult] of BEAR_FAMILIES) {
+      const { bear, run, meshes, dispose } = build(adult)
+      const coat = meshes.find(m => m.name.endsWith('middle coat'))!
+      const { position } = coat.geometry.attributes
+      const point = new THREE.Vector3()
+      for (const roll of [.5, .65, 1]) {
+        const pads = run({ roll }, 4, slope)
+        // Looking along the rolling trunk, the pads must extend past the
+        // underside between the four legs even halfway through the turn.
+        const into = bear.rig.trunk.matrixWorld.clone().invert()
+        const place = skinPlacer(coat, into)
+        let belly = Infinity
+        for (let i = 0; i < position.count; i++) {
+          if (Math.abs(position.getX(i)) < .1) belly = Math.min(belly, place(i, point).y)
+        }
+        expect(Number.isFinite(belly)).toBe(true)
+        for (const pad of pads) {
+          expect(pad.y).toBeGreaterThan(slope(pad.x, pad.z))
+          expect(pad.applyMatrix4(into).y).toBeLessThan(belly)
+        }
+      }
+      dispose()
+    }
+  })
+
   it('slides only on a solid runout below a descent, with the same pose on a paused clock', () => {
     const info = BEAR_FAMILIES[0][0], n = 81, x = Float64Array.from({ length: n }, (_, i) => i * .2)
     const path = { n, x, ds: .2, length: 16, hx: new Float64Array(n).fill(1),
