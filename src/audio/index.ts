@@ -1392,7 +1392,7 @@ export class GameAudio implements System {
     if (previous && steps !== (previous.steps ?? steps)) this.footstep(v, p, liquid, knownVel)
     if (previous) previous.steps = steps
     const nextPlaningAt=planing?now:previous?.planingAt??-Infinity
-    const next = previous ?? {wings:v.wingsOpen,landed:v.landedThisStep,liquid:liquidKind,planingAt:nextPlaningAt,under,deepest}
+    const next = previous ?? {wings:v.wingsOpen,landed:v.landedThisStep,liquid:liquidKind,planingAt:nextPlaningAt,under,deepest,steps}
     if (previous) {
       next.wings=v.wingsOpen;next.landed=v.landedThisStep;next.liquid=liquidKind
       next.planingAt=nextPlaningAt;next.under=under;next.deepest=deepest
