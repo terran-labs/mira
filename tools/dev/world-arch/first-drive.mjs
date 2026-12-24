@@ -14,6 +14,11 @@
  * hidden in the frames. Every wait has a limit; if the vehicle never crosses it saves what it has
  * and exits non-zero.
  *
+ * The address does not set registry values, so `world.arch` is turned on in the page once the
+ * world is entered, by the room's host (the only player in a room this script names). The script
+ * prints the room joined and the setting as resolved, and stops within five seconds if the world
+ * then has no arch site.
+ *
  * The vehicle is steered through the game's own input (the stick path, `input.external`): a
  * throttle and a steer value held each tick toward a point in front of the arch, then through it.
  */
@@ -32,7 +37,9 @@ const DRIVE_LIMIT_MS = 180000
 const HOLD_LIMIT_MS = 30000
 const PICTURE_WAIT_MS = 25000
 const room = `archdrive${Date.now().toString(36)}`
-const query = `planet=alpine&room=${room}&world.arch=1&vehicle=buggy&autoplay=1`
+const SITE_LIMIT_MS = 5000
+// A named room with ?planet=alpine and no saved session is created as today's Alpine.
+const query = `planet=alpine&seed=${process.env.ARCH_SEED ?? '1'}&room=${room}&vehicle=buggy&autoplay=1`
 
 const server = nexusUrl ? null : spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { stdio: ['ignore', 'pipe', 'pipe'] })
 const serverPid = server?.pid
@@ -112,7 +119,31 @@ try {
   await page.waitForFunction(() => window.mira?.shell?.playing === true && !window.mira.shell.transitioning && !!window.mira.archTransit && !!window.mira.player, null, { timeout: ENTER_LIMIT_MS })
   // The interface is not part of these frames: only the game's canvas is drawn.
   await page.addStyleTag({ content: '*:not(html):not(body):not(canvas) { visibility: hidden !important } canvas { visibility: visible !important }' })
-  await page.waitForFunction(() => !!window.mira.terrain.worldArchSite?.(), null, { timeout: 30000 })
+  // Turn the arch on as the room's host, then say what the page resolved before waiting on anything.
+  const resolved = await page.evaluate(() => {
+    const mira = window.mira, net = window.miraChat?.net
+    const before = mira.params?.get?.('world.arch')?.value ?? null
+    let setError = null
+    try { mira.params.set('world.arch', true) } catch (e) { setError = String(e) }
+    return {
+      room: net?.room ?? null, actualRoom: net?.actualRoomName ?? null, connected: net?.connected === true, host: net?.isHost ?? null,
+      archBefore: before, arch: mira.params?.get?.('world.arch')?.value ?? null, setError,
+      relief: mira.params?.get?.('terrain.alpineRelief')?.value ?? null, revision: mira.params?.get?.('terrain.alpineRevision')?.value ?? null,
+      seed: mira.params?.get?.('world.seed')?.value ?? null, terrainReady: mira.terrain.ready !== false,
+    }
+  })
+  result.resolved = resolved
+  console.log(`ROOM joined ${resolved.room} (${resolved.actualRoom}), connected ${resolved.connected}, host ${resolved.host}`)
+  console.log(`WORLD world.arch ${resolved.archBefore} -> ${resolved.arch}, seed ${resolved.seed}, alpine relief ${resolved.relief} revision ${resolved.revision}`)
+  if (resolved.arch !== true) throw new Error(`world.arch did not turn on: ${JSON.stringify(resolved)}`)
+  // A rebuild in progress is waited for; a ready world with no site is a failure now, not in 30 s.
+  await page.waitForFunction(() => window.mira.terrain.ready !== false, null, { timeout: ENTER_LIMIT_MS })
+  try {
+    await page.waitForFunction(() => !!window.mira.terrain.worldArchSite?.(), null, { timeout: SITE_LIMIT_MS })
+  } catch {
+    const now = await page.evaluate(() => ({ arch: window.mira.params?.get?.('world.arch')?.value ?? null, ready: window.mira.terrain.ready !== false, hasSiteFn: typeof window.mira.terrain.worldArchSite === 'function' }))
+    throw new Error(`NO ARCH SITE ${SITE_LIMIT_MS / 1000} s after the world was ready: world.arch ${now.arch}, terrain ready ${now.ready}, worldArchSite present ${now.hasSiteFn}, room ${resolved.room}`)
+  }
   const start = await page.evaluate(tick, 'wait')
   result.start = start
   if (!start.connected) result.notes.push('not connected to a room at the start: the arch stays shut without one')

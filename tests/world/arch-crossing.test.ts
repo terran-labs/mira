@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import {
-  ARCH_SIDE_MARGIN, applyCarry, archDestinationRoom, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway,
+  ARCH_SIDE_MARGIN, applyCarry, archCrossingTop, archDestinationRoom, archReach, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway,
 } from '../../src/world/arch/archCrossing'
 import { ARCH_HOLD_LIMIT_MS, ARCH_ROOM_WAIT_MS, ArchTransit, type ArchTransitHooks, type TransitVehicle } from '../../src/world/arch/archTransit'
 import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchDestination, type PortalPose } from '../../src/world/arch/contract'
@@ -38,6 +38,27 @@ describe('the opening', () => {
   it('does not take one over the lintel', () => {
     const y = ARCH_OPENING_HEIGHT + 2
     expect(checkArchCrossing(NEAR, { x: 0, y, z: 0.2 }, { x: 0, y, z: -0.2 }, inward)).toBe(false)
+  })
+  it('does not take one that meets the stone of the arch beside the crown', () => {
+    // Above where the jambs end and the arch begins, near a jamb: under the crown's height, in stone.
+    const x = ARCH_OPENING_WIDTH / 2 - ARCH_SIDE_MARGIN - 0.1
+    const y = ARCH_OPENING_HEIGHT / 2 + (archCrossingTop(x) + ARCH_OPENING_HEIGHT / 2) / 2
+    expect(y).toBeLessThan(ARCH_OPENING_HEIGHT)
+    expect(checkArchCrossing(NEAR, { x, y, z: 0.2 }, { x, y, z: -0.2 }, inward)).toBe(false)
+    // The same height on the centre line is open air.
+    expect(checkArchCrossing(NEAR, { x: 0, y, z: 0.2 }, { x: 0, y, z: -0.2 }, inward)).toBe(true)
+  })
+  it('takes a vehicle in its ball down the middle and not one whose ball is in a jamb', () => {
+    // The largest ball the opening passes, less a little: its centre rides at its radius.
+    const radius = ARCH_OPENING_WIDTH / 2 - 1.6
+    const reach = archReach(radius)
+    expect(reach).toBeGreaterThan(0)
+    expect(archReach(0.9)).toBe(0)
+    expect(checkArchCrossing(NEAR, { x: 0, y: radius, z: 0.2 }, { x: 0, y: radius, z: -0.2 }, inward, reach)).toBe(true)
+    // A bare body centre passes this far off the line. The ball does not: its side is in the jamb.
+    const x = ARCH_OPENING_WIDTH / 2 - ARCH_SIDE_MARGIN - 0.5
+    expect(checkArchCrossing(NEAR, { x, y: radius, z: 0.2 }, { x, y: radius, z: -0.2 }, inward)).toBe(true)
+    expect(checkArchCrossing(NEAR, { x, y: radius, z: 0.2 }, { x, y: radius, z: -0.2 }, inward, reach)).toBe(false)
   })
   it('does not take one coming out of the back', () => {
     expect(checkArchCrossing(NEAR, { x: 1, y: 1, z: -0.2 }, { x: 1, y: 1, z: 0.2 }, { x: 0, y: 0, z: 20 })).toBe(false)
