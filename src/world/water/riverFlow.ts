@@ -1,15 +1,15 @@
 import type { Node } from 'three/webgpu'
-import { If, abs, float, inverseSqrt, max, mix, smoothstep, time, vec2, vec3 } from 'three/tsl'
+import { If, abs, float, inverseSqrt, max, mix, smoothstep, time, vec3 } from 'three/tsl'
 
 type Scalar = Node<'float'>
 
-/** Foam and coverage from the two existing noise octaves. Both renderers
- * use the same shoreline. Only the refraction path fills a settled mouth. */
+/** Foam, coverage and lateral support (1 inside the ribbon's skirt) from the two existing noise
+ * octaves. Both renderers use the same shoreline. Only the refraction path fills a settled mouth. */
 export function riverFlow(
   noise: (v: Node<'vec3'>) => Scalar, uv: Node<'vec2'>,
   depth: Scalar, edge: Scalar, steep: Scalar, speed: Scalar, churn: Scalar,
   ripple: Scalar, settle: Scalar, fillMouth: Scalar,
-): Node<'vec2'> {
+): Node<'vec3'> {
   const fringe = float(0).toVar(), foam = float(0).toVar()
   If(settle.lessThan(0.998).and(depth.greaterThan(0)), () => {
     const rapid = smoothstep(0.12, 0.85, steep).toVar()
@@ -45,7 +45,7 @@ export function riverFlow(
   If(churn.lessThan(-0.5), () => {
     cover.assign(smoothstep(0, 1.4, edge).mul(smoothstep(0, 0.46, depth)))
   })
-  return vec2(foam, cover)
+  return vec3(foam, cover, margin)
 }
 
 export function aerationLight(foam: Scalar, current: Scalar, daylight: Scalar): Node<'vec3'> {

@@ -558,6 +558,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     })
 
     const riverRipple = float(0).toVar()
+    const riverChop = resolved(0.4).toConst()
     // Flowing river ripples (skipped on sea/still pixels).
     If(uIsRiver, () => {
       const nearR = invHermite(dist, 60, 1 / 440).toConst()
@@ -567,10 +568,9 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         rxR.assign(waterNoise3DFn(q).mul(0.55))
         rzR.assign(waterNoise3DFn(q.add(vec3(17.3, 5.1, 0))).mul(0.55))
         // Short chop, as on desktop (surface.ts): without it the bank and the sky mirror as blots.
-        const chopKeep = resolved(0.4).toConst()
-        If(chopKeep.greaterThan(0.01), () => {
+        If(riverChop.greaterThan(0.01), () => {
           // One sample, turned by the broad ripple under it, stands in for two.
-          const chop = waterNoise3DFn(q.mul(vec3(2.3, 2.6, 1.7))).mul(chopKeep).toConst()
+          const chop = waterNoise3DFn(q.mul(vec3(2.3, 2.6, 1.7))).mul(riverChop).toConst()
           rzR.addAssign(chop.mul(rxR).mul(1.6))
           rxR.addAssign(chop.mul(0.75))
         })
@@ -628,11 +628,13 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       })
 
       const path = sightPath(depth, grazingHere).toConst()
-      const riverFade = float(1).toVar()
+      const riverFade = float(1).toVar(), film = float(1).toVar()
       If(uIsRiver, () => {
         const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverRipple, settle, float(0)).toVar()
         foam.assign(max(foam, flow.x))
         riverFade.assign(flow.y.mul(thin))
+        // The shine reaches the edge of the water. Only the body and foam thin out before it.
+        film.assign(flow.z.mul(thin).mul(smoothstep(0.01, 0.14, depth)))
       })
 
       const current = waterModeU.y.mul(float(1).sub(settle)).mul(smoothstep(0.08, 0.58, steep)).toConst()
@@ -663,7 +665,11 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       // The Sierra lake's roughness stays within what its ripples have, by the gust bands (calmOptics.ts, #762).
       const rough = (glacialGravel ? select(glacialGravel.greaterThan(0.5), mix(filtered.min(calmLakeOptics.roughnessCeiling(lakeGust)), filtered.max(0.22), current), filtered) : filtered).toConst()
       // The resolved share now turns the reflection ray and no longer belongs in its roughness.
-      const reflectionRough = lakeRipple ? filteredRoughness(baseR, lost.sub(lakeRipple.z).max(0)).toConst() : rough
+      // Where a stream's chop is too fine to draw, its mirror blurs instead: the broad ripples left
+      // over would each flip whole between bright sky and dark hillside, in hard-edged bars.
+      const stream = waterModeU.y.mul(settle.oneMinus()).toConst()
+      const mirrorRough = lakeRipple ? filteredRoughness(baseR, lost.sub(lakeRipple.z).max(0)).toConst() : rough
+      const reflectionRough = mirrorRough.max(stream.mul(riverChop.oneMinus()).mul(0.45)).toConst()
 
       // Sky reflection + hemisphere irradiance from the prefiltered SkyEnvironmentMap cubemap.
       const NdotV = max(upNormal.dot(viewDir), float(0.002)).toConst()
@@ -720,7 +726,6 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         ? select(resolvedGlint, upNormal.sub(vec3(lakeSlope.x, 0, lakeSlope.y).mul(upNormal.y)).normalize(), upNormal)
         : upNormal
       // A stream's glints soften with chop too fine to draw here.
-      const stream = waterModeU.y.mul(settle.oneMinus()).toConst()
       const glintRoughness: THREE.Node<'float'> = (resolvedGlint ? select(resolvedGlint, reflectionRough, rough) : rough).max(stream.mul(0.1))
       let sunSpec: N
       if (f16) {
@@ -771,7 +776,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         // Clear shallow water has little body to blend, and its shine is not body: fading both
         // together left a stream over its stones with no surface at all. Keep the shine whole.
         If(uIsRiver.and(settle.lessThan(0.99)), () => {
-          const cover = riverFade.mul(inAirSurface).mul(float(1).sub(settle)).toConst()
+          const cover = film.mul(inAirSurface).mul(float(1).sub(settle)).toConst()
           const veil = max(fresnel, shine.dot(vec3(0.2126, 0.7152, 0.0722)).min(0.9)).mul(cover)
           const whole = float(1).sub(float(1).sub(alpha).mul(float(1).sub(veil))).toConst()
           out.assign(vec4(body.mul(alpha).add(shine.mul(max(cover, alpha))).div(whole.max(0.002)), whole))

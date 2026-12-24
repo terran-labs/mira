@@ -188,8 +188,10 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
       // A ragged edge, so the gravel gives way to turf in tongues instead of along a drawn line.
       const patches = fastNoise3(vec3(p.xz.mul(2.6), 5)).toVar()
       const ragged = drift.mul(0.4).add(patches.mul(0.4)).add(speck.mul(0.1)).toVar()
-      const weight = smoothstep(-RIVER_MARGIN, -0.25, bed.x.add(ragged))
-        .mul(smoothstep(-BANK_RISE, -0.28, depth.add(ragged.mul(0.35))))
+      // The gravel ends at a line, not a smear: narrow, uneven, and never thinner than a pixel.
+      const soft = view.pixel.mul(1.5).max(0.05).toVar()
+      const weight = smoothstep(soft.negate(), soft, bed.x.add(ragged).add(0.5))
+        .mul(smoothstep(soft.mul(-0.4), soft.mul(0.4), depth.add(ragged.mul(0.24)).add(0.2)))
         .mul(smoothstep(0.5, 0.78, view.normal.y)).mul(float(1).sub(smoothstep(reach * 0.72, reach, view.distance))).toVar()
       If(weight.greaterThan(0.001), () => {
         // Finer sediment settles where the water slows and thins.
@@ -225,11 +227,12 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
         layer(0.21, 7.7, smoothstep(0.08, 0.5, current).mul(0.86).add(0.06), 0.8)
         layer(0.47, 1.9, smoothstep(0.25, 0.85, current).mul(0.5), 0.8)
 
-        // Wet stone is darker. It dries over a hand's height above the water, unevenly, and is the
-        // same wet stone below it, so nothing marks the waterline but the water.
-        const dry = smoothstep(0.03, 0.36, depth.negate().add(ragged.mul(0.16)))
+        // Wet stone is darker and richer. A damp band a few centimetres high runs along the water,
+        // uneven, and above it the gravel is dry: pale and a little chalky.
+        const dry = smoothstep(0.045, 0.1, depth.negate().add(ragged.mul(0.07)))
         const film = smoothstep(0.08, 0.7, depth).mul(drift.mul(0.4).add(0.6))
-        colour.mulAssign(mix(float(0.76), float(1.12), dry))
+        const grey = vec3(colour.dot(vec3(0.2126, 0.7152, 0.0722))).toVar()
+        colour.assign(mix(mix(grey, colour, 1.2).mul(0.68), mix(grey, colour, 0.62).mul(1.4), dry))
         colour.mulAssign(mix(vec3(1), vec3(0.93, 0.86, 0.68), film))
         colour.mulAssign(rockTint)
         // Water that draws no refracted bed cannot light it (surface.ts bedLight): every phone, and
@@ -238,8 +241,12 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
           // The depth of the water over it cools and dims the stones too, as absorption does on desktop.
           colour.mulAssign(mix(vec3(1), vec3(0.58, 0.73, 0.75), smoothstep(0.02, 1.3, depth).mul(view.dapple)))
           const wet = smoothstep(0.05, 0.4, depth).mul(float(1).sub(smoothstep(2, 4, depth)))
-          colour.mulAssign(causticWeb(p.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).mul(view.dapple).mul(1.25).add(1))
+          colour.mulAssign(causticWeb(p.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).mul(view.dapple).mul(1.65).add(1))
         }
+        // Where water meets stone its edge curls up and catches the sky: a thin, broken bright line.
+        const lip = view.pixel.mul(0.35).max(0.008).toVar()
+        const curl = float(1).sub(smoothstep(0, lip, depth.sub(lip).abs())).mul(smoothstep(-0.25, 0.35, speck.add(patches)))
+        colour.addAssign(vec3(0.17, 0.19, 0.2).mul(curl).mul(float(1).sub(smoothstep(0.02, 0.09, view.pixel))))
         out.assign(mix(out, max(colour, 0), weight))
       })
     })

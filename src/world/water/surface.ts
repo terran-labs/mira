@@ -22,7 +22,7 @@
 import * as THREE from 'three/webgpu'
 import {
   abs, array, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, cameraWorldMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, floor, pow, inverseSqrt, Loop, mat3, max, min, mix, modelWorldMatrix,
-  Fn, If, normalize, positionGeometry, positionView, positionLocal, positionWorld, sin, smoothstep, step, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4, renderGroup, wgslFn,
+  Fn, If, normalize, positionGeometry, positionView, positionLocal, positionWorld, property, sin, smoothstep, step, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4, renderGroup, wgslFn,
 } from 'three/tsl'
 import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
 import { rippleField } from './ripples'
@@ -47,7 +47,7 @@ import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, seaUnderAtLensVar, useLensSeaVertex, waterlineProbe } from './drawnSurface'
-import { refractThrough, refractionOn, sceneCopyNodes, waterSceneCopy } from './refraction'
+import { REFRACT_DEPTH, refractThrough, refractionOn, sceneCopyNodes, waterSceneCopy } from './refraction'
 import { traceReflection, waterSsr } from './ssr'
 import { capillarySlope, waterCapillary } from './capillary'
 import { bedLight, riverCaustics, riverCausticScale, waterCaustics } from './caustics'
@@ -1575,7 +1575,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   const shoreFoamState = Fn(() => {
     const outClear = float(1).toVar()
     const outFoam = float(0).toVar()
-    const outRiverFade = float(1).toVar()
+    const outRiverFade = float(1).toVar(), outMargin = float(1).toVar()
     const isSea = uIsSea
     const isSeaF = waterModeU.x
     const isRiverF = waterModeU.y
@@ -1645,6 +1645,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverSlope.w, settle, whole).toVar()
       outFoam.assign(max(outFoam, flow.x))
       outRiverFade.assign(flow.y.mul(thin))
+      outMargin.assign(flow.z.mul(thin))
     })
     // On Sierra V4, the combined amount is a coverage fraction for the optical terms.
     // Keep full breaking whitewater on flowing rivers (settle = 0) and ease to the calm
@@ -1653,11 +1654,13 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       const foamKeep = select(uIsRiver, mix(float(1), float(calmLakeOptics.foamKeep), settle), float(calmLakeOptics.foamKeep))
       If(glacialGravel.greaterThan(0.5), () => { outFoam.assign(outFoam.clamp(0, 1).mul(foamKeep)) })
     }
-    return vec3(outClear, outFoam, outRiverFade)
+    return vec4(outClear, outFoam, outRiverFade, outMargin)
   })().toVar()
   const shoreClear = shoreFoamState.x
   const foam: Sum = shoreFoamState.y
   const riverFade: THREE.Node<'float'> = shoreFoamState.z
+  // A running stream, 0 at sea, in a lake and where a river has settled into one.
+  const running: THREE.Node<'float'> = waterModeU.y.mul(settle.oneMinus())
   const negInvClarity1 = uniform(-CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
     .setGroup(renderGroup)
     .onRenderUpdate(() => -CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
@@ -1892,6 +1895,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       }
     }()
   }
+  // What the surface mirrors, kept apart from the water's body for the composite below.
+  const mirrored = property('vec3', 'waterMirrored') as N
   // Screen-space reflections (ssr.ts, #762): where the reflected ray, bent by the ripples, passes
   // behind something drawn above the water, the water mirrors that pixel of the frame copy
   // instead of the sky (or a calm lake's traced shore). Compiled only beside the refraction
@@ -1903,8 +1908,12 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     const copies = sceneCopyNodes()
     const baseModel = material.setupLightingModel
     material.setupLightingModel = function withScreenReflections(this: unknown, builder: THREE.NodeBuilder) {
-      const model = (baseModel as (this: unknown, b: THREE.NodeBuilder) => THREE.LightingModel).call(this, builder) as THREE.LightingModel & { indirect(b: THREE.NodeBuilder): void }
-      const inner = model.indirect.bind(model)
+      const model = (baseModel as (this: unknown, b: THREE.NodeBuilder) => THREE.LightingModel).call(this, builder) as THREE.LightingModel & { indirect(b: THREE.NodeBuilder): void; finish(b: THREE.NodeBuilder): void }
+      const inner = model.indirect.bind(model), finish = model.finish.bind(model)
+      model.finish = (b: THREE.NodeBuilder) => {
+        finish(b)
+        if (refractInGraph) mirrored.assign((b.lightsNode as unknown as { totalSpecularNode: N }).totalSpecularNode)
+      }
       model.indirect = (b: THREE.NodeBuilder) => {
         inner(b)
         if (!refractInGraph) return
@@ -2011,15 +2020,20 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     // Keep the bed's shore coverage over a hull just under the surface.
     // Receiver distance still drives the light transmitted through it.
     coverageAt: distance => max(max(shoreClear, hermite(distance, 0, invShoreFade)), foamOpacity)
-      .mul(riverFade).mul(inAirSurface)
+      .mul(inAirSurface)
+      // A stream is all there within a few centimetres of its edge: clear water shows its stones
+      // because it is clear, not because it is missing. Its foam still thins out over the shallows.
       // The depth receiver is the rendered rock, including coarse terrain and outcrops.
-      .mul(mix(float(1), smoothstep(0.015, 0.48, distance), waterModeU.y.mul(float(1).sub(settle)))),
+      .mul(mix(riverFade, mix(shoreFoamState.w, riverFade, foam.clamp(0, 1)).mul(smoothstep(0.01, 0.12, distance)), running)),
+    // A shallow stream bends its stones by the water it has, not by the sea's three metres.
+    bendOver: mix(float(REFRACT_DEPTH), float(1.1), running),
+    sheen: opacity => mirrored.add(glint).min(1.5).mul(opacity.oneMinus()).mul(running),
     // Caustics on the shallow bed and the bank's contact shade (caustics.ts, #762).
     bedLight: (point, bedDepth, receiver) => {
       const ripple = smoothstep(0.005, 0.06, slopeSq.sqrt())
       // A sloping bank seen through the ribbon can be above the water at
       // the refracted pixel. Measure the receiver, not the spline centre.
-      const stream = waterModeU.y.mul(settle.oneMinus()).toVar()
+      const stream = running.toVar()
       const submerged = p.y.sub(point.y).min(bedDepth).max(0).toVar()
       // Past the stones the ground is drawn as meadow (riverBed.ts). Under a stream it is still
       // gravel, so take the green out of whatever turf shows through, and leave rock and snow alone.
@@ -2035,6 +2049,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       If(uIsRiver, () => {
         sun.assign(smoothstep(0.18, 0.86, caveSkyAccess(p)).mul(landLit).mul(waterCloudLit).mul(shade))
       })
+      // The middle of the channel cools a little with depth, as river water does.
+      receiver.mulAssign(mix(vec3(1), vec3(0.62, 0.8, 0.82), smoothstep(0.05, 1.3, submerged).mul(stream)))
       const gain = causticGain.mul(sun).mul(mix(float(1), streamGain.mul(fade), stream))
       return bedLight(point, mix(bedDepth, submerged, stream), seaNoiseTime, sunDir.y, liquidDaylightNode,
         ripple, gain, stream, mix(float(1), streamFrequency, stream))
