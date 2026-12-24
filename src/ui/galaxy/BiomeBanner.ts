@@ -140,8 +140,8 @@ export class BiomeBanner {
       <div class="biome-pane-content">
         <button type="button" class="card-close" aria-label="Close biome details">${CARD_CLOSE}</button>
         <section class="biome-banner-facts">
-          <div class="biome-banner-title">
-            <span class="biome-banner-title-glyph" aria-hidden="true"></span>
+          <div class="biome-banner-title biome-heading">
+            <span class="biome-heading-glyph" aria-hidden="true"></span>
             <h2 id="biome-banner-title" class="pc-name"></h2>
           </div>
           <p class="pc-history"></p>
@@ -279,9 +279,11 @@ export class BiomeBanner {
       const [land, sea] = card.swatch
       this.element.style.setProperty('--pc-land', `#${land.toString(16).padStart(6, '0')}`)
       this.element.style.setProperty('--pc-sea', `#${sea.toString(16).padStart(6, '0')}`)
+      this.element.style.setProperty('--pc-hue', `#${card.accent.toString(16).padStart(6, '0')}`)
     }
-    // The world's atmosphere, as its limb shows from space (lobbyLook): it tints the title glyph and
-    // the divider, nothing else (#747). An airless world has none and both stay neutral.
+    // The world's atmosphere, as its limb shows from space (lobbyLook): it tints the divider, nothing
+    // else (#747). An airless world has none and it stays neutral. The heading takes the biome's
+    // colour, as the row icons do (#1031).
     const air = atmosphereTint(recipe)
     if (air) this.element.style.setProperty('--pc-air', air)
     else this.element.style.removeProperty('--pc-air')
