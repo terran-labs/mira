@@ -521,9 +521,10 @@ export function poseOctopus(root: THREE.Object3D, joints: OctopusJoints, pose: S
     const side = k % 2 ? 1 : -1
     let n = 0
     while (n < ARM_PARTS.length && arms[`arm${k}${ARM_PARTS[n]}`]) n++
-    // However many parts an arm has, it makes the same whole curl: a loose S on the sand when
-    // out, a flat coil beside the body when folded into the den.
-    const curl = side * (1.2 * open + 3.6 * tuck) / Math.max(1, n - 1)
+    // Out on the sand an arm lies in a loose S: it bends one way near the body, then back and
+    // on round toward the tip, each arm a little more or less than its neighbour. Folded into
+    // the den every joint turns the same way, a flat coil beside the body.
+    const loose = 0.8 + 0.4 * draw(d.seed, k, 78)
     for (let i = 0; i < n; i++) {
       const part = arms[`arm${k}${ARM_PARTS[i]}`]!
       const along = n > 1 ? i / (n - 1) : 0
@@ -535,11 +536,16 @@ export function poseOctopus(root: THREE.Object3D, joints: OctopusJoints, pose: S
       else {
         // The tip turns up a little off the sand; a lifted arm unrolls upward and waves.
         const tip = i === n - 1 ? 0.22 * open : 0.06
-        part.rotation.set(0, curl + sway, tip + ripple + up * (1.7 / (n - 1) + 0.4 * Math.sin(t * 3 - lag)))
+        const bend = ARM_S[Math.min(ARM_S.length - 1, Math.round(along * (ARM_S.length - 1)))]
+        part.rotation.set(0, side * (bend * loose * open + ARM_COIL * tuck) + sway, tip + ripple + up * (1.7 / (n - 1) + 0.4 * Math.sin(t * 3 - lag)))
       }
     }
   }
 }
 
+/** Turn at each of an arm's joints, base to tip, lying out on the sand: an S, radians. */
+const ARM_S = [0, -0.42, 0.22, 0.58, 0.86] as const
+/** Turn at every joint of an arm coiled in the den, radians. */
+const ARM_COIL = 0.9
 /** Names of an arm's parts from base to tip; the model may have any leading run of them. */
 const ARM_PARTS = ['a', 'b', 'c', 'd', 'e'] as const

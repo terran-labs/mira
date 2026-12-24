@@ -13,7 +13,7 @@ import {
 type Levels = (THREE.BufferGeometry | undefined)[]
 type Parts = Record<string, THREE.Object3D>
 
-function inspect(g: THREE.BufferGeometry) {
+function inspect(g: THREE.BufferGeometry, label = 'mesh') {
   const { position, normal, color } = g.attributes
   for (const attr of [position, normal, color, g.attributes.uv]) {
     expect(attr.count).toBe(position.count)
@@ -25,7 +25,7 @@ function inspect(g: THREE.BufferGeometry) {
     a.fromBufferAttribute(normal, index[i])
     b.fromBufferAttribute(normal, index[i+1])
     c.fromBufferAttribute(normal, index[i+2])
-    if (!(a.lengthSq() > .99 && b.lengthSq() > .99 && c.lengthSq() > .99)) throw Error('Missing vertex normal')
+    if (!(a.lengthSq() > .99 && b.lengthSq() > .99 && c.lengthSq() > .99)) throw Error(`Missing vertex normal on ${label} at index ${i}`)
     if (a.equals(b) && b.equals(c)) throw Error('Flat triangle at index ' + i)
   }
   return index.length / 3
@@ -53,7 +53,7 @@ function check(label: string, batch: Sample, joints: Parts, skin: Parts, names: 
     expect(skin[id].parent).toBe(parent)
     geometry(id).forEach((g, i) => {
       if (!g && id === 'eyes' && i > 0) return
-      totals[i] += inspect(g!)
+      totals[i] += inspect(g!, `${label} ${id} level ${i}`)
       if (/L\d*$/.test(id)) {
         const right = id.replace(/L(\d*)$/, 'R$1')
         const a = g!.attributes.position, b = geometry(right)[i]!.attributes.position
@@ -82,7 +82,26 @@ it.each([false, true])('keeps the dolphin skinned, smooth and within budget (mob
   const ctx = sample(mobile)
   const joints = dolphinJoints(new THREE.Group())
   const skin = dolphinSkin(ctx, joints)
-  check('Spinner', ctx.batch, joints, skin, ['chest','head','tail1','tail2','fluke','flipperL','flipperR'], [9000,4000,1200])
+  const geometry = check('Spinner', ctx.batch, joints, skin, ['chest','head','tail1','tail2','fluke','flipperL','flipperR'], [9000,4000,1200])
+  // A mismatched ring leaves a step in the silhouette or a stripe at a joint.
+  for (const child of ['head','tail1','tail2'] as const) {
+    const parent = child === 'tail2' ? 'tail1' : 'chest'
+    const ring = (g: THREE.BufferGeometry, pivot: number) => {
+      const { position, color } = g.attributes
+      const points = []
+      for (let i=0; i<position.count; i++) {
+        if (Math.abs(position.getX(i)-pivot) < 1e-6) {
+          points.push([position.getY(i),position.getZ(i),color.getX(i),color.getY(i),color.getZ(i)])
+        }
+      }
+      return points
+    }
+    geometry(child).forEach((g,level) => {
+      const points = ring(g!,0)
+      expect(points.length).toBeGreaterThan(3)
+      expect(points).toEqual(ring(geometry(parent)[level]!,joints[child].position.x))
+    })
+  }
   ctx.palette.dispose()
 })
 
@@ -98,8 +117,13 @@ it.each([false, true])('binds all eight arms and changes only octopus colour (mo
     for (const [i,id] of chain.entries()) {
       expect(parts[id].parent).toBe(i ? parts[chain[i-1]] : joints.head)
     }
-    const reach = parts[a+'e'].localToWorld(new THREE.Vector3(.08,0,0))
-    expect(Math.hypot(reach.x, reach.z)).toBeCloseTo(.45, 5)
+    const links = chain.slice(1).map(id => parts[id])
+    for (const [i,link] of links.entries()) {
+      expect(link.position.x).toBeGreaterThan(0)
+      expect(link.position.length()).toBe(link.position.x)
+      if (i) expect(link.position.x).toBeLessThan(links[i-1].position.x)
+    }
+    expect(links[0].rotation.y * links.at(-1)!.rotation.y).toBeLessThan(0)
   }
   const limits = [10000,4500,1000]
   const calm = octopusSkin(ctx, joints, 0)
@@ -116,6 +140,15 @@ it.each([false, true])('binds all eight arms and changes only octopus colour (mo
         // A flipped face disappears from a bent arm under back-face culling.
         const { position,normal } = b.attributes
         const idx = b.getIndex()!.array
+        // An extended arm must reach the same point at every detail level.
+        if (id.endsWith('e')) {
+          b.computeBoundingBox()
+          let reach = b.boundingBox!.max.x
+          for (let joint = joints[id as keyof typeof joints]; joint.parent !== joints.head; joint = joint.parent as THREE.Group) {
+            reach += joint.position.x
+          }
+          expect(reach).toBeCloseTo(.4,5)
+        }
         const v = new THREE.Vector3(), u = new THREE.Vector3(), w = new THREE.Vector3()
         for (let i = 0; i < idx.length; i += 3) {
           v.fromBufferAttribute(position,idx[i])

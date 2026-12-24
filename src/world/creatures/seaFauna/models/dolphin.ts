@@ -18,16 +18,41 @@ export type DolphinSkin = ReturnType<typeof dolphinSkin>
 
 const ink = color(0x192e43), cape = color(0x364d65), silver = color(0x99b6c5), pearl = color(0xffefdd)
 
-// The cape dips below the dorsal fin. Evaluate in rest space across the moving sections.
+// A single spindle in rest space. Even stations survive at a distance.
+// Each joint shares its last full ring with the following part. Two more
+// rings turn inside the neighbour to keep the joint closed as the tail beats.
+const spine = [
+  [-1.05,.007,.011],[-1.012,.029,.036],[-.938,.042,.032],[-.80,.065,.043],
+  [-.65,.089,.062],[-.54,.106,.08],[-.45,.12,.096],[-.35,.136,.116],
+  [-.25,.154,.135],[-.14,.173,.151],[-.035,.19,.166],[.075,.199,.175],
+  [.19,.20,.177],[.31,.191,.169],[.42,.171,.151],[.512,.145,.132],[.574,.114,.101],
+]
+function body(first: number, last: number, origin: number) {
+  const from = Math.max(0,first-2)
+  return spine.slice(from,last+3).map(([x,h,w],i) => {
+    const station = from+i
+    if (station >= first && station <= last) return [x-origin,0,0,h,w]
+    const edge = station < first ? first : last
+    const inset = Math.abs(station-edge)
+    const [pivot,r,b] = spine[edge]
+    const overlap = Math.min(1, .4*inset*r/Math.abs(x-pivot))
+    const gain = inset === 1 ? .98 : .52
+    return [pivot-origin+(x-pivot)*overlap,0,0,(r+(h-r)*overlap)*gain,(b+(w-b)*overlap)*gain]
+  })
+}
+
+// Follow the girth rather than a fixed height through the taper of the stock.
 function spinner(origin: number): Paint {
-  return p => {
+  return (p, top) => {
     const x = p.x + origin
-    const back = .10 - .086 * Math.exp(-18 * (x + .08) ** 2) - .11 * smooth(-x, .26, 1)
-    const belly = -.115 + .099 * smooth(-x, .12, 1) + .041 * smooth(x, .30, .66)
-    const flank = mix(pearl, silver, smooth(p.y, belly - .018, belly + .026))
-    const skin = mix(flank, cape, smooth(p.y, back - .015, back + .02))
-    const stripe = Math.abs(p.y - (.38 * (x - .48) - .026))
-    return mix(skin, ink, smooth(x, .135, .20) * (1 - smooth(x, .50, .61)) * (1 - smooth(stripe, .014, .041)))
+    const back = .46 - .38 * Math.exp(-12 * (x + .06) ** 2) + .25 * smooth(-x,.35,1)
+    const belly = -.58 + .18 * smooth(-x,.3,1) + .15 * smooth(x,.31,.66)
+    const flank = mix(pearl, silver, smooth(top, belly-.15, belly+.12))
+    const skin = mix(flank, cape, smooth(top, back-.16, back+.12))
+    const path = -.59 + .46 * smooth(x,.14,.51)
+    const stripe = smooth(x,.09,.18) * (1-smooth(x,.48,.55)) * (1-smooth(Math.abs(top-path),.073,.245))
+    const patch = 1-smooth(((x-.497)/.073)**2 + ((top+.135)/.29)**2,.24,1.25)
+    return mix(skin,ink,Math.max(stripe,patch))
   }
 }
 
@@ -38,31 +63,23 @@ export function dolphinSkin(ctx: Coat, j: DolphinJoints) {
   const tail1 = new Sculpt(ctx, j.tail1, 'Loin')
   const tail2 = new Sculpt(ctx, j.tail2, 'Keel')
   const fluke = new Sculpt(ctx, j.fluke, 'Notched flukes')
-  const skin = { rings: 26, steps: 3, grain: .08 }
+  const skin = { rings: 24, steps: 3, grain: 0 }
+  tail2.loft(body(0,4,-.65), spinner(-.65), skin)
+  tail1.loft(body(4,8,-.25), spinner(-.25), skin)
+  chest.loft(body(8,14,0), spinner(0), skin)
+  // Broad root, full leading edge and a hollow trailing edge below the tip.
   chest.loft([
-    [-.36,0,0,.012],[-.335,0,0,.093,.08],[-.26,0,0,.15,.135],[-.1,0,0,.183,.163],
-    [.10,0,0,.201,.176],[.27,0,0,.195,.174],[.41,0,0,.172,.15],[.48,0,0,.131,.116],[.53,0,0,.018],
-  ], spinner(0), skin)
-  chest.loft([
-    [-.07,.145,0,.186,.043],[-.08,.193,0,.129,.032],[-.103,.247,0,.084,.024],
-    [-.133,.31,0,.045,.014],[-.17,.367,0,.016,.006],[-.181,.374,0,.003],
-  ], p => mix(cape, ink, smooth(p.y, .18, .36)), { ...skin, rings: 16 })
-  tail1.loft([
-    [-.48,0,0,.008],[-.45,0,0,.063,.036],[-.40,0,0,.091,.064],[-.25,0,0,.112,.088],
-    [-.09,0,0,.135,.115],[0,0,0,.15,.135],[.065,0,0,.121,.108],[.105,0,0,.02],
-  ], spinner(-.25), skin)
-  tail2.loft([
-    [-.4,0,0,.008],[-.355,0,0,.031,.036],[-.29,0,0,.045,.03],[-.15,0,0,.066,.042],
-    [0,0,0,.091,.064],[.048,0,0,.067,.052],[.07,0,0,.009],
-  ], spinner(-.65), { ...skin, rings: 20 })
+    [-.07,.14,0,.195,.059],[-.073,.179,0,.155,.046],[-.075,.202,0,.121,.036],
+    [-.082,.222,0,.094,.028],[-.095,.252,0,.068,.022],[-.117,.295,0,.052,.016],
+    [-.145,.34,0,.034,.012],[-.168,.366,0,.018,.008],[-.182,.374,0,.003],
+  ], (p,top) => mix(cape, ink, smooth(p.y,.19,.38)*(.82+.18*top)), { ...skin, rings: 16, steps: 2 })
   head.loft([
-    [-.121,0,0,.018],[-.078,0,0,.131,.114],[0,0,0,.172,.15],[.096,0,0,.144,.132],
-    [.164,-.01,0,.11,.095],[.211,-.029,0,.072,.068],[.224,-.046,0,.042,.045],
+    ...body(14,16,.42),[.20,-.019,0,.084,.074],[.224,-.046,0,.042,.045],
     [.26,-.05,0,.032,.037],[.36,-.046,0,.027,.028],[.404,-.039,0,.019,.019],[.414,-.038,0,.005],
   ], (p, top, side, t) => {
     const jaw = mix(pearl, ink, smooth(p.y, -.054, -.043) + smooth(p.x, .37, .407))
     return mix(face(p, top, side, t), jaw, smooth(p.x, .186, .24))
-  }, { ...skin, rings: 32 })
+  }, skin)
   for (const s of sides) {
     head.tube([[.086,-.029,s*.131,.004],[.161,-.049,s*.09,.005],[.23,-.055,s*.041,.003],
       [.34,-.05,s*.029,.003],[.404,-.041,s*.018,.001]], ink)
