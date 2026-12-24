@@ -4977,16 +4977,13 @@ export class Galaxy {
       sceneBottom = Math.max(sceneBottom, centre + disc.limb)
     }
     const markHeight = this.options.logo?.()?.box.height ?? 0
-    // The Sun balanced between the wordmark and the card (#1030), from the view the selection rests
-    // in and the whole lap's reach, so the goal holds still while the view eases and the globes orbit.
-    let balance = 0
-    if (!sideRail && this.options.worlds) {
-      const lap = this.lapReach(this.selectionPose ?? this.freshPose(), frame[2], compression)
-      balance = lobbyDetailsBalancePan({
-        usableTop: top, markHeight, markCenter: wordmarkOverviewAnchor(top, sun.y, [{ x: sun.x, y: sun.y - lap.above, radius: 0 }], markHeight),
-        sunY: sun.y, sceneBottom: sun.y + lap.below, cardTop: bannerTop,
-      })
-    }
+    // The name and the worlds as one group, centred in the room above the card (#1030). With a card
+    // open the name stands a fixed height over the Sun (markAbove), so the pan moves the two together.
+    // Without that height (the player turned the view) the name is taken to stand just over the globes.
+    const balance = sideRail ? 0 : lobbyDetailsBalancePan({
+      usableTop: top, markAbove: markAbove ?? sun.y - sceneTop + 12 + markHeight,
+      sunY: sun.y, sceneBelow: sceneBottom - sun.y + SCENE_LABEL_ROOM, cardTop: bannerTop,
+    })
     let pan = lobbyDetailsPan(height, bannerTop, sceneTop, sceneBottom, top, markHeight, sideRail, balance)
     // The pan lifts the Sun and the name together: never past the name's real ink (#747, #779).
     const topPad = sideRail ? 0 : 14
@@ -5762,41 +5759,23 @@ export class Galaxy {
     if (!this.returnTo && !this.pendingEase) this.sceneBottomPending = false
     return false
   }
-  private lapReachHeld?: { key: string; above: number; below: number }
-  /**
-   * How far any globe reaches above and below the Sun over a whole lap in a view, in host pixels
-   * (sampled from one set of display paths): `below` with room for its name under it, `above` to
-   * its limb. Static for the pose, so the card never follows a planet, no planet later runs into
-   * it, and the Sun's balance (#1030) does not drift. The orbits' silhouette overstated this.
-   */
-  private lapReach(pose: OverviewPose, scale: number, compression: number): { above: number; below: number } {
-    const width = this.hostWidth, height = this.hostHeight
-    const rail = this.options.landscapeSky?.() !== undefined
-    const key = [width, height, scale, compression, pose.yaw, pose.pitch, pose.distance, this.options.worlds.length].map(v => v.toFixed(3)).join() + rail
-    if (this.lapReachHeld?.key === key) return this.lapReachHeld
-    const at = { ...pose, reach: pose.distance, target: [0, 0, 0] as Vec }
-    const view = rail ? shortLandscapeOrbitView(at) : poseView(at, VIEW_TAN)
-    const { project, sun } = overviewProjection(view, { width, height, frame: [0.5, 0.5, scale] })
-    const paths = orbitalPaths(this.options.worlds.map(bodyOf), false, 'lobby-display')
-    let above = sun.radius, below = sun.radius
-    // Sampled finely enough that a globe's lowest moment is not missed between samples (#747: a
-    // label reached 4 px into a phone card between 24 samples). Run only when the pose or screen changes.
-    for (let k = 0; k < SCENE_BOTTOM_SAMPLES; k++) for (const place of placesAt(paths, this.orbitClock + LOBBY_ORBIT_PERIOD * k / SCENE_BOTTOM_SAMPLES)) {
-      const disc = project(place.position, place.radius)
-      if (!disc.visible) continue
-      const centre = (disc.y - sun.y) * compression
-      below = Math.max(below, centre + disc.radius + SCENE_LABEL_ROOM)
-      above = Math.max(above, disc.radius - centre)
-    }
-    this.lapReachHeld = { key, above, below }
-    return this.lapReachHeld
-  }
   private reportSceneBottom(pose: OverviewPose, framing: Readonly<Vec> = this.framing, compression = this.orbitCompression): void {
     const width = this.hostWidth, height = this.hostHeight
     const at = { ...pose, reach: pose.distance, target: [0, 0, 0] as Vec }
     const view = this.options.landscapeSky?.() !== undefined ? shortLandscapeOrbitView(at) : poseView(at, VIEW_TAN)
-    const { sun } = overviewProjection(view, { width, height, frame: framing })
-    this.sceneBottom = sun.y + this.lapReach(pose, framing[2], compression).below
+    const { project, sun } = overviewProjection(view, { width, height, frame: framing })
+    // The lowest any globe actually reaches over a whole lap in this view (sampled from one set of
+    // display paths), plus room for its name below it: static for the pose, so the card never
+    // follows a planet and no planet later runs into it. The orbits' silhouette overstated this.
+    const paths = orbitalPaths(this.options.worlds.map(bodyOf), false, 'lobby-display')
+    let lowest = sun.y + sun.radius
+    // Sampled finely enough that a globe's lowest moment is not missed between samples (#747: a
+    // label reached 4 px into a phone card between 24 samples). Run only when the pose or screen changes.
+    for (let k = 0; k < SCENE_BOTTOM_SAMPLES; k++) for (const place of placesAt(paths, this.orbitClock + LOBBY_ORBIT_PERIOD * k / SCENE_BOTTOM_SAMPLES)) {
+      const disc = project(place.position, place.radius)
+      if (disc.visible) lowest = Math.max(lowest, sun.y + (disc.y - sun.y) * compression + disc.radius + SCENE_LABEL_ROOM)
+    }
+    this.sceneBottom = lowest
     this.sceneBottomKey = sceneBottomKeyOf(width, height, framing, compression)
     this.options.onSceneBottom?.(this.sceneBottom)
   }

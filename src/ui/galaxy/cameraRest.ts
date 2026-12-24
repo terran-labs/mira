@@ -17,12 +17,14 @@ export const lobbyZoom = defineParam({ ...P, id: 'lobby.zoom', lobbyGroup: 'Came
 export const lobbyZoomPortrait = defineParam({ ...P, id: 'lobby.zoomPortrait', lobbyGroup: 'Camera', label: 'Lobby default zoom on a portrait phone', default: 0.68, min: 0.4, max: 1.5, step: 0.01 })
 export const detailsPanShare = defineParam({ ...P, id: 'lobby.detailsPanShare', lobbyGroup: 'Camera', label: 'Galaxy pan as a share of the open details panel height', default: 0.12, min: 0, max: 0.3, step: 0.01 })
 /**
- * Where the Sun stands with a planet card open, as a share of the way from the wordmark's lower edge
- * down to the card's top: 0.5 is midway (#1030). It replaced a fixed lift of 22% of the screen's
- * height (#779), which knew neither the wordmark's height nor the card's and stood the Sun under
- * the letters on a tall window (the owner, 24 December 2026, at 1782 by 1036).
+ * With a planet card open, the wordmark and the worlds stand as one group in the room above the
+ * card. This is the share of that room's spare height left above the wordmark: 0.5 centres the
+ * group, so the band above the name matches the band between the worlds and the card (#1030). It
+ * replaced a fixed lift of 22% of the screen's height (#779), which knew neither the wordmark's
+ * height nor the card's and stood the group against the top of a tall window with a wide empty
+ * band above the card (the owner, 24 December 2026, at 1782 by 1036).
  */
-export const detailsBalance = defineParam({ ...P, id: 'lobby.detailsBalance', lobbyGroup: 'Camera', label: 'Planet card open: where the Sun sits between the wordmark and the card (0.5 midway)', default: 0.5, min: 0.3, max: 0.7, step: 0.01 })
+export const detailsBalance = defineParam({ ...P, id: 'lobby.detailsBalance', lobbyGroup: 'Camera', label: 'Planet card open: share of the spare room left above the wordmark (0.5 centres the name and worlds above the card)', default: 0.5, min: 0.2, max: 0.8, step: 0.01 })
 /** Seconds for lobby camera framing, selection, and pan transitions to settle within 1% on a C2 spring (#779). */
 export const cameraEaseTime = defineParam({ ...P, id: 'lobby.cameraEaseTime', lobbyGroup: 'Camera', label: 'Lobby camera: seconds to glide smoothly between views', default: 1.55, min: 0.4, max: 4, step: 0.05 })
 /** Seconds without input before the view starts back to its default. */
@@ -67,55 +69,31 @@ export const nightSide = defineParam({ ...P, id: 'lobby.nightSide', lobbyGroup: 
 /** The spring's rate for a settle time: critically damped, 1% left after about 6.6 / omega. */
 export const returnOmega = (seconds: number) => 6.64 / Math.max(0.1, seconds)
 
-/** Room kept between the scene's lowest reach (label included) and the open card's top. */
-export const CARD_SCENE_GAP = 12
-
-/**
- * How far the open card rises from its resting place to sit centred in the free band below the
- * scene (#747). One rule for the host, which moves the card, and for the Sun's balance below.
- */
-export function lobbyCardLift(cardTop: number, sceneBottom: number): number {
-  return Math.max(0, Math.floor((cardTop - (sceneBottom + CARD_SCENE_GAP)) / 2))
-}
-
-/** What the open card's column measures before any pan, in host pixels from the top (#1030). */
+/** What the open card's column measures before any pan, in host pixels (#1030). */
 export interface DetailsColumn {
   /** The upper inset the wordmark may not pass. */
   usableTop: number
-  markHeight: number
-  /** The wordmark's centre before the pan (wordmarkOverviewAnchor). */
-  markCenter: number
+  /** The wordmark's ink top above the Sun: with a card open the two move as one. */
+  markAbove: number
   sunY: number
-  /** The lowest the scene reaches over a whole lap, label room included. */
-  sceneBottom: number
-  /** The card's resting top, before its lift. */
+  /** The worlds' lowest reach below the Sun as drawn, with room for a name under it. */
+  sceneBelow: number
+  /** The card's resting top. */
   cardTop: number
 }
 
 /**
- * The upward pan that stands the Sun at `detailsBalance` of the way from the wordmark's lower edge
- * to the card's top, with all three where the pan leaves them: the Sun rises by the pan, the
- * wordmark by half of it down to its top inset (lobbyDetailsWordmarkY), and the card settles in
- * the band the scene frees (lobbyCardLift). Every term is measured, so the column holds at any
- * window size. The Sun's height above its goal only falls as the pan grows, so a bisection finds
- * it. 0 when the Sun already stands at or above the goal: the pan never lowers the scene.
+ * The upward pan that stands the group (wordmark over the Sun over the worlds) in the room between
+ * the upper inset and the card's top, with `share` of the spare height above the wordmark and the
+ * rest between the worlds and the card. Every term is measured, so it holds at any window size.
+ * Where the group is taller than the room the spare height is negative and split the same way; the
+ * clearances in lobbyDetailsPan then decide. 0 when the Sun already stands at or above its place:
+ * the pan never lowers the scene.
  */
 export function lobbyDetailsBalancePan(column: DetailsColumn, share = detailsBalance.value): number {
-  const { usableTop, markHeight, markCenter, sunY, sceneBottom, cardTop } = column
-  const below = (pan: number) => {
-    const markBottom = lobbyDetailsWordmarkY(markCenter, pan, usableTop, markHeight) + markHeight / 2
-    const top = cardTop - lobbyCardLift(cardTop, sceneBottom - pan)
-    return sunY - pan - (markBottom + share * (top - markBottom))
-  }
-  if (!(below(0) > 0)) return 0
-  let low = 0, high = Math.max(0, sunY - usableTop)
-  if (below(high) > 0) return high
-  for (let i = 0; i < 24; i++) {
-    const mid = (low + high) / 2
-    if (below(mid) > 0) low = mid
-    else high = mid
-  }
-  return (low + high) / 2
+  const { usableTop, markAbove, sunY, sceneBelow, cardTop } = column
+  const spare = cardTop - usableTop - markAbove - sceneBelow
+  return Math.max(0, sunY - (usableTop + share * spare + markAbove))
 }
 
 /**

@@ -64,7 +64,6 @@ import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinAc
 import { lobbyTwinsEnabled } from '../core/twinPreview'
 import { wordmarkSvg } from './brand/logo'
 import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, utcSolarHour, type GalaxyOptions, type GalaxyWorld } from './galaxy/Galaxy'
-import { lobbyCardLift } from './galaxy/cameraRest'
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
@@ -4326,8 +4325,9 @@ export class Shell implements System {
       if (!banner.open || landscapeSky || sceneBottom === undefined) { setCardLift(0); return }
       const layer = labels.getBoundingClientRect(), rect = banner.element.getBoundingClientRect()
       if (!layer.height || !rect.height) return
-      // Measured without the current lift: the card's resting top edge, as the scene fit sees it.
-      const lift = lobbyCardLift(rect.top - layer.top + cardLift, sceneBottom)
+      // Measured without the current lift: the card's resting bottom edge, as the scene fit sees it.
+      const restingBottom = rect.bottom - layer.top + cardLift
+      const lift = Math.max(0, Math.floor((restingBottom - (sceneBottom + 12) - rect.height) / 2))
       // The card's own growth (new rows) may only lower the lift, so it never rises into the scene.
       setCardLift(shrinkOnly ? Math.min(lift, cardLift) : lift)
     }
