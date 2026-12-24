@@ -1,5 +1,5 @@
 /**
- * Sea residents of the Desert, the Mire and the Badlands (issue #863): what lives where, planned.
+ * Sea residents of the Desert, the Mire and the old Badlands look (issue #863): what lives where, planned.
  *
  * Each world has a few animals of its own on top of the marine set it already shares (whale
  * sharks, jellies, mantas, shoals). Everything here is a pure function of the generated world
@@ -7,10 +7,13 @@
  *
  * - Desert: a sand grazer and her calf, sand rays, silver schools.
  * - Mire: mire walkers on the bed, mud hoppers at the water's edge, clouds of glowing fry.
- * - Badlands: shell drifters that rise at dusk, with the Desert's sand rays and silver schools.
+ * - The old Badlands look: shell drifters that rise at dusk, with the Desert's sand rays and silver
+ *   schools. The Badlands are a region of Mars now (#1093), but the seas of Mars are barren by design
+ *   (hasMarsOceans), so this family stays on worlds saved or linked with the old look.
  */
 import type { TerrainData } from '../../terrain/generate'
 import { RECIPE_IDS } from '../../../../shared/recipes'
+import { isOldBadlands } from '../regions'
 import { whaleSharkWorldOf, type WhaleSharkSea } from '../../water/whaleSharks/world'
 import { clearSand, seaBedOf } from './bed'
 import {
@@ -21,12 +24,11 @@ import {
 
 export const DESERT_LOOK = RECIPE_IDS.indexOf('desert')
 export const MIRE_LOOK = RECIPE_IDS.indexOf('swamp')
-export const BADLANDS_LOOK = RECIPE_IDS.indexOf('badlands')
 
 const lookOf = (data: Pick<TerrainData, 'settings'>): number => Math.round(data.settings.look)
 export const isDesertSea = (data: Pick<TerrainData, 'settings'>): boolean => lookOf(data) === DESERT_LOOK
 export const isMireSea = (data: Pick<TerrainData, 'settings'>): boolean => lookOf(data) === MIRE_LOOK
-export const isBadlandsSea = (data: Pick<TerrainData, 'settings'>): boolean => lookOf(data) === BADLANDS_LOOK
+export const isBadlandsSea = (data: Pick<TerrainData, 'settings'>): boolean => isOldBadlands(data.settings.look)
 
 /**
  * The sand grazer and her calf. They travel slowly between feeding grounds and come up

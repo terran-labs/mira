@@ -35,7 +35,7 @@ function world(seed: number) {
   return { terrain, ground, pad, make, lavaWithin }
 }
 
-describe.each(SEEDS)('the Emberling pack on Obsidian seed %i', seed => {
+describe.each(SEEDS)('the Emberling pack on the old Obsidian look, seed %i', seed => {
   const { ground, pad, make, lavaWithin } = world(seed)
   const home = emberlingHome(seed, pad, make())
   it('finds dry glass to live on, outside the arrival pad', () => {

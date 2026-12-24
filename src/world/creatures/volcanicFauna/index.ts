@@ -9,7 +9,6 @@ import { worldVehicles, type WorldPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { freezeMatrix } from '../../staticMatrix'
-import type { TerrainData } from '../../terrain/generate'
 import { creatureRoom } from '../events'
 import type { CreaturePlan } from '../plan'
 import { applyCreaturePose } from '../rig'
@@ -18,7 +17,7 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { joint, randomStream } from '../worldFauna/sculpt'
 import { guardResidents, type Resident } from './guards'
 import { basaltTortoise, cinderMoth, volcanicMaterials } from './models'
-import { planVolcanic } from './plan'
+import { isTortoiseWorld, planVolcanic } from './plan'
 import { newFamilyPose, volcanicPose, type FamilyPose, type Visitor } from './pose'
 
 const cosmetic = { scope: 'client' as const, group: 'World: Animals', default: 1, step: .05 }
@@ -184,6 +183,6 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
 
 export const VOLCANIC_CAST = {
   id: 'volcanic-cast',
-  matches: ({ settings }: Pick<TerrainData, 'settings'>) => settings.look === 0 && settings.kind === 0 && !settings.dry,
+  matches: isTortoiseWorld,
   create: createVolcanicFauna,
 } as const

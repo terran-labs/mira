@@ -1,11 +1,12 @@
 import type { TerrainData } from '../../terrain/generate'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { hash2 } from '../../terrain/noise'
+import { LOOK_KALRAITH } from '../../terrain/regionalGeology'
 import { legOn, turnOnSpot, type CreaturePlan, type GaitSpec, type MemberSpec } from '../plan'
 import type { CreatureGround } from '../pose'
 import { tortoiseLegs } from './models/basaltTortoise'
 
-interface Point { x: number; z: number }
+export interface Point { x: number; z: number }
 const square = (x: number) => x * x
 const distance2 = (a: Point, b: Point) => square(a.x - b.x) + square(a.z - b.z)
 const diagonal = Math.sqrt(.5)
@@ -18,7 +19,7 @@ const species = { legs: tortoiseLegs, radius: 1.47, walk, fast: walk, turnRadius
 
 // Two ends of a warm bank. Leave room for the ring, fully stretched necks, and
 // the whole flight envelope, including the turn at each end of the walk.
-function warmBank(data: TerrainData, land: CreatureGround, sea: number,
+export function findWarmBank(data: TerrainData, land: CreatureGround, sea: number,
   clear?: (x: number, z: number, radius: number) => boolean): [Point, Point] | undefined {
   const { resolution, cell, seed, size, vents } = data
   const half = size * .5, margin = 5
@@ -85,9 +86,32 @@ function traverse(spec: MemberSpec, a: Point, b: Point, to: number) {
   return leg
 }
 
+/** True where the basalt tortoises and their moths live: the Fire world's own ground, wet. */
+export function isTortoiseWorld({ settings }: Pick<TerrainData, 'settings'>): boolean {
+  return settings.look === LOOK_KALRAITH && settings.kind === 0 && !settings.dry
+}
+
+type Clear = (x: number, z: number, radius: number) => boolean
+const banks = new WeakMap<TerrainData, { sea: number; clear?: Clear; bank?: [Point, Point] }>()
+
+/**
+ * The two ends of the tortoises' warm bank, found once per world: the tortoises walk between
+ * them and their moths fly within a few metres of the walk. A family that must keep away from
+ * them (the obsidian country's, #1093) asks here and gets the very bank the tortoises use,
+ * without a second search at entry.
+ */
+export function tortoiseBank(data: TerrainData, land: CreatureGround, sea: number, clear?: Clear): [Point, Point] | undefined {
+  // One mount asks with one `clear`; a new mount (a new sea level, a rebuilt world) brings a new one.
+  const last = banks.get(data)
+  if (last && last.sea === sea && last.clear === clear) return last.bank
+  const bank = findWarmBank(data, land, sea, clear)
+  banks.set(data, { sea, clear, bank })
+  return bank
+}
+
 export function planVolcanic(data: TerrainData, land: CreatureGround, sea: number,
   clear?: (x: number, z: number, radius: number) => boolean): CreaturePlan | undefined {
-  const bank = warmBank(data, land, sea, clear)
+  const bank = tortoiseBank(data, land, sea, clear)
   if (!bank) return
   const [a, b] = bank, length = Math.sqrt(distance2(a, b))
   const hx = (b.x - a.x) / length, hz = (b.z - a.z) / length

@@ -158,7 +158,7 @@ describe('the Mire sea', () => {
   })
 })
 
-describe('the Badlands sea', () => {
+describe('the sea of the old Badlands look', () => {
   it('holds shell drifters, rays and silver schools in liquid water, and the drifters follow the sun', () => {
     const { data, sea: s } = worldFor('badlands', SEED)
     expect(isBadlandsSea(data)).toBe(true)

@@ -13,6 +13,22 @@
  * two players build the same plan to the last bit. Angles appear only in pose.ts.
  */
 
+import type { TerrainData } from '../../terrain/generate'
+import { builtKeepOut } from '../keepOut'
+
+type Clear = (x: number, z: number, radius: number) => boolean
+
+/** How far from a pad, a road's edge, a base and a monolith the animals' ground must lie, metres. */
+export const ARES_KEEP = { pad: 34, road: 9, base: 8, monolith: 6 } as const
+
+/**
+ * Whether a disc is clear of everything built: arrival pads, roads, bases and monoliths, plus
+ * whatever the terrain itself reports (`extra`). Pure in the world's data.
+ */
+export function aresKeepOut(data: TerrainData, extra?: Clear) {
+  return builtKeepOut(data, ARES_KEEP, extra)
+}
+
 /** What the plan needs to know of a world. */
 export interface AresWorld {
   seed: number
@@ -338,4 +354,28 @@ export function planAres(world: AresWorld, pad: { x: number; z: number }): AresP
     })
   }
   return { seed, site: { x: site.x, z: site.z, radius: site.radius }, scale, dune: Boolean(run), segments, cycle: clock, skimmers }
+}
+
+const plans = new WeakMap<TerrainData, { clear?: Clear; plan?: AresPlan }>()
+
+/**
+ * The Ares animals' plan for a mounted world, made once: the family that draws them and any
+ * family that must keep away from them (the prairie dog town on Mars, #1093) get the same plan
+ * without a second search at entry. `liquidHeightAt` is the world's liquid surface, NaN where none.
+ */
+export function aresPlanOf(data: TerrainData, ground: (x: number, z: number) => number,
+  liquidHeightAt: (x: number, z: number) => number, clear?: Clear): AresPlan | undefined {
+  // One mount asks with one `clear`; a new mount brings a new one, and plans afresh.
+  const last = plans.get(data)
+  if (last && last.clear === clear) return last.plan
+  const world: AresWorld = {
+    seed: data.seed, ground,
+    liquid: (x, z) => { const sea = liquidHeightAt(x, z); return Number.isFinite(sea) ? sea : -Infinity },
+    clear: aresKeepOut(data, clear),
+    windX: data.layout.windX, windZ: data.layout.windZ,
+  }
+  const pad = data.layout.spawns[0]
+  const plan = pad ? planAres(world, pad) : undefined
+  plans.set(data, { clear, plan })
+  return plan
 }

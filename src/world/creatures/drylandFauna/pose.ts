@@ -111,7 +111,8 @@ function town(site: DrylandPlan, role: Role, t: number, now: Moment, out: Frame)
   p.walk = interval(t,7,10,.4)+interval(t,13,16,.4)
   p.stride = 7*TAU*together
   p.greet = interval(t,9.25,13.75,.75)
-  p.pitch = -.32*(1-facing)*(.8+.2*Math.sin(t*TAU/2+d))
+  // Between visits each puts its nose down to the grass; where nothing grows (Mars) it keeps its head up and looks about.
+  p.pitch = site.barren ? 0 : -.32*(1-facing)*(.8+.2*Math.sin(t*TAU/2+d))
   p.yip = interval(t,23.5+d*.22,24.35+d*.22,.425)
 }
 

@@ -25,6 +25,8 @@ import { prairieDog } from './models/prairieDog'
 import type { DrylandModel } from './models/types'
 import { buildMounds, moundGround } from './mounds'
 import { matchesDrylands, planDrylands, type DrylandPlan } from './plan'
+import { aresPlanOf } from '../aresFauna/plan'
+import { isMarsGround } from '../regions'
 import { drylandPose, newFrame, SAND, TOWN, type Frame, type Moment, type Role } from './pose'
 
 const watch = defineParam({
@@ -57,7 +59,10 @@ function build(role: Role, coat: Coat, root: T.Group): DrylandModel<Frame['look'
 }
 
 function create(ctx: WorldFaunaContext): DrylandsHandle {
-  const plan = planDrylands(ctx,worldLavaAltitude.value)
+  // On Mars the Ares animals come first; the town finds its own flat well away from their playground (#1093).
+  const ares = isMarsGround(ctx.data.settings.look)
+    ? aresPlanOf(ctx.data, (x,z) => ctx.sampler.heightAt(x,z), ctx.liquidHeightAt, ctx.clear) : undefined
+  const plan = planDrylands(ctx,worldLavaAltitude.value,ares ? [ares.site] : [])
   if (!plan) return { animals: [], update() {}, dispose() {} }
   const site = plan
 

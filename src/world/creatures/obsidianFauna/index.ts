@@ -1,5 +1,6 @@
 /**
- * Obsidian residents (issue #863): the Emberling pack and the Glasswings, drawn.
+ * Residents of the obsidian country (issue #863): the Emberling pack and the Glasswings, drawn.
+ * The obsidian country is the black glass of the Fire world (#1093); country.ts says where it is.
  *
  * glasswings.ts places three gliders on the shared flight core; this file draws them in the same
  * batch and coat as the pack, so the whole family is one draw per material per animal.
@@ -23,6 +24,7 @@ import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
+import { worldLavaAltitude } from '../../../../shared/params'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
@@ -33,6 +35,7 @@ import { nightVisNode } from '../../terrain/bioGlow'
 import type { TerrainData } from '../../terrain/generate'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { allObsidianCountry, isFireWorld } from '../regions'
 import { creatureRoom } from '../events'
 import type { CreatureMember } from '../plan'
 import { creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
@@ -50,12 +53,11 @@ import { emberling } from './models/emberling'
 import { buildGlasswings, flyerAmong, newGlasswingPose, GLASSWING_CLEARANCE, type Flyer, type GlasswingFlock } from './glasswings'
 import type { EmberlingLook, EmberlingModel } from './models/types'
 import { emberlingPose, newEmberlingFrame, planEmberlings, type EmberlingFrame, type EmberlingPackPlan } from './pack'
+import { obsidianCountryOf, PAD_KEEP_OUT } from './country'
 import { EMBERLING_LATE, emberWorld, emberlingHome, emberlingPack } from './species'
 
-/** The lava sea's resting level on an Obsidian world (planetRecipes.ts). */
+/** The lava sea's resting level on a world with the old Obsidian look (planetRecipes.ts). */
 const SEA = 0
-/** How far the arrival pad's own ground reaches: the pack plans nothing inside it. */
-const PAD_KEEP_OUT = 26
 /** How bright the accents glow after dark, against their daylight colour. Restrained on purpose. */
 const GLOW = .6
 const NAMES = ['Emberling leader', 'Emberling second', 'Emberling third', 'Emberling fourth', 'Late Emberling'] as const
@@ -104,13 +106,17 @@ export interface ObsidianFaunaHandle {
   triangles: { emberling: readonly number[]; glasswing: readonly number[] }
 }
 
-/** True on worlds of black glass and lava. */
-export function isObsidianWorld(data: Pick<TerrainData, 'settings'>): boolean {
-  return data.settings.look === 5
+/**
+ * True on the worlds that hold obsidian country: Fire, where it is the glass veins and plateaus,
+ * and a world saved or linked with the old Obsidian look, where it is everywhere (#1093). Whether
+ * the pack finds room on the glass is the region's question, asked when it is planned.
+ */
+export function hasObsidianCountry(data: Pick<TerrainData, 'settings'>): boolean {
+  return isFireWorld(data.settings.look)
 }
 
 /**
- * The coat every Obsidian animal shares: the wildlife coat, plus light. Feathers and membranes
+ * The coat every animal of the obsidian country shares: the wildlife coat, plus light. Feathers and membranes
  * are painted in near-greys and a few saturated accents, and the accents alone are the lamps:
  * a vertex glows by how saturated its paint is, through the world's shared night gate
  * (bioGlow.ts), times the animal's own slow pulse (`userData.glow` on each of its meshes).
@@ -147,10 +153,14 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
   }
   const seed = data.seed
   const pad = data.layout.spawns[0]
-  const keepOut = (x: number, z: number, r: number) =>
+  const padKeepOut = (x: number, z: number, r: number) =>
     (!pad || dist2W(x, z, pad.x, pad.z) > (PAD_KEEP_OUT + r) ** 2) && (ctx.clear?.(x, z, r) ?? true)
-  const world = emberWorld(seed, land, liquid, SEA, keepOut)
-  const home = pad ? emberlingHome(seed, pad, world) : undefined
+  // On Fire the pack and the gliders keep to the glass and clear of the tortoises; on the old look all is glass.
+  const fire = !allObsidianCountry(data.settings.look)
+  const sea = fire ? worldLavaAltitude.value : SEA
+  const country = obsidianCountryOf(data, land, padKeepOut, ctx.clear, sea)
+  const world = emberWorld(seed, land, liquid, sea, country.keepOut)
+  const home = pad ? emberlingHome(seed, pad, world, country.reach) : undefined
   if (!home) return { update() {}, dispose() {}, triangles: { emberling: [0, 0, 0], glasswing: [0, 0, 0] } }
 
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -176,7 +186,7 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     }
   })
   const flock = buildGlasswings({ mobile, palette, batch, random: randomStream(seed ^ 0x61a55) }, top,
-    { seed, ground: land, water: liquid, clear: ctx.clear, canopy: GLASSWING_CLEARANCE }, home, seed)
+    { seed, ground: land, water: liquid, clear: country.roostClear, canopy: GLASSWING_CLEARANCE }, home, seed)
   const wingShields: Shielded[] = flock.wings.map(() => ({
     shieldState: createCreatureShieldState(), shieldRadius: 1.6, shieldRx: 1.2, shieldRy: .7, shieldRz: 2.2, shieldOffsetX: 0, shieldOffsetY: 0,
   }))
@@ -547,9 +557,12 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
   return handle
 }
 
-/** The Obsidian cast for the lead's mount (creatures/cast.ts): id, matches, create. */
-export const OBSIDIAN_CAST = {
+/**
+ * The obsidian country's cast for the lead's mount (creatures/cast.ts): id, matches, create. The
+ * id is the one tools and saved captures already know, so it keeps its old name.
+ */
+export const OBSIDIAN_COUNTRY_CAST = {
   id: 'obsidian-cast',
-  matches: isObsidianWorld,
+  matches: hasObsidianCountry,
   create: createObsidianFauna,
 } as const

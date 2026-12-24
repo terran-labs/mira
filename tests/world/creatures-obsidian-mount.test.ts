@@ -15,7 +15,8 @@ import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { disturbanceListeners } from '../../src/world/disturbance'
 import { wildlifeSourceCount, forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { newCreaturePose } from '../../src/world/creatures/pose'
-import { OBSIDIAN_CAST, createObsidianFauna } from '../../src/world/creatures/obsidianFauna'
+import { OBSIDIAN_COUNTRY_CAST, createObsidianFauna } from '../../src/world/creatures/obsidianFauna'
+import { RECIPE_IDS } from '../../shared/recipes'
 import { emberlingPose, newEmberlingFrame } from '../../src/world/creatures/obsidianFauna/pack'
 import { LAVA_FREEBOARD } from '../../src/world/creatures/obsidianFauna/species'
 import { sharedTerrain } from './sharedTerrain'
@@ -55,13 +56,15 @@ function build(seed: number, at = START) {
   return { data, scene, camera, game, clock, fauna, ground, lava, roots, drawn }
 }
 
-describe.each(SEEDS)('the Emberling pack drawn on Obsidian seed %i', seed => {
-  it('is offered only to Obsidian worlds, within its budgets, and leaves nothing behind', () => {
+describe.each(SEEDS)('the Emberling pack drawn on the old Obsidian look, seed %i', seed => {
+  it('is offered only to worlds with obsidian country, within its budgets, and leaves nothing behind', () => {
     const sources = wildlifeSourceCount(), listeners = disturbanceListeners()
     const { data, scene, camera, fauna, roots, clock } = build(seed)
     try {
-      expect(OBSIDIAN_CAST.matches(data)).toBe(true)
-      expect(OBSIDIAN_CAST.matches({ settings: { ...data.settings, look: 0 } })).toBe(false)
+      // Obsidian is a region of Fire (#1093): offered on Fire and on the old look, nowhere else.
+      expect(OBSIDIAN_COUNTRY_CAST.matches(data)).toBe(true)
+      expect(OBSIDIAN_COUNTRY_CAST.matches({ settings: { ...data.settings, look: RECIPE_IDS.indexOf('volcanic') } })).toBe(true)
+      expect(OBSIDIAN_COUNTRY_CAST.matches({ settings: { ...data.settings, look: RECIPE_IDS.indexOf('alpine') } })).toBe(false)
       expect(fauna.emberlings, 'a pack').toBeDefined()
       const animals = roots()
       expect(animals.length).toBe(5)

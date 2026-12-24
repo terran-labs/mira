@@ -19,7 +19,7 @@ import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
-import { nearestImage, wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
@@ -40,11 +40,9 @@ import { joint, materials, randomStream } from '../worldFauna/sculpt'
 import { dustSkimmer } from './models/dustSkimmer'
 import { rustTumbler } from './models/rustTumbler'
 import type { SkimmerModel, SkimmerPose, TumblerModel, TumblerPose } from './models/types'
-import { planAres, SKIMMERS, TUMBLERS, type AresPlan, type AresWorld } from './plan'
+import { aresPlanOf, SKIMMERS, TUMBLERS, type AresPlan } from './plan'
 import { newSkimmerState, newTumblerState, nightShare, skimmerPose, tumblerPose, type SkimmerState, type TumblerState } from './pose'
 
-/** How far from a pad, a road's edge, a base and a monolith the animals' ground must lie, metres. */
-export const ARES_KEEP = { pad: 34, road: 9, base: 8, monolith: 6 } as const
 const TUMBLER_NAMES = ['Rust tumbler leader', 'Rust tumbler second', 'Rust tumbler third', 'Rust tumbler fourth', 'Rust tumbler last'] as const
 const SKIMMER_NAMES = ['Dust skimmer', 'Dust skimmer second', 'Dust skimmer third'] as const
 
@@ -53,31 +51,7 @@ export function isAresWorld(data: Pick<TerrainData, 'settings'>): boolean {
   return data.settings.look === 9
 }
 
-/**
- * Whether a disc is clear of everything built: arrival pads, roads, bases and monoliths, plus
- * whatever the terrain itself reports (`extra`). Pure in the world's data.
- */
-export function aresKeepOut(data: TerrainData, extra?: (x: number, z: number, radius: number) => boolean) {
-  const size = data.size, wraps = size > 0 && Number.isFinite(size)
-  const d2 = (ax: number, az: number, bx: number, bz: number) => {
-    const dx = wraps ? wrapDelta(ax, bx, size) : bx - ax, dz = wraps ? wrapDelta(az, bz, size) : bz - az
-    return dx * dx + dz * dz
-  }
-  const half = size * .5, last = data.resolution - 1
-  const roadAt = (x: number, z: number) => {
-    const wx = wraps ? wrapCoord(x, size) : x, wz = wraps ? wrapCoord(z, size) : z
-    const ix = Math.max(0, Math.min(last, Math.round((wx + half) / data.cell)))
-    const iz = Math.max(0, Math.min(last, Math.round((wz + half) / data.cell)))
-    return data.roadDist[iz * data.resolution + ix]
-  }
-  return (x: number, z: number, radius: number): boolean => {
-    for (const pad of data.layout.spawns) if (d2(x, z, pad.x, pad.z) < (ARES_KEEP.pad + radius) ** 2) return false
-    if (roadAt(x, z) < ARES_KEEP.road + radius + data.cell) return false
-    for (const base of data.spaceBases ?? []) if (d2(x, z, base.x, base.z) < (base.footprintRadius + ARES_KEEP.base + radius) ** 2) return false
-    for (const built of data.architectures ?? []) if (d2(x, z, built.x, built.z) < (built.radius * built.scale + ARES_KEEP.monolith + radius) ** 2) return false
-    return extra ? extra(x, z, radius) : true
-  }
-}
+export { ARES_KEEP, aresKeepOut } from './plan'
 
 interface Shielded {
   shieldState: CreatureShieldState
@@ -117,14 +91,8 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
     return dx * dx + dz * dz
   }
   const land = (x: number, z: number) => sampler.heightAt(x, z)
-  const world: AresWorld = {
-    seed: data.seed, ground: land,
-    liquid: (x, z) => { const sea = ctx.liquidHeightAt(x, z); return Number.isFinite(sea) ? sea : -Infinity },
-    clear: aresKeepOut(data, ctx.clear),
-    windX: data.layout.windX, windZ: data.layout.windZ,
-  }
-  const pad = data.layout.spawns[0]
-  const plan = pad ? planAres(world, pad) : undefined
+  // Made once per world: the prairie dog town on Mars plans round the same plan (#1093).
+  const plan = aresPlanOf(data, land, ctx.liquidHeightAt, ctx.clear)
   if (!plan) return { update() {}, dispose() {}, triangles: { tumbler: [0, 0, 0], skimmer: [0, 0, 0] } }
   const site = plan.site
 

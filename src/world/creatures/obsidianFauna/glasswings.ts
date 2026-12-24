@@ -1,5 +1,6 @@
 /**
- * Glasswings (issue #863): three pterosaur-like gliders over an Obsidian world.
+ * Glasswings (issue #863): three pterosaur-like gliders over the obsidian country, the black glass of
+ * the Fire world (#1093).
  *
  * Where each one is comes from the shared flight core (`../flight`): a circuit planned once from
  * the world's seed and terrain, sampled on the room clock, the same for every player. They rise
@@ -27,7 +28,7 @@ import { joint } from '../worldFauna/sculpt'
 import { glasswing } from './models/glasswing'
 import type { GlasswingModel, GlasswingPose } from './models/types'
 
-/** Obsidian has no trees: the clear air a Glasswing keeps under it in cruise, over glass and lava alike. */
+/** The obsidian country has no trees: the clear air a Glasswing keeps under it in cruise, over glass and lava alike. */
 export const GLASSWING_CLEARANCE = 16
 /** How far from home they range, metres. */
 export const GLASSWING_RANGE = 380
@@ -62,7 +63,7 @@ function spaced<T extends { x: number; z: number; score: number }>(list: T[], co
 }
 
 /**
- * The air and the roosts of an Obsidian world. The warm air stands over lava, the widest pools
+ * The air and the roosts of the obsidian country. The warm air stands over lava, the widest pools
  * first, so the Glasswings circle up above the glow; the roosts are the steepest dry glass in
  * reach, where one can hang. Planning arithmetic only (+ - * / and sqrt) on the seed and terrain.
  * Either list comes back empty where the world has none, and the flight core surveys its own.

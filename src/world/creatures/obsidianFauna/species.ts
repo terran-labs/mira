@@ -1,5 +1,5 @@
 /**
- * Obsidian residents (issue #863) as clients of the ground animal system (`world/creatures`).
+ * Residents of the obsidian country (issue #863) as clients of the ground animal system (`world/creatures`).
  *
  * Emberlings: a pack of five knee-high feathered bipeds that travel the black glass in file.
  * Lengths are metres at unit scale in the body frame: +X forward, +Y up from the ground, +Z
@@ -104,26 +104,60 @@ export function emberWorld(seed: number, ground: Level, liquid: Level, sea: numb
 const D = .7071067811865476
 const RING = [1, 0, D, D, 0, 1, -D, D, -1, 0, -D, -D, 0, -1, D, -D]
 
+/** Room for a round at (x, z): dry, clear ground, most of a 16 m disc round it solid and not a cliff. */
+function roomForRound(world: CreatureWorld, x: number, z: number): boolean {
+  const h = world.ground(x, z)
+  if (!Number.isFinite(h) || !(world.clear?.(x, z, 3) ?? true)) return false
+  let open = 0
+  for (const reach of [8, 16]) for (let j = 0; j < 16; j += 2) {
+    const px = x + RING[j] * reach, pz = z + RING[j + 1] * reach, ph = world.ground(px, pz)
+    if (Number.isFinite(ph) && (ph - h) * (ph - h) < 36 && (world.clear?.(px, pz, 1) ?? true)) open++
+  }
+  return open >= 11
+}
+
+/** The nearest the pack's home comes to the pad, metres: the inner ring of the old search. */
+const NEAREST_HOME = 46
+/** Metres between the places looked at when the home is searched for far from the pad. */
+const FAR_STEP = 12
+
 /**
  * Where the pack lives: the nearest stretch of level, dry glass to the first arrival pad that is
- * outside the pad's own ground, tried ring by ring on seeded bearings. Undefined when the world
- * has none (the pack then does not exist there).
+ * outside the pad's own ground. Undefined when the world has none (the pack then does not exist
+ * there).
+ *
+ * Without `reach`, as on a world with the old Obsidian look, where all of it is glass: five rings
+ * round the pad out to 124 m, tried on seeded bearings. With `reach`, as on Fire, where the glass
+ * lies in veins and plateaus that can be far from the pad (#1093): every place on a 12 m grid
+ * from 46 m out to `reach`, and the nearest to the pad that has room wins. A ring of the grid is
+ * looked at only while it could hold a place nearer than the best found.
  */
-export function emberlingHome(seed: number, pad: { x: number; z: number }, world: CreatureWorld): { x: number; z: number } | undefined {
-  const turn = hash2(seed | 0, 0x3b1, subSeed(seed, 0x0b51)) % 8
-  for (const ring of [46, 62, 80, 100, 124]) {
-    for (let step = 0; step < 8; step++) {
-      const k = 2 * ((step * 3 + turn) % 8)
-      const x = pad.x + RING[k] * ring, z = pad.z + RING[k + 1] * ring
-      const h = world.ground(x, z)
-      if (!Number.isFinite(h) || !(world.clear?.(x, z, 3) ?? true)) continue
-      // Room for a round: most of a 16 m disc is solid and not a cliff.
-      let open = 0
-      for (const reach of [8, 16]) for (let j = 0; j < 16; j += 2) {
-        const px = x + RING[j] * reach, pz = z + RING[j + 1] * reach, ph = world.ground(px, pz)
-        if (Number.isFinite(ph) && (ph - h) * (ph - h) < 36 && (world.clear?.(px, pz, 1) ?? true)) open++
+export function emberlingHome(seed: number, pad: { x: number; z: number }, world: CreatureWorld, reach?: number): { x: number; z: number } | undefined {
+  if (reach === undefined) {
+    const turn = hash2(seed | 0, 0x3b1, subSeed(seed, 0x0b51)) % 8
+    for (const ring of [46, 62, 80, 100, 124]) {
+      for (let step = 0; step < 8; step++) {
+        const k = 2 * ((step * 3 + turn) % 8)
+        const x = pad.x + RING[k] * ring, z = pad.z + RING[k + 1] * ring
+        if (roomForRound(world, x, z)) return { x, z }
       }
-      if (open >= 11) return { x, z }
     }
+    return
   }
+  let best: { x: number; z: number } | undefined, near = reach * reach
+  const look = (i: number, j: number) => {
+    const d2 = (i * i + j * j) * FAR_STEP * FAR_STEP
+    if (d2 < NEAREST_HOME * NEAREST_HOME || d2 >= near) return
+    const x = pad.x + i * FAR_STEP, z = pad.z + j * FAR_STEP
+    if (roomForRound(world, x, z)) { best = { x, z }; near = d2 }
+  }
+  const last = Math.floor(reach / FAR_STEP)
+  for (let ring = Math.floor(NEAREST_HOME / FAR_STEP); ring <= last; ring++) {
+    // Every place on this ring is at least ring * FAR_STEP from the pad.
+    if ((ring * FAR_STEP) ** 2 >= near) break
+    // The square's edge: its top and bottom rows, then the two sides between them.
+    for (let i = -ring; i <= ring; i++) { look(i, -ring); look(i, ring) }
+    for (let j = 1 - ring; j < ring; j++) { look(-ring, j); look(ring, j) }
+  }
+  return best
 }

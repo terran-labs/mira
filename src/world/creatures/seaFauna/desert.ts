@@ -69,7 +69,7 @@ interface Ray {
   z: number
 }
 
-/** A part of a family that the Desert and the Badlands both have. */
+/** A part of a family that the Desert and the old Badlands look both have. */
 export interface SeaTroupe<P> {
   update(frame: SeaFrame, plan: P, sea: SwimSea): void
   hide(): void

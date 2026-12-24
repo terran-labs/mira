@@ -18,7 +18,7 @@ import { sharedTerrain } from './sharedTerrain'
 const SEEDS = [373048, 1, 4242, 90210]
 const obsidian = PLANETS.find(recipe => recipe.id === 'obsidian')!
 
-describe.each(SEEDS)('the Glasswings on Obsidian seed %i', seed => {
+describe.each(SEEDS)('the Glasswings on the old Obsidian look, seed %i', seed => {
   const terrain = sharedTerrain(seed, settingsForRecipe(obsidian)), sampler = new HeightSampler(terrain)
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const water = (x: number, z: number) => Math.max(0, lavaSurfaceAt(terrain.lava, x, z, -Infinity))

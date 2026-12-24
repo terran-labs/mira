@@ -1,5 +1,5 @@
 /**
- * The Badlands sea's residents (issue #863): shell drifters, with the Desert's sand rays and
+ * The sea's residents on a world with the old Badlands look (issue #863): shell drifters, with the Desert's sand rays and
  * silver schools.
  *
  * A shell drifter is a striped coiled shell with a hood and a fringe of short tentacles. It
@@ -124,8 +124,12 @@ export function createBadlandsSeaFauna(ctx: SeaFamilyContext): BadlandsSeaHandle
   return mountSeaFamily(ctx, 'Badlands sea fauna', planBadlandsSea, build)
 }
 
-/** The Badlands sea's family, for the cast list (`creatures/cast.ts`). */
-export const BADLANDS_SEA_FAMILY = {
+/**
+ * The old Badlands look's sea family, for the cast list (`creatures/cast.ts`). The Badlands are a
+ * region of Mars (#1093), whose seas are barren by design, so the family lives only where the old
+ * look is saved or linked. Its id is the one tools already know.
+ */
+export const OLD_BADLANDS_SEA_FAMILY = {
   id: 'badlands-sea',
   matches: (data: Pick<TerrainData, 'settings'>): boolean => isBadlandsSea(data),
   create: (ctx: SeaFamilyContext): BadlandsSeaHandle => createBadlandsSeaFauna(ctx),
