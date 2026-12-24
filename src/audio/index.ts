@@ -9,7 +9,7 @@ import { kRate } from './kRate'
 import { clampAudioHz } from './nyquist'
 import { airGain, atmoAirDensityNow } from './atmoAcoustics'
 import { AtmosphericMix } from './AtmosphericMix'
-import { audioAtmosphericAcoustics, descentWarp } from './params'
+import { audioAtmosphericAcoustics, descentWarp, wildlifeVolume } from './params'
 import { synthDescentWhoosh, type DescentWhoosh } from './DescentWhoosh'
 import { synthRoomArrival } from './RoomArrival'
 import { touchdownFall } from '../world/water/spraySim'
@@ -19,7 +19,23 @@ import { params, worldGravity, worldSeed } from '../../shared/params'
 import { recipeIdForLook, type RecipeId } from '../../shared/recipes'
 import { Engine, SLIP_ALLOW, unit, whiteBuffer, type MotionAudio } from './Engine'
 import { BiomeAmbience } from './BiomeAmbience'
-import { synthCue, type Cue, type CueOptions } from './Cues'
+import { HORN_HZ, HORN_MAJOR, HORN_MINOR, synthCue, type Cue, type CueOptions } from './Cues'
+import { hornGap, hornLevel } from './params'
+/** The least time between two horns from one vehicle, in seconds, as shipped (`audio.hornGap`): a held key cannot machine-gun it. */
+export const HORN_GAP = hornGap.def.default
+/**
+ * Musical convoy (#869): the two notes of horn number `voice` on a chord whose root is `rootHz`.
+ * Three horns share the chord between them: the root and its third (the plain horn), the third
+ * and the fifth, and the fifth with the root above it, set an octave down so the three overlap
+ * in one register. Any two together are notes of the one chord. Writes into `into`.
+ */
+export function convoyHorn(voice: number, rootHz: number, minor: boolean, into: CueOptions): CueOptions {
+  const third = minor ? HORN_MINOR : HORN_MAJOR, part = Number.isFinite(voice) ? ((Math.trunc(voice) % 3) + 3) % 3 : 0
+  if (part === 1) { into.hz = rootHz * third; into.ratio = 1.5 / third }
+  else if (part === 2) { into.hz = rootHz * 0.75; into.ratio = 4 / 3 }
+  else { into.hz = rootHz; into.ratio = third }
+  return into
+}
 /** Metres above the surface at which a vehicle's bottom counts as going in (issue 498). */
 const ENTRY_BAND=.3
 /**
@@ -67,12 +83,17 @@ import type { Vehicle } from '../vehicles/Vehicle'
 import type { Cyber } from '../vehicles/cyber/Cyber'
 import { airThrottleArmed } from '../vehicles/chassis/BrushDrivetrain'
 import { Score, biomeSoundscapes, lobbyStyle, scoreConvoy, scoreReportLine, scoreSeed, scoreTerrain, type MatchMood } from './score/Score'
+import { nowPlayingTitle } from './params'
 import { readSavedVariations, setSavedVariationIndex } from './score/soundscapes'
 import { applySubmerge } from './score/ScoreSynth'
 import { WeatherWind } from './weatherWind'
 import { LandmarkVoice } from './landmarkVoice'
+import { BaseHumVoice } from './BaseHum'
+import { newBaseHumSample, type BaseHumSample } from '../world/architecture/baseHum'
+import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, onCreatureSound } from '../world/creatureSounds'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
+import { hornConvoy } from './params'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
 import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, footstepVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
 import { voiceVolume, voiceRange } from '../../shared/params'
@@ -81,7 +102,9 @@ import type { VoiceChannel } from '../../shared/voice'
 import { cameraMediumFor, waterUnderwater } from '../world/water/underwater'
 import { deviceClassSync } from '../core/device'
 
-const AIR_CUES = new Set<Cue>(['splash', 'emerge', 'lava', 'thunderFire', 'thunderBurst', 'thunderCrackle', 'yoinkGust'])
+/** Metres a deer's footfalls and a loon's wail carry. */
+export const HOOVES_REACH = 45, LOON_REACH = 280
+const AIR_CUES = new Set<Cue>(['hooves', 'loon', 'splash', 'emerge', 'lava', 'thunderFire', 'thunderBurst', 'thunderCrackle', 'yoinkGust'])
 
 export type Sound = 'laserShot' | 'laserHit' | 'materialize'
 export interface Position { x: number; y: number; z: number }
@@ -189,6 +212,9 @@ export class GameAudio implements System {
   private weatherWind?: WeatherWind
   /** The landmark's chord (landmarkVoice.ts). */
   private landmark?: LandmarkVoice
+  /** The space bases' machine hum (BaseHum.ts) and where it was last sampled. */
+  private baseHum?: BaseHumVoice
+  private baseHumSample?: BaseHumSample
   private score?: Score
   /** Lowpass on the whole mix, closed while the camera is under a liquid surface. */
   private submerge?: BiquadFilterNode
@@ -532,10 +558,14 @@ export class GameAudio implements System {
     this.biomeAmbience = new BiomeAmbience(context, this.worldBus, this.engine.noise)
     this.weatherWind = new WeatherWind(context, this.worldOut)
     this.landmark = new LandmarkVoice(context, this.worldOut)
+    this.baseHum = new BaseHumVoice(context, this.worldOut, this.engine.noise)
+    this.stopCreatureSounds?.()
+    this.stopCreatureSounds = onCreatureSound((kind, x, y, z) => this.creatureSound(kind, x, y, z))
     this.unlockCost.voices = lap()
   }
   /** Release every node of the mix. The context itself is closed by the caller. */
   private dropGraph(): void {
+    this.stopCreatureSounds?.(); this.stopCreatureSounds = undefined
     if (this.loadingGain) {
       this.loadingGain.context.removeEventListener('statechange', this.onLoadingClockChange)
       this.loadingGain.disconnect()
@@ -547,7 +577,7 @@ export class GameAudio implements System {
     for(const stop of [...this.cueStops])stop()
     this.scrapes.clear();this.contacts.reset()
     for(const voice of this.remote.values()){voice.engine.dispose(true);voice.panner.disconnect()}
-    this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
+    this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.baseHum?.dispose();this.baseHum=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
     this.cavernAcoustics?.dispose(); this.cavernAcoustics=undefined
     this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
@@ -568,6 +598,8 @@ export class GameAudio implements System {
   /** The score plays in the lobby and in play alike; it hears which through `enabled`. */
   setLobbyVisible(visible: boolean): void {
     if (!visible) return
+    // Back in the lobby the visit is over: the next world entry tells its title again (#848).
+    this.announcedTitle = null; this.toldTitle = null
     this.rollingSample = undefined
     this.stopRoomArrival?.()
     this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
@@ -597,6 +629,7 @@ export class GameAudio implements System {
       this.biomeAmbience?.update('lobby', 0, 0, 0, false, 0, now)
       this.weatherWind?.update(this.position, this.rotation, now, false, undefined, 0)
       this.landmark?.update(landmarkResonance, this.position, this.rotation, false, now, 0, 1)
+      if (this.baseHumSample) this.baseHum?.update(this.baseHumSample, this.position, this.rotation, false, now, 0, 1)
       this.cavernAcoustics?.update(0, 0, 0, false, 0, now)
     }
   }
@@ -696,6 +729,24 @@ export class GameAudio implements System {
   private get silenced(): boolean { return muted.value || masterVolume.value <= 0 }
   /** The music is off: after its fade the score and all its instruments are taken down. */
   private get musicSilenced(): boolean { return musicMuted.value || musicVolume.value <= 0 }
+  /**
+   * Called with a world composition's title when it becomes audible (#848): once per visit to a
+   * themed world, when its music is first heard. Unmuting later does not repeat it. Never in the lobby.
+   */
+  onNowPlaying?: (title: string) => void
+  private announcedTitle: string | null = null
+  /** The last title told to the player this visit: a mute toggle must not tell them again. */
+  private toldTitle: string | null = null
+  /** The composition the player can hear now, or null. */
+  get nowPlaying(): string | null { return this.announcedTitle }
+  private syncNowPlaying(): void {
+    const title = this.enabled && !this.silenced && !this.musicSilenced && this.context?.state === 'running' ? this.score?.worldTitle ?? null : null
+    if (title === this.announcedTitle) return
+    this.announcedTitle = title
+    if (!title || title === this.toldTitle) return
+    this.toldTitle = title
+    if (nowPlayingTitle.value) this.onNowPlaying?.(title)
+  }
   /** True while the clock is stopped because sound is muted (not paused). */
   private hushed = false
   private hushTimer?: ReturnType<typeof setTimeout>
@@ -1165,12 +1216,12 @@ export class GameAudio implements System {
   setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {
     if (terrain !== this.terrain) {
       this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
-      this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0
+      this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0; if (this.baseHumSample) this.baseHumSample.near = 0
       if (this.ascentAmbience) this.ascentAmbience.active = false
       this.stopRollingTerrainWatch?.()
       this.stopRollingTerrainWatch = terrain.onRegenerate?.(() => {
         this.rollingSample = undefined
-        this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0
+        this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0; if (this.baseHumSample) this.baseHumSample.near = 0
         if (this.ascentAmbience) this.ascentAmbience.active = false
         this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
       })
@@ -1217,9 +1268,91 @@ export class GameAudio implements System {
     stop=synthCue(this.context,out.node,cue,this.engine!.noise,()=>{this.cueStops.delete(stop);out.dispose();trim?.disconnect()},options)
     this.cueStops.add(stop)
   }
+  /**
+   * Sound the local vehicle's horn (#847): two notes pitched from the chord the music is on,
+   * so it plays in key, or a fixed pitch with the music off. At most one every `audio.hornGap`
+   * seconds, and at a level that leaves the motor in front.
+   *
+   * A player who has muted their own sound still honks for everyone else: the horn is something
+   * you say to other players, and they have not muted you.
+   */
+  horn(): void {
+    const context = this.context
+    if (this.paused) return
+    const hz = this.score?.hornHz ?? HORN_HZ
+    if (context?.state !== 'running') {
+      // Muted, the audio clock is stopped, so the gap is kept on the wall clock instead.
+      if (!this.silenced) return
+      const wall = performance.now() / 1000
+      if (wall - this.mutedHornAt < hornGap.value) return
+      this.mutedHornAt = wall
+      this.onHornSounded?.(hz)
+      return
+    }
+    const now = context.currentTime
+    if (now - this.hornAt < hornGap.value) return
+    this.hornAt = now
+    convoyHorn(hornConvoy.value ? this.hornVoice?.() ?? 0 : 0, hz, this.score?.hornMinor === true, this.hornOptions)
+    this.hornOptions.level = hornLevel.value
+    this.cue('horn', undefined, this.hornOptions)
+    this.onHornSounded?.(hz)
+  }
+  private mutedHornAt = -Infinity
+  /** Called each time the local horn sounds, or would have with the sound unmuted, with its pitch: networking relays it from here. */
+  onHornSounded?: (hz: number) => void
+  /**
+   * Which part of the chord this player's horn takes in a musical convoy (#869): networking
+   * answers with their place among the people in the room, the same place others hear them by.
+   * Nobody else there, or no room at all, is place 0, the plain horn.
+   */
+  hornVoice?: () => number
+  /**
+   * Another player's horn, heard from their vehicle at `position`. `hz` is the pitch they heard.
+   * A listener whose own music is playing hears it on their own chord instead, so it is in key
+   * for them too; with the music off it sounds at the sender's pitch. Follows the air, the
+   * cue limit, pause and mute like any other positioned cue. `voice` is the sender's place
+   * among the people in the room: in a musical convoy (#869) it picks their part of the chord.
+   */
+  remoteHorn(position: Position, hz: number, voice = 0): void {
+    if (this.context?.state !== 'running' || this.paused || !this.enabled) return
+    const sent = Number.isFinite(hz) ? Math.min(1100, Math.max(200, hz)) : HORN_HZ
+    convoyHorn(hornConvoy.value ? voice : 0, this.score?.hornHz ?? sent, this.score?.hornMinor === true, this.remoteHornOptions)
+    this.remoteHornOptions.level = hornLevel.value
+    this.cue('horn', position, this.remoteHornOptions, true)
+  }
+  private readonly remoteHornOptions: CueOptions = { hz: HORN_HZ }
+  private hornAt = -Infinity
+  private readonly hornOptions: CueOptions = { hz: HORN_HZ }
+  private stopCreatureSounds?: () => void
+  private hoovesAt = -Infinity
+  private loonAt = -Infinity
+  private readonly creatureAt = { x: 0, y: 0, z: 0 }
+  /**
+   * An animal made a sound (#849, src/world/creatureSounds.ts): played from where it is, if it
+   * is within earshot, the game is in play and the listener is not under water. Hooves carry
+   * HOOVES_REACH metres and are heard at most every few seconds however many deer move.
+   */
+  private creatureSound(kind: number, x: number, y: number, z: number): void {
+    const context = this.context
+    if (!this.enabled || this.paused || context?.state !== 'running' || !(wildlifeVolume.value > 0) || this.submergeDepth > 0) return
+    const loon = kind === CREATURE_SOUND_LOON
+    if (!loon && kind !== CREATURE_SOUND_HOOVES) return
+    const size = this.worldSize(), at = this.creatureAt
+    at.x = size > 0 ? nearestImage(x, this.position.x, size) : x; at.y = y
+    at.z = size > 0 ? nearestImage(z, this.position.z, size) : z
+    const dx = at.x - this.position.x, dy = y - this.position.y, dz = at.z - this.position.z
+    const reach = loon ? LOON_REACH : HOOVES_REACH
+    if (!(dx * dx + dy * dy + dz * dz < reach * reach)) return
+    const now = context.currentTime
+    if (loon) { if (now - this.loonAt < 20) return; this.loonAt = now }
+    else { if (now - this.hoovesAt < 3) return; this.hoovesAt = now }
+    this.creatureOptions.level = wildlifeVolume.value
+    this.cue(loon ? 'loon' : 'hooves', at, this.creatureOptions)
+  }
+  private readonly creatureOptions: CueOptions = { level: 1 }
   /** The music line of Copy diagnostics. */
   get musicReportLine(): string { return scoreReportLine(this.score) }
-  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.cavernAcoustics?.nodeCount??0)+(this.biomeAmbience?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size,acoustics:this.acoustics?{...this.acoustics}:{cavernEnclosure:0,cavernScale:0,windAtten:1,reverbWet:0,ventProx:0,seaCaveEnclosure:0}}}
+  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.cavernAcoustics?.nodeCount??0)+(this.biomeAmbience?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+(this.baseHum?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size,acoustics:this.acoustics?{...this.acoustics}:{cavernEnclosure:0,cavernScale:0,windAtten:1,reverbWet:0,ventProx:0,seaCaveEnclosure:0}}}
   private localVel?: { x: number; y: number; z: number }
   private remoteVel?: { x: number; y: number; z: number }
   private cavernSample?: CavernSample
@@ -1536,6 +1669,7 @@ export class GameAudio implements System {
     heard.clearance = 0; heard.altitude = 0; heard.submerged = 0
     heard.lava = 0; heard.convoy = this.convoy; heard.relief = this.relief; heard.wind = 0; heard.air = 1
     this.score?.update(heard, now)
+    this.announcedTitle = null; this.toldTitle = null
   }
   update(): void {
     // Nothing is scheduled onto a paused clock: it would all fire at once on resume.
@@ -1621,6 +1755,8 @@ export class GameAudio implements System {
       }
       this.lavaNear=this.terrain?lavaProximity(this.terrain,this.position):0
       this.waterfallNear=this.terrain?.waterfallProximity?.(this.position)??0
+      const hum=this.baseHumSample??=newBaseHumSample()
+      if(this.terrain?.spaceBaseHum)this.terrain.spaceBaseHum(this.position,hum);else hum.near=0
       const ascent = this.ascentAmbience ??= { active: false, exposure: 0, shore: 0 }
       sampleAlpineAscentAmbience(this.terrain, this.position, this.enabled ? submerged : 1, ascent)
     }
@@ -1657,6 +1793,7 @@ export class GameAudio implements System {
     worldExtras.ascent = ascent?.active ? ascent : undefined
     this.world!.update(this.lavaNear,this.enabled,worldExtras,now)
     this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission,this.worldSize())
+    if(this.baseHumSample)this.baseHum?.update(this.baseHumSample,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission)
     const m=this.motion
     const cav = this.cavernSample ?? (this.cavernSample = { enclosure: 0, scale: 0, hasCrystals: 0 })
     // A cave rings only with air in it: none in the Moon's lava tubes, less in thin air (#705 phase 4).
@@ -1666,7 +1803,7 @@ export class GameAudio implements System {
       cav.enclosure *= caveAir; cav.hasCrystals *= caveAir
     } else { cav.enclosure = 0; cav.scale = 0; cav.hasCrystals = 0 }
     const windAtten = cavernWindAttenuation(cav.enclosure)
-    const reverbWet = this.cavernAcoustics?.update(cav.enclosure, cav.scale, cav.hasCrystals, this.enabled && submerged <= 0, worldVolume.value, now) ?? 0
+    const reverbWet = this.cavernAcoustics?.update(cav.enclosure, cav.scale, cav.hasCrystals, this.enabled && submerged <= 0, worldVolume.value, now, cav) ?? 0
     // The reef is on the listener's side of the surface low-pass. Keep its crackle audible.
     const volume = underwaterAmbience.value * worldVolume.value
     let ventProx = 0
@@ -1716,6 +1853,7 @@ export class GameAudio implements System {
     heard.air=transmission
     heard.biome=biome
     this.score?.update(heard,now)
+    this.syncNowPlaying()
     let submergeDepth: number
     if (this.score) {
       submergeDepth = this.score.mood.depth

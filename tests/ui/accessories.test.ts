@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Input, emptyInput } from '../../src/core/Input'
-import { ACCESSORIES, FLIGHT, FLIP, LIFT, WINGS, ZORB, accessoriesOf, newAccessoryState } from '../../src/vehicles/accessories'
+import { ACCESSORIES, FLIGHT, FLIP, HORN, LIFT, WINGS, ZORB, accessoriesOf, newAccessoryState } from '../../src/vehicles/accessories'
 import { zorbSpeed } from '../../src/vehicles/zorb'
 
 /** A stand-in for Input: the accessories switch `state` exactly as the keys do. */
@@ -16,8 +16,8 @@ describe('vehicle accessories', () => {
     for (const kind of Object.keys(ACCESSORIES)) expect(accessoriesOf(kind)).toContain(ZORB)
     expect(accessoriesOf('hovercraft')).not.toContain(WINGS)
     expect(accessoriesOf('jet')).not.toContain(WINGS)
-    // A kind added later without an entry still gets Zorb, Flip upright and Lift me out.
-    expect(accessoriesOf('submarine')).toEqual([ZORB, FLIP, LIFT])
+    // A kind added later without an entry still gets Zorb, the horn, Flip upright and Lift me out.
+    expect(accessoriesOf('submarine')).toEqual([ZORB, HORN, FLIP, LIFT])
   })
   // Bug caught: a phone or desktop player on their roof in a metre of lava with no way to ask
   // for Flip upright, or a Flip row cluttering the column while it cannot act.

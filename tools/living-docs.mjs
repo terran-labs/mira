@@ -22,6 +22,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { limitsTable } from './build-size-check.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const read = path => readFileSync(join(ROOT, path), 'utf8')
@@ -98,9 +99,10 @@ export function axisTable(source) {
   ].join('\n')
 }
 
-export const PRESET_ROWS = ['terrain.clipmapSpacing', 'terrain.lodRadius', 'terrain.lodMaxStep', 'terrain.microDisplacementScale', 'terrain.cliffGeologyDetail', 'gfx.shadowQuality', 'gfx.vehicleShading', 'gfx.glassBlur', 'vehicle.detailNear', 'lava.particleBudget', 'thunder.chargeDetail', 'water.seabedLife', 'fauna.range', 'fauna.detail', 'water.mireNightGlow', 'bases.nightLights', 'water.rippleSize', 'sky.limbShafts', 'post.clouds', 'weather.cloudShadows', 'post.underwaterFocus', 'post.underwaterFocusScale', 'post.volumetricFog', 'post.volumetricFogSteps', 'post.volumetricFogScale', 'post.froxelSlices', 'light.landShadow', 'sky.atmoRaySteps', 'sky.ionoLayers', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
+export const PRESET_ROWS = ['terrain.clipmapSpacing', 'terrain.lodRadius', 'terrain.lodMaxStep', 'terrain.microDisplacementScale', 'terrain.cliffGeologyDetail', 'gfx.shadowQuality', 'gfx.vehicleShading', 'gfx.glassBlur', 'vehicle.detailNear', 'lava.particleBudget', 'thunder.chargeDetail', 'water.seabedLife', 'fauna.range', 'fauna.detail', 'water.mireNightGlow', 'bases.nightLights', 'water.rippleSize', 'water.riverStones', 'sky.limbShafts', 'post.clouds', 'weather.cloudShadows', 'post.underwaterFocus', 'post.underwaterFocusScale', 'post.volumetricFog', 'post.volumetricFogSteps', 'post.volumetricFogScale', 'post.froxelSlices', 'light.landShadow', 'sky.atmoRaySteps', 'sky.ionoLayers', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
 
 const GENERATORS = {
+  buildSize: () => limitsTable(),
   levels: () => levelsTable(read('src/core/quality.ts')),
   presets: () => presetsTable(read('src/core/quality.ts'), PRESET_ROWS),
   axis: () => axisTable(read('src/core/quality.ts')),

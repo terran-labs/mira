@@ -1,0 +1,14 @@
+#!/bin/bash
+# What channel 'chrome' starts on Nexus. Our jobs run without a window server, where the full browser
+# starts and draws but dies when a page closes (AppKit, seen in every multi page capture on 23 December
+# 2026). So a headless job gets Chromium's headless shell of the same build, which has the same GPU path
+# and no windows. A job that asks for a window gets the shell too, which is
+# how the film tool runs here. NEXUS_FULL_CHROME=1 starts the full browser instead.
+B="$HOME/Library/Caches/ms-playwright"
+FULL="$(ls -d "$B"/chromium-*/chrome-mac-arm64/*.app/Contents/MacOS/* | tail -1)"
+SHELL_EXE="$(ls "$B"/chromium_headless_shell-*/*/{chrome-headless-shell,headless_shell} 2>/dev/null | tail -1)"
+[ "${NEXUS_FULL_CHROME:-0}" != 1 ] || exec "$FULL" "$@"
+case " $* " in
+  *" --headless"*) exec "$SHELL_EXE" "$@" ;;
+  *) exec "$SHELL_EXE" --headless "$@" ;;
+esac

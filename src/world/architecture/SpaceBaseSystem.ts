@@ -53,6 +53,7 @@ import {
   type SpaceBaseLod,
 } from './meshBuilder'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
+import { baseHumAt, baseHumSite, type BaseHumSample, type BaseHumSite } from './baseHum'
 
 /** Base per-structure edge-distance LOD thresholds (m) and hysteresis half-bands (#552). */
 export const SPACE_BASE_LOD_THRESHOLDS = [
@@ -121,6 +122,8 @@ interface BaseEntry {
   readonly isArrival: boolean
   /** Built by a player in build mode (#542). Replaced on its own, without touching the world's bases. */
   readonly player: boolean
+  /** Where it hums (baseHum.ts), or null for a quiet one. */
+  readonly hum: BaseHumSite | null
   readonly root: THREE.Group
   readonly solidMeshes: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh]
   readonly glassMeshes: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null]
@@ -173,6 +176,8 @@ export class SpaceBaseSystem implements System {
   private preview: THREE.Group | null = null
   /** Hidden stand-ins for the shared materials this world's own bases do not draw. Made on first need. */
   private warm: { group: THREE.Group; solid: THREE.Mesh; glass: THREE.Mesh; mist: THREE.Mesh; butterflies: THREE.Mesh } | null = null
+  /** Where the bases hum, for the audio (baseHum.ts): taken from what stands. */
+  private humSites: BaseHumSite[] = []
   private readonly colPos = { x: 0, y: 0, z: 0 }
   private drawDistance = 1800
   private minLod: SpaceBaseLod = 0
@@ -278,6 +283,11 @@ export class SpaceBaseSystem implements System {
     return tris
   }
 
+  /** How near the listener is to a base and whether they are under a dome (#850). Allocates nothing. */
+  humAt(p: { x: number; y: number; z: number }, out: BaseHumSample): BaseHumSample {
+    return baseHumAt(this.humSites, this.sampler.data.size, p.x, p.y, p.z, out)
+  }
+
   private disposeEntry(entry: BaseEntry): void {
     const arriving = this.arriving.indexOf(entry.root)
     if (arriving >= 0) this.arriving.splice(arriving, 1)
@@ -303,7 +313,9 @@ export class SpaceBaseSystem implements System {
     entry.collider = null
   }
 
+  /** Call whenever what stands has changed. */
   private resetPlacementCache(): void {
+    this.humSites = this.entries.flatMap(e => e.hum ?? [])
     this.syncX = Infinity
     this.syncZ = Infinity
     this.moverSyncTick = 0
@@ -739,11 +751,14 @@ export class SpaceBaseSystem implements System {
     const shD = 1040 + (p.plan?.footprintRadius ?? p.footprintRadius) + 24
     const maxH = Math.max(24, refBuilt.bounds.max[1] + 4)
 
+    const hum = baseHumSite(p, plan)
     this.entries.push({
       placement: p,
       footing,
       isArrival,
       player,
+      // What a player builds hums once somebody could live in it: a ramp on its own has no machinery.
+      hum: !player || hum?.domes.length ? hum : null,
       root,
       solidMeshes: solidList as [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh],
       glassMeshes: glassList,
