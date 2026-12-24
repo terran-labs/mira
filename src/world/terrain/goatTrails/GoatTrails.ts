@@ -131,7 +131,8 @@ export class GoatTrails {
     const palette = PALETTES[data.settings.look] ?? PALETTES[2]
     // Trodden earth is the hillside's own soil laid bare, not a road's: the ground and rock colours,
     // darkened, with only a little of the road's warmth (the first frames read as painted rust).
-    const soil = new T.Color(palette.groundDark).lerp(new T.Color(palette.rockDark), 0.45).lerp(new T.Color(palette.roadDark), 0.25).multiplyScalar(0.78)
+    // Third frames: with more rock than road it went cold blue-grey and read as paving; earth is warm.
+    const soil = new T.Color(palette.groundDark).lerp(new T.Color(palette.rockDark), 0.25).lerp(new T.Color(palette.roadDark), 0.5).multiplyScalar(0.8)
     this.soilDark.value.copy(soil)
     this.soilLight.value.copy(soil).lerp(new T.Color(palette.rockLight), 0.22)
     this.scree.value.setHex(palette.rockLight)

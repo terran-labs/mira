@@ -15,12 +15,11 @@ import { defineParam } from '../../../../shared/params'
 import { nearestImage, wrapCoord } from '../../../../shared/wrap'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
-import { ROAD_FLAT_HALF } from '../roadConstants'
 import { LOOK_NAMES } from '../palettes'
 import type { HeightSampler } from '../sampler'
 import { ribbon, warmMesh } from './GoatTrails'
-import { trailLedges } from './lines'
 import { SLOT_CHUNK, slotsInChunk, type SlotWorld } from './slotLayout'
+import { slotWorldOf } from './slotWorld'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
 
@@ -101,24 +100,7 @@ export class JointSlots {
   }
 
   private slotWorld(): SlotWorld {
-    const data = this.sampler.data
-    const ledges = trailLedges(data), size = data.size, half = size / 2
-    const roadAt = (x: number, z: number) => {
-      const i = Math.round((wrapCoord(x, size) + half) / data.cell), j = Math.round((wrapCoord(z, size) + half) / data.cell)
-      return data.roadDist[Math.min(data.resolution - 1, j) * data.resolution + Math.min(data.resolution - 1, i)]
-    }
-    return {
-      seed: data.seed,
-      ground: (x, z) => this.sampler.heightAt(x, z),
-      shelfFloor: ledges.length ? (x, z) => {
-        for (const { path, approachStart } of ledges) for (let k = 0; k < approachStart; k++) {
-          const dx = x - path[4 * k], dz = z - path[4 * k + 1], r = path[4 * k + 3]
-          if (dx * dx + dz * dz < r * r) return true
-        }
-        return false
-      } : undefined,
-      blocked: (x, z) => roadAt(x, z) < ROAD_FLAT_HALF + 2 || this.sampler.heightAt(x, z) < 1.5,
-    }
+    return slotWorldOf(this.sampler.data, (x, z) => this.sampler.heightAt(x, z))
   }
 
   update(camera: T.Camera): void {

@@ -93,7 +93,7 @@ export function goatTrailLines(bands: GoatBands | undefined, ledges: readonly Go
   options: TrailOptions): TrailLine[] {
   const lines: TrailLine[] = []
   if (!bands) return lines
-  const leaders: Float32Array[] = [], followers: Float32Array[] = []
+  const leaders: Float32Array[] = []
   for (const group of bands.plan.groups) {
     group.members.forEach((member, m) => {
       const wear = MEMBER_WEAR[m] ?? 0.4
@@ -102,11 +102,11 @@ export function goatTrailLines(bands: GoatBands | undefined, ledges: readonly Go
         if (!treadsTrail(leg)) continue
         const pts = resample(p.x, p.z, p.n, p.length)
         lines.push({ pts, wear, half: options.half * (m === 0 ? 1 : BRAID_WIDTH) })
-        if (m === 0) leaders.push(pts); else followers.push(pts)
+        if (m === 0) leaders.push(pts)
       }
     })
   }
-  pinchToLeaders(followers, leaders, size)
+  pinchThreads(lines.map(l => l.pts as Float32Array), size)
   // Spurs: from the edge of a shelf's approach across to the nearest stretch of a band's line.
   for (const ledge of ledges) {
     const path = ledge.path, start = ledge.approachStart
@@ -147,20 +147,23 @@ export function goatTrailLines(bands: GoatBands | undefined, ledges: readonly Go
   return lines
 }
 
-/** A follower's thread pinches onto the nanny's and braids out again over about this length, metres. */
+/** A thread pinches onto the one beside it and braids out again over about this length, metres. */
 const PINCH_WAVE = 30
-/** Followers further than this from any leader point keep their own line. */
-const PINCH_REACH = 5
+/** Threads further apart than this keep their own lines. */
+export const PINCH_REACH = 5
 
 /**
- * Followers' threads converge onto the nanny's at pinches and braid apart on open ground, so the
- * gap between two threads changes along the way and never holds a wheel track's steady spacing
- * (coordinator review of the second frames, 23 December 2026: two threads 2.5 m apart read as an axle).
- * Each point is pulled toward the nearest leader point by a share that rises and falls along the thread.
+ * Threads that run side by side converge at pinches and braid apart on open ground, so the gap
+ * between two threads changes along the way and never holds a wheel track's steady spacing
+ * (coordinator review of the second frames, 23 December 2026: two threads 2.5 m apart read as an
+ * axle; the third frames showed the nanny's own way out and back doing the same). Each thread's
+ * points are pulled toward the nearest point of any thread before it (leaders come first), by a
+ * share that rises and falls along the thread.
  */
-function pinchToLeaders(followers: readonly Float32Array[], leaders: readonly Float32Array[], size: number): void {
-  if (!leaders.length) return
-  followers.forEach((p, f) => {
+function pinchThreads(threads: readonly Float32Array[], size: number): void {
+  threads.forEach((p, f) => {
+    if (f === 0) return
+    const leaders = threads.slice(0, f)
     let along = 0
     const phase = f * 2.39
     for (let i = 0; i < p.length / 2; i++) {

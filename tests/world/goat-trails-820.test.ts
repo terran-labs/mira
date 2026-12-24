@@ -10,7 +10,7 @@ import { goatLedgesOf, planGoats } from '../../src/world/creatures/worldFauna/go
 import { applyPlanet } from '../../src/world/planets'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { TrailMap, goatTrailLines, treadsTrail } from '../../src/world/terrain/goatTrails/lines'
+import { PINCH_REACH, TrailMap, goatTrailLines, treadsTrail } from '../../src/world/terrain/goatTrails/lines'
 import { goatTrailWidth } from '../../src/world/terrain/goatTrails/GoatTrails'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -38,13 +38,19 @@ describe('goat trails', () => {
       const lines = goatTrailLines(bands, goatLedgesOf(data), ground, data.size, { half: goatTrailWidth.def.default, trees: data.trees })
       const map = new TrailMap(lines, data.size)
       expect(map.empty).toBe(false)
-      // Every leader's step is on a fully worn tread.
-      let steps = 0, worn = 0
+      // Every leader's step is beside a trail: on it, or within the reach where side-by-side threads
+      // pinch together (a thread may be drawn onto its neighbour by up to that much).
+      let steps = 0, near = 0
+      const pts = lines.flatMap(l => Array.from(l.pts))
       for (const group of bands.plan.groups) for (const leg of group.members[0].legs) {
         if (!treadsTrail(leg)) continue
-        for (let i = 0; i < leg.path.n; i += 4) { steps++; if (map.wearAt(leg.path.x[i], leg.path.z[i]) > 0.7) worn++ }
+        for (let i = 0; i < leg.path.n; i += 4) {
+          steps++
+          const x = leg.path.x[i], z = leg.path.z[i]
+          for (let k = 0; k < pts.length; k += 2) if (Math.hypot(wrapDelta(x, pts[k], data.size), wrapDelta(z, pts[k + 1], data.size)) < PINCH_REACH) { near++; break }
+        }
       }
-      expect(worn / steps).toBeGreaterThan(0.97)
+      expect(near / steps).toBeGreaterThan(0.97)
       // Far from every band's home there is no trail.
       const homes = bands.homes
       let checked = 0
