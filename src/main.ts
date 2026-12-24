@@ -38,7 +38,9 @@ import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { buildModeEnabled } from '../shared/previewParams'
 import { BuildMode } from './build/BuildMode'
 import { landInPlay } from './build/landStore'
+import { pathsInPlay } from './build/pathStore'
 import { setSculptSource } from './world/terrain/sculpt'
+import { setPathsSource } from './world/terrain/playerPaths'
 import { worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
 import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
@@ -333,6 +335,7 @@ async function main(): Promise<void> {
 
     // Ground the player shaped by hand in this world is part of its generation (#542).
     setSculptSource(() => landInPlay(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
+    setPathsSource(() => pathsInPlay(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
     terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)

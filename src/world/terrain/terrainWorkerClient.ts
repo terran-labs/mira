@@ -5,6 +5,7 @@
  * the dive into it would hold in the air for nothing.
  */
 import type { SculptStamp } from './sculpt'
+import { hasPaths, pathTuning, type PlayerPaths } from './playerPaths'
 import type { TerrainData } from './generate'
 import type { TerrainSettings } from './settings'
 import type { RtinBuild } from './rtin/rtinMesh'
@@ -46,7 +47,7 @@ export const WORKER_TIMEOUT_MS = 6000
  * never answered (do not use it again). Never rejects.
  */
 export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: number, settings: TerrainSettings, timeoutMs = WORKER_TIMEOUT_MS,
-  rtinLevels?: readonly number[], sculpt?: readonly SculptStamp[]): Promise<TerrainResult | { failed: string } | { broken: string }> {
+  rtinLevels?: readonly number[], sculpt?: readonly SculptStamp[], paths?: PlayerPaths): Promise<TerrainResult | { failed: string } | { broken: string }> {
   const waitMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : WORKER_TIMEOUT_MS
   return new Promise(resolve => {
     let settled = false
@@ -73,6 +74,6 @@ export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: num
     const onError = (event: Event) => finish({ broken: (event as ErrorEvent).message || event.type })
     worker.addEventListener('message', onMessage); worker.addEventListener('error', onError); worker.addEventListener('messageerror', onError)
     timer = setTimeout(() => finish({ broken: `no answer in ${waitMs} ms` }), waitMs)
-    try { worker.postMessage({ key, seed: seed | 0, settings, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}), ...(sculpt?.length ? { sculpt: [...sculpt] } : {}) }) } catch (error) { finish({ broken: String(error) }) }
+    try { worker.postMessage({ key, seed: seed | 0, settings, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}), ...(sculpt?.length ? { sculpt: [...sculpt] } : {}), ...(hasPaths(paths) ? { paths, pathTuning: pathTuning() } : {}) }) } catch (error) { finish({ broken: String(error) }) }
   })
 }

@@ -1,0 +1,201 @@
+/**
+ * Roads and rivers a player lays in build mode (#542). What must stay true:
+ *  - a world with no paths, or an empty set of them, is exactly the world the seed makes;
+ *  - junk in storage never reaches the ground, and what is kept is bounded;
+ *  - a river never runs uphill, ends at the sea or in a pond in the hollow it cannot leave, and
+ *    leaves no bank steeper than a vehicle can climb;
+ *  - a dry planet pours nothing;
+ *  - a road is graded to what was drawn and joins the world's roads;
+ *  - the same paths make the same world every time (so a room can carry them later);
+ *  - nothing is laid while anyone else is in the room.
+ */
+import { describe, expect, it } from 'vitest'
+import { generateTerrain, terrainChecksum, type TerrainData } from '../../src/world/terrain/generate'
+import { sealSeam } from '../../src/world/terrain/sampler'
+import { defaultTerrainSettings } from '../../src/world/terrain/settings'
+import {
+  MAX_RIVERS, MAX_ROAD_POINTS, MAX_ROADS, NO_PATHS, applyPlayerRivers, parsePaths, pathsKey, riverBankSlope, type PlayerPaths,
+} from '../../src/world/terrain/playerPaths'
+
+function synthetic(height: (x: number, z: number) => number, settings: Record<string, number> = {}, n = 257, cell = 4): TerrainData {
+  const size = (n - 1) * cell, half = size / 2
+  const heights = new Float32Array(n * n)
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) heights[j * n + i] = height(-half + i * cell, -half + j * cell)
+  // Periodic, as a generated tile is.
+  for (let i = 0; i < n; i++) { heights[i * n + n - 1] = heights[i * n]; heights[(n - 1) * n + i] = heights[i] }
+  return {
+    resolution: n, cell, size, heights, seed: 3,
+    settings: { dry: 0, kind: 1, landlocked: 0, alpineRevision: 0, ...settings },
+    roadDist: new Float32Array(n * n).fill(999), roads: [],
+    lava: { lake: null, rivers: [], pools: [] },
+  } as unknown as TerrainData
+}
+
+const periodic = (d: TerrainData): boolean => {
+  const n = d.resolution
+  for (let i = 0; i < n; i++) if (d.heights[i * n + n - 1] !== d.heights[i * n] || d.heights[(n - 1) * n + i] !== d.heights[i]) return false
+  return true
+}
+
+/** Steepest rise between neighbouring samples that the river changed, per metre. */
+function steepestCarved(before: Float32Array, d: TerrainData): number {
+  const n = d.resolution, h = d.heights
+  let worst = 0
+  for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
+    const k = j * n + i
+    for (const o of [k + 1, k + n]) {
+      if (h[k] === before[k] && h[o] === before[o]) continue
+      worst = Math.max(worst, Math.abs(h[o] - h[k]) / d.cell)
+    }
+  }
+  return worst
+}
+
+describe('player paths leave a plain world alone', () => {
+  it('generates exactly the seed\'s world with no paths or an empty set', () => {
+    const settings = defaultTerrainSettings()
+    const plain = generateTerrain(7, settings)
+    for (const paths of [undefined, NO_PATHS, { v: 1 as const, r: [], s: [] }]) {
+      const again = generateTerrain(7, settings, { paths })
+      expect(terrainChecksum(again)).toBe(terrainChecksum(plain))
+      expect(Array.from(again.roadDist)).toEqual(Array.from(plain.roadDist))
+      expect(JSON.stringify(again.roads)).toBe(JSON.stringify(plain.roads))
+      expect(JSON.stringify(again.lava)).toBe(JSON.stringify(plain.lava))
+    }
+    expect(pathsKey(NO_PATHS)).toBe('')
+  })
+})
+
+describe('stored paths', () => {
+  it('drops malformed entries and caps counts and sizes', () => {
+    expect(parsePaths('x')).toBe(NO_PATHS)
+    expect(parsePaths({ v: 2, r: [[0, 0, 50, 50]], s: [] })).toBe(NO_PATHS)
+    const kept = parsePaths({
+      v: 1,
+      r: [[0, 0, 1, 1, 60, 0, Number.NaN, 4, 120, 0], 'road', [5, 5], [0, 0, 1e9, 0]],
+      s: [[10, 20], [Number.POSITIVE_INFINITY, 0], 'x', [1, 2, 3]],
+    })
+    expect(kept.r.length).toBe(2)
+    expect(kept.r[0]).toEqual([0, 0, 60, 0, 120, 0])
+    expect(Math.max(...kept.r[1].map(Math.abs))).toBeLessThanOrEqual(8192)
+    expect(kept.s).toEqual([[10, 20], [1, 2]])
+    const huge = parsePaths({
+      v: 1,
+      r: Array.from({ length: 40 }, () => Array.from({ length: 400 }, (_, i) => i * 5)),
+      s: Array.from({ length: 40 }, (_, i) => [i, i]),
+    })
+    expect(huge.r.length).toBe(MAX_ROADS)
+    for (const line of huge.r) expect(line.length).toBeLessThanOrEqual(MAX_ROAD_POINTS * 2)
+    expect(huge.s.length).toBe(MAX_RIVERS)
+    expect(parsePaths(JSON.parse(JSON.stringify(huge)))).toEqual(huge)
+  })
+})
+
+describe('a river finds its own course', () => {
+  it('runs downhill to the sea, never rises, and leaves banks a vehicle can climb', () => {
+    // Ground falling east into the sea, with a gentle trough to follow.
+    const d = synthetic((x, z) => 12 - x * 0.04 + Math.abs(z) * 0.01)
+    const before = d.heights.slice()
+    expect(applyPlayerRivers(d, { v: 1, r: [], s: [[-300, 40]] })).toBe(1)
+    const river = d.lava.rivers[0]
+    for (let i = 1; i < river.points.length; i++) expect(river.points[i].y).toBeLessThanOrEqual(river.points[i - 1].y)
+    expect(river.seaMouth).toBe(true)
+    expect(river.points[river.points.length - 1].x).toBeGreaterThan(river.points[0].x)
+    expect(d.heights.every(Number.isFinite)).toBe(true)
+    expect(periodic(d)).toBe(true)
+    // The ground under the water is below it: the river has a bed.
+    const mid = river.points[Math.floor(river.points.length / 2)]
+    const n = d.resolution, half = d.size / 2
+    const k = Math.round((mid.z + half) / d.cell) * n + Math.round((mid.x + half) / d.cell)
+    expect(d.heights[k]).toBeLessThan(mid.y)
+    // Nothing steeper than the bank grade, plus the fall of the ground it was cut into.
+    expect(steepestCarved(before, d)).toBeLessThanOrEqual(riverBankSlope.def.default + 0.1)
+  })
+
+  it('pools in a hollow it cannot leave, below the hollow\'s rim', () => {
+    const d = synthetic((x, z) => 10 + Math.hypot(x, z) * 0.06, { landlocked: 1 })
+    applyPlayerRivers(d, { v: 1, r: [], s: [[200, 0]] })
+    expect(d.lava.rivers.length).toBe(1)
+    expect(d.lava.pools.length).toBe(1)
+    const pool = d.lava.pools[0]
+    const river = d.lava.rivers[0]
+    expect(Math.hypot(pool.x, pool.z)).toBeLessThan(40)
+    expect(river.points[river.points.length - 1].y).toBe(pool.surface)
+    let rim = Infinity
+    for (let k = 0; k < 64; k++) {
+      const a = (k / 64) * Math.PI * 2
+      rim = Math.min(rim, 10 + Math.hypot(pool.x + Math.cos(a) * pool.radius, pool.z + Math.sin(a) * pool.radius) * 0.06)
+    }
+    expect(pool.surface).toBeLessThan(rim)
+    for (let i = 1; i < river.points.length; i++) expect(river.points[i].y).toBeLessThanOrEqual(river.points[i - 1].y)
+  })
+
+  it('pours nothing on a dry planet', () => {
+    const d = synthetic((x) => 30 - x * 0.04, { dry: 1 })
+    const before = d.heights.slice()
+    expect(applyPlayerRivers(d, { v: 1, r: [], s: [[-300, 0]] })).toBe(0)
+    expect(d.lava.rivers).toEqual([])
+    expect(Array.from(d.heights)).toEqual(Array.from(before))
+  })
+})
+
+describe('paths in a generated world', () => {
+  const settings = defaultTerrainSettings()
+  const plain = generateTerrain(7, settings)
+  // A source on land well above the sea, and a road from one world road point out across the land.
+  const land = (() => {
+    const n = plain.resolution, half = plain.size / 2
+    let best = { x: 0, z: 0, h: -Infinity }
+    for (let j = n >> 3; j < n - (n >> 3); j += 8) for (let i = n >> 3; i < n - (n >> 3); i += 8) {
+      const h = plain.heights[j * n + i]
+      if (h > 20 && h < 60 && plain.roadDist[j * n + i] > 60 && h > best.h) best = { x: -half + i * plain.cell, z: -half + j * plain.cell, h }
+    }
+    return best
+  })()
+  const start = plain.roads[0]?.points[Math.floor((plain.roads[0]?.points.length ?? 0) / 2)]
+  const paths: PlayerPaths = parsePaths({
+    v: 1,
+    r: start ? [[start.x, start.z, start.x + 60, start.z + 30, start.x + 140, start.z + 40]] : [],
+    s: Number.isFinite(land.h) ? [[land.x, land.z]] : [],
+  })
+
+  it('lays both, stays finite and wraps, and makes the same world every time', () => {
+    expect(paths.r.length + paths.s.length).toBeGreaterThan(0)
+    const a = generateTerrain(7, settings, { paths })
+    const b = generateTerrain(7, settings, { paths })
+    expect(terrainChecksum(a)).toBe(terrainChecksum(b))
+    expect(terrainChecksum(a)).not.toBe(terrainChecksum(plain))
+    sealSeam(a)
+    expect(a.heights.every(Number.isFinite)).toBe(true)
+    for (const pool of a.lava.pools) expect(Number.isFinite(pool.surface)).toBe(true)
+    if (paths.s.length) {
+      expect(a.lava.rivers.length).toBeGreaterThan(plain.lava.rivers.length)
+      const river = a.lava.rivers[a.lava.rivers.length - 1]
+      for (let i = 1; i < river.points.length; i++) expect(river.points[i].y).toBeLessThanOrEqual(river.points[i - 1].y)
+    }
+    expect(pathsKey(paths)).not.toBe('')
+  })
+
+  it('grades a drawn road to its own line, so the ground a wheel meets is the road drawn', () => {
+    if (!paths.r.length) return
+    const a = generateTerrain(7, settings, { paths: { v: 1, r: paths.r, s: [] } })
+    expect(a.roads.length).toBe(plain.roads.length + 1)
+    const road = a.roads[a.roads.length - 1]
+    const n = a.resolution, half = a.size / 2
+    for (const p of road.points) {
+      const k = Math.round((p.z + half) / a.cell) * n + Math.round((p.x + half) / a.cell)
+      expect(a.roadDist[k]).toBeLessThan(a.cell)
+      expect(Math.abs(a.heights[k] - p.y)).toBeLessThan(1.5)
+    }
+  })
+})
+
+describe('paths are for solo worlds until rooms carry them', () => {
+  it('gives the terrain no paths while anyone else is in the room', async () => {
+    const { pathsInPlay, savePaths } = await import('../../src/build/pathStore')
+    savePaths('test:1:1', { v: 1, r: [[0, 0, 50, 0]], s: [[10, 10]] })
+    expect(pathsInPlay('test:1:1', 0).s.length).toBe(1)
+    expect(pathsInPlay('test:1:1', 1)).toBe(NO_PATHS)
+    expect(pathsInPlay('test:1:1', 4)).toBe(NO_PATHS)
+  })
+})

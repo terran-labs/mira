@@ -26,6 +26,8 @@ import { ARCH_PALETTES } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, SCULPT, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
 import { landFor, saveLand } from './landStore'
+import { PATH_BRUSHES, PathEditor, pathHint, type PathBrushKind } from './pathBrushes'
+import type { PlayerPaths } from '../world/terrain/playerPaths'
 import './build-mode.css'
 import {
   EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, clampScale, parseSave, pieceCenter, pieceKind, pieceRadius, pieceTops,
@@ -68,18 +70,20 @@ const FINISHES: readonly { id: FinishId | undefined; name: string; swatch: strin
   ...(Object.keys(ARCH_PALETTES) as FinishId[]).map(id => ({ id, name: ARCH_PALETTES[id].label, swatch: ARCH_PALETTES[id].glass })),
 ]
 
-interface Brush { readonly kind: SculptKind; readonly name: string; readonly blurb: string; readonly icon: string }
+interface Brush { readonly kind: SculptKind; readonly name: string; readonly blurb: string; readonly icon: string; readonly path?: PathBrushKind }
 const BRUSHES: readonly Brush[] = [
   { kind: SCULPT.raise, name: 'Raise hills', blurb: 'Lift the ground under the brush. Drag to build a ridge.', icon: 'M2 19l6-9 4 5 3-4 7 8z' },
   { kind: SCULPT.carve, name: 'Carve valleys', blurb: 'Dig the ground away. Below sea level the water comes in.', icon: 'M2 6h4l4 10 3-5 3 5 2-10h4M2 20h20' },
   { kind: SCULPT.level, name: 'Level ground', blurb: 'Flatten to the height where the stroke began. Good under a base.', icon: 'M3 14h18M3 14l3-5M21 14l-3-5M6 9h12M7 18h10' },
   { kind: SCULPT.smooth, name: 'Smooth', blurb: 'Soften sharp edges and steps.', icon: 'M2 16c4 0 4-7 8-7s4 7 8 7 4-3 4-3' },
   { kind: SCULPT.pond, name: 'Pour a pond', blurb: 'Fill the hollow under the brush. The surface finds its own level and never climbs a bank.', icon: 'M12 3c3 4 5 6.5 5 9a5 5 0 0 1-10 0c0-2.5 2-5 5-9zM3 20c2 0 2-1.5 4.5-1.5S10 20 12 20s2-1.5 4.5-1.5S19 20 21 20' },
+  // Roads and rivers (pathBrushes.ts): `kind` is unused for them.
+  ...PATH_BRUSHES.map(b => ({ ...b, kind: SCULPT.smooth })),
 ]
 const LAND = 'Land'
 type DockGroup = PieceGroup | typeof LAND
 
-interface State { readonly save: BuildSave; readonly land: readonly SculptStamp[] }
+interface State { readonly save: BuildSave; readonly land: readonly SculptStamp[]; readonly paths: PlayerPaths }
 
 interface Hit {
   x: number; y: number; z: number
@@ -102,6 +106,7 @@ const icon = (path: string): string =>
 export class BuildMode {
   private save: BuildSave = EMPTY_SAVE
   private land: readonly SculptStamp[] = []
+  private readonly paths = new PathEditor()
   private undone: State[] = []
   private history: State[] = []
   private brush: Brush = BRUSHES[0]
@@ -197,6 +202,7 @@ export class BuildMode {
       try { raw = JSON.parse(localStorage.getItem(STORE + key) ?? 'null') } catch { raw = null }
       this.save = parseSave(raw)
       this.land = landFor(key)
+      this.paths.load(key)
     }
     this.apply(false)
   }
@@ -219,7 +225,7 @@ export class BuildMode {
   }
 
   private remember(): void {
-    this.history.push({ save: this.save, land: this.land })
+    this.history.push({ save: this.save, land: this.land, paths: this.paths.paths })
     if (this.history.length > HISTORY) this.history.shift()
     this.undone = []
   }
@@ -227,20 +233,22 @@ export class BuildMode {
   private restore(state: State): void {
     this.save = state.save
     if (state.land !== this.land) this.setLand(state.land, 0)
+    this.paths.close()
+    if (this.paths.set(state.paths)) this.reshapeSoon(0)
     this.apply()
   }
 
   undo(): void {
     const previous = this.history.pop()
     if (!previous) return
-    this.undone.push({ save: this.save, land: this.land })
+    this.undone.push({ save: this.save, land: this.land, paths: this.paths.paths })
     this.restore(previous)
   }
 
   redo(): void {
     const next = this.undone.pop()
     if (!next) return
-    this.history.push({ save: this.save, land: this.land })
+    this.history.push({ save: this.save, land: this.land, paths: this.paths.paths })
     this.restore(next)
   }
 
@@ -248,15 +256,27 @@ export class BuildMode {
   private setLand(stamps: readonly SculptStamp[], delay = 350): void {
     this.land = stamps
     saveLand(this.key, stamps)
+    this.reshapeSoon(delay)
+  }
+
+  private reshapeSoon(delay = 350): void {
     clearTimeout(this.reshapeTimer)
     this.reshapeTimer = setTimeout(() => this.host.reshape?.(), delay)
   }
 
+  /** A press that changed nothing (the first point of a road) leaves no step to undo. */
+  private dropEmptyStep(): void {
+    const top = this.history[this.history.length - 1]
+    if (top && top.save === this.save && top.land === this.land && top.paths === this.paths.paths) this.history.pop()
+  }
+
   clearAll(): void {
-    if (!this.save.pieces.length && !this.land.length) return
+    if (!this.save.pieces.length && !this.land.length && !this.paths.any) return
     this.remember()
     this.save = { v: 1, n: this.save.n, pieces: [] }
     if (this.land.length) this.setLand([], 0)
+    this.paths.close()
+    if (this.paths.set({ v: 1, r: [], s: [] })) this.reshapeSoon(0)
     this.apply()
   }
 
@@ -439,7 +459,7 @@ export class BuildMode {
       this.stroke = null
       this.spanStart = null
       this.apply(false)
-      if (this.land.length) this.host.reshape?.()
+      if (this.land.length || this.paths.any) this.host.reshape?.()
     }
     if (!this.active) return
     if (!playing) { this.close(); return }
@@ -510,7 +530,7 @@ export class BuildMode {
     if (!this.active || !this.solo) return
     if (this.tool === 'land') {
       const ground = this.pick(true)
-      if (ground) { this.beginStroke(ground); this.stroke = null }
+      if (ground) { this.beginStroke(ground); this.stroke = null; this.dropEmptyStep() }
       return
     }
     const hit = this.pick()
@@ -539,7 +559,7 @@ export class BuildMode {
       return
     }
     // The brush is drawn as a thin lit ring, built from the same parts as a deck.
-    const r = this.brushRadius
+    const r = this.brush.path ? 6 : this.brushRadius
     const shape = `brush|${r}`
     if (shape !== this.shownShape) {
       this.shownShape = shape
@@ -555,6 +575,12 @@ export class BuildMode {
 
   private beginStroke(hit: Hit): void {
     this.remember()
+    if (this.brush.path) {
+      if (this.paths.press(this.brush.path, hit.x, hit.z)) this.reshapeSoon()
+      this.stroke = { x: hit.x, z: hit.z, level: 0 }
+      this.renderState()
+      return
+    }
     this.stroke = { x: Infinity, z: Infinity, level: this.host.heightAt(hit.x, hit.z) }
     this.paint(hit)
   }
@@ -562,6 +588,10 @@ export class BuildMode {
   /** Lay a stamp where the brush is, once it has moved far enough from the last one. */
   private paint(hit: Hit): void {
     const stroke = this.stroke
+    if (stroke && this.brush.path) {
+      if (this.paths.drag(this.brush.path, hit.x, hit.z)) { this.reshapeSoon(); this.renderState() }
+      return
+    }
     if (!stroke || this.land.length >= MAX_STAMPS) return
     if (Math.hypot(hit.x - stroke.x, hit.z - stroke.z) < this.brushRadius * 0.45) return
     stroke.x = hit.x
@@ -576,6 +606,7 @@ export class BuildMode {
 
   private chooseBrush(brush: Brush): void {
     this.brush = brush
+    this.paths.close()
     this.tool = 'land'
     this.spanStart = null
     this.shownShape = ''
@@ -671,6 +702,7 @@ export class BuildMode {
       }
       return
     }
+    if (this.stroke && this.brush.path) this.dropEmptyStep()
     this.stroke = null
     if (this.looking) { this.looking = false; e.stopImmediatePropagation() }
   }
@@ -799,7 +831,7 @@ export class BuildMode {
     if (!t.erase) return
     const placing = this.tool === 'place'
     const shaping = this.tool === 'land'
-    const sized = shaping || (placing && !this.kind.fixedSize && !this.kind.form)
+    const sized = (shaping && !this.brush.path) || (placing && !this.kind.fixedSize && !this.kind.form)
     const lifted = shaping ? this.brush.kind === SCULPT.raise || this.brush.kind === SCULPT.carve : placing && this.kind.form !== 'span'
     t.erase.classList.toggle('is-on', this.tool === 'erase')
     t.grid.classList.toggle('is-on', this.grid)
@@ -813,7 +845,7 @@ export class BuildMode {
     t.shuffle.hidden = !placing || this.kind.form !== 'base'
     t.undo.disabled = !this.history.length
     t.redo.disabled = !this.undone.length
-    t.clear.disabled = !this.save.pieces.length && !this.land.length
+    t.clear.disabled = !this.save.pieces.length && !this.land.length && !this.paths.any
     for (const b of this.finishRow.children) b.classList.toggle('is-on', ((b as HTMLElement).dataset.finish || undefined) === this.finish)
     for (const card of this.shelf.children) {
       const name = card.querySelector('.mb-name')?.textContent
@@ -831,6 +863,11 @@ export class BuildMode {
     let can = false
     if (!this.solo) {
       text = 'Building is for solo worlds for now. Your base comes back when you have this world to yourself.'
+    } else if (this.tool === 'land' && this.brush.path) {
+      action = 'Shape'
+      const hint = pathHint(this.brush.path, this.paths.paths, this.paths.drawing, touch)
+      text = hint.text
+      can = !!hit && hint.can
     } else if (this.tool === 'land') {
       action = 'Shape'
       can = !!hit && this.land.length < MAX_STAMPS

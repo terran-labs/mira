@@ -1,0 +1,400 @@
+/**
+ * Roads and rivers a player lays in build mode (#542). The owner, 23 December 2026: build mode
+ * should give players "paint brushes" to "have water flow around the terrain according to gravity"
+ * and "set up paths for roads and rivers".
+ *
+ * The data is plain bounded JSON, kept per world beside the hand-shaped ground (build/pathStore.ts)
+ * and cheap to send through a room later:
+ *   { v: 1, r: [[x0, z0, x1, z1, ...], ...], s: [[x, z], ...] }
+ * `r` are roads, each a flat list of point pairs in world metres; `s` are river sources. A river
+ * stores only where it starts: its course is found from the ground at every generation, by
+ * gravity, so a river cannot be drawn uphill and the payload stays small. parsePaths drops anything
+ * malformed and caps counts and sizes.
+ *
+ * The passes here run only when a world has paths. A world without them generates exactly as before.
+ * Rivers join the world's own river list (data.lava.rivers) and end in its own pools, so the river
+ * and lava renderers, the liquid lookup, flow, wakes and maps draw and float them with no second
+ * system. Roads join data.roads and are graded by the same flattenRoads the world's roads use.
+ */
+import { defineParam } from '../../../shared/params'
+import { ROAD_DIST_CAP, type TerrainData, type TerrainPass } from './generate'
+import { carveLake } from './inlandLakes'
+import { findDrops, lavaSurfaceAt, type LavaPool, type LavaRiver, type LavaRiverPoint } from './lava'
+import { visitNearPolyline, withinPolyline } from './raster'
+import { flattenRoads, type Road } from './roads'
+import { FORD_DEPTH, MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
+import { isLandlocked } from './settings'
+
+export interface PlayerPaths {
+  readonly v: 1
+  /** Roads: flat [x0, z0, x1, z1, ...] in world metres. */
+  readonly r: readonly (readonly number[])[]
+  /** River sources: [x, z] in world metres. */
+  readonly s: readonly (readonly [number, number])[]
+}
+
+export const NO_PATHS: PlayerPaths = { v: 1, r: [], s: [] }
+export const MAX_ROADS = 16
+export const MAX_ROAD_POINTS = 64
+export const MAX_RIVERS = 12
+/** Road points closer than this to the one before are dropped, m. */
+export const MIN_ROAD_STEP = 4
+const COORD_LIMIT = 8192
+
+const P = { group: 'Terrain', scope: 'client' } as const
+export const riverHalfWidth = defineParam<number>({ ...P, id: 'build.riverHalfWidth', label: 'Brushed river: half width at the waterline (m)', default: 6, min: 2, max: 10, step: 0.5 })
+export const riverDepth = defineParam<number>({ ...P, id: 'build.riverDepth', label: 'Brushed river: depth of its bed under the water (m)', default: 1.1, min: 0.4, max: 3, step: 0.1 })
+export const riverBankSlope = defineParam<number>({ ...P, id: 'build.riverBankSlope', label: 'Brushed river: steepest bank, rise per metre (a vehicle drives out below about 0.45)', default: 0.32, min: 0.1, max: 0.6, step: 0.02 })
+export const riverPondRadius = defineParam<number>({ ...P, id: 'build.riverPondRadius', label: 'Brushed river: pond where it pools in a hollow (m)', default: 18, min: 10, max: 40, step: 1 })
+export const riverMaxLength = defineParam<number>({ ...P, id: 'build.riverMaxLength', label: 'Brushed river: longest course (m)', default: 2400, min: 200, max: 6000, step: 100 })
+
+/** The tuning a generation uses, taken on the main thread and sent to the terrain worker with the paths. */
+export interface PathTuning { half: number; depth: number; bank: number; pond: number; length: number }
+export function pathTuning(): PathTuning {
+  return { half: riverHalfWidth.value, depth: riverDepth.value, bank: riverBankSlope.value, pond: riverPondRadius.value, length: riverMaxLength.value }
+}
+const DEFAULT_TUNING = (): PathTuning => ({ half: riverHalfWidth.def.default, depth: riverDepth.def.default, bank: riverBankSlope.def.default, pond: riverPondRadius.def.default, length: riverMaxLength.def.default })
+
+const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const round = (v: number): number => Math.round(Math.max(-COORD_LIMIT, Math.min(COORD_LIMIT, v)) * 10) / 10
+
+/** Read paths from untrusted JSON, dropping anything malformed. */
+export function parsePaths(raw: unknown): PlayerPaths {
+  if (!raw || typeof raw !== 'object') return NO_PATHS
+  const { v, r, s } = raw as Record<string, unknown>
+  if (v !== 1) return NO_PATHS
+  const roads: number[][] = []
+  if (Array.isArray(r)) {
+    for (const line of r) {
+      if (roads.length >= MAX_ROADS) break
+      if (!Array.isArray(line)) continue
+      const out: number[] = []
+      for (let i = 0; i + 1 < line.length && out.length < MAX_ROAD_POINTS * 2; i += 2) {
+        const x = line[i], z = line[i + 1]
+        if (!num(x) || !num(z)) continue
+        const px = round(x), pz = round(z)
+        const n = out.length
+        if (n && Math.hypot(px - out[n - 2], pz - out[n - 1]) < MIN_ROAD_STEP) continue
+        out.push(px, pz)
+      }
+      if (out.length >= 4) roads.push(out)
+    }
+  }
+  const sources: [number, number][] = []
+  if (Array.isArray(s)) {
+    for (const p of s) {
+      if (sources.length >= MAX_RIVERS) break
+      if (!Array.isArray(p) || !num(p[0]) || !num(p[1])) continue
+      sources.push([round(p[0]), round(p[1])])
+    }
+  }
+  return roads.length || sources.length ? { v: 1, r: roads, s: sources } : NO_PATHS
+}
+
+export function hasPaths(p: PlayerPaths | undefined): p is PlayerPaths {
+  return !!p && (p.r.length > 0 || p.s.length > 0)
+}
+
+/** A short text that changes whenever the paths or their tuning do, for cache keys. */
+export function pathsKey(p: PlayerPaths, tuning: PathTuning = pathTuning()): string {
+  if (!hasPaths(p)) return ''
+  let h = 2166136261
+  const mix = (v: number): void => { h ^= Math.round(v * 100) | 0; h = Math.imul(h, 16777619) }
+  for (const line of p.r) { mix(line.length); for (const v of line) mix(v) }
+  mix(-1)
+  for (const [x, z] of p.s) { mix(x); mix(z) }
+  for (const v of [tuning.half, tuning.depth, tuning.bank, tuning.pond, tuning.length]) mix(v)
+  return `p${p.r.length}.${p.s.length}.${(h >>> 0).toString(36)}`
+}
+
+let source: (() => PlayerPaths) | null = null
+/** Name where the current world's paths come from. Read at every generation. */
+export function setPathsSource(read: (() => PlayerPaths) | null): void { source = read }
+export function currentPaths(): PlayerPaths {
+  try { return source?.() ?? NO_PATHS } catch { return NO_PATHS }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ground helpers on the generated grid (the tile wraps; the last row and column mirror the first).
+
+interface Grid { n: number; m: number; cell: number; half: number; h: Float32Array }
+function gridOf(data: TerrainData): Grid {
+  return { n: data.resolution, m: data.resolution - 1, cell: data.cell, half: data.size / 2, h: data.heights }
+}
+/** Wrap a world coordinate into the tile. */
+function wrapCoord(g: Grid, v: number): number {
+  const size = g.m * g.cell
+  return ((((v + g.half) % size) + size) % size) - g.half
+}
+/** Bilinear ground height at (x, z), wrapping. */
+function groundAt(g: Grid, x: number, z: number): number {
+  const fx = (wrapCoord(g, x) + g.half) / g.cell, fz = (wrapCoord(g, z) + g.half) / g.cell
+  const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
+  const at = (i: number, j: number): number => g.h[(((j % g.m) + g.m) % g.m) * g.n + (((i % g.m) + g.m) % g.m)]
+  return (at(ix, iz) * (1 - tx) + at(ix + 1, iz) * tx) * (1 - tz) + (at(ix, iz + 1) * (1 - tx) + at(ix + 1, iz + 1) * tx) * tz
+}
+/** Keep the tile exactly periodic after writing heights. */
+function sealEdges(g: Grid): void {
+  for (let i = 0; i < g.n; i++) {
+    g.h[i * g.n + g.m] = g.h[i * g.n]
+    g.h[g.m * g.n + i] = g.h[i]
+  }
+}
+const smooth = (a: number, b: number, x: number): number => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+
+// ---------------------------------------------------------------------------------------------
+// Rivers: gravity picks the course.
+
+/** One step of a course, m. Two cells: fine enough to follow a gully, coarse enough to skip grid noise. */
+const STEP = 8
+const DIRS = 24
+/** How far ahead a course looks for lower ground when it meets a lip, m, and the most it will cut through. */
+const LIP_REACH = [16, 24, 32]
+const LIP_CUT = 1.6
+
+export type RiverEnd = 'sea' | 'water' | 'river' | 'pond' | 'length'
+export interface CourseResult { points: { x: number; z: number; g: number }[]; end: RiverEnd; joined?: LavaPool | LavaRiver }
+
+/**
+ * Walk downhill from a source: at each step to the lowest ground STEP away, over a small lip
+ * where the ground beyond is lower, until the sea, standing water, another river, a hollow it
+ * cannot leave (a pond), or the longest course.
+ */
+export function traceCourse(data: TerrainData, sx: number, sz: number, tuning: PathTuning = DEFAULT_TUNING()): CourseResult {
+  const g = gridOf(data)
+  const sea = isLandlocked(data.settings) ? -Infinity : 0
+  const lava = data.lava
+  const pts: { x: number; z: number; g: number }[] = []
+  let x = sx, z = sz, here = groundAt(g, x, z)
+  const visited = new Set<number>()
+  const maxSteps = Math.ceil(tuning.length / STEP)
+  // Rivers that existed before this one, to join; never itself.
+  const others = lava.rivers.slice()
+  // The bed is carved on this tile, so the course stays clear of its edge and pools before it.
+  const inside = g.half - tuning.half - 48
+  for (let step = 0; step <= maxSteps; step++) {
+    pts.push({ x, z, g: here })
+    if (here <= sea + 0.2) return { points: pts, end: 'sea' }
+    if (step > 0) {
+      const liquid = lavaSurfaceAt(lava, x, z, -Infinity)
+      if (liquid > here + 0.2) {
+        const pool = lava.pools.find(p => Math.hypot(x - p.x, z - p.z) < p.radius) ?? (lava.lake && Math.hypot(x - lava.lake.x, z - lava.lake.z) < lava.lake.radius ? { x: lava.lake.x, z: lava.lake.z, radius: lava.lake.radius, surface: lava.lake.surface } : undefined)
+        return { points: pts, end: 'water', joined: pool }
+      }
+      const host = others.find(r => withinPolyline(r.points, false, x, z, r.width * 0.5 + 2))
+      if (host) return { points: pts, end: 'river', joined: host }
+    }
+    const key = Math.round((x + g.half) / STEP) * 100003 + Math.round((z + g.half) / STEP)
+    if (visited.has(key)) return { points: pts, end: 'pond' }
+    visited.add(key)
+    let bx = x, bz = z, bh = here
+    for (let k = 0; k < DIRS; k++) {
+      const a = (k / DIRS) * Math.PI * 2
+      const cx = x + Math.cos(a) * STEP, cz = z + Math.sin(a) * STEP
+      const ch = groundAt(g, cx, cz)
+      if (ch < bh - 0.02) { bh = ch; bx = cx; bz = cz }
+    }
+    if (bh >= here - 0.02) {
+      // A lip: look a little further for lower ground the bed can be cut through to.
+      let found = false
+      for (const reach of LIP_REACH) {
+        for (let k = 0; k < DIRS && !found; k++) {
+          const a = (k / DIRS) * Math.PI * 2
+          const cx = x + Math.cos(a) * reach, cz = z + Math.sin(a) * reach
+          const ch = groundAt(g, cx, cz)
+          if (ch >= here - 0.05) continue
+          let crest = -Infinity
+          for (let t = 1; t < reach / 4; t++) crest = Math.max(crest, groundAt(g, x + Math.cos(a) * t * 4, z + Math.sin(a) * t * 4))
+          if (crest - here > LIP_CUT) continue
+          for (let t = 1; t * STEP < reach; t++) pts.push({ x: x + Math.cos(a) * t * STEP, z: z + Math.sin(a) * t * STEP, g: here })
+          bx = cx; bz = cz; bh = ch; found = true
+        }
+        if (found) break
+      }
+      if (!found) return { points: pts, end: 'pond' }
+    }
+    if (Math.abs(bx) > inside || Math.abs(bz) > inside) return { points: pts, end: 'pond' }
+    x = bx; z = bz; here = bh
+  }
+  return { points: pts, end: 'length' }
+}
+
+/**
+ * Lay one river along its course: the water surface never rises along it, the bed is carved a
+ * shallow channel under it with banks no steeper than a vehicle can climb, and the river joins the
+ * world's own list. Where it pools it ends in a pond, poured as sculpt.ts pours a pond.
+ */
+function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning): LavaRiver | null {
+  const course = traceCourse(data, sx, sz, tuning)
+  if (course.points.length < 3) return null
+  const g = gridOf(data)
+  const half = tuning.half, depth = tuning.depth, bank = Math.max(0.05, tuning.bank)
+  // The water stands a little under the ground it follows and never climbs.
+  const points: LavaRiverPoint[] = []
+  let surface = Infinity
+  for (const p of course.points) {
+    surface = Math.min(surface, p.g - 0.15)
+    points.push({ x: p.x, y: surface, z: p.z })
+  }
+  const last = points[points.length - 1]
+  let pool: LavaPool
+  let pushPool = false
+  if (course.end === 'pond' || course.end === 'length') {
+    const radius = tuning.pond
+    let rim = Infinity
+    for (let k = 0; k < 48; k++) {
+      const a = (k / 48) * Math.PI * 2
+      rim = Math.min(rim, groundAt(g, last.x + Math.cos(a) * radius, last.z + Math.sin(a) * radius))
+    }
+    const level = Math.min(last.y, rim - 0.5)
+    pool = { x: last.x, z: last.z, radius, surface: level }
+    carveLake(data, { x: last.x, z: last.z, radius, surface: level, depth: Math.max(3, Math.min(8, radius * 0.2)), primary: false, keepAbove: 5 }, data.seed)
+    pushPool = true
+    // The river reaches the pond's level where it enters.
+    last.y = level
+  } else if (course.end === 'sea') {
+    pool = { x: last.x, z: last.z, radius: half * 2, surface: 0 }
+    last.y = Math.min(last.y, 0)
+  } else if (course.end === 'water' && course.joined && 'surface' in course.joined) {
+    pool = course.joined as LavaPool
+    last.y = pool.surface
+  } else {
+    const host = course.joined as LavaRiver | undefined
+    let y = last.y
+    if (host) {
+      let best = Infinity
+      for (const q of host.points) { const d = Math.hypot(q.x - last.x, q.z - last.z); if (d < best) { best = d; y = q.y } }
+    }
+    pool = { x: last.x, z: last.z, radius: half, surface: Math.min(last.y, y) }
+    last.y = pool.surface
+  }
+  for (let i = points.length - 2; i >= 0; i--) points[i].y = Math.max(points[i].y, points[i + 1].y)
+
+  // Carve: one slope at the bank grade from a flat floor `depth` under the water, through the
+  // waterline at the edge of the channel, up to meet the ground. No point is steeper than `bank`,
+  // so there is no wall or step to be trapped behind. Under a road the floor is a ford, no deeper
+  // than FORD_DEPTH. The ground is only ever lowered.
+  const reach = half + 40
+  visitNearPolyline(data, points, false, reach, (i, d, seg, t) => {
+    const a = points[seg], b = points[seg + 1]
+    const s = a.y + (b.y - a.y) * t
+    const onRoad = smooth(ROAD_FLAT_HALF + 6, ROAD_FLAT_HALF, data.roadDist[i])
+    const bed = depth + (FORD_DEPTH - depth) * onRoad
+    const want = Math.max(s - bed, s + (d - half) * bank)
+    if (want < g.h[i]) g.h[i] = want
+  })
+  sealEdges(g)
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+  for (const p of points) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z) }
+  const river: LavaRiver = {
+    points,
+    width: 2 * half * 0.9,
+    pool,
+    drops: findDrops(points),
+    seaMouth: course.end === 'sea' ? true : undefined,
+    tributary: course.end === 'river' ? true : undefined,
+    bounds: { minX, maxX, minZ, maxZ },
+  }
+  data.lava.rivers.push(river)
+  if (pushPool) data.lava.pools.push(pool)
+  return river
+}
+
+export function applyPlayerRivers(data: TerrainData, paths: PlayerPaths, tuning: PathTuning = DEFAULT_TUNING()): number {
+  // A dry planet pours nothing; build mode says so.
+  if (data.settings.dry > 0 || !paths.s.length) return 0
+  let made = 0
+  for (const [x, z] of paths.s.slice(0, MAX_RIVERS)) if (layRiver(data, x, z, tuning)) made++
+  return made
+}
+
+// ---------------------------------------------------------------------------------------------
+// Roads: a drawn line, graded and joined to the world's roads.
+
+/**
+ * A player's road as one of the world's roads: points every few metres along the drawn line,
+ * heights following the ground but smoothed and held under the world's steepest grade, so
+ * flattenRoads lays it as it lays the generated roads (bed, shoulders, paint distance, fords).
+ */
+export function playerRoad(data: TerrainData, line: readonly number[]): Road | null {
+  const g = gridOf(data)
+  const pts: { x: number; z: number }[] = []
+  for (let i = 0; i + 3 < line.length; i += 2) {
+    const ax = line[i], az = line[i + 1], bx = line[i + 2], bz = line[i + 3]
+    const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 4))
+    for (let k = 0; k < steps; k++) pts.push({ x: ax + (bx - ax) * (k / steps), z: az + (bz - az) * (k / steps) })
+  }
+  pts.push({ x: line[line.length - 2], z: line[line.length - 1] })
+  if (pts.length < 2) return null
+  let ys = pts.map(p => groundAt(g, p.x, p.z))
+  // Smooth the profile.
+  for (let pass = 0; pass < 4; pass++) ys = ys.map((y, i) => (ys[Math.max(0, i - 2)] + ys[Math.max(0, i - 1)] + y * 2 + ys[Math.min(ys.length - 1, i + 1)] + ys[Math.min(ys.length - 1, i + 2)]) / 6)
+  // An end within reach of a world road takes that road's height there, so the two meet level.
+  const last = pts.length - 1
+  for (const end of [0, last]) {
+    let best = ROAD_FLAT_HALF * 2, y = NaN
+    for (const r of data.roads) for (const q of r.points) {
+      const d = Math.hypot(q.x - pts[end].x, q.z - pts[end].z)
+      if (d < best) { best = d; y = q.y }
+    }
+    if (Number.isFinite(y)) ys[end] = y
+  }
+  // Hold every step between the two ends under the grade cap, and within reach of the far end, so
+  // the road has no step anywhere. Only a line drawn between ends further apart in height than the
+  // cap allows climbs steeper than the cap, and then evenly.
+  const along = [0]
+  for (let i = 1; i <= last; i++) along.push(along[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z))
+  const length = along[last]
+  const grade = Math.max(MAX_GRADE * 0.9, length > 0 ? Math.abs(ys[last] - ys[0]) / length + 1e-6 : 0)
+  for (let i = 1; i < last; i++) {
+    const run = along[i] - along[i - 1], rest = length - along[i]
+    let y = Math.max(ys[i - 1] - grade * run, Math.min(ys[i - 1] + grade * run, ys[i]))
+    y = Math.max(ys[last] - grade * rest, Math.min(ys[last] + grade * rest, y))
+    ys[i] = y
+  }
+  return { kind: 'plain', closed: false, width: ROAD_WIDTH, points: pts.map((p, i) => ({ x: p.x, y: ys[i], z: p.z })), fords: [] }
+}
+
+export function applyPlayerRoads(data: TerrainData, paths: PlayerPaths): number {
+  if (!paths.r.length) return 0
+  const roads: Road[] = []
+  for (const line of paths.r.slice(0, MAX_ROADS)) {
+    const road = playerRoad(data, line)
+    if (road) roads.push(road)
+  }
+  if (!roads.length) return 0
+  // flattenRoads keeps its targets per call but reads data.roadDist, so the new roads are graded
+  // on their own distance field and a copy of the ground, then blended in. Near a world road the
+  // blend fades out (as the monument approach does), so its bed is left as it was and the new
+  // road, whose end already takes that road's height, meets it level.
+  const before = data.heights.slice()
+  const oldDist = data.roadDist
+  const fresh = new Float32Array(oldDist.length).fill(ROAD_DIST_CAP)
+  data.roadDist = fresh
+  flattenRoads(data, roads)
+  data.roadDist = oldDist
+  const h = data.heights
+  for (let i = 0; i < h.length; i++) {
+    if (fresh[i] >= ROAD_DIST_CAP) continue
+    const join = smooth(ROAD_FLAT_HALF, ROAD_FLAT_HALF + ROAD_SHOULDER, oldDist[i])
+    h[i] = before[i] + (h[i] - before[i]) * join
+    if (fresh[i] < oldDist[i]) oldDist[i] = fresh[i]
+  }
+  sealEdges(gridOf(data))
+  const g = gridOf(data)
+  for (let i = 0; i < g.n; i++) {
+    oldDist[i * g.n + g.m] = oldDist[i * g.n]
+    oldDist[g.m * g.n + i] = oldDist[i]
+  }
+  data.roads.push(...roads)
+  return roads.length
+}
+
+/** Roads: straight after the world's own roads, before water, so rivers ford them. */
+export function playerRoadsPass(paths: PlayerPaths): TerrainPass {
+  return { name: 'player-roads', run: data => { applyPlayerRoads(data, paths) } }
+}
+/** Rivers: once the world's own rivers, lakes and pools exist, before anything grows. */
+export function playerRiversPass(paths: PlayerPaths, tuning?: PathTuning): TerrainPass {
+  return { name: 'player-rivers', run: data => { applyPlayerRivers(data, paths, tuning) } }
+}
