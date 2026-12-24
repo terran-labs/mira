@@ -46,7 +46,7 @@ function pose(v: Vehicle): number[] {
 const rebuild = (h: ReturnType<typeof harness>, v: Vehicle) => seatAfterRebuild(v, h.terrain, false, 0)
 
 describe('a same-world rebuild leaves the player as they are (#945)', () => {
-  for (const kind of VEHICLE_KINDS) {
+  for (const { kind } of VEHICLE_KINDS) {
     it(`${kind}: 200 m up, banked and moving, keeps its height, attitude and velocity`, () => {
       const h = world()
       const v = make(h, kind, 200)
