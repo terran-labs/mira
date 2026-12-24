@@ -26,6 +26,8 @@ import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE, forestKindsPlanted } from './forest'
 import { LOG_HEADINGS, REDWOOD_LOG, logHeading } from './forestKinds'
+import { GroveFerns, groveFernMaterial } from './groveFerns'
+import { groveFernSites } from './groveFernSites'
 import { shadowQuality } from '../sky/skyParams'
 import { alpineAscentActive, alpineLandscapeEnabled } from './alpineValley'
 import { ALPINE_CROWN_RADIUS } from './alpineCanopy'
@@ -572,6 +574,9 @@ export class Trees implements System {
   private drawDistance = 1600
   /** Alpine conifers drawn per tree with hero, mid and impostor levels (issue 762). */
   private conifers?: ConiferForest
+  /** Large ferns on a redwood grove's floor (#1044); only on a world with redwoods. */
+  private ferns?: GroveFerns
+  private fernMaterial?: THREE.MeshStandardNodeMaterial
   private coniferAtlasTexture?: THREE.DataTexture
   private atlasWorker?: Worker
   private finerAtlas?: AtlasLevels
@@ -664,6 +669,7 @@ export class Trees implements System {
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.conifers) yield* this.conifers.warmMeshes(this.camera)
+    if (this.ferns) yield* this.ferns.warmMeshes(this.camera)
     if (this.shrubMaterial) {
       if (!this.shrubWarmMesh) {
         const shrubPatch = this.patches.find(mesh => mesh.material === this.shrubMaterial)
@@ -936,6 +942,22 @@ export class Trees implements System {
     this.conifers.group.matrixAutoUpdate = false
     this.group.add(this.conifers.group)
     this.conifers.group.updateMatrixWorld(true)
+    this.plantGroveFerns()
+  }
+
+  /** The ferns of the redwood groves, where the forest is planted by kind (#1044). */
+  private plantGroveFerns(): void {
+    const data = this.sampler.data
+    if (this.ferns || !forestKindsPlanted(data)) return
+    const started = performance.now()
+    const sites = groveFernSites(data, this.sampler)
+    if (!sites.length) return
+    this.fernMaterial ??= groveFernMaterial()
+    this.ferns = new GroveFerns(sites, data.size, this.fernMaterial)
+    this.ferns.group.matrixAutoUpdate = false
+    this.group.add(this.ferns.group)
+    this.ferns.group.updateMatrixWorld(true)
+    console.info(`[ferns] planted ${this.ferns.count} grove ferns in ${Math.round(performance.now() - started)} ms`)
   }
 
   /** The leafy bank shrub's material: the conifer sprays with the springs' bending. */
@@ -1249,6 +1271,7 @@ export class Trees implements System {
         shadowReach: shadowLevel > 0 ? 26 + 24 * shadowLevel : 0, shadows: shadowLevel > 0,
         far: coniferImpostorFar(forestProfile === 'mobile', drawDist),
       })
+      this.ferns?.update(this.camera, hasFrustum ? this.frustumFor() : null, coniferMidReach.value)
     }
     this.cullDirty = false
     this.lastCanopyDetail = canopyDetail
@@ -1431,6 +1454,8 @@ export class Trees implements System {
     this.patches = []
     this.conifers?.dispose()
     this.conifers = undefined
+    this.ferns?.dispose()
+    this.ferns = undefined
     this.deferredConifers = undefined
     this.canopyView = undefined
     if (this.shrubWarmMesh) {
@@ -1479,6 +1504,7 @@ export class Trees implements System {
     this.glow.dispose()
     this.coniferMaterial?.dispose()
     this.shrubMaterial?.dispose()
+    this.fernMaterial?.dispose()
     if (this.coniferAtlasTexture) {
       deferTextureDispose(this.coniferAtlasTexture)
       this.coniferAtlasTexture = undefined

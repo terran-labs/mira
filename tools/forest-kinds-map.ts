@@ -17,6 +17,9 @@ import { freshwaterLakesOf } from '../src/world/terrain/forestLayout'
 import { SPECIES, TREE_STRIDE } from '../src/world/terrain/forest'
 import { ROAD_FLAT_HALF } from '../src/world/terrain/roadConstants'
 import { LOG_HEADINGS, REDWOOD_LOG, logHeading, FOREST_KIND, PINE_CROWN_RADIUS, REDWOOD_FLARE_RADIUS, REDWOOD_YOUNG_FOOT_RADIUS, forestKindWeights, forestKindsOf, newKindWeights } from '../src/world/terrain/forestKinds'
+import { FERN_STRIDE, GROVE_FERN, groveFernSites } from '../src/world/terrain/groveFernSites'
+import { HeightSampler } from '../src/world/terrain/sampler'
+import { sampleGrid } from '../src/world/terrain/surface'
 import { wrapDelta } from '../shared/wrap'
 
 const [outDir, ...seedArgs] = process.argv.slice(2)
@@ -145,6 +148,9 @@ function render(data: TerrainData, view?: { x: number; z: number; span: number; 
     if (t[i + 4] === SPECIES.redwood) disc(t[i], t[i + 2], REDWOOD_FLARE_RADIUS * t[i + 3], [60, 12, 8])
     if (t[i + 4] === SPECIES.redwoodYoung) disc(t[i], t[i + 2], REDWOOD_YOUNG_FOOT_RADIUS * t[i + 3], [60, 12, 8])
   }
+  // The large ferns of the grove floor, each at its frond reach.
+  const ferns = fernsOf(data)
+  for (let i = 0; i < ferns.length; i += FERN_STRIDE) disc(ferns[i], ferns[i + 2], GROVE_FERN.reach * ferns[i + 3], [150, 255, 90])
   for (const pad of data.layout.spawns) { disc(pad.x, pad.z, 30, [255, 0, 200], 3); disc(pad.x, pad.z, 5, [255, 0, 200]) }
   {
     const kinds = tint
@@ -153,6 +159,13 @@ function render(data: TerrainData, view?: { x: number; z: number; span: number; 
     for (const park of kinds.parks) disc(park.x, park.z, park.radius, [235, 135, 20], 1.7)
   }
   return px
+}
+
+const fernCache = new WeakMap<TerrainData, Float32Array>()
+function fernsOf(data: TerrainData): Float32Array {
+  let ferns = fernCache.get(data)
+  if (!ferns) fernCache.set(data, ferns = groveFernSites(data, new HeightSampler(data)))
+  return ferns
 }
 
 function stats(data: TerrainData) {
@@ -227,7 +240,13 @@ function stats(data: TerrainData) {
   })
   const clones = (kinds?.clones ?? []).map(c => c.trees ?? 0)
   const prospects = String(kinds?.prospects.groves.length ?? 0)
-  return { total: t.length / TREE_STRIDE, trees, ha: masks.map(ha), planted: ha(all), gap, nearestTree, groves, clones, prospects, parks: (kinds?.parks ?? []).map(p => p.trees ?? 0), pineGap, avenue, verge, logs: kinds?.logs ?? 0, stumps: kinds?.stumps.length ?? 0, woodPines, tally: kinds.tally, cloneSites: kinds.prospects.clones.length }
+  const fernStart = performance.now()
+  const fernSites = groveFernSites(data, new HeightSampler(data))
+  const ferns = { count: fernSites.length / FERN_STRIDE, tip: Infinity, ms: performance.now() - fernStart }
+  for (let i = 0; i < fernSites.length; i += FERN_STRIDE) {
+    ferns.tip = Math.min(ferns.tip, sampleGrid(data, data.roadDist, fernSites[i], fernSites[i + 2]) - GROVE_FERN.reach * fernSites[i + 3])
+  }
+  return { ferns, total: t.length / TREE_STRIDE, trees, ha: masks.map(ha), planted: ha(all), gap, nearestTree, groves, clones, prospects, parks: (kinds?.parks ?? []).map(p => p.trees ?? 0), pineGap, avenue, verge, logs: kinds?.logs ?? 0, stumps: kinds?.stumps.length ?? 0, woodPines, tally: kinds.tally, cloneSites: kinds.prospects.clones.length }
 }
 
 const report: string[] = []
@@ -246,7 +265,7 @@ for (const seed of seeds) {
   for (let k = 1; k < 7; k++) lines.push(`| ${KIND_NAMES[k]} | ${b.trees[k]} | ${b.ha[k].toFixed(2)} |`)
   lines.push(`| all | ${b.total} | ${b.planted.toFixed(2)}${before ? ` (${((b.planted / before - 1) * 100).toFixed(1)}% on ${before.toFixed(2)} before)` : ''} |`, '')
   lines.push(`Redwood groves ${b.groves.length}: ${b.groves.map(g => `${g.trees} trees at (${g.x}, ${g.z}) r ${g.radius} m, score ${g.score}, ${g.fromPad} m from the pad${g.pad ? ' [pad grove]' : ''}${g.forest ? ' [forest]' : ''}${g.forced ? ' [forced]' : ''}`).join('; ')}.`)
-  lines.push(`Nearest redwood trunk to the pad ${b.nearestTree.toFixed(0)} m. Least gap between redwood trunks ${b.gap.toFixed(1)} m. Aspen clones ${b.clones.length} (stems ${b.clones.join(', ')}; of ${b.cloneSites} sites surveyed ${b.tally.clonesAtEdge} lie at a wood's edge, and ${b.tally.aspenStems} stems stood in them). Pine parks ${b.parks.length} (pines ${b.parks.join(', ')}), and ${b.woodPines} pines among the firs and hemlocks, counted with that wood; tightest pair of park pines ${b.pineGap.toFixed(2)} times the sum of their crown radii. Avenue: ${b.avenue} giants with a foot within 12 m of a road's verge, the nearest ${b.verge.toFixed(1)} m off it. Ring stumps ${b.stumps}. Fallen logs ${b.logs}. Grove sites surveyed: ${b.prospects}.`)
+  lines.push(`Nearest redwood trunk to the pad ${b.nearestTree.toFixed(0)} m. Least gap between redwood trunks ${b.gap.toFixed(1)} m. Aspen clones ${b.clones.length} (stems ${b.clones.join(', ')}; of ${b.cloneSites} sites surveyed ${b.tally.clonesAtEdge} lie at a wood's edge, and ${b.tally.aspenStems} stems stood in them). Pine parks ${b.parks.length} (pines ${b.parks.join(', ')}), and ${b.woodPines} pines among the firs and hemlocks, counted with that wood; tightest pair of park pines ${b.pineGap.toFixed(2)} times the sum of their crown radii. Avenue: ${b.avenue} giants with a foot within 12 m of a road's verge, the nearest ${b.verge.toFixed(1)} m off it. Ring stumps ${b.stumps}. Fallen logs ${b.logs}. Large ferns ${b.ferns.count}, the nearest frond tip ${b.ferns.tip.toFixed(1)} m from a road's centre line, placed in ${b.ferns.ms.toFixed(1)} ms. Grove sites surveyed: ${b.prospects}.`)
   lines.push(`Whole world build, processor time ${made.totalMs.toFixed(0)} ms; forest pass on the clock ${made.forestMs.toFixed(0)} ms (not a quiet measurement).`, '')
   report.push(lines.join('\n'))
   console.log(lines.join('\n'))

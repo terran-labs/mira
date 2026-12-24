@@ -185,20 +185,27 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
   const sierra = sierraForestActive(data)
   if (!alpineLandscapeEnabled(data) || (!data.trees.length && !sierra)) return undefined
   const trees = new SceneryOccupancy(data.size)
+  // The redwoods alone (#1044): their floor is litter and ferns, not the meadow's grass.
+  const giants = new SceneryOccupancy(data.size)
   for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
     const species = data.trees[i + 4]
     if (species !== SPECIES.conifer && species !== SPECIES.broadleaf && species < SPECIES.alpineFir) continue
-    const radius = data.trees[i + 3] * (species >= SPECIES.alpineFir ? ALPINE_CROWN_RADIUS : 3.3)
+    // A fallen log has no crown: it shelters and shades nothing.
+    if (species === SPECIES.redwoodLog) continue
+    const redwood = species === SPECIES.redwood || species === SPECIES.redwoodYoung
+    const radius = data.trees[i + 3] * (species === SPECIES.redwood ? REDWOOD_CROWN_RADIUS : species === SPECIES.redwoodYoung ? REDWOOD_YOUNG_CROWN_RADIUS
+      : species >= SPECIES.alpineFir ? ALPINE_CROWN_RADIUS : 3.3)
     trees.register({ x: data.trees[i], z: data.trees[i + 2], radius, clearance: 10, category: 'crown' })
+    if (redwood) giants.register({ x: data.trees[i], z: data.trees[i + 2], radius, clearance: 0, category: 'crown' })
   }
   const cells = Math.max(1, Math.round(data.size / 8))
   const spacing = data.size / cells
   const half = data.size * 0.5
   const line = sierra ? SIERRA_TREE_LINE : alpineCanopyLine(data)
   const normal = { x: 0, y: 0, z: 0 }
-  const cache = new Map<number, AlpineForestFloor>()
+  const cache = new Map<number, Required<AlpineForestFloor>>()
 
-  function at(ix: number, iz: number): AlpineForestFloor {
+  function at(ix: number, iz: number): Required<AlpineForestFloor> {
     ix = ((ix % cells) + cells) % cells
     iz = ((iz % cells) + cells) % cells
     const key = iz * cells + ix
@@ -215,8 +222,14 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
     const row = Math.min(data.resolution - 1, Math.max(0, Math.round(iz * spacing / data.cell)))
     const col = Math.min(data.resolution - 1, Math.max(0, Math.round(ix * spacing / data.cell)))
     const rock = data.volcanic[row * data.resolution + col]
-    const result = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0 }
+    const result = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0, grove: 0 }
     alpineFloorTerrain(sampler, x, z, rock, sampler.normalAt(x, z, normal).y, line, 1 - open, 1 - rootOpen, result)
+    let groveOpen = 1
+    for (const crown of giants.candidates(x, z)) {
+      const distance = Math.hypot(wrapDelta(x, crown.x, data.size), wrapDelta(z, crown.z, data.size))
+      groveOpen *= 1 - 0.85 * smoothstep(crown.radius, crown.radius * 0.35, distance)
+    }
+    result.grove = 1 - groveOpen
     if (cache.size >= 4096) cache.clear()
     cache.set(key, result)
     return result
@@ -224,7 +237,7 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
 
   return (x: number, z: number, out: AlpineForestFloor): void => {
     if (!Number.isFinite(x) || !Number.isFinite(z)) {
-      out.shelter = 0; out.root = 0; out.dry = 0; out.meadow = 0; out.soil = 0
+      out.shelter = 0; out.root = 0; out.dry = 0; out.meadow = 0; out.soil = 0; out.grove = 0
       return
     }
     const fx = (wrapCoord(x, data.size) + half) / spacing
@@ -237,6 +250,7 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
     out.dry = lerp(lerp(a.dry, b.dry, dx), lerp(c.dry, d.dry, dx), dz)
     out.meadow = lerp(lerp(a.meadow, b.meadow, dx), lerp(c.meadow, d.meadow, dx), dz)
     out.soil = lerp(lerp(a.soil, b.soil, dx), lerp(c.soil, d.soil, dx), dz)
+    out.grove = lerp(lerp(a.grove, b.grove, dx), lerp(c.grove, d.grove, dx), dz)
   }
 }
 
@@ -261,7 +275,7 @@ function nearSea(s: HeightSampler, x: number, z: number, r: number, threshold = 
 }
 
 /** Distance from (x, z) to the nearest lava river edge, or Infinity if none is near. */
-function riverEdgeDistance(data: TerrainData, x: number, z: number, within: number): number {
+export function riverEdgeDistance(data: TerrainData, x: number, z: number, within: number): number {
   let best = Infinity
   const rivers = data.lava.rivers
   for (let i = 0; i < rivers.length; i++) {

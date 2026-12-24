@@ -99,11 +99,15 @@ const helpers = ([gx, gz]) => {
   }
   /** What the frame drew: the game's own counters and each conifer mesh's live count. */
   window.drawn = () => {
-    const m = s.game.performance, conifers = {}
+    const m = s.game.performance, conifers = {}, ferns = { triangles: 0 }
     let impostors = 0
     s.game.scene.traverse(o => {
       if (o.name?.startsWith('Conifer ') && o.isInstancedMesh && o.visible && o.count) conifers[o.name.slice(8)] = o.count
       if (o.name === 'Conifer impostors') impostors = o.geometry.instanceCount
+      if (o.name?.startsWith('Grove fern ') && o.isInstancedMesh && o.visible && o.count) {
+        ferns[o.name.slice(11)] = o.count
+        ferns.triangles += o.count * o.geometry.getAttribute('position').count / 3
+      }
     })
     const species = {}
     for (let i = 4; i < d.trees.length; i += 5) species[d.trees[i]] = (species[d.trees[i]] ?? 0) + 1
@@ -132,7 +136,7 @@ const helpers = ([gx, gz]) => {
     return {
       level: s.game.quality.governor?.level, profile: s.params.get('gfx.profile')?.value, backend: s.game.backend, drawCalls: m.drawCalls, triangles: m.triangles,
       midReach: s.params.get('trees.coniferMidReach')?.value, buffer: [s.game.renderer.domElement.width, s.game.renderer.domElement.height],
-      conifers, impostors, trees: d.trees.length / 5, species, handover,
+      conifers, impostors, ferns, trees: d.trees.length / 5, species, handover,
     }
   }
 }
