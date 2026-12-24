@@ -39,7 +39,7 @@ function join(name: string, reads = true) {
   const peer = new FakePeer()
   const copy = new RoomBuild()
   room.connect(peer)
-  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, params: {}, ...(reads ? { build: 1 } : {}) }))
+  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, params: {}, ...(reads ? { buildSync: 1 } : {}) }))
   const welcome = peer.of('welcome')[0]
   let host = welcome.game.host === welcome.id
   let read = 0

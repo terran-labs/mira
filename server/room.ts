@@ -1535,7 +1535,7 @@ export class Room {
       player.joinedAt = this.now()
       player.windowStart = this.now()
       player.stateCount = player.jsonCount = 0
-      this.buildCapable.set(player, msg.build === 1)
+      this.buildCapable.set(player, msg.buildSync === 1)
       this.welcome(peer, player, msg.largeWelcome === true, msg.sparseWorld === true)
       this.persist()
       return
@@ -1636,7 +1636,7 @@ export class Room {
     // Scores for players who are no longer in the room (the same rebuild) are not kept.
     for (const old in this.scores) if (!this.byId(Number(old))) delete this.scores[old]
 
-    this.buildCapable.set(player, msg.build === 1)
+    this.buildCapable.set(player, msg.buildSync === 1)
     this.welcome(peer, player, msg.largeWelcome === true, msg.sparseWorld === true)
     logEvent('hello', { room: this.tag, player: info.id, bot: false, players: this.players.size, host: this.host === info.id })
     this.broadcast({ type: 'join', player: info }, peer)

@@ -49,7 +49,7 @@ export function buildAllowed(othersInRoom: number): boolean {
 /**
  * The stamps the terrain should generate with.
  *  - In a room that carries builds: the room's, for everyone. A host whose room holds nothing for
- *    this world yet brings their own, which build mode then sends (BuildMode.settle).
+ *    this world yet brings their own, which build mode then sends (BuildMode.takeUp).
  *  - Otherwise the player's own when alone, none in company.
  */
 export function landInPlay(key: string, othersInRoom: number, room?: RoomLand): readonly SculptStamp[] {

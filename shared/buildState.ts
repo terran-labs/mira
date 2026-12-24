@@ -37,7 +37,8 @@ export type WireStamp = [t: number, x: number, z: number, r: number, a: number]
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const within = (v: unknown, limit: number): v is number => num(v) && Math.abs(v) <= limit
-const round = (v: number, places: number): number => { const f = 10 ** places; return Math.round(v * f) / f }
+/** Rounded, and never minus zero: JSON writes that as 0, and both ends must hold the same value. */
+const round = (v: number, places: number): number => { const f = 10 ** places; return Math.round(v * f) / f + 0 }
 /** Farther than any world reaches from its centre, and higher than any ground or deck. */
 const FAR = 8192
 const HIGH = 6000

@@ -203,7 +203,7 @@ export class BuildMode {
   /** Take up the build of the world now showing. `force` re-applies it after the world rebuilt. */
   private loadWorld(force = false): void {
     if (force) this.settled = ''
-    this.settle()
+    this.takeUp()
   }
 
   private loadOwn(): void {
@@ -233,7 +233,7 @@ export class BuildMode {
    *    A guest sees the world as its seed makes it.
    *  - No such room: the player's own save, alone only.
    */
-  private settle(): void {
+  private takeUp(): void {
     const room = this.host.room
     const live = room?.live === true
     const key = this.host.worldKey()
@@ -527,7 +527,7 @@ export class BuildMode {
     this.frame = requestAnimationFrame(this.tick)
     const playing = this.host.playing()
     if (playing !== this.offered) { this.offered = playing; document.documentElement.classList.toggle('mira-can-build', playing) }
-    this.settle()
+    this.takeUp()
     if (!this.active) return
     if (!playing) { this.close(); return }
     if (!this.canEdit) {
