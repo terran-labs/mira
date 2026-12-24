@@ -1051,7 +1051,7 @@ export class FarView {
 
   private applySky(s: ReturnType<typeof farSky>): void {
     const { sky } = s
-    if (this.dest) {
+    if (this.dest && this.site) {
       const recipe = farRecipe(this.dest), sea = Number(recipe.values['world.lavaAltitude'] ?? 0)
       const air = farAir(recipe, sky, this.site.pose.p[1] - H / 2 + FAR_PICTURE_EYE, sea, archFarAir.value)
       hazeFarSky(air, sky.dome, sky.stars.clear)
@@ -1520,14 +1520,14 @@ export class FarView {
    */
   private cliffRock(at: N, big: N, mid: N, slope: N, cliff: N, rocks: N, dist: N): { colour: N; rise: N } {
     const strata = sin(at.y.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
-    const colour = mix(this.uRockDark, this.uRockLight, clamp(strata.mul(0.22).add(mid.mul(0.45)).add(0.35), 0, 1)).toVar()
+    const colour: N = mix(this.uRockDark, this.uRockLight, clamp(strata.mul(0.22).add(mid.mul(0.45)).add(0.35), 0, 1)).toVar()
     const basalt = rocks.r, wander = big.mul(0.4).add(mid.mul(0.3)).mul(0.6).mul(basalt.mul(float(1).sub(basalt)).mul(4))
     colour.assign(mix(colour, mix(this.uBasaltDark, this.uBasaltLight, smoothstep(-0.8, 0.8, big.mul(0.7).add(mid.mul(0.3)))), clamp(basalt.add(wander).mul(smoothstep(0.03, 0.2, slope).mul(0.4).add(0.5)), 0, 1)))
     // Where this place lies in the rock's beds, counted in beds, and how many beds a pixel spans.
     const wave = sin(at.x.mul(BED_WAVE.kx)).mul(BED_WAVE.ax).add(sin(at.z.mul(BED_WAVE.kz)).mul(BED_WAVE.az))
     const level = at.y.add(wave).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid)).div(this.uBeds.x)
-    const bed = level.add(sin(level.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).toVar(), span = fwidth(bed).toVar()
-    const through = fract(bed).toVar(), edge = min(through, float(1).sub(through)).toVar(), number = floor(bed).toVar()
+    const bed = level.add(sin(level.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).toVar(), span: N = fwidth(bed).toVar()
+    const through: N = fract(bed).toVar(), edge = min(through, float(1).sub(through)).toVar(), number: N = floor(bed).toVar()
     const resolved = float(1).sub(smoothstep(0.25, 0.6, span)).toVar()
     // The violet mineral along some of the partings on Fire; on other worlds broad streaks down the face.
     const exposed = smoothstep(-0.22, 0.48, big.mul(0.55).add(mid.mul(0.45)))
