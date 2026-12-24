@@ -1,12 +1,15 @@
 #!/usr/bin/env node
-// Finds work that exists only on this Mac: commits on no remote branch, and files nobody committed,
-// in every worktree of the repository and every local branch (#1063). One disk failure loses these.
+// Finds work that exists only on this Mac: commits on no remote branch, and files nobody committed, in
+// every worktree and local branch, and commits that only a stash entry, a tag or another ref holds
+// (#1063). One disk failure loses these.
 //
 //   node tools/local-rescue.mjs                  list, and update the ledger's record. Changes nothing else
 //   node tools/local-rescue.mjs --quick          the same for an hourly job: see quickList()
 //   node tools/local-rescue.mjs --push           push the branches marked ready, each under its own name
 //   node tools/local-rescue.mjs --push --all     the same, not only those committed to in the last 7 days
 //   node tools/local-rescue.mjs --backup         copy those commits and files to the private folder on Nexus
+//   node tools/local-rescue.mjs --backup --commits   the commits only: reads no worktree's files and leaves the record as it is
+//   node tools/local-rescue.mjs --backup --files     the files only
 //   node tools/local-rescue.mjs --load <n>       a backup stops above this load of the Mac, 12 if not given
 //   node tools/local-rescue.mjs --only <text>    only the branch or worktree path that is exactly <text>
 //   node tools/local-rescue.mjs --counts         print the counts without the rows
@@ -22,21 +25,26 @@
 // held branch has a `pushCommand` only when nothing but its age holds it.
 // That command is this tool again: a plain `git push`, pasted an hour later, would skip every check.
 //
-// BACKUP goes to ~/mira-rescue/<date>/<worktree>/ on Nexus and never to GitHub. It overwrites and
-// deletes nothing there.
+// BACKUP goes to ~/mira-rescue/<date>/<worktree>/ on Nexus and never to GitHub. That folder is open to
+// our own user only, or nothing is sent. It overwrites and deletes nothing there. It runs one git and one
+// transfer at a time, and stops when a release holds this Mac or its load is too high. What it did not
+// save it names, with the reason, and then it ends 1. The record is `ok` all the same: that says whether
+// the list is good.
 //   Commits: one git bundle with every commit of the branch or worktree that origin lacks, beside a
-//   manifest with its `head` and the `base` commits it needs. To restore, in a clone that has those:
-//   git fetch <file>.bundle rescued:refs/heads/<name>. A bundle carries whole commits, so when one of
-//   them holds what looks like a secret there is no bundle: the row says so, and the run ends 1.
+//   manifest with its `head`, its `sha256` and the `base` commits it needs. To restore, compare the
+//   sha256 first, then in a clone that has the base: git fetch <file>.bundle rescued:refs/heads/<name>.
+//   A bundle carries whole commits, so when one of them holds what looks like a secret, or a binary
+//   nobody can search for one, there is no bundle.
 //   Files: one tar of those that are new or changed since the last copy, beside a manifest that says
-//   which tar holds every file. To restore, check out the manifest's `head`, unpack the tars it names
-//   from oldest to newest, then remove the files under `deleted`.
-// Files that git ignores are listed and not copied. Files named like secrets are listed and never
-// opened. A file whose text holds something shaped like a key or token is left out too, and only its
-// name is ever shown.
+//   which tar holds every file. A file that is byte for byte on main or a release branch is not sent:
+//   the manifest names its `blob`. To restore, check out the manifest's `head`, unpack the tars it names
+//   from oldest to newest, git cat-file blob <blob> for the others, then remove the files under `deleted`.
+// Files that git ignores are listed and not copied; build output and caches are only counted. Files
+// named like secrets are listed and never opened. A file that holds something shaped like a key or
+// token, or a binary nobody can search, is left out too, and only its name is ever shown.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { getPriority, loadavg, setPriority, tmpdir } from 'node:os'
 import { dirname, extname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -48,7 +56,8 @@ const MB = 1024 * 1024
 const TOO_LARGE = 50 * MB
 const TOO_MUCH = 20 * MB // that one branch adds. Source never comes near it
 const PER_RUN = 200 * MB // of one worktree in one run, newest first. The next run takes the rest
-const AT_ONCE = 4 // git processes side by side while it looks; a backup runs one
+const BACKUP = process.argv.includes('--backup')
+const AT_ONCE = BACKUP ? 1 : 4 // git processes side by side
 const BUSY = 12 // the load above which a backup stops: this Mac has 12 cores, and the owner comes first
 const OLDEST = 100 // worktrees a quick run reads again although nothing points at them, longest unread first
 
@@ -59,6 +68,8 @@ const MEDIA = new Set(('.png .jpg .jpeg .webp .gif .avif .heic .tif .tiff .bmp .
 const DATA = new Set(('.ply .dae .3ds .usd .usda .usdc .abc .step .stp .iges .igs .x3d .wrl .vox .max .ma .mb .c4d .lwo .skp '
   + '.bin .pdf .sqlite .sqlite3 .db .wasm .ttf .otf .woff .woff2 .dds .tga .basis .ktx').split(' '))
 const BUILD = new Set(['node_modules', 'dist', '.wrangler', '__pycache__', '.DS_Store', '.vite', 'coverage', 'playwright-report', 'test-results', 'DerivedData'])
+/** Build output or a cache, by the name of a folder on the way or of a source map: dist-build1/, .vite-glass-cache/, index.js.map. */
+const isJunk = (path) => /\.(js|mjs|css)\.map$/.test(path) || path.split('/').some((part) => BUILD.has(part) || /^dist[-_.]|^\.[\w.-]*cache$/i.test(part))
 
 const SECRET_FILE = /^\.env|\.env(\.|$)|^\.dev\.vars|^creator-links|^\.(netrc|npmrc|pypirc|pgpass|htpasswd|git-credentials|dockercfg)$|^service[-_]?account.*\.json$|^id_(rsa|dsa|ecdsa|ed25519)|^authkey_|\.(pem|key|p8|p12|pfx|jks|keystore|kdbx|mobileprovision|cer|crt|asc|gpg)$/i
 const SECRET_WORD = new Set(['secret', 'secrets', 'credential', 'credentials', 'token', 'tokens', 'password', 'passwords', 'passwd', 'passphrase', 'apikey', 'apikeys', 'keychain'])
@@ -79,6 +90,19 @@ const SECRET_TEXT = [
 /** A file in UTF-16 has a zero byte beside every letter. */
 export const holdsSecret = (text) => new RegExp(SECRET_TEXT).test(text.replaceAll('\0', ''))
 
+// Binaries in which a search of the bytes finds text that was put there: pictures, sound, film, glTF meshes, and text in UTF-16.
+const OPEN = /^(?:\x89PNG|\xff\xd8\xff|GIF8|glTF|RIFF|OggS|fLaC|ID3|\x1aE\xdf\xa3|....ftyp|\xff\xfe|\xfe\xff)/s
+const SEALED = /\.(?:zip|tgz|tar|gz|bz2|xz|7z|zst|br|bundle|pack|dmg|pkg|ipa|apk|pdf|sqlite3?|db|bin)$/i // packed, or data of any kind
+
+/**
+ * What a search of this file finds, given its bytes as latin1: 'secret', 'sealed' for a binary that may
+ * hide one from a search, or null when it may go to the private folder.
+ */
+export function searched(path, bytes) {
+  if (holdsSecret(bytes)) return 'secret'
+  return SEALED.test(path) || (bytes.includes('\0') && !OPEN.test(bytes)) ? 'sealed' : null
+}
+
 /**
  * Does any part of this path look like a secret? By name alone: the file is never opened. A path that
  * is `known`, already in git or on the public release line, may use the words: spring-cave-secrets.test.ts
@@ -97,7 +121,7 @@ export function looksSecret(path, known = false) {
 
 /** What the backup does with one uncommitted file. `known` is true for a file git already tracks. */
 export function sortFile({ path, size, known }) {
-  if (!known && path.split('/').some((part) => BUILD.has(part))) return 'buildOutput'
+  if (!known && isJunk(path)) return 'buildOutput'
   if (looksSecret(path, known)) return 'secretLike'
   // Nearly all of it came from Nexus: 48 GB in the main checkout alone on 24 December 2026.
   if (!known && path.startsWith('.runtime/') && MEDIA.has(extname(path).toLowerCase())) return 'evidence'
@@ -166,14 +190,16 @@ const UNCHECKED = 'its unpushed files could not be checked for secrets'
 /**
  * Why these unpushed commits may not leave this Mac at all, not even for the private folder, or null.
  * `adds` are the files they add, `sizes` their bytes by blob, `published` the paths already on the public
- * release line. `checked` holds the blobs with a secret in them, the blobs that are text, and whether a
- * message holds a secret. It is null when the search did not finish.
+ * release line. `checked` holds the blobs with a secret in them, the blobs that are text, the `sealed`
+ * ones that may hide a secret from a search, and whether a message holds one. It is null when the search
+ * did not finish.
  */
 export function mustStay({ adds, sizes, published, checked }) {
   if (!checked) return UNCHECKED
   return adding(adds, (a) => looksSecret(a.path, published.has(a.path)) || checked.secret.has(a.blob), 'what looks like a secret')
     ?? (checked.message ? 'the message of an unpushed commit holds what looks like a secret' : null)
     ?? adding(adds, (a) => !a.repository && !(sizes.get(a.blob) <= TOO_LARGE), 'a file over 50 MB') // or one whose size nobody could read
+    ?? adding(adds, (a) => !a.repository && (SEALED.test(a.path) || checked.sealed.has(a.blob)), 'packed or binary files that cannot be searched for secrets')
 }
 
 /** Why they may not be published under any name, or null. */
@@ -208,16 +234,11 @@ export function heldBecause({ branch, lastCommit, origin, follows, unpushed, ...
   return unfit(commits) ?? (all || lastCommit > now - DAYS * 86400 ? null : `last commit is over ${DAYS} days old: --all includes it`)
 }
 
-/** Is this file held on Nexus just as it is now? `archives`, when given, are the tars that are really there. */
-const isHeld = (f, held, archives) => !!held && held.size === f.size && held.mtime === f.mtime && (!archives || archives.has(held.in))
+/** Is this file held elsewhere just as it is now: in a tar on Nexus, or as a blob of the release line? `there`, when given, are the tars and blobs that really are. */
+const isHeld = (f, held, there) => !!held && held.size === f.size && held.mtime === f.mtime && (!there || there.has(held.blob ?? held.in))
 
-/** The files to copy now: those no archive on Nexus holds in their present state, newest first, up to `most` bytes. */
-export function dueFiles(files, index, archives, most = PER_RUN) {
-  const due = files.filter((f) => !isHeld(f, index[f.path], archives)).sort((a, b) => b.mtime - a.mtime)
-  let bytes = 0
-  const take = due.filter((f, i) => (bytes += f.size) <= most || i === 0)
-  return { take, left: due.length - take.length }
-}
+/** The files to copy: those held nowhere in their present state, newest first. */
+export const dueFiles = (files, index, there) => files.filter((f) => !isHeld(f, index[f.path], there)).sort((a, b) => b.mtime - a.mtime)
 
 /** A folder name that is safe in a shell and different for every worktree. */
 export function folderFor(path, main) {
@@ -244,6 +265,15 @@ function lastTouched(main) {
     try { found.set(dirname(readFileSync(join(all, name, 'gitdir'), 'utf8').trim()), at(join(all, name))) } catch { /* being added or removed */ }
   }
   return found
+}
+
+/** Like run(), but never more than AT_ONCE side by side. Everything but the transfer goes through here. */
+let running = 0
+const waiting = []
+async function local(...args) {
+  if (running >= AT_ONCE) await new Promise((go) => waiting.push(go))
+  else running++
+  try { return await run(...args) } finally { if (waiting.length) waiting.shift()(); else running-- }
 }
 
 async function pool(items, work) {
@@ -274,17 +304,19 @@ function busyWith(file) {
 
 /**
  * What origin has now, asked afresh, because git here only remembers the last fetch: the tip of every
- * branch, when a branch was deleted there in the last year, and which commit each deletion took down.
+ * branch, what its tags point at, when a branch was deleted there in the last year, and which commit each
+ * deletion took down.
  * Null when a question had no answer.
  */
 async function askOrigin(main) {
   const lines = (r) => r.out.split('\n').filter(Boolean).map((l) => l.split('\t')), name = (ref) => ref.replace(/^refs\/heads\//, '')
   const [there, gone] = await Promise.all([
-    run('git', ['-C', main, 'ls-remote', 'origin', 'refs/heads/*'], { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }),
-    run('gh', ['api', '--paginate', 'repos/{owner}/{repo}/activity?activity_type=branch_deletion&time_period=year&per_page=100', '--jq', '.[] | [.ref, .timestamp, .before] | @tsv'], { cwd: main }),
+    local('git', ['-C', main, 'ls-remote', 'origin', 'refs/heads/*', 'refs/tags/*'], { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }),
+    local('gh', ['api', '--paginate', 'repos/{owner}/{repo}/activity?activity_type=branch_deletion&time_period=year&per_page=100', '--jq', '.[] | [.ref, .timestamp, .before] | @tsv'], { cwd: main }),
   ])
   if (there.code || !there.out || gone.code) return null
-  return { tips: new Map(lines(there).map(([tip, ref]) => [name(ref), tip])),
+  const isTag = ([, ref]) => ref.startsWith('refs/tags/')
+  return { tips: new Map(lines(there).filter((l) => !isTag(l)).map(([tip, ref]) => [name(ref), tip])), tags: new Set(lines(there).filter(isTag).map(([to]) => to)),
     deleted: new Map(lines(gone).reverse().map(([ref, at]) => [name(ref), at])), // newest first, so the last deletion stays
     takenDown: new Map(lines(gone).map(([ref, , tip]) => [tip, name(ref)])) }
 }
@@ -299,7 +331,7 @@ const known = async (main, tips) => new Set((await git(main, ['cat-file', '--bat
 async function matching(main, blobs, args) {
   const found = new Set()
   for (let i = 0; i < blobs.length; i += 5000) { // more would not fit on one command line
-    const r = await run('git', ['-C', main, 'grep', '-l', '-I', ...args, ...blobs.slice(i, i + 5000)], { limitMs: 180_000 })
+    const r = await local('git', ['-C', main, 'grep', '-l', '-I', ...(BACKUP ? ['--threads=1'] : []), ...args, ...blobs.slice(i, i + 5000)], { limitMs: 180_000 })
     if (![0, 1].includes(r.code) || r.err) throw new Error(r.err.split('\n')[0] || `git grep ended with ${r.code}`)
     for (const blob of r.out.split('\n').filter(Boolean)) found.add(blob)
   }
@@ -308,16 +340,27 @@ async function matching(main, blobs, args) {
 
 const git = async (cwd, args, more) => {
   // No optional locks: this must never make another builder's git command fail on index.lock.
-  const r = await run('git', ['--no-optional-locks', '-C', cwd, ...args], { limitMs: 300_000, ...more }) // slow, on a Mac that is busy
+  const r = await local('git', ['--no-optional-locks', '-C', cwd, ...args], { limitMs: 300_000, ...more }) // slow, on a Mac that is busy
   if (r.code) throw new Error(`git ${args.find((a) => /^[a-z]+(-[a-z]+)*$/.test(a))} in ${cwd}: ${r.err.split('\n')[0]}`)
   return r.out
+}
+
+/**
+ * Every commit that a stash entry, a tag or another ref of this repository points at, by name. Only read:
+ * the reflog lists the stash entries, and `git stash` is never run, because all worktrees share it.
+ */
+async function otherRefs(main) {
+  const refs = (await git(main, ['for-each-ref', '--format=%(refname)%09%(objectname)%09%(objecttype)%09%(*objectname)%09%(*objecttype)'])).split('\n').map((l) => l.split('\t'))
+    .filter(([ref, , type, , inside]) => (inside || type) === 'commit' && !/^refs\/(heads|remotes)\//.test(ref)).map(([ref, at, , inside]) => [ref, inside || at])
+  const entries = refs.some(([ref]) => ref === 'refs/stash') ? (await git(main, ['log', '-g', '--format=%H', 'refs/stash'])).split('\n').filter(Boolean) : []
+  return new Map([...entries.map((at, i) => [`stash@{${i}}`, at]), ...refs.filter(([ref]) => ref !== 'refs/stash')])
 }
 
 /** The uncommitted files of one worktree, sorted into what the backup keeps and what it leaves out. */
 async function readFiles(path, worktrees) {
   const status = parseStatus(await git(path, ['-c', 'core.preloadIndex=false', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--ignored=matching']))
   // What git ignores is not copied, only named. A folder that is ignored whole is one name.
-  const files = [], skipped = { ignored: status.ignored.filter((p) => !p.startsWith('.runtime/ledger/') && !p.split('/').some((part) => BUILD.has(part))), secretLike: [], tooLarge: [], otherRepositories: [], unreadable: [], evidence: 0, buildOutput: 0 }
+  const files = [], skipped = { ignored: status.ignored.filter((p) => !p.startsWith('.runtime/ledger/') && !isJunk(p.replace(/\/$/, ''))), secretLike: [], sealed: [], tooLarge: [], otherRepositories: [], unreadable: [], evidence: 0, buildOutput: 0 }
   let newest = 0
   for (const [list, known] of [[status.changed, true], [status.untracked, false]]) {
     for (const name of list) {
@@ -344,10 +387,12 @@ async function survey(main, only, index, save) {
   const worktrees = listed.filter((w) => existsSync(join(w.path, '.git')))
   const notWorktrees = listed.filter((w) => !worktrees.includes(w)).map((w) => w.path) // a folder whose .git is gone: nothing to compare it with
   const refs = async (where, strip) => new Map((await git(main, ['for-each-ref', `--format=%(refname:lstrip=${strip})%09%(objectname)`, where])).split('\n').filter(Boolean).map((l) => l.split('\t')))
-  const heads = await refs('refs/heads', 2), loose = [...new Set(worktrees.filter((w) => !w.branch && w.head).map((w) => w.head))]
+  const heads = await refs('refs/heads', 2), others = await otherRefs(main), loose = [...new Set(worktrees.filter((w) => !w.branch && w.head).map((w) => w.head))]
   // What is on origin is what origin says. This Mac's memory of it keeps branches that were deleted there, so
   // commits that are gone would count as public. It serves only when origin does not answer, and then all is held.
   const origin = await askOrigin(main), remote = origin?.tips ?? await refs('refs/remotes/origin', 3), onOrigin = await known(main, [...remote.values()])
+  // A tag that origin has too is safe there. Without its answer nobody knows which are, so none is listed.
+  for (const [ref, at] of others) if (origin ? origin.tags.has(at) : ref.startsWith('refs/tags/')) others.delete(ref)
   const notThere = [...onOrigin].map((t) => `^${t}`)
   // From the tips that were taken down to every commit that went with them. A tip this Mac never had cannot be followed.
   const gone = origin ? await known(main, [...origin.takenDown.keys()]) : new Set()
@@ -357,7 +402,7 @@ async function survey(main, only, index, save) {
     if (!origin.takenDown.has(commit)) origin.takenDown.set(commit, origin.takenDown.get(tip))
   }
   // The tips by name, not --branches: a builder may commit between two of these commands.
-  const log = (...how) => git(main, ['-c', 'core.quotePath=false', 'log', ...how, '--stdin'], { input: [...heads.values(), ...loose, ...notThere].join('\n') + '\n' })
+  const log = (...how) => git(main, ['-c', 'core.quotePath=false', '-c', 'log.showRoot=true', 'log', ...how, '--stdin'], { input: [...heads.values(), ...loose, ...others.values(), ...notThere].join('\n') + '\n' })
   const [raw, messages] = await Promise.all([log('--format=%x01%H %ct %P', '--raw', '-c', '--no-abbrev', '--no-renames'), log('--format=%x01%H%n%B')])
   const commits = parseCommits(raw), telling = new Set(messages.split('\x01').filter(holdsSecret).map((m) => m.split('\n')[0]))
   const blobs = [...new Set([...commits.values()].flatMap((c) => c.adds.filter((a) => !a.repository).map((a) => a.blob)))]
@@ -366,7 +411,7 @@ async function survey(main, only, index, save) {
   const published = new Set(line ? (await git(main, ['ls-tree', '-r', '--name-only', '-z', line])).split('\0') : [])
 
   const paths = new Set(worktrees.map((w) => w.path + '/')), read = new Map(), problems = [], unreadable = []
-  const wanted = only ? worktrees.filter((w) => w.path === only || w.branch === only)
+  const wanted = process.argv.includes('--commits') ? [] : only ? worktrees.filter((w) => w.path === only || w.branch === only)
     : process.argv.includes('--quick') ? quickList(worktrees, { readAt: index.readAt, held: new Set(index.held), touched: lastTouched(main) }) : worktrees
   // Kept as it goes, so a run that is stopped does not leave the next one to read everything again.
   const held = new Set(index.held.filter((p) => paths.has(p + '/'))), keep = () => { index.held = [...held]; save() }
@@ -386,15 +431,21 @@ async function survey(main, only, index, save) {
   if (!origin) problems.push('origin could not be asked which branches it has and which were deleted there, so every branch is held')
   // A broken worktree is named, and the rest of the list is good. When most are broken, something else is
   // wrong. And a backup that had to leave one out is no good one.
-  if (process.argv.includes('--backup')) problems.push(...unreadable.map((u) => `${u.path} was not copied, because it could not be read: ${u.why}`))
+  if (BACKUP) problems.push(...unreadable.map((u) => `${u.path} was not copied, because it could not be read: ${u.why}`))
   else if (unreadable.length > read.size) problems.push(`${unreadable.length} worktrees could not be read, the first: ${unreadable[0].why}`)
 
   // Only the names of blobs that match come back, never their text.
   let secret = null, text = null
+  const sealed = new Set()
   try {
     // 6 s against 33 for -E over 3,436 files, but not every git is built with it.
     const secrets = async () => { try { return await matching(main, blobs, ['-P', '-e', SECRET_TEXT]) } catch { return matching(main, blobs, ['-E', '-e', SECRET_TEXT]) } }
     ;[secret, text] = await Promise.all([secrets(), matching(main, blobs, ['-e', ''])]) // every file has a line, unless it is binary or empty
+    // git grep passes over a binary without a word, so those are read here.
+    for (const blob of blobs.filter((b) => !text.has(b) && sizes.get(b) > 0 && sizes.get(b) <= TOO_LARGE)) {
+      const said = searched('', await git(main, ['cat-file', 'blob', blob], { encoding: 'latin1' }))
+      if (said) ({ secret, sealed })[said].add(blob)
+    }
   } catch (e) {
     secret = null
     problems.push(`the unpushed files could not be checked for secrets, so every branch is held: ${e.message}`)
@@ -403,28 +454,32 @@ async function survey(main, only, index, save) {
   const rows = []
   const places = [...worktrees.map((w) => ({ ...w, head: heads.get(w.branch) ?? w.head })), ...[...heads].filter(([b]) => !worktrees.some((w) => w.branch === b)).map(([branch, head]) => ({ path: null, branch, head }))]
   const reach = new Map([...heads].filter(([, tip]) => commits.has(tip)).map(([b, tip]) => [b, unpushedFrom(tip, commits)]))
-  for (const { path, branch, head } of places) {
-    if (only && only !== path && only !== branch) continue
+  // A commit that a branch or worktree stands on has a row already.
+  const listedAlready = new Set([...[...reach.values()].flatMap((r) => [...r]), ...loose.flatMap((h) => [...unpushedFrom(h, commits)])])
+  for (const [ref, head] of others) if (commits.has(head) && !listedAlready.has(head)) places.push({ path: null, branch: null, ref, head })
+  for (const { path, branch, ref = null, head } of places) {
+    if (only && ![path, branch, ref].includes(only)) continue
     const own = read.get(path), unpushed = reach.get(branch) ?? unpushedFrom(head, commits)
     if (!unpushed.size && !own?.changed.length && !own?.untracked.length && !own?.deleted.length) continue
     const copy = index.copies[path], still = own?.files.filter((f) => !isHeld(f, copy?.files[f.path])).length ?? 0
-    const checked = secret && text && { secret, text, message: [...unpushed].some((h) => telling.has(h)) }
+    const checked = secret && text && { secret, text, sealed, message: [...unpushed].some((h) => telling.has(h)) }
     const given = { adds: [...unpushed].flatMap((h) => commits.get(h).adds), sizes, published, checked }
     let held = null, command = null
     if (unpushed.size && branch) {
       const tip = origin?.tips.get(branch)
-      const follows = tip ? (await run('git', ['-C', main, 'merge-base', '--is-ancestor', tip, head])).code === 0 : true
+      const follows = tip ? (await local('git', ['-C', main, 'merge-base', '--is-ancestor', tip, head])).code === 0 : true
       const why = (all) => heldBecause({ branch, lastCommit: commits.get(head).date, origin, follows, unpushed, ...given }, { ...options, all })
       held = why(options.all)
       if (!why(true) && /^[\w./+=@-]+$/.test(branch)) command = `node ${fileURLToPath(import.meta.url)} --push --only ${branch}${why(false) ? ' --all' : ''}`
-    } else if (unpushed.size) {
+    } else if (ref) held = `only ${ref} holds these commits, and this tool pushes branches only`
+    else if (unpushed.size) {
       const on = [...reach].find(([, set]) => set.has(head))?.[0]
       held = unfit(given) ?? (on ? `no branch checked out; the local branch ${on} holds the same commits` : `no branch holds these commits: git branch fix/<issue>-<name> ${head.slice(0, 9)}`)
     }
     // What the commits stand on, which is on origin. If a branch that held it goes from there, this row has more to save than its bundle holds.
     const base = [...new Set([...unpushed].flatMap((h) => commits.get(h).parents))].filter((h) => !commits.has(h)), kept = unpushed.size ? index.bundles[head] : null
     rows.push({
-      path, branch, head, base, unpushed: unpushed.size, lastCommitAt: unpushed.size ? new Date(commits.get(head).date * 1000).toISOString() : null,
+      path, branch, ref, head, base, unpushed: unpushed.size, lastCommitAt: unpushed.size ? new Date(commits.get(head).date * 1000).toISOString() : null,
       push: !unpushed.size ? 'none' : held ? 'held' : 'ready', heldBecause: held, pushCommand: command,
       pushedTo: !unpushed.size && remote.get(branch) ? branch : null,
       bundledTo: kept?.to ?? null, bundledAt: kept?.base.every((h) => !unpushed.has(h)) ? kept.at : null, bundleHeld: unpushed.size ? mustStay(given) : null,
@@ -433,7 +488,7 @@ async function survey(main, only, index, save) {
       skipped: own?.skipped ?? null, own,
     })
   }
-  return { rows, problems, notWorktrees, unreadable, total: worktrees.length, read: read.size, origin, looked: reach, unseen }
+  return { rows, problems, notWorktrees, unreadable, total: worktrees.length, read: read.size, origin, looked: reach, unseen, lasting: [...remote].filter(([r, tip]) => /^(main|release\/.+)$/.test(r) && onOrigin.has(tip)).map(([, tip]) => tip) }
 }
 
 /** Pushes the ready rows. `origin` is what the survey saw there, `looked` the commits it looked at, by branch. */
@@ -450,7 +505,7 @@ async function push(rows, main, { origin, looked }) {
       continue
     }
     // The inspected commit under the branch's own name. Without a plus sign the remote refuses anything but new commits on top.
-    const r = await run('git', ['-C', main, 'push', '--porcelain', 'origin', `${row.head}:refs/heads/${row.branch}`], { limitMs: 180_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
+    const r = await local('git', ['-C', main, 'push', '--porcelain', 'origin', `${row.head}:refs/heads/${row.branch}`], { limitMs: 180_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
     console.log(`${r.code ? 'NOT PUSHED' : 'pushed'}  ${row.branch}  ${row.head.slice(0, 9)}  ${row.unpushed} commits${r.code ? `  ${r.err.split('\n')[0]}` : ''}`)
     refused = r.code ? refused + 1 : 0
     if (r.code) problems.push(`${row.branch} was not pushed`)
@@ -480,21 +535,38 @@ function sendTar(cwd, names, remote) {
   })
 }
 
-/** Says that this Mac is too busy for a backup to go on, or null. What is left waits for the next run. */
-const tooBusy = (left) => (loadavg()[0] > Number(option('--load', BUSY)) ? `the backup stopped, because the load of this Mac is ${loadavg()[0].toFixed(1)}: ${left} left for the next run` : null)
+/** What a row is called: its worktree, its branch, or the stash entry, tag or other ref that holds it. */
+const named = (row) => row.path ?? row.branch ?? row.ref
+
+let holdFile = null
+/** Why a backup may not go on now, or null: a release has this Mac, or it is too busy. */
+async function mustStop() {
+  if (!holdFile || existsSync(holdFile)) { // asked again only when there is a hold to ask about
+    const { out } = await local('python3', [fileURLToPath(new URL('./heavy.py', import.meta.url)), 'status'])
+    const hold = /release hold: (.+)/.exec(out)?.[1], root = /^heavy: .* under (.+)$/m.exec(out)?.[1]
+    if (!hold || !root) return 'nobody could say whether a release holds this Mac'
+    holdFile = join(root, 'hold')
+    if (hold !== 'none') return `a release holds this Mac (${hold})`
+  }
+  const load = loadavg()[0], limit = Number(option('--load', BUSY))
+  return load > limit ? `the load of this Mac is ${load.toFixed(1)}, above ${limit}` : null
+}
 
 /**
- * Saves the commits that origin lacks: one bundle for each commit that a branch or worktree stands at. They
- * are made here one after the other and sent together, because a connection takes longer than a bundle.
+ * Saves the commits that origin lacks: one bundle for each commit that a branch, worktree or other ref
+ * stands at. They are made here one after the other and sent together, because a connection takes longer
+ * than a bundle. `told` takes what went wrong and what was left out.
  */
-async function bundle(rows, main, index, save, archives, unreadable) {
-  if (rows.some((r) => r.bundleHeld === UNCHECKED)) return ['no commits were saved, because they could not be checked for secrets']
-  const problems = rows.filter((r) => r.bundleHeld).map((r) => `the commits of ${r.path ?? r.branch} were not saved: ${r.bundleHeld}`), due = new Map(), made = []
+async function saveCommits({ rows, origin }, main, index, save, archives, told) {
+  if (rows.some((r) => r.bundleHeld === UNCHECKED)) return told.problems.push('no commits were saved, because they could not be checked for secrets')
+  if (!origin) return told.problems.push('no commits were saved, because origin could not be asked which ones it has')
+  told.leftOut.push(...rows.filter((r) => r.bundleHeld).map((r) => `the commits of ${named(r)}: ${r.bundleHeld}`))
+  const due = new Map(), made = []
   for (const r of rows.filter((r) => r.unpushed && !r.bundleHeld)) {
     if (r.bundledTo && !archives.has(r.bundledTo.replace('mira-rescue/', ''))) Object.assign(r, { bundledTo: null, bundledAt: null })
     if (!r.bundledAt) due.set(r.head, [...(due.get(r.head) ?? []), r])
   }
-  if (!due.size) return problems
+  if (!due.size) return
   const now = new Date(), day = now.toLocaleDateString('sv'), time = now.toLocaleTimeString('sv').replaceAll(':', ''), scratch = mkdtempSync(join(tmpdir(), 'mira-bundles-'))
   try {
     // A bundle can only name a ref. This empty repository reads the same objects, so none of ours is touched,
@@ -504,77 +576,101 @@ async function bundle(rows, main, index, save, archives, unreadable) {
     writeFileSync(join(own, 'objects', 'info', 'alternates'), (await git(main, ['rev-parse', '--path-format=absolute', '--git-path', 'objects'])))
     let left = due.size
     for (const [head, [row, ...others]] of due) {
-      const busy = tooBusy(`the commits of ${left} branches or worktrees are`)
-      if (busy) { problems.push(busy); break }
+      const why = await mustStop()
+      if (why) { told.leftOut.push(`${left} of ${due.size} bundles left to do. The backup stopped, because ${why}`); break }
       left--
-      const file = `${day}/${folderFor(row.path ?? join(main, 'branch', row.branch), main)}/${time}-${head.slice(0, 9)}.bundle`, to = join(out, file)
+      const file = `${day}/${folderFor(row.path ?? join(main, row.branch ? 'branch' : 'ref', named(row)), main)}/${time}-${head.slice(0, 9)}.bundle`, to = join(out, file)
       try {
         mkdirSync(dirname(to), { recursive: true })
         await git(own, ['update-ref', 'refs/heads/rescued', head])
         await git(own, ['-c', 'pack.threads=1', 'bundle', 'create', '-q', to, 'refs/heads/rescued', ...row.base.map((h) => `^${h}`)])
         const sha256 = createHash('sha256').update(readFileSync(to)).digest('hex')
-        writeFileSync(`${to}.json`, JSON.stringify({ worktree: row.path, branch: row.branch, alsoAt: others.map((r) => r.path ?? r.branch), head, base: row.base, commits: row.unpushed, at: now.toISOString(), sha256 }, null, 1) + '\n')
+        writeFileSync(`${to}.json`, JSON.stringify({ worktree: row.path, branch: row.branch, ref: row.ref, alsoAt: others.map(named), head, base: row.base, commits: row.unpushed, at: now.toISOString(), sha256 }, null, 1) + '\n')
         made.push({ head, file, sha256 })
-      } catch (e) {
-        const path = row.path ?? row.branch, why = `its commits could not be saved: ${e.message}`
-        unreadable.push({ path, why })
-        problems.push(`${path}: ${why}`)
-      }
+      } catch (e) { told.problems.push(`the commits of ${named(row)} could not be saved: ${e.message}`) }
     }
-    if (!made.length) return problems
+    if (!made.length) return
     const tar = `mira-rescue/${day}/commits-${time}.tgz`, sent = await sendTar(out, made.flatMap(({ file }) => [file, `${file}.json`]), tar)
     // Unpacked only when it has arrived whole, and over nothing that is there. Then every bundle is read back. The tar was this run's own.
     const saved = sent.ok && sent.here === sent.there
       ? await run('ssh', [...SSH, `umask 077 && tar -xzkf ${tar}.part -C mira-rescue && (cd mira-rescue && shasum -a 256 -c -) && rm ${tar}.part`], { input: made.map((m) => `${m.sha256}  ${m.file}\n`).join('') })
       : { code: 1, err: sent.why || 'the copy on Nexus differs from what was sent' }
-    if (saved.code) return [...problems, `the commits of ${made.length} branches or worktrees were not saved: ${saved.err.split('\n')[0]}`]
+    if (saved.code) return told.problems.push(`${made.length} bundles were not saved: ${saved.err.split('\n')[0]}`)
     for (const { head, file } of made) {
       index.bundles[head] = { to: `mira-rescue/${file}`, at: now.toISOString(), base: due.get(head)[0].base }
       for (const r of due.get(head)) Object.assign(r, { bundledTo: index.bundles[head].to, bundledAt: index.bundles[head].at })
     }
     save()
-    console.log(`saved the commits of ${made.reduce((n, { head }) => n + due.get(head).length, 0)} branches or worktrees in ${made.length} bundles`)
+    console.log(`saved ${made.length} bundles with the commits of ${made.reduce((n, { head }) => n + due.get(head).length, 0)} rows`)
   } finally { rmSync(scratch, { recursive: true, force: true }) }
-  return problems
 }
 
-async function backup(rows, main, index, save, unreadable) {
-  const there = await run('ssh', [...SSH, 'test ! -d mira-rescue || find mira-rescue -name "*.tgz" -o -name "*.bundle"'])
-  if (there.code) return [`Nexus could not be reached, so nothing was copied: ${there.err.split('\n').at(-1)}`]
-  const archives = new Set(there.out.split('\n').filter(Boolean).map((l) => l.replace(/^mira-rescue\//, '')))
-  const problems = [], more = rows.filter((r) => r.path && r.own && (r.own.files.length || r.own.deleted.length))
-  try { problems.push(...await bundle(rows, main, index, save, archives, unreadable)) } catch (e) { problems.push(`no commits were saved: ${e.message}`) }
-  for (const [i, row] of more.entries()) {
-    const busy = tooBusy(`the files of ${more.length - i} worktrees are`)
-    if (busy) { problems.push(busy); break }
-    const { deleted, skipped, startedAt } = row.own
-    const known = index.copies[row.path]?.files ?? {}, name = folderFor(row.path, main), when = new Date(startedAt)
-    const files = row.own.files.filter((f) => {
-      if (f.link || isHeld(f, known[f.path], archives)) return true // tar keeps a link as a link; a held file was looked at before
-      let text
-      try { text = readFileSync(join(row.path, f.path), 'latin1') } catch { skipped.unreadable.push(f.path); return false }
-      if (holdsSecret(text)) { skipped.secretLike.push(f.path); return false }
-      return true
-    })
-    const day = when.toLocaleDateString('sv'), time = when.toLocaleTimeString('sv').replaceAll(':', '')
-    const { take, left } = dueFiles(files, known, archives)
-    if (take.length) {
-      const archive = `${day}/${name}/${time}.tgz`
-      const sent = await sendTar(row.path, take.map((f) => f.path), `mira-rescue/${archive}`)
-      if (!sent.ok || sent.here !== sent.there) { problems.push(`${row.path} was not copied: ${sent.why || 'the copy on Nexus differs from what was sent'}`); continue }
-      const holds = Object.fromEntries(files.flatMap((f) => (take.includes(f) ? [[f.path, { size: f.size, mtime: f.mtime, in: archive }]] : known[f.path] ? [[f.path, known[f.path]]] : [])))
-      const manifest = { worktree: row.path, branch: row.branch, head: row.head, at: when.toISOString(), archive, sha256: sent.here, files: holds, notYetCopied: left, deleted, skipped }
-      const base = `mira-rescue/${archive}`
-      const named = await run('ssh', [...SSH, `umask 077 && cat > ${base}.json.part && mv -n ${base}.part ${base} && mv -n ${base}.json.part ${base}.json`], { input: JSON.stringify(manifest, null, 1) + '\n' })
-      if (named.code) { problems.push(`${row.path} was sent but not named on Nexus: ${named.err.split('\n')[0]}`); continue }
-      index.copies[row.path] = { to: `mira-rescue/${name}`, at: left ? null : when.toISOString(), files: holds }
-      save()
-      console.log(`copied  ${row.path}  ${take.length} files${left ? `, ${left} left for the next run` : ''}`)
-    }
+/**
+ * Saves uncommitted files, one worktree after the other. Each file is read once, and those very bytes are
+ * searched and put into a scratch folder, from which the tar is made. So nothing goes out that was
+ * written after the search.
+ */
+async function saveFiles({ rows, lasting }, main, index, save, archives, told) {
+  const todo = rows.filter((r) => r.path && r.own && (r.own.files.length || r.own.deleted.length))
+  if (!todo.length) return
+  const there = new Set((await git(main, ['rev-list', '--objects', '--filter=object:type=blob', '--no-object-names', '--stdin'], { input: lasting.map((t) => `${t}\n`).join('') })).split('\n').filter(Boolean)), published = new Set(there)
+  for (const a of archives) there.add(a)
+  for (const [i, row] of todo.entries()) {
+    const stop = await mustStop()
+    if (stop) { told.leftOut.push(`the files of ${todo.length - i} of ${todo.length} worktrees left to do. The backup stopped, because ${stop}`); break }
+    const { deleted, skipped, startedAt } = row.own, known = index.copies[row.path]?.files ?? {}, name = folderFor(row.path, main), when = new Date(startedAt)
+    const archive = `${when.toLocaleDateString('sv')}/${name}/${when.toLocaleTimeString('sv').replaceAll(':', '')}.tgz`, scratch = mkdtempSync(join(tmpdir(), 'mira-files-'))
+    const due = dueFiles(row.own.files, known, there), late = new Set(due), take = [], holds = Object.fromEntries(row.own.files.filter((f) => !late.has(f)).map((f) => [f.path, known[f.path]]))
+    let bytes = 0, left = 0, news = String(deleted) !== String(index.copies[row.path]?.deleted ?? '')
+    try {
+      for (const f of due) {
+        if (bytes && bytes + f.size > PER_RUN) { left++; continue }
+        const from = join(row.path, f.path), to = join(scratch, f.path)
+        try {
+          if (f.link) { mkdirSync(dirname(to), { recursive: true }); symlinkSync(readlinkSync(from), to) } else {
+            const text = readFileSync(from), blob = createHash('sha1').update(`blob ${text.length}\0`).update(text).digest('hex')
+            if (published.has(blob)) { holds[f.path] = { size: f.size, mtime: f.mtime, blob }; news = true; continue }
+            const said = searched(f.path, text.toString('latin1'))
+            if (said) { skipped[said === 'secret' ? 'secretLike' : 'sealed'].push(f.path); continue }
+            mkdirSync(dirname(to), { recursive: true })
+            writeFileSync(to, text, { mode: lstatSync(from).mode & 0o700 })
+            utimesSync(to, f.mtime / 1000, f.mtime / 1000)
+          }
+        } catch { skipped.unreadable.push(f.path); continue }
+        bytes += f.size
+        take.push(f)
+        holds[f.path] = { size: f.size, mtime: f.mtime, in: archive }
+      }
+      for (const [why, paths] of [['look like secrets', skipped.secretLike], ['are packed or binary and cannot be searched for secrets', skipped.sealed], ['are over 50 MB', skipped.tooLarge], ['could not be read', skipped.unreadable]]) {
+        if (paths.length) told.leftOut.push(`${paths.length} files in ${row.path} that ${why}: ${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more, all named in the record` : ''}`)
+      }
+      if (left) told.leftOut.push(`${left} files in ${row.path} left to do, because one run takes ${PER_RUN / MB} MB of a worktree`)
+      if (take.length || news) {
+        // Without a new file there is no tar, but the manifest still has to say what was deleted and which blob each file is.
+        const sent = take.length ? await sendTar(scratch, take.map((f) => f.path), `mira-rescue/${archive}`) : { ok: true }
+        if (!sent.ok || sent.here !== sent.there) { told.problems.push(`${row.path} was not copied: ${sent.why || 'the copy on Nexus differs from what was sent'}`); continue }
+        const manifest = { worktree: row.path, branch: row.branch, head: row.head, at: when.toISOString(), archive: take.length ? archive : null, sha256: sent.here ?? null, files: holds, notYetCopied: left, deleted, skipped }, base = `mira-rescue/${archive}`
+        const written = await run('ssh', [...SSH, `umask 077 && mkdir -p ${dirname(base)} && cat > ${base}.json.part ${take.length ? `&& mv -n ${base}.part ${base} ` : ''}&& mv -n ${base}.json.part ${base}.json`], { input: JSON.stringify(manifest, null, 1) + '\n' })
+        if (written.code) { told.problems.push(`${row.path} was sent but not named on Nexus: ${written.err.split('\n')[0]}`); continue }
+        console.log(`copied  ${row.path}  ${take.length} files${left ? `, ${left} left for the next run` : ''}`)
+        index.copies[row.path] = { to: `mira-rescue/${name}`, at: left ? null : when.toISOString(), files: holds, deleted }
+        save()
+      }
+    } finally { rmSync(scratch, { recursive: true, force: true }) }
     // `copiedAt` is set only when every file it keeps is held there.
     Object.assign(row, { stillToCopy: left, copiedTo: index.copies[row.path]?.to ?? null, copiedAt: left ? null : index.copies[row.path]?.at ?? null })
   }
-  return problems
+}
+
+async function backup(found, main, index, save, told) {
+  const there = await run('ssh', [...SSH, 'umask 077 && mkdir -p mira-rescue && chmod 700 mira-rescue && ls -ld mira-rescue && find mira-rescue -name "*.tgz" -o -name "*.bundle"'])
+  if (there.code) return told.problems.push(`Nexus could not be reached, so nothing was copied: ${there.err.split('\n').at(-1)}`)
+  const [folder, ...paths] = there.out.split('\n').filter(Boolean), archives = new Set(paths.map((l) => l.replace(/^mira-rescue\//, '')))
+  if (!/^drwx------[ @.]/.test(folder)) return told.problems.push(`nothing was copied, because others could read the folder on Nexus: ${folder}`) // a plus sign there is one more rule about who may
+  const both = !process.argv.includes('--commits') && !process.argv.includes('--files')
+  for (const [flag, what, work] of [['--commits', 'commits', saveCommits], ['--files', 'files', saveFiles]]) {
+    if (both || process.argv.includes(flag)) try { await work(found, main, index, save, archives, told) } catch (e) { told.problems.push(`the ${what} were not all saved: ${e.message}`) }
+  }
 }
 
 async function main() {
@@ -586,27 +682,33 @@ async function main() {
   const indexFile = file.replace(/(\.json)?$/, '-index.json'), index = { readAt: {}, held: [], copies: {}, bundles: {}, ...readRecord(indexFile) }
   const save = () => writeWhole(indexFile, index), busy = busyWith(`${indexFile}.lock`)
   if (busy) { console.error(`another run, process ${busy}, is at work on this record, so this one did nothing`); process.exitCode = 75; return }
+  // Nothing is above what is not a number, so such a limit would never stop it.
+  if (Number.isNaN(Number(option('--load', BUSY)))) { console.error(`--load takes a number, not ${option('--load')}`); process.exitCode = 2; return }
+  // Before it reads anything: the look itself is work for this Mac too.
+  const stop = BACKUP ? await mustStop() : null
+  if (stop) { console.error(`NOT SAVED  everything is left to do. The backup did not start, because ${stop}`); process.exitCode = 1; return }
   let found
   try { found = await survey(main, only, index, save) } catch (e) {
     // Say so and keep what is known: no record at all reads as nothing to rescue.
-    writeWhole(file, { version: 1, source: 'local-rescue', goodAt: null, rows: [], ...previous, at, ok: false, problem: e.message })
+    if (!flag('--commits')) writeWhole(file, { version: 1, source: 'local-rescue', goodAt: null, rows: [], ...previous, at, ok: false, problem: e.message })
     console.error(`PROBLEM  ${e.message}`)
     process.exitCode = 1
     return
   }
-  const { rows, problems, notWorktrees, unreadable, total, read, unseen } = found
+  const { rows, problems, notWorktrees, unreadable, total, read, unseen } = found, told = { problems, leftOut: [] }
   if (flag('--push') && found.origin) try { problems.push(...await push(rows, main, found)) } catch (e) { problems.push(`pushing stopped: ${e.message}`) }
-  if (flag('--backup')) problems.push(...await backup(rows, main, index, save, unreadable))
+  if (BACKUP) await backup(found, main, index, save, told)
   save()
 
   const sum = (f) => rows.reduce((n, r) => n + f(r), 0)
   if (!flag('--counts')) {
     for (const r of rows) {
-      console.log(`\n${r.path ?? '(no worktree)'}  ${r.branch ?? '(no branch)'}  ${r.head.slice(0, 9)}`)
+      console.log(`\n${r.path ?? '(no worktree)'}  ${r.branch ?? r.ref ?? '(no branch)'}  ${r.head.slice(0, 9)}`)
       if (r.unpushed) console.log(`  ${r.unpushed} commits on no remote, ${r.push}${r.heldBecause ? `: ${r.heldBecause}` : ''}${r.pushCommand ? `\n  ${r.pushCommand}` : ''}`)
       if (r.unpushed) console.log(`  ${r.bundleHeld ? `never saved elsewhere: ${r.bundleHeld}` : r.bundledAt ? `commits saved ${r.bundledAt}` : 'commits not saved'}`)
       if (r.files || r.untracked) console.log(`  ${r.files} changed files, ${r.untracked} new, last edit ${r.newestEdit ?? 'unknown'}, ${r.copiedAt ? `copied ${r.copiedAt}` : 'not copied'}`)
-      if (r.skipped?.secretLike.length) console.log(`  looks like a secret, not opened and not copied: ${r.skipped.secretLike.join(', ')}`)
+      if (r.skipped?.secretLike.length) console.log(`  looks like a secret, not copied: ${r.skipped.secretLike.join(', ')}`)
+      if (r.skipped?.sealed.length) console.log(`  cannot be searched for secrets, not copied: ${r.skipped.sealed.join(', ')}`)
       if (r.skipped?.tooLarge.length) console.log(`  over 50 MB, not copied: ${r.skipped.tooLarge.join(', ')}`)
       if (r.skipped?.ignored.length) console.log(`  ignored by git, not copied: ${r.skipped.ignored.slice(0, 10).join(', ')}${r.skipped.ignored.length > 10 ? ` and ${r.skipped.ignored.length - 10} more` : ''}`)
       if (r.skipped?.otherRepositories.length) console.log(`  another repository, not copied: ${r.skipped.otherRepositories.join(', ')}`)
@@ -614,23 +716,27 @@ async function main() {
     console.log('')
   }
   const reasons = {}
-  for (const r of rows) if (r.push === 'held') { const why = r.heldBecause.split(/[:;]/)[0].replace(r.branch, 'branch').replace(/ on \d{4}-\d\d-\d\d$/, ''); reasons[why] = (reasons[why] ?? 0) + 1 }
-  console.log(`read the files of ${read} of ${total} worktrees${notWorktrees.length ? `, and ${notWorktrees.length} folders have lost their .git, so nobody can say what changed there: ${notWorktrees.join(', ')}` : ''}`)
+  for (const r of rows) if (r.push === 'held') { const why = r.heldBecause.split(/[:;]/)[0].replace(r.branch, 'branch').replace(r.ref, 'a stash entry, tag or other ref').replace(/ on \d{4}-\d\d-\d\d$/, ''); reasons[why] = (reasons[why] ?? 0) + 1 }
+  if (!flag('--commits')) console.log(`read the files of ${read} of ${total} worktrees${notWorktrees.length ? `, and ${notWorktrees.length} folders have lost their .git, so nobody can say what changed there: ${notWorktrees.join(', ')}` : ''}`)
   console.log(`commits on no remote: ${rows.filter((r) => r.unpushed).length} branches or worktrees, ${rows.filter((r) => r.push === 'ready').length} ready to push, ${rows.filter((r) => r.push === 'held').length} held`)
   for (const [why, n] of Object.entries(reasons).sort((a, b) => b[1] - a[1])) console.log(`  held ${String(n).padStart(4)}  ${why}`)
   if (unseen) console.log(`  not compared: ${unseen} branches deleted on origin whose last commit was never on this Mac. A part of one of them would not be noticed`)
   console.log(`  ${rows.filter((r) => r.bundledAt).length} have their commits saved on Nexus, ${rows.filter((r) => r.unpushed && !r.bundledAt && !r.bundleHeld).length} have not, ${rows.filter((r) => r.bundleHeld).length} must stay on this Mac`)
-  console.log(`uncommitted files: ${rows.filter((r) => r.files || r.untracked).length} worktrees, ${sum((r) => r.files)} changed, ${sum((r) => r.untracked)} new`)
-  console.log(`  a backup would keep ${sum((r) => r.own?.files.length ?? 0)} files, ${Math.round(sum((r) => (r.own?.files ?? []).reduce((n, f) => n + f.size, 0)) / MB)} MB`)
-  console.log(`  left out: ${sum((r) => r.skipped?.secretLike.length ?? 0)} that look like secrets, ${sum((r) => r.skipped?.tooLarge.length ?? 0)} over 50 MB, ${sum((r) => r.skipped?.evidence ?? 0)} pictures and archives under .runtime, ${sum((r) => r.skipped?.buildOutput ?? 0)} build files, ${sum((r) => r.skipped?.ignored.length ?? 0)} files or folders that git ignores, ${sum((r) => r.skipped?.otherRepositories.length ?? 0)} other repositories`)
+  if (rows.some((r) => r.ref)) console.log(`  ${rows.filter((r) => r.ref).length} of them are no branch: ${rows.filter((r) => r.ref).map((r) => r.ref).join(', ')}`)
+  if (!flag('--commits')) {
+    console.log(`uncommitted files: ${rows.filter((r) => r.files || r.untracked).length} worktrees, ${sum((r) => r.files)} changed, ${sum((r) => r.untracked)} new`)
+    console.log(`  a backup would keep ${sum((r) => r.own?.files.length ?? 0)} files, ${Math.round(sum((r) => (r.own?.files ?? []).reduce((n, f) => n + f.size, 0)) / MB)} MB`)
+    console.log(`  left out: ${sum((r) => r.skipped?.secretLike.length ?? 0)} that look like secrets, ${sum((r) => r.skipped?.sealed.length ?? 0)} that cannot be searched, ${sum((r) => r.skipped?.tooLarge.length ?? 0)} over 50 MB, ${sum((r) => r.skipped?.evidence ?? 0)} pictures and archives under .runtime, ${sum((r) => r.skipped?.buildOutput ?? 0)} build files, ${sum((r) => r.skipped?.ignored.length ?? 0)} files or folders that git ignores, ${sum((r) => r.skipped?.otherRepositories.length ?? 0)} other repositories`)
+  }
   for (const u of unreadable) console.error(`NOT READ  ${u.path}: ${u.why}`)
+  for (const l of told.leftOut) console.error(`NOT SAVED  ${l}`)
   for (const p of problems) console.error(`PROBLEM  ${p}`)
 
   for (const r of rows) { delete r.own; delete r.base }
   const ok = !problems.length
   // A look at one worktree must not replace the record of all of them.
-  if (!only || option('--out')) writeWhole(file, { version: 1, source: 'local-rescue', at, goodAt: ok ? at : previous?.goodAt ?? null, ok, problem: ok ? null : `${problems.length} problems, the first: ${problems[0]}`, worktrees: total, read, notWorktrees, unreadable, rows })
-  if (!ok) process.exitCode = 1
+  if ((!only || option('--out')) && !flag('--commits')) writeWhole(file, { version: 1, source: 'local-rescue', at, goodAt: ok ? at : previous?.goodAt ?? null, ok, problem: ok ? null : `${problems.length} problems, the first: ${problems[0]}`, worktrees: total, read, notWorktrees, unreadable, rows })
+  if (!ok || told.leftOut.length) process.exitCode = 1
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) await main()

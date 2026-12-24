@@ -15,12 +15,12 @@ export const SSH = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-
  * only. A child ended by a signal gives 128 and the signal's number, as a shell does: never 0 or 1, which
  * grep and git use for an answer.
  */
-export function run(cmd, args, { input, cwd, env, limitMs = 60_000 } = {}) {
+export function run(cmd, args, { input, cwd, env, limitMs = 60_000, encoding = 'utf8' } = {}) {
   return new Promise((done) => {
     const out = [], err = []
     const child = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
     const clock = setTimeout(() => { err.push(Buffer.from(`stopped after ${limitMs / 1000} s`)); child.kill('SIGTERM') }, limitMs)
-    const end = (code) => { clearTimeout(clock); done({ code, out: Buffer.concat(out).toString('utf8'), err: Buffer.concat(err).toString('utf8').trim() }) }
+    const end = (code) => { clearTimeout(clock); done({ code, out: Buffer.concat(out).toString(encoding), err: Buffer.concat(err).toString('utf8').trim() }) }
     child.stdout.on('data', (d) => out.push(d))
     child.stderr.on('data', (d) => err.push(d))
     child.on('error', (e) => { err.push(Buffer.from(e.message)); end(127) })
