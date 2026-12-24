@@ -40,23 +40,31 @@ export const RAMP_ROAD_END_BLEND = 10
  * climbs back to the natural ground. On four of twelve shipped Alpine seeds a driver turning onto
  * the monument road met a step of 29 to 77 degrees within 26 m (24 December 2026).
  *
- * Now the approach's own flat is graded all the way to the network road's flat, and its sides
- * there lie back as faces and banks. And a junction is chosen, where there is one, at which the
- * network road stands no more than MOUTH_CUT_MOST from the ground the approach sets out across:
- * opening a 22 m cutting would trade a hump for a slot.
+ * Now, in the 12 m beside a network road's flat, the approach eases from that road's own height
+ * (not from its bank) to its own profile, by distance from that road, and its sides there lie
+ * back as faces and banks. The network road's flat is never moved, so where the two flats overlap
+ * the approach can only be as smooth as the two roads are close in height: a junction that leaves
+ * a road on a grade at a shallow angle has the two surfaces metres apart while they still share
+ * ground. So the planner works out the surface each junction would leave and takes the cheapest
+ * one a wheeled vehicle can drive (MOUTH_STEP_PLAN_DEG) at which the network road stands no more
+ * than MOUTH_CUT_MOST from the ground the approach sets out across: opening a 22 m cutting would
+ * trade a hump for a slot.
  */
 export const MOUTH_CUT_MOST = 9
 /** Rise over run of a cut face beside the mouth (about 50 degrees) and of a fill bank (about 38). */
 const MOUTH_BATTER = 1.19
 const MOUTH_BANK = 0.78
-/** Over this many metres off the network road's flat the approach eases from that road's own height to its profile. */
-const MOUTH_EASE = 8
 /**
  * The steepest 4 m step a wheeled vehicle is asked to take on a road, degrees: the Buggy's tested
  * climb, 0.249 rise over run. No vehicle module holds this figure today; this is its one home for
  * the road tests until one does.
  */
 export const ROAD_STEP_MOST_DEG = 14
+/**
+ * The steepest 4 m step the planner accepts in the surface it works out for a junction, degrees.
+ * Under the limit above by what a 4 m grid of triangles does to a surface worked out on lines.
+ */
+const MOUTH_STEP_PLAN_DEG = ROAD_STEP_MOST_DEG - 3
 
 /** The junction a monument approach was given, for tools and the test. */
 export interface MonumentJoin {
@@ -68,17 +76,21 @@ export interface MonumentJoin {
   road: number
   /** How far the ground the approach sets out across stood from the network road's height, metres. */
   depth: number
+  /** The steepest 4 m step the planner worked out for the approach beside network roads, degrees. */
+  step: number
   /** The tallest cut face and deepest fill left beside the mouth, metres against the approach. */
   face: number
   fill: number
   /**
-   * Where the nearest, cheapest junction was passed over for standing in a cutting deeper than
-   * MOUTH_CUT_MOST: that junction's depth, how far from it the chosen one is, and how much longer
-   * the approach became, metres. Absent where the first choice stood.
+   * Where the nearest, cheapest junction (the one always chosen before #1060) was passed over for
+   * its step or its cutting: that junction's depth and step, how far from it the chosen one is,
+   * and how much longer the approach became, metres. Absent where the first choice stood.
    */
-  passed?: { depth: number; moved: number; longer: number }
-  /** True where every junction in reach stood in a deeper cutting and the first choice was kept. */
+  passed?: { depth: number; step: number; moved: number; longer: number }
+  /** True where every drivable junction in reach stood in a cutting deeper than MOUTH_CUT_MOST. */
   deep: boolean
+  /** True where no junction in reach was drivable as worked out and the nearest, cheapest was kept. */
+  steep: boolean
 }
 
 declare module './generate' {
@@ -295,6 +307,30 @@ function sampleRoadDist(data: TerrainData, x: number, z: number): number {
   const ix = Math.max(0, Math.min(data.resolution - 1, Math.round((wx + half) / data.cell)))
   const iz = Math.max(0, Math.min(data.resolution - 1, Math.round((wz + half) / data.cell)))
   return data.roadDist[iz * data.resolution + ix]
+}
+
+/**
+ * The height of the network road beside a point in that road's shoulder (#1060): the ground just
+ * inside the road's flat, found by stepping down the road distances. `ground` and `net` are the
+ * heights and road distances as they stood before anything was graded against that road.
+ */
+function networkFlatHeight(data: TerrainData, ground: Float32Array, net: Float32Array, x: number, z: number): number {
+  const { size, cell, resolution } = data
+  const half = size / 2, period = resolution - 1
+  const wx = wrapCoord(x, size), wz = wrapCoord(z, size)
+  const col = Math.max(0, Math.min(period, Math.round((wx + half) / cell)))
+  const row = Math.max(0, Math.min(period, Math.round((wz + half) / cell)))
+  const i = row * resolution + col
+  const e = net[row * resolution + Math.min(period, col + 1)] - net[row * resolution + Math.max(0, col - 1)]
+  const n = net[Math.min(period, row + 1) * resolution + col] - net[Math.max(0, row - 1) * resolution + col]
+  const len = Math.sqrt(e * e + n * n)
+  if (len < 1e-6) return ground[i]
+  // Down the distance field to a point 2 m inside the flat.
+  const back = net[i] - ROAD_FLAT_HALF + 2
+  const fx = Math.max(0, Math.min(period - 1e-3, (wx - e / len * back + half) / cell))
+  const fz = Math.max(0, Math.min(period - 1e-3, (wz - n / len * back + half) / cell))
+  const ix = Math.floor(fx), iz = Math.floor(fz), u = fx - ix, w = fz - iz, k = iz * resolution + ix
+  return (ground[k] * (1 - u) + ground[k + 1] * u) * (1 - w) + (ground[k + resolution] * (1 - u) + ground[k + resolution + 1] * u) * w
 }
 
 function liquidClear(data: TerrainData, x: number, z: number, pad: number, grid: LiquidGrid | null = null): boolean {
@@ -908,20 +944,6 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler, plan: NonNulla
   const was = surface ? heights.slice() : null
   const net = surface ? roadDist.slice() : null
   let mouthFace = 0, mouthFill = 0
-  /** The network road's height beside cell i: the ground as it stood, just inside that road's flat. */
-  const networkHeight = (i: number, x: number, z: number): number => {
-    const row = Math.floor(i / resolution), col = i - row * resolution
-    const e = net![row * resolution + Math.min(period, col + 1)] - net![row * resolution + Math.max(0, col - 1)]
-    const n = net![Math.min(period, row + 1) * resolution + col] - net![Math.max(0, row - 1) * resolution + col]
-    const len = Math.sqrt(e * e + n * n)
-    if (len < 1e-6) return was![i]
-    // Down the distance field to a point 2 m inside the flat.
-    const back = net![i] - ROAD_FLAT_HALF + 2
-    const fx = Math.max(0, Math.min(period - 1e-3, (x - e / len * back + half) / cell))
-    const fz = Math.max(0, Math.min(period - 1e-3, (z - n / len * back + half) / cell))
-    const ix = Math.floor(fx), iz = Math.floor(fz), u = fx - ix, w = fz - iz, k = iz * resolution + ix
-    return (was![k] * (1 - u) + was![k + 1] * u) * (1 - w) + (was![k + resolution] * (1 - u) + was![k + resolution + 1] * u) * w
-  }
   const first = (a: number, b: number) => Math.floor((Math.min(a, b) - reach + half) / cell)
   const last = (a: number, b: number) => Math.ceil((Math.max(a, b) + reach + half) / cell)
   for (let iz = first(az, bz); iz <= last(az, bz); iz++) {
@@ -940,20 +962,21 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler, plan: NonNulla
       const ends = surface ? 1 : (1 - smoothstep(end - RAMP_ROAD_END_BLEND, end, along)) * (landing ? smoothstep(start, start + 10, along) : 1)
       const near = net ? net[i] : Infinity
       if (near > ROAD_FLAT_HALF && near < reach) {
-        // Beside a network road, off its flat: its bank and shoulder, which the weights below
-        // would mostly keep. On the approach's own flat the ground is the approach, eased from the
-        // network road's height where that road is not level along the mouth. Beside the flat the
-        // old blend stands, but no higher than a face and no lower than a bank from the flat's edge.
-        const target = profile(along)
+        // Beside a network road, off its flat: its shoulder, where the weights below would keep
+        // that road's bank. The approach meets the road here: from the network road's own height
+        // at the edge of its flat to the approach's profile 12 m out, by distance from that road.
+        // On the approach's flat the ground is that; beside it the ground blends to what stood, no
+        // higher than a face and no lower than a bank from the flat's edge.
+        const road = networkFlatHeight(data, was!, net!, x + ox, z + oz)
+        const meet = road + (profile(along) - road) * smoothstep(ROAD_FLAT_HALF, reach, near)
         if (distance <= ROAD_FLAT_HALF) {
-          const ease = along <= start + reach ? smoothstep(ROAD_FLAT_HALF, ROAD_FLAT_HALF + MOUTH_EASE, near) : 1
-          heights[i] = ease < 1 ? networkHeight(i, x + ox, z + oz) * (1 - ease) + target * ease : target
+          heights[i] = meet
         } else {
           const out = distance - ROAD_FLAT_HALF
-          const blended = heights[i] + (target - heights[i]) * edge * join * ends
-          heights[i] = Math.max(target - out * MOUTH_BANK, Math.min(target + out * MOUTH_BATTER, blended))
-          if (heights[i] - target > mouthFace) mouthFace = heights[i] - target
-          if (target - heights[i] > mouthFill) mouthFill = target - heights[i]
+          const blended = heights[i] + (meet - heights[i]) * edge
+          heights[i] = Math.max(meet - out * MOUTH_BANK, Math.min(meet + out * MOUTH_BATTER, blended))
+          if (heights[i] - meet > mouthFace) mouthFace = heights[i] - meet
+          if (meet - heights[i] > mouthFill) mouthFill = meet - heights[i]
         }
       } else {
         heights[i] += (profile(along) - heights[i]) * edge * join * ends
@@ -991,35 +1014,67 @@ export function planMonumentApproach(data: TerrainData, sampler: HeightSampler, 
     .map(p => { const mdx = mon.x - p.x, mdz = mon.z - p.z; return { p, length: Math.sqrt(mdx * mdx + mdz * mdz) } })
     .filter(join => join.length <= limit)
     .sort((a, b) => a.length - b.length)
-  let bestCost = Infinity
-  let best: NonNullable<ReturnType<typeof planRampRoad>> | undefined
-  // The cheapest junction of all, whatever cutting it stands in: what was always chosen, kept
-  // where nothing shallower is in reach, and reported where something shallower was taken.
-  let deepCost = Infinity, deepDepth = 0
-  let deep: typeof best
-  let bestDepth = 0
-  /** How far the ground the approach sets out across stands from the network road's height. */
-  const mouthDepth = (p: { x: number; z: number }, dx: number, dz: number, y0: number, end: number) => {
+  type Plan = NonNullable<ReturnType<typeof planRampRoad>>
+  /** A junction with what the planner read of it: its cost, its cutting and its steepest step. */
+  interface Junction { plan: Plan; cost: number; depth: number; step: number }
+  // Three junctions are kept, each the cheapest of its kind: one that is drivable and stands in
+  // no deep cutting (taken where there is one), one that is drivable in whatever cutting, and the
+  // cheapest of all, which is what was always chosen before #1060 and is kept where nothing
+  // drivable is in reach, so a monument that had an approach still has one.
+  let best: Junction | undefined, sound: Junction | undefined, first: Junction | undefined
+  const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
+  const { heights, roadDist } = data
+  /**
+   * The surface the grader will leave on a line `side` metres off the centre, `d` metres up the
+   * approach: a network road's flat stays as it is, the 12 m beside it eases from that road's
+   * height to the profile, and beyond that the ground is the profile.
+   */
+  const surface = (p: { x: number; z: number }, dx: number, dz: number, y0: number, y1: number, end: number, d: number, side: number) => {
+    const x = p.x + dx * d - dz * side, z = p.z + dz * d + dx * side
+    const near = sampleRoadDist(data, x, z)
+    if (near <= ROAD_FLAT_HALF) return sampler.heightAt(x, z)
+    const target = y0 + (y1 - y0) * smoothstep(0, end, d)
+    if (near >= reach) return target
+    const road = networkFlatHeight(data, heights, roadDist, x, z)
+    return road + (target - road) * smoothstep(ROAD_FLAT_HALF, reach, near)
+  }
+  /** The steepest 4 m step on that surface, on the centre line and both wheel lines, wherever a network road is near: degrees. */
+  const mouthStep = (p: { x: number; z: number }, dx: number, dz: number, y0: number, y1: number, end: number) => {
+    let most = 0
+    for (let d = 0; d + 4 <= end; d += 2) {
+      // Far from every network road the surface is the profile, whose grade is already capped.
+      if (sampleRoadDist(data, p.x + dx * (d + 2), p.z + dz * (d + 2)) > reach + 12) continue
+      for (const side of [0, 6, -6]) {
+        const rise = surface(p, dx, dz, y0, y1, end, d + 4, side) - surface(p, dx, dz, y0, y1, end, d, side)
+        most = Math.max(most, Math.abs(rise) / 4)
+      }
+    }
+    return Math.atan(most) * 180 / Math.PI
+  }
+  /** How far the ground the approach sets out across, off the network road's flat, stands from the approach: the cutting or fill its mouth opens, metres. */
+  const mouthDepth = (p: { x: number; z: number }, dx: number, dz: number, y0: number, y1: number, end: number) => {
     let most = 0
     for (let d = 12; d <= 24 && d < end; d += 4) for (const side of [0, 6, -6]) {
-      const h = sampler.heightAt(p.x + dx * d - dz * side, p.z + dz * d + dx * side)
-      most = Math.max(most, Math.abs(h - y0))
+      const x = p.x + dx * d - dz * side, z = p.z + dz * d + dx * side
+      if (sampleRoadDist(data, x, z) <= ROAD_FLAT_HALF) continue
+      most = Math.max(most, Math.abs(sampler.heightAt(x, z) - (y0 + (y1 - y0) * smoothstep(0, end, d))))
     }
     return most
   }
   for (const { p, length } of joins) {
     const end = length
     if (end < 4) continue
-    if (end >= bestCost) break
-    // A junction out of the cutting is looked for near the first choice, not across the world:
-    // an approach at most twice as long and 150 m.
-    if (deep && !best && end > deep.end * 2 + 150) break
+    // No junction further off can be cheaper than the one that will be taken.
+    const beat = best ? best.cost : Infinity
+    if (end >= beat) break
+    // A better junction is looked for near the first choice, not across the world: an approach
+    // at most twice as long and 150 m. The search for the cheapest of all runs as far as it
+    // always did, until no approach that long could cost less.
+    if (first && !best && end > first.plan.end * 2 + 150 && end >= first.cost) break
     const dx = (mon.x - p.x) / length, dz = (mon.z - p.z) / length
     const y0 = sampler.heightAt(p.x, p.z), y1 = mon.y
     if (1.5 * Math.abs(y1 - y0) > MAX_GRADE * end) continue
     let cost = end
-    // Stop adding once it can beat neither the best junction nor the cheapest of all.
-    const beat = Math.max(bestCost, deepCost)
     for (let d = 4; d < end && cost < beat; d += 4) {
       const x = p.x + dx * d, z = p.z + dz * d
       const h = sampler.heightAt(x, z)
@@ -1032,20 +1087,22 @@ export function planMonumentApproach(data: TerrainData, sampler: HeightSampler, 
       cost += Math.abs(h - (y0 + (y1 - y0) * smoothstep(0, end, d)))
     }
     if (cost >= beat) continue
-    const depth = mouthDepth(p, dx, dz, y0, end)
-    const plan = { ox: p.x, oz: p.z, dx, dz, start: 0, flatEnd: 0, end, y0, y1, landing: false }
-    if (cost < deepCost) { deepCost = cost; deep = plan; deepDepth = depth }
-    if (depth <= MOUTH_CUT_MOST && cost < bestCost) {
-      bestCost = cost
-      best = plan
-      bestDepth = depth
+    const junction: Junction = {
+      plan: { ox: p.x, oz: p.z, dx, dz, start: 0, flatEnd: 0, end, y0, y1, landing: false }, cost,
+      depth: mouthDepth(p, dx, dz, y0, y1, end), step: mouthStep(p, dx, dz, y0, y1, end),
     }
+    if (!first || cost < first.cost) first = junction
+    if (junction.step > MOUTH_STEP_PLAN_DEG) continue
+    if (!sound || cost < sound.cost) sound = junction
+    if (junction.depth <= MOUTH_CUT_MOST) best = junction
   }
-  if (!best) return deep && { ...deep, depth: deepDepth, deep: true as boolean, passed: undefined as MonumentJoin['passed'] }
-  const moved = deep && deep !== best ? Math.sqrt((deep.ox - best.ox) ** 2 + (deep.oz - best.oz) ** 2) : 0
+  const taken = best ?? sound ?? first
+  if (!taken || !first) return undefined
+  const moved = Math.sqrt((first.plan.ox - taken.plan.ox) ** 2 + (first.plan.oz - taken.plan.oz) ** 2)
   return {
-    ...best, depth: bestDepth, deep: false as boolean,
-    passed: deep && deep !== best && deepCost < bestCost ? { depth: deepDepth, moved, longer: best.end - deep.end } : undefined as MonumentJoin['passed'],
+    ...taken.plan, depth: taken.depth, step: taken.step,
+    deep: taken.depth > MOUTH_CUT_MOST, steep: taken.step > MOUTH_STEP_PLAN_DEG,
+    passed: (taken !== first ? { depth: first.depth, step: first.step, moved, longer: taken.plan.end - first.plan.end } : undefined) as MonumentJoin['passed'],
   }
 }
 
@@ -1057,7 +1114,8 @@ export function applyRouteSurfaces(data: TerrainData, sampler: HeightSampler, ap
   if (approach && palette.monument) {
     const { face, fill } = gradeRampRoad(data, sampler, approach, palette.monument)
     data.monumentJoin = {
-      x: approach.ox, y: approach.y0, z: approach.oz, road: data.roads.length - 1, depth: approach.depth, face, fill, deep: approach.deep,
+      x: approach.ox, y: approach.y0, z: approach.oz, road: data.roads.length - 1, depth: approach.depth, step: approach.step, face, fill,
+      deep: approach.deep, steep: approach.steep,
       ...(approach.passed ? { passed: approach.passed } : {}),
     }
   }
