@@ -31,12 +31,10 @@ import {
 } from './heroCliffKit'
 import type { HeightSampler } from './sampler'
 import { composeBands } from './alpineCliffs/bands'
-import { buildButtress } from './alpineCliffs/buttress'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
-import { plantTalus } from './graniteBoulders/talus'
+import { outsideCliffs, plantTalus } from './graniteBoulders/talus'
 import { CliffView } from './alpineCliffs/lod'
-import { createGranite } from './alpineCliffs/granite'
 
 export type OutcropArchetype = 0 | 1 | 2 | 3
 export const OUTCROP_ARCHETYPES = 4
@@ -83,7 +81,7 @@ export interface OutcropRecipe {
   matches(data: TerrainData): boolean
   plant(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[]
   buildGeometry(archetype: OutcropArchetype, mobile: boolean): THREE.BufferGeometry
-  createMaterial(): OutcropMaterialBundle
+  createMaterial(mobile: boolean): OutcropMaterialBundle
 }
 
 export interface OutcropStats {
@@ -159,6 +157,8 @@ export class TerrainOutcroppings implements System {
   private batches: ArchetypeBatch[] = []
   private readonly candidates: MobilePick[] = []
   private talus?: ShoreBoulders
+  /** The talus as drawn, collided and listed for bots: one array feeds all three (#821). */
+  talusStones: readonly GraniteInstance[] = []
   private cliffView: CliffView | null = null
   private solidSpecs: SolidOutcropSpec[] = []
   private solidObstaclesList: TerrainStaticObstacle[] = []
@@ -247,17 +247,14 @@ export class TerrainOutcroppings implements System {
     const key = usesButtresses(recipe) && mobile ? recipe.id + ':mobile' : recipe.id
     let assets = this.recipeAssets.get(key)
     if (!assets) {
-      assets = usesButtresses(recipe) ? {
-        geometries: [buildButtress(0), buildButtress(1), buildButtress(2), buildButtress(3)],
-        matBundle: createGranite(mobile),
-      } : {
+      assets = {
         geometries: [
           recipe.buildGeometry(0, mobile),
           recipe.buildGeometry(1, mobile),
           recipe.buildGeometry(2, mobile),
           recipe.buildGeometry(3, mobile),
         ],
-        matBundle: recipe.createMaterial(),
+        matBundle: recipe.createMaterial(mobile),
       }
       this.recipeAssets.set(key, assets)
     }
@@ -298,9 +295,11 @@ export class TerrainOutcroppings implements System {
     }
 
     if (procedural) {
-      const debris = plantTalus(data, this.sampler, items)
+      // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses.
+      const debris = outsideCliffs(plantTalus(data, this.sampler, items), items, geometries[0], data.size)
+      this.talusStones = debris
       if (debris.length) {
-        this.talus ??= new ShoreBoulders(this.scene)
+        this.talus ??= new ShoreBoulders(this.scene, true)
         this.talus.group.name = 'granite-talus'
         this.talus.rebuild(debris, data.size, this.sampler)
         for (const stone of debris) {
@@ -785,6 +784,7 @@ export class TerrainOutcroppings implements System {
 
   private clear(): void {
     this.talus?.clear()
+    this.talusStones = []
     this.cliffView = null
     for (let i = 0; i < this.solidSpecs.length; i++) {
       const c = this.solidSpecs[i].collider
