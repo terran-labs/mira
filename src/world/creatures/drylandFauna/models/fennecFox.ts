@@ -7,15 +7,25 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx, root) => {
   const milk = color(0xffebce), soot = color(0x392428)
   const coat: Paint = (_, top) => mix(dune, milk, smooth(-top, .05, .7))
   const body = sculpt(ctx, root, 'mantle', (s, t) => {
+    if (t === 2) {
+      s.loft([[-.157,0,0,.013],[-.11,0,0,.065,.054],[.01,.01,0,.055,.046],
+        [.087,.008,0,.07,.054],[.159,.049,0,.029]],coat,{rings:5,steps:1})
+      return
+    }
     s.loft([[-.157,0,0,.009],[-.122,0,0,.059,.053],[-.06,.004,0,.062,.049],
       [.01,.01,0,.051,.042],[.079,.006,0,.069,.05],[.122,.021,0,.054,.046],
-      [.159,.049,0,.025]], coat, { rings:[14,7,4][t], steps:t ? 1 : 2 })
+      [.159,.049,0,.025]], coat, { rings:t ? 7 : 14, steps:t ? 1 : 2 })
   })
   const head = sculpt(ctx, root, 'face', (s, t) => {
+    if (t === 2) {
+      s.loft([[-.053,0,0,.011],[-.013,.002,0,.056],[.03,0,0,.05],
+        [.071,-.017,0,.019,.023],[.098,-.013,0,.01]],
+      (p,top) => mix(coat(p,top,0,0),soot,smooth(p.x,.074,.094)),{rings:6,steps:1})
+      return
+    }
     s.loft([[-.053,0,0,.008],[-.031,0,0,.044,.045],[0,.004,0,.056,.056],
       [.03,0,0,.047,.05],[.052,-.009,0,.03,.033],[.073,-.017,0,.017,.022],
-      [.093,-.016,0,.008,.011]], coat, { rings:[16,8,4][t], steps:t ? 1 : 2 })
-    if (t === 2) return
+      [.093,-.016,0,.008,.011]], coat, { rings:t ? 8 : 16, steps:t ? 1 : 2 })
     s.oval([.09,-.013,0],[.01,.009,.013],soot,0,t ? 5 : 9)
     if (t) return
     for (const d of sides) {
@@ -32,11 +42,17 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx, root) => {
   const gaze = eyes(ctx,head,.042,.009,.036,.0115)
   const ears = sides.map(d => {
     const ear = sculpt(ctx, head, d < 0 ? 'left ear' : 'right ear', (s,t) => {
+      if (t === 2) {
+        s.loft([[0,-.012,0,.014,.019],[-.004,.05,0,.022,.039],
+          [.002,.096,0,.014,.029],[.009,.129,0,.002,.003]],
+        (_,top,__,a) => mix(milk,color(0xba5c50),smooth(-top,.02,.8)*smooth(1-a,0,.22)),
+        {rings:4,steps:1})
+        return
+      }
       s.loft([[0,0,0,.014,.019],[-.003,.025,0,.022,.032],[-.004,.063,0,.019,.037],
         [0,.095,0,.013,.028],[.006,.12,0,.007,.014],[.009,.129,0,.002,.003]],
       (_,top,side,a) => mix(mix(dune,milk,smooth(-top,0,.55)),soot,
-        smooth(a,.8,1)*(.35+.45*Math.abs(side))), { rings:[12,6,3][t], steps:t ? 1 : 2 })
-      if (t === 2) return
+        smooth(a,.8,1)*(.35+.45*Math.abs(side))), { rings:t ? 6 : 12, steps:t ? 1 : 2 })
       s.loft([[.015,.021,0,.004,.01],[.015,.046,0,.007,.024],[.013,.073,0,.006,.026],
         [.014,.097,0,.004,.018],[.014,.116,0,.001,.002]],
       (_,__,side,a) => mix(mix(color(0xa75345),color(0xe99c87),a),milk,smooth(Math.abs(side),.57,1)),
@@ -47,27 +63,41 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx, root) => {
     return ear
   })
 
-  // Three brush sections can wrap the outside of the sleeping fox.
+  // Adjacent brush sections share a radius at the pivot. The rounded
+  // returns fill the outside of the bend when the brush curls over the nose.
   const tail = [0,1,2].map(i => sculpt(ctx,root,'brush '+i,(s,t) => {
-    const r = [.025,.039,.033][i]
-    s.loft([[.007,0,0,r*.63],[-.02,0,0,r],[-.06,-.006,0,r*1.04],
-      [-.091,-.002,0,i===2 ? .015 : r],[-.102,0,0,i===2 ? .002 : r*.65]],
-    (_,top,__,a) => mix(mix(dune,milk,smooth(top,.18,1)),soot,i===2 ? smooth(a,.26,.71) : 0),
-    { rings:[11,6,3][t], steps:t ? 1 : 2 })
+    const start = [.019,.036,.043][i], end = [.036,.043,.002][i]
+    const profile = i === 2
+      ? [[.024,0,0,.026],[0,0,0,start],[-.031,0,0,.041],[-.064,0,0,.032],
+        [-.087,0,0,.019],[-.102,0,0,end]]
+      : [[.018,0,0,start*.65],[0,0,0,start],[-.043,0,0,i ? .042 : .028],
+        [-.077,0,0,end*.97],[-.096,0,0,end],[-.096-end*.73,0,0,end*.69],
+        [-.096-end,0,0,.003]]
+    const coarse = i === 2 ? [profile[0],profile[1],profile[3],profile[5]]
+      : i === 0 ? [profile[1],profile[4],profile[5]] : [profile[1],profile[2],profile[4],profile[5]]
+    s.loft(t === 2 ? coarse : profile,
+      (p,top) => mix(mix(dune,milk,smooth(top,.18,1)),soot,i === 2 ? smooth(-p.x,.035,.078) : 0),
+      {rings:[11,7,4][t],steps:t ? 1 : 2})
   }))
 
   const legs = [false,true].flatMap(front => sides.map(d => {
     const thigh = sculpt(ctx,root,'upper leg',(s,t) => {
-      const r = front ? .027 : .039
-      const bulge = t === 2 ? [[.02,0,0,r]] : [[.005,0,0,r],[.04,0,0,r*.89]]
-      s.loft([[-.021,0,0,.009],...bulge,[.08,0,0,.014]],dune,{rings:[9,5,3][t],steps:t ? 1 : 2})
+      const r = front ? .031 : .046
+      const profile = [[-.046,0,0,.012],[-.018,0,0,r*.86,r*.64],[.013,0,0,r,r*.78],
+        [.041,.003,0,r*.87,r*.7],[.066,.001,0,.022,.018],[.083,0,0,.016],[.095,0,0,.005]]
+      s.loft(t === 2 ? [profile[0],profile[2],profile[5]] : profile,
+        (_,__,___,a) => mix(dune,milk,.19*smooth(a,.5,1)),{rings:[9,6,3][t],steps:t ? 1 : 2})
     })
     const shin = sculpt(ctx,root,'sock',(s,t) => {
-      s.tube([[0,.007,0,.014],[0,-.034,0,.012],[.002,-.066,0,.009],[.011,-.076,0,.01]],
-        (_,__,___,a) => mix(dune,milk,smooth(a,.1,.74)),[8,5,3][t],t ? 1 : 2)
-      if (t === 2) return
-      s.oval([.012,-.077,0],[.024,.012,.015],milk,0,t ? 4 : 7)
-      if (!t) for (const i of [-1,0,1]) s.oval([.029,-.079,i*.008],[.01,.009,.006],milk,0,4)
+      const shade: Paint = (_,__,___,a) => mix(dune,milk,smooth(a,.08,.7))
+      if (t === 2) {
+        s.loft([[0,.01,0,.017],[0,-.053,0,.011],[.002,-.078,0,.012,.016],
+          [.031,-.079,0,.009,.013]],shade,{rings:3,steps:1})
+        return
+      }
+      s.tube([[0,.016,0,.014],[0,-.008,0,.017],[0,-.039,0,.013],
+        [.002,-.062,0,.011],[.008,-.076,0,.011]],shade,t ? 5 : 8,t ? 1 : 2)
+      s.oval([.012,-.076,0],[.024,.013,.017],milk,0,t ? 6 : 8)
     })
     return {front,d,thigh,shin}
   }))
@@ -96,8 +126,8 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx, root) => {
         const lift = Math.max(0,d*Math.cos(p.stride)*(front ? 1 : -1))
         const kneeY = .086-.052*c-(front ? .036*dig : .047*sit)+.02*lift*run
         const kneeX = hipX + (front ? -.012 : .019)+step*.52
-        span(thigh,.08,hipX,hipY,d*.032,kneeX,kneeY)
-        shin.position.set(kneeX,kneeY,d*.032)
+        span(thigh,.08,hipX,hipY,d*.028,kneeX,kneeY)
+        shin.position.set(kneeX,kneeY,d*.028)
         shin.rotation.z = step*4 + (front ? .19 : -.24) + (front ? .18*dig : 0)
         const footHeight = .025*lift*(run+(front ? dig : 0))
         const offset = Math.sin(shin.rotation.z)

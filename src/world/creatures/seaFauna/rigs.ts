@@ -66,13 +66,16 @@ export interface TurtleLook {
   glance: number
 }
 
+/** How far a breathing turtle tips nose up, radians: with the neck's reach it puts the head out of the water. */
+export const TURTLE_BREATH_TILT = 0.42
+
 /**
  * A green sea turtle. It flies with its fore flippers: a slow figure of eight, down and back
  * then up and forward, the blade trailing the arm; the hind flippers only steer. Between
  * strokes it glides. At the surface it stretches its neck up for each breath of a bout.
  */
 export function poseTurtle(root: THREE.Object3D, j: TurtleJoints, pose: SwimPose, member: PodMember, t: number, x: number, z: number, look: TurtleLook): void {
-  placeRoot(root, pose, x, z, (pose.pitch * 0.8 + 0.18 * pose.breath) * (1 - pose.rest), pose.roll * 0.6 * (1 - pose.rest))
+  placeRoot(root, pose, x, z, (pose.pitch * 0.8 + TURTLE_BREATH_TILT * pose.breath) * (1 - pose.rest), pose.roll * 0.6 * (1 - pose.rest))
   // A few strokes, then a glide: the stroke's strength comes and goes on a slower rhythm.
   const rate = member.beat * 0.27
   const w = TAU * (member.sway + rate * t)
@@ -91,6 +94,6 @@ export function poseTurtle(root: THREE.Object3D, j: TurtleJoints, pose: SwimPose
   j.hindR.rotation.set(0.1 + 0.12 * a * Math.sin(w + 1.2), rudder, 0)
   // A bout of breaths: the head comes up, dips, and comes up again while the body stays at the top.
   const lift = pose.breath * (0.6 + 0.4 * Math.sin(1.9 * t + member.sway * TAU))
-  j.neck.rotation.set(0, look.glance * 0.5, 0.5 * lift + 0.05 * Math.sin(w * 0.5))
+  j.neck.rotation.set(0, look.glance * 0.5, 0.6 * lift + 0.05 * Math.sin(w * 0.5))
   j.head.rotation.set(0, look.glance * 0.5, 0.25 * lift)
 }

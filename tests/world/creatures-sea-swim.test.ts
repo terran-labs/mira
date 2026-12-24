@@ -73,6 +73,22 @@ describe('swim core: pods', () => {
     expect(podPose(plan, sea, 2, 777.25, newSwimPose())).toEqual(first)
   })
 
+  it.each(SEEDS)('seed %i: no two members of a pod ever share the same water', seed => {
+    // The first frames of the lagoon had one dolphin's beak through another's belly.
+    const sea = bowl(seed), plan = planPod(sea, POD)
+    const poses = plan.members.map(() => newSwimPose())
+    let closest = Infinity, when = 0
+    for (let t = 0; t < plan.path.period; t += 0.5) {
+      for (let m = 0; m < poses.length; m++) podPose(plan, sea, m, t, poses[m])
+      for (let a = 0; a < poses.length; a++) for (let b = a + 1; b < poses.length; b++) {
+        const d = Math.hypot(poses[a].x - poses[b].x, poses[a].y - poses[b].y, poses[a].z - poses[b].z)
+        if (d < closest) { closest = d; when = t }
+      }
+    }
+    // Body centres stay further apart than a body is wide (about half a metre for a two metre animal).
+    expect(closest, `closest at t=${when}`).toBeGreaterThan(0.8)
+  })
+
   it('nobody teleports: a tenth of a second moves a member a small step, across the circuit seam too', () => {
     const sea = bowl(90210), plan = planPod(sea, POD)
     const pose = newSwimPose()
