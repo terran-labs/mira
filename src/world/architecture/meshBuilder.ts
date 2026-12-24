@@ -64,6 +64,8 @@ interface TriangleMeshData {
 
 export interface ColliderMeshData extends TriangleMeshData {
   readonly guards?: TriangleMeshData
+  /** Runs of `indices`, as [start, end), that each close one convex piece: a column, a tower base, a stretch of arch. */
+  readonly solids?: readonly (readonly [number, number])[]
 }
 
 export interface BiosphereDomeAnchor {
@@ -126,6 +128,7 @@ class MeshCollector {
   private readonly avenueRanges: Partial<Record<ArchMaterialRole, Array<{ start: number; end: number }>>> = {}
   private readonly colPos: number[] = []
   private readonly colIdx: number[] = []
+  private readonly solids: [number, number][] = []
   private readonly guardPos: number[] = []
   private readonly guardIdx: number[] = []
   private readonly guardVertex = new Map<string, number>()
@@ -403,6 +406,13 @@ class MeshCollector {
     }
   }
 
+  /** Mark what `emit` adds to the collider as one convex piece, so that nothing can get inside it. */
+  solid(emit: () => void): void {
+    const start = this.colIdx.length
+    emit()
+    if (this.colIdx.length > start) this.solids.push([start, this.colIdx.length])
+  }
+
   addQuad(role: ArchMaterialRole, a: V3, b: V3, c: V3, d: V3, collide = false): void {
     this.addTri(role, a, b, c, collide)
     this.addTri(role, a, c, d, collide)
@@ -457,12 +467,17 @@ class MeshCollector {
     const p000 = pt(-hx, -hy, -hz), p100 = pt(hx, -hy, -hz), p110 = pt(hx, hy, -hz), p010 = pt(-hx, hy, -hz)
     const p001 = pt(-hx, -hy, hz), p101 = pt(hx, -hy, hz), p111 = pt(hx, hy, hz), p011 = pt(-hx, hy, hz)
     // Outward CCW winding on all 6 faces (+Y top, -Y bottom, +Z front, -Z back, +X right, -X left).
-    this.addQuad(role, p010, p011, p111, p110, collide)
-    this.addQuad(role, p000, p100, p101, p001, collide)
-    this.addQuad(role, p001, p101, p111, p011, collide)
-    this.addQuad(role, p100, p000, p010, p110, collide)
-    this.addQuad(role, p101, p100, p110, p111, collide)
-    this.addQuad(role, p000, p001, p011, p010, collide)
+    const faces = (): void => {
+      this.addQuad(role, p010, p011, p111, p110, collide)
+      this.addQuad(role, p000, p100, p101, p001, collide)
+      this.addQuad(role, p001, p101, p111, p011, collide)
+      this.addQuad(role, p100, p000, p010, p110, collide)
+      this.addQuad(role, p101, p100, p110, p111, collide)
+      this.addQuad(role, p000, p001, p011, p010, collide)
+    }
+    // A 'deck' box is a floor and stays part of the road surface.
+    if (role === 'deck') faces()
+    else this.solid(faces)
   }
 
   addCylinder(
@@ -476,17 +491,19 @@ class MeshCollector {
     const y1 = y0 + height
     const topCenter: V3 = [x + leanX, y1, z + leanZ]
     const botCenter: V3 = [x, y0, z]
-    for (let i = 0; i < sides; i++) {
-      const a0 = (i / sides) * Math.PI * 2
-      const a1 = ((i + 1) / sides) * Math.PI * 2
-      const b0: V3 = [x + Math.cos(a0) * rBottom, y0, z + Math.sin(a0) * rBottom]
-      const b1: V3 = [x + Math.cos(a1) * rBottom, y0, z + Math.sin(a1) * rBottom]
-      const t0: V3 = [x + leanX + Math.cos(a0) * rTop, y1, z + leanZ + Math.sin(a0) * rTop]
-      const t1: V3 = [x + leanX + Math.cos(a1) * rTop, y1, z + leanZ + Math.sin(a1) * rTop]
-      this.addQuad(role, b0, t0, t1, b1, collide)
-      if (rTop > 1e-3) this.addTri(role, topCenter, t1, t0, collide)
-      if (rBottom > 1e-3) this.addTri(role, botCenter, b0, b1, collide)
-    }
+    this.solid(() => {
+      for (let i = 0; i < sides; i++) {
+        const a0 = (i / sides) * Math.PI * 2
+        const a1 = ((i + 1) / sides) * Math.PI * 2
+        const b0: V3 = [x + Math.cos(a0) * rBottom, y0, z + Math.sin(a0) * rBottom]
+        const b1: V3 = [x + Math.cos(a1) * rBottom, y0, z + Math.sin(a1) * rBottom]
+        const t0: V3 = [x + leanX + Math.cos(a0) * rTop, y1, z + leanZ + Math.sin(a0) * rTop]
+        const t1: V3 = [x + leanX + Math.cos(a1) * rTop, y1, z + leanZ + Math.sin(a1) * rTop]
+        this.addQuad(role, b0, t0, t1, b1, collide)
+        if (rTop > 1e-3) this.addTri(role, topCenter, t1, t0, collide)
+        if (rBottom > 1e-3) this.addTri(role, botCenter, b0, b1, collide)
+      }
+    })
   }
 
   addTorusRing(
@@ -557,6 +574,7 @@ class MeshCollector {
         vertices: new Float32Array(this.colPos),
         indices: new Uint32Array(this.colIdx),
         guards: this.guardIdx.length ? { vertices: new Float32Array(this.guardPos), indices: new Uint32Array(this.guardIdx) } : undefined,
+        solids: this.solids,
       },
       biosphereDomes: this.biosphereDomes,
       triangleCount: triCount,
@@ -1468,10 +1486,12 @@ function emitSweepingArch(
     const iB0 = archPt(ang0, 0, -hz), iB1 = archPt(ang1, 0, -hz)
     const oF0 = archPt(ang0, thickness, hz * 0.72), oF1 = archPt(ang1, thickness, hz * 0.72)
     const oB0 = archPt(ang0, thickness, -hz * 0.72), oB1 = archPt(ang1, thickness, -hz * 0.72)
-    m.addQuad('shell', iF0, oF0, oF1, iF1, true)
-    m.addQuad('shell', oB0, iB0, iB1, oB1, true)
-    m.addQuad('shell', iB0, iF0, iF1, iB1, true)
-    m.addQuad(glowSpine ? 'glow' : 'accent', oF0, oB0, oB1, oF1, true)
+    m.solid(() => {
+      m.addQuad('shell', iF0, oF0, oF1, iF1, true)
+      m.addQuad('shell', oB0, iB0, iB1, oB1, true)
+      m.addQuad('shell', iB0, iF0, iF1, iB1, true)
+      m.addQuad(glowSpine ? 'glow' : 'accent', oF0, oB0, oB1, oF1, true)
+    })
   }
   // Anchor freestanding sweeping arch piers into terrain, including gateways uphill of the base.
   if (a.terrainFooting || y <= 1.5) {
@@ -2238,10 +2258,13 @@ const WALL_NORMAL_Y = Math.SQRT1_2
 /** The other solids of a base, moved and removed with its road surface. */
 const companions = new WeakMap<RAPIER.Collider, readonly RAPIER.Collider[]>()
 
-/** The faces of a base people drive on, and its walls, towers, kerbs and undersides, over the same vertices. */
-export function splitWalls({ vertices, indices }: TriangleMeshData): { road: Uint32Array; walls: Uint32Array } {
+/** A base's faces by how a vehicle meets them, over the same vertices: driven on, a thin wall, or part of a solid piece. */
+export function splitCollider({ vertices, indices, solids = [] }: ColliderMeshData): { road: Uint32Array; walls: Uint32Array; solids: Float32Array[] } {
   const road: number[] = [], walls: number[] = []
+  let piece = 0
   for (let i = 0; i < indices.length; i += 3) {
+    while (piece < solids.length && i >= solids[piece][1]) piece++
+    if (piece < solids.length && i >= solids[piece][0]) { i = solids[piece][1] - 3; continue }
     const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3
     const ux = vertices[b] - vertices[a], uy = vertices[b + 1] - vertices[a + 1], uz = vertices[b + 2] - vertices[a + 2]
     const vx = vertices[c] - vertices[a], vy = vertices[c + 1] - vertices[a + 1], vz = vertices[c + 2] - vertices[a + 2]
@@ -2249,13 +2272,19 @@ export function splitWalls({ vertices, indices }: TriangleMeshData): { road: Uin
     const list = Math.abs(ny) < WALL_NORMAL_Y * Math.hypot(nx, ny, nz) ? walls : road
     list.push(indices[i], indices[i + 1], indices[i + 2])
   }
-  return { road: new Uint32Array(road), walls: new Uint32Array(walls) }
+  return {
+    road: new Uint32Array(road), walls: new Uint32Array(walls),
+    solids: solids.map(([start, end]) =>
+      Float32Array.from({ length: (end - start) * 3 }, (_, k) => vertices[indices[start + Math.floor(k / 3)] * 3 + k % 3])),
+  }
 }
 
 /**
- * Attach a base's solids: the road surface, whose handle stands for the base, its walls and its guard rails.
- * Walls and rails are slippery. With the road's grip, a truck pressed into the corner between a rail and a wall
- * was held harder the harder it pulled, and nothing but the Zorb got it out (#1115).
+ * Attach a base's solids: the road surface, whose handle stands for the base, then its walls, columns and rails.
+ * Two things used to hold a vehicle that slid along a rail into a tower (#1115). Walls had the road's grip, so a
+ * truck in the corner was held harder the harder it pulled; everything but the road is now as slippery as a rail.
+ * And towers were hollow shells, so a corner of the truck went through and was pushed from both sides; columns,
+ * tower bases and arches are now convex solids.
  */
 export function attachSpaceBaseCollider(
   world: RAPIER.World,
@@ -2264,24 +2293,28 @@ export function attachSpaceBaseCollider(
   yaw = 0,
 ): RAPIER.Collider {
   const halfYaw = yaw * 0.5
-  const desc = (vertices: Float32Array, indices: Uint32Array) => RAPIER.ColliderDesc.trimesh(
-    vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
-  )
+  const place = (desc: RAPIER.ColliderDesc) => desc
     .setTranslation(origin.x, origin.y, origin.z)
     .setRotation({ x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) })
-  const slippery = (vertices: Float32Array, indices: Uint32Array, group: number) => world.createCollider(desc(vertices, indices)
+  const mesh = (vertices: Float32Array, indices: Uint32Array) =>
+    place(RAPIER.ColliderDesc.trimesh(vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
+  const slippery = (desc: RAPIER.ColliderDesc, group: number) => world.createCollider(desc
     .setCollisionGroups(groups(group, GROUP_ALL))
     .setFriction(0.08)
     .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Multiply)
     .setRestitution(0)
     .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min))
-  const { collider } = built, { road, walls } = splitWalls(collider), { guards } = collider
-  const surface = world.createCollider(desc(collider.vertices, road)
+  const { vertices, guards } = built.collider, { road, walls, solids } = splitCollider(built.collider)
+  const surface = world.createCollider(mesh(vertices, road)
     .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
     .setFriction(0.9))
   const others: RAPIER.Collider[] = []
-  if (walls.length) others.push(slippery(collider.vertices, walls, GROUP_TERRAIN))
-  if (guards) others.push(slippery(guards.vertices, guards.indices, GROUP_BASE_GUARD))
+  if (walls.length) others.push(slippery(mesh(vertices, walls), GROUP_TERRAIN))
+  for (const points of solids) {
+    const hull = RAPIER.ColliderDesc.convexHull(points)
+    if (hull) others.push(slippery(place(hull), GROUP_TERRAIN))
+  }
+  if (guards) others.push(slippery(mesh(guards.vertices, guards.indices), GROUP_BASE_GUARD))
   companions.set(surface, others)
   return surface
 }

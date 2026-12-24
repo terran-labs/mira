@@ -27,8 +27,9 @@ function collidersAt(world: RAPIER.World, x: number, y: number, z: number): RAPI
   return colliders
 }
 
+/** Which groups the base's solids belong to. It has one road surface and any number of walls and columns. */
 function membershipsAt(world: RAPIER.World, x: number, y: number, z: number): number[] {
-  return collidersAt(world, x, y, z).map(collider => collider.collisionGroups()).sort()
+  return [...new Set(collidersAt(world, x, y, z).map(collider => collider.collisionGroups()))].sort()
 }
 
 function expectLoadedWrap(
@@ -98,7 +99,7 @@ describe('SpaceBaseSystem lazy distant LOD1/LOD2 & mover-aware collider streamin
       const arrivalGuards = buildSpaceBaseGeometry(arrivalPlan, 1, true).collider.guards
       const arrivalLayers = expectedLayers(Boolean(arrivalGuards))
       expect(membershipsAt(world, pad.x, y, pad.z)).toEqual(arrivalLayers)
-      expect(world.colliders.len()).toBe(arrivalLayers.length)
+      expect(world.colliders.len()).toBe(collidersAt(world, pad.x, y, pad.z).length)
       expectLoadedWrap(world, system, { x: pad.x, y, z: pad.z, yaw: pad.heading }, data.size, arrivalGuards)
 
       // Arrival Court has eager LOD1/LOD2/LOD3; distant non-arrival stations have only LOD3 at boot.
