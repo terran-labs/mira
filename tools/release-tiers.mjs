@@ -747,6 +747,8 @@ async function runBetaTier(opts) {
     ok = checked.passed
     nexus = `Nexus suite of ${commit.slice(0, 9)}, finished ${result.finished ?? '?'}, ${result.wallS ?? '?'} s, load ${Number(result.load ?? 0).toFixed(0)} on ${result.cores ?? '?'} cores, job ${result.queueJob || '?'}`
     console.log(`-- ${nexus}`)
+    // One line for the release record: which Nexus job proved this commit, and its counts.
+    console.log(`NEXUS SUITE ${ok ? 'PASS' : 'FAIL'} ${commit} job ${result.queueJob || '?'}: ${checked.checks.map((c) => `${c.name} ${c.counted}`).join('; ')}`)
     if (!ok && !keepGoing) {
       console.log('\n' + formatSummary({ tier: 'beta', timeoutS: timeout.timeoutS, passed: false, checks }))
       return 1

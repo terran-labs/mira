@@ -402,6 +402,7 @@ test('a beta with no Nexus result fails closed and prints the lines to get one',
     assert.equal(other.status, 1)
     assert.match(other.stderr, /is not a pass for [0-9a-f]{40}/)
     assert.match(other.stdout, /TIER SUMMARY \(beta\): FAIL/)
+    assert.match(other.stdout, /NEXUS SUITE FAIL [0-9a-f]{40} job 1224-101500-suite-aaaaaaaaa: typecheck 0 errors; unit-suite files 812\/812/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
