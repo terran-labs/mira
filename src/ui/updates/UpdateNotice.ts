@@ -44,7 +44,9 @@ export class UpdateNotice {
       else reload()
     }
     const update = () => {
-      if (!this.version) again()
+      // A reload for a refused world goes back to that world. It does not open Updates over it:
+      // the player asked for a world, not for the news.
+      if (!this.version || this.refused) again()
       else reloadForUpdate(again)
     }
     this.reloadEl = this.banner.querySelector<HTMLElement>('.update-reload')!
