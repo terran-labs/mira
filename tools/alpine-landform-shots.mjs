@@ -3,12 +3,16 @@
  * same poses at the same hour and level. A capture for review, not a check.
  *
  *   MIRA_ROOM_PORT=8841 tools/heavy.sh node tools/alpine-landform-shots.mjs /tmp/out \
- *     [--seeds=349433] [--sizes=desktop,phone] [--looks=today,a,b,c] [--port=5233]
+ *     [--seeds=349433] [--sizes=desktop,phone] [--looks=b,a,c,today] [--port=5233] [--url=http://127.0.0.1:5233/]
+ *
+ * With --url it uses a server that is already running and starts none of its own.
  *
  * Poses are the owner's own, 24 December 2026, on seed 349433: the Buggy's place on the meadow
  * looking at the peaks, the jet's place over the range, and one from the air. They are fixed in
  * world space, so every look is seen from the same spot; the eye is only lifted where a look's
- * ground stands higher than the pose.
+ * ground stands higher than the pose. A fourth pose, "alp", is planned once a seed in the first look
+ * captured: an eye 2.5 m over the highest open ground a Buggy reaches from the pad, looking at the
+ * tallest rock near it. Its place is then reused for every other look.
  * Desktop 1280 x 720 at level 4, phone 390 x 844 at level 2, WebGPU. Serves this checkout and stops
  * the server when done; the whole job has a deadline.
  */
@@ -19,10 +23,12 @@ const [out = '/tmp/mira-1009/frames', ...flags] = process.argv.slice(2)
 const opt = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
 const seeds = opt('seeds', '349433').split(',').map(Number)
 const sizes = opt('sizes', 'desktop,phone').split(',')
-const looks = opt('looks', 'today,a,b,c').split(',')
+const looks = opt('looks', 'b,a,c,today').split(',')
 const port = Number(opt('port', '5233'))
 const hour = Number(opt('hour', '10.5'))
-const VIEW = { desktop: { width: 1280, height: 720, level: 4 }, phone: { width: 390, height: 844, level: 2 } }
+const VIEW = { desktop: { width: 1280, height: 720, level: 4 }, phone: { width: 915, height: 412, level: 2 } }
+const PHONE_UA = 'Mozilla/5.0 (Linux; Android 16; SM-F981B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
+const givenUrl = opt('url', '')
 /** The looks, as world settings over a fresh Alpine world. */
 const LOOKS = {
   today: 'terrain.alpineGeomorph=1',
@@ -45,10 +51,13 @@ const sierraSource = await readFile(new URL('../shared/alpineSierra.ts', import.
 const sierra = [...sierraSource.matchAll(/'([a-zA-Z]+\.[a-zA-Z]+)':\s*([-0-9.]+)/g)]
   .filter(m => m[1] !== 'terrain.alpineGeomorph').map(m => `${m[1]}=${m[2]}`).join(',')
 
-const { createServer } = await import('vite')
-const server = await createServer({ server: { port, host: '127.0.0.1', strictPort: true }, cacheDir: '/tmp/mira-1009/vite-cache', logLevel: 'warn' })
-await server.listen()
-const base = `http://127.0.0.1:${port}/`
+let server = null
+if (!givenUrl) {
+  const { createServer } = await import('vite')
+  server = await createServer({ server: { port, host: '127.0.0.1', strictPort: true }, cacheDir: '/tmp/mira-1009/vite-cache', logLevel: 'warn' })
+  await server.listen()
+}
+const base = givenUrl ? givenUrl.replace(/\/*$/, '/') : `http://127.0.0.1:${port}/`
 
 const ticks = async (page, n) => {
   const from = await page.evaluate(() => window.mira.game.tick)
@@ -60,6 +69,41 @@ const helpers = () => {
   window.hideUi = () => {
     const canvas = document.querySelector('canvas')
     for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
+  }
+  /** The alp pose: the highest ground the Buggy reaches from the pad at 14 degrees, and the tallest rock within 450 m of it. */
+  window.planAlp = () => {
+    const t = s.terrain, d = t.data, n = d.resolution, m = n - 1, c = d.cell, half = d.size / 2, h = d.heights
+    const wrap = i => ((i % m) + m) % m, at = (i, j) => h[wrap(j) * n + wrap(i)]
+    const climb = Math.tan(14 * Math.PI / 180)
+    const slope = (i, j) => Math.hypot(at(i + 1, j) - at(i - 1, j), at(i, j + 1) - at(i, j - 1)) / (2 * c)
+    const pad = d.layout.spawns[0], v = d.layout.volcano
+    const pi = wrap(Math.round((pad.x + half) / c)), pj = wrap(Math.round((pad.z + half) / c))
+    const seen = new Uint8Array(m * m), queue = new Int32Array(m * m)
+    let qa = 0, qb = 0, best = -1, bestY = -Infinity
+    seen[pj * m + pi] = 1; queue[qb++] = pj * m + pi
+    while (qa < qb) {
+      const k = queue[qa++], i = k % m, j = (k - i) / m, y = at(i, j)
+      const x = i * c - half, z = j * c - half
+      if (y > bestY && Math.hypot(x - v.x, z - v.z) > v.radius * 1.5 && slope(i, j) < 0.12) { bestY = y; best = k }
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        if (!di && !dj) continue
+        const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii
+        if (seen[r] || slope(ii, jj) > climb) continue
+        if (Math.abs(at(ii, jj) - y) / (c * Math.hypot(di, dj)) > climb) continue
+        seen[r] = 1; queue[qb++] = r
+      }
+    }
+    if (best < 0) return null
+    const bi = best % m, bj = (best - bi) / m, ex = bi * c - half, ez = bj * c - half
+    let top = -Infinity, tx = 0, tz = 0
+    for (let a = 0; a < 72; a++) for (let r = 120; r <= 450; r += 30) {
+      const x = ex + Math.sin(a / 72 * Math.PI * 2) * r, z = ez + Math.cos(a / 72 * Math.PI * 2) * r
+      if (Math.hypot(x - v.x, z - v.z) < v.radius * 1.2) continue
+      const y = t.heightAt(x, z)
+      if (y > top) { top = y; tx = x; tz = z }
+    }
+    const l = Math.hypot(tx - ex, tz - ez) || 1
+    return { eye: [ex, 0, ez], dir: [(tx - ex) / l, (tz - ez) / l], pitch: 0.12, fov: 62, groundY: +bestY.toFixed(1), rockY: +top.toFixed(1) }
   }
   window.pose = (p) => {
     const t = s.terrain
@@ -73,11 +117,16 @@ const helpers = () => {
 }
 
 const report = []
+/** The alp pose of each seed, planned in the first look captured. */
+const alps = {}
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
   for (const seed of seeds) for (const size of sizes) for (const look of looks) {
     const view = VIEW[size]
-    const page = await browser.newPage({ viewport: { width: view.width, height: view.height }, deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    const context = await browser.newContext(size === 'phone'
+      ? { viewport: { width: view.width, height: view.height }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_UA }
+      : { viewport: { width: view.width, height: view.height }, deviceScaleFactor: 1 })
+    const page = await context.newPage()
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
@@ -102,7 +151,9 @@ try {
       window.hideUi()
     }, { level: view.level, hour })
     await ticks(page, 240)
-    for (const [name, p] of [['arrival', null], ...Object.entries(POSES)]) {
+    const key = `${seed}`
+    if (!(key in alps)) alps[key] = await page.evaluate(() => window.planAlp())
+    for (const [name, p] of [['arrival', null], ...Object.entries(POSES), ...(alps[key] ? [['alp', alps[key]]] : [])]) {
       const pose = p ? await page.evaluate(p => window.pose(p), p) : 'chase'
       // The camera eases to its pose, the ground refines round it and the exposure settles.
       await ticks(page, p ? 240 : 30)
@@ -113,11 +164,11 @@ try {
       report.push(row)
       console.log(JSON.stringify(row))
     }
-    await page.close()
+    await context.close()
   }
 } finally {
   await browser.close()
-  await server.close()
+  if (server) await server.close()
 }
 await writeFile(`${out}/report.json`, JSON.stringify(report, null, 1))
 console.log(`alpine-landform-shots: ${report.length} frames, ${report.filter(r => r.errors.length).length} with errors`)
