@@ -704,14 +704,7 @@ export class ProceduralTerrain implements Terrain {
       }
       if (!TERRAIN_PARAM_IDS.has(id)) return
       if (id === worldSeed.def.id) this.seed = worldSeed.value
-      // A preset or a late-join snapshot sets several values at once: regenerate once.
-      if (this.pending) return
-      this.pending = true
-      queueMicrotask(() => {
-        this.pending = false
-        if (this.staged) this.regenerateStaged()
-        else this.regenerate()
-      })
+      this.queueRebuild()
     })
     this.unsubscribeSeaLevel = onSeaSettled(() => {
       this.waterLevelMapVersion = -1
@@ -1112,8 +1105,8 @@ export class ProceduralTerrain implements Terrain {
   /** The rebuild in progress, if any. A newer one supersedes it. */
   private building = 0
   private built: Promise<void> = Promise.resolve()
-  /** True when no staged rebuild is in progress. */
-  get ready(): boolean { return this.building === 0 }
+  /** True when the ground is the one in the parameters: no rebuild is queued or in progress. */
+  get ready(): boolean { return this.building === 0 && !this.pending }
   /** Resolves when the world in the parameters is fully built (now, if it already is). */
   whenReady(): Promise<void> { return this.built }
 
@@ -1239,6 +1232,17 @@ export class ProceduralTerrain implements Terrain {
       }
     }
     void runSliced(steps(), 3).catch(error => { console.warn('Sky access build failed', error) })
+  }
+
+  /** A preset or a late-join snapshot sets several values at once: regenerate once, when they are all in. */
+  private queueRebuild(): void {
+    if (this.pending) return
+    this.pending = true
+    queueMicrotask(() => {
+      this.pending = false
+      if (this.staged) this.regenerateStaged()
+      else this.regenerate()
+    })
   }
 
   regenerate(): void {
