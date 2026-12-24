@@ -48,7 +48,7 @@ import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
-import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, setTint, unit } from './flora'
+import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, matchFarShape, setTint, unit } from './flora'
 import { lavaSurfaceAt } from './lava'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
 import { KIND_VOLCANIC } from './settings'
@@ -144,7 +144,10 @@ export function coverHeights(look: number, treeLine = 100): { top: number; talle
 
 /** A layer's shapes: its own, or the several a `grow` rule picks between (LayerSpec.shapes). */
 export function layerShapes(spec: LayerSpec): PlantShape[] {
-  return spec.shapes ?? [{ geometry: spec.geometry, far: spec.far }]
+  const shapes = spec.shapes ?? [{ geometry: spec.geometry, far: spec.far }]
+  // A far shape shows the colour and cover of its full shape, so a plant does not darken where it changes (#1035).
+  for (const shape of shapes) if (shape.far) matchFarShape(shape.geometry, shape.far)
+  return shapes
 }
 
 /** Flower pockets: the wavelength in metres of the noise that gathers a meadow's flowers (Ground.pocket). */
