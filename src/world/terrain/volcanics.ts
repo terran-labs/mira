@@ -1624,8 +1624,10 @@ export class Volcanics implements System {
    */
   private followLevel(): void {
     const { data } = this.sampler
-    // Entry has not laid the inland water yet, or a new world's ground is in and its water is not: start again.
-    if (this.pendingInland || this.bedSource?.data !== data || this.bedSource.heights !== data.heights) { this.rebuildSurfaces(true); return }
+    // Entry has not laid the inland water yet, a new world's ground is in and its water is not, or the
+    // sea is on its way to another level, which the bed's depths hold: start again.
+    if (this.pendingInland || this.bedSource?.data !== data || this.bedSource.heights !== data.heights
+      || !Object.is(this.bed?.reference, seaLevel())) { this.rebuildSurfaces(true); return }
     const level = this.wantedLevel()
     if (this.levelJob?.level !== level) this.levelJob = { level, steps: this.levelSteps(level) }
     this.stepLevelJob(performance.now() + LEVEL_SLICE_MS)
