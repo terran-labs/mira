@@ -3,15 +3,20 @@
 // Use --stills for the lagoon sheets, --portraits for the whales and grazers.
 // --all-stills collects both sets on one browser job. Add --both to
 // check the turtle coat in WebGL 2 as well as WebGPU.
+// On a quiet machine, --coat-cost alone times a non-turtle with the
+// shared coat and the original plain one on the same WebGPU device.
 import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { cpus, loadavg } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 import { CHROME_ARGS, openWorld, stageFor } from './creature-stage.mjs'
 
 const out = resolve(process.argv[2]), fps = 30
 const sizes = { desktop: [1280,720], phone: [390,844] }
-const both = process.argv.includes('--both')
+const cost = process.argv.includes('--coat-cost')
+if (cost && loadavg()[0]>=cpus().length) throw Error('Wait for a quiet machine to measure the coat')
+const both = process.argv.includes('--both') && !cost
 if (both) sizes.webgl = sizes.desktop
 process.env.MIRA_NO_ROOM_SERVER = '1'
 const { createServer } = await import('vite')
@@ -158,10 +163,87 @@ async function portraits(name,width,height,planet) {
   }
 }
 
+// Compare only the cost paid by another animal. Freeze the dolphin from
+// the side view, keep its skinning and lights and draw its coat alone.
+// Both materials are ready before timing. Nothing in the game needs a flag.
+async function coatCost(page,shot,name) {
+  const cores = cpus().length, loads = [loadavg()[0]]
+  if (loads[0] >= cores) throw Error('Wait for a quiet machine to measure the coat')
+  const result = await page.evaluate(async ([shot,phone])=>{
+    const S = window.__stage, game = window.mira.game, r = game.renderer
+    if (!r.backend.device?.features.has('timestamp-query')) throw Error('No WebGPU clock')
+    const { seaSkin } = await S.module('/src/world/creatures/seaFauna/skin.ts')
+    await S.swim(shot,0,true,1/30)
+    const { id } = await S.still(shot,0)
+    const mesh = S.find(id+', near coat'), shared = mesh.material
+    if (!shared.colorNode || !shared.normalNode) throw Error('Turtle detail absent from the lagoon')
+    const center = S.find(id).getWorldPosition(game.camera.position.clone()).project(game.camera)
+    if (!(Math.abs(center.x)<1 && Math.abs(center.y)<1 && Math.abs(center.z)<=1))
+      throw Error('Dolphin outside the camera')
+    const plain = seaSkin(phone).fur
+    game.frame = () => {}
+    await r.backend.device.queue.onSubmittedWorkDone()
+    const scene = new game.scene.constructor()
+    scene.environment = game.scene.environment
+    game.scene.traverseVisible(light=>{
+      if (!light.isDirectionalLight && !light.isHemisphereLight && !light.isAmbientLight) return
+      const copy = light.clone(false)
+      light.getWorldPosition(copy.position)
+      copy.castShadow = false
+      scene.add(copy)
+    })
+    if (!scene.children.length) throw Error('Missing daylight')
+    scene.add(mesh)
+    r.shadowMap.enabled = false
+    r.setRenderTarget(null)
+    r.backend.trackTimestamp = true
+    let draws, triangles
+    async function time(material) {
+      mesh.material = material
+      const times = []
+      for (let i=0;i<20;i++) {
+        r.info.reset()
+        r.render(scene,game.camera)
+        const ms = await r.resolveTimestampsAsync('render')
+        if (i<5) continue
+        if (!Number.isFinite(ms) || ms<0) throw Error('Invalid GPU time')
+        times.push(ms)
+        const stats = r.info.render
+        draws ??= stats.drawCalls
+        triangles ??= stats.triangles
+        if (!draws || triangles<mesh.geometry.index.count/3 || stats.drawCalls!==draws || stats.triangles!==triangles)
+          throw Error('Missing coat or unequal workloads')
+      }
+      return times
+    }
+    await time(plain)
+    await time(shared)
+    // Reverse the order each round to balance clock and temperature drift.
+    const pairs = []
+    for (let i=0;i<12;i++) {
+      const a = await time(i%2 ? shared : plain), b = await time(i%2 ? plain : shared)
+      pairs.push(i%2 ? [b,a] : [a,b])
+    }
+    return { id,t:shot.t,pairs,draws,triangles,width:r.domElement.width,height:r.domElement.height }
+  },[shot,name==='phone'])
+  loads.push(loadavg()[0])
+  if (page.faults.length) throw Error(page.faults.join('\n'))
+  const mean = samples => samples.reduce((sum,x)=>sum+x,0)/samples.length
+  const pairs = result.pairs.map(pair=>pair.map(mean))
+  if (pairs.some(pair=>pair.some(ms=>ms<=0))) throw Error('GPU did not report timings')
+  const delta = pairs.map(([a,b])=>b-a).sort((a,b)=>a-b)
+  const summary = { machine:cpus()[0].model,cores,loads,chrome:browser.version(),profile:name==='phone'?'mobile emulation':'desktop',
+    ...result, plainMs:mean(pairs.map(p=>p[0])),sharedMs:mean(pairs.map(p=>p[1])),
+    deltaMs:mean(delta),middleHalfMs:[delta[3],delta[8]] }
+  if (Math.max(...loads)>=cores) throw Error('Machine overloaded during the measurement')
+  await writeFile(join(out,name+'-coat.json'),JSON.stringify(summary))
+  console.log('Isolated dolphin pass',JSON.stringify({ ...summary,pairs:undefined }))
+}
+
 try {
   for (const [name,[width,height]] of Object.entries(sizes)) {
     const all = process.argv.includes('--all-stills')
-    if (name !== 'webgl' && (process.argv.includes('--portraits') || all)) {
+    if (!cost && name !== 'webgl' && (process.argv.includes('--portraits') || all)) {
       await portraits(name,width,height,'ice')
       await portraits(name,width,height,'desert')
       if (!all) continue
@@ -271,6 +353,11 @@ try {
       }
       return [{...swim,kind:'swim',frames:60},{...turn,kind:'turn',frames:72},{...events[0],kind:'leap',frames:72},{...glide,kind:'turtle',frames:120}]
     },name==='phone')
+    if (cost) {
+      await coatCost(page,shots[0],name)
+      await page.close()
+      continue
+    }
     console.log(name,JSON.stringify(shots))
     let n=0
     const encode = (pattern,args) => execFileSync('ffmpeg',['-v','error','-y','-framerate',String(fps),'-i',join(dir,pattern),...args],{timeout:60000})
