@@ -375,7 +375,14 @@ export function arrivingApproaches(
     }
     return picks.map(p => p.k)
   }
-  const outward = (index: number, k: number) => UX[k] * anchors[index].dirX + UZ[k] * anchors[index].dirZ >= DOT_END
+  /**
+   * How close to its own direction a road must end. The first rounds hold it to DOT_END, so each
+   * road serves the side of the mountain it sets out from. A direction with nothing there (on
+   * dune ground the sea or the open flat is often off to one side) may then end anywhere in the
+   * wedge its search covers. The grade and cross slope limits are the same in both.
+   */
+  let endDot = DOT_END
+  const outward = (index: number, k: number) => UX[k] * anchors[index].dirX + UZ[k] * anchors[index].dirZ >= endDot
   const beyondFoot = (k: number, by: number) => RR[k] > footRadius(data, UX[k], UZ[k]) + by
 
   const toCoast = (index: number): Road | null => {
@@ -515,6 +522,10 @@ export function arrivingApproaches(
   if (sea) for (const index of open()) { const road = toCoast(index); if (road) accept(index, road) }
   for (const index of open()) { const road = toNeighbour(index); if (road) accept(index, road) }
   for (const index of open()) { const road = toOpenGround(index); if (road) accept(index, road) }
+  endDot = DOT_SEARCH
+  if (sea) for (const index of open()) { const road = toCoast(index); if (road) accept(index, road) }
+  for (const index of open()) { const road = toOpenGround(index); if (road) accept(index, road) }
+  endDot = DOT_END
   // Two neighbours still without a road share a loop.
   for (const index of open()) {
     const other = index === count - 1 ? 1 : index + 1
