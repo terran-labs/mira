@@ -1952,7 +1952,9 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       if (isFixed) {
         uplift[k] = 0
         // The glaciated range keeps a valley floor's own gentle ground but not a stray crag standing on it.
-        h[k] = factor !== 1 ? lFloor[k] : T.glaciate && source[k] > lFloor[k] + 8 ? lFloor[k] + 8 : source[k]
+        // Where the valley floors are drawn (valeGrade) open ground is the drawn floor itself: the
+        // old ground's 8 m stood on top of it, a bank where every valley met the meadow.
+        h[k] = factor !== 1 || valeBase ? lFloor[k] : T.glaciate && source[k] > lFloor[k] + 8 ? lFloor[k] + 8 : source[k]
       } else {
         uplift[k] = lTarget[k] * perStep
         if (start) {
