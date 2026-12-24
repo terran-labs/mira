@@ -1,0 +1,86 @@
+/**
+ * The handover between the two cloud fidelities (#954, slice C): the sky dome's painted clouds and the
+ * marched volume. When a graphics level crosses the line where the march exists, the two used to swap in
+ * one frame. Here the march's share of the cloud picture moves between 0 and 1 over `post.cloudHandover`
+ * seconds, and the dome takes the rest, so the two always add to 1.
+ *
+ * Nothing in here draws. PostChain asks each live frame what to draw and writes the share to the one
+ * uniform the march's composite reads (`u.cloudActive`); the dome reads one minus it
+ * (`AlienSkyMesh.cloudDomeBlend`, through `Environment.setVolumetricCloudsActive`).
+ */
+
+/** Frames the march draws at a share of 0 before it starts to show, so its history is settled when it does. */
+export const CLOUD_HANDOVER_WARM_FRAMES = 8
+/**
+ * The longest frame a fade counts in full. A level step is where a slow frame is most likely (0.39 s on a
+ * Pixel 11 Pro, #954): counted whole it would carry the fade most of its way in one frame, which is the cut
+ * the fade exists to remove.
+ */
+export const CLOUD_HANDOVER_MAX_DT = 1 / 20
+
+export interface CloudHandoverFrame {
+  /** The level and the world want the march: `post.clouds` on, effects drawn or kept through a shed. */
+  wanted: boolean
+  /** The graph in use has the march's passes and the world has cloud to draw. */
+  able: boolean
+  /** Seconds since the last live frame. */
+  dt: number
+  /** `post.cloudHandover`: how long the whole fade takes. 0 swaps in one frame, as before #954. */
+  seconds: number
+  /** No picture to be continuous with: a covered draw, a new world, a camera jump. Go straight to the end. */
+  snap: boolean
+}
+
+export interface CloudHandoverState {
+  /** Whether the march's passes are drawn this frame. True for the whole of a fade, in both directions. */
+  draw: boolean
+  /** The march's share of the cloud picture. The dome's is 1 minus this. */
+  share: number
+  /** The march's passes are drawn this frame and were not on the last: its history starts again. */
+  resumed: boolean
+}
+
+export class CloudHandover {
+  private progress = 0
+  private warm = 0
+  private drawing = false
+  private readonly state: CloudHandoverState = { draw: false, share: 0, resumed: false }
+
+  /** One live frame. The returned object is reused: read it before the next call. */
+  step(frame: CloudHandoverFrame): CloudHandoverState {
+    const s = this.state
+    const instant = frame.snap || !(frame.seconds > 0)
+    if (!frame.able) {
+      // The graph cannot draw the march (a graph without its passes, or a world without cloud): the dome
+      // has the whole sky, at once. Where that follows a level step it is a cut, and PostChain counts it.
+      this.progress = 0
+      this.warm = 0
+    } else if (instant) {
+      this.progress = frame.wanted ? 1 : 0
+      this.warm = frame.wanted ? CLOUD_HANDOVER_WARM_FRAMES : 0
+    } else {
+      const dt = Number.isFinite(frame.dt) ? Math.min(CLOUD_HANDOVER_MAX_DT, Math.max(0, frame.dt)) : 0
+      const move = dt / frame.seconds
+      if (frame.wanted) {
+        // Draw first, show after: the march's history has nothing in it on its first frames.
+        if (this.progress <= 0 && this.warm < CLOUD_HANDOVER_WARM_FRAMES) this.warm++
+        else this.progress = Math.min(1, this.progress + move)
+      } else {
+        this.progress = Math.max(0, this.progress - move)
+        if (this.progress <= 0) this.warm = 0
+      }
+    }
+    const draw = frame.able && (frame.wanted || this.progress > 0)
+    s.resumed = draw && !this.drawing
+    s.draw = draw
+    // Eased at both ends, so neither picture starts or stops moving with a visible corner.
+    s.share = draw ? this.progress * this.progress * (3 - 2 * this.progress) : 0
+    this.drawing = draw
+    return s
+  }
+
+  /** The march's share as of the last frame. */
+  get share(): number { return this.state.share }
+  /** Whether a fade is under way: both pictures are being drawn. */
+  get fading(): boolean { return this.state.draw && this.state.share < 1 }
+}
