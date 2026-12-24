@@ -125,15 +125,21 @@ describe.each(SEEDS)('Tropic, seed %i', seed => {
   it('leaves every plant where the layout put it or within the slide of it, and every grotto standing', () => {
     const before = tropic(seed, false), after = tropic(seed, true)
     const key = (s: PlantStack) => `${s.kind} ${s.x} ${s.z}`
-    const planted = [...before.canopy, ...before.mushrooms]
-    const wasAt = new Set(planted.map(key))
-    const standing = [...after.canopy, ...after.mushrooms]
-    expect(standing.length).toBeLessThanOrEqual(planted.length)
-    for (const stack of standing) {
+    const size = before.data.size
+    const wasAt = new Set(before.canopy.map(key))
+    expect(after.canopy.length).toBeLessThanOrEqual(before.canopy.length)
+    for (const stack of after.canopy) {
       if (wasAt.has(key(stack))) continue
-      // A plant that moved: one of its kind was planted within the slide's reach of where it stands.
-      const near = planted.some(p => p.kind === stack.kind && wrapDistance(p.x, p.z, stack.x, stack.z, before.data.size) <= SLIDE_MAX + 1e-6)
+      // A tree that moved: one of its kind was planted within the slide's reach of where it stands.
+      const near = before.canopy.some(p => p.kind === stack.kind && wrapDistance(p.x, p.z, stack.x, stack.z, size) <= SLIDE_MAX + 1e-6)
       expect(near, key(stack)).toBe(true)
+    }
+    // A mushroom may slide anywhere inside its own stand, and no further out than the stand was planted.
+    for (let i = 0; i < after.sites.length; i++) {
+      const site = before.sites[i]
+      const reach = Math.max(...site.plants.map(p => wrapDistance(p.x, p.z, site.x, site.z, size)))
+      expect(after.sites[i].plants.length).toBeLessThanOrEqual(site.plants.length)
+      for (const p of after.sites[i].plants) expect(wrapDistance(p.x, p.z, site.x, site.z, size)).toBeLessThanOrEqual(reach + 1e-6)
     }
     // Every grotto is still a grotto, with the count it was planted with on record.
     expect(after.sites.length).toBe(before.sites.length)

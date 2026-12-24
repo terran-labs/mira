@@ -242,8 +242,8 @@ export function buildGrottoLayout(
   }
   // Issue 1016: everything above is the layout as it always was, the four-mushroom test included,
   // so a find never vanishes for losing a cap. Only now does a mushroom that cuts through a plant of
-  // higher rank slide clear of it, and it is dropped only if it cannot. It slides no further than
-  // its stand already reaches from its middle, onto ground `put` would have taken (dry, clear of
+  // higher rank slide clear of it, and it is dropped only if it cannot. It slides anywhere within
+  // the reach its stand already has from its middle, onto ground `put` would have taken (dry, clear of
   // trees and structures) and no closer to its neighbours than `put` allows.
   if (higher?.count) {
     for (const site of sites) {
@@ -258,6 +258,10 @@ export function buildGrottoLayout(
       const standing: GrottoPlant[] = []
       for (let i = 0; i < planted.length; i++) {
         const slide: Slide<GrottoPlant> = {
+          // Anywhere in its own stand: a fig's root cage is wider than the 3 m other plants slide
+          // (the census, 24 December 2026: one Tropic lost 8 of 66 mushrooms at 3 m). The test
+          // below keeps it inside the stand's planted reach.
+          limit: 2 * extent,
           moved(plant, px, pz) {
             const py = heightAt(px, pz)
             if (!dry(px, pz, py) || Math.hypot(wrap(px - site.x), wrap(pz - site.z)) > extent) return null
