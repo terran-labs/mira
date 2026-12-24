@@ -116,9 +116,9 @@ const most = (v: N): N => v.x.max(v.y).max(v.z).max(v.w)
  * They show in broken lengths, never one line from foot to crown (the owner's card said of the
  * first ones that they looked "a little like light strips"). A length swells out of the bark,
  * widest and brightest at its middle, and sinks back to a point. Where the lengths fall comes from
- * the place on the plant, so no two limbs match, and they creep a little over a few minutes. About
- * one plant in ten shows none, three in ten show a few, and the rest show about half their run. A
- * fork is lit only where the vein it leaves is.
+ * the place on the plant, so no two limbs match, and they creep a little over a few minutes. Of
+ * the trees on the owner's world one in six shows none, one in five shows a few, and the rest show
+ * about half their run. A fork is lit only where the vein it leaves is.
  */
 function veinLines(s: Surface, far: N, own: N, seconds: N): N {
   const t = s.coord.y
@@ -126,7 +126,7 @@ function veinLines(s: Surface, far: N, own: N, seconds: N): N {
   // Metres along the plant: this grows up a trunk and out along an arm alike.
   const p = positionGeometry
   const run = p.xz.length().add(p.y).add(p.x.mul(0.4))
-  const scarce = smoothstep(0.08, 0.4, fract(own.mul(53.1))).oneMinus().mul(1.2)
+  const scarce = fract(own.mul(53.1)).mul(1.8).oneMinus().max(0).mul(1.25)
   // The two that climb: where each is lit, and where it runs round the limb.
   const phase = vec2(0, 2.6)
   const lit = smoothstep(
