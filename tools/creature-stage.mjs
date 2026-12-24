@@ -70,6 +70,12 @@ async function install(page) {
     const frame = () => new Promise(r => requestAnimationFrame(r))
     const S = window.__stage = { view: null, day, frame, ground, water, camera }
     S.find = name => m.game.scene.getObjectByName(name)
+    // The way an animal faces, along the ground. Read from its matrix: `rotation.y` folds back past a quarter turn,
+    // which filmed the tail of every animal that faced the far way.
+    S.heading = o => {
+      const e = o.matrixWorld.elements, l = Math.hypot(e[0], e[2]) || 1
+      return { fx: e[0] / l, fz: e[2] / l, rise: Math.atan2(e[1], l), roll: Math.atan2(-e[9], e[5]) }
+    }
 
     S.place = () => {
       const v = S.view
@@ -78,7 +84,7 @@ async function install(page) {
       if (v.subject && v.follow !== false) {
         const o = S.find(v.subject)
         if (!o) return
-        const p = o.getWorldPosition(spot), yaw = o.rotation.y, fx = Math.cos(yaw), fz = -Math.sin(yaw), [ahead, up, right] = v.offset
+        const p = o.getWorldPosition(spot), { fx, fz } = S.heading(o), [ahead, up, right] = v.offset
         eye = [p.x + fx * ahead - fz * right, p.y + up, p.z + fz * ahead + fx * right]
         look = [p.x, p.y + v.aim, p.z]
       }
@@ -145,7 +151,7 @@ async function install(page) {
         for (const name of names) {
           const own = acts?.find(a => a.name === name), o = S.find(name)
           if (own) rows.push({ t, name, act: own.act, at: [own.x, own.y, own.z], seen: true, wet: water(own.x, own.z) > own.y + .05 })
-          else if (o) { o.getWorldPosition(spot); rows.push({ t, name, at: spot.toArray(), yaw: o.rotation.y, pitch: o.rotation.z, roll: o.rotation.x, seen: o.visible }) }
+          else if (o) { o.getWorldPosition(spot); const h = S.heading(o); rows.push({ t, name, at: spot.toArray(), yaw: Math.atan2(-h.fz, h.fx), pitch: h.rise, roll: h.roll, seen: o.visible }) }
         }
       }
       const shown = new Set(rows.map(r => r.act))

@@ -102,7 +102,7 @@ const LISTS = {
       { file: 'penguin-swimming.jpg', need: swims('swim'), shows: 'how it sits in the water, from the surface', offset: [.6, .5, 2.6], side: 'air', park: 0 },
       { file: 'penguin-hopping-out.jpg', need: swims('exit'), shows: 'up onto the far ice', offset: [1.5, .6, 3], park: 0 },
       { file: 'seal-lounging.jpg', need: lounge, shows: 'at rest, whole body', offset: [2, 1.1, 4.2], minPixels: 110 },
-      { file: 'seal-close.jpg', need: lounge, shows: 'the near level, face', offset: [2.6, .5, .9], minPixels: 200 },
+      { file: 'seal-close.jpg', need: lounge, shows: 'the near level, face', offset: [2.9, .45, 1.1], minPixels: 200 },
       { file: 'seal-yawning.jpg', need: at('Weddell seal', 'yawn'), shows: 'a yawn', offset: [3, .7, 1.4], minPixels: 150 },
       { file: 'seal-rolling.jpg', need: at('Weddell seal', 'roll'), shows: 'over onto its back', offset: [1.5, 1.4, 3.6], minPixels: 150 },
       { file: 'seal-hitching.jpg', need: at('Weddell seal', 'hitch'), shows: 'humping along the ice to its other spot', offset: [2, 1, 4], minPixels: 150 },
