@@ -796,8 +796,8 @@ describe('Room idle reset', () => {
     expect(room.snapshot().params['world.gravity']).toBe(3)
   })
 
-  it.each([false, true])('keeps the same ground for a parked player and a Sierra visitor (parked support %s)', supported => {
-    const a = join('Parked', {}, supported ? { alpineRelief4: true } : {})
+  it('keeps the same ground under a parked player in a private room when a Sierra visitor joins', () => {
+    const a = join('Parked')
     for (let elapsed = 0; elapsed < IDLE_RESET_MS * 2; elapsed += 1000) {
       clock += 1000
       parked(a.peer)
@@ -834,6 +834,25 @@ describe('Room idle reset', () => {
     expect(room.snapshot().params['world.gravity']).toBe(GRAVITY_DEFAULT())
   })
 
+  it.each([false, true])('a public room keeps the same ground for a parked player and a Sierra visitor after its idle reset (parked support %s)', supported => {
+    room = new Room('lobby', { now: () => clock })
+    const a = join('Parked', {}, supported ? { alpineRelief4: true } : {})
+    for (let elapsed = 0; elapsed < IDLE_RESET_MS * 2 && !a.peer.last('reset'); elapsed += 1000) {
+      clock += 1000
+      parked(a.peer)
+    }
+    expect(a.peer.last('reset')?.reason).toBe('idle')
+    const before = room.snapshot().params['terrain.alpineRelief']
+    const b = join('Visitor', {
+      'terrain.kind': 2, 'terrain.alpineAscent': 1, 'terrain.alpineRelief': 4,
+    }, { alpineRelief4: true })
+    const expected = supported ? 4 : before
+    expect(a.peer.last('reset')?.reason).toBe(supported ? 'join' : 'idle')
+    expect(a.peer.last('reset')?.params['terrain.alpineRelief'] ?? 0).toBe(expected)
+    expect(knownParams(b.peer.json)['terrain.alpineRelief']).toBe(expected)
+    expect(room.snapshot().params['terrain.alpineRelief']).toBe(expected)
+  })
+
   it('keeps the world while someone plays, even past the idle limit', () => {
     const a = join('A')
     send(a.peer, { type: 'param', id: 'sun.timeOfDay', value: 23 })
@@ -860,19 +879,29 @@ describe('Room idle reset', () => {
     expect(knownParams(b.peer.json)['sun.timeOfDay']).toBe(12)
   })
 
-  it('a public room still resets under a hidden tab after the idle limit, once per idle spell', () => {
-    room = new Room('public-swamp', { now: () => clock })
+  it('a public room forgets a world held only by a hidden tab, and the next visitor brings theirs', () => {
+    room = new Room('lobby', { now: () => clock })
     const a = join('A')
+    send(a.peer, { type: 'param', id: 'sun.timeOfDay', value: 23 })
     send(a.peer, { type: 'param', id: 'world.gravity', value: 3 })
+    send(a.peer, { type: 'param', id: 'game.rejoin', value: false })
+    // A's tab is hidden: heartbeats only.
     for (let t = 0; t < 4 * 60; t++) { clock += 1000; parked(a.peer) }
     expect(a.peer.last('reset')).toBeUndefined()
     // Five minutes from the end of the 10 s join grace.
     for (let t = 0; t < 71; t++) { clock += 1000; parked(a.peer) }
     const reset = a.peer.last('reset')!
     expect(reset.reason).toBe('idle')
-    expect(reset.params['world.gravity']).toBe(new Room('public-swamp').snapshot().params['world.gravity'])
+    expect(reset.params['world.gravity']).toBe(GRAVITY_DEFAULT())
+    expect(reset.params['game.rejoin']).toBe(true)
+    expect(reset.params['sun.timeOfDay']).toBeUndefined()
+    // Only once per idle spell.
     for (let t = 0; t < 400; t++) { clock += 1000; parked(a.peer) }
     expect(a.peer.all('reset')).toHaveLength(1)
+    // The next visitor brings their own world, and the parked player is told.
+    const b = join('B', { 'sun.timeOfDay': 12 })
+    expect(knownParams(b.peer.json)['sun.timeOfDay']).toBe(12)
+    expect(a.peer.last('reset')).toMatchObject({ reason: 'join', params: { 'sun.timeOfDay': 12 } })
   })
 
   it('a public room resets 15 s after the last active player leaves, but not on a quick reload', () => {
