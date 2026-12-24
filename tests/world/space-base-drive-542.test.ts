@@ -60,12 +60,11 @@ function designs(): { id: string; plan: SpaceBasePlan; districtStart?: number; d
   const out: ReturnType<typeof designs> = []
   for (const seed of SEEDS) {
     const tag = SEEDS.length > 1 ? ` seed ${seed}` : ''
-    for (const id of [...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS, 'tropic-harbour', 'arrival-court'] as const) {
-    for (const id of [...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS, 'arrival-court',
-      'shard-crown',
     for (const id of [
       ...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS,
       ...ARES_BASE_IDS,
+      'tropic-harbour',
+      'shard-crown',
       'arrival-court',
     ] as const) {
       const ground = () => 0

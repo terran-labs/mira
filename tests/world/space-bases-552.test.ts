@@ -60,8 +60,8 @@ beforeAll(initPhysics)
 const ALL_PLANS: Array<readonly [string, SpaceBasePlan]> = [
   ...BASE_ARCHETYPE_IDS.map(id => [id, generateBaseArchetype(id, 42)] as const),
   ...DESERT_SANCTUARY_IDS.map(id => [id, generateDesertSanctuary(id, 101)] as const),
-  ['tropic-harbour', buildTropicHarbour(42)],
   ...ARES_BASE_IDS.map(id => [id, generateWorldSpaceBase(id, 9, 42)] as const),
+  ['tropic-harbour', buildTropicHarbour(42)],
 ]
 
 function spawnOmegaOnBase(

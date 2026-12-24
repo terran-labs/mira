@@ -43,17 +43,15 @@ export type DesertSanctuaryId =
   | 'oasis-colonnade-bridge'
   | 'star-pavilion-biosphere'
 
+/** The featured base of Mars (aresRailhead.ts). Kept out of BASE_ARCHETYPE_IDS so no other planet draws it. */
+export type AresBaseId = 'ares-railhead'
 /** Kalraith's Shard Crown (#542). Featured only: kept out of `BASE_ARCHETYPE_IDS` so the random picks of existing worlds do not shift. */
 export type ShardCrownId = 'shard-crown'
 
 export type SpaceBaseArchetypeId = BaseArchetypeId | DesertSanctuaryId
+  | AresBaseId
   | 'tropic-harbour'
   | ShardCrownId
-/** The featured base of Mars (aresRailhead.ts). Kept out of BASE_ARCHETYPE_IDS so no other planet draws it. */
-export type AresBaseId = 'ares-railhead'
-
-export type SpaceBaseArchetypeId = BaseArchetypeId | DesertSanctuaryId
-  | AresBaseId
 
 export const BASE_ARCHETYPE_IDS: readonly BaseArchetypeId[] = [
   'mire-spire-atrium',

@@ -196,11 +196,10 @@ describe('Space base road landings', () => {
 it.skipIf(process.env.BASE_LANDING_WIDTH_AUDIT !== '1')('reports elevated landing width coverage for all eight districts', () => {
   const seed = Number(process.env.BASE_LANDING_SEED ?? 42)
   const ground = () => 0
-  const ids = [...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS, 'arrival-court',
-    'shard-crown',
   const ids = [
     ...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS,
     ...ARES_BASE_IDS,
+    'shard-crown',
     'arrival-court',
   ] as const
   for (const id of ids) {
