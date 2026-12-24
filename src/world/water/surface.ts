@@ -1421,6 +1421,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     const out = vec4(0, 0, 0, windDetail.w).toVar()
     If(uIsRiver, () => {
       const rxR = float(0).toVar(), rzR = float(0).toVar()
+      const chopX = float(0).toVar(), chopZ = float(0).toVar()
       const active = float(1).sub(settle).mul(near)
       If(active.greaterThan(0.001), () => {
         // A spatially varying speed multiplied by clock time shears the UVs without limit.
@@ -1428,12 +1429,20 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
         const q = vec3(riverUv.x.mul(0.6), along.mul(0.35), drift).toVar()
         rxR.assign(waterNoise3DFn(q))
         rzR.assign(waterNoise3DFn(q.add(vec3(17.3, 5.1, 0))))
+        // Broad swells alone mirror the bank and the sky as smooth blots, like oil. A stream over
+        // stones is mostly short chop, so the broad swell stays low and carries it.
+        const keep = resolved(0.55)
+        If(keep.greaterThan(0.01), () => {
+          const chop = vec3(riverUv.x.mul(2.7), riverUv.y.sub(time.mul(2.2)).mul(1.9), drift.mul(2.6).add(4)).toVar()
+          chopX.assign(waterNoise3DFn(chop).mul(keep))
+          chopZ.assign(waterNoise3DFn(chop.add(vec3(31.7, 11.9, 0))).mul(keep))
+        })
       })
       const rippleGain = float(0.18).add(steep.min(1.2).mul(0.38)).mul(float(1).sub(settle)).toVar()
       const sMag = rippleGain.mul(near).toVar()
       const wKeep = resolved(2.5).toVar()
-      out.x.assign(rxR.mul(sMag).mul(wKeep))
-      out.y.assign(rzR.mul(sMag).mul(wKeep))
+      out.x.assign(rxR.mul(0.5).mul(wKeep).add(chopX.mul(0.8)).mul(sMag))
+      out.y.assign(rzR.mul(0.5).mul(wKeep).add(chopZ.mul(0.8)).mul(sMag))
       out.z.assign(sMag.mul(sMag).mul(0.5).mul(float(1).sub(wKeep.mul(wKeep))))
       out.w.assign(mix(rxR, windDetail.w, settle))
     })
@@ -1502,7 +1511,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   const calmness = calm ? float(1)
     : mix(mix(float(1), float(0.6), waterModeU.y), float(1).sub(smoothstep(0.35, 0.85, seaWindStrength)).max(0.2), waterModeU.x)
   const capillary = select(faceDirection.greaterThan(0),
-    capillarySlope(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaNoiseTime, footprint, calmness, capillaryGain.mul(detailShare)),
+    capillarySlope(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaNoiseTime, footprint, calmness, capillaryGain.mul(mix(float(1), max(settle, 0.8), waterModeU.y))),
     vec2(0)).toVar()
   const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, reflectionRipples.add(capillary)) : upNormal
   const skySlope = (lakeRipples ? upNormal.xz.sub(reflectionRipples.mul(upNormal.y)) : upNormal.xz).sub(capillary.mul(upNormal.y))
@@ -2012,10 +2021,15 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       // the refracted pixel. Measure the receiver, not the spline centre.
       const stream = waterModeU.y.mul(settle.oneMinus()).toVar()
       const submerged = p.y.sub(point.y).min(bedDepth).max(0).toVar()
+      // Past the stones the ground is drawn as meadow (riverBed.ts). Under a stream it is still
+      // gravel, so take the green out of whatever turf shows through, and leave rock and snow alone.
+      const luma = receiver.dot(vec3(0.2126, 0.7152, 0.0722)).toVar()
+      const turf = receiver.g.sub(receiver.r.max(receiver.b)).div(receiver.g.max(0.001)).mul(3.5).clamp(0, 1)
+      receiver.assign(mix(receiver, vec3(1.16, 0.98, 0.74).mul(luma), turf.mul(stream).mul(smoothstep(0.02, 0.3, submerged))))
       const fade = smoothstep(0.01, 0.42, submerged).mul(smoothstep(0.12, 0.78, foam.max(churn)).oneMinus())
       // The opaque receiver already carries local shadows from trees and
       // overhangs. Reuse that light alongside the cave, terrain and cloud terms.
-      const shade = smoothstep(0.012, 0.095, receiver.dot(vec3(0.2126, 0.7152, 0.0722)))
+      const shade = smoothstep(0.012, 0.095, luma)
       // Keep the sea and river on one pipeline, skipping the inland tests at sea.
       const sun = float(1).toVar()
       If(uIsRiver, () => {

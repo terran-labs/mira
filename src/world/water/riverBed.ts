@@ -1,5 +1,5 @@
 import { Vector4, type Scene } from 'three/webgpu'
-import { If, Loop, cos, float, floor, fract, max, mix, renderGroup, select, sin, smoothstep, step, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cos, float, floor, fract, max, mix, renderGroup, select, sin, smoothstep, step, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
 import { riverSpeed } from '../terrain/lava'
 
@@ -88,46 +88,45 @@ const hash4 = (cell: Node): Node => {
   return fract(b.xxyz.add(b.yzzw).mul(b.zywx))
 }
 
+/** The stone of one cell seen from `q`: an oval of its own size, turn and outline. As `stones`. */
+const stoneAt: Node = Fn(([q, cell, fill]: Node[]) => {
+  const h = hash4(cell).toVar()
+  const d = q.sub(cell).sub(0.5).sub(h.xy.sub(0.5).mul(0.5)).toVar()
+  const turn = h.z.mul(6.2832).toVar(), c = cos(turn).toVar(), s = sin(turn).toVar()
+  // Many small stones to each large one, as a river sorts them.
+  const radius = h.w.mul(h.w).mul(0.24).add(0.25)
+  const long = d.x.mul(c).add(d.y.mul(s)), wide = d.y.mul(c).sub(d.x.mul(s)).mul(fract(h.z.mul(7.3)).mul(0.65).add(1.1))
+  const e: Node = vec2(long, wide).div(radius).toVar()
+  e.addAssign(sin(e.yx.mul(2.4).add(h.w.mul(21))).mul(0.12))
+  const rim = float(1).sub(e.dot(e)).sub(step(fill, fract(h.x.mul(31.7).add(h.y.mul(17.3)))).mul(9))
+  return vec4(rim, e.x.mul(c).sub(e.y.mul(s)), e.x.mul(s).add(e.y.mul(c)), fract(h.x.add(h.w.mul(3.7))))
+}, { q: 'vec2', cell: 'vec2', fill: 'float', return: 'vec4' } as never)
+
 /**
- * One layer of water-worn stones, at most one to a cell of `size` metres, `fill` of the cells
- * holding one. Each is an oval of its own size, turn and outline, and where two meet the taller
- * covers the other. Returns x: 1 at the crown, 0 at the rim, below 0 off the stone; yz: how far
- * the surface leans outward there; w: the stone's own random number.
+ * One layer of water-worn stones at `q`, in cells, `fill` of the cells holding one. Where two meet
+ * the taller covers the other. Returns x: 1 at the crown, 0 at the rim, below 0 off the stone; yz:
+ * how far the surface leans outward there; w: the stone's own random number.
  * An oval reaches at most 0.8 of a cell from its cell's middle, so the nearest four cells suffice.
+ * Both are shader functions, so three layers of stones cost one copy of the code.
  */
-function stones(at: Node, size: number, fill: Node): Node {
+const stones: Node = Fn(([q, fill]: Node[]) => {
   const out: Node = vec4(-9, 0, 0, 0).toVar(), best = float(-99).toVar()
-  const q = at.div(size).toVar()
   const corner = floor(q.sub(0.5)).toVar()
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  ;(Loop as any)({ start: 0, end: 2, type: 'int', condition: '<' }, { start: 0, end: 2, type: 'int', condition: '<' },
-    ({ i, j }: { i: Node; j: Node }) => {
-      const cell = corner.add(vec2(float(i), float(j))).toVar()
-      const h = hash4(cell).toVar()
-      const d = q.sub(cell).sub(0.5).sub(h.xy.sub(0.5).mul(0.5)).toVar()
-      const turn = h.z.mul(6.2832).toVar(), c = cos(turn).toVar(), s = sin(turn).toVar()
-      // Many small stones to each large one, as a river sorts them.
-      const radius = h.w.mul(h.w).mul(0.24).add(0.25)
-      const long = d.x.mul(c).add(d.y.mul(s)), wide = d.y.mul(c).sub(d.x.mul(s)).mul(fract(h.z.mul(7.3)).mul(0.65).add(1.1))
-      const e: Node = vec2(long, wide).div(radius).toVar()
-      e.addAssign(sin(e.yx.mul(2.4).add(h.w.mul(21))).mul(0.12))
-      const rim = float(1).sub(e.dot(e)).sub(step(fill, fract(h.x.mul(31.7).add(h.y.mul(17.3)))).mul(9)).toVar()
-      const rank = select(rim.greaterThan(0), rim.mul(h.w.add(0.5)), rim).toVar()
-      If(rank.greaterThan(best), () => {
-        best.assign(rank)
-        out.assign(vec4(rim, e.x.mul(c).sub(e.y.mul(s)), e.x.mul(s).add(e.y.mul(c)), fract(h.x.add(h.w.mul(3.7)))))
-      })
-    })
+  for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+    const s: Node = stoneAt(q, corner.add(vec2(i, j)), fill).toVar()
+    const rank = select(s.x.greaterThan(0), s.x.mul(s.w.add(0.5)), s.x).toVar()
+    If(rank.greaterThan(best), () => { best.assign(rank); out.assign(s) })
+  }
   return out
-}
+}, { q: 'vec2', fill: 'float', return: 'vec4' } as never)
 
 /** What a stone is made of: slate to granite, some sandstone, a little ironstone and quartz. */
 function stoneColour(seed: Node): Node {
   const kind = fract(seed.mul(23.1)).toVar()
-  const rock = mix(vec3(0.115, 0.122, 0.125), vec3(0.25, 0.24, 0.222), fract(seed.mul(9.7))).toVar()
+  const rock = mix(vec3(0.125, 0.12, 0.112), vec3(0.255, 0.238, 0.21), fract(seed.mul(9.7))).toVar()
   rock.assign(mix(rock, vec3(0.255, 0.205, 0.15), smoothstep(0.58, 0.8, kind)))
-  rock.assign(mix(rock, vec3(0.175, 0.112, 0.08), step(0.9, kind)))
-  rock.assign(mix(rock, vec3(0.4, 0.385, 0.35), step(0.965, kind)))
+  rock.assign(mix(rock, vec3(0.185, 0.135, 0.102), step(0.92, kind)))
+  rock.assign(mix(rock, vec3(0.35, 0.335, 0.3), step(0.975, kind)))
   return rock
 }
 /** The average stone, for ground too far away to draw them one by one. */
@@ -169,13 +168,14 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
       const drift = fastNoise3(vec3(p.xz.mul(0.55), 3)).toVar()
       const speck = fastNoise3(vec3(p.xz.mul(17), 8)).toVar()
       // A ragged edge, so the gravel gives way to turf in tongues instead of along a drawn line.
-      const ragged = drift.mul(0.5).add(speck.mul(0.12)).toVar()
-      const weight = smoothstep(-RIVER_MARGIN, 0.15, bed.x.add(ragged))
-        .mul(smoothstep(-BANK_RISE, -0.12, depth.add(ragged.mul(0.3))))
-        .mul(smoothstep(0.42, 0.72, view.normal.y)).mul(float(1).sub(smoothstep(reach * 0.72, reach, view.distance))).toVar()
+      const patches = fastNoise3(vec3(p.xz.mul(2.6), 5)).toVar()
+      const ragged = drift.mul(0.4).add(patches.mul(0.4)).add(speck.mul(0.1)).toVar()
+      const weight = smoothstep(-RIVER_MARGIN, -0.25, bed.x.add(ragged))
+        .mul(smoothstep(-BANK_RISE, -0.28, depth.add(ragged.mul(0.35))))
+        .mul(smoothstep(0.5, 0.78, view.normal.y)).mul(float(1).sub(smoothstep(reach * 0.72, reach, view.distance))).toVar()
       If(weight.greaterThan(0.001), () => {
         // Finer sediment settles where the water slows and thins.
-        const current = bed.z.mul(smoothstep(-0.25, 0.7, depth)).add(drift.mul(0.3)).clamp(0, 1).toVar()
+        const current = bed.z.mul(smoothstep(-0.3, 0.6, depth).mul(0.5).add(0.5)).add(drift.mul(0.3)).clamp(0, 1).toVar()
         const bent = view.sun.xz.mul(0.7).toVar()
         const light = vec3(bent.x, float(1).sub(bent.dot(bent)).max(0.1).sqrt(), bent.y).toVar()
         const sunny = smoothstep(0.02, 0.3, view.sun.y).mul(view.daylight).mul(0.8).toVar()
@@ -183,32 +183,33 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
         const colour = mix(vec3(0.15, 0.13, 0.1), vec3(0.235, 0.202, 0.155), smoothstep(-0.1, 0.45, current.add(speck.mul(0.12))))
           .mul(speck.mul(0.16).add(1)).toVar()
 
+        const mottle = patches.mul(0.22).add(drift.mul(0.12)).add(0.92).toVar()
         const layer = (size: number, shift: number, fill: Node, relief: number): void => {
           const blur = view.pixel.div(size).toVar()
-          const near = float(1).sub(smoothstep(0.1, 0.38, blur)).toVar()
-          const far = mix(colour, vec3(...FAR_STONE).mul(0.88), fill.mul(0.62))
+          const near = float(1).sub(smoothstep(0.16, 0.5, blur)).toVar()
+          const far = mix(colour, vec3(...FAR_STONE).mul(mottle), fill.mul(0.62))
           If(near.greaterThan(0.002), () => {
-            const s = stones(p.xz.add(shift), size, fill).toVar()
+            const s = stones(p.xz.add(shift).div(size), fill).toVar()
             const lean = s.yz.mul(s.x.oneMinus().mul(0.62).add(0.38)).mul(relief).toVar()
             const facing = view.normal.add(vec3(lean.x, 0, lean.y)).normalize()
             const lit = mix(float(1), facing.dot(light).max(0).div(flat), sunny).clamp(0.3, 1.5)
-            // Little sky reaches down between stones.
-            const crevice = smoothstep(-0.1, 0.62, s.x).mul(0.52).add(0.48)
-            const face = stoneColour(s.w).mul(speck.mul(0.14).add(1)).mul(lit).mul(crevice)
-            const under = colour.mul(smoothstep(0, 1.5, s.x.negate()).mul(0.5).add(0.5))
+            // A little less sky reaches the foot of a stone, and its shadow lies on one side only.
+            const face = stoneColour(s.w).mul(speck.mul(0.2).add(1)).mul(lit).mul(smoothstep(-0.1, 0.35, s.x).mul(0.22).add(0.78))
+            const away = s.yz.div(s.yz.dot(s.yz).max(0.01).sqrt()).dot(bent).mul(-1.5).clamp(0, 1).mul(sunny)
+            const under = colour.mul(float(1).sub(smoothstep(0, 0.9, s.x.negate()).oneMinus().mul(away.mul(0.45).add(0.16))))
             const drawn = mix(under, face, smoothstep(0, blur.mul(3).add(0.07), s.x))
             colour.assign(mix(far, drawn, near))
           }).Else(() => { colour.assign(far) })
         }
-        layer(0.09, 3.1, smoothstep(0.03, 0.4, current).mul(0.94), 0.75)
-        layer(0.31, 7.7, smoothstep(0.12, 0.85, current).mul(0.62).add(0.06), 0.8)
-        if (!view.lean) layer(0.86, 1.9, smoothstep(0.3, 0.9, current).mul(0.24), 0.8)
+        if (!view.lean) layer(0.085, 3.1, smoothstep(0.02, 0.3, current).mul(0.96), 0.75)
+        layer(0.21, 7.7, smoothstep(0.08, 0.5, current).mul(0.86).add(0.06), 0.8)
+        layer(0.47, 1.9, smoothstep(0.25, 0.85, current).mul(0.5), 0.8)
 
         // Wet stone is darker. It dries over a hand's height above the water, unevenly, and is the
         // same wet stone below it, so nothing marks the waterline but the water.
         const dry = smoothstep(0.03, 0.36, depth.negate().add(ragged.mul(0.16)))
         const film = smoothstep(0.08, 0.7, depth).mul(drift.mul(0.4).add(0.6))
-        colour.mulAssign(mix(float(0.66), float(1.12), dry))
+        colour.mulAssign(mix(float(0.76), float(1.12), dry))
         colour.mulAssign(mix(vec3(1), vec3(0.93, 0.86, 0.68), film))
         out.assign(mix(out, max(colour, 0), weight))
       })

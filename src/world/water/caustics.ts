@@ -20,7 +20,7 @@ export const waterCaustics = defineParam<number>({
 })
 export const riverCaustics = defineParam<number>({
   id: 'water.riverCaustics', label: 'River caustic strength', group: 'Water', scope: 'client',
-  default: 0.14, min: 0, max: 1, step: 0.01,
+  default: 0.3, min: 0, max: 1, step: 0.01,
 })
 export const riverCausticScale = defineParam<number>({
   id: 'water.riverCausticScale', label: 'River caustic frequency', group: 'Water', scope: 'client',

@@ -561,13 +561,14 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const nearR = invHermite(dist, 60, 1 / 440).toConst()
       const rxR = float(0).toVar(), rzR = float(0).toVar()
       If(float(1).sub(settle).mul(nearR).greaterThan(0.001), () => {
-        const q = vec3(riverUv.x.mul(0.6), riverUv.y.sub(time.mul(3.6)).mul(0.35), time.mul(0.6)).toConst()
+        // One size of ripple stands in for the swell and the chop surface.ts adds together.
+        const q = vec3(riverUv.x.mul(1.6), riverUv.y.sub(time.mul(3)), time.mul(0.9)).toConst()
         rxR.assign(waterNoise3DFn(q))
         rzR.assign(waterNoise3DFn(q.add(vec3(17.3, 5.1, 0))))
       })
       riverRipple.assign(rxR)
       const sMag = float(0.18).add(steep.min(1.2).mul(0.38)).mul(float(1).sub(settle)).mul(nearR).toConst()
-      const wKeep = resolved(2.5).toConst()
+      const wKeep = resolved(1).toConst()
       sx.addAssign(rxR.mul(sMag).mul(wKeep))
       sz.addAssign(rzR.mul(sMag).mul(wKeep))
       lost.addAssign(sMag.mul(sMag).mul(0.5).mul(float(1).sub(wKeep.mul(wKeep))))
@@ -749,12 +750,21 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         // Deep inside roofed sea-grottos and caves the water cannot see the open sky (#715, #724).
         // Slot 0 tracks the cavern nearest the camera and skips on a single uniform branch outside caves.
         const skyOpen = caveSkyAccess(p, 1).toConst()
-        const rgb = diffuse.add(envSpec.mul(fresnel)).add(glint).add(aerationLight(foam, current, liquidDaylightNode)).mul(skyOpen)
+        const shine = envSpec.mul(fresnel).add(glint).mul(skyOpen).toConst()
+        const body = diffuse.add(aerationLight(foam, current, liquidDaylightNode)).mul(skyOpen).toConst()
         const foamOp = foam.mul(0.9).toConst()
         const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, viewDir) : grazingHere
         const waterOp = callWaterOpacity(float(0), foamOp, path, extinction, opticalGrazing)
-        const alpha = max(waterOp.mul(shoreClear), foamOp).mul(riverFade).mul(inAirSurface)
-        out.assign(vec4(rgb, alpha))
+        const alpha = max(waterOp.mul(shoreClear), foamOp).mul(riverFade).mul(inAirSurface).toConst()
+        out.assign(vec4(body.add(shine), alpha))
+        // Clear shallow water has little body to blend, and its shine is not body: fading both
+        // together left a stream over its stones with no surface at all. Keep the shine whole.
+        If(uIsRiver.and(settle.lessThan(0.99)), () => {
+          const cover = riverFade.mul(inAirSurface).mul(float(1).sub(settle)).toConst()
+          const veil = max(fresnel, shine.dot(vec3(0.2126, 0.7152, 0.0722)).min(0.9)).mul(cover)
+          const whole = float(1).sub(float(1).sub(alpha).mul(float(1).sub(veil))).toConst()
+          out.assign(vec4(body.mul(alpha).add(shine.mul(max(cover, alpha))).div(whole.max(0.002)), whole))
+        })
       })
     }).Else(() => {
       // Underwater underside (#785, underside.ts): the waves' normal plus the underside's own
