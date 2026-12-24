@@ -676,12 +676,13 @@ export class TerrainOutcroppings implements System {
   /**
    * Before a covered draw: give every batch with nothing in view one piece to draw (#1045).
    *
-   * An instanced mesh never shares a shader graph with another (three marks the graph as specific
-   * to its object), so each distance batch, and each talus level, builds a graph of its own for
-   * the picture and for every sun shadow cascade the first time it is drawn. A batch with no
-   * instance is not drawn at all. The farthest batch is empty at most entries, and was first
-   * drawn, and built, when the camera next saw a distant wall: the production probe caught it at
-   * a vehicle switch. The next update() compacts the batches to what is really in view.
+   * three shares one shader graph between instanced meshes only while the geometry's attributes
+   * and the instance matrix fit in eight vertex buffers (Instance.js, canReferenceInstanceData).
+   * The cliff shell carries eight attributes of its own, so each distance batch builds a graph of
+   * its own for the picture and for every sun shadow cascade the first time it is drawn. A batch
+   * with no instance is not drawn at all. The farthest batch is empty at most entries, and was
+   * first drawn, and built, when the camera next saw a distant wall: the production probe caught
+   * it at a vehicle switch. The next update() compacts the batches to what is really in view.
    */
   prepareCoveredDraw(): void {
     this.talus?.prepareCovered()
@@ -703,7 +704,7 @@ export class TerrainOutcroppings implements System {
     this.cullDirty = true
   }
 
-  /** Every batch and every talus level for covered shader precompile: each is an instanced mesh with graphs of its own. */
+  /** Every batch and every talus level for covered shader precompile: each cliff batch has shader graphs of its own. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.talus) yield* this.talus.precompileMeshes()
     for (const batch of this.batches) yield batch.mesh

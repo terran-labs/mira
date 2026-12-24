@@ -144,10 +144,12 @@ export class ShoreBoulders {
   }
 
   /**
-   * Before a covered draw: give every level with no stone in reach one stone to draw (#1045). An
-   * instanced mesh has a shader graph of its own for each pass, and one with no instances is not
-   * drawn, so a level first reached in play would build in view. The next update() puts back
-   * what is really in reach.
+   * Before a covered draw: give every level with no stone in reach one stone to draw (#1045). A
+   * mesh with no instances is not drawn, so the cover builds only what the levels in reach need.
+   * The levels share one shader graph for each pass (six attributes and the instance matrix stay
+   * within three's eight vertex buffers), but only the finest boulder levels cast a shadow, and
+   * they are empty unless a boulder is close: their sun cascade depth shaders would first be
+   * built in view. The next update() puts back what is really in reach.
    */
   prepareCovered(): void {
     for (const { list, levels, poses, planes } of this.batches.values()) {

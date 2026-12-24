@@ -2,11 +2,13 @@
  * Every Alpine rock batch is drawn once under the cover, an empty one too (#1045).
  *
  * The bug this catches: the production shader probe saw the farthest outcrop distance batch build
- * its picture and both sun cascade depth shaders in view, at a vehicle switch. An instanced mesh
- * never shares a shader graph with another (three marks the graph as specific to its object), and
- * one with no instance is not drawn at all (RenderObject.getDrawParameters returns null at
- * instanceCount 0). So a batch or a boulder level that is empty during the covered preparation is
- * first drawn, and built, when the player first comes within its reach.
+ * its picture and both sun cascade depth shaders in view, at a vehicle switch. The cliff shell has
+ * more vertex buffers than three lets instanced meshes share a shader graph over (eight, with the
+ * instance matrix), so each distance batch builds its own, and a mesh with no instance is not
+ * drawn at all (RenderObject.getDrawParameters returns null at instanceCount 0). So a batch that
+ * is empty during the covered preparation is first drawn, and built, when the player first sees
+ * that far. The boulder and talus levels do share a graph, but only a level that holds a stone
+ * is drawn, and the ones that cast a shadow are empty unless a boulder is close.
  *
  * What must stay true, with no renderer and no timing: after prepareCoveredDraw(), every instanced
  * mesh the system can ever draw is on the list the game exposes under the cover and holds at least
