@@ -1791,6 +1791,10 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     color = color.mul(groove)
     material.aoNode = material.aoNode ? (material.aoNode as N).mul(trackAo) : trackAo
   }
+  // A lined fabric uses the reverse of the same cloth, including its vertex colors.
+  if (material.vertexColors && first.userData.lining != null) {
+    color = color.mul(faceDirection.greaterThan(0).select(1, first.userData.lining))
+  }
   material.colorNode = color
   const baseEmissive = stator ? emission.add(stator.glow) : authoredEmission ?? emission
   material.emissiveNode = metallicSparkle ? baseEmissive.add(metallicSparkle) : baseEmissive
@@ -2245,6 +2249,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       const lookKey = cell > 0 ? 'sc' : (role === 'tyre' || role === 'track' ? role : 'flat')
       const flakeKey = tier === 3 && (role === 'paint' || role === 'accent') ? 'fl' : ''
       return [
+        m.vertexColors ? m.userData.lining ?? '' : '',
         lookKey, flakeKey, m.vertexColors ? 'vertex' : '', effCoat > 0 ? 'p' : 's', Number(intensity) > 0 ? 'e' : '', tier >= 2 && isMetallicPaint(m, role) ? 'mp' : '',
         role === 'paint' && m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '', m.forceSinglePass ? '1p' : '',
       ].join(':')

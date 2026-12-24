@@ -4,7 +4,7 @@ import { dayNow } from '../../world/sky/dayCycle'
 import type { ReyPoseInput } from './ReyRig'
 import { REY_BOARD_Y, REY_BOARD_CAMBER } from './boardContact'
 import { ReyFootGait, type ReyGaitFoot, type ReyTerrainProbe } from './footGait'
-import { REY_REST_HEIGHT, reyEyeMotion, reyTurnLead, reyWeightShift } from './params'
+import { REY_REST_HEIGHT, reyEyeMotion, reyFingerCurl, reyTurnLead, reyWeightShift } from './params'
 import type { ReySkeleton } from './skeleton'
 import { ContactIK } from './contactIK'
 
@@ -346,7 +346,9 @@ export class ReyMotion {
   private hand(arm: Arm, swing: number, wave: number, grip: boolean): void {
     arm.wrist.rotation.set(grip ? .28 : -.09 + .18 * swing, 0, .34 * wave * Math.sin(this.waveClock * WAVE_RATE - .8))
     arm.fingers.forEach((finger, i) => {
-      finger.rotation.x = grip ? 1.13 - .08 * i : (1 - wave) * (.21 + .06 * i - .11 * swing)
+      const outward = Math.sign(arm.shoulder.position.x) * (i - 1)
+      const relaxed = .31 + .10 * outward + .055 * outward * outward - .11 * swing
+      finger.rotation.x = grip ? 1.13 - .08 * i : (1 - wave) * relaxed * reyFingerCurl.value
     })
   }
 

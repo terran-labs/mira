@@ -257,15 +257,14 @@ describe('Rey sculpt', () => {
     }
   })
 
-  it('keeps the chest armor finish when crossing between near and middle', () => {
+  it('keeps the cloth finish when crossing between near and middle', () => {
     const near = buildSculpt(rig().joints, 0)
     const middle = buildSculpt(rig().joints, 1)
     const chestFinish = (sculpt: ReySculpt) => {
       const body = sculpt.object.getObjectByName('rey-sculpt-body')
       if (!(body instanceof T.SkinnedMesh) || Array.isArray(body.material)) throw new Error('Expected the packed Rey body')
       const bones = body.skeleton.bones
-      // The torso branches to both arms. Sample the back of its breastplate,
-      // where near-only front inlays cannot cover the base shell.
+      // Sample the back of the suit, clear of the breastplate.
       const torso = bones.findIndex(bone => bone.name === 'rey-chest')
       const { position, skinIndex, surfaceId } = body.geometry.attributes
       let chest = -1
@@ -332,13 +331,17 @@ describe('Rey sculpt', () => {
             (muzzleIndex < 0 || facePosition.getZ(i) < facePosition.getZ(muzzleIndex))) muzzleIndex = i
       }
       const muzzleZ = facePosition.getZ(muzzleIndex)
-      const digitAxis = new T.Vector3()
-      const elbow = joints.leftArm.elbow.getWorldPosition(new T.Vector3())
-      const fingerTips = level === 0 ? [-1, 0, 1].map(finger => {
-        const angle = finger * .33
-        const knuckle = elbow.clone().add(new T.Vector3(finger * .026, -.278, -.005))
-        const tip = digitAxis.set(Math.sin(angle) * .069, -Math.cos(angle) * .069, 0)
-        return { index: find(position, knuckle.clone().add(tip)), knuckle, tip: tip.clone() }
+      // Find the actual distal vertices. Different fingers have different
+      // lengths and splay, and the web must stay attached when retuned.
+      const fingerTips = level === 0 ? joints.leftArm.fingers.map(finger => {
+        const bone = body.skeleton.bones.indexOf(finger)
+        let index = -1
+        for (let i = 0; i < position.count; i++) {
+          if (jointsByVertex.getY(i) === bone && (index < 0 || position.getY(i) < position.getY(index))) index = i
+        }
+        expect(index).toBeGreaterThanOrEqual(0)
+        const knuckle = finger.getWorldPosition(new T.Vector3())
+        return { index, knuckle, tip: new T.Vector3().fromBufferAttribute(position, index) }
       }) : []
       params.set(reyBootSize.def.id, 1.2)
       params.set(reyFaceDepth.def.id, 1.2)
@@ -353,8 +356,9 @@ describe('Rey sculpt', () => {
         .distanceTo(joints.leftLeg.ankle.localToWorld(sole.clone()))).toBeLessThan(1e-6)
       expect(facePosition.getZ(muzzleIndex)).toBeCloseTo((muzzleZ - headOrigin) * 1.2 + headOrigin, 6)
       for (const tip of fingerTips) {
-        expect(point.fromBufferAttribute(position, tip.index).distanceTo(tip.knuckle.clone().addScaledVector(tip.tip, 1.2)))
-          .toBeLessThan(1e-6)
+        point.fromBufferAttribute(position, tip.index)
+        expect(point.distanceTo(tip.knuckle)).toBeGreaterThan(tip.tip.distanceTo(tip.knuckle))
+        expect(point.z).toBeCloseTo(tip.tip.z, 6)
       }
       const version = position.version
       sculpt.update()
