@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, color, float, max, mix, mx_noise_float, sin, normalView, normalWorldGeometry, positionView,
+  Fn, If, attribute, cameraPosition, color, float, max, min, mix, mx_noise_float, sin, normalView, normalWorldGeometry, positionView,
   positionWorld, smoothstep, vec3, vec4,
 } from 'three/tsl'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
@@ -10,8 +10,8 @@ import { outdoorMinimum } from './alpineCliffs/surface'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { MARS_SITE_LIMIT, MARS_SKIRT, marsBeds } from './marsBeds'
-import { LOOK_MARS, MARS_WIND } from './marsRegolith'
-import { marsBasalt, marsWallColour, marsWallRelief } from './marsStrata'
+import { LOOK_MARS, MARS_COLORS, MARS_WIND } from './marsRegolith'
+import { marsBasalt, marsTalusSignal, marsWallColour } from './marsStrata'
 import { paletteFor } from './palettes'
 import { hash2, subSeed } from './noise'
 import { distanceToPolylineCapped } from './raster'
@@ -142,7 +142,7 @@ function createMaterial(mobile: boolean) {
   material.name = 'Mars iron beds and wind-cut basalt'
   if (mobile) material.userData.leanFog = 'fx'
   useAdaptiveRoughEnvironment(material, 0.86)
-  const bed = attribute('marsBed', 'vec2')
+  const bed = attribute('marsBed', 'vec4')
   const pal = paletteFor(LOOK_MARS)
   const p = positionWorld, pN = shadeAt(p).toVar()
   const big = mx_noise_float(pN.mul(0.012)).toVarying()
@@ -163,7 +163,24 @@ function createMaterial(mobile: boolean) {
   const ms = vec4(0, 0, 0, basalt).toVar()
   const worldFoot = max(p.dFdx().length(), p.dFdy().length()).toVar()
   const resolved = (frequency: number) => float(1).sub(smoothstep(0.25, 0.75, worldFoot.mul(frequency)))
-  const inputs = { p, pN, big, mid, fine, ms, worldFoot, resolved }
+  const inputs = { p, pN, big, mid, fine, ms, worldFoot, resolved, jointedMesh: true }
+  const sand = float(1).sub(bed.y).mul(float(1).sub(smoothstep(0.22, 0.92, bed.z))).toVar()
+  const drift = Fn(() => marsTalusSignal(sand, dist, inputs))().toVar()
+  // Two bedding-plane joint sets cut through the table. Keep the direction
+  // coherent across neighbouring blocks and filter each groove in metres.
+  const cap = Fn(() => {
+    const joint = float(0).toVar()
+    If(bed.w.greaterThan(0.01).and(dist.lessThan(180)), () => {
+      const fracture = min(
+        sin(pN.x.mul(0.44).add(pN.z.mul(0.26)).add(mid.mul(0.36))).abs(),
+        sin(pN.x.mul(-0.18).add(pN.z.mul(0.32)).sub(mid.mul(0.24))).abs(),
+      )
+      const width = float(0.045).add(worldFoot.mul(0.56))
+      joint.assign(float(1).sub(smoothstep(0, width, fracture)).mul(resolved(0.54))
+        .mul(bed.w).mul(float(1).sub(smoothstep(80, 180, dist))))
+    })
+    return joint
+  })().toVar()
   const stone = Fn(() => {
     const soil = mix(color(pal.groundDark), color(pal.groundLight),
       smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25))))
@@ -171,15 +188,29 @@ function createMaterial(mobile: boolean) {
     const rock = mix(color(pal.rockDark), color(pal.rockLight), strata.mul(0.22).add(mid.mul(0.45)).add(0.35))
     const out = mix(soil, rock, cliff).toVar()
     marsWallColour(out, cliff, dist, inputs)
-    // Retain the ground palette. Only the recesses beneath projecting beds darken.
-    return out.mul(bed.x)
+    out.assign(mix(out, color(MARS_COLORS.ochreCrest), drift.y.mul(1.05).clamp(0, 0.44)))
+    out.assign(mix(out, color(MARS_COLORS.hematiteTrough), drift.y.mul(-1.15).clamp(0, 0.42)))
+    const lag = mix(color(MARS_COLORS.basaltSand), color(MARS_COLORS.charcoalBasalt), fine.mul(0.35).add(0.5).clamp(0, 1))
+    const scree = smoothstep(-0.12, 0.62, mid.mul(0.65).add(fine.mul(0.55))).mul(bed.z)
+    out.assign(mix(out, lag, drift.z.mul(0.74).add(scree.mul(0.58))))
+    const dust = smoothstep(0.06, 0.64, mid.negate().add(fine.mul(0.39))).mul(normalWorldGeometry.y.max(0))
+    const ironstone = mix(rock.mul(0.56), lag, float(0.37).add(mid.mul(0.28)))
+    out.assign(mix(out, mix(ironstone, soil, dust.mul(0.74)), bed.w.mul(0.78)))
+    return out.mul(bed.x).mul(float(1).sub(cap.mul(0.48)))
   })()
   material.colorNode = skipInNormalsPrePass(stone, vec3(0.5))
   material.emissiveNode = skipInNormalsPrePass(outdoorMinimum(normalView).floor, vec3(0))
   const relief = Fn(() => {
-    const height = fine.mul(0.035).toVar()
-    marsWallRelief(height, cliff, dist, inputs)
-    return height
+    // The terrain's quartic relief has a slope discontinuity at each
+    // parting. A smooth periodic trough keeps quad derivatives continuous
+    // on the near-vertical walls. The ledge itself is already geometry.
+    const coord = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15))
+    const phase = coord.add(sin(coord.mul(1.7).add(0.5)).mul(0.28))
+    const wave = sin(phase.mul(Math.PI))
+    const trough = float(1).sub(wave.mul(wave))
+    const line = trough.mul(trough).mul(resolved(0.65)).mul(cliff)
+      .mul(float(1).sub(smoothstep(50, 160, dist)))
+    return fine.mul(0.035).add(drift.x.mul(2.35)).sub(line.mul(0.045)).sub(cap.mul(0.055))
   })()
   const dx = positionView.dFdx(), dy = positionView.dFdy()
   const a = dy.cross(normalView), b = normalView.cross(dx)

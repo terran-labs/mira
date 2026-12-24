@@ -1,6 +1,9 @@
-import { If, color, float, max, min, mix, sin, smoothstep } from 'three/tsl'
+import { If, color, float, max, min, mix, pow, sin, smoothstep, vec3 } from 'three/tsl'
 import type { GroundNode } from './material'
-import { MARS_COLORS } from './marsRegolith'
+import {
+  MARS_COLORS, MARS_CROSS, MARS_FINE_AMP, MARS_FINE_FREQ, MARS_FINE_REACH,
+  MARS_MEGA_AMP, MARS_MEGA_FREQ, MARS_MEGA_REACH, MARS_WIND,
+} from './marsRegolith'
 
 interface BedInputs {
   p: GroundNode
@@ -11,6 +14,7 @@ interface BedInputs {
   ms: GroundNode
   worldFoot: GroundNode
   resolved: (frequency: number) => GroundNode
+  jointedMesh?: boolean
 }
 
 // Match the ground shader's constant and varying widths.
@@ -31,7 +35,7 @@ export function marsBasalt(p: GroundNode, big: GroundNode, mid: GroundNode, wall
 
 /** The height is always the terrain's world Y, including on detached outliers. */
 export function marsWallColour(out: GroundNode, wall: GroundNode, camDist: GroundNode,
-  { p, pN, big, mid, fine, ms, worldFoot, resolved }: BedInputs) {
+  { p, pN, big, mid, fine, ms, worldFoot, resolved, jointedMesh = false }: BedInputs) {
   If(wall.greaterThan(0.01), () => {
     const bedCoordM = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15)).toVar()
     const unevenBed = bedCoordM.add(sin(bedCoordM.mul(1.7).add(0.5)).mul(0.28)).toVar()
@@ -53,25 +57,27 @@ export function marsWallColour(out: GroundNode, wall: GroundNode, camDist: Groun
     // Crisp undercut bed-parting shadow beneath resistant ledges, smoothly widened by worldFoot.
     const partRes = resolved(0.48).mul(invHermite(camDist, 75, 1 / 165)).toVar()
     If(partRes.greaterThan(0.002), () => {
-      const partW = max(float(0.07), worldFoot.mul(0.30)).toVar()
+      const partW = (jointedMesh ? max(float(0.11), worldFoot.mul(0.76)) : max(float(0.07), worldFoot.mul(0.30))).toVar()
       const parting = float(1).sub(smoothstep(float(0.015), float(0.015).add(partW), bedEdge)).mul(partRes)
       stratCol.mulAssign(float(1).sub(parting.mul(0.36)))
     })
     // Fractured dark charcoal-basalt caprock & discontinuous blocky joint cleavage on hard beds only.
     const darkBasalt = mix(color(MARS_COLORS.charcoalBasalt), color(MARS_COLORS.basaltSand), fine.mul(0.3).add(0.45).clamp(0, 1))
     stratCol.assign(mix(stratCol, darkBasalt, ms.w.mul(0.68)))
-    const jointRes = resolved(0.85).mul(invHermite(camDist, 45, 1 / 85)).toVar()
-    const hardBed = hermite(sin(unevenBed.mul(2.15).add(0.6)), 0.15, 1 / 0.45)
-    If(jointRes.greaterThan(0.002).and(ms.w.greaterThan(0.12)), () => {
-      const warpJ = mid.mul(0.75).add(fine.mul(0.45)).toVar()
-      const jW = max(float(0.11), worldFoot.mul(0.9)).toVar()
-      const u1 = sin(pN.x.mul(0.95).add(pN.z.mul(0.56)).add(warpJ.mul(2.4)).add(unevenBed.floor().mul(1.7))).abs()
-      const u2 = sin(pN.x.mul(-0.48).add(pN.z.mul(0.88)).sub(warpJ.mul(2.1)).add(unevenBed.floor().mul(2.3))).abs()
-      const j1 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jW), u1))
-      const j2 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jW), u2))
-      const jointMask = max(j1, j2.mul(0.65)).mul(jointRes).mul(ms.w).mul(hardBed)
-      stratCol.mulAssign(float(1).sub(jointMask.mul(0.24)))
-    })
+    if (!jointedMesh) {
+      const jointRes = resolved(0.85).mul(invHermite(camDist, 45, 1 / 85)).toVar()
+      const hardBed = hermite(sin(unevenBed.mul(2.15).add(0.6)), 0.15, 1 / 0.45)
+      If(jointRes.greaterThan(0.002).and(ms.w.greaterThan(0.12)), () => {
+        const warpJ = mid.mul(0.75).add(fine.mul(0.45)).toVar()
+        const jW = max(float(0.11), worldFoot.mul(0.9)).toVar()
+        const u1 = sin(pN.x.mul(0.95).add(pN.z.mul(0.56)).add(warpJ.mul(2.4)).add(unevenBed.floor().mul(1.7))).abs()
+        const u2 = sin(pN.x.mul(-0.48).add(pN.z.mul(0.88)).sub(warpJ.mul(2.1)).add(unevenBed.floor().mul(2.3))).abs()
+        const j1 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jW), u1))
+        const j2 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jW), u2))
+        const jointMask = max(j1, j2.mul(0.65)).mul(jointRes).mul(ms.w).mul(hardBed)
+        stratCol.mulAssign(float(1).sub(jointMask.mul(0.24)))
+      })
+    }
     out.assign(mix(out, stratCol, wall.clamp(0, 1)))
   })
 }
@@ -104,4 +110,35 @@ export function marsWallRelief(height: GroundNode, cliff: GroundNode, dist: Grou
       height.subAssign(seamGroove.mul(0.11))
     })
   })
+}
+
+
+// The apron has no road or cavity map. Carry the ground's wind phases
+// over its exposed sand and lose them as the rubble takes over.
+export function marsTalusSignal(sand: GroundNode, dist: GroundNode, { p, pN, big, mid, resolved }: BedInputs) {
+  const signal = vec3(0).toVar()
+  const wave = (phase: GroundNode) =>
+    pow(sin(phase.add(sin(phase).mul(0.38))).mul(0.5).add(0.5).clamp(0, 1), float(1.55)).sub(0.5)
+  If(sand.greaterThan(0.005), () => {
+    const hollow = invHermite(p.y, 18, 1 / 42).mul(0.32)
+    signal.z.assign(hermite(big.mul(0.72).sub(mid.mul(0.48)).add(hollow), 0.10, 1 / 0.56).mul(sand).mul(0.92))
+    If(dist.lessThan(MARS_MEGA_REACH), () => {
+      const along = pN.x.mul(MARS_WIND[0]).add(pN.z.mul(MARS_WIND[1])).toVar()
+      const across = pN.x.mul(MARS_CROSS[0]).add(pN.z.mul(MARS_CROSS[1])).toVar()
+      const warp = big.mul(0.75).add(mid.mul(0.35)).toVar()
+      const bend = sin(across.mul(0.15).add(warp.mul(3.4))).mul(1.85).add(sin(across.mul(0.065).sub(big.mul(2.8))).mul(2.35))
+      const train = smoothstep(0.02, 0.64, big.mul(0.95).add(mid.mul(0.65))).mul(0.92).add(0.08)
+      const fade = resolved(MARS_MEGA_FREQ).mul(invHermite(dist, 38, 1 / (MARS_MEGA_REACH - 38)))
+      const crest = wave(along.mul(Math.PI * 2 * MARS_MEGA_FREQ).add(warp.mul(6.8)).add(bend)).mul(train).mul(fade).mul(sand)
+      signal.x.assign(crest.mul(MARS_MEGA_AMP))
+      signal.y.assign(crest.mul(0.88))
+      If(dist.lessThan(MARS_FINE_REACH), () => {
+        const phase = along.mul(0.96).add(across.mul(0.28)).mul(Math.PI * 2 * MARS_FINE_FREQ).add(warp.mul(2.1))
+        const small = wave(phase).mul(resolved(MARS_FINE_FREQ)).mul(invHermite(dist, 10, 1 / (MARS_FINE_REACH - 10))).mul(sand)
+        signal.x.addAssign(small.mul(MARS_FINE_AMP))
+        signal.y.addAssign(small.mul(0.40))
+      })
+    })
+  })
+  return signal
 }
