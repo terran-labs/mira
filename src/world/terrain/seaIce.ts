@@ -283,9 +283,13 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
   })() as THREE.Node<'vec4'>).toVar()
   const cloudy = vec3(0.58, 0.72, 0.83).add(margin.z.mul(0.17))
   const packed = vec3(...SHORE_SNOW).add(margin.z.mul(0.105))
-  material.colorNode = mix(mix(iceSurface.xyz, cloudy, margin.x), packed, margin.y).mul(float(1).sub(roofShade.mul(0.7)))
+  // No snow drifts in under the roof either: there the pool is bare dark ice, glossy enough to
+  // carry the mouth's light, where the drifted shore snow read as a grey paper disc.
+  const open = mix(mix(iceSurface.xyz, cloudy, margin.x), packed, margin.y)
+  const sheltered = iceSurface.xyz.mul(vec3(0.2, 0.3, 0.4))
+  material.colorNode = mix(open, sheltered, roofShade)
   // Polished blue ice is smooth and catches the sun; ridges and cracks are rough.
-  material.roughnessNode = mix(iceSurface.w, mix(0.43, SHORE_ROUGHNESS, margin.y), burial)
+  material.roughnessNode = mix(mix(iceSurface.w, mix(0.43, SHORE_ROUGHNESS, margin.y), burial), iceSurface.w.mul(0.6), roofShade)
   // Sea ice glows pale where the sun skims it (issue 430). Nothing with terrain.subsurfaceLook off.
   useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true)
   return material
