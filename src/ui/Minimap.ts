@@ -1407,8 +1407,12 @@ export class Minimap {
       }
       if (s.speaking && person) {
         // Speaking in room voice: one ring in the player's own colour, clear of the Tag mark.
-        ctx.globalAlpha = inside * .9; ctx.strokeStyle = s.color; ctx.lineWidth = 1.5 * this.px
-        ctx.beginPath(); ctx.arc(x, y, ((zorbed ? ZORB_DOT.person : ARROW.person) + 3) * m, 0, Math.PI * 2); ctx.stroke()
+        // A dark ring under the coloured one, so it stays findable on bright terrain at the map's
+        // true size on a phone (the first version was a single thin stroke and got lost there).
+        const ring = ((zorbed ? ZORB_DOT.person : ARROW.person) + 3.5) * m
+        ctx.beginPath(); ctx.arc(x, y, ring, 0, Math.PI * 2)
+        ctx.globalAlpha = inside * .45; ctx.strokeStyle = '#000'; ctx.lineWidth = 3.6 * this.px; ctx.stroke()
+        ctx.globalAlpha = inside; ctx.strokeStyle = s.color; ctx.lineWidth = 2.2 * this.px; ctx.stroke()
         ctx.globalAlpha = 1
       }
     }
