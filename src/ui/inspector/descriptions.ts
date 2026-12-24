@@ -161,7 +161,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'rey.pivotAngle': 'How far Rey turns over his planted boots before the first step.',
   'rey.pivotTime': 'How long a quiet turn takes per boot. Faster turns shorten each step to protect his knees.',
   'rey.brakeReach': 'How far ahead of his hips Rey plants the braking boot after a run. He shortens the step on slopes.',
-  'rey.gatherTime': 'How long Rey takes to bring the trailing boot under him after he stops.'
+  'rey.gatherTime': 'How long Rey takes to bring the trailing boot under him after he stops.',
   'rey.runAt': 'Rey changes stride on the first footfall after crossing this speed. His travel speed stays the same.',
   'rey.tailResponse': 'Higher values bring his tail around sooner after a turn.',
   'rey.maglevFeel': 'How expressively Rey\'s energy hoverboard pitches and banks into carving, braking, Q/E edge-cuts and wakeboard pulls using the shared maglev attitude model.',
