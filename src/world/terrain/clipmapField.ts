@@ -5,9 +5,10 @@ import { nearWeldedRock } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
+import { warmWideSky, wideSkyOn } from '../weather/skyReach'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
 import { curveInverseRadius, limbEaseUniform } from '../curve'
-import { AO_LEAST, CAVITY_UNPACK, cachedCavity, packCavity } from './cavity'
+import { AO_LEAST, CAVITY_UNPACK, type CavityField, cachedShade, packCavity } from './cavity'
 import { CANOPY_SCALE, ROAD_STEPS, bakeCanopyCover, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 import { insetSinkLevels } from './terrainInsets'
@@ -239,7 +240,7 @@ function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false)
   const sink = holes ? insetSinkLevels(data) : null
   if (sink) for (let i = 0, k = 3, len = sink.length; i < len; i++, k += 4) if (sink[i]) rgba[k] += sink[i] * HOLE_FLAG
   if (cavity) {
-    const baked = cachedCavity(data)
+    const baked = cachedShade(data, true)
     for (let i = 0; i < baked.ao.length; i++) rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
   }
   return { rgba, relief: top }
@@ -314,6 +315,8 @@ export class ClipmapField {
   private readonly microListeners = new Set<() => void>()
   private data: TerrainData | null = null
   private _cavityPending = false
+  /** The baked shade the atlas holds now, null without it. */
+  private shade: CavityField | null = null
   private revision = 0
   private disposed = false
   constructor() {
@@ -337,6 +340,7 @@ export class ClipmapField {
     this._cavityPending = deferCavity
     this.cavity.value = wantCavity ? 1 : 0
     const packed = packClipmapWithRelief(data, wantCavity, this.holes.value > 0.5)
+    this.shade = wantCavity ? cachedShade(data) : null
     this.atlas.image = { data: packed.rgba, width: n, height: n }
     this.atlas.needsUpdate = true
     this.period.value = n
@@ -354,7 +358,7 @@ export class ClipmapField {
     const data = this.data
     const rgba = this.atlas.image.data as Float32Array | null | undefined
     if (this.disposed || !data || !rgba || this.cavity.value > 0.5) return
-    const baked = cachedCavity(data)
+    const baked = this.shade = cachedShade(data, true)
     for (let i = 0; i < baked.ao.length; i++) {
       rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
     }
@@ -375,6 +379,7 @@ export class ClipmapField {
     if (!this._cavityPending || this.disposed) return
     const rev = this.revision
     if (yieldFrame) await yieldFrame('Baking terrain cavity')
+    if (yieldFrame && this.data && wideSkyOn()) await warmWideSky(this.data, yieldFrame, () => !this.disposed && this._cavityPending && this.revision === rev)
     if (this.disposed || !this._cavityPending || this.revision !== rev) return
     this.applyCavityInPlace()
   }
@@ -399,7 +404,11 @@ export class ClipmapField {
       if (this.data) this.update(this.data)
       return
     }
-    if (this.cavity.value > 0.5 && !this._cavityPending) return
+    if (this.cavity.value > 0.5 && !this._cavityPending) {
+      // The wider sky's settings (weather/skyReach.ts) have moved: the atlas is packed again, as for this one.
+      if (this.data && this.shade && cachedShade(this.data, true) !== this.shade) this.update(this.data)
+      return
+    }
     if (this.data) {
       this.applyCavityInPlace()
       return

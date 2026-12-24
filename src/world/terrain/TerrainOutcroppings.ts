@@ -30,6 +30,7 @@ import {
   type HeroCliffKitId, type HeroCliffMaterialBundle, type LoadedHeroCliffKit,
 } from './heroCliffKit'
 import type { HeightSampler } from './sampler'
+import { type CavityField, cachedShade } from './cavity'
 import { composeBands } from './alpineCliffs/bands'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
@@ -68,6 +69,8 @@ export interface OutcropMaterialBundle {
   /** Optional hook called on rebuild to refresh biome uniforms (e.g., snowLine, zoneTop). */
   syncTerrain?(data: TerrainData): void
   bakeContacts?(sampler: HeightSampler, items: TerrainOutcropping[], shell: THREE.BufferGeometry): void
+  /** The baked shade of those contacts alone, when only that has changed. */
+  bakeContactShade?(sampler: HeightSampler, items: readonly TerrainOutcropping[], shell: THREE.BufferGeometry): void
   /** Optional hook for binding a biome KTX2 PBR texture array. */
   setPbrRockArray?(tex: THREE.Texture | null): void
 }
@@ -160,6 +163,8 @@ export class TerrainOutcroppings implements System {
   /** The talus as drawn, collided and listed for bots: one array feeds all three (#821). */
   talusStones: readonly GraniteInstance[] = []
   private cliffView: CliffView | null = null
+  /** What the cliffs' feet took from the land's baked shade, so they follow it when it changes. */
+  private contacts: { data: HeightSampler['data']; items: readonly TerrainOutcropping[]; shell: THREE.BufferGeometry; bundle: OutcropMaterialBundle; shade: CavityField } | null = null
   private solidSpecs: SolidOutcropSpec[] = []
   private solidObstaclesList: TerrainStaticObstacle[] = []
   private size = 0
@@ -279,6 +284,7 @@ export class TerrainOutcroppings implements System {
     const { geometries, matBundle } = this.ensureRecipeAssets(recipe)
     matBundle.syncTerrain?.(data)
     matBundle.bakeContacts?.(this.sampler, items, geometries[0])
+    if (matBundle.bakeContactShade) this.contacts = { data, items, shell: geometries[0], bundle: matBundle, shade: cachedShade(data) }
     if (procedural) this.cliffView = new CliffView()
 
     const buckets: [TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[]] = [[], [], [], []]
@@ -602,6 +608,16 @@ export class TerrainOutcroppings implements System {
    */
   update(): void {
     if (!this.batches.length || this.size <= 0) return
+    // The ground's baked shade changes with weather.lightMap (weather/skyReach.ts). A cliff's foot carries a copy,
+    // and one left behind would show as a seam where rock meets ground. A new world's heights arrive frames before its
+    // cliffs do: nothing is baked for them here.
+    if (this.contacts && this.contacts.data === this.sampler.data) {
+      const shade = cachedShade(this.contacts.data)
+      if (shade !== this.contacts.shade) {
+        this.contacts.shade = shade
+        this.contacts.bundle.bakeContactShade!(this.sampler, this.contacts.items, this.contacts.shell)
+      }
+    }
     const cam = this.camera
     const camX = cam.position.x
     const camY = cam.position.y
@@ -786,6 +802,7 @@ export class TerrainOutcroppings implements System {
     this.talus?.clear()
     this.talusStones = []
     this.cliffView = null
+    this.contacts = null
     for (let i = 0; i < this.solidSpecs.length; i++) {
       const c = this.solidSpecs[i].collider
       if (c && c.isValid()) this.world.removeCollider(c, true)

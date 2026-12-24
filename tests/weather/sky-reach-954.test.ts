@@ -8,7 +8,16 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { curveRadius } from '../../src/world/curve'
+import { applyPlanet } from '../../src/world/planets'
+import type { TerrainOutcropping } from '../../src/world/terrain/TerrainOutcroppings'
+import { CONTACT_STRIDE, buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
+import { bakeContactShade, bakeContacts } from '../../src/world/terrain/alpineCliffs/contact'
+import { AO_LEAST, CAVITY_LEVELS, cachedCavity, cachedShade, unpackCavity } from '../../src/world/terrain/cavity'
+import { ClipmapField, packClipmap } from '../../src/world/terrain/clipmapField'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { finishWideSky, lightMap, lightMapFloor, lightMapOpen, skyBend, warmWideSky, wideSky, withWideSkyAt } from '../../src/world/weather/skyReach'
+import { sharedTerrain } from '../world/sharedTerrain'
 
 const SIZE = 2048, CELL = 4, ROW = SIZE / CELL + 1
 /** A wrapping world from a height function of the flat place. */
@@ -19,11 +28,16 @@ function world(height: (x: number, z: number) => number) {
 }
 /** Distance from `at` along one axis, the short way round the world. */
 const away = (x: number, at: number) => { const d = Math.abs(x - at) % SIZE; return Math.min(d, SIZE - d) }
+const bytes = (v: Float32Array) => Buffer.from(v.buffer, v.byteOffset, v.byteLength)
+const same = (a: Float32Array, b: Float32Array) => bytes(a).equals(bytes(b))
 const least = (v: Float32Array) => v.reduce((a, b) => Math.min(a, b), Infinity)
 const on = () => params.set(lightMap.def.id, 1)
 /** The share of its sky the far land leaves a place, down to the 0.35 floor. */
 const sky = (land: ReturnType<typeof world>, x: number, z: number) => withWideSkyAt(1, land, x, z, 0)
-afterEach(() => { for (const p of [lightMap, lightMapFloor, lightMapOpen]) params.set(p.def.id, p.def.default) })
+afterEach(() => {
+  for (const p of [lightMap, lightMapFloor, lightMapOpen]) params.set(p.def.id, p.def.default)
+  applyPlanet('volcanic', 1, { source: 'preset' })
+})
 
 describe('the sky a place sees past the land beyond 48 m', () => {
   it('leaves level ground all of its sky', () => {
@@ -90,4 +104,65 @@ describe('the sky a place sees past the land beyond 48 m', () => {
     expect(sky(land, 500, 0)).toBeLessThan(0.9)
     expect(sky(land, 500, 0)).toBeGreaterThanOrEqual(deep)
   })
+})
+
+describe('in the shade the ground reads', () => {
+  const valley = () => world(x => Math.min(220, Math.max(0, (away(x, 0) - 70) * 1.3)))
+
+  it('is the shipped shade itself with the setting off, or before the sky is worked out', () => {
+    const land = valley()
+    finishWideSky(land)
+    expect(cachedShade(land)).toBe(cachedCavity(land))
+    on()
+    const fresh = valley()
+    expect(cachedShade(fresh)).toBe(cachedCavity(fresh))
+    expect(cachedShade(fresh, true)).not.toBe(cachedCavity(fresh))
+  })
+
+  it('only ever darkens, never past the darkest hollow, and leaves the crevices alone', () => {
+    on()
+    const land = valley(), before = cachedCavity(land), after = cachedShade(land, true)
+    // One stored step of slack: the pattern that hides the steps moves a value by half of one.
+    const step = (1 - AO_LEAST) / (CAVITY_LEVELS - 1)
+    expect(after.cavity).toBe(before.cavity)
+    expect(after.ao.every((v, i) => v <= before.ao[i] + step && v >= AO_LEAST - 1e-6)).toBe(true)
+    const middle = (before.n / 2) * before.n + before.n / 2
+    expect(after.ao[middle]).toBeLessThan(before.ao[middle] - 0.1)
+  })
+
+  it('reaches the drawn land and its cliffs on a switch, moves nothing else, and leaves no trace switched back', () => {
+    applyPlanet('alpine', 4, { source: 'preset' })
+    const data = sharedTerrain(4, currentTerrainSettings()), shipped = packClipmap(data, true), field = new ClipmapField()
+    field.update(data)
+    field.setCavity(true)
+    const drawn = () => field.atlas.image.data as Float32Array
+    expect(same(drawn(), shipped)).toBe(true)
+
+    const sampler = new HeightSampler(data), shell = buildButtress(0), table = new Float32Array(CONTACT_STRIDE * 4)
+    const cliff = [{ x: 92, y: 310, z: -345, yaw: 0.63, pitch: 0, roll: 0, sx: 41, sy: 72, sz: 17, radius: 45, archetype: 0, solid: true, footMinY: 270, footMaxY: 350, topY: 382, skirtBottomY: 256 }] as TerrainOutcropping[]
+    bakeContacts(sampler, cliff, shell, table)
+
+    on()
+    field.setCavity(true)
+    let darker = 0
+    for (let i = 0; i < shipped.length; i += 4) {
+      // Heights, road distance, normals and flags: the same bits. In the shared channel, the same lava mask and crevice.
+      if (!Object.is(drawn()[i], shipped[i]) || !Object.is(drawn()[i + 2], shipped[i + 2]) || !Object.is(drawn()[i + 3], shipped[i + 3])) throw new Error(`cell ${i / 4} moved`)
+      const now = unpackCavity(drawn()[i + 1]), was = unpackCavity(shipped[i + 1])
+      if (now.cavity !== was.cavity || Math.abs(now.volcanic - was.volcanic) > 2e-4) throw new Error(`cell ${i / 4}: the lava mask or the crevice moved`)
+      if (now.ao < was.ao - 0.05) darker++
+    }
+    expect(darker).toBeGreaterThan(0)
+
+    // The cliff's foot takes the very shade it would have been built with.
+    bakeContactShade(sampler, cliff, shell, table)
+    const built = new Float32Array(table.length)
+    bakeContacts(sampler, cliff, shell, built)
+    expect(table).toEqual(built)
+
+    params.set(lightMap.def.id, 0)
+    field.setCavity(true)
+    expect(same(drawn(), shipped)).toBe(true)
+    field.atlas.dispose(); shell.dispose()
+  }, 60_000)
 })

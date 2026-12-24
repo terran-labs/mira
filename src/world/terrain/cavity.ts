@@ -16,8 +16,12 @@
  * holds a mask from 0 to 1, so its whole numbers were free; the mask is halved into the
  * fraction, exact to about one part in 8000. The other three channels are not touched.
  *
+ * The land beyond the widest of those radii is weather/skyReach.ts's (weather.lightMap, issue 954): `cachedShade` is this
+ * bake with that multiplied in, for whatever reads `ao`.
+ *
  * Plain numbers: no renderer.
  */
+import { finishWideSky, wideSkyOn, withWideSky, withWideSkyAt } from '../weather/skyReach'
 import type { TerrainData } from './generate'
 
 /** The darkest the baked occlusion goes. */
@@ -116,6 +120,20 @@ export function cachedCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 
     CAVITY_CACHE.set(data.heights, field)
   }
   return field
+}
+
+/**
+ * The bake with the sky that the land beyond its reach hides (weather/skyReach.ts), for whatever reads `ao`: `cavity` is
+ * the bake's own. With weather.lightMap 0 it is cachedCavity's field itself, and so it is until the wider sky is worked
+ * out. `now` works it out if need be.
+ */
+export function cachedShade(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>, now = false): CavityField {
+  if (now && wideSkyOn()) finishWideSky(data)
+  return withWideSky(cachedCavity(data), data, AO_LEAST, CAVITY_LEVELS)
+}
+/** The same for one place that keeps its own copy of the bake: `ao` is that copy at world (x, z). `ao` itself with weather.lightMap 0. */
+export function shadeWithSky(ao: number, data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>, x: number, z: number): number {
+  return withWideSkyAt(ao, data, x, z, AO_LEAST)
 }
 
 /** Bilinear read of the baked signed cavity (-1 crest .. 1 crevice) at wrapped world (x, z). */
