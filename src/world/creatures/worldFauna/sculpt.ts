@@ -248,7 +248,9 @@ export class Sculpt {
       }
       previousRing = start
       if (coat && i && i < rows.length - 1) {
-        const amount = (this.mobile ? .12 : 1) * count * 2.6
+        // A long coat needs enough silhouette hairs even on the coarser mobile rings.
+        const density = drape === undefined ? .12 : .87
+        const amount = (this.mobile ? density : 1) * count * 2.6
         const spanHalf = next.distanceTo(prev) * .55
         for (let k = 0; k < amount; k++) {
           const t = this.random() * tau
@@ -262,7 +264,7 @@ export class Sculpt {
           }
           sAcross.crossVectors(n, combed ? sTip : sTangent).normalize()
           const length = coat * (.35 + this.random() * .9)
-          const w = length * (.065 + .09 * this.random())
+          const w = length * ((combed ? .042 : .065) + .09 * this.random())
           sPt.copy(center).addScaledVector(sUp, top * rh).addScaledVector(sSide, flank * rw)
           sPt.addScaledVector(sTangent, (this.random() - .5) * Math.min(length, spanHalf))
           const tint = this.random()
