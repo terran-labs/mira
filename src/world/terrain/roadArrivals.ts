@@ -150,6 +150,13 @@ const TAUT_SPAN = 40
  */
 const ROUND_TIGHT = 10
 const ROUND_WIDE = 60
+/**
+ * A search stops at this much cost (metres of road made dearer by grade, slope across, cutting
+ * and company). A trial, 24 December 2026: the dearest road laid on 120 census worlds ends at 3114
+ * (Ares), and this is a quarter above it, so no road should move. It stays only if the cold
+ * roads pass falls by 5 ms or more on three kinds; otherwise it goes back to no limit.
+ */
+const SEARCH_REACH = 3900
 const DOT_END = 0.92
 const DOT_SEARCH = 0.8
 const DOT_SADDLE = 0.5
@@ -382,10 +389,10 @@ export function arrivingApproaches(
    * Settle every node a road can reach from `index`'s start, within `minDot` of its direction
    * (a lower `minDot` lets the search look into the neighbouring directions).
    */
-  const search = (index: number, gradeLimit: number, crossLimit: number, minDot: number, limit = Infinity) => {
+  const search = (index: number, gradeLimit: number, crossLimit: number, minDot: number, limit = SEARCH_REACH) => {
     const a = anchors[index], start = starts[index]!
     if (cutting) smoothGround()
-    const key = gradeLimit === SEARCH_GRADE && limit === Infinity ? index * 2 + (minDot === DOT_SEARCH ? 0 : 1) + (cutting ? 1000 : 0) : -1
+    const key = gradeLimit === SEARCH_GRADE && limit === SEARCH_REACH ? index * 2 + (minDot === DOT_SEARCH ? 0 : 1) + (cutting ? 1000 : 0) : -1
     const h = cutting ? HS : H, gx = cutting ? SGX : GX, gz = cutting ? SGZ : GZ
     const had = kept.get(key)
     if (had) { dist = had.dist; prev = had.prev; return }
@@ -714,7 +721,7 @@ export function arrivingApproaches(
    */
   const toLoop = (index: number, other: number, circuit = false): Road | null => {
     // A circuit is short, so the search from its way back stops at the longest it could be.
-    search(other, SEARCH_GRADE, SEARCH_CROSS, DOT_SEARCH, circuit ? 900 : Infinity)
+    search(other, SEARCH_GRADE, SEARCH_CROSS, DOT_SEARCH, circuit ? 900 : SEARCH_REACH)
     distB = dist
     prevB = prev
     search(index, SEARCH_GRADE, SEARCH_CROSS, DOT_SADDLE)
