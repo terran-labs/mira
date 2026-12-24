@@ -479,6 +479,7 @@ Daytime haze should leave mid-distance terrain readable. At night, mist is warm 
 - On entering a world the vehicle's arrival starts while the camera is still on its way down, `materialize.arrivalLead` seconds before it lands, so the glowing silhouette forms in the world as the camera glides in.
 - The arrival's hold is longer by that same time. The vehicle is let go no later than it was; the extra time is spent as light.
 - Through the first `materialize.xrayShare` of any materialization's hold the vehicle is wholly light, its X-ray state; then the scan line climbs and resolves it from the bottom up. It is never let go part resolved.
+- The arrival's light column clears for a lens inside it or against its wall, so a driver in Ride view keeps sight of the world through a swap or an arrival (`#831`, `columnShare` in `src/vehicles/effects/arrivalLook.ts`). From a metre outside it the column is whole.
 
 
 - **Volumetric subtlety over hard silhouettes:** Fire, lava fumes, thermal plumes, smoke, mist, and energy FX must rely on soft volumetric noise wisps, delicate heat distortion or shimmer, and crisp pinpoint embers or floating sparks (`ThermalPlumes.ts`, `fx/`).
