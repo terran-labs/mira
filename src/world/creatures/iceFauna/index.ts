@@ -40,7 +40,7 @@ import { materials, randomStream, type Coat } from '../worldFauna/sculpt'
 import { approach, forget, glance, newAttention, type Attention } from './attention'
 import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
-import { leadDepthAt, narwhalAt, planNarwhals, type NarwhalPod } from './narwhals'
+import { leadDepthAt, narwhalAt, nextNarwhalMeeting, planNarwhals, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
@@ -63,6 +63,8 @@ export interface IceFaunaHandle {
   plan(): IcePlan
   /** Where one penguin, seal, fox or narwhal is at room time `t`, for a visit that starts beside it (`meet.ts`). */
   whereabouts?(animal: string, t: number): Whereabouts | undefined
+  /** Where the pod next greets, even when outside the camera’s draw range. */
+  nextNarwhalMeeting(now: number): ReturnType<typeof nextNarwhalMeeting>
   /** Triangles in the batched animals at the near, middle and far levels. */
   triangles(): readonly number[]
   /** Every animal as last drawn: name, what it is doing, where, and whether it is shown. For tools and capture scripts. */
@@ -461,6 +463,10 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       if (!Number.isFinite(body.x) || !Number.isFinite(body.y) || !Number.isFinite(body.z)) return undefined
       // rotation.y turns local +X onto the heading, as for every animal here.
       return { x: body.x, y: body.y, z: body.z, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw), afloat: animal === 'narwhal' }
+    },
+    nextNarwhalMeeting(now) {
+      current()
+      return nextNarwhalMeeting(pod, data.size, now)
     },
     triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i]),
     animals: () => [...penguins.flat(), ...crossers.flat(), ...narwhals, ...seals, ...foxes].map(a => ({ name: a.root.name, act: a.body.act, x: a.x, y: a.body.y, z: a.z, shown: a.root.visible })),

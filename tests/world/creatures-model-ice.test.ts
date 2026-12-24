@@ -79,7 +79,7 @@ function animal<P extends IceHeadPose>(name: string, build: IceBuilder<P>, neutr
       const bound = new Set<THREE.Object3D>()
       for (const mesh of visible) {
         for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
-          for (const slot of slotsOf(mesh, i)) bound.add(mesh.skeleton.bones[slot])
+          for (const slot of slotsOf(mesh, i, whale)) bound.add(mesh.skeleton.bones[slot])
         }
       }
       if (!level) for (const anchor of batch.anchors) expect(bound.has(anchor)).toBe(true)

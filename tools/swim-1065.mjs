@@ -1,5 +1,6 @@
 // Film the real pod on Archipelago, stepping the room clock by one frame at a
 // time. Run with tools/heavy.sh node tools/swim-1065.mjs <output folder>.
+// Use --stills for the lagoon sheets, --portraits for the whales and grazers.
 import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -15,8 +16,127 @@ await server.listen()
 const base = `http://beta.localhost:${server.httpServer.address().port}/`
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: CHROME_ARGS })
 setTimeout(() => { console.error('Capture timed out'); process.exit(3) }, 17*60*1000).unref()
+
+// Use the actual desert pair and Glacial pod. The beluga has no habitat.
+// For that study alone, substitute the lab model in the frozen lighting.
+async function portraits(name,width,height,planet) {
+  const dir = join(out,name), ice = planet === 'ice', phone = name === 'phone'
+  await mkdir(dir,{ recursive:true })
+  const page = await openWorld(browser,{ base,planet,seed:373048,gfx:3,width,height })
+  try {
+    await stageFor(page,dir)
+    const focus = await page.evaluate(async ice => {
+      const S = window.__stage, m = window.mira
+      const frame = async () => { await S.frame(); await S.frame() }
+      const id = ice ? 'Narwhal 0' : 'Sand grazer'
+      const subject = S.find(id)
+      if (!subject) throw Error('Missing '+id)
+      let at, width = 'default'
+      const start = 259200
+      if (ice) {
+        const { activeIceFauna } = await import('/src/world/creatures/iceFauna/index.ts')
+        const family = activeIceFauna()
+        async function crossing() {
+          for (let i=0;i<30;i++) {
+            const t = start+i*27
+            S.day.setDayClock(()=>t)
+            await frame()
+            const a = family.animals().find(a=>a.name===id)
+            if (a?.act==='travel' && S.water(a.x,a.z) > a.y+1) return { t,x:a.x,y:a.y,z:a.z }
+          }
+        }
+        at = await crossing()
+        if (!at) {
+          width = 45
+          m.params.set('sea.leads.width',width)
+          for (let i=0;i<60;i++) await S.frame()
+          at = await crossing()
+        }
+      } else {
+        const { activeSeaFamily } = await import('/src/world/creatures/seaFauna/family.ts')
+        const { newSwimPose,podPose } = await import('/src/world/creatures/swim/pose.ts')
+        const { grazers,sea } = activeSeaFamily().plan()
+        for (let i=0;i<grazers.path.period;i++) {
+          const t = start+i, p = podPose(grazers,sea,0,t,newSwimPose())
+          if (p.rest || p.breath || p.y>sea.sea-1 || p.y-S.ground(p.x,p.z)<1) continue
+          at = { t,x:p.x,y:p.y,z:p.z }
+          break
+        }
+      }
+      if (!at) throw Error('No open water around '+id)
+      const { x,y,z,t } = at
+      S.view = { eye:[x,y,z+3],look:[x,y,z],side:'water',fov:44 }
+      S.place()
+      S.day.setDayClock(()=>t+5000)
+      await frame()
+      S.day.setDayClock(()=>t)
+      await frame()
+      if (!subject.visible) throw Error('Outside the draw range of '+id)
+      // The families still choose a level when paused but leave every joint alone.
+      Object.defineProperty(m.game,'isPaused',{value:true,configurable:true})
+      S.source = subject
+      return { id,at,width }
+    },ice)
+    console.log(name,planet,focus)
+    for (const kind of ice ? ['narwhal','beluga'] : ['grazer']) {
+      if (kind==='beluga') await page.evaluate(async phone=>{
+        const S = window.__stage, source = S.source
+        const { FaunaBatch } = await import('/src/world/creatures/worldFauna/batch.ts')
+        const { randomStream } = await import('/src/world/creatures/worldFauna/sculpt.ts')
+        const { buildBeluga } = await import('/src/world/creatures/iceFauna/models/beluga.ts')
+        const { iceSkin } = await import('/src/world/creatures/iceFauna/skin.ts')
+        const { newWhalePose } = await import('/src/world/creatures/iceFauna/pose.ts')
+        const batch = new FaunaBatch(), palette = iceSkin(phone)
+        const { root,model } = buildBeluga({mobile:phone,palette,batch,random:randomStream(1)})
+        const top = new source.parent.constructor()
+        source.parent.visible = false
+        top.add(root)
+        window.mira.game.scene.add(top)
+        source.getWorldPosition(root.position)
+        source.getWorldQuaternion(root.quaternion)
+        root.name = 'Beluga pose study'
+        model.pose({...newWhalePose(),headYaw:.21,strokePhase:1.7,stroke:.65,flipperL:.8,flipperR:.82,melon:.36},0)
+        batch.build(top,palette.fur,palette.polished,!phone)
+        S.study = { batch,root }
+      },phone)
+      const stats = []
+      for (let i=0;i<6;i++) {
+        stats.push(await page.evaluate(async ([kind,i,phone])=>{
+          const S = window.__stage, o = S.study?.root ?? S.source
+          const level = i<3 ? i : 0
+          Object.defineProperty(o.userData,'level',{ get:()=>level,set(){},configurable:true })
+          const extent = kind==='narwhal' ? 7.8 : kind==='beluga' ? 5.5 : 3.5
+          const d = extent*(phone ? 1.54 : .76)
+          const offset = i===3 ? [.57*d,.075*d,.56*d] : i===4 ? [.06*d,.75*d,.08*d] :
+            i===5 ? [.72*d,.02*d,.04*d] : [.01*d,.014*d,d]
+          S.view = { subject:o.name,offset,aim:0,fov:phone?72:41,side:'water' }
+          S.place()
+          if (S.study) S.study.batch.sync()
+          if (!i) await S.setHour(12)
+          for (let j=0;j<5;j++) await S.frame()
+          const draw = S.find(o.name+', '+['near','middle','far'][level]+' coat')
+          if (!draw?.visible || !o.visible) throw Error('Missing '+o.name+' level '+level)
+          return { level, triangles:draw.geometry.index.count/3 }
+        },[kind,i,phone]))
+        await page.screenshot({ path:join(dir,kind+i+'.jpg'),type:'jpeg',quality:95,timeout:10000 })
+      }
+      console.log(name,kind,JSON.stringify(stats.slice(0,3)))
+      execFileSync('ffmpeg',['-v','error','-y','-i',join(dir,kind+'%d.jpg'),'-vf',
+        'scale='+(phone?260:500)+':-1,tile=3x2','-frames:v','1',join(out,name+'-'+kind+'.jpg')],{timeout:30000})
+    }
+    if (page.faults.length) throw Error(page.faults.join('\\n'))
+  } finally {
+    await page.close()
+  }
+}
+
 try {
   for (const [name,[width,height]] of Object.entries(sizes)) {
+    if (process.argv.includes('--portraits')) {
+      await portraits(name,width,height,'ice')
+      await portraits(name,width,height,'desert')
+      continue
+    }
     const dir = join(out,name)
     await mkdir(dir,{ recursive: true })
     const page = await openWorld(browser,{ base,planet:'archipelago',seed:373048,gfx:3,width,height })
