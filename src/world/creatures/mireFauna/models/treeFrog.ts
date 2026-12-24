@@ -1,100 +1,150 @@
-import { Group, MathUtils, Vector3 } from 'three/webgpu'
-import { Sculpt, color, joint, mix, sides, smooth } from '../../worldFauna/sculpt'
+import { Group, MathUtils, Quaternion } from 'three/webgpu'
+import { placeOf } from '../../chain'
+import { fixed, strand, type Hold } from '../../worldFauna/skin'
+import { Sculpt, color, joint, mix, sides, smooth, type Socket } from '../../worldFauna/sculpt'
+import { limb, point, unit } from './limb'
 import type { MireBuilder, MireModel, TreeFrogPose } from './types'
 
-const fern = color(0x4c922f), lime = color(0x97d64b), cream = color(0xfff3bc)
-const toe = color(0xf6b454), moss = color(0x34532b)
-const unit = (v: number) => MathUtils.clamp(v,0,1)
+const fern = color(0x388646), lime = color(0x95ce48), cream = color(0xffefb0)
+const honey = color(0xf6ad42), moss = color(0x224937), black = color(0x101d21)
+const stand = .019
 
 export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale = 1) => {
   const root = new Group()
   root.scale.setScalar(scale)
   const body = joint(root,'body')
-  const head = joint(body,'head',.012,.005)
-  const nose = joint(head,'nose',.021,.001)
-  const eyes = joint(head,'eyes',.007,.008)
-  const sac = joint(head,'throat',.005,-.006)
-  sac.scale.setScalar(.39)
-  const skin = { rings:16,steps:2,grain:.04 }
-  const back = new Sculpt(ctx,body,'Leaf green back')
-  back.loft([[-.028,-.002,0,.003],[-.021,0,0,.01,.011],[-.009,0,0,.013,.016],
-    [.002,.002,0,.014,.017],[.012,.003,0,.012,.016],[.018,.004,0,.006]],
-  (_p,top) => mix(mix(cream,fern,smooth(top,-.43,.01)),lime,smooth(top,.18,.98)),skin)
-  const face = new Sculpt(ctx,head,'Cream lip')
-  face.loft([[-.011,0,0,.005],[-.003,0,0,.012,.018],[.009,0,0,.012,.02],
-    [.016,0,0,.008,.014],[.021,0,0,.003,.006]],
-  (_p,top) => mix(cream,lime,smooth(top,-.21,.09)),skin)
-  const gaze = new Sculpt(ctx,eyes,'Copper eyes',true)
-  for (const s of sides) {
-    back.tube([[-.023,-.002,s*.009,.0007],[-.008,-.002,s*.016,.0012],
-      [.002,0,s*.017,.0012],[.013,.002,s*.016,.001]],cream,6)
-    face.oval([.006,.006,s*.012],[.009,.009,.009],fern,0,8)
-    gaze.oval([0,0,s*.0155],[.0068,.0067,.006],0xdca145,0,10)
-    // Keep the pupil deep enough to survive the middle detail cutoff.
-    gaze.oval([.001,0,s*.019],[.0056,.0026,.0039],0x152725,0,8)
-    gaze.oval([.003,.002,s*.0215],[.001,.001,.001],cream,0,5)
-    face.oval([.017,.005,s*.005],[.001,.0008,.001],moss,0,5)
-  }
-  back.finish()
-  face.finish()
-  gaze.finish()
-  const throat = new Sculpt(ctx,sac,'Calling sac')
-  throat.loft([[-.015,-.005,0,.003],[-.009,-.009,0,.012,.013],[0,-.011,0,.015,.016],
-    [.01,-.009,0,.011,.012],[.015,-.005,0,.004]],
-  (_p,top) => mix(toe,cream,smooth(top,-.88,.45)),skin)
-  throat.finish()
-  // Sculpt normally culls anything narrower than 11 mm at distance. Build the
-  // leg segments in a larger local frame so the far silhouette keeps its knees.
-  function segment(pivot: Group, name: string, rows: number[][], shade: typeof lime) {
-    const limb = new Sculpt(ctx,pivot,name)
-    limb.loft(rows.map(row => row.map(v => 3*v)),shade,{...skin,rings:9})
-    const anchor = limb.finish()
-    anchor.scale.setScalar(1/3)
-    anchor.updateMatrix()
-  }
-  const legs = [true,false].flatMap(front => sides.map(s => {
-    const id = (front ? 'fore' : 'hind') + (s < 0 ? 'L' : 'R')
-    const hip = joint(body,id,front ? .007 : -.02,-.002,s*.011)
-    const knee = joint(hip,id+'Knee',front ? -.012 : .021,-.004,s*.012)
-    const foot = joint(knee,id+'Foot',front ? .021 : -.026,-.011,s*.006)
-    const size = front ? .005 : .009
-    segment(hip,'Folded limb',[[0,0,0,size*.66],[knee.position.x*.53,0,s*.007,size],
-      [knee.position.x,-.004,s*.012,size*.7]],fern)
-    segment(knee,'Spring shank',[[0,0,0,.004],[foot.position.x*.53,-.005,s*.003,front ? .004 : .0055],
-      [foot.position.x,-.011,s*.006,.003]],lime)
-    const web = new Sculpt(ctx,foot,'Climbing discs')
-    web.oval([.002,0,0],[.005,.002,.004],lime,0,6)
-    const digits = front ? 4 : 5
-    for (let k=0;k<digits;k++) {
-      const a = (k/(digits-1)-.5)*2.12
-      const x = .014*Math.cos(a), z = s*.013*Math.sin(a)
-      web.tube([[.001,0,0,.001],[x*.54,.0007,z*.58,.0008],[x,0,z,.0008]],lime,5,1)
-      web.oval([x,0,z],[.002,.0009,.0019],toe,0,5)
-    }
-    web.finish()
-    return {front,s,hip,knee,foot}
+  const head = joint(body,'head',.011,.004)
+  const nose = joint(head,'nose',.022,.002)
+  const lids = joint(head,'lower lids',.008,.002)
+  const throat = joint(head,'throat',.007,-.006)
+  const legs = [true,false].flatMap(fore=>sides.map(s=>{
+    const hip = point(fore?.009:-.018,-.002,s*.011)
+    const pad = point(fore?.018:-.023,-.017,s*(fore?.022:.026))
+    const pole = point(fore?-1:1,.09,s*(fore?.74:.48))
+    const leg = limb(root,body,(fore?'arm':'leg')+(s<0?' L':' R'),hip,pad,
+      {fore,upper:fore?.016:.024,lower:fore?.018:.027},pole)
+    const knee = point()
+    placeOf(leg.lower,root,knee)
+    const socket: Socket = {at:point(hip.x,-.004,s*.013).multiplyScalar(100),
+      way:point(0,-.57,s),along:fore?.54:.72,across:fore?.47:.63}
+    return {...leg,fore,s,knee,hip,socket}
   }))
+
+  // Use centimetres for the lofts so a knee survives the distant cut for
+  // whiskers on the larger animals. The bind frame takes them back to metres.
+  const frame = joint(root,'centimetres')
+  frame.scale.setScalar(.01)
+  const trunk = strand(root,body,[{bone:head,at:point(.009),way:point(1,.22),soft:.01}])
+  const skin = new Sculpt(ctx,frame,'Leaf green mantle',false,trunk)
+  skin.loft([
+    [-2.85,-.28,0,.18,.32],[-2.48,-.13,0,.74,.86],[-1.72,-.02,0,1.07,1.29],
+    [-.94,0,0,1.25,1.52],[.01,.13,0,1.28,1.57],[.8,.27,0,1.2,1.59],
+    [1.53,.39,0,1.21,1.81],[2.05,.42,0,1.16,1.84],[2.66,.42,0,.88,1.43],
+    [3.11,.49,0,.53,.91],[3.32,.49,0,.21,.38],
+  ],(p,h,f,t)=>{
+    const cheek = smooth(t,.42,.77)
+    const pale = 1-smooth(h,-.36+.16*cheek,-.19+.14*cheek)
+    const stripe = smooth(h,-.33,-.18)*(1-smooth(h,-.16,.08))*(1-cheek)
+    const green = mix(fern,lime,.17+.64*smooth(h,-.19,.92)+.08*Math.sin(6*p.x+4*p.z))
+    return mix(mix(green,moss,.76*stripe),cream,.92*pale)
+  },{rings:15,nearRings:20,steps:3,grain:.02,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
+
+  for (const {fore,s,hip,knee,pad,upper,lower,foot,socket} of legs) {
+    // In a folded leg two points on the thigh and shin can sit almost on
+    // top of one another. Transfer along the loft, never across that gap.
+    let along = 0
+    const hold: Hold = {
+      root,bones:[upper,lower,foot],
+      weigh(_p,w,shares) {
+        const bend = smooth(along,.30,.64), wrist = smooth(along,.74,.96)
+        shares.set(upper,w*(1-bend))
+        shares.set(lower,w*(bend-wrist))
+        shares.set(foot,w*wrist)
+      },
+    }
+    const station = (p: typeof hip, q: typeof hip, t: number, radius: number) =>
+      [...p.clone().lerp(q,t).multiplyScalar(100).toArray(),radius]
+    const r = fore?.425:.64
+    skin.over(hold)
+    skin.limb(socket,[
+      station(hip,knee,.36,r),station(hip,knee,.62,r*1.03),
+      station(hip,knee,.85,r*.81),station(knee,pad,0,r*.65),
+      station(knee,pad,.19,r*.61),station(knee,pad,.46,r*.69),
+      station(knee,pad,.76,.269),station(knee,pad,1,.219),
+    ],(p,h,f,t)=>{
+      along = t
+      return mix(mix(fern,lime,.42+.34*h),honey,.54*smooth(t,.74,1))
+    },{rings:8,nearRings:10,steps:2,axis:[0,1,0],grain:.02})
+    skin.over(fixed(root,foot))
+    const x = 100*pad.x, z = 100*pad.z
+    skin.loft([[x-.24,-1.67,z,.115,.16],[x+.16,-1.7,z,.17,.41],[x+.44,-1.73,z,.087,.33]],
+      lime,{rings:7,steps:2,near:true})
+    const digits = fore?4:5
+    for (let j=0;j<digits;j++) {
+      const a = (j/(digits-1)-.5)*2.14+(fore?.19:-.17)
+      const len = (fore?1.27:1.54)-.15*Math.abs(a)
+      const dx = len*Math.cos(a), dz = s*len*Math.sin(a)
+      skin.loft([[x+.13,-1.68,z+dz*.14,.104],[x+dx*.59,-1.59,z+dz*.61,.088],
+        [x+dx,-1.80,z+dz,.071]],(_p,h,f,t)=>mix(lime,honey,.92*t),{rings:5,steps:1,near:'only'})
+      skin.loft([[x+dx-.203,-1.78,z+dz,.044],[x+dx,-1.793,z+dz,.103,.193],
+        [x+dx+.206,-1.796,z+dz,.03]],honey,{rings:6,steps:2,near:'only'})
+    }
+  }
+  skin.finish()
+  const skull = fixed(root,head)
+  const mask = new Sculpt(ctx,head,'Gold rim',false,skull)
+  const gaze = new Sculpt(ctx,head,'Sunlit eyes',true,skull)
+  for (const s of sides) {
+    mask.oval([.007,.006,.012*s],[.0094,.0096,.0084],fern,0,10)
+    mask.oval([.018,.004,.005*s],[.0011,.0007,.001],moss,0,6)
+    mask.tube([[.011,-.002,.018*s,.0006],[.018,-.001,.012*s,.0004],
+      [.022,0,0,.0002]],moss,5)
+    gaze.loft([[.002,.009,.016*s,.001],[.005,.009,.016*s,.0057,.0054],
+      [.009,.009,.016*s,.0069,.0064],[.013,.009,.016*s,.0056,.0052],[.016,.009,.016*s,.001]],
+    (_p,h,f)=>mix(honey,cream,.14+.36*h+.085*Math.cos(16*f)),{rings:11,steps:2})
+    gaze.oval([.01,.009,.0202*s],[.0058,.0025,.003],black,0,9)
+    gaze.oval([.012,.011,.0226*s],[.0011,.0011,.0007],0xfffbe4,0,5)
+    // The translucent-looking rim rises from below, leaving the iris round.
+    mask.over(fixed(root,lids))
+    mask.oval([.009,-.0005,.016*s],[.0079,.0036,.00765],lime,0,10)
+    mask.over(skull)
+  }
+  mask.finish()
+  gaze.finish()
+  const sac = new Sculpt(ctx,throat,'Calling sac',false,strand(root,head,[
+    {bone:throat,at:point(.018,-.004),way:point(0,-1),soft:.004},
+  ]))
+  sac.loft([[-.014,-.004,0,.003],[-.009,-.006,0,.009,.011],
+    [0,-.007,0,.013,.014],[.009,-.006,0,.009,.011],[.014,-.004,0,.003]],
+    (_p,h)=>mix(honey,cream,smooth(h,-.93,.56)),{rings:12,steps:2,grain:.04})
+  sac.finish()
+
+  const side = point(0,0,1), up = point(0,1), turn = new Quaternion(), reach = point()
   return {root,model:{
-    length:.061,stand:.019,nose,halfExtents:new Vector3(.037,.023,.046),
-    pose(p) {
-      const phase = unit(p.leap), stretch = Math.sin(Math.PI*phase)
-      const cling = unit(p.cling)*(1-stretch), crouch = unit(p.crouch)*(1-stretch)
-      const pitch = .36*Math.sin(phase*2*Math.PI)+1.29*cling
-      body.rotation.z = pitch
-      body.position.y = -.003*crouch
-      head.rotation.set(0,-MathUtils.clamp(p.headYaw,-.51,.51),
-        -.39*cling-MathUtils.clamp(p.headPitch,-.46,.46),'ZYX')
-      eyes.scale.y = 1-.94*unit(p.blink)
-      const voice = unit(p.call)
-      head.position.y = .005+.009*voice
-      head.rotation.z += .22*voice
-      sac.scale.setScalar(.39+.61*voice)
-      for (const {front,s,hip,knee,foot} of legs) {
-        const extend = front ? stretch : -stretch
-        hip.rotation.set(-s*.38*cling,-s*.36*cling,(front ? 2.57 : -2.68)*stretch)
-        knee.rotation.z = -hip.rotation.z+.22*extend+.31*crouch
-        foot.rotation.z = -.31*crouch-.16*extend
-        foot.rotation.y = s*(front ? -.28 : .21)*cling
+    length:.062,stand,nose,halfExtents:point(.037,.024,.046),
+    pose(p,t) {
+      const phase = unit(p.leap), arch = Math.sin(Math.PI*phase)
+      const crouch = unit(p.crouch)*(1-arch)
+      const cling = unit(p.cling)*(1-arch)
+      const voice = unit(p.call)*(1-arch)
+      const breath = Math.sin(4.3*t+.39*Math.sin(t))
+      body.position.y = -.0036*crouch+.00043*breath+.0017*voice
+      body.rotation.z = .31*Math.sin(2*Math.PI*phase)+.096*cling+.16*voice
+      head.rotation.set(0,-MathUtils.clamp(p.headYaw,-.44,.44),
+        -.09*cling-MathUtils.clamp(p.headPitch,-.41,.41)+.16*voice-.13*arch,'YZX')
+      head.position.y = .004+.004*voice
+      const blink = unit(p.blink)
+      lids.position.y = .002+.0074*blink
+      lids.scale.y = 1+1.68*blink
+      throat.scale.setScalar(.42+.056*breath+.58*voice)
+      for (const {fore,s,goal,pad,solve} of legs) {
+        // The hands peel first and reach the new leaf ahead of the feet.
+        const flight = smooth(phase,fore?0:.07,fore?.26:.38)*(1-smooth(phase,fore?.54:.68,fore?.87:1))
+        reach.set(fore?.039:-.066,fore?.004:-.012,s*(fore?.019:.018))
+        goal.at.copy(pad).lerp(reach,flight)
+        goal.turn.setFromAxisAngle(up,-s*(fore?.17:-.13)*cling)
+        goal.turn.multiply(turn.setFromAxisAngle(side,(fore?-.19:-2.54)*flight))
+        solve()
       }
     },
   }}

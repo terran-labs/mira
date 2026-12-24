@@ -17,6 +17,6 @@ export function frogSkin(mobile: boolean) {
   palette.fur.name = 'Mire frog skin'
   palette.fur.map = null
   palette.fur.bumpMap = null
-  palette.fur.roughness = .58
+  palette.fur.roughness = .38
   return palette
 }

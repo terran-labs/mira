@@ -259,9 +259,9 @@ export function frog(ctx: Coat, plant: FrogPlant, i: number) {
     ahead.copy(across).addScaledVector(up,-across.dot(up)).normalize().applyAxisAngle(up,-climb*Math.PI*about)
     root.quaternion.setFromRotationMatrix(basis.makeBasis(ahead,up,right.crossVectors(ahead,up)))
     root.position.lerpVectors(start,end,u).addScaledVector(up,model.stand+.22*4*u*(1-u))
-    p.leap = u
+    p.leap = back>0 ? back : out
     p.crouch = bout(t,2.5,4,.42)+bout(t,12.5,14,.42)
-    p.cling = 0
+    p.cling = steep ? 1 : 0
     // One caller and two answers, a third of a period apart. At dusk
     // the throat inflates quickly, then takes longer to soften again.
     const beat = mod(frame.t-.8*i,2.4)
