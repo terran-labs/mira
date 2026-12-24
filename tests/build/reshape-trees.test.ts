@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest'
 import { PLANETS } from '../../src/world/planets'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { SCULPT, pondCoversPad } from '../../src/world/terrain/sculpt'
+import { SCULPT, pondRefusal } from '../../src/world/terrain/sculpt'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
 import { treeInsideKeepOut, type KeepOut } from '../../src/world/terrain/scatter'
@@ -80,8 +80,18 @@ describe('the world\'s own trees under build mode', () => {
     const on = generateTerrain(SEED, settings(), { ...OPTS, sculpt: [{ t: SCULPT.carve, x: pad.x, z: pad.z, r: 30, a: 10 }, { t: SCULPT.pond, x: pad.x, z: pad.z, r: 20, a: 0 }] })
     expect(on.lava.pools.length, 'no pond on the pad').toBe(plain.lava.pools.length)
     for (const p of on.lava.pools) expect(far(on, p.x, p.z, pad.x, pad.z)).toBeGreaterThan(p.radius)
-    expect(pondCoversPad(plain, pad.x, pad.z, 20)).toBe(true)
-    expect(pondCoversPad(plain, pad.x + 60, pad.z, 20)).toBe(false)
+    expect(pondRefusal(plain, pad.x, pad.z, 20)).toBe('pad')
+    expect(pondRefusal(plain, pad.x + 60, pad.z, 20)).not.toBe('pad')
+  })
+
+  it('says why before the tap wherever the world would pour nothing', () => {
+    // The dock asks pondRefusal while the player aims, so what it says must be what the world does.
+    const road = plain.roads[0].points[Math.floor(plain.roads[0].points.length / 2)]
+    expect(pondRefusal(plain, road.x, road.z, 20)).not.toBeNull()
+    const on = generateTerrain(SEED, settings(), { ...OPTS, sculpt: [{ t: SCULPT.pond, x: road.x, z: road.z, r: 20, a: 0 }] })
+    expect(on.lava.pools.length, 'no pond on a road').toBe(plain.lava.pools.length)
+    const at = site(plain)
+    expect(pondRefusal(plain, at.x, at.z, 24), 'open ground takes a pond').toBeNull()
   })
 
   it('says whether a tree stands inside a keep-out, as the keep-off would find it', () => {

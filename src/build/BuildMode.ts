@@ -26,19 +26,23 @@ import { params } from '../../shared/params'
 import { ARCH_PALETTES } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import type { BaseArrivalCue } from '../world/architecture/SpaceBaseSystem'
-import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, SCULPT, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
+import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, SCULPT, sculptKey, type PondRefusal, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
 import { landFor, saveLand } from './landStore'
 import { scatterFor, saveScatter } from './scatterStore'
 import { scatterBrushesFor, scatterStamp, strokeSeed, type ScatterBrush } from './scatterBrush'
-import { MAX_SCATTER, SCATTER, type ScatterKind, type ScatterStamp } from '../world/terrain/scatter'
+import { MAX_SCATTER, SCATTER, scatterKey, type ScatterKind, type ScatterStamp } from '../world/terrain/scatter'
 import { PATH_BRUSHES, PathEditor, courseKey, coursePreview, pathHint, worldPoursNothing, type PathBrushKind } from './pathBrushes'
-import type { PlayerPaths } from '../world/terrain/playerPaths'
+import { NO_PATHS, pathsKey, type PlayerPaths } from '../world/terrain/playerPaths'
 import { CourseRun, courseTime, gatesOf, type Gate } from './course'
+import { pathsFor } from './pathStore'
+import type { RoomBuild } from './roomBuild'
+import { cleanBuildPieces } from '../../shared/buildState'
 import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
-import { blockedByVehicle, returningBlocked } from './vehicleGuard'
+import { blockedByVehicle, clearArrival, returningBlocked } from './vehicleGuard'
+import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
 import './build-mode.css'
 import {
-  EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, buildFuse, clampScale, parseSave, pieceCenter, pieceKind, pieceRadius, pieceTops,
+  EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, buildFuse, clampScale, parseSave, pieceCenter, pieceFootprint, pieceKind, pieceRadius, pieceTops,
   previewPlan, serializeSave, spanAllowed,
   type BuildPiece, type BuildSave, type BuildWorld, type FinishId, type PieceGroup, type PieceKind,
 } from './playerBase'
@@ -66,8 +70,14 @@ export interface BuildHost {
   /** Free the cursor and fly the camera while building (on touch the drive stick flies it); restore on leaving. */
   enterFreeCamera(): void
   leaveFreeCamera(): void
-  /** False while anyone else is in the room: nothing built or shaped is shown or collided then. */
+  /** False while anyone else is in the room. Decides building only where the room carries no builds. */
   solo(): boolean
+  /**
+   * The room's copy of the build (roomBuild.ts). While it is live, everyone in the room sees the
+   * room's build and only its host changes it. Absent or not live (an older room server), nothing
+   * built or shaped is shown or collided while anyone else is in the room.
+   */
+  room?: RoomBuild
   /** Regenerate the ground after the player shaped it. Absent where the ground cannot be reshaped. */
   reshape?(): void
   /** The scatter brushes this world offers (scatter.ts scatterKindsFor). Absent: none. */
@@ -76,9 +86,32 @@ export interface BuildHost {
   vehicle?(): { x: number; y: number; z: number } | null
   /** The side of the wrapping world, m, so what is built and brushed is kept inside the tile. Absent: no wrapping. */
   worldSize?(): number
+  /** Where every other vehicle this client knows of is (other drivers in the room, bots), for the same guard. */
+  others?(): { x: number; y: number; z: number }[]
+  /** True while someone has just joined the room and this client has not yet heard where they are. */
+  arriving?(): boolean
+  /** Put the player's vehicle at rest on the floor at (x, y, z): only for arriving in a room (arriveClear). */
+  arriveAt?(x: number, y: number, z: number): void
+  /**
+   * Whether one of the world's trees stands in this ground (a piece's footprint) or within the
+   * margin trees keep from a piece (scatter.ts treeInsideKeepOut): true means a regeneration
+   * would take a tree away. Absent: build mode never regenerates for the world's trees.
+   */
+  treeIn?(footprint: { x: number; z: number; x2: number; z2: number; r: number }): boolean
+  /** Why the world would pour no pond here with this brush width, or null where it would (sculpt.ts pondRefusal). */
+  pondRefusal?(x: number, z: number, r: number): PondRefusal | null
+  /** The player's vehicle: how far its body centre rides above what its wheels stand on, m. */
+  vehicleRest?(): number
+  /**
+   * Whether a vehicle with its body centre at (x, y, z) would be in the solid parts of what is
+   * built here: asked of the built colliders (builtSolid.ts), so the inside of a hall is not solid.
+   */
+  solidAt?(x: number, y: number, z: number): boolean
 }
 
 const STORE = 'mira.build.v1:'
+const NO_LAND: readonly SculptStamp[] = []
+const NO_SCATTER: readonly ScatterStamp[] = []
 const REACH = 700
 const TURN = Math.PI / 12
 const HISTORY = 60
@@ -98,6 +131,8 @@ const BRUSHES: readonly Brush[] = [
   ...PATH_BRUSHES.map(b => ({ ...b, kind: SCULPT.smooth })),
 ]
 const LAND = 'Land'
+/** The keys build mode's tools answer to (onKey), beside N and Escape. */
+const BUILD_KEYS: ReadonlySet<string> = new Set(['KeyR', 'BracketRight', 'BracketLeft', 'Period', 'Comma', 'KeyX', 'KeyG', 'Enter'])
 type DockGroup = PieceGroup | typeof LAND
 
 interface State { readonly save: BuildSave; readonly land: readonly SculptStamp[]; readonly paths: PlayerPaths; readonly scatter?: readonly ScatterStamp[] }
@@ -119,6 +154,12 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
 
 const icon = (path: string): string =>
   `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${path}"/></svg>`
+
+const POND_REFUSED: Record<PondRefusal, string> = {
+  pad: 'This would flood the arrival pad. Pour it a little further off.',
+  road: 'This would flood a road. Pour it further off, or narrow the brush.',
+  standing: 'Something stands here, and a pond would drown it. Pour it further off, or narrow the brush.',
+}
 
 export class BuildMode {
   private save: BuildSave = EMPTY_SAVE
@@ -159,9 +200,20 @@ export class BuildMode {
   private settle = 0
   private frame = 0
   private offered = false
-  private solo = true
+  /** Whether what is built and shaped is in the world at all, and whether this player may change it. */
+  private shown = true
+  private canEdit = true
+  /** True while the build in hand is the player's own save, so changes to it are stored here. */
+  private storeOk = true
+  private live = false
+  private settled = ''
+  private sentVersion = -1
   /** True when the piece in hand cannot be built because the player's vehicle is under it. */
   private parkedUnder = false
+  /** True when the piece in hand waits for a player who has just joined to say where they are. */
+  private awaitingGuest = false
+  /** The room join (RoomBuild.joined) this player's arrival has been checked for. */
+  private arrivedFor = 0
   /** Pieces of the save kept out of the world because a vehicle stands where they go (waitForVehicles). */
   private held = new Set<number>()
   /** A line the dock shows in place of the tool's hint for a moment: why something was refused. */
@@ -189,6 +241,7 @@ export class BuildMode {
 
   constructor(private readonly host: BuildHost) {
     this.buildDom()
+    this.paths.onChange = paths => { if (this.live && this.canEdit) this.send(room => room.push('r', this.key, paths)) }
     const { signal } = this.abort
     const capture = { capture: true, signal }
     window.addEventListener('keydown', e => this.onKey(e), capture)
@@ -227,32 +280,140 @@ export class BuildMode {
     return { look: this.host.look(), ground: (x, z) => this.host.heightAt(x, z) }
   }
 
-  /** Load the save of the world now showing. `force` re-applies it after the world rebuilt. */
+  /** Take up the build of the world now showing. `force` re-applies it after the world rebuilt. */
   private loadWorld(force = false): void {
+    if (force) this.settled = ''
+    this.takeUp()
+  }
+
+  private loadOwn(): void {
+    let raw: unknown = null
+    try { raw = JSON.parse(localStorage.getItem(STORE + this.key) ?? 'null') } catch { raw = null }
+    this.save = parseSave(raw)
+    this.land = landFor(this.key)
+    this.scatter = scatterFor(this.key)
+    this.paths.load(this.key)
+    this.storeOk = true
+  }
+
+  /** True when the build in hand could be stored without losing a different build of the player's. */
+  private sameAsOwn(): boolean {
+    let raw: unknown = null
+    try { raw = JSON.parse(localStorage.getItem(STORE + this.key) ?? 'null') } catch { raw = null }
+    const own = parseSave(raw), land = landFor(this.key)
+    const text = (pieces: readonly BuildPiece[]) => JSON.stringify(cleanBuildPieces(pieces))
+    const scatter = scatterFor(this.key), paths = pathsFor(this.key)
+    return (!own.pieces.length || text(own.pieces) === text(this.save.pieces))
+      && (!land.length || sculptKey(land) === sculptKey(this.land))
+      && (!scatter.length || scatterKey(scatter) === scatterKey(this.scatter))
+      && (!(paths.r.length || paths.s.length) || pathsKey(paths) === pathsKey(this.paths.paths))
+  }
+
+  /**
+   * Work out where this world's build comes from and take it up, whenever that could have changed:
+   * another world, joining or leaving a room, the room's build arriving, a change of host, company.
+   *  - A room that carries builds holding this world's: that is the build, for everyone. Only the
+   *    host changes it.
+   *  - Such a room holding nothing for this world: the host's own save becomes the room's.
+   *    A guest sees the world as its seed makes it.
+   *  - No such room: the player's own save, alone only.
+   */
+  private takeUp(): void {
+    const room = this.host.room
+    const live = room?.live === true
     const key = this.host.worldKey()
-    if (key === this.key && !force) return
-    if (key !== this.key) {
+    const solo = this.host.solo()
+    const mayEdit = live ? room!.mayEdit : solo
+    const stamp = () => `${key}|${live ? `${room!.epoch}.${room!.version}` : ''}|${mayEdit}|${solo}`
+    if (stamp() === this.settled) return
+    let arrived = false
+    const switched = key !== this.key || live !== this.live
+    // Our own send coming round: the edit that made it has already asked for what it needs.
+    const own = live && !switched && room!.heldWorld === key && room!.version === this.sentVersion
+    if (switched) {
       this.key = key
+      this.live = live
       this.history = []
       this.undone = []
       this.spanStart = null
-      let raw: unknown = null
-      try { raw = JSON.parse(localStorage.getItem(STORE + key) ?? 'null') } catch { raw = null }
-      this.save = parseSave(raw)
-      this.land = landFor(key)
-      this.scatter = scatterFor(key)
-      this.paths.load(key)
+      this.stroke = null
+      this.loadOwn()
     }
+    if (live && room!.heldWorld === key) {
+      if (room!.version !== this.sentVersion) {
+        // Not our own send coming back: someone else's build, or ours from before a reconnect.
+        this.save = parseSave({ v: 1, pieces: room!.pieces(key) ?? [] })
+        this.land = room!.land(key) ?? NO_LAND
+        this.scatter = room!.scatter(key) ?? NO_SCATTER
+        this.paths.show(key, room!.paths(key) ?? NO_PATHS, false)
+        this.storeOk = this.paths.store = this.sameAsOwn()
+        if (!mayEdit) { this.history = []; this.undone = [] }
+      }
+      this.shown = true
+      // Not before both halves are here: an edit sends a whole half, and must not send a blank one.
+      this.canEdit = mayEdit && room!.ready(key)
+      // Once, when a guest's join has brought the whole build: see arriveClear.
+      if (!mayEdit && room!.ready(key) && room!.joined === room!.epoch && this.arrivedFor !== room!.epoch) {
+        this.arrivedFor = room!.epoch
+        arrived = true
+      }
+    } else if (live && mayEdit) {
+      if (!this.storeOk) this.loadOwn()
+      if (this.save.pieces.length || this.land.length || this.scatter.length || this.paths.any) {
+        room!.push('s', key, this.land)
+        room!.push('r', key, this.paths.paths)
+        room!.push('c', key, this.scatter)
+        room!.push('p', key, this.save.pieces)
+        this.sentVersion = room!.version
+      }
+      this.shown = this.canEdit = true
+    } else if (live) {
+      this.save = EMPTY_SAVE
+      this.land = NO_LAND
+      this.scatter = NO_SCATTER
+      this.paths.show(key, NO_PATHS, false)
+      this.storeOk = false
+      this.shown = true
+      this.canEdit = false
+    } else {
+      if (!this.storeOk) this.loadOwn()
+      // Coming back when the last guest leaves, a piece waits while a vehicle stands where it goes.
+      if (solo && !this.shown && key === this.key) this.waitForVehicles()
+      this.shown = this.canEdit = solo
+    }
+    if (!this.shown || live) this.held.clear()
+    this.settled = stamp()
+    if (!this.canEdit) { this.stroke = null; this.spanStart = null }
     this.apply(false)
+    // After the pieces are in the world: where the guest may stand is asked of their colliders.
+    if (arrived) this.arriveClear()
+    this.askReshape(!live || switched, own)
+  }
+
+  /** What the world was last asked to be made with (reshapeAsk.ts). */
+  private madeWith: MadeWith = MADE_WITH_NOTHING
+
+  /**
+   * Ask the world to regenerate, when the build now in play calls for it: see reshapeAsk.ts for
+   * the rule. In a room that carries builds a piece set down in an open meadow asks for nothing.
+   */
+  private askReshape(force: boolean, own = false): void {
+    const ground = `${this.shown}|${sculptKey(this.land)}|${pathsKey(this.paths.paths)}|${scatterKey(this.scatter)}`
+    const treeIn = this.host.treeIn
+    const { ask, made } = reshapeAsk(this.madeWith, ground, this.shown ? this.shownSave().pieces : [], treeIn && (f => treeIn(f)), force, own)
+    this.madeWith = made
+    if (ask === 'now') this.host.reshape?.()
+    else if (ask === 'soon') this.reshapeSoon()
   }
 
   private apply(store = true, arrive?: BaseArrivalCue): void {
-    const shown = this.shownSave()
-    this.host.setPlayerBases(this.solo ? this.cache.placements(shown, this.world()) : [], arrive)
-    this.gates = this.solo ? gatesOf(shown.pieces) : []
+    const standing = this.shownSave()
+    this.host.setPlayerBases(this.shown ? this.cache.placements(standing, this.world()) : [], arrive)
+    this.gates = this.shown ? gatesOf(standing.pieces) : []
     this.course.reset()
     this.course.best = this.bestTime()
-    if (store) {
+    if (store && this.live && this.canEdit) this.send(room => room.push('p', this.key, this.save.pieces))
+    if (store && this.storeOk) {
       try {
         if (this.save.pieces.length) localStorage.setItem(STORE + this.key, serializeSave(this.save))
         else localStorage.removeItem(STORE + this.key)
@@ -261,17 +422,44 @@ export class BuildMode {
     this.renderState()
   }
 
-  private commit(next: BuildSave, arrive?: BaseArrivalCue): void {
-    this.remember()
-    this.save = next
-    this.apply(true, arrive)
-    // Painted trees keep off built pieces (scatter.ts KeepOut): regenerate so they step aside.
-    this.keepPaintedTreesOff()
+  /** Send a half to the room, and know the room's next change as our own. */
+  private send(push: (room: RoomBuild) => void): void {
+    const room = this.host.room
+    if (!room) return
+    push(room)
+    this.sentVersion = room.version
   }
 
-  /** Painted trees keep off built pieces (scatter.ts KeepOut): once pieces change, regenerate so they step aside. */
-  private keepPaintedTreesOff(): void {
-    if (this.scatter.some(stamp => stamp.k === SCATTER.trees)) this.setScatter(this.scatter)
+  private commit(next: BuildSave, arrive?: BaseArrivalCue): void {
+    this.remember()
+    const before = this.save.pieces
+    this.save = next
+    this.apply(true, arrive)
+    this.keepTreesOff(before)
+  }
+
+  /**
+   * Trees keep off built pieces when the world generates (scatter.ts KeepOut, keepOffPieces), so
+   * once pieces change the world regenerates for them to step aside:
+   *  - painted trees: always, as before;
+   *  - the world's own trees: only when one stands where a piece that was not there before
+   *    (placed, moved or scaled: `before` is the pieces as they were) now is. A piece set down
+   *    in an open meadow regenerates nothing. A piece taken away asks for nothing either: the
+   *    trees it kept off come back at the next generation.
+   * In company outside a room that carries builds, nothing is asked for: there no build is in
+   * play. In a room that carries builds this is decided in one place for host and guests alike,
+   * as the change comes round (askReshape).
+   */
+  private keepTreesOff(before: readonly BuildPiece[]): void {
+    if (this.live) return
+    if (this.scatter.some(stamp => stamp.k === SCATTER.trees)) { this.setScatter(this.scatter); return }
+    const treeIn = this.host.treeIn
+    if (!treeIn || !this.host.solo()) return
+    for (const piece of this.save.pieces) {
+      if (before.includes(piece)) continue
+      const footprint = pieceFootprint(piece)
+      if (footprint && treeIn(footprint)) { this.reshapeSoon(); return }
+    }
   }
 
   private remember(): void {
@@ -295,6 +483,11 @@ export class BuildMode {
    * and the dock says why: the piece is not dropped, and the vehicle is not trapped or thrown.
    */
   private refused(state: State, verb: 'undo' | 'redo'): boolean {
+    if (this.host.arriving?.() && state.save.pieces.some(p => !this.save.pieces.includes(p))) {
+      this.refuse(`Someone is just arriving. Try ${verb} again in a moment.`)
+      this.lastHint = ''
+      return true
+    }
     const back = returningBlocked(this.save.pieces, state.save.pieces, this.drivers(), this.size, (x, z) => this.host.heightAt(x, z))
     if (!back) return false
     this.refuse(`Your vehicle is where the ${pieceKind(back.k)?.name.toLowerCase() ?? 'piece'} would come back. Drive it clear, then ${verb} again.`)
@@ -303,18 +496,18 @@ export class BuildMode {
   }
 
   private restore(state: State): void {
-    const pieces = state.save !== this.save
+    const before = this.save.pieces
     this.save = state.save
     if (state.land !== this.land) this.setLand(state.land, 0)
     this.paths.close()
     if (this.paths.set(state.paths)) this.reshapeSoon(0)
     if (state.scatter && state.scatter !== this.scatter) this.setScatter(state.scatter, 0)
     this.apply()
-    if (pieces) this.keepPaintedTreesOff()
+    if (before !== this.save.pieces) this.keepTreesOff(before)
   }
 
   undo(): void {
-    const previous = this.history[this.history.length - 1]
+    const previous = this.canEdit ? this.history[this.history.length - 1] : undefined
     if (!previous || this.refused(previous, 'undo')) return
     this.history.pop()
     this.undone.push({ save: this.save, land: this.land, paths: this.paths.paths, scatter: this.scatter })
@@ -322,7 +515,7 @@ export class BuildMode {
   }
 
   redo(): void {
-    const next = this.undone[this.undone.length - 1]
+    const next = this.canEdit ? this.undone[this.undone.length - 1] : undefined
     if (!next || this.refused(next, 'redo')) return
     this.undone.pop()
     this.history.push({ save: this.save, land: this.land, paths: this.paths.paths, scatter: this.scatter })
@@ -332,7 +525,8 @@ export class BuildMode {
   /** Keep the shaped ground and regenerate the world to it, after a short pause in the stroke. */
   private setLand(stamps: readonly SculptStamp[], delay = 350): void {
     this.land = stamps
-    saveLand(this.key, stamps)
+    if (this.storeOk) saveLand(this.key, stamps)
+    if (this.live && this.canEdit) this.send(room => room.push('s', this.key, stamps))
     this.reshapeSoon(delay)
   }
 
@@ -344,7 +538,8 @@ export class BuildMode {
   /** Keep the painted plants and regenerate the world to them, as setLand does for the ground. */
   private setScatter(stamps: readonly ScatterStamp[], delay = 350): void {
     this.scatter = stamps
-    saveScatter(this.key, stamps)
+    if (this.storeOk) saveScatter(this.key, stamps)
+    if (this.live && this.canEdit) this.send(room => room.push('c', this.key, stamps))
     this.reshapeSoon(delay)
   }
 
@@ -359,7 +554,7 @@ export class BuildMode {
   }
 
   clearAll(): void {
-    if (!this.save.pieces.length && !this.land.length && !this.paths.any && !this.scatter.length) return
+    if (!this.canEdit || (!this.save.pieces.length && !this.land.length && !this.paths.any && !this.scatter.length)) return
     this.remember()
     this.save = { v: 1, n: this.save.n, pieces: [] }
     if (this.land.length) this.setLand([], 0)
@@ -503,14 +698,42 @@ export class BuildMode {
   /** The piece that would be built where the cursor is, or null when nothing can be. */
   private propose(hit: Hit | null): BuildPiece | null {
     const piece = this.proposeAt(hit)
-    this.parkedUnder = !!piece && this.blockedByVehicle(piece)
-    return this.parkedUnder ? null : piece
+    // Someone just joined and has not said where they are: no solid appears until they have, or
+    // it could be set down around them (the guard below can only count vehicles it knows of).
+    this.awaitingGuest = !!piece && this.host.arriving?.() === true
+    this.parkedUnder = !!piece && !this.awaitingGuest && this.blockedByVehicle(piece)
+    return this.parkedUnder || this.awaitingGuest ? null : piece
   }
 
-  /** Every vehicle a solid must not appear around: the player's own. */
+  /**
+   * Arriving in a room whose host has built where this player's saved pose is. The world they
+   * come into is not the one they left: a wall may stand where they parked. That is an arrival
+   * into a different world, as entering another planet is, and not the game moving a player for
+   * where they drove (AGENTS.md, "nothing but physics moves a player for where they drove": "Only
+   * entering a different world starts at a spawn pad"). So at the moment of joining, and only
+   * then, a vehicle found in the solid parts of what is built arrives on the deck above it or on
+   * the nearest clear ground. A vehicle inside a hangar or a dome, under a terrace or on a deck is
+   * somewhere a vehicle can be, and stays. Never on a reconnect, and never for anything built
+   * after they arrived: the host's guard keeps new solids off every vehicle it knows of.
+   */
+  private arriveClear(): void {
+    const v = this.host.vehicle?.()
+    const solidAt = this.host.solidAt
+    if (!v || !solidAt || !this.host.arriveAt) return
+    const to = clearArrival(v, this.host.vehicleRest?.() ?? 0, this.save.pieces, this.size,
+      (x, z) => this.host.heightAt(x, z), (x, y, z) => solidAt(x, y, z))
+    if (to) this.host.arriveAt(to.x, to.y, to.z)
+  }
+
+  /**
+   * Every vehicle a solid must not appear around: the player's own and every other this client
+   * knows of (the room's other drivers and the bots). In a room only the host builds, so this is
+   * the one place the guard runs for everyone: a guest's client shows what the host built as it
+   * arrives and holds nothing back, or host and guest would drive on different worlds.
+   */
   private drivers(): { x: number; y: number; z: number }[] {
     const v = this.host.vehicle?.()
-    return v ? [v] : []
+    return [...(v ? [v] : []), ...(this.host.others?.() ?? [])]
   }
 
   /** The one guard for every route that makes solids appear (vehicleGuard.ts). */
@@ -591,26 +814,16 @@ export class BuildMode {
     this.frame = requestAnimationFrame(this.tick)
     const playing = this.host.playing()
     if (playing !== this.offered) { this.offered = playing; document.documentElement.classList.toggle('mira-can-build', playing) }
-    const solo = this.host.solo()
-    if (solo !== this.solo) {
-      // Someone arrived or the last guest left: withdraw or restore what was built and shaped.
-      this.solo = solo
-      this.stroke = null
-      this.spanStart = null
-      // Coming back, a piece waits while a vehicle stands where it goes.
-      if (solo) this.waitForVehicles(); else this.held.clear()
-      this.apply(false)
-      if (this.land.length || this.paths.any || this.scatter.length) this.host.reshape?.()
-    }
+    this.takeUp()
     if (this.held.size) {
       if (this.releaseHeld()) this.apply(false)
       if (this.held.size && this.active) this.refuse('Some pieces are waiting for your vehicle to drive clear of where they stand.')
     }
     this.runCourse(playing)
+    this.setViewOnly(!this.canEdit)
     if (!this.active) return
     if (!playing) { this.close(); return }
-    if (this.host.worldKey() !== this.key) this.loadWorld()
-    if (!this.solo) {
+    if (!this.canEdit) {
       this.candidate = null
       this.target = null
       this.showPreview(null)
@@ -705,7 +918,7 @@ export class BuildMode {
 
   /** Build, remove or set a span's first end, whichever the tool and cursor call for. */
   act(): void {
-    if (!this.active || !this.solo) return
+    if (!this.active || !this.canEdit) return
     if (this.tool === 'land') {
       const ground = this.pick(true)
       if (ground) { this.beginStroke(ground); this.stroke = null; this.dropEmptyStep() }
@@ -759,7 +972,13 @@ export class BuildMode {
     this.host.movePreview(at.x, at.y + 0.6, at.z, 0)
   }
 
+  /** Why the pond in hand cannot be poured at `hit`: said in the dock, and no stamp is kept for it. */
+  private pondRefused(hit: Hit | null): PondRefusal | null {
+    return hit && !this.brush.path && this.sculptKind === SCULPT.pond ? this.host.pondRefusal?.(hit.x, hit.z, this.brushRadius) ?? null : null
+  }
+
   private beginStroke(hit: Hit): void {
+    if (this.pondRefused(hit)) { this.renderState(); return }
     // A full world takes no stroke, so it leaves no empty step to undo.
     if (!this.brush.path && ('scatter' in this.brush ? this.scatter.length >= MAX_SCATTER : this.land.length >= MAX_STAMPS)) return
     this.remember()
@@ -855,6 +1074,9 @@ export class BuildMode {
     else if (command) used = false
     else if (e.code === 'Escape') { if (this.spanStart) this.spanStart = null; else this.close() }
     else if (e.code === 'KeyN') { if (!e.repeat) this.close() }
+    // A player who may only look has no tools: their keys do nothing, and stay out of the game's.
+    // Enter still presses Done when Done has the focus.
+    else if (!this.canEdit) used = BUILD_KEYS.has(e.code) && !(e.code === 'Enter' && e.target instanceof HTMLElement && this.dock.contains(e.target))
     else if (e.code === 'KeyR') this.turnBy(e.shiftKey ? -1 : 1)
     else if (e.code === 'BracketRight') this.sizeBy(1)
     else if (e.code === 'BracketLeft') this.sizeBy(-1)
@@ -881,7 +1103,7 @@ export class BuildMode {
     e.stopImmediatePropagation()
     e.preventDefault()
     this.pointer = { x: e.clientX, y: e.clientY }
-    if (e.button === 0 && !this.solo) return
+    if (e.button === 0 && !this.canEdit) return
     if (e.button === 0 && this.tool === 'land') { const ground = this.pick(true); if (ground) this.beginStroke(ground) }
     else if (e.button === 0) this.act()
     else if (e.button === 2 || e.button === 1) this.looking = true
@@ -1008,6 +1230,20 @@ export class BuildMode {
     this.renderState()
   }
 
+  /**
+   * The dock for a player who may only look (a guest in a host's world, or anyone while the build
+   * is not theirs to change): its tabs, cards, tools and finishes are dimmed (build-mode.css
+   * .is-view-only) and inert, so nothing there takes a click or the keyboard's focus and nothing
+   * looks live. The line that says why (renderHint) and Done are what is left.
+   */
+  private viewOnly = false
+  private setViewOnly(on: boolean): void {
+    if (on === this.viewOnly) return
+    this.viewOnly = on
+    this.dock.classList.toggle('is-view-only', on)
+    for (const part of [this.tabs, this.shelf, this.tools, this.finishRow, this.primary]) part.inert = on
+  }
+
   private renderShelf(): void {
     for (const tab of this.tabs.children) tab.classList.toggle('is-on', (tab as HTMLElement).dataset.group === this.group)
     if (this.group === LAND) {
@@ -1068,8 +1304,10 @@ export class BuildMode {
     let text: string
     let action = 'Place'
     let can = false
-    if (!this.solo) {
-      text = 'Building is for solo worlds for now. Your base comes back when you have this world to yourself.'
+    if (!this.canEdit) {
+      text = !this.live ? 'Building is for solo worlds for now. Your base comes back when you have this world to yourself.'
+        : this.host.room?.mayEdit ? 'Fetching what is built in this world.'
+          : 'Only the host of this world builds here. What they build and shape, you see and drive on.'
     } else if (this.tool === 'land' && this.brush.path) {
       action = 'Shape'
       const hint = pathHint(this.brush.path, this.paths.paths, this.paths.drawing, touch)
@@ -1077,10 +1315,12 @@ export class BuildMode {
       can = !!hit && hint.can
     } else if (this.tool === 'land') {
       action = 'Shape'
-      can = !!hit && this.land.length < MAX_STAMPS
+      const dry = this.pondRefused(hit)
+      can = !!hit && this.land.length < MAX_STAMPS && !dry
       text = this.land.length >= MAX_STAMPS ? 'This world has all the shaping it can hold. Undo or clear some.'
+        : dry ? POND_REFUSED[dry]
+        : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap a hollow, then press Shape.' : 'Click a hollow.'} Carve one first on high ground.`
         : hit && this.host.groundHeld?.(hit.x, hit.z) ? 'Something stands here, so this ground keeps its shape. Move the brush clear of it.'
-        : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap a hollow, then press Shape.' : 'Click a hollow.'} Carve one first on high ground. Ponds keep clear of roads, bases and landmarks.`
         : touch ? 'Tap the ground, then press Shape.' : 'Click or drag on the ground. The wheel changes the brush width.'
     } else if (this.tool === 'erase') {
       action = 'Remove'
@@ -1100,7 +1340,8 @@ export class BuildMode {
       can = !!this.candidate
       text = this.candidate
         ? touch ? 'Press Place to build it here.' : 'Click to build. Wheel turns it. Right drag looks around.'
-        : this.parkedUnder ? 'Your vehicle is in the way. Build beside it, or drive it clear first.'
+        : this.awaitingGuest ? 'Someone is just arriving. One moment.'
+        : this.parkedUnder ? 'A vehicle is in the way. Build beside it, or wait until it is clear.'
           : touch ? 'Tap the ground, a deck or a roof.' : 'Point at the ground, a deck or a roof.'
     }
     if (this.notice) {

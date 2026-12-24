@@ -52,10 +52,36 @@ export const MIN_POND = 18
 const POND_ROAD_CLEAR = 10
 /** A pond's water keeps this far beyond an arrival pad's staging surface (PAD_VEGETATION_CLEAR), m. */
 export const POND_PAD_CLEAR = 4
-/** Whether a pond of radius `r` at (x, z) would cover an arrival pad: the dock says so (BuildMode). */
+/** Whether a pond of radius `r` at (x, z) would cover an arrival pad. */
 export function pondCoversPad(data: Pick<TerrainData, 'layout' | 'size'>, x: number, z: number, r: number): boolean {
   const radius = Math.max(MIN_POND, r)
   return !!data.layout?.spawns?.some(p => Math.hypot(wrapCoord(x - p.x, data.size), wrapCoord(z - p.z, data.size)) < radius + PAD_VEGETATION_CLEAR + POND_PAD_CLEAR)
+}
+/** What keeps a pond out of a place: an arrival pad, a road, or something that stands there. */
+export type PondRefusal = 'pad' | 'road' | 'standing'
+/**
+ * Why the world pours no pond of radius `r` at (x, z), or null where it does. The pour asks this and
+ * so does the build dock while the player aims, so a pond is never refused without a word.
+ */
+export function pondRefusal(data: TerrainData, x: number, z: number, r: number): PondRefusal | null {
+  // Its water stays clear of a pad's staging surface by POND_PAD_CLEAR (#542): near home is fine,
+  // on the pad, where a player arrives, it is not.
+  if (pondCoversPad(data, x, z, r)) return 'pad'
+  const { resolution: n, cell, size } = data
+  const m = n - 1, half = size / 2, radius = Math.max(MIN_POND, r)
+  const wrap = (i: number): number => ((i % m) + m) % m
+  const held = structureHold(data)
+  const reach = Math.ceil(radius / cell)
+  const ci = Math.round((x + half) / cell), cj = Math.round((z + half) / cell)
+  for (let dj = -reach; dj <= reach; dj++) {
+    for (let di = -reach; di <= reach; di++) {
+      if (Math.hypot(di, dj) * cell > radius) continue
+      const i = wrap(cj + dj) * n + wrap(ci + di)
+      if (data.roadDist[i] < POND_ROAD_CLEAR) return 'road'
+      if (held && held[i] > HELD) return 'standing'
+    }
+  }
+  return null
 }
 /** Hand shaping never lifts or digs the ground past this many metres from where the planet put it. */
 const MAX_CHANGE = 220
@@ -183,7 +209,6 @@ export function applyPonds(data: TerrainData, stamps: readonly SculptStamp[]): v
   const half = size / 2
   const wrap = (i: number): number => ((i % m) + m) % m
   const cellAt = (x: number, z: number): number => wrap(Math.round((z + half) / cell)) * n + wrap(Math.round((x + half) / cell))
-  const held = structureHold(data)
   let made = 0
   for (const stamp of stamps) {
     if (stamp.t !== SCULPT.pond) continue
@@ -198,20 +223,7 @@ export function applyPonds(data: TerrainData, stamps: readonly SculptStamp[]): v
       rim = Math.min(rim, heights[cellAt(s.x + Math.cos(a) * radius, s.z + Math.sin(a) * radius)])
     }
     if (!Number.isFinite(rim)) continue
-    const reach = Math.ceil(radius / cell)
-    const ci = Math.round((s.x + half) / cell), cj = Math.round((s.z + half) / cell)
-    let taken = false
-    for (let dj = -reach; dj <= reach && !taken; dj++) {
-      for (let di = -reach; di <= reach; di++) {
-        if (Math.hypot(di, dj) * cell > radius) continue
-        const i = wrap(cj + dj) * n + wrap(ci + di)
-        if (data.roadDist[i] < POND_ROAD_CLEAR || (held && held[i] > HELD)) { taken = true; break }
-      }
-    }
-    if (taken) continue
-    // Nor over an arrival pad: its water stays clear of the pad's staging surface by POND_PAD_CLEAR (#542).
-    // Near home is fine; on the pad, where a player arrives, it is not.
-    if (pondCoversPad(data, s.x, s.z, s.r)) continue
+    if (pondRefusal(data, s.x, s.z, s.r)) continue
     const surface = rim - 0.5
     const depth = Math.max(3, Math.min(14, radius * 0.15))
     carveLake(data, { x: s.x, z: s.z, radius, surface, depth, primary: false, keepAbove: 5 }, data.seed)

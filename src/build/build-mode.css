@@ -144,6 +144,18 @@ html.mira-building .mira-build-chip { display: none; }
   .mira-build-dock .mb-primary { height: 34px; min-width: 92px; }
   .mb-tools i { margin: 0 2px; }
 }
+/* A player who may only look (a guest in a host's world, #542): the pieces and tools are dimmed
+   and out of reach (BuildMode.setViewOnly also makes them inert), the line that says why is the
+   dock's main content, and Done stays live. The dock keeps its size and every part its place. */
+.mira-build-dock.is-view-only .mb-tabs,
+.mira-build-dock.is-view-only .mb-shelf,
+.mira-build-dock.is-view-only .mb-lower { opacity: .28; pointer-events: none; }
+/* The count keeps its place, dimmed with the rest, so the line beside it does not shift. */
+.mira-build-dock.is-view-only .mb-count { opacity: .28; }
+.mira-build-dock.is-view-only .mb-hint { color: var(--mb-ink); font-size: 13px; white-space: normal; }
+@media (pointer: coarse), (max-width: 700px) {
+  .mira-build-dock.is-view-only .mb-hint { font-size: 11.5px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .mira-build-chip, .mira-build-dock .mb-card { transition: none; }
 }

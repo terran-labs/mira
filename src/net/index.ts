@@ -129,6 +129,7 @@ import { helloCreatorField } from '../core/creatorKey'
 import { hasCreatorAccess, setCreatorSession } from '../vehicles/available'
 import { effectiveMapLayers, LANDMARK_DEFAULT_COLORS, shouldShowLandmark, type LandmarkKind, type MapLayerVisibility } from '../../shared/mapParams'
 import { grappleGroundHeight } from '../gear/bungee/drape'
+import { roomBuild } from '../build/roomBuild'
 
 /** The slice of GameAudio (src/audio) networking uses. */
 export interface NetAudio {
@@ -836,7 +837,7 @@ export class NetClient implements System {
       const resumeRoom = generated ? room : exactPublicBase(room) ?? canonicalRoom(room)
       const claim = generated ? publicWorldClaim(room) : undefined
       this.send({
-        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, modes: 2, alpineRelief4: true, terrainRevision: TERRAIN_REVISION, name: safe(() => playerName(), 'Explorer'), ...worldOffer,
+        type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, buildSync: 1, modes: 2, alpineRelief4: true, terrainRevision: TERRAIN_REVISION, name: safe(() => playerName(), 'Explorer'), ...worldOffer,
         kind: this.kind, ...(this.vcfg ? { vcfg: this.vcfg } : {}), colors: this.colors, ...(this.trim !== DEFAULT_TRIM ? { trim: this.trim } : {}), resume: safe(() => rejoinSecret(resumeRoom), undefined), page: PAGE_LOAD,
         ...(claim ? { claim } : {}),
         // Launch analytics (src/net/analytics.ts): anonymous id, version, device, backend,
@@ -2943,6 +2944,9 @@ export class NetClient implements System {
       case 'race':
         this.raceBridge.receive(msg.race)
         break
+      case 'build':
+        roomBuild.onPart(msg)
+        break
       case 'welcome': {
         const sierraWelcome = msg.params['terrain.kind'] === KIND_ALPINE && msg.params['terrain.alpineAscent'] === 1
           && msg.params['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
@@ -3004,6 +3008,7 @@ export class NetClient implements System {
         // The room's world replaces ours entirely, gaps included; see applyRoomWorld.
         applyRoomWorld(msg.params)
         this.roomPortals = msg.portalSync === true
+        roomBuild.onWelcome(msg.buildSync === true, msg.buildWorld, { send: m => this.send(m), isHost: () => this.isHost })
         this.portals?.clearAll()
         if (Array.isArray(msg.portals)) {
           for (const entry of msg.portals) {
@@ -3464,6 +3469,8 @@ export class NetClient implements System {
   private hostThroughDrop = false
 
   private onDisconnect(retrying = true): void {
+    // A dropped connection that is retrying keeps the room's build on show; the next welcome renews it.
+    if (!retrying) roomBuild.onClose()
     this.leaveVoiceRoom()
     this.chat?.clearPendingEcho()
     this.pendingPadStack = null

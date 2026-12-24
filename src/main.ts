@@ -18,7 +18,7 @@ import { initPhysics } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld, type PublicWorldPreset } from './core/startWorld'
-import { createWorldEntry, freshVehicle, seatAfterRebuild, settleAfterReshape } from './core/worldEntry'
+import { createWorldEntry, freshVehicle, headingOf, seatAfterRebuild, settleAfterReshape } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
@@ -40,8 +40,10 @@ import { BuildMode } from './build/BuildMode'
 import { landInPlay } from './build/landStore'
 import { pathsInPlay } from './build/pathStore'
 import { groundIsHeld } from './world/terrain/heldGround'
-import { setSculptSource } from './world/terrain/sculpt'
-import { scatterKindsFor, setScatterKeepOutSource, setScatterSource } from './world/terrain/scatter'
+import { pondRefusal, setSculptSource } from './world/terrain/sculpt'
+import { roomBuild } from './build/roomBuild'
+import { Vector3 } from 'three/webgpu'
+import { scatterKindsFor, setScatterKeepOutSource, setScatterSource, treeInsideKeepOut } from './world/terrain/scatter'
 import { hasGroundFlora } from './world/terrain/flora'
 import { currentTerrainSettings } from './world/terrain/settings'
 import { keepOutFor, scatterInPlay } from './build/scatterStore'
@@ -339,10 +341,11 @@ async function main(): Promise<void> {
       : null
 
     // Ground the player shaped by hand in this world is part of its generation (#542).
-    setSculptSource(() => landInPlay(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
-    setPathsSource(() => pathsInPlay(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
-    setScatterSource(() => scatterInPlay(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
-    setScatterKeepOutSource(() => keepOutFor(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
+    const buildKey = (): string => `${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`
+    setSculptSource(() => landInPlay(buildKey(), roomHumans(), roomBuild))
+    setPathsSource(() => pathsInPlay(buildKey(), roomHumans(), roomBuild))
+    setScatterSource(() => scatterInPlay(buildKey(), roomHumans(), roomBuild))
+    setScatterKeepOutSource(() => keepOutFor(buildKey(), roomHumans(), roomBuild))
     terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
@@ -394,12 +397,12 @@ async function main(): Promise<void> {
     enteredWorld = createWorldEntry()
     terrain.onRegenerate?.(() => {
       const entered = enteredWorld()
-      // Any new heightfield invalidates a flight planned against the previous terrain.
-      if (ufoSession && shell.playing) ufoSession.cancel()
       // The player's own brush, road, plants or pieces changed the ground (#542): the same world,
       // and they have gone nowhere. Nothing is seated or reset; only ground that rose through the
       // vehicle lifts it clear, motion and attitude kept (settleAfterReshape).
       if (!entered && terrain.regeneratedByReshape?.()) { settleAfterReshape(slot.current, terrain); return }
+      // Any other new heightfield invalidates a flight planned against the previous terrain.
+      if (ufoSession && shell.playing) ufoSession.cancel()
       if (entered) freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
       seatAfterRebuild(slot.current, terrain, entered, 0)
       // A room can move the player to another planet without opening the galaxy.
@@ -1146,6 +1149,7 @@ async function main(): Promise<void> {
   }
   // Build mode (#542): pieces a player sets down in this world, saved in this browser per world.
   let cameraBeforeBuild: number | null = null
+  const firstSeen = new WeakMap<object, number>()
   const build = new BuildMode({
     canvas: game.canvas,
     camera: game.camera,
@@ -1164,8 +1168,31 @@ async function main(): Promise<void> {
     reshape: () => terrain.reshape?.(),
     scatterKinds: () => scatterKindsFor((terrain as { data?: { trees: Float32Array } }).data ?? { trees: new Float32Array(0) }, hasGroundFlora(currentTerrainSettings().look)),
     solo: () => roomHumans() === 0,
+    // Both read the world as it stands (scatter.ts, sculpt.ts); no answer before there is one.
+    treeIn: footprint => { const data = (terrain as { data?: TerrainData }).data; return !!data && treeInsideKeepOut(data, footprint) },
+    pondRefusal: (x, z, r) => { const data = (terrain as { data?: TerrainData }).data; return data ? pondRefusal(data, x, z, r) : null },
+    room: roomBuild,
     vehicle: () => { const p = slot.current.object.position; return { x: p.x, y: p.y, z: p.z } },
     worldSize: () => terrain.wrapSize ?? 0,
+    // A player who joined in the last few seconds and has sent no pose yet (RemotePlayer.lastPushedAt).
+    arriving: () => {
+      const now = performance.now()
+      for (const r of sessionNetwork?.remotes.values() ?? []) {
+        if (r.info.bot || isBotId(r.info.id)) continue
+        if (r.lastPushedAt === -Infinity && now - (firstSeen.get(r) ?? (firstSeen.set(r, now), now)) < 5000) return true
+      }
+      return false
+    },
+    vehicleRest: () => slot.current.restHeight(),
+    solidAt: (x, y, z) => terrain.builtSolidAt?.(x, y, z, slot.current.restHeight()) ?? false,
+    arriveAt: (x, y, z) => {
+      const vehicle = slot.current
+      vehicle.teleport(new Vector3(x, y + vehicle.restHeight(), z), headingOf(vehicle.body.rotation()))
+    },
+    others: () => {
+      const at = (v: { object: { position: { x: number; y: number; z: number } } }) => ({ x: v.object.position.x, y: v.object.position.y, z: v.object.position.z })
+      return [...bots.vehicles.map(at), ...[...(sessionNetwork?.remotes.values() ?? [])].map(r => at(r.vehicle))]
+    },
     enterFreeCamera: () => {
       cameraBeforeBuild = camMode.value
       // On a phone the drive stick flies this camera over the ground and the vehicle stays

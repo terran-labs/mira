@@ -4,7 +4,7 @@
  * generation (scatter.ts, setScatterSource), so a painted world comes back painted.
  */
 import { parseScatter, type KeepOut, type ScatterStamp } from '../world/terrain/scatter'
-import { buildAllowed } from './landStore'
+import { buildAllowed, inPlay, type RoomSide } from './landStore'
 import { parseSave, pieceFootprint } from './playerBase'
 
 const STORE = 'mira.scatter.v1:'
@@ -30,26 +30,29 @@ export function saveScatter(key: string, stamps: readonly ScatterStamp[]): void 
   } catch { /* A full or forbidden store loses the save, never the session. */ }
 }
 
-/** The painted plants the terrain should generate with: the player's when alone, none in company. */
-export function scatterInPlay(key: string, othersInRoom: number): readonly ScatterStamp[] {
-  return buildAllowed(othersInRoom) ? scatterFor(key) : NO_SCATTER
+/** The painted plants the terrain should generate with (landStore.ts inPlay): the room's where it carries builds. */
+export function scatterInPlay(key: string, othersInRoom: number, room?: RoomSide & { scatter(key: string): readonly ScatterStamp[] | null }): readonly ScatterStamp[] {
+  return inPlay(key, othersInRoom, room, room?.scatter(key), () => scatterFor(key), NO_SCATTER)
 }
 const NO_SCATTER: readonly ScatterStamp[] = []
 
 /**
  * The pieces built in this world as ground painted trees keep off (scatter.ts KeepOut), read from
- * the build save itself so the first generation of a reload already knows them.
+ * the build save itself so the first generation of a reload already knows them. In a room that
+ * carries builds they are the room's pieces, so every screen grows the same trees; in company in
+ * a room that carries none there are none, for the same reason.
  */
-export function keepOutFor(key: string, othersInRoom = 0): readonly KeepOut[] {
-  // In company the world is exactly what its seed makes for everyone: no built piece moves a tree.
-  if (!buildAllowed(othersInRoom)) return []
+export function keepOutFor(key: string, othersInRoom = 0, room?: RoomSide & { pieces(key: string): readonly unknown[] | null }): readonly KeepOut[] {
+  if (!room?.live && !buildAllowed(othersInRoom)) return []
   let raw: unknown = null
-  try { raw = JSON.parse(localStorage.getItem(BUILD_STORE + key) ?? 'null') } catch { raw = null }
+  if (room?.live && (room.heldWorld === key || !room.mayEdit)) raw = { v: 1, pieces: room.pieces(key) ?? [] }
+  else try { raw = JSON.parse(localStorage.getItem(BUILD_STORE + key) ?? 'null') } catch { raw = null }
   const out: KeepOut[] = []
   for (const piece of parseSave(raw).pieces) { const f = pieceFootprint(piece); if (f && f.r > 0) out.push(f) }
   // The player's own vehicle (#542 review, finding 4e): no painted trunk is planted on it or within
-  // reach of it. Read live from the game; absent before the first world has a vehicle.
-  const v = vehicleAt()
+  // reach of it. Read live from the game; absent before the first world has a vehicle. Only alone:
+  // each screen has its own vehicle, and in company every screen must grow the same trees.
+  const v = othersInRoom > 0 ? null : vehicleAt()
   if (v) out.push({ x: v.x, z: v.z, x2: v.x, z2: v.z, r: VEHICLE_REACH, vehicle: true })
   return out
 }

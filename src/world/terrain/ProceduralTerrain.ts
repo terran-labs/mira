@@ -35,6 +35,7 @@ import { magmaGeyserForce } from './geysers'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { SpaceBaseSystem, type BaseArrivalCue } from '../architecture/SpaceBaseSystem'
+import { builtSolidAt } from '../../build/builtSolid'
 import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
 import { worldArchitecture } from './architectureLayout'
 import { archDraftIntensityAt, archPierPositions, archSlipstreamForceAt, worldArches } from './archLayout'
@@ -716,6 +717,7 @@ export class ProceduralTerrain implements Terrain {
     try {
       longFrames.event('terrain.generate')
       const t = performance.now()
+      this.builtKey = ProceduralTerrain.key(this.seed, currentTerrainSettings())
       const data = generateTerrain(this.seed, currentTerrainSettings(), { sculpt: currentSculpt(), ...(hasPaths(currentPaths()) ? { paths: currentPaths(), pathTuning: pathTuning() } : {}), scatter: currentScatter(), scatterKeepOut: currentKeepOut() })
       configureWorldWater(data.size, this.seed)
       this.syncSurfBreaks(data)
@@ -1225,6 +1227,7 @@ export class ProceduralTerrain implements Terrain {
     let mark = performance.now()
     const stage = (name: string) => { const now = performance.now(); try { performance.measure(`mira:terrain ${name}`, { start: mark, end: now }) } catch { /* Older engines. */ } mark = now }
     const settings = currentTerrainSettings(), key = ProceduralTerrain.key(this.seed, settings)
+    this.builtKey = key
     if (token !== 0 && !this.prepared.has(key)) {
       yield this.prepare(this.seed, settings)
       if (superseded()) return
@@ -2443,12 +2446,19 @@ export class ProceduralTerrain implements Terrain {
   }
 
   baseLook(): number { return this.data.settings.look }
+  /** The key (seed, settings and everything the player shaped, laid and painted) of the ground now standing, or being built. */
+  private builtKey = ''
   /** The staged rebuild a reshape started, so its listeners can be told it was one. */
   private reshapeToken = -1
   private byReshape = false
   /** The ground a reshape replaced, while its listeners run. */
   private before: HeightSampler | null = null
+  /**
+   * Regenerate to what the player shaped, laid and painted. Does nothing when the ground already
+   * has it, so a caller may ask whenever any of it might have changed (a stroke, a room's build arriving).
+   */
   reshape(): void {
+    if (ProceduralTerrain.key(this.seed, currentTerrainSettings()) === this.builtKey) return
     // Named before it starts: a rebuild whose heights are ready may reach its listeners at once.
     this.reshapeToken = this.serial + 1
     void this.regenerateStaged()
@@ -2463,6 +2473,9 @@ export class ProceduralTerrain implements Terrain {
   }
   /** Bases the player built in this world, drawn and collided by the world's base system (#542). */
   setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void { this.spaceBases.setPlayerBases(placements, arrive) }
+  builtSolidAt(x: number, y: number, z: number, rest: number): boolean {
+    return builtSolidAt(this.spaceBases.playerColliders(), x, y, z, rest)
+  }
   /** The piece a player is about to place: see SpaceBaseSystem.setPreview. */
   setBasePreview(placement: SpaceBasePlacement | null): void { this.spaceBases.setPreview(placement) }
   moveBasePreview(x: number, y: number, z: number, yaw: number): void { this.spaceBases.movePreview(x, y, z, yaw) }

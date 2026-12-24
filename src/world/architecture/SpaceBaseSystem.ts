@@ -314,6 +314,13 @@ export class SpaceBaseSystem implements System {
    * play the build-in sweep, over that piece alone. A save loading, an undo, a world rebuild or
    * any other call passes nothing and the bases are simply there.
    */
+  /** The colliders of everything players built here, for asking what is solid (build/builtSolid.ts). */
+  playerColliders(): RAPIER.Collider[] {
+    const out: RAPIER.Collider[] = []
+    for (const e of this.entries) if (e.player && e.collider) out.push(e.collider)
+    return out
+  }
+
   setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void {
     this.playerBases = placements
     const keep = new Set(placements)

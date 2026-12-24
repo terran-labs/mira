@@ -11,7 +11,7 @@
  */
 import { hasMarsOceans, KIND_VOLCANIC, currentTerrainSettings } from '../world/terrain/settings'
 import { freeSource } from '../world/terrain/heldGround'
-import { HELD_WALL, MAX_RIVERS, MAX_ROAD_POINTS, MAX_ROADS, NO_PATHS, pathTuning, walkCourse, type PlayerPaths } from '../world/terrain/playerPaths'
+import { HELD_WALL, MAX_RIVERS, MAX_ROAD_POINTS, MAX_ROADS, NO_PATHS, parsePaths, pathTuning, walkCourse, type PlayerPaths } from '../world/terrain/playerPaths'
 import type { DeckSpec } from '../world/architecture/grammar'
 import { pathsFor, savePaths } from './pathStore'
 
@@ -56,10 +56,23 @@ export class PathEditor {
   /** The first point of a road not yet laid: a road needs two. */
   private pending: number[] | null = null
   private key = ''
+  /** False while the paths in hand are a room's and not the player's own save: changes are then not stored here. */
+  store = true
+  /** Told of every change made through `set`, so build mode can send it to the room. */
+  onChange: ((paths: PlayerPaths) => void) | null = null
 
   load(key: string): void {
     this.key = key
+    this.store = true
     this.paths = pathsFor(key)
+    this.close()
+  }
+
+  /** Take up paths that are not this player's save (a room's build): shown and edited, never stored. */
+  show(key: string, paths: PlayerPaths, store: boolean): void {
+    this.key = key
+    this.store = store
+    this.paths = paths
     this.close()
   }
 
@@ -72,9 +85,9 @@ export class PathEditor {
   /** Replace the paths (undo, redo, clear). Returns true when they changed. */
   set(paths: PlayerPaths): boolean {
     if (paths === this.paths) return false
-    this.paths = paths
-    savePaths(this.key, paths)
-    this.paths = pathsFor(this.key)
+    if (this.store) { savePaths(this.key, paths); this.paths = pathsFor(this.key) }
+    else this.paths = parsePaths(paths)
+    this.onChange?.(this.paths)
     if (this.open >= this.paths.r.length) this.close()
     return true
   }

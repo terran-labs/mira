@@ -7,7 +7,7 @@
  * piece does not appear while a vehicle stands where its solid parts go.
  */
 import { wrapDelta } from '../../shared/wrap'
-import { SKIRT_LIP, SKIRT_SPREAD, pieceFootprint, pieceKind, pieceRadius, skirtDepth, type BuildPiece } from './playerBase'
+import { SKIRT_LIP, SKIRT_SPREAD, pieceFootprint, pieceKind, pieceRadius, pieceTops, skirtDepth, type BuildPiece } from './playerBase'
 
 export interface Driver { readonly x: number; readonly y: number; readonly z: number }
 
@@ -79,4 +79,42 @@ export function returningBlocked(
 ): BuildPiece | null {
   if (!drivers.length) return null
   return then.find(p => !now.includes(p) && blockedByVehicle(p, drivers, size, groundAt)) ?? null
+}
+
+/**
+ * Where a vehicle arriving in a world goes when its saved pose is in the solid parts of something
+ * built there since, or null when it stays where it is. Used at the moment of joining a room only
+ * (BuildMode.arriveClear).
+ *
+ * `solidAt` is the judge, and it asks the built colliders (builtSolid.ts): a vehicle inside a
+ * hangar or a dome, under a terrace or on a deck is in a place, and is not moved. One in a wall, a
+ * column or a tower's shaft, or under the floor of a foundation, is. Without a judge nothing is
+ * known to be solid and nothing is moved.
+ *
+ * `at` is the vehicle's body centre, `rest` its height above what the wheels stand on. The answer
+ * is a floor: the deck straight above when there is one to come up onto, else the nearest clear
+ * ground, looking outward in widening rings.
+ */
+export function clearArrival(
+  at: Driver, rest: number, pieces: readonly BuildPiece[], size: number,
+  groundAt: (x: number, z: number) => number, solidAt?: (x: number, y: number, z: number) => boolean,
+): { x: number; y: number; z: number } | null {
+  if (!solidAt || !solidAt(at.x, at.y, at.z)) return null
+  const clear = (x: number, floor: number, z: number) => Number.isFinite(floor) && !solidAt(x, floor + rest, z)
+  // Under a deck: the lowest clear one above it is the floor it comes up onto.
+  const above = pieces.flatMap(p => pieceTops(p)).filter(t => {
+    const away = Math.hypot(wrapDelta(t.x, at.x, size), wrapDelta(t.z, at.z, size))
+    return away <= t.r - 2 && away >= t.inner + 2 && t.y > at.y - rest
+  }).sort((a, b) => a.y - b.y)
+  for (const t of above) if (clear(at.x, t.y, at.z)) return { x: at.x, y: t.y, z: at.z }
+  for (let ring = 1; ring <= 30; ring++) {
+    const reach = ring * 6
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2
+      const x = at.x + Math.cos(a) * reach, z = at.z + Math.sin(a) * reach
+      const y = groundAt(x, z)
+      if (clear(x, y, z)) return { x, y, z }
+    }
+  }
+  return null
 }

@@ -99,5 +99,8 @@ describe('painted trees keep off the vehicle', () => {
     expect(k.length).toBe(1)
     expect(Math.hypot(k[0].x - 101, k[0].z + 49)).toBeLessThanOrEqual(2)
     expect(k[0].r).toBe(VEHICLE_REACH)
+    // In company every screen must grow the same trees, and each has a different vehicle.
+    expect(keepOutFor('nowhere:1:1', 1)).toEqual([])
+    expect(keepOutFor('nowhere:1:1', 1, { live: true, mayEdit: false, heldWorld: 'nowhere:1:1', pieces: () => [] })).toEqual([])
   })
 })

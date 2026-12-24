@@ -7,7 +7,7 @@
  * `mira.paths.v1:<world>`; parsePaths drops anything malformed on the way in.
  */
 import { NO_PATHS, parsePaths, type PlayerPaths } from '../world/terrain/playerPaths'
-import { buildAllowed } from './landStore'
+import { inPlay, type RoomSide } from './landStore'
 
 const STORE = 'mira.paths.v1:'
 const cache = new Map<string, PlayerPaths>()
@@ -31,7 +31,7 @@ export function savePaths(key: string, paths: PlayerPaths): void {
   } catch { /* A full or forbidden store loses the save, never the session. */ }
 }
 
-/** The paths the terrain should generate with: the player's when alone, none in company. */
-export function pathsInPlay(key: string, othersInRoom: number): PlayerPaths {
-  return buildAllowed(othersInRoom) ? pathsFor(key) : NO_PATHS
+/** The paths the terrain should generate with (landStore.ts inPlay): the room's where it carries builds. */
+export function pathsInPlay(key: string, othersInRoom: number, room?: RoomSide & { paths(key: string): PlayerPaths | null }): PlayerPaths {
+  return inPlay(key, othersInRoom, room, room?.paths(key), () => pathsFor(key), NO_PATHS)
 }

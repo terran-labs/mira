@@ -115,15 +115,3 @@ describe('a poured pond', () => {
     for (const pool of poured.lava.pools) expect(Number.isFinite(pool.surface)).toBe(true)
   })
 })
-
-describe('building is for solo worlds until rooms carry it', () => {
-  it('gives the terrain no stamps and allows no building while anyone else is in the room', async () => {
-    const { buildAllowed, landInPlay, saveLand } = await import('../../src/build/landStore')
-    saveLand('test:1:1', [{ t: SCULPT.raise, x: 0, z: 0, r: 30, a: 5 }])
-    expect(landInPlay('test:1:1', 0).length).toBe(1)
-    expect(landInPlay('test:1:1', 1)).toEqual([])
-    expect(landInPlay('test:1:1', 3)).toEqual([])
-    expect(buildAllowed(0)).toBe(true)
-    expect(buildAllowed(1)).toBe(false)
-  })
-})
