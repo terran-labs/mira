@@ -20,7 +20,7 @@ import { Sculpt, type Coat } from '../worldFauna/sculpt'
 
 type Loft = Sculpt['loft']
 /** A coat with the budget its animal is built at (`fauna.yetiDetail`), and whether it wears long hair. */
-export type ResidentCoat = Coat & { detail?: number; longHair?: boolean }
+export type ResidentCoat = Coat & { detail?: number; longHair?: boolean; lockWidth?: number }
 
 /** A lock's length against the coat length its part was modelled with. */
 const SHAG_LENGTH = 2.8
@@ -34,12 +34,14 @@ const BUDGETS = [
 export class Lean extends Sculpt {
   private readonly detail: number
   private readonly longHair: boolean
+  private readonly lockWidth: number
 
   constructor(ctx: ResidentCoat, parent: THREE.Group, name: string, glossy = false) {
     super(ctx, parent, name, glossy)
     // Glossy parts are built as modelled at every budget (and carry no hair).
     this.detail = glossy ? 2 : Math.min(2, Math.max(0, Math.round(ctx.detail ?? 0)))
     this.longHair = Boolean(ctx.longHair)
+    this.lockWidth = ctx.lockWidth ?? 1
   }
 
   override loft(points: Parameters<Loft>[0], paint: Parameters<Loft>[1], options: Parameters<Loft>[2] = {}) {
@@ -47,7 +49,7 @@ export class Lean extends Sculpt {
     const budget = BUDGETS[this.detail]
     // A long coat is locks of hair. The short needle tufts the shapes were modelled with are left
     // out under it: they showed as bright splinters between the locks. A short coat (the bears) keeps them.
-    const hair = coat && this.longHair ? { coat: 0, shag: coat * SHAG_LENGTH, shagDensity: budget.locks } : {}
+    const hair = coat && this.longHair ? { coat: 0, shag: coat * SHAG_LENGTH, shagDensity: budget.locks, shagWidth: this.lockWidth } : {}
     super.loft(points, paint, { ...options, ...hair, rings: Math.max(6, Math.round(rings * budget.rings)), steps: Math.max(1, steps - budget.fewerSteps) })
   }
 }

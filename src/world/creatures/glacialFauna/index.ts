@@ -19,7 +19,7 @@ import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { params, worldSeed } from '../../../../shared/params'
-import { bearLook, faunaRange, faunaShield, faunaShieldBounce, residentLinger, residentMid, residentNear, residentsOn, yetiDetail, yetiLook } from '../../../../shared/faunaParams'
+import { bearLook, faunaRange, faunaShield, faunaShieldBounce, residentLinger, residentMid, residentNear, residentsOn, yetiDetail, yetiLockWidth, yetiLook } from '../../../../shared/faunaParams'
 import { nearestImage } from '../../../../shared/wrap'
 import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
@@ -160,7 +160,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   }
   const yetiVariant = yetiLook.value, bearVariant = bearLook.value
   // The Yeti wears long hair at the budget the setting names. The bears keep their short coat, built lean.
-  const shaggy = { ...coat, detail: yetiDetail.value, longHair: true }
+  const shaggy = { ...coat, detail: yetiDetail.value, longHair: true, lockWidth: yetiLockWidth.value }
   for (const one of residents.yeti) {
     const info = YETI_FAMILY[one.index], made = body(info.name, one.member, 0, .62, .5)
     made.one = one

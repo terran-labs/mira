@@ -30,6 +30,8 @@ interface LoftOptions {
    */
   shag?: number
   shagDensity?: number
+  /** A lock's width against the modelled one. Narrow locks read as hair, broad ones as scales. */
+  shagWidth?: number
 }
 
 export function scenery<T extends THREE.Material>(material: T, mobile: boolean): T {
@@ -194,7 +196,7 @@ export class Sculpt {
     this.b = this.builds[0]
   }
 
-  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1, shag = 0, shagDensity = 300 }: LoftOptions) {
+  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1, shag = 0, shagDensity = 300, shagWidth = 1 }: LoftOptions) {
     const mid = level === 1, far = level === 2
     this.b = this.builds[level]
     // From a distance whiskers, lashes and toes are below a pixel: leave them out.
@@ -286,7 +288,7 @@ export class Sculpt {
     }
     // The middle distance keeps a quarter of the locks, so a shaggy outline does not turn smooth
     // at the step from the near level. The far level is too small on screen to show any.
-    if (shag && level < 2) this.shag(centers, rows, shadeAt, shag, shagDensity * (level ? .25 : this.mobile ? .35 : 1), axis, direction, grain)
+    if (shag && level < 2) this.shag(centers, rows, shadeAt, shag, shagDensity * (level ? .25 : this.mobile ? .35 : 1), axis, direction, grain, shagWidth)
     const last = this.b.positions.length / 3 - count - 1
     for (let i = 1; i < count - 1; i++) {
       this.b.indices.push(first, first+i+1, first+i, last, last+i, last+i+1)
@@ -311,7 +313,7 @@ export class Sculpt {
 
   // Locks are laid after the skin so its rings stay contiguous. Each falls the way hair does:
   // down, where the surface lets it, and along the part where the surface faces the sky or the ground.
-  private shag(centers: THREE.Vector3[], rows: number[][], shadeAt: Paint, length: number, density: number, axis: LoftOptions['axis'], direction: number, grain: number) {
+  private shag(centers: THREE.Vector3[], rows: number[][], shadeAt: Paint, length: number, density: number, axis: LoftOptions['axis'], direction: number, grain: number, width: number) {
     const n = new V(), flow = new V(), across = new V(), root = new V(), p = new V(), shade = new THREE.Color()
     if (axis) sSide.set(axis[0], axis[1], axis[2]); else sSide.set(0, 0, 1)
     for (let i = 1; i < rows.length - 1; i++) {
@@ -343,10 +345,10 @@ export class Sculpt {
         if (flow.lengthSq() < 1e-6) continue
         flow.normalize()
         across.crossVectors(n, flow).normalize()
-        const l = reach * (.55 + this.random() * .8), w = l * (.17 + .1 * this.random()) * broad, curl = (this.random() - .5) * .5 * l
+        const l = reach * (.55 + this.random() * .8), w = l * (.17 + .1 * this.random()) * broad * width, curl = (this.random() - .5) * .5 * l
         root.copy(center).addScaledVector(sUp, top * rh).addScaledVector(sSide, flank * rw).addScaledVector(sTangent, (this.random() - .5) * 2 * span)
         shade.copy(shadeAt(root, top, flank, along))
-        const tone = .92 + this.random() * .18
+        const tone = .95 + this.random() * .12
         // The coat's hair streaks run along the lock at the scale they have on the skin.
         const u0 = this.random(), v0 = this.random()
         const idx = this.b.positions.length / 3
@@ -356,7 +358,7 @@ export class Sculpt {
           sShade.copy(shade).multiplyScalar(light * tone)
           this.vertex(p, sShade, u0 + f * l * grain * 3, v0 + side * half * grain * 4)
         }
-        station(-.06, -.1, w, .7, -1); station(-.06, -.1, w, .7, 1)
+        station(-.06, -.1, w, .78, -1); station(-.06, -.1, w, .78, 1)
         station(.5, .2, w * .8, .96, -1); station(.5, .2, w * .8, .96, 1)
         station(1.05, .06, 0, 1.1, 0)
         this.b.indices.push(idx, idx + 2, idx + 1, idx + 1, idx + 2, idx + 3, idx + 2, idx + 4, idx + 3)

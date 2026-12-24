@@ -92,7 +92,12 @@ const install = () => {
     window.__due = [
       { f: stop - 300, fn: () => { window.frameCast(subject, shot, member, track) } },
       { f: stop - 90, fn: () => { window.__framing = window.frameCast(subject, shot, member, track) } },
-      { f: stop, fn: () => { window.__hold = true; window.__held = true } },
+      { f: stop, fn: () => {
+        // The frame before this one is whole: what the renderer submitted for it, every pass together.
+        const r = game.renderer.info.render
+        window.__render = { triangles: r.triangles, drawCalls: r.drawCalls ?? r.calls }
+        window.__hold = true; window.__held = true
+      } },
     ]
     return { stop }
   }
@@ -133,13 +138,17 @@ const install = () => {
     const tall = (subject === 'yeti' ? 2.1 : 1.3) * (shot === 'portrait' ? scale : 1)
     // A tall narrow screen sees less to either side: stand further back for it.
     const narrow = innerWidth < innerHeight ? 1.5 : 1
-    const dist = shot === 'portrait' ? (3.4 * Math.max(.5, scale) + (subject === 'yeti' ? 0 : 1.2)) * narrow
+    const dist = shot === 'portrait' ? (4.6 * Math.max(.5, scale) + (subject === 'yeti' ? 0 : 1.2)) * narrow
       : shot === 'close' ? Math.max(5.5, spread * 1.5 + 3.5) : shot === 'drive' ? Math.max(24, spread * 2 + 16) : Math.max(40, spread * 3 + 24)
     const up = shot === 'portrait' ? tall * .8 : shot === 'close' ? 1.5 : 1.8
     // Which way they face, taken together: the camera would rather see faces than backs.
     let fx = 0, fz = 0
     for (const one of cast) { fx += one.pose.hx; fz += one.pose.hz }
     const facing = Math.hypot(fx, fz) / cast.length
+    // Where the sun stands, flat on the ground: a camera with the sun behind its shoulder sees a lit animal.
+    let sun = null
+    game.scene.traverse(o => { if (!sun && o.isDirectionalLight && o.intensity > 0) sun = o })
+    const sx = sun ? sun.position.x - sun.target.position.x : 0, sz = sun ? sun.position.z - sun.target.position.z : 0, sl = Math.hypot(sx, sz) || 1
     let best = null
     for (let k = 0; k < 16; k++) {
       const a = k * Math.PI / 8, ex = cx + Math.cos(a) * dist, ez = cz + Math.sin(a) * dist
@@ -160,10 +169,10 @@ const install = () => {
       const beyond = h(cx - Math.cos(a) * 70, cz - Math.sin(a) * 70) - h(cx, cz)
       const backdrop = Math.min(1, Math.max(0, beyond / 8))
       // A camera that has to stand on a rise looks down on its subject: prefer level ground.
-      const score = (clear > .3 ? 1 : -4) + Math.min(clear, 1.2) * .4 + (1 - Math.abs(front - .8)) * 1.2 + backdrop * .9 - Math.max(0, ey - (h(cx, cz) + up)) * .8
+      const score = (clear > .3 ? 1 : -4) + Math.min(clear, 1.2) * .4 + (1 - Math.abs(front - .8)) * 1.2 + backdrop * .9 - Math.max(0, ey - (h(cx, cz) + up)) * .8 + Math.max(-.5, (Math.cos(a) * sx + Math.sin(a) * sz) / sl) * .7
       if (!best || score > best.score) best = { score, clear, front, eye: [ex, ey, ez], bearing: a }
     }
-    const at = [cx, h(cx, cz) + tall * (shot === 'portrait' ? .72 : .55), cz]
+    const at = [cx, h(cx, cz) + tall * (shot === 'portrait' ? .62 : .55), cz]
     const eye = new V(...best.eye), look = new V(...at), fov = shot === 'drive' || shot === 'wide' ? 38 : shot === 'portrait' ? 36 : 50
     if (shot === 'portrait' || track) {
       // Keep the camera's place beside its subjects as they walk: it travels with the middle of them.
@@ -281,7 +290,7 @@ try {
     framing.clock = await page.evaluate(() => window.clockNow())
     // What the renderer submitted for the last frame, every pass together (shadows and reflections
     // draw the animals again): the difference between two budgets is what the budget costs in view.
-    framing.render = await page.evaluate(() => { const r = window.mira.game.renderer.info.render; return { triangles: r.triangles, drawCalls: r.drawCalls ?? r.calls } })
+    framing.render = await page.evaluate(() => { const r = window.mira.game.renderer.info.render; return window.__render ?? { triangles: r.triangles, drawCalls: r.drawCalls ?? r.calls } })
     const held = take.freeze != null
     if (!held) await ticks(page, 30)
     await page.evaluate(subject => window.castNow(subject), take.subject)
