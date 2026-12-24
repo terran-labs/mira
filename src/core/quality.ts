@@ -1381,6 +1381,8 @@ export class QualityGovernor {
     return null
   }
   private climbTarget(): { level: QualityLevel; rung: number; timing: { shedMs: number; climbMs: number }; postHeldOff: boolean; heldTerrainRadius: number | null; keySuffix?: string } | null {
+    // The experiment (#878): nothing is won back past the step shed on first warming while the device stays warm.
+    if (thermalEarly.value && this.earlyFloor?.level === this.level && this.rung <= this.earlyFloor.rung) return null
     const baseRung = this.startRung()
     const base = this.ladder[baseRung]
     const cur = this.settings
@@ -1457,7 +1459,6 @@ export class QualityGovernor {
     }
 
     if (this.rung > 0) {
-      if (thermalEarly.value && this.earlyFloor?.level === this.level && this.rung <= this.earlyFloor.rung) return null
       const next = this.ladder[this.rung - 1]
       if (this.thermallyWarm) {
         if ((next.terrainRadius ?? 0) > (cur.terrainRadius ?? 0)) return null
