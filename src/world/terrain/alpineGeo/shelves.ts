@@ -369,6 +369,26 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
     return { cells: Int32Array.from(cells), before: Float32Array.from(before), after: Float32Array.from(after), cleared: Int32Array.from(newlyClear) }
   }
 
+  const selfClash = (path: Float32Array) => {
+    const count = path.length / 4
+    for (let a = 0; a < count; a++) {
+      const ax = path[4 * a], az = path[4 * a + 1], af = path[4 * a + 2], ah = path[4 * a + 3]
+      for (let b = a + 1; b < count; b++) {
+        const bh = path[4 * b + 3]
+        // Neighbours along the line share floor by design.
+        if ((b - a) * T.step <= ah + bh + 2 * cell) continue
+        const d = Math.hypot(wrap(path[4 * b] - ax, size), wrap(path[4 * b + 1] - az, size))
+        if (d > ah + bh + wallReach) continue
+        const bf = path[4 * b + 2]
+        if (d < ah + bh + cell) return true
+        // The nearest floor cell of one, seen from the other's centre, under the other's cut wall.
+        const gap = d - ah - bh
+        if (bf + gap * T.wall < af - 0.25 || af + gap * T.wall < bf - 0.25) return true
+      }
+    }
+    return false
+  }
+
   // 2. Trace and carve each seed in turn, best first, on the ground the earlier ones left.
   const carved: ReturnType<typeof carvePath>[] = []
   for (const s of seeds) {
@@ -426,6 +446,10 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
       path[4 * k + 3] = w / 2
       if (k < approachStart) { cx += path[4 * k]; cz += path[4 * k + 1] }
     }
+    // The line must not cut itself: an approach can swing back below its own shelf, or a long one
+    // below its own earlier stretch. Points far apart along the line must not share floor, nor may
+    // either's cut wall dip below the other's floor.
+    if (selfClash(path)) { tally('drop.selfClash'); continue }
     carved.push(carvePath(path))
     for (let k = 0; k < count; k++) taken.push(path[4 * k], path[4 * k + 1], path[4 * k + 3])
     shelves.push({ x: cx / approachStart, z: cz / approachStart, y: floor, length, width, approachWidth: T.approachWidth, path, approachStart })
