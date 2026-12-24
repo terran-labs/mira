@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { LOBBY_MARK_PLANE_APPROACH, lobbyMarkPlaneHeight, planeDissolveAtHeight, poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
-import { detailsPanShare, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
+import { detailsPanShare, lobbyCardLift, lobbyDetailsBalancePan, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
 import { LOBBY_ORBIT_PERIOD } from '../../src/ui/galaxy/motionStudy'
 import { arrivalPose, balanceLobbyMoonLanes, bodyOf, Galaxy, LOBBY_FOLLOW_RATE, lobbyBannerFit, lobbyDrawnPositions, lobbyOrbitTransform, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, chooseFollowHeading, fitDistance, followHeadingSearch, GALAXY_MAX, LOBBY_FOLLOW_MAX_PITCH, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
@@ -75,16 +75,28 @@ describe('galaxy layout', () => {
     expect(lobbyDetailsWordmarkY(175, 0, top, markHeight)).toBe(175)
   })
 
-  it('slides the desktop solar system up at least 20% of viewport height when a planet banner opens (#779)', () => {
-    const height = 900, panelTop = 445, top = 0, markHeight = 105
-    const sceneTop = 390, sceneBottom = 635
-    const pan = lobbyDetailsPan(height, panelTop, sceneTop, sceneBottom, top, markHeight, false)
-    expect(pan).toBeGreaterThanOrEqual(height * 0.2)
-    expect(sceneBottom - pan).toBeLessThan(panelTop)
-    expect(sceneTop - pan).toBeGreaterThan(top + markHeight)
-    // A portrait fit that already lifted the Sun by 26% does not double-stack the minimum lift.
-    const portraitAlready = lobbyDetailsPan(844, 388, 170, 360, 12, 54, false, 220)
-    expect(portraitAlready).toBeLessThan(80)
+  // The owner, 24 December 2026 (#1030): at 1782 by 1036 a fixed lift of 22% of the screen stood the
+  // Sun under the wordmark with a wide empty band above the card. The Sun balances between the two.
+  it('stands the Sun midway between the wordmark and the open card at any window size (#1030)', () => {
+    for (const [height, markHeight, cardHeight] of [[1036, 100, 363], [900, 90, 363], [720, 70, 330], [1440, 140, 363]] as const) {
+      const top = 0, sunY = height / 2, cardTop = height - 14 - cardHeight
+      const column = { usableTop: top, markHeight, markCenter: (top + sunY - height * 0.06) / 2, sunY, sceneBottom: sunY + height * 0.13, cardTop }
+      const pan = lobbyDetailsBalancePan(column, 0.5)
+      const markBottom = lobbyDetailsWordmarkY(column.markCenter, pan, top, markHeight) + markHeight / 2
+      const drawnTop = cardTop - lobbyCardLift(cardTop, column.sceneBottom - pan)
+      const sun = sunY - pan
+      if (pan > 0) expect(sun - markBottom).toBeCloseTo(drawnTop - sun, 0)
+      else expect(sun - markBottom).toBeLessThanOrEqual(drawnTop - sun)
+      // The scene keeps clear of both, and the wordmark stays on screen.
+      expect(markBottom - markHeight).toBeGreaterThanOrEqual(top)
+      expect(column.sceneBottom - pan).toBeLessThanOrEqual(drawnTop)
+      // A higher share stands the Sun lower, and never lifts it more.
+      expect(lobbyDetailsBalancePan(column, 0.6)).toBeLessThanOrEqual(pan)
+    }
+    // The balance is a goal inside the clearances: the scene still clears the card's resting top and
+    // never rises past the room under the wordmark.
+    expect(lobbyDetailsPan(900, 445, 390, 635, 0, 105, false, 40)).toBe(635 + 24 - 445)
+    expect(lobbyDetailsPan(900, 445, 390, 635, 0, 105, false, 900)).toBe(390 - 105 - 12)
   })
 
   it('gives a side rail room without treating it as a full-width bottom blocker', () => {
