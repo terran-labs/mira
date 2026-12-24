@@ -26,9 +26,9 @@ export type ResidentCoat = Coat & { detail?: number; longHair?: boolean }
 const SHAG_LENGTH = 2.8
 /** Each budget: rings round a loft against the modelled count, steps taken off along it, locks to a square metre of skin. */
 const BUDGETS = [
-  { rings: .7, fewerSteps: 1, locks: 95 },
-  { rings: .85, fewerSteps: 0, locks: 225 },
-  { rings: 1, fewerSteps: 0, locks: 355 },
+  { rings: .7, fewerSteps: 1, locks: 82 },
+  { rings: .85, fewerSteps: 0, locks: 182 },
+  { rings: 1, fewerSteps: 0, locks: 320 },
 ]
 
 export class Lean extends Sculpt {

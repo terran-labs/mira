@@ -284,7 +284,9 @@ export class Sculpt {
         }
       }
     }
-    if (shag && !level) this.shag(centers, rows, shadeAt, shag, shagDensity * (this.mobile ? .35 : 1), axis, direction, grain)
+    // The middle distance keeps a quarter of the locks, so a shaggy outline does not turn smooth
+    // at the step from the near level. The far level is too small on screen to show any.
+    if (shag && level < 2) this.shag(centers, rows, shadeAt, shag, shagDensity * (level ? .25 : this.mobile ? .35 : 1), axis, direction, grain)
     const last = this.b.positions.length / 3 - count - 1
     for (let i = 1; i < count - 1; i++) {
       this.b.indices.push(first, first+i+1, first+i, last, last+i, last+i+1)
@@ -354,7 +356,7 @@ export class Sculpt {
         this.b.indices.push(idx, idx + 2, idx + 1, idx + 1, idx + 2, idx + 3, idx + 2, idx + 4, idx + 3)
         const normal = n.clone()
         this.b.fringe.push([idx, normal], [idx + 2, normal])
-        Sculpt.locks++
+        if (this.b === this.builds[0]) Sculpt.locks++
       }
     }
   }
