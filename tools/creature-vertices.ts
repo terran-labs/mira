@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../src/core/Game'
 import { faunaRange } from '../shared/faunaParams'
-import { createCast } from '../src/world/creatures/cast'
+import { CAST, createCast } from '../src/world/creatures/cast'
 import { applyPlanet } from '../src/world/planets'
 import { setDayClock } from '../src/world/sky/dayCycle'
 import { generateTerrain } from '../src/world/terrain/generate'
@@ -44,10 +44,12 @@ function write(folder: string, worlds: readonly string[]): void {
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
     const water = (x: number, z: number) => sampler.heightAt(x, z) < 0 ? 0 : NaN
     const cast = createCast({
-      data, sampler, game: { scene, camera, isPaused: false } as unknown as Game, liquidHeightAt: () => 0,
+      data, sampler, game: { scene, camera, isPaused: false, add() {}, remove() {} } as unknown as Game, liquidHeightAt: () => 0,
       grove: { waterAt: water, grottos: [] },
     })
-    if (!cast) throw Error(`no animals on ${world}`)
+    // The game goes on without a family that fails to mount. Here a missing animal would pass for one that did not move.
+    const wanted = CAST.filter(family => family.matches(data)).map(family => family.id)
+    if (!cast || wanted.some(id => !cast.ids.includes(id))) throw Error(`${world} should have ${wanted.join(', ')}, and has ${cast?.ids.join(', ') ?? 'nobody'}`)
     const meshes = (scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]).filter(m => m.name !== 'Wildlife warm-up')
     const rootOf = (mesh: THREE.SkinnedMesh) => {
       let root: THREE.Object3D = mesh.skeleton.bones[0]
