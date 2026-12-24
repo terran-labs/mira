@@ -32,6 +32,8 @@ export interface AccessoryVehicle {
   readonly crabLevel?: number
   /** Cyber Tracks crab walk (Q or E held on the ground): capability and active state. */
   readonly hasCrabToggle?: boolean
+  /** True while a rider is waving (Vehicle.waving). */
+  readonly waving?: boolean
   readonly crabWalk?: boolean
 }
 
@@ -218,11 +220,30 @@ const REY_BOARD: Accessory = {
   toggle: flipSpecial,
 }
 
+/**
+ * Rey's wave (N): an action, not a switch. It raises a hand for a moment and every player in
+ * the room sees it (#889). It is only a pose: it never moves or slows the rider.
+ */
+const REY_WAVE: Accessory = {
+  id: 'wave', name: 'Wave', cap: 'N', code: 'KeyN',
+  title: 'Wave: raise a hand to say hello. Everyone nearby sees it. N waves.',
+  reasons: { 'In Zorb': 'There is no room to wave inside the Zorb.' },
+  read(vehicle, input, out) {
+    out.on = Boolean(vehicle.waving)
+    out.value = out.on ? 'Waving' : 'Ready'
+    out.level = -1
+    out.moving = -1
+    out.unavailable = input.zorb ? 'In Zorb' : ''
+    return out
+  },
+  toggle(input) { input.requestWave() },
+}
+
 const DEFAULT_ACCESSORIES: readonly Accessory[] = [ZORB, FLIP]
 const BUGGY_ACCESSORIES: readonly Accessory[] = [WINGS, ZORB, FLIP]
 const CYBER_ACCESSORIES: readonly Accessory[] = [COLD_GAS, CYBER_CRAB, ZORB, FLIP]
 const OMEGA_ACCESSORIES: readonly Accessory[] = [OMEGA_ROOF, OMEGA_CRAB, ZORB, FLIP]
-const REY_ACCESSORIES: readonly Accessory[] = [REY_BOARD, ZORB, FLIP]
+const REY_ACCESSORIES: readonly Accessory[] = [REY_BOARD, REY_WAVE, ZORB, FLIP]
 
 /**
  * The registry: each vehicle kind's accessories, in the order the HUD lists them. Kinds not
