@@ -24,7 +24,7 @@ import { ArchipelagoFerns } from '../../src/world/terrain/ArchipelagoFerns'
 import { BiomeFloraSystem } from '../../src/world/terrain/biomeFlora/BiomeFloraSystem'
 import { CONIFER_VARIANTS, ConiferForest } from '../../src/world/terrain/conifers/coniferForest'
 import { GlacialFlora } from '../../src/world/terrain/glacialFlora/GlacialFlora'
-import { PLANT_SHADOW_LAYER, PlantShadowReach, plantShadowReach, PlantShadows, plantShadowTriangles } from '../../src/world/terrain/plantShadows'
+import { PLANT_SHADOW_LAYER, PlantShadowReach, plantShadowReach, PlantShadows } from '../../src/world/terrain/plantShadows'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { shadowSlide, slidSphereInView } from '../../src/world/terrain/shadowInView'
@@ -168,6 +168,9 @@ describe.each(Object.keys(BEDS))('shadows of %s (#1007)', name => {
         params.set(shadowQuality.def.id, 0)
         expect(casts([x, middle, z + 20], [x, middle, z], [0.3, 1, 0]), `${kind.name}: shadows off`).toBe(false)
         params.set(shadowQuality.def.id, 2)
+        params.set(plantShadowReach.def.id, 0)
+        expect(casts([x, middle, z + 20], [x, middle, z], [0.3, 1, 0]), `${kind.name}: turned off by its own setting`).toBe(false)
+        params.set(plantShadowReach.def.id, 90)
       }
       expect(tried).toBeGreaterThan(0)
     } finally {
@@ -198,27 +201,6 @@ describe('where a shadow can land (#1007)', () => {
     camera.updateMatrixWorld()
     shadows.update(camera)
     expect(shadows.stats.casters).toBe(1)
-  })
-
-  it('ends nearer in a dense grove, wherever the camera looks', () => {
-    params.set(shadowQuality.def.id, 2)
-    const budget = plantShadowTriangles.value
-    try {
-      params.set(plantShadowTriangles.def.id, 1000)
-      shadowLight.set(0.3, 1, 0).normalize()
-      const shadows = grove(Array.from({ length: 1600 }, (_, i) => [(i % 40 - 20) * 5, 0, (Math.floor(i / 40) - 20) * 5]))
-      const reaches = new Set<number>()
-      for (let turn = 0; turn < 12; turn++) {
-        look([0, 6, 0], [Math.cos(turn / 2), 6, Math.sin(turn / 2)])
-        shadows.update(camera)
-        reaches.add(shadows.reach.far.value)
-        expect(shadows.stats.triangles).toBeGreaterThan(0)
-        expect(shadows.stats.triangles).toBeLessThanOrEqual(1000)
-      }
-      expect(reaches.size).toBe(1)
-    } finally {
-      params.set(plantShadowTriangles.def.id, budget)
-    }
   })
 
   it('never misses a caster: every place along the slide that is in view keeps it', () => {

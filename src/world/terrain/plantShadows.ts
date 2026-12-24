@@ -25,14 +25,10 @@ import { shadowSlide, slidSphereInView } from './shadowInView'
 /** Drawn by the sun's shadow cameras (Environment.ts) and by no other. */
 export const PLANT_SHADOW_LAYER = 13
 
+/** Each kind keeps its own reach where that is further. At 0 plants cast nothing. */
 export const plantShadowReach = defineParam({
-  id: 'light.plantShadowReach', label: 'Plants cast shadows out to, metres', group: 'Light', scope: 'client',
+  id: 'light.plantShadowReach', label: 'Plant shadows reach at least, metres, 0 for none', group: 'Light', scope: 'client',
   default: 90, min: 0, max: 250, step: 5,
-})
-/** Where a dense grove holds more than this, its shadows end nearer. Counted all round the eye, so turning changes nothing. */
-export const plantShadowTriangles = defineParam({
-  id: 'light.plantShadowTriangles', label: 'Most plant triangles in a sun shadow map, 0 for no limit', group: 'Light', scope: 'client',
-  default: 0, min: 0, max: 400000, step: 1000,
 })
 /** The last share of the reach, over which shadows dissolve. */
 const FADE_SHARE = 0.25
@@ -49,8 +45,10 @@ export class PlantShadowReach {
   readonly far = uniform(1e9)
   readonly band = uniform(1)
   constructor(private readonly full: () => number) {}
-  /** Where these shadows end while the sun casts any, before the triangle budget. */
-  get value(): number { return Math.max(plantShadowReach.value, this.full() / (1 - FADE_SHARE)) }
+  /** Where these shadows end while the sun casts any. */
+  get value(): number {
+    return plantShadowReach.value > 0 ? Math.max(plantShadowReach.value, this.full() / (1 - FADE_SHARE)) : 0
+  }
 }
 
 /** For `maskShadowNode`: a shadow thins out toward the reach instead of ending in a line. */
@@ -59,7 +57,7 @@ export function plantShadowMask({ eye, far, band }: PlantShadowReach): Node<'boo
   return out.lessThanEqual(ditherThreshold())
 }
 
-interface Kind { name: string; geometry: THREE.BufferGeometry; material: THREE.Material; centerY: number; radius: number; count: number; triangles: number; mesh?: THREE.InstancedMesh; picked: number[]; near: number[] }
+interface Kind { name: string; geometry: THREE.BufferGeometry; material: THREE.Material; centerY: number; radius: number; count: number; mesh?: THREE.InstancedMesh; picked: number[] }
 
 export class PlantShadows {
   private readonly kinds: Kind[] = []
@@ -73,13 +71,7 @@ export class PlantShadows {
   private readonly projection = new THREE.Matrix4()
   private readonly lastProjection = new THREE.Matrix4()
   private readonly lastLight = new THREE.Vector3()
-  /** The reach at the last selection; below zero asks for a fresh one with no glide. */
   private lastReach = -1
-  private lastWanted = -1
-  private lastBudget = -1
-  private settled = false
-  /** Triangles of the plants whose near side stands in each metre from the eye. */
-  private readonly rings = new Float64Array(400)
   private readonly sphere = new THREE.Sphere()
   private readonly slide = new THREE.Vector3()
   private readonly matrix = new THREE.Matrix4()
@@ -93,8 +85,7 @@ export class PlantShadows {
     geometry.boundingBox ?? geometry.computeBoundingBox()
     const { min, max } = geometry.boundingBox!
     const radius = Math.hypot(Math.max(-min.x, max.x), Math.max(-min.z, max.z), (max.y - min.y) / 2)
-    const triangles = (geometry.index?.count ?? geometry.getAttribute('position').count) / 3
-    return this.kinds.push({ name, geometry, material, centerY: (min.y + max.y) / 2, radius, count: 0, triangles, picked: [], near: [] }) - 1
+    return this.kinds.push({ name, geometry, material, centerY: (min.y + max.y) / 2, radius, count: 0, picked: [] }) - 1
   }
 
   /** `tilt` is read live, so a plant pushed over takes its shadow with it. */
@@ -155,59 +146,49 @@ export class PlantShadows {
 
   /** Choose the casters for this camera and light. `on`: whether these plants cast at this level. `changed`: a plant moved. */
   update(camera: THREE.Camera, on = true, changed = false): void {
-    const wanted = on && shadowQuality.value > 0 ? this.reach.value : 0, budget = plantShadowTriangles.value, was = this.lastReach
+    const wanted = on && shadowQuality.value > 0 ? this.reach.value : 0, was = this.lastReach
+    const reach = was > 0 && wanted > 0 ? was + Math.min(GLIDE, Math.max(-GLIDE, wanted - was)) : wanted
     camera.updateMatrixWorld()
     this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-    if (!changed && was >= 0 && this.settled && wanted === this.lastWanted && budget === this.lastBudget && this.lastProjection.equals(this.projection)
+    if (!changed && reach === this.lastReach && this.lastProjection.equals(this.projection)
       && this.lastLight.distanceToSquared(shadowLight) < 1e-5) return
-    this.lastWanted = wanted
-    this.lastBudget = budget
+    this.lastReach = reach
     this.lastProjection.copy(this.projection)
     this.lastLight.copy(shadowLight)
     const { stats, worldSize: size } = this, eye = camera.position
     stats.casters = stats.triangles = stats.draws = 0
-    for (const k of this.kinds) k.picked.length = k.near.length = 0
-    let reach = wanted
-    if (wanted > 0) {
-      const search = Math.max(wanted, was)
-      this.rings.fill(0)
+    for (const k of this.kinds) k.picked.length = 0
+    if (reach > 0) {
+      this.reach.eye.value.copy(eye)
+      this.reach.far.value = reach
+      this.reach.band.value = Math.max(1, reach * FADE_SHARE)
       this.frustum.setFromProjectionMatrix(this.projection, camera.coordinateSystem, camera.reversedDepth)
-      const span = Math.ceil((search + this.widest) / CELL)
-      if (span * 2 + 1 >= this.cellsPerSide) for (const list of this.cells.values()) this.pick(list, eye, search)
+      const span = Math.ceil((reach + this.widest) / CELL)
+      if (span * 2 + 1 >= this.cellsPerSide) for (const list of this.cells.values()) this.pick(list, eye, reach)
       else {
         const cx = Math.floor((eye.x + size / 2) / CELL), cz = Math.floor((eye.z + size / 2) / CELL)
         for (let z = -span; z <= span; z++) for (let x = -span; x <= span; x++) {
           const list = this.cells.get(this.cellKey(cx + x, cz + z))
-          if (list) this.pick(list, eye, search)
+          if (list) this.pick(list, eye, reach)
         }
       }
-      if (budget > 0) for (let r = 0, sum = 0; r < Math.min(wanted, this.rings.length); r++) if ((sum += this.rings[r]) > budget) { reach = Math.max(1, r); break }
-      const goal = reach
-      if (was > 0) reach = was + Math.min(GLIDE, Math.max(-GLIDE, goal - was))
-      this.settled = reach === goal
-      this.reach.eye.value.copy(eye)
-      this.reach.far.value = reach
-      this.reach.band.value = Math.max(1, reach * FADE_SHARE)
-    } else this.settled = true
-    this.lastReach = reach
+    }
     const d = this.numbers
-    for (const { mesh, picked, near, triangles } of this.kinds) {
+    for (const { mesh, picked, geometry } of this.kinds) {
       if (!mesh) continue
-      let slot = 0
-      for (let p = 0; p < picked.length; p++) {
-        if (near[p] >= reach) continue
-        const i = picked[p], o = i * STRIDE
+      for (let slot = 0; slot < picked.length; slot++) {
+        const i = picked[slot], o = i * STRIDE
         const x = d[o] - size * Math.round((d[o] - eye.x) / size), z = d[o + 2] - size * Math.round((d[o + 2] - eye.z) / size)
-        mesh.setMatrixAt(slot++, composeTiltedMatrix(this.matrix, x, d[o + 1], z, d[o + 3], d[o + 4], d[o + 5], d[o + 4], this.tilts[i]))
+        mesh.setMatrixAt(slot, composeTiltedMatrix(this.matrix, x, d[o + 1], z, d[o + 3], d[o + 4], d[o + 5], d[o + 4], this.tilts[i]))
       }
-      mesh.count = slot
-      mesh.visible = slot > 0
+      mesh.count = picked.length
+      mesh.visible = picked.length > 0
       if (!mesh.visible) continue
       stats.draws++
-      stats.casters += slot
-      stats.triangles += slot * triangles
+      stats.casters += picked.length
+      stats.triangles += picked.length * (geometry.index?.count ?? geometry.getAttribute('position').count) / 3
       mesh.instanceMatrix.clearUpdateRanges()
-      mesh.instanceMatrix.addUpdateRange(0, slot * 16)
+      mesh.instanceMatrix.addUpdateRange(0, picked.length * 16)
       mesh.instanceMatrix.needsUpdate = true
     }
   }
@@ -221,12 +202,9 @@ export class PlantShadows {
       center.set(eye.x + dx - size * Math.round(dx / size), d[o + 1] + height, eye.z + dz - size * Math.round(dz / size))
       // A metre for wind and the round world, and as far as a plant pushed over has moved.
       this.sphere.radius = kind.radius * Math.max(d[o + 4], d[o + 5]) + 1 + (tilt ? 2 * Math.hypot(tilt.x, tilt.z) * Math.abs(height) : 0)
-      const near = center.distanceTo(eye) - this.sphere.radius
-      if (near >= reach) continue
-      this.rings[Math.min(this.rings.length - 1, Math.max(0, Math.floor(near)))] += kind.triangles
+      if (center.distanceTo(eye) - this.sphere.radius >= reach) continue
       if (!slidSphereInView(this.frustum, this.sphere, shadowSlide(shadowLight, height, reach, this.slide))) continue
       kind.picked.push(i)
-      kind.near.push(near)
     }
   }
 
