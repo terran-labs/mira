@@ -152,7 +152,7 @@ describe('cap cloud', () => {
     }
   }
 
-  it('lets nothing fall that the cover over the place would not', () => {
+  it('Rain and snow fall only from cloud the sky draws; diamond dust and ash have their own sources.', () => {
     for (const cap of [0.05, 0.3, 0.6]) {
       weatherCapCloud.value = cap
       let over = 0, most = 0, bare = 0
