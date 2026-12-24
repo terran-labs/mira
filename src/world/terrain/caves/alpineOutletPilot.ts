@@ -162,6 +162,11 @@ export function surveySpringOutlet(
       }
       if (lastOpen < length - c.chamberLong) {
         c.portal = lastOpen + 1
+        // A high joint may already open to the sky all the way to the portal.
+        // Test the full section only after the covered source has been chosen.
+        const t = centreline(c, c.portal)
+        const h = hill(c.portal, t)
+        c.springSurvey.openApproach = rockField({ ...c, realHole: true }, c.portal, t, h, h, sample).value >= -0.045
         return c
       }
       // A thin roof can still leave an open cleft. Keep looking for
