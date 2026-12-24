@@ -49,7 +49,7 @@ import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
 import { springPoolAt } from './caves/springCaves'
 import { Caverns } from './caves/Caverns'
 import { RtinTerrain } from './rtin/RtinTerrain'
-import { levelsDownTo } from './rtin/rtinMesh'
+import { type RtinBuild, levelsDownTo } from './rtin/rtinMesh'
 import { rtinFinest as rtinFinest_, rtinOn } from './rtin/rtinParams'
 import { ArchipelagoFerns } from './ArchipelagoFerns'
 import { TropicFlora } from './tropicFlora/TropicFlora'
@@ -72,6 +72,7 @@ import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacia
 import { type SliceStep, drain, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
+import { type BootGround, terrainKey } from './bootTerrain'
 import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor, terrainBlendWidth } from './material'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
@@ -371,7 +372,11 @@ export class ProceduralTerrain implements Terrain {
   private landmarksGrottosRef: readonly unknown[] | null = null
   private landmarksSunkenRef: readonly unknown[] | null = null
 
-  constructor(private readonly game: Game, private seed: number) {
+  /**
+   * `boot`: this world's ground as the terrain worker generated it while the renderer started
+   * (bootTerrain.ts, #866). Without it, or when it is for other settings, the ground is generated here.
+   */
+  constructor(private readonly game: Game, private seed: number, boot?: BootGround) {
     // Single player: waves follow simulated time. Networking may swap in the server clock.
     setWaterClock(() => game.time)
     attachTerrainPbrRenderer(game.renderer)
@@ -379,11 +384,22 @@ export class ProceduralTerrain implements Terrain {
     // planted at the covered entry, when its result can have arrived (trees.ts plantDeferredConifers).
     if (alpineLandscapeEnabled({ settings: currentTerrainSettings() })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
     resetSeamShift()
-    this.data = this.generate()
+    // Keep the boot worker for later worlds. After a boot timeout there is none yet (undefined) and
+    // one is made on the next request; it is null only after an error event (bootTerrain.ts).
+    if (boot) this.worker = boot.worker
+    const ready = boot?.result && boot.key === ProceduralTerrain.key(seed, currentTerrainSettings()) ? boot.result : null
+    if (ready) {
+      this.data = ready.data
+      // The ground only: a boot request carries no far chunks (bootTerrain.ts), so the far terrain
+      // asks for them on its first rebuild, at the level the graphics level has set by then.
+      this.adoptWorkerGround(ready)
+    } else {
+      this.data = this.generate()
+      applyRealHoleOpenings(this.data)
+    }
     // Fire replaces the old snags and crystal props, including their tree colliders.
     if (this.data.settings.look === 0) { this.data.trees = new Float32Array(0); delete this.data.treePlan }
-    applyRealHoleOpenings(this.data)
-    recordInitialTerrainGeneration(this.lastGenerateMs)
+    recordInitialTerrainGeneration(this.lastGenerateMs, ready ? 'worker' : 'main')
     this.sampler = new HeightSampler(this.data)
     this.look = createTerrainMaterial()
     this.look.setSummit(this.summitHeight())
@@ -1065,14 +1081,41 @@ export class ProceduralTerrain implements Terrain {
   private readonly prepared = new Map<string, TerrainResult & { rtinFinest: number }>()
   private readonly preparing = new Map<string, Promise<void>>()
   private worker: Worker | null | undefined
-  /** The terrain worker, made on first use; null where workers cannot run or this one broke. */
+  /** Workers ended for silence in a row since one last delivered a world: the second is not replaced. */
+  private silentWorkers = 0
+  /** The world whose last request got no answer: it is not asked of a worker a second time running. */
+  private unansweredKey: string | null = null
+  /**
+   * The terrain worker, made on first use. Undefined is "none yet", null is "never this visit":
+   * where workers cannot run, after an error event, or after two silent ones in a row.
+   */
   terrainWorker(): Worker | null {
     if (this.worker === undefined) {
       try { this.worker = typeof Worker === 'undefined' ? null : new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' }) } catch { this.worker = null }
     }
     return this.worker
   }
-  private static key(seed: number, settings: TerrainSettings): string { return `${seed | 0}:${JSON.stringify(settings)}` }
+  private static key(seed: number, settings: TerrainSettings): string { return terrainKey(seed, settings) }
+
+  /**
+   * Take a world the terrain worker generated as this terrain's ground. The one place this is done,
+   * for the first world (the constructor, #866) and every later one (rebuildSteps), so the two
+   * cannot come to disagree about a world's water, seam or openings.
+   * Returns the far chunks built with these heights when they may be used, else null: the worker
+   * opened the default real holes before it built them, so an explicit `realHoleTrial()` override,
+   * which changes the heights here, leaves them unusable.
+   */
+  private adoptWorkerGround(ready: TerrainResult): RtinBuild | null {
+    this.data = ready.data
+    configureWorldWater(ready.data.size, this.seed)
+    this.syncSurfBreaks(ready.data)
+    this.lastSeamCorrection = ready.seam
+    this.lastGenerateMs = ready.ms
+    const trialOverride = realHoleTrial()
+    if (!trialOverride && ready.realHoles) adoptRealHoleState(this.data, ready.realHoles)
+    else applyRealHoleOpenings(this.data)
+    return ready.rtin && !trialOverride ? ready.rtin : null
+  }
 
   /**
    * Start generating a world off the main thread before it is asked for: the shell calls this
@@ -1088,6 +1131,10 @@ export class ProceduralTerrain implements Terrain {
     if (this.prepared.has(key)) return Promise.resolve()
     const known = this.preparing.get(key)
     if (known) return known
+    // One wait per world: a request that got no answer at the tap is not made again when the dive
+    // reaches the rebuild, which generates on the main thread at once. Another world asks afresh.
+    if (key === this.unansweredKey) return Promise.resolve()
+    this.unansweredKey = null
     const spanStart = longFrames.start()
     try {
       const worker = this.terrainWorker()
@@ -1095,17 +1142,28 @@ export class ProceduralTerrain implements Terrain {
       longFrames.event('terrain.worker.request')
       const rtinFinest = Number(rtinFinest_.value) || 1
       const rtinLevels = rtinOn.value > 0.5 ? levelsDownTo(rtinFinest) : undefined
-      // Any failure leaves the world to be generated on the main thread (rebuildSteps); a worker
-      // that could not run or went silent is not used again.
+      // Any failure leaves the world to be generated on the main thread (rebuildSteps). What
+      // becomes of the worker is judged apart from the request (#866):
+      // - heard at work on another job: alive, kept.
+      // - an error event or failed post: it cannot run here. Never again this visit (null).
+      // - not a word for any request for the whole allowance: most likely its script is still
+      //   downloading. This instance is ended and the next world makes a fresh one (undefined).
+      //   A second silent worker in a row is not replaced, which bounds the waiting: no world
+      //   waits more than one allowance, and a visit spends at most two on silent workers.
       const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels).then(result => {
         this.preparing.delete(key)
         if ('data' in result) {
           // Two worlds at most: the one being entered and perhaps the room's own.
           if (this.prepared.size >= 2) this.prepared.delete(this.prepared.keys().next().value!)
           this.prepared.set(key, { ...result, rtinFinest })
+          this.silentWorkers = 0
         } else if ('broken' in result) {
-          console.warn('Terrain worker unavailable; generating on the main thread.', result.broken)
-          if (this.worker === worker) { worker.terminate(); this.worker = null }
+          console.warn(result.dead ? 'Terrain worker unavailable; generating on the main thread.' : 'Terrain worker busy; generating this world on the main thread.', result.broken)
+          this.unansweredKey = key
+          if (result.dead && this.worker === worker) {
+            worker.terminate()
+            this.worker = result.dead === 'silent' && ++this.silentWorkers < 2 ? undefined : null
+          }
         } else console.warn('Terrain worker failed; generating on the main thread.', result.failed)
       })
       this.preparing.set(key, job)
@@ -1230,18 +1288,9 @@ export class ProceduralTerrain implements Terrain {
       try {
         longFrames.event('terrain.worker.adopt')
         this.prepared.delete(key)
-        this.data = ready.data
-        configureWorldWater(ready.data.size, this.seed)
-        this.syncSurfBreaks(ready.data)
-        this.lastSeamCorrection = ready.seam
-        this.lastGenerateMs = ready.ms
         // The far chunks built with these heights (#762): RtinTerrain takes them on its rebuild.
-        // Worker already ran default `applyRealHoleOpenings(data)` before building `ready.rtin`;
-        // only skip worker RTIN if an explicit `realHoleTrial()` override mutates heights on main.
-        const trialOverride = realHoleTrial()
-        if (!trialOverride && ready.realHoles) adoptRealHoleState(this.data, ready.realHoles)
-        else applyRealHoleOpenings(this.data)
-        if (ready.rtin && !trialOverride) this.rtin.offer(ready.rtin, ready.rtinFinest, ready.data)
+        const rtin = this.adoptWorkerGround(ready)
+        if (rtin) this.rtin.offer(rtin, ready.rtinFinest, ready.data)
       } finally {
         longFrames.end('terrain.worker.adopt', spanStart)
       }

@@ -81,6 +81,7 @@ import type { Vehicle } from './vehicles/Vehicle'
 import { createEnvironment } from './world/Environment'
 import { PostChain } from './fx/post/PostChain'
 import { createTerrain } from './world'
+import { settleBootTerrain, startBootTerrain } from './world/terrain/bootTerrain'
 import * as planets from './world/planets'
 import { WaterEffects } from './world/water/WaterEffects'
 import { ThermalPlumes } from './world/weather/ThermalPlumes'
@@ -152,6 +153,9 @@ async function main(): Promise<void> {
   }
   const { saved, freshAlpineSelection } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
     navigator.webdriver ? () => 1 : randomSeed, publicWorld, Boolean(publicWorldClaim(room)))
+  // The world to open is known: have the terrain worker generate its ground while the renderer and
+  // physics start (#866). The terrain generates it itself if this does not deliver.
+  const bootTerrain = startBootTerrain(worldSeed.value)
   // Keep the original entry/resume URL until all startup consumers have read it.
   // Record an invite/room-link arrival before LobbyAddress cleans ?room=lobby from the bar (#252).
   if (!reloaded) recordRoomEntry(location.search)
@@ -325,7 +329,7 @@ async function main(): Promise<void> {
       ? loadGlass().catch(error => { console.warn('Glass shader unavailable, using CSS', error) })
       : null
 
-    terrain = createTerrain(game, worldSeed.value)
+    terrain = createTerrain(game, worldSeed.value, await settleBootTerrain(bootTerrain))
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
     environment = game.add(createEnvironment(game, terrain, active => shell.setVisualResuming(active), { deferFogMap: true }), 'Environment and sky')
