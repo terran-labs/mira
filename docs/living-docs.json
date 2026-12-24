@@ -9,7 +9,8 @@
         "presets",
         "axis",
         "phoneScene",
-        "terrainRings"
+        "terrainRings",
+        "buildSize"
       ],
       "watches": [
         "src/core/quality.ts",
@@ -34,7 +35,8 @@
         "tools/quality-frame-cost.mjs",
         "tools/perf-baseline.mjs",
         "ops/RELEASE-PERFORMANCE.md",
-        ".claude/skills/mira-performance/SKILL.md"
+        ".claude/skills/mira-performance/SKILL.md",
+        "tools/build-size-check.mjs"
       ]
     },
     {
