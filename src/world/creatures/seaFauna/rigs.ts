@@ -43,8 +43,10 @@ export function poseDolphin(root: THREE.Object3D, j: DolphinJoints, pose: SwimPo
   const a = effort * (1 - 0.45 * pose.upright) + 0.35 * pose.upright
   j.chest.rotation.z = a * 0.09 * Math.sin(w)
   j.tail1.rotation.z = a * 0.24 * Math.sin(w - 0.9)
-  j.tail2.rotation.z = a * 0.33 * Math.sin(w - 1.8)
-  j.fluke.rotation.z = a * 0.5 * Math.sin(w - 2.7)
+  // The stock is rigid rings: a sharp turn at one joint shows as a step right round the body.
+  // The two stock joints share the bend evenly and the flukes, which hide theirs, take the rest.
+  j.tail2.rotation.z = a * 0.25 * Math.sin(w - 1.8)
+  j.fluke.rotation.z = a * 0.6 * Math.sin(w - 2.7)
   // The head holds still against the stroke, lifts for a breath, and arches a little in the air.
   j.head.rotation.z = -a * 0.07 * Math.sin(w) + 0.12 * pose.breath + 0.1 * pose.air
   j.head.rotation.y = look.glance
