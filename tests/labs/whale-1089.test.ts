@@ -7,6 +7,7 @@ import { afterAll, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { standWhale } from '../../src/dev/theLab/whale'
 import { buildTropicWhale } from '../../src/world/creatures/seaFauna/models/tropicWhale'
+import { forgeRoute } from '../../src/dev/theLab/forgeRoute'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 
 const buggy = new THREE.Mesh(new THREE.BoxGeometry(2, 1.5, 4))
@@ -55,6 +56,19 @@ it.each(['desktop', 'phone'])('swims inside its picture, clear of the shark, at 
   }
   expect(model.caption).toContain(`${length} m`)
   expect(model.caption).toContain(`${beside.length} m`)
+})
+
+it.each(['head', 'eye', 'eye-above', 'boat'])('is looked at from in front of its eye in the view "%s"', id => {
+  expect(forgeRoute(new URLSearchParams({ forge: 'npcs', item: 'tropic-whale', view: id })).get('view')).toBe(id)
+  choice('view').set(id)
+  model.update!(3)
+  const { yaw, pitch } = model.view!, eye = model.object.getObjectByName('Eye')!
+  // Out of its cheek, and to whoever opens that view.
+  const out = new THREE.Vector3(0, 0, 1).transformDirection(eye.matrixWorld), seen = new THREE.Vector3().setFromSphericalCoords(1, Math.PI / 2 - pitch, yaw)
+  expect(out.dot(seen)).toBeGreaterThan(.6)
+  expect(model.dry).toBe(true)
+  if (id !== 'head') expect([choice('pose').value, model.view!.away! > 1.5]).toEqual([id === 'boat' ? 'night-rise' : 'looking-at-you', true])
+  choice('view').set(''); choice('pose').set('')
 })
 
 it('rises in the night until its eye is out of the water, and the boat looks into it from the air', () => {
