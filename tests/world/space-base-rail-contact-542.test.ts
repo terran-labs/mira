@@ -5,7 +5,7 @@ import { Input } from '../../src/core/Input'
 import { createVehicle } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
-import type { ArchPrimitive, DeckSpec, RampSpec, RoomSpec, SpaceBasePlan } from '../../src/world/architecture/grammar'
+import type { ArchPrimitive, DeckSpec, OverpassSpec, RampSpec, RoomSpec, SpaceBasePlan } from '../../src/world/architecture/grammar'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry, removeSpaceBaseCollider } from '../../src/world/architecture/meshBuilder'
 import { guardChains } from '../../src/world/architecture/guardChains'
 import { RouteGuards } from '../../src/world/architecture/routeJoins'
@@ -161,6 +161,35 @@ describe('Space-base guardrails (#542)', () => {
     } finally {
       world.free()
     }
+  })
+
+  it('opens a marked plaza rail for a road still coming down to it, and only there', () => {
+    // The Arrival Court and Oasis loops crossed their plaza's rim 0.7 m above its deck, beyond the
+    // level join above, and met the plaza's own rail across the lane.
+    const lane = 5, rim = 20
+    const plaza: DeckSpec = { kind: 'deck', x: 0, y: ROAD_Y, z: 0, radius: rim, sides: 40, thickness: 0.6, guardRails: true }
+    // An overpass, as theirs are: a ramp is fitted to its deck and is already level at the rim.
+    const road: OverpassSpec = {
+      kind: 'overpass', halfWidth: lane, thickness: 0.6, underClearance: 6, guardRails: true,
+      points: [[0, ROAD_Y + 4.8, -44], [0, ROAD_Y + 0.8, -rim], [0, ROAD_Y, -12], [0, ROAD_Y, 0]],
+    }
+    const railAcross = (deck: DeckSpec, x: number) => {
+      const { world } = harness(9.81, false)
+      try {
+        const surface = attachSpaceBaseCollider(world, buildSpaceBaseGeometry(fixture(deck, road)))
+        world.step()
+        return world.castRay(new RAPIER.Ray({ x, y: ROAD_Y + 1.5, z: -rim - 3 }, { x: 0, y: 0, z: 1 }),
+          6, true, undefined, groups(GROUP_VEHICLE, GROUP_ALL), surface) !== null
+      } finally {
+        world.free()
+      }
+    }
+    const marked: DeckSpec = { ...plaza, railGaps: [{ x: 0, z: -rim, radius: lane + 2.5 }] }
+    for (const x of [-lane + 0.6, 0, lane - 0.6]) expect(railAcross(marked, x), `lane x=${x}`).toBe(false)
+    // Inside the mark but beside the road the drop is still there, and so is the rail.
+    for (const x of [-lane - 1, lane + 1]) expect(railAcross(marked, x), `beside x=${x}`).toBe(true)
+    // An unmarked road that close is only passing over: the plaza keeps its rail.
+    expect(railAcross(plaza, 0), 'unmarked').toBe(true)
   })
 
   it('keeps the cut-back Pavilion roof approach open while retaining the guard beside it', () => {

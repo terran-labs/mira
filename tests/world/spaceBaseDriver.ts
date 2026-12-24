@@ -46,6 +46,10 @@ export function followRoute(h: ReturnType<typeof harness>, points: readonly P[],
   game.input = input; game.time = 0
   const path = resample(points, 1)
   const p0 = path[0], p1 = path[Math.min(4, path.length - 1)]
+  const finalIndex = path.length - 1
+  const end = path[finalIndex]
+  const jump = label.endsWith('(jump)')
+  const closed = !jump && p0.every((coordinate, axis) => coordinate === points[points.length - 1][axis])
   const v = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(p0[0], p0[1] + 1.6, p0[2]), 0, config, false)
   v.isLocal = true
   const fwd = () => { const q = v.body.rotation(); return { x: -(2 * (q.x * q.z + q.w * q.y)), z: -(1 - 2 * (q.x * q.x + q.y * q.y)) } }
@@ -57,10 +61,10 @@ export function followRoute(h: ReturnType<typeof harness>, points: readonly P[],
   const budget = Math.max(60, (3 * path.length) / paceAt(gravity)) * 50
   for (let i = 0; i < budget; i++) {
     const p = v.body.translation()
-    while (idx < path.length - 1 && Math.hypot(path[idx][0] - p.x, path[idx][2] - p.z) < 5) idx++
-    const end = path[path.length - 1]
-    if (Math.hypot(end[0] - p.x, end[2] - p.z) < ARRIVE && Math.abs(p.y - end[1]) < 3) { result = null; break }
-    if (label.endsWith('(jump)') && idx >= path.length - 2) { result = null; break }
+    while (idx < finalIndex && Math.hypot(path[idx][0] - p.x, path[idx][2] - p.z) < 5) idx++
+    // A closed route starts at its finish. It can only arrive after advancing through the loop.
+    if ((!closed || idx === finalIndex) && Math.hypot(end[0] - p.x, end[2] - p.z) < ARRIVE && Math.abs(p.y - end[1]) < 3) { result = null; break }
+    if (jump && idx >= finalIndex - 1) { result = null; break }
     // Fell off: well below the route at the nearest point of it (not the point steered at ahead).
     let near = idx
     for (let k = Math.max(0, idx - 8); k <= idx; k++) {
