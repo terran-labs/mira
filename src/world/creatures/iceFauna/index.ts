@@ -44,7 +44,7 @@ import { leadDepthAt, narwhalAt, nextNarwhalMeeting, planNarwhals, type NarwhalP
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
-import { MEET_SMALL, MEET_SWIMMER, type Whereabouts } from '../meet'
+import { MEET_SHOW, MEET_SHOW_REACH, MEET_SMALL, type Whereabouts } from '../meet'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from './plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
@@ -94,7 +94,7 @@ const MAX_POOLED_FIELDS = 2
  * For `?meet=narwhal`: a tusk crossing this near in time, seconds, is where the visit starts; how
  * long the tusks stay crossed; and how far into a breath the blow is (`narwhalAt`, narwhals.ts).
  */
-const NARWHAL_SOON = 120, NARWHAL_CROSSING = 18, NARWHAL_BLOW = 3.5
+const NARWHAL_SOON = 60, NARWHAL_CROSSING = 18, NARWHAL_BLOW = 3.5
 
 /** The Glacial world. */
 export function isGlacial(data: Pick<TerrainData, 'settings'>): boolean {
@@ -478,7 +478,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
           const when = wait <= NARWHAL_SOON ? `in ${Math.round(wait)} s` : 'now'
           // Side on to the pair: the start is looked for first along the way an animal faces.
           const here = { x: meeting.x, y: meeting.y, z: meeting.z }
-          return { ...here, hx: -meeting.hz, hz: meeting.hx, afloat: true, keep: MEET_SWIMMER, later: here, note: `the pod crosses tusks here ${when}` }
+          return { ...here, hx: -meeting.hz, hz: meeting.hx, afloat: true, keep: MEET_SHOW, reach: MEET_SHOW_REACH, later: here, note: `the pod crosses tusks here ${when}` }
         }
         const lead = pod.members[0]
         const rise = NARWHAL_BLOW - (t + lead.breathPhase)
@@ -492,7 +492,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       const at = { x: body.x, y: body.y, z: body.z }
       if (animal !== 'narwhal') return { ...at, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw), ...(animal === 'seal' ? {} : { keep: MEET_SMALL }) }
       // The place is already one in the future, so it is not asked for again ten seconds on.
-      return { ...at, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw), afloat: true, keep: MEET_SWIMMER, later: at, note }
+      return { ...at, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw), afloat: true, keep: MEET_SHOW, reach: MEET_SHOW_REACH, later: at, note }
     },
     nextNarwhalMeeting(now) {
       current()

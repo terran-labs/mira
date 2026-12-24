@@ -16,12 +16,14 @@ import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaP
 import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
-  MEET, MEET_ANIMALS, MEET_ASIDE, MEET_BIG, MEET_DRAUGHT, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAside, meetAtVent, meetBand,
+  MEET, MEET_ANIMALS, MEET_ASIDE, MEET_BIG, MEET_DRAUGHT, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAside, meetAtVent, meetBand,
   meetCameraRoom, meetFind, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
   type MeetAnimal, type MeetGround, type Whereabouts,
 } from '../../src/world/creatures/meet'
 import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
+import type { PodPlan, SwimSea } from '../../src/world/creatures/swim/plan'
 import { newSwimPose, podPose } from '../../src/world/creatures/swim/pose'
+import { nextPodShow } from '../../src/world/creatures/swim/show'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { seaFrozen } from '../../src/world/terrain/seaIce'
@@ -199,6 +201,9 @@ describe('the room an animal is given', () => {
     expect(meetBand({})).toEqual([6, 9])
     expect(meetBand({ keep: MEET_SMALL })).toEqual([5, 7])
     expect(meetBand({ keep: MEET_BIG })).toEqual([8, 11])
+    // A family with a band of its own: the place a dolphin leaps, and later a great whale at its breath.
+    expect(meetBand({ keep: MEET_SHOW, reach: MEET_SHOW_REACH })).toEqual([12, 18])
+    expect(meetBand({ keep: 25, reach: 40 })).toEqual([25, 40])
     const yeti = { x: 0, y: 0, z: 0, hx: 1, hz: 0, keep: MEET_BIG }
     expect(meetStartAt(yeti, open)!.distance).toBeGreaterThanOrEqual(8)
     expect(meetStartAt(yeti, open)!.distance).toBeLessThanOrEqual(11)
@@ -486,6 +491,7 @@ describe('in the worlds the table names', () => {
   type Home = { at: (t: number) => Whereabouts | undefined; ground: MeetGround }
   const found = new Map<string, Home>()
   const goats: { seed: number; home: Home }[] = []
+  let pod: { plan: PodPlan; sea: SwimSea } | undefined
   beforeAll(() => {
     const world = (planet: string, seed: number) => {
       const data = sharedTerrain(seed, settingsForRecipe(planetById(planet)!))
@@ -518,6 +524,7 @@ describe('in the worlds the table names', () => {
     const lagoon = sharedTerrain(MEET.dolphin.seed, currentTerrainSettings())
     const sea = planTropicSea(lagoon, { sea: seaLevel(), seaKind: worldSeaKind.value, frozen: seaFrozen() })
     const level = sea.sea.sea
+    pod = { plan: sea.dolphins, sea: sea.sea }
     found.set('dolphin', {
       at: t => sea.dolphins.members.length ? swimWhereabouts(podPose(sea.dolphins, sea.sea, 0, t, newSwimPose())) : undefined,
       ground: {
@@ -624,6 +631,24 @@ describe('in the worlds the table names', () => {
       for (const value of [where.x, where.y, where.z, where.hx, where.hz]) expect(Number.isFinite(value)).toBe(true)
       const got = sound(animal, where, home, false)
       expect(got.spot, `${animal} at ${t}: no start, ${meetRefused(got.refused)}`).toBeDefined()
+    }
+  })
+
+  it('starts the dolphin link beside the place one of the pod is next out of the water, a little before it is', () => {
+    // The first dolphin link started in the right place over an empty sea: the pod was three metres down.
+    const home = found.get('dolphin')!, pose = newSwimPose()
+    for (const t of clocks) {
+      const show = nextPodShow(pod!.plan, pod!.sea, t, MEET_SHOW_FROM, MEET_SHOW_BY)!
+      expect(show, `nothing of the pod shows after ${t}`).toBeDefined()
+      expect(show.t - t, `${show.kind} at ${show.t}`).toBeGreaterThanOrEqual(MEET_SHOW_FROM)
+      // The plan's own place at that moment, with the animal out of the water there.
+      podPose(pod!.plan, pod!.sea, show.member, show.t, pose)
+      expect([pose.x, pose.z]).toEqual([show.x, show.z])
+      expect(Math.max(pose.air, pose.breath, pose.upright), `${show.kind} at ${show.t}`).toBeGreaterThan(.5)
+      if (show.t - t > MEET_SHOW_BY) continue
+      const here = { x: show.x, y: show.y, z: show.z }
+      const got = sound('dolphin', { ...here, hx: -show.hz, hz: show.hx, afloat: true, keep: MEET_SHOW, reach: MEET_SHOW_REACH, later: here }, home, true)
+      expect(got.spot, `dolphin ${show.kind} at ${show.t}: no start, ${meetRefused(got.refused)}`).toBeDefined()
     }
   })
 

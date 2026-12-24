@@ -29,6 +29,11 @@ export interface Whereabouts {
    * (`MEET_SMALL`), further for a big one (`MEET_BIG`), or the room a big swimmer wants.
    */
   keep?: number
+  /**
+   * The furthest the first search looks, metres, when the family has its own band: 12 to 18 m
+   * from the place a dolphin leaps, 25 to 40 from a great whale at its breath.
+   */
+  reach?: number
   /** Where the others of its herd are: no start is put within 5 m of one. */
   herd?: readonly { x: number; z: number }[]
   /**
@@ -179,6 +184,13 @@ export type MeetTally = Partial<Record<MeetRule, number>>
  * member of the herd.
  */
 export const MEET_NEAREST = 6, MEET_SMALL = 5, MEET_BIG = 8, MEET_SWIMMER = 25, MEET_HERD = 5
+/**
+ * A swimmer that shows itself above the water for a moment (a leap, a breath) is met beside that
+ * place: this near and this far, metres, and with the moment this many seconds after the start
+ * is chosen, which is 5 to 20 s after whoever opened the link first sees the sea (`MEET_LATER`).
+ * From 25 to 35 m a leap is a splash on the horizon (the lane lead, 24 December 2026).
+ */
+export const MEET_SHOW = 12, MEET_SHOW_REACH = 18, MEET_SHOW_FROM = 15, MEET_SHOW_BY = 30
 /** The distances of the second search, to 60 m, and of the last, to 130 m. */
 const WIDE = [11, 13, 16, 19, 22, 26, 30, 34, 38, 44, 50, 56, 60] as const
 const FAR = [75, 90, 110, 130] as const
@@ -297,10 +309,11 @@ export function meetCameraRoom(ground: MeetGround, x: number, y: number, z: numb
 /**
  * The band a start is first looked for in, metres from the animal: 6 to 9; 5 to 7 for a small
  * animal (`MEET_SMALL`); 8 to 11 for a big one (`MEET_BIG`), so the whole of it is in the
- * picture; 25 to 35 for a big swimmer.
+ * picture; 25 to 35 for a big swimmer. A family that says how far (`reach`) has its own band.
  */
-export function meetBand(animal: Pick<Whereabouts, 'keep'>): [number, number] {
+export function meetBand(animal: Pick<Whereabouts, 'keep' | 'reach'>): [number, number] {
   const from = Math.max(MEET_SMALL, animal.keep ?? MEET_NEAREST)
+  if (animal.reach !== undefined && animal.reach > from) return [from, animal.reach]
   return [from, from + (from >= 20 ? 10 : from < MEET_NEAREST ? 2 : 3)]
 }
 /**

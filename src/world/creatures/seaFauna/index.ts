@@ -47,7 +47,8 @@ import { Sculpt, color, mix, randomStream, type Coat } from '../worldFauna/sculp
 import { seaSkin } from './skin'
 import { REEF_FISH_LENGTH, dolphinJoints, dolphinSkin, reefFishGeometry, turtleJoints, turtleSkin, type DolphinJoints, type TurtleJoints } from './models'
 import { STRAND_HOLD, poseDolphin, poseTurtle } from './rigs'
-import { MEET_NEAREST, swimWhereabouts, type Whereabouts } from '../meet'
+import { MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, swimWhereabouts, type Whereabouts } from '../meet'
+import { nextPodShow } from '../swim/show'
 import { ReefSchools, createReefFishMaterial, type ReefFishModel } from './schools'
 import { ReefDwellers } from './dwellers'
 import { DOLPHIN_POD, TURTLES, isTropicSea, planTropicSea, type TropicSeaPlan } from './world'
@@ -481,8 +482,22 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       const p = current()
       const round = animal === 'dolphin' ? p.dolphins : animal === 'turtle' ? p.turtles[0] : undefined
       if (!round?.members.length) return undefined
-      // A dolphin is given a big swimmer's room; a turtle is small and slow, and is met from close by.
-      return swimWhereabouts(podPose(round, p.sea, 0, t, newSwimPose()), animal === 'turtle' ? MEET_NEAREST : undefined)
+      // Under way they are metres down and there is nothing to see from the surface. So the visit
+      // starts beside the place one of them next leaps, looks out or breathes, a little before it
+      // does: the plan's own place and moment, nothing moved (swim/show.ts).
+      const show = nextPodShow(round, p.sea, t, MEET_SHOW_FROM, MEET_SHOW_BY)
+      const wait = show ? Math.round(show.t - t) : Infinity
+      const does = show?.kind === 'leap' ? 'leaps' : show?.kind === 'look' ? 'puts its head out' : 'comes up to breathe'
+      if (show && wait <= MEET_SHOW_BY) {
+        const here = { x: show.x, y: show.y, z: show.z }
+        // Side on to the way it swims: the start is looked for first along the way an animal faces.
+        // A turtle is small and is met from close by; a dolphin's leap wants a little room.
+        const band = animal === 'turtle' ? { keep: MEET_NEAREST } : { keep: MEET_SHOW, reach: MEET_SHOW_REACH }
+        return { ...here, hx: -show.hz, hz: show.hx, afloat: true, ...band, later: here, note: `one ${does} here in ${wait} s` }
+      }
+      // Nothing shows soon (a pod at rest, a turtle between its long dives): beside where it is, and the console says when it will.
+      const at = swimWhereabouts(podPose(round, p.sea, 0, t, newSwimPose()), animal === 'turtle' ? MEET_NEAREST : undefined)
+      return at && show ? { ...at, note: `it is under the water here; one next ${does} in ${wait} s at ${show.x.toFixed(0)}, ${show.z.toFixed(0)}` } : at
     },
     triangles: () => ({ animals: batch.triangles, fish: schools.triangles(), eel: dwellers.eelTriangles() }),
     dispose(): void {
