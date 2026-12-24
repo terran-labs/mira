@@ -6,6 +6,7 @@
  * further until the tip is where it has to be. No joint bends past its limit, and it eases into it: asked for more
  * than three quarters of that, it gives a little less than asked. A spread starts from nothing every time, so a pose
  * depends on what was asked this frame and never on the frame before. Only `spread`, `trail` and `reach` turn the joints.
+ * Do not scale one either: how long the run is, is read from where its joints hang.
  */
 import * as THREE from 'three/webgpu'
 
@@ -264,6 +265,9 @@ const held: Held = { node: new THREE.Object3D(), point: new THREE.Vector3(), wan
  * the last joint, and given a `goal` the neck bends until the mouth is there. `head` is the neck's tip and
  * `mouth` a point in the head's own frame. `wanted`, `goal` and `along` (see `Chain.reach`) are in the frame the
  * neck hangs in. Spread the neck first. Returns how far off the mouth still is, metres.
+ *
+ * Keep `wanted` short of straight behind the neck. The head turns the shorter way round, so a gaze followed past
+ * there would come round over the other shoulder at once.
  */
 export function carryHead(neck: Chain, head: THREE.Object3D, mouth: THREE.Vector3, wanted: THREE.Quaternion, limit: number,
   goal?: THREE.Vector3, along?: THREE.Vector3): number {
