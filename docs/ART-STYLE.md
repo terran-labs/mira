@@ -38,7 +38,7 @@ The round planet keeps its spherical terrain from the ground to orbit. Vehicles,
 
 **Hollows hold shade (issue `#428`, 8 December 2026; `terrain.cavityAO`).** With the setting on, canyon floors, crater bowls, gullies and the feet of cliffs take less of the sky's light, from an occlusion baked out of the heights (`src/world/terrain/cavity.ts`), on every graphics level and every phone. It never goes below 0.35 of the open ground's light: a hollow is shaded, never black. Crevices are tinted a little darker and crests worn a little paler (`CREVICE_TINT`, `CREST_WEAR` in `src/world/terrain/material.ts`).
 
-- **Zero low-poly facets on natural rock:** Boulders, reef outcrops, seabed cobbles, rocky spires, vent chimneys, and natural stone arches must NEVER use flat shading (`flat: true`, flat face-per-triangle normals, or `toNonIndexed()`). Always weld smooth vertex normals across continuous rock surfaces.
+- **No natural rock reads as a faceted solid (`#821`, 23 December 2026; replaces the earlier flat-shading rule):** boulders, erratics, talus, scree, cobbles, reef outcrops, rocky spires, vent chimneys and natural stone arches never show a readable flat face at any level of detail a player can get near. The owner on beta v26.12.2305, looking at Alpine granite: "Why are we using poly art rock boulder styling here? I thought we updated the agent instructions for this repo to never ever use poly art style for anything." Those boulders had smooth welded normals and still read as cut gems, because their geometry was a set of large flat planes. Smooth normals on flat planes do not satisfy this rule; the surface itself must be curved and weathered. Build natural rock as a rounded irregular mass: a subdivided closed surface displaced by multi-scale noise, with exfoliation shells, spalled hollows, softened edges and jointing shown as cracks and splits, and draw variety from continuous seeded parameters. Talus below a headwall is fresher broken rock: joint-bounded blocks and the small chips around them have rough, stepped fracture faces and worn edges, never rounded pillows or pebble discs, and a large block's sides break along a second joint set so no single plane spans a whole side; river and shore cobbles stay rounded. Flat shading (`flat: true`, face normals, `toNonIndexed()`) stays banned. The Alpine granite set (`src/world/terrain/graniteBoulders/weathered.ts`) is held by `tests/world/granite-boulders.test.ts`: no connected near-coplanar patch (4 degrees) covers more than 3 percent of a near boulder's area, 5 percent at mid range and 8 percent at the far level.
 - **Organic silhouettes and weathered micro-detail:** Shape silhouettes with multi-octave domain-warped FBM / eroded rock contours and rich TSL world-space shaders: sedimentary strata bands, mineral grain, subtle normal bump relief, dark crevice ambient occlusion, spatial roughness variation, and sediment settling on upward faces.
 - **Mountains keep their rock at a distance (`#431`, 8 December 2026; `terrain.macroNormalsAA`):** a far flank is never smooth clay. Past the reach of the close grain, steep rock keeps its ledges and crags out to 1,200 m (`src/world/terrain/macroRelief.ts`); level ground and roads stay clean, and nothing finer than a pixel is drawn.
 - **Glossy ground does not glitter (`#431`):** Obsidian's glass, ice, snow, wet shore and decking take their highlight's width from how fast the shading normal turns across a pixel. A smooth surface close up stays as glossy as it was; deliberate glints stay points.
@@ -212,9 +212,21 @@ shadow caster above grazing slopes. The visible disc, atmospheric scattering and
 direct lighting follow the astronomical sun (owner decision, 5 December 2026, #353).
 
 A sun that shows keeps its glow. The sun glare (`post.sunGlare`) takes the light round the sun only
-as far as its disc is covered by something that looks solid: terrain, a vehicle, or cloud past the
-thin layers' cap. A low sun seen through a thin veil keeps its disc and glow, and the glare fades in
-smoothly as cover closes over the disc (#495, 10 December 2026; `src/fx/post/sunGlare.ts`).
+as far as its disc is covered by terrain, a vehicle or another solid object. Cloud never adds to it: cloud
+already takes the sun's glow where it covers it, and counting it twice dug a dark well round the sun (`#792`).
+A low sun seen through a thin veil keeps its disc and glow, and the glare fades in smoothly as cover closes
+over the disc (#495, 10 December 2026; `src/fx/post/sunGlare.ts`).
+
+A mountain over a low sun never leaves a dark slab in the sky. The owner, on a peak at dusk (`#823`):
+"large dark bands that look terrible". The lost glare and the ridge's shade (`post.shaftShade`) read the
+same covered sun, so the stronger one counts and they never multiply. The ridge's shade is whole while the
+sun shows in a gap, which keeps its rays bold (`#494`), and eases as land covers the disc
+(`post.shaftShadeCovered`). Both follow the disc over time, so a cliff or a vehicle crossing the sun never
+steps the light of the whole sky: slowly as it is covered (`post.coveredSunEase`), quickly as it comes out
+(`post.coveredSunRelease`), so a sun that shows is not left without its glow. The mountain's own shadow through
+the air keeps most of the sky's light inside it while the sun is low (`sky.shaftSkyFloorLow`), so it reads as
+a soft graded wedge and the rest of the dusk sky stays lit. By day cloud and ridge shafts keep their full
+contrast (`sky.shaftSkyFloor`).
 
 Contact shadows lie on the ground and move with it. Open ground, flat or gently rolling,
 never shadows itself, and no shadow or speckle stays fixed on the screen while the world
@@ -478,6 +490,7 @@ Daytime haze should leave mid-distance terrain readable. At night, mist is warm 
 - On entering a world the vehicle's arrival starts while the camera is still on its way down, `materialize.arrivalLead` seconds before it lands, so the glowing silhouette forms in the world as the camera glides in.
 - The arrival's hold is longer by that same time. The vehicle is let go no later than it was; the extra time is spent as light.
 - Through the first `materialize.xrayShare` of any materialization's hold the vehicle is wholly light, its X-ray state; then the scan line climbs and resolves it from the bottom up. It is never let go part resolved.
+- The arrival's light column clears for a lens inside it or against its wall, so a driver in Ride view keeps sight of the world through a swap or an arrival (`#831`, `columnShare` in `src/vehicles/effects/arrivalLook.ts`). From a metre outside it the column is whole.
 
 
 - **Volumetric subtlety over hard silhouettes:** Fire, lava fumes, thermal plumes, smoke, mist, and energy FX must rely on soft volumetric noise wisps, delicate heat distortion or shimmer, and crisp pinpoint embers or floating sparks (`ThermalPlumes.ts`, `fx/`).
