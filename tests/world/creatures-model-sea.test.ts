@@ -1,0 +1,80 @@
+import { expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
+import { dolphinJoints, dolphinSkin } from '../../src/world/creatures/seaFauna/models'
+
+type Levels = (THREE.BufferGeometry | undefined)[]
+type Parts = Record<string, THREE.Object3D>
+
+function inspect(g: THREE.BufferGeometry) {
+  const { position, normal, color } = g.attributes
+  for (const attr of [position, normal, color, g.attributes.uv]) {
+    expect(attr.count).toBe(position.count)
+    expect(attr.array.every(Number.isFinite)).toBe(true)
+  }
+  const index = g.getIndex()!.array
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
+  for (let i = 0; i < index.length; i += 3) {
+    a.fromBufferAttribute(normal, index[i])
+    b.fromBufferAttribute(normal, index[i+1])
+    c.fromBufferAttribute(normal, index[i+2])
+    if (!(a.lengthSq() > .99 && b.lengthSq() > .99 && c.lengthSq() > .99)) throw Error('Missing vertex normal')
+    if (a.equals(b) && b.equals(c)) throw Error('Flat triangle at index ' + i)
+  }
+  return index.length / 3
+}
+
+// Inspect the exact buffers handed to the batch before it merges them into skinned draws.
+class Sample extends FaunaBatch {
+  partsByAnchor = new Map<THREE.Object3D, Levels>()
+  override add(anchor: THREE.Object3D, glossy: boolean, levels: Levels) {
+    expect(glossy).toBe(anchor.name.endsWith('eyes'))
+    this.partsByAnchor.set(anchor, levels)
+  }
+}
+
+function check(label: string, batch: Sample, joints: Parts, skin: Parts, names: string[], limits: number[]) {
+  expect(Object.keys(joints).sort()).toEqual([...names].sort())
+  expect(Object.keys(skin).sort()).toEqual([...names, ...('eyes' in skin ? ['eyes'] : [])].sort())
+  expect(batch.partsByAnchor.size).toBe(Object.keys(skin).length)
+  const totals = [0, 0, 0]
+  const geometry = (id: string) => batch.partsByAnchor.get(skin[id])!
+  for (const id in skin) {
+    const parent = joints[id === 'eyes' ? 'head' : id]
+    expect(parent.name).toBe(id === 'eyes' ? 'head' : id)
+    expect(skin[id].parent).toBe(parent)
+    geometry(id).forEach((g, i) => {
+      if (!g && id === 'eyes' && i > 0) return
+      totals[i] += inspect(g!)
+      if (id.endsWith('L')) {
+        const right = id.slice(0, -1) + 'R'
+        const a = g!.attributes.position, b = geometry(right)[i]!.attributes.position
+        expect(a.count).toBe(b.count)
+        const points = Array.from({ length: b.count }, (_, n) =>
+          new THREE.Vector3().fromBufferAttribute(b, n).add(joints[right].position))
+        const v = new THREE.Vector3()
+        for (let n = 0; n < a.count; n++) {
+          v.fromBufferAttribute(a, n).add(parent.position)
+          v.z *= -1
+          if (!points.some(p => p.distanceToSquared(v) <= 1e-6)) throw Error('Unpaired ' + id)
+        }
+      }
+    })
+  }
+  console.info(label, totals)
+  totals.forEach((n, i) => expect(n).toBeLessThanOrEqual(limits[i]))
+  return geometry
+}
+
+function sample(mobile: boolean) {
+  return { mobile, random: randomStream(1), palette: materials(mobile), batch: new Sample() }
+}
+
+it.each([false, true])('keeps the dolphin skinned, smooth and within budget (mobile %s)', mobile => {
+  const ctx = sample(mobile)
+  const joints = dolphinJoints(new THREE.Group())
+  const skin = dolphinSkin(ctx, joints)
+  check('Spinner', ctx.batch, joints, skin, ['chest','head','tail1','tail2','fluke','flipperL','flipperR'], [9000,4000,1200])
+  ctx.palette.dispose()
+})
