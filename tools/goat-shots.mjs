@@ -105,8 +105,9 @@ const install = async ([band, seconds]) => {
   let start = t0, from = window.__frames
   setDayClock(() => start + (window.__frames - from) / 60)
   /** Start the room's clock so that `t` comes after `lead` seconds of running. */
-  let cued = t0
-  const cue = (t, lead) => { cued = t; start = t - lead; from = window.__frames }
+  let cued = t0, rounds = 0
+  // Always whole rounds later: the goats do the same there, and their clock, which only eases across a gap of under twenty seconds, jumps.
+  const cue = (t, lead) => { cued = t; start = t - lead + ++rounds * group.cycle; from = window.__frames }
   /** The page may have run on while a veil lifted: put the take `lead` seconds ahead again. */
   window.goatRecue = lead => cue(cued, lead)
   const middle = list => list.reduce((v, p) => v.add(new V(p.x, p.y, p.z)), new V()).divideScalar(list.length)
