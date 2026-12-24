@@ -709,8 +709,10 @@ it('flash once at a vehicle that comes to rest against them, and not again while
   const off = onZorbPulse(() => { flashes++ })
   try {
     for (const [m, name] of names.entries()) {
+      // The last Buggy leaves and they walk back to their places: one still standing aside for it would only step on.
+      for (let i = 0; i < 200; i++) drive(seat.x + 60, seat.z, 0, 0)
       settle(m)
-      drive(seat.x + 9, seat.z, 0, 0)
+      for (let i = 0; i < 25; i++) drive(seat.x + 60, seat.z, 0, 0)
       const { x, z } = goat(name).position
       flashes = 0
       for (let i = 0; i < 160; i++) drive(x + .4, z, 0, 0)
