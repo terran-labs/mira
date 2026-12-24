@@ -10,8 +10,8 @@
  * A failed world prints FAILED and the job goes on to the next, exiting 3 at the end.
  * The camera poses are shared by all looks:
  *   middle    30 m from the gateway
- *   near      the whole doorway from the deck
- *   inside    alongside the right jamb, looking out through the opening
+ *   near      from the deck, just before the threshold
+ *   inside    alongside the inner rim, looking out through the opening
  *   wide      the whole monument with sky over it, eye at driver height
  *   outer, approach, inner    from 197, 150 and 124 m down the approach
  *   far       from 650 m through a long lens: the far level of detail
@@ -41,9 +41,12 @@ const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTM
 // 17.3 and 18.6 were both night on Alpine (24 December), so the low-sun hour is found from the sun itself.
 const HOURS = (hoursArg ?? 'day:14,golden:auto,night:19').split(',').map(h => { const [label, hour] = h.split(':'); return [label, hour === 'auto' ? 'auto' : Number(hour)] })
 const comparison = ['outer', 'approach', 'inner', 'middle', 'near', 'inside']
-const SHOTS = { day: ['wide', ...comparison, 'foot'], golden: ['wide', 'approach', 'sign'], night: ['wide', ...comparison], study: ['wide', 'sign', 'foot', 'near'] }
+const SHOTS = {
+  day: ['wide', ...comparison, 'foot'], golden: ['wide', 'approach', 'sign'],
+  night: ['wide', ...comparison], study: ['wide', 'approach', 'near', 'inside', 'sign', 'foot'],
+}
 const FRAMED = new Set(['wide', 'outer', 'approach', 'inner', 'far'])
-const LOOK_NAMES = ['trilithon', 'obelisks', 'slab']
+const LOOK_NAMES = ['oculus', 'eclipse', 'helix']
 const looks = looksArg.split(',').map(Number)
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('monolith-shots: deadline reached, giving up'); stopServer(); process.exit(2) }, 55 * 60 * 1000).unref()
@@ -195,26 +198,26 @@ const stand = ({ look, worldLook, name }) => {
 }
 
 /** Runs in the page: aim the camera for a shot and choose the detail level for its distance. */
-const aim = ({ shot, look }) => {
-  const s = window.mira, site = window.archSite, H = window.archH, built = window.archBuilt, V = s.game.camera.position.constructor
+const aim = ({ shot }) => {
+  const s = window.mira, site = window.archSite, built = window.archBuilt, V = s.game.camera.position.constructor
   const cam3 = s.game.camera
-  // Match every camera to the tallest design, even on the shorter lintel.
-  const Ht = 40, aspect = cam3.aspect || 1.6
+  // The three rings share one camera, including where the deck is above the grass.
+  const Ht = 30, aspect = cam3.aspect || 1.6
   // How far back a lens must stand to hold the whole height with sky over it, and the whole width.
   const fit = fov => { const t = Math.tan(fov * Math.PI / 360); return Math.max((0.72 * Ht) / t, 21 / (t * aspect)) }
   const dWide = fit(50)
-  const ledgeY = look === 0 ? 31 : look === 1 ? H + 0.6 : Ht - 4
+  const ledgeY = Ht - 1
   const spec = {
     wide: { cam: [-0.28 * dWide, 'eye', 0.96 * dWide], at: [0, Ht * 0.48, 0], fov: 50 },
     outer: { cam: [0, 'eye', 197], at: [0, Ht * 0.46, 0], fov: 50 },
     approach: { cam: [0, 'eye', 150], at: [0, Ht * 0.46, 0], fov: 50 },
     inner: { cam: [0, 'eye', 124], at: [0, Ht * 0.46, 0], fov: 50 },
     far: { cam: [-70, 'eye', 650], at: [0, Ht * 0.5, 0], fov: 18 },
-    middle: { cam: [-5, 1.65, 29.6], at: [0, 11, 0], fov: 67 },
-    near: { cam: [0, 1.6, 12], at: [0, 6, 0], fov: Math.max(77, Math.atan(0.82 / aspect) * 360 / Math.PI) },
-    inside: { cam: [5.55, 1.6, 1.4], at: [6.8, 1.9, -0.35], fov: 76 },
-    sign: { cam: [-4, 2.4, 21], at: [0, H + 2, 2], fov: 46 },
-    foot: { cam: [-17, 1.5, 11], at: [-9.5, 1.2, 2.5], fov: 46 },
+    middle: { cam: [-5, 1.65, 29.6], at: [0, 11, 0], fov: aspect < 1 ? 109 : 67 },
+    near: { cam: [-6.8, 1.6, 8], at: [-8, 3.8, 0], fov: 78 },
+    inside: { cam: [8.2, 1.6, 1.4], at: [10.2, 1.9, -0.3], fov: 76 },
+    sign: { cam: [-10, 1.65, 9], at: [-13, 1.1, 2], fov: 50 },
+    foot: { cam: [-22, 1.5, 10], at: [-12.5, 1.2, 2.5], fov: 53 },
     ledge: { cam: [-13, ledgeY - 1, 15], at: [-5, ledgeY - 1.5, 2], fov: 46 },
   }[shot]
   const surface = (x, z) => Math.max(s.terrain.heightAt(x, z), s.terrain.liquidHeightAt?.(x, z) ?? -Infinity)

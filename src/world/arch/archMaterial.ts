@@ -38,7 +38,7 @@ import { MONUMENT_ACCENT_HEX } from '../terrain/monumentShapes'
 import { paletteFor } from '../terrain/palettes'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
 import { MARK_GLYPH, MARK_LETTER, MARK_PLATE_BACK, MARK_PLATE_FORWARD, MARK_TILE, SURF_REVEAL } from './archShapes'
-import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH } from './contract'
+import { ARCH_OPENING_HEIGHT, ARCH_SILL_HALF_WIDTH } from './contract'
 
 // TSL nodes: the chained maths below is checked by the shader compiler, not by TypeScript.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -220,7 +220,7 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     // Wheels clear the paving. Growth follows the joints and gathers along the
     // sheltered foot of each pier. Higher ledges can carry a full cap of snow.
     const height = p.y.add(ARCH_OPENING_HEIGHT / 2)
-    const jamb = smoothstep(ARCH_OPENING_WIDTH / 2 - 0.8, ARCH_OPENING_WIDTH / 2, abs(p.x))
+    const jamb = smoothstep(ARCH_SILL_HALF_WIDTH - 0.8, ARCH_SILL_HALF_WIDTH, abs(p.x))
       .mul(under(abs(p.z), 2.5, 4.1)).mul(under(abs(p.x), 11, 14))
     const paving = max(jamb, lip.mul(0.6)).mul(smoothstep(-0.25, 0.45, edge))
     const onTop = up.mul(u.settle.x).mul(mix(paving, smoothstep(-0.6, 0.0, edge), smoothstep(0.3, 1, height)))
