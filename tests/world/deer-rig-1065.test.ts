@@ -9,7 +9,6 @@ import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { SIERRA_DEER_FAMILY } from '../../src/world/creatures/worldFauna/species'
 
 const family = ['doe', 'fawn', 'buck']
-const built = ['buck', 'doe']
 
 // A seam between two rigid bones can split even when the weights at both ends are legal.
 function checkBends(mesh: THREE.SkinnedMesh) {
@@ -54,7 +53,7 @@ function checkBends(mesh: THREE.SkinnedMesh) {
   }
 }
 
-it.each(built.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
+it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
   '$kind stays connected over planted feet and drinks from elevated water, mobile $mobile', ({kind,mobile}) => {
     const palette = materials(mobile), batch = new FaunaBatch(), top = new THREE.Group()
     try {

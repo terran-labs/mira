@@ -4,13 +4,15 @@ import { placeOf } from '../chain'
 import type { LegSpec } from '../plan'
 import type { CreatureRig } from '../rig'
 import { deerMotion, deerSkeleton, type DeerSkeleton } from './deerSkeleton'
-import { fixed, strand, type Hold } from './skin'
-import { color, mix, Sculpt, sides, smooth, type Coat, type Ground, type Paint, type Socket } from './sculpt'
+import { fixed, growFrom, strand, type Hold } from './skin'
+import { color, mix, randomStream, Sculpt, sides, smooth, type Coat, type Ground, type Paint, type Socket } from './sculpt'
 
 const V = (x: number, y: number, z = 0) => new THREE.Vector3(x, y, z)
 const cream = color(0xe6d4b7), ivory = color(0xf8ebd1), chocolate = color(0x493126)
 const ash = color(0x776250), dark = color(0x271c19), black = color(0x110f10)
 const pollX = .666, pollY = 1.35
+// The fawn's eye stays under the brow. Shorten only the snout ahead of it.
+const muzzleX = (x: number, fawn: boolean) => x - (fawn ? Math.max(0,x-.07)/6 : 0)
 
 // The same field covers both sides of a socket. The back keeps the midline,
 // while the outer skin follows the blade and arm or the sweep of the thigh.
@@ -90,9 +92,133 @@ function deerLeg(ctx: Coat, body: Sculpt, socket: Socket, root: THREE.Group, spe
   hoof.finish(true)
 }
 
+// A few short guard hairs along the outline. Sample the finished skin by area
+// so extra rings in the cheek or a spotted coat don't multiply the hair count.
+function coatDetail(seed: number, fawn: boolean, mobile: boolean) {
+  const random = randomStream(seed)
+  const spots: THREE.Vector3[] = []
+  if (fawn) {
+    for (const sign of sides) {
+      for (let i = 0; i < 24; i++) {
+        const x = -.43 + .68*random(), y = .805 + .17*random()
+        if (spots.some(p => p.z === sign && Math.hypot(p.x-x,p.y-y) < .054)) continue
+        spots.push(V(x,y,sign))
+      }
+    }
+  }
+  return (surface: THREE.BufferGeometry, level: number) => {
+    const attrs = surface.attributes as Record<string,THREE.BufferAttribute>
+    const { position, normal, color, skinIndex } = attrs
+    const tri = surface.index!.array
+    const centres = new Set<number>()
+    for (const spot of spots) {
+      let nearest = -1, best = level ? .08 : .044
+      for (let i = 0; i < position.count; i++) {
+        if (position.getZ(i)*spot.z < .072) continue
+        const d = Math.hypot(position.getX(i)-spot.x,position.getY(i)-spot.y)
+        if (d < best) { nearest = i; best = d }
+      }
+      if (nearest >= 0) centres.add(nearest)
+    }
+    // At distance the pattern fades into the colour of the flanks.
+    const mark = (i: number, t: number) => {
+      color.setXYZ(i, color.getX(i)*(1-t)+ivory.r*t, color.getY(i)*(1-t)+ivory.g*t, color.getZ(i)*(1-t)+ivory.b*t)
+    }
+    if (level) {
+      for (const i of centres) mark(i,level === 1 ? .47 : .18)
+      return
+    }
+
+    // Split the triangles touching each spot, leaving all other rings alone.
+    const points: number[][] = [], faces: number[] = []
+    const rim = new Map<number,number>()
+    const edge = (i: number, j: number) => {
+      const key = i*position.count+j
+      const known = rim.get(key)
+      if (known !== undefined) return known
+      const d = Math.hypot(position.getX(i)-position.getX(j),position.getY(i)-position.getY(j),position.getZ(i)-position.getZ(j))
+      const k = position.count+points.length
+      points.push([i,j,Math.min(.92,(.019+.007*random())/d)])
+      rim.set(key,k)
+      return k
+    }
+    if (fawn) for (let k = 0; k < tri.length; k += 3) {
+      let offset = 0
+      while (offset < 3 && !centres.has(tri[k+offset])) offset++
+      if (offset === 3 || rim.size >= (mobile ? 164 : 260)) {
+        faces.push(tri[k],tri[k+1],tri[k+2])
+        continue
+      }
+      const i = tri[k+offset], j = tri[k+(offset+1)%3], l = tri[k+(offset+2)%3]
+      const a = edge(i,j), b = edge(i,l)
+      faces.push(i,a,b, a,j,l, a,l,b)
+    }
+
+    const hairs = mobile ? 48 : 524
+    let start = position.count + points.length
+    const size = start + 3*hairs
+    for (const [name,attr] of Object.entries(attrs)) {
+      const array = attr === skinIndex ? new Uint16Array(size*4) : new Float32Array(size*attr.itemSize)
+      array.set(attr.array)
+      surface.setAttribute(name,new THREE.BufferAttribute(array,attr.itemSize))
+    }
+    const {position: pos, normal: normals, color: tint, uv: coords, skinIndex: slots, skinWeight: weights} = attrs
+    for (let k = 0; k < points.length; k++) {
+      const [i,j,t] = points[k], v = position.count+k
+      for (const attr of [pos,normals,tint,coords]) for (let c = 0; c < attr.itemSize; c++) {
+        attr.setComponent(v,c,attr.getComponent(i,c)*(1-t)+attr.getComponent(j,c)*t)
+      }
+      growFrom(slots,weights,[i,j,i],[1-t,t,0],v,1)
+    }
+    for (const i of centres) tint.setXYZ(i,ivory.r,ivory.g,ivory.b)
+    const a = V(0,0), b = V(0,0), c = V(0,0), n = V(0,0), side = V(0,0)
+    const areas = new Float32Array(tri.length/3)
+    let area = 0
+    for (let j = 0; j < tri.length; j+=3) {
+      a.fromBufferAttribute(pos,tri[j])
+      if (a.y > .68 && a.x < .64) {
+        b.fromBufferAttribute(pos,tri[j+1])
+        c.fromBufferAttribute(pos,tri[j+2])
+        area += b.sub(a).cross(c.sub(a)).length() * (.17 + Math.abs(normal.getY(tri[j])))
+      }
+      areas[j/3] = area
+    }
+    const indices = new Uint16Array((fawn ? faces.length : tri.length)+3*hairs)
+    indices.set(fawn ? faces : tri)
+    for (let j = 0, k = 0; j < hairs; j++, start += 3) {
+      const sample = (j+random())*area/hairs
+      while (k+1 < areas.length && areas[k] < sample) k++
+      const corners = [tri[3*k],tri[3*k+1],tri[3*k+2]]
+      const t = Math.sqrt(random()), u = t*random(), by = [1-t,t-u,u]
+      a.set(0,0,0); n.set(0,0,0); b.set(0,0,0)
+      for (let i = 0; i < 3; i++) {
+        a.addScaledVector(c.fromBufferAttribute(pos,corners[i]),by[i])
+        n.addScaledVector(c.fromBufferAttribute(normals,corners[i]),by[i])
+        b.addScaledVector(c.fromBufferAttribute(tint,corners[i]),by[i])
+      }
+      growFrom(slots,weights,corners,by,start,3)
+      n.normalize()
+      c.set(-.66,-.65,random()*.34-.17)
+      side.crossVectors(n,c).normalize().multiplyScalar(.003)
+      c.addScaledVector(n,.44-c.dot(n)).multiplyScalar(.01+random()*.016)
+      a.addScaledVector(n,-.001)
+      for (let i = 0; i < 3; i++) {
+        const v = start+i, d = i === 2 ? c : side, m = i === 0 ? -1 : 1
+        pos.setXYZ(v,a.x+d.x*m,a.y+d.y*m,a.z+d.z*m)
+        normals.setXYZ(v,n.x,n.y,n.z)
+        const shade = i === 2 ? 1.18 : .82
+        tint.setXYZ(v,b.x*shade,b.y*shade,b.z*shade)
+        coords.setXY(v,t+.012*i,u)
+        indices[indices.length-3*hairs+3*j+i] = v
+      }
+    }
+    surface.setIndex(new THREE.BufferAttribute(indices,1))
+  }
+}
+
 function hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly LegSpec[], coat: THREE.Color, bulk: number, kind: string) {
   const { pelvis, loin, chest, base, middle, upper, head, tail, tip } = b
-  const buck = kind === 'buck'
+  const buck = kind === 'buck', fawn = kind === 'fawn'
   const forward = V(1,0)
   const back = strand(root, pelvis, [
     { bone: loin, at: V(-.195,.86), way: forward, soft: .23 },
@@ -122,13 +248,18 @@ function hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly LegS
     const rib = 1 - smooth(x,.20,.46)
     const depth = buck ? 1 : 1 - .22*throat - .105*rib
     const width = buck ? 1 : 1 - .215*throat - .093*rib
-    return [x,y + h*(1-depth)*.56,z,h*bulk*depth,w*bulk*width]
+    const rump = fawn ? .034*(1-smooth(x,-.31,.04)) : 0
+    const belly = fawn ? .08*rib : 0
+    return [x,y + rump + h*(1-depth+belly)*.56,z,h*bulk*(depth-belly),w*bulk*(width-belly)]
   })
   const skull = [
     [-.046,-.022,.126,.104], [.001,-.014,.139,.112], [.047,-.018,.128,.108],
     [.083,-.032,.111,.097],[.124,-.058,.085,.079],[.17,-.077,.063,.062],
     [.215,-.087,.051,.054],[.253,-.094,.044,.052],[.275,-.111,.026,.039],
-  ].map(([x,y,h,w]) => [pollX+x,pollY+y,0,h,w])
+  ].map(([x,y,h,w]) => {
+    const dome = fawn ? .011*(1-smooth(x,.04,.142)) : 0
+    return [pollX+muzzleX(x,fawn),pollY+y+dome,0,h+dome,w]
+  })
   body.loft([...trunk,...skull], (p,h,f) => {
     const x = p.x, eye = ((x-.733)/.064)**2 + ((p.y-1.345)/.044)**2
     const browArch = (1-smooth(eye,.2,1.2)) * smooth(p.y,1.34,1.369)
@@ -143,7 +274,7 @@ function hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly LegS
     return mix(face,ash,.58*smooth(x,.785,.925))
   }, { rings: 21, nearRings: 30, steps: 3, fixedUp: [0,1,0], sockets })
   legs.forEach((spec,i) => deerLeg(ctx, body, sockets[i], root, spec, b.limbs[i], coat))
-  body.finish(true)
+  body.finish(true,coatDetail(Math.floor(ctx.random()*0x7fffffff),fawn,ctx.mobile))
   const flag = new Sculpt(ctx, tail, 'Black-tipped flag', false, strand(root,pelvis,[
     { bone: tail, at: V(-.514,.939), way: V(-1,-.28), soft: .086 },
     { bone: tip, at: V(-.56,.86), way: V(-.16,-1), soft: .061 },
@@ -172,25 +303,27 @@ function forkedAntler(head: Sculpt, side: number, variation: number) {
 
 function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color, kind: string) {
   const { head, ears, jaw, lids, gaze } = b
+  const fawn = kind === 'fawn'
+  const snub = (rows: number[][]) => rows.map(([x,...rest]) => [muzzleX(x,fawn),...rest])
   const bone = fixed(root, head)
   const rack = kind === 'buck' ? new Sculpt(ctx, head, 'Forked rack', false, bone) : undefined
   const snout = new Sculpt(ctx, head, 'Muzzle', true, bone)
   const lower = new Sculpt(ctx, head, 'Jaw', false, strand(root,head,[
     { bone: jaw, at: V(.748,1.261), way: V(.46,-1), soft: .081 },
   ]))
-  lower.loft([[.015,-.09,0,.042,.058],[.077,-.11,0,.045,.069],[.154,-.117,0,.035,.056],
-    [.225,-.132,0,.023,.046],[.264,-.138,0,.013,.03]],
+  lower.loft(snub([[.015,-.09,0,.042,.058],[.077,-.11,0,.045,.069],[.154,-.117,0,.035,.056],
+    [.225,-.132,0,.023,.046],[.264,-.138,0,.013,.03]]),
   (p,h,f,t) => mix(mix(cream,chocolate,.35*(1-h)),dark,smooth(t,.53,.96)*smooth(h,-.3,.32)),
   { rings: 10, steps: 2, fixedUp:[0,1,0] })
-  snout.loft([[.221,-.097,0,.025,.044],[.246,-.092,0,.036,.057],
-    [.269,-.098,0,.036,.056],[.282,-.104,0,.026,.047],[.287,-.111,0,.014,.034]],
+  snout.loft(snub([[.221,-.097,0,.025,.044],[.246,-.092,0,.036,.057],
+    [.269,-.098,0,.036,.056],[.282,-.104,0,.026,.047],[.287,-.111,0,.014,.034]]),
   (p,h) => mix(black,ash,.12*(1+h)), {rings: 10, steps: 1, fixedUp:[0,1,0]})
   const eyes = new Sculpt(ctx, gaze, 'Cinnamon eyes', true, fixed(root,gaze))
   const eyelids = new Sculpt(ctx, lids, 'Upper lids', false, fixed(root,lids))
   for (const [i,s] of sides.entries()) {
     if (rack) forkedAntler(rack,s,.955+.09*ctx.random())
-    snout.tube([[.241,-.097,s*.056,.002],[.255,-.084,s*.057,.008],
-      [.273,-.085,s*.052,.007],[.282,-.098,s*.046,.002]],black,5,1)
+    snout.tube(snub([[.241,-.097,s*.056,.002],[.255,-.084,s*.057,.008],
+      [.273,-.085,s*.052,.007],[.282,-.098,s*.046,.002]]),black,5,1)
     // The dark margin is painted onto the moving lid. Its top stays under the brow.
     eyes.loft([[-.035,0,s*.103,.003,.003],[-.018,.001,s*.105,.019,.014],
       [.004,0,s*.103,.021,.016],[.022,-.003,s*.098,.017,.013],[.035,-.006,s*.09,.002,.003]],
@@ -218,13 +351,14 @@ function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color, 
   lower.finish()
   eyes.finish()
   eyelids.finish()
-  return V(.28,-.13)
+  return V(muzzleX(.28,fawn),-.13)
 }
 
 export function buildDeer(ctx: Coat, root: THREE.Group, kind: string, legs: readonly LegSpec[], height: number, land: Ground) {
   const bones = deerSkeleton(root,legs,height)
   const coat = kind === 'buck' ? mix(color(0x88644a), ash, .14+.4*ctx.random())
-    : mix(color(0xad7850),ash,.08+.32*ctx.random())
+    : kind === 'fawn' ? mix(color(0xc3793e),chocolate,.07+.23*ctx.random())
+      : mix(color(0xad7850),ash,.08+.32*ctx.random())
   hide(ctx,root,bones,legs,coat,.986+.028*ctx.random(),kind)
   const lip = face(ctx,root,bones,coat,kind)
   const rig: CreatureRig = { root, trunk:bones.trunk, legs:bones.limbs, fold:[.95,.45], tread:land }
