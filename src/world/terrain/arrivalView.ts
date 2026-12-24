@@ -16,9 +16,11 @@
  *    behind it is still inside the middle distance.
  * 2. Water at the bumper is no view. A bearing that meets liquid within a few car lengths is
  *    passed over while any other open bearing exists.
- * 3. Among the rest, the designed bearing, a long view, water seen across from a distance, a
- *    landmark and a road leading away each add to a bearing's score, and the best one wins. A
- *    bearing only competes if its neighbours across the camera's view are open too.
+ * 3. The designed bearing stands wherever it passes both: the world chose it for its lake or its
+ *    mountain. Where it fails, the rest compete: nearness to the designed bearing, a long view,
+ *    water seen across from a distance, a landmark and a road leading away each add to a
+ *    bearing's score, and the best one wins. A bearing only competes if its neighbours across
+ *    the camera's view are open too.
  *
  * It is a pure function of the generated world, the pad and world-scoped settings the room
  * already shares: no clock, device, graphics level or drawn object. Two players on one pad get
@@ -82,6 +84,8 @@ export interface ArrivalView {
   heading: number
   /** The world's designed bearing for this pad, kept when welcome is off or every bearing is closed. */
   designed: number
+  /** The designed bearing is open across the view and dry ahead, so the arrival keeps it. */
+  kept: boolean
   /** The designed bearing is closed: what #1104 was filed about. */
   designedClosed: boolean
   /** The chosen bearing is closed. Only true together with `hemmed`. */
@@ -190,6 +194,16 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   const wLandmark = arrivalWeightLandmark.value, wRoad = arrivalWeightRoad.value
   // A landmark or the designed bearing counts fully dead ahead and not at all a sixth of a turn off.
   const ahead = (a: number, b: number) => Math.max(0, 1 - turn(a, b) / (60 * DEG))
+  // A road leading away: one pass over the roads marks the bearing each nearby stretch lies on.
+  const roads = new Uint8Array(ARRIVAL_RING)
+  for (const r of data.roads) {
+    for (let p = 0; p < r.points.length; p += 2) {
+      const ox = wrapDelta(x, r.points[p].x, size), oz = wrapDelta(z, r.points[p].z, size)
+      const d2 = ox * ox + oz * oz
+      if (d2 < 40 * 40 || d2 > 160 * 160) continue
+      roads[((Math.round(Math.atan2(-ox, -oz) / step) % ARRIVAL_RING) + ARRIVAL_RING) % ARRIVAL_RING] = 1
+    }
+  }
   for (let i = 0; i < ARRIVAL_RING; i++) {
     const b = ring[i]
     let landmark = 0
@@ -199,17 +213,7 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
       if (s.water !== undefined && Math.hypot(ox, oz) - s.water < waterNear) continue
       landmark = Math.max(landmark, s.weight * ahead(b.heading, Math.atan2(-ox, -oz)))
     }
-    let road = 0
-    for (const r of data.roads) {
-      for (let p = 0; p < r.points.length; p += 4) {
-        const ox = wrapDelta(x, r.points[p].x, size), oz = wrapDelta(z, r.points[p].z, size)
-        const d = Math.hypot(ox, oz)
-        if (d < 30 || d > 160) continue
-        if (turn(b.heading, Math.atan2(-ox, -oz)) < 10 * DEG) { road = 1; break }
-      }
-      if (road) break
-    }
-    b.score = wDesigned * ahead(b.heading, designed) + wFar * far[i] + wWater * across[i] + wLandmark * landmark + wRoad * road
+    b.score = wDesigned * ahead(b.heading, designed) + wFar * far[i] + wWater * across[i] + wLandmark * landmark + wRoad * roads[i]
   }
 
   const nearest = ((Math.round(designed / step) % ARRIVAL_RING) + ARRIVAL_RING) % ARRIVAL_RING
@@ -221,14 +225,41 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
     return best
   }
   let tier: ArrivalView['tier'] = 1
-  let chosen = pick(b => b.coneOpen && !b.waterNear)
+  // The designed bearing stands wherever it is a welcome one: the world chose it for its lake or its mountain.
+  const kept = ring[nearest].coneOpen && !ring[nearest].waterNear
+  let chosen = kept ? nearest : pick(b => b.coneOpen && !b.waterNear)
   if (chosen < 0) { tier = 2; chosen = pick(b => b.coneOpen) }
   if (chosen < 0) { tier = 3; chosen = pick(b => !b.closed) }
   const hemmed = chosen < 0
   if (hemmed) tier = 4
   // Where the designed bearing wins, keep it exactly: the pad sits as it always has.
   const heading = hemmed || chosen === nearest ? designed : ring[chosen].heading
-  return { heading, designed, designedClosed, closed: hemmed && designedClosed, hemmed, tier, ring }
+  return { heading, designed, designedClosed, kept, closed: hemmed && designedClosed, hemmed, tier, ring }
+}
+
+/** The ring's bearing nearest a heading. */
+export function bearingAt(view: ArrivalView, heading: number): ArrivalBearing {
+  const n = view.ring.length
+  return view.ring[((Math.round(heading / (TAU / n)) % n) + n) % n]
+}
+
+/**
+ * How high the ground's skyline stands along one heading from an eye at (x, eyeY, z), degrees
+ * above the eye line, out to the wall reach: a question of a place and a direction, for a start
+ * that is not on a pad (a `?meet=` start weighing what stands behind its animal). Above
+ * `arrival.wallAngle` is what #1104 calls closed. Ground only, as the planet's bend draws it.
+ */
+export function skylineAlong(sampler: HeightSampler, x: number, eyeY: number, z: number, heading: number, from = MARCH_FROM): number {
+  const size = sampler.data.size, reach = arrivalWallReach.value
+  const curve = Number(params.get('world.curve')?.value ?? 0)
+  const bend = curve > 0 && size > 0 ? curve * Math.sqrt(Math.PI) / size : 0
+  const dx = -Math.sin(heading), dz = -Math.cos(heading)
+  let wall = -90
+  for (let d = Math.max(1, from); d <= reach; d += Math.max(3, d * 0.06)) {
+    const angle = Math.atan2(sampler.heightAt(x + dx * d, z + dz * d) - d * d * bend - eyeY, d) / DEG
+    if (angle > wall) wall = angle
+  }
+  return wall
 }
 
 const cache = new WeakMap<TerrainData, Map<string, ArrivalView>>()

@@ -9,7 +9,7 @@
  *   npx tsx tools/terrainlab/arrival-survey.ts [seed,seed,...]
  *
  * Each planet's lobby seed is always included, and Alpine 894493 (the coordinator's lead for
- * the arrival the owner described).
+ * the arrival the owner described). ONLY=alpine surveys one planet and only the seeds given.
  */
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
@@ -24,8 +24,10 @@ const deg = (h: number) => ((h * 180 / Math.PI) % 360 + 360) % 360
 const nearest = (ring: { heading: number }[], h: number) => ring[((Math.round(h / (Math.PI * 2 / ring.length)) % ring.length) + ring.length) % ring.length]
 const times: number[] = []
 
+const only = process.env.ONLY
 for (const planet of PLANETS) {
-  const seeds = [...new Set([canonicalSeed(planet.id as never), ...(planet.id === 'alpine' ? [894493] : []), ...asked])].filter(s => Number.isFinite(s) && s > 0)
+  if (only && planet.id !== only) continue
+  const seeds = [...new Set(only ? asked : [canonicalSeed(planet.id), ...(planet.id === 'alpine' ? [894493] : []), ...asked])].filter(s => Number.isFinite(s) && s > 0)
   const tally = { worlds: 0, designedClosed: 0, designedWet: 0, turned: 0, lane: 0, laneClosed: 0, hemmed: 0, facesClosed: 0 }
   for (const seed of seeds) {
     applyPlanet(planet.id, seed, { fresh: true, resetWorld: true, nameSeed: 0, source: 'preset' })
@@ -47,6 +49,8 @@ for (const planet of PLANETS) {
     if (view.hemmed) tally.hemmed++
     if (now.closed) tally.facesClosed++
     const open = view.ring.filter(b => !b.closed).length
+    // RING=1: every bearing's skyline in degrees, `~` where water is near, `#` where closed.
+    if (process.env.RING) console.log('  ring ' + view.ring.map(b => `${b.wall.toFixed(0)}${b.closed ? '#' : ''}${b.waterNear ? '~' : ''}`).join(' ') + `\n  pad ${d.x.toFixed(0)},${d.z.toFixed(0)} at ${sampler.heightAt(d.x, d.z).toFixed(1)} m; lakes ${(data.inlandLakes ?? []).map(l => `${l.primary ? 'P' : ''}(${l.x.toFixed(0)},${l.z.toFixed(0)} r${l.radius.toFixed(0)})`).join(' ')}; scores ${view.ring.map(b => b.score.toFixed(1)).join(' ')}`)
     console.log(`${planet.id.padEnd(11)} seed ${String(seed).padStart(6)} size ${data.size} rule ${d.rule.padEnd(8)} `
       + `designed ${deg(d.heading).toFixed(0).padStart(3)} deg, skyline ${was.wall.toFixed(1).padStart(5)} deg${was.closed ? ' CLOSED' : ''}${was.waterNear ? ' WATER-NEAR' : ''}; `
       + `arrives ${deg(actual).toFixed(0).padStart(3)} deg, skyline ${now.wall.toFixed(1).padStart(5)} deg${now.closed ? ' CLOSED' : ''}${now.waterNear ? ' WATER-NEAR' : ''}; `
