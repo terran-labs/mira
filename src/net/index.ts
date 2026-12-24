@@ -73,6 +73,7 @@ import { Yoink } from '../gear/yoink/Yoink'
 import { BigRed } from '../gear/BigRed'
 import { RemoteCharges } from '../gear/remoteCharges'
 import { ChargeAimReporter } from '../../shared/chargeAim'
+import { arrivalBell } from './arrivalBell'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { receiveCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
 import { Pesters } from '../gear/pester/Pesters'
@@ -1689,6 +1690,7 @@ export class NetClient implements System {
 
   dispose(): void {
     this.pendingPadStack = null
+    arrivalBell.leave()
     this.listenerAbort.abort()
     for (const off of this.offHooks.splice(0)) off()
     this.chat.dispose()
@@ -2916,6 +2918,8 @@ export class NetClient implements System {
         // Bot-on-bot rams are reported only to a room that says it understands them.
         this.botRams.enabled = msg.botRams === true
         this.roomChargeAim = msg.chargeAim === true
+        if (msg.bell === true) arrivalBell.enter(this.room, (on, d) => { if (this.connected) this.send({ type: 'bell', on, ...d }) })
+        else arrivalBell.leave()
         this.roomCreatures = Array.isArray(msg.creatures)
         resetCreatureEvents((msg.creatures ?? []).flatMap(raw => decodeCreatureEvent(raw) ?? []))
         this.roomCanReport = msg.canReport === true
@@ -3048,6 +3052,9 @@ export class NetClient implements System {
         if (e) receiveCreatureEvent(e)
         break
       }
+      case 'bell':
+        arrivalBell.answered(msg.on)
+        break
       case 'charge':
         // Our own bots' charges are drawn by their own gear here.
         if (msg.from !== this.id && this.players.has(msg.from) && !this.botGear.has(msg.from)) this.remoteCharges.apply(msg.from, msg.c)

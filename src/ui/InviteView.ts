@@ -14,14 +14,15 @@ export class InviteView {
   private readonly linkEl:HTMLElement
   private readonly countEl:HTMLElement
   private readonly closeBtn:HTMLButtonElement
+  private readonly bellBtn:HTMLButtonElement
   private url=''
   private room:string|undefined
   private generatedTitle?:string
   private roomIsDefault=false
   private count=-1
-  constructor(parent:HTMLElement, close:()=>void, copy:()=>void) {
+  constructor(parent:HTMLElement, close:()=>void, copy:()=>void, bell:()=>void=()=>{}) {
     this.element.className='join-view';this.element.hidden=true;this.element.setAttribute('role','dialog');this.element.setAttribute('aria-modal','true');this.element.setAttribute('aria-label','Join this room')
-    this.element.innerHTML=wordmarkSvg()+'<h1>Join this room</h1><p class="join-room"></p><div class="invite-qr"></div><p class="invite-link"></p><p class="join-count"></p><div class="join-actions"><button class="panel-action join-copy" type="button">Copy invite</button><button class="panel-action join-close panel-back" type="button"><span aria-hidden="true">←</span><span>Back<span class="join-key"> · J</span></span></button></div>'
+    this.element.innerHTML=wordmarkSvg()+'<h1>Join this room</h1><p class="join-room"></p><div class="invite-qr"></div><p class="invite-link"></p><p class="join-count"></p><div class="join-actions"><button class="panel-action join-copy" type="button">Copy invite</button><button class="panel-action join-bell" type="button" aria-pressed="false" hidden>Tell me when someone arrives</button><button class="panel-action join-close panel-back" type="button"><span aria-hidden="true">←</span><span>Back<span class="join-key"> · J</span></span></button></div>'
     this.titleEl=this.element.querySelector('h1')!
     this.roomEl=this.element.querySelector('.join-room')!
     this.qrHost=this.element.querySelector('.invite-qr')!
@@ -29,6 +30,7 @@ export class InviteView {
     this.linkEl.style.flexShrink='0';this.linkEl.style.maxHeight='min(22vh,8.5em)';this.linkEl.style.overflowY='auto'
     this.countEl=this.element.querySelector('.join-count')!
     this.closeBtn=this.element.querySelector<HTMLButtonElement>('.join-close')!
+    this.bellBtn=this.element.querySelector<HTMLButtonElement>('.join-bell')!;this.bellBtn.addEventListener('click',bell)
     this.closeBtn.addEventListener('click',close);this.element.querySelector('.join-copy')!.addEventListener('click',copy);parent.append(this.element)
   }
   update(url:string,room:string,count:number,generatedTitle?:string):void {
@@ -53,6 +55,12 @@ export class InviteView {
     }
     const safeCount = Number.isFinite(count) && count >= 0 ? Math.floor(count) : 0
     if(safeCount!==this.count){this.count=safeCount;this.countEl.textContent=`${safeCount} ${safeCount===1?'player':'players'} ${this.roomIsDefault?'here':'in this room'}`}
+  }
+  /** The arrival alert button (#900): shown only in the app, in a world that can alert. */
+  setBell(offered:boolean,on:boolean):void {
+    if(this.bellBtn.hidden===offered)this.bellBtn.hidden=!offered
+    const text=on?'Arrival alert on':'Tell me when someone arrives'
+    if(this.bellBtn.textContent!==text){this.bellBtn.textContent=text;this.bellBtn.setAttribute('aria-pressed',String(on))}
   }
   show():void {this.element.hidden=false;this.closeBtn.focus()}
   hide():void {this.element.hidden=true}

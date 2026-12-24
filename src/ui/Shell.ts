@@ -109,6 +109,7 @@ import { TERRAIN_PARAMS, currentTerrainSettings, type TerrainSettings } from '..
 import { nameSeedKeptAcross, randomNameSeed, worldName } from '../world/worldName'
 import { currentHour, dayNow, formatDayLength, planetDayLength } from '../world/sky/dayCycle'
 import { InviteView, inviteUrl } from './InviteView'
+import { arrivalBell, BELL_EVENT } from '../net/arrivalBell'
 import { Scoreboard, parseScoreRow, type PlayerRoster, type SessionPlayer } from './Scoreboard'
 import { markedText } from './playerMarks'
 import { canEditWorld, canManageBots, hostControls, resetWorld } from './worldPermissions'
@@ -644,7 +645,9 @@ export class Shell implements System {
     this.syncWorldBiome()
     document.body.append(this.element); document.body.classList.add('has-game-shell')
     this.fpsMeter = new FpsMeter(this.element, game.performance, game.profiler)
-    this.invite = new InviteView(this.element, () => this.closeJoin(), () => { void this.copyInvite() })
+    this.invite = new InviteView(this.element, () => this.closeJoin(), () => { void this.copyInvite() }, () => { void arrivalBell.toggle() })
+    const syncBell = () => this.invite.setBell(arrivalBell.offered(), arrivalBell.on())
+    syncBell(); window.addEventListener(BELL_EVENT, syncBell, { signal: this.abort.signal })
     this.matchHud = new MatchHud(this.element, () => audio.cue('tick'))
     this.overlay = this.element.querySelector('.shell-overlay')!
     this.nameInput = this.element.querySelector('#shell-name')!; this.roomInput = this.element.querySelector('#shell-room')!
@@ -3366,7 +3369,7 @@ export class Shell implements System {
     if (this.inviteOpen) {
       event.stopImmediatePropagation()
       if (event.code === 'Escape') { event.preventDefault(); this.closeJoin() }
-      else if (event.key === 'Tab') { event.preventDefault(); const buttons = [...this.invite.element.querySelectorAll<HTMLButtonElement>('button')]; buttons[document.activeElement === buttons[0] ? 1 : 0].focus() }
+      else if (event.key === 'Tab') { event.preventDefault(); const buttons = [...this.invite.element.querySelectorAll<HTMLButtonElement>('button:not([hidden])')]; buttons[(buttons.indexOf(document.activeElement as HTMLButtonElement) + (event.shiftKey ? buttons.length - 1 : 1)) % buttons.length].focus() }
       return
     }
     if (this.logoStudyEscape && event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229

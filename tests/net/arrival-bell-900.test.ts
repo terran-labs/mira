@@ -13,6 +13,7 @@ import { BELL_CAP, BELL_MS, BELL_QUIET_MS, BellList, cleanDevice, type Arrival, 
 import { ALERT_LIFE_S, apnsConfig, apnsJwt, arrivalRequest, createBellRinger, JWT_REUSE_MS, rungOf } from '../../server/apns'
 import { encodeState, PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import { emptyInputLike } from './helpers'
+import { ArrivalBell, type BellDevice } from '../../src/net/arrivalBell'
 
 type Heard = Peer & { got: ServerMessage[] }
 const peer = (): Heard => {
@@ -232,5 +233,73 @@ describe('the request to Apple', () => {
     expect(sent[2]).not.toBe(sent[0])
     expect(await createBellRinger(cfg, async () => { throw new Error('offline') })(aBell, arrival)).toBe('failed')
     expect(await createBellRinger({ ...cfg, key: 'not a key' })(aBell, arrival)).toBe('failed')
+  })
+})
+
+describe('the bell in the game', () => {
+  const store = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v) } } }
+  const setup = (native: (() => Promise<unknown>) | undefined) => {
+    const kept = store(), sent: [boolean, BellDevice][] = []
+    let asked = 0
+    const make = () => new ArrivalBell(() => (native ? { bell: () => { asked++; return native() } } : {}), () => kept, () => {})
+    const send = (on: boolean, d: BellDevice) => { sent.push([on, d]) }
+    return { make, sent, send, asked: () => asked }
+  }
+  const phone = async () => ({ device: DEVICE.toUpperCase(), app: 'cc.mira.app', sandbox: false })
+
+  it('is offered only in the app, in a room that can alert, and asks iOS only on the tap', async () => {
+    const web = setup(undefined), webBell = web.make()
+    webBell.enter('friends', web.send)
+    expect(webBell.offered()).toBe(false)
+    expect(await webBell.toggle()).toBe(false)
+
+    const app = setup(phone), bellInApp = app.make()
+    expect(bellInApp.offered()).toBe(false)
+    bellInApp.enter('friends', app.send)
+    expect(bellInApp.offered()).toBe(true)
+    expect(app.asked()).toBe(0)
+    expect(await bellInApp.toggle()).toBe(true)
+    expect(app.sent).toEqual([[true, { device: DEVICE, app: 'cc.mira.app' }]])
+    expect(bellInApp.on()).toBe(true)
+  })
+
+  it('renews quietly on return to a world asked about, and leaves other worlds alone', async () => {
+    const app = setup(phone)
+    const first = app.make()
+    first.enter('friends', app.send)
+    await first.toggle()
+    const later = app.make()
+    later.enter('elsewhere', app.send)
+    expect(later.on()).toBe(false)
+    expect(app.asked()).toBe(1)
+    later.enter('friends', app.send)
+    expect(later.on()).toBe(true)
+    await new Promise(r => setTimeout(r, 0))
+    expect(app.sent.at(-1)).toEqual([true, { device: DEVICE, app: 'cc.mira.app' }])
+    expect(app.sent).toHaveLength(2)
+  })
+
+  it('turns off with the address it gave, without asking iOS again', async () => {
+    const app = setup(phone), b = app.make()
+    b.enter('friends', app.send)
+    await b.toggle()
+    expect(await b.toggle()).toBe(false)
+    expect(app.sent.at(-1)).toEqual([false, { device: DEVICE, app: 'cc.mira.app' }])
+    expect(b.on()).toBe(false)
+    expect(app.asked()).toBe(1)
+  })
+
+  it('stays off when the player or iOS says no, and when the room says it holds nothing', async () => {
+    const denied = setup(async () => null), b = denied.make()
+    b.enter('friends', denied.send)
+    expect(await b.toggle()).toBe(false)
+    expect(denied.sent).toEqual([])
+    expect(b.on()).toBe(false)
+
+    const app = setup(phone), c = app.make()
+    c.enter('friends', app.send)
+    await c.toggle()
+    c.answered(false)
+    expect(c.on()).toBe(false)
   })
 })
