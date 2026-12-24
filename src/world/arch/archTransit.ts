@@ -1,0 +1,362 @@
+/**
+ * World arch (#993): the sequence of a crossing.
+ *
+ * A vehicle drives through the opening. Its motion is captured in the arch's frame, the vehicle
+ * is held (nothing moves it, and nothing about it is reset: its toggles, modes and Zorb stay as
+ * they are), the room and the world change by the same path a change of public world takes, and
+ * when the far world's ground and its arch exist the vehicle is put at the far arch with the
+ * motion it brought, the camera snaps and the player has control again. There is no tunnel and
+ * no effect: the far view fills the screen as the vehicle passes the frame, and the time the
+ * vehicle is held is the whole cost, recorded in `lastHold` with its parts.
+ *
+ * Every wait has a limit and a safe end, so a player is never left held:
+ * - The arch is shut while the destination room cannot be reached: a vehicle that drives
+ *   through a shut arch is not held and not moved. It drives through the frame on its own world.
+ * - If the switch is refused as it starts, the vehicle is not held and not moved.
+ * - If the far room does not answer in time the vehicle arrives on the far world all the same
+ *   (the net client plays on without a room and keeps trying, as for any join).
+ * - If the far world has no arch (its room turned the setting off) or its ground is not built in
+ *   time, the vehicle is released at that world's pad, or where it stands, keeping its modes.
+ *
+ * AGENTS.md, "nothing but physics moves a player for where they drove": a crossing is the
+ * player's own drive through a door, like the gateway gun's. This file moves a vehicle only
+ * after `checkArchCrossing` saw that vehicle go front to back through the opening under its own
+ * speed. Bots never use it: it is given the player's vehicle and nothing else.
+ *
+ * The module knows nothing of the shell, the net client or the terrain: `ArchTransitHooks`
+ * supplies them (wired in src/main.ts), so the sequence runs in a unit test with stand-ins.
+ */
+import * as THREE from 'three'
+import type { QuatLike, Vec3Like } from '../../gear/portal/portalMath'
+import { applyCarry, captureCarry, checkArchCrossing, createPlateStepper } from './archCrossing'
+import type { ArchCarry, ArchDestination, ArchStepPlate, PortalPose } from './contract'
+
+/** After the far ground is built, how long to wait for the far room before arriving without it, ms. */
+export const ARCH_ROOM_WAIT_MS = 2500
+/** The longest a vehicle is ever held, ms. Past it the vehicle is released wherever it can be. */
+export const ARCH_HOLD_LIMIT_MS = 12000
+/** No second crossing for this long after one ends, ms: an arrival sits on the far arch's plane. */
+export const ARCH_COOLDOWN_MS = 900
+
+/** Within this distance of the arch the shown destination is warmed, metres. */
+export const ARCH_PREPARE_RANGE = 120
+
+export interface TransitBody {
+  translation(): Vec3Like
+  rotation(): QuatLike
+  linvel(): Vec3Like
+  angvel(): Vec3Like
+  bodyType(): number
+  setBodyType(type: number, wake: boolean): void
+  isValid?(): boolean
+  readonly handle?: number
+}
+
+export interface TransitVehicle {
+  readonly body: TransitBody
+  readonly bottomOffset?: number
+  teleportPose(position: THREE.Vector3, rotation: THREE.Quaternion, linvel: THREE.Vector3, angvel: THREE.Vector3): void
+}
+
+/** What the far side offers once its ground is built. */
+export interface ArchArrivalSite {
+  /** The far arch, or null when that world has none. */
+  readonly pose: PortalPose | null
+  heightAt(x: number, z: number): number
+}
+
+export interface ArchTransitHooks {
+  now(): number
+  /** The player's own vehicle. Never a bot's or a remote player's. */
+  vehicle(): TransitVehicle | undefined
+  /** This world's arch in the wrap image nearest the vehicle, or null when there is none built. */
+  nearArch(): PortalPose | null
+  /** The floor plates of this world's arch, in its frame. */
+  plates?(): readonly ArchStepPlate[]
+  /** The destination shown now, or null when the arch shows nothing. */
+  destination(): ArchDestination | null
+  /** A plate was passed over: show the previous (-1) or next (1) destination. */
+  step?(dir: -1 | 1): void
+  /** Start warming the destination: its room's connection and its ground. Called while near. */
+  prepare?(destination: ArchDestination): void
+  /** True when the destination's room can be reached now. False keeps the arch shut. */
+  open(destination: ArchDestination): boolean
+  /** Change room and world to the destination. False if it was refused: nothing has changed. */
+  begin(destination: ArchDestination): boolean
+  /** True once the far ground is completely built and drawn. */
+  groundReady(): boolean
+  /** True once the far room has welcomed the player. */
+  roomReady(): boolean
+  /** The far world's arch and ground. Called only after the far ground has been swapped in. */
+  arrivalSite(): ArchArrivalSite
+  /** The arch arrival could not be made: put the vehicle at this world's pad, keeping its modes. */
+  seatAtPad(vehicle: TransitVehicle): void
+  /** The far view fills the screen (true, at the crossing) or hands back to the real world (false). */
+  fillView?(on: boolean, destination: ArchDestination): void
+  /** The vehicle is out of the far arch: snap the camera behind it. */
+  onArrive?(rotation: THREE.Quaternion, position: THREE.Vector3): void
+  /** A vehicle drove at an arch that could not take it. The arch shows it is shut. */
+  onShut?(destination: ArchDestination | null, reason: 'unreachable' | 'refused' | 'no-destination'): void
+  /** The body type that holds a vehicle still (RAPIER.RigidBodyType.KinematicPositionBased). */
+  readonly heldBodyType: number
+}
+
+/** One crossing's timings, ms from the crossing. Unset parts did not happen. */
+export interface ArchHoldReport {
+  destination: ArchDestination
+  /** The far ground's heights and collider were swapped in. */
+  groundSwapped?: number
+  /** The far ground was fully built and drawn. */
+  groundReady?: number
+  /** The far room welcomed the player. */
+  roomReady?: number
+  /** Control returned: the whole hold. */
+  released: number
+  how: 'arch' | 'pad' | 'limit'
+  /** True when the destination had been prepared before the crossing. */
+  prepared: boolean
+}
+
+interface Crossing {
+  readonly destination: ArchDestination
+  readonly carry: ArchCarry
+  readonly vehicle: TransitVehicle
+  readonly bodyType: number
+  readonly startedAt: number
+  readonly prepared: boolean
+  swappedAt: number
+  groundAt: number
+  roomAt: number
+  /** Set when the net client has asked whether this entry came by the arch. */
+  claimed: boolean
+}
+
+const _pos = new THREE.Vector3()
+const _rot = new THREE.Quaternion()
+const _lin = new THREE.Vector3()
+const _ang = new THREE.Vector3()
+const _zero = new THREE.Vector3()
+
+const alive = (v: TransitVehicle | undefined): v is TransitVehicle =>
+  !!v && (typeof v.body.isValid !== 'function' || v.body.isValid())
+
+export class ArchTransit {
+  private crossing: Crossing | null = null
+  private readonly prev = { x: 0, y: 0, z: 0 }
+  private hasPrev = false
+  private prevBody: TransitBody | null = null
+  private coolUntil = -Infinity
+  private stepper: ReturnType<typeof createPlateStepper> | null = null
+  private stepperPlates: readonly ArchStepPlate[] | null = null
+  private preparedFor: ArchDestination | null = null
+  /** True from the arrival until the net client has asked about it once (`claimArrival`). */
+  private unclaimedArrival = false
+
+  /** The last finished crossing's timings, for the hold breakdown. */
+  lastHold: ArchHoldReport | null = null
+
+  constructor(private readonly hooks: ArchTransitHooks) {}
+
+  /** True while a vehicle is held between worlds. */
+  get arriving(): boolean { return this.crossing !== null }
+
+  /**
+   * Warm the destination: the arch calls this when a player is near and looking. Safe to call
+   * every frame; it acts once per destination.
+   */
+  prepare(destination: ArchDestination): void {
+    if (this.crossing) return
+    const known = this.preparedFor
+    if (known && known.recipe === destination.recipe && known.seed === destination.seed) return
+    this.preparedFor = destination
+    try { this.hooks.prepare?.(destination) } catch (error) { console.warn('World arch: prepare failed', error) }
+  }
+
+  /**
+   * After each physics step: watch the player's vehicle for a pass over a plate and for a
+   * crossing. While a vehicle is held, see whether it can arrive.
+   */
+  postPhysics(): void {
+    if (this.crossing) { this.advance(); return }
+    const vehicle = this.hooks.vehicle()
+    const arch = this.hooks.nearArch()
+    if (!alive(vehicle) || !arch) { this.hasPrev = false; this.stepper?.reset(); return }
+    const t = vehicle.body.translation()
+    if (!Number.isFinite(t.x + t.y + t.z)) { this.hasPrev = false; return }
+    if (!this.hasPrev || this.prevBody !== vehicle.body) {
+      this.prev.x = t.x; this.prev.y = t.y; this.prev.z = t.z
+      this.hasPrev = true
+      this.prevBody = vehicle.body
+      return
+    }
+    this.watchPlates(arch, t)
+    // Close enough that a crossing may follow: warm what is shown now. The arch's own module may
+    // call `prepare` sooner, when a player is near and looking.
+    if (Math.hypot(t.x - arch.p[0], t.y - arch.p[1], t.z - arch.p[2]) < ARCH_PREPARE_RANGE) {
+      const shown = this.hooks.destination()
+      if (shown) this.prepare(shown)
+    }
+    const crossed = this.hooks.now() >= this.coolUntil && checkArchCrossing(arch, this.prev, t, vehicle.body.linvel())
+    this.prev.x = t.x; this.prev.y = t.y; this.prev.z = t.z
+    if (crossed) this.cross(vehicle, arch)
+  }
+
+  /** Each frame: the limits run on the wall clock, so a stalled physics step cannot outlast them. */
+  update(): void {
+    if (this.crossing) this.advance()
+  }
+
+  /**
+   * The far ground's heights and collider have just been swapped in (a terrain rebuild listener,
+   * in place of the pad seat). Put the held vehicle at the far arch, still held, so no physics
+   * step and no safety net ever sees it under the new ground.
+   */
+  onGround(): void {
+    const c = this.crossing
+    if (!c || !alive(c.vehicle)) return
+    if (!c.swappedAt) c.swappedAt = this.hooks.now()
+    this.place(c, false)
+  }
+
+  /**
+   * Asked by the net client when it would place an arrival on the pad: true, once, when this
+   * entry came by the arch, so the pad seat, the fresh vehicle and the arrival sound are skipped.
+   */
+  claimArrival(): boolean {
+    if (this.crossing) { this.crossing.claimed = true; return true }
+    if (!this.unclaimedArrival) return false
+    this.unclaimedArrival = false
+    return true
+  }
+
+  /** The world is being left another way (the lobby, a reload): let go without placing anything. */
+  cancel(): void {
+    const c = this.crossing
+    if (!c) return
+    this.crossing = null
+    this.unhold(c)
+    try { this.hooks.fillView?.(false, c.destination) } catch { /* cosmetic */ }
+  }
+
+  private watchPlates(arch: PortalPose, at: Vec3Like): void {
+    const plates = this.hooks.plates?.()
+    if (!plates || plates.length === 0 || !this.hooks.step) return
+    if (plates !== this.stepperPlates) {
+      this.stepperPlates = plates
+      this.stepper = createPlateStepper(plates)
+    }
+    const dir = this.stepper!.update(arch, at)
+    if (dir !== 0) {
+      try { this.hooks.step(dir) } catch (error) { console.warn('World arch: step failed', error) }
+    }
+  }
+
+  private cross(vehicle: TransitVehicle, arch: PortalPose): void {
+    const now = this.hooks.now()
+    // One answer per pass, whatever it is: a shut arch must not be asked again every step.
+    this.coolUntil = now + ARCH_COOLDOWN_MS
+    const destination = this.hooks.destination()
+    if (!destination) { this.shut(null, 'no-destination'); return }
+    if (!this.hooks.open(destination)) { this.shut(destination, 'unreachable'); return }
+    const body = vehicle.body
+    const carry = captureCarry(arch, { pos: body.translation(), rot: body.rotation(), linvel: body.linvel(), angvel: body.angvel() })
+    if (!carry) return
+    const prepared = this.preparedFor !== null && this.preparedFor.recipe === destination.recipe && this.preparedFor.seed === destination.seed
+    let begun = false
+    try { begun = this.hooks.begin(destination) } catch (error) { console.warn('World arch: the switch failed to start', error) }
+    // Refused: nothing has been touched, so the vehicle simply drives on where it is.
+    if (!begun) { this.shut(destination, 'refused'); return }
+    const bodyType = body.bodyType()
+    if (bodyType !== this.hooks.heldBodyType) body.setBodyType(this.hooks.heldBodyType, true)
+    this.crossing = { destination, carry, vehicle, bodyType, startedAt: now, prepared, swappedAt: 0, groundAt: 0, roomAt: 0, claimed: false }
+    this.preparedFor = null
+    this.hasPrev = false
+    this.stepper?.reset()
+    try { this.hooks.fillView?.(true, destination) } catch { /* cosmetic */ }
+  }
+
+  private shut(destination: ArchDestination | null, reason: 'unreachable' | 'refused' | 'no-destination'): void {
+    try { this.hooks.onShut?.(destination, reason) } catch { /* cosmetic */ }
+  }
+
+  private advance(): void {
+    const c = this.crossing
+    if (!c) return
+    const now = this.hooks.now()
+    if (!alive(c.vehicle)) { this.crossing = null; return }
+    const elapsed = now - c.startedAt
+    if (c.swappedAt) {
+      if (!c.groundAt && this.hooks.groundReady()) c.groundAt = now
+      if (!c.roomAt && this.hooks.roomReady()) c.roomAt = now
+      // The room may answer with a world of its own, which rebuilds the ground again: wait for
+      // both, but for the room only so long.
+      const roomDone = c.roomAt > 0 || (c.groundAt > 0 && now - c.groundAt >= ARCH_ROOM_WAIT_MS)
+      if (c.groundAt && roomDone && this.hooks.groundReady()) { this.finish(c, this.place(c, true) ? 'arch' : 'pad'); return }
+    }
+    if (elapsed >= ARCH_HOLD_LIMIT_MS) {
+      // Out of time. With ground under it the arch arrival still holds; otherwise the pad.
+      // `place` seats at the pad itself when the far world has no arch.
+      if (c.swappedAt) this.place(c, true)
+      else {
+        this.unhold(c)
+        try { this.hooks.seatAtPad(c.vehicle) } catch (error) { console.warn('World arch: pad seat failed', error) }
+      }
+      this.finish(c, 'limit')
+    }
+  }
+
+  /**
+   * Put the vehicle at the far arch. `moving` false keeps it held and still; true hands it back
+   * with the motion it brought. Returns false when the far world has no arch to arrive at, having
+   * seated the vehicle at the pad instead when `moving`.
+   */
+  private place(c: Crossing, moving: boolean): boolean {
+    let site: ArchArrivalSite | null = null
+    try { site = this.hooks.arrivalSite() } catch (error) { console.warn('World arch: no arrival site', error) }
+    const out = site?.pose ? applyCarry(site.pose, c.carry, c.vehicle.bottomOffset ?? 0.9, (x, z) => site!.heightAt(x, z)) : null
+    if (!out) {
+      if (moving) {
+        this.unhold(c)
+        try { this.hooks.seatAtPad(c.vehicle) } catch (error) { console.warn('World arch: pad seat failed', error) }
+      }
+      return false
+    }
+    _pos.set(out.pos.x, out.pos.y, out.pos.z)
+    _rot.set(out.rot.x, out.rot.y, out.rot.z, out.rot.w)
+    if (!moving) {
+      c.vehicle.teleportPose(_pos, _rot, _zero, _zero)
+      return true
+    }
+    this.unhold(c)
+    _lin.set(out.linvel.x, out.linvel.y, out.linvel.z)
+    _ang.set(out.angvel.x, out.angvel.y, out.angvel.z)
+    c.vehicle.teleportPose(_pos, _rot, _lin, _ang)
+    try { this.hooks.onArrive?.(_rot, _pos) } catch (error) { console.warn('World arch: camera snap failed', error) }
+    return true
+  }
+
+  private unhold(c: Crossing): void {
+    if (!alive(c.vehicle)) return
+    if (c.vehicle.body.bodyType() !== c.bodyType) c.vehicle.body.setBodyType(c.bodyType, true)
+  }
+
+  private finish(c: Crossing, how: ArchHoldReport['how']): void {
+    const now = this.hooks.now()
+    this.crossing = null
+    this.unclaimedArrival = !c.claimed
+    this.coolUntil = now + ARCH_COOLDOWN_MS
+    this.hasPrev = false
+    const since = (at: number): number | undefined => (at ? at - c.startedAt : undefined)
+    this.lastHold = {
+      destination: c.destination,
+      groundSwapped: since(c.swappedAt),
+      groundReady: since(c.groundAt),
+      roomReady: since(c.roomAt),
+      released: now - c.startedAt,
+      how,
+      prepared: c.prepared,
+    }
+    try { this.hooks.fillView?.(false, c.destination) } catch { /* cosmetic */ }
+    console.info(`world arch: held ${Math.round(this.lastHold.released)} ms (${how})`, this.lastHold)
+  }
+}

@@ -228,6 +228,17 @@ export interface NetContext {
   onWelcome?(): void
   /** Restore a valid in-play reload pose before publishing the first position. */
   restoreArrivalPose?(offline?: boolean): boolean
+  /**
+   * World arch (#993): true while the player's vehicle is held between worlds. The arrival is
+   * not placed and no position is published until it is released, so a player on the far world
+   * first sees the vehicle as it leaves the arch, moving.
+   */
+  arrivalHeld?(): boolean
+  /**
+   * World arch (#993): true when a remote vehicle that has just left was driving into this
+   * world's arch. It is removed without the departure effect: it went through a door.
+   */
+  leftByArch?(vehicle: Vehicle): boolean
   /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -1497,7 +1508,8 @@ export class NetClient implements System {
     this.cordHint()
     if (!this.connected) return
     if (this.arrivalSpawnNeeded) {
-      if (this.ctx.terrain.ready === false) return
+      // #993: an arch arrival is placed by the arch, on release (ctx.arrivalHeld).
+      if (this.ctx.terrain.ready === false || this.ctx.arrivalHeld?.()) return
       this.placeArrivalAfterWelcome()
     }
     if (this.pendingPadStack) {
@@ -2568,11 +2580,32 @@ export class NetClient implements System {
     this.arrivals?.admit(info.id, vehicle, !isBotId(info.id))
     this.uiDirty = true
     // A paced arrival is heard when it is shown, with its cloud.
-    if (!this.arrivals?.isWaiting(info.id)) {
+    // #993: a first state that carries the snap flag came through a door (the world arch),
+    // moving. It is simply there: no arrival cloud and no arrival sound.
+    if (!this.arrivals?.isWaiting(info.id) && !s.teleported) {
       this.ctx.onRemoteArrival?.(vehicle)
       this.ctx.audio?.play('materialize', { x: sx, y: s.p[1], z: sz })
     }
     return r
+  }
+
+  /** World arch (#993): whether the remote player `id`, leaving now, was driving into the arch. Never a bot. */
+  private leftThroughArch(id: number): boolean {
+    if (isBotId(id)) return false
+    const r = this.remotes.get(id)
+    if (!r) return false
+    try { return this.ctx.leftByArch?.(r.vehicle) === true } catch { return false }
+  }
+
+  /**
+   * World arch (#993): publish the player's pose now, ahead of the send timer. The arch calls it
+   * as the vehicle passes the frame, so those left behind last see it in the opening.
+   */
+  announcePose(): void {
+    if (!this.connected || this.heartbeat.paused || this.arrivalSpawnNeeded || this.pendingPadStack) return
+    if (typeof document !== 'undefined' && document.hidden) return
+    this.sendTimer = 0
+    this.sendState()
   }
 
   /** `depart`: leave in the departure effect rather than vanish (one player or bot leaving). */
@@ -3007,7 +3040,7 @@ export class NetClient implements System {
         this.updateBotRole()
         this.applyHostBotOverrides()
         this.bounds.slot = msg.slot
-        if (this.arrivalSpawnNeeded && this.ctx.terrain.ready !== false) this.placeArrivalAfterWelcome()
+        if (this.arrivalSpawnNeeded && this.ctx.terrain.ready !== false && !this.ctx.arrivalHeld?.()) this.placeArrivalAfterWelcome()
         this.everWelcomed = true
         this.resendUnsent()
         // Announce our pose immediately (paused heartbeat if hidden/paused, else live state)
@@ -3052,7 +3085,8 @@ export class NetClient implements System {
         this.botKinds.delete(msg.id)
         this.players.delete(msg.id)
         this.syncBotPlayerCount()
-        this.removeRemote(msg.id, true)
+        // #993: a vehicle that drove into the world arch is gone through it, with no departure effect.
+        this.removeRemote(msg.id, !this.leftThroughArch(msg.id))
         if (this.pendingPadStack?.expected.delete(msg.id)) {
           this.pendingPadStack.seen.delete(msg.id)
           if (this.pendingPadStack.seen.size >= this.pendingPadStack.expected.size) this.finishPadStack()

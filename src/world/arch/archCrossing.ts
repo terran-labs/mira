@@ -122,6 +122,20 @@ export function checkArchCrossing(arch: PortalPose, prev: Vec3Like, curr: Vec3Li
   return y >= -ARCH_OPENING_HEIGHT / 2 - ARCH_SILL_SLACK && y <= ARCH_OPENING_HEIGHT / 2 - ARCH_TOP_MARGIN
 }
 
+/**
+ * True when `pos` is in the arch's doorway: inside the opening's width and height, from a few
+ * metres in front of the plane to just behind it. For those left behind: a vehicle whose last
+ * known place is here when its player leaves went through the arch.
+ */
+export function inArchDoorway(arch: PortalPose, pos: Vec3Like, front = 8, behind = 3): boolean {
+  if (!finite3(pos)) return false
+  const f = orthonormalPortalFrame(arch.n, arch.up)
+  const p = toFrame(f, [pos.x - arch.p[0], pos.y - arch.p[1], pos.z - arch.p[2]])
+  return Math.abs(p[0]) <= ARCH_OPENING_WIDTH / 2
+    && p[1] >= -ARCH_OPENING_HEIGHT / 2 - ARCH_SILL_SLACK && p[1] <= ARCH_OPENING_HEIGHT / 2
+    && p[2] <= front && p[2] >= -behind
+}
+
 /** The vehicle's motion in the arch's frame, taken as it passes the plane. Null if any of it is not finite. */
 export function captureCarry(
   arch: PortalPose,
@@ -273,10 +287,13 @@ export function archDestinationRoom(
   if (dest === null) return null
   const origin = canonicalRoom(originRoom)
   if (isDefaultRoom(origin) || exactPublicBase(origin)) return { room: `public-${destRecipe}`, shared: 'public' }
+  let group = origin
+  let home = recipeCode(originRecipe)
   const reached = ARCH_ROOM_RE.exec(origin)
-  const validHome = reached && Number.parseInt(reached[2], 36) < RECIPE_IDS.length && Number.parseInt(reached[3], 36) < RECIPE_IDS.length
-  const group = validHome ? reached[1] : origin
-  const home = validHome ? reached[2] : recipeCode(originRecipe)
+  if (reached && Number.parseInt(reached[2], 36) < RECIPE_IDS.length && Number.parseInt(reached[3], 36) < RECIPE_IDS.length) {
+    group = reached[1]
+    home = reached[2]
+  }
   if (home === null) return null
   if (dest === home) return { room: group, shared: 'private' }
   return { room: `${group.slice(0, ARCH_GROUP_CHARS)}__${home}${dest}`, shared: 'private' }
