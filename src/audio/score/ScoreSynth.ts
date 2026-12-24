@@ -66,8 +66,15 @@ const overtoneCurve = (() => {
 })()
 /** The band a phone speaker can move and the ear reads as the pitch of a note below it, Hz. */
 export const SMALL_SPEAKER_BAND = [350, 1400] as const
-/** Level of each shaped copy at amount 1, beside its instrument. Starting values; the owner has not judged them yet. */
-const SMALL_SPEAKER_KICK = 0.5, SMALL_SPEAKER_BASS = 0.6, SMALL_SPEAKER_THUMP = 0.3
+/**
+ * Level of each shaped copy at amount 1, beside its instrument. The bass was 0.6 at first; by ear
+ * (23 December 2026, through the speaker model) 60% of that let the line be followed on Alpine
+ * and the full amount turned it into a buzzing brass part, so full is now where 60% was. The
+ * kick's two copies are set apart from it: raising the bass never fixes a missing pulse.
+ */
+const SMALL_SPEAKER_KICK = 0.5, SMALL_SPEAKER_BASS = 0.36, SMALL_SPEAKER_THUMP = 0.3
+/** The bass copy stops lower than the band's top: its upper overtones were the buzz. */
+const SMALL_SPEAKER_BASS_TOP = 1000
 /** The kick's thump on a small speaker sits in this octave (Hz), on the chord's root. */
 const THUMP_OCTAVE = [350, 700] as const
 /** The chord root `hz`, moved by octaves into the thump's octave. */
@@ -456,14 +463,14 @@ export class ScoreSynth {
     // of each, kept to the band such a speaker does play, lets the ear supply the missing pitch.
     // Each copy joins its instrument's own bus, so it sleeps and ducks with it, and is left
     // unplugged at amount 0: the score is then exactly what it was.
-    const overtones = (from: AudioNode, to: AudioNode, drive: number, amount: number) => {
+    const overtones = (from: AudioNode, to: AudioNode, drive: number, amount: number, top: number = SMALL_SPEAKER_BAND[1]) => {
       const shaper = own(c.createWaveShaper()); shaper.curve = overtoneCurve; shaper.oversample = '2x'
-      const low = filter('highpass', SMALL_SPEAKER_BAND[0]), high = filter('lowpass', SMALL_SPEAKER_BAND[1]), level = gain(0)
+      const low = filter('highpass', SMALL_SPEAKER_BAND[0]), high = filter('lowpass', top), level = gain(0)
       from.connect(gain(drive, shaper)); shaper.connect(low).connect(high).connect(level)
       this.smallTaps.push([level, to, amount])
     }
     overtones(this.kickVca, this.drumBus, 2.2, SMALL_SPEAKER_KICK)
-    overtones(this.bassVca, this.bassBus, 3, SMALL_SPEAKER_BASS)
+    overtones(this.bassVca, this.bassBus, 3, SMALL_SPEAKER_BASS, SMALL_SPEAKER_BASS_TOP)
     // The kick falls to 38 Hz within a few milliseconds and its overtones fall out of the band
     // with it (measured: still 17 dB under the mix). So it also gets a thump: the kick's own
     // signal multiplied onto a tone on the chord's root, a few octaves up. The product sits at
