@@ -37,7 +37,7 @@ import { createCaveFindMaterial } from './caveFinds'
 import { type CavernWondersPlan, CavernWondersObject, caveDripstoneDensity, planCavernWonders } from './formations'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry, OUTER_ROCK_ISO } from './rockMaterial'
-import { cavernSunShare } from './sunReach'
+import { POOL_SUN, cavernSunShare } from './sunReach'
 import { horizonSky, horizonToward } from '../../sky/horizonSky'
 import { caveBounce } from './caveBounce'
 
@@ -1492,7 +1492,7 @@ export class Caverns implements System {
       }
       if (!near || dxSun * sun.x + dySun * sun.y + dzSun * sun.z > SUN_STEP_COS) continue
       sun.x = dxSun; sun.y = dySun; sun.z = dzSun
-      sun.target = cavernSunShare(this.sampler.data, entry.placement, sun)
+      sun.target = cavernSunShare(this.sampler.data, entry.placement, sun, this.landAt)
       // A first measurement is shown at once; later ones ease in.
       if (!sun.measured) { sun.share = sun.target; sun.measured = true }
       this.sunCursor = (this.sunCursor + k + 1) % n
@@ -1506,6 +1506,25 @@ export class Caverns implements System {
       entry.far.ground.userData.caveSunShare = sun.share
       entry.far.rock.userData.caveSunShare = sun.share
     }
+  }
+
+  private readonly landAt = (x: number, z: number): number => this.sampler.heightAt(x, z)
+
+  /**
+   * How much of the sunlight on open ground the spring cave nearest the camera has on its pool to throw
+   * on its walls (#819), 0 to 1. One cave's figure serves every cave in view, since past 34 m a pool throws
+   * next to nothing (material.ts).
+   */
+  poolSun(): number {
+    const cam = this.camera?.position, size = this.sampler.data.size
+    let best = 1, nearest = Infinity
+    for (const { placement: c, sun } of this.entries) {
+      if (!c.solved || !sun.measured) continue
+      const dx = cam ? wrapDelta(cam.x, c.solved.pool.x, size) : 0, dz = cam ? wrapDelta(cam.z, c.solved.pool.z, size) : 0
+      const d = dx * dx + dz * dz
+      if (d < nearest) { nearest = d; best = Math.min(1, sun.share * POOL_SUN) }
+    }
+    return best
   }
 
   /**

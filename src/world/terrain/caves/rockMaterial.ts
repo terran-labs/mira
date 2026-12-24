@@ -27,6 +27,7 @@ import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
 import { CAVE_MIN_EDGE, caveFillFollowsAccess } from './skyAccessParams'
 import { caveMinimumRadiance, doorwayInside } from './skyAccessNodes'
+import { POOL_SUN } from './sunReach'
 import { CAVE_LIGHT_HUE, caveAccessAt, caveOwnRockAt, caveThresholdAt } from '../../sky/terminatorNodes'
 import { mouthBlendAt, mouthDamp, mouthEarthColour, mouthFieldNear, mouthSkyShare, mouthSurface, setMouthStoneProfile } from './mouthBlend'
 
@@ -433,7 +434,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       // while fading gently deeper into the back of the vault via `light` (0.38..1.0).
       const ceilingWall = float(1).sub(normalGeometry.y.mul(0.35)).clamp(0.65, 1.35)
       const depthFade = light.mul(0.55).add(0.45)
-      out.addAssign(rgb.mul(sunOnGround).mul(fill.mul(ceilingWall).mul(depthFade).mul(reach).mul(0.55 / Math.PI)))
+      // A pool passes on only the sun it has: a cave in its hill's shadow throws none (#819).
+      const has = mix(float(1), sunShare.mul(POOL_SUN).min(1), own)
+      out.addAssign(rgb.mul(sunOnGround).mul(fill.mul(ceilingWall).mul(depthFade).mul(reach).mul(has).mul(0.55 / Math.PI)))
     })
     return out
   })(), vec3(0))

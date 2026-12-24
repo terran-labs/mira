@@ -65,7 +65,7 @@ import {
 } from './macroRelief'
 import { caveAccessAt, caveOwnRockAt, caveThresholdAt, daylightAt } from '../sky/terminatorNodes'
 import { mouthBlendAt, mouthSkyShare, mouthSurface, setMouthPalette } from './caves/mouthBlend'
-import { caveMinimumRadiance, doorwayInside, setTerrainSkyHeight, sunOnOpenGround } from './caves/skyAccessNodes'
+import { caveMinimumRadiance, doorwayInside, setTerrainSkyHeight, sunOnPool } from './caves/skyAccessNodes'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
@@ -3107,8 +3107,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // Eyes near a pool adapt to its light. From the hill outside, the same light made the back wall
         // brighter than the brow over it, and the mouth read inside out (as rockMaterial.ts, adaptation).
         const toEye = cameraPosition.sub(positionWorld)
-        const adapted = mix(float(1), float(0.12), smoothstep(12 * 12, 34 * 34, toEye.dot(toEye)))
-        const thrown = biomeLava ? CAVE_LAVA_LIGHT.mul(glow) : sunOnOpenGround.mul(caveAccessAt(positionWorld)).mul(within).mul(adapted).mul(0.55 / Math.PI)
+        const adapted = mix(float(1), float(0.03), smoothstep(12 * 12, 34 * 34, toEye.dot(toEye)))
+        const thrown = biomeLava ? CAVE_LAVA_LIGHT.mul(glow) : sunOnPool.mul(caveAccessAt(positionWorld)).mul(within).mul(adapted).mul(0.55 / Math.PI)
         out.addAssign(diffuseColor.rgb.mul(thrown).mul(lit))
       })
     }

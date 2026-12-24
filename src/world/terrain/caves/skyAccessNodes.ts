@@ -398,8 +398,11 @@ export const openGroundMinimumRadiance: N = uniform(openMinValue).setGroup(rende
   return openMinValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
 })
 
-/** The sun's light on open level ground, black once it has set. ProceduralTerrain.ts sets it once a frame. */
-export const sunOnOpenGround: N = uniform(new Color(0, 0, 0)).setGroup(renderGroup)
+/**
+ * The sun's light on the pool of the spring cave nearest the camera (#819): what open level ground gets,
+ * times how much of that pool and its doorstep the sun reaches. ProceduralTerrain.ts sets it once a frame.
+ */
+export const sunOnPool: N = uniform(new Color(0, 0, 0)).setGroup(renderGroup)
 
 /**
  * How much a point is inside a cave, for the walls' minimum: 0 in open air, all of it a short way past

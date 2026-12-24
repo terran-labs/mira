@@ -590,7 +590,7 @@ export const CAVE_LIGHT_HUE = [1.04, 1, 0.94] as const
 /** What ground in a hill's shadow sends back up of the sky light it still gets: its mean albedo. */
 const SHADED_GROUND = 0.28
 /** The share of its sky light a cave keeps when looked into from the open, 34 m off and more. */
-const CAVE_FROM_AFAR = 0.3
+const CAVE_FROM_AFAR = 0.1
 
 class TerminatorSkyLightNode extends HemisphereLightNode {
   static get type() { return 'TerminatorSkyLightNode' }
@@ -616,6 +616,13 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     caveAccessHere(builder, litWorld(builder))
     const cave = accessByBuilder.get(builder)
     let unlit: N | null = null
+    if (cave?.own && cave.threshold) {
+      // Eyes used to the day see little past a cave's door, and get used to its dark as they come up to it. A
+      // cave in its hill's shadow was lighter within than its own brow, and read as a stain on the hill. The
+      // cave's own rock takes it too: left out, the back wall stood as a pale smooth lens in the dark.
+      const eye = cameraPosition.sub(litWorld(builder))
+      unlit = mix(1, CAVE_FROM_AFAR, cave.own.mul(smoothstep(1, 8, cave.threshold)).mul(smoothstep(12 * 12, 34 * 34, eye.dot(eye))))
+    }
     if (cave?.own && cave.threshold && !(builder.material as { userData?: { caveRock?: boolean } }).userData?.caveRock) {
       const deep = cave.own.mul(smoothstep(3, 12, cave.threshold)).mul(0.9)
       // The light from below is sunlit country's, green as its meadows. Before a cave the ground is stone, earth
@@ -630,10 +637,6 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
       const offStone = (light: N): N => mix(light, stony(light), deep)
       self.colorNode = offStone(sky)
       self.groundColorNode = offStone(below)
-      // Eyes used to the day see little past a cave's door, and get used to its dark as they come up to it. A
-      // cave in its hill's shadow was lighter within than its own brow, and read as a stain on the hill.
-      const eye = cameraPosition.sub(litWorld(builder))
-      unlit = mix(1, CAVE_FROM_AFAR, cave.own.mul(smoothstep(1, 8, cave.threshold)).mul(smoothstep(12 * 12, 34 * 34, eye.dot(eye))))
     }
     ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
     self.colorNode = sky

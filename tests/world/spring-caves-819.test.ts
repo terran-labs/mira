@@ -9,6 +9,7 @@
  *  - a corner pressed into a cave's wall answered with the hill far above it, which throws the vehicle there;
  *  - a shelf in the pool that is neither drawn as rock nor known to the game, which wedged a truck;
  *  - a pool the phone's water draws as dry ground;
+ *  - a cave in its hill's shadow lit by a sun it cannot see, paler within than its own brow;
  *  - the open face of a cliff beside a cave drawn black, as if it were under the cave's roof;
  *  - a lobby kept waiting while its small planet maps solve caves nobody can see on them.
  */
@@ -26,6 +27,7 @@ import { buildAccessGrid } from '../../src/world/terrain/caves/skyAccess'
 import { gridDistanceAt } from '../../src/world/terrain/caves/skyAccessParams'
 import { HEAD_REACH } from '../../src/world/terrain/caves/springHead'
 import { type SolvedCave, solvedPlanAt, solvedRockAt } from '../../src/world/terrain/caves/springSolve'
+import { cavernSunShare } from '../../src/world/terrain/caves/sunReach'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -200,6 +202,14 @@ describe('spring caves in real worlds (#819)', () => {
         expect(asked, `${name}, cave ${i}`).toBeGreaterThan(50)
         expect(off / asked, `${name}, cave ${i}`).toBeLessThan(0.01)
       }
+    }
+  })
+
+  it('lights a pool from the sun it faces and never from one behind its hill', () => {
+    for (const { name, data, caves } of worlds) for (const [i, c] of caves.entries()) {
+      const { outX, outZ } = c.mouths![0], low = Math.tan(12 * Math.PI / 180), label = `${name}, cave ${i}`
+      expect(cavernSunShare(data, c, { x: outX, y: low, z: outZ }), label).toBeGreaterThan(0)
+      expect(cavernSunShare(data, c, { x: -outX, y: low, z: -outZ }), label).toBe(0)
     }
   })
 
