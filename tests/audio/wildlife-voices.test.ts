@@ -3,14 +3,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { GameAudio, HOOVES_REACH, LOON_REACH } from '../../src/audio'
 import * as THREE from 'three/webgpu'
 import { faunaRange } from '../../shared/faunaParams'
-import { params, worldSeed } from '../../shared/params'
+import { params } from '../../shared/params'
 import type { Game } from '../../src/core/Game'
 import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
 import {
   CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, LOON_SLOT_SECONDS, emitCreatureSound, loonCalls, loonHour, onCreatureSound,
 } from '../../src/world/creatureSounds'
-import { currentHour, setDayClock } from '../../src/world/sky/dayCycle'
-import { localHourOr } from '../../src/world/sky/localHour'
+import { setDayClock } from '../../src/world/sky/dayCycle'
 
 function fixture() {
   const context = { state: 'running', currentTime: 100 }
@@ -53,17 +52,21 @@ describe('wildlife voices', () => {
       // Shore by the camera, open deep water beyond it: the loon's kind of lake.
       (_x, z) => (z < -25 ? -6 : 0.6), () => 0)
     const stop = onCreatureSound(kind => { if (kind === CREATURE_SOUND_LOON) heard.push(kind) })
-    const calls = (slot: number) => loonCalls(slot, worldSeed.value, localHourOr(currentHour(slot * LOON_SLOT_SECONDS + 1)))
     let seconds = 0
-    const at = (slot: number, x: number) => {
+    // A few frames from the start of `slot`, the camera at `x`.
+    const at = (slot: number, x: number, frames = 3) => {
       camera.position.set(x, 2, 0); now = slot * LOON_SLOT_SECONDS + 1
-      for (let i = 0; i < 3; i++) { seconds += 0.1; now += 0.1; fauna.update(seconds) }
+      for (let i = 0; i < frames; i++) { seconds += 0.1; now += 0.1; fauna.update(seconds) }
     }
     try {
       expect(fauna.freshwater?.loonHome).toBeDefined()
-      let slot = 1001
-      while (!calls(slot) && slot < 20_000) slot++
-      expect(calls(slot)).toBe(true)
+      // Stay by the lake, slot after slot, until the loon is heard. When it calls is the game's own business (the
+      // hour over its lake, #863), so the test keeps no copy of that rule: it listens.
+      let slot = 1000
+      at(slot, 0); heard.length = 0
+      while (!heard.length && slot < 20_000) at(++slot, 0, 1)
+      expect(heard, 'the loon calls in some slot while you stay').toHaveLength(1)
+      // That slot again while you stay: one call, not a barrage.
       at(slot - 1, 0); heard.length = 0
       at(slot, 0)
       expect(heard).toHaveLength(1)
