@@ -142,35 +142,46 @@ export function placeOf(node: THREE.Object3D, root: THREE.Object3D, place: THREE
   }
 }
 
-const mouthAt = new THREE.Vector3(), aim = new THREE.Vector3(), up = new THREE.Vector3(), size = new THREE.Vector3(), headTurn = new THREE.Quaternion()
+const mouthAt = new THREE.Vector3(), aim = new THREE.Vector3(), up = new THREE.Vector3(), lips = new THREE.Vector3(), size = new THREE.Vector3(), headTurn = new THREE.Quaternion()
 
 /**
  * A head on a neck. The head faces `wanted` whatever the neck under it does, as far as `limit` lets it turn on
  * the last joint, and given a `goal` the neck bends until the mouth is there. `head` is the neck's tip and
  * `mouth` a point in the head's own frame. `wanted`, `goal` and `along` (see `Chain.reach`) are in the frame the
- * neck hangs in. Spread the neck first. Returns how far off the mouth still is, metres.
+ * neck hangs in, `along` of length one. Spread the neck first. Returns how far off the mouth still is, metres.
  */
 export function carryHead(neck: Chain, head: THREE.Object3D, mouth: THREE.Vector3, wanted: THREE.Quaternion, limit: number,
   goal?: THREE.Vector3, along?: THREE.Vector3): number {
   const face = () => limitTurn(head.quaternion.copy(neck.turn).invert().multiply(wanted), limit)
   face()
   if (!goal) return 0
+  const lipsFrom = () => mouthAt.copy(mouth).multiply(head.scale).applyQuaternion(headTurn.copy(neck.turn).multiply(head.quaternion))
   let off = 0
-  // Twice: at its limit the head turns with the neck after all, and takes the mouth with it.
-  for (let n = 0; n < 2; n++) {
-    mouthAt.copy(mouth).multiply(head.scale).applyQuaternion(headTurn.copy(neck.turn).multiply(head.quaternion))
-    off = neck.reach(aim.subVectors(goal, mouthAt), along)
+  // More than once: at its limit the head turns with the neck after all, and takes the mouth with it.
+  for (let n = 0; n < 4; n++) {
+    neck.reach(aim.subVectors(goal, lipsFrom()), along)
     face()
+    // Where the mouth really is, not where the neck thought it would be before the head turned.
+    aim.subVectors(goal, lipsFrom().add(neck.end))
+    off = along ? Math.abs(aim.dot(along)) : aim.length()
+    if (off < 5e-4) break
   }
   return off
 }
 
+/** A joint the body lowers when the neck alone is too short: where it rests in its own frame, and how far it may sink, metres. */
+export interface Give { joint: THREE.Object3D; rest: THREE.Vector3; most: number }
+
 /**
  * Lower the mouth to the ground under it, wherever that is, `clear` metres above it. `amount` eases it in, from
  * the pose the neck was spread to at 0 to the lips on the grass at 1. The ancestors of the neck must be posed.
+ * For an animal that drinks, `ground` is the water. When the neck runs out before the lips are there, the body
+ * makes up the rest: `give` is the chest, which sinks between feet that stay where they are, so solve the legs
+ * after this.
  */
 export function mouthToGround(neck: Chain, head: THREE.Object3D, mouth: THREE.Vector3, wanted: THREE.Quaternion, limit: number,
-  ground: (x: number, z: number) => number, amount: number, clear = .012): number {
+  ground: (x: number, z: number) => number, amount: number, clear = .012, give?: Give): number {
+  give?.joint.position.copy(give.rest)
   carryHead(neck, head, mouth, wanted, limit)
   const frame = neck.joints[0].parent
   if (!frame || amount <= 0) return 0
@@ -180,6 +191,13 @@ export function mouthToGround(neck: Chain, head: THREE.Object3D, mouth: THREE.Ve
   if (!Number.isFinite(grass)) return Infinity
   frame.matrixWorld.decompose(axis, headTurn, size)
   up.set(0, 1, 0).applyQuaternion(headTurn.invert())
-  const goal = mouthAt.clone().addScaledVector(up, amount * ((grass - at.y) / size.y + clear))
-  return carryHead(neck, head, mouth, wanted, limit, goal, up)
+  const rise = amount * ((grass - at.y) / size.y + clear)
+  const short = carryHead(neck, head, mouth, wanted, limit, lips.copy(mouthAt).addScaledVector(up, rise), up)
+  if (!give || short < 1e-3 || rise > 0) return short
+  // Down, in the frame the chest itself hangs in. The mouth goes down with it.
+  const sink = Math.min(short, give.most), hung = give.joint.parent
+  up.set(0, 1, 0)
+  if (hung) up.applyQuaternion(hung.getWorldQuaternion(headTurn).invert())
+  give.joint.position.addScaledVector(up, -sink)
+  return short - sink
 }
