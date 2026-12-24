@@ -19,7 +19,7 @@ import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld, type PublicWorldPreset } from './core/startWorld'
 import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
-import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
+import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineSettings, freshAlpineWorldCode, randomSeed } from './world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
@@ -998,6 +998,24 @@ async function main(): Promise<void> {
     const room = target.shared === 'public' ? joinRoom(DEFAULT_ROOM, destination.recipe).room : target.room
     return room === joinedRoom ? null : room
   }
+  /**
+   * A world an arch crossing creates is a new one, so an Alpine destination is today's Alpine
+   * (`ALPINE_SIERRA_SETTINGS`), as a new Alpine is anywhere else. The heights paid for on
+   * approach use the same ground settings the switch applies, or the rebuild would not find them.
+   */
+  const archFresh = (destination: ArchDestination): boolean => destination.recipe === 'alpine'
+  const archGroundSettings = (destination: ArchDestination) => {
+    const recipe = planetById(destination.recipe)
+    if (!recipe) return null
+    const settings = settingsForRecipe(recipe)
+    if (!archFresh(destination)) return settings
+    const ground = settings as unknown as Record<string, number>
+    for (const [id, value] of Object.entries(freshAlpineSettings())) {
+      const key = id.startsWith('terrain.') ? id.slice('terrain.'.length) : ''
+      if (key && key in ground && typeof value === 'number') ground[key] = value
+    }
+    return settings
+  }
   let archStagedBefore: boolean | undefined
   archTransit = new ArchTransit({
     now: () => performance.now(),
@@ -1010,9 +1028,9 @@ async function main(): Promise<void> {
     prepare: destination => {
       const room = archRoom(destination)
       if (room) preconnectRoom(room)
-      const recipe = planetById(destination.recipe)
+      const settings = archGroundSettings(destination)
       // The far ground's heights, off the main thread, ahead of the crossing.
-      if (recipe) void (terrain as { prepare?: (seed: number, settings: unknown) => Promise<void> }).prepare?.(destination.seed, settingsForRecipe(recipe))
+      if (settings) void (terrain as { prepare?: (seed: number, settings: unknown) => Promise<void> }).prepare?.(destination.seed, settings)
     },
     // The rooms share one server: while this room answers, the destination's can be reached.
     open: destination => joined && sessionNetwork?.connected === true && navigator.onLine !== false && archRoom(destination) !== null,
@@ -1029,7 +1047,7 @@ async function main(): Promise<void> {
       archStagedBefore = terrain.staged === true
       terrain.staged = true
       sessionNetwork.switchRoom(room, () => {
-        applyPlanet(destination.recipe, destination.seed, { nameSeed, source: 'preset', resetWorld: true })
+        applyPlanet(destination.recipe, destination.seed, { nameSeed, source: 'preset', resetWorld: true, fresh: archFresh(destination) })
         if (!worldArrivalCourt.value && !worldSpaceBases.value) params.set(worldSpaceBases.def.id, 2, 'preset')
         // The far world has its arch too, so the way back exists. An occupied room's own world still wins on welcome.
         params.set(worldArch.def.id, true, 'preset')

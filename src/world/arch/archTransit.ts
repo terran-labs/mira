@@ -28,7 +28,7 @@
  */
 import * as THREE from 'three'
 import type { QuatLike, Vec3Like } from '../../gear/portal/portalMath'
-import { applyCarry, captureCarry, checkArchCrossing, createPlateStepper } from './archCrossing'
+import { applyCarry, archReach, captureCarry, checkArchCrossing, createPlateStepper } from './archCrossing'
 import type { ArchCarry, ArchDestination, ArchStepPlate, PortalPose } from './contract'
 
 /** After the far ground is built, how long to wait for the far room before arriving without it, ms. */
@@ -210,7 +210,7 @@ export class ArchTransit {
       const shown = this.hooks.destination()
       if (shown) this.prepare(shown)
     }
-    const crossed = this.hooks.now() >= this.coolUntil && checkArchCrossing(arch, this.prev, t, vehicle.body.linvel())
+    const crossed = this.hooks.now() >= this.coolUntil && checkArchCrossing(arch, this.prev, t, vehicle.body.linvel(), archReach(vehicle.bottomOffset))
     this.prev.x = t.x; this.prev.y = t.y; this.prev.z = t.z
     if (crossed) this.cross(vehicle, arch)
   }

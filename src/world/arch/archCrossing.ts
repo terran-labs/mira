@@ -35,6 +35,27 @@ import {
   type Vec3Tuple,
 } from './contract'
 
+/**
+ * Height of the opening's top edge above its centre at `x` metres from the centre line: straight
+ * jambs to the springing, then a half circle to the crown. The same outline as the monolith's
+ * `archOpeningTop` (archShapes.ts) and the far view's `farOpeningTop` (farMesh.ts), written again
+ * here because both of those modules import far more than this file may.
+ */
+export function archCrossingTop(x: number): number {
+  const half = ARCH_OPENING_WIDTH / 2
+  const u = Math.min(1, Math.abs(x) / half)
+  return ARCH_OPENING_HEIGHT / 2 - half + half * Math.sqrt(1 - u * u)
+}
+
+/**
+ * How far a vehicle reaches beyond an ordinary body, metres, from the height its centre rides at:
+ * the gateway gun's measure for a Zorbed vehicle (PortalGun.ts). Nothing for a car on its wheels.
+ */
+export function archReach(bottomOffset: number | undefined): number {
+  const offset = typeof bottomOffset === 'number' && Number.isFinite(bottomOffset) ? bottomOffset : 0.9
+  return Math.max(0, offset - 0.9) * 0.65
+}
+
 /** Kept clear of each leg and of the lintel, metres: about half a vehicle's width. */
 export const ARCH_SIDE_MARGIN = 1.2
 export const ARCH_TOP_MARGIN = 0.6
@@ -104,9 +125,11 @@ function fromFrame(f: { right: Vec3Tuple; up: Vec3Tuple; n: Vec3Tuple }, v: Vec3
  * lintel stands, nor one that is merely near.
  *
  * `prev` and `curr` are the body's centre before and after the step, in the same wrap image as
- * the arch's pose.
+ * the arch's pose. `reach` (`archReach`) is how far the vehicle stands out around that centre:
+ * the opening is narrowed and lowered by it, so a large body whose centre is inside the outline
+ * but whose shoulder is in the stone of the arch does not count.
  */
-export function checkArchCrossing(arch: PortalPose, prev: Vec3Like, curr: Vec3Like, vel: Vec3Like): boolean {
+export function checkArchCrossing(arch: PortalPose, prev: Vec3Like, curr: Vec3Like, vel: Vec3Like, reach = 0): boolean {
   if (!finite3(prev) || !finite3(curr) || !finite3(vel)) return false
   const f = orthonormalPortalFrame(arch.n, arch.up)
   const inward = -(vel.x * f.n[0] + vel.y * f.n[1] + vel.z * f.n[2])
@@ -118,8 +141,11 @@ export function checkArchCrossing(arch: PortalPose, prev: Vec3Like, curr: Vec3Li
   const t = a[2] / (a[2] - b[2])
   const x = a[0] + (b[0] - a[0]) * t
   const y = a[1] + (b[1] - a[1]) * t
-  if (Math.abs(x) > ARCH_OPENING_WIDTH / 2 - ARCH_SIDE_MARGIN) return false
-  return y >= -ARCH_OPENING_HEIGHT / 2 - ARCH_SILL_SLACK && y <= ARCH_OPENING_HEIGHT / 2 - ARCH_TOP_MARGIN
+  const grow = Number.isFinite(reach) && reach > 0 ? reach : 0
+  if (Math.abs(x) > ARCH_OPENING_WIDTH / 2 - ARCH_SIDE_MARGIN - grow) return false
+  // Under the arched top where the body's outer edge meets it, not under the crown's height.
+  const top = archCrossingTop(Math.abs(x) + ARCH_SIDE_MARGIN + grow) - ARCH_TOP_MARGIN - grow
+  return y >= -ARCH_OPENING_HEIGHT / 2 - ARCH_SILL_SLACK && y <= top
 }
 
 /**
@@ -132,7 +158,7 @@ export function inArchDoorway(arch: PortalPose, pos: Vec3Like, front = 8, behind
   const f = orthonormalPortalFrame(arch.n, arch.up)
   const p = toFrame(f, [pos.x - arch.p[0], pos.y - arch.p[1], pos.z - arch.p[2]])
   return Math.abs(p[0]) <= ARCH_OPENING_WIDTH / 2
-    && p[1] >= -ARCH_OPENING_HEIGHT / 2 - ARCH_SILL_SLACK && p[1] <= ARCH_OPENING_HEIGHT / 2
+    && p[1] >= -ARCH_OPENING_HEIGHT / 2 - ARCH_SILL_SLACK && p[1] <= archCrossingTop(p[0])
     && p[2] <= front && p[2] >= -behind
 }
 
@@ -183,9 +209,10 @@ export function applyCarry(
   const o = turned(carry.offset)
   const halfW = ARCH_OPENING_WIDTH / 2 - ARCH_SIDE_MARGIN
   // Inside the opening whatever the near side measured, and never behind the far plane.
+  const side = clamp(o[0], -halfW, halfW)
   const local: Vec3Tuple = [
-    clamp(o[0], -halfW, halfW),
-    clamp(o[1], -ARCH_OPENING_HEIGHT / 2, ARCH_OPENING_HEIGHT / 2 - ARCH_TOP_MARGIN),
+    side,
+    clamp(o[1], -ARCH_OPENING_HEIGHT / 2, archCrossingTop(Math.abs(side) + ARCH_SIDE_MARGIN) - ARCH_TOP_MARGIN),
     clamp(o[2], 0, 2),
   ]
   const world = fromFrame(f, local)
