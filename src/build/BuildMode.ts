@@ -96,9 +96,10 @@ export interface BuildHost {
   cardOpen(): boolean
   /**
    * The build camera on, looking down at the vehicle, whose brakes lock; or off, and the player's own
-   * camera and controls back. `reach`: how far off the ground in the middle of the view is, m.
+   * camera and controls back. `reach`: how far off the ground in the middle of the view is, m. `middle`:
+   * how high on the screen that is, -1 the bottom to 1 the top, where the card covers some of it.
    */
-  buildCamera(reach: (() => number) | null): void
+  buildCamera(reach: (() => number) | null, middle: () => number): void
   /** False once the player has switched to a camera of their own, which ends the build camera. */
   buildCameraHolds(): boolean
   /** A held button: turn round what is in view (right 1, left -1), go farther (1) or closer (-1). */
@@ -936,14 +937,24 @@ export class BuildMode {
     if (on === this.flying || (on && !this.opened)) return
     this.flying = on
     this.looking = false
-    this.host.buildCamera(on ? () => this.reach() : null)
+    this.host.buildCamera(on ? () => this.reach() : null, () => this.middle())
     this.renderState()
+  }
+
+  /**
+   * How high on the screen, -1 the bottom to 1 the top, the middle of what the card leaves clear is. Beside
+   * the world that is the middle of the screen. An upright phone's card covers the top half.
+   */
+  private middle(): number {
+    const card = this.body.closest('.wi-card')?.getBoundingClientRect(), all = this.host.canvas.getBoundingClientRect()
+    if (!card || !all.height || card.width < all.width * 0.7) return 0
+    return -Math.max(0, Math.min(0.7, (card.bottom - all.top) / all.height))
   }
 
   /** How far off the ground in the middle of the view is, m. */
   private reach(): number {
     this.host.camera.updateMatrixWorld()
-    this.ray.setFromCamera(this.ndc.set(0, 0), this.host.camera)
+    this.ray.setFromCamera(this.ndc.set(0, this.middle()), this.host.camera)
     return groundUnder(this.ray.ray, copyCurveState(this.bend), (x, z) => this.surface(x, z), REACH, this.spot)
   }
 
@@ -1915,7 +1926,8 @@ export class BuildMode {
     this.renderClearing()
     // A guest's count is their own: how much of the world is still theirs to fill.
     const { used, most } = this.guest && this.canEdit ? this.host.room!.allowance('piece') : { used: piecesCount(this.now.p), most: MAX_PIECES }
-    this.summary = `${used} of ${most}`
+    // The closed row is how a player finds build mode (there is no key for it), so an empty one says what it is for.
+    this.summary = used || !this.canEdit ? `${used} of ${most}` : 'Start a base'
   }
 
   private lastHint = ''

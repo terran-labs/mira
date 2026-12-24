@@ -314,6 +314,7 @@ describe('a guest\'s own card', () => {
     // No card for a player who may not build here.
     expect([host.me.card, sam.me.card]).toEqual([true, false])
     open(host); play(300, host, sam)
+    expect(sam.dock.summary).toBe('Start a base')
     sam.build(200); play(1000, host, sam)
     expect(sam.me.card).toBe(true)
     expect(sam.dock.summary).toBe('1 of 40')

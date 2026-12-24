@@ -1233,7 +1233,7 @@ async function main(): Promise<void> {
     players: () => [...(sessionNetwork?.remotes.values() ?? [])].filter(r => !r.info.bot && !isBotId(r.info.id)).map(r => ({ x: r.vehicle.object.position.x, z: r.vehicle.object.position.z })),
     card: (body, summary) => { if (body) shell.addCard('build', 'Build', body, summary, { remember: false }); else shell.removeCard('build') },
     cardOpen: () => shell.cardShown('build'),
-    buildCamera: reach => {
+    buildCamera: (reach, middle) => {
       game.input.brakesLocked = reach !== null
       if (reach) {
         cameraBeforeBuild = camMode.value
@@ -1242,7 +1242,7 @@ async function main(): Promise<void> {
         game.input.mouseFire = false
         shell.cameraFollows(CAMERA_MODE.roam)
         params.set(camMode.def.id, CAMERA_MODE.roam)
-        camera.buildCamera(reach)
+        camera.buildCamera(reach, middle)
         overVehicle()
         return
       }
