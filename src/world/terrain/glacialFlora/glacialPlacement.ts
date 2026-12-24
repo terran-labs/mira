@@ -5,6 +5,7 @@ import { SEA_LEVEL, SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
 import { archPierPositions } from '../archLayout'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../glacialFields'
 import { lavaSurfaceAt } from '../lava'
+import { laidOnce, madeGround, standing } from '../madeGround'
 import { fbm, hash2, rng, lerp, smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
@@ -79,7 +80,13 @@ export function isGlacialWorld(data: Pick<TerrainData, 'settings'>): boolean {
  * Plan all Glacial flora placements deterministically from the world terrain and seed.
  * Returns an empty list immediately on any non-Glacial world.
  */
-export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
+export function planGlacialFlora(now: HeightSampler): PlacedGlacialPlant[] {
+  const laid = laidOnce(now, 'ice', () => layGlacialFlora(madeGround(now)))
+  return standing(now, (x, z, world) => lavaSurfaceAt(world.lava, x, z, SEA_LEVEL), laid,
+    p => ({ radius: GLACIAL_RIVER_MARGIN, up: p.kind === 'bristlecone' ? 0.72 : p.kind === 'chimes' ? 0.82 : 0.78, dry: 0.6, road: GLACIAL_ROAD_CLEAR }))
+}
+
+function layGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
   const data = sampler.data
   if (!isGlacialWorld(data)) return []
 

@@ -3,8 +3,10 @@ import { worldLavaAltitude } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
 import { buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../terrain/Grottos'
 import { lavaSurfaceAt } from '../../terrain/lava'
-import { mireSites, type Site } from '../../terrain/mireFlora/grove'
+import { surveyGround, type WaterIn } from '../../terrain/madeGround'
+import { giantOn, giantsLaid, type Site } from '../../terrain/mireFlora/grove'
 import { hash2 } from '../../terrain/noise'
+import { HeightSampler } from '../../terrain/sampler'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { materializationPointOf } from '../../terrain/spawn'
 import type { WorldFaunaContext } from '../worldFauna'
@@ -37,32 +39,38 @@ export function bankPoint(bank: Bank, u: number, v: number, out: Site) {
 export const lane = (i: number) => (i - 1) * 1.65
 export const edge = (i: number) => i ? 4.6 : -3.9
 
+type Clear = (x: number, z: number, radius: number) => boolean
+
+/** Metres between one bank that was considered and the next. */
+const APART = 48
+/** Banks the ground is asked to take, nearest first, before the world goes without. */
+const TRIES = 8
+
 // Use the terrain's planting pass once, before any view-dependent culling.
 // The sites come from one stream of random numbers, so a single plant judged by
 // another water level moves every plant after it: the game hands over the grove's
 // own levels and grottos. Without them (tests, tools) the sea stands in for both,
 // never an animated wave, which must not decide what a late joiner finds here.
-function vegetation({data, sampler, grove}: WorldFaunaContext, water: number) {
-  if (grove) return { grottos: grove.grottos, plants: mireSites(sampler, grove.waterAt, grove.grottos) }
+function vegetation({ data, grove }: WorldFaunaContext, land: HeightSampler, water: number) {
+  const now = new HeightSampler(data)
+  if (grove) return { grottos: grove.grottos, plants: giantsLaid(now, grove.water, grove.grottos) }
   const normal = new Vector3()
-  const height = (x: number, z: number) => sampler.heightAt(x,z)
+  const height = (x: number, z: number) => land.heightAt(x,z)
   const level = () => water
-  const grottos: readonly Site[] = buildGrottoLayout(data, height, (x,z) => 1 - sampler.normalAt(x,z,normal).y,
+  const grottos: readonly Site[] = buildGrottoLayout(land.data, height, (x,z) => 1 - land.normalAt(x,z,normal).y,
     level, (x,z) => height(x,z) <= water, Math.round(worldGrottos.value), worldGrottoSeed.value, worldGrottoDensity.value)
-  return { grottos, plants: mireSites(sampler, level, grottos) }
+  return { grottos, plants: giantsLaid(now, level, grottos) }
 }
 
-export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
-  const { data, sampler, clear } = ctx
-  const { seed, size } = data
-  const water = worldLavaAltitude.value
+/** Whether a bank holds the family, on one ground: the world as it was made, or as it now is. */
+function countryOn(sampler: HeightSampler, water: number, clear: Clear | undefined, scenery: { grottos: readonly Site[]; plants: ReturnType<typeof giantsLaid> }) {
+  const { data } = sampler
   const ground = (x: number, z: number) => sampler.heightAt(x,z)
-  const { grottos, plants } = vegetation(ctx, water)
   const reserved = structuralOccupancy(data)
   const start = materializationPointOf(sampler)
   for (const p of [start, ...data.layout.spawns]) reserved.register({ ...p, category:'pad', radius:42, clearance:0 })
-  for (const p of grottos) reserved.register({ x:p.x, z:p.z, category:'grotto', radius:28, clearance:0 })
-  for (const p of plants) reserved.register({ x:p.x, z:p.z, category:'flora', radius:(p.floating ? 1.6 : 2.7)*p.scale, clearance:0 })
+  for (const p of scenery.grottos) reserved.register({ x:p.x, z:p.z, category:'grotto', radius:28, clearance:0 })
+  for (const p of scenery.plants) reserved.register({ x:p.x, z:p.z, category:'flora', radius:(p.floating ? 1.6 : 2.7)*p.scale, clearance:0 })
   const free = (x: number, z: number, r: number) =>
     !reserved.overlaps(x,z,r) && (!clear || clear(x,z,r)) && lavaSurfaceAt(data.lava,x,z,-Infinity) < ground(x,z)
 
@@ -117,7 +125,12 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
     }
     return true
   }
+  return { sampler, start, ground, free, fits }
+}
 
+/** The nearest bank to the arrival pad that holds the family and is not by one already `passed` over. */
+function nearestBank({ sampler, start, ground, free, fits }: ReturnType<typeof countryOn>, water: number, passed: readonly Bank[]) {
+  const { data } = sampler, { seed, size } = data
   let best: Bank | undefined, score = Infinity
   // Look along grid edges that cross the sea. Start on a different row
   // per seed, then prefer an accessible patch near the arrival pad.
@@ -136,7 +149,7 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
       const x = ix*cell-size*.5 - (alongX ? h*cell*stride/delta : 0)
       const z = iz*cell-size*.5 - (alongX ? 0 : h*cell*stride/delta)
       const distance = wrapDelta(start.x,x,size)**2 + wrapDelta(start.z,z,size)**2
-      if (distance >= score || !free(x,z,3)) continue
+      if (distance >= score || passed.some(p => wrapDelta(p.x,x,size)**2 + wrapDelta(p.z,z,size)**2 < APART*APART) || !free(x,z,3)) continue
       const dx = ground(x+2,z)-ground(x-2,z), dz = ground(x,z+2)-ground(x,z-2)
       const norm = Math.sqrt(dx*dx+dz*dz)
       if (norm < .18 || norm > 1.44) continue
@@ -144,17 +157,41 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
       if (fits(bank)) { best=bank; score=distance }
     }
   }
-  if (!best) return
-  const bank = best
+  return best
+}
+
+/**
+ * The family lives on the nearest bank of the world as it was made that still takes it, so shaping the
+ * ground anywhere else, or planting a tree there, moves nobody (#542).
+ */
+export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
+  const { data, sampler, clear } = ctx
+  const { seed, size } = data
+  const water = worldLavaAltitude.value
+  const land = surveyGround(sampler), scenery = vegetation(ctx, land, water)
+  const made = countryOn(land, water, ctx.clearAsMade ?? clear, scenery)
+  // Only the bank they live on is ground they ask `sampler` about, which remembers what it was asked.
+  const here = countryOn(sampler, water, clear, scenery)
+  const passed: Bank[] = []
+  let bank: Bank
+  for (;;) {
+    const at = passed.length < TRIES ? nearestBank(made, water, passed) : undefined
+    if (!at) return
+    bank = { ...at, pools:[], wades:[] }
+    if (here.free(at.x,at.z,3) && here.fits(bank)) break
+    passed.push(at)
+  }
   const distance = (p: Site) => wrapDelta(bank.x,p.x,size)**2 + wrapDelta(bank.z,p.z,size)**2
-  const choices = plants.filter(p => (p.kind==='lantern' || p.kind==='crown') &&
-    (!clear || clear(p.x,p.z,1)) && lavaSurfaceAt(data.lava,p.x,p.z,-Infinity)<p.y)
+  const choices = scenery.plants.filter(p => p.kind==='lantern' || p.kind==='crown')
   choices.sort((a,b) => distance(a)-distance(b) || a.x-b.x || a.z-b.z)
+  const level: WaterIn = ctx.grove?.water ?? (() => water)
   const frogs: FrogPlant[] = []
-  for (const kind of ['lantern','crown'] as const) {
-    const p = choices.find(site => site.kind === kind)
+  for (const kind of ['lantern','crown'] as const) for (const laid of choices) {
+    const p = laid.kind === kind ? giantOn(sampler,level,laid) : null
+    if (!p || (clear && !clear(p.x,p.z,1)) || lavaSurfaceAt(data.lava,p.x,p.z,-Infinity)>=p.y) continue
     // On the bank's side of the world's seam: the family is moved to the viewer as one piece.
-    if (p) frogs.push({ ...p, kind, x: bank.x+wrapDelta(bank.x,p.x,size), z: bank.z+wrapDelta(bank.z,p.z,size) })
+    frogs.push({ ...p, kind, x: bank.x+wrapDelta(bank.x,p.x,size), z: bank.z+wrapDelta(bank.z,p.z,size) })
+    break
   }
   return { bank, water, frogs, offset: hash2(863,8,seed) % 120 }
 }

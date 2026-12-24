@@ -24,6 +24,7 @@ import { shadeGeometry } from '../groundShade'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { TerrainData } from '../../terrain/generate'
 import type { HeightSampler } from '../../terrain/sampler'
+import type { WaterIn } from '../../terrain/madeGround'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
@@ -288,8 +289,10 @@ export interface WorldFaunaContext {
   grassy?: (x: number, z: number) => boolean
   /** Optional beaver lodge, dam, and sunken-log anchors placed by lake-floor scenery. */
   lakeHabitat?: FreshwaterHabitatAnchors
+  /** `clear` in the world as it was made, for choosing a home that shaping the ground elsewhere cannot move (madeGround.ts). */
+  clearAsMade?: (x: number, z: number, radius: number) => boolean
   /** What the marsh grove is planted by, for animals that live on its plants (mireFauna). */
-  grove?: { waterAt: Ground; grottos: readonly { x: number; z: number }[] }
+  grove?: { water: WaterIn; grottos: readonly { x: number; z: number }[] }
 }
 
 export interface WorldFaunaRecipe {

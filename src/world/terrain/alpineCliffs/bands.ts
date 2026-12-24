@@ -3,9 +3,10 @@ import { homeIn, multiLakeFaunaFrame, SIERRA_DEER_FAMILY } from '../../creatures
 import { SIERRA_SMALL_GROUPS } from '../../creatures/worldFauna/speciesSmall'
 import { nearCavern } from '../caves/cavernLayout'
 import { freshwaterLakesOf, isMultiLakeWorld } from '../forestLayout'
+import { asLaid, laidOnce, madeGround, settled, skirtLeft } from '../madeGround'
 import { hash2 } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
-import { ROAD_SHOULDER } from '../roadConstants'
+import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../roadConstants'
 import { onGraniteShelf } from '../alpineGeo/shelfKeepOut'
 import type { HeightSampler } from '../sampler'
 import type { TerrainOutcropping } from '../TerrainOutcroppings'
@@ -28,7 +29,13 @@ export const DIP_Z = -0.04
 const MIN_SLOPE = Math.tan(6 * Math.PI / 180)
 const MAX_SLOPE = Math.tan(16 * Math.PI / 180)
 
-export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): TerrainOutcropping[] {
+/** The cliff bands, on the ground as it now is (madeGround.ts): composed round the outcrops the world was made with. */
+export function composeBands(now: HeightSampler, anchors: TerrainOutcropping[]): TerrainOutcropping[] {
+  const laid = asLaid(anchors) as TerrainOutcropping[]
+  return settled(now, laidOnce(now, `cliffs ${laid.length}`, () => layBands(madeGround(now), laid)), ROAD_FLAT_HALF + 6, skirtLeft)
+}
+
+function layBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): TerrainOutcropping[] {
   const data = sampler.data
   const { size, resolution, heights, cell, seed } = data
   const height = (x: number, z: number) => sampler.heightAt(x, z)

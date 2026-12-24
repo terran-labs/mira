@@ -14,6 +14,7 @@ import { nearCavern } from './caves/cavernLayout'
 import { forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
 import type { MarsRock } from './marsRockLayout'
+import { asLaid, laidOnce, madeGround, settled } from './madeGround'
 import { hash2, lerp, perlin, smoothstep, subSeed } from './noise'
 import { distanceToPolylineCapped } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
@@ -827,15 +828,18 @@ export const DEFAULT_SHORE_BOULDER_RECIPES: readonly ShoreBoulderRecipe[] = [
   MULTILAKE_SHORE_BOULDER_RECIPE,
 ]
 
-/** Plant shoreline boulders & cobbles for the active biome recipe (or `[]` when none matches). */
+/**
+ * Plant shoreline boulders & cobbles for the active biome recipe (or `[]` when none matches), on the
+ * ground as it now is (madeGround.ts): laid round the rocks the world was made with.
+ */
 export function plantShoreBoulders(
   data: TerrainData,
-  sampler: HeightSampler,
+  now: HeightSampler,
   existingRocks: readonly MarsRock[] = [],
   recipes: readonly ShoreBoulderRecipe[] = DEFAULT_SHORE_BOULDER_RECIPES,
 ): ShoreBoulder[] {
-  for (let i = 0; i < recipes.length; i++) {
-    if (recipes[i].matches(data)) return recipes[i].plant(data, sampler, existingRocks)
-  }
-  return []
+  const recipe = recipes.find(r => r.matches(data))
+  if (!recipe) return []
+  const rocks = asLaid(existingRocks)
+  return settled(now, laidOnce(now, `shore ${rocks.length}`, () => recipe.plant(data.made ?? data, madeGround(now), rocks)), ROAD_FLAT_HALF + 2)
 }

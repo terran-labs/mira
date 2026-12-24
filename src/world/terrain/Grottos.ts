@@ -64,7 +64,9 @@ import type { TerrainData } from './generate'
 import { hasMarineEcosystem } from './worldTraits'
 import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom, buildGrottoContactShape, type GrottoContactProfile } from './grottoShapes'
 import { GROTTO_SPECIES, grottoSpeciesFor, shuffled } from './grottoSpecies'
+import { madeGround, standing, type WaterIn } from './madeGround'
 import { hash2 } from './noise'
+import { ROAD_FLAT_HALF } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { clearMushroomTrips, triggerMushroomTrip } from './sanctuaryVisit'
 
@@ -93,7 +95,7 @@ export const GROTTO_CLEAR = { architectures: 110, arches: 70, caves: 70, spawns:
 
 export interface GrottoPlant { x: number; y: number; z: number; scale: number; yaw: number; variant: number; tone: number }
 /** `style` is the formation (0 elder grove, 1 fairy ring, 2 table stand); `species` an index into GROTTO_SPECIES. */
-export interface GrottoSite { x: number; z: number; style: number; species: number; plants: GrottoPlant[] }
+export interface GrottoSite { x: number; z: number; style: number; species: number; plants: GrottoPlant[]; /** Its place in the world's list as laid, whichever of the others still stand. */ index: number }
 
 /** The formation every site is held to at `world.grottos` 2 to 4; at 1 they are mixed. */
 const FORMATION_OF_TREATMENT: Record<number, number> = { 2: 1, 3: 2, 4: 0 }
@@ -221,9 +223,21 @@ export function buildGrottoLayout(
       const small = 4 + Math.round(2 * r(1))
       for (let i = 0; i < small; i++) { const a = r(30 + i) * Math.PI * 2, d = 5 + 4.5 * r(30 + i, 11); put(x + Math.cos(a) * d, z + Math.sin(a) * d, 0.4 + 0.5 * r(40 + i), 10 + i) }
     }
-    if (plants.length >= 4) sites.push({ x, z, style, species: kind, plants })
+    if (plants.length >= 4) sites.push({ x, z, style, species: kind, plants, index: sites.length })
   }
   return sites
+}
+
+/** The grottos as shaped ground now carries them: each mushroom rides up, sinks or goes on its own. */
+export function standingGrottos(now: HeightSampler, water: WaterIn, laid: GrottoSite[]): GrottoSite[] {
+  if (!now.data.made) return laid
+  return laid.flatMap(site => {
+    const girth = GROTTO_SPECIES[site.species].girth
+    const plants = standing(now, water, site.plants, p => ({
+      radius: SceneryCatalog.mushroom.radius * p.scale * girth, up: 0.9, dry: 1.2, road: ROAD_FLAT_HALF + SceneryCatalog.mushroom.radius * p.scale * girth, trees: SceneryCatalog.mushroom.clearance,
+    }))
+    return plants.length ? [{ ...site, plants }] : []
+  })
 }
 
 /**
@@ -359,6 +373,7 @@ export class Grottos implements System {
   private readonly tilt = new THREE.Quaternion()
   private readonly angle = new THREE.Euler()
   private sites: GrottoSite[] = []
+  private laidSites: GrottoSite[] = []
   footprints?: SceneryOccupancy
   /** Placed grotto stand positions for minimap exploration markers (#557). */
   grottoSites(): readonly GrottoSite[] { return this.sites }
@@ -387,8 +402,8 @@ export class Grottos implements System {
     private readonly world: RAPIER.World,
     private readonly sampler: HeightSampler,
     private readonly camera: THREE.Camera | undefined,
-    private readonly liquidTop: (x: number, z: number) => number,
-    private readonly wet: (x: number, z: number) => boolean,
+    private readonly liquidTop: WaterIn,
+    private readonly wet: (x: number, z: number, world: TerrainData) => boolean,
     private readonly lazyStands = false,
   ) {
     this.group.name = 'grottos'
@@ -637,6 +652,9 @@ export class Grottos implements System {
   /** What is planted now, for capture tools and tests. */
   layout(): readonly GrottoSite[] { return this.sites }
 
+  /** Every grotto the world was made with, for plantings that keep clear of them: brush strokes take none away (madeGround.ts). */
+  laid(): readonly GrottoSite[] { return this.laidSites }
+
   private settingsChanged(): boolean {
     if (seaSettled()) this.seaQ = Math.round(seaLevel() * 10)
     const treatment = Math.round(worldGrottos.value)
@@ -674,7 +692,7 @@ export class Grottos implements System {
     this.colliders = []
     for (const s of this.stands) for (const mesh of s.allMeshes) { this.group.remove(mesh); retire(mesh) }
     this.stands = []
-    this.sites = []
+    this.sites = this.laidSites = []
     this.footprints = undefined
     this.count = 0
     this.inView = 0
@@ -832,10 +850,12 @@ export class Grottos implements System {
     // The shapes are the seed's; their paint is not in them, so a change of planet alone keeps them.
     if (data.seed !== this.builtSeed) { for (const g of this.geometries.values()) g.dispose(); this.geometries.clear(); this.profiles.clear(); this.builtSeed = data.seed }
     const n = new THREE.Vector3()
-    this.sites = buildGrottoLayout(
-      data, (x, z) => this.sampler.heightAt(x, z), (x, z) => 1 - this.sampler.normalAt(x, z, n).y,
-      this.liquidTop, this.wet, treatment, worldGrottoSeed.value, worldGrottoDensity.value,
+    const made = madeGround(this.sampler)
+    this.laidSites = buildGrottoLayout(
+      made.data, (x, z) => made.heightAt(x, z), (x, z) => 1 - made.normalAt(x, z, n).y,
+      (x, z) => this.liquidTop(x, z, made.data), (x, z) => this.wet(x, z, made.data), treatment, worldGrottoSeed.value, worldGrottoDensity.value,
     )
+    this.sites = standingGrottos(this.sampler, this.liquidTop, this.laidSites)
     if (!this.sites.length) { this.group.visible = false; return }
     this.footprints = new SceneryOccupancy(data.size)
     const flex = scenerySpringPhysics.value > 0 && this.builtUpgrade > 0
@@ -844,14 +864,14 @@ export class Grottos implements System {
       this.springs = new SpringFlora(this.world, data.size)
       if (!flex) this.contacts = new SceneryOccupancy(data.size)
     }
-    this.sites.forEach((site, index) => {
+    this.sites.forEach(site => {
       const style = site.style, kind = grottoSpeciesFor(site.species, look), m = kind.marking
       const tone = (c: readonly [number, number, number]): THREE.Color => new THREE.Color(c[0], c[1], c[2])
       const standLook: StandLook = {
         stem: tone(kind.stem), cap: tone(kind.cap), rim: tone(kind.rim), gill: tone(kind.gill), glow: tone(kind.glow), mark: tone(kind.mark),
         marking: new THREE.Vector4(m.spots, m.bands, m.ribs, m.speckle),
         // Each stand's marks fall in their own part of the noise, so two stands of one species are not marked alike.
-        pattern: new THREE.Vector4(unit(hash2(index, 89, data.seed), 0) * 40, kind.bandRate, kind.ribCount, 0),
+        pattern: new THREE.Vector4(unit(hash2(site.index, 89, data.seed), 0) * 40, kind.bandRate, kind.ribCount, 0),
       }
       const variantRooms = new Array<number>(GROTTO_VARIANTS).fill(0)
       let youngTotal = 0
