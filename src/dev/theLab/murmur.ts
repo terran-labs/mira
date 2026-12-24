@@ -11,6 +11,7 @@
  *   murmur=<vehicle lab id>   which vehicle drives (default: the first registered)
  *   murmurT=<seconds>         hold the room clock at this moment, for matched stills
  *   murmurView=seat           look from the driver's seat toward the drawing
+ *   murmurView=side           stand off the vehicle's far side and look across it at the drawing
  *   murmurHeight=<metres>     fly the vehicle this high (for aircraft)
  */
 import * as THREE from 'three/webgpu'
@@ -40,7 +41,7 @@ export const exhibits: Exhibit[] = [{
     const model = await entry.build(design, { ...ctx, status() {} })
     const pinned = query.has('murmurT') ? Number(query.get('murmurT')) : Number.NaN
     const height = Number(query.get('murmurHeight') ?? 0) || 0
-    const seat = query.get('murmurView') === 'seat'
+    const view = query.get('murmurView')
 
     const object = new THREE.Group()
     model.setLod?.(0)
@@ -109,10 +110,18 @@ export const exhibits: Exhibit[] = [{
         travel.value.y += person.vz * dt
         model.update?.(dt, state)
         murmur.update()
-        if (seat) {
+        if (view === 'seat' || view === 'side') {
+          const anchor = murmur.frame.anchor
           model.object.updateWorldMatrix(true, false)
-          from.copy(eye).applyMatrix4(model.object.matrixWorld)
-          to.fromArray(murmur.frame.anchor)
+          if (view === 'seat') {
+            from.copy(eye).applyMatrix4(model.object.matrixWorld)
+            to.fromArray(anchor)
+          } else {
+            // Across the vehicle from the drawing, low, so both sit in one frame against the sky.
+            const reach = Math.hypot(anchor[0], anchor[2]) || 1
+            from.set(-anchor[0] / reach * 70, height + 5, -anchor[2] / reach * 70)
+            to.set(anchor[0] * 0.8, (anchor[1] + height) * 0.62, anchor[2] * 0.8)
+          }
           ctx.camera.position.copy(from)
           ctx.camera.lookAt(to)
         }
