@@ -21,6 +21,7 @@
  * 'rest', 'tusk'; 'look' is applied by the family when someone waits nearby (index.ts).
  * There is no fear state because none exists.
  */
+import { wrapCoord } from '../../../../shared/wrap'
 import { hash2, subSeed } from '../../terrain/noise'
 import { SHELF_DROP, leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
 import { strokePhase } from '../seaFauna/swimBody'
@@ -42,6 +43,7 @@ const BREATH_PITCH = 0.44
 /** Where along the tusk (root frame, metres at scale 1) the two greeting tusks cross, and their pitch. */
 const CROSS_AT = 3.1, CROSS_PITCH = 0.7
 const REST = 46
+const CROSS_HEIGHT = 1
 
 export interface NarwhalMember { scale: number; back: number; lane: number; calf: boolean; breathEvery: number; breathPhase: number; slot: number }
 
@@ -266,11 +268,23 @@ export function greetingPlace(pod: NarwhalPod, slot: number, scale: number): typ
   // Right of the heading is (-ez, ex); the tusk is 0.09 m to the left, -0.09 along it.
   const lat = -0.09 * scale
   const ax = scratch.x - (ex * flat + -ez * lat), az = scratch.z - (ez * flat + ex * lat)
-  const my = pod.sea + 1.0
+  const my = pod.sea + CROSS_HEIGHT
   greet.y = my - up
   if (slot === 0) { greet.x = ax; greet.z = az; greet.hx = ex; greet.hz = ez }
   else { greet.x = 2 * scratch.x - ax; greet.z = 2 * scratch.z - az; greet.hx = -ex; greet.hz = -ez }
   return greet
+}
+
+/** The next time the two adults cross tusks, in room seconds. The plan's
+ * line can run through a map seam. Return the crossing on the central tile
+ * and the first adult's heading so a visitor can see the pair side on. */
+export function nextNarwhalMeeting(pod: NarwhalPod | null, size: number, now: number) {
+  if (!pod || !Number.isFinite(now)) return null
+  const phase = wrap(now + pod.offset, pod.period)
+  const t = now + wrap(pod.out + pod.rest / 2 - phase, pod.period)
+  lineAt(pod, pod.length, scratch)
+  const { x, z, hx, hz } = scratch
+  return { x: wrapCoord(x, size), y: pod.sea + CROSS_HEIGHT, z: wrapCoord(z, size), t, hx, hz }
 }
 
 /** One narwhal at time t. */
