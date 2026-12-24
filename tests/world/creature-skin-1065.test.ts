@@ -259,6 +259,23 @@ describe('limbs that grow out of the body', () => {
     one.herd.dispose()
   })
 
+  it('lays the hair of a limb across its join, with no streak round the shoulder', () => {
+    const one = bare(false, true), a = new THREE.Vector3(), b = new THREE.Vector3()
+    for (const mesh of one.meshes) {
+      const { position, uv } = mesh.geometry.attributes, index = mesh.geometry.index!.array
+      const gaps = new Map<number, number>()
+      // Only the rims run back from the start of a limb's hair. Three to the metre, as a loft lays it.
+      for (let i = 0; i < index.length; i++) for (const to of [index[i % 3 === 2 ? i - 2 : i + 1], index[i % 3 ? i - 1 : i + 2]]) {
+        const from = index[i]
+        if (!(uv.getX(from) < 0) || uv.getX(to) !== 0) continue
+        gaps.set(from, Math.min(gaps.get(from) ?? Infinity, a.fromBufferAttribute(position as THREE.BufferAttribute, from).distanceTo(b.fromBufferAttribute(position as THREE.BufferAttribute, to))))
+      }
+      expect(gaps.size, mesh.name).toBeGreaterThan(8)
+      for (const [from, gap] of gaps) { expect(-uv.getX(from) / 3).toBeGreaterThan(.5 * gap); expect(-uv.getX(from) / 3).toBeLessThan(1.5 * gap) }
+    }
+    one.herd.dispose()
+  })
+
   it('closes a socket no limb was given', () => {
     const one = bare(false, false)
     for (const mesh of one.meshes) expect(open(mesh), mesh.name).toBe(0)
@@ -419,6 +436,10 @@ describe('a limb that is not walking', () => {
     LEGS.forEach((_, i) => { at.feet[i].y = 0 })
     at.y = 0; one.rig.tread = undefined
     applyCreaturePose(one.rig, member, at); applyCreatureLegs(one.rig, member, at)
+    placeOf(foot, one.root, place)
+    expect(solveLimb(one.legs[0], one.root, spec, { at: V(NaN, 0), turn: turn.clone(), pole: V(-1, 0, 0) })).toBe(Infinity)
+    placeOf(foot, one.root, start)
+    expect(start).toEqual(place)
     // On its toe, then in the air: the toe stays where it is asked and the heel is free.
     const toe = V(.06, 0, 0), up = start.clone().add(V(.1, .15))
     expect(solveLimb(one.legs[0], one.root, spec, { at: up, turn: padTurn(V(.5, 1), V(1, 0), new THREE.Quaternion()), pad: toe, pole: V(-1, 0, 0) })).toBeLessThan(1e-6)
