@@ -17,7 +17,7 @@ import { obsidianSurface } from './surface'
 const CAPACITY = 512
 /** How far each kind is drawn, and where its near and middle shapes end, as shares of the draw distance. */
 const RANGE: Record<ObsidianKind, { reach: number; near: number; middle: number }> = {
-  spire: { reach: 1.5, near: 0.17, middle: 0.6 },
+  spire: { reach: 1.5, near: 0.14, middle: 0.6 },
   globe: { reach: 1, near: 0.12, middle: 0.4 },
   reed: { reach: 1.05, near: 0.11, middle: 0.36 },
   fern: { reach: 0.75, near: 0.08, middle: 0.24 },
@@ -46,7 +46,7 @@ function pose(site: ObsidianSite, sampler: HeightSampler): T.Matrix4 {
   slope.x += site.leanX; slope.z += site.leanZ
   const turn = new T.Quaternion().setFromUnitVectors(up, slope.normalize())
     .multiply(new T.Quaternion().setFromAxisAngle(up, site.yaw))
-  return new T.Matrix4().compose(new T.Vector3(site.x, site.y - 0.03 * site.scale, site.z), turn,
+  return new T.Matrix4().compose(new T.Vector3(site.x, site.y - 0.05 * site.scale, site.z), turn,
     new T.Vector3(site.scale, site.scale * site.tall, site.scale))
 }
 

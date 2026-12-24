@@ -13,7 +13,7 @@ import { createObsidianGrove } from '../../src/world/terrain/obsidianFlora/grove
 import { ObsidianFlora } from '../../src/world/terrain/obsidianFlora/ObsidianFlora'
 import { growPlant } from '../../src/world/terrain/obsidianFlora/plants'
 import {
-  LANE_HALF, LANE_LENGTH, LAVA_CLEAR, OBSIDIAN_KINDS, OBSIDIAN_SHAPE, PAD_CLEAR_LOW, PAD_CLEAR_TALL,
+  ARRIVAL_CLEAR, LANE_HALF, LANE_LENGTH, LAVA_CLEAR, OBSIDIAN_KINDS, OBSIDIAN_SHAPE, PAD_CLEAR_LOW, PAD_CLEAR_TALL,
   arrivalForward, obsidianPlantSites,
 } from '../../src/world/terrain/obsidianFlora/sites'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
@@ -76,8 +76,10 @@ describe.each(SEEDS)('seed', seed => {
     const wrong: string[] = []
     for (const s of sites) {
       const low = s.kind === 'fern' || s.kind === 'moss', at = `${s.kind} ${s.x.toFixed(1)} ${s.z.toFixed(1)}`
-      for (const pad of [start, ...data.layout.spawns])
-        if (wrapDistance(pad.x, pad.z, s.x, s.z, data.size) < (low ? PAD_CLEAR_LOW : PAD_CLEAR_TALL) + s.radius - 1e-6) wrong.push(`${at} pad`)
+      for (const pad of [start, ...data.layout.spawns]) {
+        const clear = wrapDistance(pad.x, pad.z, start.x, start.z, data.size) < 1 ? ARRIVAL_CLEAR : low ? PAD_CLEAR_LOW : PAD_CLEAR_TALL
+        if (wrapDistance(pad.x, pad.z, s.x, s.z, data.size) < clear + s.radius - 1e-6) wrong.push(`${at} pad`)
+      }
       const dx = wrapDelta(start.x, s.x, data.size), dz = wrapDelta(start.z, s.z, data.size)
       const along = dx * f.x + dz * f.z, side = Math.abs(dx * f.z - dz * f.x)
       if (along > 0 && along < LANE_LENGTH && side < LANE_HALF + s.radius - 1e-6) wrong.push(`${at} lane`)
@@ -107,13 +109,17 @@ describe.each(SEEDS)('seed', seed => {
     expect(wrong).toEqual([])
   })
 
-  it('has life in the first view', () => {
+  it('fills the first view: a flowering globe, globes, reeds and ferns close by on each side of the lane', () => {
     const start = materializationPointOf(sampler), f = arrivalForward(start.heading)
-    const seen = sites.filter(s => {
-      const dx = wrapDelta(start.x, s.x, sampler.data.size), dz = wrapDelta(start.z, s.z, sampler.data.size)
-      return Math.hypot(dx, dz) < 110 && dx * f.x + dz * f.z > Math.hypot(dx, dz) * Math.SQRT1_2
-    })
-    expect(seen.length).toBeGreaterThan(0)
+    for (const hand of [1, -1]) {
+      const seen = sites.filter(s => {
+        const dx = wrapDelta(start.x, s.x, sampler.data.size), dz = wrapDelta(start.z, s.z, sampler.data.size)
+        const along = dx * f.x + dz * f.z, side = (dx * f.z - dz * f.x) * hand
+        return along > 0 && along < 55 && side > 0 && side < 45
+      })
+      for (const [kind, least] of [['spire', 1], ['globe', 3], ['reed', 2], ['fern', 3]] as const)
+        expect(seen.filter(s => s.kind === kind).length, `${kind} on side ${hand}`).toBeGreaterThanOrEqual(least)
+    }
   })
 })
 

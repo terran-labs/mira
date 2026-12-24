@@ -50,11 +50,16 @@ export const OBSIDIAN_SHAPE: Record<ObsidianKind, { radius: number; height: numb
   globe: { radius: 0.66, height: 1.12 },
   reed: { radius: 0.56, height: 2.06 },
   fern: { radius: 0.62, height: 0.72 },
-  moss: { radius: 1, height: 0.4 },
+  moss: { radius: 0.92, height: 0.46 },
 }
 
-/** Clear ground round a pad: anything tall, and anything low and soft. */
+/** Clear ground round a pad the player does not arrive on: anything tall, and anything low and soft. */
 export const PAD_CLEAR_TALL = 52, PAD_CLEAR_LOW = 34
+/**
+ * Clear ground round the arrival pad: the ring that already keeps free of grass (PAD_VEGETATION_FEATHER).
+ * None of these plants is solid, so they may stand near enough to fill the first view (#864).
+ */
+export const ARRIVAL_CLEAR = 20
 /** The open lane ahead of the arrival: half its width and its length. */
 export const LANE_HALF = 12, LANE_LENGTH = 140
 /** Metres kept from the edge of a lava river, pool or lake. */
@@ -105,7 +110,9 @@ export function obsidianPlantSites(
   const bank = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
   const start = materializationPointOf(sampler)
   const ahead = arrivalForward(start.heading)
-  const pads = [start, ...layout.spawns]
+  const pads = [{ x: start.x, z: start.z, arrival: true }, ...layout.spawns
+    .filter(p => wrapDelta(start.x, p.x, size) ** 2 + wrapDelta(start.z, p.z, size) ** 2 > 1)
+    .map(p => ({ x: p.x, z: p.z, arrival: false }))]
   const random = rng(subSeed(data.seed, 86405))
   const normal = { x: 0, y: 1, z: 0 }
 
@@ -126,8 +133,8 @@ export function obsidianPlantSites(
     const y = ground(x, z)
     if (!(y > SEA_LEVEL + SHORE_CLEAR)) return null
     if (sampler.normalAt(x, z, normal).y < (low ? 0.82 : 0.87)) return null
-    const clear = (low ? PAD_CLEAR_LOW : PAD_CLEAR_TALL) + radius
     for (const pad of pads) {
+      const clear = (pad.arrival ? ARRIVAL_CLEAR : low ? PAD_CLEAR_LOW : PAD_CLEAR_TALL) + radius
       const dx = wrapDelta(pad.x, x, size), dz = wrapDelta(pad.z, z, size)
       if (dx * dx + dz * dz < clear * clear) return null
     }
@@ -202,7 +209,7 @@ export function obsidianPlantSites(
     }
     if (sites.length === before) return 0
     // Moss: large cushions first, then small ones into the gaps, each pair of tries keeping the lower ground.
-    const cushions = 9 + Math.floor(9.99 * big)
+    const cushions = 5 + Math.floor(5.99 * big)
     for (let i = 0; i < cushions * 5; i++) {
       const p = scatter(cx, cz, ux, uz, 4.6 + 2 * big, 2.9 + 1.3 * big, seed)
       let mx = p.x, mz = p.z
@@ -222,19 +229,58 @@ export function obsidianPlantSites(
     return sites.length - before
   }
 
-  // The first view: clumps just past the pad's clear ground, 12 to 45 degrees either side of the lane.
-  // The planet curves out of sight beyond about 65 m on level ground, so most stand nearer than 80.
-  const order: readonly Clump[] = ['globes', 'reeds', 'ferns', 'globes', 'reeds', 'ferns', 'reeds', 'globes', 'ferns', 'reeds', 'globes', 'reeds']
-  const seen: { x: number; z: number }[] = []
-  for (let i = 0, made = 0; i < 160 && made < order.length; i++) {
-    const kind = order[made], low = kind === 'ferns'
-    const roll = random(), out = low ? 40 + 26 * roll : 57 + 42 * roll * roll, hand = i % 2 ? 1 : -1
-    // A slope across the lane: 0.23 is 13 degrees and 0.97 is 44.
-    const t = (0.23 + 0.74 * random()) * hand, k = out / Math.sqrt(1 + t * t)
-    const x = start.x + (ahead.x + ahead.z * t) * k, z = start.z + (ahead.z - ahead.x * t) * k
-    // Open floor between one clump and the next.
-    if (seen.some(p => (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z) < 13 * 13)) continue
-    if (clump(x, z, kind, 0.45 + 0.55 * random(), made === 0 || made === 7) > 6) { made++; seen.push({ x, z }) }
+  // The first view. Each side of the lane opens with one full group a few steps from the pad: a
+  // flowering globe with others round it, a tall reed stand behind, ferns and a little moss at
+  // their feet. Smaller groups follow it down the lane, thinning as they go, so the eye is led on.
+  const beside = (along: number, side: number) => {
+    spot.x = start.x + ahead.x * along + ahead.z * side
+    spot.z = start.z + ahead.z * along - ahead.x * side
+    return spot
+  }
+  const around = (n: number, kind: ObsidianKind, along: number, side: number, long: number, wide: number, lo: number, hi: number) => {
+    const c = beside(along, side), cx = c.x, cz = c.z
+    let got = 0
+    for (let i = 0; i < n * 14 && got < n; i++) {
+      const p = scatter(cx, cz, ahead.x, ahead.z, long, wide, data.seed ^ 0x77)
+      if (place(p.x, p.z, kind, lo + (hi - lo) * random())) got++
+    }
+    return got
+  }
+  const anchor = (kind: ObsidianKind, from: number, to: number, lo: number, hi: number, hand: number, least: number) => {
+    for (let i = 0; i < 90; i++) {
+      // Reach further along and further out the longer the search goes on.
+      const reach = i / 90, along = from + (to - from) * random() * (0.3 + 0.7 * reach), side = 14 + (2.5 + 13 * reach) * random()
+      const p = beside(along, side * hand)
+      if (place(p.x, p.z, kind, lo + (hi - lo) * random())) {
+        if (around(least, 'globe', along, side * hand, 4.5, 3.2, 0.75, 1.45) >= Math.min(3, least)) return { along, side }
+      }
+    }
+    return null
+  }
+  for (const hand of [1, -1]) {
+    const main = anchor('spire', 17, 40, 1, 1.14, hand, 6)
+    if (main) {
+      // Behind the globes, away from the lane; if a road or a slope is in the way, further along.
+      for (let i = 0, reeds = 0; i < 6 && reeds < 4; i++)
+        reeds += around(7 - reeds, 'reed', main.along + 2 + i * 1.6, (main.side + 4.5 - i * 0.7) * hand, 3.4, 1.9, 0.9, 1.22)
+      around(5, 'fern', main.along - 0.5, (main.side - 0.6) * hand, 3.6, 2.6, 1, 1.45)
+      around(3, 'fern', main.along + 5, (main.side + 1.5) * hand, 3.4, 2.6, 0.9, 1.35)
+      around(7, 'moss', main.along + 1, main.side * hand, 5.2, 3.2, 0.5, 1.15)
+    }
+    const from = main ? main.along + 15 : 34
+    const second = anchor('globe', from, from + 14, 1, 1.4, hand, 3)
+    if (second) {
+      around(4, 'reed', second.along + 4, (second.side + 3) * hand, 3, 2, 0.75, 1.15)
+      around(3, 'fern', second.along, second.side * hand, 4, 3, 0.85, 1.25)
+      around(4, 'moss', second.along, second.side * hand, 4.4, 3, 0.45, 1)
+    }
+    const next = (second ? second.along : from) + 15
+    // One of the two last groups has flowered: it is the one an upright phone sees down the lane.
+    const third = anchor(hand > 0 ? 'spire' : 'globe', next, next + 16, 1, 1.14, hand, hand > 0 ? 3 : 1)
+    if (third) {
+      around(3, 'reed', third.along + 3, (third.side + 2) * hand, 2.6, 1.8, 0.75, 1.1)
+      around(2, 'moss', third.along, third.side * hand, 3, 2.4, 0.5, 0.9)
+    }
   }
   // A thinner ring for whoever turns round.
   for (let i = 0, made = 0; i < 24 && made < 4; i++) {
