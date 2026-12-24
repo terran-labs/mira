@@ -42,11 +42,11 @@ export const terrainPbrRocks = defineParam({
  */
 export const terrainTurfGrainNear = defineParam({
   group: 'Terrain', scope: 'client', id: 'terrain.turfGrainNear',
-  label: 'Meadow ground: metres to where the turf grain starts to blur', default: 60, min: 0, max: 400, step: 5,
+  label: 'Meadow ground: metres to where the turf grain starts to blur', default: 30, min: 0, max: 400, step: 5,
 })
 export const terrainTurfGrainFar = defineParam({
   group: 'Terrain', scope: 'client', id: 'terrain.turfGrainFar',
-  label: 'Meadow ground: metres to where no turf grain is left (0 keeps it at any distance)', default: 300, min: 0, max: 1200, step: 10,
+  label: 'Meadow ground: metres to where no turf grain is left (0 keeps it at any distance)', default: 200, min: 0, max: 1200, step: 10,
 })
 /** Sampling gradients are widened by up to this at the far distance: about seven mip levels, past one whole tile a pixel. */
 const TURF_FAR_SPREAD = 128

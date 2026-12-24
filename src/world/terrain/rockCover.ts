@@ -146,6 +146,8 @@ export function terrainRockField(data: TerrainData, opts: RockOptions): RockFiel
   }
 
   if (sierra) return (x, y, z, sea) => {
+    // One answer for a point and its copy a world width away (#784): the noise is read at the wrapped place.
+    x = wrapCoord(x, data.size); z = wrapCoord(z, data.size)
     const slope = read(x, z), px = x + shift.x, pz = z + shift.y
     const h = HIGH_ROCK, s = SIERRA_ROCK, p = PBR_ROCK
     const highSlope = zoned ? smoothstep(h.slopeLo, h.slopeHi, slope) : 1
@@ -198,6 +200,8 @@ export function terrainRockField(data: TerrainData, opts: RockOptions): RockFiel
   }
 
   return (x, y, z, sea) => {
+    // One answer for a point and its copy a world width away (#784): the noise is read at the wrapped place.
+    x = wrapCoord(x, data.size); z = wrapCoord(z, data.size)
     const slope = read(x, z), px = x + shift.x, pz = z + shift.y
     const c = CLIFF, b = BASALT
     const sh = smoothstep(c.slopeLo, c.slopeHi, slope)
