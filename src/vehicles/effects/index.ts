@@ -383,8 +383,9 @@ class EffectWorld implements System {
       yield ribbon.beyond
     }
   }
-  // A climb in play also prepares the beams, the ground light and the lamps' glass: each may be hidden while the
-  // new level is prepared (the fog volume draws the beams from Cinematic up) and come back with a shed (#860).
+  // A climb taken outside play (a menu open) also prepares the beams, the ground light and the lamps' glass. The
+  // ground light is off up to High and on from Cinematic, and the beams are hidden from Cinematic up, where the fog
+  // volume draws them, until a shed brings them back (#860). The climb back in play to a level just left prepares nothing.
   *precompileQualityMeshes(): Iterable<T.Mesh> {
     yield* this.precompileMeshes()
     yield* this.lampMeshes()

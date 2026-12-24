@@ -99,10 +99,11 @@ describe('bounded vehicle effects',()=>{
      expect(prepared.has(mesh.children.find(child => child.userData.splitAcrossWater) as T.Mesh)).toBe(true)
     }
    }
-   // A climb in play prepares the beams too: from Cinematic up the fog volume draws them and the cones are
-   // hidden, so a cone left out would build its shader in view when the effects are next shed (#860).
+   // A climb taken outside play (a menu open) prepares the vehicles' lights too. The ground light comes on at
+   // Cinematic, and the cones, hidden there because the fog volume draws the beams, come back when the effects are
+   // next shed: one left out would build its shader in view (#860).
    const climbed = new Set(effects!.precompileQualityMeshes!())
-   for (const name of ['headlight-cones', 'headlight-cones-beyond-water', 'headlamps', 'headlamp-glare']) {
+   for (const name of ['headlight-cones', 'headlight-cones-beyond-water', 'headlamps', 'headlamp-glare', "Other vehicles' headlight pools", "Other vehicles' headlight pools beyond the water"]) {
     expect(climbed.has(scene.getObjectByName(name) as T.Mesh), name).toBe(true)
    }
    const medium = batches.map(mesh => mesh.geometry.instanceCount)
