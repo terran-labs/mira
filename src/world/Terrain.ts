@@ -197,12 +197,6 @@ export interface Terrain {
    */
   surfaceAt?(x: number, z: number): SurfaceKind
   /**
-   * Metres from (x, z) to the nearest road or worn track centreline, as the ground material
-   * reads it. A worn track is bare only in and beside its ruts: its middle is drawn as turf,
-   * so anything that marks bare ground (#887) asks where on the track it is.
-   */
-  roadDistanceAt?(x: number, z: number): number
-  /**
    * What the ground is made of at a point with its height (#724): 'rock' inside any cave (cavern of
    * every kind, spring hood), where the heightfield alone would name the hill's ground; otherwise
    * `surfaceAt`. For tyre marks, sound, grip, impacts and dust.

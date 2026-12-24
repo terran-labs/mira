@@ -942,13 +942,6 @@ export class ProceduralTerrain implements Terrain {
    * What the ground is made of at (x, z): the CPU's reading of the rules the material draws
    * with (see surface.ts). Two grid reads, a height and a normal; no allocation.
    */
-  roadDistanceAt(x: number, z: number): number {
-    // surfaceAt fills the shared query; frozen ground returns before it reads the road grid.
-    this.surfaceQuery.roadDist = 1e6
-    this.surfaceAt(x, z)
-    return this.surfaceQuery.roadDist
-  }
-
   surfaceAt(x: number, z: number): SurfaceKind {
     // One combined height + normal lookup instead of separate heightAt/normalAt calls.
     const height = this.sampler.heightAndNormalAt(x, z, this.surfaceNormal)

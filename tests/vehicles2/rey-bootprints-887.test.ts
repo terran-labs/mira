@@ -12,7 +12,7 @@ import type { Game, System } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 
-function world(surface = 'snow', roadDistance?: number) {
+function world(surface = 'snow', look = 1) {
   const systems: System[] = []
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera()
@@ -28,7 +28,7 @@ function world(surface = 'snow', roadDistance?: number) {
     heightAt: () => 0,
     normalAt: (_x: number, _z: number, out: T.Vector3) => out.set(0, 1, 0),
     surfaceAt: () => surface,
-    ...(roadDistance === undefined ? {} : { roadDistanceAt: () => roadDistance }),
+    lookIndex: () => look,
     spawnPoint: () => ({ position: new T.Vector3(0, 2, 0), heading: 0 }),
     dispose() {},
   } as unknown as Terrain
@@ -85,11 +85,11 @@ describe('a walker leaves a print for each boot that comes down (#887)', () => {
     try { frame(); step(); step(); expect(marks()).toBe(0) } finally { detach() }
   })
 
-  it('prints in a worn track\'s bare ruts and not on the turf along its middle', () => {
-    const ruts = world('track', 1.05)
-    try { ruts.frame(); ruts.step(); expect(ruts.marks()).toBeGreaterThan(0) } finally { ruts.detach() }
-    const middle = world('track', 0.1)
-    try { middle.frame(); middle.step(); middle.step(); expect(middle.marks()).toBe(0) } finally { middle.detach() }
+  it('prints on a worn track across sand and not on one across a grass world', () => {
+    const desert = world('track', 1)
+    try { desert.frame(); desert.step(); expect(desert.marks()).toBeGreaterThan(0) } finally { desert.detach() }
+    const meadow = world('track', 3)
+    try { meadow.frame(); meadow.step(); meadow.step(); expect(meadow.marks()).toBe(0) } finally { meadow.detach() }
   })
 
   it('lays none when the player has turned bootprints or all marks off', () => {
