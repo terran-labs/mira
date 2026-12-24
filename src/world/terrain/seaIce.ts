@@ -340,7 +340,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
       }
       const line = (off: THREE.Node<'float'>, width: THREE.Node<'float'> | number): THREE.Node<'float'> => {
         const w = pixel.mul(1.5).max(width).toVar()
-        return float(1).sub(smoothstep(0, w, off.abs())).mul(float(width).div(w).pow(0.4))
+        return float(1).sub(smoothstep(0, w, off.abs())).mul((typeof width === 'number' ? float(width) : width).div(w).pow(0.4))
       }
       // The old fractures run unbroken, some hairlines and some a thumb wide. A younger one
       // exists only between two of them, so it ends on them; branches leave an old one about a
@@ -366,17 +366,20 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
       const sheet = (f: { normal: THREE.Node<'vec2'>; off: THREE.Node<'float'> }): THREE.Node<'float'> => {
         const across = dot(lean, f.normal).toVar()
         const depth = f.off.negate().mul(across.sign()).div(across.abs().max(0.02)).toVar()
-        return depth.greaterThan(0).toFloat().mul(float(1).sub(smoothstep(0, 0.9, depth)))
+        // Seen at a glancing angle a 0.9 m sheet would smear metres across the floor (a pale wedge
+        // like folded paper): its veil is held to a hand's width or two of surface.
+        const reach = float(0.35).div(across.abs().max(0.02)).min(0.9)
+        return depth.greaterThan(0).toFloat().mul(float(1).sub(smoothstep(0, reach, depth)).pow2())
       }
       const sheets = sheet(old).max(sheet(young).mul(youngHere).mul(0.8)).toVar()
       const bubbles = float(0).toVar()
       if (!mobile) {
         // Bubbles are a centimetre or two across, in clusters, a hand's depth down.
-        If(range.lessThan(9), () => {
+        If(range.lessThan(6), () => {
           const q = p.add(lean.mul(0.07))
-          const cluster = smoothstep(0.05, 0.4, fastNoise3(vec3(q.x.mul(0.6), float(63.1), q.y.mul(0.6))))
-          const dots = smoothstep(0.42, 0.55, fastNoise3(vec3(q.x.mul(24), float(77.7), q.y.mul(24))))
-          bubbles.assign(cluster.mul(dots).mul(float(1).sub(smoothstep(5, 9, range))))
+          const cluster = smoothstep(0.2, 0.5, fastNoise3(vec3(q.x.mul(0.6), float(63.1), q.y.mul(0.6))))
+          const dots = smoothstep(0.5, 0.6, fastNoise3(vec3(q.x.mul(70), float(77.7), q.y.mul(70))))
+          bubbles.assign(cluster.mul(dots).mul(float(1).sub(smoothstep(3, 6, range))))
         })
       }
       // The mouth's light: the eye's ray mirrored off the flat ice and followed to the mouth's
@@ -395,7 +398,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
       const body = iceSurface.xyz.mul(vec3(0.05, 0.1, 0.17)).mul(tone.mul(0.3).add(0.9))
       const veils = vec3(0.62, 0.8, 0.92).mul(top.mul(0.8))
         .add(vec3(0.3, 0.5, 0.66).mul(sheets.mul(0.6)))
-        .add(vec3(0.5, 0.66, 0.8).mul(bubbles.mul(0.45)))
+        .add(vec3(0.5, 0.66, 0.8).mul(bubbles.mul(0.4)))
       const light = vec3(0.6, 0.76, 0.92).mul(glint.mul(0.55)).mul(float(1).sub(top.mul(0.6)))
       out.assign(vec4(body.add(veils).add(light), iceSurface.w.mul(0.6).add(top.mul(0.3))))
     })
