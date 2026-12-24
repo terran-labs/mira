@@ -873,7 +873,6 @@ export class ProceduralTerrain implements Terrain {
   private iceTops: Float32Array | null = null
   private leadKey = ''
   /** What the leads were planned for: compared number by number each physics step, so nothing is built unless one changed. */
-  /** What the leads were planned for: compared number by number each physics step, so nothing is built unless one changed. */
   private readonly leadFor = { frozen: false, seed: NaN, version: NaN, sea: NaN, opts: new Float64Array(11).fill(NaN) }
   private readonly leadOpts = new Float64Array(11)
   /** Plan the leads again only when the world, the sea level or their shape changes (it runs every physics step). */
