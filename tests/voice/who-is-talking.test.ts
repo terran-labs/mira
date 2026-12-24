@@ -1,0 +1,78 @@
+/**
+ * Who is talking (#852). The bugs these would catch: a player the listener has muted shown as
+ * speaking, a mark that outlives the speech or the voice session, and a mark on someone silent.
+ * The level threshold and hold time are tuning and are not pinned here.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { VoiceControl } from '../../src/voice/VoiceControl'
+
+afterEach(() => vi.unstubAllGlobals())
+
+function control(mutedIds: Set<number>) {
+  const makeEl = (): unknown => Object.assign(new EventTarget(), {
+    className: '', textContent: '', type: '', hidden: false, open: false, disabled: false, title: '',
+    classList: { toggle: vi.fn(), add: vi.fn(), remove: vi.fn() },
+    dataset: {} as Record<string, string>,
+    add: vi.fn(), setAttribute: vi.fn(), getAttribute: () => null, append: vi.fn(), remove: vi.fn(), replaceChildren: vi.fn(),
+    querySelector: () => makeEl(),
+  })
+  vi.stubGlobal('window', new EventTarget())
+  vi.stubGlobal('Option', class { constructor(public text = '', public value = '') {} })
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { activeElement: null, body: makeEl(), createElement: () => makeEl() }))
+  const vc = new VoiceControl({
+    switches: { elementVoice: false, listenOnly: false, echoCancellation: true, relayOnly: false },
+    name: id => `P${id}`, otherHumans: () => 2,
+    audio: { voiceContext: {} as AudioContext, unlock: async () => {}, attachSpeech: () => undefined },
+    send: () => {}, position: () => undefined,
+    muted: id => mutedIds.has(id), mutedIds: () => [...mutedIds], setMuted: () => {}, onMuteChange: () => () => {},
+    isHost: () => false,
+  })
+  const levels = new Map<number, number>()
+  const inner = vc as unknown as { speakers: Map<number, unknown>; readLevels(now: number): void; clear(): void }
+  const join = (id: number) => inner.speakers.set(id, { level: () => levels.get(id) ?? 0, position: () => {}, dispose: () => {} })
+  return { vc, levels, join, read: (now: number) => inner.readLevels(now), leave: (id: number) => inner.speakers.delete(id), clear: () => inner.clear() }
+}
+
+describe('who is talking', () => {
+  it('marks a heard speaker, never a silent one, and drops the mark after the speech ends', () => {
+    const { vc, levels, join, read } = control(new Set())
+    join(2); join(3)
+    levels.set(2, 1) // far above any threshold
+    read(1_000)
+    expect(vc.isSpeaking(2)).toBe(true)
+    expect(vc.isSpeaking(3)).toBe(false)
+    expect(vc.anySpeaking).toBe(true)
+    levels.set(2, 0)
+    read(60_000) // long after any hold
+    expect(vc.isSpeaking(2)).toBe(false)
+    expect(vc.anySpeaking).toBe(false)
+    vc.dispose()
+  })
+
+  it('never marks a player this listener has muted, even mid-sentence', () => {
+    const muted = new Set<number>()
+    const { vc, levels, join, read } = control(muted)
+    join(2)
+    levels.set(2, 1)
+    read(1_000)
+    expect(vc.isSpeaking(2)).toBe(true)
+    muted.add(2)
+    read(2_000)
+    expect(vc.isSpeaking(2)).toBe(false)
+    vc.dispose()
+  })
+
+  it('clears every mark when the speaker leaves or voice ends', () => {
+    const { vc, levels, join, read, leave, clear } = control(new Set())
+    join(2); join(3)
+    levels.set(2, 1); levels.set(3, 1)
+    read(1_000)
+    leave(2)
+    read(2_000)
+    expect(vc.isSpeaking(2)).toBe(false)
+    expect(vc.isSpeaking(3)).toBe(true)
+    clear()
+    expect(vc.anySpeaking).toBe(false)
+    vc.dispose()
+  })
+})
