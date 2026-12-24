@@ -27,6 +27,7 @@ import { SYNOPTIC, placeSystems, sampleSystems } from '../../src/world/weather/s
 import { createWeatherMap, weatherLayerSteps } from '../../src/world/weather/weatherMap'
 import { type Carry, type WeatherFields, carriedTo, columnSteps, mixCell, mixWeather, slotsOf, systemsAt } from '../../src/world/weather/weatherMix'
 import { createWeatherPass } from '../../src/world/weather/weatherPass'
+import { sampleWeatherMap } from '../../src/world/weather/weatherSample'
 import { type Arithmetic, NUMBERS, mapRain } from '../../src/world/weather/weatherState'
 import { setWeatherClock } from '../../src/world/weather/wind'
 
@@ -199,6 +200,26 @@ describe('travelling systems', () => {
       const o = (cz * CELLS + cx) * 4
       ;[out.coverage, out.kind, out.moisture, out.lift].forEach((v, k) => expect(v * 255).toBeCloseTo(later[o + k], 3))
     }
+  })
+
+  it('never answer with ground that is out of date, on a device too slow to keep up', () => {
+    const other = join(T0 + 40).m, held = [0, 0]
+    // The soak lies between two layouts two legs apart: begin in the first of its legs, and in the second.
+    for (const from of [T0, T0 + 12]) {
+      const { m, copy } = join(from)
+      for (let t = from; t < from + 48; t += 1.5) {
+        // No time for the next layout, ever.
+        m.advance(t, 0, copy)
+        held[Number(m.shows(t))]++
+        for (let i = 0; i < 40; i++) {
+          const x = ((i * 23 % m.soak.cells + 0.5) / m.soak.cells - 0.5) * SIZE, z = ((i * 41 % m.soak.cells + 0.5) / m.soak.cells - 0.5) * SIZE
+          const here = m.shows(t) ? sampleWeatherMap(m.soak, x, z).coverage : m.soakAt(x, z, t)
+          expect(Math.abs(here - other.soakAt(x, z, t)), `at ${x.toFixed()}, ${z.toFixed()}, ${t - from} s on`).toBeLessThan(0.001)
+        }
+      }
+    }
+    expect(held[1], 'the shown ground was never the answer').toBeGreaterThan(0)
+    expect(held[0], 'the device never fell behind').toBeGreaterThan(0)
   })
 
   it('wet the ground behind the rain and leave it wet after', () => {

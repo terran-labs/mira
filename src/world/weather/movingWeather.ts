@@ -61,7 +61,7 @@ export interface MovingWeather {
   /** What the sky is made of, the fog's share in it, and how far on the systems are: all the pass needs. */
   readonly fields: WeatherFields
   readonly carry: Carry
-  /** The soak that is shown is the answer for room second `t`. */
+  /** The soak that is shown is the answer for room second `t`. Not while it is late, or this device's ground would be another's. */
   shows(t: number): boolean
   /** The mist over the fog's cells, null with none, and how often it has changed. */
   readonly mist: Float32Array | null
@@ -89,7 +89,7 @@ export interface MovingWeather {
   copy(out: Uint8Array): void
   /** The map at a place at any room second. */
   sampleAt(x: number, z: number, t: number, out: WeatherSample): WeatherSample
-  /** The ground's memory of rain at a place at any room second, 0 to 1. Dear: some hundred cells' weather. */
+  /** The ground's memory of rain at a place at any room second, 0 to 1. Dear far from the one in play: some hundred cells' weather. */
   soakAt(x: number, z: number, t: number): number
 }
 
@@ -172,7 +172,7 @@ export function* movingSteps(layers: WeatherLayers, own: WeatherFields, track: W
   let begun = 0
 
   const share = (time: number, from: number, length: number) => Math.min(1, Math.max(0, time / length - from))
-  let shown = NaN, lost = false, mistRevision = 0
+  let shown = NaN, right = false, lost = false, mistRevision = 0
   let mist: Float32Array | null = null
   const soak: WeatherMapData = { data: new Uint8Array(SOAK_CELLS * SOAK_CELLS * 4), cells: SOAK_CELLS, size }
 
@@ -183,6 +183,8 @@ export function* movingSteps(layers: WeatherLayers, own: WeatherFields, track: W
       if (mist?.length !== m.length) mist = new Float32Array(m.length)
       for (let i = 0; i < m.length; i++) { const from = a ? a[i] : 0; mist[i] = from + ((b ? b[i] : 0) - from) * s }
     } else mist = null
+    // Past the later of its two layouts the soak waits there for the next, and is not the answer for this time.
+    right = time >= soakFrom * soakSpan && time <= (soakFrom + 1) * soakSpan
     const w = share(time, soakFrom, soakSpan)
     for (let i = 0; i < soakA.length; i++) soak.data[i * 4] = Math.round(soakA[i] + (soakB[i] - soakA[i]) * w)
     mistRevision++
@@ -193,7 +195,7 @@ export function* movingSteps(layers: WeatherLayers, own: WeatherFields, track: W
   const corner = new Uint8Array(4), both: readonly [ColumnTable, ColumnTable] = [columns, columns]
   return {
     layers, fields, carry, tally, soak, columns: both, leg: 0,
-    shows: t => Math.abs(t - last) < SHOW_SECONDS,
+    shows: t => right && timeOf(t) === shown,
     get mist() { return mist },
     get mistRevision() { return mistRevision },
     get lost() { return lost },
@@ -237,11 +239,13 @@ export function* movingSteps(layers: WeatherLayers, own: WeatherFields, track: W
     soakAt(x, z, t) {
       const time = timeOf(t), from = Math.floor(time / soakSpan), s = share(time, from, soakSpan), m = SOAK_CELLS
       const fx = (x / size + 0.5) * m - 0.5, fz = (z / size + 0.5) * m - 0.5, ix = Math.floor(fx), iz = Math.floor(fz)
+      // Rain worked out for the soak in play is not worked out again: a device running late asks here for every place.
+      const rain = (i: number, k: number) => rains.get(k)?.[i] ?? rainAt(i, k)
       let held = 0
       for (let c = 0; c < 4; c++) {
         const cx = ix + (c & 1), cz = iz + (c >> 1), w = (c & 1 ? fx - ix : 1 - fx + ix) * (c >> 1 ? fz - iz : 1 - fz + iz)
         const i = (((cz % m) + m) % m) * m + ((cx % m) + m) % m
-        const a = remember(k => rainAt(i, k), from), b = remember(k => rainAt(i, k), from + 1)
+        const a = remember(k => rain(i, k), from), b = remember(k => rain(i, k), from + 1)
         held += Math.round(a + (b - a) * s) * w / 255
       }
       return held
