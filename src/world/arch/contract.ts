@@ -82,7 +82,7 @@ export function archFacePose(pose: PortalPose, front: boolean): PortalPose {
 /**
  * The face of the far arch a driver comes out of, its `n` pointing the way they leave. In at the
  * front, out at the back: landings stand near the rim and face inland, so the front looks out
- * over the rim at almost nothing (24 December 2026: outlook 0 to 0.4 at every site measured) and
+ * over the rim at almost nothing (24 December 2026: outlook 0 to 0.4 at every site measured but Alpine, 0.9) and
  * the back looks at the country an arrival is meant to see.
  */
 export function archExitPose(far: PortalPose, enteredFront: boolean): PortalPose {
