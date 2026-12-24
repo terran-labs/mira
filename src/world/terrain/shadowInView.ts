@@ -10,17 +10,17 @@ import type * as THREE from 'three/webgpu'
 
 type Dir = { readonly x: number; readonly y: number; readonly z: number }
 
-/** The ground may fall away from a plant's foot: its shadow is followed this many metres further down. */
-export const SHADOW_DOWNHILL = 15
 /** The least the light is taken to rise per metre along the ground: a longer shadow is followed no further. */
 const LEAST_RISE = 0.1
 
-/** How far a shadow slides from a caster `height` metres above its foot to the ground, away from the light. */
-export function shadowSlide(light: Dir, height: number, out: THREE.Vector3): THREE.Vector3 {
-  const across = Math.hypot(light.x, light.z)
-  const drop = Math.max(0, height) + SHADOW_DOWNHILL
-  const k = drop / Math.max(light.y, across * LEAST_RISE, 1e-6)
-  return out.set(-light.x * k, -drop, -light.z * k)
+/**
+ * The way a shadow slides from a caster `height` metres above its foot, away from the light (a unit vector):
+ * to level ground, then `beyond` metres further along the ray, for a hillside that falls away from the light.
+ */
+export function shadowSlide(light: Dir, height: number, beyond: number, out: THREE.Vector3): THREE.Vector3 {
+  const rise = Math.max(light.y, Math.hypot(light.x, light.z) * LEAST_RISE, 1e-6)
+  const k = Math.max(0, height) / rise + beyond
+  return out.set(-light.x * k, -rise * k, -light.z * k)
 }
 
 /** Whether the sphere, or any place it passes on its way along `slide`, may be in view. Never misses one. */

@@ -161,6 +161,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'vehicle.shadowFar': [0, 0, 35, 45, 70, 110],
   // Plants of every kind cast shadows within this many metres (src/world/terrain/plantShadows.ts).
   'light.plantShadowReach': [0, 0, 60, 90, 120, 140],
+  // A dense grove's shadows end nearer once one shadow map would hold more plant triangles than this; 0 is no limit.
+  'light.plantShadowTriangles': [0, 0, 0, 0, 0, 0],
   'lava.particleBudget': [240, 960, 960, 1600, 2400, 4800],
   // Share of Plasma Thunder's charge funnel drawn (src/gear/chargeField.ts): fewer motes orbit
   // the same orb at lower levels. This uniform needs no material rebuild.
@@ -360,6 +362,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'vehicle.detailNear': [25, 25, 35, 50, 70, 90],
   'vehicle.shadowFar': [0, 0, 25, 35, 55, 80],
   'light.plantShadowReach': [0, 0, 50, 50, 70, 90],
+  'light.plantShadowTriangles': [256000, 256000, 256000, 256000, 330000, 330000],
   'lava.particleBudget': [180, 480, 720, 1000, 1600, 2400],
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],

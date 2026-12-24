@@ -24,7 +24,7 @@ import { ArchipelagoFerns } from '../../src/world/terrain/ArchipelagoFerns'
 import { BiomeFloraSystem } from '../../src/world/terrain/biomeFlora/BiomeFloraSystem'
 import { CONIFER_VARIANTS, ConiferForest } from '../../src/world/terrain/conifers/coniferForest'
 import { GlacialFlora } from '../../src/world/terrain/glacialFlora/GlacialFlora'
-import { PLANT_SHADOW_LAYER, plantShadowReach, type PlantShadows } from '../../src/world/terrain/plantShadows'
+import { PLANT_SHADOW_LAYER, PlantShadowReach, plantShadowReach, PlantShadows, plantShadowTriangles } from '../../src/world/terrain/plantShadows'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { shadowSlide, slidSphereInView } from '../../src/world/terrain/shadowInView'
@@ -177,6 +177,50 @@ describe.each(Object.keys(BEDS))('shadows of %s (#1007)', name => {
 })
 
 describe('where a shadow can land (#1007)', () => {
+  /** Crowns of 12 triangles, 10 m up, at these places. */
+  const grove = (places: [number, number, number][]) => {
+    const shadows = new PlantShadows(new THREE.Group(), new PlantShadowReach(() => 30))
+    const kind = shadows.kind('post', new THREE.BoxGeometry(2, 2, 2).translate(0, 10, 0), new THREE.MeshBasicMaterial())
+    for (const [x, y, z] of places) shadows.plant(kind, x, y, z, 0, 1, 1)
+    shadows.ready(0)
+    return shadows
+  }
+  const look = (eye: [number, number, number], at: [number, number, number]) => { camera.position.set(...eye); camera.lookAt(...at); camera.updateMatrixWorld() }
+
+  it('follows a shadow down a hillside that falls away from the sun', () => {
+    params.set(shadowQuality.def.id, 2)
+    // A slope of 30 degrees under a sun 40 degrees up: the crown's shadow lands 38 m out and 22 m below the foot.
+    const sun = 40 * Math.PI / 180, out = 10 / (Math.tan(sun) - Math.tan(Math.PI / 6)), down = -out * Math.tan(Math.PI / 6)
+    shadowLight.set(-Math.cos(sun), Math.sin(sun), 0)
+    const shadows = grove([[0, 0, 0]])
+    look([out + 9, down + 1, 0], [out, down, 0])
+    camera.rotateX(-0.45)
+    camera.updateMatrixWorld()
+    shadows.update(camera)
+    expect(shadows.stats.casters).toBe(1)
+  })
+
+  it('ends nearer in a dense grove, wherever the camera looks', () => {
+    params.set(shadowQuality.def.id, 2)
+    const budget = plantShadowTriangles.value
+    try {
+      params.set(plantShadowTriangles.def.id, 1000)
+      shadowLight.set(0.3, 1, 0).normalize()
+      const shadows = grove(Array.from({ length: 1600 }, (_, i) => [(i % 40 - 20) * 5, 0, (Math.floor(i / 40) - 20) * 5]))
+      const reaches = new Set<number>()
+      for (let turn = 0; turn < 12; turn++) {
+        look([0, 6, 0], [Math.cos(turn / 2), 6, Math.sin(turn / 2)])
+        shadows.update(camera)
+        reaches.add(shadows.reach.far.value)
+        expect(shadows.stats.triangles).toBeGreaterThan(0)
+        expect(shadows.stats.triangles).toBeLessThanOrEqual(1000)
+      }
+      expect(reaches.size).toBe(1)
+    } finally {
+      params.set(plantShadowTriangles.def.id, budget)
+    }
+  })
+
   it('never misses a caster: every place along the slide that is in view keeps it', () => {
     camera.position.set(0, 8, 0)
     camera.lookAt(0, 0, -30)
@@ -187,7 +231,7 @@ describe('where a shadow can land (#1007)', () => {
     for (let i = 0; i < 4000; i++) {
       const r = (k: number) => { const s = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return s - Math.floor(s) }
       const sphere = new THREE.Sphere(new THREE.Vector3((r(1) - 0.5) * 160, 4 + r(2) * 14, (r(3) - 0.5) * 160), 1 + r(4) * 5)
-      shadowSlide(new THREE.Vector3(r(5) - 0.5, r(6), r(7) - 0.5).normalize(), sphere.center.y, slide)
+      shadowSlide(new THREE.Vector3(r(5) - 0.5, r(6), r(7) - 0.5).normalize(), sphere.center.y, 90, slide)
       let seen = false
       for (let t = 0; t <= 1 && !seen; t += 0.05) seen = frustum.containsPoint(at.copy(sphere.center).addScaledVector(slide, t))
       if (!seen) continue
@@ -197,6 +241,6 @@ describe('where a shadow can land (#1007)', () => {
     expect(kept).toBeGreaterThan(300)
   })
   it('keeps to finite numbers for a light at or below the horizon', () => {
-    for (const y of [0, -0.2]) for (const n of shadowSlide({ x: 1, y, z: 0 }, 10, new THREE.Vector3()).toArray()) expect(Number.isFinite(n)).toBe(true)
+    for (const y of [0, -0.2]) for (const n of shadowSlide({ x: 1, y, z: 0 }, 10, 90, new THREE.Vector3()).toArray()) expect(Number.isFinite(n)).toBe(true)
   })
 })
