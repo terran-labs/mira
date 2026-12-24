@@ -104,7 +104,7 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
       const gather = p.gather ?? 0, push = p.push ?? 0, land = p.land ?? 0
       const tuck = jump*(1-push)*(1-land)
       const lift = .48*pace*beat*beat - 4.04*gather - 1.16*land
-      pelvis.position.set(-9.5-rest+2.1*gather,14.4+lift-5.65*sit-7.92*rest+.54*dig,0)
+      pelvis.position.set(-9.5-rest+2.1*gather,14.4+lift-5.65*sit-7.32*rest+.54*dig,0)
       pelvis.rotation.set(.025*pace*beat,0,.31*sit-.11*dig+.2*gather+.24*push-.21*land+.12*tuck)
       chest.rotation.set(0,-.11*p.yaw*up-.13*c,.08*sit-.21*dig+.026*pace*beat-.36*tuck-.21*gather+.14*land)
       look(-p.yaw*up-2.86*c,p.pitch*up-.57*dig+.07*c,-.45*p.yaw*up-1.44*c,
@@ -140,7 +140,7 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
         const amount = sit+c, sleep = c/amount
         for (let i=0;i<3;i++) {
           const yaw = i===0 ? 1.39-.13*sleep : i===1 ? 2.91 : 3.36+.16*(p.flick ?? 0)
-          const pitch = (1-sleep)*(i===0 ? .57 : i===1 ? .13 : -.03)
+          const pitch = (1-sleep)*(i===0 ? .45 : i===1 ? .065 : -.03)
           target.setFromEuler(angles.set(0,yaw,pitch,'YXZ'))
           const relative = curl.copy(parent).invert().multiply(target)
           tail.joints[i].quaternion.slerp(relative,amount)

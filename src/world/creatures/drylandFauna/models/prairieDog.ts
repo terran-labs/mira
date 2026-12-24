@@ -30,13 +30,20 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
   const fur = new Sculpt(ctx,frame,'barrel and cheeks',false,back)
   fur.loft([[-15.12,8.22,0,1.36],[-13.57,8.74,0,5.43,5.42],[-10.84,9.16,0,7.23,7.54],
     [-7.21,9.17,0,7.97,8.2],[-2.17,8.93,0,7.28,7.43],[2.36,8.62,0,6.16,6.32],
-    [5.67,8.74,0,5.81,5.7],[8.25,9.52,0,4.71,4.63],[9.94,10.57,0,4.35,4.51],
+    [5.44,9.01,0,6.29,5.94],[8.25,9.52,0,4.34,4.37],[9.94,10.57,0,3.7,3.94],
     [12.56,11.32,0,5.51,5.34],[15.36,11.31,0,5.47,5.83],[17.19,11.23,0,4.58,5.21],
     [18.44,10.86,0,3.34,4.09],[19.26,10.79,0,2.55,3.54],[20.08,10.86,0,1.53,2.03]],
   (p,h,f) => {
     const cheek = smooth(p.x,12.41,18.8)
-    const tips = .12+.103*Math.sin(p.x*.92+f*12)*Math.cos(f*24)
-    return mix(mix(tawny,bark,tips),mix(oat,milk,cheek),smooth(-h+cheek*.35,.04,.61))
+    const throat = smooth(p.x,5,11)
+    const bib = smooth(-h+.24*throat+.13*cheek,-.26,.57)
+    // Mottle the guard hairs over the saddle. Centre the variation on
+    // the same warm base at every distance, including the bare far mesh.
+    const saddle = smooth(h,.04,.75)*(1-throat)
+    const fleck = Math.sin(p.x*4.1+f*23)*Math.cos(p.z*5.7-p.x*1.9)
+    const saddleColor = mix(tawny,bark,(.24+.32*fleck)*saddle)
+    const coat = mix(saddleColor,oat,Math.max(0,-fleck)*.21*saddle)
+    return mix(coat,mix(oat,milk,.54+.44*throat),bib)
   },{ sockets:holes, fixedUp:[0,1,0], rings:11, nearRings:17, steps:2, grain })
   for (const [i,l] of legs.entries()) {
     const reach = l.fore ? 3.59 : 4.85
@@ -44,17 +51,21 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
     if (l.fore) joint(l.paw,'fingertips',reach,.54)
     fur.over(fixed(frame,l.paw))
     const { x,z } = l.foot
-    for (const k of [-1,0,1]) {
+    const digits = l.fore ? [-1.5,-.5,.5,1.5] : [-1,0,1]
+    for (const k of digits) {
       const toe = x+reach-.23*Math.abs(k)
-      fur.loft([[toe-1.62,.65,z+.54*k,.52],[toe-.41,.55,z+.78*k,.49],
-        [toe+.23,.37,z+.91*k,.25],[toe+(l.fore ? 1.12 : .54),.09,z+1.01*k,.07]],
-      (_,__,___,u) => mix(oat,bark,smooth(u,.54,.92)),{ rings:5,steps:1,near:'only',grain })
+      const digit = l.fore ? [[toe-1.34,.81,z+.55*k,.46],[toe+.21,.58,z+.78*k,.38],
+        [toe+.83,.42,z+.91*k,.28],[toe+1.25,.28,z+.98*k,.16],[toe+1.62,.09,z+1.04*k,.05]]
+        : [[toe-1.62,.65,z+.54*k,.52],[toe-.41,.55,z+.78*k,.49],
+        [toe+.23,.37,z+.91*k,.25],[toe+.54,.09,z+1.01*k,.07]]
+      fur.loft(digit,(_,__,___,u) => mix(oat,bark,smooth(u,.54,.92)),
+        { rings:5,steps:1,near:'only',grain })
     }
   }
   fur.over(fixed(frame,head))
   for (const s of sides) {
-    fur.oval([11.79,12.56,s*4.87],[1.08,1.09,.52],oat,.09,9)
-    fur.oval([11.97,12.58,s*5.13],[.71,.69,.31],0x8a503a,.18,7,'only')
+    fur.oval([11.91,13.19,s*4.69],[1.34,1.37,.79],oat,.09,9)
+    fur.oval([12.1,13.22,s*5.12],[.87,.89,.44],0x8a503a,.18,7,'only')
     fur.oval([17.28,10.21,s*3.24],[2.36,1.98,2.01],0xf5d4ae,-.09,8,'only')
     fur.loft([[17.31,9.48,s*4.56,.05],[18.89,9.26,s*2.94,.11],
       [19.72,9.58,s*.59,.043]],bark,{ rings:6,steps:2,near:'only',grain })
