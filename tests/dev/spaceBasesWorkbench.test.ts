@@ -162,7 +162,10 @@ describe('Space Bases on and off & Solar Lab workbench (#665)', () => {
         const site = spaceBaseSite(biome.data, design.id, biome.sea)
         expect(site, design.id).not.toBeNull()
         if (!site) continue
-        expect(site.plan.primitives.length, design.id).toBeGreaterThan(site.core.primitives.length)
+        // The harbour's crescent is its whole road plan. Every other design adds an outer district.
+        if (design.id !== 'tropic-harbour') {
+          expect(site.plan.primitives.length, design.id).toBeGreaterThan(site.core.primitives.length)
+        }
         const spawn = spaceBaseSpawnPose(site.core, design.id)
         const cos = Math.cos(site.yaw), sin = Math.sin(site.yaw)
         const x = spawn.x * cos + spawn.z * sin, z = -spawn.x * sin + spawn.z * cos
