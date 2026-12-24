@@ -44,6 +44,7 @@ import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass, graniteShelvesPass } from './alpineGeo/pass'
 import type { GraniteShelf } from './alpineGeo/shelves'
+import type { BenchLink, BenchPatch } from './alpineGeo/benchPatches'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
@@ -349,6 +350,9 @@ export interface TerrainData {
   goatLedges?: GraniteShelf[]
   /** Per grid cell, 1 where a shelf floor or approach must stay clear of trees and rocks (#820). */
   graniteShelfClear?: Uint8Array
+  /** Level treads above the meadow and the ramps joining them, read from the finished ground (#820, alpineGeo/benchPatches.ts): where goats live. */
+  benchPatches?: BenchPatch[]
+  benchLinks?: BenchLink[]
   /**
    * The world's bodies of water, listed outright by a pass that makes them (the inland lakes).
    * Absent on worlds whose bodies are derived from their sea, lake and pools (water/waterBody.ts).

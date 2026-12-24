@@ -2,6 +2,7 @@ import type { TerrainPass } from '../generate'
 import { alpineRevision, KIND_ALPINE } from '../settings'
 import { alpineGeomorph } from './geomorph'
 import { carveGraniteShelves, GOAT_LEDGES, ROAD_ENVELOPE } from './shelves'
+import { findBenchPatches } from './benchPatches'
 import { visitNearPolyline } from '../raster'
 import type { TerrainData } from '../generate'
 import { alpineReservedSites, alpineRoadClearance } from '../alpineLandform'
@@ -40,33 +41,50 @@ export const graniteShelvesPass: TerrainPass = {
   name: 'graniteShelves',
   run(data) {
     const s = data.settings
-    if (s.kind !== KIND_ALPINE || alpineRevision(s) < 2 || s.alpineShelves !== 1) return
-    const { volcano } = data.layout
-    const keep = [
-      { x: volcano.x, z: volcano.z, radius: volcano.radius * 1.15 },
-      ...data.layout.spawns.map(p => ({ x: p.x, z: p.z, radius: SHELF_PAD_CLEAR })),
-    ]
-    // Built only when a site passes the slope and bed test: most of the pass's cost, and worlds with
-    // no candidate pay none of it.
-    let prepared: { roadClear: Float32Array; protect: Uint8Array; water: Uint8Array } | undefined
-    const prepare = () => {
-      if (prepared) return prepared
-      // True distance to every road out to 40 m: data.roadDist reads a sentinel past 21.5 m.
-      const n = data.resolution
-      const roadClear = alpineRoadClearance(data, { firstX: 1, lastX: n - 2, firstZ: 1, lastZ: n - 2 }, ROAD_ENVELOPE + 16)
-      return (prepared = { roadClear, ...shelfKeepOuts(data) })
+    if (s.kind !== KIND_ALPINE || alpineRevision(s) < 2) return
+    if (s.alpineShelves === 1) carveShelves(data)
+    // Read back last, from the ground every carve has left: data only, the ground is unchanged, so
+    // any world (shelves on or off, any landform) gets its benches listed for the goats.
+    const t0 = performance.now()
+    const pad = data.layout.spawns[0]
+    if (pad) {
+      const { water } = shelfKeepOuts(data)
+      const blocked = water
+      for (let k = 0; k < blocked.length; k++) if (data.roadDist[k] < ROAD_ENVELOPE) blocked[k] = 1
+      const found = findBenchPatches(data, { pad, blocked })
+      data.benchPatches = found.patches
+      data.benchLinks = found.links
     }
-    const pads = data.layout.spawns
-    const { shelves, clear, claimed } = carveGraniteShelves(data, { seed: data.seed, keep, prepare, pads, timings: data.timings })
-    // Goat ledges on the steep rock above (prototype), after the shelves: no vehicle approach (no
-    // ramp a vehicle climbs reaches rock that steep), and never lowering or filling a shelf's floor
-    // (the shared claims).
-    const ledges = carveGraniteShelves(data, { seed: data.seed, keep, prepare, pads, claimed, label: 'goatLedges', approach: false, timings: data.timings }, GOAT_LEDGES)
-    for (let k = 0; k < clear.length; k++) if (ledges.clear[k]) clear[k] = 1
-    data.graniteShelves = shelves
-    data.goatLedges = ledges.shelves
-    data.graniteShelfClear = clear
+    data.timings.benchPatches = performance.now() - t0
   },
+}
+
+function carveShelves(data: TerrainData): void {
+  const { volcano } = data.layout
+  const keep = [
+    { x: volcano.x, z: volcano.z, radius: volcano.radius * 1.15 },
+    ...data.layout.spawns.map(p => ({ x: p.x, z: p.z, radius: SHELF_PAD_CLEAR })),
+  ]
+  // Built only when a site passes the slope and bed test: most of the pass's cost, and worlds with
+  // no candidate pay none of it.
+  let prepared: { roadClear: Float32Array; protect: Uint8Array; water: Uint8Array } | undefined
+  const prepare = () => {
+    if (prepared) return prepared
+    // True distance to every road out to 40 m: data.roadDist reads a sentinel past 21.5 m.
+    const n = data.resolution
+    const roadClear = alpineRoadClearance(data, { firstX: 1, lastX: n - 2, firstZ: 1, lastZ: n - 2 }, ROAD_ENVELOPE + 16)
+    return (prepared = { roadClear, ...shelfKeepOuts(data) })
+  }
+  const pads = data.layout.spawns
+  const { shelves, clear, claimed } = carveGraniteShelves(data, { seed: data.seed, keep, prepare, pads, timings: data.timings })
+  // Goat ledges on the steep rock above (prototype), after the shelves: no vehicle approach (no
+  // ramp a vehicle climbs reaches rock that steep), and never lowering or filling a shelf's floor
+  // (the shared claims).
+  const ledges = carveGraniteShelves(data, { seed: data.seed, keep, prepare, pads, claimed, label: 'goatLedges', approach: false, timings: data.timings }, GOAT_LEDGES)
+  for (let k = 0; k < clear.length; k++) if (ledges.clear[k]) clear[k] = 1
+  data.graniteShelves = shelves
+  data.goatLedges = ledges.shelves
+  data.graniteShelfClear = clear
 }
 
 /**
