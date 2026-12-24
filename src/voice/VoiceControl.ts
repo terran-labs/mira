@@ -12,7 +12,7 @@
  */
 import './voice.css'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
-import { params } from '../../shared/params'
+import { params, voiceDuckHold } from '../../shared/params'
 import { DEFAULT_VOICE_CHANNEL, voiceOn, type VoiceChannel, type VoiceEndReason } from '../../shared/voice'
 import type { GameAudio, Position } from '../audio'
 import { VoiceSession, type VoiceServerMessage } from './VoiceSession'
@@ -32,7 +32,7 @@ export interface VoiceHost {
   switches: VoiceSwitches
   name(id: number): string
   otherHumans(): number
-  audio: Pick<GameAudio, 'attachSpeech' | 'voiceContext' | 'unlock'> & Partial<Pick<GameAudio, 'onLoadingAudioChange'>>
+  audio: Pick<GameAudio, 'attachSpeech' | 'voiceContext' | 'unlock'> & Partial<Pick<GameAudio, 'onLoadingAudioChange' | 'setSpeechPresence'>>
   send(message: ClientMessage): void
   position(id: number): Position | undefined
   /** The shared per-player mute (chat's, src/net/chat.ts). */
@@ -70,6 +70,11 @@ const SPEAKING_POLL_MS = 80
 const SPEAKING_LEVEL = 0.02 * 0.02
 /** A speaker stays marked this long after the last loud read, so pauses between words do not flicker. */
 const SPEAKING_HOLD_MS = 350
+// The dip under speech (#854) holds longer than the mark, on its own timer (audio.voiceDuckHold):
+// at the mark's 350 ms the motor surged back in the gaps between phrases ("Okay ... take the next
+// left"), which a listening pass heard as pumping. The default covers those gaps and still lets
+// the game breathe after a sentence ends.
+const dipHoldMs = () => (Number.isFinite(voiceDuckHold.value) ? Math.max(0, voiceDuckHold.value) : voiceDuckHold.def.default)
 
 // Coming back by itself (#853). Once the player has turned voice on, a dropped socket, a failed
 // connection or a spell outside the world no longer ends that choice: voice starts again through
@@ -108,6 +113,8 @@ export class VoiceControl {
   /** Players this listener can hear speaking right now. */
   private readonly talking = new Set<number>()
   private readonly lastSpeech = new Map<number, number>()
+  /** Until when each heard speaker keeps the game dipped (audio.voiceDuckHold past their last loud read). */
+  private readonly dipUntil = new Map<number, number>()
   private nextLevels = 0
   /** Roster rows by player, so a speaking mark toggles a class without rebuilding the list. */
   private readonly rows = new Map<number, HTMLElement>()
@@ -366,17 +373,34 @@ export class VoiceControl {
   get anySpeaking(): boolean { return this.talking.size > 0 }
 
   private readLevels(now: number): void {
-    if (this.speakers.size === 0 && this.talking.size === 0) return
+    // A dip still held must be released even after the last speaker has gone.
+    if (this.speakers.size === 0 && this.talking.size === 0 && this.dipUntil.size === 0) return
     if (now < this.nextLevels) return
     this.nextLevels = now + SPEAKING_POLL_MS
     for (const [id, speaker] of this.speakers) {
       const loud = !this.host.muted(id) && speaker.level() >= SPEAKING_LEVEL
-      if (loud) this.lastSpeech.set(id, now)
+      if (loud) { this.lastSpeech.set(id, now); this.dipUntil.set(id, now + dipHoldMs()) }
       const on = loud || (this.talking.has(id) && !this.host.muted(id) && now - (this.lastSpeech.get(id) ?? -Infinity) < SPEAKING_HOLD_MS)
       if (on !== this.talking.has(id)) this.setTalking(id, on)
     }
     for (const id of this.talking) if (!this.speakers.has(id)) this.setTalking(id, false)
+    this.reportPresence(now)
   }
+
+  /** Tell the game audio how present the loudest heard speaker is, in tenths, so it can dip under them (#854). */
+  private reportPresence(now: number): void {
+    let presence = 0
+    for (const [id, until] of this.dipUntil) {
+      const speaker = this.speakers.get(id)
+      if (!speaker || now >= until || this.host.muted(id)) { this.dipUntil.delete(id); continue }
+      presence = Math.max(presence, speaker.presence())
+    }
+    presence = Math.round(presence * 10) / 10
+    if (presence === this.reportedPresence) return
+    this.reportedPresence = presence
+    this.host.audio.setSpeechPresence?.(presence)
+  }
+  private reportedPresence = 0
 
   private setTalking(id: number, on: boolean): void {
     if (on) this.talking.add(id)
@@ -433,7 +457,7 @@ export class VoiceControl {
     element.srcObject = stream
     void element.play().catch(() => {})
     // The comparison route bypasses Web Audio, so it has no meter: nobody is marked on it.
-    return { level: () => 0, position, dispose() { offLoading?.(); element.pause(); element.srcObject = null } }
+    return { level: () => 0, presence: () => 0, position, dispose() { offLoading?.(); element.pause(); element.srcObject = null } }
   }
 
   private summary(): string {
@@ -564,6 +588,8 @@ export class VoiceControl {
     this.speakers.clear()
     for (const id of [...this.talking]) this.setTalking(id, false)
     this.lastSpeech.clear()
+    this.dipUntil.clear()
+    this.reportPresence(0)
   }
 
   dispose(): void {
