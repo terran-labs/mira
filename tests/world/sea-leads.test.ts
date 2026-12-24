@@ -133,6 +133,9 @@ describe('great leads and floe basins (#1019)', () => {
       expect(lengths.length, `seed ${seed}: great leads`).toBeGreaterThan(0)
       perSeed.push(`seed ${seed}: ${lengths.length} great leads [${lengths.join(', ')} m], ${plan.kinds.filter(k => k === LEAD_KIND.basin).length} basins`)
     }
+    // The bug: with the length slider at its least, every complete crack fell under the 400 m floor and was dropped.
+    const { data, sea } = glacial(SEEDS[0])
+    expect([...planLeads(data, sea, { ...options(), greatLength: 300 }).kinds]).toContain(LEAD_KIND.great)
     console.info(`great leads and basins per seed:\n${perSeed.join('\n')}`)
     expect(great).toBeGreaterThan(0)
     expect(basins).toBeGreaterThan(0)

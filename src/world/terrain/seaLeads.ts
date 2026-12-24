@@ -288,7 +288,8 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
         if (n === segments) { full = true; break }
       }
     }
-    if (!best || !(bestLen >= GREAT_MIN_LENGTH)) continue
+    // A complete chain is kept whatever its length: `sea.leads.greatLength` goes down to 300 m.
+    if (!best || !(full || bestLen >= GREAT_MIN_LENGTH)) continue
     // A chain stopped short has a full-width end where it stopped: taper that end as a lead's end.
     const n = best.length / 5
     for (let k = 0; k < n; k++) {
