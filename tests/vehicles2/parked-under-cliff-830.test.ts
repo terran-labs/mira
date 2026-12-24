@@ -60,6 +60,8 @@ function open(link: string): void {
 }
 beforeAll(async () => {
   await initPhysics()
+  // The engine takes its clock from the real window on its first step, so that comes before the stand-in.
+  const first = createWorld(9.81); first.step(); first.free()
   vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
   open('alpine.373048~terrain.alpineRevision=2')
 }, 60_000)
