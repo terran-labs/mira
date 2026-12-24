@@ -7,9 +7,9 @@
  *
  * What it looks for, in order of what a player would notice:
  *  - 120 to 200 m from the landing, and farther only where no site that near will do (`STAGES`).
- *    A strict site within about 36 degrees of the way the landing faces, with no ground between
- *    them hiding the opening, is taken before any other, so a new arrival sees the arch, even at
- *    a taller plinth; only where the ground ahead has none does the search turn;
+ *    One within about 36 degrees of the way the landing faces, with no ground between them hiding
+ *    the opening, is worth a good deal, so a new arrival sees the arch, and may stand on a taller
+ *    plinth; but not more than the view through it, which is what the arch is for;
  *  - never on the landing, a road, a monument, a space base, a cavern or cave mouth, a natural
  *    arch or a ramp;
  *  - ground the plinth and its ramps can take up (the deck is filled down to the ground, may
@@ -33,7 +33,7 @@
  * it is used, so a last-bit difference in `sin` cannot change which candidate wins.
  */
 import { wrapCoord } from '../../../shared/wrap'
-import { ROAD_DIST_CAP, SPAWN_BLEND_RADIUS, type TerrainData } from '../terrain/generate'
+import { ROAD_DIST_CAP, type TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import { HeightSampler } from '../terrain/sampler'
@@ -67,7 +67,7 @@ export { ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE }
  */
 export const ARCH_DECK_MAX_PROUD = 4
 /**
- * The most a deck may stand proud where that keeps the arch ahead of the landing, metres. The
+ * The most a deck may stand proud ahead of the landing, metres. The
  * same kind of judgement (the lead, 24 December 2026): being ahead matters more to a player than
  * a metre of plinth, and the monolith terraces a deck over ARCH_DECK_MAX_PROUD.
  */
@@ -91,6 +91,8 @@ export const ARCH_FARTHEST = 560
  * engine turns it the same.
  */
 const TURNS: readonly (readonly [number, number])[] = [[1, 0], [0.96, 0.28], [0.96, -0.28], [0.8, 0.6], [0.8, -0.6]]
+/** What a site a new arrival does not see from the landing costs against one straight ahead in plain sight, in points. */
+const UNSEEN_COST = 20
 /** What a turn costs a site, in points for each unit of its sine: square on unless the view gains. */
 const TURN_COST = 12
 /**
@@ -101,13 +103,10 @@ export const ARCH_WALL_STEP = 1.5
 export const ARCH_WALL_GRADE = 0.3
 
 /**
- * How far from the arrival point the ground is open without the arch doing anything: the
- * forest keeps SPAWN_BLEND_RADIUS clear of a pad (sceneryOccupancy.ts) and the corridor reaches
- * ARCH_APPROACH out from the arch. A site within this has no forest between the two. Farther
- * sites are allowed and cost a little by the metre; it is a preference, never a limit. Plants on
- * the way there are counted for what they are.
+ * What a metre nearer or farther than WANTED costs a site, in points: a hundred metres of driving
+ * against a quarter of the view. A preference, never a limit.
  */
-export const ARCH_OPEN_REACH = SPAWN_BLEND_RADIUS + ARCH_APPROACH
+const WANTED = 130, METRE_COST = 0.1
 
 /** How high over the ground the approaching player's eye is taken to be, metres: the chase camera's, about. */
 const APPROACH_EYE = 3
@@ -164,16 +163,13 @@ export interface ArchSea {
   readonly frozen: boolean
 }
 
-/** What the strict searches met, for reports and tests. Never read by the game. */
+/** What the strict search of the nearer ring met, for reports and tests. Never read by the game. */
 export interface ArchTally {
-  /** Places all round the landing by why they were refused, square on, where none ahead would do. */
+  /**
+   * Places by why they were refused, square on: `beaten` where a better one was already found, `ok`
+   * for those scored in full.
+   */
   around: Record<string, number>
-  /** Places ahead of the landing by why they were refused; `ok` for those that qualified. */
-  counts: Record<string, number>
-  /** How far the deck would stand above its lowest ground at each place refused as too proud, metres. */
-  proudRefused: number[]
-  /** Places ahead that only the proud cap refused: everything else about them qualified. */
-  nearMisses: { proud: number; distance: number; dirX: number; dirZ: number }[]
 }
 
 /** The site with how it was found, for reports and tests. */
@@ -183,8 +179,6 @@ export interface ArchSiteSearch {
   readonly pass: 0 | 1 | 2 | 3
   /** True when the site is ahead of the landing and in plain sight of it. */
   readonly ahead: boolean
-  /** 1 ahead and at most ARCH_DECK_MAX_PROUD proud, 2 ahead and at most ARCH_DECK_MAX_PROUD_AHEAD, 3 not ahead. */
-  readonly rung: 1 | 2 | 3
   /** The radius the site keeps clear round its plinth, terraces included, metres. */
   readonly footprintRadius: number
   /** Forest plants within 8 m of the straight line from the arrival point to the corridor's start. */
@@ -194,7 +188,7 @@ export interface ArchSiteSearch {
   /** Unit direction from the landing to the arch on the ground (x, z). */
   readonly dirX: number
   readonly dirZ: number
-  /** Metres of ground standing over the sight line from the approach to the plinth's front edge; 0 when none does. */
+  /** Metres of ground standing over the sight lines to the plinth's edges, from the approach, the run-out and, where the arch is ahead, the landing. */
   readonly crest: number
   /** 0 bare horizon to 1 hills right across: behind the arch, the way a driver comes out and other worlds see through theirs. */
   readonly outlook: number
@@ -312,6 +306,10 @@ interface Candidate {
   onLine: number
   crest: number
   outlook: number
+  /** In plain sight ahead of the landing. */
+  seen: boolean
+  /** The place itself is ruled out, however the arch would stand on it. */
+  blocked: boolean
 }
 
 /**
@@ -366,30 +364,22 @@ function outlookFrom(g: ArchGround, x: number, z: number, nx: number, nz: number
   return sum / OUTLOOK_FAN.length
 }
 
-/** One sweep of the lattice: how strict, which places, and how proud a deck it takes. */
+/** One sweep of the lattice: how strict, and how far from the landing, metres. Always more than 100 m from it. */
 interface Stage {
   readonly pass: 0 | 1 | 2 | 3
-  /** Take only sites ahead of the landing and in plain sight of it. */
-  readonly ahead: boolean
-  readonly proudCap: number
-  /** Metres from the landing. Every stage stays more than 100 m from it. */
   readonly near: number
   readonly far: number
-  readonly rung: 1 | 2 | 3
 }
 /**
- * The order, the same on every world; the first with any site decides. Being ahead of the
- * landing, where a new arrival sees the arch, matters more than a metre of plinth, and a sound
- * site a drive away matters more than a poor one close by.
+ * The order, the same on every world; the first with any site decides. A sound site a drive away
+ * matters more than a poor one close by.
  */
 const STAGES: readonly Stage[] = [
-  { pass: 0, ahead: true, proudCap: ARCH_DECK_MAX_PROUD, near: ARCH_NEAR, far: ARCH_FAR, rung: 1 },
-  { pass: 0, ahead: true, proudCap: ARCH_DECK_MAX_PROUD_AHEAD, near: ARCH_NEAR, far: ARCH_FAR, rung: 2 },
-  { pass: 0, ahead: false, proudCap: ARCH_DECK_MAX_PROUD, near: ARCH_NEAR, far: ARCH_WIDE, rung: 3 },
-  { pass: 0, ahead: false, proudCap: ARCH_DECK_MAX_PROUD, near: ARCH_WIDE, far: ARCH_FARTHEST, rung: 3 },
-  { pass: 1, ahead: false, proudCap: ARCH_DECK_MAX_PROUD, near: 110, far: ARCH_WIDE, rung: 3 },
-  { pass: 2, ahead: false, proudCap: ARCH_DECK_MAX_PROUD, near: 110, far: ARCH_WIDE, rung: 3 },
-  { pass: 3, ahead: false, proudCap: ARCH_DECK_MAX_PROUD, near: 105, far: ARCH_WIDE, rung: 3 },
+  { pass: 0, near: ARCH_NEAR, far: ARCH_WIDE },
+  { pass: 0, near: ARCH_WIDE, far: ARCH_FARTHEST },
+  { pass: 1, near: 110, far: ARCH_WIDE },
+  { pass: 2, near: 110, far: ARCH_WIDE },
+  { pass: 3, near: 105, far: ARCH_WIDE },
 ]
 
 /**
@@ -403,7 +393,8 @@ function consider(
   tally?: ArchTally,
 ): number {
   const size = g.size
-  const { pass, ahead, proudCap } = stage
+  const { pass } = stage
+  out.blocked = true
   const toLandX = wrapCoord(g.landing.x - x, size), toLandZ = wrapCoord(g.landing.z - z, size)
   const dist = Math.sqrt(toLandX * toLandX + toLandZ * toLandZ)
   if (!(dist >= stage.near && dist <= stage.far)) return Infinity
@@ -416,12 +407,9 @@ function consider(
   // How well the site lies in the direction the landing faces, in sixteenths (see the header).
   const align = Math.round((-lx * faceX - lz * faceZ) * 16) / 16
   const inFront = align >= AHEAD_ALIGN
-  if (ahead && !inFront) return Infinity
-  // Set once a place has been counted as too proud and is only being followed for the report.
-  let muted = false
-  const met = tally && (ahead ? tally.counts : tally.around)
+  const proudCap = pass === 3 ? Infinity : inFront ? ARCH_DECK_MAX_PROUD_AHEAD : ARCH_DECK_MAX_PROUD
   const out_ = (why: string): number => {
-    if (met && !muted) met[why] = (met[why] ?? 0) + 1
+    if (tally) tally.around[why] = (tally.around[why] ?? 0) + 1
     return Infinity
   }
 
@@ -432,6 +420,7 @@ function consider(
   let penalty = 0
   if (clearance < ARCH_FOOTPRINT_RADIUS) { if (!last) return out_('built'); penalty += 200 + (ARCH_FOOTPRINT_RADIUS - clearance) }
   if (road < roadNeed) { if (!last) return out_('road'); penalty += 120 + (roadNeed - road) }
+  out.blocked = false
 
   // Under the whole deck: the sill is its highest ground, so no ground stands through the deck.
   let hMin = Infinity, hMax = -Infinity, liquid = -Infinity, depth = 0
@@ -444,6 +433,8 @@ function consider(
       if (!Number.isFinite(h)) return Infinity
       if (h < hMin) hMin = h
       if (h > hMax) hMax = h
+      // Uneven ground is the plinth's job, up to the height a deck may stand proud of its low side.
+      if (hMax - hMin > proudCap) return out_('uneven')
       const l = g.liquidAt(px, pz)
       if (l > liquid) liquid = l
       if (l - h > depth) depth = l - h
@@ -451,19 +442,8 @@ function consider(
   }
   const wet = depth > 0
   const relief = hMax - hMin
-  // Uneven ground is the plinth's job, up to the height a deck may stand proud of its low side.
-  if (pass === 0) {
-    if (wet) return out_('wet')
-    if (relief > proudCap) {
-      // Counted as refused; ahead it is followed on only to report whether the cap alone refused it.
-      out_('uneven')
-      if (!(tally && ahead)) return Infinity
-      tally.proudRefused.push(relief)
-      muted = true
-    }
-  }
-  else if (pass === 1) { if (wet || relief > ARCH_DECK_MAX_PROUD) return Infinity }
-  else if (pass === 2) { if (!wet || depth > WET_MAX_DEPTH || relief > ARCH_DECK_MAX_PROUD) return Infinity }
+  if (pass < 2) { if (wet) return out_('wet') }
+  else if (pass === 2) { if (!wet || depth > WET_MAX_DEPTH) return Infinity }
   else penalty += depth * 6 + Math.max(0, relief - ARCH_DECK_MAX_PROUD) * 4
   const sill = wet ? Math.max(hMax, liquid + ARCH_WET_FREEBOARD) : hMax
   // A deck that steps down in terraces stands on a wider footing: roads and built things keep
@@ -473,6 +453,17 @@ function consider(
     if (clearance < footprint) { if (!last) return out_('built'); penalty += 200 + (footprint - clearance) }
     if (road < ROAD_FLAT_HALF + footprint) { if (!last) return out_('road'); penalty += 120 + (ROAD_FLAT_HALF + footprint - road) }
   }
+
+  // What is known without walking the ground round it. The rest only ever adds to a score.
+  const known = penalty
+    + (inFront ? (1 - align) * 22 : UNSEEN_COST)
+    + Math.abs(turnSin) * TURN_COST
+    + relief * 4
+    + Math.abs(dist - WANTED) * METRE_COST
+    + (wet ? depth * 3 : 0)
+    + tie
+  if (known >= beat) return out_('beaten')
+  penalty = 0
 
   // The approach in front and the run-out behind: no wall, no drop-off, nothing built in the way.
   const frontLen = pass === 1 ? 32 : ARCH_APPROACH
@@ -523,21 +514,13 @@ function consider(
     if (h > eyeB + (eyeA - eyeB) * t) hidden++
   }
   if (pass === 0 && crossings > 0) return out_('waterBetween')
-  if (ahead && hidden > 0) return out_('hidden')
+  const seen = inFront && hidden === 0
 
-  const smooth = penalty
-    + (1 - align) * 22
-    + Math.abs(turnSin) * TURN_COST
-    + relief * 4
+  const walked = known + penalty
+    + (inFront && !seen ? UNSEEN_COST - (1 - align) * 22 : 0)
     + (samples > 0 ? rough / samples : 0) * 60
-    + hidden * 5
     + (wade + crossings) * 3
-    + Math.abs(dist - 130) * 0.08
-    + Math.max(0, dist - ARCH_OPEN_REACH) * 0.12
-    + (wet ? depth * 3 : 0)
-    + tie
-  // Plants and views only ever add to a score, and take the longest to measure.
-  if (!tally && smooth >= beat) return Infinity
+  if (walked >= beat) return out_('beaten')
 
   // Standing things on the plinth and in the corridor through it, and on the line a player
   // drives from where they arrive to the corridor's start.
@@ -560,17 +543,13 @@ function consider(
     }
   }
 
-  if (muted) {
-    tally?.nearMisses.push({ proud: relief, distance: dist, dirX: -lx, dirZ: -lz })
-    return Infinity
-  }
-  if (met) met.ok = (met.ok ?? 0) + 1
   // An open line from the arrival point is worth more than any other term: uncapped.
-  const plain = smooth + Math.min(crowd, 40) * 1.5 + onLine * 1.5
-  if (plain >= beat) return Infinity
-  // From the landing, from the approach, and from the side a driver comes out on and turns back to.
+  const plain = walked + Math.min(crowd, 40) * 1.5 + onLine * 1.5
+  if (plain >= beat) return out_('beaten')
+  out_('ok')
+  // From the landing where it is in sight, from the approach, and from the side a driver comes out on and turns back to.
   const crest = Math.max(
-    crestOver(g, x, z, nx, nz, sill, ARCH_DECK_FRONT, x + lx * dist, z + lz * dist),
+    seen ? crestOver(g, x, z, nx, nz, sill, ARCH_DECK_FRONT, x + lx * dist, z + lz * dist) : 0,
     crestOver(g, x, z, nx, nz, sill, ARCH_DECK_FRONT, x + nx * ARCH_APPROACH, z + nz * ARCH_APPROACH),
     crestOver(g, x, z, -nx, -nz, sill, ARCH_DECK_BACK, x - nx * ARCH_RUNOUT, z - nz * ARCH_RUNOUT),
   )
@@ -578,7 +557,7 @@ function consider(
   const score = plain + crest * CREST_COST + (1 - outlook) * OUTLOOK_COST
   out.x = x; out.z = z; out.nx = nx; out.nz = nz; out.lx = lx; out.lz = lz; out.dist = dist
   out.sill = sill; out.groundY = hMin; out.wet = wet; out.score = score; out.onLine = onLine
-  out.crest = crest; out.outlook = outlook
+  out.crest = crest; out.outlook = outlook; out.seen = seen
   return score
 }
 
@@ -598,20 +577,19 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
   const originX = Math.round(lx) + (hash32(salt, 1, 0) % LATTICE)
   const originZ = Math.round(lz) + (hash32(salt, 2, 0) % LATTICE)
 
-  const trial: Candidate = { x: 0, z: 0, nx: 0, nz: 1, lx: 0, lz: 1, dist: 0, sill: 0, groundY: 0, wet: false, score: Infinity, onLine: 0, crest: 0, outlook: 0 }
+  const trial: Candidate = { x: 0, z: 0, nx: 0, nz: 1, lx: 0, lz: 1, dist: 0, sill: 0, groundY: 0, wet: false, score: Infinity, onLine: 0, crest: 0, outlook: 0, seen: false, blocked: false }
   const best: Candidate = { ...trial }
   let found: Stage | null = null
   for (const stage of STAGES) {
-    // The report counts the strict stages of the nearer ring, once each.
-    const counted = stage.pass === 0 && stage.rung !== 2 && stage.near === ARCH_NEAR
     const reachCells = Math.ceil(stage.far / LATTICE) + 1
     for (let iz = -reachCells; iz <= reachCells; iz++) {
       for (let ix = -reachCells; ix <= reachCells; ix++) {
         const x = originX + ix * LATTICE, z = originZ + iz * LATTICE
         const tie = hash32(salt, ix, iz) / 4294967296
         for (let turn = 0; turn < TURNS.length; turn++) {
-          const score = consider(ground, stage, turn, x, z, tie, faceX, faceZ, trial, best.score, counted && turn === 0 ? tally : undefined)
+          const score = consider(ground, stage, turn, x, z, tie, faceX, faceZ, trial, best.score, stage === STAGES[0] && turn === 0 ? tally : undefined)
           if (score < best.score) Object.assign(best, trial)
+          if (trial.blocked) break
         }
       }
     }
@@ -637,7 +615,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
     groundY: best.groundY,
     wet: best.wet,
   }
-  return { site, pass: found?.pass ?? 3, ahead: found?.ahead ?? false, rung: found?.rung ?? 3, footprintRadius: archFootprintRadiusFor(best.sill - best.groundY, best.wet), standingOnLine: best.onLine, crest: best.crest, outlook: best.outlook, outlookBack: outlookFrom(ground, best.x, best.z, best.nx, best.nz, best.sill), distance: best.dist, dirX: -best.lx, dirZ: -best.lz }
+  return { site, pass: found?.pass ?? 3, ahead: best.seen, footprintRadius: archFootprintRadiusFor(best.sill - best.groundY, best.wet), standingOnLine: best.onLine, crest: best.crest, outlook: best.outlook, outlookBack: outlookFrom(ground, best.x, best.z, best.nx, best.nz, best.sill), distance: best.dist, dirX: -best.lx, dirZ: -best.lz }
 }
 
 /** Where this world's arch stands. See `archSiteSearch`. */

@@ -1304,14 +1304,14 @@ export class FarView {
         const eye = this.uView, still = this.uStill
         const d = eye.y.mul(2).div(max(fall.add(sqrt(max(fall.mul(fall).sub(still.y.mul(still.y)), 0))), 1e-4))
         const past = out.div(flat).mul(d).sub(eye.z).toVar()
-        const gx = eye.x.add(across.div(flat).mul(d)), gz = max(past.add(FAR_PICTURE_BACK), 1)
+        const gx: N = eye.x.add(across.div(flat).mul(d)), gz: N = max(past.add(FAR_PICTURE_BACK), 1)
         const away = length(vec2(gx, gz)), upTo = min(away, still.w)
         const ground = vec2(gx.div(gz), still.x.div(upTo).add(upTo.mul(this.uInvR).mul(0.5)).mul(away).div(gz).negate())
         const eased = fall.add(still.z.sub(still.y).mul(smoothstep(still.y.sub(HORIZON_EASE), still.y, fall)))
         const beyond = vec2(across.div(out), eased.mul(flat).div(out).negate())
         // A line that comes down before the far sill meets the near deck, not far ground: from low or far
         // off, nothing level is in sight through the opening and every line in it is one that goes beyond.
-        const look = (select as N)(fall.greaterThan(still.y).and(past.greaterThan(-1)), ground, beyond).toVar()
+        const look = (select as N)(fall.greaterThan(still.y).and(past.greaterThan(-1) as N), ground, beyond).toVar()
         const place = (tan: number): N => vec2(look.x.div(tan), look.y.div(tan * PICTURE_SHAPE))
         const inWide = place(FAR_WIDE_TAN), inLong = place(FAR_LONG_TAN)
         const read = (of: THREE.RenderTarget, at: N): N => texture(of.texture, clamp(vec2(at.x.mul(0.5).add(0.5), float(0.5).sub(at.y.mul(0.5))), 0.001, 0.999)).rgb

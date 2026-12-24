@@ -10,7 +10,7 @@ import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { wrapCoord } from '../../shared/wrap'
 import {
-  ARCH_APPROACH, ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_DECK_MAX_PROUD, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE,
+  ARCH_APPROACH, ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE,
   ARCH_RUNOUT, ARCH_WALL_GRADE, ARCH_WALL_STEP, type ArchTally,
   archGroundOf, archHeading, archSillY, archSiteSearch,
 } from '../../src/world/arch/archLayout'
@@ -43,11 +43,12 @@ function search(recipe: string, seed: number) {
   const data = sharedTerrain(seed, currentTerrainSettings())
   const sea = { level: worldLavaAltitude.value as number, frozen: params.get('world.seaFrozen')?.value === true }
   const ground = archGroundOf(data, sea)
-  const why: ArchTally = { around: {}, counts: {}, proudRefused: [], nearMisses: [] }
-  const start = performance.now()
+  const why: ArchTally = { around: {} }
   const found = archSiteSearch(ground, recipe, seed, why)
-  const ms = performance.now() - start
-  return { data, ground, why, ms, found, again: archSiteSearch(archGroundOf(data, sea), recipe, seed) }
+  // As the game looks: from the world alone, uncounted.
+  const start = performance.now()
+  const again = archSiteSearch(archGroundOf(data, sea), recipe, seed)
+  return { data, ground, why, found, again, ms: performance.now() - start }
 }
 
 describe('world arch site (#993)', () => {
@@ -100,25 +101,11 @@ describe('world arch site (#993)', () => {
 
     const bearing = (Math.atan2(found.dirX, -found.dirZ) * 180 / Math.PI + 360) % 360
     const facing = (Math.atan2(-Math.sin(ground.landing.heading), Math.cos(ground.landing.heading)) * 180 / Math.PI + 360) % 360
-    console.log(`ARCH-SITE recipe=${recipe} seed=${seed} bases=${data.spaceBases?.length ?? 0} searchMs=${ms.toFixed(0)} distance=${distance.toFixed(1)} bearing=${bearing.toFixed(0)} landingFaces=${facing.toFixed(0)} wet=${site.wet} pass=${found.pass} rung=${found.rung} ahead=${found.ahead} sill=${sill.toFixed(2)} groundY=${site.groundY.toFixed(2)} proud=${(sill - site.groundY).toFixed(2)} x=${x.toFixed(1)} z=${z.toFixed(1)} heading=${archHeading(site).toFixed(3)} wallOver=${worst.toFixed(2)} footprintRadius=${found.footprintRadius} plantsOnLine=${found.standingOnLine} crest=${found.crest.toFixed(2)} outlook=${found.outlook.toFixed(2)} outlookBack=${found.outlookBack.toFixed(2)} turned=${(Math.acos(Math.min(1, facesLanding)) * 180 / Math.PI).toFixed(0)} arrival=${ground.landing.x.toFixed(1)},${ground.landing.z.toFixed(1)} pad0=${data.layout.spawns[0].x.toFixed(1)},${data.layout.spawns[0].z.toFixed(1)} arrivalIsPad0=${Math.abs(ground.landing.x - data.layout.spawns[0].x) < 0.5 && Math.abs(ground.landing.z - data.layout.spawns[0].z) < 0.5}`)
-    // Why places ahead of the landing were ruled out, counted by reason (ok: strict, ahead and in sight).
-    const proud = [...why.proudRefused].sort((a, b) => a - b)
-    const spread = proud.length ? ` unevenProud(min/median/max)=${proud[0].toFixed(1)}/${proud[proud.length >> 1].toFixed(1)}/${proud[proud.length - 1].toFixed(1)}` : ''
-    console.log(`ARCH-AHEAD recipe=${recipe} seed=${seed} ${Object.entries(why.counts).sort().map(([k, n]) => `${k}=${n}`).join(' ')}${spread} proudCap=${ARCH_DECK_MAX_PROUD}`)
-    if (found.rung === 3) {
-      const b = data.spaceBases?.[0]
-      const from = b ? Math.hypot(wrapCoord(b.x - ground.landing.x, data.size), wrapCoord(b.z - ground.landing.z, data.size)) : 0
-      console.log(`ARCH-AROUND recipe=${recipe} seed=${seed} ${Object.entries(why.around).sort().map(([k, n]) => `${k}=${n}`).join(' ')}${b ? ` base: ${from.toFixed(0)} m from the landing, footprint=${b.footprintRadius.toFixed(0)} plinth=${b.plinthRadius.toFixed(0)} grade=${(b.gradeRadius ?? 0).toFixed(0)}` : ''}`)
-    }
-    // On the last rung (no site ahead qualified): the three places ahead that only the proud cap refused, lowest first.
-    if (found.rung === 3) {
-      const near = [...why.nearMisses].sort((a, b) => a.proud - b.proud).slice(0, 3)
-      for (const c of near) {
-        const b = (Math.atan2(c.dirX, -c.dirZ) * 180 / Math.PI + 360) % 360
-        console.log(`ARCH-NEAR recipe=${recipe} seed=${seed} proud=${c.proud.toFixed(2)} bearing=${b.toFixed(0)} distance=${c.distance.toFixed(1)}`)
-      }
-      if (!near.length) console.log(`ARCH-NEAR recipe=${recipe} seed=${seed} none: no place ahead is refused by the proud cap alone`)
-    }
+    console.log(`ARCH-SITE recipe=${recipe} seed=${seed} bases=${data.spaceBases?.length ?? 0} searchMs=${ms.toFixed(0)} distance=${distance.toFixed(1)} bearing=${bearing.toFixed(0)} landingFaces=${facing.toFixed(0)} wet=${site.wet} pass=${found.pass} ahead=${found.ahead} sill=${sill.toFixed(2)} groundY=${site.groundY.toFixed(2)} proud=${(sill - site.groundY).toFixed(2)} x=${x.toFixed(1)} z=${z.toFixed(1)} heading=${archHeading(site).toFixed(3)} wallOver=${worst.toFixed(2)} footprintRadius=${found.footprintRadius} plantsOnLine=${found.standingOnLine} crest=${found.crest.toFixed(2)} outlook=${found.outlook.toFixed(2)} outlookBack=${found.outlookBack.toFixed(2)} turned=${(Math.acos(Math.min(1, facesLanding)) * 180 / Math.PI).toFixed(0)} arrival=${ground.landing.x.toFixed(1)},${ground.landing.z.toFixed(1)} pad0=${data.layout.spawns[0].x.toFixed(1)},${data.layout.spawns[0].z.toFixed(1)} arrivalIsPad0=${Math.abs(ground.landing.x - data.layout.spawns[0].x) < 0.5 && Math.abs(ground.landing.z - data.layout.spawns[0].z) < 0.5}`)
+    // Why places within the nearer ring were ruled out, counted by reason.
+    const b = data.spaceBases?.[0]
+    const from = b ? Math.hypot(wrapCoord(b.x - ground.landing.x, data.size), wrapCoord(b.z - ground.landing.z, data.size)) : 0
+    console.log(`ARCH-AROUND recipe=${recipe} seed=${seed} ${Object.entries(why.around).sort().map(([k, n]) => `${k}=${n}`).join(' ')}${b ? ` base: ${from.toFixed(0)} m from the landing, footprint=${b.footprintRadius.toFixed(0)} plinth=${b.plinthRadius.toFixed(0)} grade=${(b.gradeRadius ?? 0).toFixed(0)}` : ''}`)
   }, 60_000)
 })
 
