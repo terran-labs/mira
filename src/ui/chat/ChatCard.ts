@@ -294,6 +294,11 @@ export class ChatCard {
     const { channel } = options
     this.unsubscribe.push(channel.onShow((line) => this.onLine(line)))
     this.unsubscribe.push(channel.onChange(() => this.redraw()))
+    // A line the room did not take comes back to be sent again, unless something new is being typed.
+    this.unsubscribe.push(channel.onReturned((text) => {
+      if (this.field.value.trim()) return
+      this.field.value = text; this.resizeComposer(); this.syncSend()
+    }))
     // "Show new chat over the game" (shared/chat.ts) is switched in the Me card's Interface
     // group. Off, lines go only into the log and the unread count.
     this.unsubscribe.push(restoreChatOverlay())

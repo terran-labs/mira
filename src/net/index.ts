@@ -3528,7 +3528,7 @@ export class NetClient implements System {
 
   private onDisconnect(retrying = true): void {
     this.leaveVoiceRoom()
-    this.chat?.clearPendingEcho()
+    if (retrying) this.chat?.connectionLost(); else this.chat?.clearPendingEcho()
     this.pendingPadStack = null
     if (this.welcomed && retrying) this.sessionDrops++
     this.hostThroughDrop = retrying && this.wasHost
