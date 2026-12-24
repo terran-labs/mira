@@ -1,5 +1,6 @@
 import type { BufferGeometry } from 'three/webgpu'
 import { expect, it } from 'vitest'
+import { buildFernGeometry } from '../../src/world/terrain/ArchipelagoFerns'
 import { grow as fire, species as firePlants } from '../../src/world/terrain/fireFlora/plants'
 import { grow as mire, species as mirePlants } from '../../src/world/terrain/mireFlora/flora'
 
@@ -49,6 +50,7 @@ function checkTransitions(kind: string, levels: BufferGeometry[]) {
 }
 
 it('keeps the same plant in view as the player approaches', () => {
+  checkTransitions('cascade fern', [buildFernGeometry(true), buildFernGeometry(false)])
   // Both groves use seed 802. Fire bakes the three taller species from their near meshes.
   for (const kind of firePlants) {
     const levels = [fire(kind, 0, 802), fire(kind, 1, 802)]
