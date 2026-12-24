@@ -257,7 +257,15 @@ function gradeBench(data: TerrainData, t: RoadTurnout): void {
     if (heights[k] > high) heights[k] = high
     else if (heights[k] < low) heights[k] = low
     const asRoad = Math.max(0, d - (t.radius - ROAD_FLAT_HALF))
-    if (d <= t.radius && asRoad < roadDist[k]) roadDist[k] = asRoad
+    if (d <= t.radius) {
+      if (asRoad < roadDist[k]) roadDist[k] = asRoad
+    } else if (d <= verge + 0.75 && roadDist[k] > ROAD_FLAT_HALF + 1) {
+      // The verge, and the cell past it that a wheel at the disc's edge still stands on, are the
+      // place's own ground: marked a metre off a road's flat, which is as near as the passes that
+      // follow may reshape ground. Left unmarked, the lava pass raised those cells by up to 3.5 m
+      // on two Archipelago worlds and the place finished out of level (24 December 2026).
+      roadDist[k] = ROAD_FLAT_HALF + 1
+    }
   }
 }
 
