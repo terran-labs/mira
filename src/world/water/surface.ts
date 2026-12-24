@@ -2426,7 +2426,7 @@ export function buildRiverSurface(
   for (let i = 0; i < pathLen; i++) slopePrefix[i + 1] = slopePrefix[i] + path[i].slope
   const churns = new Float32Array(pathLen)
   const invChurnSpan = 1 / 0.3
-  let drop = 0
+  let drop = 0, air = 0, airRun = 1
   for (let i = 0; i < pathLen; i++) {
     const a1 = i < pathLen ? i : pathLen
     const b1 = i + reach < pathLen ? i + reach : pathLen
@@ -2443,7 +2443,10 @@ export function buildRiverSurface(
       const fall = i ? path[i - 1].y - path[i].y : 0
       drop = i && path[i - 1].slope > 0.26 ? drop + Math.max(0, fall) : 0
       const plunge = m0 > m1 ? Math.max(0, Math.min(1, c)) : 0
-      churns[i] = Math.max(plunge, Math.min(0.72, drop / 14))
+      // Below the foot the froth drifts on and thins: further from a higher fall.
+      if (i) air *= Math.exp(-Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z) / airRun)
+      if (drop / 6 > air) { air = Math.min(0.95, drop / 6); airRun = Math.min(5, Math.max(1.5, drop * 0.4)) }
+      churns[i] = Math.max(plunge, Math.min(0.72, drop / 14), drop ? 0 : air)
     } else {
       churns[i] = c <= 0 ? 0 : c >= 1 ? 1 : c
     }

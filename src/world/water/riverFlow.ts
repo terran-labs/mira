@@ -24,10 +24,11 @@ export function riverFlow(
       const across = uv.x.add(eddy.mul(0.19)).add(rock.mul(0.035))
       const threads = noise(vec3(across.mul(5.7), uv.y.sub(time.mul(7.8)).mul(0.32), time.mul(0.42).add(9))).toVar()
       // Broad veils split into long strands. At the foot, air fills the
-      // space between the strands as the slope flattens.
+      // space between the strands as the slope flattens, and the froth takes the
+      // ripples' shape: strands would turn the corner with the river.
       const ropes = smoothstep(-0.34, 0.61, eddy.add(threads.mul(0.71)))
-      const plunge = churn.mul(rapid.oneMinus())
-      const lace = mix(ropes.mul(0.84).add(0.1), threads.mul(0.2).add(0.74), plunge)
+      const plunge = rapid.mul(3).oneMinus().max(0)
+      const lace = mix(ropes.mul(0.84).add(0.1), eddy.add(rock).mul(0.4).add(breaking).max(0), plunge)
       const contact = float(1).sub(smoothstep(0.18, 0.82, depth))
       fringe.addAssign(eddy.mul(0.45).add(threads.mul(0.15)))
       foam.assign(lace.add(contact.mul(0.14)).min(1).mul(breaking).mul(float(1).sub(settle)))
