@@ -300,7 +300,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       const shift = Math.max(0, best.pts[p + 3] - T.lip) + (hin - hout) / 2
       path[p] += ux * shift; path[p + 1] += uz * shift; path[p + 3] = (hin + hout) / 2
     }
-    traverses.push({ path, x0: s.x, z0: s.z, x: cx, z: cz, y: best.pts[best.pts.length - 2], end: best.end })
+    traverses.push({ path, x0: s.x, z0: s.z, x: wrapD(cx), z: wrapD(cz), y: best.pts[best.pts.length - 2], end: best.end })
   }
   if (traverses.length === placedBefore) break
   }
