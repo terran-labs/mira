@@ -111,8 +111,9 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
-import { MEET_LATER, MEET_VENT, MEET_VENT_REACH, meetAtVent, meetBand, meetFind, meetRefused, meetUnder, startNear, type MeetGround, type MeetSpot, type Whereabouts } from '../creatures/meet'
+import { MEET_LATER, MEET_VENT, MEET_VENT_REACH, meetAtVent, meetInSea, meetBand, meetFind, meetRefused, meetUnder, startNear, type MeetGround, type MeetSpot, type Whereabouts } from '../creatures/meet'
 import type { MeetRefusal, MeetStart, StartPlace } from '../Terrain'
+import { activeWhaleSharks } from '../water/whaleSharks/active'
 import { dayNow } from '../sky/dayCycle'
 import { hasGlacialBasin } from './worldTraits'
 import { forestOccupancy } from './forest'
@@ -2107,7 +2108,8 @@ export class ProceduralTerrain implements Terrain {
       return { position: new THREE.Vector3(site.x, surface, site.z), heading: 0, animal: at }
     }
     const now = dayNow()
-    let asked = this.fauna?.whereabouts(animal, now)
+    // A whale shark is answered for by the water's own system, at its own clock; every other animal by its family.
+    let asked = meetInSea(animal) ? activeWhaleSharks?.whereabouts() : this.fauna?.whereabouts(animal, now)
     if (!asked) return undefined
     // Under the water with nothing to show above it: a vehicle that dives is started down beside it.
     const deep = dives && asked.below ? meetUnder(asked.below, this.meetGround()) : undefined

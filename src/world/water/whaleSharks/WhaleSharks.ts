@@ -42,6 +42,8 @@ import {
   type WhaleSharkInterest, type WhaleSharkPose,
 } from './pose'
 import { SHARK_LODS, buildSharkGeometry } from './shape'
+import { whaleSharkWhereabouts } from './meet'
+import type { Whereabouts } from '../../creatures/meet'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -297,6 +299,14 @@ export class WhaleSharks {
   /** The plan being drawn. */
   currentPlan(): WhaleSharkPlan {
     return this.lastPlan
+  }
+  /**
+   * Where a visit to the sharks starts (`?meet=whale-shark`, ./meet.ts): from the plan of the
+   * world in play, asked for and not the one last drawn, since the link asks before the first
+   * frame, at the clock the sharks are drawn by. Undefined when this sea holds none.
+   */
+  whereabouts(): Whereabouts | undefined {
+    return whaleSharkWhereabouts(this.hooks.plan(), this.hooks.roomTime() + this.clockShift)
   }
   /** All members, even beyond the draw distance. Keep curious visits on the same course as the mesh. */
   mapPositions(fi: number) {

@@ -89,7 +89,9 @@ export const MEET = {
   'vent-shrimp': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
   'tube-worm': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
   'lantern-minnow': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
-} as const satisfies Record<string, { family?: string; at?: 'vent'; planet: string; seed: number; afloat?: boolean }>
+  // The whale sharks are the water's and not the cast's (#717): their own system answers (`at: 'sea'`).
+  'whale-shark': { at: 'sea', planet: 'archipelago', seed: canonicalSeed('archipelago'), afloat: true },
+} as const satisfies Record<string, { family?: string; at?: 'vent' | 'sea'; planet: string; seed: number; afloat?: boolean }>
 export type MeetAnimal = keyof typeof MEET
 export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
 /** The vehicle a link is given when it names an animal of the water and no vehicle of its own. */
@@ -97,6 +99,8 @@ export const MEET_BOAT = 'hovercraft'
 export const meetAfloat = (name: string): boolean => (MEET as Record<string, { afloat?: boolean }>)[name]?.afloat === true
 /** True for an animal of the hot vents, which the terrain answers for. */
 export const meetAtVent = (name: string): boolean => (MEET as Record<string, { at?: string }>)[name]?.at === 'vent'
+/** True for an animal the sea's own systems hold and no family of the cast: the whale shark. */
+export const meetInSea = (name: string): boolean => (MEET as Record<string, { at?: string }>)[name]?.at === 'sea'
 /**
  * Places the link also accepts that are not animals, such as an ice floe to land on. The terrain
  * answers for each by name at the top of its `meetStart`; none needs a family or a line in MEET.

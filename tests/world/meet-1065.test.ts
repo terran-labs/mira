@@ -16,11 +16,14 @@ import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaP
 import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
-  MEET, MEET_ANIMALS, MEET_ASIDE, MEET_BIG, MEET_DEPTH_APART, MEET_DRAUGHT, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_OFF_BED, MEET_UNDER, MEET_VENT, MEET_VENT_REACH, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAside, meetAtVent, meetBand,
+  MEET, MEET_ANIMALS, MEET_ASIDE, MEET_BIG, MEET_DEPTH_APART, MEET_DRAUGHT, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_OFF_BED, MEET_UNDER, MEET_VENT, MEET_VENT_REACH, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAside, meetAtVent, meetInSea, meetBand,
   meetCameraRoom, meetFind, meetUnder, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
   type MeetAnimal, type MeetGround, type Whereabouts,
 } from '../../src/world/creatures/meet'
 import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
+import { whaleSharkWhereabouts } from '../../src/world/water/whaleSharks/meet'
+import type { WhaleSharkPlan } from '../../src/world/water/whaleSharks/plan'
+import { planWorldWhaleSharks } from '../../src/world/water/whaleSharks/world'
 import type { PodPlan, SwimSea } from '../../src/world/creatures/swim/plan'
 import { newSwimPose, podPose } from '../../src/world/creatures/swim/pose'
 import { nextPodShow } from '../../src/world/creatures/swim/show'
@@ -62,7 +65,7 @@ describe('the list', () => {
     // An animal is answered by its family, or by the terrain when it is scenery of the sea bed.
     for (const animal of MEET_ANIMALS) {
       const from = family(animal)
-      if (from === undefined) expect(meetAtVent(animal), `${animal} names neither a family nor a place the terrain answers for`).toBe(true)
+      if (from === undefined) expect(meetAtVent(animal) || meetInSea(animal), `${animal} names neither a family nor a place the terrain answers for`).toBe(true)
       else expect(ids.has(from), `${animal} names a family that is not in the cast`).toBe(true)
     }
     for (const id of Object.keys(UNANSWERED)) expect(ids.has(id), `${id} is named here and is not in the cast`).toBe(true)
@@ -513,6 +516,7 @@ describe('in the worlds the table names', () => {
   const found = new Map<string, Home>()
   const goats: { seed: number; home: Home }[] = []
   let pod: { plan: PodPlan; sea: SwimSea } | undefined
+  let sharks: WhaleSharkPlan | undefined
   beforeAll(() => {
     const world = (planet: string, seed: number) => {
       const data = sharedTerrain(seed, settingsForRecipe(planetById(planet)!))
@@ -546,6 +550,8 @@ describe('in the worlds the table names', () => {
     const sea = planTropicSea(lagoon, { sea: seaLevel(), seaKind: worldSeaKind.value, frozen: seaFrozen() })
     const level = sea.sea.sea
     pod = { plan: sea.dolphins, sea: sea.sea }
+    // The whale sharks of the same lagoon, planned as the game plans them.
+    sharks = planWorldWhaleSharks(lagoon, { sea: seaLevel(), seaKind: worldSeaKind.value, frozen: seaFrozen() })
     found.set('dolphin', {
       at: t => sea.dolphins.members.length ? swimWhereabouts(podPose(sea.dolphins, sea.sea, 0, t, newSwimPose())) : undefined,
       ground: {
@@ -671,6 +677,32 @@ describe('in the worlds the table names', () => {
       const got = sound('dolphin', { ...here, hx: -show.hz, hz: show.hx, afloat: true, keep: MEET_SHOW, reach: MEET_SHOW_REACH, later: here }, home, true)
       expect(got.spot, `dolphin ${show.kind} at ${show.t}: no start, ${meetRefused(got.refused)}`).toBeDefined()
     }
+  })
+
+  it('meets a whale shark beside its path: on the water, and under it for a vehicle that dives', () => {
+    expect(MEET['whale-shark'].seed).toBe(MEET.dolphin.seed)
+    expect(sharks!.families.length, 'no whale shark family in the world the table names').toBeGreaterThan(0)
+    const home = found.get('dolphin')!
+    let under = 0
+    for (const t of clocks) {
+      const where = whaleSharkWhereabouts(sharks!, t)!
+      expect(where, `no whale shark at ${t}`).toBeDefined()
+      for (const value of [where.x, where.y, where.z, where.hx, where.hz]) expect(Number.isFinite(value)).toBe(true)
+      // In the sea: the place it will be is water, and it is under the surface there.
+      expect(home.ground.liquidHeightAt(where.x, where.z)).toBeGreaterThan(where.y)
+      const got = sound('whale-shark', where, home, true)
+      expect(got.spot, `whale shark at ${t}: no start on the water, ${meetRefused(got.refused)}`).toBeDefined()
+      const deep = meetUnder(where.below!, home.ground)
+      if (!deep) continue
+      under++
+      const spot = deep.spot, bed = home.ground.heightAt(spot.x, spot.z), top = home.ground.liquidHeightAt(spot.x, spot.z)
+      expect(spot.y).toBeGreaterThanOrEqual(bed + MEET_OFF_BED - 1e-6)
+      expect(spot.y).toBeLessThanOrEqual(top - MEET_UNDER + 1e-6)
+      const d = wrapDistance(deep.animal.x, deep.animal.z, spot.x, spot.z, home.ground.size!)
+      expect(d).toBeGreaterThanOrEqual(MEET_SHOW - .01)
+    }
+    // It lives in deep water, so a start under it is the rule and not the exception.
+    expect(under, 'the whale shark is hardly ever met under the water').toBeGreaterThan(clocks.length / 2)
   })
 
   it('meets the dolphins inside the lagoon, afloat, at the room clock of today', () => {
