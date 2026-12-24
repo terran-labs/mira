@@ -349,7 +349,53 @@ const DOT_END = 0.92
 const DOT_SEARCH = 0.8
 const DOT_SADDLE = 0.5
 
-/** Level the turnouts and paint them. Call after flattenRoads. */
+/**
+ * Plan a road level through the turnout it ends at (#1009).
+ *
+ * A turnout is a level disc graded after the roads are flattened. A road used to be planned
+ * sloping all the way to its last point, the disc's centre. The disc then levelled the last
+ * 16 m of it, and the rise the road had over its last 28 m was pressed into the 12 m skirt:
+ * about 2.3 times the planned grade there. A summit spur planned at 6 degrees finished at 17 on
+ * the collider (Swamp 417, 24 December 2026), and the rule is 15.
+ *
+ * `points` end at the disc: at their first point where `atStart`, else at their last. From that
+ * end every point inside the disc stands at `level`. From the disc's edge outward each height
+ * is held within MAX_GRADE of the one before it until the heights meet the profile the road
+ * already had, so what the level stretch gave up is taken back at the road's own limit. The
+ * place does not move and nor does the road's far end.
+ */
+export function levelThroughDisc(points: RoadPoint[], atStart: boolean, x: number, z: number, radius: number, level: number): void {
+  const n = points.length
+  const at = (k: number) => points[atStart ? k : n - 1 - k]
+  let k = 0
+  for (; k < n - 1 && sq(at(k).x - x) + sq(at(k).z - z) < radius * radius; k++) at(k).y = level
+  if (k === 0) return
+  // The first point outside: the ramp starts at the disc's edge, not at the last point inside.
+  const first = at(k)
+  const rise = MAX_GRADE * (Math.sqrt(sq(first.x - x) + sq(first.z - z)) - radius)
+  if (first.y > level + rise) first.y = level + rise
+  else if (first.y < level - rise) first.y = level - rise
+  else return
+  for (k++; k < n - 1; k++) {
+    const p = at(k), q = at(k - 1)
+    const lim = MAX_GRADE * Math.sqrt(sq(p.x - q.x) + sq(p.z - q.z))
+    if (p.y > q.y + lim) p.y = q.y + lim
+    else if (p.y < q.y - lim) p.y = q.y - lim
+    else return
+  }
+}
+
+/**
+ * Level the turnouts and paint them. Call after flattenRoads.
+ *
+ * Nothing built beside a road regrades the road (#1009). The disc is level out to its radius,
+ * and its own road is planned level through it (levelThroughDisc). The skirt, which blends the
+ * disc back to the ground round it, leaves alone whatever lies on a road's flat: the road that
+ * leaves the disc, another road passing by, or a far stretch of the same road curling in to
+ * its end. It blends to that flat from the side over one cell. Before this the skirt lifted a
+ * viewpoint road 2.1 m where it passed 23 m from its own end, which is 27 degrees on the
+ * collider (Ares 417).
+ */
 export function gradeTurnouts(data: TerrainData): void {
   const { heights, roadDist, resolution: n, cell: c } = data
   const half = data.size / 2
@@ -362,7 +408,10 @@ export function gradeTurnouts(data: TerrainData): void {
       const d = Math.sqrt(sq(i * c - half - t.x) + sq(j * c - half - t.z))
       if (d >= reach) continue
       const k = j * n + i
-      heights[k] += (t.y - heights[k]) * (d <= t.radius ? 1 : smoothstep(reach, t.radius, d))
+      // (roadDist here is a road's, or an earlier turnout's as written below: this one's own
+      // write comes after the read.)
+      const offRoad = d <= t.radius ? 1 : smoothstep(ROAD_FLAT_HALF, ROAD_FLAT_HALF + c, roadDist[k])
+      heights[k] += (t.y - heights[k]) * (d <= t.radius ? 1 : smoothstep(reach, t.radius, d) * offRoad)
       // The paint reads distance to a centreline: give the disc one that reaches its edge.
       const asRoad = Math.max(0, d - (t.radius - ROAD_FLAT_HALF))
       if (asRoad < roadDist[k]) roadDist[k] = asRoad
@@ -1215,6 +1264,7 @@ export function arrivingApproaches(
         }
       }
       if (beach) {
+        levelThroughDisc(road.points, true, end.x, end.z, TURNOUT_RADIUS, end.y)
         ;(data.roadTurnouts ??= []).push({ x: end.x, y: end.y, z: end.z, radius: TURNOUT_RADIUS })
         return road
       }
@@ -1274,6 +1324,7 @@ export function arrivingApproaches(
       const road = lay(index, k, prominenceAt(k) >= 5 ? 'viewpoint' : 'meadow')
       if (!road) continue
       const end = road.points[0]
+      levelThroughDisc(road.points, true, end.x, end.z, TURNOUT_RADIUS, end.y)
       ;(data.roadTurnouts ??= []).push({ x: end.x, y: end.y, z: end.z, radius: TURNOUT_RADIUS })
       return road
     }

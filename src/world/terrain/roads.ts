@@ -32,7 +32,7 @@ import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from
 import { HeightSampler } from './sampler'
 import { ALPINE_VALLEY_START } from './alpineValley'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
-import { arrivingApproaches, gradeTurnouts, planLap, readDisc, summitTurnout } from './roadArrivals'
+import { TURNOUT_RADIUS, arrivingApproaches, gradeTurnouts, levelThroughDisc, planLap, readDisc, summitTurnout } from './roadArrivals'
 // Preserve existing callers while keeping eager dimension reads outside the pass cycle.
 export { FORD_DEPTH, ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 
@@ -1495,6 +1495,8 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   }
   if (place && data.roadSummit && !data.roadSummit.refused) {
     profile(place.points, false, last.y, place.endY)
+    // The spur comes into its place level, and takes up its grade from the disc's edge.
+    levelThroughDisc(place.points, false, data.roadSummit.x, data.roadSummit.z, data.roadSummit.radius, data.roadSummit.y)
     rim = place.points.length >= 2 ? { ...rim, points: place.points } : null
     // The summit road ends at a bench, at the landing or below it. The climb above is not laid,
     // and it comes into the bench level (roadArrivals.ts, BENCH_RUN_IN).
@@ -1513,6 +1515,13 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   const arc = openRimSpillway(ring, v.x, v.z, sx, sz, clearance)
   const foot = arc ? { ...arc, kind: 'plain' as const } : ring
   alignCrossing(main, foot)
+  if (arc) {
+    // Each end of the opened ring is an overlook (below). The ring comes into it level, and
+    // before the outer roads are planned, which take their height from the ring where they join.
+    const a = foot.points[0], b = foot.points[foot.points.length - 1]
+    levelThroughDisc(foot.points, true, a.x, a.z, TURNOUT_RADIUS, a.y)
+    levelThroughDisc(foot.points, false, b.x, b.z, TURNOUT_RADIUS, b.y)
+  }
   const outsideOutlet = (road: Road) => road.points.every(p => rayDist2D(p.x - v.x, p.z - v.z, sx, sz) >= clearance)
   planLap(data, 'trunk roads')
   const laid = arrivingApproaches(data, s, foot, main, (x, z) => rayDist2D(x - v.x, z - v.z, sx, sz) < clearance, keptSurvey(data, s, foot))
@@ -1521,7 +1530,7 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
     // The foot ring stops either side of the outflow canyon. Each end is an overlook of it, with
     // room to turn round, not a road that gives out (#1009).
     for (const end of [foot.points[0], foot.points[foot.points.length - 1]]) {
-      ;(data.roadTurnouts ??= []).push({ x: end.x, y: end.y, z: end.z, radius: 16 })
+      ;(data.roadTurnouts ??= []).push({ x: end.x, y: end.y, z: end.z, radius: TURNOUT_RADIUS })
     }
   }
   const hills = hillRoads(data, s, foot, approaches, main, laid).filter(outsideOutlet)
