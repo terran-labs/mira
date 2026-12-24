@@ -168,12 +168,14 @@ const leadEdge = Fn(([p]: [THREE.Node<'vec2'>]) => {
   const far = p.sub(leadBound.xy)
   If(dot(far, far).lessThan(leadBound.z.mul(leadBound.z.max(0))), () => {
   // Named counters (#775): nested TSL loops otherwise both declare `i` and the inner one corrupts the outer.
-  Loop({ start: 0, end: leadShapeCount, type: 'int', condition: '<', name: 'leadShape' } as never, ({ leadShape }: { leadShape: THREE.Node<'int'> }) => {
+  Loop({ start: 0, end: leadShapeCount, type: 'int', condition: '<', name: 'leadShape' } as never, (inputs: unknown) => {
+    const { leadShape } = inputs as { leadShape: THREE.Node<'int'> }
     const shape = leadShapes.element(leadShape) as unknown as THREE.Node<'vec4'>
     const off = p.sub(shape.xy)
     If(dot(off, off).lessThan(shape.z.mul(shape.z)), () => {
       const range = leadRanges.element(leadShape) as unknown as THREE.Node<'vec4'>
-      Loop({ start: range.x.toInt(), end: range.y.toInt(), type: 'int', condition: '<', name: 'leadCap' } as never, ({ leadCap: c }: { leadCap: THREE.Node<'int'> }) => {
+      Loop({ start: range.x.toInt(), end: range.y.toInt(), type: 'int', condition: '<', name: 'leadCap' } as never, (inputs: unknown) => {
+        const c = (inputs as { leadCap: THREE.Node<'int'> }).leadCap
         const e = leadEnds.element(c) as unknown as THREE.Node<'vec4'>
         const a = e.xy, ab = e.zw.sub(a)
         const ap = p.sub(a)

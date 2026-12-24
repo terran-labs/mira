@@ -1510,11 +1510,12 @@ export class Volcanics implements System {
    */
   private syncLeadWater(): void {
     const rev = seaLeadRevision()
-    if (rev === this.leadRev && (this.leadClip !== null) === (seaLeadsPresent() && seaFrozen() && this.clip !== null)) return
+    if (rev === this.leadRev && (this.leadClip !== null) === (seaLeadsPresent() && seaFrozen() && this.clip !== null && this.bed !== null)) return
     this.leadRev = rev
     if (this.leadClip) { this.group.remove(this.leadClip.group); this.leadClip.dispose(); this.leadClip = null }
     if (this.leadShelf) { this.group.remove(this.leadShelf); this.leadShelf.geometry.dispose(); this.leadShelf = null }
-    if (!(seaLeadsPresent() && seaFrozen() && this.clip)) return
+    // The lead water shades its depth from the sea bed, which is built with the sea: no bed, no lead water.
+    if (!(seaLeadsPresent() && seaFrozen() && this.clip && this.bed)) return
     this.leadWater ??= createLeadWater()
     const palette = paletteFor(this.sampler.data.settings.look)
     this.leadWater.setColours(palette.seaShallow, palette.seaDeep)
