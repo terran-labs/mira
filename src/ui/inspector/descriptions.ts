@@ -93,6 +93,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'audio.musicMuted': 'Silence the music while keeping vehicle, world, and voice audio on.',
   'gfx.quality': 'How much the game draws, in six levels from Minimal to Ultra. Choosing a level sets every graphics preference that belongs to it; you can fine-tune each one afterwards. With Auto on, the game moves between levels by itself to keep the picture smooth.',
   'gfx.profile': 'Which preset budgets back the six quality levels: Auto chooses Mobile on phones and tablets and Desktop on computers, or you can force Mobile or Desktop.',
+  'gfx.glassBlur': 'Blurs the world behind buttons and cards while you play. Off, they keep their dark tint and the picture costs less to draw. The lobby keeps its blur either way.',
   'gfx.shadowQuality': 'How sharp and far-reaching shadows are.',
   'gfx.cap60': 'Limits drawing to 60 frames per second to save battery on 120 Hz+ ProMotion and high-refresh displays. Off runs at the display\'s native refresh rate.',
   'gfx.frameCap': 'The most frames the game draws each second. Defaults to 60 everywhere for steady pacing and thermals; choose Max to run at the display\'s own rate. Automatic quality aims at the cap, so a capped frame is never read as a slow one.',
