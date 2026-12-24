@@ -6,9 +6,10 @@
  * arrival with a non-finite pose, a changed speed or a place under the far ground or in the ring, a vehicle
  * left held when the far world cannot be reached, a vehicle moved when it did not cross, one let go
  * into a page still frozen on the new world's shaders or on ground a friend's room is about to change,
- * a picture left over the screen of a world that is gone, daylight in the opening and night behind it,
- * a vehicle left inside the stone when the ground under it is rebuilt, one drawn in the wrong order
- * ever after, and a group of friends sent to different rooms. Nothing here pins a tuned number.
+ * a picture left over the screen of a world that is gone, a rock that stops a driver before it is seen
+ * or turns solid round them, a footing seen through the ground it is sunk in, daylight in the opening
+ * and night behind it, a vehicle left inside the stone when the ground under it is rebuilt, one drawn in
+ * the wrong order ever after, and a group of friends sent to different rooms. Nothing here pins a tuned number.
  */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
@@ -24,9 +25,11 @@ import { ARCH_DECK_FRONT, archFacePose, type ArchLook, ARCH_OPENING_HEIGHT, ARCH
 import { DrawnOver } from '../../src/world/arch/drawnOver'
 import { ARCH_SHEET_ORDER, ARCH_SHEET_WIPE_ORDER } from '../../src/world/arch/FarView'
 import { HeldScene } from '../../src/world/arch/heldScene'
+import { overDeck } from '../../src/world/arch/ringOver'
 import { type HoldBackend, HoldPipelines } from '../../src/world/arch/holdPipelines'
 import { archDestinations } from '../../src/world/arch/params'
-import { initPhysics, RAPIER } from '../../src/core/physics'
+import { UnseenSolids } from '../../src/world/arch/unseenSolids'
+import { createWorld, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { monumentColliderDesc } from '../../src/world/terrain/MonumentSystem'
 import { worldSpaceBases } from '../../shared/previewParams'
 import { params } from '../../shared/params'
@@ -651,6 +654,44 @@ describe('the sequence', () => {
   })
 })
 
+describe('what the picture over the screen does not show', () => {
+  /** Solid stone, and a rock made of its surface alone, in which a ball at the middle touches nothing. */
+  it.each(['solid', 'hollow'])('stops nobody until it is shown, and never turns solid round a driver (%s)', async kind => {
+    await initPhysics()
+    const world = createWorld(0), unseen = new UnseenSolids(world)
+    const box = () => RAPIER.ColliderDesc.cuboid(2, 2, 2)
+    const corners = Float32Array.from([0, 1, 2, 3, 4, 5, 6, 7].flatMap(i => [i & 1, i >> 1 & 1, i >> 2].map(v => v * 4 - 2)))
+    const faces = Uint32Array.from([0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5])
+    const rock = (x: number, shape = box()) => world.createCollider(shape.setTranslation(x, 0, 0.3))
+    const car = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setLinvel(20, 0, 0).setCanSleep(false))
+    world.createCollider(RAPIER.ColliderDesc.ball(0.8).setCollisionGroups(groups(GROUP_VEHICLE, GROUP_ALL)), car)
+    const drive = (to: number) => { for (let i = 0; i < 1000 && car.translation().x < to; i++) world.step() }
+
+    // The old world: a rock, and a plant on its hinge. Then the ground changes.
+    const old = rock(8), hinge = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(13, 0, 0))
+    world.createCollider(RAPIER.ColliderDesc.capsule(1, 0.5).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)), hinge)
+    unseen.sleepAll()
+    const tree = world.createCollider(RAPIER.ColliderDesc.ball(1).setTranslation(10, 0, 9))
+    let round: RAPIER.Collider | undefined
+    unseen.during(() => { round = rock(20, kind === 'solid' ? box() : RAPIER.ColliderDesc.trimesh(corners, faces)); rock(40) })
+    expect(tree.isEnabled()).toBe(true)
+    drive(20)
+    expect(car.linvel().x).toBeCloseTo(20, 3)
+
+    // The world is shown with the driver in the middle of a rock.
+    world.removeCollider(old, true)
+    unseen.hiding = false
+    expect(unseen.wake(car.translation(), 0.8)).toBe(false)
+    drive(26)
+    expect(car.linvel().x).toBeCloseTo(20, 3)
+    // Out of it, that rock is as solid as any other, and the next one ahead has been since it was shown.
+    expect(unseen.wake(car.translation(), 0.8)).toBe(true)
+    expect(round!.isEnabled()).toBe(true)
+    drive(45)
+    expect(car.translation().x).toBeLessThan(38)
+  })
+})
+
 describe('the far world\'s pipelines', () => {
   /** A renderer's backend that notes how each pipeline was asked for, and lets the test finish them. */
   function rig() {
@@ -773,6 +814,24 @@ describe('a vehicle on the arch when its ground is rebuilt', () => {
     const colliders = shape.colliders.map(c => world.createCollider(monumentColliderDesc(c, origin, turn).desc))
     return { shape, world, colliders }
   }
+
+  it('sees the ring over the picture whole and its footing not at all, for the picture cannot hide that in the ground', () => {
+    for (const look of [0, 1, 2] as const) {
+      const shape = buildArchShape(look, { look: 2, designation: 'VELMORA-0417', wet: false, groundDrop: 3.5, ground: () => -3.5 })
+      for (const { position, index } of shape.lods) {
+        const reach = (points: Iterable<number>) => {
+          let low = Infinity, high = -Infinity
+          for (const i of points) { const y = position[i * 3 + 1] + ARCH_OPENING_HEIGHT / 2; low = Math.min(low, y); high = Math.max(high, y) }
+          return { low, high }
+        }
+        const all = reach(index), over = reach(overDeck(position, index))
+        expect(over.high).toBe(all.high)
+        expect(all.low).toBeLessThan(over.low - 1)
+        // A foot of the ring may be let into the deck.
+        expect(over.low).toBeGreaterThan(-1)
+      }
+    }
+  })
 
   it('is put back on top of the stone, not left inside it', async () => {
     for (const look of [0, 1, 2] as const) for (const wet of [false, true]) {
