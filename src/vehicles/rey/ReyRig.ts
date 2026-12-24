@@ -153,14 +153,14 @@ export class ReyRig {
     const { sculpt, drape } = this.views[this.level]
     const boardBlend = Number.isFinite(p.boardBlend) ? p.boardBlend : 0
     sculpt.update(boardBlend)
-    if (this.transferGather > 0 || this.transferTail > 0) {
+    if (this.transferGather > 0 || this.transferTail !== 0) {
       // Ease the cloth and tail back to their live shapes after an interrupted exit.
       const dt = Number.isFinite(p.dt) && p.dt > 0 ? p.dt : 0
       const decay = Math.exp(-10 * dt)
       this.transferGather *= decay
       this.transferTail *= decay
       if (this.transferGather < .005) this.transferGather = 0
-      if (this.transferTail < .005) this.transferTail = 0
+      if (Math.abs(this.transferTail) < .005) this.transferTail = 0
     }
     drape?.update(p, this.transferGather, this.transferTail)
   }

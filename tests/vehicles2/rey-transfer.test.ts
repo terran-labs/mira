@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import * as T from 'three/webgpu'
 import type { System } from '../../src/core/Game'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
@@ -11,6 +11,8 @@ import { Rey } from '../../src/vehicles/rey/Rey'
 import { canTransfer } from '../../src/vehicles/rey/omegaTransfer'
 import { capturePlayerSwap, createVehicleSwapper } from '../../src/vehicles/swap'
 import { harness } from './harness'
+import { params } from '../../shared/params'
+import { reyBootSize } from '../../src/vehicles/rey/params'
 
 beforeAll(initPhysics)
 
@@ -105,7 +107,12 @@ describe('local Rey / Omega transfer', () => {
     } finally { dispose() }
   })
 
-  it('clears the fixed cabin structure throughout entry and exit', async () => {
+  // Boot size is the proportion slider that changes the climb's clearances: at its largest the
+  // right boot passed through the tail over the sill and in the turn (#862).
+  it.each([reyBootSize.def.default, reyBootSize.def.max!])('clears the fixed cabin structure throughout entry and exit at boot size %s', async (bootSize) => {
+    const shipped = reyBootSize.value
+    onTestFinished(() => { params.set(reyBootSize.def.id, shipped) })
+    params.set(reyBootSize.def.id, bootSize)
     const { game, world, rey, omega, swapper, presentation, frame, dispose } = await setup()
     try {
       // Interior cores of the stock header and B-pillar bow in stockTrim.ts and the
