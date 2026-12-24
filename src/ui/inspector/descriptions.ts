@@ -142,6 +142,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'post.cloudFromSpace': 'How visible all the clouds are from high up and from orbit. 1 is the normal look. It takes over smoothly as you climb past the highest cloud layer.',
   'post.cloudSunriseGlow': 'How brightly clouds light up toward a low sun at sunrise and sunset, the warm glow and silver edges you see looking into the sun through cloud. 1 is the normal look, up to 3 for a stronger glow. Clouds under a high sun are unchanged.',
   'post.cloudLimbRing': 'From high up and from orbit: how much of the low cloud stands round the planet\'s edge as a ring. 0 fades it out at the edge; 1 keeps the whole ring, the look from 10 December.',
+  'post.cloudAir': 'Keeps low cloud from turning into flat grey stains on a bright sky. The air in front of a cloud glows, and a cloud cannot be darker than that glow. 0 leaves clouds as they are, halfway counts as much air as far land has in front of it, and 1 counts all of it. Clouds already brighter than the glow do not change.',
   'post.cloudStarlight': 'Soft cool blue-silver indirect starlight on clouds on a planet\'s dark side, from ground level and orbit. 0 turns starlight fill off; 1 is the calibrated default.',
   'weather.orographic': 'Coarse planet-scale terrain weather: moisture builds lower, denser cloud banks on windward mountain slopes and clears dry rain shadows in leeward valleys. 0 turns terrain modulation off.',
   // The planet seen from high up (issue 607).

@@ -388,20 +388,21 @@ const callAerialLight = (pts: N, through: N, cosTheta: N, litVal: N, place: N, s
 /**
  * Evaluate aerial scattering directly inside an existing `Fn()` scope so `points` and `through`
  * are materialized once as local WGSL variables instead of re-emitted across sibling `Fn()` blocks.
+ * `air` is how much of the planet's air is counted: the land's own share unless a caller brings another.
  */
-export function evalAerialInScope(height: N, chord: N, dir: N, sunDir: N, lit: (() => N) | undefined, place: N, scatter = true): AerialNodes {
+export function evalAerialInScope(height: N, chord: N, dir: N, sunDir: N, lit: (() => N) | undefined, place: N, scatter = true, air: { tauR: N; tauM: N; grade: N } = U): AerialNodes {
   const through = vec3(1.0).toVar() as N
   const light = vec3(0.0).toVar() as N
   If(aerialOn, () => {
-    const pts = aerialPointsFn(height, chord, U.shape, U.grade, U.entry).toVar() as N
+    const pts = aerialPointsFn(height, chord, U.shape, air.grade, U.entry).toVar() as N
     If(pts.z.greaterThan(0.0), () => {
-      const th = callAerialThrough(pts, U.shape, U.tauR, U.tauM).toVar() as N
+      const th = callAerialThrough(pts, U.shape, air.tauR, air.tauM).toVar() as N
       through.assign(th)
       if (scatter) {
         const cosTheta = dot(dir, sunDir).toVar() as N
         const litVal = float(1.0).toVar() as N
         if (lit) If(cosTheta.greaterThan(AERIAL_LIT_FROM), () => { litVal.assign(clampNode(lit(), 0.0, 1.0)) })
-        light.assign(callAerialLight(pts, th, cosTheta, litVal, place, U.shape, U.sun, U.grade, U.tauR, U.tauM, U.warm, U.ambient))
+        light.assign(callAerialLight(pts, th, cosTheta, litVal, place, U.shape, U.sun, air.grade, air.tauR, air.tauM, U.warm, U.ambient))
       }
     })
   })

@@ -190,6 +190,12 @@ export const postCloudLightTaps = defineParam({ id: 'post.cloudLightTaps', label
 export const postCloudSilver = defineParam({ id: 'post.cloudSilver', label: 'Cloud silver lining toward the sun', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
 export const postCloudPowder = defineParam({ id: 'post.cloudPowder', label: 'Cloud depth shading (powder)', group: g, scope: c, default: 0.7, min: 0, max: 1, step: 0.05 })
 export const postCloudFill = defineParam({ id: 'post.cloudFill', label: 'Cloud fill light from sky and ground', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
+/**
+ * Issue 1053: a cloud may not be darker than the glow of the planet's air between the eye and the deck (cloudStrata.ts
+ * liftToAir). How much of that air counts: 0 none, the shader as it was; halfway, the share this world's far land has
+ * in front of it (weather.aerialRayleigh, weather.aerialMie); 1 all of it. Over 0 the march is built with it.
+ */
+export const postCloudAir = defineParam({ id: 'post.cloudAir', label: 'Air glow in front of low cloud', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05, deferred: true })
 export const postCloudSunset = defineParam({ id: 'post.cloudSunset', label: 'Cloud sunset colour', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudBillow = defineParam({ id: 'post.cloudBillow', label: 'Cumulus heaping (0 flat sheet)', group: g, scope: c, default: 1, min: 0, max: 1.5, step: 0.05 })
 export const postCloudMid = defineParam({ id: 'post.cloudMid', label: 'Mid-level cloud rows and lenses', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
