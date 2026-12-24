@@ -2090,7 +2090,10 @@ class Layer {
     // Goat trails (#820): bare on the worn tread, thinning back to full growth over its edge.
     if (this.trails && !this.spec.motes) {
       const worn = this.trails.wearAt(wx, wz)
-      if (worn > 0 && (worn > 0.7 || unit(h, 29) < worn * 1.3)) return false
+      // Bare where worn hard; elsewhere some plants go and the rest are cropped short, so the edge
+      // frays into shortened grass instead of cutting from soil to full height (coordinator, 23 Dec).
+      if (worn > 0 && (worn > 0.7 || unit(h, 29) < worn * 0.9)) return false
+      if (worn > 0) roadScale = Math.min(roadScale, 1 - worn * 0.65)
     }
     const archs = this.nearArchs
     if (archs.length) {
@@ -2166,6 +2169,13 @@ class Layer {
     const iz = ((wz + this.halfSize) * this.invCell + 0.5) | 0
     const ix = ((wx + this.halfSize) * this.invCell + 0.5) | 0
     const gi = (iz < this.maxIdx ? iz : this.maxIdx) * data.resolution + (ix < this.maxIdx ? ix : this.maxIdx)
+    // A granite fissure's bed (#820, alpineGeo/fissureDressing.ts) is broken rock and scree: plants keep
+    // to its grass patches and wet line, where the bed value is low, and thin out plant by plant between.
+    const fissureBed = data.graniteFissures?.bed
+    if (fissureBed && fissureBed[gi] && this.kind !== 'motes') {
+      const bare = (data.volcanic[gi] - 0.3) * 2.5
+      if (bare > 0 && unit(phash2(cx, cz, this.seed + 17, cells), 3) < 0.95 * (bare < 1 ? bare * bare * (3 - 2 * bare) : 1)) return false
+    }
     const g = this.ground
     g.x = x; g.z = z; g.y = y
     g.treeLine = treeLine

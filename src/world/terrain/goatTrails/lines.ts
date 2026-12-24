@@ -38,6 +38,11 @@ export interface TrailLine {
   readonly pts: Float32Array
   readonly wear: number
   readonly half: number
+  /**
+   * Wear along the line, one value per point (0 to 1, multiplying `wear`): stretches where grass has
+   * come back and stretches trodden bare, so a thread is never one even stripe end to end.
+   */
+  readonly along?: Float32Array
 }
 
 export interface TrailOptions {
@@ -51,7 +56,9 @@ export interface TrailOptions {
  * How hard each member of a band wears its line, in GOAT_MEMBERS order: nanny, kid, yearling, billy.
  * The nanny's thread leads; the others are faint beside it, so a traverse never reads as twin ruts.
  */
-const MEMBER_WEAR = [1, 0.2, 0.3, 0.3]
+const MEMBER_WEAR = [1, 0.14, 0.2, 0.2]
+/** The nanny's later legs over ground she already crossed: a second thread, fainter than her first. */
+const REPEAT_WEAR = 0.4
 /** A leg that wanders within a patch this small (metres, either way) is grazing, not travelling: no trail. */
 const GRAZE_PATCH = 8
 
@@ -64,7 +71,7 @@ export function treadsTrail(leg: { still?: boolean; path: { n: number; length: n
   return Math.max(x1 - x0, z1 - z0) >= GRAZE_PATCH
 }
 /** Followers' braids are this share of the leader's width. */
-const BRAID_WIDTH = 0.7
+const BRAID_WIDTH = 0.55
 /** Spacing of trail points, metres. */
 const STEP = 1
 /** A spur from an approach: sampled this often along it, reaching at most this far to a goat line. */
@@ -96,13 +103,17 @@ export function goatTrailLines(bands: GoatBands | undefined, ledges: readonly Go
   const leaders: Float32Array[] = []
   for (const group of bands.plan.groups) {
     group.members.forEach((member, m) => {
-      const wear = MEMBER_WEAR[m] ?? 0.4
+      let first = true
       for (const leg of member.legs) {
         const p = leg.path
         if (!treadsTrail(leg)) continue
         const pts = resample(p.x, p.z, p.n, p.length)
-        lines.push({ pts, wear, half: options.half * (m === 0 ? 1 : BRAID_WIDTH) })
-        if (m === 0) leaders.push(pts)
+        // One main thread a goat wide: the nanny's first leg. Her later legs and the others' braids are
+        // fainter and narrower (coordinator, 23 Dec: three beds of one width and colour read as ruts).
+        const lead = m === 0 && first
+        const wear = m === 0 ? (lead ? MEMBER_WEAR[0] : REPEAT_WEAR) : MEMBER_WEAR[m] ?? 0.2
+        lines.push({ pts, wear, half: options.half * (lead ? 1 : m === 0 ? 0.8 : BRAID_WIDTH), along: alongWear(pts, lines.length) })
+        if (m === 0) { leaders.push(pts); first = false }
       }
     })
   }
@@ -175,10 +186,31 @@ function pinchThreads(threads: readonly Float32Array[], size: number): void {
       }
       if (best >= PINCH_REACH * PINCH_REACH) continue
       const wave = 0.5 + 0.5 * Math.sin((along / PINCH_WAVE) * Math.PI * 2 + phase)
-      const pull = wave * wave * 0.9
+      // Fully rejoined over the top of the wave, split apart in its trough: braids part and meet again.
+      const pull = wave >= 0.7 ? 1 : wave <= 0.25 ? 0 : (t => t * t * (3 - 2 * t))((wave - 0.25) / 0.45)
       p[2 * i] += dx * pull; p[2 * i + 1] += dz * pull
     }
   })
+}
+
+/** Lengths of the stretches along a thread, metres: grass come back, then trodden bare. */
+const ALONG_WAVES = [23, 9.5]
+
+/**
+ * Wear along a thread, per point: two slow waves with seeded phases, so the bed goes from bare to
+ * grassed-over and back every few tens of metres. The floor of 0.3 keeps a recovered stretch faintly
+ * trodden, so the thread stays one line.
+ */
+function alongWear(pts: Float32Array, seed: number): Float32Array {
+  const n = pts.length / 2, out = new Float32Array(n)
+  let along = 0
+  for (let i = 0; i < n; i++) {
+    if (i) along += Math.hypot(pts[2 * i] - pts[2 * i - 2], pts[2 * i + 1] - pts[2 * i - 1])
+    const a = 0.5 + 0.5 * Math.sin((along / ALONG_WAVES[0]) * Math.PI * 2 + seed * 1.7)
+    const b = 0.5 + 0.5 * Math.sin((along / ALONG_WAVES[1]) * Math.PI * 2 + seed * 3.1)
+    out[i] = Math.min(1, 0.3 + 0.75 * (a * 0.7 + b * 0.3))
+  }
+  return out
 }
 
 /** Numbers per tree in TerrainData.trees (forest.ts TREE_STRIDE), and a trunk's radius per unit scale. */
@@ -236,7 +268,8 @@ export class TrailMap {
       const p = line.pts
       for (let i = 2; i < p.length; i += 2) {
         const s = this.segs.length / 6
-        this.segs.push(p[i - 2], p[i - 1], p[i], p[i + 1], line.wear, line.half)
+        const along = line.along ? (line.along[i / 2 - 1] + line.along[i / 2]) / 2 : 1
+        this.segs.push(p[i - 2], p[i - 1], p[i], p[i + 1], line.wear * along, line.half)
         const r = line.half + TRAIL_EDGE
         const x0 = Math.min(p[i - 2], p[i]) - r, x1 = Math.max(p[i - 2], p[i]) + r
         const z0 = Math.min(p[i - 1], p[i + 1]) - r, z1 = Math.max(p[i - 1], p[i + 1]) + r

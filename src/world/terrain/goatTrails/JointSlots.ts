@@ -86,14 +86,14 @@ export class JointSlots {
     const rubble: N = smoothstep(0.42, 0.58, grit).mul(float(1).sub(smoothstep(0.2, 0.55, wall)))
     const moss: N = smoothstep(0.15, 0.55, damp).mul(float(1).sub(smoothstep(0.5, 0.95, wall))).mul(0.7)
     const inner: N = mix(mix(rock.mul(depthShade), vec3(0.2, 0.19, 0.17), rubble.mul(0.8)), vec3(0.07, 0.1, 0.045), moss)
-    // The broken lip is fresher and paler than the weathered face round it.
-    const lipColor: N = rock.mul(1.12).min(0.8)
+    // The broken lip is a shade fresher than the weathered face round it; any paler and it reads as a white gash.
+    const lipColor: N = rock.mul(1.02).min(0.6)
     const toEye: N = p.sub(cameraPosition).length()
     const near: N = float(1).sub(smoothstep(this.reach.mul(0.6), this.reach, toEye))
     // Far off a slot's walls and floor blur into one mid-grey shade, not a black stroke on the cliff.
     const far: N = smoothstep(12, 35, toEye).mul(0.75)
     m.colorNode = mix(mix(lipColor, inner, slot), rock.mul(0.42), far.mul(slot))
-    m.opacityNode = slot.mul(float(0.97).sub(far.mul(0.4))).add(lip.mul(lip).mul(0.6)).mul(t.y.min(1)).mul(this.strength).mul(near)
+    m.opacityNode = slot.mul(float(0.97).sub(far.mul(0.4))).add(lip.mul(lip).mul(0.35)).mul(t.y.min(1)).mul(this.strength).mul(near)
     m.roughnessNode = float(0.92)
     m.metalnessNode = float(0)
     return m

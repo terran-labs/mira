@@ -43,7 +43,7 @@ import {
   ensureTerrainPbrPackLoaded, onPbrRocksReady, onTerrainPbrStateChange, pbrAlpineSurface, pbrPackVersion, pbrRocksActive,
   type PbrAlpineSurfaceResult,
 } from './pbrTerrainPacks'
-import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
+import { fissureBedAmount, zoneFissureBed, zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
 import {
@@ -599,6 +599,8 @@ export interface TerrainMaterial {
    * (Alpine revision 0), which keeps its earlier snow.
    */
   setZoneTop(height: number): void
+  /** Whether this world's rock-mask channel carries granite fissure beds (#820, TerrainData.graniteFissures). */
+  setFissureBeds(on: boolean): void
   setSea(level: number): void
   setSun(dir: THREE.Vector3, daylight: number): void
   /** Ascent comes from the adopted terrain's Alpine kind and ascent setting. */
@@ -1085,6 +1087,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const zTintU = uniform(zoneTint.value).setGroup(renderGroup).onRenderUpdate(() => zoneTint.value)
   const zLedge = uniform(zoneLedgeSnow.value).setGroup(renderGroup).onRenderUpdate(() => zoneLedgeSnow.value)
   const zTalusU = uniform(zoneTalusAmount.value).setGroup(renderGroup).onRenderUpdate(() => zoneTalusAmount.value)
+  // Granite fissure beds (#820): 1 on a world whose rock-mask channel carries them, times the live setting.
+  let fissureBedsOn = false
+  const uFissureBed = uniform(0).setGroup(renderGroup).onRenderUpdate(() => fissureBedsOn ? zoneFissureBed.value : 0)
   const zSnowU = uniform(zoneSnowOn.value).setGroup(renderGroup).onRenderUpdate(() => zoneSnowOn.value)
   // Zoned snow applies only where zones do and its switch is on; otherwise the earlier shelf snow.
   const zSnowOn = zOn.mul(select(zSnowU.greaterThan(0.5), float(1), float(0)))
@@ -2888,7 +2893,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               // Talus and scree below the walls, and the stony fell-field of the alpine band (zones.talus 0 skips it).
               If(talusAmount.greaterThan(0.002), () => {
                 const talus = vec4(zoneTalus(p, cameraPosition, weights, surfaceNormal, bakedCavity, mid, fine, !leanMobile, windScoured,
-                  worldFootprintSq.sqrt()))
+                  worldFootprintSq.sqrt(), fissureBedAmount(float(volcanic).mul(uFissureBed), mid, fine)))
                 out.assign(mix(out, talus.xyz, talus.w.mul(talusAmount)))
               })
             })
@@ -3684,6 +3689,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         curPbrAlpine = pbrAlpineSurface(
           p, pN, pDx, pDy, surfaceNormal, summit, bakedCavity, big, mid, fine, bareGround, sunward,
           clipmap?.canopy, zTop, zOn, zTalusU, zTintU, curZoneSnow, richGranite, graniteWeight, inlandP,
+          fissureBedAmount(float(volcanic).mul(uFissureBed), mid, fine),
         )
         curAscentGranite = null
         curGraniteGrain = null
@@ -3894,6 +3900,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     setZoneTop(height) {
       zOn.value = height > 0 ? 1 : 0
       if (height > 0) zTop.value = Math.max(20, height)
+    },
+    setFissureBeds(on) {
+      fissureBedsOn = on
     },
     setGlacialField(phases) {
       uGlacialPhases.value.set(...phases)
