@@ -12,8 +12,23 @@ const velvet = color(0x493032), cream = color(0xf8dab2), patina = color(0x43847f
 // overlapping lips follow the same radius instead of jutting out as spikes.
 function saddle(tier: Tier, index: number) {
   const skin = new Skin()
-  const rows = [8, 4, 2][tier], columns = [18, 9, 6][tier]
   const crown = index % 2 ? ochre : color(0xb65330)
+  if (tier === 2) {
+    // Closed plates meet at exactly one eighth of a turn. A separate row of
+    // faces keeps the rim intact instead of crossing the next plate's lip.
+    const far = (u: number, v: number, band: boolean): [number, number, number, ReturnType<typeof color>] => {
+      const longitude = (u - .5) * arc, latitude = (v - .5) * 3.09
+      const dome = sin(PI * u), r = radius - .006 * (1 - dome)
+      const ring = r * cos(latitude)
+      const tint = band ? mix(sand, patina, .76 * smooth(abs(v - .5), .17, .47))
+        : mix(clay, crown, .52 + .48 * dome)
+      return [ring * sin(longitude), ring * cos(longitude) - spine, r * sin(latitude), tint]
+    }
+    skin.patch(1, 4, true, (u, v) => far(.15 * u, v, true))
+    skin.patch(2, 4, true, (u, v) => far(.15 + .85 * u, v, false))
+    return skin.finish()
+  }
+  const rows = tier ? 4 : 8, columns = tier ? 9 : 18
   const scallop = (v: number) => .5 + .5 * cos(v * 6 * PI)
   const sample = (u: number, v: number, inside: number): [number, number, number, ReturnType<typeof color>] => {
     const longitude = (u - .5) * .91 + .038 * scallop(v)
@@ -30,11 +45,9 @@ function saddle(tier: Tier, index: number) {
     return [ring * sin(longitude), ring * cos(longitude) - spine, r * sin(latitude), tint]
   }
   skin.patch(rows, columns, true, (u, v) => sample(u, v, 0))
-  if (tier !== 2) {
-    // Round the exposed rear lip over a darker return.
-    skin.patch(tier ? 1 : 2, columns, true, (u, v) => sample(.055 * (1 - u) ** 2, v, .017 * (1 - u)))
-    skin.patch(1, columns, true, (u, v) => sample(1 - .08 * u, v, .018 * u))
-  }
+  // Round the exposed rear lip over a darker return.
+  skin.patch(tier ? 1 : 2, columns, true, (u, v) => sample(.055 * (1 - u) ** 2, v, .017 * (1 - u)))
+  skin.patch(1, columns, true, (u, v) => sample(1 - .08 * u, v, .018 * u))
   return skin.finish()
 }
 
