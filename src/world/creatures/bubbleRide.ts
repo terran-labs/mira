@@ -96,8 +96,9 @@ const FLANK = .75
 const STEEP = 1.3, SLOPE = .86
 /** How far from its middle a goat of unit scale feels for an edge, and the most one side may be above the other, metres. */
 const FEEL = .35, EDGE = .65
-/** The same, on ground a bubble may set it down on, off its own place: a slope of .8, past which its belly meets the rock as it stands. */
-const SETTLES = .56
+/** The same, on ground a bubble may set it down on, off its own place: a slope of .72, as for a bound (plan.ts). Set down across
+ * anything steeper, its belly meets the rock. */
+const SETTLES = .5
 /** How far a hoof of unit scale may be left behind before its body waits for it to turn any further, metres. */
 const TRAIL = .16
 /** The furthest it is taken from its place, metres, where there is a choice. */
