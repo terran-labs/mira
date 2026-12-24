@@ -4,7 +4,7 @@ import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import {
   dolphinJoints, dolphinSkin, reefFishGeometry, REEF_FISH_LENGTH, turtleJoints, turtleSkin,
-  octopusJoints, octopusSkin,
+  octopusJoints, octopusSkin, gardenEelGeometry, pufferJoints, pufferSkin,
 } from '../../src/world/creatures/seaFauna/models'
 
 type Levels = (THREE.BufferGeometry | undefined)[]
@@ -44,8 +44,9 @@ function check(label: string, batch: Sample, joints: Parts, skin: Parts, names: 
   const totals = [0, 0, 0]
   const geometry = (id: string) => batch.partsByAnchor.get(skin[id])!
   for (const id in skin) {
-    const parent = joints[id === 'eyes' ? 'head' : id]
-    expect(parent.name).toBe(id === 'eyes' ? 'head' : id)
+    const name = id === 'eyes' ? ('head' in joints ? 'head' : 'body') : id
+    const parent = joints[name]
+    expect(parent.name).toBe(name)
     expect(skin[id].parent).toBe(parent)
     geometry(id).forEach((g, i) => {
       if (!g && id === 'eyes' && i > 0) return
@@ -151,6 +152,33 @@ it.each([0,1,2] as const)('keeps reef fish %i closed with a continuous nose to t
     mesh.dispose()
   }
   console.info('Reef fish', species, totals)
+})
+
+it.each([false, true])('keeps the puffer fins and eyes attached during inflation (mobile %s)', mobile => {
+  const ctx = sample(mobile)
+  const joints = pufferJoints(new THREE.Group())
+  const skin = pufferSkin(ctx, joints)
+  for (const part of [joints.finL, joints.finR, joints.tail]) expect(part.parent).toBe(joints.body)
+  check('Puffer', ctx.batch, joints, skin, ['body','tail','finL','finR'], [3000,1200,300])
+  ctx.palette.dispose()
+})
+
+it('keeps every garden eel bend anchored at the burrow', () => {
+  const totals = []
+  for (const level of [0,1,2] as const) {
+    const mesh = gardenEelGeometry(level)
+    const n = inspect(mesh)
+    totals.push(n)
+    expect(n).toBeLessThanOrEqual([200,80,24][level])
+    const { position, uv } = mesh.attributes
+    expect(uv.getY(0)).toBe(0)
+    expect(uv.getY(position.count-1)).toBe(1)
+    for (let i = 0; i < position.count; i++) {
+      expect(uv.getY(i)).toBeCloseTo(position.getY(i) / .4, 6)
+    }
+    mesh.dispose()
+  }
+  console.info('Garden eel', totals)
 })
 
 it.each([false, true])('keeps the turtle skinned, smooth and within budget (mobile %s)', mobile => {
