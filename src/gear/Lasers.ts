@@ -208,6 +208,12 @@ const HULL_REACH = 9
  * vehicle has drifted off its line it starts this many metres further out, up to ASIDE_MOST.
  */
 const ASIDE = 5, ASIDE_MOST = 12
+/**
+ * Thunder flies no faster than a Jet or a Hovercraft can, so the real shot may never get ahead of the
+ * hull. From the seat it is then drawn leading by this many metres, reached over LEAD_SECONDS, or its
+ * driver would see no bolt at all. Anything slower is outrun sooner than the lead grows.
+ */
+const LEAD = 8, LEAD_SECONDS = 0.35
 /** Offsets around the centre line Big Red checks for vehicles, as fractions of its radius. */
 /** The plasma's front ahead of the simulated shot, and its full length behind that front, metres. */
 const FRONT = LENGTH / 2
@@ -631,7 +637,9 @@ export class Lasers implements System {
     let len = span, clear = span
     if (p.tied) {
       const out = Math.max(0, this.look.subVectors(front, p.origin).dot(dir))
-      clear = out - this.hullNow(p, dir)
+      const ahead = out - this.hullNow(p, dir)
+      clear = p.ride ? Math.max(ahead, LEAD * THREE.MathUtils.smoothstep(p.shown, 0, LEAD_SECONDS)) : ahead
+      if (clear > ahead) front.addScaledVector(dir, clear - ahead)
       if (p.shown <= HOLD) p.reach = Math.max(p.reach, out)
       const allowed = Math.max(span, p.reach - RETRACT * Math.max(0, p.shown - HOLD))
       len = Math.min(allowed, clear)

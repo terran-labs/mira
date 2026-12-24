@@ -6,7 +6,9 @@
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { mrt, vec4 } from 'three/tsl'
 import type { Game } from '../../src/core/Game'
+import { systemReportLines } from '../../src/core/diagnosticSystem'
 import { FIXED_DT, RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
 import { clearCockpit, setCockpit } from '../../src/gear/cockpit'
@@ -15,7 +17,7 @@ import type { PlasmaFx } from '../../src/gear/plasma/PlasmaFx'
 import { PlasmaLights } from '../../src/gear/plasma/PlasmaLights'
 import { PLASMA_CAPACITY, PlasmaVolumes } from '../../src/gear/plasma/PlasmaVolumes'
 import { softParticles } from '../../src/fx/softDepth'
-import { installKeepVelocity, keepVelocity } from '../../src/fx/post/keepVelocity'
+import { installKeepVelocity, keepVelocity, keepVelocityMissing } from '../../src/fx/post/keepVelocity'
 import { clearOfEye, morphLightSeen, zorbCloseRide } from '../../src/vehicles/zorb'
 import { validateShaderMesh } from '../lib/shaderScope'
 
@@ -68,10 +70,11 @@ describe('gear plasma (#825)', () => {
 
   // The review of 8c4df162f: at speed the camera is metres behind a shot fired from its own seat,
   // which was then taken for someone else's, and the flash was back; and the driver caught up with the tail.
+  // The review of 56ac6338e: Thunder is no faster than a Jet, so its own driver never saw it at all.
   for (const fps of [30, 60]) {
     for (const speed of [0, 45, 110, 200]) {
       for (const red of [false, true]) {
-        it(`knows a ${red ? 'Thunder' : 'Tag'} shot from its own seat at ${speed} m/s and ${fps} fps, and draws none of it in the cabin`, () => {
+        it(`knows a ${red ? 'Thunder' : 'Tag'} shot from its own seat at ${speed} m/s and ${fps} fps, and draws it ahead of the hull, never in the cabin`, () => {
           vi.stubGlobal('window', { performance })
           vi.stubGlobal('document', { pointerLockElement: null })
           const world = createWorld(0), game = bare(world), nose = 5
@@ -92,17 +95,25 @@ describe('gear plasma (#825)', () => {
           const tails = plasma.volumes.mesh.geometry.getAttribute('plasmaTail') as THREE.InterleavedBufferAttribute
           try {
             let acc = 0, id = 0
+            const born: number[] = []
             for (let f = 0; f < fps; f++) {
               acc += 1 / fps
               while (acc >= FIXED_DT) {
                 acc -= FIXED_DT; was = is; is -= speed * FIXED_DT
                 body.setTranslation({ x: 0, y: height(is), z: is }, true)
-                if (id < 4 && f % 5 === 0) lasers.spawn(1, { id: ++id, o: [0, height(is), is], d: [0, 0, -1], boost: 0, t: 0, ...(red ? { k: 'red' as const } : {}) })
+                if (id < 4 && f % 5 === 0) born[id + 1] = f, lasers.spawn(1, { id: ++id, o: [0, height(is), is], d: [0, 0, -1], boost: 0, t: 0, ...(red ? { k: 'red' as const } : {}) })
                 lasers.fixedUpdate(FIXED_DT)
               }
               const alpha = acc / FIXED_DT, bonnet = was + (is - was) * alpha - nose
               lasers.update(1 / fps, alpha)
               for (let i = 0; i < plasma.volumes.drawn; i++) expect(tails.getZ(i)).toBeLessThanOrEqual(bonnet + 1e-3)
+              // Every shot is there to see, with some length to it, from a fifth of a second after it is fired.
+              for (let k = 1; k <= id; k++) {
+                if ((f - born[k]) / fps < 0.2 || !lasers.shotState(1, k)) continue
+                const span = lasers.drawnSpan(1, k)
+                expect(span, `shot ${k} is drawn`).not.toBeNull()
+                expect(span!.tail.distanceTo(span!.head)).toBeGreaterThan(1)
+              }
               game.camera.position.set(0, height(was), was + (is - was) * alpha)
             }
             expect(id).toBe(4)
@@ -112,6 +123,27 @@ describe('gear plasma (#825)', () => {
       }
     }
   }
+
+  it('hits what is a metre ahead of the seat at full speed, however far ahead the bolt is drawn', () => {
+    vi.stubGlobal('window', { performance })
+    vi.stubGlobal('document', { pointerLockElement: null })
+    const world = createWorld(0), game = bare(world), hits: number[] = []
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 1, 0).setGravityScale(0))
+    world.createCollider(RAPIER.ColliderDesc.cuboid(0.9, 0.7, 0.5), body)
+    const other = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 1, -1.5).setGravityScale(0))
+    world.createCollider(RAPIER.ColliderDesc.cuboid(0.9, 0.7, 0.5), other)
+    world.step()
+    const lasers = new Lasers(game, {
+      bodyOf: () => body, judgedId: (handle) => handle === other.handle ? 2 : null, isVehicleBody: () => true, seatedIn: () => true,
+      onHit: (_shooter, _shot, victim) => { hits.push(victim) },
+      poseOf: (_id, _alpha, at, turn) => { at.set(0, 1, 0); turn.identity(); return true },
+    })
+    try {
+      for (const [i, kind] of [{}, { k: 'red' as const }].entries()) lasers.spawn(1, { id: i + 1, o: [0, 1, 0], d: [0, 0, -1], boost: 0, t: 0, ...kind })
+      lasers.fixedUpdate(FIXED_DT)
+      expect(hits).toEqual([2, 2])
+    } finally { lasers.dispose(); world.free() }
+  })
 
   it('draws a shot learnt of late from the hull it left, not from its driver\'s eye', () => {
     vi.stubGlobal('window', { performance })
@@ -150,6 +182,32 @@ describe('gear plasma (#825)', () => {
       expect(seen).toEqual([before?.blending, THREE.MaterialBlending, before?.blending])
       expect(pass.blendModes.velocity).toBe(before)
     }
+  })
+
+  it('finds the hook it needs in the three that ships, and says so once if it is gone', () => {
+    const pass = mrt({ output: vec4(0), velocity: vec4(0) }), warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const build = (pipelineUtils: unknown): unknown => {
+      const light = new THREE.MeshBasicNodeMaterial()
+      light.setup = () => {}
+      keepVelocity(light)
+      light.setup({ renderer: { backend: { isWebGPUBackend: true, pipelineUtils }, getMRT: () => pass } } as unknown as THREE.NodeBuilder)
+      return light.mrtNode
+    }
+    const said = () => systemReportLines(null).some(line => line.startsWith('Plasma light:'))
+    try {
+      const { pipelineUtils } = new THREE.WebGPUBackend() as unknown as { pipelineUtils: { createRenderPipeline: unknown } }
+      const before = pipelineUtils.createRenderPipeline
+      expect(build(pipelineUtils)).not.toBeNull()
+      expect(pipelineUtils.createRenderPipeline).not.toBe(before)
+      // Three takes each target's blend from the pass by name, which is what the hook changes.
+      const blend = new THREE.BlendMode(THREE.MaterialBlending)
+      pass.blendModes.velocity = blend
+      expect(pass.getBlendMode('velocity')).toBe(blend)
+      expect([warn.mock.calls.length, keepVelocityMissing(), said()]).toEqual([0, false, false])
+
+      expect([build({}), build({})]).toEqual([null, null])
+      expect([warn.mock.calls.length, keepVelocityMissing(), said()]).toEqual([1, true, true])
+    } finally { warn.mockRestore() }
   })
 
   it('builds its shaders', () => {

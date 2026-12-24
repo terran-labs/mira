@@ -10,7 +10,9 @@
  * is built as before. The material writes zero there, and must blend so that zero leaves what is
  * behind it as it was (any `source x something + destination x 1`).
  *
- * WebGPU only. On WebGL 2 the material rejects history as it always did.
+ * WebGPU only. On WebGL 2 the material rejects history as it always did. `createRenderPipeline` and
+ * `blendModes` are three's own internals: should a release rename either, the same happens on WebGPU,
+ * with one warning in the console and a line in the Diagnostics report.
  */
 import * as THREE from 'three/webgpu'
 import { mrt, vec4 } from 'three/tsl'
@@ -24,6 +26,10 @@ const kept = new WeakSet<THREE.Material>()
 const ready = new WeakSet<PipelineUtils>()
 const ZERO = mrt({ velocity: vec4(0) })
 const AS_MATERIAL = new THREE.BlendMode(THREE.MaterialBlending)
+let missing = false
+
+/** True once a kept material was built on WebGPU with three's hook gone, for the Diagnostics report. */
+export function keepVelocityMissing(): boolean { return missing }
 
 /** Make `utils` describe a kept material's velocity target with the material's own blend. */
 export function installKeepVelocity(utils: PipelineUtils): void {
@@ -48,9 +54,17 @@ export function keepVelocity(material: THREE.NodeMaterial): void {
   // Decided as the material is built for a pass, from that pass's own targets.
   material.setup = (builder: THREE.NodeBuilder) => {
     const renderer = builder.renderer as unknown as { backend?: Backend; getMRT(): PassTargets | null }
-    const utils = renderer.backend?.isWebGPUBackend ? renderer.backend.pipelineUtils : undefined
-    if (utils) installKeepVelocity(utils)
-    material.mrtNode = utils && renderer.getMRT()?.has('velocity') ? ZERO : null
+    const { backend } = renderer, pass = renderer.getMRT()
+    let keep = false
+    if (backend?.isWebGPUBackend && pass?.has('velocity')) {
+      const utils = backend.pipelineUtils
+      if (typeof utils?.createRenderPipeline === 'function' && pass.blendModes) { installKeepVelocity(utils); keep = true }
+      else if (!missing) {
+        missing = true
+        console.warn('keepVelocity: three no longer has the pipeline hook this needs; the ground under plasma light loses its antialiasing (#825)')
+      }
+    }
+    material.mrtNode = keep ? ZERO : null
     return setup(builder)
   }
 }
