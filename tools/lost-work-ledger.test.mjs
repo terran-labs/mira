@@ -370,6 +370,13 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     collected(); assert.equal(await hidden(), 0); assert.equal(await hidden(), 0)
     const cut = git('commit-tree', `${job.tip}^{tree}`, '-p', job.tip, '-m', 'cut from it'), asked = (within) => readHidden(repo, out, { within }).rows.map((h) => h.verdict)
     assert.deepEqual([asked(null), asked(cut), asked(amended)], [['passed'], ['open'], ['passed']])
+    // An open failure stays however old it is. Only one that a pass has cleared is let go, after 60 days.
+    const kept = (days, ...passes) => {
+      const folder = join(out, `aged-${days}`); mkdirSync(folder)
+      writeFileSync(join(folder, 'nexus-collector.json'), JSON.stringify({ version: 1, fields: 3, goodAt: old, ok: true, rows: [{ ...job, endedAt: new Date(Date.now() - days * 24 * H).toISOString() }, ...passes] }))
+      return readHidden(repo, folder).keep.rows.length
+    }
+    assert.deepEqual([kept(400), kept(59, pass(job.tip)), kept(61, pass(job.tip))], [1, 1, 0])
     collected({ ...job, tip: above }, { ...pass(below), branch: 'fix/12-nobody' }); assert.equal(await hidden(), 1)
     // A record in an older form, or one that cannot be read, excuses nothing and is said to be missing.
     writeFileSync(join(out, 'nexus-collector.json'), JSON.stringify({ version: 1, fields: 2, goodAt: new Date().toISOString(), ok: true, rows: [pass(job.tip)] })); assert.equal(await hidden(), 1)
