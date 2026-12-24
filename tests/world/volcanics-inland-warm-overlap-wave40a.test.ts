@@ -146,14 +146,6 @@ describe('Volcanics inland warmCpuDuringBatch overlap (Wave 40A, #151)', () => {
         expect(w.fragment).toBe(r.fragment)
       }
 
-      // A level can be chosen with water behind the player or over the horizon. A change of level
-      // offers those surfaces too, or they build in view on the way there (#994).
-      eager.update()
-      const unseen = priv(eager).meshes.map(m => m.mesh).filter(mesh => !mesh.visible)
-      expect(unseen.length).toBeGreaterThan(0)
-      const offered = new Set(eager.precompileQualityMeshes())
-      expect(unseen.filter(mesh => !offered.has(mesh))).toHaveLength(0)
-
       // Running warmCpuDuringBatch yields and produces identical mesh & vertex counts, then disposes warmup mesh.
       const labels: string[] = []
       await deferred.warmCpuDuringBatch(async label => { labels.push(label) })
@@ -303,6 +295,12 @@ describe('Volcanics inland warmCpuDuringBatch overlap (Wave 40A, #151)', () => {
       expect(priv(alpine).warmInlandMesh).toBeNull()
       expect(priv(alpine).meshes.length).toBeGreaterThan(0)
       expect(world.colliders.len()).toBeGreaterThan(0)
+      // Lakes, rivers and ice behind the camera or over the horizon are hidden. A change of level
+      // offers them all the same, or their pipelines build in view when the player gets there (#994).
+      const unseen = priv(alpine).meshes.map(m => m.mesh).filter(mesh => !mesh.visible)
+      expect(unseen.map(mesh => (mesh.material as THREE.Material).name)).toContain('sea-ice')
+      const offered = new Set(alpine.precompileQualityMeshes())
+      expect(unseen.filter(mesh => !offered.has(mesh))).toHaveLength(0)
     } finally {
       alpine.dispose()
       world.free()

@@ -1909,7 +1909,7 @@ export class Game {
     })
     // `all` draws with culling off, as world entry and Auto's climb do: what lies behind the player
     // when they choose the level would otherwise build its pipelines in view when they turn (#994).
-    const submit = (all = false) => {
+    const submitView = (all: boolean) => {
       signal.throwIfAborted()
       const hidden: THREE.Object3D[] = []
       const culled: THREE.Object3D[] = []
@@ -1939,7 +1939,8 @@ export class Game {
         restorePrecompileDrawRanges(drawRanges)
       }
     }
-    const submitAll = () => submit(true)
+    const submit = () => submitView(false)
+    const submitAll = () => submitView(true)
     progress('Preparing visible surfaces')
     await frame()
     signal.throwIfAborted()
@@ -2017,7 +2018,7 @@ export class Game {
     progress('Drawing the new level')
     await frame()
     signal.throwIfAborted()
-    submit(!batch) // Without a batch this is the first draw of the level, and the only one of the whole view.
+    submitView(!batch) // Without a batch this is the first draw of the level, and the only one of the whole view.
     await this.finishWorldFrame(signal, () => signal.throwIfAborted(), false)
     signal.throwIfAborted()
     // Let the ordinary camera, governor and post chain present both temporal targets
