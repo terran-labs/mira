@@ -65,12 +65,14 @@ export function cloudSunBody(body: number, sunY: number): number {
 // Shape ---------------------------------------------------------------------------------------
 
 /**
- * How far the settings move what a sample must clear to be cloud. The shape rises about 0.1 in 7 m, and
- * nearly all of each cell channel lies between 0.33 and 0.65, so these are heads and lumps of 10 to 20 m.
- * DOME_MIDDLE: a cell value over this grows a head, under it sinks a fold. BASE_FILL widens a cloud's foot
- * so its base is one flat floor under the heads.
+ * Domes and lumps are carved out of the cloud there is: cells under these values are cut away, and nothing is
+ * ever added. So no cloud stands where the deck without them is clear, and whatever takes its cover from the
+ * weather map alone (a painted deck, a light map) never misses one. The shape rises about 0.1 in 7 m and nearly
+ * all of each cell channel lies between 0.33 and 0.65, so the folds are 10 to 20 m deep.
  */
-export const DOME_CUT = 1.3, DOME_MIDDLE = 0.6, BASE_FILL = 0.1, LUMP_CUT = 1.6, LUMP_MIDDLE = 0.48
+export const DOME_CUT = 1.3, DOME_TOP = 0.56, LUMP_CUT = 1.6, LUMP_TOP = 0.54
+/** What a cell channel is flattened to as a march step outgrows it: its middle value, so the cover stays the same. */
+export const CELL_MIDDLE = 0.48
 /** The two finer cell sizes (60 m and 30 m) in a lump. */
 export const LUMP_WEIGHTS = [0.6, 0.4] as const
 /**
@@ -78,8 +80,16 @@ export const LUMP_WEIGHTS = [0.6, 0.4] as const
  * blur, which is 0 up to a 30 m step and 0.2 at 110 m): 30 m cells are gone by a step of 63 m, 60 m cells by 110 m.
  */
 export const CELL_FADE = [5, 12] as const
-/** How freely a cloud may grow as its cover falls to none, and where under a column's top growth ends (share of it). */
-export const GROW = 1.5, GROW_TOP = 0.7
+
+/**
+ * How much more of the shape noise a sample must clear with domes and lumps, never less than 0: `within` is its
+ * height in its own cloud (0 base, 1 top), so a base stays one flat floor and the heads part toward the top;
+ * `cells` are the shape's three cell channels. The shader's copy is in cloudStrata.ts sampleAfterColumn.
+ */
+export function cloudCarve(within: number, cells: readonly [number, number, number], domes: number, lumps: number): number {
+  const lump = cells[1] * LUMP_WEIGHTS[0] + cells[2] * LUMP_WEIGHTS[1]
+  return Math.max(0, DOME_TOP - cells[0]) * DOME_CUT * within * domes + Math.max(0, LUMP_TOP - lump) * LUMP_CUT * lumps
+}
 
 // Light ---------------------------------------------------------------------------------------
 

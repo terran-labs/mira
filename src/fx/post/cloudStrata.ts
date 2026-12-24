@@ -56,8 +56,8 @@ import {
   postCloudBillowDomes, postCloudBillowLumps, postCloudBody, postCloudSelfShadow, postCloudSilverEdge,
 } from './params'
 import {
-  BASE_DARK, BASE_FILL, BLEED_LESS, CELL_FADE, CLOUD_EXTINCTION, DOME_CUT, DOME_MIDDLE, FILL_LESS, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, GROW, GROW_TOP, HEAD_GAIN,
-  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, LUMP_CUT, LUMP_MIDDLE, LUMP_WEIGHTS, OVER_LESS, RIM_BODY, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, TAPS_TWO, TAPS_TWO_NEAR, UNDER_LESS,
+  BASE_DARK, BLEED_LESS, CELL_FADE, CELL_MIDDLE, CLOUD_EXTINCTION, DOME_CUT, DOME_TOP, FILL_LESS, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
+  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, LUMP_CUT, LUMP_TOP, LUMP_WEIGHTS, OVER_LESS, RIM_BODY, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, TAPS_TWO, TAPS_TWO_NEAR, UNDER_LESS,
   cloudBodyDensity, cloudShapeStep, cloudSunBody,
 } from './cloudRelief'
 
@@ -845,18 +845,14 @@ export function cloudVolumeStrata(
         const shape = shapeNode.sample(place).level(float(0)).toVar()
         let need: N = needed
         // The two finer cell sizes, flattened to their middle as a step outgrows them.
-        const cells2: N = relief ? mix(vec2(LUMP_MIDDLE, LUMP_MIDDLE), shape.ba, vec2(1, 1).sub(clamp(blur.mul(vec2(...CELL_FADE)), 0, 1))).toVar() : null
+        const cells2: N = relief ? mix(vec2(CELL_MIDDLE, CELL_MIDDLE), shape.ba, vec2(1, 1).sub(clamp(blur.mul(vec2(...CELL_FADE)), 0, 1))).toVar() : null
         if (domed) {
-          // Domed heads over a flat base, and lumps on them, from the cell sizes this read already holds. The sun
-          // taps take both, so heads and lumps shade each other.
-          let moves: N = w.mul(DOME_CUT).mul(float(DOME_MIDDLE).sub(shape.g)).sub(invHermite(w, 0.35, 1 / 0.3).mul(BASE_FILL)).mul(billowDomes)
-          if (lumpy) {
-            moves = moves.add(float(LUMP_MIDDLE).sub(dot(cells2, vec2(...LUMP_WEIGHTS))).mul(LUMP_CUT).mul(billowLumps))
-          }
-          // Columns with next to no cover, and the air over a column's top, are dropped before the read. Growth ends
-          // short of both, or a cloud would be cut there along a straight line. Shrinking is always allowed.
-          const grow = min(0, needed.sub(1)).mul(GROW).mul(smoothstep(GROW_TOP, 1, w).oneMinus())
-          need = needed.add(max(moves, grow)).toVar()
+          // Domed heads over a flat base, and lumps on them, from the cell sizes this read already holds
+          // (cloudRelief.ts cloudCarve). Only ever carved away, so a clear sky stays clear. The sun taps take
+          // both, so heads and lumps shade each other.
+          need = need.add(max(0, float(DOME_TOP).sub(shape.g)).mul(w).mul(DOME_CUT).mul(billowDomes))
+          if (lumpy) need = need.add(max(0, float(LUMP_TOP).sub(dot(cells2, vec2(...LUMP_WEIGHTS)))).mul(LUMP_CUT).mul(billowLumps))
+          need = need.toVar()
         }
         if (fold) fold.assign(smoothstep(FOLD_FROM, FOLD_TO, dot(vec3(shape.g, cells2), vec3(...FOLD_WEIGHTS))).oneMinus())
         // To a sun tap a cloud's edge is soft with self-shadow, so the shade deepens into the body.

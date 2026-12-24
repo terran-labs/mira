@@ -3,7 +3,7 @@
  * a heavy deck is never made heavier, and with the settings at 0 the deck keeps its own density.
  */
 import { describe, expect, it } from 'vitest'
-import { BODY_DENSITY, TAPS_TWO, TAPS_TWO_NEAR, cloudBodyDensity, cloudShapeStep } from '../../src/fx/post/cloudRelief'
+import { BODY_DENSITY, TAPS_TWO, TAPS_TWO_NEAR, cloudBodyDensity, cloudCarve, cloudShapeStep } from '../../src/fx/post/cloudRelief'
 
 describe('cloud relief (#954)', () => {
   it('builds the deck as it was unless a whole shape is asked for, and never in the look that has none', () => {
@@ -32,6 +32,18 @@ describe('cloud relief (#954)', () => {
     expect(cloudBodyDensity(0, 1)).toBe(0)
     // Fading a deck out never pops: a trace of cloud takes a trace of body.
     expect(cloudBodyDensity(1e-4, 1)).toBeLessThan(0.01)
+  })
+
+  it('only ever carves, so no cloud stands where the deck without domes and lumps is clear', () => {
+    const levels = [0, 0.25, 0.48, 0.6, 1]
+    for (const within of [0, 0.3, 1]) for (const g of levels) for (const b of levels) for (const a of levels) {
+      expect(cloudCarve(within, [g, b, a], 0, 0)).toBe(0)
+      for (const [domes, lumps] of [[1, 0], [0, 1], [1, 1]]) {
+        const more = cloudCarve(within, [g, b, a], domes, lumps)
+        expect(Number.isFinite(more)).toBe(true)
+        expect(more).toBeGreaterThanOrEqual(0)
+      }
+    }
   })
 
   it('has the sun taps stand for the same length of cloud with and without self-shadow', () => {
