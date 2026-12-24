@@ -18,6 +18,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { forEachWildlifeMark, wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 
 function habitat(seed: number) {
   const alpine = PLANETS.find(p => p.id === 'alpine')!
@@ -142,10 +143,9 @@ function enclosed(top: THREE.Object3D, root: THREE.Object3D) {
   for (const node of top.children) {
     const mesh = node as THREE.SkinnedMesh
     if (!mesh.isSkinnedMesh || !mesh.name.startsWith(root.name + ',')) continue
-    const { position, skinIndex } = mesh.geometry.attributes
-    const transforms = mesh.skeleton.bones.map(b => local.clone().multiply(b.matrixWorld))
+    const { position } = mesh.geometry.attributes, placed = skinPlacer(mesh, local)
     for (let i = 0; i < position.count; i++) {
-      p.fromBufferAttribute(position, i).applyMatrix4(transforms[skinIndex.getX(i)]).multiplyScalar(root.scale.x)
+      placed(i, p).multiplyScalar(root.scale.x)
       const q = ((p.x - offsetX) / rx) ** 2 + ((p.y - offsetY) / ry) ** 2 + (p.z / rz) ** 2
       if (!(q <= 1)) throw Error('Exposed ' + mesh.name)
     }

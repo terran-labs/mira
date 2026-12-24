@@ -9,13 +9,19 @@
 import * as THREE from 'three/webgpu'
 
 const lever = new THREE.Vector3(), axis = new THREE.Vector3(), error = new THREE.Vector3(), way = new THREE.Vector3()
-const turned = new THREE.Quaternion(), above = new THREE.Quaternion(), angles = new THREE.Euler()
+const turned = new THREE.Quaternion(), above = new THREE.Quaternion(), angles = new THREE.Euler(), square = new THREE.Matrix3()
+/** How much a run holds back from a turn that would gain it little, against the size of its own levers. */
+const DAMP = .002
+/** Whether the last `limitTurn` had to. */
+let held = false
 
 /** Bend a joint no further than `limit` from its rest, radians. */
 export function limitTurn(turn: THREE.Quaternion, limit: number): THREE.Quaternion {
+  held = false
   if (turn.w < 0) turn.set(-turn.x, -turn.y, -turn.z, -turn.w)
   const half = Math.sqrt(turn.x * turn.x + turn.y * turn.y + turn.z * turn.z), most = Math.sin(limit / 2)
   if (half <= most || limit >= Math.PI) return turn
+  held = true
   const k = most / half
   return turn.set(turn.x * k, turn.y * k, turn.z * k, Math.cos(limit / 2))
 }
@@ -26,6 +32,8 @@ export class Chain {
   readonly turn = new THREE.Quaternion()
   private readonly places: THREE.Vector3[]
   private readonly turns: THREE.Quaternion[]
+  /** Joints that have come to their limit during this reach. The others make up for them. */
+  private readonly stopped: boolean[]
 
   /**
    * `joints` from the root of the run to its last bone, and `tip`, whatever hangs from that bone at the far
@@ -36,6 +44,7 @@ export class Chain {
     private readonly limits: readonly number[], private readonly shares: readonly number[]) {
     this.places = joints.map(() => new THREE.Vector3())
     this.turns = joints.map(() => new THREE.Quaternion())
+    this.stopped = joints.map(() => false)
     this.settle()
   }
 
@@ -69,26 +78,39 @@ export class Chain {
    * likes on it. Returns how far off it still is, metres, when limits or length stop it short.
    */
   reach(goal: THREE.Vector3, along?: THREE.Vector3, tries = 8): number {
-    let off = Infinity
+    if (along) way.copy(along).normalize()
+    this.stopped.fill(false)
     for (let n = 0; ; n++) {
       error.subVectors(goal, this.end)
-      if (along) error.copy(way.copy(along).normalize()).multiplyScalar(way.dot(axis.subVectors(goal, this.end)))
-      off = error.length()
+      const off = along ? Math.abs(way.dot(error)) : error.length()
       if (n === tries || off < 1e-4) return off
-      way.copy(error).multiplyScalar(1 / off)
-      // How far the tip moves that way if every joint turns to match its own lever: the least turning that does it.
-      let gain = 0
-      for (const place of this.places) gain += axis.crossVectors(lever.subVectors(this.end, place), way).lengthSq()
-      if (gain < 1e-8) return off
+      // The least turning, shared over every joint, that moves the tip by the error. Damped, so a straight run
+      // asked to shorten bends gently and does not thrash.
+      let xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0, all = 0
+      for (let i = 0; i < this.joints.length; i++) {
+        if (this.stopped[i]) continue
+        const { x, y, z } = lever.subVectors(this.end, this.places[i])
+        xx += y * y + z * z; yy += x * x + z * z; zz += x * x + y * y
+        xy -= x * y; xz -= x * z; yz -= y * z
+        all += x * x + y * y + z * z
+      }
+      if (all < 1e-10) return off
+      if (along) {
+        const gain = xx * way.x * way.x + yy * way.y * way.y + zz * way.z * way.z + 2 * (xy * way.x * way.y + xz * way.x * way.z + yz * way.y * way.z)
+        error.copy(way).multiplyScalar(way.dot(axis.subVectors(goal, this.end)) / (gain + DAMP * all))
+      } else {
+        const damp = DAMP * all
+        error.applyMatrix3(square.set(xx + damp, xy, xz, xy, yy + damp, yz, xz, yz, zz + damp).invert())
+      }
       above.identity()
       for (let i = 0; i < this.joints.length; i++) {
-        axis.crossVectors(lever.subVectors(this.end, this.places[i]), way)
-        const angle = axis.length() * off / gain
-        // The turn is known in the run's own frame. The joint wants it in the frame of the joint above, which
-        // the turns made so far in this pass have not moved: each is small, and the next pass sees them all.
-        if (angle > 1e-7) {
-          axis.normalize().applyQuaternion(turned.copy(above).invert())
-          limitTurn(this.joints[i].quaternion.premultiply(turned.setFromAxisAngle(axis, Math.min(.4, angle))), this.limits[i])
+        const angle = axis.crossVectors(lever.subVectors(this.end, this.places[i]), error).length()
+        // The turn is known in the run's own frame, and the joint wants it in the frame of the joint above. The
+        // turns made so far in this pass have not moved that one yet: the next pass sees them all.
+        if (angle > 1e-8 && !this.stopped[i]) {
+          axis.multiplyScalar(1 / angle).applyQuaternion(turned.copy(above).invert())
+          limitTurn(this.joints[i].quaternion.premultiply(turned.setFromAxisAngle(axis, Math.min(.5, angle))), this.limits[i])
+          this.stopped[i] = held
         }
         above.copy(this.turns[i])
       }
