@@ -690,18 +690,26 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // and benches lie under the sky where the hillside was, so they carry what the hillside
           // carried: snow, turf or scree from the terrain's own material. As cave rock the trench
           // read as a grey apron three times the mouth's width, harshest on snow (#819, found by
-          // hiding one mesh at a time on Ice 7 and Alpine 894493). Walls and undersides stay rock.
+          // hiding one mesh at a time on Ice 7 and Alpine 894493). Undersides stay rock.
           let trench = 0
-          if (c.springSurvey && real && skin < 0.98 && nY > 0.38 && s < c.portal + 2) {
+          if (c.springSurvey && real && skin < 0.98 && nY > -0.2 && s < c.portal + 2) {
             // Rock within a stride of where the hillside lay has no roof either, whatever the cut
             // does at that exact spot: without this the shallow end of the trench kept shards of
             // cave rock between the islands of ground the cut leaves standing (Ice 7 frames).
-            const sky = Math.max(smoothstep(0.05, -0.4, surfaceField(data, c, world.x, world.z)), smoothstep(1.4, 0.3, original - y))
-            trench = sky
+            // A bank stands on the cut's own edge, where the field at its foot is near nothing: read
+            // the field a stride out from the face, over the trench it looks into.
+            const lean = 1.2 * smoothstep(0.72, 0.38, nY)
+            const sky = Math.max(smoothstep(0.05, -0.4, surfaceField(data, c, world.x + nX * lean, world.z + nZ * lean)), smoothstep(1.4, 0.3, original - y))
+            trench = sky * smoothstep(0.38, 0.72, nY)
             // No bare margin along the water: kept as cave rock it drew flat grey slabs beside the
             // stream and down the cave's axis where the stream had already turned away (56 to 90 m2
             // per mouth). The terrain's material wets its own banks.
-            if (sky > 0) skin = Math.max(skin, 0.98 * sky * smoothstep(0.38, 0.72, nY))
+            // The trench's banks are the hillside cut through, not the cave: out from the brow they
+            // take the terrain's material too, which draws its own steep ground (granite, glacier
+            // ice). In cave rock they stood as flat dark panels on the snow (Ice 7 mouth 1). The
+            // last metres to the brow stay cave rock, so the mouth keeps its own stone.
+            const bank = smoothstep(c.portal + 1, c.portal - 3, s) * smoothstep(-0.2, 0.1, nY)
+            if (sky > 0) skin = Math.max(skin, 0.98 * sky * Math.max(smoothstep(0.38, 0.72, nY), bank))
           }
           vSkin[v] = skin
           vAo[v] = aoBefore(world.x, world.z)
