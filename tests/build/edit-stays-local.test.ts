@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest'
 import { PLANETS } from '../../src/world/planets'
 import { settingsForRecipe } from '../../src/world/planetMap'
-import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { forgetPlanet, generateTerrain, terrainChecksum, type TerrainData } from '../../src/world/terrain/generate'
 import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { HELD, holdAt, riverHold, structureHold } from '../../src/world/terrain/heldGround'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
@@ -114,5 +114,22 @@ describe.each([['alpine', 42, 2], ['volcanic', 7, 1], ['archipelago', 5, 2]] as 
       for (const p of river.points) expect(holdAt(plain, structures, p.x, p.z), 'a river through what stands').toBeLessThanOrEqual(HELD)
     }
     expect(laid.heights.every(Number.isFinite)).toBe(true)
+  }, 60_000)
+
+  it('makes the same world from the planet it kept as from nothing, whatever was edited before', () => {
+    const [spot] = spots(plain)
+    const edit = { ...OPTS, sculpt: [{ t: SCULPT.carve, x: spot.x, z: spot.z, r: 40, a: 12 }, { t: SCULPT.pond, x: spot.x, z: spot.z, r: 30, a: 0 }] as SculptStamp[] }
+    // The tests above left this world's planet kept, after other edits of it.
+    const kept = generateTerrain(seed, settings, edit)
+    expect(kept.timings.planetKept, 'started from the kept planet').toBeDefined()
+    forgetPlanet()
+    const whole = generateTerrain(seed, settings, edit)
+    expect(whole.timings.planetKept).toBeUndefined()
+    expect(terrainChecksum(kept)).toBe(terrainChecksum(whole))
+    expect(Array.from(kept.trees)).toEqual(Array.from(whole.trees))
+    expect(places(kept)).toEqual(places(whole))
+    expect(Array.from(kept.roadDist)).toEqual(Array.from(whole.roadDist))
+    // And an unshaped world is never made from it.
+    expect(generateTerrain(seed, settings, OPTS).timings.planetKept).toBeUndefined()
   }, 60_000)
 })

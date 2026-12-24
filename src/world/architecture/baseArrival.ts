@@ -1,6 +1,7 @@
 /**
  * A piece a player places arrives (#542): a lit edge rises up the new geometry and the finished
- * surface resolves behind it. Three looks, chosen by `build.arrival`, for the owner to pick from.
+ * surface resolves behind it. Three looks, chosen by `build.arrival`. The owner chose heat from clips
+ * of all three on 24 December 2026; the others stay on the setting.
  *
  * Nothing here makes a material or a pipeline. `arrivalSweep` is a branch of the shared solid and
  * glass materials (biosphereFx.ts), compiled with them during the covered entry. A base at rest
@@ -21,14 +22,15 @@ type N = any
 
 const group = 'Build'
 
-/** 0 off. 1 scan line, 2 lattice resolve, 3 heat set. Off until the owner picks one. */
+/** 0 off. 1 scan line, 2 lattice resolve, 3 heat set: the owner's choice, 24 December 2026. */
 export const buildArrival = defineParam({
   id: 'build.arrival', label: 'Piece arrival look (0 off, 1 scan, 2 lattice, 3 heat)', group, scope: 'client',
-  default: 0, min: 0, max: 3, step: 1,
+  default: 3, min: 0, max: 3, step: 1,
 })
+/** As long as in the clips the look was chosen from. A piece can be driven on from its first frame. */
 export const buildArrivalSeconds = defineParam({
   id: 'build.arrivalSeconds', label: 'Piece arrival time (s)', group, scope: 'client',
-  default: 1.1, min: 0.3, max: 4, step: 0.05,
+  default: 2.5, min: 0.3, max: 4, step: 0.05,
 })
 export const buildArrivalGlow = defineParam({
   id: 'build.arrivalGlow', label: 'Piece arrival glow', group, scope: 'client',

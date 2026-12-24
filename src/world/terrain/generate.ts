@@ -384,7 +384,7 @@ export interface GenerateOptions {
   resolution?: number
   /** Replace the pass list (tests, future features). Defaults to defaultPasses(). */
   passes?: TerrainPass[]
-  /** Ground the player shaped by hand, applied straight after the planet's own shape (sculpt.ts). */
+  /** Ground the player shaped by hand, applied once the planet has placed everything but its plants (sculpt.ts). */
   sculpt?: readonly SculptStamp[]
   /** Plants the player painted by hand, applied straight after the forest (scatter.ts). */
   scatter?: readonly ScatterStamp[]
@@ -1561,6 +1561,15 @@ function now(): number {
   return performance.now()
 }
 
+/**
+ * The planet as it stood before a player's work went onto it, kept from the last shaped world (#542).
+ * Every edit of one world starts from the same planet, so the next one starts from a copy of this and
+ * runs only the player's passes and the forest. One world's worth, and only once something is shaped.
+ */
+let lastPlanet: { key: string; data: TerrainData } | null = null
+/** Forget it, so the next world is generated whole (tests compare the two). */
+export function forgetPlanet(): void { lastPlanet = null }
+
 export function generateTerrain(seed: number, settings: TerrainSettings, options: GenerateOptions = {}): TerrainData {
   // The planet size setting picks the tile, 1024 to 4096 m in 256 m steps (shared/protocol.ts
   // tileSize, which the room server uses too), always at 4 m cells.
@@ -1569,6 +1578,31 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   const timings: Record<string, number> = {}
   let t = now()
   const terrainSettings = { ...terrainGenerationSettings(settings) }
+  // Composed from core world traits (rev 0 & rev 1 identical), then the player's own passes.
+  const { planet, after } = options.passes ? { planet: options.passes, after: [] } : splitPasses(passesForWorld({ settings: terrainSettings }), options)
+  const run = (data: TerrainData, passes: readonly TerrainPass[]): void => {
+    for (const pass of passes) {
+      t = now()
+      pass.run(data)
+      timings[pass.name] = now() - t
+      options.onPass?.(pass.name)
+    }
+  }
+  const finish = (data: TerrainData): TerrainData => {
+    run(data, after)
+    // The sea renderer, maps and vehicle effects use the world's actual dry setting.
+    data.settings.dry = settings.dry
+    // Water lookups wrap across the tile's edge (lava.ts lavaSurfaceAt).
+    data.lava.size = data.size
+    return data
+  }
+  const key = after.length ? JSON.stringify([seed | 0, size, resolution, terrainSettings]) : ''
+  if (key && lastPlanet?.key === key) {
+    const data = structuredClone(lastPlanet.data)
+    data.timings = timings
+    timings.planetKept = now() - t
+    return finish(data)
+  }
   const layout = computeLayout(seed | 0, terrainSettings, size)
   timings.layout = now() - t
   const data: TerrainData = {
@@ -1585,19 +1619,9 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     spaceBases: [],
     layout, timings,
   }
-  // Composed through `passesForWorld(data)` from core world traits (rev 0 & rev 1 identical), then the player's own passes.
-  const passes = options.passes ?? playerPasses(passesForWorld(data), options)
-  for (const pass of passes) {
-    t = now()
-    pass.run(data)
-    timings[pass.name] = now() - t
-    options.onPass?.(pass.name)
-  }
-  // The sea renderer, maps and vehicle effects use the world's actual dry setting.
-  data.settings.dry = settings.dry
-  // Water lookups wrap across the tile's edge (lava.ts lavaSurfaceAt).
-  data.lava.size = data.size
-  return data
+  run(data, planet)
+  if (key) lastPlanet = { key, data: structuredClone(data) }
+  return finish(data)
 }
 
 /**
@@ -1608,9 +1632,18 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
  * The planet comes first and whole: its ground, roads, water, landmarks, caves and bases. Only then
  * does the player's work go on, and the forest last, on the ground as it now is. So an edit changes
  * the ground it touches: nothing the planet placed can move because of it (heldGround.ts). It also
- * means everything before the first player pass is the same at every edit of one world.
+ * means everything before the first player pass is the same at every edit of one world, so it is worked
+ * out once (lastPlanet).
  */
-export function playerPasses(base: TerrainPass[], options: Pick<GenerateOptions, 'sculpt' | 'paths' | 'pathTuning' | 'scatter' | 'scatterKeepOut'>): TerrainPass[] {
+export function playerPasses(base: TerrainPass[], options: PlayerWork): TerrainPass[] {
+  const { planet, after } = splitPasses(base, options)
+  return after.length ? [...planet, ...after] : base
+}
+
+type PlayerWork = Pick<GenerateOptions, 'sculpt' | 'paths' | 'pathTuning' | 'scatter' | 'scatterKeepOut'>
+
+/** The same list in two parts: the planet's own work, and what comes from the player's first pass on (none: empty). */
+function splitPasses(base: TerrainPass[], options: PlayerWork): { planet: TerrainPass[]; after: TerrainPass[] } {
   const ground: TerrainPass[] = []
   if (options.sculpt?.length) ground.push(sculptPass(options.sculpt))
   // Roads before anything is poured: a pond keeps clear of them and a river fords them.
@@ -1622,10 +1655,10 @@ export function playerPasses(base: TerrainPass[], options: Pick<GenerateOptions,
   const plants: TerrainPass[] = options.scatterKeepOut?.some(k => !k.vehicle) ? [keepOffPass(options.scatterKeepOut)] : []
   // Painted plants after every generated one stands.
   if (options.scatter?.length) plants.push(scatterPass(options.scatter, options.scatterKeepOut ?? []))
-  if (!ground.length && !plants.length) return base
+  if (!ground.length && !plants.length) return { planet: base, after: [] }
   const forest = base.indexOf(forestPass)
   const at = forest >= 0 ? forest : base.length
-  return [...base.slice(0, at), ...ground, ...base.slice(at), ...plants]
+  return { planet: base.slice(0, at), after: [...ground, ...base.slice(at), ...plants] }
 }
 
 /** Order-sensitive checksum of the heights, handy for comparing worlds across machines. */
