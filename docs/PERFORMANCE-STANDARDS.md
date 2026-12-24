@@ -441,16 +441,25 @@ ways (script count of what is handed to each shadow map, 24 December 2026), mean
 | Alpine | desktop Ultra | 201,734 (363,616) | 146,522 (358,148) |
 | Alpine | phone Medium and High | 129,075 (256,484) | 58,022 (174,905) |
 | Alpine | phone Cinematic and Ultra | 166,636 (330,003) | 91,408 (273,174) |
-| Tropic | desktop Medium | 69,777 (124,542) | 53,837 (144,868) |
-| Tropic | desktop High | 84,953 (172,882) | 72,583 (186,700) |
-| Tropic | desktop Cinematic | 95,498 (183,336) | 82,537 (198,660) |
-| Tropic | desktop Ultra | 95,498 (183,336) | 106,529 (248,690) |
+| Tropic | desktop Medium | 69,777 (124,542) | 51,202 (136,670) |
+| Tropic | desktop High | 84,953 (172,882) | 67,128 (162,106) |
+| Tropic | desktop Cinematic | 95,498 (183,336) | 75,983 (171,820) |
+| Tropic | desktop Ultra | 95,498 (183,336) | 96,567 (185,240) |
 | Glacial | desktop High | 114,686 (290,370) | 50,802 (169,806) |
 | Glacial | phone, every level | 29,992 (47,354) | 14,301 (71,610) |
 | Desert | desktop High | 52,731 (138,844) | 37,014 (94,672) |
 | Desert | phone Medium and High | 17,651 (46,780) | 4,880 (10,232) |
 
-The other worlds have no plants that cast. Frame cost has not been measured on any device.
+The counts use a 62 degree picture 16 wide by 9 tall, so a phone's are for a phone held sideways, and a sun 0.861 high in
+Alpine, 0.488 in Tropic and 0.4 elsewhere (the sine of its height). A lower sun reaches more trees: with it at 0.116
+Tropic's Ultra counts 106,529 (248,690). The other worlds have no plants that cast. Phones on WebGPU draw no sun shadows
+(`gateSunShadows`, `src/core/flashSwitches.ts`), so the phone rows apply to WebGL 2.
+
+Measured on a Pixel 11 Pro (WebGL 2, Medium, one glacial view, 24 December 2026): 60.1 frames a second before and after,
+and 31,784 fewer triangles a frame, the same as the count for that view. The same phone and view on WebGPU with the
+shadows forced on (`?shadows=1`): GPU time a frame 11.14 ms before and 10.98 after at Medium, 12.73 and 12.78 at High,
+inside the spread of one build. The phone stood upright; sideways, and other worlds, are not measured. Nor is desktop
+frame cost.
 
 **Mars pebbles (issue 486 Phase 2, 9 December 2026; `terrain.marsPebbles`, graduated to default 9 December 2026; `src/world/terrain/MarsPebbles.ts`).** Two draws on Mars only: a near shape of 80
 triangles for cells within 16 m and a far shape of 20 out to the reach; one geometry each blends
