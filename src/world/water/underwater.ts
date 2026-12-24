@@ -1043,7 +1043,7 @@ export class Underwater {
     const inCockpit = isInsideActiveCockpit(p.x, p.y, p.z)
     setLensCockpitDry(inCockpit)
     const kind = knownKind !== undefined ? knownKind : (this.terrain.liquidKindAt?.(p.x, p.z) ?? null)
-    const surface = knownSurface !== undefined ? (waterUnderwater.value && kind ? knownSurface : -Infinity) : (waterUnderwater.value && kind ? this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity : -Infinity)
+    const surface = knownSurface !== undefined ? (waterUnderwater.value && kind ? knownSurface : -Infinity) : (waterUnderwater.value && kind ? this.terrain.liquidHeightAt?.(p.x, p.z, p.y) ?? -Infinity : -Infinity)
     // Inside a dry cockpit cutout (#424), suppress premature underwater lens tint while the roof
     // still breaks the surface; once the roof submerges, ramp smoothly from the roof depth.
     const depth = inCockpit ? surface - activeCockpitTopY() : surface - p.y

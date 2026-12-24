@@ -534,7 +534,7 @@ export class Hovercraft extends Vehicle {
 
   private verticalGap(x:number,y:number,z:number,normal?:THREE.Vector3):number {
     const terrain=this.terrain.heightAt(x,z)
-    const liquid = this.terrain.liquidKindAt && !this.terrain.liquidKindAt(x, z) ? undefined : this.terrain.liquidHeightAt?.(x, z)
+    const liquid = this.terrain.liquidKindAt && !this.terrain.liquidKindAt(x, z) ? undefined : this.terrain.liquidHeightAt?.(x, z, y)
     const surface=Math.max(terrain,liquid!==undefined && Number.isFinite(liquid)?liquid:-Infinity)
     const gap=Math.max(0,y-surface)
     const belowTerrain=y+PAD_RAY_BIAS<terrain
@@ -609,7 +609,7 @@ export class Hovercraft extends Vehicle {
       this.hitStructure=true
     }
     const k0 = t.liquidKindAt ? t.liquidKindAt(p.x, p.z) : null
-    const l0 = t.liquidKindAt && !k0 ? undefined : t.liquidHeightAt?.(p.x, p.z)
+    const l0 = t.liquidKindAt && !k0 ? undefined : t.liquidHeightAt?.(p.x, p.z, p.y)
     if(l0!==undefined&&Number.isFinite(l0)){
       const over0=p.y<=l0?0:(p.y-l0)*invNegDy
       // Skip the second angled liquid wave sample whenever the pad is well above liquid relative to
@@ -619,7 +619,7 @@ export class Hovercraft extends Vehicle {
         if(over0>1e-4&&horizSq>1e-10){
           const lx=p.x+d.x*over0,lz=p.z+d.z*over0
           const k1 = t.liquidKindAt ? t.liquidKindAt(lx, lz) : null
-          const l1 = t.liquidKindAt && !k1 ? undefined : t.liquidHeightAt?.(lx, lz)
+          const l1 = t.liquidKindAt && !k1 ? undefined : t.liquidHeightAt?.(lx, lz, p.y)
           if(l1!==undefined&&Number.isFinite(l1)){liquid=l1;lvx=lx;lvz=lz;lk=k1}
         }
         const over=p.y<=liquid?0:(p.y-liquid)*invNegDy
@@ -685,7 +685,7 @@ export class Hovercraft extends Vehicle {
     if (hoverSubMode.value) {
       const remote = this.zorb.followsRemotePose
       const wasSub = this.wingsOpen
-      const surface = wasSub || this.returningToHover ? waterSurface(this.terrain, pos.x, pos.z) : -Infinity
+      const surface = wasSub || this.returningToHover ? waterSurface(this.terrain, pos.x, pos.z, pos.y) : -Infinity
       // Blend reserve displacement out as the cushion takes over. Keep the crash timer
       // suspended until the return clears the surface, including while held under a roof.
       if (this.returningToHover && pos.y >= surface + .25) this.returningToHover = false
@@ -713,7 +713,7 @@ export class Hovercraft extends Vehicle {
       }
       if (this.wingsOpen) {
         this.creep = false
-        const water = wasSub ? surface : waterSurface(this.terrain, pos.x, pos.z)
+        const water = wasSub ? surface : waterSurface(this.terrain, pos.x, pos.z, pos.y)
         if (!wasSub) {
           this.subPhysics.reset()
           this.deepTime = 0
@@ -1192,7 +1192,7 @@ export class Hovercraft extends Vehicle {
     // Physical water-keel roll-righting torque when capsized or steeply rolled in water (#676):
     // strictly hydrodynamic torque (zero teleports, never fires on dry land or in lava).
     if (!this.wingsOpen && this.liquidState.lavaDepth === 0 && up.y < 0.6) {
-      const waterY = waterSurface(this.terrain, pos.x, pos.z)
+      const waterY = waterSurface(this.terrain, pos.x, pos.z, pos.y)
       if (Number.isFinite(waterY)) {
         const subDepth = waterY - pos.y
         const waterImmerse = THREE.MathUtils.clamp((subDepth + 0.35) / 0.85, 0, 1)

@@ -71,7 +71,7 @@ export function hasWaterContact(body:RAPIER.RigidBody,terrain:Terrain,pos?:{x:nu
   const sx=i&1?1:-1,sz=i&2?1:-1
   const px=p.x+rxX*sx+rzX*sz,py=p.y+rxY*sx+rzY*sz,pz=p.z+rxZ*sx+rzZ*sz
   if(liquidKindAt.call(terrain,px,pz)==='water' &&
-     liquidHeightAt.call(terrain,px,pz)>py-.5)return true
+     liquidHeightAt.call(terrain,px,pz,py)>py-.5)return true
  }
  return false
 }
@@ -119,7 +119,7 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
   if(radius){px=p.x;py=p.y;pz=p.z}
   else{const sx=i&1?1:-1,sz=i&2?1:-1;px=p.x+rxX*sx+rzX*sz;py=p.y+rxY*sx+rzY*sz;pz=p.z+rxZ*sx+rzZ*sz}
   if(liquidKindAt.call(terrain,px,pz)!=='water')continue
-  const surface=liquidHeightAt.call(terrain,px,pz)
+  const surface=liquidHeightAt.call(terrain,px,pz,py)
   if(!Number.isFinite(surface))continue
   const depth=surface-py
   const rawFrac=radius?(depth+radius)*INV_ZORB_SPAN:depth+.5
@@ -141,8 +141,8 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
   const surfaceSpeed=Number.isFinite(rawSurfaceSpeed)?rawSurfaceSpeed:0
   // Sample the actual surface, including shoaling and geometric waves only (skip when buoyancy is 0).
   if (buoyCoeff !== 0) {
-    const hx=liquidHeightAt.call(terrain,px+.25,pz)
-    const hz=liquidHeightAt.call(terrain,px,pz+.25)
+    const hx=liquidHeightAt.call(terrain,px+.25,pz,py)
+    const hz=liquidHeightAt.call(terrain,px,pz+.25,py)
     slope.x=Number.isFinite(hx)?(hx-surface)*4:0
     slope.z=Number.isFinite(hz)?(hz-surface)*4:0
   } else {

@@ -813,7 +813,7 @@ export abstract class Vehicle implements System {
       const z = t.z + (i === 3 ? r : i === 4 ? -r : 0)
       // A terrain that cannot name its liquid has one wherever its surface is above the ground.
       if (this.terrain.liquidKindAt && !this.terrain.liquidKindAt(x, z)) continue
-      const surface = this.terrain.liquidHeightAt?.(x, z) ?? -Infinity
+      const surface = this.terrain.liquidHeightAt?.(x, z, t.y) ?? -Infinity
       if (!Number.isFinite(surface) || surface <= this.terrain.heightAt(x, z)) continue
       if (t.y <= surface + Vehicle.LIQUID_UPRIGHT_MARGIN) return true
     }
@@ -1325,7 +1325,7 @@ export abstract class Vehicle implements System {
     let surface = this.groundUnder(p.x, p.y, p.z)
     // The hovercraft's cushion and a zorb ball ride on liquid; everything else sinks to the bed.
     if ((this.kind === 'hovercraft' || this.zorb.active) && (!this.terrain.liquidKindAt || this.terrain.liquidKindAt(p.x, p.z))) {
-      surface = Math.max(surface, this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity)
+      surface = Math.max(surface, this.terrain.liquidHeightAt?.(p.x, p.z, p.y) ?? -Infinity)
     }
     return Math.max(0, this.contactHeight() - surface)
   }

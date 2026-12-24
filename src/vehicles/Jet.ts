@@ -603,7 +603,7 @@ export class Jet extends Vehicle {
     const kinematic=this.stepPreReady ? this.stepKinematic : this.body.isKinematic()
     const posNow=this.stepPreReady ? this.stepPos : this.body.translation()
     const surface=waterSinking.value && this.terrain.liquidKindAt?.(posNow.x,posNow.z)==='water'
-      ? this.terrain.liquidHeightAt?.(posNow.x,posNow.z)??-Infinity : -Infinity
+      ? this.terrain.liquidHeightAt?.(posNow.x,posNow.z,posNow.y)??-Infinity : -Infinity
     const submerged=surface>posNow.y+JET_WATERLINE
     // The float rule (issue 632): under water or lava, deeper than jet.liquid.depth, nothing the
     // engines do moves the Jet. It floats up and the player turns it; at the surface they work.
@@ -611,7 +611,7 @@ export class Jet extends Vehicle {
     let liquidTop=-Infinity
     if(floatRule){
       const kind=this.terrain.liquidKindAt?.(posNow.x,posNow.z)
-      if(kind==='lava'||(kind==='water'&&waterSinking.value))liquidTop=this.terrain.liquidHeightAt?.(posNow.x,posNow.z)??-Infinity
+      if(kind==='lava'||(kind==='water'&&waterSinking.value))liquidTop=this.terrain.liquidHeightAt?.(posNow.x,posNow.z,posNow.y)??-Infinity
     }
     const wasImmersed=this.immersed
     this.immersed=floatRule&&!this.zorbed&&liquidTop>posNow.y+jetLiquidDepth.value
@@ -750,7 +750,7 @@ export class Jet extends Vehicle {
       angularDrag = this.input.brakes ? 10 : hoverAngularDrag
       let yaw = clamp(input.x + input.w, -1, 1) * mass * jetHoverYaw.value
       if (this.input.brakes && yaw !== 0 && jetHoverBrakeTurn.value > 0) {
-        const surface = this.terrain.liquidHeightAt?.(posNow.x, posNow.z) ?? -Infinity
+        const surface = this.terrain.liquidHeightAt?.(posNow.x, posNow.z, posNow.y) ?? -Infinity
         // Offset brake damping on the yaw command alone. An immersed hull keeps its liquid handling.
         if (posNow.y >= surface + 0.25) yaw *= angularDrag / hoverAngularDrag * jetHoverBrakeTurn.value
       }
@@ -1042,7 +1042,7 @@ export class Jet extends Vehicle {
     let underLiquid = false
     if (posNow) {
       const kind = this.terrain.liquidKindAt?.(posNow.x, posNow.z)
-      const surface = kind || !this.terrain.liquidKindAt ? this.terrain.liquidHeightAt?.(posNow.x, posNow.z) ?? -Infinity : -Infinity
+      const surface = kind || !this.terrain.liquidKindAt ? this.terrain.liquidHeightAt?.(posNow.x, posNow.z, posNow.y) ?? -Infinity : -Infinity
       underLiquid = !!kind && posNow.y < surface
       wash.submerged = underLiquid && kind === 'water'
       if (hoverOpen && !still && wash.submerged) {

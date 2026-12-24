@@ -2,6 +2,7 @@
  * The procedural world as a `Terrain`: generation, the Rapier heightfield, the chunked
  * mesh, and in-place regeneration when the seed or a terrain parameter changes.
  */
+import { DRY_POCKETS, pocketSurface } from '../water/dryPocket'
 import { zoneTop } from './elevationZones'
 import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneWindScour } from './elevationZonesShader'
 import { cachedCavity, sampleCavity } from './cavity'
@@ -1562,8 +1563,15 @@ export class ProceduralTerrain implements Terrain {
    * Caldera lake, pools and rivers where present, else the global lava plane. A water sea
    * carries the shared waves when they are on (`water.waves`), shrunk in the shallows exactly
    * as the sea material draws them, and damped inside coastal tide-grottos (#705).
+   *
+   * `y`, when given, is the height of the point asking: inside a seabed dome's air pocket the
+   * surface it sees is the moonpool's (dryPocket.ts). Without y, or with no pockets, nothing changes.
    */
-  liquidHeightAt(x: number, z: number): number {
+  liquidHeightAt(x: number, z: number, y?: number): number {
+    if (y !== undefined && DRY_POCKETS.count !== 0) {
+      const inside = pocketSurface(x, y, z)
+      if (inside === inside) return inside
+    }
     const body = this.liquidBodyAt(x, z)
     if (!body) return this.restSurface
     if (body.frozen) return -Infinity
@@ -1803,7 +1811,11 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** The liquid surface at rest: liquidHeightAt without the sea's waves. */
-  liquidLevelAt(x: number, z: number): number {
+  liquidLevelAt(x: number, z: number, y?: number): number {
+    if (y !== undefined && DRY_POCKETS.count !== 0) {
+      const inside = pocketSurface(x, y, z)
+      if (inside === inside) return inside
+    }
     return this.restLevelAt(x, z)
   }
 

@@ -152,14 +152,16 @@ export interface Terrain {
   spawnPoint(index: number): SpawnPoint
   /**
    * Height of the lava (or sea) surface at a world position, or -Infinity where there is
-   * none. Vehicles use it for buoyancy.
+   * none. Vehicles use it for buoyancy. `y`, when given, is the height of the point asking:
+   * inside a seabed dome's air pocket (water/dryPocket.ts) it reads the moonpool's surface
+   * below it, so the point is dry. Callers that decide whether something is in the liquid pass it.
    */
-  liquidHeightAt?(x: number, z: number): number
+  liquidHeightAt?(x: number, z: number, y?: number): number
   /**
    * The same surface without the moving waves: where the water stands at rest. For route
    * planning, which caches it per cell, and cheaper than liquidHeightAt.
    */
-  liquidLevelAt?(x: number, z: number): number
+  liquidLevelAt?(x: number, z: number, y?: number): number
   /** Vertical speed of the liquid surface (its waves) at (x, z), m/s; 0 where it is still. */
   liquidVerticalSpeedAt?(x: number, z: number): number
   /** Unit upward normal of the active liquid wave surface at (x, z), written into `out`. */

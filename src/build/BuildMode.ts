@@ -34,9 +34,12 @@ import { PATH_BRUSHES, PathEditor, courseKey, coursePreview, pathHint, worldPour
 import type { PlayerPaths } from '../world/terrain/playerPaths'
 import { CourseRun, courseTime, gatesOf, type Gate } from './course'
 import './build-mode.css'
+import { params } from '../../shared/params'
+import { setDryPockets } from '../world/water/dryPocket'
+import { waterWaveHeight } from '../world/water/params'
 import {
   EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, clampScale, parseSave, pieceCenter, pieceKind, pieceRadius, pieceTops,
-  previewPlan, serializeSave, spanAllowed,
+  previewPlan, serializeSave, spanAllowed, SEABED, seabedDepthNeeded, seabedDome, seabedPockets,
   type BuildPiece, type BuildSave, type BuildWorld, type FinishId, type PieceGroup, type PieceKind,
 } from './playerBase'
 
@@ -46,6 +49,11 @@ export interface BuildHost {
   /** Ground height, and the liquid surface above it (-Infinity where there is none). */
   heightAt(x: number, z: number): number
   liquidHeightAt(x: number, z: number): number
+  /** The liquid at a point, and where it stands without its waves. Absent: no seabed dome is offered. */
+  liquidKindAt?(x: number, z: number): 'water' | 'lava' | null
+  liquidLevelAt?(x: number, z: number): number
+  /** The world's tile size, for air pockets near its seam. */
+  worldSize?(): number
   /** The world's architectural look. */
   look(): number
   /** Names the world, so each world keeps its own save. */
@@ -186,6 +194,14 @@ export class BuildMode {
     window.addEventListener('wheel', e => this.onWheel(e), { capture: true, passive: false, signal })
     const off = host.onWorldRebuilt(() => { this.shownShape = ''; this.loadWorld(true) })
     signal.addEventListener('abort', off, { once: true })
+    // Turning the seabed dome on or off shows or withdraws domes already built, and their air.
+    const offSeabed = params.onChange(id => {
+      if (id !== seabedDome.def.id) return
+      if (!seabedDome.value && this.kind.seabed) this.kind = PIECE_KINDS[0]
+      this.apply(false)
+      if (this.active) this.renderShelf()
+    })
+    signal.addEventListener('abort', offSeabed, { once: true })
     this.loadWorld(true)
     this.tick()
   }
@@ -197,6 +213,7 @@ export class BuildMode {
   dispose(): void {
     this.close()
     this.abort.abort()
+    setDryPockets([])
     cancelAnimationFrame(this.frame)
     this.chip.remove()
     this.dock.remove()
@@ -231,6 +248,8 @@ export class BuildMode {
 
   private apply(store = true, arrive?: BaseArrivalCue): void {
     this.host.setPlayerBases(this.solo ? this.cache.placements(this.save, this.world()) : [], arrive)
+    // Air in every seabed dome that is drawn, in the same step as its glass (dryPocket.ts).
+    setDryPockets(this.solo && seabedDome.value ? seabedPockets(this.save) : [], this.host.worldSize?.() ?? 0)
     this.gates = this.solo ? gatesOf(this.save.pieces) : []
     this.course.reset()
     this.course.best = this.bestTime()
@@ -428,6 +447,25 @@ export class BuildMode {
     return whole ? heights[Math.floor(heights.length * 0.7)] : heights[heights.length - 1]
   }
 
+  /**
+   * Where a seabed dome stands at (x, z): on the highest sea floor under its footprint, so no leg
+   * or ramp toe is buried, or null when the water there is not deep enough to cover its glass.
+   */
+  private seabedSeat(x: number, z: number): number | null {
+    const kindAt = this.host.liquidKindAt, levelAt = this.host.liquidLevelAt
+    if (!kindAt || !levelAt || kindAt(x, z) !== 'water') return null
+    let floor = this.host.heightAt(x, z)
+    for (const f of [0.5, 1]) {
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2
+        floor = Math.max(floor, this.host.heightAt(x + Math.cos(a) * SEABED.deckR * f, z + Math.sin(a) * SEABED.deckR * f))
+      }
+    }
+    const level = levelAt(x, z)
+    if (!Number.isFinite(level) || level - floor < seabedDepthNeeded(waterWaveHeight.value)) return null
+    return floor
+  }
+
   private snap(v: number): number { return this.grid ? Math.round(v / 2) * 2 : v }
 
   private spanEnd(hit: Hit): SpanEnd {
@@ -478,6 +516,11 @@ export class BuildMode {
     if (kind.form === 'base') {
       const x = this.snap(hit.x), z = this.snap(hit.z)
       return { ...base, x, z, y: this.seat(x, z, kind.radius, true) + this.lift, g: 1, seed: this.seed }
+    }
+    if (kind.seabed) {
+      const x = this.snap(hit.x), z = this.snap(hit.z)
+      const y = this.seabedSeat(x, z)
+      return y === null ? null : { ...base, x, z, y, g: 1 }
     }
     if (hit.top) {
       // Near the middle of a deck a piece centres itself on it.
@@ -935,7 +978,7 @@ export class BuildMode {
       }))
       return
     }
-    this.shelf.replaceChildren(...PIECE_KINDS.filter(k => k.group === this.group).map(kind => {
+    this.shelf.replaceChildren(...PIECE_KINDS.filter(k => k.group === this.group && (!k.seabed || (seabedDome.value && this.host.liquidLevelAt))).map(kind => {
       const card = el('button', 'mb-card')
       card.type = 'button'
       card.classList.toggle('is-on', kind === this.kind && this.tool === 'place')
@@ -1013,6 +1056,7 @@ export class BuildMode {
       text = this.candidate
         ? touch ? 'Press Place to build it here.' : 'Click to build. Wheel turns it. Right drag looks around.'
         : this.parkedUnder ? 'Your vehicle is in the way. Build beside it, or drive it clear first.'
+          : this.kind.seabed ? `${touch ? 'Tap' : 'Point at'} open sea at least ${Math.ceil(seabedDepthNeeded(waterWaveHeight.value))} m deep.`
           : touch ? 'Tap the ground, a deck or a roof.' : 'Point at the ground, a deck or a roof.'
     }
     const state = `${text}|${action}|${can}`
