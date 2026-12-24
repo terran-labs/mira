@@ -204,6 +204,7 @@ export const bedStateFn = Fn(([coord, pos, seed, seam, grain]: [any, any, any, a
   const massive = select(id.sub(pack.mul(B.thin + 1)).lessThan(0.5), float(1), float(0)).toVar()
   const open = smoothstep(B.openLo, B.openHi, sin(pos.x.mul(B.openKx).add(line.mul(2.4)))
     .add(sin(pos.z.mul(B.openKz).add(line.mul(4.1)))).add(grain.mul(B.openGrain))).mul(seam)
-  return vec4(pack, massive, mix(float(1).sub(m).mul(B.pack / B.thin), m.mul(B.pack), massive), open)
+  const thin: any = float(1).sub(m).mul(B.pack / B.thin).toVar()
+  return vec4(pack, massive, thin.add(m.mul(B.pack).sub(thin).mul(massive)), open)
 }, { coord: 'float', pos: 'vec3', seed: 'float', seam: 'float', grain: 'float', return: 'vec4' })
 /* eslint-enable @typescript-eslint/no-explicit-any */
