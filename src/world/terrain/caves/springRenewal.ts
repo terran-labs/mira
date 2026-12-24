@@ -18,7 +18,7 @@ import { smoothstep } from '../noise'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../roadConstants'
 import type { Road } from '../roads'
 import { captureGround } from './cavernLayout'
-import { CAVERN_REACH } from './cavernShape'
+import { CAVERN_REACH, planDistance, toLocal } from './cavernShape'
 
 /** The passes that cut a river's bed, its falls and its spring. */
 const CUTS = ['lava', 'archipelagoCascades', 'springCaves']
@@ -67,16 +67,24 @@ function standing(data: TerrainData): (x: number, z: number) => number {
   const { cell, resolution: n, size, roadDist } = data
   const things: { x: number; z: number; r: number }[] = []
   const add = (at: { x: number; z: number }, r: number) => things.push({ x: at.x, z: at.z, r })
-  for (const c of data.caverns ?? []) add({ x: c.centreX, z: c.centreZ }, c.clearRadius + CAVERN_REACH + 4 * cell)
   if (data.monument) add(data.monument, data.monument.radius + 4)
   for (const a of data.arches ?? []) add(a, a.halfSpan + 2 * a.pierRadius)
   for (const a of data.architectures ?? []) add(a, a.radius * a.scale)
   for (const b of data.spaceBases ?? []) add(b, Math.max(b.gradeRadius ?? 0, b.footprintRadius, b.plinthRadius) + 6)
-  for (const p of data.lava.pools) add(p, p.radius + 26)
+  for (const p of data.lava.pools) add(p, p.radius + 6)
+  const caves = data.caverns ?? [], at = { s: 0, t: 0 }
   return (x, z) => {
     // Roads laid since the rivers were; the rest are kept clear of as in a new world.
     let least = roadDist[Math.round((z + size / 2) / cell) * n + Math.round((x + size / 2) / cell)] - ROAD_EDGE
     for (const t of things) least = Math.min(least, Math.sqrt((x - t.x) ** 2 + (z - t.z) ** 2) - t.r)
+    // From a cave's own outline: a circle round a long tunnel would turn away hills it never touches.
+    // To a sixteenth of a metre, which every machine agrees on.
+    for (const c of caves) {
+      const round = Math.sqrt((x - c.centreX) ** 2 + (z - c.centreZ) ** 2) - c.clearRadius - CAVERN_REACH - cell
+      if (round >= least) continue
+      toLocal(c, x, z, at)
+      least = Math.min(least, Math.max(round, Math.floor(planDistance(c, at.s, at.t) * 16) / 16 - CAVERN_REACH - cell))
+    }
     return least
   }
 }

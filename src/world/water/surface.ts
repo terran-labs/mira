@@ -813,13 +813,14 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     ? vec4(vertChurn, attribute<'float'>('edge', 'float'), uv().x, uv().y)
     : vec4(0, 0, 0, 0)).toVarying('vWaterRiverB')
   const vWaterSurfY = (hasRiverAttrs ? select(uIsSea, level, positionGeometry.y) : positionGeometry.y.add(level.mul(0))).toVarying('vWaterSurfY')
-  const flowSpeed = vWaterRiverA.x
   const steep = vWaterRiverA.y
   const settle = vWaterRiverA.z
   const thinAttr = vWaterRiverA.w
   const churn = vWaterRiverB.x
-  // A cave's pool carries how much of it is there to see in the same place (buildPoolSheet).
+  // A cave's pool carries how much of it is there to see in the same place, and its depth in place of
+  // a speed: the bed map holds the hill over it (buildPoolSheet).
   const isPoolShare = vWaterRiverB.y.lessThan(-0.5)
+  const flowSpeed = select(isPoolShare, float(0), vWaterRiverA.x)
   const edge = select(isPoolShare, float(1e4), vWaterRiverB.y)
   const poolShare = select(isPoolShare, vWaterRiverB.y.negate().sub(1), float(1))
   const riverUv = vWaterRiverB.zw
@@ -900,10 +901,10 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     })
     return vec2(outH, outS)
   })().toVar()
-  const bedHeight = bed.x
+  const bedHeight = select(isPoolShare, surfaceY.sub(vWaterRiverA.x), bed.x)
   const depth = surfaceY.sub(bedHeight).toVar()
   /** Rise of the bed per metre across the ground here (texels per metre times rise per texel). */
-  const bedSlope = bed.y
+  const bedSlope = select(isPoolShare, float(0), bed.y)
   /** Metres from here to the water's edge, the bank taken as a plane at this slope. */
   const toShore = max(depth, 0).div(bedSlope.max(0.01)).toVar()
   const shoalHere = shoalNode(depth).toVar()
@@ -2728,7 +2729,8 @@ export function buildStillSurface(ground: { heightAt(x: number, z: number): numb
  * every metre cell of the box from (x0, z0) with a wet corner, so its edge lies just inside the rock.
  * `bedAt` is the height of the floor at a metre point, or undefined where there is no water, and
  * `shareAt` how much of the water is there to see, 0 to 1. The share rides the `edge` attribute, which
- * is a distance and never negative on any other water, as -1 for none to -2 for all of it.
+ * is a distance and never negative on any other water, as -1 for none to -2 for all of it. The depth
+ * rides `flowSpeed`, since still water has none and the shared bed map knows only the hill overhead.
  */
 export function buildPoolSheet(x0: number, z0: number, nx: number, nz: number, y: number, bedAt: (x: number, z: number) => number | undefined, shareAt: (x: number, z: number) => number = () => 1): THREE.BufferGeometry | null {
   const beds = new Float32Array(nx * nz).fill(NaN), at = new Int32Array(nx * nz).fill(-1)
@@ -2754,7 +2756,7 @@ export function buildPoolSheet(x0: number, z0: number, nx: number, nz: number, y
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
   geometry.setAttribute('groundHeight', new THREE.Float32BufferAttribute(bed, 1))
   geometry.setAttribute('confluence', still(1, 2))
-  geometry.setAttribute('flowSpeed', still(0))
+  geometry.setAttribute('flowSpeed', new THREE.Float32BufferAttribute(bed.map(floor => Math.max(0, y - floor)), 1))
   geometry.setAttribute('slope', still(0))
   geometry.setAttribute('churn', still(0))
   geometry.setAttribute('edge', new THREE.Float32BufferAttribute(edge, 1))

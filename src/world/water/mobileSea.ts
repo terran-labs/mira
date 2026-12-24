@@ -155,16 +155,17 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     ? vec4(vertChurn, attribute<'float'>('edge', 'float'), uv().x, uv().y)
     : vec4(0, 0, 0, 0)).toVarying('vWaterRiverB')
   const vWaterSurfY = (hasRiverAttrs ? select(uIsSea, level, positionGeometry.y) : positionGeometry.y.add(level.mul(0))).toVarying('vWaterSurfY')
-  const flowSpeed = vWaterRiverA.x
   const steep = vWaterRiverA.y
   const settle = vWaterRiverA.z
   // Mobile water always alpha-blends (no mid-pass refraction copy), so river confluence ends thin out cleanly.
   const thinAttr = vWaterRiverA.w
   const churn = vWaterRiverB.x
-  // A cave's pool carries how much of it is there to see in the same place (surface.ts buildPoolSheet).
-  const isPoolShare = vWaterRiverB.y.lessThan(-0.5)
-  const edge = select(isPoolShare, float(1e4), vWaterRiverB.y)
-  const poolShare = select(isPoolShare, vWaterRiverB.y.negate().sub(1), float(1))
+  const flowSpeed = vWaterRiverA.x
+  const edge = vWaterRiverB.y
+  // A cave's pool carries how much of it is there to see in place of an edge, and its depth in place of
+  // a speed: the bed map holds the hill over it (surface.ts buildPoolSheet). Only rivers read either as such.
+  // 0 on such a pool, 1 on all other water.
+  const underSky = step(-0.5, edge)
   const riverUv = vWaterRiverB.zw
   const inlandIce = uniform(new THREE.Vector2(0, 0)).setGroup(renderGroup)
 
@@ -431,7 +432,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       hermite(typeof length === 'number' ? float(length) : length, fpGone, invFpSpan)
 
     // Single bilinear bed fetch (no 4-tap triangle split, no 8-tap curvature raymarch).
-    const depth = vWaterSurfY.sub(bedAt(p.xz)).toConst()
+    const depth = mix(flowSpeed, vWaterSurfY.sub(bedAt(p.xz)), underSky).toConst()
     const shoalHere = shoalNode(depth).toConst()
     const grazingHere = bentGrazing(p, cameraPosition).toConst()
 
@@ -646,12 +647,12 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
 
       const path = sightPath(depth, grazingHere).toConst()
       // How much of a stream is there: its body and foam, then its shine.
-      const riverFade = vec2(poolShare).toVar()
+      const riverFade = vec2(max(edge.negate().sub(1), underSky)).toVar()
       If(uIsRiver, () => {
         const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverRipple, settle, null, calm ? 0.4 : 1.4).toConst()
         foam.assign(max(foam, flow.x))
         // The shine reaches the edge of the water. Only the body and foam thin out before it.
-        riverFade.assign(vec2(flow.y, mix(flow.z.mul(smoothstep(0.01, calm ? 0.14 : 0.45, depth)), flow.y, current)).mul(thinAttr).mul(poolShare))
+        riverFade.assign(vec2(flow.y, mix(flow.z.mul(smoothstep(0.01, calm ? 0.14 : 0.45, depth)), flow.y, current)).mul(thinAttr))
       })
 
       // On Sierra V4, the combined amount is a coverage fraction for the optical terms.

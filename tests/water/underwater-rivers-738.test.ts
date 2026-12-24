@@ -33,9 +33,10 @@ afterEach(() => {
 describe('river and waterfall sheets against the sea from below (#738)', () => {
   it('draw before the water while the camera is under it, and exactly as before above it', () => {
     let rivers = 0, falls = 0
-    for (const planet of ['archipelago', 'alpine'] as const) {
-      applyPlanet(planet, 1)
-      const sampler = new HeightSampler(generateTerrain(1, currentTerrainSettings()))
+    // Alpine 3 has rivers that fall free of the rock; most worlds' falls run down it.
+    for (const [planet, seed] of [['archipelago', 1], ['alpine', 3]] as const) {
+      applyPlanet(planet, seed)
+      const sampler = new HeightSampler(generateTerrain(seed, currentTerrainSettings()))
       const camera = new THREE.PerspectiveCamera()
       camera.position.set(0, 50, 0)
       const volcanics = new Volcanics(new THREE.Scene(), sampler, () => 1, () => 1, camera)

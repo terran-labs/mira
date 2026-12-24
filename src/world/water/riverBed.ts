@@ -9,8 +9,11 @@ import type { ContainedHalfWidth } from './falls'
 import { seaNoiseTime } from './seaDetail'
 
 type Point = { x: number; y: number; z: number }
-/** `halves`: how far the water drawn reaches either side of each point (falls.ts computeContainedHalfWidths). */
-type Reach = { width: number; points: readonly (Point & { blend?: number })[]; halves?: readonly ContainedHalfWidth[] }
+/**
+ * `halves`: how far the water drawn reaches either side of each point (falls.ts computeContainedHalfWidths).
+ * `grown`: how much of its width the river has reached at each point, over a headwater (lava.ts riverGrown).
+ */
+type Reach = { width: number; points: readonly (Point & { blend?: number })[]; halves?: readonly ContainedHalfWidth[]; grown?: readonly number[] }
 /** Soil remains bare just above and outside the water. */
 export const RIVER_MARGIN = 0.85
 export const BANK_RISE = 0.48
@@ -62,7 +65,7 @@ export class RiverBed {
     this.rows[0].set(ox, oz, 0, this.soft)
     this.nearest.fill(Infinity)
     for (let k = 1; k < this.rows.length; k++) this.rows[k].set(-12, 0, 0, 0)
-    for (const { width, points, halves } of this.reaches) {
+    for (const { width, points, halves, grown } of this.reaches) {
       const half = width / 2
       for (let i = 1; i < points.length; i++) {
         const a = points[i - 1], b = points[i]
@@ -72,10 +75,11 @@ export class RiverBed {
         const length = Math.hypot(dx, dz)
         if (length < 1e-5) continue
         // Stones lie across the river's planned width even where its water is pinched, but none stay on
-        // the dry hillside beside a fall.
+        // the dry hillside beside a fall. A trickle has a trickle's bed: at full width it began as a square tab.
         const planned = half * Math.max(0, Math.min(1, 2 - 2.5 * (a.y - b.y) / length))
-        const left0 = Math.max(planned, halves?.[i - 1].left ?? half), left1 = Math.max(planned, halves?.[i].left ?? half)
-        const right0 = Math.max(planned, halves?.[i - 1].right ?? half), right1 = Math.max(planned, halves?.[i].right ?? half)
+        const planned0 = planned * (grown?.[i - 1] ?? 1), planned1 = planned * (grown?.[i] ?? 1)
+        const left0 = Math.max(planned0, halves?.[i - 1].left ?? half), left1 = Math.max(planned1, halves?.[i].left ?? half)
+        const right0 = Math.max(planned0, halves?.[i - 1].right ?? half), right1 = Math.max(planned1, halves?.[i].right ?? half)
         const reach = Math.max(left0, left1, right0, right1) + CELL * 2
         const ax = a.x + Math.round((cx * CELL - a.x) / this.size) * this.size - ox
         const az = a.z + Math.round((cz * CELL - a.z) / this.size) * this.size - oz

@@ -24,6 +24,7 @@ import {
   type RockSample,
 } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 
 afterEach(() => {
   applyPlanet('volcanic', 1)
@@ -64,6 +65,7 @@ describe('#705 Phase 1: geological opening profiles & cavernPass coexistence', (
     params.set(terrainCaves.def.id, 1)
     const data = generateTerrain(373048, currentTerrainSettings())
     sealSeam(data)
+    applyRealHoleOpenings(data)
     const caverns = data.caverns ?? []
     expect(caverns.some(c => c.solved)).toBe(true)
     expect(caverns.some(c => !isSpringOutlet(c))).toBe(true)

@@ -6,8 +6,9 @@
  *
  * The owner (15 December 2026, #725 and #724): "The floor of the cave should be clean, hard rock."
  *
- * A mountain spring (`data.caves`) is not one of them: no roof is built over it (#819), so its
- * hollow is open ground. Its pool and stream lane only stay clear of large plants.
+ * A mountain spring's own hollow (`data.caves`) is not one of them. Where its hill holds a cave,
+ * that cave is a cavern placement like the rest (#819); where it does not, the spring rises in the
+ * open, and its pool and stream lane only stay clear of large plants.
  *
  * Deterministic and synchronous from the world's own placements (no grid built later, nothing that
  * fades in), so scatter placed at world build, physics and sound all agree from the first frame.

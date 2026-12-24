@@ -394,7 +394,7 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
   }
 }
 
-/** Every enclosed space of a world: its cavern placements. Mountain springs have no roof (#819). */
+/** Every enclosed space of a world: its cavern placements. A spring's cave is one of them (#819). */
 export function worldEnclosures(data: TerrainData): Enclosure[] {
   const out: Enclosure[] = []
   for (const c of data.caverns ?? []) out.push(cavernEnclosure(data, c))

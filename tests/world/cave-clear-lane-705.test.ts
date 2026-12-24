@@ -46,6 +46,8 @@ import { buildGrottoLayout } from '../../src/world/terrain/Grottos'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
 import { terrainCaves } from '../../shared/previewParams'
+import { solvedPlanAt } from '../../src/world/terrain/caves/springSolve'
+import { type SpringCave, isSpringCave } from './springWay'
 
 beforeAll(initPhysics)
 beforeEach(() => { params.set(caveDripstoneDensity.def.id, 1) })
@@ -319,6 +321,18 @@ function laneFaults(data: TerrainData, ground: HeightSampler, c: CavernPlacement
   return faults
 }
 
+/** A spring's cave (#819) has no lane; spring-cave-drive-819 drives it. Nothing placed may stand on its floor or before its door. */
+function springFaults(data: TerrainData, ground: HeightSampler, c: SpringCave, placed: readonly Obstacle[]): string[] {
+  const m = c.mouths![0], faults: string[] = []
+  for (const o of placed) {
+    const dx = o.x - m.x, dz = o.z - m.z, out = dx * m.outX + dz * m.outZ, side = Math.abs(dz * m.outX - dx * m.outZ)
+    const before = out > 0 && out < 12 && side < LANE_HALF + o.radius
+    const within = solvedPlanAt(c.solved, o.x, o.z) < o.radius && o.y < ground.heightAt(o.x, o.z) - 1
+    if (before || within) faults.push(`spring cave at (${m.x.toFixed(0)}, ${m.z.toFixed(0)}): ${o.what} ${within ? 'on its floor' : `${out.toFixed(0)} m before its door`}`)
+  }
+  return faults
+}
+
 /**
  * Drive forward: straight for some distance, then at full lock (either way) until heading `target`,
  * then straight until `arrived` says the body is where it should be. Tries every turning point a
@@ -448,7 +462,7 @@ describe('every cave keeps a clear lane for the widest vehicle (#705)', () => {
       for (const c of data.caverns ?? []) {
         kinds.add(kindOf(c))
         if (c.branches?.length) kinds.add('branch')
-        faults.push(...laneFaults(data, ground, c, placed, turnRooms))
+        faults.push(...isSpringCave(c) ? springFaults(data, ground, c, placed) : laneFaults(data, ground, c, placed, turnRooms))
       }
       console.log(`${planet} ${seed} turning:\n  ${turnRooms.join('\n  ')}`)
       expect(faults, faults.join('\n')).toEqual([])

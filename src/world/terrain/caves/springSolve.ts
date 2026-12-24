@@ -796,6 +796,43 @@ function joinFace(field: Float32Array, face: Float32Array): void {
   for (let i = 0; i < COUNT; i++) field[i] = smoothMin(field[i], face[i], 1.6)
 }
 
+/**
+ * Wear down what is left standing where the day comes in. A shelf with metres of air over it is the
+ * first thing frost and water take, and one left there square reads as a kerbstone. So as far as the
+ * light reaches, rock under open air stands no higher than a slope up from the floor beside it: a low
+ * mound out on its own, a ramp of broken rock against a wall. Deeper in, ledges keep their edges.
+ * `hill` tells what was hollowed from the hillside itself, which keeps its own shape.
+ */
+function wearStumps(field: Float32Array, hill: Float32Array, y0: number, base: number, insideOf: (c: number) => number): void {
+  const LOW = base + 1, TALLEST = 5, SLOPE = 0.8, LIT = 22
+  // How high the rock stands over the water in each column: 0 on open floor, Infinity in a wall.
+  const top = new Float32Array(LAYER).fill(Infinity), rises = new Float32Array(LAYER).fill(Infinity)
+  const stumps: number[] = []
+  for (let iz = 1; iz < N - 1; iz++) for (let ix = 1; ix < N - 1; ix++) {
+    const c = iz * N + ix, inside = insideOf(c)
+    if (inside < -8 || inside > LIT + 4) continue
+    let iy = LOW
+    while (iy <= LOW + TALLEST && field[iy * LAYER + c] >= 0) iy++
+    if (iy > LOW + TALLEST || !(field[(iy + 1) * LAYER + c] < 0 && field[(iy + 2) * LAYER + c] < 0)) continue
+    if (iy === LOW) { top[c] = rises[c] = 0; continue }
+    if (hill[c] < y0 + iy + 2.5) continue
+    top[c] = iy - LOW
+    stumps.push(c)
+  }
+  for (let round = 0; round < 6; round++) for (let k = stumps.length - 1; k >= 0; k--) {
+    const c = stumps[round & 1 ? stumps.length - 1 - k : k]
+    for (const [step, d] of PLAIN_STEPS) rises[c] = Math.min(rises[c], rises[c + step] + SLOPE * d / CLIMB)
+  }
+  for (const c of stumps) {
+    const rise = rises[c] + Math.max(0, insideOf(c) - LIT)
+    if (rise >= top[c]) continue
+    for (let iy = LOW; iy <= LOW + top[c]; iy++) {
+      const i = iy * LAYER + c
+      field[i] = Math.min(field[i], Math.max(-3, rise - 0.5 - (iy - LOW)))
+    }
+  }
+}
+
 /** Where silt comes to rest on the columns of `lies`: high places slump and low ones fill. */
 function slump(floors: Float32Array, lies: readonly number[]): number[] {
   const cut = floors.slice(), fill = floors.slice(), on = new Uint8Array(LAYER)
@@ -945,6 +982,7 @@ export function solveSpring(
   soften(face)
   joinFace(field, face)
   openBell(rock, field, face, before, y0, base, seed)
+  wearStumps(field, before, y0, base, insideOf)
 
   // Water cuts under any ledge it laps at. What is left is a wall or a floor, never a step at bumper height.
   for (let c = 0; c < LAYER; c++) {
@@ -1027,12 +1065,13 @@ export function solveSpring(
   const slumped = slump(floors, lies)
   for (const [k, c] of lies.entries()) floors[c] = insideOf(c) < 3 ? Math.max(slumped[k], lip - 0.05) : slumped[k]
 
-  // What came down lies where it fell, squared to the cracks that let it go, clear of the way in.
+  // What came down lies where it fell, clear of the way in: boulders lying as the cracks that let them
+  // go ran, sunk in the silt and worn round. The day has worn those near the door smallest.
   const rubble: number[][] = []
   const count = Math.min(14, Math.floor(fallen.length / 55) + Math.floor(3 * one(22)))
   for (let k = 0, tries = 0; k < count && tries < count * 6 && fallen.length; tries++) {
     const c = fallen[hash2(seed, 400 + tries, 3) % fallen.length] % LAYER
-    const size = 0.8 + 1.5 * (hash2(seed, 500 + tries, 3) / 4294967296)
+    const size = (0.8 + 1.5 * (hash2(seed, 500 + tries, 3) / 4294967296)) * (0.55 + 0.45 * smoothstep(14, 28, insideOf(c)))
     if (berth[c] < BERTH + size * 0.8 || insideOf(c) < 1 || !depth[c]) continue
     rubble.push([x0 + c % N, floors[c] + size * 0.25, z0 + Math.floor(c / N), size, size * (0.5 + 0.5 * (hash2(seed, 600 + tries, 3) / 4294967296)), size * (0.6 + 0.7 * (hash2(seed, 700 + tries, 3) / 4294967296)), 0.7 * (hash2(seed, 800 + tries, 3) / 4294967296 - 0.5)])
     k++
@@ -1042,14 +1081,15 @@ export function solveSpring(
   hold(floors, before, run, water, lip)
   layFloor(field, floors, depth, berth, y0, water)
   for (const [bx, by, bz, hx, hy, hz, tilt] of rubble) {
-    const reach = Math.ceil(Math.max(hx, hy, hz) * 1.6) + 1
+    const reach = Math.ceil(Math.max(hx, hy, hz) * 1.6) + 1, round = 0.75 * Math.min(hx, hy, hz)
     for (let iy = Math.max(0, Math.floor(by - y0) - reach); iy <= Math.min(M - 1, Math.floor(by - y0) + reach); iy++) {
       for (let iz = Math.max(0, Math.floor(bz - z0) - reach); iz <= Math.min(N - 1, Math.floor(bz - z0) + reach); iz++) {
         for (let ix = Math.max(0, Math.floor(bx - x0) - reach); ix <= Math.min(N - 1, Math.floor(bx - x0) + reach); ix++) {
           const [u, v] = rock.squared(x0 + ix - bx, z0 + iz - bz), w = y0 + iy - by + u * tilt
-          const qx = Math.abs(u) - hx, qy = Math.abs(w) - hy, qz = Math.abs(v) - hz
+          const qx = Math.abs(u) - hx + round, qy = Math.abs(w) - hy + round, qz = Math.abs(v) - hz + round
           const ox = Math.max(0, qx), oy = Math.max(0, qy), oz = Math.max(0, qz)
-          const r = 0.25 - Math.sqrt(ox * ox + oy * oy + oz * oz) - Math.min(0, Math.max(qx, qy, qz))
+          const r = round + 0.2 + 0.4 * round * perlin((u + 1.3 * w) / 2.3, (v - 0.9 * w) / 2.3, seed + 71)
+            - Math.sqrt(ox * ox + oy * oy + oz * oz) - Math.min(0, Math.max(qx, qy, qz))
           const i = (iy * N + iz) * N + ix
           if (r > field[i]) field[i] = Math.min(3, r)
         }

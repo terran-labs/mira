@@ -8,6 +8,7 @@
  *
  * Each run starts on the cave's carved apron facing in, drives at a careful 6 m/s and steers for
  * the lane's centre line, and must reach a point past the portal before its time runs out.
+ * A spring's cave (#819) has no such lane: spring-cave-drive-819 drives those.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -64,6 +65,7 @@ function mouths(): Mouth[] {
     const wd = world(planet, seed)
     const seen = new Set<string>()
     for (const c of wd.data.caverns ?? []) {
+      if (c.solved) continue
       const kind = kindOf(c)
       if (seen.has(kind)) continue
       seen.add(kind)
@@ -133,7 +135,7 @@ function driveIn(m: Mouth, kind: VehicleKind, config: number, gravity: number): 
 describe('every wheeled vehicle drives in through every kind of cave mouth (#705, #720)', () => {
   const all = mouths()
   it('the worlds hold the mouth kinds', () => {
-    for (const k of ['cavern', 'through-tunnel', 'volcano-chamber', 'lava-tube', 'spring-outlet', 'submarine cave', 'coastal grotto', 'burrow']) {
+    for (const k of ['cavern', 'through-tunnel', 'volcano-chamber', 'lava-tube', 'submarine cave', 'coastal grotto', 'burrow']) {
       expect(all.some(m => kindOf(m.cave) === k), k).toBe(true)
     }
   })
@@ -168,6 +170,7 @@ describe('every wheeled vehicle drives into every cave mouth on every swept worl
       const gravity = Number(params.get('world.gravity')?.value ?? 9.81)
       const faults: string[] = []
       for (const c of wd.data.caverns ?? []) {
+        if (c.solved) continue
         for (const exit of c.through ? [false, true] : [false]) {
           const m: Mouth = { label: `${planet} ${seed} ${kindOf(c)} (${c.x.toFixed(0)}, ${c.z.toFixed(0)})${exit ? ' exit' : ''}`, ...wd, cave: c, exit }
           for (const [kind, config, name] of VEHICLES) {

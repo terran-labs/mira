@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { sharedTerrain } from './sharedTerrain'
-import { DROP_FALL, ROAD_CLEARANCE, findDrops, lavaSurfaceAt, liquidFlowAt, riverHalfAt, riverSpeed, riverStripAt } from '../../src/world/terrain/lava'
+import { DROP_FALL, ROAD_CLEARANCE, findDrops, lavaSurfaceAt, liquidFlowAt, riverGrown, riverHalfAt, riverSpeed, riverStripAt } from '../../src/world/terrain/lava'
 import { waterRiverLines } from '../../src/world/water/falls'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { FORD_DEPTH } from '../../src/world/terrain/roads'
@@ -59,7 +59,9 @@ describe('lava and vents', () => {
           // Under a spring's roof and over its lip the bed is the cave's own rock (#819).
           const spring = d.caverns?.find(c => c.solved && solvedPlanAt(c.solved, p.x, p.z) < 0)?.solved
           const bed = spring ? solvedFloorAt(spring, p.x, p.z, p.y) ?? Infinity : s.heightAt(p.x, p.z)
-          expect(Math.min(bed, s.heightAt(p.x, p.z)), `seed ${seed}, point ${i}`).toBeLessThan(p.y)
+          // Where a spring's stream is still a trickle, narrower than the 4 m ground can be cut, the drape lays it on that ground.
+          const over = r.headwater && riverGrown(r, p.x, p.z) < 1 ? 0.25 : 0
+          expect(Math.min(bed, s.heightAt(p.x, p.z)), `seed ${seed}, point ${i}`).toBeLessThan(p.y + over)
           // Connected headwater basins (#569) and interior cave pools (#629) clear the drivable road
           // (cave pools clear ROAD_FLAT_HALF + 2 m inside the rock chamber; open sources clear the shoulder).
           const clearance = r.source && i < 2 && p.y === r.source.surface

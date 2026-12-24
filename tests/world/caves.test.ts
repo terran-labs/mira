@@ -19,7 +19,7 @@ import '../../src/core/quality'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { TERRAIN_PARAM_IDS, currentTerrainSettings } from '../../src/world/terrain/settings'
-import { defaultPasses, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { type TerrainData, defaultPasses, generateTerrain, passesForWorld, terrainChecksum } from '../../src/world/terrain/generate'
 import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
@@ -36,6 +36,9 @@ import { surfaceNets } from '../../src/world/terrain/caves/surfaceNets'
 function caveLevelMeshes(caverns: { precompileMeshes(): Iterable<THREE.Mesh> }): THREE.Mesh[] {
   return [...caverns.precompileMeshes()].filter(m => m.name !== 'cave-finds-warm' && m.name !== 'cave-crystals-warm')
 }
+
+/** The first cave with a lane and a chamber of its own. A spring's cave (#819) has neither: spring-caves-819 holds those. */
+const firstCavern = (data: TerrainData) => data.caverns!.find(c => !c.solved)!
 
 beforeAll(initPhysics)
 afterEach(() => { applyPlanet('volcanic', 1, { nameSeed: 0 }); params.set(terrainCaves.def.id, terrainCaves.def.default) })
@@ -77,7 +80,7 @@ describe('the setting', () => {
   it('off, a world is exactly the world without the cave pass', () => {
     for (const [planet, seed] of [['volcanic', 3], ['badlands', 3], ['alpine', 1]] as const) {
       const off = world(planet, seed, 0).data
-      const without = generateTerrain(seed, off.settings, { passes: defaultPasses().filter(p => p !== cavernPass) }); sealSeam(without)
+      const without = generateTerrain(seed, off.settings, { passes: passesForWorld(off).filter(p => p !== cavernPass) }); sealSeam(without)
       expect(off.caverns).toEqual([])
       expect(terrainChecksum(off)).toBe(terrainChecksum(without))
       expect(Array.from(off.trees)).toEqual(Array.from(without.trees))
@@ -109,7 +112,9 @@ describe('the portal cut', () => {
   })
 
   it('only lowers ground, only near a cavern, and never under a road', () => {
-    const on = world('volcanic', 3, 1).data, off = world('volcanic', 3, 0).data
+    // The pass itself, on the ground the rivers left: springs shape their own hills before it.
+    const { settings } = world('volcanic', 3, 1).data
+    const on = generateTerrain(3, settings, { passes: defaultPasses() }), off = generateTerrain(3, settings, { passes: defaultPasses().filter(p => p !== cavernPass) })
     const caverns = on.caverns!, local = { s: 0, t: 0 }
     const n = on.resolution, half = on.size / 2
     let changed = 0
@@ -132,7 +137,7 @@ describe('the portal cut', () => {
 
   it('leaves a level floor from the slope to the back of the chamber', () => {
     const { data, ground } = world('volcanic', 3, 1)
-    const c = data.caverns![0], w = { x: 0, z: 0 }
+    const c = firstCavern(data), w = { x: 0, z: 0 }
     for (let s = c.portal; s <= chamberCentreS(c) + c.chamberLong - 3; s += 2) {
       for (const t of [-3, 0, 3]) {
         toWorld(c, s, centreline(c, s) + t, w)
@@ -159,7 +164,7 @@ describe('the portal cut', () => {
 
   it('places headlights in shelter inside the chamber, with daylight above it and before the portal', () => {
     const { data, ground } = world('volcanic', 3, 1)
-    const c = data.caverns![0], w = { x: 0, z: 0 }
+    const c = firstCavern(data), w = { x: 0, z: 0 }
     toWorld(c, c.length, centreline(c, c.length), w)
     const lampY = ground.heightAt(w.x, w.z) + 1
     expect(nearCavern(data, w.x, w.z, 0, lampY)).toBe(true)
@@ -171,7 +176,7 @@ describe('the portal cut', () => {
 
   it('keeps the clipmap on the carved floor through the mouth and into the chamber', () => {
     const { data, ground } = world('volcanic', 3, 1)
-    const c = data.caverns![0]
+    const c = firstCavern(data)
     const field = new ClipmapField()
     const material = new THREE.MeshBasicMaterial()
     const meshes = createClipmap(data, material, field)
@@ -191,7 +196,7 @@ describe('the portal cut', () => {
   it('keeps trees and built things off the cavern', () => {
     const { data } = world('volcanic', 3, 1)
     for (let i = 0; i < data.trees.length; i += 4) expect(nearCavern(data, data.trees[i], data.trees[i + 2], 16)).toBe(false)
-    const c = data.caverns![0]
+    const c = firstCavern(data)
     for (const a of data.architectures ?? []) expect(Math.hypot(a.x - c.centreX, a.z - c.centreZ)).toBeGreaterThan(c.clearRadius)
     if (data.monument) expect(Math.hypot(data.monument.x - c.centreX, data.monument.z - c.centreZ)).toBeGreaterThan(c.clearRadius)
   })
@@ -227,7 +232,7 @@ describe('the cavern volume', () => {
   for (const [planet, seed] of [['volcanic', 3], ['badlands', 3]] as const) {
     it(`${planet} ${seed}: valid smooth rock, a clear drive, and a roof whose rim is under the ground`, () => {
       const { data, ground } = world(planet, seed, 1)
-      const c = data.caverns![0]
+      const c = firstCavern(data)
       const v = buildCavernVolume(data, c)
       const rock = meshHealth(v.rock.positions, v.rock.normals, v.rock.indices)
       const hill = meshHealth(v.ground.positions, v.ground.normals, v.ground.indices)
@@ -332,7 +337,7 @@ describe('the cavity fill', () => {
   // #644: the mouth's sky reaches the lip of the portal's rock but never the open ground.
   it('puts the mouth sky on the mouth rock only, never the open ground', () => {
     const { data } = world('volcanic', 3, 1)
-    const c = data.caverns![0]
+    const c = firstCavern(data)
     const v = buildCavernVolume(data, c)
     const P = v.rock.positions, local = { s: 0, t: 0 }
     let lip = 0
@@ -398,7 +403,7 @@ describe('the cavity fill', () => {
   it('measures the sun reaching a cavern floor: none at night, some down the mouth', async () => {
     const { cavernSunShare } = await import('../../src/world/terrain/caves/sunReach')
     const { data } = world('volcanic', 3, 1)
-    const c = data.caverns![0]
+    const c = firstCavern(data)
     expect(cavernSunShare(data, c, { x: 0, y: -1, z: 0 })).toBe(0)
     // A low sun straight down the tunnel, behind a viewer standing in the mouth, reaches the floor.
     const intoMouth = cavernSunShare(data, c, { x: -c.dirX, y: Math.tan(8 * Math.PI / 180), z: -c.dirZ })
@@ -410,7 +415,7 @@ describe('the cavity fill', () => {
   })
   it('is zero in front of the portal and on the open ground, and lights the floor inside', () => {
     const { data } = world('volcanic', 3, 1)
-    const c = data.caverns![0]
+    const c = firstCavern(data)
     const v = buildCavernVolume(data, c)
     const P = v.rock.positions, local = { s: 0, t: 0 }
     let inside = 0

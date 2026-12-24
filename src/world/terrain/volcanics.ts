@@ -14,7 +14,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../core/textureLifecycle'
-import { Fn, If, attribute, dot, float, fract, inverseSqrt, mix, positionGeometry, select, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, dot, float, fract, inverseSqrt, mix, positionGeometry, positionWorld, select, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import { createSoftDepthTexture, particleLightingNodes, softParticleDepthFactor } from '../../fx/softDepth'
 import { worldGravity } from '../../../shared/params'
@@ -407,6 +407,8 @@ interface PendingStillBody {
   useLip: boolean
   calm: boolean
   minY: number
+  /** The pool of this spring's cave, to its own outline, in place of a round body (#819). */
+  cave?: CavernPlacement
 }
 
 interface PendingWaterRiver {
@@ -432,7 +434,34 @@ function frozenRiverMaterial(): THREE.MeshStandardNodeMaterial {
   const span = interior.div(interior.add(uv().x.abs()).max(0.4))
   // A spring's pool carries how much of it is left as -1 - share (surface.ts buildPoolSheet).
   const share = edge.add(1).negate()
-  ice.opacityNode = select(edge.lessThan(-0.5), smoothstep(0, 0.8, share.mul(frost)), smoothstep(0.02, 0.48, depth).mul(smoothstep(0, 0.72, span.mul(frost))))
+  const inCave = edge.lessThan(-0.5)
+  ice.opacityNode = select(inCave, smoothstep(0, 0.8, share.mul(frost)), smoothstep(0.02, 0.48, depth).mul(smoothstep(0, 0.72, span.mul(frost))))
+  // No snow blows in under the rock, so a cave's pool freezes bare: dark over its deeps, pale where it
+  // is thin on its shore, with white cracks and strings of trapped air. Snow white there, it lit the cave.
+  const open = vec4(ice.colorNode as THREE.Node<'vec3'>, ice.roughnessNode as THREE.Node<'float'>)
+  const bare = Fn(() => {
+    const out = open.toVar()
+    If(inCave, () => {
+      const p = positionWorld.xz.toVar(), at = (scale: number, salt: number) => fastNoise3(vec3(p.x.mul(scale), float(salt), p.y.mul(scale)))
+      // Lake ice breaks in long, nearly straight lines that cross and stop. Under each a pale sheet of
+      // broken ice hangs down one side. No line is drawn finer than a pixel.
+      const pixel = positionWorld.sub(cameraPosition).length().mul(0.0016).toVar(), jag = at(1.3, 3.1).mul(0.05).toVar()
+      const crack = (dx: number, dz: number, apart: number, salt: number) => {
+        const across = p.x.mul(dx).add(p.y.mul(dz)).div(apart).add(at(0.09, salt).mul(0.8)).add(jag.div(apart))
+        const off = fract(across).sub(0.5).mul(apart).toVar(), wide = float(0.012).max(pixel)
+        const line = float(1).sub(smoothstep(0, wide, off.abs())).mul(float(0.02).div(wide).min(1))
+        const sheet = float(1).sub(smoothstep(0, 0.34, off)).mul(smoothstep(-0.02, 0.02, off)).mul(0.22)
+        return line.max(sheet).mul(smoothstep(0.02, 0.3, at(0.13, salt + 4.7)))
+      }
+      const veins = crack(0.94, 0.34, 5.3, 21.3).max(crack(-0.42, 0.91, 7.1, 27.9)).max(crack(0.17, 0.985, 3.7, 33.1).mul(0.6)).toVar()
+      const air = smoothstep(0.42, 0.7, at(7.5, 33.3)).mul(smoothstep(0.05, 0.4, at(0.31, 35.1))).mul(float(1).sub(smoothstep(0.013, 0.038, pixel))).mul(0.35)
+      const clear = mix(vec3(0.34, 0.5, 0.55), vec3(0.03, 0.105, 0.15), smoothstep(0.05, 1.3, depth))
+      out.assign(vec4(mix(clear, vec3(0.62, 0.74, 0.8), veins.max(air)), veins.max(air).mul(0.4).add(0.07)))
+    })
+    return out
+  })().toVar()
+  ice.colorNode = bare.xyz
+  ice.roughnessNode = bare.w
   return ice
 }
 
@@ -852,10 +881,11 @@ export class Volcanics implements System {
   }
 
   private buildPendingStill(p: PendingInland, body: PendingStillBody): void {
-    const geom = buildStillSurface(
+    const geom = body.cave ? springPoolSheet(body.cave) : buildStillSurface(
       p.ground, body.x, body.y, body.z, body.radius, body.spacing,
       body.useLip ? p.lip : undefined, body.calm, body.minY,
     )
+    if (!geom) return
     this.addMesh(geom, p.hot ? this.lavaStill.material : this.newStill.material, true, body.spacing, 0, p.hot)
     this.hasStillMesh = true
   }
@@ -1160,7 +1190,12 @@ export class Volcanics implements System {
         }
       }
       for (const c of data.caverns ?? []) {
-        const sheet = c.solved && aboveSea(c.solved.water) ? springPoolSheet(c) : null
+        if (!c.solved || !aboveSea(c.solved.water)) continue
+        if (defer && !calmLakes) {
+          pendingStills.push({ x: c.solved.pool.x, y: c.solved.water, z: c.solved.pool.z, radius: 0, spacing: stillSpacing, useLip: false, calm: false, minY: seaLevel, cave: c })
+          continue
+        }
+        const sheet = springPoolSheet(c)
         if (!sheet) continue
         add(sheet, calmLakes ? calmLake() : still, true)
         this.hasStillMesh = true
@@ -1235,7 +1270,7 @@ export class Volcanics implements System {
         }
         // A trickle raises no mist, however steep.
         drawn.push({ ...pieces, drops: pieces.drops.filter(d => riverGrown(r, pieces.points[d.start].x, pieces.points[d.start].z) > 0.45), width: r.width })
-        beds.push(item.halfWidths ? { points: riverLine, width: r.width, halves: item.halfWidths } : { points: pieces.points, width: r.width })
+        beds.push(item.halfWidths ? { points: riverLine, width: r.width, halves: item.halfWidths, grown: riverLine.map(p => riverGrown(r, p.x, p.z)) } : { points: pieces.points, width: r.width })
       }
       setRiverBed(this.scene, beds, data.size, waterRiverMaxSpeed.value, data.settings.look)
       const falls = fallsFromRivers(drawn).filter(fall => fall.y < iceLine)
@@ -1295,10 +1330,12 @@ export class Volcanics implements System {
       }
     }
     for (const c of data.caverns ?? []) {
-      const sheet = c.solved && aboveHotSea(c.solved.water) ? springPoolSheet(c) : null
-      if (sheet) {
-        add(sheet, still, true)
-        this.hasStillMesh = true
+      if (c.solved && aboveHotSea(c.solved.water)) {
+        if (defer) pendingLavaStills.push({ x: c.solved.pool.x, y: c.solved.water, z: c.solved.pool.z, radius: 0, spacing: stillSpacing, useLip: false, calm: false, minY: -Infinity, cave: c })
+        else {
+          const sheet = springPoolSheet(c)
+          if (sheet) { add(sheet, still, true); this.hasStillMesh = true }
+        }
       }
       const mp = c.magmaPool
       if (mp && aboveHotSea(mp.surface)) {

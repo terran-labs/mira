@@ -29,9 +29,12 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
-import { createTerrainCollider } from '../../src/world/terrain/collider'
+import { applyRealHoleOpenings, supportBelowAt } from '../../src/world/terrain/caves/realHoles'
+import { insetRoofAt } from '../../src/world/terrain/terrainInsets'
+import { createTerrainColliders } from '../../src/world/terrain/collider'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { centreline, chamberCentreS, hasChamber, tunnelEndS, toWorld, type CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
+import { isSpringCave, springWay } from '../world/springWay'
 import { isCoastalGrotto, isSubmergedCavern } from '../../src/world/terrain/caves/seaCaveLayout'
 
 beforeAll(initPhysics)
@@ -81,18 +84,21 @@ function nearCorners(camera: THREE.PerspectiveCamera): THREE.Vector3[] {
 
 interface Spot { kind: string; at: THREE.Vector3 }
 
-function buildWorld(planet: string, seed: number) {
+/** `springs`: the springs' own caves (#819), opened in the hill as the game opens them; otherwise every other cave. */
+function buildWorld(planet: string, seed: number, springs: boolean) {
   applyPlanet(planet, seed, { nameSeed: 1 })
   snapSeaLevel()
   params.set(terrainCaves.def.id, 1)
   const data = generateTerrain(seed, currentTerrainSettings())
   sealSeam(data)
+  data.caverns = (data.caverns ?? []).filter(c => !c.solved === !springs)
+  if (springs) applyRealHoleOpenings(data)
   const ground = new HeightSampler(data)
   const physics = createWorld(9.81)
   const look = createTerrainMaterial(), rock = createCaveRock(look)
   const scene = new THREE.Scene()
   const caverns = new Caverns(scene, physics, ground, undefined, look, rock)
-  createTerrainCollider(physics, data, 0, 0)
+  createTerrainColliders(physics, data, 0, 0)
   physics.step()
   const free = () => { caverns.dispose(); rock.dispose(); look.dispose(); physics.free() }
   return { data, ground, physics, free }
@@ -101,8 +107,8 @@ function buildWorld(planet: string, seed: number) {
 /** Where a vehicle can stand: on the lane just inside the portal and in the chamber (or mid-bore). */
 function spots(data: ReturnType<typeof generateTerrain>, ground: HeightSampler, world: RAPIER.World): Spot[] {
   const out: Spot[] = []
-  const add = (kind: string, x: number, z: number) => {
-    const at = new THREE.Vector3(x, ground.heightAt(x, z) + 0.6, z)
+  const add = (kind: string, x: number, z: number, floor = ground.heightAt(x, z)) => {
+    const at = new THREE.Vector3(x, floor + 0.6, z)
     // Only where the vehicle itself would be in open space: no rock round its middle.
     const ball = new RAPIER.Ball(0.5)
     const mid = { x: at.x, y: at.y + 0.3, z: at.z }
@@ -117,6 +123,13 @@ function spots(data: ReturnType<typeof generateTerrain>, ground: HeightSampler, 
     const n = perKind.get(kind) ?? 0
     if (n >= 2) continue
     perKind.set(kind, n + 1)
+    if (isSpringCave(c)) {
+      const way = springWay(data, c, (x, z) => ground.heightAt(x, z))
+      if (!way) { perKind.set(kind, n); continue }
+      // Afloat in its pool, and on the way out under the roof.
+      for (const k of [0, way.length >> 2]) add(kind, way[k][0], way[k][2], Math.max(way[k][1], c.solved.water - 0.5))
+      continue
+    }
     const lane = c.portal + 4
     const deep = hasChamber(c) && !c.through ? chamberCentreS(c) : tunnelEndS(c) * 0.5
     for (const s of [lane, deep]) {
@@ -137,9 +150,9 @@ const WORLDS: readonly [string, number][] = [
 
 describe('the chase and orbit lens stays in the open cavity in every cave (#713)', () => {
   const kinds = new Set<string>()
-  for (const [planet, seed] of WORLDS) {
-    it(`${planet} ${seed}`, () => {
-      const { data, ground, physics, free } = buildWorld(planet, seed)
+  for (const springs of [false, true]) for (const [planet, seed] of WORLDS) {
+    it(`${planet} ${seed}${springs ? ', springs' : ''}`, () => {
+      const { data, ground, physics, free } = buildWorld(planet, seed, springs)
       const seen = new Set<string>()
       let poses = 0
       try {
@@ -148,6 +161,10 @@ describe('the chase and orbit lens stays in the open cavity in every cave (#713)
         const game = { camera, world: physics, input: { suspended: false } } as unknown as Game
         const terrain = {
           heightAt: (x: number, z: number) => ground.heightAt(x, z),
+          viewHeightAt: (x: number, z: number, y: number) => {
+            const under = supportBelowAt(data, x, y, z, ground.heightAt(x, z)).y, roof = insetRoofAt(data, x, z)
+            return roof - under > 1 && y > roof - 2 ? roof : under
+          },
           liquidHeightAt: () => -Infinity,
           size: data.size,
         } as unknown as Terrain

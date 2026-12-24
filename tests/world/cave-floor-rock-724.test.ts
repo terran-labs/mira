@@ -20,6 +20,7 @@ import { centreline, floorAt, hasChamber, chamberCentreS, type CavernPlacement }
 import { insideEnclosureAt } from '../../src/world/terrain/caves/enclosurePlan'
 import { cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
 import { isCoastalGrotto, isSubmergedCavern } from '../../src/world/terrain/caves/seaCaveLayout'
+import { solvedFloorAt } from '../../src/world/terrain/caves/springSolve'
 import { fernSites } from '../../src/world/terrain/ArchipelagoFerns'
 import { buildMixedSucculentLayout } from '../../src/world/terrain/SucculentGroves'
 
@@ -57,6 +58,17 @@ describe('inside a cave the ground is rock (#724)', () => {
       const faults: string[] = []
       for (const c of data.caverns ?? []) {
         const kind = kindOf(c)
+        // A spring's cave (#819): its pool, and half the way out to its door.
+        if (c.solved) {
+          const { pool, water } = c.solved, m = c.mouths![0]
+          for (const k of [0, 0.5]) {
+            const x = pool.x + (m.x - pool.x) * k, z = pool.z + (m.z - pool.z) * k, floor = solvedFloorAt(c.solved, x, z, water + 0.5)
+            if (floor === undefined || !insideEnclosureAt(data, x, floor + 0.05, z)) faults.push(`${kind} ${k ? 'on its way out' : 'at its pool'}: floor not inside`)
+            else kinds.add(kind)
+            if (insideEnclosureAt(data, x, ground.heightAt(x, z) + 0.5, z)) faults.push(`${kind} ${k ? 'on its way out' : 'at its pool'}: hill above reads inside`)
+          }
+          continue
+        }
         // The floor well inside: a few metres past the portal, and the chamber or mid-bore.
         const deep = hasChamber(c) && !c.through ? chamberCentreS(c) : c.length * 0.5
         for (const s of [c.portal + 4, deep]) {

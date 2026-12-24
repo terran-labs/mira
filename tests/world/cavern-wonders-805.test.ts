@@ -156,7 +156,7 @@ describe('cavern interior wonders (#805 Track B)', () => {
     params.set(terrainCaves.def.id, 1)
     const data = generateTerrain(4, currentTerrainSettings())
     sealSeam(data)
-    const base = (data.caverns ?? []).find(c => !c.through && c.chamberLong > 6) ?? data.caverns![0]
+    const base = (data.caverns ?? []).find(c => !c.solved && !c.through && c.chamberLong > 6) ?? data.caverns![0]
     expect(base).toBeDefined()
 
     // Synthesize a longer Track A-style multi-branch cathedral cavern based on real terrain ground.
@@ -219,7 +219,7 @@ describe('cavern interior wonders (#805 Track B)', () => {
     sealSeam(full)
     // Even if every cave had hasCrystals=false, Caverns still prewarms `cave-finds-warm` for wonders.
     const data = { ...full, caverns: (full.caverns ?? []).map(c => ({ ...c, hasCrystals: false })) }
-    const c0 = data.caverns[0]
+    const c0 = data.caverns.find(c => !c.solved)!
     const scene = new THREE.Scene()
     const physics = createWorld(9.81)
     const look = createTerrainMaterial()
