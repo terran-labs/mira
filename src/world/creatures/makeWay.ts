@@ -44,7 +44,7 @@ export interface Passing { x: number; z: number; vx: number; vz: number }
 export interface Parked { x: number; z: number; hull: number }
 
 const span = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
-const copy = (from: CreatureSeat, out: CreatureSeat) => { out.x = from.x; out.z = from.z; out.hx = from.hx; out.hz = from.hz }
+const copy = (from: CreatureSeat, out: CreatureSeat) => { out.x = from.x; out.z = from.z; out.hx = from.hx; out.hz = from.hz; out.ahead = from.ahead }
 
 /** What a member is in the middle of at room time `t`, on its round or a trip; nothing, and `out` its seat, while it stands. */
 export function creatureStep(group: CreatureGroup, index: number, trip: CreatureVisit | undefined, t: number, out: CreatureSeat): CreatureStep | undefined {
