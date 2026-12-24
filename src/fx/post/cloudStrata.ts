@@ -1238,7 +1238,7 @@ export function cloudVolumeStrata(
             // Heads, lumps and folds: the pixel's share whole on every level, a step's in part (cloudRelief.ts CELL_FADE).
             const cells: N = relief ? max(stepBlur.mul(STEP_FADE), pixel).toVar() : null
             const across = pixel.mul(footprint)
-            const blurHere = max(stepBlur, across)
+            const blurHere: N = max(stepBlur, across)
             const sample: N = sampleDensityFull(point, relief ? vec2(blurHere, cells).toVar() : blurHere).toVar()
             const rho = sample.x
             If(rho.greaterThan(0.001), () => {
