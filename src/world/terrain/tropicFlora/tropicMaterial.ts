@@ -152,8 +152,6 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   if (!mobile) {
     const barkBump = bumpMap(texture(atlas, uv()).g, float(3.4), normalViewGeometry)
     material.normalNode = leaf.greaterThan(0.35).select(normalViewGeometry, barkBump)
-    // The sun-ward haze is judged on the trunk's own facing, not its relief (Environment.ts, #1013).
-    material.userData.fogNormal = 'geometry'
   } else {
     material.normalNode = normalViewGeometry
   }
