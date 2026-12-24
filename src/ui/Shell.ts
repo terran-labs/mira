@@ -5008,7 +5008,7 @@ export class Shell implements System {
     const target = { ...currentTerrainSettings() } as Record<keyof TerrainSettings, number>
     for (const [field, param] of Object.entries(TERRAIN_PARAMS) as [keyof TerrainSettings, Param<number>][]) {
       const id = param.def.id
-      if (recipeKeys.has(id) || ((sierra || leavingAlpine) && Object.hasOwn(ALPINE_SIERRA_SETTINGS, id))) {
+      if (recipeKeys.has(id) || id === 'world.spaceBases' || ((sierra || leavingAlpine) && Object.hasOwn(ALPINE_SIERRA_SETTINGS, id))) {
         const value = (sierra ? ALPINE_SIERRA_SETTINGS[id] : undefined) ?? recipe.values[id]
         target[field] = typeof value === 'number' ? value : param.def.default
       }

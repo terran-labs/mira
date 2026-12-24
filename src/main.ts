@@ -35,7 +35,6 @@ import { PauseState, type PauseControl } from './core/pause'
 import { cssGlassLine, glassShaderSelected, liquidEligible, liquidSelected, restoreGlassMaterial, liquidQualityHint, setGlassForVisit } from './ui/glassMaterial'
 import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
-import { worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
 import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
 import { BotManager } from './bots/BotManager'
@@ -719,12 +718,6 @@ async function main(): Promise<void> {
         appliedPreset = true
       }
     }
-    // Only a fresh galaxy drop opts in. Old saves omit the original off value,
-    // and a room that is already occupied supplies its own terrain on welcome.
-    if (target.recipe && !created && !saved && !shell.enteringSavedWorld && !query.has('world')
-        && !query.has('world.spaceBases') && !worldArrivalCourt.value && !worldSpaceBases.value) {
-      params.set(worldSpaceBases.def.id, 2, 'preset')
-    }
     if (!appliedPreset && freshTime !== undefined && Number.isFinite(freshTime)) {
       params.set('sun.timeOfDay', wrapHour(freshTime), 'preset')
     }
@@ -953,7 +946,6 @@ async function main(): Promise<void> {
         resetWorld: true,
         ...(timeOfDay !== undefined ? { timeOfDay } : {}),
       })
-      if (!created && !worldArrivalCourt.value && !worldSpaceBases.value) params.set(worldSpaceBases.def.id, 2, 'preset')
     })
     sessionResume?.resetForWorldSwitch(lobbyAddress.playURL().search)
     return true

@@ -29,7 +29,7 @@ it('checks the pad edge only where a sloping face crosses vehicle height', () =>
 
 it.each(lobbyOrbitPlanets())('faces a reachable base ramp when dropping into $label', recipe => {
   const biome = cleanRecipeId(recipe.id)!
-  const data = generateTerrain(canonicalSeed(biome), { ...settingsForRecipe(recipe), spaceBases: 2 })
+  const data = generateTerrain(canonicalSeed(biome), settingsForRecipe(recipe))
   const sampler = new HeightSampler(data)
   const pad = materializationPointOf(sampler)
   const floor = sampler.heightAt(pad.x, pad.z)
