@@ -50,6 +50,7 @@ import { SpringFlora, type FloraWheels } from './springFlora'
 import { chainShape, plantChain, plantChainContact, type ChainShape } from './plantChain'
 import { curveOntoSpring } from './mushroomBendNode'
 import { defineParam } from '../../../shared/params'
+import { floraLivingArrival } from '../../../shared/livingArrivalParams'
 
 const PATCHES = 8
 /** Spatial-bucket collider streaming radii around player (px, pz), matching Trees/SeabedLife (#151, #445). */
@@ -825,6 +826,8 @@ export class BenthicReef implements System {
   private built = false
   private builtSea = NaN
   private builtSeaKind = -1
+  /** Whether the reef was built with the living arrival's fringe (#864). */
+  private living = false
   private chimneyContact = false
   private activeQuality = -1
   private activeMobile = false
@@ -1102,6 +1105,7 @@ export class BenthicReef implements System {
     this.brushEnabled = scenerySpringPhysics.value > 0
     this.translucent = crystalTranslucency.value > 0
     this.chimneyContact = waterChimneyContact.value > 0
+    this.living = floraLivingArrival.value > 0
     this.softReach.clear()
     this.chains.clear()
     const data = this.sampler.data
@@ -1121,7 +1125,14 @@ export class BenthicReef implements System {
     const layout = worldReefLayout(data, sea)
     this.layout = layout
     this.useShapeSeed(layout.shapeSeed, layout.look)
-    const inst = layout.instances
+    // The living arrival's fringe (#864) is drawn after the reef proper, so a collider's index into
+    // `instances` still names the same piece. With the setting off there is no fringe and this is `instances`.
+    let inst = layout.instances
+    if (layout.fringe.length) {
+      inst = new Float32Array(layout.instances.length + layout.fringe.length)
+      inst.set(layout.instances)
+      inst.set(layout.fringe, layout.instances.length)
+    }
     const fullTotal = inst.length / BENTHIC_STRIDE
     if (!fullTotal) {
       this.group.visible = false
@@ -1529,7 +1540,7 @@ export class BenthicReef implements System {
    * and at or under the surface.
    */
   private wakePoint(at: { x: number; y: number; z: number }): boolean {
-    return !!this.layout && this.layout.instances.length > 0
+    return !!this.layout && this.layout.instances.length + this.layout.fringe.length > 0
       && Number.isFinite(at.x + at.y + at.z) && at.y <= seaLevel()
   }
 
@@ -1574,6 +1585,7 @@ export class BenthicReef implements System {
       !this.built || this.brushEnabled !== (scenerySpringPhysics.value > 0) ||
       this.translucent !== (crystalTranslucency.value > 0) ||
       this.chimneyContact !== (waterChimneyContact.value > 0) ||
+      this.living !== (floraLivingArrival.value > 0) ||
       kind !== this.builtSeaKind ||
       (!Object.is(sea, this.builtSea) && seaSettled())
     )) {

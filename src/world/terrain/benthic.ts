@@ -4,6 +4,7 @@
  */
 import { wrapDelta } from '../../../shared/wrap'
 import { waterChimneyContact, waterPlantWake } from '../../../shared/previewParams'
+import { floraLivingArrival } from '../../../shared/livingArrivalParams'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
 import { REEF_KIND, REEF_KIND_COUNT, REEF_KIND_HEIGHT } from './reefShapes'
@@ -26,6 +27,9 @@ export const MAX_BENTHIC_INSTANCES = 2600
 export const MIN_BENTHIC_DEPTH = 9
 /** Water kept over the top of every formation, metres. */
 export const BENTHIC_HEADROOM = 2
+/** The living arrival's fringe (#864): the shallowest water it stands in, metres, and the most pieces a world holds. */
+export const FRINGE_SHALLOW = 3
+export const FRINGE_MOST = 1400
 
 /** A formation a vehicle cannot pass through: `index` is its place in `instances`. */
 export interface BenthicCollider {
@@ -45,21 +49,30 @@ export interface BenthicLayout {
   instances: Float32Array
   /** The solid formations, in instance order. Every one is drawn at every graphics level. */
   colliders: BenthicCollider[]
+  /**
+   * The living arrival's shallow fringe (#864): small soft growth between the beach and the reef
+   * proper, same tuples as `instances`. Empty unless `flora.livingArrival` is on. Kept apart from
+   * `instances` on purpose: the sea animals read `instances` as obstacles and gathering places
+   * (water/whaleSharks/world.ts), and nothing here may move where an animal goes. Every piece is
+   * soft (`benthicSoft`), so the fringe adds no collider either.
+   */
+  fringe: Float32Array
   /** Seed of this world's formation shapes (`buildReefShape`). */
   shapeSeed: number
   /** Biome palette index (`terrain.look` 0..8) used to build reef shapes and colors. */
   look: number
 }
 
-const worldReefs = new WeakMap<TerrainData, { sea: number; chimneyContact: boolean; layout: BenthicLayout }>()
+const worldReefs = new WeakMap<TerrainData, { sea: number; chimneyContact: boolean; living: boolean; layout: BenthicLayout }>()
 
 /** Both visual passes use the same placements for this terrain generation and water level. */
 export function worldReefLayout(data: TerrainData, sea: number): BenthicLayout {
   const prior = worldReefs.get(data)
   const chimneyContact = waterChimneyContact.value > 0
-  if (prior?.sea === sea && prior.chimneyContact === chimneyContact) return prior.layout
-  const layout = buildBenthicLayout(data, sea)
-  worldReefs.set(data, { sea, chimneyContact, layout })
+  const living = floraLivingArrival.value > 0
+  if (prior?.sea === sea && prior.chimneyContact === chimneyContact && prior.living === living) return prior.layout
+  const layout = buildBenthicLayout(data, sea, 1, living)
+  worldReefs.set(data, { sea, chimneyContact, living, layout })
   return layout
 }
 
@@ -178,11 +191,12 @@ export function buildBenthicLayout(
   data: TerrainData,
   sea: number,
   densityScale = 1,
+  living = false,
 ): BenthicLayout {
   const shapeSeed = subSeed(data.seed, 88)
   const look = Math.max(0, Math.min(8, Math.round(data.settings.look)))
   if (data.settings.dry > 0 || hasMarsOceans(data.settings) || !(densityScale > 0) || !Number.isFinite(sea)) {
-    return { instances: new Float32Array(0), colliders: [], shapeSeed, look }
+    return { instances: new Float32Array(0), colliders: [], fringe: new Float32Array(0), shapeSeed, look }
   }
   const s = new HeightSampler(data)
   const seed = subSeed(data.seed, 85)
@@ -296,5 +310,58 @@ export function buildBenthicLayout(
     }
   }
 
-  return { instances: new Float32Array(out), colliders, shapeSeed, look }
+  // The living arrival's shallow fringe (#864). The reef above starts at nine metres, so the first
+  // stretch off every beach had no coral at all. With the setting on, small soft growth (anemones,
+  // sea fans, staghorn antlers) stands in three to nine metres on a lattice of its own, thickest on
+  // the sea world. It rolls its own hashes after the reef is placed, so the reef is the same either way.
+  const fringe: number[] = []
+  if (living && !iceBiome && !freshWater) {
+    const fSeed = subSeed(data.seed, 864)
+    const step = spacing / 2
+    const fCells = Math.floor(size / step)
+    const weight = (look === 3 ? 1 : 0.5) * densityScale
+    for (let cz = 0; cz < fCells && fringe.length < FRINGE_MOST * BENTHIC_STRIDE; cz++) {
+      for (let cx = 0; cx < fCells && fringe.length < FRINGE_MOST * BENTHIC_STRIDE; cx++) {
+        // A whole-world share first, so the cap can never starve one side of the map.
+        const roll = unit(hash2(cx, cz, fSeed))
+        if (roll >= 0.5 * weight) continue
+        const x = -half + (cx + 0.15 + 0.7 * unit(hash2(cx, cz, fSeed + 19))) * step
+        const z = -half + (cz + 0.15 + 0.7 * unit(hash2(cx, cz, fSeed + 31))) * step
+        const y = s.heightAt(x, z)
+        const depth = sea - y
+        if (depth < FRINGE_SHALLOW || depth >= MIN_BENTHIC_DEPTH) continue
+        if ((data.lava && lavaSurfaceAt(data.lava, x, z, sea) > sea) || (data.caves?.length && springCavePoolSurfaceAt(data.caves, x, z, sea) > sea)) continue
+        if (inlandBodyClaims(waterBodiesForData(data, sea), x, z, sea)) continue
+        if (nearCavern(data, x, z, 12)) continue
+        if (s.normalAt(x, z, n).y < 0.8) continue
+        const grove = fbm(x * 0.02 + 7, z * 0.02 - 3, fSeed + 5, 2)
+        if (roll >= 0.5 * weight * smoothstep(-0.2, 0.2, grove)) continue
+        const pick = unit(hash2(cx, cz, fSeed + 43))
+        const kind = pick < 0.4 ? BENTHIC_KIND.anemoneCrown : pick < 0.72 ? BENTHIC_KIND.fanCoral : BENTHIC_KIND.staghornCoral
+        // Small, and always under water with room to spare: a third to two thirds of the water's depth.
+        const scale = Math.min(0.5 + 0.45 * unit(hash2(cx, cz, fSeed + 57)), (depth - 1.2) / REEF_KIND_HEIGHT[kind])
+        if (scale < 0.3) continue
+        if (monument) {
+          const dx = wrapDelta(x, monument.x, size), dz = wrapDelta(z, monument.z, size)
+          if (dx * dx + dz * dz < monumentR2) continue
+        }
+        let nearWreck = false
+        for (let wi = 0; wi < wrecks.length; wi++) {
+          const w = wrecks[wi]
+          const dx = wrapDelta(x, w.x, size), dz = wrapDelta(z, w.z, size)
+          const r = w.radius + 3
+          if (dx * dx + dz * dz < r * r) { nearWreck = true; break }
+        }
+        if (nearWreck) continue
+        const girth = scale * (0.85 + 0.3 * unit(hash2(cx, cz, fSeed + 7)))
+        const entry = reefCatalog[kind]
+        const radius = entry.radius * girth
+        if (occupancy.overlaps(x, z, radius, entry.clearance)) continue
+        occupancy.register({ x, z, radius, clearance: entry.clearance, category: 'reef' })
+        fringe.push(x, y, z, scale, unit(hash2(cx, cz, fSeed + 71)) * Math.PI * 2, kind, girth)
+      }
+    }
+  }
+
+  return { instances: new Float32Array(out), colliders, fringe: new Float32Array(fringe), shapeSeed, look }
 }
