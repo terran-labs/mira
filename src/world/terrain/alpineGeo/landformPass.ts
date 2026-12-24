@@ -69,7 +69,7 @@ export function glaciatedTuning(s: RangeSettings) {
     ...GLACIATED,
     summit: summitOf(s),
     // More rock: a peak's rock begins lower on the crag field, and more of its foot is cut into cirques.
-    peakFoot: 0.36 - 0.26 * rock,
+    peakFoot: 0.2 - 0.18 * rock,
     cirque: 0.25 + 0.65 * rock,
   }
 }
