@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import {
-  Fn, attribute, color, float, max, mix, mx_noise_float, sin, normalView, normalWorldGeometry, positionView,
+  Fn, If, attribute, cameraPosition, color, float, max, mix, mx_noise_float, sin, normalView, normalWorldGeometry, positionView,
   positionWorld, smoothstep, vec3, vec4,
 } from 'three/tsl'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
@@ -148,8 +148,15 @@ function createMaterial(mobile: boolean) {
   const big = mx_noise_float(pN.mul(0.012)).toVarying()
   const huge = mx_noise_float(pN.mul(0.0025)).toVarying()
   const mid = mx_noise_float(pN.mul(0.09)).toVar()
-  const dist = positionView.length().toVar()
-  const fine = mx_noise_float(pN.mul(0.7)).mul(float(1).sub(smoothstep(140, 220, dist))).toVar()
+  const dist = p.sub(cameraPosition).length().toVar()
+  const fine = Fn(() => {
+    const out = float(0).toVar()
+    const fade = float(1).sub(smoothstep(140, 220, dist)).toVar()
+    If(fade.greaterThan(0.001), () => {
+      out.assign(mx_noise_float(pN.mul(0.7)).mul(fade))
+    })
+    return out
+  })().toVar()
   const steepness = float(1).sub(normalWorldGeometry.y)
   const cliff = smoothstep(0.12, 0.42, steepness).mul(bed.y).toVar()
   const basalt = marsBasalt(p, big, mid, cliff, cliff)
