@@ -72,7 +72,7 @@ import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
 import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
-import { voiceVolume, voiceRange } from '../../shared/params'
+import { voiceVolume, voiceRange, voiceDuck } from '../../shared/params'
 import { VehicleLiquidFx, type LiquidFxSink } from '../world/water/vehicleWaterFx'
 import type { VoiceChannel } from '../../shared/voice'
 import { cameraMediumFor, waterUnderwater } from '../world/water/underwater'
@@ -86,6 +86,12 @@ export interface Position { x: number; y: number; z: number }
 const SPEECH_NEAR_DISTANCE = 40
 const SPEECH_MAX_GAIN = 2
 const SPEECH_GAIN_TIME = 0.025
+// The dip under heard speech (#854, audio.voiceDuck): depth at the slider's top, and how fast the
+// game steps back and returns. A quick attack keeps the first word clear; the slow release stops
+// the mix pumping between sentences.
+const DUCK_MAX_DB = 12
+const DUCK_ATTACK = 0.05
+const DUCK_RELEASE = 0.45
 /** Below this applied gain a voice counts as unheard for who-is-talking marks (about 36 dB under full). */
 const SPEECH_AUDIBLE_GAIN = 0.03
 
@@ -801,6 +807,33 @@ export class GameAudio implements System {
     }
     node.gain.linearRampToValueAtTime(ducked ? 0 : 1, now + (ducked ? 0.32 : 0.45))
   }
+  /** How present the loudest heard voice is, 0 none to 1 close or on Everyone (#854). */
+  private speechPresence = 0
+  /**
+   * Room voice reports how present the speech the player hears is: 0 when nobody audible is
+   * speaking, 1 for a voice at full level. Vehicles, the world and music step back by up to
+   * audio.voiceDuck of 12 dB in proportion, and return when the speech ends.
+   */
+  setSpeechPresence(presence: number): void {
+    const next = Number.isFinite(presence) ? Math.min(1, Math.max(0, presence)) : 0
+    if (next === this.speechPresence) return
+    const rising = next > this.speechPresence
+    this.speechPresence = next
+    const context = this.context
+    if (!context || this.disposed) return
+    const now = context.currentTime, time = rising ? DUCK_ATTACK : DUCK_RELEASE, duck = this.duck()
+    holdGain(this.music!.gain, now)
+    this.music!.gain.setTargetAtTime(this.musicLevel() * duck, now, time)
+    this.effects!.gain.setTargetAtTime(effectsVolume.value * duck, now, time)
+    this.worldBus!.gain.setTargetAtTime(worldVolume.value * duck, now, time)
+    this.remoteBus!.gain.setTargetAtTime(remoteVolume.value * duck, now, time)
+  }
+  /** The gain the dipped buses are multiplied by right now. */
+  private duck(): number {
+    const depth = Number.isFinite(voiceDuck.value) ? Math.min(1, Math.max(0, voiceDuck.value)) : 0
+    return 10 ** (-(depth * DUCK_MAX_DB * this.speechPresence) / 20)
+  }
+  private musicLevel(): number { return musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT) }
   private syncMix(): void {
     if (!this.context) return
     if (this.silenced || cuesVolume.value <= 0) this.stopRoomArrival?.()
@@ -811,14 +844,16 @@ export class GameAudio implements System {
       this.master!.gain.setTargetAtTime(muted.value ? 0 : masterVolume.value, now, 0.03)
     }
     holdGain(this.music!.gain, now)
-    this.music!.gain.setTargetAtTime(musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT), now, this.mixedFor === this.enabled ? 0.03 : 0.8)
+    // Speech the player hears keeps its dip through a settings change (setSpeechPresence).
+    const duck = this.duck()
+    this.music!.gain.setTargetAtTime(this.musicLevel() * duck, now, this.mixedFor === this.enabled ? 0.03 : 0.8)
     this.mixedFor = this.enabled
     this.syncHush(); this.syncScore()
-    this.effects!.gain.setTargetAtTime(effectsVolume.value, now, 0.03)
+    this.effects!.gain.setTargetAtTime(effectsVolume.value * duck, now, 0.03)
     this.cueBus!.gain.setTargetAtTime(cuesVolume.value,now,.03)
     this.uiCueBus!.gain.setTargetAtTime(cuesVolume.value,now,.03)
-    this.worldBus!.gain.setTargetAtTime(worldVolume.value,now,.03)
-    this.remoteBus!.gain.setTargetAtTime(remoteVolume.value,now,.03)
+    this.worldBus!.gain.setTargetAtTime(worldVolume.value * duck,now,.03)
+    this.remoteBus!.gain.setTargetAtTime(remoteVolume.value * duck,now,.03)
   }
   get voiceContext(): AudioContext | undefined { return this.context }
   /** Procedural UI sounds share the player's cue and master volume controls. */
@@ -851,6 +886,8 @@ export class GameAudio implements System {
     source.connect(gain)
     let routedChannel: VoiceChannel = 'spatial'
     let targetGain: number | undefined
+    /** The distance factor last applied: 1 close or on Everyone, 0 silenced. */
+    let presence = 0
     gain.connect(panner)
     // Who-is-talking marks (#852) read the received speech here, before distance and volume.
     // The analyser feeds nothing onward: it is a meter, not a route.
@@ -880,6 +917,7 @@ export class GameAudio implements System {
             gain.gain.setValueAtTime(0, now)
             targetGain = undefined
           }
+          presence = 0
           return
         }
 
@@ -890,6 +928,7 @@ export class GameAudio implements System {
         }
 
         let level = voiceVolume.value * SPEECH_MAX_GAIN
+        const full = level
         if (channel === 'spatial' && point) {
           if (!finitePos(point)) return
           const size = getWorldSize()
@@ -904,11 +943,14 @@ export class GameAudio implements System {
           // Smoothstep gives both the near plateau and the outer edge a gentle slope.
           level *= tail * tail * (3 - 2 * tail)
         }
+        presence = full > 0 ? level / full : 0
         if (level !== targetGain) {
           gain.gain.setTargetAtTime(level, now, SPEECH_GAIN_TIME)
           targetGain = level
         }
       },
+      /** How present this voice is for the listener, 0 silenced to 1 at full level: scales the dip under speech (#854). */
+      presence(): number { return targetGain === undefined ? 0 : presence },
       dispose() {
         playback.pause()
         playback.srcObject = null

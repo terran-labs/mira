@@ -141,6 +141,14 @@ export const voiceVolume = defineParam<number>({
   id: 'audio.voice', label: 'Voice volume', group: 'Audio', scope: 'client',
   default: 0.85, min: 0, max: 1, step: 0.01,
 })
+/**
+ * How far the game's own sound dips while the player hears someone speaking (#854): 0 is no dip,
+ * 1 the deepest (12 dB). Vehicles, the world and music dip; voices and interface cues do not.
+ */
+export const voiceDuck = defineParam<number>({
+  id: 'audio.voiceDuck', label: 'Quieten the game under voices', group: 'Audio', scope: 'client',
+  default: 0.35, min: 0, max: 1, step: 0.01,
+})
 export const voiceRange = defineParam<number>({
   id: 'audio.voiceRange', label: 'Spatial voice range (m)', group: 'Audio', scope: 'client',
   default: 800, min: 100, max: 1600, step: 10,

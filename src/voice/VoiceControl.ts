@@ -32,7 +32,7 @@ export interface VoiceHost {
   switches: VoiceSwitches
   name(id: number): string
   otherHumans(): number
-  audio: Pick<GameAudio, 'attachSpeech' | 'voiceContext' | 'unlock'> & Partial<Pick<GameAudio, 'onLoadingAudioChange'>>
+  audio: Pick<GameAudio, 'attachSpeech' | 'voiceContext' | 'unlock'> & Partial<Pick<GameAudio, 'onLoadingAudioChange' | 'setSpeechPresence'>>
   send(message: ClientMessage): void
   position(id: number): Position | undefined
   /** The shared per-player mute (chat's, src/net/chat.ts). */
@@ -307,7 +307,19 @@ export class VoiceControl {
       if (on !== this.talking.has(id)) this.setTalking(id, on)
     }
     for (const id of this.talking) if (!this.speakers.has(id)) this.setTalking(id, false)
+    this.reportPresence()
   }
+
+  /** Tell the game audio how present the loudest heard speaker is, in tenths, so it can dip under them (#854). */
+  private reportPresence(): void {
+    let presence = 0
+    for (const id of this.talking) presence = Math.max(presence, this.speakers.get(id)?.presence() ?? 0)
+    presence = Math.round(presence * 10) / 10
+    if (presence === this.reportedPresence) return
+    this.reportedPresence = presence
+    this.host.audio.setSpeechPresence?.(presence)
+  }
+  private reportedPresence = 0
 
   private setTalking(id: number, on: boolean): void {
     if (on) this.talking.add(id)
@@ -363,7 +375,7 @@ export class VoiceControl {
     element.srcObject = stream
     void element.play().catch(() => {})
     // The comparison route bypasses Web Audio, so it has no meter: nobody is marked on it.
-    return { level: () => 0, position, dispose() { offLoading?.(); element.pause(); element.srcObject = null } }
+    return { level: () => 0, presence: () => 0, position, dispose() { offLoading?.(); element.pause(); element.srcObject = null } }
   }
 
   private summary(): string {
@@ -492,6 +504,7 @@ export class VoiceControl {
     this.speakers.clear()
     for (const id of [...this.talking]) this.setTalking(id, false)
     this.lastSpeech.clear()
+    this.reportPresence()
   }
 
   dispose(): void {
