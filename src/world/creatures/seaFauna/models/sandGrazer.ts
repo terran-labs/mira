@@ -1,85 +1,78 @@
 import type { Group } from 'three/webgpu'
 import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
+import { fixed } from '../../worldFauna/skin'
+import { swimArm, swimBody, swimSpine, type Fin } from '../swimBody'
 
 export function sandGrazerJoints(root: Group, scale = 1) {
   root.scale.setScalar(scale)
-  const chest = joint(root,'chest')
-  const head = joint(chest,'head',.51,.012)
-  const tail1 = joint(chest,'tail1',-.37)
-  const tail2 = joint(tail1,'tail2',-.44)
-  return {
-    chest, head, lip:joint(head,'lip',.41,-.041), tail1, tail2, fluke:joint(tail2,'fluke',-.39),
-    flipperL:joint(chest,'flipperL',.29,-.146,-.268), flipperR:joint(chest,'flipperR',.29,-.146,.268),
-  }
+  const body = swimSpine(root,[.56,.41,.24,-.09,-.49,-.87,-1.21],2)
+  const [head,,chest] = body.spine
+  const left = swimArm(chest,.05,-.165,-.31,-.112,-.102,-.179)
+  const right = swimArm(chest,.05,-.165,.31,-.112,-.102,.179)
+  return { ...body, head, lip:joint(head,'lip',.35,-.032), left, right }
 }
 
 export type SandGrazerJoints = ReturnType<typeof sandGrazerJoints>
 export type SandGrazerSkin = ReturnType<typeof sandGrazerSkin>
 const sand = color(0xedc995), milk = color(0xffebca), sienna = color(0xa25f3b), umber = color(0x52363a)
 
-// A double scallop over the shoulder, the same pattern on a calf at half scale.
-function saddle(origin: number): Paint {
-  return p => {
-    const x = p.x+origin
-    // The saddle fades out over a band several rings wide. A narrow band with a fine scallop
-    // stepped from ring to ring and read as a saw-tooth edge (desert frame 02, e2fe67d50).
-    const edge = .12-.15*Math.cos(6*x)+.012*Math.cos(20*x)
-    const mask = (1-smooth(Math.abs(x),.4,.76))*smooth(p.y,edge-.1,edge+.12)
-    return mix(mix(sand,milk,smooth(-p.y,.04,.23)),sienna,mask)
-  }
+// The calf wears the same scalloped saddle at half scale.
+const saddle: Paint = (p,top) => {
+  const { x,y } = p
+  const edge = .12-.15*Math.cos(6*x)+.012*Math.cos(20*x)
+  const mask = (1-smooth(Math.abs(x),.4,.76))*smooth(y,edge-.1,edge+.12)
+  const coat = mix(mix(sand,milk,smooth(-y,.04,.23)),sienna,mask)
+  const bite = smooth(x,.902,.978)*smooth(-y,.13,.274)
+  const cheek = smooth(x,.71,.79)*(1-smooth(x,.86,.95))
+  const smile = 1-smooth(Math.abs(top+.45+.16*smooth(x,.74,.905)),.018,.144)
+  return mix(mix(coat,sienna,.74*bite),umber,.71*cheek*smile)
 }
 
-// The head runs into the shoulder without a neck: the ring the two parts share (chest x .51,
-// head x 0) is as wide as its neighbours, and each part's hidden collar lies close under the other's skin.
+const margin: Paint = (_p,top,side,t) => mix(mix(milk,sand,smooth(top,-.8,.1)),sienna,
+  .54*smooth(Math.abs(side),.69,1)+.46*smooth(t,.63,1))
+
 export function sandGrazerSkin(ctx: Coat, j: SandGrazerJoints) {
-  const skin = {rings:24,steps:3,grain:.07}
-  const chest = new Sculpt(ctx,j.chest,'Dune saddle')
-  chest.loft([
-    [-.57,0,0,.03],[-.5,0,0,.223],[-.37,0,0,.304,.293],[-.18,0,0,.36,.34],
-    [.036,0,0,.384,.369],[.25,0,0,.361,.35],[.41,0,0,.326,.328],[.51,.012,0,.303,.311],
-    [.617,.022,0,.236],[.676,.027,0,.028],
-  ],saddle(0),skin)
-  const head = new Sculpt(ctx,j.head,'Scoop muzzle')
-  head.loft([
-    [-.187,0,0,.035],[-.113,0,0,.262],[0,0,0,.303,.311],[.141,.022,0,.298,.305],
-    [.27,.023,0,.247,.271],[.337,-.011,0,.181,.219],[.398,-.047,0,.125,.138],[.437,-.047,0,.074,.085],
-  ],saddle(.51),skin)
-  const eyes = new Sculpt(ctx,j.head,'Grazer eyes',true)
-  const lip = new Sculpt(ctx,j.lip,'Prehensile lip')
-  lip.loft([[-.095,0,0,.064,.108],[0,.007,0,.127,.149],[.084,-.008,0,.098,.112],
-    [.147,-.074,0,.076,.09],[.158,-.157,0,.059,.075],[.147,-.216,0,.067,.109],[.132,-.238,0,.033,.073]],
-  (_p,top,_side,t) => mix(sand,sienna,.18*(1-top)+smooth(t,.65,1)*.56),{...skin,rings:18})
+  const fluke = (s: number): Fin => ({
+    from:1,to:4,angle:s*Math.PI/2,paint:margin,
+    sections:[
+      [-1.23,0,s*.074,.129,.055],[-1.264,0,s*.13,.202,.053],
+      [-1.313,.004,s*.199,.212,.048],[-1.354,.01,s*.273,.177,.037],
+      [-1.387,.014,s*.341,.122,.028],[-1.407,.02,s*.374,.068,.016],
+      [-1.415,.022,s*.394,0,0],
+    ],
+  })
+  const paddle = (s: number): Fin => ({
+    ...(s < 0 ? j.left : j.right),from:12,to:14,angle:s*.657*Math.PI,paint:margin,
+    sections:[
+      [.29,-.165,s*.31,.111,.051],[.248,-.205,s*.393,.126,.047],
+      [.178,-.267,s*.489,.138,.044],[.101,-.287,s*.55,.113,.03],
+      [.055,-.28,s*.578,.077,.02],[.018,-.261,s*.598,0,0],
+    ],
+  })
+  const body = swimBody(ctx,j,[
+    [-1.365,0,.009,.012],[-1.331,0,.045,.062],[-1.214,0,.076,.104],
+    [-1.104,0,.091,.114],[-1.021,0,.111,.12],[-.913,0,.131,.135],
+    [-.81,0,.167,.154],[-.607,0,.226,.224],[-.37,0,.304,.293],
+    [-.18,0,.36,.34],[.036,0,.384,.369],[.122,0,.381,.361],
+    [.159,0,.375,.358],[.29,0,.353,.346],[.425,.002,.325,.326],
+    [.51,.012,.303,.311],[.651,.022,.298,.305],[.749,.025,.264,.278],
+    [.813,.017,.217,.25],[.861,-.001,.156,.198],[.90,-.015,.113,.154],
+    [.955,-.025,.098,.135],[1.005,-.058,.085,.12],[1.039,-.109,.067,.095],
+    [1.05,-.165,.061,.081],[1.05,-.213,.069,.092],[1.05,-.247,.076,.115],
+    [1.05,-.264,.059,.095],[1.05,-.271,.027,.061],
+  ],saddle,[fluke(-1),fluke(1),paddle(-1),paddle(1)],{
+    // The lip rounds a quarter circle into a soft, flared pad. The last
+    // few rings face the sea floor and follow the lip through each nibble.
+    pitch:(x,y)=>x > .9 ? -Math.atan2(x-.9,Math.max(0,.165+y)) : 0,
+    flex:{bone:j.lip,weight:(x,y)=>smooth(x,.866,.993)*(.64+.36*smooth(-y,.003,.11))},
+  })
+  const eyes = new Sculpt(ctx,j.head,'Grazer eyes',true,fixed(j.root,j.head))
+  const pores = new Sculpt(ctx,j.lip,'Grazer nostrils',false,fixed(j.root,j.lip))
   for (const s of sides) {
-    eyes.oval([.239,.063,s*.278],[.05,.046,.026],0x251c27,0,12)
-    eyes.oval([.254,.08,s*.299],[.009,.01,.005],0xfffbeb,0,6)
-    head.loft([[.019,.134,s*.215,.013],[.098,.143,s*.25,.04,.021],
-      [.196,.133,s*.25,.033,.021],[.276,.101,s*.232,.008]],milk,{...skin,rings:10})
-    lip.oval([.201,-.19,s*.045],[.011,.024,.019],umber,0,8)
-    head.tube([[.286,-.093,s*.233,.003],[.351,-.118,s*.182,.007],[.411,-.129,s*.107,.005]],umber,6)
+    eyes.oval([.182,.061,s*.277],[.042,.037,.021],umber,0,11)
+    eyes.oval([.187,.063,s*.285],[.034,.031,.017],0x251c27,0,10)
+    eyes.oval([.198,.076,s*.3],[.007,.008,.004],0xfffbeb,0,6)
+    pores.oval([.197,-.161,s*.038],[.009,.018,.014],umber,0,7)
   }
-  const tail1 = new Sculpt(ctx,j.tail1,'Dune haunch')
-  tail1.loft([[-.571,0,0,.021],[-.503,0,0,.127,.125],[-.44,0,0,.167,.154],
-    [-.239,0,0,.226,.224],[0,0,0,.304,.293],[.151,0,0,.254,.233],[.214,0,0,.031]],
-  saddle(-.37),{...skin,rings:20})
-  const tail2 = new Sculpt(ctx,j.tail2,'Paddle stem')
-  tail2.loft([[-.47,0,0,.021],[-.39,0,0,.076,.126],[-.27,0,0,.094,.112],
-    [-.139,0,0,.127,.129],[0,0,0,.167,.154],[.096,0,0,.132],[.138,0,0,.025]],
-  saddle(-.81),{...skin,rings:16})
-  const fluke = new Sculpt(ctx,j.fluke,'Cleft paddle')
-  const margin: Paint = (_p,top,side,t) => mix(mix(milk,sand,smooth(top,-.8,.1)),sienna,
-    .68*smooth(Math.abs(side),.78,1)+.46*smooth(t,.63,1))
-  for (const s of sides) {
-    fluke.loft([[0,0,-.029*s,.06,.139],[-.068,0,.053*s,.061,.22],[-.122,0,.162*s,.047,.232],
-      [-.159,.005,.269*s,.035,.181],[-.196,.01,.339*s,.024,.108],[-.218,.022,.376*s,.004,.035]],
-    margin,{...skin,rings:16,axis:[-s,0,0]})
-  }
-  function paddle(pivot: Group, s: number) {
-    const fin = new Sculpt(ctx,pivot,'Lobed fore paddle')
-    fin.loft([[.029,.031,-.083*s,.049,.071],[0,0,0,.066,.115],[-.04,-.065,.094*s,.049,.133],
-      [-.124,-.124,.189*s,.043,.142],[-.195,-.142,.254*s,.028,.104],[-.266,-.132,.29*s,.006,.032]],
-    margin,{...skin,rings:14,axis:[-s,0,0]})
-    return fin.finish()
-  }
-  return { chest:chest.finish(),head:head.finish(),lip:lip.finish(),tail1:tail1.finish(),tail2:tail2.finish(),
-    fluke:fluke.finish(),flipperL:paddle(j.flipperL,-1),flipperR:paddle(j.flipperR,1),eyes:eyes.finish() }
+  return { body, eyes:eyes.finish(), pores:pores.finish() }
 }

@@ -40,11 +40,11 @@ import { materials, randomStream, type Coat } from '../worldFauna/sculpt'
 import { approach, forget, glance, newAttention, type Attention } from './attention'
 import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
-import { leadDepthAt, narwhalAt, planNarwhals, type NarwhalPod } from './narwhals'
+import { leadDepthAt, narwhalAt, nextNarwhalMeeting, planNarwhals, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
-import type { Whereabouts } from '../meet'
+import { MEET_SWIMMER, type Whereabouts } from '../meet'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from './plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
@@ -61,8 +61,13 @@ export interface IceFaunaHandle {
   dispose(): void
   /** The plan as it stands, for tools, the lab and tests. */
   plan(): IcePlan
-  /** Where one penguin, seal, fox or narwhal is at room time `t`, for a visit that starts beside it (`meet.ts`). */
+  /**
+   * Where one penguin, seal or fox is at room time `t`, and where the narwhals next show
+   * themselves, for a visit that starts beside it (`meet.ts`).
+   */
   whereabouts?(animal: string, t: number): Whereabouts | undefined
+  /** Where the pod next greets, even when outside the camera’s draw range. */
+  nextNarwhalMeeting(now: number): ReturnType<typeof nextNarwhalMeeting>
   /** Triangles in the batched animals at the near, middle and far levels. */
   triangles(): readonly number[]
   /** Every animal as last drawn: name, what it is doing, where, and whether it is shown. For tools and capture scripts. */
@@ -85,6 +90,11 @@ const FOX_FIELD = { radius: 0.45, rx: 0.55, ry: 0.32, rz: 0.22 } as const
 const PENGUIN_FIELD = { radius: 0.3, rx: 0.25, ry: 0.42, rz: 0.24 } as const
 const NARWHAL_FIELD = { radius: 1.4, rx: 2.4, ry: 0.65, rz: 0.75 } as const
 const MAX_POOLED_FIELDS = 2
+/**
+ * For `?meet=narwhal`: a tusk crossing this near in time, seconds, is where the visit starts; how
+ * long the tusks stay crossed; and how far into a breath the blow is (`narwhalAt`, narwhals.ts).
+ */
+const NARWHAL_SOON = 120, NARWHAL_CROSSING = 18, NARWHAL_BLOW = 3.5
 
 /** The Glacial world. */
 export function isGlacial(data: Pick<TerrainData, 'settings'>): boolean {
@@ -453,14 +463,40 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     // The first of each kind, placed by the same pose functions that draw it, at any room time.
     whereabouts(animal, t) {
       const p = current(), body = newBody()
+      let note: string | undefined
       if (animal === 'penguin' && p.files[0]) penguinAt(p.files[0], 0, world, t, body, newPenguinPose())
       else if (animal === 'seal' && p.seals[0]) sealAt(p.seals[0], 0, world, t, body, newSealPose())
       else if (animal === 'arctic-fox' && p.foxes[0] && p.files[p.foxes[0].file]) foxAt(p.foxes[0], p.files[p.foxes[0].file], 0, world, t, body, newFoxPose())
-      else if (animal === 'narwhal' && pod?.members[0] && leadsNow) narwhalAt(pod, 0, leadsNow, world, data.cell, t, body, newWhalePose())
-      else return undefined
+      else if (animal === 'narwhal' && pod?.members[0] && leadsNow) {
+        // A pod cruises three metres down and shows itself for seconds in many minutes: when its
+        // two adults cross tusks at the far end of their loop, and when one comes up to breathe.
+        // So the visit starts beside the crossing when that is on or near in time, and beside the
+        // lead's next breath when it is not. Nothing is moved: these are the plan's own places.
+        const meeting = nextNarwhalMeeting(pod, data.size, t)
+        const wait = meeting ? meeting.t - t : Infinity
+        if (meeting && (wait <= NARWHAL_SOON || pod.period - wait < NARWHAL_CROSSING / 2)) {
+          const when = wait <= NARWHAL_SOON ? `in ${Math.round(wait)} s` : 'now'
+          // Side on to the pair: the start is looked for first along the way an animal faces.
+          const here = { x: meeting.x, y: meeting.y, z: meeting.z }
+          return { ...here, hx: -meeting.hz, hz: meeting.hx, afloat: true, keep: MEET_SWIMMER, later: here, note: `the pod crosses tusks here ${when}` }
+        }
+        const lead = pod.members[0]
+        const rise = NARWHAL_BLOW - (t + lead.breathPhase)
+        const breath = t + ((rise % lead.breathEvery) + lead.breathEvery) % lead.breathEvery
+        narwhalAt(pod, 0, leadsNow, world, data.cell, breath, body, newWhalePose())
+        note = `its lead comes up to breathe here in ${Math.round(breath - t)} s`
+          + (meeting ? `; the pod next crosses tusks in ${Math.round(wait / 60)} min at ${meeting.x.toFixed(0)}, ${meeting.z.toFixed(0)}` : '')
+      } else return undefined
       if (!Number.isFinite(body.x) || !Number.isFinite(body.y) || !Number.isFinite(body.z)) return undefined
       // rotation.y turns local +X onto the heading, as for every animal here.
-      return { x: body.x, y: body.y, z: body.z, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw), afloat: animal === 'narwhal' }
+      const at = { x: body.x, y: body.y, z: body.z }
+      if (animal !== 'narwhal') return { ...at, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw) }
+      // The place is already one in the future, so it is not asked for again ten seconds on.
+      return { ...at, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw), afloat: true, keep: MEET_SWIMMER, later: at, note }
+    },
+    nextNarwhalMeeting(now) {
+      current()
+      return nextNarwhalMeeting(pod, data.size, now)
     },
     triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i]),
     animals: () => [...penguins.flat(), ...crossers.flat(), ...narwhals, ...seals, ...foxes].map(a => ({ name: a.root.name, act: a.body.act, x: a.x, y: a.body.y, z: a.z, shown: a.root.visible })),

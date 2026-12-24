@@ -2110,7 +2110,9 @@ export class ProceduralTerrain implements Terrain {
     const far = spot.by === 'near' ? undefined
       : `${spot.by === 'wide' ? `nothing fit ${from} to ${to} m off` : spot.by === 'flattest' ? 'no bench within 60 m, so the flattest ground in reach'
         : 'nothing within 130 m that a braked vehicle holds on, so the least steep footing: it may roll'}${why ? `: ${why}` : ''}`
-    const note = spot.seen ? far : `${far ? `${far}; ` : ''}no place in reach has it in view, so the ground may hide it`
+    const searched = spot.seen ? far : `${far ? `${far}; ` : ''}no place in reach has it in view, so the ground may hide it`
+    // What the place is, when the family said (the narwhals' next surfacing), before how it was found.
+    const note = at.note && searched ? `${at.note}; ${searched}` : at.note ?? searched
     return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, animal: at, note }
   }
 
