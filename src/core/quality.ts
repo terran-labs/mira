@@ -2440,7 +2440,8 @@ export class QualityController implements QualitySource {
   }
   settleCoveredPostBudget(): void { this.budget = this.targetPostBudget }
   /** Tell the governor a post chain is drawing effects (or has stopped), so it can fade them first. */
-  setPostActive(on: boolean) { const change = this.governor.setPostActive(on); if (change) { this.lastReason = change.reason; this.apply() } }
+  // Called by the post chain, never by the player: a governor write (#929).
+  setPostActive(on: boolean) { const change = this.governor.setPostActive(on); if (change) { this.lastReason = change.reason; this.governorApply() } }
   /** Older three-step reading of what the graphics stack can do. Use postTier and the level budget instead. */
   get deviceLevel() { return legacyTier(Math.min(this.capability.ceiling, this.crashCap) as QualityLevel) }
   /** True until the first frame with draw calls, or until the lobby settles without preloading world shaders. */
