@@ -2128,17 +2128,22 @@ export class Room {
     const half = isBuildHalf(msg.h) ? msg.h : null
     const w = cleanBuildKey(msg.w)
     if (!half || !w || typeof msg.q !== 'number') return
+    const inbox = this.inboxOf(player)
+    const now = this.now()
+    // Counted for a guest too: the real build goes back with each refusal, and one small message must not buy it without end.
+    const tooOften = () => {
+      inbox.sends = inbox.sends.filter(t => now - t < 10_000)
+      return inbox.sends.length >= BUILD_SENDS_PER_10S || !inbox.sends.push(now)
+    }
     if (player.info.id !== this.builderId()) {
-      if (msg.i === 0) { this.refuseBuild(peer, half, msg.q, 'closed'); this.sendBuild(peer, player) }
+      if (msg.i !== 0) return
+      this.refuseBuild(peer, half, msg.q, 'closed')
+      if (!tooOften()) this.sendBuild(peer, player)
       return
     }
-    const inbox = this.inboxOf(player)
     const raw = inbox.parts.add(half, w, msg.q, msg)
     if (!raw) return
-    const now = this.now()
-    inbox.sends = inbox.sends.filter(t => now - t < 10_000)
-    if (inbox.sends.length >= BUILD_SENDS_PER_10S) { this.refuseBuild(peer, half, msg.q, 'rate'); return }
-    inbox.sends.push(now)
+    if (tooOften()) { this.refuseBuild(peer, half, msg.q, 'rate'); return }
     const held = this.build
     // Whoever started the world has taken the room to another. Friends' work in the old one is kept
     // on their device (BuildMode), and comes back with them.
@@ -2196,17 +2201,19 @@ export class Room {
     })
     if (typeof done === 'string') { this.refuseBuild(peer, half, msg.q, done); return }
     if (book.reserve(0)) this.onBuildStore?.(BUILD_META_KEY, this.buildMeta(book))
-    if (done.add.length || done.drop.length) this.buildChanged(half)
-    this.sendBuildEdit(half, done, player.info.id, msg.q, done.a > 0 ? book.authors[done.a].name : undefined)
+    const changed = done.add.length > 0 || done.drop.length > 0
+    if (changed) this.buildChanged(half)
+    // An edit that changed nothing (what it took away was already gone) is answered, not announced.
+    this.sendBuildEdit(half, done, player.info.id, msg.q, done.a > 0 ? book.authors[done.a].name : undefined, changed ? undefined : peer)
   }
 
   private refuseBuild(peer: Peer, h: BuildHalf, q: number, why: BuildRefusal): void {
     this.sendTo(peer, { type: 'build-no', h, q, why })
   }
 
-  private sendBuildEdit(h: BuildHalf, done: EditDone, from: number, q: number, name?: string): void {
+  private sendBuildEdit(h: BuildHalf, done: EditDone, from: number, q: number, name?: string, only?: Peer): void {
     const w = this.build!.w
-    for (const [to, p] of this.players) if (this.buildCapable.get(p)) this.sendTo(to, { type: 'build-edit', h, w, n: done.n, a: done.a, from, q, add: done.add, drop: done.drop, ...(name ? { name } : {}) })
+    for (const [to, p] of this.players) if (this.buildCapable.get(p) && (!only || to === only)) this.sendTo(to, { type: 'build-edit', h, w, n: done.n, a: done.a, from, q, add: done.add, drop: done.drop, ...(name ? { name } : {}) })
   }
 
   /**
@@ -2252,7 +2259,7 @@ export class Room {
     if (!book || !this.buildCapable.get(player)) return
     const key = player.info.id === this.builderId() ? BUILDER_KEY : this.buildAuthorKey(peer, player)
     this.sendTo(peer, {
-      type: 'build-authors', w: book.w, you: book.authors.findIndex(a => a.key === key), lost: [book.lost[0], book.lost[1]],
+      type: 'build-authors', w: book.w, you: book.placeOf(key), lost: [book.lost[0], book.lost[1]],
       list: book.authors.map(({ key, name }, a) => ({ a, name, ...(key ? {} : { past: true as const }) })),
     })
   }
