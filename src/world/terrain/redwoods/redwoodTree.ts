@@ -22,8 +22,8 @@ function trunk(seed: number, young: boolean, broken: boolean) {
     : y <= 30 ? 2 - Math.max(0, y) * 0.65 / 30 : 1.35 - 1.25 * ((y - 30) / 32) ** 1.2
   const ribs = Array.from({ length: 7 }, (_, i) => ({
     angle: phase + i * tau / 7 + random() * 0.23,
-    height: i === 0 ? 14 : 5 + 9 * random(),
-    size: i === 0 ? 1 : 0.59 + random() * 0.41,
+    height: i === 0 ? 11 : 8 + 3 * random(),
+    size: i === 0 ? 1 : 0.76 + random() * 0.24,
     drift: i === 1 ? -0.79 : random() * 0.28 - 0.14,
   }))
   const surface = (y: number, a: number) => {
@@ -31,14 +31,17 @@ function trunk(seed: number, young: boolean, broken: boolean) {
     let fold = 0
     for (const rib of ribs) {
       const distance = a - rib.angle - rib.drift * smooth(0, 8, h)
-      fold += rib.size * Math.exp(24 * (Math.cos(distance) - 1)) * (1 - smooth(0, rib.height, h))
+      fold += rib.size * Math.exp(16 * (Math.cos(distance) - 1)) * (1 - smooth(3, rib.height, h))
     }
     const grooves = 0.041 * Math.cos(13 * a + phase) + 0.019 * Math.sin(21 * a - 0.13 * h)
     const burl = Math.exp(-((h - 3.25) ** 2) * 4 - 43 * (1 - Math.cos(a - phase - 2.2)))
     const buttress = Math.min(1, fold)
-    const root = (0.34 + 0.49 * buttress) * Math.max(0, 1 - h / 2.96) ** 2
-    const relief = (0.53 * buttress - 0.23 * (1 - smooth(3, 12, h)) + grooves + 0.17 * burl) * (1 - smooth(8, 15, h))
-    const r = radius(y) + (young ? 0.19 : 1) * Math.min(1.1, root + Math.min(0.35, relief))
+    // Keep wood behind the cylindrical foot even in the valleys. The tallest
+    // ribs run continuously from 3.1 m at the soil into the ordinary taper.
+    const skirt = 0.54 * Math.exp(-h * 1.32)
+    const base = 0.34 * (1 - smooth(0, 8.8, h))
+    const relief = (0.245 * buttress + grooves + 0.11 * burl) * (1 - smooth(3, 10, h))
+    const r = radius(y) + (young ? 0.19 : 1) * Math.min(1.1, skirt + base + relief)
     return add(axis(y), radial(a + 0.009 * y), r)
   }
   return { axis, radius, surface, phase, top, young }
@@ -47,7 +50,7 @@ function trunk(seed: number, young: boolean, broken: boolean) {
 function column(out: MeshOut, tree: ReturnType<typeof trunk>, look: RedwoodLook, far: boolean) {
   const bands = far ? [[-1, 0, 2.5, 8, 18, 30, 44, 53, tree.top]] : [
     [-1.3, 0, 0.35, 0.7, 1, 1.6, 2.5, 3, 3.3, 3.7, 4.5],
-    [4.5, 7, 11], [11, 16], [16, 22], [22, 30], [30, 37], [37, 44], [44, 50], [50, 56], [56, tree.top],
+    [4.5, 5.8, 7, 8.5, 11], [11, 16], [16, 22], [22, 30], [30, 37], [37, 44], [44, 50], [50, 56], [56, tree.top],
   ]
   const sectors = far ? 1 : tree.young ? 3 : 6
   // Split only at tile seams. Compute the same smooth normal on either side.
@@ -64,7 +67,7 @@ function column(out: MeshOut, tree: ReturnType<typeof trunk>, look: RedwoodLook,
       const char = y < 4.5 ? smooth(0.925 + 0.014 * Math.max(0, y), 1, fire) * (1 - smooth(2.4, 4.5, y)) : 0
       const tint = barkTint(look, a, y, Math.sin(a + tree.phase))
       const v = (y - heights[0]) / (heights[heights.length - 1] - heights[0])
-      const shade = (1 - Math.max(-0.16, fold) * 1.3) * (1 - char * 0.94) * (0.51 + 0.49 * smooth(-0.4, 1.5, y))
+      const shade = (1 - Math.max(-0.21, fold) * 1.1) * (1 - char * 0.94) * (0.51 + 0.49 * smooth(-0.4, 1.5, y))
       out.vertex(p, normal, shade, tint, barkUV('redwood', j / 8, v), 0)
       if (j && row) {
         const k = first + row * 9 + j
@@ -107,7 +110,7 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
   const base = level !== 'detail', detail = level === 'detail' || level === 'hero'
   const crown = { center: v3(0, young ? 35 : 46, 0), radius: v3(6.4, young ? 28 : 19, 6.4) }
   const phase = random() * tau
-  const count = young ? 89 : old ? 94 : 83
+  const count = young ? 65 : old ? 49 : 43
   const fork = tree.axis(47)
   const elbowTop = add(tree.axis(51), v3(-2.3, 0, 0.84))
   const second = add(tree.axis(61), v3(-1.87, 0, 0.45))
@@ -115,44 +118,57 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
   for (let i = 0; i < count; i++) {
     const t = (i + random() * 0.8) / count
     const low = i < 7
-    const secondary = broken && i >= count - 16
-    const high = secondary ? (i - count + 16) / 15 : Math.max(0, (i - 7) / (count - (broken ? 24 : 8)))
+    const secondary = broken && i >= count - 9
+    const high = secondary ? (i - count + 9) / 8 : Math.max(0, (i - 7) / (count - (broken ? 17 : 8)))
     const start = young ? 11 : torn ? 27 : old ? 28 : 29
     const rise = young ? 5 : 9
     const bottom = start + rise
     const y = secondary ? 51 + high * 10 : low ? start + rise * i / 7
       : bottom + (tree.top - bottom) * high + (1 - high) * Math.sin(t * 32 + phase) * 0.69
     const huge = torn && i === 0
-    const a = huge ? 0.12 : i * 2.4 + random() * 0.92
+    let a = huge ? 0.12 : i * 2.4 + random() * 0.92
+    // Missing neighbours leave windows on opposite faces of the crown.
+    if (!young && !secondary) {
+      if (y > 36 && y < 40 && Math.cos(a - phase) > 0.32) a += 1.8
+      if (y > 48 && y < 52 && Math.cos(a - phase + 2.5) > 0.46) a -= 1.76
+    }
     const d = radial(a), side = radial(a + Math.PI / 2)
     const r = secondary ? 0.26 : tree.radius(y)
     const origin = secondary ? add(elbowTop, sub(second, elbowTop), high) : tree.axis(y)
-    const size = young ? 5.7 - 4.78 * t : old ? 6.4 - 5.35 * high ** 2.7
-      : secondary ? 3.18 - 2.05 * high : broken ? 5.84 - 1.47 * high ** 5
-        : (5.21 + 1.01 * d.x) * (1 - 0.81 * high ** 3.5)
-    const reach = huge ? 6.92 : Math.max(r + 0.62, size * (0.77 + random() * 0.23) * (low && !young ? 0.56 + i * 0.065 : 1))
+    const size = young ? 5.7 - 4.78 * t : old ? 8.48 - 7.38 * high ** 2.7
+      : secondary ? 3.18 - 2.05 * high : broken ? 8.27 - 3.56 * high ** 3
+        : (7.3 + 1.3 * d.x) * (1 - 0.81 * high ** 3.5)
+    const reach = huge ? 8.9 : Math.max(r + 0.62, size * (0.77 + random() * 0.23) * (low && !young ? 0.78 + i * 0.031 : 1))
     const root = add(origin, d, r * 0.68)
-    const drop = (huge ? 2.2 : 1.72 - 2.42 * t) * (0.6 + random() * 0.5)
-    const elbow = add(add(root, d, (reach - r) * 0.43), v3(0, 1, 0), -drop * 0.72)
-    const end = add(add(add(origin, d, reach), side, random() - 0.5), v3(0, -1, 0), drop)
+    const drop = (huge ? 3.1 : 2.66 - 3.14 * t) * (0.74 + random() * 0.42)
+    const elbow = add(add(root, d, (reach - r) * 0.39), v3(0, 1, 0), -drop * 0.64)
+    const arch = add(add(origin, d, reach * 0.79), v3(0, 1, 0), -drop)
+    const end = add(add(add(origin, d, reach), side, random() - 0.5), v3(0, 1, 0), 0.38 - drop * 0.84)
     if (torn && y > 39 && y < 45 && d.x < 0.48) {
       if (base && !far && d.x < -0.77) limb(out, crown, [root, elbow], 0.28, 0.14, 'redwood')
       continue
     }
     if (far) {
-      distantSpray(out, root, end, reach * 0.34 * spread, foliage)
+      distantSpray(out, root, end, reach * 0.32 * spread, foliage)
+      distantSpray(out, elbow, arch, reach * 0.29 * spread, foliage)
       continue
     }
-    const shoot = sub(end, elbow)
     if (base) {
-      limb(out, crown, [root, elbow, end], huge ? 0.46 : 0.17 - t * 0.09, 0.018, 'redwood')
-      leafCard(out, crown, 'pine', root, sub(end, root), len(sub(end, root)), reach * 0.37 * spread, Math.sin(i) * 0.5, 0.04, foliage)
-      leafCard(out, crown, 'pine', elbow, shoot, len(shoot), reach * 0.29 * spread, 1.4, 0.09, foliage)
+      limb(out, crown, [root, elbow, arch, end], huge ? 0.46 : 0.19 - t * 0.1, 0.018, 'redwood')
+      // A drooping fan from the elbow with a smaller, upturned terminal spray.
+      for (const hand of [-1, 1]) {
+        const fork = add(add(arch, side, hand * reach * 0.29), v3(0, -1, 0), reach * 0.1)
+        const dir = sub(fork, elbow)
+        leafCard(out, crown, 'pine', elbow, dir, len(dir), reach * 0.24 * spread, hand * 0.74, 0.18, foliage)
+      }
+      const shoot = sub(end, elbow)
+      leafCard(out, crown, 'pine', elbow, shoot, len(shoot), reach * 0.29 * spread, 0.26, 0.04, foliage)
+      leafCard(out, crown, 'pine', arch, sub(end, arch), len(sub(end, arch)), reach * 0.16, 1.25, 0.03, foliage)
     }
     if (detail) {
       for (const hand of [-1, 1]) {
-        const fork = add(shoot, side, hand * reach * 0.34)
-        leafCard(out, crown, 'pine', elbow, fork, len(fork) * 0.85, reach * 0.21, hand * 0.48, 0.19, foliage)
+        const fork = add(sub(end, arch), side, hand * reach * 0.19)
+        leafCard(out, crown, 'pine', arch, fork, len(fork), reach * 0.14, hand * 0.48, 0.19, foliage)
       }
     }
   }

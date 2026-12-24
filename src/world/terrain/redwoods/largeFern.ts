@@ -14,12 +14,12 @@ export function largeFern(seed: number, level: FernLevel, look: RedwoodLook = DE
   const phase = random() * 2 * Math.PI
   const segments = level === 'near' ? 20 : level === 'mid' ? 8 : 5
   for (let i = 0; i < 22; i++) {
-    const old = i < 2, young = i >= 19
+    const old = i < 2, young = i === 21
     const heading = phase + i * 2.4 + random() * 0.25
     const dx = Math.cos(heading), dz = Math.sin(heading)
-    const length = young ? 1.31 + 0.11 * random() + (fern - 0.93) * 0.41 : 1.47 * fern + 0.31 * random()
+    const length = young ? 1.31 + 0.035 * random() + (fern - 0.93) * 0.41 : 1.47 * fern + 0.31 * random()
     const pitch = old ? 0.62 : young ? 1.53 : 1.18 + i * 0.017
-    const bend = old ? 1.09 : young ? 0.97 + random() * 0.34 : pitch + 1.23 - i * 0.05 + random() * 0.13
+    const bend = old ? 1.09 : young ? 1.07 + random() * 0.11 : pitch + 1.23 - i * 0.05 + random() * 0.13
     const twist = random() * 1.6 - 0.8
     const point = (t: number, side = 0, droop = 0) => {
       // Emerging fronds carry a tightly curled crozier above the arch.

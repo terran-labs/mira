@@ -134,7 +134,8 @@ async function main() {
   const t3 = performance.now()
   const tris = (g: THREE.BufferGeometry) => (g.index?.count ?? g.getAttribute('position').count) / 3
   const t4 = performance.now()
-  const atlasI = fern ? null : bakeImpostors(renderer, [tree || log ? mid : hero], atlas, Number(q.get('frame') ?? 96))
+  const frame = Number(q.get('frame') ?? (tree ? 128 : 96))
+  const atlasI = fern ? null : bakeImpostors(renderer, [tree || log ? mid : hero], atlas, frame)
   const bakeMs = performance.now() - t4
   // The game's full set: every variant into one atlas, as covered entry does it.
   let allBakeMs = -1
@@ -213,10 +214,16 @@ async function main() {
     geometry.computeVertexNormals()
     const specimen = new THREE.Mesh(geometry, new THREE.MeshStandardNodeMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1 }))
     specimen.castShadow = specimen.receiveShadow = true
-    scene.add(specimen)
-    camera.position.set(0.1, 1.26, Math.max(2.55, 3.3 / camera.aspect))
-    camera.lookAt(0, 0.58, 0)
-    shadowSpan = 3
+    const bed = view === 'bed'
+    for (let k = 0; k < (bed ? 20 : 1); k++) {
+      const plant = specimen.clone()
+      plant.rotation.y = k * 2.4
+      if (bed) plant.position.set((k % 5 - 2) * 1.98 + Math.sin(k) * 0.34, 0, (Math.floor(k / 5) - 1.5) * 1.69)
+      scene.add(plant)
+    }
+    camera.position.set(0.1, bed ? 1.66 : 0.88, bed ? 8 : 2)
+    camera.lookAt(0, bed ? 0.46 : 0.52, 0)
+    shadowSpan = bed ? 10 : 3
     sun.shadow.normalBias = 0.003
   } else if (log) {
     place(hero, 0, 0)
@@ -227,6 +234,26 @@ async function main() {
     camera.position.set(0.65, 1.6, view === 'up' ? 3.5 : 6)
     camera.lookAt(0, view === 'up' ? 14 : 1.96, 0)
     shadowSpan = view === 'up' ? 66 : 13
+  } else if (tree && view === 'foot') {
+    place(hero, 0, 0)
+    camera.position.set(0.5, 1.6, 12)
+    camera.lookAt(0, 5.4, 0)
+    shadowSpan = 16
+  } else if (tree && view === 'family') {
+    for (const [i, age] of (['giant', 'giant', 'old', 'young'] as const).entries()) {
+      place(redwoodTree(age, 18 + i, 'hero', look), (i - 1.5) * 21, 0, 0, [1, 1, 0.83, 0.6][i])
+    }
+    camera.position.set(0, 8, Math.max(69, 85 / camera.aspect))
+    camera.lookAt(0, 28, 0)
+    shadowSpan = 74
+  } else if (tree && view === 'handover') {
+    const distance = Number(q.get('distance') ?? 120)
+    const level = q.get('level')
+    if (level === 'baked') impostorAt(0, 0)
+    else place(level === 'far' ? model('far') : mid, 0, 0)
+    camera.position.set(0, 1.6, distance)
+    camera.lookAt(0, 29, 0)
+    shadowSpan = 70
   } else if (tree && view === 'compare') {
     // Same pose at 300 m. The third tree uses the chosen impostor frame resolution.
     place(mid, -38, -300)
