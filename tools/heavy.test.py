@@ -785,7 +785,7 @@ class PhaseTests(HeavyCase):
     def fake_release(self, body=''):
         # Stands in for release.sh once it can share: takes the hold over as 'running'.
         path = self.root / 'release'
-        path.write_text(f'#!/bin/sh\npython3 "{SCRIPT.with_suffix(".py")}" hold running $$ || exit 3\necho started >> {self.root}/release-ran\n{body}\n')
+        path.write_text(f'#!/bin/sh\npython3 "{SCRIPT.with_suffix(".py")}" hold running $$ || exit 3\necho started >> {self.root}/release-ran\necho "$3" >> {self.root}/modes\n{body}\n')
         path.chmod(0o755)
         return path
 
@@ -807,6 +807,26 @@ class PhaseTests(HeavyCase):
         out, _ = ship.communicate(timeout=LIMIT)
         self.assertIn('GATE WAIT', out); self.assertIn('GATE PASSED', out)
         self.assertEqual((self.root / 'mira-ship-7.done').read_text().strip(), 'release rc=0')
+
+    def test_the_dry_run_waits_at_the_gate_too(self):
+        # #920: it ran before the gate, on a busy machine, and its smoke test failed a good build.
+        load = self.root / 'load'; load.write_text('20.00')
+        ship = self.ship(load, self.fake_release(), {'MIRA_SHIP_DRY': '1'})
+        self.until('the gate hold', self.hold_text)
+        time.sleep(3)
+        self.assertFalse((self.root / 'modes').exists(), 'the dry run started on a busy machine')
+        load.write_text('3.00')
+        out, _ = ship.communicate(timeout=LIMIT)
+        self.assertEqual((self.root / 'modes').read_text().splitlines(), ['--dry-run', ''])
+        self.assertEqual(out.count('GATE PASSED'), 2, 'one gate before the dry run and one before the release')
+
+    def test_a_failed_dry_run_reports_how_busy_the_machine_was(self):
+        load = self.root / 'load'; load.write_text('3.00')
+        ship = self.ship(load, self.fake_release('echo "SMOKE MACHINE smoke start: idle 40%"; echo other; echo "SMOKE MACHINE smoke end: idle 41%"; exit 1'), {'MIRA_SHIP_DRY': '1'})
+        out, _ = ship.communicate(timeout=LIMIT)
+        result = ['dry run failed rc=1', 'SMOKE MACHINE smoke start: idle 40%', 'SMOKE MACHINE smoke end: idle 41%']
+        self.assertEqual((self.root / 'mira-ship-7.done').read_text().splitlines(), result)
+        self.assertIn('DONE: ' + '\n'.join(result), out)
 
     def test_ship_gives_up_at_the_gate_timeout_and_lifts_its_hold(self):
         load = self.root / 'load'; load.write_text('20.00')

@@ -2,6 +2,18 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 24 December (about 11:47 AM PST): the art guide is approved, and loading a prepared mesh becomes a question to test (`#1065`)
+
+**Decided** by the owner after reading the art guide for modeling agents, in three parts:
+
+1. **All 26 numbered rules (N1 to N26) are approved.** They cover form, skeletons, animation, fur, wetness, glow, how plants and rocks meet the ground, triangle limits, and the proof shown before a model is accepted.
+2. **Generating at run time stays the default. A prepared mesh may be tested against it for each new type of entity.** The modeler runs the comparison and recommends one. A type is loaded only after the owner approves it by name.
+3. **The Expert Modeler profile builds every model:** creatures, characters, vegetation, vehicles and the rest (named by the owner about 11:45 AM the same day). Other builders keep the systems, tests, captures and review. The owner wants the choice of modeling agent looked at again when new models are released.
+
+**Why.** Nobody had written down how to rig, animate or ground a model here, and the first mountain goats showed it in their necks. The owner also asked whether generating everything costs quality. Our own record is mixed. The generated fir (`#762`) read better than a premade spruce at 400 m and was close at 40 m, but the note written at the time still found it lighter up close, against more than four times the triangles. The entry of 19 December below gives that comparison to the fir outright. The prepared Omega body (`#783`) and the loaded Alpine rock surface (`#762`) both beat the generated versions. No animal has been made both ways.
+
+**What it changes.** The rules live in `.claude/skills/mira-art-style/SKILL.md` and the files beside it, and `generate-or-load.md` there sets out what each route costs and what a fair test is. `AGENTS.md` section 1, `docs/ART-STYLE.md` sections 4 and 5 and `docs/PERFORMANCE-STANDARDS.md` section 4 agree with them. The mountain goat is the first head to head. The size limits, the ban on third-party meshes and the rule that the first download and the lobby request no model file are unchanged (`#1025`), so the build gate still refuses every model file except Omega's until the owner approves another type.
+
 ## Thursday 24 December (about 9:55 AM PST): the Mac stays responsive; suites, builds and captures run on Nexus (`#1050`)
 
 **Decided** by the owner, after his answers to question cards took 10 to 30 seconds to register and a preview he had asked for could not start: "Can't you run the beta releases Unit Suite on the Nexus? Why are you allowing these things to overload this box here? This box needs to be responsive at all times." And: "Now that the Nexus is available, you should revisit your logic about what you run where. It's been taking me more than 10, sometimes even 30 seconds, for every single question I answer to register here. This is unacceptable. You need to keep yourself responsive at all times."

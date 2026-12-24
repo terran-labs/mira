@@ -495,6 +495,8 @@ else
   # Promote skips this: the same bytes were deployed and checked here when they shipped as a beta.
   if [ -z "$PROMOTE" ]; then
   machine quiet
+  # Wait for an idle machine here, before the deploy: after it, an unchecked build is on the beta address.
+  [ -n "$STUB" ] || python3 tools/smoke-busy.py wait staging || true
   if [ -n "$RESUME" ]; then
   # Nothing is copied or deployed: the checks read the frozen copy itself. (STAGING_DEST stays
   # unset: on_exit removes it, and it must never name a frozen copy.)
@@ -547,7 +549,9 @@ else
     # Staging has its own crash budget, larger than production's: a crash is the machine, not
     # the game, so it is a rerun, up to four; a game failure stops the release at once.
     _prod_crashes="${MIRA_CRASH_COUNT:-}"; MIRA_CRASH_COUNT="$(mktemp /tmp/syn3h-crash-count-staging.XXXXXX)"; MIRA_CRASH_CAP=4
-    _staging_ok=1; run_smoke "$STAGING_URL" "$LOG-staging-smoke.log" "$SHOT_PARENT/evidence" || _staging_ok=""
+    _staging_ok=1; MIRA_BUSY_WAIT_S=0; export MIRA_BUSY_WAIT_S
+    run_smoke "$STAGING_URL" "$LOG-staging-smoke.log" "$SHOT_PARENT/evidence" || _staging_ok=""
+    unset MIRA_BUSY_WAIT_S
     MIRA_CRASH_CAP=2; if [ -n "$_prod_crashes" ]; then MIRA_CRASH_COUNT="$_prod_crashes"; else unset MIRA_CRASH_COUNT; fi
     [ -n "$_staging_ok" ] || fail "net-smoke failed on staging (production untouched; see $LOG-staging-smoke.log)"
   fi

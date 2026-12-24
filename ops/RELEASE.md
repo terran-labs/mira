@@ -80,13 +80,16 @@ never change).
 ## The two steps
 
 1. **Beta.** The Orchestrator assembles the train on the Foreman's word, runs the train's checks,
-   then `tools/ship.sh <n> "note" --beta` (Nexus pass, gap, dry run, load gate, then `tools/release.sh <n>
+   then `tools/ship.sh <n> "note" --beta` (Nexus pass, gap, load gate, dry run, load gate again, then `tools/release.sh <n>
    "note" --beta`). That freezes the build, deploys the frozen copy unedited to the staging
    Worker, checks it there (settle, frozen versions, full two-player smoke) and at
    https://beta.mira.cc/ (certificate, socket, short public check), and records it in
    `release-notes/betas.tsv` (version, milestone, commit, time, frozen id; commit it with the
-   beta's record). Last, it checks room voice between two players on the live beta. A failure
-   there prints `VOICE CHECK FAILED` and leaves the beta up: pass it on with the version. Production is
+   beta's record). Each two-player smoke waits up to ten minutes for half the processor to be idle
+   (on staging, before the deploy), then goes on; `ship.sh` ends with how busy the machine was, and
+   the operator passes those lines on (`tools/smoke-busy.py`, #920). Last, it checks room voice
+   between two players on the live beta. A failure there prints `VOICE CHECK FAILED` and leaves the
+   beta up: pass it on with the version. Production is
    not touched and no production tag is made. The Orchestrator tells the Foreman the version and
    the frozen id; the Foreman tells the owner.
 2. **Promote.** Before asking for the owner's words, the coordinator runs
