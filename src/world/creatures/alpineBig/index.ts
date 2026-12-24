@@ -109,6 +109,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       a.distance = (eye.x - x) ** 2 + (eye.y - p.y) ** 2 + (eye.z - z) ** 2
       root.visible = a.distance < ((mobile ? 84 : 148) * range) ** 2
       if (root.visible || first) {
+        a.model.rig.tread = a.bear && i ? climb : ground
         applyCreaturePose(a.model.rig, member, p)
         if ('jaw' in a.model) a.model.pose(frame.elk)
         else a.model.pose(frame.bear)

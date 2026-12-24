@@ -1,6 +1,9 @@
 import * as THREE from 'three/webgpu'
-import { color, joint, mix, sides, smooth, type Coat } from '../../worldFauna/sculpt'
-import { brow, cream, face, legs, part, skeleton } from './shared'
+import { color, joint, mix, sides, smooth, Sculpt, type Coat } from '../../worldFauna/sculpt'
+import { carryHead, placeOf } from '../../chain'
+import { fixed, strand } from '../../worldFauna/skin'
+import { legs } from './shared'
+import { at, V, valleySkeleton, pelt, sockets, lids, tailFur, finishCoat, type ValleyBones } from './pelt'
 
 export type BearKind = 'adult' | 'cub'
 export interface BearLook {
@@ -11,6 +14,9 @@ export interface BearLook {
   sniff: number
   yaw: number
   blink: number
+  time?: number
+  gather?: number
+  chew?: number
 }
 
 export const bearScale = { adult:1, cub:.49 }
@@ -19,116 +25,176 @@ export const bearLegs = legs(
   {hipX:-.39,hipY:.67,upper:.265,lower:.245,cannon:.168,ankle:.078,footX:-.413},
   .174,.192)
 
-// Black bears in the Sierra are brown more often than black. A brown coat also keeps its shape in
-// the shade of the firs, where a black one was a hole in the picture.
-const night = color(0x3d2b24), sable = color(0x76523a), chestnut = color(0x8a6244)
-const cinnamon = color(0xc09a6e), lip = color(0x22191a)
+const dark = color(0x271c1b), sable = color(0x51382d), umber = color(0x744f36)
+const cinnamon = color(0xbf9163), pad = color(0x21191a)
 const { lerp } = THREE.MathUtils
 
-export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult') {
-  const cub = kind === 'cub'
-  root.scale.setScalar(bearScale[kind])
-  const fur = cub ? color(0x5e4232) : sable
-  const { rig, body, limb, settle } = skeleton(ctx,root,bearLegs,fur,true)
-  part(ctx,body,'Black bear mantle',(s,d) => {
-    // A level back, a full rump and a deep chest. The coat falls in
-    // warmer bands as it turns under the belly.
-    const rows = [[-.661,.024,0,.064,.071],[-.599,.018,0,.203,.187],
-      [-.463,-.002,0,.314,.269],[-.286,-.011,0,.328,.288],
-      [-.055,-.028,0,cub ? .352 : .318,cub ? .306 : .282],
-      [.152,-.023,0,.314,.264],[.344,-.007,0,.303,.243],
-      [.486,.004,0,.252,.201],[.554,.028,0,.177,.17],[.608,.047,0,.082,.095]]
-    s.loft(d === 2 ? [rows[0],rows[2],rows[4],rows[6],rows[8],rows[9]] : rows,
-      (p,h,f,t) => {
-        const guard = mix(fur,night,.28+.4*h+.11*Math.cos(14*f+23*t))
-        return mix(guard,chestnut,.43*smooth(-h,.23,.98)+.16*smooth(h,.76,1))
-      }, {rings:[19,11,6][d],steps:d ? 1 : 2,coat:d ? 0 : .027})
-    if (d < 2) s.loft([[-.564,.097,0,.047],[-.658,.073,0,.061],[-.704,.02,0,.029]],
-      night,{rings:d ? 6 : 9,steps:d ? 1 : 2})
-  })
-
-  const neck = joint(body,'Ruff',.38,.035)
-  part(ctx,neck,'Cinnamon bib',(s,d) => {
-    const rows = [[-.099,-.014,0,.191],[.039,.026,0,.24,.208],
-      [.17,.016,0,.214,.189],[.268,0,0,.166,.161],[.346,0,0,.122]]
-    s.loft(d === 2 ? [rows[0],rows[2],rows[4]] : rows,(p,h,f,t) => {
-      const bib = 1-smooth(Math.abs(t-.54+.42*Math.abs(f)),.03,.17)
-      return mix(mix(fur,night,.45*h+.29*t),cream,bib*smooth(-h,.54,.98)*(cub ? .68 : .38))
-    },{rings:[15,8,4][d],steps:d ? 1 : 2,coat:d ? 0 : .027})
-  })
-  const head = joint(body,'Bear skull')
-  head.scale.setScalar(cub ? 1.22 : 1)
-  const end = cub ? .229 : .298
-  part(ctx,head,'Honey muzzle',(s,d) => {
-    const rows = [[-.178,.012,0,.06],[-.124,.008,0,.14,.151],[-.056,.018,0,.167,.177],
-      [.052,.009,0,.159,.165],[.122,-.009,0,.129,.136],
-      [end*.72,-.042,0,.098,.103],[end*.94,-.057,0,.076,.084],[end,-.046,0,.046,.065]]
-    s.loft(d === 2 ? [rows[0],rows[2],rows[4],rows[6],rows[7]] : rows,
-      (p,h,f,t) => {
-        const mask = mix(night,fur,.25+.58*Math.abs(f))
-        const bridge = smooth(t,.49+.12*h,.77+.11*h)
-        return mix(mask,mix(chestnut,cinnamon,.61-.39*h),bridge)
-      },{rings:[17,10,5][d],steps:d ? 1 : 2,coat:d ? 0 : .009,grain:2})
-    if (!d) {
-      s.loft([[.066,-.081,0,.046,.076],[end*.59,-.118,0,.045,.076],
-        [end*.9,-.111,0,.024,.063],[end*.96,-.089,0,.009,.034]],
-        brow,{rings:9,steps:2})
-      for (const side of sides) {
-        s.tube([[end*.46,-.087,side*.098,.002],[end*.7,-.103,side*.081,.006],
-          [end*.92,-.097,side*.056,.004],[end*.966,-.093,0,.002]],lip,6)
-        s.tube([[.039,.071,side*.145,.005],[.085,.073,side*.139,.014],
-          [.124,.048,side*.115,.004]],chestnut,7)
-      }
+function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: number) {
+  const root = b.rig.root, hide = pelt(b, bearLegs, true), eyes = sockets(b, true, cub)
+  const body = new Sculpt(ctx, root, 'Sierra black bear', false, hide.back)
+  const poll = at(b.head, root), size = b.head.scale.x
+  const face = (x: number, y: number, h: number, w: number) =>
+    [poll.x + x * size, poll.y + y * size, 0, h * size, w * size]
+  // The rump stands above the blades. The cub's deeper flank rounds into its cheek.
+  body.loft([
+    [-.674,.675,0,.068,.079],[-.619,.66,0,.211,.195],[-.516,.655,0,.308,.258],
+    [-.398,.667,0,.346,.288],[-.287,.657,0,.342,.29],[-.158,.633,0,.325,.283],
+    [-.043,.616,0,cub ? .34 : .314,cub ? .301 : .267],[.082,.626,0,.304,.246],
+    [.196,.646,0,.316,.241],[.295,.657,0,.322,.249],[.387,.66,0,.298,.23],
+    [.461,.678,0,.246,.201],[.52,.698,0,.197,.172],
+    face(-.064,-.045,.176,.157),face(.002,-.009,.155,.15),face(.055,.001,.139,.139),
+    face(.106,-.007,.114,.119),face(.139,-.017,.088,.098),
+    face(end*.68,-.034,.066,.084),face(end*.84,-.037,.061,.078),
+    face(end*.96,-.034,.055,.063),face(end,-.032,.037,.043),
+  ], (p,h,f) => {
+    const x = (p.x - poll.x) / size
+    const warm = .28 + .18 * h + .12 * Math.cos(p.x * 9 + p.y * 14)
+    const wool = mix(mix(fur, umber, warm), dark, .48 * smooth(-h, .15, .99))
+    const mask = mix(wool, dark, smooth(x, -.05, .098) * .5)
+    const throat = (1 - smooth(Math.abs(p.x - .503 + .42 * Math.abs(p.z)), .015, .084)) * smooth(-h, .42, .99)
+    const bridge = smooth(x, .093 + .044 * h, .185 + .039 * h)
+    return mix(mix(mask, cinnamon, .43 * throat), mix(umber,cinnamon,.67 - .31 * h), bridge)
+  }, {rings:14, nearRings:22, steps:2, fixedUp:[0,1,0], sockets:[...hide.legs.map(l => l.socket), ...eyes]})
+  const blink = lids(ctx, body, b, eyes, fur)
+  hide.legs.forEach(({ socket, skin, elbow, wrist, pad: sole }, i) => {
+    const { footX:x, footZ:z, fore } = bearLegs[i]
+    const row = (shift: number, y: number, h: number, w: number) =>
+      [lerp(x, elbow.x, shift), y, z, h, w]
+    const bulge = fore ? 1 : 1.09
+    const broad = cub ? 1.09 : 1
+    body.over(skin).limb(socket, [
+      row(.54,elbow.y-.025,.126*bulge,.109),row(.51,elbow.y-.059,.116*bulge,.102),
+      row(.39,lerp(elbow.y,wrist.y,.54),.098,.091),row(.18,wrist.y+.032,.089,.082),
+      row(.04,wrist.y,.081,.078),row(0,.166,.081,.078),row(0,.123,.085,.084),
+      [x+.017,.094,z,.105,.092*broad],[x+.036,.062,z,.124,.099*broad],
+      [x+.038,.033,z,.129,.099*broad],[x+.034,.004,z,.113,.083*broad],
+    ], (p,h,f) => {
+      const guard = mix(fur, dark, .37 * smooth(-p.y, -.37, -.098) + .21 * (1 - f * Math.sign(z)))
+      return mix(pad,guard,smooth(p.y,.006,.027))
+    }, {rings:9, nearRings:12, steps:2, fixedUp:[1,0,0]})
+    body.over(fixed(root, sole))
+    for (let toe = -2; toe <= 2; toe++) {
+      const tip = x + .168 - .007 * toe * toe, lateral = z + toe * .032 * broad
+      body.loft([[tip-.022,.044,lateral,.006],[tip+.004,.034,lateral,.005],[tip+.013,.018,lateral,.001]],
+        pad, {rings:5,steps:1,near:'only'})
     }
   })
-  const { eyes,nose } = face(ctx,head,.094,.033,.142,cub ? .036 : .029,end,-.04,.077)
-  const ears = sides.map(side => {
-    const ear = joint(head,'Round ear',-.069,.122,side*.099)
-    if (cub) ear.scale.setScalar(1.15)
-    part(ctx,ear,'Ear velvet',(s,d) => {
-      const rows = [[0,-.012,0,.022,.042],[0,.036,side*.017,.032,.068],
-        [-.005,.081,side*.023,.027,.062],[-.008,.113,side*.025,.019,.039],[-.011,.124,side*.023,.006,.01]]
-      s.loft(d === 2 ? [rows[0],rows[2],rows[4]] : rows,
-        (p,h,f,t) => mix(night,chestnut,smooth(-h,.26,.84)*(1-smooth(t,.59,.91))),
-        {rings:[11,7,4][d],steps:d ? 1 : 2,coat:d ? 0 : .006})
-    })
-    return ear
+  finishCoat(ctx, body, {
+    hairs:[2780,480,0,0], length:.055, root:1.115, tip:1.25,
+    thick(p,n) {
+      if (p.x > poll.x + .065 && p.y > poll.y - .038) return 0
+      return smooth(p.y,.019,.049) * (.19 + .67 * (1 - Math.abs(n.z)) + .32 * (1 - smooth(p.y,.1,.21)))
+    },
+    lie(p,n,random,along,hair) {
+      const foot = 1 - smooth(p.y,.063,.208), face = smooth(p.x,poll.x-.084,poll.x+.134)
+      const sleeve = 1 - smooth(p.y,.29,.56)
+      const wave = Math.sin(23*p.y + 33*p.x + 2*Math.sin(26*p.z))
+      along.set(-.96 + .69*sleeve + 1.14*foot + .22*wave, -.62 - .57*sleeve,
+        .24*Math.sin(27*p.z+1.6*wave) + .11*(random()-.5)).projectOnPlane(n).normalize()
+      const long = smooth(-n.y,.21,.94) + sleeve*smooth(-n.x,.15,.89)
+      hair.spread = .88
+      hair.lift = .82 + .16*long
+      return (.051+.026*long) * (1-.54*foot) * (1-.79*face) * (.69+.64*random())
+    },
   })
+  return blink
+}
 
-  const spine = new THREE.Quaternion(), angles = new THREE.Euler()
-  const reach = new THREE.Vector3(), forward = new THREE.Vector3(1,0,0)
-  const hanging = [.27,1.22,.04,-.59], seated = [.16,.74,.32,-.13]
-  const haunch = [1.31,1.44,.61,.34]
-  const frontCurl = [-.62,1.48,.14,-.48], rearCurl = [1.27,-1.02,.65,.38]
+function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color) {
+  const { head, jaw, ears, rig:{ root } } = b
+  const nose = joint(head, 'Nose tip', end+.022, -.019)
+  const leather = new Sculpt(ctx, head, 'Nose pad', true, fixed(root,head))
+  leather.loft([[end-.046,-.011,0,.036,.055],[end-.009,-.012,0,.043,.063],
+    [end+.016,-.014,0,.031,.051],[end+.022,-.02,0,.016,.028]],0x1b1516,{rings:8,nearRings:12})
+  for (const side of sides) leather.oval([end+.016,-.014,side*.032],[.007,.008,.012],0x080607,-.38,6,'only')
+  leather.finish()
+  const chin = new Sculpt(ctx, head, 'Lower lip', false, strand(root, head, [
+    {bone:jaw, at:at(jaw,root), way:V(.48,-1), soft:.05},
+  ]))
+  chin.loft([[.037,-.072,0,.051,.076],[.114,-.093,0,.044,.09],[end*.7,-.103,0,.036,.072],
+    [end*.91,-.092,0,.023,.057],[end*.96,-.08,0,.01,.04]],
+    (p,h,f,t) => mix(mix(fur,cinnamon,.73*t),dark,smooth(h,.06,.56)), {rings:8,nearRings:12,near:true})
+  chin.finish()
+  ears.forEach((ear,i) => {
+    const s = sides[i]
+    const rim = new Sculpt(ctx,ear,'Round ear',false,fixed(root,ear))
+    rim.loft([[0,-.019,0,.026,.047],[0,.037,s*.012,.032,.067],
+      [.003,.078,s*.016,.029,.062],[.006,.113,s*.019,.018,.043],[.006,.126,s*.02,.006,.012]],
+      (p,h,f,t) => {
+        const hollow = smooth(h,.36,.96) * (1-smooth(t,.61,.92))
+        p.x -= .014*hollow
+        return mix(mix(fur,umber,.55*t),dark,hollow)
+      }, {rings:8,nearRings:13, fixedUp:[1,0,0]})
+    rim.finish()
+  })
+  return nose
+}
+
+export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult') {
+  const cub = kind === 'cub', end = cub ? .247 : .313
+  root.scale.setScalar(bearScale[kind])
+  const b = valleySkeleton(root,bearLegs,true,cub ? 1.15 : 1)
+  const { rig, pelvis, loin, chest, head, neck, jaw, eyes, ears } = b
+  const fur = cub ? color(0x49332a) : sable
+  const blink = mantle(ctx,b,cub,fur,end)
+  const nose = features(ctx,b,end,fur)
+  tailFur(ctx,b,fur,dark)
+
+  const aim = new THREE.Quaternion(), turn = new THREE.Euler()
+  const target = V(), pole = V(), chin = V(), reach = V()
+  const sway = (t: number, angle: THREE.Euler) => angle.set(0,.17*Math.sin(t*2.7),.08*Math.sin(t*3.4))
   return {
     rig, nose, eyes, ears,
     pose(p: BearLook) {
-      const roll = Math.PI*p.roll
-      const standing = p.stand*(1-p.roll), sitting = p.sit*(1-p.stand)*(1-p.roll)
-      const pitch = 1.445*standing+1.06*sitting
-      const rub = p.scratch*standing
-      const tuck = smooth(p.roll,0,.25)
-      body.quaternion.copy(rig.trunk.quaternion).multiply(spine.setFromEuler(angles.set(roll+.105*rub,0,pitch)))
-      // Pivot over the planted hips. The shoulders can rub sideways without
-      // translating the hind paws, and the head counter-rotates to look ahead.
-      body.position.set(.39,0,0).applyQuaternion(body.quaternion)
-      body.position.x -= .39
-      body.position.y += lerp(.67-.357*sitting,.339,tuck)
-      for (let i = 0; i < 4; i++) {
-        const front = i < 2
-        if (p.roll > 0) limb(i,tuck,front ? frontCurl : rearCurl,0,roll)
-        else if (front) limb(i,standing+sitting,standing ? hanging : seated,.27*(standing+sitting))
-        else limb(i,sitting,haunch,.11*sitting)
+      const time = p.time ?? 0, roll = Math.PI*p.roll, tuck = smooth(p.roll,0,.34)
+      const stand = p.stand*(1-p.roll), sit = p.sit*(1-p.stand)*(1-p.roll)
+      const draw = sit*(p.gather ?? 0), chew = p.chew ?? 0, rub = p.scratch*stand
+      const yaw = lerp(p.yaw,.29,draw), pitch = 1.31*stand + .59*sit
+      const lean = Math.sin(time*2.4)
+      pelvis.position.y = -.368*sit - .332*tuck
+      pelvis.rotation.set(roll+.092*rub,0,pitch,'ZXY')
+      loin.rotation.set(.094*rub,-.048*yaw,.073*stand-.082*sit)
+      chest.rotation.set(.066*rub-.065*draw,-.046*yaw,.007*lean-.124*draw)
+      b.shoulders(1-stand-sit-tuck, .009*lean - .023*sit, draw)
+      neck.spread(-.55*yaw,.22*p.sniff-.81*stand-.48*sit-.46*draw,.13*draw)
+      aim.setFromEuler(turn.set(.19*draw,-yaw,.245*p.sniff-pitch-.37*draw+.14*tuck,'YZX'))
+      carryHead(neck,head,nose.position,aim,1.18)
+      jaw.rotation.z = -.068*chew
+      jaw.position.z = .009*chew
+      blink(p.blink,yaw)
+      for (let i = 0; i < ears.length; i++) {
+        ears[i].rotation.set(sides[i]*(.19-.08*p.sniff),-.24*yaw+.036*Math.sin(time*3.2+i),-.066*p.sniff)
       }
-      if (sitting || p.roll) settle()
-      const lifted = standing+sitting
-      head.position.set(.682+.028*p.sniff-.061*lifted,.053+.074*p.sniff-.103*lifted-.044*tuck,.092*Math.sin(p.yaw))
-      head.rotation.set(0,-p.yaw,-pitch+.28*p.sniff-.045+.21*tuck,'YZX')
-      reach.subVectors(head.position,neck.position)
-      neck.scale.x = reach.length()/.31
-      neck.quaternion.setFromUnitVectors(forward,reach.normalize())
-      eyes.scale.y = Math.max(.02,1-p.blink)
-      for (let i = 0; i < 2; i++) ears[i].rotation.set(sides[i]*(.17-.13*p.sniff),-.21*p.yaw,-.11*p.sniff)
+      b.flag.trail(time,.13,sway)
+      // Draw the paw back to the tilted mouth. The other arm carries the
+      // chest while both hind pads come forward to either side of the belly.
+      placeOf(jaw,root,chin)
+      placeOf(nose,root,reach)
+      reach.lerp(chin,.4).add(target.set(-.071,-.158,.068))
+      for (let i = 0; i < 4; i++) {
+        const { fore, footZ:z, hipX } = bearLegs[i], side = Math.sign(z)
+        pole.set(fore ? -1 : 1,0,side*.13)
+        let weight = fore ? stand+sit : sit
+        if (tuck) {
+          weight = tuck
+          target.set(hipX + (fore ? .125 : -.086),-.416,z*1.33).applyAxisAngle(axis,roll)
+          target.y = Math.max(.116,target.y + .358)
+          turn.set(roll,0,fore ? -.53 : .43,'XYZ')
+          pole.z = side*.42
+        } else if (fore) {
+          const rise = stand ? 1 : 0
+          target.set(.228 + .08*rise,rig.legs[i].foot.position.y+.966*rise,z*(1.18+.18*rise))
+          if (i === 0) target.lerp(reach,draw)
+          turn.set(-.43*draw*(1-i),-.13*side+.35*draw*(1-i),-.8*rise+.19*draw*(1-i),'XYZ')
+          pole.y = -.73*rise
+        } else {
+          target.set(-.086,rig.legs[i].foot.position.y+.072,z*1.37)
+          turn.set(.08*side,-.33*side,.69,'XYZ')
+        }
+        b.step(i,weight,target,turn,pole)
+      }
     },
   }
 }
+
+const axis = V(1)
