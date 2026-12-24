@@ -1,8 +1,9 @@
 /**
  * What becomes of a goat that is still in the way when a vehicle is nearly on it (#820). It never hurries
  * off and never pushes a vehicle. With a second or two in hand it gives way as a goat on a trail does, a
- * few plain steps and no more, and wanders back when the vehicle has gone. With no time for that its protective field (shield.ts)
- * lifts it a hand's breadth and carries it off the vehicle's flank, sets it down there, and it walks back.
+ * few plain steps and no more, and wanders back when the vehicle has gone. With no time for that its protective
+ * field (shield.ts) takes the weight off its hooves, keeps it clear of the vehicle's flank as it trots aside,
+ * and sets it down there. Nothing shows: the owner's field is invisible until something touches the animal.
  *
  * It is a picture, not a plan: each client works it out from the vehicles it sees, as it does the field's
  * flash, and the goat's place in the world, its trips and the room's records do not change.
@@ -23,10 +24,12 @@ export interface BubbleRide {
   side: number; hx: number; hz: number
   /** Whether its bubble has it, rather than its feet, and the seconds since it last needed that. */
   carried: boolean; idle: number
+  /** How far through a pair of steps its legs are while it is carried, 0 to 1. */
+  beat: number
   hooves: Hoof[]
 }
 export const newBubbleRide = (): BubbleRide => ({
-  x: 0, z: 0, lift: 0, y: 0, side: 1, hx: 1, hz: 0, carried: false, idle: 0,
+  x: 0, z: 0, lift: 0, y: 0, side: 1, hx: 1, hz: 0, carried: false, idle: 0, beat: 0,
   hooves: Array.from({ length: 4 }, () => ({ x: 0, z: 0, fromX: 0, fromZ: 0, step: 1 })),
 })
 
@@ -134,13 +137,16 @@ export function stepBubbleRide(ride: BubbleRide, goat: Rider, vehicles: readonly
 function walkHooves(ride: BubbleRide, vx: number, vz: number, scale: number, dt: number): void {
   const { hooves } = ride, time = STEP * Math.sqrt(scale)
   if (ride.carried || ride.lift > .02) {
-    // Off the ground they hang under it, trailing a little.
-    for (const hoof of hooves) {
+    // Off the ground they hang under it, trailing a little, and go on stepping: it trots, it does not slide.
+    ride.beat = (ride.beat + dt / (2 * time)) % 1
+    for (const [i, hoof] of hooves.entries()) {
       const dx = hoof.x - ride.x, dz = hoof.z - ride.z, k = Math.min(Math.max(0, 1 - dt * 14), .12 * scale / Math.max(1e-6, Math.hypot(dx, dz)))
-      hoof.x = ride.x + dx * k; hoof.z = ride.z + dz * k; hoof.step = 1
+      hoof.x = hoof.fromX = ride.x + dx * k; hoof.z = hoof.fromZ = ride.z + dz * k
+      hoof.step = Math.min(1, 2 * ((ride.beat + (i === 0 || i === 3 ? 0 : .5)) % 1))
     }
     return
   }
+  ride.beat = 0
   // A hoof lands ahead of the body by half of what the body will do while it is down.
   const goalX = ride.x + vx * time / 2, goalZ = ride.z + vz * time / 2
   let stepping = false

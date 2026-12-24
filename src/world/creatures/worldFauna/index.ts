@@ -156,9 +156,8 @@ interface Deer extends Watcher, Shielded, CreatureTripState {
   settled?: number
   /** The time before which it will not consider stepping aside again. */
   aside?: number
-  /** Where its field has carried it out of the way of a vehicle, for one that never pushes, and when it was last set down. */
+  /** Where its field has carried it out of the way of a vehicle, for one that never pushes. */
   ride?: BubbleRide
-  landed?: number
   /** How far down its head is, eased, for one that may be asked to move in the middle of a mouthful. */
   feed?: number
   /** 0 to 1: how far a goat making way has turned its mind from whoever is near. */
@@ -760,10 +759,9 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       deflectVehicle(bounceOut.vehicleId, bounceOut.vx, bounceOut.vy, bounceOut.vz, bounceOut.wx, bounceOut.wy, bounceOut.wz)
     }
     const newPulse = target.shieldState.pulseSeq > (target.lastShieldPulseSeq ?? 0)
-    if (newPulse || target.shieldVisual || target.shieldState.carrying) {
+    if (newPulse || target.shieldVisual) {
       if (newPulse) target.lastShieldPulseSeq = target.shieldState.pulseSeq
       const visual = target.shieldVisual ??= acquireCreatureShield()
-      if (!newPulse) visual.seen(target.shieldState.pulseSeq)
       visual.update(dt, seconds, target.shieldState, shieldActor.x + shieldOffX, shieldActor.y, shieldActor.z + shieldOffZ,
         target.shieldRx, target.shieldRy, target.shieldRz, yaw, cheap)
       if (!visual.mesh.visible) {
@@ -820,7 +818,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   /** Forget what a goat was doing: its body is about to be another band's. */
   const release = (goat: Deer) => {
     forgetTrips(goat)
-    goat.quietSince = goat.visit = goat.ride = goat.landed = goat.aloof = undefined
+    goat.quietSince = goat.visit = goat.ride = goat.aloof = undefined
     goat.feed = undefined
     goat.touching?.clear()
     goat.shieldState = createCreatureShieldState()
@@ -1056,14 +1054,12 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         deer.visitor = undefined
         break
       }
-      // One still in the way takes a few steps, or is carried clear in its bubble when there is no
-      // time for them, and then shakes its head once it is down.
+      // One still in the way takes a few steps, or its field helps it clear when there is no time for them.
       let dodging = false
       if (of.sidesteps && faunaShield.value > 0) {
-        const ride = deer.ride ??= newBubbleRide(), was = ride.lift > .01, { species, scale } = member.spec
+        const ride = deer.ride ??= newBubbleRide(), { species, scale } = member.spec
         dodging = stepBubbleRide(ride,{ x: pose.x, y: pose.y, z: pose.z, radius: species.radius*scale, scale, speed: pose.speed },
           rammers,paused || frozen ? 0 : dt,dxW,(dx,dz) => land(pose.x+dx,pose.z+dz)-land(pose.x,pose.z))
-        if (was && ride.lift <= .01) deer.landed = simTime
         if (dodging) applyBubbleRide(ride,member,land,pose)
       }
       const distance = dist2W(eye.x, eye.z, pose.x, pose.z) + (eye.y - pose.y) ** 2
@@ -1077,7 +1073,6 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         continue
       }
       shieldOffX = of === goatHerd ? of.offsetX : tileOffsetX; shieldOffZ = of === goatHerd ? of.offsetZ : tileOffsetZ
-      deer.shieldState.carrying = dodging && deer.ride!.lift > .04
       if (!paused) syncShield(deer,pose.x,pose.y,pose.z,pose.yaw,dodging,dt,simTime,vehicles,mobile || distance > 55*55)
       applyCreaturePose(deer.rig,member,pose)
       root.position.x += of.offsetX; root.position.z += of.offsetZ
@@ -1135,10 +1130,9 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       const cruise = member.spec.species.walk.speed*member.spec.scale
       let feed = dodging && deer.ride!.carried ? 0 : Math.max(pose.graze,pose.drink)
       if (of.sidesteps) feed = deer.feed = deer.feed === undefined ? feed : deer.feed+(feed-deer.feed)*Math.min(1,dt*2.5)
-      const down = deer.landed === undefined ? 1.4 : Math.min(1.4,simTime-deer.landed), shaking = Math.max(0,Math.sin(Math.PI*down/1.4))
       deer.animate(shown%3600+phase,{
-        feed: feed*(1-shaking), alert: Math.max(.75*pose.look,curiosity,shaking),
-        turn: (curiosity > .02 ? toward : scan)*(1-shaking)+.6*Math.sin(down*26)*shaking, rest: pose.rest,
+        feed, alert: Math.max(.75*pose.look,curiosity),
+        turn: curiosity > .02 ? toward : scan, rest: pose.rest,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
       })
     } }
