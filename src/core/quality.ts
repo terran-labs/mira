@@ -1224,7 +1224,7 @@ export class QualityGovernor {
     const timing = RUNG_TIMING[kind === 'base' ? 'resolution' : kind]
     return this.mobile && (kind === 'base' || kind === 'resolution') ? { shedMs: timing.shedMs, climbMs: MOBILE_RECOVERY.climbMs } : timing
   }
-  /** The phone and tablet profile, whose recovery rules differ (MOBILE_RECOVERY). */
+  /** The phone and tablet profile, whose recovery rules differ (MOBILE_RECOVERY). tools/gl-error-probe.mjs, a release gate, reads it by this name. */
   private get mobile() { return resolvedQualityProfile() === 'mobile' }
   private ladderFor(level: QualityLevel) { return buildLadder(level, this.devicePixelRatio, this.postActive, this.resolution, this.ratioCap(level), this.terrainAuto, resolvedQualityProfile(), this.taauAuto) }
   /** The viewport's area in CSS pixels (#810). */
