@@ -198,16 +198,26 @@ export function springSectionAt(c: CavernPlacement, s: number, t: number) {
 }
 
 /**
+ * How far the slot's roof is broken upward where the hill over it is only `cover` metres thick. A
+ * roof that tapers to nothing where the hillside comes down to meet it leaves a paper lip, a hole
+ * torn in a sheet. Rock that thin has fallen: the roof ends where it is still about a metre thick,
+ * in a face with depth (#819).
+ */
+export function thinRoofLift(cover: number): number {
+  return 3.2 * smoothstep(1.5, 0.45, cover)
+}
+
+/**
  * Distance to the air of the mouth at `height` over the bed: the union of the bedding slot, the master
  * joint and its twin where the rock has them, and the driving lane every spring keeps clear.
  */
 export function springCut(
-  c: CavernPlacement, section: ReturnType<typeof springSectionAt>, s: number, t: number, height: number,
+  c: CavernPlacement, section: ReturnType<typeof springSectionAt>, s: number, t: number, height: number, lift = 0,
 ): number {
   const rock = c.springSurvey!
   const rise = Math.max(0, height - 3.5)
   // The slot's banks lean in a little as they rise to the bed above.
-  const slot = smoothMax(section.bank + rise * 0.12, height - section.bed, 1.2)
+  const slot = smoothMax(section.bank + rise * 0.12, height - section.bed - lift, 1.2)
   // Preserve a continuous driving line underneath whatever the rock does.
   const lane = smoothMax(Math.abs(t) - 3.34 + rise * 0.52, height - section.clearance - 0.18 * section.scallop, 0.9)
   let air = smoothMin(slot, lane, 0.8)

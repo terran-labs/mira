@@ -8,7 +8,7 @@
  *
  * Pure TypeScript, deterministic (see ../noise.ts), shared by the terrain pass and the mesher.
  */
-import { channelOffset, springCut, springSectionAt, type SpringSurvey } from './springSection'
+import { channelOffset, springCut, springSectionAt, thinRoofLift, type SpringSurvey } from './springSection'
 import { smoothstep } from '../noise'
 import { wrapDelta } from '../../../../shared/wrap'
 import { fbm3, noise3, smoothMax, smoothMin } from './field'
@@ -885,7 +885,7 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   const tubeH = c.tunnelHeight - FLOOR_LIFT
   const tubeScale = Math.min(half, c.tunnelHeight)
   const spring = c.springSurvey && c.realHole ? springSectionAt(c, s, dt) : null
-  const tube = spring ? springCut(c, spring, s, dt, y - floor)
+  const tube = spring ? springCut(c, spring, s, dt, y - floor, thinRoofLift(ground - floor - spring.bed))
     : y >= tubeTopBase
       ? profiledTubeAbove(c.profile, asym, strataSin, lipStep, ds, dt, across, half, y - tubeTopBase, tubeH, tubeScale)
       : across - half
@@ -1273,6 +1273,7 @@ export function rockFieldColumn(
   const s20 = s * 0.2, t20 = t * 0.2
 
   const spring = c.springSurvey && c.realHole ? springSectionAt(c, s, dt) : null
+  const springLift = spring ? thinRoofLift(ground - floor - spring.bed) : 0
   const floorRelief = floor + 0.2
   let fi = start
   for (let j = 0; j < ny; j++, fi += stride) {
@@ -1282,7 +1283,7 @@ export function rockFieldColumn(
       for (; j < ny; j++, fi += stride) out[fi] = ground - (y0 + j * voxel)
       break
     }
-    const tube = spring ? springCut(c, spring, s, dt, y - floor)
+    const tube = spring ? springCut(c, spring, s, dt, y - floor, springLift)
       : !nearMainTube || y < tubeTopBase ? tubeBelow
       : profiledTubeAbove(profile, asym, strataSin, lipStep, ds, dt, across, half, y - tubeTopBase, tubeH, tubeScale)
     let cavity = tube

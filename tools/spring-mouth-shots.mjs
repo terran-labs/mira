@@ -143,21 +143,31 @@ try {
       console.log('captured', file, shot.label)
       // DIAG=1: the same view with one kind of mesh hidden at a time, to tell which mesh draws what.
       if (process.env.DIAG === '1' && shot.name.startsWith('mouth')) {
-        for (const part of ['talus', 'rock', 'ground', 'water']) {
+        // Every water and ice material in the scene is hidden by itself as well, by name.
+        const liquids = await page.evaluate(() => {
+          const names = new Set()
+          mira.game.scene.traverse(o => { if (o.isMesh && o.visible && /ice|river|still|water|sea|fall|spray|foam|mist/i.test(o.material?.name ?? '')) names.add(o.material.name) })
+          return [...names]
+        })
+        for (const part of ['rock', 'outer', 'ground', ...liquids.map(n => 'liquid:' + n)]) {
           const names = await page.evaluate(part => {
             const { terrain, game } = mira, hidden = [], seen = []
             const hide = o => { if (o && o.visible) { o.visible = false; hidden.push(o) } }
-            if (part === 'talus') hide(terrain.caves.group)
-            if (part === 'rock' || part === 'ground') for (const e of terrain.caverns.entries) {
+            if (part === 'rock' || part === 'ground' || part === 'outer') for (const e of terrain.caverns.entries) {
               if (e.placement.kind !== 'spring-outlet') continue
-              for (const lvl of [e.near, e.far]) if (lvl) { hide(lvl[part]); seen.push(lvl[part]?.name) }
+              for (const lvl of [e.near, e.far]) {
+                if (!lvl) continue
+                // 'outer' is the part of the rock that wears the terrain's material.
+                if (part === 'outer') for (const child of lvl.rock.children) { hide(child); seen.push(child.name) }
+                else { hide(lvl[part]); seen.push(lvl[part]?.name) }
+              }
             }
-            if (part === 'water') game.scene.traverse(o => { if (o.isMesh && /ice|river|still|water|sea/i.test(o.material?.name ?? '')) { seen.push(o.material.name); hide(o) } })
+            if (part.startsWith('liquid:')) game.scene.traverse(o => { if (o.isMesh && o.material?.name === part.slice(7)) { seen.push(o.name || o.material.name); hide(o) } })
             window.__diagHidden = hidden
             return [...new Set(seen)]
           }, part)
           await ticks(page, 20)
-          const diag = `${tag}-${shot.name}-no-${part}.png`
+          const diag = `${tag}-${shot.name}-no-${part.replace(/[^a-z0-9]+/gi, '-')}.png`
           await page.screenshot({ path: resolve(out, diag), timeout: 30_000 })
           console.log('captured', diag, JSON.stringify(names))
           await page.evaluate(() => { for (const o of window.__diagHidden) o.visible = true })
