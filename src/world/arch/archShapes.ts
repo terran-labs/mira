@@ -64,6 +64,8 @@ export interface ArchLodMesh {
   surf: Float32Array
   /** One float a vertex: see the MARK constants. */
   mark: Float32Array
+  /** One float a vertex: its height above the ground under it, metres (negative when buried). */
+  bed: Float32Array
   index: Uint32Array
 }
 
@@ -97,6 +99,11 @@ export interface ArchShape {
   readonly top: number
   /** How many glyphs the sign carries. */
   readonly glyphCount: number
+  /**
+   * Where rain runs off, for the material: the top edge as a line (its height above the opening's
+   * centre at x = 0, and its slope), then two level ledges. A value far below the arch is unused.
+   */
+  readonly ledges: readonly [number, number, number, number]
 }
 
 /** Plain stone, and seams whose light is their `surf` glow. */
@@ -108,6 +115,10 @@ export const MARK_PLATE_BACK = 30
 export const MARK_PLATE_FORWARD = 31
 /** The plate's lettering. */
 export const MARK_LETTER = 40
+/** The dark tile glyph k is inlaid in is `MARK_TILE + k`: it takes a soft light with its glyph. */
+export const MARK_TILE = 60
+/** A worn arris (a chamfer) carries this in its `surf` course channel instead of a mark. */
+export const SURF_ARRIS = -1
 
 const HW = ARCH_OPENING_WIDTH / 2
 const H = ARCH_OPENING_HEIGHT
@@ -132,6 +143,8 @@ export function archOpeningTop(x: number): number {
 }
 
 type Detail = 0 | 1 | 2
+/** What a look hands back: the hole's depth, and its ledges with y from the opening's foot. */
+interface Built { depth: number; ledges: readonly [number, number, number, number] }
 type P2 = readonly [number, number]
 
 class Kit {
@@ -177,7 +190,7 @@ function prism(k: Kit, frames: readonly Frame[], ha: number, hb: number, o: Pris
   const plain = o.plain === true || k.detail === 2
   const profile: Profile = plain ? [[-ha, -hb], [ha, -hb], [ha, hb], [-ha, hb]] : bar(ha, hb, o.c ?? 0.2, o.g ?? 0.06)
   const faces: readonly number[] = plain ? PLAIN_FACE : BAR_FACE
-  const chamfer: Paint = { c: mixc(o.paint.c, k.C.pale, 0.1), gloss: Math.max(0.3, o.paint.gloss ?? 0) }
+  const chamfer: Paint = { c: mixc(o.paint.c, k.C.pale, 0.22), gloss: Math.max(0.4, o.paint.gloss ?? 0), course: SURF_ARRIS }
   const seam: Paint = { c: k.C.inlay, glow: 1, gloss: 0.3 }
   const glow = o.glow ?? 0, glowFrom = o.glowFrom ?? 0
   k.b.sweep(frames, profile, (edge, _t, seg) => {
@@ -254,7 +267,7 @@ function pierced(k: Kit, o: PierceOptions): void {
 
   const cut: Paint = { c: k.C.obsidian, gloss: 0.9 }
   const seam: Paint = { c: k.C.inlay, glow: 1, gloss: 0.3 }
-  const arris: Paint = { c: mixc(stone.c, k.C.pale, 0.12), gloss: 0.35 }
+  const arris: Paint = { c: mixc(stone.c, k.C.pale, 0.22), gloss: 0.45, course: SURF_ARRIS }
   const far = k.detail === 2
   const c = 0.34, g = 0.07
   // The section's +a side faces the hole: a = 1 is the cut, a = -reach the outside.
@@ -357,9 +370,13 @@ const onFace = (cx: number, cy: number, z: number, side: 1 | -1): Place =>
  */
 function glyph(k: Kit, recipe: RecipeId, index: number, size: number, at: Place, n: V3): void {
   if (k.detail === 2) return
-  const paint: Paint = { c: mixc(k.C.pale, k.C.inlay, 0.35), gloss: 0.45 }
-  if (k.detail === 0) lay(k, glyphStrokes(recipe), size, at, 0.035, n, paint, MARK_GLYPH + index)
-  else ribbon(k, [at(-0.12 * size, 0, 0.07), at(0.12 * size, 0, 0.07)], n, size * 0.5, paint, MARK_GLYPH + index)
+  // Unlit, a mark is dull metal a shade off the stone; the material brightens the lit one.
+  const paint: Paint = { c: mixc(k.C.body, k.C.pale, 0.5), gloss: 0.5 }
+  // The tile it is inlaid in: polished and dark, and softly lit with its glyph so the lit one reads from far off.
+  const tileLift = k.detail === 0 ? 0.02 : 0.06
+  ribbon(k, [at(-0.02 * size, 0, tileLift), at(0.02 * size, 0, tileLift)], n, size * 1.26, { c: k.C.obsidian, gloss: 0.8 }, MARK_TILE + index)
+  if (k.detail === 0) lay(k, glyphStrokes(recipe), size, at, 0.04, n, paint, MARK_GLYPH + index)
+  else ribbon(k, [at(-0.12 * size, 0, 0.09), at(0.12 * size, 0, 0.09)], n, size * 0.5, paint, MARK_GLYPH + index)
 }
 
 /** The sign over the door: a level row, read left to right from the side that faces it. */
@@ -421,7 +438,9 @@ function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): voi
   const zc = (FORECOURT - back) / 2, hz = (FORECOURT + back) / 2
   const deep = anchorY(g, 0, zc, Math.max(halfWidth, hz))
   const deck: Paint = { c: k.C.paving, gloss: 0.1 }
-  prism(k, [level(0, deep, zc, 1, 1), level(0, 0, zc, 1, 1)], halfWidth, hz, {
+  // Battered: the plinth spreads as it goes down, so it sits in the ground like a footing and not a box on it.
+  const spread = 0.3 * -deep
+  prism(k, [level(0, deep, zc, (halfWidth + spread) / halfWidth, (hz + spread) / hz), level(0, -0.45, zc, (halfWidth + 0.135) / halfWidth, (hz + 0.135) / hz), level(0, 0, zc, 1, 1)], halfWidth, hz, {
     plain: true, capEnd: true, paint: { c: k.C.rim, gloss: 0.05, course: 1 }, cap: deck,
   })
   k.box([0, deep / 2, zc], [halfWidth, -deep / 2, hz])
@@ -469,19 +488,19 @@ function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): voi
 }
 
 /** 0: two battered basalt legs and a lintel, the arch stone set between them. Returns the hole's depth. */
-function trilithon(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): number {
+function trilithon(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Built {
   const inner = 8.2, legX = 2.7, legZ = 3.1, taper = 0.86, head = 12.2, T = 2
   const stone: Paint = { c: k.C.body, gloss: 0.06, course: 1 }
   for (const side of [-1, 1] as const) {
     const x0 = side * (inner + legX), x1 = side * (inner + legX * taper)
     const deep = anchorY(k.ground, x0, 0, 3.2)
     // The inner face stays plumb against the arch stone; the other three batter in.
-    prism(k, [level(x0, deep, 0, 1, 1), level(x0, 0, 0, 1, 1), level(x1, head, 0, taper, taper)], legX, legZ, { c: 0.22, paint: stone })
+    prism(k, [level(x0, deep, 0, 1, 1), level(x0, 0, 0, 1, 1), level(x1, head, 0, taper, taper)], legX, legZ, { c: 0.38, paint: stone })
     k.box([x0, head / 2, 0], [legX, head / 2, legZ])
   }
   const reach = inner + legX * 2 + 1.5, lz = 3.3, ly = 2.1
   prism(k, [across(-reach, head + ly, 0, 0.82), across(-reach + 1.2, head + ly, 0), across(reach - 1.2, head + ly, 0), across(reach, head + ly, 0, 0.82)], lz, ly, {
-    c: 0.3, g: 0.05, paint: stone, capStart: true, capEnd: true,
+    c: 0.45, g: 0.05, paint: stone, capStart: true, capEnd: true,
   })
   k.box([0, head + ly, 0], [reach, ly, lz])
   // The arch stone fills the square between legs and lintel and is let a hand into each.
@@ -494,12 +513,12 @@ function trilithon(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): numb
     plate(k, world.designation, 0, head + 3.02, side * lz, side, 8.4, 0.95)
   }
   footing(k, world, 16.5, 7)
-  return T * 2
+  return { depth: T * 2, ledges: [head + ly * 2, 0, head, head] }
 }
 
 /** 1: a slim arched door frame between two leaning obelisks, and a keystone floating between their tips. */
-function obelisks(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): number {
-  const T = 1.5, band = 0.2, lean = 0.16, foot = 9.2, tall = 28
+function obelisks(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Built {
+  const T = 1.5, lean = 0.16, foot = 9.2, tall = 28, webTop = 13.2
   const inner = (y: number): number => foot - lean * Math.max(0, y)
   const half = (y: number): number => 2.4 - (1.4 * clamp(y, 0, tall)) / tall
   const glass: Paint = { c: mixc(k.C.body, k.C.obsidian, 0.6), gloss: 0.42 }
@@ -532,20 +551,22 @@ function obelisks(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): numbe
       })
     }
   }
+  // The door is cut through a web of stone that spans from obelisk to obelisk and is let a hand
+  // into each, so the pair and the doorway are one piece.
   const deep = anchorY(k.ground, 0, 0, 9)
-  pierced(k, { T, deep, band, stone: glass })
-  pierceColliders(k, HW + 1 + band, HW + 1 + band, H, T)
-  k.box([0, H + (1 + band) / 2, 0], [3, (1 + band) / 2, T])
+  const low = deep - 1, e = 0.25
+  pierced(k, { T, deep, stone: block, outline: [[-(inner(0) + e - lean * low), low], [inner(0) + e - lean * low, low], [inner(webTop) + e, webTop], [-(inner(webTop) + e), webTop]] })
+  pierceColliders(k, 8.4, 8.4, webTop, T)
   // The keystone: a spindle of the same glass, pointed at both ends, resting on nothing.
   const ky = tall + 1.6
   prism(k, [across(-3.4, ky, 0, 0.04), across(0, ky, 0), across(3.4, ky, 0, 0.04)], 1.1, 1.6, { c: 0.16, g: 0.05, glow: 1, paint: glass })
   k.box([0, ky, 0], [1.8, 0.9, 0.7])
   footing(k, world, 16, 7)
-  return T * 2
+  return { depth: T * 2, ledges: [webTop, 0, sockTop, sockTop] }
 }
 
 /** 2: one slab standing off true, the doorway cut plumb through it. */
-function slab(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): number {
+function slab(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Built {
   const T = 1.7
   const deep = Math.min(anchorY(k.ground, -11, 0, 5), anchorY(k.ground, 9.5, 0, 3))
   // The outline is the door's own box turned about five degrees: a broad left pier, a slim
@@ -561,7 +582,9 @@ function slab(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): number {
     plate(k, world.designation, -1.5, H + 3.5, side * T, side, 8.4, 0.95)
   }
   footing(k, world, 17.5, 6)
-  return T * 2
+  // The top edge falls to the right: 18.4 at x = -14.4, 16.2 at x = 12.2.
+  const fall = (16.2 - 18.4) / (12.2 + 14.4)
+  return { depth: T * 2, ledges: [18.4 + fall * 14.4, fall, -100, -100] }
 }
 
 const LOOKS = [trilithon, obelisks, slab] as const
@@ -582,27 +605,34 @@ function holeOutline(): P2[] {
  * the same look and world give the same arch on every client.
  */
 export function buildArchShape(look: ArchLook, world: ArchWorld): ArchShape {
-  const C = monumentColours(world.look)
+  const base = monumentColours(world.look)
+  // A dark dressed basalt, not black: light enough that its faces part in sun and shade.
+  const C: Colours = { ...base, body: mixc(base.body, base.paving, 0.55), rim: mixc(base.rim, base.paving, 0.5) }
   const drop = Math.max(0, world.groundDrop ?? 0.6)
   const ground: GroundFn = world.ground ?? (() => -drop)
   const recipes = world.destinations ?? DEFAULT_ARCH_DESTINATIONS
   const design = LOOKS[look] ?? LOOKS[0]
   const lift = H / 2
   let depth = 0
+  let ledges: readonly [number, number, number, number] = [-100, 0, -100, -100]
   let colliders: MonumentCollider[] = []
   let top = 0
   const lods = ([0, 1, 2] as const).map((detail): ArchLodMesh => {
     const k = new Kit(detail, C, ground)
-    const holeDepth = design(k, world, recipes)
+    const made = design(k, world, recipes)
     if (detail === 0) {
-      depth = holeDepth
+      depth = made.depth
+      ledges = [made.ledges[0] - lift, made.ledges[1], made.ledges[2] - lift, made.ledges[3] - lift]
       colliders = k.colliders.map(col => ({ ...col, p: [col.p[0], col.p[1] - lift, col.p[2]] as V3 }))
       top = k.b.top - lift
     }
     const { stone } = k.b.meshes(1)
+    // Height above the ground under each vertex, while y is still measured from the opening's foot.
+    const bed = new Float32Array(stone.position.length / 3)
+    for (let v = 0; v < bed.length; v++) bed[v] = stone.position[v * 3 + 1] - ground(stone.position[v * 3], stone.position[v * 3 + 2])
     // Built with y from the opening's foot; the arch's frame has its origin at the opening's centre.
     for (let i = 1; i < stone.position.length; i += 3) stone.position[i] -= lift
-    return { ...stone, mark: new Float32Array(k.mark) }
+    return { ...stone, mark: new Float32Array(k.mark), bed }
   }) as [ArchLodMesh, ArchLodMesh, ArchLodMesh]
   return {
     lods,
@@ -619,6 +649,7 @@ export function buildArchShape(look: ArchLook, world: ArchWorld): ArchShape {
     },
     top,
     glyphCount: recipes.length,
+    ledges,
   }
 }
 

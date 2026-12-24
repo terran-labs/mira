@@ -74,6 +74,7 @@ function geometryOf(lod: ArchLodMesh): THREE.BufferGeometry {
   geometry.setAttribute('color', new THREE.BufferAttribute(lod.color, 3))
   geometry.setAttribute('surf', new THREE.BufferAttribute(lod.surf, 3))
   geometry.setAttribute('mark', new THREE.BufferAttribute(lod.mark, 1))
+  geometry.setAttribute('bed', new THREE.BufferAttribute(lod.bed, 1))
   geometry.setIndex(new THREE.BufferAttribute(lod.index, 1))
   geometry.computeBoundingBox()
   geometry.computeBoundingSphere()
@@ -89,6 +90,8 @@ export function buildArch(look: ArchLook, world: ArchWorld, shared?: ArchMateria
   const material = shared ?? createArchMaterial(world.look)
   material.setWorldLook(world.look)
   const shape = buildArchShape(look, world)
+  // Where this look's rain runs off: a uniform, like everything else that differs between looks.
+  material.uniforms.ledges.value.set(...shape.ledges)
   const group = new THREE.Group()
   group.name = 'world-arch'
   group.userData.rigidCurveRoot = true

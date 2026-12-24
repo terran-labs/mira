@@ -18,7 +18,7 @@ import { spawn } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 
-const [outArg = '/tmp/world-arch-monolith', worldsArg = 'alpine:1,desert:1,archipelago:1', sizesArg = 'desktop,phone', looksArg = '0,1,2'] = process.argv.slice(2)
+const [outArg = '/tmp/world-arch-monolith', worldsArg = 'alpine:1,desert:1,archipelago:1', sizesArg = 'desktop,phone', looksArg = '0,1,2', hoursArg] = process.argv.slice(2)
 // NEXUS_OUT, when set, is where the frames go; pass `-` for the first argument then.
 const out = process.env.NEXUS_OUT || outArg
 const SIZES = { desktop: { width: 1440, height: 900, scale: 1 }, phone: { width: 412, height: 915, scale: 2 } }
@@ -184,7 +184,11 @@ try {
         await ticks(page, 60)
         for (const look of looks) {
           const before = await page.evaluate(() => ({ ...window.gpuBuilt }))
-          const placed = await page.evaluate(stand, { look, worldLook: WORLD_LOOK[planet], name: WORLD_NAME[planet] ?? planet, towardSun: label === 'dusk' })
+          const standing = { look, worldLook: WORLD_LOOK[planet], name: WORLD_NAME[planet] ?? planet, towardSun: label !== 'day' }
+          await page.evaluate(stand, standing)
+          await ticks(page, 30)
+          // Twice: on the first pass of a page the game's own arrival can still move the buggy back.
+          const placed = await page.evaluate(stand, standing)
           await page.evaluate(aim, { shot: 'wide', look })
           // Four seconds for the buggy to come to rest before any frame of this look.
           await ticks(page, 240)

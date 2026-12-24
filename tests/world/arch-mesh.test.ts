@@ -47,7 +47,8 @@ describe('world arch monolith', () => {
         expect(lod.color.length).toBe(lod.position.length)
         expect(lod.surf.length).toBe(lod.position.length)
         expect(lod.mark.length).toBe(count)
-        for (const a of [lod.position, lod.normal, lod.color, lod.surf, lod.mark]) {
+        expect(lod.bed.length).toBe(count)
+        for (const a of [lod.position, lod.normal, lod.color, lod.surf, lod.mark, lod.bed]) {
           for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) throw new Error(`non-finite value at ${i}`)
         }
         for (let i = 0; i < lod.index.length; i++) if (lod.index[i] >= count) throw new Error(`index ${lod.index[i]} past ${count} vertices`)
