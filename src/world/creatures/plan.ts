@@ -491,9 +491,10 @@ function pursue(g: Grid, points: number[], sx: number, sz: number, hx: number, h
     // A smoothed line may cut a cell's width into ground with too little room, but never onto
     // blocked ground itself. Without the first test an animal whose `need` is under a cell was
     // never refused anything: Glacial's Yeti leader walked over the spots held for its own
-    // family as it left a stop (#1012).
+    // family as it left a stop (#1012). A group that follows the contour has every path judged
+    // against the ground itself (`even`), and keeps the rounds it was approved with (#820).
     const room = clearanceAt(g, x, z)
-    if (room <= 0 || room < need - g.cell) return
+    if ((room <= 0 && !g.contour) || room < need - g.cell) return
     xs.push(x); zs.push(z)
     if (step === limit - 1) return
   }
