@@ -273,19 +273,19 @@ export function pondTurtle(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
     if (p.x > .136) {
       const cheek = smooth(p.x, .191, .22) * (1 - smooth(p.x, .235, .25))
       const stripe = Math.max(1 - smooth(Math.abs(top), .03, .27),
-        (1 - smooth(Math.abs(top + .68), .04, .22)) * .89,
-        (1 - smooth(Math.abs(top - .53), .05, .27)) * (.58 + .42 * cheek))
+        (1 - smooth(Math.abs(top + .83), .015, .14)) * .84,
+        (1 - smooth(Math.abs(top - .48), .035, .19)) * (.54 + .46 * cheek))
       return mix(turtleSkin, lemon, stripe * smooth(Math.abs(side), .36, .7))
     }
     if (top < -.53) return mix(turtlePlastron, turtleRim, .45 * smooth(Math.abs(p.z), .04, .11))
     // Stagger the sutures between the spine and the next row of scutes.
     const row = Math.floor(Math.abs(p.z) / .043)
     const seam = Math.abs(Math.cos(54 * p.x + (row % 2) * Math.PI / 2))
-    const plate = mix(olive, turtleScute, smooth(seam, .1, .88) * (.48 + .25 * top))
+    const plate = mix(olive, turtleScute, smooth(seam, .1, .88) * (.52 + .45 * top))
     const rim = 1 - smooth(Math.abs(top + .14), .10, .34)
     const bars = .5 + .5 * Math.cos(2 * Math.PI * (p.x + .015) / .043)
     return mix(plate, red, rim * (.26 + .74 * smooth(bars, .36, .78)))
-  }, { rings: 24, nearRings: 32, steps: 3, fixedUp: [0, 1, 0], sockets: feet.map(f => f.socket) })
+  }, { rings: 24, nearRings: 30, steps: 3, fixedUp: [0, 1, 0], sockets: feet.map(f => f.socket) })
   for (const { s, f, x, shoulder, elbow, wrist, socket } of feet) {
     const at = (bone: THREE.Group, x: number, z: number, soft: number): Link =>
       ({ bone, at: new V(x, 0, s * z), way: new V(f * .63, 0, s), soft })
@@ -312,7 +312,9 @@ export function pondTurtle(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
   for (const s of sides) {
     skin.oval([.229, .05, .023 * s], [.009, .005, .003], turtleStripe, .17, 10, true)
     eyes.oval([.25, .058, .02 * s], [.0078, .0075, .006], turtleStripe, .09, 12)
-    eyes.oval([.251, .058, .022 * s], [.0057, .0059, .0052], 0x13130c, 0, 11)
+    // Recess a long eye into the skull. Only the pupil projects beyond the
+    // gold iris and it remains a dark point even on the coarsest head.
+    eyes.oval([.251, .058, .016 * s], [.0074, .0076, .0115], 0x13130c, 0, 11)
     skin.tube([[.241, .061, .022 * s, .002], [.25, .065, .022 * s, .002],
       [.257, .062, .018 * s, .001]], turtleSkin, 6)
     skin.tube([[.276, .046, 0, .0004], [.269, .044, .014 * s, .0009],
