@@ -1,73 +1,49 @@
 /**
  * Omega tyre clearance report (issue 925): for the Standard, Behemoth and Leviathan builds, what
- * each tyre size setting touches today and what stance it would need, measured from the mounted
- * meshes (tests/vehicles2/omegaClearance.ts). It reports; the invariant lives in
+ * each tyre size setting touches with the hubs where the build has them, what stance it would
+ * need, and whether the Monster stance (src/vehicles/omega/omegaStance.ts) gives it. Measured from
+ * the mounted meshes (tests/vehicles2/omegaClearance.ts). It reports; the invariant lives in
  * tests/vehicles2/omega-monster-stance.test.ts.
  *
- *   npx tsx tools/omega-clearance.ts            Markdown to stdout
- *   npx tsx tools/omega-clearance.ts --json     JSON to stdout
- *   npx tsx tools/omega-clearance.ts --step 0.1 a coarser size sweep (default 0.05)
+ *   npx tsx tools/omega-clearance.ts            Markdown to stdout, a build at a time
+ *   npx tsx tools/omega-clearance.ts --step 0.1 a coarser size sweep (default 0.1)
+ *   npx tsx tools/omega-clearance.ts --only leviathan
  */
-import * as THREE from 'three/webgpu'
 import { omegaTireScale } from '../shared/omegaParams'
+import { params } from '../shared/params'
 import { initPhysics } from '../src/core/physics'
+import { effectiveBumpY } from '../src/vehicles/chassis/WheelSuspension'
 import { OMEGA } from '../src/vehicles/omega/omegaBody'
 import { OMEGA_BUILDS, wheelZ, type OmegaBuild } from '../src/vehicles/omega/omegaChassis'
+import { omegaFit, omegaStance, omegaTireLimit } from '../src/vehicles/omega/omegaStance'
 import type { Omega } from '../src/vehicles/omega/Omega'
 import {
   bodyCloud, drawnWidth, dropSweep, hits, minLower, minOutset, mountedTruck, samplePoints, tyreGap, wheelDiscs, yawReach, yawSweep,
-  type Cloud, type Disc, type WheelCase,
+  type Cloud, type WheelCase,
 } from '../tests/vehicles2/omegaClearance'
 
 const MARGIN = 0.015
 const args = process.argv.slice(2)
-const json = args.includes('--json')
-const step = Number(args[args.indexOf('--step') + 1]) || 0.05
-const only = args.includes('--only') ? args[args.indexOf('--only') + 1].toLowerCase() : null
+const option = (name: string) => args.includes(name) ? args[args.indexOf(name) + 1] : undefined
+const step = Number(option('--step')) || 0.1
+const only = option('--only')?.toLowerCase() ?? null
+const RAD = Math.PI / 180
 
-/** The parts of a truck the test drives by hand: its wheel poses and the redraw. */
-interface Posable { drop: number[]; lastDrop: number[]; steer: number[]; lastSteer: number[]; placeWheels(alpha: number): void }
+/** Hub steps tried, metres out from the build's own track, and steering locks, degrees (Infinity: the wheel's whole range). */
+const STEPS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
+const LOCKS = [0, 10, 20, 30, Infinity]
 
-const round = (v: number, d = 3) => Number.isFinite(v) ? Number(v.toFixed(d)) : null
 const sizes = (lo: number, hi: number, by: number) => Array.from({ length: Math.round((hi - lo) / by) + 1 }, (_, k) => Number((lo + k * by).toFixed(4)))
+const say = (line = '') => console.log(line)
+const note = (line: string) => console.error(line)
 
 /** The suspension's own bump stop: Omega's HUB_Y less the build's lift, plus half its travel, before any arch limit. */
 const ownBump = (build: OmegaBuild) => OMEGA.groundY + OMEGA.wheelRadius - build.lift + build.travel / 2
+/** The bump stop the truck has had for a tyre of `radius`: its own, or lower under the arch (Omega.bumpYFor). */
+const archBump = (build: OmegaBuild, front: boolean, radius: number) => effectiveBumpY(ownBump(build), front ? build.archTop[0] : build.archTop[1], radius, 0.002)
 
-interface AxleRow {
-  axle: string
-  /** Today: points of bodywork inside the tyre, and the deepest, metres. */
-  todayHits: number; todayDepth: number
-  /** Today's bump stop for this size (the arch limit already lowers it), body frame y. */
-  todayBumpY: number
-  /** Further out the hub must stand for the tyre to clear, at today's bump stop: over the whole steering range, and with the wheels straight. */
-  outset: number; outsetStraight: number
-  /** Lower the bump stop must come (the body rides this much higher) with the hub where it is today: whole steering range, and straight. */
-  lower: number; lowerStraight: number
-  /** For hubs moved out by each of FRONTIER, and steering held to each of LOCKS degrees (the last: the whole range), the lowering still needed. */
-  frontier: number[][]
-  /** Today: points of this wheel's own arms and spring inside its tyre, and the deepest. */
-  linkHits: number; linkDepth: number
-}
-const FRONTIER = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
-/** Steering locks tried, degrees; Infinity is the wheel's whole range today. */
-const LOCKS = [0, 10, 20, 30, Infinity]
-
-interface SizeRow { scale: number; radius: number; width: number; axles: AxleRow[]; tandemGap: number | null }
-interface BuildReport { build: string; shape: string; hubX: number; ownBumpY: number; yawDeg: number[]; discs: Disc[]; fit: number; tandemMax: number | null; rows: SizeRow[] }
-
-/** One wheel an axle: the left one, and the right one too, the worse of the two reported. */
-function axleGroups(build: OmegaBuild): { name: string; wheels: number[] }[] {
-  const names = ['front', 'rear', 'third']
-  const groups: { name: string; wheels: number[] }[] = []
-  build.wheels.forEach((wheel, i) => {
-    const z = wheelZ(wheel)
-    let group = groups.find(g => Math.abs(wheelZ(build.wheels[g.wheels[0]]) - z) < 1e-6)
-    if (!group) groups.push(group = { name: names[groups.length], wheels: [] })
-    group.wheels.push(i)
-  })
-  return groups
-}
+/** The parts of a truck posed by hand. */
+interface Posable { drop: number[]; lastDrop: number[]; steer: number[]; lastSteer: number[]; placeWheels(alpha: number): void }
 
 function linkCloud(truck: Omega, i: number): Cloud {
   if (!truck.linkage) return new Float32Array()
@@ -75,124 +51,141 @@ function linkCloud(truck: Omega, i: number): Cloud {
   return samplePoints(truck.linkage.object, truck.object, 0.01, (x, _y, z) => x * wheel.side > 0 && Math.abs(z - z0) < 0.5)
 }
 
-async function measure(build: OmegaBuild): Promise<BuildReport> {
-  const first = await mountedTruck(build, 1)
-  const discs = wheelDiscs(first.truck)
-  const reach = yawReach(build)
-  const top = omegaTireScale.def.max!
-  const biggest = OMEGA.wheelRadius * build.tyre * top
-  const clouds = build.wheels.map((_w, i) => bodyCloud(first.truck, i, biggest + 0.4))
-  const hubX = first.truck.hubX
-  const shape = first.shape
-  first.dispose()
-  const groups = axleGroups(build)
-  const drops = dropSweep(build.travel)
-  const rows: SizeRow[] = []
-  let fit = NaN, tandemMax: number | null = null
-  const fine = sizes(omegaTireScale.def.min!, top, 0.01)
-  const coarse = new Set(sizes(omegaTireScale.def.min!, top, step))
-  let stillFits = true, tandemApart = true
-  for (const scale of fine) {
-    const inTable = coarse.has(scale)
-    if (!inTable && !stillFits && !(build.is6x6 && tandemApart)) continue
-    const m = await mountedTruck(build, scale)
-    try {
-      const truck = m.truck, size = build.tyre * scale, width = drawnWidth(build, scale)
-      const cases = build.wheels.map((wheel, i): WheelCase => ({
-        discs, side: wheel.side, x: wheel.side * hubX, y: truck.bumpYFor(wheel), z: wheelZ(wheel), size, width,
-        yaws: yawSweep(reach[i]), drops, margin: MARGIN,
-      }))
-      const today = cases.map((c, i) => hits(clouds[i], c))
-      const clear = today.every(t => t.count === 0)
-      if (stillFits && clear) fit = scale
-      if (!clear) stillFits = false
-      // The tandem pair: both rear tyres of one side, at every steering mix, hubs level.
-      let tandemGap: number | null = null
-      if (build.is6x6) {
-        tandemGap = Infinity
-        for (const side of [-1, 1]) {
-          const pair = build.wheels.map((w, i) => ({ w, i })).filter(e => !e.w.front && e.w.side === side)
-          for (const t of yawSweep(1, 9)) {
-            const a = pair[0], b = pair[1]
-            tandemGap = Math.min(tandemGap, tyreGap(discs, size, width,
-              { x: side * hubX, y: 0, z: wheelZ(a.w), yaw: reach[a.i] * t }, { x: side * hubX, y: 0, z: wheelZ(b.w), yaw: reach[b.i] * t }))
-          }
-        }
-        if (tandemApart && tandemGap >= MARGIN) tandemMax = scale
-        else tandemApart = false
+async function measure(build: OmegaBuild): Promise<void> {
+  const started = Date.now()
+  const m = await mountedTruck(build, 1)
+  try {
+    const truck = m.truck
+    const discs = wheelDiscs(truck, 6)
+    const reach = yawReach(build)
+    const top = omegaTireScale.def.max!, low = omegaTireScale.def.min!
+    const stockX = OMEGA.track + build.outset
+    const clouds = build.wheels.map((_w, i) => bodyCloud(truck, i, OMEGA.wheelRadius * build.tyre * top + 0.4, 0.015))
+    const drops = dropSweep(build.travel, 0.04)
+    const fit = omegaFit(build)
+    /** Wheel `i` with the hubs where the build has always had them. */
+    const stock = (i: number, scale: number, margin = MARGIN): WheelCase => {
+      const wheel = build.wheels[i]
+      return {
+        discs, side: wheel.side, x: wheel.side * stockX, y: archBump(build, wheel.front, OMEGA.wheelRadius * build.tyre * scale), z: wheelZ(wheel),
+        size: build.tyre * scale, width: drawnWidth(build, scale), yaws: yawSweep(reach[i]), drops, margin,
       }
-      if (!inTable) continue
-      const axles: AxleRow[] = []
-      for (const group of groups) {
-        const row: AxleRow = { axle: group.name, todayHits: 0, todayDepth: 0, todayBumpY: 0, outset: 0, outsetStraight: 0, lower: 0, lowerStraight: 0, frontier: FRONTIER.map(() => LOCKS.map(() => 0)), linkHits: 0, linkDepth: 0 }
-        for (const i of group.wheels) {
-          const c = cases[i], cloud = clouds[i]
-          row.todayHits = Math.max(row.todayHits, today[i].count); row.todayDepth = Math.max(row.todayDepth, today[i].depth)
-          row.todayBumpY = c.y
-          row.outset = Math.max(row.outset, minOutset(cloud, c))
-          row.outsetStraight = Math.max(row.outsetStraight, minOutset(cloud, { ...c, yaws: [0] }))
-          // Lowering is counted from the suspension's own stop, so today's arch limit shows as part of it.
-          const own = { ...c, y: ownBump(build) }
-          row.lower = Math.max(row.lower, minLower(cloud, own))
-          row.lowerStraight = Math.max(row.lowerStraight, minLower(cloud, { ...own, yaws: [0] }))
-          FRONTIER.forEach((o, k) => LOCKS.forEach((lock, j) => {
-            const yaws = yawSweep(Math.min(reach[i], lock * Math.PI / 180))
-            row.frontier[k][j] = Math.max(row.frontier[k][j], minLower(cloud, { ...own, x: c.side * (hubX + o), yaws }))
-          }))
-          // The wheel's own arms and spring, as the truck draws them at each pose.
-          const posable = truck as unknown as Posable
-          for (const yaw of yawSweep(reach[i], 5)) for (const drop of [0, build.travel / 2, build.travel, build.travel * 1.5]) {
-            for (let k = 0; k < build.wheels.length; k++) { posable.drop[k] = posable.lastDrop[k] = drop; posable.steer[k] = posable.lastSteer[k] = yaw }
-            posable.placeWheels(1)
-            const link = hits(linkCloud(truck, i), { ...c, yaws: [yaw], drops: [drop], margin: 0 })
-            row.linkHits = Math.max(row.linkHits, link.count); row.linkDepth = Math.max(row.linkDepth, link.depth)
-          }
-        }
-        axles.push(row)
-      }
-      rows.push({ scale, radius: OMEGA.wheelRadius * size, width: 2 * discs[discs.length - 1].half * width, axles, tandemGap })
-    } finally { m.dispose() }
-  }
-  return { build: build.name, shape, hubX, ownBumpY: ownBump(build), yawDeg: reach.map(r => r * 180 / Math.PI), discs, fit, tandemMax, rows }
-}
-
-function markdown(reports: BuildReport[]): string {
-  const out: string[] = ['# Omega tyre clearance', '', `Clearance kept: ${MARGIN * 1000} mm. Sizes are the Tyre size setting (omega.tireScale).`, '']
-  for (const r of reports) {
-    out.push(`## ${r.build} (${r.shape} meshes)`, '')
-    out.push(`Hub half-track today ${r.hubX.toFixed(3)} m. Suspension's own bump stop y ${r.ownBumpY.toFixed(3)}. Steering reach per wheel, degrees: ${r.yawDeg.map(d => d.toFixed(1)).join(', ')}.`)
-    out.push(`Wheel mesh at the standard size: radius ${r.discs[0].radius.toFixed(3)} m, half width ${r.discs[r.discs.length - 1].half.toFixed(3)} m.`)
-    out.push(`Largest size that clears the bodywork today: ${Number.isFinite(r.fit) ? r.fit.toFixed(2) : 'none'}.` + (r.tandemMax !== null ? ` Largest size the tandem tyres stay ${MARGIN * 1000} mm apart: ${r.tandemMax.toFixed(2)}.` : ''), '')
-    out.push('| size | radius m | width m | axle | body points hit today | deepest m | today bump y | out, all steering m | out, straight m | lower, all steering m | lower, straight m | own links hit | deepest m | tandem gap m |')
-    out.push('|' + Array(15).fill('---').join('|') + '|')
-    for (const row of r.rows) for (const a of row.axles) {
-      out.push(`| ${row.scale.toFixed(2)} | ${row.radius.toFixed(3)} | ${row.width.toFixed(3)} | ${a.axle} | ${a.todayHits} | ${a.todayDepth.toFixed(3)} | ${a.todayBumpY.toFixed(3)} | ${a.outset.toFixed(3)} | ${a.outsetStraight.toFixed(3)} | ${a.lower.toFixed(3)} | ${a.lowerStraight.toFixed(3)} | ${a.linkHits} | ${a.linkDepth.toFixed(3)} | ${row.tandemGap === null ? '' : row.tandemGap.toFixed(3)} |`)
     }
-    out.push('')
-    out.push('Ride height still needed (metres the bump stop comes down from the suspension\'s own) with the hub moved out by each step, steering held to each lock:', '')
-    out.push('| size | axle | lock | ' + FRONTIER.map(o => `+${o} m`).join(' | ') + ' |')
-    out.push('|' + Array(3 + FRONTIER.length).fill('---').join('|') + '|')
-    for (const row of r.rows) for (const a of row.axles) LOCKS.forEach((lock, j) => {
-      out.push(`| ${row.scale.toFixed(2)} | ${a.axle} | ${Number.isFinite(lock) ? lock + ' deg' : 'all'} | ${a.frontier.map(v => v[j].toFixed(3)).join(' | ')} |`)
+    say(`## ${build.name} (${m.shape} meshes)`)
+    say()
+    say(`Hub half-track ${stockX.toFixed(3)} m. Suspension's own bump stop y ${ownBump(build).toFixed(3)}, travel ${build.travel} m. Steering reach per wheel today, degrees: ${reach.map(r => (r / RAD).toFixed(1)).join(', ')}.`)
+    say(`Wheel mesh at the standard size: radius ${discs[0].radius.toFixed(3)} m, half width ${(discs[discs.length - 1].half * build.width).toFixed(3)} m at this build's width. Body points sampled per wheel: ${clouds.map(c => c.length / 3).join(', ')}.`)
+    let outer = 0
+    for (const [i, cloud] of clouds.entries()) for (let k = 0; k < cloud.length; k += 3) {
+      if (Math.abs(cloud[k + 2] - wheelZ(build.wheels[i])) < 1.2 && cloud[k + 1] < 0.4) outer = Math.max(outer, Math.abs(cloud[k]))
+    }
+    say(`Outermost bodywork within 1.2 m of an axle and below y 0.4: |x| ${outer.toFixed(3)} m.`)
+
+    // The largest size the wells hold as they are: every wheel, every steering angle, all travel.
+    let fits = NaN
+    for (const scale of sizes(low, top, 0.01)) {
+      if (!build.wheels.every((_w, i) => hits(clouds[i], stock(i, scale, 0), true).count === 0)) break
+      fits = scale
+    }
+    // The largest size the tandem tyres stay apart, hubs level, at every steering mix.
+    let tandem: number | null = null
+    const gapAt = (scale: number, hubX: number, lock = Infinity) => {
+      let gap = Infinity
+      for (const side of [-1, 1]) {
+        const pair = build.wheels.map((w, i) => ({ w, i })).filter(e => !e.w.front && e.w.side === side)
+        if (pair.length < 2) return Infinity
+        for (const t of yawSweep(1, 9)) {
+          gap = Math.min(gap, tyreGap(discs, build.tyre * scale, drawnWidth(build, scale),
+            { x: side * hubX, y: 0, z: wheelZ(pair[0].w), yaw: Math.min(reach[pair[0].i], lock) * t },
+            { x: side * hubX, y: 0, z: wheelZ(pair[1].w), yaw: Math.min(reach[pair[1].i], lock) * t }))
+        }
+      }
+      return gap
+    }
+    if (build.is6x6) for (const scale of sizes(low, top, 0.005)) { if (gapAt(scale, stockX) < MARGIN) break; tandem = scale }
+    say(`Largest size that clears the bodywork with the hubs where they are (no margin): ${Number.isFinite(fits) ? fits.toFixed(2) : 'none'}.` + (build.is6x6 ? ` Largest size the tandem tyres stay ${MARGIN * 1000} mm apart: ${tandem === null ? 'none' : tandem.toFixed(3)} (gap at 1.00: ${gapAt(1, stockX).toFixed(3)} m).` : ''))
+    say(`Stance figures in the code: ${JSON.stringify(fit)}.`)
+    say()
+    note(`${build.name}: fit found at ${((Date.now() - started) / 1000).toFixed(0)} s`)
+
+    // One wheel an axle: the left one for the trade tables (the right is checked for hits beside it).
+    const axles: { name: string; left: number; right: number }[] = []
+    build.wheels.forEach((wheel, i) => {
+      if (wheel.side > 0) return
+      const right = build.wheels.findIndex(w => w.side > 0 && Math.abs(wheelZ(w) - wheelZ(wheel)) < 1e-6)
+      axles.push({ name: ['front', 'rear', 'third'][axles.length], left: i, right })
     })
-    out.push('')
-  }
-  return out.join('\n')
+    const table = sizes(low, top, step).filter(s => s >= 1)
+    say('Hubs where they are. "out": further out the hub must stand to clear, at the arch bump stop. "lower": further down the bump stop must come from the suspension\'s own, with the hub not moved (the arch limit already gives "arch lowers").')
+    say()
+    say('| size | radius m | half width m | axle | body hit L / R | deepest m | arch lowers m | out, all steering | out, straight | lower, all steering | lower, straight |')
+    say('|---|---|---|---|---|---|---|---|---|---|---|')
+    for (const scale of table) for (const a of axles) {
+      const c = stock(a.left, scale), wheel = build.wheels[a.left]
+      const left = hits(clouds[a.left], stock(a.left, scale, 0)), right = hits(clouds[a.right], stock(a.right, scale, 0))
+      const own = { ...c, y: ownBump(build) }
+      say(`| ${scale.toFixed(2)} | ${(OMEGA.wheelRadius * build.tyre * scale).toFixed(3)} | ${(discs[discs.length - 1].half * c.width).toFixed(3)} | ${a.name} | ${left.count} / ${right.count} | ${Math.max(left.depth, right.depth).toFixed(3)} | ${(ownBump(build) - archBump(build, wheel.front, OMEGA.wheelRadius * build.tyre * scale)).toFixed(3)} | ${minOutset(clouds[a.left], c).toFixed(3)} | ${minOutset(clouds[a.left], { ...c, yaws: [0] }).toFixed(3)} | ${minLower(clouds[a.left], own).toFixed(3)} | ${minLower(clouds[a.left], { ...own, yaws: [0] }).toFixed(3)} |`)
+    }
+    say()
+    note(`${build.name}: first table at ${((Date.now() - started) / 1000).toFixed(0)} s`)
+
+    say('Ride height against step and steering lock: metres the bump stop must come down from the suspension\'s own, with the hub moved out by each step and the steering held to each lock. Compare with "arch lowers" above: a figure at or under it needs nothing new.')
+    say()
+    say('| size | axle | lock | ' + STEPS.map(o => `+${o} m`).join(' | ') + ' |')
+    say('|' + Array(3 + STEPS.length).fill('---').join('|') + '|')
+    for (const scale of table.filter(s => !Number.isFinite(fits) || s > fits - 1e-9)) for (const a of axles) for (const lock of LOCKS) {
+      const own = { ...stock(a.left, scale), y: ownBump(build), yaws: yawSweep(Math.min(reach[a.left], lock * RAD)) }
+      const row = STEPS.map(o => minLower(clouds[a.left], { ...own, x: -(stockX + o) }).toFixed(3))
+      say(`| ${scale.toFixed(2)} | ${a.name} | ${Number.isFinite(lock) ? lock + ' deg' : 'all'} | ${row.join(' | ')} |`)
+    }
+    say()
+    note(`${build.name}: trade table at ${((Date.now() - started) / 1000).toFixed(0)} s`)
+
+    // The Monster stance as the code has it: what the truck itself now does at each size.
+    say('The Monster stance as built (omegaStance.ts): the truck set to each size, measured with no margin.')
+    say()
+    say('| size asked | size held | step m | hub half-track m | lock deg | bump y | rest height m | body hit, worst wheel | deepest m | still out m | own links hit | deepest m | tandem gap m |')
+    say('|---|---|---|---|---|---|---|---|---|---|---|---|---|')
+    const posable = truck as unknown as Posable
+    for (const scale of [...new Set([...table, fit?.fit ?? 1, omegaTireLimit(build)])].sort((p, q) => p - q)) {
+      params.set(omegaTireScale.def.id, scale)
+      truck.teleport(truck.object.position.clone().setY(3), 0)
+      const stance = { ...omegaStance(build, scale) }
+      let worst = 0, deepest = 0, out = 0, linkHits = 0, linkDepth = 0
+      for (const [i, wheel] of build.wheels.entries()) {
+        const lock = Math.min(reach[i], truck.steerLock * RAD)
+        const c: WheelCase = {
+          discs, side: wheel.side, x: wheel.side * truck.hubX, y: truck.bumpYFor(wheel), z: wheelZ(wheel),
+          size: truck.tyre, width: truck.tyreWidthScale, yaws: yawSweep(lock), drops, margin: 0,
+        }
+        const found = hits(clouds[i], c)
+        worst = Math.max(worst, found.count); deepest = Math.max(deepest, found.depth)
+        if (found.count) out = Math.max(out, minOutset(clouds[i], c))
+        for (const yaw of yawSweep(lock, 5)) for (const drop of [0, build.travel / 2, build.travel, build.travel * 1.5]) {
+          for (let k = 0; k < build.wheels.length; k++) { posable.drop[k] = posable.lastDrop[k] = drop; posable.steer[k] = posable.lastSteer[k] = yaw }
+          posable.placeWheels(1)
+          const link = hits(linkCloud(truck, i), { ...c, yaws: [yaw], drops: [drop] })
+          linkHits = Math.max(linkHits, link.count); linkDepth = Math.max(linkDepth, link.depth)
+        }
+      }
+      const gap = build.is6x6 ? gapAt(stance.setting, truck.hubX, truck.steerLock * RAD).toFixed(3) : ''
+      say(`| ${scale.toFixed(2)} | ${stance.setting.toFixed(2)} | ${stance.step.toFixed(3)} | ${truck.hubX.toFixed(3)} | ${Number.isFinite(truck.steerLock) ? truck.steerLock.toFixed(1) : 'own'} | ${truck.bumpYFor(build.wheels[0]).toFixed(3)} | ${truck.restHeight().toFixed(3)} | ${worst} | ${deepest.toFixed(3)} | ${out.toFixed(3)} | ${linkHits} | ${linkDepth.toFixed(3)} | ${gap} |`)
+    }
+    say()
+    note(`${build.name}: done at ${((Date.now() - started) / 1000).toFixed(0)} s`)
+  } finally { m.dispose() }
 }
 
 async function main() {
   await initPhysics()
-  // The showroom is not attached headless; three still wants a colour space default.
-  void THREE
-  const reports: BuildReport[] = []
+  say('# Omega tyre clearance')
+  say()
+  say(`Clearance kept in the "out" and "lower" figures: ${MARGIN * 1000} mm. Sizes are the Tyre size setting (omega.tireScale).`)
+  say()
   for (const build of OMEGA_BUILDS) {
     if (build.gear === 'tracks' || (only && build.name.toLowerCase() !== only)) continue
-    const started = Date.now()
-    reports.push(await measure(build))
-    console.error(`${build.name}: ${((Date.now() - started) / 1000).toFixed(1)} s`)
+    await measure(build)
   }
-  if (json) console.log(JSON.stringify(reports, (_k, v) => typeof v === 'number' ? round(v, 4) : v, 1))
-  else console.log(markdown(reports))
 }
 
 main().then(() => process.exit(0), err => { console.error(err); process.exit(1) })

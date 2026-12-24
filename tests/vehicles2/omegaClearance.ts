@@ -197,22 +197,31 @@ export const yawSweep = (reach: number, n = 9): number[] => reach > 1e-6 ? span(
 /** Hub drops from the bump stop to full droop (Omega's DROOP_EXTRA is half the travel again), about `step` apart. */
 export const dropSweep = (travel: number, step = 0.03): number[] => span(0, travel * 1.5, Math.max(2, Math.ceil(travel * 1.5 / step) + 1))
 
-/** How many points of `cloud` lie inside the tyre, and how deep the deepest is, metres. */
-export function hits(cloud: Cloud, c: WheelCase): { count: number; depth: number } {
+/** The tyre's furthest reach from its hub: along the tread and across it, margin included. */
+function bounds(c: WheelCase): { reach: number; wide: number; far2: number; deepest: number } {
+  const reach = Math.max(...c.discs.map(d => d.radius)) * c.size + c.margin
+  const wide = Math.max(...c.discs.map(d => d.half)) * c.width + c.margin
+  return { reach, wide, far2: reach * reach + wide * wide, deepest: Math.max(...c.drops) }
+}
+
+/** How many points of `cloud` lie inside the tyre, and how deep the deepest is, metres. `first`: stop at the first one. */
+export function hits(cloud: Cloud, c: WheelCase, first = false): { count: number; depth: number } {
   let count = 0, depth = 0
-  for (const yaw of c.yaws) {
-    const cos = Math.cos(yaw), sin = Math.sin(yaw)
-    for (const drop of c.drops) {
-      const hubY = c.y - drop
-      for (let k = 0; k < cloud.length; k += 3) {
-        const dx = cloud[k] - c.x, h = cloud[k + 1] - hubY, dz = cloud[k + 2] - c.z
-        const a = Math.abs(dx * cos - dz * sin), f = dx * sin + dz * cos, r = Math.hypot(f, h)
+  const { reach, far2, deepest } = bounds(c)
+  const trig = c.yaws.map(yaw => [Math.cos(yaw), Math.sin(yaw)] as const)
+  for (let k = 0; k < cloud.length; k += 3) {
+    const dx = cloud[k] - c.x, dy = cloud[k + 1] - c.y, dz = cloud[k + 2] - c.z
+    if (dx * dx + dz * dz >= far2 || dy >= reach || dy <= -deepest - reach) continue
+    for (const [cos, sin] of trig) {
+      const a = Math.abs(dx * cos - dz * sin), f = dx * sin + dz * cos
+      for (const drop of c.drops) {
+        const r = Math.hypot(f, dy + drop)
         let inside = 0
         for (const disc of c.discs) {
           const d = Math.min(disc.half * c.width + c.margin - a, disc.radius * c.size + c.margin - r)
           if (d > inside) inside = d
         }
-        if (inside > 0) { count++; if (inside > depth) depth = inside }
+        if (inside > 0) { count++; if (inside > depth) depth = inside; if (first) return { count, depth } }
       }
     }
   }
@@ -237,16 +246,18 @@ function firstFree(intervals: number[]): number {
  */
 export function minOutset(cloud: Cloud, c: WheelCase): number {
   const intervals: number[] = []
-  const reach = Math.max(...c.discs.map(d => d.radius)) * c.size + c.margin
-  for (const yaw of c.yaws) {
-    const cos = Math.cos(yaw), sin = Math.sin(yaw), qa = c.side * cos, qf = c.side * sin
-    for (const drop of c.drops) {
-      const hubY = c.y - drop
-      for (let k = 0; k < cloud.length; k += 3) {
-        const dx = cloud[k] - c.x, h = cloud[k + 1] - hubY, dz = cloud[k + 2] - c.z
-        // Moving the hub out by o: a = a0 - qa o along the axle, f = f0 - qf o along the tread.
+  const { reach, far2, deepest } = bounds(c), far = Math.sqrt(far2)
+  const trig = c.yaws.map(yaw => [Math.cos(yaw), Math.sin(yaw)] as const)
+  for (let k = 0; k < cloud.length; k += 3) {
+    const dx = cloud[k] - c.x, dy = cloud[k + 1] - c.y, dz = cloud[k + 2] - c.z
+    // Only points the tyre can still meet as it moves out: beside or outboard of where its inner end is now.
+    if (Math.abs(dz) >= far || dy >= reach || dy <= -deepest - reach || dx * c.side <= -far) continue
+    for (const [cos, sin] of trig) {
+      // Moving the hub out by o: a = a0 - qa o along the axle, f = f0 - qf o along the tread.
+      const a0 = dx * cos - dz * sin, f0 = dx * sin + dz * cos, qa = c.side * cos, qf = c.side * sin
+      for (const drop of c.drops) {
+        const h = dy + drop
         if (Math.abs(h) >= reach) continue
-        const a0 = dx * cos - dz * sin, f0 = dx * sin + dz * cos
         for (const disc of c.discs) {
           const R = disc.radius * c.size + c.margin, A = disc.half * c.width + c.margin
           if (Math.abs(h) >= R) continue
@@ -269,22 +280,21 @@ export function minOutset(cloud: Cloud, c: WheelCase): number {
  */
 export function minLower(cloud: Cloud, c: WheelCase): number {
   const intervals: number[] = []
-  const reach = Math.max(...c.discs.map(d => d.radius)) * c.size + c.margin
-  const wide = Math.max(...c.discs.map(d => d.half)) * c.width + c.margin
-  for (const yaw of c.yaws) {
-    const cos = Math.cos(yaw), sin = Math.sin(yaw)
-    for (const drop of c.drops) {
-      const hubY = c.y - drop
-      for (let k = 0; k < cloud.length; k += 3) {
-        const dx = cloud[k] - c.x, h0 = cloud[k + 1] - hubY, dz = cloud[k + 2] - c.z
-        const a = Math.abs(dx * cos - dz * sin), f = dx * sin + dz * cos
-        if (a >= wide || Math.abs(f) >= reach) continue
-        for (const disc of c.discs) {
-          const R = disc.radius * c.size + c.margin
-          if (a >= disc.half * c.width + c.margin || Math.abs(f) >= R) continue
-          const C = Math.sqrt(R * R - f * f)
-          if (-h0 + C > 0) intervals.push(-h0 - C, -h0 + C)
-        }
+  const { reach, wide, far2, deepest } = bounds(c)
+  const trig = c.yaws.map(yaw => [Math.cos(yaw), Math.sin(yaw)] as const)
+  for (let k = 0; k < cloud.length; k += 3) {
+    const dx = cloud[k] - c.x, dy = cloud[k + 1] - c.y, dz = cloud[k + 2] - c.z
+    // Lowering only takes the tyre down: nothing above its top now can be met.
+    if (dx * dx + dz * dz >= far2 || dy >= reach) continue
+    for (const [cos, sin] of trig) {
+      const a = Math.abs(dx * cos - dz * sin), f = dx * sin + dz * cos
+      if (a >= wide || Math.abs(f) >= reach) continue
+      for (const disc of c.discs) {
+        const R = disc.radius * c.size + c.margin
+        if (a >= disc.half * c.width + c.margin || Math.abs(f) >= R) continue
+        const C = Math.sqrt(R * R - f * f)
+        // Over the whole of the travel at once: the hub anywhere from its stop to its deepest drop.
+        if (-dy + C > 0) intervals.push(-dy - deepest - C, -dy + C)
       }
     }
   }
