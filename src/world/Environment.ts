@@ -70,7 +70,7 @@ import { type SkyShade, createSkyShade } from './weather/skyShade'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, sunShadowFade } from './lowSunShadow'
-import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, uniformFogShareNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog, type FogLayers } from './weather/fog'
+import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog, type FogLayers } from './weather/fog'
 import { horizonHaze } from './weather/haze'
 import { curveFactor, lowestHeight, setWorldLowest } from './curve'
 import { seaLevel } from './seaLevel'
@@ -1259,7 +1259,7 @@ export function createEnvironment(
     // legacy moonlight night (sky.starlightNight 0) nothing here changes.
     nightLevelNow = skyStarlightNight.value > 0 ? 1 + (skyStarlightBrightness.value - 1) * night : 1
     updateFogLighting(night, nightLevelNow)
-    fogState.density = P.fogDensity.value * fogLighting.densityScale * uniformFogShareNow()
+    fogState.density = P.fogDensity.value * fogLighting.densityScale
     const moon = moonAmount(sun[1])
     const diffuse = diffuseSkyLevel(sun[1], sp)
     sky.nightColor.value.set(cachedNightTint[0] * diffuse, cachedNightTint[1] * diffuse, cachedNightTint[2] * diffuse)

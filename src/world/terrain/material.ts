@@ -1070,6 +1070,39 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const glow = uniform(1)
   /** The Mire's wetland ground (#919): 1 on the Mire with terrain.mireWetland on, 0 everywhere else. */
   const mireOn = uniform(0)
+  /**
+   * The Mire's wet margin at this pixel (#919): x how wet the mud is, y shallow standing water in
+   * its hollows, z print-sized lumps (-1 to 1), w how much sky the wet mud and the water mirror.
+   * Within some 40 m the wet edge is broken and narrow; past 110 m it is the plain soft band, so
+   * nothing here is finer than a pixel. Three noises are shared; the lumps' is evaluated only near
+   * the water and the camera. Zero, for one uniform test, everywhere but the Mire's look.
+   */
+  const mireField: GroundNode = Fn(() => {
+    const out = vec4(0).toVar()
+    If(mireOn.greaterThan(0.5), () => {
+      const h = aboveWaterAt(p).toVar()
+      If(h.lessThan(2.8).and(h.greaterThan(WET_UNDER_GONE)), () => {
+        const far = hermite(camDist, 40, 1 / 70).toVar()
+        const lumps = float(0).toVar()
+        If(camDist.lessThan(45), () => {
+          lumps.assign(mx_noise_float(pN.mul(2.6)).mul(invHermite(camDist, 12, 1 / 33)).mul(invHermite(h, 1.6, 1 / 1.2)))
+        })
+        const ragged = h.add(terrainMid.mul(0.22)).add(fine.mul(0.16)).add(lumps.mul(0.1)).add(terrainMidSlow.x.mul(0.3))
+        const wet = float(1).sub(smoothstep(mix(0.45, MIRE_WETLAND.wetFull, far), mix(0.75, MIRE_WETLAND.wetTop, far), ragged)).toVar()
+        // Water lies where the ground's own noises dip, in fewer and smaller pools up the bank.
+        const dip = fine.mul(-0.55).sub(terrainMid.mul(0.35)).sub(lumps.mul(0.12)).sub(h.max(0).mul(0.22))
+        const pool = smoothstep(0.04, 0.11, dip).mul(invHermite(h, 1, 1 / 0.5)).mul(float(1).sub(far)).toVar()
+        // Schlick's mirror share for water on level ground. The world's own reflection is turned
+        // down (light.skyReflection), so the colour below paints this share as pale skylit ground.
+        const facing = float(cameraPosition.y).sub(p.y).div(camDist.max(0.5)).clamp(0, 1)
+        const mirror = pow(float(1).sub(facing), float(5)).mul(0.98).add(0.02)
+        const under = hermite(h, WET_UNDER_GONE, 1 / (WET_UNDER_FROM - WET_UNDER_GONE))
+        const film = wet.mul(lumps.mul(0.6).add(0.4).clamp(0.1, 0.8)).mul(float(1).sub(far))
+        out.assign(vec4(max(wet, pool), pool, lumps, max(film, pool.mul(0.95)).mul(mirror).mul(under)))
+      })
+    })
+    return out
+  })().toVar()
   const snowLine = uniform(1e6)
   // Elevation zones (#762, elevationZones.ts): the live snow and ice settings, shares of the summit height.
   // The highest ground: zones are shares of it (setZoneTop; until set, the summit).
@@ -1370,13 +1403,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const rockAmount = basaltShoreMacro.w
 
     // The Mire's mud (#919, terrain.mireWetland). The Mire's green light turns any brown to green,
-    // so the shore is drawn in value, which coloured light cannot erase: a near black wet band at
-    // the waterline, and a paler drying crust over the flats above it, broken by the noises the
-    // ground already has. One uniform test on every other world and with the look off.
+    // so the shore is drawn in value, which coloured light cannot erase: a dark wet band at the
+    // waterline and a paler drying crust over the flats above it. Up close mireField breaks the
+    // edge between them. One uniform test on every other world and with the look off.
     if (rockOnly !== true) {
       const preMire = col
       col = Fn(() => {
         const out = vec3(preMire).toVar()
+        const field = at === p ? vec4(mireField).toVar() : null
         If(mireOn.greaterThan(0.5), () => {
           const h = aboveWaterAt(at).toVar()
           If(h.lessThan(uBlendHi.y), () => {
@@ -1384,9 +1418,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const ragged = h.add(mid.mul(0.22)).add(grit.mul(0.1)).add(big.mul(0.3))
             const flats = float(1).sub(smoothstep(uBlendParams.z, uBlendHi.y, ragged.add(big.mul(2.5)))).mul(level)
             const drying = smoothstep(-0.35, 0.45, mid.mul(0.7).add(grit.mul(0.45)).sub(big.mul(0.3)))
-            out.assign(mix(out, mix(out.mul(vec3(...MIRE_WETLAND.damp)), vec3(...MIRE_WETLAND.crust), drying), flats.mul(0.85)))
-            const wet = float(1).sub(smoothstep(MIRE_WETLAND.wetFull, MIRE_WETLAND.wetTop, ragged)).mul(level)
-            out.assign(mix(out, vec3(...MIRE_WETLAND.wet), wet.mul(0.92)))
+            // Trodden mud: the print-sized noise lightens the lumps and darkens the hollows between them.
+            const lumps = field ? field.z.mul(0.9).add(1).clamp(0.45, 1.6) : float(1)
+            out.assign(mix(out, mix(out.mul(vec3(...MIRE_WETLAND.damp)), vec3(...MIRE_WETLAND.crust), drying).mul(lumps), flats.mul(0.85)))
+            const wet = (field ? field.x : float(1).sub(smoothstep(MIRE_WETLAND.wetFull, MIRE_WETLAND.wetTop, ragged))).mul(level)
+            out.assign(mix(out, vec3(...MIRE_WETLAND.wet).mul(lumps), wet.mul(0.92)))
           })
         })
         return out
@@ -1470,6 +1506,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const shoreWet: GroundNode = Fn((_: unknown[], builder: GroundNode) => {
     const out = float(0).toVar()
     const h = aboveSea.toVar()
+    const mireWetness = vec4(mireField).toVar()
     If(wetOn.greaterThan(0.5).and(h.lessThan(WET_REACH)).and(h.greaterThan(WET_UNDER_GONE)), () => {
       const fine = mx_noise_float(pN.mul(0.38))
       if (useShaderF16(builder)) {
@@ -1482,10 +1519,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const upper = float(1).sub(smoothstep(top.mul(WET_FULL_SHARE), top, h))
         out.assign(pow(upper, float(WET_FEATHER)).mul(hermite(h, WET_UNDER_GONE, 1 / (WET_UNDER_FROM - WET_UNDER_GONE))))
       }
-      // The Mire's wet margin (#919): the whole dark band at the waterline carries the sheen.
+      // The Mire's wet mud and standing water (#919) carry the same sheen.
       If(mireOn.greaterThan(0.5), () => {
-        const band = float(1).sub(smoothstep(MIRE_WETLAND.wetFull, MIRE_WETLAND.wetTop, h.add(mid.mul(0.22)).add(big.mul(0.3))))
-        out.assign(max(out, band.mul(hermite(h, WET_UNDER_GONE, 1 / (WET_UNDER_FROM - WET_UNDER_GONE)))))
+        out.assign(max(out, mireWetness.x.mul(hermite(h, WET_UNDER_GONE, 1 / (WET_UNDER_FROM - WET_UNDER_GONE)))))
       })
     })
     return out
@@ -2688,7 +2724,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // Anchor the shared grain before the natural-ground branch so colour
       // and the other material outputs can reference it in the same scope.
       if (sierraCloseGrain) anchorNode = anchorNode.add(sierraCloseGrain)
-      if (withWetShore) anchorNode = anchorNode.add(shoreWet)
+      if (withWetShore) anchorNode = anchorNode.add(shoreWet).add(mireField.x)
       if (withSnow) anchorNode = anchorNode.add(curSnow)
       if (withRouteLook) {
         anchorNode = anchorNode
@@ -2962,6 +2998,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             return mix(out, pow(max(out, vec3(0)), vec3(WET_POWER)).mul(WET_GAIN), wetColour)
           })())
         })
+        // The sky in the Mire's wet mud and pools (#919), after the wet darkening so it stays bright.
+        out.assign(mix(out, vec3(0.9), mireField.w.mul(float(1).sub(base.cliff)).mul(float(1).sub(max(paved, max(padMask, padShoulder)))).clamp(0, 1)))
       }
       if (glacial) {
         out.mulAssign(glacial.rockTint).mulAssign(glacial.rockBalance)
@@ -3403,6 +3441,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         height.addAssign((withSparkle ? close.add(ripple).add(roadMicro) : close.add(roadMicro)).mul(closeFade).mul(uDetail))
       })
     }
+    // The Mire's trodden mud (#919): lumps a boot or a tyre leaves, and pools lying lower than their rims.
+    if (!pbrAlpine) height.addAssign(mireField.z.mul(0.1).mul(float(1).sub(mireField.y)).sub(mireField.y.mul(0.06)))
     // Granite height supplies the relief on these faces. Keep the original
     // normal bands in the uncovered surface, with a gradual handoff at its edges.
     if (!pbrAlpine) {

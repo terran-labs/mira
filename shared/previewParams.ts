@@ -1473,7 +1473,7 @@ export const fxLuminousEnergy = defineParam<number>({
  * room sees the same shore. No effect on any other planet.
  */
 export const mireWetland = defineParam<number>({
-  id: 'terrain.mireWetland', label: 'Mire mud flats, reed beds and lifting haze', group: 'Terrain', scope: 'world',
+  id: 'terrain.mireWetland', label: 'Mire mud flats and reed beds', group: 'Terrain', scope: 'world',
   default: 0, min: 0, max: 1, step: 1,
 })
 

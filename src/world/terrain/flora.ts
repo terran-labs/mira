@@ -1072,15 +1072,15 @@ export function reedBed(far = false): THREE.BufferGeometry {
   const b = new Builder(0.2)
   const root = C(0x161a0a), mid = C(0x3e4a1c), tip = C(0x8a8444), head = C(0x3e2614)
   // Last year's leaves: straw, and they keep their own colour whatever the plant's tint.
-  const deadRoot = C(0x4a4026), dead = C(0xa8946a)
-  const leaves = far ? 5 : 12, wide = far ? 2.6 : 1.25
+  const deadRoot = C(0x4a4026), dead = C(0x8c7a52)
+  const leaves = far ? 15 : 36, wide = far ? 2.4 : 1.25
   for (let i = 0; i < leaves; i++) {
-    const a = i * 2.4 + 0.2, ring = far ? 0.1 + 0.3 * r01(i, 13) : 0.06 + 0.4 * r01(i, 13)
+    const a = i * 2.4 + 0.2, ring = 0.06 + 0.46 * r01(i, 13)
     const ox = Math.cos(a + 1.3 * r01(i, 71)) * ring, oz = Math.sin(a + 1.3 * r01(i, 71)) * ring
     const dx = Math.cos(a), dz = Math.sin(a)
     const h = 0.62 + 0.38 * r01(i, 37)
-    // One leaf in four is dead straw, and half of those have broken over part way up.
-    const straw = i % 4 === 3, broken = straw && !far && i % 8 === 3
+    // One leaf in six is dead straw, and half of those have broken over part way up.
+    const straw = i % 6 === 3, broken = straw && !far && i % 12 === 3
     const lean = broken ? 0.55 : 0.05 + 0.14 * r01(i, 59)
     const p0 = [ox, 0, oz]
     const p1 = [ox + dx * h * lean * 0.25, h * 0.55, oz + dz * h * lean * 0.25]
@@ -1089,12 +1089,12 @@ export function reedBed(far = false): THREE.BufferGeometry {
     ribbon(b, p0, p1, 0.017 * wide, 0.014 * wide, c0, c1, 0, 0.5, { tint })
     ribbon(b, p1, p2, 0.014 * wide, 0.003 * wide, c1, c2, 0.5, 1, { tint })
   }
-  const heads = far ? 1 : 3
+  const heads = far ? 2 : 5
   for (let i = 0; i < heads; i++) {
-    const a = i * 2.1 + 1, r = 0.05 + 0.26 * r01(i, 23)
+    const a = i * 2.1 + 1, r = 0.05 + 0.36 * r01(i, 23)
     const x = Math.cos(a) * r, z = Math.sin(a) * r
     const h = 0.84 + 0.16 * r01(i, 17)
-    stem(b, [[x, 0, z], [x + 0.012, h - 0.17, z]], 0.005 * wide, 0.004 * wide, root, mid, { s1: 0.8 })
+    stem(b, [[x, 0, z], [x + 0.012, h - 0.17, z]], 0.009 * wide, 0.007 * wide, root, mid, { s1: 0.8 })
     stem(b, [[x + 0.012, h - 0.17, z], [x + 0.015, h, z]], 0.017 * wide, 0.013 * wide, head, head, { s0: 0.8, s1: 0.95 })
   }
   return b.build()
@@ -1899,13 +1899,14 @@ export const MIRE_REED_BAND = { wade: 0.3, full: 0.35, top: 0.9 } as const
 /**
  * The Mire's reed beds (#919): stands several metres across in which the tussocks overlap, with
  * open water and mud between stands. Densest in the first shallows, ending within a few metres
- * of the waterline on land; a stand is tallest in its middle and ragged at its rim. One cell in
- * 0.8 m, so a stand closes up; at most MIRE_REED_SLOTS squared cells round the camera hold one.
+ * of the waterline on land. Few tussocks, each of many leaves, so a stand is closed and the ground
+ * between stands is bare; most stand low, with a few tall ones in a stand's heart. One cell a
+ * metre, so a stand closes up; at most MIRE_REED_SLOTS squared cells round the camera hold one.
  */
-export const MIRE_REED_SLOTS = 112
+export const MIRE_REED_SLOTS = 88
 function mireReedBeds(): LayerSpec {
   return {
-    n: MIRE_REED_SLOTS, spacing: 0.8, geometry: reedBed(), far: reedBed(true),
+    n: MIRE_REED_SLOTS, spacing: 1, geometry: reedBed(), far: reedBed(true),
     clumps: false, region: false, patch: false, flow: false, pockets: true,
     shoreMargin: -MIRE_REED_BAND.wade, maxHeight: seaLevel() + MIRE_REED_BAND.top,
     heightCap: Math.min(1, Math.max(0.3, mireReedHeight.value)),
@@ -1913,15 +1914,16 @@ function mireReedBeds(): LayerSpec {
       const rise = c.y - seaLevel()
       if (rise > MIRE_REED_BAND.top) return
       // The pocket noise (some eighteen metres across) gathers the reeds into stands.
-      const stand = smooth(0.52, 0.6, c.pocket)
+      const stand = smooth(0.62, 0.66, c.pocket)
       if (!(stand > 0)) return
       const band = rise < MIRE_REED_BAND.full ? 1 : smooth(MIRE_REED_BAND.top, MIRE_REED_BAND.full, rise)
       // A ragged rim: at a stand's edge only some cells hold a tussock.
       if (unit(h, 22) > 0.97 * band * (0.25 + 0.75 * stand)) return
-      // Tallest in the middle of a stand, shorter at its rim and up the bank. The cover's height
-      // cap presses tall plants together, so the spread is kept below it.
-      const core = smooth(0.56, 0.74, c.pocket)
-      out.scale = (0.5 + 0.3 * unit(h, 2) + 0.5 * core) * (0.65 + 0.35 * band)
+      // Most of a stand is low; in its heart one tussock in six stands at the full height. The
+      // cover's height cap presses tall plants together, so the rest are kept below it.
+      const core = smooth(0.64, 0.76, c.pocket)
+      const tall = core > 0.25 && unit(h, 19) < 0.17
+      out.scale = (tall ? 1 : 0.42 + 0.2 * unit(h, 2) + 0.16 * core) * (0.65 + 0.35 * band)
       out.lx = 0.12 * (unit(h, 7) - 0.5); out.lz = 0.12 * (unit(h, 9) - 0.5)
       setTint(out, unit(h, 4) < 0.25 ? 0xb8a870 : 0xa8b088, 0.2, h)
     },
