@@ -29,7 +29,7 @@ import { landFor, saveLand } from './landStore'
 import { scatterFor, saveScatter } from './scatterStore'
 import { scatterBrushesFor, scatterStamp, strokeSeed, type ScatterBrush } from './scatterBrush'
 import { MAX_SCATTER, SCATTER, type ScatterKind, type ScatterStamp } from '../world/terrain/scatter'
-import { PATH_BRUSHES, PathEditor, pathHint, type PathBrushKind } from './pathBrushes'
+import { PATH_BRUSHES, PathEditor, courseKey, coursePreview, pathHint, worldPoursNothing, type PathBrushKind } from './pathBrushes'
 import type { PlayerPaths } from '../world/terrain/playerPaths'
 import { CourseRun, courseTime, gatesOf, type Gate } from './course'
 import './build-mode.css'
@@ -145,6 +145,7 @@ export class BuildMode {
   private candidate: BuildPiece | null = null
   private target: BuildPiece | null = null
   private shownShape = ''
+  private shownAt: { x: number; y: number; z: number } | null = null
   private shownAt = ''
   private settle = 0
   private frame = 0
@@ -181,7 +182,7 @@ export class BuildMode {
     window.addEventListener('pointerup', e => this.onPointerUp(e), capture)
     window.addEventListener('pointercancel', () => { this.looking = false; this.tap = null }, capture)
     window.addEventListener('wheel', e => this.onWheel(e), { capture: true, passive: false, signal })
-    const off = host.onWorldRebuilt(() => this.loadWorld(true))
+    const off = host.onWorldRebuilt(() => { this.shownShape = ''; this.loadWorld(true) })
     signal.addEventListener('abort', off, { once: true })
     this.loadWorld(true)
     this.tick()
@@ -650,19 +651,25 @@ export class BuildMode {
       if (this.shownShape) { this.host.setPreview(null); this.shownShape = '' }
       return
     }
-    // The brush is drawn as a thin lit ring, built from the same parts as a deck.
+    // The brush is drawn as a thin lit ring, built from the same parts as a deck. A river brush
+    // also shows the course the water would take from here (pathBrushes.ts coursePreview).
     const r = this.brush.path ? 6 : this.brushRadius
-    const shape = `brush|${r}`
+    const course = this.brush.path === 'river' && !worldPoursNothing()
+    const shape = course ? courseKey(hit.x, hit.z) : `brush|${r}`
     if (shape !== this.shownShape) {
       this.shownShape = shape
       const plan = previewPlan({ id: 0, k: 'pad', x: 0, y: 0, z: 0, r: 0, s: 1, g: 0 }, this.world())
       if (!plan?.plan) return
+      const ring = { kind: 'deck' as const, x: 0, y: 0, z: 0, radius: r, innerRadius: Math.max(r - 1.2, r * 0.9), sides: 32, thickness: 0.25, glowRim: true }
       this.host.setPreview({
         ...plan, footprintRadius: r,
-        plan: { ...plan.plan, footprintRadius: r, primitives: [{ kind: 'deck', x: 0, y: 0, z: 0, radius: r, innerRadius: Math.max(r - 1.2, r * 0.9), sides: 32, thickness: 0.25, glowRim: true }] },
+        plan: { ...plan.plan, footprintRadius: r, primitives: [ring, ...(course ? coursePreview(hit.x, hit.z, (x, z) => this.host.heightAt(x, z), (x, z) => this.host.liquidHeightAt(x, z)) : [])] },
       })
+      this.shownAt = { x: hit.x, y: hit.y, z: hit.z }
     }
-    this.host.movePreview(hit.x, hit.y + 0.6, hit.z, 0)
+    // A course is drawn where it was traced; a plain ring follows the cursor.
+    const at = course && this.shownAt ? this.shownAt : hit
+    this.host.movePreview(at.x, at.y + 0.6, at.z, 0)
   }
 
   private beginStroke(hit: Hit): void {

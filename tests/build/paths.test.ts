@@ -172,6 +172,23 @@ describe('a river finds its own course', () => {
   })
 })
 
+describe('the river brush preview', () => {
+  it('shows the course the click will lay, ending where that river ends', async () => {
+    const { coursePreview } = await import('../../src/build/pathBrushes')
+    const { traceCourse } = await import('../../src/world/terrain/playerPaths')
+    const bowl = (x: number, z: number) => 10 + Math.hypot(x, z) * 0.06
+    const rings = coursePreview(200, 0, bowl, () => -Infinity)
+    const laid = traceCourse(synthetic(bowl, { landlocked: 1 }), 200, 0)
+    const end = laid.points[laid.points.length - 1]
+    const last = rings[rings.length - 1]
+    expect(Math.hypot(200 + last.x - end.x, last.z - end.z)).toBeLessThan(8)
+    for (const r of rings) expect([r.x, r.y, r.z].every(Number.isFinite)).toBe(true)
+    // Water in the way ends the course there.
+    const short = coursePreview(200, 0, bowl, x => (x < 150 ? 100 : -Infinity))
+    expect(200 + short[short.length - 1].x).toBeGreaterThan(130)
+  })
+})
+
 describe('a drawn road', () => {
   it('stops at the shore instead of running underwater', () => {
     // Ground falling east into the sea at x = 300.
