@@ -43,7 +43,8 @@ import {
   type PbrAlpineSurfaceResult,
 } from './pbrTerrainPacks'
 import { TERRAIN_PBR_PACKS, TERRAIN_PBR_PACK_IDS, terrainPbrPackFor, type TerrainPbrPackId } from './pbrTerrainPackRegistry'
-import { pbrLayeredGroundSurface } from './pbrLayeredGround'
+import { pbrLayeredGroundSurface, type LayeredGroundZones } from './pbrLayeredGround'
+import { MIRE_MUD_DROWNED, mireGroundZones } from './mireZones'
 import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
@@ -71,6 +72,9 @@ import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER
 import { waterSeaFrozen } from '../water/params'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
+
+/** The ground maps a pack can name (`LayeredGroundLook.zones`). */
+const LAYERED_ZONES: Readonly<Record<'mire', LayeredGroundZones>> = { mire: { at: mireGroundZones, drowned: MIRE_MUD_DROWNED } }
 
 const R = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
 /** Centimetre to decimetre grain in the normal near the camera, gone by 60 m; ripples on sand. */
@@ -3754,6 +3758,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             // Frost and snow lie over the pack as the generated ground painted them.
             natural: natural.mul(terrainPbrPackReady(biomeLayeredPack)).mul(biomeSnow ? float(1).sub(base.snow) : float(1)), wet: shoreWet,
             generated: material.colorNode as GroundNode, rich: rich && !leanMobile,
+            zones: ground.look.zones && LAYERED_ZONES[ground.look.zones],
           })
           const nW = vec3(surfaceNormal).normalize()
           const lean = vec3(laid.normalDelta).mul(laid.weight)

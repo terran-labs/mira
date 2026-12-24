@@ -67,6 +67,11 @@ export interface LayeredGroundLook {
   readonly tideRockStrength: number
   /** How much a wet shore darkens the layers' own colours (0 none). */
   readonly wetDarken: number
+  /**
+   * The biome's own map of loose rock, shore and cover (LAYERED_ZONES in material.ts). With one,
+   * shoreTop, looseSlope and tideRock are not read.
+   */
+  readonly zones?: 'mire'
 }
 
 export type TerrainPackGround =
@@ -138,7 +143,9 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
         looseStrength: 0.5,
         tideRock: [-1.2, 0.8],
         tideRockStrength: 0.3,
-        wetDarken: 0.35,
+        wetDarken: 0.55,
+        // Crust on the loose layer, wet mud on the shore layer, turf on the cover layer (mireZones.ts).
+        zones: 'mire',
       },
     },
   },
