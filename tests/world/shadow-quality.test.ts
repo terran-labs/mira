@@ -9,6 +9,7 @@ import { shadowQuality } from '../../src/world/sky/skyParams'
 import { shadowFloor } from '../../src/world/lowSunShadow'
 import { cloudAtlas } from '../../src/fx/post/cloudAtlas'
 import { cloudShadowUniforms } from '../../src/world/weather/cloudShadow'
+import { activeWeather } from '../../src/world/weather/weatherState'
 
 it('casts the paused Ultra cloud deck’s shadows and clears them when the play graph returns', () => {
   const saved = params.snapshot('all')
@@ -30,6 +31,40 @@ it('casts the paused Ultra cloud deck’s shadows and clears them when the play 
     expect(cloudShadowUniforms.strength.value).toBeGreaterThan(0)
     env.setVolumetricCloudsActive(false)
     expect(cloudShadowUniforms.strength.value).toBe(0)
+  } finally {
+    env.dispose?.()
+    params.applySnapshot(saved)
+  }
+})
+
+// The shader reads slice + page seconds * turnRate, whichever clock it is on. Were either number wrong, the shadows
+// would boil apart from the clouds that cast them, or change for everyone who never switched anything.
+it('turns the cloud shadows over as it always did, or with weather.shared on the room\'s clock alone', () => {
+  const saved = params.snapshot('all')
+  const game = { scene: new Scene(), camera: new PerspectiveCamera(), renderer: {}, worldDrawDue: () => false }
+  params.set('weather.shared', 0)
+  const env = createEnvironment(game as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
+  try {
+    for (const [id, value] of Object.entries({
+      'sun.dayLength': 0, 'sun.timeOfDay': 12, 'sky.lobbyCelestial': 0, 'world.atmosphere': 1,
+      'weather.cloudCoverage': 0.6, 'weather.cloudShadows': 1, 'post.cloudLook': 2,
+    })) params.set(id, value)
+    cloudAtlas()
+    env.setVolumetricCloudsActive(true)
+    const frame = () => { env.update!(1 / 60, 0); return [cloudShadowUniforms.slice.value, cloudShadowUniforms.turnRate.value] as [number, number] }
+    const today = frame()
+    expect(cloudShadowUniforms.strength.value).toBeGreaterThan(0)
+    expect(today[1]).toBe(env.clouds.speed * (300 * 0.004))
+    expect(today[1]).toBeGreaterThan(0)
+    for (let i = 0; i < 5; i++) expect(frame()).toEqual(today)
+    params.set('weather.shared', 1)
+    for (let i = 0; i < 5; i++) {
+      const [slice, rate] = frame()
+      expect(rate).toBe(0)
+      expect(slice).toBeCloseTo(today[0] + activeWeather()!.turn * 0.004, 9)
+    }
+    params.set('weather.shared', 0)
+    expect(frame()).toEqual(today)
   } finally {
     env.dispose?.()
     params.applySnapshot(saved)

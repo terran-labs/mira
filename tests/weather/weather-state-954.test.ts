@@ -25,7 +25,7 @@ import {
 } from '../../src/world/weather/weatherState'
 import { sharedTurn, viewColumnNode, weatherColumnNode } from '../../src/world/weather/weatherStateNodes'
 import { createWorldWeather } from '../../src/world/weather/worldWeather'
-import { weatherOrographic, weatherShared, weatherWindTerrain } from '../../src/world/weather/params'
+import { adoptSharedWeather, weatherOrographic, weatherShared, weatherWindTerrain } from '../../src/world/weather/params'
 import { workFor } from '../../src/world/weather/steps'
 
 const SIZE = 4000
@@ -49,8 +49,8 @@ function frameFor(seed: number, look: number, heading = 0.7): WeatherFrame {
 
 /** Whether two maps hold the same bytes. */
 const same = (a: ArrayBufferView, b: ArrayBufferView) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(Buffer.from(b.buffer, b.byteOffset, b.byteLength))
-/** Change a setting as the game does. Writing its value tells nobody, and no build starts. */
-const set = (p: { def: { id: string } }, value: number) => params.set(p.def.id, value)
+/** Change a setting as the game does. Writing its value tells nobody, and no build starts. Environment.ts adopts weather.shared. */
+const set = (p: { def: { id: string } }, value: number) => { params.set(p.def.id, value); adoptSharedWeather() }
 /** Go on until it is done, and say how often it was not. What never starts or never ends fails here instead of hanging the run. */
 function until(done: () => boolean): number {
   for (let i = 0; i < 20000; i++) if (done()) return i
@@ -68,7 +68,7 @@ function world() {
 }
 
 const OWN = [postCloudWeather, postCloudBaseSpread, postCloudBase, postCloudDepth, postCloudBillow]
-afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherShared, weatherWindTerrain, weatherOrographic, postCloudFogBridge, ...OWN]) p.value = p.def.default })
+afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherShared, weatherWindTerrain, weatherOrographic, postCloudFogBridge, ...OWN]) p.value = p.def.default; adoptSharedWeather() })
 
 describe('the weather at a place and time', () => {
   it('is the same for everyone who works it out, and finite and in range on every world', () => {
@@ -336,7 +336,7 @@ describe('the version a history is keyed to', () => {
     set(weatherShared, 1)
     const w = world(); w.state.update()
     let version = w.state.version
-    for (const s of [1 / 120, 1 / 30, 0.2]) { w.tick(s); w.state.update() }
+    for (const s of [1 / 120, 1 / 30, 0.2, 0.7, 1.5]) { w.tick(s); w.state.update() }
     expect(w.state.version).toBe(version)
     for (const s of [600, -3]) { w.tick(s); w.state.update(); w.tick(1 / 60); w.state.update(); expect(w.state.version, `${s} s`).toBe(++version) }
     // A deck that stands still has nowhere to jump to.

@@ -29,7 +29,7 @@
  *              `weather.orographic`, `weather.windTerrain`, `weather.systemSpeed`, or the wind's direction
  *              with either of the last two on; a terrain built again; fog banks laid out again; air coming or
  *              going; cloud scale; with `weather.shared` on, that setting itself, cloud speed, storminess,
- *              wind direction, and a step of the clock (JUMP_FRAME); and with systems travelling, a clock
+ *              wind direction, and a step of the clock (JUMP_CELLS); and with systems travelling, a clock
  *              that left them seconds behind. Drop or cross-fade a history on this and nothing else.
  *   revision   the cloud map's bytes changed: any of the map changes above, fog feeding cloud, the same map
  *              at another size, and TWICE A SECOND WHILE SYSTEMS TRAVEL, a little each time. Upload or work
@@ -57,7 +57,7 @@ import { BASE_DIP, BASE_LIFT, OROGRAPHIC_DIP, TOWER_RISE } from '../../fx/post/c
 import { COVER_MOST, KIND_TOP, LIFT_COVER, MOIST_TOP } from '../../fx/post/cloudLook'
 import { CLOUD_STORM_SPEEDUP } from './clouds'
 import type { MovingWeather } from './movingWeather'
-import { weatherShared } from './params'
+import { sharedWeather } from './params'
 import type { WeatherMap } from './weatherMap'
 import { type FogMap, type WeatherMapData, type WeatherSample, fogHourWeights, sampleFogMap, sampleWeatherMap } from './weatherSample'
 import { type WindFrame, windAt } from './wind'
@@ -94,12 +94,13 @@ export interface CloudBody {
 let body: CloudBody = { number: cover => cover, node: cover => cover }
 let bodyBuiltIn = false
 /**
- * Set the march's own answer to that, as a module loads. Once a shader holds the curve another one would
- * leave the picture and the numbers apart for good, so that is refused.
+ * Set the march's own answer to that, as a module loads. Once a shader holds the curve another one would leave
+ * the picture and the numbers apart for good, so the first is kept, for both. It says so and does not throw: this
+ * may run in a chunk that loads late, where a player would lose the world and not a shade of cloud.
  */
 export function setCloudBody(next: CloudBody): void {
-  if (bodyBuiltIn) throw new Error('setCloudBody: a shader is already built with the cloud body before this one. Import the module that sets it ahead of the sky.')
-  body = next
+  if (!bodyBuiltIn) body = next
+  else if (next !== body) console.error('setCloudBody: too late, a shader already holds the cloud body before this one, which stays. Import the module that sets it ahead of the sky.')
 }
 /** The curve, for a shader about to be built with it (weatherStateNodes.ts). Settled from here on. */
 export function cloudBodyForGraph(): CloudBody { bodyBuiltIn = true; return body }
@@ -338,7 +339,7 @@ export interface WeatherSource {
 }
 
 export interface WeatherState {
-  /** weather.shared is on: drift comes from the room's clock. */
+  /** weather.shared is on in this world (params.ts sharedWeather): drift comes from the room's clock. */
   readonly shared: boolean
   /** The weather jumped. Key a history to this, and to nothing else here (the list at the top of the file). */
   readonly version: number
@@ -363,10 +364,11 @@ export interface WeatherState {
 /** What a map build in play may spend a frame, by its own clock, milliseconds. */
 export const BUILD_BUDGET_MS = 1
 /**
- * A normal slow frame, seconds. An update that carries the deck further than it drifts in one, at the speed it
- * drifts now, is no ordinary frame but a clock set right or a page come back: the weather jumped.
+ * How far an update may carry the deck and leave it the same weather to look at, in lattice cells: a few metres of
+ * a cloud some hundred across. At the usual drift that is two seconds, so a hitch is no jump however long its frame
+ * was, and a clock set right or a page come back is one.
  */
-export const JUMP_FRAME = 0.25
+export const JUMP_CELLS = 0.05
 
 let active: WeatherState | null = null
 /** The weather of the world in play, for whoever has no path to its Environment. Null in the lobby and in a fixture. */
@@ -375,21 +377,20 @@ export function activeWeather(): WeatherState | null { return active }
 export function createWeatherState(source: WeatherSource): WeatherState {
   let version = 1, frame = source.frame(), turn = 0, clock = source.now()
   const drift = { x: 0, z: 0 }
-  const seen = { layout: source.weatherMap.layout, fog: frame.fog, air: frame.air > 0, clock: NaN, law: { ...source.law() }, on: weatherShared.value > 0 }
+  const seen = { layout: source.weatherMap.layout, fog: frame.fog, air: frame.air > 0, clock: NaN, law: { ...source.law() }, on: sharedWeather() }
   const update = (now = source.now(), hold = false): boolean => {
     clock = now
     source.weatherMap.move(now, hold)
     // One map at a time, the fog's first: the cloud's takes its share of the fog as it is built.
     const placed = !hold && !source.stepFog?.(BUILD_BUDGET_MS) && source.weatherMap.step(BUILD_BUDGET_MS)
     frame = source.frame()
-    const law = source.law(), map = source.weatherMap, on = weatherShared.value > 0
+    const law = source.law(), map = source.weatherMap, on = sharedWeather()
     let jumped = map.layout !== seen.layout || seen.fog !== null && frame.fog !== seen.fog
     if (seen.air !== frame.air > 0) jumped = true
     const was = seen.law
     if (on !== seen.on || law.cells !== was.cells) jumped = true
     if (on && (law.seed !== was.seed || law.speed !== was.speed || law.storminess !== was.storminess || law.heading !== was.heading)) jumped = true
-    const drifts = driftSpeed(law)
-    if (on && drifts * Math.abs(clock - seen.clock) > drifts * JUMP_FRAME) jumped = true
+    if (on && driftSpeed(law) * Math.abs(clock - seen.clock) > JUMP_CELLS) jumped = true
     seen.layout = map.layout; seen.fog = frame.fog; seen.air = frame.air > 0; seen.clock = clock
     was.seed = law.seed; was.speed = law.speed; was.storminess = law.storminess; was.heading = law.heading; was.cells = law.cells
     seen.on = on
@@ -400,7 +401,7 @@ export function createWeatherState(source: WeatherSource): WeatherState {
     return placed
   }
   const state: WeatherState = {
-    get shared() { return weatherShared.value > 0 },
+    get shared() { return sharedWeather() },
     get version() { return version },
     get revision() { return source.weatherMap.revision },
     get frame() { return frame },

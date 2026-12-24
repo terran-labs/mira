@@ -10,7 +10,9 @@ import { horizonSky } from '../../src/world/sky/horizonSky'
 import { sunOpticsLive } from '../../src/world/sky/sunOptics'
 import { airVolumeOf, airVolumeStats } from '../../src/world/weather/airVolume'
 import { cloudShade, cloudShadowUniforms, cloudShadowWeatherTexture } from '../../src/world/weather/cloudShadow'
+import { sharedWeather } from '../../src/world/weather/params'
 import { neutralWeatherTexture, WEATHER_MAP_CELLS, WEATHER_MAP_COARSE_CELLS } from '../../src/world/weather/weatherMap'
+import { sharedTurnKey } from '../../src/world/weather/weatherStateNodes'
 
 describe('Environment disposal and live texture lifecycle', () => {
   it('disposes AirVolume and HemisphereLight and clears shared shader textures and live state on dispose', () => {
@@ -103,6 +105,48 @@ describe('Environment disposal and live texture lifecycle', () => {
       // Must rebind immediately (before the next update tick) so coarseTex is never submitted after disposal.
       expect(cloudShadowWeatherTexture()).toBe(fineTex)
       expect(getAtmoShadeMaps().weather).not.toBe(coarseTex)
+    } finally {
+      env.dispose?.()
+      params.applySnapshot(saved)
+    }
+  })
+
+  // The sky and the clouds would otherwise be compiled in play: a freeze, and for a guest at the host's touch.
+  it('switches to one weather for every player only behind the settings veil, whoever switched it', () => {
+    const saved = params.snapshot('all'), behindVeil: (() => void)[] = []
+    const game = {
+      scene: new Scene(),
+      camera: new PerspectiveCamera(),
+      renderer: { toneMappingExposure: 1 },
+      worldDrawDue: () => false,
+      quality: { preparePostChange: (_label: string, apply: () => void) => { behindVeil.push(apply) } },
+    }
+    const make = () => createEnvironment(game as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
+    params.set('weather.shared', 0)
+    let env = make()
+    try {
+      for (const source of ['remote', 'preset', 'local'] as const) {
+        const on = sharedWeather(), key = sharedTurnKey()
+        params.set('weather.shared', on ? 0 : 1, source)
+        env.update!(1 / 60, 0)
+        expect(behindVeil, source).toHaveLength(1)
+        expect([sharedWeather(), sharedTurnKey()], source).toEqual([on, key])
+        behindVeil.pop()!()
+        expect(sharedWeather(), source).toBe(!on)
+        expect(sharedTurnKey(), source).not.toBe(key)
+      }
+      // Someone who joins a room has its setting before the first thing of the world is made, and sees no veil.
+      for (const on of [false, true]) {
+        env.dispose!()
+        params.set('weather.shared', on ? 1 : 0, 'remote')
+        const asMade: boolean[] = []
+        game.scene = new Scene()
+        game.scene.addEventListener('childadded', () => { asMade.push(sharedWeather()) })
+        env = make()
+        expect(asMade.length).toBeGreaterThan(0)
+        expect(asMade.every(v => v === on)).toBe(true)
+        expect(behindVeil).toHaveLength(0)
+      }
     } finally {
       env.dispose?.()
       params.applySnapshot(saved)

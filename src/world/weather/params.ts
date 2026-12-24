@@ -8,6 +8,7 @@
  * read through `atmosphereValue`: 0 turns off wind, its sound and fog together.
  */
 import { defineParam, params } from '../../../shared/params'
+import { weatherShared } from '../../../shared/previewParams'
 
 const w = 'world' as const
 const group = 'Weather'
@@ -60,43 +61,17 @@ export const weatherOrographic = defineParam({
   default: 1, min: 0, max: 1.5, step: 0.05,
 })
 
+/** The one weather's settings (#954), declared where the room loads them, so that it holds them to their ranges. */
+export { weatherDrying, weatherShared, weatherSystemSpeed, weatherWetting, weatherWindTerrain } from '../../../shared/previewParams'
+let sharedInPlay = weatherShared.value > 0
 /**
- * One weather for every player and every graphics level (#954, weatherState.ts): the weather map is one
- * size whatever the level draws, a change in play is built a slice a frame, and cloud drifts on the
- * room's clock. 0 is the weather as it was.
+ * weather.shared as the world in play has it. Shaders are built for the one or the other (weatherStateNodes.ts
+ * sharedTurn), and the setting itself moves the moment anyone in the room switches it. This follows only where a
+ * build is out of sight: as a world is made, and behind the settings veil (Environment.ts). Whatever answers to
+ * the setting reads this, so that shaders, drift and map all change together, and no build key reads the setting.
  */
-export const weatherShared = defineParam<number>({
-  id: 'weather.shared', label: 'One weather for every player and level (preview)', group, scope: w,
-  default: 0, min: 0, max: 1, step: 1,
-})
-
-/**
- * The land's weather follows this world's own wind (#954): cloud builds on the slopes that face it, the
- * lee dries, streets and a volcano's plume run down it, and a hollow open to it holds less fog. 0 keeps
- * the old set, always toward +x.
- */
-export const weatherWindTerrain = defineParam<number>({
-  id: 'weather.windTerrain', label: 'Mountain weather follows the wind (preview)', group, scope: w,
-  default: 0, min: 0, max: 1, step: 1,
-})
-
-/**
- * Weather systems travel (#954, movingWeather.ts): lows, fronts and storm cells go downwind at this many
- * metres a second on the room's clock, over mountains that keep their own cloud. 0 they stand still, as they did.
- */
-export const weatherSystemSpeed = defineParam<number>({
-  id: 'weather.systemSpeed', label: 'Weather systems travel (m/s, preview)', group, scope: w,
-  default: 0, min: 0, max: 8, step: 0.25,
-})
-/** While systems travel: seconds for the ground to take up most of the rain that falls on it, and to dry of it. */
-export const weatherWetting = defineParam<number>({
-  id: 'weather.wetting', label: 'Ground wets in (s, preview)', group, scope: w,
-  default: 45, min: 5, max: 600, step: 5,
-})
-export const weatherDrying = defineParam<number>({
-  id: 'weather.drying', label: 'Ground dries in (s, preview)', group, scope: w,
-  default: 240, min: 10, max: 1200, step: 10,
-})
+export const sharedWeather = (): boolean => sharedInPlay
+export function adoptSharedWeather(): void { sharedInPlay = weatherShared.value > 0 }
 
 /** Duration in seconds of each deterministic atmospheric aurora window. */
 export const AURORA_CYCLE_SECONDS = 240

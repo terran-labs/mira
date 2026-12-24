@@ -24,7 +24,7 @@ import { strataFor } from '../../fx/post/cloudLook'
 import type { Terrain } from '../Terrain'
 import { seaLevel } from '../seaLevel'
 import { weatherSynoptic } from '../../../shared/previewParams'
-import { weatherDrying, weatherOrographic, weatherShared, weatherSystemSpeed, weatherWetting, weatherWindTerrain } from './params'
+import { sharedWeather, weatherDrying, weatherOrographic, weatherSystemSpeed, weatherWetting, weatherWindTerrain } from './params'
 import { placeSystems, sampleSystems } from './synoptic'
 import { WIND_PARAM_IDS, prevailingWindBaseHeading, weatherTime } from './wind'
 import { type MovingWeather, SOAK_CELLS, type WeatherTrack, movingSteps } from './movingWeather'
@@ -524,7 +524,7 @@ export function createWeatherMap(
   wantCells?: () => number,
 ): WeatherMap {
   const resolveCells = (): number => {
-    if (weatherShared.value > 0) return WEATHER_SHARED_CELLS
+    if (sharedWeather()) return WEATHER_SHARED_CELLS
     const n = wantCells ? wantCells() : WEATHER_MAP_CELLS
     return n === WEATHER_MAP_COARSE_CELLS ? WEATHER_MAP_COARSE_CELLS : WEATHER_MAP_CELLS
   }
@@ -617,8 +617,11 @@ export function createWeatherMap(
     place(done.value, resize)
     return true
   }
-  /** A change in play: a slice a frame, or all at once as it always was for the older settings without weather.shared. */
-  const change = (targetCells = resolveCells(), resize = false, stepped = weatherShared.value > 0) => {
+  /**
+   * A change in play: a slice a frame, or all at once as it always was for the older settings without weather.shared.
+   * Never all at once where systems travel, before it or after: that is two layouts and every one of the past rain.
+   */
+  const change = (targetCells = resolveCells(), resize = false, stepped = sharedWeather() || moving !== null || track() !== null) => {
     if (disposed || !(terrain.size > 0)) return
     if (stepped && version > 0) job = { steps: work(targetCells, false), cells: targetCells, ms: 0, resize: resize && (!job || job.resize) }
     else build(targetCells, resize)

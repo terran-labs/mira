@@ -2,7 +2,8 @@
  * The weather answer without a renderer (#954), what must stay true:
  *
  *  - Anything can ask it: a bot, the sound or the room must not have to load three to know it is raining.
- *  - The cloud body is settled before a shader holds it, or the picture and the numbers would part for good.
+ *  - The cloud body is the one a shader holds: another would part the picture and the numbers for good. One that
+ *    comes too late is no reason to lose the world.
  */
 import { expect, it, vi } from 'vitest'
 
@@ -29,5 +30,8 @@ it('takes another cloud body until a shader is built with one, and never after',
   const half = { number: (cover: number) => cover / 2, node: (cover: unknown) => cover }
   setCloudBody(half)
   expect(cloudBodyForGraph()).toBe(half)
-  expect(() => setCloudBody(half)).toThrow(/setCloudBody/)
+  const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+  setCloudBody({ number: () => 1, node: () => 1 })
+  expect(cloudBodyForGraph()).toBe(half)
+  expect(said).toHaveBeenCalledOnce()
 })

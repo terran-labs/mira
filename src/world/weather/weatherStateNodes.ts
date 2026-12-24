@@ -8,15 +8,17 @@
  * To put a cloud noise on the room's clock, wrap the product it already has:
  *
  *   const evolve: N = sharedTurn(time.mul(speed).mul(300))          // cloudStrata.ts, AlienSkyMesh.ts (both places)
- *   u.slice.add(sharedTurn((time as N).mul(uSpeedRate), 0.004))     // cloudShadow.ts, whose rate holds the 0.004
+ *
+ * The cloud shadow has its turn in uniforms already and needs none of this (cloudShadow.ts, CloudShadowFrame.turn).
  *
  * WHICH CLOCK IS SETTLED WHEN THE GRAPH IS BUILT. With `weather.shared` off sharedTurn hands back the node it was
- * given and the shader is the one it was. So every graph and material that calls it carries
- * `weatherShared.value > 0` in its build key, and is built again behind the settings veil when that changes.
+ * given and the shader is the one it was. So every graph and material that calls it carries sharedTurnKey() in
+ * its build key, or sharedWeather() (params.ts) where the key is a number. Never weatherShared.value: that moves
+ * in play, before the settings veil is up, and the graph would be built in view.
  */
 import { Vector4 } from 'three/webgpu'
 import { clamp, float, max, min, mix, renderGroup, smoothstep, uniform } from 'three/tsl'
-import { weatherShared } from './params'
+import { sharedWeather } from './params'
 import { type Arithmetic, type WeatherColumn, type WeatherDeck, type WeatherState, cloudBodyForGraph, column, rainLet } from './weatherState'
 
 type N = any // TSL node
@@ -73,8 +75,10 @@ export function wetnessNode(rain: N, soak: N): N {
  * declares anything, so it may be read in several shader functions. See the recipe at the top.
  */
 export function sharedTurn(today: N, scale = 1): N {
-  return weatherShared.value > 0 ? weatherMotion.z.mul(scale) : today
+  return sharedWeather() ? weatherMotion.z.mul(scale) : today
 }
+/** What a graph that calls sharedTurn adds to its build key: nothing with the setting off, so today's keys stand. */
+export const sharedTurnKey = (): string => sharedWeather() ? '|room' : ''
 
 /** Hand the shaders this frame's deck and drift, and the deck as this player's own sliders have it. Null when the world is gone. */
 export function showWeather(state: WeatherState | null, own?: Pick<WeatherDeck, 'amount' | 'spread' | 'base' | 'thickness'>): void {
