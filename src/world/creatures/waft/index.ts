@@ -37,7 +37,7 @@ export function createWaftStudy(seed: number, detail: Detail, bell: Bell = 'husk
   cap.add(mushroom.position)
   const source = uniform(new Vector3())
   const d = positionWorld.sub(source)
-  material.emissiveNode = gardener.light.mul(smoothstep(.2, 6, d.dot(d)).oneMinus()).mul(.46)
+  material.emissiveNode = gardener.light.mul(smoothstep(.25, 3.75, d.dot(d)).oneMinus()).mul(.9)
   root.add(mushroom, gardener.root)
 
   function update(seconds: number, visitor?: Vector3, night = 0) {
