@@ -78,31 +78,70 @@ function sample(mobile: boolean) {
   return { mobile, random: randomStream(1), palette: materials(mobile), batch: new Sample() }
 }
 
-it.each([false, true])('keeps the dolphin skinned, smooth and within budget (mobile %s)', mobile => {
-  const ctx = sample(mobile)
-  const joints = dolphinJoints(new THREE.Group())
-  const skin = dolphinSkin(ctx, joints)
-  const geometry = check('Spinner', ctx.batch, joints, skin, ['chest','head','tail1','tail2','fluke','flipperL','flipperR'], [9000,4000,1200])
-  // A mismatched ring leaves a step in the silhouette or a stripe at a joint.
-  for (const child of ['head','tail1','tail2'] as const) {
-    const parent = child === 'tail2' ? 'tail1' : 'chest'
-    const ring = (g: THREE.BufferGeometry, pivot: number) => {
-      const { position, color } = g.attributes
-      const points = []
-      for (let i=0; i<position.count; i++) {
-        if (Math.abs(position.getX(i)-pivot) < 1e-6) {
-          points.push([position.getY(i),position.getZ(i),color.getX(i),color.getY(i),color.getZ(i)])
-        }
-      }
-      return points
+it.each([
+  ['Spinner', false], ['Spinner', true], ['Green turtle', false], ['Green turtle', true],
+] as const)('keeps the %s skinned, smooth and within budget (mobile %s)', (animal, mobile) => {
+  const root = new THREE.Group(), top = new THREE.Group()
+  top.add(root)
+  // The batch merges separate glossy eyes into the coat beyond near range.
+  // Inspect the indexed body before that merge, then check the actual draws.
+  const mantle: Levels = []
+  class SampleSwimmer extends FaunaBatch {
+    override add(...args: Parameters<FaunaBatch['add']>) {
+      if (!args[1] && args[0] === root) mantle.push(...args[2])
+      super.add(...args)
     }
-    geometry(child).forEach((g,level) => {
-      const points = ring(g!,0)
-      expect(points.length).toBeGreaterThan(3)
-      expect(points).toEqual(ring(geometry(parent)[level]!,joints[child].position.x))
-    })
   }
-  ctx.palette.dispose()
+  const palette = materials(mobile), batch = new SampleSwimmer()
+  const coat = { mobile, palette, batch, random: randomStream(1) }
+  const spinner = animal === 'Spinner'
+  if (spinner) dolphinSkin(coat,dolphinJoints(root))
+  else turtleSkin(coat,turtleJoints(root))
+  batch.build(top, palette.fur, palette.polished, !mobile)
+  console.info(animal, batch.triangles)
+  const limits = [mobile ? 5000 : spinner ? 9000 : 8000, 3000, spinner ? 1200 : 900]
+  batch.triangles.forEach((n, i) => {
+    expect(n).toBeGreaterThan(0)
+    expect(n).toBeLessThanOrEqual(limits[i])
+  })
+  // The entire mantle, including the fins, is one closed surface. A crack
+  // would leave an unpaired edge. A buried sleeve would add another shell.
+  const meshes = top.children.filter((m): m is THREE.SkinnedMesh =>
+    m instanceof THREE.SkinnedMesh && m.name !== 'Wildlife warm-up')
+  expect(meshes.filter(m => m.material === palette.fur)).toHaveLength(3)
+  for (const mesh of meshes) {
+    const g = mesh.geometry
+    inspect(g, mesh.name)
+    const { position, skinIndex, skinWeight } = g.attributes
+    for (let i = 0; i < position.count; i++) {
+      let sum = 0
+      for (let k = 0; k < 4; k++) {
+        const w = skinWeight.getComponent(i,k)
+        if (!(w >= 0 && mesh.skeleton.bones[skinIndex.getComponent(i,k)])) throw Error('Invalid skin influence')
+        sum += w
+      }
+      if (!(Math.abs(sum - 1) < 1e-6)) throw Error('Missing skin weight')
+    }
+  }
+  expect(mantle).toHaveLength(3)
+  for (const g of mantle) {
+    if (!g) throw Error('Missing swimming skin')
+    const { position } = g.attributes
+    const index = g.index!.array, edges = new Set<number>()
+    for (let i = 0; i < index.length; i++) {
+      const a = index[i], b = index[i%3 === 2 ? i-2 : i+1]
+      const edge = a * position.count + b
+      if (edges.has(edge)) throw Error('Doubled skin edge')
+      edges.add(edge)
+    }
+    for (const edge of edges) {
+      const a = Math.floor(edge / position.count), b = edge % position.count
+      if (!edges.has(b * position.count + a)) throw Error('Open skin edge')
+    }
+    expect(position.count - edges.size/2 + index.length/3).toBe(2)
+  }
+  batch.dispose()
+  palette.dispose()
 })
 
 it.each([false, true])('binds all eight arms and changes only octopus colour (mobile %s)', mobile => {
@@ -310,14 +349,5 @@ it.each([false,true])('keeps the drifter feelers with the retracting hood (mobil
   const j = shellDrifterJoints(new THREE.Group())
   expect(j.tentacles.parent).toBe(j.hood)
   check('Shell drifter',ctx.batch,j,shellDrifterSkin(ctx,j),['shell','hood','tentacles'],[5000,1400,400])
-  ctx.palette.dispose()
-})
-
-it.each([false, true])('keeps the turtle skinned, smooth and within budget (mobile %s)', mobile => {
-  const ctx = sample(mobile)
-  const joints = turtleJoints(new THREE.Group())
-  const skin = turtleSkin(ctx, joints)
-  check('Green turtle', ctx.batch, joints, skin,
-    ['shell','neck','head','foreL','foreR','foreBladeL','foreBladeR','hindL','hindR'], [8000,3500,900])
   ctx.palette.dispose()
 })
