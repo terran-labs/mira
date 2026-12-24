@@ -11,8 +11,9 @@
  *    new arrival sees the arch; only where the ground ahead has none does the search turn;
  *  - never on the landing, a road, a monument, a space base, a cavern or cave mouth, a natural
  *    arch or a ramp;
- *  - ground the plinth and its ramps can take up (the deck is filled down to the ground, and a
- *    ramp comes down at most 9 m), 60 m of clear approach in front and 40 m of run-out behind;
+ *  - ground the plinth and its ramps can take up (the deck is filled down to the ground, may
+ *    stand at most ARCH_DECK_MAX_PROUD above its low side, and each ramp must meet the ground
+ *    within its length), 60 m of clear approach in front and 40 m of run-out behind;
  *    among those, the more level the better;
  *  - dry ground on the landing's own land. Where a small island has none, the arch stands in
  *    the shallows with its sill above the surface and `wet` set, so the monolith builds its
@@ -48,11 +49,16 @@ export const ARCH_DECK_BACK = 7
 /**
  * What the ramps off the deck can take up, from archShapes.ts `ramp`: laid no steeper than
  * RAMP_SLOPE (0.2) and no longer than 45 m, so a ramp meets ground at most 9 m below or above
- * the deck. That, not a flat pad, is how uneven a site may be.
+ * the deck. Each ramp must meet the ground within that length.
  */
 export const ARCH_RAMP_SLOPE = 0.2
 export const ARCH_RAMP_MAX_LENGTH = 45
-export const ARCH_RAMP_MAX_RISE = ARCH_RAMP_SLOPE * ARCH_RAMP_MAX_LENGTH
+/**
+ * The most a deck may stand above the lowest ground under it, metres. A look judgement, pending
+ * frames (24 December 2026, from the monolith's geometry): up to about 3 m reads as a plinth,
+ * 4 m is the cap, and at the 9 m the ramps could still reach it reads as a tower.
+ */
+export const ARCH_DECK_MAX_PROUD = 4
 /** How far the sill of a wet site stands above the liquid at rest, metres. */
 export const ARCH_WET_FREEBOARD = 1.2
 /** Nearest and farthest a site is wanted from the landing, metres. */
@@ -99,6 +105,16 @@ export interface ArchGround {
 export interface ArchSea {
   readonly level: number
   readonly frozen: boolean
+}
+
+/** What the strict search ahead of the landing met, for reports and tests. Never read by the game. */
+export interface ArchTally {
+  /** Places ahead of the landing by why they were refused; `ok` for those that qualified. */
+  counts: Record<string, number>
+  /** How far the deck would stand above its lowest ground at each place refused as too proud, metres. */
+  proudRefused: number[]
+  /** Places ahead that only the proud cap refused: everything else about them qualified. */
+  nearMisses: { proud: number; distance: number; dirX: number; dirZ: number }[]
 }
 
 /** The site with how it was found, for reports and tests. */
@@ -237,8 +253,7 @@ function consider(
   g: ArchGround, pass: number, x: number, z: number, tie: number, faceX: number, faceZ: number, out: Candidate,
   /** Take only sites ahead of the landing and in plain sight of it. */
   ahead = false,
-  /** Counts, by reason, of the places ahead of the landing that the strict pass ruled out. */
-  tally?: Record<string, number>,
+  tally?: ArchTally,
 ): number {
   const size = g.size
   const toLandX = wrapCoord(g.landing.x - x, size), toLandZ = wrapCoord(g.landing.z - z, size)
@@ -253,8 +268,10 @@ function consider(
   const align = Math.round((-nx * faceX - nz * faceZ) * 16) / 16
   const inFront = align >= AHEAD_ALIGN
   if (ahead && !inFront) return Infinity
+  // Set once a place has been counted as too proud and is only being followed for the report.
+  let muted = false
   const out_ = (why: string): number => {
-    if (tally && inFront) tally[why] = (tally[why] ?? 0) + 1
+    if (tally && inFront && !muted) tally.counts[why] = (tally.counts[why] ?? 0) + 1
     return Infinity
   }
 
@@ -284,12 +301,20 @@ function consider(
   }
   const wet = depth > 0
   const relief = hMax - hMin
-  // Uneven ground is the plinth's job. It is too uneven only when the deck would stand higher
-  // over its low side than a ramp can come down from.
-  if (pass === 0) { if (wet) return out_('wet'); if (relief > ARCH_RAMP_MAX_RISE) return out_('uneven') }
-  else if (pass === 1) { if (wet || relief > ARCH_RAMP_MAX_RISE) return Infinity }
-  else if (pass === 2) { if (!wet || depth > WET_MAX_DEPTH || relief > ARCH_RAMP_MAX_RISE) return Infinity }
-  else penalty += depth * 6 + Math.max(0, relief - ARCH_RAMP_MAX_RISE) * 4
+  // Uneven ground is the plinth's job, up to the height a deck may stand proud of its low side.
+  if (pass === 0) {
+    if (wet) return out_('wet')
+    if (relief > ARCH_DECK_MAX_PROUD) {
+      if (!(tally && inFront)) return Infinity
+      // Counted as refused; followed on only to report whether the cap alone refused it.
+      out_('uneven')
+      tally.proudRefused.push(relief)
+      muted = true
+    }
+  }
+  else if (pass === 1) { if (wet || relief > ARCH_DECK_MAX_PROUD) return Infinity }
+  else if (pass === 2) { if (!wet || depth > WET_MAX_DEPTH || relief > ARCH_DECK_MAX_PROUD) return Infinity }
+  else penalty += depth * 6 + Math.max(0, relief - ARCH_DECK_MAX_PROUD) * 4
   const sill = wet ? Math.max(hMax, liquid + ARCH_WET_FREEBOARD) : hMax
 
   // The approach in front and the run-out behind: no wall, no drop-off, nothing built in the way.
@@ -356,7 +381,11 @@ function consider(
     }
   }
 
-  if (tally && inFront) tally.ok = (tally.ok ?? 0) + 1
+  if (muted) {
+    tally?.nearMisses.push({ proud: relief, distance: dist, dirX: -nx, dirZ: -nz })
+    return Infinity
+  }
+  if (tally && inFront) tally.counts.ok = (tally.counts.ok ?? 0) + 1
   const score = penalty
     + (1 - align) * 22
     + relief * 4
@@ -377,7 +406,7 @@ function consider(
  * between worlds (the lattice's offset and the order of equal candidates); the ground decides.
  * Always returns a finite, canonical site.
  */
-export function archSiteSearch(ground: ArchGround, recipe: string, seed: number, tally?: Record<string, number>): ArchSiteSearch {
+export function archSiteSearch(ground: ArchGround, recipe: string, seed: number, tally?: ArchTally): ArchSiteSearch {
   const size = ground.size
   const salt = (textHash(`mira.arch:${recipe}`) ^ (Number.isFinite(seed) ? Math.floor(seed) : 0)) | 0
   const lx = Number.isFinite(ground.landing.x) ? ground.landing.x : 0

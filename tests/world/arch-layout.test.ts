@@ -10,10 +10,12 @@ import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { wrapCoord } from '../../shared/wrap'
 import {
-  ARCH_APPROACH, ARCH_RUNOUT, ARCH_WALL_GRADE, ARCH_WALL_STEP,
+  ARCH_APPROACH, ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_DECK_MAX_PROUD, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE,
+  ARCH_RUNOUT, ARCH_WALL_GRADE, ARCH_WALL_STEP, type ArchTally,
   archGroundOf, archHeading, archSillY, archSiteSearch,
 } from '../../src/world/arch/archLayout'
 import { archDestinations, worldArch } from '../../src/world/arch/params'
+import * as shapes from '../../src/world/arch/archShapes'
 import { LOBBY_ORBIT_HIDDEN, PLANETS } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -39,7 +41,7 @@ function search(recipe: string, seed: number) {
   const data = sharedTerrain(seed, currentTerrainSettings())
   const sea = { level: worldLavaAltitude.value as number, frozen: params.get('world.seaFrozen')?.value === true }
   const ground = archGroundOf(data, sea)
-  const why: Record<string, number> = {}
+  const why: ArchTally = { counts: {}, proudRefused: [], nearMisses: [] }
   return { data, ground, why, found: archSiteSearch(ground, recipe, seed, why), again: archSiteSearch(archGroundOf(data, sea), recipe, seed) }
 }
 
@@ -92,10 +94,28 @@ describe('world arch site (#993)', () => {
 
     const bearing = (Math.atan2(found.dirX, -found.dirZ) * 180 / Math.PI + 360) % 360
     const facing = (Math.atan2(-Math.sin(ground.landing.heading), Math.cos(ground.landing.heading)) * 180 / Math.PI + 360) % 360
-    console.log(`ARCH-SITE recipe=${recipe} seed=${seed} distance=${distance.toFixed(1)} bearing=${bearing.toFixed(0)} landingFaces=${facing.toFixed(0)} wet=${site.wet} pass=${found.pass} ahead=${found.ahead} sill=${sill.toFixed(2)} groundY=${site.groundY.toFixed(2)} x=${x.toFixed(1)} z=${z.toFixed(1)} heading=${archHeading(site).toFixed(3)} wallOver=${worst.toFixed(2)}`)
+    console.log(`ARCH-SITE recipe=${recipe} seed=${seed} distance=${distance.toFixed(1)} bearing=${bearing.toFixed(0)} landingFaces=${facing.toFixed(0)} wet=${site.wet} pass=${found.pass} ahead=${found.ahead} sill=${sill.toFixed(2)} groundY=${site.groundY.toFixed(2)} proud=${(sill - site.groundY).toFixed(2)} x=${x.toFixed(1)} z=${z.toFixed(1)} heading=${archHeading(site).toFixed(3)} wallOver=${worst.toFixed(2)}`)
     // Why places ahead of the landing were ruled out, counted by reason (ok: strict, ahead and in sight).
-    console.log(`ARCH-AHEAD recipe=${recipe} seed=${seed} ${Object.entries(why).sort().map(([k, n]) => `${k}=${n}`).join(' ')}`)
+    const proud = [...why.proudRefused].sort((a, b) => a - b)
+    const spread = proud.length ? ` unevenProud(min/median/max)=${proud[0].toFixed(1)}/${proud[proud.length >> 1].toFixed(1)}/${proud[proud.length - 1].toFixed(1)}` : ''
+    console.log(`ARCH-AHEAD recipe=${recipe} seed=${seed} ${Object.entries(why.counts).sort().map(([k, n]) => `${k}=${n}`).join(' ')}${spread} proudCap=${ARCH_DECK_MAX_PROUD}`)
+    // Where no site ahead qualified: the three places ahead that only the proud cap refused, lowest first.
+    if (!found.ahead) {
+      const near = [...why.nearMisses].sort((a, b) => a.proud - b.proud).slice(0, 3)
+      for (const c of near) {
+        const b = (Math.atan2(c.dirX, -c.dirZ) * 180 / Math.PI + 360) % 360
+        console.log(`ARCH-NEAR recipe=${recipe} seed=${seed} proud=${c.proud.toFixed(2)} bearing=${b.toFixed(0)} distance=${c.distance.toFixed(1)}`)
+      }
+      if (!near.length) console.log(`ARCH-NEAR recipe=${recipe} seed=${seed} none: no place ahead is refused by the proud cap alone`)
+    }
   }, 60_000)
+})
+
+// Placement keeps its own copy of the deck and ramp sizes, because the shapes module reaches a
+// stylesheet through the sign glyphs and placement also runs in a worker. The copies must not drift.
+it('measures the deck and ramps the monolith builds', () => {
+  expect([ARCH_DECK_HALF_WIDTH, ARCH_DECK_FRONT, ARCH_DECK_BACK, ARCH_RAMP_SLOPE, ARCH_RAMP_MAX_LENGTH])
+    .toEqual([shapes.ARCH_DECK_HALF_WIDTH, shapes.ARCH_FORECOURT, shapes.ARCH_DECK_BACK, shapes.ARCH_RAMP_SLOPE, shapes.ARCH_RAMP_MAX_LENGTH])
 })
 
 describe('world arch setting and destinations (#993)', () => {
