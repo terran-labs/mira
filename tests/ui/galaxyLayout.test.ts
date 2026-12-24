@@ -892,8 +892,9 @@ describe('galaxy layout', () => {
 
   // #1073, the owner: "tighten up the rings more on the farther planets without planetary
   // collisions". The drawn rings may sit closer than a globe is wide, so what must stay true is
-  // that no two globes ever meet in space, with a public twin either side of a world, at every
-  // limit of the ring settings. The lap test above holds the same on screen at every heading.
+  // that no two globes ever meet in space, with parallel rooms' globes standing either side of
+  // the worlds on two neighbouring rings, at every limit of the ring settings. The lap test above
+  // holds the same on screen at every heading.
   it('never lets two globes meet in the drawn lobby at any limit of the ring settings (#1073)', () => {
     // The worlds the lobby shows today, and the same list with each world it hides returned in
     // turn: a world coming back to the lobby is a roster this has already held, with no count or
@@ -905,14 +906,18 @@ describe('galaxy layout', () => {
     try {
       for (const roster of rosters) {
         const anchors = roster.map(recipe => ({ id: recipe.id, recipe: recipe.id, label: recipe.label, land: 0, sea: 0, glow: false, seed: 1 }))
-        const ringed = anchors.filter((anchor, k) => roster[k].body?.parent === undefined)
         const twin = (anchor: typeof anchors[number], phase: number) => bodyOf({ ...anchor, id: `public-${anchor.id}#${phase > 0 ? 2 : 3}`, roomPhase: phase })
+        // The worlds in the order of their rings, innermost first (the order does not depend on the settings).
+        const alone = orbitalPaths(anchors.map(bodyOf), false, 'lobby-display')
+        const ringed = anchors.filter((anchor, k) => alone[k].path).sort((a, b) => alone[anchors.indexOf(a)].orbit - alone[anchors.indexOf(b)].orbit)
         for (let corner = 0; corner < 1 << settings.length; corner++) {
           settings.forEach((setting, k) => params.set(setting.def.id, corner >> k & 1 ? setting.def.max! : setting.def.min!))
-          for (const [k, anchor] of ringed.entries()) {
-            // This world's two twins, and one each on the worlds either side of it in the roster.
-            const before = ringed[(k + ringed.length - 1) % ringed.length], after = ringed[(k + 1) % ringed.length]
-            const bodies = [...anchors.map(bodyOf), twin(anchor, 72), twin(anchor, -72), twin(before, -72), twin(after, 72)]
+          // Two neighbouring rings at a time, a room's globe on each: the two ways they can turn
+          // toward each other across the rings (ahead of one, behind the other), which with the
+          // worlds themselves is every pairing the directory can place (publicDirectory.ts).
+          for (let k = 1; k < ringed.length; k++) for (const [ahead, behind] of [[72, -72], [-72, 72]]) {
+            const bodies = [...anchors.map(bodyOf), twin(ringed[k - 1], ahead), twin(ringed[k], behind)]
+            expect(bodies.length).toBeLessThanOrEqual(GALAXY_MAX)
             const paths = orbitalPaths(bodies, false, 'lobby-display')
             const rings = paths.filter(path => path.path).sort((a, b) => a.orbit - b.orbit)
             expect(rings[0].orbit * (1 - rings[0].path!.eccentricity)).toBeGreaterThanOrEqual(ringInnerRadius.value - 1e-9)

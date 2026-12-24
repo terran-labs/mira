@@ -43,6 +43,14 @@ export const ringInnerRadius = defineParam({
   default: 2, min: 1.5, max: 3, step: 0.01,
 })
 
+/**
+ * A parallel public room of a world is drawn as a smaller globe on that world's ring, this far
+ * round it, degrees, one either side (publicDirectory.ts places them; the lobby's rings keep room
+ * for them), at this share of the world's size.
+ */
+export const ROOM_ORBIT_PHASES = [72, -72] as const
+export const ROOM_GLOBE_SHARE = 0.72
+
 /** Space between the two innermost rings. The rings farther out close up by lobby.ringTaper. */
 export const ringGap = defineParam({
   ...P, id: 'lobby.ringGap', label: 'Lobby rings: space between rings',

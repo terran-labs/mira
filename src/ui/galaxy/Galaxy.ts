@@ -41,7 +41,7 @@ import { insideDisc, type LabelPlace, type ScreenBox, type ScreenDisc } from './
 import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
 import { cameraEaseTime, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, portraitSqueeze, selectFraming, selectPitch, selectYawMax, selectZoom, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
 import { c2Omega, c2Redirect, c2Rest, c2Settled, c2SpringStep, type C2State } from './cameraEase'
-import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness, ringGap, ringInnerRadius, ringMoonRoom, ringTaper, ringTilt } from './orbitSpacing'
+import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness, ringGap, ringInnerRadius, ringMoonRoom, ringTaper, ringTilt, ROOM_GLOBE_SHARE, ROOM_ORBIT_PHASES } from './orbitSpacing'
 import { PresentClock } from './presentClock'
 import { getMotionStudy, hasMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, LOBBY_ORBIT_PERIOD, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
 import { canWarm, flushWarmed, hasParallelCompile, linkProgram, programsReady, warmPrograms } from './programWarm'
@@ -575,15 +575,18 @@ function lobbyDisplayPhase(lane: number, count: number): number {
  * Sun's glare and the outer rings close up. What still holds by construction:
  *
  * - Rings two apart keep their whole envelopes clear (globes and moons), whatever their phases.
- * - Neighbouring rings whose worlds stand too near each other round the Sun for that keep their
- *   whole envelopes clear too. It does not happen with today's six worlds; it guards a roster or
- *   a phase rule that changes.
+ * - Across two neighbouring rings, everything that can face everything else has its room: the two
+ *   worlds (with their moons), and a parallel public room's globe either side of each
+ *   (ROOM_ORBIT_PHASES). Where the bearings alone do not give a pairing its room, the space
+ *   between the rings does. With six worlds the bearings give it; with more, or another phase
+ *   rule, the rings open as far as they must.
  * - A ring keeps clear of a neighbour's moon by lobby.ringMoonRoom of the moon's swing, so at 1
  *   the Moon stays between Alpine's neighbouring lines.
  *
  * The development motion study can give one world its own rate. It is not offered to players,
  * and the rings do not make room for it.
  */
+const ROOM_TURNS = [0, ...ROOM_ORBIT_PHASES.map(degrees => degrees * Math.PI / 180)]
 function lobbyRingOrbits(lanes: readonly OrbitLane[], eccentricities: readonly number[], globe: number): number[] {
   const outer = lanes.length - 1, clear = orbitMinGap.value
   const orbits: number[] = [], near: number[] = [], far: number[] = []
@@ -595,12 +598,22 @@ function lobbyRingOrbits(lanes: readonly OrbitLane[], eccentricities: readonly n
       const weight = 1 - ringTaper.value * (i - 1) / Math.max(1, outer - 1)
       const moon = Math.max(inner.span, lane.span)
       const moonRoom = moon > globe + 1e-9 ? ringMoonRoom.value * (moon + clear) : 0
-      // The least two worlds on neighbouring rings can be apart: the chord between their
-      // bearings at the inner ring's nearest point, with a tenth kept back for the tilts.
-      const turn = Math.abs(lobbyDisplayPhase(i, lanes.length) - lobbyDisplayPhase(i - 1, lanes.length)) % (2 * Math.PI)
-      const chord = 0.9 * 2 * near[i - 1] * Math.sin(Math.min(turn, 2 * Math.PI - turn) / 2)
-      const envelope = inner.span + lane.span + clear
-      least = far[i - 1] + Math.max(ringGap.value * weight, moonRoom, chord < envelope ? envelope : 0)
+      // Who can face whom across the two rings: each world (0) and a parallel room's globe either
+      // side of it. Two bodies a gap g apart in radius and an angle s apart round the Sun, the
+      // inner one r out, are sqrt(g^2 + 4 r (r + g) sin^2(s / 2)) apart. The least g that gives a
+      // pairing its room is taken at the inner ring's nearest point and the least angle the two
+      // can come to: their bearings' difference less what the two ellipses sway (2 e each).
+      const turn = lobbyDisplayPhase(i, lanes.length) - lobbyDisplayPhase(i - 1, lanes.length)
+      const sway = 2 * (e + eccentricities[i - 1]), r = near[i - 1]
+      let apart = 0
+      for (const a of ROOM_TURNS) for (const b of ROOM_TURNS) {
+        const between = Math.abs(Math.atan2(Math.sin(turn + b - a), Math.cos(turn + b - a)))
+        const q = Math.sin(Math.max(0, between - sway) / 2) ** 2
+        // A fiftieth over, for the tilts: a ring's own tilt foreshortens its bearings by that little.
+        const room = 1.02 * ((a ? ROOM_GLOBE_SHARE * globe : inner.span) + (b ? ROOM_GLOBE_SHARE * globe : lane.span) + clear)
+        apart = Math.max(apart, Math.sqrt(Math.max(0, 4 * r * r * q * (q - 1) + room * room)) - 2 * r * q)
+      }
+      least = far[i - 1] + Math.max(ringGap.value * weight, moonRoom, apart)
       if (i > 1) least = Math.max(least, far[i - 2] + lanes[i - 2].span + lane.span + clear)
     }
     orbits[i] = least / (1 - e)
@@ -1183,7 +1196,7 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
     const anchor = anchorIndex === undefined ? undefined : places[anchorIndex]
     if (!anchor) throw new Error('Public room orbit requires its recipe anchor')
     const phase = room.phase / 360
-    places[i] = { ...anchor, radius: anchor.radius * 0.72, path: undefined,
+    places[i] = { ...anchor, radius: anchor.radius * ROOM_GLOBE_SHARE, path: undefined,
       ...(lobby ? { followsOrbit: anchorIndex } : {}), positionAt(time, orbitTime = time, sample) {
       const offset = phase * 2 * Math.PI
       if (anchor.rate) return anchor.positionAt(time, orbitTime + offset / anchor.rate,

@@ -5,6 +5,8 @@ import {
   type PublicRankedRoomPage, type PublicRoomAvailability, type PublicRoomPage, type PublicRoomRow, type PublicRoomSummary,
 } from '../../../shared/publicRooms'
 
+import { ROOM_ORBIT_PHASES } from './orbitSpacing'
+
 const POLL_MS = 30_000
 const TIMEOUT_MS = 10_000
 
@@ -50,7 +52,7 @@ export function applyPublicRoomAvailability(previous: readonly RankedPublicRoom[
   return mergeRankedPublicRooms(rows, [])
 }
 
-const ORBIT_PHASES = [72, -72] as const
+const ORBIT_PHASES = ROOM_ORBIT_PHASES
 export const PUBLIC_ORBIT_EXTRAS = ORBIT_PHASES.length
 
 /** The directory can have a thousand rooms per biome. This selects only the render sample. */
