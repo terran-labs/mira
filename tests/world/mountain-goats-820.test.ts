@@ -318,6 +318,51 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
     expect(again, 'goats asked twice').toBeGreaterThan(0)
   }, 60_000)
 
+  it('wait for a vehicle that comes by where another is parked on their way, and never stand or walk inside a hull', () => {
+    const { data, sampler, ground, clear } = worlds.get(seed)!
+    const { plan } = planGoats(data, sampler, TUNING, clear), seat = { x: 0, z: 0, hx: 1, hz: 0 }, soon = newCreaturePose(4)
+    // As wide as the widest that drives.
+    const hull = 2.4, step = .05, epoch = 1_800_000_000
+    let tried = 0, waited = 0
+    for (const [g, band] of plan.groups.entries()) for (const [m, member] of band.members.entries()) {
+      const { species, scale } = member.spec, walks = (t: number) => { creaturePose(plan, g, m, t, ground, soon); return soon.speed > .3 && soon.speed < 2.6 }
+      for (let t = epoch, found = false; t < epoch + band.cycle && !found; t += .5) {
+        const left = creatureStanding(plan, g, m, t, seat), off = t + left
+        if (left < 0 || left > .5 || ![1, 2, 3, 4, 5, 6, 7, 8].every(s => walks(off + s))) continue
+        creaturePose(plan, g, m, off + 8, ground, soon)
+        const { x: cx, z: cz, hx, hz } = soon, level = ground(cx, cz)
+        const even = [2, 4].every(r => Array.from({ length: 8 }, (_, k) => k * Math.PI / 4).every(a => Math.abs(ground(cx + r * Math.cos(a), cz + r * Math.sin(a)) - level) < .8 * r))
+        if (!even || Math.hypot(seat.x - cx, seat.z - cz) < hull + 1) continue
+        found = true
+        // The second comes down the lane on one side or the other, to be there just as the goat would.
+        for (const side of [-1, 1]) for (const speed of [-3, 6]) {
+          const ride = newBubbleRide(), pose = newCreaturePose(4), radius = species.radius * scale, lane = side * (hull + radius)
+          let trip: CreatureVisit | undefined, pending: CreatureVisit | undefined, think = off - 1, way: ReturnType<typeof wayAhead> = [], looked = -Infinity, afoot = Infinity, held = false
+          const place = (t: number, out: CreaturePose) => { creaturePose(plan, g, m, t, ground, out); if (trip) visitPose(band, trip, t, ground, out); return out }
+          for (let k = 0; k < 40 / step; k++) {
+            const now = off - 1 + k * step, along = speed * (now - off - 8)
+            if (pending && now >= pending.start) { trip = pending; pending = undefined; held = true }
+            if (trip && now >= trip.end) trip = undefined
+            place(now, pose)
+            const driven = { x: cx + hx * along - hz * lane, z: cz + hz * along + hx * lane, vx: speed * hx, vz: speed * hz }, parked = { x: cx, z: cz, vx: 0, vz: 0, hull }
+            if (!pending && now >= think) {
+              think = now + .2
+              const gone = heedVehicle(band, m, trip, now, driven, goatHeed.def.default, [parked]) ?? heedVehicle(band, m, trip, now, parked, goatHeed.def.default)
+              if (gone !== undefined && !(pending = planHold(plan, PLAN, g, m, Math.ceil(now * 2) / 2 + .5, gone, 8, trip))) think = now + 1
+            }
+            if (now - looked > .25) { looked = now; way = wayAhead(s => place(s, soon), now) }
+            stepBubbleRide(ride, pose, { radius, scale, ahead: goatAhead.def.default, pace: goatPace.def.default, least: goatHeed.def.default, field: true, way, now },
+              [{ id: 7, y: pose.y, ...parked }, { id: 8, y: pose.y, ...driven, hull }], step, (a, b) => b - a, (dx, dz) => ground(pose.x + dx, pose.z + dz) - ground(pose.x, pose.z))
+            if (!ride.lift) afoot = Math.min(afoot, Math.hypot(pose.x + ride.x - cx, pose.z + ride.z - cz))
+          }
+          tried++; if (held) waited++
+          expect(afoot, `metres on its feet from the middle of a parked vehicle, band ${g} goat ${m}, another at ${speed} m/s on side ${side}`).toBeGreaterThan(hull - .2)
+        }
+      }
+    }
+    expect(waited / tried, 'share that stood and waited').toBeGreaterThan(.7)
+  }, 30_000)
+
   it('are the same goats for every player, and stand for a vehicle the same on every screen', () => {
     const { data, sampler, ground, clear } = worlds.get(seed)!
     const mine = planGoats(data, sampler, TUNING, clear)
@@ -548,14 +593,14 @@ it('are not pushed off a five metre ledge by the widest vehicles there are, park
   for (const hull of hulls) for (const rock of [true, false]) for (const walk of [0, 1, -1]) for (const line of [-.6, 0, .6]) for (const speed of [0, 1.6, 5]) for (const place of [-1.6, 0, 1.6]) {
     if (walk === speed) continue
     const height = (z: number) => z < -edge ? -20 : z > edge ? rock ? 1.2 * (z - edge) : -20 : 0, ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { hx: walk || 1, hz: 0 })
-    let through = Infinity, stood = Infinity, held = Infinity
+    let through = Infinity, stood = Infinity, held = Infinity, lowest = Infinity
     for (let k = 0; k < 26 / FRAME; k++) {
       const t = k * FRAME - 12, x = speed * t
       Object.assign(pose, { x: walk * t, z: place, speed: Math.abs(walk) })
       stepBubbleRide(ride, pose, { radius, scale: 1, ahead: 2.4, pace: 1, least: .5, field: true },
         [{ id: 7, x, y: 0, z: line, vx: speed, vz: 0, hull }], FRAME, (a, b) => b - a, (_, dz) => height(place + dz) - height(place))
       const z = place + ride.z, inside = Math.min(edge + z, rock ? Infinity : edge - z)
-      held = Math.min(held, inside)
+      held = Math.min(held, inside); lowest = Math.min(lowest, ride.y)
       if (!ride.lift) stood = Math.min(stood, inside)
       if (Math.abs(pose.x + ride.x - x) < 1.8) through = Math.min(through, Math.abs(z - line))
     }
@@ -563,6 +608,8 @@ it('are not pushed off a five metre ledge by the widest vehicles there are, park
     expect(stood, `metres inside the brink on its feet, ${label}`).toBeGreaterThan(.2)
     // One driven along the very brink leaves no ledge at all: there its bubble holds it at the edge while that goes by.
     expect(held, `metres inside the brink in its bubble, ${label}`).toBeGreaterThan(speed ? -.3 : .2)
+    // Out there it may come down to where a hoof on the slope of the brink would be, and no lower.
+    expect(lowest, `metres below its ledge, ${label}`).toBeGreaterThan(speed ? -.4 : -.05)
     expect(through, `metres off its line, ${label}`).toBeGreaterThan(.75 * hull)
     expect(Math.hypot(ride.x, ride.z) + ride.lift, `back in its place, ${label}`).toBeLessThan(.02)
   }
@@ -620,16 +667,38 @@ it('make way for a second vehicle while they walk round a parked one, whichever 
   const hull = 2.2, radius = MOUNTAIN_GOAT.radius
   for (const speed of [.6, 1.6]) for (const place of [-.8, .3]) for (const fast of [-6, -1.5, 3]) for (const meet of [-3, 0, 1]) for (const outside of [0, .6]) for (const first of [true, false]) {
     const ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { hx: 1, hz: 0 }), when = (12 + meet) / speed, lane = Math.sign(place) * (hull + radius + outside)
-    let through = Infinity
+    let through = Infinity, afoot = Infinity
     for (let k = 0; k < (when + 6) / FRAME; k++) {
       const t = k * FRAME, x = meet + fast * (t - when)
       Object.assign(pose, { x: speed * t - 12, z: place, speed })
       const parked = { id: 7, x: 0, y: 0, z: 0, vx: 0, vz: 0, hull }, driven = { id: 8, x, y: 0, z: lane, vx: fast, vz: 0, hull }
       stepBubbleRide(ride, pose, { radius, scale: 1, ahead: 2.4, pace: 1, least: .5, field: true }, first ? [parked, driven] : [driven, parked], FRAME, (a, b) => b - a, () => 0)
       if (Math.abs(pose.x + ride.x - x) < 1.8) through = Math.min(through, Math.abs(place + ride.z - lane))
+      if (!ride.lift) afoot = Math.min(afoot, Math.hypot(pose.x + ride.x, place + ride.z))
     }
+    const label = `one at ${fast} m/s that meets a goat at ${speed} m/s ${meet} m on, ${outside} m outside its way, ${first ? 'after' : 'before'} the parked one`
+    // It may brush the circle about the parked one. It is over it only in its bubble, and set down beside it.
+    expect(afoot, `metres on its feet from the middle of the parked one, ${label}`).toBeGreaterThan(hull - .4)
     // Its sides are at three quarters of its hull's radius (FLANK in bubbleRide.ts).
-    expect(through, `metres off the line of one at ${fast} m/s that meets a goat at ${speed} m/s ${meet} m on, ${outside} m outside its way, ${first ? 'after' : 'before'} the parked one`).toBeGreaterThan(.75 * hull)
+    expect(through, `metres off the line of ${label}`).toBeGreaterThan(.75 * hull)
+  }
+})
+
+it('go home round a parked vehicle that is in between, not through it, and stand beside one that has taken their place', () => {
+  const hull = 2.2, radius = MOUNTAIN_GOAT.radius
+  for (const own of [3.2, .5]) for (const aside of [-.6, .3, 1.2]) {
+    // It was carried to the far side, and the vehicle that did that has gone.
+    const ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { x: own, z: aside, hx: 1, hz: 0 })
+    Object.assign(ride, { x: -3.2 - own, px: own, pz: aside })
+    for (const hoof of ride.hooves) hoof.x = ride.x
+    let nearest = Infinity
+    for (let k = 0; k < 30 / FRAME; k++) {
+      stepBubbleRide(ride, pose, { radius, scale: 1, ahead: 2.4, pace: 1, least: .5, field: true }, [{ id: 7, x: 0, y: 0, z: 0, vx: 0, vz: 0, hull }], FRAME, (a, b) => b - a, () => 0)
+      nearest = Math.min(nearest, Math.hypot(own + ride.x, aside + ride.z))
+    }
+    const label = `its place ${own} m on and ${aside} m aside`
+    expect(nearest, `metres from its middle, ${label}`).toBeGreaterThan(hull)
+    if (own > hull) expect(Math.hypot(ride.x, ride.z), `home, ${label}`).toBeLessThan(.02)
   }
 })
 

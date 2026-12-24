@@ -1015,7 +1015,9 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
           const going = calm.get(person.id)
           passing.x = pose.x-dx; passing.z = pose.z-dz
           passing.vx = person.vx ?? going?.vx ?? 0; passing.vz = person.vz ?? going?.vz ?? 0
-          const gone = heedVehicle(plan.groups[group],index,deer.trip,shown,passing,goatHeed.value)
+          const parked = rammers.filter(v => Math.hypot(v.vx,v.vz) < goatHeed.value && Math.abs(v.y-pose.y) < 2.5 && distW(pose.x,pose.z,v.x,v.z) < FURTHEST)
+            .map(v => ({ x: pose.x-dxW(v.x,pose.x), z: pose.z-dxW(v.z,pose.z), hull: v.hull }))
+          const gone = heedVehicle(plan.groups[group],index,deer.trip,shown,passing,goatHeed.value,parked)
           if (gone === undefined) continue
           const start = Math.ceil(shown*2)/2+(agreeing ? CREATURE_EVENT_LEAD : 0)
           planning = true
