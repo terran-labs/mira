@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import {
-  countStats, filterDesigns, groupsOf, parseLabParams, pickAutoLod, resolveDesign, resolveLod, RollingAverage, stressGrid,
+  countStats, filterDesigns, groupsOf, parseLabParams, pickAutoLod, resolveDesign, resolveLod, RollingAverage, stageFraming, stressGrid,
 } from '../../src/dev/vehicleLab/logic'
 import type { LabDesignInfo } from '../../src/dev/vehicleLab/types'
 
@@ -100,6 +100,24 @@ describe('parseLabParams', () => {
     expect(p.motion).toBeUndefined()
   })
   it('takes a body colour without an accent', () => expect(parseLabParams('?color=%23123456').color).toEqual({ body: 0x123456, accent: undefined }))
+})
+
+describe('vehicle comparisons', () => {
+  it('fits the entire stage between the controls and inside the camera depth range', () => {
+    // A full-size Opal lineup previously hit the orbit stop before its tips cleared the menu.
+    for (const [width, height, radius] of [[772, 654, 92], [362, 792, 68], [362, 792, 2.4]]) {
+      const halfSpan = Math.tan(THREE.MathUtils.degToRad(17)) * Math.min(1, width / height)
+      const { distance, maxDistance, far } = stageFraming(radius, halfSpan, true)
+      const actual = Math.min(distance, maxDistance)
+      expect(Math.asin(radius / actual)).toBeLessThan(Math.atan(halfSpan))
+      expect(actual + radius).toBeLessThan(far)
+    }
+  })
+
+  it('retains an explicit camera distance for matched views', () => {
+    const { distance, maxDistance } = stageFraming(90, .25, true, 212)
+    expect(Math.min(distance, maxDistance)).toBe(212)
+  })
 })
 
 describe('detail levels', () => {

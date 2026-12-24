@@ -24,6 +24,14 @@ export const COMPARE_ALL = 'lineup'
 /** Exhibits shown as a single line that opens the whole set side by side, not as a list of designs. */
 export const compareOnly: ReadonlySet<string> = new Set([COMPARE_ALL])
 
+// These exhibits compare named objects, including a rider's accessory. Keep their
+// own titles and choose the stage that makes their surface or field visible.
+export const studyStages = new Map([
+  ['board', { dark: true, elevation: 54 }],
+  ['zorb', { dark: true, elevation: 18 }],
+  ['opal', { dark: false, elevation: 27 }],
+])
+
 const PLURAL: Record<string, string> = { buggy: 'buggies', hovercraft: 'hovercrafts', hover: 'hovercrafts', jet: 'jets', tank: 'tanks' }
 const STUDY_SUFFIX: Record<string, string> = {
   archive: 'earlier rounds',
@@ -51,6 +59,7 @@ export function present(exhibits: LabExhibit[]): LabExhibit[] {
     else if (e.id === COMPARE_ALL) { e.title = 'Compare all vehicles'; e.section = IN_GAME }
     // Read by the sidebar (lab.ts renderTree) to draw the exhibit as one line.
     if (compareOnly.has(e.id)) (e as LabExhibit & { compareOnly?: boolean }).compareOnly = true
+    else if (studyStages.has(e.id)) e.section = FUTURE
     else if (isStudy(e)) {
       // The family names the vehicle ('tank'); an exhibit without one is named by its id ('tank-archive').
       const title = futureTitle(e.family ?? e.id)

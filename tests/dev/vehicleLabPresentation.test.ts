@@ -46,6 +46,11 @@ describe('how the vehicle lab names and orders its exhibits', () => {
     const without = present(lanes().filter(e => e.id !== 'lineup'))
     expect(without[0].title).toBe('Buggy')
   })
+  it('keeps the accessory name instead of pluralising its rider', () => {
+    const board = exhibit('board', 'Rey’s hoverboard', { family: 'rey', section: 'Design studies' })
+    const title = board.title
+    expect(present([board])[0]).toMatchObject({ title, section: FUTURE })
+  })
   it('renames the object itself, so the comparison lists the game buggy as Buggy', () => {
     const all = lanes(), buggy = all.find(e => e.id === 'game-buggy')!
     present(all)
