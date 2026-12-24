@@ -13,6 +13,7 @@ import { initPhysics } from '../../src/core/physics'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { buildAresRailhead, RAILHEAD_HALF_WIDTH } from '../../src/world/architecture/aresRailhead'
 import { featured } from '../../src/world/architecture/featuredBase'
+import { openBearings } from '../../src/world/architecture/fitFeaturedSite'
 import type { RampSpec, SweepingArchSpec } from '../../src/world/architecture/grammar'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
@@ -145,9 +146,10 @@ describe('Ares Railhead (#542)', () => {
       const site = data.spaceBases?.[0]
       const district = site?.plan?.primitives.some(p => p.kind === 'overpass')
       // Ground 45 m and 75 m out, against the pad: a base in a pit shows as all rises, none falling.
-      let low = Infinity, high = -Infinity
+      let low = Infinity, high = -Infinity, open = 0
       if (site) {
         const ground = new HeightSampler(data)
+        open = openBearings(ground, site.x, site.z)
         for (const r of [45, 75]) for (let k = 0; k < 16; k++) {
           const h = ground.heightAt(site.x + r * Math.cos(k * Math.PI / 8), site.z + r * Math.sin(k * Math.PI / 8)) - site.y
           low = Math.min(low, h); high = Math.max(high, h)
@@ -155,7 +157,7 @@ describe('Ares Railhead (#542)', () => {
       }
       if (site?.featured?.design === 'ares-railhead') seated.push(seed)
       else bare.push(seed)
-      console.log(`RAILHEAD seed ${seed}: ${site ? `seated at (${site.x.toFixed(0)}, ${site.z.toFixed(0)}) y ${site.y.toFixed(1)} yaw ${site.yaw.toFixed(2)}${district ? ' with district' : ' compact, no district'}, ground around it ${low.toFixed(1)} to ${high.toFixed(1)} m` : 'NOT seated'}`)
+      console.log(`RAILHEAD seed ${seed}: ${site ? `seated at (${site.x.toFixed(0)}, ${site.z.toFixed(0)}) y ${site.y.toFixed(1)} yaw ${site.yaw.toFixed(2)}${district ? ' with district' : ' compact, no district'}, ground around it ${low.toFixed(1)} to ${high.toFixed(1)} m, open bearings ${open} of 12` : 'NOT seated'}`)
     }
     console.log(`RAILHEAD seated ${seated.length} of ${seated.length + bare.length}: seated [${seated}] bare [${bare}]`)
   })
