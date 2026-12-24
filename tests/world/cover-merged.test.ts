@@ -4,7 +4,7 @@
 // drawing twice; the merge changing what is planted.
 import * as THREE from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
-import { GroundCover, MergedCover } from '../../src/world/terrain/groundcover'
+import { COVER_LEVELS, GroundCover, MergedCover } from '../../src/world/terrain/groundcover'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
@@ -53,6 +53,51 @@ describe('merged ground cover draw', () => {
       for (const b of merged.batches) expect(b.mesh.parent).toBeNull()
       expect(m.mesh.visible).toBe(true)
     } finally { plain.cover.dispose(); merged.cover.dispose() }
+  })
+
+  // #943: a level change made the grass again with a new material, so its shader was built in view
+  // and every plant was planted in one frame.
+  it('changes level with the mesh and material it has, a little each frame, and ends as a fresh start would', () => {
+    const { cover, camera } = coverAt(true)
+    try {
+      const mesh = cover.mergedDraw!.mesh, material = mesh.material
+      const batches = () => (cover as unknown as { layers: LayerView[] }).layers.filter((l) => l.kind !== 'motes').flatMap((l) => l.allBatches)
+      for (const level of [2, 1, 3, 0, 5]) {
+        cover.sliceMs = 0
+        cover.setBudget(COVER_LEVELS[level])
+        cover.update()
+        expect(cover.mergedDraw!.mesh).toBe(mesh)
+        expect(mesh.material).toBe(material)
+        expect(mesh.parent!.visible).toBe(level > 0)
+        if (level === 0) continue
+        expect(cover.stats().settled).toBe(false) // not all of it in the frame of the change
+        cover.sliceMs = Infinity
+        cover.update()
+        expect(cover.stats().settled).toBe(true)
+        const fresh = new GroundCover(new THREE.Scene(), sampler, camera, () => 1, null, undefined, true)
+        try {
+          fresh.sliceMs = Infinity
+          fresh.update()
+          const layers = (fresh as unknown as { layers: LayerView[] }).layers.filter((l) => l.kind !== 'motes')
+          expect(plantsOf(batches())).toEqual(plantsOf(layers.flatMap((l) => l.allBatches)))
+        } finally { fresh.dispose() }
+      }
+    } finally { cover.dispose() }
+  }, 30_000)
+
+  // Behind the Applying cover it is all planted there: spread out, it thickened in view once the
+  // cover had lifted.
+  it('plants a level the player chose in one update, behind its cover', () => {
+    const { cover } = coverAt(true)
+    try {
+      cover.sliceMs = 0
+      for (const level of [1, 3]) {
+        cover.setBudget(COVER_LEVELS[level])
+        cover.prepareClimb(true)
+        cover.update()
+        expect(cover.stats().settled).toBe(true)
+      }
+    } finally { cover.dispose() }
   })
 
   it('holds every batch plant, sorted, and finds each drawn vertex its plant and shape vertex', () => {
