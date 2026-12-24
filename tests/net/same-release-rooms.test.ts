@@ -14,7 +14,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import worker, { forgetOwnVersion, RoomDO } from '../../server/worker'
-import { RELEASE_HEADER, releaseRoomId } from '../../server/registry'
+import { RELEASE_HEADER, releaseRoomId, UNNAMED_RELEASE } from '../../server/registry'
 import { PROTOCOL_VERSION, releaseOf } from '../../shared/protocol'
 import { serverUrl } from '../../src/net/Connection'
 
@@ -50,12 +50,25 @@ beforeEach(() => forgetOwnVersion())
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
 describe('where the room server seats a release', () => {
-  it('keeps the current release, and a build that names none, in the room that holds the world', async () => {
+  it('keeps the current release in the room that holds the world', async () => {
     const { seated, join } = deployment()
     await join(`room=friends&rel=${CURRENT}`)
     await join(`room=friends&rel=v${CURRENT}`)
+    expect(seated).toEqual([{ id: 'friends', release: null }, { id: 'friends', release: null }])
+  })
+
+  // Bug this guards against: a tab left open since before this rule, or an old pinned page,
+  // sends no release at all. Seated with the current release it would stand on older ground
+  // and drive older physics beside players on the new ones.
+  it('seats a build that names no release with its own kind, never with the current release', async () => {
+    const { seated, join } = deployment()
     await join('room=friends')
-    expect(seated).toEqual([{ id: 'friends', release: null }, { id: 'friends', release: null }, { id: 'friends', release: null }])
+    await join('room=friends&rel=dev')
+    await join('room=friends&rel=../../x')
+    await join(`room=friends&rel=${CURRENT}`)
+    const apart = releaseRoomId('friends', UNNAMED_RELEASE)
+    expect(seated.map(s => s.id)).toEqual([apart, apart, apart, 'friends'])
+    expect(seated[0].release).toBe(`${UNNAMED_RELEASE} ${CURRENT}`)
   })
 
   it('seats another release apart from the current one, and together with itself', async () => {
@@ -82,18 +95,17 @@ describe('where the room server seats a release', () => {
     expect(seated[0].id).not.toBe(releaseRoomId('friends', OLDER))
   })
 
-  it('ignores a release seat forged by the caller and anything that is not a release', async () => {
+  it('ignores a release seat forged by the caller', async () => {
     const { seated, join } = deployment()
     await join(`room=friends&rel=${CURRENT}`, { [RELEASE_HEADER]: `${OLDER} ${CURRENT}` })
-    await join('room=friends&rel=dev')
-    await join('room=friends&rel=../../x')
-    expect(seated).toEqual([{ id: 'friends', release: null }, { id: 'friends', release: null }, { id: 'friends', release: null }])
+    expect(seated).toEqual([{ id: 'friends', release: null }])
   })
 
   it('seats everyone together when the deployment does not know its own release', async () => {
     const { seated, join } = deployment(null)
     await join(`room=friends&rel=${OLDER}`)
-    expect(seated).toEqual([{ id: 'friends', release: null }])
+    await join('room=friends')
+    expect(seated).toEqual([{ id: 'friends', release: null }, { id: 'friends', release: null }])
   })
 })
 
