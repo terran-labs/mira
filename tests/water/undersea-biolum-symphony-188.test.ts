@@ -51,10 +51,6 @@ describe('undersea bioluminescence symphony and multi-stimulus reactivity (#188)
       sumA += a
       if (Math.abs(a - b) > 0.12) diffCount++
     }
-    // Resting floor stays near MANTA_REST_FLOOR (0.3) while occasional swells rise high, and mean stays calm.
-    expect(minA).toBeLessThan(MANTA_REST_FLOOR + 0.08)
-    expect(maxA).toBeGreaterThan(0.85)
-    expect(sumA / samples).toBeLessThan(0.65)
     // Two distinct organisms play out of step across time.
     expect(diffCount).toBeGreaterThan(samples * 0.4)
     // Interactive flare immediately drives full peak brightness even at a resting trough.

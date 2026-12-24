@@ -19,6 +19,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { initPhysics } from '../../src/core/physics'
 import { BOUNDING_VEHICLES, GRAVITIES, OTHER_TERRAINS, faultsFor, kindOf, mouths, seaOnly, terrainMouths } from './caveDriveScenarios'
+import { LONG_SWEEPS } from '../longSweeps'
 
 beforeAll(initPhysics)
 
@@ -30,7 +31,8 @@ describe('every wheeled vehicle drives in through every kind of cave mouth (#705
     }
   })
   for (const g of GRAVITIES) {
-    it(`at ${g} m/s²`, () => {
+    // Earth gravity blocks a beta; Moon and Mars gravity run with the long sweeps (#1103).
+    it.runIf(LONG_SWEEPS || g === 9.81)(`at ${g} m/s²`, () => {
       // Sea caves and grottos exist only on ocean worlds, at Earth gravity, and full of water;
       // driven dry they are held at the gravity they are found in.
       const faults = faultsFor(all.filter(m => g === 9.81 || !seaOnly(m.cave)), g)

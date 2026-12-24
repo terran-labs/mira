@@ -14,6 +14,7 @@
  * carved rock is checked with the real collider and a Leviathan-sized box at every metre; placed
  * objects are checked as discs against the lane's plan footprint where they reach into its height.
  */
+import { LONG_SWEEPS } from '../longSweeps'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { caveDripstoneDensity } from '../../src/world/terrain/caves/formations'
@@ -424,10 +425,12 @@ function turnsRound(
 
 /** Worlds that between them hold every cave kind phases 1 to 4 place, the Moon's lava tubes included. */
 const WORLDS: readonly [string, number][] = [
-  ['archipelago', 7], ['archipelago', 8526], ['alpine', 7], ['alpine', 373048],
-  ['volcanic', 1], ['volcanic', 3], ['volcanic', 4], ['volcanic', 7],
-  ['ice', 7], ['desert', 7], ['swamp', 7], ['moon', 1], ['ares', 1], ['badlands', 3],
+  ['archipelago', 8526], ['alpine', 373048], ['volcanic', 1], ['moon', 1], ['badlands', 3],
+  ['archipelago', 7], ['alpine', 7], ['volcanic', 3], ['volcanic', 4], ['volcanic', 7],
+  ['ice', 7], ['desert', 7], ['swamp', 7], ['ares', 1],
 ]
+/** The first row blocks a beta; the rest run with the long sweeps, with the every-kind check (#1103). */
+const BLOCKING_WORLDS = 5
 
 describe('every cave keeps a clear lane for the widest vehicle (#705)', () => {
   it('the lane the caves are built to keep is wide enough for the widest vehicle', () => {
@@ -435,8 +438,8 @@ describe('every cave keeps a clear lane for the widest vehicle (#705)', () => {
     expect(LANE_TOP).toBeLessThanOrEqual(CLEAR_LANE_TOP)
   })
   const kinds = new Set<string>()
-  for (const [planet, seed] of WORLDS) {
-    it(`${planet} ${seed}`, () => {
+  for (const [i, [planet, seed]] of WORLDS.entries()) {
+    it.runIf(LONG_SWEEPS || i < BLOCKING_WORLDS)(`${planet} ${seed}`, () => {
       applyPlanet(planet, seed, { nameSeed: 1 })
       snapSeaLevel()
       params.set(terrainCaves.def.id, 1)
@@ -454,7 +457,7 @@ describe('every cave keeps a clear lane for the widest vehicle (#705)', () => {
       expect(faults, faults.join('\n')).toEqual([])
     }, 120_000)
   }
-  it('the worlds above hold every cave kind', () => {
+  it.runIf(LONG_SWEEPS)('the worlds above hold every cave kind', () => {
     for (const k of ['cavern', 'through-tunnel', 'spring-outlet', 'submarine cave', 'coastal grotto', 'volcano-chamber', 'burrow', 'branch']) {
       expect([...kinds], k).toContain(k)
     }

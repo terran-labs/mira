@@ -118,17 +118,17 @@ describe('Buggy counter-steer unwind & 180-spin prevention (#4)', () => {
   it('unwindFollow leaves growing/holding slides and handbrake drifts untouched', () => {
     const growing = unwindFollow(base)
     expect(growing.target).toBe(10)
-    expect(growing.tau).toBe(0.18)
+    expect(growing.tau).toBe(base.tau)
     const holding = unwindFollow({ ...base, lastTravel: 13 })
     expect(holding.target).toBe(10)
-    expect(holding.tau).toBe(0.18)
+    expect(holding.tau).toBe(base.tau)
     // Brief crest-hop groundShare dip while a slide is still growing must NOT fast-dump held steer.
     const hopDip = unwindFollow({ ...base, target: 5, held: 9 })
     expect(hopDip.target).toBe(5)
-    expect(hopDip.tau).toBe(0.18)
+    expect(hopDip.tau).toBe(base.tau)
     const hb = unwindFollow({ ...base, travel: 10, lastTravel: 10.2, prevRate: -10, target: 7, held: 9, handbrake: true })
     expect(hb.target).toBe(7)
-    expect(hb.tau).toBe(0.18)
+    expect(hb.tau).toBe(base.tau)
   })
 
   it('unwindFollow leads closing slides without passing zero and unwinds faster on release or crossing', () => {

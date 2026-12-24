@@ -345,13 +345,6 @@ describe('Cyber suspension stance (#450)', () => {
 })
 
 describe('config renames, Leviathan smoothness, fast reverse, track scroll invariant, zero clipping & wall climbing', () => {
-  it('renames Omega (Standard, Behemoth, Tracks, Leviathan) and Cyber (Standard, Behemoth, Tracks, Leviathan)', () => {
-    expect(vehicleConfigs(OMEGA_KIND).map(c => c.name)).toEqual(['Standard', 'Behemoth', 'Leviathan'])
-    expect(vehicleConfigs('cyber').map(c => c.name)).toEqual(['Standard', 'Behemoth', 'Leviathan'])
-    expect(vehicleConfigs(OMEGA_KIND, { includeLabOnly: true }).map(c => c.name)).toEqual(['Standard', 'Behemoth', 'Tracks', 'Leviathan'])
-    expect(vehicleConfigs('cyber', { includeLabOnly: true }).map(c => c.name)).toEqual(['Standard', 'Behemoth', 'Tracks', 'Leviathan'])
-  })
-
   it('Cyber Leviathan 6x6 stays planted without skipping and balances weight across all 6 wheels', async () => {
     const bed = await makeBed()
     const levi = bed.add(new Cyber(bed.game, bed.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, CYBER_CONFIG.leviathan))

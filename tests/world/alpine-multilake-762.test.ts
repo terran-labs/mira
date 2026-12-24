@@ -135,7 +135,7 @@ describe('Alpine on the core generator, with lakes (#762)', () => {
     }, 60_000)
   }
 
-  it('gives every seed in 1..20 a real near-pad lake shore <= 200 m with dry pad and clear roads', () => {
+  it.runIf(LONG_SWEEPS)('gives every seed in 1..20 a real near-pad lake shore <= 200 m with dry pad and clear roads', () => {
     const passes = defaultPasses()
     const lakePasses = passes.slice(0, passes.findIndex(p => p.name === inlandLakesPass.name) + 1)
     const outliers: string[] = []
