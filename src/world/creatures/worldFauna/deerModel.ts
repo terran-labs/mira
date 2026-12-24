@@ -60,8 +60,8 @@ function deerLeg(ctx: Coat, body: Sculpt, socket: Socket, root: THREE.Group, spe
   // the lower bone keep the leading edge from folding over like a cuff.
   const e = elbow.y, w = wrist.y, dx = x - elbow.x, k = fore ? 1 : 1.14
   body.limb(socket, [
-    [elbow.x + .53*dx,e+.117,.83*z,.127*k,.077],
-    [elbow.x + .39*dx,e+.069,.83*z,.11*k,.076],
+    [elbow.x + .56*dx,e+.094,.85*z,.111*k,.066],
+    [elbow.x + .39*dx,e+.057,.84*z,.104*k,.068],
     [elbow.x + .29*dx,e+.026,.82*z,.094*k,.07],
     [elbow.x + .24*dx,e-.008,.85*z,.083*k,.064],
     [elbow.x + .24*dx,e-.046,.87*z,.074*k,.057],
@@ -76,7 +76,7 @@ function deerLeg(ctx: Coat, body: Sculpt, socket: Socket, root: THREE.Group, spe
     const inside = smooth(-Math.sign(z)*f, .1, .96)
     // The outside rises onto the haunch. The inside meets the lower rim
     // beneath the belly instead of doubling back through it.
-    p.y += (.049 - .134*inside) * smooth(p.y, e-.061, e+.117)
+    p.y += (.044 - .115*inside - (fore ? .052*h : 0)) * smooth(p.y, e-.081, e+.109)
     const tendon = smooth(-h,.11,.75) * smooth(p.y,.091,.14) * (1-smooth(p.y,w-.073,w))
     p.x -= .006*tendon
     const sock = mix(ash, dark, .24 + .24*h + .45*tendon)
@@ -99,10 +99,11 @@ function coatDetail(seed: number, fawn: boolean, mobile: boolean) {
   const spots: THREE.Vector3[] = []
   if (fawn) {
     for (const sign of sides) {
-      for (let i = 0; i < 24; i++) {
-        const x = -.43 + .68*random(), y = .805 + .17*random()
+      for (let i = 0; i < 42; i++) {
+        const x = -.436 + .70*random(), y = .79 + .19*random()
         if (spots.some(p => p.z === sign && Math.hypot(p.x-x,p.y-y) < .054)) continue
         spots.push(V(x,y,sign))
+        if (spots.filter(p => p.z === sign).length >= (mobile ? 15 : 21)) break
       }
     }
   }
@@ -124,10 +125,11 @@ function coatDetail(seed: number, fawn: boolean, mobile: boolean) {
     const mark = (i: number, t: number) => {
       color.setXYZ(i, color.getX(i)*(1-t)+ivory.r*t, color.getY(i)*(1-t)+ivory.g*t, color.getZ(i)*(1-t)+ivory.b*t)
     }
-    if (level) {
-      for (const i of centres) mark(i,level === 1 ? .47 : .18)
+    if (level === 2) {
+      for (const i of centres) mark(i,.09)
       return
     }
+    if (level && !fawn) return
 
     // Split the triangles touching each spot, leaving all other rings alone.
     const points: number[][] = [], faces: number[] = []
@@ -145,7 +147,7 @@ function coatDetail(seed: number, fawn: boolean, mobile: boolean) {
     if (fawn) for (let k = 0; k < tri.length; k += 3) {
       let offset = 0
       while (offset < 3 && !centres.has(tri[k+offset])) offset++
-      if (offset === 3 || rim.size >= (mobile ? 164 : 260)) {
+      if (offset === 3) {
         faces.push(tri[k],tri[k+1],tri[k+2])
         continue
       }
@@ -154,7 +156,7 @@ function coatDetail(seed: number, fawn: boolean, mobile: boolean) {
       faces.push(i,a,b, a,j,l, a,l,b)
     }
 
-    const hairs = mobile ? 48 : 524
+    const hairs = level ? 0 : mobile ? 32 : 524
     let start = position.count + points.length
     const size = start + 3*hairs
     for (const [name,attr] of Object.entries(attrs)) {
@@ -171,6 +173,10 @@ function coatDetail(seed: number, fawn: boolean, mobile: boolean) {
       growFrom(slots,weights,[i,j,i],[1-t,t,0],v,1)
     }
     for (const i of centres) tint.setXYZ(i,ivory.r,ivory.g,ivory.b)
+    if (!hairs) {
+      surface.setIndex(faces)
+      return
+    }
     const a = V(0,0), b = V(0,0), c = V(0,0), n = V(0,0), side = V(0,0)
     const areas = new Float32Array(tri.length/3)
     let area = 0
@@ -231,15 +237,15 @@ function hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly LegS
   const body = new Sculpt(ctx, root, 'Mule deer', false, pelt(back,legs,b.limbs))
   const sockets = legs.map(({ fore, hipX, hipZ }) => {
     const s = Math.sign(hipZ)
-    return { at: V(hipX + (fore ? -.067 : .064), .727, .131*s),
-      way: V(0, -.79, .61*s), along: fore ? .143 : .152, across: .112 }
+    return { at: V(hipX + (fore ? -.052 : .064), .726, .137*s),
+      way: V(fore ? .16 : 0, -.79, .61*s), along: fore ? .139 : .152, across: .115 }
   })
   const trunk = [
     [-.553,.864,0,.04,.044],[-.533,.871,0,.111,.108],[-.481,.865,0,.161,.147],
-    [-.386,.851,0,.203,.184],[-.298,.857,0,.182,.173],[-.191,.862,0,.156,.146],
-    [-.095,.837,0,.181,.161],[.025,.814,0,.222,.186],[.137,.809,0,.259,.201],
-    [.224,.822,0,.28,.202],[.285,.839,0,.277,.192],[.337,.862,0,.26,.185],
-    [.382,.915,0,.266,.168],[.422,.989,0,.271,.153],[.462,1.071,0,.251,.136],
+    [-.386,.846,0,.196,.184],[-.298,.857,0,.182,.173],[-.191,.862,0,.156,.146],
+    [-.095,.837,0,.181,.161],[.025,.814,0,.222,.186],[.137,.821,0,.266,.201],
+    [.224,.843,0,.292,.202],[.285,.855,0,.29,.192],[.337,.879,0,.266,.185],
+    [.382,.921,0,.264,.168],[.422,.989,0,.271,.153],[.462,1.071,0,.251,.136],
     [.503,1.155,0,.207,.112],[.545,1.232,0,.158,.094],[.583,1.291,0,.128,.09],
   ].map(([x,y,z,h,w]) => {
     // A narrower brisket and a long, fine throat leave the doe's lower jaw
@@ -269,8 +275,8 @@ function hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly LegS
     const rump = (1-smooth(x,-.505,-.37)) * (1-smooth(h,.28,.89))
     const pale = (1-smooth(h,-.99,-.62)) * (.57+.38*smooth(x,.43,.65))
     const hide = mix(chestnut,ivory, Math.max(pale,.97*rump))
-    const brow = mix(hide, cream, .68*(1-smooth(eye,.74,2.35)))
-    const face = mix(brow, dark, .86*(1-smooth(eye,.18,.94)))
+    const brow = mix(hide, ivory, .9*(1-smooth(eye,.57,1.69)))
+    const face = mix(brow, dark, .91*(1-smooth(eye,.27,.62)))
     return mix(face,ash,.58*smooth(x,.785,.925))
   }, { rings: 21, nearRings: 30, steps: 3, fixedUp: [0,1,0], sockets })
   legs.forEach((spec,i) => deerLeg(ctx, body, sockets[i], root, spec, b.limbs[i], coat))
@@ -325,11 +331,14 @@ function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color, 
     snout.tube(snub([[.241,-.097,s*.056,.002],[.255,-.084,s*.057,.008],
       [.273,-.085,s*.052,.007],[.282,-.098,s*.046,.002]]),black,5,1)
     // The dark margin is painted onto the moving lid. Its top stays under the brow.
-    eyes.loft([[-.035,0,s*.103,.003,.003],[-.018,.001,s*.105,.019,.014],
-      [.004,0,s*.103,.021,.016],[.022,-.003,s*.098,.017,.013],[.035,-.006,s*.09,.002,.003]],
-    (p,h) => mix(black,chocolate,.97*smooth(Math.abs(p.y),.004,.014)),{rings:10,steps:2})
-    eyelids.loft([[-.037,.018,s*.103,.005,.006],[-.018,.021,s*.116,.009,.011],
-      [.004,.021,s*.115,.009,.011],[.022,.019,s*.109,.009,.01],[.036,.016,s*.094,.005,.006]],
+    eyes.loft([[-.038,0,s*.102,.004,.005],[-.022,.002,s*.108,.023,.017],
+      [.002,.001,s*.107,.028,.02],[.023,-.002,s*.1,.022,.017],[.037,-.005,s*.09,.004,.005]],
+    p => mix(black,chocolate,.79*smooth(Math.abs(p.y),.007,.022)),{rings:10,steps:2})
+    // A small catchlight sits on the convex polished surface, inside the lid.
+    eyes.loft([[.002,.008,s*.125,.001],[.006,.008,s*.125,.0036],[.01,.008,s*.124,.001]],
+      0xfff4d9,{rings:5,steps:1,near:true})
+    eyelids.loft([[-.039,.024,s*.103,.005,.006],[-.021,.028,s*.12,.007,.012],
+      [.003,.029,s*.122,.007,.013],[.022,.026,s*.114,.008,.01],[.037,.02,s*.094,.006,.006]],
     (p,h) => mix(dark,coat,smooth(h,-1,-.43)), {rings:6,steps:1,near:true,fixedUp:[0,1,0]})
     const pivot = ears[i]
     const ear = new Sculpt(ctx,pivot,'Listening ear',false,strand(root, head, [

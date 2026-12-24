@@ -56,7 +56,7 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
   const fawn = kind === 'fawn', buck = kind === 'buck'
   const glance = (t: number) => .38 * Math.tanh(2.7 * Math.sin(t * .47 + .63 * Math.sin(t * .71)))
   let level = 0
-  const shore = (x: number, z: number) => Math.max(land(x, z), level)
+  const shore = (x: number, z: number) => Math.max(land(x, z), level - .011*root.scale.y)
   return function animate(t: number, look: DeerLook) {
     const near = !root.userData.level, far = root.userData.level === 2
     const { alert, pace, stride } = look
@@ -122,9 +122,9 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
     const blink = near ? smooth(Math.cos(1.21 * t + .34 * Math.sin(.62 * t)), .987, .9998) : 0
     // Leave the globe whole. Unfold the lid from its upper edge, with the
     // dark lower margin travelling over the eye to meet the lower rim.
-    const close = blink + (1 - blink) * .16 * rest
-    lids.scale.y = 1 + 2.2 * close
-    lids.position.y = -.005 - .03 * (lids.scale.y - 1)
+    const close = blink + (1 - blink) * .38 * rest
+    lids.scale.y = 1 + 3.6 * close
+    lids.position.y = -.005 - .036 * (lids.scale.y - 1)
     gaze.rotation.set(0, .032 * lookAt(0,look.gaze?.eyes), near ? -.32 * angles.z : 0)
     for (const [i, ear] of ears.entries()) {
       const listen = Math.max(0, Math.sin(.86 * t + 2.9 * i + offset)) ** 8
