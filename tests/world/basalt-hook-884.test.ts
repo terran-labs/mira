@@ -23,7 +23,7 @@ describe('the basalt columns switch (#884)', () => {
     turn(0)
     const ground = createTerrainMaterial()
     try {
-      ground.setLook(FIRE, true, false, 1e6)
+      ground.setLook(FIRE, true, false, 1e6, false, false, 0, 1)
       const m = ground.material, key = m.customProgramCacheKey(), colour = m.colorNode, normal = m.normalNode
       turn(1)
       expect(m.customProgramCacheKey()).not.toBe(key)
@@ -40,7 +40,7 @@ describe('the basalt columns switch (#884)', () => {
       turn(0, beds)
       const ground = createTerrainMaterial()
       try {
-        ground.setLook(look, look === FIRE, false, 1e6)
+        ground.setLook(look, look === FIRE, false, 1e6, false, false, 0, 1)
         const m = ground.material, key = m.customProgramCacheKey(), colour = m.colorNode
         turn(1, beds)
         expect(m.customProgramCacheKey()).toBe(key)
@@ -49,15 +49,32 @@ describe('the basalt columns switch (#884)', () => {
     })
   }
 
+  it('leaves a Fire world made before the basalt as it was, and follows the world on the next visit', () => {
+    turn(0)
+    const ground = createTerrainMaterial()
+    try {
+      ground.setLook(FIRE, true, false, 1e6)
+      const m = ground.material, old = m.customProgramCacheKey(), colour = m.colorNode
+      turn(1)
+      expect(m.customProgramCacheKey()).toBe(old)
+      expect(m.colorNode).toBe(colour)
+      ground.setLook(FIRE, true, false, 1e6, false, false, 0, 1)
+      expect(m.customProgramCacheKey()).not.toBe(old)
+      ground.setLook(FIRE, true, false, 1e6)
+      expect(m.customProgramCacheKey()).toBe(old)
+      expect(m.colorNode).toBe(colour)
+    } finally { ground.dispose() }
+  })
+
   it('is gone after leaving Fire and back on returning to it', () => {
     turn(1)
     const ground = createTerrainMaterial()
     try {
-      ground.setLook(FIRE, true, false, 1e6)
+      ground.setLook(FIRE, true, false, 1e6, false, false, 0, 1)
       const fire = ground.material.customProgramCacheKey()
-      ground.setLook(DESERT, false, false, 1e6)
+      ground.setLook(DESERT, false, false, 1e6, false, false, 0, 1)
       expect(ground.material.customProgramCacheKey()).not.toBe(fire)
-      ground.setLook(FIRE, true, false, 1e6)
+      ground.setLook(FIRE, true, false, 1e6, false, false, 0, 1)
       expect(ground.material.customProgramCacheKey()).toBe(fire)
     } finally { ground.dispose() }
   })
@@ -68,7 +85,7 @@ describe('the basalt columns switch (#884)', () => {
       params.set(terrainCliffGeologyDetail.def.id, tier)
       const ground = createTerrainMaterial(), geo = new T.PlaneGeometry(4, 4, 2, 2)
       try {
-        ground.setLook(FIRE, true, false, 1e6)
+        ground.setLook(FIRE, true, false, 1e6, false, false, 0, 1)
         ground.setRoads([], 2048, [{ x: 0, z: 0 }])
         const n = geo.getAttribute('position').count
         geo.setAttribute('volcanic', new T.BufferAttribute(new Float32Array(n), 1))
