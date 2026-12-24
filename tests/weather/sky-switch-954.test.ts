@@ -17,7 +17,8 @@ afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.defau
 
 it('packs no ground on a switch until the veil is up, and still lands without one', async () => {
   await initPhysics()
-  applyPlanet('volcanic', 6, { source: 'preset' })
+  // Not a volcanic world: its fire flora loads later and paints on a browser canvas.
+  applyPlanet('archipelago', 7, { source: 'preset' })
   const systems: System[] = [], veils: (() => void)[] = []
   // Nothing is drawn: only the terrain is built, and the veil is the moment this test calls what it was handed.
   const game = {
@@ -27,7 +28,7 @@ it('packs no ground on a switch until the veil is up, and still lands without on
     add<S extends System>(s: S) { systems.push(s); return s },
     remove(s: System) { const i = systems.indexOf(s); if (i >= 0) systems.splice(i, 1); s.dispose?.() },
   }
-  const terrain = createTerrain(game as unknown as Game, 6) as unknown as { clip: { field: { atlas: THREE.DataTexture } }; dispose(): void }
+  const terrain = createTerrain(game as unknown as Game, 7) as unknown as { clip: { field: { atlas: THREE.DataTexture } }; dispose(): void }
   try {
     const land = systems.find(s => s.warmClimbLooks)!
     const frame = () => { land.prepareWorldDraw?.(); land.update?.(1 / 60, 1) }
