@@ -13,7 +13,7 @@ import { useAdaptiveRoughEnvironment } from '../vegBlend'
 /** All scales use the same arithmetic surface, including when terrain packs are enabled. */
 export function graniteMaterial(instanced = true, readSnowLine: () => number = () => 1e6): MeshStandardNodeMaterial {
   const material = new MeshStandardNodeMaterial({ roughness: 0.86 })
-  material.name = 'Fractured Sierra granite'
+  material.name = 'Weathered Sierra granite'
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
   useAdaptiveRoughEnvironment(material, 0.86)
   const snowLine = uniform(1e6).setGroup(renderGroup).onRenderUpdate(readSnowLine)

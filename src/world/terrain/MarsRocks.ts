@@ -40,7 +40,7 @@ import { nearCavern } from './caves/cavernLayout'
 import { forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
 import { hash2, lerp, subSeed } from './noise'
-import { fracturedGranite } from './graniteBoulders/fracture'
+import { weatheredGranite } from './graniteBoulders/weathered'
 import { graniteMaterial } from './graniteBoulders/surface'
 import { graniteCollider, graniteSurface } from './graniteBoulders/collision'
 import { alpineRevision } from './settings'
@@ -444,7 +444,7 @@ export function plantGlacialErratics(data: TerrainData, sampler: HeightSampler):
 }
 
 export function buildGlacialErraticGeometry(variant: 0 | 1, detail: 0 | 1 | 3): THREE.BufferGeometry {
-  return fracturedGranite(variant === 0 ? 4 : 5, detail)
+  return weatheredGranite(variant === 0 ? 4 : 5, detail)
 }
 
 export function createGlacialErraticMaterial(): THREE.MeshStandardNodeMaterial {
