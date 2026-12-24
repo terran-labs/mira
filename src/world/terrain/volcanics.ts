@@ -36,7 +36,7 @@ import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { createSeaIceMaterial, seaFrozen, SEA_ICE_FRICTION } from './seaIce'
 import { bakeIceShore } from './iceShore'
-import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine } from './alpineIce'
+import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine, tuckStreamIce } from './alpineIce'
 import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { HeightSampler } from './sampler'
@@ -55,7 +55,7 @@ import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurfac
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, cascadeSpraySources, fallsFromRivers } from '../water/mist'
-import { type ConfluencePoint, blendCascadeShelves, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, drapedRivers, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
+import { type ConfluencePoint, blendCascadeShelves, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, drapedRivers, IN_STILL, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
 import { paletteFor } from './palettes'
 import { retire } from '../../core/retire'
 
@@ -991,6 +991,8 @@ export class Volcanics implements System {
     // Frozen Alpine / ice worlds build alpineIceGround + Rapier trimesh colliders synchronously so
     // inlandIceHeightAt() is populated before the first physics step (#572).
     const defer = this.deferInland && !qualityOnly && !(Number.isFinite(iceLine) && !hot)
+    // The frozen lakes and pools alone. They are all laid before the first stream.
+    const lakeIce = new AlpineIceGround()
     const add = (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing, order = 0) => {
       if (!Number.isFinite(iceLine) || hot) {
         this.addMesh(geometry, material, worldUv, spacing, order, hot)
@@ -1015,7 +1017,11 @@ export class Volcanics implements System {
           }
         }
       }
-      if (ice) {
+      let laid = !!ice
+      if (ice && worldUv) lakeIce.add(ice)
+      else if (ice) laid = tuckStreamIce(ice, lakeIce, ground, IN_STILL)
+      if (ice && !laid) ice.dispose()
+      if (ice && laid) {
         bakeIceShore(ice, worldUv ? this.sampler : undefined)
         ice.computeVertexNormals()
         this.alpineIceGround.add(ice)

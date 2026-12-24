@@ -1,6 +1,6 @@
 # Gameplay glass GPU budget
 
-The timestamp guard measures the horizontal and vertical blur draws. Both disappear when glass sheds. The final composite runs in both modes. Copy diagnostics reports the measured pair as “glass-only GPU time (two blur passes)”.
+The timestamp guard measures the horizontal and vertical blur draws. Both disappear when glass sheds. The final composite runs in both modes. Copy diagnostics reports the measured pair as “glass-only GPU time (two blur passes)”, or says the blur is off where the level sheds it (`gfx.glassBlur`, below High in play, #810).
 
 A two-second eligible window must meet both conditions before it can start a GPU trial:
 
