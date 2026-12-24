@@ -44,23 +44,25 @@ export interface MonumentRoadNote {
   /** Points of the laid road, from its start, that run inside the reach of the road it leaves. */
   mouth: number
   /**
-   * Where the site taken stood in the placer's own order: which tier of its rules gave it (0 is
-   * the strictest) and its place in that tier's ranked list (1 is the placer's first choice).
+   * Where the site taken stood in the order it was found by: which tier of the placer's rules
+   * gave it (0 is the strictest) and its place in that tier's list (1 is tried first).
    */
   tier: number
   rank: number
+  /** True where the site taken is the one a straight approach would have been cut to. */
+  first: boolean
   /** Every site tried and passed over, in order, with its tier, its rank there and why it has no road. */
   tries: { x: number; z: number; tier: number; rank: number; why: string }[]
 }
 
 /**
- * For tools/monument-road-sites.ts only, to print what other rules would give. No build writes
- * this. `length`: the length limit as a multiple of the rule's. `byScore`: sites outside the
- * placer's preferred band are tried best score first; the placer's own order there is the seeded
- * tie break, which is no order of merit. `first`: a site (the classic placer's) tried before every
- * other, through every tier, and the usual order only when it has no road.
+ * For tools/monument-road-sites.ts only, to print what the rule this replaced would give. No
+ * build writes this. `placerOrder`: the first site with a road in the placer's own order, with
+ * no site tried ahead of the rest and the sites outside the preferred band in their seeded order
+ * (the rule as first built, 24 December 2026: it moved the monument on nine of twelve shipped
+ * Alpine worlds, to duller ground on several).
  */
-export const MONUMENT_ROAD_PROBE = { length: 1, byScore: false, first: null as { x: number; z: number } | null }
+export const MONUMENT_ROAD_PROBE = { placerOrder: false }
 
 declare module './generate' {
   interface TerrainData {
@@ -322,7 +324,7 @@ export function monumentRoadPlanner(data: TerrainData, s: HeightSampler, open: (
     if (sq(last.x - tail.x) + sq(last.z - tail.z) > 1) points.push({ x: tail.x, y: 0, z: tail.z })
     else { last.x = tail.x; last.z = tail.z }
     if (points.length < POINTS_LEAST) return refuse('too short to hold a junction')
-    if ((points.length - 1) * 4 > MONUMENT_ROAD_PROBE.length * (0.3 * data.size + site.radius)) return refuse('longer than a monument road may be')
+    if ((points.length - 1) * 4 > 0.3 * data.size + site.radius) return refuse('longer than a monument road may be')
     // Round the corners off, then take the ground's height. Both ends stay where they are.
     smoothPlan(points, s, false, passes)
     for (let t = 2; t < points.length - 2; t++) {
