@@ -96,6 +96,8 @@ export const splashVolume = defineParam({ id: 'audio.splash', label: 'Water spla
  * other effects, how bright a blow sounds, and the scrape while two vehicles slide together.
  * Added 30 November 2026 with the rebuilt contact sound (issue #90).
  */
+/** Rey's boots on the ground (#883). Zero turns them off. */
+export const footstepVolume = defineParam({ id: 'audio.footsteps', label: 'Footstep volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 export const impactVolume = defineParam({ id: 'audio.vehicleContact', label: 'Vehicle contact volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 export const impactBrightness = defineParam({ id: 'audio.vehicleContactBright', label: 'Vehicle contact brightness', group: 'Audio', scope: 'client', default: 1, min: 0.3, max: 2, step: 0.05 })
 export const scrapeVolume = defineParam({ id: 'audio.vehicleScrape', label: 'Vehicle scrape volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
