@@ -6,8 +6,9 @@
  * three.js and no renderer.
  *
  * What it looks for, in order of what a player would notice:
- *  - 120 to 200 m from the landing, by preference the way the landing faces, with the ground
- *    between them low enough that a new arrival sees the arch;
+ *  - 120 to 200 m from the landing. A strict site within about 36 degrees of the way the landing
+ *    faces, with no ground between them hiding the opening, is taken before any other, so a
+ *    new arrival sees the arch; only where the ground ahead has none does the search turn;
  *  - never on the landing, a road, a monument, a space base, a cavern or cave mouth, a natural
  *    arch or a ramp;
  *  - level ground across the plinth, 60 m of clear approach in front and 40 m of run-out behind;
@@ -27,18 +28,15 @@ import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import { HeightSampler } from '../terrain/sampler'
 import { isLandlocked } from '../terrain/settings'
 import { materializationPointOf } from '../terrain/spawn'
+import { ARCH_APPROACH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT } from './archClearing'
 import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchSite } from './contract'
+
+export { ARCH_APPROACH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT }
 
 /** Half the plinth's width across the opening (the opening and a pier each side), metres. */
 export const ARCH_PLINTH_HALF_WIDTH = ARCH_OPENING_WIDTH * 0.5 + 4
 /** Half the plinth's depth through the opening, metres. */
 export const ARCH_PLINTH_HALF_DEPTH = 4
-/** Radius kept clear of every other built or carved thing round the plinth, metres. */
-export const ARCH_FOOTPRINT_RADIUS = 18
-/** Clear approach wanted in front of the arch, metres. */
-export const ARCH_APPROACH = 60
-/** Clear run-out wanted behind the far face, metres. */
-export const ARCH_RUNOUT = 40
 /** How far the sill of a wet site stands above the liquid at rest, metres. */
 export const ARCH_WET_FREEBOARD = 1.2
 /** Nearest and farthest a site is wanted from the landing, metres. */
@@ -56,6 +54,11 @@ const WADE = 0.6
 /** The deepest shallows a wet site may stand in, metres. */
 const WET_MAX_DEPTH = 5
 const LATTICE = 8
+/**
+ * A site counts as ahead of the landing when the cosine of the angle between the landing's
+ * facing and the way to the site is at least this: within about 36 degrees.
+ */
+const AHEAD_ALIGN = 0.8125
 const STEP = 4
 
 /** What the search needs to know about a world. `archGroundOf` builds one from terrain data. */
@@ -87,6 +90,8 @@ export interface ArchSiteSearch {
   readonly site: ArchSite
   /** 0 strict dry site, 1 dry with a shorter or rougher approach, 2 in the shallows, 3 the least bad place. */
   readonly pass: 0 | 1 | 2 | 3
+  /** True when the site is ahead of the landing and in plain sight of it. */
+  readonly ahead: boolean
   /** Metres from the landing to the opening's centre. */
   readonly distance: number
   /** Unit direction from the landing to the arch on the ground (x, z). */
@@ -212,7 +217,13 @@ const PASS_RANGE: readonly (readonly [number, number])[] = [
  * Score one place for one pass, or return Infinity where the pass rules it out. Lower is better.
  * Fills `out` with what the site would be.
  */
-function consider(g: ArchGround, pass: number, x: number, z: number, tie: number, faceX: number, faceZ: number, out: Candidate): number {
+function consider(
+  g: ArchGround, pass: number, x: number, z: number, tie: number, faceX: number, faceZ: number, out: Candidate,
+  /** Take only sites ahead of the landing and in plain sight of it. */
+  ahead = false,
+  /** Counts, by reason, of the places ahead of the landing that the strict pass ruled out. */
+  tally?: Record<string, number>,
+): number {
   const size = g.size
   const toLandX = wrapCoord(g.landing.x - x, size), toLandZ = wrapCoord(g.landing.z - z, size)
   const dist = Math.sqrt(toLandX * toLandX + toLandZ * toLandZ)
@@ -222,14 +233,22 @@ function consider(g: ArchGround, pass: number, x: number, z: number, tie: number
   const nx = toLandX / dist, nz = toLandZ / dist
   const rx = -nz, rz = nx
   const last = pass === 3
+  // How well the site lies in the direction the landing faces, in sixteenths (see the header).
+  const align = Math.round((-nx * faceX - nz * faceZ) * 16) / 16
+  const inFront = align >= AHEAD_ALIGN
+  if (ahead && !inFront) return Infinity
+  const out_ = (why: string): number => {
+    if (tally && inFront) tally[why] = (tally[why] ?? 0) + 1
+    return Infinity
+  }
 
   // The plinth: level, clear of built things and roads, and dry or in the shallows.
   const clearance = g.structureClearance(x, z)
   const road = g.roadDistance(x, z)
   const roadNeed = ROAD_FLAT_HALF + ARCH_FOOTPRINT_RADIUS
   let penalty = 0
-  if (clearance < ARCH_FOOTPRINT_RADIUS) { if (!last) return Infinity; penalty += 200 + (ARCH_FOOTPRINT_RADIUS - clearance) }
-  if (road < roadNeed) { if (!last) return Infinity; penalty += 120 + (roadNeed - road) }
+  if (clearance < ARCH_FOOTPRINT_RADIUS) { if (!last) return out_('built'); penalty += 200 + (ARCH_FOOTPRINT_RADIUS - clearance) }
+  if (road < roadNeed) { if (!last) return out_('road'); penalty += 120 + (roadNeed - road) }
 
   let hMin = Infinity, hMax = -Infinity, liquid = -Infinity, depth = 0
   for (let iu = -2; iu <= 2; iu++) {
@@ -248,7 +267,7 @@ function consider(g: ArchGround, pass: number, x: number, z: number, tie: number
   }
   const wet = depth > 0
   const relief = hMax - hMin
-  if (pass === 0) { if (wet || relief > 2) return Infinity }
+  if (pass === 0) { if (wet) return out_('wet'); if (relief > 2) return out_('uneven') }
   else if (pass === 1) { if (wet || relief > 4) return Infinity }
   else if (pass === 2) { if (!wet || depth > WET_MAX_DEPTH || relief > 4) return Infinity }
   else penalty += depth * 6 + Math.max(0, relief - 4) * 4
@@ -272,7 +291,7 @@ function consider(g: ArchGround, pass: number, x: number, z: number, tie: number
         const drop = !wet && -rise > 3 + 0.5 * d
         const built = g.structureClearance(px, pz) < 2
         if (wall || drop || built) {
-          if (!last && d <= hard) return Infinity
+          if (!last && d <= hard) return out_(wall ? (side === 0 ? 'wallFront' : 'wallBehind') : drop ? 'drop' : 'builtOnApproach')
           penalty += wall ? 14 : 6
         }
         rough += Math.abs(rise) / d
@@ -281,7 +300,7 @@ function consider(g: ArchGround, pass: number, x: number, z: number, tie: number
       }
     }
   }
-  if (pass === 0 && wade > 0) return Infinity
+  if (pass === 0 && wade > 0) return out_('wetApproach')
 
   // The way from the landing: on the same land (no water to cross), and in sight.
   let crossings = 0, hidden = 0
@@ -294,7 +313,8 @@ function consider(g: ArchGround, pass: number, x: number, z: number, tie: number
     const t = d / dist
     if (h > eyeB + (eyeA - eyeB) * t) hidden++
   }
-  if (pass === 0 && crossings > 0) return Infinity
+  if (pass === 0 && crossings > 0) return out_('waterBetween')
+  if (ahead && hidden > 0) return out_('hidden')
 
   // Standing things on the plinth and in the corridor through it.
   let crowd = 0
@@ -310,8 +330,7 @@ function consider(g: ArchGround, pass: number, x: number, z: number, tie: number
     }
   }
 
-  // How well the site lies in the direction the landing faces, in sixteenths (see the header).
-  const align = Math.round((-nx * faceX - nz * faceZ) * 16) / 16
+  if (tally && inFront) tally.ok = (tally.ok ?? 0) + 1
   const score = penalty
     + (1 - align) * 22
     + relief * 4
@@ -332,7 +351,7 @@ function consider(g: ArchGround, pass: number, x: number, z: number, tie: number
  * between worlds (the lattice's offset and the order of equal candidates); the ground decides.
  * Always returns a finite, canonical site.
  */
-export function archSiteSearch(ground: ArchGround, recipe: string, seed: number): ArchSiteSearch {
+export function archSiteSearch(ground: ArchGround, recipe: string, seed: number, tally?: Record<string, number>): ArchSiteSearch {
   const size = ground.size
   const salt = (textHash(`mira.arch:${recipe}`) ^ (Number.isFinite(seed) ? Math.floor(seed) : 0)) | 0
   const lx = Number.isFinite(ground.landing.x) ? ground.landing.x : 0
@@ -346,17 +365,21 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number)
   const trial: Candidate = { x: 0, z: 0, nx: 0, nz: 1, dist: 0, sill: 0, groundY: 0, wet: false, score: Infinity }
   const best: Candidate = { ...trial }
   let found = -1
-  for (let pass = 0; pass < 4 && found < 0; pass++) {
+  let ahead = false
+  // Stage -1 is the strict pass again, kept to sites ahead of the landing and in plain sight
+  // of it, so a new arrival sees the arch where the ground ahead allows one.
+  for (let stage = -1; stage < 4 && found < 0; stage++) {
+    const pass = stage < 0 ? 0 : stage
     const reachCells = Math.ceil(PASS_RANGE[pass][1] / LATTICE) + 1
     for (let iz = -reachCells; iz <= reachCells; iz++) {
       for (let ix = -reachCells; ix <= reachCells; ix++) {
         const x = originX + ix * LATTICE, z = originZ + iz * LATTICE
         const tie = hash32(salt, ix, iz) / 4294967296
-        const score = consider(ground, pass, x, z, tie, faceX, faceZ, trial)
+        const score = consider(ground, pass, x, z, tie, faceX, faceZ, trial, stage < 0, stage < 0 ? tally : undefined)
         if (score < best.score) Object.assign(best, trial)
       }
     }
-    if (best.score < Infinity) found = pass
+    if (best.score < Infinity) { found = pass; ahead = stage < 0 }
   }
   if (found < 0) {
     // No finite ground anywhere in reach (a broken world): stand it ahead of the landing.
@@ -379,7 +402,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number)
     groundY: best.groundY,
     wet: best.wet,
   }
-  return { site, pass: found as 0 | 1 | 2 | 3, distance: best.dist, dirX: -best.nx, dirZ: -best.nz }
+  return { site, pass: found as 0 | 1 | 2 | 3, ahead, distance: best.dist, dirX: -best.nx, dirZ: -best.nz }
 }
 
 /** Where this world's arch stands. See `archSiteSearch`. */

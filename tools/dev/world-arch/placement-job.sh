@@ -12,6 +12,8 @@ echo "== tests"
 $limit npx vitest run \
   tests/world/arch-layout.test.ts \
   tests/world/arch-landmark.test.ts \
+  tests/world/arch-clearing.test.ts \
+  tests/world/mire-vegetation-802.test.ts \
   tests/ui/minimap-symbolism-557.test.ts \
   tests/ui/minimap-persistence-729.test.ts \
   tests/net/map-world-params-557.test.ts \

@@ -1,0 +1,76 @@
+/**
+ * World arch (#993): the ground the arch keeps clear of trees, rocks and plants.
+ *
+ * The plinth's footprint, and the corridor a vehicle drives through it: the approach in front
+ * and the run-out behind. One shape, used three ways: the scenery systems reserve it
+ * (terrain/sceneryOccupancy.ts), the forest's plants inside it are left out at planting
+ * (ProceduralTerrain), and the test checks nothing stands in it.
+ *
+ * Imports only the contract, so the terrain's layout modules can use it without a cycle.
+ */
+import type { ArchSite } from './contract'
+
+/** Radius kept clear of every other built, carved or growing thing round the plinth, metres. */
+export const ARCH_FOOTPRINT_RADIUS = 18
+/** Clear approach in front of the arch, metres. */
+export const ARCH_APPROACH = 60
+/** Clear run-out behind the far face, metres. */
+export const ARCH_RUNOUT = 40
+/** Half the width of the corridor kept clear through the arch, metres. */
+export const ARCH_CORRIDOR_HALF_WIDTH = 8
+
+const DISC_STEP = 8
+const DISC_RADIUS = 9
+
+/** True when (dx, dz), an offset from the opening's centre, lies in the footprint or the corridor grown by `margin`. */
+export function inArchClearing(site: ArchSite, dx: number, dz: number, margin = 0): boolean {
+  const reach = ARCH_FOOTPRINT_RADIUS + margin
+  if (dx * dx + dz * dz < reach * reach) return true
+  const nx = site.pose.n[0], nz = site.pose.n[2]
+  const along = dx * nx + dz * nz
+  if (along < -ARCH_RUNOUT - margin || along > ARCH_APPROACH + margin) return false
+  const across = dz * nx - dx * nz
+  return across > -ARCH_CORRIDOR_HALF_WIDTH - margin && across < ARCH_CORRIDOR_HALF_WIDTH + margin
+}
+
+/** The same ground as discs (x, z, radius), for systems that reserve round places. They cover the corridor's full width. */
+export function archClearingDiscs(site: ArchSite): { x: number; z: number; radius: number }[] {
+  const [x, , z] = site.pose.p
+  const nx = site.pose.n[0], nz = site.pose.n[2]
+  const out = [{ x, z, radius: ARCH_FOOTPRINT_RADIUS }]
+  for (let d = -ARCH_RUNOUT; d <= ARCH_APPROACH; d += DISC_STEP) {
+    if (d > -ARCH_FOOTPRINT_RADIUS + DISC_RADIUS && d < ARCH_FOOTPRINT_RADIUS - DISC_RADIUS) continue
+    out.push({ x: x + nx * d, z: z + nz * d, radius: DISC_RADIUS })
+  }
+  return out
+}
+
+/**
+ * The forest without the plants that stand in the arch's clearing. `trees` is the terrain's flat
+ * list (`stride` numbers a plant: x, y, z, ...), `slots` each plant's generated slot where the
+ * terrain already tracks one. Returns null when nothing stands in the clearing, so the caller
+ * keeps its arrays untouched. Each kept plant keeps its slot, which gives it its look (trees.ts).
+ */
+export function withoutArchPlants(
+  site: ArchSite, trees: Float32Array, slots: Uint16Array | undefined, stride: number, size: number,
+  wrap: (v: number, size: number) => number,
+): { trees: Float32Array; slots: Uint16Array<ArrayBuffer> | undefined } | null {
+  const count = Math.floor(trees.length / stride)
+  const px = site.pose.p[0], pz = site.pose.p[2]
+  const keep: number[] = []
+  for (let i = 0; i < count; i++) {
+    const dx = wrap(trees[i * stride] - px, size), dz = wrap(trees[i * stride + 2] - pz, size)
+    // Three metres of margin for the plant's own spread.
+    if (!inArchClearing(site, dx, dz, 3)) keep.push(i)
+  }
+  if (keep.length === count) return null
+  const kept = new Float32Array(keep.length * stride)
+  // A slot is 16 bits: a forest too large to number keeps the terrain's own ordering instead.
+  const outSlots = slots || count <= 65536 ? new Uint16Array(keep.length) : undefined
+  for (let k = 0; k < keep.length; k++) {
+    const at = keep[k] * stride, to = k * stride
+    for (let j = 0; j < stride; j++) kept[to + j] = trees[at + j]
+    if (outSlots) outSlots[k] = slots ? slots[keep[k]] : keep[k]
+  }
+  return { trees: kept, slots: outSlots }
+}
