@@ -190,7 +190,7 @@ export function createSilverSchools(stage: SeaStage, plan: SchoolPlan): SeaTroup
     levels: [silverFishGeometry(0), silverFishGeometry(1), silverFishGeometry(2)],
     length: SILVER_FISH_LENGTH,
   }
-  let schools = new ReefSchools(stage.group, [plan], [model], material)
+  let schools = new ReefSchools(stage.group, [plan], [model], material, ['Silver school'])
   let of = plan
   return {
     hide(): void { schools.update(0, { x: 0, y: 0, z: 0, size: stage.data.size, reach: 0 }, []) },
@@ -198,7 +198,7 @@ export function createSilverSchools(stage: SeaStage, plan: SchoolPlan): SeaTroup
       if (p !== of) {
         // A new sea: the schools' numbers may differ, so their draws are rebuilt (the material is kept).
         schools.dispose()
-        schools = new ReefSchools(stage.group, [p], [model], material)
+        schools = new ReefSchools(stage.group, [p], [model], material, ['Silver school'])
         of = p
       }
       schools.update(frame.t, frame.view, frame.bodies)

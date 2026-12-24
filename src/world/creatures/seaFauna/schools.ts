@@ -120,6 +120,12 @@ export class ReefSchools {
   /** Fish drawn in the last update, for the record. */
   drawn = 0
   private readonly levels: Level[][] = []
+  /**
+   * One empty, named object at the middle of every school (`Silver school 0`), kept there each
+   * update, with `userData.centre` the same live point: a species is one draw for all its schools,
+   * so without these there is nothing by a school's name for a camera or a mark to follow.
+   */
+  private readonly marks: THREE.Object3D[][] = []
   private readonly pose = newSwimPose()
   private readonly centre = { x: 0, z: 0 }
   private readonly spot = { x: 0, y: 0, z: 0 }
@@ -129,6 +135,8 @@ export class ReefSchools {
     private readonly plans: readonly SchoolPlan[],
     models: readonly ReefFishModel[],
     readonly material: THREE.MeshStandardNodeMaterial,
+    /** What each species' schools are called, one per plan: school `i` is `<name> <i>`. */
+    names: readonly string[] = [],
   ) {
     plans.forEach((plan, s) => {
       const capacity = Math.max(1, plan.schools.reduce((n, school) => n + school.fish.length, 0))
@@ -136,6 +144,13 @@ export class ReefSchools {
       const levels = model.levels.map((g, l) => levelMesh(g, model.length, capacity, material, `Reef school ${s} level ${l}`))
       this.levels.push(levels)
       for (const level of levels) { parent.add(level.mesh); this.meshes.push(level.mesh) }
+      this.marks.push(plan.schools.map((_, i) => {
+        const mark = new THREE.Object3D()
+        mark.name = `${names[s] ?? `Reef school ${s} shoal`} ${i}`
+        mark.userData.centre = mark.position
+        parent.add(mark)
+        return mark
+      }))
     })
   }
 
@@ -148,14 +163,17 @@ export class ReefSchools {
     for (let s = 0; s < this.plans.length; s++) {
       const plan = this.plans[s], levels = this.levels[s]
       for (const level of levels) level.count = 0
-      if (view.reach > 0) for (const school of plan.schools) {
+      for (let i = 0; i < plan.schools.length; i++) {
+        const school = plan.schools[i]
         schoolCentreAt(school, t, this.centre)
         // The school's image nearest the camera, across the world's seam.
         const ox = Math.round((view.x - this.centre.x) / view.size) * view.size
         const oz = Math.round((view.z - this.centre.z) / view.size) * view.size
         const dx = this.centre.x + ox - view.x, dy = school.y - view.y, dz = this.centre.z + oz - view.z
         const d2 = dx * dx + dy * dy + dz * dz
-        if (d2 > (far * view.reach) ** 2) continue
+        // Placed even when out of range or not drawn, so anything that follows it can find it.
+        this.marks[s][i].position.set(this.centre.x + ox, school.y, this.centre.z + oz)
+        if (!(view.reach > 0) || d2 > (far * view.reach) ** 2) continue
         const level = levels[d2 > (mid * view.reach) ** 2 ? 2 : d2 > (near * view.reach) ** 2 ? 1 : 0]
         const parting = d2 < (mid * view.reach) ** 2 && bodies.length > 0
         for (let f = 0; f < school.fish.length; f++) {
@@ -199,6 +217,8 @@ export class ReefSchools {
       // The vertex data belongs to the model; only this draw's own buffers are freed with it.
       level.mesh.geometry.dispose()
     }
+    for (const marks of this.marks) for (const mark of marks) this.parent.remove(mark)
+    this.marks.length = 0
     this.meshes.length = 0
   }
 }
