@@ -2039,7 +2039,8 @@ export class Shell implements System {
     const joinBy = performance.now() + 8000
     const net = this.sessionNet()
     if (this.leftWorld && !rejoined) net?.returnToWorld(true)
-    while (net && (!net.connected || net.arrivalPlacementPending) && !net.joinStatus && performance.now() < joinBy) await frame()
+    // A world opened alone has no room to wait for (#1008): the player drives as soon as it is built.
+    while (net && !this.enteringOwnWorld && (!net.connected || net.arrivalPlacementPending) && !net.joinStatus && performance.now() < joinBy) await frame()
     // Match the loop's exit order even if the last frame crossed the deadline.
     recordEntryStep(!net ? 'join skipped' : (net.connected && !net.arrivalPlacementPending) ? 'join connected' : net.joinStatus ? 'join failed' : 'join timed out')
     await frame()
@@ -3763,9 +3764,13 @@ export class Shell implements System {
    * world opens at once in a private room of its own, which needs nobody's answer. The claim is
    * retried behind the player (newWorldForMe.ts) and the world turns public when it lands.
    */
-  private enterOwnNewWorld(recipe: RecipeId, world: { seed: number; nameSeed: number }): Promise<boolean> {
-    return this.enterNewWorld(recipe, world, parallelRoomName(), true)
+  private async enterOwnNewWorld(recipe: RecipeId, world: { seed: number; nameSeed: number }): Promise<boolean> {
+    this.enteringOwnWorld = true
+    try { return await this.enterNewWorld(recipe, world, parallelRoomName(), true) } finally { this.enteringOwnWorld = false }
   }
+
+  /** The covered entry under way is into a world opened alone, which needs no room's answer. */
+  private enteringOwnWorld = false
 
   private async enterNewWorld(recipe: RecipeId, world: { seed: number; nameSeed: number }, address: string, own: boolean): Promise<boolean> {
     if (this.dropping || this.savedEntering) return false

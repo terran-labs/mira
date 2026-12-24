@@ -130,7 +130,7 @@ try {
     record(`${view.name}: card settles to no line about the list`, !/could not|try again|unavailable|failed|finding public/i.test(card.text), JSON.stringify(card.text.replace(/\s+/g, ' ').slice(0, 160)))
     record(`${view.name}: New World for Me is enabled`, !card.disabled && card.ariaDisabled !== 'true')
 
-    const pressed = Date.now()
+    const pressed = Date.now(), pressedAt = await page.evaluate(() => performance.now())
     await press('.biome-banner:not([hidden]) .biome-banner-new')
     await page.waitForFunction(() => {
       const { shell, game } = window.mira ?? {}
@@ -139,6 +139,9 @@ try {
     const alone = await state()
     const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
     if (view.context.hasTouch && profile !== 'mobile') throw new Error(`the game runs its ${profile} profile on a phone page`)
+    const steps = await page.evaluate(async () => (await import('/src/core/diagnostics.ts')).startupTiming.entrySteps ?? [])
+    console.log(`${view.name} entry, ms from the press:`, JSON.stringify(steps.map(step => [step.name, Math.round(step.endMs - pressedAt)])))
+    record(`${view.name}: no wait for a room that is not there`, !steps.some(step => /^join/.test(step.name) && step.ms > 1000), steps.filter(step => /^join/.test(step.name)).map(step => `${step.name} ${Math.round(step.ms)} ms`).join())
     record(`${view.name}: graphics profile`, true, profile)
     record(`${view.name}: room service away, New World for Me ends in a playable world`, alone.playing === true, `${((Date.now() - pressed) / 1000).toFixed(1)} s after the press`)
     record(`${view.name}: the world is a private one of the player's own`, /^p-[a-z0-9]{22}$/.test(alone.room ?? '') && alone.connected === false, String(alone.room))
@@ -153,12 +156,24 @@ try {
     // The vehicle may still be rolling. A move by the game would be a jump: sample its place
     // ten times a second from here to the end and look at the longest single step.
     await page.evaluate(() => {
-      const track = window.__track1008 = { longest: 0, last: null, speed: 0 }
+      const track = window.__track1008 = { longest: 0, excess: 0, last: null, speed: 0, hours: [] }
+      let sky
+      let place
+      void import('/src/world/sky/dayCycle.ts').then(module => { sky = module })
+      void import('/src/world/sky/localHour.ts').then(module => { place = module.localSolarHour })
       setInterval(() => {
+        const now = performance.now()
         const p = window.mira.player.body.translation(), v = window.mira.player.body.linvel()
-        if (track.last) track.longest = Math.max(track.longest, Math.hypot(p.x - track.last.x, p.y - track.last.y, p.z - track.last.z))
-        track.last = { x: p.x, y: p.y, z: p.z }
-        track.speed = Math.max(track.speed, Math.hypot(v.x, v.y, v.z))
+        const speed = Math.hypot(v.x, v.y, v.z)
+        if (track.last) {
+          const step = Math.hypot(p.x - track.last.x, p.y - track.last.y, p.z - track.last.z)
+          track.longest = Math.max(track.longest, step)
+          // Beyond what the faster of the two speeds covers in the time that really passed.
+          track.excess = Math.max(track.excess, step - Math.max(speed, track.last.speed) * (now - track.last.now) / 1000)
+        }
+        track.last = { x: p.x, y: p.y, z: p.z, speed, now }
+        track.speed = Math.max(track.speed, speed)
+        if (sky && place) track.hours.push([now, sky.currentHour(), place.value])
       }, 100)
     })
     await sleep(2000)
@@ -174,11 +189,22 @@ try {
     const shared = await state()
     // At its fastest the vehicle covers speed x 0.1 s between samples; a slow frame can double that.
     const track = await page.evaluate(() => window.__track1008)
-    const allowed = Math.max(1.5, track.speed * 0.4)
+    // The planet's hour runs on the room clock. The hour overhead also moves as the vehicle drives
+    // round the small planet, so a sky that changes is only wrong if one of them leaps.
+    const fastest = column => track.hours.slice(1).reduce((most, sample, i) => {
+      const d = Math.abs(sample[column] - track.hours[i][column])
+      return Math.max(most, Math.min(d, 24 - d) / Math.max(0.05, (sample[0] - track.hours[i][0]) / 1000))
+    }, 0)
+    const [first, last] = [track.hours[0], track.hours.at(-1)]
     record(`${view.name}: the room returning makes the world public`, shared.connected === true && /^public-volcanic#\d+~/.test(shared.room ?? ''), `${shared.room} after ${((Date.now() - returned) / 1000).toFixed(1)} s`)
     record(`${view.name}: no reload`, shared.marker === 'same page' && shared.origin === alone.origin)
     record(`${view.name}: same world`, shared.seed === alone.seed && shared.nameSeed === alone.nameSeed, `seed ${alone.seed} then ${shared.seed}`)
-    record(`${view.name}: the vehicle was not moved`, track.longest < allowed, `longest step ${track.longest.toFixed(2)} m in 0.1 s at up to ${track.speed.toFixed(1)} m/s`)
+    record(`${view.name}: the vehicle was not moved`, track.excess < 1.5, `at most ${track.excess.toFixed(2)} m beyond its speed, up to ${track.speed.toFixed(1)} m/s`)
+    // A day runs 24 hours in minutes; a jump is hours between two samples.
+    for (const [column, label] of [[1, "the planet's hour"], [2, 'the hour overhead']]) {
+      const rate = fastest(column)
+      record(`${view.name}: ${label} did not jump`, track.hours.length > 10 && rate < 1, `${first?.[column].toFixed(2)} to ${last?.[column].toFixed(2)} in ${((last?.[0] - first?.[0]) / 1000).toFixed(1)} s, fastest ${rate.toFixed(3)} hours a second`)
+    }
     record(`${view.name}: the address names the public room`, /room=public-volcanic/.test(decodeURIComponent(shared.search)), shared.search)
     record(`${view.name}: the line shown when shared`, /public/i.test(shared.notice), JSON.stringify(shared.notice))
     const listed = await fetch(`http://127.0.0.1:${roomPort}/public-rooms?recipe=volcanic&order=recommended`).then(r => r.json()).catch(() => null)
