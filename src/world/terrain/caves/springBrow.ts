@@ -57,104 +57,102 @@ function surveyRim(data: TerrainData, c: CavernPlacement, rock: CavernRockMesh) 
   return lip
 }
 
-// Sweep a worn joint across the lip. The leading arris curls under the cut, the
-// trailing edge enters unbroken hill. Adjacent runs overlap across an oblique seam.
+// One continuous soffit follows the cut. The fractures change the relief of
+// the exposed face and skyline without making separate teeth below the roof.
 function bedrock(data: TerrainData, c: CavernPlacement, lip: Lip[], near: boolean) {
   const survey = c.springSurvey!
   const random = rng(c.seed ^ 0x105819)
-  // Measure arc length in metres. A wide but shallow slot gets more joints,
-  // never one long face stretched across the opening.
   const distance = [0]
   for (let i = 1; i < lip.length; i++) {
     const a = lip[i - 1], b = lip[i]
     distance.push(distance[i - 1] + Math.hypot(a.s - b.s, a.t - b.t, a.y - b.y))
   }
-  const length = distance[80]
-  const runs = Math.min(8, Math.max(4, Math.ceil(length / 4.2)))
-  const sides = near ? 10 : 8, segments = near ? 8 : 4
-  const positions: number[] = [], indices: number[] = []
-  // Reserve a drift between falls first. Allocate the remaining span to one
-  // off-centre buttress, a short fracture and the independently broken beds.
-  const drift = Math.floor(runs * (0.24 + random() * 0.21))
-  const heavy = random() < 0.5 ? drift : runs - 2
-  const short = heavy === drift ? runs - 2 : drift
-  const span = Array.from({ length: runs }, (_, i) =>
-    i === heavy ? 6 : i === short ? 1.96 : 3.8 + random() * 2.16)
-  const room = Math.max(0, length - 1.6 + (runs - 2) * 0.72 - 7.96)
-  const scale = Math.min(1, room / (span.reduce((a, b) => a + b) - 7.96))
-  for (let i = 0; i < runs; i++) if (i !== heavy && i !== short) span[i] *= scale
-  const spare = length - span.reduce((a, b) => a + b) + (runs - 2) * 0.72
-  const gap = Math.min(2.7, spare)
-  let cursor = (spare - gap) / 2
+  const length = distance[distance.length - 1]
+  // Lay joints out in metres of real arc, including the climb up each bank.
+  const runs = Math.max(4, Math.ceil(length / (4.7 - survey.jointing)))
+  const drift = Math.max(1, Math.floor(runs * (0.24 + random() * 0.21)))
+  const heavy = random() < 0.5 ? drift - 1 : runs - 2
+  const beds = Array.from({ length: runs }, (_, i) => ({
+    span: i === heavy ? 6 : i === drift ? 1.96 : 3 + random() * 2.9,
+    height: i === heavy ? 1.38 : i === drift ? -0.28 : 0.46 + random() * 0.84,
+    reach: i === heavy ? 1.39 : i === drift ? 0.08 : 0.26 + random() * 1.04,
+  }))
+  // Distribute any remaining length between beds without stretching a face past six metres.
+  const total = beds.reduce((sum, b) => sum + b.span, 0)
+  for (const b of beds) b.span += (length - total) * (length > total
+    ? (6 - b.span) / (6 * runs - total) : b.span / total)
+  const phase = random() * 10
   const world = { x: 0, z: 0 }
-  const rounded = (x: number) => Math.sign(x) * Math.pow(Math.abs(x), 0.57)
-  for (let k = 0; k < runs; k++) {
-    const first = positions.length / 3
-    const proud = k === heavy ? 1 : k === short ? 0 : random()
-    const thickness = 1.55 + proud * 0.92
-    const projection = 0.06 + proud * 1.3
-    const dip = survey.across + (random() - 0.5) * 0.66
-    const drop = 0.05 + 0.37 * random() + 0.19 * proud
-    const from = cursor
-    cursor += span[k] + (k === drift ? gap : -0.72)
-    const seed = random() * 10
-    for (let i = 0; i <= segments; i++) {
-      const u = i / segments
-      const d = Math.max(0, Math.min(length, from + u * span[k]))
-      let m = 0
-      while (m < 79 && distance[m + 1] < d) m++
-      const f = (d - distance[m]) / Math.max(1e-6, distance[m + 1] - distance[m])
-      const at = m + f
-      const a = lip[m], b = lip[m + 1]
-      const p = { s: a.s + (b.s - a.s) * f, t: a.t + (b.t - a.t) * f, y: a.y + (b.y - a.y) * f }
-      const roof = a.roof + (b.roof - a.roof) * f
-      const angle = (at - 40) * Math.PI / 80
-      const side = Math.sin(angle), crown = Math.cos(angle)
-      const buriedEnd = Math.max(k === 0 || k === drift + 1 ? 1 - u : 0,
-        k === drift || k === runs - 1 ? u : 0)
-      const bury = smoothstep(0.54, 1, buriedEnd)
-      const seam = (0.9 + 0.1 * smoothstep(0, 0.17, Math.min(u, 1 - u))) * (1 - 0.54 * bury)
-      const shoulder = smoothstep(0.27, 0.8, Math.abs(side))
-      const tongue = smoothstep(0.18, 1, Math.sin(d * 2.5 + seed) + 0.36 * Math.sin(d * 5.7))
-      for (let j = 0; j < sides; j++) {
-        const theta = 2 * Math.PI * j / sides
-        const ripple = Math.sin(3 * theta + seed + u * 6) * 0.06 + Math.sin(seed - u * 11) * 0.06
-        const back = rounded(Math.cos(theta)) * seam
-        const outer = rounded(Math.sin(theta)) * seam
-        const lap = smoothstep(-0.15, 0.72, outer) * tongue
-        const s = p.s + (1 + back) * 1.53 - projection * (1 - back) * 0.5 + ripple + lap * 0.84 + bury * 0.67
-        const radius = (outer * 0.5 + 0.145) * thickness + dip * (u - 0.5) + ripple
-        const inset = smoothstep(0.58, -0.45, outer) * shoulder
-        let t = p.t + side * (radius - inset * 0.78 + 0.67 * bury)
-        // Only the underside reaches down to the carved ceiling. Pin the
-        // crown to the terrain, even where the meshed ceiling rolls steeply away.
-        const tuck = smoothstep(0.18, -0.72, outer) * (Math.min(0.53, p.y - roof) + drop + shoulder * 0.37)
-        let y = p.y + crown * (radius - tuck) + survey.along * (s - p.s)
-        const { x, z } = toWorld(c, s, t, world)
-        const hill = terrainSurfaceAt(data, x, z)
-        y -= Math.max(smoothstep(0.19, 0.87, back), lap, bury) * Math.max(0, y - hill + 0.52)
-        // Root the terminal joints, even where the valley pitches abruptly down.
-        y -= smoothstep(29, 39, Math.abs(at - 40)) * (2.74 + (1 - back) * 0.46)
-        const offset = t - centreline(c, s)
-        const lane = Math.max(3.4, CLEAR_LANE_HALF + 0.6)
-        if (Math.abs(offset) < lane + 0.8) {
-          if (Math.abs(side) > 0.7 && y < floorAt(c, s) + CLEAR_LANE_TOP + 0.86) {
-            t = centreline(c, s) + Math.sign(side) * Math.max(lane + 0.36, Math.abs(offset))
-          } else y = Math.max(y, floorAt(c, s) + CLEAR_LANE_TOP + 0.68)
-        }
-        toWorld(c, s, t, world)
-        positions.push(world.x - c.centreX, y, world.z - c.centreZ)
+  const positions: number[] = [], indices: number[] = []
+  // Place most rings' vertices on the visible arris. Only the two points
+  // behind the lip are buried. The coarse hull uses the same outside profile.
+  const profile = [
+    [1, 0.12], [0.37, 0.95], [-0.34, 1], [-0.76, 0.88], [-0.96, 0.55],
+    [-1, 0.06], [-0.88, -0.68], [-0.42, -1], [0.72, -0.83],
+  ]
+  if (!near) { profile.splice(4, 1); profile.splice(2, 1) }
+  const sides = profile.length, segments = near ? 79 : 44
+  const station = (d: number) => {
+    let m = 0
+    while (m < distance.length - 2 && distance[m + 1] < d) m++
+    const f = Math.max(0, Math.min(1, (d - distance[m]) / Math.max(1e-6, distance[m + 1] - distance[m])))
+    const a = lip[m], b = lip[m + 1]
+    return { s: a.s + (b.s - a.s) * f, t: a.t + (b.t - a.t) * f, y: a.y + (b.y - a.y) * f,
+      roof: a.roof + (b.roof - a.roof) * f, angle: ((m + f) / (lip.length - 1) - 0.5) * Math.PI }
+  }
+  let start = 0, k = 0
+  for (let i = 0; i <= segments; i++) {
+    const d = length * i / segments
+    while (k < runs - 1 && d > start + beds[k].span) start += beds[k++].span
+    const bed = beds[k], local = d - start
+    const left = local < bed.span / 2
+    const other = beds[k + (left ? -1 : 1)] ?? bed
+    const edge = Math.min(local, bed.span - local)
+    const mix = 0.5 * smoothstep(0.68 - 0.21 * survey.jointing, 0, edge)
+    const p = station(d), a = station(d - 0.78), b = station(d + 0.78)
+    const side = Math.sin(p.angle), up = Math.cos(p.angle)
+    const shoulder = smoothstep(0.36, 0.88, Math.abs(side))
+    const root = smoothstep(0.74, 1, Math.abs(p.angle) * 2 / Math.PI)
+    const crown = bed.height + (other.height - bed.height) * mix
+    const projection = bed.reach + (other.reach - bed.reach) * mix
+    const wear = Math.sin(phase + d * 1.7) * 0.092 + Math.sin(d * 3.12) * 0.056
+    const tongue = smoothstep(0.45, 1, Math.sin(d * 1.8 + phase) + 0.19 * Math.sin(4.1 * d))
+    const height = crown + wear + survey.across * (local - bed.span / 2) * 0.38 - 0.23 * mix
+    const soffit = (a.roof + 2 * p.roof + b.roof) / 4 - 0.74
+    const lower = Math.min(soffit, p.y - 0.52)
+    for (const [back, outer] of profile) {
+      const face = smoothstep(-0.78, 0.62, outer)
+      const chip = Math.sin(d * 4.76 + outer * 3 + phase) * 0.048 + 0.04 * Math.sin(d * 2.22 - back * 4)
+      const reach = 0.61 + (projection - 0.61) * face + wear * 0.55
+      const s = p.s + 1.55 * (1 + back) - reach * (1 - back) / 2 + chip
+      // Spread the foot out into the bank before sinking the end. Shrinking
+      // this cross section at the turn left a thin blade outside the snow.
+      const radial = outer * (outer < 0 ? 1.43 : 1.12) + 0.16 + wear - 0.42 * (1 - face)
+      let t = p.t + side * (radial + 1.62 * root + 0.32 * back)
+      const rise = outer < 0 ? -outer * (lower - p.y) : outer * height
+      let y = p.y + up * rise + survey.along * (s - p.s) + chip - shoulder * (1 - face) * 0.56
+      const { x, z } = toWorld(c, s, t, world)
+      const hill = terrainSurfaceAt(data, x, z)
+      const lap = smoothstep(0.36, 1, outer) * tongue * 0.56
+      y -= Math.max(smoothstep(0.2, 0.92, back), lap) * Math.max(0, y - hill + 0.32)
+      y -= root * Math.max(3.6, y - floorAt(c, s) + 1.2)
+      const offset = t - centreline(c, s)
+      const lane = Math.max(3.4, CLEAR_LANE_HALF + 0.6)
+      if (Math.abs(offset) < lane + 0.8) {
+        if (Math.abs(side) > 0.7 && y < floorAt(c, s) + CLEAR_LANE_TOP + 0.86) {
+          t = centreline(c, s) + Math.sign(side) * Math.max(lane + 0.36, Math.abs(offset))
+        } else y = Math.max(y, floorAt(c, s) + CLEAR_LANE_TOP + 0.68)
       }
-    }
-    for (let i = 0; i < segments; i++) for (let j = 0; j < sides; j++) {
-      const a = first + i * sides + j, b = first + i * sides + (j + 1) % sides
-      indices.push(a, b, a + sides, b, b + sides, a + sides)
-    }
-    const last = first + segments * sides
-    for (let j = 1; j < sides - 1; j++) {
-      indices.push(first, first + j + 1, first + j, last, last + j, last + j + 1)
+      toWorld(c, s, t, world)
+      positions.push(world.x - c.centreX, y, world.z - c.centreZ)
     }
   }
+  for (let i = 0; i < segments; i++) for (let j = 0; j < sides; j++) {
+    const a = i * sides + j, b = i * sides + (j + 1) % sides
+    indices.push(a, b, a + sides, b, b + sides, a + sides)
+  }
+  const last = segments * sides
+  for (let j = 1; j < sides - 1; j++) indices.push(0, j + 1, j, last, last + j, last + j + 1)
   const surface = new BufferGeometry()
   surface.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3))
   surface.setIndex(indices)
