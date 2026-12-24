@@ -606,6 +606,29 @@ function rayWithin2D(px: number, pz: number, dx: number, dz: number, dist: numbe
   return d2 <= dist * dist * (1 + 1e-12) && Math.sqrt(d2) < dist
 }
 
+/** What became of one sector's highland road: for tools/road-collider-grades.ts --hills. */
+export interface HillRoadNote {
+  /** The sector, between route anchor `sector` and the next one round. */
+  sector: number
+  /** Waypoints that passed their checks, and how many were kept to try. */
+  waypoints: number
+  picked: number
+  /** Pairs of places to hang a road from: on the two trunks, and on the foot ring. */
+  pairs: number
+  /** Routes traced, and why each one that failed did: reason and count. */
+  traced: number
+  why: Record<string, number>
+  /** 'laid', or why the sector has no road. */
+  result: string
+}
+
+declare module './generate' {
+  interface TerrainData {
+    /** One entry a sector, where hill roads are on (roads.ts, hillRoads). */
+    hillRoadNotes?: HillRoadNote[]
+  }
+}
+
 /**
  * Deterministic procedural highland and canyon connector roads (`kind: 'hill'`).
  * Threads scenic outer mountain passes, mesa benches, canyon corridors, and Peak flanks
@@ -615,6 +638,10 @@ function rayWithin2D(px: number, pz: number, dx: number, dz: number, dist: numbe
 function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: readonly Road[], main: Road, laid: readonly (Road | null)[]): Road[] {
   const sset = data.settings
   if (sset.hillRoads <= 0) return []
+  const notes: HillRoadNote[] = data.hillRoadNotes = []
+  /** Why the trace last tried gave up. */
+  let traceWhy = ''
+  const quit = (why: string): null => { traceWhy = why; return null }
   const L = data.layout
   const v = L.volcano
   const half = data.size / 2
@@ -999,7 +1026,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
         }
       }
 
-      if (bestScore === -Infinity) return null
+      if (bestScore === -Infinity) return quit('wedged: no step a road may take')
       hx = bestHx
       hz = bestHz
       px = bestNx
@@ -1011,17 +1038,17 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
       curY += diff > stepLim ? stepLim : diff < -stepLim ? -stepLim : diff
       if (Math.abs(curY - gHere) > 32) {
         divSteps++
-        if (divSteps > 6) return null
+        if (divSteps > 6) return quit('ran on more than 32 m off the ground')
       } else {
         divSteps = 0
       }
       points.push({ x: px, y: gHere, z: pz })
     }
 
-    if (phase === 0) return null
+    if (phase === 0) return quit('never reached the waypoint')
     const end = points[points.length - 1]
-    if (sq(end.x - goal.x) + sq(end.z - goal.z) > sq(8)) return null
-    if (points.length < 28 || points.length > 320) return null
+    if (sq(end.x - goal.x) + sq(end.z - goal.z) > sq(8)) return quit('ran out of steps short of the far end')
+    if (points.length < 28 || points.length > 320) return quit(points.length < 28 ? 'too short' : 'too long')
 
     smoothPlan(points, s, false, 2)
     profile(points, false, start.y, goal.y)
@@ -1029,24 +1056,24 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
     // Strict geometric & collider-safety validation before accepting.
     for (let i = 0; i < points.length; i++) {
       const p = points[i]
-      if (Math.abs(p.x) > half - 44 || Math.abs(p.z) > half - 44) return null
-      if (!clearOfSpawns(p.x, p.z, 10)) return null
-      if (!dry && p.y < 2.2) return null
-      if (!dry && L.spillway && rayDist2D(p.x - v.x, p.z - v.z, L.spillway.dirX, L.spillway.dirZ) < 44) return null
+      if (Math.abs(p.x) > half - 44 || Math.abs(p.z) > half - 44) return quit('too near the world\'s seam')
+      if (!clearOfSpawns(p.x, p.z, 10)) return quit('too near a pad')
+      if (!dry && p.y < 2.2) return quit('below the waterline')
+      if (!dry && L.spillway && rayDist2D(p.x - v.x, p.z - v.z, L.spillway.dirX, L.spillway.dirZ) < 44) return quit('in the outflow')
       if (i > 0) {
         const q = points[i - 1]
         const ds = Math.sqrt(sq(p.x - q.x) + sq(p.z - q.z))
-        if (ds < 1e-4) return null
-        if (Math.abs(p.y - q.y) > (MAX_GRADE + 1e-4) * ds) return null
+        if (ds < 1e-4) return quit('two points on one spot')
+        if (Math.abs(p.y - q.y) > (MAX_GRADE + 1e-4) * ds) return quit('over the grade cap once smoothed')
       }
       if (i >= 8 && i <= points.length - 9) {
-        if (Math.abs(p.y - s.heightAt(p.x, p.z)) > 30) return null
-        if (!clearOfSpawns(p.x, p.z, 20)) return null
+        if (Math.abs(p.y - s.heightAt(p.x, p.z)) > 30) return quit('needs a cut or fill over 30 m')
+        if (!clearOfSpawns(p.x, p.z, 20)) return quit('too near a pad')
         const dA = Math.sqrt(sq(p.x - start.x) + sq(p.z - start.z))
         const dB = Math.sqrt(sq(p.x - goal.x) + sq(p.z - goal.z))
-        if (dA > 48 && dB > 56 && pointNearBoxes(allBoxes, p.x, p.z, 36)) return null
+        if (dA > 48 && dB > 56 && pointNearBoxes(allBoxes, p.x, p.z, 36)) return quit('within 36 m of another road')
         for (let j = 0; j < i - 16; j++) {
-          if (sq(p.x - points[j].x) + sq(p.z - points[j].z) < sq(42)) return null
+          if (sq(p.x - points[j].x) + sq(p.z - points[j].z) < sq(42)) return quit('doubles back within 42 m of itself')
         }
       }
     }
@@ -1073,12 +1100,14 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
     const padA = L.routeAnchors[sector]
     const padB = L.routeAnchors[nextSector]
     const [bx, bz] = normalize2(padA.dirX + padB.dirX, padA.dirZ + padB.dirZ)
-    if (!dry && L.spillway && bx * L.spillway.dirX + bz * L.spillway.dirZ > 0.88) continue
+    const note: HillRoadNote = { sector, waypoints: 0, picked: 0, pairs: 0, traced: 0, why: {}, result: '' }
+    notes.push(note)
+    if (!dry && L.spillway && bx * L.spillway.dirX + bz * L.spillway.dirZ > 0.88) { note.result = 'the outflow\'s sector'; continue }
 
     const localFootR = footRadius(data, bx, bz)
     const rMin = localFootR + 36
     const rMax = Math.min(half - 64, Math.max(L.spawnRadius * 1.08, L.islandRadius * 0.94))
-    if (rMax <= rMin + 40) continue
+    if (rMax <= rMin + 40) { note.result = 'no room beyond the foot ring'; continue }
 
     const waypoints: { x: number; z: number; score: number }[] = []
     const scoreWaypoint = (wx: number, wz: number, bias: number) => {
@@ -1147,7 +1176,9 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
         }
       }
     }
-    if (pickedWps.length === 0) continue
+    note.waypoints = waypoints.length
+    note.picked = pickedWps.length
+    if (pickedWps.length === 0) { note.result = 'no waypoint passed'; continue }
 
     const [aUx, aUz] = normalize2(padA.dirX * 0.72 + bx * 0.28, padA.dirZ * 0.72 + bz * 0.28)
     const [bUx, bUz] = normalize2(padB.dirX * 0.72 + bx * 0.28, padB.dirZ * 0.72 + bz * 0.28)
@@ -1163,13 +1194,15 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
       for (let bi = 0; bi < anchorsB.length && bi < 2; bi++) pairs.push([anchorsA[ai], anchorsB[bi]])
     }
     if (footA[0] && footB[0]) pairs.push([footA[0], footB[0]])
+    note.pairs = pairs.length
 
     let bestSector: SectorCandidate | null = null
     for (const wp of pickedWps) {
       for (const [a0, b0] of pairs) {
-        if (sq(a0.pt.x - b0.pt.x) + sq(a0.pt.z - b0.pt.z) < sq(90)) continue
+        if (sq(a0.pt.x - b0.pt.x) + sq(a0.pt.z - b0.pt.z) < sq(90)) { note.why['its two ends under 90 m apart'] = (note.why['its two ends under 90 m apart'] ?? 0) + 1; continue }
+        note.traced++
         const road = traceRoute(a0, b0, wp)
-        if (!road) continue
+        if (!road) { note.why[traceWhy] = (note.why[traceWhy] ?? 0) + 1; continue }
         let minY = Infinity
         let maxY = -Infinity
         let sumLift = 0
@@ -1186,6 +1219,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
       }
       if (bestSector) break
     }
+    note.result = bestSector ? 'traced' : pairs.length ? 'no route traced' : 'nowhere to hang a road from'
     if (bestSector) candidates.push(bestSector)
   }
 
@@ -1207,7 +1241,9 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
     for (let i = 8; i < pts.length - 8; i++) {
       if (pointNearBoxes(acceptedBoxes, pts[i].x, pts[i].z, 40)) { overlaps = true; break }
     }
-    if (overlaps) continue
+    const note = notes.find(entry => entry.sector === cand.sector)!
+    if (overlaps) { note.result = 'within 40 m of a better highland road'; continue }
+    note.result = 'laid'
     accepted.push(cand.road)
     acceptedBoxes.push(makeRoadBox(cand.road))
   }

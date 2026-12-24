@@ -20,7 +20,16 @@
  * steepest pair after each pass that moved either. The world is built a second time for that,
  * so the pass that broke the grade is named and not guessed at.
  *
- * One line a world, two under it for each road over the rule, then a table.
+ * A second line a world is its water: rivers, how many are spring fed, the fords on its roads,
+ * and each river that ends within 50 m of a road without reaching the sea or another river,
+ * which is a river that stopped at a road it may not ford. Run at two commits it shows what a
+ * change to where rivers may ford did to them. The file uses nothing newer than 18fffc15d, so
+ * it can be copied into an older checkout.
+ *
+ * --hills adds a line a sector for the highland roads: waypoints, places to hang a road from,
+ * routes traced, why the ones that failed did, and what became of the sector.
+ *
+ * Two lines a world, two more for each road over the rule, then a table.
  *
  *   npx tsx tools/road-collider-grades.ts                      the massif routes test's 13 worlds, its settings
  *   npx tsx tools/road-collider-grades.ts --world desert,ares     those of the 13 only
@@ -30,6 +39,7 @@
  *   npx tsx tools/road-collider-grades.ts --as planet --fresh  a newly made world's settings
  *   npx tsx tools/road-collider-grades.ts --set=terrain.hillRoads:0
  *   npx tsx tools/road-collider-grades.ts --every              list every road, not only those over the rule
+ *   npx tsx tools/road-collider-grades.ts --as planet --only badlands --seeds 1,7,17 --hills
  */
 import { params } from '../shared/params'
 import { PLANETS } from '../src/world/planetRecipes'
@@ -214,6 +224,36 @@ for (const c of mode === 'planet' ? planetCases() : routesCases()) {
   }
   const kindsLine = [...byKind.entries()].map(([k, n]) => `${k} ${n}`).join(', ')
   console.log(`${c.name} | ${data.roads.length} roads: ${kindsLine || 'none'} | over 15 degrees: ${over}${skipped ? ` | ${skipped} pairs over a cavern left out` : ''}`)
+  // The water: rivers, fords, and rivers that stop at a road.
+  const rivers = data.lava.rivers
+  const fordsBy = new Map<string, number>()
+  for (const road of data.roads) if (road.fords.length) fordsBy.set(label(road), (fordsBy.get(label(road)) ?? 0) + road.fords.length)
+  const fords = [...fordsBy.values()].reduce((a, b) => a + b, 0)
+  const stopped: string[] = []
+  rivers.forEach((river, index) => {
+    if (river.seaMouth || river.tributary) return
+    const end = river.points[river.points.length - 1]
+    let near = Infinity, which = -1
+    data.roads.forEach((road, ri) => {
+      const d = distanceToPolyline(road.points, road.closed, end.x, end.z)
+      if (d < near) { near = d; which = ri }
+    })
+    if (near > 50) return
+    let length = 0
+    for (let i = 1; i < river.points.length; i++) length += Math.hypot(river.points[i].x - river.points[i - 1].x, river.points[i].z - river.points[i - 1].z)
+    stopped.push(`river ${index}${river.source ? ' (spring fed)' : river.overflow ? ' (the lake\'s overflow)' : ''}, ${Math.round(length)} m, ends at x ${Math.round(end.x)} z ${Math.round(end.z)} in a pool of ${river.pool.radius.toFixed(0)} m,`
+      + ` ${near.toFixed(0)} m from road ${which} ${label(data.roads[which])}`)
+  })
+  console.log(`    water: ${rivers.length} rivers, ${rivers.filter(r => r.source).length} spring fed, ${(data.caves ?? []).length} spring caves; ${fords} fords`
+    + (fords ? ` (${[...fordsBy.entries()].map(([k, n]) => `${k} ${n}`).join(', ')})` : '')
+    + `; ${stopped.length} end at a road${stopped.length ? ': ' + stopped.join('; ') : ''}`)
+  if (flag('--hills')) {
+    for (const note of data.hillRoadNotes ?? []) {
+      const why = Object.entries(note.why).map(([reason, count]) => `${reason} ${count}`).join(', ')
+      console.log(`    hills, sector ${note.sector}: ${note.result}; waypoints ${note.waypoints}, kept ${note.picked}, places to hang from ${note.pairs}, traced ${note.traced}${why ? ' (' + why + ')' : ''}`)
+    }
+    if (!data.hillRoadNotes) console.log('    hills: no notes at this commit, or hill roads are off')
+  }
   for (const line of lines) console.log(line)
   table.push({
     world: c.name, roads: data.roads.length,
@@ -221,6 +261,7 @@ for (const c of mode === 'planet' ? planetCases() : routesCases()) {
     outer: data.roads.filter(r => r.kind === 'plain' && !!r.arrives).length,
     rim: data.roads.filter(r => r.kind === 'rim').length,
     over15: over, worstDeg: deg(worstGrade),
+    rivers: rivers.length, fords, endAtRoad: stopped.length, springCaves: (data.caves ?? []).length,
   })
 }
 console.log(`\n${mode === 'planet' ? 'As the game sets a planet up' : 'The massif routes test\'s worlds and settings'}${sets.length ? '. Settings: ' + sets.map(([id, v]) => `${id} ${v}`).join(', ') : ''}.`
