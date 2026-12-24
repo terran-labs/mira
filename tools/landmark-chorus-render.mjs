@@ -6,7 +6,7 @@
 //
 //   (a dev server of this worktree)  node tools/landmark-chorus-render.mjs http://127.0.0.1:<port>/ <out dir>
 //
-// The listener stands parked in the courtyard, 12 m from the core. Each run writes two files: the
+// The listener stands parked, in the courtyard about 12 m from the core, or 200 m out. Each run writes two files: the
 // chord as the game mixes it (World ambience bus 0.45, master 0.8, no limiter, no other voices),
 // and the same through a 300 Hz high pass (24 dB an octave) to stand in for a phone speaker. The
 // table gives each section's level in both, from its last four seconds, once the fade has settled.
@@ -22,8 +22,10 @@ setTimeout(() => { console.log('landmark-chorus-render: deadline reached, giving
 const PEOPLE = [1, 2, 3, 4, 1]
 const SECTION = 8
 const RUNS = [
-  { label: 'alpine', kind: 2, seed: 2203 },
-  { label: 'ares-low-root', kind: 9, seed: 9104 },
+  { label: 'alpine', kind: 2, seed: 2203, distance: 10 },
+  { label: 'ares-low-root', kind: 9, seed: 9104, distance: 10 },
+  // Somebody else's gathering, heard from 200 m out, where the chord's lowpass is nearly shut.
+  { label: 'alpine-from-200m', kind: 2, seed: 2203, distance: 200 },
 ]
 
 function wav(base64, channels, rate) {
@@ -65,7 +67,7 @@ try {
       const s = Object.assign(landmarkResonance, { active: true, kind: run.kind, seed: run.seed, radius: 15, x: 0, y: 4, z: 0, swell: 0, speed: 0, clock: 0, effect: 1, gathered: 0, chorus: 1 })
       const last = { x: 0, y: 0, z: 0, set: false }
       const rotation = { x: 0, y: 1, z: 0, w: 0 }
-      const pos = { x: 6, y: 5, z: -10 }
+      const pos = { x: 6, y: 5, z: -run.distance }
       const trace = []
       const tick = t => {
         stepResonance(s, dt, pos.x, pos.y, pos.z, last)
@@ -106,7 +108,7 @@ try {
       }
       const chord = landmarkChord(run.kind, run.seed)
       return {
-        seconds, invalid, rows, biggestStep,
+        seconds, invalid, rows, biggestStep, cutoff: Math.round(voice.last.cutoff),
         peakDb: +(20 * Math.log10(peak[0] + 1e-20)).toFixed(1), phonePeakDb: +(20 * Math.log10(peak[1] + 1e-20)).toFixed(1),
         tones: chord.tones.map(Math.round), chorusHz: chord.chorus.map(Math.round),
         mix: pack(ch[0], ch[1]), phone: pack(ch[2], ch[3]),
@@ -115,10 +117,10 @@ try {
     const mixPath = `${out}/chorus-${run.label}.wav`, phonePath = `${out}/chorus-${run.label}-phone-300hz.wav`
     await writeFile(mixPath, wav(r.mix, 2, 44100))
     await writeFile(phonePath, wav(r.phone, 2, 44100))
-    summary[run.label] = { wav: mixPath, phoneWav: phonePath, seconds: r.seconds, peakDb: r.peakDb, phonePeakDb: r.phonePeakDb, invalidSamples: r.invalid, biggestSampleStep: r.biggestStep, tonesHz: r.tones, chorusHz: r.chorusHz, rows: r.rows }
+    summary[run.label] = { wav: mixPath, phoneWav: phonePath, seconds: r.seconds, peakDb: r.peakDb, phonePeakDb: r.phonePeakDb, invalidSamples: r.invalid, biggestSampleStep: r.biggestStep, tonesHz: r.tones, chorusHz: r.chorusHz, cutoffHz: r.cutoff, rows: r.rows }
     console.log(`\n${run.label}: ${mixPath}\n  phone stand-in: ${phonePath}`)
     console.log(`  ${r.seconds} s  peak ${r.peakDb} dBFS (phone ${r.phonePeakDb})  invalid samples ${r.invalid}  biggest sample step ${r.biggestStep.toExponential(2)}`)
-    console.log(`  chord ${r.tones.join(', ')} Hz; chorus voices ${r.chorusHz.join(', ')} Hz`)
+    console.log(`  chord ${r.tones.join(', ')} Hz; chorus voices ${r.chorusHz.join(', ')} Hz; lowpass at ${r.cutoff} Hz`)
     console.log('  section  people  chorus  rms dBFS  phone rms dBFS')
     for (const row of r.rows) console.log(`  ${String(row.section).padStart(7)} ${String(row.people).padStart(7)} ${String(row.chorus).padStart(7)} ${String(row.rmsDb).padStart(9)} ${String(row.phoneRmsDb).padStart(15)}`)
   }
