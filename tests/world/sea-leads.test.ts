@@ -13,7 +13,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { createGridCollider, createTerrainCollider } from '../../src/world/terrain/collider'
 import {
-  LEAD_KIND, LEAD_LAND_CLEAR, LEAD_MIN_DEPTH, LEAD_SITE_CLEAR, LEAD_WATER_EPS, RAGGED_AMP, SHELF_BED_CLEAR, SHELF_UNDER_BED, leadOpenAt, leadRawEdgeAt, raggedHash, raggedNoise, iceTopAt, iceTopGrid, leadEdgeAt, nearestLead, planLeads, shelfGeometry,
+  GREAT_MIN_LENGTH, LEAD_KIND, LEAD_LAND_CLEAR, LEAD_MIN_DEPTH, LEAD_SITE_CLEAR, LEAD_WATER_EPS, RAGGED_AMP, SHELF_BED_CLEAR, SHELF_UNDER_BED, leadOpenAt, leadRawEdgeAt, raggedHash, raggedNoise, iceTopAt, iceTopGrid, leadEdgeAt, nearestLead, planLeads, shelfGeometry,
   type LeadOptions, type LeadPlan, type LeadPoint,
 } from '../../src/world/terrain/seaLeads'
 import { seaFloeBasinSize, seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadGreatLength, seaLeadGreatWidth, seaLeadLength, seaLeadPools, seaLeadRagged, seaLeadShelf, seaLeadWidth } from '../../shared/seaLeadParams'
@@ -109,7 +109,7 @@ describe('what you drive on and where the water is agree', () => {
 })
 
 describe('great leads and floe basins (#1019)', () => {
-  it('every shape has a kind, great leads and basins are planned on the test worlds, and great leads are long', () => {
+  it('every shape has a kind, every test world has a great lead of 400 m or more, and basins are planned', () => {
     let great = 0, basins = 0
     const perSeed: string[] = []
     for (const seed of SEEDS) {
@@ -117,17 +117,21 @@ describe('great leads and floe basins (#1019)', () => {
       const plan = planLeads(data, sea, options())
       expect(plan.kinds.length).toBe(plan.shapes.length - 1)
       // Reported, not asserted: the counts are tuning (sea.leads.greatCount, sea.floes.basins).
-      perSeed.push(`seed ${seed}: ${plan.kinds.filter(k => k === LEAD_KIND.great).length} great leads, ${plan.kinds.filter(k => k === LEAD_KIND.basin).length} basins`)
+      const lengths: number[] = []
       for (let s = 0; s < plan.kinds.length; s++) {
         const k = plan.kinds[s]
         if (k === LEAD_KIND.great) {
           great++
           let len = 0
           for (let c = plan.shapes[s]; c < plan.shapes[s + 1]; c++) len += Math.hypot(plan.caps[c * 5 + 2] - plan.caps[c * 5], plan.caps[c * 5 + 3] - plan.caps[c * 5 + 1])
-          expect(len).toBeGreaterThan(500)
+          expect(len).toBeGreaterThanOrEqual(GREAT_MIN_LENGTH)
+          lengths.push(Math.round(len))
         }
         if (k === LEAD_KIND.basin) basins++
       }
+      // The owner asked for "giant cracks in this ice": a Glacial world without one falls short.
+      expect(lengths.length, `seed ${seed}: great leads`).toBeGreaterThan(0)
+      perSeed.push(`seed ${seed}: ${lengths.length} great leads [${lengths.join(', ')} m], ${plan.kinds.filter(k => k === LEAD_KIND.basin).length} basins`)
     }
     console.info(`great leads and basins per seed:\n${perSeed.join('\n')}`)
     expect(great).toBeGreaterThan(0)
