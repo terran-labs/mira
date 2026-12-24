@@ -1646,13 +1646,15 @@ export class Volcanics implements System {
     // opaque lava seas write real depth and must never activate the water sea shield (#496).
     setSeaShield(this.clip && !this.seaIsLava ? level : null)
     if (cam && this.clip) {
-      const body = this.seaIsLava ? LAVA_BODY : SEA_BODY
-      const field = liquidWaves(body)
+      // Asked here, not of SEA_BODY: only the open sea's own update tells that one it is frozen, and it never runs
+      // on a frozen sea. The lens took solid ice for open water, and a swell nobody draws turned the sky green (#1019).
+      const frozen = !this.seaIsLava && seaFrozen()
+      const field = liquidWaves(this.seaIsLava ? LAVA_BODY : frozen ? LEAD_BODY : SEA_BODY)
       let nearBand = false
-      // In an open lead of a frozen sea the camera is in real water: the underwater band applies there (#892).
-      const inLead = this.leadClip !== null && seaLeadEdgeAt(cam.x, cam.z) < 0
-      if (waterUnderwater.value && (this.seaIsLava || !SEA_BODY.frozen || inLead)) {
-        let reach = this.seaIsLava ? 0 : VISUAL_DETAIL_MAX + surfMaxAmplitude(SEA_BODY.frozen, false)
+      // A frozen sea has water at the lens only in an open lead (#892), and it is calm there.
+      const water = !frozen || (this.leadClip !== null && seaLeadEdgeAt(cam.x, cam.z) < 0)
+      if (waterUnderwater.value && water) {
+        let reach = this.seaIsLava ? 0 : VISUAL_DETAIL_MAX + surfMaxAmplitude(frozen, false)
         for (let i = 0; i < field.components.length; i++) reach += Math.abs(field.components[i].amplitude)
         nearBand = Math.abs(cam.y - level) < LENS_BAND + reach
       }
