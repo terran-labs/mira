@@ -31,7 +31,7 @@
  * Integer and IEEE arithmetic only (no trigonometry), like the rest of the planner: the room
  * server and every client must lay the same roads.
  */
-import { FOOT_RING, SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
+import { FOOT_RING, SEA_LEVEL, SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
 import { smoothstep } from './noise'
 import { sq } from './raster'
 import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
@@ -395,12 +395,27 @@ export function arrivingApproaches(
       if (H[k] < 2.8 || H[k] > 7 || !outward(index, k) || !beyondFoot(k, 90)) return -Infinity
       const i = k % n, j = (k - i) / n
       if (i < 3 || j < 3 || i >= n - 3 || j >= n - 3) return -Infinity
-      // The sea within two lattice steps.
+      // The sea within two lattice steps: ground under the sea's surface, not a flat a little
+      // over it (an Ice world's shore shelf sits between 0 and half a metre and is no coast).
       let water = false
-      for (let d = 0; d < 8 && !water; d++) water = H[(j + 2 * DJ[d]) * n + i + 2 * DI[d]] < 0.5
+      for (let d = 0; d < 8 && !water; d++) water = H[(j + 2 * DJ[d]) * n + i + 2 * DI[d]] < SEA_LEVEL - 0.2
       return water ? -dist[k] : -Infinity
     })
-    for (const k of picks) { const road = lay(index, k, 'coast'); if (road) return road }
+    for (const k of picks) {
+      const road = lay(index, k, 'coast')
+      if (!road) continue
+      // Smoothing moves the end a little: the sea must still be within 24 m of where it finished.
+      const end = road.points[0]
+      let water = false
+      for (let d = 0; d < 8 && !water; d++) {
+        const len = DLEN[d] / LS
+        for (let reach = 12; reach <= 24 && !water; reach += 12) {
+          water = s.heightAt(end.x + DI[d] / len * reach, end.z + DJ[d] / len * reach) < SEA_LEVEL
+        }
+      }
+      if (water) return road
+      why = 'the road stopped short of the sea'
+    }
     return null
   }
 
