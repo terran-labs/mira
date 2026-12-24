@@ -142,6 +142,8 @@ export const PENGUIN_GAP = 0.95
 export const FOX_TROT = 1.5
 
 export const PENGUIN_FILES = 3
+/** The most birds a slope file holds: six, and up to three more by hash. */
+export const PENGUIN_FILE_MOST = 9
 export const SEALS = 4
 export const FOXES = 1
 
@@ -254,7 +256,7 @@ function planFile(world: IceWorld, index: number, taken: [number, number][]): Pe
     const back = straightRoute(world, [runout, bend, home])
     // Never across an open lead (#892): every sample on the ice or the land.
     if (![up, slide, back].every(r => dryRoute(world, r))) continue
-    const count = 6 + (hash2(attempt, 4, seed) % 4)
+    const count = PENGUIN_FILE_MOST - 3 + (hash2(attempt, 4, seed) % 4)
     const members: PenguinMember[] = []
     let follow = 0
     for (let m = 0; m < count; m++) {
