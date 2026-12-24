@@ -1,0 +1,161 @@
+/**
+ * Redwood grove captures (#1044): the same eyes on a grove before and after redwoods are drawn,
+ * with what each frame costs to draw. A capture for review, not a check.
+ *
+ *   node tools/redwood-grove-shots.mjs <outDir> --seed=894493 --grove=-440,-552 [--desktop|--phone]
+ *     [--gfx=3] [--tag=name] [--shots=pad,road,wide] [--hour=14]
+ *
+ * `--grove` is the grove's centre from the forest map (tools/forest-kinds-map.ts). Every pose is
+ * found from the pad, the roads and the heights, which a build without redwoods shares, so the
+ * same command on an older commit gives the matching frame:
+ *  - pad: on the pad nearest the grove, eye 2.6 m up, facing the grove.
+ *  - road: on the road where it comes nearest the pad on the grove's side, eye 2.2 m up, looking
+ *    along the road into the grove.
+ *  - wide: 60 m up and 190 m back toward the pad, the whole grove in frame.
+ * Serves this checkout itself and stops it when done. Writes report-<size>-<tag>.json: per frame
+ * the level, draw calls, triangles, each conifer mesh's drawn count, and the console's errors.
+ */
+import { mkdir, writeFile } from 'node:fs/promises'
+import { loadavg } from 'node:os'
+import { chromium } from 'playwright-core'
+
+const [out = '/tmp/mira-1044-grove', ...flags] = process.argv.slice(2)
+const flag = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
+const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
+const seed = flag('seed', '894493')
+const grove = flag('grove', '-440,-552').split(',').map(Number)
+const gfx = Number(flag('gfx', '3'))
+const tag = flag('tag', 'run')
+const hour = Number(flag('hour', '14'))
+const shots = flag('shots', 'pad,road,wide').split(',')
+const VIEW = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } }
+const PINNED_NOW = Date.UTC(2026, 11, 22, 20, 0, 0)
+// The whole job is bounded: a hung page must not hold a slot.
+setTimeout(() => { console.log('redwood-grove-shots: deadline reached, giving up'); process.exit(2) }, 25 * 60 * 1000).unref()
+await mkdir(out, { recursive: true })
+
+const { createServer } = await import('vite')
+const server = await createServer({ server: { port: 0, host: '127.0.0.1', strictPort: false }, logLevel: 'warn' })
+await server.listen()
+const base = `http://127.0.0.1:${server.httpServer.address().port}/`
+
+const ticks = async (page, n) => {
+  const from = await page.evaluate(() => window.mira.game.tick)
+  await page.waitForFunction(({ from, n }) => window.mira.game.tick >= from + n, { from, n }, { timeout: 240000 })
+}
+
+const helpers = ([gx, gz]) => {
+  const s = window.mira, V = s.game.camera.position.constructor, d = s.terrain.data
+  const h = (x, z) => s.terrain.heightAt(x, z)
+  window.hideUi = () => {
+    const canvas = document.querySelector('canvas')
+    for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
+  }
+  const pad = d.layout.spawns.reduce((best, p) => Math.hypot(p.x - gx, p.z - gz) < Math.hypot(best.x - gx, best.z - gz) ? p : best)
+  const toGrove = Math.hypot(gx - pad.x, gz - pad.z)
+  const ux = (gx - pad.x) / toGrove, uz = (gz - pad.z) / toGrove
+  // The road point nearest the pad among those on the grove's side of it, and the road's way there.
+  let spot = null
+  for (const road of d.roads) {
+    const pts = road.points
+    for (let i = 3; i < pts.length - 3; i++) {
+      const p = pts[i]
+      const along = (p.x - pad.x) * ux + (p.z - pad.z) * uz
+      if (along < 12 || Math.hypot(p.x - gx, p.z - gz) > toGrove) continue
+      const from = Math.hypot(p.x - pad.x, p.z - pad.z)
+      if (spot && from >= spot.from) continue
+      const a = pts[i - 3], b = pts[i + 3], len = Math.hypot(b.x - a.x, b.z - a.z) || 1
+      let dx = (b.x - a.x) / len, dz = (b.z - a.z) / len
+      if (dx * ux + dz * uz < 0) { dx = -dx; dz = -dz }
+      spot = { x: p.x, z: p.z, dx, dz, from }
+    }
+  }
+  window.groveInfo = { pad: [pad.x, pad.z].map(Math.round), padToGrove: Math.round(toGrove), roadSpot: spot && [spot.x, spot.z].map(Math.round), roadFromPad: spot && Math.round(spot.from) }
+  window.poses = {
+    pad: () => {
+      const ex = pad.x - ux * 6, ez = pad.z - uz * 6
+      return { eye: new V(ex, h(ex, ez) + 2.6, ez), look: new V(gx, h(gx, gz) + 16, gz), fov: 62 }
+    },
+    road: () => {
+      if (!spot) return window.poses.pad()
+      const ex = spot.x - spot.dx * 10, ez = spot.z - spot.dz * 10
+      const lx = spot.x + spot.dx * 40, lz = spot.z + spot.dz * 40
+      return { eye: new V(ex, h(ex, ez) + 2.2, ez), look: new V(lx, h(lx, lz) + 9, lz), fov: 62 }
+    },
+    wide: () => {
+      const ex = gx - ux * 190, ez = gz - uz * 190
+      return { eye: new V(ex, Math.max(h(ex, ez), h(gx, gz)) + 60, ez), look: new V(gx, h(gx, gz) + 22, gz), fov: 55 }
+    },
+  }
+  /** What the frame drew: the game's own counters and each conifer mesh's live count. */
+  window.drawn = () => {
+    const m = s.game.performance, conifers = {}
+    let impostors = 0
+    s.game.scene.traverse(o => {
+      if (o.name?.startsWith('Conifer ') && o.isInstancedMesh && o.visible && o.count) conifers[o.name.slice(8)] = o.count
+      if (o.name === 'Conifer impostors') impostors = o.geometry.instanceCount
+    })
+    const species = {}
+    for (let i = 4; i < d.trees.length; i += 5) species[d.trees[i]] = (species[d.trees[i]] ?? 0) + 1
+    return {
+      level: s.game.quality.governor?.level, backend: s.game.backend, drawCalls: m.drawCalls, triangles: m.triangles,
+      midReach: s.params.get('trees.coniferMidReach')?.value, buffer: [s.game.renderer.domElement.width, s.game.renderer.domElement.height],
+      conifers, impostors, trees: d.trees.length / 5, species,
+    }
+  }
+}
+
+const report = []
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
+try {
+  for (const size of sizes) {
+    const v = VIEW[size]
+    const context = await browser.newContext({ viewport: v, deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    await context.addInitScript(t => { Date.now = () => t }, PINNED_NOW)
+    const page = await context.newPage()
+    const errors = [], notes = []
+    page.on('pageerror', e => { errors.push(e.message); console.error(e.message) })
+    page.on('console', m => {
+      if (m.type() === 'error') { errors.push(m.text()); console.error(m.text()) }
+      else if (m.text().startsWith('[conifers]')) notes.push(m.text())
+    })
+    await page.goto(`${base}?world=alpine.${seed}~terrain.alpineRevision=2&autoplay=1&vehicle=buggy&daydream=0&gfx=${gfx}&room=grove1044-${size}-${Date.now().toString(36)}`)
+    await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 300000 })
+    await page.evaluate(helpers, grove)
+    await page.evaluate(hour => {
+      const { params, game } = window.mira
+      game.quality.setAuto?.(false)
+      params.set('sun.dayLength', 0)
+      params.set('sun.spatialScale', 0)
+      params.set('sun.timeOfDay', hour)
+      params.set('bots.keepCount', true); params.set('bots.count', 0)
+      game.input.external.brakes = true
+      window.hideUi()
+    }, hour)
+    const info = await page.evaluate(() => window.groveInfo)
+    console.log(JSON.stringify({ size, info, notes }))
+    for (const name of shots) {
+      const pose = await page.evaluate(name => {
+        const p = window.poses[name]()
+        window.mira.camera.setCinematicPose(p.eye, p.look, p.fov)
+        return { eye: [p.eye.x, p.eye.y, p.eye.z].map(n => +n.toFixed(1)), look: [p.look.x, p.look.y, p.look.z].map(n => +n.toFixed(1)) }
+      }, name)
+      // The camera eases to its pose, the ground refines round it and the exposure settles.
+      await ticks(page, 300)
+      const drawn = await page.evaluate(() => window.drawn())
+      const file = `${name}-${size}-gfx${gfx}-${tag}.png`
+      await page.screenshot({ path: `${out}/${file}` })
+      const row = { file, size, seed, ...pose, ...drawn, load: +loadavg()[0].toFixed(1), errors: errors.splice(0) }
+      report.push(row)
+      console.log(JSON.stringify(row))
+    }
+    report.push({ size, info, notes })
+    await context.close()
+  }
+} finally {
+  await browser.close()
+  await server.close()
+}
+await writeFile(`${out}/report-${sizes.join('+')}-${tag}.json`, JSON.stringify(report, null, 1))
+const bad = report.filter(r => r.errors?.length)
+console.log(`redwood-grove-shots: ${report.filter(r => r.file).length} frames, ${bad.length} with console errors`)

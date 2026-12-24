@@ -184,8 +184,9 @@ const feet: Record<number, { height: number; radius: number }> = {
 }
 
 /** What draws each species the forest plants by kind (#1044): the species decides, nothing is rolled. */
-const PLANTED_KIND: Record<number, ConiferKind | 'sierraPine'> = {
+const PLANTED_KIND: Record<number, ConiferKind | 'sierraPine' | 'redwood' | 'redwoodYoung'> = {
   [SPECIES.alpinePine]: 'sierraPine', [SPECIES.aspen]: 'aspen', [SPECIES.cottonwood]: 'cottonwood', [SPECIES.willow]: 'willow',
+  [SPECIES.redwood]: 'redwood', [SPECIES.redwoodYoung]: 'redwoodYoung',
 }
 
 /**
@@ -878,8 +879,6 @@ export class Trees implements System {
     for (const i of slots) {
       const base = i * TREE_STRIDE
       const species = trees[base + 4], s = trees[base + 3]
-      // Redwoods are drawn by their own builders, which arrive with the models branch.
-      if (species === SPECIES.redwood || species === SPECIES.redwoodYoung) continue
       const h = hash2(data.treeOriginalSlots?.[i] ?? i, 7, data.seed)
       const halfYaw = species === SPECIES.alpineKrum ? krumHalfYaw(h, true) : (h & 255) * Math.PI / 255
       const girth = s * (0.85 + 0.3 * (((h >>> 8) & 255) / 255))
@@ -994,7 +993,8 @@ export class Trees implements System {
   private bakeConifers(): void {
     const renderer = this.renderer?.()
     if (!this.conifers || this.conifers.baked || !renderer) return
-    // Ten variants pack 4 by 3 blocks: 80 px frames keep the desktop atlas near 2560 by 1920.
+    // Twelve variants pack 4 by 3 blocks: 80 px frames keep the desktop atlas near 2560 by 1920.
+    // A world with redwoods packs sixteen 4 by 4 (coniferVariants.ts has the cost).
     const frame = resolvedQualityProfile() === 'mobile' ? 64 : 80
     this.conifers.bake(renderer, frame, material => {
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'

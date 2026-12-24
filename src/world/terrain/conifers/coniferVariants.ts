@@ -8,8 +8,20 @@ import { coniferGeometry, coniferSpec, growConifer, type ConiferForm } from './c
 import { alderShrub, alderTree } from './broadleafTree'
 import { krummholzMat } from './krummholz'
 import { riparianTree, type RiparianKind } from './riparianTree'
+import { redwoodTree, type RedwoodForm } from '../redwoods/redwoodTree'
 
-export interface ConiferVariantDef { form: ConiferForm | 'alder' | 'alderShrub' | 'krumMat' | RiparianKind; stems?: number; seed: number; stem: { radius: number; tip: number; height: number; lean: number } }
+export interface ConiferVariantDef {
+  form: ConiferForm | 'alder' | 'alderShrub' | 'krumMat' | RiparianKind | 'redwood'
+  /** A redwood's age (redwoods/redwoodTree.ts grows it). */
+  age?: RedwoodForm
+  /**
+   * Far taller than wide: its impostor frame is fitted across and up separately (bakeImpostors).
+   * Upright variants come last in the table, so a world that plants none bakes and draws the
+   * same twelve as before them (ConiferForest).
+   */
+  upright?: true
+  stems?: number; seed: number; stem: { radius: number; tip: number; height: number; lean: number }
+}
 
 const FIR_STEM = { height: 4.2, radius: 0.52, tip: 0.37, lean: 0.08 }
 const PINE_STEM = { height: 3.5, radius: 0.58, tip: 0.4, lean: 0.18 }
@@ -17,11 +29,16 @@ const KRUM_STEM = { height: 2.4, radius: 0.35, tip: 0.2, lean: 0.65 }
 const YOUNG_STEM = { height: 4.2, radius: 0.36, tip: 0.24, lean: 0.05 }
 /** SPECIES.broadleaf's collider stem (sceneryCatalog.ts). */
 const ALDER_STEM = { height: 3.4, radius: 0.45, tip: 0.3, lean: 0 }
+/** SPECIES.redwood's and redwoodYoung's collider stems (sceneryCatalog.ts). */
+const REDWOOD_STEM = { height: 30, radius: 2.0, tip: 1.35, lean: 0 }
+const REDWOOD_YOUNG_STEM = { height: 24, radius: 1.05, tip: 0.7, lean: 0 }
 
 /**
  * Grown variants. Fixed seeds: every world shares them, so their impostors bake once a session.
- * At most 12, so the impostor atlas packs 4 by 3 blocks (bakeImpostors): a 13th variant widens it
- * to 5 columns, about 10 MB more on desktop and 6 MB on phones, and a third more bake time.
+ * The first twelve pack the impostor atlas 4 by 3 blocks (bakeImpostors). The four redwoods after
+ * them (#1044) make it 4 by 4 in a world that plants redwoods, and only there: 16.7 MiB more on
+ * desktop (2560 by 2560 at 80 px frames) and 10.7 MiB more on phones (2048 by 2048 at 64 px),
+ * colour and normals with their mips. A seventeenth variant would widen it to 5 columns.
  */
 export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
   { form: 'fir', seed: 1, stem: FIR_STEM },
@@ -41,9 +58,15 @@ export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
   { form: 'willow', seed: 16, stem: FIR_STEM },
   // A tall ragged Sierra pine among the firs and hemlocks (Track 1).
   { form: 'sierraPine', seed: 17, stem: FIR_STEM },
+  // Coast redwoods (#1044), 62 m at unit scale: a giant with a broken top and a second leader, a
+  // giant with a torn side, an old tree and a slim young one. Upright, and last (see `upright`).
+  { form: 'redwood', age: 'giant', upright: true, seed: 18, stem: REDWOOD_STEM },
+  { form: 'redwood', age: 'giant', upright: true, seed: 19, stem: REDWOOD_STEM },
+  { form: 'redwood', age: 'old', upright: true, seed: 20, stem: REDWOOD_STEM },
+  { form: 'redwood', age: 'young', upright: true, seed: 21, stem: REDWOOD_YOUNG_STEM },
 ]
 /** Index of each variant in CONIFER_VARIANTS. */
-const V = { fir: 0, fir2: 1, old: 2, young: 3, hemlock: 4, alder: 5, alderShrub: 6, krumMat: 7, aspen: 8, cottonwood: 9, willow: 10, sierraPine: 11 } as const
+const V = { fir: 0, fir2: 1, old: 2, young: 3, hemlock: 4, alder: 5, alderShrub: 6, krumMat: 7, aspen: 8, cottonwood: 9, willow: 10, sierraPine: 11, redwood: 12, redwoodYoung: 15 } as const
 // The pine (coniferTree.ts 'pine') is not grown for Alpine: its tufts still read as
 // paddles. Add it back here once they read as pine.
 
@@ -74,7 +97,10 @@ export function coniferVariant(kind: ConiferKind, scale: number, hash: number, a
  * forestKindsPlanted). The species already says pine, aspen, cottonwood or willow, so nothing is
  * rolled here but which of two firs: the drawn stem is the one the collider was planted for.
  */
-export function plantedConiferVariant(kind: ConiferKind | 'sierraPine', scale: number, hash: number, altitude = 0): number {
+export function plantedConiferVariant(kind: ConiferKind | 'sierraPine' | 'redwood' | 'redwoodYoung', scale: number, hash: number, altitude = 0): number {
+  // Which of three grown giants draws a redwood is the one roll: they share a stem and a foot.
+  if (kind === 'redwood') return V.redwood + (hash >>> 3) % 3
+  if (kind === 'redwoodYoung') return V.redwoodYoung
   if (kind === 'sierraPine') return V.sierraPine
   if (kind === 'krum' || kind === 'alder' || kind === 'aspen' || kind === 'cottonwood' || kind === 'willow') return coniferVariant(kind, scale, hash, altitude)
   if (scale < 0.5) return V.young
@@ -91,7 +117,11 @@ export function growVariant(def: ConiferVariantDef, deep: boolean): { base: Buff
   // an additive base and detail like the firs (a dense band of full mats cost 34k
   // triangles on phone Medium).
   let base: BufferGeometry, detail: BufferGeometry | null = null
-  if (def.form === 'alder') {
+  if (def.form === 'redwood') {
+    // The trunk and every bough are in the base; detail adds sprays to the same boughs.
+    base = redwoodTree(def.age ?? 'giant', def.seed, 'mid')
+    detail = redwoodTree(def.age ?? 'giant', def.seed, 'detail')
+  } else if (def.form === 'alder') {
     base = alderTree(def.seed, 'hero', def.stem, limit, def.stems)
   } else if (def.form === 'krumMat') {
     base = krummholzMat(def.seed, 'base', def.stem, limit)

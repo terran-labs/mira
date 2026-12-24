@@ -126,6 +126,8 @@ export class ConiferForest {
   private readonly data: Float32Array
   private readonly count: number
   private readonly variants: Built[]
+  /** Whether this world plants an upright tree, a redwood: its atlas holds every variant. */
+  private readonly grove: boolean
   private readonly hero: THREE.InstancedMesh[] = []
   private readonly mid: THREE.InstancedMesh[] = []
   private readonly midShadow: THREE.InstancedMesh[] = []
@@ -171,8 +173,13 @@ export class ConiferForest {
   stats = { hero: 0, mid: 0, midShadow: 0, impostors: 0, triangles: 0 }
 
   constructor(trees: readonly PlantedConifer[], private readonly worldSize: number,
-    readonly material: THREE.MeshStandardNodeMaterial, deep = true) {
-    this.variants = coniferVariants(deep)
+    readonly material: THREE.MeshStandardNodeMaterial, private readonly deep = true) {
+    // A world with no upright tree (no redwood) draws and bakes the twelve variants it always
+    // had: the same atlas, texel for texel, and none of the redwoods' atlas memory. Upright
+    // variants are last in the table, so every index a tree carries stays good.
+    const all = coniferVariants(deep)
+    this.grove = trees.some(t => CONIFER_VARIANTS[t.variant]?.upright)
+    this.variants = this.grove ? all : all.filter((_, v) => !CONIFER_VARIANTS[v].upright)
     this.group.name = 'Alpine conifers'
     this.count = trees.length
     this.data = new Float32Array(trees.length * STRIDE)
@@ -230,11 +237,12 @@ export class ConiferForest {
     if (this.impostor) return
     // The sprays texture's version is in the key: a finer atlas swapped in rebakes.
     const sprays = this.material.map!
-    const key = `${frame}:${sprays.uuid}:${sprays.version}:${this.variants === coniferVariants(true) ? 'deep' : 'plain'}:${views}`
+    const key = `${frame}:${sprays.uuid}:${sprays.version}:${this.deep ? 'deep' : 'plain'}:${views}:${this.variants.length}`
     if (!impostorCache || impostorCache.key !== key) {
       impostorCache?.atlas.dispose()
       impostorCache?.material?.dispose()
-      impostorCache = { key, atlas: bakeImpostors(renderer, this.variants.map(v => v.base), this.material.map!, frame) }
+      const upright = this.grove ? this.variants.map((_, v) => !!CONIFER_VARIANTS[v].upright) : undefined
+      impostorCache = { key, atlas: bakeImpostors(renderer, this.variants.map(v => v.base), this.material.map!, frame, upright) }
     }
     const geometry = impostorGeometry(this.count)
     const tree = geometry.getAttribute('tree') as THREE.InstancedBufferAttribute
