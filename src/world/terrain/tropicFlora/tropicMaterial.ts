@@ -28,6 +28,7 @@ import {
 } from 'three/tsl'
 import type { Node } from 'three/webgpu'
 import { applyCurve } from '../../curve'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { stationaryHistory } from '../chainSlots'
 import { ditherThreshold } from '../conifers/coniferImpostor'
 import { SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
@@ -183,7 +184,9 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   const coverage = texture(atlas, uv()).bias(float(0.1)).a
   const dist = length(positionWorld.sub(cameraPosition))
   const fade = dist.sub(TROPIC_UNIFORMS.near).div(TROPIC_UNIFORMS.band).clamp()
-  material.opacityNode = fade.greaterThan(ditherThreshold()).select(float(0), coverage)
+  // A tree changing level is drawn at both levels for the fade, each pixel kept by one (#1015).
+  const kept = lodDitherKeep(attribute('lodFade', 'float'))
+  material.opacityNode = fade.greaterThan(ditherThreshold()).select(float(0), coverage.mul(kept))
 
   const fromEye = length(positionWorld.sub(TROPIC_UNIFORMS.eye))
   const shadowOut = fromEye
@@ -244,7 +247,8 @@ export function createTropicLagoonMaterial(atlas: THREE.Texture, mobile: boolean
     .sub(TROPIC_UNIFORMS.lagoonFar.sub(TROPIC_UNIFORMS.lagoonBand))
     .div(TROPIC_UNIFORMS.lagoonBand)
     .clamp()
-  material.opacityNode = farFade.greaterThan(ditherThreshold()).select(float(0), coverage)
+  const kept = lodDitherKeep(attribute('lodFade', 'float'))
+  material.opacityNode = farFade.greaterThan(ditherThreshold()).select(float(0), coverage.mul(kept))
 
   // Warm golden heart radiance on lotus receptacles & stamens
   material.emissiveNode = Fn(() => {

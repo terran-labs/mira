@@ -155,10 +155,15 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
         )
       }
     const head = stem(1)
-    for (let i = 0; i < q(24, 19, 12); i++) {
-      const t = i / q(24, 19, 12),
+    // The mid and far crowns are the hero's own fronds with some left out, never a second
+    // arrangement: every level draws the random stream as the hero does, mid keeps three
+    // fronds in four and far every other one, and far's are among mid's. A tree changing
+    // level then loses or gains fronds where it stands; it does not become another tree (#1015).
+    for (let i = 0; i < 24; i++) {
+      const t = i / 24,
         a = i * 2.4,
         l = 5.4 + rng() * 1.5 - 3.4 * t ** 3
+      if (lod === 1 ? i % 4 === 3 : lod === 2 && i % 2 === 1) continue
       spray(
         head,
         a,
