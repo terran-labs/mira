@@ -225,11 +225,17 @@ function walkMouth(data: TerrainData, soup: Soup, m: Mouth): Fault[] {
   return faults
 }
 
-/** Open edges of a triangle list (edges with one triangle), keyed by their two end points to the bit. */
-function openEdges(positions: ArrayLike<number>, indices: ArrayLike<number>, ox: number, oz: number, drop?: (i: number) => boolean): Map<string, number> {
+/**
+ * Open edges of a triangle list (edges with one triangle), keyed by their two end points: to the bit
+ * with `grain` 0, or rounded to `grain` metres where the two lists are kept in different frames.
+ */
+function openEdges(positions: ArrayLike<number>, indices: ArrayLike<number>, ox: number, oz: number, grain: number, drop?: (i: number) => boolean): Map<string, number> {
   const f = new Float32Array(3)
   const keyOf = (i: number): string => {
-    f[0] = positions[i * 3] + ox; f[1] = positions[i * 3 + 1]; f[2] = positions[i * 3 + 2] + oz
+    if (grain > 0) {
+      return `${Math.round((positions[i * 3] + ox) / grain)},${Math.round(positions[i * 3 + 1] / grain)},${Math.round((positions[i * 3 + 2] + oz) / grain)}`
+    }
+    f[0] = positions[i * 3]; f[1] = positions[i * 3 + 1]; f[2] = positions[i * 3 + 2]
     return `${f[0]},${f[1]},${f[2]}`
   }
   const count = new Map<string, number>()
@@ -290,12 +296,15 @@ describe('a hole in the ground at a cave mouth (#817)', () => {
             for (const collider of [false, true]) {
               if (collider && voxel === 2) continue
               // The ground's outer loop is the join with the terrain's own grid, not with the cave.
+              // Drawn, both meshes are kept in the cave's own frame and must agree to the bit. The two
+              // colliders are kept in different frames (the terrain's chunks, the cave's centre), so
+              // they are compared to a tenth of a millimetre.
               const groundOpen = collider
-                ? openEdges(skin.positions, skin.indices, 0, 0, i => skin.boundaryVertices[i] === 1)
-                : openEdges(volume.ground.positions, volume.ground.indices, c.centreX, c.centreZ, i => skin.boundaryVertices[i] === 1)
+                ? openEdges(skin.positions, skin.indices, 0, 0, 1e-4, i => skin.boundaryVertices[i] === 1)
+                : openEdges(volume.ground.positions, volume.ground.indices, 0, 0, 0, i => skin.boundaryVertices[i] === 1)
               const caveOpen = collider
-                ? openEdges(volume.collider.vertices, volume.collider.indices, c.centreX, c.centreZ)
-                : openEdges(volume.rock.positions, volume.rock.indices, c.centreX, c.centreZ)
+                ? openEdges(volume.collider.vertices, volume.collider.indices, c.centreX, c.centreZ, 1e-4)
+                : openEdges(volume.rock.positions, volume.rock.indices, 0, 0, 0)
               let unmatched = 0
               for (const k of groundOpen.keys()) if (!caveOpen.has(k)) unmatched++
               for (const k of caveOpen.keys()) if (!groundOpen.has(k)) unmatched++
