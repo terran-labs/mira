@@ -94,7 +94,8 @@ export function comb(ctx: Coat, patch: Patch, length: number) {
     const triangles = new Uint16Array(index.count + count * 3)
     triangles.set(index.array)
     const along = new THREE.Vector3(), width = new THREE.Vector3(), shade = new THREE.Vector3()
-    const lie = new THREE.Vector3(), straw = new THREE.Color(0xe7cca5)
+    const lie = new THREE.Vector3()
+    const straw = new THREE.Vector3().fromArray(new THREE.Color(0xe7cca5).toArray())
     const blend = (dest: THREE.Vector3, attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
       ia: number, ib: number, ic: number, r: number, s: number) =>
       dest.fromBufferAttribute(attr, ia).multiplyScalar(1 - r)

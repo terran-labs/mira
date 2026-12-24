@@ -12,7 +12,9 @@ const family = ['nanny', 'kid', 'yearling', 'billy'] as const
 
 // A rigid edge across a bend creases even when both endpoints have legal weights.
 function checkSkin(mesh: THREE.SkinnedMesh) {
-  const { skinWeight: w, skinIndex: id, position } = mesh.geometry.attributes
+  const { skinWeight: w, skinIndex: id, position, color } = mesh.geometry.attributes
+  // A nonfinite tint turns a whole lock of hair white on the flank.
+  expect(color.array.every(Number.isFinite), mesh.name).toBe(true)
   const bones = mesh.skeleton.bones
   const shared = new Set<string>()
   for (let i = 0; i < position.count; i++) {
