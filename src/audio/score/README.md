@@ -108,8 +108,9 @@ Why it costs what it does:
 
 `audio.score.lite` builds a cheaper set of instruments: no sung choir (filtered saws stand
 in), no shimmer, halo or endless rise, fewer oscillators, and the algorithmic hall. The music
-is the same. No graphics level sets it (a phone gets the full score unless strained); it is a
-setting, and the score sets it itself for the rest of the session after two strained readings in a row from the browser's audio counters, where a
+is the same. No graphics level sets it. It is a setting, on by default on phones and tablets
+(`audio.score.lite` and `audio.score.networkHall` in `Score.ts`, both default to true off the
+desktop), and on a desktop the score sets it itself for the rest of the session after two strained readings in a row from the browser's audio counters, where a
 browser has them: `renderCapacity` (an underrun ratio over 0.01 or a load over 75%), or
 `playbackStats`, polled every 2 s (2 or more new underrun events). Chrome 157 has
 `playbackStats` and not `renderCapacity`. The step-down is a crossfade: the full set fades out
