@@ -913,10 +913,12 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
                 const height = wy - floorAt(c, s)
                 if (s > -6 && s < c.portal + 2 && height > -3 && height < 6.1) {
                   // Measure distance to the cut, excluding the original
-                  // hillside from the field. Weather the scar back to
-                  // intact surface away from the lip and above the bank.
+                  // hillside from the field. Only the lip itself is bare:
+                  // turf, snow and scree run up to within a stride of it.
+                  // A scar several metres wide read as a collar stamped
+                  // around every mouth, darkest on snow (#819).
                   const d = rockField(c, s, t, wy, wy + 8, sample).value
-                  const stripped = smoothstep(3.4, 1.35, d) * smoothstep(-3, -0.3, height)
+                  const stripped = smoothstep(0.9, 0.25, d) * smoothstep(-3, -0.3, height)
                     * smoothstep(6.1, 4.55, height) * smoothstep(-6, -2, s)
                   cover[i] = 1 - stripped
                 }

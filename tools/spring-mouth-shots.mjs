@@ -72,8 +72,10 @@ try {
         const at = (s, h, t = 0) => [c.x + c.dirX * s - c.dirZ * t, c.y + h, c.z + c.dirZ * s + c.dirX * t]
         const r = c.springSurvey
         const label = r ? `jointing ${r.jointing.toFixed(2)}, slot ${r.slotLeft.toFixed(1)}/${r.slotRight.toFixed(1)} m, cleft ${r.jointTop.toFixed(1)} m` : ''
-        // Stand off down the stream, a little to one side, looking into the mouth.
-        shots.push({ name: `mouth${i}`, label, eye: at(c.portal - 44, 9, 4), aim: at(c.portal + 2, 4), player: at(-60, 90, 30) })
+        // Stand off down the stream, a little to one side, looking into the mouth; then walk up to it
+        // at a driver's eye height from the other bank.
+        shots.push({ name: `mouth${i}`, label, eye: at(c.portal - 30, 6, 5), aim: at(c.portal + 2, 4), player: at(-60, 90, 30) })
+        shots.push({ name: `near${i}`, label: 'from the bank', eye: at(c.portal - 13, 2.6, -7), aim: at(c.portal + 4, 3.5, 1), player: at(-60, 90, 30) })
         if (i === 0) shots.push({ name: `inside${i}`, label: 'looking out', eye: at(c.length - 2, 2.4), aim: at(c.portal - 4, 2.2), player: at(-60, 90, 30) })
       }
       // A spring whose hill could not carry a roof leaves by an open channel.
@@ -120,24 +122,26 @@ try {
     }
     await page.close()
   }
-  // One sheet per size: a row for each world, so siblings sit side by side.
-  for (const size of sizes) {
-    const mine = frames.filter(f => f.size === size && !f.name.startsWith('inside'))
+  // Two sheets per size, a row for each world so siblings sit side by side: the mouths from down
+  // the stream, and the same mouths from the bank and from inside.
+  for (const size of sizes) for (const kind of ['sheet', 'close']) {
+    const near = f => f.name.startsWith('inside') || f.name.startsWith('near')
+    const mine = frames.filter(f => f.size === size && near(f) === (kind === 'close'))
     if (!mine.length) continue
     const cell = size === 'phone' ? { w: 195, h: 422 } : { w: 480, h: 311 }
     const rows = worlds.map(w => mine.filter(f => f.type === w.type && f.seed === w.seed))
     const html = `<body style="margin:0;background:#111;color:#ddd;font:12px sans-serif">${rows.map(row => `<div style="display:flex">${row.map(f =>
       `<figure style="margin:2px;width:${cell.w}px"><img src="file://${resolve(out, f.file)}" style="width:${cell.w}px;height:${cell.h}px;display:block"><figcaption>${f.type} ${f.seed} ${f.name}${hours.length > 1 ? ` ${f.hour}h` : ''}<br>${f.label}</figcaption></figure>`).join('')}</div>`).join('')}</body>`
-    const sheetPage = resolve(out, `sheet-${size}.html`)
+    const sheetPage = resolve(out, `${kind}-${legacy ? 'saved-' : ''}${size}.html`)
     writeFileSync(sheetPage, html)
     const page = await browser.newPage({ viewport: { width: 1600, height: 900 } })
     await page.goto('file://' + sheetPage)
-    await page.screenshot({ path: resolve(out, `sheet-${size}.png`), fullPage: true })
+    await page.screenshot({ path: resolve(out, `${kind}-${legacy ? 'saved-' : ''}${size}.png`), fullPage: true })
     await page.close()
   }
 } finally {
   await browser.close()
-  writeFileSync(resolve(out, 'spring-mouth-shots.json'), JSON.stringify({ frames, messages }, null, 2))
+  writeFileSync(resolve(out, `spring-mouth-shots${legacy ? '-saved' : ''}.json`), JSON.stringify({ frames, messages }, null, 2))
   console.log('frames', frames.length, 'messages', messages.length)
   for (const m of messages.slice(0, 20)) console.log(m.tag, m.kind, m.text.slice(0, 200))
 }
