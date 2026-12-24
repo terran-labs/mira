@@ -434,6 +434,11 @@ export class CloudTemporal extends Node {
         // Trailing-edge & thin-wisp fade-out (#824): when all 9 current taps drop to zero on far open
         // sky, reproject and decay lingering history instead of snapping to zero in a single frame.
         // Empty sky (histHere == 0) still skips depth, reprojection, and historyDepth completely.
+        // The gate reads the history at this pixel; the fade reads it at prevUv, where the camera's turn
+        // carried it from. They differ only while the view turns more than a texel a frame, and then a
+        // trail whose source moved away is dropped: that pixel clears at once, as every pixel did before
+        // this branch. Gating on prevUv instead would put the depth read and the reprojection on every
+        // empty sky pixel, three quarters of the buffer, to keep a trail nobody sees in a fast turn.
         If(this.valid.greaterThan(0).and(this.weight.greaterThan(0)).and(this.skyHistory.greaterThan(0.5)), () => {
           const histHere = this.history.sample(p).level(0).toVar()
           If(max(histHere.a, max(histHere.r, max(histHere.g, histHere.b))).greaterThan(0.0005), () => {
