@@ -2948,12 +2948,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const evenPhase: GroundNode = bandY.mul(0.52).add(big.mul(5.2)).add(mid.mul(1.7))
           const phase: GroundNode = curBed ? bandPhaseOf(evenPhase.toVar()).toVar() : evenPhase
           const rosePhase: GroundNode = curBed ? phase.mul(0.47).add(1.9).toVar() : phase.mul(0.47).add(1.9)
-          let creamBand: GroundNode = smoothstep(0.15, 0.85, sin(phase).mul(0.5).add(0.5))
-          let roseBand: GroundNode = smoothstep(0.35, 0.9, sin(rosePhase).mul(0.5).add(0.5))
+          let creamWave: GroundNode = sin(phase).mul(0.5).add(0.5), roseWave: GroundNode = sin(rosePhase).mul(0.5).add(0.5)
           if (curBed) {
-            creamBand = creamBand.mul(bandRunFn(phase, p, float(0), mid))
-            roseBand = roseBand.mul(bandRunFn(rosePhase, p, float(1.3), mid))
+            // Lowering the wave narrows a band to a point where it ends, rather than fading it out at full width.
+            creamWave = creamWave.sub(float(1).sub(bandRunFn(phase, p, float(0), mid)).mul(0.85))
+            roseWave = roseWave.sub(float(1).sub(bandRunFn(rosePhase, p, float(1.3), mid)).mul(0.65))
           }
+          const creamBand = smoothstep(0.15, 0.85, creamWave)
+          const roseBand = smoothstep(0.35, 0.9, roseWave)
           const sandCol = mix(color(BADLANDS_PROVINCE_COLORS.hoodooOchre), color(BADLANDS_PROVINCE_COLORS.hoodooCream), creamBand.mul(0.65)).toVar()
           sandCol.assign(mix(sandCol, color(BADLANDS_PROVINCE_COLORS.hoodooRose), roseBand.mul(0.35)))
           const hoodooFinal = mix(sandCol, color(BADLANDS_PROVINCE_COLORS.hoodooRoad).mul(rutDim), roadMix.mul(0.72))

@@ -167,7 +167,7 @@ describe('bed breakup (#898)', () => {
   it("ends each of Badlands' painted bands along the face, spaces them unevenly, and never steps", () => {
     const wave = (even: number, x: number, z: number): number => {
       const phase = bandPhase(even)
-      return Math.max(0, Math.sin(phase) * 0.5 + 0.5 - 0.15) * bandRun(phase, x, z, 0)
+      return Math.max(0, Math.sin(phase) * 0.5 + 0.5 - (1 - bandRun(phase, x, z, 0)) * 0.85 - 0.15)
     }
     const crests: number[] = []
     let last = -Infinity, steepest = 0
