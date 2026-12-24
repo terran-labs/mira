@@ -44,8 +44,16 @@ describe('Meadow outcrops (#1033)', () => {
     expect(knobs.length).toBeGreaterThan(0)
     // Every hillside piece that is not part of a wall is a knob, and no wall is.
     for (const p of pieces) expect(p.variant === 1).toBe(p.lap === KNOB_LAP)
+    // The shell's own highest point, as a share of its height: a tilted top bed stops short of 1.
+    const level0 = buildKnob(0), shell = level0.getAttribute('position')
+    let shellTop = 0
+    for (let v = 0; v < shell.count; v++) shellTop = Math.max(shellTop, shell.getY(v))
+    level0.dispose()
     for (const k of knobs) {
       for (const v of [k.x, k.y, k.z, k.sx, k.sy, k.sz, k.yaw, k.topY, k.skirtBottomY]) expect(Number.isFinite(v)).toBe(true)
+      // The rock as drawn reaches the top the seat names, so the heights below are the rock's. Sized
+      // as if the shell topped out at 1, every knob stood 12 percent short of its crown.
+      expect(k.y + k.sy * shellTop).toBeCloseTo(k.topY, 3)
       expect(k.lap).toBe(KNOB_LAP)
       expect(k.solid).toBe(true)
       const c = Math.cos(k.yaw), s = Math.sin(k.yaw)

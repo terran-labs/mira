@@ -38,7 +38,7 @@ import { structuralOccupancy } from '../sceneryOccupancy'
 import type { GraniteInstance } from '../ShoreBoulders'
 import type { TerrainOutcropping } from '../TerrainOutcroppings'
 import { waterBodyAt } from '../../water/waterBody'
-import { buildShell, COLUMNS, type ShellSample } from './buttress'
+import { buildShell, COLUMNS, ROWS, type ShellSample } from './buttress'
 
 /** Share of the loose chips at a knob's foot that are planted: 0 none, 1 all. Blocks with colliders always are. Read when a world's scenery is built. */
 export const knobScreeShare = defineParam<number>({
@@ -68,8 +68,9 @@ const LEDGE_AT = [0, 0.07, 0.3, 0.4, 0.66, 0.8, 1]
 const LEDGE_DROP = [0.08, 0.36, 0.44, 0.74, 0.82, 1]
 /** Two joints run right through the rock. Each of the three parts between them breaks at its own brink and stands at its own height. */
 const PART_BRINK = [-0.13, 0.08, -0.04]
-// With BED_DIP the high end reaches about 0.9 of the rock's height, as the level top did, so the
-// seat's crown still means what it says; the middle stands near 0.78 and the low end near 0.4.
+// With BED_DIP the high end reaches about 0.88 of the shell's height, the middle about 0.82 and the
+// low end about 0.52. It stops short of 1 so the swell never meets the clamp there, and the seat
+// divides by the shell's own top (shellTop) so the rock still reaches the crown the seat names.
 const PART_LIFT = [0.72, 0.78, 0.68]
 /**
  * How much the bedding rises across the slope, from the middle of the rock to its end, as a share of
@@ -180,6 +181,20 @@ function sculptKnob(i: number, j: number): ShellSample {
 
 export const buildKnob = (lod: number): THREE.BufferGeometry => buildShell(lod, sculptKnob)
 
+let knobTop = 0
+/**
+ * The shell's own highest point, as a share of its height, read from the shell on its full grid. A
+ * tilted top bed reaches its full height only at its high end, so the shell no longer tops out at 1
+ * as the level one did. The seat divides by this, so the drawn rock reaches the crown the seat names
+ * and the standing rule holds for the rock, not for a box round it, however the shell is reshaped.
+ * Sized as if the top were at 1, every knob stood 12 percent short (bounds on seed 853714, 24
+ * December 2026: the owner's knob 4.1 m high where the level one stood 5.8).
+ */
+function shellTop(): number {
+  if (!knobTop) for (let j = 0; j <= ROWS; j++) for (let i = 0; i < COLUMNS; i++) knobTop = Math.max(knobTop, sculptKnob(i, j).y)
+  return knobTop
+}
+
 const RING = 16
 /** The most rock a knob shows on its downhill side, in metres. More than this is a wall's work. */
 const MAX_SHOWN = 11
@@ -238,7 +253,8 @@ export function seatKnob(sampler: HeightSampler, it: TerrainOutcropping): Terrai
   const sx = it.sx * scale, sz = it.sz * scale
   const top = centre + crown
   const y = foot.low - 0.4
-  const sy = top - y
+  // The shell's height, such that its highest point is the top.
+  const sy = (top - y) / shellTop()
   return {
     ...it, sx, sy, sz, yaw, y, pitch: 0, roll: 0, radius: it.radius * scale, solid: true, dipCorrection: 0,
     footMinY: foot.low, footMaxY: foot.high, topY: top, skirtBottomY: y - 0.75 * sy, variant: 1, lap: KNOB_LAP,
