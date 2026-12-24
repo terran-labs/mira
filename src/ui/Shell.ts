@@ -1121,6 +1121,7 @@ export class Shell implements System {
     this.fieldGuide = mountFieldGuide({
       host: this.element, row: this.element.querySelector<HTMLElement>('.pause-utility')!, signal,
       toast: text => this.toast(text, { key: 'field-guide' }),
+      onVisibilityChange: () => this.syncThrottleBlock(),
     })
     this.element.querySelector('.pause-daydream')!.addEventListener('click', () => this.startDaydreamFromPause(), { signal })
     this.element.querySelector('.pause-switch')!.addEventListener('click', () => this.openVehicleSwitcher(), { signal })
@@ -2443,7 +2444,7 @@ export class Shell implements System {
 
   private syncThrottleBlock(): void {
     if (this.qualityVeil || this.vehicleSwitcher?.open || this.colorPalette?.isOpen || this.playerPanel?.dialog.open) this.skyTooltip?.hide()
-    if (this.game?.input) this.game.input.throttleBlocked = !!this.qualityVeil || !!this.vehicleSwitcher?.open || !!this.colorPalette?.isOpen || !!this.playerPanel?.dialog.open
+    if (this.game?.input) this.game.input.throttleBlocked = !!this.qualityVeil || !!this.vehicleSwitcher?.open || !!this.colorPalette?.isOpen || !!this.playerPanel?.dialog.open || !!this.fieldGuide?.isOpen
   }
   private queuedQuality?: { level: QualityLevel; apply: () => void }
   private queuedPost?: { label: string; apply: () => void; onShadingTimeout?: () => void }
@@ -3284,6 +3285,13 @@ export class Shell implements System {
     // Color Palette modal owns the keyboard while open; Escape closes it directly.
     if (this.colorPalette?.isOpen) {
       if (event.code === 'Escape' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); this.colorPalette.close() }
+      event.stopImmediatePropagation()
+      return
+    }
+    // The Field guide owns the keyboard while open, as the palette does: no drive key reaches
+    // the pause screen behind it to resume the game. Escape closes it directly.
+    if (this.fieldGuide?.isOpen) {
+      if (event.code === 'Escape' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); this.fieldGuide.close() }
       event.stopImmediatePropagation()
       return
     }

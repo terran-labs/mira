@@ -277,7 +277,7 @@ export const GUIDE_GROUPS: readonly GuideGroup[] = [
         key: 'jerboa', name: 'Jerboa', shape: 'jerboa', ids: ['jerboa'],
         doing: 'Hopping about the sand on two long legs, tail streaming behind.',
         // https://en.wikipedia.org/wiki/Jerboa
-        fact: 'A jerboa hops on its long hind legs like a tiny kangaroo, and props itself on its tail when it sits upright.',
+        fact: 'A jerboa uses its long tail to balance as it hops, and as a prop when it sits upright.',
       },
     ],
   },
@@ -287,7 +287,7 @@ export const GUIDE_GROUPS: readonly GuideGroup[] = [
       {
         key: 'capybara', name: 'Capybara', shape: 'capybara', ids: ['mire-capybara'],
         doing: 'Sitting about on the bank with its family, entirely at ease.',
-        // https://en.wikipedia.org/wiki/Capybara
+        // https://animals.sandiegozoo.org/animals/capybara
         fact: 'The capybara is the largest rodent alive, and it can stay under water for up to five minutes.',
       },
       {

@@ -36,6 +36,9 @@ export interface FieldGuideHandle {
   /** The card, once it has been opened; it is not built before then. */
   readonly card: FieldGuideCard | null
   readonly button: HTMLButtonElement
+  /** True while the card is open; the shell gives it the keyboard then. */
+  readonly isOpen: boolean
+  close(): void
   /** Each frame in a world: a forward-moving millisecond clock, the player's place, the world's wrap size. */
   update(now: number, x: number, y: number | undefined, z: number, wrapSize?: number): void
 }
@@ -65,5 +68,10 @@ export function mountFieldGuide(options: FieldGuideMountOptions): FieldGuideHand
   })
   options.signal.addEventListener('abort', () => { stop(); card?.dispose(); button.remove() }, { once: true })
 
-  return { get card() { return card }, button, update: (now, x, y, z, wrapSize) => watch.update(now, x, y, z, wrapSize) }
+  return {
+    get card() { return card }, button,
+    get isOpen() { return card?.isOpen ?? false },
+    close: () => card?.close(),
+    update: (now, x, y, z, wrapSize) => watch.update(now, x, y, z, wrapSize),
+  }
 }
