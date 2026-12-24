@@ -83,7 +83,7 @@ describe('a bot tune on a client', () => {
   const client = (muted = new Set<number>()) => {
     const hornTune = vi.fn()
     const net = Object.assign(Object.create(NetClient.prototype), {
-      id: 1, chat: { muted }, clock: { now: () => 100 }, ctx: { audio: { hornTune } }, arrivals: undefined,
+      id: 1, conn: { state: 'closed' }, chat: { muted }, clock: { now: () => 100 }, ctx: { audio: { hornTune } }, arrivals: undefined,
       remotes: new Map([[B1, { vehicle: { object: { position: { x: 5, y: 0, z: 0 } } } }]]),
     }) as { onMessage(msg: unknown): void }
     return { net, hornTune }
