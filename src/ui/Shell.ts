@@ -78,6 +78,7 @@ import { inEditable, isSearchShortcut } from './searchShortcut'
 import type { PublicSearchResult } from './galaxy/publicSearch'
 import { CARD_CLOSE, trackFocusModality } from './cardClose'
 import { ColorPaletteModal } from './ColorPaletteModal'
+import { mountFieldGuide, type FieldGuideHandle } from './fieldGuide'
 import { PauseGestureTracker, attachPauseGestures } from './pauseGesture'
 import { PauseOrbitController, attachPauseOrbit } from './pauseOrbit'
 import { installTooltips } from './tooltip'
@@ -1116,6 +1117,11 @@ export class Shell implements System {
     this.element.querySelector('.galaxy-ui')!.prepend(this.updateNotice.banner)
     foot.append(this.updateNotice.chip)
     this.element.querySelector('.pause-about')!.addEventListener('click', () => this.openAbout(), { signal })
+    // The Field guide (#885): a pause-row button, shown only while its setting is on (fieldGuide/).
+    this.fieldGuide = mountFieldGuide({
+      host: this.element, row: this.element.querySelector<HTMLElement>('.pause-utility')!, signal,
+      toast: text => this.toast(text, { key: 'field-guide' }),
+    })
     this.element.querySelector('.pause-daydream')!.addEventListener('click', () => this.startDaydreamFromPause(), { signal })
     this.element.querySelector('.pause-switch')!.addEventListener('click', () => this.openVehicleSwitcher(), { signal })
     // The pause actions sit beside the veil so their clicks never also resume.
@@ -2432,6 +2438,7 @@ export class Shell implements System {
   private qualityVeil: HTMLDivElement | null = null
   private vehicleSwitcher: HTMLDialogElement | null = null
   private colorPalette: ColorPaletteModal | null = null
+  private fieldGuide?: FieldGuideHandle
   private colorPaletteWasLocked = false
 
   private syncThrottleBlock(): void {
@@ -5941,6 +5948,8 @@ export class Shell implements System {
     if (held === this.forwardHold.hidden) this.forwardHold.hidden = !held
     this.performancePanel.setContext(activePlay, focus)
     this.raceHud.update(activePlay, focus, this.self, this.ground?.size)
+    // Meeting animals for the Field guide: returns at once while its setting is off.
+    if (activePlay && this.self) this.fieldGuide?.update(now, this.self.x, this.self.y, this.self.z, this.ground?.size)
     const diag = diagnostics.value
     if (diag !== this.lastDiagnostics) {
       this.lastDiagnostics = diag
