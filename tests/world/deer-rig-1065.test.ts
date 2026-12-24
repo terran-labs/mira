@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { placeOf } from '../../src/world/creatures/chain'
 import { newCreaturePose, settlePose, standPose } from '../../src/world/creatures/pose'
-import { applyCreatureLegs, applyCreaturePose, trunkHeight } from '../../src/world/creatures/rig'
+import { applyCreatureLegs, applyCreaturePose, solveLimb, trunkHeight } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { muleDeer } from '../../src/world/creatures/worldFauna/deer'
 import { joint, materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
@@ -108,6 +109,18 @@ it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
       bank = false
       slope = .23
       for (const stride of [.1,.5,.85]) sample(0,stride)
+      sample(0,0)
+      // A planted hoof must not make its hock jump when a reach takes
+      // over the same goal on a slope.
+      for (const [i,leg] of rig.legs.entries()) {
+        const limb = spec.species.legs[i], turn = new THREE.Quaternion()
+        const wrist = new THREE.Vector3(), at = new THREE.Vector3()
+        placeOf(leg.cannon,root,wrist)
+        placeOf(leg.foot,root,at,turn)
+        solveLimb(leg,root,limb,{ at, turn, pole:new THREE.Vector3(limb.fore ? -1 : 1,0,0) })
+        placeOf(leg.cannon,root,point)
+        expect(point.distanceTo(wrist)).toBeLessThan(.0005)
+      }
       slope = 0
       expect(sample(1,0).distanceTo(grazing)).toBeLessThan(1e-7)
       // Look straight at the outside of the right eye. The frontmost

@@ -4,7 +4,8 @@
  */
 import * as THREE from 'three/webgpu'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { Chain, carryHead, limitTurn, mouthToGround, placeOf } from '../../src/world/creatures/chain'
+import { Chain, LEDGE, carryHead, limitTurn, mouthToGround, placeOf, standsOn } from '../../src/world/creatures/chain'
+import { followGaze } from '../../src/world/creatures/gaze'
 import type { CreatureMember, LegSpec, SpeciesSpec } from '../../src/world/creatures/plan'
 import { newCreaturePose, type CreaturePose } from '../../src/world/creatures/pose'
 import { TREAD_LIMIT, applyCreatureLegs, applyCreaturePose, padTurn, solveLimb, standLeg, type CreatureRig, type LegJoints, type LimbSpec } from '../../src/world/creatures/rig'
@@ -393,6 +394,35 @@ describe('a limb that is not walking', () => {
     const stood = one.legs[0].lower.getWorldPosition(new THREE.Vector3()), start = place.clone()
     expect(solveLimb(one.legs[0], one.root, spec, { at: start, turn: turn.clone(), pole: V(-1, 0, 0) })).toBeLessThan(1e-6)
     expect(one.legs[0].lower.getWorldPosition(new THREE.Vector3()).distanceTo(stood)).toBeLessThan(1e-6)
+    let reached = 0
+    // On any slope a foot lies flat on, and with the body stood up until its legs are nearly straight.
+    for (const [x, z] of [[.17, 0], [-.36, 0], [.42, .1], [0, -.4]]) for (const taller of [-.1, 0, .05]) {
+      const ground = (a: number, b: number) => x * a + z * b
+      LEGS.forEach((each, i) => { at.feet[i].y = ground(each.footX, each.footZ) })
+      at.y = taller; one.rig.tread = ground
+      applyCreaturePose(one.rig, member, at); applyCreatureLegs(one.rig, member, at)
+      one.legs.forEach((leg, i) => {
+        const bones = [leg.upper, leg.lower, leg.cannon, leg.foot], places = bones.map(bone => { placeOf(bone, one.root, place, turn); return [place.clone(), turn.clone()] as const })
+        // The pose never stands an animal so tall that a leg cannot reach its foot.
+        if (places[0][0].distanceTo(places[3][0]) > .77) return
+        reached++
+        solveLimb(leg, one.root, LEGS[i], { at: places[3][0], turn: places[3][1], pole: V(LEGS[i].fore ? -1 : 1, 0, 0) })
+        bones.forEach((bone, k) => {
+          placeOf(bone, one.root, place, turn)
+          // A knee that is all but straight magnifies the last digit. It stays within half a millimetre.
+          expect(place.distanceTo(places[k][0])).toBeLessThan(5e-4)
+          if (k < 3) expect(V(0, -1).applyQuaternion(turn).distanceTo(V(0, -1).applyQuaternion(places[k][1]))).toBeLessThan(2e-3)
+        })
+      })
+    }
+    expect(reached).toBeGreaterThan(30)
+    LEGS.forEach((_, i) => { at.feet[i].y = 0 })
+    at.y = 0; one.rig.tread = undefined
+    applyCreaturePose(one.rig, member, at); applyCreatureLegs(one.rig, member, at)
+    placeOf(foot, one.root, place)
+    expect(solveLimb(one.legs[0], one.root, spec, { at: V(NaN, 0), turn: turn.clone(), pole: V(-1, 0, 0) })).toBe(Infinity)
+    placeOf(foot, one.root, start)
+    expect(start).toEqual(place)
     // On its toe, then in the air: the toe stays where it is asked and the heel is free.
     const toe = V(.06, 0, 0), up = start.clone().add(V(.1, .15))
     expect(solveLimb(one.legs[0], one.root, spec, { at: up, turn: padTurn(V(.5, 1), V(1, 0), new THREE.Quaternion()), pad: toe, pole: V(-1, 0, 0) })).toBeLessThan(1e-6)
@@ -429,6 +459,41 @@ describe('nothing twitches', () => {
     rest()
   })
 
+  it('in a head that sways over the edge of a ledge, and the lips stay up there with the feet', () => {
+    const level = new THREE.Quaternion(), lips = V(.1, -.05), nodes = [...one.neck, one.head], at = new THREE.Vector3(), turn = new THREE.Quaternion()
+    const chest = { joint: one.chest, rest: one.chest.position.clone(), most: .5 }
+    const footing = (y: (x: number) => number) => ({ x: 0, z: 0, hx: 1, hz: 0, feet: LEGS.map(leg => ({ x: leg.footX, y: y(leg.footX), z: leg.footZ })) })
+    const lipsAt = () => { placeOf(one.head, one.root, at, turn); return at.add(turned.copy(lips).applyQuaternion(turn)) }, turned = new THREE.Vector3()
+    // As sheer as the ground's triangles get, and metres deep, a hand's breadth beside where the mouth comes down.
+    const down = (x: number, z: number) => .35 - 4 * Math.max(0, Math.min(1, (z - .05) / .5)), up = (x: number, z: number) => .7 - down(x, z)
+    for (const edge of [down, up]) {
+      standsOn(one.root, footing(() => .35))
+      let low = Infinity, high = -Infinity
+      expect(jump([...nodes], 1500, f => {
+        one.run.spread(.35 * Math.sin(12 * f), -1.4)
+        mouthToGround(one.run, one.head, lips, level, 1, edge, 1, 0, chest)
+        low = Math.min(low, lipsAt().y); high = Math.max(high, at.y)
+      })).toBeLessThan(.06)
+      expect(low).toBeGreaterThan(.35 - LEDGE - 1e-3)
+      expect(high).toBeLessThan(.35 + LEDGE + 1e-3)
+    }
+    // The slope its feet are on is no ledge, up or down: there the lips are on the grass wherever they end up.
+    for (const slope of [-.45, -.2, .2, .45]) {
+      const grass = (x: number) => .35 + slope * x
+      standsOn(one.root, footing(grass))
+      one.run.spread(0, -1.2)
+      expect(mouthToGround(one.run, one.head, lips, level, 1, grass, 1, 0, chest)).toBeLessThan(.002)
+      expect(lipsAt().y).toBeCloseTo(grass(at.x), 2)
+    }
+    // Nowhere is no place to go, and it says so.
+    one.run.spread(0, -1)
+    expect(carryHead(one.run, one.head, lips, level, 1, V(NaN, 0))).toBe(Infinity)
+    for (const node of nodes) expect(Number.isFinite(node.quaternion.w)).toBe(true)
+    standsOn(one.root, { x: 0, z: 0, hx: 1, hz: 0, feet: LEGS.map(leg => ({ x: leg.footX, y: 0, z: leg.footZ })) })
+    one.chest.position.copy(chest.rest)
+    rest()
+  })
+
   it('in a limb that reaches past its length and folds right up, with every bone ending where the next begins', () => {
     const legs = one.legs[0], bones = [legs.upper, legs.lower, legs.cannon, legs.foot], spec = LEGS[0], turn = new THREE.Quaternion()
     const a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Quaternion(), lengths = [spec.upper, spec.lower, spec.cannon]
@@ -447,6 +512,36 @@ describe('nothing twitches', () => {
     placeOf(legs.upper, one.root, a)
     expect(solveLimb(legs, one.root, spec, { at: V(a.x + .5, a.y), turn: padTurn(V(0, 0, 1), V(0, 0, 1), turn), pole: V(1, 0) })).toBeLessThan(1e-6)
     for (const bone of bones) expect(bone.quaternion.length()).toBeCloseTo(1, 6)
+  })
+})
+
+describe('a gaze', () => {
+  it('goes to somebody eyes first and chest last, and lets them pass behind without flipping round', () => {
+    const parts = ['eyes', 'head', 'neck', 'chest'] as const, limit = .64, dt = 1 / 60
+    let gaze = followGaze(undefined, 0, limit, dt)
+    for (let i = 0; i < 20; i++) gaze = followGaze(gaze, 1.2, limit, dt)
+    expect(gaze.eyes).toBeGreaterThan(gaze.head)
+    expect(gaze.head).toBeGreaterThan(gaze.neck)
+    expect(gaze.neck).toBeGreaterThan(gaze.chest)
+    expect(gaze.chest).toBeGreaterThan(0)
+    // Straight across its back at a walk, with a wobble right behind it.
+    for (let i = 0; i < 240; i++) {
+      const before = { ...gaze }
+      gaze = followGaze(gaze, 1.2 + i / 240 * 2.4 + .1 * Math.sin(i), limit, dt)
+      for (const part of parts) {
+        expect(gaze[part]).toBeGreaterThan(0)
+        expect(Math.abs(gaze[part] - before[part])).toBeLessThan(.05)
+      }
+    }
+    // A slow frame and a fast one arrive together, and no time is no movement.
+    const slow = { ...gaze }, fast = { ...gaze }
+    for (let i = 0; i < 6; i++) followGaze(slow, .1, limit, 1 / 30)
+    for (let i = 0; i < 24; i++) followGaze(fast, .1, limit, 1 / 120)
+    for (const part of parts) expect(slow[part]).toBeCloseTo(fast[part], 9)
+    expect(followGaze({ ...slow }, -1, limit, 0)).toEqual(slow)
+    // Round to its other side: every part comes over in its own time and rests on them there.
+    for (let i = 0; i < 300; i++) gaze = followGaze(gaze, -1.2, limit, dt)
+    for (const part of parts) expect(gaze[part]).toBeCloseTo(-limit, 2)
   })
 })
 

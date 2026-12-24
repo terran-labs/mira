@@ -94,7 +94,7 @@ try {
       applyCreaturePose(rig, member, at)
       const time = label === 'Blink' ? 0 : label === 'Chewing' ? 3.05 : 2.7
       animate(time, { feed: +(label === 'Grazing' || drink), drink: +drink, waterY: lake.position.y,
-        alert: +back, turn: 1.02, rest: 0, until: .9, pace: +(stride || folded), stride: stride ? 0 : .27, gait: stride ? species.fast : undefined })
+        alert: +back, turn: 2.32, rest: 0, until: .9, pace: +(stride || folded), stride: stride ? 0 : .27, gait: stride ? species.fast : undefined })
       applyCreatureLegs(rig, member, at)
       batch.sync()
       camera.position.set(slope ? 3.95 : back ? -1.5 : .49, back ? 2.96 : 1.23, slope ? 1.5 : 4)
