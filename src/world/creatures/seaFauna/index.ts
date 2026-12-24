@@ -14,6 +14,10 @@
  * with the game. While the game is paused or an Ultra Shot is capturing, nothing here moves
  * (#796).
  *
+ * Contact: each dolphin and turtle wears the same tight invisible force field as the land
+ * animals (`creatures/shield.ts`). A hull that reaches one at speed is turned aside and the
+ * field lights only where it was touched; the animal carries on as it was.
+ *
  * People: a pod slides onto the bow of a hull going steadily along the surface and peels away
  * again; one dolphin, and any turtle, makes a slow close pass round someone who has stopped and
  * waited;
@@ -22,15 +26,17 @@
  */
 import * as THREE from 'three/webgpu'
 import { worldLavaAltitude } from '../../../../shared/params'
-import { faunaRange } from '../../../../shared/faunaParams'
+import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { resolvedQualityProfile } from '../../../core/quality'
 import type { Game } from '../../../core/Game'
-import { worldPeople, worldVehicles } from '../../people'
+import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import type { TerrainData } from '../../terrain/generate'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { createCreatureShieldState, createShieldBounce, stepCreatureShield, type CreatureShieldState, type ShieldActor } from '../shield'
+import { CreatureShieldVisual } from '../shieldVisual'
 import { BowRide, Visit } from '../swim/behave'
 import { newSwimPose, podCentreAt, podPassAt, podPose, type SwimBody, type SwimPose } from '../swim/pose'
 import { FaunaBatch } from '../worldFauna/batch'
@@ -68,7 +74,19 @@ export const TURTLE_FAR = 170
 const TURTLE_HALF = 0.55
 const SEAWEED = color(0x4f7a2c), SEAWEED_TIP = color(0x9fb648)
 
-interface Dolphin {
+/** The force field's fit round each animal: contact radius, then the lit ellipsoid's half axes. */
+const DOLPHIN_FIELD = { radius: 0.7, rx: 1.05, ry: 0.34, rz: 0.32 } as const
+const TURTLE_FIELD = { radius: 0.55, rx: 0.62, ry: 0.27, rz: 0.52 } as const
+/** Idle force field meshes kept ready, as the land animals keep theirs. */
+const MAX_POOLED_FIELDS = 2
+
+interface Shielded {
+  shield: CreatureShieldState
+  field?: CreatureShieldVisual
+  pulse: number
+}
+
+interface Dolphin extends Shielded {
   root: THREE.Group
   joints: DolphinJoints
   pose: SwimPose
@@ -77,7 +95,7 @@ interface Dolphin {
   z: number
 }
 
-interface Turtle {
+interface Turtle extends Shielded {
   root: THREE.Group
   joints: TurtleJoints
   pose: SwimPose
@@ -117,7 +135,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     group.add(root)
     const joints = dolphinJoints(root, plan.dolphins.members[m]?.scale ?? 1)
     dolphinSkin(coat, joints)
-    dolphins.push({ root, joints, pose: newSwimPose(), x: 0, z: 0 })
+    dolphins.push({ root, joints, pose: newSwimPose(), x: 0, z: 0, shield: createCreatureShieldState(), pulse: 0 })
   }
   const turtles: Turtle[] = []
   for (let i = 0; i < TURTLES; i++) {
@@ -127,7 +145,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     group.add(root)
     const joints = turtleJoints(root, plan.turtles[i]?.members[0]?.scale ?? 1)
     turtleSkin(coat, joints)
-    turtles.push({ root, joints, pose: newSwimPose(), visit: new Visit(data.seed ^ (0x3863 + i)), x: 0, z: 0 })
+    turtles.push({ root, joints, pose: newSwimPose(), visit: new Visit(data.seed ^ (0x3863 + i)), x: 0, z: 0, shield: createCreatureShieldState(), pulse: 0 })
   }
   // The strand of seaweed the pod hands round: one soft ribbon, its own small animal in the batch.
   const strand = new THREE.Group()
@@ -150,6 +168,51 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
   let schools = new ReefSchools(group, plan.schools, models, fishMaterial)
   let schoolsOf = plan
 
+  // Force fields: a small pool of the shared visual, the first one built under the loading cover.
+  const fieldPool: CreatureShieldVisual[] = [new CreatureShieldVisual(scene)]
+  fieldPool[0].resetForPool()
+  let fieldWarming = false
+  let disposed = false
+  const releaseField = (s: Shielded): void => {
+    if (!s.field) return
+    if (fieldPool.length < MAX_POOLED_FIELDS) { s.field.resetForPool(); fieldPool.push(s.field) }
+    else s.field.dispose()
+    s.field = undefined
+  }
+  const actor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false }
+  const bounce = createShieldBounce()
+  // One cooldown per vehicle across the whole family, so two animals side by side cannot pass a hull between them.
+  const cooldowns = new Map<number, number>()
+  const syncField = (
+    s: Shielded, fit: { radius: number; rx: number; ry: number; rz: number }, x: number, y: number, z: number, yaw: number,
+    dt: number, now: number, vehicles: readonly WorldPerson[], cheap: boolean,
+  ): void => {
+    if (!(faunaShield.value > 0)) { releaseField(s); return }
+    actor.x = x; actor.y = y; actor.z = z; actor.radius = fit.radius
+    if (stepCreatureShield(s.shield, actor, vehicles, now, faunaShieldBounce.value, bounce, undefined, cooldowns, data.size)) {
+      deflectVehicle(bounce.vehicleId, bounce.vx, bounce.vy, bounce.vz, bounce.wx, bounce.wy, bounce.wz)
+    }
+    const fresh = s.shield.pulseSeq > s.pulse
+    if (!fresh && !s.field) return
+    if (fresh) s.pulse = s.shield.pulseSeq
+    if (!s.field) {
+      const pooled = fieldPool.pop()
+      if (pooled) pooled.activateFromPool()
+      s.field = pooled ?? new CreatureShieldVisual(scene)
+    }
+    s.field.update(dt, now, s.shield, x, y, z, fit.rx, fit.ry, fit.rz, yaw, cheap)
+    if (!s.field.mesh.visible) releaseField(s)
+  }
+  // Everything this family draws is built under the loading cover, not when it swims into view.
+  const warmMeshes = function* (): Iterable<THREE.Mesh> {
+    if (disposed) return
+    yield* batch.warmMeshes(camera)
+    yield* schools.meshes
+    const field = fieldPool[0]
+    if (field) { field.prepareForWarm(camera); fieldWarming = true; yield field.mesh }
+  }
+  if (typeof game.add === 'function') game.add({ precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {} }, 'Tropic sea warm-up')
+
   const ride = new BowRide(data.seed ^ 0x1863)
   const visit = new Visit(data.seed ^ 0x2863)
   const centre = { x: 0, z: 0 }
@@ -160,8 +223,8 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
   let last = Number.NaN
 
   const hideAll = (): void => {
-    for (const d of dolphins) d.root.visible = false
-    for (const turtle of turtles) turtle.root.visible = false
+    for (const d of dolphins) { d.root.visible = false; releaseField(d) }
+    for (const turtle of turtles) { turtle.root.visible = false; releaseField(turtle) }
     strand.visible = false
     schools.update(0, { ...view, reach: 0 }, bodies)
     batch.sync()
@@ -178,6 +241,8 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     }
     camera.getWorldPosition(eye)
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+    // The field staged in front of the camera for the covered build goes back to its pool.
+    if (fieldWarming) { fieldWarming = false; for (const field of fieldPool) field.resetForPool() }
     const initialized = Number.isFinite(shown)
     const rawDt = seconds - last
     const paused = Boolean(game.isPaused)
@@ -209,7 +274,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       const pass = podPassAt(pod, shown)
       for (let m = 0; m < dolphins.length; m++) {
         const d = dolphins[m], member = pod.members[m]
-        if (!member) { d.root.visible = false; continue }
+        if (!member) { d.root.visible = false; releaseField(d); continue }
         const pose = m === 0 ? first : podPose(pod, sea, m, shown, d.pose)
         ride.apply(pose, sea, m, pod.members.length)
         if (m === 0) visit.apply(pose, sea, shown, DOLPHIN_LENGTH * 0.5)
@@ -219,7 +284,8 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
         const dx = d.x - eye.x, dy = pose.y - eye.y, dz = d.z - eye.z
         const d2 = dx * dx + dy * dy + dz * dz
         d.root.visible = d2 < (DOLPHIN_FAR * reach) ** 2
-        if (!d.root.visible) continue
+        if (!d.root.visible) { releaseField(d); continue }
+        if (!paused) syncField(d, DOLPHIN_FIELD, d.x, pose.y, d.z, pose.yaw, dt, last, vehicles, mobile || d2 > 55 * 55)
         d.root.userData.level = d2 > (DOLPHIN_MID * reach) ** 2 ? 2 : d2 > (DOLPHIN_NEAR * reach) ** 2 ? 1 : 0
         const carry = pass ? (pass.from === m ? 1 - smoothStep((pass.u - 0.4) / 0.2) : pass.to === m ? smoothStep((pass.u - 0.4) / 0.2) : 0) : 0
         // A glance at whoever is being visited, by the one doing the visiting.
@@ -240,13 +306,13 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
         strand.userData.level = Math.max(from.root.userData.level ?? 0, to.root.userData.level ?? 0)
       }
     } else {
-      for (const d of dolphins) d.root.visible = false
+      for (const d of dolphins) { d.root.visible = false; releaseField(d) }
       strand.visible = false
     }
     const people = worldPeople()
     for (let i = 0; i < turtles.length; i++) {
       const turtle = turtles[i], round = p.turtles[i], member = round?.members[0]
-      if (!round || !member) { turtle.root.visible = false; continue }
+      if (!round || !member) { turtle.root.visible = false; releaseField(turtle); continue }
       const pose = podPose(round, sea, 0, shown, turtle.pose)
       turtle.visit.update(dt, sea, pose.x, pose.z, people, pose.breath > 0)
       turtle.visit.apply(pose, sea, shown, TURTLE_HALF)
@@ -255,7 +321,8 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       const dx = turtle.x - eye.x, dy = pose.y - eye.y, dz = turtle.z - eye.z
       const d2 = dx * dx + dy * dy + dz * dz
       turtle.root.visible = d2 < (TURTLE_FAR * reach) ** 2
-      if (!turtle.root.visible) continue
+      if (!turtle.root.visible) { releaseField(turtle); continue }
+      if (!paused) syncField(turtle, TURTLE_FIELD, turtle.x, pose.y, turtle.z, pose.yaw, dt, last, vehicles, mobile || d2 > 45 * 45)
       turtle.root.userData.level = d2 > (TURTLE_MID * reach) ** 2 ? 2 : d2 > (TURTLE_NEAR * reach) ** 2 ? 1 : 0
       poseTurtle(turtle.root, turtle.joints, pose, member, shown, turtle.x, turtle.z, { glance: 0.5 * turtle.visit.weight })
     }
@@ -280,7 +347,12 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     triangles: () => ({ animals: batch.triangles, fish: schools.triangles() }),
     dispose(): void {
       if (active === handle) active = null
+      disposed = true
       unregisterWildlife()
+      for (const d of dolphins) { d.field?.dispose(); d.field = undefined }
+      for (const turtle of turtles) { turtle.field?.dispose(); turtle.field = undefined }
+      for (const field of fieldPool) field.dispose()
+      fieldPool.length = 0
       schools.dispose()
       for (const model of models) for (const g of model.levels) g.dispose()
       fishMaterial.dispose()

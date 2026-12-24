@@ -13,6 +13,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { seaFrozen } from '../../src/world/terrain/seaIce'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
+import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { newSwimPose, podCentreAt, podPose, schoolFishPose, SURFACE_CLEAR } from '../../src/world/creatures/swim/pose'
@@ -166,6 +167,37 @@ describe('the family in a game', () => {
     family.dispose()
     expect(wildlifeSourceCount()).toBe(before)
     expect(scene.children.length).toBe(0)
+  })
+
+  it('a hull that reaches a dolphin at speed is turned aside, and the dolphin carries on along its plan', () => {
+    const { scene, camera, family } = mount(4242)
+    const plan = family.plan()
+    let room = 700000
+    setDayClock(() => room)
+    const c = { x: 0, z: 0 }
+    podCentreAt(plan.dolphins, room, c)
+    camera.position.set(c.x, plan.sea.sea + 2, c.z)
+    camera.updateMatrixWorld(true)
+    family.update(20)
+    const dolphin = scene.getObjectByName('Spinner dolphin 0')!
+    expect(dolphin.visible).toBe(true)
+    const at = dolphin.position.clone()
+    const turned: number[] = []
+    setVehicleDeflector(id => { turned.push(id); return true })
+    setWorldVehicles(() => [{ id: 9, x: at.x - 0.4, y: at.y, z: at.z, vx: 12, vy: 0, vz: 0, radius: 1.5 }])
+    try {
+      room += 0.05
+      family.update(20.05)
+      expect(turned).toContain(9)
+      // Where the plan alone puts it a twentieth of a second on: the contact moved it nowhere.
+      const planned = podPose(plan.dolphins, plan.sea, 0, room, newSwimPose())
+      expect(Math.hypot(dolphin.position.x - planned.x, dolphin.position.y - planned.y, dolphin.position.z - planned.z)).toBeLessThan(0.05)
+    } finally {
+      setWorldVehicles(() => [])
+      setVehicleDeflector(() => false)
+      setDayClock(() => Date.now() / 1000)
+      family.dispose()
+    }
   })
 
   it('keeps every model inside its triangle budget at each level', () => {
