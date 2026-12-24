@@ -348,6 +348,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // once into a cube, 1 a 256 px picture redrawn about ten times a second, 2 a 512 px picture every frame.
   // Nothing is generated or drawn until a player is near the arch and looking at it.
   'arch.farView': [0, 0, 1, 1, 2, 2],
+  // How the painted far view is painted: through four samples a pixel (28 MB held while painting, then freed).
+  'arch.farPaint': [1, 1, 1, 1, 1, 1],
 }
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
 /**
@@ -450,6 +452,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.marsPebbleBudget': [0, 0, 0, 0, 1200, 2400],
   // World arch far view: painted once on every phone level; a phone never redraws a second world each frame.
   'arch.farView': [0, 0, 0, 0, 0, 0],
+  // And paints it the light way: one sample in a larger picture, 12 MB while painting, under a phone's 16 MB.
+  'arch.farPaint': [0, 0, 0, 0, 0, 0],
 }
 function legacyTerrainPreset(id: string): boolean {
   return !adaptiveTerrainDetail.value && (id === terrainLodRadius.def.id || id === terrainLodMaxStep.def.id)

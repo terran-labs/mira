@@ -36,6 +36,19 @@ export const archFarExposure = defineParam({
   default: 1, min: 0.2, max: 3, step: 0.05,
 })
 
+/**
+ * How the painted tier's two stills are painted: 1 through a four-sample picture (28 MB held
+ * while painting), 0 through a one-sample picture 1.4 times the size each way, smoothed down
+ * (12 MB while painting, under the 16 MB a phone may spend). Set by the quality level's row,
+ * which is 0 on the mobile profile. Either way the memory is freed when the paint ends.
+ */
+export const archFarPaint = defineParam({
+  id: 'arch.farPaint', label: 'World arch: painted far view, 1 four samples, 0 light', group: 'Graphics', scope: 'client',
+  default: 1, min: 0, max: 1, step: 1,
+})
+/** How much larger each way the one-sample picture is than the still it is smoothed down to. */
+export const FAR_PAINT_GROW = 1.4
+
 /** Side of one face of the painted cube, pixels. */
 export const FAR_CUBE_SIZE = 512
 /**
@@ -75,7 +88,9 @@ export function farViewTargetBytes(tier: FarViewTier, openingAspect: number): nu
   return w * h * (4 + FAR_PLANE_SAMPLES * 8)
 }
 
-/** Bytes held only while the two still pictures are being painted, then freed: the many-sample colour and depth, and the colour they resolve to. */
-export function farViewPaintBytes(): number {
-  return FAR_PAINTED_AS === 'pictures' ? FAR_PICTURE_WIDTH * FAR_PICTURE_HEIGHT * (4 + FAR_PICTURE_SAMPLES * 8) : 0
+/** Bytes held only while the two still pictures are being painted, then freed: four-sample colour and depth and the colour they resolve to, or the larger one-sample colour and depth. */
+export function farViewPaintBytes(paint: number = archFarPaint.value): number {
+  if (FAR_PAINTED_AS !== 'pictures') return 0
+  if (paint >= 0.5) return FAR_PICTURE_WIDTH * FAR_PICTURE_HEIGHT * (4 + FAR_PICTURE_SAMPLES * 8)
+  return Math.round(FAR_PICTURE_WIDTH * FAR_PAINT_GROW) * Math.round(FAR_PICTURE_HEIGHT * FAR_PAINT_GROW) * 8
 }

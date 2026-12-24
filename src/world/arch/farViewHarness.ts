@@ -19,7 +19,7 @@
 import * as THREE from 'three/webgpu'
 import { presetCell, resolvedQualityProfile, type QualityLevel } from '../../core/quality'
 import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchSite, type FarViewTier } from './contract'
-import { archFarView, farViewTier } from './farViewParams'
+import { archFarPaint, archFarView, farViewPaintBytes, farViewTier } from './farViewParams'
 import { FarView } from './FarView'
 import { buildFarMesh, farMeshIndices } from './farMesh'
 import { buildFarWorld, farHeightAt, farRecipe, farSeaDip, type FarWorld } from './farWorld'
@@ -122,6 +122,8 @@ const level = Math.max(0, Math.min(5, Math.round(num('level', 3)))) as QualityLe
 const profile = resolvedQualityProfile()
 const tier: FarViewTier = q.has('tier') ? Math.max(0, Math.min(2, Math.round(num('tier', 2)))) as FarViewTier : farViewTier(Number(presetCell(archFarView.def.id, level, profile) ?? archFarView.def.default))
 bench.profile = profile; bench.level = level; bench.tier = tier
+// How the painted stills are painted comes from the level's row too: the light way on the mobile profile.
+archFarPaint.value = Number(presetCell(archFarPaint.def.id, level, profile) ?? archFarPaint.def.default)
 const view = new FarView({ renderer, tier: () => tier, curve: false, worker: !q.has('noworker'), holdGround: q.has('hold'), benchMarker: q.has('marker') })
 scene.add(view.apertureMesh)
 // By default the far view finds the far arch's site itself; ?farSite=bench hands it the bench's own pick.
@@ -130,6 +132,7 @@ bench.far = farDest
 { const hour = farRecipe(farDest).values['sun.timeOfDay']; bench.farHour = typeof hour === 'number' ? hour : 16.5 }
 view.warm()
 bench.targetBytes = view.targetBytes
+bench.ms.paintBytes = farViewPaintBytes()
 
 const camera = new THREE.PerspectiveCamera(num('fov', 62), innerWidth / innerHeight, 0.3, 30000)
 const dist = num('dist', 38), side = num('side', 5), eye = num('eye', 2.6)
@@ -154,7 +157,7 @@ place(dist)
   const sunAt = (q.get('sun') ?? '').split(',').map(Number)
   if (sunAt.length === 3 && sunAt.every(Number.isFinite)) view.setSun([sunAt[0], sunAt[1], sunAt[2]])
 }
-const level = new THREE.Vector3()
+const levelPoint = new THREE.Vector3()
 view.fill = num('fill', 0)
 view.dissolve = num('dissolve', 0)
 
@@ -175,13 +178,13 @@ renderer.setAnimationLoop(() => {
   {
     // Where the level line falls on the screen (0 top, 1 bottom), and how high each eye stands.
     const site = view.farSite
-    level.copy(camera.position).add(camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize().multiplyScalar(1000)).project(camera)
+    levelPoint.copy(camera.position).add(camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize().multiplyScalar(1000)).project(camera)
     const sea = farCopy.liquid.kind === 'none' ? null : farCopy.liquid.level
     const above = site ? view.farEye.y - (site.pose.p[1] - ARCH_OPENING_HEIGHT / 2) : NaN
     const overSea = sea === null ? NaN : view.farEye.y - sea
     const dip = farSeaDip(view.farRadius, overSea)
     bench.horizon = {
-      levelRow: (1 - level.y) / 2, nearEyeAboveSill: camera.position.y - sillY, farEyeAboveSill: above, farEyeAboveSea: overSea,
+      levelRow: (1 - levelPoint.y) / 2, nearEyeAboveSill: camera.position.y - sillY, farEyeAboveSill: above, farEyeAboveSea: overSea,
       // How far under level the far sea's edge sits: on the game's round planet, and as the far view's own bend draws it.
       farRadius: view.farRadius, gameSeaDipDegrees: dip.game, drawnSeaDipDegrees: dip.drawn,
     }

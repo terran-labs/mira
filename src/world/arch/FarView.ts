@@ -43,7 +43,7 @@ import { FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarFineMesh, bu
 import { FAR_DEPTH_SPAN, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, farHeightAt, farPlanetRadius, farRecipe, farSky, farWorldSteps, type FarWorld } from './farWorld'
 import type { FarWorldRequest, FarWorldResponse } from './farWorld.worker'
 import {
-  FAR_CUBE_SIZE, FAR_LONG_TAN, FAR_LOW_RATE_INTERVAL, FAR_PAINTED_AS, FAR_PICTURE_HEIGHT, FAR_PICTURE_SAMPLES, FAR_PICTURE_WIDTH, FAR_PLANE_SAMPLES, FAR_PLANE_WIDTH, FAR_WIDE_TAN, archFarAir, archFarDetail, archFarExposure, archFarRange, farViewTargetBytes, farViewTier,
+  FAR_CUBE_SIZE, FAR_LONG_TAN, FAR_LOW_RATE_INTERVAL, FAR_PAINTED_AS, FAR_PAINT_GROW, FAR_PICTURE_HEIGHT, FAR_PICTURE_SAMPLES, FAR_PICTURE_WIDTH, FAR_PLANE_SAMPLES, FAR_PLANE_WIDTH, FAR_WIDE_TAN, archFarAir, archFarPaint, archFarDetail, archFarExposure, archFarRange, farViewTargetBytes, farViewTier,
 } from './farViewParams'
 
 type N = any // TSL node
@@ -412,6 +412,11 @@ export class FarView {
    * (null: the hour handed to `setDestination`, or the hour the recipe opens at). The game's sun
    * moves with both, so the caller that knows the destination room's clock should hand this in.
    * Call when the sun has moved enough to see: it refills the sky table and redraws the picture.
+   *
+   * Nothing calls this yet. Until the server sends a destination room's day anchor (`sun.timeOfDay`,
+   * `sun.dayEpoch`, `sun.dayLength`) with the destination, the far view shows the recipe's hour at
+   * the far site. That is exact for a public world nobody has entered. An occupied room whose host
+   * moved its day anchor shows a different hour through the arch than the player arrives in.
    */
   setSun(sun: readonly [number, number, number] | null): void {
     this.sun = sun ? [sun[0], sun[1], sun[2]] : null
@@ -846,7 +851,11 @@ export class FarView {
    */
   private paint(): void {
     if (this.wide && this.long) {
-      const through = new THREE.RenderTarget(FAR_PICTURE_WIDTH, FAR_PICTURE_HEIGHT, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, depthBuffer: true, samples: FAR_PICTURE_SAMPLES })
+      // Four samples a pixel where the level affords the memory. Else one sample in a picture 1.4 times the
+      // size each way, which the copy below smooths down: WebGPU has no two-sample picture, only one or four.
+      const fine = archFarPaint.value >= 0.5
+      const grow = fine ? 1 : FAR_PAINT_GROW
+      const through = new THREE.RenderTarget(Math.round(FAR_PICTURE_WIDTH * grow), Math.round(FAR_PICTURE_HEIGHT * grow), { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, depthBuffer: true, samples: fine ? FAR_PICTURE_SAMPLES : 0 })
       through.texture.minFilter = through.texture.magFilter = THREE.LinearFilter
       try {
         this.draw(() => {
@@ -1042,7 +1051,7 @@ export class FarView {
       const fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5))
       const lit = albedo.mul(this.uSunlight.mul(sun).add(fill)).div(Math.PI).toVar()
       // A lake, river or pool: molten where the world's inland liquid is, else a mirror of its sky.
-      const sight = normalize(world.sub(cameraPosition))
+      const sight: N = normalize(world.sub(cameraPosition))
       const mirror = this.skyAt(reflect(sight, vec3(0, 1, 0))).mul(0.55).add(albedo.mul(this.uFillSky).mul(0.25 / Math.PI))
       // Molten rock makes its own light, whatever the hour: bright enough to hold at a day exposure.
       lit.assign(mix(mix(mirror, albedo.mul(14), this.uInlandLava), lit, tint.a))
@@ -1062,7 +1071,7 @@ export class FarView {
       const world = this.flatWorld().toVarying('farFlat')
       const uv = world.xz.add(this.uTile.xy).mul(this.uTile.z).add(0.5).add(0.5 / (FAR_WORLD_CELLS - 1))
       const deepness = texture(this.depthTex, uv).r
-      const sight = normalize(world.sub(cameraPosition))
+      const sight: N = normalize(world.sub(cameraPosition))
       const g1 = fastNoise3(vec3(world.x.mul(0.09), this.uTime.mul(0.12), world.z.mul(0.09)))
       const g2 = fastNoise3(vec3(world.x.mul(0.021), 3.7, world.z.mul(0.021)))
       const g3 = fastNoise3(vec3(world.x.mul(0.09).add(40), this.uTime.mul(0.12), world.z.mul(0.09)))
