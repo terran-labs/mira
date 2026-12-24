@@ -76,7 +76,8 @@ const PACE = 1.4, BACK = .7, WALK = 2
 /** Past a vehicle slower than this a goat is not carried, metres a second: there it would only look like sliding. Its field
  * still takes over where the goat could not stand on either side, or when a driver steers after it until they touch. */
 const CREEP = 2
-/** How far inside the room it likes a goat may be left on foot as a vehicle comes past, metres: by any, and by a slow one. */
+/** How far inside the room it likes a goat of unit scale may be left on foot as a vehicle comes past, metres: by any, and by a
+ * slow one. Half of the second is for the goat's own size: the room a kid likes has less to spare in it. */
 const SNUG = .4, BRUSH = .6
 /** How near a slow vehicle has to be before a goat is carried from it, seconds, and how fast it is then carried, metres a second. */
 const LAST = .5, GENTLY = 3
@@ -183,7 +184,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     // On foot, in good time and no faster than that takes; at its briskest walk when an easy one would be late.
     going = Math.min(spot.push > .15 + 1.1 * pace * time ? brisk : pace, Math.max(.4 * pace, 1.3 * spot.push / Math.max(.05, time)))
     // Carried only when that would leave it in the way of the vehicle itself: never just to make room for another goat.
-    const slow = speed < CREEP, short = flank - side * beside - (slow ? BRUSH : SNUG), nowhere = poorFooting(tx, tz)
+    const slow = speed < CREEP, short = flank - side * beside - (slow ? BRUSH * (1 + goat.scale) / 2 : SNUG), nowhere = poorFooting(tx, tz)
     late = goat.field && moving && short > 0 && ((!slow || time < LAST) && short > 1.1 * brisk * time || nowhere)
     // One the vehicle would clear as it is stays where it stands sooner than step onto ground that will not hold it.
     if (nowhere && short <= 0 && !ride.carried) { tx = ride.x; tz = ride.z }
