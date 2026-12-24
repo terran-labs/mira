@@ -158,6 +158,14 @@ export const GEOMORPH = {
   troughRamp: 0,
   /** How far (m) the wall may stand over the alp's inner edge; the shelf behind it is then that much higher than the ramps arrive. */
   troughOver: 0,
+  /**
+   * The glaciated range's rock keeps this share of the crag world's own relief: the crag field less
+   * its blur over cragRadius metres, added on the rock roof and the trough wall. The drawn profile
+   * alone is a tent, and from the pad a tent reads as a dome; the crags' towers and notches are
+   * what made the old skyline a mountain's. 0 leaves the profile as drawn.
+   */
+  crag: 0,
+  cragRadius: 48,
   /** How quickly a ramp's side becomes wall, in the gap noise's own units. */
   troughEdge: 0.06,
   footShare: 0.3,
@@ -1148,6 +1156,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   const inside = new Float64Array(fineCount)
   for (let k = 0; k < fineCount; k++) inside[k] = excess[k] > 8 ? 1 : 0
   const footprint = blur(inside, fineN, Math.max(1, Math.round(T.footprintReach / fineCell)), 2, fineScratch)
+  const cragMid = T.glaciate && T.crag > 0 ? blur(excess, fineN, Math.max(1, Math.round(T.cragRadius / fineCell)), 2) : null
   if (T.glaciate) {
     // The #807 uplift rises to full height across the crag mask's edge, a few tens of metres, so a
     // range is born as a wall whatever erodes it afterwards (measured: 31 to 35 degrees at every
@@ -1342,6 +1351,14 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           q = peak * rise / (T.summit - alp)
           // A cirque can be cut at the foot of the rock.
           if (u > 0.02 && u < 0.14) headSite[k] = 1
+        }
+        if (cragMid) {
+          const onRock = smoothstep(0, 0.25, q)
+          const w = onRock > wallRock ? onRock : wallRock
+          if (w > 0) {
+            const d = T.crag * (excess[k] - cragMid[k]) * w
+            y += d < -0.5 * y ? -0.5 * y : d
+          }
         }
         target[k] = y
         zoneT[k] = 1 + (q > 0.2 * wallRock ? q : 0.2 * wallRock)
