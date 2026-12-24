@@ -161,11 +161,49 @@ it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
         }
         return surface
       }
+      // At the centre of the eye the most forward vertex on each open
+      // shell is the lash line. Follow those vertices for a minute, using
+      // the actual mesh on this device rather than a nominal blink value.
+      const awake = { feed:0, alert:0, turn:0, pace:0, rest:0, stride:0 }
+      animate(0,awake)
+      top.updateMatrixWorld(true)
+      const margin = (name: string) => {
+        const lid = root.getObjectByName(name)!
+        const local = lid.matrixWorld.clone().invert()
+        const edge = new THREE.Vector3()
+        for (const mesh of meshes) {
+          if (!mesh.name.includes('near coat')) continue
+          const place = skinPlacer(mesh,local), index = mesh.geometry.attributes.skinIndex
+          for (let i = 0; i < index.count; i++) {
+            if (mesh.skeleton.bones[index.getX(i)].name !== name) continue
+            place(i,point)
+            if (point.z > edge.z) edge.copy(point)
+          }
+        }
+        expect(edge.z).toBeGreaterThan(0)
+        return () => edge.y * Math.cos(lid.rotation.x) - edge.z * Math.sin(lid.rotation.x)
+      }
+      const upper = margin('Right upper lid'), lower = margin('Right lower lid')
+      const opening = () => Math.max(0, upper() - lower()) / .058
+      expect(opening()).toBeGreaterThan(.8)
+      animate(0,{...awake,rest:1})
+      expect(opening()).toBeGreaterThan(.45)
+      expect(opening()).toBeLessThan(.55)
+      const frames = 60 * 60
+      let open = 0, peak = -1, least = Infinity
+      for (let frame = 0; frame < frames; frame++) {
+        animate(frame / 60, awake)
+        const share = opening()
+        if (share > .8) open++
+        if (share < least) { least = share; peak = frame / 60 }
+      }
+      expect(open / frames).toBeGreaterThanOrEqual(.95)
+      expect(least).toBe(0)
       for (const s of [-1,1]) {
-        expect(visible(2.7,s,0)).toBe('cornea')
-        expect(visible(0,s,.014)).toMatch(/upper lid/)
-        expect(visible(0,s,0)).toMatch(/upper lid/)
-        expect(visible(0,s,-.018)).toMatch(/lower lid/)
+        for (const y of [-.0232,0,.0232]) expect(visible(0,s,y)).toBe('cornea')
+        expect(visible(peak,s,.014)).toMatch(/upper lid/)
+        expect(visible(peak,s,0)).toMatch(/upper lid/)
+        expect(visible(peak,s,-.018)).toMatch(/lower lid/)
       }
       // Touchdown and liftoff for each foreleg, including the opposite
       // phases of the walk and trot. A blade leaning backwards causes a shelf.
