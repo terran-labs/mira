@@ -183,7 +183,8 @@ describe('Yeti skin', () => {
             if (p.y < Math.min(a.y,b.y,c.y) || p.y > Math.max(a.y,b.y,c.y)) continue
             if (ray.intersectTriangle(a, b, c, false, hit)) skinX = Math.min(skinX, Math.abs(hit.x))
           }
-          if (!(skinX < Math.abs(p.x))) throw Error(`Cloth inside torso at ${p.toArray()} on level ${level}, skin at ${skinX}`)
+          if (!(skinX < Math.abs(p.x)))
+            throw Error(`Cloth vertex ${i} inside torso at ${p.toArray()} on level ${level} in ${JSON.stringify(set)}, skin at ${skinX}`)
           if (p.x > 0) front++
           else back++
         }

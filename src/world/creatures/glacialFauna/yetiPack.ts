@@ -106,7 +106,11 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
         // The return slides with the top of the strap as the chest folds.
         // Share the bend down to the underarm. A short handoff at the sternum
         // pulled two rows of the back strap apart in the huddle.
-        const ribs = (1 - loose) * .52 * (1 - smooth(p.y, 1.52, 2.2))
+        const band = .52 * (1 - smooth(p.y, 1.52, 2.2))
+        // Between the straps the tie rests on the belly. Match the torso's
+        // chest cut here, fading back to the strap weights before each seam.
+        const tie = p.x > 0 ? 1 - smooth(abs(p.z) / width, .08, .30) : 0
+        const ribs = (1 - loose) * THREE.MathUtils.lerp(band, 1 - smooth(p.y, 1.7, 2.18), tie)
         if (ribs) shares.set(b.ribs, ribs)
         if (1 - loose > ribs) shares.set(b.chest, 1 - loose - ribs)
         if (loose) shares.set(load, loose)
@@ -126,7 +130,8 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
     strip(simple ? 6 : 14, simple ? 1 : 4, (t, u) => {
       const z = (t - .5) * .798 * width
       const a = Math.atan2(-.135 + (u - .5) * .118, .52 * width * Math.sqrt(1 - (z / (.595 * width)) ** 2))
-      return onSkin(a, z, .063 + .014 * sin(PI * u))
+      // The six straight spans of the middle tie cut inside the fitted arc.
+      return onSkin(a, z, .063 + (simple ? .012 : .014 * sin(PI * u)))
     }, border, .81, .118)
     if (!simple) strip(6, 4, (t, u) => onSkin(-.425 + .38 * t, (u - .5) * .085, .075 + .046 * sin(PI * t)), () => cream, .23, .085)
 
