@@ -23,6 +23,7 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `wait <id>` | Returns when that job is done, with its last lines |
 | `drop <id>` | Withdraws a job that has not started |
 | `first <id>`, `next <id>` | Puts a waiting job with the release, or right behind it |
+| `release <id>` | The release operator names the suite a release needs: it waits at the gate 15 minutes at most |
 | `urgent`, `accept` | The coordinator's lists of branches and issues that go first |
 | `work [--hours H] [--memory GiB]` | Runs jobs for H hours, then finishes what is running |
 | `drain` | The worker starts nothing more and ends with its last job |
@@ -81,8 +82,9 @@ The box is shared, so the worker looks before every start and starts nothing whi
 - the one-minute load is above twice the cores (64). This is the backstop, not the gate.
 
 What is running finishes. A release's suite is first in line and waits like the rest, but
-`wait` does not wait for it without end: after 15 minutes without a start it ends with exit 3 and the reason, the
-job keeps its place, and the coordinator decides (#1050). `list` ends with
+for 15 minutes at most when its operator has named it with `release <id>`: then it starts anyway, on four or eight
+workers, and its log begins with `STARTED PAST THE GATE`. Only a suite of a release branch can be named, and nothing
+else ever starts past the gate. When nobody named it, `wait` ends after those 15 minutes with exit 3 and says how (#1050). `list` ends with
 the line `held since HH:MM: ...` naming which of the two holds it. Suites run one at a time.
 
 Why processors and not the load: on 24 December 2026 the load read 73 to 92 while 13.5 of the 32 cores
@@ -140,7 +142,7 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/turn.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends TURN TEST PASS 9/9
     bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 7/7
     bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 14/14
-    bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 14/14
+    bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 17/17
     bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3
     bash tools/nexus/tests/strays.sh "$PWD/tools/nexus/nexus-queue.py"  # ends STRAYS TEST PASS
     bash tools/nexus/tests/result.sh "$PWD/tools/nexus/nexus-queue.py"  # ends RESULT TEST PASS

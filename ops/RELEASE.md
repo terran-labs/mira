@@ -42,9 +42,8 @@ the owner, 24 December 2026: "This box needs to be responsive at all times."). B
 operator queues the suite on Nexus for the exact commit to be frozen and pulls its result back:
 
     python3 ~/mira-runner/nexus-queue.py add suite <commit>        # on Nexus, after shipping the commit there
+    python3 ~/mira-runner/nexus-queue.py release <the id it prints>   # a release needs it: 15 minutes at the gate at most
     python3 ~/mira-runner/nexus-queue.py wait <the id it prints>
-    # `wait` ends with exit 3 when the suite has not started after 15 minutes, for example because other
-    # people keep the machine busy. It keeps its place; tell the coordinator, who decides to wait on or not.
     # then copy ~/mira-queue/suites/suite-<commit>.json from Nexus to ../Syn3h-stable/nexus-suites/
     # on the Mac, or name the pulled file in MIRA_NEXUS_SUITE_RESULT
 

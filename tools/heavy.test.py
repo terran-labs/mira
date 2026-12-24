@@ -409,12 +409,28 @@ runpy.run_path({script!r}, run_name='__main__')
                 self.assertEqual(out.returncode, 2, f'{command}: {out.stdout}{out.stderr}')
                 self.assertIn(f'refused: {what}', out.stderr, command)
                 self.assertNotIn('ran-', out.stdout, command)
-        self.assertIn('(it runs `npx vitest run`)', run(['./outer.sh']).stderr)
+        self.assertIn('(it runs `vitest run`)', run(['./outer.sh']).stderr)
         self.assertEqual(run(['npm', 'test'], MIRA_HEAVY_BYPASS='1').returncode, 2, 'a bypass takes no slot, and still runs no suite here')
         for command in (['timeout', '60', 'npx', 'vitest', 'run', 'tests/a.test.ts'], ['bash', 'named.sh'], ['bash', '-c', 'npx tsc --noEmit && npx vitest run tests/a.test.ts 2>&1'],
                         ['npm', 'run', 'dev'], ['npm', 'run', 'typecheck'], ['npm', 'run', 'test:tools'], ['node', '--test', 'shots.mjs'], ['sh', '-c', 'command -v vitest']):
             out = run(command)
             self.assertEqual(out.returncode, 0, f'{command}: {out.stderr}')
+
+    def test_a_check_on_another_node_is_refused_with_the_way_to_get_the_right_one(self):
+        # The bug: a login shell found Node 26 and a plain one 24, so two builders could see two results (#1050).
+        home = self.root / 'home'; bins = {}
+        for version in ('v26.9.0', 'v24.14.1', 'v24.9.0'):
+            folder = home / '.nvm/versions/node' / version / 'bin'; folder.mkdir(parents=True); bins[version] = folder
+            (folder / 'node').write_text(f'#!/bin/sh\n[ "$1" = -v ] && echo {version} || echo ran\n'); (folder / 'node').chmod(0o755)
+            (folder / 'npx').write_text('#!/bin/sh\necho ran\n'); (folder / 'npx').chmod(0o755)
+        def run(version, command, **extra):
+            return subprocess.run(['sh', str(SCRIPT), *command], env={**self.env, 'HOME': str(home), 'PATH': f'{bins[version]}:{os.environ["PATH"]}', **extra}, capture_output=True, text=True, timeout=LIMIT)
+        wrong = run('v26.9.0', ['npx', 'vitest', 'run', 'tests/a.test.ts'])
+        self.assertEqual((wrong.returncode, wrong.stdout), (2, ''))
+        self.assertEqual(wrong.stderr.strip(), f'heavy: refused: checks use Node 24 and this shell has v26.9.0: put PATH="{bins["v24.14.1"]}:$PATH" before the same command')
+        for out in (run('v24.9.0', ['npx', 'tsc']), run('v26.9.0', ['env', f'PATH={bins["v24.14.1"]}:/usr/bin:/bin', 'npx', 'tsc']), run('v26.9.0', ['echo', 'ran']),
+                    run('v26.9.0', ['node', 'x.mjs'], MIRA_HEAVY_RELEASE='1')):
+            self.assertEqual((out.returncode, out.stdout.strip()), (0, 'ran'), out.stderr)
 
     def test_a_release_never_waits_behind_the_job_in_the_heavy_slot(self):
         # The bug: a preview server or a phone job held the one heavy slot for hours, and a release waited for it

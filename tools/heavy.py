@@ -5,6 +5,7 @@ import json
 import re
 import os
 import shlex
+import shutil
 from pathlib import Path
 import signal
 import subprocess
@@ -663,6 +664,35 @@ def refuse_what_nexus_runs(argv):
     sys.exit(2)
 
 
+# The Node that checks use, as on Nexus and in GitHub's own checks. Shells differ: on 24 December 2026 a plain zsh here
+# found 24.14.1 and a login shell 26.9.0, and the M5's 26.4.0 and 22.23.2, so two people could see two results.
+NODE_MAJOR = 24
+RUNS_ON_NODE = ('node', 'npm', 'npx', 'pnpx', 'vitest', 'tsc', 'tsx', 'vite', 'playwright')
+
+
+def refuse_another_node(argv):
+    """Exit 2 with one line when a check started by hand would run on another Node than NODE_MAJOR. A release is let
+    through: it is not a check, and it must not stop half way for this. So is a Node that does not say its version."""
+    args = unwrap(argv)
+    cmd = os.path.basename(args[0]) if args else ''
+    if cmd not in RUNS_ON_NODE or os.environ.get('MIRA_HEAVY_RELEASE'):
+        return
+    path = next((a[5:] for a in argv[:len(argv) - len(args)] if a.startswith('PATH=')), os.environ.get('PATH'))
+    node = args[0] if cmd == 'node' and '/' in args[0] else shutil.which('node', path=path)
+    try:
+        said = subprocess.run([node, '-v'], capture_output=True, text=True, timeout=30).stdout.strip() if node else ''
+    except (OSError, subprocess.SubprocessError):
+        said = ''
+    version = re.fullmatch(r'v(\d+)\.\d+\.\d+', said)
+    if not version or int(version[1]) == NODE_MAJOR:
+        return
+    kept = [p for folder in ('.nvm/versions/node', 'toolchains') for p in (Path.home() / folder).glob(f'*v{NODE_MAJOR}.*/bin/node')]
+    best = max(kept, key=lambda p: [int(n) for n in re.findall(r'\d+', p.parts[-3])[:3]], default=None)
+    get = f'put PATH="{best.parent}:$PATH" before the same command' if best else f'run `nvm install {NODE_MAJOR}` first'
+    print(f'heavy: refused: checks use Node {NODE_MAJOR} and this shell has {said}: {get}', file=sys.stderr)
+    sys.exit(2)
+
+
 def select_lane(argv):
     lane_env = os.environ.get('MIRA_HEAVY_LANE', '').strip().lower()
     if lane_env:
@@ -852,6 +882,7 @@ if len(sys.argv) == 4 and sys.argv[1] == 'hold' and sys.argv[2] in ('gate', 'run
     sys.exit(0)
 
 refuse_what_nexus_runs(sys.argv[1:])
+refuse_another_node(sys.argv[1:])
 if os.environ.get('MIRA_HEAVY_BYPASS'):  # no slot, but what belongs on Nexus is refused all the same
     os.execvp('nice', ['nice', '-n', '5', *sys.argv[1:]])
 lane = select_lane(sys.argv[1:])

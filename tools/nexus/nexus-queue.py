@@ -17,6 +17,8 @@
   drop <id>             withdraw a job that has not started
   first <id>            put a waiting job ahead of everything, with the release
   next <id>             put a waiting job right behind the release's
+  release <id>          the release operator only: this waiting suite of a release branch is the one a release needs.
+                        It waits at the gate like the rest, but 15 minutes at most, then it starts anyway
   urgent [add|remove <branch>...]  branches whose jobs go with the release, for a fault that is live
   accept [add|remove <issue or job id>...]   the issues, or single jobs, that go before other work
                         The coordinator keeps both lists. Without add or remove they are only shown
@@ -36,7 +38,8 @@ on, and it is tried again each time a later job ends. After an hour of standing 
 line, so that whoever waits for it is woken and can decide.
 How many run at once is worked out before each start from what other people are using: see room().
 No new job starts while more than three quarters of the cores are busy, or while the one-minute load is above twice
-the number of cores, whoever is using them. What is running finishes, a release waits like the rest, and `list`
+the number of cores, whoever is using them. What is running finishes, a release waits like the rest (a suite named
+with `release` for 15 minutes at most, and it is the only job that ever starts past the gate), and `list`
 ends with a line that says which of the two holds the line and since when.
 One file per job moves through ~/mira-queue/waiting, running and done. The result of job X is
 ~/mira-queue/results/X.txt (the last lines) and X.tgz (everything it kept, for one transfer to the host)."""
@@ -77,7 +80,9 @@ HEAD_START_S = 1800  # how much later than another job an accepted one may come 
 # to other people, so a gate on the load alone would have parked the whole line behind a number we do not make.
 BUSY_LIMIT = float(os.environ.get('NEXUS_BUSY_LIMIT') or 0.75 * os.cpu_count())
 LOAD_LIMIT = float(os.environ.get('NEXUS_LOAD_LIMIT') or 2 * os.cpu_count())
-# How long `wait` waits for a release's suite to start before it ends with the reason, so that somebody decides (#1050).
+# How long a release's suite waits at the gate (#1050). One named with `release` starts then anyway, on four or eight
+# workers at low priority: the coordinator's ruling of 24 December 2026, for that suite and for nothing else. For one
+# that was not named, `wait` ends then with the reason, so that somebody decides.
 RELEASE_WAITS_S = float(os.environ.get('NEXUS_RELEASE_WAITS_S') or 900)
 GATE = ROOT / 'gate'  # what holds the line now and since when, written by the worker for `list`
 # Longer than the scripts' own limits, which stop the work itself; this one also covers a wait for a slot.
@@ -396,15 +401,24 @@ def holds(box):
     return '+'.join(by), ' and '.join(why)
 
 
+def release_suite(job):
+    return job.get('type') == 'suite' and bool(re.match(r'release/', job.get('branch') or ''))
+
+
+def may_pass_gate(job):
+    """Only the suite of a release branch, named with `release`, and only once it has waited RELEASE_WAITS_S."""
+    return bool(job.get('release')) and release_suite(job) and time.time() - job['added'] > RELEASE_WAITS_S
+
+
 def say_release_waits(jid):
-    """End `wait` with exit 3 and the reason when a release's suite has not started within RELEASE_WAITS_S. The gate
-    holds it like every other job, because the box belongs to other people too; so the release gets a decision
-    instead of a wait without end. The job keeps its place. For any other job, and once it runs, this does nothing."""
+    """End `wait` with exit 3 and the reason when a release's suite has still not started: after RELEASE_WAITS_S when
+    nobody named it, and five minutes later when somebody did, since the worker should have started it by then. The
+    job keeps its place. For any other job, and once it runs, this does nothing."""
     try:
         job = json.loads((WAITING / f'{jid}.json').read_text())
     except FileNotFoundError:
         return
-    if 'type' not in job or rank(job, set())[0][0] != 0:
+    if not release_suite(job) or job.get('release') and time.time() - job['added'] < RELEASE_WAITS_S + 300:
         return
     try:
         gate = json.loads(GATE.read_text())
@@ -414,9 +428,9 @@ def say_release_waits(jid):
     order = [j['id'] for j in in_order()[0]]
     why = why or f"{order.index(jid) if jid in order else 0} jobs go before it and {len([j for j in jobs(RUNNING) if 'type' in j])} are running"
     print(f"NEXUS RELEASE WAITS {jid} has not started after {RELEASE_WAITS_S / 60:.0f} minutes: {why}.\n"
-          'It keeps its place in the line. Tell the coordinator, who decides:\n'
-          f'  wait on, up to as long again:  python3 ~/mira-runner/nexus-queue.py wait {jid}\n'
-          '  or run this suite on the Mac:  tools/ship.sh ... --beta with MIRA_BETA_SUITE_ON_MAC=<reason> (ops/RELEASE.md)')
+          'It keeps its place in the line. '
+          + ('It was named and should have started: see that a worker runs and that no other suite does (list).' if job.get('release') else
+             f'If a release needs it now, its operator names it and it starts within seconds:\n  python3 ~/mira-runner/nexus-queue.py release {jid}'))
     sys.exit(3)
 
 
@@ -540,7 +554,7 @@ def work(hours, memory):
                     print(f"[queue {time.strftime('%H:%M:%S')}] held: {why}, so no new job starts; {len(kinds)} running finish, {len(order)} wait", flush=True)
                 gate = {'since': gate['since'] if gate else time.time(), 'by': by, 'why': why, 'seen': time.time()}
                 put(GATE, gate)
-                order = []
+                order = [j for j in order if may_pass_gate(j)][:1]
             elif gate:
                 print(f"[queue {time.strftime('%H:%M:%S')}] clear after {(time.time() - gate['since']) / 60:.0f} minutes held: jobs start again", flush=True)
                 gate = None
@@ -618,14 +632,14 @@ def work(hours, memory):
                 log = RESULTS / f"{job['id']}.log"
                 with open(log, 'w') as out:
                     child = subprocess.Popen(['bash', str(RUNNER / SCRIPT[kind]), *job['args']], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
-                                             env={**os.environ, 'NEXUS_QUEUE_JOB': job['id'], 'MIRA_HEAVY_PRIORITY': '1' if rank(job, accept)[0][0] == 0 else '0'})  # first in line for a slot too
+                                             env={**os.environ, **({'NEXUS_PAST_GATE': why} if why else {}), 'NEXUS_QUEUE_JOB': job['id'], 'MIRA_HEAVY_PRIORITY': '1' if rank(job, accept)[0][0] == 0 else '0'})  # first in line for a slot too
                 job['pid'] = child.pid
                 put(RUNNING / f"{job['id']}.json", job)
                 live[job['id']] = (job, child, log, time.time())
                 kinds.append(kind)
                 fresh.append(kind)
                 started += 1
-                print(f"[queue {time.strftime('%H:%M:%S')}] {job['id']} {job.get('name', '')} started, pid {child.pid}, beside {len(kinds) - 1}, {box.idle:.0f} cores idle, other people use {box.gpu:.0f}% of the GPU, load {os.getloadavg()[0]:.0f}", flush=True)
+                print(f"[queue {time.strftime('%H:%M:%S')}] {job['id']} {job.get('name', '')} started{' past the gate' if why else ''}, pid {child.pid}, beside {len(kinds) - 1}, {box.idle:.0f} cores idle, other people use {box.gpu:.0f}% of the GPU, load {os.getloadavg()[0]:.0f}", flush=True)
                 if kind == 'cost':
                     break
         time.sleep(2)
@@ -659,6 +673,12 @@ elif what in ('first', 'next') and rest:
     job = json.loads((WAITING / f'{rest[0]}.json').read_text())
     put(WAITING / f'{rest[0]}.json', {**job, what: True})
     print(f'{rest[0]} goes {what}')
+elif what == 'release' and rest:
+    job = json.loads((WAITING / f'{rest[0]}.json').read_text())
+    if not release_suite(job):
+        sys.exit(f"{rest[0]} is not the suite of a release branch ({job.get('type')}, {job.get('branch') or 'no branch'}), so it waits at the gate like every other job")
+    put(WAITING / f'{rest[0]}.json', {**job, 'release': True})
+    print(f'{rest[0]} is a release\'s: it starts at {time.strftime("%H:%M", time.localtime(job["added"] + RELEASE_WAITS_S))} at the latest, or when no other suite runs after that')
 elif what in ('accept', 'urgent'):
     if rest:  # by name, so that nobody clears the coordinator's list while adding to it
         if rest[0] not in ('add', 'remove') or len(rest) < 2:

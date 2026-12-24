@@ -7,7 +7,7 @@ NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export HOME="$H" PATH="$H/bin:$PATH"; mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 %%s 1 1 1\\n" "$(cat "%s/idle")"\n' "$H" > "$H/bin/iostat"; chmod +x "$H/bin/iostat"
-for s in suite capture run rest; do printf '#!/bin/bash\nsleep "$2"; echo "NEXUS CAPTURE DONE x rc=0 wall=$2s"\n' > "$H/mira-runner/nexus-$s.sh"; done
+for s in suite capture run rest; do printf '#!/bin/bash\nsleep "$2"; echo "past: $NEXUS_PAST_GATE"; echo "NEXUS CAPTURE DONE x rc=0 wall=$2s"\n' > "$H/mira-runner/nexus-$s.sh"; done
 N=$(date +%s)
 J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"$2\",\"branch\":\"$4\",\"issues\":[],\"name\":\"$1\",\"args\":[\"x\",\"$5\"],\"added\":$((N - $3 * 60))}" > "$H/mira-queue/waiting/$1.json"; }
 Q() { python3 -I "$NEW" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
@@ -28,6 +28,14 @@ seen() { local n=0; until [ -e "$1" ] || [ $n -gt 120 ]; do sleep 0.5; n=$((n + 
   seen "$H/mira-queue/done/run-a.json"; seen "$H/mira-queue/done/run-b.json"; sleep 3; echo 5 > "$H/load"; wait ) &
 Q work --hours 0.02 --memory 40 | tee "$H/work.log" | cut -c1-170
 wait
+# The one exception: a release's suite that its operator named starts past the gate after the wait (3 s here). A suite
+# of a release that nobody named does not, and neither a builder's suite nor a run can be named.
+mkdir -p "$H/kept"; mv "$H/mira-queue/done" "$H/kept/done"; mkdir "$H/mira-queue/done"; echo 9999 > "$H/load"; N=$(date +%s)
+J rel-named suite 0 release/beta-2 1; J rel-unnamed suite 1 release/beta-2 1; J own-suite suite 2 b 1; J run-d run 2 b 1
+for j in rel-named own-suite run-d; do python3 -I "$NEW" release $j >> "$H/named.txt" 2>&1; echo "$j $?" >> "$H/named.rc"; done
+NEXUS_RELEASE_WAITS_S=3 Q work --hours 0.006 --memory 40 > "$H/work2.log"
+mv "$H/mira-queue/done" "$H/kept/done2"; mv "$H/kept/done" "$H/mira-queue/done"
+echo "== past the gate"; grep started "$H/work2.log" | cut -c1-150; cat "$H/named.txt"
 echo "== list while the cores were busy"; tail -1 "$H/list1.txt"
 echo "== list while the load was high"; tail -1 "$H/list2.txt"
 echo "== checks"
@@ -45,6 +53,7 @@ held = [i for i, e in enumerate(events) if e[0] == 'gate' and e[1].startswith('h
 clear = [i for i, e in enumerate(events) if e == ('gate', 'clear')]
 first = lambda j, w: next((i for i, e in enumerate(events) if e == (j, w)), None)
 q = Path(sys.argv[4])
+h = q.parent
 done = {p.stem: json.loads(p.read_text()) for p in (q / 'done').glob('*.json')}
 l1, l2 = Path(sys.argv[2]).read_text(), Path(sys.argv[3]).read_text()
 ok_order = len(held) == 2 and len(clear) == 2
@@ -62,6 +71,9 @@ checks = {
     'and went first when the line moved': first('rel-suite', 'started') is not None and first('run-c', 'started') is not None and first('rel-suite', 'started') < first('run-c', 'started'),
     'after its limit the wait for it ends with the reason and exit 3, and it keeps its place': (q.parent / 'waits.rc').read_text().strip() == '3' and 'NEXUS RELEASE WAITS rel-suite' in (q.parent / 'waits.txt').read_text() and 'one-minute load' in (q.parent / 'waits.txt').read_text() and (q.parent / 'waits.kept').exists(),
     'the wait for any other job goes on until it is done': 'RELEASE WAITS' not in (q.parent / 'waits-run.txt').read_text() and 'rc=0' in (q.parent / 'waits-run.txt').read_text(),
+    'a release suite that was named starts past the gate after its wait, and is told why': [p.stem for p in (h / 'kept/done2').glob('*.json')] == ['rel-named'] and 'rel-named rel-named started past the gate' in (h / 'work2.log').read_text() and 'past: the one-minute load' in (q / 'results/rel-named.txt').read_text(),
+    'not before': (lambda j: j['started'] - j['added'] > 3)(json.loads((h / 'kept/done2/rel-named.json').read_text())),
+    'nothing else passes it, and no other job can be named': (h / 'named.rc').read_text().split() == ['rel-named', '0', 'own-suite', '1', 'run-d', '1'] and all((q / f'waiting/{j}.json').exists() for j in ('rel-unnamed', 'own-suite', 'run-d')),
     'the gate file is gone at the end': not (q / 'gate').exists(),
 }
 for name, ok in checks.items():
