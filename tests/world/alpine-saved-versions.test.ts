@@ -17,7 +17,18 @@
  * approach's mouth on six of the eight, by design. So the checksums are gone and the reload is
  * held where that ground moved and at the places a player parks.
  *
- * Worlds: seeds 1 and 373048 at relief 0, 1 and 2, the settings the checksums were taken on.
+ * Worlds: seeds 1 and 373048 at relief 0, 1 and 2, on the settings the checksums were taken on.
+ * Relief 3 is ground from before Sierra as well (Sierra is relief 4) and the checksums covered
+ * it; the commit that rewrote this file called it Sierra's own ground, which was wrong. Its two
+ * worlds are left out only to keep the file's seconds down, since the reload they would hold is
+ * the same code on the same kind of ground.
+ *
+ * The old ground itself is not kept anywhere to load. Today's ground taken as having moved 3 m
+ * either way under the saved vehicle stands in for it: what the reload must survive is a
+ * difference between the saved height and the ground now there, whichever of the two moved.
+ * "Never falling" is read as: on the ground four seconds after the reload, with no rescue net
+ * fired and no spawn pad asked for.
+ *
  * Places on each: the arrival pad's edge, the middle of the climbing road, the monument
  * approach's mouth and 8 m up the approach from it (the ground #1060 moves), and a hollow taken
  * as flooded 2 m deep (the liquid's surface is then the seat). At each place a Buggy is saved
