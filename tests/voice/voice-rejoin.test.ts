@@ -37,11 +37,11 @@ vi.mock('../../src/voice/VoiceSession', () => ({ VoiceSession: FakeSession }))
 /** Controls made by a test, so none keeps its own timer past it. */
 const open: { dispose(): void }[] = []
 let now = 0
-const sent: { type: string; channel?: string }[] = []
+const sent: { type: string; channel?: string; open?: boolean }[] = []
 beforeEach(() => { made.length = 0; sent.length = 0; nextEnable = 'live'; now = 1_000; vi.spyOn(performance, 'now').mockImplementation(() => now) })
 afterEach(() => { for (const vc of open.splice(0)) vc.dispose(); vi.useRealTimers(); params.set(voiceOn.def.id, true); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-async function control() {
+async function control(host: { panelsOpen?(): boolean; paused?(): boolean } = {}) {
   const makeEl = (): unknown => Object.assign(new EventTarget(), {
     className: '', textContent: '', type: '', hidden: false, open: false, disabled: false, title: '',
     classList: { toggle: vi.fn(), add: vi.fn(), remove: vi.fn() }, dataset: {} as Record<string, string>,
@@ -58,7 +58,7 @@ async function control() {
     audio: { voiceContext: {} as AudioContext, unlock: async () => {}, attachSpeech: () => undefined },
     send: (message: { type: string }) => { sent.push(message) }, position: () => undefined,
     muted: () => false, mutedIds: () => [], setMuted: () => {}, onMuteChange: () => () => {},
-    isHost: () => false,
+    isHost: () => false, ...host,
   })
   open.push(vc)
   const mute = () => (vc as unknown as { mic: { onclick(): void } }).mic.onclick()
@@ -72,8 +72,8 @@ async function control() {
 }
 
 /** Into the room and the world, voice turned on by the player. */
-async function turnedOn(room = 'alpha') {
-  const c = await control()
+async function turnedOn(room = 'alpha', host: Parameters<typeof control>[0] = {}) {
+  const c = await control(host)
   c.vc.attach(room)
   await c.frame()
   c.tap()
@@ -522,5 +522,82 @@ describe('voice through a pause, with the game loop stopped', () => {
     c.tap()
     await paused(c, 300)
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+// The room shows a paused player's microphone as open or off from what this browser says (#966).
+// The bugs: an open microphone the room never hears of, or one that closed still shown as open.
+describe('the room is told whether the microphone is open', () => {
+  const told = () => sent.filter(m => m.type === 'voice-mic').map(m => m.open)
+
+  it('on joining, on each mute, and as the page hides and returns', async () => {
+    const c = await turnedOn()
+    expect(told()).toEqual([true])
+    c.mute(); c.mute()
+    expect(told()).toEqual([true, false, true])
+    ;(document as unknown as { hidden: boolean }).hidden = true
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(told().at(-1)).toBe(false)
+    ;(document as unknown as { hidden: boolean }).hidden = false
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(told().at(-1)).toBe(true)
+  })
+
+  // The room forgets a player with their old session, so the same word must be said again.
+  it('again after voice drops and returns, even when nothing changed', async () => {
+    const c = await turnedOn()
+    c.mute()
+    c.vc.detach(); c.vc.attach('alpha')
+    sent.length = 0
+    await c.frame(true, 5_000)
+    expect(c.live()).toBe(1)
+    expect(told()).toEqual([false])
+  })
+
+  it('and not before voice is on', async () => {
+    const c = await control()
+    c.vc.attach('alpha')
+    await c.frame()
+    nextEnable = 'NotAllowedError'
+    c.tap()
+    await c.settle()
+    expect(told()).toEqual([])
+  })
+})
+
+// The player's own side of the same thing: an open microphone they cannot see.
+describe('the mic chip through a pause', () => {
+  const chip = (c: Awaited<ReturnType<typeof control>>) => (c.vc as unknown as { chip: { hidden: boolean; disabled: boolean; textContent: string; onclick(): void } }).chip
+
+  it('shows in a pause even when the panels were left open, and mutes from there', async () => {
+    let paused = false
+    const c = await turnedOn('alpha', { panelsOpen: () => true, paused: () => paused })
+    await c.frame()
+    expect(chip(c).hidden).toBe(true) // the Voice tab has the same controls
+    paused = true
+    await c.frame()
+    expect(chip(c).hidden).toBe(false)
+    const openText = chip(c).textContent
+    chip(c).onclick()
+    expect(made.at(-1)!.state.muted).toBe(true)
+    expect(chip(c).textContent).not.toBe(openText)
+    paused = false
+    await c.frame()
+    expect(chip(c).hidden).toBe(true)
+  })
+
+  // The pause bar stands on the chip: if the chip went and came back, the bar would jump.
+  it('keeps its place while voice drops and returns, without claiming an open microphone', async () => {
+    const c = await turnedOn('alpha', { paused: () => true })
+    await c.frame()
+    const openText = chip(c).textContent
+    c.vc.detach()
+    await c.frame()
+    expect(chip(c)).toMatchObject({ hidden: false, disabled: true })
+    expect(chip(c).textContent).not.toBe(openText)
+    c.vc.attach('alpha')
+    await c.frame(true, 5_000)
+    expect(c.live()).toBe(1)
+    expect(chip(c)).toMatchObject({ hidden: false, disabled: false, textContent: openText })
   })
 })

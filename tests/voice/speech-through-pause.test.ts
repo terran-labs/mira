@@ -91,6 +91,19 @@ describe('speech through a pause', () => {
     expect(context.state).toBe('suspended')
   })
 
+  // The clock runs on for voice, so a game sound asked for in a pause would no longer be dropped by a
+  // stopped clock. The bug: work for sounds nobody hears, or a stale one sounding on resume.
+  it('starts no game sound in a pause that voice keeps running', () => {
+    const { audio, context, join } = playing()
+    join()
+    audio.pause(0.5); long()
+    expect(context.state).toBe('running')
+    const output = vi.fn()
+    Object.assign(audio, { output, loadingHolds: 0, cueStops: new Set() })
+    audio.play('laserHit')
+    expect(output).not.toHaveBeenCalled()
+  })
+
   it('follows the game mute during a pause', () => {
     const { audio, inner, context, join } = playing()
     join()

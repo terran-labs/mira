@@ -551,7 +551,7 @@ export class Room {
     this.onBanishes = opts.onBanishes
     this.analytics = opts.analytics
     this.trackTask = opts.track
-    this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag, opts.track)
+    this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag, opts.track, msg => this.broadcast(msg))
     this.reportSender = opts.reportPlayer ?? null
     this.reportRoomBucket = new ChatBucket(REPORT_ROOM_BURST, REPORT_ROOM_REFILL_S, this.now())
     this.maxPlayers = opts.maxPlayers ?? MAX_ROOM_PLAYERS
@@ -747,6 +747,11 @@ export class Room {
     }
     if (msg.type === 'voice-leave') {
       this.voice.leave(player)
+      return
+    }
+    // Nor saying that a microphone closed (server/voice.ts setMic gathers what it sends on).
+    if (msg.type === 'voice-mic') {
+      this.voice.setMic(player, msg.open)
       return
     }
     if (!this.budget(player, 'json')) return
@@ -1716,6 +1721,7 @@ export class Room {
       if (sendRace) this.sendTo(peer, { type: 'race', race: race ?? null })
       for (const e of savedPortals) this.sendTo(peer, { type: 'portal', from: e.from, portal: { slot: e.slot, p: e.p, n: e.n, up: e.up } })
     }
+    this.voice.welcome(peer)
     // Show the newcomer where everyone already is, even players and bots standing still.
     for (const other of this.players.values()) {
       if (other !== player && other.lastState) peer.send(encodeStored(other))

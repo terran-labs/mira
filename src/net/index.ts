@@ -431,6 +431,8 @@ export class NetClient implements System {
   /** Chat lines, mutes and display rules (src/net/chat.ts). */
   readonly chat: ChatChannel
   private voice?: VoiceControl
+  /** Whose microphone is open to the room, true, or off, false, as the room last said (#966). */
+  private readonly mics = new Map<number, boolean>()
   private voiceRoom = 0
   private readonly listenerAbort = new AbortController()
   private readonly offHooks: (() => void)[] = []
@@ -462,6 +464,7 @@ export class NetClient implements System {
         unmountVoice: this.ctx.unmountVoice,
         overlay: this.ctx.voiceOverlay,
         panelsOpen: this.ctx.voicePanelsOpen,
+        paused: () => this.pauseReason === 'user',
         isTyping: () => this.ctx.game.input.typing,
       })
     }
@@ -1658,7 +1661,7 @@ export class NetClient implements System {
       if (state) note = note ? `${note} · ${state}` : state
       tag.note = note
     }
-    for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle, r.paused ? 'PAUSED' : !r.responding ? 'NOT RESPONDING' : '')
+    for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle, r.paused ? pausedNote(this.mics.get(id)) : !r.responding ? 'NOT RESPONDING' : '')
     if (this.bots && !this.bots.remote) for (const [id, vehicle] of liveBots(this.bots.vehicles, this.ctx.game.world)) {
       if (!this.remotes.has(id)) add(id, vehicle)
     }
@@ -2982,10 +2985,16 @@ export class NetClient implements System {
       case 'voice-channel':
         this.voice?.receive(msg)
         break
+      case 'voice-mics':
+        this.mics.clear()
+        if (Array.isArray(msg.off)) for (const id of msg.off) this.mics.set(id, false)
+        if (Array.isArray(msg.open)) for (const id of msg.open) this.mics.set(id, true)
+        break
       case 'race':
         this.raceBridge.receive(msg.race)
         break
       case 'welcome': {
+        this.mics.clear() // the room says again, after this, if anyone is in voice
         const sierraWelcome = msg.params['terrain.kind'] === KIND_ALPINE && msg.params['terrain.alpineAscent'] === 1
           && msg.params['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
         if (this.offeredSierra && msg.alpineRelief4 !== true && !sierraWelcome) {
@@ -3801,6 +3810,15 @@ export class NetClient implements System {
     for (const e of this.events.slice(-3)) if (now - e.at < 5000) lines.push(e.text)
     return lines
   }
+}
+
+/**
+ * The name tag's word for a paused player (#966). A microphone left open through a pause must show,
+ * to the room as to its owner, so a player in voice says which. One who is not in voice, only
+ * listens, or has a build that cannot say (undefined) is shown as neither.
+ */
+export function pausedNote(micOpen: boolean | undefined): string {
+  return micOpen === undefined ? 'PAUSED' : micOpen ? 'PAUSED · MIC ON' : 'PAUSED · MIC OFF'
 }
 
 /** The bot manager's colours (BotManager.spawn), so a replica looks like the host's bot. */

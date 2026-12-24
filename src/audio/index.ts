@@ -1099,7 +1099,8 @@ export class GameAudio implements System {
    * `options.seconds` stretches the building swoosh to the length of the spawn hold.
    */
   play(sound: Sound, position?: Position, options?: CueOptions): void {
-    if (this.loadingHolds > 0 || this.context?.state !== 'running' || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
+    // Paused too: the clock can run through a pause for voice (speechHoldsClock), and the mix is silent.
+    if (this.paused || this.loadingHolds > 0 || this.context?.state !== 'running' || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
     // A tag beam near the listener is what the score hears as a chase. A tag counts for more.
     if (this.enabled && sound !== 'materialize') {
       let near = 1

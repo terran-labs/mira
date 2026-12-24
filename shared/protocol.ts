@@ -572,6 +572,8 @@ export type ClientMessage =
   | { type: 'voice-channel'; channel: VoiceChannel }
   /** Players this listener has muted: the room stops sending their speech. */
   | { type: 'voice-mutes'; ids: number[] }
+  /** Whether this player's own microphone is open: sent on joining voice and on every change (#966). */
+  | { type: 'voice-mic'; open: boolean }
   /**
    * `resume` is a random secret this tab keeps for this room. In a room with `game.rejoin`
    * on, a player who drops and says hello again with the same secret within the grace time
@@ -741,6 +743,12 @@ export type ServerMessage =
   /** Player `from` joined (enabled) or left voice. */
   | { type: 'voice-ready'; from: number; enabled: boolean }
   | { type: 'voice-channel'; from: number; channel: VoiceChannel }
+  /**
+   * Whose microphone is open to this room and whose is off, by player id, sent to everyone in it
+   * (#966). The whole list each time, so nobody can be left showing an old word. A player in
+   * neither list is not in voice, is only listening, or has an older build that cannot say.
+   */
+  | { type: 'voice-mics'; open: number[]; off: number[] }
   | {
       type: 'welcome'
       v: number

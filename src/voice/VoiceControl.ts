@@ -48,6 +48,8 @@ export interface VoiceHost {
   overlay?: HTMLElement
   /** The sidebar covers play: the card has the same controls, so the chip steps aside. */
   panelsOpen?(): boolean
+  /** The player's own pause holds: the panels are out of sight, whatever panelsOpen says. */
+  paused?(): boolean
   /** True while the player is typing in Chat or another text input. */
   isTyping?(): boolean
 }
@@ -156,6 +158,16 @@ export class VoiceControl {
   }
   /** The mute the session should have now: the player's own, or the hidden page's. */
   private get wantMute(): boolean { return this.keptMute || this.away }
+  /** What the room was last told of this session's microphone (#966); undefined until it is told. */
+  private micTold?: boolean
+  private tellMic(): void {
+    const session = this.session
+    if (!session || session.state.status !== 'live' || this.host.switches.listenOnly) return
+    const open = !session.state.muted
+    if (open === this.micTold) return
+    this.micTold = open
+    this.host.send({ type: 'voice-mic', open })
+  }
   private applyMute(): void {
     const session = this.session
     if (!session || session.state.status !== 'live' || this.host.switches.listenOnly) return
@@ -222,6 +234,12 @@ export class VoiceControl {
     this.render()
   }
 
+  /** What the controls show that no message announces: a change in it draws them again. */
+  private get lookKey(): number {
+    return (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (this.driving ? 4 : 0) | (this.panelsShown ? 8 : 0) | (this.host.paused?.() === true ? 16 : 0)
+  }
+  /** The Voice tab can be seen, so the chip steps aside. A pause hides the panels, open or not, and keeps the chip. */
+  private get panelsShown(): boolean { return this.host.panelsOpen?.() === true && this.host.paused?.() !== true }
   private get live(): boolean { return this.session?.state.status === 'live' }
 
   /** The room offers voice and the socket is up. A different room ends the wish to be in voice: other people are there. */
@@ -246,6 +264,7 @@ export class VoiceControl {
     if (!this.connected || !voiceOn.value || !this.driving || this.starting || this.session) return
     const epoch = ++this.epoch
     this.starting = true
+    this.micTold = undefined
     this.ticker ??= setInterval(this.tick, SELF_STEP_MS)
     this.message = ''
     // A return (the choice is still standing) keeps the mute and the channel; a fresh tap does not.
@@ -277,6 +296,8 @@ export class VoiceControl {
             this.readout.afterLeave()
             session.dispose()
           }
+          // The first word waits for the join to be sent (below): the room ignores one before it.
+          if (this.micTold !== undefined) this.tellMic()
           this.render()
         },
       })
@@ -296,6 +317,7 @@ export class VoiceControl {
       // microphone now, or it would be open on a hidden page (or stay shut on a visible one).
       this.applyMute()
       this.endRenewal()
+      this.tellMic()
       this.sentMutes = ''
       this.sendMutes()
       // The room starts everyone on the default channel: ask for the one the player had.
@@ -392,8 +414,7 @@ export class VoiceControl {
     this.sweepLeaving(performance.now())
     this.positionSpeakers()
     this.readLevels(performance.now())
-    const key = (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (driving ? 4 : 0) | (this.host.panelsOpen?.() === true ? 8 : 0)
-    if (key !== this.lastKey) this.render()
+    if (this.lookKey !== this.lastKey) this.render()
   }
 
   /**
@@ -582,7 +603,7 @@ export class VoiceControl {
   private render(): void {
     // A renewal is invisible: the control keeps its last picture until the new session is live.
     if (this.renewing) return
-    this.lastKey = (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (this.driving ? 4 : 0) | (this.host.panelsOpen?.() === true ? 8 : 0)
+    this.lastKey = this.lookKey
     const s = this.session?.state
     const live = s?.status === 'live'
     const listen = this.host.switches.listenOnly
@@ -617,9 +638,15 @@ export class VoiceControl {
     this.room.hidden = !this.host.isHost() || !this.connected
     setText(this.room, allowed ? 'Turn voice off for this room' : 'Allow voice in this room')
     // The chip: one tap (or M) to mute while driving, only while voice is on.
-    const chipShown = live && this.driving && !listen && this.host.panelsOpen?.() !== true
+    // In a pause it also stands through a drop and the return, so the pause bar above it never jumps.
+    const chipShown = (live || (this.wanted && this.host.paused?.() === true)) && this.driving && !listen && !this.panelsShown
     this.chip.hidden = !chipShown
-    if (chipShown) {
+    this.chip.disabled = !live // while voice is away there is no microphone to open or close
+    if (chipShown && !live) {
+      setText(this.chip, 'Voice reconnecting')
+      setAttr(this.chip, 'aria-label', 'Voice reconnecting. The microphone is off')
+      this.chip.dataset.state = 'away'
+    } else if (chipShown) {
       setText(this.chip, s!.muted ? 'Mic muted · M' : s!.speaking ? 'Speaking · M' : 'Mic on · M')
       setAttr(this.chip, 'aria-label', s!.muted ? 'Microphone muted. Unmute (M)' : 'Microphone on. Mute (M)')
       const chipState = s!.muted ? 'muted' : s!.speaking ? 'speaking' : 'on'

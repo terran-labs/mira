@@ -339,15 +339,16 @@ export class Score {
     this.resetTravel()
     this.seed = seed; this.composer = this.compose(seed); this.reliefDirty = true
   }
-  /** A pause or world handoff must earn the beat again. */
   /**
-   * The audio clock ran on without the score, as it does through a pause kept alive for voice
-   * (#966): take up from now. Not a stall, so it is not counted as one.
+   * The audio clock ran on without the score: for a whole pause kept alive for voice (#966), or
+   * for the last of an ordinary pause's fade, which can outlast the notes already scheduled. Take
+   * up from now. Not a stall, so it is not counted as one.
    */
   pickUp(): void {
     const now = this.context.currentTime
     if (this.nextTime < now) this.nextTime = now + 0.06
   }
+  /** A pause or world handoff must earn the beat again. */
   resetTravel(): void {
     this.travel.reset()
     this.mood.travel = 0
