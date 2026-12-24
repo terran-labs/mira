@@ -1,7 +1,9 @@
 import { caveToHeadlights, daylightToHeadlights } from './headlightDaylight'
 import { updateShowroomLightUniforms } from '../vehicles/skins/showroomLights'
 import { RIDE_HULL_LAYER } from '../vehicles/effects/rideOverlayState'
-import { lightTwilightReadability, skyFillSaturation } from '../../shared/previewParams'
+import { lightTwilightReadability, skyFillSaturation, skyOvercastAmbient, weatherDriveInto } from '../../shared/previewParams'
+import { applyDeckLight, overcastShare } from './sky/overcastAmbient'
+import { cellHaze, cellShareAt, easeCell } from './weather/localWeather'
 /**
  * Seam: sky, sun, shadows and fog. Nothing is baked: everything follows one sun direction.
  *
@@ -1043,6 +1045,8 @@ export function createEnvironment(
     poleHeading = Number.isFinite(poleHeading) ? turnToward(poleHeading, want, Math.min(1, dt * 0.05)) : want
     sky.aurora.pole.value.set(Math.cos(poleHeading), Math.sin(poleHeading))
   }
+  /** Share of a storm cell above the camera, eased (#871). 0 with weather.driveInto off. */
+  let cellNow = 0
   const update = (rawDt: number) => {
     if (envDisposed) return
     const dt = Number.isFinite(rawDt) && rawDt > 0 ? rawDt : 0
@@ -1264,7 +1268,12 @@ export function createEnvironment(
     // legacy moonlight night (sky.starlightNight 0) nothing here changes.
     nightLevelNow = skyStarlightNight.value > 0 ? 1 + (skyStarlightBrightness.value - 1) * night : 1
     updateFogLighting(night, nightLevelNow)
-    fogState.density = P.fogDensity.value * fogLighting.densityScale
+    // Weather you can drive into (#871): the cover above the camera, eased, thickens the haze here and
+    // greys the shade below. Off (0) reads nothing and changes nothing.
+    if (weatherDriveInto.value > 0 && sky.cloudCoverage.value > 0) {
+      cellNow = easeCell(cellNow, cellShareAt(weatherMap.map, camera.x, camera.z, cloudShadowFrame.cover, sky.cloudCoverage.value), dt)
+    } else cellNow = 0
+    fogState.density = P.fogDensity.value * fogLighting.densityScale * cellHaze(cellNow, weatherDriveInto.value)
     const moon = moonAmount(sun[1])
     const diffuse = diffuseSkyLevel(sun[1], sp)
     sky.nightColor.value.set(cachedNightTint[0] * diffuse, cachedNightTint[1] * diffuse, cachedNightTint[2] * diffuse)
@@ -1691,6 +1700,14 @@ export function createEnvironment(
       skyGround.r += skyFill * MOON_TINT[0] * 0.25
       skyGround.g += skyFill * MOON_TINT[1] * 0.25
       skyGround.b += skyFill * MOON_TINT[2] * 0.25
+    }
+    // Under a cloud deck the fill is the deck's light, not the clear sky's blue (#861). 0 changes nothing.
+    if (skyOvercastAmbient.value > 0 || cellNow > 0) {
+      // The planet's cover moves the shade everywhere; a cell overhead moves it here. The larger wins.
+      const planet = Math.min(1, skyOvercastAmbient.value) * overcastShare(sky.cloudCoverage.value)
+      const cell = Math.min(1, weatherDriveInto.value) * cellNow
+      // A thin deck is a bright dome; the heart of a cell is not, so the lift fades as the cell closes.
+      applyDeckLight(hemi.color, Math.max(planet, cell), (1 - night) * (1 - cell))
     }
     // Without air nothing lights a shadow: a floor of starlight, regolith bounce and the light
     // of a body in the sky keeps it very dark but never black (#510, light.airlessFloor).
