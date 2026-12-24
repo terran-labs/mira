@@ -13,7 +13,7 @@
  */
 import { type TerrainData, rimRadius } from '../generate'
 import { rng, subSeed } from '../noise'
-import { distanceToPolyline } from '../raster'
+import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
 import { KIND_ALPINE, LOOK_ALPINE } from '../settings'
 import { WAVE_MAX_AMPLITUDE } from '../../../../shared/water/waves'
@@ -114,7 +114,7 @@ function clearOfWorldHazards(
     const b = r.bounds
     if (x >= b.minX - pad && x <= b.maxX + pad && z >= b.minZ - pad && z <= b.maxZ + pad) {
       const minR = r.cascade ? r.width * 0.5 + 42 : r.width * 0.5 + 28
-      if (distanceToPolyline(r.points, false, x, z) < minR) return false
+      if (distanceToPolylineCapped(r.points, false, x, z, minR) < minR) return false
     }
     if (r.source && !far(r.source.x, r.source.z, r.source.radius + 30)) return false
     if (r.pool && !far(r.pool.x, r.pool.z, r.pool.radius + 30)) return false
@@ -227,7 +227,7 @@ function verifyCarveCellsSafe(
     const pt = checkPoints[i]
     for (let ri = 0; ri < data.roads.length; ri++) {
       const road = data.roads[ri]
-      if (distanceToPolyline(road.points, road.closed, pt.x, pt.z) < minRoadPolyline) return false
+      if (distanceToPolylineCapped(road.points, road.closed, pt.x, pt.z, minRoadPolyline) < minRoadPolyline) return false
     }
   }
   return true

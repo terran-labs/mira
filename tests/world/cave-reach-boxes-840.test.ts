@@ -17,6 +17,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { distanceToPolyline, distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import {
   CAVERN_REACH, type CavernPlacement, outsidePlanReach, planDistance, planReachBoxes, planReachSpan,
   planReachWindow, setPlanReachFilter, toLocal,
@@ -121,5 +122,30 @@ describe('cave search reach boxes (#840)', () => {
         }
       }
     }
+  })
+
+  it('the indexed road and river clearance answers as the full distance does', () => {
+    // The cave pass asks "is this point within `cap` of the line" through the indexed search (#840).
+    let near = 0
+    for (const planet of WORLDS) {
+      const data = on.get(planet)!
+      const lines = [...data.roads.map(r => ({ points: r.points, closed: r.closed })), ...data.lava.rivers.map(r => ({ points: r.points, closed: false }))]
+      expect(lines.length).toBeGreaterThan(0)
+      const half = data.size / 2
+      for (const line of lines) for (const cap of [0, 9.5, 28, 42]) {
+        for (let z = -half; z <= half; z += 37) for (let x = -half; x <= half; x += 41) {
+          const full = distanceToPolyline(line.points, line.closed, x, z) < cap
+          if (full) near++
+          if ((distanceToPolylineCapped(line.points, line.closed, x, z, cap) < cap) !== full) throw new Error(`clearance differs at ${x}, ${z}, cap ${cap} (${planet})`)
+        }
+        // On the line itself and just off it.
+        for (const p of line.points) for (const off of [0, cap - 1e-9, cap, cap + 1e-9]) {
+          const full = distanceToPolyline(line.points, line.closed, p.x + off, p.z) < cap
+          if (full) near++
+          if ((distanceToPolylineCapped(line.points, line.closed, p.x + off, p.z, cap) < cap) !== full) throw new Error(`clearance differs beside a vertex, cap ${cap} (${planet})`)
+        }
+      }
+    }
+    expect(near).toBeGreaterThan(100)
   })
 })
