@@ -225,7 +225,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
       })
       g.assign(at(0.9, 1.3).mul(0.035).mul(n))
     })
-    return vec2(c.mul(smoothstep(0, 2, distance)), g)
+    return vec2(c.mul(smoothstep(0, 2, distance).max(roofShade)), g)
   })().toVar()
   const grain = cracksAndGrain.y
   const shore = attribute('iceShore', 'vec2')
@@ -266,7 +266,9 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
     return out
   })().toVar()
   const burial = margin.x.max(margin.y).toVar()
-  const cracks = cracksAndGrain.x.mul(float(1).sub(burial).pow2())
+  // Bare ice under a spring's roof keeps its cracks: no drift covers them there, and without
+  // them the pool is a blank sheet.
+  const cracks = cracksAndGrain.x.mul(mix(float(1).sub(burial).pow2(), float(1), roofShade))
   const iceSurface = (Fn((_: unknown[], builder: THREE.NodeBuilder) => {
     if (useShaderF16(builder)) {
       enableF16(builder)
