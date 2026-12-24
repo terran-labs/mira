@@ -19,6 +19,7 @@ import type { Game } from '../../../core/Game'
 import { emptyInput } from '../../../core/Input'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../../core/physics'
 import { detailDistances } from '../../../vehicles/skins/mergeStatic'
+import { lampAxis, lampPoseFor } from '../../../vehicles/effects/lamps'
 import { VEHICLE_KINDS, createVehicle, type VehicleKind } from '../../../vehicles'
 import { vehicleConfigs } from '../../../vehicles/configs'
 import type { Vehicle } from '../../../vehicles/Vehicle'
@@ -147,7 +148,15 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
       const eyePoint = ride ? ride.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(0, rest.y + DEFAULT_EYE, 0)
       const hide: THREE.Object3D[] = []
       object.traverse(o => { if (o.userData.hideInRide === true) hide.push(o) })
-      const beams = addHeadlightBeams(object, [-1, 1].map(s => new THREE.Vector3(s * box.max.x * .55, box.min.y + (box.max.y - box.min.y) * .45, box.min.z + .15)))
+      const ground = kind === 'buggy' || kind === 'cyber' || kind === 'omega'
+      // Keep the beams attached to the chassis. Wider tyres and a raised spoiler
+      // change the framing box without moving either lamp.
+      const pose = ground ? lampPoseFor(kind) : null
+      const aim = new THREE.Vector3()
+      const beams = pose
+        ? addHeadlightBeams(vehicle.object, [-1, 1].map(s => new THREE.Vector3(s * pose.x, pose.y, pose.z)),
+          { angle: pose.spread, distance: pose.reach, aim: lampAxis(pose, aim) })
+        : addHeadlightBeams(object, [-1, 1].map(s => new THREE.Vector3(s * box.max.x * .55, box.min.y + (box.max.y - box.min.y) * .45, box.min.z + .15)))
 
       // Negative one restores distance control. Other values select a discrete level.
       let forced = -1
@@ -156,7 +165,6 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
         kind: 'cycle', id: 'game.special', label: 'Special (wings, flight mode)', group: 'Input', options: ['Auto', 'On', 'Off'], index: 0,
         onChange(i) { special = i },
       }]
-      const ground = kind === 'buggy' || kind === 'cyber' || kind === 'omega'
       if (ground || kind === 'jet' || kind === 'hovercraft') {
         const key = 'study1065'
         const selected = new URLSearchParams(location.search).get(key)
@@ -201,6 +209,11 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
           // The studio beams and the model's actual lamp faces use separate scenes.
           game.scene.userData.headlightLevel = state.headlights ? 1 : 0
           vehicle.update(dt, accumulator / FIXED_DT)
+          if (kind === 'buggy' && state.headlights) {
+            // The Buggy's landing distance can be tuned while the lab is open.
+            lampAxis(lampPoseFor(kind), aim)
+            for (const light of beams.lights) light.target.position.copy(light.position).add(aim)
+          }
           beams.update(state)
         },
         cockpit: { eye: eyePoint, hide },
