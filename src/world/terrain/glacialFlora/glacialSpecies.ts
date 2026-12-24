@@ -11,30 +11,18 @@ const polar = (a: number, r: number, y: number, w = 0) =>
   new T.Vector3(r * cos(a) - w * sin(a), y, r * sin(a) + w * cos(a))
 
 /**
- * How glow.w packs a species and its hidden core for the shader (#1056): `kind + CORE_BASE +
+ * How pigment.w packs a species and its hidden core for the shader (#1056): `kind + CORE_BASE +
  * CORE_SPAN * core`. The margins keep an interpolated value inside its own whole number.
  */
 export const CORE_BASE = 0.25
 export const CORE_SPAN = 0.5
 
 /**
- * A tip's light begins where the mask passes this (#1056). A part that ends in a light carries a
- * straight ramp along its length, `lit(strength) * t`, which any mesh however coarse holds
- * exactly: at full strength the light is the last tenth of the part, fading softly toward its
- * base, and a weaker tip is both shorter and dimmer. A part too thin to show a tenth of itself,
- * a needle or an icicle, takes a steeper ramp (above 1) and is lit further down.
- */
-export const TIP_FROM = 0.9
-const lit = (strength: number) => TIP_FROM + (1 - TIP_FROM) * strength
-
-/**
  * The small lights of a part (#1056), each 0 to 1 and all off unless given. They are the same
  * places at every level of detail, so a plant keeps its lights as it hands over.
  */
 interface Lights {
-  /** A lit tip: a ramp along the part, lit only above TIP_FROM. */
-  tip?: number
-  /** How strongly a part's veins carry light; where they run is drawn by the material. Ignored where the part is a bulb. */
+  /** How strongly a part's veins carry light; where they run is drawn by the material. */
   thread?: number
   /** A core hidden inside the part. */
   core?: number
@@ -43,10 +31,8 @@ interface Lights {
 interface Sample extends Lights {
   p: T.Vector3
   tint: T.Color
-  light?: T.Color
   vein?: number
   uv?: number[]
-  bulb?: number
 }
 
 // Distances in metres. Each specimen becomes a single indexed instancing source.
@@ -56,7 +42,6 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
   const kindIndex = species.indexOf(kind)
   const pos: number[] = [],
     pigment: number[] = [],
-    glow: number[] = [],
     tissue: number[] = [],
     index: number[] = []
   function patch(nx: number, ny: number, point: (u: number, v: number) => Sample) {
@@ -67,22 +52,15 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
           k = pos.length / 3
         const s = point(u, v)
         pos.push(s.p.x, s.p.y, s.p.z)
-        pigment.push(...s.tint.toArray(), s.tip ?? 0)
-        glow.push(
-          ...(s.light?.toArray() ?? [0, 0, 0]),
-          kindIndex + CORE_BASE + CORE_SPAN * Math.min(1, Math.max(0, s.core ?? 0)),
-        )
-        // The shipped look reads only a positive bulb, so a vein's strength rides below zero.
-        tissue.push(...(s.uv ?? [u, v]), s.vein ?? 0, s.bulb || -(s.thread ?? 0))
+        pigment.push(...s.tint.toArray(), kindIndex + CORE_BASE + CORE_SPAN * Math.min(1, Math.max(0, s.core ?? 0)))
+        tissue.push(...(s.uv ?? [u, v]), s.vein ?? 0, s.thread ?? 0)
         if (i && j) index.push(k - nx - 2, k - nx - 1, k, k - nx - 2, k, k - 1)
       }
   }
-  function pearl(center: T.Vector3, r: number, hue: number, shine: number) {
+  function pearl(center: T.Vector3, r: number, hue: number) {
     patch(pick(6, 4, 3), pick(4, 3, 2), (u, t) => ({
       p: polar(u * tau, r * sin(t * PI), r * 1.35 * cos(t * PI)).add(center),
       tint: color(hue),
-      light: color(hue, shine),
-      tip: 1,
       // An anther stands in front of the lit heart and catches a little of it.
       core: 0.18,
     }))
@@ -119,7 +97,6 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
           .lerp(color(0x6e6380), rib ** 3)
           .lerp(color(0xd4fcff), Math.max(0, offset.y) ** 4),
         vein: -1,
-        light: color(0x29bcff, rib ** 7 * 0.09),
         ...lights?.(t),
       }
     })
@@ -154,7 +131,7 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
         polar(az + 0.36 * sin(t * PI), t * span, 0.76 * t + 0.31 * sin(t * 6) + 0.45 * t ** 4)
           .add(spine(h))
           .add(new V(0.59 * t, 0, 0))
-      // A few arms, and always the leader, carry a light at their end. Their own stream, so the
+      // A few arms, and always the leader, carry veins to their end. Their own stream, so the
       // choice is the same at every level of detail and moves nothing else.
       const litArm = i === 12 || rng(seed + 104729 * (i + 1))() < 0.36
       // The lowest arms and the lit ones carry the trunk's veins on, thinning toward their end.
@@ -185,12 +162,7 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
               (u - 0.5) * pick(0.41, 0.74, 1.2) * (1 - 0.98 * v) * size,
             ).add(origin),
             tint: color(l % 3 ? 0x064366 : 0x34799a).lerp(color(0xe7ffff), v),
-            light: color(0x56ecff, 0.28 * v),
             vein: 0.5,
-            // Every third blade of a lit spray ends in a light, each over its own length, a
-            // seventh to a third of the blade: a few points in a cluster, one of them left in
-            // the far mesh.
-            tip: litTwig && l % 3 === 0 ? (1.05 + 0.0625 * ((l * 7 + j * 3 + i) % 5)) * v : 0,
             thread: litTwig ? 0.2 + 0.5 * (1 - v) : 0,
           }))
         }
@@ -201,11 +173,7 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
             patch(4, 1, (u, v) => ({
               p: polar(u * tau, 0.061 * (1 - v), -length * v).add(start),
               tint: color(v ? 0xa8faff : 0x26558e),
-              light: color(0x4cdcff, 0.57 * v),
               vein: 0.35,
-              // One icicle of every twig ends in a faint pale drop, and all three of a lit twig's
-              // in a brighter one, so a tree takes part close up.
-              tip: (litTwig ? 1.1 : l === 0 ? 0.97 : 0) * v,
             }))
           }
       }
@@ -217,11 +185,6 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
         a = (i * tau) / 9 + 0.37 * whorl
       const length = 2.18 - 0.47 * whorl + 0.19 * random()
       const lift = 0.44 + 0.49 * whorl + 0.25 * random()
-      // More than half the sepals end in a light, each at its own strength. Their own stream, so the choice is
-      // the same at every level of detail and moves nothing else. The far mesh keeps a third.
-      const own = rng(seed + 104729 * (i + 1))
-      const litSepal = own() < 0.6 && (tier !== 2 || i % 3 === 0)
-      const glint = lit(0.45 + 0.55 * own())
       patch(pick(16, 8, 4), pick(12, 6, 2), (u, t) => {
         const s = cos(tau * u),
           cross = sin(tau * u),
@@ -243,21 +206,14 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
           tint,
           vein: 1,
           uv: [0.5 + 0.5 * s, t],
-          // All of them carry veins out from the heart.
-          tip: litSepal ? glint * t : 0,
+          // Every sepal carries veins out from the heart.
           thread: (1 - t) ** 2,
-          light: color(i % 4 ? 0x15dbff : 0xc985ff, 0.08 + 0.19 * edge + 0.57 * t ** 6).add(
-            color(0xff8021, whorl * 0.81 * (1 - t) ** 5),
-          ),
         }
       })
     }
     patch(pick(20, 10, 5), pick(9, 6, 3), (u, t) => ({
       p: polar(tau * u + 0.41 * t, (0.29 + 0.09 * cos(10 * tau * u)) * sin(PI * t) ** 0.69, 0.49 + 1.53 * t),
       tint: color(0x9f2611).lerp(color(0xffcd60), t ** 3),
-      light: color(0xff570a, 0.55 + 0.53 * cos(10 * tau * u)).add(color(0xffeb84, 3 * t ** 6)),
-      bulb: 0.38,
-      tip: t,
       core: Math.sqrt(4 * t * (1 - t)),
     }))
     if (tier !== 2)
@@ -267,9 +223,8 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
         patch(3, 3, (u, t) => ({
           p: polar(tau * u, 0.017, 0).add(stem(t)),
           tint: color(0xff8921),
-          light: color(0xff7b11, 1.4),
         }))
-        pearl(stem(1), 0.041, 0xffbb32, 3.1)
+        pearl(stem(1), 0.041, 0xffbb32)
       }
   } else {
     // Each shepherd's crook carries a separate suspended, ribbed bell.
@@ -292,10 +247,7 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
           p,
           tint: color(0x172353).lerp(color(0xfd5993), sin(PI * t) ** 2),
           vein: 0.42,
-          bulb: sin(PI * t) ** 2,
-          light: color(0xff4911, 0.93 * sin(PI * t) ** 3).add(color(0xffc84b, rib * 0.49)),
-          // The bell hangs closed: its light is the drop at its foot, or the heart seen through its wall.
-          tip: t,
+          // The bell hangs closed: its light is the heart seen through its wall.
           core: sin(PI * t) ** 2,
         }
       })
@@ -310,7 +262,6 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
             ).add(top),
             tint: color(0x0a3b76).lerp(color(0x91ffff), t),
             vein: 0.7,
-            light: color(0x11ebff, 0.58 * t),
             thread: 0.5 * (1 - t),
           }))
         }
@@ -318,7 +269,7 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
   }
   const geo = new T.BufferGeometry()
   geo.setIndex(index)
-  for (const [name, data] of Object.entries({ position: pos, pigment, glow, tissue }))
+  for (const [name, data] of Object.entries({ position: pos, pigment, tissue }))
     geo.setAttribute(name, new T.Float32BufferAttribute(data, name === 'position' ? 3 : 4))
   geo.computeVertexNormals()
   geo.computeBoundingBox()

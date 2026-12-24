@@ -20,7 +20,7 @@ import { glacialGroundColour, type RGB } from '../glacialGround'
 import type { HeightSampler } from '../sampler'
 import { usePlantIrradiance } from '../vegBlend'
 import { createGlacialFloraAtlas, type GlacialAtlasResult } from './glacialAtlas'
-import { applyGlacialLight, createGlacialFloraMaterial, glacialLight } from './glacialMaterial'
+import { applyGlacialLight, createGlacialFloraMaterial } from './glacialMaterial'
 import { isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
 import { species, buildGlacialVariants, type BuiltGlacialVariant } from './glacialSpecies'
 
@@ -36,9 +36,8 @@ function makeGlacialWarmGeometry(): THREE.BufferGeometry {
   geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0], 3))
   geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3))
   // Four wide like the plants' own (glacialSpecies.ts), or the warmed pipeline is not theirs.
-  geo.setAttribute('pigment', new THREE.Float32BufferAttribute([1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0], 4))
+  geo.setAttribute('pigment', new THREE.Float32BufferAttribute([1, 1, 1, 0.25, 1, 1, 1, 0.25, 1, 1, 1, 0.25], 4))
   geo.setAttribute('tissue', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0], 4))
-  geo.setAttribute('glow', new THREE.Float32BufferAttribute([0, 0, 0, 0.25, 0, 0, 0, 0.25, 0, 0, 0, 0.25], 4))
   geo.computeBoundingSphere()
   return geo
 }
@@ -139,8 +138,6 @@ export class GlacialFlora implements System {
   private placed: PlacedGlacialPlant[] = []
   /** `flora.glacialGroves` as the standing plants were planned (#1056). A change plans them again. */
   private plannedGroves = glacialGroves.value
-  /** Whether the instance colours now carry each plant's ground colour, as the small lights' look reads them (#1056). */
-  private groundCarried = false
   private tilts: THREE.Quaternion[] = []
   private data = new Float32Array(0)
   private dist = new Float32Array(0)
@@ -545,13 +542,6 @@ export class GlacialFlora implements System {
     if (!this.skin || !this.variants) return
     if (dt > 0) this.skin.seconds.value += dt
     applyGlacialLight(this.skin)
-    // The shipped look reads the instance colour as a plain tint, the small lights' look as the
-    // ground's colour: write them again when the look changes.
-    const carry = glacialLight.value >= 0.5
-    if (carry !== this.groundCarried) {
-      this.groundCarried = carry
-      this.dirty = true
-    }
     const cam = this.camera.position
     const mobile = resolvedQualityProfile() === 'mobile',
       shadowLevel = shadowQuality.value
@@ -649,8 +639,8 @@ export class GlacialFlora implements System {
       else stats.far++
       const slot = mesh.count++,
         t = d[o + 6]
-      if (carry) mesh.setColorAt(slot, this.c.setRGB(d[o + 8] * t, d[o + 9] * t, d[o + 10] * t))
-      else mesh.setColorAt(slot, this.c.setRGB(t, t * 0.99, t))
+      // The ground's own colour at the plant's foot, which its material reads (#1056).
+      mesh.setColorAt(slot, this.c.setRGB(d[o + 8] * t, d[o + 9] * t, d[o + 10] * t))
       let x = d[o]
       let z = d[o + 2]
       if (size > 0) {

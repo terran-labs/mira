@@ -38,7 +38,7 @@ function assertFiniteGeometry(geo: THREE.BufferGeometry, label: string): void {
   const nor = geo.getAttribute('normal')
   expect(pos.count).toBeGreaterThan(0)
   expect(nor.count).toBe(pos.count)
-  for (const name of ['pigment', 'tissue', 'glow'])
+  for (const name of ['pigment', 'tissue'])
     expect(geo.getAttribute(name).count, label).toBe(pos.count)
   for (const attr of Object.values(geo.attributes))
     expect(attr.array.every(Number.isFinite), label).toBe(true)
