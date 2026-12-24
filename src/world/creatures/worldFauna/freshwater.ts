@@ -93,15 +93,15 @@ export function riverOtter(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
   }))
   const fur = new Sculpt(ctx, root, 'Otter coat', false, spine)
   const wet = new Sculpt(ctx, root, 'Otter face', true, fixed(root, skull))
-  const underfur = mix(otterMid, otterDark, ctx.random() * .4)
+  const underfur = mix(otterMid, otterDark, .24 + ctx.random() * .34)
   const honey = mix(otterCream, otterMid, ctx.random() * .23)
   fur.loft([
     [-.843, -.015, 0, .002, .004], [-.829, -.014, 0, .01, .014],
     [-.754, -.01, 0, .016, .023], [-.66, -.008, 0, .022, .03],
     [-.54, -.004, 0, .033, .042], [-.435, 0, 0, .045, .052],
-    [-.344, .003, 0, .061, .068], [-.277, .003, 0, .084, .088],
-    [-.213, .003, 0, .094, .099], [-.132, .002, 0, .096, .094],
-    [-.052, 0, 0, .096, .09], [.018, .002, 0, .094, .089],
+    [-.344, .003, 0, .061, .068], [-.277, .007, 0, .086, .088],
+    [-.213, .013, 0, .101, .099], [-.132, .016, 0, .109, .094],
+    [-.052, .009, 0, .105, .09], [.018, .004, 0, .096, .089],
     [.085, .008, 0, .09, .087], [.139, .014, 0, .086, .087],
     [.183, .018, 0, .078, .078], [.222, .022, 0, .069, .069],
     [.269, .03, 0, .06, .06], [.311, .044, 0, .061, .061],
@@ -110,12 +110,12 @@ export function riverOtter(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
     [snout - .047, .032, 0, .039, .053], [snout - .026, .033, 0, .034, .047],
     [snout - .01, .037, 0, .025, .033], [snout, .042, 0, .013, .017],
   ], (p, top) => {
-    const dark = mix(underfur, otterDark, smooth(top, -.22, .82))
-    const bib = smooth(p.x, -.19, .31)
+    const dark = mix(underfur, otterDark, smooth(top, -.28, .66))
+    const bib = smooth(p.x, -.16, .25)
     const face = smooth(p.x, .345, snout - .02)
     const edge = -.69 + .28 * bib + .62 * face
     return mix(dark, honey, (1 - smooth(top, edge - .22, edge + .24)) * (.04 + .65 * bib + .29 * face))
-  }, { rings: 19, nearRings: 26, steps: 2, coat: .0021, grain: 3, fixedUp: [0, 1, 0], sockets: legs.map(l => l.socket) })
+  }, { rings: 20, nearRings: 26, steps: 2, coat: .0021, grain: 3, fixedUp: [0, 1, 0], sockets: legs.map(l => l.socket) })
 
   for (const { s, x, front, shoulder, elbow, wrist, socket } of legs) {
     const f = front ? 1 : -1
@@ -153,17 +153,18 @@ export function riverOtter(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
     fur.tube([[eyeX - .016, .075, s * eyeZ, .004], [eyeX, .082, s * (eyeZ + .004), .0038],
       [eyeX + .012, .076, s * (eyeZ - .005), .002]], underfur)
     fur.oval([snout - .025, .034, s * .022], [.026, .022, .026], honey, .15, 10)
-    wet.oval([snout + .005, .056, s * .012], [.005, .003, .005], 0x100e0d, -.3, 7, true)
-    fur.tube([[snout - .005, .019, 0, .001], [snout - .016, .015, s * .031, .0018],
-      [snout - .049, .021, s * .047, .0006]], otterDark, 5)
+    wet.oval([snout + .004, .05, s * .012], [.004, .0027, .004], 0x100e0d, -.3, 7, true)
+    fur.tube([[snout - .008, .014, 0, .0007], [snout - .012, .012, s * .018, .0012],
+      [snout - .023, .014, s * .033, .0012], [snout - .033, .023, s * .043, .00035]], underfur, 5, 3)
     for (let w = 0; w < 5; w++) {
       const y = .022 + .0047 * w
       const x = snout - .011 - .005 * w
-      fur.tube([[x, y, .029 * s, .0011], [x + .006, y + .004, .056 * s, .00086],
-        [x - .016 * w, y - .028 + .009 * w, (.087 + .006 * w) * s, .00017]], honey, 5)
+      fur.tube([[x, y, .032 * s, .00093], [x + .003, y + .003, .049 * s, .0008],
+        [x - .004 * w, y + .0025 * w, .071 * s, .00061],
+        [x - .011 * w, y - .023 + .009 * w, (.091 + .006 * w) * s, .00014]], honey, 5, 3)
     }
   }
-  wet.oval([snout - .005, .054, 0], [.014, .012, .024], otterNose, .17, 14)
+  wet.oval([snout - .009, .05, 0], [.015, .0105, .024], otterNose, -.18, 14)
   fur.finish()
   wet.finish()
 
@@ -174,12 +175,13 @@ export function riverOtter(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
     // Change the amplitude with speed. Multiplying absolute time by speed would jump between strokes.
     const phase = t * (young ? 4.66 : 4.12)
     const wave = (.36 + .64 * pace) * swim
-    hips.rotation.z = -.105 * Math.sin(phase - .8) * wave
-    lumbar.rotation.z = .117 * Math.sin(phase - .22) * wave
-    chest.rotation.z = .084 * Math.sin(phase + .9) * wave
+    const arch = bank * look.play * (.045 + .04 * Math.sin(phase))
+    hips.rotation.z = -.105 * Math.sin(phase - .8) * wave + arch
+    lumbar.rotation.z = .117 * Math.sin(phase - .22) * wave - 1.8 * arch
+    chest.rotation.z = .084 * Math.sin(phase + .9) * wave + .8 * arch
     for (let i = 0; i < tail.length; ++i) {
       const lag = phase - 1.35 - i * .54
-      tail[i].rotation.z = -.13 * Math.sin(lag) * wave + .037 * rest * Math.sin(lag * .48)
+      tail[i].rotation.z = -.13 * Math.sin(lag) * wave + .037 * rest * Math.sin(lag * .48) - (i ? 0 : arch)
       tail[i].rotation.y = (.057 + .018 * i) * Math.sin(lag * .68) * (swim + rest * .56)
     }
     const glance = look.turn * (.59 + .41 * curiosity) * (1 - 2 * rest)
@@ -193,12 +195,13 @@ export function riverOtter(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
     skull.rotation.x = .13 * Math.sin(t * 1.91) * (rest + curiosity)
     for (const { s, front, shoulder, elbow, wrist } of legs) {
       const kick = Math.sin(phase + s * 1.17)
-      shoulder.rotation.z = front ? -1.04 * swim + .33 * rest : -.62 * swim + .28 * kick * wave
-      shoulder.rotation.x = s * (front ? .56 * rest - .28 * swim : -.27 * swim)
-      elbow.rotation.z = front ? -.77 * swim + .64 * rest : .42 * swim + .29 * kick * wave
-      elbow.rotation.x = s * (front ? .67 * rest : -.22 * swim)
-      wrist.rotation.z = front ? -.49 * swim + (.28 + .17 * kick) * rest : -.16 * kick * swim
-      wrist.rotation.x = s * (front ? .25 * rest : .31 * Math.cos(phase + s) * swim)
+      shoulder.rotation.z = front ? -1.04 * swim + .12 * rest : -.32 * swim + .14 * kick * wave
+      shoulder.rotation.x = s * (front ? .2 * rest - .28 * swim : -.09 * swim)
+      elbow.rotation.z = front ? -.77 * swim - (.34 + s * .075) * rest : .15 * swim + .22 * kick * wave
+      elbow.rotation.x = s * (front ? .4 * rest : -.22 * swim)
+      wrist.rotation.z = front ? -.49 * swim - (.45 + .09 * kick) * rest : -.16 * kick * swim
+      wrist.rotation.x = front ? 0 : s * .31 * Math.cos(phase + s) * swim
+      wrist.rotation.y = front ? s * .85 * rest : 0
       // Reach just before settling. Once braced, the paws stay on the bank
       // while the throat rises independently in front of the shoulders.
       if (front && s > 0) {
