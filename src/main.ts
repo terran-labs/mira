@@ -32,7 +32,7 @@ import { parallelRoomName } from './net/parallel'
 import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine } from './ui/parallelUniverse'
 import { PageLifecycle } from './core/lifecycle'
 import { PauseState, type PauseControl } from './core/pause'
-import { glassShaderSelected, liquidEligible, liquidSelected, restoreGlassMaterial, liquidQualityHint, setGlassForVisit } from './ui/glassMaterial'
+import { cssGlassLine, glassShaderSelected, liquidEligible, liquidSelected, restoreGlassMaterial, liquidQualityHint, setGlassForVisit } from './ui/glassMaterial'
 import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
@@ -489,8 +489,9 @@ async function main(): Promise<void> {
     roomTime: () => crabRoomClock?.(),
   }), 'Beach space crabs')
   const glassDiagnostics = () => {
-    if (glassStyle.value !== 0) return 'Glass: off, 0 surfaces'
-    if (!liquidEligible()) return 'Glass: ' + liquidQualityHint
+    if (glassStyle.value === 0 && !liquidEligible()) return 'Glass: ' + liquidQualityHint
+    // Flat is drawn by the shader in play on Android WebGPU (glassMaterial.ts), by CSS everywhere else.
+    if (!driveGlassActive() || (!liquidSelected() && !shell.playing)) return cssGlassLine()
     if (!shell.playing && shell.lobbyGlassContextLost) return 'Glass: lobby graphics context lost, using Glass'
     return glass?.diagnosticLine() ?? 'Glass: shader unavailable, using Glass'
   }

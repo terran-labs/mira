@@ -63,6 +63,7 @@ import { KIND_ALPINE } from '../world/terrain/settings'
 import type { BotGearHooks as BotDecisionHooks } from '../bots/gear'
 import { BotGear, botGearOptions } from '../gear/BotGear'
 import { Lasers } from '../gear/Lasers'
+import { noseWorld } from '../gear/nose'
 import { Blast } from '../gear/blast'
 import { beamAimDirection } from '../gear/aim'
 import { laserInterval, lasersAllowed, laserSpeed } from '../gear/params'
@@ -423,7 +424,7 @@ export class NetClient implements System {
   private readonly offHooks: (() => void)[] = []
 
   /** A welcome into a room that offers voice: the control exists from then on, voice still off. */
-  private async enterVoiceRoom(id: number) {
+  private async enterVoiceRoom(id: number, room: string) {
     const epoch = ++this.voiceRoom
     const audio = this.ctx.audio
     if (!this.ctx.mountVoice || !audio?.attachSpeech || !audio.unlock) return
@@ -453,7 +454,7 @@ export class NetClient implements System {
       })
     }
     this.voice.setSelf(id)
-    this.voice.attach()
+    this.voice.attach(room)
   }
 
   /** The socket dropped, or this room offers no voice: voice ends; the Voice tab stays. */
@@ -609,6 +610,19 @@ export class NetClient implements System {
         const v = this.vehicleOf(id)
         if (!v) return false
         v.drawnCockpit(alpha, out)
+        return true
+      },
+      poseOf: (id, alpha, at, turn) => {
+        const v = this.vehicleOf(id)
+        if (!v) return false
+        v.drawnCentre(alpha, at); v.drawnQuaternion(alpha, turn)
+        return true
+      },
+      seatedIn: (id) => { const seat = game.camera.userData.seat; return Boolean(seat) && seat === this.vehicleOf(id)?.object },
+      noseOf: (id, out) => {
+        const v = this.vehicleOf(id)
+        if (!v) return false
+        noseWorld(v, out)
         return true
       },
       judgedId: (h) => this.judgedId(h),
@@ -2977,7 +2991,7 @@ export class NetClient implements System {
         try { this.ctx.onWelcome?.() } catch (error) { console.error('Mira: the welcome hook failed', error) }
         this.welcomed = true
         this.syncBotPlayerCount()
-        if (msg.voice) void this.enterVoiceRoom(msg.id)
+        if (msg.voice) void this.enterVoiceRoom(msg.id, msg.room)
         else this.leaveVoiceRoom()
         this.raceBridge.receive(msg.race ?? null)
         this.raceBridge.update()
