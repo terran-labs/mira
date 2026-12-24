@@ -117,10 +117,10 @@ export const leadLobby = mix('leadLobby', 'Theremin in the lobby', 0, 'Lobby mus
 // World ambience bus, so that slider, the master volume and the mute all apply to it too.
 /** Its loudness against the designed level (1). 0 silences it; `world.monumentEffect` 0 does too. */
 export const landmarkVolume = defineParam({ id: 'audio.landmark', label: 'Landmark chord volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
-/** Echoes timed from a cave's own width, height and length (#870). On for everyone: the owner's choice by ear, 24 December 2026. */
-export const caveShapeEcho = defineParam({ id: 'audio.caveShape', label: 'Caves sound like their shape', group: 'Audio', scope: 'client', default: true })
 /** Metres from the landmark where its chord is first heard, faintly; it opens up from there in. */
 export const landmarkRange = defineParam({ id: 'audio.landmarkRange', label: 'Landmark heard from (m)', group: 'Audio', scope: 'client', default: 360, min: 80, max: 900, step: 10 })
+/** Echoes timed from a cave's own width, height and length (#870). On for everyone: the owner's choice by ear, 24 December 2026. */
+export const caveShapeEcho = defineParam({ id: 'audio.caveShape', label: 'Caves sound like their shape', group: 'Audio', scope: 'client', default: true })
 /**
  * How strongly the landmark answers a player moving near or through it: the chord's swell, its
  * overtone shimmer and the brightening of its inlay light (MonumentSystem.ts). 0 keeps it still.

@@ -52,7 +52,7 @@ export interface CavernSample {
 }
 /**
  * The share of the generic cave reverb kept, and the level of the shape echoes, while the
- * experiment is on. First built at 0.65 and 0.7: by ear (23 December 2026) a motor blip in a 60 m
+ * setting is on. First built at 0.65 and 0.7: by ear (23 December 2026) a motor blip in a 60 m
  * tunnel came back as an almost cartoonish falling echo, too literal for repeated driving.
  */
 const SHAPE_GENERIC = 0.8, SHAPE_LEVEL = 0.48
@@ -396,7 +396,7 @@ export class CavernAcoustics {
   private readonly wetOut: GainNode
   private readonly wetLeft: GainNode
   private readonly wetRight: GainNode
-  /** The shape echoes (#870), built the first time the experiment is on inside a cave. */
+  /** The shape echoes (#870), built the first time you are inside a cave with a measured section. */
   private shapeEcho?: CaveShapeEcho
   private lastShapeOn = false
   private readonly shapeScratch: CaveShape = { wide: 0, high: 0, long: 0 }
