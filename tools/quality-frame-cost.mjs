@@ -29,8 +29,13 @@ const fmt = (value) => (value === null || value === undefined ? 'n/a' : Number(v
  * `onLevel(page, level, backend)`, when given, is awaited after each level's sample block, in the same page,
  * scene and pose, while nothing else is sampling. An object of arrays it returns ({ name: [ms, ...] }) is
  * collected on the row as `passes`; each level is visited twice and the two visits' arrays are joined.
+ * `params` are set again after every change of level, because a level's preset writes its own rows over
+ * them (post.clouds, weather.cloudShadows and the like), and an id the build does not know stops the run:
+ * either would otherwise measure the build against itself and call it a comparison.
+ * `watch` lists parameter ids whose values in effect are read back with each row's `facts` (canvas size,
+ * pixel ratio, resolution rung and post tier), so a row says what was drawn, not what was asked for.
  */
-export async function measureSnapshot({ dir = '.', browser: passedBrowser = null, backends = DEFAULT_BACKENDS, levels = DEFAULT_LEVELS, params: extraParams = {}, sky = false, onLevel = null } = {}) {
+export async function measureSnapshot({ dir = '.', browser: passedBrowser = null, backends = DEFAULT_BACKENDS, levels = DEFAULT_LEVELS, params: extraParams = {}, sky = false, onLevel = null, watch = [] } = {}) {
   const release = await readFile(join(dir, 'dist/build.json'), 'utf8').then(JSON.parse).catch(() => ({}))
   const app = await serveStable({ dir, port: 0 })
   const rows = new Map()
@@ -65,6 +70,7 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
           params.set('bots.count', 4)
           params.set('sun.timeOfDay', 23)
           params.set('sun.dayLength', 0)
+          for (const id of Object.keys(extraParams)) if (!params.get(id)) throw Error(`This build has no parameter ${id}`)
           for (const [id, value] of Object.entries(extraParams)) params.set(id, value)
         }, { extraParams, sky })
         await page.waitForFunction(() => {
@@ -91,8 +97,12 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
         for (const level of [...order, ...order.toReversed()]) {
           await page.evaluate((l) => window.mira.game.quality.setLevel(l), level)
           await page.waitForFunction((l) => window.mira.game.quality.governor.level === l && !document.querySelector('.quality-change-veil'), level, { timeout: 90000 })
+          // The level's preset has just been applied: put the compared settings back on top of it.
+          await page.evaluate((extraParams) => {
+            for (const [id, value] of Object.entries(extraParams)) window.mira.params.set(id, value)
+          }, extraParams)
           await page.evaluate(placeActors)
-          const block = await page.evaluate(async () => {
+          const block = await page.evaluate(async (watch) => {
             const { game, bots } = window.mira
             const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
             for (let i = 0; i < 60; i++) await frame()
@@ -193,9 +203,13 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
               const p = v.body.translation(), a = actors[i]
               return v.object.id !== a.id || !v.object.visible || Math.hypot(p.x - a.pos.x, p.y - a.pos.y, p.z - a.pos.z) > 0.1
             })) throw Error('The four parked bot vehicles must remain in formation and visible')
-            return { transitionError, name: game.quality.getQualityState().name, script, tail, full, gpu,
+            const state = game.quality.getQualityState(), canvas = game.renderer.domElement
+            const facts = { canvas: `${canvas.width}x${canvas.height}`, pixelRatio: state.pixelRatio, devicePixelRatio: state.devicePixelRatio,
+              resolution: state.resolution, rung: state.rung, boosted: state.boosted, postTier: state.postTier,
+              params: Object.fromEntries(watch.map((id) => [id, window.mira.params.get(id)?.value ?? null])) }
+            return { transitionError, name: state.name, script, tail, full, gpu, facts,
               pools: game.scene.userData.vehicleEffects?.pools }
-          })
+          }, watch)
           const samples = byLevel.get(level) ?? { script: [], tail: [], full: [], gpu: [], passes: null }
           for (const metric of ['script', 'tail', 'full', 'gpu']) samples[metric].push(...block[metric])
           const extra = onLevel ? await onLevel(page, level, backend) : null
@@ -203,6 +217,7 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
             samples.passes ??= {}
             for (const [name, values] of Object.entries(extra)) (samples.passes[name] ??= []).push(...values)
           }
+          samples.facts = block.facts
           byLevel.set(level, samples)
           console.error(backend, block.name, block.script.length, 'sampled frames;', block.gpu.length, 'native GPU samples;', block.pools, 'ground pools')
           if (block.transitionError) console.error(backend, block.name, 'GL error present before sampling:', block.transitionError)
@@ -231,6 +246,7 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
           gpuSpanP50: quantile(s.gpu, 0.5),
           raw: { script: s.script, tail: s.tail, full: s.full, gpu: s.gpu },
           passes: s.passes,
+          facts: s.facts,
         })
       }
     }
