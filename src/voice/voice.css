@@ -7,6 +7,11 @@
 .mira-shell .voice-roster { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .mira-shell .voice-roster li { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; }
 .mira-shell .voice-roster .voice-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Speaking (#852): a small lit dot before the name and brighter type, for as long as they are heard. */
+.mira-shell .voice-roster .voice-name::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: rgb(255 255 255 / .22); vertical-align: 1px; transition: background-color .12s, box-shadow .12s; }
+.mira-shell .voice-roster li.is-speaking .voice-name::before { background: rgb(120 230 160); box-shadow: 0 0 6px rgb(120 230 160 / .8); }
+/* Colour and the dot only: a change of weight would widen the letters and make the name jump. */
+.mira-shell .voice-roster li.is-speaking .voice-name { color: #fff; }
 .mira-shell .voice-roster .voice-where { color: var(--s3-dim, #c9ced6); font-size: 12px; }
 .mira-shell .voice-roster button {
   all: unset; box-sizing: border-box; cursor: pointer; padding: 3px 10px; border-radius: 999px;
