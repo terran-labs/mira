@@ -29,8 +29,9 @@
  * near point on the bearing and the road's air shot stands over the road's middle.
  *
  * --at=x,z frames the turnout nearest that point in the arrival shots, in place of the one
- * farthest from the pads (the surveyed Alpine valley's arrival point is --at=186,92.8, on a link
- * of the ground before Sierra such as `alpine.373048`).
+ * farthest from the pads. The surveyed Alpine valley's arrival court is --at=186,92.8, on a link
+ * of the ground before Sierra with the Ascent on, such as `alpine.373048`: it has no turnout of
+ * the roads' own, so the outer end of the road marked 'arrival' stands for one there.
  *
  * Each frame's line prints its pose as a ready --pose value. --pose pins a shot's eye and the
  * point it looks at, so the same ground can be framed on two builds whose roads differ (the
@@ -127,7 +128,11 @@ const pose = ({ name, pin, at, toward }) => {
     const pads = data.layout.spawns
     const far = place => Math.min(...pads.map(pad => Math.hypot(pad.x - place.x, pad.z - place.z)))
     const near = place => Math.hypot(place.x - at[0], place.z - at[1])
-    const places = (data.roadTurnouts ?? []).map(place => ({ place, found: roadTo(place) })).filter(c => c.found)
+    // The surveyed valley's arrival court has no turnout of the roads' own (the Ascent levels its
+    // 22 m apron there): the outer end of the road marked 'arrival' stands for it.
+    const courts = data.roads.filter(road => road.arrives === 'arrival')
+      .map(road => ({ place: { x: road.points[0].x, y: road.points[0].y, z: road.points[0].z, radius: 22 }, found: { road, fromEnd: false } }))
+    const places = [...(data.roadTurnouts ?? []).map(place => ({ place, found: roadTo(place) })).filter(c => c.found), ...courts]
       .sort((a, b) => at ? near(a.place) - near(b.place) : far(b.place) - far(a.place))
     if (!places.length) return `no turnout with a road ending at it (${(data.roadTurnouts ?? []).length} turnouts on this world)`
     return { ...frame(places[0].place, places[0].found, name === 'arrival-air'), place: places[0].place }

@@ -75,7 +75,7 @@ import { HeightSampler } from '../src/world/terrain/sampler'
 import { applyPlanet, PLANETS } from '../src/world/planets'
 import { defaultPasses, generateTerrain, SEA_LEVEL, SPAWN_LEVEL, type TerrainData } from '../src/world/terrain/generate'
 import { readDisc, SUMMIT_VIEW, summitHeld } from '../src/world/terrain/roadArrivals'
-import { pocketFlood, roadEnds, type RoadEnd } from '../src/world/terrain/roadEnds'
+import { ARRIVAL_COURT, pocketFlood, roadEnds, type RoadEnd } from '../src/world/terrain/roadEnds'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1] }
@@ -227,11 +227,11 @@ for (const kind of kinds) {
       timings.set(kind, t)
     }
     if (flag('--arrive')) {
-      const laid = data.roads.filter(r => r.arrives)
+      const laid = data.roads.filter(r => r.arrives && r.arrives !== 'arrival')
       const a = arrivals.get(kind) ?? { kind, worlds: 0, laid: 0, coast: 0, join: 0, viewpoint: 0, meadow: 0, loop: 0, circuit: 0, served: 0, possible: 0, fewest: 99, underFour: 0, saddles: 0, buildMs: 0 }
       a.worlds++
       a.laid += laid.length
-      for (const r of laid) a[r.arrives!]++
+      for (const r of laid) if (r.arrives && r.arrives !== 'arrival') a[r.arrives]++
       // A loop serves two directions with one road.
       const served = laid.length + laid.filter(r => r.arrives === 'loop').length
       a.possible += data.layout.routeAnchors.length - 1 - (data.layout.spillway ? 1 : 0)
@@ -256,6 +256,9 @@ for (const kind of kinds) {
     const stripEnd = (e: RoadEnd) => e.kind === 'ramp' && e.deadEnd && !e.walled
     const dead = ends.filter(e => e.deadEnd && !stripEnd(e))
     const strips = ends.filter(stripEnd)
+    // Where the player starts on the surveyed valley: its road leads out of it, so shut in or not it
+    // is no dead end. Printed with its hectares so the number stays in view.
+    const court = (e: RoadEnd) => !e.joins && e.destination === ARRIVAL_COURT
     /** The ramp or overlook a strip serves: the structure nearest the strip's road. */
     const serves = (e: RoadEnd): string => {
       let best = Infinity, what = 'no structure found'
@@ -369,9 +372,10 @@ for (const kind of kinds) {
       console.log(JSON.stringify({ kind, seed, size: data.size, roads: data.roads.length, ends }))
     } else if (flag('--ends')) {
       for (const e of ends) {
-        if (!e.joins) console.log(`${kind} ${e.walled ? 'WALLED  ' : stripEnd(e) ? 'STRIP END' : e.deadEnd ? 'DEAD END' : e.destination ? 'place   ' : 'open    '} ${show(seed, e)}${stripEnd(e) ? ', serves a ' + serves(e) : ''}`)
+        if (!e.joins) console.log(`${kind} ${e.walled ? 'WALLED  ' : stripEnd(e) ? 'STRIP END' : e.deadEnd ? 'DEAD END' : court(e) ? 'ARRIVAL COURT, not counted' : e.destination ? 'place   ' : 'open    '} ${show(seed, e)}${stripEnd(e) ? ', serves a ' + serves(e) : ''}`)
       }
     } else {
+      for (const e of ends) if (court(e)) console.log(`${kind} ARRIVAL COURT, not counted ${show(seed, e)}`)
       for (const e of dead) console.log(`${kind} ${e.walled ? 'WALLED  ' : 'DEAD END'} ${show(seed, e)}`)
       for (const e of strips) console.log(`${kind} STRIP END ${show(seed, e)}, serves a ${serves(e)}`)
     }

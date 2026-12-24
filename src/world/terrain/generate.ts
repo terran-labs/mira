@@ -40,7 +40,7 @@ import { type InlandLake, inlandLakesPass } from './inlandLakes'
 import { cavernPass } from './caves/cavernLayout'
 import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
-import { alpineValleyActive, alpineValleyAnchor } from './alpineValley'
+import { alpineAscentActive, alpineValleyAnchor } from './alpineValley'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass } from './alpineGeo/pass'
@@ -298,7 +298,7 @@ export interface TerrainLayout {
   /** Arrival and scenic endpoints used to route the outer road network. */
   routeAnchors: SpawnPad[]
   /**
-   * On the surveyed Alpine valley with roads that arrive (#1009): the route anchor whose classic
+   * On the surveyed Alpine valley with its Ascent on and roads that arrive (#1009): the route anchor whose classic
    * approach the survey follows (alpineValley.ts, alpineValleyAnchor), where that approach passes
    * the survey's arrival point (roads.ts, surveyApproachFirst). That direction gets no corridor
    * and no planned road; its approach is laid as surveyed. 0 or absent on every other world, and
@@ -479,7 +479,7 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
   const isles = placeIsles(seed, Math.round(s.isles), size, islandRadius * (1 + s.coastWobble), north)
   const L: TerrainLayout = {
     half, massif, volcano, cones: [], mesas: [], islandRadius, isles, peaks: [], spawnRadius: ringR, summitHeight, spawns, routeAnchors,
-    surveyAnchor: s.roadArrivals === 1 && alpineValleyActive({ seed, settings: s }) ? alpineValleyAnchor(routeAnchors, volcano) : 0,
+    surveyAnchor: s.roadArrivals === 1 && alpineAscentActive({ seed, settings: s }) ? alpineValleyAnchor(routeAnchors, volcano) : 0,
     continentLevel: continentLevel(fields, islandRadius, s, isles, size, north),
     spillway: null,
     windX, windZ, fields, seeds,

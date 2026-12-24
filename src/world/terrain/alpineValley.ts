@@ -34,10 +34,11 @@ export function alpineValleyCover(x: number, y: number, z: number, flowers: bool
 /**
  * The outer road direction the survey follows: the route anchor (1 and up) whose ray out from the
  * mountain passes nearest the fixed arrival point, or 0 where none passes within the 80 m an
- * approach may wander off its ray. With roads that arrive (#1009) every other outer road on the
- * world is planned from the ground; this one direction keeps its classic approach, from the foot
- * ring out to the arrival point, because the route, the ascent and the lakeside start are surveyed
- * along it (roads.ts, surveyApproach).
+ * approach may wander off its ray. With roads that arrive (#1009) and the Ascent on, every other
+ * outer road on the world is planned from the ground; this one direction keeps its classic
+ * approach, from the foot ring out to the arrival point, because the player starts at that point
+ * and the ascent's route and lakeside start are surveyed along that road (roads.ts,
+ * surveyApproach).
  */
 export function alpineValleyAnchor(anchors: readonly { dirX: number; dirZ: number }[], mountain: { x: number; z: number }): number {
   const dx = ALPINE_VALLEY_START.x - mountain.x, dz = ALPINE_VALLEY_START.z - mountain.z
@@ -81,18 +82,17 @@ export function alpineValleyApproach(data: TerrainData): RoadPoint[] {
   const climb = data.roads.find(road => road.kind === 'volcano')
   if (!foot || !climb) return []
   const start = { x, y: new HeightSampler(data).heightAt(x, z), z }
-  const approach = plains.filter(road => road !== foot && road.surface !== 'causeway')
+  // (Not a road planned from the ground, #1009: one may pass the arrival point by chance.)
+  const nearby = plains.filter(road => road !== foot && road.surface !== 'causeway' && (!road.arrives || road.arrives === 'arrival'))
     .map(road => ({ road, first: nearest(road.points, x, z) }))
     .sort((a, b) => distance(a.road.points[a.first], start) - distance(b.road.points[b.first], start))[0]
-  if (!approach || distance(approach.road.points[approach.first], start) > approach.road.width / 2) return []
+  const approach = nearby && distance(nearby.road.points[nearby.first], start) <= nearby.road.width / 2 ? nearby : undefined
+  // With the pilot alone and roads that arrive (#1009) the classic approach is not laid: nothing is
+  // built at the arrival point there, and 60 m of road kept to reach a coordinate was a road into
+  // a pocket. The route then starts where the foot ring passes nearest that point.
+  const onRing = !approach && data.settings.roadArrivals === 1 && !alpineAscentActive(data)
+  if (!approach && !onRing) return []
 
-  const a = approach.road
-  const joins = [0, a.points.length - 1].map(end => {
-    const p = a.points[end]
-    const i = nearest(foot.points, p.x, p.z)
-    return { end, i, gap: distance(p, foot.points[i]) }
-  }).sort((one, two) => one.gap - two.gap)
-  const join = joins[0]
   let climbJoin = 0, footJoin = 0, climbGap = Infinity
   // Join the lower stretch of the ascent before it starts to stack over the foot road.
   for (let i = 0; i < climb.points.length && climb.points[i].y < start.y + 20; i++) {
@@ -102,7 +102,16 @@ export function alpineValleyApproach(data: TerrainData): RoadPoint[] {
     const gap = distance(p, f)
     if (gap < climbGap && Math.abs(f.y - p.y) < 2) { climbGap = gap; climbJoin = i; footJoin = j }
   }
-  if (join.gap > a.width || climbGap > climb.width) return []
+  if (climbGap > climb.width) return []
+  if (!approach) return [...segment(foot, nearest(foot.points, x, z), footJoin), ...climb.points.slice(climbJoin + 1)]
+  const a = approach.road
+  const joins = [0, a.points.length - 1].map(end => {
+    const p = a.points[end]
+    const i = nearest(foot.points, p.x, p.z)
+    return { end, i, gap: distance(p, foot.points[i]) }
+  }).sort((one, two) => one.gap - two.gap)
+  const join = joins[0]
+  if (join.gap > a.width) return []
   return [
     start,
     ...segment(a, approach.first, join.end),

@@ -29,9 +29,9 @@ import {
 import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
 import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from './raster'
 import { HeightSampler } from './sampler'
-import { ALPINE_VALLEY_START, alpineAscentActive } from './alpineValley'
+import { ALPINE_VALLEY_START } from './alpineValley'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
-import { arrivingApproaches, gradeTurnouts, planLap, readDisc, roadArrivalsOn, summitTurnout, TURNOUT_RADIUS } from './roadArrivals'
+import { arrivingApproaches, gradeTurnouts, planLap, readDisc, roadArrivalsOn, summitTurnout } from './roadArrivals'
 // Preserve existing callers while keeping eager dimension reads outside the pass cycle.
 export { FORD_DEPTH, ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 
@@ -60,8 +60,13 @@ export interface Road {
   points: RoadPoint[]
   /** Fords along this road, filled by the lava pass when `terrain.fords` is on. Usually empty. */
   fords: RoadFord[]
-  /** What an outer road's far end arrives at (roadArrivals.ts, #1009). Absent on every other road. */
-  arrives?: 'coast' | 'join' | 'viewpoint' | 'meadow' | 'loop' | 'circuit'
+  /**
+   * What an outer road's far end arrives at (roadArrivals.ts, #1009). Absent on every other road.
+   * 'arrival' is not planned: it is the road out of the place the player starts on the surveyed
+   * Alpine valley with its Ascent on (surveyApproach below). A viewpoint that is shut in is a
+   * fault; an arrival that is shut in is a court.
+   */
+  arrives?: 'coast' | 'join' | 'viewpoint' | 'meadow' | 'loop' | 'circuit' | 'arrival'
 }
 
 /** Grade the volcano road is planned at, leaving room under the cap to smooth bumps. */
@@ -388,11 +393,15 @@ function approachRoads(data: TerrainData, s: HeightSampler, foot: Road, only?: n
 }
 
 /**
- * The surveyed Alpine valley's approach (#1009): the one classic approach road the valley's route,
- * ascent and lakeside start are surveyed along (alpineValley.ts), laid as it always was from the
- * foot ring out to the arrival point and no further. The classic road ran on past that point to
- * its route anchor; nothing read that tail, and it ended at a wall. The end at the arrival point
- * is a turnout, like any other outer road's arrival. Null where the direction's classic road does
+ * The surveyed Alpine valley's approach with its Ascent on (#1009): the one classic approach road
+ * the ascent's route and lakeside start are surveyed along (alpineValley.ts), laid as it always
+ * was from the foot ring out to the arrival point and no further. The classic road ran on past
+ * that point to its route anchor; nothing read that tail, and it ended at a wall. The arrival
+ * point is where the player starts on that world (spawn.ts, materializationPointOf), on the
+ * ascent's own apron by the lake, so this is the road out of the arrival court and is marked
+ * 'arrival'. With the valley's pilot alone nothing is built at that point: the road is not laid,
+ * the direction is planned like the rest, and the pilot's route starts on the foot ring
+ * (alpineValley.ts, alpineValleyApproach). Null where the direction's classic road does
  * not pass the arrival point; the layout then names no direction (surveyApproachFirst) and every
  * direction of the world is planned, with its corridor.
  */
@@ -402,7 +411,7 @@ function surveyApproach(data: TerrainData, s: HeightSampler, foot: Road, anchor:
   // (Not reached: the layout names this direction only where the same line passed these tests.)
   if (!road || road.points.length - first < 8) return null
   road.points = road.points.slice(first)
-  road.arrives = 'viewpoint'
+  road.arrives = 'arrival'
   return road
 }
 
@@ -463,15 +472,14 @@ export function surveyApproachFirst(L: Pick<TerrainData['layout'], 'routeAnchors
 }
 
 /**
- * The surveyed valley's approach where the layout names its direction, with the turnout at its
- * outer end recorded: what the planner is handed as that direction's road.
+ * The surveyed valley's approach where the layout names its direction: what the planner is handed
+ * as that direction's road. No turnout is added at its outer end: the Ascent levels its own 22 m
+ * apron there, where the player arrives (alpineAscent.ts).
  */
 function keptSurvey(data: TerrainData, s: HeightSampler, foot: Road): { index: number; road: Road } | undefined {
   const index = roadArrivalsOn(data) ? data.layout.surveyAnchor ?? 0 : 0
   const road = index ? surveyApproach(data, s, foot, index) : null
-  if (!road) return undefined
-  ;(data.roadTurnouts ??= []).push({ x: road.points[0].x, y: road.points[0].y, z: road.points[0].z, radius: TURNOUT_RADIUS })
-  return { index, road }
+  return road ? { index, road } : undefined
 }
 
 const ROAD_BOX_CHUNK = 16
@@ -1482,7 +1490,7 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   // valley's pilot alone the spur just stops, at a wall, and nothing a player finds hangs on its
   // end, so that world gets a summit place like any other; its route follows the road as laid,
   // alpineValley.ts.)
-  const surveyed = roadArrivalsOn(data) && !!data.layout.surveyAnchor && alpineAscentActive(data)
+  const surveyed = roadArrivalsOn(data) && !!data.layout.surveyAnchor
   const place = roadArrivalsOn(data) && !surveyed ? summitTurnout(data, s, points.map(p => ({ ...p })), main) : null
   profile(points, false, last.y)
   let rim: Road | null = { kind: 'rim', points, width: ROAD_WIDTH, closed: false, fords: [] }

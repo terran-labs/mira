@@ -66,6 +66,9 @@ const WADE = 1.2
 /** How near a named place an end must be, beyond the place's own radius. */
 const ARRIVE = 30
 
+/** The destination of the outer end of a road marked 'arrival': where the player starts. Not a dead end, and not counted as one. */
+export const ARRIVAL_COURT = 'arrival court'
+
 export interface RoadEnd {
   road: number
   kind: Road['kind']
@@ -307,8 +310,10 @@ export function roadEnds(data: TerrainData, seaLevel: number | null): RoadEnd[] 
       }
 
       // Stands at a named place. A sea shore is any liquid within reach of the end.
-      let destination: string | null = null
-      for (const p of named) {
+      // The road out of the place a player starts (roads.ts, surveyApproach): its outer end is the
+      // arrival court, a place of its own whatever ground stands round it.
+      let destination: string | null = road.arrives === 'arrival' && which === 'start' ? ARRIVAL_COURT : null
+      if (!destination) for (const p of named) {
         const d = Math.hypot(wrapD(e.x - p.x), wrapD(e.z - p.z))
         if (d <= p.radius + ARRIVE) { destination = p.name; break }
       }

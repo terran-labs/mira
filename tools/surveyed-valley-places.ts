@@ -3,10 +3,14 @@
  * stand where they stood, and does its approach still end at a wall?
  *
  * The valley's route, ascent, lake, lookout and lakeside start are surveyed along the classic
- * roads (alpineValley.ts, alpineAscent.ts). With roads that arrive the trunk roads and the one
- * approach the survey follows are laid as they always were, that approach stops at the arrival
- * point (its outer 128 m, which nothing read and which ended at a wall, is not laid), and the
- * other six outer directions are planned from the ground (roads.ts, surveyApproach). The survey
+ * roads (alpineValley.ts, alpineAscent.ts). With roads that arrive and the Ascent on, the trunk
+ * roads and the one approach the survey follows are laid as they always were, that approach
+ * stops at the arrival point (its outer 128 m, which nothing read and which ended at a wall, is
+ * not laid), and the other six outer directions are planned from the ground (roads.ts,
+ * surveyApproach). The arrival point is where the player starts on that world, so the approach
+ * is the road out of an arrival court and its end is not counted as a dead end. With the pilot
+ * alone nothing is built there: the approach is not laid, all seven directions are planned, the
+ * route starts on the foot ring and the summit road ends at a built place. The survey
  * is active only on worlds at relief 0, 1 or 2: rooms saved before Sierra and old links. A world
  * made today on this seed is a Sierra world and is not surveyed.
  *
@@ -130,10 +134,13 @@ for (const relief of reliefs) for (const ascent of [1, 0]) {
     const d = Math.hypot(p.x - q.x, p.z - q.z), dy = Math.abs((p.y ?? 0) - (q.y ?? 0))
     // Ruled 24 December 2026: with the pilot alone the summit spur's walled end is not kept, the
     // world gets a built summit place and the route ends where that road does.
-    const ruled = !ascent && p.name === 'route end' && !!arrive.roadSummit && !arrive.roadSummit.refused
+    // And the pilot's classic approach is not laid, so its route starts on the foot ring.
+    const ended = !ascent && p.name === 'route end' && !!arrive.roadSummit && !arrive.roadSummit.refused
+    const begun = !ascent && p.name === 'route start'
+    const ruled = ended || begun
     if (d > 0.01 && !ruled) moved++
     else if (dy > 0.01 && !ruled) lifted++
-    console.log(`PLACES ${p.name}: classic ${at(p)}; arrive ${at(q)}; moved ${d.toFixed(3)} m, height ${dy.toFixed(3)} m${ruled ? ` MOVED AS RULED (the summit road now ends at a built place, ${arrive.roadSummit!.where})` : d > 0.01 ? ' MOVED' : dy > 0.01 ? ` GROUND CHANGED; nearest road there, classic ${beside(classic, p)}; arrive ${beside(arrive, p)}` : ''}`)
+    console.log(`PLACES ${p.name}: classic ${at(p)}; arrive ${at(q)}; moved ${d.toFixed(3)} m, height ${dy.toFixed(3)} m${begun ? ' MOVED AS RULED (the pilot\'s approach is not laid: the route starts where the foot ring passes nearest the arrival point)' : ended ? ` MOVED AS RULED (the summit road now ends at a built place, ${arrive.roadSummit!.where})` : d > 0.01 ? ' MOVED' : dy > 0.01 ? ` GROUND CHANGED; nearest road there, classic ${beside(classic, p)}; arrive ${beside(arrive, p)}` : ''}`)
   }
   for (const q of b.places) if (!a.places.some(p => p.name === q.name)) console.log(`PLACES ${q.name}: classic none; arrive ${at(q)} NEW`)
   console.log(`PLACES route: classic ${a.route.length} points, ${a.found ? 'found' : 'NOT FOUND'}; arrive ${b.route.length} points, ${b.found ? 'found' : 'NOT FOUND'}`)
@@ -151,15 +158,17 @@ for (const relief of reliefs) for (const ascent of [1, 0]) {
   // The roads with arrive: the survey's approach and what its outer end reads.
   const ends = roadEnds(arrive, sea)
   const off = (road: TerrainData['roads'][number]) => Math.hypot(road.points[0].x - ALPINE_VALLEY_START.x, road.points[0].z - ALPINE_VALLEY_START.z)
-  const index = arrive.roads.findIndex(road => road.kind === 'plain' && road.arrives === 'viewpoint' && off(road) < 6)
-  if (index < 0) {
+  const index = arrive.roads.findIndex(road => road.kind === 'plain' && road.arrives === 'arrival' && off(road) < 6)
+  if (!ascent) {
+    console.log(`ROADS the survey's approach: ${index < 0 ? 'not laid, by ruling (the pilot alone: nothing is built at the arrival point, its direction is planned like the rest and the route starts on the foot ring)' : `LAID, road ${index}, against the ruling for the pilot alone`}`)
+  } else if (index < 0) {
     // Which it is: no direction was found for the survey, or its classic road was not kept.
     const nearest = arrive.roads.filter(road => road.kind === 'plain' && !road.closed).sort((one, two) => off(one) - off(two))[0]
     console.log(`ROADS the survey's approach: NOT LAID (survey direction ${arrive.layout.surveyAnchor ?? 0}; the outer road whose far end is nearest the arrival point ends ${nearest ? off(nearest).toFixed(1) + ' m from it, arrives "' + (nearest.arrives ?? 'unmarked') + '"' : 'nowhere: there is none'})`)
   } else {
     const road = arrive.roads[index], end = ends.find(e => e.road === index && e.which === 'start')
     console.log(`ROADS the survey's approach: laid, ends at the arrival point (${off(road).toFixed(2)} m from it): road ${index}, ${(road.points.length - 1) * 4} m, outer end ${at(road.points[0])}` + (end
-      ? `; that end: ${end.destination ? 'at ' + end.destination : 'at no named place'}, reach ${(end.area / 10000).toFixed(2)} ha at 14 degrees and ${(end.areaSteep / 10000).toFixed(2)} ha at 30, ground 40 to 80 m off stands ${end.wall.toFixed(1)} m over it: ${end.area >= POCKET_AREA ? 'OPEN' : end.areaSteep >= POCKET_AREA ? 'A POCKET THAT OPENS AT 30 DEGREES' : 'SHUT IN AT 30 DEGREES'}`
+      ? `; that end: ${end.destination ?? 'no named place'}, not counted: reach ${(end.area / 10000).toFixed(2)} ha at 14 degrees and ${(end.areaSteep / 10000).toFixed(2)} ha at 30, ground 40 to 80 m off stands ${end.wall.toFixed(1)} m over it (the player starts here, on the ascent's own apron: a court, not a dead end)`
       : '; the classifier has no reading for that end'))
   }
   for (const [name, world] of [['classic', classic], ['arrive', arrive]] as const) {
@@ -171,6 +180,6 @@ for (const relief of reliefs) for (const ascent of [1, 0]) {
   console.log(`ROADS arrive, the summit: ${!top ? 'no record' : top.refused ? `classic top (${top.refused})` : `a built place, ${top.where}, radius ${top.radius.toFixed(1)} m at ${at(top)}`}; horizon open ${top ? Math.round(top.view * 100) + ' percent' : 'unread'}`)
   const refusals = (arrive.roadRefusals ?? []).map(r => `direction ${r.index}: ${r.why}`)
   console.log(`ROADS arrive, directions without a road: ${refusals.join('; ') || 'none'}`)
-  const stands = a.found && b.found && moved === 0 && missing === 0 && index >= 0
-  console.log(`VERDICT ${state}: ${stands ? `the survey stands: its route is found and no place moved${lifted ? `; the ground's height changed by over a centimetre at ${lifted} of them (the lines above say which)` : ''}` : `THE SURVEY MOVED: route ${b.found ? 'found' : 'not found'}, approach ${index >= 0 ? 'laid' : 'not laid'}, ${moved} places moved, ${missing} missing`}`)
+  const stands = a.found && b.found && moved === 0 && missing === 0 && (ascent ? index >= 0 : index < 0)
+  console.log(`VERDICT ${state}: ${stands ? `the survey stands: its route is found and no place moved${lifted ? `; the ground's height changed by over a centimetre at ${lifted} of them (the lines above say which)` : ''}` : `THE SURVEY MOVED: route ${b.found ? 'found' : 'not found'}, approach ${index >= 0 ? 'laid' : 'not laid'} (${ascent ? 'the Ascent keeps it' : 'the pilot alone does not'}), ${moved} places moved, ${missing} missing`}`)
 }
