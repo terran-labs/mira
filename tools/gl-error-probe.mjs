@@ -10,6 +10,8 @@
 // MIRA_PROBE_GFX=5 names the graphics level, MIRA_PROBE_BACKENDS=webgpu the backends, and
 // MIRA_PROBE_DROP=1 also drops the post effects and brings them back, as automatic quality does on
 // a slow machine: a quiet one never would, and that is when Ultra rebuilt the scenery (#882, #915).
+// MIRA_PROBE_SECOND=archipelago ends with a second world: back to the lobby, down into that planet
+// without a reload, and a drive there. What one world prepared is not always there for the next (#1090).
 import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
 const dir = process.argv[2] ?? '.'
@@ -84,7 +86,9 @@ await page.evaluate(() => {
   }
   new MutationObserver(measureVeil).observe(shell.element, { childList: true })
   measureVeil()
-  const record = what => (window.__phase !== 'loading' || (shell.playing && !shell.transitioning)) && window.__built.push({
+  // The way through the lobby into a second world is covered, as the first loading is: only what comes after counts.
+  const covering = () => window.__phase === 'loading' || window.__phase === 'second world'
+  const record = what => (!covering() || (shell.playing && !shell.transitioning)) && window.__built.push({
     phase: window.__phase, what, covered: game.applyingQuality === true && !!veilMounted(),
   })
   b.createNodeBuilder = function (...args) { const node = builder.apply(this, args), build = node.build; node.build = function (...a) { record('graph ' + id(this.object, this.material)); return build.apply(this, a) }; return node }
@@ -156,6 +160,21 @@ await qualityPhase('quality back', () => window.mira.game.quality.setLevel(windo
 await phase('bots arrive', () => { window.mira.params.set('bots.fleet', 1); window.mira.params.set('bots.count', 4) })
 await phase('switch to hovercraft', () => window.mira.swapVehicle('hovercraft'))
 await phase('switch back to buggy', () => window.mira.swapVehicle('buggy'))
+const second = process.env.MIRA_PROBE_SECOND
+if (second) {
+  // As a player does it: the lobby, a tap on the planet, the flight down, then driving. In the hovercraft, whose glass
+  // the live beta built in the second world (24 December 2026).
+  await phase('hovercraft again', () => window.mira.swapVehicle('hovercraft'))
+  const look = await page.evaluate(() => { window.__phase = 'second world'; window.mira.shell.openMenu(); return window.mira.params.get('terrain.look').value })
+  await page.waitForTimeout(3000)
+  await page.evaluate((id) => window.mira.shell.tapWorld(id), second)
+  const arrived = await page.waitForFunction((was) => window.mira.params.get('terrain.look').value !== was && window.mira.shell.playing && !window.mira.shell.transitioning, look, { timeout: 120000 }).then(() => true, () => false)
+  // A world that was never entered proves nothing, so it fails instead of passing quietly.
+  if (!arrived) { failed = true; console.log(`${label}: second world did not happen (${second} was not entered in 120 s)`) }
+  await page.keyboard.down('KeyW')
+  await page.waitForTimeout(30000)
+  await page.keyboard.up('KeyW')
+}
 const log = await page.evaluate(() => window.__glErrors)
 const byPhase = {}
 for (const e of log) { const k = `${e.phase}: ${e.name} ${e.error}`; byPhase[k] = byPhase[k] ?? { count: 0, firstFrame: e.frame, centre: e.centre, playing: e.playing, transitioning: e.transitioning }; byPhase[k].count++; byPhase[k].lastFrame = e.frame; byPhase[k].lastTransitioning = e.transitioning }
