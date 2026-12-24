@@ -44,7 +44,7 @@ export function mudHopperSkin(ctx: Coat,j: MudHopperJoints) {
     const part = new Sculpt(ctx,pivot,'Walking paddle')
     part.loft([[0,0,-s*.004,.005],[.002,-.003,s*.007,.006],[-.003,-.009,s*.014,.006,.009],
       [-.009,-.013,s*.019,.002,.0115],[-.017,-.014,s*.023,.001,.005]],sand,
-    {...skin,rings:10,axis:[1,0,0]})
+    {...skin,rings:10,axis:[s,0,0]})
     return part.finish()
   }
   return {body:body.finish(),head:head.finish(),finBack:flag.finish(),tail:tail.finish(),

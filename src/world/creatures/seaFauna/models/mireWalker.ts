@@ -46,7 +46,7 @@ export function mireWalkerSkin(ctx: Coat,j: MireWalkerJoints) {
     for (let i=0;i<3;i++) {
       const y = .048-.018*i, z = s*(.019+.012*i), x = -.008-.013*i
       part.loft([[0,0,0,.005],[x*.4,y*.5,z*.5,.0035],[x,y,z,.001]],
-        rose,{...skin,rings:7,axis:[1,0,0]})
+        rose,{...skin,rings:7,axis:[s,0,0]})
       for (const edge of sides) for (let k=1;k<=4;k++) {
         const t = .21+.16*k
         part.tube([[x*t,y*t,z*t,.0015],[x*t+.008*edge,y*t+.007,z*t+.005*s,.0018],
@@ -58,7 +58,7 @@ export function mireWalkerSkin(ctx: Coat,j: MireWalkerJoints) {
   function foot(pivot: Group,s: number) {
     const part = new Sculpt(ctx,pivot,'Fanned toes')
     part.loft([[0,0,-s*.006,.009],[.004,-.004,s*.009,.0115],[-.004,-.013,s*.021,.007],
-      [.005,-.023,s*.031,.005],[.016,-.024,s*.036,.003,.008]],petal,{...skin,rings:9,axis:[1,0,0]})
+      [.005,-.023,s*.031,.005],[.016,-.024,s*.036,.003,.008]],petal,{...skin,rings:9,axis:[s,0,0]})
     for (let i=-1;i<=1;i++) part.tube([[.009,-.024,s*(.034+i*.004),.002],
       [.024,-.025,s*(.036+i*.008),.0009]],shell,5,1)
     return part.finish()
