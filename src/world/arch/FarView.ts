@@ -51,7 +51,7 @@ import {
   ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, archExitPose, FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED,
   type ArchDestination, type ArchSite, type FarViewTier, type PortalPose,
 } from './contract'
-import { FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farMeshIndices, type FarDeck, type FarMesh } from './farMesh'
+import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
 import { drawnAt, farEyeOverSill, farLines, horizonFall, type FarLines } from './farSight'
 import { emptyFarStanding, FAR_SURFACE, type FarStanding } from './farStanding'
 import { FAR_DEPTH_SPAN, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, farPlanetRadius, farRecipe, farSky, farWorldSteps, type FarWorld } from './farWorld'
@@ -223,7 +223,7 @@ export class FarView {
    */
   readonly lines: FarLines & { nearSill: number; eyeOverSill: number } = { nearSill: 0, eyeOverSill: 0, sill: 0, deck: 0, horizon: 0 }
   /** Counters for tests and tools. */
-  readonly stats = { generations: 0, renders: 0, paints: 0, generationMs: 0, sliced: false, standingTriangles: 0 }
+  readonly stats = { generations: 0, renders: 0, paints: 0, generationMs: 0, sliced: false, standingTriangles: 0, baseTriangles: 0, groundTriangles: 0 }
 
   private readonly renderer: THREE.WebGPURenderer
   private readonly tierOf: () => FarViewTier
@@ -254,6 +254,8 @@ export class FarView {
   private plane: THREE.RenderTarget | null = null
   private readonly windowCam = new WindowCamera(60, WW / HH, 1, FAR_PLANE)
   private built = false
+  /** What of the far world says how far off its ground can be seen. */
+  private extent: Pick<FarWorld, 'cell' | 'lowest' | 'highest' | 'liquid'> | null = null
 
   private dest: ArchDestination | null = null
   /** The far arch's pose as handed in, if it was; else the one found on the coarse copy is used. */
@@ -685,6 +687,8 @@ export class FarView {
     const speed = dt > 0 && Number.isFinite(this.lastEye.x) ? Math.min(60, Math.hypot(a - this.lastEye.x, b - this.lastEye.y, depth - this.lastEye.z) / dt) : 0
     this.lastEye.set(a, b, depth)
     const turned = this.shownFront !== this.front
+    // Every line of sight goes through the opening, under its crown, until the view is held over the screen.
+    this.trimGround(sill + (filling ? Math.max(H, over) : H), Math.max(FAR_PICTURE_BACK, filling ? Math.hypot(a, depth) : 0))
 
     if (this.tier === FAR_VIEW_PAINTED) {
       // What the opening's shader needs to slide the still's ground to this eye. A point y metres
@@ -809,6 +813,15 @@ export class FarView {
   }
 
   private showGround(shown: boolean): void { this.ground.visible = this.fine.visible = this.deck.visible = this.standing.visible = shown }
+
+  /** Draw no more of the coarse ground than can be seen from a height `eye`, `off` metres from the arch. The numbers change, never the buffers. */
+  private trimGround(eye: number, off: number): void {
+    const extent = this.extent
+    if (!extent) return
+    const { from, to } = farGroundRings(extent, eye, off, this.farRadius), first = farRingIndices(from), count = farRingIndices(to) - first
+    this.ground.geometry.setDrawRange(first, count)
+    this.stats.groundTriangles = count / 3 + (FAR_FINE_SIDE - 1) * (FAR_FINE_SIDE - 1) * 2
+  }
 
   /** The opening and the held view, for the game's covered precompile of the main scene. */
   precompileMeshes(): Iterable<THREE.Mesh> { return [this.apertureMesh, this.heldMesh, this.wipeMesh] }
@@ -977,6 +990,7 @@ export class FarView {
       set('position', from.positions); set('normal', from.normals); set('farColor', from.colors)
     }
     fill(this.ground.geometry, mesh)
+    this.extent = { cell: world.cell, lowest: world.lowest, highest: world.highest, liquid: world.liquid }
     fill(this.fine.geometry, arrived.fine)
     {
       const { deck } = arrived, geo = this.deck.geometry
@@ -988,6 +1002,7 @@ export class FarView {
     this.standing.geometry.dispose()
     this.standing.geometry = standingGeometry(world.standing)
     this.stats.standingTriangles = world.standing.indices.length / 3
+    this.stats.baseTriangles = world.standing.baseTriangles
     // The depth map drops the copy's last row and column, which repeat its first.
     const n = world.resolution, dn = FAR_WORLD_CELLS - 1, depth = this.depthTex.image.data as Uint8Array
     if (n === FAR_WORLD_CELLS) for (let z = 0; z < dn; z++) depth.set(world.depth.subarray(z * n, z * n + dn), z * dn)
@@ -1241,7 +1256,7 @@ export class FarView {
     return m
   }
 
-  /** What stands on the far world: its bases' cladding, glass and lamps, in its own light and air. */
+  /** What stands on the far world: its bases' cladding, glass and lamps, and its trees, in its own light and air. */
   private standingMaterial(): THREE.NodeMaterial {
     const m = this.bare()
     m.side = THREE.DoubleSide
@@ -1250,12 +1265,20 @@ export class FarView {
       const world = this.flatWorld().toVarying('farFlat')
       const tint = attribute('farColor', 'vec4'), own: N = normalize(attribute('normal', 'vec3'))
       const sight: N = normalize(world.sub(cameraPosition))
-      // Walls are single sheets: the side in view is the one that is lit.
-      const n: N = own.mul(select(dot(own, sight).greaterThan(0), float(-1), float(1)))
+      const glow = step((FAR_SURFACE.glass + FAR_SURFACE.glow) / 510, tint.a), glassy = step((FAR_SURFACE.leaf + FAR_SURFACE.glass) / 510, tint.a)
+      const glass = glassy.mul(float(1).sub(glow)), leaf: N = step(FAR_SURFACE.leaf / 510, tint.a).mul(float(1).sub(glassy))
+      // A crown is not a solid: gaps between its sprays, closing where they would be finer than the picture.
+      const gaps: N = fastNoise3(world.mul(2.4)).add(fastNoise3(world.mul(5.9).add(11.3)).mul(0.5))
+      const solid = smoothstep(120, 320, length(world.sub(cameraPosition))).mul(2).add(0.3)
+      If(leaf.greaterThan(0.5).and(gaps.greaterThan(solid) as N), () => { Discard() })
+      // Walls are single sheets: the side in view is the one that is lit. A crown is lit as the round thing it is.
+      const n: N = own.mul(select(dot(own, sight).greaterThan(0).and(leaf.lessThan(0.5) as N), float(-1), float(1)))
       const albedo = pow(tint.rgb, vec3(2.2)).mul(fastNoise3(world.mul(0.12)).mul(0.1).add(fastNoise3(world.mul(0.7).add(5.1)).mul(0.07)).add(1)).toVar()
-      const glow = step((FAR_SURFACE.glass + FAR_SURFACE.glow) / 510, tint.a), glass = step(FAR_SURFACE.glass / 510, tint.a).mul(float(1).sub(glow))
       const fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5))
-      const lit = albedo.mul(this.uSunlight.mul(max(dot(n, this.uSun), 0)).add(fill)).div(Math.PI).toVar()
+      // Leaves pass light round and through: a crown is never black on its far side, and glows with the sun behind it.
+      const facing = dot(n, this.uSun), through = pow(max(dot(sight, this.uSun), 0), 4).mul(0.35)
+      const sun = mix(max(facing, 0), max(facing.mul(0.75).add(0.25), 0).add(through), leaf)
+      const lit = albedo.mul(this.uSunlight.mul(sun).add(fill)).div(Math.PI).toVar()
       // A dome's glass: each facet holds its own piece of sky, more of it the more it is seen edge on.
       const edgeOn = pow(float(1).sub(clamp(dot(sight.negate(), n), 0, 1)), 2.4)
       lit.assign(mix(lit, lit.mul(0.5).add(this.skyAt(reflect(sight, n)).mul(edgeOn.mul(0.65).add(0.12))), glass))
@@ -1306,7 +1329,7 @@ export class FarView {
     m.colorNode = Fn(() => {
       const world = this.flatWorld().toVarying('farFlat')
       If(world.y.lessThan(this.uSeaCut), () => { Discard() })
-      if (coarse) If(max(abs(world.x), abs(world.z)).lessThan(FAR_FINE_REACH - 6), () => { Discard() })
+      if (coarse) If(max(abs(world.x), abs(world.z)).lessThan(FAR_FINE_REACH - FAR_FINE_CUT), () => { Discard() })
       const tint = attribute('farColor', 'vec4')
       const base = normalize(attribute('normal', 'vec3'))
       // Between the coarse samples: grain at two scales, strata on banded cliffs, and a bent normal for the light to catch.

@@ -39,7 +39,9 @@ const only = onlyAt > 0 ? process.argv[onlyAt + 1].split(',') : null
 const port = 5600 + Math.floor(Math.random() * 300)
 await mkdir(out, { recursive: true })
 
-const PAIRS = [{ near: 'alpine', far: 'desert', back: true }, { near: 'alpine', far: 'volcanic' }, { near: 'desert', far: 'archipelago' }].filter(p => !only || only.includes(`${p.near}-into-${p.far}`))
+const USUAL = [{ near: 'alpine', far: 'desert', back: true }, { near: 'alpine', far: 'volcanic' }, { near: 'desert', far: 'archipelago' }]
+/** `--only` takes any two worlds, as near-into-far by recipe name, not only the usual three. */
+const PAIRS = only?.map(name => USUAL.find(p => name === `${p.near}-into-${p.far}`) ?? { near: name.split('-into-')[0], far: name.split('-into-')[1] }) ?? USUAL
 const TIERS = [[0, 'painted'], [1, 'lowrate'], [2, 'live']]
 const LIVE = TIERS[2]
 const DRIVE = has('--tiers') ? [25, 40, 12, 6].flatMap(d => TIERS.map(t => [d, t])) : [...TIERS.map(t => [25, t]), [40, LIVE], [12, LIVE], [6, LIVE]]
@@ -141,7 +143,7 @@ const say = (name, m) => {
   const r = m.rows
   console.log(`FRAME ${name}: eye ${m.eyeOverSill.toFixed(2)} m over the sill, ${Math.abs(m.eyeBack).toFixed(1)} m back, exposure ${Number(m.exposure).toFixed(3)} (${clock()})`)
   if (r) console.log(`SILL ${name}: this world's sill row ${r.nearSill.toFixed(1)}, far sill row ${r.farSill.toFixed(1)}, far deck ends ${r.farDeckEdge.toFixed(1)}, level far ground ends ${r.farHorizon.toFixed(1)}: ${(r.farSill - r.farDeckEdge).toFixed(1)} rows of deck, ${Math.max(0, r.farDeckEdge - r.farHorizon).toFixed(1)} of level ground beyond it`)
-  if (m.stats) console.log(`STANDING ${name}: ${m.stats.standingTriangles} triangles stand on the far world, in one draw`)
+  if (m.stats) console.log(`STANDING ${name}: ${m.stats.standingTriangles} triangles stand on the far world in one draw, ${m.stats.baseTriangles} of them bases; its ground is ${m.stats.groundTriangles}`)
 }
 
 /** Seat the buggy at rest `distance` m off the opening, facing it (`face` 1 before the front, -1 behind), and wait until it is still. */
