@@ -175,7 +175,8 @@ export function penguinAt(file: PenguinFile, m: number, world: IceWorld, t: numb
     pose.kick = (file.slope ? 0.4 : 1) * pose.prone * pushing
     pose.kickPhase = t * 9 + member.phase
     pose.flap = pose.prone * 0.6 * pushing * Math.sin(t * 5 + member.phase)
-    pose.flipperSpread = 0.3 + 0.5 * pose.prone
+    // Flippers held low along the flanks while sliding, out just enough to push.
+    pose.flipperSpread = 0.3 + 0.15 * pose.prone
     pose.headPitch = -0.35 * pose.prone // head up while sliding
     body.act = pose.prone > 0.5 ? 'slide' : pop > 0.5 ? 'wait' : 'dither'
     return
