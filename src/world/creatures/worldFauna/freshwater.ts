@@ -106,15 +106,15 @@ export function riverOtter(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
     [.183, .018, 0, .078, .078], [.222, .022, 0, .069, .069],
     [.269, .03, 0, .06, .06], [.311, .044, 0, .061, .061],
     [.34, .049, 0, .066, cheek * .96], [.364, .05, 0, .067, cheek],
-    [.391, .049, 0, .061, cheek * .986], [snout - .066, .04, 0, chin, cheek * .875],
-    [snout - .047, .032, 0, .039, .053], [snout - .026, .033, 0, .034, .047],
-    [snout - .01, .037, 0, .025, .033], [snout, .042, 0, .013, .017],
-  ], (p, top) => {
+    [.388, .049, 0, .061, cheek * .986], [snout - .066, .04, 0, chin, cheek * .875],
+    [snout - .047, .032, 0, .039, .056], [snout - .026, .033, 0, .034, .052],
+    [snout - .01, .037, 0, .026, .04], [snout, .042, 0, .013, .023],
+  ], (p, top, side) => {
     const dark = mix(underfur, otterDark, smooth(top, -.28, .66))
     const bib = smooth(p.x, -.16, .25)
     const face = smooth(p.x, .345, snout - .02)
-    const edge = -.69 + .28 * bib + .62 * face
-    return mix(dark, honey, (1 - smooth(top, edge - .22, edge + .24)) * (.04 + .65 * bib + .29 * face))
+    const edge = -.69 + .28 * bib + (.5 + .29 * Math.abs(side)) * face
+    return mix(dark, honey, (1 - smooth(top, edge - .29, edge + .32)) * (.04 + .65 * bib + .23 * face))
   }, { rings: 23, nearRings: 26, steps: 2, coat: .0021, grain: 3, fixedUp: [0, 1, 0], sockets: legs.map(l => l.socket) })
 
   for (const { s, x, front, shoulder, elbow, wrist, socket } of legs) {
@@ -148,14 +148,15 @@ export function riverOtter(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
   for (const s of sides) {
     fur.oval([.332, .077, s * (cheek - .008)], [.018, .019, .012], underfur, -.31, 10)
     fur.oval([.335, .077, s * cheek], [.011, .012, .005], otterDark, -.36, 8, true)
-    wet.oval([eyeX, .071, s * eyeZ], [.013, .012, .012], 0x382119, 0, 14)
-    wet.oval([eyeX + .004, .072, s * (eyeZ + .004)], [.009, .009, .009], 0x100e0d, 0, 10)
-    fur.tube([[eyeX - .016, .075, s * eyeZ, .004], [eyeX, .082, s * (eyeZ + .004), .0038],
-      [eyeX + .012, .076, s * (eyeZ - .005), .002]], underfur)
-    fur.oval([snout - .025, .034, s * .022], [.026, .022, .026], honey, .15, 10)
+    // One round wet cornea catches the sky. The lower rim disappears into
+    // the cheek and the upper lid rises gently towards the bridge.
+    wet.oval([eyeX, .071, s * eyeZ], [.013, .012, .012], 0x151212, 0, 16)
+    fur.tube([[eyeX - .016, .074, s * (eyeZ - .002), .003],
+      [eyeX - .007, .081, s * (eyeZ + .003), .0033],
+      [eyeX + .004, .082, s * eyeZ, .003], [eyeX + .013, .078, s * (eyeZ - .006), .0016]], otterDark, 8, 3)
     wet.oval([snout + .004, .05, s * .012], [.004, .0027, .004], 0x100e0d, -.3, 7, true)
-    fur.tube([[snout - .008, .014, 0, .0007], [snout - .012, .012, s * .018, .0012],
-      [snout - .023, .014, s * .033, .0012], [snout - .033, .023, s * .043, .00035]], underfur, 5, 3)
+    fur.tube([[snout - .006, .016, 0, .0007], [snout - .013, .013, s * .02, .0013],
+      [snout - .023, .012, s * .039, .0014], [snout - .035, .021, s * .051, .00035]], underfur, 5, 3)
     for (let w = 0; w < 5; w++) {
       const y = .022 + .0047 * w
       const x = snout - .011 - .005 * w
