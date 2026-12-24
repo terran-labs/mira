@@ -33,13 +33,12 @@ function membershipsAt(world: RAPIER.World, x: number, y: number, z: number): nu
 
 function expectLoadedWrap(
   world: RAPIER.World, system: SpaceBaseSystem, origin: { x: number; y: number; z: number; yaw: number },
-  size: number, collider: ColliderMeshData,
+  size: number, guards: ColliderMeshData['guards'],
 ): void {
-  const guards = collider.guards
   const { x, y, z, yaw } = origin
   const handlesAt = (wx: number, wz: number) => collidersAt(world, wx, y, wz).map(collider => collider.handle).sort()
   const handles = handlesAt(x, z)
-  expect(membershipsAt(world, x, y, z)).toEqual(expectedLayers(collider))
+  expect(membershipsAt(world, x, y, z)).toEqual(expectedLayers(true))
   expect(guards).toBeDefined()
   const { vertices, indices } = guards!
   const corner = (axis: number) => (vertices[indices[0] * 3 + axis] + vertices[indices[1] * 3 + axis] + vertices[indices[2] * 3 + axis]) / 3
@@ -67,13 +66,8 @@ function expectLoadedWrap(
   }
 }
 
-/** The surface, its guard rail when it has one, and its dome glass shell when it has one (#542). */
-function expectedLayers(collider: ColliderMeshData): number[] {
-  return [
-    groups(GROUP_TERRAIN, GROUP_ALL),
-    ...(collider.guards ? [groups(GROUP_BASE_GUARD, GROUP_ALL)] : []),
-    ...(collider.shell ? [groups(GROUP_TERRAIN, GROUP_ALL)] : []),
-  ].sort()
+function expectedLayers(guards: boolean): number[] {
+  return [groups(GROUP_TERRAIN, GROUP_ALL), ...(guards ? [groups(GROUP_BASE_GUARD, GROUP_ALL)] : [])].sort()
 }
 
 describe('SpaceBaseSystem lazy distant LOD1/LOD2 & mover-aware collider streaming (#151)', () => {
@@ -101,11 +95,11 @@ describe('SpaceBaseSystem lazy distant LOD1/LOD2 & mover-aware collider streamin
       const arrivalPlan = buildArrivalCourtPlan(data.settings.look, data.seed, (x, z) =>
         sampler.heightAt(pad.x + x * cos + z * sin, pad.z - x * sin + z * cos) - y,
       )
-      const arrivalCollider = buildSpaceBaseGeometry(arrivalPlan, 1, true).collider
-      const arrivalLayers = expectedLayers(arrivalCollider)
+      const arrivalGuards = buildSpaceBaseGeometry(arrivalPlan, 1, true).collider.guards
+      const arrivalLayers = expectedLayers(Boolean(arrivalGuards))
       expect(membershipsAt(world, pad.x, y, pad.z)).toEqual(arrivalLayers)
       expect(world.colliders.len()).toBe(arrivalLayers.length)
-      expectLoadedWrap(world, system, { x: pad.x, y, z: pad.z, yaw: pad.heading }, data.size, arrivalCollider)
+      expectLoadedWrap(world, system, { x: pad.x, y, z: pad.z, yaw: pad.heading }, data.size, arrivalGuards)
 
       // Arrival Court has eager LOD1/LOD2/LOD3; distant non-arrival stations have only LOD3 at boot.
       const arrival = group.getObjectByName('arrival-court')!
@@ -174,7 +168,7 @@ describe('SpaceBaseSystem lazy distant LOD1/LOD2 & mover-aware collider streamin
     const targetCollider = buildSpaceBaseGeometry(targetPlan, 1, true, (x, z) =>
       sampler.heightAt(target.x + x * cos + z * sin, target.z - x * sin + z * cos) - target.y,
     ).collider
-    const targetLayers = expectedLayers(targetCollider)
+    const targetLayers = expectedLayers(Boolean(targetCollider.guards))
 
     const scene = new THREE.Scene()
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
@@ -240,7 +234,7 @@ describe('SpaceBaseSystem lazy distant LOD1/LOD2 & mover-aware collider streamin
       system.syncColliders(target.x + 10, target.z)
       expect(membershipsAt(world, target.x, target.y, target.z)).toEqual(targetLayers)
       expect(membershipsAt(world, wrappedX, target.y, target.z)).toEqual([])
-      expectLoadedWrap(world, system, target, size, targetCollider)
+      expectLoadedWrap(world, system, target, size, targetCollider.guards)
       system.rebuild()
       expect(membershipsAt(world, target.x, target.y, target.z)).toEqual([])
       expect(world.colliders.len()).toBe(0)

@@ -182,7 +182,7 @@ function seabedDomePrimitives(): ArchPrimitive[] {
   return [
     // Six legs, turned so none stands in the ramp's lane along the z axis.
     { kind: 'deck', x: 0, y: SEABED.floor, z: 0, radius: SEABED.deckR, innerRadius: SEABED.wellR, sides: 24, thickness: 1.0, columns: 6, yaw: Math.PI / 6, glowRim: true },
-    { kind: 'dome', x: 0, y: SEABED.floor, z: 0, radius: SEABED.domeR, subdivisions: 2, haloRing: true },
+    { kind: 'dome', x: 0, y: SEABED.floor, z: 0, radius: SEABED.domeR, subdivisions: 2, haloRing: true, enterable: true },
     {
       kind: 'ramp', points: [...climb, [0, SEABED.floor + 0.02, SEABED.endZ]], halfWidth: SEABED.rampHalf, thickness: 0.95, curbHeight: 0.4,
       supportEvery: 4, glowRails: true, guardRails: false, groundEntry: true,

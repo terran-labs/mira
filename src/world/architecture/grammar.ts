@@ -350,6 +350,12 @@ export interface DomeSpec {
   readonly haloRing?: boolean
   /** When present, turns the dome into a sealed showcase Biosphere Greenhouse with interior flora, mist & butterflies. */
   readonly biosphere?: BiosphereSpec
+  /**
+   * A vehicle can be inside it (the seabed dome, entered from below, #542): its glass collides from
+   * both sides. Otherwise the glass is one-sided outward, which suits a sealed dome: whatever is
+   * outside is held out, and anything that somehow got in is pushed out rather than trapped.
+   */
+  readonly enterable?: boolean
 }
 
 /** Playful sky-reaching glowing beacon spire with tapered ribs and floating luminous rings. */

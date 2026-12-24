@@ -66,7 +66,7 @@ interface TriangleMeshData {
 export interface ColliderMeshData extends TriangleMeshData {
   readonly guards?: TriangleMeshData
   /**
-   * Dome glass (#542): a thin shell a vehicle can press on from inside or outside. It is its own
+   * Glass of a dome a vehicle can enter (#542): a thin shell pressed from inside or outside. It is its own
    * two-sided collider because the main one fixes internal edges, which makes it one-sided: a body
    * touching a face from behind is pushed out through its front, so a vehicle inside a dome that
    * drove into the outward-facing glass was thrown out through it.
@@ -1454,8 +1454,9 @@ function emitDome(m: MeshCollector, d: DomeSpec, lod: SpaceBaseLod): void {
     const cz = (p0[2] + p1[2] + p2[2]) / 3 - z
     if (inPortal(cx, cy, cz)) continue
 
-    // Faceted Buckminster glass triangle: it collides from both sides (ColliderMeshData.shell).
-    m.twoSided = true
+    // Faceted Buckminster glass triangle. In a dome a vehicle can enter it collides from both
+    // sides (ColliderMeshData.shell); in a sealed one it stays in the main one-sided collider.
+    m.twoSided = d.enterable === true
     m.addTri('glass', p0, p1, p2, true)
     m.twoSided = false
 
