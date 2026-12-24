@@ -461,6 +461,16 @@ export const macroShapes = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
+/**
+ * How the road climbs the central mountain (#1017, summitClimb.ts). 0 keeps the zigzag every
+ * mountain had before it, exactly. 1 reads the mountain and picks a climb that suits it: a
+ * spiral, a saddle approach, stacked hairpins and so on, ending at a turnout on the summit.
+ */
+export const summitClimb = defineParam<number>({
+  id: 'terrain.summitClimb', label: 'Summit road: 0 classic zigzag, 1 a climb chosen for the mountain',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+})
+
 export const massifStyle = defineParam<number>({
   id: 'terrain.massifStyle', label: 'Central mountain: 0 classic, 1 by biome, 2 breached caldera, 3 twin peaks, 4 rift mesa',
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 4, step: 1,

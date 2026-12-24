@@ -7,6 +7,7 @@ import {
   alpineAscent, alpineGeomorph, alpineGranite, alpineIceLine, alpineRelief, alpineRevisionParam, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
   riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
+import { summitClimb } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 import { LOOK_MARS } from './marsRegolith'
 
@@ -192,6 +193,8 @@ export const LOOK_ALPINE = 2
 /** Everything generation depends on besides the seed. Plain data so tests need no registry. */
 export interface TerrainSettings {
   planetRouteStyles: number
+  /** 1: the summit road is a climb chosen by reading the mountain (#1017, summitClimb.ts). */
+  summitClimb?: number
   massifStyle: number
   /** 1: Alpine mountain flanks develop granite faces, joints and benches. */
   alpineGranite?: number
@@ -264,6 +267,7 @@ export interface TerrainSettings {
 
 export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   planetRouteStyles,
+  summitClimb,
   massifStyle,
   alpineGranite,
   alpineValleyPilot,
@@ -343,6 +347,7 @@ export function isLandlocked(settings: Pick<TerrainSettings, 'landlocked' | 'kin
 export function defaultTerrainSettings(): TerrainSettings {
   return {
     planetRouteStyles: planetRouteStyles.def.default,
+    summitClimb: summitClimb.def.default,
     massifStyle: massifStyle.def.default,
     alpineGranite: alpineGranite.def.default,
     alpineValleyPilot: alpineValleyPilot.def.default,
@@ -389,6 +394,7 @@ export function defaultTerrainSettings(): TerrainSettings {
 export function currentTerrainSettings(): TerrainSettings {
   return {
     planetRouteStyles: planetRouteStyles.value,
+    summitClimb: summitClimb.value,
     massifStyle: massifStyle.value,
     alpineGranite: alpineGranite.value,
     alpineValleyPilot: alpineValleyPilot.value,
