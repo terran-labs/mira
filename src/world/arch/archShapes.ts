@@ -13,8 +13,8 @@
  *   recessed panel with the doorway cut through its foot and the sign over the door.
  * - 1, obelisk pair: an arched door frame standing between two obelisks that lean over it, 47 m
  *   to their tips, and a keystone floating between the tips, held by nothing.
- * - 2, canted slab: one slab 40 m high and 3.8 m thick standing five degrees off true, the
- *   doorway cut plumb through it and its cut face polished.
+ * - 2, slab: one slab 3.8 m thick, plumb on both sides, its top cut on a rake from 40 m down to
+ *   33.5 m, the doorway cut through it off centre and its cut face polished.
  *
  * Every look carries the same sign (a quiet row of world glyphs, one lit by the material, like a
  * sign over a door) and a designation plate, stands on a plinth with a forecourt and ramps to
@@ -125,14 +125,23 @@ const HW = ARCH_OPENING_WIDTH / 2
 const H = ARCH_OPENING_HEIGHT
 /** Where the jambs end and the half circle springs, metres above the opening's foot. */
 const SPRING = H - HW
-/** How far the level forecourt runs out in front of the opening, metres. */
-const FORECOURT = 15
+/**
+ * The footing every look stands on, metres: the one source for placement (archLayout.ts).
+ * The level deck is this wide either side of the centre line, runs this far out in front of
+ * the opening (the forecourt) and this far behind it.
+ */
+export const ARCH_DECK_HALF_WIDTH = 16.5
+export const ARCH_FORECOURT = 15
+export const ARCH_DECK_BACK = 7
+/** The steepest a ramp is laid (about 11 degrees, well inside what every vehicle climbs) and the longest it runs. */
+export const ARCH_RAMP_SLOPE = 0.2
+export const ARCH_RAMP_MAX_LENGTH = 45
+const FORECOURT = ARCH_FORECOURT
 /** Where the floor plates lie on the forecourt. */
 const PLATE_X = 5.2
 const PLATE_Z = 10
 const PLATE_RADIUS = 2
-/** The steepest a ramp is laid: about 11 degrees, well inside what every vehicle climbs. */
-const RAMP_SLOPE = 0.2
+const RAMP_SLOPE = ARCH_RAMP_SLOPE
 
 /**
  * Height of the hole's top edge above the opening's centre at `x` metres from the centre line:
@@ -445,7 +454,8 @@ function plate(k: Kit, text: string, cx: number, cy: number, z: number, side: 1 
   const { strokes, width } = textStrokes(text)
   if (width <= 0) return
   const size = Math.min(h * 0.62, (w * 0.88) / width)
-  lay(k, strokes, size, at, 0.055, n, { c: k.C.pale, gloss: 0.5 }, MARK_LETTER)
+  // Five centimetres proud of the panel: at 60 m a smaller step fought it for depth.
+  lay(k, strokes, size, at, lift + 0.05, n, { c: k.C.pale, gloss: 0.5 }, MARK_LETTER)
 }
 
 /** A ramp from the deck at z0 down (or up) to the ground, `dir` +1 to the front, -1 to the back. */
@@ -454,7 +464,7 @@ function ramp(k: Kit, z0: number, dir: 1 | -1, halfWidth: number): void {
   let length = 5, yEnd = 0
   for (let i = 0; i < 4; i++) {
     yEnd = g(0, z0 + dir * length) - 0.35
-    length = clamp(Math.abs(yEnd) / RAMP_SLOPE, 5, 45)
+    length = clamp(Math.abs(yEnd) / RAMP_SLOPE, 5, ARCH_RAMP_MAX_LENGTH)
   }
   yEnd = g(0, z0 + dir * length) - 0.35
   const z1 = z0 + dir * length
@@ -570,7 +580,7 @@ function trilithon(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Buil
     glyphRow(k, recipes, H + 2.3, side * T, side, 1.1, 14)
     plate(k, world.designation, 0, H + 4.35, side * T, side, 8.4, 0.95)
   }
-  footing(k, world, 15.5, 7)
+  footing(k, world, ARCH_DECK_HALF_WIDTH, ARCH_DECK_BACK)
   return { depth: T * 2, ledges: [head + ly * 2, 0, head, head] }
 }
 
@@ -601,7 +611,6 @@ function obelisks(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Built
     prism(k, [level(sx, anchorY(k.ground, sx, 0, 3.6), 0, 1, 1), level(sx, sockTop, 0, 1, 1)], sockX, sockZ, { c: 0.08, paint: block, capEnd: true })
     k.box([sx, sockTop / 2, 0], [sockX, sockTop / 2, sockZ])
     for (const face of [1, -1] as const) {
-      plate(k, world.designation, sx, 0.7, face * sockZ, face, 5.6, 0.72)
       // The sign: a column of glyphs down the obelisk's face, the first half of the list on the
       // left obelisk as it is seen, the rest on the right. Each sits on the leaning, tapering face.
       const onLeft = side * face < 0
@@ -619,37 +628,44 @@ function obelisks(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Built
   const low = deep - 1, e = 0.25
   pierced(k, { T, deep, stone: block, outline: [[-(inner(0) + e - lean * low), low], [inner(0) + e - lean * low, low], [inner(webTop) + e, webTop], [-(inner(webTop) + e), webTop]] })
   const web = (y: number): number => inner(y) + e
+  // The plate is over the door on the web, as on the other looks, well clear of the ground cover.
+  for (const face of [1, -1] as const) plate(k, world.designation, 0, H + 1.15, face * T, face, 8.4, 0.9)
   pierceColliders(k, web, web, webTop, T)
   // The keystone: a spindle of the same glass, pointed at both ends, resting on nothing.
   const ky = tall + 1.6
   prism(k, [across(-3.4, ky, 0, 0.04), across(0, ky, 0), across(3.4, ky, 0, 0.04)], 1.1, 1.6, { c: 0.1, g: 0.05, glow: 1, paint: glass })
   k.box([0, ky, 0], [1.8, 0.9, 0.7])
-  footing(k, world, 16, 7)
+  footing(k, world, ARCH_DECK_HALF_WIDTH, ARCH_DECK_BACK)
   return { depth: T * 2, ledges: [webTop, 0, sockTop, sockTop] }
 }
 
-/** 2: one slab 40 m high standing five degrees off true, the doorway cut plumb through it. */
+/**
+ * 2: one slab, plumb on both sides, the doorway cut through it off centre (a broad pier on the
+ * left, a slim one on the right) and its top cut on a clear rake from 40 m down to 33.5 m. Nothing
+ * about it leans: an earlier five degree cant read as a slab set down crooked, not as a cut.
+ */
 function slab(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Built {
   const T = 1.9
   const deep = Math.min(anchorY(k.ground, -11, 0, 5), anchorY(k.ground, 9.5, 0, 3))
-  // The outline is a tall door-shaped sheet turned five degrees: a broad left pier, a slim right
-  // one, and a top that falls to the right. Both sides lean the same way.
-  const tilt = 0.0875, low = deep - 1
-  const leftFoot = 14.5, rightFoot = 9.8, topLeft = 40
-  const xl = -leftFoot + tilt * topLeft
-  const topRight = 37.9, xr = rightFoot + tilt * topRight
-  const outline: P2[] = [[-leftFoot + tilt * low, low], [rightFoot + tilt * low, low], [xr, topRight], [xl, topLeft]]
+  const low = deep - 1
+  const xl = -13.5, xr = 10.5, topLeft = 40, topRight = 33.5
+  const outline: P2[] = [[xl, low], [xr, low], [xr, topRight], [xl, topLeft]]
   pierced(k, { T, deep, outline, stone: { c: k.C.body, gloss: 0.35, course: 1 } })
-  // Boxes inside the slab on every side, following its lean: a little shy of the edges, never proud of them.
-  pierceColliders(k, y => leftFoot - tilt * y - 0.1, y => rightFoot + tilt * y - 0.1, topRight, T)
+  // Boxes a hand inside the slab on every side, never proud of it.
+  pierceColliders(k, () => -xl - 0.1, () => xr - 0.1, topRight, T)
+  // The wedge under the rake, in three steps that stay under the cut.
+  const fall = (topRight - topLeft) / (xr - xl)
+  for (let i = 0; i < 3; i++) {
+    const y0 = topRight + ((topLeft - topRight) * i) / 3, y1 = topRight + ((topLeft - topRight) * (i + 1)) / 3
+    const x1 = xl + (y1 - topLeft) / fall
+    if (x1 - xl > 0.4) k.box([(xl + x1) / 2, (y0 + y1) / 2, 0], [(x1 - xl) / 2 - 0.1, (y1 - y0) / 2, T])
+  }
   for (const side of [1, -1] as const) {
     glyphRow(k, recipes, H + 1.9, side * T, side, 1.0, 13)
     // Under the high shoulder of the slab on both faces.
     plate(k, world.designation, -1.5, H + 3.9, side * T, side, 8.4, 0.95)
   }
-  footing(k, world, 16.5, 6)
-  // The top edge falls to the right.
-  const fall = (topRight - topLeft) / (xr - xl)
+  footing(k, world, ARCH_DECK_HALF_WIDTH, ARCH_DECK_BACK)
   return { depth: T * 2, ledges: [topLeft - fall * xl, fall, -100, -100] }
 }
 
@@ -673,7 +689,11 @@ function holeOutline(): P2[] {
 export function buildArchShape(look: ArchLook, world: ArchWorld): ArchShape {
   const base = monumentColours(world.look)
   // Dark and dense, a shade off black: its sheen, not its colour, parts the faces in sun and shade.
-  const C: Colours = { ...base, body: mixc(base.body, base.paving, 0.3), rim: mixc(base.rim, base.paving, 0.3) }
+  // A world whose basalt is near black (Alpine) is lifted further, until a face has enough value
+  // to show its form at a distance; a warm one (Desert) is left as it is.
+  const dark = mixc(base.body, base.paving, 0.3)
+  const value = 0.2126 * dark[0] + 0.7152 * dark[1] + 0.0722 * dark[2]
+  const C: Colours = { ...base, body: mixc(dark, base.paving, clamp((0.06 - value) / 0.06, 0, 1) * 0.45), rim: mixc(base.rim, base.paving, 0.3) }
   const drop = Math.max(0, world.groundDrop ?? 0.6)
   const ground: GroundFn = world.ground ?? (() => -drop)
   const recipes = world.destinations ?? DEFAULT_ARCH_DESTINATIONS

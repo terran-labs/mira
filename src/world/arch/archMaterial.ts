@@ -10,7 +10,8 @@
  *
  * The weather goes where weather goes, and leaves walls mostly bare:
  * - it lies on upward faces (lintel top, deck, ledges);
- * - it hangs a little way down from a top edge and runs down below it as streaks, strongest
+ * - it hangs a little way down from a top edge and runs down below it as streaks (pale and
+ *   matt on this dark satin surface: what the water left, since a dark stain would not show), strongest
  *   under the edge and fading over a few metres (`ledges` says where the edges are);
  * - it creeps up from the ground, and the world's own soil rides up the first hand of the foot
  *   (`bed`, each vertex's height above the ground under it);
@@ -63,23 +64,23 @@ export interface ArchWeather {
 /** In `terrain.look` order (`LOOK_NAMES` in terrain/palettes.ts). */
 export const ARCH_WEATHER: readonly ArchWeather[] = [
   // 0 Fire: grey ash on every ledge, soot down the walls, a scorch near the ground.
-  { settle: 0x4a4442, settleUp: 0.6, settleFoot: 0.5, creep: 1.6, settleRough: 0.95, streak: 0x0c0a0a, streakAmount: 0.7, patch: 0x5a2412, patchAmount: 0.3 },
+  { settle: 0x4a4442, settleUp: 0.6, settleFoot: 0.5, creep: 1.6, settleRough: 0.95, streak: 0x5c5856, streakAmount: 0.7, patch: 0x5a2412, patchAmount: 0.3 },
   // 1 Desert: blown sand banked at the foot and lying on the tops.
   { settle: 0xd8ac62, settleUp: 0.75, settleFoot: 0.8, creep: 1.5, settleRough: 0.95, streak: 0xb98a52, streakAmount: 0.25, patch: 0, patchAmount: 0 },
   // 2 Alpine: moss on the tops and at the foot, rain marks, pale lichen.
-  { settle: 0x55682e, settleUp: 0.85, settleFoot: 0.7, creep: 1.3, settleRough: 0.9, streak: 0x101214, streakAmount: 0.6, patch: 0x9aa07a, patchAmount: 0.35 },
+  { settle: 0x55682e, settleUp: 0.85, settleFoot: 0.7, creep: 1.3, settleRough: 0.9, streak: 0x7e867a, streakAmount: 0.6, patch: 0x9aa07a, patchAmount: 0.35 },
   // 3 Tropic: green everywhere the rain reaches.
-  { settle: 0x4f7a34, settleUp: 0.95, settleFoot: 0.85, creep: 2.2, settleRough: 0.82, streak: 0x101a14, streakAmount: 0.75, patch: 0x6e8a3e, patchAmount: 0.45 },
+  { settle: 0x4f7a34, settleUp: 0.95, settleFoot: 0.85, creep: 2.2, settleRough: 0.82, streak: 0x6f8468, streakAmount: 0.75, patch: 0x6e8a3e, patchAmount: 0.45 },
   // 4 Glacial: snow on the tops, drift at the foot, hoarfrost on the walls.
   { settle: 0xeef4fa, settleUp: 1, settleFoot: 0.9, creep: 1.6, settleRough: 0.6, streak: 0xb9d6e8, streakAmount: 0.35, patch: 0xdcebf5, patchAmount: 0.6 },
   // 5 Obsidian: a little dark grit, and the glass keeps its edge.
-  { settle: 0x3a3446, settleUp: 0.3, settleFoot: 0.35, creep: 0.8, settleRough: 0.85, streak: 0x0a0810, streakAmount: 0.3, patch: 0, patchAmount: 0 },
+  { settle: 0x3a3446, settleUp: 0.3, settleFoot: 0.35, creep: 0.8, settleRough: 0.85, streak: 0x4c4860, streakAmount: 0.3, patch: 0, patchAmount: 0 },
   // 6 Badlands: red clay dust.
   { settle: 0xc4794c, settleUp: 0.7, settleFoot: 0.75, creep: 1.5, settleRough: 0.95, streak: 0x8a3a26, streakAmount: 0.35, patch: 0, patchAmount: 0 },
   // 7 Moon: a film of regolith at the foot and nothing else. No air, no weather.
   { settle: 0x8c8c8e, settleUp: 0.15, settleFoot: 0.3, creep: 0.5, settleRough: 0.95, streak: 0, streakAmount: 0, patch: 0, patchAmount: 0 },
   // 8 Mire: moss, slime streaks and ochre algae.
-  { settle: 0x55602a, settleUp: 0.95, settleFoot: 0.9, creep: 2.6, settleRough: 0.8, streak: 0x10140c, streakAmount: 0.8, patch: 0x7a7a34, patchAmount: 0.5 },
+  { settle: 0x55602a, settleUp: 0.95, settleFoot: 0.9, creep: 2.6, settleRough: 0.8, streak: 0x6a7448, streakAmount: 0.8, patch: 0x7a7a34, patchAmount: 0.5 },
   // 9 Mars: iron dust on everything level, drifted against the foot.
   { settle: 0xb5643a, settleUp: 0.8, settleFoot: 0.8, creep: 1.6, settleRough: 0.95, streak: 0x8a4a2e, streakAmount: 0.35, patch: 0, patchAmount: 0 },
 ]
@@ -185,13 +186,14 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     const toJoint = min(toRow, toCol)
     // A seam is a centimetre wide near to; it is widened a little with distance so it does not
     // shimmer, and gone before it would be finer than a pixel.
-    const seamHalf = dist.mul(0.0006).add(0.012)
-    const groove = under(toJoint, seamHalf, seamHalf.mul(2.2)).mul(panelled).mul(near)
+    const seamHalf = dist.mul(0.0003).add(0.012)
+    // A recess first: it fades with distance instead of thickening into a drawn grid.
+    const groove = under(toJoint, seamHalf, seamHalf.mul(2.2)).mul(panelled).mul(under(dist, 45, 130))
     // Each panel takes the light a shade differently, as machined plates do. Sheen only: one colour.
     const plate = fract(sin(floor(rowF).mul(12.9898).add(floor(colF).mul(78.233))).mul(43758.5453)).sub(0.5).mul(panelled)
     const stone = attribute('color', 'vec3')
       .mul(big.mul(0.07).add(mid.mul(0.035)).add(fine.mul(0.03)).add(grit.mul(0.025)).add(1))
-      .mul(float(1).sub(groove.mul(0.7)))
+      .mul(float(1).sub(groove.mul(0.88)))
 
     // The run-off edges above this point: how far it is below the nearest one.
     const drop0 = u.ledges.x.add(u.ledges.y.mul(p.x)).sub(p.y)
@@ -214,7 +216,8 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     const creepTop = u.settle.z.mul(big.mul(0.45).add(0.75))
     const atFoot = under(bed, creepTop.mul(0.25), creepTop).mul(u.settle.y).mul(smoothstep(-0.45, 0.2, edge))
     const fromEdge = fringe.mul(wall).mul(u.settle.x).mul(smoothstep(-0.2, 0.35, edge)).mul(0.85)
-    const inJoint = groove.mul(u.settle.x).mul(0.6)
+    // Only a trace of the world's colour in a seam: it is a shadow line, not a painted one.
+    const inJoint = groove.mul(u.settle.x).mul(0.12)
     const settled = clamp(max(max(onTop, atFoot), fromEdge).add(inJoint), 0, 1).mul(bare)
 
     // Small spots, only where it stays damp: near the foot and under a run-off edge.
@@ -234,7 +237,8 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
 
     // A controlled sheen: satin on the faces, a brighter line on each sharp edge, a mirror on the cut.
     const dressed = mix(float(0.5), float(0.08), gloss).add(mid.mul(0.04)).add(fine.mul(0.03)).add(plate.mul(0.07)).add(groove.mul(0.3)).sub(arris.mul(0.1))
-    const damp = mix(dressed, float(0.42), streak.mul(0.6))
+    // Run-off dries matt on the satin face, so a streak shows as a loss of sheen as well as a tint.
+    const damp = mix(dressed, float(0.8), streak.mul(0.75))
     const rough: N = mix(mix(mix(damp, float(0.9), patch), u.amounts.z, settled), float(0.96), soil)
     return vec4(col, clamp(rough, 0.06, 1))
   }) as N)().toVar()
