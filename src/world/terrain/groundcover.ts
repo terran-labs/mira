@@ -3024,6 +3024,16 @@ export class GroundCover implements System {
     if (behindVeil) for (const l of this.layers) l.plantAtOnce()
   }
 
+  /**
+   * A covered draw builds only what it draws. A level that changed before entry (WebGL capped from
+   * Cinematic to Medium) left plants due that the first frames of play then grew, and a shape with
+   * none until then had its shader built in view: plant what is due before the draw.
+   */
+  prepareCoveredDraw(): void {
+    this.prepareClimb(true)
+    if (this.budget.density > 0 && this.layers.some((l) => !l.settled)) this.update(0)
+  }
+
   /** Night life was left out when the layers were made, because this level grew none. */
   private withoutNightLife = false
 

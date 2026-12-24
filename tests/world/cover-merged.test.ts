@@ -100,6 +100,23 @@ describe('merged ground cover draw', () => {
     } finally { cover.dispose() }
   })
 
+  // A level capped while loading left plants due after entry, and a shape with none until then had
+  // its shader built in view (WebGL, #1034).
+  it('has every plant in for a covered draw when the level changed before it', () => {
+    const { cover } = coverAt(true)
+    try {
+      cover.sliceMs = 0
+      cover.setBudget(COVER_LEVELS[4])
+      cover.prepareClimb(true)
+      cover.update()
+      cover.setBudget(COVER_LEVELS[2])
+      cover.update()
+      expect(cover.stats().settled).toBe(false)
+      cover.prepareCoveredDraw()
+      expect(cover.stats().settled).toBe(true)
+    } finally { cover.dispose() }
+  })
+
   it('holds every batch plant, sorted, and finds each drawn vertex its plant and shape vertex', () => {
     const { cover, batches } = coverAt(true)
     try {
