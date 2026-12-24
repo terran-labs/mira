@@ -828,20 +828,19 @@ export class ProceduralTerrain implements Terrain {
       otherBodies.push(v.body)
     }
     if (Math.abs(px - this.colliderX) > 96 || Math.abs(pz - this.colliderZ) > 96) this.moveCollider(px, pz)
-    this.trees.syncColliders(px, pz)
-    this.spaceBases.syncColliders(px, pz, otherBodies)
-    // The rest is not in a crossing's picture, and is met only once it is seen.
+    // Behind a crossing's picture what it does not show is met only once it is seen (#993).
     const unseen = this.unseen, hidden = unseen?.hiding === true
+    unseen?.follow(px, pz)
+    this.trees.syncColliders(px, pz, unseen?.trunk)
+    this.spaceBases.syncColliders(px, pz, otherBodies)
     if (!unseen) this.syncScenery(px, pz, otherBodies)
     else if (!hidden) unseen.during(() => this.syncScenery(px, pz, otherBodies))
     // Every hull near the camera, for the ferns' and rosettes' leaves to part round (issue 710).
     this.partBodies.length = 0
     this.partBodies.push(f.player.body, ...otherBodies)
     publishLandHulls(this.partBodies, this.sampler.data.size)
-    if (scenerySpringPhysics.value > 0) {
-      this.trees.interact(f.player.body, dt, otherBodies)
-    }
     if (scenerySpringPhysics.value > 0 && !hidden) {
+      this.trees.interact(f.player.body, dt, otherBodies)
       // Giant ferns and Astra living biome flora on jointed springs (issue 710, #802).
       this.cascadeFerns.stepSprings(f.player.body, dt, otherBodies)
       this.tropicFlora.stepSprings(f.player.body, dt, otherBodies)
@@ -1325,6 +1324,7 @@ export class ProceduralTerrain implements Terrain {
       this.colliderX = 0
       this.colliderZ = 0
       this.colliders = createTerrainColliders(this.game.world, this.data)
+      this.unseen?.stopMouths(this.data)
       this.iceDirty = true; this.syncIce()
       // The trunks change with the ground they stand on; the forest is planted further down.
       forest.next()

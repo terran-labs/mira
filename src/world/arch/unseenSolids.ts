@@ -8,13 +8,23 @@
  * changes they sleep: they are there, and nothing touches them. They wake as the real world
  * fades in, but never on top of the driver: one the vehicle is in stays asleep until it has left it.
  *
- * What the picture shows never sleeps: the terrain makes it outside `during`.
+ * What the picture shows never sleeps: the terrain makes it outside `during`. Of the trees it shows
+ * most, and those it leaves out sleep like the rest.
+ *
+ * Nobody may fall through what sleeps. The ground itself never does, but dry caves open through it and
+ * their floors are the caves' own. The picture has the hill whole there, so until the caves
+ * are awake and the vehicle is off their mouths, the hill is whole: each mouth is stopped with it.
  */
-import { GROUP_TERRAIN, RAPIER } from '../../core/physics'
+import { nearestImage } from '../../../shared/wrap'
+import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../../core/physics'
+import { realHoleState } from '../terrain/caves/realHoles'
+import type { TerrainData } from '../terrain/generate'
 
 const UPRIGHT = { x: 0, y: 0, z: 0, w: 1 }
 const UP = { x: 0, y: 1, z: 0 }
 const DOWN = { x: 0, y: -1, z: 0 }
+/** How far off a stopped cave mouth the vehicle must be for it to open, metres: more than a bounce over it. */
+const OFF_MOUTH = 2
 /** Farther than any scenery is tall, metres. */
 const OVERHEAD = 1000
 
@@ -25,6 +35,9 @@ export class UnseenSolids {
   /** True while the picture covers the screen. After it, what sleeps is woken by `wake`. */
   hiding = true
   private readonly asleep: RAPIER.Collider[] = []
+  /** What stops each cave's mouths, and where its middle is. */
+  private readonly stops: { hill: RAPIER.Collider; x: number; z: number; size: number }[] = []
+  private plants: ReadonlySet<string> | null = null
 
   constructor(private readonly world: RAPIER.World) {}
 
@@ -41,11 +54,57 @@ export class UnseenSolids {
     this.world.colliders.forEach(c => { if (!before.has(c.handle)) this.put(c) })
   }
 
+  /** The plants in the picture, as x, z by the world's own list. Null while they are not known: then nobody may be let go. */
+  set pictured(places: ArrayLike<number> | null) {
+    this.plants = places && new Set(Array.from({ length: places.length / 2 }, (_, i) => `${places[i * 2]},${places[i * 2 + 1]}`))
+  }
+  get known(): boolean { return this.plants !== null }
+
+  /** A trunk was made, of the tree at (x, z) by the world's own list. */
+  readonly trunk = (trunk: RAPIER.Collider, x: number, z: number): void => {
+    if (!this.plants?.has(`${x},${z}`)) this.put(trunk)
+  }
+
+  /** New ground was made, with its caves' mouths open: stop them with the hill as it is drawn. */
+  stopMouths(data: TerrainData): void {
+    this.openMouths()
+    const { heights, resolution, cell, size } = data
+    for (const { insetCells: at } of realHoleState(data)?.skins.values() ?? []) {
+      const across = at.cellsX + 1, x = (at.ix0 + at.cellsX / 2) * cell - size / 2, z = (at.iz0 + at.cellsZ / 2) * cell - size / 2
+      const points = new Float32Array(across * (at.cellsZ + 1) * 3), faces: number[] = []
+      for (let j = 0; j <= at.cellsZ; j++) for (let i = 0; i < across; i++) {
+        points.set([(i - at.cellsX / 2) * cell, heights[(at.iz0 + j) * resolution + at.ix0 + i], (j - at.cellsZ / 2) * cell], (j * across + i) * 3)
+      }
+      // Split as the ground's own cells are (collider.ts).
+      at.cells.forEach((own, k) => {
+        if (!own) return
+        const a = k + Math.floor(k / at.cellsX), d = a + across
+        faces.push(a, d, a + 1, a + 1, d, d + 1)
+      })
+      const hill = RAPIER.ColliderDesc.trimesh(points, Uint32Array.from(faces), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+      this.stops.push({ hill: this.world.createCollider(hill.setTranslation(x, 0, z).setFriction(1).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))), x, z, size })
+    }
+  }
+
+  /** Before a physics step: the stopped mouths stand in the wrap image nearest (x, z), as the ground does. */
+  follow(px: number, pz: number): void {
+    for (const { hill, x, z, size } of this.stops) {
+      const to = { x: nearestImage(x, px, size), y: 0, z: nearestImage(z, pz, size) }, is = hill.translation()
+      if (Math.abs(is.x - to.x) > 1 || Math.abs(is.z - to.z) > 1) hill.setTranslation(to)
+    }
+  }
+
+  private openMouths(): void {
+    for (const { hill } of this.stops.splice(0)) if (hill.isValid()) this.world.removeCollider(hill, true)
+  }
+
   /**
    * Before a physics step: wake all that `radius` metres round the vehicle at `at` is clear of (all of it
-   * without a vehicle). True when nothing is left asleep.
+   * without a vehicle). Once nothing is left asleep, the world is `built` and the vehicle is on none of the
+   * stopped mouths, they open, all together: a cave with another beside it has both floors by then. True
+   * when all of the world is as it should be.
    */
-  wake(at: RAPIER.Vector | null, radius: number): boolean {
+  wake(at: RAPIER.Vector | null, radius: number, built = true): boolean {
     if (this.hiding) return false
     let left = 0
     for (const c of this.asleep) {
@@ -55,7 +114,9 @@ export class UnseenSolids {
       else c.setEnabled(true)
     }
     this.asleep.length = left
-    return left === 0
+    if (left > 0 || !built || (at && this.stops.some(({ hill }) => this.holds(hill, at, radius + OFF_MOUTH)))) return false
+    this.openMouths()
+    return true
   }
 
   /** One its own system has switched off is left to that system. */

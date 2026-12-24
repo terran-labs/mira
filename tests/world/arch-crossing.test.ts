@@ -29,6 +29,7 @@ import { overDeck } from '../../src/world/arch/ringOver'
 import { type HoldBackend, HoldPipelines } from '../../src/world/arch/holdPipelines'
 import { archDestinations } from '../../src/world/arch/params'
 import { UnseenSolids } from '../../src/world/arch/unseenSolids'
+import { WorldArch } from '../../src/world/arch/WorldArch'
 import { createWorld, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { monumentColliderDesc } from '../../src/world/terrain/MonumentSystem'
 import { worldSpaceBases } from '../../shared/previewParams'
@@ -36,6 +37,9 @@ import { params } from '../../shared/params'
 import { RECIPE_IDS } from '../../shared/recipes'
 import { applyPlanet } from '../../src/world/planets'
 import { sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { adoptRealHoleState } from '../../src/world/terrain/caves/realHoles'
+import { createTerrainColliders } from '../../src/world/terrain/collider'
+import type { TerrainData } from '../../src/world/terrain/generate'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { AcrossSurface } from '../../src/world/water/acrossSurface'
 import { attachWaterHalf } from '../../src/world/water/sideOfSurface'
@@ -690,6 +694,88 @@ describe('what the picture over the screen does not show', () => {
     drive(45)
     expect(car.translation().x).toBeLessThan(38)
   })
+
+  /** A cave's floor is its own and the ground is cut open over it. With the floor asleep a car at the mouth fell out of the world. */
+  it('never drops a driver through a cave mouth, nor opens one under them', async () => {
+    await initPhysics()
+    const world = createWorld(9.81), unseen = new UnseenSolids(world), RADIUS = 0.8, FLOOR = -6
+    // Level ground of 32 cells a side, 4 m each, with four cells in the middle cut out of it.
+    const cells = 32, data = { resolution: cells + 1, cell: 4, size: cells * 4, heights: new Float32Array((cells + 1) ** 2) } as TerrainData
+    const owned = new Uint8Array(cells * cells)
+    for (const iz of [15, 16]) for (const ix of [15, 16]) owned[iz * cells + ix] = 1
+    adoptRealHoleState(data, { owned, caverns: [0], skins: [[0, {
+      positions: new Float32Array(0), normals: new Float32Array(0), indices: new Uint32Array(0), boundaryVertices: new Uint8Array(0),
+      changedCells: 4, ringCells: 0, loopEdges: new Uint32Array(0), insetCells: { ix0: 15, iz0: 15, cellsX: 2, cellsZ: 2, cells: new Uint8Array(4).fill(1) },
+    }]] })
+    unseen.sleepAll()
+    createTerrainColliders(world, data)
+    unseen.stopMouths(data)
+    let floor: RAPIER.Collider | undefined
+    unseen.during(() => { floor = world.createCollider(RAPIER.ColliderDesc.cuboid(12, 1, 12).setTranslation(0, FLOOR - 1, 0)) })
+    const car = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(1, 2, 1).setCanSleep(false))
+    world.createCollider(RAPIER.ColliderDesc.ball(RADIUS).setCollisionGroups(groups(GROUP_VEHICLE, GROUP_ALL)), car)
+    /** Two seconds with the car left where it is put, and how high it then stands. */
+    const settle = (x?: number, y = 2) => {
+      if (x !== undefined) car.setTranslation({ x, y, z: 1 }, true)
+      car.setLinvel({ x: 0, y: 0, z: 0 }, true); car.setAngvel({ x: 0, y: 0, z: 0 }, true)
+      for (let i = 0; i < 120; i++) world.step()
+      return car.translation().y
+    }
+    /** The lowest the car gets on a drive from one side of the mouth to the other. */
+    const across = () => {
+      settle(-10)
+      car.setLinvel({ x: 12, y: 0, z: 0 }, true)
+      let low = Infinity
+      for (let i = 0; i < 600 && car.translation().x < 10; i++) { world.step(); low = Math.min(low, car.translation().y) }
+      expect(car.translation().x).toBeGreaterThan(10)
+      return low
+    }
+    unseen.follow(1, 1)
+    expect(across()).toBeGreaterThan(RADIUS - 0.1)
+    expect(settle(1)).toBeCloseTo(RADIUS, 1)
+    // Shown with the driver on the mouth: the cave wakes, and its mouth stays shut under them.
+    unseen.hiding = false
+    expect(floor!.isEnabled()).toBe(false)
+    expect(unseen.wake(car.translation(), RADIUS)).toBe(false)
+    expect(floor!.isEnabled()).toBe(true)
+    expect(settle()).toBeCloseTo(RADIUS, 1)
+    // Nor does it open while the world is not all built.
+    expect(settle(20)).toBeCloseTo(RADIUS, 1)
+    expect(unseen.wake(car.translation(), RADIUS, false)).toBe(false)
+    expect(settle(1)).toBeCloseTo(RADIUS, 1)
+    // Clear of it, the cave is a cave, with its floor under it.
+    settle(20)
+    expect(unseen.wake(car.translation(), RADIUS)).toBe(true)
+    expect(settle(1)).toBeCloseTo(FLOOR + RADIUS, 1)
+  })
+
+  it('stops a driver at a tree that is in the picture and at no other', async () => {
+    await initPhysics()
+    const world = createWorld(0), unseen = new UnseenSolids(world), trees = Float32Array.from([10.1, 20.2, 30.3, 40.4])
+    const trunk = () => world.createCollider(RAPIER.ColliderDesc.ball(1)), drawn = trunk(), left = trunk()
+    expect(unseen.known).toBe(false)
+    unseen.pictured = trees.slice(0, 2)
+    unseen.trunk(drawn, trees[0], trees[1])
+    unseen.trunk(left, trees[2], trees[3])
+    expect(unseen.known && drawn.isEnabled()).toBe(true)
+    expect(left.isEnabled()).toBe(false)
+    unseen.hiding = false
+    expect(unseen.wake(null, 0) && left.isEnabled()).toBe(true)
+  })
+
+  it('lets nobody go before the far deck can carry them', async () => {
+    await initPhysics()
+    const world = createWorld(0), stone = [0, 1].map(() => world.createCollider(RAPIER.ColliderDesc.ball(1))), colliders: RAPIER.Collider[] = []
+    const arch = Object.assign(Object.create(WorldArch.prototype), {
+      letDriveOn: true, filling: true, awaitingGround: false, face: {}, colliders,
+      terrain: { unseen: { known: true } }, view: { canDriveOn: true, apertureMesh: { visible: true } },
+    }) as WorldArch
+    expect(arch.canDriveOn).toBe(false)
+    colliders.push(...stone)
+    expect(arch.canDriveOn).toBe(true)
+    stone[1].setEnabled(false)
+    expect(arch.canDriveOn).toBe(false)
+  })
 })
 
 describe('the far world\'s pipelines', () => {
@@ -818,17 +904,26 @@ describe('a vehicle on the arch when its ground is rebuilt', () => {
   it('sees the ring over the picture whole and its footing not at all, for the picture cannot hide that in the ground', () => {
     for (const look of [0, 1, 2] as const) {
       const shape = buildArchShape(look, { look: 2, designation: 'VELMORA-0417', wet: false, groundDrop: 3.5, ground: () => -3.5 })
-      for (const { position, index } of shape.lods) {
-        const reach = (points: Iterable<number>) => {
-          let low = Infinity, high = -Infinity
-          for (const i of points) { const y = position[i * 3 + 1] + ARCH_OPENING_HEIGHT / 2; low = Math.min(low, y); high = Math.max(high, y) }
-          return { low, high }
+      for (const [level, { position, index }] of shape.lods.entries()) {
+        const stone = new THREE.BufferGeometry()
+        stone.setAttribute('position', new THREE.BufferAttribute(position, 3)).setIndex(new THREE.BufferAttribute(index, 1))
+        /** How low and high it goes over the deck, and how much of it lies between two heights there: its walls, and none of the deck's own face. */
+        const measure = (geometry: THREE.BufferGeometry) => {
+          const at = geometry.attributes.position.array, corners = geometry.index!.array
+          const [a, b, c] = [0, 1, 2].map(() => new THREE.Vector3())
+          let low = Infinity, high = -Infinity, wall = 0
+          for (let i = 0; i < corners.length; i += 3) {
+            const triangle = [a, b, c].map((v, k) => v.fromArray(at, corners[i + k] * 3)), ys = triangle.map(v => v.y + ARCH_OPENING_HEIGHT / 2)
+            low = Math.min(low, ...ys); high = Math.max(high, ...ys)
+            if (Math.min(...ys) > 0.1) wall += b.sub(a).cross(c.sub(a)).length() / 2
+          }
+          return { low, high, wall }
         }
-        const all = reach(index), over = reach(overDeck(position, index))
-        expect(over.high).toBe(all.high)
-        expect(all.low).toBeLessThan(over.low - 1)
-        // A foot of the ring may be let into the deck.
-        expect(over.low).toBeGreaterThan(-1)
+        const label = `look ${look}, level ${level}`, all = measure(stone), over = measure(overDeck(stone))
+        expect(over.high, label).toBe(all.high)
+        expect(over.wall, label).toBeCloseTo(all.wall, 3)
+        expect(all.low, label).toBeLessThan(-1)
+        expect(over.low, label).toBeGreaterThan(-0.001)
       }
     }
   })

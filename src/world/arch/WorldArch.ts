@@ -168,6 +168,8 @@ export class WorldArch implements System {
     }))
     const off = this.terrain.onRegenerate?.(() => {
       this.awaitingGround = false
+      // The trunks of that ground are made next: only those in the picture are solid.
+      if (this.filling && this.terrain.unseen) this.terrain.unseen.pictured = this.view?.farPlants ?? null
       // In the same step as the new ground: the old world's colliders must not outlive it.
       this.rebuild()
     })
@@ -290,7 +292,11 @@ export class WorldArch implements System {
   get covers(): boolean { return this.filling && this.view?.apertureMesh.visible === true }
 
   /** True while the far view covers the screen and could follow a camera that moves on, over the ground its arch now stands on. */
-  get canDriveOn(): boolean { return this.letDriveOn && this.covers && !this.awaitingGround && this.face !== null && this.view!.canDriveOn }
+  get canDriveOn(): boolean {
+    // The far deck carries the vehicle from the first step: it stands, and does not sleep with what the picture leaves out.
+    const deck = this.colliders.length > 0 && this.colliders.every(c => c.isValid() && c.isEnabled())
+    return this.letDriveOn && deck && this.covers && !this.awaitingGround && this.face !== null && this.terrain.unseen?.known === true && this.view!.canDriveOn
+  }
 
   /** The vehicle has been let go behind the far view: from here the picture is what the camera sees of that world, wherever it goes. */
   driveOn(): void { this.following = this.filling }
@@ -346,9 +352,8 @@ export class WorldArch implements System {
     const unseen = this.terrain.unseen
     if (!unseen || unseen.hiding) return
     const vehicle = this.options.vehicle?.()
-    const clear = unseen.wake(vehicle ? vehicle.body.translation() : null, vehicle ? this.reach(vehicle) : 0)
     // A world shown at the limit still has some to build.
-    if (clear && this.terrain.ready !== false) this.terrain.unseen = null
+    if (unseen.wake(vehicle ? vehicle.body.translation() : null, vehicle ? this.reach(vehicle) : 0, this.terrain.ready !== false)) this.terrain.unseen = null
   }
 
   /** The vehicle's half length seen from above, or its ball's radius, metres. */
