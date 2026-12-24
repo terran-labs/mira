@@ -10,6 +10,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { curveOffsetAt } from '../../src/world/curve'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import '../../shared/previewParams'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -22,6 +23,8 @@ import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { trackedAcrossWater, unsortedTransparent } from '../../src/world/water/acrossSurface'
 import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, farGroundRings, farOpeningTop, farRingIndices, farSheetTop } from '../../src/world/arch/farMesh'
 import { farEyeOverSill } from '../../src/world/arch/farSight'
+import { luminance } from '../../src/world/sky/skyMath'
+import { STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
 import { FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farWorldSteps } from '../../src/world/arch/farWorld'
 import { archFarView, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
@@ -50,7 +53,7 @@ describe('world arch far world', () => {
       expect(w.colors.length).toBe(w.resolution * w.resolution * 4)
       expect(w.sky.dome.length).toBe(FAR_SKY_AZ * FAR_SKY_EL * 3)
       expect(allFinite(w.sky.dome)).toBe(true)
-      expect(allFinite([...w.sky.sun, ...w.sky.sunlight, ...w.sky.zenith, ...w.sky.toward, ...w.sky.away, ...w.sky.fillSky, ...w.sky.fillGround, w.sky.exposure, w.air.density, w.liquid.level, w.lowest, w.highest])).toBe(true)
+      expect(allFinite([...w.sky.sun, ...w.sky.light.key, ...w.sky.light.keyLight, ...w.sky.light.least, w.sky.light.given, ...w.sky.zenith, ...w.sky.toward, ...w.sky.away, ...w.sky.light.fillSky, ...w.sky.light.fillGround, w.sky.exposure, w.air.density, w.liquid.level, w.lowest, w.highest])).toBe(true)
       expect(Math.hypot(...w.sky.sun)).toBeCloseTo(1, 3)
       // The ground is not one flat colour: a world drawn as a grey slab is not a place.
       const seen = new Set<number>()
@@ -121,6 +124,16 @@ describe('world arch far world', () => {
     // The sky alone, which the opening shows before the ground arrives, needs no terrain and is the same sky.
     const early = farSky(farRecipe({ recipe: 'desert', seed: 3 }))
     expect(Array.from(early.sky.dome)).toEqual(Array.from(buildFarWorld({ recipe: 'desert', seed: 3 }).sky.dome))
+  })
+
+  it('lights the far ground as the game lights its own, at every hour: never a black cut-out at night', () => {
+    // What level ground has after exposure on a full night, by the game's own rule (starlightNight.ts).
+    const night = STARLIGHT_EXPOSED_TARGET * Number(params.get('sky.starlightBrightness')!.value)
+    for (const recipe of DESTINATIONS) for (let hour = 0; hour < 24; hour += 0.5) {
+      const { light, exposure } = farSky(farRecipe({ recipe, seed: 7 }), { hour }).sky
+      const level = exposure * (luminance(light.keyLight) * Math.max(0, light.key[1]) + luminance(light.fillSky))
+      expect(level, `${recipe} at ${hour} h`).toBeGreaterThan(night * 0.9)
+    }
   })
 
   it('looks out from the world\'s own arch site, above its sea', () => {

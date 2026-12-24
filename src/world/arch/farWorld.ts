@@ -29,8 +29,9 @@ import {
 } from '../terrain/regionalGeology'
 import { KIND_VOLCANIC } from '../terrain/settings'
 import { SKY_PRESETS } from '../sky/presets'
-import { autoExposure, horizonColors, lowSunGrade, luminance, skyRadiance, solarCoordinates, sunDirection, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
+import { autoExposure, horizonColors, lowSunGrade, luminance, moonAmount, skyRadiance, solarCoordinates, sunDirection, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
 import { archWorldRecipe, archWorldSettings, asPlayed } from './archGround'
+import { farLight, type FarLight } from './farLight'
 import { addFarPlants } from './farPlants'
 import { FarStandingBuilder, addFarBases, type FarStanding } from './farStanding'
 import { archGroundOf, archSite } from './archLayout'
@@ -96,8 +97,8 @@ export interface FarWorld {
   sky: {
     /** Unit vector toward the sun, world axes (y up, -z north). */
     sun: Vec3
-    /** The sun's light on the ground, linear, in the game's own units: the scattering model's sunlight times `sun.intensity`. */
-    sunlight: RGB
+    /** The light on the ground at this hour, the sun's or the night's, as the game lights its own. */
+    light: FarLight
     /**
      * Sky radiance, linear, in the scattering model's own units (the game's sky before exposure):
      * FAR_SKY_EL rows from the horizon to the zenith (elevation = (row / (rows - 1))^2 * 90 degrees),
@@ -111,9 +112,6 @@ export interface FarWorld {
     side: RGB
     /** The colour distant ground fades to, toward the sun, away from it and to its side: the game's fog colours, capped as it caps them. */
     fog: { toward: RGB; away: RGB; side: RGB }
-    /** The sky's light on ground that faces up, and on ground that faces down: the game's hemisphere light. */
-    fillSky: RGB
-    fillGround: RGB
     /**
      * The exposure the game itself settles on in this world at this hour (`sky.exposure` times its
      * eye adaptation to this sky): what its renderer's tone mapping exposure would be there.
@@ -238,8 +236,8 @@ function sunAt(recipe: PlanetRecipe, hour: number, place: readonly [number, numb
 const ATMO = createAtmoState()
 const ATMO_STEPS = 8, ATMO_SUN_PATH = 1
 
-/** The low sun's share in the eye's adaptation and in the sky's fill: the game's own numbers (`Environment.ts`). */
-const SUNWARD_ADAPT = 0.1, LOW_SUN_FILL = 0.45
+/** The low sun's share in the eye's adaptation: the game's own number (`Environment.ts`). */
+const SUNWARD_ADAPT = 0.1
 
 /** The elevation, radians, of a sky table row. Rows crowd the horizon, where the colour changes fastest. */
 export function farSkyElevation(row: number): number {
@@ -271,10 +269,6 @@ export function farSky(recipe: PlanetRecipe, at?: number | FarSkyAt): { sky: Far
   }
   const hs = horizonColors(sun, p, undefined, seen)
   const airless = !(p.atmosphere! > 0.01)
-  // The sun's light as the game lights its ground: the model's sunlight, capped at 1, times sun.intensity.
-  const direct = sunlightColor(sun, p, [0, 0, 0])
-  const strength = num(recipe, 'sun.intensity', 12)
-  const sunlight: RGB = [cap(direct[0], 1) * strength, cap(direct[1], 1) * strength, cap(direct[2], 1) * strength]
   const dome = new Float32Array(FAR_SKY_AZ * FAR_SKY_EL * 3)
   const dir: Vec3 = [0, 0, 0], c: RGB = [0, 0, 0]
   for (let j = 0; j < FAR_SKY_EL; j++) {
@@ -291,20 +285,22 @@ export function farSky(recipe: PlanetRecipe, at?: number | FarSkyAt): { sky: Far
   const raw = (v: RGB): RGB => (airless ? [0, 0, 0] : [cap(v[0], 50), cap(v[1], 50), cap(v[2], 50)])
   const zenith = raw(h.zenith), mean = raw(h.mean), toward = raw(h.toward), side = raw(h.side)
   // The game's eye adaptation, from the same sky: zenith and side horizon, with a share of the low sun's glow.
-  const low = lowSunGrade(sun[1])
-  const glow = low * SUNWARD_ADAPT
+  const glow = lowSunGrade(sun[1]) * SUNWARD_ADAPT
   const metered: RGB = [0, 0, 0]
   for (let i = 0; i < 3; i++) metered[i] = (1 - glow) * (0.5 * zenith[i] + 0.5 * side[i]) + glow * toward[i]
-  const exposure = num(recipe, 'sky.exposure', 0.3) * autoExposure(luminance(metered), num(recipe, 'sky.autoExposure', 0.8))
-  // The game's hemisphere light: the zenith by sun.ambient, a share of the horizon at a low sun, half the horizon from below.
-  const amb = Math.PI * num(recipe, 'sun.ambient', 0.6), fill = low * LOW_SUN_FILL * amb
-  const fillSky: RGB = [zenith[0] * amb + mean[0] * fill, zenith[1] * amb + mean[1] * fill, zenith[2] * amb + mean[2] * fill]
-  const fillGround: RGB = [mean[0] * amb * 0.5, mean[1] * amb * 0.5, mean[2] * amb * 0.5]
+  // Without air there is no sky to meter: the eye opens as the sun goes.
+  const starlit = moonAmount(sun[1]) * (1 - clamp01(p.atmosphere!)) * num(recipe, 'sun.starlight', 0.38)
+  const settled = num(recipe, 'sky.exposure', 0.3) * autoExposure(luminance(metered), num(recipe, 'sky.autoExposure', 0.8)) * (1 + 5 * starlit)
+  const exposure = Number.isFinite(settled) && settled > 0 ? settled : 0.3
+  const light = farLight(sun, p, { zenith, mean, exposure }, {
+    look: Math.round(num(recipe, 'terrain.look', 0)), intensity: num(recipe, 'sun.intensity', 12), ambient: num(recipe, 'sun.ambient', 0.6),
+    azimuth: num(recipe, 'sun.azimuth', 0), nightFill: num(recipe, 'sun.nightSkyFill', 0.38), fillSaturation: num(recipe, 'sky.fillSaturation', 1),
+  })
   return {
     sky: {
-      sun: [sun[0], sun[1], sun[2]], sunlight, dome, zenith, toward, away: raw(h.away), side, fillSky, fillGround,
+      sun: [sun[0], sun[1], sun[2]], light, dome, zenith, toward, away: raw(h.away), side,
       fog: { toward: fogCap(raw(hs.toward)), away: fogCap(raw(hs.away)), side: fogCap(raw(hs.side)) },
-      exposure: Number.isFinite(exposure) && exposure > 0 ? exposure : 0.3,
+      exposure,
       clouds: airless ? 0 : clamp01(num(recipe, 'weather.cloudCoverage', 0.15)),
     },
     air: { density: Math.max(0, num(recipe, 'weather.fogDensity', 0.0002)) * Math.max(0, num(recipe, 'world.atmosphere', 1)) },
