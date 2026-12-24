@@ -17,8 +17,12 @@ export const launchEnabled = defineParam({ id: 'launch.enabled', label: 'Launch 
 export const launchDoubleTap = launch('doubleTap', 'Double tap window, s', 0.4, 0.15, 1, 0.05)
 /** Speed over the ground, m/s, below which the truck counts as standing still. */
 export const launchStandstill = launch('standstill', 'Standing still below, m/s', 0.4, 0.05, 2, 0.05)
-/** How far the armed truck squats, as a share of its own suspension travel, whatever its stance. */
-export const launchSquat = launch('squat', 'Squat, share of suspension travel', 0.4, 0, 0.8, 0.02)
+/**
+ * How far the armed truck sinks into its springs, as a share of its own suspension travel, whatever
+ * its stance. The bump stop does not move, so a truck resting at mid travel sinks a quarter of its
+ * travel at most and a larger setting adds nothing.
+ */
+export const launchSquat = launch('squat', 'Squat, share of suspension travel', 0.25, 0, 0.5, 0.01)
 /** Seconds the truck takes to settle into its squat once armed. */
 export const launchSquatTime = launch('squatTime', 'Squat time, s', 0.3, 0.05, 1.5, 0.05)
 /** Seconds the suspension takes to come back up once the brake is released. */
