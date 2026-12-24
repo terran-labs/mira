@@ -44,7 +44,7 @@ import { SeabedLife } from './SeabedLife'
 import { LakeFloorScenery } from './LakeFloorScenery'
 import { SunkenStructures } from './SunkenStructureSystem'
 import { sunkenGateForceAt } from './sunkenStructures'
-import { isOpenSpring, springBed, springBedHeight, springCavePoolSurfaceAt } from './springCaveLayout'
+import { springBed, springBedHeight, springCavePoolSurfaceAt } from './springCaveLayout'
 import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
 import { Caverns } from './caves/Caverns'
 import { RtinTerrain } from './rtin/RtinTerrain'
@@ -2062,8 +2062,8 @@ export class ProceduralTerrain implements Terrain {
       }
     }
     for (const river of this.data.lava.rivers) {
-      const p = river.source
-      if (p && isOpenSpring(this.data, river)) out.push({ x: p.x, z: p.z, kind: 'spring', color: LANDMARK_DEFAULT_COLORS.spring })
+      const p = river.points[0]
+      if (river.headwater) out.push({ x: p.x, z: p.z, kind: 'spring', color: LANDMARK_DEFAULT_COLORS.spring })
     }
     // Tier 3: Minor local features (hot spring pools and launch ramps / minor monolith sites).
     for (const p of this.data.lava.pools) {

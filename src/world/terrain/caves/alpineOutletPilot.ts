@@ -82,9 +82,8 @@ function pointClearOfRoads(data: TerrainData, x: number, z: number, pad: number)
  */
 export function surveySpringOutlet(
   data: TerrainData, river: LavaRiver, existing: readonly CavernPlacement[], seed: number,
-): CavernPlacement | { channel: CavernPlacement; reach: number } | undefined {
+): CavernPlacement | undefined {
   if (!data.settings.caves || !CAVERN_LOOKS.includes(data.settings.look)) return
-  let open: { channel: CavernPlacement; reach: number } | undefined
   const terrain = new HeightSampler(data)
   const head = river.points[0], downstream = river.points[2]
   const dx = head.x - downstream.x, dz = head.z - downstream.z
@@ -169,23 +168,8 @@ export function surveySpringOutlet(
         c.springSurvey.openApproach = rockField({ ...c, realHole: true }, c.portal, t, h, h, sample).value >= -0.045
         return c
       }
-      // A thin roof can still leave an open cleft. Keep looking for
-      // a covered route first. Never build a bank up to contain water.
-      if (open || !Number.isFinite(lastOpen)) continue
-      const limit = Math.min(16, Math.floor(length - c.chamberLong))
-      for (let s = 0; s <= limit; s++) {
-        const mid = centreline(c, s)
-        toWorld(c, s, mid, w)
-        if (!pointClearOfRoads(data, w.x, w.z, pad + c.chamberWide)) break
-        const bed = floorAt(c, s)
-        const top = hill(s, mid)
-        if (top < bed - 0.05) break
-        if (s >= 3 && Math.min(hill(s, mid - 5), hill(s, mid + 5)) < bed + 1.5) break
-        if (s >= 6 && top >= bed + 4) open = { channel: c, reach: s }
-      }
     }
   }
-  return open
 }
 
 /** One surveyed Alpine spring (#572). The selected rock face is upstream of its old freestanding arch. */

@@ -115,6 +115,8 @@ export interface LavaRiver {
   width: number
   /** Headwater basin for a spring-fed river. An overflow draws from the summit lake. */
   source?: LavaPool
+  /** Metres from its first point over which a river gathers from a trickle (headwater.ts, #819). */
+  headwater?: number
   pool: LavaPool
   /** Steep runs of the river: places for a waterfall. `start` and `end` are indices into
    * `points` and `height` is how far the bed falls between them, in metres. A run is steep
@@ -129,6 +131,20 @@ export interface LavaRiver {
   /** True when this river joins a primary river as a tributary confluence (#569). */
   tributary?: boolean
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number }
+}
+
+/** Half width of the water where a headwater begins, metres. */
+const HEAD_HALF = 0.45
+
+/**
+ * Half the width of a river's liquid at (x, z): `width / 2`, except over a headwater, where it
+ * grows from a trickle. Drawing (volcanics.ts) and floating (below) both read it, so they agree.
+ */
+export function riverHalfAt(r: Pick<LavaRiver, 'headwater' | 'points' | 'width'>, x: number, z: number): number {
+  const full = r.width * 0.5
+  if (!r.headwater) return full
+  const d = Math.sqrt(sq(x - r.points[0].x) + sq(z - r.points[0].z)) / r.headwater
+  return d >= 1 ? full : HEAD_HALF + (full - HEAD_HALF) * d ** 0.8
 }
 
 export interface LavaFeatures {
@@ -1691,7 +1707,7 @@ export function lavaSurfaceAt(
     const source = r.source
     if (source && source.surface > y && sq(x - source.x) + sq(z - source.z) < sq(source.radius)) y = source.surface
     const b = r.bounds
-    const w = r.width * 0.5
+    const w = riverHalfAt(r, x, z)
     if (x < b.minX - w || x > b.maxX + w || z < b.minZ - w || z > b.maxZ + w) continue
     if (rivers) {
       let sy = riverStripAt(rivers[ri], w, x, z)
@@ -1773,7 +1789,7 @@ export function liquidFlowAt(
   for (let ri = 0; ri < lavaRivers.length; ri++) {
     const r = lavaRivers[ri]
     const b = r.bounds
-    const w = r.width * 0.5
+    const w = riverHalfAt(r, x, z)
     if (x < b.minX - w || x > b.maxX + w || z < b.minZ - w || z > b.maxZ + w) continue
     const index = compileRiverPoints(r.points)
     const segCount = index.segCount
