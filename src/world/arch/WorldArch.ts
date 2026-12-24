@@ -38,6 +38,8 @@ import { archDestinations, archLook, worldArch } from './params'
 const GLYPH_BLEND_SECONDS = 0.35
 /** Seconds the far view takes to grow from the opening to the whole screen at a crossing. */
 const FILL_SECONDS = 0.18
+/** Seconds the full-screen far view takes to dissolve into the real far world after a crossing. */
+const RELEASE_SECONDS = 0.6
 
 export interface WorldArchOptions {
   game: Game
@@ -74,6 +76,8 @@ export class WorldArch implements System {
   private awaitingGround = false
   private filling = false
   private fillLevel = 0
+  /** The far view is dissolving into the real world after a crossing: its opening stays locked to the camera. */
+  private handingBack = false
   /** The opening's frame in the camera's own space, taken at the crossing, so the view stays put on screen. */
   private readonly lock = new THREE.Matrix4()
   private readonly farSites = new Map<string, ArchSite>()
@@ -128,13 +132,19 @@ export class WorldArch implements System {
   }
 
   /**
-   * Where the far world's arch stands, when it is known: the far view looks out from there.
-   * Until it is given the far view looks out from that world's middle (see `farSite`).
+   * Where the far world's arch truly stands, when it is known: the far view looks out from
+   * there. Without it the far view looks out from the site its own coarse copy of that world
+   * finds (FarView), which may be some metres off the true one.
    */
   setFarSite(destination: ArchDestination, site: ArchSite): void {
     this.farSites.set(`${destination.recipe}:${destination.seed}`, site)
     const shown = this.destination()
-    if (shown && shown.recipe === destination.recipe && shown.seed === destination.seed) this.showDestination()
+    if (shown && shown.recipe === destination.recipe && shown.seed === destination.seed && !this.filling && !this.handingBack) this.showDestination()
+  }
+
+  /** The far pose the picture is drawn from now (null until the far world is ready). The crossing records how far the true arrival is from it. */
+  pictureSite(): PortalPose | null {
+    return this.view?.farSite?.pose ?? null
   }
 
   /**
@@ -159,10 +169,11 @@ export class WorldArch implements System {
     this.filling = false
     this.awaitingGround = false
     this.fillLevel = 0
-    if (this.view) this.view.fill = 0
-    // The new world's arch, built when its ground came in, shows its own destination from here.
-    if (this.arch) this.showDestination()
-    else this.removeShared()
+    // The full-screen picture dissolves into the real far world; `update` ends the hand-back.
+    if (this.view) {
+      this.view.release(RELEASE_SECONDS)
+      this.handingBack = true
+    }
   }
 
   update(dt: number): void {
@@ -182,16 +193,20 @@ export class WorldArch implements System {
     }
     const view = this.view
     if (!view) return
-    if (this.filling) {
-      this.fillLevel = Math.min(1, this.fillLevel + step / FILL_SECONDS)
-      view.fill = this.fillLevel
+    if (this.handingBack && !view.isReleasing) {
+      this.handingBack = false
+      // The new world's arch, built when its ground came in, shows its own destination from here.
+      if (this.arch) this.showDestination()
+      else { this.removeShared(); return }
+    }
+    if (this.filling || this.handingBack) {
+      if (this.filling) {
+        this.fillLevel = Math.min(1, this.fillLevel + step / FILL_SECONDS)
+        view.fill = this.fillLevel
+      }
       // The opening rides with the camera, so the view holds still on screen while the world
-      // under the vehicle is replaced.
-      camera.updateMatrixWorld()
-      this.m4.multiplyMatrices(camera.matrixWorld, this.lock)
-      this.m4.extractBasis(this.ax, this.ay, this.az)
-      this.v.setFromMatrixPosition(this.m4)
-      view.update(camera, { p: [this.v.x, this.v.y, this.v.z], n: [this.az.x, this.az.y, this.az.z], up: [this.ay.x, this.ay.y, this.ay.z] }, step)
+      // under the vehicle is replaced, and through the dissolve after.
+      view.update(camera, this.lockedPose(), step)
       return
     }
     // Out of range or out of view the far view returns at once and draws nothing.
@@ -209,8 +224,33 @@ export class WorldArch implements System {
     }
   }
 
-  precompileQualityMeshes(): Iterable<THREE.Mesh> {
-    return this.precompileMeshes()
+  /**
+   * For the covered draw behind the settings veil. A change of quality level may change the far
+   * view's tier, and FarView rebuilds its picture and opening material for a new tier inside
+   * `update`: that update is made here, under the cover, whatever the camera's range, and the
+   * new tier is warmed before the veil lifts.
+   */
+  *precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    const view = this.view
+    if (view) {
+      const pose = this.filling || this.handingBack ? this.lockedPose() : this.aperture
+      try {
+        if (pose) view.update(this.game.camera, pose, 0)
+        view.warm()
+      } catch (error) { console.warn('World arch: far view warm failed', error) }
+    }
+    if (this.arch) yield* this.arch.lods
+    if (view) yield* view.precompileQualityMeshes()
+  }
+
+  /** The opening as it was locked to the camera at the crossing, where the camera is now. */
+  private lockedPose(): PortalPose {
+    const camera = this.game.camera
+    camera.updateMatrixWorld()
+    this.m4.multiplyMatrices(camera.matrixWorld, this.lock)
+    this.m4.extractBasis(this.ax, this.ay, this.az)
+    this.v.setFromMatrixPosition(this.m4)
+    return { p: [this.v.x, this.v.y, this.v.z], n: [this.az.x, this.az.y, this.az.z], up: [this.ay.x, this.ay.y, this.ay.z] }
   }
 
   dispose(): void {
@@ -231,7 +271,7 @@ export class WorldArch implements System {
     this.site = site
     if (!site) {
       // Nothing here. A far view still filling the screen is kept until the crossing ends.
-      if (!this.filling) this.removeShared()
+      if (!this.filling && !this.handingBack) this.removeShared()
       return
     }
     const world = this.options.world()
@@ -264,9 +304,8 @@ export class WorldArch implements System {
     this.arch = arch
     const origin = { x: p[0], y: p[1], z: p[2], scale: 1 }
     for (const spec of arch.colliders) {
-      const { desc, ox, oy, oz } = monumentColliderDesc(spec, origin, yaw)
-      desc.setTranslation(p[0] + ox, p[1] + oy, p[2] + oz)
-      this.colliders.push(this.game.world.createCollider(desc))
+      // The description comes placed at the origin given.
+      this.colliders.push(this.game.world.createCollider(monumentColliderDesc(spec, origin, yaw).desc))
     }
 
     // The opening: the aperture's centre (half the stone's depth in) on the arch's own axes.
@@ -286,26 +325,14 @@ export class WorldArch implements System {
     }
     // The far view and the stone round it bend with the planet as one piece.
     setCurveOwner(this.view.apertureMesh, arch.curveOwner)
-    if (!this.filling) this.showDestination()
+    if (!this.filling && !this.handingBack) this.showDestination()
   }
 
   /** Give the far view the world shown now. Cheap: it generates nothing until a player is near and looking. */
   private showDestination(): void {
     const destination = this.destination()
-    if (destination && this.view) this.view.setDestination(destination, this.farSite(destination))
-  }
-
-  /**
-   * Where the far view looks out from. The far arch's true place needs the far world's real
-   * ground, which exists only after a crossing, so until `setFarSite` gives a better one this is
-   * that world's middle, facing a direction fixed by its seed, at the height of its own ground
-   * there (FarView lifts the viewpoint onto its coarse ground).
-   */
-  private farSite(destination: ArchDestination): ArchSite {
-    const known = this.farSites.get(`${destination.recipe}:${destination.seed}`)
-    if (known) return known
-    const turn = ((Math.imul(destination.seed | 0, 0x9e3779b1) >>> 0) / 0x100000000) * Math.PI * 2
-    return { pose: { p: [0, 0, 0], n: [Math.sin(turn), 0, Math.cos(turn)], up: [0, 1, 0] }, groundY: 0, wet: false }
+    // No pose handed in: the far view looks out from the site its coarse copy of that world finds.
+    if (destination && this.view) this.view.setDestination(destination, this.farSites.get(`${destination.recipe}:${destination.seed}`) ?? null)
   }
 
   private poseMatrix(pose: PortalPose, out: THREE.Matrix4): THREE.Matrix4 {

@@ -1005,6 +1005,7 @@ async function main(): Promise<void> {
     nearArch: () => archNear(slot.current.body.translation()),
     destination: () => worldArchSystem.destination(),
     plates: () => worldArchSystem.plates(),
+    pictureSite: () => worldArchSystem.pictureSite(),
     step: dir => worldArchSystem.step(dir),
     prepare: destination => {
       const room = archRoom(destination)
