@@ -4,6 +4,8 @@
  *
  *  - no tyre passes through bodywork or another tyre, anywhere in its travel and its steering,
  *    measured from the mounted meshes (omegaClearance.ts);
+ *  - the stock size is the truck as it shipped, and the stance grows from there with no cliff in
+ *    the slider;
  *  - the wheels the truck drives on are the wheels it draws: same track, same height, same width;
  *  - it rests upright on every wheel, stays finite, and drives and steers at the smallest size,
  *    the fit point and the largest;
@@ -24,7 +26,8 @@ import { initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import type { Omega } from '../../src/vehicles/omega/Omega'
 import { OMEGA_BUILDS, wheelZ, type OmegaBuild } from '../../src/vehicles/omega/omegaChassis'
-import { omegaFit, omegaStance, omegaTireLimit } from '../../src/vehicles/omega/omegaStance'
+import { omegaFit, omegaRestHeight, omegaStance, omegaTireLimit } from '../../src/vehicles/omega/omegaStance'
+import { swapPlacement } from '../../src/vehicles/swap'
 import {
   bodyCloud, dropSweep, hits, mountedTruck, tyreGap, wheelDiscs, yawReach, yawSweep,
   type Cloud, type Disc, type WheelCase,
@@ -40,10 +43,11 @@ const SET = omegaTireScale.def.id, MIN = omegaTireScale.def.min!
 const SHARE = omegaStanceLift.def.id
 const SHARES = [...new Set([0, 0.25, 0.5, 0.75, 1, omegaStanceLift.def.default as number])]
 
-/** The sizes a build is held at: every 0.05 from the smallest to its limit, the fit point, just past it, and the limit. */
+/** The sizes a build is held at: every 0.05 from the smallest to its limit and halfway between those (the table's rows are 0.05 apart), the fit point, just past it, and the limit. */
 function sizes(build: OmegaBuild): number[] {
   const fit = omegaFit(build)!, max = omegaTireLimit(build), out = new Set<number>()
-  for (let s = MIN; s < max; s += 0.05) out.add(Number(s.toFixed(2)))
+  for (let s = MIN; s < max; s += 0.05) out.add(Number(s.toFixed(3)))
+  for (let s = 1.025; s < max; s += 0.05) out.add(Number(s.toFixed(3)))
   for (const s of [fit.fit, Math.min(max, fit.fit + 0.01), max]) out.add(Number(s.toFixed(2)))
   return [...out].sort((a, b) => a - b)
 }
@@ -88,9 +92,27 @@ describe.each(NAMES)('the Omega %s on every tyre size it takes', (_name, build) 
     for (const cloud of clouds) expect(cloud.length).toBeGreaterThan(3000)
   })
 
-  // Up to the fit point the truck is as it shipped, and is held to what the fit point means: clean
-  // driving straight through all its travel (at the far end of crab steer on full bump the shipped
-  // truck already brushes its arches; that is recorded on issue 925, not made worse here). Past the
+  it.each(SHARES)('stands as it shipped at stock, and its stance grows from there with no cliff in the slider, lift share %s', share => {
+    const table = omegaFit(build)!, first = table.lift[0]
+    // No tick of the slider moves a hub further, out or down, than the fit point's whole need spread evenly from stock.
+    const tick = 0.01, spread = first ? tick / (table.fit - 1) : 0
+    const out = first ? table.steps[first.findIndex(need => need === 0)] * spread : 0, up = first ? first[0] * spread : 0
+    const at = (s: number) => ({ ...omegaStance(build, s, undefined, share) })
+    for (const s of [MIN, 0.9, 1]) expect(at(s)).toMatchObject({ step: 0, lift: 0, lock: Infinity })
+    let last = at(1)
+    for (let s = 1 + tick; s < omegaTireLimit(build) + tick / 2; s += tick) {
+      const now = at(s)
+      expect(now.step, `step at ${s.toFixed(2)}`).toBeGreaterThanOrEqual(last.step)
+      expect(now.lift, `lift at ${s.toFixed(2)}`).toBeGreaterThanOrEqual(last.lift)
+      expect(now.step - last.step, `step at ${s.toFixed(2)}`).toBeLessThanOrEqual(out + 1e-9)
+      expect(now.lift - last.lift, `lift at ${s.toFixed(2)}`).toBeLessThanOrEqual(up + 1e-9)
+      last = now
+    }
+  })
+
+  // Up to the fit point a build is held to what that point means: clean driving straight through
+  // all its travel (at the far end of crab steer on full bump the shipped truck already brushes its
+  // arches; that is recorded on issue 925, and the stance only makes it less). Past the
   // fit point the stance makes the room, and must make all of it: every angle the lock allows, at
   // every share of lift against step the owner can set.
   it.each(SHARES)('no tyre passes through the bodywork at any size, steering angle or travel, lift share %s', share => {
@@ -237,6 +259,17 @@ describe.each(NAMES)('the Omega %s, driven on its smallest, fit-point and larges
     } finally { t.dispose() }
   })
 
+  it('is switched to on its largest tyres with them above the ground, before the truck exists to ask', () => {
+    // Bug caught: another vehicle switched for a truck on big tyres, set down at the stock truck's height, tyres in the road.
+    params.set(SET, omegaTireScale.def.max!)
+    const flat = { heightAt: () => 5 }, still = { x: 0, y: 0, z: 0 }
+    const place = swapPlacement({ position: { x: 0, y: 5.7, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, linvel: still, angvel: still }, 'omega', flat, build.id)
+    const stance = omegaStance(build, omegaTireScale.def.max!)
+    // The tread of the lowest tyre with its suspension hanging where it rests: hub depth and radius, from the truck's own figures.
+    expect(place.position.y - omegaRestHeight(build)).toBeGreaterThan(5)
+    expect(omegaRestHeight(build)).toBeGreaterThan(stance.radius + stance.lift)
+  })
+
   it('placed on its largest tyres after the setting arrived, it is set down standing: no sinking, no drop', async () => {
     // Bug caught: a saved monster truck re-seated at the stock truck's height, tyres under the road, thrown out by the springs.
     const t = await driven(build, 1)
@@ -247,6 +280,8 @@ describe.each(NAMES)('the Omega %s, driven on its smallest, fit-point and larges
       v.teleport(new THREE.Vector3(0, v.restHeight(), 0), 0)
       const y0 = v.body.translation().y
       expect(v.tyreSetting).toBeCloseTo(omegaTireLimit(build), 6)
+      // What the switch and the reload ask before a truck exists is what the truck itself answers.
+      expect(omegaRestHeight(build)).toBeCloseTo(v.restHeight(), 6)
       let low = Infinity, high = -Infinity, fastest = 0
       for (let k = 0; k < 180; k++) {
         t.step(1)

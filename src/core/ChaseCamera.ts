@@ -150,6 +150,8 @@ export interface CameraVehicle extends Vehicle {
   ridePos?: THREE.Object3D
   /** True only on vehicles whose chase/orbit camera follows them beneath lava (Omega, #477). */
   readonly subLavaCamera?: boolean
+  /** How much higher the vehicle stands than its stock self, on tyres grown past stock (Omega, #925): its wheels hang that much lower under it. */
+  readonly stanceRise?: number
 }
 /** Metres between the old target and a new one within which a new target is a vehicle switch, not a teleport. */
 export const HANDOVER_METRES = 8
@@ -195,7 +197,7 @@ function vehicleCabinHalfLength(vehicle: CameraVehicle): number {
 function vehicleWheelDrop(vehicle: CameraVehicle, zorbR: number): number {
   if (zorbR > 0) return zorbR
   const kind = vehicle.kind
-  if (kind === 'omega' || kind === 'cyber' || kind === 'tank') return 0.95
+  if (kind === 'omega' || kind === 'cyber' || kind === 'tank') return 0.95 + Math.max(0, vehicle.stanceRise ?? 0)
   if (kind === 'hovercraft' || kind === 'jet') return 0.65
   return 0.85
 }

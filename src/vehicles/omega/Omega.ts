@@ -77,7 +77,7 @@ import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
 import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, omegaContactHull, omegaMainCollider, omegaSkidWedges, omegaSpareCollider, wheelZ, type OmegaBuild } from './omegaChassis'
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
-import { omegaStance, omegaTireLimit, omegaTyreWidth, type OmegaStance } from './omegaStance'
+import { ARCH_MARGIN, omegaRestAt, omegaRestHeight, omegaStance, omegaTireLimit, omegaTyreWidth, type OmegaStance } from './omegaStance'
 import { loadOmegaGlb } from './omegaGlb'
 import { loadTrackPod, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 
@@ -165,8 +165,6 @@ const SHOULDER_TILT = 0.45, SHOULDER_STEER = 0.2, SHOULDER_SAMPLES = 16, SHOULDE
 const SHOULDER_INSET = 0.45, SHOULDER_EASE = 0.25
 /** A wheel's last droop past its travel, as a share of the travel, on a light spring (chassis droopLoad). */
 const DROOP_EXTRA = 0.5
-/** Clearance kept between a tyre's top and the arch over it, metres (the audit's figures are already to contact). */
-const ARCH_MARGIN = 0.002
 /** Seconds the roof takes to come off or go back. */
 const ROOF_TIME = 1.4
 /** Wheel rays hit terrain only: never another vehicle. Front track climb rays hit terrain and vehicles. */
@@ -625,17 +623,13 @@ export class Omega extends Vehicle {
     // While a tyre size or lift setting is still easing in, the taller of where the truck stands now and
     // where it will: a truck placed by this (a reload, a rebuilt world) is snapped to its settings as it
     // is set down, and must not be set down with its tyres in the ground (#925).
-    const base = this.build.gear === 'tracks' ? POD_RADIUS : OMEGA.wheelRadius
-    const stance = omegaStance(this.build, omegaTireScale.value)
-    const goal = this.restHeightAt(base * this.build.tyre * stance.setting, this.build.lift + omegaSuspensionLift.value) + stance.lift
-    return Math.max(this.restHeightAt(this.wheelRadius, this.lift) + this.stanceLift, goal)
+    return Math.max(omegaRestAt(this.build, this.wheelRadius, this.lift) + this.stanceLift, omegaRestHeight(this.build))
   }
-  /** Rest height for a tyre radius and suspension lift, before the Monster stance's own lift. */
-  private restHeightAt(radius: number, lift: number): number {
-    const own = HUB_Y - lift + this.build.travel / 2
-    let bumpY = own
-    for (const wheel of this.wheels) bumpY = Math.min(bumpY, effectiveBumpY(own, wheel.front ? this.build.archTop[0] : this.build.archTop[1], radius, ARCH_MARGIN))
-    return -(bumpY - this.build.travel / 2) + radius
+
+  /** How much higher the truck stands now than on its stock tyres and lift, for the chase camera to keep the tyres in the picture (#925). */
+  get stanceRise(): number {
+    if (this.build.gear === 'tracks') return 0
+    return omegaRestAt(this.build, this.wheelRadius, this.lift) + this.stanceLift - omegaRestAt(this.build, OMEGA.wheelRadius * this.build.tyre, this.build.lift)
   }
 
   /** Dynamic water cutout (issue 424 / 451): ALWAYS keeps Omega's cabin dry in water while windows and roof auto-seal. */
@@ -691,7 +685,7 @@ export class Omega extends Vehicle {
     const wantRoof = this.input.special && !this.zorbed && !this.underwaterSeal && !this.sealAhead ? 1 : 0
     this.roofOpen = moveToward(this.roofOpen, wantRoof, dt / ROOF_TIME)
     // The live tyre size and lift ease in, so a slider does not throw the truck.
-    // Past the size its wells hold, a tyre needs room the wells do not have (omegaStance.ts, #925):
+    // A tyre past stock needs room its wells do not have (omegaStance.ts, #925):
     // the hubs go out and the body up first and the tyre grows into the room they make, a tick's
     // growth at a time; coming back the tyre shrinks first.
     const settingNow = this.tyre / build.tyre, settingGoal = Math.min(omegaTireScale.value, omegaTireLimit(build))

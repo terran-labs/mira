@@ -11,9 +11,8 @@ import { attachVehicleEffects } from './effects'
 import { HeadlightSpot } from './effects/headlightSpot'
 import { canonicalVehicleKind, createVehicle, isVehicleAvailable, isVehicleSelectable, type VehicleKind } from './index'
 import { resolveVehicleConfig } from './configs'
-import { OMEGA } from './omega/omegaBody'
 import { omegaBuild } from './omega/omegaChassis'
-import { POD_RADIUS } from './omega/omegaWheels'
+import { omegaRestHeight } from './omega/omegaStance'
 import type { PlayerSlot } from './PlayerSlot'
 import { REST_HEIGHT, type Vehicle } from './Vehicle'
 import { drawPlayerVehicleWarm } from './PlayerVehicleWarm'
@@ -77,11 +76,8 @@ function cacheKey(kind: VehicleKind, config = 0): string {
 function swapRestHeight(kind: string, config = 0): number {
   const key = canonicalVehicleKind(kind)
   if (key === 'cyber') return cyberBuildFor(config).baseRest
-  if (key === 'omega') {
-    const b = omegaBuild(config)
-    const r = (b.gear === 'tracks' ? POD_RADIUS : OMEGA.wheelRadius) * b.tyre
-    return -(OMEGA.groundY + OMEGA.wheelRadius - b.lift) + r
-  }
+  // On the tyres and lift the room's settings ask for, not the stock ones: a big tyre stands the truck far higher (#925).
+  if (key === 'omega') return omegaRestHeight(omegaBuild(config))
   return REST_HEIGHT[key] ?? 0.7
 }
 
