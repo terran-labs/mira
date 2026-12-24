@@ -64,7 +64,7 @@ export const nightGroundMinimum = defineParam({
  */
 export const nightGroundOwnColour = defineParam({
   id: 'light.nightGroundOwnColour', label: 'Open ground at night: how much of its own colour the minimum keeps', group: 'Light', scope: 'client',
-  default: 0.8, min: 0, max: 1, step: 0.05,
+  default: 0.5, min: 0, max: 1, step: 0.05,
 })
 /**
  * How much brighter the night minimum is on paler ground than on the darkest (#1035), so ground held up
@@ -74,7 +74,7 @@ export const nightGroundOwnColour = defineParam({
  */
 export const nightGroundRelief = defineParam({
   id: 'light.nightGroundRelief', label: 'Open ground at night: how much brighter the minimum is on paler ground', group: 'Light', scope: 'client',
-  default: 0.6, min: 0, max: 2, step: 0.05,
+  default: 0.3, min: 0, max: 2, step: 0.05,
 })
 /** The reflectance (luminance) over which the relief rises from none to all of it: dark humus to dry straw and pale rock. */
 export const NIGHT_RELIEF_FROM = 0.03
