@@ -193,7 +193,9 @@ export const GLACIATED = {
   summit: 170,
   massive: 0.55,
   footEase: 0.5,
-  massClose: 160,
+  // 220, not 160: at 160 seed 894493's range near the pad was split into humps too narrow to carry
+  // a face (rock in sight on 10 of 72 bearings from its pad, 8.8 percent reached; at 220, 31 and 22).
+  massClose: 220,
   massLevel: 0.3,
   peakSteep: 0.7,
   faceTalus: 1.3,
