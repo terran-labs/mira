@@ -21,6 +21,7 @@ const SPECIES: SpeciesSpec = { legs: LEGS, radius: .6, walk: gait, fast: gait, t
 const member = { spec: { species: SPECIES, scale: 1, lag: 0, side: 0 }, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: 1 } as unknown as CreatureMember
 
 /** Neck joints up a slanting line from the chest, and how far through the skin each hands over. */
+const LIMIT = 1.1
 const NECK = [V(.4, .8), V(.5, .9), V(.6, 1), V(.7, 1.1)]
 
 function animal(ctx: Coat, scene: THREE.Object3D, name = 'Made up animal', chained = true) {
@@ -55,7 +56,7 @@ function animal(ctx: Coat, scene: THREE.Object3D, name = 'Made up animal', chain
   bell.oval([.1, -.25, 0], [.04, .04, .04], 0xffcc66)
   const plain = bell.finish()
   const rig: CreatureRig = { root, trunk, legs, fold: [1, .5] }
-  return { root, trunk, pelvis, chest, neck, head, legs, rig, plain, run: new Chain(neck, head, [.7, .7, .7], [.3, .35, .35]) }
+  return { root, trunk, pelvis, chest, neck, head, legs, rig, plain, run: new Chain(neck, head, [LIMIT, LIMIT, LIMIT], [.3, .35, .35]) }
 }
 
 const palette = materials(false), scene = new THREE.Group(), batch = new FaunaBatch()
@@ -70,7 +71,7 @@ function skinOf(name: string): Float32Array[] {
     return out
   })
 }
-const rest = () => { one.run.spread(0, 0); one.head.quaternion.identity(); one.pelvis.rotation.set(0, 0, 0); one.chest.rotation.set(0, 0, 0) }
+const rest = () => { one.run.spread(0, 0); one.head.quaternion.identity(); one.pelvis.rotation.set(0, 0, 0); one.chest.rotation.set(0, 0, 0); scene.updateMatrixWorld(true) }
 
 beforeAll(() => {
   one = animal(coat, scene)
@@ -155,7 +156,7 @@ describe('one skin over several bones', () => {
     const mesh = meshesOf('Made up animal')[0], skinIndex = mesh.geometry.attributes.skinIndex
     const skin = 15 * 33, apart = (at: Float32Array, i: number, j: number) => Math.hypot(at[i] - at[j], at[i + 1] - at[j + 1], at[i + 2] - at[j + 2])
     let hairs = 0
-    for (let i = skin * 3; i < still.length; i += 3 * 7) {
+    for (let i = skin * 3; i < still.length; i += 3 * 2) {
       let root = 0
       for (let j = 0; j < skin * 3; j += 3) if (apart(still, i, j) < apart(still, i, root)) root = j
       if (still[i + 1] < .9 || apart(still, i, root) > .04) continue
@@ -208,12 +209,12 @@ describe('a run of joints', () => {
       placeOf(one.head, one.chest, at, turn)
       expect(turn.angleTo(wanted)).toBeLessThan(1e-3)
       expect(at.add(mouth.clone().applyQuaternion(turn)).distanceTo(goal)).toBeLessThan(.003)
-      for (const each of one.neck) expect(each.quaternion.angleTo(unturned)).toBeLessThan(.7 + 1e-6)
+      for (const each of one.neck) expect(each.quaternion.angleTo(unturned)).toBeLessThan(LIMIT + 1e-6)
     }
     // Out of reach it stretches that way, stays finite and says how far off it is.
     one.run.spread(0, 0)
     expect(carryHead(one.run, one.head, mouth, unturned, 2, V(5, 5))).toBeGreaterThan(1)
-    for (const each of one.neck) expect(each.quaternion.angleTo(unturned)).toBeLessThan(.7 + 1e-6)
+    for (const each of one.neck) expect(each.quaternion.angleTo(unturned)).toBeLessThan(LIMIT + 1e-6)
     rest()
   })
 
