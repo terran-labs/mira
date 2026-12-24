@@ -117,6 +117,8 @@ type Detail = [around: number, steps: number, spans: number]
 interface SwimOptions {
   /** Local coordinates for detail on the near skin. */
   nearUV?: (x: number, y: number, z: number) => [number, number]
+  /** Keep these coordinates where the largest markings still span several pixels. */
+  middleUV?: boolean
   /** Tilt cross sections to follow a curved centreline, e.g. the grazer's lower lip. */
   pitch?: (x: number, y: number) => number
   flank?: (x: number) => number
@@ -253,7 +255,7 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
     g.setAttribute('position', new THREE.Float32BufferAttribute(positions,3))
     g.setAttribute('color', new THREE.Float32BufferAttribute(colors,3))
     const uv = new THREE.BufferAttribute(new Float32Array(positions.length/3*2),2)
-    if (level === 0 && options.nearUV) {
+    if (options.nearUV && (level === 0 || (level === 1 && options.middleUV))) {
       for (let i=0;i<uv.count;i++) uv.setXY(i,...options.nearUV(positions[i*3],positions[i*3+1],positions[i*3+2]))
     }
     g.setAttribute('uv',uv)

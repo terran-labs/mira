@@ -120,6 +120,19 @@ it.each([
   for (const mesh of meshes) {
     const g = mesh.geometry
     inspect(g, mesh.name)
+    if (animal === 'Green turtle' && mesh.material === palette.fur) {
+      // On a phone a leading scale can still span four pixels at the
+      // switch. Both the shell and the flippers must carry their markings.
+      const patterned = !mesh.name.includes('far')
+      const uv = g.attributes.uv
+      let plates = false, scales = false
+      for (let i = 0; i < uv.count; i++) {
+        const u = uv.getX(i)
+        if (u < -6) scales = true
+        else if (u < -4) plates = true
+      }
+      expect([plates,scales]).toEqual([patterned,patterned])
+    }
     const { position, skinIndex, skinWeight } = g.attributes
     for (let i = 0; i < position.count; i++) {
       let sum = 0
