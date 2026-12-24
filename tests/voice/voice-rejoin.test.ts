@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
-import { VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES, voiceOn } from '../../shared/voice'
+import { VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES, VOICE_ROSTER_GRACE_MS, voiceOn } from '../../shared/voice'
 
 interface FakeState { status: 'off' | 'requesting' | 'live' | 'error'; muted: boolean; speaking: boolean; failure?: string; ended?: string }
 const made: FakeSession[] = []
@@ -308,5 +308,53 @@ describe('voice comes back by itself', () => {
     await c.frame()
     await c.frame(true, 5_000)
     expect(c.live()).toBe(0)
+  })
+
+  // What the player sees during a renewal: nothing. The bug: the control flicking to
+  // "Reconnecting", the mute button vanishing, or a mute tapped in that second being lost.
+  it('keeps the control reading on across a renewal, and holds a mute tapped during it', async () => {
+    const c = await turnedOn()
+    const inner = c.vc as unknown as { summary(): string; join: { textContent: string }; mic: { hidden: boolean; onclick(): void } }
+    await c.frame(true, VOICE_RENEW_MIN_AGE_MS + 1)
+    const shown = { summary: inner.summary(), join: inner.join.textContent, mic: inner.mic.hidden }
+    expect(shown.mic).toBe(false)
+    const old = made.at(-1)!
+    // The next session takes a while to come up, as a real one does.
+    let release!: () => void
+    const held = new Promise<void>(done => { release = done })
+    const enable = FakeSession.prototype.enable
+    FakeSession.prototype.enable = async function (this: FakeSession) { await held; return enable.call(this) }
+    try {
+      old.answerBytes = VOICE_RENEW_HARD_BYTES
+      await c.frame()
+      await c.frame()
+      expect(old.disposed).toBe(true)
+      expect(c.live()).toBe(0) // between the two sessions
+      expect({ summary: inner.summary(), join: inner.join.textContent, mic: inner.mic.hidden }).toEqual(shown)
+      c.mute() // tapped while there is no live session
+      release()
+      for (let i = 0; i < 10 && c.live() === 0; i++) await c.frame()
+    } finally {
+      FakeSession.prototype.enable = enable
+    }
+    expect(c.live()).toBe(1)
+    expect(made.at(-1)!.state.muted).toBe(true)
+    expect(inner.summary()).toContain('muted')
+  })
+
+  // What the others see when someone's connection renews: nothing. The bug: a name blinking out
+  // of the voice list and back.
+  it('keeps a player in the voice list through a leave and a quick return, and drops one who stays gone', async () => {
+    const c = await turnedOn()
+    const members = (c.vc as unknown as { members: Set<number> }).members
+    c.vc.receive({ type: 'voice-ready', from: 7, enabled: true } as never)
+    c.vc.receive({ type: 'voice-ready', from: 8, enabled: true } as never)
+    c.vc.receive({ type: 'voice-ready', from: 7, enabled: false } as never)
+    c.vc.receive({ type: 'voice-ready', from: 8, enabled: false } as never)
+    await c.frame(true, 200)
+    expect([...members].sort()).toEqual([7, 8])
+    c.vc.receive({ type: 'voice-ready', from: 7, enabled: true } as never) // 7 renewed
+    await c.frame(true, VOICE_ROSTER_GRACE_MS + 1)
+    expect([...members]).toEqual([7]) // 8 really left
   })
 })

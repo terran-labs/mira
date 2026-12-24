@@ -52,6 +52,13 @@ export const MAX_VOICE_JSON_BYTES = MAX_VOICE_SDP_BYTES + 8_192
 export const VOICE_RENEW_SOFT_BYTES = Math.round(MAX_VOICE_SDP_BYTES * 0.6)
 export const VOICE_RENEW_HARD_BYTES = Math.round(MAX_VOICE_SDP_BYTES * 0.85)
 export const VOICE_RENEW_MIN_AGE_MS = 10_000
+/** A renewal that has not come back live in this long stops being hidden: the control shows what is true again. */
+export const VOICE_RENEW_COVER_MS = 8_000
+/**
+ * A player who leaves voice stays in the others' voice lists for this long, so one whose
+ * connection renews (a leave and a join within a second or two) does not blink out and back.
+ */
+export const VOICE_ROSTER_GRACE_MS = 3_000
 /** Message types allowed the larger budget above. */
 export const VOICE_SDP_MESSAGES: ReadonlySet<string> = new Set(['voice-publish', 'voice-answer', 'voice-offer'])
 /** TURN credential lifetime the room asks for, seconds. Refreshed before expiry while in voice. */

@@ -13,7 +13,7 @@
 import './voice.css'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
 import { params } from '../../shared/params'
-import { DEFAULT_VOICE_CHANNEL, voiceOn, type VoiceChannel, type VoiceEndReason, VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES } from '../../shared/voice'
+import { DEFAULT_VOICE_CHANNEL, voiceOn, type VoiceChannel, type VoiceEndReason, VOICE_RENEW_COVER_MS, VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES, VOICE_ROSTER_GRACE_MS } from '../../shared/voice'
 import type { GameAudio, Position } from '../audio'
 import { VoiceSession, type VoiceServerMessage } from './VoiceSession'
 import { describeFailure, failureName } from './captureFailure'
@@ -234,6 +234,7 @@ export class VoiceControl {
         onState: state => {
           if (this.session !== session) return
           if (state.status === 'error' || (state.status === 'off' && state.ended)) {
+            this.renewing = false
             const again = this.wanted && (state.ended ? RETRY_ENDS.has(state.ended) : RETRY_FAILURES.has(state.failure ?? ''))
             this.message = again ? 'Voice dropped. Reconnecting…' : state.ended ? endText[state.ended] : describeFailure(state.failure ?? 'UnknownError')
             if (again) this.retryAt = performance.now() + RETRY_DELAY_MS
@@ -262,6 +263,7 @@ export class VoiceControl {
       this.wanted = true
       this.wantedRoom = this.roomName
       this.liveSince = performance.now()
+      this.endRenewal()
       this.sentMutes = ''
       this.sendMutes()
       // The room starts everyone on the default channel: ask for the one the player had.
@@ -298,11 +300,15 @@ export class VoiceControl {
         return
       case 'voice-ready':
         if (!this.session) return
-        if (msg.enabled) this.members.add(msg.from)
-        else {
-          this.members.delete(msg.from)
-          this.remoteChannels.delete(msg.from)
+        if (msg.enabled) {
+          // Back within the grace (their connection renewed): they never left the list. The room
+          // starts them on the default channel again until they say otherwise.
+          if (this.leaving.delete(msg.from)) this.remoteChannels.delete(msg.from)
+          this.members.add(msg.from)
+        } else if (this.members.has(msg.from)) {
+          this.leaving.set(msg.from, performance.now() + VOICE_ROSTER_GRACE_MS)
           this.pendingStreams.delete(msg.from)
+          return
         }
         this.render()
         return
@@ -330,6 +336,7 @@ export class VoiceControl {
     this.driving = driving
     this.rejoin(performance.now())
     this.renew(performance.now())
+    this.sweepLeaving(performance.now())
     this.readout.frame(driving, this.live)
     this.positionSpeakers()
     this.readLevels(performance.now())
@@ -344,31 +351,68 @@ export class VoiceControl {
    * moment when nobody is heard speaking; past the hard mark it does not wait.
    */
   private renew(now: number): void {
+    // A renewal that never came back live must not leave the control frozen on a stale picture.
+    if (this.renewing && now - this.renewingSince > VOICE_RENEW_COVER_MS) this.endRenewal()
     const session = this.session
-    if (!session || !this.live || !this.wanted || now - this.liveSince < VOICE_RENEW_MIN_AGE_MS) return
+    if (!session || !this.live || !this.wanted || this.renewing || now - this.liveSince < VOICE_RENEW_MIN_AGE_MS) return
     const bytes = session.answerBytes
     if (!(bytes >= VOICE_RENEW_SOFT_BYTES)) return
-    if (bytes < VOICE_RENEW_HARD_BYTES && this.anySpeaking) return
+    // Below the hard mark, wait until nobody is heard and this player is not speaking either.
+    const speaking = this.anySpeaking || (session.state.speaking && !session.state.muted)
+    if (bytes < VOICE_RENEW_HARD_BYTES && speaking) return
     this.renewals++
+    this.renewing = true
+    this.renewingSince = now
     this.stop(true, 'renew')
     this.retryAt = 0
-    // A renewal is not a failed return: it must not use up the tries a dropped connection gets.
-    this.retries = -1
+  }
+  /** Players who left voice, and when each drops out of the list if they have not come back (VOICE_ROSTER_GRACE_MS). */
+  private readonly leaving = new Map<number, number>()
+  private sweepLeaving(now: number): void {
+    if (this.leaving.size === 0) return
+    let changed = false
+    for (const [id, at] of this.leaving) {
+      if (now < at) continue
+      this.leaving.delete(id)
+      this.members.delete(id)
+      this.remoteChannels.delete(id)
+      changed = true
+    }
+    if (changed) this.render()
   }
   /** Sessions replaced for size since the page loaded, for diagnostics. */
   renewals = 0
+  /**
+   * True from a renewal's stop until its new session is live (or fails, or the cover time runs
+   * out). While it is true the control keeps showing what it showed: voice stays "on", the mute
+   * button and the list stay as they were, and nothing announces a leave. The start that follows
+   * is not counted as a retry of a failed connection.
+   */
+  private renewing = false
+  private renewingSince = 0
+  private endRenewal(): void {
+    if (!this.renewing) return
+    this.renewing = false
+    // A mute tapped during the renewal holds on the new session.
+    const session = this.session
+    if (session && session.state.status === 'live' && session.state.muted !== this.keptMute && !this.host.switches.listenOnly) session.setMuted(this.keptMute)
+    this.render()
+  }
 
   /** Start again when the player's choice stands and the room and world are back; a few tries, then stop asking. */
   private rejoin(now: number): void {
     if (this.live && this.retries && now - this.liveSince > RETRY_RESET_MS) this.retries = 0
     if (!this.wanted || this.session || this.starting || !this.connected || !this.driving || !voiceOn.value || now < this.retryAt) return
-    if (++this.retries > RETRY_LIMIT) {
-      this.wanted = false
-      this.message = 'Voice could not reconnect. Turn it on again to retry.'
-      this.render()
-      return
+    // The start that follows a renewal is not a retry of a failed connection: it is not counted.
+    if (!this.renewing) {
+      if (++this.retries > RETRY_LIMIT) {
+        this.wanted = false
+        this.message = 'Voice could not reconnect. Turn it on again to retry.'
+        this.render()
+        return
+      }
+      this.retryAt = now + RETRY_DELAY_MS * this.retries
     }
-    this.retryAt = now + RETRY_DELAY_MS * this.retries
     void this.start()
   }
 
@@ -408,6 +452,13 @@ export class VoiceControl {
 
   private toggleMute(): void {
     const s = this.session
+    if (this.renewing && !this.host.switches.listenOnly) {
+      // Between two sessions: the tap must not be lost, and the microphone must never open unmuted after it.
+      this.keptMute = !this.keptMute
+      s?.setMuted(this.keptMute)
+      setText(this.mic, this.keptMute ? 'Unmute mic' : 'Mute mic')
+      return
+    }
     if (!s || s.state.status !== 'live' || this.host.switches.listenOnly) return
     s.setMuted(!s.state.muted)
     this.keptMute = s.state.muted
@@ -459,6 +510,12 @@ export class VoiceControl {
   }
 
   private summary(): string {
+    if (!this.renewing) this.shownSummary = this.currentSummary()
+    return this.shownSummary
+  }
+  private shownSummary = ''
+
+  private currentSummary(): string {
     const s = this.session?.state
     if (!this.connected) return ''
     if (!voiceOn.value) return 'Off in this room'
@@ -470,6 +527,8 @@ export class VoiceControl {
   }
 
   private render(): void {
+    // A renewal is invisible: the control keeps its last picture until the new session is live.
+    if (this.renewing) return
     this.lastKey = (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (this.driving ? 4 : 0) | (this.host.panelsOpen?.() === true ? 8 : 0)
     const s = this.session?.state
     const live = s?.status === 'live'
@@ -565,6 +624,7 @@ export class VoiceControl {
 
   stop(notify = true, why = 'other'): void {
     if (this.session || this.starting) this.lastStop = why
+    if (why !== 'renew') this.renewing = false
     const had = !!this.session || this.starting
     this.epoch++
     this.starting = false
@@ -579,6 +639,7 @@ export class VoiceControl {
 
   private clear(): void {
     this.members.clear()
+    this.leaving.clear()
     this.remoteChannels.clear()
     this.pendingStreams.clear()
     this.channel = DEFAULT_VOICE_CHANNEL
