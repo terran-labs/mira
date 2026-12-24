@@ -103,7 +103,7 @@ describe('everything stays in the water it was given', () => {
       if (pose.rest > 0.99) {
         settled++
         expect(pose.mood).toBe('resting')
-        expect(pose.breath).toBe(0)
+        expect(pose.breath).toBeLessThan(0.01)
         expect(pose.y - (sea.sea - depth)).toBeLessThan(0.45)
         expect(pose.speed).toBeLessThan(0.1)
       }

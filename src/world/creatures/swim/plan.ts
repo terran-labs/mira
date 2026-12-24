@@ -550,3 +550,107 @@ export function planDwellers(sea: SwimSea, options: DwellerOptions): DwellerPlan
   }
   return plan
 }
+
+// ---------------------------------------------------------------------------------------
+// Hoppers at the water's edge
+
+export interface HopperOptions {
+  stream: number
+  /** Groups to place along the shore, and hoppers in each. */
+  groups: number
+  hoppers: number
+  /** The band of water a perch must stand in, metres deep. */
+  minDepth: number
+  maxDepth: number
+  /** How far from the group's middle a perch may be, and the least distance between groups. */
+  spread: number
+  apart: number
+  /** Seconds between hops, shortest and longest. */
+  everyMin: number
+  everyMax: number
+}
+
+export interface Hopper {
+  seed: number
+  /** Its perches as x, z pairs, and the bed's height at each. */
+  perches: number[]
+  beds: number[]
+  /** Seconds between its hops, and its own offset into that rhythm. */
+  every: number
+  lag: number
+  scale: number
+}
+
+export interface HopperGroup { x: number; z: number; hoppers: Hopper[] }
+
+export interface HopperPlan {
+  seed: number
+  size: number
+  sea: number
+  options: HopperOptions
+  groups: HopperGroup[]
+}
+
+/**
+ * Plan groups of hoppers in the shallows. A shore is found by walking from a hashed point of
+ * open water in one of eight directions until the water thins, then halving the last step
+ * until the depth is inside the band. No trigonometry: every client finds the same shore.
+ */
+export function planHoppers(sea: SwimSea, options: HopperOptions): HopperPlan {
+  const seed = subSeed(sea.seed, 8660 + options.stream)
+  const plan: HopperPlan = { seed, size: sea.size, sea: sea.sea, options, groups: [] }
+  if (!(options.groups > 0) || !(options.hoppers > 0)) return plan
+  const inBand = (x: number, z: number): boolean => {
+    const d = sea.oceanDepthAt(x, z)
+    return d >= options.minDepth && d <= options.maxDepth
+  }
+  for (let i = 0; i < 240 && plan.groups.length < options.groups; i++) {
+    let lx = (draw(seed, i, 91) - 0.5) * sea.size, lz = (draw(seed, i, 92) - 0.5) * sea.size
+    if (!(sea.oceanDepthAt(lx, lz) > options.maxDepth)) continue
+    const [cx, cz] = OCT[hash2(i, 93, seed) & 7]
+    let hx = lx, hz = lz, found = false
+    for (let step = 0; step < 90; step++) {
+      hx = lx + cx * 3; hz = lz + cz * 3
+      if (!(sea.oceanDepthAt(hx, hz) > options.maxDepth)) { found = true; break }
+      lx = hx; lz = hz
+    }
+    if (!found) continue
+    // (lx, lz) is too deep and (hx, hz) is not: close in on the band between them.
+    let sx = hx, sz = hz, ok = inBand(hx, hz)
+    for (let b = 0; b < 14 && !ok; b++) {
+      sx = (lx + hx) / 2; sz = (lz + hz) / 2
+      const d = sea.oceanDepthAt(sx, sz)
+      if (d > options.maxDepth) { lx = sx; lz = sz }
+      else if (d < options.minDepth) { hx = sx; hz = sz }
+      else ok = true
+    }
+    if (!ok) continue
+    let close = false
+    for (const g of plan.groups) {
+      const dx = wrapCoord(sx - g.x, sea.size), dz = wrapCoord(sz - g.z, sea.size)
+      if (dx * dx + dz * dz < options.apart * options.apart) close = true
+    }
+    if (close) continue
+    const gseed = hash2(i, 94, seed)
+    const group: HopperGroup = { x: sx, z: sz, hoppers: [] }
+    for (let h = 0; h < options.hoppers; h++) {
+      const hseed = hash2(h, 95, gseed)
+      const perches: number[] = [], beds: number[] = []
+      for (let tries = 0; tries < 28 && perches.length < 8; tries++) {
+        const px = sx + (draw(hseed, tries, 96) * 2 - 1) * options.spread, pz = sz + (draw(hseed, tries, 97) * 2 - 1) * options.spread
+        if (!inBand(px, pz)) continue
+        perches.push(px, pz)
+        beds.push(sea.sea - sea.oceanDepthAt(px, pz))
+      }
+      // One perch is a hopper with nowhere to hop to.
+      if (perches.length < 4) continue
+      group.hoppers.push({
+        seed: hseed, perches, beds,
+        every: options.everyMin + (options.everyMax - options.everyMin) * draw(hseed, 0, 98),
+        lag: draw(hseed, 0, 99) * options.everyMax, scale: 0.8 + 0.4 * draw(hseed, 1, 98),
+      })
+    }
+    if (group.hoppers.length) plan.groups.push(group)
+  }
+  return plan
+}
