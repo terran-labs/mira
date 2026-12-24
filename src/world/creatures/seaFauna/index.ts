@@ -31,6 +31,7 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import type { Game } from '../../../core/Game'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
+import { bodySplash } from '../../water/splash'
 import type { TerrainData } from '../../terrain/generate'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
@@ -70,6 +71,8 @@ export const DOLPHIN_MID = 46
 export const DOLPHIN_FAR = 230
 /** A dolphin's length, for the room other things keep round it. */
 const DOLPHIN_LENGTH = 1.9
+/** A spinner's half width and weight, for the splash it makes crossing the surface. */
+const DOLPHIN_BEAM = 0.2, DOLPHIN_MASS = 75
 /** Distances a turtle is drawn near, middle, and at all; and its shell's half length. */
 export const TURTLE_NEAR = 10
 export const TURTLE_MID = 34
@@ -93,6 +96,8 @@ interface Dolphin extends Shielded {
   root: THREE.Group
   joints: DolphinJoints
   pose: SwimPose
+  /** Height of the body centre above the surface on the frame before, for the splash as it crosses; NaN when unknown. */
+  above: number
   /** Where it was last drawn (the image nearest the camera). */
   x: number
   z: number
@@ -138,7 +143,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     group.add(root)
     const joints = dolphinJoints(root, plan.dolphins.members[m]?.scale ?? 1)
     dolphinSkin(coat, joints)
-    dolphins.push({ root, joints, pose: newSwimPose(), x: 0, z: 0, shield: createCreatureShieldState(), pulse: 0 })
+    dolphins.push({ root, joints, pose: newSwimPose(), above: NaN, x: 0, z: 0, shield: createCreatureShieldState(), pulse: 0 })
   }
   const turtles: Turtle[] = []
   for (let i = 0; i < TURTLES; i++) {
@@ -305,7 +310,18 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
         const dx = d.x - eye.x, dy = pose.y - eye.y, dz = d.z - eye.z
         const d2 = dx * dx + dy * dy + dz * dz
         d.root.visible = d2 < (DOLPHIN_FAR * reach) ** 2
-        if (!d.root.visible) { releaseField(d); continue }
+        // A leap throws water as the body leaves the sea and again as it goes back in: the
+        // game's own splash for a body of this size (crown, mist and a ring on the surface),
+        // the one a whale shark's breach uses. Never on a held frame or after a jump in time.
+        const above = pose.y - sea.sea
+        if (d.root.visible && dt > 0 && dt < 0.2 && pose.air > 0 && Number.isFinite(d.above) && (above > 0) !== (d.above > 0)) {
+          const rate = (above - d.above) / dt
+          splashAt.set(d.x, sea.sea, d.z)
+          splashVelocity.set(pose.hx * pose.speed, rate, pose.hz * pose.speed)
+          bodySplash(game, splashAt, splashVelocity, DOLPHIN_BEAM, DOLPHIN_MASS)
+        }
+        d.above = d.root.visible && dt > 0 ? above : d.above
+        if (!d.root.visible) { d.above = NaN; releaseField(d); continue }
         if (!paused) syncField(d, DOLPHIN_FIELD, d.x, pose.y, d.z, pose.yaw, dt, last, vehicles, mobile || d2 > 55 * 55)
         d.root.userData.level = d2 > (DOLPHIN_MID * reach) ** 2 ? 2 : d2 > (DOLPHIN_NEAR * reach) ** 2 ? 1 : 0
         const carry = pass ? (pass.from === m ? 1 - smoothStep((pass.u - 0.4) / 0.2) : pass.to === m ? smoothStep((pass.u - 0.4) / 0.2) : 0) : 0
@@ -427,6 +443,7 @@ let active: SeaFaunaHandle | null = null
 export function activeTropicSea(): SeaFaunaHandle | null { return active }
 
 const hold0 = { x: 0, y: 0, z: 0 }, hold1 = { x: 0, y: 0, z: 0 }
+const splashAt = new THREE.Vector3(), splashVelocity = new THREE.Vector3()
 const smoothStep = (u: number): number => { const c = u < 0 ? 0 : u > 1 ? 1 : u; return c * c * (3 - 2 * c) }
 
 /** The world point a dolphin holds the strand at: under its left flipper, turned by its heading. */

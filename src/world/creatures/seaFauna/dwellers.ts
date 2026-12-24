@@ -258,7 +258,8 @@ export class ReefDwellers {
         [-0.3, 0.02, 0.17, 0.2], [-0.12, -0.3, 0.19, 1.1], [-0.14, 0.3, 0.16, -0.9],
         [0.18, -0.33, 0.13, 0.4], [0.2, 0.31, 0.14, -0.3], [-0.33, 0.24, 0.12, 0.7], [-0.31, -0.2, 0.11, -0.5],
       ]
-      ring.forEach(([x, z, r, tilt], k) => stones.oval([x, r * 0.35, z], [r, r * 0.62, r * 0.8], k % 2 ? COBBLE : COBBLE_PALE, tilt * 0.2, 14))
+      // Low and small beside the animal: the first frames had seven balls that hid it.
+      ring.forEach(([x, z, r, tilt], k) => stones.oval([x * 0.9, r * COBBLE_SIZE * 0.3, z * 0.9], [r * COBBLE_SIZE, r * COBBLE_SIZE * 0.45, r * COBBLE_SIZE * 0.8], k % 2 ? COBBLE : COBBLE_PALE, tilt * 0.2, 14))
       stones.finish()
 
       const root = new THREE.Group()
@@ -524,7 +525,7 @@ export function poseOctopus(root: THREE.Object3D, joints: OctopusJoints, pose: S
     // Out on the sand an arm lies in a loose S: it bends one way near the body, then back and
     // on round toward the tip, each arm a little more or less than its neighbour. Folded into
     // the den every joint turns the same way, a flat coil beside the body.
-    const loose = 0.8 + 0.4 * draw(d.seed, k, 78)
+    const loose = 0.9 + 0.2 * draw(d.seed, k, 78)
     for (let i = 0; i < n; i++) {
       const part = arms[`arm${k}${ARM_PARTS[i]}`]!
       const along = n > 1 ? i / (n - 1) : 0
@@ -535,7 +536,7 @@ export function poseOctopus(root: THREE.Object3D, joints: OctopusJoints, pose: S
       if (i === 0) part.rotation.set(0, -theta + sway, -0.1 + ripple * 0.6 - 0.08 * tuck + 1.0 * up)
       else {
         // The tip turns up a little off the sand; a lifted arm unrolls upward and waves.
-        const tip = i === n - 1 ? 0.22 * open : 0.06
+        const tip = i === n - 1 ? 0.1 * open : 0.05
         const bend = ARM_S[Math.min(ARM_S.length - 1, Math.round(along * (ARM_S.length - 1)))]
         part.rotation.set(0, side * (bend * loose * open + ARM_COIL * tuck) + sway, tip + ripple + up * (1.7 / (n - 1) + 0.4 * Math.sin(t * 3 - lag)))
       }
@@ -543,8 +544,10 @@ export function poseOctopus(root: THREE.Object3D, joints: OctopusJoints, pose: S
   }
 }
 
+/** Den cobbles against their first size. */
+const COBBLE_SIZE = 0.6
 /** Turn at each of an arm's joints, base to tip, lying out on the sand: an S, radians. */
-const ARM_S = [0, -0.42, 0.22, 0.58, 0.86] as const
+const ARM_S = [0, -0.35, 0.15, 0.4, 0.55] as const
 /** Turn at every joint of an arm coiled in the den, radians. */
 const ARM_COIL = 0.9
 /** Names of an arm's parts from base to tip; the model may have any leading run of them. */

@@ -153,6 +153,8 @@ export interface PodOptions {
   restFor?: number
   /** Stops over water no deeper than this are taken first (a pod that rests wants shallow bed). */
   stopDepth?: number
+  /** Body length, metres (2 if not given): members keep about one of these apart. */
+  body?: number
 }
 
 export interface PodMember {
@@ -311,13 +313,17 @@ export function planPod(sea: SwimSea, options: PodOptions, restOk?: (x: number, 
   if (!(path.period > 0)) return empty()
 
   const members: PodMember[] = []
+  const body = options.body ?? 2
   const groups = Math.max(1, Math.ceil(options.members / 3))
   for (let m = 0; m < options.members; m++) {
     const row = Math.floor((m + 1) / 2), side = m === 0 ? 0 : m % 2 ? 1 : -1
+    // A vee, each row a body length behind the last and three quarters of one further out, so
+    // no two members can overlap whatever their drift (the first frames had one dolphin's beak
+    // through another's belly). `MEMBER_DRIFT` in the pose is the drift this leaves room for.
     members.push({
       scale: 0.8 + 0.3 * draw(seed, m, 11),
-      right: side * (1.3 + 0.9 * row + 0.6 * draw(seed, m, 12)),
-      back: row * (1.6 + 0.8 * draw(seed, m, 13)),
+      right: side * body * (0.7 + 0.75 * row + 0.2 * draw(seed, m, 12)),
+      back: body * (1.3 * row + (row ? 0.3 * draw(seed, m, 13) : 0)),
       down: 0.5 * draw(seed, m, 14) + 0.25 * row,
       group: m % groups,
       breathLag: (m % groups) * (1.4 + 0.5 * draw(seed, m % groups, 15)),
@@ -340,7 +346,7 @@ export function planPod(sea: SwimSea, options: PodOptions, restOk?: (x: number, 
     if (events.some(ev => ev.member === member && Math.abs(ev.start - start) < slot)) continue
     const leap = draw(seed, e, 22) * (options.leaps + options.spyHops) < options.leaps
     events.push(leap
-      ? { kind: 'leap', member, start, duration: 1.7 + 0.5 * draw(seed, e, 23), height: 1.3 + 1.4 * draw(seed, e, 24), turns: 2 + Math.floor(draw(seed, e, 25) * 6) }
+      ? { kind: 'leap', member, start, duration: 1.9 + 0.5 * draw(seed, e, 23), height: 0.7 + 0.8 * draw(seed, e, 24), turns: 2 + Math.floor(draw(seed, e, 25) * 6) }
       : { kind: 'spyhop', member, start, duration: 5 + 2 * draw(seed, e, 23), height: 0, turns: 0 })
   }
   // A strand of seaweed handed from one to the next while the pod mills (one hand-over per stop).
