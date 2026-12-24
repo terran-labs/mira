@@ -147,6 +147,9 @@ describe('the real tools on a small train', { concurrency: true }, () => {
     // Work built on the beta that had it lost nothing of its own.
     git('checkout', '-q', 'train'); ships(2405); again(); assert.deepEqual(await missing(), ['MISSING fix/25-over-betas'])
     undo(later); assert.equal(await missing(), null)
+    // The same with one commit of the branch taken back, and not the merge.
+    undo(git('rev-parse', `${first}^2`)); assert.deepEqual(await missing(), ['MISSING fix/25-over-betas']); ships(2406)
+    assert.deepEqual(await missing(), ['MISSING fix/25-over-betas'])
   }))
 
   // Bug: a "before" run on the beta a branch was built on was filed under the branch, by the issue number in its name.

@@ -40,7 +40,7 @@ const rowsOf = (b) => `${b.push + b.backup} row${b.push + b.backup > 1 ? 's' : '
 export const backlogText = (b) => `Not counted until ${when(b.until)}: ${rowsOf(b)} on one disk only from before the start. With commits, waiting for a push or a decision to drop them: ${b.push}. Files only, waiting for the backup: ${b.backup}.`
 
 /** What nobody had touched for a week when the page began. It counts toward nothing, so it is said out loud. */
-export const olderText = (o) => `${o.all} worktrees and branches nobody has touched for over a week hold commits or changed files that are not on GitHub, and nobody has decided about them. ${o.safe ? `${o.safe} are backed up. ${o.all - o.safe}` : 'All'} are on this Mac only. They count toward nothing and stop nothing.`
+export const olderText = (o) => `${o.all} worktrees and branches nobody has touched for over a week hold commits or changed files that are not on GitHub, and nobody has decided about them. ${o.safe ? `${o.safe} are backed up. ${o.all - o.safe}` : 'All'} are on this Mac only.${o.scraps ? ` Another ${o.scraps.trees} hold only new files nobody added to git, ${o.scraps.files} in all.` : ''} They count toward nothing and stop nothing.`
 
 /** The allowance a thread has used up, or null. Readings that are missing or old answer null. */
 export function spentScope(thread, accounts, now, options = DEFAULTS) {
@@ -233,7 +233,7 @@ export function judge(record, overrides = {}) {
     const what = [w.unpushed && `${w.unpushed} commit${w.unpushed > 1 ? 's' : ''} on no remote branch`, w.files && `${w.files} changed file${w.files > 1 ? 's' : ''} not committed`, w.untracked && `${w.untracked} new file${w.untracked > 1 ? 's' : ''} nobody added`].filter(Boolean).join(' and ')
     // New files alone are as often scratch as work, so they are shown and do not go red by themselves.
     // Copied to Nexus is not decided: a bundle of commits, or old work that was only copied, stays on the list.
-    const safe = w.backedUp || (w.bundled && (w.copied || !(w.files || w.untracked)))
+    const safe = !w.skipped?.length && (w.backedUp || (w.bundled && (w.copied || !(w.files || w.untracked))))
     const level = w.old ? 'older' : w.backedUp ? (w.skipped?.length ? 'watch' : 'done') : (at && now - at < options.freshMs) || !(w.unpushed || w.files) ? 'watch' : 'red'
     add({ key: `disk:${w.path}`, backlog: level === 'red' ? before(`disk:${w.path}`, w, at) : null, issue: w.issue, title: w.title ?? '', branch: w.branch, tip: w.head?.slice(0, 9) ?? null, at, path: w.path, who: known ? ownersOf({ issue: w.issue, path: w.path }, threads, options).map(describe) : [], level, since: at,
       notes: [w.bundleHeld && `Its commits are in no bundle, so they are on this disk only until somebody looks: ${w.bundleHeld}.`, w.skipped?.length && `Never copied, and nothing else will save them: ${w.skipped.slice(0, 12).join(', ')}${w.skipped.length > 12 ? ` and ${w.skipped.length - 12} more` : ''}.`,
@@ -272,7 +272,7 @@ export function judge(record, overrides = {}) {
   const waiting = (what) => red.filter((r) => r.backlog === what).length
   const backlog = red.some((r) => r.backlog) ? { until: start.until, push: waiting('push'), backup: waiting('backup') } : null
   const blind = (record.problems ?? []).filter((p) => p.blind)
-  const aged = rows.filter((r) => r.level === 'older'), older = aged.length ? { all: aged.length, safe: aged.filter((r) => r.safe).length } : null
+  const aged = rows.filter((r) => r.level === 'older'), older = aged.length ? { all: aged.length, safe: aged.filter((r) => r.safe).length, scraps: record.scraps ?? null } : null
   const counts = Object.fromEntries(Object.keys(order).map((level) => [level, rows.filter((r) => r.level === level).length]))
   // A run that could not see is never a green light, and an old reading takes the shine off one.
   const late = (at, limit) => at !== undefined && (at === null || now - at > limit)

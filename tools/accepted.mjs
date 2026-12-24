@@ -89,6 +89,15 @@ function shares(cwd, sha, c) {
   } catch { return false }
 }
 
+/** The commit on the train's own line that brought `c`: the merge whose side branch held it, or `c` itself. */
+function bringer(cwd, rev, c) {
+  const line = git(cwd, 'rev-list', '--first-parent', rev, `^${c}`).split('\n').filter(Boolean)
+  let has = 0, not = line.length
+  if (!not) return c
+  while (not - has > 1) { const middle = (has + not) >> 1; if (inside(cwd, c, line[middle])) has = middle; else not = middle }
+  return git(cwd, 'rev-parse', `${line[has]}^1`) === c ? c : line[has]
+}
+
 /** Compare a train with the list. @returns { missing, left, carried }. Throws when it cannot tell where the last beta ended. */
 export function checkTrain(cwd, rev, accepted = readAccepted(cwd)) {
   const previous = previousBetaCommit(readFileSync(join(cwd, 'release-notes/betas.tsv'), 'utf8'))
@@ -102,9 +111,9 @@ export function checkTrain(cwd, rev, accepted = readAccepted(cwd)) {
   const pairs = reverts(cwd, previous, rev)
   // Taken back on the way here: a commit of the branch, a copy of one, or the merge that brought it. A revert
   // the accepted work holds itself is part of that work. What an earlier beta had already is the ground the work
-  // stands on, not the work, unless the work holds what a merge brought and not that merge: then it was merged
-  // before, taken back in this train or an earlier one, and merging it again does not bring that part back.
-  const reverted = (sha) => pairs.find(([by, c]) => !shares(cwd, sha, by) && (inside(cwd, c, previous) ? (c === sha || !inside(cwd, c, sha)) && partOf(cwd, sha, c) : shares(cwd, sha, c)))?.[1]
+  // stands on, not the work, unless the work holds it without the merge that brought it to the train: then it was
+  // merged before, taken back in this train or an earlier one, and merging it again does not bring that part back.
+  const reverted = (sha) => pairs.find(([by, c]) => !shares(cwd, sha, by) && (inside(cwd, c, previous) ? partOf(cwd, sha, c) && (c === sha || !inside(cwd, bringer(cwd, rev, c), sha)) : shares(cwd, sha, c)))?.[1]
   const out = { missing: [], left: [], carried: [] }
   for (const a of accepted) {
     const held = carries(cwd, rev, a.sha), back = held ? reverted(a.sha) : null

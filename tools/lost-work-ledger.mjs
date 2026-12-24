@@ -141,7 +141,11 @@ async function patchIds(cwd, args) {
   return text
 }
 
-/** For each of `heads`, the commits it holds that are on no branch of GitHub, read once for all of them. A merge, or a commit that changes nothing, holds no work of its own. */
+/**
+ * For each of `heads`, the commits it holds that are on no branch of GitHub and have work of their own, read once
+ * for all of them. `patch` says what that work is: git's patch id, or for a merge with lines that are in neither
+ * parent, a conflict somebody resolved by hand, its tree. A clean merge, or a commit that changes nothing, has none.
+ */
 async function looseWork(root, heads) {
   if (!heads.length) return () => []
   const loose = new Map((await run('git', ['--no-optional-locks', 'log', '--format=%H %ct %P', ...heads, '--not', '--remotes=origin'], { cwd: root })).trim().split('\n').filter(Boolean)
@@ -149,6 +153,12 @@ async function looseWork(root, heads) {
   for (const line of (await patchIds(root, [...heads, '--not', '--remotes=origin'])).trim().split('\n').filter(Boolean)) {
     const [patch, commit] = line.split(' ')
     if (loose.has(commit)) loose.get(commit).patch = patch
+  }
+  let merge = null
+  for (const line of (await run('git', ['--no-optional-locks', 'log', '--merges', '--cc', '--no-ext-diff', '--no-textconv', '--format=commit %H %T', ...heads, '--not', '--remotes=origin'], { cwd: root })).split('\n')) {
+    const [, commit, tree] = /^commit ([0-9a-f]{40}) ([0-9a-f]{40})$/.exec(line) ?? []
+    if (commit) merge = { commit, tree }
+    else if (line.startsWith('diff --') && loose.has(merge?.commit)) loose.get(merge.commit).patch = `tree ${merge.tree}`
   }
   return (head) => {
     const own = new Set(), queue = [head]
@@ -322,7 +332,13 @@ async function readRecord({ root, common, out, state, memory, start, noWalk }) {
   } catch { /* a commit that is gone from this checkout: the rows stay as they were */ }
   // A commit rebased or picked onto any branch on GitHub is not on one disk only: its patch is there.
   let onGitHub = new Set()
-  try { onGitHub = new Set(readFileSync(patchFile, 'utf8').split('\n')); rmSync(patchFile) } catch { /* every local commit counts */ }
+  try {
+    onGitHub = new Set(readFileSync(patchFile, 'utf8').split('\n')); rmSync(patchFile)
+    for (const tree of (await run('git', ['log', '--format=tree %T', '--remotes=origin'], { cwd: root })).split('\n')) onGitHub.add(tree)
+  } catch { /* every local commit counts */ }
+  // New files alone hold no row, but in a worktree nobody has touched for a week nobody else will count them.
+  const scraps = found.rows.filter((w) => w.old && !w.unpushed && !w.files && w.untracked && !w.copied)
+  record.scraps = scraps.length ? { trees: scraps.length, files: scraps.reduce((n, w) => n + w.untracked, 0) } : null
   record.worktrees = found.rows.map(({ patches, ...w }) => {
     const issue = (w.branch && issueOf(w.branch)) || (w.path.startsWith('/') ? issueOf(`x/${w.path.split('/').at(-1)}`) : null)
     const left = { ...w, unpushed: patches ? patches.filter((p) => !onGitHub.has(p)).length : w.unpushed }
