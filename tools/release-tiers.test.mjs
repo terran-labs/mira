@@ -8,6 +8,7 @@ import { serveStable } from './serve-stable.mjs'
 import {
   MIN_PRODUCTION_TIMEOUT_S,
   REQUIRED_PRODUCTION_CHECKS,
+  parseCaveDriveReport,
   TIER_TIMEOUT_DEFAULTS,
   failureExcerpt,
   formatSummary,
@@ -315,3 +316,22 @@ test('serveStable serves a snapshot even when snapshot node_modules is a danglin
   }
 })
 
+test('the cave drive report is counted from its table and never decides the tier', () => {
+  const table = [
+    '| World | Gravity | Mouths | Drives | Stopped short | Seconds |',
+    '| --- | --- | --- | --- | --- | --- |',
+    '| alpine 7 | 9.81 | 12 | 60 | 0 | 31 |',
+    '| moon 1 | 1.62 | 4 | 20 | 0 | 9 |',
+    '',
+    'Every vehicle drove in through every mouth.',
+  ].join('\n')
+  assert.deepEqual(parseCaveDriveReport(table, 0), { ok: true, counted: '2 worlds, 80 drives, 0 stopped short' })
+  const faulty = table.replace('| 4 | 20 | 0 | 9 |', '| 4 | 20 | 3 | 9 |')
+  assert.deepEqual(parseCaveDriveReport(faulty, 1), { ok: false, counted: '2 worlds, 80 drives, 3 stopped short' })
+  assert.equal(parseCaveDriveReport('Error: Cannot find module', 1).ok, false)
+
+  const passing = { tier: 'production', passed: true, checks: [{ name: 'browser-core', ok: true, counted: '5/5' }] }
+  const summary = formatSummary({ ...passing, reports: [{ name: 'cave-drive-report', ...parseCaveDriveReport(faulty, 1) }] })
+  assert.match(summary, /TIER SUMMARY \(production\): PASS \(1\/1 checks/)
+  assert.match(summary, /LOOK  cave-drive-report\s+2 worlds, 80 drives, 3 stopped short\s+\(report only\)/)
+})

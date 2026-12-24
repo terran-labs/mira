@@ -8,8 +8,9 @@
  *   npx tsx tools/cave-drive-report.ts alpine 373048   one world
  *
  * Run it after a change to cave placement, aprons, approaches or a vehicle's size or suspension.
- * It exits 1 when any vehicle stopped short of a mouth, so a script can notice; nothing in the
- * release path runs it.
+ * It exits 1 when any vehicle stopped short of a mouth, so a script can notice. The production
+ * tier (tools/release-tiers.mjs) runs it on the frozen beta's commit and prints the result with
+ * the tier summary; a fault there is reported and does not stop the promotion.
  */
 import '../src/world/terrain/settings'
 import { initPhysics } from '../src/core/physics'

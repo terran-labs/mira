@@ -378,6 +378,20 @@ export function validateProductionReceipt(receipt, { id, fingerprint = '', expec
   return { valid: true }
 }
 
+/**
+ * Parse `tools/cave-drive-report.ts`: one table row per swept world, and the sum of its
+ * "Stopped short" column. A report, never a check: it has no bearing on whether the tier passed.
+ */
+export function parseCaveDriveReport(output, exitCode) {
+  const rows = stripAnsi(output).split('\n')
+    .map((line) => line.split('|').map((cell) => cell.trim()))
+    .filter((cells) => cells.length === 8 && /^[a-z]+ \d+$/.test(cells[1]) && /^\d+$/.test(cells[5]))
+  if (!rows.length) return { ok: false, counted: 'no world rows', reason: `the report printed no table (exit ${exitCode})` }
+  const drives = rows.reduce((sum, cells) => sum + Number(cells[4]), 0)
+  const stopped = rows.reduce((sum, cells) => sum + Number(cells[5]), 0)
+  return { ok: stopped === 0, counted: `${rows.length} worlds, ${drives} drives, ${stopped} stopped short` }
+}
+
 /** Format a human-readable summary listing every check and its counted result lines. */
 export function formatSummary(report) {
   const passedCount = report.checks.filter((c) => c.ok).length
@@ -391,7 +405,12 @@ export function formatSummary(report) {
     const detail = c.reason ? `  [${c.reason}]` : ''
     return `  ${status.padEnd(5)} ${c.name.padEnd(22)} ${c.counted}${dur}${detail}`
   })
-  return [head, ...rows].join('\n')
+  // Reports ride along with the tier and never decide it (ops/RELEASE.md).
+  const reports = (report.reports ?? []).map((r) => {
+    const dur = r.durationS !== undefined ? ` (${r.durationS.toFixed(1)} s)` : ''
+    return `  ${(r.ok ? 'NOTE' : 'LOOK').padEnd(5)} ${r.name.padEnd(22)} ${r.counted}${dur}${r.reason ? `  [${r.reason}]` : ''}  (report only)`
+  })
+  return [head, ...rows, ...reports].join('\n')
 }
 
 // --- Process execution & frozen-copy helpers ------------------------------------------------
@@ -553,6 +572,26 @@ async function runWithLatencyProxy(target, fn, { rtt = 150, jitter = 30 } = {}) 
   } finally {
     activeChildren.delete(proxy)
     try { process.kill(-proxy.pid, 'SIGTERM') } catch { /* gone */ }
+  }
+}
+
+/**
+ * Run the cave drive sweep (tools/cave-drive-report.ts) from the frozen release's own commit.
+ * It drives the source, not the built copy, so it needs that commit checked out.
+ */
+async function runCaveDriveReportForCommit(commit, frozenId) {
+  const args = ['tsx', 'tools/cave-drive-report.ts']
+  if (!commit || gitHeadCommit(REPO_ROOT) === commit) return runCommand('npx', args)
+  const wtRoot = mkdtempSync(`/tmp/mira-tier-cave-${frozenId}-`)
+  const wtDir = join(wtRoot, 'checkout')
+  try {
+    const add = spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'add', '--detach', wtDir, commit], { encoding: 'utf8' })
+    if (add.status !== 0) throw new Error(`git worktree add failed for ${commit}: ${add.stderr}`)
+    symlinkSync(join(REPO_ROOT, 'node_modules'), join(wtDir, 'node_modules'))
+    return await runCommand('npx', args, { cwd: wtDir })
+  } finally {
+    spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'remove', '--force', wtDir], { stdio: 'ignore' })
+    rmSync(wtRoot, { recursive: true, force: true })
   }
 }
 
@@ -783,6 +822,21 @@ async function runProductionTier(opts) {
     rmSync(tmpRunDir, { recursive: true, force: true })
   }
 
+  // The cave drive sweep (#720, #933): every vehicle into every cave mouth on 14 worlds. Reported
+  // with the tier and never part of its verdict; a fault in the report itself is reported too.
+  const reports = []
+  if (!opts.only.length && checks.length === selected.length && checks.every((c) => c.ok)) {
+    console.log(`-- cave-drive-report (frozen ${id}, report only)`)
+    try {
+      const res = await runCaveDriveReportForCommit(commit, id || 'frozen')
+      const parsed = parseCaveDriveReport(res.output, res.exitCode)
+      reports.push({ name: 'cave-drive-report', ...parsed, durationS: res.durationS })
+      if (!parsed.ok) printFailureTail('cave-drive-report', res.output)
+    } catch (error) {
+      reports.push({ name: 'cave-drive-report', ok: false, counted: 'did not run', reason: String(error?.message ?? error) })
+    }
+  }
+
   const allRequired = !opts.only.length && checks.length === REQUIRED_PRODUCTION_CHECKS.length && checks.every((c) => c.ok)
   const report = {
     tier: 'production',
@@ -794,6 +848,7 @@ async function runProductionTier(opts) {
     passed: checks.length === selected.length && checks.every((c) => c.ok),
     passedAt: new Date().toISOString(),
     checks,
+    reports,
   }
   console.log('\n' + formatSummary(report))
 

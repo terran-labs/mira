@@ -1,6 +1,7 @@
 /**
  * Driving a real vehicle in through a real cave mouth (#705, #720), shared by the blocking test
- * (cave-drive-through-705.test.ts: one cave of each kind, at three gravities) and the report
+ * (cave-drive-through-705.test.ts: one cave of each kind at three gravities, and the widest and
+ * smallest vehicle on every other terrain) and the report
  * (tools/cave-drive-report.ts: every mouth on every swept world).
  *
  * Each run starts on the cave's carved apron facing in, drives at a careful 6 m/s and steers for
@@ -30,6 +31,8 @@ export const GRAVITIES = [1.62, 3.71, 9.81]
 export const VEHICLES: readonly [VehicleKind, number, string][] = [
   ['buggy', 0, 'Buggy'], ['cyber', 0, 'Cyber'], ['cyber', 3, 'Leviathan'], ['omega', 0, 'Omega'], ['rey', 0, 'Rey'],
 ]
+/** The widest vehicle and the smallest: between them they bound what fits a mouth and what a lip stops. */
+export const BOUNDING_VEHICLES: readonly [VehicleKind, number, string][] = [['cyber', 3, 'Leviathan'], ['buggy', 0, 'Buggy']]
 /** Past the portal by this much counts as through the mouth (m). */
 export const PAST_PORTAL = 8
 /** Speed (m/s) the driver holds below. */
@@ -42,6 +45,14 @@ export const ALL_WORLDS: readonly [string, number][] = [
   ['archipelago', 7], ['archipelago', 8526], ['alpine', 7], ['alpine', 373048],
   ['volcanic', 1], ['volcanic', 3], ['volcanic', 4], ['volcanic', 7],
   ['ice', 7], ['desert', 7], ['swamp', 7], ['moon', 1], ['ares', 1], ['badlands', 3],
+]
+
+/**
+ * One world for each terrain generator that `mouths()` does not reach (it draws from alpine,
+ * archipelago and volcanic ground). #720's blocked mouths were on worlds like these.
+ */
+export const OTHER_TERRAINS: readonly [string, number][] = [
+  ['moon', 1], ['ares', 1], ['ice', 7], ['desert', 7], ['swamp', 7], ['badlands', 3],
 ]
 
 export interface Mouth { label: string; data: TerrainData; ground: HeightSampler; cave: CavernPlacement; exit: boolean }
@@ -91,6 +102,17 @@ export function worldMouths(planet: string, seed: number): { mouths: Mouth[]; gr
     }
   }
   return { mouths: out, gravity }
+}
+
+/** One cave of each kind on one world, both ends of a through-cave, and the world's own gravity. */
+export function terrainMouths(planet: string, seed: number): { mouths: Mouth[]; gravity: number } {
+  const all = worldMouths(planet, seed)
+  const seen = new Set<CavernPlacement>(), kinds = new Set<string>()
+  for (const m of all.mouths) {
+    const kind = kindOf(m.cave)
+    if (!kinds.has(kind)) { kinds.add(kind); seen.add(m.cave) }
+  }
+  return { mouths: all.mouths.filter(m => seen.has(m.cave)), gravity: all.gravity }
 }
 
 /** Drives one vehicle in from the apron; returns how far past the portal it got (m, may be negative). */
@@ -151,10 +173,10 @@ export function driveIn(m: Mouth, kind: VehicleKind, config: number, gravity: nu
 }
 
 /** Drives every vehicle into each mouth; one line per vehicle that stopped short. */
-export function faultsFor(list: readonly Mouth[], gravity: number): string[] {
+export function faultsFor(list: readonly Mouth[], gravity: number, vehicles: readonly [VehicleKind, number, string][] = VEHICLES): string[] {
   const faults: string[] = []
   for (const m of list) {
-    for (const [kind, config, name] of VEHICLES) {
+    for (const [kind, config, name] of vehicles) {
       const got = driveIn(m, kind, config, gravity)
       if (got < PAST_PORTAL) faults.push(`${name} into ${m.label}: stopped ${got.toFixed(1)} m past the portal`)
     }

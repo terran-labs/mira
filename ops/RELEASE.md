@@ -20,7 +20,11 @@ shared heavy slots, not the unit suite, were what made releases slow.
 - **Production:** all of that plus the core browser checks (`ops/browser-core.json`, run by
   `node tools/browser-checks.mjs`), the nothing-built-in-play probe, the GL error probe on WebGL 2, the per-frame
   cost probe, the latency smoke, the runtime assets check and the reconnect check. Run once,
-  on the exact beta build.
+  on the exact beta build. When those pass it also runs the cave drive sweep
+  (`npx tsx tools/cave-drive-report.ts`: every wheeled vehicle into every cave mouth on 14
+  worlds, #720) from the frozen release's commit and prints the result under the tier summary.
+  That line is a report: `LOOK` means some vehicle stopped short of a mouth and somebody should
+  read it before promoting, and it never fails the tier.
 
 A long production-tier job sets its own heavy time limit, and its report counts result lines.
 `tools/release-tiers.mjs` runs these tiers directly, refuses short heavy timeouts on
