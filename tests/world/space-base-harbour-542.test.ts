@@ -3,14 +3,15 @@
  * arrival pad under the sea; a causeway over water too deep or too steep-sided to leave; a mast in
  * a lane; a sail hung low enough to hit; and a sail that reads as flat facets.
  */
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { initPhysics, RAPIER } from '../../src/core/physics'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { withSpaceBaseDistrict } from '../../src/world/architecture/districtLayout'
 import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
-import { auditStructureClearance, isClearOfDrivables, LEVIATHAN_MIN_CEILING } from '../../src/world/architecture/grammar'
-import { HARBOUR_MAX_DEPTH, HARBOUR_SCALES, lagoonHasShore } from '../../src/world/architecture/harbourSite'
-import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
+import { auditStructureClearance, isClearOfDrivables, LEVIATHAN_ENVELOPE, LEVIATHAN_MIN_CEILING } from '../../src/world/architecture/grammar'
+import { HARBOUR_MAX_DEPTH, HARBOUR_SCALES, harbourReachesCourt } from '../../src/world/architecture/harbourSite'
+import { attachSpaceBaseCollider, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { groundFeatures } from '../../src/world/architecture/siteGrading'
 import { buildTropicHarbour, HARBOUR_COURT_RADIUS } from '../../src/world/architecture/tropicHarbour'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -20,6 +21,8 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 
 const SEA = 0
+
+beforeAll(initPhysics)
 
 describe('Trade Wind Harbour', () => {
   it.each(HARBOUR_SCALES)('keeps masts out of the lanes and sails above them at scale %s', scale => {
@@ -83,8 +86,36 @@ describe('Trade Wind Harbour', () => {
         : p.kind === 'sail' ? [ground(p.x, p.z)] : [])
     expect(Math.min(...beds)).toBeGreaterThan(SEA - HARBOUR_MAX_DEPTH)
     expect(beds.filter(y => y < SEA).length).toBeGreaterThan(beds.length / 2)
-    expect(lagoonHasShore(ground, SEA, plan.footprintRadius / 2)).toBe(true)
+    // From anywhere under or beside the crescent, between the real columns, back to the court.
+    const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+    try {
+      const local = (x: number, z: number) => ground(x, z) - site!.y
+      attachSpaceBaseCollider(world, buildSpaceBaseGeometry(plan, 1, true, local), { x: 0, y: 0, z: 0 }, 0)
+      world.step()
+      // A Leviathan's half width, at the height it floats or stands.
+      const hull = new RAPIER.Cylinder(0.6, LEVIATHAN_ENVELOPE.width / 2)
+      const blocked = (x: number, z: number) => {
+        // The court is a deck to drive onto; the walk ends there.
+        if (Math.hypot(x, z) < HARBOUR_COURT_RADIUS + 6) return false
+        const y = Math.max(local(x, z), SEA - site!.y - 1) + 1.3
+        return world.intersectionWithShape({ x, y, z }, { x: 0, y: 0, z: 0, w: 1 }, hull) !== null
+      }
+      expect(harbourReachesCourt(plan, ground, SEA, blocked)).toBe(true)
+    } finally {
+      world.free()
+    }
   }, 60_000)
+
+  it('refuses a lagoon with a wall round it, and a sea too deep to leave', () => {
+    const plan = buildTropicHarbour(42)
+    const bowl = (edge: number, bed: number) => (x: number, z: number) => {
+      const d = Math.hypot(x, z)
+      return d < 24 ? 2.5 : Math.max(bed, 2.5 - (d - 24) * edge)
+    }
+    expect(harbourReachesCourt(plan, bowl(0.3, -5), SEA)).toBe(true)
+    expect(harbourReachesCourt(plan, bowl(8, -5), SEA)).toBe(false)
+    expect(harbourReachesCourt(plan, bowl(0.3, -20), SEA)).toBe(false)
+  })
 
   // Report only: HARBOUR_SEEDS=lobby,1,2,3 prints which worlds have a beach, and how large a crescent.
   it.skipIf(!process.env.HARBOUR_SEEDS)('reports how many worlds have a beach that fits', () => {
@@ -95,11 +126,19 @@ describe('Trade Wind Harbour', () => {
       const start = performance.now()
       const data = generateTerrain(seed, { ...settingsForRecipe(recipe), spaceBases: 2 })
       const base = data.spaceBases?.[0]
-      if (base) fits++
+      let wet = 0
+      if (base) {
+        const s = new HeightSampler(data)
+        const c = Math.cos(base.yaw), sn = Math.sin(base.yaw)
+        const raised = base.plan!.primitives.flatMap(p => p.kind === 'ramp' ? p.points.filter(q => q[1] > 7) : [])
+        wet = raised.filter(([x, , z]) =>
+          s.heightAt(base.x + x * c + z * sn, base.z - x * sn + z * c) < SEA).length / raised.length
+      }
+      if (wet > 0.5) fits++
       const seconds = ((performance.now() - start) / 1000).toFixed(1)
-      console.log(`harbour seed ${seed}: ${base ? `fits, footprint ${base.footprintRadius} m` : 'no beach'}, ${seconds} s`)
+      console.log(`harbour seed ${seed}: ${base ? `${wet > 0.5 ? 'lagoon' : 'dry ground'}, ${Math.round(wet * 100)}% over water, footprint ${base.footprintRadius} m` : 'no site'}, ${seconds} s`)
     }
-    console.log(`harbour fits ${fits} of ${seeds.length}`)
+    console.log(`harbour over a lagoon on ${fits} of ${seeds.length}`)
     for (const design of ['tropic-harbour', 'geodesic-overpass'] as const) {
       const base = generateWorldSpaceBase(design, 3, 42)
       const plan = withSpaceBaseDistrict(base, design, () => 0)
