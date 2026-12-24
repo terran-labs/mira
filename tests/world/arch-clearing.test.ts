@@ -20,6 +20,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
+import { outsideArchClearing } from '../../src/world/terrain/TerrainOutcroppings'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
@@ -75,4 +76,23 @@ describe('world arch clearing (#993)', () => {
     expect(withArch.overlaps(farX, farZ, 0.5)).toBe(without.overlaps(farX, farZ, 0.5))
     console.log(`ARCH-CLEAR recipe=${recipe} plantsBefore=${data.trees.length / TREE_STRIDE} plantsRemoved=${data.trees.length / TREE_STRIDE - trees.length / TREE_STRIDE} reservedSamples=${samples} corridorHalfWidth=${ARCH_CORRIDOR_HALF_WIDTH}`)
   }, 60_000)
+})
+
+// Outcroppings place themselves by their own rules, so they are filtered against the same shape.
+it('keeps outcroppings off the plinth and out of the corridor, and leaves the rest alone', () => {
+  const site = { pose: { p: [100, 20, -50], n: [1, 0, 0], up: [0, 1, 0] }, groundY: 14, wet: false } as const
+  const rock = (x: number, z: number, radius = 3, sx = 4, sz = 4) => ({ x, z, radius, sx, sz })
+  const onPlinth = rock(104, -46)
+  const onApproach = rock(100 + ARCH_APPROACH - 5, -50 + ARCH_CORRIDOR_HALF_WIDTH - 2)
+  const onRunout = rock(100 - ARCH_RUNOUT + 5, -50)
+  // A long wall whose centre is outside the corridor but whose length reaches into it.
+  const wallReachingIn = rock(130, -50 + ARCH_CORRIDOR_HALF_WIDTH + 6, 3, 30, 4)
+  const beside = rock(130, -50 + ARCH_CORRIDOR_HALF_WIDTH + 12)
+  const far = rock(-400, 300)
+  // The same place seen across the world's seam is the same place.
+  const acrossSeam = rock(104 + 2048, -46)
+  const kept = outsideArchClearing([onPlinth, onApproach, onRunout, wallReachingIn, beside, far, acrossSeam], site, 2048)
+  expect(kept).toEqual([beside, far])
+  expect(kept[0]).toBe(beside)
+  expect(ARCH_FOOTPRINT_RADIUS).toBeGreaterThan(0)
 })
