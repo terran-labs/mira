@@ -139,6 +139,14 @@ export const GEOMORPH = {
   wallGrade: 1.3,
   headwallShare: 0.35,
   headwallLift: 0.5,
+  /**
+   * The widest an alp may be, in metres (0: no limit, alpShare of the massif alone), and the least
+   * grade (tangent) a headwall stands at (0: headwallShare of the roof alone). Both shares are of
+   * the massif's width, so on a massif 500 m from edge to crest the alp was 250 m of grass and the
+   * headwall a 30 degree bank beyond it: from the valley the rock was 600 m off and under the trees.
+   */
+  alpWide: 0,
+  headwallGrade: 0,
   /** How deep the couloirs between a face's ribs are cut, as a share of the face (0 a plain roof). */
   arete: 0,
   /**
@@ -1408,6 +1416,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         }
         let t3 = T.alpShare * (1 + 0.3 * wide) + T.gapReach * (1 - walled) * (T.trough > 0 ? 1 : 0)
         if (t3 > 0.85) t3 = 0.85
+        if (T.alpWide > 0 && t3 * wHere > T.alpWide) t3 = T.alpWide / wHere
         let alp = T.alpGrade * t3 * wHere
         if (alp > T.alpMax) alp = T.alpMax
         // A ramp reaches the same shelf at its own, gentler grade: further in, through the gap.
@@ -1479,7 +1488,13 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           let peak = (T.summit - (y > alp ? y : alp)) * (0.72 + 0.28 * smoothstep(-0.35, 0.35, tall))
           const most = T.wallGrade * (1 - t3) * wHere
           if (peak > most) peak = most
-          const a = T.headwallShare, b = T.headwallLift
+          let a = T.headwallShare
+          const b = T.headwallLift
+          // The headwall no gentler than headwallGrade: on a wide massif it takes less of the roof.
+          if (T.headwallGrade > 0) {
+            const run = b * peak / (T.headwallGrade * (1 - t3) * wHere)
+            if (run < a) a = run < 0.04 ? 0.04 : run
+          }
           const rise = u < a ? b * u / a : b + (1 - b) * (u - a) / (1 - a)
           y += peak * rise
           q = peak * rise / (T.summit - alp)
