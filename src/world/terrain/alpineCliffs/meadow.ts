@@ -68,10 +68,12 @@ const LEDGE_AT = [0, 0.07, 0.3, 0.4, 0.66, 0.8, 1]
 const LEDGE_DROP = [0.08, 0.36, 0.44, 0.74, 0.82, 1]
 /** Two joints run right through the rock. Each of the three parts between them breaks at its own brink and stands at its own height. */
 const PART_BRINK = [-0.13, 0.08, -0.04]
-const PART_LIFT = [0.56, 0.61, 0.53]
+// With BED_DIP the high end reaches about 0.9 of the rock's height, as the level top did, so the
+// seat's crown still means what it says; the middle stands near 0.78 and the low end near 0.4.
+const PART_LIFT = [0.72, 0.78, 0.68]
 /**
  * How much the bedding rises across the slope, from the middle of the rock to its end, as a share of
- * its height. Every bed, every ledge and the top tilt together: about 15 degrees in the face of a
+ * its height. Every bed, every ledge and the top tilt together: 15 to 20 degrees in the face of a
  * knob 28 m wide, more on a narrower one. The low end's beds run into the turf.
  */
 const BED_DIP = 0.46
