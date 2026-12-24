@@ -171,7 +171,7 @@ run() {
     low node "$HERE/local-rescue.mjs" --quick --counts --out "$DIR/local-rescue.json" >/dev/null || say "the local rescue failed; the page says how old its record is"
   fi
   yield
-  low node "$HERE/lost-work-ledger.mjs" --out "$DIR" --no-walk "$@"; rc=$?
+  low node "$HERE/lost-work-ledger.mjs" --out "$DIR" "$@"; rc=$?
   say "END rc=$rc"
   exit "$rc"
 }

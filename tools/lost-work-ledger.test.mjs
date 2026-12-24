@@ -139,20 +139,20 @@ test('red: work on one disk only, until it is an hour old at most or copied', ()
   for (const push of ['ready', undefined]) assert.doesNotMatch(next({ push, pushCommand: 'node x/tools/local-rescue.mjs --push --only fix/11-thing' }), /--push|git push/)
 })
 
-test('the local rescue file is believed only while it is fresh, and an edit after the copy is not backed up', () => {
+test('the local rescue file counts once it has worked, and an edit after the copy is not backed up', () => {
   const iso = (at) => new Date(at).toISOString()
   const file = (over, row) => ({ version: 1, at: iso(NOW), goodAt: iso(NOW - H / 2), ok: true, rows: [{ path: '/wt/11', branch: null, head: 'c', unpushed: 0, pushedTo: null, files: 2, newestEdit: iso(NOW - 2 * H), copiedTo: 'private', copiedAt: iso(NOW - H), ...row }], ...over })
   assert.match(worktreesFrom(file(), NOW)[0].backedUp, /copied/)
   assert.equal(worktreesFrom(file({}, { newestEdit: iso(NOW) }), NOW)[0].backedUp, null)
   assert.equal(worktreesFrom(file({}, { unpushed: 1 }), NOW)[0].backedUp, null)
-  assert.equal(worktreesFrom(file({ goodAt: iso(NOW - 3 * H) }), NOW), null)
+  assert.equal(worktreesFrom(file({ goodAt: null }), NOW), null)
   // A copy leaves some files out, by name. Those exist nowhere else, so the row is not finished.
   const partly = only({ worktrees: worktreesFrom(file({}, { skipped: { secretLike: ['notes.key'], buildOutput: 3 } }), NOW).map((w) => ({ ...w, issue: 11 })) })
   assert.deepEqual([partly.level, partly.notes[0]], ['watch', 'Never copied, and nothing else will save them: notes.key.'])
   // Bug: files in a place the rescue never opens were on no page, and a row whose other files are copied said it was done.
   const shut = (row) => worktreesFrom(file({}, { skipped: { places: { '/wt/11/.runtime': { files: 4, bytes: 9, newestEdit: iso(NOW) } } }, ...row }), NOW).map((w) => ({ ...w, issue: 11 }))
   const behind = only({ worktrees: shut() })
-  assert.deepEqual([behind.level, behind.notes, shut()[0].copied === null], ['watch', ['4 files in /wt/11/.runtime, never opened and never copied.'], false])
+  assert.deepEqual([behind.level, behind.notes, shut()[0].copied === null], ['watch', ['4 files in .runtime, never opened and never copied.'], false])
   // Their date counts only where nothing else dates the row: notes written all day must not keep a lost commit looking new.
   assert.deepEqual([shut({ files: 0, untracked: 4, newestEdit: null, copiedAt: null })[0].newestEdit, shut({ unpushed: 1, lastCommitAt: iso(NOW - 9 * H), newestEdit: null })[0].newestEdit], [NOW, null])
   // What git ignores is named, a few and a count, and holds no row open.
@@ -261,7 +261,7 @@ test('a fair start: no clock runs before it, and what was on one disk only by th
   // The first line says what it leaves out, and the page says it before any row.
   const v = judge(record({ worktrees: [commits], start: start(47), treesAt: NOW }))
   assert.match(v.headline, /^New work may start, but 1 row from before the start does not count until Dec 24, 11:41/)
-  const html = page({ at: new Date(NOW).toISOString(), seconds: 1, problems: [], actions: [], beta: null, looked: null, accounts: {}, start: NOW - 47 * H, ...v }), said = html.indexOf('Not counted until Dec 24, 11:41')
+  const html = page({ at: new Date(NOW).toISOString(), seconds: 1, problems: [], actions: [], beta: null, accounts: {}, start: NOW - 47 * H, ...v }), said = html.indexOf('Not counted until Dec 24, 11:41')
   assert.ok(said > 0 && said < html.indexOf('<article') && said < html.indexOf('<h2'), html)
   assert.match(html, /commits that wait for a push, or a decision to drop them <span class="n">1</)
 })
@@ -272,8 +272,11 @@ test('work older than a week when the page began is listed and counted, and coun
   assert.deepEqual([stopped, older, counts.older, counts.red], [false, { all: 3, safe: 1, scraps: null }, 3, 0])
   // A file the copy left out is on this disk only.
   assert.equal(judge(record({ worktrees: [tree({ unpushed: 0, files: 1, copied: 'copied', backedUp: 'copied', skipped: ['notes.key'] })] })).older.safe, 0)
-  assert.deepEqual(rows.map((r) => r.reasons[0].text), ['On this disk only: 2 commits on no remote branch.', 'Backed up, undecided: 2 commits on no remote branch, commits bundled Dec 24, 3:00 PM.', 'On this disk only: 2 commits on no remote branch and 1 changed file not committed.'])
-  const html = page({ at: new Date(NOW).toISOString(), seconds: 1, problems: [], actions: [], beta: null, looked: null, accounts: {}, stoppers: [], headline: '', rows, older })
+  assert.deepEqual(rows.map((r) => r.reasons[0].text), ['On this disk only: 2 commits on no remote branch.', 'Backed up, undecided: 2 commits on no remote branch, commits bundled Dec 24, 3:00 PM.', 'Backed up: 2 commits on no remote branch, commits bundled Dec 24, 3:00 PM. On this disk only: 1 changed file not committed.'])
+  // Notes in a place the rescue never opens do not undo the backup of the rest, and the row still says that they are not in it.
+  const noted = judge(record({ worktrees: [tree({ bundled: 'commits bundled Dec 24, 3:00 PM', untracked: 4, places: [{ place: '/wt/12/.runtime', files: 4 }] })] }))
+  assert.deepEqual([noted.older.safe, noted.rows[0].reasons[0].text, noted.rows[0].notes], [1, 'Backed up, undecided: 2 commits on no remote branch, commits bundled Dec 24, 3:00 PM.', ['4 files in .runtime, never opened and never copied.']])
+  const html = page({ at: new Date(NOW).toISOString(), seconds: 1, problems: [], actions: [], beta: null, accounts: {}, stoppers: [], headline: '', rows, older })
   assert.ok(html.indexOf('3 worktrees and branches nobody has touched for over a week') < html.indexOf('<article')); assert.match(html, /1 are backed up. 2 are on this Mac only/)
   // Newer work is as red with a bundle as without one: somebody still has to push it or drop it.
   const newer = only({ worktrees: [tree({ old: false, newestCommit: NOW - 30 * H, bundled: 'commits bundled Dec 24, 3:00 PM' })] })
@@ -312,12 +315,12 @@ test('the morning that started this: #1008 and #1030 are red', () => {
 
 test('the page asks the network for nothing, escapes what it quotes, and opens with the answer', () => {
   const verdict = judge(record({ branches: [branch({ title: '<script>alert(1)</script>' })], threads: [thread()] }))
-  const html = page({ at: new Date(NOW).toISOString(), seconds: 1, problems: [], actions: [], beta: null, looked: null, accounts: {}, ...verdict })
+  const html = page({ at: new Date(NOW).toISOString(), seconds: 1, problems: [], actions: [], beta: null, accounts: {}, ...verdict })
   assert.ok(!html.includes('<script>alert'))
   assert.doesNotMatch(html, /\b(?:src|href)=|url\(|@import|fetch\(/)
   assert.ok(html.indexOf('New work is stopped: 1 red row') < html.indexOf('<article'))
   // The worktree check waits for a quiet Mac, so its age is always shown, in red past six hours.
-  const trees = (treesAt) => /<p id="trees" class="(\w+)">([^<]+)/.exec(page({ at: new Date(NOW).toISOString(), seconds: 1, problems: [], actions: [], beta: null, looked: null, accounts: {}, treesAt, ...verdict })).slice(1).join(' ')
+  const trees = (treesAt) => /<p id="trees" class="(\w+)">([^<]+)/.exec(page({ at: new Date(NOW).toISOString(), seconds: 1, problems: [], actions: [], beta: null, accounts: {}, treesAt, ...verdict })).slice(1).join(' ')
   assert.match(trees(NOW - 5 * H), /^dim Worktrees last checked .* 5 h before/)
   assert.match(trees(NOW - 7 * H), /^problem Worktrees last checked .* 7 h before/)
   assert.match(trees(null), /^problem Worktrees have never been checked/)
@@ -356,8 +359,11 @@ function fakeRecord(dir) {
   fake('paseo', `case "$1" in ls) echo '${JSON.stringify(agents.map((a) => ({ id: a.id, status: 'closed' })))}' ;; inspect) echo '{"Status":"closed"}' ;; esac`)
   const ledger = (...flags) => runs(process.execPath, [fileURLToPath(new URL('./lost-work-ledger.mjs', import.meta.url)), '--out', out, '--host-state', host, ...flags], { cwd: repo, env, encoding: 'utf8' })
   const data = () => JSON.parse(readFileSync(join(out, 'ledger.json'), 'utf8'))
+  /** What the local rescue leaves beside the page, here with nothing closed. */
+  const rescued = (rows, over) => writeFileSync(join(out, 'local-rescue.json'), JSON.stringify({ version: 1, ok: true, at: new Date().toISOString(), goodAt: new Date().toISOString(), closed: { places: 0, commits: 0, files: 0 }, rows, ...over }))
+  rescued([{ path: repo, branch: 'fix/14-this-disk', head: git('rev-parse', 'HEAD'), unpushed: 1, lastCommitAt: old, files: 1, untracked: 0, newestEdit: old }])
   const refs = () => execFileSync('git', ['for-each-ref'], { cwd: origin, encoding: 'utf8' })
-  return { git, ledger, data, refs, log, out, old, bin, repo, dir }
+  return { git, ledger, data, rescued, refs, log, out, old, bin, repo, dir }
 }
 const inFolder = (work) => async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'mira-ledger-')))
@@ -402,14 +408,15 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
   }))
 
   // Bugs these guard: a second install that gives everything another 48 hours, and a row that leaves the page by growing old.
-  test('the start is written once, from a page that has read the worktrees, and no row leaves by growing old', inFolder(async ({ git, ledger, data, out, dir, repo }) => {
-    const file = join(out, 'start.json'), ago = (hours) => new Date(Date.now() - hours * H).toISOString(), read = () => JSON.parse(readFileSync(file, 'utf8'))
+  test('the start is written once, from a page that has read the worktrees, and no row leaves by growing old', inFolder(async ({ git, ledger, data, out, dir, repo, rescued: leave }) => {
+    const file = join(out, 'start.json'), record = join(out, 'local-rescue.json'), ago = (hours) => new Date(Date.now() - hours * H).toISOString(), read = () => JSON.parse(readFileSync(file, 'utf8'))
     const row = (path, hours, over) => ({ path, branch: null, head: String(path).padEnd(40, 'c'), unpushed: 0, files: 1, untracked: 0, newestEdit: ago(hours), ...over })
-    const rescued = (...rows) => writeFileSync(join(out, 'local-rescue.json'), JSON.stringify({ version: 1, ok: true, at: ago(0), goodAt: ago(0), rows, unreadable: [{ path: '/wt/shut', why: 'index file corrupt' }] }))
-    assert.equal((await ledger('--start')).status, 1); await ledger('--no-walk')
+    const rescued = (...rows) => leave(rows, { unreadable: [{ path: '/wt/shut', why: 'index file corrupt' }] })
+    rmSync(record)
+    assert.equal((await ledger('--start')).status, 1); await ledger()
     assert.equal((await ledger('--start')).status, 1); assert.equal(existsSync(file), false)
     // Bug: a rescue that had only ever failed here was taken for one that had just found nothing, and the start for good excused nothing.
-    writeFileSync(join(out, 'local-rescue.json'), JSON.stringify({ version: 1, ok: false, at: ago(0), goodAt: null, rows: [], problem: 'it broke' })); await ledger('--no-walk')
+    leave([], { ok: false, goodAt: null, problem: 'it broke' }); await ledger()
     assert.match(readFileSync(join(out, 'ledger.html'), 'utf8'), /Worktrees have never been checked[\s\S]*The local rescue has never worked here: it broke/)
     assert.equal((await ledger('--start')).status, 1); assert.equal(existsSync(file), false)
     // A worktree with no branch checked out has the issue of the local branch that holds its commit.
@@ -422,7 +429,7 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     git('push', '-q', 'origin', `${sides[0]}:refs/heads/fix/17-mine`, `${sides[1]}:refs/heads/fix/17-theirs`)
     const kept = (branch, head) => ({ ...copy, branch, head })
     const rows = [copy, kept('keep/17-resolved', merged('both')), kept('keep/17-clean', merged('mine')), row('/wt/scraps', 200, { files: 0, untracked: 4 }), { ...copy, path: '/wt/copy', lastCommitAt: ago(200), untracked: 3, newestEdit: ago(200) }, row('/wt/a', 160), row('/wt/old', 200), row('/wt/copied', 30, { copiedAt: ago(1) }), row('/wt/b', 30, { head: 'b'.repeat(40) }), { ...row(null, 30, { head: 'b'.repeat(40) }), branch: 'keep/14-kept' }]
-    rescued(...rows); await ledger('--no-walk')
+    rescued(...rows); await ledger()
     const disk = () => data().rows.filter((r) => r.key.startsWith('disk:') && r.level === 'red').map((r) => `${r.path} ${r.issue} ${r.backlog}`).sort()
     assert.deepEqual([disk(), data().older], [['(no worktree) keep/17-resolved 17 null', '/wt/a null null', '/wt/b 14 null'], { all: 1, safe: 0, scraps: { trees: 2, files: 7 } }]) // the new files beside commits that turn out to be copies, too
     assert.match(data().problems.map((p) => p.text).join(), /could not be read, so work in them is not on this page: \/wt\/shut \(index file corrupt\)/)
@@ -430,74 +437,76 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     const first = read(); assert.deepEqual(Object.keys(first.rows).sort(), ['disk:(no worktree) keep/17-resolved', 'disk:/wt/a', 'disk:/wt/b'])
     assert.equal(Date.parse(first.until) - Date.parse(first.at), 48 * H)
     assert.equal((await ledger('--start')).status, 0); assert.deepEqual(read(), first)
-    const run = await ledger('--no-walk', '--gate')
+    const run = await ledger('--gate')
     assert.equal(run.status, 0, run.stdout); assert.match(run.stdout, /^New work may start, but .*3 rows from before the start do not count until .*\nNot counted until /)
     // Two days on, the oldest is past a week. It is still there, and now it counts.
-    writeFileSync(file, JSON.stringify({ ...first, at: ago(49), until: ago(1), page: ago(49) })); rescued(row('/wt/a', 209), row('/wt/old', 249), ...rows.slice(7)); await ledger('--no-walk')
+    writeFileSync(file, JSON.stringify({ ...first, at: ago(49), until: ago(1), page: ago(49) })); rescued(row('/wt/a', 209), row('/wt/old', 249), ...rows.slice(7)); await ledger()
     assert.deepEqual([disk(), data().older, data().stoppers.filter((k) => k.startsWith('disk:')).length], [['/wt/a null null', '/wt/b 14 null'], { all: 1, safe: 0, scraps: null }, 2])
     // Bug: a branch deleted on GitHub was still remembered here, and the commits only it had looked pushed.
-    execFileSync('git', ['update-ref', '-d', 'refs/heads/fix/12-nobody'], { cwd: join(dir, 'origin.git') }); await ledger('--no-walk')
+    execFileSync('git', ['update-ref', '-d', 'refs/heads/fix/12-nobody'], { cwd: join(dir, 'origin.git') }); await ledger()
     assert.match(data().problems.map((p) => p.text).join(), /1 branches are gone from GitHub and still count here. Run git fetch origin --prune/)
-    // A page from a run that walked the worktrees itself does not know every branch, so no start is taken from it.
-    rmSync(file); rmSync(join(out, 'local-rescue.json')); await ledger(); assert.equal((await ledger('--start')).status, 1); assert.equal(existsSync(file), false)
+    // The record is gone, and a page without it is no ground for a start.
+    rmSync(file); rmSync(record); await ledger(); assert.equal((await ledger('--start')).status, 1); assert.equal(existsSync(file), false)
   }))
 
   // The coordinator's rule of 24 December: nobody opens these, not even to compare. The page counts them and names nothing.
-  test('work in a closed place is counted, never opened, never red and never named', inFolder(async ({ git, ledger, data, out, dir, repo }) => {
-    const ago = (hours) => new Date(Date.now() - hours * H).toISOString(), list = join(out, 'local-rescue-skip.txt'), record = join(out, 'local-rescue.json')
-    const places = ['today', 'older'].map((name) => { mkdirSync(join(dir, `secret-${name}`)); return join(dir, `secret-${name}`) })
+  test('work in a closed place is counted, never opened, never red and never named', inFolder(async ({ git, ledger, data, rescued, out, dir, repo }) => {
+    const ago = (hours) => new Date(Date.now() - hours * H).toISOString(), list = join(out, 'local-rescue-skip.txt')
+    const [plain, ...places] = ['plain', 'secret-today', 'secret-older'].map((name) => { mkdirSync(join(dir, name)); return join(dir, name) })
     writeFileSync(list, `# held\n${places.join('\n')}\n`)
     // Its file is not in this repository. A git that opened the commit, or compared another with it, would fail, and nothing would be compared.
     const tree = execFileSync('git', ['mktree', '--missing'], { cwd: repo, input: `100644 blob ${'e'.repeat(40)}\tsecret-file\n`, encoding: 'utf8' }).trim()
     const made = (from, parent, subject) => git('commit-tree', from, '-p', parent, '-m', subject)
     const held = made(tree, 'main', 'secret-subject'), above = ['one', 'two'].map((n) => made('main^{tree}', held, `secret-${n}`)), copy = made('origin/fix/11-no-label^{tree}', 'main', 'the same change')
     const row = (path, branch, head, hours, over) => ({ path, branch, head, unpushed: 1, files: 1, untracked: 0, newestEdit: ago(hours), lastCommitAt: ago(hours), ...over })
-    const rows = [row(places[0], 'secret-a', held, 5), row(places[1], 'secret-b', held, 200), row(null, 'secret-c', above[0], 30, { files: 0, unpushed: 2 }), row('/wt/secret-on', 'secret-d', above[1], 30, { unpushed: 2 }), row('/wt/open', null, 'c'.repeat(40), 30, { unpushed: 0, skipped: { ignored: [places[1], 'cache'] } }), row(null, 'keep/16-copy', copy, 30, { files: 0 })]
-    writeFileSync(record, JSON.stringify({ version: 1, ok: true, at: ago(0), goodAt: ago(0), rows, unreadable: [{ path: places[0], why: 'secret-why' }], problem: '1 worktrees could not be read, the first: secret-why' }).replace('"ok":true', '"ok":false'))
+    const closed = (...args) => ({ ...row(...args), closed: true })
+    const rows = [closed(places[0], null, held, 5), closed(places[1], null, held, 200), closed(null, 'secret-c', above[0], 30, { files: 0, unpushed: 2 }), closed('/wt/secret-on', 'secret-d', above[1], 30, { unpushed: 2 }), row(plain, null, 'c'.repeat(40), 30, { unpushed: 0, skipped: { ignored: [places[1], 'cache'] } }), row(null, 'keep/16-copy', copy, 30, { files: 0 })]
+    rescued(rows, { ok: false, closed: { places: 2, commits: 3, files: 3, copies: 1 }, unreadable: [{ path: places[0], why: 'secret-why' }], problem: '1 worktrees could not be read, the first: secret-why' })
     const html = () => readFileSync(join(out, 'ledger.html'), 'utf8'), disk = () => data().rows.filter((r) => r.key.startsWith('disk:')), line = () => /id="shut">([^<]*)/.exec(html())[1]
-    await ledger('--no-walk')
-    // One place from today, one older than a week, and a branch and a worktree that stand on their commits, by the ledger's own look: no row here has the mark.
+    await ledger()
+    // One place from today, one older than a week, and a branch and a worktree that stand on their commits.
     assert.deepEqual(disk().map((r) => `${r.level} ${r.closed ?? 'open'}`).sort(), ['red open', 'watch true', 'watch true', 'watch true', 'watch true'])
-    assert.deepEqual(data().stoppers.filter((k) => k.startsWith('disk:')), ['disk:/wt/open'])
+    assert.deepEqual(data().stoppers.filter((k) => k.startsWith('disk:')), [`disk:${plain}`])
     assert.deepEqual(disk().find((r) => !r.closed).notes, ['Ignored by git, so not copied: cache, 1 more.'])
     assert.match(html(), /The local rescue last worked .* so it is only in the record/)
-    assert.equal(line(), 'Held on purpose, only counted, and no part of the rule: 2 closed places with 3 commits and 3 files that GitHub does not have.')
+    assert.equal(line(), 'Held on purpose, only counted, and no part of the rule: 2 closed places with 3 commits and 3 files that GitHub does not have, and 1 copy of such commits elsewhere on this Mac.')
     assert.doesNotMatch(html(), /secret-/)
     assert.equal((await ledger('--start')).status, 0)
-    assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(out, 'start.json'), 'utf8')).rows), ['disk:/wt/open'])
-    // A run that reads the worktrees itself keeps to the same list, and without the list it reads none.
-    rmSync(record); rmSync(places[0], { recursive: true }); git('worktree', 'add', '-q', '--no-checkout', '--detach', places[0], held); await ledger()
-    assert.deepEqual([data().looked.from, line()], ['walk', 'Held on purpose, only counted, and no part of the rule: 2 closed places with 1 commit and 0 files that GitHub does not have.'])
-    assert.doesNotMatch(html(), /secret-/)
-    rmSync(list); await ledger()
-    assert.equal(data().looked.from, 'memory'); assert.match(data().problems.map((p) => p.text).join(), /No commit on this disk was compared with GitHub: local-rescue-skip\.txt/)
-    // A place that is gone from the disk is a typing error until somebody says otherwise, and the page does not say which.
-    writeFileSync(list, join(dir, 'secret-gone')); await ledger(); assert.match(html(), /names a place that is not there/); assert.doesNotMatch(html(), /secret-/)
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(out, 'start.json'), 'utf8')).rows), [`disk:${plain}`])
+    // One more place, which the record's marks know nothing about. Until the rescue has read again nothing is opened, so the copy counts as lost.
+    writeFileSync(list, [...places, plain].join('\n')); await ledger()
+    assert.deepEqual(disk().filter((r) => r.level === 'red').map((r) => r.path), ['(no worktree) keep/16-copy'])
+    assert.match(line(), /3 closed places\. What is in them has not been counted/); assert.match(html(), /have not been read since the list of closed places was made or changed/)
+    // Without the list, or with a place that is gone from the disk, the same. The page does not say which.
+    for (const text of [null, join(dir, 'secret-gone')]) {
+      text ? writeFileSync(list, text) : rmSync(list); await ledger()
+      assert.match(html(), /No commit on this disk was compared with GitHub: local-rescue-skip\.txt/); assert.match(html(), /not on this page: 1, not named here/); assert.doesNotMatch(html(), /secret-/)
+    }
   }))
 
-  test('a run that does not read the worktrees remembers them, and a hidden failure is remembered until somebody answers it', inFolder(async ({ git, ledger, data, out, old, bin, repo }) => {
-    // The first page on a new disk, without a look at the worktrees: the day it has for one counts from here.
-    await ledger('--no-walk'); const { firstAt } = data().memory
+  test('the worktrees are shown as they were last read, and a hidden failure is remembered until somebody answers it', inFolder(async ({ git, ledger, data, out, old, bin, repo }) => {
+    // The first page on a new disk, before anything has read the worktrees: the day it has for that counts from here.
+    const record = join(out, 'local-rescue.json'), found = readFileSync(record); rmSync(record)
+    await ledger(); const { firstAt } = data().memory
     assert.deepEqual([data().treesAt, firstAt], [null, Date.parse(data().at)])
-    assert.equal((await ledger()).status, 0)
+    writeFileSync(record, found); assert.equal((await ledger()).status, 0)
     assert.equal(data().memory.firstAt, firstAt)
-    // A run that does not read the worktrees keeps what the last one found, until it has been pushed.
+    // The page shows what the last reading found, until it has been pushed.
     const disk = () => data().rows.filter((r) => r.key.startsWith('disk:')).map((r) => r.reasons[0].text), checked = data().treesAt
-    assert.equal((await ledger('--no-walk')).status, 0)
+    assert.equal((await ledger()).status, 0)
     assert.deepEqual([disk(), data().treesAt], [['On this disk only: 1 commit on no remote branch and 1 changed file not committed.'], checked])
     // Bug: a git log cut off in the middle was taken for a short one, and the commits after the cut held "no work".
     const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
     writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in log*--format=commit*) exit 143 ;; esac\nexec ${real} "$@"\n`, { mode: 0o755 })
     await ledger(); rmSync(join(bin, 'git'))
-    assert.match(data().problems.map((p) => p.text).join(), /git log did not finish/)
     assert.deepEqual([disk(), data().treesAt], [['On this disk only: 1 commit on no remote branch and 1 changed file not committed.'], checked])
-    git('push', '-q', 'origin', 'HEAD:refs/heads/fix/12-nobody', '--force'); await ledger('--no-walk')
+    git('push', '-q', 'origin', 'HEAD:refs/heads/fix/12-nobody', '--force'); await ledger()
     assert.deepEqual(disk(), ['On this disk only: 1 changed file not committed.'])
 
     // A hidden failure outlives the two days the queue's record goes back, and goes when somebody says what it was.
     const job = { job: '1224-093409-run-3c2d797ad', issue: 12, branch: null, tip: git('rev-parse', 'origin/fix/12-nobody'), state: 'failed', rc: 0, endedAt: old, text: 'rc=0, but tests failed', tests: ['tests/world'], failedTests: [], passedTests: [], meantToFail: null }
     const collected = (...rows) => writeFileSync(join(out, 'nexus-collector.json'), JSON.stringify({ version: 1, fields: 3, at: new Date().toISOString(), goodAt: new Date().toISOString(), ok: true, problem: null, rows }))
-    const hidden = async () => { await ledger('--no-walk'); return data().rows.filter((r) => r.key.startsWith('hidden:')).length }
+    const hidden = async () => { await ledger(); return data().rows.filter((r) => r.key.startsWith('hidden:')).length }
     collected(job); assert.equal(await hidden(), 1)
     // The queue did not say which branch: the tip does. When the fix has been folded in and the branch has moved, the page still knows.
     const named = () => data().rows.find((r) => r.key.startsWith('hidden:')).branch, amended = git('commit-tree', `${job.tip}^{tree}`, '-p', git('rev-parse', `${job.tip}^`), '-m', 'the fix, folded in')

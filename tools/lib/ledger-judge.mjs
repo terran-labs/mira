@@ -51,7 +51,7 @@ export const backlogText = (b) => `Not counted until ${when(b.until)}: ${rowsOf(
 export const olderText = (o) => `${o.all} worktrees and branches nobody has touched for over a week hold commits or changed files that are not on GitHub, and nobody has decided about them. ${o.safe ? `${o.safe} are backed up. ${o.all - o.safe}` : 'All'} are on this Mac only.${o.scraps ? ` Another ${o.scraps.trees} hold only new files nobody added to git, ${o.scraps.files} in all.` : ''} They count toward nothing and stop nothing.`
 
 /** Places somebody closed on purpose (the coordinator, 24 December 2026): how much is there, and never what. */
-export const shutText = (s) => `Held on purpose, only counted, and no part of the rule: ${s.places} closed place${s.places === 1 ? '' : 's'} with ${s.commits} commit${s.commits === 1 ? '' : 's'} and ${s.files} file${s.files === 1 ? '' : 's'} that GitHub does not have.`
+export const shutText = (s) => `Held on purpose, only counted, and no part of the rule: ${s.places} closed place${s.places === 1 ? '' : 's'}${s.commits === undefined ? '. What is in them has not been counted since the list of them changed.' : ` with ${s.commits} commit${s.commits === 1 ? '' : 's'} and ${s.files} file${s.files === 1 ? '' : 's'} that GitHub does not have${s.copies ? `, and ${s.copies} ${s.copies === 1 ? 'copy' : 'copies'} of such commits elsewhere on this Mac` : ''}.`}`
 
 /** The allowance a thread has used up, or null. Readings that are missing or old answer null. */
 export function spentScope(thread, accounts, now, options = DEFAULTS) {
@@ -241,19 +241,23 @@ export function judge(record, overrides = {}) {
   for (const w of record.worktrees ?? []) {
     if (!w.unpushed && !w.files && !w.untracked) continue
     const at = Math.max(w.unpushed ? w.newestCommit ?? 0 : 0, w.files || w.untracked ? w.newestEdit ?? 0 : 0) || null
-    const what = [w.unpushed && `${w.unpushed} commit${w.unpushed > 1 ? 's' : ''} on no remote branch`, w.files && `${w.files} changed file${w.files > 1 ? 's' : ''} not committed`, w.untracked && `${w.untracked} new file${w.untracked > 1 ? 's' : ''} nobody added`].filter(Boolean).join(' and ')
+    const commits = w.unpushed ? `${w.unpushed} commit${w.unpushed > 1 ? 's' : ''} on no remote branch` : null
+    const files = [w.files && `${w.files} changed file${w.files > 1 ? 's' : ''} not committed`, w.untracked && `${w.untracked} new file${w.untracked > 1 ? 's' : ''} nobody added`].filter(Boolean).join(' and ')
+    const what = [commits, files].filter(Boolean).join(' and ')
+    // Files in a place the rescue never opens are never copied, and a note of the row says so. `rest` are the others.
+    const shut = (w.places ?? []).reduce((n, c) => n + c.files, 0), rest = (w.files ?? 0) + (w.untracked ?? 0) - shut
     // New files alone are as often scratch as work, so they are shown and do not go red by themselves.
     // Copied to Nexus is not decided: a bundle of commits, or old work that was only copied, stays on the list.
-    // A place the rescue never opens (its own rule, or the private list) is not copied either.
-    const missed = Boolean(w.skipped?.length || w.places?.length)
-    const safe = !missed && (w.backedUp || (w.bundled && (w.copied || !(w.files || w.untracked))))
+    const missed = Boolean(w.skipped?.length || shut), bundled = commits && w.bundled // commits that reached GitHub since need no bundle
+    const safe = !w.skipped?.length && (w.backedUp || (bundled && (w.copied || rest <= 0)))
+    const saved = shut ? [commits, rest > 0 && `${rest} file${rest > 1 ? 's' : ''}`].filter(Boolean).join(' and ') : what
     const level = w.closed ? 'watch' : w.old ? 'older' : w.backedUp ? (missed ? 'watch' : 'done') : (at && now - at < options.freshMs) || !(w.unpushed || w.files) ? 'watch' : 'red'
     add({ key: diskKey(w), closed: w.closed || undefined, backlog: level === 'red' ? before(diskKey(w), w, at) : null, issue: w.issue, title: w.title ?? '', branch: w.branch, tip: w.head?.slice(0, 9) ?? null, at, path: w.path, who: known ? ownersOf({ issue: w.issue, path: w.path }, threads, options).map(describe) : [], level, since: at,
       notes: [w.bundleHeld && `Its commits are in no bundle, so they are on this disk only until somebody looks: ${w.bundleHeld}.`, w.skipped?.length && `Never copied, and nothing else will save them: ${w.skipped.slice(0, 12).join(', ')}${w.skipped.length > 12 ? ` and ${w.skipped.length - 12} more` : ''}.`,
         ...(w.places ?? []).map((c) => `${c.files} file${c.files > 1 ? 's' : ''} in ${c.place.endsWith('/.runtime') ? '.runtime' : 'a closed place'}, never opened and never copied.`),
         // Git was told these are not work, so they hold no row open. They are named, because nobody else will.
         w.ignored?.all > 0 && `Ignored by git, so not copied: ${[...w.ignored.some, w.ignored.all > w.ignored.some.length && `${w.ignored.all - w.ignored.some.length} more`].filter(Boolean).join(', ')}.`].filter(Boolean),
-      reasons: [{ kind: 'one-disk', text: safe && (w.old || w.unpushed) ? `Backed up, undecided: ${what}, ${[w.bundled, w.copied].filter(Boolean).join(', ') || w.backedUp}.` : w.backedUp ? `${what}, copied: ${w.backedUp}.` : `On this disk only: ${what}.` }], safe: Boolean(safe),
+      reasons: [{ kind: 'one-disk', text: safe && (w.old || w.unpushed) ? `Backed up, undecided: ${saved}, ${[bundled, w.copied].filter(Boolean).join(', ') || w.backedUp}.` : w.backedUp ? `${what}, copied: ${w.backedUp}.` : `${bundled ? `Backed up: ${commits}, ${bundled}. ` : ''}On this disk only: ${bundled ? files : what}.` }], safe: Boolean(safe),
       // A push is only ever the rescue's own, of a commit it has looked through: this repository is public. The
       // command is not shown, because nobody runs it before the coordinator says so (24 December 2026).
       next: w.closed ? 'Nothing: it is held on purpose.' : w.unpushed && w.push === 'ready' ? 'The local rescue has looked through it and can push it, when the coordinator says so.' : w.unpushed && w.push === 'held' ? `Not to be pushed as it is: ${w.heldBecause}.`

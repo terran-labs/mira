@@ -23,7 +23,7 @@ test('a turn reads the worktrees only on a quiet Mac, waits an hour after any at
     for (const f of files) copyFileSync(join(HERE, '..', f), join(repo, f))
     const fake = (name, body) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
     fake('sysctl', 'echo "{ $(cat "$FAKE_LOAD_FILE" 2>/dev/null || echo "${FAKE_LOAD:-3.0}") 1.0 1.0 }"')
-    const works = 'case "$*" in *--no-walk*) walk=" --no-walk" ;; *--waiting*) walk=" --waiting" ;; *) walk= ;; esac; echo "node $(basename "$1")$walk $([ "$(ps -o nice= -p $$)" -ge 19 ] && echo low || echo HIGH)" >> "$FAKE_LOG"'
+    const works = 'case "$*" in *--waiting*) how=" --waiting" ;; *) how= ;; esac; echo "node $(basename "$1")$how $([ "$(ps -o nice= -p $$)" -ge 19 ] && echo low || echo HIGH)" >> "$FAKE_LOG"'
     fake('node', works)
     fake('launchctl', 'echo "launchctl $1" >> "$FAKE_LOG"; [ "$1" != print ]')
     const env = { ...process.env, HOME: home, PATH: bin + delimiter + process.env.PATH, FAKE_LOG: log, FAKE_LOAD_FILE: join(dir, 'load'), MIRA_HEAVY_ROOT: dir, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' }
@@ -32,7 +32,7 @@ test('a turn reads the worktrees only on a quiet Mac, waits an hour after any at
     const job = (args, more = {}) => spawnSync('sh', [join(repo, 'tools/ledger-job.sh'), ...args], { cwd: repo, env: { ...env, ...more }, encoding: 'utf8' })
     const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [])
     const old = (...names) => { for (const n of names) utimesSync(join(out, n), Date.now() / 1000 - 3600, Date.now() / 1000 - 3600) }
-    const [collect, rescue, ledger] = ['node nexus-collector.mjs low', 'node local-rescue.mjs low', 'node lost-work-ledger.mjs --no-walk low']
+    const [collect, rescue, ledger] = ['node nexus-collector.mjs low', 'node local-rescue.mjs low', 'node lost-work-ledger.mjs low']
 
     const running = spawn('sh', ['-c', 'sleep 30; : ledger-job.sh'], { stdio: 'ignore' }); children.push(running)
     writeFileSync(join(out, 'job.pid'), `${running.pid}\n`)
