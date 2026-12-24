@@ -8,8 +8,9 @@ import { bakeCloudShape } from '../../src/fx/post/cloudAtlas'
 import { kindTop } from '../../src/fx/post/cloudLook'
 import { BODY_DENSITY, CLOUD_EXTINCTION, DENSITY_FOOT, DENSITY_RISE, cloudBody, cloudBodyDensity, cloudSolidity } from '../../src/fx/post/cloudMedium'
 import { postCloudBillow, postCloudBody, postCloudDepth, postCloudShape, postClouds } from '../../src/fx/post/params'
-import { cloudCarve, cloudShapeStep, sunTaps } from '../../src/fx/post/cloudRelief'
-import { CREASE_CUT, EXTINCTION } from '../../src/fx/post/cloudStrata'
+import { BILLOWS, BODY_LOW, BODY_SPAN, REACH, bakeCloudBillows, billowBlend, plainCloud } from '../../src/fx/post/cloudBillows'
+import { NUMBERS, cloudShapeStep, sunTaps } from '../../src/fx/post/cloudRelief'
+import { EXTINCTION } from '../../src/fx/post/cloudStrata'
 
 describe('cloud relief (#954)', () => {
   it('builds the deck as it was unless a whole shape is asked for, and never in the look that has none', () => {
@@ -74,23 +75,28 @@ describe('cloud relief (#954)', () => {
     }
   })
 
-  it('only ever carves, and leaves nine tenths of the cloud a painted deck draws from the same map', () => {
-    const shape = bakeCloudShape()
-    // At its very top a column always needs 0.85 or more, whatever its cover.
-    for (const needed of [0.4, 0.55, 0.7, 0.85, 0.95]) for (const within of needed < 0.85 ? [0.05, 0.35, 0.7] : [0.05, 0.35, 0.7, 1]) for (const lumps of [0, 1]) {
-      let today = 0, left = 0, least = 0
-      // One voxel in seven: the noise is 64 to a side, so this visits every row.
-      for (let i = 0; i < shape.length; i += 28) {
-        const r = shape[i] / 255, g = shape[i + 1] / 255, b = shape[i + 2] / 255, a = shape[i + 3] / 255
-        const carved = cloudCarve(needed, within, [g, b, a], 1, lumps)
-        least = Math.min(least, carved)
-        // What the march holds against `needed`: the shape, creased by its own cells.
-        const clears = r - (1 - (g * 0.625 + b * 0.25 + a * 0.125)) * CREASE_CUT + CREASE_CUT * 0.5
-        if (clears > needed) today++
-        if (clears > needed + carved) left++
+  it('keeps the weather with billows on: as much cloud, only beside cloud there was', () => {
+    const shape = bakeCloudShape(), plain = plainCloud(shape), n = Math.round(Math.cbrt(plain.length)), wrap = n - 1
+    const near: [number, number, number][] = []
+    for (let c = -REACH; c <= REACH; c++) for (let b = -REACH; b <= REACH; b++) for (let a = -REACH; a <= REACH; a++) if (a * a + b * b + c * c <= REACH * REACH) near.push([a, b, c])
+    for (const step of [2, 3] as const) {
+      const how = BILLOWS[step], bytes = bakeCloudBillows(shape, how), at = (i: number, c: number) => bytes[i * 4 + c] / 255 * BODY_SPAN + BODY_LOW
+      for (const need of [0.4, 0.55, 0.7, 0.85, 0.95]) {
+        let was = 0, whole = 0, half = 0, astray = 0
+        for (let i = 0; i < plain.length; i++) {
+          if (plain[i] > need) was++
+          if (billowBlend(NUMBERS, at(i, 0), at(i, 1), at(i, 2), 0.5, 0.5, how.back) > need) half++
+          if (at(i, 2) <= need) continue
+          whole++
+          // Half a byte's width is given, for what the texture rounds.
+          const bar = need - BODY_SPAN / 255, x = i % n, y = Math.floor(i / n) % n, z = Math.floor(i / n / n)
+          if (plain[i] <= bar && !near.some(([a, b, c]) => plain[((z + c & wrap) * n + (y + b & wrap)) * n + (x + a & wrap)] > bar)) astray++
+        }
+        const name = `shape ${step}, needing ${need}`
+        expect(astray, name).toBe(0)
+        // Whole or half faded with distance, within the 5 percent billows may change a weather cell's cover by.
+        for (const now of [whole, half]) expect(Math.abs(now / was - 1), name).toBeLessThanOrEqual(0.05)
       }
-      expect(least).toBe(0)
-      expect(left / today, `needed ${needed}, height ${within}, lumps ${lumps}`).toBeGreaterThanOrEqual(0.9)
     }
   })
 

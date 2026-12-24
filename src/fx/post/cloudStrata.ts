@@ -54,19 +54,20 @@ import {
 import {
   postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudUpsample,
   postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
-  postCloudBillowDomes, postCloudBillowLumps, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge,
+  postCloudBillowDomes, postCloudBillowLumps, postCloudBillowOutline, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge,
 } from './params'
 import {
-  BASE_DARK, BLEED_LESS, CELL_FADE, CELL_MIDDLE, FILL_LESS, FOLD_FLAT, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
-  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, NEAR_LEAST, NEAR_MOST, NEAR_TAP, OVER_LESS, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SOLID_FROM, SOLID_TO, STEP_FADE, SUN_TAPS,
-  type Arithmetic, carve, cloudShapeStep, solidShare,
+  BASE_DARK, BLEED_LESS, CELL_FADE, CREASE_CUT, CREASE_FADE, CREASE_FROM, CREASE_TO, FILL_LESS, FOLD_FLAT, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
+  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, NEAR_LEAST, NEAR_MOST, NEAR_TAP, OUTLINE_STEPS, OVER_LESS, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SOLID_FROM, SOLID_TO, STEP_FADE, SUN_TAPS,
+  type Arithmetic, cloudShapeStep, solidShare,
 } from './cloudRelief'
+import { BILLOWS, BODY_LOW, BODY_SPAN, billowBlend, cloudBillows } from './cloudBillows'
 import { DENSITY_FOOT, DENSITY_RISE, cloudBodyDensity } from './cloudMedium'
 
 type N = any
 
 /** cloudRelief.ts formulas over shader nodes. */
-const NODES: Arithmetic<N> = { of: v => float(v), add: (a, b) => a.add(b), sub: (a, b) => a.sub(b), mul: (a, b) => a.mul(b), max: (a, b) => max(a, b) }
+const NODES: Arithmetic<N> = { of: v => float(v), add: (a, b) => a.add(b), sub: (a, b) => a.sub(b), mul: (a, b) => a.mul(b) }
 
 /** A thin layer's sheet is gone within this many metres of the lens and whole beyond the fade past it. */
 export const HIGH_LAYER_NEAR = 18, HIGH_LAYER_FADE = 75
@@ -116,8 +117,9 @@ const DETAIL_TILES = 4
 export const ANVIL_COVER = 0.3
 /** How far a thick body's base falls into shade: light scattered many times thins on its way down. */
 export const BASE_SHADE = 0.65
-/** How far the cell noise cuts creases into the shape, and what the kind's profile takes off toward its top. */
-export const CREASE_CUT = 0.6, PROFILE_CUT = 0.45
+export { CREASE_CUT }
+/** What the kind's profile takes off a cloud toward its top. */
+export const PROFILE_CUT = 0.45
 /** Light a base takes from the sunlit cloud above it, as a share of the sun; and its ground bounce. */
 export const BASE_BLEED = 0.03, GROUND_BOUNCE = 0.09
 /**
@@ -411,7 +413,9 @@ export function cloudVolumeStrata(
   // post.cloudShape (#954, cloudRelief.ts). These are choices of what to build, never terms at zero: with
   // `relief` false every line below makes the shader the deck had before.
   const shapeStep = cloudShapeStep(options.shape ?? 0, options.look ?? 1)
-  const relief = shapeStep >= 1, domed = shapeStep >= 2, lumpy = shapeStep >= 3
+  const relief = shapeStep >= 1, billowy = shapeStep === 2 || shapeStep === 3 ? shapeStep : null
+  /** Whether the eye's outline takes the billows, or only the light does (OUTLINE_STEPS). */
+  const outlined = billowy !== null && marchSteps >= OUTLINE_STEPS
   const live = (read: () => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate(read)
 
   // Everything a frame's light and layout need, worked out once a render and read by the
@@ -789,16 +793,19 @@ export function cloudVolumeStrata(
   /** 0 over a deck too thin to have a body, whatever the setting: mist keeps the light it had. */
   const selfShadow: N = relief ? frameNumber(f => Math.max(0, Math.min(1, postCloudSelfShadow.value)) * solidShare(f.deckDensity)) : null
   /** The same: a thin cloud is rim all through and would glow whole. */
-  const silverEdge: N = domed ? frameNumber(f => Math.max(0, Math.min(1, postCloudSilverEdge.value)) * solidShare(f.deckDensity)) : null
+  const silverEdge: N = billowy ? frameNumber(f => Math.max(0, Math.min(1, postCloudSilverEdge.value)) * solidShare(f.deckDensity)) : null
   /** Density of the body on the way to the sun, and on the way to the eye. */
   const sunDensity: N = relief ? frameNumber(f => f.sunDensity) : deckDensity
-  const billowDomes: N = domed ? tuned(() => postCloudBillowDomes.value) : null, billowLumps: N = lumpy ? tuned(() => postCloudBillowLumps.value) : null
+  /** How much of the heads and of the lumps there is: in the light, and in the outline. */
+  const billowLight: N = billowy ? vec2(tuned(() => postCloudBillowDomes.value), tuned(() => postCloudBillowLumps.value)) : null
+  const billowOutline: N = outlined ? billowLight.mul(tuned(() => postCloudBillowOutline.value)) : null
   const evShape = evolve.mul(0.004)
   const evDetail = evolve.mul(0.02)
   const OCTAVE_WEIGHTS = vec3(0.625, 0.25, 0.125)
   // Baked on the first look 2 graph, behind the entry cover or the settings veil; never in look 1.
   const atlas = atlasLook ? cloudAtlas() : null
-  const shapeNode: N = atlas ? texture3D(atlas.shape) : null
+  // Shapes with billows read their own volume in its place: the plain cloud, its heads, its lumps and its creases.
+  const shapeNode: N = atlas ? texture3D(billowy ? cloudBillows(billowy) : atlas.shape) : null
   const detailNode: N = atlas ? texture3D(atlas.detail) : null
 
   /**
@@ -850,7 +857,7 @@ export function cloudVolumeStrata(
       // The map is fixed to the ground, centred on the origin as the terrain is.
       const place01 = horizontal.mul(invTileSize).toVar()
       const weather = weatherNode.sample(place01.add(0.5)).level(float(0)).toVar()
-      const sampleAfterColumn = (needed: N, w: N, hb: N, kind: N, sheet: N, tower: N) => {
+      const sampleAfterColumn = (need: N, w: N, hb: N, kind: N, sheet: N, tower: N) => {
         const moved = vec2(0, 0).toVar()
         If(warp.greaterThan(0.0001), () => {
           const turn = place01.yx.mul(Math.PI * 2).add(vec2(1.7, 0.4))
@@ -864,24 +871,27 @@ export function cloudVolumeStrata(
         const upward = float(1).add(breakup.mul(sheet.mul(SHEET_FLATTEN).sub(tower.mul(TOWER_STRETCH))))
         const place = vec3(placeXZ.x, lift.mul(tileScale).mul(upward).add(evShape), placeXZ.y).toVar()
         const shape = shapeNode.sample(place).level(float(0)).toVar()
-        let need: N = needed
-        // The cells, each size flattened to its middle as a pixel or a step outgrows it: for the eye and the sun taps alike.
-        const keep: N = lumpy || fold ? vec3(1).sub(clamp(cellBlur.mul(vec3(...CELL_FADE)), 0, 1)).toVar() : null
-        const steady: N = lumpy ? mix(vec3(CELL_MIDDLE), shape.gba, keep).toVar() : null
-        if (domed) {
-          // Domed heads over a flat base, and lumps on them, from the cell sizes this read already holds. Only ever
-          // carved away, so a clear sky stays clear, and by a share of the room this column has, so thin cloud is
-          // not carved to nothing. The sun taps take both, so heads and lumps shade each other.
-          const cells: readonly [N, N, N] = lumpy ? [shape.g, steady.y, steady.z] : [shape.g, null, null]
-          need = needed.add(carve<N>(NODES, needed, w, cells, billowDomes, lumpy ? billowLumps : null)).toVar()
+        // What the cloud is, creased by its cells: worked out below from the shape noise, or read whole with billows.
+        let billowBody: N = null
+        if (billowy) {
+          // Heads and lumps go flat as a pixel or a step outgrows them: for the eye and the sun taps alike.
+          const keep: N = vec2(1).sub(clamp(cellBlur.mul(vec2(CELL_FADE[1], CELL_FADE[2])), 0, 1)).toVar()
+          const bodies: N = shape.rgb.mul(BODY_SPAN).add(BODY_LOW).toVar()
+          const share: N = coarse ? keep.mul(billowLight).toVar() : outlined ? keep.mul(billowOutline).toVar() : null
+          billowBody = share ? billowBlend<N>(NODES, bodies.x, bodies.y, bodies.z, share.x, share.y, BILLOWS[billowy].back).toVar() : bodies.x
+          if (fold) fold.assign(mix(float(FOLD_FLAT), smoothstep(CREASE_FROM, CREASE_TO, shape.a), dot(keep, vec2(...CREASE_FADE))))
+        } else if (fold) {
+          // Each cell size flattened as a pixel or a step outgrows it. The shade fades to the average fold's, not to the
+          // fold of an average cell, which is far darker.
+          const keep: N = vec3(1).sub(clamp(cellBlur.mul(vec3(...CELL_FADE)), 0, 1)).toVar()
+          fold.assign(mix(float(FOLD_FLAT), smoothstep(FOLD_FROM, FOLD_TO, dot(shape.gba, vec3(...FOLD_WEIGHTS))).oneMinus(), dot(keep, vec3(...FOLD_WEIGHTS))))
         }
-        // The shade in a fold fades to the average fold's, not to the fold of an average cell, which is far darker.
-        if (fold) fold.assign(mix(float(FOLD_FLAT), smoothstep(FOLD_FROM, FOLD_TO, dot(shape.gba, vec3(...FOLD_WEIGHTS))).oneMinus(), dot(keep, vec3(...FOLD_WEIGHTS))))
         const tapSoft: N = relief && coarse ? softness.y : null
         if (useF16) {
-          const dense = (cloudAtlasShapeF16({
-            shape, needIn: need, wIn: w, blur15: tapSoft ?? (coarse ? float(0) : blur.mul(1.5)),
-          }) as N).toVar()
+          const soften = tapSoft ?? (coarse ? float(0) : blur.mul(1.5))
+          const dense = (billowBody
+            ? smoothstep(need, need.add(w.mul(0.03).add(0.025).add(soften)), billowBody)
+            : cloudAtlasShapeF16({ shape, needIn: need, wIn: w, blur15: soften }) as N).toVar()
           If(dense.greaterThan(0), () => {
             if (coarse) {
               result.assign(dense.mul(sunDensity))
@@ -896,10 +906,9 @@ export function cloudVolumeStrata(
             }
           })
         } else {
-          If(shape.r.add(CREASE_CUT * 0.5).greaterThan(need), () => {
-            const cells3 = dot(shape.gba, OCTAVE_WEIGHTS)
+          If((billowBody ?? shape.r.add(CREASE_CUT * 0.5)).greaterThan(need), () => {
             // The base shape with creases cut into it by the cell noise.
-            const body = shape.r.sub(float(1).sub(cells3).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).toVar()
+            const body = billowBody ?? shape.r.sub(float(1).sub(dot(shape.gba, OCTAVE_WEIGHTS)).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).toVar()
             If(body.greaterThan(need), () => {
               const edge = tapSoft ? w.mul(0.03).add(0.025).add(tapSoft) : coarse ? w.mul(0.03).add(0.025) : w.mul(0.03).add(0.025).add(blur.mul(1.5))
               const dense = smoothstep(need, need.add(edge), body).toVar()
@@ -1364,7 +1373,7 @@ export function cloudVolumeStrata(
           // The silver edge (#954). Where a sight line passes through a body's thin rim with the sun behind it, the
           // light comes on toward the eye. It lives where the deck is a third opaque and dies in the body. Added
           // before the bellies are shaded (#699), so cloud across the sun's disc is not lit up again after it.
-          if (domed) If(silverEdge.greaterThan(0.001).and(hasLowSun), () => {
+          if (billowy) If(silverEdge.greaterThan(0.001).and(hasLowSun), () => {
             const open = transmission.clamp(0, 1).toVar()
             const rim = float(1).sub(open).mul(open).mul(open).mul(6.75)
             const toward = min(RIM_CAP, hgNode(cos, RIM_PHASE)).mul(RIM_GAIN)

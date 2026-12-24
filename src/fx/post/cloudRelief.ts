@@ -4,8 +4,8 @@
  *
  *   0  the deck as it was: the same shader, not the new one with its terms at zero
  *   1  a solid body with a lit side and a dark side (post.cloudBody, post.cloudSelfShadow)
- *   2  and domed heads over a flat base, with a silver edge against the sun (post.cloudBillowDomes, post.cloudSilverEdge)
- *   3  and lumps on the heads (post.cloudBillowLumps)
+ *   2  and billows: round heads and lumps, with a silver edge against the sun (cloudBillows.ts)
+ *   3  the same with deeper creases and finer lumps
  *
  * The owner, 23 December 2026, shown three looks tuned from the settings there were: "None is enough: build
  * real billow detail into the shapes". The deck read as flat for three reasons, none of them noise:
@@ -20,9 +20,14 @@
  *          cloud was all or nothing to it. It now stands about 18 m off at any hour, with two taps or three, and
  *          sees how deep it is, so shade grades over a head.
  *
- * `post.cloudBillowDomes` and `post.cloudBillowLumps` move the surface itself. Both use the channels of the one
- * shape read a sample already makes, so the sun taps see the same heads and lumps the eye does and they shade
- * each other. Nothing here adds a texture read, a step, a pass or a texture.
+ * The billows move the surface itself. They were first carved out of the cloud by the noise's own cells, which could
+ * go no deeper than a tenth of it and did not show. They are now baked into a volume of their own that holds as much
+ * cloud as before (cloudBillows.ts), read in place of the shape noise: no texture read, step or pass is added.
+ *
+ * A march of OUTLINE_STEPS or more draws them in the outline. Under that a step is as long as a head is wide, and in a
+ * model of the march over Alpine (#954, 24 December 2026) outlines with billows crawled 6 to 72 percent more at 12
+ * and 16 steps as the view turned, and at 24 steps 5 to 7 percent less with shape 2. There the eye keeps the plain outline and
+ * the sun's taps and the folds take the billows, so the same heads are drawn in light alone.
  */
 
 /** What post.cloudShape asks for, as a whole step. Only the deck cut from baked noise (cloud look 2) has shapes. */
@@ -47,56 +52,26 @@ export function solidShare(density: number): number {
 
 // Shape ---------------------------------------------------------------------------------------
 
-/**
- * Domes and lumps are carved out of the cloud there is and nothing is ever added, so no cloud stands where the deck
- * without them is clear, and whatever takes its cover from the weather map alone (a painted deck, a light map)
- * never misses one. Nor may they thin the sky: at least nine tenths of the cloud stays wherever it is thick or thin.
- *
- * So the cuts are narrow and deep. Only the borders between cells are cut, where a cell channel is under these values
- * (about the lowest quarter of it), and by a share of the room the column has: from what it must clear up to ROOM,
- * where the noise all but runs out. A column that is nearly clear is hardly cut, and past ROOM not at all. The shape
- * rises about 0.1 in 7 m, so by arithmetic the deepest creases go 10 to 30 m into a thick cloud and 3 to 10 at its top.
- */
-export const DOME_CUT = 3, DOME_TOP = 0.42, LUMP_CUT = 3.5, LUMP_TOP = 0.41, ROOM = 1.03
-/** What a cell channel is flattened to as a pixel or a step outgrows it: its middle value, which is not cut. */
-export const CELL_MIDDLE = 0.48
-/** The two finer cell sizes (60 m and 30 m) in a lump. */
-export const LUMP_WEIGHTS = [0.6, 0.4] as const
+/** How deep the cell noise cuts creases into the shape noise, for the march and for the billows baked on what it leaves. */
+export const CREASE_CUT = 0.6
+/** From this many march steps the eye sees the billows in a cloud's outline; under it in light and folds alone. */
+export const OUTLINE_STEPS = 24
 /**
  * How fast each cell size (120, 60 and 30 m) goes flat as a pixel of the march outgrows it, per unit of blur, which
- * is 0 up to a pixel 4 m across and 0.2 at 16 m: gone by pixels of 16, 8 and 6 m. Lumps, the shade in folds and the
- * lumps the sun taps see all fade by this together: detail finer than a pixel shimmers, and stable beats detailed.
- * The heads themselves are as large as the shape's own and stay with it.
+ * is 0 up to a pixel 4 m across and 0.2 at 16 m: gone by pixels of 16, 8 and 6 m. Heads fade as the 60 m cells and
+ * lumps as the 30 m ones, for the eye, the sun taps and the shade in folds together: detail finer than a pixel
+ * shimmers, and stable beats detailed.
  *
- * A march step takes STEP_FADE of what it takes from a wisp (nothing up to 30 m, 0.2 of blur at 110 m). At the whole of
- * it, the 16 steps of High lost every 60 m lump from cloud lower than about 30 degrees. At none of it a model of the
- * march over Alpine (#954, 24 December 2026) had brightness flicker 30 to 42 percent more at 12 steps and 10 to 33 at
- * 16; at half, up to about 10 percent more, for less crawl as the view turns and more relief.
+ * A march step takes STEP_FADE of what it takes from a wisp (nothing up to 30 m, 0.2 of blur at 110 m). In a model of
+ * the march over Alpine, checked against real frames (#954, 24 December 2026), it matters at 12 steps alone: with none
+ * of it brightness is 7 to 10 percent noisier, with the whole of it folds lose the most relief. Swamp's steps are too
+ * short for it to act.
  */
 export const CELL_FADE = [5, 15, 30] as const, STEP_FADE = 0.5
 
 /** The arithmetic a formula shared with the shader is written in: `T` is a number, or a shader node in cloudStrata.ts. */
-export interface Arithmetic<T> { of(v: number): T; add(a: T, b: T): T; sub(a: T, b: T): T; mul(a: T, b: T): T; max(a: T, b: T): T }
-const NUMBERS: Arithmetic<number> = { of: v => v, add: (a, b) => a + b, sub: (a, b) => a - b, mul: (a, b) => a * b, max: Math.max }
-
-/**
- * How much more of the shape noise a sample must clear with domes and lumps than the `needed` it must without,
- * never less than 0. `within` is its height in its own cloud (0 base, 1 top), so a base stays one flat floor and the
- * heads part toward the top; `cells` are the shape's three cell channels. `lumps` is null in a build without them,
- * which then holds none of their code. The one formula: the march calls it with nodes, a test with numbers.
- */
-export function carve<T>(m: Arithmetic<T>, needed: T, within: T, cells: readonly [T, T, T], domes: T, lumps: T | null): T {
-  const under = (top: number, v: T): T => m.max(m.of(0), m.sub(m.of(top), v))
-  let cut = m.mul(m.mul(m.mul(under(DOME_TOP, cells[0]), within), m.of(DOME_CUT)), domes)
-  if (lumps !== null) {
-    const lump = m.add(m.mul(cells[1], m.of(LUMP_WEIGHTS[0])), m.mul(cells[2], m.of(LUMP_WEIGHTS[1])))
-    cut = m.add(cut, m.mul(m.mul(under(LUMP_TOP, lump), m.of(LUMP_CUT)), lumps))
-  }
-  return m.mul(cut, under(ROOM, needed))
-}
-export function cloudCarve(needed: number, within: number, cells: readonly [number, number, number], domes: number, lumps: number): number {
-  return carve(NUMBERS, needed, within, cells, domes, lumps)
-}
+export interface Arithmetic<T> { of(v: number): T; add(a: T, b: T): T; sub(a: T, b: T): T; mul(a: T, b: T): T }
+export const NUMBERS: Arithmetic<number> = { of: v => v, add: (a, b) => a + b, sub: (a, b) => a - b, mul: (a, b) => a * b }
 
 // Light ---------------------------------------------------------------------------------------
 
@@ -104,10 +79,12 @@ export function cloudCarve(needed: number, within: number, cells: readonly [numb
 export const FOLD_WEIGHTS = [0.45, 0.35, 0.2] as const, FOLD_FROM = 0.38, FOLD_TO = 0.6
 /**
  * The shade that folds too fine to see fade to: the average of the folds one does see (0.32 to 0.34 in a fine march
- * over Alpine, 25 to 50 degrees up, #954). Cells flattened to CELL_MIDDLE would shade as a fold of 0.57, so distant
+ * over Alpine, 25 to 50 degrees up, #954). Cells flattened to their middle value would shade as a fold of 0.57, so distant
  * cloud, and cloud marched in fewer steps, would come out darker.
  */
 export const FOLD_FLAT = 0.33
+/** The baked billows' creases, open to closed, and how much of a fold's shade fades with the heads and with the lumps. */
+export const CREASE_FROM = 0.3, CREASE_TO = 0.9, CREASE_FADE = [0.55, 0.45] as const
 
 /** With self-shadow, how much deeper than its own edge a sun tap must be to count in full. */
 export const SHADE_SOFT = 0.2

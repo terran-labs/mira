@@ -226,7 +226,7 @@ export const postCloudDetail = defineParam({ id: 'post.cloudDetail', label: 'Clo
  * Shape and self-shadow of the low deck (#954, #859; cloudRelief.ts). This chooses what the march is built with, so
  * a change rebuilds the cloud pass behind the settings veil (a row of PRESET_TABLE). 0 is the shader as it was.
  */
-export const postCloudShape = defineParam({ id: 'post.cloudShape', label: 'Cloud shape: 0 as now, 1 solid with light and shade, 2 and domed heads, 3 and lumps', group: g, scope: c, default: 0, min: 0, max: 3, step: 1, deferred: true })
+export const postCloudShape = defineParam({ id: 'post.cloudShape', label: 'Cloud shape: 0 as now, 1 solid with light and shade, 2 and round billows, 3 deeper ones', group: g, scope: c, default: 0, min: 0, max: 3, step: 1, deferred: true })
 /** Tuning inside a build that has them, each a uniform: free to drag, and read by nothing while the shape is 0. */
 export const postCloudSelfShadow = defineParam({ id: 'post.cloudSelfShadow', label: 'Cloud shape 1 up: dark bases and folds, bright heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 export const postCloudSilverEdge = defineParam({ id: 'post.cloudSilverEdge', label: 'Cloud shape 2 up: silver edge against the sun', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
@@ -240,8 +240,10 @@ export const postCloudBody = defineParam({ id: 'post.cloudBody', label: 'Cloud s
  * percent of the direct light it has now. Seen away from the sun it would keep about 40 at 0.45, a third at 1.
  */
 export const postCloudBodySun = defineParam({ id: 'post.cloudBodySun', label: 'Cloud shape 1 up: how much of that the sunlight must cross', group: g, scope: c, default: 0.1, min: 0, max: 1, step: 0.05 })
-export const postCloudBillowDomes = defineParam({ id: 'post.cloudBillowDomes', label: 'Cloud shape 2 up: domed heads over a flat base', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
-export const postCloudBillowLumps = defineParam({ id: 'post.cloudBillowLumps', label: 'Cloud shape 3: lumps on the heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudBillowDomes = defineParam({ id: 'post.cloudBillowDomes', label: 'Cloud shape 2 up: round heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudBillowLumps = defineParam({ id: 'post.cloudBillowLumps', label: 'Cloud shape 2 up: lumps on the heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+/** How much of the billows a cloud's outline takes: 0 draws them in light alone, as a level with few march steps does (cloudRelief.ts OUTLINE_STEPS). */
+export const postCloudBillowOutline = defineParam({ id: 'post.cloudBillowOutline', label: 'Cloud shape 2 up: billows in the outline (0 in light only)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 export const postCloudMultiScatter = defineParam({ id: 'post.cloudMultiScatter', label: 'Cloud light scattered many times', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'Cloud weather map (0 even cover)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 /**
