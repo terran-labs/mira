@@ -88,6 +88,7 @@ import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
 import { materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
+import { GoatTrails } from './goatTrails/GoatTrails'
 import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
 import { createStarBlooms } from './starBloom/StarBlooms'
@@ -283,6 +284,7 @@ export class ProceduralTerrain implements Terrain {
     this.followCamera()
     this.volcanics.afterCamera()
     this.fauna?.update(this.game.time)
+    this.goatTrails.update(this.fauna?.goats?.(), this.game.camera)
   }
   private fauna?: WorldFaunaHandle
 
@@ -311,6 +313,8 @@ export class ProceduralTerrain implements Terrain {
       clear: (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r),
       lakeHabitat: this.lakeFloor?.habitat(),
     })
+    // Before the cover replants, so the grass leaves the new trails bare in one pass.
+    this.goatTrails?.update(this.fauna?.goats?.(), this.game.camera)
   }
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private readonly volcanics: Volcanics
@@ -354,6 +358,8 @@ export class ProceduralTerrain implements Terrain {
   readonly glacialFlora: GlacialFlora
   private readonly marsPebbles: MarsPebbles
   private readonly cover: GroundCover
+  /** Worn paths where the mountain goats walk (#820): a look, and bare ground for the cover. */
+  private readonly goatTrails: GoatTrails
   private staticObstacleCache: TerrainStaticObstacle[] = []
   private staticObstacleVer = -1
   private staticObstacleArches = false
@@ -640,12 +646,15 @@ export class ProceduralTerrain implements Terrain {
     // After the trees and the rocks: the animals plan their routes round both.
     this.refreshFauna()
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
+    this.goatTrails = new GoatTrails(game.scene, this.sampler)
+    this.goatTrails.update(this.fauna?.goats?.(), game.camera)
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
       () => game.renderer.toneMappingExposure / Math.max(1e-3, dayExposure()),
       this.look,
       () => this.grottos.footprints,
       coverMergeSupported(game.renderer),
+      () => this.goatTrails.map,
     ), 'Ground cover')
     // The cover thins under drawn snow (#807), read with the noise backend surfaceAt uses.
     this.cover.snowF16 = () => {
@@ -2435,6 +2444,7 @@ export class ProceduralTerrain implements Terrain {
   }
 
   dispose(): void {
+    this.goatTrails.dispose()
     this.disposed = true
     this.starBlooms?.dispose()
     this.fireFlora?.dispose()

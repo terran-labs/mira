@@ -51,6 +51,7 @@ import { markStaticCurveTree } from '../curve'
 import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, setTint, unit } from './flora'
 import { lavaSurfaceAt } from './lava'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
+import type { TrailMap } from './goatTrails/lines'
 import { KIND_VOLCANIC } from './settings'
 import { waterRiverLines } from '../water/falls'
 import type { GroundNode, TerrainMaterial } from './material'
@@ -1196,6 +1197,8 @@ class Layer {
     frame?: SierraBasinFrame,
     /** The coverage map's offset against world cells, shared by every layer (#784). */
     private readonly coverOff: CoverOffset = { x: 0, z: 0 },
+    /** Worn goat trails (#820): nothing grows on the tread, and the grass thins beside it. */
+    private readonly trails?: TrailMap,
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
     const glacial = isFreshwaterWorld(sampler.data)
@@ -2083,6 +2086,11 @@ class Layer {
     }
     if (!this.spec.motes && (this.forestOcc.overlaps(wx, wz, SceneryCatalog.grass.radius)
       || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return false
+    // Goat trails (#820): bare on the worn tread, thinning back to full growth over its edge.
+    if (this.trails && !this.spec.motes) {
+      const worn = this.trails.wearAt(wx, wz)
+      if (worn > 0 && (worn > 0.7 || unit(h, 29) < worn * 1.3)) return false
+    }
     const archs = this.nearArchs
     if (archs.length) {
       const archEdgeCut = unit(h, 19) * 3
@@ -2875,6 +2883,7 @@ export class GroundCover implements System {
     return mips
   })()
   private plantedMushrooms?: SceneryOccupancy
+  private plantedTrails?: TrailMap
   private readonly coverTex = new THREE.DataTexture(this.cover, SHADE_N, SHADE_N, THREE.RedFormat, THREE.UnsignedByteType)
   private readonly coverDirtyTiles = new Uint8Array(COVER_TILES * COVER_TILES)
   private readonly coverGpuDirtyTiles = new Uint8Array(COVER_TILES * COVER_TILES)
@@ -2905,6 +2914,8 @@ export class GroundCover implements System {
     private readonly mushroomFootprints?: () => SceneryOccupancy | undefined,
     /** Draw every plant layer in one call (MergedCover): on WebGPU where the vertex stage may read storage buffers (coverMergeSupported). */
     private readonly mergeDraws = false,
+    /** Where the goats have worn trails (#820); a new map replants the cover. */
+    private readonly trailMap?: () => TrailMap | undefined,
   ) {
     this.group.name = 'groundcover'
     scene.add(this.group)
@@ -3395,6 +3406,7 @@ export class GroundCover implements System {
     })
     const tracks = roadsAreTracks(data.settings.look)
     this.plantedMushrooms = this.mushroomFootprints?.()
+    this.plantedTrails = this.trailMap?.()
     // The plant seed reshuffles placement and colour picks; 0 is the planet's own.
     const seed = data.seed * 31 + 77 + Math.round(terrainFloraSeed.value) * 7919
     const valley = !sierra && (ascent || alpineValleyActive(data))
@@ -3895,7 +3907,7 @@ export class GroundCover implements System {
           spec.grow(ground, hash, plant)
         },
       }
-      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff)
+      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, this.plantedTrails)
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
       if (spec.motes) for (const mesh of layer.meshes) { mesh.renderOrder = 2; mesh.name = 'fireflies'; registerAcrossWater(mesh, 'above') }
@@ -4035,7 +4047,7 @@ export class GroundCover implements System {
     const blended = syncVegBlend()
     if (!(this.budget.density > 0)) { this.hidePuddles(); return }
     // These are looks only, so the terrain does not regenerate: replant here.
-    if (this.slidersChanged() || this.plantedMushrooms !== this.mushroomFootprints?.()) this.rebuild()
+    if (this.slidersChanged() || this.plantedMushrooms !== this.mushroomFootprints?.() || this.plantedTrails !== this.trailMap?.()) this.rebuild()
     // At zero nothing is drawn at all.
     this.group.visible = this.amount > 0
     shadeStrength.value = this.amount > 0 ? groundCoverShade.value : 0

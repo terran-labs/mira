@@ -1,0 +1,63 @@
+/**
+ * Goat trails (#820). The bugs a player would see: a trail that wanders off where no goat ever
+ * walks, a world with goats and no trails, grass left standing on the worn tread, or trails that
+ * change the ground a vehicle drives on.
+ */
+import { beforeAll, describe, expect, it } from 'vitest'
+import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaParams'
+import { wrapDelta } from '../../shared/wrap'
+import { goatLedgesOf, planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
+import { applyPlanet } from '../../src/world/planets'
+import { forestOccupancy } from '../../src/world/terrain/forest'
+import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { TrailMap, goatTrailLines } from '../../src/world/terrain/goatTrails/lines'
+import { goatTrailWidth } from '../../src/world/terrain/goatTrails/GoatTrails'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+
+const TUNING = { bands: goatBands.def.default, scurry: goatScurry.def.default, linger: goatLinger.def.default, pace: goatPace.def.default }
+const SEEDS = [894493, 4242]
+const worlds = new Map<number, { data: TerrainData; sampler: HeightSampler; heights: Float32Array }>()
+
+beforeAll(() => {
+  for (const seed of SEEDS) {
+    applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
+    const data = generateTerrain(seed, currentTerrainSettings())
+    worlds.set(seed, { data, sampler: new HeightSampler(data), heights: data.heights.slice() })
+  }
+}, 120_000)
+
+describe('goat trails', () => {
+  for (const seed of SEEDS) {
+    it(`runs where the goats walk and nowhere else, seed ${seed}`, () => {
+      const { data, sampler, heights } = worlds.get(seed)!
+      const trees = forestOccupancy(data)
+      const bands = planGoats(data, sampler, TUNING, (x, z, r) => !trees.overlaps(x, z, r))
+      expect(bands.plan.groups.length, 'this world has goats').toBeGreaterThan(0)
+      const ground = (x: number, z: number) => sampler.heightAt(x, z)
+      const lines = goatTrailLines(bands, goatLedgesOf(data), ground, data.size, { half: goatTrailWidth.def.default })
+      const map = new TrailMap(lines, data.size)
+      expect(map.empty).toBe(false)
+      // Every leader's step is on a fully worn tread.
+      let steps = 0, worn = 0
+      for (const group of bands.plan.groups) for (const leg of group.members[0].legs) {
+        if (leg.still) continue
+        for (let i = 0; i < leg.path.n; i += 4) { steps++; if (map.wearAt(leg.path.x[i], leg.path.z[i]) > 0.7) worn++ }
+      }
+      expect(worn / steps).toBeGreaterThan(0.97)
+      // Far from every band's home there is no trail.
+      const homes = bands.homes
+      let checked = 0
+      for (let k = 0; k < 400; k++) {
+        const x = (k * 97.31) % data.size - data.size / 2, z = (k * 53.77) % data.size - data.size / 2
+        if (homes.some(h => Math.hypot(wrapDelta(h.x, x, data.size), wrapDelta(h.z, z, data.size)) < h.radius + 160)) continue
+        checked++
+        expect(map.wearAt(x, z), `${x}, ${z}`).toBe(0)
+      }
+      expect(checked).toBeGreaterThan(50)
+      // A look only: building the trails leaves the ground the colliders use untouched.
+      expect(data.heights).toEqual(heights)
+      console.log(`seed ${seed}: ${bands.plan.groups.length} bands, ${lines.length} lines, ${lines.reduce((n, l) => n + l.pts.length / 2, 0)} points`)
+    })
+  }
+})

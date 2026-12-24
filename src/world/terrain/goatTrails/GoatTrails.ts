@@ -1,0 +1,211 @@
+/**
+ * Goat trails drawn on the hillside (#820): trodden soil and scree along the lines the goats walk
+ * (lines.ts), lying on the ground as a thin draped ribbon. The grass is thinned along the same lines
+ * by groundcover, which reads `map`, so the worn ground shows through.
+ *
+ * A look only. The ribbon follows the collider's own triangles (HeightSampler.heightAt), lifted a
+ * few centimetres and drawn with a depth offset, and fades out before the terrain's coarser rings
+ * take over, where the drawn ground no longer matches the collider closely. It casts nothing and
+ * changes no collider, so any world with goats gets its trails without a new link version.
+ *
+ * The material samples no texture (#772): soil, scree and the ragged worn edge are seeded noise.
+ */
+import * as T from 'three/webgpu'
+import { attribute, cameraPosition, float, mix, positionWorld, smoothstep, uniform, vec3 } from 'three/tsl'
+import { defineParam } from '../../../../shared/params'
+import { nearestImage } from '../../../../shared/wrap'
+import { fastNoise3 } from '../../../core/shaderF16'
+import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import type { GoatBands } from '../../creatures/worldFauna/goatHabitat'
+import { goatLedgesOf } from '../../creatures/worldFauna/goatHabitat'
+import type { HeightSampler } from '../sampler'
+import { PALETTES } from '../palettes'
+import { TRAIL_EDGE, TrailMap, goatTrailLines, type TrailLine } from './lines'
+
+type N = any // TSL's arithmetic nodes are dynamically typed.
+
+const P = { group: 'Terrain', scope: 'client' as const }
+/** How strongly the goats' trails show, 0 for none. Grass along them thins with it. */
+export const goatTrailStrength = defineParam<number>({
+  ...P, id: 'terrain.goatTrails', label: 'Goat trails', default: 1, min: 0, max: 1, step: 0.05,
+})
+/** Half width of a trail's tread, metres. The followers' braids are narrower. */
+export const goatTrailWidth = defineParam<number>({
+  ...P, id: 'terrain.goatTrailWidth', label: 'Goat trail half width (m)', default: 0.45, min: 0.2, max: 1.2, step: 0.05,
+})
+/** Trails fade out between these distances from the camera, metres. */
+export const goatTrailReach = defineParam<number>({
+  ...P, id: 'terrain.goatTrailReach', label: 'Goat trails seen to (m)', default: 110, min: 30, max: 200, step: 5,
+})
+
+/** Lift above the collider's surface, metres, under the depth offset. */
+const LIFT = 0.04
+/** Side of a chunk of ribbon, metres: one mesh each, culled and placed by itself. */
+const CHUNK = 96
+
+interface Chunk { mesh: T.Mesh; cx: number; cz: number }
+
+export class GoatTrails {
+  readonly group = new T.Group()
+  /** The lines as a lookup for the grass, or undefined while there are none to draw. */
+  map: TrailMap | undefined
+  private chunks: Chunk[] = []
+  private bands: GoatBands | undefined
+  private built = ''
+  private readonly material: T.MeshStandardNodeMaterial
+  private readonly strength = uniform(1)
+  private readonly reach = uniform(110)
+  private readonly soilDark = uniform(new T.Color())
+  private readonly soilLight = uniform(new T.Color())
+  private readonly scree = uniform(new T.Color())
+
+  constructor(scene: T.Scene, private readonly sampler: HeightSampler) {
+    this.group.name = 'Goat trails'
+    scene.add(this.group)
+    this.material = this.makeMaterial()
+  }
+
+  private makeMaterial(): T.MeshStandardNodeMaterial {
+    const m = new T.MeshStandardNodeMaterial({
+      name: 'goat trail', transparent: true, depthWrite: false, side: T.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+    })
+    const t: N = attribute('trail', 'vec3') // across (m, signed), wear, half width
+    const p: N = positionWorld
+    const coarse: N = fastNoise3(p.mul(0.55)).toVar()
+    const fine: N = fastNoise3(p.mul(3.1)).toVar()
+    const grit: N = fastNoise3(p.mul(9.5)).toVar()
+    // The tread's edge wanders and breaks into the grass; the core is packed hardest.
+    const edge: N = t.z.add(coarse.mul(0.16)).add(fine.mul(0.07))
+    const across: N = t.x.abs()
+    const tread: N = float(1).sub(smoothstep(edge.sub(0.12), edge.add(TRAIL_EDGE), across)).toVar()
+    const core: N = float(1).sub(smoothstep(t.z.mul(0.2), t.z.mul(0.9), across))
+    const toEye: N = p.sub(cameraPosition).length()
+    const near: N = float(1).sub(smoothstep(this.reach.mul(0.7), this.reach, toEye))
+    const wear: N = t.y.min(1)
+    m.opacityNode = tread.mul(wear.mul(0.8).add(0.12).min(0.92)).mul(this.strength).mul(near)
+      .mul(smoothstep(-0.55, -0.2, fine.add(wear.mul(0.6))))
+    const soil: N = mix(vec3(this.soilDark), vec3(this.soilLight), coarse.mul(0.5).add(0.5).add(core.mul(0.25)).clamp(0, 1))
+    // Loose granite scree along the edges and in patches, sparse on the packed line.
+    const stones: N = smoothstep(0.35, 0.6, grit.add(fine.mul(0.4)).add(float(1).sub(core).mul(0.25)))
+    m.colorNode = mix(soil, vec3(this.scree), stones.mul(0.55))
+    m.roughnessNode = float(0.96).sub(stones.mul(0.08))
+    m.metalnessNode = float(0)
+    return m
+  }
+
+  /** Follow the goats' current bands, rebuilding the ribbon when they or the trail settings change. */
+  update(goats: GoatBands | undefined, camera: T.Camera): void {
+    const strength = goatTrailStrength.value
+    this.strength.value = strength
+    this.reach.value = goatTrailReach.value
+    const key = `${goatTrailWidth.value}|${strength > 0}`
+    if (goats !== this.bands || key !== this.built) {
+      this.bands = goats
+      this.built = key
+      this.rebuild()
+    }
+    const data = this.sampler.data, size = data.size
+    const eye = camera.getWorldPosition(scratch)
+    const far = goatTrailReach.value + CHUNK
+    for (const c of this.chunks) {
+      const x = nearestImage(c.cx, eye.x, size), z = nearestImage(c.cz, eye.z, size)
+      c.mesh.position.set(x - c.cx, 0, z - c.cz)
+      c.mesh.visible = strength > 0 && Math.hypot(x - eye.x, z - eye.z) < far
+    }
+  }
+
+  private rebuild(): void {
+    this.clear()
+    const data = this.sampler.data
+    const palette = PALETTES[data.settings.look] ?? PALETTES[2]
+    this.soilDark.value.setHex(palette.roadDark)
+    this.soilLight.value.setHex(palette.roadLight)
+    this.scree.value.setHex(palette.rockLight)
+    if (!this.bands || !(goatTrailStrength.value > 0)) return
+    const ground = (x: number, z: number) => this.sampler.heightAt(x, z)
+    const lines = goatTrailLines(this.bands, goatLedgesOf(data), ground, data.size, { half: goatTrailWidth.value })
+    if (!lines.length) return
+    this.map = new TrailMap(lines, data.size)
+    const byChunk = new Map<string, TrailLine[]>()
+    for (const line of lines) {
+      const cx = Math.floor(line.pts[0] / CHUNK), cz = Math.floor(line.pts[1] / CHUNK), k = `${cx},${cz}`
+      let list = byChunk.get(k)
+      if (!list) byChunk.set(k, list = [])
+      list.push(line)
+    }
+    for (const [k, list] of byChunk) {
+      const [cx, cz] = k.split(',').map(Number)
+      const mesh = new T.Mesh(ribbon(list, ground), this.material)
+      mesh.name = 'goat trail'
+      mesh.receiveShadow = true
+      mesh.castShadow = false
+      mesh.frustumCulled = true
+      registerAcrossWater(mesh, 'above')
+      this.group.add(mesh)
+      this.chunks.push({ mesh, cx: (cx + 0.5) * CHUNK, cz: (cz + 0.5) * CHUNK })
+    }
+  }
+
+  private clear(): void {
+    for (const c of this.chunks) {
+      unregisterAcrossWater(c.mesh)
+      c.mesh.geometry.dispose()
+      this.group.remove(c.mesh)
+    }
+    this.chunks = []
+    this.map = undefined
+  }
+
+  /** Triangles drawn, for the performance standard and tests. */
+  triangles(): number {
+    let n = 0
+    for (const c of this.chunks) n += (c.mesh.geometry.index?.count ?? 0) / 3
+    return n
+  }
+
+  dispose(): void {
+    this.clear()
+    this.material.dispose()
+    this.group.removeFromParent()
+  }
+}
+
+const scratch = new T.Vector3()
+
+/** Three vertices across each trail point (edge, middle, edge), each on the collider's surface. */
+function ribbon(lines: readonly TrailLine[], ground: (x: number, z: number) => number): T.BufferGeometry {
+  const pos: number[] = [], nrm: number[] = [], trail: number[] = [], index: number[] = []
+  const e = 0.75
+  for (const line of lines) {
+    const p = line.pts, count = p.length / 2, reach = line.half + TRAIL_EDGE + 0.2
+    const base = pos.length / 3
+    for (let i = 0; i < count; i++) {
+      const a = Math.max(0, i - 1), b = Math.min(count - 1, i + 1)
+      let tx = p[2 * b] - p[2 * a], tz = p[2 * b + 1] - p[2 * a + 1]
+      const inv = 1 / (Math.hypot(tx, tz) || 1)
+      tx *= inv; tz *= inv
+      for (let s = -1; s <= 1; s++) {
+        const x = p[2 * i] - tz * reach * s, z = p[2 * i + 1] + tx * reach * s
+        pos.push(x, ground(x, z) + LIFT, z)
+        const gx = (ground(x + e, z) - ground(x - e, z)) / (2 * e), gz = (ground(x, z + e) - ground(x, z - e)) / (2 * e)
+        const ni = 1 / Math.sqrt(gx * gx + 1 + gz * gz)
+        nrm.push(-gx * ni, ni, -gz * ni)
+        // Ends taper so a line that stops does not end in a square cut.
+        const end = Math.min(1, Math.min(i, count - 1 - i) / 3 + 0.25)
+        trail.push(reach * s, line.wear * end, line.half)
+      }
+      if (i) {
+        const o = base + (i - 1) * 3
+        for (let s = 0; s < 2; s++) index.push(o + s, o + s + 1, o + s + 3, o + s + 1, o + s + 4, o + s + 3)
+      }
+    }
+  }
+  const g = new T.BufferGeometry()
+  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+  g.setAttribute('normal', new T.Float32BufferAttribute(nrm, 3))
+  g.setAttribute('trail', new T.Float32BufferAttribute(trail, 3))
+  g.setIndex(index)
+  g.computeBoundingSphere()
+  return g
+}
