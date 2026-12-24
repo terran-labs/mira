@@ -6,6 +6,7 @@ import {
   dolphinJoints, dolphinSkin, reefFishGeometry, REEF_FISH_LENGTH, turtleJoints, turtleSkin,
   octopusJoints, octopusSkin, gardenEelGeometry, pufferJoints, pufferSkin,
   sandGrazerJoints, sandGrazerSkin, sandRayJoints, sandRaySkin, silverFishGeometry, SILVER_FISH_LENGTH,
+  mireWalkerJoints, mireWalkerSkin, mudHopperJoints, mudHopperSkin, fryGeometry,
 } from '../../src/world/creatures/seaFauna/models'
 
 type Levels = (THREE.BufferGeometry | undefined)[]
@@ -220,6 +221,29 @@ function schoolMesh(mesh: THREE.BufferGeometry, length: number, budget: number) 
 it('keeps the silver school bend continuous through the fork', () => {
   const totals = ([0,1,2] as const).map(i => schoolMesh(silverFishGeometry(i),SILVER_FISH_LENGTH,[300,120,40][i]))
   console.info('Silver fish',totals)
+})
+
+it.each([false,true])('binds the mire walker plumes to the head (mobile %s)',mobile => {
+  const ctx = sample(mobile)
+  const j = mireWalkerJoints(new THREE.Group())
+  expect(j.gillsL.parent).toBe(j.head)
+  expect(j.gillsR.parent).toBe(j.head)
+  check('Mire walker',ctx.batch,j,mireWalkerSkin(ctx,j),
+    ['body','head','tail1','tail2','legFL','legFR','legHL','legHR','gillsL','gillsR'],[6000,1500,400])
+  ctx.palette.dispose()
+})
+
+it.each([false,true])('keeps the hopper eyes and walking fins attached (mobile %s)',mobile => {
+  const ctx = sample(mobile)
+  const j = mudHopperJoints(new THREE.Group())
+  check('Mud hopper',ctx.batch,j,mudHopperSkin(ctx,j),
+    ['body','head','finBack','tail','finL','finR'],[3000,900,300])
+  ctx.palette.dispose()
+})
+
+it('can bend the fry without a separate lighting mesh', () => {
+  const totals = ([0,1] as const).map(i => schoolMesh(fryGeometry(i),.03,[24,8][i]))
+  console.info('Fry',totals)
 })
 
 it.each([false, true])('keeps the turtle skinned, smooth and within budget (mobile %s)', mobile => {
