@@ -807,10 +807,15 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     }
   }
   let selfReady = false
+  /** Forget every trip an animal was on or was waiting out, all of them kept in the room's time. */
+  const forgetTrips = (animal: CreatureTripState & Pick<Deer, 'settled' | 'aside'>) => {
+    animal.trip = animal.pending = undefined
+    animal.visitor = animal.settled = animal.aside = animal.tripEnd = undefined
+  }
   /** Forget what a goat was doing: its body is about to be another band's. */
   const release = (goat: Deer) => {
-    goat.trip = goat.pending = undefined
-    goat.visitor = goat.settled = goat.aside = goat.tripEnd = goat.quietSince = goat.visit = undefined
+    forgetTrips(goat)
+    goat.quietSince = goat.visit = undefined
     goat.feed = undefined
     goat.touching?.clear()
     goat.shieldState = createCreatureShieldState()
@@ -909,7 +914,12 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       const room = dayNow()
       // Match WhaleSharkClock.SNAP_GAP (20 s) so resuming after a pause or Ultra Shot catches up
       // smoothly instead of teleporting wildlife forward on the first unpaused frame (#796).
-      if (!initialized || !(Math.abs(room-shown) < 20) || !(dt > 0 && dt < .6)) shown = room
+      if (!initialized || !(Math.abs(room-shown) < 20) || !(dt > 0 && dt < .6)) {
+        // A clock put back leaves every time an animal was waiting for in the future: a goat would
+        // stand in a vehicle's way until the clock had caught up.
+        if (room < shown) for (const animal of [...hoofed,...small]) forgetTrips(animal)
+        shown = room
+      }
       else shown += dt*(1+Math.max(-.5,Math.min(.5,(room-shown-dt)*.5)))
     }
     // Offline, in the lab and in tests there is nobody but the camera.

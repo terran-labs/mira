@@ -376,8 +376,8 @@ function buggyAmongGoats() {
       fauna.update(seconds)
     },
     /** Go on to a time this goat is standing, far enough ahead that the animals' clock jumps there instead of gliding. */
-    settle(m: number) {
-      clock += 200
+    settle(m: number, skip = 200) {
+      clock += skip
       while (creatureStanding(plan, 0, m, clock + 1, seat) < 6) clock += 1
       // Too far off for the kid to come and look at.
       camera.position.set(seat.x, ground(seat.x, seat.z) + 12, seat.z + 30)
@@ -403,6 +403,25 @@ it('all make way for a Buggy creeping through the band, and never move it', () =
       settle(m)
       for (let i = 0; i < 20; i++) drive(goat(name).position.x - .5, goat(name).position.z, 9, 0)
       expect(pushes, `${name} never pushes`).toBe(0)
+    }
+  } finally { fauna.dispose() }
+}, 60_000)
+
+it('still make way once the room has put its clock back', () => {
+  const { fauna, buggy, seat, names, goat, drive, settle } = buggyAmongGoats()
+  try {
+    // They look out for a vehicle now, and then it is a good while earlier.
+    settle(0, 2000)
+    for (let i = 0; i < 40; i++) drive(seat.x + 14, seat.z, 0, 0)
+    for (const [m, name] of names.entries()) {
+      settle(m, -400)
+      const { x, z } = seat
+      let nearest = Infinity
+      for (let gone = 0; gone < 19; gone += .075) {
+        drive(x - 16 + gone, z, 1.5, 0)
+        nearest = Math.min(nearest, Math.hypot(goat(name).position.x - buggy.x, goat(name).position.z - buggy.z))
+      }
+      expect(nearest, `${name} is out of the way`).toBeGreaterThan(1.5)
     }
   } finally { fauna.dispose() }
 }, 60_000)
